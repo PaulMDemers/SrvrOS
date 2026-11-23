@@ -32,6 +32,7 @@ DATA = {
     "crlf": b"x\r\ny\r\n",
     "binary-high": b"\xffx\n\x80x",
     "max": JOINT,
+    "spread": (b"x" * 31 + b"\n") * 8192,
     "bytes-over": JOINT + b"x",
     "records-over": b"\n" * 8193,
     "line-over": b"x" * 65536 + b"\n",
@@ -153,7 +154,7 @@ def workflow():
         capture("case-" + name, command)
     for name, (options, _) in REFUSALS.items():
         capture("fail-" + name, shlex.join(["gsed", *substitute_paths(options, GUEST)]))
-    capture("output-cap", f"gsed 's/x/xxxxx/g' {GUEST}/max")
+    capture("output-cap", f"gsed 's/x/xxxxx/g' {GUEST}/spread")
     lines.extend([f"chmod 755 {GUEST}/diagnostic", f"chmod 755 {GUEST}/probe"])
     capture("probe", f"{GUEST}/probe")
     capture("heap", f"SRV_GSED_HEAP=1 {GUEST}/diagnostic 's/x/X/g' {GUEST}/max")
@@ -321,7 +322,8 @@ def inspect_guest(image, fixtures, cases, evidence):
         if not checked("fail-" + name, status, b"")[1]:
             raise RuntimeError(f"{name}: missing diagnostic")
     stdout, stderr = checked("output-cap", 4)
-    if len(stdout) > 1024 * 1024 or b"output exceeds 1048576 bytes" not in stderr:
+    output_limit = 1024 * 1024
+    if not output_limit - 156 <= len(stdout) <= output_limit or b"output exceeds 1048576 bytes" not in stderr:
         raise RuntimeError("output cap failed")
     stdout, _ = checked("probe", 0)
     if b"gsed-probe: readonly stdout status=4" not in stdout:
