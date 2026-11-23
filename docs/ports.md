@@ -136,6 +136,8 @@ stdin. The profile includes addressed print, delete and substitution,
 BRE and `-E`, capture replacements, and script files. It keeps the existing
 `sed` entry point and sends the transformed bytes to stdout. See the
 [port contract](../ports/srvros/sed/PORT.md) for limits and status codes.
+The [qualification receipt](assets/evidence/gnu-sed/receipt.json) records
+exact build, regression and Terminal results.
 
 Build native GNU sed 4.10 as the independent reference, then run the
 matched guest qualification on Apple Silicon.

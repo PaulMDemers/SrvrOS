@@ -1,0 +1,97 @@
+{
+  "artifacts": {
+    "binary": "87b047f823ea56b1444617bc88785d5dff42b05139025e3fcd4125318d07b44a",
+    "diagnostic": "5ae601188d2873224c0d81504e1ec2f305986955ade2d73cc35b414159c225de",
+    "disk": "cfa821842f8c4ec37dcaa058f73251fbd1489e7b4431c5977140bd16ee6bfb9e",
+    "initramfs": "de3beb3292da40d545e420416802effe2f6b76a6a12537ac269f85677029abaf",
+    "kernel": "8f656c007cd01ced3c591a41496d8be41bacfe21db40c052f833b4c3fe630b59",
+    "probe": "ceb53488468ad9b7cc992edf79680808440631eb16189fbb4b2c07fe23885c3e"
+  },
+  "bounded_profile": {
+    "forced_heap_refusal_status": 4,
+    "input_bytes": 262144,
+    "mapped_heap_limit_bytes": 16777216,
+    "mapped_heap_scope": "SDK break arena. Stack, executable and temporary-file storage are separate.",
+    "output_bytes": 1048576,
+    "pattern_space_bytes": 262144,
+    "readonly_stdout_status": 4,
+    "record_bytes": 65536,
+    "records": 8192,
+    "script_bytes": 1024,
+    "script_commands": 16,
+    "stdout_limit_status": 4,
+    "terminal": "Keyboard Ctrl-C in a live Terminal while reading stdin and after GNU sed appended its first replacement in the instrumented object. The next production invocation passed."
+  },
+  "checks": {
+    "docs": "PASS",
+    "private_guest": "x86-64 Q35 under QEMU TCG on Apple Silicon",
+    "production_excludes_diagnostic_controls": true
+  },
+  "fsck": "clean",
+  "guest_evidence": {
+    "guest-hashes.json": "edb9195458391cb50251306e24dd1a91095f9bd92b56e2af079d0a3067a44685",
+    "receipt.json": "b9d9cb258e867fae93a77559699c3303235a63186547fb48f03c767fdc43222a",
+    "serial.log": "4543e62a0afdab71cdc7a044c03fc0a96a599e359c8f0450d958273b4157b533"
+  },
+  "mapped_heap_bytes": 479232,
+  "matched_build_manifest_sha256": "f5739562a8e90f5f4d9654e7e9c320b4f224a77c867530568aedd1822114edfa",
+  "native_cases": 22,
+  "os_base": "61111819eb4d99bc397b0cdb944bd34bfa9813da",
+  "pin_verification": {
+    "deployed_pro_runtime_preserved": true,
+    "log_sha256": "6c0c4c0e58f9810ccaa33f86d6113f815ca3e73f7992c80a94abd5b7485050af",
+    "scope": "Independent local clone initialized the exact OS gitlink without alternates."
+  },
+  "pipeline": {
+    "exit_status": 0,
+    "filesystem": "clean",
+    "log_sha256": "01aaff72c34b02479b7cf947aac4e8e4d9e4512e8d95aa2d00e790d6a39004b0",
+    "output": "amber followed by zebra",
+    "stages": [
+      "printf",
+      "gsed",
+      "gsort"
+    ],
+    "status": "PASS"
+  },
+  "ports_pin": "ce67117b06907bbc9191bc2963db5219ec7e5356",
+  "reference_sha256": "aceabe0cfa6cf41fedfa57ee0b25a0fab1fb3abc3be9e4c9308c22bc26cff1c6",
+  "refusal_cases": 18,
+  "regressions": {
+    "cli": {
+      "commands": 498,
+      "filesystem": "clean",
+      "log_sha256": "2cb2428100666b31ed36369d6684273b7979ef92ff591f92cb42862893c30e2c",
+      "status": "PASS"
+    },
+    "ports": {
+      "filesystem": "clean",
+      "log_sha256": "8867daea2d0052ac928a257e545f811bd9010cef9182e086b1749dd43374fe48",
+      "status": "PASS"
+    }
+  },
+  "reproducibility": {
+    "build_source": "6357df72e4315411f5b03172711e283675dd59ea",
+    "clean_builds": 2,
+    "final_readback": "All 120 components matched on the final test source. The only code delta adjusts the stdout-cap test fixture.",
+    "manifest_sha256": "b65076314ac80694a651a534386976bcd4774dae72f58a5a587ed059b05ad118",
+    "matching_components": 120
+  },
+  "source": "2ff84b231c60776553779305fd55e6b3c9381231",
+  "source_archive": {
+    "sha256": "b8e72182b2ec96a3574e2998c47b7aaa64cc20ce000d8e9ac313cc07cecf28c7",
+    "signature_check": "Detached signature verified with PGPy against the pinned fingerprint. PGPy does not verify revocation.",
+    "signature_key": "155D3FC500C834486D1EEA677FD9FCCB000BEEEE",
+    "version": "GNU sed 4.10"
+  },
+  "status": "PASS bounded GNU sed qualification and regressions",
+  "terminal_ctrl_c": [
+    130,
+    130
+  ],
+  "terminal_screenshots": {
+    "01-stdin-interrupt.png": "92fa28a43b5a7bc456b05106f0cc52ce55b56dc8540e3e3e28cf2155626a2ae6",
+    "02-substituting.png": "3c597d3e4bf9838cd51ae7446fc60b579f10c7ab03c8dae502ba760da2b114ce",
+    "03-recovery.png": "1d931ec66e75cfdfe62d70e62eb80d96b0bdedb6072da9fd6ba7cb8014926e1c"
+  }
+}
