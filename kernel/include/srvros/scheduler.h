@@ -128,6 +128,20 @@ void scheduler_user_enter(void);
 void scheduler_account_kernel_enter(void);
 void scheduler_account_now(void);
 void scheduler_yield(void);
+/* Read-only user-context suspension, after the process layer authenticates the
+ * owner and snapshot. Caller holds IRQ exclusion. No global I/O owner may be
+ * active. A current hold is only at an outer user-return boundary and must
+ * immediately yield with IRQs masked. A peer hold requires audited passive
+ * wait enrollment; wakes and deadlines proceed while execution is held. */
+bool scheduler_thread_context_hold(void *process, void *worker,
+    uint64_t image, uint64_t identity, bool current);
+/* Kernel-internal release for the matching image and scheduler identity.
+ * Identity zero releases every hold of that image during teardown. */
+void scheduler_thread_context_release(void *process, uint64_t image, uint64_t identity);
+/* Same queue and deadline semantics as scheduler_wait_timeout. Only call
+ * from an audited passive user wait with an authenticated entry snapshot. */
+bool scheduler_wait_timeout_thread_context(struct scheduler_wait_queue *queue,
+    scheduler_wait_condition_fn condition, void *arg, uint64_t deadline_ticks);
 /* CPU0 fatal service boundary, IRQs already masked. Ordinary thread boundary
  * or a terminal IRQ exit hook AFTER EOI, every completion callback and registry
  * bookkeeping have drained. NEVER from a handler or completion callback.

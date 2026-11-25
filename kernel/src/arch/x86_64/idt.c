@@ -503,6 +503,10 @@ void isr_dispatch(struct isr_frame *frame) {
     if(user) {
         scheduler_account_kernel_enter();
         scheduler_io_set_user_safe(false);
+#if !defined(SRVROS_SIGNAL_PUBLIC_GUEST_TEST) && !defined(SRVROS_SYSCALL_CANCEL_HOST_TEST)
+        if (frame->vector == 128 && frame->rax == SYS_FUTEX_WAIT)
+            process_thread_context_wait_entry(frame);
+#endif
     }
 #ifdef SRVROS_SIGNAL_PUBLIC_GUEST_TEST
     uint64_t public_entry=0;
@@ -559,6 +563,9 @@ void isr_dispatch(struct isr_frame *frame) {
          * Keep unsafe kernel continuations excluded; publish only this audited
          * user-return suffix for a due timer yield, then restore its kernel
          * state before the existing final user-entry publication. */
+#if !defined(SRVROS_SIGNAL_PUBLIC_GUEST_TEST) && !defined(SRVROS_SYSCALL_CANCEL_HOST_TEST)
+        process_thread_context_user_return(frame);
+#endif
         if(user_timer_return)scheduler_preempt_user_return_tick();
         scheduler_user_enter();
     }

@@ -1238,6 +1238,50 @@ static void test_user_return_observation(void)
     puts("scheduler-user-return: PASS (observation only)");
 }
 
+static void test_thread_context_hold(void) {
+    void *process = (void *)0x1000, *worker = (void *)0x2000;
+    struct fpu_state fpu = {0};
+    struct scheduler_wait_queue queue = {.waiters = 1};
+    memset(threads, 0, sizeof(threads));
+    initialized = true;
+    switching = false;
+    current_thread = 3;
+    idle_thread = 1;
+    io_depth = io_owner = io_gate_pending = 0;
+    actual_space = 0x3000;
+    fixture_irq_flags = 0;
+    threads[1].state = THREAD_READY;
+    threads[3] = (struct thread){.state = THREAD_RUNNING, .identity = 10,
+        .user_context = process, .image_generation = 7, .address_space = actual_space,
+        .user_fpu = &fpu};
+    threads[4] = (struct thread){.state = THREAD_BLOCKED, .identity = 11,
+        .user_context = process, .image_generation = 7, .address_space = actual_space,
+        .resume_address_space = actual_space, .user_thread_context = worker,
+        .user_fpu = &fpu, .io_user_safe = true, .blocked_queue = &queue,
+        .memory_park_queue = &queue};
+    assert(!scheduler_thread_context_hold(process, worker, 7, 11, false));
+    threads[4].thread_context_wait = true;
+    assert(!scheduler_thread_context_hold(process, worker, 8, 11, false));
+    assert(scheduler_thread_context_hold(process, worker, 7, 11, false));
+    assert(scheduler_wake_count(&queue, 1) == 1);
+    assert(threads[4].state == THREAD_READY && !threads[4].blocked_queue && !queue.waiters);
+    assert(threads[4].thread_context_wait && threads[4].thread_context_held);
+    assert(next_ready_thread(3) != 4);
+    scheduler_thread_context_release(process, 8, 11);
+    assert(next_ready_thread(3) != 4);
+    scheduler_thread_context_release(process, 7, 11);
+    assert(next_ready_thread(3) == 4);
+    assert(scheduler_thread_context_hold(process, NULL, 7, 10, true));
+    assert(threads[3].thread_context_held && next_ready_thread(3) == 4);
+    scheduler_thread_context_release(process, 7, 0);
+    assert(!threads[3].thread_context_held);
+    memset(threads, 0, sizeof(threads));
+    initialized = false;
+    current_thread = 0;
+    actual_space = kernel_space = 1;
+    puts("scheduler-thread-context: PASS passive wake and hold, image binding, active hold");
+}
+
 static void entry_check(bool expected,bool null_output)
 {
     struct thread saved[SCHEDULER_INITIAL_THREADS];memcpy(saved,threads,sizeof(saved));
@@ -1530,6 +1574,7 @@ int main(void) {
     test_user_entry_observation();
     test_worker_stack_observation();
     test_user_return_observation();
+    test_thread_context_hold();
     test_user_timer_return();
     test_foreign_io_return();
     test_gate_retention();

@@ -1,4 +1,5 @@
 #include <srvros/sys.h>
+#include <srvros/thread_context.h>
 #include <srvros/cli.h>
 
 #include <stdlib.h>
@@ -629,6 +630,27 @@ long srv_thread_join(uint64_t tid, uint64_t *value_out) {
 
 long srv_thread_self(void) {
     return srv_syscall6(SYS_THREAD_SELF,0,0,0,0,0,0);
+}
+
+long srv_thread_suspend_enable(void) {
+    return srv_syscall6(SYS_THREAD_CONTEXT, SRV_THREAD_CONTEXT_ENABLE, 0, 0, 0, 0, 0);
+}
+
+long srv_thread_suspend_request(uint64_t tid) {
+    return srv_syscall6(SYS_THREAD_CONTEXT, SRV_THREAD_CONTEXT_REQUEST, (long)tid, 0, 0, 0, 0);
+}
+
+long srv_thread_suspend_snapshot(uint64_t ticket, struct srv_thread_context_v1 *out) {
+    return srv_syscall6(SYS_THREAD_CONTEXT, SRV_THREAD_CONTEXT_SNAPSHOT, (long)ticket,
+                        (long)out, sizeof(*out), 0, 0);
+}
+
+long srv_thread_suspend_resume(uint64_t ticket) {
+    return srv_syscall6(SYS_THREAD_CONTEXT, SRV_THREAD_CONTEXT_RESUME, (long)ticket, 0, 0, 0, 0);
+}
+
+long srv_thread_suspend_cancel(uint64_t ticket) {
+    return srv_syscall6(SYS_THREAD_CONTEXT, SRV_THREAD_CONTEXT_CANCEL, (long)ticket, 0, 0, 0, 0);
 }
 
 long srv_thread_detach(uint64_t tid) {

@@ -72,6 +72,8 @@ struct thread {
     /* Retained across wake-to-READY, cleared before this continuation runs.
      * Distinguishes a parked syscall from arbitrary preempted safe work. */
     struct scheduler_wait_queue *memory_park_queue;
+    bool thread_context_wait;
+    bool thread_context_held;
     uint64_t blocked_deadline_ticks;
     uint64_t switches;
     uint64_t sampled_ticks;
@@ -262,7 +264,7 @@ static void io_gate_leave(struct thread *thread) {
  * has already excluded this continuation. This reserves a quiescent turn; it
  * never makes an unsafe thread eligible while ownership is active. */
 static void io_ready_request(struct thread *thread) {
-    if(io_services_enabled && thread->state==THREAD_READY &&
+    if(io_services_enabled && thread->state==THREAD_READY && !thread->thread_context_held &&
        (!io_depth || thread!=thread_at(io_owner)) &&
        (thread->user_context ? !thread->io_user_safe : !thread->io_eligible))
         io_gate_request(thread);
@@ -502,6 +504,10 @@ static bool io_thread_allowed(uint64_t index) {
         if(thread->trace.active) {thread->trace.out.exclusions++;thread->trace.exclusions++;}
     }
     return allowed;
+}
+
+static bool thread_run_allowed(uint64_t index) {
+    return !thread_at(index)->thread_context_held && io_thread_allowed(index);
 }
 
 void scheduler_enable_io_services(void) {
@@ -868,7 +874,7 @@ static bool has_ready_thread_except(uint64_t skipped_index) {
         /* A retired service may already have released its callback context. */
         if (i != skipped_index &&
             (thread_at(i)->state == THREAD_READY || thread_at(i)->state == THREAD_RUNNING) &&
-            io_thread_allowed(i)) {
+            thread_run_allowed(i)) {
             return true;
         }
     }
@@ -881,6 +887,8 @@ static void scheduler_trampoline(void) {
     struct thread *thread = thread_at(current_thread);
     thread->entry(thread->arg);
     io_gate_leave(thread);
+    thread->thread_context_wait = false;
+    thread->thread_context_held = false;
     thread->state = THREAD_DEAD;
 
     for (;;) {
@@ -892,6 +900,8 @@ void scheduler_init(void) {
     for (uint64_t i = 0; i < thread_capacity; i++) {
         thread_at(i)->state = THREAD_UNUSED;
         thread_at(i)->io_gate_waiting=false;
+        thread_at(i)->thread_context_wait = false;
+        thread_at(i)->thread_context_held = false;
     }
     io_gate_pending=io_gate_cursor=0;io_private_image=NULL;
 
@@ -1066,11 +1076,12 @@ static uint64_t next_ready_thread(uint64_t old_index) {
         if (candidate != old_index && thread_at(candidate)->state == THREAD_RUNNING) {
             thread_at(candidate)->state = THREAD_READY;
         }
-        if (candidate!=idle_thread && thread_at(candidate)->state == THREAD_READY && io_thread_allowed(candidate))
+        if (candidate!=idle_thread && thread_at(candidate)->state == THREAD_READY && thread_run_allowed(candidate))
             return candidate;
     }
     /* Idle is a fallback, never a peer that steals a runnable worker's turn. */
-    if(old_index!=idle_thread && thread_at(old_index)->state==THREAD_RUNNING) return old_index;
+    if(old_index!=idle_thread && thread_at(old_index)->state==THREAD_RUNNING &&
+       !thread_at(old_index)->thread_context_held) return old_index;
     if(idle_thread<thread_capacity &&
        (thread_at(idle_thread)->state==THREAD_READY || thread_at(idle_thread)->state==THREAD_RUNNING)) return idle_thread;
     return old_index;
@@ -1082,6 +1093,70 @@ static uint64_t identity_index(uint64_t identity) {
         if(thread_at(i)->identity==identity)return i;
     return thread_capacity;
 }
+
+bool scheduler_thread_context_hold(void *process, void *worker,
+    uint64_t image, uint64_t identity, bool current) {
+    uint64_t flags = irq_save();
+    bool held = false;
+    if ((flags & (1ull << 9)) || !initialized || switching || io_depth ||
+        !process || !image || !identity || current_thread >= thread_capacity)
+        goto done;
+
+    struct thread *caller = thread_at(current_thread);
+    if (caller->state != THREAD_RUNNING || !caller->identity ||
+        caller->user_context != process || caller->image_generation != image ||
+        caller->account_user || caller->process_entry_pending || caller->thread_context_held ||
+        !caller->user_fpu || !caller->address_space ||
+        caller->address_space != vmm_current_address_space())
+        goto done;
+
+    uint64_t index = identity_index(identity);
+    if (index >= thread_capacity || (index == current_thread) != current) goto done;
+    struct thread *target = thread_at(index);
+    if (target->user_context != process || target->user_thread_context != worker ||
+        target->image_generation != image || target->address_space != caller->address_space ||
+        target->account_user || target->process_entry_pending || !target->user_fpu ||
+        target->thread_context_held)
+        goto done;
+
+    if (current) {
+        if (caller->io_user_safe || !has_ready_thread_except(current_thread)) goto done;
+    } else {
+        if ((target->state != THREAD_READY && target->state != THREAD_BLOCKED) ||
+            !target->thread_context_wait || !target->memory_park_queue ||
+            !target->io_user_safe || target->resume_address_space != target->address_space)
+            goto done;
+        struct scheduler_wait_queue *expected =
+            target->state == THREAD_BLOCKED ? target->memory_park_queue : NULL;
+        if (target->blocked_queue != expected) goto done;
+    }
+
+    /* A held READY thread must not reserve an I/O handoff it cannot take.
+     * Release reinstates ordinary eligibility before it may run again. */
+    io_gate_leave(target);
+    target->thread_context_held = true;
+    held = true;
+done:
+    irq_restore(flags);
+    return held;
+}
+
+void scheduler_thread_context_release(void *process, uint64_t image, uint64_t identity) {
+    uint64_t flags = irq_save();
+    if (initialized && process && image) {
+        for (uint64_t i = 0; i < thread_capacity; i++) {
+            struct thread *thread = thread_at(i);
+            if (thread->user_context != process || thread->image_generation != image ||
+                (identity && thread->identity != identity) || !thread->thread_context_held)
+                continue;
+            thread->thread_context_held = false;
+            io_ready_request(thread);
+            if (identity) break;
+        }
+    }
+    irq_restore(flags);
+}
+
 bool scheduler_service_pair_quarantined(uint64_t caller,uint64_t peer) {
     uint64_t flags=irq_save(),a=identity_index(caller),b=identity_index(peer);
     bool ok=initialized && a<thread_capacity && b<thread_capacity && a!=b &&
@@ -1131,7 +1206,7 @@ static void yield_to(uint64_t preferred) {
 
     uint64_t old_index = current_thread;
     uint64_t next_index = preferred<thread_capacity && preferred!=old_index &&
-        thread_at(preferred)->state==THREAD_READY && io_thread_allowed(preferred)
+        thread_at(preferred)->state==THREAD_READY && thread_run_allowed(preferred)
         ? preferred : next_ready_thread(old_index);
 
     /* A request is satisfied by a turn with no owner, including ordinary
@@ -1144,6 +1219,7 @@ static void yield_to(uint64_t preferred) {
 
     if (next_index == old_index) {
         thread_at(old_index)->memory_park_queue=NULL;
+        thread_at(old_index)->thread_context_wait=false;
         capture_gate_state(thread_at(old_index),0);
         if(thread_at(old_index)->trace.active)trace_run(thread_at(old_index),timer_monotonic_us());
         irq_restore(flags);
@@ -1168,6 +1244,7 @@ static void yield_to(uint64_t preferred) {
     capture_gate_state(next,0);
     if(next->trace.active)trace_run(next,timer_monotonic_us());
     next->memory_park_queue=NULL;
+    next->thread_context_wait=false;
     next->state = THREAD_RUNNING;
     next->switches++;
     context_switches++;
@@ -1203,8 +1280,11 @@ void scheduler_exit_current(void) {
         }
     }
 
-    io_gate_leave(thread_at(current_thread));
-    thread_at(current_thread)->state = THREAD_DEAD;
+    struct thread *thread = thread_at(current_thread);
+    io_gate_leave(thread);
+    thread->thread_context_wait = false;
+    thread->thread_context_held = false;
+    thread->state = THREAD_DEAD;
     for (;;) {
         scheduler_yield();
         __asm__ volatile ("hlt");
@@ -1228,6 +1308,8 @@ void scheduler_kill_user_threads(void *process, void *except_user_thread_context
         }
         fpu_invalidate_user_trap(&thread->kernel_fpu);
         detach_wait(thread);io_gate_leave(thread);
+        thread->thread_context_wait = false;
+        thread->thread_context_held = false;
         if(i==current_thread) account_current_at(timer_monotonic_us());
         thread->account_user=false;
         thread->user_context = NULL;
@@ -1243,10 +1325,9 @@ void scheduler_kill_user_threads(void *process, void *except_user_thread_context
     irq_restore(flags);
 }
 
-bool scheduler_wait_timeout(struct scheduler_wait_queue *queue,
-    scheduler_wait_condition_fn condition,
-    void *arg,
-    uint64_t deadline_ticks) {
+static bool wait_timeout(struct scheduler_wait_queue *queue,
+    scheduler_wait_condition_fn condition, void *arg, uint64_t deadline_ticks,
+    bool thread_context_wait) {
     if (!initialized || queue == NULL || condition == NULL) {
         return false;
     }
@@ -1272,12 +1353,25 @@ bool scheduler_wait_timeout(struct scheduler_wait_queue *queue,
     thread->state = THREAD_BLOCKED;
     thread->blocked_queue = queue;
     thread->memory_park_queue = queue;
+    thread->thread_context_wait = thread_context_wait && thread->user_context &&
+        !thread->account_user && thread->io_user_safe &&
+        thread->address_space == vmm_current_address_space();
     thread->blocked_deadline_ticks = deadline_ticks;
     queue->waiters++;
     irq_restore(flags);
 
     scheduler_yield();
     return true;
+}
+
+bool scheduler_wait_timeout(struct scheduler_wait_queue *queue,
+    scheduler_wait_condition_fn condition, void *arg, uint64_t deadline_ticks) {
+    return wait_timeout(queue, condition, arg, deadline_ticks, false);
+}
+
+bool scheduler_wait_timeout_thread_context(struct scheduler_wait_queue *queue,
+    scheduler_wait_condition_fn condition, void *arg, uint64_t deadline_ticks) {
+    return wait_timeout(queue, condition, arg, deadline_ticks, true);
 }
 
 bool scheduler_wait(struct scheduler_wait_queue *queue,
@@ -1391,6 +1485,8 @@ static void bind_user_context(void *process,uint64_t address_space,uint64_t kern
     account_current_at(timer_monotonic_us());
     thread->account_user=false;
     thread->process_entry_pending=false;
+    thread->thread_context_wait = false;
+    thread->thread_context_held = false;
     thread->user_context = process;
     thread->user_thread_context = NULL;
     thread->io_user_safe = false;
@@ -1451,6 +1547,8 @@ static void clear_user_context(bool atomic) {
     account_current_at(timer_monotonic_us());
     thread->account_user=false;
     thread->process_entry_pending=false;
+    thread->thread_context_wait = false;
+    thread->thread_context_held = false;
     thread->user_context = NULL;
     thread->io_user_safe = false;
     thread->user_thread_context = NULL;

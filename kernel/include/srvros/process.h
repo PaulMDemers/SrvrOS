@@ -59,6 +59,11 @@ struct process_credentials process_get_credentials(const struct process *process
 int64_t process_drop_credentials(uint64_t uid, uint64_t gid);
 int64_t process_drop_credentials_terminal(uint64_t uid, uint64_t gid);
 struct isr_frame;
+/* Dedicated same-image runtime suspension, separate from signal admission. */
+int64_t process_thread_context_control(uint64_t operation,uint64_t value,void *output,
+    bool (*copyout)(void *,const void *,uint64_t));
+void process_thread_context_wait_entry(const struct isr_frame *frame);
+void process_thread_context_user_return(const struct isr_frame *frame);
 int64_t process_fork(const struct isr_frame *frame);
 struct scheduler_wait_queue;
 

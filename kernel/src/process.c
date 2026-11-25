@@ -24,6 +24,7 @@
 #include <srvros/pty.h>
 #include <srvros/scheduler.h>
 #include <srvros/syscall_numbers.h>
+#include <srvros/thread_context.h>
 #include <srvros/timer.h>
 #include <srvros/vfs.h>
 #include <srvros/vfs_namespace.h>
@@ -83,6 +84,7 @@ _Static_assert(sizeof(struct isr_frame)==176 && offsetof(struct isr_frame,rip)==
 #define PROCESS_PIPE_CAPACITY (64 * 1024)
 #define PROCESS_STDIO_CLOSED_FD (-2)
 #define PROCESS_MAX_USER_THREADS 8
+#define PROCESS_CONTEXT_PEERS (PROCESS_MAX_USER_THREADS + 1)
 #define PROCESS_MAX_FUTEXES 64
 #define PROCESS_EXIT_STATUS_CACHE 128
 
@@ -111,6 +113,28 @@ struct process_mmap_region {
 };
 
 struct process;
+
+enum process_context_phase {
+    PROCESS_CONTEXT_FREE,
+    PROCESS_CONTEXT_REQUESTED,
+    PROCESS_CONTEXT_HELD,
+    PROCESS_CONTEXT_RETIRED,
+};
+
+struct process_context_request {
+    enum process_context_phase phase;
+    uint64_t ticket;
+    uint64_t requester_tid;
+    uint64_t requester_identity;
+    uint64_t target_tid;
+    uint64_t target_identity;
+    struct srv_thread_context_v1 snapshot;
+};
+
+struct process_context_wait {
+    uint64_t identity;
+    struct srv_thread_context_v1 snapshot;
+};
 
 struct process_user_thread {
     bool used;
@@ -300,6 +324,9 @@ struct process {
     uint64_t mmap_next;
     struct process_user_thread user_threads[PROCESS_MAX_USER_THREADS];
     uint64_t next_thread_id;
+    bool thread_context_enabled;
+    struct process_context_request context_requests[PROCESS_CONTEXT_PEERS];
+    struct process_context_wait context_waits[PROCESS_CONTEXT_PEERS];
     struct scheduler_wait_queue thread_wait_queue;
 };
 
@@ -473,7 +500,10 @@ static bool process_signal_records_active(const struct process *process) {
         if(process->user_threads[i].signal_state.stack.depth) return true;
     return false;
 }
+static void process_context_retire_image(struct process *process);
+
 static void process_signal_retire_image(struct process *process) {
+    process_context_retire_image(process);
     process_signal_clear_records(process);
     process->signal_catch_mask &= ~(1ull<<SRV_SIGNAL_USR1);
     process->usr1_action=(struct signal_action_descriptor){
@@ -1150,6 +1180,7 @@ static void process_apply_signal_defaults(struct process *process, uint64_t sign
 }
 
 static void process_wake_for_signal(struct process *process) {
+    if (process && process->killed) process_context_retire_image(process);
     net_process_wake(process);
     scheduler_wake_all(&process_wait_queue);
     scheduler_wake_all(&pipe_wait_queue);
@@ -4366,6 +4397,8 @@ static struct process_user_thread *process_find_user_thread(struct process *proc
     return NULL;
 }
 
+#include "process_thread_context.inc"
+
 static bool process_user_thread_done(void *arg) {
     struct process_user_thread *thread = arg;
     return thread == NULL ||
@@ -4512,6 +4545,7 @@ void process_thread_exit(uint64_t value) {
          * the user thread retires here; exited joinable slots do not keep the
          * process alive. The initial return value is not a process status. */
         (void)process_irq_save();
+        if (!process_context_retire_thread(process, 1)) process_exit(134);
         scheduler_invalidate_current_user_trap();
         process->main_signal_state=(struct signal_thread_state){0};
         process->main_thread_return_value = value;
@@ -4531,6 +4565,7 @@ void process_thread_exit(uint64_t value) {
     }
 
     (void)process_irq_save();
+    if (!process_context_retire_thread(thread->owner, thread->tid)) process_exit(134);
     thread->signal_state=(struct signal_thread_state){0};
     thread->return_value = value;
     thread->active = false;
@@ -4793,9 +4828,10 @@ int64_t process_futex_wait(uint32_t *address, uint32_t expected, uint64_t timeou
         if (timeout_ticks != 0 && timer_ticks() - start_ticks >= timeout_ticks) {
             result = -110; break;
         }
-        if (!scheduler_wait_timeout(&futex->wait_queue, process_futex_wait_ready, &wait, deadline_ticks)) {
-            scheduler_yield();
-        }
+        bool waited = process_context_has_wait_snapshot(process) ?
+            scheduler_wait_timeout_thread_context(&futex->wait_queue, process_futex_wait_ready, &wait, deadline_ticks) :
+            scheduler_wait_timeout(&futex->wait_queue, process_futex_wait_ready, &wait, deadline_ticks);
+        if (!waited) scheduler_yield();
     }
     flags = process_irq_save();
     futex->active_waits--;
@@ -9169,6 +9205,7 @@ void process_exit(uint64_t status) {
     }
 
     scheduler_invalidate_current_user_trap();
+    process_context_retire_image(process);
     process_signal_clear_records(process);
     user_scope_detach(process);
     struct process_user_thread *thread = process_current_user_thread();

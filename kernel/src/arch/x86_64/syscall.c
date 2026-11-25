@@ -5,6 +5,7 @@
 #include <srvros/file_stream_kernel.h>
 #include <srvros/file_verify_kernel.h>
 #include <srvros/mount_snapshot.h>
+#include <srvros/thread_context.h>
 #include <srvros/exfat_stream.h>
 #include <srvros/path_limits.h>
 #include <srvros/devices.h>
@@ -262,6 +263,33 @@ bool syscall_signal_copy_input(void *out,uint64_t address,size_t length) {
 static bool copy_to_user(void *destination, const void *source, uint64_t length) {
     return copy_user_bytes((void *)source, destination, length, true);
 }
+
+#if !defined(SRVROS_SIGNAL_PUBLIC_GUEST_TEST) && !defined(SRVROS_SIGNAL_EXPERIMENTAL_INFO)
+/* Check the complete extent before publishing any bytes. Nested copy_to_user
+ * retains this IRQ exclusion across both pages of a crossing output. */
+static bool thread_context_copyout(void *destination, const void *source, uint64_t length) {
+    if (length != sizeof(struct srv_thread_context_v1)) return false;
+    uint64_t irq = irq_save();
+    bool copied = user_buffer_ok(destination, length, true) &&
+        copy_to_user(destination, source, length);
+    irq_restore(irq);
+    return copied;
+}
+
+static int64_t syscall_thread_context(const struct isr_frame *frame) {
+    if (frame->rdi > SRV_THREAD_CONTEXT_CANCEL || frame->r8 || frame->r9)
+        return SRV_ERR_INVAL;
+    if (frame->rdi == SRV_THREAD_CONTEXT_SNAPSHOT) {
+        if (frame->rcx != sizeof(struct srv_thread_context_v1)) return SRV_ERR_INVAL;
+        if (!frame->rdx) return SRV_ERR_FAULT;
+    } else if (frame->rdx || frame->rcx ||
+               (frame->rdi == SRV_THREAD_CONTEXT_ENABLE && frame->rsi)) {
+        return SRV_ERR_INVAL;
+    }
+    return process_thread_context_control(frame->rdi, frame->rsi,
+        (void *)(uintptr_t)frame->rdx, thread_context_copyout);
+}
+#endif
 
 static uint64_t min_u64(uint64_t a, uint64_t b) {
     return a < b ? a : b;
@@ -4628,6 +4656,11 @@ static void syscall_dispatch_impl(struct isr_frame *frame) {
     case SYS_USAGE:
         frame->rax=(uint64_t)syscall_usage((int64_t)frame->rdi,(struct srv_usage *)frame->rsi,frame->rdx);
         return;
+#if !defined(SRVROS_SIGNAL_PUBLIC_GUEST_TEST) && !defined(SRVROS_SIGNAL_EXPERIMENTAL_INFO)
+    case SYS_THREAD_CONTEXT:
+        frame->rax = (uint64_t)syscall_thread_context(frame);
+        return;
+#endif
     case SYS_THREAD_SIGNAL:
         frame->rax = (uint64_t)process_thread_signal(frame->rdi,frame->rsi);
         return;
@@ -4740,6 +4773,12 @@ void syscall_dispatch(struct isr_frame *frame) {
         frame->rax=(uint64_t)SRV_ERR_PERM;
         return;
     }
+#if defined(SRVROS_SIGNAL_PUBLIC_GUEST_TEST) || defined(SRVROS_SIGNAL_EXPERIMENTAL_INFO)
+    if (frame->rax == SYS_THREAD_CONTEXT) {
+        frame->rax = (uint64_t)SRV_ERR_NOTSUP;
+        return;
+    }
+#endif
 #ifdef SRVROS_SIGNAL_EXPERIMENTAL_INFO
     /* Unsupported extensions must not wait for namespace I/O ownership. */
     if(frame->rax==SYS_SESSION_SCOPE || frame->rax==SYS_FILE_STREAM || frame->rax==SYS_FILE_VERIFY ||

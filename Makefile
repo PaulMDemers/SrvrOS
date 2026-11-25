@@ -358,7 +358,7 @@ USER_CRT0_OBJ := build/userspace/lib/crt0.S.o
 USER_LIB_A := build/userspace/lib/libsrvros.a
 USER_SYSROOT := build/sysroot/srvros
 USER_SYSROOT_HEADERS := $(shell find shared/include userspace/lib/include -type f 2>/dev/null | LC_ALL=C sort)
-KERNEL_HEADERS := $(shell find shared/include kernel/include -type f 2>/dev/null | LC_ALL=C sort) $(wildcard kernel/src/process_private_*.inc kernel/src/launch_gate_trace.inc)
+KERNEL_HEADERS := $(shell find shared/include kernel/include -type f 2>/dev/null | LC_ALL=C sort) $(wildcard kernel/src/process_private_*.inc kernel/src/launch_gate_trace.inc) kernel/src/process_thread_context.inc
 
 KERNEL_C := $(shell find kernel/src -type f -name '*.c' 2>/dev/null | LC_ALL=C sort)
 KERNEL_S := $(shell find kernel/src -type f -name '*.S' 2>/dev/null | LC_ALL=C sort)
@@ -2119,6 +2119,14 @@ build/tests/serial-host$(HOST_EXE): tools/test_serial.c kernel/src/arch/x86_64/s
 test-core: test-latency test-workqueue test-serial
 
 .PHONY: test-io-scheduler
+test-core: test-thread-context-control
+.PHONY: test-thread-context-control
+test-thread-context-control: build/tests/thread-context-control-host$(HOST_EXE)
+	$<
+build/tests/thread-context-control-host$(HOST_EXE): tools/test_thread_context_control.c kernel/src/process_thread_context.inc kernel/src/arch/x86_64/signal_context.c $(KERNEL_HEADERS)
+	mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -I shared/include -I kernel/include tools/test_thread_context_control.c kernel/src/arch/x86_64/signal_context.c -o $@
+
 test-io-scheduler: build/tests/io-scheduler-host$(HOST_EXE) build/tests/io-sync-gate-host$(HOST_EXE)
 	$<
 	build/tests/io-sync-gate-host$(HOST_EXE)
