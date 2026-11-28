@@ -39,7 +39,7 @@ fn sharedGuid(index: u8) efi.Guid {
 
 fn inventory(_: *efi.tables.BootServices, out: *audit.Encoder, _: anytype) !void {
     try out.inventory(0xa0000000);
-    try out.gop(2, 0xa0100000, 0x420000, 1408, true);
+    try out.gop(2, 0xa0000000, 0x420000, 1408, true);
     for (1..25) |handle| {
         for (0..26) |index| {
             const id = sharedGuid(@intCast(index));
@@ -64,6 +64,8 @@ fn inventory(_: *efi.tables.BootServices, out: *audit.Encoder, _: anytype) !void
         .data = 4,
         .callbacks = .{ 0x1000, 0x1100, 0x1200 },
     } } });
+    const sample = [_]u32{ 0xc0000018, 0x98004400, 0x1600, 0, 0, 0x055502ff };
+    try out.panel(.{ .observed = .{ sample, sample } });
     try out.complete(24, 1);
 }
 

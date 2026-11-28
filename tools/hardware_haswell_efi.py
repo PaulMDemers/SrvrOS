@@ -8,7 +8,7 @@ import struct
 import uuid
 import zlib
 
-PREFIXES = {version: f"SRVROS-HSW-EFI-V{version}" for version in (1, 2, 3, 4)}
+PREFIXES = {version: f"SRVROS-HSW-EFI-V{version}" for version in range(1, 6)}
 ESP_NAME = "HSW-EFI.LOG"
 CAPACITY = 4096
 PCI_IO = "4cf5b200-68b8-4ca5-9eec-b23e3f50029a"
@@ -22,9 +22,11 @@ PHASES = dict(enumerate(("pci-handles", "pci-open", "pci-location", "pci-identit
                         "protocol-list", "protocol-inventory", "protocol-opens", "receipt"), 1))
 CODES = dict(enumerate(("efi-service", "missing-interface", "limit", "duplicate",
                        "invalid-field", "receipt-full"), 1))
+PANEL_WORDS = ("edp_config", "control", "stride", "surf", "live", "source")
+PANEL_BASELINE = (0xc0000018, 0x98004400, 0x1600, 0, 0, 0x055502ff)
 
 
-def seed(release, nonce, *, version=4):
+def seed(release, nonce, *, version=5):
     if (version not in PREFIXES or not re.fullmatch(r"[0-9a-f]{16}", release) or
             not re.fullmatch(r"[0-9a-f]{32}", nonce)):
         raise ValueError("Invalid EFI inventory release or nonce")
@@ -55,18 +57,19 @@ def compact_rows(framed, version):
     kind, = read("B")
     encoded_bytes = end + 4
     if kind == 0 and cursor == end:
-        return ["absent"], encoded_bytes, None
+        return ["absent"], encoded_bytes, None, None
     if kind == 1:
         phase, code, status = read("BBQ")
         if cursor != end:
             raise ValueError("Trailing compact EFI failure data")
-        return [f"unavailable {phase:02x} {code:02x} {status:016x}"], encoded_bytes, None
+        return [f"unavailable {phase:02x} {code:02x} {status:016x}"], encoded_bytes, None, None
     if kind != 2:
         raise ValueError("Invalid compact EFI inventory kind")
     aperture, = read("Q")
     rows = [f"igd {aperture:x}"]
     guids, guid_set, used = [], set(), set()
     core = None
+    panel = None
 
     def ref(index):
         if index >= len(guids):
@@ -76,7 +79,7 @@ def compact_rows(framed, version):
 
     while cursor < end:
         tag, = read("B")
-        if core is not None and tag != 0x15:
+        if core is not None and not (tag == 0x15 or (tag == 0x17 and panel is None and version == 5)):
             raise ValueError("CoreEG2 record must precede inventory completion")
         if tag == 0x10:
             guid, = read("16s")
@@ -101,8 +104,8 @@ def compact_rows(framed, version):
             if cursor != end or len(used) != len(guids):
                 raise ValueError("Invalid compact EFI inventory completion")
             rows.append(f"complete {handles} {gops}")
-            return rows, encoded_bytes, core
-        elif tag == 0x16 and version == 4:
+            return rows, encoded_bytes, core, panel
+        elif tag == 0x16 and version >= 4:
             state, = read("B")
             status = {0: "not-observed", 1: "ambiguous", 2: "metadata-unavailable", 3: "observed"}.get(state)
             if status is None:
@@ -117,6 +120,18 @@ def compact_rows(framed, version):
                     raise ValueError("Invalid CoreEG2 image metadata")
                 core.update(code_type=code, data_type=data, binding_version=binding_version, image_size=size,
                             supported_rva=supported, start_rva=start, stop_rva=stop)
+        elif tag == 0x17 and version == 5 and core is not None:
+            state, = read("B")
+            status = {0: "precondition", 1: "read-failed", 2: "display-unqualified", 3: "observed"}.get(state)
+            if status is None:
+                raise ValueError("Invalid EFI panel state")
+            panel = {"status": status}
+            if state in (2, 3):
+                samples = (read("6I"), read("6I"))
+                if any(0xffffffff in sample for sample in samples) or (state == 3) != all(
+                        sample == PANEL_BASELINE for sample in samples):
+                    raise ValueError("Invalid EFI panel samples")
+                panel["samples"] = [dict(zip(PANEL_WORDS, sample)) for sample in samples]
         else:
             raise ValueError("Unknown compact EFI inventory tag")
     raise ValueError("Missing compact EFI inventory completion")
@@ -135,7 +150,7 @@ def decode(raw, release, nonce, *, version=None):
     result = {"release": release, "nonce": nonce, "version": version, "firmware_exclusion": "unverified"}
     core = None
     if version >= 3:
-        rows, used_bytes, core = compact_rows(raw[len(header):], version)
+        rows, used_bytes, core, panel = compact_rows(raw[len(header):], version)
         result["encoded_bytes"] = len(header) + used_bytes
     else:
         payload = raw[len(header):].rstrip(b"\0")
@@ -204,7 +219,7 @@ def decode(raw, release, nonce, *, version=None):
                 sum(other["protocol"] == record["protocol"] for other in opens) > 16
                 for record in opens)):
         raise ValueError("Inconsistent EFI inventory")
-    if version == 4:
+    if version >= 4:
         candidates = {row["agent"] for row in opens
                       if row["protocol"] == EG2_PRIVATE and row["controller"] == 1 and row["attributes"] & 0x10
                       and images.get(row["agent"]) == COREEG2_FILE}
@@ -214,8 +229,34 @@ def decode(raw, release, nonce, *, version=None):
                 (core["status"] == "observed" and DRIVER_BINDING not in protocols[core["agent"]])):
             raise ValueError("CoreEG2 record disagrees with observed EFI relationships")
         result["coreeg2"] = core
+    if version == 5:
+        if panel is None or (panel["status"] != "precondition" and (core["status"] != "observed" or not modes)):
+            raise ValueError("EFI panel receipt lacks its required context")
+        result["panel"] = panel
     return {**result, "status": "observed", "aperture": aperture, "protocols": protocols,
             "modes": modes, "opens": opens, "images": images}
+
+
+def compare_panel(efi, backing, wake):
+    """Compare the EFI and SrvrOS observations without granting exclusion."""
+    result = {"status": "unavailable", "firmware_exclusion": "unverified"}
+    panel = efi.get("panel", {}) if efi else {}
+    if (panel.get("status") != "observed" or not backing or backing.get("status") != "OBSERVED" or
+            len(backing["samples"]) != 2 or not wake or wake.get("status") != "VERIFIED" or
+            not 1 <= wake["frame_delta"] <= 8):
+        return result
+    keys = PANEL_WORDS[1:]  # The kernel's backing receipt records these five primary-A words.
+    before = panel["samples"][0]
+    for row in backing["samples"]:
+        after = row["endpoint"]
+        aperture = after["ap_hi"] << 32 | (after["ap_lo"] & ~15)
+        same = (all(before[key] == after[key] for key in keys) and aperture == efi["aperture"] and
+                (after["width"], after["height"]) == (1366, 768) and
+                any((mode["base"], mode["size"], mode["stride"] * 4) ==
+                    (after["pa"], after["span"], after["pitch"]) for mode in efi["modes"].values()))
+        if not same:
+            return {**result, "status": "changed"}
+    return {**result, "status": "matched", "post_exit_frame_delta": wake["frame_delta"]}
 
 
 if __name__ == "__main__":

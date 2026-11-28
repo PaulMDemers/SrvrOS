@@ -51,6 +51,12 @@ COMPACT = (struct.pack("<BQ", 2, 0xa0000000) +
            guid_record(PRIVATE) + b"\x11\x01\x01" +
            guid_record(efi.GOP) + b"\x11\x02\x02\x11\x03\x01\x14\x03\x01\x15\x03\x01")
 
+CORE_INVENTORY = (COMPACT[:-6] + guid_record(efi.EG2_PRIVATE) + b"\x11\x01\x03" +
+                  struct.pack("<BBBBBI", 0x12, 3, 3, 1, 16, 1) +
+                  guid_record(efi.DRIVER_BINDING) + b"\x11\x03\x04" +
+                  guid_record(efi.COREEG2_FILE) + b"\x14\x03\x05")
+CORE_BINDING = struct.pack("<BBBBBIIIII", 0x16, 3, 3, 3, 4, 0x10, 0x9000, 0x1000, 0x1100, 0x1200)
+
 
 class FirmwareInventoryTests(unittest.TestCase):
     def test_observation_never_supplies_firmware_authority(self):
@@ -131,23 +137,41 @@ class FirmwareInventoryTests(unittest.TestCase):
             efi.decode(valid, RELEASE, "a" * 32)
 
     def test_coreeg2_metadata_requires_matching_live_relationship(self):
-        body = (COMPACT[:-3] + guid_record(efi.EG2_PRIVATE) + b"\x11\x01\x03" +
-                struct.pack("<BBBBBI", 0x12, 3, 3, 1, 16, 1) +
-                guid_record(efi.DRIVER_BINDING) + b"\x11\x03\x04" +
-                guid_record(efi.COREEG2_FILE) + b"\x14\x03\x05")
-        # Replace the generic image row with the selected driver's file identity.
-        body = body.replace(b"\x14\x03\x01", b"")
-        qualified = struct.pack("<BBBBBIIIII", 0x16, 3, 3, 3, 4, 0x10, 0x9000, 0x1000, 0x1100, 0x1200)
         complete = COMPACT[-3:]
-        result = efi.decode(compact_packet(body + qualified + complete, version=4), RELEASE, NONCE)
+        result = efi.decode(compact_packet(CORE_INVENTORY + CORE_BINDING + complete, version=4), RELEASE, NONCE)
         self.assertEqual(result["coreeg2"]["stop_rva"], 0x1200)
         self.assertEqual(result["coreeg2"]["handoff"], "unverified")
         for row in (b"", b"\x16\x00", b"\x16\x01", b"\x16\x02\x04",
-                    qualified[:-4] + struct.pack("<I", 0x9000)):
+                    CORE_BINDING[:-4] + struct.pack("<I", 0x9000)):
             with self.subTest(row=row), self.assertRaises(ValueError):
-                efi.decode(compact_packet(body + row + complete, version=4), RELEASE, NONCE)
-        missing = efi.decode(compact_packet(body + b"\x16\x02\x03" + complete, version=4), RELEASE, NONCE)
+                efi.decode(compact_packet(CORE_INVENTORY + row + complete, version=4), RELEASE, NONCE)
+        missing = efi.decode(compact_packet(CORE_INVENTORY + b"\x16\x02\x03" + complete, version=4), RELEASE, NONCE)
         self.assertEqual(missing["coreeg2"]["status"], "metadata-unavailable")
+
+    def test_panel_bracket_compares_scanout_without_exclusion_authority(self):
+        words = struct.pack("<6I", *efi.PANEL_BASELINE)
+        before = (CORE_INVENTORY.replace(struct.pack("<Q", 0xa0100000), struct.pack("<Q", 0xa0000000)) +
+                  CORE_BINDING)
+        packet = compact_packet(before + b"\x17\x03" + words * 2 + COMPACT[-3:], version=5)
+        captured = efi.decode(packet, RELEASE, NONCE)
+        after = dict(captured["panel"]["samples"][0], ap_hi=0, ap_lo=0xa000000c,
+                     width=1366, height=768, pitch=5632, span=0x420000, pa=0xa0000000)
+        backing = dict(status="OBSERVED", samples=[dict(endpoint=dict(after)), dict(endpoint=after)])
+        wake = dict(status="VERIFIED", frame_delta=2)
+        self.assertEqual(efi.compare_panel(captured, backing, wake),
+                         dict(status="matched", post_exit_frame_delta=2, firmware_exclusion="unverified"))
+        after["surf"] = 0x1000
+        self.assertEqual(efi.compare_panel(captured, backing, wake)["status"], "changed")
+        wake["frame_delta"] = 0
+        self.assertEqual(efi.compare_panel(captured, backing, wake)["status"], "unavailable")
+        changed = struct.pack("<6I", 0, *efi.PANEL_BASELINE[1:])
+        for row in (b"", b"\x17\x03" + words + changed, b"\x17\x02" + words * 2,
+                    b"\x17\x00\x17\x00"):
+            with self.subTest(row=row), self.assertRaises(ValueError):
+                efi.decode(compact_packet(before + row + COMPACT[-3:], version=5), RELEASE, NONCE)
+        mismatch = efi.decode(compact_packet(before + b"\x17\x02" + words + changed + COMPACT[-3:], version=5),
+                              RELEASE, NONCE)
+        self.assertEqual(mismatch["panel"]["status"], "display-unqualified")
 
     def test_bios_reader_accepts_only_exact_snapshot_size(self):
         data = b"a" * bios.BIOS_SIZE

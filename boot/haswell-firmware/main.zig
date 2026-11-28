@@ -61,6 +61,16 @@ const Record = enum(u8) {
     image = 0x14,
     complete = 0x15,
     coreeg2 = 0x16,
+    panel = 0x17,
+};
+
+// The inherited eDP transcoder and primary A words used by the kernel probe.
+const panel_registers = [_]u64{ 0x7f008, 0x70180, 0x70188, 0x7019c, 0x701ac, 0x6001c };
+const Panel = union(enum(u8)) {
+    precondition: void = 0,
+    read_failed: void = 1,
+    display_unqualified: [2][panel_registers.len]u32 = 2,
+    observed: [2][panel_registers.len]u32 = 3,
 };
 
 pub const eg2_private: efi.Guid = .{
@@ -155,13 +165,25 @@ pub const Encoder = struct {
         }
     }
 
+    pub fn panel(self: *Encoder, record: Panel) !void {
+        try self.writer.writeAll(&.{ @intFromEnum(Record.panel), @intFromEnum(record) });
+        switch (record) {
+            .precondition, .read_failed => {},
+            .observed, .display_unqualified => |samples| for (samples) |sample| {
+                for (sample) |word| try self.writer.writeInt(u32, word, .little);
+            },
+        }
+    }
+
     pub fn complete(self: *Encoder, handles: u8, gops: u8) !void {
         try self.writer.writeAll(&.{ @intFromEnum(Record.complete), handles, gops });
     }
 };
 
 const Pci = extern struct {
-    before_config: [6]usize,
+    poll: [2]usize,
+    memory_read: *const fn (*Pci, u32, u8, u64, usize, *u32) callconv(cc) Status,
+    memory_write_and_io: [3]usize,
     config_read: *const fn (*Pci, u32, u32, usize, *u32) callconv(cc) Status,
     before_location: [7]usize,
     location: *const fn (*Pci, *usize, *usize, *usize, *usize) callconv(cc) Status,
@@ -181,6 +203,28 @@ const Pci = extern struct {
         return value;
     }
 };
+
+fn panelSnapshot(pci: *Pci, gops: usize) Panel {
+    if (gops == 0) return .precondition;
+    var diagnostic: Diagnostic = .{};
+    const bar = pci.read(0x10, &diagnostic) catch return .read_failed;
+    const high = pci.read(0x14, &diagnostic) catch return .read_failed;
+    const command = pci.read(4, &diagnostic) catch return .read_failed;
+    if (bar & 0x3fffff != 4 or bar & 0xffc00000 == 0 or high != 0 or command & 2 == 0)
+        return .precondition;
+
+    var samples: [2][panel_registers.len]u32 = undefined;
+    for (&samples) |*sample| {
+        for (panel_registers, sample) |offset, *word| {
+            if (pci.memory_read(pci, 2, 0, offset, 1, word) != .success or word.* == 0xffffffff)
+                return .read_failed;
+        }
+    }
+    const expected = [_]u32{ 0xc0000018, 0x98004400, 0x1600, 0, 0, 0x055502ff };
+    if (!std.mem.eql(u32, &samples[0], &expected) or !std.mem.eql(u32, &samples[1], &expected))
+        return .{ .display_unqualified = samples };
+    return .{ .observed = samples };
+}
 
 const DriverBinding = extern struct {
     callbacks: [3]usize,
@@ -415,7 +459,9 @@ fn capture(bs: *Services, out: *Encoder, diagnostic: *Diagnostic) !void {
     var index: usize = 1;
     while (index <= handles.count) : (index += 1) try writeProtocols(bs, &handles, index, out, &core, diagnostic);
     diagnostic.phase = .receipt;
-    try out.coreeg2(core.record(bs, &handles));
+    const binding = core.record(bs, &handles);
+    try out.coreeg2(binding);
+    try out.panel(if (binding == .observed) panelSnapshot(pci, gops) else .precondition);
     try out.complete(@intCast(handles.count), @intCast(gops));
 }
 
@@ -432,7 +478,7 @@ pub fn writeReceipt(bs: *Services, comptime collect: anytype) !void {
     const file = try root.open(path, .read_write, .{});
     defer file.close() catch {};
 
-    const prefix = "SRVROS-HSW-EFI-V4 ";
+    const prefix = "SRVROS-HSW-EFI-V5 ";
     const header_size = prefix.len + 16 + 1 + 32 + 1;
     var seed: [4097]u8 = undefined;
     if (try file.read(&seed) != 4096 or !std.mem.startsWith(u8, &seed, prefix) or

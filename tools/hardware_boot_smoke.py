@@ -21,7 +21,7 @@ from uefi_usb_smoke import default_ovmf_path, qmp_command, send_qmp_text, send_q
 HFW_PROFILES=tuple(f"ram-usb-v{i}-hfw-" for i in range(1,11))
 
 def verify_dense_efi_inventory(observation):
-    from hardware_haswell_efi import GOP, PCI_IO, CAPACITY, EG2_PRIVATE, COREEG2_FILE, DRIVER_BINDING
+    from hardware_haswell_efi import GOP, PCI_IO, CAPACITY, EG2_PRIVATE, COREEG2_FILE, DRIVER_BINDING, PANEL_WORDS, PANEL_BASELINE
 
     def guid(value):
         return f"{value:08x}-7654-3210-8000-010203040506"
@@ -36,11 +36,12 @@ def verify_dense_efi_inventory(observation):
     assert observation["status"] == "observed" and observation["firmware_exclusion"] == "unverified"
     assert observation["aperture"] == 0xa0000000 and observation["protocols"] == expected_protocols
     assert observation["opens"] == expected_opens
-    assert observation["modes"] == {2: dict(base=0xa0100000, size=0x420000, stride=1408, console=True)}
+    assert observation["modes"] == {2: dict(base=0xa0000000, size=0x420000, stride=1408, console=True)}
     assert observation["images"] == {3: guid(0x1003), 4: COREEG2_FILE}
     assert observation["coreeg2"] == dict(status="observed", handoff="unverified", agent=4,
                                          code_type=3, data_type=4, binding_version=0x10, image_size=0x9000,
                                          supported_rva=0x1000, start_rva=0x1100, stop_rva=0x1200)
+    assert observation["panel"] == dict(status="observed", samples=[dict(zip(PANEL_WORDS, PANEL_BASELINE))] * 2)
     assert 3800 <= observation["encoded_bytes"] <= CAPACITY
 
 def verify_http5_absent_radio(log):
@@ -374,14 +375,14 @@ def main():
     battery_filesystem=battery_smbus_files or battery_app_files or battery_load or bool(probe and manifest["config_version"].startswith("ram-usb-v38-"))
     battery_usb_write=bool(probe and manifest["config_version"].startswith("ram-usb-v36-"))
     battery_marker="battery-smbus-transitions-capture" if battery_smbus_transitions else "battery-home-work-capture" if battery_home_work else "battery-home-transitions-capture" if battery_home_transitions else "battery-home-desktop-capture" if battery_home_desktop else "battery-home-session-capture" if battery_home_session else "battery-home-capture" if battery_home else "battery-smbus-files-capture" if battery_smbus_files else "battery-smbus-capture" if battery_smbus else "battery-query-capture" if battery_query else "battery-controls-capture" if battery_controls else "battery-app-files-capture" if battery_app_files else "battery-load-capture" if battery_load else "battery-text-capture" if battery_text else "battery-desktop-capture" if battery_desktop else "battery-service-capture" if battery_service else "battery-transition-capture" if battery_transitions else "battery-capture"
-    aml_capture=bool(probe and manifest["config_version"].startswith("ram-usb-v24-"))
+    aml_capture=bool(probe and manifest["config_version"].startswith("ram-usb-v24-laptop-probe-"))
     scaled_desktop=retina_desktop or bool(desktop and manifest["config_version"].startswith(("ram-usb-v29-","ram-usb-v30-","ram-usb-v31-", "ram-usb-v36-", "ram-usb-v37-")))
     workspace=desktop or probe
     hsw_efi = boot.HSW_EFI_FILE in manifest["sha256"]
     efi_failure = args.haswell_efi_failure_fixture
     efi_dense = args.haswell_efi_dense_fixture
     if (efi_failure or efi_dense) and (not hsw_efi or not manifest["config_version"].startswith(boot.HSW_EFI_PROFILE)):
-        parser.error("EFI fixtures require a v23 Haswell EFI trial")
+        parser.error("EFI fixtures require a v24 Haswell EFI trial")
     if hsw_efi:
         from hardware_haswell_efi import decode, seed, ESP_NAME
         efi_version = next(version for version, prefix in enumerate(boot.HSW_EFI_PROFILES, 1)

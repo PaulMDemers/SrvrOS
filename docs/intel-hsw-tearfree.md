@@ -1421,3 +1421,30 @@ all seven diagnostic aliases retired. The firmware-exclusion gate refused
 with zero page initialization, PTE or PGA write attempts. Ubuntu returned
 with the one-shot consumed. The installed recovery and offline exFAT
 checks passed.
+
+##### Haswell EG2 ExitBootServices audit
+
+UEFIExtract selected the Air6,1 PCI-bound EG2 image by the live file GUID
+`77402340-a443-4b7e-9456-9589ffd5d7ba` from firmware `122.0.0.0.0`. It is
+an x64 EFI boot-service driver with image size `0x132c0`. The inspected
+image contains neither UEFI exit-event group GUID. The disassembly review
+located its Boot Services pointer and found no direct CreateEvent or
+CreateEventEx slot call or legacy exit-event immediate in `.text`. This
+leaves indirect registration and callbacks in other firmware images open.
+The conditional eDP AUX callback found in the Air7,2 image remains unverified
+on this Air6,1. [EFI event semantics](https://uefi.org/specs/UEFI/2.10_A/07_Services_Boot_Services.html#efi-boot-services-createevent) ·
+[EDK II event GUIDs](https://raw.githubusercontent.com/tianocore/edk2/master/MdePkg/Include/Guid/EventGroup.h) ·
+[Air7,2 PR301](https://github.com/PaulMDemers/SrvrOS/pull/301)
+
+The v24 boot collects a v5 receipt. After the exact GPU, CoreEG2 binding,
+GOP, BAR and PCI decode checks, the EFI helper reads six known eDP and
+primary A words through PCI I/O. It takes two samples and records a refusal
+or the qualified scanout. CoreEG2 stays attached. The helper registers no
+callbacks, invokes no driver callbacks and performs no GPU writes or GGTT
+slot reads. The unchanged kernel then checks Pipe A advances, the protected
+slots stay untouched, and completion-page ownership is refused.
+
+The host comparison uses the pre-exit scanout words, GOP descriptor and
+the matching post-exit kernel snapshot. Equivalent endpoints and post-exit
+frames establish inherited scanout at the sampling points. The comparison
+confers no callback-execution, continuous-display, requester or SMM proof.
