@@ -1140,6 +1140,15 @@ checkpoints, including the zero pre-Auth readback and matching timeout.
 All 720 existing workspace files matched. The private evidence archive
 is `evidence-0c65873e92283b28`.
 
+The next Netgear comparison starts from `34145d97` with main inspected
+at `b062ba18`. Only the first Auth transmit descriptor will change. Match
+the `rtw88` report-request bit and single captured report tag, then recompute
+its checksum. Keep DCI 10 Average TRB Length zero, the early endpoint setup,
+and all four 32 KiB receive requests. The native xHCI fixture will check
+all 48 descriptor bytes and verify the receive parser skips a firmware
+report ahead of the AP's Auth reply. The cold trace will record the safe
+descriptor fields and the USB outcome separately.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port

@@ -603,6 +603,12 @@ static void bu_model_station_receive(unsigned kind,unsigned ahead) {
            bu_model_read(BU_CR,1)==0xff);
     uint8_t *data=rx->buffer+(n%4)*BU_RX_BYTES;
     size_t actual=bu_model_air_frame(data,kind);
+    if(kind==1) {
+        /* A C2H record must never be treated as the AP's Auth reply. */
+        data[11]=0x10;
+        data[24+28]=13;
+        actual+=bu_model_air_frame(data+actual,kind);
+    }
     /* The AP can deliver the association reply and M1 in one USB completion. */
     if(kind==2)actual+=bu_model_air_frame(data+actual,3);
     bu_model.rx_cursor+=16;
@@ -634,7 +640,7 @@ static void bu_model_station_out(struct xhci_device *d,unsigned dci) {
         assert(context_read32(d->output_context,dci,4)==0);
         if(post==0) {
             static const uint8_t auth[48]={[0]=0x1e,[2]=0x30,[3]=0x84,[5]=0x12,[6]=8,[13]=5,
-                [28]=0x26,[29]=0x93,[33]=0x80};
+                [10]=0x08,[24]=0x04,[28]=0x2a,[29]=0x93,[33]=0x80};
             assert(!memcmp(data,auth,sizeof auth));
         }
         assert(data[3]==0x84 && data[5]==0x12 && data[6]==8 && data[13]==5 && data[33]==0x80);
@@ -924,4 +930,5 @@ static void test_rtl8822bu_firmware(const char *path,const char *phy_path,bool p
     if(passive)puts("rtl8822bu: PASS Netgear queue setup order, unavailable status, boundary drift and stuck initialization");
     if(passive)puts("rtl8822bu: PASS native association and WPA2, shared RX completion, bad MIC, stale EAPOL OUT and endpoint retirement");
     if(passive)puts("rtl8822bu: PASS Linux DCI 10 Average TRB Length, exact Auth descriptor, and context drift refusal");
+    if(passive)puts("rtl8822bu: PASS captured Linux Auth report fields and checksum, C2H filtering before Auth reply");
 }

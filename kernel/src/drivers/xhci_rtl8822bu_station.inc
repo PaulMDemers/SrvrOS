@@ -101,6 +101,11 @@ static bool bu_station_send(struct bu_upload *up,struct bu_rx *rx,enum rtl_cu_st
     tx[5]=key?7:0x12;
     tx[6]=8; /* 2.4 GHz legacy 1 Mbps rate table. */
     tx[13]=5; /* Use a fixed rate and disable fallback. */
+    if(type==RTL_CU_AUTH) {
+        /* Request the same report as Linux's first Auth in the USB capture. */
+        tx[10]=1u<<3; /* SPE_RPT, word 2 bit 19. */
+        tx[24]=0x04; /* Captured SW_DEFINE tag for this one-shot request. */
+    }
     if(key) {
         tx[36]=(uint8_t)(sta->sequence<<4);
         tx[37]=(uint8_t)(sta->sequence>>4);
@@ -111,6 +116,8 @@ static bool bu_station_send(struct bu_upload *up,struct bu_rx *rx,enum rtl_cu_st
     copy_bytes(tx+BU_DESC_BYTES,frame+32,length);
     rtl_cu_erase(frame,sizeof frame);
     bool sent=bu_post_out(up,ep,(unsigned)(length+BU_DESC_BYTES),true,"station");
+    if(type==RTL_CU_AUTH)console_printf("rtl8822bu-auth-descriptor: dci=%u bytes=%u report_byte=%x tag=%x checksum=%x\n",
+        (uint64_t)ep->dci,(uint64_t)(length+BU_DESC_BYTES),(uint64_t)tx[10],(uint64_t)tx[24],(uint64_t)checksum);
     if(!sent && type==RTL_CU_AUTH && d->bulk_pending) {
         up->trace_auth_stop=true;
         bu_station_trace_auth(up);
