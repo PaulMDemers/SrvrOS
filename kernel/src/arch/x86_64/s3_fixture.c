@@ -38,7 +38,7 @@ static void wake_patch(uint8_t *page, const uint8_t *field, uint64_t value, unsi
 /* Borrow only one writable alarm byte while both wake enables are off.
  * The seconds, minutes and hours timekeeping registers are never written. */
 struct s3_rtc_trace {
-    uint8_t second, minute, hour, base, post_base, wak_base;
+    uint8_t second, minute, hour, base, post_base, wak_base, access_base;
     unsigned wak_checkpoint;
     bool owned;
 };
@@ -71,7 +71,7 @@ static uint8_t rtc_next_base(uint8_t base) {
 }
 
 static uint8_t rtc_trace_value(const struct s3_rtc_trace *trace, unsigned stage) {
-    const uint8_t bases[] = {trace->base, trace->post_base, trace->wak_base};
+    const uint8_t bases[] = {trace->base, trace->post_base, trace->wak_base, trace->access_base};
     return bases[stage / 10] | (stage % 10);
 }
 
@@ -89,9 +89,11 @@ static bool rtc_trace_plan(struct s3_rtc_trace *trace, uint8_t salt) {
     if (original_base == trace->post_base) trace->post_base = rtc_next_base(trace->post_base);
     trace->wak_base = rtc_next_base(trace->post_base);
     if (original_base == trace->wak_base) trace->wak_base = rtc_next_base(trace->wak_base);
-    console_printf("s3-rtc: original_second=%x original_minute=%x original_hour=%x tag_base=%x post_tag_base=%x wak_tag_base=%x\n",
+    trace->access_base = rtc_next_base(trace->wak_base);
+    if (original_base == trace->access_base) trace->access_base = rtc_next_base(trace->access_base);
+    console_printf("s3-rtc: original_second=%x original_minute=%x original_hour=%x tag_base=%x post_tag_base=%x wak_tag_base=%x access_tag_base=%x\n",
         (uint64_t)trace->second, (uint64_t)trace->minute, (uint64_t)trace->hour, (uint64_t)trace->base,
-        (uint64_t)trace->post_base, (uint64_t)trace->wak_base);
+        (uint64_t)trace->post_base, (uint64_t)trace->wak_base, (uint64_t)trace->access_base);
     return true;
 }
 
@@ -106,12 +108,17 @@ static bool rtc_trace_begin(struct s3_rtc_trace *trace) {
     return rtc_alarm_read(1) == (trace->base | S3_RTC_QUIESCED);
 }
 
-static bool rtc_trace_step(struct s3_rtc_trace *trace, unsigned previous, unsigned stage) {
-    if (!trace->owned || previous >= stage || stage > S3_RTC_USB || !rtc_trace_idle(trace) ||
+static bool rtc_trace_replace(struct s3_rtc_trace *trace, unsigned previous, unsigned stage) {
+    if (!trace->owned || previous > S3_RTC_USB || stage > S3_RTC_USB || !rtc_trace_idle(trace) ||
         rtc_alarm_read(1) != rtc_trace_value(trace, previous)) return false;
+    if (previous == stage) return true;
     uint8_t value = rtc_trace_value(trace, stage);
     rtc_alarm_write_second(value);
     return rtc_alarm_read(1) == value;
+}
+
+static bool rtc_trace_step(struct s3_rtc_trace *trace, unsigned previous, unsigned stage) {
+    return previous < stage && rtc_trace_replace(trace, previous, stage);
 }
 
 static bool rtc_trace_restore(struct s3_rtc_trace *trace) {
@@ -120,7 +127,8 @@ static bool rtc_trace_restore(struct s3_rtc_trace *trace) {
     uint8_t second = rtc_alarm_read(1);
     if (second != trace->second) {
         uint8_t group = second & 0xf0;
-        if ((group != trace->base && group != trace->post_base && group != trace->wak_base) ||
+        if ((group != trace->base && group != trace->post_base && group != trace->wak_base &&
+             group != trace->access_base) ||
             (second & 15u) > 9) return false;
         rtc_alarm_write_second(trace->second);
         if (rtc_alarm_read(1) != trace->second) return false;
@@ -129,12 +137,14 @@ static bool rtc_trace_restore(struct s3_rtc_trace *trace) {
     return true;
 }
 
-_Static_assert(S3_RTC_WAK_DETAIL + PRO81_WAK_LOCK_REFUSED + 1 == S3_RTC_WAK_RETURN,
+_Static_assert(S3_RTC_WAK_DETAIL + PRO81_WAK_GRAPHICS_LID_ACCESS + 1 == S3_RTC_WAK_RETURN,
     "Apple wake checkpoints fit the RTC trace");
 
 static void rtc_trace_apple_wake(enum pro81_wake_checkpoint checkpoint) {
     unsigned stage = S3_RTC_WAK_DETAIL + checkpoint;
-    if (rtc_trace_step(&native_rtc_trace, native_rtc_trace.wak_checkpoint, stage))
+    /* AML can read, write and re-read the same register five times.
+     * Keep the exact last access without imposing numeric stage order. */
+    if (rtc_trace_replace(&native_rtc_trace, native_rtc_trace.wak_checkpoint, stage))
         native_rtc_trace.wak_checkpoint = stage;
 }
 
@@ -453,12 +463,19 @@ bool s3_q35_fixture(const struct limine_memmap_response *map) {
      * checkpoint after its own PCI recovery. */
     bool wak_group_seen = post_seen && bar_restored && rtc_trace_step(&rtc, S3_RTC_EHCI_READY,
         S3_RTC_WAK_DETAIL + PRO81_WAK_AML_ENTERED);
+    unsigned aml_enter = S3_RTC_WAK_DETAIL + PRO81_WAK_AML_ENTERED;
+    unsigned rcba_read = S3_RTC_WAK_DETAIL + PRO81_WAK_RCBA_READ;
+    unsigned rcba_write = S3_RTC_WAK_DETAIL + PRO81_WAK_RCBA_WRITE;
+    bool access_seen = wak_group_seen && rtc_trace_replace(&rtc, aml_enter, rcba_read) &&
+        rtc_trace_replace(&rtc, rcba_read, rcba_write) && rtc_trace_replace(&rtc, rcba_write, rcba_read) &&
+        rtc_trace_replace(&rtc, rcba_read, rcba_read);
     bool rtc_restored = rtc_trace_restore(&rtc);
     console_printf("s3-fixture: rtc_stack_marker=%u rtc_alarm_restored=%u\n",
         (uint64_t)stage_seen, (uint64_t)rtc_restored);
     console_printf("s3-fixture: rtc_post_group=%u\n", (uint64_t)post_seen);
     console_printf("s3-fixture: rtc_wak_group=%u\n", (uint64_t)wak_group_seen);
-    if (!woke || !stage_seen || !wak_group_seen || !rtc_restored) return false;
+    console_printf("s3-fixture: rtc_access_group=%u\n", (uint64_t)access_seen);
+    if (!woke || !stage_seen || !access_seen || !rtc_restored) return false;
     console_printf("q35-s3-usb: bar_restored=%u\n", (uint64_t)bar_restored);
     return bar_restored;
 }

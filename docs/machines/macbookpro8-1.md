@@ -1111,6 +1111,16 @@ native preboot RTC baseline and restored the original inactive alarm.
 The flash allocation check passed with 268 files and preserved all
 previous files. The known-good boot entry and Ubuntu default verified.
 
+The next diagnostic instruments only the captured Apple `_WAK(3)`
+execution. The MacBook uACPI adapter records RCBA region binding and
+register reads, writes and verification reads. It also records GNVS
+access, the firmware POST write, EC sleep-state write and readback,
+other EC reads, and the graphics lid-state access. The x86 RTC trace and
+Ubuntu decoder add a fourth decimal group in the same inactive alarm
+byte. Each access replaces the previous marker so repeated operations
+remain distinguishable from the AML return. The two flash reports,
+original alarm restore and exact-payload VM rehearsal remain required.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a

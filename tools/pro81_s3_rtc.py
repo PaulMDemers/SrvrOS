@@ -23,10 +23,14 @@ STAGES = (
     "apple-wak-entered", "wak-lpc-check", "wak-graphics-pci-check",
     "wak-graphics-nvs-check", "wak-global-lock-wait", "wak-global-lock-acquired",
     "wak-aml-entered", "wak-aml-returned", "wak-global-lock-released",
-    "wak-hardware-refused", "wak-global-lock-refused", "apple-wak-returned", "usb-workspace",
+    "wak-hardware-refused", "wak-global-lock-refused",
+    "wak-rcba-map", "wak-rcba-read", "wak-rcba-write", "wak-rcba-readback",
+    "wak-gnvs-access", "wak-post-write", "wak-ec-state-write", "wak-ec-state-readback",
+    "wak-ec-read", "wak-graphics-lid-access", "apple-wak-returned", "usb-workspace",
 )
 LEGACY_STAGES = STAGES[:8] + ("apple-wake-method", "usb-workspace")
-POST_STAGES = STAGES[:18] + ("apple-wak-returned", "usb-workspace")
+POST_STAGES = STAGES[:18] + STAGES[-2:]
+WAK_STAGES = STAGES[:28] + STAGES[-2:]
 RTC_CONTROL = Path("/proc/driver/rtc")
 WAKEALARM = Path("/sys/class/rtc/rtc0/wakealarm")
 
@@ -90,7 +94,8 @@ def restore_candidate(startup, release, before, after):
     plan = re.search(
         r"^s3-rtc: original_second=(0x[0-9a-f]+) original_minute=(0x[0-9a-f]+) "
         r"original_hour=(0x[0-9a-f]+) tag_base=(0x[0-9a-f]+)"
-        r"(?: post_tag_base=(0x[0-9a-f]+)(?: wak_tag_base=(0x[0-9a-f]+))?)?$", startup, re.M)
+        r"(?: post_tag_base=(0x[0-9a-f]+)(?: wak_tag_base=(0x[0-9a-f]+)"
+        r"(?: access_tag_base=(0x[0-9a-f]+))?)?)?$", startup, re.M)
     if not plan or before["enabled"] or before["pending"] or after["enabled"] or after["pending"]:
         return None
     second, minute, hour, base = (int(field, 16) for field in plan.groups()[:4])
@@ -122,6 +127,15 @@ def restore_candidate(startup, release, before, after):
         if wak_base != expected_wak:
             return None
         bases += (wak_base,)
+        names = WAK_STAGES
+    if plan[7] is not None:
+        access_base = int(plan[7], 16)
+        expected_access = next_base(wak_base)
+        if expected_access == original_base:
+            expected_access = next_base(expected_access)
+        if access_base != expected_access:
+            return None
+        bases += (access_base,)
         names = STAGES
     return names[10 * bases.index(group) + stage] if group in bases else None
 

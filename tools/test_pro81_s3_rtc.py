@@ -3,7 +3,7 @@ import unittest
 from unittest.mock import patch
 
 from pro81_s3_rtc import (
-    POST_STAGES, RTC_AIE_OFF, RTC_RD_TIME, RTC_WKALM_SET, STAGES, restore_candidate,
+    POST_STAGES, RTC_AIE_OFF, RTC_RD_TIME, RTC_WKALM_SET, STAGES, WAK_STAGES, restore_candidate,
     restore_inactive_alarm,
 )
 
@@ -31,13 +31,24 @@ class RtcTraceTests(unittest.TestCase):
 
     def test_wak_markers_have_distinct_decoding(self):
         report = self.report("tag_base=0x30 post_tag_base=0x40 wak_tag_base=0x50")
-        for offset, name in enumerate(STAGES):
+        for offset, name in enumerate(WAK_STAGES):
             with self.subTest(stage=name):
                 self.assertEqual(restore_candidate(report, self.release, self.before,
                                                        self.observed(30 + offset)), name)
         invalid = report.replace("wak_tag_base=0x50", "wak_tag_base=0x10")
         self.assertIsNone(restore_candidate(invalid, self.release, self.before, self.observed(51)))
         self.assertIsNone(restore_candidate(report, self.release, self.before, self.observed(21)))
+
+    def test_wak_access_markers_wrap_and_skip_original_alarm(self):
+        report = self.report("tag_base=0x30 post_tag_base=0x40 wak_tag_base=0x50 access_tag_base=0x20")
+        for second, name in zip((*range(30, 60), *range(20, 30)), STAGES, strict=True):
+            with self.subTest(stage=name):
+                self.assertEqual(restore_candidate(report, self.release, self.before,
+                                                       self.observed(second)), name)
+        invalid = report.replace("access_tag_base=0x20", "access_tag_base=0x10")
+        self.assertIsNone(restore_candidate(invalid, self.release, self.before, self.observed(25)))
+        for alarm in (self.before, self.observed(8), self.observed(25, enabled=True)):
+            self.assertIsNone(restore_candidate(report, self.release, self.before, alarm))
 
     def test_legacy_results_keep_their_old_meaning(self):
         report = self.report("tag_base=0x30")
