@@ -91,8 +91,11 @@ static bool bu_station_prime_rx(struct bu_rx *rx) {
 static bool bu_station_pre_auth_out(struct bu_upload *up,struct bu_rx *rx) {
     struct xhci_device *d=up->device;
     uint32_t wp=0,rp=0;
-    bool ready=!d->bulk_pending && bu_h2c_cursor(d,&wp,&rp) && wp==rp &&
-        wp==BU_H2C_START+2*sizeof bu_h2c_phydm && bu_station_prime_rx(rx);
+    /* After the initial drain the hardware can return both cursors to the
+     * configured queue start. Their validated equality proves it is empty. */
+    bool cursor_valid=!d->bulk_pending && bu_h2c_cursor(d,&wp,&rp);
+    bool empty=cursor_valid && wp==rp;
+    bool ready=empty && bu_station_prime_rx(rx);
     unsigned depth=rx->posted-rx->completed;
     uint8_t phydm[sizeof bu_h2c_phydm];
     copy_bytes(phydm,bu_h2c_phydm,sizeof phydm);
@@ -100,11 +103,11 @@ static bool bu_station_pre_auth_out(struct bu_upload *up,struct bu_rx *rx) {
     uint64_t start=timer_monotonic_us();
     bool sent=ready && bu_send(up,phydm,sizeof phydm,"pre-auth-control");
     rx->station->control_return_us=timer_monotonic_us();
-    console_printf("rtl8822bu-pre-auth-out: id=%x seq=%u dci=%u bytes=%u ready=%u wp=%x rp=%x rx_pending=%u usb=%u elapsed_us=%u cc=%u residue=%u pending=%u\n",
+    console_printf("rtl8822bu-pre-auth-out: id=%x seq=%u dci=%u bytes=%u ready=%u wp=%x rp=%x rx_pending=%u usb=%u elapsed_us=%u cc=%u residue=%u pending=%u cursor_valid=%u empty=%u\n",
         (uint64_t)phydm[2],(uint64_t)phydm[6],(uint64_t)up->out.dci,(uint64_t)(sizeof phydm+BU_DESC_BYTES),
         (uint64_t)ready,(uint64_t)wp,(uint64_t)rp,(uint64_t)depth,(uint64_t)sent,
         rx->station->control_return_us-start,(uint64_t)(ready?d->bulk_completion:0),
-        (uint64_t)(ready?d->bulk_remaining:0),(uint64_t)d->bulk_pending);
+        (uint64_t)(ready?d->bulk_remaining:0),(uint64_t)d->bulk_pending,(uint64_t)cursor_valid,(uint64_t)empty);
     return sent;
 }
 

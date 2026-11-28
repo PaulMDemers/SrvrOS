@@ -1253,6 +1253,14 @@ workspace exit and all seven journal checkpoints saved, and all 724
 pre-existing files matched. The private evidence archive is
 `evidence-3723c859ed91faa5`.
 
+The corrected comparison starts from `e6e41eb1` with main inspected
+at `b062ba18`. Scope is the pre-Auth H2C admission check and native xHCI
+fixture. After the earlier H2C drain, require matching validated cursors
+inside the configured queue. The observed queue start satisfies that
+check. Cover the physical cursor change plus busy and invalid queue
+rejections. Keep the control OUT, Auth descriptor, hub and RX depth
+as in the prior comparison.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
