@@ -1122,6 +1122,28 @@ rollback while a reader is live, restores the driver's scratch PTE and
 returns only the child. The shared path starts after the first scratch
 seed. The Air still needs a native handoff before that seed can run.
 
+The first-scratch follow-up starts at `595e376a` against main `b062ba18`.
+Air6,1 PR 567 remains separate. This work qualifies a separate permanent
+seed operation for an exact firmware alias already relinquished by the
+boot owner. The Broadwell one-page writer must keep the original
+framebuffer pinned and check the old PTE, requester retirement and
+producer exclusion before writing. It needs a native handoff supplying
+that proof before a physical scratch trial can be armed.
+
+The saved USB report for release `51daa3bdb7d9f457` confirms the Air
+candidate at slot 16385 still reads `0x8c001001`, matching the first pinned
+framebuffer page. The EFI import reports `grants=0`. The joined takeover
+now carries that exact type of alias across reset and panel restoration.
+It requires permanent relinquishment before seeding scratch and refuses
+the new path if the comparison or live ownership proof fails. The
+original framebuffer remains pinned throughout.
+
+All 368 host transfer cases passed. Q35 passed 147 scanout cases and 32
+joined takeover cases. The new positive cases seed scratch, bind a private
+page, and roll back to scratch. The refusal cases cover missing or lost
+relinquishment, a changed PTE, overlapping or mismatched backing and a
+stale translation. No Air trial was armed and Ubuntu stayed at 1% volume.
+
 Release `7508b67b55c47747` returned to GRUB on the Air. The offline USB
 check passed and found zero new sessions. The same release failed to reach
 SrvrOS in OVMF using this Air's installed Ubuntu shim and GRUB. The repaired

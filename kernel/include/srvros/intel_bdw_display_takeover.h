@@ -27,7 +27,9 @@ struct bdw_display_takeover_io {
     bool (*recover)(void *, const struct bdw_edp_source_image *, const struct bdw_flr_report *);
     /* Grant one exclusive candidate while dark, for this exact completed reset,
      * under its owner and CPU root and in a newer epoch. The takeover registers
-     * the address and calls page.read_pte while dark to verify exact vacancy.
+     * the address and calls page.read_pte while dark to verify exact vacancy
+     * or the known first-frame alias. A populated grant also requires a fresh
+     * permanent relinquishment proof after restoring the original display.
      * Keep both frames, the PTE alias and original backing pinned through
      * return or machine recovery. Keep published scratch pinned for the boot. */
     bool (*range)(void *, const struct bdw_edp_source_image *, const struct bdw_flr_report *,

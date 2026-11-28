@@ -371,6 +371,34 @@ PTE as the baseline for private bind and rollback. The zero check is a
 publication precondition. The current EFI sample still supplies no grant.
 [Scratch publication](../kernel/diagnostics/intel_bdw_boot_scanout.c)
 
+The Air census showed that the firmware prepopulated the remaining GGTT
+with the first framebuffer PTE. The permanent-alias seed entry point
+accepts that exact encoding only under a separate live relinquishment
+proof. The boot provider must bind the exact driver, epoch, GGTT slot,
+and pinned physical framebuffer extent, including the fetch tail. It
+must also prove prior accesses have retired and firmware, proxy and
+engine users cannot return to that slot. The scratch frame must lie
+outside the whole pinned extent. The transaction preserves the original
+scanout mapping, exchanges one PTE, posts invalidation, reads both
+scratch markers through the aperture, and verifies the closing PTE. An
+uncertain store, invalidation or closing proof keeps the range, scratch
+and display pinned. A successful seed leaves the new scratch mapping as
+the boot owner's baseline for later allocations.
+
+The joined display takeover now carries an exact alias across the same
+range loan as it restores the original display. It checks the PTE against
+the captured first framebuffer frame while the panel is dark. It asks for
+the live permanent proof with the original panel restored and before
+writing. The later bind and rollback use the verified scratch PTE. The
+takeover retains its existing reset, CRC and requester gates.
+[Joined takeover](../kernel/diagnostics/intel_bdw_display_takeover.c)
+
+The same-boot EFI import still supplies `grants=0`. The native candidate
+is a repeated framebuffer alias, which identifies the expected original
+word for the compare-and-store. The Air backend still needs a live
+range relinquishment proof before it can call the permanent seed.
+[Air range evidence](machines/macbookair7-2-current.md#current-air72-work-on-pr-301)
+
 ## Earlier qualifications
 
 The read-only CPU backing guard has been qualified for two existing 6 MiB

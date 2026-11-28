@@ -22,6 +22,9 @@ enum bdw_boot_page_rights {
      * This does not witness completion of work already in flight. */
     BDW_PAGE_REQUESTERS_EXCLUDED = 1u << 7,
     BDW_PAGE_REQUIRED = (1u << 8) - 1,
+    /* The old owner has permanently yielded this exact alias. Its original
+     * physical framebuffer remains pinned while the alias becomes scratch. */
+    BDW_PAGE_ALIAS_RELINQUISHED = 1u << 8,
 };
 
 struct bdw_boot_page;
@@ -38,11 +41,12 @@ struct bdw_boot_page_binding {
 struct bdw_boot_page_source {
     const struct bdw_boot_page_source *object;
     struct bdw_boot_page_binding binding;
-    /* Optional boot driver loan. An inherited alias can be tested only when
-     * the provider proves it aliases the pinned first framebuffer page. */
+    /* Optional boot driver loan. An inherited alias needs proof that it
+     * targets the pinned first framebuffer page. Only a permanent alias
+     * seed uses both scratch and inherited_backing in the same source. */
     struct scanout_interval *driver_range;
     const struct scanout_interval *firmware_range;
-    uint64_t scratch, inherited_backing;
+    uint64_t scratch, inherited_backing, inherited_bytes;
     struct bdw_boot_page *consumer;
     bool consumed;
 };
@@ -52,7 +56,7 @@ struct bdw_boot_page_proof {
     const void *driver;
     const struct scanout_interval *driver_range;
     const struct scanout_interval *firmware_range;
-    uint64_t scratch, inherited_backing;
+    uint64_t scratch, inherited_backing, inherited_bytes;
     uint64_t epoch, root, at;
     uint32_t index, rights, plane, programmed, live;
 };
@@ -81,7 +85,7 @@ struct bdw_boot_page {
     struct bdw_boot_page_binding binding;
     const struct scanout_interval *driver_range;
     const struct scanout_interval *firmware_range;
-    uint64_t scratch, inherited_backing;
+    uint64_t scratch, inherited_backing, inherited_bytes;
     struct bdw_boot_page_io io;
     struct scanout_interval interval;
     const struct scanout_interval *outer_loan;
@@ -106,8 +110,14 @@ bool intel_bdw_boot_page_run(struct bdw_boot_page *, struct bdw_boot_page_source
  * write retain the child and display pin as well. */
 bool intel_bdw_boot_page_seed(struct bdw_boot_page *, struct bdw_boot_page_source *,
                               const struct bdw_boot_page_io *);
+/* Permanently seed an exact relinquished firmware alias into the named
+ * driver range. No PTE value supplies the grant. The provider must attest
+ * permanent relinquishment alongside the ordinary live rights. */
+bool intel_bdw_boot_page_seed_alias(struct bdw_boot_page *, struct bdw_boot_page_source *,
+                                    const struct bdw_boot_page_io *);
 /* The composing owner keeps the exact registered driver or firmware loan alive and is
- * responsible for returning it. A retained child prohibits that return. */
+ * responsible for returning it. A retained child prohibits that return. A seed with
+ * an inherited extent requires the permanent alias rights. */
 bool intel_bdw_boot_page_in_loan(struct bdw_boot_page *, struct bdw_boot_page_source *,
                                 const struct bdw_boot_page_io *, const struct scanout_interval *, bool seed);
 

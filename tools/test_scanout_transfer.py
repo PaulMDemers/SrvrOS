@@ -45,6 +45,9 @@ OWNED_PAGE_MODES += tuple(f"boot-range-{mode}" for mode in (
 OWNED_PAGE_MODES += tuple(f"boot-seed-{mode}" for mode in (
     "roundtrip", "no-range", "no-authority", "occupied", "uncertain", "stale", "front-drift", "close-drift",
 ))
+OWNED_PAGE_MODES += tuple(f"boot-seed-alias-{mode}" for mode in (
+    "roundtrip", "no-yield", "short-proof", "overlap", "changed-pte", "yield-lost", "stale",
+))
 MODES = list(OWNED_PAGE_MODES) + """normal missing invalid failed-open clock-open stuck-open deadline-open
 post-open-clock source-open changed-first changed-last pool-exhausted poison-open
 input-mutation reentry source-live clock-live poison-live regress-live failed-close

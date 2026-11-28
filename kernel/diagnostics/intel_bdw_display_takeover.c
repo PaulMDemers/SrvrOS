@@ -24,7 +24,8 @@ static bool reserve_range(struct takeover_attempt *a, const struct bdw_edp_sourc
     if (b->driver != drain->owner || b->root != drain->root || b->epoch <= drain->epoch ||
         b->mmio != (pci->bar[0] & ~15u) || b->aperture != (pci->bar[2] & ~15u) ||
         b->display.owner != a->display.owner || b->display.epoch != a->display.epoch || b->surface ||
-        b->original || b->backing != grant.scratch || !intel_dma_ordinary_low_page(grant.scratch) ||
+        (b->original && b->original != (image->backing_physical | 1)) ||
+        b->backing != grant.scratch || !intel_dma_ordinary_low_page(grant.scratch) ||
         !intel_dma_ordinary_low_page(grant.private_backing) || grant.private_backing == grant.scratch ||
         overlaps_backing(image,grant.scratch) || overlaps_backing(image,grant.private_backing) ||
         b->marker[0] == b->marker[1] || grant.private_marker[0] == grant.private_marker[1] ||
@@ -41,10 +42,14 @@ static bool reserve_range(struct takeover_attempt *a, const struct bdw_edp_sourc
         !scanout_interval_borrow_driver(&t->recovery_loan,parent,b->driver,slot)) return false;
 
     uint64_t pte;
-    if (!a->io->page.read_pte(a->io->page.ctx,page.mmio_offset,&pte) || pte) return false;
+    if (!a->io->page.read_pte(a->io->page.ctx,page.mmio_offset,&pte) || pte != b->original) return false;
 
     t->seed_source = (struct bdw_boot_page_source){.object=&t->seed_source,.binding=*b,
         .driver_range=parent,.scratch=grant.scratch};
+    if (b->original) {
+        t->seed_source.inherited_backing = image->backing_physical;
+        t->seed_source.inherited_bytes = image->mapped_bytes;
+    }
     t->private_source = (struct bdw_boot_page_source){.object=&t->private_source,.binding=*b,
         .driver_range=parent,.scratch=grant.scratch};
     t->private_source.binding.original = grant.scratch | 1;

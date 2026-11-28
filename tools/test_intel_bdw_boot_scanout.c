@@ -14,7 +14,7 @@ static const uint64_t fence_end = 0x02200000, root = 0x9000;
 struct fixture {
     const char *mode;
     struct scanout_interval *driver_range;
-    uint64_t clock, cached, original, scratch;
+    uint64_t clock, cached, original, scratch, inherited, inherited_bytes;
     volatile uint64_t pte;
     uint32_t index;
     unsigned stores, invalidations, apertures;
@@ -39,6 +39,9 @@ static bool proof(void *context, const struct bdw_boot_page_source *s, struct bd
     struct fixture *f = context;
     assert(s == &source && (s->consumer == &trial || s->consumer == &other) && !display_access_allowed());
     uint32_t rights = BDW_PAGE_REQUIRED;
+    if (f->inherited_bytes && !is(f,"boot-seed-alias-no-yield") &&
+        !(is(f,"boot-seed-alias-yield-lost") && f->driver_range->sealed))
+        rights |= BDW_PAGE_ALIAS_RELINQUISHED;
     if (is(f,"boot-page-no-port")) rights &= ~BDW_PAGE_ENGINE_PORTS_SEALED;
     if (is(f,"boot-page-no-proxy")) rights &= ~BDW_PAGE_PROXY_EXCLUDED;
     if (is(f,"boot-page-no-firmware")) rights &= ~BDW_PAGE_FIRMWARE_EXCLUDED;
@@ -62,8 +65,10 @@ static bool proof(void *context, const struct bdw_boot_page_source *s, struct bd
                                                (struct scanout_space_range){f->index,1}));
     }
     *p = (struct bdw_boot_page_proof){.source=s,.driver=f,.epoch=1,.root=root,.at=f->clock,
-        .driver_range=f->driver_range,.scratch=f->scratch,
+        .driver_range=f->driver_range,.scratch=f->scratch,.inherited_backing=f->inherited,
+        .inherited_bytes=f->inherited_bytes,
         .index=f->index,.rights=rights,.plane=0xd8000400,.programmed=0,.live=0};
+    if (is(f,"boot-seed-alias-short-proof")) p->inherited_bytes -= 4096;
     if (is(f,"boot-range-foreign-proof")) p->driver_range = NULL;
     if (is(f,"boot-range-scratch-drift") && f->stores) p->scratch += 4096;
     if (f->stores && (is(f,"boot-page-front-drift") || is(f,"boot-range-front-drift") ||
@@ -87,7 +92,7 @@ static enum intel_gt_write exchange(void *context, uint32_t offset, uint64_t exp
     const struct bdw_boot_page_io io = source.consumer->io;
     assert(offset == 0x800000 + 8 * f->index && f->stores < 2 && f->stores == f->invalidations);
     assert(!intel_bdw_boot_page_run(&other,&source,&io));
-    if (f->seeding) assert(!expected && word == (f->scratch | 1) && f->driver_range->sealed);
+    if (f->seeding) assert(expected == f->original && word == (f->scratch | 1) && f->driver_range->sealed);
     else assert(expected == (!f->stores ? f->original : replacement) && word == (!f->stores ? replacement : f->original));
     enum intel_gt_write result = intel_bdw_ggtt_exchange(&f->pte,expected,word);
     ++f->stores;
@@ -99,7 +104,8 @@ static bool invalidate(void *context)
     struct fixture *f = context;
     assert(f->stores == f->invalidations + 1);
     ++f->invalidations;
-    if ((f->stores == 1 && (is(f,"boot-page-stale-forward") || is(f,"boot-seed-stale"))) ||
+    if ((f->stores == 1 && (is(f,"boot-page-stale-forward") || is(f,"boot-seed-stale") ||
+                            is(f,"boot-seed-alias-stale"))) ||
         (f->stores == 2 && (is(f,"boot-page-stale-rollback") || is(f,"boot-range-stale-rollback")))) return true;
     f->cached = f->pte;
     return true;
@@ -237,7 +243,9 @@ int test_bdw_boot_range(const char *mode)
 int test_bdw_boot_seed(const char *mode)
 {
     const struct scanout_space_range managed = {16384, 4}, page = {16385, 1};
-    const uint64_t scratch = 0x2100000;
+    const bool alias = !strncmp(mode,"boot-seed-alias-",16);
+    const uint64_t inherited = 0x8c001000;
+    const uint64_t scratch = !strcmp(mode,"boot-seed-alias-overlap") ? inherited+4096 : 0x2100000;
     struct scanout_interval driver_range = {0};
     struct fixture f = {.mode=mode,.clock=100,.index=page.first,.scratch=scratch,
                         .driver_range=&driver_range,.seeding=true};
@@ -251,13 +259,24 @@ int test_bdw_boot_seed(const char *mode)
         .driver_range=&driver_range,.scratch=scratch};
     if (is(&f,"boot-seed-no-range")) source.driver_range = NULL;
     if (is(&f,"boot-seed-occupied")) f.pte = f.cached = original;
+    if (alias) {
+        source.inherited_backing = f.inherited = inherited;
+        source.inherited_bytes = f.inherited_bytes = 0x600000;
+        source.binding.original = f.original = inherited | 1;
+        f.pte = f.cached = f.original;
+        if (is(&f,"boot-seed-alias-changed-pte")) f.pte += 4096;
+    }
+    const uint64_t entry = f.pte;
     const struct bdw_boot_page_io io = {&f,proof,clock_now,read_pte,exchange,invalidate,read_aperture};
-    bool ok = intel_bdw_boot_page_seed(&trial,&source,&io);
+    if (alias) assert(!intel_bdw_boot_page_seed(&other,&source,&io) && !source.consumed && !f.stores);
+    bool ok = alias ? intel_bdw_boot_page_seed_alias(&trial,&source,&io) : intel_bdw_boot_page_seed(&trial,&source,&io);
+    const bool lost_yield = is(&f,"boot-seed-alias-yield-lost");
     bool retained = is(&f,"boot-seed-uncertain") || is(&f,"boot-seed-stale") ||
-                    is(&f,"boot-seed-front-drift") || is(&f,"boot-seed-close-drift");
+                    is(&f,"boot-seed-front-drift") || is(&f,"boot-seed-close-drift") ||
+                    is(&f,"boot-seed-alias-stale") || lost_yield;
     assert(scanout_interval_held(&trial.interval,mmio,aperture_base,aperture_bytes,fence_end,page) == retained);
     assert(driver_range.sealed == (ok || retained));
-    if (is(&f,"boot-seed-roundtrip")) {
+    if (is(&f,"boot-seed-roundtrip") || is(&f,"boot-seed-alias-roundtrip")) {
         assert(ok && trial.state == BDW_PAGE_SEEDED && trial.seed_write == GT_WRITE_DONE &&
                !source.consumer && f.pte == (scratch | 1) && f.cached == f.pte && f.stores == 1 &&
                f.invalidations == 1 && f.apertures == 1);
@@ -265,6 +284,7 @@ int test_bdw_boot_seed(const char *mode)
         scanout_interval_release(&driver_range);
         assert(scanout_interval_held(&driver_range,mmio,aperture_base,aperture_bytes,fence_end,managed));
         f.seeding = false;
+        f.inherited = f.inherited_bytes = 0;
         f.original = f.pte;
         f.stores = f.invalidations = f.apertures = 0;
         source = (struct bdw_boot_page_source){.object=&source,.binding=trial.binding,
@@ -277,12 +297,13 @@ int test_bdw_boot_seed(const char *mode)
         assert(other.state == BDW_PAGE_RETURNED && f.stores == 2 && f.invalidations == 2 &&
                f.apertures == 3 && f.pte == f.original && f.cached == f.original);
     } else if (retained) {
-        assert(!ok && trial.state == BDW_PAGE_RETAINED && source.consumer == &trial && f.stores == 1);
+        assert(!ok && trial.state == BDW_PAGE_RETAINED && source.consumer == &trial && f.stores == (unsigned)!lost_yield);
+        if (lost_yield) assert(!f.invalidations && !f.apertures && f.pte == entry);
         if (is(&f,"boot-seed-uncertain"))
             assert(trial.seed_write == GT_WRITE_UNCERTAIN && !trial.stores && !f.invalidations);
     } else {
         assert(!ok && !source.consumer && !f.stores && !f.invalidations && !f.apertures);
-        assert(f.pte == (is(&f,"boot-seed-occupied") ? original : 0));
+        assert(f.pte == entry);
     }
     assert(display_access_release(&token,true) == !retained);
     scanout_interval_release(&driver_range);
