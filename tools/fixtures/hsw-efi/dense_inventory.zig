@@ -24,6 +24,15 @@ fn sharedGuid(index: u8) efi.Guid {
             .node = .{ 0xb2, 0x3e, 0x3f, 0x50, 0x02, 0x9a },
         },
         1 => efi.protocol.GraphicsOutput.guid,
+        2 => audit.eg2_private,
+        3 => .{
+            .time_low = 0x18a031ab,
+            .time_mid = 0xb443,
+            .time_high_and_version = 0x4d1a,
+            .clock_seq_high_and_reserved = 0xa5,
+            .clock_seq_low = 0xc0,
+            .node = .{ 0x0c, 0x09, 0x26, 0x1e, 0x9f, 0x71 },
+        },
         else => testGuid(index),
     };
 }
@@ -44,9 +53,17 @@ fn inventory(_: *efi.tables.BootServices, out: *audit.Encoder, _: anytype) !void
         }
         try out.protocol(@intCast(handle), testGuid(@intCast(0x100 + 2 * handle)));
         try out.protocol(@intCast(handle), testGuid(@intCast(0x101 + 2 * handle)));
-        if (handle == 3 or handle == 4)
+        if (handle == 3)
             try out.image(@intCast(handle), testGuid(@intCast(0x1000 + handle)));
+        if (handle == 4) try out.image(4, audit.coreeg2_file);
     }
+    try out.coreeg2(.{ .observed = .{ .agent = 4, .metadata = .{
+        .version = 0x10,
+        .image_size = 0x9000,
+        .code = 3,
+        .data = 4,
+        .callbacks = .{ 0x1000, 0x1100, 0x1200 },
+    } } });
     try out.complete(24, 1);
 }
 

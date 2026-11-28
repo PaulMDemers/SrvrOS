@@ -21,12 +21,12 @@ from uefi_usb_smoke import default_ovmf_path, qmp_command, send_qmp_text, send_q
 HFW_PROFILES=tuple(f"ram-usb-v{i}-hfw-" for i in range(1,11))
 
 def verify_dense_efi_inventory(observation):
-    from hardware_haswell_efi import GOP, PCI_IO, CAPACITY
+    from hardware_haswell_efi import GOP, PCI_IO, CAPACITY, EG2_PRIVATE, COREEG2_FILE, DRIVER_BINDING
 
     def guid(value):
         return f"{value:08x}-7654-3210-8000-010203040506"
 
-    shared = [PCI_IO, GOP, *(guid(index) for index in range(2, 26))]
+    shared = [PCI_IO, GOP, EG2_PRIVATE, DRIVER_BINDING, *(guid(index) for index in range(4, 26))]
     expected_protocols = {handle: shared + [guid(0x100 + 2 * handle), guid(0x101 + 2 * handle)]
                           for handle in range(1, 25)}
     expected_opens = [dict(protocol=protocol, agent=agent, controller=controller,
@@ -37,7 +37,10 @@ def verify_dense_efi_inventory(observation):
     assert observation["aperture"] == 0xa0000000 and observation["protocols"] == expected_protocols
     assert observation["opens"] == expected_opens
     assert observation["modes"] == {2: dict(base=0xa0100000, size=0x420000, stride=1408, console=True)}
-    assert observation["images"] == {3: guid(0x1003), 4: guid(0x1004)}
+    assert observation["images"] == {3: guid(0x1003), 4: COREEG2_FILE}
+    assert observation["coreeg2"] == dict(status="observed", handoff="unverified", agent=4,
+                                         code_type=3, data_type=4, binding_version=0x10, image_size=0x9000,
+                                         supported_rva=0x1000, start_rva=0x1100, stop_rva=0x1200)
     assert 3800 <= observation["encoded_bytes"] <= CAPACITY
 
 def verify_http5_absent_radio(log):
@@ -341,7 +344,7 @@ def main():
     if args.ap_inject and args.ap_inject.startswith("c3-") and not args.ap_c3_sim: parser.error("C3 injections require simulation")
     cpu_load_capture=bool(probe and manifest["config_version"].startswith(("ram-usb-v35-","ram-usb-v1-mwait-","ram-usb-v1-ap-c3-","ram-usb-v1-ap-package-","ram-usb-v1-ap-platform-")))
     audio_listen=bool(probe and manifest["config_version"].startswith("ram-usb-v1-audio-listen-"))
-    idle_capture=bool(probe and manifest["config_version"].startswith("ram-usb-v23-"))
+    idle_capture=bool(probe and manifest["config_version"].startswith("ram-usb-v23-laptop-probe-"))
     posix_capture=bool(probe and manifest["config_version"].startswith("ram-usb-v1-posix-"))
     storage_only_capture=bool(probe and manifest["config_version"].startswith(("ram-usb-v1-storage-only-","ram-usb-v2-storage-only-","ram-usb-v3-storage-only-")))
     storage_wait_capture=bool(probe and manifest["config_version"].startswith("ram-usb-v1-storage-wait-"))
@@ -378,7 +381,7 @@ def main():
     efi_failure = args.haswell_efi_failure_fixture
     efi_dense = args.haswell_efi_dense_fixture
     if (efi_failure or efi_dense) and (not hsw_efi or not manifest["config_version"].startswith(boot.HSW_EFI_PROFILE)):
-        parser.error("EFI fixtures require a v22 Haswell EFI trial")
+        parser.error("EFI fixtures require a v23 Haswell EFI trial")
     if hsw_efi:
         from hardware_haswell_efi import decode, seed, ESP_NAME
         efi_version = next(version for version, prefix in enumerate(boot.HSW_EFI_PROFILES, 1)

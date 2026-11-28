@@ -913,9 +913,9 @@ class InstallTests(unittest.TestCase):
             release = boot.stage(laptop_probe_volume="6ada85bb", haswell_backing_capture=True,
                                  haswell_tilectl=True, haswell_linux_fences=True,
                                  haswell_completion_page=True, haswell_efi_exclusion=True)
-        profile = "ram-usb-v22-hsw-laptop-probe-6ada85bb-auto-return"
+        profile = "ram-usb-v23-hsw-laptop-probe-6ada85bb-auto-return"
         self.assertEqual(boot.limine_config(release, profile),
-                         boot.limine_config(release, profile.replace("v22-", "v19-")))
+                         boot.limine_config(release, profile.replace("v23-", "v19-")))
         self.assertIn(boot.HSW_EFI_FILE, boot.verify(self.stage / release)["sha256"])
         boot.install(release)
         current, previous = self.snippet.read_text().split("--id srvros-previous")

@@ -8,11 +8,14 @@ import struct
 import uuid
 import zlib
 
-PREFIXES = {version: f"SRVROS-HSW-EFI-V{version}" for version in (1, 2, 3)}
+PREFIXES = {version: f"SRVROS-HSW-EFI-V{version}" for version in (1, 2, 3, 4)}
 ESP_NAME = "HSW-EFI.LOG"
 CAPACITY = 4096
 PCI_IO = "4cf5b200-68b8-4ca5-9eec-b23e3f50029a"
 GOP = "9042a9de-23dc-4a38-96fb-7aded080516a"
+EG2_PRIVATE = "53cfeb0d-9b9e-4d0a-90b6-024a79906a58"
+COREEG2_FILE = "4ddeafa4-f480-4b9d-889b-1e3ae6605bd6"
+DRIVER_BINDING = "18a031ab-b443-4d1a-a5c0-0c09261e9f71"
 GUID = r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}"
 PHASES = dict(enumerate(("pci-handles", "pci-open", "pci-location", "pci-identity",
                         "pci-aperture", "gop-handles", "gop-open", "gop-mode",
@@ -21,14 +24,14 @@ CODES = dict(enumerate(("efi-service", "missing-interface", "limit", "duplicate"
                        "invalid-field", "receipt-full"), 1))
 
 
-def seed(release, nonce, *, version=3):
+def seed(release, nonce, *, version=4):
     if (version not in PREFIXES or not re.fullmatch(r"[0-9a-f]{16}", release) or
             not re.fullmatch(r"[0-9a-f]{32}", nonce)):
         raise ValueError("Invalid EFI inventory release or nonce")
     return f"{PREFIXES[version]} {release} {nonce}\n".encode().ljust(CAPACITY, b"\0")
 
 
-def compact_rows(framed):
+def compact_rows(framed, version):
     """Restore rows for the shared inventory checks after validating the binary frame."""
     size, = struct.unpack_from("<H", framed)
     end = 2 + size
@@ -52,17 +55,18 @@ def compact_rows(framed):
     kind, = read("B")
     encoded_bytes = end + 4
     if kind == 0 and cursor == end:
-        return ["absent"], encoded_bytes
+        return ["absent"], encoded_bytes, None
     if kind == 1:
         phase, code, status = read("BBQ")
         if cursor != end:
             raise ValueError("Trailing compact EFI failure data")
-        return [f"unavailable {phase:02x} {code:02x} {status:016x}"], encoded_bytes
+        return [f"unavailable {phase:02x} {code:02x} {status:016x}"], encoded_bytes, None
     if kind != 2:
         raise ValueError("Invalid compact EFI inventory kind")
     aperture, = read("Q")
     rows = [f"igd {aperture:x}"]
     guids, guid_set, used = [], set(), set()
+    core = None
 
     def ref(index):
         if index >= len(guids):
@@ -72,6 +76,8 @@ def compact_rows(framed):
 
     while cursor < end:
         tag, = read("B")
+        if core is not None and tag != 0x15:
+            raise ValueError("CoreEG2 record must precede inventory completion")
         if tag == 0x10:
             guid, = read("16s")
             if guid in guid_set or len(guids) == 256:
@@ -95,7 +101,22 @@ def compact_rows(framed):
             if cursor != end or len(used) != len(guids):
                 raise ValueError("Invalid compact EFI inventory completion")
             rows.append(f"complete {handles} {gops}")
-            return rows, encoded_bytes
+            return rows, encoded_bytes, core
+        elif tag == 0x16 and version == 4:
+            state, = read("B")
+            status = {0: "not-observed", 1: "ambiguous", 2: "metadata-unavailable", 3: "observed"}.get(state)
+            if status is None:
+                raise ValueError("Invalid CoreEG2 status")
+            core = {"status": status, "handoff": "unverified"}
+            if state in (2, 3):
+                core["agent"], = read("B")
+            if state == 3:
+                code, data, binding_version, size, supported, start, stop = read("BBIIIII")
+                if ((code, data) not in ((3, 4), (5, 6)) or not 0 < size <= 4 * 1024 * 1024 or
+                        not all(0 < offset < size for offset in (supported, start, stop))):
+                    raise ValueError("Invalid CoreEG2 image metadata")
+                core.update(code_type=code, data_type=data, binding_version=binding_version, image_size=size,
+                            supported_rva=supported, start_rva=start, stop_rva=stop)
         else:
             raise ValueError("Unknown compact EFI inventory tag")
     raise ValueError("Missing compact EFI inventory completion")
@@ -112,8 +133,9 @@ def decode(raw, release, nonce, *, version=None):
     if len(raw) != CAPACITY or not raw.startswith(header):
         raise ValueError("Invalid EFI inventory size or trial identity")
     result = {"release": release, "nonce": nonce, "version": version, "firmware_exclusion": "unverified"}
-    if version == 3:
-        rows, used_bytes = compact_rows(raw[len(header):])
+    core = None
+    if version >= 3:
+        rows, used_bytes, core = compact_rows(raw[len(header):], version)
         result["encoded_bytes"] = len(header) + used_bytes
     else:
         payload = raw[len(header):].rstrip(b"\0")
@@ -182,6 +204,16 @@ def decode(raw, release, nonce, *, version=None):
                 sum(other["protocol"] == record["protocol"] for other in opens) > 16
                 for record in opens)):
         raise ValueError("Inconsistent EFI inventory")
+    if version == 4:
+        candidates = {row["agent"] for row in opens
+                      if row["protocol"] == EG2_PRIVATE and row["controller"] == 1 and row["attributes"] & 0x10
+                      and images.get(row["agent"]) == COREEG2_FILE}
+        if (core is None or (core["status"] == "not-observed" and candidates) or
+                (core["status"] == "ambiguous" and len(candidates) < 2) or
+                (core["status"] in ("metadata-unavailable", "observed") and candidates != {core["agent"]}) or
+                (core["status"] == "observed" and DRIVER_BINDING not in protocols[core["agent"]])):
+            raise ValueError("CoreEG2 record disagrees with observed EFI relationships")
+        result["coreeg2"] = core
     return {**result, "status": "observed", "aperture": aperture, "protocols": protocols,
             "modes": modes, "opens": opens, "images": images}
 

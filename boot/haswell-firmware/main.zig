@@ -60,6 +60,37 @@ const Record = enum(u8) {
     gop = 0x13,
     image = 0x14,
     complete = 0x15,
+    coreeg2 = 0x16,
+};
+
+pub const eg2_private: efi.Guid = .{
+    .time_low = 0x53cfeb0d,
+    .time_mid = 0x9b9e,
+    .time_high_and_version = 0x4d0a,
+    .clock_seq_high_and_reserved = 0x90,
+    .clock_seq_low = 0xb6,
+    .node = .{ 0x02, 0x4a, 0x79, 0x90, 0x6a, 0x58 },
+};
+pub const coreeg2_file: efi.Guid = .{
+    .time_low = 0x4ddeafa4,
+    .time_mid = 0xf480,
+    .time_high_and_version = 0x4b9d,
+    .clock_seq_high_and_reserved = 0x88,
+    .clock_seq_low = 0x9b,
+    .node = .{ 0x1e, 0x3a, 0xe6, 0x60, 0x5b, 0xd6 },
+};
+pub const CoreMetadata = struct {
+    version: u32,
+    image_size: u32,
+    code: u8,
+    data: u8,
+    callbacks: [3]u32,
+};
+const CoreRecord = union(enum(u8)) {
+    not_observed: void = 0,
+    ambiguous: void = 1,
+    metadata_unavailable: u8 = 2,
+    observed: struct { agent: u8, metadata: CoreMetadata } = 3,
 };
 
 pub const Encoder = struct {
@@ -107,6 +138,21 @@ pub const Encoder = struct {
     pub fn image(self: *Encoder, handle: u8, guid: efi.Guid) !void {
         const index = try self.guidIndex(guid);
         try self.writer.writeAll(&.{ @intFromEnum(Record.image), handle, index });
+    }
+
+    pub fn coreeg2(self: *Encoder, record: CoreRecord) !void {
+        try self.writer.writeAll(&.{ @intFromEnum(Record.coreeg2), @intFromEnum(record) });
+        switch (record) {
+            .not_observed, .ambiguous => {},
+            .metadata_unavailable => |agent| try self.writer.writeByte(agent),
+            .observed => |row| {
+                const metadata = row.metadata;
+                try self.writer.writeAll(&.{ row.agent, metadata.code, metadata.data });
+                try self.writer.writeInt(u32, metadata.version, .little);
+                try self.writer.writeInt(u32, metadata.image_size, .little);
+                for (metadata.callbacks) |offset| try self.writer.writeInt(u32, offset, .little);
+            },
+        }
     }
 
     pub fn complete(self: *Encoder, handles: u8, gops: u8) !void {
@@ -188,6 +234,10 @@ fn locate(bs: *Services, id: *const efi.Guid, diagnostic: *Diagnostic) !?[]Handl
 fn driverFile(bs: *Services, h: Handle) ?efi.Guid {
     const binding = get(DriverBinding, bs, h) catch null;
     const image = get(efi.protocol.LoadedImage, bs, if (binding) |b| b.image_handle else h) catch return null;
+    return imageFile(image);
+}
+
+fn imageFile(image: *efi.protocol.LoadedImage) ?efi.Guid {
     var node = @as(*const ?*efi.protocol.DevicePath, @ptrCast(&image.file_path)).* orelse return null;
     var remaining: usize = 4096;
     while (remaining >= 4 and node.type != .end) {
@@ -201,6 +251,43 @@ fn driverFile(bs: *Services, h: Handle) ?efi.Guid {
     }
     return null;
 }
+
+fn coreMetadata(bs: *Services, h: Handle) ?CoreMetadata {
+    const binding = get(DriverBinding, bs, h) catch return null;
+    if (binding.binding_handle != h) return null;
+    const image = get(efi.protocol.LoadedImage, bs, binding.image_handle) catch return null;
+    if (!(imageFile(image) orelse return null).eql(coreeg2_file)) return null;
+    if (image.image_size == 0 or image.image_size > 4 * 1024 * 1024) return null;
+    const code = @intFromEnum(image.image_code_type);
+    const data = @intFromEnum(image.image_data_type);
+    if (!((code == 3 and data == 4) or (code == 5 and data == 6))) return null;
+    const base = @intFromPtr(image.image_base);
+    if (base == 0) return null;
+    var callbacks: [3]u32 = undefined;
+    for (binding.callbacks, &callbacks) |address, *offset| {
+        if (address <= base or address - base >= image.image_size) return null;
+        offset.* = @intCast(address - base);
+    }
+    return .{ .version = binding.version, .image_size = @intCast(image.image_size), .code = @intCast(code), .data = @intCast(data), .callbacks = callbacks };
+}
+
+const CoreSelection = struct {
+    agents: u32 = 0,
+    matches: u32 = 0,
+
+    fn bit(index: usize) u32 {
+        return @as(u32, 1) << @as(u5, @intCast(index));
+    }
+
+    fn record(self: CoreSelection, bs: *Services, handles: *const Handles) CoreRecord {
+        if (self.matches == 0) return .not_observed;
+        if (@popCount(self.matches) != 1) return .ambiguous;
+        const agent: u8 = @ctz(self.matches);
+        const metadata = coreMetadata(bs, handles.entries[agent - 1]) orelse
+            return .{ .metadata_unavailable = agent };
+        return .{ .observed = .{ .agent = agent, .metadata = metadata } };
+    }
+};
 
 fn controller(bs: *Services, diagnostic: *Diagnostic) !?Handle {
     diagnostic.phase = .pci_handles;
@@ -228,7 +315,7 @@ fn controller(bs: *Services, diagnostic: *Diagnostic) !?Handle {
     return found;
 }
 
-fn writeProtocols(bs: *Services, handles: *Handles, index: usize, out: *Encoder, diagnostic: *Diagnostic) !void {
+fn writeProtocols(bs: *Services, handles: *Handles, index: usize, out: *Encoder, core: *CoreSelection, diagnostic: *Diagnostic) !void {
     const h = handles.entries[index - 1];
     diagnostic.phase = .protocol_list;
     var protocols: ?[*]*const efi.Guid = null;
@@ -266,11 +353,16 @@ fn writeProtocols(bs: *Services, handles: *Handles, index: usize, out: *Encoder,
             if (attributes != 8 and attributes != 16 and attributes != 48)
                 return diagnostic.fail(.invalid_field);
             try out.relationship(id.*, @intCast(agent), @intCast(child), @intCast(attributes), op.open_count);
+            if (attributes & 16 != 0 and child == 1 and id.eql(eg2_private)) core.agents |= CoreSelection.bit(agent);
         }
     }
     if (index != 1) {
         diagnostic.phase = .protocol_inventory;
-        if (driverFile(bs, h)) |id| try out.image(@intCast(index), id);
+        if (driverFile(bs, h)) |id| {
+            try out.image(@intCast(index), id);
+            if (id.eql(coreeg2_file) and core.agents & CoreSelection.bit(index) != 0)
+                core.matches |= CoreSelection.bit(index);
+        }
     }
 }
 
@@ -319,9 +411,11 @@ fn capture(bs: *Services, out: *Encoder, diagnostic: *Diagnostic) !void {
     var handles: Handles = .{};
     _ = try handles.add(h, diagnostic);
     const gops = try writeGops(bs, &handles, aperture, out, diagnostic);
+    var core: CoreSelection = .{};
     var index: usize = 1;
-    while (index <= handles.count) : (index += 1) try writeProtocols(bs, &handles, index, out, diagnostic);
+    while (index <= handles.count) : (index += 1) try writeProtocols(bs, &handles, index, out, &core, diagnostic);
     diagnostic.phase = .receipt;
+    try out.coreeg2(core.record(bs, &handles));
     try out.complete(@intCast(handles.count), @intCast(gops));
 }
 
@@ -338,7 +432,7 @@ pub fn writeReceipt(bs: *Services, comptime collect: anytype) !void {
     const file = try root.open(path, .read_write, .{});
     defer file.close() catch {};
 
-    const prefix = "SRVROS-HSW-EFI-V3 ";
+    const prefix = "SRVROS-HSW-EFI-V4 ";
     const header_size = prefix.len + 16 + 1 + 32 + 1;
     var seed: [4097]u8 = undefined;
     if (try file.read(&seed) != 4096 or !std.mem.startsWith(u8, &seed, prefix) or

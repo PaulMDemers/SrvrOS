@@ -1364,3 +1364,33 @@ untouched. All seven diagnostic aliases retired and forcewake ACK cleared
 in 4 µs. Completion-page admission refused at the firmware exclusion gate
 with zero page initialization, PTE or PGA writes. Ubuntu returned with its
 one-shot consumed, and the installed recovery and offline exFAT checks passed.
+
+##### CoreEG2 handoff investigation
+
+The Air6,1 active private-protocol relationship matches the CoreEG2 file GUID
+seen on Air7,2. PR301's Air7,2 image review found that the binding's Stop path
+ignores its child list and tears down the controller, including GOP and gamma
+interfaces. The shared file GUID identifies a role. The Air6,1 needs its own
+image and live binding to establish whether the implementation is the same.
+UEFI exclusive opens can invoke `DisconnectController`, and Boot Services
+termination leaves MM/SMM as a separate firmware environment. The handoff
+would require a maintained exclusion for that environment and the associated
+requesters. [Air7,2 PR301](https://github.com/PaulMDemers/SrvrOS/pull/301) ·
+[UEFI Boot Services](https://uefi.org/specs/UEFI/2.10_A/07_Services_Boot_Services.html) ·
+[PI MM protocols](https://uefi.org/specs/PI/1.8/V4_MM_Protocols.html)
+
+The v23 read-only trial binds the CoreEG2 firmware file GUID to the live
+BY_DRIVER open on the private graphics protocol. The v4 receipt adds the
+agent ordinal, binding version, loaded-image size, firmware memory types
+and the image-relative Supported, Start and Stop addresses. The addresses
+are recorded only when all three belong to the identified loaded image.
+Missing or ambiguous metadata stays explicitly unavailable. The receipt
+retains the 4 KiB bound and records observations without invoking the
+callbacks, disconnecting the driver or accessing a protected GGTT slot.
+
+Before installing the trial, the launcher saves this unit's exact 8 MiB
+BIOS through Ubuntu's `/dev/mtd0ro`. It checks the model and MTD geometry
+and binds a private local archive to the run by SHA-256. The kernel repeats
+the inherited Pipe A and zero-write completion-page checks. The live
+binding and local firmware image will support an offline comparison of
+the Haswell Stop path. Firmware exclusion remains unverified.

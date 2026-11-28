@@ -1,11 +1,13 @@
 """Check receipt identity, integrity and graphics handle relationships."""
 
+import io
 import struct
 import unittest
 import uuid
 import zlib
 
 import hardware_haswell_efi as efi
+import hardware_air61_bios as bios
 
 
 RELEASE = "0123456789abcdef"
@@ -31,8 +33,8 @@ def packet(body, *, version=2):
     return (header + data + footer).ljust(efi.CAPACITY, b"\0")
 
 
-def compact_packet(body):
-    header = efi.seed(RELEASE, NONCE, version=3).rstrip(b"\0")
+def compact_packet(body, *, version=3):
+    header = efi.seed(RELEASE, NONCE, version=version).rstrip(b"\0")
     framed = struct.pack("<H", len(body)) + body
     return (header + framed + struct.pack("<I", zlib.crc32(framed))).ljust(efi.CAPACITY, b"\0")
 
@@ -127,6 +129,32 @@ class FirmwareInventoryTests(unittest.TestCase):
                 efi.decode(data, RELEASE, NONCE)
         with self.assertRaises(ValueError):
             efi.decode(valid, RELEASE, "a" * 32)
+
+    def test_coreeg2_metadata_requires_matching_live_relationship(self):
+        body = (COMPACT[:-3] + guid_record(efi.EG2_PRIVATE) + b"\x11\x01\x03" +
+                struct.pack("<BBBBBI", 0x12, 3, 3, 1, 16, 1) +
+                guid_record(efi.DRIVER_BINDING) + b"\x11\x03\x04" +
+                guid_record(efi.COREEG2_FILE) + b"\x14\x03\x05")
+        # Replace the generic image row with the selected driver's file identity.
+        body = body.replace(b"\x14\x03\x01", b"")
+        qualified = struct.pack("<BBBBBIIIII", 0x16, 3, 3, 3, 4, 0x10, 0x9000, 0x1000, 0x1100, 0x1200)
+        complete = COMPACT[-3:]
+        result = efi.decode(compact_packet(body + qualified + complete, version=4), RELEASE, NONCE)
+        self.assertEqual(result["coreeg2"]["stop_rva"], 0x1200)
+        self.assertEqual(result["coreeg2"]["handoff"], "unverified")
+        for row in (b"", b"\x16\x00", b"\x16\x01", b"\x16\x02\x04",
+                    qualified[:-4] + struct.pack("<I", 0x9000)):
+            with self.subTest(row=row), self.assertRaises(ValueError):
+                efi.decode(compact_packet(body + row + complete, version=4), RELEASE, NONCE)
+        missing = efi.decode(compact_packet(body + b"\x16\x02\x03" + complete, version=4), RELEASE, NONCE)
+        self.assertEqual(missing["coreeg2"]["status"], "metadata-unavailable")
+
+    def test_bios_reader_accepts_only_exact_snapshot_size(self):
+        data = b"a" * bios.BIOS_SIZE
+        self.assertEqual(bios.read_exact(io.BytesIO(data)), data)
+        for invalid in (data[:-1], data + b"x"):
+            with self.assertRaises(ValueError):
+                bios.read_exact(io.BytesIO(invalid))
 
     def test_refuses_stale_truncated_and_partial_receipts(self):
         with self.assertRaises(ValueError):
