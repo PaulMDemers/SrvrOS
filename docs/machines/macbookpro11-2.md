@@ -1160,6 +1160,12 @@ outcome. The image is staged under
 `build/bringup/pro112-rtl8822bu-auth-report/`. Ubuntu is running with the
 same recovery and no one-shot armed.
 
+The Linux descriptor comparison is installed with verified recovery
+`74da74e0b57afbb8` and a fresh journal matching the qualified descriptor.
+The pre-boot workspace baseline covers 722 files. The local run record
+tracks the one-shot, the descriptor receipt, first Auth USB completion
+and AP reply. The physical result is pending.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
