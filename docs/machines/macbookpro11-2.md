@@ -1181,6 +1181,36 @@ verified exit log and seven journal checkpoints, then returned to
 Ubuntu. All 722 pre-existing workspace files matched. The private
 archive is `evidence-1e8aad2d558cec07`.
 
+The wire capture scope starts at `5b7e268b` with main inspected at
+`b062ba18`. It uses the installed `1e8aad2d558cec07` behavior as the
+reference. The local kernel hash and recovery payload were verified and
+the production xHCI fixture passed again with four 32 KiB receive owners.
+The previous first Auth and both working H2C transfers are saved as
+correlation markers under `build/bringup/pro112-rtl8822bu-auth-wire/`.
+
+Capture with a 480 Mb/s USB 2.0 protocol analyzer on a separate recording
+host. Keep the three adapters in hub ports 1, 2 and 4, with the workspace
+on its direct laptop port. Start at the MacBook-to-hub link to see the
+host tokens. If the host emits a token and the reply is absent upstream,
+compare a second capture on the port 4 link to the Netgear. Record from
+enumeration through endpoint retirement. Resolve the target USB address
+from enumeration in each capture and check for dropped packets. The two
+earlier 80-byte H2C transfers on endpoint 5 serve as a positive control.
+
+Within the timeout run, locate the completed one-byte vendor read of
+`TXPAUSE` at `0x0522` returning zero and the following two-byte diagnostic
+read of `CR` at `0x0100`. These bracket the first Auth wait. Inspect the
+target address and endpoint 5 for OUT and PING, matching 78-byte DATA and
+its handshake. A lossless upstream capture with neither token in this
+window supports a host scheduling issue. Repeated PING/NAK or matching
+OUT/DATA/NAK confirms endpoint backpressure. ACK or NYET after the matching
+DATA shows USB acceptance and shifts attention to completion handling.
+[USB 2.0 specification, sections 8.5.1 and 8.5.2](https://www.usb.org/document-library/usb-20-specification).
+
+No analyzer is available on this unit. Linux usbmon and the xHCI transfer
+ring remain host-side evidence. The wire capture is pending and the
+one-shot entry is clear. [Linux usbmon documentation](https://docs.kernel.org/usb/usbmon.html).
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
