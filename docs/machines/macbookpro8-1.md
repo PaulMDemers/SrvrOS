@@ -986,6 +986,15 @@ EHCI attachment. The next unattended boot checks namespace admission and
 firmware Global Lock ownership, then waits for the lid without entering
 S3 while it remains open.
 
+Unattended release `418d208d7499449d` reached the lid-ready prompt on
+the MacBook. The captured namespace load needed the verified graphics
+operation-region address and a read-only snapshot of the SMBus BAR dword.
+Apple AML loaded, `PINI` and EC registration completed, and the SMC
+reported an open lid. The run timed out with the lid open, restored SCI
+and AML state, and rediscovered the flash drive through fresh EHCI
+enumeration. Both reports and Ubuntu recovery verified. An attended
+close and reopen remains necessary to test wake arming and S3 resume.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a
