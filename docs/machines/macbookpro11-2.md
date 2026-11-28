@@ -1149,6 +1149,17 @@ all 48 descriptor bytes and verify the receive parser skips a firmware
 report ahead of the AP's Auth reply. The cold trace will record the safe
 descriptor fields and the USB outcome separately.
 
+Candidate `1e8aad2d558cec07` (`e2b717c9`) matched the captured Linux
+48-byte descriptor. The three changed offsets are 10 (`0x08`),
+24 (`0x04`) and 28 (`0x2a`). The native fixture passed the full byte
+comparison and ignored a modeled C2H record before the real Auth reply.
+The four journal rehearsals and exact GPT workspace rehearsal passed.
+The private archive includes the verified payload and Linux reference.
+The cold return decoder checks the first Auth descriptor receipt and USB
+outcome. The image is staged under
+`build/bringup/pro112-rtl8822bu-auth-report/`. Ubuntu is running with the
+same recovery and no one-shot armed.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
