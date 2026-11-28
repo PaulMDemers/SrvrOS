@@ -38,6 +38,7 @@ struct bu_station {
     struct wpa2_handshake handshake;
     struct wpa2_ccmp keys;
     const uint8_t *pmk;
+    uint64_t control_return_us;
     unsigned sequence;
     bool auth,assoc,m1,m2,m3,m4,leave,keys_erased;
 };
@@ -601,6 +602,9 @@ static bool bu_h2c_cursor(struct xhci_device *d,uint32_t *wp,uint32_t *rp) {
            *rp>=BU_H2C_START && *rp<BU_H2C_END && !((*wp|*rp)&3);
 }
 
+/* Fixed RFE3 board data from the Linux USB reference. */
+static const uint8_t bu_h2c_phydm[32]={1,0xff,0x11,0,16,0,1,0,3,2,3,0x33};
+
 static const char *bu_h2c_commands(struct bu_upload *up) {
     struct xhci_device *d=up->device;
     uint32_t wp=0,rp=0;
@@ -612,14 +616,12 @@ static const char *bu_h2c_commands(struct bu_upload *up) {
     /* Linux rtw88 USB trace on this firmware and RFE3 board. The zero-filled
      * fixed-size payload carries the general reserved-page offset and PHYDM
      * cut, antenna masks and 2T2R capability. */
-    static const uint8_t packets[][32]={
-        {1,0xff,0x0d,0,12,0,0,0,0,0,0x30,0},
-        {1,0xff,0x11,0,16,0,1,0,3,2,3,0x33},
-    };
+    static const uint8_t general[32]={1,0xff,0x0d,0,12,0,0,0,0,0,0x30,0};
+    const uint8_t *const packets[]={general,bu_h2c_phydm};
     for(unsigned i=0;i<sizeof packets/sizeof packets[0];i++) {
         if(!bu_rx_cr_verified(d,BU_H2C_CR))return "command-gate";
         uint64_t start=timer_monotonic_us();
-        bool ok=bu_send(up,packets[i],sizeof packets[i],true);
+        bool ok=bu_send(up,packets[i],sizeof general,"h2c-after");
         console_printf("rtl8822bu-h2c-command: id=%x seq=%u out=%u elapsed_us=%u\n",
             (uint64_t)packets[i][2],(uint64_t)i,(uint64_t)ok,timer_monotonic_us()-start);
         if(!ok) {

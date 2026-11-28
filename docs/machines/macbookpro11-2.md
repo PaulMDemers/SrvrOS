@@ -1211,6 +1211,19 @@ No analyzer is available on this unit. Linux usbmon and the xHCI transfer
 ring remain host-side evidence. The wire capture is pending and the
 one-shot entry is clear. [Linux usbmon documentation](https://docs.kernel.org/usb/usbmon.html).
 
+The software comparison starts from `2e0ade6e` with main inspected at
+`b062ba18`. Scope is the Netgear station diagnostic and its native xHCI
+fixture. Keep the same hub, Linux-matched Auth descriptor and DCI 10
+configuration. After TX admission, verify the earlier H2C queue has
+drained and send one 80-byte PHYDM Info command on endpoint 5. It uses
+the previously completed board payload with the next H2C sequence.
+The command must complete with its matching USB event and zero residue
+before Auth can use the shared OUT buffer. Refill four 32 KiB receive
+requests before each submission and save both outcomes and the interval
+between the control return and the Auth call. This compares endpoint
+service under the same station setup. Wire handshakes remain a separate
+measurement. [Linux rtw88 PHYDM command](https://github.com/torvalds/linux/blob/v6.17/drivers/net/wireless/realtek/rtw88/fw.c).
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port

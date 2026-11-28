@@ -80,11 +80,40 @@ static void bu_station_trace_auth(struct bu_upload *up) {
         (uint64_t)high,(uint64_t)public_pages,(uint64_t)d->bulk_pending,(uint64_t)d->bulk_completion);
 }
 
+static bool bu_station_prime_rx(struct bu_rx *rx) {
+    if(rx->failed || bu_rx_owner!=rx)return false;
+    /* The station has yet to send Auth. Reclaim completed scan buffers. */
+    rx->consumed=rx->completed;
+    bu_rx_fill(rx);
+    return rx->posted-rx->completed==BU_RX_DEPTH;
+}
+
+static bool bu_station_pre_auth_out(struct bu_upload *up,struct bu_rx *rx) {
+    struct xhci_device *d=up->device;
+    uint32_t wp=0,rp=0;
+    bool ready=!d->bulk_pending && bu_h2c_cursor(d,&wp,&rp) && wp==rp &&
+        wp==BU_H2C_START+2*sizeof bu_h2c_phydm && bu_station_prime_rx(rx);
+    unsigned depth=rx->posted-rx->completed;
+    uint8_t phydm[sizeof bu_h2c_phydm];
+    copy_bytes(phydm,bu_h2c_phydm,sizeof phydm);
+    phydm[6]=2; /* Next H2C sequence, with identical board information. */
+    uint64_t start=timer_monotonic_us();
+    bool sent=ready && bu_send(up,phydm,sizeof phydm,"pre-auth-control");
+    rx->station->control_return_us=timer_monotonic_us();
+    console_printf("rtl8822bu-pre-auth-out: id=%x seq=%u dci=%u bytes=%u ready=%u wp=%x rp=%x rx_pending=%u usb=%u elapsed_us=%u cc=%u residue=%u pending=%u\n",
+        (uint64_t)phydm[2],(uint64_t)phydm[6],(uint64_t)up->out.dci,(uint64_t)(sizeof phydm+BU_DESC_BYTES),
+        (uint64_t)ready,(uint64_t)wp,(uint64_t)rp,(uint64_t)depth,(uint64_t)sent,
+        rx->station->control_return_us-start,(uint64_t)(ready?d->bulk_completion:0),
+        (uint64_t)(ready?d->bulk_remaining:0),(uint64_t)d->bulk_pending);
+    return sent;
+}
+
 static bool bu_station_send(struct bu_upload *up,struct bu_rx *rx,enum rtl_cu_station_tx type,
                             const uint8_t *body,size_t size) {
     struct xhci_device *d=up->device;
     struct bu_station *sta=rx->station;
     if(rx->failed || d->bulk_pending || !wifi_hub_check_port(d,up->hub))return false;
+    if(type==RTL_CU_AUTH && !bu_station_prime_rx(rx))return false;
     uint8_t frame[RTL_CU_STATION_TX_MAX];
     size_t length=rtl_cu_station_tx(&sta->peer,type,++sta->sequence,sta->reply.qos,
         body,size,frame,sizeof frame);
@@ -115,7 +144,11 @@ static bool bu_station_send(struct bu_upload *up,struct bu_rx *rx,enum rtl_cu_st
     tx[28]=(uint8_t)checksum;tx[29]=(uint8_t)(checksum>>8);
     copy_bytes(tx+BU_DESC_BYTES,frame+32,length);
     rtl_cu_erase(frame,sizeof frame);
+    unsigned depth=rx->posted-rx->completed;
+    uint64_t control_gap=type==RTL_CU_AUTH?timer_monotonic_us()-sta->control_return_us:0;
     bool sent=bu_post_out(up,ep,(unsigned)(length+BU_DESC_BYTES),true,"station");
+    if(type==RTL_CU_AUTH)console_printf("rtl8822bu-auth-timing: control_to_auth_us=%u rx_pending=%u\n",
+        control_gap,(uint64_t)depth);
     if(type==RTL_CU_AUTH)console_printf("rtl8822bu-auth-descriptor: dci=%u bytes=%u report_byte=%x tag=%x checksum=%x\n",
         (uint64_t)ep->dci,(uint64_t)(length+BU_DESC_BYTES),(uint64_t)tx[10],(uint64_t)tx[24],(uint64_t)checksum);
     if(!sent && type==RTL_CU_AUTH && d->bulk_pending) {
@@ -216,7 +249,7 @@ static const char *bu_station_exchange(struct bu_upload *up,struct bu_rx *rx) {
 #endif
     fresh=fresh && wpa2_hs_start(&sta->handshake,&binding,sta->pmk,nonce,BU_STA_GENERATION);
     rtl_cu_erase(nonce,sizeof nonce);
-    if(fresh && bu_station_radio(up,rx)) {
+    if(fresh && bu_station_radio(up,rx) && bu_station_pre_auth_out(up,rx)) {
         sta->auth=bu_station_send(up,rx,RTL_CU_AUTH,NULL,0) && bu_station_wait(rx,RTL_CU_AUTH);
         sta->assoc=sta->auth && bu_station_send(up,rx,RTL_CU_ASSOC,NULL,0) && bu_station_wait(rx,RTL_CU_ASSOC);
         sta->m1=sta->assoc && bu_update(up->device,BU_CR+2,1,3,2) && bu_station_wait(rx,RTL_CU_M2);

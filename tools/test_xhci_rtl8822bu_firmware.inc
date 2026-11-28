@@ -19,7 +19,7 @@ enum bu_firmware_fault {
     BU_RX_GRANT_ADMIT_DRIFT,BU_RX_GRANT_LOST,BU_RX_GRANT_RESTORE_DRIFT,
     BU_H2C_BAD_LIMIT,BU_H2C_INIT_STUCK,BU_H2C_BAD_ENTRY,BU_H2C_OUT_SHORT,BU_H2C_OUT_MISSING,
     BU_H2C_OUT_WRONG_TRB,BU_H2C_UNDRAINED,BU_H2C_RESTORE_DRIFT,
-    BU_STA_OK,BU_STA_BAD_MIC,BU_STA_WRONG_OUT,BU_STA_AUTH_PENDING,BU_STA_OUT_AVG_DRIFT,
+    BU_STA_OK,BU_STA_BAD_MIC,BU_STA_WRONG_OUT,BU_STA_AUTH_PENDING,BU_STA_OUT_AVG_DRIFT,BU_STA_CONTROL_PENDING,
 };
 
 static struct {
@@ -169,17 +169,28 @@ static void bu_model_bulk(struct xhci_device *d) {
     bu_model_store(0x204,2,0x8000);
 }
 
+static void bu_model_station_receive(unsigned kind,unsigned ahead);
+
 static void bu_model_h2c(struct xhci_device *d) {
     /* Expected framing from the Linux USB capture. */
-    static const uint8_t expected[2][80]={
+    static const uint8_t expected[3][80]={
         {[0]=0x20,[5]=0x13,[28]=0x20,[29]=0x13,[48]=1,[49]=0xff,[50]=0x0d,[52]=0x0c,[58]=0x30},
         {[0]=0x20,[5]=0x13,[28]=0x20,[29]=0x13,[48]=1,[49]=0xff,[50]=0x11,[52]=0x10,
          [54]=1,[56]=3,[57]=2,[58]=3,[59]=0x33},
+        {[0]=0x20,[5]=0x13,[28]=0x20,[29]=0x13,[48]=1,[49]=0xff,[50]=0x11,[52]=0x10,
+         [54]=2,[56]=3,[57]=2,[58]=3,[59]=0x33},
     };
     unsigned seq=bu_model.h2c_posts++;
     unsigned endpoints=bu_model.fault>=BU_STA_OK?3u:2u;
-    assert(seq<2 && bu_model.rx_posts==4 && bu_model.ddma==40 && bu_model.configure==endpoints && bu_model.h2c_setup==6);
-    assert(bu_model_read(BU_CR,1)==0x9f && bu_model_read(BU_TXPAUSE,1)==0xff && d->bulk_pending);
+    assert(seq<(endpoints==3?3u:2u) && bu_model.ddma==40 && bu_model.configure==endpoints && bu_model.h2c_setup==6);
+    assert(d->bulk_pending);
+    if(seq==2) {
+        assert(bu_rx_owner && bu_rx_owner->posted-bu_rx_owner->completed==4);
+        assert(bu_model_read(BU_CR,1)==0xff && !bu_model_read(BU_TXPAUSE,1) && bu_model.rf_grant==0x7703);
+        assert(bu_model_read(BU_H2C_WP,4)==BU_H2C_START+64 && bu_model_read(BU_H2C_RP,4)==BU_H2C_START+64);
+    } else {
+        assert(bu_model.rx_posts==4 && bu_model_read(BU_CR,1)==0x9f && bu_model_read(BU_TXPAUSE,1)==0xff);
+    }
     assert(bu_model.h2c_status_writes==1 && bu_model.h2c_status_reads==2 &&
            bu_model_read(BU_H2C_INFO,1)==0x09 && bu_model_read(BU_H2C_TAIL,4)==0x3fe00);
     assert(d->bulk_trb==(bu_model.cursor&~1ull) && bu_out_dequeue(d)==bu_model.ring);
@@ -187,7 +198,7 @@ static void bu_model_h2c(struct xhci_device *d) {
     uint64_t phys=trb->parameter_low|(uint64_t)trb->parameter_high<<32;
     assert(trb->status==80 && trb->control==0x421 && (phys&0xffff)+80<=0x10000);
     assert(!memcmp((const void *)(uintptr_t)phys,expected[seq],sizeof expected[seq]));
-    if(bu_model.fault==BU_H2C_OUT_MISSING) {
+    if(bu_model.fault==BU_H2C_OUT_MISSING || (seq==2 && bu_model.fault==BU_STA_CONTROL_PENDING)) {
         test_time_step=10000;
         return;
     }
@@ -197,9 +208,15 @@ static void bu_model_h2c(struct xhci_device *d) {
         test_time_step=10000;
     } else bu_model.cursor+=16;
     unsigned cc=bu_model.fault==BU_H2C_OUT_SHORT?13:1;
-    xhci.event_ring[xhci.event_dequeue]=(struct xhci_trb){
+    unsigned index=xhci.event_dequeue;
+    bool cycle=xhci.event_cycle;
+    if(seq==2) {
+        bu_model_station_receive(0,0); /* Refill while moving from control OUT to Auth. */
+        if(++index==XHCI_EVENT_TRB_COUNT){index=0;cycle=!cycle;}
+    }
+    xhci.event_ring[index]=(struct xhci_trb){
         .parameter_low=(uint32_t)ptr,.parameter_high=ptr>>32,
-        .status=(cc<<24)|(cc==13?1:0),.control=(32u<<10)|(4u<<24)|(10u<<16)|xhci.event_cycle};
+        .status=(cc<<24)|(cc==13?1:0),.control=(32u<<10)|(4u<<24)|(10u<<16)|cycle};
     if(cc==1 && ptr==d->bulk_trb) {
         bu_model_store(BU_H2C_WP,4,BU_H2C_START+32*(seq+1));
         if(bu_model.fault!=BU_H2C_UNDRAINED)bu_model_store(BU_H2C_RP,4,BU_H2C_START+32*(seq+1));
@@ -642,6 +659,8 @@ static void bu_model_station_out(struct xhci_device *d,unsigned dci) {
             static const uint8_t auth[48]={[0]=0x1e,[2]=0x30,[3]=0x84,[5]=0x12,[6]=8,[13]=5,
                 [10]=0x08,[24]=0x04,[28]=0x2a,[29]=0x93,[33]=0x80};
             assert(!memcmp(data,auth,sizeof auth));
+            assert(bu_model.h2c_posts==3 && bu_rx_owner->posted-bu_rx_owner->completed==4);
+            assert(bu_model_read(BU_H2C_WP,4)==BU_H2C_START+96 && bu_model_read(BU_H2C_RP,4)==BU_H2C_START+96);
         }
         assert(data[3]==0x84 && data[5]==0x12 && data[6]==8 && data[13]==5 && data[33]==0x80);
         assert(frame[0]==(post==0?0xb0:post==1?0:0xc0));
@@ -670,15 +689,15 @@ static void bu_model_receive(void) {
     struct bu_rx *rx=bu_rx_owner;
     unsigned n=bu_model.rx_posts++;
     assert(rx && rx->posted==n+1 && rx->posted-rx->consumed<=4);
-    assert(bu_model_read(BU_TXPAUSE,1)==(bu_model.station_posts?0:0xff));
+    assert(bu_model_read(BU_TXPAUSE,1)==(bu_model.rf_grant==0x7703?0:0xff));
     if(n<4) {
         assert(!bu_model.rx_samples && !bu_model.ddma && !bu_model.posted && !bu_model_read(BU_CR,1));
     } else {
         assert((bu_model.rx_samples==10 || (bu_model.fault>=BU_STA_OK && bu_model.rx_samples==20)) &&
                bu_model.rx_filters_written &&
                bu_model_read(BU_CR,2)==0x06ff && bu_model_read(0x608,4)==0xf410400e);
-        assert(bu_model.h2c_posts==2 && bu_model_read(BU_H2C_WP,4)==BU_H2C_START+64 &&
-               bu_model_read(BU_H2C_RP,4)==BU_H2C_START+64);
+        uint32_t drained=BU_H2C_START+32*bu_model.h2c_posts;
+        assert(bu_model.h2c_posts>=2 && bu_model_read(BU_H2C_WP,4)==drained && bu_model_read(BU_H2C_RP,4)==drained);
     }
     const struct xhci_trb *td=(const void *)(uintptr_t)(bu_model.rx_ring-1+n*16);
     uint64_t phys=td->parameter_low|(uint64_t)td->parameter_high<<32;
@@ -705,7 +724,7 @@ static void bu_model_mmio(uint64_t offset,uint32_t value) {
     struct xhci_device *d=&xhci.devices[3];
     if(offset==xhci.db_base && !value)bu_model_command(d);
     else if(offset==xhci.db_base+16 && value==10) {
-        if(bu_model.fault>=BU_STA_OK && bu_model.h2c_posts==2)bu_model_station_out(d,value);
+        if(bu_model.fault>=BU_STA_OK && bu_model.h2c_posts==3)bu_model_station_out(d,value);
         else if(bu_model.ddma==40)bu_model_h2c(d);
         else bu_model_bulk(d);
     }
@@ -737,7 +756,7 @@ static void test_rtl8822bu_firmware(const char *path,const char *phy_path,bool p
         assert(file && fread(phy,1,sizeof phy,file)==sizeof phy && fgetc(file)==EOF && !fclose(file));
         assert(bu_phy_profile_valid(phy,sizeof phy));
     }
-    for(enum bu_firmware_fault fault=BU_FW_OK;fault<=(passive?BU_STA_OUT_AVG_DRIFT:phy_path?BU_PHY_STUCK_RF:BU_BOARD_BAD_STOP);fault++) {
+    for(enum bu_firmware_fault fault=BU_FW_OK;fault<=(passive?BU_STA_CONTROL_PENDING:phy_path?BU_PHY_STUCK_RF:BU_BOARD_BAD_STOP);fault++) {
         struct xhci_device *rtl=rtl_hub_fixture(),*d=&xhci.devices[3];
         d->device_bcd=0x0210;d->configuration_count=1;d->ep0_max_packet=64;
         uint8_t *command_memory;
@@ -795,13 +814,14 @@ static void test_rtl8822bu_firmware(const char *path,const char *phy_path,bool p
             test_console_printf_hook=NULL;
             if(fault==BU_STA_AUTH_PENDING) {
                 assert(bu_model.station_posts==1 && bu_model.cursor==(d->bulk_trb|1));
-            } else if(fault==BU_STA_OUT_AVG_DRIFT) {
+            } else if(fault==BU_STA_OUT_AVG_DRIFT || fault==BU_STA_CONTROL_PENDING) {
                 assert(!bu_model.station_posts);
             } else {
                 assert(bu_model.station_posts==(fault==BU_STA_OK?5u:fault==BU_STA_BAD_MIC?4u:3u));
             }
             assert(bu_model.auth_device_logs==(fault==BU_STA_AUTH_PENDING));
             assert(bu_model.auth_stop_logs==(fault==BU_STA_AUTH_PENDING));
+            assert(bu_model.h2c_posts==(fault==BU_STA_OUT_AVG_DRIFT?2u:3u));
             continue;
         }
         bool success=fault==BU_FW_OK || fault==BU_FW_FLASH || fault==BU_FW_COLD_LATCH ||
@@ -931,4 +951,5 @@ static void test_rtl8822bu_firmware(const char *path,const char *phy_path,bool p
     if(passive)puts("rtl8822bu: PASS native association and WPA2, shared RX completion, bad MIC, stale EAPOL OUT and endpoint retirement");
     if(passive)puts("rtl8822bu: PASS Linux DCI 10 Average TRB Length, exact Auth descriptor, and context drift refusal");
     if(passive)puts("rtl8822bu: PASS captured Linux Auth report fields and checksum, C2H filtering before Auth reply");
+    if(passive)puts("rtl8822bu: PASS endpoint 5 control before Auth, four 32 KiB RX owners, independent timeouts and safe retirement");
 }
