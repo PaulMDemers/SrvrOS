@@ -30,7 +30,9 @@ static bool tick(struct bdw_boot_drain *d)
 
 static bool authorized(struct bdw_boot_drain *d)
 {
-    if (!d->io.parent(d->io.ctx, &d->binding)) return false;
+    if (!d->io.parent(d->io.ctx, &d->binding) ||
+        (d->framebuffer_bytes && !d->io.alias_relinquished(d->io.ctx,&d->binding,d->driver_range,
+                                                          d->framebuffer_bytes))) return false;
     uint64_t active = d->io.held(d->io.ctx);
     return active == (d->state == BDW_DRAIN_WAITING ? d->ticket : 0) && interval_held(d);
 }
@@ -181,6 +183,7 @@ static bool run(struct bdw_boot_drain *d, const struct bdw_boot_page_binding *b,
     if (!claimed) return finish(d, BDW_DRAIN_REFUSED);
     d->driver_range = driver_range;
     d->firmware_range = firmware_range;
+    d->framebuffer_bytes = bind ? bind->scratch_source.inherited_bytes : 0;
     if (d->interval.lender) d->lender_pages = d->interval.lender->pages;
 
     struct bdw_traffic_sample traffic = {.ctx=d, .read=sample};
@@ -236,11 +239,12 @@ bool intel_bdw_boot_drain_run_occupied(struct bdw_boot_drain *d, const struct bd
     return firmware_range && run(d,b,NULL,0,io,NULL,firmware_range);
 }
 
-bool intel_bdw_boot_bind(struct bdw_boot_bind *t, const struct bdw_boot_page_binding *b,
-                         struct scanout_interval *range, uint64_t private_frame, const uint64_t private_marker[2],
-                         const struct bdw_boot_drain_io *io, const struct bdw_boot_page_io *page_io)
+static bool bind_scratch(struct bdw_boot_bind *t, const struct bdw_boot_page_binding *b,
+                          struct scanout_interval *range, uint64_t framebuffer_first,
+                          uint64_t framebuffer_bytes, uint64_t private_frame, const uint64_t private_marker[2],
+                          const struct bdw_boot_drain_io *io, const struct bdw_boot_page_io *page_io)
 {
-    if (!t || t->hold.object || t->seed.object || t->page.object || !b || b->original || !range ||
+    if (!t || t->hold.object || t->seed.object || t->page.object || !b || !range ||
         !intel_dma_ordinary_low_page(b->backing) || !intel_dma_ordinary_low_page(private_frame) ||
         private_frame == b->backing ||
         !private_marker || private_marker[0] == private_marker[1] || b->marker[0] == b->marker[1] ||
@@ -249,14 +253,35 @@ bool intel_bdw_boot_bind(struct bdw_boot_bind *t, const struct bdw_boot_page_bin
         !page_io->invalidate || !page_io->read_aperture) return false;
     t->page_io = *page_io;
     t->scratch_source = (struct bdw_boot_page_source){.object=&t->scratch_source,.binding=*b,
-        .driver_range=range,.scratch=b->backing};
+        .driver_range=range,.scratch=b->backing,.inherited_backing=framebuffer_first,.inherited_bytes=framebuffer_bytes};
     t->private_source = (struct bdw_boot_page_source){.object=&t->private_source,.binding=*b,
         .driver_range=range,.scratch=b->backing};
     t->private_source.binding.original = b->backing | 1u;
     t->private_source.binding.backing = private_frame;
     t->private_source.binding.marker[0] = private_marker[0];
     t->private_source.binding.marker[1] = private_marker[1];
-    return run(&t->hold,b,range,0,io,t,NULL);
+    return run(&t->hold,b,range,framebuffer_first,io,t,NULL);
+}
+
+bool intel_bdw_boot_bind(struct bdw_boot_bind *t, const struct bdw_boot_page_binding *b,
+                         struct scanout_interval *range, uint64_t private_frame, const uint64_t private_marker[2],
+                         const struct bdw_boot_drain_io *io, const struct bdw_boot_page_io *page_io)
+{
+    return b && !b->original && bind_scratch(t,b,range,0,0,private_frame,private_marker,io,page_io);
+}
+
+bool intel_bdw_boot_bind_relinquished(struct bdw_boot_bind *t, const struct bdw_boot_page_binding *b,
+                                      struct scanout_interval *range, uint64_t framebuffer_first,
+                                      uint64_t framebuffer_bytes, uint64_t private_frame,
+                                      const uint64_t private_marker[2], const struct bdw_boot_drain_io *io,
+                                      const struct bdw_boot_page_io *page_io)
+{
+    if (!inherited_pte(b,framebuffer_first) || !framebuffer_bytes || (framebuffer_bytes & 4095) ||
+        framebuffer_bytes > 0x100000000ull-framebuffer_first || !io || !io->alias_relinquished) return false;
+    uint64_t end = framebuffer_first + framebuffer_bytes;
+    if ((b->backing >= framebuffer_first && b->backing < end) ||
+        (private_frame >= framebuffer_first && private_frame < end)) return false;
+    return bind_scratch(t,b,range,framebuffer_first,framebuffer_bytes,private_frame,private_marker,io,page_io);
 }
 
 static bool bind_occupied(struct bdw_boot_bind *t, const struct bdw_boot_page_binding *b,

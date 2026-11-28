@@ -25,6 +25,11 @@ struct bdw_boot_drain_io {
     uint64_t (*held)(void *);
     /* DONE relinquishes this ticket. The arbiter can still be reopening. */
     enum intel_gt_write (*release)(void *, uint64_t ticket);
+    /* Check that the previous owner has permanently surrendered the exact
+     * alias to this driver. Keep this proof independent of the traffic
+     * ticket so it can be checked after traffic reopens. */
+    bool (*alias_relinquished)(void *, const struct bdw_boot_page_binding *,
+                              const struct scanout_interval *, uint64_t framebuffer_bytes);
 };
 
 struct bdw_boot_drain {
@@ -34,7 +39,7 @@ struct bdw_boot_drain {
     struct scanout_interval interval;
     const struct scanout_interval *driver_range, *firmware_range;
     struct scanout_space_range lender_pages;
-    uint64_t begin, last, requested_at, release_begin, ticket;
+    uint64_t begin, last, requested_at, release_begin, ticket, framebuffer_bytes;
     uint32_t engine_acks;
     bool l3_ack;
     unsigned state, polls, return_polls;
@@ -74,6 +79,15 @@ bool intel_bdw_boot_bind(struct bdw_boot_bind *, const struct bdw_boot_page_bind
                          struct scanout_interval *driver_range, uint64_t private_frame,
                          const uint64_t private_marker[2], const struct bdw_boot_drain_io *,
                          const struct bdw_boot_page_io *);
+
+/* Permanently seed scratch in an exact relinquished alias after a fresh
+ * drain. Hold the original framebuffer through scratch, bind and rollback,
+ * and keep checking the old owner's exclusion after GAM traffic reopens. */
+bool intel_bdw_boot_bind_relinquished(struct bdw_boot_bind *, const struct bdw_boot_page_binding *,
+                                      struct scanout_interval *, uint64_t framebuffer_first,
+                                      uint64_t framebuffer_bytes, uint64_t private_frame,
+                                      const uint64_t private_marker[2], const struct bdw_boot_drain_io *,
+                                      const struct bdw_boot_page_io *);
 
 /* Temporarily replace an inherited alias in a driver-owned, display-disjoint
  * interval. The provider independently proves the exact first framebuffer

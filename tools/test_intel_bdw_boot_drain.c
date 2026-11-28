@@ -7,6 +7,7 @@
 static const uint64_t mmio = 0xc0000000, aperture = 0xb0000000, bytes = 0x10000000;
 static const uint64_t fence = 0x02200000, original = 0x8f005001;
 static const uint64_t first_framebuffer = 0x8c001000;
+static const uint64_t framebuffer_bytes = 0x600000;
 enum { SLOT = 12292, DRIVER_SLOT = 16385, TICKET = 127 };
 static struct bdw_boot_drain trial;
 static struct bdw_boot_bind bind;
@@ -21,7 +22,7 @@ struct fixture {
     unsigned stores, invalidates;
     struct scanout_interval range;
     struct bdw_boot_drain *drain;
-    bool binding, occupied, inherited, no_store;
+    bool binding, occupied, inherited, no_store, permanent;
     bool parent_lost;
 };
 
@@ -64,6 +65,19 @@ static bool parent(void *opaque, const struct bdw_boot_page_binding *b)
     return !f->parent_lost && !is(f, "no-parent");
 }
 
+static bool alias_relinquished(void *opaque, const struct bdw_boot_page_binding *binding,
+                              const struct scanout_interval *range, uint64_t extent)
+{
+    struct fixture *f = opaque;
+    assert(f->permanent && binding->driver == f && binding->epoch == 3 && binding->root == 0x4000 &&
+           binding->index == DRIVER_SLOT && binding->original == (first_framebuffer | 1) &&
+           range == &f->range && extent == framebuffer_bytes &&
+           !display_access_release(&binding->display,true));
+    return !is(f,"relinquished-no-yield") &&
+           !(f->stores && is(f,"relinquished-yield-lost")) &&
+           !(f->releases && is(f,"relinquished-reopen-loss"));
+}
+
 static uint64_t held(void *opaque)
 {
     struct fixture *f = opaque;
@@ -88,7 +102,7 @@ static bool read_register(void *opaque, uint32_t reg, uint32_t *word)
     switch (reg) {
     case 0x40d0:
         *word = is(f,"air-capture") || is(f,"occupied-air") || is(f,"inherited-air") ||
-            is(f,"inherited-drain-air") ? 0x7fff : (closed ? 0 : BDW_GAM_CLIENTS);
+            is(f,"inherited-drain-air") || is(f,"relinquished-air") ? 0x7fff : (closed ? 0 : BDW_GAM_CLIENTS);
         if (f->active && (is(f,"inherited-drain-reset") ||
             (f->drain->l3_ack && is(f,"inherited-drain-late-reset")))) *word |= 1u << 13;
         break;
@@ -101,7 +115,7 @@ static bool read_register(void *opaque, uint32_t reg, uint32_t *word)
         *word = closed && f->active && (is(f,"stale-l3") ||
                 (f->waits == 1 && !is(f,"no-l3") && !is(f,"driver-bind-no-l3") && !is(f,"widi-open") &&
                  !is(f,"occupied-no-l3") && !is(f,"occupied-widi") && !is(f,"inherited-no-l3") &&
-                 !is(f,"inherited-drain-no-l3")));
+                 !is(f,"inherited-drain-no-l3") && !is(f,"relinquished-no-l3")));
         break;
     case 0x8000: case 0x8004: case 0x8008: case 0x800c: case 0x8010:
         *word = closed ? (reg == 0x8010 && is(f,"inherited-no-engine") ? 0 : 0x20) : 0x10;
@@ -155,11 +169,14 @@ static bool proof(void *opaque, const struct bdw_boot_page_source *source, struc
 {
     struct fixture *f = opaque;
     assert(f->active == TICKET && f->drain->engine_acks == 31u && f->drain->l3_ack);
+    bool alias_seed = f->permanent && source == &bind.scratch_source;
     *out = (struct bdw_boot_page_proof){.source=source,.driver=f,
         .driver_range=f->occupied && !f->inherited ? NULL : &f->range,.scratch=f->occupied ? 0 : SCRATCH,
         .firmware_range=f->occupied && !f->inherited ? &f->range : NULL,
-        .inherited_backing=f->inherited ? first_framebuffer : 0,
+        .inherited_backing=alias_seed || (f->inherited && !f->permanent) ? first_framebuffer : 0,
+        .inherited_bytes=alias_seed ? framebuffer_bytes : 0,
         .epoch=3,.root=0x4000,.at=f->now,.index=f->index,.rights=BDW_PAGE_REQUIRED,.plane=0xd8000400};
+    if (alias_seed) out->rights |= BDW_PAGE_ALIAS_RELINQUISHED;
     if (is(f,"occupied-no-firmware") || is(f,"inherited-no-firmware")) out->rights &= ~BDW_PAGE_FIRMWARE_EXCLUDED;
     if (is(f,"inherited-wrong-proof")) out->inherited_backing += 4096;
     return true;
@@ -175,7 +192,7 @@ static bool page_pte(void *opaque, uint32_t offset, uint64_t *word)
 static enum intel_gt_write exchange(void *opaque, uint32_t offset, uint64_t before, uint64_t after)
 {
     struct fixture *f = opaque;
-    const uint64_t paths[] = {0,SCRATCH | 1,PRIVATE | 1,SCRATCH | 1};
+    const uint64_t paths[] = {f->permanent ? f->drain->binding.original : 0,SCRATCH | 1,PRIVATE | 1,SCRATCH | 1};
     const uint64_t occupied[] = {f->drain->binding.original,PRIVATE | 1,f->drain->binding.original};
     const uint64_t *expected = f->occupied ? occupied : paths;
     assert(offset == 0x800000 + f->index * 8 && f->active == TICKET && f->stores < (f->occupied ? 2u : 3u) &&
@@ -208,11 +225,12 @@ static bool aperture_read(void *opaque, uint64_t address, uint64_t words[2])
 int test_bdw_boot_drain(const char *mode)
 {
     struct fixture f = {.mode=mode + strlen("boot-drain-"), .now=100};
-    f.inherited = !strncmp(f.mode,"inherited-",10);
+    f.permanent = !strncmp(f.mode,"relinquished-",13);
+    f.inherited = f.permanent || !strncmp(f.mode,"inherited-",10);
     bool driver = f.inherited || !strncmp(f.mode,"driver-",7);
-    f.occupied = f.inherited || !strncmp(f.mode,"occupied-",9);
+    f.occupied = (f.inherited && !f.permanent) || !strncmp(f.mode,"occupied-",9);
     f.no_store = is(&f,"occupied-drain") || is(&f,"occupied-air") || !strncmp(f.mode,"inherited-drain",15);
-    f.binding = (f.occupied && !f.no_store) || !strncmp(f.mode,"driver-bind-",12);
+    f.binding = f.permanent || (f.occupied && !f.no_store) || !strncmp(f.mode,"driver-bind-",12);
     f.drain = f.binding ? &bind.hold : &trial;
     f.index = driver ? DRIVER_SLOT : SLOT;
     struct scanout_interval inherited = {0};
@@ -238,7 +256,7 @@ int test_bdw_boot_drain(const char *mode)
         .aperture=aperture, .aperture_bytes=bytes, .fence_end=fence, .display=token, .index=f.index,
         .plane=0xd8000400, .original=f.inherited ? f.pte : driver ? 0 : original,.backing=SCRATCH,.marker={7,8}};
     const struct bdw_boot_drain_io io = {&f, parent, clock_now, pause_poll, read_register, read_pte,
-                                        request, held, release};
+                                        request, held, release, alias_relinquished};
     bool ok;
     if (f.no_store && f.inherited) {
         bool passed = is(&f,"inherited-drain");
@@ -273,6 +291,24 @@ int test_bdw_boot_drain(const char *mode)
     }
     if (f.binding) {
         const struct bdw_boot_page_io page = {&f,proof,clock_now,page_pte,exchange,invalidate,aperture_read};
+        if (f.permanent) {
+            bool passed = is(&f,"relinquished-roundtrip"), reopened_lost = is(&f,"relinquished-reopen-loss");
+            bool refused = is(&f,"relinquished-air") || is(&f,"relinquished-no-yield");
+            bool lost = is(&f,"relinquished-yield-lost"), missing_l3 = is(&f,"relinquished-no-l3");
+            uint64_t new_pte = passed || reopened_lost || lost ? SCRATCH | 1 : binding.original;
+            ok = intel_bdw_boot_bind_relinquished(&bind,&binding,&f.range,first_framebuffer,framebuffer_bytes,
+                                                   PRIVATE,private_marker,&io,&page);
+            assert(ok == passed && bind.hold.state == (passed ? BDW_DRAIN_RETURNED : refused ? BDW_DRAIN_REFUSED : BDW_DRAIN_RETAINED));
+            assert(f.requests == (unsigned)!refused && f.releases == (unsigned)(passed || reopened_lost));
+            assert(f.stores == (passed || reopened_lost ? 3u : (unsigned)lost) && f.pte == new_pte);
+            assert(f.invalidates == (passed || reopened_lost ? 3u : 0u) && f.translation == (lost ? binding.original : new_pte));
+            assert(bind.hold.l3_ack == (!refused && !missing_l3));
+            assert(f.range.sealed == (passed || reopened_lost || lost));
+            assert(display_access_release(&token,true) == (passed || refused));
+            assert(scanout_interval_held(&inherited,mmio,aperture,bytes,fence,inherited.pages));
+            printf("PASS %s\n",mode);
+            return 0;
+        }
         if (f.inherited) {
             struct bdw_boot_page_binding occupied = binding;
             occupied.backing = PRIVATE;

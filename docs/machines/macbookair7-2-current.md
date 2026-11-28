@@ -1144,6 +1144,26 @@ page, and roll back to scratch. The refusal cases cover missing or lost
 relinquishment, a changed PTE, overlapping or mismatched backing and a
 stale translation. No Air trial was armed and Ubuntu stayed at 1% volume.
 
+The slot 16385 ownership follow-up starts at `968fe88f` against main
+`b062ba18`. Air6,1 PR 567 remains separate. It joins the Broadwell
+pre-reopen drain to permanent scratch admission and checks that the
+old owner stays excluded through traffic reopening. The native input
+still requires a same-boot provider that can drive and hold the drain.
+
+The native USB receipt `51daa3bdb7d9f457` has two matching observations
+of slot 16385 and the pinned framebuffer. Both traffic packets show
+GAM request `0x7fff`, reply `0x7f`, WiDi `0x1f`, and zero engine and L3
+acknowledgements. No request was issued. This leaves prior on-chip access
+retirement and permanent exclusion unverified.
+
+All 374 host transfer cases and 153 Q35 cases passed. The six new cases
+include the saved Air traffic state, missing ownership, missing L3,
+loss after scratch is written and loss after reopening. The success
+case verifies all five engine acknowledgements and new L3 completion,
+publishes scratch, binds and restores a private page, then verifies
+scratch and the original plane after reopen. The Air replay performs no
+request or GGTT store. No physical trial was armed.
+
 Release `7508b67b55c47747` returned to GRUB on the Air. The offline USB
 check passed and found zero new sessions. The same release failed to reach
 SrvrOS in OVMF using this Air's installed Ubuntu shim and GRUB. The repaired

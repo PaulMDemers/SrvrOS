@@ -393,6 +393,18 @@ writing. The later bind and rollback use the verified scratch PTE. The
 takeover retains its existing reset, CRC and requester gates.
 [Joined takeover](../kernel/diagnostics/intel_bdw_display_takeover.c)
 
+The pre-reopen scratch transaction also accepts a permanently
+relinquished alias. It binds the relinquishment check to the exact
+range, driver, boot epoch and inherited framebuffer extent. An actual
+traffic request must yield fresh acknowledgements from all five engines
+and L3 while WiDi and GAM are closed. The transaction keeps that same
+ticket through the scratch write, private bind and rollback to scratch.
+The relinquishment check runs separately during the final reopen, when
+the temporary traffic ticket has ended. Failure there keeps the slot,
+scratch backing and display pin for recovery. This path needs a live
+hardware request provider and a live permanent range handoff.
+[Pre-reopen boot drain](../kernel/diagnostics/intel_bdw_boot_drain.c)
+
 The same-boot EFI import still supplies `grants=0`. The native candidate
 is a repeated framebuffer alias, which identifies the expected original
 word for the compare-and-store. The Air backend still needs a live
