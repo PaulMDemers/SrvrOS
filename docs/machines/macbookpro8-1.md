@@ -968,8 +968,16 @@ The next isolated boot targets this unit's Apple AML for EC registration,
 lid wake arming, sleep preparation and wake. It depends on the captured
 DSDT and SSDT set, the SCI rollback and FACS checks, and the proved EHCI
 retirement and workspace rediscovery path. The two flash reports bracket
-the sleep attempt. The final report requires a kernel wake-vector return
-and records the lid wake status independently of USB recovery.
+the sleep attempt. The final report records the kernel wake-vector return
+and the lid wake status independently of USB recovery.
+
+Release `b497ba89546bc264` saved and verified both reports, restored SCI
+mode, rediscovered the flash drive through a fresh EHCI attachment and
+returned to Ubuntu. The AML profile refused before the lid-ready prompt.
+Ubuntu readback matched the capture byte for byte and showed a 36-byte
+header-only SSDT in the expected set. The profile now accepts that length
+with the same exact fingerprint and table count. Native sleep and lid
+wake still require an attended trial.
 
 ## Bring-up sequence
 
