@@ -876,6 +876,7 @@ class FlushAcknowledgements(unittest.TestCase):
             slot_reopened_version=observed["reopened_pte"]["v"],
             command_slots_version=observed["command_slots"]["v"], range_version=observed["summary"]["v"],
             driver_range_version=result['flush']['boot_page_preflight']['driver_range']['summary']['v'],
+            driver_range_reopen_version=result['flush']['boot_page_preflight']['driver_range']['reopened']['raw']['v'],
         ))
 
     def test_pipe_a_writer_remains_exclusive_across_pci_reopen(self):
