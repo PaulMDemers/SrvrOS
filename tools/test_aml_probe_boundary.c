@@ -43,6 +43,19 @@ int main(void) {
     assert(pci_read_config32(&device,0)==0x10203040);
     assert(uacpi_kernel_pci_write32(handle,253,0)==UACPI_STATUS_DENIED);
     assert(uacpi_kernel_pci_read32(handle,SIZE_MAX,&value)==UACPI_STATUS_DENIED);
+    const struct aml_pci_dword pci_entry = {
+        .address = {.bus = 0, .device = 31, .function = 3}, .offset = 0x20, .value = 0xefa1,
+    };
+    const struct aml_live_ops model = {.pci_snapshot = &pci_entry};
+    live_ops = &model;
+    uint8_t byte;
+    assert(!uacpi_kernel_pci_device_open(pci_entry.address, &handle));
+    assert(!uacpi_kernel_pci_read32(handle, 0x20, &value) && value == 0xefa1);
+    assert(uacpi_kernel_pci_read8(handle, 0x20, &byte) == UACPI_STATUS_DENIED);
+    assert(uacpi_kernel_pci_read32(handle, 0x24, &value) == UACPI_STATUS_DENIED);
+    assert(uacpi_kernel_pci_write32(handle, 0x20, 1) == UACPI_STATUS_DENIED);
+    assert(uacpi_kernel_pci_device_open((uacpi_pci_address){.device = 31}, &handle) == UACPI_STATUS_DENIED);
+    live_ops = NULL;
     for(size_t i=0;i<copy_count;i++) kfree(copies[i].data);
     assert(!heap_bytes && allocated==frees);
     puts("aml-boundary: PASS aligned budgeted allocations, overflow bounds, coherent private snapshots, denied I/O and PCI write isolation");
