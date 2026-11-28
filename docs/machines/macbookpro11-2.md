@@ -1123,6 +1123,23 @@ pre-boot workspace baseline covers 720 files. The local run record
 tracks the cold one-shot and the collector for the DCI 10 readback,
 first Auth USB completion and AP reply. The physical result is pending.
 
+Cold session `session-0006615d46e9b3de-00` verified DCI 10 Average TRB
+Length zero before firmware and again before Auth. The first 78-byte
+Auth OUT still timed out after 250,002 µs. Endpoint Stop returned
+completion 26 with all 78 bytes remaining, and the stopped cursor,
+device queue registers and Auth submission matched `aa87147f444c7fae`.
+The prior Average TRB Length is ruled out as a prerequisite for the
+stall. No AP reply arrived and association did not start. The USB
+evidence still leaves scheduling and adapter backpressure unresolved.
+
+All three adapters stayed on the hub. Four 32 KiB requests were pending
+at each firmware and scan checkpoint, and the Netgear decoded the target
+beacon. SrvrOS retired the endpoints and returned automatically to
+Ubuntu. The exit log verified and the independent journal held all seven
+checkpoints, including the zero pre-Auth readback and matching timeout.
+All 720 existing workspace files matched. The private evidence archive
+is `evidence-0c65873e92283b28`.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
