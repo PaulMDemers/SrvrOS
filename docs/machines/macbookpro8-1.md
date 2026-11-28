@@ -1050,6 +1050,22 @@ accepts lid wake when it has lid GPE evidence without that fixed event.
 A request marker alone does not demonstrate S3 entry. A firmware vector
 marker or later checkpoint can establish progress even without USB.
 
+Release `a5bf27cdc651c8ff` verified native S3 and wake-vector return. The
+tagged RTC alarm marker survived the restart at stage 7
+(`reference-clock`). SrvrOS restored the kernel stack and initialized
+the ACPI PM timer after firmware returned. Stage 8 (`apple-wake-method`)
+was absent. The remaining interval includes the wall-clock sample, EHCI
+PCI resource restoration, SCI route recovery, and Apple `_WAK`. The
+startup report verified and the final report was absent. Ubuntu
+restored the original disabled RTC alarm and read it back unchanged.
+The flash allocation check passed with 266 files and existing files
+preserved. The known-good SrvrOS entry and Ubuntu default verified.
+The operator saw the sleep light flash with the lid closed and go out
+when reopening it, before tapping the power button. The screen stayed
+black. A brief press had no visible effect and a long press forced the
+restart. The order is consistent with lid wake. The missing final
+report leaves the raw wake-source bits unverified.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a
