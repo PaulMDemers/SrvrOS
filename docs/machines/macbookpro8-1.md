@@ -1066,6 +1066,15 @@ black. A brief press had no visible effect and a long press forced the
 restart. The order is consistent with lid wake. The missing final
 report leaves the raw wake-source bits unverified.
 
+The next diagnostic extends the MacBook-only RTC trace in the x86 S3
+fixture and Ubuntu collector. Both decimal checkpoint groups occupy
+the same inactive alarm byte and exclude its original value. The added
+markers bracket the wall-clock sample, EHCI PCI recovery, fixed-event
+and SCI route restoration, and Apple _WAK. The pre-sleep and final
+flash reports remain the evidence pair. The staged VM must verify
+the cross-group transition, alarm restoration, and both reports before
+an attended hardware retry.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a

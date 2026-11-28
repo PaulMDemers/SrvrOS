@@ -14,8 +14,12 @@ RTC_WKALM_RD = 0x80287010
 STAGES = (
     "workspace-retired", "sleep-request", "returned-in-place", "firmware-vector",
     "protected-mode", "long-mode", "kernel-stack", "reference-clock",
-    "apple-wake-method", "usb-workspace",
+    "wall-clock-entered", "wall-clock-returned", "ehci-pci-entered",
+    "ehci-pci-restored", "ehci-pci-refused", "sci-restore-entered",
+    "sci-route-restored", "sci-restored", "sci-restore-refused",
+    "apple-wak-entered", "apple-wak-returned", "usb-workspace",
 )
+LEGACY_STAGES = STAGES[:8] + ("apple-wake-method", "usb-workspace")
 RTC_CONTROL = Path("/proc/driver/rtc")
 WAKEALARM = Path("/sys/class/rtc/rtc0/wakealarm")
 
@@ -40,6 +44,10 @@ def bcd(value):
     return (value // 10) << 4 | value % 10
 
 
+def next_base(base):
+    return 0x10 if base == 0x50 else base + 0x10
+
+
 def restore_candidate(startup, release, before, after):
     """Return a stage only for a matching, still inactive owned alarm."""
     if not re.fullmatch(r"[0-9a-f]{16}", release) or (
@@ -49,21 +57,34 @@ def restore_candidate(startup, release, before, after):
         return None
     plan = re.search(
         r"^s3-rtc: original_second=(0x[0-9a-f]+) original_minute=(0x[0-9a-f]+) "
-        r"original_hour=(0x[0-9a-f]+) tag_base=(0x[0-9a-f]+)$", startup, re.M)
+        r"original_hour=(0x[0-9a-f]+) tag_base=(0x[0-9a-f]+)"
+        r"(?: post_tag_base=(0x[0-9a-f]+))?$", startup, re.M)
     if not plan or before["enabled"] or before["pending"] or after["enabled"] or after["pending"]:
         return None
-    second, minute, hour, base = (int(field, 16) for field in plan.groups())
+    second, minute, hour, base = (int(field, 16) for field in plan.groups()[:4])
+    original_base = second & 0xf0
     expected = (1 + ord(release[-1]) % 5) << 4
-    if second & 0xf0 == expected:
-        expected = 0x10 if expected == 0x50 else expected + 0x10
+    if original_base == expected:
+        expected = next_base(expected)
     if base != expected or [second, minute, hour] != list(map(bcd, before["time"])):
         return None
     if after["time"][1:] != before["time"][1:]:
         return None
     observed = bcd(after["time"][0])
-    if observed & 0xf0 != base:
+    group, stage = observed & 0xf0, observed & 0x0f
+    if plan[5] is None:
+        return LEGACY_STAGES[stage] if group == base else None
+    post_base = int(plan[5], 16)
+    expected_post = next_base(base)
+    if expected_post == original_base:
+        expected_post = next_base(expected_post)
+    if post_base != expected_post:
         return None
-    return observed & 0x0f
+    if group == base:
+        return STAGES[stage]
+    if group == post_base:
+        return STAGES[10 + stage]
+    return None
 
 
 def main():
@@ -93,7 +114,7 @@ def main():
             stage = restore_candidate(startup, args.release, before, after)
             result = {"before": before, "after": after, "stage": None, "alarm_restored": False}
             if stage is not None and inactive_alarm():
-                result["stage"] = STAGES[stage]
+                result["stage"] = stage
                 # Linux's RTC_ALM_SET sets a disabled alarm. The matched
                 # minute and hour are passed back unchanged.
                 fcntl.ioctl(device, RTC_ALM_SET, struct.pack("=9i", *before["time"], *([0] * 6)))
