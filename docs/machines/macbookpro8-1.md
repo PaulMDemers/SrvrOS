@@ -995,6 +995,15 @@ and AML state, and rediscovered the flash drive through fresh EHCI
 enumeration. Both reports and Ubuntu recovery verified. An attended
 close and reopen remains necessary to test wake arming and S3 resume.
 
+Attended release `d3f2a0e760a3e694` reached the lid prompt. The operator
+reported a black screen after reopening the lid and hard-restarted the
+MacBook. Both flash files verified, but their initial RTC timestamps
+were 82 seconds apart and the second boot mounted the existing startup
+report. The final file records that second boot. The first boot left no
+wake-vector or post-wake EHCI evidence. S3 entry and the cause of the
+black screen remain unverified. The known-good entry was restored after
+Ubuntu recovery.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a
