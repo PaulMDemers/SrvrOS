@@ -1101,6 +1101,16 @@ pre-sleep and final flash reports and the Ubuntu alarm restore stay
 part of the trial. VM checks cover the expanded encoding and the exact
 payload before an attended retry.
 
+Release `79b9fc5f6da4f082` recovered a `wak-aml-entered` marker. LPC
+PCI, graphics PCI and NVS checks, and Global Lock acquisition passed.
+The last marker precedes `uacpi_execute` for Apple `_WAK(3)`. The AML
+return marker is absent, leaving the interpreter or individual
+operation-region access unverified. The startup report matched its
+archive and the final report was absent. Ubuntu matched the actual
+native preboot RTC baseline and restored the original inactive alarm.
+The flash allocation check passed with 268 files and preserved all
+previous files. The known-good boot entry and Ubuntu default verified.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a
