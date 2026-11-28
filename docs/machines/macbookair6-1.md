@@ -51,6 +51,13 @@ Pipe A advanced two frames, both protected slots stayed untouched and all
 seven aliases retired. The zero-write refusal, Ubuntu return, offline USB
 and recovery checks verified.
 
+The CoreEG2 handoff review starts at `627dde6e` against integration baseline
+`b062ba18`. PR567 will bind the live private-protocol driver to its EFI
+loaded-image metadata and save a read-only copy of the unit's BIOS for offline
+comparison. The existing kernel probe keeps Pipe A active, leaves slots
+4096 and 16385 protected, and refuses completion-page ownership. PR301 at
+`5c33e713` retains the separate Broadwell handoff and WiDi scope.
+
 Branch `device/macbookair6-1/tearfree` starts at main `dc4a48d3`.
 The live Ubuntu inventory reports Haswell `8086:0a26` revision 09,
 Apple subsystem `106b:011a`, and one connected 1366×768 eDP panel under
