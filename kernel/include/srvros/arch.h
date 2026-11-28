@@ -15,6 +15,7 @@ void arch_test_breakpoint(void);
 bool s3_q35_fixture(const struct limine_memmap_response *map);
 bool s3_pro81_preflight(const struct limine_memmap_response *map);
 bool s3_pro81_mode_roundtrip(void);
-bool s3_pro81_lid_sleep(void *rsdp, const struct limine_memmap_response *map, bool *usb_safe);
+bool s3_pro81_lid_sleep(void *rsdp, const struct limine_memmap_response *map,
+    bool (*checkpoint_and_retire)(void *), void *context, bool *usb_safe);
 
 #endif

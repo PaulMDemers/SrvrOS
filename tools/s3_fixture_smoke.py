@@ -26,6 +26,7 @@ def main():
     parent.mkdir(parents=True, exist_ok=True)
     logs = Path(tempfile.mkdtemp(prefix="q35-s3-", dir=parent))
     serial = logs / "serial.log"
+    post = logs / "post.bin"
     kernel = build / "kernel/srvros.elf"
     digest = hashlib.sha256(kernel.read_bytes()).hexdigest()
     release = digest[:16]
@@ -52,6 +53,8 @@ def main():
                    "-smp", "1", "-m", "2G", "-nic", "none", "-display", "none", "-no-reboot",
                    "-drive", f"if=pflash,format=raw,readonly=on,file={args.ovmf}",
                    "-drive", f"format=raw,file={disk}", "-serial", f"file:{serial}",
+                   "-chardev", f"file,id=s3post,path={post}",
+                   "-device", "isa-debugcon,iobase=0x80,chardev=s3post",
                    "-device", "qemu-xhci,id=xhci", "-drive", f"if=none,id=stick,format=raw,file={stick}",
                    "-device", "usb-storage,drive=stick,bus=xhci.0",
                    "-qmp", f"unix:{qmp},server=on,wait=off", "-monitor", "none",
@@ -71,6 +74,8 @@ def main():
                         time.sleep(0.1)
                     else:
                         raise RuntimeError("QEMU did not enter suspended state")
+                    before_wake = post.read_bytes()
+                    assert before_wake.endswith(b"\xa0"), before_wake[-32:]
                     print("s3-fixture: QMP observed suspended; triggering wake", flush=True)
                     (logs / "pci-suspended.json").write_text(json.dumps(monitor.call("query-pci"), indent=2) + "\n")
                     monitor.call("system_wakeup")
@@ -80,6 +85,10 @@ def main():
                     if "q35-s3-usb: saved=1 retired=1" not in final and vm.poll() is None:
                         (logs / "pci-woken.json").write_text(json.dumps(monitor.call("query-pci"), indent=2) + "\n")
                     assert "q35-s3-usb: saved=1 retired=1" in final
+                    wake_posts = post.read_bytes()[len(before_wake):]
+                    offset = 0
+                    for checkpoint in (b"\xa1", b"\xa2", b"\xa3", b"\xa4"):
+                        offset = wake_posts.index(checkpoint, offset) + 1
                     assert final.count("srvros: entering kernel") == 1 and not has_fatal_exception(final)
                     assert vm.wait(timeout=10) == 0
                 finally:
@@ -97,6 +106,7 @@ def main():
         (logs / "q35-s3-final.txt").write_bytes(report)
     receipt = {"result": "PASS", "kernel_sha256": digest, "firmware": str(args.ovmf),
                "suspend_observed": True, "resume_same_boot": True, "wake_page_retired": True,
+               "wake_post_checkpoints": ["a0", "a1", "a2", "a3", "a4"],
                "post_wake_usb_report": "q35-s3-final.txt"}
     (logs / "result.json").write_text(json.dumps(receipt, indent=2) + "\n")
     print(f"s3-fixture: PASS, {logs / 'result.json'}")

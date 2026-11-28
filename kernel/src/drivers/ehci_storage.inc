@@ -131,18 +131,22 @@ static bool prepare_flash_io(struct ehci_control_path *path, struct ehci_flash_i
 #define EHCI_BCM4331_REPORT "/work/srvros-work/ehci-wifi4331-0000000000000000-startup.txt"
 #define EHCI_LID_REPORT "/work/srvros-work/ehci-lidstate-0000000000000000-startup.txt"
 
-static bool persist_flash_report(const char *release, bool startup, const char *path) {
-    char filename[] = EHCI_TRACKPAD_REPORT;
+static void flash_report_filename(char *filename, const char *release, bool startup, const char *path) {
     _Static_assert(sizeof(EHCI_TRACKPAD_REPORT) == sizeof(EHCI_ETHERNET_REPORT) &&
         sizeof(EHCI_TRACKPAD_REPORT) == sizeof(EHCI_BCM4331_REPORT) &&
         sizeof(EHCI_TRACKPAD_REPORT) == sizeof(EHCI_LID_REPORT), "report path lengths");
-    for (unsigned i = 0; i < sizeof filename; i++) filename[i] = path[i];
+    for (unsigned i = 0; i < sizeof EHCI_TRACKPAD_REPORT; i++) filename[i] = path[i];
     const unsigned release_offset = sizeof("/work/srvros-work/ehci-trackpad-") - 1;
     for (unsigned i = 0; i < 16; i++) filename[release_offset + i] = release[i];
     if (!startup) {
         static const char suffix[] = ".txt";
         for (unsigned i = 0; i < sizeof(suffix); i++) filename[release_offset + 16 + i] = suffix[i];
     }
+}
+
+static bool persist_flash_report(const char *release, bool startup, const char *path) {
+    char filename[sizeof EHCI_TRACKPAD_REPORT];
+    flash_report_filename(filename, release, startup, path);
     return !vfs_lookup(filename) && bootlog_persist(filename);
 }
 

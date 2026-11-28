@@ -1270,6 +1270,18 @@ bool ehci_lid_workspace_report(const char *release, bool startup) {
     return workspace_active() && persist_flash_report(release, startup, EHCI_LID_REPORT) && workspace_flush_committed();
 }
 
+bool ehci_lid_startup_report_exists(const char *release) {
+    char filename[sizeof EHCI_LID_REPORT];
+    flash_report_filename(filename, release, true, EHCI_LID_REPORT);
+    return vfs_lookup(filename) != NULL;
+}
+
+bool ehci_lid_update_startup_report(const char *release) {
+    char filename[sizeof EHCI_LID_REPORT];
+    flash_report_filename(filename, release, true, EHCI_LID_REPORT);
+    return workspace_active() && vfs_lookup(filename) && bootlog_persist(filename) && workspace_flush_committed();
+}
+
 bool ehci_bcm4331_workspace_report(const char *release, bool startup) {
     return workspace_active() && persist_flash_report(release, startup, EHCI_BCM4331_REPORT) && workspace_flush_committed();
 }

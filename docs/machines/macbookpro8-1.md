@@ -1004,6 +1004,21 @@ wake-vector or post-wake EHCI evidence. S3 entry and the cause of the
 black screen remain unverified. The known-good entry was restored after
 Ubuntu recovery.
 
+The next native diagnostic keeps the original two report paths. It updates
+the startup report after observing lid close, completing the Apple
+wake-enable and sleep-preparation methods, and reading back the lid GPE
+arm. Before requesting S3 it flushes and retires USB, then rechecks the
+lid and wake registers. A repeat boot with the same release preserves
+that checkpoint and records the restart in the final report.
+
+Port 0x80 checkpoints mark the S3 request, real-mode entry, protected-mode
+entry, long-mode entry, and return to the kernel stack. The resume stub
+captures PM1 and lid GPE status before cleanup, with framebuffer writes
+muted through report collection. The on-screen checklist asks the
+operator to observe the front sleep light as independent entry evidence.
+A stop before USB is available leaves only the pre-sleep checkpoint on
+the drive. Early port 0x80 checkpoints need a hardware POST reader.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a

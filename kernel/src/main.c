@@ -1153,6 +1153,20 @@ static void ehci_ethernet_trial(const char *release, const char *volume, bool pa
     halt_forever();
 }
 
+struct s3_lid_checkpoint {
+    const char *release;
+    bool retired;
+};
+
+static bool ehci_lid_checkpoint_and_retire(void *context) {
+    struct s3_lid_checkpoint *checkpoint = context;
+    bool saved = ehci_lid_update_startup_report(checkpoint->release);
+    if (saved) checkpoint->retired = ehci_desktop_workspace_stop();
+    console_printf("s3-workspace: sleep_checkpoint=%u checkpoint_retired=%u\n",
+        (uint64_t)saved, (uint64_t)checkpoint->retired);
+    return checkpoint->retired;
+}
+
 static void ehci_lid_trial(const char *release, const char *volume, bool s3_preflight, bool s3_sleep) {
     boot_set_framebuffer_quiet(false);
     console_clear();
@@ -1168,7 +1182,8 @@ static void ehci_lid_trial(const char *release, const char *volume, bool s3_pref
     bool sampled = mounted && model && !s3_preflight && !s3_sleep && smc_lid_probe_start() && smc_lid_probe_read(&closed);
     console_printf("ehci-lidstate: release=%s phase=startup workspace=%u model=%u sample=%u raw=%u\n",
         release, (uint64_t)mounted, (uint64_t)model, (uint64_t)sampled, (uint64_t)closed);
-    bool startup = mounted && ehci_lid_workspace_report(release, true);
+    bool existing = mounted && s3_sleep && model && ehci_lid_startup_report_exists(release);
+    bool startup = mounted && !existing && ehci_lid_workspace_report(release, true);
     bool preflight = s3_preflight && startup && s3_pro81_preflight(memmap_request.response);
     if (s3_preflight && startup) {
         bool retired = ehci_desktop_workspace_stop();
@@ -1179,15 +1194,16 @@ static void ehci_lid_trial(const char *release, const char *volume, bool s3_pref
         mounted = reopened || workspace_active();
     }
     bool slept = false;
+    if (existing) console_write("ehci-lidstate: existing startup report; skipped S3 on this restart\n");
     if (s3_sleep && startup && model) {
-        bool retired = ehci_desktop_workspace_stop();
-        bool usb_safe = retired;
-        slept = retired && s3_pro81_lid_sleep(rsdp_request.response ? rsdp_request.response->address : NULL,
-            memmap_request.response, &usb_safe);
-        bool reopened = usb_safe && ehci_desktop_workspace_start(volume);
+        struct s3_lid_checkpoint checkpoint = {.release = release};
+        bool usb_safe = true;
+        slept = s3_pro81_lid_sleep(rsdp_request.response ? rsdp_request.response->address : NULL,
+            memmap_request.response, ehci_lid_checkpoint_and_retire, &checkpoint, &usb_safe);
+        bool reopened = checkpoint.retired && usb_safe && ehci_desktop_workspace_start(volume);
         console_printf("s3-workspace: before_retired=%u reopened=%u usb_safe=%u\n",
-            (uint64_t)retired, (uint64_t)reopened, (uint64_t)usb_safe);
-        mounted = reopened;
+            (uint64_t)checkpoint.retired, (uint64_t)reopened, (uint64_t)usb_safe);
+        mounted = checkpoint.retired ? reopened : workspace_active();
     }
     unsigned transitions = 0;
     unsigned samples = 0;
