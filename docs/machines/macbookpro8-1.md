@@ -1121,6 +1121,19 @@ byte. Each access replaces the previous marker so repeated operations
 remain distinguishable from the AML return. The two flash reports,
 original alarm restore and exact-payload VM rehearsal remain required.
 
+Release `fa3bd272629c69e5` (source `135a8a7a`) recovered
+`wak-gnvs-access` after the attended lid trial. The marker requires a
+return through the S3 wake vector and records entry to a permitted
+firmware-memory access inside Apple `_WAK(3)`. It can represent
+`P80D` in the early `P8XH(0, 0)` call, or a later `OSYS`,
+`LIDS` or `PWRS` access. The RTC byte retains the latest marker
+only. The field, read or write, and whether that access completed
+remain unverified. The pre-sleep report matched its archive and the
+final report was absent. Ubuntu restored the original inactive alarm.
+The offline flash allocation check passed with 269 files, preserving
+all prior files. The known-good SrvrOS entry was restored, with Ubuntu
+still the default and no one-shot boot armed.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a
