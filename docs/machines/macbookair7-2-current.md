@@ -1164,6 +1164,30 @@ publishes scratch, binds and restores a private page, then verifies
 scratch and the original plane after reopen. The Air replay performs no
 request or GGTT store. No physical trial was armed.
 
+The i915 boundary comparison starts at `5c33e713` against main
+`b062ba18`, with Air6,1 PR 567 covering separate Haswell work. It uses the
+Air's Ubuntu boot journal and matching i915 package source. The SrvrOS
+no-write test brackets slot 16385 across requester reopening while
+the original display and all five submission ports are still guarded.
+The observation carries no write grant.
+
+The current Ubuntu boot records `simpledrm` at 1.330 s, i915 detecting
+Broadwell `8086:1626` at 6.981 s, i915 registration at 7.187 s and
+`i915drmfb` at 7.369 s. The installed i915 module belongs to Ubuntu
+`linux` version `7.0.0-44.44`. The matching source archives were checked
+against the Ubuntu source descriptor. The journal establishes the
+driver transition. The order inside the probe comes from that source.
+[Ubuntu source descriptor](https://archive.ubuntu.com/ubuntu/pool/main/l/linux/linux_7.0.0-44.44.dsc)
+
+The driver sets up MMIO and performs an early Gen8 engine reset when it
+can preserve display, removes conflicting aperture drivers, initializes
+the GGTT and enables PCI bus mastering. It reconstructs the initial
+plane before GEM starts its engines. This version of the Gen8 backend
+uses a no-op for generic hole clearing and a separate scratch writer
+for selected ranges. The regular bind writes the allocated entries and
+invalidates translations. The sequence gives SrvrOS an ordering to
+compare. The i915 boot itself supplies no grant to SrvrOS or slot 16385.
+
 Release `7508b67b55c47747` returned to GRUB on the Air. The offline USB
 check passed and found zero new sessions. The same release failed to reach
 SrvrOS in OVMF using this Air's installed Ubuntu shim and GRUB. The repaired

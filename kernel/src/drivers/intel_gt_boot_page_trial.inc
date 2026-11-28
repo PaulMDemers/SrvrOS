@@ -31,6 +31,7 @@ static struct {
 
 static struct {
     struct gt_display_access access, traffic;
+    struct scanout_interval interval;
     uint32_t words[2][3];
     uint32_t messages[2][9];
     uint32_t closing_panel[4], closing_smi;
@@ -40,6 +41,19 @@ static struct {
     unsigned samples, packets, close_attempted, close_passed, closing_panel_words;
     bool active, stable;
 } boot_driver_page;
+
+static struct {
+    struct gt_display_access access;
+    uint32_t pte[3], traffic[9], panel[3];
+    uint64_t begin,end;
+    bool reading,complete,matched;
+} boot_driver_reopen;
+
+static bool boot_driver_slot_held(void)
+{
+    return scanout_interval_held(&boot_driver_page.interval,result.mmio_base,window_result.aperture_base,
+        window_result.aperture_bytes,window_result.endpoint.fence_end,(struct scanout_space_range){BOOT_DRIVER_SLOT,1});
+}
 
 static bool boot_page_preflight_live(void)
 {
@@ -143,20 +157,20 @@ static bool boot_driver_message_register(uint32_t offset)
     return false;
 }
 
-static bool boot_driver_powered(void)
+static bool boot_driver_powered(bool (*live)(void))
 {
     struct wake_adapter *a = gt_bootstrap_native.a;
     uint32_t request, ack, thread = 0;
-    if (!boot_page_preflight_live() || !bootstrap_tick()) return false;
+    if (!live() || !bootstrap_tick()) return false;
     uint64_t begin = gt_bootstrap_native.last;
     unsigned guards = a->guards;
     /* One fresh census admits the adjacent reads. Never read the powered
      * thread register until both always-on words confirm the wake. */
     bool awake = wake_power_sample(a,&request,&ack,&thread) &&
         (request & 0xffffu) == 1 && ack == 1 && !(thread & 7u);
-    boot_driver_page.wake_checks += a->guards - guards;
+    if (boot_driver_page.active) boot_driver_page.wake_checks += a->guards - guards;
     if (!bootstrap_tick()) return false;
-    boot_driver_page.wake_us += gt_bootstrap_native.last - begin;
+    if (boot_driver_page.active) boot_driver_page.wake_us += gt_bootstrap_native.last - begin;
     return awake;
 }
 
@@ -166,12 +180,12 @@ static bool boot_driver_traffic(void)
 {
     const uint32_t req = 0x40d0;
     unsigned n = boot_driver_page.packets;
-    if (n >= 2 || !boot_driver_powered()) return false;
+    if (n >= 2 || !boot_driver_powered(boot_page_preflight_live)) return false;
     struct gt_display_access *a = &boot_driver_page.traffic;
     uint32_t *words = boot_driver_page.messages[n];
     if (!gt_held_read_alias(a,&req,words,1,boot_page_preflight_live,boot_driver_message_register) ||
         !gt_held_read_alias(a,boot_driver_messages,words + 1,8,boot_page_preflight_live,boot_driver_message_register) ||
-        !boot_driver_powered()) return false;
+        !boot_driver_powered(boot_page_preflight_live)) return false;
     ++boot_driver_page.packets;
     return true;
 }
@@ -206,7 +220,10 @@ static bool boot_driver_sample(void)
     uint64_t address = BOOT_DRIVER_SLOT * 4096ull;
     if (address < window_result.endpoint.fence_end || address >= window_result.aperture_bytes ||
         BOOT_DRIVER_SLOT <= BOOT_PAGE_INDEX || BOOT_DRIVER_SLOT < GT_COMMAND_FIRST + GT_COMMAND_PAGES ||
-        !boot_page_preflight_live() || !bootstrap_tick()) return false;
+        !boot_page_preflight_live() || !bootstrap_tick() ||
+        !scanout_interval_claim(&boot_driver_page.interval,result.mmio_base,window_result.aperture_base,
+            window_result.aperture_bytes,window_result.endpoint.fence_end,(struct scanout_space_range){BOOT_DRIVER_SLOT,1}))
+        return false;
     static const uint32_t regs[] = {BOOT_DRIVER_PTE + 4, BOOT_DRIVER_PTE, BOOT_DRIVER_PTE + 4};
     boot_driver_page.begin = gt_bootstrap_native.last;
     boot_driver_page.active = true;
@@ -227,6 +244,48 @@ static bool boot_driver_sample(void)
     boot_driver_page.stable = boot_driver_close();
     boot_driver_page.end = gt_bootstrap_native.last;
     return boot_driver_page.stable;
+}
+
+static bool boot_driver_reopen_live(void)
+{
+    return boot_driver_reopen.reading && boot_driver_page.stable && boot_driver_slot_held() &&
+        independent_reopened && slot_queue_matches == 2 && gt_bootstrap_native.pci_samples == 4 &&
+        gt_bootstrap_native.command_writes == 2 && gt_bootstrap_native.engine_ro_mask == 31 &&
+        intel_bdw_peer_ports_held(&command_slots.routes) && context_wp() && wake_irq_off() &&
+        vmm_current_address_space() == gt_bootstrap_native.root && bootstrap_parent() && gt_slot_live();
+}
+
+static bool boot_driver_reopen_register(uint32_t offset)
+{
+    return boot_driver_register(offset) || boot_driver_message_register(offset) ||
+        offset == 0x70180 || offset == 0x7019c || offset == 0x701ac;
+}
+
+static bool slot_boot_page_reopened(void)
+{
+    const uint32_t req = 0x40d0;
+    const uint32_t pte[] = {BOOT_DRIVER_PTE + 4, BOOT_DRIVER_PTE, BOOT_DRIVER_PTE + 4};
+    const uint32_t panel[] = {0x70180,0x7019c,0x701ac};
+    struct gt_display_access *a = &boot_driver_reopen.access;
+    if (boot_driver_reopen.begin || !boot_driver_slot_held() || !bootstrap_tick()) return false;
+    boot_driver_reopen.begin = gt_bootstrap_native.last;
+    boot_driver_reopen.reading = true;
+    boot_driver_reopen.complete = boot_driver_powered(boot_driver_reopen_live) &&
+        gt_held_read_alias(a,&req,boot_driver_reopen.traffic,1,boot_driver_reopen_live,boot_driver_reopen_register) &&
+        gt_held_read_alias(a,boot_driver_messages,boot_driver_reopen.traffic+1,8,boot_driver_reopen_live,boot_driver_reopen_register) &&
+        gt_held_read_alias(a,pte,boot_driver_reopen.pte,3,boot_driver_reopen_live,boot_driver_reopen_register) &&
+        gt_held_read_alias(a,panel,boot_driver_reopen.panel,3,boot_driver_reopen_live,boot_driver_reopen_register) &&
+        boot_driver_reopen_live() && bootstrap_tick();
+    boot_driver_reopen.reading = false;
+    boot_driver_reopen.end = gt_bootstrap_native.last;
+    boot_driver_reopen.matched = boot_driver_reopen.complete;
+    for (unsigned i = 0; i < 3; ++i) {
+        boot_driver_reopen.matched &= boot_driver_reopen.pte[i] == boot_driver_page.words[1][i] &&
+            boot_driver_reopen.panel[i] == gt_primary.input.sample[1].reader[0][i];
+    }
+    if (a->mapped || a->maps != a->retired || !boot_driver_slot_held()) return false;
+    scanout_interval_release(&boot_driver_page.interval);
+    return !boot_driver_slot_held() && bootstrap_tick();
 }
 
 static bool slot_boot_page_preflight(void)
@@ -311,5 +370,15 @@ static void slot_boot_page_report(void)
                 (uint64_t)n,(uint64_t)words[0],(uint64_t)words[1],(uint64_t)words[2],(uint64_t)words[3],
                 (uint64_t)words[4],(uint64_t)words[5],(uint64_t)words[6],(uint64_t)words[7],(uint64_t)words[8]);
         }
+    }
+    if (boot_driver_reopen.begin) {
+        const struct gt_display_access *a = &boot_driver_reopen.access;
+        const uint32_t *p = boot_driver_reopen.pte, *t = boot_driver_reopen.traffic, *d = boot_driver_reopen.panel;
+        console_printf("intel-driver-range-reopened: v=1 slot=%u begin=%u end=%u maps=%u retired=%u reads=%u live=%x complete=%u matched=%u hi0=%x low=%x hi1=%x gam=%x reply=%x rcs=%x vcs0=%x vecs=%x vcs1=%x bcs=%x widi=%x l3=%x plane=%x programmed=%x surface=%x authority=none\n",
+            (uint64_t)BOOT_DRIVER_SLOT,boot_driver_reopen.begin,boot_driver_reopen.end,(uint64_t)a->maps,
+            (uint64_t)a->retired,(uint64_t)a->reads,a->mapped,(uint64_t)boot_driver_reopen.complete,
+            (uint64_t)boot_driver_reopen.matched,(uint64_t)p[0],(uint64_t)p[1],(uint64_t)p[2],
+            (uint64_t)t[0],(uint64_t)t[1],(uint64_t)t[2],(uint64_t)t[3],(uint64_t)t[4],(uint64_t)t[5],
+            (uint64_t)t[6],(uint64_t)t[7],(uint64_t)t[8],(uint64_t)d[0],(uint64_t)d[1],(uint64_t)d[2]);
     }
 }

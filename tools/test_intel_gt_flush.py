@@ -76,7 +76,7 @@ class FlushAcknowledgements(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'power policy bracket'):
             bootstrap_result(text.replace(current, current.replace('policy1=0xc5280000', 'policy1=0xc7280000')))
         legacy = re.sub(r' policy_samples=\d+ policy0=\w+ policy1=\w+', '', current.replace('v=3', 'v=1', 1))
-        old_text = re.sub(r'^intel-driver-range-(?:preflight|traffic|close):.*\n', '', text, flags=re.M)
+        old_text = re.sub(r'^intel-driver-range-(?:preflight|traffic|close|reopened):.*\n', '', text, flags=re.M)
         old = bootstrap_result(old_text.replace(current, legacy))['flush']['boot_page_preflight']
         self.assertTrue(old['capture_complete'])
         self.assertNotIn('power_policy', old)
@@ -94,6 +94,17 @@ class FlushAcknowledgements(unittest.TestCase):
         self.assertEqual([s['engine_ack_bits'] for s in traffic['samples']], [0, 0])
         self.assertEqual([s['l3_message'] for s in traffic['samples']], [0, 0])
         self.assertTrue(all(s['widi_go'] for s in traffic['samples']))
+        reopened = preflight['reopened']
+        self.assertTrue(reopened['matched'] and reopened['traffic_open'])
+        self.assertEqual((reopened['pte'], reopened['engine_acks'], reopened['l3']), (0, 0, 0))
+        self.assertFalse(reopened['write_authority'])
+        compared = bootstrap_result(observe('driver-reopen-pte', 1))['flush']['boot_page_preflight']['driver_range']['reopened']
+        self.assertEqual(compared['pte'], 4096)
+        self.assertFalse(compared['matched'])
+        row = next(line for line in text.splitlines() if line.startswith('intel-driver-range-reopened:'))
+        for replacement in (row.replace('matched=1', 'matched=0'), row.replace('authority=none', 'authority=write')):
+            with self.assertRaisesRegex(ValueError, 'Driver range reopen'):
+                bootstrap_result(text.replace(row, replacement))
         timing = preflight['timing']
         self.assertEqual(timing['wake_checks'], 4)
         self.assertGreater(timing['wake_us'], 0)
@@ -143,7 +154,7 @@ class FlushAcknowledgements(unittest.TestCase):
         packet = next(line for line in text.splitlines() if line.startswith('intel-driver-range-traffic:'))
         with self.assertRaisesRegex(ValueError, 'Driver range preflight'):
             bootstrap_result(text.replace(packet, ''))
-        old_text = re.sub(r'^intel-driver-range-(?:preflight|traffic|close):.*\n', '', text, flags=re.M)
+        old_text = re.sub(r'^intel-driver-range-(?:preflight|traffic|close|reopened):.*\n', '', text, flags=re.M)
         old_text = old_text.replace('intel-boot-page-preflight: v=3 ', 'intel-boot-page-preflight: v=2 ')
         legacy = bootstrap_result(old_text)['flush']['boot_page_preflight']
         self.assertNotIn('driver_range', legacy)

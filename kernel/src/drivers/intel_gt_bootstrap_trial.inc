@@ -361,6 +361,7 @@ static bool gt_slot_live(void);
 static bool bootstrap_command_reservation(const struct bdw_boot_binding *);
 static bool slot_queue_boundary(unsigned phase);
 static bool slot_boot_page_preflight(void);
+static bool slot_boot_page_reopened(void);
 static bool slot_pipe_writer_open(void);
 static bool slot_pipe_writer_reopen_bound(void);
 static bool slot_pipe_writer_close(void);

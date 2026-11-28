@@ -48,6 +48,14 @@ Version 4 also records both traffic packet durations, the PTE read duration,
 the closing duration and the number and combined cost of full wake checks.
 A complete pair takes four full wake checks and retains all raw observations.
 
+New manifests also require a slot 16385 reopen receipt. It observes the
+same reserved slot after PCI bus mastering is restored and before the
+five submission ports and display owner are released. It saves the
+high/low/high PTE sample, Pipe A registers and the GAM, engine, WiDi and
+L3 replies. The collector independently checks the comparison and
+records reply state separately. The observation performs no GGTT stores
+and establishes no write authority.
+
 The Air UEFI handoff also records protocol GUIDs from the selected GOP
 handle, its matched child and the bound PCI and CoreEG2 driver handles.
 The kernel saves these inventories alongside the verified branch token

@@ -20,6 +20,7 @@ SMI_FAULT = 2048
 DRIVER_RANGE_PREFIX = 'intel-driver-range-preflight:'
 DRIVER_TRAFFIC_PREFIX = 'intel-driver-range-traffic:'
 DRIVER_CLOSE_PREFIX = 'intel-driver-range-close:'
+DRIVER_REOPEN_PREFIX = 'intel-driver-range-reopened:'
 DRIVER_CLOSE_STEPS = (
     'pte_sample_count', 'traffic_alias_retired', 'panel_owner_before', 'panel_alias_before',
     'panel_clock_before', 'panel_reads', 'panel_control', 'panel_programmed_surface',
@@ -136,6 +137,39 @@ def driver_range_preflight_result(rows, traffic_rows, close_rows, parent, baseli
     return report
 
 
+def driver_range_reopened(rows, sample, parent, baseline):
+    if not rows:
+        return None
+    suffix = ' authority=none'
+    if len(rows) != 1 or not rows[0].endswith(suffix) or not sample or sample['pte'] is None:
+        raise ValueError('Driver range reopen provenance')
+    pte = ('hi0', 'low', 'hi1')
+    panel = ('plane', 'programmed', 'surface')
+    traffic = ('gam', 'reply', *ENGINES, 'widi', 'l3')
+    keys = (*pte, *traffic, *panel)
+    raw = fields(rows[0].removesuffix(suffix), DRIVER_REOPEN_PREFIX,
+                 ('v', 'slot', 'begin', 'end', 'maps', 'retired', 'reads', 'live', 'complete', 'matched', *keys),
+                 ('live', *keys))
+    if (raw['slot'] != sample['summary']['slot'] or parent['commands'] != 2 or parent['pci_samples'] != 4 or parent['pte_writes'] or
+            not sample['summary']['end'] < raw['begin'] <= raw['end'] <= parent['last'] or
+            not 0 <= raw['retired'] <= raw['maps'] <= 4 or not 0 <= raw['reads'] <= 15 or
+            raw['complete'] not in (0, 1) or raw['matched'] not in (0, 1) or any(raw[k] > 0xffffffff for k in keys)):
+        raise ValueError('Driver range reopen scope')
+    complete = bool(raw['complete'])
+    entry = (raw['hi0'] << 32 | raw['low']) if complete and raw['hi0'] == raw['hi1'] else None
+    matched = complete and entry == sample['pte'] and tuple(raw[k] for k in panel) == tuple(baseline)
+    if raw['matched'] != matched or (complete and ((raw['maps'], raw['retired'], raw['reads'], raw['live']) != (4, 4, 15, 0) or
+            raw['begin'] == raw['end'] or any(raw[k] == 0xffffffff for k in keys))):
+        raise ValueError('Driver range reopen comparison')
+    if parent['complete'] and (raw['maps'] != raw['retired'] or raw['live']):
+        raise ValueError('Driver range reopen alias retained after return')
+    traffic_open = bool((raw['gam'] | raw['reply']) & GAM_GO_MASK or raw['widi'] & 16 or
+                        any(raw[k] & 16 for k in ENGINES)) if complete else None
+    return dict(raw=raw, pte=entry, matched=matched, traffic_open=traffic_open,
+                engine_acks=sum(1 << i for i, k in enumerate(ENGINES) if raw[k] & 32) if complete else None,
+                l3=raw['l3'] & 3 if complete else None, write_authority=False)
+
+
 def boot_page_preflight_result(text, parent, range_proof, primary, flush, phase_us):
     prefix = 'intel-boot-page-'
     lines = text.splitlines()
@@ -143,8 +177,9 @@ def boot_page_preflight_result(text, parent, range_proof, primary, flush, phase_
     driver_rows = [line for line in lines if line.startswith(DRIVER_RANGE_PREFIX)]
     traffic_rows = [line for line in lines if line.startswith(DRIVER_TRAFFIC_PREFIX)]
     close_rows = [line for line in lines if line.startswith(DRIVER_CLOSE_PREFIX)]
+    reopen_rows = [line for line in lines if line.startswith(DRIVER_REOPEN_PREFIX)]
     if not rows:
-        if driver_rows or traffic_rows or close_rows:
+        if driver_rows or traffic_rows or close_rows or reopen_rows:
             raise ValueError('Driver range preflight lacks the boot-page record')
         return None
     if flush['summary']['v'] != 9 or range_proof['summary']['v'] != 8:
@@ -211,6 +246,9 @@ def boot_page_preflight_result(text, parent, range_proof, primary, flush, phase_
         pinned = range_proof.get('scanout_backing_guard', {}).get('physical')
         pte = driver_range['pte']
         driver_range['matches_pinned_framebuffer'] = pte == (pinned | 1) if pinned and pte is not None else None
+    reopened = driver_range_reopened(reopen_rows, driver_range, parent, primary['vectors'][1][30:33])
+    if reopened is not None:
+        driver_range['reopened'] = reopened
     return dict(summary=summary, translation=translation, wireless=wireless, frame_delta=frame_delta, capture_complete=stage == 5,
                 widi_go=[bool(sample['win'] & 16) for sample in wireless],
                 win_clock_gated=[bool(sample['req'] & sample['ack'] & 32) for sample in wireless],

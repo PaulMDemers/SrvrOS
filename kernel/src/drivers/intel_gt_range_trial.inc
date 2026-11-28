@@ -349,7 +349,8 @@ static bool gt_slot_return(void) {
 #endif
     !bootstrap_guard() || !bootstrap_tick())return false;
 #ifdef SRVROS_INTEL_GT_FLUSH
- if(!slot_queue_boundary(1) || !command_slots_sample(2) || !slot_verify_reopened() || slot_backing.checks!=2 || !independent_backing(1,false) || !bootstrap_tick())return false;
+ if(!slot_queue_boundary(1) || !slot_boot_page_reopened() || !command_slots_sample(2) ||
+    !slot_verify_reopened() || slot_backing.checks!=2 || !independent_backing(1,false) || !bootstrap_tick())return false;
  struct vmm_alias_inventory inventory;
  struct vmm_unmapped_detail detail={0};
  if(!command_slots_live() || !scanout_transfer_close(&command_slots.transfer,&command_slots.token))return false;
