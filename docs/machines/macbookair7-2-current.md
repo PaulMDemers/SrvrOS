@@ -1188,6 +1188,23 @@ for selected ranges. The regular bind writes the allocated entries and
 invalidates translations. The sequence gives SrvrOS an ordering to
 compare. The i915 boot itself supplies no grant to SrvrOS or slot 16385.
 
+The Air completed the no-GGTT-write comparison on source `30b9ee7d`,
+release `5084d5394b50191a`. The offline USB check passed for
+`session-0006615e2b698beb-00`, including the saved timing report. All 24
+closing checks passed, Pipe A advanced one frame, and the active plane
+and its programmed and live surface readbacks matched across PCI bus
+mastering reopening. Slot 16385 returned `0x8c001001` before and after
+reopening and still decoded to the first pinned framebuffer page. The
+post-reopen observation took 2.150 ms and retired all four read-only
+aliases. GGTT writes and managed pages stayed at zero.
+
+The pre- and post-reopen samples showed WiDi open, GAM request `0x7fff`,
+GAM reply `0x7f`, and zero engine and L3 flush acknowledgements. The
+boot completed as a diagnostic under the practical timing policy and
+returned to Ubuntu. It supplied no native write authority. The scratch
+trial remains gated on a native traffic hold and fresh drain evidence
+for a range independent of the pinned framebuffer.
+
 Release `7508b67b55c47747` returned to GRUB on the Air. The offline USB
 check passed and found zero new sessions. The same release failed to reach
 SrvrOS in OVMF using this Air's installed Ubuntu shim and GRUB. The repaired
