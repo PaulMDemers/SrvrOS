@@ -1108,6 +1108,20 @@ leaves the other six PTEs and the original display pin in place. The
 normal case still verifies a new blitter fence and restores all seven
 entries. Ubuntu remained at 1% volume with no one-shot entry armed.
 
+The boot-owned address-space work starts at `85edbf33` against main
+`b062ba18`. Air6,1 PR 567 continues its separate Haswell bring-up. This
+change connects the common transfer allocator to a sealed range granted
+by the native driver. The Air's GGTT, requester and scanout proofs stay
+in the hardware backend. The initial checkpoint is a modeled one-page
+bind and rollback with the boot framebuffer and firmware ranges pinned.
+
+All 361 host transfer cases and 140 Q35 scanout cases passed. The new
+cases reject an unsealed, copied, foreign or out-of-range grant and keep
+the display pinned on provider failure. A complete round trip defers
+rollback while a reader is live, restores the driver's scratch PTE and
+returns only the child. The shared path starts after the first scratch
+seed. The Air still needs a native handoff before that seed can run.
+
 Release `7508b67b55c47747` returned to GRUB on the Air. The offline USB
 check passed and found zero new sessions. The same release failed to reach
 SrvrOS in OVMF using this Air's installed Ubuntu shim and GRUB. The repaired

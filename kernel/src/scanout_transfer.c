@@ -101,7 +101,7 @@ static bool unwind(struct scanout_transfer *t) {
 }
 static bool reserve_range(struct scanout_transfer *t,struct scanout_transfer_pool *pool,
     const struct display_access_token *exclusion,const struct scanout_transfer_manifest *input,
-    const struct scanout_interval *firmware,struct scanout_transfer_token *out) {
+    const struct scanout_interval *lender,const void *driver,struct scanout_transfer_token *out) {
     if(!t || (t->object && t->object!=t) || t->busy || t->pinned ||
        (t->state!=TRANSFER_EMPTY && t->state!=TRANSFER_CLOSED) || !geometry(input) ||
        !exclusion || overlap(pool,sizeof(*pool),t,sizeof(*t)) ||
@@ -117,8 +117,16 @@ static bool reserve_range(struct scanout_transfer *t,struct scanout_transfer_poo
     struct scanout_transfer_manifest m=*input;
     struct display_access_token token=*exclusion;
     struct scanout_space_range pages={m.first,m.pages};
-    bool claimed=firmware ? scanout_interval_borrow(&t->interval,firmware,m.mmio,m.aperture,m.aperture_bytes,m.fence_end,pages)
-                          : scanout_interval_claim(&t->interval,m.mmio,m.aperture,m.aperture_bytes,m.fence_end,pages);
+    bool claimed;
+    if(driver) {
+        claimed=lender->sealed && lender->mmio==m.mmio && lender->aperture==m.aperture &&
+            lender->aperture_bytes==m.aperture_bytes && lender->fence_end==m.fence_end &&
+            scanout_interval_borrow_driver(&t->interval,lender,driver,pages);
+    } else if(lender) {
+        claimed=scanout_interval_borrow(&t->interval,lender,m.mmio,m.aperture,m.aperture_bytes,m.fence_end,pages);
+    } else {
+        claimed=scanout_interval_claim(&t->interval,m.mmio,m.aperture,m.aperture_bytes,m.fence_end,pages);
+    }
     if(!claimed)return false;
     if(!display_access_pin(&token)){scanout_interval_release(&t->interval);return false;}
     t->object=t;t->busy=true;t->pinned=true;t->state=TRANSFER_RESERVED;t->error=TRANSFER_OK;
@@ -131,10 +139,10 @@ static bool reserve_range(struct scanout_transfer *t,struct scanout_transfer_poo
 
 static bool reserve_originals(struct scanout_transfer *t,struct scanout_transfer_pool *pool,
     const struct display_access_token *exclusion,const struct scanout_transfer_manifest *input,
-    const struct scanout_interval *firmware,struct scanout_transfer_token *out) {
+    const struct scanout_interval *lender,const void *driver,struct scanout_transfer_token *out) {
     if(!geometry(input))return false;
     const uint64_t *entries=input->original;
-    if(!reserve_range(t,pool,exclusion,input,firmware,out))return false;
+    if(!reserve_range(t,pool,exclusion,input,lender,driver,out))return false;
     for(uint32_t i=0;i<t->manifest.pages;i++)t->original[i]=entries[i];
     t->busy=false;
     *out=(struct scanout_transfer_token){t,t->epoch,t->owner};
@@ -145,16 +153,26 @@ static bool reserve_originals(struct scanout_transfer *t,struct scanout_transfer
 bool scanout_transfer_reserve(struct scanout_transfer *t,struct scanout_transfer_pool *pool,
     const struct display_access_token *exclusion,const struct scanout_transfer_manifest *input,
     struct scanout_transfer_token *out) {
-    return reserve_originals(t,pool,exclusion,input,0,out);
+    return reserve_originals(t,pool,exclusion,input,0,0,out);
+}
+
+static bool valid_lender(const struct scanout_interval *lender,const struct scanout_transfer *t,
+    const struct scanout_transfer_pool *pool,const struct scanout_transfer_token *out) {
+    return lender && !overlap(lender,sizeof(*lender),t,sizeof(*t)) &&
+        !overlap(lender,sizeof(*lender),pool,sizeof(*pool)) &&
+        !overlap(lender,sizeof(*lender),out,sizeof(*out));
 }
 
 bool scanout_transfer_reserve_imported(struct scanout_transfer *t,struct scanout_transfer_pool *pool,
     const struct display_access_token *exclusion,const struct scanout_transfer_manifest *input,
     const struct scanout_interval *firmware,struct scanout_transfer_token *out) {
-    if(!firmware || overlap(firmware,sizeof(*firmware),t,sizeof(*t)) ||
-       overlap(firmware,sizeof(*firmware),pool,sizeof(*pool)) ||
-       overlap(firmware,sizeof(*firmware),out,sizeof(*out)))return false;
-    return reserve_originals(t,pool,exclusion,input,firmware,out);
+    return valid_lender(firmware,t,pool,out) && reserve_originals(t,pool,exclusion,input,firmware,0,out);
+}
+
+bool scanout_transfer_reserve_driver(struct scanout_transfer *t,struct scanout_transfer_pool *pool,
+    const struct display_access_token *exclusion,const struct scanout_transfer_manifest *input,
+    const struct scanout_interval *range,const void *driver,struct scanout_transfer_token *out) {
+    return driver && valid_lender(range,t,pool,out) && reserve_originals(t,pool,exclusion,input,range,driver,out);
 }
 
 static bool start_transfer(struct scanout_transfer *t,struct scanout_space_pool *spaces,
@@ -218,7 +236,7 @@ bool scanout_transfer_open(struct scanout_transfer *t,struct scanout_transfer_po
        overlap(input->original,(uint64_t)input->pages*8,spaces,sizeof(*spaces)) ||
        overlap(out,sizeof(*out),spaces,sizeof(*spaces)))return false;
     struct scanout_transfer_manifest m=*input;
-    if(!reserve_range(t,pool,exclusion,&m,0,out))return false;
+    if(!reserve_range(t,pool,exclusion,&m,0,0,out))return false;
     if(!start_transfer(t,spaces,m,io,false))return unwind(t);
     *out=(struct scanout_transfer_token){t,t->epoch,t->owner};return true;
 }

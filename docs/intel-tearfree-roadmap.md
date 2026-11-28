@@ -112,6 +112,32 @@ producer and establish coverage for any platform firmware access separately.
 [One-page transaction](../kernel/diagnostics/intel_bdw_boot_scanout.c)
 · [Air qualification](machines/macbookair7-2-current.md#current-air72-work-on-pr-301)
 
+### Shared driver-owned transfers
+
+The scanout transfer layer can now borrow a child from a registered,
+sealed boot-driver range. The caller names the real range object and its
+driver. The allocator checks the device geometry and range bounds, keeps
+the inherited display exclusion pinned, and excludes competing loans. A
+child can become writable only after the backend revalidates the live
+grant and exact baseline. The existing publication and retirement code
+then manages backing, translations and reader lifetime. Clean closure
+returns the child. The driver keeps its parent range and scratch backing
+for the boot. [Shared scanout transfer](../kernel/include/srvros/scanout_transfer.h)
+
+For a seeded range, rollback restores the driver's scratch mapping. A
+backend must establish its address-space ownership before the initial
+seed, and complete its own hardware invalidation and reader checks on
+every subsequent bind and return. On Intel those checks belong to the
+GPU generation and machine backend. The compositor can keep its existing
+presentation lease with either the native or VirtIO backend.
+
+The next Air checkpoint is the initial seed from an actual boot-time
+grant. Every surveyed candidate in the CPU aperture had a firmware PTE.
+An Air backend needs to account for the earlier users of the selected
+interval before it can keep that interval permanently and install
+scratch. The original framebuffer and other firmware allocations stay
+pinned. The shared transfer works after that boundary.
+
 The native pre-reopen checkpoint now records the exact PTE, the original
 Pipe A registers, the boot CPU SMI count and the WiDi clock, GO and TLB state
 while the five submission ports are sealed. Its observed state identifies

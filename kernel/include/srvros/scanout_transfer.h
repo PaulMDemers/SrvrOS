@@ -65,6 +65,12 @@ bool scanout_transfer_reserve(struct scanout_transfer *,struct scanout_transfer_
 bool scanout_transfer_reserve_imported(struct scanout_transfer *,struct scanout_transfer_pool *,
     const struct display_access_token *,const struct scanout_transfer_manifest *,
     const struct scanout_interval *firmware,struct scanout_transfer_token *);
+/* Borrow a child of the named driver's sealed, boot-owned range. The
+ * original vector is that owner's baseline. A reservation still needs live
+ * provider approval before it can allocate or publish any entries. */
+bool scanout_transfer_reserve_driver(struct scanout_transfer *,struct scanout_transfer_pool *,
+    const struct display_access_token *,const struct scanout_transfer_manifest *,
+    const struct scanout_interval *range,const void *driver,struct scanout_transfer_token *);
 /* Test the live reservation and the lender's fresh originals. No arena or
  * publication rights are issued by this check. */
 bool scanout_transfer_reservation_matches(const struct scanout_transfer *,const struct scanout_transfer_token *,

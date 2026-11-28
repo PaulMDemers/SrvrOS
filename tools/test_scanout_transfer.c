@@ -619,6 +619,81 @@ static bool readers(void *ctx) {
 static struct scanout_memory_binding binding(void) {
     return (struct scanout_memory_binding){&model,encode,{&model,guard,read_entry,write_entry,flush,readers,now}};
 }
+
+static void driver_transfer(const char *mode) {
+    static struct scanout_interval owner;
+    struct scanout_interval seed={0};
+    struct scanout_space_range owned={12288,4}, imported={8704,2048};
+    const uint32_t page=owned.first+1;
+    model.first=manifest.first=page;
+    model.pages=manifest.pages=model.memory_pages=1;
+    input[0]=table[page]=0x200200001ull;
+    inherited_plane_slot=active_plane_slot=8192;
+    inherited_plane_entry=table[active_plane_slot];
+    assert(scanout_interval_protect_boot_framebuffer(manifest.mmio,manifest.aperture,
+                                                     manifest.aperture_bytes,manifest.fence_end));
+    assert(scanout_interval_import_firmware(&firmware,manifest.mmio,manifest.aperture,
+                                            manifest.aperture_bytes,manifest.fence_end,imported));
+    assert(scanout_interval_claim_driver(&owner,&model,manifest.mmio,manifest.aperture,
+                                         manifest.aperture_bytes,manifest.fence_end,owned));
+    assert(!scanout_transfer_reserve_driver(&transfer,&pool,&exclusion,&manifest,&owner,&model,&token));
+    assert(scanout_interval_borrow_driver(&seed,&owner,&model,(struct scanout_space_range){page,1}));
+    assert(scanout_interval_seal_driver(&seed,&owner,&model));
+    scanout_interval_release(&seed);
+
+    struct scanout_interval cloned=owner;
+    struct scanout_transfer_manifest other=manifest;
+    other.mmio+=4096;
+    assert(!scanout_transfer_reserve_driver(&transfer,&pool,&exclusion,&other,&owner,&model,&token));
+    assert(!scanout_transfer_reserve_driver(&transfer,&pool,&exclusion,&manifest,&owner,&spaces,&token));
+    assert(!scanout_transfer_reserve_driver(&transfer,&pool,&exclusion,&manifest,&cloned,&model,&token));
+    other=manifest;
+    other.first=owned.first+owned.pages;
+    assert(!scanout_transfer_reserve_driver(&transfer,&pool,&exclusion,&other,&owner,&model,&token));
+    assert(!pool.epoch && !token.object && !model.writes);
+    expect_conflict(manifest);
+
+    struct scanout_transfer_manifest observed=manifest;
+    observed.assurances=0;
+    assert(scanout_transfer_reserve_driver(&transfer,&pool,&exclusion,&observed,&owner,&model,&token));
+    assert(transfer.interval.lender==&owner && !transfer.space.object && !display_access_release(&exclusion,true));
+    assert(!scanout_transfer_activate(&transfer,&token,&spaces,&observed,provider()) && !model.calls[TRANSFER_ADMIT]);
+    assert(!scanout_transfer_reserve_driver(&contender,&contender_pool,&exclusion,&manifest,&owner,&model,&token));
+    scanout_interval_release(&owner);
+    assert(scanout_interval_held(&owner,manifest.mmio,manifest.aperture,
+                                 manifest.aperture_bytes,manifest.fence_end,owned));
+
+    model.fail=!strcmp(mode,"driver-transfer-provider-refused");
+    bool admitted=scanout_transfer_activate(&transfer,&token,&spaces,&manifest,provider());
+    assert(admitted!=model.fail);
+    if(!admitted) {
+        assert(transfer.state==TRANSFER_FAULT && transfer.pinned && !model.writes && table[page]==input[0]);
+        assert(!scanout_transfer_close(&transfer,&token) && !display_access_release(&exclusion,true));
+        assert(panel_preserved());
+        return;
+    }
+
+    struct scanout_memory_layout layout;
+    assert(scanout_memory_layout(1,1,64,false,&layout));
+    assert(scanout_memory_create(&a,&memories,7,&layout,0x100000000ull,
+        (struct scanout_memory_io){&model,allocate,backing,release},&at));
+    assert(scanout_memory_prepare(&a,&at,&transfer.space,&publications,1,binding()));
+    assert(a.range.first==page && scanout_memory_apply(&a,&at) && table[page]==(a.physical|1));
+    assert(!scanout_transfer_close(&transfer,&token) && !display_access_release(&exclusion,true));
+    model.pending=true;
+    assert(!scanout_memory_close(&a,&at) && !model.releases && table[page]==(a.physical|1));
+    assert(!scanout_transfer_close(&transfer,&token) && panel_preserved());
+    model.pending=false;
+    assert(scanout_memory_close(&a,&at) && model.releases==1 && model.writes==2 && model.flushes==2);
+    assert(scanout_transfer_close(&transfer,&token) && panel_preserved() && table[page]==input[0]);
+    scanout_interval_release(&owner);
+    assert(scanout_interval_held(&owner,manifest.mmio,manifest.aperture,
+                                 manifest.aperture_bytes,manifest.fence_end,owned));
+    assert(scanout_interval_held(&firmware,manifest.mmio,manifest.aperture,
+                                 manifest.aperture_bytes,manifest.fence_end,imported));
+    assert(display_access_release(&exclusion,true));
+}
+
 static bool prepare_memory(struct scanout_memory *m,struct scanout_memory_token *out,uint32_t tail_pages) {
     struct scanout_memory_layout layout;
     assert(model.memory_pages==1?scanout_memory_layout(1,1,64,false,&layout):
@@ -944,6 +1019,9 @@ int main(int argc,char **argv) {
     if(!strncmp(mode,"boot-seed-",10))return test_bdw_boot_seed(mode);
     if(!strncmp(mode,"boot-drain-",11))return test_bdw_boot_drain(mode);
     setup();
+    if(!strncmp(mode,"driver-transfer-",16)) {
+        driver_transfer(mode);printf("PASS %s\n",mode);return 0;
+    }
     if(!strncmp(mode,"owned-",6)) {
         owned_page_case(mode);printf("PASS %s\n", mode);return 0;
     }
