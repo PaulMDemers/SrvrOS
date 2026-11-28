@@ -67,6 +67,12 @@ frame, both protected GGTT slots stayed untouched, and all seven aliases
 retired after the zero-write refusal. Ubuntu recovery and offline exFAT
 verified. CoreEG2 Stop is unsuitable for the panel-preserving handoff.
 
+The Haswell EG2 exit review starts at `365fb845` with integration baseline
+`b062ba18`. PR567 covers the unit's archived EG2 image, an EFI read-only
+scanout check and the existing post-exit kernel capture. CoreEG2 stays attached,
+and slots 4096 and 16385 stay protected. PR301 at `30b9ee7d` retains the
+separate Broadwell flush and handoff work.
+
 Branch `device/macbookair6-1/tearfree` starts at main `dc4a48d3`.
 The live Ubuntu inventory reports Haswell `8086:0a26` revision 09,
 Apple subsystem `106b:011a`, and one connected 1366×768 eDP panel under
