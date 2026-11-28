@@ -1233,6 +1233,12 @@ startup journal rehearsals passed. The staged image and return collector
 are under `build/bringup/pro112-rtl8822bu-pre-auth-out/`. The prior journal
 and recovery image remain verified. The physical comparison is pending.
 
+The pre-Auth control comparison is installed with recovery
+`74da74e0b57afbb8` verified and a fresh journal bound to the exact image.
+The pre-boot workspace baseline covers 724 files. The local run record
+tracks the one-shot and the collector for the separate control OUT and
+first Auth completions. The physical result is pending.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
