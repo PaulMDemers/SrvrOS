@@ -1,6 +1,8 @@
 """Check receipt identity, integrity and graphics handle relationships."""
 
+import struct
 import unittest
+import uuid
 import zlib
 
 import hardware_haswell_efi as efi
@@ -27,6 +29,25 @@ def packet(body, *, version=2):
     footer = f"end {zlib.crc32(data):08x}\n".encode()
     header = efi.seed(RELEASE, NONCE, version=version).rstrip(b"\0")
     return (header + data + footer).ljust(efi.CAPACITY, b"\0")
+
+
+def compact_packet(body):
+    header = efi.seed(RELEASE, NONCE, version=3).rstrip(b"\0")
+    framed = struct.pack("<H", len(body)) + body
+    return (header + framed + struct.pack("<I", zlib.crc32(framed))).ljust(efi.CAPACITY, b"\0")
+
+
+def guid_record(guid):
+    return b"\x10" + uuid.UUID(guid).bytes_le
+
+
+COMPACT = (struct.pack("<BQ", 2, 0xa0000000) +
+           struct.pack("<BBQIHB", 0x13, 2, 0xa0100000, 0x420000, 1408, 1) +
+           guid_record(efi.PCI_IO) + b"\x11\x01\x00" +
+           struct.pack("<BBBBBI", 0x12, 0, 3, 2, 8, 1) +
+           struct.pack("<BBBBBI", 0x12, 0, 3, 1, 16, 1) +
+           guid_record(PRIVATE) + b"\x11\x01\x01" +
+           guid_record(efi.GOP) + b"\x11\x02\x02\x11\x03\x01\x14\x03\x01\x15\x03\x01")
 
 
 class FirmwareInventoryTests(unittest.TestCase):
@@ -69,6 +90,43 @@ class FirmwareInventoryTests(unittest.TestCase):
             efi.decode(archive, RELEASE, NONCE, version=2)
         with self.assertRaises(ValueError):
             efi.decode(packet("unavailable \n", version=1), RELEASE, NONCE)
+
+    def test_compact_inventory_matches_text_inventory(self):
+        result = efi.decode(compact_packet(COMPACT), RELEASE, NONCE)
+        self.assertEqual(result.pop("version"), 3)
+        self.assertLess(result.pop("encoded_bytes"), 250)
+        expected = efi.decode(packet(BODY), RELEASE, NONCE)
+        self.assertEqual(expected.pop("version"), 2)
+        self.assertEqual(result, expected)
+
+    def test_compact_absence_and_failure(self):
+        absent = efi.decode(compact_packet(b"\0"), RELEASE, NONCE, version=3)
+        self.assertEqual(absent["status"], "absent")
+        failure = efi.decode(compact_packet(struct.pack("<BBBQ", 1, 10, 6, 0)), RELEASE, NONCE)
+        self.assertEqual(failure["phase"], "protocol-inventory")
+        self.assertEqual(failure["reason"], "receipt-full")
+        self.assertEqual(failure["firmware_exclusion"], "unverified")
+
+    def test_compact_rejects_partial_unknown_and_unreferenced_records(self):
+        for body in (COMPACT[:-1], COMPACT + b"\0", COMPACT[:-3],
+                     COMPACT[:-3] + b"\xff" + COMPACT[-3:],
+                     COMPACT.replace(b"\x11\x02\x02", b"\x11\x02\x05"),
+                     COMPACT[:-3] + guid_record(efi.PCI_IO) + COMPACT[-3:],
+                     COMPACT[:-3] + guid_record("a0000000-0000-0000-0000-000000000000") + COMPACT[-3:]):
+            with self.subTest(body=body), self.assertRaises(ValueError):
+                efi.decode(compact_packet(body), RELEASE, NONCE)
+
+    def test_compact_integrity_and_trial_identity(self):
+        valid = compact_packet(COMPACT)
+        header_size = len(efi.seed(RELEASE, NONCE).rstrip(b"\0"))
+        flipped = bytearray(valid)
+        flipped[header_size + 5] ^= 1
+        for data in (valid[:-1], valid[:-1] + b"\xff", flipped,
+                     valid[:header_size] + b"\xff\xff" + valid[header_size + 2:]):
+            with self.assertRaises(ValueError):
+                efi.decode(data, RELEASE, NONCE)
+        with self.assertRaises(ValueError):
+            efi.decode(valid, RELEASE, "a" * 32)
 
     def test_refuses_stale_truncated_and_partial_receipts(self):
         with self.assertRaises(ValueError):

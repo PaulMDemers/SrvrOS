@@ -1943,6 +1943,10 @@ build/tests/HSWFW-FAIL.EFI: tools/fixtures/hsw-efi/locate_failure.zig boot/haswe
 	@mkdir -p $(@D)
 	$(ZIG) build-exe -target x86_64-uefi -O ReleaseSmall --dep audit -Mroot=$< -Maudit=boot/haswell-firmware/main.zig -femit-bin=$@
 
+build/tests/HSWFW-DENSE.EFI: tools/fixtures/hsw-efi/dense_inventory.zig boot/haswell-firmware/main.zig $(ZIG)
+	@mkdir -p $(@D)
+	$(ZIG) build-exe -target x86_64-uefi -O ReleaseSmall --dep audit -Mroot=$< -Maudit=boot/haswell-firmware/main.zig -femit-bin=$@
+
 .PHONY: test-xhci
 test-xhci: build/tests/xhci-host$(HOST_EXE)
 	$< tools/fixtures/apple-05ac-0291-config.bin tools/fixtures/apple-05ac-0262-config.bin tools/fixtures/apple-05ac-0290-config.bin

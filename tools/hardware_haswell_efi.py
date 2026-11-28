@@ -4,9 +4,11 @@ import argparse
 import json
 from pathlib import Path
 import re
+import struct
+import uuid
 import zlib
 
-PREFIXES = {1: "SRVROS-HSW-EFI-V1", 2: "SRVROS-HSW-EFI-V2"}
+PREFIXES = {version: f"SRVROS-HSW-EFI-V{version}" for version in (1, 2, 3)}
 ESP_NAME = "HSW-EFI.LOG"
 CAPACITY = 4096
 PCI_IO = "4cf5b200-68b8-4ca5-9eec-b23e3f50029a"
@@ -19,31 +21,111 @@ CODES = dict(enumerate(("efi-service", "missing-interface", "limit", "duplicate"
                        "invalid-field", "receipt-full"), 1))
 
 
-def seed(release, nonce, *, version=2):
+def seed(release, nonce, *, version=3):
     if (version not in PREFIXES or not re.fullmatch(r"[0-9a-f]{16}", release) or
             not re.fullmatch(r"[0-9a-f]{32}", nonce)):
         raise ValueError("Invalid EFI inventory release or nonce")
     return f"{PREFIXES[version]} {release} {nonce}\n".encode().ljust(CAPACITY, b"\0")
 
 
+def compact_rows(framed):
+    """Restore rows for the shared inventory checks after validating the binary frame."""
+    size, = struct.unpack_from("<H", framed)
+    end = 2 + size
+    if not size or end + 4 > len(framed) or any(framed[end + 4:]):
+        raise ValueError("Invalid compact EFI inventory length or padding")
+    checksum, = struct.unpack_from("<I", framed, end)
+    if checksum != zlib.crc32(framed[:end]):
+        raise ValueError("Invalid compact EFI inventory checksum")
+
+    cursor = 2
+
+    def read(fmt):
+        nonlocal cursor
+        layout = struct.Struct("<" + fmt)
+        if cursor + layout.size > end:
+            raise ValueError("Truncated compact EFI inventory record")
+        values = layout.unpack_from(framed, cursor)
+        cursor += layout.size
+        return values
+
+    kind, = read("B")
+    encoded_bytes = end + 4
+    if kind == 0 and cursor == end:
+        return ["absent"], encoded_bytes
+    if kind == 1:
+        phase, code, status = read("BBQ")
+        if cursor != end:
+            raise ValueError("Trailing compact EFI failure data")
+        return [f"unavailable {phase:02x} {code:02x} {status:016x}"], encoded_bytes
+    if kind != 2:
+        raise ValueError("Invalid compact EFI inventory kind")
+    aperture, = read("Q")
+    rows = [f"igd {aperture:x}"]
+    guids, guid_set, used = [], set(), set()
+
+    def ref(index):
+        if index >= len(guids):
+            raise ValueError("Unknown compact EFI GUID reference")
+        used.add(index)
+        return guids[index]
+
+    while cursor < end:
+        tag, = read("B")
+        if tag == 0x10:
+            guid, = read("16s")
+            if guid in guid_set or len(guids) == 256:
+                raise ValueError("Invalid compact EFI GUID dictionary")
+            guid_set.add(guid)
+            guids.append(str(uuid.UUID(bytes_le=guid)))
+        elif tag == 0x11:
+            handle, guid = read("BB")
+            rows.append(f"protocol {handle} {ref(guid)}")
+        elif tag == 0x12:
+            guid, agent, child, attrs, count = read("BBBBI")
+            rows.append(f"open {ref(guid)} {agent} {child} {attrs:x} {count}")
+        elif tag == 0x13:
+            handle, base, size, stride, console = read("BQIHB")
+            rows.append(f"gop {handle} {base:x} {size:x} {stride} {console}")
+        elif tag == 0x14:
+            handle, guid = read("BB")
+            rows.append(f"image {handle} {ref(guid)}")
+        elif tag == 0x15:
+            handles, gops = read("BB")
+            if cursor != end or len(used) != len(guids):
+                raise ValueError("Invalid compact EFI inventory completion")
+            rows.append(f"complete {handles} {gops}")
+            return rows, encoded_bytes
+        else:
+            raise ValueError("Unknown compact EFI inventory tag")
+    raise ValueError("Missing compact EFI inventory completion")
+
+
 def decode(raw, release, nonce, *, version=None):
     if version is None:
-        version = 1 if raw.startswith((PREFIXES[1] + " ").encode()) else 2
+        version = next((number for number, prefix in PREFIXES.items()
+                        if raw.startswith((prefix + " ").encode())), None)
+        if version is None:
+            raise ValueError("Unknown EFI inventory version")
     expected = seed(release, nonce, version=version)
     header = expected.rstrip(b"\0")
     if len(raw) != CAPACITY or not raw.startswith(header):
         raise ValueError("Invalid EFI inventory size or trial identity")
-    payload = raw[len(header):].rstrip(b"\0")
-    body, marker, checksum = payload.rpartition(b"end ")
-    if not marker or not re.fullmatch(rb"[0-9a-f]{8}\n", checksum) or zlib.crc32(body) != int(checksum, 16):
-        raise ValueError("Incomplete EFI inventory or invalid checksum")
-    rows = body.decode("ascii").splitlines()
     result = {"release": release, "nonce": nonce, "version": version, "firmware_exclusion": "unverified"}
+    if version == 3:
+        rows, used_bytes = compact_rows(raw[len(header):])
+        result["encoded_bytes"] = len(header) + used_bytes
+    else:
+        payload = raw[len(header):].rstrip(b"\0")
+        body, marker, checksum = payload.rpartition(b"end ")
+        if not marker or not re.fullmatch(rb"[0-9a-f]{8}\n", checksum) or zlib.crc32(body) != int(checksum, 16):
+            raise ValueError("Incomplete EFI inventory or invalid checksum")
+        rows = body.decode("ascii").splitlines()
     if rows == ["absent"]:
         return {**result, "status": "absent"}
     if version == 1 and len(rows) == 1 and (row := re.fullmatch(r"unavailable ([A-Za-z][A-Za-z0-9]*)", rows[0])):
         return {**result, "status": "unavailable", "reason": row[1]}
-    if version == 2 and len(rows) == 1 and rows[0].startswith("unavailable "):
+    if version >= 2 and len(rows) == 1 and rows[0].startswith("unavailable "):
         row = re.fullmatch(r"unavailable ([0-9a-f]{2}) ([0-9a-f]{2}) ([0-9a-f]{16})", rows[0])
         if not row:
             raise ValueError("Malformed EFI inventory failure")

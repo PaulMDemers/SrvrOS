@@ -1321,3 +1321,22 @@ status-routing aliases retired. Forcewake ACK cleared in 4 µs. The kernel
 recorded zero engine-hold attempts and zero CPU-page initialization,
 PTE or PGA writes. Ubuntu returned with its one-shot consumed, and the
 installed recovery and offline exFAT checks verified.
+
+##### Compact EFI inventory receipt
+
+The v22 boot profile uses a v3 receipt. A little-endian length precedes the
+binary records, and CRC32 covers the length and records. A GUID dictionary
+stores each 16-byte identifier once in EFI byte order. One-byte references
+carry the GUIDs for each handle, driver relationship and firmware image.
+The decoder restores those fields and applies the existing inventory checks.
+It verifies the trial seed, length, checksum, zero padding, GUID references
+and completion before using the records. Archived v1 and v2 receipts remain
+readable.
+
+The entire receipt still occupies one 4 KiB file. The OVMF dense fixture
+checks 24 handles, 672 protocol entries, 64 opens, one GOP mode and two
+driver image GUIDs after decoding the production encoder's output. Data that
+exceeds capacity still produces a failure code and discards the partial rows.
+Native capacity remains to be verified against the laptop's full inventory.
+The v19 kernel gate still requires independent firmware exclusion before
+completion-page writes.

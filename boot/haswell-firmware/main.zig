@@ -9,7 +9,7 @@ const File = efi.protocol.File;
 const Gop = efi.protocol.GraphicsOutput;
 const cc = efi.cc;
 
-// These values are part of the v2 receipt format.
+// These values are shared by the v2 and v3 receipt formats.
 const Phase = enum(u8) {
     pci_handles = 1,
     pci_open = 2,
@@ -47,6 +47,70 @@ const Diagnostic = struct {
         if (status == .success) return;
         self.status = status;
         return self.fail(.efi_service);
+    }
+};
+
+const Record = enum(u8) {
+    absent = 0,
+    unavailable = 1,
+    inventory = 2,
+    guid = 0x10,
+    protocol = 0x11,
+    relationship = 0x12,
+    gop = 0x13,
+    image = 0x14,
+    complete = 0x15,
+};
+
+pub const Encoder = struct {
+    writer: *std.Io.Writer,
+    guids: [256]efi.Guid = undefined,
+    guid_count: usize = 0,
+
+    fn guidIndex(self: *Encoder, guid: efi.Guid) !u8 {
+        for (self.guids[0..self.guid_count], 0..) |existing, index| {
+            if (guid.eql(existing)) return @intCast(index);
+        }
+        if (self.guid_count == self.guids.len) return error.WriteFailed;
+        try self.writer.writeByte(@intFromEnum(Record.guid));
+        try self.writer.writeAll(&@as([16]u8, @bitCast(guid)));
+        const index: u8 = @intCast(self.guid_count);
+        self.guids[self.guid_count] = guid;
+        self.guid_count += 1;
+        return index;
+    }
+
+    pub fn inventory(self: *Encoder, aperture: u64) !void {
+        try self.writer.writeByte(@intFromEnum(Record.inventory));
+        try self.writer.writeInt(u64, aperture, .little);
+    }
+
+    pub fn protocol(self: *Encoder, handle: u8, guid: efi.Guid) !void {
+        const index = try self.guidIndex(guid);
+        try self.writer.writeAll(&.{ @intFromEnum(Record.protocol), handle, index });
+    }
+
+    pub fn relationship(self: *Encoder, guid: efi.Guid, agent: u8, child: u8, attributes: u8, count: u32) !void {
+        const index = try self.guidIndex(guid);
+        try self.writer.writeAll(&.{ @intFromEnum(Record.relationship), index, agent, child, attributes });
+        try self.writer.writeInt(u32, count, .little);
+    }
+
+    pub fn gop(self: *Encoder, handle: u8, base: u64, bytes: u32, stride: u16, console: bool) !void {
+        try self.writer.writeAll(&.{ @intFromEnum(Record.gop), handle });
+        try self.writer.writeInt(u64, base, .little);
+        try self.writer.writeInt(u32, bytes, .little);
+        try self.writer.writeInt(u16, stride, .little);
+        try self.writer.writeByte(@intFromBool(console));
+    }
+
+    pub fn image(self: *Encoder, handle: u8, guid: efi.Guid) !void {
+        const index = try self.guidIndex(guid);
+        try self.writer.writeAll(&.{ @intFromEnum(Record.image), handle, index });
+    }
+
+    pub fn complete(self: *Encoder, handles: u8, gops: u8) !void {
+        try self.writer.writeAll(&.{ @intFromEnum(Record.complete), handles, gops });
     }
 };
 
@@ -164,7 +228,7 @@ fn controller(bs: *Services, diagnostic: *Diagnostic) !?Handle {
     return found;
 }
 
-fn writeProtocols(bs: *Services, handles: *Handles, index: usize, w: *std.Io.Writer, diagnostic: *Diagnostic) !void {
+fn writeProtocols(bs: *Services, handles: *Handles, index: usize, out: *Encoder, diagnostic: *Diagnostic) !void {
     const h = handles.entries[index - 1];
     diagnostic.phase = .protocol_list;
     var protocols: ?[*]*const efi.Guid = null;
@@ -179,7 +243,7 @@ fn writeProtocols(bs: *Services, handles: *Handles, index: usize, w: *std.Io.Wri
         for (ids[0..pos]) |other| {
             if (id.eql(other.*)) return diagnostic.fail(.duplicate);
         }
-        try w.print("protocol {d} {f}\n", .{ index, id.* });
+        try out.protocol(@intCast(index), id.*);
         // Only enumerate the controller's relationships. The additional
         // handles are leaves in this inventory, even if they have clients.
         if (index != 1) continue;
@@ -199,16 +263,18 @@ fn writeProtocols(bs: *Services, handles: *Handles, index: usize, w: *std.Io.Wri
             const agent = try handles.add(op.agent_handle, diagnostic);
             const child = try handles.add(op.controller_handle, diagnostic);
             if (agent == 0 or child == 0 or op.open_count == 0) return diagnostic.fail(.invalid_field);
-            try w.print("open {f} {d} {d} {x} {d}\n", .{ id.*, agent, child, attributes, op.open_count });
+            if (attributes != 8 and attributes != 16 and attributes != 48)
+                return diagnostic.fail(.invalid_field);
+            try out.relationship(id.*, @intCast(agent), @intCast(child), @intCast(attributes), op.open_count);
         }
     }
     if (index != 1) {
         diagnostic.phase = .protocol_inventory;
-        if (driverFile(bs, h)) |id| try w.print("image {d} {f}\n", .{ index, id });
+        if (driverFile(bs, h)) |id| try out.image(@intCast(index), id);
     }
 }
 
-fn writeGops(bs: *Services, handles: *Handles, aperture: u64, w: *std.Io.Writer, diagnostic: *Diagnostic) !usize {
+fn writeGops(bs: *Services, handles: *Handles, aperture: u64, out: *Encoder, diagnostic: *Diagnostic) !usize {
     diagnostic.phase = .gop_handles;
     const candidates = (try locate(bs, &Gop.guid, diagnostic)) orelse return 0;
     defer bs.freePool(@ptrCast(candidates.ptr)) catch {};
@@ -231,17 +297,15 @@ fn writeGops(bs: *Services, handles: *Handles, aperture: u64, w: *std.Io.Writer,
         const index = try handles.add(h, diagnostic);
         matched += 1;
         const console = h == efi.system_table.console_out_handle;
-        try w.print("gop {d} {x} {x} {d} {d}\n", .{
-            index, mode.frame_buffer_base, mode.frame_buffer_size, info.pixels_per_scan_line, @intFromBool(console),
-        });
+        try out.gop(@intCast(index), mode.frame_buffer_base, @intCast(mode.frame_buffer_size), @intCast(info.pixels_per_scan_line), console);
     }
     return matched;
 }
 
-fn capture(bs: *Services, w: *std.Io.Writer, diagnostic: *Diagnostic) !void {
+fn capture(bs: *Services, out: *Encoder, diagnostic: *Diagnostic) !void {
     const h = (try controller(bs, diagnostic)) orelse {
         diagnostic.phase = .receipt;
-        try w.writeAll("absent\n");
+        try out.writer.writeByte(@intFromEnum(Record.absent));
         return;
     };
     diagnostic.phase = .pci_open;
@@ -251,17 +315,21 @@ fn capture(bs: *Services, w: *std.Io.Writer, diagnostic: *Diagnostic) !void {
     const aperture = (@as(u64, try pci.read(0x1c, diagnostic)) << 32) | (bar & 0xfffffff0);
     if (bar & 7 != 4 or aperture == 0 or aperture & 0xfffffff != 0 or (try pci.read(4, diagnostic)) & 2 == 0)
         return diagnostic.fail(.invalid_field);
-    try w.print("igd {x}\n", .{aperture});
+    try out.inventory(aperture);
     var handles: Handles = .{};
     _ = try handles.add(h, diagnostic);
-    const gops = try writeGops(bs, &handles, aperture, w, diagnostic);
+    const gops = try writeGops(bs, &handles, aperture, out, diagnostic);
     var index: usize = 1;
-    while (index <= handles.count) : (index += 1) try writeProtocols(bs, &handles, index, w, diagnostic);
+    while (index <= handles.count) : (index += 1) try writeProtocols(bs, &handles, index, out, diagnostic);
     diagnostic.phase = .receipt;
-    try w.print("complete {d} {d}\n", .{ handles.count, gops });
+    try out.complete(@intCast(handles.count), @intCast(gops));
 }
 
 pub fn receipt(bs: *Services) !void {
+    return writeReceipt(bs, capture);
+}
+
+pub fn writeReceipt(bs: *Services, comptime collect: anytype) !void {
     const image = try get(efi.protocol.LoadedImage, bs, efi.handle);
     const fs = try get(efi.protocol.SimpleFileSystem, bs, image.device_handle orelse return error.NoDevice);
     const root = try fs.openVolume();
@@ -270,7 +338,7 @@ pub fn receipt(bs: *Services) !void {
     const file = try root.open(path, .read_write, .{});
     defer file.close() catch {};
 
-    const prefix = "SRVROS-HSW-EFI-V2 ";
+    const prefix = "SRVROS-HSW-EFI-V3 ";
     const header_size = prefix.len + 16 + 1 + 32 + 1;
     var seed: [4097]u8 = undefined;
     if (try file.read(&seed) != 4096 or !std.mem.startsWith(u8, &seed, prefix) or
@@ -282,18 +350,23 @@ pub fn receipt(bs: *Services) !void {
 
     var output = [_]u8{0} ** 4096;
     @memcpy(output[0..header_size], seed[0..header_size]);
-    const body_end = output.len - "end 00000000\n".len;
-    var writer = std.Io.Writer.fixed(output[header_size..body_end]);
+    const body_start = header_size + @sizeOf(u16);
+    const body_end = output.len - @sizeOf(u32);
+    var writer = std.Io.Writer.fixed(output[body_start..body_end]);
+    var encoder: Encoder = .{ .writer = &writer };
     var diagnostic: Diagnostic = .{};
-    capture(bs, &writer, &diagnostic) catch {
-        @memset(output[header_size..], 0);
-        writer = std.Io.Writer.fixed(output[header_size..body_end]);
-        try writer.print("unavailable {x:0>2} {x:0>2} {x:0>16}\n", .{
-            @intFromEnum(diagnostic.phase), @intFromEnum(diagnostic.code), @intFromEnum(diagnostic.status),
+    collect(bs, &encoder, &diagnostic) catch {
+        @memset(output[body_start..], 0);
+        writer = std.Io.Writer.fixed(output[body_start..body_end]);
+        try writer.writeAll(&.{
+            @intFromEnum(Record.unavailable), @intFromEnum(diagnostic.phase), @intFromEnum(diagnostic.code),
         });
+        try writer.writeInt(u64, @intFromEnum(diagnostic.status), .little);
     };
-    const checksum = std.hash.Crc32.hash(writer.buffered());
-    _ = try std.fmt.bufPrint(output[header_size + writer.end ..], "end {x:0>8}\n", .{checksum});
+    std.mem.writeInt(u16, output[header_size..][0..@sizeOf(u16)], @intCast(writer.end), .little);
+    const end = body_start + writer.end;
+    const checksum = std.hash.Crc32.hash(output[header_size..end]);
+    std.mem.writeInt(u32, output[end..][0..@sizeOf(u32)], checksum, .little);
 
     try file.setPosition(0);
     if (try file.write(&output) != output.len) return error.ShortWrite;

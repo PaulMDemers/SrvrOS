@@ -20,6 +20,26 @@ from uefi_usb_smoke import default_ovmf_path, qmp_command, send_qmp_text, send_q
 
 HFW_PROFILES=tuple(f"ram-usb-v{i}-hfw-" for i in range(1,11))
 
+def verify_dense_efi_inventory(observation):
+    from hardware_haswell_efi import GOP, PCI_IO, CAPACITY
+
+    def guid(value):
+        return f"{value:08x}-7654-3210-8000-010203040506"
+
+    shared = [PCI_IO, GOP, *(guid(index) for index in range(2, 26))]
+    expected_protocols = {handle: shared + [guid(0x100 + 2 * handle), guid(0x101 + 2 * handle)]
+                          for handle in range(1, 25)}
+    expected_opens = [dict(protocol=protocol, agent=agent, controller=controller,
+                          attributes=attributes, count=count)
+                      for protocol in shared[:16] for agent, controller, attributes, count in
+                      ((3, 2, 8, 1), (4, 1, 16, 0x100), (5, 1, 48, 0xffffffff), (6, 2, 8, 7))]
+    assert observation["status"] == "observed" and observation["firmware_exclusion"] == "unverified"
+    assert observation["aperture"] == 0xa0000000 and observation["protocols"] == expected_protocols
+    assert observation["opens"] == expected_opens
+    assert observation["modes"] == {2: dict(base=0xa0100000, size=0x420000, stride=1408, console=True)}
+    assert observation["images"] == {3: guid(0x1003), 4: guid(0x1004)}
+    assert 3800 <= observation["encoded_bytes"] <= CAPACITY
+
 def verify_http5_absent_radio(log):
     """Expected VM absence retires unused owners, without a receiver handoff."""
     from wifi_http5_log import WORKLOAD_KEYS, RX_HANDOFF_KEYS
@@ -224,8 +244,11 @@ def main():
     parser.add_argument("--keyboard-fail", action="store_true", help="inject wrong keys before correct keys in the guided typing rehearsal")
     parser.add_argument("--probe-check", action="store_true")
     parser.add_argument("--probe-missing-workspace", action="store_true")
-    parser.add_argument("--haswell-efi-failure-fixture", action="store_true",
-                        help="Substitute the VM-only EFI service failure fixture on the disposable ESP")
+    efi_fixtures = parser.add_mutually_exclusive_group()
+    efi_fixtures.add_argument("--haswell-efi-failure-fixture", action="store_true",
+                              help="Exercise the EFI service failure receipt on the disposable ESP")
+    efi_fixtures.add_argument("--haswell-efi-dense-fixture", action="store_true",
+                              help="Exercise a dense compact EFI inventory on the disposable ESP")
     parser.add_argument("--probe-network", action="store_true", help="Attach ECM to v26 idle capture and require bounded network-worker activity")
     parser.add_argument("--console-check", action="store_true")
     parser.add_argument("--kernel-check", action="store_true")
@@ -353,13 +376,15 @@ def main():
     workspace=desktop or probe
     hsw_efi = boot.HSW_EFI_FILE in manifest["sha256"]
     efi_failure = args.haswell_efi_failure_fixture
-    if efi_failure and (not hsw_efi or not manifest["config_version"].startswith(boot.HSW_EFI_PROFILE)):
-        parser.error("EFI failure fixture requires a v21 Haswell EFI trial")
+    efi_dense = args.haswell_efi_dense_fixture
+    if (efi_failure or efi_dense) and (not hsw_efi or not manifest["config_version"].startswith(boot.HSW_EFI_PROFILE)):
+        parser.error("EFI fixtures require a v22 Haswell EFI trial")
     if hsw_efi:
         from hardware_haswell_efi import decode, seed, ESP_NAME
-        efi_version = 2 if manifest["config_version"].startswith(boot.HSW_EFI_PROFILE) else 1
+        efi_version = next(version for version, prefix in enumerate(boot.HSW_EFI_PROFILES, 1)
+                           if manifest["config_version"].startswith(prefix))
         efi_nonce = "8b7a6258ce133ed54ea6b081fca8c759"
-        efi_case = "failure" if efi_failure else "no-usb" if args.probe_missing_workspace else "usb"
+        efi_case = "failure" if efi_failure else "dense" if efi_dense else "no-usb" if args.probe_missing_workspace else "usb"
         efi_path = logs / f"haswell-efi-{efi_case}.bin"
         efi_path.unlink(missing_ok=True)
 
@@ -372,6 +397,9 @@ def main():
                         observation["efi_status"]) == ("unavailable", "pci-handles", 1, 0x8000000000000007), observation
                 assert observation["firmware_exclusion"] == "unverified", observation
                 print("Haswell EFI inventory: unavailable receipt verified for LocateHandleBuffer EFI_DEVICE_ERROR")
+            elif efi_dense:
+                verify_dense_efi_inventory(observation)
+                print(f"Haswell EFI inventory: dense fixture verified in {observation['encoded_bytes']} bytes")
             else:
                 assert observation["status"] == "absent", observation
                 print("Haswell EFI inventory: foreign platform receipt verified")
@@ -392,10 +420,11 @@ def main():
                         "-o", str(loader), f"boot/grub/grub.cfg={cfg}"], check=True)
         disk = temp / "esp.img"
         vm_source=source
-        if efi_failure:
-            vm_source = temp / "efi-failure-payload"
+        if efi_failure or efi_dense:
+            vm_source = temp / "efi-fixture-payload"
             shutil.copytree(source, vm_source)
-            shutil.copyfile(boot.ROOT / "build/tests/HSWFW-FAIL.EFI", vm_source / boot.HSW_EFI_FILE)
+            helper = "HSWFW-FAIL.EFI" if efi_failure else "HSWFW-DENSE.EFI"
+            shutil.copyfile(boot.ROOT / "build/tests" / helper, vm_source / boot.HSW_EFI_FILE)
         if args.ap_inject or args.ap_c3_sim:
             vm_source=temp/"injected-payload"
             shutil.copytree(source,vm_source)
@@ -996,7 +1025,7 @@ def main():
                     (logs/"hardware-grub-result.json").write_text(json.dumps({
                         "status":"PASS","release":release,"manifest_sha256":boot.digest(source/"manifest.json"),
                         "battery_home_work":battery_home_work,"battery_home_transitions":battery_home_transitions,"battery_home_desktop":battery_home_desktop,"battery_home_session":battery_home_session,"battery_home":battery_home,"battery_smbus_files":battery_smbus_files,"battery_smbus":battery_smbus,"battery_smbus_transitions":battery_smbus_transitions,"battery_query":battery_query,"battery_controls":battery_controls,"battery_app_files":battery_app_files,"battery_load":battery_load,"battery_text":battery_text,"battery_desktop":battery_desktop,"battery_capture":battery_capture,"battery_transitions":battery_transitions,"battery_service":battery_service,"battery_filesystem":battery_filesystem,"return_on_failure":auto_return,"battery_outcome":"expected platform refusal" if battery_capture else "not requested",
-                        "haswell_firmware_capture":hfw_capture,"haswell_backing_capture":hsw_capture,"haswell_efi_inventory":hsw_efi,"haswell_efi_failure_fixture":efi_failure,"ap_c3_sim":args.ap_c3_sim,"coord_capture":coord_capture,"ap_capture":ap_capture,"ap_cpus":args.ap_cpus if (hfw_capture or hsw_capture or ap_capture or coord_capture) else None,"ap_inject":args.ap_inject,"probe":True,"audio_listen":audio_listen,"posix_capture":posix_capture,"probe_network":args.probe_network,"storage_only_capture":storage_only_capture,"storage_wait_capture":storage_wait_capture,"wifi_capture":wifi_capture,"wifi_nop5":wifi_nop5,"wifi_stream5":wifi_stream5,"wifi_stream5_dhcp":wifi_stream5_dhcp,"wifi_http5":wifi_http5,"wifi_reconnect5":wifi_reconnect5,"wifi_early5":wifi_early5,"wifi_calibration":wifi_calibration,"wifi_firmware":wifi_firmware,"wifi_outcome":"expected absent radio" if wifi_capture else "not requested","battery_preflight":battery_preflight,"preflight_outcome":"expected identity refusal" if battery_preflight else "not requested","cpu_load_capture":cpu_load_capture,"load_result":"refused in VM" if cpu_load_capture else "not requested","power_telemetry":power_telemetry,"power_measurement":"unavailable in VM" if power_telemetry else "not requested","desktop_idle_capture":desktop_idle_capture,"idle_capture":idle_capture,"aml_capture":aml_capture,"saved":True,"unmounted":True,
+                        "haswell_firmware_capture":hfw_capture,"haswell_backing_capture":hsw_capture,"haswell_efi_inventory":hsw_efi,"haswell_efi_failure_fixture":efi_failure,"haswell_efi_dense_fixture":efi_dense,"ap_c3_sim":args.ap_c3_sim,"coord_capture":coord_capture,"ap_capture":ap_capture,"ap_cpus":args.ap_cpus if (hfw_capture or hsw_capture or ap_capture or coord_capture) else None,"ap_inject":args.ap_inject,"probe":True,"audio_listen":audio_listen,"posix_capture":posix_capture,"probe_network":args.probe_network,"storage_only_capture":storage_only_capture,"storage_wait_capture":storage_wait_capture,"wifi_capture":wifi_capture,"wifi_nop5":wifi_nop5,"wifi_stream5":wifi_stream5,"wifi_stream5_dhcp":wifi_stream5_dhcp,"wifi_http5":wifi_http5,"wifi_reconnect5":wifi_reconnect5,"wifi_early5":wifi_early5,"wifi_calibration":wifi_calibration,"wifi_firmware":wifi_firmware,"wifi_outcome":"expected absent radio" if wifi_capture else "not requested","battery_preflight":battery_preflight,"preflight_outcome":"expected identity refusal" if battery_preflight else "not requested","cpu_load_capture":cpu_load_capture,"load_result":"refused in VM" if cpu_load_capture else "not requested","power_telemetry":power_telemetry,"power_measurement":"unavailable in VM" if power_telemetry else "not requested","desktop_idle_capture":desktop_idle_capture,"idle_capture":idle_capture,"aml_capture":aml_capture,"saved":True,"unmounted":True,
                         "keyboard_capture":keyboard_capture,"keyboard_expected_failure":keyboard_negative,"workspace_table":args.workspace_table,"physical_acceptance":"pending"},indent=2)+"\n")
                     (logs/"laptop-capture.exfat").write_bytes(volume.read_bytes())
                     print(f"laptop-probe-smoke: PASS ({release}); diagnostics saved, offline file bytes verified, clean exFAT; " + (("native battery refused in VM and returned" if auto_return else "native battery refused in VM and halted") if battery_capture else "held Wi-Fi failure" if wifi_firmware and not auto_return else "automatic reset"))
