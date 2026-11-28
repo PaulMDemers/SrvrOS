@@ -12,14 +12,16 @@
 #include <srvros/vmm.h>
 #include "io.h"
 #include "ioapic.h"
+#include "s3_rtc_trace.h"
 
 extern const uint8_t s3_wake_start[], s3_wake_end[], s3_wake_segment[];
 extern const uint8_t s3_wake_cr3[], s3_wake_efer[], s3_wake_cr0[];
 extern const uint8_t s3_wake_gdt[], s3_wake_gdt_base[], s3_wake_flat[], s3_wake_long[], s3_wake_return[];
 extern const uint8_t s3_wake_pm32[], s3_wake_pm32_target[];
+extern const uint8_t s3_wake_rtc_base[];
 extern volatile uint16_t s3_resume_pm1_status;
 extern volatile uint8_t s3_resume_lid_status;
-extern bool s3_fixture_enter(uint16_t port, uint16_t value, bool native);
+extern bool s3_fixture_enter(uint16_t port, uint16_t value, bool native, uint8_t rtc_base);
 extern void s3_fixture_resume(void);
 
 static uint64_t load_le(const uint8_t *ptr, unsigned bytes) {
@@ -31,6 +33,81 @@ static uint64_t load_le(const uint8_t *ptr, unsigned bytes) {
 static void wake_patch(uint8_t *page, const uint8_t *field, uint64_t value, unsigned bytes) {
     uintptr_t offset = (uintptr_t)field - (uintptr_t)s3_wake_start;
     for (unsigned i = 0; i < bytes; i++) page[offset + i] = (uint8_t)(value >> (8 * i));
+}
+
+/* Borrow only one writable alarm byte while both wake enables are off.
+ * The seconds, minutes and hours timekeeping registers are never written. */
+struct s3_rtc_trace {
+    uint8_t second, minute, hour, base;
+    bool owned;
+};
+
+static struct s3_rtc_trace native_rtc_trace;
+
+static uint8_t rtc_alarm_read(uint8_t index) {
+    outb(0x70, index | 0x80);
+    uint8_t value = inb(0x71);
+    outb(0x70, 0x0d);
+    return value;
+}
+
+static void rtc_alarm_write_second(uint8_t second) {
+    outb(0x70, 0x81);
+    outb(0x71, second);
+    outb(0x70, 0x0d);
+}
+
+static bool rtc_alarm_inactive(void) {
+    return (rtc_alarm_read(0x0b) & 0xa6) == 0x02;
+}
+
+static bool rtc_bcd(uint8_t value, uint8_t maximum) {
+    return value <= maximum && (value & 15u) <= 9;
+}
+
+static bool rtc_trace_plan(struct s3_rtc_trace *trace, uint8_t salt) {
+    if (!rtc_alarm_inactive()) return false;
+    trace->second = rtc_alarm_read(1);
+    trace->minute = rtc_alarm_read(3);
+    trace->hour = rtc_alarm_read(5);
+    if (!rtc_bcd(trace->second, 0x59) || !rtc_bcd(trace->minute, 0x59) ||
+        !rtc_bcd(trace->hour, 0x23)) return false;
+    trace->base = (1 + salt % 5) << 4;
+    if ((trace->second & 0xf0) == trace->base)
+        trace->base = trace->base == 0x50 ? 0x10 : trace->base + 0x10;
+    console_printf("s3-rtc: original_second=%x original_minute=%x original_hour=%x tag_base=%x\n",
+        (uint64_t)trace->second, (uint64_t)trace->minute, (uint64_t)trace->hour, (uint64_t)trace->base);
+    return true;
+}
+
+static bool rtc_trace_idle(const struct s3_rtc_trace *trace) {
+    return rtc_alarm_inactive() && rtc_alarm_read(3) == trace->minute && rtc_alarm_read(5) == trace->hour;
+}
+
+static bool rtc_trace_begin(struct s3_rtc_trace *trace) {
+    if (!trace->base || !rtc_trace_idle(trace) || rtc_alarm_read(1) != trace->second) return false;
+    trace->owned = true;
+    rtc_alarm_write_second(trace->base | S3_RTC_QUIESCED);
+    return rtc_alarm_read(1) == (trace->base | S3_RTC_QUIESCED);
+}
+
+static bool rtc_trace_step(struct s3_rtc_trace *trace, unsigned previous, unsigned stage) {
+    if (!trace->owned || !rtc_trace_idle(trace) || rtc_alarm_read(1) != (trace->base | previous)) return false;
+    rtc_alarm_write_second(trace->base | stage);
+    return rtc_alarm_read(1) == (trace->base | stage);
+}
+
+static bool rtc_trace_restore(struct s3_rtc_trace *trace) {
+    if (!trace->owned) return true;
+    if (!rtc_trace_idle(trace)) return false;
+    uint8_t second = rtc_alarm_read(1);
+    if (second != trace->second) {
+        if ((second & 0xf0) != trace->base || (second & 15u) > S3_RTC_USB) return false;
+        rtc_alarm_write_second(trace->second);
+        if (rtc_alarm_read(1) != trace->second) return false;
+    }
+    trace->owned = false;
+    return true;
 }
 
 static bool pch_is(uint16_t id) {
@@ -249,7 +326,7 @@ bool s3_pro81_mode_roundtrip(void) {
 enum s3_transition { S3_NOT_REQUESTED, S3_RETURNED_IN_PLACE, S3_RETURNED_VIA_VECTOR };
 
 static bool s3_wake_context(const struct limine_memmap_response *map, uint64_t facs,
-    uint16_t port, unsigned type, bool native, enum s3_transition *transition) {
+    uint16_t port, unsigned type, bool native, uint8_t rtc_base, enum s3_transition *transition) {
     *transition = S3_NOT_REQUESTED;
     uint64_t root = vmm_kernel_address_space(), cr0, cr4, flags;
     __asm__ volatile ("mov %%cr0,%0; mov %%cr4,%1; pushfq; popq %2" : "=r"(cr0), "=r"(cr4), "=r"(flags));
@@ -289,6 +366,7 @@ static bool s3_wake_context(const struct limine_memmap_response *map, uint64_t f
     wake_patch(page, s3_wake_efer, efer & 0x901, 4); /* LMA is read-only. */
     wake_patch(page, s3_wake_gdt_base, low + ((uintptr_t)s3_wake_gdt - (uintptr_t)s3_wake_start), 4);
     wake_patch(page, s3_wake_pm32, low + ((uintptr_t)s3_wake_pm32_target - (uintptr_t)s3_wake_start), 4);
+    wake_patch(page, s3_wake_rtc_base, rtc_base, 1);
     wake_patch(page, s3_wake_flat, low + ((uintptr_t)s3_wake_long - (uintptr_t)s3_wake_start), 4);
     wake_patch(page, s3_wake_return, (uintptr_t)s3_fixture_resume, 8);
 
@@ -301,7 +379,7 @@ static bool s3_wake_context(const struct limine_memmap_response *map, uint64_t f
             console_printf("s3-fixture: enter vector=%x root=%x\n", low, root);
             uint16_t sleep = (uint16_t)((control & ~(7u << 10)) | (type << 10));
             if (native) outw(port, sleep);
-            returned = s3_fixture_enter(port, sleep | (1u << 13), native);
+            returned = s3_fixture_enter(port, sleep | (1u << 13), native, rtc_base);
             *transition = returned ? S3_RETURNED_VIA_VECTOR : S3_RETURNED_IN_PLACE;
             if (native) outw(port, control);
         }
@@ -330,8 +408,19 @@ bool s3_q35_fixture(const struct limine_memmap_response *map) {
     uint32_t fadt_length = 0;
     const uint8_t *fadt = find_fadt(&fadt_length);
     uint64_t facs = fadt_facs(fadt, fadt_length, 0x205348434f42ull, 0x604); /* BOCHS */
+    struct s3_rtc_trace rtc = {0};
+    if ((inw(0x602) & (1u << 10)) || !rtc_trace_plan(&rtc, 0) || !rtc_trace_begin(&rtc)) {
+        (void)rtc_trace_restore(&rtc);
+        console_write("s3-fixture: refused inactive RTC alarm\n");
+        return false;
+    }
     enum s3_transition transition;
-    if (!s3_wake_context(map, facs, 0x604, 1, false, &transition)) return false;
+    bool woke = s3_wake_context(map, facs, 0x604, 1, false, rtc.base, &transition);
+    bool stage_seen = rtc_trace_idle(&rtc) && rtc_alarm_read(1) == (rtc.base | S3_RTC_STACK);
+    bool rtc_restored = rtc_trace_restore(&rtc);
+    console_printf("s3-fixture: rtc_stack_marker=%u rtc_alarm_restored=%u\n",
+        (uint64_t)stage_seen, (uint64_t)rtc_restored);
+    if (!woke || !stage_seen || !rtc_restored) return false;
     bool bar_restored = restore_q35_xhci_bar(xhci);
     console_printf("q35-s3-usb: bar_restored=%u\n", (uint64_t)bar_restored);
     return bar_restored;
@@ -348,6 +437,8 @@ bool s3_q35_fixture(const struct limine_memmap_response *map) {
 #define APPLE_LID_ENABLE 0x42cu
 #define APPLE_LID_BIT 8u
 #define APPLE_WAKE_STATUS 0x8000u
+#define APPLE_POWER_BUTTON 0x0100u
+#define APPLE_TRIAL_STATUS (APPLE_WAKE_STATUS | APPLE_POWER_BUTTON)
 
 static const struct pci_device *apple_workspace_ehci(void) {
     for (uint64_t i = 0; i < pci_device_count(); i++) {
@@ -388,7 +479,7 @@ static bool apple_lid_route(const struct apple_mode *mode) {
     return ioapic_read_gsi(mode->gsi, &low, &high) && low == mode->route_low && high == mode->route_high;
 }
 
-bool s3_pro81_lid_sleep(void *rsdp, const struct limine_memmap_response *map,
+bool s3_pro81_lid_sleep(void *rsdp, const struct limine_memmap_response *map, const char *release,
     bool (*checkpoint_and_retire)(void *), void *context, bool *usb_safe) {
     uint64_t facs = apple_s3_fadt();
     const struct pci_device *ehci = apple_workspace_ehci();
@@ -415,7 +506,7 @@ bool s3_pro81_lid_sleep(void *rsdp, const struct limine_memmap_response *map,
     uint8_t lid_status = 0;
     bool clock_ready = true;
     if (!apple_mode_enter(&mode)) goto cleanup;
-    if (mode.active_control != 1 || mode.active_fixed != (1u << 8) ||
+    if (mode.active_control != 1 || mode.active_fixed != APPLE_POWER_BUTTON ||
         mode.active_gpe != mode.gpe || !apple_lid_route(&mode)) goto cleanup;
     opened = pro81_sleep_aml_open(rsdp, map, facs);
     if (!opened) goto cleanup;
@@ -428,6 +519,7 @@ bool s3_pro81_lid_sleep(void *rsdp, const struct limine_memmap_response *map,
     console_write("Lid sleep trial ready. Close the lid now and watch the front sleep light.\n");
     console_write("Wait 25 seconds, note whether the light pulsed, then reopen the lid.\n");
     console_write("The screen may stay dark while the report saves. Keep the charger and flash drive connected.\n");
+    console_write("If the light is still pulsing 20 seconds after reopening, tap the power button once as a backup wake.\n");
     console_write("If Ubuntu does not return within 60 seconds of reopening, hold the power button to turn off, then start Ubuntu.\n");
     console_sync();
     lid_closed = wait_for_lid(1, 90000000);
@@ -449,32 +541,40 @@ bool s3_pro81_lid_sleep(void *rsdp, const struct limine_memmap_response *map,
     if (apple_gpe_enables() != mode.active_gpe || inw(0x402) != mode.active_fixed ||
         inw(0x404) != mode.active_control || !apple_lid_route(&mode)) goto cleanup;
     events_owned = true;
-    /* Use the lid as the only enabled ACPI wake source for this trial.
-     * Keep unrelated status bits and restore inherited enables on return. */
-    outw(0x402, 0);
+    /* Keep the fixed power button as a separately identified backup wake.
+     * Leave unrelated status bits and restore inherited enables on return. */
     outb(0x428, 0);
-    outw(0x400, APPLE_WAKE_STATUS);
+    outw(0x400, APPLE_TRIAL_STATUS);
     outb(APPLE_LID_STATUS, APPLE_LID_BIT);
-    if ((inw(0x400) & APPLE_WAKE_STATUS) || (inb(APPLE_LID_STATUS) & APPLE_LID_BIT)) goto cleanup;
+    if ((inw(0x400) & APPLE_TRIAL_STATUS) || (inb(APPLE_LID_STATUS) & APPLE_LID_BIT)) goto cleanup;
     outb(APPLE_LID_ENABLE, APPLE_LID_BIT);
     uint8_t lid = 0;
-    armed = apple_gpe_enables() == (1ull << 35) && !inw(0x402) &&
+    armed = apple_gpe_enables() == (1ull << 35) && inw(0x402) == APPLE_POWER_BUTTON &&
         !(inb(APPLE_LID_STATUS) & APPLE_LID_BIT) && apple_lid_route(&mode);
     if (!armed || !smc_lid_probe_read(&lid) || !lid) goto cleanup;
+    if (!rtc_trace_plan(&native_rtc_trace, (uint8_t)release[15])) {
+        console_write("pro81-s3: refused RTC trace alarm ownership or format\n");
+        goto cleanup;
+    }
     console_printf("pro81-s3: pre_sleep_checkpoint=1 lid_closed=1 pts=1 lid_gpe_armed=1 pm1_control=%x pm1_status=%x lid_gpe_status=%x\n",
         (uint64_t)inw(0x404), (uint64_t)inw(0x400), (uint64_t)inb(APPLE_LID_STATUS));
     if (!checkpoint_and_retire(context)) goto cleanup;
     if (pci_read_config32(ehci, 0) != 0x1c268086 || (pci_read_config16(ehci, 4) & 4) ||
-        apple_gpe_enables() != (1ull << 35) || inw(0x402) || inw(0x404) != mode.active_control ||
-        (inw(0x400) & APPLE_WAKE_STATUS) || (inb(APPLE_LID_STATUS) & APPLE_LID_BIT) ||
+        apple_gpe_enables() != (1ull << 35) || inw(0x402) != APPLE_POWER_BUTTON ||
+        inw(0x404) != mode.active_control || (inw(0x400) & APPLE_TRIAL_STATUS) ||
+        (inb(APPLE_LID_STATUS) & APPLE_LID_BIT) ||
         !apple_lid_route(&mode) || !smc_lid_probe_read(&lid) || !lid) {
         console_write("pro81-s3: entry refused after workspace retirement\n");
+        goto cleanup;
+    }
+    if (!rtc_trace_begin(&native_rtc_trace)) {
+        console_write("pro81-s3: RTC trace marker could not be verified\n");
         goto cleanup;
     }
     console_write("pro81-s3: workspace retired, preparing S3 request\n");
     enum s3_transition transition;
     sleep_started = timer_realtime_us();
-    cpu_restored = s3_wake_context(map, facs, 0x404, 5, true, &transition);
+    cpu_restored = s3_wake_context(map, facs, 0x404, 5, true, native_rtc_trace.base, &transition);
     stack_restored = transition == S3_RETURNED_VIA_VECTOR;
     wake_status = stack_restored ? s3_resume_pm1_status : inw(0x400);
     lid_status = stack_restored ? s3_resume_lid_status : inb(APPLE_LID_STATUS);
@@ -483,6 +583,7 @@ bool s3_pro81_lid_sleep(void *rsdp, const struct limine_memmap_response *map,
         (uint64_t)wake_status, (uint64_t)lid_status);
     if (stack_restored) {
         clock_ready = timer_reference_init();
+        if (clock_ready) (void)rtc_trace_step(&native_rtc_trace, S3_RTC_STACK, S3_RTC_CLOCK);
         if (clock_ready && timer_wall_init() && sleep_started > 0)
             sleep_elapsed = timer_realtime_us() - sleep_started;
         bool ehci_ready = restore_apple_ehci(ehci);
@@ -496,18 +597,33 @@ cleanup:
         outb(0x428, (uint8_t)mode.active_gpe);
         outw(0x402, mode.active_fixed);
         outb(APPLE_LID_STATUS, APPLE_LID_BIT);
-        outw(0x400, APPLE_WAKE_STATUS);
+        outw(0x400, APPLE_TRIAL_STATUS);
     }
     bool sci_ready = !stack_restored || (clock_ready &&
         ioapic_restore_masked_gsi(mode.gsi, mode.route_low, mode.route_high) && wait_for_sci(true));
     if (prepared && clock_ready && sci_ready) wake_method = pro81_sleep_aml_wake();
+    if (wake_method && stack_restored) (void)rtc_trace_step(&native_rtc_trace, S3_RTC_CLOCK, S3_RTC_WAK);
     if (stack_restored && clock_ready) lid_open = wait_for_lid(0, 15000000);
     bool aml_restored = pro81_sleep_aml_close();
     bool mode_restored = apple_mode_leave(&mode);
-    bool source = (wake_status & APPLE_WAKE_STATUS) && (lid_status & APPLE_LID_BIT);
-    console_printf("pro81-s3: aml=%u lid_closed=%u armed=%u stack_resumed=%u cpu_restored=%u pm1_status=%x lid_gpe_status=%x lid_source=%u lid_open=%u sleep_ms=%u wak=%u aml_restored=%u mode_restored=%u ehci_safe=%u\n",
+    bool power_wake = (wake_status & APPLE_TRIAL_STATUS) == APPLE_TRIAL_STATUS;
+    bool source = (wake_status & APPLE_WAKE_STATUS) && (lid_status & APPLE_LID_BIT) && !power_wake;
+    console_printf("pro81-s3: aml=%u lid_closed=%u armed=%u stack_resumed=%u cpu_restored=%u pm1_status=%x lid_gpe_status=%x lid_source=%u power_wake=%u lid_open=%u sleep_ms=%u wak=%u aml_restored=%u mode_restored=%u ehci_safe=%u\n",
         (uint64_t)opened, (uint64_t)lid_closed, (uint64_t)armed, (uint64_t)stack_restored,
-        (uint64_t)cpu_restored, (uint64_t)wake_status, (uint64_t)lid_status, (uint64_t)source, (uint64_t)lid_open,
+        (uint64_t)cpu_restored, (uint64_t)wake_status, (uint64_t)lid_status, (uint64_t)source,
+        (uint64_t)power_wake, (uint64_t)lid_open,
         (uint64_t)(sleep_elapsed > 0 ? sleep_elapsed / 1000 : 0), (uint64_t)wake_method, (uint64_t)aml_restored, (uint64_t)mode_restored, (uint64_t)*usb_safe);
     return armed && cpu_restored && source && lid_open && sleep_elapsed >= 3000000 && wake_method && aml_restored && mode_restored && *usb_safe;
+}
+
+void s3_pro81_lid_rtc_usb_ready(void) {
+    if (!native_rtc_trace.owned) return;
+    (void)rtc_trace_step(&native_rtc_trace, S3_RTC_WAK, S3_RTC_USB);
+    console_printf("s3-rtc: report_alarm_second=%x alarm_inactive=%u\n",
+        (uint64_t)rtc_alarm_read(1), (uint64_t)rtc_alarm_inactive());
+}
+
+void s3_pro81_lid_rtc_finish(void) {
+    if (native_rtc_trace.owned && !rtc_trace_restore(&native_rtc_trace))
+        console_write("s3-rtc: final alarm restoration requires Ubuntu readback\n");
 }

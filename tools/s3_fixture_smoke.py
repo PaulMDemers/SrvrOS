@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -14,6 +15,37 @@ from desktop_foundation_smoke import QMP
 from ehci_trial_smoke import desktop_workspace_image, read_workspace
 from hardware_boot_smoke import make_disk, wait_for
 from uefi_usb_smoke import default_ovmf_path, has_fatal_exception
+
+
+def monitor_io(monitor, command):
+    return monitor.call("human-monitor-command", {"command-line": command})
+
+
+def alarm_second(monitor):
+    monitor_io(monitor, "o /b 0x70 0x01")
+    readback = monitor_io(monitor, "i /b 0x71")
+    return int(readback.rsplit("=", 1)[1], 16)
+
+
+def check_alarm_reset(qemu, socket):
+    command = [qemu, "-machine", "q35,accel=tcg", "-display", "none", "-nodefaults", "-S",
+               "-qmp", f"unix:{socket},server=on,wait=off"]
+    with subprocess.Popen(command, stderr=subprocess.DEVNULL) as vm:
+        monitor = None
+        try:
+            monitor = QMP(socket)
+            monitor_io(monitor, "o /b 0x70 0x01")
+            monitor_io(monitor, "o /b 0x71 0x46")
+            assert alarm_second(monitor) == 0x46
+            monitor.call("system_reset")
+            assert alarm_second(monitor) == 0x46
+        finally:
+            if monitor:
+                monitor.stream.close()
+                monitor.sock.close()
+            if vm.poll() is None:
+                vm.terminate()
+                vm.wait(timeout=10)
 
 
 def main():
@@ -76,12 +108,15 @@ def main():
                         raise RuntimeError("QEMU did not enter suspended state")
                     before_wake = post.read_bytes()
                     assert before_wake.endswith(b"\xa0"), before_wake[-32:]
+                    plan = re.search(r"^s3-rtc: .* tag_base=(0x[0-9a-f]+)$", first, re.M)
+                    assert plan and alarm_second(monitor) == (int(plan[1], 16) | 1)
                     print("s3-fixture: QMP observed suspended; triggering wake", flush=True)
                     (logs / "pci-suspended.json").write_text(json.dumps(monitor.call("query-pci"), indent=2) + "\n")
                     monitor.call("system_wakeup")
                     final = wait_for(serial, lambda log: "q35-s3-usb: saved=" in log or
                                      "q35-s3-usb: bar_restored=0" in log, vm, 30)
                     assert "s3-fixture: resumed=1 vector_restored=1 page_retired=1 result=PASS" in final
+                    assert "s3-fixture: rtc_stack_marker=1 rtc_alarm_restored=1" in final
                     if "q35-s3-usb: saved=1 retired=1" not in final and vm.poll() is None:
                         (logs / "pci-woken.json").write_text(json.dumps(monitor.call("query-pci"), indent=2) + "\n")
                     assert "q35-s3-usb: saved=1 retired=1" in final
@@ -102,11 +137,15 @@ def main():
         assert image.read("srvros-work/anchor.txt") == b"workspace anchor\n"
         report = image.read("srvros-work/q35-s3-final.txt")
         assert b"s3-fixture: resumed=1" in report and b"q35-s3-usb: bar_restored=1" in report
+        assert b"s3-fixture: rtc_stack_marker=1 rtc_alarm_restored=1" in report
         assert b"q35-s3-usb: mounted=1" in report
         (logs / "q35-s3-final.txt").write_bytes(report)
+        check_alarm_reset(args.qemu, work / "reset-qmp.sock")
     receipt = {"result": "PASS", "kernel_sha256": digest, "firmware": str(args.ovmf),
                "suspend_observed": True, "resume_same_boot": True, "wake_page_retired": True,
                "wake_post_checkpoints": ["a0", "a1", "a2", "a3", "a4"],
+               "rtc_alarm_marker_on_suspend": True, "rtc_alarm_marker_after_reset": True,
+               "rtc_alarm_restored_after_wake": True,
                "post_wake_usb_report": "q35-s3-final.txt"}
     (logs / "result.json").write_text(json.dumps(receipt, indent=2) + "\n")
     print(f"s3-fixture: PASS, {logs / 'result.json'}")

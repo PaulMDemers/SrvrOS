@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+"""Read and retire the MacBookPro8,1 inactive RTC alarm trace in Ubuntu."""
+
+import argparse
+import fcntl
+import json
+from pathlib import Path
+import re
+import struct
+
+
+RTC_ALM_SET = 0x40247007
+RTC_WKALM_RD = 0x80287010
+STAGES = (
+    "workspace-retired", "sleep-request", "returned-in-place", "firmware-vector",
+    "protected-mode", "long-mode", "kernel-stack", "reference-clock",
+    "apple-wake-method", "usb-workspace",
+)
+RTC_CONTROL = Path("/proc/driver/rtc")
+WAKEALARM = Path("/sys/class/rtc/rtc0/wakealarm")
+
+
+def inactive_alarm():
+    control = dict(line.split(":", 1) for line in RTC_CONTROL.read_text().splitlines() if ":" in line)
+    control = {key.strip(): value.strip() for key, value in control.items()}
+    return (control.get("BCD"), control.get("24hr"), control.get("alarm_IRQ")) == (
+        "yes", "yes", "no") and not WAKEALARM.read_text().strip()
+
+
+def read_alarm(device):
+    data = bytearray(40)
+    fcntl.ioctl(device, RTC_WKALM_RD, data, True)
+    enabled, pending, second, minute, hour, *_ = struct.unpack("=BB2x9i", data)
+    if not (0 <= second < 60 and 0 <= minute < 60 and 0 <= hour < 24):
+        raise ValueError("RTC alarm fields are outside the supported format")
+    return {"enabled": bool(enabled), "pending": bool(pending), "time": [second, minute, hour]}
+
+
+def bcd(value):
+    return (value // 10) << 4 | value % 10
+
+
+def restore_candidate(startup, release, before, after):
+    """Return a stage only for a matching, still inactive owned alarm."""
+    if not re.fullmatch(r"[0-9a-f]{16}", release) or (
+        f"ehci-lidstate: release={release} phase=startup " not in startup or
+        "pre_sleep_checkpoint=1 lid_closed=1 pts=1 lid_gpe_armed=1" not in startup
+    ):
+        return None
+    plan = re.search(
+        r"^s3-rtc: original_second=(0x[0-9a-f]+) original_minute=(0x[0-9a-f]+) "
+        r"original_hour=(0x[0-9a-f]+) tag_base=(0x[0-9a-f]+)$", startup, re.M)
+    if not plan or before["enabled"] or before["pending"] or after["enabled"] or after["pending"]:
+        return None
+    second, minute, hour, base = (int(field, 16) for field in plan.groups())
+    expected = (1 + ord(release[-1]) % 5) << 4
+    if second & 0xf0 == expected:
+        expected = 0x10 if expected == 0x50 else expected + 0x10
+    if base != expected or [second, minute, hour] != list(map(bcd, before["time"])):
+        return None
+    if after["time"][1:] != before["time"][1:]:
+        return None
+    observed = bcd(after["time"][0])
+    if observed & 0xf0 != base:
+        return None
+    return observed & 0x0f
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=("snapshot", "collect"))
+    parser.add_argument("--before", type=Path)
+    parser.add_argument("--startup", type=Path)
+    parser.add_argument("--release")
+    args = parser.parse_args()
+    if args.action == "collect" and not (args.before and args.startup and args.release):
+        parser.error("collect requires the baseline, startup report and release")
+    dmi = Path("/sys/class/dmi/id")
+    if ((dmi / "product_name").read_text().strip(), (dmi / "board_name").read_text().strip()) != (
+        "MacBookPro8,1", "Mac-94245B3640C91C81"
+    ) or not Path("/sys/class/rtc/rtc0/name").read_text().startswith("rtc_cmos "):
+        raise SystemExit("RTC trace refused on this hardware")
+
+    with open("/dev/rtc0", "rb" if args.action == "snapshot" else "r+b", buffering=0) as device:
+        after = read_alarm(device)
+        if args.action == "snapshot":
+            if not inactive_alarm() or after["enabled"] or after["pending"]:
+                raise SystemExit("RTC alarm is active or has an unsupported mode")
+            result = after
+        else:
+            before = json.loads(args.before.read_text())
+            startup = args.startup.read_text() if args.startup.is_file() else ""
+            stage = restore_candidate(startup, args.release, before, after)
+            result = {"before": before, "after": after, "stage": None, "alarm_restored": False}
+            if stage is not None and inactive_alarm():
+                result["stage"] = STAGES[stage]
+                # Linux's RTC_ALM_SET sets a disabled alarm. The matched
+                # minute and hour are passed back unchanged.
+                fcntl.ioctl(device, RTC_ALM_SET, struct.pack("=9i", *before["time"], *([0] * 6)))
+                restored = read_alarm(device)
+                result["alarm_restored"] = restored == before and inactive_alarm()
+            elif before == after and inactive_alarm():
+                result["alarm_restored"] = True
+            print(json.dumps(result, indent=2))
+            if stage is not None and not result["alarm_restored"]:
+                raise SystemExit("RTC trace detected but alarm restoration did not verify")
+            return
+    print(json.dumps(result, indent=2))
+
+
+if __name__ == "__main__":
+    main()

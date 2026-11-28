@@ -1031,6 +1031,25 @@ native wake-vector record. The offline flash allocation check passed
 with 265 files and all pre-existing files preserved. Ubuntu recovery
 and restoration of the known-good entry verified.
 
+The next native diagnostic uses the inactive BCD RTC seconds-alarm byte
+for checkpoints that can be read in Ubuntu after a hard restart. The USB
+startup report records the original alarm and the expected release tag
+before the byte is borrowed. The trace requires the RTC interrupt and
+ACPI RTC wake enables to be off. It leaves clock time and the minute and
+hour alarm fields alone. The marker distinguishes USB retirement, the
+S3 request, an in-place return, the real-mode waking vector, each
+processor mode, kernel stack, wake method, and post-wake USB. Normal
+completion restores the original byte. After an interrupted run Ubuntu
+can restore the original disabled alarm after matching its own preboot
+snapshot and the tagged startup report.
+
+The lid remains the primary wake source. A brief power-button press
+while the light is still pulsing after reopening can test a separate
+fixed wake source. The report records the power-button status and only
+accepts lid wake when it has lid GPE evidence without that fixed event.
+A request marker alone does not demonstrate S3 entry. A firmware vector
+marker or later checkpoint can establish progress even without USB.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a

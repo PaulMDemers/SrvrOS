@@ -1199,8 +1199,9 @@ static void ehci_lid_trial(const char *release, const char *volume, bool s3_pref
         struct s3_lid_checkpoint checkpoint = {.release = release};
         bool usb_safe = true;
         slept = s3_pro81_lid_sleep(rsdp_request.response ? rsdp_request.response->address : NULL,
-            memmap_request.response, ehci_lid_checkpoint_and_retire, &checkpoint, &usb_safe);
+            memmap_request.response, release, ehci_lid_checkpoint_and_retire, &checkpoint, &usb_safe);
         bool reopened = checkpoint.retired && usb_safe && ehci_desktop_workspace_start(volume);
+        if (reopened) s3_pro81_lid_rtc_usb_ready();
         console_printf("s3-workspace: before_retired=%u reopened=%u usb_safe=%u\n",
             (uint64_t)checkpoint.retired, (uint64_t)reopened, (uint64_t)usb_safe);
         mounted = checkpoint.retired ? reopened : workspace_active();
@@ -1244,6 +1245,7 @@ static void ehci_lid_trial(const char *release, const char *volume, bool s3_pref
         release, result, (uint64_t)transitions, (uint64_t)slept);
     bool final = mounted && ehci_lid_workspace_report(release, false);
     bool retired = ehci_desktop_workspace_stop();
+    if (s3_sleep && final && retired) s3_pro81_lid_rtc_finish();
     console_printf("ehci-lidstate: startup=%s final=%s workspace_retirement=%s\n",
         startup ? "saved" : "unverified", final ? "saved" : "unverified", retired ? "safe" : "unverified");
     if (retired) {
