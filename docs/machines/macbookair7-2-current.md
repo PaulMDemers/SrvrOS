@@ -1214,6 +1214,22 @@ active. The goal is to find out whether a first flip can reuse existing
 translations without rewriting an inherited alias. A layout result
 alone supplies no reservation, device drain, or write authority.
 
+Source `cf4ddb15`, release `00942eabeda08e29`, completed the whole-table
+survey on the Air and saved USB session `session-0006615ea3ef268c-00`.
+It read all 1,048,576 PTEs in 727.117 ms. Both 6 MiB spans matched all
+1,536 expected entries with zero possible aliases outside their own
+spans. GPU offsets `0x03040000` and `0x03640000` map from physical
+`0x8f041000` and `0x8f641000`, respectively. No PTE was empty and
+1,032,194 matched the first inherited framebuffer PTE.
+
+The original framebuffer stayed pinned. Programmed and live Pipe A
+surfaces stayed fixed and the frame counter advanced by 43. All 2,048
+read-only aliases retired with zero PTE writes or resets. The offline
+USB check passed and Ubuntu resumed. Next establish a live reservation
+for these existing mappings and prove requester, cache and display-reader
+ownership before a reversible first write and flip. The diagnostic grants
+no write authority, and native tear-free acceptance remains open.
+
 Release `7508b67b55c47747` returned to GRUB on the Air. The offline USB
 check passed and found zero new sessions. The same release failed to reach
 SrvrOS in OVMF using this Air's installed Ubuntu shim and GRUB. The repaired
