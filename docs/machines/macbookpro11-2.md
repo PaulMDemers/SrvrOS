@@ -1271,6 +1271,12 @@ native logs and return decoder are under
 and the prior refusal journal remain verified. The physical retry is
 pending.
 
+The corrected comparison is installed with recovery `74da74e0b57afbb8`
+verified and a fresh journal bound to the exact image. The pre-boot
+workspace baseline covers 726 files. The local run record tracks the
+one-shot and the queue admission, control OUT and first Auth receipts.
+The physical result is pending.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
