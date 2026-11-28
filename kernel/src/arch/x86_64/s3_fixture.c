@@ -38,7 +38,8 @@ static void wake_patch(uint8_t *page, const uint8_t *field, uint64_t value, unsi
 /* Borrow only one writable alarm byte while both wake enables are off.
  * The seconds, minutes and hours timekeeping registers are never written. */
 struct s3_rtc_trace {
-    uint8_t second, minute, hour, base, post_base;
+    uint8_t second, minute, hour, base, post_base, wak_base;
+    unsigned wak_checkpoint;
     bool owned;
 };
 
@@ -70,7 +71,8 @@ static uint8_t rtc_next_base(uint8_t base) {
 }
 
 static uint8_t rtc_trace_value(const struct s3_rtc_trace *trace, unsigned stage) {
-    return stage < 10 ? trace->base | stage : trace->post_base | (stage - 10);
+    const uint8_t bases[] = {trace->base, trace->post_base, trace->wak_base};
+    return bases[stage / 10] | (stage % 10);
 }
 
 static bool rtc_trace_plan(struct s3_rtc_trace *trace, uint8_t salt) {
@@ -85,9 +87,11 @@ static bool rtc_trace_plan(struct s3_rtc_trace *trace, uint8_t salt) {
     if (original_base == trace->base) trace->base = rtc_next_base(trace->base);
     trace->post_base = rtc_next_base(trace->base);
     if (original_base == trace->post_base) trace->post_base = rtc_next_base(trace->post_base);
-    console_printf("s3-rtc: original_second=%x original_minute=%x original_hour=%x tag_base=%x post_tag_base=%x\n",
+    trace->wak_base = rtc_next_base(trace->post_base);
+    if (original_base == trace->wak_base) trace->wak_base = rtc_next_base(trace->wak_base);
+    console_printf("s3-rtc: original_second=%x original_minute=%x original_hour=%x tag_base=%x post_tag_base=%x wak_tag_base=%x\n",
         (uint64_t)trace->second, (uint64_t)trace->minute, (uint64_t)trace->hour, (uint64_t)trace->base,
-        (uint64_t)trace->post_base);
+        (uint64_t)trace->post_base, (uint64_t)trace->wak_base);
     return true;
 }
 
@@ -116,12 +120,22 @@ static bool rtc_trace_restore(struct s3_rtc_trace *trace) {
     uint8_t second = rtc_alarm_read(1);
     if (second != trace->second) {
         uint8_t group = second & 0xf0;
-        if ((group != trace->base && group != trace->post_base) || (second & 15u) > 9) return false;
+        if ((group != trace->base && group != trace->post_base && group != trace->wak_base) ||
+            (second & 15u) > 9) return false;
         rtc_alarm_write_second(trace->second);
         if (rtc_alarm_read(1) != trace->second) return false;
     }
     trace->owned = false;
     return true;
+}
+
+_Static_assert(S3_RTC_WAK_DETAIL + PRO81_WAK_LOCK_REFUSED + 1 == S3_RTC_WAK_RETURN,
+    "Apple wake checkpoints fit the RTC trace");
+
+static void rtc_trace_apple_wake(enum pro81_wake_checkpoint checkpoint) {
+    unsigned stage = S3_RTC_WAK_DETAIL + checkpoint;
+    if (rtc_trace_step(&native_rtc_trace, native_rtc_trace.wak_checkpoint, stage))
+        native_rtc_trace.wak_checkpoint = stage;
 }
 
 static bool pch_is(uint16_t id) {
@@ -435,11 +449,16 @@ bool s3_q35_fixture(const struct limine_memmap_response *map) {
     bool bar_restored = woke && pci_marker && restore_q35_xhci_bar(xhci);
     bool post_seen = pci_marker && rtc_trace_step(&rtc, S3_RTC_EHCI_ENTER,
         bar_restored ? S3_RTC_EHCI_READY : S3_RTC_EHCI_REFUSED);
+    /* Q35 exercises the third group encoding using a synthetic Apple
+     * checkpoint after its own PCI recovery. */
+    bool wak_group_seen = post_seen && bar_restored && rtc_trace_step(&rtc, S3_RTC_EHCI_READY,
+        S3_RTC_WAK_DETAIL + PRO81_WAK_AML_ENTERED);
     bool rtc_restored = rtc_trace_restore(&rtc);
     console_printf("s3-fixture: rtc_stack_marker=%u rtc_alarm_restored=%u\n",
         (uint64_t)stage_seen, (uint64_t)rtc_restored);
     console_printf("s3-fixture: rtc_post_group=%u\n", (uint64_t)post_seen);
-    if (!woke || !stage_seen || !post_seen || !rtc_restored) return false;
+    console_printf("s3-fixture: rtc_wak_group=%u\n", (uint64_t)wak_group_seen);
+    if (!woke || !stage_seen || !wak_group_seen || !rtc_restored) return false;
     console_printf("q35-s3-usb: bar_restored=%u\n", (uint64_t)bar_restored);
     return bar_restored;
 }
@@ -636,9 +655,15 @@ cleanup:
             sci_ready ? S3_RTC_SCI_READY : S3_RTC_SCI_REFUSED);
     }
     if (prepared && clock_ready && sci_ready) {
-        if (stack_restored) (void)rtc_trace_step(&native_rtc_trace, S3_RTC_SCI_READY, S3_RTC_WAK_ENTER);
-        wake_method = pro81_sleep_aml_wake();
-        if (stack_restored) (void)rtc_trace_step(&native_rtc_trace, S3_RTC_WAK_ENTER, S3_RTC_WAK_RETURN);
+        pro81_wake_trace_fn trace = NULL;
+        if (stack_restored && rtc_trace_step(&native_rtc_trace, S3_RTC_SCI_READY, S3_RTC_WAK_ENTER)) {
+            native_rtc_trace.wak_checkpoint = S3_RTC_WAK_ENTER;
+            trace = rtc_trace_apple_wake;
+        }
+        wake_method = pro81_sleep_aml_wake(trace);
+        unsigned released = S3_RTC_WAK_DETAIL + PRO81_WAK_LOCK_RELEASED;
+        if (trace && native_rtc_trace.wak_checkpoint == released)
+            (void)rtc_trace_step(&native_rtc_trace, released, S3_RTC_WAK_RETURN);
     }
     if (stack_restored && clock_ready) lid_open = wait_for_lid(0, 15000000);
     bool aml_restored = pro81_sleep_aml_close();

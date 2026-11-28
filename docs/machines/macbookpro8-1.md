@@ -1093,6 +1093,14 @@ non-imminent alarm and immediately disables it through the kernel RTC
 driver. The original inactive alarm and known-good boot entry were
 restored.
 
+The next diagnostic narrows Apple `_WAK` in the MacBook-only uACPI
+adapter and x86 RTC trace. It brackets the LPC PCI checks, graphics PCI
+and NVS checks, Global Lock acquisition, AML execution and lock release.
+The added checkpoints share the inactive seconds-alarm byte. The
+pre-sleep and final flash reports and the Ubuntu alarm restore stay
+part of the trial. VM checks cover the expanded encoding and the exact
+payload before an attended retry.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a

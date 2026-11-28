@@ -20,9 +20,13 @@ STAGES = (
     "wall-clock-entered", "wall-clock-returned", "ehci-pci-entered",
     "ehci-pci-restored", "ehci-pci-refused", "sci-restore-entered",
     "sci-route-restored", "sci-restored", "sci-restore-refused",
-    "apple-wak-entered", "apple-wak-returned", "usb-workspace",
+    "apple-wak-entered", "wak-lpc-check", "wak-graphics-pci-check",
+    "wak-graphics-nvs-check", "wak-global-lock-wait", "wak-global-lock-acquired",
+    "wak-aml-entered", "wak-aml-returned", "wak-global-lock-released",
+    "wak-hardware-refused", "wak-global-lock-refused", "apple-wak-returned", "usb-workspace",
 )
 LEGACY_STAGES = STAGES[:8] + ("apple-wake-method", "usb-workspace")
+POST_STAGES = STAGES[:18] + ("apple-wak-returned", "usb-workspace")
 RTC_CONTROL = Path("/proc/driver/rtc")
 WAKEALARM = Path("/sys/class/rtc/rtc0/wakealarm")
 
@@ -86,7 +90,7 @@ def restore_candidate(startup, release, before, after):
     plan = re.search(
         r"^s3-rtc: original_second=(0x[0-9a-f]+) original_minute=(0x[0-9a-f]+) "
         r"original_hour=(0x[0-9a-f]+) tag_base=(0x[0-9a-f]+)"
-        r"(?: post_tag_base=(0x[0-9a-f]+))?$", startup, re.M)
+        r"(?: post_tag_base=(0x[0-9a-f]+)(?: wak_tag_base=(0x[0-9a-f]+))?)?$", startup, re.M)
     if not plan or before["enabled"] or before["pending"] or after["enabled"] or after["pending"]:
         return None
     second, minute, hour, base = (int(field, 16) for field in plan.groups()[:4])
@@ -108,11 +112,18 @@ def restore_candidate(startup, release, before, after):
         expected_post = next_base(expected_post)
     if post_base != expected_post:
         return None
-    if group == base:
-        return STAGES[stage]
-    if group == post_base:
-        return STAGES[10 + stage]
-    return None
+    bases = (base, post_base)
+    names = POST_STAGES
+    if plan[6] is not None:
+        wak_base = int(plan[6], 16)
+        expected_wak = next_base(post_base)
+        if expected_wak == original_base:
+            expected_wak = next_base(expected_wak)
+        if wak_base != expected_wak:
+            return None
+        bases += (wak_base,)
+        names = STAGES
+    return names[10 * bases.index(group) + stage] if group in bases else None
 
 
 def main():

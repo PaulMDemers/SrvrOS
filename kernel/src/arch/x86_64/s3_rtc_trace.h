@@ -1,8 +1,8 @@
 #ifndef SRVROS_S3_RTC_TRACE_H
 #define SRVROS_S3_RTC_TRACE_H
 
-/* Stages 0–9 use the first BCD decimal group. The wake assembly writes
- * only this group. C uses the second group for stages 10–19. */
+/* The wake assembly writes only the first BCD decimal group. C also
+ * uses the second and third groups for post-wake recovery. */
 #define S3_RTC_QUIESCED 0
 #define S3_RTC_REQUEST 1
 #define S3_RTC_IN_PLACE 2
@@ -21,7 +21,8 @@
 #define S3_RTC_SCI_READY 15
 #define S3_RTC_SCI_REFUSED 16
 #define S3_RTC_WAK_ENTER 17
-#define S3_RTC_WAK_RETURN 18
-#define S3_RTC_USB 19
+#define S3_RTC_WAK_DETAIL 18
+#define S3_RTC_WAK_RETURN 28
+#define S3_RTC_USB 29
 
 #endif

@@ -6,10 +6,25 @@
 
 struct limine_memmap_response;
 
+enum pro81_wake_checkpoint {
+    PRO81_WAK_LPC_CHECK,
+    PRO81_WAK_GRAPHICS_PCI_CHECK,
+    PRO81_WAK_GRAPHICS_NVS_CHECK,
+    PRO81_WAK_LOCK_WAIT,
+    PRO81_WAK_LOCK_ACQUIRED,
+    PRO81_WAK_AML_ENTERED,
+    PRO81_WAK_AML_RETURNED,
+    PRO81_WAK_LOCK_RELEASED,
+    PRO81_WAK_HARDWARE_REFUSED,
+    PRO81_WAK_LOCK_REFUSED,
+};
+
+typedef void (*pro81_wake_trace_fn)(enum pro81_wake_checkpoint);
+
 bool pro81_sleep_aml_open(void *rsdp, const struct limine_memmap_response *map, uint64_t facs);
 bool pro81_sleep_aml_lid(bool enable);
 bool pro81_sleep_aml_prepare(void);
-bool pro81_sleep_aml_wake(void);
+bool pro81_sleep_aml_wake(pro81_wake_trace_fn trace);
 bool pro81_sleep_aml_close(void);
 
 #endif
