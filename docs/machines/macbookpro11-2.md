@@ -1239,6 +1239,20 @@ The pre-boot workspace baseline covers 724 files. The local run record
 tracks the one-shot and the collector for the separate control OUT and
 first Auth completions. The physical result is pending.
 
+Cold session `session-0006615e2527c198-00` completed the two initial H2C
+transfers and verified an empty queue at `WP=RP=0x3fa40`. At the pre-Auth
+check the hardware instead reported `WP=RP=0x3fa00`, the configured queue
+start. The guard required the earlier address and stopped before the
+receive refill or either test submission. The TX comparison is still
+unmeasured. The fixture had covered only the earlier empty cursor.
+
+All three adapters enumerated, four 32 KiB requests were pending at the
+firmware and scan checkpoints, and the Netgear decoded a Demers2.4 beacon.
+SrvrOS retired the endpoints and returned automatically to Ubuntu. The
+workspace exit and all seven journal checkpoints saved, and all 724
+pre-existing files matched. The private evidence archive is
+`evidence-3723c859ed91faa5`.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
