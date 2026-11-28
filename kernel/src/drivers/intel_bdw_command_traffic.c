@@ -130,7 +130,6 @@ static bool finish_drain(struct bdw_command_hold *h,uint64_t begin,bool after_ex
         if (!intel_bdw_traffic_still_blocked(h,sample_read) || !plane_held(h) ||
             !clock_ok(h,begin) || h->last==begin || (after_execution && !widi_excluded(h))) break;
         ++h->drains;
-        h->phase=BDW_CMD_BLOCKED;
         return true;
     }
 retained:
@@ -166,10 +165,20 @@ bool intel_bdw_command_acquire(struct bdw_blitter_mapping *m,struct scanout_tran
     }
     if (!intel_bdw_traffic_l3_policy(&s,select_bank) || !intel_bdw_traffic_open(&s) ||
         !clock_ok(h,begin)) goto retained;
-    uint64_t epoch=0;
+    uint64_t epoch=0,widi_epoch=0;
     if (io.traffic.request(t,&m->pages,&epoch)!=GT_WRITE_DONE || !epoch) goto retained;
     h->epoch=epoch;
-    return finish_drain(h,begin,false);
+    if (!finish_drain(h,begin,false)) return false;
+
+    /* Establish the independent hold while the first drain is still live.
+     * Never publish a command mapping on global exclusion alone. */
+    if (!intel_bdw_routes_held(&h->routes,t) ||
+        io.isolate_widi(t,&m->pages,h->epoch,&widi_epoch)!=GT_WRITE_DONE || !widi_epoch) goto retained;
+    h->widi_epoch=widi_epoch;
+    if (!intel_bdw_traffic_still_blocked(h,sample_read) || !plane_held(h) ||
+        !widi_excluded(h) || !clock_ok(h,begin)) goto retained;
+    h->phase=BDW_CMD_BLOCKED;
+    return true;
 retained:
     h->phase=BDW_CMD_RETAINED;
     return false;
@@ -183,7 +192,7 @@ bool intel_bdw_command_held(struct bdw_blitter_mapping *m)
         (h->phase!=BDW_CMD_BLOCKED && h->phase!=BDW_CMD_EXECUTING)) return false;
     if (clock_ok(h,0) && intel_bdw_routes_held(&h->routes,h->transfer) && plane_held(h) &&
         (h->phase==BDW_CMD_BLOCKED ? intel_bdw_traffic_still_blocked(h,sample_read) &&
-                                   (!h->widi_epoch || widi_excluded(h)) : executing(h)))
+                                   widi_excluded(h) : executing(h)))
         return true;
     h->phase=BDW_CMD_RETAINED;
     return false;
@@ -201,15 +210,8 @@ bool intel_bdw_command_bcs(struct bdw_blitter_mapping *m,bool enable)
     if (!enable && !((m->request.state==BDW_BLITTER_RETIRED && !m->device.reset) ||
                      (m->request.state==BDW_BLITTER_STATUS_PINNED && m->detach_reset))) return false;
     h->phase=BDW_CMD_SWITCHING;
-    if (enable) {
-        uint64_t epoch=0;
-        if (h->widi_epoch || !intel_bdw_routes_held(&h->routes,h->transfer) ||
-            h->io.isolate_widi(h->transfer,&m->pages,h->epoch,&epoch)!=GT_WRITE_DONE || !epoch) goto retained;
-        h->widi_epoch=epoch;
-        if (!widi_clock_gated(h) || !intel_bdw_traffic_still_blocked(h,sample_read) ||
-            !intel_bdw_widi_translations_empty(h) ||
-            !plane_held(h) || !clock_ok(h,begin)) goto retained;
-    }
+    if (enable && (!intel_bdw_widi_translations_empty(h) || !plane_held(h) || !clock_ok(h,begin)))
+        goto retained;
     if (!enable) {
         struct bdw_traffic_sample s={.ctx=h,.read=sample_read};
         if (!intel_bdw_traffic_l3_policy(&s,select_bank) || !executing(h) ||
@@ -217,7 +219,11 @@ bool intel_bdw_command_bcs(struct bdw_blitter_mapping *m,bool enable)
     }
     if (!widi_excluded(h) || h->io.set_execution(h->transfer,&m->pages,h->epoch,enable)!=GT_WRITE_DONE)
         goto retained;
-    if (!enable) return finish_drain(h,begin,true);
+    if (!enable) {
+        if (!finish_drain(h,begin,true)) return false;
+        h->phase=BDW_CMD_BLOCKED;
+        return true;
+    }
     /* The owner returned from the transition. Verify the actual GO replies. */
     if (!executing(h) || !plane_held(h) || !clock_ok(h,begin)) goto retained;
     h->phase=BDW_CMD_EXECUTING;

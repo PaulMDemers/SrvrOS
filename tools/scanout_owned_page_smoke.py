@@ -69,7 +69,8 @@ def main():
                       'flush-before-engine-go', 'flush-before-engine-reply',
                       'widi-go-reopens', 'widi-go-before-trigger', 'widi-go-during-rollback',
                       'widi-go-at-reclose', 'widi-go-in-drain-packet', 'widi-prepare-at-execution',
-                      'widi-reset-before-trigger', 'widi-reset-during-rollback'))
+                      'widi-reset-before-trigger', 'widi-reset-during-rollback',
+                      'widi-provider-refused', 'widi-lease-no-ack', 'widi-lease-during-install'))
     if args.takeover:
         program = 'edptakeover'
         cases = [(mode, f'PASS {mode}') for mode in args.takeover]

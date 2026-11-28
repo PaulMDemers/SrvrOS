@@ -228,7 +228,8 @@ enum traffic_fault { TRAFFIC_OK, LOST_ENGINE_ACK, EARLY_L3, NO_NEW_L3, WIDI_ESCA
                      UNOWNED_CLOCK, AUDIO_REOPEN, LOST_RELEASE, PEER_MISSING, PEER_OPEN, PEER_ROLLBACK, PEER_DURING_SUBMIT, WRITER_ALIAS, WRITER_RETURN, FINAL_DEVICE_LEASE, FINAL_WIDI_LEASE, WIDI_CACHED, WIDI_INVALIDATING, WIDI_CACHED_ROLLBACK, EARLY_ENGINE_GO, EARLY_ENGINE_REPLY,
                      WIDI_GO_WHEN_REOPENED, WIDI_GO_BEFORE_TRIGGER, WIDI_GO_DURING_ROLLBACK,
                      WIDI_GO_AT_RECLOSE, WIDI_GO_IN_DRAIN_PACKET, WIDI_PREPARE_AT_EXECUTION,
-                     WIDI_RESET_BEFORE_TRIGGER, WIDI_RESET_DURING_ROLLBACK };
+                     WIDI_RESET_BEFORE_TRIGGER, WIDI_RESET_DURING_ROLLBACK,
+                     WIDI_PROVIDER_REFUSED, WIDI_LEASE_NO_ACK, WIDI_LEASE_DURING_INSTALL };
 static enum traffic_fault traffic_fault;
 static struct {
     const struct scanout_transfer *transfer;
@@ -269,7 +270,7 @@ static bool traffic_read(const struct scanout_transfer *t,uint32_t offset,uint32
         if (traffic_fault==LOST_ENGINE_ACK && offset==0x8008 && blocked) *out=0;
         break;
     case 0x8104: case 0x802c: *out=controller.widi_epoch &&
-        !(traffic_fault==WIDI_ESCAPES && bcs && offset==0x802c) ? 0x20 : 0; break;
+        !(offset==0x802c && (traffic_fault==WIDI_LEASE_NO_ACK || (traffic_fault==WIDI_ESCAPES && bcs))) ? 0x20 : 0; break;
     case 0x8014:
         *out=!blocked || traffic_fault==EARLY_L3 || (traffic_fault==WIDI_ESCAPES && bcs)?0x1f:0;
         if (bcs && (traffic_fault==WIDI_GO_WHEN_REOPENED ||
@@ -292,7 +293,7 @@ static bool traffic_read(const struct scanout_transfer *t,uint32_t offset,uint32
             !(traffic_fault==STALE_SECOND_DRAIN && controller.drains==2); break;
     case 0x8040: *out=1; break;
     case 0x8030:
-        *out=traffic_fault==WIDI_PREPARE_AT_EXECUTION && controller.widi_epoch ? 1u<<5 : 0;
+        *out=traffic_fault==WIDI_PREPARE_AT_EXECUTION && controller.publication->state==PUB_PUBLISHED ? 1u<<5 : 0;
         break;
     case 0x941c:
         *out=(revoked && (traffic_fault==WIDI_RESET_BEFORE_TRIGGER || completion_fault==CLOSING_WIDI_RESET)) ||
@@ -342,12 +343,15 @@ static uint64_t widi_epoch(const struct scanout_transfer *t,const struct scanout
 {
     assert(t==controller.transfer && p==controller.publication);
     if (revoked && (traffic_fault==FINAL_WIDI_LEASE || completion_fault==CLOSING_WIDI)) return 0;
+    if (traffic_fault==WIDI_LEASE_DURING_INSTALL && controller.drains==1 && entries[0]!=originals[0]) return 0;
     return traffic_fault==UNOWNED_CLOCK && controller.bcs ? 0 : controller.widi_epoch;
 }
 static enum intel_gt_write isolate_widi(const struct scanout_transfer *t,const struct scanout_publication *p,
                                          uint64_t epoch,uint64_t *lease)
 {
     assert(epoch==block_epoch(t,p) && !widi_epoch(t,p) && !controller.bcs);
+    if (traffic_fault==WIDI_PROVIDER_REFUSED) return GT_WRITE_NONE;
+    assert(!p->exposed && !p->writes && !t->device_publication);
     *lease=controller.widi_epoch=37;
     return GT_WRITE_DONE;
 }
@@ -468,7 +472,16 @@ static void run_transfer(enum mapping_case which)
     struct bdw_wireless_routes routes={.transfer=&transfer,.guard=&route_guard,.transfer_epoch=grant.epoch,
         .guard_epoch=route_guard.epoch,.root=device.root,.mmio=device.mmio,.strap=1u<<20,
         .well_before=1u<<30,.well_after=1u<<30,.codec_before=0x80862808,.codec_after=0x80862808};
-    if (!intel_bdw_command_acquire(&mapping,&transfer,&grant,&routes,command_control,&space,now)) {
+    bool acquired=intel_bdw_command_acquire(&mapping,&transfer,&grant,&routes,command_control,&space,now);
+    if (traffic_fault==WIDI_PROVIDER_REFUSED || traffic_fault==WIDI_LEASE_NO_ACK) {
+        assert(!acquired && controller.epoch && !controller.bcs && !port_pin && !invalidates && !posted);
+        assert(mapping.traffic.phase==BDW_CMD_RETAINED && mapping.pages.state==PUB_EMPTY &&
+               !mapping.pages.writes && !transfer.device_publication &&
+               !memcmp(entries,originals,sizeof(originals)) && display_access_held(&exclusion) &&
+               !scanout_transfer_close(&transfer,&grant));
+        return;
+    }
+    if (!acquired) {
         if (traffic_fault==PEER_MISSING) {
             assert(mapping.traffic.phase==BDW_CMD_UNUSED && !controller.epoch && !posted && !mapping.pages.writes &&
                    !transfer.command_hold && scanout_transfer_close(&transfer,&grant));
@@ -550,6 +563,14 @@ static void run_transfer(enum mapping_case which)
                mapping.traffic.phase==BDW_CMD_RETAINED && mapping.pages.state==PUB_PUBLISHED);
         assert(mapping.pages.writes==PAGES && port_pin==&mapping && display_access_held(&exclusion) &&
                transfer.device_publication==&mapping.pages && !scanout_transfer_close(&transfer,&grant));
+        return;
+    }
+    if (traffic_fault==WIDI_LEASE_DURING_INSTALL) {
+        assert(!done && !posted && !invalidates && !controller.bcs && port_pin==&mapping &&
+               mapping.traffic.phase==BDW_CMD_RETAINED && mapping.pages.state==PUB_FAULT);
+        assert(entries[0]==(BASE|1u) && !memcmp(&entries[1],&originals[1],(PAGES-1)*sizeof(entries[0])) &&
+               transfer.device_publication==&mapping.pages && display_access_held(&exclusion) &&
+               !scanout_transfer_close(&transfer,&grant));
         return;
     }
     if (traffic_fault==WIDI_GO_AT_RECLOSE || traffic_fault==WIDI_GO_IN_DRAIN_PACKET) {
@@ -682,7 +703,8 @@ int main(int argc,char **argv)
                                          "peer-missing","peer-open","peer-rollback","peer-during-submit","writer-alias","writer-return","device-lease-before-trigger","widi-lease-before-trigger","widi-cached","widi-invalidate-race","widi-cached-rollback","flush-before-engine-go","flush-before-engine-reply",
                                          "widi-go-reopens","widi-go-before-trigger","widi-go-during-rollback",
                                          "widi-go-at-reclose","widi-go-in-drain-packet","widi-prepare-at-execution",
-                                         "widi-reset-before-trigger","widi-reset-during-rollback"};
+                                         "widi-reset-before-trigger","widi-reset-during-rollback",
+                                         "widi-provider-refused","widi-lease-no-ack","widi-lease-during-install"};
     for (unsigned i=0;argc==2 && i<sizeof(traffic_failures)/sizeof(traffic_failures[0]);i++) {
         if (strcmp(argv[1],traffic_failures[i])) continue;
         if (i+1==FINAL_DEVICE_LEASE || i+1==FINAL_WIDI_LEASE ||

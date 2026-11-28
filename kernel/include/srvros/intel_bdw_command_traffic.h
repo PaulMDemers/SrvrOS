@@ -45,9 +45,11 @@ enum bdw_command_phase {
 };
 
 /* The device owner controls the request. The driver reads the separate
- * acknowledgements. GPM changes GO for ALL clients. Before permitting the
- * blitter to execute, the original owner must independently exclude WiDi's
- * device and display-proxy producers and hold WIN's clock-gate request.
+ * acknowledgements. GPM changes GO for ALL clients. After the initial global
+ * drain and before any PTE store, the original owner must independently
+ * exclude WiDi's device and display-proxy producers and hold WIN's clock-gate
+ * request. The publication pointer identifies the pending transaction while
+ * its storage is still empty.
  * A clock-gate indication alone is not the ownership callback. Keep that
  * exclusion through rollback. The submission owner retains the other FIFOs. */
 struct bdw_command_control {
@@ -63,7 +65,7 @@ bool intel_bdw_command_acquire(struct bdw_blitter_mapping *,struct scanout_trans
         const struct scanout_transfer_token *,const struct bdw_wireless_routes *,struct bdw_command_control,
         void *clock_owner,uint64_t (*now)(void *));
 bool intel_bdw_command_held(struct bdw_blitter_mapping *);
-/* CPU-side authority check after the final callback before a queue store. */
+/* Revalidate the provider and live WiDi observations before a queue store. */
 bool intel_bdw_command_submission_owned(struct bdw_command_hold *);
 bool intel_bdw_widi_translations_empty(struct bdw_command_hold *);
 bool intel_bdw_command_bcs(struct bdw_blitter_mapping *,bool enable);

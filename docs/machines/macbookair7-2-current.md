@@ -1088,6 +1088,26 @@ faults covering the execution transition, final trigger, completion and
 mid-rollback. A fault keeps the framebuffer pinned. The Air remains at the
 last saved read-only result pending a sustained device-side WiDi hold.
 
+The next command-owner change starts at `6eca24c2` with main `b062ba18`
+and the separate Haswell PR 567 checked. It moves independent WiDi
+acquisition ahead of the seven command PTE stores. It uses the existing
+register and display guards and keeps the original surface pinned. The
+native boot still depends on a device-side provider for the hold.
+
+The live Air DMAR matched the existing graphics topology fixture. The
+graphics DRHD and reserved-memory record both name PCI `00:02.0` as their
+sole endpoint. The Air exposes no separate WiDi PCI source for the IOMMU
+to hold while the blitter uses that graphics function. The table was
+read in Ubuntu without changing the remapper.
+[Intel VT-d Architecture Specification, §3.4.1](https://cdrdv2-public.intel.com/774206/vt-directed-io-spec%20.pdf)
+
+All 52 host and Q35 command scenarios passed. Provider refusal and a
+claimed lease without a WIN clock acknowledgement both leave all seven
+original PTEs untouched. Loss of the WiDi lease after the first update
+leaves the other six PTEs and the original display pin in place. The
+normal case still verifies a new blitter fence and restores all seven
+entries. Ubuntu remained at 1% volume with no one-shot entry armed.
+
 Release `7508b67b55c47747` returned to GRUB on the Air. The offline USB
 check passed and found zero new sessions. The same release failed to reach
 SrvrOS in OVMF using this Air's installed Ubuntu shim and GRUB. The repaired

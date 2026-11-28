@@ -7491,6 +7491,9 @@ test-intel-bdw-blitter: build/tests/intel-bdw-blitter$(HOST_EXE)
 	$< widi-prepare-at-execution
 	$< widi-reset-before-trigger
 	$< widi-reset-during-rollback
+	$< widi-provider-refused
+	$< widi-lease-no-ack
+	$< widi-lease-during-install
 test-core: test-intel-bdw-blitter
 
 BDW_BLITTER_GUEST := build/tests/blitter-guest

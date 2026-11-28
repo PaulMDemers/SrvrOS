@@ -480,6 +480,14 @@ status-page setup and the fourth descriptor word, which triggers execution.
 Losing either epoch on the final clock callback leaves a three-word prefix
 in the port and the command pages pinned.
 
+The independent WiDi hold must be acquired after the first global drain
+and before the first command PTE store. The driver verifies the native
+owner, closing WIN and clock observations, the global block and the
+original plane. A provider refusal or missing acknowledgement leaves all
+seven original PTEs untouched. If the lease drops after an entry changes,
+the driver stops before the next store and keeps the backing and original
+framebuffer pinned. This acquisition uses the existing 10 ms budget.
+
 Once global GAM traffic reopens, the command owner brackets the WiDi
 clock request and acknowledgement with two `MSG_IDLE_WIN` reads. Both
 must show GO closed and the WiDi client blocked. A gated clock and a
@@ -529,9 +537,9 @@ fresh engine flush acknowledgements. The shared verifier reads WiDi GO and
 busy on both sides of the L3 register. It requires a low L3 sample with every
 GAM client closed and WiDi reporting GO=0, followed by a new pulse within
 that same block. A high L3 bit in the first closed sample has unknown origin.
-After all seven translations have been installed and
-verified, the owner must independently hold the WiDi device and display
-proxy before reopening global memory traffic. BCS can then fetch its command.
+The independent device and display-proxy hold stays active as the seven
+translations are installed and verified. The driver checks it again before
+reopening global memory traffic for BCS to fetch its command.
 Rollback requires a second drain and a fresh L3 pulse. A lost lease after a
 store keeps the publication and its backing pinned.
 
@@ -568,6 +576,12 @@ the tables expose no separate WiDi device or power resource. The examined
 reset, memory-fence, clock and firmware controls leave the sustained
 device hold unproven.
 [Intel Broadwell register reference](https://cdrdv2-public.intel.com/690789/intel-gfx-prm-osrc-bdw-vol-02c-commandreference-registers.pdf)
+
+The Air's DMAR graphics remapper has one endpoint scope, PCI `00:02.0`.
+The matching reserved-memory record covers the same function. VT-d keys
+remapping by the PCI source ID. This topology supplies no independent
+WiDi source ID that could be held while BCS on the same function runs.
+[Intel VT-d Architecture Specification, §3.4.1](https://cdrdv2-public.intel.com/774206/vt-directed-io-spec%20.pdf)
 
 Run the host comparison with the render user's marker binary. The observer
 uses i915 forcewake and read-only BAR mappings. A pending primary flip rejects
