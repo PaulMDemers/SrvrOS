@@ -1117,6 +1117,12 @@ alongside the Auth USB completion and AP reply. The trial is staged
 under `build/bringup/pro112-rtl8822bu-auth-avg-trb/`. Ubuntu is running
 with recovery `74da74e0b57afbb8` verified and no one-shot armed.
 
+The Average TRB Length image is installed with the same verified
+recovery and a fresh journal matching the qualified descriptor. The
+pre-boot workspace baseline covers 720 files. The local run record
+tracks the cold one-shot and the collector for the DCI 10 readback,
+first Auth USB completion and AP reply. The physical result is pending.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
