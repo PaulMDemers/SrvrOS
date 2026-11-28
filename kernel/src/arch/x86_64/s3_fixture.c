@@ -410,13 +410,21 @@ bool s3_pro81_lid_sleep(void *rsdp, const struct limine_memmap_response *map, bo
     if (mode.active_control != 1 || mode.active_fixed != (1u << 8) ||
         mode.active_gpe != mode.gpe || !apple_lid_route(&mode)) goto cleanup;
     opened = pro81_sleep_aml_open(rsdp, map, facs);
-    if (!opened || !smc_lid_probe_start() || !wait_for_lid(0, 2000000)) goto cleanup;
+    if (!opened) goto cleanup;
+    bool smc_ready = smc_lid_probe_start();
+    bool initial_open = smc_ready && wait_for_lid(0, 2000000);
+    console_printf("pro81-s3: smc_ready=%u initial_lid_open=%u lid_prompt_ready=%u\n",
+        (uint64_t)smc_ready, (uint64_t)initial_open, (uint64_t)initial_open);
+    if (!initial_open) goto cleanup;
 
     console_write("Lid sleep trial ready. Close the lid now, wait 12 seconds, then reopen it.\n");
     console_write("Keep the flash drive and charger attached. If it does not resume after 30 seconds, hold the power button to turn it off, then start Ubuntu.\n");
     console_sync();
     lid_closed = wait_for_lid(1, 90000000);
-    if (!lid_closed) goto cleanup;
+    if (!lid_closed) {
+        console_write("pro81-s3: lid wait ended without a close event\n");
+        goto cleanup;
+    }
 
     bool lid_method = pro81_sleep_aml_lid(true);
     if (!lid_method) goto cleanup;

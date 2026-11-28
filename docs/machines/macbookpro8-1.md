@@ -979,6 +979,13 @@ header-only SSDT in the expected set. The profile now accepts that length
 with the same exact fingerprint and table count. Native sleep and lid
 wake still require an attended trial.
 
+Release `9c63e464c5ba9b71` passed the exact firmware profile and loaded
+the Apple AML namespace. It returned to Ubuntu before the lid-ready
+prompt. Both flash reports verified, including SCI rollback and fresh
+EHCI attachment. The next unattended boot checks namespace admission and
+firmware Global Lock ownership, then waits for the lid without entering
+S3 while it remains open.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a
