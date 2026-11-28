@@ -1288,3 +1288,18 @@ exclusion refusal with zero CPU-page initialization, GGTT PTE or status-page
 address writes. Forcewake ACK cleared in 4 µs and all seven aliases retired.
 Ubuntu returned with its GRUB one-shot consumed. Recovery, offline exFAT
 and replayed kernel snapshots verified. Firmware exclusion is still open.
+
+##### EFI failure receipt retry
+
+The v21 EFI helper writes a v2 receipt with `unavailable PP CC SSSSSSSSSSSSSSSS`
+on failure. `PP` names the operation that failed, from PCI enumeration and
+identity through GOP mode and protocol open records. `CC` enumerates service
+failure, missing interface, limit, duplicate, invalid field and full receipt
+as codes `01` through `06`. The final field contains the raw EFI status for
+service failures and zero for local checks. Fields are fixed-width hexadecimal
+and covered by the existing CRC32. The receipt retains its 4 KiB cap and
+requires a seed bound to the release and nonce. V1 remains readable for
+archived trials. OVMF uses a separate failure fixture to drive the production
+writer through GRUB with `LocateHandleBuffer` returning `EFI_DEVICE_ERROR`.
+The native release contains the original inventory with the new failure
+reporting and the same completion-page kernel gate.

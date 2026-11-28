@@ -19,11 +19,12 @@ GRUB_CFG = Path("/boot/grub/grub.cfg")
 MARKER = "# Managed by SrvrOS tools/hardware_boot.py"
 FILES = ("loader/BOOTX64.EFI", "srvros.elf", "initramfs.tar", "limine.conf", "loader/limine.conf")
 HSW_EFI_FILE = "loader/HSWFW.EFI"
-HSW_EFI_PROFILE = "ram-usb-v20-hsw-"
+HSW_EFI_PROFILE = "ram-usb-v21-hsw-"
+HSW_EFI_PROFILES = ("ram-usb-v20-hsw-", HSW_EFI_PROFILE)
 
 
 def payload_files(version):
-    return (*FILES, HSW_EFI_FILE) if isinstance(version, str) and version.startswith(HSW_EFI_PROFILE) else FILES
+    return (*FILES, HSW_EFI_FILE) if isinstance(version, str) and version.startswith(HSW_EFI_PROFILES) else FILES
 
 
 CONFIG_VERSION = "ram-usb-v4-console"
@@ -35,7 +36,7 @@ AIR61_SSD_RE = re.compile(r"ram-usb-v[1-5]-air61-ssd-([0-9a-f]{8})")
 AIR61_WORK_RE = re.compile(r"ram-usb-v1-air61-work-([0-9a-f]{8})-([0-9a-f]{128})")
 EMPTY_INITRAMFS = bytes(1024)
 WORKSPACE_RE = re.compile(r"ram-usb-v7-workspace-([0-9a-f]{8})")
-LAPTOP_PROBE_RE = re.compile(r"ram-usb-(?:wifi-fw-v(?:[1-9]|10|11|12|13|14|15|16|17|18|19|20|21|22|23|24|25|26|27|28|29|30|31|32|33|34|35|36|37|38|39|40|41|42|43|44|45|46|47|48|49|50|51|52|53|54|55|56|57|58|59|60|61|62|63|64|65|66|67|68|69|70|71|72|73|74|75|76|77|78|79|80|81|82|83|84|85|86|87|88|89|90|91|92|93|94|95|96|97|98|99|100|101|102|103|104|105|106|107|108|109|110|111|112|113|114|115|116|117|118|119|120|121|122|123|124|125|126|127|128|129|130|131|132|133|134|135|136|137|138|139|140|141|142|143|144|145|146|147|148|149|150|151|152|153|154|155)|wifi-cal-v1|v(?:1-audio-listen|1-hfw|2-hfw|3-hfw|4-hfw|5-hfw|6-hfw|7-hfw|8-hfw|9-hfw|10-hfw|1-hsw|2-hsw|3-hsw|4-hsw|5-hsw|6-hsw|7-hsw|8-hsw|9-hsw|10-hsw|11-hsw|12-hsw|13-hsw|14-hsw|15-hsw|16-hsw|17-hsw|18-hsw|19-hsw|20-hsw|1-ap-owner|1-ap-c3|1-ap-package|1-ap-platform|1-posix|1-storage-only|2-storage-only|3-storage-only|1-storage-wait|1-mwait|1-mwait-c3|19|23|24|25|26|27|28|31|32|33|34|35|36|38|39|40|41|42|43|44|45|46|47|48|49|51|52|60|61|62|63|64|65|66|67|68|69))-laptop-probe-([0-9a-f]{8})(-auto-return)?")
+LAPTOP_PROBE_RE = re.compile(r"ram-usb-(?:wifi-fw-v(?:[1-9]|10|11|12|13|14|15|16|17|18|19|20|21|22|23|24|25|26|27|28|29|30|31|32|33|34|35|36|37|38|39|40|41|42|43|44|45|46|47|48|49|50|51|52|53|54|55|56|57|58|59|60|61|62|63|64|65|66|67|68|69|70|71|72|73|74|75|76|77|78|79|80|81|82|83|84|85|86|87|88|89|90|91|92|93|94|95|96|97|98|99|100|101|102|103|104|105|106|107|108|109|110|111|112|113|114|115|116|117|118|119|120|121|122|123|124|125|126|127|128|129|130|131|132|133|134|135|136|137|138|139|140|141|142|143|144|145|146|147|148|149|150|151|152|153|154|155)|wifi-cal-v1|v(?:1-audio-listen|1-hfw|2-hfw|3-hfw|4-hfw|5-hfw|6-hfw|7-hfw|8-hfw|9-hfw|10-hfw|1-hsw|2-hsw|3-hsw|4-hsw|5-hsw|6-hsw|7-hsw|8-hsw|9-hsw|10-hsw|11-hsw|12-hsw|13-hsw|14-hsw|15-hsw|16-hsw|17-hsw|18-hsw|19-hsw|20-hsw|21-hsw|1-ap-owner|1-ap-c3|1-ap-package|1-ap-platform|1-posix|1-storage-only|2-storage-only|3-storage-only|1-storage-wait|1-mwait|1-mwait-c3|19|23|24|25|26|27|28|31|32|33|34|35|36|38|39|40|41|42|43|44|45|46|47|48|49|51|52|60|61|62|63|64|65|66|67|68|69))-laptop-probe-([0-9a-f]{8})(-auto-return)?")
 
 DESKTOP_RE = re.compile(r"ram-usb-v(?:17|18|20|21|22|29|30|31|36|37|53|54|55|56|57|58|59|70|71|72|73|74|75|76|77|78|79|80|81|82|1-retina|1-retina-shot|1-capture-write-air61|1-capture-write-air72)-desktop-([0-9a-f]{8})")
 TRACKPAD_RE = re.compile(r"ram-usb-v(?:10|11|12|13|14|15|16|50)-trackpad-([0-9a-f]{8})-([0-9a-f]{16})")
@@ -52,8 +53,8 @@ def release_id(hashes, version=CONFIG_VERSION):
 
 
 def limine_config(release, version=CONFIG_VERSION, *, legacy_wifi_calibration=False):
-    if version.startswith(HSW_EFI_PROFILE) and LAPTOP_PROBE_RE.fullmatch(version):
-        return limine_config(release, version.replace("v20-hsw-", "v19-hsw-", 1))
+    if version.startswith(HSW_EFI_PROFILES) and LAPTOP_PROBE_RE.fullmatch(version):
+        return limine_config(release, "ram-usb-v19-hsw-" + version[len(HSW_EFI_PROFILE):])
     if version.startswith("ram-usb-wifi-fw-v155-"):
         base=limine_config(release,version.replace("v155-","v151-",1),
                            legacy_wifi_calibration=legacy_wifi_calibration)
@@ -686,7 +687,7 @@ def verify(directory, expected_release=None):
     config = (directory / "limine.conf").read_text()
     if manifest["release"] != release or config not in expected or (directory / "loader/limine.conf").read_text() != config:
         raise ValueError("Boot configuration or release identity mismatch")
-    if AIR61_SSD_RE.fullmatch(version) or AIR61_WORK_RE.fullmatch(version) or version.startswith(("ram-usb-v4-hsw-", "ram-usb-v5-hsw-", "ram-usb-v6-hsw-", "ram-usb-v7-hsw-", "ram-usb-v8-hsw-", "ram-usb-v9-hsw-", "ram-usb-v10-hsw-", "ram-usb-v11-hsw-", "ram-usb-v12-hsw-", "ram-usb-v13-hsw-", "ram-usb-v14-hsw-", "ram-usb-v15-hsw-", "ram-usb-v16-hsw-", "ram-usb-v17-hsw-", "ram-usb-v18-hsw-", "ram-usb-v19-hsw-", HSW_EFI_PROFILE, "ram-usb-v9-hfw-", "ram-usb-v10-hfw-")):
+    if AIR61_SSD_RE.fullmatch(version) or AIR61_WORK_RE.fullmatch(version) or version.startswith(("ram-usb-v4-hsw-", "ram-usb-v5-hsw-", "ram-usb-v6-hsw-", "ram-usb-v7-hsw-", "ram-usb-v8-hsw-", "ram-usb-v9-hsw-", "ram-usb-v10-hsw-", "ram-usb-v11-hsw-", "ram-usb-v12-hsw-", "ram-usb-v13-hsw-", "ram-usb-v14-hsw-", "ram-usb-v15-hsw-", "ram-usb-v16-hsw-", "ram-usb-v17-hsw-", "ram-usb-v18-hsw-", "ram-usb-v19-hsw-", *HSW_EFI_PROFILES, "ram-usb-v9-hfw-", "ram-usb-v10-hfw-")):
         archive = directory / "initramfs.tar"
         if archive.stat().st_size != len(EMPTY_INITRAMFS) or archive.read_bytes() != EMPTY_INITRAMFS:
             raise ValueError("Air6,1 isolated probe requires an empty boot archive")
@@ -1078,7 +1079,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
         if ap_package_audit: version=f"ram-usb-v1-ap-package-laptop-probe-{laptop_probe_volume}"
         if ap_platform_audit: version=f"ram-usb-v1-ap-platform-laptop-probe-{laptop_probe_volume}"
         if haswell_firmware_capture: version=f"ram-usb-v{10 if haswell_drain_state else 9 if haswell_live_vtd else 8 if haswell_register_sample else 7 if haswell_read_qualification else 6 if haswell_window else 5 if haswell_ecam_boot else 4 if haswell_alias_preinit else 3 if haswell_alias_context else 2 if haswell_cache_context else 1}-hfw-laptop-probe-{laptop_probe_volume}"
-        if haswell_backing_capture: version=f"ram-usb-v{20 if haswell_efi_exclusion else 19 if haswell_completion_page else 18 if haswell_blitter_provider else 17 if haswell_engine_hold else 16 if haswell_reset_free_audit else 15 if haswell_requester_hold else 14 if haswell_handoff_audit else 13 if haswell_exclusion_audit else 12 if haswell_engine_drain else 11 if haswell_forcewake else 10 if haswell_engine_prereqs else 9 if haswell_ownership_refusal else 8 if haswell_sweep else 7 if haswell_survey else 6 if haswell_boot_slot else 5 if haswell_access else 4 if haswell_candidate else 3 if haswell_linux_fences else 2 if haswell_tilectl else 1}-hsw-laptop-probe-{laptop_probe_volume}"
+        if haswell_backing_capture: version=f"ram-usb-v{21 if haswell_efi_exclusion else 19 if haswell_completion_page else 18 if haswell_blitter_provider else 17 if haswell_engine_hold else 16 if haswell_reset_free_audit else 15 if haswell_requester_hold else 14 if haswell_handoff_audit else 13 if haswell_exclusion_audit else 12 if haswell_engine_drain else 11 if haswell_forcewake else 10 if haswell_engine_prereqs else 9 if haswell_ownership_refusal else 8 if haswell_sweep else 7 if haswell_survey else 6 if haswell_boot_slot else 5 if haswell_access else 4 if haswell_candidate else 3 if haswell_linux_fences else 2 if haswell_tilectl else 1}-hsw-laptop-probe-{laptop_probe_volume}"
         if ap_ownership_test: version=f"ram-usb-v1-ap-owner-laptop-probe-{laptop_probe_volume}"
         if posix_capture: version=f"ram-usb-v1-posix-laptop-probe-{laptop_probe_volume}"
         if storage_wait_capture: version=f"ram-usb-v1-storage-wait-laptop-probe-{laptop_probe_volume}"

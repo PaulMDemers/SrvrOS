@@ -6,22 +6,30 @@ from pathlib import Path
 import re
 import zlib
 
-PREFIX = "SRVROS-HSW-EFI-V1"
+PREFIXES = {1: "SRVROS-HSW-EFI-V1", 2: "SRVROS-HSW-EFI-V2"}
 ESP_NAME = "HSW-EFI.LOG"
 CAPACITY = 4096
 PCI_IO = "4cf5b200-68b8-4ca5-9eec-b23e3f50029a"
 GOP = "9042a9de-23dc-4a38-96fb-7aded080516a"
 GUID = r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}"
+PHASES = dict(enumerate(("pci-handles", "pci-open", "pci-location", "pci-identity",
+                        "pci-aperture", "gop-handles", "gop-open", "gop-mode",
+                        "protocol-list", "protocol-inventory", "protocol-opens", "receipt"), 1))
+CODES = dict(enumerate(("efi-service", "missing-interface", "limit", "duplicate",
+                       "invalid-field", "receipt-full"), 1))
 
 
-def seed(release, nonce):
-    if not re.fullmatch(r"[0-9a-f]{16}", release) or not re.fullmatch(r"[0-9a-f]{32}", nonce):
+def seed(release, nonce, *, version=2):
+    if (version not in PREFIXES or not re.fullmatch(r"[0-9a-f]{16}", release) or
+            not re.fullmatch(r"[0-9a-f]{32}", nonce)):
         raise ValueError("Invalid EFI inventory release or nonce")
-    return f"{PREFIX} {release} {nonce}\n".encode().ljust(CAPACITY, b"\0")
+    return f"{PREFIXES[version]} {release} {nonce}\n".encode().ljust(CAPACITY, b"\0")
 
 
-def decode(raw, release, nonce):
-    expected = seed(release, nonce)
+def decode(raw, release, nonce, *, version=None):
+    if version is None:
+        version = 1 if raw.startswith((PREFIXES[1] + " ").encode()) else 2
+    expected = seed(release, nonce, version=version)
     header = expected.rstrip(b"\0")
     if len(raw) != CAPACITY or not raw.startswith(header):
         raise ValueError("Invalid EFI inventory size or trial identity")
@@ -30,11 +38,20 @@ def decode(raw, release, nonce):
     if not marker or not re.fullmatch(rb"[0-9a-f]{8}\n", checksum) or zlib.crc32(body) != int(checksum, 16):
         raise ValueError("Incomplete EFI inventory or invalid checksum")
     rows = body.decode("ascii").splitlines()
-    result = {"release": release, "nonce": nonce, "firmware_exclusion": "unverified"}
+    result = {"release": release, "nonce": nonce, "version": version, "firmware_exclusion": "unverified"}
     if rows == ["absent"]:
         return {**result, "status": "absent"}
-    if len(rows) == 1 and (row := re.fullmatch(r"unavailable ([A-Za-z][A-Za-z0-9]*)", rows[0])):
+    if version == 1 and len(rows) == 1 and (row := re.fullmatch(r"unavailable ([A-Za-z][A-Za-z0-9]*)", rows[0])):
         return {**result, "status": "unavailable", "reason": row[1]}
+    if version == 2 and len(rows) == 1 and rows[0].startswith("unavailable "):
+        row = re.fullmatch(r"unavailable ([0-9a-f]{2}) ([0-9a-f]{2}) ([0-9a-f]{16})", rows[0])
+        if not row:
+            raise ValueError("Malformed EFI inventory failure")
+        phase, code, status = (int(part, 16) for part in row.groups())
+        if phase not in PHASES or code not in CODES or (code == 1) != bool(status):
+            raise ValueError("Invalid EFI inventory failure")
+        return {**result, "status": "unavailable", "phase_id": phase, "phase": PHASES[phase],
+                "error_code": code, "reason": CODES[code], "efi_status": status}
 
     first = re.fullmatch(r"igd ([1-9a-f][0-9a-f]{0,15})", rows[0]) if rows else None
     last = re.fullmatch(r"complete (\d{1,2}) (\d{1,2})", rows[-1]) if len(rows) >= 2 else None

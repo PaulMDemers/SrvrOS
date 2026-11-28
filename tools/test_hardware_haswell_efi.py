@@ -22,10 +22,11 @@ complete 3 1
 """
 
 
-def packet(body):
+def packet(body, *, version=2):
     data = body.encode()
     footer = f"end {zlib.crc32(data):08x}\n".encode()
-    return (efi.seed(RELEASE, NONCE).rstrip(b"\0") + data + footer).ljust(efi.CAPACITY, b"\0")
+    header = efi.seed(RELEASE, NONCE, version=version).rstrip(b"\0")
+    return (header + data + footer).ljust(efi.CAPACITY, b"\0")
 
 
 class FirmwareInventoryTests(unittest.TestCase):
@@ -39,10 +40,35 @@ class FirmwareInventoryTests(unittest.TestCase):
         self.assertEqual(result["images"][3], PRIVATE)
 
     def test_absence_and_capacity_refusal(self):
-        for body, status in (("absent\n", "absent"), ("unavailable WriteFailed\n", "unavailable")):
+        for body, status in (("absent\n", "absent"), ("unavailable 0a 06 0000000000000000\n", "unavailable")):
             result = efi.decode(packet(body), RELEASE, NONCE)
             self.assertEqual(result["status"], status)
             self.assertEqual(result["firmware_exclusion"], "unverified")
+
+    def test_stable_failure_codes_and_raw_efi_status(self):
+        result = efi.decode(packet("unavailable 0b 01 8000000000000007\n"), RELEASE, NONCE)
+        self.assertEqual(result["phase_id"], 11)
+        self.assertEqual(result["phase"], "protocol-opens")
+        self.assertEqual(result["error_code"], 1)
+        self.assertEqual(result["reason"], "efi-service")
+        self.assertEqual(result["efi_status"], 0x8000000000000007)
+
+    def test_rejects_malformed_or_inconsistent_failure_codes(self):
+        for row in ("unavailable ", "unavailable 00 01 8000000000000007",
+                    "unavailable 01 ff 0000000000000000", "unavailable 01 01 0000000000000000",
+                    "unavailable 01 06 8000000000000007", "unavailable 1 1 7"):
+            with self.subTest(row=row), self.assertRaises(ValueError):
+                efi.decode(packet(row + "\n"), RELEASE, NONCE)
+
+    def test_v1_inventory_still_decodes_without_accepting_the_blank_reason(self):
+        archive = packet("unavailable WriteFailed\n", version=1)
+        result = efi.decode(archive, RELEASE, NONCE)
+        self.assertEqual(result["version"], 1)
+        self.assertEqual(result["reason"], "WriteFailed")
+        with self.assertRaises(ValueError):
+            efi.decode(archive, RELEASE, NONCE, version=2)
+        with self.assertRaises(ValueError):
+            efi.decode(packet("unavailable \n", version=1), RELEASE, NONCE)
 
     def test_refuses_stale_truncated_and_partial_receipts(self):
         with self.assertRaises(ValueError):
