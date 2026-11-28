@@ -35,6 +35,12 @@ completion-page refusal. Pipe A advanced one frame, the protected slots stayed
 untouched and all seven aliases retired. The archived receipts, USB filesystem,
 Ubuntu return and installed recovery verified.
 
+The compact EFI receipt retry starts at `a256e4be` with integration baseline
+`b062ba18`. It covers the EFI encoder, host decoder and QEMU receipts on PR567.
+The 4 KiB cap, inventory coverage and v19 kernel gates for Pipe A and slots
+4096 and 16385 apply to the retry. PR301 at `85edbf33` retains the separate
+Broadwell WiDi hold work.
+
 Branch `device/macbookair6-1/tearfree` starts at main `dc4a48d3`.
 The live Ubuntu inventory reports Haswell `8086:0a26` revision 09,
 Apple subsystem `106b:011a`, and one connected 1366×768 eDP panel under
