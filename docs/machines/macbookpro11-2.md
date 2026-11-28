@@ -1261,6 +1261,16 @@ check. Cover the physical cursor change plus busy and invalid queue
 rejections. Keep the control OUT, Auth descriptor, hub and RX depth
 as in the prior comparison.
 
+Candidate `9450081830d4aac5` (`50f4ac0f`) passed the production xHCI
+fixture for the observed start-address readback, with both OUTs and
+four 32 KiB receive requests at each submission. Busy and out-of-range
+cases refused before transmission and retired safely. The exact GPT
+workspace and four startup journal rehearsals passed. The staged image,
+native logs and return decoder are under
+`build/bringup/pro112-rtl8822bu-pre-auth-queue/`. The installed recovery
+and the prior refusal journal remain verified. The physical retry is
+pending.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
