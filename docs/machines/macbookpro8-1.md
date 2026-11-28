@@ -1019,6 +1019,18 @@ operator to observe the front sleep light as independent entry evidence.
 A stop before USB is available leaves only the pre-sleep checkpoint on
 the drive. Early port 0x80 checkpoints need a hardware POST reader.
 
+Release `aa576b5c0e009fb9` saved the pre-sleep checkpoint on the flash
+drive. It verified lid close, Apple `_PSW` and `_PTS`, and the lid GPE
+enable readback. PM1 control was `0x0001`, PM1 status was `0x0001`, and
+the lid GPE status byte was `0x00` at that checkpoint. The operator
+saw the front light illuminated with the lid closed and extinguished
+after reopening. The screen stayed black and the operator held the
+power button for ten seconds, then booted Ubuntu. The final report
+was absent. The checkpoint precedes the S3 request and there is no
+native wake-vector record. The offline flash allocation check passed
+with 265 files and all pre-existing files preserved. Ubuntu recovery
+and restoration of the known-good entry verified.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a
