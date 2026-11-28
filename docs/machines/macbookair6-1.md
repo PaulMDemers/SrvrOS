@@ -58,6 +58,15 @@ comparison. The existing kernel probe keeps Pipe A active, leaves slots
 4096 and 16385 protected, and refuses completion-page ownership. PR301 at
 `5c33e713` retains the separate Broadwell handoff and WiDi scope.
 
+The [native CoreEG2 audit](../intel-hsw-tearfree.md#native-coreeg2-binding-and-stop-result)
+on `583008a0` / `22883ee45dc108f0` matched the live binding to the
+driver extracted from this unit's BIOS. The bound Stop path ignores the
+child arguments and reaches a controller teardown that uninstalls GOP
+and gamma. CoreEG2 stayed attached during the boot. Pipe A advanced one
+frame, both protected GGTT slots stayed untouched, and all seven aliases
+retired after the zero-write refusal. Ubuntu recovery and offline exFAT
+verified. CoreEG2 Stop is unsuitable for the panel-preserving handoff.
+
 Branch `device/macbookair6-1/tearfree` starts at main `dc4a48d3`.
 The live Ubuntu inventory reports Haswell `8086:0a26` revision 09,
 Apple subsystem `106b:011a`, and one connected 1366×768 eDP panel under

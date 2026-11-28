@@ -1394,3 +1394,30 @@ and binds a private local archive to the run by SHA-256. The kernel repeats
 the inherited Pipe A and zero-write completion-page checks. The live
 binding and local firmware image will support an offline comparison of
 the Haswell Stop path. Firmware exclusion remains unverified.
+
+###### Native CoreEG2 binding and Stop result
+
+Release `22883ee45dc108f0` from `583008a0` completed its v4 receipt in 659
+bytes. The live CoreEG2 BY_DRIVER agent was handle 11 with binding version
+`0x10`, image size `0x92e0`, and Boot Services code/data types. The private
+8 MiB BIOS snapshot from firmware `122.0.0.0.0` matched its launch hash.
+UEFIExtract A76 located the CoreEG2 firmware file by GUID and extracted
+its x64 EFI boot-service driver. The PE image size and the unique relocated
+binding table matched the live Supported, Start and Stop offsets of
+`0x43a4`, `0x43e0` and `0x4421`. [UEFIExtract A76](https://github.com/LongSoft/UEFITool/releases/tag/A76)
+
+Offline inspection shows that Stop uses the controller handle and ignores
+the child count and child buffer. It jumps to `0x1036`, whose teardown
+closes the private graphics protocol and visits both child lists. The
+framebuffer branch reaches the gamma and GOP uninstall calls. This Stop
+path is unsuitable for retaining EFI graphics ownership while preserving
+the inherited display. It supplies no maintained requester or SMM
+exclusion. The trial left the binding attached and invoked none of its
+callbacks. [UEFI Driver Binding ABI](https://raw.githubusercontent.com/tianocore/edk2/master/MdePkg/Include/Protocol/DriverBinding.h)
+
+The kernel session `session-0006615dc66721c9-00` verified on replay. Pipe A
+advanced from frame 926 to 927, slots 4096 and 16385 stayed untouched, and
+all seven diagnostic aliases retired. The firmware-exclusion gate refused
+with zero page initialization, PTE or PGA write attempts. Ubuntu returned
+with the one-shot consumed. The installed recovery and offline exFAT
+checks passed.
