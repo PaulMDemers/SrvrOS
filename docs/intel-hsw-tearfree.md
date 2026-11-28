@@ -1308,8 +1308,8 @@ reporting and the same completion-page kernel gate.
 
 Release `39691bdf58e61531` from `99f70097` produced a valid v2 receipt
 with the matching release, nonce and CRC32. The raw failure row was
-`unavailable 0a 06 0000000000000000`. This identifies receipt exhaustion
-while emitting the protocol inventory. EFI returned the diagnostic to
+`unavailable 0a 06 0000000000000000`. The writer classified the protocol
+inventory failure as `receipt-full`. EFI returned the diagnostic to
 GRUB and proceeded to SrvrOS. The producer discarded the partial rows, so
 the protocol set, provider identity and required encoded size are unknown.
 The 4 KiB limit and firmware exclusion gate still apply.
@@ -1340,3 +1340,27 @@ exceeds capacity still produces a failure code and discards the partial rows.
 Native capacity remains to be verified against the laptop's full inventory.
 The v19 kernel gate still requires independent firmware exclusion before
 completion-page writes.
+
+###### Native compact EFI inventory result
+
+Release `7e0ce52e93800cf5` from `f622e620` completed the native v3 receipt
+in 634 of 4,096 bytes with the expected release, nonce and CRC32. It captured
+11 handles, 32 protocol entries (18 distinct GUIDs), eight driver opens,
+two GOP handles and two firmware image GUIDs. The two GOPs described the
+same framebuffer at `0xa0000000` with a 1,408-pixel stride. Reconstructing
+these specific rows in v2 text would take 2,200 bytes. The earlier v21
+receipt discarded its rows, leaving its actual attempted size unknown.
+
+CoreEG2's file GUID `4ddeafa4-f480-4b9d-889b-1e3ae6605bd6` had a BY_DRIVER
+open on private protocol `53cfeb0d-9b9e-4d0a-90b6-024a79906a58`, matching
+the relationship observed on Air7,2. The other firmware driver had a
+BY_DRIVER open on PCI I/O and six BY_CHILD_CONTROLLER opens on the private
+protocol. These pre-exit observations carry no SMM exclusion authority.
+[Air7,2 PR301](https://github.com/PaulMDemers/SrvrOS/pull/301)
+
+The paired kernel session `session-0006615d90481b3a-00` verified on replay.
+Pipe A advanced from frame 806 to 808 and both protected slots stayed
+untouched. All seven diagnostic aliases retired and forcewake ACK cleared
+in 4 µs. Completion-page admission refused at the firmware exclusion gate
+with zero page initialization, PTE or PGA writes. Ubuntu returned with its
+one-shot consumed, and the installed recovery and offline exFAT checks passed.

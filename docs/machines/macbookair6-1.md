@@ -28,9 +28,9 @@ the v19 path. PR301 at `6eca24c2` owns the separate Broadwell WiDi hold.
 
 The [native v21 retry](../intel-hsw-tearfree.md#native-efi-failure-receipt-result)
 verified phase `0a` (`protocol-inventory`), code `06` (`receipt-full`) and
-zero EFI status on `99f70097` / `39691bdf58e61531`. The 4 KiB encoder ran
-out of room during protocol inventory. Provider discovery and firmware
-exclusion remain open. The matching SrvrOS session repeated the zero-write
+zero EFI status on `99f70097` / `39691bdf58e61531`. The writer reported a
+full receipt during protocol inventory and discarded the partial rows.
+The matching SrvrOS session repeated the zero-write
 completion-page refusal. Pipe A advanced one frame, the protected slots stayed
 untouched and all seven aliases retired. The archived receipts, USB filesystem,
 Ubuntu return and installed recovery verified.
@@ -40,6 +40,16 @@ The compact EFI receipt retry starts at `a256e4be` with integration baseline
 The 4 KiB cap, inventory coverage and v19 kernel gates for Pipe A and slots
 4096 and 16385 apply to the retry. PR301 at `85edbf33` retains the separate
 Broadwell WiDi hold work.
+
+The [native v22 inventory](../intel-hsw-tearfree.md#native-compact-efi-inventory-result)
+completed on `f622e620` / `7e0ce52e93800cf5` in 634 bytes. It recorded 11
+handles, 32 protocol entries, eight driver relationships, two GOP handles
+sharing the inherited framebuffer, and two firmware driver image GUIDs.
+The Air7,2 CoreEG2 file GUID and private protocol GUID match one Air6,1
+driver relationship. Post-exit firmware exclusion remains unverified.
+Pipe A advanced two frames, both protected slots stayed untouched and all
+seven aliases retired. The zero-write refusal, Ubuntu return, offline USB
+and recovery checks verified.
 
 Branch `device/macbookair6-1/tearfree` starts at main `dc4a48d3`.
 The live Ubuntu inventory reports Haswell `8086:0a26` revision 09,
