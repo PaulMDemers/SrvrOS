@@ -1166,6 +1166,21 @@ The pre-boot workspace baseline covers 722 files. The local run record
 tracks the one-shot, the descriptor receipt, first Auth USB completion
 and AP reply. The physical result is pending.
 
+Cold session `session-0006615d941a3ab2-00` saved the Linux-matched Auth
+descriptor values in both the workspace and independent journal. DCI 10
+still timed out after 250,002 µs. Endpoint Stop returned completion 26
+with all 78 bytes remaining. The complete Auth timeout trace matched
+`0c65873e92283b28`. The former descriptor bytes are ruled out as a
+prerequisite for the stall. No AP reply or association followed. This
+capture leaves xHCI scheduling and endpoint backpressure unresolved.
+
+All three adapters enumerated on the hub. Four 32 KiB receive requests
+were pending before firmware, after firmware and at scan entry. The
+Netgear decoded Demers2.4 and retired its endpoints. SrvrOS saved the
+verified exit log and seven journal checkpoints, then returned to
+Ubuntu. All 722 pre-existing workspace files matched. The private
+archive is `evidence-1e8aad2d558cec07`.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
