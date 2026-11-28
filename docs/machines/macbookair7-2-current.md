@@ -1205,6 +1205,15 @@ returned to Ubuntu. It supplied no native write authority. The scratch
 trial remains gated on a native traffic hold and fresh drain evidence
 for a range independent of the pinned framebuffer.
 
+The next Air checkpoint starts at `91970378` with shared main
+`b062ba18` and the separate Air6,1 EG2 work in PR 567 at `47df4a8d`
+reviewed. It extends the isolated live eDP GGTT survey and its collector
+to qualify the layout of two existing stolen-memory scanout spans.
+It checks both spans against the whole table with the original panel
+active. The goal is to find out whether a first flip can reuse existing
+translations without rewriting an inherited alias. A layout result
+alone supplies no reservation, device drain, or write authority.
+
 Release `7508b67b55c47747` returned to GRUB on the Air. The offline USB
 check passed and found zero new sessions. The same release failed to reach
 SrvrOS in OVMF using this Air's installed Ubuntu shim and GRUB. The repaired
