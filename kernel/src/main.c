@@ -1153,10 +1153,10 @@ static void ehci_ethernet_trial(const char *release, const char *volume, bool pa
     halt_forever();
 }
 
-static void ehci_lid_trial(const char *release, const char *volume, bool s3_preflight) {
+static void ehci_lid_trial(const char *release, const char *volume, bool s3_preflight, bool s3_sleep) {
     boot_set_framebuffer_quiet(false);
     console_clear();
-    console_printf("MacBookPro8,1 %s. Release %s.\n", s3_preflight ? "S3 preflight" : "lid trial", release);
+    console_printf("MacBookPro8,1 %s. Release %s.\n", s3_sleep ? "S3 lid sleep trial" : s3_preflight ? "S3 preflight" : "lid trial", release);
     console_write(s3_preflight ? "Keep the USB flash drive attached. No input needed.\n" :
         "Keep the USB flash drive and charger attached. Start with the lid open.\n");
     console_sync();
@@ -1165,7 +1165,7 @@ static void ehci_lid_trial(const char *release, const char *volume, bool s3_pref
     bool mounted = ehci_desktop_workspace_start(volume);
     bool model = display_profile_is_pro81();
     uint8_t closed = 0;
-    bool sampled = mounted && model && !s3_preflight && smc_lid_probe_start() && smc_lid_probe_read(&closed);
+    bool sampled = mounted && model && !s3_preflight && !s3_sleep && smc_lid_probe_start() && smc_lid_probe_read(&closed);
     console_printf("ehci-lidstate: release=%s phase=startup workspace=%u model=%u sample=%u raw=%u\n",
         release, (uint64_t)mounted, (uint64_t)model, (uint64_t)sampled, (uint64_t)closed);
     bool startup = mounted && ehci_lid_workspace_report(release, true);
@@ -1177,6 +1177,17 @@ static void ehci_lid_trial(const char *release, const char *volume, bool s3_pref
         console_printf("s3-workspace: before_retired=%u reopened=%u mode_roundtrip=%u\n",
             (uint64_t)retired, (uint64_t)reopened, (uint64_t)mode);
         mounted = reopened || workspace_active();
+    }
+    bool slept = false;
+    if (s3_sleep && startup && model) {
+        bool retired = ehci_desktop_workspace_stop();
+        bool usb_safe = retired;
+        slept = retired && s3_pro81_lid_sleep(rsdp_request.response ? rsdp_request.response->address : NULL,
+            memmap_request.response, &usb_safe);
+        bool reopened = usb_safe && ehci_desktop_workspace_start(volume);
+        console_printf("s3-workspace: before_retired=%u reopened=%u usb_safe=%u\n",
+            (uint64_t)retired, (uint64_t)reopened, (uint64_t)usb_safe);
+        mounted = reopened;
     }
     unsigned transitions = 0;
     unsigned samples = 0;
@@ -1211,9 +1222,10 @@ static void ehci_lid_trial(const char *release, const char *volume, bool s3_pref
     }
     console_printf("ehci-lidstate: samples=%u elapsed_us=%u last_raw=%u\n",
         (uint64_t)samples, elapsed, (uint64_t)closed);
-    const char *result = !model ? "REFUSED" : preflight ? "CAPTURED" : transitions == 4 ? "PASS" : "INCOMPLETE";
-    console_printf("ehci-lidstate: release=%s phase=final result=%s edges=%u sleep=0\n",
-        release, result, (uint64_t)transitions);
+    const char *result = !model ? "REFUSED" : preflight ? "CAPTURED" :
+        (s3_sleep ? slept && mounted : transitions == 4) ? "PASS" : "INCOMPLETE";
+    console_printf("ehci-lidstate: release=%s phase=final result=%s edges=%u sleep=%u\n",
+        release, result, (uint64_t)transitions, (uint64_t)slept);
     bool final = mounted && ehci_lid_workspace_report(release, false);
     bool retired = ehci_desktop_workspace_stop();
     console_printf("ehci-lidstate: startup=%s final=%s workspace_retirement=%s\n",
@@ -1525,7 +1537,8 @@ void kmain(void) {
     bool ehci_ethernet_dhcp = cmdline_has_token(cmdline, "srvros.ehci=ethernet-dhcp");
     bool ehci_ethernet = ehci_ethernet_probe || ehci_ethernet_dhcp;
     bool ehci_s3_preflight = cmdline_has_token(cmdline, "srvros.ehci=s3-preflight");
-    bool ehci_lid = ehci_s3_preflight || cmdline_has_token(cmdline, "srvros.ehci=lid-probe");
+    bool ehci_s3_sleep = cmdline_has_token(cmdline, "srvros.ehci=s3-lid-sleep");
+    bool ehci_lid = ehci_s3_sleep || ehci_s3_preflight || cmdline_has_token(cmdline, "srvros.ehci=lid-probe");
     bool ehci_wifi4331_firmware = cmdline_has_token(cmdline, "srvros.ehci=wifi4331-firmware");
     bool ehci_wifi4331_channel10 = cmdline_has_token(cmdline, "srvros.ehci=wifi4331-channel10");
     bool ehci_wifi4331_station = cmdline_has_token(cmdline, "srvros.ehci=wifi4331-station");
@@ -1584,7 +1597,7 @@ void kmain(void) {
         halt_forever();
     }
     if (ehci_lid && (!ehci_trial_release(cmdline, trial_release,
-        ehci_s3_preflight ? "s3-preflight" : "lid-probe", ehci_log_volume) ||
+        ehci_s3_sleep ? "s3-lid-sleep" : ehci_s3_preflight ? "s3-preflight" : "lid-probe", ehci_log_volume) ||
         !ehci_log_volume[0])) {
         console_write("ehci-lidstate: invalid boot profile\n");
         halt_forever();
@@ -1756,7 +1769,7 @@ void kmain(void) {
     }
     if (ehci_wifi4331) ehci_bcm4331_trial(trial_release, ehci_log_volume, wifi4331_mode);
     if (ehci_ethernet) ehci_ethernet_trial(trial_release, ehci_log_volume, ehci_ethernet_dhcp);
-    if (ehci_lid) ehci_lid_trial(trial_release, ehci_log_volume, ehci_s3_preflight);
+    if (ehci_lid) ehci_lid_trial(trial_release, ehci_log_volume, ehci_s3_preflight, ehci_s3_sleep);
     bool ssd_work = cmdline_has_token(cmdline, "srvros.capture=air61-ssd-work");
     if (ssd_work || cmdline_has_token(cmdline, "srvros.capture=air61-ssd-scratch")) {
         air61_scratch_trial(cmdline, ssd_work);

@@ -76,9 +76,23 @@ s3_fixture_enter:
     sgdt .Lreturn_gdtr(%rip)
     sidt .Lreturn_idtr(%rip)
     wbinvd
+    movl %edx, %r8d
     movl %edi, %edx
     movl %esi, %eax
     outw %ax, %dx
+    /* A physical SLP_EN write can retire before power is removed.
+     * Leave the FACS vector installed while hardware completes entry. */
+    testl %r8d, %r8d
+    jz .Lsleep_returned
+    movw $0x400, %dx
+    movl $1000000, %ecx
+.Lwait_for_sleep:
+    inw %dx, %ax
+    testw $0x8000, %ax
+    jnz .Lsleep_returned
+    pause
+    loop .Lwait_for_sleep
+.Lsleep_returned:
     xorl %eax, %eax
     jmp .Lunwind
 .size s3_fixture_enter, . - s3_fixture_enter

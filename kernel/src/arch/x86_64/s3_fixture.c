@@ -6,6 +6,8 @@
 #include <srvros/display_profile.h>
 #include <srvros/pci.h>
 #include <srvros/pmm.h>
+#include <srvros/pro81_sleep_aml.h>
+#include <srvros/smc.h>
 #include <srvros/timer.h>
 #include <srvros/vmm.h>
 #include "io.h"
@@ -14,7 +16,7 @@
 extern const uint8_t s3_wake_start[], s3_wake_end[], s3_wake_segment[];
 extern const uint8_t s3_wake_cr3[], s3_wake_efer[], s3_wake_cr0[];
 extern const uint8_t s3_wake_gdt[], s3_wake_gdt_base[], s3_wake_flat[], s3_wake_long[], s3_wake_return[];
-extern bool s3_fixture_enter(uint16_t port, uint16_t value);
+extern bool s3_fixture_enter(uint16_t port, uint16_t value, bool native);
 extern void s3_fixture_resume(void);
 
 static uint64_t load_le(const uint8_t *ptr, unsigned bytes) {
@@ -172,70 +174,84 @@ static bool wait_for_sci(bool enabled) {
     return false;
 }
 
-/* Awake firmware transition with delivery masked and no EC transactions. */
-bool s3_pro81_mode_roundtrip(void) {
+struct apple_mode {
+    uint16_t control, fixed, active_control, active_fixed;
+    uint64_t gpe, active_gpe;
+    unsigned gsi;
+    uint32_t route_low, route_high;
+    bool requested, entered;
+};
+
+static bool apple_mode_enter(struct apple_mode *mode) {
     if (!display_profile_is_pro81() || !pch_is(0x1c49) || !apple_s3_fadt() ||
         !apple_s3_table() || !timer_reference_ready() ||
         !vmm_diagnostic_sole_kernel_root(vmm_kernel_address_space())) return false;
     const struct acpi_interrupt_source_override *override = acpi_irq_override(9);
-    unsigned gsi = override ? override->gsi : 9;
-    uint32_t route_low, route_high;
-    uint16_t control = inw(0x404), fixed = inw(0x402);
-    uint64_t gpe = apple_gpe_enables();
+    mode->gsi = override ? override->gsi : 9;
+    mode->control = inw(0x404);
+    mode->fixed = inw(0x402);
+    mode->gpe = apple_gpe_enables();
     /* The MacBook firmware can leave GPE 6 enabled in legacy mode. Leave
      * its enable and status alone and keep SCI delivery masked throughout. */
-    if (control || fixed || (gpe & ~(1ull << 6)) || !ioapic_read_gsi(gsi, &route_low, &route_high) ||
-        !(route_low & (1u << 16)) || (route_low & ((1u << 12) | (1u << 14)))) {
+    if (mode->control || mode->fixed || (mode->gpe & ~(1ull << 6)) ||
+        !ioapic_read_gsi(mode->gsi, &mode->route_low, &mode->route_high) ||
+        !(mode->route_low & (1u << 16)) || (mode->route_low & ((1u << 12) | (1u << 14)))) {
         console_printf("pro81-s3-mode: refused control=%x fixed_enable=%x gpe_enable=%x gsi=%u\n",
-            (uint64_t)control, (uint64_t)fixed, gpe, (uint64_t)gsi);
+            (uint64_t)mode->control, (uint64_t)mode->fixed, mode->gpe, (uint64_t)mode->gsi);
         return false;
     }
+    mode->requested = true;
     outb(0xb2, 0xf0);
-    bool entered = wait_for_sci(true);
-    uint16_t active_control = inw(0x404), active_fixed = inw(0x402);
-    uint64_t active_gpe = apple_gpe_enables();
+    mode->entered = wait_for_sci(true);
+    mode->active_control = inw(0x404);
+    mode->active_fixed = inw(0x402);
+    mode->active_gpe = apple_gpe_enables();
+    return mode->entered;
+}
+
+static bool apple_mode_leave(const struct apple_mode *mode) {
+    if (!mode->requested) return true;
     outb(0xb2, 0xf1);
     bool exited = wait_for_sci(false);
     uint16_t final_control = inw(0x404), final_fixed = inw(0x402);
     uint64_t final_gpe = apple_gpe_enables();
     uint32_t final_low, final_high;
-    bool route_restored = ioapic_read_gsi(gsi, &final_low, &final_high) &&
-        route_low == final_low && route_high == final_high;
+    bool route_restored = ioapic_read_gsi(mode->gsi, &final_low, &final_high) &&
+        mode->route_low == final_low && mode->route_high == final_high;
     bool fixed_repaired = false;
-    /* The firmware sets PWRBTN_EN on entry and leaves it set on exit.
-     * Restore the captured enable halfword without writing PM1 status. */
-    if (entered && exited && final_control == control && final_gpe == gpe && route_restored &&
-        !fixed && final_fixed == (1u << 8)) {
-        outw(0x402, fixed);
+    /* The firmware sets PWRBTN_EN on entry and leaves it set on exit. */
+    if (mode->entered && exited && final_control == mode->control && final_gpe == mode->gpe &&
+        route_restored && !mode->fixed && final_fixed == (1u << 8)) {
+        outw(0x402, mode->fixed);
         final_fixed = inw(0x402);
-        fixed_repaired = final_fixed == fixed;
+        fixed_repaired = final_fixed == mode->fixed;
     }
-    bool restored = exited && final_control == control && final_fixed == fixed && final_gpe == gpe && route_restored;
+    bool restored = exited && final_control == mode->control && final_fixed == mode->fixed &&
+        final_gpe == mode->gpe && route_restored;
     console_printf("pro81-s3-mode: entered=%u restored=%u active_control=%x active_fixed=%x active_gpe=%x initial_gpe=%x\n",
-        (uint64_t)entered, (uint64_t)restored, (uint64_t)active_control, (uint64_t)active_fixed, active_gpe, gpe);
+        (uint64_t)mode->entered, (uint64_t)restored, (uint64_t)mode->active_control,
+        (uint64_t)mode->active_fixed, mode->active_gpe, mode->gpe);
     console_printf("pro81-s3-mode: final_control=%x final_fixed=%x final_gpe=%x route_restored=%u fixed_repaired=%u\n",
         (uint64_t)final_control, (uint64_t)final_fixed, final_gpe, (uint64_t)route_restored, (uint64_t)fixed_repaired);
-    return entered && restored;
+    return restored;
 }
 
-/* A pre-driver CPU0 experiment. The physical target cannot enter this path. */
-bool s3_q35_fixture(const struct limine_memmap_response *map) {
-    uint64_t root = vmm_kernel_address_space(), cr0, cr4;
-    __asm__ volatile ("mov %%cr0,%0; mov %%cr4,%1" : "=r"(cr0), "=r"(cr4));
-    if (!q35_tcg() || !vmm_diagnostic_sole_kernel_root(root) || root > UINT32_MAX ||
-        (cr4 & ((1u << 12) | (1u << 17)))) {
-        console_write("s3-fixture: refused platform or processor context\n");
+/* Awake firmware transition with delivery masked and no EC transactions. */
+bool s3_pro81_mode_roundtrip(void) {
+    struct apple_mode mode = {0};
+    bool entered = apple_mode_enter(&mode);
+    return apple_mode_leave(&mode) && entered;
+}
+
+static bool s3_wake_context(const struct limine_memmap_response *map, uint64_t facs,
+    uint16_t port, unsigned type, bool native, bool *returned_to_stack) {
+    uint64_t root = vmm_kernel_address_space(), cr0, cr4, flags;
+    __asm__ volatile ("mov %%cr0,%0; mov %%cr4,%1; pushfq; popq %2" : "=r"(cr0), "=r"(cr4), "=r"(flags));
+    if (!vmm_diagnostic_sole_kernel_root(root) || root > UINT32_MAX ||
+        (cr4 & ((1u << 12) | (1u << 17))) || (flags & (1u << 9))) {
+        console_write("s3-fixture: refused processor context\n");
         return false;
     }
-    const struct pci_device *xhci = q35_xhci();
-    if (!xhci || (xhci->bar[0] & 15u) != 4 || (!xhci->bar[1] && xhci->bar[0] == 4) ||
-        pci_read_config32(xhci, 0x10) != xhci->bar[0] || pci_read_config32(xhci, 0x14) != xhci->bar[1]) {
-        console_write("s3-fixture: refused xHCI PCI resource\n");
-        return false;
-    }
-    uint32_t fadt_length = 0;
-    const uint8_t *fadt = find_fadt(&fadt_length);
-    uint64_t facs = fadt_facs(fadt, fadt_length, 0x205348434f42ull, 0x604); /* BOCHS */
     uint64_t mapped;
     if (!facs || (facs & 63) || !contains_nvs(map, facs) || !hhdm_matches(facs)) {
         console_printf("s3-fixture: refused FACS range address=%x\n", facs);
@@ -270,14 +286,16 @@ bool s3_q35_fixture(const struct limine_memmap_response *map) {
     wake_patch(page, s3_wake_return, (uintptr_t)s3_fixture_resume, 8);
 
     volatile uint32_t *vector = (volatile uint32_t *)(facs_data + 12);
-    uint16_t control = inw(0x604);
+    uint16_t control = inw(port);
     bool returned = false;
     if (control != UINT16_MAX && !(control & (1u << 13))) {
         *vector = (uint32_t)low;
         if (*vector == low) {
             console_printf("s3-fixture: enter vector=%x root=%x\n", low, root);
-            uint16_t sleep = (uint16_t)((control & ~(7u << 10)) | (1u << 10) | (1u << 13));
-            returned = s3_fixture_enter(0x604, sleep);
+            uint16_t sleep = (uint16_t)((control & ~(7u << 10)) | (type << 10));
+            if (native) outw(port, sleep);
+            returned = s3_fixture_enter(port, sleep | (1u << 13), native);
+            if (native) outw(port, control);
         }
         *vector = 0;
     }
@@ -286,8 +304,173 @@ bool s3_q35_fixture(const struct limine_memmap_response *map) {
     bool pass = returned && *vector == 0 && retired && vmm_diagnostic_sole_kernel_root(root);
     console_printf("s3-fixture: resumed=%u vector_restored=%u page_retired=%u result=%s\n",
         (uint64_t)returned, (uint64_t)(*vector == 0), (uint64_t)retired, pass ? "PASS" : "INCOMPLETE");
-    if (!pass) return false;
+    *returned_to_stack = returned;
+    return pass;
+}
+
+/* A pre-driver CPU0 experiment. The physical target cannot enter this path. */
+bool s3_q35_fixture(const struct limine_memmap_response *map) {
+    if (!q35_tcg()) {
+        console_write("s3-fixture: refused platform or processor context\n");
+        return false;
+    }
+    const struct pci_device *xhci = q35_xhci();
+    if (!xhci || (xhci->bar[0] & 15u) != 4 || (!xhci->bar[1] && xhci->bar[0] == 4) ||
+        pci_read_config32(xhci, 0x10) != xhci->bar[0] || pci_read_config32(xhci, 0x14) != xhci->bar[1]) {
+        console_write("s3-fixture: refused xHCI PCI resource\n");
+        return false;
+    }
+    uint32_t fadt_length = 0;
+    const uint8_t *fadt = find_fadt(&fadt_length);
+    uint64_t facs = fadt_facs(fadt, fadt_length, 0x205348434f42ull, 0x604); /* BOCHS */
+    bool returned = false;
+    if (!s3_wake_context(map, facs, 0x604, 1, false, &returned)) return false;
     bool bar_restored = restore_q35_xhci_bar(xhci);
     console_printf("q35-s3-usb: bar_restored=%u\n", (uint64_t)bar_restored);
     return bar_restored;
+}
+
+/* The separate battery and ACPI worker kernels use different uACPI adapters. */
+#pragma weak pro81_sleep_aml_open
+#pragma weak pro81_sleep_aml_lid
+#pragma weak pro81_sleep_aml_prepare
+#pragma weak pro81_sleep_aml_wake
+#pragma weak pro81_sleep_aml_close
+
+#define APPLE_LID_STATUS 0x424u
+#define APPLE_LID_ENABLE 0x42cu
+#define APPLE_LID_BIT 8u
+#define APPLE_WAKE_STATUS 0x8000u
+
+static const struct pci_device *apple_workspace_ehci(void) {
+    for (uint64_t i = 0; i < pci_device_count(); i++) {
+        const struct pci_device *device = pci_device_at(i);
+        if (!device->bus && device->device == 0x1d && device->function == 7 &&
+            device->vendor_id == 0x8086 && device->device_id == 0x1c26 && device->class_code == 0x0c &&
+            device->subclass == 3 && device->prog_if == 0x20 &&
+            pci_read_config32(device, 0x10) == device->bar[0] &&
+            device->bar[0] == 0xa0906800u && !(pci_read_config16(device, 4) & 4)) return device;
+    }
+    return NULL;
+}
+
+static bool restore_apple_ehci(const struct pci_device *device) {
+    uint16_t command = pci_read_config16(device, 4);
+    uint32_t bar = pci_read_config32(device, 0x10);
+    if (pci_read_config32(device, 0) != 0x1c268086 || command == UINT16_MAX ||
+        (bar && bar != device->bar[0])) return false;
+    uint16_t fenced = command & ~6u;
+    pci_write_config16(device, 4, fenced);
+    if (pci_read_config16(device, 4) != fenced) return false;
+    if (!bar) pci_write_config32(device, 0x10, device->bar[0]);
+    return pci_read_config32(device, 0x10) == device->bar[0];
+}
+
+static bool wait_for_lid(uint8_t expected, uint64_t timeout) {
+    uint64_t start = timer_monotonic_us();
+    do {
+        uint8_t lid;
+        if (!smc_lid_probe_read(&lid)) return false;
+        if (lid == expected) return true;
+    } while (timer_delay_us(25000) && timer_monotonic_us() - start < timeout);
+    return false;
+}
+
+static bool apple_lid_route(const struct apple_mode *mode) {
+    uint32_t low, high;
+    return ioapic_read_gsi(mode->gsi, &low, &high) && low == mode->route_low && high == mode->route_high;
+}
+
+bool s3_pro81_lid_sleep(void *rsdp, const struct limine_memmap_response *map, bool *usb_safe) {
+    uint64_t facs = apple_s3_fadt();
+    const struct pci_device *ehci = apple_workspace_ehci();
+    if (!display_profile_is_pro81() || !pch_is(0x1c49) || !apple_s3_table() || !ehci ||
+        facs != 0x8ad3e000 || !contains_nvs(map, facs) || !hhdm_matches(facs) ||
+        !pro81_sleep_aml_open || !pro81_sleep_aml_lid || !pro81_sleep_aml_prepare ||
+        !pro81_sleep_aml_wake || !pro81_sleep_aml_close) {
+        console_printf("pro81-s3: refused native resources facs=%x ehci=%u\n", facs, (uint64_t)(ehci != NULL));
+        return false;
+    }
+
+    const uint8_t *facs_data = pmm_phys_to_virt(facs);
+    if (load_le(facs_data, 4) != 0x53434146 || load_le(facs_data + 4, 4) != 64 ||
+        (load_le(facs_data + 16, 4) & 3)) {
+        console_write("pro81-s3: refused FACS lock layout or ownership\n");
+        return false;
+    }
+
+    struct apple_mode mode = {0};
+    bool opened = false, prepared = false, armed = false, events_owned = false, lid_closed = false;
+    bool stack_restored = false, cpu_restored = false, wake_method = false, lid_open = false;
+    int64_t sleep_started = 0, sleep_elapsed = 0;
+    uint16_t wake_status = 0;
+    uint8_t lid_status = 0;
+    bool clock_ready = true;
+    if (!apple_mode_enter(&mode)) goto cleanup;
+    if (mode.active_control != 1 || mode.active_fixed != (1u << 8) ||
+        mode.active_gpe != mode.gpe || !apple_lid_route(&mode)) goto cleanup;
+    opened = pro81_sleep_aml_open(rsdp, map, facs);
+    if (!opened || !smc_lid_probe_start() || !wait_for_lid(0, 2000000)) goto cleanup;
+
+    console_write("Lid sleep trial ready. Close the lid now, wait 12 seconds, then reopen it.\n");
+    console_write("Keep the flash drive and charger attached. If it does not resume after 30 seconds, hold the power button to turn it off, then start Ubuntu.\n");
+    console_sync();
+    lid_closed = wait_for_lid(1, 90000000);
+    if (!lid_closed) goto cleanup;
+
+    bool lid_method = pro81_sleep_aml_lid(true);
+    if (!lid_method) goto cleanup;
+    /* _PTS can have side effects even if a later AML access fails.
+     * Always run the wake method after an attempted preparation. */
+    prepared = true;
+    if (!pro81_sleep_aml_prepare()) goto cleanup;
+
+    if (apple_gpe_enables() != mode.active_gpe || inw(0x402) != mode.active_fixed ||
+        inw(0x404) != mode.active_control || !apple_lid_route(&mode)) goto cleanup;
+    events_owned = true;
+    /* Use the lid as the only enabled ACPI wake source for this trial.
+     * Keep unrelated status bits and restore inherited enables on return. */
+    outw(0x402, 0);
+    outb(0x428, 0);
+    outw(0x400, APPLE_WAKE_STATUS);
+    outb(APPLE_LID_STATUS, APPLE_LID_BIT);
+    if ((inw(0x400) & APPLE_WAKE_STATUS) || (inb(APPLE_LID_STATUS) & APPLE_LID_BIT)) goto cleanup;
+    outb(APPLE_LID_ENABLE, APPLE_LID_BIT);
+    uint8_t lid = 0;
+    armed = apple_gpe_enables() == (1ull << 35) && !inw(0x402) &&
+        !(inb(APPLE_LID_STATUS) & APPLE_LID_BIT) && apple_lid_route(&mode);
+    if (!armed || !smc_lid_probe_read(&lid) || !lid) goto cleanup;
+    console_write("pro81-s3: lid closed; GPE 0x23 armed; entering S3\n");
+    console_sync();
+    sleep_started = timer_realtime_us();
+    cpu_restored = s3_wake_context(map, facs, 0x404, 5, true, &stack_restored);
+    wake_status = inw(0x400);
+    lid_status = inb(APPLE_LID_STATUS);
+    if (stack_restored) {
+        clock_ready = timer_reference_init();
+        if (clock_ready && timer_wall_init() && sleep_started > 0)
+            sleep_elapsed = timer_realtime_us() - sleep_started;
+        *usb_safe = restore_apple_ehci(ehci) && clock_ready;
+    }
+
+cleanup:
+    if (events_owned) {
+        outb(APPLE_LID_ENABLE, 0);
+        outb(0x428, (uint8_t)mode.active_gpe);
+        outw(0x402, mode.active_fixed);
+        outb(APPLE_LID_STATUS, APPLE_LID_BIT);
+        outw(0x400, APPLE_WAKE_STATUS);
+    }
+    bool sci_ready = !stack_restored || (clock_ready &&
+        ioapic_restore_masked_gsi(mode.gsi, mode.route_low, mode.route_high) && wait_for_sci(true));
+    if (prepared && clock_ready && sci_ready) wake_method = pro81_sleep_aml_wake();
+    if (stack_restored && clock_ready) lid_open = wait_for_lid(0, 15000000);
+    bool aml_restored = pro81_sleep_aml_close();
+    bool mode_restored = apple_mode_leave(&mode);
+    bool source = (wake_status & APPLE_WAKE_STATUS) && (lid_status & APPLE_LID_BIT);
+    console_printf("pro81-s3: aml=%u lid_closed=%u armed=%u stack_resumed=%u cpu_restored=%u pm1_status=%x lid_gpe_status=%x lid_source=%u lid_open=%u sleep_ms=%u wak=%u aml_restored=%u mode_restored=%u ehci_safe=%u\n",
+        (uint64_t)opened, (uint64_t)lid_closed, (uint64_t)armed, (uint64_t)stack_restored,
+        (uint64_t)cpu_restored, (uint64_t)wake_status, (uint64_t)lid_status, (uint64_t)source, (uint64_t)lid_open,
+        (uint64_t)(sleep_elapsed > 0 ? sleep_elapsed / 1000 : 0), (uint64_t)wake_method, (uint64_t)aml_restored, (uint64_t)mode_restored, (uint64_t)*usb_safe);
+    return armed && cpu_restored && source && lid_open && sleep_elapsed >= 3000000 && wake_method && aml_restored && mode_restored && *usb_safe;
 }

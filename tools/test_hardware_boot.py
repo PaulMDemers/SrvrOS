@@ -1030,6 +1030,18 @@ class InstallTests(unittest.TestCase):
                          boot.EHCI_LID_VERSION + "0d9b53a0-s3")
         self.assertIn(f"srvros.ehci=s3-preflight srvros.ehci-release={preflight}",
                       (self.stage / preflight / "limine.conf").read_text())
+        with self.assertRaises(ValueError):
+            boot.stage(ehci_lid_sleep=True)
+        with self.assertRaises(ValueError):
+            boot.stage(ehci_lid_volume="0d9b53a0", ehci_lid_s3=True, ehci_lid_sleep=True)
+        with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "check_output",
+                side_effect=["test-revision\n", ""]):
+            sleep = boot.stage(ehci_lid_volume="0d9b53a0", ehci_lid_sleep=True)
+        self.assertNotIn(sleep, (release, preflight))
+        self.assertEqual(boot.verify(self.stage / sleep, sleep)["config_version"],
+                         boot.EHCI_LID_VERSION + "0d9b53a0-sleep")
+        self.assertIn(f"srvros.ehci=s3-lid-sleep srvros.ehci-release={sleep}",
+                      (self.stage / sleep / "limine.conf").read_text())
 
     def test_ehci_bcm4331_probe_binds_release_and_workspace(self):
         for name in ("limine-binary/BOOTX64.EFI", "kernel/srvros.elf"):

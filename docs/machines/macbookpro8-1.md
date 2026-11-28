@@ -964,6 +964,13 @@ and original workspace anchor verified after the VM exited. USB starts
 after wake in this fixture. Native Apple sleep/wake AML execution and
 lid wake arming remain open before an end-to-end native sleep trial.
 
+The next isolated boot targets this unit's Apple AML for EC registration,
+lid wake arming, sleep preparation and wake. It depends on the captured
+DSDT and SSDT set, the SCI rollback and FACS checks, and the proved EHCI
+retirement and workspace rediscovery path. The two flash reports bracket
+the sleep attempt. The final report requires a kernel wake-vector return
+and records the lid wake status independently of USB recovery.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a
