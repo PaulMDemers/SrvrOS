@@ -1224,6 +1224,15 @@ between the control return and the Auth call. This compares endpoint
 service under the same station setup. Wire handshakes remain a separate
 measurement. [Linux rtw88 PHYDM command](https://github.com/torvalds/linux/blob/v6.17/drivers/net/wireless/realtek/rtw88/fw.c).
 
+Candidate `3723c859ed91faa5` (`4fc0e556`) passed the production xHCI
+fixture. It verified consecutive OUT submissions on DCI 10 and replenished
+a receive completion between the control OUT and Auth. The modeled cases
+cover both an Auth timeout after a successful control and a control timeout
+that retires without Auth. The exact GPT workspace rehearsal and all four
+startup journal rehearsals passed. The staged image and return collector
+are under `build/bringup/pro112-rtl8822bu-pre-auth-out/`. The prior journal
+and recovery image remain verified. The physical comparison is pending.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
