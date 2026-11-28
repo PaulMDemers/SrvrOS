@@ -2,6 +2,7 @@
 """Read and retire the MacBookPro8,1 inactive RTC alarm trace in Ubuntu."""
 
 import argparse
+from datetime import datetime, timedelta
 import fcntl
 import json
 from pathlib import Path
@@ -9,7 +10,9 @@ import re
 import struct
 
 
-RTC_ALM_SET = 0x40247007
+RTC_AIE_OFF = 0x7002
+RTC_RD_TIME = 0x80247009
+RTC_WKALM_SET = 0x4028700f
 RTC_WKALM_RD = 0x80287010
 STAGES = (
     "workspace-retired", "sleep-request", "returned-in-place", "firmware-vector",
@@ -42,6 +45,31 @@ def read_alarm(device):
 
 def bcd(value):
     return (value // 10) << 4 | value % 10
+
+
+def restore_inactive_alarm(device, baseline):
+    if baseline["enabled"] or baseline["pending"] or not inactive_alarm():
+        raise ValueError("RTC alarm is no longer inactive")
+    second, minute, hour = baseline["time"]
+    current_time = bytearray(36)
+    fcntl.ioctl(device, RTC_RD_TIME, current_time, True)
+    sec, min_, hr, day, month, year, *_ = struct.unpack("=9i", current_time)
+    now = datetime(year + 1900, month + 1, day, hr, min_, sec)
+    target = now.replace(hour=hour, minute=minute, second=second)
+    if target <= now:
+        target += timedelta(days=1)
+    if (target - now).total_seconds() < 60:
+        raise ValueError("RTC alarm restoration is too close to its scheduled time")
+    # The Linux RTC core only programs the hardware for an enabled alarm.
+    # Use a non-imminent time and immediately disable the event, including
+    # after any error in the programming transaction.
+    alarm = struct.pack("=BB2x9i", 1, 0, second, minute, hour, target.day,
+                        target.month - 1, target.year - 1900, 0, 0, 0)
+    try:
+        fcntl.ioctl(device, RTC_WKALM_SET, alarm)
+    finally:
+        fcntl.ioctl(device, RTC_AIE_OFF)
+    return read_alarm(device) == baseline and inactive_alarm()
 
 
 def next_base(base):
@@ -115,11 +143,7 @@ def main():
             result = {"before": before, "after": after, "stage": None, "alarm_restored": False}
             if stage is not None and inactive_alarm():
                 result["stage"] = stage
-                # Linux's RTC_ALM_SET sets a disabled alarm. The matched
-                # minute and hour are passed back unchanged.
-                fcntl.ioctl(device, RTC_ALM_SET, struct.pack("=9i", *before["time"], *([0] * 6)))
-                restored = read_alarm(device)
-                result["alarm_restored"] = restored == before and inactive_alarm()
+                result["alarm_restored"] = restore_inactive_alarm(device, before)
             elif before == after and inactive_alarm():
                 result["alarm_restored"] = True
             print(json.dumps(result, indent=2))

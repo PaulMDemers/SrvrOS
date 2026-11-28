@@ -1,6 +1,11 @@
+import struct
 import unittest
+from unittest.mock import patch
 
-from pro81_s3_rtc import STAGES, restore_candidate
+from pro81_s3_rtc import (
+    RTC_AIE_OFF, RTC_RD_TIME, RTC_WKALM_SET, STAGES, restore_candidate,
+    restore_inactive_alarm,
+)
 
 
 class RtcTraceTests(unittest.TestCase):
@@ -49,6 +54,34 @@ class RtcTraceTests(unittest.TestCase):
         report = self.report("tag_base=0x50 post_tag_base=0x20").replace(self.release, release)
         self.assertEqual(restore_candidate(report, release, self.before, self.observed(20)),
                          "ehci-pci-entered")
+
+    def test_restore_programs_hardware_then_disables_alarm(self):
+        def ioctl(_device, request, data=None, *_args):
+            if request == RTC_RD_TIME:
+                data[:] = struct.pack("=9i", 0, 38, 22, 28, 10, 126, 0, 0, 0)
+            if request == RTC_WKALM_SET:
+                self.assertEqual(struct.unpack("=BB2x9i", data)[:8],
+                                 (1, 0, 16, 21, 18, 29, 10, 126))
+
+        with patch("pro81_s3_rtc.inactive_alarm", return_value=True), \
+             patch("pro81_s3_rtc.read_alarm", return_value=self.before), \
+             patch("pro81_s3_rtc.fcntl.ioctl", side_effect=ioctl) as calls:
+            self.assertTrue(restore_inactive_alarm(3, self.before))
+            self.assertEqual([call.args[1] for call in calls.call_args_list],
+                             [RTC_RD_TIME, RTC_WKALM_SET, RTC_AIE_OFF])
+
+    def test_restore_disables_alarm_after_programming_error(self):
+        def ioctl(_device, request, data=None, *_args):
+            if request == RTC_RD_TIME:
+                data[:] = struct.pack("=9i", 0, 38, 22, 28, 10, 126, 0, 0, 0)
+            if request == RTC_WKALM_SET:
+                raise OSError("programming failed")
+
+        with patch("pro81_s3_rtc.inactive_alarm", return_value=True), \
+             patch("pro81_s3_rtc.fcntl.ioctl", side_effect=ioctl) as calls:
+            with self.assertRaises(OSError):
+                restore_inactive_alarm(3, self.before)
+            self.assertEqual(calls.call_args.args, (3, RTC_AIE_OFF))
 
 
 if __name__ == "__main__":

@@ -1075,6 +1075,24 @@ flash reports remain the evidence pair. The staged VM must verify
 the cross-group transition, alarm restoration, and both reports before
 an attended hardware retry.
 
+Release `2da2929511921f20` reached `apple-wak-entered` in the second RTC
+group. The preceding EHCI PCI recovery and SCI route/readback completed.
+There was no wake-routine return marker or final report. The marker
+precedes the native wake routine, including its hardware admission
+checks, so the exact internal stopping point remains unverified.
+The startup report verified and the flash allocation check passed with
+267 files.
+
+Ubuntu initially refused RTC cleanup because its preboot alarm cache
+showed 16 seconds while SrvrOS read the prior trial's verified 37-second
+marker from hardware. The archived prior and current plans reconcile
+the current 57-second marker without relaxing the collector's normal
+ownership checks. The old disabled-alarm ioctl updated Linux's cache
+without programming CMOS. The collector now programs the original
+non-imminent alarm and immediately disables it through the kernel RTC
+driver. The original inactive alarm and known-good boot entry were
+restored.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a
