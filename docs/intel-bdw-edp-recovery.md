@@ -677,9 +677,9 @@ cross-checked with i915. [Intel Broadwell Display PRM](https://xorg.freedesktop.
 [i915 CRC sources](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/display/intel_pipe_crc.c) ·
 [i915 CRC-done interrupt setup](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/i915_irq.c).
 
-### GPU-only translation census with the panel active
+### Live translation census with the panel active
 
-The exact Air eDP baseline also surveys GGTT indices `[65536, 1048576)`
+The original Air eDP baseline surveyed GGTT indices `[65536, 1048576)`
 after the inherited CRC check, before leaving the pre-init kernel root.
 The CPU aperture ends at index 65536. The separate table aperture exposes
 the remaining words without mapping the targets. The test keeps PCI Command
@@ -699,6 +699,18 @@ allocator. The first candidate must keep both backings pinned through
 translation invalidation and exact rollback under the same owner. The
 current post-reset trial still refuses occupied entries. [Air result](machines/macbookair7-2-current.md#current-air72-work-on-pr-301)
 · [i915 GGTT reservation and initialization](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/gt/intel_ggtt.c#L785-L849)
+
+The current baseline surveys all 1,048,576 entries in one original display
+lifetime under the same two-second census limit. It tests existing 6 MiB
+spans at GPU offsets `0x03040000` and `0x03640000`. These exclude the
+inherited fence, the EFI command pages, slots 12291 and 12292, and the
+firmware blitter marker. The test checks every expected PTE in each span
+against the inherited low-address layout. It also counts present entries
+outside each span with a matching low physical page address, even if the
+upper address or PTE attributes differ. A possible alias is enough to
+reject the layout. A whole-table match establishes only the observed
+GGTT layout. Ownership of the backing and the retirement of outstanding
+GPU and display accesses still need live proof before any writes.
 
 The occupied driver-range transaction uses an exact loan at slot 16385.
 The checked original word must encode the pinned first framebuffer page.

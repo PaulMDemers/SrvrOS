@@ -55,6 +55,32 @@ bool intel_bdw_edp_baseline(const struct bdw_edp_baseline_io *, struct bdw_edp_b
 bool intel_bdw_edp_baseline_same(const struct bdw_edp_baseline_report *,
                                  const struct bdw_edp_baseline_report *);
 
+struct bdw_edp_span_counts {
+    unsigned matches[2], outside_aliases[2];
+};
+
+/* Count observations for two adjacent, equal-sized spans of the inherited
+ * low-address linear PTE pattern. The caller validates the geometry and
+ * supplies each table entry once. This confers no ownership. */
+static inline void intel_bdw_edp_observe_span_pte(struct bdw_edp_span_counts *counts,
+                                                 uint64_t first_pte, unsigned first, unsigned pages,
+                                                 unsigned slot, uint64_t word)
+{
+    if (slot >= first && slot < first + 2 * pages && word == first_pte + slot * 4096ull)
+        ++counts->matches[(slot - first) / pages];
+
+    const uint64_t span_bytes = pages * 4096ull;
+    const uint64_t base = (first_pte & ~4095ull) + first * 4096ull;
+    /* Overcount a possible alias if only its low address agrees. */
+    const uint64_t address = word & 0xfffff000ull;
+    if (!(word & 1u) || address < base || address >= base + 2 * span_bytes)
+        return;
+    const unsigned span = (address - base) / span_bytes;
+    const unsigned span_first = first + span * pages;
+    if (slot < span_first || slot >= span_first + pages)
+        ++counts->outside_aliases[span];
+}
+
 #ifdef SRVROS_INTEL_EDP_BASELINE
 bool intel_edp_baseline_probe(bool *retained, bool display_cycle, bool flr_preflight,
                              bool dark_well, bool pci_hold, bool dark_pwm, bool dark_pps, bool live_ggtt);

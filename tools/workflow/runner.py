@@ -383,6 +383,8 @@ class Runner:
                         jobs=jobs, created_utc=now(),
                         hardware_acceptance='Review matching raw native chain, original lifetime retirement and offline integrity; no GPU grant inferred')
         if trial_profile in STOLEN_PREINIT:manifest['stolen_progress_version']=1
+        if trial_profile == EDP_BASELINE:
+            manifest['live_ggtt_version'] = 2
         if trial_profile=='intel-gt-flush-v59':
             from workflow.gt_range import FLUSH_RECEIPTS
             manifest.update(FLUSH_RECEIPTS)
@@ -768,6 +770,9 @@ class Runner:
                 raise ValueError('Missing independent page receipt for this stage')
             if 'owned_page_version' in manifest and native.get('owned_page',{}).get('v') != manifest['owned_page_version']:
                 raise ValueError('Missing target aperture guard evidence')
+            if 'live_ggtt_version' in manifest and native.get('diagnostic_complete'):
+                if native.get('live_ggtt', {}).get('survey', {}).get('v') != manifest['live_ggtt_version']:
+                    raise ValueError('Missing whole-table live scanout census')
             native_complete = bool(native['complete'] and native['native_complete'])
             diagnostic_complete = bool(((manifest['profile'] in STOLEN_WIRES and native.get('diagnostic_stolen')) or (manifest['profile']=='intel-bcs-context-v46' and native.get('diagnostic_context')) or (manifest['profile']=='intel-gt-arena-v45' and native.get('diagnostic_arena')) or (manifest['profile']=='intel-gt-memory-v44' and native.get('diagnostic_memory')) or (manifest['profile']=='intel-gt-range-v56' and native.get('diagnostic_range')) or (manifest['profile']=='intel-gt-primary-v57' and native.get('diagnostic_primary')) or (manifest['profile']=='intel-gt-aux-v58' and native.get('diagnostic_aux')) or (manifest['profile']=='intel-gt-flush-v59' and native.get('diagnostic_flush')) or (manifest['profile']=='intel-gt-seconds-v42' and native.get('diagnostic_seconds')) or (manifest['profile']=='intel-gt-practical-v43' and native.get('diagnostic_practical'))) and native.get('diagnostic_complete'))
             if manifest['profile'] in (*EDP_PROFILES, PREPARE_GAM):
@@ -960,6 +965,8 @@ class Runner:
                 record['dark_census'] = report['native']['dark_census']
             if 'live_ggtt' in report['native']:
                 record['live_ggtt'] = report['native']['live_ggtt']
+                if record['live_ggtt']['survey']['v'] == 2:
+                    record['status'] = 'EDP_LIVE_SCANOUT_CENSUS_COMPLETE'
             if 'pwm' in report['native']:
                 record['pwm'] = report['native']['pwm']
             if 'pps' in report['native']:
@@ -974,6 +981,8 @@ class Runner:
                       EDP_PCI_HOLD: 'PCI decode cycled with the framebuffer and backing pinned',
                       EDP_DARK_PWM: 'original PWM restored with the panel off',
                       EDP_DARK_PPS: 'original panel timings restored after T12'}[manifest['profile']]
+            if record['status'] == 'EDP_LIVE_SCANOUT_CENSUS_COMPLETE':
+                status = 'live scanout census complete; native ownership pending'
             self.finish(directory, state, 'DIAGNOSED', status=status, diagnostic_sha256=sha(directory/'diagnostic.json'))
             return record
         native=report['native'];s=native['summary'];b=native['binding'];w=native['entry']['wake']['summary']

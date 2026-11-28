@@ -53,6 +53,9 @@ PPS_ROWS = ("intel-edp-pps", "intel-edp-pps-word")
 DARK_CENSUS_STOPS = ("complete", "owner", "geometry", "clock", "cache", "map", "alias", "read", "retire")
 DARK_CENSUS_ALIAS = ("alias_phase alias_reason alias_level alias_checked alias_detail "
                      "alias_pages alias_leaves alias_pat alias_flags alias_sizes").split()
+SCANOUT_SPANS = (12352, 13888)
+SCANOUT_PAGES = 1536
+LIVE_GGTT_V2 = "first_pte span0 span1 matches0 matches1 aliases0 aliases1".split()
 
 
 def recipe(command, *, cycle=False, flr=False, dark_well=False, pci_hold=False, dark_pwm=False, dark_pps=False):
@@ -93,6 +96,10 @@ def rows_of(text):
                 keys.append("stop")
             if row["v"] == 3:
                 keys.extend(DARK_CENSUS_ALIAS)
+        if name == "intel-edp-live-ggtt":
+            versions = (1, 2)
+            if row["v"] == 2:
+                keys.extend(LIVE_GGTT_V2)
         if row.keys() != set(keys) or row["v"] not in versions or any(v >= 1 << 64 for v in row.values()):
             raise ValueError("Unsupported eDP row")
         rows[name].append(row)
@@ -403,7 +410,7 @@ def dark_census_result(rows, points, hold, pixels, *, native):
     return report
 
 
-def live_ggtt_result(rows, baseline, reference, *, native, cycle):
+def live_ggtt_result(rows, baseline, reference, *, native, cycle, backing=None):
     if not rows:
         return None
     if cycle or len(rows) != 1:
@@ -413,8 +420,10 @@ def live_ggtt_result(rows, baseline, reference, *, native, cycle):
     begin, end, stop = (s[k] for k in ("begin_us", "end_us", "stop"))
     maps, retired = s["maps"], s["retired"]
     frames = tuple(s[k] for k in ("frame0", "frame1"))
-    if ((first, end_slot) != (65536, 1048576) or s["pte_writes"] or
-            (not begin and any(v for k, v in s.items() if k not in ("v", "first", "end_slot"))) or
+    first_expected = 0 if s["v"] == 2 else 65536
+    geometry = ("v", "first", "end_slot", "span0", "span1")
+    if ((first, end_slot) != (first_expected, 1048576) or s["pte_writes"] or
+            (not begin and any(v for k, v in s.items() if k not in geometry)) or
             (begin and (not native or end < begin or bool(s["complete"]) != (stop == 0))) or
             s["complete"] > 1 or stop >= len(DARK_CENSUS_STOPS) or
             not 0 <= maps - retired <= 1 or (stop == 8) != (maps != retired) or
@@ -429,8 +438,32 @@ def live_ggtt_result(rows, baseline, reference, *, native, cycle):
     if s["complete"] and (not baseline or count != end_slot - first or not 0 < end - begin < 2000000 or
                           not 0 < delta <= 240 or s["backing"] != reference or not reference):
         raise ValueError("Incomplete live GGTT coverage or display verification")
-    return dict(survey=s, stop=DARK_CENSUS_STOPS[stop] if begin else "before-survey",
-                frame_delta=delta if s["complete"] else None, write_authority=False)
+    report = dict(survey=s, stop=DARK_CENSUS_STOPS[stop] if begin else "before-survey",
+                  frame_delta=delta if s["complete"] else None, write_authority=False)
+    if s["v"] == 2:
+        if (s["span0"], s["span1"]) != SCANOUT_SPANS or (count and not s["first_pte"]):
+            raise ValueError("Invalid scanout span geometry")
+        if s["first_pte"]:
+            b = backing["summary"] if backing else None
+            if (not b or not backing["observation_complete"] or b["ggtt_bytes"] != 0x800000 or
+                    s["first_pte"] != b["stolen_base"] + 4097 or
+                    any(word["first"] != s["first_pte"] for word in backing["rows"]["sample"]) or
+                    (s["first_pte"] & ~4095) + (s["span1"] + SCANOUT_PAGES) * 4096 > b["stolen_end"]):
+                raise ValueError("Live scanout spans detached from backing observation")
+        spans = []
+        for i, slot in enumerate(SCANOUT_SPANS):
+            seen = max(0, min(SCANOUT_PAGES, count - slot))
+            if s[f"matches{i}"] > seen or s[f"aliases{i}"] > count - seen:
+                raise ValueError("Impossible live scanout span counts")
+            spans.append(dict(slot=slot, pages=SCANOUT_PAGES, matches=s[f"matches{i}"],
+                              outside_aliases=s[f"aliases{i}"]))
+        if (sum(span["matches"] + span["outside_aliases"] for span in spans) +
+                s["empty"] + s["framebuffer_aliases"] > count):
+            raise ValueError("Overlapping live census categories")
+        report["scanout_spans"] = spans
+        report["layout_matches"] = bool(s["complete"] and all(
+            span["matches"] == span["pages"] and not span["outside_aliases"] for span in spans))
+    return report
 
 
 def pci_hold_result(rows, *, native, display):
@@ -681,8 +714,10 @@ def result(text, *, native=True, cycle=False, flr=False, dark_well=False, pci_ho
         raise ValueError("Incomplete eDP terminal record")
     if not native and any(r["writes"] or r["restored"] for r in windows):
         raise ValueError("VM eDP access reached CRC writes")
+    live_rows = rows.pop("intel-edp-live-ggtt")
+    new_census = any(row["v"] == 2 for row in live_rows)
+    backing = backing_result(text) if complete or (new_census and native) else None
     if complete:
-        backing = backing_result(text)
         if not native or not backing or not backing["observation_complete"]:
             raise ValueError("Missing native framebuffer observation")
         b = backing["summary"]
@@ -690,10 +725,11 @@ def result(text, *, native=True, cycle=False, flr=False, dark_well=False, pci_ho
             raise ValueError("Unexpected eDP framebuffer geometry")
     if not cycle:
         del rows["intel-edp-cycle"]  # Keep the original parser receipt shape.
-    live_ggtt = live_ggtt_result(rows.pop("intel-edp-live-ggtt"), complete, windows[-1]["hash"],
-                                native=native, cycle=cycle)
+    live_ggtt = live_ggtt_result(live_rows, complete, windows[-1]["hash"],
+                                native=native, cycle=cycle, backing=backing)
+    diagnostic_complete = complete and (not new_census or live_ggtt["survey"]["complete"] == 1)
     report = dict(version=1, complete=complete, native_complete=False, pattern_repeated=repeat,
-                  well_cycle=well_cycle, cycle_preflight=preflight, diagnostic_complete=complete,
+                  well_cycle=well_cycle, cycle_preflight=preflight, diagnostic_complete=diagnostic_complete,
                   retained=retained, rows=rows)
     if live_ggtt is not None:
         report["live_ggtt"] = live_ggtt

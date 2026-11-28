@@ -423,6 +423,28 @@ static void test_pps(void)
     assert(r.retained && r.writes == 1 && r.program_us >= 25000);
 }
 
+static void test_live_span_counts(void)
+{
+    const unsigned first = 12352, pages = 1536, second = first + pages;
+    const uint64_t pte = 0x8c001001, second_pte = pte + second * 4096ull;
+    struct bdw_edp_span_counts counts = {0};
+    for (unsigned slot = 0; slot < 1048576; ++slot) {
+        uint64_t word = slot < 16383 ? pte + slot * 4096ull : pte;
+        intel_bdw_edp_observe_span_pte(&counts, pte, first, pages, slot, word);
+    }
+    assert(counts.matches[0] == pages && counts.matches[1] == pages);
+    assert(!counts.outside_aliases[0] && !counts.outside_aliases[1]);
+
+    counts = (struct bdw_edp_span_counts){0};
+    intel_bdw_edp_observe_span_pte(&counts, pte, first, pages, first, second_pte);
+    intel_bdw_edp_observe_span_pte(&counts, pte, first, pages, second, second_pte | 2u);
+    intel_bdw_edp_observe_span_pte(&counts, pte, first, pages, 0, second_pte & ~1ull);
+    intel_bdw_edp_observe_span_pte(&counts, pte, first, pages, 16385, second_pte + (1ull << 32));
+    intel_bdw_edp_observe_span_pte(&counts, pte, first, pages, second + pages, second_pte + pages * 4096ull);
+    assert(!counts.matches[0] && !counts.matches[1]);
+    assert(!counts.outside_aliases[0] && counts.outside_aliases[1] == 2);
+}
+
 int main(void)
 {
     struct fixture f = {0};
@@ -464,6 +486,7 @@ int main(void)
     test_platform();
     test_pwm();
     test_pps();
-    puts("Broadwell eDP baseline: CRC freshness, PHY, display-well request and exact rollback passed");
+    test_live_span_counts();
+    puts("Broadwell eDP baseline: CRC, PHY, display well, rollback and scanout census passed");
     return 0;
 }

@@ -143,6 +143,38 @@ class EdpBaseline(unittest.TestCase):
                        zero_start=65540, framebuffer_aliases=464, frame1=0, backing=0)
         self.assertEqual(live_ggtt_result([stopped], True, 123, native=True, cycle=False)["stop"], "clock")
 
+    def test_full_live_ggtt_census_checks_scanout_backing_and_outside_aliases(self):
+        live = dict(v=2, first=0, end_slot=1048576, complete=1, entries=1048576,
+                    empty=0, first_empty=0, zero_start=0, zero_pages=0,
+                    framebuffer_aliases=1032194, maps=2048, retired=2048, begin_us=100,
+                    end_us=800000, command=0x900007, stop=0, frame0=30, frame1=74,
+                    backing=123, pte_writes=0, first_pte=0x8c001001, span0=12352,
+                    span1=13888, matches0=1536, matches1=1536, aliases0=0, aliases1=0)
+        backing = dict(observation_complete=True,
+                       summary=dict(stolen_base=0x8c000000, stolen_end=0x90000000, ggtt_bytes=0x800000),
+                       rows=dict(sample=[dict(first=live["first_pte"])] * 2))
+        line = "intel-edp-live-ggtt: " + " ".join(f"{k}={v}" for k, v in live.items())
+        self.assertEqual(rows_of(line)["intel-edp-live-ggtt"], [live])
+
+        def verify(row):
+            return live_ggtt_result([row], True, 123, native=True, cycle=False, backing=backing)
+
+        qualified = verify(live)
+        self.assertTrue(qualified["layout_matches"])
+        self.assertFalse(qualified["write_authority"])
+        for change in (dict(matches0=1535), dict(aliases0=1), dict(aliases1=1)):
+            with self.subTest(change=change):
+                self.assertFalse(verify(dict(live, **change))["layout_matches"])
+        for change in (dict(span1=12352), dict(first_pte=0x8c002001), dict(matches0=1537),
+                       dict(aliases0=1048576), dict(maps=2047), dict(first=65536), dict(pte_writes=1)):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                verify(dict(live, **change))
+        partial = dict(live, complete=0, stop=3, entries=512, maps=1, retired=1,
+                       framebuffer_aliases=1, matches0=0, matches1=0)
+        self.assertFalse(verify(partial)["layout_matches"])
+        with self.assertRaises(ValueError):
+            verify(dict(partial, matches0=1))
+
     def test_dark_rc6_receipt(self):
         hold = dict(v=4, samples=5, writes=4, elapsed_us=204000, settle_us=250)
         first = dict(seq=0, begin_us=260, end_us=270, core=0, residency=0xffffffff, wake_ack=0)
