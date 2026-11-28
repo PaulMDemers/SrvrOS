@@ -26,6 +26,15 @@ The EFI failure receipt retry starts at `9456ef50` with integration baseline
 rehearsal on PR567. The kernel probe, Pipe A and protected-slot gates remain
 the v19 path. PR301 at `6eca24c2` owns the separate Broadwell WiDi hold.
 
+The [native v21 retry](../intel-hsw-tearfree.md#native-efi-failure-receipt-result)
+verified phase `0a` (`protocol-inventory`), code `06` (`receipt-full`) and
+zero EFI status on `99f70097` / `39691bdf58e61531`. The 4 KiB encoder ran
+out of room during protocol inventory. Provider discovery and firmware
+exclusion remain open. The matching SrvrOS session repeated the zero-write
+completion-page refusal. Pipe A advanced one frame, the protected slots stayed
+untouched and all seven aliases retired. The archived receipts, USB filesystem,
+Ubuntu return and installed recovery verified.
+
 Branch `device/macbookair6-1/tearfree` starts at main `dc4a48d3`.
 The live Ubuntu inventory reports Haswell `8086:0a26` revision 09,
 Apple subsystem `106b:011a`, and one connected 1366×768 eDP panel under

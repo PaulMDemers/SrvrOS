@@ -1303,3 +1303,21 @@ archived trials. OVMF uses a separate failure fixture to drive the production
 writer through GRUB with `LocateHandleBuffer` returning `EFI_DEVICE_ERROR`.
 The native release contains the original inventory with the new failure
 reporting and the same completion-page kernel gate.
+
+###### Native EFI failure receipt result
+
+Release `39691bdf58e61531` from `99f70097` produced a valid v2 receipt
+with the matching release, nonce and CRC32. The raw failure row was
+`unavailable 0a 06 0000000000000000`. This identifies receipt exhaustion
+while emitting the protocol inventory. EFI returned the diagnostic to
+GRUB and proceeded to SrvrOS. The producer discarded the partial rows, so
+the protocol set, provider identity and required encoded size are unknown.
+The 4 KiB limit and firmware exclusion gate still apply.
+
+The matching kernel session `session-0006615d388b171d-00` completed and
+replayed from archive. Pipe A advanced from frame 924 to 925, and GGTT
+slots 4096 and 16385 stayed untouched. All seven forcewake, engine and
+status-routing aliases retired. Forcewake ACK cleared in 4 µs. The kernel
+recorded zero engine-hold attempts and zero CPU-page initialization,
+PTE or PGA writes. Ubuntu returned with its one-shot consumed, and the
+installed recovery and offline exFAT checks verified.
