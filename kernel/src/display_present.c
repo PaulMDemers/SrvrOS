@@ -10,13 +10,14 @@
 
 static struct limine_framebuffer *staging, *inherited;
 static const struct display_present_backend *backend;
+static struct display_access_token inherited_exclusion;
 static struct limine_framebuffer switched;
 static uint64_t switched_physical, switched_frames;
 static const uint32_t presets[][2] = {{1024,768},{1280,800},{1440,900},
     {1920,1080},{2560,1440},{2880,1800}};
 
 static void restore_staging(void) {
-    console_set_graphics_framebuffer(NULL);
+    if (!inherited_exclusion.epoch) console_set_graphics_framebuffer(NULL);
     staging = inherited;
     if (switched_physical) pmm_free_frame_range(switched_physical, switched_frames);
     switched_physical = switched_frames = 0;
@@ -65,11 +66,58 @@ bool display_present_prepare(struct limine_framebuffer *fb,
     bool ok=display_present_prepare_inner(fb, candidate);
     display_access_leave();return ok;
 }
-bool display_present_available(void) { return backend && !poisoned && backend->available(); }
+bool display_present_prepare_owned(struct limine_framebuffer *fb,
+    const struct display_present_backend *candidate, const struct display_access_token *display) {
+    if (backend || !candidate || candidate->use_inherited_staging || candidate->configure ||
+        !display_access_pinned(display)) return false;
+    struct display_access_token token = *display;
+    if (!display_access_pin(&token)) return false;
+    if (!display_present_prepare_inner(fb, candidate)) {
+        (void)display_access_unpin(&token);
+        return false;
+    }
+    inherited_exclusion = token;
+    if (display_access_pinned(&token)) return true;
+    poisoned = true;
+    return false;
+}
+
+bool display_present_unprepare_owned(const struct display_access_token *display) {
+    if (!display || !inherited_exclusion.epoch || display->epoch != inherited_exclusion.epoch ||
+        display->owner != inherited_exclusion.owner || owner || busy || poisoned ||
+        !display_access_pinned(&inherited_exclusion) || backend->active() ||
+        !display_access_unpin(&inherited_exclusion)) return false;
+    inherited_exclusion = (struct display_access_token){0};
+    backend = NULL;
+    staging = inherited = NULL;
+    return true;
+}
+
+static bool owned_backend_held(void) {
+    return inherited_exclusion.epoch && display_access_pinned(&inherited_exclusion);
+}
+static bool backend_scope_live(void) {
+    return !inherited_exclusion.epoch || owned_backend_held();
+}
+bool display_present_available(void) {
+    return backend && !poisoned && backend_scope_live() && backend->available();
+}
 bool display_mode_switch_available(void) { return display_present_available() && backend->configure; }
 bool display_present_info_available(void) { return !busy && !poisoned; }
-bool display_present_active(void) { return owner && !busy && !poisoned && backend->active(); }
-bool display_present_can_write(uint64_t pid) { return display_access_allowed() && !busy && !poisoned && (!owner || (pid && pid == owner)); }
+bool display_present_active(void) { return owner && !busy && display_present_available() && backend->active(); }
+bool display_present_can_mute(uint64_t pid) {
+    return !busy && !poisoned && (!owner || pid == owner) &&
+        (inherited_exclusion.epoch ? owned_backend_held() : display_access_allowed());
+}
+struct limine_framebuffer *display_present_owned_staging(uint64_t pid) {
+    if (!pid || pid != owner || !switched_physical || !owned_backend_held() || busy || poisoned)
+        return NULL;
+    return &switched;
+}
+bool display_present_can_write(uint64_t pid) {
+    if (inherited_exclusion.epoch) return display_present_owned_staging(pid) != NULL;
+    return display_present_can_mute(pid);
+}
 
 /* The scheduler I/O gate prevents owner cancellation during backend work. Every
  * checkpoint restores the scheduler-recorded CR3; reentrant display operations
@@ -107,7 +155,7 @@ static void install_staging(const struct limine_framebuffer *next,
     switched_physical = physical;
     switched_frames = frames;
     staging = &switched;
-    console_set_graphics_framebuffer(staging);
+    if (!inherited_exclusion.epoch) console_set_graphics_framebuffer(staging);
 }
 static bool operation_inner(uint64_t pid, unsigned op) {
     struct present_service service = {.window=service_window_begin()};
@@ -124,30 +172,31 @@ static bool operation_inner(uint64_t pid, unsigned op) {
         uint64_t physical = 0, frames = 0;
         if (backend->use_inherited_staging || allocate_staging(&service, &next,
                 &physical, &frames, inherited->width, inherited->height)) {
-            ok = backend->begin();
+            if (backend_scope_live()) ok = backend->begin();
             if (ok) {
                 if (physical) install_staging(&next, physical, frames);
                 owner = pid;
             } else {
                 if (physical) pmm_free_frame_range(physical, frames);
-                if (!backend->available()) poisoned = true;
+                if (!backend_scope_live() || !backend->available()) poisoned = true;
             }
         }
     } else if (op == 1) {
         if (backend->use_inherited_staging || staging != inherited) {
             ok = backend->frame(staging->address, staging->pitch);
             if (!ok) {
-                if (!backend->available()) poisoned = true;
+                if (!backend_scope_live() || !backend->available()) poisoned = true;
                 else restore_staging();
             }
         }
     } else {
         ok = backend->end();
-        if (ok) { restore_staging(); owner = 0;
+        if (ok && backend_scope_live()) { restore_staging(); owner = 0;
             if (backend->configure)
                 (void)backend->configure((uint32_t)inherited->width, (uint32_t)inherited->height);
         } else poisoned = true;
     }
+    if (!backend_scope_live()) { poisoned = true; ok = false; }
     if (backend->set_checkpoint) backend->set_checkpoint(NULL, NULL);
     if (service.previous != service.kernel) vmm_switch_address_space(service.previous);
     busy = false;
@@ -200,18 +249,21 @@ done:
     return ok;
 }
 static bool operation(uint64_t pid, unsigned op) {
+    if (inherited_exclusion.epoch) return owned_backend_held() && operation_inner(pid, op);
     if (!display_access_enter()) return false;
     bool ok=operation_inner(pid,op);
     display_access_leave();
     return ok;
 }
 bool display_mode_set(uint64_t pid,uint64_t index) {
+    if (inherited_exclusion.epoch)
+        return owned_backend_held() && display_mode_set_inner(pid, index);
     if (!display_access_enter()) return false;
     bool ok=display_mode_set_inner(pid,index);
     display_access_leave();
     return ok;
 }
-bool display_present_handoff_idle(void) {return !owner && !busy && !poisoned;}
+bool display_present_handoff_idle(void) {return !inherited_exclusion.epoch && !owner && !busy && !poisoned;}
 bool display_present_begin(uint64_t pid) { return operation(pid, 0); }
 bool display_present_frame(uint64_t pid) { return operation(pid, 1); }
 bool display_present_end(uint64_t pid) {
@@ -223,7 +275,7 @@ bool display_present_end(uint64_t pid) {
 void display_present_release(uint64_t pid) { if (pid && owner == pid) (void)display_present_end(pid); }
 
 void display_present_damage(uint64_t x, uint64_t y, uint64_t width, uint64_t height) {
-    if (!display_access_allowed() || !owner || busy || poisoned || !backend->damage || !width || !height ||
+    if (!owner || !display_present_can_write(owner) || !backend->damage || !width || !height ||
         x >= staging->width || y >= staging->height) return;
     if (width > staging->width - x) width = staging->width - x;
     if (height > staging->height - y) height = staging->height - y;

@@ -5721,6 +5721,17 @@ $(SCANOUT_GUEST_DIR)/%.o: %.c $(KERNEL_HEADERS) $(USER_SYSROOT_HEADERS) $(ZIG)
 $(SCANOUT_GUEST_DIR)/ownedpage: $(SCANOUT_GUEST_OBJECTS) $(USER_CRT0_OBJ) $(USER_LIB_A) userspace/app.ld
 	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) $(SCANOUT_GUEST_OBJECTS) $(USER_LIB_A) -o $@
 
+$(SCANOUT_GUEST_DIR)/tools/test_display_present.o $(SCANOUT_GUEST_DIR)/tools/test_console.o: private USER_CFLAGS += -I$(LIMINE_PROTOCOL_DIR)/include
+$(SCANOUT_GUEST_DIR)/tools/test_display_present.o: kernel/src/display_present.c $(LIMINE_PROTOCOL_DIR)/.ready
+$(SCANOUT_GUEST_DIR)/tools/test_console.o: kernel/src/console.c $(LIMINE_PROTOCOL_DIR)/.ready
+$(SCANOUT_GUEST_DIR)/presentstage: $(SCANOUT_GUEST_DIR)/tools/test_display_present.o $(SCANOUT_GUEST_DIR)/kernel/src/display_access.o $(USER_CRT0_OBJ) $(USER_LIB_A) userspace/app.ld
+	$(LD) $(USER_APP_LDFLAGS) $(filter %.o %.a,$^) -o $@
+$(SCANOUT_GUEST_DIR)/presentconsole: $(SCANOUT_GUEST_DIR)/tools/test_console.o $(SCANOUT_GUEST_DIR)/kernel/src/display_access.o $(USER_CRT0_OBJ) $(USER_LIB_A) userspace/app.ld
+	$(LD) $(USER_APP_LDFLAGS) $(filter %.o %.a,$^) -o $@
+.PHONY: smoke-owned-presentation
+smoke-owned-presentation: $(SCANOUT_GUEST_DIR)/presentstage $(SCANOUT_GUEST_DIR)/presentconsole $(KERNEL) $(USER_INIT) $(LIMINE_DIR)/.ready
+	$(PYTHON) tools/scanout_owned_page_smoke.py --qemu $(QEMU) --presentation
+
 .PHONY: smoke-scanout-owned-page
 smoke-scanout-owned-page: $(SCANOUT_GUEST_DIR)/ownedpage $(KERNEL) $(USER_INIT) $(LIMINE_DIR)/.ready
 	$(PYTHON) tools/scanout_owned_page_smoke.py --qemu $(QEMU)

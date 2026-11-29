@@ -36,12 +36,20 @@ the backend controls scanout, confirms old-buffer retirement and restores the
 inherited display. Clean recovery returns the desktop to inherited staging.
 Uncertain restoration retains the lease and staging and blocks further writes.
 
-The Broadwell driver still needs independent hardware ownership. Its current
-range transactions pin a display exclusion that blocks all console and desktop
-graphics calls. For ordinary presentation, the driver needs persistent ownership
-of the device, translations and backing while the compositor can write its
-private staging. Keep inherited-aperture writes excluded during the active
-native lease. Console recovery can resume after verified restoration. See the
+An already pinned device owner can register a fixed-mode backend against its
+live display token. The presenter holds a separate pin while registered.
+Pixel, fill and upload syscalls carry the caller PID to the final write. With
+the inherited gate closed, those calls resolve the active owner's private
+staging directly while text and ordinary framebuffer writes stay blocked.
+The backend copies from that private RAM during submission. Console mute
+bookkeeping can retire the desktop without releasing the inherited gate.
+If the token fails or restoration is uncertain, staging remains pinned and
+further rendering is refused. The device owner can remove a clean, idle
+registration after restoration, then retire its own hardware obligations.
+
+Registering this backend requires the device driver to establish ownership of
+the original display, new translations and their backing throughout the lease.
+The Air's native range grant remains pending. See the
 [Air7,2 roadmap](intel-tearfree-roadmap.md).
 
 ## Verification and next stages

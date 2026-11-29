@@ -23,6 +23,7 @@
 #include <srvros/block.h>
 #include <srvros/console.h>
 #include <srvros/display_present.h>
+#include <srvros/display_access.h>
 #include <srvros/exfat.h>
 #include <srvros/gui.h>
 #include <srvros/heap.h>
@@ -2527,9 +2528,9 @@ static int64_t syscall_gfx_mode_set(uint64_t index) {
     return display_mode_set(pid,index) ? 0 : -1;
 }
 
-static bool gfx_write_allowed(void) {
+static uint64_t gfx_writer_pid(void) {
     struct process *p = process_current();
-    return display_present_can_write(p ? process_pid(p) : 0);
+    return p ? process_pid(p) : 0;
 }
 static int64_t syscall_gfx_present(unsigned operation) {
     struct process *p = process_current();
@@ -2542,14 +2543,15 @@ static int64_t syscall_gfx_present(unsigned operation) {
 }
 
 static int64_t syscall_gfx_put_pixel(uint64_t x, uint64_t y, uint32_t rgb) {
-    if (!gfx_write_allowed()) return -1;
+    uint64_t pid = gfx_writer_pid();
+    if (!display_present_can_write(pid)) return -1;
     uint64_t previous = vmm_current_address_space();
     uint64_t kernel = vmm_kernel_address_space();
     bool ok;
     if (kernel != 0 && previous != kernel) {
         vmm_switch_address_space(kernel);
     }
-    ok = console_put_pixel(x, y, rgb);
+    ok = console_put_pixel_for(pid, x, y, rgb);
     if (kernel != 0 && previous != kernel) {
         vmm_switch_address_space(previous);
     }
@@ -2557,14 +2559,15 @@ static int64_t syscall_gfx_put_pixel(uint64_t x, uint64_t y, uint32_t rgb) {
 }
 
 static int64_t syscall_gfx_fill_rect(uint64_t x, uint64_t y, uint64_t width, uint64_t height, uint32_t rgb) {
-    if (!gfx_write_allowed()) return -1;
+    uint64_t pid = gfx_writer_pid();
+    if (!display_present_can_write(pid)) return -1;
     uint64_t previous = vmm_current_address_space();
     uint64_t kernel = vmm_kernel_address_space();
     bool ok;
     if (kernel != 0 && previous != kernel) {
         vmm_switch_address_space(kernel);
     }
-    ok = console_fill_rectangle(x, y, width, height, rgb);
+    ok = console_fill_rectangle_for(pid, x, y, width, height, rgb);
     if (kernel != 0 && previous != kernel) {
         vmm_switch_address_space(previous);
     }
@@ -2605,7 +2608,8 @@ static int64_t syscall_gfx_blit_copy_impl(struct srv_gfx_blit_rect request, uint
     }
 
     for (uint64_t row = 0; row < height; row += chunk_rows) {
-        if (!gfx_write_allowed()) { kfree(copy); return -1; }
+        uint64_t pid = gfx_writer_pid();
+        if (!display_present_can_write(pid)) { kfree(copy); return -1; }
         uint64_t rows = height - row;
         if (rows > chunk_rows) {
             rows = chunk_rows;
@@ -2624,7 +2628,7 @@ static int64_t syscall_gfx_blit_copy_impl(struct srv_gfx_blit_rect request, uint
         if (kernel != 0 && previous != kernel) {
             vmm_switch_address_space(kernel);
         }
-        ok = console_blit_rgb_scaled(x, y + row * scale, width, rows, copy, width, scale);
+        ok = console_blit_rgb_scaled_for(pid, x, y + row * scale, width, rows, copy, width, scale);
         if (kernel != 0 && previous != kernel) {
             vmm_switch_address_space(previous);
         }
@@ -2664,7 +2668,9 @@ static int64_t syscall_gfx_console_mute(uint64_t muted) {
     if (process == NULL) {
         return -1;
     }
-    console_set_framebuffer_muted_owner(process_pid(process), muted != 0);
+    uint64_t pid = process_pid(process);
+    if (muted && !display_access_allowed() && !gui_server_is_owner(pid)) return -1;
+    console_set_framebuffer_muted_owner(pid, muted != 0);
     return 0;
 }
 

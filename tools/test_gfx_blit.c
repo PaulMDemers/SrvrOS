@@ -30,7 +30,8 @@ void kfree(void *ptr) { free(ptr); }
 uint64_t vmm_current_address_space(void) { return address_space; }
 uint64_t vmm_kernel_address_space(void) { return 11; }
 void vmm_switch_address_space(uint64_t space) { address_space=space; }
-bool console_blit_rgb_scaled(uint64_t x,uint64_t y,uint64_t w,uint64_t h,const uint32_t *copy,uint64_t stride,uint64_t scale) {
+bool console_blit_rgb_scaled_for(uint64_t pid,uint64_t x,uint64_t y,uint64_t w,uint64_t h,const uint32_t *copy,uint64_t stride,uint64_t scale) {
+    assert(pid == (have_process ? 7 : 0));
     assert(address_space==11 && x==request.source.x && y==request.source.y+rows_done*scale);
     assert(w==request.source.width && stride==w && scale==request.scale);
     for(uint64_t row=0;row<h;row++) for(uint64_t col=0;col<w;col++)

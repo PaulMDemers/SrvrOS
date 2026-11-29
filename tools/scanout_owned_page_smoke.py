@@ -18,7 +18,7 @@ BUILD = ROOT / 'build'
 FIXTURE = BUILD / 'tests/scanout-guest'
 
 
-def make_iso(directory, program="ownedpage"):
+def make_iso(directory, programs):
     tree = directory / 'tree'
     boot = tree / 'boot'
     config = boot / 'limine'
@@ -33,7 +33,8 @@ def make_iso(directory, program="ownedpage"):
         '    module_path: boot():/boot/initramfs.tar\n    module_string: initramfs\n')
     with tarfile.open(boot / 'initramfs.tar', 'w', format=tarfile.USTAR_FORMAT) as archive:
         archive.add(BUILD / 'userspace/init.elf', arcname='init')
-        archive.add(FIXTURE / program, arcname=program)
+        for program in programs:
+            archive.add(FIXTURE / program, arcname=program)
     iso = directory / 'owned-page.iso'
     subprocess.run(['xorriso', '-as', 'mkisofs', '-R', '-r', '-J', '-b',
                     'boot/limine/limine-bios-cd.bin', '-no-emul-boot', '-boot-load-size',
@@ -48,6 +49,7 @@ def main():
     fixture = parser.add_mutually_exclusive_group()
     fixture.add_argument('--blitter', action='store_true', help='Run the Broadwell command driver fixture')
     fixture.add_argument('--takeover', nargs='+', metavar='CASE', help='Run the Broadwell display takeover fixture')
+    fixture.add_argument('--presentation', action='store_true', help='Run the pinned CPU staging fixtures')
     args = parser.parse_args()
     program = 'blitter' if args.blitter else 'ownedpage'
     cases = [('', 'PASS Broadwell blitter driver (30 cases)'),
@@ -79,9 +81,16 @@ def main():
         program = 'edptakeover'
         cases = [(mode, f'PASS {mode}') for mode in args.takeover]
     log_name = {'blitter': 'blitter-serial.log', 'edptakeover': 'takeover-serial.log'}.get(program, 'serial.log')
+    commands = [(program, mode, expected) for mode, expected in cases]
+    if args.presentation:
+        commands = [
+            ('presentstage', '', 'display-present: PASS VirtIO lease, private fixed-mode staging, pinned owner, recovery and quarantine'),
+            ('presentconsole', '', 'console-host-test: PASS (95 glyphs, mixed case, ANSI, chunking, scroll, coalescing, guards, formats)'),
+        ]
+        log_name = 'presentation-serial.log'
     with tempfile.TemporaryDirectory(prefix='srvros-owned-page-') as temp:
         directory = Path(temp)
-        iso = make_iso(directory, program)
+        iso = make_iso(directory, dict.fromkeys(command[0] for command in commands))
         serial = directory / 'serial'
         cmd = [args.qemu, '-M', 'q35', '-m', '512', '-boot', 'd', '-cdrom', iso,
                '-display', 'none', '-monitor', 'none', '-nic', 'none', '-no-reboot',
@@ -98,13 +107,13 @@ def main():
                 log.write(boot)
                 if b'srv> ' not in boot:
                     raise RuntimeError('SrvrOS monitor did not start')
-                for mode, expected in cases:
+                for program, mode, expected in commands:
                     sock.sendall(f'run /{program} {mode}\n'.encode())
                     result = receive_run(sock, 25)
                     log.write(result)
                     if (expected.encode() not in result.splitlines() or
                             not re.search(rb'^run: pid=\d+ exited status=0\r?$', result, re.M)):
-                        raise RuntimeError(f'{mode} failed; see {log.name}')
+                        raise RuntimeError(f'{program} {mode} failed; see {log.name}')
                     print(expected, flush=True)
             finally:
                 proc.terminate()

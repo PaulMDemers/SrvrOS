@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 struct limine_framebuffer;
+struct display_access_token;
 
 /* One boot-selected backend with static lifetime. prepare() admits the
  * inherited framebuffer before desktop clients start. begin() preserves
@@ -29,6 +30,15 @@ struct display_present_backend {
 
 bool display_present_prepare(struct limine_framebuffer *framebuffer,
     const struct display_present_backend *backend);
+/* Register an already pinned device owner's fixed-mode backend. This takes
+ * a separate pin until clean unprepare and never opens the inherited gate. */
+bool display_present_prepare_owned(struct limine_framebuffer *framebuffer,
+    const struct display_present_backend *backend, const struct display_access_token *display);
+bool display_present_unprepare_owned(const struct display_access_token *display);
+/* Borrow only for the owner's immediate CPU write with IRQs excluded. */
+struct limine_framebuffer *display_present_owned_staging(uint64_t pid);
+/* Console mute bookkeeping can proceed with the inherited gate closed. */
+bool display_present_can_mute(uint64_t pid);
 /* Check after acquiring the boot exclusion lease; never cancel an owner. */
 bool display_present_handoff_idle(void);
 bool display_present_available(void);

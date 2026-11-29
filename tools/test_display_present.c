@@ -58,10 +58,12 @@ static const struct display_present_backend virtio_backend = {
     .set_checkpoint = virtio_gpu_present_set_checkpoint,
 };
 
+static const struct display_access_token *fault_on_frame;
 static bool fixed_frame(const void *address, uint64_t pitch) {
-    assert(graphics && address == graphics->address && address != pixels && pitch == 128);
+    assert(address == staging->address && address != pixels && pitch == 128);
     assert(*(const uint32_t *)address == 0x12345678 && pixels[0] == 0x76543210);
     bool ok = virtio_gpu_present_frame(address, pitch);
+    if (fault_on_frame) assert(!display_access_release(fault_on_frame,false));
     if (!ok) active = false;
     return ok;
 }
@@ -116,6 +118,59 @@ static void test_fixed_mode(struct limine_framebuffer *fb) {
     assert(!display_present_end(8) && !display_present_can_write(8));
     assert(switched_physical == retained && graphics->address == (void *)(uintptr_t)retained);
     assert(pixels[0] == 0x76543210 && retired_ranges == old_frees + 2);
+    free((void *)(uintptr_t)retained);
+}
+
+static void test_pinned_staging(struct limine_framebuffer *fb) {
+    /* Start a simulated boot with the direct-write backend reset. */
+    backend = NULL;
+    staging = inherited = graphics = NULL;
+    switched_physical = switched_frames = owner = 0;
+    poisoned = active = false;
+    frame_ok = end_ok = true;
+
+    struct display_access_token token;
+    assert(display_access_acquire(42,&token));
+    assert(!display_present_prepare_owned(fb,&fixed_backend,&token));
+    assert(display_access_pin(&token));
+    const struct display_access_token foreign = {token.epoch, 54};
+    assert(!display_present_prepare_owned(fb,&fixed_backend,&foreign));
+    assert(!display_present_prepare_owned(fb,&virtio_backend,&token));
+    assert(!display_present_prepare(fb,&fixed_backend));
+    assert(display_present_prepare_owned(fb,&fixed_backend,&token));
+    assert(display_present_available() && !display_present_handoff_idle());
+    assert(!display_present_can_write(7) && display_present_can_mute(7));
+    assert(display_present_begin(7) && !graphics && !display_access_allowed());
+    assert(!display_present_can_mute(8));
+    assert(!display_present_owned_staging(0) && !display_present_owned_staging(8));
+    struct limine_framebuffer *private = display_present_owned_staging(7);
+    assert(private && private->address != fb->address);
+    *(uint32_t *)private->address = 0x12345678;
+    assert(display_present_frame(7));
+    assert(!display_present_unprepare_owned(&token));
+    assert(display_access_unpin(&token));
+    assert(!display_access_release(&token,true));
+    assert(display_present_end(7) && !display_present_owned_staging(7));
+    assert(!display_present_unprepare_owned(&foreign));
+    assert(display_present_unprepare_owned(&token));
+    assert(!display_access_allowed() && display_access_release(&token,true));
+
+    struct display_access_token next;
+    assert(display_access_acquire(42,&next) && display_access_pin(&next));
+    assert(!display_present_prepare_owned(fb,&fixed_backend,&token));
+    assert(display_present_prepare_owned(fb,&fixed_backend,&next));
+    assert(display_present_begin(7));
+    private = display_present_owned_staging(7);
+    assert(private);
+    *(uint32_t *)private->address = 0x12345678;
+    const uint64_t retained = switched_physical;
+    const unsigned frees = retired_ranges;
+    fault_on_frame = &next;
+    assert(!display_present_frame(7));
+    fault_on_frame = NULL;
+    assert(!display_present_can_write(7) && !display_present_frame(7) && !display_present_end(7));
+    assert(!display_present_unprepare_owned(&next) && switched_physical == retained && retired_ranges == frees);
+    assert(!display_access_allowed() && pixels[0] == 0x76543210);
     free((void *)(uintptr_t)retained);
 }
 
@@ -175,5 +230,7 @@ int main(void) {
     assert(retired_ranges==old_frees && !display_present_can_write(7));
     free((void *)(uintptr_t)retained); /* Dispose only the private host arena. */
     test_fixed_mode(&fb);
-    puts("display-present: PASS VirtIO lease and mode switches, private fixed-mode staging, recovery and quarantine");
+    test_pinned_staging(&fb);
+    puts("display-present: PASS VirtIO lease, private fixed-mode staging, pinned owner, recovery and quarantine");
+    return 0;
 }
