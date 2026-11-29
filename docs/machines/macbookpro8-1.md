@@ -1620,19 +1620,27 @@ the credential-free recovery payload was restored.
 The retry uses the same 18-second post-checkpoint connection delay as
 the accepted Wi-Fi cold-boot recipe. It logs the beacon, authentication
 and TX status for each association attempt and cues lid closure only
-when Wi-Fi is verified. The Wi-Fi resume path still needs native
-acceptance.
+when Wi-Fi is verified.
 
 Native retry `e5cad664ac1595cc` at `6de0f9a9` associated with
 Demers2.4, completed WPA2, accepted a DHCP ACK, and received all 14
 gateway replies before any lid close. The desktop opened Text and
 timed out with zero recorded lid cycles and zero keyboard or pointer
-reports. This verifies startup connectivity for the retry. Wake
-reconnection and post-wake input remain unverified. Both reports
+reports. This verified startup connectivity for the retry. Both reports
 matched their archives, the 327-file exFAT check passed, and Ubuntu
 returned with its recovery payload and RTC alarm restored.
-The repeat preserves the readiness banner's repaint request through
-the next desktop frame so it appears while input is idle.
+
+Native release `7b60f1921e20a7df` at `1649166e` fixed the idle banner
+repaint and passed two S3 cycles in the same Text session. Each wake
+restored PCIe routing and the BCM4331 BAR with DMA fenced. The radio
+revalidated and reconnected to Demers2.4 with fresh WPA2 exchanges
+in epochs 2 and 3. Both epochs accepted a fresh DHCP ACK and received
+14 of 14 gateway replies. The keyboard matched `Ehci-41` after the
+first wake and `Ehci-42` after the second. The pointer and Text
+window controls passed the exit checklist. Both flash reports
+matched their archives, the 329-file exFAT check passed, and Ubuntu
+returned with the RTC alarm and credential-free recovery restored.
+This qualifies the explicit BCM4331 lid trial on this unit.
 
 ## Bring-up sequence
 

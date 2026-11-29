@@ -1416,8 +1416,10 @@ gateway replies for wake counters 0, 1 and 2, each with a new lease.
 Check the input verdict, complete flash reports, and Ubuntu return.
 
 Stage `--ehci-s3-wifi UUID` with the pinned `--bcm4331-radio-profile`
-and private `--bcm4331-station-key` for the BCM4331 lid trial. Follow
-the on-screen waits and type the different Find text after each wake.
+and private `--bcm4331-station-key` for the BCM4331 lid trial. Wait
+for the Wi-Fi banner above the dock before each lid close. Type
+`Ehci-41` in Text's Find field after the first wake and `Ehci-42`
+after the second.
 Verify WPA2 association, DHCP ACK and all gateway replies in epochs
 1, 2 and 3, and the keyboard receipts for wakes 1 and 2. Match both
 lid reports on the flash drive. Archive the manifest and evidence,
