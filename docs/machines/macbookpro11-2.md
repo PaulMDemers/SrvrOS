@@ -1894,6 +1894,16 @@ workspace and EFI journal receipts agreed. Evidence is retained in
 `evidence-32ea63f892f58214`. Repeat the same payload once more to check
 whether this failure recurs before starting desktop integration.
 
+Second repeat `ea649a26fe1a21d6` matches the original passing kernel,
+loader, initramfs and boot options after normalizing the release ID and
+journal binding. Native fixtures, the GPT workspace rehearsal and all
+four journal rehearsals passed. The host baseline has 758 existing
+workspace files. The same Netgear's Ubuntu control reached HTTP 200 at
+both router taps. The original passing image remains in its verified
+private archive, and Ubuntu recovery `74da74e0b57afbb8` remains
+installed. The second cold result is pending under
+`build/bringup/pro112-rtl8822bu-cold-repeat-2`.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
