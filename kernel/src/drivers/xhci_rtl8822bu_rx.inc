@@ -603,11 +603,15 @@ static const char *bu_rx_admit(struct xhci_device *d) {
            map0==BU_RX_FILTER0 && map2==BU_RX_FILTER2 && mode==0x1e?NULL:"rx-readback";
 }
 
+static bool bu_h2c_cursor_valid(uint32_t wp,uint32_t rp) {
+    return wp>=BU_H2C_START && wp<BU_H2C_END &&
+           rp>=BU_H2C_START && rp<BU_H2C_END && !((wp|rp)&3);
+}
+
 static bool bu_h2c_cursor(struct xhci_device *d,uint32_t *wp,uint32_t *rp) {
     if(!bu_read(d,BU_H2C_WP,4,wp) || !bu_read(d,BU_H2C_RP,4,rp))return false;
     *wp&=BU_H2C_MASK;*rp&=BU_H2C_MASK;
-    return *wp>=BU_H2C_START && *wp<BU_H2C_END &&
-           *rp>=BU_H2C_START && *rp<BU_H2C_END && !((*wp|*rp)&3);
+    return bu_h2c_cursor_valid(*wp,*rp);
 }
 
 static bool bu_h2c_wait_drain(struct xhci_device *d,uint32_t before,uint32_t *wp,uint32_t *rp) {
@@ -660,10 +664,27 @@ static const char *bu_h2c_commands(struct bu_upload *up) {
 
 #include "xhci_rtl8822bu_station.inc"
 
+/* Adjacent samples bracket the existing writes in the DMA cutoff only. */
+static bool bu_h2c_trace(struct bu_rx *rx,const char *phase) {
+    uint32_t wp=0,rp=0;
+    bool queued=bu_station_prime_rx(rx);
+    unsigned before=rx->posted-rx->completed;
+    bool wp_read=queued && bu_read(rx->device,BU_H2C_WP,4,&wp);
+    bool rp_read=wp_read && bu_read(rx->device,BU_H2C_RP,4,&rp);
+    bool valid=rp_read && bu_h2c_cursor_valid(wp&BU_H2C_MASK,rp&BU_H2C_MASK);
+    bool full=queued && bu_station_prime_rx(rx);
+    console_printf("rtl8822bu-h2c-trace: phase=%s wp_raw=%x rp_raw=%x wp_read=%u rp_read=%u valid=%u rx_before=%u rx_after=%u\n",
+        phase,(uint64_t)wp,(uint64_t)rp,(uint64_t)wp_read,(uint64_t)rp_read,(uint64_t)valid,
+        (uint64_t)before,(uint64_t)(rx->posted-rx->completed));
+    return rp_read && full;
+}
+
 static const char *bu_h2c_initialize(struct bu_upload *up,struct bu_rx *rx) {
     struct xhci_device *d=up->device;
     const char *failure=bu_h2c_commands(up);
     bool control_ok=failure || !rx->station || rx->station->cut || bu_station_early_control(up,rx);
+    if(!failure && rx->station && rx->station->cut==BU_CUT_DMA &&
+       !bu_h2c_trace(rx,"startup-drained"))return "h2c-trace";
     bool restored=bu_write(d,BU_CR,1,BU_RX_CR) && bu_rx_cr_verified(d,BU_RX_CR);
     console_printf("rtl8822bu-h2c: result=%s rx_only_restored=%u\n",
         failure?failure:!control_ok?"early-control":restored?"ready":"restore",(uint64_t)restored);
@@ -679,10 +700,15 @@ static const char *bu_receive(struct bu_upload *up,struct bu_rx *rx) {
     const char *failure=rx->failed?"rx-startup-event":bu_rx_admit(d);
     if(!failure)failure=bu_h2c_initialize(up,rx);
     if(!failure && cut==BU_CUT_RX_ONLY)return bu_station_probe(up,rx,"rx-only",BU_RX_CR,0xff);
+    if(!failure && cut==BU_CUT_DMA && !bu_h2c_trace(rx,"rx-only"))return "h2c-trace";
     if(!failure && !bu_rx_enable_security(up,rx,&rx->security))failure="rx-security";
     if(!failure && cut==BU_CUT_SECURITY)return bu_station_probe(up,rx,"security",BU_RX_CR,0xff);
+    if(!failure && cut==BU_CUT_DMA && !bu_h2c_trace(rx,"security"))return "h2c-trace";
     if(!failure && !bu_rx_prepare_dma(up,rx,&rx->security))failure="rx-dma-enable";
-    if(!failure && cut==BU_CUT_DMA)return bu_station_probe(up,rx,"dma",BU_RX_DMA_CR,0xff);
+    if(!failure && cut==BU_CUT_DMA) {
+        if(!bu_h2c_trace(rx,"dma"))return "h2c-trace";
+        return bu_station_probe(up,rx,"dma",BU_RX_DMA_CR,0xff);
+    }
     if(!failure && !bu_rx_fifo_control(d,&rx->fifo))failure="rx-fifo-control";
     if(!failure && cut==BU_CUT_FIFO)return bu_station_probe(up,rx,"fifo",BU_RX_DMA_CR,0xff);
     if(!failure && rx->station && !bu_station_prepare(up,rx))failure="station-prepare";

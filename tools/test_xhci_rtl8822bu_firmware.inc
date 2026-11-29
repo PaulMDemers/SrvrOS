@@ -25,6 +25,7 @@ enum bu_firmware_fault {
     BU_STA_CUT_SCAN_ENABLE,BU_STA_CUT_BEACON,BU_STA_CUT_MAC,BU_STA_CUT_BSSID,
     BU_STA_CUT_GRANT,BU_STA_CUT_UNPAUSE,
     BU_STA_CUT_PENDING,BU_STA_CUT_UNDRAINED,BU_STA_CUT_NO_BEACON,
+    BU_STA_TRACE_RESTORE,BU_STA_TRACE_SECURITY,BU_STA_TRACE_DMA,BU_STA_TRACE_INVALID,
 };
 
 static struct {
@@ -47,6 +48,8 @@ static struct {
     unsigned station_posts,eapol_stop,auth_device_logs,auth_stop_logs;
     enum bu_station_cut cut;
     unsigned cut_logs;
+    unsigned trace_logs,trace_reads;
+    bool startup_drained;
     bool rx_security_rcr_reloaded,rx_security_cr_restored,rx_dma_written;
     bool rx_queue_mapped,rx_llt_requested,rx_filters_written,rx_security_written,rx_depth_event;
     enum bu_firmware_fault fault;
@@ -215,7 +218,8 @@ static void bu_model_h2c(struct xhci_device *d) {
         assert(bu_model.rf_scan_enables==(cut>=BU_CUT_SCAN_ENABLE));
         assert(bu_model_read(BU_STA_MAC,4)==(cut>=BU_CUT_MAC?rtl_cu_le32(hs_spa):0));
         assert(bu_model_read(BU_STA_BSSID,4)==(cut>=BU_CUT_BSSID?rtl_cu_le32(hs_aa):0));
-        assert(d->bulk_trb==bu_model.ring-1+42*sizeof(struct xhci_trb) && wp==BU_H2C_START+64);
+        uint32_t expected=bu_model.fault>=BU_STA_TRACE_RESTORE?BU_H2C_START:BU_H2C_START+64;
+        assert(d->bulk_trb==bu_model.ring-1+42*sizeof(struct xhci_trb) && wp==expected);
         assert(bu_model_read(BU_H2C_RP,4)==wp);
     } else {
         assert(bu_model.rx_posts==4 && bu_model_read(BU_CR,1)==0x9f && bu_model_read(BU_TXPAUSE,1)==0xff);
@@ -252,6 +256,11 @@ static void bu_model_h2c(struct xhci_device *d) {
 }
 
 static void bu_model_out_log(const char *fmt) {
+    if(strstr(fmt,"rtl8822bu-h2c-drain:"))bu_model.startup_drained=true;
+    if(strstr(fmt,"rtl8822bu-h2c-trace:")) {
+        assert(bu_model.cut==BU_CUT_DMA && bu_model.trace_reads==2*(bu_model.trace_logs+1));
+        bu_model.trace_logs++;
+    }
     if(strstr(fmt,"rtl8822bu-station-cut:"))bu_model.cut_logs++;
     if(strstr(fmt,"rtl8822bu-auth-device:"))bu_model.auth_device_logs++;
     if(strstr(fmt,"rtl8822bu-auth-stop:"))bu_model.auth_stop_logs++;
@@ -276,6 +285,19 @@ static void bu_model_control(void) {
         bu_model.echo_expected=false;bu_model.echoes++;
     } else if(in) {
         unsigned cr=bu_model_read(BU_CR,1);
+        if(bu_model.cut==BU_CUT_DMA && bu_model.startup_drained && bu_model.trace_logs<4 &&
+           (reg==BU_H2C_WP || reg==BU_H2C_RP)) {
+            static const uint16_t expected_cr[]={0x049f,0x049a,0x069a,0x06bf};
+            unsigned phase=bu_model.trace_logs;
+            uint32_t expected=BU_H2C_START+64;
+            if(bu_model.fault>=BU_STA_TRACE_RESTORE && bu_model.fault<=BU_STA_TRACE_DMA &&
+               phase>=1u+(unsigned)(bu_model.fault-BU_STA_TRACE_RESTORE))expected=BU_H2C_START;
+            if(bu_model.fault==BU_STA_TRACE_INVALID && phase==3)expected=BU_H2C_END;
+            assert(width==4 && reg==(bu_model.trace_reads++%2?BU_H2C_RP:BU_H2C_WP));
+            assert(bu_model_read(reg,4)==expected && bu_model_read(BU_CR,2)==expected_cr[phase]);
+            assert(bu_rx_owner && bu_rx_owner->posted-bu_rx_owner->completed==4);
+            assert(bu_model_read(BU_TXPAUSE,1)==0xff && !bu_model.rx_fifo_writes && !bu_model.rf_scan_enables);
+        }
         if(reg==BU_CR && width==1 && cr==0x9f && bu_model.h2c_posts==2 &&
            (bu_model.fault==BU_STA_QUEUE_BUSY || bu_model.fault==BU_STA_QUEUE_INVALID)) {
             uint32_t cursor=bu_model.fault==BU_STA_QUEUE_INVALID?BU_H2C_END:BU_H2C_START;
@@ -365,6 +387,14 @@ static void bu_model_control(void) {
         }
         if(reg==BU_CR) {
             unsigned previous=bu_model_read(BU_CR,1);
+            bool rebase=(bu_model.fault==BU_STA_TRACE_RESTORE && width==1 && value==0x9a) ||
+                (bu_model.fault==BU_STA_TRACE_SECURITY && width==2 && value==0x069a) ||
+                (bu_model.fault>=BU_STA_TRACE_DMA && width==1 && value==0xbf);
+            if(rebase) {
+                uint32_t cursor=bu_model.fault==BU_STA_TRACE_INVALID?BU_H2C_END:BU_H2C_START;
+                bu_model_store(BU_H2C_WP,4,cursor);
+                bu_model_store(BU_H2C_RP,4,cursor);
+            }
             if(width==2) {
                 assert(!bu_model.rx_security_written && bu_model.h2c_posts==
                     (bu_model.fault>=BU_STA_OK && !bu_model.cut?3u:2u) &&
@@ -800,7 +830,7 @@ static void test_rtl8822bu_firmware(const char *path,const char *phy_path,bool p
         assert(file && fread(phy,1,sizeof phy,file)==sizeof phy && fgetc(file)==EOF && !fclose(file));
         assert(bu_phy_profile_valid(phy,sizeof phy));
     }
-    for(enum bu_firmware_fault fault=BU_FW_OK;fault<=(passive?BU_STA_CUT_NO_BEACON:phy_path?BU_PHY_STUCK_RF:BU_BOARD_BAD_STOP);fault++) {
+    for(enum bu_firmware_fault fault=BU_FW_OK;fault<=(passive?BU_STA_TRACE_INVALID:phy_path?BU_PHY_STUCK_RF:BU_BOARD_BAD_STOP);fault++) {
         struct xhci_device *rtl=rtl_hub_fixture(),*d=&xhci.devices[3];
         d->device_bcd=0x0210;d->configuration_count=1;d->ep0_max_packet=64;
         uint8_t *command_memory;
@@ -854,14 +884,16 @@ static void test_rtl8822bu_firmware(const char *path,const char *phy_path,bool p
             memcpy(credential+20,hs_pmk,32);
             if(fault>=BU_STA_CUT_RX_ONLY)
                 bu_model.cut=fault<=BU_STA_CUT_UNPAUSE?BU_CUT_RX_ONLY+fault-BU_STA_CUT_RX_ONLY:BU_CUT_BEACON;
+            if(fault>=BU_STA_TRACE_RESTORE)bu_model.cut=BU_CUT_DMA;
             credential[52]=bu_model.cut;
             assert(xhci_rtl8822bu_capture_wpa2(image,sizeof image,phy,sizeof phy,credential,52+!!bu_model.cut,&safe)==
                 station_ok);
             assert(safe && !bu_rx_owner && !d->bulk_pending && bu_model.configure==3);
             if(bu_model.cut) {
-                bool attempted=fault!=BU_STA_CUT_NO_BEACON;
+                bool attempted=fault!=BU_STA_CUT_NO_BEACON && fault!=BU_STA_TRACE_INVALID;
                 unsigned grant_writes=bu_model.cut>=BU_CUT_GRANT?3:bu_model.cut>=BU_CUT_SCAN_ENABLE?2:0;
-                assert(bu_model.cut_logs==attempted && bu_model.h2c_posts==2u+attempted);
+                assert(bu_model.cut_logs==(fault!=BU_STA_CUT_NO_BEACON) && bu_model.h2c_posts==2u+attempted);
+                assert(bu_model.trace_logs==(bu_model.cut==BU_CUT_DMA?4u:0u));
                 assert(!bu_model.station_posts && bu_model.eapol_stop && bu_model.stop && bu_model.rx_stops);
                 assert(bu_model.rf_grant_writes==grant_writes && bu_model.rf_grant==0xdf03);
                 assert(!bu_model_read(BU_CR,1) && bu_model_read(BU_TXPAUSE,1)==0xff);
@@ -869,8 +901,9 @@ static void test_rtl8822bu_firmware(const char *path,const char *phy_path,bool p
                 if(fault==BU_STA_CUT_PENDING)
                     assert(d->bulk_done && d->bulk_completion==26 && d->bulk_remaining==80);
                 if(attempted && fault!=BU_STA_CUT_PENDING) {
-                    assert(bu_model_read(BU_H2C_WP,4)==BU_H2C_START+96);
-                    assert(bu_model_read(BU_H2C_RP,4)==BU_H2C_START+(fault==BU_STA_CUT_UNDRAINED?64:96));
+                    unsigned advance=fault>=BU_STA_TRACE_RESTORE?32:96;
+                    assert(bu_model_read(BU_H2C_WP,4)==BU_H2C_START+advance);
+                    assert(bu_model_read(BU_H2C_RP,4)==BU_H2C_START+(fault==BU_STA_CUT_UNDRAINED?64:advance));
                 }
                 test_console_printf_hook=NULL;
                 continue;
@@ -1021,4 +1054,5 @@ static void test_rtl8822bu_firmware(const char *path,const char *phy_path,bool p
     if(passive)puts("rtl8822bu: PASS identical endpoint 5 control at ring index 42 before station setup, four 32 KiB RX owners");
     if(passive)puts("rtl8822bu: PASS control USB timeout, undrained command, invalid and busy cursors, and endpoint retirement");
     if(passive)puts("rtl8822bu: PASS ten native station cutoffs, fixed control TRB, four 32 KiB RX, timeout stop, no beacon and drain failure");
+    if(passive)puts("rtl8822bu: PASS read-only H2C pointer trace brackets restore, security and DMA re-enable, with invalid cursor refusal");
 }

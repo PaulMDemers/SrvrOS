@@ -2,6 +2,41 @@
 
 from rtl8188cu_credentials import NETGEAR_CUTS
 
+H2C_PHASES = ("startup-drained", "rx-only", "security", "dma")
+H2C_MASK = 0x3FFFF
+
+
+def decode_h2c_trace(log):
+    samples = {}
+    for line in log.splitlines():
+        prefix = "rtl8822bu-h2c-trace: "
+        if not line.startswith(prefix):
+            continue
+        fields = dict(field.split("=", 1) for field in line[len(prefix):].split())
+        phase = fields.pop("phase")
+        if phase not in H2C_PHASES or phase in samples:
+            raise ValueError("Unexpected or duplicate Netgear H2C trace phase")
+        sample = {key: int(value, 0) for key, value in fields.items()}
+        sample["wp"] = sample["wp_raw"] & H2C_MASK if sample["wp_read"] else None
+        sample["rp"] = sample["rp_raw"] & H2C_MASK if sample["rp_read"] else None
+        samples[phase] = sample
+    if list(samples) != [phase for phase in H2C_PHASES if phase in samples]:
+        raise ValueError("Netgear H2C trace phases are out of order")
+
+    previous = None
+    first_change = None
+    for phase in H2C_PHASES:
+        sample = samples.get(phase)
+        if not sample or not sample["valid"] or sample["wp"] is None or sample["rp"] is None:
+            break
+        pointers = (sample["wp"], sample["rp"])
+        if previous is not None and pointers != previous:
+            first_change = phase
+            break
+        previous = pointers
+    return {"samples": samples, "first_change": first_change,
+            "all_boundaries_saved": tuple(samples) == H2C_PHASES}
+
 
 def decode(log, checkpoint):
     selected = NETGEAR_CUTS.index(checkpoint) + 1

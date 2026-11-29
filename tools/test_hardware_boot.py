@@ -102,6 +102,27 @@ class InstallTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "wrong cutoff"):
             decode(sample + summary, "rf-grant")
 
+    def test_netgear_h2c_trace_locates_first_change_with_complete_prefix(self):
+        from rtl8822bu_station_cut import H2C_PHASES, decode_h2c_trace
+
+        def sample(phase, pointer, valid=1):
+            return (f"rtl8822bu-h2c-trace: phase={phase} wp_raw={pointer:#x} rp_raw={pointer:#x} "
+                    f"wp_read=1 rp_read=1 valid={valid} rx_before=4 rx_after=4\n")
+
+        for boundary, expected in enumerate(H2C_PHASES[1:], start=1):
+            log = "".join(sample(phase, 0x3FA40 if index < boundary else 0x3FA00)
+                          for index, phase in enumerate(H2C_PHASES))
+            result = decode_h2c_trace(log)
+            self.assertEqual(result["first_change"], expected)
+            self.assertTrue(result["all_boundaries_saved"])
+        unchanged = "".join(sample(phase, 0x3FA40) for phase in H2C_PHASES)
+        self.assertIsNone(decode_h2c_trace(unchanged)["first_change"])
+        start = sample("startup-drained", 0x8003FA40)
+        after_security = sample("security", 0x3FA00)
+        self.assertIsNone(decode_h2c_trace(start + after_security)["first_change"])
+        self.assertIsNone(decode_h2c_trace(start + sample("rx-only", 0, 0) + after_security)["first_change"])
+        self.assertEqual(decode_h2c_trace(start)["samples"]["startup-drained"]["wp"], 0x3FA40)
+
     def test_rtl8822bu_firmware_recipe(self):
         release = "0123456789abcdef"
         identity = "ram-usb-rtl8822bu-v1-laptop-probe-12345678-auto-return"
