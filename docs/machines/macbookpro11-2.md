@@ -1431,6 +1431,15 @@ The workspace exit and the seven journal checkpoints survived and
 agreed on the result. Offline fsck was clean and all 732 pre-boot
 workspace files matched. The private archive is `evidence-ae7a289cf3211207`.
 
+The pointer trace starts from `30f749b3` with main inspected at
+`b062ba182`. Scope is the Netgear DMA-cutoff kernel path, native xHCI
+fixture and saved-log decoder. Sample the H2C write and read pointers
+after startup drain and after each of RX-only restoration, security
+setup and DMA re-enable. Keep the existing setup writes and the single
+control OUT at index 42. Keep four 32 KiB receives and all three hub
+adapters. The trace records where a change was first observed. Another
+comparison is required to establish that the change causes the stall.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
