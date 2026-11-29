@@ -532,6 +532,10 @@ a request for human input. A new run is blocked until the previous run is closed
 A well-formed retained native failure is collected as incomplete for review and
 rejection; an acceptance proof cannot promote that incomplete chain. Malformed
 or missing evidence still fails collection after raw preservation.
+After verifying the offline USB inventory, installed recovery and durable raw
+copies, `reject` can also close a return with zero or multiple new guest
+sessions. The workflow records the rejection and the full session inventory
+before it permits a new trial.
 
 When Ubuntu protects `/boot/grub/grub.cfg`, the runner reads that exact file
 through the configured privilege helper and then performs every original

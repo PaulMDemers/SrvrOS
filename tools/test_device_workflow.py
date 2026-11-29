@@ -555,6 +555,43 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(self.state()['phase'], 'REJECTED')
         self.assertFalse(json.loads((directory/'report.json').read_text())['native_acceptance'])
 
+    def test_multiple_guest_sessions_can_only_be_rejected_with_all_raw_evidence(self):
+        from workflow.media import tree
+        directory, _, state = self.runner.load('candidate')
+        state.update(phase='BOOT_REQUESTED', status='FAILED_OR_INCOMPLETE', intent='collect',
+                     host_boot_id='old', release='1234567890abcdef')
+        self.runner.save(directory, state)
+        before = dict(volume=self.unit['volume'], sessions=['older'])
+        after = dict(before, sessions=['first', 'older', 'second'], device='/dev/test',
+                     new_sessions=['first', 'second'], raw={})
+        for session in after['new_sessions']:
+            raw = directory/'returned'/('raw-' + session)
+            raw.mkdir(parents=True)
+            (raw/'exit.log').write_text(session)
+            after['raw'][session] = tree(raw)
+        atomic(directory/'before/snapshot.json', before)
+        second = after['raw'].pop('second')
+        atomic(directory/'returned/snapshot.json', after)
+        atomic(directory/'returned/offline.json', dict(status='PASS', unmounted=True, device='/dev/test'))
+        with self.assertRaisesRegex(ValueError, 'verified empty or ambiguous'):
+            self.runner.close('candidate', reject=True)
+        after['raw']['second'] = second
+        atomic(directory/'returned/snapshot.json', after)
+        second_log = directory/'returned/raw-second/exit.log'
+        second_log.write_text('changed')
+        with self.assertRaisesRegex(ValueError, 'differs from verified inventory'):
+            self.runner.close('candidate', reject=True)
+        second_log.write_text('second')
+        with self.assertRaisesRegex(ValueError, 'Only a collected run'):
+            self.runner.close('candidate')
+        self.runner.close('candidate', reject=True)
+        self.assertEqual(self.state()['phase'], 'REJECTED')
+        report = json.loads((directory/'report.json').read_text())
+        self.assertEqual(report['status'], 'REJECTED_MULTIPLE_SESSIONS')
+        self.assertEqual(report['sessions'], after['new_sessions'])
+        self.assertEqual(report['raw'], after['raw'])
+        self.assertFalse(report['native_acceptance'])
+
     def test_return_without_exit_never_becomes_a_pass(self):
         directory, _, state = self.runner.load('candidate')
         state.update(phase='BOOT_REQUESTED', host_boot_id='old', release='1234567890abcdef')

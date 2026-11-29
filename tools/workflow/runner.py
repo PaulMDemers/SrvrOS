@@ -865,20 +865,31 @@ class Runner:
         if reject and state['phase'] == 'BOOT_REQUESTED':
             if (state.get('status') != 'FAILED_OR_INCOMPLETE' or state.get('intent') != 'collect'
                     or state.get('host_boot_id') == boot_id()):
-                raise ValueError('Collect the physical return before rejecting an empty boot')
+                raise ValueError('Collect the physical return before rejecting an unmatched boot')
             before = json.loads((directory / 'before/snapshot.json').read_text())
             after = json.loads((directory / 'returned/snapshot.json').read_text())
             offline = json.loads((directory / 'returned/offline.json').read_text())
+            original = set(before['sessions'])
+            sessions = set(after['sessions'])
+            new = sorted(sessions - original)
             if (offline.get('status') != 'PASS' or offline.get('unmounted') is not True
                     or before['volume'] != manifest['unit']['volume'] or after['volume'] != before['volume']
-                    or offline['device'] != after['device'] or after['sessions'] != before['sessions']
-                    or after['new_sessions'] != [] or after['raw'] != {}):
-                raise ValueError('Physical return lacks a verified empty session inventory')
+                    or offline['device'] != after['device'] or not original <= sessions
+                    or after['new_sessions'] != new or set(after['raw']) != set(new) or len(new) == 1):
+                raise ValueError('Physical return lacks a verified empty or ambiguous session inventory')
+            if new:
+                from workflow.media import tree
+                for session in new:
+                    raw = directory/'returned'/('raw-' + session)
+                    if raw.is_symlink() or not raw.is_dir() or tree(raw) != after['raw'][session]:
+                        raise ValueError('Preserved raw session differs from verified inventory')
             self.guard(manifest, state, installed=True, armed=False)
-            atomic(directory/'report.json', dict(status='REJECTED_NO_SESSION', source=manifest['source'],
-                   release=state['release'], offline_integrity='PASS', native_acceptance=False,
-                   physical_tearfree=False))
-            self.finish(directory, state, 'REJECTED', status='returned without a new guest session')
+            status = 'REJECTED_MULTIPLE_SESSIONS' if new else 'REJECTED_NO_SESSION'
+            atomic(directory/'report.json', dict(status=status, source=manifest['source'],
+                   release=state['release'], offline_integrity='PASS', sessions=new, raw=after['raw'],
+                   native_acceptance=False, physical_tearfree=False))
+            self.finish(directory, state, 'REJECTED', status='multiple guest sessions preserved' if new
+                        else 'returned without a new guest session')
             return
         if state['phase'] != 'COLLECTED':
             raise ValueError('Only a collected run can be closed')
