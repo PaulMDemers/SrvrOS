@@ -93,7 +93,15 @@ The [indirect exit audit](../intel-hsw-tearfree.md#indirect-haswell-exit-callbac
 traced exit-event registrations in SaInitDxe, PchInitDxe, SmmControl and
 SmmBaseRuntime. The v25 profile records their loaded-image metadata alongside
 the existing panel bracket. The completion-page gate still requires verified
-firmware exclusion. Native validation is pending.
+firmware exclusion.
+
+The [native indirect exit audit](../intel-hsw-tearfree.md#native-indirect-exit-audit-result)
+on `c5842c93` / `5790d424ee32e11d` matched all four audited loaded images
+and the pre-exit and post-exit scanout endpoints. CoreEG2 was attached
+before exit. Pipe A advanced one frame after exit, slots 4096 and 16385
+stayed untouched, and all seven aliases retired. Completion-page ownership
+refused before writes. Ubuntu return, installed recovery and offline exFAT
+verified. Callback execution and firmware exclusion remain unverified.
 
 Branch `device/macbookair6-1/tearfree` starts at main `dc4a48d3`.
 The live Ubuntu inventory reports Haswell `8086:0a26` revision 09,

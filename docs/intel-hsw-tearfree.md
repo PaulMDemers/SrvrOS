@@ -1501,3 +1501,20 @@ It adds no callbacks, driver invocations, GPU access or firmware writes.
 The existing panel samples and kernel verifier still check the inherited
 scanout endpoints, frame advancement, slots 4096 and 16385, alias retirement
 and zero completion-page writes.
+
+###### Native indirect exit audit result
+
+Release `5790d424ee32e11d` from `c5842c93` saved a 715-byte v6 receipt.
+SaInitDxe, PchInitDxe, SmmControl and SmmBaseRuntime each matched a single
+loaded image by firmware-volume file GUID, size and EFI memory types. The
+preflight BIOS matched the audited archive outside the verified NVRAM body.
+
+CoreEG2 was attached in the EFI receipt, and both EFI scanout samples matched
+the kernel observations. Pipe A advanced from frame 903 to 904 after exit.
+The probe left GGTT slots 4096 and 16385 untouched and retired all seven
+diagnostic aliases. Completion-page admission still refused for
+`firmware-exclusion` before any page initialization, PTE or PGA write.
+The final snapshot replayed successfully, the one-shot was consumed, and
+Ubuntu recovery and the offline exFAT check verified. The census confirms
+loaded-image metadata. Callback execution, requester drain and firmware
+exclusion remain unverified.
