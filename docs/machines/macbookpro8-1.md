@@ -1468,6 +1468,12 @@ allocation passed for 307 files. The repeat-cycle candidate recognizes
 the absent function only after a verified wake and only when both PCI
 identity and command read back as all ones.
 
+The repeat-cycle build `5f269dbe7dd75bdb` armed the lid check and
+drew the Text checklist. The 150-second window ended with zero lid
+closes and zero keyboard or trackpad reports. This boot did not
+exercise the repeat-cycle change. Both flash reports matched their
+archives and allocation passed for 309 files.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a
