@@ -52,6 +52,7 @@ struct bdw_edp_baseline_io {
 };
 
 bool intel_bdw_edp_baseline(const struct bdw_edp_baseline_io *, struct bdw_edp_baseline_report *);
+bool intel_bdw_edp_same_link(const struct bdw_edp_baseline_sample *, const struct bdw_edp_baseline_sample *);
 bool intel_bdw_edp_baseline_same(const struct bdw_edp_baseline_report *,
                                  const struct bdw_edp_baseline_report *);
 

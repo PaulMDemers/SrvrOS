@@ -717,8 +717,20 @@ static bool prepare_memory(struct scanout_memory *m,struct scanout_memory_token 
  * fixture. CRC-32 distinguishes its images; the hardware tap has its own
  * polynomial. The expected checksum never consults a page-table entry. */
 static uint32_t image[1484][1024], crc_table[256];
+static uint64_t front_entries[1484], scanout_entries[1484];
+static bool lose_install_invalidation;
 
-static uint32_t image_crc(uint32_t base, bool reference)
+static bool flush_scanout(void *ctx)
+{
+    if (!flush(ctx)) return false;
+    if (!lose_install_invalidation || a.publication.state == PUB_RESTORING) {
+        for (unsigned i = 0; i < a.publication.pages; ++i)
+            scanout_entries[i] = table[a.publication.range.first + i];
+    }
+    return true;
+}
+
+static uint32_t image_crc(const uint64_t *entries)
 {
     uint32_t crc = UINT32_MAX;
     for (unsigned y=0; y<900; ++y) {
@@ -726,12 +738,16 @@ static uint32_t image_crc(uint32_t base, bool reference)
             unsigned tile = (y/8)*12 + x/128;
             unsigned word = (y%8)*128 + x%128;
             uint32_t pixel = tile*1024 + word;
-            if (!reference) {
-                uint64_t pte = table[base/4096 + tile];
-                assert((pte & 4095) == 1 && pte >= a.physical);
-                uint64_t page = (pte - a.physical) / 4096;
-                assert(page < a.layout.pages);
-                pixel = image[page][word];
+            if (entries) {
+                uint64_t pte = entries[tile];
+                assert((pte & 4095) == 1);
+                if (pte >= a.physical && (pte - a.physical) / 4096 < a.layout.pages) {
+                    pixel = image[(pte - a.physical) / 4096][word];
+                } else {
+                    /* Firmware backing has its own pixels. The virtual
+                     * address alone says nothing about which image is live. */
+                    pixel = ((uint32_t)(pte >> 12) << 10) ^ word ^ 0x5a35a000u;
+                }
             }
             for (unsigned byte=0; byte<4; ++byte) {
                 crc = crc_table[(crc ^ pixel) & 255] ^ (crc >> 8);
@@ -743,7 +759,10 @@ static uint32_t image_crc(uint32_t base, bool reference)
 }
 static uint32_t scan_crc(uint32_t base)
 {
-    if (!base) return 0x12344321;
+    for (unsigned i = 0; i < a.publication.pages; ++i)
+        assert(table[i] == front_entries[i]);
+    if (!base) return image_crc(front_entries);
+    assert(base == a.publication.range.first * 4096u);
     /* A close racing active scanout seals the mapping. Even hardware reporting
      * idle cannot restore it until this registered reader actually returns. */
     struct scanout_reader late={0};
@@ -753,7 +772,7 @@ static uint32_t scan_crc(uint32_t base)
     assert(a.closing && a.publication.closing && !model.releases &&
            a.publication.writes==writes && a.publication.state==PUB_PUBLISHED);
     assert(!scanout_publish_pin_reader(&a.publication,&a.publication_token,&late));
-    return image_crc(base,false);
+    return image_crc(scanout_entries);
 }
 static bool display_mapping_held(void)
 {
@@ -763,7 +782,7 @@ static bool display_mapping_held(void)
 bool test_flip_on_published_surface(struct scanout_memory *,const struct scanout_memory_token *,bool,bool (*)(void),
                                     uint32_t (*)(uint32_t),uint32_t);
 
-static void mapped_flip(bool corrupt,bool uncertain)
+static void mapped_flip(bool corrupt, bool uncertain, bool stale_translation)
 {
     struct scanout_memory_layout layout;
     assert(scanout_memory_layout(1440,900,6144,true,&layout));
@@ -790,11 +809,20 @@ static void mapped_flip(bool corrupt,bool uncertain)
         for (unsigned bit=0;bit<8;++bit)crc=(crc>>1)^((crc&1)?0xedb88320u:0);
         crc_table[i]=crc;
     }
-    assert(intel_bdw_scanout_prepare(&a,&at,&transfer,&token,&publications,binding().publication));
+    lose_install_invalidation = stale_translation;
+    struct scanout_publish_io scanout_io = binding().publication;
+    scanout_io.flush = flush_scanout;
+    assert(intel_bdw_scanout_prepare(&a,&at,&transfer,&token,&publications,scanout_io));
+    uint32_t first = a.range.first;
+    for (unsigned i = 0; i < a.range.pages; ++i) {
+        front_entries[i] = table[i];
+        scanout_entries[i] = table[first + i];
+    }
     assert(scanout_memory_apply(&a,&at));
     struct scanout_reader other={0};
     assert(scanout_publish_pin_reader(&a.publication,&a.publication_token,&other));
-    assert(test_flip_on_published_surface(&a,&at,uncertain,display_mapping_held,scan_crc,image_crc(0,true)) == (!corrupt && !uncertain));
+    assert(test_flip_on_published_surface(&a,&at,uncertain,display_mapping_held,scan_crc,image_crc(NULL)) ==
+           (!corrupt && !uncertain && !stale_translation));
     struct scanout_reader copy=other;
     assert(!scanout_publish_unpin_reader(&a.publication,&copy));
     assert(!scanout_memory_close(&a,&at) && !model.releases && model.writes==1484);
@@ -813,7 +841,10 @@ static void mapped_flip(bool corrupt,bool uncertain)
     assert(scanout_memory_close(&a,&at) && model.releases==1 && model.writes==2968);
     expect_conflict(manifest);
     expect_small_conflict();
-    for(unsigned i=0;i<manifest.pages;++i)assert(table[model.first+i]==input[i]);
+    for (unsigned i = 0; i < manifest.pages; ++i)
+        assert(table[model.first + i] == input[i]);
+    for (unsigned i = 0; i < 1484; ++i)
+        assert(scanout_entries[i] == table[first + i] && table[i] == front_entries[i]);
 }
 static void close_clean(void) {
     assert(scanout_transfer_close(&transfer,&token));
@@ -1037,7 +1068,8 @@ int main(int argc,char **argv) {
     bool tiled_tail=!strcmp(mode,"tiled-tail") || !strcmp(mode,"tiled-tail-partial") ||
                     !strcmp(mode,"tiled-tail-no-owner") || !strcmp(mode,"tiled-tail-invalid-original") || !strcmp(mode,"tiled-tail-high-ram");
     bool uncertain_flip=!strcmp(mode,"tiled-flip-retained");
-    bool flip=uncertain_flip || !strcmp(mode,"tiled-flip") || !strcmp(mode,"tiled-flip-wrong-pixels");
+    bool stale_flip = !strcmp(mode, "tiled-flip-stale-translation");
+    bool flip=uncertain_flip || stale_flip || !strcmp(mode,"tiled-flip") || !strcmp(mode,"tiled-flip-wrong-pixels");
     tiled_tail |= flip;
     bool full_tail=linear_tail || tiled_tail;
     bool tail_changed=!strcmp(mode,"linear-tail-original-change");
@@ -1230,7 +1262,7 @@ int main(int argc,char **argv) {
         puts("PASS failed retirement keeps exclusion");return 0;
     }
     if(flip) {
-        mapped_flip(!strcmp(mode,"tiled-flip-wrong-pixels"),uncertain_flip);
+        mapped_flip(!strcmp(mode,"tiled-flip-wrong-pixels"), uncertain_flip, stale_flip);
         if(!uncertain_flip)close_clean();
         printf("PASS %s\n",mode);return 0;
     }

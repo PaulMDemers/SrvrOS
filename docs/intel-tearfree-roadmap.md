@@ -1,11 +1,5 @@
 # Air7,2 native tear-free desktop roadmap
 
-The next milestone is a boot-scoped Broadwell display driver that can bind
-one private page while the inherited framebuffer stays live. The driver must
-establish ownership before that first bind and keep it through rollback.
-Native presentation can use CPU-rendered buffers and synchronous Pipe A
-flips. GPU command submission has its own bring-up sequence.
-
 The Air7,2 milestone is tear-free presentation on the internal eDP panel.
 Render the desktop into an owned, inactive buffer with the CPU and switch
 Pipe A at vertical blank. Qualify the latch, frame progression, primary CRC

@@ -1568,6 +1568,17 @@ primary CRC followed by a verified return to the original surface. The
 seven-slot command publisher and wireless-display support are follow-ups.
 [Internal-panel roadmap](../intel-tearfree-roadmap.md)
 
+The Q35 internal-panel fixture now checks the 1,484-entry original mapping
+throughout the 1440 × 900 round trip. It samples the alternate CPU image via
+the modeled display translation cache and verifies the original CRC and PTEs
+after the return at vblank. Stale install translations and wrong pixels fail
+the candidate and still verify return. An uncertain return retains the pin.
+The primary trial also stops if the powered link changes between captures.
+The latest native span-drain receipt still only covers the remapper drain
+with original scanout live. The exact second range still needs a boot-owned
+mapping and an ordered native Pipe A adapter before a write-capable run.
+[Primary flip qualification](../intel-bdw-primary-flip.md)
+
 Release `7508b67b55c47747` returned to GRUB on the Air. The offline USB
 check passed and found zero new sessions. The same release failed to reach
 SrvrOS in OVMF using this Air's installed Ubuntu shim and GRUB. The repaired

@@ -64,15 +64,21 @@ static bool pause(struct capture *c)
     return check(c) && c->last - before >= 100;
 }
 
-static bool stable(const struct bdw_edp_baseline_sample *a, const struct bdw_edp_baseline_sample *b)
+bool intel_bdw_edp_same_link(const struct bdw_edp_baseline_sample *a,
+                             const struct bdw_edp_baseline_sample *b)
 {
     if (a->port != b->port || a->buffer != b->buffer || a->transport != b->transport ||
-        a->lcpll != b->lcpll || a->cdclk != b->cdclk || a->backing_hash != b->backing_hash)
+        a->lcpll != b->lcpll || a->cdclk != b->cdclk)
         return false;
     for (unsigned i = 0; i < BDW_EDP_PHY_ENTRIES; ++i)
         if (a->phy[i][0] != b->phy[i][0] || a->phy[i][1] != b->phy[i][1])
             return false;
     return true;
+}
+
+static bool stable(const struct bdw_edp_baseline_sample *a, const struct bdw_edp_baseline_sample *b)
+{
+    return a->backing_hash == b->backing_hash && intel_bdw_edp_same_link(a, b);
 }
 
 static bool snapshot(struct capture *c, struct bdw_edp_baseline_sample *sample)

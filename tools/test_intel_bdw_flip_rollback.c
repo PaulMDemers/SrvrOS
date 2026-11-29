@@ -15,7 +15,7 @@ struct panel {
     struct bdw_flip_source source[2];
     struct intel_bdw_primary_flip flip[2];
     struct intel_bdw_primary_flip *registered[2];
-    bool bad_restore, freeze_return, keep_crc_enabled;
+    bool bad_restore, freeze_return, keep_crc_enabled, link_drift;
     int lease[2], owner;
     const void *mapping[2];
     uint32_t alternate;
@@ -62,7 +62,10 @@ static void delay(void *ctx, uint32_t us)
 static bool snapshot(void *ctx, struct bdw_edp_baseline_sample *sample)
 {
     struct panel *p = ctx;
-    *sample = (struct bdw_edp_baseline_sample){.backing_hash = p->live == p->alternate ? 2u : 1u};
+    bool alternate = p->live == p->alternate;
+    *sample = (struct bdw_edp_baseline_sample){
+        .backing_hash = alternate ? 2u : 1u, .cdclk = p->link_drift && alternate ? 2u : 1u,
+    };
     for (unsigned i = 0; i < BDW_EDP_PHY_ENTRIES; ++i) {
         sample->phy[i][0] = 1;
         sample->phy[i][1] = 1;
@@ -241,8 +244,8 @@ static struct bdw_flip_source *admit(void *ctx, bool returning)
 static void diagnostic(void)
 {
     enum { PASS, BAD_IMAGE, BAD_RESTORE, UNCERTAIN_STORE, STUCK_SURFACE,
-           DIRTY_CRC, SAME_IMAGE };
-    for (unsigned kind = PASS; kind <= SAME_IMAGE; ++kind) {
+           DIRTY_CRC, SAME_IMAGE, LINK_DRIFT };
+    for (unsigned kind = PASS; kind <= LINK_DRIFT; ++kind) {
         struct panel p;
         init(&p);
         struct bdw_flip_trial record = {0};
@@ -253,6 +256,7 @@ static void diagnostic(void)
         p.uncertain_return = kind == UNCERTAIN_STORE;
         p.freeze_return = kind == STUCK_SURFACE;
         p.keep_crc_enabled = kind == DIRTY_CRC;
+        p.link_drift = kind == LINK_DRIFT;
         const struct bdw_flip_trial_io io = {
             {&p, proof, read_reg, write_reg, now},
             {&p, held, snapshot, read_reg, write_reg, now, delay}, admit
@@ -261,9 +265,12 @@ static void diagnostic(void)
         assert(intel_bdw_flip_trial(&record, &io, expected) == (kind == PASS));
         assert(!intel_bdw_flip_trial(&record, &io, expected));
         assert(record.original_restored == (kind == PASS || kind == BAD_IMAGE));
-        assert(p.arms == (kind == SAME_IMAGE ? 0u : kind == DIRTY_CRC ? 1u : 2u));
+        assert(p.arms == (kind == SAME_IMAGE ? 0u : kind == DIRTY_CRC || kind == LINK_DRIFT ? 1u : 2u));
         if (kind == DIRTY_CRC)
             assert(record.candidate.retained && record.stage == BDW_TRIAL_CANDIDATE);
+        if (kind == LINK_DRIFT)
+            assert(record.candidate.status == BDW_EDP_BASELINE_OK && record.forward.p.state == BDW_FLIP_LATCHED &&
+                   record.stage == BDW_TRIAL_CANDIDATE && !record.back.object);
         if (kind == UNCERTAIN_STORE || kind == STUCK_SURFACE)
             assert(record.back.retained && record.stage == BDW_TRIAL_RETURN);
     }
@@ -274,7 +281,7 @@ void test_flip_rollback(void)
     for (enum scenario s = NORMAL; s <= FOREIGN_LIVE; ++s)
         trial(s);
     diagnostic();
-    puts("reset-free round trip: 6 rollback scenarios and 7 joined CRC diagnostics");
+    puts("reset-free round trip: 6 rollback scenarios and 8 joined CRC diagnostics");
 }
 
 /* Called from the transfer fixture after real memory publication. Model the

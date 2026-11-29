@@ -119,7 +119,9 @@ protocol and checks the two settled frames.
 
 A clean capture with the wrong alternate image still allows one return and
 records a failed trial. An uncertain latch or incomplete CRC cleanup stops
-the sequence with the pins held. Final verification checks the inherited
+the sequence with the pins held. A change in the powered link between the
+original and candidate captures also stops the trial before issuing a second
+surface write. Final verification checks the inherited
 surface latch, PHY and backing snapshot, and the original primary CRC. The
 caller still owns retirement of both pins after the diagnostic.
 
@@ -162,7 +164,7 @@ ownership/visibility loss, every callback identity/progress mutation, every read
 failure, proof fields/bits, uncertain stores, all clock positions, exact/+1us
 endpoints, frozen polling and256th-poll outcomes.
 
-The 10,000-case matrix, six rollback scenarios and seven joined CRC trials
+The 10,000-case matrix, six rollback scenarios and eight joined CRC trials
 run under fatal ASan/UBSan. The suite checks 22 runtime-detected compiled
 weakening controls. Actual native compiler flags pass the2KiB frame limit;
 ordinary and accepted CPU-context image plans exclude this core. An initial
@@ -275,6 +277,14 @@ clients reopen. The address and RAM remain reserved during those checks.
 A changed entry or release timeout quarantines the address and retains
 the RAM. The guest serial transcript is in
 `build/tests/scanout-guest/serial.log`.
+
+The same guest runs the full 1440 × 900 X-tiled flip and return with 1,484
+translations, including the fetch tail. It checks the original translation
+vector on each CRC sample. A distinct cached vector models display fetches
+after the posted invalidate. With a stale vector or wrong pixels, the
+candidate CRC fails and the modeled original returns. An uncertain return
+keeps both mappings pinned. This Q35 fixture exercises the production flip
+and publication cores against modeled display registers and translations.
 
 The native reservation trial on release `ec94f04d158f8a13` held slot 12291
 across two samples while Pipe A advanced. Its original PTE mapped physical

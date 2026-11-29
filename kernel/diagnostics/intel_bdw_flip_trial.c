@@ -43,7 +43,8 @@ static bool run_trial(struct bdw_flip_trial *r, const struct bdw_flip_trial_io *
 
     r->stage = BDW_TRIAL_CANDIDATE;
     bool captured = intel_bdw_edp_baseline(&io->crc, &r->candidate);
-    if (r->candidate.retained || !r->candidate.restored)
+    if (r->candidate.retained || !r->candidate.restored ||
+        !intel_bdw_edp_same_link(&r->original.sample, &r->candidate.sample))
         return false;
     r->candidate_matched = captured && fresh_capture(&r->forward, &r->candidate) &&
                            r->candidate.crc[3] == expected_candidate_crc;

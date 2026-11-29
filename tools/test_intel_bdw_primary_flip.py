@@ -29,7 +29,7 @@ class PrimaryFlip(unittest.TestCase):
         result = subprocess.run([str(ROOT / TARGET)], capture_output=True, text=True,
                                 check=True, timeout=45)
         self.assertIn('primary-flip PASS cases=', result.stdout)
-        self.assertIn('6 rollback scenarios and 7 joined CRC diagnostics', result.stdout)
+        self.assertIn('6 rollback scenarios and 8 joined CRC diagnostics', result.stdout)
         self.assertIn('hardware_flips=0 reader_retirement=0', result.stdout)
         print(result.stdout.strip(), flush=True)
 
