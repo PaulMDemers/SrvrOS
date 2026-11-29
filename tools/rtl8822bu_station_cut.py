@@ -10,7 +10,8 @@ H2C_MASK = 0x3FFFF
 
 def decode_h2c_trace(log, checkpoint="dma"):
     phases = {"dma": H2C_PHASES, "dma-bits": H2C_SPLIT_PHASES,
-              "dma-preserve": H2C_PRESERVE_PHASES, "preserve-assoc": H2C_PRESERVE_PHASES}[checkpoint]
+              "dma-preserve": H2C_PRESERVE_PHASES, "preserve-assoc": H2C_PRESERVE_PHASES,
+              "preserve-ip": H2C_PRESERVE_PHASES}[checkpoint]
     samples = {}
     prefix = "rtl8822bu-h2c-trace: "
     for line in log.splitlines():
@@ -72,7 +73,7 @@ def decode(log, checkpoint):
         control_result = ("station-cut-admission" if not probe["ready"] else
                           "station-cut-out" if not probe["usb"] else
                           "station-cut-drain" if not probe["drained"] else "station-cut-complete")
-        continues = checkpoint == "preserve-assoc" and control_result == "station-cut-complete"
+        continues = checkpoint in ("preserve-assoc", "preserve-ip") and control_result == "station-cut-complete"
         if (result and not continues and result != control_result) or (stop and not probe["pending"]):
             raise ValueError("Netgear sample contradicts the retirement receipt")
         if probe["ready"] and (probe["rx_pending"] != 4 or probe["ring_index"] != 42):
@@ -83,6 +84,6 @@ def decode(log, checkpoint):
                                    or probe["after_wp"] == probe["wp"]):
             raise ValueError("Netgear sample has inconsistent firmware drain")
     receipt = {"checkpoint": checkpoint, "result": result, "probe": probe, "stop": stop}
-    if checkpoint == "preserve-assoc":
+    if checkpoint in ("preserve-assoc", "preserve-ip"):
         receipt["control_result"] = control_result
     return receipt

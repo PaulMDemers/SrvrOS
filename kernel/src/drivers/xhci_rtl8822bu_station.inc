@@ -307,6 +307,8 @@ static bool bu_station_install_keys(struct bu_station *sta) {
     return ready && wpa2_hs_install_result(&sta->handshake,BU_STA_GENERATION,WPA2_HS_CONFIRMED);
 }
 
+#include "xhci_rtl8822bu_ip.inc"
+
 static const char *bu_station_exchange(struct bu_upload *up,struct bu_rx *rx) {
     struct bu_station *sta=rx->station;
     struct wpa2_hs_peer binding={.rsne_size=sta->peer.rsne_size};
@@ -322,6 +324,7 @@ static const char *bu_station_exchange(struct bu_upload *up,struct bu_rx *rx) {
 #endif
     fresh=fresh && wpa2_hs_start(&sta->handshake,&binding,sta->pmk,nonce,BU_STA_GENERATION);
     rtl_cu_erase(nonce,sizeof nonce);
+    bool ip_ok=sta->cut!=BU_STATION_IP;
     if(fresh && !bu_station_radio(up,rx)) {
         sta->auth=bu_station_send(up,rx,RTL_CU_AUTH,NULL,0) && bu_station_wait(rx,RTL_CU_AUTH);
         sta->assoc=sta->auth && bu_station_send(up,rx,RTL_CU_ASSOC,NULL,0) && bu_station_wait(rx,RTL_CU_ASSOC);
@@ -330,6 +333,7 @@ static const char *bu_station_exchange(struct bu_upload *up,struct bu_rx *rx) {
         sta->m3=sta->m2 && bu_station_wait(rx,RTL_CU_M4);
         sta->m4=sta->m3 && bu_station_install_keys(sta) && bu_station_key_tx(up,rx,RTL_CU_M4) &&
             wpa2_ccmp_activate(&sta->keys,&sta->handshake);
+        if(sta->m4 && sta->cut==BU_STATION_IP)ip_ok=bu_ip_run(up,rx);
         if(sta->auth && !rx->failed && !up->device->bulk_pending && timer_delay_us(25000))
             sta->leave=bu_station_send(up,rx,RTL_CU_LEAVE,NULL,0) && timer_delay_us(25000);
     }
@@ -341,5 +345,6 @@ static const char *bu_station_exchange(struct bu_upload *up,struct bu_rx *rx) {
         (uint64_t)sta->auth,(uint64_t)sta->assoc,(uint64_t)sta->reply.aid,(uint64_t)sta->reply.status,
         (uint64_t)sta->m1,(uint64_t)sta->m2,(uint64_t)sta->m3,(uint64_t)sta->m4,
         (uint64_t)sta->leave,(uint64_t)sta->keys_erased);
+    if(sta->m4 && !ip_ok)return "station-ip";
     return sta->m4 && sta->leave && sta->keys_erased?NULL:"station-exchange";
 }

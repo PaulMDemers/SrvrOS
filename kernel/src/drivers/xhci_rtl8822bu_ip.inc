@@ -1,0 +1,185 @@
+/* The boot diagnostic owns the station, xHCI polling and network provider
+ * on CPU 0. The provider copies Ethernet TX and services asynchronous DMA. */
+enum {
+    BU_IP_QUEUE=4, BU_IP_TX_LIMIT=48, BU_IP_POLLS=200000,
+    BU_IP_TIMEOUT_US=12000000, BU_IP_OUT_US=250000,
+};
+
+static struct {
+    struct bu_upload *up;
+    struct bu_rx *rx;
+    struct net_device_ops ops;
+    struct net_bounded_probe probe;
+    struct net_bounded_probe_io io;
+    struct { uint16_t size; uint8_t frame[RTL_CU_ETH_MAX]; } queue[BU_IP_QUEUE];
+    uint8_t plain[WPA2_CCMP_DATA_MAX],ethernet[RTL_CU_ETH_MAX];
+    unsigned head,queued,posted,completed,protected_rx,received,http;
+    uint64_t deadline,tx_started;
+    bool live,accepting,failed,opened,dhcp,dns,finished,drained,retired;
+} bu_ip;
+
+static bool bu_ip_current(void *context,uint64_t epoch) {
+    if(context!=&bu_ip || !bu_ip.live || bu_ip.failed || epoch!=BU_STA_GENERATION)return false;
+    const struct bu_rx *rx=bu_ip.rx;
+    return bu_rx_owner==rx && !rx->failed && !device_removed(rx->device) &&
+        wifi_hub_path_present(rx->device) && rx->station->keys.phase==WPA2_CCMP_ACTIVE &&
+        rx->station->keys.generation==epoch;
+}
+
+static bool bu_ip_link(void *context,struct net_device_link *link) {
+    link->up=bu_ip_current(context,BU_STA_GENERATION);
+    return true;
+}
+
+static bool bu_ip_send(void *context,const uint8_t *frame,uint16_t size) {
+    if(!bu_ip.accepting || !bu_ip_current(context,BU_STA_GENERATION) ||
+       size<14 || size>RTL_CU_ETH_MAX || bu_ip.queued==BU_IP_QUEUE ||
+       bu_ip.posted+bu_ip.queued>=BU_IP_TX_LIMIT)return false;
+    unsigned tail=(bu_ip.head+bu_ip.queued)%BU_IP_QUEUE;
+    bu_ip.queue[tail].size=size;
+    copy_bytes(bu_ip.queue[tail].frame,frame,size);
+    bu_ip.queued++;
+    return true;
+}
+
+static bool bu_ip_tx(void) {
+    struct bu_upload *up=bu_ip.up;
+    struct bu_rx *rx=bu_ip.rx;
+    struct xhci_device *d=rx->device;
+    if(d->bulk_pending)return timer_monotonic_us()-bu_ip.tx_started<BU_IP_OUT_US;
+    if(bu_ip.completed!=bu_ip.posted) {
+        if(!d->bulk_done || d->bulk_dci!=BU_EAPOL_DCI || d->bulk_completion!=1 || d->bulk_remaining)
+            return false;
+        bu_ip.completed++;
+        if(bu_ip.completed==1)
+            console_printf("rtl8822bu-ip-first-out: dci=%u cc=%u residue=%u\n",
+                (uint64_t)d->bulk_dci,(uint64_t)d->bulk_completion,(uint64_t)d->bulk_remaining);
+    }
+    if(!bu_ip.queued || rx->posted-rx->completed<BU_RX_DEPTH)return true;
+
+    unsigned head=bu_ip.head,size=bu_ip.queue[head].size;
+    /* The offset skips eight padding bytes when the USB size would otherwise
+     * need a zero-length packet. CCMP owns the IV and MIC in the MPDU. */
+    unsigned offset=BU_DESC_BYTES+((BU_DESC_BYTES+size+34)%512==0?8:0);
+    uint8_t *packet=up->packet;
+    zero_bytes(packet,offset);
+    unsigned sequence=++rx->station->sequence;
+    size_t mpdu=rtl_cu_data_seal(&rx->station->keys,BU_STA_GENERATION,bu_ip.queue[head].frame,
+        size,sequence,bu_ip.plain,packet+offset,PMM_FRAME_SIZE-offset);
+    if(!mpdu)return false;
+    packet[0]=(uint8_t)mpdu;packet[1]=(uint8_t)(mpdu>>8);
+    packet[2]=(uint8_t)offset;packet[3]=4; /* Last segment. */
+    packet[5]=7;packet[6]=8;packet[13]=5; /* Same pipe and fixed legacy rate as EAPOL. */
+    packet[36]=(uint8_t)(sequence<<4);packet[37]=(uint8_t)(sequence>>4);
+    unsigned checksum=0;
+    for(unsigned i=0;i<32;i+=2)checksum^=packet[i]|(unsigned)packet[i+1]<<8;
+    packet[28]=(uint8_t)checksum;packet[29]=(uint8_t)(checksum>>8);
+    if(!bu_submit_out(up,&up->eapol,(unsigned)(offset+mpdu),true))return false;
+    if(!bu_ip.posted)console_printf("rtl8822bu-ip-first-submit: dci=%u rx_pending=%u bytes=%u\n",
+        (uint64_t)BU_EAPOL_DCI,(uint64_t)(rx->posted-rx->completed),(uint64_t)(offset+mpdu));
+    rtl_cu_erase(&bu_ip.queue[head],sizeof bu_ip.queue[head]);
+    bu_ip.head=(head+1)%BU_IP_QUEUE;
+    bu_ip.queued--;
+    bu_ip.posted++;
+    bu_ip.tx_started=timer_monotonic_us();
+    return true;
+}
+
+static uint64_t bu_ip_service(uint64_t budget) {
+    if(!bu_ip_current(&bu_ip,BU_STA_GENERATION))return 0;
+    for(unsigned i=0;i<32;i++) {
+        struct xhci_trb event;
+        if(!poll_event(&event))break;
+        dispatch_transfer_event(&event);
+    }
+    struct bu_rx *rx=bu_ip.rx;
+    if(!bu_ip_current(&bu_ip,BU_STA_GENERATION))return 0;
+    uint64_t received=0;
+    for(unsigned i=0;received<budget && i<32;i++) {
+        const uint8_t *frame;
+        size_t size;
+        if(!bu_station_next_frame(rx,&frame,&size))break;
+        if(size<2 || !(frame[1]&0x40))continue;
+        bu_ip.protected_rx++;
+        size_t length=rtl_cu_data_rx(&rx->station->keys,BU_STA_GENERATION,
+            frame,size,bu_ip.plain,bu_ip.ethernet);
+        if(length) {
+            received++;
+            bu_ip.received++;
+            net_handle_ethernet_frame(bu_ip.ethernet,(uint16_t)length);
+            rtl_cu_erase(bu_ip.ethernet,length);
+        }
+    }
+    bu_rx_fill(rx);
+    if(rx->posted==rx->consumed || !bu_ip_tx())bu_ip.failed=true;
+    return received;
+}
+
+static uint64_t bu_ip_poll(void *context,uint64_t budget,bool verbose) {
+    (void)verbose;
+    return context==&bu_ip && budget?bu_ip_service(budget):0;
+}
+
+static bool bu_ip_retry(void *context,uint64_t epoch) {
+    return bu_ip_current(context,epoch) && !bu_ip.queued &&
+        bu_ip.posted==1 && bu_ip.completed==1;
+}
+
+static bool bu_ip_drain(void) {
+    for(unsigned i=0;i<BU_IP_POLLS;i++) {
+        if(!bu_ip.queued && bu_ip.posted==bu_ip.completed && !bu_ip.rx->device->bulk_pending)return true;
+        if(timer_monotonic_us()>=bu_ip.deadline || !bu_ip_current(&bu_ip,BU_STA_GENERATION))break;
+        if(!bu_station_prime_rx(bu_ip.rx))break;
+        bu_ip_service(0);
+    }
+    return false;
+}
+
+static bool bu_ip_run(struct bu_upload *up,struct bu_rx *rx) {
+    if(!net_device_registry_empty())return false;
+    zero_bytes(&bu_ip,sizeof bu_ip);
+    bu_ip.up=up;bu_ip.rx=rx;
+    bu_ip.ops=(struct net_device_ops){
+        .name="rtl8822bu-ccmp",.context=&bu_ip,.priority=1,
+        .send=bu_ip_send,.poll=bu_ip_poll,.link=bu_ip_link,
+    };
+    copy_bytes(bu_ip.ops.mac,rx->station->peer.station,sizeof bu_ip.ops.mac);
+    if(!net_device_register(&bu_ip.ops))return false;
+    bu_ip.io=(struct net_bounded_probe_io){&bu_ip,bu_ip_current,bu_ip_retry};
+    bu_ip.live=bu_ip.accepting=true;
+    bu_ip.deadline=timer_monotonic_us()+BU_IP_TIMEOUT_US;
+    bu_ip.opened=net_init_bounded_probe() &&
+        net_bounded_probe_init(&bu_ip.probe,&bu_ip.io,BU_STA_GENERATION,bu_ip.deadline);
+    if(bu_ip.opened) {
+        uint32_t remote=0;
+        bu_ip.dhcp=net_dhcp_request_bounded(&bu_ip.probe)>0;
+        bu_ip.dns=bu_ip.dhcp && net_dns_resolve_bounded(&bu_ip.probe,"example.com",&remote)==0;
+        if(bu_ip.dns) {
+            int64_t status=net_http_status_bounded(&bu_ip.probe,remote);
+            if(status>=200 && status<=599)bu_ip.http=(unsigned)status;
+        }
+        bu_ip.finished=net_bounded_probe_finish(&bu_ip.probe);
+    }
+    bu_ip.accepting=false;
+    bu_ip.drained=bu_ip_drain();
+    bu_ip.live=false;
+    bu_ip.retired=net_device_retire(&bu_ip.ops);
+    bu_ip.up=NULL;bu_ip.rx=NULL;
+    rtl_cu_erase(bu_ip.queue,sizeof bu_ip.queue);
+    rtl_cu_erase(bu_ip.plain,sizeof bu_ip.plain);
+    rtl_cu_erase(bu_ip.ethernet,sizeof bu_ip.ethernet);
+    const struct net_dhcp_observation *dhcp=&bu_ip.probe.dhcp_observation;
+    console_printf("rtl8822bu-ip: opened=%u tx=%u completed=%u protected_rx=%u received=%u dhcp=%u dns=%u http=%u finished=%u drained=%u retired=%u failed=%u\n",
+        (uint64_t)bu_ip.opened,(uint64_t)bu_ip.posted,(uint64_t)bu_ip.completed,
+        (uint64_t)bu_ip.protected_rx,(uint64_t)bu_ip.received,(uint64_t)bu_ip.dhcp,
+        (uint64_t)bu_ip.dns,(uint64_t)bu_ip.http,(uint64_t)bu_ip.finished,
+        (uint64_t)bu_ip.drained,(uint64_t)bu_ip.retired,(uint64_t)bu_ip.failed);
+    console_printf("rtl8822bu-dhcp: discover=%u request=%u accepted_offer=%u accepted_ack=%u end=%u\n",
+        dhcp->discover_queued,dhcp->request_queued,dhcp->accepted_offer,dhcp->accepted_ack,dhcp->end_reason);
+    if(bu_ip.failed)
+        console_printf("rtl8822bu-ip-out: dci=%u pending=%u cc=%u residue=%u\n",
+            (uint64_t)rx->device->bulk_dci,(uint64_t)rx->device->bulk_pending,
+            (uint64_t)rx->device->bulk_completion,(uint64_t)rx->device->bulk_remaining);
+    return bu_ip.http && bu_ip.finished && bu_ip.drained && bu_ip.retired &&
+        !bu_ip.failed && bu_ip.completed && bu_ip.received;
+}

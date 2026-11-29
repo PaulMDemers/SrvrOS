@@ -52,10 +52,9 @@ static bool ethernet_protocol(const uint8_t *protocol) {
     return protocol[0]==8 && (protocol[1]==0 || protocol[1]==6);
 }
 
-/* Disjoint, caller-owned Ethernet, CCMP scratch and USB buffers. The
- * software cipher owns the IV and MIC. Use the proven HQ/OUT 2 mapping. */
-size_t rtl_cu_data_tx(struct wpa2_ccmp *keys,uint64_t generation,const uint8_t *eth,size_t size,
-                       unsigned sequence,uint8_t *plain,uint8_t *usb) {
+/* Disjoint caller-owned Ethernet, CCMP scratch and output buffers. */
+size_t rtl_cu_data_seal(struct wpa2_ccmp *keys,uint64_t generation,const uint8_t *eth,size_t size,
+                        unsigned sequence,uint8_t *plain,uint8_t *mpdu,size_t capacity) {
     static const uint8_t snap[]={0xaa,0xaa,3,0,0,0};
     if(size<14 || size>RTL_CU_ETH_MAX || !sequence || sequence>4095 ||
        !equal(eth+6,keys->peer.spa,6) || !ethernet_protocol(eth+12))return 0;
@@ -68,12 +67,18 @@ size_t rtl_cu_data_tx(struct wpa2_ccmp *keys,uint64_t generation,const uint8_t *
     copy(header+16,eth,6);
     copy(plain,snap,sizeof snap);
     copy(plain+6,eth+12,size-12);
+    size_t length=wpa2_ccmp_seal(keys,generation,header,plain,size-6,mpdu,capacity);
+    scrub(plain,size-6);
+    return length;
+}
+
+size_t rtl_cu_data_tx(struct wpa2_ccmp *keys,uint64_t generation,const uint8_t *eth,size_t size,
+                       unsigned sequence,uint8_t *plain,uint8_t *usb) {
     size_t wire=32+24+16+size-6;
     unsigned pad=wire%512?0:8;
-    scrub(usb,32+pad);
-    size_t mpdu=wpa2_ccmp_seal(keys,generation,header,plain,size-6,usb+32+pad,RTL_CU_DATA_TX_MAX-32-pad);
-    scrub(plain,size-6);
+    size_t mpdu=rtl_cu_data_seal(keys,generation,eth,size,sequence,plain,usb+32+pad,RTL_CU_DATA_TX_MAX-32-pad);
     if(!mpdu)return 0;
+    scrub(usb,32+pad);
     tx_descriptor(usb,(unsigned)mpdu,sequence,7,pad);
     return mpdu+32+pad;
 }

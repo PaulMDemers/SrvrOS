@@ -289,7 +289,7 @@ static void ap_packet(const uint8_t *p,size_t n){
  if(flags&2){assert(flags==2);ap.server_seq=9000;ap_tcp_reply(p,0x12,ap.server_seq++,seq+1,NULL,0);}
  else if(size>header){
 #ifdef SRVROS_RTL8188CU_IP_TEST
-  if(rtl_station_ip_fixture){
+  if(rtl_station_ip_fixture || bu_station_ip_fixture){
    static const char request[]="GET / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n";
    static const uint8_t headers[]="HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n";
    assert(size-header==sizeof request-1 && !memcmp(t+header,request,sizeof request-1));
@@ -315,22 +315,24 @@ static void ap_packet(const uint8_t *p,size_t n){
  }
  else {
 #ifdef SRVROS_RTL8188CU_IP_TEST
-  if(rtl_station_ip_fixture && flags==0x14){ap.closed=true;return;}
+  if((rtl_station_ip_fixture || bu_station_ip_fixture) && flags==0x14){ap.closed=true;return;}
 #endif
   assert(flags==0x10);
  }
 }
 #ifdef SRVROS_RTL8188CU_IP_TEST
 static bool rtl_test_register(const struct net_device_ops *ops) {
- assert(rtl_station_ip_fixture && ops==&rtl_ip.ops);
+ assert((rtl_station_ip_fixture && ops==&rtl_ip.ops) ||
+        (bu_station_ip_fixture && ops==&bu_ip.ops));
  return net_device_register(ops);
 }
 static bool rtl_test_retire(const struct net_device_ops *ops) {
- assert(rtl_station_ip_fixture && ops==&rtl_ip.ops);
+ assert((rtl_station_ip_fixture && ops==&rtl_ip.ops) ||
+        (bu_station_ip_fixture && ops==&bu_ip.ops));
  return net_device_retire(ops);
 }
 static void rtl_test_ethernet(const uint8_t *frame,uint16_t length) {
- assert(rtl_station_ip_fixture && rtl_ip.live);
+ assert((rtl_station_ip_fixture && rtl_ip.live) || (bu_station_ip_fixture && bu_ip.live));
  net_handle_ethernet_frame(frame,length);
 }
 static void rtl_test_ap_tx(const uint8_t *raw,size_t length) {
@@ -369,6 +371,61 @@ static void rtl_test_ap_rx(unsigned offset) {
  ap.head=(ap.head+1)%8;ap.count--;
  rtl_radio_transfer_event(offset,rtl_passive.trb,13,4096-28-n);
  rtl_radio_station_rx_complete();
+}
+
+static void bu_test_ip_tx(const uint8_t *raw,size_t length) {
+ size_t n=raw[0]|(unsigned)raw[1]<<8,offset=raw[2];
+ unsigned check=0;
+ for(unsigned i=0;i<32;i+=2)check^=raw[i]|(unsigned)raw[i+1]<<8;
+ assert(!check && (offset==48 || offset==56) && raw[3]==4 && raw[5]==7 &&
+        raw[6]==8 && raw[13]==5 && n+offset==length && length%512);
+ assert((raw[offset+1]&0x40) && !(raw[7]&0xc0));
+ uint8_t wire[1580]={0},eth[1514];
+ unsigned span=(20+n+3)&~3u,descriptor=span|(1u<<19)|(1u<<24)|(2u<<25);
+ for(unsigned i=0;i<4;i++)wire[i]=descriptor>>(i*8);
+ wire[7]=0x20;wire[8]=1;wire[9]=255;wire[10]=n;wire[11]=n>>8;wire[23]=128;
+ assert(24+n<=sizeof wire);
+ memcpy(wire+24,raw+offset,n);
+ assert(ap_u16(wire+26)==0x3a01); /* Radio fills duration outside CCMP AAD. */
+ wire[26]=60;wire[27]=0;
+ size_t size=0;uint64_t pn=0;
+ assert(stack5_peer_open(wire,span+8,eth,sizeof eth,&size,&pn) && pn==++ap.tx_pn);
+ ap_packet(eth,size);
+}
+
+static void bu_test_ip_out_event(uint64_t pointer) {
+ unsigned index=xhci.event_dequeue;
+ bool cycle=xhci.event_cycle;
+ for(unsigned i=0;i<XHCI_EVENT_TRB_COUNT;i++){
+  if((xhci.event_ring[index].control&1)!=cycle){
+   xhci.event_ring[index]=(struct xhci_trb){
+       .parameter_low=(uint32_t)pointer,.parameter_high=pointer>>32,
+       .status=1u<<24,.control=(32u<<10)|(4u<<24)|(BU_EAPOL_DCI<<16)|cycle};
+   return;
+  }
+  if(++index==XHCI_EVENT_TRB_COUNT){index=0;cycle=!cycle;}
+ }
+ assert(!"modeled event ring full");
+}
+
+static void bu_test_ip_rx(void) {
+ if(!ap.count || (xhci.event_ring[xhci.event_dequeue].control&1)==xhci.event_cycle)return;
+ struct bu_rx *rx=bu_rx_owner;
+ unsigned ordinal=(unsigned)((bu_model.rx_cursor-bu_model.rx_ring)/16);
+ if(ordinal>=rx->posted)return;
+ size_t size=ap.length[ap.head],actual=28+size;
+ uint8_t *raw=rx->buffer+(ordinal%rx->slots)*BU_RX_BYTES;
+ memset(raw,0,actual);
+ raw[0]=size+4;raw[1]=(size+4)>>8;
+ memcpy(raw+24,ap.response[ap.head],size);
+ ap.head=(ap.head+1)%8;ap.count--;
+ uint64_t pointer=bu_model.rx_cursor&~1ull;
+ bu_model.rx_cursor+=16;
+ context_write32(rx->device->output_context,BU_RX_DCI,2,(uint32_t)bu_model.rx_cursor);
+ xhci.event_ring[xhci.event_dequeue]=(struct xhci_trb){
+    .parameter_low=(uint32_t)pointer,.parameter_high=pointer>>32,
+    .status=(13u<<24)|(BU_RX_BYTES-(unsigned)actual),
+    .control=(32u<<10)|(4u<<24)|(BU_RX_DCI<<16)|xhci.event_cycle};
 }
 
 static unsigned rtl_test_desktop_commands;
@@ -1444,6 +1501,28 @@ static void connection_dhcp_receipt(unsigned fault){
 #endif
 int STACK5_TEST_MAIN(int argc,char **argv){
 #ifdef SRVROS_RTL8188CU_IP_TEST
+ if(argc==4 && (!strcmp(argv[1],"--rtl8822bu-ip") || !strcmp(argv[1],"--rtl8822bu-ip-no-offer") ||
+                !strcmp(argv[1],"--rtl8822bu-ip-stall"))){
+  bu_station_ip_fixture=true;
+  bu_station_ip_no_offer=!strcmp(argv[1],"--rtl8822bu-ip-no-offer");
+  bu_station_ip_stall=!strcmp(argv[1],"--rtl8822bu-ip-stall");
+  if(bu_station_ip_no_offer)ap.case_id=56;
+  assert(stack5_peer_generation(1));
+  test_rtl8822bu_firmware(argv[2],argv[3],true);
+  assert(bu_ip.opened && bu_ip.retired && !bu_ip.live && !bu_ip.rx && !bu_ip.up);
+  if(bu_station_ip_stall) {
+   assert(bu_ip.failed && !bu_ip.drained && bu_ip.posted==1 && !bu_ip.completed && !bu_ip.dhcp);
+   puts("rtl8822bu: PASS stalled protected OUT retired without reusing its DMA buffer");
+  } else if(bu_station_ip_no_offer) {
+   assert(!bu_ip.failed && bu_ip.drained && bu_ip.posted==bu_ip.completed && !bu_ip.dhcp && !ap.udp);
+   puts("rtl8822bu: PASS no DHCP Offer, bounded retry and clean native teardown");
+  } else {
+   assert(bu_ip.finished && bu_ip.drained && bu_ip.dhcp && bu_ip.dns && bu_ip.http==204 &&
+          bu_ip.posted==bu_ip.completed && bu_ip.received && ap.dhcp==2 && ap.tcp && ap.closed);
+   puts("rtl8822bu: PASS native xHCI CCMP and real DHCP, DNS, HTTP 204 and teardown");
+  }
+  return 0;
+ }
  if(argc==4 && !strcmp(argv[1],"--rtl8188cu-desktop")){
   rtl_station_ip_fixture=rtl_station_desktop_fixture=true;
   rtl_station_report_fixture=RTL_CU_CCX_ACKED;

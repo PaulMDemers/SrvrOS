@@ -231,12 +231,11 @@ static void bu_out_state(struct bu_upload *up,const char *phase) {
         ep->ring_phys+ep->enqueue*sizeof(struct xhci_trb),d->bulk_trb,(uint64_t)ep->cycle,(uint64_t)d->bulk_pending);
 }
 
-static bool bu_post_out(struct bu_upload *up,struct xhci_bulk_endpoint *ep,unsigned length,
-                        bool command,const char *trace_phase) {
+static bool bu_submit_out(struct bu_upload *up,struct xhci_bulk_endpoint *ep,
+                          unsigned length,bool command) {
     struct xhci_device *d=up->device;
     if(!ep->ring || d->bulk_pending || device_removed(d) || !length || ep->enqueue>=XHCI_TRB_COUNT-2)
         return false;
-    bool trace=trace_phase!=NULL;
     const struct xhci_trb trb={.parameter_low=(uint32_t)up->packet_phys,.parameter_high=up->packet_phys>>32,
         .status=length,.control=(XHCI_TRB_TYPE_NORMAL<<10)|XHCI_TRB_IOC|(command?0:XHCI_TRB_ISP)};
     struct xhci_trb *entry=&ep->ring[ep->enqueue];
@@ -251,6 +250,16 @@ static bool bu_post_out(struct bu_upload *up,struct xhci_bulk_endpoint *ep,unsig
     }
     db_write32(d->slot_id,ep->dci);
     if(command)(void)mmio_read32(xhci.db_base+4u*d->slot_id);
+    return true;
+}
+
+static bool bu_post_out(struct bu_upload *up,struct xhci_bulk_endpoint *ep,unsigned length,
+                        bool command,const char *trace_phase) {
+    struct xhci_device *d=up->device;
+    if(!bu_submit_out(up,ep,length,command))return false;
+    const volatile struct xhci_trb *entry=&ep->ring[ep->enqueue-1];
+    uint32_t control=entry->control;
+    bool trace=trace_phase!=NULL;
     uint64_t start=timer_monotonic_us();
     struct xhci_trb observed={0};
     unsigned events=0;
@@ -271,15 +280,14 @@ static bool bu_post_out(struct bu_upload *up,struct xhci_bulk_endpoint *ep,unsig
     uint64_t event_trb=observed.parameter_low|(uint64_t)observed.parameter_high<<32;
     if(command)ok=ok && events && event_trb==d->bulk_trb && !(observed.control&4);
     if(up->eapol_ready && ep==&up->out && d->bulk_pending) {
-        const volatile struct xhci_trb *published=entry;
-        uint64_t buffer=published->parameter_low|((uint64_t)published->parameter_high<<32);
+        uint64_t buffer=entry->parameter_low|((uint64_t)entry->parameter_high<<32);
         console_printf("rtl8822bu-out-wait: dci=%u us=%u buffer_match=%u status=%x control=%x\n",
             (uint64_t)ep->dci,timer_monotonic_us()-start,(uint64_t)(buffer==up->packet_phys),
-            (uint64_t)published->status,(uint64_t)published->control);
+            (uint64_t)entry->status,(uint64_t)entry->control);
     }
     if(trace) {
         console_printf("rtl8822bu-out-event: length=%u control=%x count=%u ptr=%x cc=%u residue=%u ed=%u\n",
-            (uint64_t)length,(uint64_t)(trb.control|cycle),(uint64_t)events,event_trb,
+            (uint64_t)length,(uint64_t)control,(uint64_t)events,event_trb,
             (uint64_t)(observed.status>>24),(uint64_t)(observed.status&0xffffff),(uint64_t)((observed.control>>2)&1));
         if(ep->dci==BU_OUT_DCI)bu_out_state(up,trace_phase);
     }
@@ -624,7 +632,7 @@ bool xhci_rtl8822bu_capture_wpa2(const uint8_t *image,uint64_t size,const uint8_
     struct bu_station station={0};
     *return_safe=true;
     if(!record || (record_size!=52 && record_size!=53) || !bytes_equal(record,magic,sizeof magic) ||
-       (record_size==53 && (!record[52] || record[52]>BU_STATION_PRESERVE))) {
+       (record_size==53 && (!record[52] || record[52]>BU_STATION_IP))) {
         console_write("rtl8822bu-wpa2: result=credential\n");
         return false;
     }

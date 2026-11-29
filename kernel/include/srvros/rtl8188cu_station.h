@@ -33,6 +33,8 @@ enum rtl_cu_station_reply rtl_cu_station_reply(const struct rtl_cu_station_peer 
     enum rtl_cu_station_tx,const uint8_t *,size_t,struct rtl_cu_station_response *);
 bool rtl_cu_station_eapol(const struct rtl_cu_station_peer *,const uint8_t *,size_t,
                           const uint8_t **,size_t *);
+size_t rtl_cu_data_seal(struct wpa2_ccmp *,uint64_t,const uint8_t *,size_t,unsigned,
+                        uint8_t *plain,uint8_t *mpdu,size_t capacity);
 size_t rtl_cu_data_tx(struct wpa2_ccmp *,uint64_t,const uint8_t *,size_t,unsigned,uint8_t *,uint8_t *);
 size_t rtl_cu_data_rx(struct wpa2_ccmp *,uint64_t,const uint8_t *,size_t,uint8_t *,uint8_t *);
 

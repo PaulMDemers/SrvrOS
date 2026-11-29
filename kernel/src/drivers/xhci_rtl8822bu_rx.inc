@@ -37,7 +37,7 @@ struct bu_rx_fifo {
 enum bu_station_cut {
     BU_CUT_NONE, BU_CUT_RX_ONLY, BU_CUT_SECURITY, BU_CUT_DMA, BU_CUT_FIFO,
     BU_CUT_SCAN_ENABLE, BU_CUT_BEACON, BU_CUT_MAC, BU_CUT_BSSID, BU_CUT_GRANT,
-    BU_CUT_UNPAUSE, BU_CUT_DMA_BITS, BU_CUT_DMA_PRESERVE, BU_STATION_PRESERVE,
+    BU_CUT_UNPAUSE, BU_CUT_DMA_BITS, BU_CUT_DMA_PRESERVE, BU_STATION_PRESERVE, BU_STATION_IP,
 };
 
 struct bu_station {
@@ -68,7 +68,7 @@ struct bu_rx {
 static struct bu_rx *bu_rx_owner;
 
 static bool bu_rx_preserved_station(const struct bu_rx *rx) {
-    return rx->station && rx->station->cut==BU_STATION_PRESERVE;
+    return rx->station && (rx->station->cut==BU_STATION_PRESERVE || rx->station->cut==BU_STATION_IP);
 }
 
 static bool bu_rf_write(struct xhci_device *d,unsigned path,unsigned reg,uint32_t value) {
@@ -681,7 +681,8 @@ static const char *bu_h2c_commands(struct bu_upload *up,uint32_t command_cr) {
 #include "xhci_rtl8822bu_station.inc"
 
 static bool bu_rx_trace_dma(enum bu_station_cut cut) {
-    return cut==BU_CUT_DMA || cut==BU_CUT_DMA_BITS || cut==BU_CUT_DMA_PRESERVE || cut==BU_STATION_PRESERVE;
+    return cut==BU_CUT_DMA || cut==BU_CUT_DMA_BITS || cut==BU_CUT_DMA_PRESERVE ||
+        cut==BU_STATION_PRESERVE || cut==BU_STATION_IP;
 }
 
 /* Adjacent samples bracket the writes in the DMA diagnostics. */
@@ -760,8 +761,8 @@ static const char *bu_receive(struct bu_upload *up,struct bu_rx *rx) {
     if(!failure && !bu_rx_prepare_dma(up,rx,&rx->security))failure="rx-dma-enable";
     if(!failure && trace) {
         if(!bu_h2c_trace(rx,"dma"))return "h2c-trace";
-        if(cut==BU_STATION_PRESERVE) {
-            failure=bu_station_control(up,rx,"preserve-assoc",BU_RX_DMA_CR,0xff);
+        if(bu_rx_preserved_station(rx)) {
+            failure=bu_station_control(up,rx,cut==BU_STATION_IP?"preserve-ip":"preserve-assoc",BU_RX_DMA_CR,0xff);
             if(failure)return failure;
         } else {
             const char *phase=cut==BU_CUT_DMA_BITS?"dma-bits":preserve?"dma-preserve":"dma";
@@ -778,7 +779,7 @@ static const char *bu_receive(struct bu_upload *up,struct bu_rx *rx) {
     failure=bu_rx_window(rx);
     if(failure)return failure;
     if(cut==BU_CUT_BEACON)return bu_station_probe(up,rx,"beacon",BU_RX_SCAN_CR,0xff);
-    if(cut!=BU_CUT_NONE && cut!=BU_STATION_PRESERVE)return bu_station_radio(up,rx);
+    if(cut!=BU_CUT_NONE && !bu_rx_preserved_station(rx))return bu_station_radio(up,rx);
     return rx->station?bu_station_exchange(up,rx):NULL;
 }
 
