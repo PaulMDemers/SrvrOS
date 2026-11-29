@@ -73,6 +73,15 @@ scanout check and the existing post-exit kernel capture. CoreEG2 stays attached,
 and slots 4096 and 16385 stay protected. PR301 at `30b9ee7d` retains the
 separate Broadwell flush and handoff work.
 
+The [native EG2 exit audit](../intel-hsw-tearfree.md#native-eg2-exit-audit-result)
+on `47df4a8d` / `4da4a0981cd91723` matched the inherited EFI and SrvrOS
+scanout endpoints with CoreEG2 attached. The BIOS matched the audited
+archive byte for byte outside the verified NVRAM body. Pipe A advanced
+from frame 928 to 929 after exit. The protected slots stayed untouched,
+all seven aliases retired, and the completion-page gate refused before
+any writes. Ubuntu recovery and offline exFAT verified. Callback execution,
+requester drain and firmware exclusion remain open.
+
 Branch `device/macbookair6-1/tearfree` starts at main `dc4a48d3`.
 The live Ubuntu inventory reports Haswell `8086:0a26` revision 09,
 Apple subsystem `106b:011a`, and one connected 1366×768 eDP panel under

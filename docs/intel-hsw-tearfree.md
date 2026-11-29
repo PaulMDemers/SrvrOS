@@ -1448,3 +1448,21 @@ The host comparison uses the pre-exit scanout words, GOP descriptor and
 the matching post-exit kernel snapshot. Equivalent endpoints and post-exit
 frames establish inherited scanout at the sampling points. The comparison
 confers no callback-execution, continuous-display, requester or SMM proof.
+
+###### Native EG2 exit audit result
+
+Release `4da4a0981cd91723` from `47df4a8d` completed its v5 receipt in
+709 bytes. The firmware version and the complete flash outside the verified
+NVRAM body matched the audited archive. A whole-flash digest difference
+was confined to the NVRAM body. CoreEG2 remained attached, and both EFI
+reads agreed on the active eDP and primary A state. The kernel snapshots
+matched the five primary A words and the same 1366×768 framebuffer at
+`0xa0000000` with a 5,632-byte pitch.
+
+Kernel session `session-0006615e7c04b652-00` replayed successfully. Pipe A
+advanced from frame 928 to 929, GGTT slots 4096 and 16385 stayed untouched,
+and all seven diagnostic aliases retired. The completion-page gate refused
+with zero page initialization, PTE or PGA write attempts. Ubuntu returned
+with the one-shot consumed, and the installed recovery and offline exFAT
+checks passed. The sampled endpoints qualify inherited scanout. Callback
+execution and firmware exclusion remain unverified.
