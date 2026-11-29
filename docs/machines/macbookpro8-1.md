@@ -1368,6 +1368,28 @@ interrupts arrive while the desktop is still parked. A repeated panic
 prints the CPU debug status. Physical acceptance still requires the
 desktop and input checklist and both release-matched flash reports.
 
+Desktop trial `74c78e381f7c09be` (`b647217c`) opened Text, entered
+S3 on lid close, and resumed the same desktop on lid open. No vector-1
+panic occurred in this run. Firmware wake unmasked the legacy PIC and
+both local APIC LINT inputs. The kernel restored the saved masks and
+verified three timer ticks before handing control back. CPU debug
+registers matched their pre-sleep values.
+
+The display passed scanout and backlight readback. The trackpad moved on
+both axes, toggled Text maximize twice, and selected Return to console.
+The keyboard produced 26 valid reports, with ten presses and ten
+releases. After a search miss and correction, Text selected bytes
+274 through 280 of the staged checklist, the full `Ehci-42` token.
+The compositor's keystroke matcher loses the matched prefix on a typo,
+so the separate checklist receipt and final automated verdict remained
+`INCOMPLETE`. The Text match and input report verify post-wake typing
+independently of that verdict.
+
+The USB workspace remounted after wake. Both release-matched flash
+reports were verified byte-for-byte against their archives. The
+allocation check passed for 297 files with zero errors, and Ubuntu
+returned with the original RTC alarm and known-good boot entry restored.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a
@@ -2384,7 +2406,7 @@ Offline allocation passed for 143 files with zero writes.
 | Audio | Built-in right speaker and stream teardown verified on `024a87e1e8d4bf42`. This unit has a broken left speaker | Qualify audible left-channel output with working hardware |
 | Fan and CPU temperature | Read-only internal fan, core and package readings verified on `5e4d9efffb95d338` | Retain firmware fan control |
 | Battery and AC power | Connected, disconnected and reconnected readings verified on `0cb82183e1678a63` | Retain read-only charger and battery coverage |
-| Lid and suspend | The dedicated trial passed on `1f963df6a1af2eb8`. Desktop trial `7ab7a5bb462b30f3` verified native lid wake, PAT, FDI and scanout readback, saved PWM duty, USB remount, and both topcase queues. Both files saved through desktop handoff | Identify the reported vector-1 panic and qualify the desktop frame, keyboard and trackpad, and final report |
+| Lid and suspend | The dedicated trial passed on `1f963df6a1af2eb8`. Desktop trial `74c78e381f7c09be` resumed the same Text session with restored scanout, backlight, keyboard, trackpad and USB. Both reports were verified and no vector-1 panic recurred | The compositor's keyboard checklist marked the run incomplete after a corrected typo. Confirm repeatability and qualify the automated checklist verdict |
 | Wired Ethernet | The production BCM57765 provider passed connected and disconnected desktop startup on `657931e51d2152c8` and `e0c0bff8e7ef17ae`, including 1 Gb/s full-duplex DHCP, sustained gateway traffic, and three cable cycles | Retain both startup and cable recovery checks |
 | Wi-Fi | Settings Connect, Disconnect, and reconnect passed on BCM4331 against `Demers2.4` in `d6defd5b7a97090b`. The original association resumed gateway traffic after a 15-second driver receive gap in `c809111f83871175`. Both trials saved both reports | Three instrumented warm startups passed WPA2, DHCP and gateway traffic. Two corrected cold starts on `1c813017` admitted the Apple subsystem and passed the same connection checks, with both reports verified each time. Access-point outage and automatic reassociation testing are deferred |
 
