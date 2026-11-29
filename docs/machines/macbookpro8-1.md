@@ -1752,6 +1752,17 @@ the existing file is preserved, reopen the new file in Ubuntu and
 compare its digest, and collect both trial reports from the USB
 flash drive.
 
+Native release `e17326cfefb74b8c` at `d7f33b8b` returned
+`WRITE_OK`. SrvrOS created and flushed the 4,097-byte
+`srvros-sdxc-write-test.bin`, reread it from the card, and completed
+all 523 submitted single-block writes. Ubuntu reopened the file
+read-only. Its SHA-256 matched the SrvrOS digest, and the existing
+read-test file retained its size and hash. The write created the
+usual `.srvros/meta` sidecar, and Ubuntu's read-only exFAT check
+reported the card clean. Both USB reports matched their archives,
+the 341-file USB allocation check passed, and Ubuntu returned with
+the recovery payload restored.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a
