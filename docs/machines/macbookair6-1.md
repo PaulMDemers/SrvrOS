@@ -134,6 +134,13 @@ issued zero GGTT reads or display programming stores. The saved logs
 and Ubuntu recovery verified. Loaded timing remains incomplete and
 the framebuffer copy window remains unqualified.
 
+The loaded timing retry starts at `c7a5c6c3` on integration baseline
+`b062ba18`. PR567 covers frame and blank edge handling, scheduler and
+SMI timing evidence, the receipt verifier and the same desktop scroll
+workload. PR301 at `e7c8d9cd` retains Broadwell ownership work. The
+100 ms, 65,536-poll and 250 µs edge limits remain in force, and the
+probe leaves display programming and both protected slots untouched.
+
 Branch `device/macbookair6-1/tearfree` starts at main `dc4a48d3`.
 The live Ubuntu inventory reports Haswell `8086:0a26` revision 09,
 Apple subsystem `106b:011a`, and one connected 1366×768 eDP panel under
