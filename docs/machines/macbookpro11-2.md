@@ -2155,6 +2155,24 @@ verdict. Keep the same hub topology, queue depth, DHCP policy, router
 settings, and on-device startup/recovery workflow. No other open device
 PR covers this receive path.
 
+Release `9ec0b0399bb6460d` from `8301c4ac6` is installed with recovery
+`74da74e0b57afbb8` preserved. Its native fixture passed two desktop
+WPA2/DHCP/DNS/HTTP cycles with GTK-encrypted broadcast DHCP replies. The
+late-ACK case placed CRC, ICV, and MIC failures ahead of a valid GTK frame
+in one xHCI completion; the trace distinguished all four and the DHCP
+client installed no lease. Native IP, USB lifecycle and CCMP regressions,
+the exact GPT rehearsal, and all four journal rehearsals passed. The
+physical journal binding and 776 existing workspace files were verified.
+
+The trace counts completed USB buffers, descriptor errors, protected AP
+group and directed traffic, CCMP refusals, LLC refusals and Ethernet
+frames. It records counts without saving raw 802.11 frames or key material.
+The ASUS LAN and wireless Ethernet taps and station sampler run through
+Connect without a time-based cutoff. The Linux control confirmed DHCP,
+DNS and HTTP on the same Netgear before the cold run. Run record
+`build/bringup/pro112-rtl8822bu-desktop-rx-trace/run.json` binds the firmware,
+recovery, workspace and one-shot boot.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
