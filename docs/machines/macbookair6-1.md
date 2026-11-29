@@ -141,6 +141,15 @@ workload. PR301 at `e7c8d9cd` retains Broadwell ownership work. The
 100 ms, 65,536-poll and 250 µs edge limits remain in force, and the
 probe leaves display programming and both protected slots untouched.
 
+The [native loaded timing retry](../intel-hsw-tearfree.md#native-loaded-timing-retry-result)
+on `939dbeee` / `be75dfe3b23a7de8` qualified idle and both desktop
+passes. Loaded measurements took 58.147 and 51.877 ms within the 100 ms
+limit, with 663–671 µs of measured blanking. The 3.151 ms gap stayed in
+one frame and coincided with a timer preemption and six context switches.
+CoreEG2 was attached before exit. Pipe A qualified at each pass boundary,
+both GGTT slots stayed untouched, and USB, recovery and final snapshots
+verified. The framebuffer copy window remains unqualified.
+
 Branch `device/macbookair6-1/tearfree` starts at main `dc4a48d3`.
 The live Ubuntu inventory reports Haswell `8086:0a26` revision 09,
 Apple subsystem `106b:011a`, and one connected 1366×768 eDP panel under

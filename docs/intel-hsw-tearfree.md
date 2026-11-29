@@ -1634,3 +1634,33 @@ edges. The first case retains enough independent intervals to complete.
 The second still refuses ambiguous intervals. The retry uses the same
 inherited Pipe A route, desktop scroll workload and EFI receipt. The
 probe issues no GPU stores and reads no GGTT slots.
+
+###### Native loaded timing retry result
+
+Release `be75dfe3b23a7de8` from `939dbeee` saved native session
+`session-00066160e2d73bec-00`. All three passes captured the required
+three frame periods and three blank intervals within 100 ms.
+The EFI receipt observed CoreEG2 attached before exit. The kernel
+rechecked the inherited Pipe A mode at every pass boundary. The
+probe issued zero display programming stores and zero GGTT reads.
+
+| Phase | Elapsed (ms) | Frame period (µs) | Blank duration (µs) | Max sample gap (µs) | Timer-to-resume (µs) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Idle | 57.159 | 16,664–16,670 | 664–671 | 525 | 29–31 |
+| Desktop 1 | 58.147 | 16,663–16,671 | 663–671 | 3,151 | 66–434 |
+| Desktop 2 | 51.877 | 16,663–16,671 | 664–671 | 984 | 66–345 |
+
+The longest gap stayed within frame 939. It spent 3,148 µs between
+read triplets, and the closing triplet took 2 µs. The surrounding
+snapshots recorded one timer tick, one preemption and six context
+switches. The SMI counter stayed flat throughout each pass. The
+loaded passes preserved two and one frame edges across same-frame gaps,
+respectively. Neither dropped a frame edge. The trace associates the
+longest gap with scheduling activity, without assigning it to a specific
+thread. The desktop exited cleanly after four frames, and all 24
+timer waits resumed on the requested tick.
+
+The final snapshot, consumed one-shot, Ubuntu return, recovery
+payload and offline exFAT check verified. The bounded read-only timing
+capture qualified under this workload. The time available for an
+actual framebuffer copy remains unverified.
