@@ -2254,6 +2254,22 @@ of that transition, and denser target-only AP station observations. Count
 peer M3-shaped EAPOL frames without changing the handshake or keys, keep
 four 32 KiB receives, and retain the Request-to-ACK trace when DHCP starts.
 
+Release `cc8659085728f408` from `1e36cb75e` is installed with recovery
+`74da74e0b57afbb8` preserved. The native fixture modeled an AP authorization
+delay and a repeated M3. Both desktop connections reached HTTP with four
+receives queued at Discover and one key install per connection. The
+no-Offer and late-ACK cases retired safely. The exact GPT and all four
+journal rehearsals passed, and physical preflight verified the journal
+binding and 784 existing workspace files.
+
+The target AP sampler brackets each station query on the same router
+clock as the packet taps. The Linux control observed authorization 11.8 ms
+before the matching Discover appeared on the wireless tap and completed
+DHCP, DNS and HTTP 200. The trial pairs this evidence with the native
+post-M4 receive window and existing DHCP MAC and DMA receipts. Run record
+`build/bringup/pro112-rtl8822bu-desktop-m4-settle/run.json` binds the
+one-shot boot, workspace and recovery image.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
