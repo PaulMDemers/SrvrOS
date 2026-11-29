@@ -175,6 +175,7 @@
 #define SYS_NET_IPV4_TTL 172
 #define SYS_NET_UDP_BROADCAST 173
 #define SYS_MOUNT_SNAPSHOT 174 /* Output pointer and exact v1 byte size. */
+#define SYS_HSW_PRESENT_SPANS 175 /* Opt-in Air6,1 trial only. */
 
 /* Device branch Wi-Fi call moved from163;matched image required. */
 #define SYS_WIFI 169

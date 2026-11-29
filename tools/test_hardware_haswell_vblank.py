@@ -1,6 +1,6 @@
 import unittest
 
-from hardware_haswell_vblank import copy_result, vblank_result
+from hardware_haswell_vblank import copy_result, present_result, vblank_result
 
 
 HEADER = ("hsw-vblank: v=1 state=ready total_word=0x00000000031f02ff "
@@ -206,6 +206,7 @@ class HaswellCopyTests(unittest.TestCase):
         self.assertEqual(limited["guard_stop"]["bytes"], 128 * 1024)
         self.assertEqual(limited["guard_stop"]["written_bytes"], 127 * 1024)
 
+
     def test_row_timing_requires_two_loaded_96_kib_passes_and_the_pm_clock(self):
         receipt = self.size_series(row_timing=True)
         result = copy_result(receipt)
@@ -232,3 +233,26 @@ class HaswellCopyTests(unittest.TestCase):
         limited = copy_result(shared_clock(self.size_series(stop_phase=2, row_timing=True)))
         self.assertEqual(limited["status"], "BOUNDED")
         self.assertEqual(limited["guard_stop"]["written_bytes"], 97280)
+
+
+class HaswellPresentTests(unittest.TestCase):
+    header = ("hsw-present: v=1 state=ready limit_bytes=98304 "
+              "display_stores=0 ggtt_reads=0 ggtt_stores=0")
+    receipt = "\n".join([header,
+        "hsw-present-ui: scripted=4 single=1 multiple=3 max_us=802124 pending=0 bytes=8827784",
+        "hsw-present-kernel: calls=107 refreshes=104 deferred=3 misses=3 spans=9704 bytes=8827784 "
+        "peak_bytes=98304 peak_us=381 late=0 lost=0 route=1 retired=1",
+        "deskclient: scroll=120",
+        "hsw-present-desktop: exited=1 status=0 retired=1",
+        "laptop-capture: completed=yes"])
+
+    def test_present_receipt_requires_both_producers_and_unchanged_guards(self):
+        self.assertEqual(present_result(self.receipt)["status"], "OBSERVED")
+        self.assertEqual(present_result(self.header.replace("ready", "refused")), {"status": "REFUSED"})
+        self.assertIsNone(present_result(self.receipt.replace("ggtt_stores=0", "ggtt_stores=1")))
+        for old, new in (("peak_bytes=98304", "peak_bytes=98305"), ("peak_us=381", "peak_us=501"),
+                         ("pending=0", "pending=1"), ("late=0", "late=1"), ("lost=0", "lost=1"),
+                         ("scripted=4", "scripted=3"), ("retired=1", "retired=0"),
+                         ("8827784", "8827780"), ("completed=yes", "completed=NO")):
+            with self.subTest(old=old):
+                self.assertEqual(present_result(self.receipt.replace(old, new, 1))["status"], "INCOMPLETE")

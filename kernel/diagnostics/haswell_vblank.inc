@@ -251,6 +251,8 @@ struct hsw_copy_sample {
     struct hsw_copy_position first, last, limit;
     uint64_t edge;
     unsigned rows;
+    bool exclude_frame;
+    uint32_t excluded_frame;
 };
 
 static bool hsw_copy_position(struct hsw_copy_position *position, bool irq_clock, uint64_t lower_bound) {
@@ -329,18 +331,17 @@ static uint64_t hsw_copy_wait_load(uint64_t pid, uint64_t first_end, uint64_t de
     return waited ? observed : 0;
 }
 
-static inline void hsw_copy_row_string(volatile uint32_t *dest, const uint32_t *source) {
-    uint64_t words = HSW_COPY_WIDTH;
+static inline void hsw_copy_row_string(volatile uint32_t *dest, const uint32_t *source, uint64_t words) {
     __asm__ volatile("cld; rep movsl" : "+D"(dest), "+S"(source), "+c"(words) :: "memory", "cc");
 }
 
-static void hsw_copy_row(volatile uint32_t *dest, const uint32_t *source, bool fast) {
+static void hsw_copy_row(volatile uint32_t *dest, const uint32_t *source, unsigned words, bool fast) {
 #ifdef SRVROS_PLATFORM_HOST_TEST
-    extern void platform_test_hsw_copy_row(volatile uint32_t *, const uint32_t *, bool);
-    platform_test_hsw_copy_row(dest, source, fast);
+    extern void platform_test_hsw_copy_row(volatile uint32_t *, const uint32_t *, unsigned, bool);
+    platform_test_hsw_copy_row(dest, source, words, fast);
 #else
-    if (fast) hsw_copy_row_string(dest, source);
-    else for (unsigned x = 0; x < HSW_COPY_WIDTH; x++) dest[x] = source[x];
+    if (fast) hsw_copy_row_string(dest, source, words);
+    else for (unsigned x = 0; x < words; x++) dest[x] = source[x];
     /* Drain/order the aperture stores before reading the post-copy position. */
     __asm__ volatile("mfence; lfence" ::: "memory");
 #endif
@@ -351,60 +352,62 @@ static bool hsw_copy_blank(struct hsw_copy_position position, uint64_t edge, uns
            position.before >= edge && position.after - edge <= budget;
 }
 
+static bool hsw_copy_guarded_row(uint64_t pid, struct hsw_copy_position active,
+                                 struct hsw_copy_sample *sample, uintptr_t dest,
+                                 const uint32_t *source, unsigned words, enum hsw_vblank_trial trial) {
+    /* Only one 1 KiB row can be in flight. Reopen scheduling and obtain
+     * fresh position/owner evidence before attempting any further row. */
+    uint64_t flags = hsw_copy_irq_save();
+    struct hsw_copy_position start, finish;
+    /* The previous upper timestamp is a lower bound on this fresh
+     * pre-write triplet. Its 32 us check includes any intervening IRQ
+     * or scheduling gap. With no previous row, take a new lower sample. */
+    bool irq_clock = trial >= HSW_VBLANK_ROW_TIMING;
+    uint64_t before_start = trial >= HSW_VBLANK_SHARED_CLOCK ? sample->last.after : 0;
+    bool ready = (flags & (1u << 9)) && console_framebuffer_muted_by(pid) &&
+                 resource_read(0x7f008) == 0xc0000018 &&
+                 resource_read(0x70180) == 0x98004400 && !resource_read(0x701ac) &&
+                 hsw_copy_position(&start, irq_clock, before_start);
+    bool room = ready && hsw_copy_blank(start, sample->edge, HSW_COPY_START_LIMIT_US);
+    if (ready && sample->rows) {
+        ready = start.frame == sample->first.frame && start.line >= sample->last.line &&
+                start.before >= sample->last.after;
+        /* An observed budget stop before a store is distinct from a
+         * failed position/ownership check or a late store completion. */
+        if (ready && start.line >= 770 && start.line < hsw_vblank_mode.blank_end &&
+            !room)
+            sample->limit = start;
+    }
+    ready = ready && room;
+    if (ready && !sample->rows) {
+        ready = start.frame - active.frame <= 1 && start.line <= 772 &&
+                start.before >= active.after && start.after - sample->edge <= HSW_COPY_EDGE_US &&
+                (!sample->exclude_frame || start.frame != sample->excluded_frame);
+        sample->first = start;
+    }
+    if (ready) {
+        hsw_copy_row((volatile uint32_t *)dest, source, words, trial == HSW_VBLANK_RETRY || irq_clock);
+        sample->rows++;
+        /* With IRQs still held, the pre-store timestamp is a conservative
+         * lower bound on the fresh post-fence register triplet. The same
+         * read-duration check now covers the store and fence as well. */
+        uint64_t lower_bound = irq_clock ? start.after : 0;
+        ready = hsw_copy_position(&finish, irq_clock, lower_bound) &&
+                hsw_copy_blank(finish, sample->edge, HSW_COPY_DEADLINE_US) &&
+                finish.frame == start.frame && finish.line >= start.line && finish.before >= start.after;
+        sample->last = finish;
+    }
+    hsw_copy_irq_restore(flags);
+    return ready;
+}
+
 static bool hsw_copy_burst(uint64_t pid, struct hsw_copy_position active,
                            struct hsw_copy_sample *sample, const uint32_t *pixels,
                            unsigned height, enum hsw_vblank_trial trial) {
     sample->edge = active.before;
-    /* Build each pointer before taking the row's IRQ exclusion. The existing
-     * exact framebuffer descriptor bounds both the pitch and the visible rows. */
     uintptr_t dest = hsw_vblank_mode.fb_va + (HSW_COPY_BOTTOM - height) * HSW_COPY_PITCH;
-    const uint32_t *source = pixels;
-    bool shared_clock = trial >= HSW_VBLANK_SHARED_CLOCK;
-    bool irq_clock = trial >= HSW_VBLANK_ROW_TIMING;
-    bool fast = trial == HSW_VBLANK_RETRY || irq_clock;
-    for (unsigned row = 0; row < height; row++, dest += HSW_COPY_PITCH, source += HSW_COPY_WIDTH) {
-        /* Only one 1 KiB row can be in flight. Reopen scheduling and obtain
-         * fresh position/owner evidence before attempting any further row. */
-        uint64_t flags = hsw_copy_irq_save();
-        struct hsw_copy_position start, finish;
-        /* The previous upper timestamp is a lower bound on this fresh
-         * pre-write triplet. Its 32 us check includes any intervening IRQ
-         * or scheduling gap. With no previous row, take a new lower sample. */
-        uint64_t before_start = shared_clock ? sample->last.after : 0;
-        bool ready = (flags & (1u << 9)) && console_framebuffer_muted_by(pid) &&
-                     resource_read(0x7f008) == 0xc0000018 &&
-                     resource_read(0x70180) == 0x98004400 && !resource_read(0x701ac) &&
-                     hsw_copy_position(&start, irq_clock, before_start);
-        bool room = ready && hsw_copy_blank(start, sample->edge, HSW_COPY_START_LIMIT_US);
-        if (ready && row) {
-            ready = start.frame == sample->first.frame && start.line >= sample->last.line &&
-                    start.before >= sample->last.after;
-            /* An observed budget stop before a store is distinct from a
-             * failed position/ownership check or a late store completion. */
-            if (ready && start.line >= 770 && start.line < hsw_vblank_mode.blank_end &&
-                !room)
-                sample->limit = start;
-        }
-        ready = ready && room;
-        if (ready && !row) {
-            ready = start.frame - active.frame <= 1 && start.line <= 772 &&
-                    start.before >= active.after && start.after - sample->edge <= HSW_COPY_EDGE_US;
-            sample->first = start;
-        }
-        if (ready) {
-            hsw_copy_row((volatile uint32_t *)dest, source, fast);
-            sample->rows++;
-            /* With IRQs still held, the pre-store timestamp is a conservative
-             * lower bound on the fresh post-fence register triplet. The same
-             * read-duration check now covers the store and fence as well. */
-            uint64_t lower_bound = irq_clock ? start.after : 0;
-            ready = hsw_copy_position(&finish, irq_clock, lower_bound) &&
-                    hsw_copy_blank(finish, sample->edge, HSW_COPY_DEADLINE_US) &&
-                    finish.frame == start.frame && finish.line >= start.line && finish.before >= start.after;
-            sample->last = finish;
-        }
-        hsw_copy_irq_restore(flags);
-        if (!ready) return false;
+    for (unsigned row = 0; row < height; row++, dest += HSW_COPY_PITCH, pixels += HSW_COPY_WIDTH) {
+        if (!hsw_copy_guarded_row(pid, active, sample, dest, pixels, HSW_COPY_WIDTH, trial)) return false;
     }
     return true;
 }
@@ -500,4 +503,126 @@ report:
         return HSW_VBLANK_COPY_LIMITED;
     }
     return bounded && copies == HSW_COPY_REPEATS ? HSW_VBLANK_COPY_COMPLETE : HSW_VBLANK_COPY_FAILED;
+}
+
+struct hsw_present_state {
+    bool active, busy, frame_valid;
+    uint32_t frame;
+    uint64_t pid, calls, refreshes, deferred, misses, rows, bytes, peak_bytes, peak_us, late, lost;
+};
+static struct hsw_present_state hsw_present;
+
+bool platform_haswell_present_arm(void) {
+    if (hsw_present.active) return false;
+    bool ready = hsw_bind() && hsw_vblank_mode_read(&hsw_vblank_mode) &&
+                 hsw_copy_target_valid(&hsw_vblank_mode);
+    console_printf("hsw-present: v=1 state=%s limit_bytes=%u display_stores=0 ggtt_reads=0 ggtt_stores=0\n",
+                   ready ? "ready" : "refused", (uint64_t)HSW_PRESENT_LIMIT_BYTES);
+    if (ready) {
+        hsw_present = (struct hsw_present_state){.active=true};
+    }
+    return ready;
+}
+
+void platform_haswell_present_bind(uint64_t pid) {
+    hsw_present.pid = pid;
+}
+
+bool platform_haswell_present_active(void) {
+    return hsw_present.active;
+}
+
+int platform_haswell_present_claim(uint64_t pid) {
+    uint64_t flags = hsw_copy_irq_save();
+    int result = -1;
+    if (hsw_present.active && console_framebuffer_muted_by(pid)) {
+        if (!hsw_present.pid) result = 0; /* The launcher has not published its child PID yet. */
+        else if (hsw_present.pid == pid && !hsw_present.busy) {
+            hsw_present.busy = true;
+            result = 1;
+        }
+    }
+    hsw_copy_irq_restore(flags);
+    return result;
+}
+
+void platform_haswell_present_release(void) {
+    hsw_present.busy = false;
+}
+
+int platform_haswell_present_copy(uint64_t pid, const uint16_t *spans, unsigned count, const uint32_t *pixels) {
+    if (!hsw_present.active || !hsw_present.busy || hsw_present.pid != pid ||
+        !count || count > HSW_PRESENT_BATCH) return -1;
+    for (unsigned i = 0; i < count; i++) if (spans[i] >= HSW_PRESENT_SPAN_COUNT) return -1;
+    hsw_present.calls++;
+    uint64_t begin = timer_monotonic_us();
+    if (!begin || !hsw_vblank_mode_matches(&hsw_vblank_mode) ||
+        !console_framebuffer_muted_by(pid)) {
+        hsw_present.lost++;
+        return -1;
+    }
+    struct hsw_copy_position active = {0};
+    struct hsw_copy_sample sample = {.exclude_frame=hsw_present.frame_valid, .excluded_frame=hsw_present.frame};
+    unsigned committed = 0;
+    uint64_t bytes = 0;
+    for (unsigned poll = 0; poll < HSW_VBLANK_POLLS; poll++) {
+        struct hsw_copy_position position;
+        bool valid = hsw_copy_position(&position, false, 0);
+        if (position.after < begin || position.after - begin >= HSW_VBLANK_LIMIT_US) break;
+        if (!valid) active = (struct hsw_copy_position){0};
+        else if (position.line < HSW_COPY_BOTTOM) active = position;
+        else if (active.before && position.line >= 770) {
+            if (position.line <= 772 && position.frame - active.frame <= 1 &&
+                (!hsw_present.frame_valid || position.frame != hsw_present.frame) &&
+                position.before >= active.after && position.after - active.before <= HSW_COPY_EDGE_US &&
+                position.after - begin <= HSW_VBLANK_LIMIT_US - HSW_COPY_DEADLINE_US) {
+                sample.edge = active.before;
+                for (; committed < count; committed++) {
+                    unsigned id = spans[committed], words = hsw_present_words(id);
+                    uintptr_t dest = hsw_vblank_mode.fb_va + hsw_present_y(id) * HSW_COPY_PITCH +
+                                     hsw_present_x(id) * sizeof(uint32_t);
+                    if (!hsw_copy_guarded_row(pid, active, &sample, dest,
+                            pixels + committed * HSW_PRESENT_SPAN_WORDS, words, HSW_VBLANK_SHARED_CLOCK)) break;
+                    bytes += words * sizeof(uint32_t);
+                }
+                break;
+            }
+            active = (struct hsw_copy_position){0};
+        }
+    }
+    if (sample.rows) {
+        hsw_present.frame_valid = true;
+        hsw_present.frame = sample.first.frame;
+    }
+    if (sample.rows > committed) {
+        hsw_present.late++;
+        return -1;
+    }
+    bool route = hsw_vblank_mode_matches(&hsw_vblank_mode) && console_framebuffer_muted_by(pid);
+    uint64_t end = timer_monotonic_us();
+    if (!route || end < begin || end - begin > HSW_VBLANK_LIMIT_US) {
+        hsw_present.lost++;
+        return -1;
+    }
+    if (committed) {
+        hsw_present.refreshes++;
+        hsw_present.rows += committed;
+        hsw_present.bytes += bytes;
+        if (bytes > hsw_present.peak_bytes) hsw_present.peak_bytes = bytes;
+        uint64_t elapsed = sample.last.after - sample.edge;
+        if (elapsed > hsw_present.peak_us) hsw_present.peak_us = elapsed;
+    } else hsw_present.misses++;
+    if (committed < count) hsw_present.deferred++;
+    return (int)committed;
+}
+
+bool platform_haswell_present_finish(void) {
+    bool route = hsw_present.active && hsw_vblank_mode_matches(&hsw_vblank_mode);
+    bool retired = !hsw_present.busy;
+    if (retired) hsw_present.active = false;
+    console_printf("hsw-present-kernel: calls=%u refreshes=%u deferred=%u misses=%u spans=%u bytes=%u peak_bytes=%u peak_us=%u late=%u lost=%u route=%u retired=%u\n",
+                   hsw_present.calls, hsw_present.refreshes, hsw_present.deferred, hsw_present.misses,
+                   hsw_present.rows, hsw_present.bytes, hsw_present.peak_bytes, hsw_present.peak_us,
+                   hsw_present.late, hsw_present.lost, (uint64_t)route, (uint64_t)retired);
+    return route && retired && hsw_present.refreshes && !hsw_present.late && !hsw_present.lost;
 }

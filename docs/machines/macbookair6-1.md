@@ -269,6 +269,13 @@ Pipe A stayed active and slots 4096 and 16385 stayed untouched. Desktop
 overlap, clean exit, the saved snapshot, offline USB check and Ubuntu
 recovery verified.
 
+PR567 next tests real compositor damage through the inherited Pipe A
+framebuffer, starting at `f7295ce0`. The opt-in diagnostic keeps the
+96 KiB refresh budget and existing per-row checks. It stages protected
+CPU writes and defers pending damage across refreshes. The ordinary
+desktop and separate Broadwell command path in PR301 at `c1da33c9`
+remain independent. Main was reviewed at `b062ba18`.
+
 Branch `device/macbookair6-1/tearfree` starts at main `dc4a48d3`.
 The live Ubuntu inventory reports Haswell `8086:0a26` revision 09,
 Apple subsystem `106b:011a`, and one connected 1366×768 eDP panel under

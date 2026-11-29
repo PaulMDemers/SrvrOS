@@ -343,6 +343,7 @@ def main():
     hfw_capture=bool(probe and manifest["config_version"].startswith(HFW_PROFILES))
     hsw_vblank = bool(probe and manifest["config_version"].startswith(boot.HSW_VBLANK_PROFILES))
     hsw_copy = hsw_vblank and manifest["config_version"].startswith(boot.HSW_VBLANK_COPY_PROFILES)
+    hsw_present = hsw_vblank and manifest["config_version"].startswith(boot.HSW_VBLANK_PRESENT_PROFILE)
     hsw_capture=hsw_vblank or bool(probe and manifest["config_version"].startswith(("ram-usb-v1-hsw-","ram-usb-v2-hsw-","ram-usb-v3-hsw-","ram-usb-v4-hsw-","ram-usb-v5-hsw-","ram-usb-v6-hsw-","ram-usb-v7-hsw-","ram-usb-v8-hsw-","ram-usb-v9-hsw-","ram-usb-v10-hsw-","ram-usb-v11-hsw-","ram-usb-v12-hsw-","ram-usb-v13-hsw-","ram-usb-v14-hsw-","ram-usb-v15-hsw-","ram-usb-v16-hsw-","ram-usb-v17-hsw-","ram-usb-v18-hsw-","ram-usb-v19-hsw-",*boot.HSW_EFI_PROFILES)))
     ap_capture=bool(probe and manifest["config_version"].startswith("ram-usb-v1-ap-owner-"))
     coord_capture=bool(probe and manifest["config_version"].startswith(("ram-usb-v1-ap-c3-","ram-usb-v1-ap-package-","ram-usb-v1-ap-platform-")))
@@ -617,6 +618,7 @@ def main():
                         assert "laptop-capture: saved=NO unmounted=NO" in text
                         if hsw_vblank:
                             assert "hsw-vblank:" not in text and "hsw-vblank-progress:" not in text
+                            assert "hsw-present:" not in text and "hsw-present-progress:" not in text
                             assert "hsw-copy:" not in text and "hsw-copy-progress:" not in text
                         if manifest['config_version'].startswith('ram-usb-v15-hsw-'):
                             assert 'hsw-ownership-progress:' not in text and 'hsw-requester-hold:' not in text
@@ -813,10 +815,13 @@ def main():
                         else:
                             assert 'hsw-firmware-progress: exact Air6,1' in exit_log
                     if hsw_vblank:
-                        from hardware_haswell_vblank import copy_result, vblank_result
+                        from hardware_haswell_vblank import copy_result, present_result, vblank_result
                         exit_log = stored.read(folder+"/exit.log").decode()
                         assert "init: startup complete" in text and "init: startup failed" not in text
-                        if hsw_copy:
+                        if hsw_present:
+                            assert present_result(exit_log) == {"status": "REFUSED"}
+                            assert "hsw-present-progress:" not in text and "hsw-present-kernel:" not in exit_log
+                        elif hsw_copy:
                             assert copy_result(exit_log) == {"status": "REFUSED"}
                             version = next(i for i, prefix in enumerate(boot.HSW_VBLANK_COPY_PROFILES, 1)
                                            if manifest["config_version"].startswith(prefix))

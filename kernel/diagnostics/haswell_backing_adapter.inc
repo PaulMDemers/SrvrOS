@@ -3,6 +3,7 @@
  * has a separate write alias for the request register. Neither is shared
  * through the global mapping registry. Uncertain retirement lasts until reset. */
 #include <srvros/haswell_backing.h>
+#include <srvros/haswell_present.h>
 #include <srvros/haswell_firmware.h>
 #include <srvros/intel_hsw_completion_page.h>
 #include <srvros/intel_hsw_engine_hold.h>

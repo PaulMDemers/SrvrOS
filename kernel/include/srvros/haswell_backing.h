@@ -63,6 +63,13 @@ bool platform_haswell_vblank_measure(unsigned phase);
 enum hsw_vblank_copy_result platform_haswell_vblank_copy(unsigned phase, uint64_t pid, enum hsw_vblank_trial trial);
 /* Diagnostic graphics syscall hook, after a successful upload with IRQs held. */
 void platform_haswell_vblank_blit(uint64_t pid);
+bool platform_haswell_present_arm(void);
+void platform_haswell_present_bind(uint64_t pid);
+bool platform_haswell_present_active(void);
+int platform_haswell_present_claim(uint64_t pid);
+void platform_haswell_present_release(void);
+int platform_haswell_present_copy(uint64_t pid, const uint16_t *spans, unsigned count, const uint32_t *pixels);
+bool platform_haswell_present_finish(void);
 /* Only the isolated VT-d audit calls these. No requester mutations. */
 bool platform_haswell_live_requester(void);
 bool platform_haswell_live_slot(bool sampler_saved);

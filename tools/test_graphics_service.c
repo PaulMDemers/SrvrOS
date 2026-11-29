@@ -8,6 +8,8 @@
 #include "../kernel/src/arch/x86_64/syscall.c"
 static unsigned depth,checkpoints,allocations,calls,observed;
 static bool foreign,fail_alloc,deny_after_first,fail_surface,fail_framebuffer,irq_held;
+static bool trial_active,trial_claimed;
+static unsigned guarded_calls;
 static uint64_t address_space=0x2000;
 uint64_t service_window_test_irq_save(void) {assert(!irq_held);irq_held=true;return 0;}
 void service_window_test_irq_restore(uint64_t flags) {(void)flags;assert(irq_held);irq_held=false;}
@@ -32,6 +34,18 @@ void platform_haswell_vblank_blit(uint64_t pid) {
     assert(pid==7 && irq_held && address_space==0x2000 && depth && calls==checkpoints+1);
     observed++;
 }
+bool platform_haswell_present_active(void) {return trial_active;}
+bool gui_server_is_owner(uint64_t pid) {return pid==7;}
+int platform_haswell_present_claim(uint64_t pid) {
+    assert(trial_active && pid==7 && !trial_claimed);
+    trial_claimed=true;return 1;
+}
+void platform_haswell_present_release(void) {assert(trial_claimed);trial_claimed=false;}
+int platform_haswell_present_copy(uint64_t pid,const uint16_t *spans,unsigned count,const uint32_t *pixels) {
+    assert(trial_claimed && address_space==0x1000 && pid==7 && count==1 && spans[0]==5);
+    for(unsigned i=0;i<86;i++)assert(pixels[i]==0x12345678);
+    guarded_calls++;return 1;
+}
 int64_t gui_surface_blit(uint64_t pid,uint64_t id,uint64_t x,uint64_t y,uint64_t w,uint64_t h,const uint32_t *pixels,uint64_t stride) {
     (void)x;(void)y;assert(pid==7 && id==99 && w*h*4<=65536 && stride==w && pixels[0]==0x12345678);calls++;
     return fail_surface && checkpoints?-1:0;
@@ -50,6 +64,14 @@ int main(void) {
     struct srv_gui_surface_rect surface={.abi_version=SRV_ABI_VERSION,.struct_size=sizeof(surface),.pixels=pixels,.surface_id=99,.width=512,.height=128,.stride=512};
     reset();assert(!syscall_gfx_blit_copy(gfx,1));assert(calls==4 && checkpoints==4 && observed==4 && !depth && !allocations);
     reset();fail_framebuffer=true;assert(syscall_gfx_blit_copy(gfx,1)==-1);assert(calls==1 && !checkpoints && !observed);
+    reset();trial_active=true;
+    assert(syscall_gfx_blit_copy(gfx,1)==-1 && !calls && !allocations);
+    struct srv_hsw_present request={.abi_version=SRV_ABI_VERSION,.struct_size=sizeof(request),.canvas=pixels,.count=1,.spans={5}};
+    assert(syscall_hsw_present(&request)==1 && guarded_calls==1 && address_space==0x2000 && !trial_claimed);
+    request.spans[0]=HSW_PRESENT_SPAN_COUNT;
+    assert(syscall_hsw_present(&request)==-1 && guarded_calls==1 && !trial_claimed);
+    trial_active=false;
+    assert(syscall_hsw_present(&request)==-1 && guarded_calls==1 && !trial_claimed);
     reset();assert(!syscall_gui_surface_blit(&surface));assert(calls==4 && checkpoints==4 && !observed && !depth && !allocations);
     reset();assert(!syscall_gui_surface_copy(&surface));assert(calls==4 && checkpoints==4 && !depth && !allocations);
     for(unsigned i=0;i<512*128;i++)assert(pixels[i]==0xabcdef12);

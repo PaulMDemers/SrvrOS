@@ -51,6 +51,7 @@
 #include <srvros/vmm.h>
 #ifdef SRVROS_AP_PROBE
 #include <srvros/haswell_backing.h>
+#include <srvros/haswell_present.h>
 #endif
 
 #include <stdbool.h>
@@ -2676,6 +2677,9 @@ static int64_t syscall_gfx_mode_set(uint64_t index) {
 }
 
 static bool gfx_write_allowed(void) {
+#ifdef SRVROS_AP_PROBE
+    if (platform_haswell_present_active()) return false;
+#endif
     struct process *p = process_current();
     return display_present_can_write(p ? process_pid(p) : 0);
 }
@@ -2802,6 +2806,54 @@ static int64_t syscall_gfx_blit_rect(const struct srv_gfx_blit_rect *user_reques
         !copy_from_user(&request, user_request, sizeof(request))) return -1;
     return syscall_gfx_blit_copy(request, 1);
 }
+
+#ifdef SRVROS_AP_PROBE
+static int64_t syscall_hsw_present(const struct srv_hsw_present *user_request) {
+    if (!platform_haswell_present_active()) return -1;
+    uint64_t pid = process_pid(process_current());
+    if (!pid || !gui_server_is_owner(pid)) return -1;
+    int claim = platform_haswell_present_claim(pid);
+    if (claim != 1) return claim;
+
+    static uint32_t pixels[HSW_PRESENT_BATCH * HSW_PRESENT_SPAN_WORDS];
+    struct srv_hsw_present request;
+    int64_t result = -1;
+    if (abi_user_struct_size(user_request, sizeof(request), SRV_ABI_VERSION) != sizeof(request) ||
+        !copy_from_user(&request, user_request, sizeof(request)) ||
+        request.abi_version != SRV_ABI_VERSION || request.struct_size != sizeof(request) || !request.count ||
+        request.count > HSW_PRESENT_BATCH || !request.canvas ||
+        (uintptr_t)request.canvas > UINTPTR_MAX - HSW_PRESENT_WIDTH * HSW_PRESENT_HEIGHT * sizeof(uint32_t))
+        goto release;
+
+    for (unsigned i = 0; i < request.count; i++) {
+        unsigned id = request.spans[i];
+        if (id >= HSW_PRESENT_SPAN_COUNT) goto release;
+        unsigned offset = hsw_present_y(id) * HSW_PRESENT_WIDTH + hsw_present_x(id);
+        uintptr_t source = (uintptr_t)request.canvas + offset * sizeof(uint32_t);
+        if (!copy_from_user(pixels + i * HSW_PRESENT_SPAN_WORDS, (const void *)source,
+                            hsw_present_words(id) * sizeof(uint32_t)))
+            goto release;
+    }
+    uint64_t kernel = vmm_kernel_address_space();
+    uint64_t previous = vmm_current_address_space();
+    if (!kernel || !previous) goto release;
+    uint64_t flags = irq_save();
+    if (previous != kernel) vmm_switch_address_space(kernel);
+    /* The staging copy is complete. Reopen interrupts while waiting for the
+     * edge and between rows. The scheduler preserves the suspended CR3. */
+    irq_restore(1u << 9);
+    result = platform_haswell_present_copy(pid, request.spans, (unsigned)request.count, pixels);
+    (void)irq_save();
+    if (previous != kernel) vmm_switch_address_space(previous);
+    platform_haswell_present_release();
+    irq_restore(flags);
+    return result;
+
+release:
+    platform_haswell_present_release();
+    return result;
+}
+#endif
 
 static int64_t syscall_gfx_blit_scaled_rect(const struct srv_gfx_blit_scaled_rect *user_request) {
     struct srv_gfx_blit_scaled_rect request;
@@ -4323,6 +4375,10 @@ static void syscall_dispatch_impl(struct isr_frame *frame) {
         frame->rax = (uint64_t)syscall_gfx_present(1); break;
     case SYS_GFX_PRESENT_END:
         frame->rax = (uint64_t)syscall_gfx_present(2); break;
+#ifdef SRVROS_AP_PROBE
+    case SYS_HSW_PRESENT_SPANS:
+        frame->rax = (uint64_t)syscall_hsw_present((const struct srv_hsw_present *)frame->rdi); break;
+#endif
     case SYS_GFX_MODE_COUNT:
         frame->rax = (uint64_t)syscall_gfx_mode_count(); break;
     case SYS_GFX_MODE_GET:

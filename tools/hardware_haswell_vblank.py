@@ -111,6 +111,54 @@ def copy_load_result(text):
     return rows
 
 
+def present_result(text):
+    """Validate the native queued-damage result against both producers."""
+    lines = text.splitlines()
+    headers = [line for line in lines if line.startswith("hsw-present: ")]
+    if len(headers) != 1:
+        return None
+    header = re.fullmatch(
+        r"hsw-present: v=1 state=(ready|refused) limit_bytes=98304 display_stores=0 ggtt_reads=0 ggtt_stores=0",
+        headers[0])
+    if not header:
+        return None
+    keys = {
+        "kernel": "calls refreshes deferred misses spans bytes peak_bytes peak_us late lost route retired",
+        "ui": "scripted single multiple max_us pending bytes",
+        "desktop": "exited status retired",
+    }
+    reports = {}
+    for name, names in keys.items():
+        prefix = f"hsw-present-{name}: "
+        rows = [line for line in lines if line.startswith(prefix)]
+        if not rows:
+            continue
+        names = names.split()
+        pattern = re.escape(prefix) + " ".join(rf"{key}=(\d{{1,20}})" for key in names)
+        row = re.fullmatch(pattern, rows[0])
+        if len(rows) != 1 or not row:
+            return None
+        reports[name] = dict(zip(names, map(int, row.groups())))
+
+    complete = lines.count("laptop-capture: completed=yes")
+    if header[1] == "refused":
+        return {"status": "REFUSED"} if not reports and not complete else None
+    kernel, ui, desktop = (reports.get(name, {}) for name in keys)
+    if (complete == 1 and kernel and ui and desktop == {"exited": 1, "status": 0, "retired": 1} and
+            any(re.fullmatch(r"deskclient: scroll=-?\d+", line) for line in lines) and
+            not (kernel["late"] or kernel["lost"] or ui["pending"]) and kernel["route"] == kernel["retired"] == 1 and
+            0 < kernel["refreshes"] <= kernel["calls"] == kernel["refreshes"] + kernel["misses"] and
+            kernel["misses"] <= kernel["deferred"] <= kernel["calls"] and
+            kernel["refreshes"] <= kernel["spans"] <= 96 * kernel["refreshes"] and
+            344 * kernel["spans"] <= kernel["bytes"] <= 1024 * kernel["spans"] and
+            0 < kernel["peak_bytes"] <= 98304 and 0 < kernel["peak_us"] <= 500 and
+            kernel["bytes"] == ui["bytes"] >= 2 * 1366 * 768 * 4 and
+            ui["scripted"] == 4 and ui["single"] and ui["multiple"] and ui["max_us"] > 0 and
+            ui["single"] + 2 * ui["multiple"] <= kernel["refreshes"]):
+        return dict(status="OBSERVED", **reports)
+    return dict(status="INCOMPLETE", **reports)
+
+
 def copy_result(text):
     """Validate loaded Pipe A copy passes, preserving incomplete evidence."""
     lines = text.splitlines()

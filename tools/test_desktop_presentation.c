@@ -1,6 +1,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include "../userspace/deskd/presentation.h"
+#include "../userspace/deskd/haswell_present.h"
 
 struct fixture { unsigned events[8],count;struct desk_rect seen[8];int fail; };
 static void compose(void *context,struct desk_rect rect) {
@@ -40,4 +41,29 @@ int main(void) {
     assert(whole[0]==0x0c0c0c);
     puts("desktop-presentation: PASS compose-before-upload, clipped scaled byte accounting, failed uploads and empty frame");
     puts("desktop-presentation: PASS fractional damage edges, weighted samples, and tile-invariant output");
+
+    struct hsw_present_queue queue = {0};
+    uint16_t spans[HSW_PRESENT_BATCH];
+    hsw_present_damage(&queue, (struct desk_rect){255, 0, 2, 1});
+    hsw_present_damage(&queue, (struct desk_rect){1365, 0, 1, 1});
+    hsw_present_damage(&queue, (struct desk_rect){255, 0, 2, 1});
+    assert(queue.pending == 3 && hsw_present_select(&queue, spans) == 3);
+    assert(spans[0] == 0 && spans[1] == 1 && spans[2] == 5);
+    assert(hsw_present_commit(&queue, spans, 1) == 1024);
+    hsw_present_damage(&queue, (struct desk_rect){0, 0, 1, 1});
+    assert(hsw_present_select(&queue, spans) == 3 && spans[0] == 1 && spans[1] == 5 && spans[2] == 0);
+    assert(hsw_present_commit(&queue, spans, 3) == 2392 && !queue.pending);
+    hsw_present_damage(&queue, (struct desk_rect){0, 0, 1366, 768});
+    uint64_t submitted = 0;
+    unsigned batches = 0;
+    while (queue.pending) {
+        unsigned count = hsw_present_select(&queue, spans);
+        assert(count == HSW_PRESENT_BATCH);
+        uint64_t bytes = hsw_present_commit(&queue, spans, count);
+        assert(bytes <= HSW_PRESENT_LIMIT_BYTES);
+        submitted += bytes;
+        assert(++batches <= 48);
+    }
+    assert(batches == 48 && submitted == 1366u * 768u * 4u);
+    puts("desktop-presentation: PASS guarded span cap, edge width, partial completion, re-damage and full redraw");
 }

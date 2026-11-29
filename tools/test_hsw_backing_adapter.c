@@ -481,6 +481,8 @@ static unsigned copy_rows, copy_late_at, copy_lose_at, copy_height, copy_delay_a
 static unsigned copy_waits, copy_wakes, copy_irq_samples, copy_store_delay, copy_row_cost;
 static unsigned copy_frame_before, copy_line_before, copy_rows_before, copy_gap_us;
 static bool copy_irqs, copy_skip_load, copy_late_load, copy_series, copy_fast;
+static const uint16_t *present_spans;
+static unsigned present_span_count;
 uint64_t timer_monotonic_us_irq_disabled(void) {
  assert(!copy_irqs);
  copy_irq_samples++;
@@ -524,11 +526,16 @@ void scheduler_wake_all(struct scheduler_wait_queue *queue) {
  assert(queue == &hsw_copy_load.wait);
  copy_wakes++;
 }
-void platform_test_hsw_copy_row(volatile uint32_t *dest, const uint32_t *source, bool fast) {
- unsigned row = HSW_COPY_BOTTOM - copy_height + copy_rows % copy_height;
- assert(!copy_irqs && (uintptr_t)dest == (uintptr_t)fb.address + row * HSW_COPY_PITCH);
+void platform_test_hsw_copy_row(volatile uint32_t *dest, const uint32_t *source, unsigned words, bool fast) {
+ unsigned row, x = 0, expected_words = HSW_COPY_WIDTH;
+ if (present_spans) {
+  unsigned id = present_spans[copy_rows % present_span_count];
+  row = hsw_present_y(id);x = hsw_present_x(id);
+  expected_words = hsw_present_words(id);
+ } else row = HSW_COPY_BOTTOM - copy_height + copy_rows % copy_height;
+ assert(!copy_irqs && (uintptr_t)dest == (uintptr_t)fb.address + row * HSW_COPY_PITCH + x * 4);
  assert(test_vblank_frame_reads == copy_frame_before+2 && test_vblank_line_reads == copy_line_before+1);
- assert(source[0] != source[16] && fast == copy_fast);
+ assert(source[0] != source[16] && fast == copy_fast && words == expected_words);
  copy_rows++;
  test_ticks += copy_row_cost;
  if (copy_rows == copy_late_at) test_ticks += copy_store_delay;
@@ -545,6 +552,7 @@ static void copy_setup(void) {
  copy_gap_us=370;
  test_vblank_frame_reads=test_vblank_line_reads=0;
  copy_skip_load=copy_late_load=copy_series=copy_fast=false;
+ present_spans=NULL;
  assert(hsw_vblank_mode_read(&hsw_vblank_mode) && hsw_copy_target_valid(&hsw_vblank_mode));
 }
 
@@ -554,7 +562,7 @@ int main(int argc,char **argv) {
   uint32_t source[HSW_COPY_WIDTH], dest[HSW_COPY_WIDTH + 2] = {0x12345678};
   dest[HSW_COPY_WIDTH + 1] = 0xabcdef01;
   for (unsigned i=0; i<HSW_COPY_WIDTH; i++) source[i]=0x98760000+i;
-  hsw_copy_row_string(dest+1,source);
+  hsw_copy_row_string(dest+1,source,HSW_COPY_WIDTH);
   assert(dest[0]==0x12345678 && dest[HSW_COPY_WIDTH+1]==0xabcdef01);
   assert(!memcmp(dest+1,source,sizeof(source)));
   copy_setup();
@@ -626,6 +634,35 @@ int main(int argc,char **argv) {
   unsigned written = copy_rows;
   assert(written > 1 && written < copy_height && copy_irqs && copy_wakes == 1);
   assert(platform_haswell_vblank_copy(5,7,HSW_VBLANK_COPY_LARGE)==HSW_VBLANK_COPY_FAILED && copy_rows == written);
+  assert(!hsw_vmm_maps && !forcewake_stores && !candidate_ptes);
+  copy_setup();copy_fast=true;test_vblank=7;
+  static uint32_t composed[HSW_PRESENT_BATCH * HSW_PRESENT_SPAN_WORDS];
+  uint16_t ids[HSW_PRESENT_BATCH];
+  for (unsigned i=0; i<HSW_PRESENT_BATCH; i++) {
+   ids[i] = HSW_PRESENT_SPAN_COUNT - HSW_PRESENT_BATCH + i;
+   composed[i * HSW_PRESENT_SPAN_WORDS + 16] = 1;
+  }
+  present_spans=ids;present_span_count=HSW_PRESENT_BATCH;
+  assert(platform_haswell_present_claim(7)==-1);
+  hsw_present.active=true; /* Mirror the provider's state after exact-mode admission. */
+  assert(platform_haswell_present_claim(7)==0);
+  platform_haswell_present_bind(7);
+  assert(platform_haswell_present_claim(8)==-1);
+  assert(platform_haswell_present_claim(7)==1 && platform_haswell_present_claim(7)==-1);
+  assert(platform_haswell_present_copy(7,ids,HSW_PRESENT_BATCH+1,composed)==-1 && !copy_rows);
+  uint16_t invalid=HSW_PRESENT_SPAN_COUNT;
+  assert(platform_haswell_present_copy(7,&invalid,1,composed)==-1 && !copy_rows);
+  assert(platform_haswell_present_copy(7,ids,HSW_PRESENT_BATCH,composed)==HSW_PRESENT_BATCH);
+  assert(copy_rows==HSW_PRESENT_BATCH && hsw_present.refreshes==1 && hsw_present.frame_valid);
+  uint32_t frame=hsw_present.frame;
+  assert(platform_haswell_present_copy(7,ids,HSW_PRESENT_BATCH,composed)==HSW_PRESENT_BATCH);
+  assert(copy_rows==2*HSW_PRESENT_BATCH && hsw_present.refreshes==2 && hsw_present.frame!=frame);
+  assert(hsw_present.peak_bytes==16u*1366u*4u && hsw_present.peak_us<=HSW_COPY_DEADLINE_US);
+  copy_late_at=copy_rows+1;copy_store_delay=32;
+  assert(platform_haswell_present_copy(7,ids,HSW_PRESENT_BATCH,composed)==-1 && hsw_present.late==1);
+  assert(copy_rows==2*HSW_PRESENT_BATCH+1 && copy_irqs);
+  platform_haswell_present_release();
+  assert(!platform_haswell_present_finish() && !platform_haswell_present_active());
   assert(!hsw_vmm_maps && !forcewake_stores && !candidate_ptes);
   puts("hsw-vblank-copy: PASS fresh scanout triplets, two PM reads per later row, 32 us pre/post guards, loaded 96/112/128 KiB and zero GGTT accesses");
   return 0;

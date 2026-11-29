@@ -32,6 +32,7 @@
 #include "../playwav/io_stress_volume.h"
 #include <sys/mman.h>
 #include <srvros/calendar.h>
+#include "haswell_present.h"
 
 struct present_frame {
     struct desk_canvas *canvas;
@@ -65,6 +66,42 @@ static int upload_frame_rect(void *context,struct desk_rect r) {
     } else result=blitrect(p.x,p.y,p.w,p.h,c->pixels+(size_t)p.y*c->stride+p.x,c->stride);
     if(f->timing)render_record_rect(f->timing,1,begin,(uint64_t)srv_monotonic_us(),(uint64_t)p.w*p.h);
     return result;
+}
+
+struct hsw_desktop_present {
+    struct hsw_present_queue queue;
+    uint64_t since, max_us;
+    unsigned refreshes, single, multiple, scripted;
+};
+
+static int hsw_desktop_present_frame(struct hsw_desktop_present *trial, const struct desk_damage *damage,
+                                      struct present_frame *frame, uint64_t *bytes) {
+    struct hsw_present_queue *q = &trial->queue;
+    if (!q->pending && damage->count) trial->since = (uint64_t)srv_monotonic_us();
+    for (unsigned i = 0; i < damage->count; i++) {
+        compose_frame_rect(frame, damage->rects[i]);
+        hsw_present_damage(q, damage->rects[i]);
+    }
+    if (!q->pending) return 0;
+
+    struct srv_hsw_present request = {.abi_version=SRV_ABI_VERSION, .struct_size=sizeof(request),
+                                      .canvas=frame->canvas->pixels};
+    request.count = hsw_present_select(q, request.spans);
+    long copied = srv_syscall1(SYS_HSW_PRESENT_SPANS, (long)(uintptr_t)&request);
+    if (copied < 0 || (uint64_t)copied > request.count) return -1;
+    if (!copied) return 0;
+    *bytes += hsw_present_commit(q, request.spans, (unsigned)copied);
+    trial->refreshes++;
+    if (!q->pending) {
+        if (trial->refreshes == 1) trial->single++;
+        else trial->multiple++;
+        uint64_t now = (uint64_t)srv_monotonic_us();
+        if (now <= trial->since) return -1;
+        uint64_t age = now - trial->since;
+        if (age > trial->max_us) trial->max_us = age;
+        trial->refreshes = 0;
+    }
+    return 0;
 }
 
 /* Stress-only setup, before the measured loop or PCM owner exists. */
@@ -2434,6 +2471,7 @@ int main(int argc,char **argv) {
     int apps=session_child || profile_home || choose_profile || apps_trace || dialog_refusal || pool_wait || multiwindow || battery_guided || home_apps || idle_capture || hardware_trial || argc==1 || (argc==2 && (!strcmp(argv[1],"--apps") || !strcmp(argv[1],"--registry-pressure-test")));
     int scroll_smoke=argc==2 && strcmp(argv[1],"--scroll-smoke")==0,scroll_phase=0;
     int copy_load=argc==2 && !strcmp(argv[1],"--vblank-copy-load");
+    bool hsw_present_trial=argc==2 && !strcmp(argv[1],"--vblank-present-trial");
     uint64_t copy_scroll_due=0;
     unsigned copy_frames=0;
     int smoke=scroll_smoke || copy_load || (argc==2 && strcmp(argv[1],"--smoke")==0);
@@ -2447,6 +2485,8 @@ int main(int argc,char **argv) {
     uint32_t width=(info.width+scale-1)/scale,height=(info.height+scale-1)/scale;
     if (width<640 || height<480) { ui_puts("deskd: scaled desktop requires at least 640x480 logical pixels\n"); return 1; }
     const unsigned startup_scale=scale;
+    if (hsw_present_trial && (scale != 1 || info.width != HSW_PRESENT_WIDTH ||
+        info.height != HSW_PRESENT_HEIGHT || info.flags & GFX_FLAG_FENCED_PRESENT)) return 1;
     desk_log("deskd: display physical=%llux%llu logical=%ux%u scale=%u screenshots=logical\n",
         (unsigned long long)info.width,(unsigned long long)info.height,width,height,scale);
     uint32_t *pixels=desk_pixels_alloc(width*scale,height*scale);
@@ -2522,6 +2562,7 @@ int main(int argc,char **argv) {
     if(battery_work)strcpy(s.scene.notice,"5-minute test: type, save NEW file, reopen, use Files. Keep AC/USB connected.");
     if(battery_guided)strcpy(s.scene.notice,"1/3 Keep AC and USB connected. Waiting for three fresh battery readings.");
     if(idle_capture) strcpy(s.scene.notice,"Automatic idle check: leave input alone. Logs and a screenshot will be saved before return.");
+    if(hsw_present_trial) strcpy(s.scene.notice,"Vblank test: watch scrolling and window movement. Try dragging or scrolling. Returns to Ubuntu.");
     /* Diagnostic: no app menus, preferences, Home or screenshot jobs.
      * The study client exercises independent IPC/surface publication. Generated
      * font-toggle events are not physical keyboard input. */
@@ -2568,6 +2609,7 @@ int main(int argc,char **argv) {
     struct srv_scheduler_status idle_before={0};
     int io_started=0,io_ready=0,stop_warning=0;
     uint64_t start=srv_ticks(),frames=0,bytes=0;
+    struct hsw_desktop_present hsw_trial = {0};
     uint64_t drag_identity=0,resize_identity=0;
     int quit=0,failed=0,drag=-1,resize=-1,grabx=0,graby=0,pending_key=0,io_leaving=0;
     unsigned resize_edges=0;struct desk_rect resize_start={0},resize_last={0},drag_last={0},drag_restore={0};int resize_x=0,resize_y=0,drag_x=0,drag_y=0,drag_placed=0,drag_moved=0;
@@ -2869,6 +2911,28 @@ int main(int argc,char **argv) {
             struct desk_rect r=desktop_window_at(&s.scene,0)->frame;
             scroll_at(&s,r.x+50,r.y+150,0,(scroll_phase++ & 1) ? -24 : 24);
             copy_scroll_due=(uint64_t)srv_ticks()+2;
+        }
+        if (hsw_present_trial && !hsw_trial.queue.pending && hsw_trial.scripted < 4 &&
+            desktop_window_at(&s.scene,0)->pixels && (uint64_t)srv_ticks() - start >= 100 * (hsw_trial.scripted + 1)) {
+            struct desktop_window *window = desktop_window_at(&s.scene,0);
+            struct desk_rect r = window->frame;
+            switch (hsw_trial.scripted++) {
+            case 0:
+                desk_damage_add(&s.damage, (struct desk_rect){0,0,1,1});
+                break;
+            case 1:
+                scroll_at(&s,r.x+50,r.y+150,0,120);
+                break;
+            case 2:
+                damage_window(&s,0);
+                if (!desktop_window_drag(canvas.width,canvas.height,r,r.x+96,r.y+40,&window->frame) ||
+                    (window->frame.x == r.x && window->frame.y == r.y)) failed=1;
+                damage_window(&s,0);
+                break;
+            case 3:
+                desk_damage_add(&s.damage,(struct desk_rect){0,0,width,height});
+                break;
+            }
         }
         if (lifecycle) {
             if (phase==0 && desktop_window_at(&s.scene,0)->pixels && (uint64_t)srv_ticks()-start>=100) {
@@ -3282,7 +3346,9 @@ int main(int argc,char **argv) {
         struct present_frame frame={&canvas,&s.scene,frame_order,output_scale,info.width,info.height,render,s.display.fractional_band};
         const struct desktop_present_ops present_ops={compose_frame_rect,upload_frame_rect};
         if(render)render_record_mark(render,1,(uint64_t)srv_monotonic_us());
-        if(desktop_present(&s.damage,output_scale,info.width,info.height,&present_ops,&frame,&bytes)) failed=1;
+        if(hsw_present_trial) {
+            if(hsw_desktop_present_frame(&hsw_trial,&s.damage,&frame,&bytes)) failed=1;
+        } else if(desktop_present(&s.damage,output_scale,info.width,info.height,&present_ops,&frame,&bytes)) failed=1;
         if(render)render_record_mark(render,2,(uint64_t)srv_monotonic_us());
         if(!failed && s.damage.count && fenced_present && gfx_present()!=0) {
             ui_puts("deskd: gfx-present frame failed\n");failed=1;
@@ -3509,6 +3575,7 @@ int main(int argc,char **argv) {
                 } else if(now>=idle_deadline) failed=1;
             }
         }
+        if (hsw_present_trial && (uint64_t)srv_ticks()-start>=3000 && !hsw_trial.queue.pending) break;
         if (failed || (smoke && (uint64_t)srv_ticks()-start>=200)) break;
         loop_trace_stamp(&loop_trace,LOOP_WAIT);
         struct loop_wait_record *wait=loop_trace.active?&loop_trace.current.wait:NULL;
@@ -3539,6 +3606,12 @@ int main(int argc,char **argv) {
         }
     }
     control_trace_abort(&loop_trace);
+    if(hsw_present_trial) {
+        if(hsw_trial.scripted!=4 || !hsw_trial.single || !hsw_trial.multiple || hsw_trial.queue.pending) failed=1;
+        desk_log("hsw-present-ui: scripted=%u single=%u multiple=%u max_us=%llu pending=%u bytes=%llu\n",
+                 hsw_trial.scripted,hsw_trial.single,hsw_trial.multiple,(unsigned long long)hsw_trial.max_us,
+                 hsw_trial.queue.pending,(unsigned long long)bytes);
+    }
     if(present_lease) {
         if(gfx_present_end()!=0) { ui_puts("deskd: gfx-present end failed\n");failed=1; }
         else desk_log("deskd: gfx-present end\n");

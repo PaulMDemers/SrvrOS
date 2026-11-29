@@ -857,6 +857,27 @@ static bool hsw_vblank_capture(enum hsw_vblank_trial trial) {
                    (uint64_t)active, status);
     return timing && wakes && (active == phases || limited) && exited && !status && !console_framebuffer_muted_by(pid);
 }
+
+static bool hsw_present_capture(void) {
+    if (!platform_haswell_present_arm()) return false;
+    console_write("hsw-present-progress: guarded desktop updates on inherited Pipe A\n");
+    int64_t child = process_spawn_background_elf_args_quiet("/fat/bin/deskd", "--vblank-present-trial");
+    if (child <= 0) {
+        (void)platform_haswell_present_finish();
+        return false;
+    }
+    uint64_t pid = (uint64_t)child, status = 0, deadline = timer_ticks() + 4000;
+    platform_haswell_present_bind(pid);
+    while (!process_exit_status(pid, &status) && timer_ticks() < deadline) {
+        if (!hsw_vblank_wait_tick(timer_ticks() + 1)) break;
+    }
+    bool exited = process_exit_status(pid, &status);
+    if (!exited) (void)process_kill_pid(pid);
+    bool retired = platform_haswell_present_finish() && !console_framebuffer_muted_by(pid);
+    console_printf("hsw-present-desktop: exited=%u status=%u retired=%u\n",
+                   (uint64_t)exited, status, (uint64_t)retired);
+    return exited && !status && retired;
+}
 #endif
 
 struct wifi_desktop_capture { int64_t pid; bool reconnect,reattach,replug,active_remove; };
@@ -2020,7 +2041,9 @@ void kmain(void) {
             else if (cmdline_has_token(cmdline,"srvros.hsw-vblank=copy-retry")) hsw_trial = HSW_VBLANK_RETRY;
             else if (cmdline_has_token(cmdline,"srvros.hsw-vblank=copy-series")) hsw_trial = HSW_VBLANK_SERIES;
             else if (cmdline_has_token(cmdline,"srvros.hsw-vblank=copy")) hsw_trial = HSW_VBLANK_COPY;
-            if (hsw_trial != HSW_VBLANK_TIMING || cmdline_has_token(cmdline,"srvros.hsw-vblank=read-only")) {
+            if (cmdline_has_token(cmdline,"srvros.hsw-vblank=present")) {
+                sampled=hsw_present_capture();
+            } else if (hsw_trial != HSW_VBLANK_TIMING || cmdline_has_token(cmdline,"srvros.hsw-vblank=read-only")) {
                 sampled = cmdline_tokens_unique(cmdline) && hsw_probe_identity(cmdline, 6) &&
                     cmdline_has_token(cmdline,"srvros.storage=ram") && return_on_failure &&
                     !hsw_preinit && hsw_vblank_capture(hsw_trial);
@@ -2128,6 +2151,7 @@ void kmain(void) {
              cmdline_has_token(cmdline,"srvros.hsw-vblank=copy-retry") ||
              cmdline_has_token(cmdline,"srvros.hsw-vblank=row-timing") ||
              cmdline_has_token(cmdline,"srvros.hsw-vblank=shared-clock") ||
+             cmdline_has_token(cmdline,"srvros.hsw-vblank=present") ||
              cmdline_has_token(cmdline,"srvros.hsw-vblank=copy-large")) && workspace_active() && !unmounted)
             return_safe = false;
         if(return_safe && (return_on_failure || (saved && (sampled || automatic_load) && unmounted))) {

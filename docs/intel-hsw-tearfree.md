@@ -1964,3 +1964,28 @@ attachment, and the diagnostic logged zero display programming writes
 and zero GGTT reads or writes. Slots 4096 and 16385 stayed untouched.
 The desktop exited cleanly after 99 frames. The saved exit snapshot,
 offline USB check, Ubuntu return and installed recovery verified.
+
+###### Opt-in presentation of desktop damage
+
+The `--haswell-vblank-present` profile runs the desktop study client
+with its normal compositor and input paths. It composes damage in RAM
+and queues the intersecting scanline spans for upload. Each new refresh
+can commit up to 96 spans of at most 1 KiB each. The right edge clips to
+the visible width. Uncommitted spans stay dirty and selection resumes
+after the last committed span. New damage uses pixels from the latest
+composed frame and can mark a previously committed span dirty again.
+
+The compositor submits one private staged batch at a time. Kernel
+admission requires the sealed trial, the display server, framebuffer
+ownership and the inherited Pipe A route. The 100 ms, 65,536-poll,
+32 µs bracket, 400 µs row-start and 500 µs completion guards remain.
+Once a batch writes a span, another batch must use a later refresh.
+Late post-store evidence fails the trial. The provider uses zero GGTT
+reads or writes and zero display programming writes.
+
+The guest scripts a small update, a scroll, a window move and a full
+redraw, gives about 30 seconds for pointer and scroll interaction, then
+drains the queue and returns to Ubuntu. The receipt records deadlines,
+deferred work and the longest time to drain pending damage. A full
+redraw spans several refreshes at this budget. Visual observation is
+separate from the timing receipt.
