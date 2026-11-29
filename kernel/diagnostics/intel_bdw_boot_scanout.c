@@ -119,12 +119,29 @@ static bool pair_equal(const uint64_t a[2], const uint64_t b[2])
     return a[0] == b[0] && a[1] == b[1];
 }
 
+static bool invalidate_translation(struct bdw_boot_page *p)
+{
+    if (p->invalidate_step || p->stores != p->invalidations + 1 ||
+        p->invalidation_writes != p->invalidations || !guard(p)) return false;
+    p->invalidate_step = BDW_BOOT_INVALIDATE_ISSUE;
+    p->invalidate_write = p->io.invalidate(p->io.ctx);
+    p->invalidate_step = BDW_BOOT_INVALIDATE_IDLE;
+    if (p->invalidate_write != GT_WRITE_DONE) return false;
+    ++p->invalidation_writes;
+
+    if (!guard(p)) return false;
+    p->invalidate_step = BDW_BOOT_INVALIDATE_POST;
+    bool posted = p->io.post_invalidate(p->io.ctx);
+    p->invalidate_step = BDW_BOOT_INVALIDATE_IDLE;
+    if (!posted) return false;
+    ++p->invalidations;
+    return guard(p);
+}
+
 static bool invalidate(void *context)
 {
     struct bdw_boot_page *p = context;
-    if (p->stores != p->invalidations + 1 || !guard(p) || !p->io.invalidate(p->io.ctx)) return false;
-    ++p->invalidations;
-
+    if (!invalidate_translation(p)) return false;
     /* Publication must see the actual translation change before it can
      * report success or retire the restored range. */
     uint64_t words[2];
@@ -150,7 +167,7 @@ static bool begin_page(struct bdw_boot_page *p, struct bdw_boot_page_source *sou
 {
     if (!p || p->object || !source || source->object != source || source->consumer || source->consumed || !io ||
         !io->ctx || !io->prove || !io->now || !io->read_pte || !io->exchange || !io->invalidate ||
-        !io->read_aperture) return false;
+        !io->post_invalidate || !io->read_aperture) return false;
     const struct bdw_boot_page_binding *b = &source->binding;
     if (!b->driver || !b->epoch || !b->root || (b->root & 4095) || b->aperture_bytes != 4096ull * SCANOUT_SPACE_PAGES ||
         !b->aperture || (b->aperture & (b->aperture_bytes - 1)) || b->aperture > UINT64_MAX - b->aperture_bytes ||
@@ -278,8 +295,7 @@ static bool seed_page(struct bdw_boot_page *p, struct bdw_boot_page_source *sour
     p->seed_write = exchange_pte(p,p->entry.original,p->entry.replacement);
     if (p->seed_write != GT_WRITE_DONE) return retained(p);
     ++p->stores;
-    if (!guard(p) || !p->io.invalidate(p->io.ctx)) return retained(p);
-    ++p->invalidations;
+    if (!invalidate_translation(p)) return retained(p);
     if (!aperture(p,words) || !pair_equal(words,b->marker) ||
         !read_pte(p,b->index,&pte) || pte != p->entry.replacement ||
         !scanout_interval_confirm_driver_seed(loan ? loan : &p->interval,source->driver_range,b->driver))

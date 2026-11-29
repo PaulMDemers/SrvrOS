@@ -1,4 +1,5 @@
 #include <srvros/intel_bdw_boot_scanout.h>
+#include <srvros/intel_ggtt_invalidate.h>
 #include <srvros/vmm.h>
 #include <assert.h>
 #include <stdio.h>
@@ -8,6 +9,7 @@ static struct bdw_boot_page trial, other;
 static struct bdw_boot_page_source source;
 const struct vmm_reserved_guard boot_page_test_guard;
 static _Alignas(4096) volatile uint64_t boot_page_registers[512];
+static _Alignas(4096) volatile uint32_t boot_page_invalidate_registers[1024];
 static _Alignas(4096) volatile uint64_t boot_page_aperture[512];
 static const uint64_t original = 0x8f005001, replacement = 0x02000001;
 static const uint64_t baseline[2] = {0x0102030405060708ULL,0x1112131415161718ULL};
@@ -36,9 +38,11 @@ bool boot_page_test_writer_held(uint64_t held_root, uint64_t physical, uint64_t 
     if (!p || p != source.consumer) return false;
     const struct fixture *f = p->io.ctx;
     uint64_t address = mmio + 0x800000 + (uint64_t)f->index * 8;
+    if (held_root == root && physical == mmio + (INTEL_GGTT_INVALIDATE_REGISTER & ~4095u))
+        return alias == (uintptr_t)boot_page_invalidate_registers;
     return held_root == root && physical == (address & ~4095ull) &&
            alias == (uintptr_t)boot_page_registers && !is(f,"boot-page-writer-pin-lost") &&
-           !(f->stores && is(f,"boot-page-rollback-pin-lost"));
+           !(p->store_pending && f->stores && is(f,"boot-page-rollback-pin-lost"));
 }
 
 bool boot_page_test_aperture_held(uint64_t held_root, uint64_t physical, uint64_t alias)
@@ -145,9 +149,35 @@ static enum intel_gt_write exchange(void *context, uint32_t offset, uint64_t exp
     return is(f,"boot-page-uncertain-store") || is(f,"boot-seed-uncertain") ? GT_WRITE_UNCERTAIN : result;
 }
 
-static bool invalidate(void *context)
+static enum intel_gt_write invalidate(void *context)
 {
     struct fixture *f = context;
+    struct bdw_boot_page *p = source.consumer;
+    assert(f->stores == f->invalidations + 1);
+    uint64_t pte_alias = (uintptr_t)boot_page_registers;
+    uint64_t reg_alias = (uintptr_t)boot_page_invalidate_registers;
+    volatile uint32_t *reg = &boot_page_invalidate_registers[(INTEL_GGTT_INVALIDATE_REGISTER & 4095u) / 4u];
+    bool nonzero = is(f,"boot-page-invalidate-not-zero");
+    *reg = nonzero ? 0x80000000u : 0;
+    assert(!intel_bdw_boot_page_post_invalidate(p,&boot_page_test_guard,pte_alias,reg_alias));
+    assert(intel_bdw_boot_page_invalidate(p,&boot_page_test_guard,pte_alias,reg_alias+4096) == GT_WRITE_NONE);
+    enum intel_gt_write issued = intel_bdw_boot_page_invalidate(p,&boot_page_test_guard,pte_alias,reg_alias);
+    assert(intel_bdw_boot_page_invalidate(p,&boot_page_test_guard,pte_alias,reg_alias) == GT_WRITE_NONE);
+    assert(*reg == (nonzero ? 0x80000000u : 1u));
+    /* The model of the write-only register returns zero on a later load. */
+    if (!is(f,"boot-page-invalidate-not-posted")) *reg = 0;
+    return is(f,"boot-page-invalidate-uncertain") ? GT_WRITE_UNCERTAIN : issued;
+}
+
+static bool post_invalidate(void *context)
+{
+    struct fixture *f = context;
+    struct bdw_boot_page *p = source.consumer;
+    uint64_t pte_alias = (uintptr_t)boot_page_registers;
+    uint64_t reg_alias = (uintptr_t)boot_page_invalidate_registers;
+    assert(intel_bdw_boot_page_invalidate(p,&boot_page_test_guard,pte_alias,reg_alias) == GT_WRITE_NONE);
+    if (!intel_bdw_boot_page_post_invalidate(p,&boot_page_test_guard,pte_alias,reg_alias)) return false;
+    assert(!intel_bdw_boot_page_post_invalidate(p,&boot_page_test_guard,pte_alias,reg_alias));
     assert(f->stores == f->invalidations + 1);
     ++f->invalidations;
     if ((f->stores == 1 && (is(f,"boot-page-stale-forward") || is(f,"boot-seed-stale") ||
@@ -190,7 +220,7 @@ int test_bdw_boot_page(const char *mode)
         .mmio=mmio,.aperture=aperture_base,.aperture_bytes=aperture_bytes,.fence_end=fence_end,.display=token,
         .index=index,.plane=0xd8000400,.original=original,.backing=replacement-1,
         .marker={0x9a8b7c6d5e4f3210ULL,0xfedcba9876543210ULL}}};
-    const struct bdw_boot_page_io io = {&f,proof,clock_now,read_pte,exchange,invalidate,read_aperture};
+    const struct bdw_boot_page_io io = {&f,proof,clock_now,read_pte,exchange,invalidate,post_invalidate,read_aperture};
 
     struct scanout_interval conflict = {0};
     if (is(&f,"boot-page-overlap"))
@@ -208,7 +238,8 @@ int test_bdw_boot_page(const char *mode)
     if (is(&f,"boot-page-roundtrip")) {
         assert(ok && trial.state == BDW_PAGE_RETURNED && !claimed && !source.consumer &&
                f.pte == original && f.cached == original && f.stores == 2 && f.invalidations == 2 && f.apertures == 3 &&
-               trial.stores == 2 && trial.invalidations == 2 && trial.space.state == SPACE_CLOSED);
+               trial.stores == 2 && trial.invalidation_writes == 2 && trial.invalidations == 2 &&
+               trial.space.state == SPACE_CLOSED);
         assert(display_access_release(&token,true));
     } else if (is(&f,"boot-page-overlap") || is(&f,"boot-page-stale-proof") || !strncmp(mode,"boot-page-no-",13)) {
         assert(!ok && trial.state == BDW_PAGE_REFUSED && !claimed && !source.consumer &&
@@ -236,6 +267,12 @@ int test_bdw_boot_page(const char *mode)
             assert(f.stores == 1 && f.pte == replacement && f.cached == original);
             assert(f.invalidations == (unsigned)is(&f,"boot-page-stale-forward"));
             if (is(&f,"boot-page-uncertain-store")) assert(!trial.stores && trial.publication.writes == 1);
+            if (is(&f,"boot-page-invalidate-not-zero"))
+                assert(trial.invalidate_write == GT_WRITE_NONE && !trial.invalidation_writes && !trial.invalidations);
+            if (is(&f,"boot-page-invalidate-not-posted"))
+                assert(trial.invalidate_write == GT_WRITE_DONE && trial.invalidation_writes == 1 && !trial.invalidations);
+            if (is(&f,"boot-page-invalidate-uncertain"))
+                assert(trial.invalidate_write == GT_WRITE_UNCERTAIN && !trial.invalidation_writes && !trial.invalidations);
         }
     }
     printf("PASS %s\n",mode);
@@ -274,7 +311,7 @@ int test_bdw_boot_range(const char *mode)
     if (is(&f,"boot-range-no-scratch")) source.scratch = 0;
     if (is(&f,"boot-range-unmapped")) source.binding.original = f.original = f.pte = f.cached = 0;
     if (is(&f,"boot-range-foreign-original")) source.binding.original = original;
-    const struct bdw_boot_page_io io = {&f,proof,clock_now,read_pte,exchange,invalidate,read_aperture};
+    const struct bdw_boot_page_io io = {&f,proof,clock_now,read_pte,exchange,invalidate,post_invalidate,read_aperture};
     bool ok = intel_bdw_boot_page_run(&trial,&source,&io);
     bool retained = is(&f,"boot-range-stale-rollback") || is(&f,"boot-range-scratch-drift") ||
                     is(&f,"boot-range-front-drift");
@@ -323,7 +360,7 @@ int test_bdw_boot_alias_bind(const char *mode)
         .index=f.index,.plane=0xd8000400,.original=f.original,.backing=replacement-1,
         .marker={0x9a8b7c6d5e4f3210ULL,0xfedcba9876543210ULL}},.driver_range=&driver_range,
         .inherited_backing=inherited,.inherited_bytes=bytes};
-    const struct bdw_boot_page_io io = {&f,proof,clock_now,read_pte,exchange,invalidate,read_aperture};
+    const struct bdw_boot_page_io io = {&f,proof,clock_now,read_pte,exchange,invalidate,post_invalidate,read_aperture};
     const bool overlap = is(&f,"boot-alias-bind-overlap-tail");
     const bool missing_extent = is(&f,"boot-alias-bind-no-extent");
     if (overlap) source.binding.backing = inherited + bytes - 4096;
@@ -382,7 +419,7 @@ int test_bdw_boot_seed(const char *mode)
         if (is(&f,"boot-seed-alias-changed-pte")) f.pte += 4096;
     }
     const uint64_t entry = f.pte;
-    const struct bdw_boot_page_io io = {&f,proof,clock_now,read_pte,exchange,invalidate,read_aperture};
+    const struct bdw_boot_page_io io = {&f,proof,clock_now,read_pte,exchange,invalidate,post_invalidate,read_aperture};
     if (alias) assert(!intel_bdw_boot_page_seed(&other,&source,&io) && !source.consumed && !f.stores);
     bool ok = alias ? intel_bdw_boot_page_seed_alias(&trial,&source,&io) : intel_bdw_boot_page_seed(&trial,&source,&io);
     const bool lost_yield = is(&f,"boot-seed-alias-yield-lost");

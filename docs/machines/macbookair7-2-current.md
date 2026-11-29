@@ -1741,6 +1741,21 @@ before issuing and posting each invalidation, with the exact PTE and
 framebuffer still pinned. The physical test remains gated on a native
 provider for inherited access retirement and sustained requester exclusion.
 
+The boot-page core now checks the grant separately before the forward and
+rollback invalidation triggers and their posting reads. The native register
+adapter verifies the exact stored PTE and both pinned BAR0 leaves before
+accessing `0x101008`. Q35 passed all 196 transfer and 32 takeover scenarios.
+Injected WiDi reopening between trigger and posting read on either leg
+retained the range, both backings and the original framebuffer pin. The
+restored PTE by itself could not release an unverified translation.
+All 417 host transfer scenarios passed under ASan and UBSan. All four
+modified diagnostics compiled with the native flags and 2 KiB frame limit.
+
+The saved slot 16385 trace in `session-000661527aa07a8d-00` still showed
+`0x8c001001` in both PTE samples, GAM reply `0x7f`, WiDi GO `0x1f`
+and no fresh L3 acknowledgement. An actual sustained grant is still
+required before staging a store. No candidate was installed or armed.
+
 The guarded store passed all 188 Q35 transfer cases and all 32 takeover
 cases, including loss of the MMIO pin before the first store and during
 rollback. All 409 host transfer cases passed under ASan and UBSan. The host

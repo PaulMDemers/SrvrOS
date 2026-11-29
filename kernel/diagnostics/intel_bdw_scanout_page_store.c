@@ -27,6 +27,48 @@ enum intel_gt_write intel_bdw_boot_page_store(struct bdw_boot_page *p, const str
     return intel_bdw_ggtt_exchange(pte,expected,value);
 }
 
+static volatile uint32_t *boot_invalidate_register(struct bdw_boot_page *p,
+        const struct vmm_reserved_guard *cpu_guard, uint64_t pte_alias, uint64_t invalidate_alias,
+        enum bdw_boot_invalidate_step step)
+{
+    if (!p || p->object != p || p->state != BDW_PAGE_RUNNING || p->invalidate_step != step ||
+        !p->source || p->source->consumer != p || !display_access_pinned(&p->binding.display) ||
+        !cpu_guard || p->binding.mmio > UINT64_MAX - p->entry.mmio_offset ||
+        p->binding.mmio > UINT64_MAX - INTEL_GGTT_INVALIDATE_REGISTER) return NULL;
+
+    uint64_t pte_address = p->binding.mmio + p->entry.mmio_offset;
+    uint64_t reg_address = p->binding.mmio + INTEL_GGTT_INVALIDATE_REGISTER;
+    if (!vmm_reserved_guard_writer_held(cpu_guard,p->binding.root,pte_address & ~4095ull,pte_alias,p) ||
+        !vmm_reserved_guard_writer_held(cpu_guard,p->binding.root,reg_address & ~4095ull,invalidate_alias,p))
+        return NULL;
+
+    const volatile uint64_t *pte = (const volatile uint64_t *)(uintptr_t)(pte_alias + (pte_address & 4095));
+    if (*pte != p->store_replacement) return NULL;
+    p->invalidate_step = BDW_BOOT_INVALIDATE_IDLE;
+    return (volatile uint32_t *)(uintptr_t)(invalidate_alias + (reg_address & 4095));
+}
+
+enum intel_gt_write intel_bdw_boot_page_invalidate(struct bdw_boot_page *p,
+        const struct vmm_reserved_guard *cpu_guard, uint64_t pte_alias, uint64_t invalidate_alias)
+{
+    volatile uint32_t *reg = boot_invalidate_register(p,cpu_guard,pte_alias,invalidate_alias,BDW_BOOT_INVALIDATE_ISSUE);
+    if (!reg || *reg) return GT_WRITE_NONE;
+    __asm__ volatile("mfence" ::: "memory");
+    *reg = 1;
+    __asm__ volatile("mfence" ::: "memory");
+    return GT_WRITE_DONE;
+}
+
+bool intel_bdw_boot_page_post_invalidate(struct bdw_boot_page *p,
+        const struct vmm_reserved_guard *cpu_guard, uint64_t pte_alias, uint64_t invalidate_alias)
+{
+    volatile uint32_t *reg = boot_invalidate_register(p,cpu_guard,pte_alias,invalidate_alias,BDW_BOOT_INVALIDATE_POST);
+    if (!reg) return false;
+    uint32_t posted = *reg;
+    __asm__ volatile("mfence" ::: "memory");
+    return posted == 0;
+}
+
 bool intel_bdw_boot_page_read_aperture(struct bdw_boot_page *p, const struct vmm_reserved_guard *cpu_guard,
                                        uint64_t alias, uint64_t physical, uint64_t words[2])
 {

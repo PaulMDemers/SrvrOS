@@ -121,13 +121,18 @@ before the aligned store and checks its readback. The marker adapter samples
 the first and last QWORD through the exact read-only BAR2 alias frozen in
 the same CPU root. The bind uses those words for the baseline, private and
 restored translations. A lost alias or stale marker retains the range and
-backing. The boot owner still has to establish the live grant, prepare the
-effective UC leaf, and post the System Agent invalidation on both legs.
+backing. The transaction checks the grant before issuing each System Agent
+invalidation, again before its posting read, and again before checking the
+aperture marker. The adapter verifies the last PTE and both pinned BAR0
+aliases before each access. The posting read orders the trigger. The
+aperture marker independently verifies the translation. The boot owner
+still has to establish the live grant and pin the effective UC leaves.
 The current pre-reopen guard excludes all CPU mappings of the target
 aperture page. The writable diagnostic needs the narrower policy of one
 frozen read-only alias for that page while keeping direct CPU aliases of the
 GGTT table RAM excluded. The current native checkpoint supplies observations
 only. [Boot-page protocol](../kernel/diagnostics/intel_bdw_boot_scanout.c)
+· [System Agent register semantics](intel-ggtt-invalidation.md#hardware-scope)
 
 ### Shared driver-owned transfers
 

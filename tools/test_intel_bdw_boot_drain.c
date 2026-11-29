@@ -20,7 +20,7 @@ struct fixture {
     uint64_t now, active;
     uint64_t pte, translation;
     unsigned index, requests, releases, waits, return_waits;
-    unsigned stores, invalidates;
+    unsigned stores, invalidation_writes, invalidates;
     uint32_t selector;
     unsigned banks[2];
     struct scanout_interval range;
@@ -123,6 +123,11 @@ static bool read_register(void *opaque, uint32_t reg, uint32_t *word)
         break;
     case 0x8028: *word = closed ? 0 : 0x7f; break;
     case 0x8014:
+        if ((f->invalidation_writes == 1 && is(f,"inherited-forward-invalidate-lost")) ||
+            (f->invalidation_writes == 2 && is(f,"inherited-rollback-invalidate-lost"))) {
+            *word = 0x1f;
+            break;
+        }
         *word = closed && !is(f,"widi-open") && !is(f,"occupied-widi") &&
             !is(f,"inherited-drain-widi") ? 0 : 0x1f;
         break;
@@ -237,10 +242,18 @@ static enum intel_gt_write exchange(void *opaque, uint32_t offset, uint64_t befo
     return GT_WRITE_DONE;
 }
 
-static bool invalidate(void *opaque)
+static enum intel_gt_write invalidate(void *opaque)
 {
     struct fixture *f = opaque;
-    assert(f->active == TICKET && ++f->invalidates == f->stores);
+    assert(f->active == TICKET && ++f->invalidation_writes == f->stores &&
+           f->invalidation_writes == f->invalidates + 1);
+    return GT_WRITE_DONE;
+}
+
+static bool post_invalidate(void *opaque)
+{
+    struct fixture *f = opaque;
+    assert(f->active == TICKET && ++f->invalidates == f->stores && f->invalidates == f->invalidation_writes);
     if (!(f->stores == 3 && is(f,"driver-bind-stale")) &&
         !(f->stores == 2 && (is(f,"occupied-stale") || is(f,"inherited-stale"))))
         f->translation = f->pte;
@@ -339,7 +352,7 @@ int test_bdw_boot_drain(const char *mode)
         return 0;
     }
     if (f.binding) {
-        const struct bdw_boot_page_io page = {&f,proof,clock_now,page_pte,exchange,invalidate,aperture_read};
+        const struct bdw_boot_page_io page = {&f,proof,clock_now,page_pte,exchange,invalidate,post_invalidate,aperture_read};
         if (f.permanent) {
             bool passed = is(&f,"relinquished-roundtrip"), reopened_lost = is(&f,"relinquished-reopen-loss");
             bool refused = is(&f,"relinquished-air") || is(&f,"relinquished-no-yield");
@@ -371,6 +384,8 @@ int test_bdw_boot_drain(const char *mode)
             bool air = is(&f,"inherited-air");
             bool retained = !passed && !wrong_backing && !air && !is(&f,"inherited-no-provider");
             bool stale = is(&f,"inherited-stale"), lost = is(&f,"inherited-lost");
+            bool forward_lost = is(&f,"inherited-forward-invalidate-lost");
+            bool rollback_lost = is(&f,"inherited-rollback-invalidate-lost");
             assert(ok == passed && !bind.seed.object && !f.range.sealed && f.releases == (unsigned)passed);
             assert(f.requests == (unsigned)(!wrong_backing && !air));
             assert(bind.hold.state == (passed ? BDW_DRAIN_RETURNED : retained ? BDW_DRAIN_RETAINED :
@@ -379,8 +394,14 @@ int test_bdw_boot_drain(const char *mode)
             assert(scanout_interval_held(&f.range,mmio,aperture,bytes,fence,f.range.pages));
             assert(scanout_interval_held(&inherited,mmio,aperture,bytes,fence,inherited.pages));
             assert(scanout_interval_held(&bind.hold.interval,mmio,aperture,bytes,fence,f.range.pages) == retained);
-            assert(f.stores == (passed || stale ? 2u : (unsigned)lost));
-            assert(f.pte == (lost ? PRIVATE | 1 : binding.original));
+            assert(f.stores == (passed || stale || rollback_lost ? 2u : (unsigned)(lost || forward_lost)));
+            assert(f.pte == (lost || forward_lost ? PRIVATE | 1 : binding.original));
+            if (forward_lost || rollback_lost) {
+                assert(f.active == TICKET && f.invalidation_writes == (rollback_lost ? 2u : 1u) &&
+                       f.invalidates == (unsigned)rollback_lost && bind.page.state == BDW_PAGE_RETAINED);
+                assert(bind.page.invalidation_writes == f.invalidation_writes && bind.page.invalidations == f.invalidates);
+                assert(f.translation == (rollback_lost ? PRIVATE | 1 : binding.original));
+            }
             if (passed) assert(f.translation == binding.original && bind.page.state == BDW_PAGE_RETURNED);
             printf("PASS %s\n",mode);
             return 0;

@@ -73,13 +73,18 @@ struct bdw_boot_page_io {
      * backend rechecks the live requester and completion proofs immediately
      * before the store, and orders and posts invalidation. */
     enum intel_gt_write (*exchange)(void *, uint32_t offset, uint64_t expected, uint64_t replacement);
-    bool (*invalidate)(void *);
+    enum intel_gt_write (*invalidate)(void *);
+    bool (*post_invalidate)(void *);
     /* Read the first and last QWORD via the admitted CPU aperture alias. */
     bool (*read_aperture)(void *, uint64_t physical, uint64_t words[2]);
 };
 
 enum bdw_boot_page_state {
     BDW_PAGE_NEW, BDW_PAGE_RUNNING, BDW_PAGE_REFUSED, BDW_PAGE_RETURNED, BDW_PAGE_RETAINED, BDW_PAGE_SEEDED,
+};
+
+enum bdw_boot_invalidate_step {
+    BDW_BOOT_INVALIDATE_IDLE, BDW_BOOT_INVALIDATE_ISSUE, BDW_BOOT_INVALIDATE_POST,
 };
 
 struct bdw_boot_page {
@@ -96,10 +101,11 @@ struct bdw_boot_page {
     struct scanout_space_token range;
     struct scanout_publication publication;
     struct intel_bdw_ggtt_page entry;
-    enum intel_gt_write seed_write;
+    enum intel_gt_write seed_write, invalidate_write;
     uint64_t begin, last, baseline[2];
     uint64_t store_expected, store_replacement;
-    unsigned state, stores, invalidations, apertures;
+    unsigned state, stores, invalidation_writes, invalidations, apertures;
+    enum bdw_boot_invalidate_step invalidate_step;
     uint32_t required_rights;
     bool store_pending, aperture_pending;
 };
@@ -109,6 +115,13 @@ struct vmm_reserved_guard;
  * must already pin the sole writable MMIO page to this transaction. */
 enum intel_gt_write intel_bdw_boot_page_store(struct bdw_boot_page *, const struct vmm_reserved_guard *,
                                               uint64_t alias, uint32_t offset, uint64_t expected, uint64_t value);
+/* Both BAR0 pages must be pinned to the same boot-page transaction. The
+ * System Agent register reads zero before and after the DWORD1 trigger.
+ * Its posting read orders the write. BAR2 independently checks translation. */
+enum intel_gt_write intel_bdw_boot_page_invalidate(struct bdw_boot_page *, const struct vmm_reserved_guard *,
+                                                   uint64_t pte_alias, uint64_t invalidate_alias);
+bool intel_bdw_boot_page_post_invalidate(struct bdw_boot_page *, const struct vmm_reserved_guard *,
+                                         uint64_t pte_alias, uint64_t invalidate_alias);
 /* Sample the exact BAR2 page independently of the PTE and private RAM.
  * The driver verifies the effective UC type before freezing the RO alias. */
 bool intel_bdw_boot_page_read_aperture(struct bdw_boot_page *, const struct vmm_reserved_guard *,

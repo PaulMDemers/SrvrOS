@@ -163,10 +163,16 @@ static enum intel_gt_write page_exchange(void *context, uint32_t offset, uint64_
     return held_for_page(b) ? b->page_io.exchange(b->page_io.ctx,offset,before,after) : GT_WRITE_NONE;
 }
 
-static bool page_invalidate(void *context)
+static enum intel_gt_write page_invalidate(void *context)
 {
     struct bdw_boot_bind *b = context;
-    return held_for_page(b) && b->page_io.invalidate(b->page_io.ctx);
+    return held_for_page(b) ? b->page_io.invalidate(b->page_io.ctx) : GT_WRITE_NONE;
+}
+
+static bool page_post_invalidate(void *context)
+{
+    struct bdw_boot_bind *b = context;
+    return held_for_page(b) && b->page_io.post_invalidate(b->page_io.ctx);
 }
 
 static bool page_aperture(void *context, uint64_t address, uint64_t words[2])
@@ -177,7 +183,9 @@ static bool page_aperture(void *context, uint64_t address, uint64_t words[2])
 
 static bool bind_pages(struct bdw_boot_bind *b)
 {
-    const struct bdw_boot_page_io io = {b,page_proof,page_now,page_pte,page_exchange,page_invalidate,page_aperture};
+    const struct bdw_boot_page_io io = {
+        b,page_proof,page_now,page_pte,page_exchange,page_invalidate,page_post_invalidate,page_aperture,
+    };
     const struct scanout_interval *loan = &b->hold.interval;
     bool needs_seed = b->hold.driver_range && !b->private_source.inherited_backing;
     return (!needs_seed || intel_bdw_boot_page_in_loan(&b->seed,&b->scratch_source,&io,loan,true)) &&
@@ -282,7 +290,7 @@ static bool bind_scratch(struct bdw_boot_bind *t, const struct bdw_boot_page_bin
         !private_marker || private_marker[0] == private_marker[1] || b->marker[0] == b->marker[1] ||
         (private_marker[0] == b->marker[0] && private_marker[1] == b->marker[1]) ||
         !page_io || !page_io->ctx || !page_io->prove || !page_io->read_pte || !page_io->exchange ||
-        !page_io->invalidate || !page_io->read_aperture) return false;
+        !page_io->invalidate || !page_io->post_invalidate || !page_io->read_aperture) return false;
     t->page_io = *page_io;
     t->scratch_source = (struct bdw_boot_page_source){.object=&t->scratch_source,.binding=*b,
         .driver_range=range,.scratch=b->backing,.inherited_backing=framebuffer_first,.inherited_bytes=framebuffer_bytes};
@@ -327,7 +335,8 @@ static bool bind_occupied(struct bdw_boot_bind *t, const struct bdw_boot_page_bi
         b->backing == (b->original & ~4095ull) ||
         (driver_range && !inherited_pte(b,framebuffer_first)) ||
         b->marker[0] == b->marker[1] || !page_io || !page_io->ctx || !page_io->prove ||
-        !page_io->read_pte || !page_io->exchange || !page_io->invalidate || !page_io->read_aperture)
+        !page_io->read_pte || !page_io->exchange || !page_io->invalidate || !page_io->post_invalidate ||
+        !page_io->read_aperture)
         return false;
     t->page_io = *page_io;
     t->private_source = (struct bdw_boot_page_source){.object=&t->private_source,.binding=*b,
