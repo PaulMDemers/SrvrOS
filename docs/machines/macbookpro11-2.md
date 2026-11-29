@@ -1538,6 +1538,15 @@ saved logs agreed, Ubuntu returned, and offline fsck and all 738
 pre-boot file hashes matched. The private archive is
 `evidence-f323d8b20c97b642`.
 
+The queue-preserving association trial starts from `d7efeb99` with
+main inspected at `b062ba182`. Scope is the private Netgear station
+profile, RX buffer ownership, native xHCI fixture and return decoder.
+Require the known control OUT and firmware drain before continuing
+through FIFO setup, Demers2.4 discovery and the existing WPA2
+exchange. Retain completed aggregate buffers while four 32 KiB
+transfers are pending, so the station can handle an association reply
+and M1 delivered together. Keep all three adapters on the hub.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
