@@ -75,8 +75,13 @@ static uint64_t sdxc_map(const struct pci_device *slot, bool writable, uint16_t 
     uint16_t command = pci_read_config16(slot, PCI_COMMAND);
     uint64_t base = low & ~0xfull;
     uint64_t root = vmm_kernel_address_space(), occupied;
+    if (!vmm_diagnostic_sole_kernel_root(root)) {
+        console_printf("pro81-sdxc: refused mapping root current=%u sole=0\n",
+            (uint64_t)vmm_kernel_root_current(root));
+        return 0;
+    }
     if (high || (low & 0xffffu) != 0xcu || !base || command == UINT16_MAX ||
-        !(command & PCI_MEMORY) || !vmm_diagnostic_sole_kernel_root(root) ||
+        !(command & PCI_MEMORY) ||
         vmm_virt_to_phys_in_space(root, window, &occupied) ||
         !vmm_map_page_in_space(root, window, base, VMM_PAGE_CACHE_DISABLE | VMM_PAGE_NO_EXECUTE |
             (writable ? VMM_PAGE_WRITABLE : 0))) {

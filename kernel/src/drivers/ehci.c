@@ -1284,7 +1284,9 @@ bool ehci_lid_workspace_report(const char *release, bool startup) {
 }
 
 bool ehci_sdxc_workspace_report(const char *release, bool startup) {
-    return workspace_active() && persist_flash_report(release, startup, EHCI_SDXC_REPORT) && workspace_flush_committed();
+    if (!workspace_active()) return false;
+    if (startup) console_printf("ehci-sdxc-pci: release=%s phase=startup workspace=1\n", release);
+    return persist_flash_report(release, startup, EHCI_SDXC_REPORT) && workspace_flush_committed();
 }
 
 bool ehci_lid_desktop_report(const char *release, bool *written) {

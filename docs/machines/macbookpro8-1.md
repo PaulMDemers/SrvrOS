@@ -1775,6 +1775,16 @@ and mounting again after reinsertion.
 Files accepts the single primary MBR exFAT layout qualified above.
 It defers lid sleep while this mount or its controller is active.
 
+Release `283489754f904c2e` booted into Files and returned to Ubuntu.
+The SDXC PCI function reported the expected BAR, but the MMIO mapping
+guard refused startup. Files recorded no SD card listing. Both USB
+files were recovered and the final report began with the exact startup
+bytes. The startup report lacked its phase marker. The offline USB
+allocation check passed for 343 files and the SD card remained clean
+with both test files preserved. The retry keeps the existing mapping
+guard and applies IRQ exclusion during desktop admission. Record the
+startup marker at the report writer before taking the snapshot.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a

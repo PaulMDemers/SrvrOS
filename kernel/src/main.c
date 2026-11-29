@@ -1177,7 +1177,6 @@ static void ehci_sdxc_trial(const char *release, const char *volume, enum pro81_
     console_sync();
     xhci_init(); /* Workspace fallback for the foreign-platform VM. */
     bool mounted = ehci_desktop_workspace_start(volume);
-    console_printf("ehci-sdxc-pci: release=%s phase=startup workspace=%u\n", release, (uint64_t)mounted);
     bool startup = mounted && ehci_sdxc_workspace_report(release, true);
     bool sdxc_safe = true;
     const char *result = startup ? pro81_sdxc_probe(mode, &sdxc_safe) : "INCOMPLETE";
@@ -1760,7 +1759,6 @@ static void ehci_desktop_workspace_trial(const char *release, const char *volume
     ehci_desktop_startup_trace(release, trackpad_ready);
     bool mounted = ehci_desktop_workspace_start(volume);
     if (wifi_trial) console_printf("ehci-wifi4331: release=%s phase=startup workspace=%u\n", release, (uint64_t)mounted);
-    if (sdxc_trial) console_printf("ehci-sdxc-pci: release=%s phase=startup workspace=%u\n", release, (uint64_t)mounted);
     bool checkpoint_saved = mounted && (wifi_trial ? ehci_bcm4331_workspace_report(release, true) :
         ethernet_trial ? ehci_ethernet_workspace_report(release, true) :
         sdxc_trial ? ehci_sdxc_workspace_report(release, true) : ehci_desktop_workspace_report(release, true));
@@ -2409,7 +2407,10 @@ void kmain(void) {
     }
     bool timer_running = timer_wait_ticks_bounded(5, 100000000);
     if (timer_running && (sdxc_desktop_trial || (regular_lid_profile && ehci_regular_input))) {
+        /* MMIO admission requires the sole kernel root with interrupts masked. */
+        __asm__ volatile ("cli" : : : "memory");
         bool ready = pro81_sdxc_desktop_start(sdxc_desktop_trial);
+        __asm__ volatile ("sti" : : : "memory");
         if (!ready) console_write("pro81-sdxc-files: reader unavailable\n");
     }
     if (timer_running) {
