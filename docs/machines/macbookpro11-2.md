@@ -1864,6 +1864,14 @@ workspace files were preserved and Ubuntu returned automatically.
 Evidence is retained in `evidence-219c2b143d3874c3`. Repeated cold
 reliability and Netgear desktop operation remain open.
 
+The Netgear cold reliability repeats start from `30974481` with main
+inspected at `69a882641`. Reuse the passing `219c2b143d3874c3` payload
+and give each repeat a fresh EFI journal binding and both router captures.
+Verify equal kernel, loader, firmware, userspace and boot options before
+installation. Each repeat keeps the three adapters on the hub and checks
+Auth, WPA2, DHCP, ARP, DNS, HTTP 200 and Leave at four queued 32 KiB receives.
+Advance to desktop Wi-Fi controls after two complete repeat results.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
