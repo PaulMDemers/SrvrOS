@@ -1756,6 +1756,13 @@ The saved slot 16385 trace in `session-000661527aa07a8d-00` still showed
 and no fresh L3 acknowledgement. An actual sustained grant is still
 required before staging a store. No candidate was installed or armed.
 
+The next Air7,2 PR 301 checkpoint on main `69a88264` is an opt-in native
+no-PTE-write test under the existing RC1e park request. Add the original
+framebuffer and fetch-tail guard to each traffic observation, carry Pipe A
+frame-counter endpoints beside the raw packets, and verify the receipt in
+the collector. Keep the current clock limit and recovery path. A completed
+run with open traffic is a failed drain test. Stop before the hardware reboot.
+
 The guarded store passed all 188 Q35 transfer cases and all 32 takeover
 cases, including loss of the MMIO pin before the first store and during
 rollback. All 409 host transfer cases passed under ASan and UBSan. The host
