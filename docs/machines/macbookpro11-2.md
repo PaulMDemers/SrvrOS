@@ -1918,6 +1918,14 @@ reached the encrypted DHCP Discover after WPA2. The second received a
 radio ACK for Auth and stopped before the AP reply. Cold reliability
 and desktop integration remain open.
 
+The Netgear Auth reply investigation starts from `bdb55016` with main
+inspected at `69a882641`. Capture target management traffic during the
+existing Auth window and read the MAC/BSSID, receive filters and xHCI
+state after a missing reply. Preserve the Auth request, 300 ms wait,
+four 32 KiB receives and all three hub adapters. Compare the native
+result to timestamped ASUS wireless authentication events, station
+samples and both router packet captures.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
