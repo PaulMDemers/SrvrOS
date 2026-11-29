@@ -307,6 +307,13 @@ different. The return must restore the original base and CRC. Unknown
 hardware state retains the pins, and a clean result saves to USB and
 returns to Ubuntu. This diagnostic leaves writable surface ownership open.
 
+The first native release `b5a4987fa27d6a11` stopped at stage 5 before the
+plane write and returned with intact USB evidence. The retry registers
+read-only GGTT aliases under the existing two-page exclusion guard. The
+companion `intel-edp-alias-admission` receipt identifies the failed check,
+the MMIO page or candidate PTE index, any conflicting CPU mapping that the
+guard found, and the last link check.
+
 The native reservation trial on release `ec94f04d158f8a13` held slot 12291
 across two samples while Pipe A advanced. Its original PTE mapped physical
 page `0x8f004000` in graphics-reserved RAM beyond both imported surfaces.

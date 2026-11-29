@@ -366,9 +366,18 @@ static void readonly_registers(void) {
  const uint64_t other_reg=reg+4096;
  const uint64_t flags=VMM_PAGE_PRESENT|VMM_PAGE_CACHE_DISABLE|VMM_PAGE_NO_EXECUTE;
  struct vmm_alias_span page={va,reg,1};
- for(unsigned drift=0;drift<2;drift++) {
+ for(unsigned mode=0;mode<4;mode++) {
+  bool drift=mode&1;
   setup();
-  assert(vmm_reserved_guard_begin_io_page(&guard,root,pair,2,52,&ram[1],1,aperture,&result,&why));
+  if(mode<2) {
+   assert(vmm_reserved_guard_begin_io_page(&guard,root,pair,2,52,&ram[1],1,aperture,&result,&why));
+  } else {
+   const uint64_t port=0xc0012000;
+   const struct vmm_physical_span window={aperture,2};
+   assert(vmm_reserved_guard_begin_aperture_ports(&guard,root,pair,2,52,&ram[1],1,window,&port,1,&result,&why));
+   assert(!vmm_reserved_guard_io_page_held(&guard,root,aperture));
+   assert(vmm_reserved_guard_excludes_io_page(&guard,root,aperture+4096));
+  }
   assert(!vmm_reserved_guard_readonly_registers_held(&guard,root,&reg,1));
   t[3][0]=reg|flags|VMM_PAGE_WRITABLE;
   assert(!vmm_reserved_guard_hold_readonly_registers(&guard,root,&page,1));

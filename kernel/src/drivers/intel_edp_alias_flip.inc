@@ -7,14 +7,24 @@
 #define ALIAS_FLIP_SURF 0x7019cu
 #define ALIAS_FLIP_LIVE 0x701acu
 
+enum alias_flip_check {
+    ALIAS_CHECK_NONE, ALIAS_CHECK_GEOMETRY, ALIAS_CHECK_OWNER, ALIAS_CHECK_BACKING,
+    ALIAS_CHECK_WELLS, ALIAS_CHECK_FENCES, ALIAS_CHECK_INTERVAL, ALIAS_CHECK_RAM,
+    ALIAS_CHECK_CACHE, ALIAS_CHECK_GUARD, ALIAS_CHECK_MMIO_CACHE, ALIAS_CHECK_MMIO_VA,
+    ALIAS_CHECK_MMIO_MAP, ALIAS_CHECK_MMIO_PIN, ALIAS_CHECK_PIPE_PIN, ALIAS_CHECK_VECTOR,
+};
+
 static struct {
     struct bdw_flip_trial report;
     struct bdw_flip_source source[2];
     struct scanout_interval interval;
     struct vmm_reserved_guard guard;
+    struct vmm_unmapped_detail guard_detail;
     uint64_t pipe_alias;
+    uint64_t observed;
     uint32_t command;
-    unsigned stage, maps, vectors;
+    unsigned stage, maps, vectors, index;
+    enum alias_flip_check check;
     bool acquired, pinned, guarded, writer, loan;
 } alias_flip;
 
@@ -38,8 +48,15 @@ static bool alias_flip_vectors(struct edp_adapter *a, uint64_t *hash)
     if (!alias_flip_owner(a) || !vmm_reserved_guard_readonly_registers_held(&alias_flip.guard,
             a->backing.common.cr3, physical, ALIAS_FLIP_MAPS)) return false;
     volatile const uint64_t *entries = (volatile const uint64_t *)ALIAS_FLIP_VA;
-    for (unsigned i = 0; i < BDW_EDP_BACKING_PAGES; ++i)
-        if (entries[i] != pte) return false;
+    for (unsigned i = 0; i < BDW_EDP_BACKING_PAGES; ++i) {
+        uint64_t observed = entries[i];
+        if (observed != pte) {
+            alias_flip.check = ALIAS_CHECK_VECTOR;
+            alias_flip.index = i;
+            alias_flip.observed = observed;
+            return false;
+        }
+    }
 
     /* Verify the full original range, including the prefetch tail, even
      * while the alternate GPU address is live. Both reference stolen RAM. */
@@ -131,9 +148,18 @@ static bool alias_flip_prepare(struct edp_adapter *a)
     uint64_t original, root = a->backing.common.cr3, mmio = result.mmio_base;
     alias_flip.command = pci_read_config32(a->backing.common.gpu, 4);
     struct edp_live_census geometry = {0};
-    if (!edp_live_geometry(a, &geometry) || !edp_live_census_owner(a, alias_flip.command) ||
-        !edp_check_backing(a, &original) || !edp_live_reader_wells(a) || !edp_fences_preserved(a)) return false;
+    alias_flip.check = ALIAS_CHECK_GEOMETRY;
+    if (!edp_live_geometry(a, &geometry)) return false;
+    alias_flip.check = ALIAS_CHECK_OWNER;
+    if (!edp_live_census_owner(a, alias_flip.command)) return false;
+    alias_flip.check = ALIAS_CHECK_BACKING;
+    if (!edp_check_backing(a, &original)) return false;
+    alias_flip.check = ALIAS_CHECK_WELLS;
+    if (!edp_live_reader_wells(a)) return false;
+    alias_flip.check = ALIAS_CHECK_FENCES;
+    if (!edp_fences_preserved(a)) return false;
     alias_flip.stage = 4;
+    alias_flip.check = ALIAS_CHECK_INTERVAL;
     if (!scanout_interval_protect_boot_framebuffer(mmio, 0xb0000000, ALIAS_FLIP_BASE, 0x2200000) ||
         !scanout_interval_claim_gpu_only(&alias_flip.interval, mmio, 0xb0000000, ALIAS_FLIP_BASE,
             0x2200000, backing.ggtt_bytes, (struct scanout_space_range){ALIAS_FLIP_BASE/4096, BDW_EDP_BACKING_PAGES})) return false;
@@ -141,34 +167,58 @@ static bool alias_flip_prepare(struct edp_adapter *a)
 
     static struct intel_alias_ram_catalog ram;
     struct x86_cache_snapshot cache;
-    if (!intel_alias_ram_prepare(&ram, memmap_request.response) || !intel_cache_probe_context(&cache)) return false;
+    alias_flip.check = ALIAS_CHECK_RAM;
+    if (!intel_alias_ram_prepare(&ram, memmap_request.response)) return false;
+    alias_flip.check = ALIAS_CHECK_CACHE;
+    if (!intel_cache_probe_context(&cache)) return false;
     const struct vmm_physical_span front = {backing.pte[0] & ~4095ull, BDW_EDP_BACKING_PAGES};
     const struct vmm_physical_span render = {mmio + 0x2000, 2};
     uint64_t ports[BDW_SUBMISSION_PORT_COUNT - 1];
     for (unsigned i = 0; i < BDW_SUBMISSION_PORT_COUNT - 1; ++i)
         ports[i] = mmio + intel_bdw_submission_ports[i + 1];
     struct vmm_alias_inventory walk;
-    struct vmm_unmapped_detail detail;
     alias_flip.stage = 5;
+    alias_flip.check = ALIAS_CHECK_GUARD;
     if (!vmm_reserved_guard_begin_aperture_ports(&alias_flip.guard, root, &front, 1,
             cache.cpu.physical_bits, ram.ranges, ram.count, render, ports, BDW_SUBMISSION_PORT_COUNT - 1,
-            &walk, &detail)) return false;
+            &walk, &alias_flip.guard_detail)) return false;
     alias_flip.guarded = true;
+    struct vmm_alias_span spans[ALIAS_FLIP_MAPS];
     for (unsigned i = 0; i < ALIAS_FLIP_MAPS; ++i) {
         unsigned mtrr, pat, effective;
         const struct vmm_alias_span p = {ALIAS_FLIP_VA + i * 4096u, mmio + ALIAS_FLIP_TABLE + i * 4096u, 1};
         uint64_t existing;
-        if (!x86_cache_page(&cache, p.physical, 2, &mtrr, &pat, &effective) || mtrr || effective ||
-            vmm_virt_to_phys_in_space(root, p.virtual_base, &existing) ||
-            !vmm_map_page_in_space(root, p.virtual_base, p.physical, VMM_PAGE_NO_EXECUTE|VMM_PAGE_CACHE_DISABLE)) return false;
+        alias_flip.index = i;
+        alias_flip.check = ALIAS_CHECK_MMIO_CACHE;
+        if (!x86_cache_page(&cache, p.physical, 2, &mtrr, &pat, &effective) || mtrr || effective) return false;
+        alias_flip.check = ALIAS_CHECK_MMIO_VA;
+        if (vmm_virt_to_phys_in_space(root, p.virtual_base, &existing)) {
+            alias_flip.observed = existing;
+            return false;
+        }
+        alias_flip.check = ALIAS_CHECK_MMIO_MAP;
+        if (!vmm_map_page_in_space(root, p.virtual_base, p.physical, VMM_PAGE_NO_EXECUTE|VMM_PAGE_CACHE_DISABLE)) return false;
         ++alias_flip.maps;
-        if (!vmm_reserved_guard_hold_readonly_registers(&alias_flip.guard, root, &p, 1)) return false;
+        spans[i] = p;
     }
+    alias_flip.check = ALIAS_CHECK_MMIO_PIN;
+    for (unsigned first = 0; first < ALIAS_FLIP_MAPS; first += VMM_ALIAS_SPANS) {
+        unsigned count = ALIAS_FLIP_MAPS - first;
+        if (count > VMM_ALIAS_SPANS) count = VMM_ALIAS_SPANS;
+        alias_flip.index = first;
+        if (!vmm_reserved_guard_hold_readonly_registers(&alias_flip.guard, root, spans + first, count)) return false;
+    }
+    alias_flip.stage = 6;
+    alias_flip.check = ALIAS_CHECK_PIPE_PIN;
     alias_flip.pipe_alias = (uintptr_t)edp_mmio(a, ALIAS_FLIP_SURF) & ~4095ull;
     alias_flip.writer = vmm_reserved_guard_pin_writer(&alias_flip.guard, root, mmio + 0x70000,
                                                      alias_flip.pipe_alias, &alias_flip);
-    alias_flip.stage = 6;
-    return alias_flip.writer && alias_flip_vectors(a, &original);
+    if (!alias_flip.writer) return false;
+    alias_flip.check = ALIAS_CHECK_VECTOR;
+    if (!alias_flip_vectors(a, &original)) return false;
+    alias_flip.check = ALIAS_CHECK_NONE;
+    alias_flip.index = 0;
+    return true;
 }
 
 static bool alias_flip_cleanup(struct edp_adapter *a)
@@ -225,6 +275,10 @@ bool intel_edp_alias_flip_probe(bool *retained)
         if (flags & (1ull << 9)) __asm__ volatile("sti" ::: "memory");
     }
     const struct bdw_flip_trial *r = &alias_flip.report;
+    const struct vmm_unmapped_detail *d = &alias_flip.guard_detail;
+    console_printf("intel-edp-alias-admission: v=1 check=%u index=%u observed=%x guard_reason=%u conflict_va=%x conflict_pa=%x conflict_bytes=%u link_reason=%u\n",
+        (uint64_t)alias_flip.check, (uint64_t)alias_flip.index, alias_flip.observed, (uint64_t)d->walk.reason,
+        d->virtual_base, d->physical, d->bytes, (uint64_t)a->reason);
     console_printf("intel-edp-alias-flip: v=1 stage=%u trial=%u complete=%u retained=%u vectors=%u pages=%u base=%x first_pte=%x maps=%u forward=%u back=%u start_frame=%u next_frame=%u back_start=%u back_frame=%u start_crc=%x next_crc=%x back_crc=%x restored=%u pte_writes=0 pixel_writes=0 authority=0\n",
         (uint64_t)alias_flip.stage, (uint64_t)r->stage, (uint64_t)(passed && !*retained), (uint64_t)*retained,
         (uint64_t)alias_flip.vectors, (uint64_t)BDW_EDP_BACKING_PAGES, (uint64_t)ALIAS_FLIP_BASE,

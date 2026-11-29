@@ -3,6 +3,10 @@ import re
 
 PROFILE = "intel-edp-alias-flip-v1"
 ROW = "intel-edp-alias-flip: v="
+ADMISSION = "intel-edp-alias-admission: v="
+ADMISSION_FIELDS = "check index observed guard_reason conflict_va conflict_pa conflict_bytes link_reason".split()
+ADMISSION_CHECKS = ("none", "geometry", "owner", "backing", "wells", "fences", "interval", "ram",
+                    "cache", "guard", "mmio-cache", "mmio-va", "mmio-map", "mmio-pin", "pipe-pin", "vector")
 FIELDS = ("stage trial complete retained vectors pages base first_pte maps forward back "
           "start_frame next_frame back_start back_frame start_crc next_crc back_crc "
           "restored pte_writes pixel_writes authority").split()
@@ -48,15 +52,28 @@ def result(text, *, native=True):
     marker = 'laptop-capture: completed=' + ('yes' if complete else 'NO')
     if [line for line in text.splitlines() if line.startswith('laptop-capture: completed=')] != [marker]:
         raise ValueError("Kernel completion disagrees with alias flip receipt")
-    return dict(complete=complete, diagnostic_complete=complete, native_complete=False,
-                retained=bool(r['retained']), alias_flip=r)
+    parsed = dict(complete=complete, diagnostic_complete=complete, native_complete=False,
+                  retained=bool(r['retained']), alias_flip=r)
+    admission = [line for line in text.splitlines() if line.startswith(ADMISSION)]
+    if admission:
+        pattern = ADMISSION + "1 " + " ".join(f"{key}=([0-9]+|0x[0-9a-f]+)" for key in ADMISSION_FIELDS)
+        match = re.fullmatch(pattern, admission[0]) if len(admission) == 1 else None
+        if not match:
+            raise ValueError("Malformed alias flip admission receipt")
+        checks = {key: int(value, 0) for key, value in zip(ADMISSION_FIELDS, match.groups())}
+        if (checks['check'] >= len(ADMISSION_CHECKS) or checks['index'] >= r['pages'] or
+                ((complete or not native) and any(checks.values()))):
+            raise ValueError("Invalid alias flip admission receipt")
+        checks['check_name'] = ADMISSION_CHECKS[checks['check']]
+        parsed['admission'] = checks
+    return parsed
 
 
 def checkpoint(pre, terminal, native=False):
     boot = 'laptop-capture: boot options='
     before = [line[len(boot):] for line in pre.splitlines() if line.startswith(boot)]
     after = [line[len(boot):] for line in terminal.splitlines() if line.startswith(boot)]
-    if len(before) != 1 or before != after or any(line.startswith(ROW) for line in pre.splitlines()):
+    if len(before) != 1 or before != after or any(line.startswith((ROW, ADMISSION)) for line in pre.splitlines()):
         raise ValueError("Invalid alias flip checkpoint")
     recipe(before[0])
     prefixes = ('intel-display-', 'intel-backing-', 'intel-cache-')

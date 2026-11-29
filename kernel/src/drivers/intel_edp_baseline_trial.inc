@@ -231,7 +231,7 @@ static bool edp_map_all(struct edp_adapter *a)
             vmm_virt_to_phys_in_space(a->backing.common.cr3, va, &existing))
             return false;
         uint64_t flags = VMM_PAGE_NO_EXECUTE | VMM_PAGE_CACHE_DISABLE;
-        if (!a->read_only && (page == 0x44000 || page == 0x60000 || (a->platform && page == 0x45000) ||
+        if (!a->read_only && (page == 0x44000 || page == 0x60000 || (a->platform && !a->alias_flip && page == 0x45000) ||
             (a->run_cycle && (page == 0x46000 || page == 0x64000 || page == 0x6f000 ||
                               page == 0x70000 || page == 0x7f000 || page == 0xc7000)) ||
             (a->flr && a->flr->exercise_pwm && page == 0xc8000) ||

@@ -1,6 +1,6 @@
 # MacBookAir7,2 current status
 
-Updated 2026-11-28 (America/New_York). Reference A1466 with partial desktop/device acceptance.
+Updated 2026-11-29 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
 
 The inherited-framebuffer desktop remains usable, with independent evidence for
@@ -1605,6 +1605,17 @@ complete alias vector, and leaves both framebuffer RAM and GGTT unchanged.
 Shared main `69a88264` and Air6,1 `8ce04a22` were reviewed. This isolated
 display test targets vblank and CRC behavior independently of writable
 second-buffer ownership.
+
+Release `b5a4987fa27d6a11` at `7501fe2f6` saved matching session
+`session-000661659d83779e-00` and returned to Ubuntu with clean offline USB
+integrity. The native diagnostic stopped at stage 5 before either vblank
+flip or any plane, GGTT or pixel write. It released its temporary state.
+The aperture admission used a two-page exclusion while read-only register
+registration required a single-page guard. The retry uses the same active
+guard for both, preserves the full exclusion, and records individual
+admission checks in the USB receipt. Air7,2 owns the changes to the reserved
+VMM guard, native alias adapter and receipt parser on PR 301. Main `69a88264`
+and Air6,1 `8c6f45112` were checked for overlap.
 
 Release `7508b67b55c47747` returned to GRUB on the Air. The offline USB
 check passed and found zero new sessions. The same release failed to reach

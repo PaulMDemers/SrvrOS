@@ -1012,7 +1012,8 @@ void kmain(void) {
 #ifdef SRVROS_INTEL_EDP_ALIAS_FLIP
             if (cmdline_has_token(cmdline, "srvros.intel-edp-handoff=flip")) {
                 console_write("intel-edp-alias-flip: automatic vblank round trip. No input, volume 1%.\n"
-                              "intel-edp-alias-flip: existing framebuffer aliases, no GGTT or pixel writes.\n");
+                              "intel-edp-alias-flip: existing framebuffer aliases, no GGTT or pixel writes.\n"
+                              "intel-edp-alias-flip: saved safe outcomes return to Ubuntu. If unchanged 60s, photograph and restart manually.\n");
                 if (edp_alias_flip_recipe(cmdline) && started && workspace_log_pause()) {
                     bool flip_ok = intel_edp_alias_flip_probe(&edp_retained);
                     sampled = sampled && cache_ok && flip_ok;

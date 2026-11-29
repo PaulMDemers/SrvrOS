@@ -1,7 +1,7 @@
 import unittest
 
 import hardware_boot
-from intel_edp_alias_flip import FIELDS, ROW, checkpoint, recipe, result
+from intel_edp_alias_flip import ADMISSION, ADMISSION_FIELDS, FIELDS, ROW, checkpoint, recipe, result
 
 
 class AliasFlipTests(unittest.TestCase):
@@ -22,6 +22,20 @@ class AliasFlipTests(unittest.TestCase):
                        dict(start_frame=0), dict(retained=1), dict(vectors=6)):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 result(self.receipt(**change))
+
+    def test_admission_receipt_localizes_a_guard_refusal(self):
+        row = dict.fromkeys(ADMISSION_FIELDS, 0)
+        row.update(check=9, guard_reason=12, conflict_va=0xffff800000001000,
+                   conflict_pa=0xc0003000, conflict_bytes=4096)
+        admission = ADMISSION + '1 ' + ' '.join(f'{key}={row[key]:#x}' for key in ADMISSION_FIELDS) + '\n'
+        refusal = self.receipt(passes=False, stage=5)
+        checks = result(admission + refusal)['admission']
+        self.assertEqual(checks['check_name'], 'guard')
+        self.assertEqual(checks['conflict_pa'], 0xc0003000)
+        with self.assertRaises(ValueError):
+            result(admission + self.receipt())
+        with self.assertRaises(ValueError):
+            result(admission + admission + refusal)
 
     def test_staged_recipe_and_virtual_refusal(self):
         release = '1' * 16

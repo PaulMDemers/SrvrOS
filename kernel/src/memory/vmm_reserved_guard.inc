@@ -236,7 +236,7 @@ bool vmm_reserved_guard_exclude_io_range(const struct vmm_reserved_guard *g,uint
 bool vmm_reserved_guard_hold_readonly_registers(const struct vmm_reserved_guard *g,uint64_t root,
                                                 const struct vmm_alias_span *spans,unsigned count) {
  if(!spans || !count || count>VMM_ALIAS_SPANS || count>VMM_GUARD_IO_LIMIT-reserved_guard.readonly_count ||
-    !vmm_reserved_guard_io_page_held(g,root,reserved_guard.io_page) || reserved_guard.io_borrower ||
+    !reserved_guard_aperture_held(g,root) || reserved_guard.io_borrower ||
     __atomic_load_n(&reserved_mutations,__ATOMIC_SEQ_CST))return false;
  struct vmm_alias_span batch[VMM_ALIAS_SPANS];
  for(unsigned i=0;i<count;i++) {
@@ -260,7 +260,7 @@ bool vmm_reserved_guard_hold_readonly_registers(const struct vmm_reserved_guard 
 }
 bool vmm_reserved_guard_readonly_registers_held(const struct vmm_reserved_guard *g,uint64_t root,
                                                 const uint64_t *pages,unsigned count) {
- if(!pages || !count || count>reserved_guard.readonly_count || !vmm_reserved_guard_io_page_held(g,root,reserved_guard.io_page))return false;
+ if(!pages || !count || count>reserved_guard.readonly_count || !reserved_guard_aperture_held(g,root))return false;
  uint64_t cr0;
 #ifdef SRVROS_VMM_HOST_TEST
  extern uint64_t vmm_test_guard_cr0(void);
