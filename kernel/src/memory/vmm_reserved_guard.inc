@@ -258,9 +258,8 @@ bool vmm_reserved_guard_hold_readonly_registers(const struct vmm_reserved_guard 
  reserved_guard.state=VMM_GUARD_ACTIVE;
  return unique;
 }
-bool vmm_reserved_guard_readonly_registers_held(const struct vmm_reserved_guard *g,uint64_t root,
-                                                const uint64_t *pages,unsigned count) {
- if(!pages || !count || count>reserved_guard.readonly_count || !reserved_guard_aperture_held(g,root))return false;
+static bool readonly_guard_held(const struct vmm_reserved_guard *g,uint64_t root) {
+ if(!reserved_guard_aperture_held(g,root))return false;
  uint64_t cr0;
 #ifdef SRVROS_VMM_HOST_TEST
  extern uint64_t vmm_test_guard_cr0(void);
@@ -268,15 +267,26 @@ bool vmm_reserved_guard_readonly_registers_held(const struct vmm_reserved_guard 
 #else
  __asm__ volatile("mov %%cr0,%0" : "=r"(cr0) : : "memory");
 #endif
- if(!(cr0&(1ull<<16)))return false;
+ return cr0&(1ull<<16);
+}
+static const struct vmm_alias_span *readonly_alias(uint64_t page) {
  /* Admission inventoried the whole root. All VMM mutators reject writes
   * to the registered leaf and new aliases of this physical page. */
- for(unsigned i=0;i<count;i++) {
-  unsigned j=0;
-  while(j<reserved_guard.readonly_count && reserved_guard.readonly[j].physical!=pages[i])++j;
-  if(j==reserved_guard.readonly_count)return false;
- }
+ for(unsigned i=0;i<reserved_guard.readonly_count;i++)
+  if(reserved_guard.readonly[i].physical==page)return &reserved_guard.readonly[i];
+ return NULL;
+}
+bool vmm_reserved_guard_readonly_registers_held(const struct vmm_reserved_guard *g,uint64_t root,
+                                                const uint64_t *pages,unsigned count) {
+ if(!pages || !count || count>reserved_guard.readonly_count || !readonly_guard_held(g,root))return false;
+ for(unsigned i=0;i<count;i++)if(!readonly_alias(pages[i]))return false;
  return true;
+}
+bool vmm_reserved_guard_readonly_alias_held(const struct vmm_reserved_guard *g,uint64_t root,
+                                            uint64_t page,uint64_t alias) {
+ if(!alias || !readonly_guard_held(g,root))return false;
+ const struct vmm_alias_span *span=readonly_alias(page);
+ return span && span->virtual_base==alias;
 }
 /* Protect an existing unique MMIO writer alongside the aperture/GGTT loan.
  * The initial and closing walks run under the mutator barrier. An uncertain

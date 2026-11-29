@@ -387,6 +387,10 @@ static void readonly_registers(void) {
   assert(vmm_reserved_guard_hold_readonly_registers(&guard,root,&page,1));
   assert(!vmm_reserved_guard_hold_readonly_registers(&guard,root,&page,1));
   assert(vmm_reserved_guard_readonly_registers_held(&guard,root,&reg,1));
+  assert(vmm_reserved_guard_readonly_alias_held(&guard,root,reg,va));
+  assert(!vmm_reserved_guard_readonly_alias_held(&guard,root,reg,va+4096));
+  assert(!vmm_reserved_guard_readonly_alias_held(&guard,root+4096,reg,va));
+  assert(!vmm_reserved_guard_readonly_alias_held(&other,root,reg,va));
   assert(!vmm_reserved_guard_readonly_registers_held(&guard,root,&other_reg,1));
   assert(!vmm_reserved_guard_readonly_registers_held(&other,root,&reg,1));
   assert(!vmm_reserved_guard_readonly_registers_held(&guard,root+4096,&reg,1));
@@ -401,6 +405,7 @@ static void readonly_registers(void) {
   assert(!vmm_reserved_guard_readonly_registers_held(&guard,root,unknown,2));
   guard_cr0=0;
   assert(!vmm_reserved_guard_readonly_registers_held(&guard,root,&reg,1));
+  assert(!vmm_reserved_guard_readonly_alias_held(&guard,root,reg,va));
   guard_cr0=1ull<<16;
   assert(!vmm_map_page(va+4096,reg,flags));
   assert(!vmm_protect_page_in_space(root,va,flags|VMM_PAGE_WRITABLE));
@@ -408,6 +413,7 @@ static void readonly_registers(void) {
   if(drift)t[3][1]=reg|flags;
   assert(vmm_reserved_guard_close(&guard,&result,&why)==!drift);
   assert(!vmm_reserved_guard_readonly_registers_held(&guard,root,&reg,1));
+  assert(!vmm_reserved_guard_readonly_alias_held(&guard,root,reg,va));
   if(drift){assert(reserved_guard.state==VMM_GUARD_FAULT);reset_fault();}
   else assert(vmm_protect_page_in_space(root,va,flags|VMM_PAGE_WRITABLE));
  }

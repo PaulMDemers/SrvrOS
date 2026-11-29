@@ -101,7 +101,7 @@ struct bdw_boot_page {
     uint64_t store_expected, store_replacement;
     unsigned state, stores, invalidations, apertures;
     uint32_t required_rights;
-    bool store_pending;
+    bool store_pending, aperture_pending;
 };
 
 struct vmm_reserved_guard;
@@ -109,6 +109,10 @@ struct vmm_reserved_guard;
  * must already pin the sole writable MMIO page to this transaction. */
 enum intel_gt_write intel_bdw_boot_page_store(struct bdw_boot_page *, const struct vmm_reserved_guard *,
                                               uint64_t alias, uint32_t offset, uint64_t expected, uint64_t value);
+/* Sample the exact BAR2 page independently of the PTE and private RAM.
+ * The driver verifies the effective UC type before freezing the RO alias. */
+bool intel_bdw_boot_page_read_aperture(struct bdw_boot_page *, const struct vmm_reserved_guard *,
+                                       uint64_t alias, uint64_t physical, uint64_t words[2]);
 
 /* Run on the boot CPU with submission disabled and zero-initialized driver
  * storage that survives a retained fault. A clean refusal permits the caller

@@ -83,6 +83,13 @@ bool vmm_reserved_guard_unpin_io_page(const struct vmm_reserved_guard *g,uint64_
 }
 extern const struct vmm_reserved_guard boot_page_test_guard;
 bool boot_page_test_writer_held(uint64_t root, uint64_t physical, uint64_t alias, const void *owner);
+bool boot_page_test_aperture_held(uint64_t root, uint64_t physical, uint64_t alias);
+bool vmm_reserved_guard_readonly_alias_held(const struct vmm_reserved_guard *g, uint64_t root,
+                                            uint64_t page, uint64_t alias)
+{
+    return g == &boot_page_test_guard && boot_page_test_aperture_held(root,page,alias);
+}
+
 bool vmm_reserved_guard_writer_held(const struct vmm_reserved_guard *g, uint64_t root,
                                     uint64_t page, uint64_t alias, const void *owner)
 {

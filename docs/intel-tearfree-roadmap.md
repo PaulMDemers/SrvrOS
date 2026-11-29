@@ -117,9 +117,17 @@ producer and establish coverage for any platform firmware access separately.
 The one-page transaction admits one exact MMIO exchange at a time after a
 fresh ownership check. The store adapter requires that live admission and
 the original root's sole pinned writer. It checks the old word immediately
-before the aligned store and checks its readback. The provider still has to
-order invalidation and prove the live aperture translation on both legs.
-The current native checkpoint supplies observations only. [Boot-page protocol](../kernel/diagnostics/intel_bdw_boot_scanout.c)
+before the aligned store and checks its readback. The marker adapter samples
+the first and last QWORD through the exact read-only BAR2 alias frozen in
+the same CPU root. The bind uses those words for the baseline, private and
+restored translations. A lost alias or stale marker retains the range and
+backing. The boot owner still has to establish the live grant, prepare the
+effective UC leaf, and post the System Agent invalidation on both legs.
+The current pre-reopen guard excludes all CPU mappings of the target
+aperture page. The writable diagnostic needs the narrower policy of one
+frozen read-only alias for that page while keeping direct CPU aliases of the
+GGTT table RAM excluded. The current native checkpoint supplies observations
+only. [Boot-page protocol](../kernel/diagnostics/intel_bdw_boot_scanout.c)
 
 ### Shared driver-owned transfers
 

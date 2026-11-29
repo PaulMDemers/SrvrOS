@@ -1723,6 +1723,17 @@ fixtures. Verify that the original root's frozen uncached BAR2 alias is
 required for the baseline, private and restored marker reads. Keep native
 staging gated on the independent hardware traffic grant.
 
+The local marker reader now checks the exact physical page and virtual leaf
+before reading both end words. Q35 passed all 191 transfer and 32 takeover
+scenarios. The transfer fixture exercised loss of the BAR2 alias at baseline,
+after bind, and after restoring the PTE. Baseline loss prevented the first
+store. Later loss retained the backing and the inherited display pin.
+The VMM guard suite checked the actual root and alias lifecycle separately.
+All 412 host transfer cases passed under ASan and UBSan, and the boot-page
+objects passed the native compiler's 2 KiB frame limit.
+Native staging still needs the live grant, ordered invalidation and the
+read-only BAR2 mapping under that grant. Ubuntu stayed running.
+
 The guarded store passed all 188 Q35 transfer cases and all 32 takeover
 cases, including loss of the MMIO pin before the first store and during
 rollback. All 409 host transfer cases passed under ASan and UBSan. The host

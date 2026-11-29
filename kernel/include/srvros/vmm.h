@@ -165,6 +165,9 @@ bool vmm_reserved_guard_hold_readonly_registers(const struct vmm_reserved_guard 
 /* Each page has a unique read-only alias in the same active guard. */
 bool vmm_reserved_guard_readonly_registers_held(const struct vmm_reserved_guard *,uint64_t root,
                                                 const uint64_t *pages,unsigned count);
+/* Match both the physical page and the frozen virtual leaf before a load. */
+bool vmm_reserved_guard_readonly_alias_held(const struct vmm_reserved_guard *,uint64_t root,
+                                            uint64_t page,uint64_t alias);
 /* Pin an independent writer in the same sole CPU address space as the
  * aperture window. Its existing mapping must be a unique supervisor UC leaf. */
 bool vmm_reserved_guard_pin_writer(const struct vmm_reserved_guard *,uint64_t root,uint64_t page,uint64_t alias,const void *owner);

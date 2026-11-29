@@ -8,6 +8,7 @@ static struct bdw_boot_page trial, other;
 static struct bdw_boot_page_source source;
 const struct vmm_reserved_guard boot_page_test_guard;
 static _Alignas(4096) volatile uint64_t boot_page_registers[512];
+static _Alignas(4096) volatile uint64_t boot_page_aperture[512];
 static const uint64_t original = 0x8f005001, replacement = 0x02000001;
 static const uint64_t baseline[2] = {0x0102030405060708ULL,0x1112131415161718ULL};
 static const uint32_t index = 12292;
@@ -38,6 +39,17 @@ bool boot_page_test_writer_held(uint64_t held_root, uint64_t physical, uint64_t 
     return held_root == root && physical == (address & ~4095ull) &&
            alias == (uintptr_t)boot_page_registers && !is(f,"boot-page-writer-pin-lost") &&
            !(f->stores && is(f,"boot-page-rollback-pin-lost"));
+}
+
+bool boot_page_test_aperture_held(uint64_t held_root, uint64_t physical, uint64_t alias)
+{
+    if (!source.consumer) return false;
+    const struct fixture *f = source.consumer->io.ctx;
+    return held_root == root && physical == aperture_base + 4096ull * f->index &&
+           alias == (uintptr_t)boot_page_aperture &&
+           !(f->apertures == 1 && is(f,"boot-page-baseline-bar2-pin-lost")) &&
+           !(f->apertures == 2 && is(f,"boot-page-forward-bar2-pin-lost")) &&
+           !(f->apertures == 3 && is(f,"boot-page-restored-bar2-pin-lost"));
 }
 
 static uint64_t clock_now(void *context)
@@ -155,8 +167,14 @@ static bool read_aperture(void *context, uint64_t physical, uint64_t words[2])
     if (f->cached == replacement) pixels = source.binding.marker;
     else if (f->cached == (f->seeding ? f->scratch | 1 : f->original)) pixels = baseline;
     else return false;
-    words[0] = pixels[0];
-    words[1] = pixels[1];
+    boot_page_aperture[0] = pixels[0];
+    boot_page_aperture[511] = pixels[1];
+    uint64_t alias = (uintptr_t)boot_page_aperture;
+    struct bdw_boot_page *p = source.consumer;
+    assert(!intel_bdw_boot_page_read_aperture(p,&boot_page_test_guard,alias,physical+4096,words));
+    assert(!intel_bdw_boot_page_read_aperture(p,&boot_page_test_guard,alias+4096,physical,words));
+    if (!intel_bdw_boot_page_read_aperture(p,&boot_page_test_guard,alias,physical,words)) return false;
+    assert(!intel_bdw_boot_page_read_aperture(p,&boot_page_test_guard,alias,physical,words));
     if (!f->stores && is(f,"boot-page-foreign-pte")) f->pte ^= 4096;
     if (is(f,"boot-seed-close-drift")) f->pte ^= 4096;
     return true;
@@ -182,6 +200,9 @@ int test_bdw_boot_page(const char *mode)
     assert(!intel_bdw_boot_page_run(&other,&source,&io));
     assert(!trial.store_pending && intel_bdw_boot_page_store(&trial,&boot_page_test_guard,
            (uintptr_t)boot_page_registers,0x800000+8*index,original,replacement) == GT_WRITE_NONE);
+    uint64_t words[2];
+    assert(!trial.aperture_pending && !intel_bdw_boot_page_read_aperture(&trial,&boot_page_test_guard,
+           (uintptr_t)boot_page_aperture,aperture_base+4096ull*index,words));
     bool claimed = scanout_interval_held(&trial.interval,mmio,aperture_base,aperture_bytes,fence_end,
                                         (struct scanout_space_range){index,1});
     if (is(&f,"boot-page-roundtrip")) {
@@ -196,12 +217,16 @@ int test_bdw_boot_page(const char *mode)
     } else {
         assert(!ok && trial.state == BDW_PAGE_RETAINED && claimed && source.consumer == &trial);
         assert(!display_access_release(&token,true));
-        if (is(&f,"boot-page-writer-pin-lost"))
+        if (is(&f,"boot-page-writer-pin-lost") || is(&f,"boot-page-baseline-bar2-pin-lost"))
             assert(!f.stores && !f.invalidations && f.pte == original && f.cached == original);
         else if (is(&f,"boot-page-rollback-pin-lost"))
             assert(f.stores == 1 && f.invalidations == 1 && f.pte == replacement && f.cached == replacement);
+        else if (is(&f,"boot-page-forward-bar2-pin-lost"))
+            assert(f.stores == 1 && f.invalidations == 1 && trial.apertures == 1 &&
+                   f.pte == replacement && f.cached == replacement);
         else if (is(&f,"boot-page-foreign-pte")) assert(!f.stores && f.pte != original);
-        else if (is(&f,"boot-page-stale-rollback") || is(&f,"boot-page-rollback-alias-lost")) {
+        else if (is(&f,"boot-page-stale-rollback") || is(&f,"boot-page-rollback-alias-lost") ||
+                 is(&f,"boot-page-restored-bar2-pin-lost")) {
             uint64_t cached = is(&f,"boot-page-stale-rollback") ? replacement : original;
             assert(f.stores == 2 && f.invalidations == 2 && f.pte == original && f.cached == cached);
             assert(trial.publication.state == PUB_FAULT && trial.space.leases[trial.range.slot].use == SPACE_QUARANTINED);

@@ -27,6 +27,22 @@ enum intel_gt_write intel_bdw_boot_page_store(struct bdw_boot_page *p, const str
     return intel_bdw_ggtt_exchange(pte,expected,value);
 }
 
+bool intel_bdw_boot_page_read_aperture(struct bdw_boot_page *p, const struct vmm_reserved_guard *cpu_guard,
+                                       uint64_t alias, uint64_t physical, uint64_t words[2])
+{
+    if (!p || p->object != p || p->state != BDW_PAGE_RUNNING || !p->aperture_pending ||
+        !p->source || p->source->consumer != p || !display_access_pinned(&p->binding.display) ||
+        !words || !alias || (alias & 4095) ||
+        physical != p->binding.aperture + p->entry.gpu_address ||
+        !vmm_reserved_guard_readonly_alias_held(cpu_guard,p->binding.root,physical,alias)) return false;
+
+    p->aperture_pending = false;
+    const volatile uint64_t *page = (const volatile uint64_t *)(uintptr_t)alias;
+    words[0] = page[0];
+    words[1] = page[511];
+    return true;
+}
+
 /* CPU0 only. Keep the original publication, guard and register alias together
  * across both stores and the publisher's final device-reader retirement. */
 static struct page_borrow {

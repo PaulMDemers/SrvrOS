@@ -105,8 +105,11 @@ static bool write_pte(void *context, uint32_t index, uint64_t word)
 
 static bool aperture(struct bdw_boot_page *p, uint64_t words[2])
 {
-    if (!guard(p) || !p->io.read_aperture(p->io.ctx,p->binding.aperture + p->entry.gpu_address,words))
-        return false;
+    if (p->aperture_pending || !guard(p)) return false;
+    p->aperture_pending = true;
+    bool sampled = p->io.read_aperture(p->io.ctx,p->binding.aperture + p->entry.gpu_address,words);
+    p->aperture_pending = false;
+    if (!sampled) return false;
     ++p->apertures;
     return guard(p);
 }
