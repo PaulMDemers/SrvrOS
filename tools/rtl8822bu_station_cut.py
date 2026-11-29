@@ -10,7 +10,7 @@ H2C_MASK = 0x3FFFF
 
 def decode_h2c_trace(log, checkpoint="dma"):
     phases = {"dma": H2C_PHASES, "dma-bits": H2C_SPLIT_PHASES,
-              "dma-preserve": H2C_PRESERVE_PHASES}[checkpoint]
+              "dma-preserve": H2C_PRESERVE_PHASES, "preserve-assoc": H2C_PRESERVE_PHASES}[checkpoint]
     samples = {}
     prefix = "rtl8822bu-h2c-trace: "
     for line in log.splitlines():
@@ -67,11 +67,13 @@ def decode(log, checkpoint):
     stopped = rows.get("station-cut-stop")
     stop = {key: int(value, 0) for key, value in stopped.items()} if stopped else None
     result = summary["result"] if summary else None
+    control_result = None
     if probe:
-        expected = ("station-cut-admission" if not probe["ready"] else
-                    "station-cut-out" if not probe["usb"] else
-                    "station-cut-drain" if not probe["drained"] else "station-cut-complete")
-        if (result and result != expected) or (stop and not probe["pending"]):
+        control_result = ("station-cut-admission" if not probe["ready"] else
+                          "station-cut-out" if not probe["usb"] else
+                          "station-cut-drain" if not probe["drained"] else "station-cut-complete")
+        continues = checkpoint == "preserve-assoc" and control_result == "station-cut-complete"
+        if (result and not continues and result != control_result) or (stop and not probe["pending"]):
             raise ValueError("Netgear sample contradicts the retirement receipt")
         if probe["ready"] and (probe["rx_pending"] != 4 or probe["ring_index"] != 42):
             raise ValueError("Netgear cutoff used a different queue depth or ring index")
@@ -80,4 +82,7 @@ def decode(log, checkpoint):
         if probe["drained"] and (not probe["usb"] or probe["after_wp"] != probe["after_rp"]
                                    or probe["after_wp"] == probe["wp"]):
             raise ValueError("Netgear sample has inconsistent firmware drain")
-    return {"checkpoint": checkpoint, "result": result, "probe": probe, "stop": stop}
+    receipt = {"checkpoint": checkpoint, "result": result, "probe": probe, "stop": stop}
+    if checkpoint == "preserve-assoc":
+        receipt["control_result"] = control_result
+    return receipt

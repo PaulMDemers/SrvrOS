@@ -107,7 +107,7 @@ static bool bu_station_early_control(struct bu_upload *up,struct bu_rx *rx) {
 
 /* One probe per cold boot. Keep the original command bytes and ring index.
  * A failed or pending transfer goes straight to the existing retirement path. */
-static const char *bu_station_probe(struct bu_upload *up,struct bu_rx *rx,const char *phase,
+static const char *bu_station_control(struct bu_upload *up,struct bu_rx *rx,const char *phase,
                                     uint32_t expected_cr,uint32_t expected_pause) {
     struct xhci_device *d=up->device;
     uint32_t cr=0,pause=0,grant=0,wp=0,rp=0;
@@ -125,7 +125,8 @@ static const char *bu_station_probe(struct bu_upload *up,struct bu_rx *rx,const 
     unsigned depth=rx->posted-rx->completed;
     uint64_t start=timer_monotonic_us();
     bool sent=ready && bu_station_send_control(up,"station-cut");
-    uint64_t elapsed=timer_monotonic_us()-start;
+    rx->station->control_return_us=timer_monotonic_us();
+    uint64_t elapsed=rx->station->control_return_us-start;
     up->trace_cut_stop=ready && !sent && d->bulk_pending;
     uint32_t after_wp=wp,after_rp=rp;
     bool drained=sent && bu_h2c_wait_drain(d,wp,&after_wp,&after_rp);
@@ -134,7 +135,13 @@ static const char *bu_station_probe(struct bu_upload *up,struct bu_rx *rx,const 
         (uint64_t)wp,(uint64_t)rp,(uint64_t)sent,elapsed,(uint64_t)(ready?d->bulk_completion:0),
         (uint64_t)(ready?d->bulk_remaining:0),(uint64_t)d->bulk_pending,(uint64_t)drained,
         (uint64_t)after_wp,(uint64_t)after_rp);
-    return !ready?"station-cut-admission":!sent?"station-cut-out":!drained?"station-cut-drain":"station-cut-complete";
+    return !ready?"station-cut-admission":!sent?"station-cut-out":!drained?"station-cut-drain":NULL;
+}
+
+static const char *bu_station_probe(struct bu_upload *up,struct bu_rx *rx,const char *phase,
+                                    uint32_t expected_cr,uint32_t expected_pause) {
+    const char *failure=bu_station_control(up,rx,phase,expected_cr,expected_pause);
+    return failure?failure:"station-cut-complete";
 }
 
 static const char *bu_station_radio(struct bu_upload *up,struct bu_rx *rx) {
@@ -163,7 +170,22 @@ static bool bu_station_send(struct bu_upload *up,struct bu_rx *rx,enum rtl_cu_st
     struct xhci_device *d=up->device;
     struct bu_station *sta=rx->station;
     if(rx->failed || d->bulk_pending || !wifi_hub_check_port(d,up->hub))return false;
+    if(type==RTL_CU_AUTH && bu_rx_preserved_station(rx)) {
+        uint32_t wp=0,rp=0;
+        bool valid=bu_h2c_cursor(d,&wp,&rp);
+        console_printf("rtl8822bu-pre-auth-queue: wp=%x rp=%x valid=%u\n",
+            (uint64_t)wp,(uint64_t)rp,(uint64_t)valid);
+        if(!valid)return false;
+    }
     if(type==RTL_CU_AUTH && !bu_station_prime_rx(rx))return false;
+    if(bu_rx_preserved_station(rx)) {
+        if(rx->failed)return false;
+        bu_rx_fill(rx);
+        unsigned pending=rx->posted-rx->completed;
+        console_printf("rtl8822bu-station-depth: frame=%u pending=%u held=%u\n",
+            (uint64_t)type,(uint64_t)pending,(uint64_t)(rx->completed-rx->consumed));
+        if(pending!=BU_RX_DEPTH)return false;
+    }
     uint8_t frame[RTL_CU_STATION_TX_MAX];
     size_t length=rtl_cu_station_tx(&sta->peer,type,++sta->sequence,sta->reply.qos,
         body,size,frame,sizeof frame);
@@ -216,7 +238,7 @@ static bool bu_station_send(struct bu_upload *up,struct bu_rx *rx,enum rtl_cu_st
 static bool bu_station_next_frame(struct bu_rx *rx,const uint8_t **mpdu,size_t *size) {
     __atomic_thread_fence(__ATOMIC_ACQUIRE);
     while(rx->consumed<rx->completed) {
-        unsigned slot=rx->consumed%BU_RX_DEPTH;
+        unsigned slot=rx->consumed%rx->slots;
         const uint8_t *data=rx->buffer+slot*BU_RX_BYTES;
         size_t actual=rx->actual[slot];
         while(rx->frame_offset<=actual && actual-rx->frame_offset>=24) {
@@ -244,6 +266,7 @@ static bool bu_station_wait(struct bu_rx *rx,enum rtl_cu_station_tx wanted) {
         struct xhci_trb event;
         if(poll_event(&event))dispatch_transfer_event(&event);
         if(rx->failed || rx->posted==rx->consumed || device_removed(rx->device))return false;
+        if(bu_rx_preserved_station(rx))bu_rx_fill(rx);
         const uint8_t *frame;
         size_t size;
         while(bu_station_next_frame(rx,&frame,&size)) {

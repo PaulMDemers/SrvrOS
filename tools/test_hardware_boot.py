@@ -132,6 +132,17 @@ class InstallTests(unittest.TestCase):
         self.assertIsNone(decode_h2c_trace(start + sample("rx-only", 0, 0) + after_security)["first_change"])
         self.assertEqual(decode_h2c_trace(start)["samples"]["startup-drained"]["wp"], 0x3FA40)
 
+    def test_netgear_preserved_association_receipt_keeps_control_and_station_results(self):
+        from rtl8822bu_station_cut import decode
+        sample = ("rtl8822bu-station-cut: phase=preserve-assoc ready=1 cr=0x6bf pause=0xff grant=0xdd03 "
+                  "rx_pending=4 ring_index=42 wp=0x3fa40 rp=0x3fa40 usb=1 elapsed_us=94000 "
+                  "cc=1 residue=0 pending=0 drained=1 after_wp=0x3fa60 after_rp=0x3fa60\n")
+        for outcome in ("ready", "no-target", "station-exchange"):
+            summary = f"rtl8822bu-station-cut-result: cut=13 result={outcome}\n"
+            receipt = decode(sample + summary, "preserve-assoc")
+            self.assertEqual(receipt["control_result"], "station-cut-complete")
+            self.assertEqual(receipt["result"], outcome)
+
     def test_rtl8822bu_firmware_recipe(self):
         release = "0123456789abcdef"
         identity = "ram-usb-rtl8822bu-v1-laptop-probe-12345678-auto-return"

@@ -571,11 +571,11 @@ static bool bu_capture(const uint8_t *image,uint64_t size,enum bu_mode mode,
                         }
                     }
                 }
+                if(!rx_failure)rx_failure=failure?failure:board_failure?board_failure:phy_failure;
                 if(station && station->cut)
                     console_printf("rtl8822bu-station-cut-result: cut=%u result=%s\n",
-                        (uint64_t)station->cut,rx_failure?rx_failure:"unknown");
+                        (uint64_t)station->cut,rx_failure?rx_failure:"ready");
                 if(rx.configured) {
-                    if(!rx_failure)rx_failure=failure?failure:board_failure?board_failure:phy_failure;
                     rx_retired=bu_rx_finish(&rx,rx_failure);
                     if(!rx_retired)rx_failure="rx-retirement";
                 }
@@ -624,7 +624,7 @@ bool xhci_rtl8822bu_capture_wpa2(const uint8_t *image,uint64_t size,const uint8_
     struct bu_station station={0};
     *return_safe=true;
     if(!record || (record_size!=52 && record_size!=53) || !bytes_equal(record,magic,sizeof magic) ||
-       (record_size==53 && (!record[52] || record[52]>BU_CUT_DMA_PRESERVE))) {
+       (record_size==53 && (!record[52] || record[52]>BU_STATION_PRESERVE))) {
         console_write("rtl8822bu-wpa2: result=credential\n");
         return false;
     }

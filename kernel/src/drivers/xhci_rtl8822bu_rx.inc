@@ -2,6 +2,7 @@
  * synthesizers on 161 and 10, then samples channel 10 through bulk IN. */
 enum {
     BU_RX_DCI=9, BU_RX_BYTES=32768, BU_RX_TDS=32, BU_STA_TDS=60, BU_RX_DEPTH=4,
+    BU_STA_RX_BUFFERS=2*BU_RX_DEPTH,
     BU_RX_CR=0x9a,
     BU_RX_SCHEDULE=1u<<5, BU_RX_HOST_TXDMA=1u, BU_RX_TXDMA=1u<<2,
     BU_RX_SEC_ENABLE=1u<<9, BU_RX_SECCFG=0x680, BU_RX_SEC_POLICY=0xcf,
@@ -36,7 +37,7 @@ struct bu_rx_fifo {
 enum bu_station_cut {
     BU_CUT_NONE, BU_CUT_RX_ONLY, BU_CUT_SECURITY, BU_CUT_DMA, BU_CUT_FIFO,
     BU_CUT_SCAN_ENABLE, BU_CUT_BEACON, BU_CUT_MAC, BU_CUT_BSSID, BU_CUT_GRANT,
-    BU_CUT_UNPAUSE, BU_CUT_DMA_BITS, BU_CUT_DMA_PRESERVE,
+    BU_CUT_UNPAUSE, BU_CUT_DMA_BITS, BU_CUT_DMA_PRESERVE, BU_STATION_PRESERVE,
 };
 
 struct bu_station {
@@ -60,11 +61,15 @@ struct bu_rx {
     uint8_t *buffer;
     uint64_t phys;
     uint32_t rf_grant_saved,rf_grant_mask;
-    unsigned posted,completed,consumed,actual[BU_RX_DEPTH],records,beacons,target,bad;
+    unsigned slots,posted,completed,consumed,actual[BU_STA_RX_BUFFERS],records,beacons,target,bad;
     size_t frame_offset;
     bool configured,failed,stopping,rf_grant_touched;
 };
 static struct bu_rx *bu_rx_owner;
+
+static bool bu_rx_preserved_station(const struct bu_rx *rx) {
+    return rx->station && rx->station->cut==BU_STATION_PRESERVE;
+}
 
 static bool bu_rf_write(struct xhci_device *d,unsigned path,unsigned reg,uint32_t value) {
     return bu_write(d,path?0xe90:0xc90,4,(reg<<20)|(value&BU_RF_MASK)) && timer_delay_us(13);
@@ -127,7 +132,8 @@ static bool bu_rx_configure(struct bu_rx *rx) {
     ep->ring=page;ep->dci=BU_RX_DCI;ep->cycle=true;ep->packet=512;
     write_link_trb(ep->ring,ep->ring_phys,true);
     const unsigned pages=BU_RX_BYTES/PMM_FRAME_SIZE;
-    uint64_t phys=pmm_alloc_frames_tagged((BU_RX_DEPTH+1)*pages-1,PMM_FRAME_DMA);
+    rx->slots=bu_rx_preserved_station(rx)?BU_STA_RX_BUFFERS:BU_RX_DEPTH;
+    uint64_t phys=pmm_alloc_frames_tagged((rx->slots+1)*pages-1,PMM_FRAME_DMA);
     if(!phys)return false;
     /* Consecutive 32 KiB aligned buffers cannot cross an xHCI 64 KiB boundary. */
     phys=(phys+BU_RX_BYTES-1)&~(uint64_t)(BU_RX_BYTES-1);
@@ -177,7 +183,7 @@ static bool bu_rx_event(struct xhci_device *d,uint8_t dci,uint64_t pointer,uint8
         rx->failed=true;
         return true;
     }
-    rx->actual[rx->completed%BU_RX_DEPTH]=BU_RX_BYTES-residue;
+    rx->actual[rx->completed%rx->slots]=BU_RX_BYTES-residue;
     rx->completed++;
     return true;
 }
@@ -186,8 +192,10 @@ static void bu_rx_fill(struct bu_rx *rx) {
     struct xhci_bulk_endpoint *ep=&rx->ep;
     _Static_assert(BU_STA_TDS<XHCI_TRB_COUNT-1,"bounded RX ring never wraps");
     unsigned limit=rx->station?BU_STA_TDS:BU_RX_TDS;
-    while(rx->posted<limit && rx->posted-rx->consumed<BU_RX_DEPTH) {
-        uint64_t phys=rx->phys+(rx->posted%BU_RX_DEPTH)*BU_RX_BYTES;
+    /* Keep completed aggregates intact until their last frame is consumed. */
+    while(rx->posted<limit && rx->posted-rx->completed<BU_RX_DEPTH &&
+          rx->posted-rx->consumed<rx->slots) {
+        uint64_t phys=rx->phys+(rx->posted%rx->slots)*BU_RX_BYTES;
         const struct xhci_trb trb={.parameter_low=(uint32_t)phys,.parameter_high=phys>>32,
             .status=BU_RX_BYTES,.control=(XHCI_TRB_TYPE_NORMAL<<10)|XHCI_TRB_IOC|XHCI_TRB_ISP};
         struct xhci_trb *entry=&ep->ring[ep->enqueue];
@@ -379,7 +387,7 @@ static const char *bu_rx_window(struct bu_rx *rx) {
         if(rx->consumed<rx->completed) {
             __atomic_thread_fence(__ATOMIC_ACQUIRE);
             while(rx->consumed<rx->completed) {
-                bu_rx_parse(rx,rx->consumed%BU_RX_DEPTH);
+                bu_rx_parse(rx,rx->consumed%rx->slots);
                 rx->consumed++;
             }
             if(rx->target || rx->completed==BU_RX_TDS)break;
@@ -408,7 +416,7 @@ static const char *bu_rx_window(struct bu_rx *rx) {
 }
 
 static bool bu_rx_preserve_dma(const struct bu_rx *rx) {
-    return rx->station && rx->station->cut==BU_CUT_DMA_PRESERVE;
+    return rx->station && (rx->station->cut==BU_CUT_DMA_PRESERVE || bu_rx_preserved_station(rx));
 }
 
 static bool bu_rx_enable_security(struct bu_upload *up,const struct bu_rx *rx,struct bu_rx_security *saved) {
@@ -673,7 +681,7 @@ static const char *bu_h2c_commands(struct bu_upload *up,uint32_t command_cr) {
 #include "xhci_rtl8822bu_station.inc"
 
 static bool bu_rx_trace_dma(enum bu_station_cut cut) {
-    return cut==BU_CUT_DMA || cut==BU_CUT_DMA_BITS || cut==BU_CUT_DMA_PRESERVE;
+    return cut==BU_CUT_DMA || cut==BU_CUT_DMA_BITS || cut==BU_CUT_DMA_PRESERVE || cut==BU_STATION_PRESERVE;
 }
 
 /* Adjacent samples bracket the writes in the DMA diagnostics. */
@@ -752,8 +760,13 @@ static const char *bu_receive(struct bu_upload *up,struct bu_rx *rx) {
     if(!failure && !bu_rx_prepare_dma(up,rx,&rx->security))failure="rx-dma-enable";
     if(!failure && trace) {
         if(!bu_h2c_trace(rx,"dma"))return "h2c-trace";
-        const char *phase=cut==BU_CUT_DMA_BITS?"dma-bits":preserve?"dma-preserve":"dma";
-        return bu_station_probe(up,rx,phase,BU_RX_DMA_CR,0xff);
+        if(cut==BU_STATION_PRESERVE) {
+            failure=bu_station_control(up,rx,"preserve-assoc",BU_RX_DMA_CR,0xff);
+            if(failure)return failure;
+        } else {
+            const char *phase=cut==BU_CUT_DMA_BITS?"dma-bits":preserve?"dma-preserve":"dma";
+            return bu_station_probe(up,rx,phase,BU_RX_DMA_CR,0xff);
+        }
     }
     if(!failure && !bu_rx_fifo_control(d,&rx->fifo))failure="rx-fifo-control";
     if(!failure && cut==BU_CUT_FIFO)return bu_station_probe(up,rx,"fifo",BU_RX_DMA_CR,0xff);
@@ -765,7 +778,7 @@ static const char *bu_receive(struct bu_upload *up,struct bu_rx *rx) {
     failure=bu_rx_window(rx);
     if(failure)return failure;
     if(cut==BU_CUT_BEACON)return bu_station_probe(up,rx,"beacon",BU_RX_SCAN_CR,0xff);
-    if(cut!=BU_CUT_NONE)return bu_station_radio(up,rx);
+    if(cut!=BU_CUT_NONE && cut!=BU_STATION_PRESERVE)return bu_station_radio(up,rx);
     return rx->station?bu_station_exchange(up,rx):NULL;
 }
 
