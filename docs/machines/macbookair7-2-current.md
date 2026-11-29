@@ -1415,6 +1415,24 @@ and remapper boundary from on-chip cache, firmware and display-proxy
 ownership. Shared main is `b062ba18`. Air6,1 PR 567 at `7bba5b3e`
 continues independent Haswell vblank copy qualification.
 
+Source `8ef9c467`, release `2102c2b6c12e803c`, completed the PCI and
+remapper diagnostic in USB session `session-0006616301b989ce-00`.
+PCI command readbacks were `0x00900007`, `0x00900003` and `0x00900007`
+across the 2,754 µs PCI interval. Memory decode remained enabled. The
+disabled graphics remapper completed a fresh global read/write drain in
+738 µs. Its first poll acknowledged global completion, and the final IOTLB
+value was `0x1203000000000000`. Pipe A advanced from frame 896 to 897 with
+bus mastering disabled and the original framebuffer pinned.
+
+Both requester samples agreed. The 749,641 µs loan retired the remapper
+writer and all 2,048 survey aliases and verified the original backing and
+all 1,536 slot 12352 translations again after PCI restoration. The trial
+made zero GPU MMIO and GGTT stores, returned the loan, saved to USB and
+returned automatically to Ubuntu at 1% volume. Offline USB integrity,
+one-shot consumption and the recovery payload verified. The drain covers
+prior `AT=00` requests that reached the graphics remapper. On-chip GPU
+completion and a maintained firmware and display-proxy hold remain open.
+
 Release `7508b67b55c47747` returned to GRUB on the Air. The offline USB
 check passed and found zero new sessions. The same release failed to reach
 SrvrOS in OVMF using this Air's installed Ubuntu shim and GRUB. The repaired
