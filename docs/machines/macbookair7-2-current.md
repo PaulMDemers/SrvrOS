@@ -1822,6 +1822,27 @@ ports under the original boot owner. This tests display-side reachability
 after reopening before connecting a writable range. Scope is the optional
 Broadwell boot-page sampler, its collector and the frozen flush recipe.
 
+Release `371d1e731fa97a53` at `caa34eff7` saved
+`session-000661709521a7f3-00` to USB and returned to Ubuntu. All four
+saved files verified, and the offline exFAT and allocation checks passed.
+The reader census completed in 1.300 ms in reset epoch 1, with 57 reads
+and all six temporary aliases retired. Across PCI reopening, all three
+pipe vectors, the VGA/FBC/PSR controls, the eDP route, and the WiDi
+clock and translation state matched. Pipes B/C and the cursors and
+sprites stayed disabled in the samples, and the sampled WiDi translation
+validity and control words were zero.
+
+Pipe A advanced one frame with its original control and surfaces unchanged.
+Slot 16385 still held `0x8c001001`, and the guard closed over all 1,484
+original framebuffer and fetch-tail pages. Both five-engine queue samples
+matched. WiDi GO remained open at `0x1f`, and the test saw zero fresh
+engine or L3 acknowledgements. GPU PTE writes and managed pages stayed
+at zero. The result verifies reader state and pin preservation across
+reopening. A native range grant still requires prior-traffic retirement
+and sustained requester exclusion. Preparation completed in 240.882 ms
+under the 250 ms diagnostic budget. The final USB log used 98,177 of
+98,304 bytes. Ubuntu is at 1% volume with the one-shot consumed.
+
 The guarded store passed all 188 Q35 transfer cases and all 32 takeover
 cases, including loss of the MMIO pin before the first store and during
 rollback. All 409 host transfer cases passed under ASan and UBSan. The host
