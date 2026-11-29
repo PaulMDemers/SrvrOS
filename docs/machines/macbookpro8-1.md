@@ -1145,6 +1145,18 @@ reports. The exact-stage VM and the pre-sleep and final flash reports
 remain the handoff checks. Integration baseline inspected is
 `origin/main` at `b062ba18` with this unit's draft PR #570.
 
+Release `c9c031b5888fd0f6` (source `8f172270`) reached
+`wak-gnvs-tcnt-read-refused` after the S3 wake vector. Apple `_WAK(3)`
+progressed to `PNOT` after its other GNVS, EC and graphics accesses.
+The adapter refuses the physical `TCNT` read and the uACPI shim
+returns zero for a refused memory read. With that value, the captured
+`PNOT` AML selects a CPU0 notification, a 100 ms sleep and a second
+notification. Execution of those operations and return from `_WAK`
+remain unverified. The startup report matched its archive and the
+final report was absent. The flash allocation check passed with 270
+files and all prior files preserved. Ubuntu restored the inactive RTC
+alarm and the known-good SrvrOS entry.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a
