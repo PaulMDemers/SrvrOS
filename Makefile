@@ -362,7 +362,7 @@ KERNEL_HEADERS := $(shell find shared/include kernel/include -type f 2>/dev/null
 
 KERNEL_C := $(shell find kernel/src -type f -name '*.c' 2>/dev/null | LC_ALL=C sort)
 KERNEL_S := $(shell find kernel/src -type f -name '*.S' 2>/dev/null | LC_ALL=C sort)
-UACPI_KERNEL_SRC := $(wildcard ports/upstream/uacpi/source/*.c) ports/srvros/uacpi/kernel/probe.c \
+UACPI_KERNEL_SRC := $(wildcard ports/upstream/uacpi/source/*.c) ports/srvros/uacpi/kernel/probe.c ports/srvros/uacpi/kernel/pro81_sleep_aml.c \
     ports/srvros/uacpi/runtime/work_queue.c ports/srvros/uacpi/runtime/work_worker.c \
     ports/srvros/uacpi/runtime/work_worker_test.c ports/srvros/uacpi/runtime/sci_test.c
 UACPI_KERNEL_OBJ := $(UACPI_KERNEL_SRC:%.c=build/kernel/%.c.o)
@@ -1084,7 +1084,7 @@ $(ZIG):
 
 $(KERNEL): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_OBJ) kernel/linker.ld
 	mkdir -p $(dir $@)
-	$(LD) $(LDFLAGS) $(KERNEL_OBJ) -o $@
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(KERNEL_OBJ) -o $@
 
 # Early-boot paths and trap-state helpers/diagnostics must not use compiler
 # SSE: it may run before CR4.OSFXSR or clobber registers before they are saved.
@@ -2490,6 +2490,14 @@ build/tests/display-profile-host$(HOST_EXE): tools/test_display_profile.c kernel
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter %.c,$^) -o $@
 
+.PHONY: test-pro81-s3-display
+test-desktop: test-pro81-s3-display
+test-pro81-s3-display: build/tests/pro81-s3-display-host$(HOST_EXE)
+	$<
+build/tests/pro81-s3-display-host$(HOST_EXE): tools/test_pro81_s3_display.c kernel/src/drivers/pro81_s3_display.c kernel/include/srvros/pro81_s3_display.h $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -DSRVROS_PRO81_S3_DISPLAY_HOST_TEST -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter %.c,$^) -o $@
+
 test-core: test-desktop
 test-desktop: build/tests/desktop-host$(HOST_EXE) build/tests/gui-host$(HOST_EXE) build/tests/apple-trackpad-host$(HOST_EXE)
 	build/tests/desktop-host$(HOST_EXE)
@@ -3533,7 +3541,7 @@ build/tests/process-loader-host$(HOST_EXE): tools/test_process_loader.c kernel/s
 test-core: test-aml-boundary
 test-aml-boundary: build/tests/aml-boundary-host$(HOST_EXE)
 	$<
-build/tests/aml-boundary-host$(HOST_EXE): tools/test_aml_probe_boundary.c ports/srvros/uacpi/kernel/probe.c $(KERNEL_HEADERS) $(UACPI_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+build/tests/aml-boundary-host$(HOST_EXE): tools/test_aml_probe_boundary.c ports/srvros/uacpi/kernel/probe.c ports/srvros/uacpi/kernel/pro81_sleep_aml.c ports/srvros/uacpi/kernel/probe_session.h $(KERNEL_HEADERS) $(UACPI_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=gnu11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -DUACPI_REDUCED_HARDWARE -DUACPI_NATIVE_MMIO -I ports/upstream/uacpi/include -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
 

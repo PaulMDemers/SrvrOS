@@ -847,6 +847,572 @@ with clean adapter and DMA retirement. The four corrected-build reports
 matched the flash and archive by SHA-256. Previous files, offline
 allocation, one-shot Ubuntu return and private payload removal verified.
 
+### Lid and suspend bring-up (November 28)
+
+The next work block starts from integrated `b062ba18` on the existing
+MacBookPro8,1 branch. In Ubuntu the ACPI lid device and Apple SMC `MSLD`
+agreed over two physical close/reopen cycles. `MSLD` is a one-byte `ui8`
+key with `0` open and `1` closed. The DSDT implements `_LID` through a
+cached GNVS field. The EC query `_Q20` updates the field and notifies the
+lid device. The first native trial uses the existing model-gated SMC
+transport to record two cycles and saves both EHCI workspace reports.
+Its implementation covers the SMC reader, isolated boot profile and
+report verification. It does not claim ownership of the EC or SCI.
+
+Ubuntu selected `deep`. After the lid closed, `systemctl suspend` drove
+S3 and the kernel logged low-level resume and suspend exit alongside the
+lid-open event. The boot ID and flash mount remained the same. The RTC
+fallback deadline had not elapsed and the temporary alarm was cleared.
+Native S3 still needs a waking vector and processor context restoration,
+firmware sleep and wake handling, and a verified device quiesce and
+resume sequence. The lid trial keeps those dependencies out of startup.
+The captured FADT points both FACS addresses to the same region and
+describes legacy PM1a control at `0x404`. SSDT5 advertises S3 sleep type 5.
+These records identify the platform's firmware path for a later isolated
+resume test.
+
+Release `639707b0cfcad7d4` verified the startup sample as open but recorded
+zero edges and returned `INCOMPLETE`. Both reports, all prior flash files,
+offline allocation and Ubuntu recovery verified. The retry adds a sample
+count, elapsed time, and on-screen reminders during a 90-second capture.
+Release `383069e45f813bbe` reported 897 successful reads in 90.084 seconds
+with the lid value unchanged at `0`. The four expected edges remain
+unverified. The operator confirmed the lid stayed open during this run.
+Both reports matched their archived copies by SHA-256, and the
+workspace passed allocation and prior-file verification on both returns.
+The attended repeat `080d4028bdb8a4e2` used a byte-identical kernel and a
+distinct report release. It passed both close/reopen cycles, with raw
+values `0 → 1 → 0 → 1 → 0` over 15.669 seconds. Both reports matched the
+flash and archive by SHA-256, all previous files survived, the offline
+allocation check passed, and Ubuntu recovery verified. Native sleep was
+disabled during the lid trial. The Ubuntu S3 baseline provides the
+reference for separate firmware wake testing.
+
+#### Native S3 qualification
+
+Work starts on `device/macbookpro8-1/bringup` at `53ad80a1`, over the
+integration baseline `b062ba18`. It depends on the lid sampler from PR
+#570. The first checkpoint exercises firmware wake and processor return in
+an isolated Q35 guest. The MacBook's sleep controls require a verified
+platform path for its `_PSW`, `_PTS` and `_WAK` methods, including EC and
+GPE handling. The native EHCI workspace must flush and retire before
+sleep, then be rediscovered and remounted after wake before saving the
+final report. The normal desktop stays outside the test path.
+
+On `0bf23f73`, Q35 entered S3 and QMP observed the suspended state. A wake
+resumed the original SrvrOS kernel stack through the firmware waking
+vector. The fixture verified the original kernel root, restored the
+zero FACS vector, and retired the low identity mapping and wake frame.
+The fixture runs before device drivers and uses a QMP wake source.
+
+Native preflight `f32d2e4f96b80d54` matched the FADT and SSDT S3 object.
+The FACS was mapped ACPI NVS at `0x8ad3e000` with zero vectors and Global
+Lock bits clear. It found an available identity-map candidate at `0x1000`
+and a sole, below-4-GiB kernel root. PM1a control and the lid GPE `0x23`
+enable and status bytes all read zero. ACPI SCI mode and lid wake need
+explicit setup for a native sleep attempt. The awake preflight saved both
+reports to the flash drive, matched their archived digests, passed offline
+allocation and prior-file checks, and returned to Ubuntu. The known-good
+entry was restored.
+
+Offline ACPICA execution of the captured Apple tables evaluated `_S3`,
+EC `_REG`, lid `_PSW`, `_PTS(3)`, and `_WAK(3)` using simulated operation
+regions. It showed EC, GNVS, GPIO, and chipset MMIO side effects. Native
+execution still needs bounded ownership and rollback for these regions,
+followed by EHCI retirement and fresh post-wake discovery. Lid-triggered
+S3 and physical lid wake remain open.
+
+The follow-up on `76b1299d` targets the native EHCI workspace lifecycle
+and Apple SCI mode entry and rollback. The exact FADT, masked APIC route
+and captured ACPI event enables are dependencies. The isolated trial saves the
+startup report, retires the first USB owner, exercises the Apple firmware
+mode change while awake, and checks a fresh EHCI owner before saving the
+final report. The Ubuntu S3 reference traces firmware and EHCI phases.
+
+The awake run `1cca8f213269593c` flushed and retired the first EHCI
+attachment and rediscovered the same workspace through a second USB
+owner. Its ACPI mode check refused before an SMI command because
+firmware left GPE 6 enabled. Both flash reports and Ubuntu recovery
+verified. The bounded repeat preserves that observed enable bit, keeps
+SCI delivery masked, and requires the original register values on return.
+
+The repeat `6a2b8eeaae69f3ee` entered SCI mode and returned to legacy
+mode with the original GPE enable and masked APIC route. Firmware left
+the fixed power-button enable bit set. The next candidate restores only
+that observed enable halfword after mode exit. The repeat again
+rediscovered the workspace and saved both reports.
+
+Release `0a57d01e10e4b689` verified SCI entry and exact register rollback
+with APIC delivery masked. It restored the captured fixed event enable,
+preserved the firmware's GPE 6 enable and verified clean EHCI retirement
+and a fresh attachment. Both reports from each of the three awake runs
+matched their archived copies. Allocation, prior files and one-shot
+Ubuntu recovery verified.
+
+The Ubuntu reference captured wake-device preparation, ACPI sleep entry,
+leave-sleep phases and both EHCI resume callbacks. The existing flash
+report had the same SHA-256 before and after S3. Wake arrived before the
+RTC alarm and its source was undetermined. The function trace did not
+record individual AML method names.
+
+The Q35 USB extension initially resumed the same kernel with the xHCI
+BAR unassigned. QMP PCI snapshots confirmed the loss across S3. The
+fixture now restores its captured xHCI BAR with memory decode and bus
+mastering fenced. It verified fresh USB discovery, a mounted exFAT
+workspace and a final report written after real Q35 S3 wake. The report
+and original workspace anchor verified after the VM exited. USB starts
+after wake in this fixture. Native Apple sleep/wake AML execution and
+lid wake arming remain open before an end-to-end native sleep trial.
+
+The next isolated boot targets this unit's Apple AML for EC registration,
+lid wake arming, sleep preparation and wake. It depends on the captured
+DSDT and SSDT set, the SCI rollback and FACS checks, and the proved EHCI
+retirement and workspace rediscovery path. The two flash reports bracket
+the sleep attempt. The final report records the kernel wake-vector return
+and the lid wake status independently of USB recovery.
+
+Release `b497ba89546bc264` saved and verified both reports, restored SCI
+mode, rediscovered the flash drive through a fresh EHCI attachment and
+returned to Ubuntu. The AML profile refused before the lid-ready prompt.
+Ubuntu readback matched the capture byte for byte and showed a 36-byte
+header-only SSDT in the expected set. The profile now accepts that length
+with the same exact fingerprint and table count. Native sleep and lid
+wake still require an attended trial.
+
+Release `9c63e464c5ba9b71` passed the exact firmware profile and loaded
+the Apple AML namespace. It returned to Ubuntu before the lid-ready
+prompt. Both flash reports verified, including SCI rollback and fresh
+EHCI attachment. The next unattended boot checks namespace admission and
+firmware Global Lock ownership, then waits for the lid without entering
+S3 while it remains open.
+
+Unattended release `418d208d7499449d` reached the lid-ready prompt on
+the MacBook. The captured namespace load needed the verified graphics
+operation-region address and a read-only snapshot of the SMBus BAR dword.
+Apple AML loaded, `PINI` and EC registration completed, and the SMC
+reported an open lid. The run timed out with the lid open, restored SCI
+and AML state, and rediscovered the flash drive through fresh EHCI
+enumeration. Both reports and Ubuntu recovery verified. An attended
+close and reopen remains necessary to test wake arming and S3 resume.
+
+Attended release `d3f2a0e760a3e694` reached the lid prompt. The operator
+reported a black screen after reopening the lid and hard-restarted the
+MacBook. Both flash files verified, but their initial RTC timestamps
+were 82 seconds apart and the second boot mounted the existing startup
+report. The final file records that second boot. The first boot left no
+wake-vector or post-wake EHCI evidence. S3 entry and the cause of the
+black screen remain unverified. The known-good entry was restored after
+Ubuntu recovery.
+
+The next native diagnostic keeps the original two report paths. It updates
+the startup report after observing lid close, completing the Apple
+wake-enable and sleep-preparation methods, and reading back the lid GPE
+arm. Before requesting S3 it flushes and retires USB, then rechecks the
+lid and wake registers. A repeat boot with the same release preserves
+that checkpoint and records the restart in the final report.
+
+Port 0x80 checkpoints mark the S3 request, real-mode entry, protected-mode
+entry, long-mode entry, and return to the kernel stack. The resume stub
+captures PM1 and lid GPE status before cleanup, with framebuffer writes
+muted through report collection. The on-screen checklist asks the
+operator to observe the front sleep light as independent entry evidence.
+A stop before USB is available leaves only the pre-sleep checkpoint on
+the drive. Early port 0x80 checkpoints need a hardware POST reader.
+
+Release `aa576b5c0e009fb9` saved the pre-sleep checkpoint on the flash
+drive. It verified lid close, Apple `_PSW` and `_PTS`, and the lid GPE
+enable readback. PM1 control was `0x0001`, PM1 status was `0x0001`, and
+the lid GPE status byte was `0x00` at that checkpoint. The operator
+saw the front light illuminated with the lid closed and extinguished
+after reopening. The screen stayed black and the operator held the
+power button for ten seconds, then booted Ubuntu. The final report
+was absent. The checkpoint precedes the S3 request and there is no
+native wake-vector record. The offline flash allocation check passed
+with 265 files and all pre-existing files preserved. Ubuntu recovery
+and restoration of the known-good entry verified.
+
+The next native diagnostic uses the inactive BCD RTC seconds-alarm byte
+for checkpoints that can be read in Ubuntu after a hard restart. The USB
+startup report records the original alarm and the expected release tag
+before the byte is borrowed. The trace requires the RTC interrupt and
+ACPI RTC wake enables to be off. It leaves clock time and the minute and
+hour alarm fields alone. The marker distinguishes USB retirement, the
+S3 request, an in-place return, the real-mode waking vector, each
+processor mode, kernel stack, wake method, and post-wake USB. Normal
+completion restores the original byte. After an interrupted run Ubuntu
+can restore the original disabled alarm after matching its own preboot
+snapshot and the tagged startup report.
+
+The lid remains the primary wake source. A brief power-button press
+while the light is still pulsing after reopening can test a separate
+fixed wake source. The report records the power-button status and only
+accepts lid wake when it has lid GPE evidence without that fixed event.
+A request marker alone does not demonstrate S3 entry. A firmware vector
+marker or later checkpoint can establish progress even without USB.
+
+Release `a5bf27cdc651c8ff` verified native S3 and wake-vector return. The
+tagged RTC alarm marker survived the restart at stage 7
+(`reference-clock`). SrvrOS restored the kernel stack and initialized
+the ACPI PM timer after firmware returned. Stage 8 (`apple-wake-method`)
+was absent. The remaining interval includes the wall-clock sample, EHCI
+PCI resource restoration, SCI route recovery, and Apple `_WAK`. The
+startup report verified and the final report was absent. Ubuntu
+restored the original disabled RTC alarm and read it back unchanged.
+The flash allocation check passed with 266 files and existing files
+preserved. The known-good SrvrOS entry and Ubuntu default verified.
+The operator saw the sleep light flash with the lid closed and go out
+when reopening it, before tapping the power button. The screen stayed
+black. A brief press had no visible effect and a long press forced the
+restart. The order is consistent with lid wake. The missing final
+report leaves the raw wake-source bits unverified.
+
+The next diagnostic extends the MacBook-only RTC trace in the x86 S3
+fixture and Ubuntu collector. Both decimal checkpoint groups occupy
+the same inactive alarm byte and exclude its original value. The added
+markers bracket the wall-clock sample, EHCI PCI recovery, fixed-event
+and SCI route restoration, and Apple _WAK. The pre-sleep and final
+flash reports remain the evidence pair. The staged VM must verify
+the cross-group transition, alarm restoration, and both reports before
+an attended hardware retry.
+
+Release `2da2929511921f20` reached `apple-wak-entered` in the second RTC
+group. The preceding EHCI PCI recovery and SCI route/readback completed.
+There was no wake-routine return marker or final report. The marker
+precedes the native wake routine, including its hardware admission
+checks, so the exact internal stopping point remains unverified.
+The startup report verified and the flash allocation check passed with
+267 files.
+
+Ubuntu initially refused RTC cleanup because its preboot alarm cache
+showed 16 seconds while SrvrOS read the prior trial's verified 37-second
+marker from hardware. The archived prior and current plans reconcile
+the current 57-second marker without relaxing the collector's normal
+ownership checks. The old disabled-alarm ioctl updated Linux's cache
+without programming CMOS. The collector now programs the original
+non-imminent alarm and immediately disables it through the kernel RTC
+driver. The original inactive alarm and known-good boot entry were
+restored.
+
+The next diagnostic narrows Apple `_WAK` in the MacBook-only uACPI
+adapter and x86 RTC trace. It brackets the LPC PCI checks, graphics PCI
+and NVS checks, Global Lock acquisition, AML execution and lock release.
+The added checkpoints share the inactive seconds-alarm byte. The
+pre-sleep and final flash reports and the Ubuntu alarm restore stay
+part of the trial. VM checks cover the expanded encoding and the exact
+payload before an attended retry.
+
+Release `79b9fc5f6da4f082` recovered a `wak-aml-entered` marker. LPC
+PCI, graphics PCI and NVS checks, and Global Lock acquisition passed.
+The last marker precedes `uacpi_execute` for Apple `_WAK(3)`. The AML
+return marker is absent, leaving the interpreter or individual
+operation-region access unverified. The startup report matched its
+archive and the final report was absent. Ubuntu matched the actual
+native preboot RTC baseline and restored the original inactive alarm.
+The flash allocation check passed with 268 files and preserved all
+previous files. The known-good boot entry and Ubuntu default verified.
+
+The next diagnostic instruments only the captured Apple `_WAK(3)`
+execution. The MacBook uACPI adapter records RCBA region binding and
+register reads, writes and verification reads. It also records GNVS
+access, the firmware POST write, EC sleep-state write and readback,
+other EC reads, and the graphics lid-state access. The x86 RTC trace and
+Ubuntu decoder add a fourth decimal group in the same inactive alarm
+byte. Each access replaces the previous marker so repeated operations
+remain distinguishable from the AML return. The two flash reports,
+original alarm restore and exact-payload VM rehearsal remain required.
+
+Release `fa3bd272629c69e5` (source `135a8a7a`) recovered
+`wak-gnvs-access` after the attended lid trial. The marker requires a
+return through the S3 wake vector and records entry to a permitted
+firmware-memory access inside Apple `_WAK(3)`. It can represent
+`P80D` in the early `P8XH(0, 0)` call, or a later `OSYS`,
+`LIDS` or `PWRS` access. The RTC byte retains the latest marker
+only. The field, read or write, and whether that access completed
+remain unverified. The pre-sleep report matched its archive and the
+final report was absent. Ubuntu restored the original inactive alarm.
+The offline flash allocation check passed with 269 files, preserving
+all prior files. The known-good SrvrOS entry was restored, with Ubuntu
+still the default and no one-shot boot armed.
+
+The next MacBook-only diagnostic splits `_WAK(3)` GNVS markers by
+field and access direction. It covers `P80D`, `LIDS`, `PWRS` and
+read-only `OSYS`, plus the GNVS region binding and validated `ASLB`
+address read used for the graphics region. It marks a `TCNT` read
+attempt from `PNOT` as refused under the existing uACPI allowlist.
+The x86 trace and Ubuntu decoder use a fifth BCD group in
+the same inactive seconds alarm byte and retain decoding for earlier
+reports. The exact-stage VM and the pre-sleep and final flash reports
+remain the handoff checks. Integration baseline inspected is
+`origin/main` at `b062ba18` with this unit's draft PR #570.
+
+Release `c9c031b5888fd0f6` (source `8f172270`) reached
+`wak-gnvs-tcnt-read-refused` after the S3 wake vector. Apple `_WAK(3)`
+progressed to `PNOT` after its other GNVS, EC and graphics accesses.
+The adapter refuses the physical `TCNT` read and the uACPI shim
+returns zero for a refused memory read. With that value, the captured
+`PNOT` AML selects a CPU0 notification, a 100 ms sleep and a second
+notification. Execution of those operations and return from `_WAK`
+remain unverified. The startup report matched its archive and the
+final report was absent. The flash allocation check passed with 270
+files and all prior files preserved. Ubuntu restored the inactive RTC
+alarm and the known-good SrvrOS entry.
+
+The next diagnostic follows Apple `PNOT` through both CPU0
+notifications and its 100 ms AML sleep. The isolated kernel uACPI
+adapter uses the recovered ACPI PM clock for that delay on the current
+stack and records completion or failure. `TCNT` remains a counted
+refusal. The RTC layout reuses slots from the already observed wake
+prologue and region binding, retaining per-field GNVS access markers.
+The Q35 S3 fixture exercises the same uACPI path with a synthetic
+notification/sleep/notification AML method. The MacBook will still
+write a pre-sleep report and attempt the post-wake report on the flash
+drive. Integration baseline is `origin/main` at `b062ba18` and this
+unit's open draft PR #570.
+
+Release `afc533d3a20323ba` (source `36959862`) verified a native
+lid-triggered return through the S3 wake vector. The MacBook reached
+both CPU0 notification requests with no listeners, completed the
+bounded AML sleep in 100,023 microseconds, returned from `_WAK` with
+uACPI status success, and reopened the EHCI workspace. Both reports
+matched their archives and came from the same native boot. The last
+in-boot RTC marker was `usb-workspace`. The original inactive alarm
+was restored. The overall diagnostic remains `INCOMPLETE` because the
+adapter still counts the refused `TCNT` access against AML acceptance.
+The flash allocation check passed with 272 files and all previous
+files preserved. Ubuntu returned, and the known-good SrvrOS entry was
+restored with no one-shot boot armed.
+
+A read-only Ubuntu sample on the same DSDT profile found `TCNT=4` in
+the captured ACPI NVS range. An isolated ACPICA replay of the captured
+DSDT and nine SSDTs, with only the simulated `TCNT` byte seeded to
+that value, completed `_WAK(3)`. All eight simulated processor
+capability fields held their initial `0x80000000` values, so this
+branch issued neither CPU notification nor a 100 ms sleep. The next
+test can qualify the exact wake-only, one-byte GNVS read and observe
+the native branch. The Ubuntu sample is from the awake host and
+establishes the field's observed value on this unit.
+
+The next MacBook-only trial admits `TCNT` at GNVS offset `0x29` as
+one byte read during `_WAK(3)`. It logs the actual value and updates
+the RTC label for this access. The existing profile, ACPI NVS bounds,
+AML wake and cleanup checks, and both USB reports remain the
+qualification gates. Integration baseline is `origin/main` at
+`b062ba18` and this unit's open draft PR #570.
+
+Release `0b3e6e13228960a9` saved both reports and returned to Ubuntu
+after the lid-close prompt timed out. It recorded no S3 attempt.
+Release `1f963df6a1af2eb8` reused the exact kernel and used fresh report
+filenames. It passed the attended S3 cycle on source `7e0c4e98`. The
+machine entered sleep on lid close and resumed through the firmware
+wake vector with the lid GPE set and the power-button wake bit clear.
+Apple `_WAK(3)` read `TCNT=4` and completed. SCI and AML state were
+restored, and EHCI rediscovered the flash drive after wake. The startup
+and final reports matched their archives and came from the same native
+boot. The last RTC marker was `usb-workspace`, and the original inactive
+alarm was restored. The flash allocation check passed with 276 files
+and all prior files preserved. Ubuntu returned and the known-good
+SrvrOS boot entry was restored. This accepts the dedicated lid trial.
+The next evidence for desktop integration is display, input, and
+workspace recovery across repeated cycles.
+
+The next scope is one attended S3 cycle in the running desktop on
+MacBookPro8,1. It covers the compositor handoff, CPU and timer
+continuation, EHCI topcase and workspace retirement and reattach, and
+readback of the firmware display path. The trial uses the normal
+desktop and saves a pre-sleep and final report. Display, built-in
+keyboard and trackpad require post-wake interaction, and the flash
+drive must reopen in the same boot. The build and VM checks precede
+the hardware run. Integration baseline is `origin/main` at
+`b062ba18` with this unit's open draft PR #570.
+
+Desktop trial `4b76fbff908f9281` opened the Text checklist and timed out
+without a lid close. On retry `a338f9767bb32560`, closing the lid reached
+the suspend syscall, retired the topcase queues, and exited the desktop
+with an incomplete result. The saved log showed no SCI transition,
+AML initialization, pre-sleep checkpoint, or S3 request. Ubuntu
+returned through the trial's normal exit and both flash reports matched
+their archives. The flash allocation check passed with 280 files and all
+prior reports preserved. The RTC alarm was unchanged and the known-good
+boot entry was restored.
+
+The Apple SCI entry and wake-vector setup now share the same CPU
+context check. The parked desktop may retain user address spaces while
+interrupts are masked and the kernel root is active. Standalone SCI
+and console probes still require a sole kernel root. The Q35 S3 fixture
+checks that keeping a user address space is refused before parking and
+that the parked path preserves it across S3. The next native run will
+check actual Apple SCI entry, lid-triggered wake, and the desktop and
+flash checks after wake.
+
+Release `ea95113ee4476200` entered S3 and resumed through the firmware
+wake vector after 17.319 seconds. The lid GPE was the wake source and
+Apple `_WAK(3)`, SCI restoration, LAPIC timer recovery, and workspace
+reattach succeeded. The final report was written through the reattached
+flash drive in the same native boot. Both files matched their archives,
+the allocation check passed with 282 files, and the prior reports were
+preserved. The RTC alarm was restored, Ubuntu returned, and the known-good
+SrvrOS entry was restored. The last RTC stage was `usb-workspace`. The
+display admission check failed before reattaching the topcase queues, so
+the trial saved its incomplete result and rebooted before the desktop
+checklist could resume.
+
+The follow-up retains the same display admission checks and records the
+CPU PAT before and after sleep, the live graphics PCI identity, command
+and BARs, and the first rejected MMIO register access. This distinguishes
+the reason for the early exit before any display programming is attempted.
+
+The display diagnostic trial `a186880f8250ab89` resumed from lid-triggered
+S3 after 16.545 seconds and reported `refused=pat`. IA32_PAT changed from
+`0x0000010500070406` before sleep to `0x0007040600070406` after wake. The
+GPU identity, command register and aperture BARs matched their startup
+values. The trial stopped before reading the display MMIO registers or
+reattaching the topcase. The flash drive remounted after wake and both
+reports matched their archives. Allocation passed with 284 files, prior
+reports were preserved, and the RTC alarm was restored. Ubuntu returned
+and the known-good SrvrOS entry was restored.
+
+The next candidate restores the saved CPU0 PAT in the S3 wake trampoline
+before enabling paging. It retains the desktop's PAT readback and hardware
+checks after firmware wake. Scope is the x86 S3 fixture and the existing
+MacBook desktop trial on integration baseline `b062ba18` (draft PR #570).
+The Q35 fixture must verify the restoration before the next native test
+of the panel, keyboard, trackpad, and USB workspace.
+
+PAT candidate `e990f68999dbd964` saved its pre-sleep report and reached
+the `usb-workspace` RTC checkpoint after wake, which is emitted after
+the flash drive is mounted again. The panel stayed black and the
+operator forced a restart. The final report was absent, so the native
+PAT readback, panel, and topcase were unverified. The flash check passed
+with 285 files and preserved prior reports. Ubuntu returned with the
+original RTC alarm and the known-good boot entry restored.
+
+The follow-up flushes the post-wake result file as soon as the workspace
+remounts and again before returning to the compositor. A hard restart
+can leave a wake checkpoint in that file. Only a completed desktop
+verdict and clean device retirement can pass the trial.
+
+Release `781dec6872269ddb` resumed through the native lid wake vector
+after 36.950 seconds. The trampoline observed the firmware PAT
+`0x0007040600070406` and restored `0x0000010500070406`. The desktop
+read back the saved value after Apple `_WAK`. GPU PCI resources were
+stable and MMIO reads succeeded. Pipe A `0x70008` and primary plane A
+`0x70180` changed from `0xc0000050` and `0x98004400` to zero. Panel
+power and PWM controls also read zero and the LVDS enable bit cleared.
+The flash drive remounted and both topcase endpoint queues reattached.
+Both files on the flash drive matched their archives, with
+`stage=desktop-handoff` as the last saved checkpoint and no final
+desktop verdict. Allocation passed with 287 files, prior reports were
+preserved, and the RTC alarm and known-good Ubuntu/SrvrOS boot path were
+verified. This accepts the PAT restore and isolates the next display
+work to native scanout recovery before desktop input acceptance.
+
+The next trial is scoped to the firmware's 1280 × 800 LVDS mode on
+this MacBookPro8,1. It touches the native display restore and existing
+desktop S3 trial on `b062ba18` (draft PR #570). The restore depends on
+the matching Apple GPU and PCH, the captured pipe A mode and a retained
+GGTT framebuffer mapping. Ubuntu i915 confirms LVDS-1 uses pipe A, with
+pipe B and external connectors inactive. No sibling platform is in scope.
+
+Trial `8d10e151b767dfab` captured the native 5120-byte stride, 1000 GGTT
+framebuffer entries, and fence 0 covering the first 16 MiB of the
+aperture. S3 returned and the GGTT entries matched. The display guard
+refused before programming because a second fence covering 16–32 MiB
+had cleared. Both reports matched their archives, USB allocation passed
+with 289 files, and Ubuntu returned. The retry may leave that disjoint
+fence disabled while restoring the framebuffer fence. A changed active
+fence or an overlapping captured range still refuses.
+
+Trial `af2621f23d6977a6` restored fence 0 and left the disjoint slot
+disabled. Pipe A accepted the enable request (`0x80000050`) but the
+early wait for the active bit timed out before FDI and PCH clocks
+were configured. Both reports matched and allocation passed with 291
+files. The follow-up checks the request before training, then checks
+active scanout and frame-counter movement after FDI, DPLL and the
+transcoder are configured. This follows the ordering of i915's
+Sandy Bridge modeset. The backlight still waits for active scanout.
+
+On `06027cc41cfcfdbb`, native FDI training recorded bit and symbol lock
+on the first swing setting and the display restore passed active pipe,
+frame counter, panel and PWM readback. SrvrOS remounted USB and
+reattached both topcase queues before the desktop handoff. Both files
+matched their archives, with `desktop-handoff` as the last report
+checkpoint. There is no final desktop verdict or post-wake input
+receipt. Allocation passed for 293 files and the RTC alarm and known-good
+boot entry were restored after returning to Ubuntu.
+
+The operator reported that the screen stayed black. The follow-up
+reasserts the LVDS port after the PCH is active, waits for the panel
+assets and power sequence to settle, then programs CPU PWM duty after
+enabling its controller. i915 documents that an earlier duty write does
+not latch. The trial records and checks the panel status, duty, period,
+and PWM enables before handing the session back to userspace.
+
+Release `7ab7a5bb462b30f3` verified active scanout, panel status
+`0xc0000008`, CPU PWM duty `0x06ab`, and PCH PWM period `0x07100000`.
+It reattached both topcase queues and saved both flash files through
+`desktop-handoff`, with no final desktop verdict. The operator reported
+seeing the panic during boot before the desktop. The photo shows vector 1
+and the log tail for this release's wake checkpoint. Its saved RIP,
+`0xffffffff801c3a99`, resolves to `scheduler_trampoline` just after
+`sti` and the first load of `current_thread`. That code also runs at
+startup. The visible panic and the saved wake checkpoint are recorded
+as distinct evidence. The debug source and interactive desktop and
+input recovery remain unverified. USB allocation passed with 295 files,
+and the original RTC alarm and known-good boot entry were restored.
+
+The vector-1 investigation is scoped to x86 interrupt and debug state
+in the desktop S3 trial on integration baseline `b062ba18` (draft PR
+#570). It records boot and wake state, restores the kernel's legacy PIC
+and local APIC routing before enabling interrupts, and checks that timer
+interrupts arrive while the desktop is still parked. A repeated panic
+prints the CPU debug status. Physical acceptance still requires the
+desktop and input checklist and both release-matched flash reports.
+
+Desktop trial `74c78e381f7c09be` (`b647217c`) opened Text, entered
+S3 on lid close, and resumed the same desktop on lid open. No vector-1
+panic occurred in this run. Firmware wake unmasked the legacy PIC and
+both local APIC LINT inputs. The kernel restored the saved masks and
+verified three timer ticks before handing control back. CPU debug
+registers matched their pre-sleep values.
+
+The display passed scanout and backlight readback. The trackpad moved on
+both axes, toggled Text maximize twice, and selected Return to console.
+The keyboard produced 26 valid reports, with ten presses and ten
+releases. After a search miss and correction, Text selected bytes
+274 through 280 of the staged checklist, the full `Ehci-42` token.
+The compositor's keystroke matcher loses the matched prefix on a typo,
+so the separate checklist receipt and final automated verdict remained
+`INCOMPLETE`. The Text match and input report verify post-wake typing
+independently of that verdict.
+
+The USB workspace remounted after wake. Both release-matched flash
+reports were verified byte-for-byte against their archives. The
+allocation check passed for 297 files with zero errors, and Ubuntu
+returned with the original RTC alarm and known-good boot entry restored.
+
+The next lid trial starts from `52c49fe4` on integration baseline
+`b062ba18` (draft PR #570). Its scope is the EHCI desktop checklist
+in `deskd` and its VM input rehearsal. It reuses the Text field's edit
+model so entered text can still match after a correction. Air6,1's
+overlapping compositor file in PR #567 is for display presentation.
+The native checkpoint repeats the same lid, display, input and USB
+checks and compares both reports for a vector-1 recurrence.
+
+Desktop lid trial `0f47cc3450640e35` (`8523a62d`) passed on November
+29. After lid-triggered S3 wake, the same Text session recorded
+`keyboard-checklist=matched`, both trackpad axes, two maximize clicks,
+and the pointer exit. Scanout passed, the flash workspace remounted,
+and the final report recorded `PASS` with `sleep=1`. No vector-1
+panic was recorded in this or the previous desktop lid run with the
+interrupt-state fix.
+
+The keyboard VM rehearsal `dd5e915ed96e2fc6` used the same compositor
+binary and confirmed that a mistyped query stayed unmatched until the
+extra letter was removed with Backspace. The native report confirms
+the final match. Both native flash files matched their archives. The
+allocation check passed for 299 files with zero errors. Ubuntu returned
+with the original RTC alarm and verified known-good boot entry.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a
@@ -1863,6 +2429,7 @@ Offline allocation passed for 143 files with zero writes.
 | Audio | Built-in right speaker and stream teardown verified on `024a87e1e8d4bf42`. This unit has a broken left speaker | Qualify audible left-channel output with working hardware |
 | Fan and CPU temperature | Read-only internal fan, core and package readings verified on `5e4d9efffb95d338` | Retain firmware fan control |
 | Battery and AC power | Connected, disconnected and reconnected readings verified on `0cb82183e1678a63` | Retain read-only charger and battery coverage |
+| Lid and suspend | The dedicated trial passed on `1f963df6a1af2eb8`. Desktop trial `0f47cc3450640e35` passed lid-triggered S3 wake, same-session display, keyboard, trackpad, and USB recovery. Both reports were verified. Two desktop lid runs with restored interrupt state recorded no vector-1 panic | Acceptance covers the attended MacBookPro8,1 desktop trial |
 | Wired Ethernet | The production BCM57765 provider passed connected and disconnected desktop startup on `657931e51d2152c8` and `e0c0bff8e7ef17ae`, including 1 Gb/s full-duplex DHCP, sustained gateway traffic, and three cable cycles | Retain both startup and cable recovery checks |
 | Wi-Fi | Settings Connect, Disconnect, and reconnect passed on BCM4331 against `Demers2.4` in `d6defd5b7a97090b`. The original association resumed gateway traffic after a 15-second driver receive gap in `c809111f83871175`. Both trials saved both reports | Three instrumented warm startups passed WPA2, DHCP and gateway traffic. Two corrected cold starts on `1c813017` admitted the Apple subsystem and passed the same connection checks, with both reports verified each time. Access-point outage and automatic reassociation testing are deferred |
 

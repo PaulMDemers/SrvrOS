@@ -175,6 +175,7 @@
 #define SYS_NET_IPV4_TTL 172
 #define SYS_NET_UDP_BROADCAST 173
 #define SYS_MOUNT_SNAPSHOT 174 /* Output pointer and exact v1 byte size. */
+#define SYS_PRO81_LID_TRIAL 175 /* Opt-in compositor poll. 0 open, 1 resumed, negative failure. */
 
 /* Device branch Wi-Fi call moved from163;matched image required. */
 #define SYS_WIFI 169

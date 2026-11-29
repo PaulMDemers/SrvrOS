@@ -12,6 +12,7 @@
 #include "profile_startup.h"
 #include "profile_chooser.h"
 #include "session_supervisor.h"
+#include <srvros/desk_searchbar.h>
 #include <srvros/desk_text.h>
 #include "io_trial.h"
 #include "input_timing.h"
@@ -2420,6 +2421,7 @@ int main(int argc,char **argv) {
     int retina_screenshot=argc==2 && !strcmp(argv[1],"--retina-screenshot");
     int retina_trial=retina_screenshot || (argc==2 && !strcmp(argv[1],"--retina-trial"));
     int ehci_file_trial=argc==3 && !strcmp(argv[1],"--ehci-file-trial");
+    bool ehci_lid_trial=argc==2 && !strcmp(argv[1],"--ehci-desktop-lid-trial");
     int ehci_battery_trial=argc==2 && !strcmp(argv[1],"--ehci-battery-trial");
     bool wired_connected=argc==2 && !strcmp(argv[1],"--ehci-ethernet-connected");
     bool wired_disconnected=argc==2 && !strcmp(argv[1],"--ehci-ethernet-disconnected");
@@ -2432,7 +2434,7 @@ int main(int argc,char **argv) {
     int ehci_wifi_startup=argc==2 && !strcmp(argv[1],"--ehci-wifi-startup-trial");
     int ehci_wifi_trial=ehci_wifi_startup || ehci_wifi_range || ehci_wifi_gap ||
         (argc==2 && !strcmp(argv[1],"--ehci-wifi-trial"));
-    int ehci_topcase_trial=ehci_wifi_trial || ehci_file_trial || ehci_settings_trial || ehci_telemetry_trial || ehci_battery_trial || ehci_ethernet_trial ||
+    int ehci_topcase_trial=ehci_lid_trial || ehci_wifi_trial || ehci_file_trial || ehci_settings_trial || ehci_telemetry_trial || ehci_battery_trial || ehci_ethernet_trial ||
         (argc==2 && !strcmp(argv[1],"--ehci-topcase-trial"));
     int ehci_trial=ehci_topcase_trial || (argc==2 && !strcmp(argv[1],"--ehci-trackpad-trial"));
     int hardware_trial=retina_trial || wifi_trial || wifi_managed_trial || network_trial || (argc==2 && !strcmp(argv[1],"--hardware-trial"));
@@ -2540,6 +2542,7 @@ int main(int argc,char **argv) {
     if(battery_guided)strcpy(s.scene.notice,"1/3 Keep AC and USB connected. Waiting for three fresh battery readings.");
     if(ehci_battery_trial)strcpy(s.scene.notice,"1/3 Keep the charger and USB connected. Battery percentage is from the SMC.");
     if(ehci_wifi_range)strcpy(s.scene.notice,"Connecting to Demers2.4. Wait for the move prompt.");
+    if(ehci_lid_trial)strcpy(s.scene.notice,"Close the lid when this checklist is visible. Reopen after 25 seconds.");
     if(ehci_ethernet_trial || ehci_wifi_range || ehci_wifi_startup)s.scene.automatic_test=1;
     if(idle_capture) strcpy(s.scene.notice,"Automatic idle check: leave input alone. Logs and a screenshot will be saved before return.");
     /* Diagnostic: no app menus, preferences, Home or screenshot jobs.
@@ -2619,7 +2622,17 @@ int main(int argc,char **argv) {
     bool wifi_range_complete=false,wifi_startup_complete=false;
     unsigned ehci_axes=0,ehci_zoom_clicks=0,ehci_pointer_exit=0,ehci_timeout=0;
     const char ehci_expected[]="Ehci-42";
-    unsigned ehci_typed=0,ehci_find_open=0,ehci_keyboard=0;
+    char ehci_query_storage[2][DESK_SEARCH_QUERY];
+    struct desk_text_buffer ehci_query;
+    struct desk_edit ehci_query_edit;
+    if(ehci_trial && !ehci_file_trial) {
+        desk_text_buffer_init(&ehci_query,ehci_query_storage[0],ehci_query_storage[1],DESK_SEARCH_QUERY);
+        desk_edit_init(&ehci_query_edit,&ehci_query,0);
+        ehci_query_edit.enabled=ehci_query_edit.focused=1;
+    }
+    bool ehci_find_open=false,ehci_keyboard=false;
+    bool ehci_lid_resumed=false;
+    uint64_t ehci_lid_next=0;
     bool ehci_wifi_exit=false;
     uint64_t drag_identity=0,resize_identity=0;
     int quit=0,failed=0,drag=-1,resize=-1,grabx=0,graby=0,pending_key=0,io_leaving=0;
@@ -3124,19 +3137,16 @@ int main(int argc,char **argv) {
                 struct desk_packet p=desk_packet_new(DESK_KEY);memcpy(p.text,&key,sizeof(key));
                 queue_input(&s,s.scene.focus,p);
                 if(ehci_trial && !ehci_file_trial && !ehci_keyboard && desktop_window_at(&s.scene,s.scene.focus)->application==DESK_APP_TEXT &&
-                    (key.flags&SRV_KEY_DOWN_EVENT) && !(key.flags&SRV_KEY_REPEAT)) {
-                    if(key.usage==0x09 && (key.modifiers&SRV_KEY_CTRL)) {
-                        ehci_find_open=1;
-                        ehci_typed=0;
+                    (key.flags&SRV_KEY_DOWN_EVENT)) {
+                    if(key.usage==0x09 && (key.modifiers&(SRV_KEY_CTRL|SRV_KEY_META))) {
+                        ehci_find_open=true;
+                        desk_text_buffer_select(&ehci_query,0,ehci_query.length);
                     } else if(key.usage==SRV_KEY_ESCAPE) {
-                        ehci_find_open=0;
-                    } else if(ehci_find_open && key.usage==SRV_KEY_BACKSPACE) {
-                        if(ehci_typed) ehci_typed--;
-                    } else if(ehci_find_open && key.codepoint) {
-                        ehci_typed=key.codepoint==(unsigned char)ehci_expected[ehci_typed]?ehci_typed+1:
-                            key.codepoint==(unsigned char)ehci_expected[0];
-                        ehci_keyboard=ehci_typed==sizeof(ehci_expected)-1;
-                        if(ehci_keyboard) desk_log("ehci-desktop-ui: keyboard-checklist=matched\n");
+                        ehci_find_open=false;
+                    } else if(ehci_find_open && (desk_edit_key(&ehci_query_edit,&key)&DESK_WIDGET_CHANGED) &&
+                              strcmp(ehci_query.data,ehci_expected)==0) {
+                        ehci_keyboard=true;
+                        desk_log("ehci-desktop-ui: keyboard-checklist=matched\n");
                     }
                 }
             }
@@ -3434,6 +3444,24 @@ int main(int argc,char **argv) {
         io_trial_loop_end(&s.io,render_start>0?(uint64_t)render_start:0);
         int painted=s.damage.count!=0;
         if (painted) frames++;
+        if (ehci_lid_trial && !ehci_lid_resumed && !failed && frames && s.scene.focus>=0 &&
+            loop_now >= ehci_lid_next) {
+            ehci_lid_next = loop_now + 250000;
+            long result = srv_syscall0(SYS_PRO81_LID_TRIAL);
+            if (result < 0) {
+                failed=1;quit=1;
+            } else if (result == 1) {
+                ehci_lid_resumed=true;
+                ehci_deadline=(uint64_t)srv_monotonic_us()+90000000;
+                ehci_axes=ehci_zoom_clicks=ehci_pointer_exit=0;
+                desk_text_buffer_set(&ehci_query,"",0);
+                ehci_find_open=ehci_keyboard=false;
+                strcpy(s.scene.notice,"Awake. Follow the checklist. In Find, type EhciX, erase X, then type -42.");
+                desk_damage_add(&s.damage,(struct desk_rect){0,0,canvas.width,canvas.height});
+                desk_log("ehci-desktop-lid-ui: same_session=1\n");
+                continue;
+            }
+        }
         if(coexist && !failed && s.damage.count && session_client(&s,0)->present_input==coexist_sent) {
             if(control_files && coexist_sent!=coexist_ack && !(coexist_sent%12))
                 desk_log("desktop-coexist: file-checkpoint serial=%llu elapsed_us=%llu\n",
@@ -3924,6 +3952,7 @@ int main(int argc,char **argv) {
         desk_log("ehci-desktop-wifi-ui: result=%s checklist-exit=%u\n",failed?"INCOMPLETE":"PASS",ehci_wifi_exit);
     } else if(ehci_trial) {
         if(ehci_axes!=3 || ehci_zoom_clicks<2 || !ehci_pointer_exit || (!ehci_file_trial && !ehci_keyboard) || ehci_timeout || s.child_errors)failed=1;
+        if(ehci_lid_trial && !ehci_lid_resumed)failed=1;
         desk_log("ehci-desktop-ui: result=%s axes=%u checklist-zoom-clicks=%u pointer-exit=%u timeout=%u\n",
             failed?"INCOMPLETE":"PASS",ehci_axes,ehci_zoom_clicks,ehci_pointer_exit,ehci_timeout);
     }

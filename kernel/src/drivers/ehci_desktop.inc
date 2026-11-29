@@ -315,13 +315,16 @@ static void desktop_trackpad_worker(void *arg) {
 
 bool ehci_desktop_trackpad_start(bool trace) {
     uint64_t root = vmm_kernel_address_space();
-    if (desktop_trackpad_state(NULL) != EHCI_MONITOR_UNUSED || !timer_reference_ready() ||
-        !vmm_diagnostic_sole_kernel_root(root)) return false;
+    enum ehci_monitor_state state = desktop_trackpad_state(NULL);
+    bool restarting = scheduler_s3_parked() && state == EHCI_MONITOR_RELEASED;
+    if ((state != EHCI_MONITOR_UNUSED && !restarting) || !timer_reference_ready() ||
+        !desktop_ehci_root(root)) return false;
     const struct pci_device *device = captured_topcase_controller();
     if (!device) {
         console_write("ehci-desktop: captured trackpad controller absent\n");
         return false;
     }
+    if (restarting) desktop_trackpad = (struct ehci_desktop_trackpad){0};
     struct ehci_probe_report *report = &desktop_trackpad.report;
     desktop_trackpad.trace = trace;
     bool reusable = probe_controller(device, root, EHCI_BOOT_DESKTOP_TRACKPAD, report, 0, NULL);

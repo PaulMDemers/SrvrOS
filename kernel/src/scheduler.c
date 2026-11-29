@@ -272,6 +272,7 @@ static uint64_t preemption_count;
 static uint64_t sampled_ticks;
 static uint64_t context_switches;
 static uint64_t idle_thread=UINT64_MAX;
+static bool s3_parked;
 
 static uint64_t irq_save(void) {
 #ifdef SRVROS_SCHEDULER_HOST_TEST
@@ -1124,7 +1125,7 @@ bool scheduler_quarantine_noncurrent_services(uint64_t first,uint64_t second) {
 
 static void yield_to(uint64_t preferred) {
     uint64_t flags = irq_save();
-    if (!initialized || switching) {
+    if (!initialized || switching || s3_parked) {
         irq_restore(flags);
         return;
     }
@@ -1196,6 +1197,17 @@ static void yield_to(uint64_t preferred) {
 
 void scheduler_yield(void) { yield_to(thread_capacity); }
 
+bool scheduler_s3_park(void) {
+    uint64_t flags = irq_save();
+    bool parked = !(flags & (1ull << 9)) && initialized && !switching && !io_depth && !s3_parked;
+    if (parked) s3_parked = true;
+    irq_restore(flags);
+    return parked;
+}
+
+bool scheduler_s3_parked(void) { return s3_parked; }
+void scheduler_s3_unpark(void) { s3_parked = false; }
+
 void scheduler_exit_current(void) {
     if (!initialized) {
         for (;;) {
@@ -1257,7 +1269,7 @@ bool scheduler_wait_timeout(struct scheduler_wait_queue *queue,
         return true;
     }
 
-    if (!has_ready_thread_except(current_thread)) {
+    if (s3_parked || !has_ready_thread_except(current_thread)) {
         irq_restore(flags);
         return false;
     }
@@ -1331,7 +1343,7 @@ static void wake_expired_waits(void) {
 }
 
 static void preempt_tick(bool user_return) {
-    if (!initialized || switching) {
+    if (!initialized || switching || s3_parked) {
         return;
     }
 

@@ -1,6 +1,9 @@
 #ifndef SRVROS_ARCH_H
 #define SRVROS_ARCH_H
+
 #include <stdbool.h>
+
+struct limine_memmap_response;
 
 bool arch_reboot(void);
 /* Unattended recovery: ACPI reset, then architectural triple-fault fallback.
@@ -9,5 +12,13 @@ void arch_reboot_unattended(void) __attribute__((noreturn));
 void arch_init(void);
 void arch_enable_interrupts(void);
 void arch_test_breakpoint(void);
+bool s3_q35_fixture(void *rsdp, const struct limine_memmap_response *map);
+bool s3_pro81_preflight(const struct limine_memmap_response *map);
+bool s3_pro81_mode_roundtrip(void);
+bool s3_pro81_lid_sleep(void *rsdp, const struct limine_memmap_response *map, const char *release,
+    bool (*checkpoint_and_retire)(void *), void *context, bool *usb_safe);
+void s3_pro81_lid_rtc_usb_ready(void);
+void s3_pro81_lid_rtc_finish(void);
+int s3_desktop_lid_poll(void);
 
 #endif
