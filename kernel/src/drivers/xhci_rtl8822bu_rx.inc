@@ -46,6 +46,13 @@ struct bu_ccx_report {
     bool active;
 };
 
+struct bu_tx_observation {
+    struct bu_ccx_report radio;
+    uint64_t submitted_us,completed_us;
+    unsigned tag,depth,completion,residue;
+    bool usb;
+};
+
 struct bu_auth_trace {
     unsigned rx_before,rx_completed,records,bad_length,crc,icv,c2h,subtype;
     unsigned ap_beacons,ap_management,ap_unicast,ap_auth,ap_auth_bad;
@@ -62,6 +69,7 @@ struct bu_station {
     struct wpa2_ccmp keys;
     struct bu_auth_trace auth_trace;
     struct bu_ccx_report auth_report,syn_report;
+    struct bu_tx_observation m4_tx,discover_tx;
     const uint8_t *pmk;
     uint64_t control_return_us,generation;
     unsigned sequence;

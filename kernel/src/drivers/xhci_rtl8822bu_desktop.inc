@@ -74,6 +74,11 @@ static bool bu_desktop_network_start(struct bu_upload *up,struct bu_rx *rx) {
         bu_ip.generation,bu_ip.deadline);
     uint32_t remote=0;
     bu_ip.dhcp=bu_ip.opened && net_dhcp_request_bounded(&bu_ip.probe)>0;
+    const struct net_dhcp_observation *dhcp=&bu_ip.probe.dhcp_observation;
+    console_printf("rtl8822bu-desktop-dhcp: generation=%u opened=%u xid=%x ordinal=%u discover=%u offer=%u request=%u ack=%u rejected=%u end=%u polls=%u elapsed_us=%u\n",
+        bu_ip.generation,(uint64_t)bu_ip.opened,(uint64_t)bu_ip.discover_xid,(uint64_t)bu_ip.discover_ordinal,
+        dhcp->discover_queued,dhcp->accepted_offer,dhcp->request_queued,dhcp->accepted_ack,
+        dhcp->rejected,dhcp->end_reason,dhcp->polls,dhcp->elapsed_us);
     bu_ip.dns=bu_ip.dhcp && net_dns_resolve_bounded(&bu_ip.probe,"example.com",&remote)==0;
     int64_t status=bu_ip.dns?net_http_status_connection_bootstrap(&bu_ip.probe,remote):-1;
     bu_desktop.worker=status>=200 && net_bounded_connection_start_worker(&bu_ip.probe,bu_desktop_io_safe);
@@ -109,6 +114,32 @@ static bool bu_desktop_pause(struct bu_rx *rx) {
         bu_rx_scan_guard(d) && bu_station_prime_rx(rx);
 }
 
+/* Leave an associated failure visible to the AP sampler. This is after the
+ * DHCP verdict and sends no extra frames. Release the gate during the wait. */
+static bool bu_desktop_observe_failed_dhcp(const struct bu_rx *rx) {
+    if(!bu_ip.opened || bu_ip.dhcp || !rx->station->discover_tx.usb ||
+       bu_ip.queued || rx->device->bulk_pending || rx->failed)return false;
+    uint64_t start=timer_monotonic_us();
+    for(unsigned tick=0;tick<64 && timer_monotonic_us()-start<550000 &&
+        bu_desktop_present(&bu_desktop);tick++)bu_desktop_turn();
+    console_printf("rtl8822bu-desktop-ap-window: generation=%u elapsed_us=%u\n",
+        rx->station->generation,timer_monotonic_us()-start);
+    return true;
+}
+
+static void bu_desktop_collect_radio(struct bu_rx *rx) {
+    for(unsigned i=0;i<32;i++) {
+        struct xhci_trb event;
+        if(!poll_event(&event))break;
+        dispatch_transfer_event(&event);
+    }
+    for(unsigned i=0;i<32 && !rx->failed;i++) {
+        const uint8_t *frame;
+        size_t size;
+        if(!bu_station_next_frame(rx,&frame,&size))break;
+    }
+}
+
 static bool bu_desktop_connection(struct bu_upload *up,struct bu_rx *rx,
     const struct wifi_service_command *connect,struct wifi_service_command *disconnect) {
     struct bu_station *sta=rx->station;
@@ -117,13 +148,16 @@ static bool bu_desktop_connection(struct bu_upload *up,struct bu_rx *rx,
     bool live=joined && bu_desktop_network_start(up,rx);
     bool published=wifi_service_finish(bu_desktop.owner,&bu_desktop,connect,live) && live;
     if(published)bu_desktop.connected++;
+    if(!live)bu_ip.accepting=false;
     event_irq_restore(flags);
     bu_desktop_gate_end();
+    bool observed=joined && !live && bu_desktop_observe_failed_dhcp(rx);
     while(published && bu_desktop_present(&bu_desktop) && bu_ip_current(&bu_ip,sta->generation) &&
           bu_desktop.running(bu_desktop.context) && !bu_desktop_take(disconnect))bu_desktop_turn();
 
     if(!bu_desktop_stop_worker()){bu_desktop.unsafe=true;return false;}
     flags=event_irq_save();
+    if(observed && bu_desktop_present(&bu_desktop))bu_desktop_collect_radio(rx);
     bool drained=true;
     if(bu_ip.live) {
         if(bu_ip.probe.identity && !bu_ip.probe.closed && !net_bounded_probe_disconnect(&bu_ip.probe))

@@ -1,5 +1,7 @@
 /* The boot diagnostic owns the station, xHCI polling and network provider
  * on CPU 0. The provider copies Ethernet TX and services asynchronous DMA. */
+#include <srvros/packet_observation.h>
+
 enum {
     BU_IP_QUEUE=4, BU_IP_TX_LIMIT=48, BU_IP_POLLS=200000,
     BU_IP_TIMEOUT_US=12000000, BU_IP_OUT_US=250000,
@@ -19,6 +21,8 @@ static struct {
     enum bu_ip_packet in_flight;
     unsigned head,queued,posted,completed,protected_rx,received,http;
     unsigned syn_ordinal,syn_depth;
+    unsigned discover_ordinal;
+    uint32_t discover_xid;
     uint64_t deadline,tx_started,generation;
     bool live,accepting,failed,opened,dhcp,dns,finished,drained,retired,desktop;
 } bu_ip;
@@ -79,6 +83,8 @@ static bool bu_ip_tx(void) {
     struct xhci_device *d=rx->device;
     if(d->bulk_pending)return timer_monotonic_us()-bu_ip.tx_started<BU_IP_OUT_US;
     if(bu_ip.completed!=bu_ip.posted) {
+        if(bu_ip.posted==bu_ip.discover_ordinal)
+            bu_record_tx_completion(&rx->station->discover_tx,d,BU_EAPOL_DCI);
         if(!d->bulk_done || d->bulk_dci!=BU_EAPOL_DCI || d->bulk_completion!=1 || d->bulk_remaining)
             return false;
         bu_ip.completed++;
@@ -94,6 +100,11 @@ static bool bu_ip_tx(void) {
     enum bu_ip_packet kind=bu_ip_classify(ethernet,size,false);
     /* Classification has verified the IPv4 and TCP header lengths. */
     bool syn=kind==BU_IP_HTTP && !bu_ip.syn_ordinal && ethernet[27+4*(ethernet[14]&15u)]==2;
+    bool discover=false;
+    if(bu_ip.desktop && !bu_ip.discover_ordinal) {
+        struct packet_observation observation=packet_observe(ethernet,size);
+        discover=observation.role==4 && observation.message==1;
+    }
     /* The offset skips eight padding bytes when the USB size would otherwise
      * need a zero-length packet. CCMP owns the IV and MIC in the MPDU. */
     unsigned offset=BU_DESC_BYTES+((BU_DESC_BYTES+size+34)%512==0?8:0);
@@ -106,9 +117,9 @@ static bool bu_ip_tx(void) {
     packet[0]=(uint8_t)mpdu;packet[1]=(uint8_t)(mpdu>>8);
     packet[2]=(uint8_t)offset;packet[3]=4; /* Last segment. */
     packet[5]=7;packet[6]=8;packet[13]=5; /* Same pipe and fixed legacy rate as EAPOL. */
-    if(syn) {
+    if(syn || discover) {
         packet[10]=1u<<3; /* SPE_RPT. */
-        packet[24]=BU_STA_SYN_TAG;
+        packet[24]=syn?BU_STA_SYN_TAG:bu_station_data_tag(rx->station)+4;
     }
     packet[36]=(uint8_t)(sequence<<4);packet[37]=(uint8_t)(sequence>>4);
     unsigned checksum=0;
@@ -119,6 +130,15 @@ static bool bu_ip_tx(void) {
         bu_ip.syn_ordinal=bu_ip.posted+1;
         bu_ip.syn_depth=rx->posted-rx->completed;
         rx->station->syn_report.active=true;
+    }
+    if(discover) {
+        /* packet_observe verified the complete UDP/BOOTP envelope. The
+         * transaction ID is the only packet value kept for router matching. */
+        const uint8_t *xid=ethernet+26+4*(ethernet[14]&15u);
+        bu_ip.discover_xid=(uint32_t)bu_ip_be16(xid)<<16|bu_ip_be16(xid+2);
+        bu_ip.discover_ordinal=bu_ip.posted+1;
+        rx->station->discover_tx=(struct bu_tx_observation){.tag=packet[24],
+            .depth=rx->posted-rx->completed,.submitted_us=timer_monotonic_us(),.radio.active=true};
     }
     bu_ip.in_flight=kind;
     bu_ip.traffic[bu_ip.in_flight].posted++;

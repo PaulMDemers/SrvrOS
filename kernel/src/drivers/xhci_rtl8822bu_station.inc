@@ -9,7 +9,9 @@ enum {
  * Legacy ID 0x03 and extended ID 0xff/subcommand 0x0f carry the tag and
  * status at different payload offsets. Firmware reports are observational. */
 static void bu_station_report(struct bu_station *sta,const uint8_t *data,size_t size) {
-    struct bu_ccx_report *active=sta->syn_report.active?&sta->syn_report:&sta->auth_report;
+    struct bu_ccx_report *active=sta->syn_report.active?&sta->syn_report:
+        sta->discover_tx.radio.active?&sta->discover_tx.radio:
+        sta->m4_tx.radio.active?&sta->m4_tx.radio:&sta->auth_report;
     if(!active->active)return;
     unsigned format,tag_at,status_at;
     if(data[0]==0x03) {
@@ -23,7 +25,9 @@ static void bu_station_report(struct bu_station *sta,const uint8_t *data,size_t 
     }
     unsigned tag=data[tag_at]&0xfc;
     struct bu_ccx_report *report=tag==BU_STA_AUTH_TAG?&sta->auth_report:
-        tag==BU_STA_SYN_TAG?&sta->syn_report:NULL;
+        tag==BU_STA_SYN_TAG?&sta->syn_report:
+        tag==sta->m4_tx.tag?&sta->m4_tx.radio:
+        tag==sta->discover_tx.tag?&sta->discover_tx.radio:NULL;
     if(!report || !report->active) {
         active->other++;
         return;
@@ -38,6 +42,30 @@ static void bu_station_report(struct bu_station *sta,const uint8_t *data,size_t 
 
 static bool bu_ccx_acked(const struct bu_ccx_report *report) {
     return report->matches && !report->status && !report->conflicts;
+}
+
+static unsigned bu_station_data_tag(const struct bu_station *sta) {
+    /* Reserve 0x04 and 0x08 for Auth and SYN. Keep late reports from one
+     * desktop connection from matching the next connection's traffic. */
+    return 0x0c+8*((sta->generation-1)%30);
+}
+
+static void bu_record_tx_completion(struct bu_tx_observation *trace,const struct xhci_device *d,
+                                   uint8_t dci) {
+    if(!d->bulk_done || d->bulk_dci!=dci)return;
+    trace->completion=d->bulk_completion;
+    trace->residue=d->bulk_remaining;
+    trace->usb=trace->completion==1 && !trace->residue;
+    trace->completed_us=timer_monotonic_us();
+}
+
+static void bu_station_print_tx(const char *kind,uint64_t generation,const struct bu_tx_observation *tx) {
+    const struct bu_ccx_report *radio=&tx->radio;
+    console_printf("rtl8822bu-%s-radio: generation=%u tag=%x rx_pending=%u submitted_us=%u completed_us=%u usb=%u cc=%u residue=%u format=%u matches=%u status=%x acked=%u other=%u short=%u conflicts=%u\n",
+        kind,generation,(uint64_t)tx->tag,(uint64_t)tx->depth,tx->submitted_us,tx->completed_us,
+        (uint64_t)tx->usb,(uint64_t)tx->completion,(uint64_t)tx->residue,(uint64_t)radio->format,
+        (uint64_t)radio->matches,(uint64_t)radio->status,(uint64_t)bu_ccx_acked(radio),
+        (uint64_t)radio->other,(uint64_t)radio->short_report,(uint64_t)radio->conflicts);
 }
 
 static bool bu_station_out_average(const struct xhci_device *d,const char *phase) {
@@ -279,10 +307,11 @@ static bool bu_station_send(struct bu_upload *up,struct bu_rx *rx,enum rtl_cu_st
     tx[5]=key?7:0x12;
     tx[6]=8; /* 2.4 GHz legacy 1 Mbps rate table. */
     tx[13]=5; /* Use a fixed rate and disable fallback. */
-    if(type==RTL_CU_AUTH) {
-        /* Request the same report as Linux's first Auth in the USB capture. */
+    bool trace_m4=sta->desktop && type==RTL_CU_M4;
+    if(type==RTL_CU_AUTH || trace_m4) {
+        /* Auth retains the captured Linux tag. Desktop M4 gets its own tag. */
         tx[10]=1u<<3; /* SPE_RPT, word 2 bit 19. */
-        tx[24]=BU_STA_AUTH_TAG; /* Captured SW_DEFINE tag for this one-shot request. */
+        tx[24]=trace_m4?bu_station_data_tag(sta):BU_STA_AUTH_TAG;
     }
     if(key) {
         tx[36]=(uint8_t)(sta->sequence<<4);
@@ -296,7 +325,11 @@ static bool bu_station_send(struct bu_upload *up,struct bu_rx *rx,enum rtl_cu_st
     unsigned depth=rx->posted-rx->completed;
     uint64_t control_gap=type==RTL_CU_AUTH?timer_monotonic_us()-sta->control_return_us:0;
     if(type==RTL_CU_AUTH)sta->auth_trace.rx_before=rx->completed;
+    if(trace_m4)sta->m4_tx=(struct bu_tx_observation){.tag=tx[24],.depth=depth,
+        .submitted_us=timer_monotonic_us(),.radio.active=true};
+    uint64_t index=ep->enqueue;
     bool sent=bu_post_out(up,ep,(unsigned)(length+BU_DESC_BYTES),true,"station");
+    if(trace_m4 && index!=ep->enqueue)bu_record_tx_completion(&sta->m4_tx,d,ep->dci);
     if(type==RTL_CU_AUTH)console_printf("rtl8822bu-auth-timing: control_to_auth_us=%u rx_pending=%u\n",
         control_gap,(uint64_t)depth);
     if(type==RTL_CU_AUTH)console_printf("rtl8822bu-auth-descriptor: dci=%u bytes=%u report_byte=%x tag=%x checksum=%x\n",
@@ -472,6 +505,8 @@ static bool bu_station_close(struct bu_upload *up,struct bu_rx *rx,bool allow_le
     if(sta->handshake.phase!=WPA2_HS_EMPTY)
         sta->keys_erased=wpa2_hs_retire(&sta->handshake,sta->generation,sta->keys_erased) && sta->keys_erased;
     const struct bu_auth_trace *trace=&sta->auth_trace;
+    if(sta->m4_tx.tag)bu_station_print_tx("m4",sta->generation,&sta->m4_tx);
+    if(sta->discover_tx.tag)bu_station_print_tx("discover",sta->generation,&sta->discover_tx);
     console_printf("rtl8822bu-auth-rx: usb=%u completed=%u records=%u malformed=%u crc=%u icv=%u c2h=%u subtype=%u reply=%u status=%u elapsed_us=%u\n",
         (uint64_t)trace->usb,(uint64_t)trace->rx_completed,(uint64_t)trace->records,
         (uint64_t)trace->bad_length,(uint64_t)trace->crc,(uint64_t)trace->icv,(uint64_t)trace->c2h,

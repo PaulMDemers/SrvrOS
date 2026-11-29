@@ -37,7 +37,7 @@ enum bu_firmware_fault {
 static bool bu_station_ip_fixture,bu_station_ip_no_offer,bu_station_ip_stall,bu_station_ip_backlog;
 static bool bu_station_ip_no_arp,bu_station_ip_auth_no_reply;
 static bool bu_station_ip_auth_ack_no_reply;
-static bool bu_station_ip_syn_noack,bu_station_desktop_fixture;
+static bool bu_station_ip_syn_noack,bu_station_desktop_fixture,bu_station_desktop_no_offer;
 static bool bu_test_desktop_begin(void *);
 static bool bu_test_desktop_running(void *);
 enum { BU_TEST_RX_LIMIT_NOISE=45, BU_TEST_RX_LINK_STOP_NOISE=115, BU_TEST_RX_WRAP_NOISE=117 };
@@ -68,6 +68,7 @@ static struct {
     unsigned auth_ring_logs,auth_filter_logs;
     bool backlog_injected;
     bool leave_rx_injected,syn_report_pending;
+    unsigned discover_report_tag;
     struct bu_auth_trace auth_trace;
     struct bu_ccx_report auth_report,syn_report;
     enum bu_station_cut cut;
@@ -812,7 +813,16 @@ static void bu_model_station_receive(unsigned kind,unsigned ahead) {
     assert(n<rx->posted && rx->posted-rx->consumed<=rx->slots &&
            bu_model_read(BU_CR,1)==0xff);
     uint8_t *data=rx->buffer+(n%rx->slots)*BU_RX_BYTES;
-    size_t actual=bu_model_air_frame(data,kind);
+    size_t actual;
+    if(kind==5) {
+        const struct bu_station *sta=rx->station;
+        assert(sta->desktop && sta->m4_tx.radio.active);
+        unsigned status=0;
+#ifdef SRVROS_RTL8188CU_IP_TEST
+        if(bu_station_desktop_no_offer)status=0x40;
+#endif
+        actual=bu_model_ccx_record(data,true,sta->m4_tx.tag,status,false);
+    } else actual=bu_model_air_frame(data,kind);
     if(kind==1) {
         /* A C2H record must never be treated as the AP's Auth reply. */
         data[11]=0x10;
@@ -881,6 +891,9 @@ static void bu_model_station_out(struct xhci_device *d,unsigned dci) {
         assert((post==2 || post==3) && data[3]==4 && data[5]==7 && frame[0]==8 && frame[1]==1);
         assert(frame[30]==0x88 && frame[31]==0x8e);
         assert(!memcmp(frame+32,post==2?hs_m2:hs_m4,post==2?sizeof hs_m2:sizeof hs_m4));
+        bool report=bu_rx_owner->station->desktop && post==3;
+        assert(data[10]==(report?8:0) && data[24]==
+            (report?bu_station_data_tag(bu_rx_owner->station):0));
     }
     uint64_t pointer=d->bulk_trb;
     if(bu_model_auth_pending()) {
@@ -896,6 +909,7 @@ static void bu_model_station_out(struct xhci_device *d,unsigned dci) {
     xhci.event_ring[xhci.event_dequeue]=(struct xhci_trb){.parameter_low=(uint32_t)pointer,
         .parameter_high=pointer>>32,.status=1u<<24,.control=(32u<<10)|(4u<<24)|(dci<<16)|xhci.event_cycle};
     if(!wrong && post<=2)bu_model_station_receive(post==2?4:post+1,1);
+    if(!wrong && post==3 && bu_rx_owner->station->desktop)bu_model_station_receive(5,1);
 }
 
 static void bu_model_receive(void) {
@@ -1094,10 +1108,11 @@ static void test_rtl8822bu_firmware(const char *path,const char *phy_path,bool p
 #ifdef SRVROS_RTL8188CU_IP_TEST
             if(bu_station_desktop_fixture) {
                 assert(xhci_rtl8822bu_run_desktop(image,sizeof image,phy,sizeof phy,
-                    credential,sizeof credential,NULL,bu_test_desktop_begin,bu_test_desktop_running,&safe));
+                    credential,sizeof credential,NULL,bu_test_desktop_begin,bu_test_desktop_running,&safe)
+                    ==!bu_station_desktop_no_offer);
                 assert(safe && !bu_rx_owner && !d->bulk_pending && bu_model.configure==3 &&
                     bu_model.rx_stops==1 && bu_model.eapol_stop==1 && bu_model.stop==1 &&
-                    bu_model.station_posts==10 && bu_model.rf_grant==0xdf03 &&
+                    bu_model.station_posts==(bu_station_desktop_no_offer?5u:10u) && bu_model.rf_grant==0xdf03 &&
                     !bu_model_read(BU_CR,1));
                 test_console_printf_hook=NULL;
                 return;
