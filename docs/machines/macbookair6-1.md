@@ -184,6 +184,14 @@ Pipe A stayed active at every check and slots 4096 and 16385 stayed
 untouched. The desktop exited cleanly after 100 frames, and the saved
 snapshot, Ubuntu return, offline USB check and installed recovery verified.
 
+The size-series trial starts at `3c692b05` against integration baseline
+`b062ba18`. PR567 will measure 16, 32, 48, 64, 80 and 96 KiB strips in
+ascending order using the inherited framebuffer and the same desktop
+scroll workload. Each size gets two passes with three copies per pass.
+A guard stop ends the series before any larger size. The existing
+100 ms and 500 µs limits, Pipe A checks and protected slots apply.
+PR301 at `da6e56e3` records separate Broadwell handoff work.
+
 Branch `device/macbookair6-1/tearfree` starts at main `dc4a48d3`.
 The live Ubuntu inventory reports Haswell `8086:0a26` revision 09,
 Apple subsystem `106b:011a`, and one connected 1366×768 eDP panel under
