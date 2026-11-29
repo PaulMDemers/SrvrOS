@@ -1459,6 +1459,15 @@ command state before driver startup. It defers sleep for a registered
 network provider, an xHCI controller, or new endpoint bus mastering.
 The existing S3 path continues to retire the EHCI devices it owns.
 
+Release `aca3a6745b367cf0` completed one lid-triggered S3 cycle in the
+regular desktop. Scanout, timer delivery, keyboard, trackpad, and USB
+recovery passed in the same Text session. A second close deferred
+because configuration reads for several firmware-only PCI functions
+returned all ones after wake. Both reports matched their archives and
+allocation passed for 307 files. The repeat-cycle candidate recognizes
+the absent function only after a verified wake and only when both PCI
+identity and command read back as all ones.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a

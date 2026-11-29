@@ -1368,8 +1368,10 @@ static void desktop_lid_wake_report(const char *stage) {
 /* Snapshot inherited firmware state before an SrvrOS driver can claim PCI. */
 static void desktop_lid_capture_pci(void) {
     desktop_lid.firmware_pci_count = pci_device_count();
-    for (uint64_t i = 0; i < desktop_lid.firmware_pci_count; i++)
-        desktop_lid.firmware_bus_master[i] = (pci_read_config16(pci_device_at(i), 4) & 4) != 0;
+    for (uint64_t i = 0; i < desktop_lid.firmware_pci_count; i++) {
+        uint16_t command = pci_read_config16(pci_device_at(i), 4);
+        desktop_lid.firmware_bus_master[i] = command != UINT16_MAX && (command & 4);
+    }
 }
 
 /* The early S3 trial leaves unused firmware endpoints alone. The regular
@@ -1392,6 +1394,10 @@ static bool desktop_lid_dma_ready(void) {
         uint16_t command = pci_read_config16(dev, 4);
         bool xhci_present = dev->class_code == 0x0c && dev->subclass == 3 && dev->prog_if == 0x30;
         if (!xhci_present && command != UINT16_MAX && (!(command & 4) || desktop_lid.firmware_bus_master[i])) continue;
+        /* Firmware may leave an unused endpoint powered down after wake.
+         * All-ones in both reads is absence, not an enabled command bit. */
+        if (!xhci_present && desktop_lid.cycles && desktop_lid.firmware_bus_master[i] &&
+            command == UINT16_MAX && pci_read_config32(dev, 0) == UINT32_MAX) continue;
         console_printf("pro81-desktop-lid: sleep deferred active PCI endpoint=%u:%u.%u vendor=%x id=%x command=%x\n",
             (uint64_t)dev->bus, (uint64_t)dev->device, (uint64_t)dev->function,
             (uint64_t)dev->vendor_id, (uint64_t)dev->device_id, (uint64_t)command);
