@@ -207,6 +207,16 @@ row transfer and retest 80 and 96 KiB under the same scroll workload.
 The timing limits, per-row checks, Pipe A and protected slots carry
 forward. PR301 at `d3eaec22` retains separate Broadwell requester work.
 
+The [native optimized retry](../intel-hsw-tearfree.md#native-optimized-copy-retry)
+on `fbde4758` / `f9492149ae494d53` qualified both 80 KiB passes.
+All six full copies completed 392–398 µs after the last active sample,
+versus 397–402 µs for the previous scalar run's full 80 KiB copies.
+The first 96 KiB pass copied 80 rows before the start guard refused
+row 81 at 403 µs. The second 96 KiB pass was skipped. Every executed
+pass matched a desktop upload. Pipe A stayed active and slots 4096
+and 16385 stayed untouched. The desktop exit, snapshot, Ubuntu return,
+offline USB check and installed recovery verified.
+
 Branch `device/macbookair6-1/tearfree` starts at main `dc4a48d3`.
 The live Ubuntu inventory reports Haswell `8086:0a26` revision 09,
 Apple subsystem `106b:011a`, and one connected 1366×768 eDP panel under

@@ -1827,3 +1827,26 @@ desktop upload per pass. The first guarded stop ends the series. The
 100 ms pass, 65,536-poll, 400 µs row-start, 500 µs completion, scanline,
 Pipe A, and protected GGTT checks carry forward. Native performance
 remains pending.
+
+###### Native optimized copy retry
+
+Release `f9492149ae494d53` from `fbde4758` saved session
+`session-000661629ca1ba23-00`. Both loaded 80 KiB passes qualified with
+three complete copies each, taking 59.682 ms and 39.691 ms. The six
+copies completed 392–398 µs after the last active sample. The earlier
+scalar run recorded 397–402 µs for its three complete 80 KiB copies and
+reached the row-start guard in the second pass. The copy brackets were
+346–353 µs in the retry and 352–357 µs in the scalar run.
+
+The first 96 KiB pass copied 80 rows. The last row completed at
+401 µs after the last active sample. The check at 403 µs refused
+row 81 in the same frame on corrected line 787, under the existing
+400 µs row-start guard. The second 96 KiB pass was skipped.
+All three executed passes matched a desktop upload and the desktop
+exited cleanly after 99 frames.
+
+Pipe A stayed active at every check. The EFI receipt matched the
+inherited panel and observed CoreEG2 still attached. The run recorded
+zero display programming writes and zero GGTT reads or writes.
+Slots 4096 and 16385 stayed untouched. The exit snapshot replay, Ubuntu
+return, offline USB check and installed recovery verified.
