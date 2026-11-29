@@ -1405,6 +1405,16 @@ Offline USB integrity, one-shot consumption and the recovery payload
 verified. GPU drain and device-side exclusion of firmware and display
 proxy traffic remain unverified.
 
+The next Air checkpoint covers the single-span adapter, the CPU alias guard
+and the exact boot recipe and collector. It joins the already qualified
+disabled-state graphics VT-d read/write drain to a bounded PCI bus-master
+hold while keeping memory decode and the original Pipe A framebuffer live.
+It checks the original plane and a new frame before returning the hold.
+There is no GPU MMIO or GGTT store. The USB receipt distinguishes the PCI
+and remapper boundary from on-chip cache, firmware and display-proxy
+ownership. Shared main is `b062ba18`. Air6,1 PR 567 at `7bba5b3e`
+continues independent Haswell vblank copy qualification.
+
 Release `7508b67b55c47747` returned to GRUB on the Air. The offline USB
 check passed and found zero new sessions. The same release failed to reach
 SrvrOS in OVMF using this Air's installed Ubuntu shim and GRUB. The repaired
