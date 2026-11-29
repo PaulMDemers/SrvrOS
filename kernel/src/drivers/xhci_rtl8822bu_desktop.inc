@@ -143,6 +143,20 @@ static void bu_desktop_observe_failed_dhcp(struct bu_rx *rx) {
         rx->station->generation,timer_monotonic_us()-start,(uint64_t)sampled);
 }
 
+static void bu_desktop_log_dhcp_rx(void) {
+    static const char *const windows[]={"offer","ack","late"};
+    for(unsigned i=0;i<BU_DHCP_WINDOWS;i++) {
+        const struct bu_dhcp_rx_trace *t=&bu_ip.dhcp_rx[i];
+        console_printf("rtl8822bu-desktop-dhcp-rx: generation=%u window=%s completions=%u records=%u bad_length=%u c2h=%u crc=%u icv=%u group=%u directed=%u group_crc=%u group_icv=%u group_hw_decrypted=%u group_ccmp_reject=%u group_llc_reject=%u group_ethernet=%u directed_ccmp_reject=%u directed_llc_reject=%u directed_ethernet=%u\n",
+            bu_ip.generation,windows[i],(uint64_t)t->completions,(uint64_t)t->records,
+            (uint64_t)t->bad_length,(uint64_t)t->c2h,(uint64_t)t->crc,(uint64_t)t->icv,
+            (uint64_t)t->group,(uint64_t)t->directed,(uint64_t)t->group_crc,(uint64_t)t->group_icv,
+            (uint64_t)t->group_hw_decrypted,(uint64_t)t->group_ccmp_reject,(uint64_t)t->group_llc_reject,
+            (uint64_t)t->group_ethernet,(uint64_t)t->directed_ccmp_reject,
+            (uint64_t)t->directed_llc_reject,(uint64_t)t->directed_ethernet);
+    }
+}
+
 static bool bu_desktop_connection(struct bu_upload *up,struct bu_rx *rx,
     const struct wifi_service_command *connect,struct wifi_service_command *disconnect) {
     struct bu_station *sta=rx->station;
@@ -168,6 +182,7 @@ static bool bu_desktop_connection(struct bu_upload *up,struct bu_rx *rx,
         bu_ip.deadline=timer_monotonic_us()+BU_IP_OUT_US;
         drained=bu_ip_drain();
         const struct net_dhcp_observation *dhcp=&bu_ip.probe.dhcp_observation;
+        if(bu_ip.opened)bu_desktop_log_dhcp_rx();
         console_printf("rtl8822bu-desktop-dhcp-ack: generation=%u request_xid=%x request_ordinal=%u waiting=%u late=%u wrong_xid=%u first_us=%u stack_acks=%u stack_naks=%u accepted=%u rejected=%u first_reject=%u last_reject=%u\n",
             sta->generation,(uint64_t)bu_ip.request_xid,(uint64_t)bu_ip.request_ordinal,
             (uint64_t)bu_ip.ack_waiting,(uint64_t)bu_ip.ack_late,(uint64_t)bu_ip.ack_wrong_xid,bu_ip.first_ack_us,

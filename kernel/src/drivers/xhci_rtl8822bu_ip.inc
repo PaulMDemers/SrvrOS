@@ -8,6 +8,7 @@ enum {
 };
 
 enum bu_ip_packet { BU_IP_OTHER, BU_IP_ARP_REQUEST, BU_IP_ARP_REPLY, BU_IP_DNS, BU_IP_HTTP, BU_IP_PACKET_COUNT };
+enum bu_dhcp_rx_window { BU_DHCP_OFFER, BU_DHCP_ACK, BU_DHCP_LATE, BU_DHCP_WINDOWS };
 
 static struct {
     struct bu_upload *up;
@@ -18,10 +19,12 @@ static struct {
     struct { uint16_t size; uint8_t frame[RTL_CU_ETH_MAX]; } queue[BU_IP_QUEUE];
     uint8_t plain[WPA2_CCMP_DATA_MAX],ethernet[RTL_CU_ETH_MAX];
     struct { unsigned posted,completed,received; } traffic[BU_IP_PACKET_COUNT];
+    struct bu_dhcp_rx_trace dhcp_rx[BU_DHCP_WINDOWS];
     enum bu_ip_packet in_flight;
     unsigned head,queued,posted,completed,protected_rx,received,http;
     unsigned syn_ordinal,syn_depth;
     unsigned discover_ordinal,request_ordinal,ack_waiting,ack_late,ack_wrong_xid;
+    unsigned dhcp_rx_completed;
     uint32_t discover_xid,request_xid;
     uint64_t first_ack_us;
     uint64_t deadline,tx_started,generation;
@@ -184,6 +187,14 @@ static void bu_ip_observe_ack(const uint8_t *frame,size_t length,bool deliver) {
 }
 
 static uint64_t bu_ip_receive(struct bu_rx *rx,uint64_t budget,bool deliver) {
+    struct bu_dhcp_rx_trace *trace=NULL;
+    if(bu_ip.desktop && budget && (!deliver || !bu_ip.probe.dhcp_observation.finished)) {
+        enum bu_dhcp_rx_window window=!deliver?BU_DHCP_LATE:bu_ip.request_ordinal?BU_DHCP_ACK:BU_DHCP_OFFER;
+        trace=&bu_ip.dhcp_rx[window];
+        trace->completions+=rx->completed-bu_ip.dhcp_rx_completed;
+        bu_ip.dhcp_rx_completed=rx->completed;
+    }
+    rx->dhcp_trace=trace;
     uint64_t received=0;
     for(unsigned i=0;received<budget && i<32;i++) {
         const uint8_t *frame;
@@ -191,8 +202,20 @@ static uint64_t bu_ip_receive(struct bu_rx *rx,uint64_t budget,bool deliver) {
         if(!bu_station_next_frame(rx,&frame,&size))break;
         if(size<2 || !(frame[1]&0x40))continue;
         bu_ip.protected_rx++;
-        size_t length=rtl_cu_data_rx(&rx->station->keys,bu_ip.generation,
-            frame,size,bu_ip.plain,bu_ip.ethernet);
+        bool authenticated;
+        size_t length=rtl_cu_data_rx_observe(&rx->station->keys,bu_ip.generation,
+            frame,size,bu_ip.plain,bu_ip.ethernet,&authenticated);
+        if(trace && bu_station_ap_data(rx->station,frame,size)) {
+            if(frame[4]&1) {
+                trace->group_ccmp_reject+=!authenticated;
+                trace->group_llc_reject+=authenticated && !length;
+                trace->group_ethernet+=length!=0;
+            } else {
+                trace->directed_ccmp_reject+=!authenticated;
+                trace->directed_llc_reject+=authenticated && !length;
+                trace->directed_ethernet+=length!=0;
+            }
+        }
         if(length) {
             received++;
             bu_ip.received++;
@@ -202,6 +225,7 @@ static uint64_t bu_ip_receive(struct bu_rx *rx,uint64_t budget,bool deliver) {
             rtl_cu_erase(bu_ip.ethernet,length);
         }
     }
+    rx->dhcp_trace=NULL;
     bu_rx_fill(rx);
     return received;
 }
@@ -239,6 +263,7 @@ static bool bu_ip_drain(void) {
 static void bu_ip_prepare(struct bu_upload *up,struct bu_rx *rx,bool desktop) {
     zero_bytes(&bu_ip,sizeof bu_ip);
     bu_ip.up=up;bu_ip.rx=rx;bu_ip.generation=rx->station->generation;bu_ip.desktop=desktop;
+    bu_ip.dhcp_rx_completed=rx->completed;
     bu_ip.ops=(struct net_device_ops){
         .name="rtl8822bu-ccmp",.context=&bu_ip,.priority=1,
         .send=bu_ip_send,.poll=bu_ip_poll,.link=bu_ip_link,

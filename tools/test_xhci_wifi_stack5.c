@@ -218,7 +218,11 @@ static void ap_udp_reply(const uint8_t *p,size_t n){
   if((ap.case_id==42 || ap.case_id==61) && type==3)return; /* no ACK, not a parser rejection */
   body=274;ap_ip_header(r,p,17,8+body);memset(v,0,body);v[0]=2;v[1]=1;v[2]=6;memcpy(v+4,u+12,4);ap_p32(v+16,0x0a00020f);memcpy(v+28,hs_spa,6);ap_p32(v+236,0x63825363);unsigned at=240;v[at++]=53;v[at++]=1;v[at++]=type==1?2:5;
   const unsigned kinds[]={54,1,3,6,51};const uint32_t values[]={0x0a000202,0xffffff00,0x0a000202,0x0a000202,3600};for(unsigned i=0;i<5;i++){v[at++]=kinds[i];v[at++]=4;ap_p32(v+at,values[i]);at+=4;}v[at++]=255;assert(at==body);ap_p32(r+30,0xffffffff);ap_p16(r+24,0);ap_p16(r+24,~ap_sum(r+14,20,0));ap_p16(r+34,67);ap_p16(r+36,68);
-  if(type==1 && (ap.case_id==70 || ap.case_id==71)){
+  bool group_dhcp=type==1 && (ap.case_id==70 || ap.case_id==71);
+#ifdef SRVROS_RTL8188CU_IP_TEST
+  group_dhcp|=bu_station_desktop_fixture;
+#endif
+  if(group_dhcp){
    memset(r,0xff,6);
    /* The synthetic M3 supplies a nonzero initial GTK replay counter. */
    if(ap.rx_pn<(1ull<<47))ap.rx_pn=1ull<<47;
@@ -450,6 +454,21 @@ static void bu_test_ip_rx(void) {
  }
  if(packet_ready) {
   size_t size=ap.length[ap.head];
+  if(bu_station_desktop_late_ack && ap.dhcp==2) {
+   /* Three rejected copies in the same USB aggregate before the valid GTK
+    * frame. Even the bad MIC has the correct PN; it must not consume it. */
+   const size_t span=(28+size+7)&~7u;
+   for(unsigned fault=0;fault<3;fault++) {
+    uint8_t *record=raw+actual;
+    memset(record,0,span);
+    record[0]=size+4;record[1]=(size+4)>>8;
+    memcpy(record+24,ap.response[ap.head],size);
+    if(fault==0)record[1]|=0x40;
+    if(fault==1)record[1]|=0x80;
+    if(fault==2)record[24+size-1]^=1;
+    actual+=span;
+   }
+  }
   memset(raw+actual,0,28+size);
   raw[actual]=size+4;raw[actual+1]=(size+4)>>8;
   memcpy(raw+actual+24,ap.response[ap.head],size);
@@ -552,12 +571,17 @@ static bool bu_test_desktop_running(void *context) {
  if((row.flags&SRV_WIFI_FAILED) && bu_station_desktop_late_ack) {
   const struct bu_station *sta=&bu_desktop.station;
   const struct net_dhcp_observation *dhcp=&bu_ip.probe.dhcp_observation;
+  const struct bu_dhcp_rx_trace *offer=&bu_ip.dhcp_rx[BU_DHCP_OFFER];
+  const struct bu_dhcp_rx_trace *late=&bu_ip.dhcp_rx[BU_DHCP_LATE];
   assert(sta->request_tx.usb && bu_ccx_acked(&sta->request_tx.radio) && sta->request_tx.depth==4 &&
          bu_ip.request_xid==ap.dhcp_xid && bu_ip.request_ordinal==2 &&
          !bu_ip.ack_waiting && bu_ip.ack_late==1 && !bu_ip.ack_wrong_xid &&
          bu_ip.first_ack_us>=sta->request_tx.completed_us &&
          dhcp->accepted_offer==1 && dhcp->request_queued==1 && !dhcp->accepted_ack &&
          !bu_ip.dhcp && !bu_desktop.worker && sta->leave && sta->keys_erased);
+  assert(offer->group_ethernet==1 && late->completions==1 && late->records==4 && late->group==4 &&
+         late->group_crc==1 && late->group_icv==1 && late->group_ccmp_reject==1 &&
+         !late->group_llc_reject && late->group_ethernet==1);
   return false;
  }
  if((row.flags&SRV_WIFI_CONNECTED) && (bu_test_desktop_commands&1)) {
@@ -566,6 +590,7 @@ static bool bu_test_desktop_running(void *context) {
          bu_ip.generation==row.generation && bu_desktop.station.keys.generation==row.generation &&
          ap.dhcp==2 && ap.dns==1);
   const struct bu_station *sta=&bu_desktop.station;
+  assert(bu_ip.dhcp_rx[BU_DHCP_OFFER].group_ethernet==1 && bu_ip.dhcp_rx[BU_DHCP_ACK].group_ethernet==1);
   assert(sta->m4_tx.usb && sta->discover_tx.usb && bu_ccx_acked(&sta->m4_tx.radio) &&
          bu_ccx_acked(&sta->discover_tx.radio) && sta->m4_tx.depth==4 && sta->discover_tx.depth==4 &&
          sta->discover_tx.tag==sta->m4_tx.tag+4 && sta->m4_tx.completed_us<=sta->discover_tx.submitted_us &&
@@ -1629,6 +1654,7 @@ int STACK5_TEST_MAIN(int argc,char **argv){
   if(bu_station_desktop_late_ack) {
    assert(!bu_desktop.connected && !bu_desktop.disconnected && bu_ip.retired);
    puts("rtl8822bu: PASS native Request radio ACK and late encrypted DHCP ACK preserved without installing a lease");
+   puts("rtl8822bu: PASS native group RX distinguishes USB CRC/ICV, CCMP MIC refusal, and good Ethernet in the late window");
    return 0;
   }
   assert(bu_desktop.connected==2 && bu_desktop.disconnected==2 &&

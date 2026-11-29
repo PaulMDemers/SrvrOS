@@ -363,6 +363,31 @@ static void bu_station_auth_air(struct bu_station *sta,const uint8_t *frame,size
     trace->ap_auth+=subtype==0xb0 && directed;
 }
 
+static bool bu_station_ap_data(const struct bu_station *sta,const uint8_t *frame,size_t size) {
+    return size>=24 && (frame[0]&0x0c)==0x08 && (frame[1]&0x43)==0x42 &&
+        bytes_equal(frame+10,sta->peer.bssid,6) &&
+        ((frame[4]&1) || bytes_equal(frame+4,sta->peer.station,6));
+}
+
+static void bu_station_dhcp_record(struct bu_rx *rx,uint32_t desc,uint32_t meta,
+    const uint8_t *frame,size_t length) {
+    struct bu_dhcp_rx_trace *t=rx->dhcp_trace;
+    bool c2h=(meta&(1u<<28))!=0,crc=(desc&0x4000)!=0,icv=(desc&0x8000)!=0;
+    t->records++;
+    t->c2h+=c2h;
+    t->crc+=crc;
+    t->icv+=icv;
+    if(c2h || length<4 || !bu_station_ap_data(rx->station,frame,length-4))return;
+    if(frame[4]&1) {
+        t->group++;
+        t->group_crc+=crc;
+        t->group_icv+=icv;
+        /* The rtw88 RX descriptor reports hardware decryption for a
+         * nonzero encryption type when SWDEC is clear. */
+        t->group_hw_decrypted+=(desc&(7u<<20)) && !(desc&(1u<<27));
+    } else t->directed++;
+}
+
 /* The current completion stays owned while a returned MPDU is in use. */
 static bool bu_station_next_frame(struct bu_rx *rx,const uint8_t **mpdu,size_t *size) {
     struct bu_auth_trace *auth=&rx->station->auth_trace;
@@ -377,9 +402,11 @@ static bool bu_station_next_frame(struct bu_rx *rx,const uint8_t **mpdu,size_t *
             size_t prefix=24+8*((desc>>16)&15)+((desc>>24)&3),length=desc&0x3fff;
             if(!length || prefix+length>actual-rx->frame_offset) {
                 if(auth->waiting)auth->bad_length++;
+                if(rx->dhcp_trace)rx->dhcp_trace->bad_length++;
                 break;
             }
             rx->frame_offset+=(prefix+length+7u)&~7u;
+            if(rx->dhcp_trace)bu_station_dhcp_record(rx,desc,meta,row+prefix,length);
             if(auth->waiting) {
                 auth->records++;
                 auth->crc+=(desc&0x4000)!=0;

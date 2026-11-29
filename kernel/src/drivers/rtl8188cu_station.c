@@ -83,11 +83,13 @@ size_t rtl_cu_data_tx(struct wpa2_ccmp *keys,uint64_t generation,const uint8_t *
     return mpdu+32+pad;
 }
 
-size_t rtl_cu_data_rx(struct wpa2_ccmp *keys,uint64_t generation,const uint8_t *frame,size_t size,
-                       uint8_t *plain,uint8_t *eth) {
+size_t rtl_cu_data_rx_observe(struct wpa2_ccmp *keys,uint64_t generation,const uint8_t *frame,size_t size,
+                              uint8_t *plain,uint8_t *eth,bool *authenticated) {
     static const uint8_t snap[]={0xaa,0xaa,3,0,0,0};
+    if(authenticated)*authenticated=false;
     if(size<48 || !(frame[1]&0x40))return 0;
     size_t n=wpa2_ccmp_open(keys,generation,frame,size,plain,WPA2_CCMP_DATA_MAX);
+    if(authenticated)*authenticated=n!=0;
     bool allowed=n>=8 && n<=RTL_CU_ETH_MAX-6 && equal(plain,snap,6) && ethernet_protocol(plain+6);
     if(allowed) {
         copy(eth,frame+4,6);
@@ -96,6 +98,11 @@ size_t rtl_cu_data_rx(struct wpa2_ccmp *keys,uint64_t generation,const uint8_t *
     }
     scrub(plain,n);
     return allowed?n+6:0;
+}
+
+size_t rtl_cu_data_rx(struct wpa2_ccmp *keys,uint64_t generation,const uint8_t *frame,size_t size,
+                       uint8_t *plain,uint8_t *eth) {
+    return rtl_cu_data_rx_observe(keys,generation,frame,size,plain,eth,NULL);
 }
 
 bool rtl_cu_station_identity(const struct rtl_cu_station_peer *p) {

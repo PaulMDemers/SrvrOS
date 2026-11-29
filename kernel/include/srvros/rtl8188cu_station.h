@@ -37,5 +37,8 @@ size_t rtl_cu_data_seal(struct wpa2_ccmp *,uint64_t,const uint8_t *,size_t,unsig
                         uint8_t *plain,uint8_t *mpdu,size_t capacity);
 size_t rtl_cu_data_tx(struct wpa2_ccmp *,uint64_t,const uint8_t *,size_t,unsigned,uint8_t *,uint8_t *);
 size_t rtl_cu_data_rx(struct wpa2_ccmp *,uint64_t,const uint8_t *,size_t,uint8_t *,uint8_t *);
+/* Optional receipt distinguishes a CCMP refusal from LLC decapsulation. */
+size_t rtl_cu_data_rx_observe(struct wpa2_ccmp *,uint64_t,const uint8_t *,size_t,
+    uint8_t *,uint8_t *,bool *authenticated);
 
 #endif

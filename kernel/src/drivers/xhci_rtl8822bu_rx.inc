@@ -77,12 +77,20 @@ struct bu_station {
     bool auth,assoc,m1,m2,m3,m4,leave,keys_erased,desktop;
 };
 
+struct bu_dhcp_rx_trace {
+    unsigned completions,records,bad_length,c2h,crc,icv;
+    unsigned group,directed,group_crc,group_icv,group_hw_decrypted;
+    unsigned group_ccmp_reject,group_llc_reject,group_ethernet;
+    unsigned directed_ccmp_reject,directed_llc_reject,directed_ethernet;
+};
+
 struct bu_rx {
     struct xhci_device *device;
     struct xhci_bulk_endpoint ep;
     struct bu_rx_security security;
     struct bu_rx_fifo fifo;
     struct bu_station *station;
+    struct bu_dhcp_rx_trace *dhcp_trace;
     uint8_t *buffer;
     uint64_t phys;
     uint32_t rf_grant_saved,rf_grant_mask;
