@@ -2173,6 +2173,31 @@ DNS and HTTP on the same Netgear before the cold run. Run record
 `build/bringup/pro112-rtl8822bu-desktop-rx-trace/run.json` binds the firmware,
 recovery, workspace and one-shot boot.
 
+Native session `session-00066170b11ea33f-00` completed one Demers2.4
+desktop connection through WPA2, DHCP, DNS, and HTTP 200, then cleanly
+disconnected. The next Connect associated and authorized again and
+accepted its DHCP Offer. The ASUS LAN and wireless Ethernet taps covered
+both attempts with zero recorder drops. Both show a broadcast DHCP ACK
+for the matching Request about 0.65 ms later at the wireless tap. SrvrOS
+accepted the first ACK and decoded one group-addressed protected data frame
+in that window. Both Requests completed USB OUT and received radio ACKs
+with all four 32 KiB bulk-IN requests queued.
+
+After the second Request, SrvrOS parsed three USB receives during DHCP and
+nine during the 556 ms follow-up. Neither window contained a protected
+group or directed data frame from the AP, and descriptor error counts
+were zero. The ACK did not reach software CCMP or DHCP. The remaining
+gap includes AP wireless transmission and Netgear MAC-to-USB receive.
+The preceding cold run showed the same symptom on the first Connect,
+so the evidence does not establish a reconnect-only defect.
+
+The failed second Connect erased keys, drained traffic and retired all
+409 USB receives across six ring wraps. The final exit snapshot and
+startup journal were verified, and all three hub adapters and all 776
+preexisting workspace files were preserved. The native logs, ASUS packet
+captures, station events and pairing report are archived under
+`evidence-9ec0b0399bb6460d`. The two-cycle desktop acceptance remains open.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
