@@ -5,6 +5,7 @@
 #include <srvros/x86_cache.h>
 #include <srvros/display_access.h>
 #include <srvros/display_present.h>
+#include <srvros/scanout_space.h>
 #include "intel_alias_ram.inc"
 
 #define EDP_VA (CAPTURE_VA + 0x180000)
@@ -17,7 +18,7 @@ static const uint32_t edp_pages[] = {
     0x64000, 0x6f000, 0x70000, 0x7f000, 0x130000,
     0x42000, 0x48000, 0x65000, 0x68000, 0xc2000, 0xc7000, 0xc8000, 0x138000
 };
-static const uint32_t edp_reader_pages[] = {0x43000, 0x71000, 0x72000};
+static const uint32_t edp_reader_pages[] = {0x43000, 0x71000, 0x72000, 0x42000};
 #define EDP_MMIO_PAGES (sizeof(edp_pages) / sizeof(edp_pages[0]) + sizeof(edp_reader_pages) / sizeof(edp_reader_pages[0]))
 
 struct edp_cycle_observation {
@@ -75,6 +76,7 @@ struct edp_live_census {
         unsigned blockers;
     } readers[2];
     unsigned reader_samples;
+    bool single_span;
 };
 
 enum edp_census_stop {
@@ -129,7 +131,7 @@ struct edp_adapter {
     uint32_t mmio_pages[EDP_MMIO_PAGES];
     unsigned mapped, smi, reason;
     bool pinned, map_fault, platform, well_requested, run_cycle, sample_readers;
-    bool decode_closed, pci_backing_check;
+    bool decode_closed, pci_backing_check, read_only;
     uint64_t cycle_epoch;
     const struct bdw_edp_source_image *image;
     /* Buffered while the display lease is held. Emitted from ordinary RAM
@@ -213,7 +215,7 @@ static bool edp_map_all(struct edp_adapter *a)
     unsigned pages = a->platform ? sizeof(edp_pages) / sizeof(edp_pages[0]) : EDP_BASELINE_PAGES;
     if (a->platform && !(a->flr && a->flr->exercise_pci))
         --pages; /* The final, read-only RC6 page belongs to the PCI hold. */
-    const unsigned count = a->sample_readers ? pages + sizeof(edp_reader_pages) / sizeof(edp_reader_pages[0]) : pages;
+    const unsigned count = a->sample_readers ? pages + (a->read_only ? 4 : 3) : pages;
     for (unsigned i = 0; i < count; ++i) {
         uint32_t page = i < pages ? edp_pages[i] : edp_reader_pages[i - pages];
         uint64_t va = EDP_VA + 4096ull * i;
@@ -223,10 +225,10 @@ static bool edp_map_all(struct edp_adapter *a)
             vmm_virt_to_phys_in_space(a->backing.common.cr3, va, &existing))
             return false;
         uint64_t flags = VMM_PAGE_NO_EXECUTE | VMM_PAGE_CACHE_DISABLE;
-        if (page == 0x44000 || page == 0x60000 || (a->platform && page == 0x45000) ||
+        if (!a->read_only && (page == 0x44000 || page == 0x60000 || (a->platform && page == 0x45000) ||
             (a->run_cycle && (page == 0x46000 || page == 0x64000 || page == 0x6f000 ||
                               page == 0x70000 || page == 0x7f000 || page == 0xc7000)) ||
-            (a->flr && a->flr->exercise_pwm && page == 0xc8000))
+            (a->flr && a->flr->exercise_pwm && page == 0xc8000)))
             flags |= VMM_PAGE_WRITABLE;
         if (!vmm_map_page_in_space(a->backing.common.cr3, va, physical, flags)) {
             a->map_fault = vmm_virt_to_phys_in_space(a->backing.common.cr3, va, &existing);
@@ -988,9 +990,10 @@ static bool edp_live_guard_step(struct edp_adapter *a, struct edp_live_census *l
     if (!live->guard_stage) {
         const struct vmm_physical_span spans[] = {
             {live->physical,EDP_SCANOUT_PAGES},
-            {live->physical + EDP_SCANOUT_PAGES * 4096ull,EDP_SCANOUT_PAGES},
+            live->single_span ? (struct vmm_physical_span){live->first_pte & ~4095ull,BDW_EDP_BACKING_PAGES}
+                             : (struct vmm_physical_span){live->physical + EDP_SCANOUT_PAGES * 4096ull,EDP_SCANOUT_PAGES},
         };
-        const struct vmm_physical_span aperture = {live->aperture,2 * EDP_SCANOUT_PAGES};
+        const struct vmm_physical_span aperture = {live->aperture,(live->single_span ? 1 : 2) * EDP_SCANOUT_PAGES};
         ok = vmm_reserved_guard_begin_aperture(&live->cpu_guard,a->backing.common.cr3,spans,2,
                   cache.cpu.physical_bits,ram.ranges,ram.count,aperture,&inventory,&detail);
     } else if (live->guard_stage == 1) {
@@ -1103,17 +1106,9 @@ static void edp_live_scan_table(struct edp_adapter *a, struct edp_live_census *l
 
 /* Survey the whole table with the original display live and deny both CPU
  * access paths to the candidate pages. No candidate PTE or RAM store. */
-static void edp_live_ggtt_census(struct edp_adapter *a, struct edp_live_census *live, uint64_t original)
+static bool edp_live_geometry(struct edp_adapter *a, struct edp_live_census *live)
 {
-    struct edp_dark_census *c = &live->survey;
     const struct pci_device *gpu = a->backing.common.gpu;
-    c->begin = c->end = now(a);
-    if (!c->begin) return;
-    c->command = pci_read_config32(gpu,0x04);
-    c->stop = EDP_CENSUS_OWNER;
-    if (!edp_live_census_owner(a,c->command) || !edp_read(a,0x70040,&live->frame[0])) return;
-
-    c->stop = EDP_CENSUS_GEOMETRY;
     uint64_t aperture, bytes;
     uint64_t raw = pci_read_config32(gpu,0x18) | ((uint64_t)pci_read_config32(gpu,0x1c) << 32);
     if (result.mmio_base != 0xc0000000u || backing.ggtt_bytes != EDP_GPU_GGTT_BYTES ||
@@ -1121,10 +1116,24 @@ static void edp_live_ggtt_census(struct edp_adapter *a, struct edp_live_census *
         (backing.pte[0] & ~4095ull) + EDP_SCANOUT_END * 4096ull > backing.stolen_end ||
         backing.sample[1].fence[0] != 0x021ff02f00000001ull ||
         !intel_ggtt_aperture(pci_read_config8(gpu,0x62),raw,&aperture,&bytes) ||
-        aperture != 0xb0000000u || bytes != EDP_CENSUS_END * 4096ull) return;
+        aperture != 0xb0000000u || bytes != EDP_CENSUS_END * 4096ull) return false;
     live->first_pte = backing.pte[0];
     live->physical = (live->first_pte & ~4095ull) + EDP_SCANOUT_FIRST * 4096ull;
     live->aperture = aperture + EDP_SCANOUT_FIRST * 4096ull;
+    return true;
+}
+
+static void edp_live_ggtt_census(struct edp_adapter *a, struct edp_live_census *live, uint64_t original)
+{
+    struct edp_dark_census *c = &live->survey;
+    c->begin = c->end = now(a);
+    if (!c->begin) return;
+    c->command = pci_read_config32(a->backing.common.gpu,0x04);
+    c->stop = EDP_CENSUS_OWNER;
+    if (!edp_live_census_owner(a,c->command) || !edp_read(a,0x70040,&live->frame[0])) return;
+
+    c->stop = EDP_CENSUS_GEOMETRY;
+    if (!edp_live_geometry(a,live)) return;
 
     c->stop = EDP_CENSUS_CPU_GUARD;
     if (!edp_live_guard_step(a,live)) return;
@@ -1148,6 +1157,116 @@ static void edp_live_ggtt_census(struct edp_adapter *a, struct edp_live_census *
         c->complete = false;
         c->stop = EDP_CENSUS_CLOCK;
     }
+}
+
+/* This lifetime only holds a software reservation. All translation and
+ * display mappings are read-only, and no device-drain command is issued. */
+static bool edp_span_reread(struct edp_adapter *a, struct edp_live_census *live,
+                            unsigned *reads)
+{
+    struct edp_dark_census window = {0};
+    for (unsigned slot = EDP_SCANOUT_FIRST; slot < EDP_SCANOUT_FIRST + EDP_SCANOUT_PAGES;) {
+        uint32_t offset = 0x800000u + slot * 8u;
+        if (!edp_live_census_clock(a,&live->survey) ||
+            !edp_live_census_owner(a,live->survey.command)) return false;
+        bool ok = !edp_census_map(a,offset & ~4095u,&window);
+        if (!a->backing.mapped) return false;
+        do {
+            uint64_t word;
+            ok = ok && edp_read_pair(a,offset,&word) && word == live->first_pte + slot * 4096ull;
+            if (!ok) break;
+            ++*reads;
+            ++slot;
+            offset += 8;
+        } while ((offset & 4095u) && slot < EDP_SCANOUT_FIRST + EDP_SCANOUT_PAGES);
+        if (!edp_unmap_backing(a) || !ok) return false;
+    }
+    return true;
+}
+
+bool intel_edp_span_handoff_probe(bool *retained)
+{
+    static struct edp_live_census live = {.single_span = true};
+    static struct scanout_interval loan;
+    struct edp_adapter *a = &edp_session;
+    struct edp_dark_census *c = &live.survey;
+    const struct scanout_space_range range = {EDP_SCANOUT_FIRST,EDP_SCANOUT_PAGES};
+    const uint64_t aperture = 0xb0000000u, bytes = EDP_CENSUS_END * 4096ull;
+    const uint64_t fence = 0x2200000u;
+    uint64_t original = 0;
+    uint32_t fuse[2] = {0}, pci_af[2] = {0}, smi_end = 0;
+    unsigned stop = 1, reread = 0;
+    bool acquired = false, blocked = false, returned = false;
+    *retained = false;
+    *a = (struct edp_adapter){.read_only = true, .platform = true, .sample_readers = true};
+    if (!edp_smi_supported() || !trial_adapter(&a->backing)) goto report;
+    stop = 2;
+    if (!console_sync() || !display_access_acquire(EDP_LEASE,&a->lease)) goto report;
+    acquired = true;
+    a->smi = edp_smi();
+    a->pinned = display_access_pin(&a->lease);
+    stop = 3;
+    if (!a->pinned || !edp_map_all(a)) goto close;
+
+    stop = 4;
+    c->begin = c->end = now(a);
+    c->command = pci_read_config32(a->backing.common.gpu,4);
+    if (!c->begin || !edp_live_census_owner(a,c->command) || !edp_live_geometry(a,&live) ||
+        !edp_check_backing(a,&original)) goto close;
+    stop = 5;
+    if (!scanout_interval_protect_boot_framebuffer(result.mmio_base,aperture,bytes,fence) ||
+        !scanout_interval_claim(&loan,result.mmio_base,aperture,bytes,fence,range)) goto close;
+    struct scanout_interval peer = {0};
+    blocked = !scanout_interval_claim(&peer,result.mmio_base,aperture,bytes,fence,range);
+    if (!blocked) {
+        scanout_interval_release(&peer);
+        goto close;
+    }
+    stop = 6;
+    if (!edp_live_guard_step(a,&live)) goto close;
+    stop = 7;
+    pci_af[0] = pci_read_config32(a->backing.common.gpu,0xa8);
+    if (pci_af[0] == UINT32_MAX || !edp_read(a,0x42014,&fuse[0]) || fuse[0] == UINT32_MAX ||
+        !edp_read(a,0x70040,&live.frame[0]) || !edp_live_readers(a,&live)) goto close;
+    stop = 8;
+    edp_live_scan_table(a,&live,original);
+    if (!c->complete) goto close;
+    stop = 9;
+    if (live.spans.matches[0] != EDP_SCANOUT_PAGES || live.spans.outside_aliases[0]) goto close;
+    stop = 10;
+    if (!edp_span_reread(a,&live,&reread)) goto close;
+    stop = 11;
+    pci_af[1] = pci_read_config32(a->backing.common.gpu,0xa8);
+    if (!edp_read(a,0x42014,&fuse[1]) || fuse[0] != fuse[1] || pci_af[0] != pci_af[1] ||
+        !edp_live_readers(a,&live) || live.readers[0].blockers || live.readers[1].blockers ||
+        __builtin_memcmp(&live.readers[0].raw,&live.readers[1].raw,sizeof(live.readers[0].raw)) ||
+        !scanout_interval_held(&loan,result.mmio_base,aperture,bytes,fence,range)) goto close;
+    stop = 0;
+close:
+    smi_end = edp_smi();
+    if (live.guard_stage && !a->map_fault && !a->backing.mapped && edp_live_guard_step(a,&live))
+        (void)edp_live_guard_step(a,&live);
+    if (blocked && live.guard_stage != 1 && live.guard_stage != 2 && !a->map_fault && !a->backing.mapped) {
+        scanout_interval_release(&loan);
+        returned = !scanout_interval_held(&loan,result.mmio_base,aperture,bytes,fence,range);
+    } else if (!blocked) {
+        scanout_interval_release(&loan);
+    }
+    *retained = live.guard_stage == 1 || live.guard_stage == 2 || (blocked && !returned) ||
+                a->map_fault || a->backing.mapped || trial_mapping_fault || !edp_unmap_all(a) ||
+                (a->pinned && !display_access_unpin(&a->lease)) || !display_access_release(&a->lease,true);
+    if (!stop && (*retained || smi_end != a->smi || !edp_live_census_clock(a,c))) stop = 12;
+report:
+    console_printf("intel-edp-span-handoff: v=1 slot=%u pages=%u physical=%x aperture=%x original=%x hash=%x stop=%u survey_stop=%u entries=%u maps=%u retired_maps=%u matches=%u aliases=%u reread=%u guard=%u reason=%u readers=%u reader_flags=%x command=%x af0=%x af1=%x fuse0=%x fuse1=%x frame0=%u frame1=%u smi0=%u smi1=%u begin=%u end=%u acquired=%u pinned=%u blocked=%u returned=%u retained=%u gpu_writes=0 candidate_writes=0 authority=0\n",
+        (uint64_t)range.first,(uint64_t)range.pages,live.physical,live.aperture,live.first_pte,live.backing,
+        (uint64_t)stop,(uint64_t)c->stop,(uint64_t)c->entries,(uint64_t)c->maps,(uint64_t)c->retired,
+        (uint64_t)live.spans.matches[0],(uint64_t)live.spans.outside_aliases[0],(uint64_t)reread,
+        (uint64_t)live.guard_stage,(uint64_t)live.guard_reason,(uint64_t)live.reader_samples,
+        (uint64_t)(live.readers[0].blockers | live.readers[1].blockers),(uint64_t)c->command,
+        (uint64_t)pci_af[0],(uint64_t)pci_af[1],(uint64_t)fuse[0],(uint64_t)fuse[1],
+        (uint64_t)live.frame[0],(uint64_t)live.frame[1],(uint64_t)a->smi,(uint64_t)smi_end,c->begin,c->end,
+        (uint64_t)acquired,(uint64_t)a->pinned,(uint64_t)blocked,(uint64_t)returned,(uint64_t)*retained);
+    return stop == 0;
 }
 
 static bool edp_pci_hold_backing(void *context)

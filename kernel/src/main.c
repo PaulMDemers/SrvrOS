@@ -1008,7 +1008,17 @@ void kmain(void) {
             bool dma_ok=intel_dma_probe_report();sampled=sampled && dma_ok;
             bool cache_ok=intel_cache_probe_report();sampled=sampled && cache_ok;
 #ifdef SRVROS_INTEL_EDP_BASELINE
-            if (cmdline_has_token(cmdline, "srvros.intel-edp-baseline=on")) {
+            if (cmdline_has_token(cmdline, "srvros.intel-edp-handoff=one")) {
+                console_write("intel-edp-span-handoff: checking one existing 6 MiB mapping while the original panel stays on. No GPU writes. Automatic, volume 1%.\n"
+                              "intel-edp-span-handoff: saved outcomes return to Ubuntu. If unchanged 60s, photograph and restart manually.\n");
+                if (edp_span_handoff_recipe(cmdline) && started && workspace_log_pause()) {
+                    bool handoff_ok = intel_edp_span_handoff_probe(&edp_retained);
+                    sampled = sampled && cache_ok && handoff_ok;
+                } else {
+                    console_write("intel-edp-baseline: checkpoint unavailable; no trial\n");
+                    sampled = false;
+                }
+            } else if (cmdline_has_token(cmdline, "srvros.intel-edp-baseline=on")) {
                 bool display_cycle = cmdline_has_token(cmdline, "srvros.intel-edp-cycle=on");
                 bool dark_well = display_cycle && cmdline_has_token(cmdline, "srvros.intel-edp-flr=dark-well");
                 bool pci_hold = display_cycle && cmdline_has_token(cmdline, "srvros.intel-edp-flr=pci-hold");

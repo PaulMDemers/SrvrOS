@@ -18,6 +18,14 @@ int main(void) {
     assert(edp_live_ggtt_recipe(live) && !edp_pci_hold_recipe(live) && !boot_system_init(live, true));
     assert(!spawns && !reapers && !waits && !clocks);
 
+    const char *handoff = "srvros.storage=ram srvros.workspace-volume=37d8c5d0"
+        " srvros.desktop-release=0123456789abcdef srvros.capture=intel-display"
+        " srvros.intel-backing=read-only srvros.intel-cache=read-only srvros.intel-edp-baseline=on"
+        " srvros.intel-edp-handoff=one srvros.capture-failure=reboot";
+    reset();
+    assert(edp_span_handoff_recipe(handoff) && !edp_live_ggtt_recipe(handoff) && !boot_system_init(handoff, true));
+    assert(!spawns && !reapers && !waits && !clocks);
+
     char bad[512];
     for (const char *start = recipe; *start;) {
         const char *end = strchr(start, ' ');
@@ -29,6 +37,8 @@ int main(void) {
         start = *end ? end + 1 : end;
     }
     snprintf(bad, sizeof bad, "%s srvros.audio=hda", recipe);
+    normal(bad);
+    snprintf(bad, sizeof bad, "%s srvros.audio=hda", handoff);
     normal(bad);
     snprintf(bad, sizeof bad, "%s srvros.intel-edp-cycle=on", live);
     normal(bad);

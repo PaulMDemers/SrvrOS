@@ -11,6 +11,7 @@ DARK_WELL_PROFILE = "intel-edp-dark-well-v1"
 PCI_HOLD_PROFILE = "intel-edp-pci-hold-v1"
 DARK_PWM_PROFILE = "intel-edp-dark-pwm-v1"
 DARK_PPS_PROFILE = "intel-edp-dark-pps-v1"
+SPAN_HANDOFF_PROFILE = "intel-edp-span-handoff-v1"
 PREFIX = "ram-usb-v1-intel-edp-baseline-"
 SUMMARY = "intel-edp-baseline"
 SCHEMAS = {
@@ -43,6 +44,10 @@ SCHEMAS = {
     "intel-edp-live-ggtt": ("v first end_slot complete entries empty first_empty zero_start zero_pages "
                             "framebuffer_aliases maps retired begin_us end_us command stop frame0 frame1 backing pte_writes"),
     "intel-edp-cpu-guard": "v stage reason aperture physical pages tables0 tables1 tables2",
+    "intel-edp-span-handoff": ("v slot pages physical aperture original hash stop survey_stop entries maps retired_maps "
+                              "matches aliases reread guard reason readers reader_flags command af0 af1 fuse0 fuse1 "
+                              "frame0 frame1 smi0 smi1 begin end acquired pinned blocked returned retained "
+                              "gpu_writes candidate_writes authority"),
     "intel-edp-reader-sample": "v n begin end fences blockers vga fbc fbc_status ddi psr psr_status trans",
     "intel-edp-reader-pipe": "v n pipe primary cursor sprite left live_left",
     "intel-edp-reopen": "v seq check at ok read got want",
@@ -62,7 +67,8 @@ SCANOUT_PAGES = 1536
 LIVE_GGTT_V2 = "first_pte span0 span1 matches0 matches1 aliases0 aliases1".split()
 
 
-def recipe(command, *, cycle=False, flr=False, dark_well=False, pci_hold=False, dark_pwm=False, dark_pps=False):
+def recipe(command, *, cycle=False, flr=False, dark_well=False, pci_hold=False, dark_pwm=False, dark_pps=False,
+           handoff=False):
     flr = flr or dark_well or pci_hold or dark_pwm or dark_pps
     cycle = cycle or flr
     subtest = ("dark-pps" if dark_pps else "dark-pwm" if dark_pwm else "pci-hold" if pci_hold else
@@ -74,6 +80,7 @@ def recipe(command, *, cycle=False, flr=False, dark_well=False, pci_hold=False, 
         r"srvros.intel-edp-baseline=on" +
         (r" srvros.intel-edp-cycle=on" if cycle else "") +
         (r" srvros.intel-edp-flr=" + subtest if flr else "") +
+        (r" srvros.intel-edp-handoff=one" if handoff else "") +
         r" srvros.capture-failure=reboot", command)
     if not match:
         raise ValueError("Invalid eDP baseline recipe")
@@ -668,10 +675,67 @@ def pps_result(rows, *, native, display, panel_off):
     return s
 
 
-def result(text, *, native=True, cycle=False, flr=False, dark_well=False, pci_hold=False, dark_pwm=False, dark_pps=False):
+def span_handoff_result(text, rows, *, native):
+    reports = rows.pop("intel-edp-span-handoff")
+    if len(reports) != 1 or any(rows.values()):
+        raise ValueError("Missing or mixed single-span handoff receipt")
+    s, = reports
+    steps = ("complete", "identity", "display-lease", "readonly-mmio", "geometry-and-backing", "reservation",
+             "cpu-guard", "opening-sample", "full-ggtt-survey", "candidate-layout", "candidate-reread",
+             "closing-sample", "retirement")
+    booleans = ("acquired", "pinned", "blocked", "returned", "retained")
+    complete = s["stop"] == 0
+    if ((s["slot"], s["pages"]) != (SCANOUT_SPANS[0], SCANOUT_PAGES) or s["stop"] >= len(steps) or
+            s["gpu_writes"] or s["candidate_writes"] or s["authority"] or any(s[k] > 1 for k in booleans) or
+            s["returned"] > s["blocked"] or s["blocked"] > s["pinned"] or s["pinned"] > s["acquired"] or
+            (s["guard"] in (1, 2) and not s["retained"]) or s["guard"] > 3 or s["reason"] > 15 or
+            s["survey_stop"] > 10 or not 0 <= s["maps"] - s["retired_maps"] <= 1 or
+            (s["maps"] != s["retired_maps"] and not s["retained"]) or
+            not 0 <= s["entries"] <= 512 * s["maps"] <= 1048576 or
+            s["matches"] > min(SCANOUT_PAGES, max(0, s["entries"] - s["slot"])) or
+            s["matches"] + s["aliases"] > s["entries"] or s["reread"] > SCANOUT_PAGES or
+            s["readers"] > 2 or s["reader_flags"] > 63 or s["end"] < s["begin"] or
+            (s["guard"] and not (s["blocked"] and s["original"])) or
+            any(s[k] >= 1 << 32 for k in ("command", "af0", "af1", "fuse0", "fuse1", "frame0", "frame1", "smi0", "smi1")) or
+            (not native and (s["stop"] != 1 or any(v for k, v in s.items() if k not in ("v", "slot", "pages", "stop"))))):
+        raise ValueError("Invalid single-span handoff coverage")
+    if s["original"]:
+        backing = backing_result(text)
+        b = backing["summary"] if backing and backing["observation_complete"] else None
+        offset = s["slot"] * 4096
+        if (not b or b["ggtt_bytes"] != 0x800000 or s["original"] != b["stolen_base"] + 4097 or
+                s["physical"] != (s["original"] & ~4095) + offset or s["aperture"] != 0xb0000000 + offset or
+                s["physical"] + s["pages"] * 4096 > b["stolen_end"]):
+            raise ValueError("Single-span receipt detached from boot backing")
+    elif s["physical"] or s["aperture"]:
+        raise ValueError("Single-span receipt has no original PTE")
+    frames = (s["frame1"] - s["frame0"]) & 0xffffffff
+    if complete and (not native or not s["pinned"] or not s["returned"] or s["retained"] or s["guard"] != 3 or
+                     s["reason"] or s["survey_stop"] or s["entries"] != 1048576 or not s["hash"] or
+                     s["matches"] != SCANOUT_PAGES or s["aliases"] or s["reread"] != SCANOUT_PAGES or
+                     s["readers"] != 2 or s["reader_flags"] or s["command"] & 65535 != 7 or
+                     s["smi0"] != s["smi1"] or s["af0"] != s["af1"] or s["fuse0"] != s["fuse1"] or
+                     s["af0"] == 0xffffffff or s["fuse0"] == 0xffffffff or not 0 < frames <= 240 or
+                     not 0 < s["end"] - s["begin"] < 2000000):
+        raise ValueError("Incomplete single-span handoff lifetime")
+    if ("laptop-capture: completed=yes" in text.splitlines()) != complete:
+        raise ValueError("Single-span handoff terminal mismatch")
+    return dict(version=1, complete=complete, diagnostic_complete=complete, native_complete=False,
+                retained=bool(s["retained"]), span_handoff=dict(raw=s, stop=steps[s["stop"]],
+                    frame_delta=frames if complete else None, software_loan_complete=complete,
+                    gpu_accesses_drained=False, firmware_excluded=False, display_proxy_excluded=False,
+                    write_authority=False))
+
+
+def result(text, *, native=True, cycle=False, flr=False, dark_well=False, pci_hold=False, dark_pwm=False,
+           dark_pps=False, handoff=False):
     flr = flr or dark_well or pci_hold or dark_pwm or dark_pps
     cycle = cycle or flr
     rows = rows_of(text)
+    if handoff:
+        return span_handoff_result(text, rows, native=native)
+    if rows.pop("intel-edp-span-handoff"):
+        raise ValueError("Unexpected single-span handoff for baseline")
     summaries = rows[SUMMARY]
     windows = rows["intel-edp-window"]
     poll = rows["intel-edp-poll"]
@@ -845,13 +909,14 @@ def result(text, *, native=True, cycle=False, flr=False, dark_well=False, pci_ho
 
 
 def checkpoint(pre, text, native=False, *, cycle=False, flr=False, dark_well=False, pci_hold=False, dark_pwm=False,
-               dark_pps=False):
+               dark_pps=False, handoff=False):
     boot = "laptop-capture: boot options="
     a = [line[len(boot):] for line in pre.splitlines() if line.startswith(boot)]
     b = [line[len(boot):] for line in text.splitlines() if line.startswith(boot)]
     if len(a) != 1 or a != b or any(rows_of(pre).values()):
         raise ValueError("Invalid eDP baseline preflight checkpoint")
-    mode = dict(cycle=cycle, flr=flr, dark_well=dark_well, pci_hold=pci_hold, dark_pwm=dark_pwm, dark_pps=dark_pps)
+    mode = dict(cycle=cycle, flr=flr, dark_well=dark_well, pci_hold=pci_hold, dark_pwm=dark_pwm,
+                dark_pps=dark_pps, handoff=handoff)
     recipe(a[0], **mode)
     prefixes = ("intel-display-", "intel-backing-", "intel-cache-")
     original = [line for line in pre.splitlines() if line.startswith(prefixes)]

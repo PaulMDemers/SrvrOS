@@ -1346,6 +1346,15 @@ passed the missing workspace and both missing ACPI protocol cases. Version
 2 keeps virtual hardware classified as unsupported and requires matching
 pre-reopen and post-reopen PTE and plane samples for diagnostic completion.
 
+The single-buffer no-write handoff starts from `08d6658c` with main
+`b062ba18` and the independent Haswell branch in PR 567 at `d9bbaaee`
+reviewed. It covers the Air eDP adapter, exact boot recipe and USB collector.
+The profile reserves only the first existing 6 MiB mapping at slot 12352,
+pins the inherited surface and records which checks complete across a
+read-only software loan. It requires the native framebuffer, VMM guard and
+live GGTT census. All GPU accesses in the trial are reads and the hardware
+ownership fields remain unset.
+
 Release `7508b67b55c47747` returned to GRUB on the Air. The offline USB
 check passed and found zero new sessions. The same release failed to reach
 SrvrOS in OVMF using this Air's installed Ubuntu shim and GRUB. The repaired

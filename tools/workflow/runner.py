@@ -63,14 +63,17 @@ from intel_edp_baseline import DARK_WELL_PROFILE as EDP_DARK_WELL, FLR_PREFLIGHT
 from intel_edp_baseline import PCI_HOLD_PROFILE as EDP_PCI_HOLD
 from intel_edp_baseline import DARK_PWM_PROFILE as EDP_DARK_PWM
 from intel_edp_baseline import DARK_PPS_PROFILE as EDP_DARK_PPS
+from intel_edp_baseline import SPAN_HANDOFF_PROFILE as EDP_SPAN_HANDOFF
 
-EDP_PROFILES = (EDP_BASELINE, EDP_CYCLE, EDP_FLR, EDP_DARK_WELL, EDP_PCI_HOLD, EDP_DARK_PWM, EDP_DARK_PPS)
+EDP_PROFILES = (EDP_BASELINE, EDP_CYCLE, EDP_FLR, EDP_DARK_WELL, EDP_PCI_HOLD, EDP_DARK_PWM, EDP_DARK_PPS,
+                EDP_SPAN_HANDOFF)
 
 from workflow.prepare_gam import PROFILE as PREPARE_GAM
 
 PROFILES = {PREPARE_GAM:'--intel-engine-prepare', SUBMISSION_GUARD:'--intel-submission-guard', FIRMWARE_IMPORT:'--intel-firmware-import', PRIVATE_RANGE:'--intel-private-range', SCANOUT_APERTURE:'--intel-scanout-range', EDP_BASELINE:'--intel-edp-baseline', EDP_CYCLE:'--intel-edp-cycle', EDP_FLR:'--intel-edp-flr-preflight',
             EDP_DARK_WELL:'--intel-edp-dark-well', EDP_PCI_HOLD:'--intel-edp-pci-hold', EDP_DARK_PWM:'--intel-edp-dark-pwm', EDP_DARK_PPS:'--intel-edp-dark-pps','intel-gt-flush-v59':'--intel-gt-flush','intel-gt-aux-v58':'--intel-gt-aux','intel-gt-primary-v57':'--intel-gt-primary','intel-gt-range-v56':'--intel-gt-range','intel-stolen-v55':'--intel-stolen-capture','intel-stolen-v54':'--intel-stolen-capture','intel-stolen-v53':'--intel-stolen-capture','intel-stolen-v52':'--intel-stolen-capture','intel-stolen-v51':'--intel-stolen-capture','intel-stolen-v50':'--intel-stolen-capture','intel-stolen-v49':'--intel-stolen-capture','intel-stolen-v48':'--intel-stolen-capture','intel-stolen-v47':'--intel-stolen-capture','intel-bcs-context-v46':'--intel-bcs-context','intel-gt-arena-v45':'--intel-gt-arena','intel-gt-memory-v44':'--intel-gt-memory','intel-gt-practical-v43':'--intel-gt-bootstrap-practical','intel-gt-seconds-v42':'--intel-gt-bootstrap-seconds','intel-gt-bootstrap-v41':'--intel-gt-bootstrap','intel-gt-bootstrap-v40':'--intel-gt-bootstrap','intel-gt-bootstrap-v39':'--intel-gt-bootstrap','intel-source-audit-v35': '--intel-source-audit', 'intel-vtd-drain-v36': '--intel-vtd-drain', 'intel-ggtt-invalidate-v36':'--intel-ggtt-invalidate','intel-command-memory-v37':'--intel-command-memory','intel-command-ownership-v38':'--intel-command-ownership'}
 VTD_FIXTURE = 'build/device-fixtures/macbookair7-2-dmar.bin'
+PROFILES[EDP_SPAN_HANDOFF] = '--intel-edp-span-handoff'
 
 
 def trial_parsers(name):
@@ -81,9 +84,9 @@ def trial_parsers(name):
     if name in EDP_PROFILES:
         from functools import partial
         from intel_edp_baseline import recipe, result, checkpoint
-        return tuple(partial(parser, cycle=name != EDP_BASELINE, flr=name == EDP_FLR, dark_well=name == EDP_DARK_WELL,
+        return tuple(partial(parser, cycle=name not in (EDP_BASELINE, EDP_SPAN_HANDOFF), flr=name == EDP_FLR, dark_well=name == EDP_DARK_WELL,
                              pci_hold=name == EDP_PCI_HOLD, dark_pwm=name == EDP_DARK_PWM,
-                             dark_pps=name == EDP_DARK_PPS)
+                             dark_pps=name == EDP_DARK_PPS, handoff=name == EDP_SPAN_HANDOFF)
                      for parser in (recipe, result, checkpoint))
     def exact_bootstrap(text,version):
         from intel_gt_bootstrap import bootstrap_result
@@ -142,7 +145,7 @@ def profile(repo, name='intel-source-audit-v35'):
         return jobs(dependencies)
     if name in EDP_PROFILES:
         from workflow.edp_baseline import jobs
-        return jobs(dependencies, guarded=name == EDP_BASELINE)
+        return jobs(dependencies, guarded=name in (EDP_BASELINE, EDP_SPAN_HANDOFF))
     if name in STOLEN_WIRES:
         from workflow.stolen_scanout import jobs
         return jobs(dependencies, aperture=(name in (SCANOUT_APERTURE,PRIVATE_RANGE,FIRMWARE_IMPORT,SUBMISSION_GUARD)))
@@ -358,6 +361,8 @@ class Runner:
             _table((self.repo / VTD_FIXTURE).read_bytes())
         if trial_profile in (*STOLEN_WIRES,'intel-gt-bootstrap-v39','intel-gt-bootstrap-v40','intel-gt-bootstrap-v41','intel-gt-seconds-v42','intel-gt-practical-v43','intel-gt-memory-v44','intel-gt-arena-v45','intel-bcs-context-v46','intel-gt-range-v56','intel-gt-primary-v57','intel-gt-aux-v58','intel-gt-flush-v59') and config['model'] != 'MacBookAir7,2':
             raise ValueError('Full-GT bootstrap requires this independently captured Air7,2 profile')
+        if trial_profile == EDP_SPAN_HANDOFF and config['model'] != 'MacBookAir7,2':
+            raise ValueError('The single-span handoff requires its captured Air7,2 profile')
         jobs = jobs or profile(self.repo, trial_profile)
         for level in ('development', 'qualification'):
             names = set()
@@ -929,6 +934,7 @@ class Runner:
         if manifest['profile'] in EDP_PROFILES:
             display_cycle = report['native'].get('display_cycle')
             result_status = {EDP_BASELINE: 'EDP_PHY_CRC_BASELINE_COMPLETE',
+                             EDP_SPAN_HANDOFF: 'EDP_SPAN_SOFTWARE_LOAN_COMPLETE',
                              EDP_CYCLE: 'EDP_DISPLAY_CYCLE_COMPLETE',
                              EDP_FLR: 'EDP_FLR_PREFLIGHT_COMPLETE',
                              EDP_DARK_WELL: 'EDP_DARK_WELL_COMPLETE',
@@ -972,10 +978,13 @@ class Runner:
                 record['pwm'] = report['native']['pwm']
             if 'pps' in report['native']:
                 record['pps'] = report['native']['pps']
+            if 'span_handoff' in report['native']:
+                record['span_handoff'] = report['native']['span_handoff']
             atomic(directory/'diagnostic.json', record)
             report.update(status=record['status'])
             atomic(directory/'report.json', report)
             status = {EDP_BASELINE: 'inherited PHY/backing/CRC baseline observed',
+                      EDP_SPAN_HANDOFF: 'one read-only software loan returned; device ownership pending',
                       EDP_CYCLE: 'isolated native display cycle observed',
                       EDP_FLR: 'framebuffer copy and PCI state verified across dark handoff',
                       EDP_DARK_WELL: 'display well request reclaimed at the dark handoff',

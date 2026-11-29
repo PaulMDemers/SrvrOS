@@ -20,6 +20,17 @@ Hardware command submission and PTE replacement require separate qualification.
 The native writer still requires exclusive submission, cache retirement and
 exclusion of both wireless-display sources.
 
+The Air7,2 `intel-edp-span-handoff-v1` profile selects one existing 6 MiB
+mapping at slot 12352. It pins the original framebuffer and fetch tail
+before user services start. It refuses a competing software reservation,
+checks CPU alias exclusion, sweeps all 1,048,576 GGTT entries and rereads
+the 1,536 selected translations before returning the reservation. The USB
+exit log records the first failed check, PCI AF and wireless-display strap
+endpoints, original frame progress, guard retirement and zero GPU stores.
+GPU drain and continuing firmware or display-proxy exclusion remain
+unverified. The silent one-shot profile returns to Ubuntu after a saved,
+clean unmount whenever the software guard was retired safely.
+
 The Air7,2 `intel-firmware-import-v1` profile selects `--intel-firmware-import`.
 It imports both classified firmware buffers as a permanent GPU-address reservation
 and borrows slot 8704 under the existing CPU and display guard. The receipt

@@ -10,7 +10,8 @@ from unittest.mock import patch
 from hardware_boot import EDP_CONFIGS, limine_config
 from hardware_boot_smoke import intel_probe_cpu_args, intel_probe_profile
 from intel_edp_baseline import (PREFIX, candidate_result, checkpoint, dark_census_result, dark_rc6_result,
-                                live_ggtt_result, live_readers_result, pci_reopen_result, recipe, result, rows_of)
+                                live_ggtt_result, live_readers_result, pci_reopen_result, recipe, result, rows_of,
+                                SCHEMAS, SPAN_HANDOFF_PROFILE)
 
 ROOT = Path(__file__).resolve().parent.parent
 RELEASE = "1" * 16
@@ -49,6 +50,42 @@ def packet(positive, patterned=False):
 
 
 class EdpBaseline(unittest.TestCase):
+    def test_single_span_handoff_receipt(self):
+        from workflow.runner import trial_parsers
+        parse_recipe, parse, verify = trial_parsers(SPAN_HANDOFF_PROFILE)
+        config = limine_config(RELEASE, EDP_CONFIGS[-1] + 'laptop-probe-' + VOLUME + '-auto-return')
+        command = next(line.split('cmdline:', 1)[1].strip() for line in config.splitlines() if 'cmdline:' in line)
+        self.assertEqual(parse_recipe(command), dict(release=RELEASE, volume=VOLUME))
+        pre = BOOT + command + '\nintel-display-observe: preflight\n'
+        row = dict.fromkeys(SCHEMAS['intel-edp-span-handoff'].split(), 0)
+        row.update(v=1, slot=12352, pages=1536, stop=1)
+
+        def terminal(values):
+            fields = ' '.join(f'{k}={v}' for k, v in values.items())
+            completed = 'yes' if not values['stop'] else 'NO'
+            return pre + f'intel-edp-span-handoff: {fields}\nlaptop-capture: completed={completed}\n'
+
+        unsupported = terminal(row)
+        self.assertTrue(verify(pre, unsupported, native=False))
+        self.assertEqual(parse(unsupported, native=False)['span_handoff']['stop'], 'identity')
+        row.update(stop=0, entries=1048576, maps=2048, retired_maps=2048, matches=1536, reread=1536,
+                   guard=3, readers=2, command=7, frame0=12, frame1=55, begin=100, end=730100,
+                   acquired=1, pinned=1, blocked=1, returned=1,
+                   original=0x8c001001, aperture=0xb3040000, physical=0x8f041000, hash=1)
+        backing = dict(observation_complete=True, summary=dict(ggtt_bytes=0x800000, stolen_base=0x8c000000,
+                                                                 stolen_end=0x90000000))
+        with patch('intel_edp_baseline.backing_result', return_value=backing):
+            report = parse(terminal(row))
+            self.assertTrue(report['diagnostic_complete'])
+            self.assertFalse(report['span_handoff']['write_authority'])
+            self.assertFalse(report['span_handoff']['gpu_accesses_drained'])
+            for change in (dict(aliases=1), dict(fuse1=1), dict(smi1=1), dict(reread=1535),
+                           dict(reader_flags=1), dict(authority=1), dict(returned=0), dict(retired_maps=2047)):
+                with self.subTest(change=change), self.assertRaises(ValueError):
+                    parse(terminal(dict(row, **change)))
+        with self.assertRaises(ValueError):
+            parse(terminal(row), native=False)
+
     def test_dark_candidate_coverage_and_recovery(self):
         hold = dict(v=5, samples=5, complete=1)
         display = dict(stage=8, complete=1)

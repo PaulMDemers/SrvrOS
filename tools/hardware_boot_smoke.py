@@ -714,14 +714,15 @@ def main():
                             from intel_edp_baseline import checkpoint, result
                             pre = stored.read(folder+"/session-a.log").decode()
                             terminal = stored.read(folder+"/exit.log").decode()
-                            cycle = manifest["config_version"].startswith(boot.EDP_CONFIGS[1:])
-                            flr = manifest["config_version"].startswith(boot.EDP_CONFIGS[2:])
+                            cycle = manifest["config_version"].startswith(boot.EDP_CONFIGS[1:-1])
+                            flr = manifest["config_version"].startswith(boot.EDP_CONFIGS[2:-1])
                             dark_well = manifest["config_version"].startswith(boot.EDP_CONFIGS[3])
                             pci_hold = manifest["config_version"].startswith(boot.EDP_CONFIGS[4])
                             dark_pwm = manifest["config_version"].startswith(boot.EDP_CONFIGS[5])
                             dark_pps = manifest["config_version"].startswith(boot.EDP_CONFIGS[6])
+                            handoff = manifest["config_version"].startswith(boot.EDP_CONFIGS[-1])
                             trial = dict(cycle=cycle, flr=flr, dark_well=dark_well, pci_hold=pci_hold,
-                                         dark_pwm=dark_pwm, dark_pps=dark_pps)
+                                         dark_pwm=dark_pwm, dark_pps=dark_pps, handoff=handoff)
                             assert checkpoint(pre, terminal, native=False, **trial)
                             edp = result(terminal, native=False, **trial)
                             assert not edp["complete"] and not edp["retained"]
