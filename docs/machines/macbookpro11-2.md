@@ -2060,6 +2060,19 @@ station and DHCP collectors. Trace the M4 and first Discover radio reports
 separately, correlate the Discover transaction with both router taps, and
 retain the four 32 KiB receives and the existing three-adapter hub setup.
 
+Installed desktop capture `6ed217777f3d42f8` (`ce128bd2e`) records each
+frame's CCX report, USB completion, RX depth and timing. It matches the
+Discover to the router capture by DHCP transaction ID and preserves AP
+authorization samples even when the firmware omits decryption counters.
+There is no added wait between M4 and Discover. After a failed DHCP
+attempt with a completed Discover and no pending transmit, a short
+post-result sampling window runs before Leave. The native fixture passed
+two desktop connections and a clean failed connection with M4 non-ACK,
+Discover ACK and no DHCP Offer. All five exact-image VM rehearsals
+passed. Ubuntu recovery, a fresh journal and 768 preexisting workspace
+files were verified. Cold handoff is
+`build/bringup/pro112-rtl8822bu-desktop-m4-dhcp/run.json`.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
