@@ -1535,6 +1535,30 @@ accesses and sustained ownership of the seven GGTT slots. No native test
 ran. Ubuntu remained at 1% volume and the USB workspace was untouched.
 [i915 shutdown](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/i915_driver.c#L882-L908)
 
+The native takeover follow-up starts at `4d6d854e`, with main `ff941dfc`,
+Air6,1 `a2140ed8` and Pro11,2 networking `817c359f` reviewed. Scope is the
+seven-slot Broadwell publisher, its engine translation retirement path and
+the VMM guard that pins the submission and TLB register aliases together.
+Use the five documented self-clearing TLB controls under the same GPU
+traffic block as the GGTT stores. The original Pipe A pin, independent
+firmware and WiDi exclusion and fresh pipeline/L3 drain are prerequisites.
+
+The graphics-only publisher now issues the five documented engine TLB
+requests after the posted System Agent invalidation. It observes a fresh
+self-clear for each request before submission and again after restoring
+the originals. The rollback round belongs to the newer reset epoch that
+detached the hardware status writer. The VMM audits and pins the BCS and
+TLB writable UC aliases as a pair. A lost alias or pending invalidation
+keeps the command backing and inherited framebuffer pinned. All 59 Q35
+blitter cases passed, including pending engine requests at installation
+and rollback. The host TLB and VMM guard suites passed with sanitizers.
+
+This supplies the engine translation operation after a live drain. The
+Air still has no verified provider for the initial drain and continuous
+grant of slots 65536–65542, so its native marker trial remains unarmed.
+Ubuntu remained at 1% volume and no new USB session was created.
+[Broadwell engine TLB protocol](../intel-bdw-tlb-protocol.md)
+
 Release `7508b67b55c47747` returned to GRUB on the Air. The offline USB
 check passed and found zero new sessions. The same release failed to reach
 SrvrOS in OVMF using this Air's installed Ubuntu shim and GRUB. The repaired

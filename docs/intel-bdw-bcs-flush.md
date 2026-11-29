@@ -434,9 +434,12 @@ The graphics-only path accepts the exact child of a sealed boot-driver
 range above the CPU aperture. The occupied-entry baseline, Pipe A pin and
 requester proof stay attached to that same transfer. This path uses the
 same GGTT publisher and queue, with no BAR2 alias. After the posting read,
-the device provider must prove translation visibility for installation and
-translation retirement for rollback. The driver reads all seven exact PTEs
-and checks the new blitter context events and nonce-bound result. It keeps
+the driver issues and observes the self-clear of each of the five engine
+TLB requests under the original traffic block. The CPU mapping guard pins
+the BCS and TLB register aliases together and returns them together after
+rollback. The driver brackets the engine requests with checks for an empty
+WiDi translation cache, reads all seven exact PTEs and checks the new
+blitter context events and nonce-bound result. It keeps
 the status-page writer pinned until a fresh reset and queue census detach
 it. Failure of either translation proof keeps the mapping and backing
 pinned even if the PTE words have already been restored.
@@ -445,8 +448,9 @@ On the Air, the no-write native census can compare slots 65536–65542
 before and after PCI bus mastering reopens. This records matching or
 changed PTEs, temporary alias retirement and the live inherited display
 scope on USB. The census supplies no hardware grant. The native command
-trial still requires prior on-chip retirement, continued requester exclusion
-and a hardware translation proof for the same seven entries.
+trial still requires prior on-chip retirement and continued requester
+exclusion for the same seven entries. Engine TLB self-clears establish
+translation retirement after that drain.
 
 Run `make test-intel-bdw-blitter`, `make smoke-intel-bdw-blitter` and
 `make test-intel-gt-flush` for the host, guest and reset-owner checks.

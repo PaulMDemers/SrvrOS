@@ -366,7 +366,10 @@ static bool window_held(void *ctx)
            command_port_held(&m->traffic,&m->device) &&
            scanout_transfer_check(m->transfer,&m->grant) && m->device.held(m->device.owner,m->image) &&
            m->window.held(m->window.owner,&m->window,m->transfer) && mapping_epoch_held(m) &&
-           intel_bdw_command_held(m) && (!m->image->boot_loan || boot_transfer_matches(m->image,m->transfer));
+           intel_bdw_command_held(m) && (!m->image->boot_loan ||
+           (boot_transfer_matches(m->image,m->transfer) &&
+            vmm_reserved_guard_writer_held(m->traffic.routes.guard,m->device.root,m->window.engine_tlb_physical,
+                                           (uintptr_t)m->window.engine_tlb_page,m)));
 }
 
 static bool read_entry(void *ctx,uint32_t index,uint64_t *value)
@@ -386,6 +389,8 @@ static bool exchange_entry(void *ctx,uint32_t index,uint64_t value)
         !window_held(m)) return false;
     bool restore=m->pages.state==PUB_RESTORING;
     if (!restore && m->pages.state!=PUB_WRITING) return false;
+    if (m->image->boot_loan && (m->traffic.drains!=1u+restore ||
+        (restore && (!m->detach_reset || !m->detach_post)))) return false;
     uint64_t original;
     if (!scanout_transfer_original(m->transfer,&m->grant,index,&original)) return false;
     uint64_t installed=(m->image->physical+page*PAGE)|1;
@@ -476,6 +481,77 @@ static bool verify_translations(struct bdw_blitter_mapping *m,unsigned restoring
     return window_held(m);
 }
 
+/* The blocked command owner has observed fresh ACKs from all five engines
+ * and a fresh coherent L3 flush. Hold that same owner for the full TLB round. */
+static bool engine_tlb_held(struct bdw_blitter_mapping *m)
+{
+    unsigned restoring=m->pages.state==PUB_RESTORING;
+    return (restoring || m->pages.state==PUB_WRITING) && m->pages.busy && m->pages.exposed &&
+           m->traffic.phase==BDW_CMD_BLOCKED && m->traffic.drains==1+restoring &&
+           m->invalidation[restoring].complete && window_held(m);
+}
+
+static bool engine_tlb_proof(void *ctx,const struct intel_bdw_tlb_source *source,struct intel_bdw_tlb_proof *proof)
+{
+    struct bdw_blitter_mapping *m=ctx;
+    unsigned restoring=m->pages.state==PUB_RESTORING;
+    if (source!=&m->engine_tlb_source[restoring] || !engine_tlb_held(m)) return false;
+    const struct intel_bdw_tlb_binding *b=&source->binding;
+    *proof=(struct intel_bdw_tlb_proof){.source=source,.owner=m->device.owner,.provider=m,
+        .lifetime=m->transfer,.epoch=b->epoch,.sequence=b->sequence,.root=m->device.root,
+        .checked_at=m->traffic.last,.engines=INTEL_BDW_TLB_MASK,
+        .pipelines_flushed=INTEL_BDW_TLB_MASK,.memory_retired=INTEL_BDW_TLB_MASK};
+    return true;
+}
+
+static bool engine_tlb_read(void *ctx,unsigned engine,uint32_t offset,uint32_t *word)
+{
+    struct bdw_blitter_mapping *m=ctx;
+    if (engine>=INTEL_BDW_TLB_ENGINES || offset!=intel_bdw_tlb_registers[engine] || !engine_tlb_held(m)) return false;
+    *word=m->window.engine_tlb_page[(offset & (PAGE-1))/4];
+    return true;
+}
+
+static enum intel_gt_write engine_tlb_write(void *ctx,unsigned engine,uint32_t offset,uint32_t value)
+{
+    struct bdw_blitter_mapping *m=ctx;
+    if (engine>=INTEL_BDW_TLB_ENGINES || offset!=intel_bdw_tlb_registers[engine] ||
+        value!=1 || !engine_tlb_held(m)) return GT_WRITE_NONE;
+    volatile uint32_t *control=&m->window.engine_tlb_page[(offset & (PAGE-1))/4];
+    /* Recheck directly before the store. The first serialized read in the
+     * polling phase drains the write and observes the completion state. */
+    if (*control) return GT_WRITE_NONE;
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    *control=1;
+    return GT_WRITE_DONE;
+}
+
+static void engine_tlb_pause(void *ctx)
+{
+    (void)ctx;
+#if defined(__x86_64__) || defined(__i386__)
+    __asm__ volatile("pause" ::: "memory");
+#endif
+}
+
+static bool invalidate_engine_translations(struct bdw_blitter_mapping *m,unsigned restoring,
+                                           const struct intel_ggtt_invalidate_binding *times)
+{
+    const struct intel_bdw_bcs_context_config *c=&m->image->config;
+    const struct intel_completion_result *post=restoring?m->detach_post:m->device.post_reset;
+    if (!post || !engine_tlb_held(m)) return false;
+    struct intel_bdw_tlb_source *source=&m->engine_tlb_source[restoring];
+    source->object=source;
+    source->binding=(struct intel_bdw_tlb_binding){.owner=m->device.owner,.provider=m,.lifetime=m->transfer,
+        .root=m->device.root,.epoch=post->engine_epoch,.sequence=1+restoring,.physical=m->image->physical,
+        .aperture_bytes=c->aperture_bytes,.fence_begin=c->fence_begin,.fence_end=c->fence_end,
+        .prepare_begin=times->prepare_begin,.gt_begin=times->gt_begin,.hda_begin=times->hda_begin,
+        .outer_begin=times->outer_begin,.vendor=c->vendor,.device=c->device,
+        .first=m->range.first,.pages=m->range.pages,.graphics_end=c->ring_gpu+BDW_BLITTER_GLOBAL_PAGES*PAGE};
+    struct intel_bdw_tlb_io io={m,engine_tlb_proof,engine_tlb_read,engine_tlb_write,mapping_clock,engine_tlb_pause};
+    return intel_bdw_tlb_invalidate(&m->engine_tlb[restoring],source,io) && engine_tlb_held(m);
+}
+
 static bool complete_entries(void *ctx)
 {
     struct bdw_blitter_mapping *m=ctx;
@@ -491,11 +567,11 @@ static bool complete_entries(void *ctx)
         .hda_begin=b?b->hda:m->device.hda,.outer_begin=b?b->outer:m->device.outer,
         .vendor=m->image->config.vendor,.device=m->image->config.device};
     struct intel_ggtt_invalidate_io io={m,invalidate_guard,invalidate_read,invalidate_write,mapping_clock};
-    const struct intel_ggtt_invalidate *done=&m->invalidation[restoring];
     if (!intel_ggtt_invalidate_run(&m->invalidation[restoring],s,io) ||
         !intel_bdw_widi_translations_empty(&m->traffic)) return false;
     if (!m->image->boot_loan) return verify_translations(m,restoring);
-    if (!m->window.translations_retired(m->window.owner,&m->window,m->transfer,done,restoring)) return false;
+    if (!invalidate_engine_translations(m,restoring,&s->binding) ||
+        !intel_bdw_widi_translations_empty(&m->traffic)) return false;
     const uint64_t *expected=restoring?m->pages.before:m->pages.after;
     for (unsigned i=0;i<BDW_BLITTER_GLOBAL_PAGES;i++) {
         uint64_t value;
@@ -552,8 +628,11 @@ static bool map_with_port(struct bdw_blitter_mapping *m,const struct bdw_blitter
         t->manifest.fence_begin!=image->config.fence_begin || t->manifest.fence_end!=image->config.fence_end ||
         !boot_transfer_matches(image,t)) return false;
     if (image->boot_loan) {
-        if (image->epoch!=device->post_reset->engine_epoch || !window->translations_retired ||
-            window->aperture_pages || window->aperture_physical) return false;
+        if (image->epoch!=device->post_reset->engine_epoch || !window->engine_tlb_page ||
+            ((uintptr_t)window->engine_tlb_page&(PAGE-1)) || device->mmio>UINT64_MAX-0x4000 ||
+            window->engine_tlb_physical!=device->mmio+0x4000 || window->engine_tlb_page==window->invalidate_page ||
+            (const volatile void *)window->engine_tlb_page==window->pte ||
+            window->engine_tlb_page==device->registers || window->aperture_pages || window->aperture_physical) return false;
     } else if (image->epoch!=grant->epoch || !window->aperture_pages ||
                ((uintptr_t)window->aperture_pages&(PAGE-1)) ||
                (uintptr_t)window->aperture_pages>UINTPTR_MAX-BDW_BLITTER_GLOBAL_PAGES*PAGE ||
@@ -632,7 +711,11 @@ bool intel_bdw_blitter_map_and_run(struct bdw_blitter_mapping *m,const struct bd
     if (routes->root!=device->root || routes->mmio!=device->mmio || device->mmio>UINT64_MAX-0x22000)
         return false;
     uint64_t page=device->mmio+0x22000, alias=(uintptr_t)device->registers;
-    if (!vmm_reserved_guard_pin_writer(routes->guard,device->root,page,alias,m)) return false;
+    if (image && image->boot_loan) {
+        if (!window || window->engine_tlb_physical!=device->mmio+0x4000 ||
+            !vmm_reserved_guard_pin_writer_pair(routes->guard,device->root,page,alias,
+                window->engine_tlb_physical,(uintptr_t)window->engine_tlb_page,m)) return false;
+    } else if (!vmm_reserved_guard_pin_writer(routes->guard,device->root,page,alias,m)) return false;
     bool ok=map_with_port(m,image,device,t,grant,window);
     /* Cold completion and an uncertain operation both leave the publication
      * attached. A completed rollback has already returned its register pin. */

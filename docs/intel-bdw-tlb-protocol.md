@@ -1,10 +1,11 @@
 # Broadwell translation request/completion protocol
 
 `intel_bdw_tlb` implements the bounded software sequence for five per-engine
-TLB invalidation requests. It has **no native adapter or guest-image caller**.
-The inherited-framebuffer desktop and all existing hardware acceptance remain
-unchanged. This component closes a protocol implementation task, not a GPU
-ownership obligation.
+TLB invalidation requests. The graphics-only blitter publisher now supplies
+the MMIO adapter, and the isolated host and Q35 blitter fixtures exercise the
+joined path. Ordinary boot and the Air's current native read-only census
+carry no caller. The hardware traffic owner is still required before the
+publisher can perform a store.
 
 ## Hardware requirement
 
@@ -89,7 +90,7 @@ new core consequently cannot be attached to the current v35 callback and made
 to issue requests legally. No new recipe, receiver version or physical trial is
 introduced merely to demonstrate that known refusal.
 
-Before adding native I/O, select and document a complete quiescence mechanism:
+Before enabling the native caller, select and document a complete quiescence mechanism:
 an owned command/context completion path or a controlled reset/DMA-retirement
 path with the necessary scope. Establish its actual memory-retirement guarantee,
 maintained firmware and reader exclusion, source/epoch, exact resource policy
@@ -119,9 +120,9 @@ the i915 userspace fence wait. It exercised an i915-owned PPGTT and did not
 request invalidation. A native provider still needs separately admitted
 command mappings and retirement evidence.
 
-Then embed the operation inside that **same original** live owner, qualify
-native alias permissions and ordered accesses, and compose request completion
-with PTE publication and restoration. The existing transfer/publication cores
+The publisher embeds the operation inside the **same original** live owner
+and composes request completion with PTE publication and restoration. Native
+qualification must exercise the alias permissions and ordered accesses. The existing transfer/publication cores
 still require their independent posted-write, cache, DMA and reader proofs.
 This operation's success would cover only its issued per-engine invalidations;
 it does not issue a `HANDOFF_*` assurance, clear mask 255, map a page or retire
@@ -134,10 +135,10 @@ has a real prerequisite and a bounded hardware question.
 make test-intel-bdw-tlb
 ```
 
-The actual C core is tested against a synthetic device, with 6,143 cases covering
+The actual C core is tested against a synthetic device, with 6,148 cases covering
 all 20 source fields and 16 progress fields at every callback boundary, all
 proof fields, every clock/read/write fault, reserved/floating/pending controls,
-uncertain writes, bounded polls, copied/rebound objects, mandatory callbacks and
+uncertain writes, bounded polls, exact graphics-only geometry, copied/rebound objects, mandatory callbacks and
 exact original deadlines. Faults assert that no later request occurs.
 
 Fatal ASan/UBSan runs the same matrix. Nineteen compiled weakening controls check
@@ -145,5 +146,6 @@ register order, prerequisites, source/registration/generation/time binding,
 reserved bits, write uncertainty, completion and count gates, and one-microsecond
 deadline extensions. Two controls remove both callback-progress and terminal
 checks of the same invariant; the model must still catch the missing invariant.
-An independent image-isolation check forbids the protocol in guest callers.
+An independent image-isolation check confines the caller to the blitter fixture
+and keeps the protocol out of ordinary and read-only native images.
 All of these are host software evidence, not physical completion acceptance.

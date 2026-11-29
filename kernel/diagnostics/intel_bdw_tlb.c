@@ -9,7 +9,8 @@ static bool same(const struct intel_bdw_tlb_binding *a,const struct intel_bdw_tl
  a->epoch==b->epoch && a->sequence==b->sequence && a->root==b->root && a->physical==b->physical &&
  a->aperture_bytes==b->aperture_bytes && a->fence_begin==b->fence_begin && a->fence_end==b->fence_end &&
  a->prepare_begin==b->prepare_begin && a->gt_begin==b->gt_begin && a->hda_begin==b->hda_begin && a->outer_begin==b->outer_begin &&
- a->vendor==b->vendor && a->device==b->device && a->first==b->first && a->pages==b->pages;
+ a->vendor==b->vendor && a->device==b->device && a->first==b->first && a->pages==b->pages &&
+ a->graphics_end==b->graphics_end;
 }
 static bool valid_source(const struct intel_bdw_tlb_source *input) {
  if(!input || input->object!=input)return false;
@@ -19,11 +20,13 @@ static bool valid_source(const struct intel_bdw_tlb_source *input) {
     s->physical>=0x100000000ull || !s->pages || s->pages>1536 ||
     (uint64_t)s->pages*4096>0x100000000ull-s->physical || !s->aperture_bytes ||
     (s->aperture_bytes&4095) || s->aperture_bytes>0x100000000ull ||
-    s->first>=s->aperture_bytes/4096 || s->pages>s->aperture_bytes/4096-s->first ||
     s->fence_begin>=s->fence_end || (s->fence_begin&4095) || (s->fence_end&4095) ||
     s->fence_end>s->aperture_bytes || !s->outer_begin || s->hda_begin<s->outer_begin || s->gt_begin<s->outer_begin ||
     s->prepare_begin<s->gt_begin || s->prepare_begin<s->hda_begin)return false;
  uint64_t begin=(uint64_t)s->first*4096,end=begin+(uint64_t)s->pages*4096;
+ if(s->graphics_end) {
+  if(begin<s->aperture_bytes || end!=s->graphics_end || end>(1ull<<29))return false;
+ } else if(end>s->aperture_bytes)return false;
  return begin>=s->fence_end || s->fence_begin>=end;
 }
 static bool live(const struct intel_bdw_tlb *r) {

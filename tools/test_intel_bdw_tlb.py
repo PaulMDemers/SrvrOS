@@ -27,7 +27,7 @@ class Translation(unittest.TestCase):
     def test_actual_core_complete_fault_matrix(self):
         result = run(ROOT / TARGET)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('PASS cases=6143', result.stdout)
+        self.assertIn('PASS cases=6148', result.stdout)
         self.assertIn('synthetic only, no native provider or GPU grant', result.stdout)
 
     def test_fatal_address_and_undefined_sanitizers(self):
@@ -41,7 +41,7 @@ class Translation(unittest.TestCase):
             result = run(binary, dict(os.environ, ASAN_OPTIONS=f'detect_leaks={leaks}:abort_on_error=1',
                                      UBSAN_OPTIONS='halt_on_error=1:print_stacktrace=1'))
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn('PASS cases=6143', result.stdout)
+            self.assertIn('PASS cases=6148', result.stdout)
 
     def test_compiled_weakening_controls_are_detected(self):
         text = (ROOT / CORE).read_text()
@@ -93,18 +93,20 @@ class Translation(unittest.TestCase):
                     result = run(binary)
                     self.assertNotEqual(result.returncode, 0, 'Undetected compiled weakening: ' + name)
 
-    def test_protocol_does_not_enter_any_guest_image(self):
-        # This separate diagnostics source is not in the automatically collected
-        # kernel/src tree. No ordinary or explicit native image references it.
+    def test_protocol_is_scoped_to_the_blitter_fixture_and_host_tests(self):
+        # The graphics-only publisher calls this core. The fixture links the
+        # caller explicitly, and a native image needs a separate live provider.
         make = (ROOT / 'Makefile').read_text()
         references = [line for line in make.splitlines() if CORE in line]
         self.assertTrue(references)
-        self.assertTrue(all('build/tests/intel-bdw-tlb' in line or '$(HOST_CC)' in line for line in references))
+        self.assertTrue(any(line.startswith('BDW_BLITTER_SOURCES :=') for line in references))
+        self.assertTrue(all(line.startswith('BDW_BLITTER_SOURCES :=') or
+                            'build/tests/intel-bdw-tlb' in line or '$(HOST_CC)' in line for line in references))
         for path in (ROOT / 'kernel/src').rglob('*'):
-            if path.suffix in ('.c', '.inc'):
+            if path.suffix in ('.c', '.inc') and path.name != 'intel_bdw_blitter.c':
                 self.assertNotIn('intel_bdw_tlb', path.read_text(), str(path))
         plan=subprocess.check_output(['make','-Bn','--','build/kernel/srvros.elf',
-            'build/intel-source-audit/srvros.elf'],cwd=ROOT,text=True,timeout=120)
+            'build/intel-source-audit/srvros.elf','build/intel-gt-flush/srvros.elf'],cwd=ROOT,text=True,timeout=120)
         self.assertNotIn(CORE,plan)
 
 

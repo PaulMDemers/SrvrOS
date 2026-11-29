@@ -196,6 +196,18 @@ int main(void) {
  }
  setup();assert(!intel_bdw_tlb_invalidate(0,&source,io()) && !intel_bdw_tlb_invalidate(&result,0,io()) && !model.events);
  setup();source.consumer=&result;assert(!run() && !result.object && !model.events);
+ /* The upper interval is independently admitted, and the original display
+  * aperture remains part of the binding. Both endpoints are exact. */
+ for(unsigned f=0;f<5;f++) {
+  setup();source.binding.first=65536;source.binding.pages=7;
+  source.binding.graphics_end=(65536+7)*4096ull;
+  if(f==1)source.binding.graphics_end=0;
+  if(f==2)source.binding.graphics_end+=4096;
+  if(f==3){--source.binding.first;source.binding.graphics_end-=4096;}
+  if(f==4){source.binding.first=(1u<<17)-6;source.binding.graphics_end=(1ull<<29)+4096;}
+  assert(run()==(f==0));
+  if(f)assert(!result.object && !source.consumer && !model.events);
+ }
  /* Independent literal bounds: touching the limit is allowed but frozen time
   * never completes. One microsecond beyond each ORIGINAL bound refuses. */
  for(unsigned which=0;which<4;which++)for(unsigned extra=0;extra<2;extra++) {

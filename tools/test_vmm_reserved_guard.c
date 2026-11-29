@@ -272,10 +272,10 @@ static void register_window(void) {
 /* Both pinned CPU register pages coexist with the immutable peer. Only the
  * original writer can return its alias after the closing whole-root walk. */
 static void command_writer(void) {
- const uint64_t aperture=0xb2200000,backing=0x8b811000,ggtt=0xc0811000,bcs=0xc0022000;
+ const uint64_t aperture=0xb2200000,backing=0x8b811000,ggtt=0xc0811000,bcs=0xc0022000,tlb=0xc0004000;
  const uint64_t ro=VMM_PAGE_PRESENT|VMM_PAGE_CACHE_DISABLE|VMM_PAGE_NO_EXECUTE,rw=ro|VMM_PAGE_WRITABLE;
  int publication,request;
- for(unsigned drift=0;drift<2;++drift) {
+ for(unsigned paired=0;paired<2;++paired) for(unsigned drift=0;drift<2;++drift) {
   setup();
   assert(vmm_reserved_guard_begin_register_window(&guard,root,pair,2,52,&ram[1],1,aperture,backing,ggtt,&result,&why));
   t[3][0]=ggtt|rw;t[3][1]=bcs|ro;t[3][2]=0xc0002000|ro;
@@ -289,7 +289,20 @@ static void command_writer(void) {
   t[3][3]=0;
   assert(!vmm_reserved_guard_pin_writer(&guard,root,bcs,va,&request));
   assert(!vmm_reserved_guard_pin_writer(&guard,root,ggtt,va,&request));
-  assert(vmm_reserved_guard_pin_writer(&guard,root,bcs,alias,&request));
+  if(paired) {
+   const uint64_t second=va+4*4096;
+   t[3][4]=tlb|ro;
+   assert(!vmm_reserved_guard_pin_writer_pair(&guard,root,bcs,alias,tlb,second,&request));
+   assert(!vmm_reserved_guard_writer_held(&guard,root,bcs,alias,&request));
+   t[3][4]=tlb|rw;
+   assert(!vmm_reserved_guard_pin_writer_pair(&guard,root,bcs,alias,bcs,second,&request));
+   assert(!vmm_reserved_guard_pin_writer_pair(&guard,root,bcs,alias,tlb,alias,&request));
+   assert(vmm_reserved_guard_pin_writer_pair(&guard,root,bcs,alias,tlb,second,&request));
+   assert(vmm_reserved_guard_writer_held(&guard,root,tlb,second,&request));
+   assert(!vmm_reserved_guard_unpin_writer(&guard,root,tlb,second,&request));
+   assert(!vmm_map_page_in_space(root,va+12288,tlb,rw) && !vmm_unmap_page(second,NULL));
+   assert(!vmm_protect_page_in_space(root,second,ro));
+  } else assert(vmm_reserved_guard_pin_writer(&guard,root,bcs,alias,&request));
   assert(!vmm_reserved_guard_pin_writer(&guard,root,bcs,alias,&publication));
   assert(!vmm_reserved_guard_writer_held(&guard,root,bcs,alias,&publication));
   assert(!vmm_reserved_guard_unpin_writer(&guard,root,bcs,alias,&publication));
@@ -299,13 +312,14 @@ static void command_writer(void) {
   assert(vmm_reserved_guard_check(&guard,&result,&why));
   assert(vmm_reserved_guard_unpin_io_page(&guard,root,aperture,&publication));
   assert(!vmm_reserved_guard_close(&guard,&result,&why));
-  if(drift)t[3][3]=bcs|rw;
+  if(drift)t[3][3]=(paired?tlb:bcs)|rw;
   assert(vmm_reserved_guard_unpin_writer(&guard,root,bcs,alias,&request)==!drift);
   if(drift) {
    assert(reserved_guard.writer==&request && !vmm_reserved_guard_close(&guard,&result,&why));
    reset_fault();
   } else {
    assert(!vmm_reserved_guard_writer_held(&guard,root,bcs,alias,&request));
+   assert(!vmm_reserved_guard_writer_held(&guard,root,tlb,va+4*4096,&request));
    assert(vmm_reserved_guard_close(&guard,&result,&why));
   }
  }

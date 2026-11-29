@@ -33,6 +33,8 @@ enum completion_fault { COMPLETION_OK, EARLY_MARKER, EARLY_CURSOR, EARLY_PAYLOAD
 static enum completion_fault completion_fault;
 static unsigned completion_clocks, closing_fault_at;
 static _Alignas(4096) uint32_t invalidate_regs[1024], aperture[PAGES*1024];
+static _Alignas(4096) uint32_t engine_tlb_regs[1024];
+static unsigned engine_tlb_writes[2];
 static uint64_t translations[PAGES];
 enum translation_fault { NORMAL_TRANSLATION, STALE_SEVENTH, SWAPPED, UNPOSTED, STALE_RESTORE };
 static enum translation_fault translation_fault;
@@ -42,8 +44,7 @@ static void model_aperture(void)
     if (invalidate_regs[2]==1 && translation_fault!=UNPOSTED) {
         invalidate_regs[2]=0;
         ++invalidates;
-        for (unsigned i=0;i<PAGES;i++) {
-            if (invalidates==gpu_stale_pass && i==2) continue;
+        for (unsigned i=0;!image.boot_loan && i<PAGES;i++) {
             if (translation_fault==STALE_SEVENTH && i==6) continue;
             if (translation_fault==STALE_RESTORE && invalidates==2 && i==2) continue;
             unsigned source=(translation_fault==SWAPPED && i<2)?1-i:i;
@@ -54,6 +55,25 @@ static void model_aperture(void)
         uint64_t frame=translations[i]&~4095ull;
         aperture[i*1024+1023]=frame>=BASE && frame<BASE+PAGES*4096 ?
             ram.global[(frame-BASE)/4+1023] : 0;
+    }
+}
+
+static void model_engine_tlb(void)
+{
+    static const unsigned controls[]={0x260,0x264,0x270,0x268,0x26c};
+    unsigned phase=invalidates-1;
+    for (unsigned i=0;i<INTEL_BDW_TLB_ENGINES;i++) {
+        uint32_t *control=&engine_tlb_regs[controls[i]/4];
+        if (!*control) continue;
+        assert(*control==1 && phase<2);
+        if (invalidates==gpu_stale_pass && i==2) {
+            assert(engine_tlb_writes[phase]==2);
+            continue;
+        }
+        assert(engine_tlb_writes[phase]==i);
+        *control=0;
+        if (++engine_tlb_writes[phase]==INTEL_BDW_TLB_ENGINES)
+            memcpy(translations,entries,sizeof(translations));
     }
 }
 static struct intel_gt_access gt;
@@ -109,6 +129,7 @@ static uint64_t now(void *ctx)
         ++posted;
         regs[0x234/4]=posted<4 ? 17 : 2;
         if (posted==4) {
+            if (image.boot_loan) assert(!memcmp(entries,translations,sizeof(translations)));
             uint64_t marker=(image.config.nonce<<8)|2;
             uint32_t *result=ram.vm.result[BDW_BARRIER_BCS];
             if (fault!=LOST_MARKER) {
@@ -192,6 +213,11 @@ static bool validate_transfer(void *ctx,const struct scanout_transfer_manifest *
 static bool window_held(void *ctx,const struct bdw_blitter_window *w,const struct scanout_transfer *t)
 {
     model_aperture();
+    if (image.boot_loan) {
+        assert(w->engine_tlb_page==engine_tlb_regs && w->engine_tlb_physical==0xc0004000 &&
+               !w->aperture_pages && !w->aperture_physical);
+        model_engine_tlb();
+    }
     if (lose_rollback_epoch && t->device_publication && t->device_publication->writes>PAGES &&
         entries[0]==originals[0]) {
         ++gt.engine_epoch;
@@ -199,17 +225,6 @@ static bool window_held(void *ctx,const struct bdw_blitter_window *w,const struc
     }
     return ctx==&space && w->pte==ggtt && w->physical==0xc0800000ull+(t->manifest.first/512)*4096 &&
            t->manifest.mmio==0xc0000000 && t->state==TRANSFER_ACTIVE;
-}
-
-static bool gpu_translation_proof(void *owner,const struct bdw_blitter_window *w,
-                                  const struct scanout_transfer *t,const struct intel_ggtt_invalidate *done,
-                                  bool restoring)
-{
-    assert(owner==&space && t->manifest.first==GPU_FIRST && !w->aperture_pages && !w->aperture_physical);
-    assert(done->complete && done->binding.sequence==1u+restoring);
-    assert(display_access_pinned(&t->exclusion) && t->interval.lender);
-    if (invalidates!=1u+restoring) return false;
-    return !memcmp(entries,translations,sizeof(translations));
 }
 
 enum mapping_case { MAP_OK, MAP_PREEXISTING_ALIAS, MAP_MISSING_COMPLETION,
@@ -381,6 +396,7 @@ static const struct bdw_command_control command_control={
 };
 static struct vmm_reserved_guard route_guard={&route_guard,1};
 static const void *port_pin;
+static bool engine_tlb_pin;
 bool vmm_reserved_guard_pin_writer(const struct vmm_reserved_guard *g,uint64_t root,uint64_t page,uint64_t alias,const void *owner)
 {
     assert(g==&route_guard && root==0x9000 && page==0xc0022000 && alias==(uintptr_t)regs);
@@ -390,7 +406,17 @@ bool vmm_reserved_guard_pin_writer(const struct vmm_reserved_guard *g,uint64_t r
 }
 bool vmm_reserved_guard_writer_held(const struct vmm_reserved_guard *g,uint64_t root,uint64_t page,uint64_t alias,const void *owner)
 {
-    return owner && owner==port_pin && g==&route_guard && root==0x9000 && page==0xc0022000 && alias==(uintptr_t)regs;
+    return owner && owner==port_pin && g==&route_guard && root==0x9000 &&
+           ((page==0xc0022000 && alias==(uintptr_t)regs) ||
+            (engine_tlb_pin && page==0xc0004000 && alias==(uintptr_t)engine_tlb_regs));
+}
+bool vmm_reserved_guard_pin_writer_pair(const struct vmm_reserved_guard *g,uint64_t root,
+    uint64_t page,uint64_t alias,uint64_t second_page,uint64_t second_alias,const void *owner)
+{
+    if (second_page!=0xc0004000 || second_alias!=(uintptr_t)engine_tlb_regs ||
+        !vmm_reserved_guard_pin_writer(g,root,page,alias,owner)) return false;
+    engine_tlb_pin=true;
+    return true;
 }
 bool vmm_reserved_guard_check_writer(const struct vmm_reserved_guard *g,uint64_t root,uint64_t page,uint64_t alias,const void *owner)
 {
@@ -402,6 +428,7 @@ bool vmm_reserved_guard_unpin_writer(const struct vmm_reserved_guard *g,uint64_t
     assert(vmm_reserved_guard_writer_held(g,root,page,alias,owner));
     assert(!invalidates || !controller.epoch);
     port_pin=NULL;
+    engine_tlb_pin=false;
     return true;
 }
 static bool peer_protected(uint64_t pa)
@@ -448,6 +475,8 @@ static void run_transfer(enum mapping_case which)
     intel_bdw_bcs_fixture_new_device();
     for (unsigned i=0;i<PAGES;i++)originals[i]=entries[i]=gpu_only?0x8c001001:0x110000001ull+i*4096;
     memset(invalidate_regs,0,sizeof(invalidate_regs)); invalidates=0;
+    memset(engine_tlb_regs,0,sizeof(engine_tlb_regs));
+    memset(engine_tlb_writes,0,sizeof(engine_tlb_writes));
     memcpy(translations,originals,sizeof(translations));
     if (which==MAP_PREEXISTING_ALIAS)originals[PAGES-1]=entries[PAGES-1]=(BASE+12*4096)|1u;
     assert(display_access_acquire(7,&exclusion));
@@ -564,13 +593,17 @@ static void run_transfer(enum mapping_case which)
     if (gpu_only) {
         assert(!intel_bdw_blitter_map_and_run(&mapping,&image,&device,&transfer,&grant,&window));
         assert(transfer.state==TRANSFER_RESERVED && !posted && !mapping.pages.writes && !port_pin);
-        window.translations_retired=gpu_translation_proof;
+        window.engine_tlb_page=engine_tlb_regs;
+        window.engine_tlb_physical=device.mmio+0x4000;
     }
     bool done=intel_bdw_blitter_map_and_run(&mapping,&image,&device,&transfer,&grant,&window);
     if (which==GPU_INSTALL_STALE) {
         assert(!done && !posted && invalidates==1 && !mapping.verified_pages[0]);
+        assert(mapping.engine_tlb[0].attempts==3 && mapping.engine_tlb[0].completed==2 &&
+               mapping.engine_tlb[0].reason==BDW_TLB_PENDING);
         assert(mapping.pages.state==PUB_FAULT && mapping.pages.writes==PAGES && display_access_pinned(&exclusion));
-        assert(port_pin==&mapping && transfer.device_publication==&mapping.pages && !scanout_transfer_close(&transfer,&grant));
+        assert(port_pin==&mapping && engine_tlb_pin && transfer.device_publication==&mapping.pages &&
+               !scanout_transfer_close(&transfer,&grant));
         return;
     }
     if (completion_fault!=COMPLETION_OK) {
@@ -704,7 +737,9 @@ static void run_transfer(enum mapping_case which)
                 if (which==GPU_ROLLBACK_STALE) {
                     assert(mapping.request.state==BDW_BLITTER_RETAINED && mapping.pages.state==PUB_FAULT);
                     assert(mapping.pages.writes==2*PAGES && !memcmp(entries,originals,sizeof(originals)));
-                    assert(port_pin==&mapping && display_access_pinned(&exclusion));
+                    assert(port_pin==&mapping && engine_tlb_pin && display_access_pinned(&exclusion));
+                    assert(mapping.engine_tlb[1].attempts==3 && mapping.engine_tlb[1].completed==2 &&
+                           mapping.engine_tlb[1].reason==BDW_TLB_PENDING);
                     assert(!scanout_transfer_close(&transfer,&grant));
                     return;
                 }
@@ -718,11 +753,16 @@ static void run_transfer(enum mapping_case which)
                     return;
                 }
                 if (detached) {
-                    assert(!port_pin && mapping.verified_pages[1]==PAGES && invalidates==2);
+                    assert(!port_pin && !engine_tlb_pin && mapping.verified_pages[1]==PAGES && invalidates==2);
                     assert(!memcmp(entries,originals,sizeof(originals)) && mapping.pages.writes==2*PAGES);
                     assert(!intel_bdw_bcs_port_lent(&fifo,&mapping.request.port));
-                if (gpu_only) assert(!memcmp(entries,translations,sizeof(translations)) &&
-                    mapping.range.first==GPU_FIRST && mapping.request.source.binding.graphics_end==(GPU_FIRST+PAGES)*4096ull);
+                if (gpu_only) {
+                    assert(!memcmp(entries,translations,sizeof(translations)) && mapping.range.first==GPU_FIRST &&
+                           mapping.request.source.binding.graphics_end==(GPU_FIRST+PAGES)*4096ull);
+                    for (unsigned i=0;i<2;i++) assert(mapping.engine_tlb[i].complete &&
+                        mapping.engine_tlb[i].binding.epoch==audits[i].engine_epoch &&
+                        engine_tlb_writes[i]==INTEL_BDW_TLB_ENGINES);
+                }
                 }
             } else assert(!done && mapping.request.state==BDW_BLITTER_RETAINED);
             if (which==COLD_STALE_DETACH || which==COLD_ATTACHED_HWSP || which==COLD_UNDRAINED) {

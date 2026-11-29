@@ -5,6 +5,7 @@
 #include <srvros/intel_bdw_command_traffic.h>
 #include <srvros/intel_bdw_gt_bootstrap.h>
 #include <srvros/intel_bdw_bcs_submit.h>
+#include <srvros/intel_bdw_tlb.h>
 #include <srvros/intel_bdw_private_vm.h>
 #include <srvros/intel_ggtt_invalidate.h>
 #include <srvros/scanout_publish.h>
@@ -99,12 +100,10 @@ struct bdw_blitter_window {
     const struct scanout_transfer_manifest *handoff;
     struct scanout_transfer_io provider;
     struct scanout_space_pool *spaces;
-    /* Required for a graphics-only transfer, which has no BAR2 alias. The
-     * live hardware owner must establish translation visibility/retirement
-     * for the exact GGTT entries after the ordered invalidate. The posting
-     * read and unchanged PTE contents alone cannot supply that evidence. */
-    bool (*translations_retired)(void *,const struct bdw_blitter_window *,
-                                const struct scanout_transfer *,const struct intel_ggtt_invalidate *,bool restoring);
+    /* Required for the graphics-only path. held() must also pin this unique
+     * writable UC alias of BAR0+0x4000 under the original CPU mapping guard. */
+    volatile uint32_t *engine_tlb_page;
+    uint64_t engine_tlb_physical;
 };
 struct bdw_blitter_mapping {
     struct bdw_command_hold traffic;
@@ -116,6 +115,8 @@ struct bdw_blitter_mapping {
     struct bdw_blitter_window window;
     struct intel_ggtt_invalidate invalidation[2];
     struct intel_ggtt_invalidate_source invalidate_source[2];
+    struct intel_bdw_tlb engine_tlb[2];
+    struct intel_bdw_tlb_source engine_tlb_source[2];
     uint32_t inherited[BDW_BLITTER_GLOBAL_PAGES];
     unsigned verified_pages[2];
     const struct intel_bdw_gt_bootstrap *detach_reset;

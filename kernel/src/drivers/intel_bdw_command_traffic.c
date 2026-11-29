@@ -205,7 +205,8 @@ bool intel_bdw_command_bcs(struct bdw_blitter_mapping *m,bool enable)
 {
     if (!m || m->traffic.owner!=m || m->traffic.transfer->device_publication!=&m->pages ||
         (enable && (m->pages.state!=PUB_PUBLISHED || m->pages.readers ||
-                    m->verified_pages[0]!=BDW_BLITTER_GLOBAL_PAGES || !m->invalidation[0].complete))) return false;
+                    m->verified_pages[0]!=BDW_BLITTER_GLOBAL_PAGES || !m->invalidation[0].complete ||
+                    (m->image->boot_loan && !m->engine_tlb[0].complete)))) return false;
     struct bdw_command_hold *h=&m->traffic;
     if (h->phase!=(enable?BDW_CMD_BLOCKED:BDW_CMD_EXECUTING) || !intel_bdw_command_held(m))
         return false;
@@ -242,7 +243,8 @@ bool intel_bdw_command_release(struct bdw_blitter_mapping *m)
     const struct scanout_publication *attached=m->traffic.transfer->device_publication;
     if ((attached && (attached!=&m->pages || m->pages.state!=PUB_RETIRED)) ||
         (m->pages.exposed && (!attached || m->pages.readers || !m->invalidation[1].complete ||
-                              m->verified_pages[1]!=BDW_BLITTER_GLOBAL_PAGES)) ||
+                              m->verified_pages[1]!=BDW_BLITTER_GLOBAL_PAGES ||
+                              (m->image->boot_loan && !m->engine_tlb[1].complete))) ||
         !intel_bdw_command_held(m)) return false;
     struct bdw_command_hold *h=&m->traffic;
     uint64_t begin=h->last;

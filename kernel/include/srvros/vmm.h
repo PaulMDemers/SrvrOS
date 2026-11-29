@@ -167,6 +167,10 @@ bool vmm_reserved_guard_readonly_registers_held(const struct vmm_reserved_guard 
 /* Pin an independent writer in the same sole CPU address space as the
  * aperture window. Its existing mapping must be a unique supervisor UC leaf. */
 bool vmm_reserved_guard_pin_writer(const struct vmm_reserved_guard *,uint64_t root,uint64_t page,uint64_t alias,const void *owner);
+/* Atomically pin two distinct writers for one owner. Closing with the first
+ * page/alias revalidates and returns the pair together. */
+bool vmm_reserved_guard_pin_writer_pair(const struct vmm_reserved_guard *,uint64_t root,
+    uint64_t page,uint64_t alias,uint64_t second_page,uint64_t second_alias,const void *owner);
 bool vmm_reserved_guard_writer_held(const struct vmm_reserved_guard *,uint64_t root,uint64_t page,uint64_t alias,const void *owner);
 bool vmm_reserved_guard_check_writer(const struct vmm_reserved_guard *,uint64_t root,uint64_t page,uint64_t alias,const void *owner);
 bool vmm_reserved_guard_unpin_writer(const struct vmm_reserved_guard *,uint64_t root,uint64_t page,uint64_t alias,const void *owner);

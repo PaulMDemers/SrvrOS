@@ -20,6 +20,9 @@ struct intel_bdw_tlb_binding {
  uint64_t epoch,sequence,root,physical,aperture_bytes,fence_begin,fence_end;
  uint64_t prepare_begin,gt_begin,hda_begin,outer_begin;
  uint32_t vendor,device,first,pages;
+ /* Zero for aperture-backed transactions. For a graphics-only command
+  * loan the caller supplies the exact end of the admitted GGTT range. */
+ uint64_t graphics_end;
 };
 struct intel_bdw_tlb_source {
  const struct intel_bdw_tlb_source *object;
@@ -41,7 +44,7 @@ struct intel_bdw_tlb_proof {
 struct intel_bdw_tlb_io {
  void *ctx;
  /* Trusted provider admits the original resource/root/cache/exclusion on each
-  * callback and supplies ordered UC DWORD access. No native adapter exists. */
+  * callback and supplies ordered UC DWORD access. */
  bool (*prerequisite)(void *,const struct intel_bdw_tlb_source *,struct intel_bdw_tlb_proof *);
  bool (*read)(void *,unsigned engine,uint32_t offset,uint32_t *);
  /* Write exactly bit0 with a DWORD. NONE guarantees no store; UNKNOWN may
@@ -67,8 +70,7 @@ struct intel_bdw_tlb {
  uint32_t reads,attempts,writes,completed,proofs,requested_mask,completed_mask;
  bool busy,complete,retained,uncertain;
 };
-/* Pure protocol only: no native MMIO implementation or image links this core.
- * Exact Broadwell 8086:1626; one original source and original 100/300/400/500ms
+/* Exact Broadwell 8086:1626; one original source and original 100/300/400/500ms
  * budgets, never restarted. Read all initial controls before any request.
  * Completion requires an issued request and fresh self-clear per engine.
  * Failure never retries, rolls back a request, releases pins or grants a range.
