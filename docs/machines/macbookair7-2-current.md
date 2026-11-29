@@ -19,6 +19,21 @@ framebuffer pin before PCI bus mastering is inhibited. Verify the same
 owner before requester return and exercise lifetime failures locally.
 Hardware activation still requires an independent completion witness.
 
+`204b83aeb` reserves all 1,536 candidate slots and places their physical
+backing, CPU aperture and four GGTT table pages under the same live VMM
+guard as the original framebuffer and fetch tail. The boot owner returns
+the reservation after requester restoration and guard retirement. A
+candidate alias refuses before the first PCI command write. Losing the
+guard on reopen retains the reservation. The isolated recipe reports
+the lifetime to the USB collector with zero hardware grants.
+
+The 50 flush tests, five VMM guard tests and 46 workflow tests passed.
+The exact disposable release `19ace365d5140407` from `438ca2b8a` passed
+Q35 save and return with clean exFAT, as well as the missing workspace
+and both missing ACPI cases. The Air still needs device-side retirement
+and a live writable grant. Ubuntu remains at 1% volume and the previous
+USB capture is still current.
+
 Physical release `611f57c3cf89ae16` at `b9238469` completed the idle
 configuration comparison in session `session-0006610d19691536-00`.
 The four GT timer registers matched the three Ubuntu/i915 reference samples
