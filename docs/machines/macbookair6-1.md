@@ -157,6 +157,16 @@ CPU framebuffer mapping and the measured blank window, with a 100 ms
 limit per loaded pass. PR301 at `d8f7ec7e` retains Broadwell ownership
 work. Pipe A stays on and slots 4096 and 16385 stay protected.
 
+The [native bounded copy](../intel-hsw-tearfree.md#native-bounded-copy-result)
+on `d9bbaaee` / `0c8b3817a87259b6` completed all six 16 KiB copies
+within vblank. Both passes finished below 100 ms and all copies ended
+on corrected line 773, 114–117 µs after the last active sample.
+Pipe A stayed active at the checked endpoints and before each row.
+The trial left slots 4096 and 16385 untouched. The desktop exited
+normally with 98 frames, and the saved log, offline USB check and
+Ubuntu recovery verified. The under-load gate remains incomplete
+because desktop rendering overlapped the first pass only.
+
 Branch `device/macbookair6-1/tearfree` starts at main `dc4a48d3`.
 The live Ubuntu inventory reports Haswell `8086:0a26` revision 09,
 Apple subsystem `106b:011a`, and one connected 1366×768 eDP panel under

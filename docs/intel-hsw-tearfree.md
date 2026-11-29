@@ -1700,3 +1700,26 @@ the read-only timing profile. Stage with
 stage with and without the disposable workspace in Q35. A separate
 workload rehearsal drives the sealed desktop archive. Q35 refuses the
 native Haswell path by design. Copy timing remains pending on hardware.
+
+###### Native bounded-copy result
+
+Release `0c8b3817a87259b6` from `d9bbaaee` saved session
+`session-0006616135fd7032-00`. Both copy passes completed within
+100 ms, in 54.120 ms and 37.735 ms. All six 16 KiB bursts stayed within
+their original frame and completed on corrected scanline 773. The
+copy brackets took 69–70 µs, with completion 114–117 µs after the last
+active sample, inside the 500 µs budget.
+
+The desktop recorded 98 frames and exited normally. One desktop render
+overlapped the first pass. The second pass had no render overlap. The
+next render started 375 µs after that pass ended. The native receipt
+therefore qualifies the six copy timings and leaves the two-pass
+under-load requirement incomplete.
+
+The matching v6 EFI receipt observed the inherited active panel and
+CoreEG2 attachment. The kernel passed the Pipe A checks at both pass
+endpoints and before every row. The trial issued zero display
+programming writes and zero GGTT reads or writes. The pixel stores used
+the inherited framebuffer below slots 4096 and 16385. The final USB
+snapshot replay, offline exFAT check, Ubuntu return and installed
+recovery verified.
