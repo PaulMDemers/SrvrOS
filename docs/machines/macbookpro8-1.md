@@ -1659,6 +1659,19 @@ restored. The retry records the exact pre-reset readback that blocks
 startup, allows the expected wrapper value to settle, and tries once
 more after verified hardware retirement.
 
+Native release `7cd4cf535b8955a1` at `5f272d3a` passed the
+regular-desktop Wi-Fi checklist on this unit. The initial D11 reset
+passed on the first attempt. Settings connected to Demers2.4,
+then the same desktop session completed two S3 wakes. Each wake
+verified PCIe routing, the BCM4331 BAR and radio identity, then
+automatically established a fresh WPA2 connection and DHCP lease
+with 14 of 14 gateway replies. Text matched `Ehci-41` after the
+first wake and `Ehci-42` after the second. The desktop exited through
+its normal pointer menu without a timeout. Both flash reports matched
+their archives, the 333-file exFAT check passed, and Ubuntu returned
+with the RTC alarm and credential-free recovery restored. This run
+qualifies resume with an active Wi-Fi connection.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a
