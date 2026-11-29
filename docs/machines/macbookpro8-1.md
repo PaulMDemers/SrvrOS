@@ -1398,6 +1398,21 @@ overlapping compositor file in PR #567 is for display presentation.
 The native checkpoint repeats the same lid, display, input and USB
 checks and compares both reports for a vector-1 recurrence.
 
+Desktop lid trial `0f47cc3450640e35` (`8523a62d`) passed on November
+29. After lid-triggered S3 wake, the same Text session recorded
+`keyboard-checklist=matched`, both trackpad axes, two maximize clicks,
+and the pointer exit. Scanout passed, the flash workspace remounted,
+and the final report recorded `PASS` with `sleep=1`. No vector-1
+panic was recorded in this or the previous desktop lid run with the
+interrupt-state fix.
+
+The keyboard VM rehearsal `dd5e915ed96e2fc6` used the same compositor
+binary and confirmed that a mistyped query stayed unmatched until the
+extra letter was removed with Backspace. The native report confirms
+the final match. Both native flash files matched their archives. The
+allocation check passed for 299 files with zero errors. Ubuntu returned
+with the original RTC alarm and verified known-good boot entry.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a
@@ -2414,7 +2429,7 @@ Offline allocation passed for 143 files with zero writes.
 | Audio | Built-in right speaker and stream teardown verified on `024a87e1e8d4bf42`. This unit has a broken left speaker | Qualify audible left-channel output with working hardware |
 | Fan and CPU temperature | Read-only internal fan, core and package readings verified on `5e4d9efffb95d338` | Retain firmware fan control |
 | Battery and AC power | Connected, disconnected and reconnected readings verified on `0cb82183e1678a63` | Retain read-only charger and battery coverage |
-| Lid and suspend | The dedicated trial passed on `1f963df6a1af2eb8`. Desktop trial `74c78e381f7c09be` resumed the same Text session with restored scanout, backlight, keyboard, trackpad and USB. Both reports were verified and no vector-1 panic recurred | The compositor's keyboard checklist marked the run incomplete after a corrected typo. Confirm repeatability and qualify the automated checklist verdict |
+| Lid and suspend | The dedicated trial passed on `1f963df6a1af2eb8`. Desktop trial `0f47cc3450640e35` passed lid-triggered S3 wake, same-session display, keyboard, trackpad, and USB recovery. Both reports were verified. Two desktop lid runs with restored interrupt state recorded no vector-1 panic | Acceptance covers the attended MacBookPro8,1 desktop trial |
 | Wired Ethernet | The production BCM57765 provider passed connected and disconnected desktop startup on `657931e51d2152c8` and `e0c0bff8e7ef17ae`, including 1 Gb/s full-duplex DHCP, sustained gateway traffic, and three cable cycles | Retain both startup and cable recovery checks |
 | Wi-Fi | Settings Connect, Disconnect, and reconnect passed on BCM4331 against `Demers2.4` in `d6defd5b7a97090b`. The original association resumed gateway traffic after a 15-second driver receive gap in `c809111f83871175`. Both trials saved both reports | Three instrumented warm startups passed WPA2, DHCP and gateway traffic. Two corrected cold starts on `1c813017` admitted the Apple subsystem and passed the same connection checks, with both reports verified each time. Access-point outage and automatic reassociation testing are deferred |
 
