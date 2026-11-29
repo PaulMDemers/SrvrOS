@@ -1939,6 +1939,31 @@ current display token and the compositor PID. Keep inherited writes excluded
 and refuse hardware publication while the live range and retirement proof
 is missing. Qualify the joined path locally before arming a physical test.
 
+Commit `c29e6e51f` adds a fixed-mode staging permission tied to the boot
+owner's pinned display token and the active compositor PID. The ordinary
+framebuffer and text paths remain gated. Pixel, fill and scaled uploads use
+the exact private buffer even while inherited output is excluded. Faulting
+the display token within a frame callback retained the staging and refused
+further work. A clean end released staging while keeping inherited writes
+excluded until the device owner explicitly retired its gate.
+
+The presentation and console fixtures passed on the host and in Q35. ASan
+and UBSan passed both fixtures, and the graphics syscall suites passed host
+checks. Q35 passed all 41 modeled takeover cases and 203 mapping and rollback
+cases, including refusal with the saved Air traffic state. The full VirtIO
+desktop smoke passed drag, scroll, console restore and both forced-exit
+recoveries using kernel SHA-256
+`e741bca4183f07e1e60a4eced721cb266a0440af4516188ef12ca0730535b2ef`.
+
+The last physical receipt for `371d1e731fa97a53` still records slot 16385
+aliasing the first pinned framebuffer page. Its request and reply were
+`0x7fff/0x7f`, WiDi GO remained `0x1f`, and there were no fresh engine or L3
+acknowledgements. The Air still needs a same-boot producer that establishes
+prior-access retirement and maintained ownership over the whole writable
+second-buffer extent. The Q35 provider exercises that contract with modeled
+hardware state. The machine remained in Ubuntu at 1% with no new boot armed
+or USB result created.
+
 The guarded store passed all 188 Q35 transfer cases and all 32 takeover
 cases, including loss of the MMIO pin before the first store and during
 rollback. All 409 host transfer cases passed under ASan and UBSan. The host
