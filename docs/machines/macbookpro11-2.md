@@ -2206,6 +2206,25 @@ around the DHCP Request, the native host fixture, and target-only ASUS log
 pairing. Keep the current router, radio, DHCP and hub configuration and all
 four 32 KiB receives. Use the existing startup journal and Ubuntu recovery.
 
+Release `66207d413ac4f715` from `370691b83` is installed with recovery
+`74da74e0b57afbb8` preserved. The native fixture passed both desktop
+connections and delayed ACK teardown. An interleaved EP0/bulk-IN case
+verified that the station records the AP's group-pending DTIM, restores
+the report selector, and refills to four bulk-IN requests before sending
+the DHCP Request. Native Netgear passive and IP, USB lifecycle, CCMP,
+the exact GPT rehearsal and all four journal rehearsals passed. The
+physical journal binding and 780 existing workspace files were verified.
+
+The Request, DHCP verdict and late snapshots record aggregate CCK, OFDM
+and HT good MPDUs, RX-full drops, RX DMA state and the xHCI receive
+cursor. Received AP beacons supply DTIM counts and group-pending bits.
+The decoder pairs these observations with the DHCP XID and ACK address
+type on both ASUS taps. MAC counters and DTIM alone do not identify a
+particular over-the-air packet. A fresh Linux control verified captured
+DHCP, DNS and HTTP on the same adapter. Run record
+`build/bringup/pro112-rtl8822bu-desktop-mac-trace/run.json` binds the
+workspace, recovery image and pending one-shot boot.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
