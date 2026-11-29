@@ -411,15 +411,20 @@ static void bu_test_ip_out_event(uint64_t pointer) {
 static void bu_test_ip_rx(void) {
  if(!ap.count || (xhci.event_ring[xhci.event_dequeue].control&1)==xhci.event_cycle)return;
  struct bu_rx *rx=bu_rx_owner;
- unsigned ordinal=(unsigned)((bu_model.rx_cursor-bu_model.rx_ring)/16);
+ unsigned ordinal=bu_model_rx_ordinal();
  if(ordinal>=rx->posted)return;
+ if(bu_ip.probe.dhcp_observation.accepted_ack && bu_model.rx_noise<bu_station_ip_rx_noise){
+  bu_model_station_receive(0,0);
+  bu_model.rx_noise++;
+  return;
+ }
  size_t size=ap.length[ap.head],actual=28+size;
  uint8_t *raw=rx->buffer+(ordinal%rx->slots)*BU_RX_BYTES;
  memset(raw,0,actual);
  raw[0]=size+4;raw[1]=(size+4)>>8;
  memcpy(raw+24,ap.response[ap.head],size);
  ap.head=(ap.head+1)%8;ap.count--;
- uint64_t pointer=bu_model.rx_cursor&~1ull;
+ uint64_t pointer=bu_model_rx_active_trb();
  bu_model.rx_cursor+=16;
  context_write32(rx->device->output_context,BU_RX_DCI,2,(uint32_t)bu_model.rx_cursor);
  xhci.event_ring[xhci.event_dequeue]=(struct xhci_trb){
@@ -1503,12 +1508,17 @@ int STACK5_TEST_MAIN(int argc,char **argv){
 #ifdef SRVROS_RTL8188CU_IP_TEST
  if(argc==4 && (!strcmp(argv[1],"--rtl8822bu-ip") || !strcmp(argv[1],"--rtl8822bu-ip-backlog") ||
                 !strcmp(argv[1],"--rtl8822bu-ip-no-offer") || !strcmp(argv[1],"--rtl8822bu-ip-no-arp") ||
-                !strcmp(argv[1],"--rtl8822bu-ip-stall"))){
+                !strcmp(argv[1],"--rtl8822bu-ip-stall") || !strcmp(argv[1],"--rtl8822bu-ip-rx-limit") ||
+                !strcmp(argv[1],"--rtl8822bu-ip-rx-wrap") || !strcmp(argv[1],"--rtl8822bu-ip-rx-link-stop"))){
   bu_station_ip_fixture=true;
   bu_station_ip_no_offer=!strcmp(argv[1],"--rtl8822bu-ip-no-offer");
   bu_station_ip_stall=!strcmp(argv[1],"--rtl8822bu-ip-stall");
   bu_station_ip_backlog=!strcmp(argv[1],"--rtl8822bu-ip-backlog");
   bu_station_ip_no_arp=!strcmp(argv[1],"--rtl8822bu-ip-no-arp");
+  /* The ordinary DHCP/HTTP exchange completes eleven receives. */
+  if(!strcmp(argv[1],"--rtl8822bu-ip-rx-limit"))bu_station_ip_rx_noise=BU_TEST_RX_LIMIT_NOISE;
+  if(!strcmp(argv[1],"--rtl8822bu-ip-rx-link-stop"))bu_station_ip_rx_noise=BU_TEST_RX_LINK_STOP_NOISE;
+  if(!strcmp(argv[1],"--rtl8822bu-ip-rx-wrap"))bu_station_ip_rx_noise=BU_TEST_RX_WRAP_NOISE;
   if(bu_station_ip_no_offer)ap.case_id=56;
   if(bu_station_ip_no_arp)ap.case_id=13;
   assert(stack5_peer_generation(1));
@@ -1538,6 +1548,19 @@ int STACK5_TEST_MAIN(int argc,char **argv){
    if(bu_station_ip_backlog) {
     assert(bu_model.backlog_injected);
     puts("rtl8822bu: PASS Auth backlog recovery with four queued receives through HTTP");
+   }
+   if(bu_station_ip_rx_noise==BU_TEST_RX_LIMIT_NOISE) {
+    assert(bu_model.rx_noise==BU_TEST_RX_LIMIT_NOISE && bu_model.leave_rx_injected && bu_model.station_posts==5);
+    puts("rtl8822bu: PASS former RX descriptor cap at Leave with four queued 32 KiB receives");
+   }
+   if(bu_station_ip_rx_noise==BU_TEST_RX_LINK_STOP_NOISE) {
+    assert(bu_model.rx_noise==BU_TEST_RX_LINK_STOP_NOISE && bu_model.rx_links==1 &&
+           (bu_model.rx_cursor&~1ull)==(bu_model.rx_ring&~1ull)+BU_RX_RING_TDS*16);
+    puts("rtl8822bu: PASS Stop at the RX Link TRB with the previous consumer cycle");
+   }
+   if(bu_station_ip_rx_noise==BU_TEST_RX_WRAP_NOISE) {
+    assert(bu_model.rx_noise==BU_TEST_RX_WRAP_NOISE && bu_model.rx_links==2);
+    puts("rtl8822bu: PASS two RX ring wraps through HTTP and Leave");
    }
   }
   return 0;

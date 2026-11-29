@@ -185,7 +185,7 @@ static bool bu_station_send(struct bu_upload *up,struct bu_rx *rx,enum rtl_cu_st
         unsigned pending=rx->posted-rx->completed;
         unsigned held=rx->completed-rx->consumed;
         unsigned needed=BU_RX_DEPTH-pending;
-        if(needed && held>=needed && BU_STA_TDS-rx->posted>=needed) {
+        if(needed && held>=needed && bu_rx_budget(rx)>=needed) {
             /* The previous phase has consumed its reply. Retire only enough
              * pre-submit completions to make room for the next reply. */
             rx->consumed+=needed;

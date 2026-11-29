@@ -1,7 +1,8 @@
 /* Receive-only validation for the measured A6150. The trial tunes both
  * synthesizers on 161 and 10, then samples channel 10 through bulk IN. */
 enum {
-    BU_RX_DCI=9, BU_RX_BYTES=32768, BU_RX_TDS=32, BU_STA_TDS=60, BU_RX_DEPTH=4,
+    BU_RX_DCI=9, BU_RX_BYTES=32768, BU_RX_TDS=32, BU_STA_PROBE_TDS=60, BU_RX_DEPTH=4,
+    BU_RX_RING_TDS=XHCI_TRB_COUNT-1,
     BU_STA_RX_BUFFERS=2*BU_RX_DEPTH,
     BU_RX_CR=0x9a,
     BU_RX_SCHEDULE=1u<<5, BU_RX_HOST_TXDMA=1u, BU_RX_TXDMA=1u<<2,
@@ -159,7 +160,20 @@ static uint64_t bu_rx_cursor(const struct bu_rx *rx) {
 }
 
 static uint64_t bu_rx_td(const struct bu_rx *rx,unsigned ordinal) {
-    return rx->ep.ring_phys+ordinal*sizeof(struct xhci_trb);
+    return rx->ep.ring_phys+(ordinal%BU_RX_RING_TDS)*sizeof(struct xhci_trb);
+}
+
+static unsigned bu_rx_budget(const struct bu_rx *rx) {
+    unsigned limit=bu_rx_preserved_station(rx)?UINT32_MAX:rx->station?BU_STA_PROBE_TDS:BU_RX_TDS;
+    return limit-rx->posted;
+}
+
+static bool bu_rx_cursor_matches(const struct bu_rx *rx,uint64_t cursor,unsigned ordinal) {
+    bool cycle=!(ordinal/BU_RX_RING_TDS&1u);
+    if(cursor==(bu_rx_td(rx,ordinal)|cycle))return true;
+    /* Stop can leave the controller at the Link before it toggles DCS. */
+    uint64_t link=rx->ep.ring_phys+BU_RX_RING_TDS*sizeof(struct xhci_trb);
+    return ordinal && ordinal%BU_RX_RING_TDS==0 && cursor==(link|!cycle);
 }
 
 static bool bu_rx_endpoint_verified(const struct bu_rx *rx) {
@@ -190,19 +204,19 @@ static bool bu_rx_event(struct xhci_device *d,uint8_t dci,uint64_t pointer,uint8
 
 static void bu_rx_fill(struct bu_rx *rx) {
     struct xhci_bulk_endpoint *ep=&rx->ep;
-    _Static_assert(BU_STA_TDS<XHCI_TRB_COUNT-1,"bounded RX ring never wraps");
-    unsigned limit=rx->station?BU_STA_TDS:BU_RX_TDS;
+    _Static_assert(BU_STA_RX_BUFFERS<BU_RX_RING_TDS,"live RX buffers fit within one ring lap");
     /* Keep completed aggregates intact until their last frame is consumed. */
-    while(rx->posted<limit && rx->posted-rx->completed<BU_RX_DEPTH &&
+    while(bu_rx_budget(rx) && rx->posted-rx->completed<BU_RX_DEPTH &&
           rx->posted-rx->consumed<rx->slots) {
         uint64_t phys=rx->phys+(rx->posted%rx->slots)*BU_RX_BYTES;
         const struct xhci_trb trb={.parameter_low=(uint32_t)phys,.parameter_high=phys>>32,
             .status=BU_RX_BYTES,.control=(XHCI_TRB_TYPE_NORMAL<<10)|XHCI_TRB_IOC|XHCI_TRB_ISP};
         struct xhci_trb *entry=&ep->ring[ep->enqueue];
+        bool cycle=ep->cycle;
         ring_push_owned(ep->ring,ep->ring_phys,&ep->enqueue,&ep->cycle,&trb,true);
         rx->posted++;
         __atomic_thread_fence(__ATOMIC_RELEASE);
-        ((volatile struct xhci_trb *)entry)->control=trb.control|ep->cycle;
+        ((volatile struct xhci_trb *)entry)->control=trb.control|cycle;
         db_write32(rx->device->slot_id,BU_RX_DCI);
         (void)mmio_read32(xhci.db_base+4u*rx->device->slot_id);
     }
@@ -533,9 +547,13 @@ static bool bu_rx_stop(struct bu_rx *rx) {
     uint64_t cursor=bu_rx_cursor(rx);
     uint64_t next=bu_rx_td(rx,rx->posted),oldest=bu_rx_td(rx,rx->completed);
     bool verified=(context_read32(d->output_context,BU_RX_DCI,0)&7)==3 &&
-           (cursor==(next|1u) || cursor==(oldest|1u));
+           (bu_rx_cursor_matches(rx,cursor,rx->completed) || bu_rx_cursor_matches(rx,cursor,rx->posted));
     console_printf("rtl8822bu-rx-stop: deq=%x oldest=%x next=%x pending=%u verified=%u\n",
         cursor,oldest,next,(uint64_t)(rx->posted-rx->completed),(uint64_t)verified);
+    if(bu_rx_preserved_station(rx))
+        console_printf("rtl8822bu-rx-wrap: posted=%u completed=%u producer_laps=%u completed_laps=%u stopped=%u\n",
+            (uint64_t)rx->posted,(uint64_t)rx->completed,(uint64_t)(rx->posted/BU_RX_RING_TDS),
+            (uint64_t)(rx->completed/BU_RX_RING_TDS),(uint64_t)verified);
     return verified;
 }
 

@@ -36,6 +36,8 @@ enum bu_firmware_fault {
 #ifdef SRVROS_RTL8188CU_IP_TEST
 static bool bu_station_ip_fixture,bu_station_ip_no_offer,bu_station_ip_stall,bu_station_ip_backlog;
 static bool bu_station_ip_no_arp;
+enum { BU_TEST_RX_LIMIT_NOISE=45, BU_TEST_RX_LINK_STOP_NOISE=115, BU_TEST_RX_WRAP_NOISE=117 };
+static unsigned bu_station_ip_rx_noise;
 static void bu_test_ip_tx(const uint8_t *,size_t);
 static void bu_test_ip_rx(void);
 static void bu_test_ip_out_event(uint64_t pointer);
@@ -51,7 +53,7 @@ static struct {
     uint8_t echo;
     bool echo_expected,phy_started;
     unsigned phy_writes,phy_delays,pause_writes;
-    unsigned rx_posts,rx_stops,channel_writes,rx_samples,rx_page_writes,rx_llt_polls,h2c_setup,h2c_posts;
+    unsigned rx_posts,rx_stops,rx_noise,rx_links,channel_writes,rx_samples,rx_page_writes,rx_llt_polls,h2c_setup,h2c_posts;
     unsigned out_state_logs,out_event_logs,out_device_logs;
     unsigned h2c_status_writes,h2c_status_reads;
     unsigned rx_security_policy_writes,rx_fifo_writes;
@@ -60,6 +62,7 @@ static struct {
     uint32_t rf_grant;
     unsigned station_posts,eapol_stop,auth_device_logs,auth_stop_logs;
     bool backlog_injected;
+    bool leave_rx_injected;
     enum bu_station_cut cut;
     unsigned cut_logs;
     unsigned trace_logs,trace_reads;
@@ -745,10 +748,32 @@ static size_t bu_model_air_frame(uint8_t *row,unsigned kind) {
     return (24+length+7u)&~7u;
 }
 
+static unsigned bu_model_rx_ordinal(void) {
+    uint64_t offset=(bu_model.rx_cursor&~1ull)-(bu_model.rx_ring&~1ull);
+    return bu_model.rx_links*BU_RX_RING_TDS+(unsigned)(offset/16);
+}
+
+static uint64_t bu_model_rx_active_trb(void) {
+    uint64_t pointer=bu_model.rx_cursor&~1ull;
+    uint64_t base=bu_model.rx_ring&~1ull;
+    if(pointer==base+BU_RX_RING_TDS*16) {
+        const struct xhci_trb *link=(const void *)(uintptr_t)pointer;
+        assert((link->control>>10)==XHCI_TRB_TYPE_LINK && (link->control&2) &&
+               (link->control&1)==(bu_model.rx_cursor&1));
+        assert((link->parameter_low|((uint64_t)link->parameter_high<<32))==base);
+        bu_model.rx_links++;
+        bu_model.rx_cursor=base|!(bu_model.rx_cursor&1);
+        pointer=base;
+    }
+    const struct xhci_trb *transfer=(const void *)(uintptr_t)pointer;
+    assert((transfer->control&1)==(bu_model.rx_cursor&1));
+    return pointer;
+}
+
 static void bu_model_station_receive(unsigned kind,unsigned ahead) {
     struct bu_rx *rx=bu_rx_owner;
-    uint64_t pointer=bu_model.rx_cursor&~1ull;
-    unsigned n=(unsigned)((bu_model.rx_cursor-bu_model.rx_ring)/16);
+    unsigned n=bu_model_rx_ordinal();
+    uint64_t pointer=bu_model_rx_active_trb();
     assert(n<rx->posted && rx->posted-rx->consumed<=rx->slots &&
            bu_model_read(BU_CR,1)==0xff);
     uint8_t *data=rx->buffer+(n%rx->slots)*BU_RX_BYTES;
@@ -840,8 +865,9 @@ static void bu_model_receive(void) {
         if(bu_model.fault==BU_STA_QUEUE_REBASED && !bu_model_read(BU_TXPAUSE,1))drained=BU_H2C_START;
         assert(bu_model.h2c_posts>=2 && bu_model_read(BU_H2C_WP,4)==drained && bu_model_read(BU_H2C_RP,4)==drained);
     }
-    const struct xhci_trb *td=(const void *)(uintptr_t)(bu_model.rx_ring-1+n*16);
+    const struct xhci_trb *td=(const void *)(uintptr_t)(bu_model.rx_ring-1+(n%BU_RX_RING_TDS)*16);
     uint64_t phys=td->parameter_low|(uint64_t)td->parameter_high<<32;
+    assert((td->control&1)==!(n/BU_RX_RING_TDS&1u));
     assert(td->status==32768 && phys==rx->phys+(n%rx->slots)*32768 && !(phys&32767));
 }
 
@@ -903,6 +929,17 @@ static void bu_model_mmio(uint64_t offset,uint32_t value) {
             xhci.event_ring[index]=hub;
             for(unsigned i=0;i<4;i++)bu_model_station_receive(0,i);
             bu_model.backlog_injected=true;
+        }
+        if(bu_station_ip_rx_noise==BU_TEST_RX_LIMIT_NOISE && offset==xhci.db_base+4 && value==1 &&
+           bu_model.station_posts==4 && bu_ip.retired && !bu_model.leave_rx_injected) {
+            struct bu_rx *rx=bu_rx_owner;
+            assert(rx->posted==60 && rx->posted-rx->completed==4);
+            struct xhci_trb hub=xhci.event_ring[xhci.event_dequeue];
+            unsigned index=xhci.event_dequeue+1;
+            if(index==XHCI_EVENT_TRB_COUNT){index=0;hub.control^=1;}
+            xhci.event_ring[index]=hub;
+            bu_model_station_receive(0,0);
+            bu_model.leave_rx_injected=true;
         }
 #endif
     }
