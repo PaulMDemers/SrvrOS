@@ -1433,6 +1433,16 @@ one-shot consumption and the recovery payload verified. The drain covers
 prior `AT=00` requests that reached the graphics remapper. On-chip GPU
 completion and a maintained firmware and display-proxy hold remain open.
 
+The boot-owned retry starts at `50734b0f` with main `b062ba18` and Air6,1
+PR 567 at `2ab96f2b` reviewed. Its first checkpoint is a named boot-driver
+command range in the graphics-only window above the CPU aperture and below
+Broadwell's 512 MiB ring address limit. The range registry, blitter image
+builder and local fixtures must keep that loan tied to its original owner
+and preserve the inherited framebuffer fence. The separate command window
+cannot be used by an aperture-based publisher. The firmware's existing PTEs
+remain protected, and native boot remains gated on an actual address-space
+grant and a fresh on-chip completion witness.
+
 Release `7508b67b55c47747` returned to GRUB on the Air. The offline USB
 check passed and found zero new sessions. The same release failed to reach
 SrvrOS in OVMF using this Air's installed Ubuntu shim and GRUB. The repaired
