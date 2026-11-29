@@ -1440,6 +1440,18 @@ control OUT at index 42. Keep four 32 KiB receives and all three hub
 adapters. The trace records where a change was first observed. Another
 comparison is required to establish that the change causes the stall.
 
+Candidate `4a26dfed6724fd71` (`4db0ccf0`) passed the native xHCI
+fixture with simulated pointer rebases at each step, invalid cursor
+refusal, and four pending 32 KiB receives at every sample. The 301 host
+boot tests, exact GPT rehearsal and four journal configurations passed.
+The image is installed, the new journal extent is bound to the candidate,
+Ubuntu remains default, and recovery `74da74e0b57afbb8` is verified.
+The run and 734-file workspace baseline are in
+`build/bringup/pro112-rtl8822bu-h2c-trace/`. The older
+`06e4993c4737775c` EFI duplicate was removed after verifying its
+private archive. The pointer trace, control result and teardown save
+automatically. The physical result is pending.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
