@@ -818,9 +818,10 @@ def main():
                         assert "init: startup complete" in text and "init: startup failed" not in text
                         if hsw_copy:
                             assert copy_result(exit_log) == {"status": "REFUSED"}
-                            version = 2 if manifest["config_version"].startswith(boot.HSW_VBLANK_COPY_PROFILE) else 1
+                            version = next(i for i, prefix in enumerate(boot.HSW_VBLANK_COPY_PROFILES, 1)
+                                           if manifest["config_version"].startswith(prefix))
                             assert f"hsw-copy: v={version} state=refused " in exit_log
-                            assert "hsw-copy-overlap:" not in exit_log
+                            assert "hsw-copy-overlap:" not in exit_log and "hsw-copy-limit:" not in exit_log
                             assert "hsw-copy-progress:" not in text and "hsw-copy-burst:" not in text
                         else:
                             assert vblank_result(exit_log) == {"status": "REFUSED"}

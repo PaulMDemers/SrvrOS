@@ -1759,3 +1759,24 @@ or writes. Slots 4096 and 16385 stayed untouched. The exact exit
 snapshot, Ubuntu return, offline exFAT check and installed recovery
 verified. This qualifies the bounded strip copy. Full-frame presentation
 and page flips remain unqualified.
+
+###### Bounded copy size series
+
+The opt-in v3 `--haswell-vblank-copy-series` profile tries 16, 32, 48,
+64, 80 and 96 KiB in ascending order. It keeps the 256-pixel width and
+the bottom edge of the original strip, adding rows above it. Each size
+requires two passes with three full copies in distinct frames per pass.
+The scheduler gives the desktop an upload opportunity within each pass,
+before the first copy, so even a pass that stops on its first burst carries
+a matched desktop render. All passes share the original two-second scroll
+workload.
+
+The 100 ms pass, 65,536-poll, 500 µs copy and scanline limits carry
+forward. One 1 KiB row can be in flight. If the next row fails the existing
+400 µs start limit or line-792 guard while the frame and route still match,
+the probe records the last completed row and the refusal timestamp. The
+series stops before any larger size. A late completion, changed owner,
+invalid scanline or missing upload cannot establish a size limit. The
+decoder reports the largest size with two verified passes and the first
+guarded stop, if one occurred. The profile uses the existing v6 EFI
+panel receipt and issues zero GGTT accesses or display programming writes.

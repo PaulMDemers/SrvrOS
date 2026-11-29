@@ -956,6 +956,10 @@ class InstallTests(unittest.TestCase):
         copy_retry = copy_version.replace("v1-hsw-", "v2-hsw-")
         self.assertEqual(boot.limine_config(release, copy_retry), boot.limine_config(release, copy_version))
         self.assertIn(boot.HSW_EFI_FILE, boot.payload_files(copy_retry))
+        series = copy_version.replace("v1-hsw-", "v3-hsw-")
+        self.assertEqual(boot.limine_config(release, series),
+                         config.replace("hsw-vblank=read-only", "hsw-vblank=copy-series"))
+        self.assertIn(boot.HSW_EFI_FILE, boot.payload_files(series))
         with self.assertRaises(ValueError):
             boot.limine_config(release, copy_version.removesuffix("-auto-return"))
 

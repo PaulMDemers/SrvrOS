@@ -50,9 +50,11 @@ enum hsw_range_trial {HSW_RANGE_NONE, HSW_RANGE_SURVEY, HSW_RANGE_SWEEP, HSW_RAN
                       HSW_RANGE_COMPLETION_PAGE};
 bool platform_haswell_backing_run(bool cpu_control,bool linux_fences,bool candidate_slot,bool access,
                                  bool boot_slot,enum hsw_range_trial range);
-bool platform_haswell_vblank_prepare(bool copy);
+#define HSW_VBLANK_SERIES_PASSES 12u
+enum hsw_vblank_copy_result { HSW_VBLANK_COPY_FAILED, HSW_VBLANK_COPY_COMPLETE, HSW_VBLANK_COPY_LIMITED };
+bool platform_haswell_vblank_prepare(bool copy, bool series);
 bool platform_haswell_vblank_measure(unsigned phase);
-bool platform_haswell_vblank_copy(unsigned phase, uint64_t pid);
+enum hsw_vblank_copy_result platform_haswell_vblank_copy(unsigned phase, uint64_t pid, bool series);
 /* Diagnostic graphics syscall hook, after a successful upload with IRQs held. */
 void platform_haswell_vblank_blit(uint64_t pid);
 /* Only the isolated VT-d audit calls these. No requester mutations. */

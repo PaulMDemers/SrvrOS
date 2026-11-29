@@ -117,3 +117,51 @@ class HaswellCopyTests(unittest.TestCase):
         self.assertEqual(copy_result(receipt.replace("blit_us=702500", "blit_us=705000"))["status"],
                          "INCOMPLETE")
         self.assertIsNone(copy_result(receipt.replace("blit_us=702500", "blit_us=0")))
+
+    def size_series(self, stop_phase=None):
+        rows = ["hsw-copy: v=3 state=ready width=256 max_rows=96 step_rows=16 bottom=768 "
+                "budget_us=500 display_stores=0 ggtt_reads=0 ggtt_stores=0"]
+        phases = stop_phase or 12
+        for phase in range(1, phases + 1):
+            base = phase * 120000
+            height = 16 * ((phase + 1) // 2)
+            stopped = phase == stop_phase
+            rows.append(f"hsw-copy-pass: phase={phase} reason={'row-budget' if stopped else 'none'} "
+                        f"begin={base} end={base+55000} polls=11000 attempts={1 if stopped else 3} "
+                        f"copies={0 if stopped else 3}")
+            rows.append(f"hsw-copy-overlap: phase={phase} blit_us={base+1000}")
+            for index in range(1 if stopped else 3):
+                count = height - int(stopped)
+                edge = base + 5000 + 16667 * index
+                frame = phase * 6 + index
+                rows.append(f"hsw-copy-burst: phase={phase} index={index} rows={count} edge={edge} "
+                            f"start={edge+40} end={edge+250} frames={frame},{frame} lines=771,781")
+                if stopped:
+                    rows.append(f"hsw-copy-limit: phase={phase} burst={index} rows={count} at={edge+420} "
+                                f"frame={frame} line=789")
+            for index in range(3):
+                start = base + 500 + index * 20000
+                rows.append(f"hsw-copy-load: frame={(phase-1)*3+index+1} begin={start} end={start+4000} bytes=8192")
+        rows += [f"deskd: exited frames={phases*3} fb_bytes={phases*3*8192}",
+                 EXIT.replace("active=2", f"active={phases}"), "laptop-capture: completed=yes"]
+        return "\n".join(rows)
+
+    def test_size_series_qualifies_full_pairs_up_to_96_kib(self):
+        result = copy_result(self.size_series())
+        self.assertEqual(result["status"], "QUALIFIED")
+        self.assertEqual(result["qualified_bytes"], [n * 1024 for n in range(16, 97, 16)])
+        self.assertIsNone(result["guard_stop"])
+
+    def test_size_series_stops_at_a_real_guard_before_the_next_row(self):
+        receipt = self.size_series(stop_phase=6)
+        result = copy_result(receipt)
+        self.assertEqual(result["status"], "BOUNDED")
+        self.assertEqual(result["qualified_bytes"], [16384, 32768])
+        self.assertEqual(result["guard_stop"]["bytes"], 49152)
+        self.assertEqual(result["guard_stop"]["written_bytes"], 48128)
+        self.assertIsNone(copy_result(receipt.replace("at=725420", "at=725400")))
+        self.assertIsNone(copy_result(receipt.replace("at=725420", "at=7254200")))
+        self.assertIsNone(copy_result(receipt.replace("phase=6 burst=0", "phase=5 burst=0")))
+        self.assertIsNone(copy_result(receipt.replace("blit_us=721000", "blit_us=726000")))
+        self.assertEqual(copy_result(receipt.replace("blit_us=721000", "blit_us=724800"))["status"],
+                         "INCOMPLETE")
