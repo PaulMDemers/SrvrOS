@@ -1640,6 +1640,22 @@ read-only loan and remapper drain evidence must be joined to a live grant
 covering on-chip accesses, firmware and other display readers before a CPU
 writer is admitted.
 
+The rendered-surface work block starts at `1444ff17` on main `69a88264`.
+Air6,1 PR 567 at `dfdfd2da` covers the separate Haswell presentation path.
+Air7,2 owns the Broadwell flip transaction and Q35 fixture for existing
+slot 12352. Reuse the live scanout transfer, reserve the whole aperture
+interval including padding, preserve the candidate pixels, and keep the
+original framebuffer pinned through vblank rollback and reader retirement.
+Native CPU writes depend on the same-boot device ownership provider.
+
+The slot 12352 transaction passed all 405 host scanout cases and all 184
+Q35 cases. Eleven new cases cover the rendered round trip, scope refusal,
+translation drift, stale pixels, lost ownership and unsafe retirement.
+The modeled success restores the original Pipe A CRC and all 6 MiB of saved
+candidate pixels with the exact GGTT vector intact. Native firmware yield,
+on-chip completion and cache visibility for this span are still open.
+Ubuntu is active with the accepted alias-flip release and recovery installed.
+
 Release `7508b67b55c47747` returned to GRUB on the Air. The offline USB
 check passed and found zero new sessions. The same release failed to reach
 SrvrOS in OVMF using this Air's installed Ubuntu shim and GRUB. The repaired

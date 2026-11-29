@@ -18,7 +18,7 @@ static bool fresh_capture(const struct intel_bdw_primary_flip *leg,
 }
 
 static bool run_trial(struct bdw_flip_trial *r, const struct bdw_flip_trial_io *io,
-                      uint32_t expected_candidate_crc, const struct scanout_publication *candidate,
+                      uint32_t expected_candidate_crc, const struct scanout_space_token *candidate,
                       bool distinct)
 {
     if (!r || r->stage != BDW_TRIAL_EMPTY || !io || !io->admit || !io->plane.ctx ||
@@ -34,8 +34,8 @@ static bool run_trial(struct bdw_flip_trial *r, const struct bdw_flip_trial_io *
 
     r->stage = BDW_TRIAL_FORWARD;
     struct bdw_flip_source *source = io->admit(io->plane.ctx, false);
-    if (candidate && (!source || source->binding.to_mapping != &candidate->range ||
-        source->binding.to_gpu != (uint64_t)candidate->range.first * 4096 ||
+    if (candidate && (!source || source->binding.to_mapping != candidate ||
+        source->binding.to_gpu != (uint64_t)candidate->first * 4096 ||
         source->binding.mapped_bytes != (uint64_t)candidate->pages * 4096))
         return false;
     if (!intel_bdw_primary_flip_begin(&r->forward, source, io->plane) ||
@@ -78,6 +78,12 @@ bool intel_bdw_alias_flip_trial(struct bdw_flip_trial *r, const struct bdw_flip_
     return run_trial(r, io, 0, 0, true);
 }
 
+bool intel_bdw_leased_flip_trial(struct bdw_flip_trial *r, const struct bdw_flip_trial_io *io,
+                               uint32_t crc, const struct scanout_space_token *candidate)
+{
+    return candidate && run_trial(r, io, crc, candidate, false);
+}
+
 bool intel_bdw_mapped_flip_trial(struct bdw_flip_trial *r, const struct bdw_flip_trial_io *io,
                                  uint32_t expected_candidate_crc, struct scanout_memory *memory,
                                  const struct scanout_memory_token *token)
@@ -90,7 +96,7 @@ bool intel_bdw_mapped_flip_trial(struct bdw_flip_trial *r, const struct bdw_flip
         !scanout_publish_pin_reader(&memory->publication, &memory->publication_token, &r->reader))
         return false;
 
-    bool passed = run_trial(r, io, expected_candidate_crc, &memory->publication, false);
+    bool passed = intel_bdw_leased_flip_trial(r, io, expected_candidate_crc, &memory->publication.range);
     /* A bad candidate image can still return cleanly. An attempted plane
      * write followed by uncertain scanout leaves the reader registered. */
     if (!r->forward.p.attempts || r->original_restored) {

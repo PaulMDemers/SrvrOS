@@ -19,6 +19,10 @@ OWNED_PAGE_MODES += ("owned-mmio-admission-reset", "owned-mmio-acquire-reset", "
 OWNED_PAGE_MODES += ("tiled-flip", "tiled-flip-wrong-pixels", "tiled-flip-retained", "tiled-flip-stale-translation",
                      "tiled-flip-gpu-only")
 OWNED_PAGE_MODES += ("driver-transfer-roundtrip", "driver-transfer-provider-refused")
+OWNED_PAGE_MODES += tuple(f"existing-flip-{mode}" for mode in (
+    "roundtrip", "no-grant", "changed-tail", "wrong-mode", "cpu-refused", "forward-refused", "stale-image", "uncertain-return",
+    "reader-pending", "lost-owner", "restore-invisible",
+))
 OWNED_PAGE_MODES += (
     "boot-page-roundtrip", "boot-page-no-port", "boot-page-no-proxy", "boot-page-no-firmware",
     "boot-page-no-prior", "boot-page-no-alias", "boot-page-stale-proof", "boot-page-overlap", "boot-page-front-drift",

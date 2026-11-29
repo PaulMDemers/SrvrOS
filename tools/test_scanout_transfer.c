@@ -6,6 +6,7 @@
 #include <srvros/vmm.h>
 #include <srvros/intel_bdw_ggtt.h>
 #include <srvros/intel_bdw_stolen_scanout.h>
+#include <srvros/intel_bdw_existing_flip.h>
 #include <srvros/x86_cache.h>
 #include <assert.h>
 #include <stdio.h>
@@ -809,6 +810,155 @@ static bool display_mapping_held(void)
 bool test_flip_on_published_surface(struct scanout_memory *,const struct scanout_memory_token *,bool,bool (*)(void),
                                     uint32_t (*)(uint32_t),uint32_t,uint64_t);
 
+bool test_flip_on_existing_surface(struct bdw_flip_trial *, const struct scanout_space_token *,
+    uint32_t, uint32_t, bool, bool, bool (*)(void), uint32_t (*)(uint32_t), bool (*)(const struct bdw_flip_trial_io *));
+
+static struct bdw_existing_flip existing;
+static uint32_t existing_pixels[BDW_EXISTING_BYTES / 4], existing_backup[BDW_EXISTING_BYTES / 4];
+static const char *existing_mode;
+static unsigned existing_maps, existing_unmaps, existing_drains, existing_pte_reads;
+static bool existing_cpu;
+static uint32_t existing_display_crc;
+
+static bool existing_is(const char *mode)
+{
+    return !strcmp(existing_mode, mode);
+}
+
+static bool existing_pte(void *ctx, uint32_t index, uint64_t *value)
+{
+    assert(ctx && index >= BDW_EXISTING_SLOT && index - BDW_EXISTING_SLOT < BDW_EXISTING_PAGES);
+    ++existing_pte_reads;
+    *value = table[index];
+    return true;
+}
+
+static volatile uint32_t *existing_map(void *ctx, uint64_t bar, uint64_t physical, uint32_t bytes)
+{
+    assert(ctx && bar == 0xb3040000 && physical == 0x8f041000 && bytes == sizeof(existing_pixels));
+    assert(!existing_cpu && transfer.pinned && !display_access_allowed());
+    ++existing_maps;
+    if (existing_is("cpu-refused")) return NULL;
+    if (existing.painted) assert(existing_drains == 1);
+    existing_cpu = true;
+    return existing_pixels;
+}
+
+static bool existing_unmap(void *ctx, volatile uint32_t *address, uint32_t bytes)
+{
+    assert(ctx && address == existing_pixels && bytes == sizeof(existing_pixels) && existing_cpu);
+    ++existing_unmaps;
+    existing_cpu = false;
+    return true;
+}
+
+static uint32_t existing_crc(bool solid)
+{
+    uint32_t crc = UINT32_MAX;
+    for (unsigned y = 0; y < 900; ++y)
+        for (unsigned x = 0; x < 1440; ++x) {
+            unsigned tile = (y / 8) * 12 + x / 128;
+            unsigned word = (y % 8) * 128 + x % 128;
+            uint32_t pixel = solid ? 0x00306090 : existing_pixels[tile * 1024 + word];
+            for (unsigned byte = 0; byte < 4; ++byte) {
+                crc = crc_table[(crc ^ pixel) & 255] ^ (crc >> 8);
+                pixel >>= 8;
+            }
+        }
+    return ~crc;
+}
+
+static bool existing_visible(void *ctx, bool restoring)
+{
+    assert(ctx && existing_cpu && (existing_maps == (restoring ? 2u : 1u)));
+    if (!restoring && existing_is("lost-owner")) model.fail = true;
+    if (restoring && existing_is("restore-invisible")) return false;
+    if (restoring || !existing_is("stale-image")) existing_display_crc = existing_crc(false);
+    return true;
+}
+
+static bool existing_held(void)
+{
+    assert(!existing_cpu && transfer.pinned);
+    struct scanout_space_token competitor = {0};
+    assert(!scanout_space_reserve(&transfer.space, transfer.owner, transfer.arena_epoch, 1, 1, &competitor));
+    return scanout_transfer_check(&transfer, &token);
+}
+
+static uint32_t existing_scan(uint32_t base)
+{
+    assert(!base || base == 0x03040000);
+    assert(!existing_cpu);
+    return base ? existing_display_crc : 0x12344321u;
+}
+
+static bool existing_retired(void *ctx)
+{
+    assert(ctx && !existing_cpu && (existing.flip.original_restored || !existing.flip.forward.p.attempts));
+    ++existing_drains;
+    return !existing_is("reader-pending");
+}
+
+static bool run_existing(const struct bdw_flip_trial_io *flip)
+{
+    const struct bdw_existing_flip_io io = {flip->plane.ctx, existing_pte, existing_map,
+        existing_unmap, existing_visible, existing_retired};
+    uint32_t expected = existing_is("forward-refused") ? 0x12344321u : existing_crc(true);
+    return intel_bdw_existing_flip_run(&existing, &transfer, &token, &io, flip, expected,
+                                       existing_backup, sizeof(existing_backup));
+}
+
+static void existing_flip(const char *mode)
+{
+    existing_mode = mode;
+    manifest.first = model.first = BDW_EXISTING_SLOT;
+    manifest.pages = model.pages = BDW_EXISTING_PAGES;
+    for (unsigned i = 0; i < manifest.pages; ++i)
+        input[i] = table[manifest.first + i] = (0x8f041000ull + 4096ull * i) | 1u;
+    assert(scanout_interval_protect_boot_framebuffer(manifest.mmio, manifest.aperture,
+         manifest.aperture_bytes, manifest.fence_end));
+    bool no_grant = existing_is("no-grant");
+    if (no_grant) {
+        manifest.assurances = 0;
+        assert(scanout_transfer_reserve(&transfer, &pool, &exclusion, &manifest, &token));
+    } else {
+        opened();
+    }
+    if (existing_is("changed-tail")) table[manifest.first + manifest.pages - 1] ^= 4096;
+    for (unsigned i = 0; i < 256; ++i) {
+        uint32_t crc = i;
+        for (unsigned bit = 0; bit < 8; ++bit) crc = (crc >> 1) ^ ((crc & 1) ? 0xedb88320u : 0);
+        crc_table[i] = crc;
+    }
+    for (unsigned i = 0; i < sizeof(existing_pixels) / 4; ++i) existing_pixels[i] = i ^ 0xabcdefu;
+    existing_display_crc = existing_crc(false);
+    bool pass = test_flip_on_existing_surface(&existing.flip, &existing.range, BDW_EXISTING_SLOT,
+        BDW_EXISTING_PAGES, existing_is("uncertain-return"), existing_is("wrong-mode"), existing_held, existing_scan, run_existing);
+    assert(pass == existing_is("roundtrip"));
+    assert(!model.writes && !model.flushes);
+
+    if (no_grant || existing_is("cpu-refused") || existing_is("wrong-mode")) {
+        assert(existing_maps == (existing_is("cpu-refused") ? 1u : 0u) && !existing.painted && !existing.retained);
+    } else if (pass || existing_is("stale-image") || existing_is("forward-refused")) {
+        assert(existing.stage == BDW_EXISTING_DONE && existing.restored);
+        assert(existing.flip.original_restored == !existing_is("forward-refused"));
+        assert(existing_maps == 2 && existing_unmaps == 2 && existing_drains == 1 && !existing.retained);
+        assert(existing_pte_reads == 4 * BDW_EXISTING_PAGES);
+        for (unsigned i = 0; i < sizeof(existing_pixels) / 4; ++i) assert(existing_pixels[i] == (i ^ 0xabcdefu));
+    } else {
+        assert(existing.retained && !existing.restored && !scanout_transfer_close(&transfer, &token));
+        assert(!display_access_allowed());
+        if (existing_is("changed-tail")) assert(existing_pte_reads == BDW_EXISTING_PAGES && !existing_maps);
+        if (existing_is("uncertain-return")) assert(existing_maps == 1 && !existing_drains && existing.flip.back.retained);
+        if (existing_is("reader-pending")) assert(existing_maps == 1 && existing_drains == 1 && existing.flip.original_restored);
+        if (existing_is("lost-owner"))
+            assert(existing_maps == 1 && !existing_unmaps && !existing_drains && !existing.flip.forward.p.attempts);
+        if (existing_is("restore-invisible")) assert(existing_maps == 2 && existing_unmaps == 1 && existing_cpu);
+        return;
+    }
+    assert(scanout_transfer_close(&transfer, &token) && display_access_release(&exclusion, true));
+}
+
 static void mapped_flip(bool corrupt, bool uncertain, bool stale_translation)
 {
     struct scanout_memory_layout layout;
@@ -1110,6 +1260,11 @@ int main(int argc,char **argv) {
     if(!strncmp(mode,"boot-seed-",10))return test_bdw_boot_seed(mode);
     if(!strncmp(mode,"boot-drain-",11))return test_bdw_boot_drain(mode);
     setup();
+    if (!strncmp(mode, "existing-flip-", 14)) {
+        existing_flip(mode + 14);
+        printf("PASS %s\n", mode);
+        return 0;
+    }
     if (!strcmp(mode, "tiled-flip-gpu-only")) {
         gpu_only_flip();
         puts("PASS tiled-flip-gpu-only");

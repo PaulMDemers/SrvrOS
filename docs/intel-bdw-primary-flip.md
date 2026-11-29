@@ -323,6 +323,38 @@ plane programming, frame tracking and rollback. Ownership of distinct
 writable memory and sustained compositor use still need hardware evidence.
 [Air7,2 unit record](machines/macbookair7-2-current.md#current-air72-work-on-pr-301)
 
+### Rendered flip using the existing slot 12352 mapping
+
+The rendered-frame transaction uses the existing span at GPU address
+`0x03040000`, backed by 6 MiB of stolen memory at `0x8f041000`. An active
+same-boot scanout transfer must cover all 1,536 PTEs and keep the inherited
+framebuffer pinned. The transaction rereads the exact contiguous PTEs and
+checks the enabled 1440 × 900 X-tiled original plane before acquiring a CPU
+alias. It saves all original candidate bytes, writes a solid color and
+clears the fetch tail. The provider orders and establishes device visibility
+before the CPU alias is removed and Pipe A is armed. The flip requires a
+known checksum for that image on the active pipeline.
+
+After the inherited plane and CRC return, the provider proves that device
+readers of the candidate have retired. Only then may the CPU alias reopen to
+restore the saved pixels. The transaction verifies every restored word and
+checks all original PTEs again before releasing the lease. A late ownership
+loss, uncertain latch or unretired reader keeps the backing and recovery data
+pinned. A mismatch in the alternate CRC still permits clean restoration when
+both latches and reader retirement verify. The transaction uses no GGTT stores.
+
+`make test-scanout-transfer` and `make smoke-scanout-owned-page` exercise the
+rendered pixels and retained failures. The Q35 panel model samples the
+committed image separately from the CPU view. It rejects stale display
+contents even when CPU readback matches and the alternate address latched.
+
+The device provider still needs to establish native firmware yield for this
+exact span, retirement of prior on-chip traffic, and continued exclusion of
+competing readers and cache operations. The saved remapper drain and the
+read-only Pipe A flip cover narrower lifetimes. UEFI exit terminates boot
+services. Continued platform access is a separate part of the transfer.
+[UEFI 2.10, ExitBootServices](https://uefi.org/specs/UEFI/2.10/07_Services_Boot_Services.html#efi-boot-services-exitbootservices)
+
 The native reservation trial on release `ec94f04d158f8a13` held slot 12291
 across two samples while Pipe A advanced. Its original PTE mapped physical
 page `0x8f004000` in graphics-reserved RAM beyond both imported surfaces.

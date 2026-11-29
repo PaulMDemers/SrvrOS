@@ -15,7 +15,7 @@ struct panel {
     struct bdw_flip_source source[2];
     struct intel_bdw_primary_flip flip[2];
     struct intel_bdw_primary_flip *registered[2];
-    bool bad_restore, freeze_return, keep_crc_enabled, link_drift;
+    bool bad_restore, freeze_return, keep_crc_enabled, link_drift, bad_geometry;
     int lease[2], owner;
     const void *mapping[2];
     uint32_t alternate;
@@ -93,7 +93,7 @@ static bool read_reg(void *ctx, uint32_t reg, uint32_t *word)
     case 0x7019c: *word = p->queued; break;
     case 0x701ac: *word = p->live; break;
     case 0x70180: *word = 0xd8000400; break;
-    case 0x70188: *word = 6144; break;
+    case 0x70188: *word = p->bad_geometry ? 4096 : 6144; break;
     case 0x6001c: *word = (1439u << 16) | 899; break;
     case 0x701a4: case BDW_EDP_PIPE_IER: *word = 0; break;
     case BDW_EDP_FRAME: *word = p->frame; break;
@@ -336,5 +336,37 @@ bool test_flip_on_published_surface(struct scanout_memory *memory, const struct 
         return false;
     }
     assert(record.original_restored && p.arms == 2 && !p.live && !p.queued);
+    return passed;
+}
+
+bool test_flip_on_existing_surface(struct bdw_flip_trial *record, const struct scanout_space_token *range,
+    uint32_t first, uint32_t pages, bool uncertain, bool wrong_geometry,
+    bool (*mapping_held)(void), uint32_t (*scan_crc)(uint32_t),
+    bool (*run)(const struct bdw_flip_trial_io *))
+{
+    struct panel p;
+    init(&p);
+    p.uncertain_return = uncertain;
+    p.bad_geometry = wrong_geometry;
+    p.registered[0] = &record->forward;
+    p.registered[1] = &record->back;
+    p.alternate = first * 4096u;
+    p.mapping[1] = range;
+    p.mapping_held = mapping_held;
+    p.scan_crc = scan_crc;
+    for (unsigned i = 0; i < 2; ++i) {
+        struct bdw_flip_binding *b = &p.source[i].binding;
+        b->from_mapping = p.mapping[i];
+        b->to_mapping = p.mapping[1-i];
+        b->from_gpu = i ? p.alternate : 0;
+        b->to_gpu = i ? 0 : p.alternate;
+        b->mapped_bytes = (uint64_t)pages * 4096;
+    }
+    const struct bdw_flip_trial_io io = {
+        {&p, proof, read_reg, write_reg, now},
+        {&p, held, snapshot, read_reg, write_reg, now, delay}, admit
+    };
+    bool passed = run(&io);
+    if (record->original_restored) assert(p.arms == 2 && !p.live && !p.queued);
     return passed;
 }

@@ -32,6 +32,10 @@ bool intel_bdw_flip_trial(struct bdw_flip_trial *, const struct bdw_flip_trial_i
 /* Test a pinned, unchanged alternate alias. The two settled CRCs must differ
  * from the original. The provider independently verifies the entire alias. */
 bool intel_bdw_alias_flip_trial(struct bdw_flip_trial *, const struct bdw_flip_trial_io *);
+/* Check forward admission against the original lease object and extent.
+ * The caller must hold that lease, its backing and all display readers. */
+bool intel_bdw_leased_flip_trial(struct bdw_flip_trial *, const struct bdw_flip_trial_io *,
+                               uint32_t expected_candidate_crc, const struct scanout_space_token *);
 /* For a published SrvrOS surface. The record owns the candidate reader until
  * the original scanout returns and its CRC is verified. Keep the record alive
  * across uncertain failures. Forward admission supplies &memory->publication.range
