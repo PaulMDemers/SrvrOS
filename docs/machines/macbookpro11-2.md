@@ -2030,6 +2030,29 @@ and includes a Text save and reopen while connected. The bound run record
 is `build/bringup/pro112-rtl8822bu-desktop/run.json`; Ubuntu recovery and
 all 764 preexisting workspace files were checked before the cold run.
 
+Desktop session `session-0006616780c2225a-00` opened the Netgear Help
+checklist and accepted one System Connect request. The ASUS log recorded
+successful Auth and association, followed by disassociation in the same
+second. SrvrOS received the Auth reply, verified the EAPOL M3 MIC and
+recorded USB completion for M4 and the first encrypted data OUT. The AP
+sampler captured no authorization state and both router taps recorded no
+DHCP traffic or packet drops. SrvrOS did not obtain a lease or start the
+resident worker. USB completions establish delivery to the adapter. The
+evidence leaves M4 acceptance and encrypted Discover transmission or
+acceptance unresolved. DNS, HTTP, the second Connect/Disconnect cycle and
+the connected Text save/reopen remain unverified.
+
+The failure path sent Leave and erased the keys. Four 32 KiB receives
+were queued at all station transmit checkpoints, and the corrected
+collector verified an empty stopped ring after 76 completions and one
+wrap. All three adapters were present on the hub. The desktop exited
+cleanly, SrvrOS saved the exit log and journal, and Ubuntu returned with
+all 764 previous workspace files intact. The verified private archive
+`evidence-fda948f012826043` contains the two router captures, the wireless
+Auth log and the native evidence. The first desktop data checkpoint is
+to distinguish M4 radio transmission and AP authorization from the first
+encrypted Discover and to record the DHCP outcome in the desktop path.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
