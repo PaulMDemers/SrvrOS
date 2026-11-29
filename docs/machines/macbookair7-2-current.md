@@ -1900,6 +1900,15 @@ platform proof that slot 16385 can be rebound to unrelated RAM.
 Ubuntu remains at 1% and no new hardware test is armed.
 [i915 first-bind trace](../intel-tearfree-roadmap.md#boot-ownership-decision)
 
+The next Air7,2 checkpoint starts at `7b16c27f3` on draft PR 301.
+Integration main `fdfbf169` and Haswell PR 567 at `dfdfd2da` were reviewed.
+Scope is the compositor presentation lease and VirtIO's connection to it.
+Add a fixed-mode backend entry that can keep desktop writes in private
+CPU staging while the inherited framebuffer stays available for console
+recovery. Keep VirtIO's existing admission and mode switching. Qualify the
+lease and the existing VM desktop path. Native registration still depends
+on a boot range grant and verified hardware retirement and restoration.
+
 The guarded store passed all 188 Q35 transfer cases and all 32 takeover
 cases, including loss of the MMIO pin before the first store and during
 rollback. All 409 host transfer cases passed under ASan and UBSan. The host
