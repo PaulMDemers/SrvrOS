@@ -118,26 +118,29 @@ def copy_result(text):
     if len(header) != 1:
         return None
     match = re.fullmatch(
-        r"hsw-copy: v=1 state=(ready|refused) width=256 height=16 y=752 budget_us=500 "
+        r"hsw-copy: v=([12]) state=(ready|refused) width=256 height=16 y=752 budget_us=500 "
         r"display_stores=0 ggtt_reads=0 ggtt_stores=0", header[0])
     if not match:
         return None
     passes = [line for line in lines if line.startswith("hsw-copy-pass: ")]
     bursts = [line for line in lines if line.startswith("hsw-copy-burst: ")]
+    overlaps = [line for line in lines if line.startswith("hsw-copy-overlap: ")]
     loads = copy_load_result(text)
     desktop = [line for line in lines if line.startswith("hsw-vblank-desktop: ")]
     completion = lines.count("laptop-capture: completed=yes")
     if loads is None or completion > 1 or len(passes) > 2 or len(desktop) > 1:
         return None
-    if match[1] == "refused":
-        return {"status": "REFUSED"} if not (passes or bursts or loads or desktop or completion) else None
+    if match[2] == "refused":
+        return {"status": "REFUSED"} if not (passes or bursts or overlaps or loads or desktop or completion) else None
+    if len(overlaps) != (len(passes) if match[1] == "2" else 0):
+        return None
 
     end_frame = [re.fullmatch(r"deskd: exited frames=(\d+) fb_bytes=(\d+)", line) for line in lines]
     exits = [row for row in end_frame if row]
     rows = []
     for phase, line in enumerate(passes, 1):
         row = re.fullmatch(
-            r"hsw-copy-pass: phase=([12]) reason=(none|coverage|deadline|mode-or-owner|partial-or-late) "
+            r"hsw-copy-pass: phase=([12]) reason=(none|coverage|deadline|mode-or-owner|partial-or-late|load-timeout) "
             r"begin=(\d+) end=(\d+) polls=(\d+) attempts=(\d+) copies=(\d+)", line)
         if not row or int(row[1]) != phase:
             return None
@@ -175,10 +178,26 @@ def copy_result(text):
     if any(not row["copies"] <= len(row["bursts"]) <= row["copies"] + (row["reason"] != "none")
            for row in rows):
         return None
+    for row, line in zip(rows, overlaps):
+        observed = re.fullmatch(r"hsw-copy-overlap: phase=([12]) blit_us=(\d+)", line)
+        if not observed or int(observed[1]) != row["phase"]:
+            return None
+        blit = int(observed[2])
+        if blit:
+            if (not row["copies"] or row["reason"] == "load-timeout" or
+                    not row["bursts"][0]["end_us"] < blit <= row["end_us"] or
+                    (len(row["bursts"]) > 1 and blit >= row["bursts"][1]["edge_us"])):
+                return None
+        elif row["reason"] == "none" or row["copies"] > 1:
+            return None
+        row["desktop_blit_us"] = blit
+        row["desktop_blit_matched"] = bool(blit) and any(
+            load["begin_us"] <= blit <= load["end_us"] for load in loads)
     if not completion:
         return dict(status="INCOMPLETE", passes=rows, desktop_frames=len(loads))
     if (len(rows) != 2 or rows[0]["end_us"] >= rows[1]["begin_us"] or
             any(row["reason"] != "none" or not row["desktop_frames"] for row in rows) or
+            (overlaps and not all(row["desktop_blit_matched"] for row in rows)) or
             desktop != ["hsw-vblank-desktop: state=exited active=2 status=0"] or
             len(loads) < 10 or len(exits) != 1 or int(exits[0][1]) < len(loads) or
             int(exits[0][2]) < sum(load["bytes"] for load in loads)):

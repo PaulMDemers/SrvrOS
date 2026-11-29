@@ -49,6 +49,9 @@
 #include <srvros/vfs.h>
 #include <srvros/vfs_namespace.h>
 #include <srvros/vmm.h>
+#ifdef SRVROS_AP_PROBE
+#include <srvros/haswell_backing.h>
+#endif
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -2777,6 +2780,9 @@ static int64_t syscall_gfx_blit_copy_impl(struct srv_gfx_blit_rect request, uint
             kfree(copy);
             return -1;
         }
+#ifdef SRVROS_AP_PROBE
+        if (scale == 1) platform_haswell_vblank_blit(process_pid(process_current()));
+#endif
         service_window_checkpoint(window);
     }
 

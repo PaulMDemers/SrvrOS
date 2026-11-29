@@ -1723,3 +1723,19 @@ programming writes and zero GGTT reads or writes. The pixel stores used
 the inherited framebuffer below slots 4096 and 16385. The final USB
 snapshot replay, offline exFAT check, Ubuntu return and installed
 recovery verified.
+
+###### Loaded-copy overlap retry
+
+The v2 profile gives the existing scroll workload a scheduler wait after
+the first burst of each pass. The AP diagnostic kernel observes a successful
+scale-1 framebuffer upload from the current desktop owner, before the
+graphics syscall reaches its next scheduler checkpoint. The wakeup is
+armed only between bursts and uses a four-tick timeout within the original
+100 ms pass. Without an upload, the pass records incomplete coverage.
+The scanner starts with a fresh active-to-blank bracket after the wait.
+
+The v2 receipt records the kernel's upload timestamp for each pass. The
+decoder requires it between the first and second bursts and inside the
+timestamp interval of a completed desktop render. The 500 µs copy bound,
+three bursts per pass, 65,536-poll cap, Pipe A checks and protected-slot
+checks carry forward. The stage command stays `--haswell-vblank-copy`.

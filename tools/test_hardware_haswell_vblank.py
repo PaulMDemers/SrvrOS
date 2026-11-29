@@ -104,3 +104,16 @@ class HaswellCopyTests(unittest.TestCase):
             for value in (amount, amount + 40, amount + 260):
                 evidence = evidence.replace(f"={value} ", f"={value+100000} ")
         self.assertEqual(copy_result(evidence)["status"], "INCOMPLETE")
+
+    def test_retry_binds_each_kernel_blit_to_a_completed_desktop_frame(self):
+        receipt = self.receipt().replace("v=1 state", "v=2 state")
+        witness1 = "hsw-copy-overlap: phase=1 blit_us=3500"
+        witness2 = "hsw-copy-overlap: phase=2 blit_us=702500"
+        receipt += "\n" + witness1 + "\n" + witness2
+        self.assertEqual(copy_result(receipt)["status"], "QUALIFIED")
+        self.assertIsNone(copy_result(receipt.replace(witness2, "")))
+        self.assertIsNone(copy_result(receipt.replace("blit_us=702500", "blit_us=3500")))
+        self.assertIsNone(copy_result(receipt.replace("blit_us=3500", "blit_us=2000")))
+        self.assertEqual(copy_result(receipt.replace("blit_us=702500", "blit_us=705000"))["status"],
+                         "INCOMPLETE")
+        self.assertIsNone(copy_result(receipt.replace("blit_us=702500", "blit_us=0")))

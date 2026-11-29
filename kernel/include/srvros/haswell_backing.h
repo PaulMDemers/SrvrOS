@@ -53,6 +53,8 @@ bool platform_haswell_backing_run(bool cpu_control,bool linux_fences,bool candid
 bool platform_haswell_vblank_prepare(bool copy);
 bool platform_haswell_vblank_measure(unsigned phase);
 bool platform_haswell_vblank_copy(unsigned phase, uint64_t pid);
+/* Diagnostic graphics syscall hook, after a successful upload with IRQs held. */
+void platform_haswell_vblank_blit(uint64_t pid);
 /* Only the isolated VT-d audit calls these. No requester mutations. */
 bool platform_haswell_live_requester(void);
 bool platform_haswell_live_slot(bool sampler_saved);

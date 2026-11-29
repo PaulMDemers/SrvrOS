@@ -478,7 +478,8 @@ static void reset_free_tests(void) {
 }
 
 static unsigned copy_rows, copy_late_at, copy_lose_at;
-static bool copy_irqs;
+static unsigned copy_waits, copy_wakes;
+static bool copy_irqs, copy_skip_load, copy_late_load;
 uint64_t platform_test_hsw_copy_irq_save(void) {
  assert(copy_irqs);
  copy_irqs=false;
@@ -490,6 +491,21 @@ void platform_test_hsw_copy_irq_restore(uint64_t flags) {
 }
 bool console_framebuffer_muted_by(uint64_t pid) {
  return pid == 7 && (!copy_lose_at || copy_rows < copy_lose_at);
+}
+bool scheduler_wait_timeout(struct scheduler_wait_queue *queue, scheduler_wait_condition_fn condition,
+                            void *arg, uint64_t deadline_ticks) {
+ assert(copy_irqs && queue == &hsw_copy_load.wait && deadline_ticks == 4);
+ assert(copy_rows % 48 == 16 && !condition(arg));
+ copy_waits++;
+ test_ticks += copy_late_load ? 100000 : 5100;
+ platform_haswell_vblank_blit(8);
+ assert(!condition(arg));
+ if (!copy_skip_load) platform_haswell_vblank_blit(7);
+ return true;
+}
+void scheduler_wake_all(struct scheduler_wait_queue *queue) {
+ assert(queue == &hsw_copy_load.wait);
+ copy_wakes++;
 }
 void platform_test_hsw_copy_row(volatile uint32_t *dest, const uint32_t *source) {
  unsigned row = copy_rows % HSW_COPY_HEIGHT;
@@ -504,6 +520,8 @@ static void copy_setup(void) {
  test_ticks=100;
  copy_irqs=true;
  copy_rows=copy_late_at=copy_lose_at=0;
+ copy_waits=copy_wakes=0;
+ copy_skip_load=copy_late_load=false;
  assert(hsw_vblank_mode_read(&hsw_vblank_mode) && hsw_copy_target_valid(&hsw_vblank_mode));
 }
 
@@ -511,7 +529,16 @@ int main(int argc,char **argv) {
 
  if (argc == 2 && !strcmp(argv[1], "vblank-copy")) {
   copy_setup();
-  assert(platform_haswell_vblank_copy(1,7) && copy_rows == 48 && copy_irqs);
+  assert(platform_haswell_vblank_copy(1,7) && copy_rows == 48 && copy_irqs && copy_wakes == 1);
+  platform_haswell_vblank_blit(7);
+  assert(copy_wakes == 1);
+  assert(platform_haswell_vblank_copy(2,7) && copy_rows == 96 && copy_wakes == 2 && copy_waits == 2);
+  copy_setup();
+  copy_skip_load=true;
+  assert(!platform_haswell_vblank_copy(1,7) && copy_rows == 16 && copy_waits == 1 && !copy_wakes);
+  copy_setup();
+  copy_late_load=true;
+  assert(!platform_haswell_vblank_copy(1,7) && copy_rows == 16 && copy_waits == 1 && !copy_wakes);
   copy_setup();
   copy_late_at=1;
   assert(!platform_haswell_vblank_copy(1,7) && copy_rows == 1 && copy_irqs);
@@ -523,7 +550,7 @@ int main(int argc,char **argv) {
   hsw_vblank_mode.fb_pa += 4096;
   assert(!platform_haswell_vblank_copy(1,7) && !copy_rows);
   assert(!hsw_vmm_maps && !forcewake_stores && !candidate_ptes);
-  puts("hsw-vblank-copy: PASS bounded rows, late completion, lost owner, wrong framebuffer and no GGTT accesses");
+  puts("hsw-vblank-copy: PASS bounded rows, fresh owner upload in both passes, load timeout, late completion, lost owner and no GGTT accesses");
   return 0;
  }
  if (argc == 2 && !strcmp(argv[1], "vblank")) {

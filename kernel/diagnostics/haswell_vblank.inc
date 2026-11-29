@@ -94,7 +94,7 @@ bool platform_haswell_vblank_prepare(bool copy) {
     bool ready = hsw_bind() && hsw_vblank_mode_read(&hsw_vblank_mode);
     if (copy) {
         ready = ready && hsw_copy_target_valid(&hsw_vblank_mode);
-        console_printf("hsw-copy: v=1 state=%s width=256 height=16 y=752 budget_us=500 display_stores=0 ggtt_reads=0 ggtt_stores=0\n",
+        console_printf("hsw-copy: v=2 state=%s width=256 height=16 y=752 budget_us=500 display_stores=0 ggtt_reads=0 ggtt_stores=0\n",
                        ready ? "ready" : "refused");
         return ready;
     }
@@ -254,6 +254,48 @@ static void hsw_copy_irq_restore(uint64_t flags) {
 #endif
 }
 
+static struct {
+    uint64_t pid, first_end, deadline, observed;
+    struct scheduler_wait_queue wait;
+} hsw_copy_load;
+
+void platform_haswell_vblank_blit(uint64_t pid) {
+    if (!hsw_copy_load.pid || pid != hsw_copy_load.pid || hsw_copy_load.observed ||
+        !console_framebuffer_muted_by(pid)) return;
+    uint64_t now = timer_monotonic_us();
+    if (now <= hsw_copy_load.first_end || now >= hsw_copy_load.deadline) return;
+    hsw_copy_load.observed = now;
+    scheduler_wake_all(&hsw_copy_load.wait);
+}
+
+static bool hsw_copy_load_seen(void *arg) {
+    (void)arg;
+    return hsw_copy_load.observed != 0;
+}
+
+/* Run between bursts with interrupts enabled. Cap the renderer wait at four
+ * ticks and keep it within the original pass deadline. The scanner reacquires
+ * a fresh active-to-blank bracket on resume. */
+static uint64_t hsw_copy_wait_load(uint64_t pid, uint64_t first_end, uint64_t deadline) {
+    uint64_t tick = timer_ticks();
+    uint64_t now = timer_monotonic_us();
+    if (now < first_end || now >= deadline || deadline - now < 10000) return 0;
+    uint64_t ticks = (deadline - now) / 10000;
+    if (ticks > 4) ticks = 4;
+    uint64_t flags = hsw_copy_irq_save();
+    hsw_copy_load.pid = pid;
+    hsw_copy_load.first_end = first_end;
+    hsw_copy_load.deadline = deadline;
+    hsw_copy_load.observed = 0;
+    hsw_copy_irq_restore(flags);
+    bool waited = scheduler_wait_timeout(&hsw_copy_load.wait, hsw_copy_load_seen, NULL, tick + ticks);
+    flags = hsw_copy_irq_save();
+    uint64_t observed = hsw_copy_load.observed;
+    hsw_copy_load.pid = 0;
+    hsw_copy_irq_restore(flags);
+    return waited ? observed : 0;
+}
+
 static void hsw_copy_row(const struct hsw_vblank_mode *mode, unsigned row, const uint32_t *source) {
     volatile uint32_t *dest = (volatile uint32_t *)(mode->fb_va + (HSW_COPY_Y + row) * HSW_COPY_PITCH);
 #ifdef SRVROS_PLATFORM_HOST_TEST
@@ -314,7 +356,8 @@ bool platform_haswell_vblank_copy(unsigned phase, uint64_t pid) {
     for (unsigned i = 0; i < HSW_COPY_HEIGHT * HSW_COPY_WIDTH; i++)
         pixels[i] = ((i / 16 + phase) & 1u) ? 0x217d98 : 0x15233d;
     uint64_t begin = timer_monotonic_us(), end = begin;
-    if (!begin || !hsw_copy_target_valid(&hsw_vblank_mode) ||
+    uint64_t blit = 0;
+    if (!begin || begin > UINT64_MAX - HSW_VBLANK_LIMIT_US || !hsw_copy_target_valid(&hsw_vblank_mode) ||
         !console_framebuffer_muted_by(pid) || !hsw_vblank_mode_matches(&hsw_vblank_mode)) goto report;
 
     reason = "coverage";
@@ -340,6 +383,13 @@ bool platform_haswell_vblank_copy(unsigned phase, uint64_t pid) {
             attempts++;
             if (hsw_copy_burst(pid, active, slot, pixels)) {
                 copies++;
+                if (copies == 1) {
+                    blit = hsw_copy_wait_load(pid, slot->last.after, begin + HSW_VBLANK_LIMIT_US);
+                    if (!blit) {
+                        reason = "load-timeout";
+                        break;
+                    }
+                }
             } else if (slot->rows) {
                 reason = "partial-or-late";
                 end = timer_monotonic_us();
@@ -356,11 +406,12 @@ bool platform_haswell_vblank_copy(unsigned phase, uint64_t pid) {
 report:
     console_printf("hsw-copy-pass: phase=%u reason=%s begin=%u end=%u polls=%u attempts=%u copies=%u\n",
                    (uint64_t)phase, reason, begin, end, (uint64_t)polls, (uint64_t)attempts, (uint64_t)copies);
+    console_printf("hsw-copy-overlap: phase=%u blit_us=%u\n", (uint64_t)phase, blit);
     for (unsigned i = 0; i < HSW_COPY_REPEATS && samples[i].rows; i++) {
         const struct hsw_copy_sample *s = &samples[i];
         console_printf("hsw-copy-burst: phase=%u index=%u rows=%u edge=%u start=%u end=%u frames=%u,%u lines=%u,%u\n",
                        (uint64_t)phase, (uint64_t)i, (uint64_t)s->rows, s->edge, s->first.before, s->last.after,
                        (uint64_t)s->first.frame, (uint64_t)s->last.frame, (uint64_t)s->first.line, (uint64_t)s->last.line);
     }
-    return copies == HSW_COPY_REPEATS && route && end >= begin && end - begin <= HSW_VBLANK_LIMIT_US;
+    return blit && copies == HSW_COPY_REPEATS && route && end >= begin && end - begin <= HSW_VBLANK_LIMIT_US;
 }
