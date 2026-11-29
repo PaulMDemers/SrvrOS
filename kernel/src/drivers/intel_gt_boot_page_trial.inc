@@ -50,6 +50,14 @@ static struct {
     bool reading,complete,matched;
 } boot_driver_reopen;
 
+enum { BOOT_READER_PIPE_WORDS = 39, BOOT_READER_WORDS = BOOT_READER_PIPE_WORDS + AUX_WORDS + 5 + 6 };
+static struct {
+    struct gt_display_access access;
+    uint32_t words[BOOT_READER_WORDS];
+    uint64_t begin,end;
+    bool active,complete;
+} boot_reader_reopen;
+
 static struct {
     struct scanout_interval interval;
     struct gt_display_access access[2];
@@ -331,6 +339,60 @@ static bool boot_driver_reopen_register(uint32_t offset)
         offset == 0x70180 || offset == 0x7019c || offset == 0x701ac;
 }
 
+static bool boot_reader_reopen_register(uint32_t offset)
+{
+    return gt_aux_offset_allowed(offset) || boot_page_preflight_register(offset);
+}
+
+static bool boot_reader_reopen_live(void)
+{
+    return boot_reader_reopen.active && boot_driver_reopen_live() &&
+        slot_widi.scanout_physical &&
+        scanout_interval_boot_framebuffer_matches(result.mmio_base,window_result.aperture_base,
+            window_result.aperture_bytes,window_result.endpoint.fence_end);
+}
+
+static bool boot_reader_reopen_sample(void)
+{
+    struct gt_display_access *access = &boot_reader_reopen.access;
+    boot_reader_reopen.begin = gt_bootstrap_native.last;
+    boot_reader_reopen.active = true;
+    bool ok = boot_reader_reopen_live();
+    unsigned word = 0;
+    for (unsigned pipe = 0; ok && pipe < 3; ++pipe) {
+        uint32_t page = 0x70000 + pipe * 4096;
+        unsigned slot = 10 + pipe;
+        ok = wake_pages[slot] == page && completion_mapping(gt_bootstrap_native.a,slot);
+        for (unsigned i = 0; ok && i < sizeof(gt_pipe_reader_regs)/sizeof(gt_pipe_reader_regs[0]); ++i) {
+            uint32_t offset = gt_pipe_reader_regs[i];
+            ok = gt_held_read(access,WAKE_VA + slot * 4096 + offset,page + offset,
+                              &boot_reader_reopen.words[word++],boot_reader_reopen_live);
+        }
+        ok = ok && completion_mapping(gt_bootstrap_native.a,slot);
+    }
+    uint32_t *aux = boot_reader_reopen.words + BOOT_READER_PIPE_WORDS;
+    ok = ok &&
+        gt_held_read_alias(access,gt_aux_registers + AUX_VGA_CONTROL,aux + AUX_VGA_CONTROL,1,
+            boot_reader_reopen_live,boot_reader_reopen_register) &&
+        gt_held_read_alias(access,gt_aux_registers + AUX_FBC_CONTROL,aux + AUX_FBC_CONTROL,2,
+            boot_reader_reopen_live,boot_reader_reopen_register) &&
+        gt_held_read_alias(access,gt_aux_registers + AUX_EDP_DDI,aux + AUX_EDP_DDI,3,
+            boot_reader_reopen_live,boot_reader_reopen_register) &&
+        gt_held_read_alias(access,gt_aux_registers + AUX_EDP_CONFIG,aux + AUX_EDP_CONFIG,1,
+            boot_reader_reopen_live,boot_reader_reopen_register) &&
+        gt_held_read_alias(access,boot_page_widi_regs,aux + AUX_WORDS,5,
+            boot_reader_reopen_live,boot_reader_reopen_register) &&
+        gt_held_read_alias(access,boot_page_tlb_regs,aux + AUX_WORDS + 5,6,
+            boot_reader_reopen_live,boot_reader_reopen_register);
+    boot_reader_reopen.end = gt_bootstrap_native.last;
+    boot_reader_reopen.complete = ok && access->reads == BOOT_READER_WORDS &&
+        access->maps == 6 && access->retired == 6 && !access->mapped &&
+        boot_reader_reopen.end > boot_reader_reopen.begin &&
+        boot_reader_reopen.end - boot_reader_reopen.begin <= BDW_BOOT_PHASE_US;
+    boot_reader_reopen.active = false;
+    return !access->mapped && access->maps == access->retired;
+}
+
 static bool slot_boot_page_reopened(void)
 {
     const uint32_t req = 0x40d0;
@@ -347,7 +409,7 @@ static bool slot_boot_page_reopened(void)
         gt_held_read_alias(a,panel,boot_driver_reopen.panel,3,boot_driver_reopen_live,boot_driver_reopen_register) &&
         boot_driver_reopen_live() && bootstrap_tick();
     boot_driver_reopen.end = gt_bootstrap_native.last;
-    bool commands = boot_driver_reopen.complete && boot_gpu_commands_sample(1);
+    bool commands = boot_driver_reopen.complete && boot_reader_reopen_sample() && boot_gpu_commands_sample(1);
     boot_driver_reopen.reading = false;
     boot_driver_reopen.matched = boot_driver_reopen.complete;
     for (unsigned i = 0; i < 3; ++i) {
@@ -462,5 +524,15 @@ static void slot_boot_page_report(void)
             (uint64_t)boot_driver_reopen.matched,(uint64_t)p[0],(uint64_t)p[1],(uint64_t)p[2],
             (uint64_t)t[0],(uint64_t)t[1],(uint64_t)t[2],(uint64_t)t[3],(uint64_t)t[4],(uint64_t)t[5],
             (uint64_t)t[6],(uint64_t)t[7],(uint64_t)t[8],(uint64_t)d[0],(uint64_t)d[1],(uint64_t)d[2]);
+    }
+    if (boot_reader_reopen.begin) {
+        const struct gt_display_access *a = &boot_reader_reopen.access;
+        const unsigned bytes = boot_reader_reopen.complete ? sizeof(boot_reader_reopen.words) : 0;
+        char encoded[(sizeof(boot_reader_reopen.words) + 2) / 3 * 4 + 1];
+        entry_requester_base64((const uint8_t *)boot_reader_reopen.words,bytes,encoded);
+        console_printf("intel-driver-range-readers: v=1 slot=%u epoch=%u backing=%x begin=%u end=%u maps=%u retired=%u reads=%u live=%x complete=%u data=%s authority=none\n",
+            (uint64_t)BOOT_DRIVER_SLOT,boot_page_preflight.epoch,slot_widi.scanout_physical,
+            boot_reader_reopen.begin,boot_reader_reopen.end,(uint64_t)a->maps,(uint64_t)a->retired,
+            (uint64_t)a->reads,a->mapped,(uint64_t)boot_reader_reopen.complete,encoded);
     }
 }

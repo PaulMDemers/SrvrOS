@@ -21,6 +21,7 @@ DRIVER_RANGE_PREFIX = 'intel-driver-range-preflight:'
 DRIVER_TRAFFIC_PREFIX = 'intel-driver-range-traffic:'
 DRIVER_CLOSE_PREFIX = 'intel-driver-range-close:'
 DRIVER_REOPEN_PREFIX = 'intel-driver-range-reopened:'
+DRIVER_READERS_PREFIX = 'intel-driver-range-readers:'
 DRIVER_CLOSE_STEPS = (
     'pte_sample_count', 'traffic_alias_retired', 'panel_owner_before', 'panel_alias_before',
     'panel_clock_before', 'panel_reads', 'panel_control', 'panel_programmed_surface',
@@ -170,6 +171,54 @@ def driver_range_reopened(rows, sample, parent, baseline):
                 l3=raw['l3'] & 3 if complete else None, write_authority=False)
 
 
+def driver_range_readers(rows, reopened, summary, parent, backing, primary, aux, wireless, translation, phase_us):
+    if not rows:
+        return None
+    if len(rows) != 1 or not reopened or not reopened['raw']['complete'] or not backing or not aux:
+        raise ValueError('Driver range readers provenance')
+    record = re.fullmatch(r'(.*) data=([A-Za-z0-9+/=]*) authority=none', rows[0])
+    if not record:
+        raise ValueError('Driver range readers encoding or authority')
+    raw = fields(record[1], DRIVER_READERS_PREFIX,
+                 ('v', 'slot', 'epoch', 'backing', 'begin', 'end', 'maps', 'retired', 'reads', 'live', 'complete'),
+                 ('backing', 'live'))
+    if (raw['slot'] != reopened['raw']['slot'] or raw['epoch'] != summary['epoch'] or
+            raw['backing'] != backing['physical'] or not backing['physical'] or
+            aux['summary']['samples'] != 2 or any(row['blockers'] for row in aux['packets']) or
+            not reopened['raw']['end'] <= raw['begin'] <= raw['end'] <= parent['last'] or
+            not 0 <= raw['retired'] <= raw['maps'] <= 6 or not 0 <= raw['reads'] <= 57 or
+            raw['complete'] not in (0, 1) or
+            (parent['complete'] and (raw['maps'] != raw['retired'] or raw['live']))):
+        raise ValueError('Driver range readers scope')
+    result = dict(raw=raw, complete=bool(raw['complete']), write_authority=False)
+    if not result['complete']:
+        if record[2]:
+            raise ValueError('Driver range readers partial data')
+        return result
+
+    payload = base64.b64decode(record[2], validate=True)
+    if (len(payload) != 57 * 4 or base64.b64encode(payload).decode() != record[2] or
+            (raw['maps'], raw['retired'], raw['reads'], raw['live']) != (6, 6, 57, 0) or
+            not 0 < raw['end'] - raw['begin'] <= phase_us):
+        raise ValueError('Driver range readers completion')
+    words = struct.unpack('<57I', payload)
+    if 0xffffffff in words:
+        raise ValueError('Driver range readers floating register')
+    from intel_gt_aux import WORDS as aux_words
+    pipe_words = [list(words[index:index + 13]) for index in (0, 13, 26)]
+    aux_state = dict(zip(aux_words, words[39:46]))
+    proxy = dict(zip(('req', 'ack', 'win', 'reset', 'gam'), words[46:51]))
+    tlb = dict(zip(('gam0', 'wtcr0', 'valid0', 'valid1', 'wtcr1', 'gam1'), words[51:]))
+    pipe_match = [sample == list(primary['vectors'][1][30 + n*13:43 + n*13])
+                  for n, sample in enumerate(pipe_words)]
+    aux_match = all(value == aux['packets'][1][key] for key, value in aux_state.items())
+    proxy_match = all(value == wireless[1][key] for key, value in proxy.items())
+    tlb_match = all(tlb[key] == translation[key] for key in ('wtcr0', 'valid0', 'valid1', 'wtcr1'))
+    return dict(result, pipes=pipe_words, auxiliary=aux_state, proxy=proxy, translation=tlb,
+                pipe_match=pipe_match, auxiliary_match=aux_match, proxy_match=proxy_match, tlb_match=tlb_match,
+                tlb_empty=not any(tlb[key] for key in ('wtcr0', 'valid0', 'valid1', 'wtcr1')))
+
+
 def boot_command_range_result(rows, summary, reopened, parent, phase_us):
     if not rows:
         return None
@@ -203,7 +252,7 @@ def boot_command_range_result(rows, summary, reopened, parent, phase_us):
     return dict(samples=samples, matched=bool(samples[-1]['raw']['matched']), write_authority=False)
 
 
-def boot_page_preflight_result(text, parent, range_proof, primary, flush, phase_us):
+def boot_page_preflight_result(text, parent, range_proof, primary, aux, flush, phase_us):
     prefix = 'intel-boot-page-'
     lines = text.splitlines()
     rows = [line for line in lines if line.startswith(prefix)]
@@ -211,9 +260,10 @@ def boot_page_preflight_result(text, parent, range_proof, primary, flush, phase_
     traffic_rows = [line for line in lines if line.startswith(DRIVER_TRAFFIC_PREFIX)]
     close_rows = [line for line in lines if line.startswith(DRIVER_CLOSE_PREFIX)]
     reopen_rows = [line for line in lines if line.startswith(DRIVER_REOPEN_PREFIX)]
+    reader_rows = [line for line in lines if line.startswith(DRIVER_READERS_PREFIX)]
     command_rows = [line for line in lines if line.startswith('intel-boot-command-range:')]
     if not rows:
-        if driver_rows or traffic_rows or close_rows or reopen_rows or command_rows:
+        if driver_rows or traffic_rows or close_rows or reopen_rows or reader_rows or command_rows:
             raise ValueError('Driver range preflight lacks the boot-page record')
         return None
     if flush['summary']['v'] != 9 or range_proof['summary']['v'] != 8:
@@ -283,7 +333,14 @@ def boot_page_preflight_result(text, parent, range_proof, primary, flush, phase_
     reopened = driver_range_reopened(reopen_rows, driver_range, parent, primary['vectors'][1][30:33])
     if reopened is not None:
         driver_range['reopened'] = reopened
+    readers = driver_range_readers(reader_rows,reopened,summary,parent,range_proof.get('scanout_backing_guard'),
+                                  primary,aux,wireless,translation,phase_us)
+    if readers is not None:
+        driver_range['readers'] = readers
     command_range = boot_command_range_result(command_rows, summary, reopened, parent, phase_us)
+    if readers is not None and command_range and len(command_range['samples']) == 2:
+        if readers['raw']['end'] > command_range['samples'][1]['raw']['begin']:
+            raise ValueError('Driver range readers exceed the command census boundary')
     return dict(summary=summary, translation=translation, wireless=wireless, frame_delta=frame_delta, capture_complete=stage == 5,
                 widi_go=[bool(sample['win'] & 16) for sample in wireless],
                 win_clock_gated=[bool(sample['req'] & sample['ack'] & 32) for sample in wireless],

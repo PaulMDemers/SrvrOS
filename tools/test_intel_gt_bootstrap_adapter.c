@@ -698,7 +698,8 @@ static bool intel_display_test_bootstrap_expected(void) {
     !strcmp(bootstrap_mode,"driver-page-occupied") || !strcmp(bootstrap_mode,"driver-traffic-read") ||
     !strcmp(bootstrap_mode,"driver-traffic-vecs-ack") || !strcmp(bootstrap_mode,"driver-page-framebuffer") ||
     !strcmp(bootstrap_mode,"driver-reopen-pte") || !strcmp(bootstrap_mode,"boot-command-reopen-drift") ||
-    !strcmp(bootstrap_mode,"driver-traffic-unowned-block"))return true;
+    !strcmp(bootstrap_mode,"driver-traffic-unowned-block") ||
+    !strncmp(bootstrap_mode,"reader-reopen-",14))return true;
  if(!strcmp(bootstrap_mode,"park-ack") || !strcmp(bootstrap_mode,"park-late-ack") ||
     !strcmp(bootstrap_mode,"park-rc1e") || !strcmp(bootstrap_mode,"park-rc1e-ack") ||
     !strcmp(bootstrap_mode,"park-rc1e-stale-closed") ||
@@ -979,6 +980,12 @@ static bool intel_display_test_range_map(uint64_t physical) {
      gpu_command==(boot_gpu_commands.phase?7:3) && model_engine_ro==31 && host_widi_held);
   range_pa=physical;return true;
  }
+ if(boot_reader_reopen.active) {
+  assert(boot_reader_reopen_live() && !range_pa && (physical==0xc0041000 ||
+         physical==0xc0043000 || physical==0xc006f000 || physical==0xc007f000 ||
+         physical==0xc0008000 || physical==0xc0004000));
+  range_pa=physical;return true;
+ }
  if(boot_driver_reopen.reading) {
   assert(boot_driver_reopen_live() && !range_pa && (physical==0xc0004000 || physical==0xc0008000 ||
          physical==0xc0820000 || physical==0xc0070000));
@@ -1135,6 +1142,26 @@ static bool intel_display_test_primary_read(uint32_t offset,uint32_t *out) {
   *out=(offset&4u)?0:0x8c001001;
   if(offset==BOOT_GPU_COMMAND_PTE+8 && boot_gpu_commands.phase && bf("boot-command-reopen-drift",1)) *out^=4096;
   return true;
+ }
+ if(boot_reader_reopen.active) {
+  assert(boot_reader_reopen_live() && gpu_command==7 && model_engine_ro==31 && host_widi_held);
+  *out=0;
+  if(!range_pa) {
+   unsigned pipe=(offset-0x70000)/4096;
+   assert(pipe<3);
+   for(unsigned i=0;i<13;i++)
+    if((offset&4095u)==reader_offsets[i])*out=gt_primary.input.sample[1].reader[pipe][i];
+   if(offset==0x72080 && bf("reader-reopen-cursor",1))*out^=7;
+  } else {
+   assert(boot_reader_reopen_register(offset) && range_pa==result.mmio_base+(offset&~4095u));
+   for(unsigned i=0;i<AUX_WORDS;i++)
+    if(offset==gt_aux_registers[i])*out=gt_aux.raw[1][i];
+   for(unsigned i=0;i<5;i++)
+    if(offset==boot_page_widi_regs[i])*out=boot_page_preflight.widi[1][i];
+   if(offset==0x6f800 && bf("reader-reopen-psr",1))*out^=1u<<31;
+   if(offset==0x4dc0 && bf("reader-reopen-translation",1))*out^=1;
+  }
+  return !bf("reader-reopen-read",boot_reader_reopen.access.reads+1);
  }
  if(boot_driver_reopen.reading) {
   assert(boot_driver_reopen_live() && gpu_command==7 && model_engine_ro==31 && host_widi_held);

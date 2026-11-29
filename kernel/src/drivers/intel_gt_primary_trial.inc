@@ -7,6 +7,10 @@ struct gt_display_access {
     unsigned reads, maps, retired;
 };
 
+static const uint32_t gt_pipe_reader_regs[] = {
+    0x180, 0x19c, 0x1ac, 0x1b0, 0x1bc, 0x080, 0x084, 0x0ac, 0x280, 0x29c, 0x2ac, 0x2b0, 0x2bc
+};
+
 #ifdef SRVROS_INTEL_GT_AUX
 static bool gt_aux_offset_allowed(uint32_t offset);
 #endif
@@ -124,9 +128,6 @@ static bool gt_primary_wells(uint32_t observed[4]) {
 }
 
 static bool gt_primary_pipe(unsigned pipe, struct intel_bdw_primary_sample *sample) {
-    static const uint32_t offsets[13] = {
-        0x180, 0x19c, 0x1ac, 0x1b0, 0x1bc, 0x080, 0x084, 0x0ac, 0x280, 0x29c, 0x2ac, 0x2b0, 0x2bc
-    };
     static const unsigned reader_for_pipe[] = {0, 1, 2, 5, 6};
     static const unsigned pipe_indices[] = {2, 4, 6, 7, 8};
     if (!gt_primary_guard() || !completion_mapping(gt_bootstrap_native.a, 10 + pipe)) return false;
@@ -134,7 +135,8 @@ static bool gt_primary_pipe(unsigned pipe, struct intel_bdw_primary_sample *samp
     uint32_t page = 0x70000 + pipe * 4096;
     for (unsigned i = 0; i < 13; ++i) {
         uint32_t *word = &sample->reader[pipe][i];
-        if (!gt_held_read(&gt_primary.access, address + offsets[i], page + offsets[i], word, gt_primary_live) ||
+        uint32_t offset = gt_pipe_reader_regs[i];
+        if (!gt_held_read(&gt_primary.access, address + offset, page + offset, word, gt_primary_live) ||
             *word != gt_bootstrap_native.display[1][pipe][i]) return false;
     }
     for (unsigned i = 0; i < 5; ++i)

@@ -76,7 +76,7 @@ class FlushAcknowledgements(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'power policy bracket'):
             bootstrap_result(text.replace(current, current.replace('policy1=0xc5280000', 'policy1=0xc7280000')))
         legacy = re.sub(r' policy_samples=\d+ policy0=\w+ policy1=\w+', '', current.replace('v=3', 'v=1', 1))
-        old_text = re.sub(r'^intel-(?:driver-range-(?:preflight|traffic|close|reopened)|boot-command-range):.*\n', '', text, flags=re.M)
+        old_text = re.sub(r'^intel-(?:driver-range-(?:preflight|traffic|close|reopened|readers)|boot-command-range):.*\n', '', text, flags=re.M)
         old = bootstrap_result(old_text.replace(current, legacy))['flush']['boot_page_preflight']
         self.assertTrue(old['capture_complete'])
         self.assertNotIn('power_policy', old)
@@ -159,7 +159,7 @@ class FlushAcknowledgements(unittest.TestCase):
         packet = next(line for line in text.splitlines() if line.startswith('intel-driver-range-traffic:'))
         with self.assertRaisesRegex(ValueError, 'Driver range preflight'):
             bootstrap_result(text.replace(packet, ''))
-        old_text = re.sub(r'^intel-(?:driver-range-(?:preflight|traffic|close|reopened)|boot-command-range):.*\n', '', text, flags=re.M)
+        old_text = re.sub(r'^intel-(?:driver-range-(?:preflight|traffic|close|reopened|readers)|boot-command-range):.*\n', '', text, flags=re.M)
         old_text = old_text.replace('intel-boot-page-preflight: v=3 ', 'intel-boot-page-preflight: v=2 ')
         legacy = bootstrap_result(old_text)['flush']['boot_page_preflight']
         self.assertNotIn('driver_range', legacy)
@@ -905,6 +905,32 @@ class FlushAcknowledgements(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     bootstrap_result(text.replace(line, ""))
 
+    def test_reopened_slot_reader_census_under_original_pin(self):
+        text = observe('pass')
+        def readers(output):
+            return bootstrap_result(output)['flush']['boot_page_preflight']['driver_range']['readers']
+        baseline = readers(text)
+        self.assertTrue(baseline['complete'])
+        self.assertEqual(baseline['pipe_match'], [True, True, True])
+        self.assertTrue(baseline['auxiliary_match'] and baseline['proxy_match'] and baseline['tlb_match'])
+        self.assertTrue(baseline['tlb_empty'])
+        self.assertFalse(baseline['write_authority'])
+        self.assertEqual(readers(observe('reader-reopen-cursor', 1))['pipe_match'], [True, True, False])
+        self.assertFalse(readers(observe('reader-reopen-psr', 1))['auxiliary_match'])
+        changed = readers(observe('reader-reopen-translation', 1))
+        self.assertFalse(changed['tlb_match'] or changed['tlb_empty'] or changed['write_authority'])
+        partial = readers(observe('reader-reopen-read', 44))
+        self.assertFalse(partial['complete'])
+        self.assertEqual(partial['raw']['maps'], partial['raw']['retired'])
+        row = next(line for line in text.splitlines() if line.startswith('intel-driver-range-readers:'))
+        for replacement in (re.sub(r'epoch=\d+', f"epoch={baseline['raw']['epoch'] + 1}", row),
+                            row.replace('reads=57', 'reads=56'),
+                            row.replace('authority=none', 'authority=write')):
+            with self.subTest(replacement=replacement):
+                self.assertNotEqual(row, replacement)
+                with self.assertRaisesRegex(ValueError, 'Driver range readers'):
+                    readers(text.replace(row, replacement))
+
     def test_profile_receipt_requirements_match_current_adapter(self):
         result = bootstrap_result(observe("park-rc1e"))
         observed = result["range"]
@@ -916,6 +942,7 @@ class FlushAcknowledgements(unittest.TestCase):
             command_slots_version=observed["command_slots"]["v"], range_version=observed["summary"]["v"],
             driver_range_version=result['flush']['boot_page_preflight']['driver_range']['summary']['v'],
             driver_range_reopen_version=result['flush']['boot_page_preflight']['driver_range']['reopened']['raw']['v'],
+            driver_range_readers_version=result['flush']['boot_page_preflight']['driver_range']['readers']['raw']['v'],
             park_pin_version=result['flush']['park']['pinned_pipe']['v'],
         ))
 

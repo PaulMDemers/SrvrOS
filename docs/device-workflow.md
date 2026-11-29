@@ -87,6 +87,15 @@ L3 replies. The collector independently checks the comparison and
 records reply state separately. The observation performs no GGTT stores
 and establishes no write authority.
 
+The slot 16385 reader census runs after that reopen sample and before the
+command-range survey. It compares the primary, cursor and sprite registers
+for all three pipes, VGA/FBC/PSR and the eDP route, and the WiDi clock and
+translation registers against the same boot's pre-reopen readings. The
+collector binds the raw packet to the reset epoch and original framebuffer
+pin. It reports each changed group and records an interrupted census with
+its mapping and read counts. A complete sample records 57 reads and six
+retired temporary aliases. The comparison records observed reader state.
+
 The Air UEFI handoff also records protocol GUIDs from the selected GOP
 handle, its matched child and the bound PCI and CoreEG2 driver handles.
 The kernel saves these inventories alongside the verified branch token

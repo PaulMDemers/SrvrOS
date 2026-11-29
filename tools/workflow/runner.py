@@ -786,6 +786,9 @@ class Runner:
                     reopened = driver_range.get('reopened', {})
                     if reopened.get('raw', {}).get('v') != manifest['driver_range_reopen_version']:
                         raise ValueError('Missing slot 16385 reopen receipt')
+                if 'driver_range_readers_version' in manifest and native.get('diagnostic_complete'):
+                    if driver_range.get('readers', {}).get('raw', {}).get('v') != manifest['driver_range_readers_version']:
+                        raise ValueError('Missing slot 16385 reader census')
             if 'owned_page_slot' in manifest and native.get('owned_page',{}).get('slot') != manifest['owned_page_slot']:
                 raise ValueError('Missing independent page receipt for this stage')
             if 'owned_page_version' in manifest and native.get('owned_page',{}).get('v') != manifest['owned_page_version']:
