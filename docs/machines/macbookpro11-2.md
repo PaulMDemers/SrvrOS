@@ -1809,7 +1809,22 @@ the EFI journal extent and 752 existing workspace files were verified.
 The Ubuntu control on the same Netgear reached HTTP 200 and both router
 taps recorded the exchange without drops. The cold trial saves the Auth
 receipts and post-association traffic under
-`build/bringup/pro112-rtl8822bu-auth-reply`; hardware results are pending.
+`build/bringup/pro112-rtl8822bu-auth-reply`.
+
+Cold session `session-00066164e6df439c-00` matched the first Auth USB
+completion to an extended firmware report for tag `0x04` with ACK
+status. SrvrOS accepted the AP Auth response, completed WPA2 and confirmed
+DHCP, ARP and DNS on both router taps. It completed USB OUT for the
+first TCP SYN on port 80. Neither router tap recorded the SYN and
+SrvrOS received no TCP reply. HTTP remains unverified in this trial.
+
+The ring wrapped and stopped cleanly after 93 submissions and 93
+completions. Leave completed USB OUT with four 32 KiB receives queued,
+and all three hub adapters were present. Key erase and retirement passed.
+Ubuntu returned automatically and all 752 existing workspace files
+matched. The workspace and EFI journal agreed, and both router captures
+had zero drops. The receipts and captures are in
+`evidence-5cf0aa1f6069eae1`.
 
 #### RTL8188CUS identity checkpoint
 
