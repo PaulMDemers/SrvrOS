@@ -273,6 +273,7 @@ static bool cmdline_tokens_unique(const char *text) {
     return true;
 }
 
+#ifdef SRVROS_AP_PROBE
 /* The fixed tokens are checked by the caller. The two remaining tokens
  * identify the release and evidence volume. Any extra option refuses admission. */
 static bool hsw_probe_identity(const char *text, unsigned expected) {
@@ -297,6 +298,7 @@ static bool hsw_probe_identity(const char *text, unsigned expected) {
     }
     return tokens == expected && found == 3;
 }
+#endif
 
 
 /* Separate opt-in connection recipe: legacy one-shot dispatch is unchanged.
@@ -1622,7 +1624,9 @@ void kmain(void) {
     bool hsw_exclusion_audit = hsw_handoff_audit || cmdline_has_token(cmdline,"srvros.hsw-forcewake=exclusion-audit");
     bool hsw_engine_drain = hsw_exclusion_audit || cmdline_has_token(cmdline,"srvros.hsw-forcewake=engine-drain");
     bool hsw_forcewake_requested = hsw_engine_drain || cmdline_has_token(cmdline,"srvros.hsw-forcewake=acquire-release");
+#ifdef SRVROS_AP_PROBE
     bool hsw_forcewake = hsw_forcewake_requested && hsw_isolated && hsw_probe_identity(cmdline, 8);
+#endif
     bool hsw_preinit = hsw_candidate || hsw_survey || hsw_sweep || hsw_ownership ||
                        hsw_engine_prereqs || hsw_forcewake_requested || hsw_requester_hold;
     bool init_ready = false;
