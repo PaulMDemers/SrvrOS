@@ -200,3 +200,17 @@ class HaswellCopyTests(unittest.TestCase):
         self.assertEqual(limited["status"], "BOUNDED")
         self.assertEqual(limited["qualified_bytes"], [])
         self.assertEqual(limited["guard_stop"]["bytes"], 98304)
+
+    def test_shared_clock_profile_retains_copy_and_guard_evidence(self):
+        def shared_clock(receipt):
+            return receipt.replace("v=5 state=", "v=6 state=").replace("pm-three-samples", "pm-shared-brackets")
+
+        receipt = shared_clock(self.size_series(row_timing=True))
+        result = copy_result(receipt)
+        self.assertEqual(result["status"], "QUALIFIED")
+        self.assertEqual(result["qualified_bytes"], [98304])
+        self.assertIsNone(copy_result(receipt.replace("pm-shared-brackets", "pm-three-samples")))
+        self.assertIsNone(copy_result(receipt.replace("end=125250", "end=125501", 1)))
+        limited = copy_result(shared_clock(self.size_series(stop_phase=2, row_timing=True)))
+        self.assertEqual(limited["status"], "BOUNDED")
+        self.assertEqual(limited["guard_stop"]["written_bytes"], 97280)

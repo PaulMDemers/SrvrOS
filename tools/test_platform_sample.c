@@ -18,6 +18,7 @@ static uint64_t occupied;
 static uint32_t well_value;
 static bool test_candidate;
 static unsigned test_vblank;
+static unsigned test_vblank_frame_reads, test_vblank_line_reads;
 static uint64_t test_vblank_gap_at;
 static unsigned test_vblank_gaps;
 static unsigned candidate_frames, candidate_ptes;
@@ -74,8 +75,12 @@ static uint32_t platform_test_resource_read(unsigned off) {
         case 0x6f00c: return (799u << 16) | 767u;
         case 0x6f010: return (799u << 16) | 767u;
         case 0x6f400: return test_vblank == 3 ? 0x82205000 : 0x82200000;
-        case 0x70040: return test_vblank == 2 ? 100 : (uint32_t)(UINT32_MAX - 1 + test_ticks / 16667);
-        case 0x70000: return (uint32_t)(test_ticks % 16667 * 800 / 16667);
+        case 0x70040:
+            test_vblank_frame_reads++;
+            return test_vblank == 2 ? 100 : (uint32_t)(UINT32_MAX - 1 + test_ticks / 16667);
+        case 0x70000:
+            test_vblank_line_reads++;
+            return (uint32_t)(test_ticks % 16667 * 800 / 16667);
         case 0x7f008: return 0xc0000018;
         case 0x70180: return 0x98004400;
         case 0x70188: return 5632;

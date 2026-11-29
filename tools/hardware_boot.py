@@ -26,8 +26,10 @@ HSW_VBLANK_COPY_PROFILE = "ram-usb-v2-hsw-vblank-copy-"
 HSW_VBLANK_SERIES_PROFILE = "ram-usb-v3-hsw-vblank-copy-"
 HSW_VBLANK_RETRY_PROFILE = "ram-usb-hsw-copy-retry-v1-"
 HSW_VBLANK_ROW_TIMING_PROFILE = "ram-usb-hsw-row-timing-v1-"
+HSW_VBLANK_SHARED_CLOCK_PROFILE = "ram-usb-hsw-shared-clock-v1-"
 HSW_VBLANK_COPY_PROFILES = ("ram-usb-v1-hsw-vblank-copy-", HSW_VBLANK_COPY_PROFILE,
-                            HSW_VBLANK_SERIES_PROFILE, HSW_VBLANK_RETRY_PROFILE, HSW_VBLANK_ROW_TIMING_PROFILE)
+                            HSW_VBLANK_SERIES_PROFILE, HSW_VBLANK_RETRY_PROFILE,
+                            HSW_VBLANK_ROW_TIMING_PROFILE, HSW_VBLANK_SHARED_CLOCK_PROFILE)
 HSW_VBLANK_PROFILES = ("ram-usb-v26-hsw-", HSW_VBLANK_PROFILE, *HSW_VBLANK_COPY_PROFILES)
 HSW_EFI_PROFILES = ("ram-usb-v20-hsw-", "ram-usb-v21-hsw-", "ram-usb-v22-hsw-", "ram-usb-v23-hsw-", "ram-usb-v24-hsw-", HSW_EFI_PROFILE)
 HSW_VBLANK_ARCHIVE = ("init", "fat/bin/sh", "fat/bin/deskd", "fat/bin/deskclient", "fat/etc/init.sh")
@@ -86,7 +88,7 @@ AIR61_SSD_RE = re.compile(r"ram-usb-v[1-5]-air61-ssd-([0-9a-f]{8})")
 AIR61_WORK_RE = re.compile(r"ram-usb-v1-air61-work-([0-9a-f]{8})-([0-9a-f]{128})")
 EMPTY_INITRAMFS = bytes(1024)
 WORKSPACE_RE = re.compile(r"ram-usb-v7-workspace-([0-9a-f]{8})")
-LAPTOP_PROBE_RE = re.compile(r"ram-usb-(?:hsw-(?:copy-retry|row-timing)-v1|wifi-fw-v(?:[1-9]|10|11|12|13|14|15|16|17|18|19|20|21|22|23|24|25|26|27|28|29|30|31|32|33|34|35|36|37|38|39|40|41|42|43|44|45|46|47|48|49|50|51|52|53|54|55|56|57|58|59|60|61|62|63|64|65|66|67|68|69|70|71|72|73|74|75|76|77|78|79|80|81|82|83|84|85|86|87|88|89|90|91|92|93|94|95|96|97|98|99|100|101|102|103|104|105|106|107|108|109|110|111|112|113|114|115|116|117|118|119|120|121|122|123|124|125|126|127|128|129|130|131|132|133|134|135|136|137|138|139|140|141|142|143|144|145|146|147|148|149|150|151|152|153|154|155)|wifi-cal-v1|v(?:1-audio-listen|1-hfw|2-hfw|3-hfw|4-hfw|5-hfw|6-hfw|7-hfw|8-hfw|9-hfw|10-hfw|1-hsw|2-hsw|3-hsw|4-hsw|5-hsw|6-hsw|7-hsw|8-hsw|9-hsw|10-hsw|11-hsw|12-hsw|13-hsw|14-hsw|15-hsw|16-hsw|17-hsw|18-hsw|19-hsw|20-hsw|21-hsw|22-hsw|23-hsw|24-hsw|25-hsw|26-hsw|1-hsw-vblank(?:-copy)?|[23]-hsw-vblank-copy|1-ap-owner|1-ap-c3|1-ap-package|1-ap-platform|1-posix|1-storage-only|2-storage-only|3-storage-only|1-storage-wait|1-mwait|1-mwait-c3|19|23|24|25|26|27|28|31|32|33|34|35|36|38|39|40|41|42|43|44|45|46|47|48|49|51|52|60|61|62|63|64|65|66|67|68|69))-laptop-probe-([0-9a-f]{8})(-auto-return)?")
+LAPTOP_PROBE_RE = re.compile(r"ram-usb-(?:hsw-(?:copy-retry|row-timing|shared-clock)-v1|wifi-fw-v(?:[1-9]|10|11|12|13|14|15|16|17|18|19|20|21|22|23|24|25|26|27|28|29|30|31|32|33|34|35|36|37|38|39|40|41|42|43|44|45|46|47|48|49|50|51|52|53|54|55|56|57|58|59|60|61|62|63|64|65|66|67|68|69|70|71|72|73|74|75|76|77|78|79|80|81|82|83|84|85|86|87|88|89|90|91|92|93|94|95|96|97|98|99|100|101|102|103|104|105|106|107|108|109|110|111|112|113|114|115|116|117|118|119|120|121|122|123|124|125|126|127|128|129|130|131|132|133|134|135|136|137|138|139|140|141|142|143|144|145|146|147|148|149|150|151|152|153|154|155)|wifi-cal-v1|v(?:1-audio-listen|1-hfw|2-hfw|3-hfw|4-hfw|5-hfw|6-hfw|7-hfw|8-hfw|9-hfw|10-hfw|1-hsw|2-hsw|3-hsw|4-hsw|5-hsw|6-hsw|7-hsw|8-hsw|9-hsw|10-hsw|11-hsw|12-hsw|13-hsw|14-hsw|15-hsw|16-hsw|17-hsw|18-hsw|19-hsw|20-hsw|21-hsw|22-hsw|23-hsw|24-hsw|25-hsw|26-hsw|1-hsw-vblank(?:-copy)?|[23]-hsw-vblank-copy|1-ap-owner|1-ap-c3|1-ap-package|1-ap-platform|1-posix|1-storage-only|2-storage-only|3-storage-only|1-storage-wait|1-mwait|1-mwait-c3|19|23|24|25|26|27|28|31|32|33|34|35|36|38|39|40|41|42|43|44|45|46|47|48|49|51|52|60|61|62|63|64|65|66|67|68|69))-laptop-probe-([0-9a-f]{8})(-auto-return)?")
 
 DESKTOP_RE = re.compile(r"ram-usb-v(?:17|18|20|21|22|29|30|31|36|37|53|54|55|56|57|58|59|70|71|72|73|74|75|76|77|78|79|80|81|82|1-retina|1-retina-shot|1-capture-write-air61|1-capture-write-air72)-desktop-([0-9a-f]{8})")
 TRACKPAD_RE = re.compile(r"ram-usb-v(?:10|11|12|13|14|15|16|50)-trackpad-([0-9a-f]{8})-([0-9a-f]{16})")
@@ -589,7 +591,9 @@ def limine_config(release, version=CONFIG_VERSION, *, legacy_wifi_calibration=Fa
         if version.startswith(HSW_VBLANK_PROFILES):
             if not probe[2]: raise ValueError("Haswell vblank requires automatic return")
             mode = "read-only"
-            if version.startswith(HSW_VBLANK_ROW_TIMING_PROFILE):
+            if version.startswith(HSW_VBLANK_SHARED_CLOCK_PROFILE):
+                mode = "shared-clock"
+            elif version.startswith(HSW_VBLANK_ROW_TIMING_PROFILE):
                 mode = "row-timing"
             elif version.startswith(HSW_VBLANK_RETRY_PROFILE):
                 mode = "copy-retry"
@@ -1152,7 +1156,8 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
         if haswell_vblank:
             profile = {"copy": HSW_VBLANK_COPY_PROFILE, "series": HSW_VBLANK_SERIES_PROFILE,
                        "retry": HSW_VBLANK_RETRY_PROFILE,
-                       "row-timing": HSW_VBLANK_ROW_TIMING_PROFILE}.get(haswell_vblank, HSW_VBLANK_PROFILE)
+                       "row-timing": HSW_VBLANK_ROW_TIMING_PROFILE,
+                       "shared-clock": HSW_VBLANK_SHARED_CLOCK_PROFILE}.get(haswell_vblank, HSW_VBLANK_PROFILE)
             version = f"{profile}laptop-probe-{laptop_probe_volume}"
         if haswell_backing_capture: version=f"ram-usb-v{25 if haswell_efi_exclusion else 19 if haswell_completion_page else 18 if haswell_blitter_provider else 17 if haswell_engine_hold else 16 if haswell_reset_free_audit else 15 if haswell_requester_hold else 14 if haswell_handoff_audit else 13 if haswell_exclusion_audit else 12 if haswell_engine_drain else 11 if haswell_forcewake else 10 if haswell_engine_prereqs else 9 if haswell_ownership_refusal else 8 if haswell_sweep else 7 if haswell_survey else 6 if haswell_boot_slot else 5 if haswell_access else 4 if haswell_candidate else 3 if haswell_linux_fences else 2 if haswell_tilectl else 1}-hsw-laptop-probe-{laptop_probe_volume}"
         if ap_ownership_test: version=f"ram-usb-v1-ap-owner-laptop-probe-{laptop_probe_volume}"
@@ -1636,6 +1641,8 @@ def main():
                                    help="Retest 80 and 96 KiB Pipe A copies with the optimized row transfer")
     haswell_vblank_mode.add_argument("--haswell-vblank-row-timing", action="store_const", const="row-timing",
                                    dest="haswell_vblank", help="Retest 96 KiB Pipe A copies with lower PM-clock overhead")
+    haswell_vblank_mode.add_argument("--haswell-vblank-shared-clock", action="store_const", const="shared-clock",
+                                   dest="haswell_vblank", help="Retest 96 KiB Pipe A copies with shared PM bracket endpoints")
     parser.add_argument("--haswell-efi-exclusion", action="store_true", help="Inventory Haswell EFI graphics services before completion-page refusal")
     parser.add_argument("--haswell-completion-page",action="store_true",help="Exercise Haswell completion-page admission with the firmware exclusion gate")
     parser.add_argument("--haswell-exclusion-audit",action="store_true",help="Read Haswell requester and PCH SMI status under bounded forcewake")

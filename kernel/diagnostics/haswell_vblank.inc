@@ -103,7 +103,10 @@ bool platform_haswell_vblank_prepare(enum hsw_vblank_trial trial) {
     bool ready = hsw_bind() && hsw_vblank_mode_read(&hsw_vblank_mode);
     if (trial != HSW_VBLANK_TIMING) {
         ready = ready && hsw_copy_target_valid(&hsw_vblank_mode);
-        if (trial == HSW_VBLANK_ROW_TIMING) {
+        if (trial == HSW_VBLANK_SHARED_CLOCK) {
+            console_printf("hsw-copy: v=6 state=%s width=256 first_rows=96 max_rows=96 step_rows=16 bottom=768 engine=rep-movsl clock=pm-shared-brackets budget_us=500 display_stores=0 ggtt_reads=0 ggtt_stores=0\n",
+                           ready ? "ready" : "refused");
+        } else if (trial == HSW_VBLANK_ROW_TIMING) {
             console_printf("hsw-copy: v=5 state=%s width=256 first_rows=96 max_rows=96 step_rows=16 bottom=768 engine=rep-movsl clock=pm-three-samples budget_us=500 display_stores=0 ggtt_reads=0 ggtt_stores=0\n",
                            ready ? "ready" : "refused");
         } else if (trial == HSW_VBLANK_RETRY) {
@@ -348,17 +351,22 @@ static bool hsw_copy_burst(uint64_t pid, struct hsw_copy_position active,
      * exact framebuffer descriptor bounds both the pitch and the visible rows. */
     uintptr_t dest = hsw_vblank_mode.fb_va + (HSW_COPY_BOTTOM - height) * HSW_COPY_PITCH;
     const uint32_t *source = pixels;
-    bool irq_clock = trial == HSW_VBLANK_ROW_TIMING;
+    bool shared_clock = trial == HSW_VBLANK_SHARED_CLOCK;
+    bool irq_clock = trial >= HSW_VBLANK_ROW_TIMING;
     bool fast = trial == HSW_VBLANK_RETRY || irq_clock;
     for (unsigned row = 0; row < height; row++, dest += HSW_COPY_PITCH, source += HSW_COPY_WIDTH) {
         /* Only one 1 KiB row can be in flight. Reopen scheduling and obtain
          * fresh position/owner evidence before attempting any further row. */
         uint64_t flags = hsw_copy_irq_save();
         struct hsw_copy_position start, finish;
+        /* The previous upper timestamp is a lower bound on this fresh
+         * pre-write triplet. Its 32 us check includes any intervening IRQ
+         * or scheduling gap. With no previous row, take a new lower sample. */
+        uint64_t before_start = shared_clock ? sample->last.after : 0;
         bool ready = (flags & (1u << 9)) && console_framebuffer_muted_by(pid) &&
                      resource_read(0x7f008) == 0xc0000018 &&
                      resource_read(0x70180) == 0x98004400 && !resource_read(0x701ac) &&
-                     hsw_copy_position(&start, irq_clock, 0);
+                     hsw_copy_position(&start, irq_clock, before_start);
         bool room = ready && hsw_copy_blank(start, sample->edge, HSW_COPY_START_LIMIT_US);
         if (ready && row) {
             ready = start.frame == sample->first.frame && start.line >= sample->last.line &&
@@ -397,7 +405,7 @@ enum hsw_vblank_copy_result platform_haswell_vblank_copy(unsigned phase, uint64_
     bool series = trial >= HSW_VBLANK_SERIES;
     unsigned phases = platform_haswell_vblank_passes(trial);
     if (trial == HSW_VBLANK_TIMING || !phase || phase > phases) return HSW_VBLANK_COPY_FAILED;
-    unsigned first = trial == HSW_VBLANK_ROW_TIMING ? HSW_COPY_MAX_ROWS :
+    unsigned first = trial >= HSW_VBLANK_ROW_TIMING ? HSW_COPY_MAX_ROWS :
         trial == HSW_VBLANK_RETRY ? HSW_COPY_MAX_ROWS - HSW_COPY_STEP_ROWS : HSW_COPY_STEP_ROWS;
     unsigned height = first + (series ? (phase - 1) / 2 * HSW_COPY_STEP_ROWS : 0);
     static uint32_t pixels[HSW_COPY_MAX_ROWS * HSW_COPY_WIDTH];

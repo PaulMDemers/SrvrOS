@@ -2014,7 +2014,8 @@ void kmain(void) {
         if(automatic_hsw && started && (init_ready || hsw_preinit) && timer_running) {
 #ifdef SRVROS_AP_PROBE
             enum hsw_vblank_trial hsw_trial = HSW_VBLANK_TIMING;
-            if (cmdline_has_token(cmdline,"srvros.hsw-vblank=row-timing")) hsw_trial = HSW_VBLANK_ROW_TIMING;
+            if (cmdline_has_token(cmdline,"srvros.hsw-vblank=shared-clock")) hsw_trial = HSW_VBLANK_SHARED_CLOCK;
+            else if (cmdline_has_token(cmdline,"srvros.hsw-vblank=row-timing")) hsw_trial = HSW_VBLANK_ROW_TIMING;
             else if (cmdline_has_token(cmdline,"srvros.hsw-vblank=copy-retry")) hsw_trial = HSW_VBLANK_RETRY;
             else if (cmdline_has_token(cmdline,"srvros.hsw-vblank=copy-series")) hsw_trial = HSW_VBLANK_SERIES;
             else if (cmdline_has_token(cmdline,"srvros.hsw-vblank=copy")) hsw_trial = HSW_VBLANK_COPY;
@@ -2124,7 +2125,8 @@ void kmain(void) {
              cmdline_has_token(cmdline,"srvros.hsw-vblank=copy") ||
              cmdline_has_token(cmdline,"srvros.hsw-vblank=copy-series") ||
              cmdline_has_token(cmdline,"srvros.hsw-vblank=copy-retry") ||
-             cmdline_has_token(cmdline,"srvros.hsw-vblank=row-timing")) && workspace_active() && !unmounted)
+             cmdline_has_token(cmdline,"srvros.hsw-vblank=row-timing") ||
+             cmdline_has_token(cmdline,"srvros.hsw-vblank=shared-clock")) && workspace_active() && !unmounted)
             return_safe = false;
         if(return_safe && (return_on_failure || (saved && (sampled || automatic_load) && unmounted))) {
             console_write("laptop-capture: returning to Ubuntu through normal firmware/GRUB boot\n");

@@ -1889,3 +1889,19 @@ attachment. The run issued zero display programming writes and zero
 GGTT reads or writes. Slots 4096 and 16385 stayed untouched. The
 exit snapshot replay, Ubuntu return, offline USB check and installed
 recovery verified.
+
+###### Shared PM brackets at 96 KiB
+
+The v6 `--haswell-vblank-shared-clock` profile keeps the two 96 KiB
+passes at the same offsets in the desktop scroll workload. The first
+row in each burst takes three PM timestamps. Each later row uses the
+previous row's trailing PM timestamp as a conservative lower bound
+for the next pre-write scanout triplet. Both the pre-write and
+post-fence triplets still read frame, scanline and frame again and take
+fresh PM upper timestamps. Each later row takes two PM reads.
+
+The 32 µs pre-write bracket also covers the transition between rows,
+including any time spent handling interrupts. A gap that exceeds it
+fails before the next store. The 32 µs post-write bracket still covers
+the copy and fence. The 100 ms pass, 65,536-poll, 400 µs row-start,
+500 µs completion, scanline, Pipe A, ownership and GGTT guards all apply.
