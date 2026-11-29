@@ -24,7 +24,7 @@ HSW_EFI_PROFILE = "ram-usb-v25-hsw-"
 HSW_VBLANK_PROFILE = "ram-usb-v1-hsw-vblank-"
 HSW_VBLANK_COPY_PROFILE = "ram-usb-v2-hsw-vblank-copy-"
 HSW_VBLANK_SERIES_PROFILE = "ram-usb-v3-hsw-vblank-copy-"
-HSW_VBLANK_RETRY_PROFILE = "ram-usb-v4-hsw-vblank-copy-"
+HSW_VBLANK_RETRY_PROFILE = "ram-usb-hsw-copy-retry-v1-"
 HSW_VBLANK_COPY_PROFILES = ("ram-usb-v1-hsw-vblank-copy-", HSW_VBLANK_COPY_PROFILE,
                             HSW_VBLANK_SERIES_PROFILE, HSW_VBLANK_RETRY_PROFILE)
 HSW_VBLANK_PROFILES = ("ram-usb-v26-hsw-", HSW_VBLANK_PROFILE, *HSW_VBLANK_COPY_PROFILES)
@@ -85,7 +85,7 @@ AIR61_SSD_RE = re.compile(r"ram-usb-v[1-5]-air61-ssd-([0-9a-f]{8})")
 AIR61_WORK_RE = re.compile(r"ram-usb-v1-air61-work-([0-9a-f]{8})-([0-9a-f]{128})")
 EMPTY_INITRAMFS = bytes(1024)
 WORKSPACE_RE = re.compile(r"ram-usb-v7-workspace-([0-9a-f]{8})")
-LAPTOP_PROBE_RE = re.compile(r"ram-usb-(?:wifi-fw-v(?:[1-9]|10|11|12|13|14|15|16|17|18|19|20|21|22|23|24|25|26|27|28|29|30|31|32|33|34|35|36|37|38|39|40|41|42|43|44|45|46|47|48|49|50|51|52|53|54|55|56|57|58|59|60|61|62|63|64|65|66|67|68|69|70|71|72|73|74|75|76|77|78|79|80|81|82|83|84|85|86|87|88|89|90|91|92|93|94|95|96|97|98|99|100|101|102|103|104|105|106|107|108|109|110|111|112|113|114|115|116|117|118|119|120|121|122|123|124|125|126|127|128|129|130|131|132|133|134|135|136|137|138|139|140|141|142|143|144|145|146|147|148|149|150|151|152|153|154|155)|wifi-cal-v1|v(?:1-audio-listen|1-hfw|2-hfw|3-hfw|4-hfw|5-hfw|6-hfw|7-hfw|8-hfw|9-hfw|10-hfw|1-hsw|2-hsw|3-hsw|4-hsw|5-hsw|6-hsw|7-hsw|8-hsw|9-hsw|10-hsw|11-hsw|12-hsw|13-hsw|14-hsw|15-hsw|16-hsw|17-hsw|18-hsw|19-hsw|20-hsw|21-hsw|22-hsw|23-hsw|24-hsw|25-hsw|26-hsw|1-hsw-vblank(?:-copy)?|[234]-hsw-vblank-copy|1-ap-owner|1-ap-c3|1-ap-package|1-ap-platform|1-posix|1-storage-only|2-storage-only|3-storage-only|1-storage-wait|1-mwait|1-mwait-c3|19|23|24|25|26|27|28|31|32|33|34|35|36|38|39|40|41|42|43|44|45|46|47|48|49|51|52|60|61|62|63|64|65|66|67|68|69))-laptop-probe-([0-9a-f]{8})(-auto-return)?")
+LAPTOP_PROBE_RE = re.compile(r"ram-usb-(?:hsw-copy-retry-v1|wifi-fw-v(?:[1-9]|10|11|12|13|14|15|16|17|18|19|20|21|22|23|24|25|26|27|28|29|30|31|32|33|34|35|36|37|38|39|40|41|42|43|44|45|46|47|48|49|50|51|52|53|54|55|56|57|58|59|60|61|62|63|64|65|66|67|68|69|70|71|72|73|74|75|76|77|78|79|80|81|82|83|84|85|86|87|88|89|90|91|92|93|94|95|96|97|98|99|100|101|102|103|104|105|106|107|108|109|110|111|112|113|114|115|116|117|118|119|120|121|122|123|124|125|126|127|128|129|130|131|132|133|134|135|136|137|138|139|140|141|142|143|144|145|146|147|148|149|150|151|152|153|154|155)|wifi-cal-v1|v(?:1-audio-listen|1-hfw|2-hfw|3-hfw|4-hfw|5-hfw|6-hfw|7-hfw|8-hfw|9-hfw|10-hfw|1-hsw|2-hsw|3-hsw|4-hsw|5-hsw|6-hsw|7-hsw|8-hsw|9-hsw|10-hsw|11-hsw|12-hsw|13-hsw|14-hsw|15-hsw|16-hsw|17-hsw|18-hsw|19-hsw|20-hsw|21-hsw|22-hsw|23-hsw|24-hsw|25-hsw|26-hsw|1-hsw-vblank(?:-copy)?|[23]-hsw-vblank-copy|1-ap-owner|1-ap-c3|1-ap-package|1-ap-platform|1-posix|1-storage-only|2-storage-only|3-storage-only|1-storage-wait|1-mwait|1-mwait-c3|19|23|24|25|26|27|28|31|32|33|34|35|36|38|39|40|41|42|43|44|45|46|47|48|49|51|52|60|61|62|63|64|65|66|67|68|69))-laptop-probe-([0-9a-f]{8})(-auto-return)?")
 
 DESKTOP_RE = re.compile(r"ram-usb-v(?:17|18|20|21|22|29|30|31|36|37|53|54|55|56|57|58|59|70|71|72|73|74|75|76|77|78|79|80|81|82|1-retina|1-retina-shot|1-capture-write-air61|1-capture-write-air72)-desktop-([0-9a-f]{8})")
 TRACKPAD_RE = re.compile(r"ram-usb-v(?:10|11|12|13|14|15|16|50)-trackpad-([0-9a-f]{8})-([0-9a-f]{16})")

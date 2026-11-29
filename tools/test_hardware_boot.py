@@ -960,7 +960,7 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(boot.limine_config(release, series),
                          config.replace("hsw-vblank=read-only", "hsw-vblank=copy-series"))
         self.assertIn(boot.HSW_EFI_FILE, boot.payload_files(series))
-        retry = copy_version.replace("v1-hsw-", "v4-hsw-")
+        retry = boot.HSW_VBLANK_RETRY_PROFILE + "laptop-probe-6ada85bb-auto-return"
         self.assertEqual(boot.limine_config(release, retry),
                          config.replace("hsw-vblank=read-only", "hsw-vblank=copy-retry"))
         self.assertIn(boot.HSW_EFI_FILE, boot.payload_files(retry))
@@ -968,6 +968,25 @@ class InstallTests(unittest.TestCase):
             boot.limine_config(release, retry.removesuffix("-auto-return"))
         with self.assertRaises(ValueError):
             boot.limine_config(release, copy_version.removesuffix("-auto-return"))
+
+    def test_haswell_copy_retry_stages_the_desktop_archive(self):
+        from test_runtime_elf import RuntimeElfTests
+        build = self.root / "build"
+        for name in ("limine-binary/BOOTX64.EFI", "ap-probe/srvros.elf", "haswell-firmware/HSWFW.EFI"):
+            path = build / name
+            path.parent.mkdir(parents=True)
+            path.write_text(name)
+        elf = RuntimeElfTests().fixture()
+        (build / "userspace").mkdir()
+        for name in ("init", "sh", "deskd", "deskclient"):
+            (build / "userspace" / (name + ".elf")).write_bytes(elf)
+        with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "check_output",
+                                                                side_effect=["test-revision\n", ""]):
+            release = boot.stage(laptop_probe_volume="6ada85bb", haswell_vblank="retry")
+        stage = self.stage / release
+        manifest = boot.verify(stage, release)
+        self.assertEqual(manifest["config_version"], boot.HSW_VBLANK_RETRY_PROFILE + "laptop-probe-6ada85bb-auto-return")
+        self.assertNotEqual((stage / "initramfs.tar").read_bytes(), boot.EMPTY_INITRAMFS)
 
     def payload(self, version, config_version=boot.CONFIG_VERSION):
         hashes = {name: hashlib.sha256((name + version).encode()).hexdigest()
