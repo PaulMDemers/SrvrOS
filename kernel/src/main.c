@@ -1028,7 +1028,7 @@ void kmain(void) {
                 if (dark_pps)
                     console_write("intel-edp-pps: wait for the off-cycle timer and restore the panel timing words.\n");
                 if (live_ggtt)
-                    console_write("intel-edp-live-ggtt: checking two existing scanout spans across the whole GGTT. Panel stays on. No reset or PTE writes. Automatic, volume 1%.\n");
+                    console_write("intel-edp-live-ggtt: protecting candidate backing and BAR2 while checking the whole GGTT. Panel stays on. No reset or PTE writes. Automatic, volume 1%.\n");
                 console_write(display_cycle
                     ? "intel-edp-cycle: automatic display shutdown and restore, silent, volume 1%, no input.\n"
                       "intel-edp-cycle: the screen goes dark. If still dark or unchanged after 60s, restart manually.\n"

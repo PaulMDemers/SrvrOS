@@ -2,7 +2,7 @@
 import sys
 
 
-def jobs(dependencies):
+def jobs(dependencies, *, guarded=False):
     image = "build/intel-edp-baseline/srvros.elf"
     host = ["build/tests/intel-bdw-edp-baseline", "build/tests/intel-bdw-edp", "build/tests/boot-edp-pci-hold"]
     stage = [image, "build/initramfs.tar", "build/limine-binary/BOOTX64.EFI"]
@@ -19,5 +19,7 @@ def jobs(dependencies):
                   argv=[sys.executable, "-m", "unittest", "-v", "test_intel_edp_baseline"],
                   env={"PYTHONPATH": "tools"}, inputs=dependencies,
                   outputs=[], cache=False, timeout=180)
+    guard_checks = [dict(name="edp-aperture-guard", argv=["make", "test-vmm-reserved-guard"],
+                         inputs=dependencies, outputs=[], cache=False, timeout=180)] if guarded else []
     return dict(development=[fixtures, build_cache, cache, build],
-                qualification=[fixtures, build_cache, cache, checks, build])
+                qualification=[fixtures, build_cache, cache, checks, *guard_checks, build])

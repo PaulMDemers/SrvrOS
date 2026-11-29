@@ -5,6 +5,7 @@
 #include <srvros/x86_cache.h>
 #include <srvros/display_access.h>
 #include <srvros/display_present.h>
+#include "intel_alias_ram.inc"
 
 #define EDP_VA (CAPTURE_VA + 0x180000)
 #define EDP_RENDERED_PTES (BDW_EDP_BACKING_PAGES - 128u)
@@ -63,11 +64,15 @@ struct edp_live_census {
     uint32_t frame[2];
     unsigned zero_start, zero_pages;
     struct bdw_edp_span_counts spans;
+    struct vmm_reserved_guard cpu_guard;
+    uint64_t aperture, physical;
+    unsigned guard_stage, guard_reason, guard_tables[3];
 };
 
 enum edp_census_stop {
     EDP_CENSUS_OWNER = 1, EDP_CENSUS_GEOMETRY, EDP_CENSUS_CLOCK, EDP_CENSUS_CACHE,
     EDP_CENSUS_MAP, EDP_CENSUS_ALIAS, EDP_CENSUS_READ, EDP_CENSUS_RETIRE,
+    EDP_CENSUS_CPU_GUARD,
 };
 
 struct edp_flr_preflight {
@@ -956,29 +961,42 @@ static bool edp_live_census_clock(struct edp_adapter *a, struct edp_dark_census 
     return at - c->begin < EDP_LIVE_CENSUS_US;
 }
 
-/* Survey the whole table with the original display live. Neither BAR2 nor
- * any target page is mapped. Layout alone cannot establish ownership. */
-static void edp_live_ggtt_census(struct edp_adapter *a, struct edp_live_census *live, uint64_t original)
+static bool edp_live_guard_step(struct edp_adapter *a, struct edp_live_census *live)
+{
+    struct vmm_alias_inventory inventory;
+    struct vmm_unmapped_detail detail = {0};
+    static struct intel_alias_ram_catalog ram;
+    struct x86_cache_snapshot cache;
+    if (!live->guard_stage &&
+        (!intel_alias_ram_prepare(&ram,memmap_request.response) || !intel_cache_probe_context(&cache))) {
+        live->guard_reason = VMM_ALIAS_INPUT;
+        return false;
+    }
+    uint64_t flags;
+    __asm__ volatile("pushfq; popq %0; cli" : "=r"(flags) :: "memory");
+    bool ok;
+    if (!live->guard_stage) {
+        const struct vmm_physical_span spans[] = {
+            {live->physical,EDP_SCANOUT_PAGES},
+            {live->physical + EDP_SCANOUT_PAGES * 4096ull,EDP_SCANOUT_PAGES},
+        };
+        const struct vmm_physical_span aperture = {live->aperture,2 * EDP_SCANOUT_PAGES};
+        ok = vmm_reserved_guard_begin_aperture(&live->cpu_guard,a->backing.common.cr3,spans,2,
+                  cache.cpu.physical_bits,ram.ranges,ram.count,aperture,&inventory,&detail);
+    } else if (live->guard_stage == 1) {
+        ok = vmm_reserved_guard_check(&live->cpu_guard,&inventory,&detail);
+    } else {
+        ok = vmm_reserved_guard_close(&live->cpu_guard,&inventory,&detail);
+    }
+    if (flags & (1ull << 9)) __asm__ volatile("sti" ::: "memory");
+    if (ok) live->guard_tables[live->guard_stage++] = inventory.tables;
+    else live->guard_reason = detail.walk.reason ? detail.walk.reason : VMM_ALIAS_GUARD;
+    return ok;
+}
+
+static void edp_live_scan_table(struct edp_adapter *a, struct edp_live_census *live, uint64_t original)
 {
     struct edp_dark_census *c = &live->survey;
-    const struct pci_device *gpu = a->backing.common.gpu;
-    c->begin = c->end = now(a);
-    if (!c->begin) return;
-    c->command = pci_read_config32(gpu,0x04);
-    c->stop = EDP_CENSUS_OWNER;
-    if (!edp_live_census_owner(a,c->command) || !edp_read(a,0x70040,&live->frame[0])) return;
-
-    c->stop = EDP_CENSUS_GEOMETRY;
-    uint64_t aperture, bytes;
-    uint64_t raw = pci_read_config32(gpu,0x18) | ((uint64_t)pci_read_config32(gpu,0x1c) << 32);
-    if (result.mmio_base != 0xc0000000u || backing.ggtt_bytes != EDP_GPU_GGTT_BYTES ||
-        backing.pte[0] != (backing.stolen_base + 4096u) + 1u || backing.stolen_end > 0x100000000ull ||
-        (backing.pte[0] & ~4095ull) + EDP_SCANOUT_END * 4096ull > backing.stolen_end ||
-        backing.sample[1].fence[0] != 0x021ff02f00000001ull ||
-        !intel_ggtt_aperture(pci_read_config8(gpu,0x62),raw,&aperture,&bytes) ||
-        aperture != 0xb0000000u || bytes != EDP_CENSUS_END * 4096ull) return;
-    live->first_pte = backing.pte[0];
-
     const unsigned entries_per_page = 4096u / sizeof(uint64_t);
     const unsigned end = EDP_GPU_GGTT_BYTES / sizeof(uint64_t);
     unsigned zeros = 0;
@@ -1031,6 +1049,48 @@ static void edp_live_ggtt_census(struct edp_adapter *a, struct edp_live_census *
     if (!edp_live_census_clock(a,c)) return;
     c->stop = 0;
     c->complete = true;
+}
+
+/* Survey the whole table with the original display live and deny both CPU
+ * access paths to the candidate pages. No candidate PTE or RAM store. */
+static void edp_live_ggtt_census(struct edp_adapter *a, struct edp_live_census *live, uint64_t original)
+{
+    struct edp_dark_census *c = &live->survey;
+    const struct pci_device *gpu = a->backing.common.gpu;
+    c->begin = c->end = now(a);
+    if (!c->begin) return;
+    c->command = pci_read_config32(gpu,0x04);
+    c->stop = EDP_CENSUS_OWNER;
+    if (!edp_live_census_owner(a,c->command) || !edp_read(a,0x70040,&live->frame[0])) return;
+
+    c->stop = EDP_CENSUS_GEOMETRY;
+    uint64_t aperture, bytes;
+    uint64_t raw = pci_read_config32(gpu,0x18) | ((uint64_t)pci_read_config32(gpu,0x1c) << 32);
+    if (result.mmio_base != 0xc0000000u || backing.ggtt_bytes != EDP_GPU_GGTT_BYTES ||
+        backing.pte[0] != (backing.stolen_base + 4096u) + 1u || backing.stolen_end > 0x100000000ull ||
+        (backing.pte[0] & ~4095ull) + EDP_SCANOUT_END * 4096ull > backing.stolen_end ||
+        backing.sample[1].fence[0] != 0x021ff02f00000001ull ||
+        !intel_ggtt_aperture(pci_read_config8(gpu,0x62),raw,&aperture,&bytes) ||
+        aperture != 0xb0000000u || bytes != EDP_CENSUS_END * 4096ull) return;
+    live->first_pte = backing.pte[0];
+    live->physical = (live->first_pte & ~4095ull) + EDP_SCANOUT_FIRST * 4096ull;
+    live->aperture = aperture + EDP_SCANOUT_FIRST * 4096ull;
+
+    c->stop = EDP_CENSUS_CPU_GUARD;
+    if (!edp_live_guard_step(a,live)) return;
+    edp_live_scan_table(a,live,original);
+    if (a->map_fault || a->backing.mapped || !edp_live_census_owner(a,c->command))
+        live->guard_reason = VMM_ALIAS_GUARD;
+    else if (edp_live_guard_step(a,live))
+        (void)edp_live_guard_step(a,live);
+    if (live->guard_stage != 3 && c->complete) {
+        c->complete = false;
+        c->stop = EDP_CENSUS_CPU_GUARD;
+    }
+    if (c->complete && !edp_live_census_clock(a,c)) {
+        c->complete = false;
+        c->stop = EDP_CENSUS_CLOCK;
+    }
 }
 
 static bool edp_pci_hold_backing(void *context)
@@ -1395,8 +1455,10 @@ static bool edp_try(struct bdw_edp_baseline_report *r, struct bdw_edp_platform_r
         windows[0].crc[2] == r->crc[2] && windows[1].crc[2] != r->crc[2])
         edp_native_cycle(a, r, native);
     if (ok && live && !r->retained && edp_repeat(windows) &&
-        windows[0].crc[2] == r->crc[2] && windows[1].crc[2] != r->crc[2])
+        windows[0].crc[2] == r->crc[2] && windows[1].crc[2] != r->crc[2]) {
         edp_live_ggtt_census(a,live,r->sample.backing_hash);
+        if (live->guard_stage && live->guard_stage != 3) r->retained = true;
+    }
     a->crc = NULL;
     a->cycle = NULL;
     if (native && native->retained)
@@ -1510,7 +1572,7 @@ bool intel_edp_baseline_probe(bool *retained, bool display_cycle, bool flr_prefl
             c->complete = false;
             c->stop = EDP_CENSUS_OWNER;
         }
-        console_printf("intel-edp-live-ggtt: v=2 first=0 end_slot=%u complete=%u entries=%u empty=%u first_empty=%u zero_start=%u zero_pages=%u framebuffer_aliases=%u maps=%u retired=%u begin_us=%u end_us=%u command=%x stop=%u frame0=%u frame1=%u backing=%x pte_writes=0 first_pte=%x span0=%u span1=%u matches0=%u matches1=%u aliases0=%u aliases1=%u\n",
+        console_printf("intel-edp-live-ggtt: v=3 first=0 end_slot=%u complete=%u entries=%u empty=%u first_empty=%u zero_start=%u zero_pages=%u framebuffer_aliases=%u maps=%u retired=%u begin_us=%u end_us=%u command=%x stop=%u frame0=%u frame1=%u backing=%x pte_writes=0 first_pte=%x span0=%u span1=%u matches0=%u matches1=%u aliases0=%u aliases1=%u\n",
             (uint64_t)(EDP_GPU_GGTT_BYTES / sizeof(uint64_t)),
             (uint64_t)c->complete, (uint64_t)c->entries, (uint64_t)c->empty, (uint64_t)c->first_empty,
             (uint64_t)live.zero_start, (uint64_t)live.zero_pages, (uint64_t)c->framebuffer_aliases,
@@ -1519,6 +1581,10 @@ bool intel_edp_baseline_probe(bool *retained, bool display_cycle, bool flr_prefl
             live.first_pte, (uint64_t)EDP_SCANOUT_FIRST, (uint64_t)(EDP_SCANOUT_FIRST + EDP_SCANOUT_PAGES),
             (uint64_t)live.spans.matches[0], (uint64_t)live.spans.matches[1],
             (uint64_t)live.spans.outside_aliases[0], (uint64_t)live.spans.outside_aliases[1]);
+        console_printf("intel-edp-cpu-guard: v=1 stage=%u reason=%u aperture=%x physical=%x pages=%u tables0=%u tables1=%u tables2=%u\n",
+            (uint64_t)live.guard_stage,(uint64_t)live.guard_reason,live.aperture,live.physical,
+            (uint64_t)(live.aperture ? 2 * EDP_SCANOUT_PAGES : 0),
+            (uint64_t)live.guard_tables[0],(uint64_t)live.guard_tables[1],(uint64_t)live.guard_tables[2]);
     }
     if (display_cycle) {
         const struct bdw_edp_cycle_report *c = &native.report;

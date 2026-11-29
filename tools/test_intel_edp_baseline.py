@@ -175,6 +175,26 @@ class EdpBaseline(unittest.TestCase):
         with self.assertRaises(ValueError):
             verify(dict(partial, matches0=1))
 
+        guarded = dict(live, v=3)
+        guard = dict(v=1, stage=3, reason=0, aperture=0xb3040000, physical=0x8f041000,
+                     pages=3072, tables0=112, tables1=113, tables2=113)
+        line = "intel-edp-cpu-guard: " + " ".join(f"{k}={v}" for k, v in guard.items())
+        self.assertEqual(rows_of(line)["intel-edp-cpu-guard"], [guard])
+
+        def verify_guard(row, witness, retained=False):
+            return live_ggtt_result([row], True, 123, native=True, cycle=False,
+                                    backing=backing, guard_rows=[witness], retained=retained)
+
+        self.assertTrue(verify_guard(guarded, guard)["cpu_exclusion_verified"])
+        self.assertFalse(verify_guard(dict(guarded, aliases1=1), guard)["cpu_exclusion_verified"])
+        interrupted = dict(guarded, complete=0, stop=9)
+        failed = dict(guard, stage=2, tables2=0, reason=12)
+        self.assertFalse(verify_guard(interrupted, failed, retained=True)["cpu_exclusion_verified"])
+        for row, witness in ((guarded, failed), (interrupted, failed), (guarded, dict(guard, pages=3071)),
+                             (guarded, dict(guard, physical=0x8f042000)), (live, guard)):
+            with self.subTest(row=row["v"], witness=witness), self.assertRaises(ValueError):
+                verify_guard(row, witness)
+
     def test_dark_rc6_receipt(self):
         hold = dict(v=4, samples=5, writes=4, elapsed_us=204000, settle_us=250)
         first = dict(seq=0, begin_us=260, end_us=270, core=0, residency=0xffffffff, wake_ack=0)

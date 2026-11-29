@@ -41,6 +41,7 @@ SCHEMAS = {
                              "maps retired begin_us end_us command pte_writes"),
     "intel-edp-live-ggtt": ("v first end_slot complete entries empty first_empty zero_start zero_pages "
                             "framebuffer_aliases maps retired begin_us end_us command stop frame0 frame1 backing pte_writes"),
+    "intel-edp-cpu-guard": "v stage reason aperture physical pages tables0 tables1 tables2",
     "intel-edp-reopen": "v seq check at ok read got want",
     "intel-edp-pwm": "v complete retained writes elapsed_us before_ctl before_data after_ctl after_data",
     "intel-edp-pps": "v complete retained samples writes wait_us program_us initial_status idle_status",
@@ -97,8 +98,8 @@ def rows_of(text):
             if row["v"] == 3:
                 keys.extend(DARK_CENSUS_ALIAS)
         if name == "intel-edp-live-ggtt":
-            versions = (1, 2)
-            if row["v"] == 2:
+            versions = (1, 2, 3)
+            if row["v"] >= 2:
                 keys.extend(LIVE_GGTT_V2)
         if row.keys() != set(keys) or row["v"] not in versions or any(v >= 1 << 64 for v in row.values()):
             raise ValueError("Unsupported eDP row")
@@ -410,8 +411,10 @@ def dark_census_result(rows, points, hold, pixels, *, native):
     return report
 
 
-def live_ggtt_result(rows, baseline, reference, *, native, cycle, backing=None):
+def live_ggtt_result(rows, baseline, reference, *, native, cycle, backing=None, guard_rows=(), retained=False):
     if not rows:
+        if guard_rows:
+            raise ValueError("CPU guard without a live GGTT census")
         return None
     if cycle or len(rows) != 1:
         raise ValueError("Unexpected live GGTT survey")
@@ -420,12 +423,13 @@ def live_ggtt_result(rows, baseline, reference, *, native, cycle, backing=None):
     begin, end, stop = (s[k] for k in ("begin_us", "end_us", "stop"))
     maps, retired = s["maps"], s["retired"]
     frames = tuple(s[k] for k in ("frame0", "frame1"))
-    first_expected = 0 if s["v"] == 2 else 65536
+    first_expected = 0 if s["v"] >= 2 else 65536
+    stops = DARK_CENSUS_STOPS + (("cpu-guard",) if s["v"] == 3 else ())
     geometry = ("v", "first", "end_slot", "span0", "span1")
     if ((first, end_slot) != (first_expected, 1048576) or s["pte_writes"] or
             (not begin and any(v for k, v in s.items() if k not in geometry)) or
             (begin and (not native or end < begin or bool(s["complete"]) != (stop == 0))) or
-            s["complete"] > 1 or stop >= len(DARK_CENSUS_STOPS) or
+            s["complete"] > 1 or stop >= len(stops) or
             not 0 <= maps - retired <= 1 or (stop == 8) != (maps != retired) or
             not 0 <= count <= 512 * maps <= end_slot - first or
             s["empty"] + s["framebuffer_aliases"] > count or s["zero_pages"] > s["empty"] or
@@ -438,9 +442,9 @@ def live_ggtt_result(rows, baseline, reference, *, native, cycle, backing=None):
     if s["complete"] and (not baseline or count != end_slot - first or not 0 < end - begin < 2000000 or
                           not 0 < delta <= 240 or s["backing"] != reference or not reference):
         raise ValueError("Incomplete live GGTT coverage or display verification")
-    report = dict(survey=s, stop=DARK_CENSUS_STOPS[stop] if begin else "before-survey",
+    report = dict(survey=s, stop=stops[stop] if begin else "before-survey",
                   frame_delta=delta if s["complete"] else None, write_authority=False)
-    if s["v"] == 2:
+    if s["v"] >= 2:
         if (s["span0"], s["span1"]) != SCANOUT_SPANS or (count and not s["first_pte"]):
             raise ValueError("Invalid scanout span geometry")
         if s["first_pte"]:
@@ -463,6 +467,27 @@ def live_ggtt_result(rows, baseline, reference, *, native, cycle, backing=None):
         report["scanout_spans"] = spans
         report["layout_matches"] = bool(s["complete"] and all(
             span["matches"] == span["pages"] and not span["outside_aliases"] for span in spans))
+    if s["v"] == 3:
+        if len(guard_rows) != 1:
+            raise ValueError("Missing native CPU aperture guard receipt")
+        g = guard_rows[0]
+        stage, reason = g["stage"], g["reason"]
+        tables = [g[f"tables{i}"] for i in range(3)]
+        expected = (0xb0000000 + SCANOUT_SPANS[0] * 4096,
+                    (s["first_pte"] & ~4095) + SCANOUT_SPANS[0] * 4096, SCANOUT_PAGES * 2)
+        if not s["first_pte"]:
+            expected = (0, 0, 0)
+        if ((g["aperture"], g["physical"], g["pages"]) != expected or
+                stage > 3 or reason > 15 or any(not 0 < n <= 256 for n in tables[:stage]) or any(tables[stage:]) or
+                (not s["first_pte"] and (stage or reason)) or (s["first_pte"] and not stage and stop != 9) or
+                (count and not stage) or (stage in (1, 2) and not retained) or
+                (s["first_pte"] and bool(reason) != (stage < 3)) or
+                (s["complete"] and stage != 3)):
+            raise ValueError("Invalid CPU aperture guard coverage or retirement")
+        report["cpu_guard"] = g
+        report["cpu_exclusion_verified"] = report["layout_matches"] and stage == 3
+    elif guard_rows:
+        raise ValueError("Unexpected CPU guard for legacy live GGTT census")
     return report
 
 
@@ -715,7 +740,8 @@ def result(text, *, native=True, cycle=False, flr=False, dark_well=False, pci_ho
     if not native and any(r["writes"] or r["restored"] for r in windows):
         raise ValueError("VM eDP access reached CRC writes")
     live_rows = rows.pop("intel-edp-live-ggtt")
-    new_census = any(row["v"] == 2 for row in live_rows)
+    guard_rows = rows.pop("intel-edp-cpu-guard")
+    new_census = any(row["v"] >= 2 for row in live_rows)
     backing = backing_result(text) if complete or (new_census and native) else None
     if complete:
         if not native or not backing or not backing["observation_complete"]:
@@ -726,7 +752,7 @@ def result(text, *, native=True, cycle=False, flr=False, dark_well=False, pci_ho
     if not cycle:
         del rows["intel-edp-cycle"]  # Keep the original parser receipt shape.
     live_ggtt = live_ggtt_result(live_rows, complete, windows[-1]["hash"],
-                                native=native, cycle=cycle, backing=backing)
+                                native=native, cycle=cycle, backing=backing, guard_rows=guard_rows, retained=retained)
     diagnostic_complete = complete and (not new_census or live_ggtt["survey"]["complete"] == 1)
     report = dict(version=1, complete=complete, native_complete=False, pattern_repeated=repeat,
                   well_cycle=well_cycle, cycle_preflight=preflight, diagnostic_complete=diagnostic_complete,

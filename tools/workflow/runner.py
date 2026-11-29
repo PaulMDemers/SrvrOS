@@ -142,7 +142,7 @@ def profile(repo, name='intel-source-audit-v35'):
         return jobs(dependencies)
     if name in EDP_PROFILES:
         from workflow.edp_baseline import jobs
-        return jobs(dependencies)
+        return jobs(dependencies, guarded=name == EDP_BASELINE)
     if name in STOLEN_WIRES:
         from workflow.stolen_scanout import jobs
         return jobs(dependencies, aperture=(name in (SCANOUT_APERTURE,PRIVATE_RANGE,FIRMWARE_IMPORT,SUBMISSION_GUARD)))
@@ -384,7 +384,7 @@ class Runner:
                         hardware_acceptance='Review matching raw native chain, original lifetime retirement and offline integrity; no GPU grant inferred')
         if trial_profile in STOLEN_PREINIT:manifest['stolen_progress_version']=1
         if trial_profile == EDP_BASELINE:
-            manifest['live_ggtt_version'] = 2
+            manifest['live_ggtt_version'] = 3
         if trial_profile=='intel-gt-flush-v59':
             from workflow.gt_range import FLUSH_RECEIPTS
             manifest.update(FLUSH_RECEIPTS)
@@ -965,7 +965,7 @@ class Runner:
                 record['dark_census'] = report['native']['dark_census']
             if 'live_ggtt' in report['native']:
                 record['live_ggtt'] = report['native']['live_ggtt']
-                if record['live_ggtt']['survey']['v'] == 2:
+                if record['live_ggtt']['survey']['v'] >= 2:
                     record['status'] = 'EDP_LIVE_SCANOUT_CENSUS_COMPLETE'
             if 'pwm' in report['native']:
                 record['pwm'] = report['native']['pwm']

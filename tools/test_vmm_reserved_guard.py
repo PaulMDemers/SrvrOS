@@ -35,6 +35,8 @@ class ReservedGuard(unittest.TestCase):
         controls={
             'lost-second-span':(vmm,'for(unsigned i=0;i<reserved_guard.count;i++)','for(unsigned i=0;i<1;i++)'),
             'lost-conflict-gate':(vmm,'if(kind==RESERVED_MAP) {','if(false && kind==RESERVED_MAP) {'),
+            'aperture-first-page-only':(vmm,'4096ull*reserved_guard.io_pages','4096ull'),
+            'aperture-audit-first-page-only':(core,'{reserved_guard.io_page,reserved_guard.io_pages}','{reserved_guard.io_page,1}'),
             'physical-bits-in-flags':(vmm,'if((kind==RESERVED_MAP || kind==RESERVED_PROTECT) && (flags&PAGE_MASK))','if(false && (kind==RESERVED_MAP || kind==RESERVED_PROTECT) && (flags&PAGE_MASK))'),
             'allowed-new-root':(vmm,'kind==RESERVED_ROOT ||','false ||'),
             'lost-map-barrier':(vmm,'if(!reserved_mutation_enter(RESERVED_MAP,address_space,virtual_address,physical_address,flags))return false;','if(!reserved_mutation_enter(RESERVED_REMOVE,address_space,virtual_address,physical_address,flags))return false;'),

@@ -184,3 +184,13 @@ original reservation and firmware/DMA/cache/all-reader ownership. A conflicting
 CPU alias must be resolved under a real mapping owner, not blindly removed.
 Only then can the [borrow backend](intel-bdw-stolen-borrow.md), actual WC alias/
 visibility, first plane transition and latch/old-reader retirement be joined.
+
+The live eDP census uses the same VMM deny mechanism for the pair at GPU
+offsets `0x03040000` and `0x03640000`. Its aperture mode protects both
+tagged stolen-memory spans and the contiguous 12 MiB CPU BAR2 interval.
+One original guard screens both routes for existing aliases and keeps
+public VMM mutations from mapping them until close. Ordinary read-only
+MMIO aliases for the table sweep remain available. The guest rechecks and
+closes the guard while the original display lease is still pinned. A
+guard failure after admission keeps that lease for recovery. This is
+CPU-side exclusion and supplies no firmware or GPU requester ownership.

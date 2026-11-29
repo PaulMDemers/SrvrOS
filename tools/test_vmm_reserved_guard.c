@@ -153,6 +153,42 @@ static void command_aperture(void) {
  assert(vmm_map_page_in_space(root,va,pipe,3));
  assert(vmm_unmap_page_in_space(root,va,NULL));
 }
+static void scanout_aperture(void) {
+ const struct vmm_physical_span aperture={0xb3040000,3072};
+ const uint64_t last=aperture.physical+4096ull*(aperture.pages-1);
+ int borrower;
+ setup();
+ t[3][7]=last|3;
+ assert(!vmm_reserved_guard_begin_aperture(&guard,root,pair,2,52,&ram[1],1,aperture,&result,&why));
+ assert(why.walk.reason==VMM_ALIAS_PRESENT && why.physical==last && !reserved_guard.owner);
+ setup();
+ assert(!vmm_reserved_guard_begin_aperture(&guard,root,pair,2,52,&ram[1],1,
+        (struct vmm_physical_span){pa-4096,2},&result,&why));
+ assert(why.walk.reason==VMM_ALIAS_INPUT);
+ assert(!vmm_reserved_guard_begin_aperture(&guard,root,pair,2,52,&ram[1],1,
+        (struct vmm_physical_span){(1ull<<52)-4096,2},&result,&why));
+ assert(why.walk.reason==VMM_ALIAS_INPUT);
+ assert(vmm_reserved_guard_begin_aperture(&guard,root,pair,2,52,&ram[1],1,aperture,&result,&why));
+ assert(!vmm_reserved_guard_pin_io_page(&guard,root,aperture.physical,&borrower));
+ for(unsigned route=0;route<3;route++) {
+  refused_map(route,aperture.physical,3);
+  refused_map(route,aperture.physical+4096ull*1536,3);
+  refused_map(route,last,3);
+ }
+ assert(vmm_map_page_in_space(root,va,last+4096,3));
+ assert(vmm_unmap_page_in_space(root,va,NULL));
+ assert(vmm_reserved_guard_check(&guard,&result,&why));
+ assert(vmm_reserved_guard_close(&guard,&result,&why));
+ assert(vmm_map_page_in_space(root,va,last,3));
+ assert(vmm_unmap_page_in_space(root,va,NULL));
+
+ setup();
+ assert(vmm_reserved_guard_begin_aperture(&guard,root,pair,2,52,&ram[1],1,aperture,&result,&why));
+ t[3][7]=last|3; /* A bypass must still be caught at retirement. */
+ assert(!vmm_reserved_guard_close(&guard,&result,&why));
+ assert(why.walk.reason==VMM_ALIAS_PRESENT && why.physical==last);
+ reset_fault();
+}
 static void register_window(void) {
  const uint64_t aperture=0xb2200000, backing=0x8b811000, reg=0xc0811000;
  const uint64_t flags=VMM_PAGE_PRESENT|VMM_PAGE_WRITABLE|VMM_PAGE_CACHE_DISABLE|VMM_PAGE_NO_EXECUTE;
@@ -363,6 +399,7 @@ int main(int argc,char **argv) {
  }
  submission_window();
  command_aperture();
+ scanout_aperture();
  register_window();
  /* Every reserved page is actually queried on admission. */
  for(unsigned page=1;page<=3072;page++) {

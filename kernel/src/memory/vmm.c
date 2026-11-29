@@ -418,10 +418,13 @@ static struct {
  uint64_t ports[VMM_GUARD_IO_LIMIT];
  struct vmm_alias_span readonly[VMM_GUARD_IO_LIMIT];
  unsigned readonly_count,port_count;
- unsigned state,count,bits,ram_count;
+ unsigned state,count,bits,ram_count,io_pages;
  struct vmm_physical_span spans[VMM_ALIAS_SPANS];
  struct vmm_alias_ram ram[VMM_ALIAS_RAM_LIMIT];
 } reserved_guard;
+static bool reserved_aperture_contains(uint64_t physical) {
+ return physical>=reserved_guard.io_page && physical-reserved_guard.io_page<4096ull*reserved_guard.io_pages;
+}
 static bool reserved_mutation_enter(enum reserved_mutation kind,uint64_t root,uint64_t va,uint64_t physical,uint64_t flags) {
  uint32_t old=__atomic_load_n(&reserved_mutations,__ATOMIC_SEQ_CST);
  do {if(old==UINT32_MAX)return false;}
@@ -441,7 +444,7 @@ static bool reserved_mutation_enter(enum reserved_mutation kind,uint64_t root,ui
  if((kind==RESERVED_MAP || kind==RESERVED_PROTECT) && (flags&PAGE_MASK))goto refuse;
  if(kind==RESERVED_MAP) {
   if((physical&~PAGE_MASK) || (physical&4095) || physical>=(1ull<<reserved_guard.bits))goto refuse;
-  if(physical && (physical==reserved_guard.io_page || physical==reserved_guard.register_backing ||
+  if(physical && (reserved_aperture_contains(physical) || physical==reserved_guard.register_backing ||
       (reserved_guard.register_alias && physical==reserved_guard.register_page)))goto refuse;
   for(unsigned i=0;i<reserved_guard.port_count;i++)
    if(physical==reserved_guard.ports[i])goto refuse;
