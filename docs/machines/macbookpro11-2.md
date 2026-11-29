@@ -1374,7 +1374,28 @@ verified after installation. The bound internal journal and the
 `9450081830d4aac5` EFI duplicate was removed to make space after
 verifying its independent archived payload and retained evidence.
 The next boot runs the beacon cutoff once and records the outcome
-automatically. The physical result is pending.
+automatically.
+
+Cold session `session-0006616067c33f73-00` decoded a Demers2.4 beacon
+with TX pause and the passive RF inhibit held. Before station MAC or
+BSSID programming, the 80-byte PHYDM Info OUT on DCI 10 at ring index
+42 (`0x6c42a0`) received no transfer event in 250,001 µs. Stop
+returned code 26 with all 80 bytes remaining and dequeue `0x6c42a1`.
+The two startup H2C commands had drained at `0x3fa40`. At the
+post-beacon submission both cursors read `0x3fa00`, and stayed there
+through the timeout. The earlier control at the same descriptor
+completed before RX-only restoration. The failure is already present
+before station address writes, the station RF grant and TX unpause.
+The remaining interval covers RX-only restoration, security, DMA,
+FIFO, passive scan enable and the beacon window. The exact transition
+and whether the adapter or the controller is stalling remain open.
+
+All three adapters enumerated on the hub. Four 32 KiB receives remained
+pending at the probe, and the endpoints retired safely. The workspace
+exit and all seven journal checkpoints survived and agreed on the OUT
+result. Ubuntu returned, offline fsck was clean and all 730 pre-boot
+workspace files matched. The private archive is
+`evidence-06e4993c4737775c`.
 
 #### RTL8188CUS identity checkpoint
 
