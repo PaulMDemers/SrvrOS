@@ -1713,6 +1713,16 @@ digests on both passes. The card reported 122,138,624 sectors of
 512 bytes. Ubuntu's default driver parameters were restored after
 the capture. [SD Association specifications](https://www.sdcard.org/downloads/pls/)
 
+Native release `196e2f10b31be3e8` at `1df20a35` returned
+`READ_OK`. The card initialized in one-bit PIO at 400 kHz and
+reported the same 122,138,624 sectors as Ubuntu. SHA-256 digests
+matched at LBAs 0, 1, 2048 and 122138623. All four reads completed
+with no card writes. The host powered down, released its mapping
+and left PCI bus mastering off. The startup and final flash reports
+matched their archived copies, the 337-file exFAT check passed,
+and Ubuntu returned with the known-good boot payload restored.
+This qualifies the isolated card initialization and block-read path.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a
