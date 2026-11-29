@@ -1,4 +1,5 @@
 #include <srvros/sync_timing.h>
+#include <srvros/arch.h>
 #include <srvros/syscall.h>
 #include <srvros/capture_write_timing.h>
 #include <srvros/session_scope.h>
@@ -4352,6 +4353,10 @@ static void syscall_dispatch_impl(struct isr_frame *frame) {
         return;
     case SYS_GUI_REGISTER:
         frame->rax = (uint64_t)syscall_gui_register();
+        return;
+    case SYS_PRO81_LID_TRIAL:
+        frame->rax = (uint64_t)(gui_server_is_owner(process_pid(process_current())) &&
+            !scheduler_current_user_thread_context() ? s3_desktop_lid_poll() : -1);
         return;
     case SYS_SCHED_TRACE:
         frame->rax=(uint64_t)syscall_sched_trace(frame->rdi,(struct srv_sched_trace *)frame->rsi,frame->rdx);

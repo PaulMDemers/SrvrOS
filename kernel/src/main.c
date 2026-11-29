@@ -41,6 +41,7 @@
 #include <srvros/ehci.h>
 #include <srvros/exfat.h>
 #include <srvros/heap.h>
+#include <srvros/fpu.h>
 #include <srvros/halt.h>
 #include <srvros/initramfs.h>
 #include <srvros/installed_root.h>
@@ -1319,6 +1320,143 @@ static void ehci_desktop_return(bool report_saved, bool checkpoint_saved) {
     halt_forever();
 }
 
+static struct {
+    struct s3_lid_checkpoint checkpoint;
+    const char *volume;
+    bool enabled, startup, mounted, attempted, slept, resumed;
+} desktop_lid;
+
+void gdt_resume_tss(void);
+bool lapic_resume_timer(void);
+
+static uint64_t desktop_lid_read_msr(uint32_t number) {
+    uint32_t low, high;
+    __asm__ volatile ("rdmsr" : "=a"(low), "=d"(high) : "c"(number));
+    return ((uint64_t)high << 32) | low;
+}
+
+static void desktop_lid_write_msr(uint32_t number, uint64_t value) {
+    __asm__ volatile ("wrmsr" : : "c"(number), "a"((uint32_t)value), "d"((uint32_t)(value >> 32)) : "memory");
+}
+
+/* Read back the inherited Sandy Bridge scanout without programming a mode. */
+static bool desktop_lid_display(const char *phase) {
+    const struct pci_device *gpu = pci_find_by_class(3, 0);
+    uint64_t root = vmm_kernel_address_space(), window = 0xffffc001f3200000ull;
+    if (!gpu || gpu->bus || gpu->device != 2 || gpu->function || gpu->revision != 9 ||
+        pci_read_config32(gpu, 0) != 0x01268086 || pci_read_config32(gpu, 0x2c) != 0x00db106b ||
+        gpu->bar[0] != 0xa0000004u || gpu->bar[1] || pci_read_config32(gpu, 0x10) != gpu->bar[0] ||
+        pci_read_config32(gpu, 0x14) || pci_read_config32(gpu, 0x18) != gpu->bar[2] ||
+        pci_read_config32(gpu, 0x1c) != gpu->bar[3] || !(pci_read_config16(gpu, 4) & 2))
+        return false;
+    static const uint32_t offsets[] = {0x70008, 0x71008, 0x70180, 0x71180, 0x7019c, 0x7119c,
+        0xc7200, 0xc7204, 0xe1180, 0x48250, 0x48254, 0xc8250, 0xc8254};
+    for (unsigned i = 0; i < sizeof offsets / sizeof offsets[0]; i++) {
+        uint64_t page = (gpu->bar[0] & ~15u) + (offsets[i] & ~4095u), removed;
+        if (!vmm_map_page_in_space(root, window, page, VMM_PAGE_CACHE_DISABLE | VMM_PAGE_NO_EXECUTE))
+            return false;
+        uint32_t value = *(const volatile uint32_t *)(uintptr_t)(window + (offsets[i] & 4095));
+        if (!vmm_unmap_page_in_space(root, window, &removed) || removed != page || value == UINT32_MAX)
+            return false;
+        console_printf("pro81-desktop-display: phase=%s reg=%x value=%x\n",
+            phase, (uint64_t)offsets[i], (uint64_t)value);
+    }
+    return true;
+}
+
+static void desktop_lid_finish(bool desktop_passed, bool retired) {
+    const char *release = desktop_lid.checkpoint.release;
+    bool passed = desktop_passed && desktop_lid.resumed && retired && ehci_desktop_trackpad_verified();
+    console_printf("ehci-lidstate: release=%s phase=final result=%s edges=0 sleep=%u\n",
+        release, passed ? "PASS" : "INCOMPLETE", (uint64_t)desktop_lid.slept);
+    bool final = desktop_lid.mounted && ehci_lid_workspace_report(release, false);
+    bool workspace_retired = ehci_desktop_workspace_stop();
+    if (final && workspace_retired) s3_pro81_lid_rtc_finish();
+    ehci_desktop_return(final && workspace_retired && retired, desktop_lid.startup);
+}
+
+int s3_desktop_lid_poll(void) {
+    if (!desktop_lid.enabled || desktop_lid.attempted) return -1;
+    uint64_t flags;
+    __asm__ volatile ("pushfq; popq %0; cli" : "=r"(flags) : : "memory");
+    uint8_t closed;
+    bool sampled = smc_lid_probe_read(&closed);
+    if (flags & (1ull << 9)) __asm__ volatile ("sti" : : : "memory");
+    if (!sampled || !closed) return sampled ? 0 : -1;
+    desktop_lid.attempted = true;
+    /* The polling worker must get a timer turn to retire its queues. */
+    __asm__ volatile ("sti" : : : "memory");
+    bool retired = ehci_desktop_trackpad_stop();
+    __asm__ volatile ("cli" : : : "memory");
+    if (!retired) {
+        if (flags & (1ull << 9)) __asm__ volatile ("sti" : : : "memory");
+        return -1;
+    }
+    if (!scheduler_s3_park()) {
+        if (flags & (1ull << 9)) __asm__ volatile ("sti" : : : "memory");
+        return -1;
+    }
+    uint64_t fs = desktop_lid_read_msr(0xc0000100), gs = desktop_lid_read_msr(0xc0000101);
+    uint64_t pat = desktop_lid_read_msr(0x277);
+    struct fpu_state fpu = {0};
+    fpu_save(&fpu);
+    uint64_t user_root = vmm_current_address_space();
+    vmm_switch_address_space(vmm_kernel_address_space());
+
+    bool usb_safe = true;
+    bool slept = s3_pro81_lid_sleep(rsdp_request.response ? rsdp_request.response->address : NULL,
+        memmap_request.response, desktop_lid.checkpoint.release,
+        ehci_lid_checkpoint_and_retire, &desktop_lid.checkpoint, &usb_safe);
+    desktop_lid.slept = slept;
+    gdt_resume_tss();
+    desktop_lid_write_msr(0xc0000100, fs);
+    desktop_lid_write_msr(0xc0000101, gs);
+    fpu_restore(&fpu);
+    bool clock = lapic_resume_timer();
+    bool display = pat == desktop_lid_read_msr(0x277) && desktop_lid_display("wake");
+    bool reopened = desktop_lid.checkpoint.retired && usb_safe && ehci_desktop_workspace_start(desktop_lid.volume);
+    if (reopened) s3_pro81_lid_rtc_usb_ready();
+    desktop_lid.mounted = desktop_lid.checkpoint.retired ? reopened : workspace_active();
+    console_printf("s3-workspace: before_retired=%u reopened=%u usb_safe=%u\n",
+        (uint64_t)desktop_lid.checkpoint.retired, (uint64_t)reopened, (uint64_t)usb_safe);
+    bool input = slept && clock && display && reopened && ehci_desktop_trackpad_start(true);
+    desktop_lid.resumed = slept && input;
+    console_printf("pro81-desktop-lid: s3=%u lapic=%u display_readback=%u topcase=%u workspace=%u\n",
+        (uint64_t)slept, (uint64_t)clock, (uint64_t)display, (uint64_t)input, (uint64_t)reopened);
+    if (!clock || !display) desktop_lid_finish(false, true);
+    vmm_switch_address_space(user_root);
+    scheduler_s3_unpark();
+    if (flags & (1ull << 9)) __asm__ volatile ("sti" : : : "memory");
+    return desktop_lid.resumed ? 1 : -1;
+}
+
+static void ehci_desktop_lid_trial(const char *release, const char *volume) {
+    if (!display_profile_is_pro81()) ehci_lid_trial(release, volume, false, true);
+    boot_set_framebuffer_quiet(false);
+    desktop_lid.checkpoint.release = release;
+    desktop_lid.volume = volume;
+    desktop_lid.mounted = ehci_desktop_workspace_start(volume);
+    console_printf("ehci-lidstate: release=%s phase=startup workspace=%u model=1 sample=0 raw=0\n",
+        release, (uint64_t)desktop_lid.mounted);
+    desktop_lid.startup = desktop_lid.mounted && ehci_lid_workspace_report(release, true);
+    bool display = desktop_lid_display("startup");
+    bool input = ehci_desktop_trackpad_start(true);
+    uint8_t closed = 1;
+    desktop_lid.enabled = desktop_lid.startup && display && input && smc_lid_probe_start() &&
+        smc_lid_probe_read(&closed) && !closed;
+    if (desktop_lid.enabled)
+        console_write("Lid sleep trial ready. Close the lid now when the desktop checklist appears.\n");
+    arch_enable_interrupts();
+    bool timer = timer_wait_ticks_bounded(5, 100000000);
+    if (timer) scheduler_enable_io_services();
+    bool passed = desktop_lid.enabled && timer &&
+        process_run_elf_args("/fat/bin/deskd", "--ehci-desktop-lid-trial");
+    desktop_lid.enabled = false;
+    bool retired = ehci_desktop_trackpad_stop();
+    __asm__ volatile ("cli" : : : "memory");
+    desktop_lid_finish(passed, retired);
+}
+
 static void ehci_desktop_trial(const char *release, const char *volume, bool trackpad_ready, bool timer_running,
     bool trace) {
     boot_set_framebuffer_quiet(false);
@@ -1556,6 +1694,7 @@ void kmain(void) {
     bool ehci_ethernet = ehci_ethernet_probe || ehci_ethernet_dhcp;
     bool ehci_s3_preflight = cmdline_has_token(cmdline, "srvros.ehci=s3-preflight");
     bool ehci_s3_sleep = cmdline_has_token(cmdline, "srvros.ehci=s3-lid-sleep");
+    bool ehci_s3_desktop = cmdline_has_token(cmdline, "srvros.ehci=s3-desktop");
     bool ehci_lid = ehci_s3_sleep || ehci_s3_preflight || cmdline_has_token(cmdline, "srvros.ehci=lid-probe");
     bool ehci_wifi4331_firmware = cmdline_has_token(cmdline, "srvros.ehci=wifi4331-firmware");
     bool ehci_wifi4331_channel10 = cmdline_has_token(cmdline, "srvros.ehci=wifi4331-channel10");
@@ -1614,8 +1753,8 @@ void kmain(void) {
         console_write("ehci-ethernet: invalid boot profile\n");
         halt_forever();
     }
-    if (ehci_lid && (!ehci_trial_release(cmdline, trial_release,
-        ehci_s3_sleep ? "s3-lid-sleep" : ehci_s3_preflight ? "s3-preflight" : "lid-probe", ehci_log_volume) ||
+    if ((ehci_lid || ehci_s3_desktop) && (!ehci_trial_release(cmdline, trial_release,
+        ehci_s3_desktop ? "s3-desktop" : ehci_s3_sleep ? "s3-lid-sleep" : ehci_s3_preflight ? "s3-preflight" : "lid-probe", ehci_log_volume) ||
         !ehci_log_volume[0])) {
         console_write("ehci-lidstate: invalid boot profile\n");
         halt_forever();
@@ -1626,7 +1765,8 @@ void kmain(void) {
         console_write("ehci-desktop: invalid boot profile\n");
         halt_forever();
     }
-    if (ehci_trackpad_desktop_trial || ehci_ethernet || ehci_wifi4331 || ehci_lid) bootlog_extend_capture();
+    if (ehci_trackpad_desktop_trial || ehci_ethernet || ehci_wifi4331 || ehci_lid || ehci_s3_desktop)
+        bootlog_extend_capture();
     bool startup_diagnostic=cmdline_has_token(cmdline,"srvros.startup-diagnostic=1");
     bool reconnect_journal=cmdline_has_token(cmdline,"srvros.startup-journal=1");
     bool startup_journal_requested=startup_diagnostic || reconnect_journal;
@@ -1789,6 +1929,7 @@ void kmain(void) {
     if (ehci_wifi4331) ehci_bcm4331_trial(trial_release, ehci_log_volume, wifi4331_mode);
     if (ehci_ethernet) ehci_ethernet_trial(trial_release, ehci_log_volume, ehci_ethernet_dhcp);
     if (ehci_lid) ehci_lid_trial(trial_release, ehci_log_volume, ehci_s3_preflight, ehci_s3_sleep);
+    if (ehci_s3_desktop) ehci_desktop_lid_trial(trial_release, ehci_log_volume);
     bool ssd_work = cmdline_has_token(cmdline, "srvros.capture=air61-ssd-work");
     if (ssd_work || cmdline_has_token(cmdline, "srvros.capture=air61-ssd-scratch")) {
         air61_scratch_trial(cmdline, ssd_work);

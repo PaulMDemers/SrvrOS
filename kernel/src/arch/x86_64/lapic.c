@@ -22,6 +22,7 @@
 
 static volatile uint32_t *lapic;
 static uint32_t idle_timer_count;
+static uint64_t boot_apic_base;
 
 static uint64_t rdmsr(uint32_t msr) {
     uint32_t low;
@@ -47,9 +48,23 @@ bool lapic_init(void) {
     }
 
     lapic = (volatile uint32_t *)LAPIC_VIRTUAL_BASE;
+    boot_apic_base = apic_base;
     lapic[LAPIC_SPURIOUS_OFFSET / sizeof(uint32_t)] = LAPIC_SPURIOUS_ENABLE | 0xff;
     console_printf("lapic: mapped phys=%x virt=%x\n", physical, LAPIC_VIRTUAL_BASE);
     return true;
+}
+
+bool lapic_resume_timer(void) {
+    if (!lapic || !idle_timer_count || rdmsr(IA32_APIC_BASE_MSR) != boot_apic_base)
+        return false;
+    lapic[LAPIC_SPURIOUS_OFFSET / 4] = LAPIC_SPURIOUS_ENABLE | 0xff;
+    lapic[LAPIC_TIMER_DIVIDE_OFFSET / 4] = 3;
+    lapic[LAPIC_LVT_TIMER_OFFSET / 4] = LAPIC_TIMER_PERIODIC | 32;
+    lapic[LAPIC_TIMER_INITIAL_COUNT_OFFSET / 4] = idle_timer_count;
+    return lapic[LAPIC_LVT_TIMER_OFFSET / 4] == (LAPIC_TIMER_PERIODIC | 32) &&
+        lapic[LAPIC_TIMER_DIVIDE_OFFSET / 4] == 3 &&
+        lapic[LAPIC_TIMER_INITIAL_COUNT_OFFSET / 4] == idle_timer_count &&
+        lapic[LAPIC_TIMER_CURRENT_COUNT_OFFSET / 4] != 0;
 }
 
 void lapic_timer_init(uint8_t vector, uint32_t initial_count) {

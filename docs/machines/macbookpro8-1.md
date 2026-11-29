@@ -1215,6 +1215,16 @@ SrvrOS boot entry was restored. This accepts the dedicated lid trial.
 The next evidence for desktop integration is display, input, and
 workspace recovery across repeated cycles.
 
+The next scope is one attended S3 cycle in the running desktop on
+MacBookPro8,1. It covers the compositor handoff, CPU and timer
+continuation, EHCI topcase and workspace retirement and reattach, and
+readback of the firmware display path. The trial uses the normal
+desktop and saves a pre-sleep and final report. Display, built-in
+keyboard and trackpad require post-wake interaction, and the flash
+drive must reopen in the same boot. The build and VM checks precede
+the hardware run. Integration baseline is `origin/main` at
+`b062ba18` with this unit's open draft PR #570.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a

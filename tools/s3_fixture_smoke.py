@@ -128,6 +128,7 @@ def main():
                     final = wait_for(serial, lambda log: "q35-s3-usb: saved=" in log or
                                      "q35-s3-usb: bar_restored=0" in log, vm, 30)
                     assert "s3-fixture: resumed=1 vector_restored=1 page_retired=1 result=PASS" in final
+                    assert "s3-fixture: retained_root=1 runtime_clock=1" in final
                     assert "s3-fixture: rtc_stack_marker=1 rtc_alarm_restored=1" in final
                     assert "s3-fixture: rtc_post_group=1" in final
                     assert "s3-fixture: rtc_wak_group=1" in final
@@ -157,6 +158,7 @@ def main():
         assert image.read("srvros-work/anchor.txt") == b"workspace anchor\n"
         report = image.read("srvros-work/q35-s3-final.txt")
         assert b"s3-fixture: resumed=1" in report and b"q35-s3-usb: bar_restored=1" in report
+        assert b"s3-fixture: retained_root=1 runtime_clock=1" in report
         assert b"s3-fixture: rtc_stack_marker=1 rtc_alarm_restored=1" in report
         assert b"s3-fixture: rtc_post_group=1" in report
         assert b"s3-fixture: rtc_wak_group=1" in report
@@ -174,6 +176,7 @@ def main():
                "rtc_wak_group_verified": True, "rtc_access_group_verified": True,
                "rtc_gnvs_group_verified": True,
                "rtc_pnot_sequence_verified": True, "pnot_aml_sleep_us": int(delay[1]),
+               "retained_root_verified": True, "runtime_clock_verified": True,
                "post_wake_usb_report": "q35-s3-final.txt"}
     (logs / "result.json").write_text(json.dumps(receipt, indent=2) + "\n")
     print(f"s3-fixture: PASS, {logs / 'result.json'}")

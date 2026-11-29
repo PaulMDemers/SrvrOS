@@ -966,6 +966,11 @@ static const struct pci_device *captured_topcase_controller(void) {
     return NULL;
 }
 
+static bool desktop_ehci_root(uint64_t root) {
+    return vmm_diagnostic_sole_kernel_root(root) ||
+        (scheduler_s3_parked() && vmm_kernel_root_current(root));
+}
+
 static void log_transfer_failure(const struct ehci_transfer_failure *failure) {
     if (!failure->reason) return;
     const struct usb_setup_packet *setup = &failure->request;
@@ -1230,7 +1235,7 @@ bool ehci_desktop_trackpad_save(const char *release, const char *volume) {
 
 bool ehci_desktop_workspace_start(const char *volume) {
     uint64_t root = vmm_kernel_address_space();
-    if (!timer_reference_ready() || !vmm_diagnostic_sole_kernel_root(root) || workspace_active() ||
+    if (!timer_reference_ready() || !desktop_ehci_root(root) || workspace_active() ||
         desktop_workspace.device || desktop_workspace.unsafe) return false;
     for (uint64_t i = 0; i < pci_device_count(); i++) {
         const struct pci_device *device = pci_device_at(i);
@@ -1287,7 +1292,7 @@ bool ehci_bcm4331_workspace_report(const char *release, bool startup) {
 }
 
 bool ehci_desktop_workspace_stop(void) {
-    if (!vmm_diagnostic_sole_kernel_root(vmm_kernel_address_space()) || desktop_workspace.unsafe) return false;
+    if (!desktop_ehci_root(vmm_kernel_address_space()) || desktop_workspace.unsafe) return false;
     if (workspace_active() && !workspace_unmount()) return false;
     if (!desktop_workspace.device) return true;
     struct ehci_control_path *path = &desktop_workspace.path;

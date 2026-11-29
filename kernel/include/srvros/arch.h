@@ -19,5 +19,6 @@ bool s3_pro81_lid_sleep(void *rsdp, const struct limine_memmap_response *map, co
     bool (*checkpoint_and_retire)(void *), void *context, bool *usb_safe);
 void s3_pro81_lid_rtc_usb_ready(void);
 void s3_pro81_lid_rtc_finish(void);
+int s3_desktop_lid_poll(void);
 
 #endif
