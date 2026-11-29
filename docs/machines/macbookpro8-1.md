@@ -1278,6 +1278,19 @@ MacBook desktop trial on integration baseline `b062ba18` (draft PR #570).
 The Q35 fixture must verify the restoration before the next native test
 of the panel, keyboard, trackpad, and USB workspace.
 
+PAT candidate `e990f68999dbd964` saved its pre-sleep report and reached
+the `usb-workspace` RTC checkpoint after wake, which is emitted after
+the flash drive is mounted again. The panel stayed black and the
+operator forced a restart. The final report was absent, so the native
+PAT readback, panel, and topcase were unverified. The flash check passed
+with 285 files and preserved prior reports. Ubuntu returned with the
+original RTC alarm and the known-good boot entry restored.
+
+The follow-up flushes the post-wake result file as soon as the workspace
+remounts and again before returning to the compositor. A hard restart
+can leave a wake checkpoint in that file. Only a completed desktop
+verdict and clean device retirement can pass the trial.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a
@@ -2294,7 +2307,7 @@ Offline allocation passed for 143 files with zero writes.
 | Audio | Built-in right speaker and stream teardown verified on `024a87e1e8d4bf42`. This unit has a broken left speaker | Qualify audible left-channel output with working hardware |
 | Fan and CPU temperature | Read-only internal fan, core and package readings verified on `5e4d9efffb95d338` | Retain firmware fan control |
 | Battery and AC power | Connected, disconnected and reconnected readings verified on `0cb82183e1678a63` | Retain read-only charger and battery coverage |
-| Lid and suspend | The dedicated trial passed on `1f963df6a1af2eb8`. Desktop trials `ea95113ee4476200` and `a186880f8250ab89` verified lid-triggered S3 and post-wake USB workspace access with both reports saved. The display check isolated a changed PAT value on wake | Restore the boot-time PAT, then qualify the desktop display and both input devices after wake |
+| Lid and suspend | The dedicated trial passed on `1f963df6a1af2eb8`. Desktop trials verified lid-triggered S3 and post-wake USB workspace access. PAT restoration passed Q35, while native `e990f68999dbd964` reached the USB workspace checkpoint with a black panel and no final report | Capture the PAT and display readbacks on the flash drive after wake and qualify the desktop display and both input devices |
 | Wired Ethernet | The production BCM57765 provider passed connected and disconnected desktop startup on `657931e51d2152c8` and `e0c0bff8e7ef17ae`, including 1 Gb/s full-duplex DHCP, sustained gateway traffic, and three cable cycles | Retain both startup and cable recovery checks |
 | Wi-Fi | Settings Connect, Disconnect, and reconnect passed on BCM4331 against `Demers2.4` in `d6defd5b7a97090b`. The original association resumed gateway traffic after a 15-second driver receive gap in `c809111f83871175`. Both trials saved both reports | Three instrumented warm startups passed WPA2, DHCP and gateway traffic. Two corrected cold starts on `1c813017` admitted the Apple subsystem and passed the same connection checks, with both reports verified each time. Access-point outage and automatic reassociation testing are deferred |
 

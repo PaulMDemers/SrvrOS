@@ -1376,6 +1376,15 @@ Verify both matching reports, Ubuntu return, and RTC alarm restoration.
 This procedure qualifies the dedicated lid-sleep profile. Desktop
 display, input, and workspace recovery require their own trial.
 
+For the attended MacBook desktop check, stage `--ehci-s3-desktop UUID`
+and run the same exact-stage and Q35 rehearsals. Follow the instructions
+in Text, then check for the same desktop after wake, the keyboard Find
+check, and trackpad movement and clicks. A report with
+`phase=wake-checkpoint` preserves progress after the USB workspace
+remounts or before the compositor runs again. A complete run also has
+`phase=final` and the desktop input verdict. Verify both files and the
+Ubuntu return against the recorded release.
+
 ### Prompted Ethernet cable checks
 
 With `--desktop-network`, the hardware desktop opens the automated Terminal

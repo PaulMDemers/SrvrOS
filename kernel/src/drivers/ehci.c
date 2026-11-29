@@ -1275,6 +1275,16 @@ bool ehci_lid_workspace_report(const char *release, bool startup) {
     return workspace_active() && persist_flash_report(release, startup, EHCI_LID_REPORT) && workspace_flush_committed();
 }
 
+bool ehci_lid_desktop_report(const char *release, bool *written) {
+    char filename[sizeof EHCI_LID_REPORT];
+    flash_report_filename(filename, release, false, EHCI_LID_REPORT);
+    /* Replace only a checkpoint created by this native boot. */
+    if (!workspace_active() || (vfs_lookup(filename) != NULL) != *written ||
+        !bootlog_persist(filename)) return false;
+    *written = true;
+    return workspace_flush_committed();
+}
+
 bool ehci_lid_startup_report_exists(const char *release) {
     char filename[sizeof EHCI_LID_REPORT];
     flash_report_filename(filename, release, true, EHCI_LID_REPORT);

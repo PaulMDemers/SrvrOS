@@ -1323,7 +1323,7 @@ static void ehci_desktop_return(bool report_saved, bool checkpoint_saved) {
 static struct {
     struct s3_lid_checkpoint checkpoint;
     const char *volume;
-    bool enabled, startup, mounted, attempted, slept, resumed;
+    bool enabled, startup, mounted, attempted, slept, resumed, report_written;
 } desktop_lid;
 
 void gdt_resume_tss(void);
@@ -1397,10 +1397,17 @@ static void desktop_lid_finish(bool desktop_passed, bool retired) {
     bool passed = desktop_passed && desktop_lid.resumed && retired && ehci_desktop_trackpad_verified();
     console_printf("ehci-lidstate: release=%s phase=final result=%s edges=0 sleep=%u\n",
         release, passed ? "PASS" : "INCOMPLETE", (uint64_t)desktop_lid.slept);
-    bool final = desktop_lid.mounted && ehci_lid_workspace_report(release, false);
+    bool final = desktop_lid.mounted && ehci_lid_desktop_report(release, &desktop_lid.report_written);
     bool workspace_retired = ehci_desktop_workspace_stop();
     if (final && workspace_retired) s3_pro81_lid_rtc_finish();
     ehci_desktop_return(final && workspace_retired && retired, desktop_lid.startup);
+}
+
+static void desktop_lid_wake_report(const char *stage) {
+    const char *release = desktop_lid.checkpoint.release;
+    console_printf("ehci-lidstate: release=%s phase=wake-checkpoint stage=%s\n", release, stage);
+    if (!ehci_lid_desktop_report(release, &desktop_lid.report_written))
+        console_printf("pro81-desktop-lid: checkpoint write failed stage=%s\n", stage);
 }
 
 int s3_desktop_lid_poll(void) {
@@ -1450,11 +1457,13 @@ int s3_desktop_lid_poll(void) {
     desktop_lid.mounted = desktop_lid.checkpoint.retired ? reopened : workspace_active();
     console_printf("s3-workspace: before_retired=%u reopened=%u usb_safe=%u\n",
         (uint64_t)desktop_lid.checkpoint.retired, (uint64_t)reopened, (uint64_t)usb_safe);
+    if (reopened) desktop_lid_wake_report("workspace");
     bool input = slept && clock && display && reopened && ehci_desktop_trackpad_start(true);
     desktop_lid.resumed = slept && input;
     console_printf("pro81-desktop-lid: s3=%u lapic=%u display_readback=%u topcase=%u workspace=%u\n",
         (uint64_t)slept, (uint64_t)clock, (uint64_t)display, (uint64_t)input, (uint64_t)reopened);
     if (!clock || !display) desktop_lid_finish(false, true);
+    if (reopened) desktop_lid_wake_report("desktop-handoff");
     vmm_switch_address_space(user_root);
     scheduler_s3_unpark();
     if (flags & (1ull << 9)) __asm__ volatile ("sti" : : : "memory");
@@ -1950,7 +1959,13 @@ void kmain(void) {
             xhci_init();
             bool mounted = workspace_mount("53525733");
             console_printf("q35-s3-usb: mounted=%u\n", (uint64_t)mounted);
-            bool saved = mounted && bootlog_persist("/work/srvros-work/q35-s3-final.txt") && workspace_flush_committed();
+            const char *release = "0000000000000033";
+            bool owned = false, unowned = false;
+            bool checkpoint = mounted && ehci_lid_desktop_report(release, &owned);
+            bool rejected = checkpoint && !ehci_lid_desktop_report(release, &unowned) && !unowned;
+            console_printf("q35-s3-usb: checkpoint=%u unowned_replace_refused=%u\n",
+                (uint64_t)checkpoint, (uint64_t)rejected);
+            bool saved = rejected && ehci_lid_desktop_report(release, &owned);
             bool retired = ehci_desktop_workspace_stop() && xhci_stop();
             console_printf("q35-s3-usb: saved=%u retired=%u\n", (uint64_t)saved, (uint64_t)retired);
             if (saved && retired) arch_reboot_unattended();
