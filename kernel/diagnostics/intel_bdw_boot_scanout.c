@@ -1,7 +1,7 @@
 #include <srvros/intel_bdw_boot_scanout.h>
 #include <stddef.h>
 
-enum boot_page_operation { BOOT_PAGE_LOAN, BOOT_PAGE_SEED_VACANT, BOOT_PAGE_SEED_ALIAS };
+enum boot_page_operation { BOOT_PAGE_LOAN, BOOT_PAGE_SEED_VACANT, BOOT_PAGE_SEED_ALIAS, BOOT_PAGE_BIND_ALIAS };
 
 static bool same_binding(const struct bdw_boot_page_binding *a, const struct bdw_boot_page_binding *b)
 {
@@ -55,14 +55,12 @@ static bool prove(struct bdw_boot_page *p)
     uint64_t before = page_clock(p);
     if (!before || !p->io.prove(p->io.ctx,p->source,&proof)) return false;
     uint64_t after = page_clock(p);
-    uint32_t rights = BDW_PAGE_REQUIRED;
-    if (p->inherited_bytes) rights |= BDW_PAGE_ALIAS_RELINQUISHED;
     return after && proof.at >= before && proof.at <= after && proof.source == p->source &&
            proof.driver == b->driver && proof.epoch == b->epoch && proof.root == b->root &&
            proof.driver_range == p->driver_range && proof.firmware_range == p->firmware_range &&
            proof.scratch == p->scratch && proof.inherited_backing == p->inherited_backing &&
            proof.inherited_bytes == p->inherited_bytes &&
-           proof.index == b->index && proof.rights == rights && proof.plane == b->plane &&
+           proof.index == b->index && proof.rights == p->required_rights && proof.plane == b->plane &&
            (proof.programmed & ~8u) == b->surface && proof.live == b->surface;
 }
 
@@ -151,8 +149,9 @@ static bool begin_page(struct bdw_boot_page *p, struct bdw_boot_page_source *sou
     uint64_t scratch = source->scratch, inherited = source->inherited_backing;
     uint64_t inherited_bytes = source->inherited_bytes;
     uint64_t original_frame = scratch ? scratch : inherited;
-    bool seed = operation != BOOT_PAGE_LOAN;
-    if ((firmware && (owner || !loan || seed)) || (inherited_bytes && operation != BOOT_PAGE_SEED_ALIAS)) return false;
+    bool seed = operation == BOOT_PAGE_SEED_VACANT || operation == BOOT_PAGE_SEED_ALIAS;
+    bool full_alias = operation == BOOT_PAGE_SEED_ALIAS || operation == BOOT_PAGE_BIND_ALIAS;
+    if ((firmware && (owner || !loan || seed || full_alias)) || (inherited_bytes && !full_alias)) return false;
     if (owner) {
         if (!low_frame(original_frame) ||
             !scanout_interval_held(owner,b->mmio,b->aperture,b->aperture_bytes,b->fence_end,owner->pages)) return false;
@@ -161,14 +160,16 @@ static bool begin_page(struct bdw_boot_page *p, struct bdw_boot_page_source *sou
         loan->firmware || loan->driver != (owner ? b->driver : NULL) ||
         !scanout_interval_held(loan,b->mmio,b->aperture,b->aperture_bytes,b->fence_end,
                                (struct scanout_space_range){b->index,1}))) return false;
+    if (full_alias &&
+        (!owner || !low_frame(inherited) || !inherited_bytes || (inherited_bytes & 4095) ||
+         inherited_bytes > 0x100000000ull-inherited ||
+         (b->backing >= inherited && b->backing-inherited < inherited_bytes) ||
+         b->original != (inherited | 1))) return false;
     if (seed) {
         if (!owner || !scratch || b->backing != scratch) return false;
-        if (operation == BOOT_PAGE_SEED_ALIAS) {
-            if (!low_frame(inherited) || !inherited_bytes || (inherited_bytes & 4095) ||
-                inherited_bytes > 0x100000000ull-inherited ||
-                (scratch >= inherited && scratch-inherited < inherited_bytes) ||
-                b->original != (inherited | 1)) return false;
-        } else if (inherited || b->original) return false;
+        if (!full_alias && (inherited || b->original)) return false;
+    } else if (operation == BOOT_PAGE_BIND_ALIAS) {
+        if (scratch || loan) return false;
     } else if (!(b->original & 1) || (owner && b->original != (original_frame | 1)) ||
                (inherited && (scratch || !loan))) return false;
     struct scanout_transfer_manifest m = {.first=b->index,.pages=1,.original=&b->original,
@@ -187,6 +188,9 @@ static bool begin_page(struct bdw_boot_page *p, struct bdw_boot_page_source *sou
     p->io = *io;
     p->entry = entry;
     p->outer_loan = loan;
+    p->required_rights = BDW_PAGE_REQUIRED;
+    if (operation == BOOT_PAGE_SEED_ALIAS) p->required_rights |= BDW_PAGE_ALIAS_RELINQUISHED;
+    if (operation == BOOT_PAGE_BIND_ALIAS) p->required_rights |= BDW_PAGE_ALIAS_RANGE_EXCLUSIVE;
     p->state = BDW_PAGE_RUNNING;
     source->consumed = true;
     source->consumer = p;
@@ -224,9 +228,10 @@ static bool return_page(struct bdw_boot_page *p, enum bdw_boot_page_state state)
 }
 
 static bool run_page(struct bdw_boot_page *p, struct bdw_boot_page_source *source,
-                     const struct bdw_boot_page_io *io, const struct scanout_interval *loan)
+                     const struct bdw_boot_page_io *io, const struct scanout_interval *loan,
+                     enum boot_page_operation operation)
 {
-    if (!begin_page(p,source,io,loan,BOOT_PAGE_LOAN)) return false;
+    if (!begin_page(p,source,io,loan,operation)) return false;
     const struct bdw_boot_page_binding *b = &p->binding;
     struct scanout_space_range managed = {b->index,1}, protected = {0,b->fence_end/4096};
 
@@ -271,7 +276,13 @@ static bool seed_page(struct bdw_boot_page *p, struct bdw_boot_page_source *sour
 bool intel_bdw_boot_page_run(struct bdw_boot_page *p, struct bdw_boot_page_source *source,
                             const struct bdw_boot_page_io *io)
 {
-    return run_page(p,source,io,NULL);
+    return run_page(p,source,io,NULL,BOOT_PAGE_LOAN);
+}
+
+bool intel_bdw_boot_page_bind_alias(struct bdw_boot_page *p, struct bdw_boot_page_source *source,
+                                    const struct bdw_boot_page_io *io)
+{
+    return run_page(p,source,io,NULL,BOOT_PAGE_BIND_ALIAS);
 }
 
 bool intel_bdw_boot_page_seed(struct bdw_boot_page *p, struct bdw_boot_page_source *source,
@@ -290,6 +301,6 @@ bool intel_bdw_boot_page_in_loan(struct bdw_boot_page *p, struct bdw_boot_page_s
                                 const struct bdw_boot_page_io *io, const struct scanout_interval *loan, bool seed)
 {
     if (!loan || !source) return false;
-    if (!seed) return run_page(p,source,io,loan);
+    if (!seed) return run_page(p,source,io,loan,BOOT_PAGE_LOAN);
     return seed_page(p,source,io,loan,source->inherited_bytes ? BOOT_PAGE_SEED_ALIAS : BOOT_PAGE_SEED_VACANT);
 }

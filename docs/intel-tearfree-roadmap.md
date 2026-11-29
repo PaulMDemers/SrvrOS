@@ -335,6 +335,28 @@ path described under [Boot ownership decision](#boot-ownership-decision).
 
 ### Driver-owned range qualification
 
+The temporary occupied-alias path borrows one page from an already
+registered boot-driver range while the original display stays active.
+It requires a same-epoch proof for the exact alias, the original pinned
+physical extent including the fetch tail, prior accesses to that alias,
+and continued exclusion of requester, proxy and firmware paths. Scratch
+and permanent relinquishment are unnecessary for a temporary loan.
+The transaction replaces slot 16385 with a private RAM page, checks the
+private marker after invalidation, and restores the original PTE. After
+the second invalidation the original marker and PTE must both verify
+before the child lease returns. Loss of scope or stale translation
+after either store retains the child, private backing and display pin.
+The transaction does not issue a PCI reset or request a global GPM hold.
+[Boot page transaction](../kernel/diagnostics/intel_bdw_boot_scanout.c)
+
+The native provider still has to grant the register and backing rights
+before the first store. Start with the existing pre-PCI-reopen owner,
+sealed ports and live Pipe A backing checks. Complete the lifetime with
+range-specific retirement and continuous requester exclusion for slot
+16385. Its saved raw PTE `0x8c001001`, open-state engine samples, and
+firmware protocol inventory do not establish those rights.
+[Air native range evidence](machines/macbookair7-2-current.md#current-air72-work-on-pr-301)
+
 The takeover registers the exact page granted by the boot driver and verifies
 an empty PTE while the panel is dark. It keeps the same loan across display
 recovery, scratch publication, bind and rollback. The inherited framebuffer

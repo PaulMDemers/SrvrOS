@@ -45,6 +45,10 @@ OWNED_PAGE_MODES += tuple(f"boot-range-{mode}" for mode in (
     "roundtrip", "copy", "foreign-driver", "outside", "firmware", "no-scratch", "unmapped",
     "foreign-original", "no-prior", "foreign-proof", "front-drift", "scratch-drift", "stale-rollback",
 ))
+OWNED_PAGE_MODES += tuple(f"boot-alias-bind-{mode}" for mode in (
+    "roundtrip", "no-scope", "permanent-proof", "active-reader", "firmware-open", "short-proof",
+    "overlap-tail", "no-extent", "scope-lost", "stale-rollback", "restore-scope-lost",
+))
 OWNED_PAGE_MODES += tuple(f"boot-seed-{mode}" for mode in (
     "roundtrip", "no-range", "no-authority", "occupied", "uncertain", "stale", "front-drift", "close-drift",
 ))

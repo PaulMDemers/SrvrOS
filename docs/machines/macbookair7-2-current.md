@@ -1315,6 +1315,21 @@ the version 11 receipt, virtual USB save and automatic return, plus
 the missing-workspace and two ACPI fault cases. That release was kept
 in the review directory for VM evidence.
 
+The boot-owned range follow-up starts at `2c83d1f8` on reviewed main
+`b062ba18`. It covers the single-page publisher and its scanout fixtures.
+The writer borrows slot 16385 from a boot driver, requires independently
+verified exclusivity and retirement for that exact alias, and keeps all
+1,484 inherited framebuffer and tail pages pinned. It compares the
+private aperture marker, restores `0x8c001001` and verifies the original
+marker after the second invalidation before returning the loan. Native
+write testing depends on a source of those range rights in the same boot.
+The host eDP and scanout suites passed. All 392 scanout cases passed
+ASan/UBSan, and all 171 Q35 scanout cases passed, including the eleven
+temporary alias cases. The scoped bind makes no GPM request. A stale
+rollback or loss of the live proof retains the loan and the display pin,
+even when the original PTE reads back. The native test remains unarmed.
+[Driver-owned range qualification](../intel-tearfree-roadmap.md#driver-owned-range-qualification)
+
 Release `7508b67b55c47747` returned to GRUB on the Air. The offline USB
 check passed and found zero new sessions. The same release failed to reach
 SrvrOS in OVMF using this Air's installed Ubuntu shim and GRUB. The repaired

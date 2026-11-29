@@ -25,6 +25,9 @@ enum bdw_boot_page_rights {
     /* The old owner has permanently yielded this exact alias. Its original
      * physical framebuffer remains pinned while the alias becomes scratch. */
     BDW_PAGE_ALIAS_RELINQUISHED = 1u << 8,
+    /* The driver owns access to this exact alias through restoration. The
+     * original physical extent, including the fetch tail, stays pinned. */
+    BDW_PAGE_ALIAS_RANGE_EXCLUSIVE = 1u << 9,
 };
 
 struct bdw_boot_page;
@@ -96,6 +99,7 @@ struct bdw_boot_page {
     enum intel_gt_write seed_write;
     uint64_t begin, last, baseline[2];
     unsigned state, stores, invalidations, apertures;
+    uint32_t required_rights;
 };
 
 /* Run on the boot CPU with submission disabled and zero-initialized driver
@@ -114,6 +118,13 @@ bool intel_bdw_boot_page_seed(struct bdw_boot_page *, struct bdw_boot_page_sourc
  * driver range. No PTE value supplies the grant. The provider must attest
  * permanent relinquishment alongside the ordinary live rights. */
 bool intel_bdw_boot_page_seed_alias(struct bdw_boot_page *, struct bdw_boot_page_source *,
+                                    const struct bdw_boot_page_io *);
+/* Temporarily bind an occupied alias within a registered boot-driver range.
+ * Require a fresh scope-specific proof with inherited_backing/inherited_bytes
+ * describing the original pinned extent and scratch equal to zero. Keep the
+ * exact original PTE and backing through both invalidations. Release the
+ * range loan only after confirming that the restored translation is live. */
+bool intel_bdw_boot_page_bind_alias(struct bdw_boot_page *, struct bdw_boot_page_source *,
                                     const struct bdw_boot_page_io *);
 /* The composing owner keeps the exact registered driver or firmware loan alive and is
  * responsible for returning it. A retained child prohibits that return. A seed with

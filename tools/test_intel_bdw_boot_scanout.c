@@ -18,7 +18,7 @@ struct fixture {
     volatile uint64_t pte;
     uint32_t index;
     unsigned stores, invalidations, apertures;
-    bool seeding;
+    bool seeding, scoped_alias;
 };
 
 static bool is(const struct fixture *f, const char *mode)
@@ -39,7 +39,16 @@ static bool proof(void *context, const struct bdw_boot_page_source *s, struct bd
     struct fixture *f = context;
     assert(s == &source && (s->consumer == &trial || s->consumer == &other) && !display_access_allowed());
     uint32_t rights = BDW_PAGE_REQUIRED;
-    if (f->inherited_bytes && !is(f,"boot-seed-alias-no-yield") &&
+    if (f->scoped_alias) {
+        if (is(f,"boot-alias-bind-permanent-proof"))
+            rights |= BDW_PAGE_ALIAS_RELINQUISHED;
+        else if (!is(f,"boot-alias-bind-no-scope") &&
+                 !(f->stores && is(f,"boot-alias-bind-scope-lost")) &&
+                 !(f->invalidations == 2 && is(f,"boot-alias-bind-restore-scope-lost")))
+            rights |= BDW_PAGE_ALIAS_RANGE_EXCLUSIVE;
+        if (is(f,"boot-alias-bind-active-reader")) rights &= ~BDW_PAGE_PRIOR_ACCESS_RETIRED;
+        if (is(f,"boot-alias-bind-firmware-open")) rights &= ~BDW_PAGE_FIRMWARE_EXCLUDED;
+    } else if (f->inherited_bytes && !is(f,"boot-seed-alias-no-yield") &&
         !(is(f,"boot-seed-alias-yield-lost") && f->driver_range->sealed))
         rights |= BDW_PAGE_ALIAS_RELINQUISHED;
     if (is(f,"boot-page-no-port")) rights &= ~BDW_PAGE_ENGINE_PORTS_SEALED;
@@ -69,6 +78,7 @@ static bool proof(void *context, const struct bdw_boot_page_source *s, struct bd
         .inherited_bytes=f->inherited_bytes,
         .index=f->index,.rights=rights,.plane=0xd8000400,.programmed=0,.live=0};
     if (is(f,"boot-seed-alias-short-proof")) p->inherited_bytes -= 4096;
+    if (is(f,"boot-alias-bind-short-proof")) p->inherited_bytes -= 4096;
     if (is(f,"boot-range-foreign-proof")) p->driver_range = NULL;
     if (is(f,"boot-range-scratch-drift") && f->stores) p->scratch += 4096;
     if (f->stores && (is(f,"boot-page-front-drift") || is(f,"boot-range-front-drift") ||
@@ -106,7 +116,8 @@ static bool invalidate(void *context)
     ++f->invalidations;
     if ((f->stores == 1 && (is(f,"boot-page-stale-forward") || is(f,"boot-seed-stale") ||
                             is(f,"boot-seed-alias-stale"))) ||
-        (f->stores == 2 && (is(f,"boot-page-stale-rollback") || is(f,"boot-range-stale-rollback")))) return true;
+        (f->stores == 2 && (is(f,"boot-page-stale-rollback") || is(f,"boot-range-stale-rollback") ||
+                            is(f,"boot-alias-bind-stale-rollback")))) return true;
     f->cached = f->pte;
     return true;
 }
@@ -236,6 +247,55 @@ int test_bdw_boot_range(const char *mode)
     assert(display_access_release(&token,true) == !retained);
     scanout_interval_release(&driver_range);
     assert(scanout_interval_held(&driver_range,mmio,aperture_base,aperture_bytes,fence_end,managed) == retained);
+    printf("PASS %s\n",mode);
+    return 0;
+}
+
+int test_bdw_boot_alias_bind(const char *mode)
+{
+    const uint64_t inherited = 0x8c001000, bytes = 1484u * 4096u;
+    const struct scanout_space_range page = {16385,1};
+    struct scanout_interval driver_range = {0};
+    struct fixture f = {.mode=mode,.clock=100,.index=page.first,.driver_range=&driver_range,
+        .inherited=inherited,.inherited_bytes=bytes,.original=inherited|1,.pte=inherited|1,
+        .cached=inherited|1,.scoped_alias=true};
+    struct display_access_token token;
+    assert(display_access_acquire(123,&token));
+    assert(scanout_interval_protect_boot_framebuffer(mmio,aperture_base,aperture_bytes,fence_end));
+    assert(scanout_interval_claim_driver(&driver_range,&f,mmio,aperture_base,aperture_bytes,fence_end,page));
+    source = (struct bdw_boot_page_source){.object=&source,.binding={.driver=&f,.epoch=1,.root=root,
+        .mmio=mmio,.aperture=aperture_base,.aperture_bytes=aperture_bytes,.fence_end=fence_end,.display=token,
+        .index=f.index,.plane=0xd8000400,.original=f.original,.backing=replacement-1,
+        .marker={0x9a8b7c6d5e4f3210ULL,0xfedcba9876543210ULL}},.driver_range=&driver_range,
+        .inherited_backing=inherited,.inherited_bytes=bytes};
+    const struct bdw_boot_page_io io = {&f,proof,clock_now,read_pte,exchange,invalidate,read_aperture};
+    const bool overlap = is(&f,"boot-alias-bind-overlap-tail");
+    const bool missing_extent = is(&f,"boot-alias-bind-no-extent");
+    if (overlap) source.binding.backing = inherited + bytes - 4096;
+    if (missing_extent) source.inherited_bytes = 0;
+    assert(!intel_bdw_boot_page_run(&trial,&source,&io));
+    bool ok = intel_bdw_boot_page_bind_alias(&trial,&source,&io);
+    bool admitted = !overlap && !missing_extent;
+    if (admitted) assert(!intel_bdw_boot_page_bind_alias(&other,&source,&io));
+
+    bool passed = is(&f,"boot-alias-bind-roundtrip"), lost = is(&f,"boot-alias-bind-scope-lost");
+    bool stale = is(&f,"boot-alias-bind-stale-rollback"), late = is(&f,"boot-alias-bind-restore-scope-lost");
+    bool retained = lost || stale || late;
+    bool returned_pte = passed || stale || late;
+    assert(ok == passed && !driver_range.sealed);
+    assert(trial.state == (passed ? BDW_PAGE_RETURNED : retained ? BDW_PAGE_RETAINED :
+                          admitted ? BDW_PAGE_REFUSED : BDW_PAGE_NEW));
+    assert(f.pte == (lost ? replacement : f.original));
+    assert(f.cached == (stale ? replacement : f.original));
+    assert(f.stores == (returned_pte ? 2u : (unsigned)lost));
+    assert(f.invalidations == (returned_pte ? 2u : 0u));
+    assert(source.consumer == (retained ? &trial : NULL));
+    assert(scanout_interval_held(&trial.interval,mmio,aperture_base,aperture_bytes,fence_end,page) == retained);
+    assert(scanout_interval_held(&driver_range,mmio,aperture_base,aperture_bytes,fence_end,page));
+    assert(display_access_release(&token,true) == !retained);
+    if (passed)
+        assert(f.apertures == 3 && trial.publication.state == PUB_RETIRED && trial.space.state == SPACE_CLOSED);
+    if (stale || late) assert(trial.space.leases[trial.range.slot].use == SPACE_QUARANTINED);
     printf("PASS %s\n",mode);
     return 0;
 }
