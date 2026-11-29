@@ -1570,6 +1570,22 @@ and reopen forwarding before restarting Ethernet. The native checkpoint
 requires two new DHCP leases and gateway replies after two lid wakes,
 with both flash reports and the Ubuntu recovery path verified.
 
+Native release `c1f68a2ad2978adc` at `d1aa1258` restored both bridges
+and recovered configuration access to Ethernet, SDXC and Wi-Fi after
+the first wake. Ethernet BAR and command readbacks passed with DMA
+still fenced. The NIC restart reached station-address programming,
+then refused before the worker could get a DHCP lease. The pre-sleep
+SRAM signature was absent on wake. The retry restores the captured
+BCM57765 host-control settings before SRAM access, programs the
+station address already bound to the provider, and records separate
+ring, command and RX mailbox checks. Linux's `tg3` also restores its
+host-control settings before accessing controller state after reset.
+[Linux controller recovery](https://github.com/torvalds/linux/blob/master/drivers/net/ethernet/broadcom/tg3.c)
+
+The first desktop wake resumed the same session. The second close
+deferred because Ethernet was offline. Both flash reports matched
+their archives, Ubuntu returned, and the 321-file exFAT check passed.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a

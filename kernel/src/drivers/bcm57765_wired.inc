@@ -277,7 +277,7 @@ void bcm57765_wired_s3_trace(const char *phase) {
     }
 }
 
-static bool wired_s3_restart(struct bcm_packet *nic) {
+static bool wired_s3_restart(struct bcm_packet *nic, bool woke) {
     const struct pci_device *device = nic->pci;
     uint16_t command = pci_read_config16(device, PCI_COMMAND);
     uint16_t pm = pci_read_config16(device, PCI_PM_CONTROL);
@@ -289,13 +289,12 @@ static bool wired_s3_restart(struct bcm_packet *nic) {
         pci_read_config32(device, 0) != 0x16b414e4 ||
         command == UINT16_MAX || (command & (PCI_MEMORY | PCI_BUS_MASTER)) != PCI_MEMORY ||
         (pm & PM_STATE) || bar != (nic->bar | 0xcu) || pci_read_config32(device, 0x14) ||
-        !packet_pci_idle(device) || !packet_firmware_idle(nic)) return false;
+        !packet_pci_idle(device)) return false;
+    if (woke && !packet_restore_host_control(device, wired_s3_pci.ethernet_host_control)) return false;
+    if (!packet_firmware_idle(nic)) return false;
     packet_init_ring_memory(nic);
     bcm_wired.s3_quiet = false;
-    bool same_mac = packet_start(nic, false);
-    for (unsigned i = 0; i < sizeof nic->mac; i++)
-        same_mac = same_mac && nic->mac[i] == bcm_wired.provider.mac[i];
-    if (same_mac) return true;
+    if (packet_start(nic, false, bcm_wired.provider.mac)) return true;
     bool fenced;
     bcm_wired.s3_quiet = packet_quiesce(nic, true, &fenced);
     if (bcm_wired.s3_quiet) nic->programmed = false;
@@ -309,7 +308,7 @@ bool bcm57765_wired_s3_resume(bool woke) {
     if (woke) bcm57765_wired_s3_trace("after-routing");
     if (woke && !routed) console_write("bcm57765-lid: PCI routing recovery refused\n");
     bool worker = routed && !bcm_wired.unsafe && net_managed_worker_resume(&bcm_wired.provider);
-    bool resumed = worker && (!bcm_wired.s3_quiet || wired_s3_restart(&bcm_wired.nic));
+    bool resumed = worker && (!bcm_wired.s3_quiet || wired_s3_restart(&bcm_wired.nic, woke));
     if (!resumed) {
         if (worker) (void)net_managed_link_down(&bcm_wired.provider, true);
         bcm_wired.failed = true;

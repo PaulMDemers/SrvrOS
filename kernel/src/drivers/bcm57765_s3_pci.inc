@@ -21,6 +21,7 @@ static struct {
     } ports[2];
     const struct pci_device *sdxc, *wifi;
     uint32_t ethernet_bars[4];
+    uint32_t ethernet_host_control;
     uint16_t ethernet_command;
 } wired_s3_pci;
 
@@ -65,9 +66,11 @@ static bool wired_s3_pci_save(const struct bcm_packet *nic) {
     }
 
     wired_s3_pci.ethernet_command = pci_read_config16(nic->pci, PCI_COMMAND);
+    wired_s3_pci.ethernet_host_control = pci_read_config32(nic->pci, HOST_CONTROL);
     for (unsigned i = 0; i < 4; i++)
         wired_s3_pci.ethernet_bars[i] = pci_read_config32(nic->pci, 0x10 + 4 * i);
-    return (wired_s3_pci.ethernet_command & (PCI_MEMORY | PCI_BUS_MASTER)) == PCI_MEMORY &&
+    return wired_s3_pci.ethernet_host_control != UINT32_MAX && (wired_s3_pci.ethernet_host_control & IRQ_MASK) &&
+        (wired_s3_pci.ethernet_command & (PCI_MEMORY | PCI_BUS_MASTER)) == PCI_MEMORY &&
         wired_s3_pci.ethernet_bars[0] == (nic->bar | 0xcu) && !wired_s3_pci.ethernet_bars[1] &&
         wired_s3_pci.ethernet_bars[2] == ((nic->bar + 0x10000u) | 0xcu) && !wired_s3_pci.ethernet_bars[3];
 }

@@ -25,7 +25,7 @@ enum {
     SRAM_DATA_SIGNATURE = 0xb54, SRAM_DATA_CONFIG = 0xb58,
     SRAM_MAC_HIGH = 0xc14, SRAM_MAC_LOW = 0xc18,
     MODE_ENABLE = 2, RCB_DISABLED = 2, HOST_STACK_UP = 0x10000,
-    IRQ_MASK = 2, DMA_ERROR_BITS = 0x3fc,
+    IRQ_MASK = 2, HOST_CONTROL_SETTINGS = 0x3fe, DMA_ERROR_BITS = 0x3fc,
     RING_SIZE = 512, RING_MASK = RING_SIZE - 1, RX_POSTED = 64,
     BUFFER_BYTES = 2048, RX_DMA_BYTES = 1536, RX_COOKIE = 0x10000,
     RX_INVALID_FLAGS = 0xc60, MIN_FRAME_BYTES = 60, FCS_BYTES = 4,
@@ -175,10 +175,34 @@ static bool packet_mac_words(struct bcm_packet *nic, uint32_t high, uint32_t low
     return !(nic->mac[0] & 1) && ((high & 0xffff) || low);
 }
 
-static bool packet_mac(struct bcm_packet *nic) {
-    uint32_t high = mac_read(MAC_ADDRESS_HIGH), low = mac_read(MAC_ADDRESS_LOW);
-    const char *source = "registers";
-    if (!packet_mac_words(nic, high, low)) {
+static bool packet_restore_host_control(const struct pci_device *p, uint32_t saved) {
+    uint32_t current = pci_read_config32(p, HOST_CONTROL);
+    if (current == UINT32_MAX || saved == UINT32_MAX || !(saved & IRQ_MASK)) return false;
+    /* Restore control bits without issuing the clear-interrupt command. */
+    uint32_t desired = (current & ~(HOST_CONTROL_SETTINGS | 1u)) | (saved & HOST_CONTROL_SETTINGS);
+    if ((current ^ desired) & HOST_CONTROL_SETTINGS) pci_write_config32(p, HOST_CONTROL, desired);
+    uint32_t actual = pci_read_config32(p, HOST_CONTROL);
+    bool verified = actual != UINT32_MAX && !((actual ^ saved) & HOST_CONTROL_SETTINGS);
+    console_printf("bcm57765-lid: host_control_before=%x saved=%x after=%x restored=%u\n",
+        (uint64_t)current, (uint64_t)saved, (uint64_t)actual, (uint64_t)verified);
+    return verified;
+}
+
+static bool packet_mac(struct bcm_packet *nic, const uint8_t *retained) {
+    uint32_t high, low;
+    const char *source;
+    if (retained) {
+        high = (uint32_t)retained[0] << 8 | retained[1];
+        low = (uint32_t)retained[2] << 24 | (uint32_t)retained[3] << 16 |
+            (uint32_t)retained[4] << 8 | retained[5];
+        if (!packet_mac_words(nic, high, low)) return false;
+        source = "retained-provider";
+    } else {
+        high = mac_read(MAC_ADDRESS_HIGH);
+        low = mac_read(MAC_ADDRESS_LOW);
+        source = "registers";
+    }
+    if (!retained && !packet_mac_words(nic, high, low)) {
         high = sram_read(nic, SRAM_MAC_HIGH);
         low = sram_read(nic, SRAM_MAC_LOW);
         source = "firmware-mailbox";
@@ -231,7 +255,7 @@ static bool packet_alloc(struct bcm_packet *nic) {
     return true;
 }
 
-static bool program_rings(struct bcm_packet *nic) {
+static bool program_rings(struct bcm_packet *nic, const uint8_t *retained_mac) {
     mac_write(MEMORY_ARBITER, MODE_ENABLE);
     if (!wait_register(MEMORY_ARBITER, MODE_ENABLE, MODE_ENABLE)) return false;
     uint32_t signature = sram_read(nic, SRAM_DATA_SIGNATURE), config = sram_read(nic, SRAM_DATA_CONFIG);
@@ -239,10 +263,14 @@ static bool program_rings(struct bcm_packet *nic) {
     if (signature == UINT32_MAX || config == UINT32_MAX ||
         (signature == 0x4b657654 && (config & 0x80))) return false; /* Active ASF firmware. */
     nic->programmed = true;
-    if (!packet_mac(nic)) return false;
+    if (!packet_mac(nic, retained_mac)) return false;
     uint32_t host = pci_read_config32(nic->pci, HOST_CONTROL);
     pci_write_config32(nic->pci, HOST_CONTROL, (host & ~1u) | IRQ_MASK);
-    if (!(pci_read_config32(nic->pci, HOST_CONTROL) & IRQ_MASK)) return false;
+    uint32_t host_readback = pci_read_config32(nic->pci, HOST_CONTROL);
+    if (host_readback == UINT32_MAX || !(host_readback & IRQ_MASK)) {
+        console_printf("bcm57765-packet: interrupt mask readback failed host_control=%x\n", (uint64_t)host_readback);
+        return false;
+    }
     mac_write(INT_MAILBOX, 1);
     pci_write_config32(nic->pci, DMA_CONTROL, pci_read_config32(nic->pci, DMA_CONTROL) | 1u);
 
@@ -285,17 +313,25 @@ static bool program_rings(struct bcm_packet *nic) {
     mac_write(RX_RETURN_MAILBOX, 0);
     mac_write(RX_POST_MAILBOX, 0);
     mac_write(RX_JUMBO_MAILBOX, 0);
-    return sram_read(nic, SRAM_TX_RCB + 4) == nic->dma + offsetof(struct bcm_packet_memory, tx) &&
-        sram_read(nic, SRAM_RETURN_RCB + 4) == nic->dma + offsetof(struct bcm_packet_memory, returned) &&
-        mac_read(HOST_STATUS_LOW) == nic->dma + offsetof(struct bcm_packet_memory, status);
+    bool tx = sram_read(nic, SRAM_TX_RCB + 4) == nic->dma + offsetof(struct bcm_packet_memory, tx);
+    bool rx = sram_read(nic, SRAM_RETURN_RCB + 4) == nic->dma + offsetof(struct bcm_packet_memory, returned);
+    bool status = mac_read(HOST_STATUS_LOW) == nic->dma + offsetof(struct bcm_packet_memory, status);
+    console_printf("bcm57765-packet: ring_readback tx=%u rx=%u status=%u\n",
+        (uint64_t)tx, (uint64_t)rx, (uint64_t)status);
+    return tx && rx && status;
 }
 
-static bool packet_start(struct bcm_packet *nic, bool loopback) {
-    if (!program_rings(nic)) return false;
+static bool packet_start(struct bcm_packet *nic, bool loopback, const uint8_t *retained_mac) {
+    if (!program_rings(nic, retained_mac)) return false;
     packet_barrier();
     uint16_t command = nic->original_command | PCI_INT_DISABLE | PCI_BUS_MASTER;
     pci_write_config16(nic->pci, PCI_COMMAND, command);
-    if (pci_read_config16(nic->pci, PCI_COMMAND) != command) return false;
+    uint16_t command_readback = pci_read_config16(nic->pci, PCI_COMMAND);
+    if (command_readback != command) {
+        console_printf("bcm57765-packet: DMA command readback failed expected=%x actual=%x\n",
+            (uint64_t)command, (uint64_t)command_readback);
+        return false;
+    }
     for (unsigned i = 0; i < sizeof(packet_modes) / sizeof(packet_modes[0]); i++) {
         const struct bcm_register_setting *setting = &packet_modes[i];
         mac_write(setting->offset, setting->value);
@@ -312,7 +348,9 @@ static bool packet_start(struct bcm_packet *nic, bool loopback) {
         return false;
     nic->rx_post = RX_POSTED;
     mac_write(RX_POST_MAILBOX, nic->rx_post);
-    nic->active = mac_read(RX_POST_MAILBOX) == RX_POSTED;
+    uint32_t posted = mac_read(RX_POST_MAILBOX);
+    nic->active = posted == RX_POSTED;
+    if (!nic->active) console_printf("bcm57765-packet: RX mailbox readback failed value=%x\n", (uint64_t)posted);
     nic->carrier = nic->active && loopback;
     return nic->active;
 }
@@ -547,7 +585,7 @@ static enum bcm57765_probe_result packet_open(struct bcm_packet *nic, bool loopb
         console_write("bcm57765-packet: could not fence prior PCI bus mastering\n");
         return BCM57765_UNSAFE;
     }
-    if (packet_alloc(nic) && packet_start(nic, loopback)) return link;
+    if (packet_alloc(nic) && packet_start(nic, loopback, NULL)) return link;
     bool can_reboot;
     bool clean = packet_stop(nic, true, &can_reboot);
     console_printf("bcm57765-packet: start failed retirement=%s bus_master_off=%u\n",
