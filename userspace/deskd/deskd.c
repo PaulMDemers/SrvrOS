@@ -2440,7 +2440,8 @@ int main(int argc,char **argv) {
     int ehci_wifi_startup=argc==2 && !strcmp(argv[1],"--ehci-wifi-startup-trial");
     int ehci_wifi_trial=ehci_wifi_startup || ehci_wifi_range || ehci_wifi_gap ||
         (argc==2 && !strcmp(argv[1],"--ehci-wifi-trial"));
-    int ehci_topcase_trial=ehci_lid_trial || ehci_gesture_trial || ehci_wifi_trial || ehci_file_trial || ehci_settings_trial || ehci_telemetry_trial || ehci_battery_trial || ehci_ethernet_trial ||
+    bool ehci_sdxc_trial=argc==2 && !strcmp(argv[1],"--ehci-sdxc-trial");
+    int ehci_topcase_trial=ehci_lid_trial || ehci_gesture_trial || ehci_wifi_trial || ehci_file_trial || ehci_settings_trial || ehci_telemetry_trial || ehci_battery_trial || ehci_ethernet_trial || ehci_sdxc_trial ||
         (argc==2 && !strcmp(argv[1],"--ehci-topcase-trial"));
     int ehci_trial=ehci_topcase_trial || (argc==2 && !strcmp(argv[1],"--ehci-trackpad-trial"));
     int hardware_trial=retina_trial || wifi_trial || wifi_managed_trial || network_trial || (argc==2 && !strcmp(argv[1],"--hardware-trial"));
@@ -2622,7 +2623,7 @@ int main(int argc,char **argv) {
     int io_started=0,io_ready=0,stop_warning=0;
     uint64_t start=srv_ticks(),frames=0,bytes=0;
     uint64_t ehci_deadline=ehci_trial?(uint64_t)srv_monotonic_us()+
-        (ehci_wifi_startup?55000000u:ehci_wifi_range?300000000u:wired_disconnected?240000000u:
+        (ehci_wifi_startup?55000000u:ehci_wifi_range || ehci_sdxc_trial?300000000u:wired_disconnected?240000000u:
          ehci_wifi_gap?90000000u:ehci_wifi_trial?180000000u:wifi_lid_trial?240000000u:
          ehci_telemetry_trial?25000000u:regular_lid_trial || ehci_settings_trial?150000000u:90000000u):0;
     unsigned remaining_seconds=0;
@@ -3077,7 +3078,7 @@ int main(int argc,char **argv) {
                 (key.modifiers&SRV_KEY_ALT) && key.usage==SRV_KEY_ESCAPE) {
                 if(ehci_topcase_trial) desk_log("ehci-desktop-ui: keyboard-exit=1\n");
                 ehci_wifi_exit=ehci_wifi_trial;
-                if(s.session_child || ehci_wifi_trial)global_menu_action(&s,GLOBAL_EXIT);else quit=1;
+                if(s.session_child || ehci_wifi_trial || ehci_sdxc_trial)global_menu_action(&s,GLOBAL_EXIT);else quit=1;
                 break;
             }
             if(coexist_text) {
@@ -3989,7 +3990,10 @@ int main(int argc,char **argv) {
     }
     if(retina_screenshot)desk_log("retina-screenshot: result=%s scale=%u completed=%u\n",
         !failed && s.capture_success?"PASS":"FAIL",session_output_scale(&s),s.capture_finished);
-    if(ehci_ethernet_trial) {
+    if(ehci_sdxc_trial) {
+        if(ehci_timeout || s.child_errors)failed=1;
+        desk_log("ehci-desktop-sdxc-ui: result=%s timeout=%u\n",failed?"INCOMPLETE":"PASS",ehci_timeout);
+    } else if(ehci_ethernet_trial) {
         if(ethernet_phase!=ethernet_goal || ehci_timeout || s.child_errors)failed=1;
         desk_log("ehci-desktop-ethernet-ui: result=%s phases=%u\n",failed?"INCOMPLETE":"PASS",ethernet_phase);
     } else if(ehci_battery_trial) {

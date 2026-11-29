@@ -1763,6 +1763,18 @@ reported the card clean. Both USB reports matched their archives,
 the 341-file USB allocation check passed, and Ubuntu returned with
 the recovery payload restored.
 
+### SDXC Files integration
+
+Scope starts at `07b06279e` on integration base `fdfbf169`.
+It covers the MacBookPro8,1 SDXC PIO adapter, a manual read-only
+exFAT mount in Files, and the USB evidence profile. The current
+display, login, shared-memory and export PRs do not touch this path.
+Check card discovery at startup and after insertion, safe eject,
+and mounting again after reinsertion.
+
+Files accepts the single primary MBR exFAT layout qualified above.
+It defers lid sleep while this mount or its controller is active.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a

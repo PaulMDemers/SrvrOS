@@ -1442,7 +1442,8 @@ static bool desktop_lid_dma_ready(const struct pci_device *network) {
 }
 
 static bool desktop_lid_storage_ready(void) {
-    return !workspace_log_active() && workspace_suspend_ready() && ehci_desktop_workspace_resume_possible();
+    return pro81_sdxc_desktop_can_sleep() && !workspace_log_active() && workspace_suspend_ready() &&
+        ehci_desktop_workspace_resume_possible();
 }
 
 static void desktop_lid_resume_network(const struct pci_device *network, bool woke) {
@@ -1665,7 +1666,7 @@ static bool ehci_saved_document(const char *path, const uint8_t *seed, uint64_t 
 enum ehci_workspace_trial {
     EHCI_WORKSPACE_FILE, EHCI_WORKSPACE_BRIGHTNESS, EHCI_WORKSPACE_AUDIO, EHCI_WORKSPACE_TELEMETRY,
     EHCI_WORKSPACE_BATTERY, EHCI_WORKSPACE_ETHERNET, EHCI_WORKSPACE_WIFI, EHCI_WORKSPACE_WIFI_LOSS,
-    EHCI_WORKSPACE_WIFI_GAP, EHCI_WORKSPACE_WIFI_RANGE, EHCI_WORKSPACE_WIFI_STARTUP
+    EHCI_WORKSPACE_WIFI_GAP, EHCI_WORKSPACE_WIFI_RANGE, EHCI_WORKSPACE_WIFI_STARTUP, EHCI_WORKSPACE_SDXC
 };
 
 static bool ehci_battery_report(const char *phase) {
@@ -1717,8 +1718,10 @@ static void ehci_desktop_workspace_trial(const char *release, const char *volume
     bool ethernet_trial=kind==EHCI_WORKSPACE_ETHERNET, signal_trial=kind==EHCI_WORKSPACE_WIFI_LOSS;
     bool local_gap=kind==EHCI_WORKSPACE_WIFI_GAP, range_trial=kind==EHCI_WORKSPACE_WIFI_RANGE;
     bool wifi_startup=kind==EHCI_WORKSPACE_WIFI_STARTUP;
+    bool sdxc_trial=kind==EHCI_WORKSPACE_SDXC;
     bool wifi_trial=kind==EHCI_WORKSPACE_WIFI || signal_trial || local_gap || range_trial || wifi_startup;
-    if (!file_trial && !telemetry_trial && !battery_trial && !ethernet_trial && !wifi_trial) laptop_pro81_brightness_init();
+    if (!file_trial && !telemetry_trial && !battery_trial && !ethernet_trial && !wifi_trial && !sdxc_trial)
+        laptop_pro81_brightness_init();
     if (audio_trial) {
         audio_init_pro81();
         struct srv_audio_status audio;
@@ -1757,9 +1760,10 @@ static void ehci_desktop_workspace_trial(const char *release, const char *volume
     ehci_desktop_startup_trace(release, trackpad_ready);
     bool mounted = ehci_desktop_workspace_start(volume);
     if (wifi_trial) console_printf("ehci-wifi4331: release=%s phase=startup workspace=%u\n", release, (uint64_t)mounted);
+    if (sdxc_trial) console_printf("ehci-sdxc-pci: release=%s phase=startup workspace=%u\n", release, (uint64_t)mounted);
     bool checkpoint_saved = mounted && (wifi_trial ? ehci_bcm4331_workspace_report(release, true) :
         ethernet_trial ? ehci_ethernet_workspace_report(release, true) :
-        ehci_desktop_workspace_report(release, true));
+        sdxc_trial ? ehci_sdxc_workspace_report(release, true) : ehci_desktop_workspace_report(release, true));
     console_printf("ehci-desktop-startup: USB checkpoint=%s\n", checkpoint_saved ? "saved" : "unverified");
     const struct vfs_node *checklist = vfs_lookup("/fat/share/Trackpad trial.txt");
     const uint8_t *seed = NULL;
@@ -1780,7 +1784,7 @@ static void ehci_desktop_workspace_trial(const char *release, const char *volume
         local_gap?"--ehci-wifi-gap-trial":wifi_trial?"--ehci-wifi-trial":
         ethernet_trial?"--ehci-ethernet-trial":battery_trial?"--ehci-battery-trial":
         telemetry_trial?"--ehci-telemetry-trial":audio_trial?"--ehci-audio-trial":
-        file_trial?args:"--ehci-brightness-trial";
+        sdxc_trial?"--ehci-sdxc-trial":file_trial?args:"--ehci-brightness-trial";
     bool desktop_passed = (!file_trial || seeded) && timer_running &&
         process_run_elf_args("/fat/bin/deskd",desktop_args);
     bool sound_quiet = audio_trial && audio_listen_control(SRV_AUDIO_STOP,0) && audio_pro81_quiet();
@@ -1791,6 +1795,7 @@ static void ehci_desktop_workspace_trial(const char *release, const char *volume
         ethernet_trial && bcm57765_desktop_finish(&network_retired);
     bool retired = ehci_desktop_trackpad_stop();
     __asm__ volatile ("cli" : : : "memory");
+    bool sdxc_retired = true;
     bool checked=false;
     if (wifi_trial) {
         checked = network_passed;
@@ -1807,6 +1812,8 @@ static void ehci_desktop_workspace_trial(const char *release, const char *volume
         console_printf("pro81-telemetry: result=%s smc_quiesced=%u\n",
             checked?"PASS":"INCOMPLETE",(uint64_t)smc_stopped);
         smc_print_status();
+    } else if (sdxc_trial) {
+        checked = pro81_sdxc_desktop_finish(&sdxc_retired);
     } else if (!file_trial) {
         struct backlight_trial result=backlight_pro81_finish();
         checked=result.low && result.high && result.restored;
@@ -1829,7 +1836,7 @@ static void ehci_desktop_workspace_trial(const char *release, const char *volume
             (uint64_t)sound_quiet,(uint64_t)audio.error);
     }
     bool input_checked = telemetry_trial || battery_trial || local_gap || range_trial || wifi_startup || (trackpad_ready &&
-        (ethernet_trial || ehci_desktop_trackpad_verified()));
+        (ethernet_trial || sdxc_trial || ehci_desktop_trackpad_verified()));
     bool passed = checkpoint_saved && input_checked && desktop_passed && retired && network_retired && checked;
     console_printf("ehci-desktop: release=%s result=%s desktop=%s retirement=%s\n", release,
         passed ? "PASS" : "INCOMPLETE", desktop_passed ? "passed" : "unverified", retired ? "safe" : "unverified");
@@ -1837,16 +1844,18 @@ static void ehci_desktop_workspace_trial(const char *release, const char *volume
         passed ? (wifi_startup ? "STARTUP_OK" : range_trial ? "RANGE_OK" : local_gap ? "LOCAL_GAP_OK" :
             signal_trial ? "SIGNAL_OK" : "DESKTOP_OK") :
             !network_retired ? "UNSAFE" : "INCOMPLETE");
+    if (sdxc_trial) console_printf("ehci-sdxc-pci: release=%s phase=final result=%s\n",
+        release, passed ? "FILES_OK" : "INCOMPLETE");
     ehci_desktop_trackpad_print_trace("final");
     bool saved = mounted && vmm_diagnostic_sole_kernel_root(vmm_kernel_address_space()) &&
         (wifi_trial ? ehci_bcm4331_workspace_report(release, false) : ethernet_trial ? ehci_ethernet_workspace_report(release, false) :
-            ehci_desktop_workspace_report(release, false));
+            sdxc_trial ? ehci_sdxc_workspace_report(release, false) : ehci_desktop_workspace_report(release, false));
     bool flash_retired = ehci_desktop_workspace_stop();
     console_printf("ehci-desktop-%s: report=%s flash-retirement=%s\n",
-        wifi_trial?"wifi":ethernet_trial?"ethernet":battery_trial?"battery":telemetry_trial?"telemetry":audio_trial?"audio":file_trial?"file":"brightness",
+        wifi_trial?"wifi":ethernet_trial?"ethernet":battery_trial?"battery":telemetry_trial?"telemetry":audio_trial?"audio":sdxc_trial?"sdxc":file_trial?"file":"brightness",
         saved ? "saved" : "unverified",
         flash_retired ? "safe" : "unverified");
-    ehci_desktop_return(saved && retired && network_retired && flash_retired, checkpoint_saved);
+    ehci_desktop_return(saved && retired && network_retired && sdxc_retired && flash_retired, checkpoint_saved);
 }
 
 void kmain(void) {
@@ -1863,6 +1872,7 @@ void kmain(void) {
         cmdline_has_token(cmdline, "srvros.ehci=sdxc-mount") ? PRO81_SDXC_MOUNT :
         cmdline_has_token(cmdline, "srvros.ehci=sdxc-read") ? PRO81_SDXC_READ : PRO81_SDXC_PROBE;
     bool ehci_sdxc = sdxc_mode != PRO81_SDXC_PROBE || cmdline_has_token(cmdline, "srvros.ehci=sdxc-probe");
+    bool sdxc_desktop_trial = cmdline_has_token(cmdline, "srvros.ehci=sdxc-desktop");
     bool ehci_s3_preflight = cmdline_has_token(cmdline, "srvros.ehci=s3-preflight");
     bool ehci_s3_sleep = cmdline_has_token(cmdline, "srvros.ehci=s3-lid-sleep");
     bool ehci_s3_desktop = cmdline_has_token(cmdline, "srvros.ehci=s3-desktop");
@@ -1904,7 +1914,7 @@ void kmain(void) {
         ehci_wifi_loss ? "desktop-wifi-loss" : ehci_wifi_desktop ? "desktop-wifi" :
         ehci_battery_trial ? "desktop-battery" : ehci_telemetry_trial ? "desktop-telemetry" :
         ehci_audio_trial ? "desktop-audio" : ehci_brightness_trial ? "desktop-brightness" :
-        ehci_file_trial ? "desktop-file" : NULL;
+        sdxc_desktop_trial ? "sdxc-desktop" : ehci_file_trial ? "desktop-file" : NULL;
     bool ehci_desktop_gestures = cmdline_has_token(cmdline, "srvros.ehci=topcase-gestures");
     bool ehci_desktop_trace = ehci_workspace_mode || ehci_desktop_gestures ||
         cmdline_has_token(cmdline, "srvros.ehci=topcase-desktop");
@@ -2131,6 +2141,8 @@ void kmain(void) {
     if (ehci_wifi4331) ehci_bcm4331_trial(trial_release, ehci_log_volume, wifi4331_mode);
     if (ehci_ethernet) ehci_ethernet_trial(trial_release, ehci_log_volume, ehci_ethernet_dhcp);
     if (ehci_sdxc) ehci_sdxc_trial(trial_release, ehci_log_volume, sdxc_mode);
+    if (sdxc_desktop_trial && !display_profile_is_pro81())
+        ehci_sdxc_trial(trial_release, ehci_log_volume, PRO81_SDXC_PROBE);
     if (ehci_lid) ehci_lid_trial(trial_release, ehci_log_volume, ehci_s3_preflight, ehci_s3_sleep);
     if (ehci_s3_desktop) ehci_desktop_lid_trial(trial_release, ehci_log_volume);
     if (ehci_s3_regular && !display_profile_is_pro81()) ehci_lid_trial(trial_release, ehci_log_volume, false, true);
@@ -2396,6 +2408,10 @@ void kmain(void) {
         console_write("lpss-spi: polling worker not started\n");
     }
     bool timer_running = timer_wait_ticks_bounded(5, 100000000);
+    if (timer_running && (sdxc_desktop_trial || (regular_lid_profile && ehci_regular_input))) {
+        bool ready = pro81_sdxc_desktop_start(sdxc_desktop_trial);
+        if (!ready) console_write("pro81-sdxc-files: reader unavailable\n");
+    }
     if (timer_running) {
         scheduler_enable_io_services();
         console_printf("timer: observed ticks=%u\n", timer_ticks());
@@ -2462,7 +2478,8 @@ void kmain(void) {
             ehci_wifi_loss?EHCI_WORKSPACE_WIFI_LOSS:ehci_wifi_desktop?EHCI_WORKSPACE_WIFI:
             ehci_ethernet_desktop?EHCI_WORKSPACE_ETHERNET:ehci_battery_trial?EHCI_WORKSPACE_BATTERY:
             ehci_telemetry_trial?EHCI_WORKSPACE_TELEMETRY:ehci_audio_trial?EHCI_WORKSPACE_AUDIO:
-            ehci_brightness_trial?EHCI_WORKSPACE_BRIGHTNESS:EHCI_WORKSPACE_FILE, wired_trial);
+            sdxc_desktop_trial?EHCI_WORKSPACE_SDXC:ehci_brightness_trial?EHCI_WORKSPACE_BRIGHTNESS:EHCI_WORKSPACE_FILE,
+            wired_trial);
     if (ehci_trackpad_desktop_trial)
         ehci_desktop_trial(trial_release, ehci_log_volume, ehci_trackpad_ready, timer_running,
             ehci_desktop_trace, ehci_desktop_gestures);

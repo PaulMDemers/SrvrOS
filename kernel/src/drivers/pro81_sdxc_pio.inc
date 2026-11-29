@@ -32,6 +32,7 @@ enum {
     SDHCI_DATA_DONE = 2,
     SDHCI_WRITE_READY = 1 << 4,
     SDHCI_BUFFER_READY = 1 << 5,
+    SDHCI_CARD_REMOVAL = 1 << 7,
     SDHCI_IRQ_ERRORS = 0x07ff8000,
     SDHCI_IRQ_PIO = SDHCI_IRQ_ERRORS | SDHCI_CMD_DONE | SDHCI_DATA_DONE | SDHCI_BUFFER_READY | SDHCI_WRITE_READY,
     SDHCI_SINGLE_BLOCK = 1 << 1,
@@ -72,7 +73,8 @@ static bool sdxc_card_present(uint32_t present) {
 static bool sdxc_wait_present(volatile uint8_t *regs, uint32_t mask, uint32_t expected, unsigned timeout) {
     for (unsigned elapsed = 0; elapsed < timeout; elapsed += SDXC_POLL_US) {
         uint32_t present = SDHCI32(regs, SDHCI_PRESENT);
-        if (!sdxc_card_present(present) || (SDHCI32(regs, SDHCI_IRQ_STATUS) & SDHCI_IRQ_ERRORS)) return false;
+        if (!sdxc_card_present(present) ||
+            (SDHCI32(regs, SDHCI_IRQ_STATUS) & (SDHCI_IRQ_ERRORS | SDHCI_CARD_REMOVAL))) return false;
         if ((present & mask) == expected) return true;
         if (!timer_delay_us(SDXC_POLL_US)) break;
     }
@@ -82,7 +84,8 @@ static bool sdxc_wait_present(volatile uint8_t *regs, uint32_t mask, uint32_t ex
 static bool sdxc_wait_irq(volatile uint8_t *regs, uint32_t wanted, unsigned timeout) {
     for (unsigned elapsed = 0; elapsed < timeout; elapsed += SDXC_POLL_US) {
         uint32_t status = SDHCI32(regs, SDHCI_IRQ_STATUS);
-        if ((status & SDHCI_IRQ_ERRORS) || !sdxc_card_present(SDHCI32(regs, SDHCI_PRESENT))) return false;
+        if ((status & (SDHCI_IRQ_ERRORS | SDHCI_CARD_REMOVAL)) ||
+            !sdxc_card_present(SDHCI32(regs, SDHCI_PRESENT))) return false;
         if (status & wanted) {
             SDHCI32(regs, SDHCI_IRQ_STATUS) = wanted;
             return true;
@@ -101,11 +104,11 @@ static bool sdxc_reset(volatile uint8_t *regs) {
     return false;
 }
 
-static bool sdxc_power_on(volatile uint8_t *regs, uint32_t caps) {
+static bool sdxc_power_on(volatile uint8_t *regs, uint32_t caps, bool hotplug) {
     if (!sdxc_reset(regs)) return false;
     SDHCI32(regs, SDHCI_SIGNAL_ENABLE) = 0;
-    SDHCI32(regs, SDHCI_IRQ_STATUS) = SDHCI_IRQ_PIO;
-    SDHCI32(regs, SDHCI_IRQ_ENABLE) = SDHCI_IRQ_PIO;
+    SDHCI32(regs, SDHCI_IRQ_STATUS) = SDHCI_IRQ_PIO | SDHCI_CARD_REMOVAL;
+    SDHCI32(regs, SDHCI_IRQ_ENABLE) = SDHCI_IRQ_PIO | (hotplug ? SDHCI_CARD_REMOVAL : 0);
     SDHCI8(regs, SDHCI_HOST_CONTROL) = 0;
     SDHCI16(regs, SDHCI_HOST_CONTROL_2) = 0;
     SDHCI8(regs, SDHCI_TIMEOUT_CONTROL) = 0x0e;
@@ -262,7 +265,7 @@ static bool sdxc_run_pio(volatile uint8_t *regs, uint32_t caps, enum pro81_sdxc_
     struct sdxc_pio *io = &sdxc_io;
     *io = (struct sdxc_pio){.regs = regs};
     console_write("pro81-sdxc-read: initializing at 3.3 V, 400 kHz, one-bit PIO\n");
-    bool powered = sdxc_power_on(regs, caps);
+    bool powered = sdxc_power_on(regs, caps, false);
     uint64_t sectors = powered ? sdxc_identify(io) : 0;
     console_printf("pro81-sdxc-read: powered=%u block_addressed=%u sectors=%u\n",
         (uint64_t)powered, (uint64_t)(sectors != 0), sectors);
@@ -304,7 +307,3 @@ static bool sdxc_retire_pio(volatile uint8_t *regs) {
     return reset && !SDHCI16(regs, SDHCI_CLOCK_CONTROL) && !SDHCI8(regs, SDHCI_POWER_CONTROL) &&
         !SDHCI32(regs, SDHCI_SIGNAL_ENABLE) && !SDHCI32(regs, SDHCI_IRQ_ENABLE);
 }
-
-#undef SDHCI8
-#undef SDHCI16
-#undef SDHCI32

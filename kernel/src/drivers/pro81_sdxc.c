@@ -4,6 +4,8 @@
 #include <srvros/display_profile.h>
 #include <srvros/exfat.h>
 #include <srvros/pci.h>
+#include <srvros/scheduler.h>
+#include <srvros/sdxc.h>
 #include <srvros/sha256.h>
 #include <srvros/timer.h>
 #include <srvros/vfs.h>
@@ -45,12 +47,10 @@ static bool sdxc_fence(const struct pci_device *slot, uint16_t command) {
     return false;
 }
 
-const char *pro81_sdxc_probe(enum pro81_sdxc_mode mode, bool *safe) {
-    *safe = true;
-    bool active = mode != PRO81_SDXC_PROBE;
+static const struct pci_device *sdxc_slot(void) {
     if (!display_profile_is_pro81()) {
         console_write("pro81-sdxc: refused platform identity\n");
-        return "REFUSED";
+        return NULL;
     }
     const struct pci_device *slot = NULL;
     for (uint64_t i = 0; i < pci_device_count(); i++) {
@@ -64,9 +64,12 @@ const char *pro81_sdxc_probe(enum pro81_sdxc_mode mode, bool *safe) {
         slot->revision != 0x10 || slot->class_code != 0x08 || slot->subclass != 0x05 ||
         slot->prog_if != 1 || pci_read_config32(slot, PCI_SUBSYSTEM) != 0x000014e4) {
         console_write("pro81-sdxc: refused PCI identity\n");
-        return "REFUSED";
+        return NULL;
     }
+    return slot;
+}
 
+static uint64_t sdxc_map(const struct pci_device *slot, bool writable, uint16_t *saved_command) {
     uint32_t low = pci_read_config32(slot, PCI_BAR0);
     uint32_t high = pci_read_config32(slot, PCI_BAR0 + 4);
     uint16_t command = pci_read_config16(slot, PCI_COMMAND);
@@ -76,11 +79,23 @@ const char *pro81_sdxc_probe(enum pro81_sdxc_mode mode, bool *safe) {
         !(command & PCI_MEMORY) || !vmm_diagnostic_sole_kernel_root(root) ||
         vmm_virt_to_phys_in_space(root, window, &occupied) ||
         !vmm_map_page_in_space(root, window, base, VMM_PAGE_CACHE_DISABLE | VMM_PAGE_NO_EXECUTE |
-            (active ? VMM_PAGE_WRITABLE : 0))) {
+            (writable ? VMM_PAGE_WRITABLE : 0))) {
         console_printf("pro81-sdxc: refused BAR or mapping low=%x high=%x command=%x\n",
             (uint64_t)low, (uint64_t)high, (uint64_t)command);
-        return "REFUSED";
+        return 0;
     }
+    *saved_command = command;
+    return base;
+}
+
+const char *pro81_sdxc_probe(enum pro81_sdxc_mode mode, bool *safe) {
+    *safe = true;
+    bool active = mode != PRO81_SDXC_PROBE;
+    const struct pci_device *slot = sdxc_slot();
+    uint16_t command;
+    uint64_t base = slot ? sdxc_map(slot, active, &command) : 0;
+    if (!base) return "REFUSED";
+    uint64_t root = vmm_kernel_address_space();
 
     const volatile uint32_t *regs = (const volatile uint32_t *)window;
     uint32_t present = regs[SDHCI_PRESENT / 4];
@@ -128,3 +143,5 @@ const char *pro81_sdxc_probe(enum pro81_sdxc_mode mode, bool *safe) {
         (uint64_t)released, (uint64_t)unchanged);
     return valid && released && unchanged ? "CAPTURED" : "INCOMPLETE";
 }
+
+#include "pro81_sdxc_desktop.inc"

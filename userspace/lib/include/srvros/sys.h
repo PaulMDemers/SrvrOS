@@ -168,6 +168,7 @@ long srv_fs_append(const char *path, const void *buffer, size_t length);
 long srv_stat(const char *path, struct srv_stat *info);
 long srv_statfs(const char *path, struct srv_fsinfo *info);
 long srv_get_mount_snapshot(struct srv_mount_snapshot *snapshot);
+long srv_sdxc_control(unsigned operation);
 long srv_unlink(const char *path);
 long srv_mkdir(const char *path);
 long srv_rmdir(const char *path);
