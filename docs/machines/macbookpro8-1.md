@@ -1291,6 +1291,21 @@ remounts and again before returning to the compositor. A hard restart
 can leave a wake checkpoint in that file. Only a completed desktop
 verdict and clean device retirement can pass the trial.
 
+Release `781dec6872269ddb` resumed through the native lid wake vector
+after 36.950 seconds. The trampoline observed the firmware PAT
+`0x0007040600070406` and restored `0x0000010500070406`. The desktop
+read back the saved value after Apple `_WAK`. GPU PCI resources were
+stable and MMIO reads succeeded. Pipe A `0x70008` and primary plane A
+`0x70180` changed from `0xc0000050` and `0x98004400` to zero. Panel
+power and PWM controls also read zero and the LVDS enable bit cleared.
+The flash drive remounted and both topcase endpoint queues reattached.
+Both files on the flash drive matched their archives, with
+`stage=desktop-handoff` as the last saved checkpoint and no final
+desktop verdict. Allocation passed with 287 files, prior reports were
+preserved, and the RTC alarm and known-good Ubuntu/SrvrOS boot path were
+verified. This accepts the PAT restore and isolates the next display
+work to native scanout recovery before desktop input acceptance.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a
@@ -2307,7 +2322,7 @@ Offline allocation passed for 143 files with zero writes.
 | Audio | Built-in right speaker and stream teardown verified on `024a87e1e8d4bf42`. This unit has a broken left speaker | Qualify audible left-channel output with working hardware |
 | Fan and CPU temperature | Read-only internal fan, core and package readings verified on `5e4d9efffb95d338` | Retain firmware fan control |
 | Battery and AC power | Connected, disconnected and reconnected readings verified on `0cb82183e1678a63` | Retain read-only charger and battery coverage |
-| Lid and suspend | The dedicated trial passed on `1f963df6a1af2eb8`. Desktop trials verified lid-triggered S3 and post-wake USB workspace access. PAT restoration passed Q35, while native `e990f68999dbd964` reached the USB workspace checkpoint with a black panel and no final report | Capture the PAT and display readbacks on the flash drive after wake and qualify the desktop display and both input devices |
+| Lid and suspend | The dedicated trial passed on `1f963df6a1af2eb8`. Desktop trial `781dec6872269ddb` verified native lid wake, PAT restoration, USB remount and topcase queue reattach. The display pipe and primary plane were disabled after wake, and both flash files preserved the incomplete trial | Restore native scanout and qualify the display and both input devices in the resumed desktop |
 | Wired Ethernet | The production BCM57765 provider passed connected and disconnected desktop startup on `657931e51d2152c8` and `e0c0bff8e7ef17ae`, including 1 Gb/s full-duplex DHCP, sustained gateway traffic, and three cable cycles | Retain both startup and cable recovery checks |
 | Wi-Fi | Settings Connect, Disconnect, and reconnect passed on BCM4331 against `Demers2.4` in `d6defd5b7a97090b`. The original association resumed gateway traffic after a 15-second driver receive gap in `c809111f83871175`. Both trials saved both reports | Three instrumented warm startups passed WPA2, DHCP and gateway traffic. Two corrected cold starts on `1c813017` admitted the Apple subsystem and passed the same connection checks, with both reports verified each time. Access-point outage and automatic reassociation testing are deferred |
 
