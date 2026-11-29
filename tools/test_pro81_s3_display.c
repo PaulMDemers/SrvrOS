@@ -93,10 +93,14 @@ void pro81_test_write(uint32_t reg, uint32_t value) {
         return;
     }
     registers[reg / 4] = value;
-    if ((reg == PIPE || reg == TRANS) && (value & ON)) registers[reg / 4] |= ACTIVE;
     if (reg == PIPE && (value & ON)) assert((registers[TX / 4] & (1u << 14)) && (registers[RX / 4] & (1u << 13)));
-    if (reg == PRIMARY && (value & ON)) assert((registers[PIPE / 4] & ACTIVE) && (registers[FENCE / 4] & 1));
-    if (reg == TRANS && (value & ON)) assert(training_bit && training_symbol && (registers[0xc6014 / 4] & ON));
+    if (reg == PRIMARY && (value & ON)) assert((registers[PIPE / 4] & ON) && (registers[FENCE / 4] & 1));
+    if (reg == TRANS && (value & ON)) {
+        assert(training_bit && training_symbol && (registers[0xc6014 / 4] & ON));
+        assert(!(registers[PIPE / 4] & ACTIVE));
+        registers[TRANS / 4] |= ACTIVE;
+        registers[PIPE / 4] |= ACTIVE;
+    }
     if (reg == PANEL) {
         if (value & 1) {
             assert(registers[TRANS / 4] & ACTIVE);

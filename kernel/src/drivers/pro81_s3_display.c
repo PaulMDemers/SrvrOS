@@ -357,12 +357,17 @@ static bool train_fdi(uint32_t tx, uint32_t rx) {
         write_reg(RX_IIR, FDI_BIT_LOCK | FDI_SYMBOL_LOCK);
         write_reg(TX_CTL, tx | swing | ENABLE);
         write_reg(RX_CTL, rx | ENABLE);
-        if (timer_delay_us(500) && (read_reg(RX_IIR) & FDI_BIT_LOCK)) {
+        uint32_t bit_status = timer_delay_us(500) ? read_reg(RX_IIR) : 0;
+        uint32_t symbol_status = 0;
+        if (bit_status != UINT32_MAX && (bit_status & FDI_BIT_LOCK)) {
             write_reg(RX_IIR, FDI_BIT_LOCK);
             write_reg(TX_CTL, tx | swing | (1u << 28) | ENABLE);
             write_reg(RX_CTL, rx | (1u << 8) | ENABLE);
-            locked = timer_delay_us(500) && (read_reg(RX_IIR) & FDI_SYMBOL_LOCK);
+            symbol_status = timer_delay_us(500) ? read_reg(RX_IIR) : 0;
+            locked = symbol_status != UINT32_MAX && (symbol_status & FDI_SYMBOL_LOCK);
         }
+        console_printf("pro81-display-s3: fdi swing=%x bit_status=%x symbol_status=%x locked=%u\n",
+            (uint64_t)levels[i], (uint64_t)bit_status, (uint64_t)symbol_status, (uint64_t)locked);
         if (locked) {
             write_reg(RX_IIR, FDI_SYMBOL_LOCK);
             write_reg(TX_CTL, tx | swing | FDI_TX_PATTERN | FDI_TX_ENHANCE | ENABLE);
@@ -372,7 +377,6 @@ static bool train_fdi(uint32_t tx, uint32_t rx) {
             write_reg(RX_CTL, rx);
             if (!timer_delay_us(100)) break;
         }
-        console_printf("pro81-display-s3: fdi swing=%x locked=%u\n", (uint64_t)levels[i], (uint64_t)locked);
     }
     write_reg(RX_IMR, imr);
     return locked && timer_delay_us(1000);
@@ -451,7 +455,9 @@ static const char *program_display(void) {
     write_reg(CPU_DATA_M1 + 0x14, saved.ratios[3]);
     write_reg(WATERMARK, saved.watermark);
     write_reg(PIPE_CTL, saved.pipe & ~ACTIVE);
-    if (!wait_bits(PIPE_CTL, ACTIVE, ACTIVE, 100, 1000)) return "pipe-enable";
+    /* The enable request precedes FDI training. The pipe need not report
+     * active until the PCH link and pixel clock have been configured. */
+    if ((read_reg(PIPE_CTL) & ~ACTIVE) != (saved.pipe & ~ACTIVE)) return "pipe-request";
     write_reg(PLANE_OFFSET, 0);
     write_reg(PLANE_TILE, 0);
     write_reg(PLANE_STRIDE, saved.stride);
@@ -472,7 +478,8 @@ static const char *program_display(void) {
     write_reg(PCH_VSYNC_SHIFT, saved.vsync_shift);
     write_reg(TRANS_TIMING_CTL, saved.trans_timing | ENABLE);
     write_reg(TRANS_CTL, saved.trans & ~ACTIVE);
-    if (!wait_bits(TRANS_CTL, ACTIVE, ACTIVE, 100, 1000) || !frames_advance()) return "pch-transcoder";
+    if (!wait_bits(TRANS_CTL, ACTIVE, ACTIVE, 100, 1000)) return "pch-transcoder";
+    if (!wait_bits(PIPE_CTL, ACTIVE, ACTIVE, 100, 1000) || !frames_advance()) return "pipe-scanout";
 
     write_reg(PANEL_CONTROL, PANEL_UNLOCK | PANEL_TARGET_ON);
     if (!wait_bits(PANEL_STATUS, ENABLE, ENABLE, 2000, 1000)) return "panel-power";

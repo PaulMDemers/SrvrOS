@@ -1322,6 +1322,15 @@ with 289 files, and Ubuntu returned. The retry may leave that disjoint
 fence disabled while restoring the framebuffer fence. A changed active
 fence or an overlapping captured range still refuses.
 
+Trial `af2621f23d6977a6` restored fence 0 and left the disjoint slot
+disabled. Pipe A accepted the enable request (`0x80000050`) but the
+early wait for the active bit timed out before FDI and PCH clocks
+were configured. Both reports matched and allocation passed with 291
+files. The follow-up checks the request before training, then checks
+active scanout and frame-counter movement after FDI, DPLL and the
+transcoder are configured. This follows the ordering of i915's
+Sandy Bridge modeset. The backlight still waits for active scanout.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a
