@@ -1785,6 +1785,14 @@ restored, GPU PTE writes stayed at zero, and no native traffic or range
 grant was issued. Keep the writable bind and rollback gated on a fresh
 same-boot drain under sustained requester exclusion.
 
+The next PR 301 block covers the Broadwell inherited-alias drain and bind
+contract and its host/Q35 fixtures. The branch base is `4016abf0`; integration
+main `69a88264` and Air6,1 Haswell PR 567 were reviewed. Require the same
+explicit alias relinquishment and full inherited framebuffer extent for the
+no-PTE-write trial and temporary bind as for permanent scratch seeding.
+Distinguish early refusal from ownership loss after the hardware request.
+Do not repeat the unchanged RC1e trial.
+
 The guarded store passed all 188 Q35 transfer cases and all 32 takeover
 cases, including loss of the MMIO pin before the first store and during
 rollback. All 409 host transfer cases passed under ASan and UBSan. The host
