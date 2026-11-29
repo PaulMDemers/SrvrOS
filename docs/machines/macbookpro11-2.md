@@ -2246,6 +2246,14 @@ adapters enumerated, all 780 preexisting workspace files were preserved,
 and the exit snapshot, startup journal and Ubuntu recovery checks passed.
 The SrvrOS and ASUS logs are archived under `evidence-66207d413ac4f715`.
 
+The next cold comparison starts at `01d3115f2`. Main was inspected at
+`fdfbf169d`; the fixture keeps integration baseline `50f1978a` and the
+same Netgear, hub, workspace and recovery. Scope is a bounded 120 ms
+desktop receive window between local M4 completion and DHCP, native tests
+of that transition, and denser target-only AP station observations. Count
+peer M3-shaped EAPOL frames without changing the handshake or keys, keep
+four 32 KiB receives, and retain the Request-to-ACK trace when DHCP starts.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
