@@ -1277,6 +1277,23 @@ workspace baseline covers 726 files. The local run record tracks the
 one-shot and the queue admission, control OUT and first Auth receipts.
 The physical result is pending.
 
+Cold session `session-0006615ef800c249-00` passed the corrected queue
+check at `WP=RP=0x3fa00`. SrvrOS queued the 80-byte PHYDM Info control
+on DCI 10 with four 32 KiB receives pending. The two early H2C transfers
+had completed with zero residue. The late control timed out after
+250,004 µs with zero matching events and was still pending. Endpoint
+Stop placed the cursor at the control TRB (`0x6c42a1`, cycle 1). The
+prior Auth had stalled at the same TRB location. The test ended before
+sending Auth. The stall now reproduces with a firmware command after
+station setup, as well as with Auth in the previous runs. Host scheduling
+and endpoint backpressure remain unresolved.
+
+All three adapters enumerated. The Netgear decoded a Demers2.4 beacon,
+retired its endpoints and returned to Ubuntu. The verified workspace
+exit and all seven journal checkpoints agreed on the control result.
+All 726 previous workspace files matched. The private evidence archive
+is `evidence-9450081830d4aac5`.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
