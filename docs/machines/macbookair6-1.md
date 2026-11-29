@@ -117,6 +117,13 @@ GGTT range remains unavailable. The Haswell host fixture covers a
 one-page bind, reader drain, exact rollback and pin retention on faults.
 The installed v25 release remains the last native evidence.
 
+The bounded Pipe A timing trial starts at `0eba1580` on integration
+baseline `b062ba18`. PR567 covers the exact Haswell display timing
+reads, short desktop scroll workload, EFI attachment evidence and native
+return checks. PR301 at `6f49f398` retains the shared transfer and
+Broadwell work. The timing trial leaves display programming and both
+protected GGTT slots outside the probe.
+
 Branch `device/macbookair6-1/tearfree` starts at main `dc4a48d3`.
 The live Ubuntu inventory reports Haswell `8086:0a26` revision 09,
 Apple subsystem `106b:011a`, and one connected 1366×768 eDP panel under
