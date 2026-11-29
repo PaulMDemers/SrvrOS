@@ -1584,6 +1584,25 @@ receives queued at submission and all three adapters on the hub.
 Collect authenticated RX, USB TX completions, protocol results and
 retirement independently. The trial leaves after the protocol checks.
 
+The data recipe uses the validated DCI 12/QSEL 7 path and a 48-byte
+Netgear descriptor around the software-encrypted MPDU. The
+[Linux USB queue selection](https://github.com/torvalds/linux/blob/v6.17/drivers/net/wireless/realtek/rtw88/usb.c#L257-L294)
+and [TX descriptor fields](https://github.com/torvalds/linux/blob/v6.17/drivers/net/wireless/realtek/rtw88/tx.c#L32-L75)
+served as references.
+
+Candidate `571206ab6c4c6315` (`e621f5fa`) passed the native xHCI
+fixture with authenticated CCMP and production DHCP, DNS and HTTP
+204. The fixture also exercised missing DHCP Offer and stalled data
+OUT retirement, plus the independently tested prior station
+exchange and RTL8188CU IP regression. The 302 host boot tests,
+exact GPT rehearsal and four journal configurations passed.
+The candidate is installed with a bound journal, a 742-file
+workspace baseline and recovery `74da74e0b57afbb8` verified.
+The older `f323d8b20c97b642` EFI duplicate was removed after
+verifying its private archive. The unattended run record is
+in `build/bringup/pro112-rtl8822bu-preserve-ip/`. Physical acceptance
+is pending.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
