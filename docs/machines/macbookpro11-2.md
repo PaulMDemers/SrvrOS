@@ -2010,6 +2010,15 @@ the same guest runtime. The earlier missing-reply cause remains open.
 Netgear System Connect/Disconnect, same-boot reconnect and replug
 recovery are still unverified.
 
+The first Netgear desktop candidate starts at `5a95a1593`, with main
+inspected at `69a882641`. It will reuse System's fixed-network command
+interface and the resident network worker, with the Netgear's own native
+xHCI owner keeping four 32 KiB receives in flight at each transmit
+checkpoint. Scope includes the Netgear station/IP driver, private boot
+recipe and the desktop Help checklist. The first attended trial covers
+two orderly sessions on Demers2.4 with the separate USB workspace live.
+Adapter replug follows that checkpoint.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
