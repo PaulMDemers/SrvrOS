@@ -2270,6 +2270,33 @@ post-M4 receive window and existing DHCP MAC and DMA receipts. Run record
 `build/bringup/pro112-rtl8822bu-desktop-m4-settle/run.json` binds the
 one-shot boot, workspace and recovery image.
 
+Native session `session-000661719e94c099-00` saved one driver Connect
+attempt. The active receive window lasted 122.5 ms at four queued receives
+and recorded no repeat M3 candidates. The AP station query reported
+authorization 95.9 ms before the matching Discover appeared on the wireless
+tap. Both ASUS taps covered Connect with zero drops and captured Discover,
+Offer, Request and broadcast ACK. The station reported two successful
+decrypts and zero failures in its next associated sample.
+
+SrvrOS accepted the ACK 202.6 ms after Request submission. The request and
+verdict snapshots each restored the MAC selector and read all three DMA
+registers. The bracket saw 38 additional CCK good frames, no new RX-full
+drops, and six USB receives. The ACK window included two DTIMs advertising
+group traffic and one authenticated group frame delivered to DHCP.
+
+The desktop bootstrap stopped during DNS setup after the lease. Both
+ASUS captures contained no target ARP, DNS or HTTP packets. The saved
+SrvrOS log does not establish whether route setup, ARP submission or radio
+delivery failed. The provider published no ready connection and the saved
+evidence has no second driver attempt. The operator reported an error
+when pressing Connect again. Two-cycle acceptance and intermittent DHCP
+reliability remain open.
+
+The driver drained and erased keys, retired all 93 receives and verified
+the exit snapshot and startup journal. All three hub adapters enumerated,
+all 784 preexisting workspace files survived and Ubuntu recovery passed.
+The paired logs are archived under `evidence-cc8659085728f408`.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
