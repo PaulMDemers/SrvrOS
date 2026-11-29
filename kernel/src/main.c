@@ -1340,26 +1340,54 @@ static void desktop_lid_write_msr(uint32_t number, uint64_t value) {
 }
 
 /* Read back the inherited Sandy Bridge scanout without programming a mode. */
-static bool desktop_lid_display(const char *phase) {
+static bool desktop_lid_display(const char *phase, bool pat_matches) {
     const struct pci_device *gpu = pci_find_by_class(3, 0);
     uint64_t root = vmm_kernel_address_space(), window = 0xffffc001f3200000ull;
     if (!gpu || gpu->bus || gpu->device != 2 || gpu->function || gpu->revision != 9 ||
-        pci_read_config32(gpu, 0) != 0x01268086 || pci_read_config32(gpu, 0x2c) != 0x00db106b ||
-        gpu->bar[0] != 0xa0000004u || gpu->bar[1] || pci_read_config32(gpu, 0x10) != gpu->bar[0] ||
-        pci_read_config32(gpu, 0x14) || pci_read_config32(gpu, 0x18) != gpu->bar[2] ||
-        pci_read_config32(gpu, 0x1c) != gpu->bar[3] || !(pci_read_config16(gpu, 4) & 2))
+        gpu->bar[0] != 0xa0000004u || gpu->bar[1]) {
+        console_printf("pro81-desktop-display: phase=%s refused=pci-profile\n", phase);
         return false;
+    }
+    uint32_t id = pci_read_config32(gpu, 0), subsystem = pci_read_config32(gpu, 0x2c);
+    uint16_t command = pci_read_config16(gpu, 4);
+    uint32_t bar[4];
+    for (unsigned i = 0; i < sizeof bar / sizeof bar[0]; i++)
+        bar[i] = pci_read_config32(gpu, 0x10 + 4 * i);
+    console_printf("pro81-desktop-display: phase=%s pci_id=%x subsystem=%x command=%x bar0=%x bar1=%x bar2=%x bar3=%x\n",
+        phase, (uint64_t)id, (uint64_t)subsystem, (uint64_t)command, (uint64_t)bar[0],
+        (uint64_t)bar[1], (uint64_t)bar[2], (uint64_t)bar[3]);
+    const char *refusal = NULL;
+    if (id != 0x01268086 || subsystem != 0x00db106b)
+        refusal = "pci-identity";
+    else if (bar[0] != gpu->bar[0] || bar[1] || bar[2] != gpu->bar[2] || bar[3] != gpu->bar[3])
+        refusal = "pci-bar";
+    else if (command == UINT16_MAX || !(command & 2))
+        refusal = "pci-memory-decode";
+    else if (!pat_matches)
+        refusal = "pat";
+    if (refusal) {
+        console_printf("pro81-desktop-display: phase=%s refused=%s\n", phase, refusal);
+        return false;
+    }
     static const uint32_t offsets[] = {0x70008, 0x71008, 0x70180, 0x71180, 0x7019c, 0x7119c,
         0xc7200, 0xc7204, 0xe1180, 0x48250, 0x48254, 0xc8250, 0xc8254};
     for (unsigned i = 0; i < sizeof offsets / sizeof offsets[0]; i++) {
         uint64_t page = (gpu->bar[0] & ~15u) + (offsets[i] & ~4095u), removed;
-        if (!vmm_map_page_in_space(root, window, page, VMM_PAGE_CACHE_DISABLE | VMM_PAGE_NO_EXECUTE))
+        if (!vmm_map_page_in_space(root, window, page, VMM_PAGE_CACHE_DISABLE | VMM_PAGE_NO_EXECUTE)) {
+            console_printf("pro81-desktop-display: phase=%s refused=mmio-map reg=%x\n", phase, (uint64_t)offsets[i]);
             return false;
+        }
         uint32_t value = *(const volatile uint32_t *)(uintptr_t)(window + (offsets[i] & 4095));
-        if (!vmm_unmap_page_in_space(root, window, &removed) || removed != page || value == UINT32_MAX)
+        if (!vmm_unmap_page_in_space(root, window, &removed) || removed != page) {
+            console_printf("pro81-desktop-display: phase=%s refused=mmio-unmap reg=%x\n", phase, (uint64_t)offsets[i]);
             return false;
+        }
         console_printf("pro81-desktop-display: phase=%s reg=%x value=%x\n",
             phase, (uint64_t)offsets[i], (uint64_t)value);
+        if (value == UINT32_MAX) {
+            console_printf("pro81-desktop-display: phase=%s refused=mmio-read reg=%x\n", phase, (uint64_t)offsets[i]);
+            return false;
+        }
     }
     return true;
 }
@@ -1414,7 +1442,9 @@ int s3_desktop_lid_poll(void) {
     desktop_lid_write_msr(0xc0000101, gs);
     fpu_restore(&fpu);
     bool clock = lapic_resume_timer();
-    bool display = pat == desktop_lid_read_msr(0x277) && desktop_lid_display("wake");
+    uint64_t wake_pat = desktop_lid_read_msr(0x277);
+    console_printf("pro81-desktop-display: pat_before=%x pat_after=%x\n", pat, wake_pat);
+    bool display = desktop_lid_display("wake", pat == wake_pat);
     bool reopened = desktop_lid.checkpoint.retired && usb_safe && ehci_desktop_workspace_start(desktop_lid.volume);
     if (reopened) s3_pro81_lid_rtc_usb_ready();
     desktop_lid.mounted = desktop_lid.checkpoint.retired ? reopened : workspace_active();
@@ -1440,7 +1470,7 @@ static void ehci_desktop_lid_trial(const char *release, const char *volume) {
     console_printf("ehci-lidstate: release=%s phase=startup workspace=%u model=1 sample=0 raw=0\n",
         release, (uint64_t)desktop_lid.mounted);
     desktop_lid.startup = desktop_lid.mounted && ehci_lid_workspace_report(release, true);
-    bool display = desktop_lid_display("startup");
+    bool display = desktop_lid_display("startup", true);
     bool input = ehci_desktop_trackpad_start(true);
     uint8_t closed = 1;
     desktop_lid.enabled = desktop_lid.startup && display && input && smc_lid_probe_start() &&

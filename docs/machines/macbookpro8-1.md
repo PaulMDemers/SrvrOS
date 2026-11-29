@@ -1244,6 +1244,23 @@ that the parked path preserves it across S3. The next native run will
 check actual Apple SCI entry, lid-triggered wake, and the desktop and
 flash checks after wake.
 
+Release `ea95113ee4476200` entered S3 and resumed through the firmware
+wake vector after 17.319 seconds. The lid GPE was the wake source and
+Apple `_WAK(3)`, SCI restoration, LAPIC timer recovery, and workspace
+reattach succeeded. The final report was written through the reattached
+flash drive in the same native boot. Both files matched their archives,
+the allocation check passed with 282 files, and the prior reports were
+preserved. The RTC alarm was restored, Ubuntu returned, and the known-good
+SrvrOS entry was restored. The last RTC stage was `usb-workspace`. The
+display admission check failed before reattaching the topcase queues, so
+the trial saved its incomplete result and rebooted before the desktop
+checklist could resume.
+
+The follow-up retains the same display admission checks and records the
+CPU PAT before and after sleep, the live graphics PCI identity, command
+and BARs, and the first rejected MMIO register access. This distinguishes
+the reason for the early exit before any display programming is attempted.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a
@@ -2260,7 +2277,7 @@ Offline allocation passed for 143 files with zero writes.
 | Audio | Built-in right speaker and stream teardown verified on `024a87e1e8d4bf42`. This unit has a broken left speaker | Qualify audible left-channel output with working hardware |
 | Fan and CPU temperature | Read-only internal fan, core and package readings verified on `5e4d9efffb95d338` | Retain firmware fan control |
 | Battery and AC power | Connected, disconnected and reconnected readings verified on `0cb82183e1678a63` | Retain read-only charger and battery coverage |
-| Lid and suspend | The dedicated trial passed native lid-triggered S3 suspend and wake on `1f963df6a1af2eb8`, including `TCNT=4`, Apple `_WAK`, SCI and EHCI recovery, both flash reports, and Ubuntu return | Qualify desktop display, input, and workspace recovery across repeated cycles |
+| Lid and suspend | The dedicated trial passed on `1f963df6a1af2eb8`. Desktop trial `ea95113ee4476200` verified lid-triggered S3 and post-wake USB workspace access with both reports saved | Diagnose the display admission failure, then qualify the desktop display and both input devices after wake |
 | Wired Ethernet | The production BCM57765 provider passed connected and disconnected desktop startup on `657931e51d2152c8` and `e0c0bff8e7ef17ae`, including 1 Gb/s full-duplex DHCP, sustained gateway traffic, and three cable cycles | Retain both startup and cable recovery checks |
 | Wi-Fi | Settings Connect, Disconnect, and reconnect passed on BCM4331 against `Demers2.4` in `d6defd5b7a97090b`. The original association resumed gateway traffic after a 15-second driver receive gap in `c809111f83871175`. Both trials saved both reports | Three instrumented warm startups passed WPA2, DHCP and gateway traffic. Two corrected cold starts on `1c813017` admitted the Apple subsystem and passed the same connection checks, with both reports verified each time. Access-point outage and automatic reassociation testing are deferred |
 
