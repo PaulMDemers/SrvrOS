@@ -964,6 +964,12 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(boot.limine_config(release, retry),
                          config.replace("hsw-vblank=read-only", "hsw-vblank=copy-retry"))
         self.assertIn(boot.HSW_EFI_FILE, boot.payload_files(retry))
+        row_timing = boot.HSW_VBLANK_ROW_TIMING_PROFILE + "laptop-probe-6ada85bb-auto-return"
+        self.assertEqual(boot.limine_config(release, row_timing),
+                         config.replace("hsw-vblank=read-only", "hsw-vblank=row-timing"))
+        self.assertIn(boot.HSW_EFI_FILE, boot.payload_files(row_timing))
+        with self.assertRaises(ValueError):
+            boot.limine_config(release, row_timing.removesuffix("-auto-return"))
         with self.assertRaises(ValueError):
             boot.limine_config(release, retry.removesuffix("-auto-return"))
         with self.assertRaises(ValueError):
@@ -980,13 +986,15 @@ class InstallTests(unittest.TestCase):
         (build / "userspace").mkdir()
         for name in ("init", "sh", "deskd", "deskclient"):
             (build / "userspace" / (name + ".elf")).write_bytes(elf)
-        with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "check_output",
-                                                                side_effect=["test-revision\n", ""]):
-            release = boot.stage(laptop_probe_volume="6ada85bb", haswell_vblank="retry")
-        stage = self.stage / release
-        manifest = boot.verify(stage, release)
-        self.assertEqual(manifest["config_version"], boot.HSW_VBLANK_RETRY_PROFILE + "laptop-probe-6ada85bb-auto-return")
-        self.assertNotEqual((stage / "initramfs.tar").read_bytes(), boot.EMPTY_INITRAMFS)
+        for mode, profile in [("retry", boot.HSW_VBLANK_RETRY_PROFILE),
+                              ("row-timing", boot.HSW_VBLANK_ROW_TIMING_PROFILE)]:
+            with self.subTest(mode=mode), patch.object(boot, "ROOT", self.root), patch.object(
+                    boot.subprocess, "check_output", side_effect=["test-revision\n", ""]):
+                release = boot.stage(laptop_probe_volume="6ada85bb", haswell_vblank=mode)
+                stage = self.stage / release
+                manifest = boot.verify(stage, release)
+                self.assertEqual(manifest["config_version"], profile + "laptop-probe-6ada85bb-auto-return")
+                self.assertNotEqual((stage / "initramfs.tar").read_bytes(), boot.EMPTY_INITRAMFS)
 
     def payload(self, version, config_version=boot.CONFIG_VERSION):
         hashes = {name: hashlib.sha256((name + version).encode()).hexdigest()

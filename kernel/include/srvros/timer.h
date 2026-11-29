@@ -13,6 +13,8 @@ bool timer_idle_wakeup_ready(void);
 bool timer_wall_init(void);
 int64_t timer_realtime_us(void);
 uint64_t timer_monotonic_us(void);
+/* Same PM reference and epoch. Caller already holds CPU0 IRQ exclusion. */
+uint64_t timer_monotonic_us_irq_disabled(void);
 bool timer_delay_us(uint64_t delay);
 void timer_init(uint64_t frequency_hz);
 void timer_handle_tick(void);

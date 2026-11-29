@@ -25,7 +25,7 @@ int main(void) {
     step=1; assert(timer_reference_init());
     step=0; counter=PM_FREQUENCY; assert(timer_monotonic_us()==1000000);
     last_counter=PM_MASK-3; counter=6; accumulated=0;
-    assert(timer_monotonic_us()==10*1000000/PM_FREQUENCY);
+    assert(timer_monotonic_us_irq_disabled()==10*1000000/PM_FREQUENCY);
     assert(timer_monotonic_us()==10*1000000/PM_FREQUENCY);
     /* 90-second capture with fractional ticks and repeated 24-bit wraps.
      * Conversion must retain accumulated fractions, not truncate each sample. */
@@ -33,12 +33,14 @@ int main(void) {
     uint64_t ticks=0;
     for(unsigned i=0;i<9001;i++) {
         ticks+=35795;counter=(uint32_t)ticks&PM_MASK;
-        assert(timer_monotonic_us()==ticks*1000000/PM_FREQUENCY);
+        uint64_t measured = i & 1 ? timer_monotonic_us_irq_disabled() : timer_monotonic_us();
+        assert(measured==ticks*1000000/PM_FREQUENCY);
     }
     step=100; assert(timer_delay_us(50));
     step=0; assert(!timer_reference_init());
     assert(!timer_reference_ready() && !timer_delay_us(50));
     assert(timer_monotonic_us()==420000);
+    assert(timer_monotonic_us_irq_disabled()==420000);
     fadt[91]=0; step=1; assert(!timer_reference_init());
     puts("clock-host: PASS (FADT bounds/address spaces, stopped timer, wrap, deadlines)");
 }

@@ -1850,3 +1850,24 @@ inherited panel and observed CoreEG2 still attached. The run recorded
 zero display programming writes and zero GGTT reads or writes.
 Slots 4096 and 16385 stayed untouched. The exit snapshot replay, Ubuntu
 return, offline USB check and installed recovery verified.
+
+###### 96 KiB row-timing retry
+
+The v5 `--haswell-vblank-row-timing` profile repeats the two 96 KiB
+passes at their original offsets in the desktop scroll workload.
+It retains the DWORD string copy, store fence and separate fresh
+frame/scanline/frame register triplets before and after every row.
+
+The row already holds CPU0 IRQ exclusion, so the retry samples the
+same ACPI PM clock and epoch without saving and restoring IRQ state
+inside each sample. The timestamp after the pre-write triplet and
+before the store also serves as a conservative lower bound for the
+post-fence triplet. A fresh PM read supplies the upper bound after that
+triplet. This uses three PM reads instead of four per row. The existing
+32 µs bracket check covers the copy and fence as well as the post-write
+triplet. A slow row cannot qualify through a shorter inferred interval.
+
+The 100 ms pass, 65,536-poll, 400 µs row-start, 500 µs completion,
+scanline, active Pipe A, ownership and protected GGTT checks carry
+forward. Each pass needs a matched desktop upload and three distinct-frame
+copies. The first guarded stop ends the retry.

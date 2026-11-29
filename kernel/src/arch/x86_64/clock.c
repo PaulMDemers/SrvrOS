@@ -81,14 +81,22 @@ bool timer_reference_init(void) {
 bool timer_reference_ready(void) { return pm_port != 0; }
 uint16_t timer_reference_port(void) { return pm_port; }
 
-uint64_t timer_monotonic_us(void) {
-    if (pm_port == 0) return timer_ticks() * 10000;
-    uint64_t flags = clock_irq_save();
+static uint64_t pm_sample_us(void) {
     uint32_t now = read_counter();
     accumulated += (now - last_counter) & PM_MASK;
     last_counter = now;
-    uint64_t value = (accumulated / PM_FREQUENCY) * 1000000 +
+    return (accumulated / PM_FREQUENCY) * 1000000 +
         (accumulated % PM_FREQUENCY) * 1000000 / PM_FREQUENCY;
+}
+
+uint64_t timer_monotonic_us_irq_disabled(void) {
+    return pm_port ? pm_sample_us() : timer_ticks() * 10000;
+}
+
+uint64_t timer_monotonic_us(void) {
+    if (pm_port == 0) return timer_ticks() * 10000;
+    uint64_t flags = clock_irq_save();
+    uint64_t value = pm_sample_us();
     clock_irq_restore(flags);
     return value;
 }

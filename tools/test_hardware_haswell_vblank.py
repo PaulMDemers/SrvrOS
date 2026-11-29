@@ -118,17 +118,21 @@ class HaswellCopyTests(unittest.TestCase):
                          "INCOMPLETE")
         self.assertIsNone(copy_result(receipt.replace("blit_us=702500", "blit_us=0")))
 
-    def size_series(self, stop_phase=None, retry=False):
-        if retry:
+    def size_series(self, stop_phase=None, retry=False, row_timing=False):
+        if row_timing:
+            header = ("hsw-copy: v=5 state=ready width=256 first_rows=96 max_rows=96 step_rows=16 bottom=768 "
+                      "engine=rep-movsl clock=pm-three-samples")
+        elif retry:
             header = ("hsw-copy: v=4 state=ready width=256 first_rows=80 max_rows=96 step_rows=16 bottom=768 "
                       "engine=rep-movsl")
         else:
             header = "hsw-copy: v=3 state=ready width=256 max_rows=96 step_rows=16 bottom=768"
         rows = [header + " budget_us=500 display_stores=0 ggtt_reads=0 ggtt_stores=0"]
-        phases = stop_phase or (4 if retry else 12)
+        phases = stop_phase or (2 if row_timing else 4 if retry else 12)
+        loads_per_pass = 5 if row_timing else 3
         for phase in range(1, phases + 1):
             base = phase * 120000
-            height = (80 if retry else 16) + 16 * ((phase - 1) // 2)
+            height = (96 if row_timing else 80 if retry else 16) + 16 * ((phase - 1) // 2)
             stopped = phase == stop_phase
             rows.append(f"hsw-copy-pass: phase={phase} reason={'row-budget' if stopped else 'none'} "
                         f"begin={base} end={base+55000} polls=11000 attempts={1 if stopped else 3} "
@@ -143,10 +147,11 @@ class HaswellCopyTests(unittest.TestCase):
                 if stopped:
                     rows.append(f"hsw-copy-limit: phase={phase} burst={index} rows={count} at={edge+420} "
                                 f"frame={frame} line=789")
-            for index in range(3):
+            for index in range(loads_per_pass):
                 start = base + 500 + index * 20000
-                rows.append(f"hsw-copy-load: frame={(phase-1)*3+index+1} begin={start} end={start+4000} bytes=8192")
-        rows += [f"deskd: exited frames={phases*3} fb_bytes={phases*3*8192}",
+                rows.append(f"hsw-copy-load: frame={(phase-1)*loads_per_pass+index+1} begin={start} end={start+4000} bytes=8192")
+        frames = phases * loads_per_pass
+        rows += [f"deskd: exited frames={frames} fb_bytes={frames*8192}",
                  EXIT.replace("active=2", f"active={phases}"), "laptop-capture: completed=yes"]
         return "\n".join(rows)
 
@@ -182,3 +187,16 @@ class HaswellCopyTests(unittest.TestCase):
         self.assertEqual(limited["qualified_bytes"], [81920])
         self.assertEqual(limited["guard_stop"]["bytes"], 98304)
         self.assertEqual(limited["guard_stop"]["written_bytes"], 97280)
+
+    def test_row_timing_requires_two_loaded_96_kib_passes_and_the_pm_clock(self):
+        receipt = self.size_series(row_timing=True)
+        result = copy_result(receipt)
+        self.assertEqual(result["status"], "QUALIFIED")
+        self.assertEqual(result["qualified_bytes"], [98304])
+        self.assertEqual(len(result["passes"]), 2)
+        self.assertIsNone(copy_result(receipt.replace("clock=pm-three-samples", "clock=tsc")))
+        self.assertIsNone(copy_result(receipt.replace("rows=96 edge=", "rows=80 edge=", 1)))
+        limited = copy_result(self.size_series(stop_phase=2, row_timing=True))
+        self.assertEqual(limited["status"], "BOUNDED")
+        self.assertEqual(limited["qualified_bytes"], [])
+        self.assertEqual(limited["guard_stop"]["bytes"], 98304)

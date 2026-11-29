@@ -93,11 +93,20 @@ static bool hsw_copy_target_valid(const struct hsw_vblank_mode *mode) {
            mode->fb_bytes == 768u * HSW_COPY_PITCH && mode->fb_bytes < 4096u * 4096u;
 }
 
+unsigned platform_haswell_vblank_passes(enum hsw_vblank_trial trial) {
+    if (trial == HSW_VBLANK_SERIES) return HSW_VBLANK_SERIES_PASSES;
+    if (trial == HSW_VBLANK_RETRY) return HSW_VBLANK_RETRY_PASSES;
+    return 2;
+}
+
 bool platform_haswell_vblank_prepare(enum hsw_vblank_trial trial) {
     bool ready = hsw_bind() && hsw_vblank_mode_read(&hsw_vblank_mode);
     if (trial != HSW_VBLANK_TIMING) {
         ready = ready && hsw_copy_target_valid(&hsw_vblank_mode);
-        if (trial == HSW_VBLANK_RETRY) {
+        if (trial == HSW_VBLANK_ROW_TIMING) {
+            console_printf("hsw-copy: v=5 state=%s width=256 first_rows=96 max_rows=96 step_rows=16 bottom=768 engine=rep-movsl clock=pm-three-samples budget_us=500 display_stores=0 ggtt_reads=0 ggtt_stores=0\n",
+                           ready ? "ready" : "refused");
+        } else if (trial == HSW_VBLANK_RETRY) {
             console_printf("hsw-copy: v=4 state=%s width=256 first_rows=80 max_rows=96 step_rows=16 bottom=768 engine=rep-movsl budget_us=500 display_stores=0 ggtt_reads=0 ggtt_stores=0\n",
                            ready ? "ready" : "refused");
         } else if (trial == HSW_VBLANK_SERIES) {
@@ -233,12 +242,13 @@ struct hsw_copy_sample {
     unsigned rows;
 };
 
-static bool hsw_copy_position(struct hsw_copy_position *position) {
-    position->before = timer_monotonic_us();
+static bool hsw_copy_position(struct hsw_copy_position *position, bool irq_clock, uint64_t lower_bound) {
+    position->before = lower_bound ? lower_bound :
+        irq_clock ? timer_monotonic_us_irq_disabled() : timer_monotonic_us();
     position->frame = resource_read(HSW_PIPEA_FRAME);
     uint32_t raw = resource_read(HSW_PIPEADSL);
     uint32_t frame_after = resource_read(HSW_PIPEA_FRAME);
-    position->after = timer_monotonic_us();
+    position->after = irq_clock ? timer_monotonic_us_irq_disabled() : timer_monotonic_us();
     uint32_t line = raw & 0xfffffu;
     position->line = (line + 1) % 800;
     return position->before && position->after >= position->before &&
@@ -331,12 +341,15 @@ static bool hsw_copy_blank(struct hsw_copy_position position, uint64_t edge, uns
 }
 
 static bool hsw_copy_burst(uint64_t pid, struct hsw_copy_position active,
-                           struct hsw_copy_sample *sample, const uint32_t *pixels, unsigned height, bool fast) {
+                           struct hsw_copy_sample *sample, const uint32_t *pixels,
+                           unsigned height, enum hsw_vblank_trial trial) {
     sample->edge = active.before;
     /* Build each pointer before taking the row's IRQ exclusion. The existing
      * exact framebuffer descriptor bounds both the pitch and the visible rows. */
     uintptr_t dest = hsw_vblank_mode.fb_va + (HSW_COPY_BOTTOM - height) * HSW_COPY_PITCH;
     const uint32_t *source = pixels;
+    bool irq_clock = trial == HSW_VBLANK_ROW_TIMING;
+    bool fast = trial == HSW_VBLANK_RETRY || irq_clock;
     for (unsigned row = 0; row < height; row++, dest += HSW_COPY_PITCH, source += HSW_COPY_WIDTH) {
         /* Only one 1 KiB row can be in flight. Reopen scheduling and obtain
          * fresh position/owner evidence before attempting any further row. */
@@ -345,7 +358,7 @@ static bool hsw_copy_burst(uint64_t pid, struct hsw_copy_position active,
         bool ready = (flags & (1u << 9)) && console_framebuffer_muted_by(pid) &&
                      resource_read(0x7f008) == 0xc0000018 &&
                      resource_read(0x70180) == 0x98004400 && !resource_read(0x701ac) &&
-                     hsw_copy_position(&start);
+                     hsw_copy_position(&start, irq_clock, 0);
         bool room = ready && hsw_copy_blank(start, sample->edge, HSW_COPY_START_LIMIT_US);
         if (ready && row) {
             ready = start.frame == sample->first.frame && start.line >= sample->last.line &&
@@ -365,7 +378,12 @@ static bool hsw_copy_burst(uint64_t pid, struct hsw_copy_position active,
         if (ready) {
             hsw_copy_row((volatile uint32_t *)dest, source, fast);
             sample->rows++;
-            ready = hsw_copy_position(&finish) && hsw_copy_blank(finish, sample->edge, HSW_COPY_DEADLINE_US) &&
+            /* With IRQs still held, the pre-store timestamp is a conservative
+             * lower bound on the fresh post-fence register triplet. The same
+             * read-duration check now covers the store and fence as well. */
+            uint64_t lower_bound = irq_clock ? start.after : 0;
+            ready = hsw_copy_position(&finish, irq_clock, lower_bound) &&
+                    hsw_copy_blank(finish, sample->edge, HSW_COPY_DEADLINE_US) &&
                     finish.frame == start.frame && finish.line >= start.line && finish.before >= start.after;
             sample->last = finish;
         }
@@ -376,11 +394,11 @@ static bool hsw_copy_burst(uint64_t pid, struct hsw_copy_position active,
 }
 
 enum hsw_vblank_copy_result platform_haswell_vblank_copy(unsigned phase, uint64_t pid, enum hsw_vblank_trial trial) {
-    bool fast = trial == HSW_VBLANK_RETRY;
-    bool series = trial == HSW_VBLANK_SERIES || fast;
-    unsigned phases = fast ? HSW_VBLANK_RETRY_PASSES : series ? HSW_VBLANK_SERIES_PASSES : 2;
+    bool series = trial >= HSW_VBLANK_SERIES;
+    unsigned phases = platform_haswell_vblank_passes(trial);
     if (trial == HSW_VBLANK_TIMING || !phase || phase > phases) return HSW_VBLANK_COPY_FAILED;
-    unsigned first = fast ? HSW_COPY_MAX_ROWS - HSW_COPY_STEP_ROWS : HSW_COPY_STEP_ROWS;
+    unsigned first = trial == HSW_VBLANK_ROW_TIMING ? HSW_COPY_MAX_ROWS :
+        trial == HSW_VBLANK_RETRY ? HSW_COPY_MAX_ROWS - HSW_COPY_STEP_ROWS : HSW_COPY_STEP_ROWS;
     unsigned height = first + (series ? (phase - 1) / 2 * HSW_COPY_STEP_ROWS : 0);
     static uint32_t pixels[HSW_COPY_MAX_ROWS * HSW_COPY_WIDTH];
     struct hsw_copy_sample samples[HSW_COPY_REPEATS] = {0};
@@ -404,7 +422,7 @@ enum hsw_vblank_copy_result platform_haswell_vblank_copy(unsigned phase, uint64_
     reason = "coverage";
     for (; polls < HSW_VBLANK_POLLS && copies < HSW_COPY_REPEATS; polls++) {
         struct hsw_copy_position position;
-        bool valid = hsw_copy_position(&position);
+        bool valid = hsw_copy_position(&position, false, 0);
         end = position.after;
         if (end < begin || end - begin >= HSW_VBLANK_LIMIT_US) break;
         if (!valid) {
@@ -422,7 +440,7 @@ enum hsw_vblank_copy_result platform_haswell_vblank_copy(unsigned phase, uint64_
             struct hsw_copy_sample *slot = &samples[copies];
             *slot = (struct hsw_copy_sample){0};
             attempts++;
-            if (hsw_copy_burst(pid, active, slot, pixels, height, fast)) {
+            if (hsw_copy_burst(pid, active, slot, pixels, height, trial)) {
                 copies++;
                 if (!series && copies == 1) {
                     blit = hsw_copy_wait_load(pid, slot->last.after, begin + HSW_VBLANK_LIMIT_US);
