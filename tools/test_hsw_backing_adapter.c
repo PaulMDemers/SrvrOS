@@ -478,7 +478,7 @@ static void reset_free_tests(void) {
 }
 
 static unsigned copy_rows, copy_late_at, copy_lose_at, copy_height, copy_delay_at;
-static unsigned copy_waits, copy_wakes, copy_irq_samples, copy_store_delay;
+static unsigned copy_waits, copy_wakes, copy_irq_samples, copy_store_delay, copy_row_cost;
 static unsigned copy_frame_before, copy_line_before, copy_rows_before, copy_gap_us;
 static bool copy_irqs, copy_skip_load, copy_late_load, copy_series, copy_fast;
 uint64_t timer_monotonic_us_irq_disabled(void) {
@@ -530,6 +530,7 @@ void platform_test_hsw_copy_row(volatile uint32_t *dest, const uint32_t *source,
  assert(test_vblank_frame_reads == copy_frame_before+2 && test_vblank_line_reads == copy_line_before+1);
  assert(source[0] != source[16] && fast == copy_fast);
  copy_rows++;
+ test_ticks += copy_row_cost;
  if (copy_rows == copy_late_at) test_ticks += copy_store_delay;
 }
 static void copy_setup(void) {
@@ -539,7 +540,7 @@ static void copy_setup(void) {
  copy_irqs=true;
  copy_rows=copy_late_at=copy_lose_at=copy_delay_at=0;
  copy_height=HSW_COPY_STEP_ROWS;
- copy_waits=copy_wakes=copy_irq_samples=0;
+ copy_waits=copy_wakes=copy_irq_samples=copy_row_cost=0;
  copy_store_delay=700;
  copy_gap_us=370;
  test_vblank_frame_reads=test_vblank_line_reads=0;
@@ -612,8 +613,21 @@ int main(int argc,char **argv) {
   copy_setup();copy_series=copy_fast=true;copy_height=96;test_vblank=7;copy_late_at=1;copy_store_delay=32;
   assert(platform_haswell_vblank_copy(1,7,HSW_VBLANK_SHARED_CLOCK)==HSW_VBLANK_COPY_FAILED && copy_rows == 1);
   assert(copy_irq_samples == 3 && copy_irqs);
+  for (unsigned phase = 1; phase <= 4; phase++) {
+   copy_setup();copy_series=copy_fast=true;test_vblank=7;
+   copy_height = phase <= 2 ? 112 : 128;
+   assert(platform_haswell_vblank_copy(phase,7,HSW_VBLANK_COPY_LARGE)==HSW_VBLANK_COPY_COMPLETE);
+   assert(copy_rows == copy_height * 3 && copy_irq_samples == 2 * copy_rows + 3);
+   assert(copy_waits == 1 && copy_wakes == 1 && copy_irqs);
+   assert(!hsw_vmm_maps && !forcewake_stores && !candidate_ptes);
+  }
+  copy_setup();copy_series=copy_fast=true;copy_height=128;test_vblank=7;copy_row_cost=2;
+  assert(platform_haswell_vblank_copy(4,7,HSW_VBLANK_COPY_LARGE)==HSW_VBLANK_COPY_LIMITED);
+  unsigned written = copy_rows;
+  assert(written > 1 && written < copy_height && copy_irqs && copy_wakes == 1);
+  assert(platform_haswell_vblank_copy(5,7,HSW_VBLANK_COPY_LARGE)==HSW_VBLANK_COPY_FAILED && copy_rows == written);
   assert(!hsw_vmm_maps && !forcewake_stores && !candidate_ptes);
-  puts("hsw-vblank-copy: PASS fresh scanout triplets, two PM reads per later row, 32 us pre/post guards, loaded 96 KiB and zero GGTT accesses");
+  puts("hsw-vblank-copy: PASS fresh scanout triplets, two PM reads per later row, 32 us pre/post guards, loaded 96/112/128 KiB and zero GGTT accesses");
   return 0;
  }
  if (argc == 2 && !strcmp(argv[1], "vblank")) {

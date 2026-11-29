@@ -250,6 +250,16 @@ active and slots 4096 and 16385 stayed untouched. The desktop exit,
 saved snapshot, Ubuntu return, offline USB check and installed recovery
 verified.
 
+The next PR567 trial starts at `fad477fc` and adds an opt-in pair of
+112 KiB passes followed by a pair of 128 KiB passes under the same
+desktop scroll workload. It changes only the Haswell diagnostic's copy
+sizes, profile plumbing and receipt validation. The timing, ownership
+and scanout checks carry forward, with Pipe A active and slots 4096 and
+16385 protected. Main `b062ba18` and Broadwell PR301 at `489d0eca` were
+reviewed. The test uses the prior Haswell branch baseline and has no
+Broadwell dependency. Next checkpoint is the exact-stage VM rehearsal
+and one-shot native boot.
+
 Branch `device/macbookair6-1/tearfree` starts at main `dc4a48d3`.
 The live Ubuntu inventory reports Haswell `8086:0a26` revision 09,
 Apple subsystem `106b:011a`, and one connected 1366×768 eDP panel under

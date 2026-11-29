@@ -76,13 +76,16 @@ static bool hsw_vblank_mode_matches(const struct hsw_vblank_mode *mode) {
 #define HSW_COPY_STEP_ROWS 16u
 #define HSW_COPY_BOTTOM 768u
 #define HSW_COPY_MAX_ROWS (HSW_COPY_STEP_ROWS * (HSW_VBLANK_SERIES_PASSES / 2))
+#define HSW_COPY_LARGE_PASSES 4u
+#define HSW_COPY_LARGE_FIRST_ROWS (HSW_COPY_MAX_ROWS + HSW_COPY_STEP_ROWS)
+#define HSW_COPY_LARGE_MAX_ROWS (HSW_COPY_MAX_ROWS + HSW_COPY_STEP_ROWS * (HSW_COPY_LARGE_PASSES / 2))
 #define HSW_COPY_PITCH 5632u
 #define HSW_COPY_DEADLINE_US 500u
 #define HSW_COPY_START_LIMIT_US 400u
 #define HSW_COPY_EDGE_US 128u
 #define HSW_COPY_READ_US 32u
 #define HSW_COPY_REPEATS 3u
-_Static_assert(HSW_COPY_MAX_ROWS <= HSW_COPY_BOTTOM && HSW_COPY_WIDTH * 4u <= HSW_COPY_PITCH,
+_Static_assert(HSW_COPY_LARGE_MAX_ROWS <= HSW_COPY_BOTTOM && HSW_COPY_WIDTH * 4u <= HSW_COPY_PITCH,
                "copy series must fit in the inherited framebuffer");
 
 static bool hsw_copy_target_valid(const struct hsw_vblank_mode *mode) {
@@ -96,6 +99,7 @@ static bool hsw_copy_target_valid(const struct hsw_vblank_mode *mode) {
 unsigned platform_haswell_vblank_passes(enum hsw_vblank_trial trial) {
     if (trial == HSW_VBLANK_SERIES) return HSW_VBLANK_SERIES_PASSES;
     if (trial == HSW_VBLANK_RETRY) return HSW_VBLANK_RETRY_PASSES;
+    if (trial == HSW_VBLANK_COPY_LARGE) return HSW_COPY_LARGE_PASSES;
     return 2;
 }
 
@@ -103,7 +107,11 @@ bool platform_haswell_vblank_prepare(enum hsw_vblank_trial trial) {
     bool ready = hsw_bind() && hsw_vblank_mode_read(&hsw_vblank_mode);
     if (trial != HSW_VBLANK_TIMING) {
         ready = ready && hsw_copy_target_valid(&hsw_vblank_mode);
-        if (trial == HSW_VBLANK_SHARED_CLOCK) {
+        if (trial == HSW_VBLANK_COPY_LARGE) {
+            console_printf("hsw-copy: v=7 state=%s width=256 first_rows=%u max_rows=%u step_rows=16 bottom=768 engine=rep-movsl clock=pm-shared-brackets budget_us=500 display_stores=0 ggtt_reads=0 ggtt_stores=0\n",
+                           ready ? "ready" : "refused", (uint64_t)HSW_COPY_LARGE_FIRST_ROWS,
+                           (uint64_t)HSW_COPY_LARGE_MAX_ROWS);
+        } else if (trial == HSW_VBLANK_SHARED_CLOCK) {
             console_printf("hsw-copy: v=6 state=%s width=256 first_rows=96 max_rows=96 step_rows=16 bottom=768 engine=rep-movsl clock=pm-shared-brackets budget_us=500 display_stores=0 ggtt_reads=0 ggtt_stores=0\n",
                            ready ? "ready" : "refused");
         } else if (trial == HSW_VBLANK_ROW_TIMING) {
@@ -351,7 +359,7 @@ static bool hsw_copy_burst(uint64_t pid, struct hsw_copy_position active,
      * exact framebuffer descriptor bounds both the pitch and the visible rows. */
     uintptr_t dest = hsw_vblank_mode.fb_va + (HSW_COPY_BOTTOM - height) * HSW_COPY_PITCH;
     const uint32_t *source = pixels;
-    bool shared_clock = trial == HSW_VBLANK_SHARED_CLOCK;
+    bool shared_clock = trial >= HSW_VBLANK_SHARED_CLOCK;
     bool irq_clock = trial >= HSW_VBLANK_ROW_TIMING;
     bool fast = trial == HSW_VBLANK_RETRY || irq_clock;
     for (unsigned row = 0; row < height; row++, dest += HSW_COPY_PITCH, source += HSW_COPY_WIDTH) {
@@ -405,10 +413,11 @@ enum hsw_vblank_copy_result platform_haswell_vblank_copy(unsigned phase, uint64_
     bool series = trial >= HSW_VBLANK_SERIES;
     unsigned phases = platform_haswell_vblank_passes(trial);
     if (trial == HSW_VBLANK_TIMING || !phase || phase > phases) return HSW_VBLANK_COPY_FAILED;
-    unsigned first = trial >= HSW_VBLANK_ROW_TIMING ? HSW_COPY_MAX_ROWS :
+    unsigned first = trial == HSW_VBLANK_COPY_LARGE ? HSW_COPY_LARGE_FIRST_ROWS :
+        trial >= HSW_VBLANK_ROW_TIMING ? HSW_COPY_MAX_ROWS :
         trial == HSW_VBLANK_RETRY ? HSW_COPY_MAX_ROWS - HSW_COPY_STEP_ROWS : HSW_COPY_STEP_ROWS;
     unsigned height = first + (series ? (phase - 1) / 2 * HSW_COPY_STEP_ROWS : 0);
-    static uint32_t pixels[HSW_COPY_MAX_ROWS * HSW_COPY_WIDTH];
+    static uint32_t pixels[HSW_COPY_LARGE_MAX_ROWS * HSW_COPY_WIDTH];
     struct hsw_copy_sample samples[HSW_COPY_REPEATS] = {0};
     struct hsw_copy_position active = {0};
     unsigned polls = 0, copies = 0, attempts = 0;

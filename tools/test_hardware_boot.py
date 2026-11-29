@@ -972,6 +972,12 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(boot.limine_config(release, shared_clock),
                          config.replace("hsw-vblank=read-only", "hsw-vblank=shared-clock"))
         self.assertIn(boot.HSW_EFI_FILE, boot.payload_files(shared_clock))
+        large_copy = boot.HSW_VBLANK_LARGE_COPY_PROFILE + "laptop-probe-6ada85bb-auto-return"
+        self.assertEqual(boot.limine_config(release, large_copy),
+                         config.replace("hsw-vblank=read-only", "hsw-vblank=copy-large"))
+        self.assertIn(boot.HSW_EFI_FILE, boot.payload_files(large_copy))
+        with self.assertRaises(ValueError):
+            boot.limine_config(release, large_copy.removesuffix("-auto-return"))
         with self.assertRaises(ValueError):
             boot.limine_config(release, shared_clock.removesuffix("-auto-return"))
         with self.assertRaises(ValueError):
@@ -994,7 +1000,8 @@ class InstallTests(unittest.TestCase):
             (build / "userspace" / (name + ".elf")).write_bytes(elf)
         for mode, profile in [("retry", boot.HSW_VBLANK_RETRY_PROFILE),
                               ("row-timing", boot.HSW_VBLANK_ROW_TIMING_PROFILE),
-                              ("shared-clock", boot.HSW_VBLANK_SHARED_CLOCK_PROFILE)]:
+                              ("shared-clock", boot.HSW_VBLANK_SHARED_CLOCK_PROFILE),
+                              ("copy-large", boot.HSW_VBLANK_LARGE_COPY_PROFILE)]:
             with self.subTest(mode=mode), patch.object(boot, "ROOT", self.root), patch.object(
                     boot.subprocess, "check_output", side_effect=["test-revision\n", ""]):
                 release = boot.stage(laptop_probe_volume="6ada85bb", haswell_vblank=mode)

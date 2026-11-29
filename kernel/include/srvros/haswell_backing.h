@@ -54,7 +54,7 @@ bool platform_haswell_backing_run(bool cpu_control,bool linux_fences,bool candid
 #define HSW_VBLANK_RETRY_PASSES 4u
 enum hsw_vblank_trial {
     HSW_VBLANK_TIMING, HSW_VBLANK_COPY, HSW_VBLANK_SERIES, HSW_VBLANK_RETRY,
-    HSW_VBLANK_ROW_TIMING, HSW_VBLANK_SHARED_CLOCK
+    HSW_VBLANK_ROW_TIMING, HSW_VBLANK_SHARED_CLOCK, HSW_VBLANK_COPY_LARGE
 };
 unsigned platform_haswell_vblank_passes(enum hsw_vblank_trial trial);
 enum hsw_vblank_copy_result { HSW_VBLANK_COPY_FAILED, HSW_VBLANK_COPY_COMPLETE, HSW_VBLANK_COPY_LIMITED };

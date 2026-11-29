@@ -1927,3 +1927,19 @@ display programming writes and zero GGTT reads or writes, leaving
 slots 4096 and 16385 untouched. The desktop exited cleanly after 99
 frames. The exit snapshot replay, Ubuntu return, offline USB check and
 installed recovery verified.
+
+###### 112 and 128 KiB under desktop load
+
+The v7 `--haswell-vblank-copy-large` profile runs two 112 KiB passes
+followed by two 128 KiB passes at the four late-session scroll offsets
+used by the earlier size retry. Each pass requires a matched completed
+desktop upload and three full copies in distinct vblanks. The first
+guarded stop ends the series and the receipt preserves any completed
+size pair.
+
+The probe reuses the v6 row transfer and PM-clock checks with the same
+100 ms pass, 65,536-poll, 400 µs row-start, 500 µs completion and 32 µs
+bracket limits. It uses the inherited framebuffer mapping below slot
+4096. Active Pipe A, scanline and framebuffer ownership checks apply
+throughout. The probe issues zero display programming writes and zero
+GGTT reads or writes, keeping slots 4096 and 16385 untouched.

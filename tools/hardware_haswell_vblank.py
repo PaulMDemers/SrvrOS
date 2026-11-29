@@ -139,11 +139,16 @@ def copy_result(text):
             r"engine=rep-movsl clock=pm-shared-brackets budget_us=500 display_stores=0 ggtt_reads=0 ggtt_stores=0",
             header[0])
     if not match:
+        match = re.fullmatch(
+            r"hsw-copy: v=(7) state=(ready|refused) width=256 first_rows=112 max_rows=128 step_rows=16 bottom=768 "
+            r"engine=rep-movsl clock=pm-shared-brackets budget_us=500 display_stores=0 ggtt_reads=0 ggtt_stores=0",
+            header[0])
+    if not match:
         return None
     version, state = int(match[1]), match[2]
     series = version >= 3
-    max_passes = {3: 12, 4: 4}.get(version, 2)
-    first_bytes = {4: 81920, 5: 98304, 6: 98304}.get(version, 16384)
+    max_passes = {3: 12, 4: 4, 7: 4}.get(version, 2)
+    first_bytes = {4: 80 * 1024, 5: 96 * 1024, 6: 96 * 1024, 7: 112 * 1024}.get(version, 16 * 1024)
     passes = [line for line in lines if line.startswith("hsw-copy-pass: ")]
     bursts = [line for line in lines if line.startswith("hsw-copy-burst: ")]
     overlaps = [line for line in lines if line.startswith("hsw-copy-overlap: ")]

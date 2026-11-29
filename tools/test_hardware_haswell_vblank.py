@@ -118,8 +118,11 @@ class HaswellCopyTests(unittest.TestCase):
                          "INCOMPLETE")
         self.assertIsNone(copy_result(receipt.replace("blit_us=702500", "blit_us=0")))
 
-    def size_series(self, stop_phase=None, retry=False, row_timing=False):
-        if row_timing:
+    def size_series(self, stop_phase=None, retry=False, row_timing=False, large_copy=False):
+        if large_copy:
+            header = ("hsw-copy: v=7 state=ready width=256 first_rows=112 max_rows=128 step_rows=16 bottom=768 "
+                      "engine=rep-movsl clock=pm-shared-brackets")
+        elif row_timing:
             header = ("hsw-copy: v=5 state=ready width=256 first_rows=96 max_rows=96 step_rows=16 bottom=768 "
                       "engine=rep-movsl clock=pm-three-samples")
         elif retry:
@@ -128,11 +131,12 @@ class HaswellCopyTests(unittest.TestCase):
         else:
             header = "hsw-copy: v=3 state=ready width=256 max_rows=96 step_rows=16 bottom=768"
         rows = [header + " budget_us=500 display_stores=0 ggtt_reads=0 ggtt_stores=0"]
-        phases = stop_phase or (2 if row_timing else 4 if retry else 12)
+        phases = stop_phase or (2 if row_timing else 4 if retry or large_copy else 12)
         loads_per_pass = 5 if row_timing else 3
+        first_height = 112 if large_copy else 96 if row_timing else 80 if retry else 16
         for phase in range(1, phases + 1):
             base = phase * 120000
-            height = (96 if row_timing else 80 if retry else 16) + 16 * ((phase - 1) // 2)
+            height = first_height + 16 * ((phase - 1) // 2)
             stopped = phase == stop_phase
             rows.append(f"hsw-copy-pass: phase={phase} reason={'row-budget' if stopped else 'none'} "
                         f"begin={base} end={base+55000} polls=11000 attempts={1 if stopped else 3} "
@@ -187,6 +191,20 @@ class HaswellCopyTests(unittest.TestCase):
         self.assertEqual(limited["qualified_bytes"], [81920])
         self.assertEqual(limited["guard_stop"]["bytes"], 98304)
         self.assertEqual(limited["guard_stop"]["written_bytes"], 97280)
+
+    def test_large_copy_qualifies_only_complete_loaded_size_pairs(self):
+        receipt = self.size_series(large_copy=True)
+        result = copy_result(receipt)
+        self.assertEqual(result["status"], "QUALIFIED")
+        self.assertEqual(result["qualified_bytes"], [112 * 1024, 128 * 1024])
+        self.assertIsNone(copy_result(receipt.replace("rows=128 edge=", "rows=112 edge=", 1)))
+        self.assertIsNone(copy_result(receipt.replace("end=125250", "end=125501", 1)))
+        self.assertIsNone(copy_result(receipt.replace("ggtt_reads=0", "ggtt_reads=1")))
+        limited = copy_result(self.size_series(stop_phase=4, large_copy=True))
+        self.assertEqual(limited["status"], "BOUNDED")
+        self.assertEqual(limited["qualified_bytes"], [112 * 1024])
+        self.assertEqual(limited["guard_stop"]["bytes"], 128 * 1024)
+        self.assertEqual(limited["guard_stop"]["written_bytes"], 127 * 1024)
 
     def test_row_timing_requires_two_loaded_96_kib_passes_and_the_pm_clock(self):
         receipt = self.size_series(row_timing=True)
