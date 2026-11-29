@@ -1991,6 +1991,25 @@ verified Ubuntu recovery and a clean workspace with 762 preexisting
 files. The run record and ASUS captures for this cold boot are under
 `build/bringup/pro112-rtl8822bu-auth-rx-repeat`.
 
+Repeat session `session-000661671d0961c7-00` received the directed Auth
+reply with status 0 after the radio ACK. ASUS logged Auth and association
+with status 0, authorized the Netgear and reported zero decrypt failures
+in the associated samples. Both taps captured the complete DHCP exchange,
+ARP, DNS, TCP and HTTP with no capture drops. SrvrOS completed WPA2,
+received HTTP 200 and sent Leave. All three adapters enumerated on the
+hub. Each station transmit checkpoint had four 32 KiB receives queued.
+The corrected collector verified the stopped cursor after one wrap,
+with all 85 submissions complete and none pending. The exit log and
+independent journal were saved, Ubuntu returned through the default
+entry, and the clean workspace retained all 762 earlier files. The
+verified local archive `evidence-2b90a0522f8b49fc` contains both logs,
+including both router packet captures and its Auth events.
+
+This is the second consecutive cold pass with the Auth diagnostics and
+the same guest runtime. The earlier missing-reply cause remains open.
+Netgear System Connect/Disconnect, same-boot reconnect and replug
+recovery are still unverified.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
