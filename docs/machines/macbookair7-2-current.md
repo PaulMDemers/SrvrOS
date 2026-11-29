@@ -2034,6 +2034,13 @@ requester return. It keeps the original range loan and display pin through
 all three checks. It performs no framebuffer or PTE stores and retains the
 loan on uncertain drain or return. The two 10 ms windows are unchanged.
 
+Commit `4d72d538a` passed all 226 Q35 mapping cases, including 14 new
+full-buffer cases. The cases cover a short reservation, the captured Air
+traffic state, missing or lost ownership, missing L3 completion, original
+and candidate fetch-tail changes, an expired hold and a replaced loan.
+All 41 host eDP cases and 447 transfer cases passed. The transfer cases
+also passed under ASan and UBSan.
+
 The last USB receipt, `371d1e731fa97a53`, still shows the original scanout
 pinned, open GPU requesters and zero grants in the EFI handoff. The
 full-buffer verifier still needs a native owner able to request and hold
