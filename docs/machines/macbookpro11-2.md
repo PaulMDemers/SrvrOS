@@ -1941,6 +1941,30 @@ and an accepted Auth reply. The full IP fixture and all five exact-image
 rehearsals passed. Ubuntu recovery and 760 existing workspace files were
 verified. The cold handoff is `build/bringup/pro112-rtl8822bu-auth-rx-boundary`.
 
+Cold session `session-00066166ec1a3b55-00` received one directed Auth
+reply with status 0 and no bad-FCS Auth frames after the firmware reported
+a radio ACK. ASUS logged Auth and association with status 0, authorized
+the station, and recorded eight successful decryptions and zero failures
+in the last associated sample. Both router taps saw DHCP Discover,
+Offer, Request and ACK, then ARP, DNS and HTTP 200, with zero drops.
+SrvrOS completed WPA2, the same IP exchange and Leave with all three
+adapters on the hub and four 32 KiB receive requests queued at each
+station transmit checkpoint. The native stop verified zero pending
+receives and matching cursors after all 69 submissions completed. The
+legacy collector's stop and discovery booleans are false for this
+receipt because its stop predicate assumes DCS 1. The native stop checked
+DCS 0 after one ring lap, and the passive receipt recorded the target
+beacon. The exit log and independent journal agreed, Ubuntu returned,
+and all 760 existing workspace files were intact. Both sides' raw logs
+are archived locally in `evidence-a21d70d5d8211eb7`.
+
+This run established the expected sequence from radio ACK to AP
+authentication and receipt of the reply in SrvrOS. The earlier
+ACK-without-reply did not recur, so the timeout-only ring and filter
+diagnostics still need a failing cold sample. Those diagnostics and the
+router's wireless events can narrow the failing stage. The router's
+Ethernet-level captures do not contain raw 802.11 management frames.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
