@@ -1315,7 +1315,27 @@ The early-control comparison is installed with recovery `74da74e0b57afbb8`
 verified and a fresh journal bound to the exact image. The pre-boot
 workspace baseline covers 728 files. The local run record tracks the
 one-shot and the separate USB completion and firmware drain receipts.
-The physical result is pending.
+
+The cold run of `6fe2d9bb83ce3cb5` completed the 80-byte PHYDM Info OUT
+on DCI 10 at ring index 42 (`0x6c42a0`) before station setup, with MAC TX
+disabled and TX pause held. xHCI returned completion code 1 and zero
+residue. The firmware write and read cursors both advanced from
+`0x3fa40` to `0x3fa60`, confirming the command drained. The previous
+late control timed out at the same descriptor address with a different
+empty firmware queue cursor (`0x3fa00`). The ring position can carry the
+command successfully. The comparison leaves the relevant setup change
+and the source of the late OUT stall unresolved.
+
+After receiving a Demers2.4 beacon, the first 78-byte Auth OUT on the
+same endpoint at index 43 (`0x6c42b0`) had no completion event in
+250,004 µs. Stop reported code 26, 78 bytes of residue and dequeue
+`0x6c42b1`. No Auth reply, association or WPA2 exchange was observed.
+All three adapters enumerated on the hub, and four 32 KiB receives were
+pending at control submission and at Auth. Endpoint retirement and the
+return to Ubuntu completed. The workspace exit and all seven journal
+checkpoints survived, and both sources agreed on the control and Auth
+receipts. All 728 previous workspace files matched. The private
+evidence archive is `evidence-6fe2d9bb83ce3cb5`.
 
 #### RTL8188CUS identity checkpoint
 
