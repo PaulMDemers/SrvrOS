@@ -27,11 +27,16 @@ enum bcm4331_probe_result bcm4331_probe(enum bcm4331_probe_mode mode);
 bool bcm4331_desktop_configured(void);
 enum bcm4331_desktop_trial {
     BCM4331_DESKTOP_NORMAL, BCM4331_DESKTOP_SETTINGS, BCM4331_DESKTOP_SIGNAL_LOSS,
-    BCM4331_DESKTOP_LOCAL_GAP, BCM4331_DESKTOP_RANGE, BCM4331_DESKTOP_STARTUP,
+    BCM4331_DESKTOP_LOCAL_GAP, BCM4331_DESKTOP_RANGE, BCM4331_DESKTOP_STARTUP, BCM4331_DESKTOP_LID,
 };
-bool bcm4331_desktop_start(enum bcm4331_desktop_trial trial);
+bool bcm4331_desktop_start(enum bcm4331_desktop_trial trial, bool lid_resume);
 void bcm4331_desktop_begin_automatic_trial(void);
 bool bcm4331_desktop_finish(bool *retired);
 bool bcm4331_desktop_fence(void);
+struct pci_device;
+const struct pci_device *bcm4331_desktop_s3_device(void);
+bool bcm4331_desktop_s3_pause(void);
+void bcm4331_desktop_s3_resume(bool woke, bool routed);
+bool bcm4331_desktop_s3_verified(unsigned cycles);
 
 #endif

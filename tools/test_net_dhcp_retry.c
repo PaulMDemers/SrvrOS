@@ -202,7 +202,18 @@ static void managed_wired(const struct net_device_ops *ops) {
         assert(tcp_connections[0].reset && tcp_connections[0].refs == 1 && listeners[0].used && udp_sockets[0].used);
     }
     assert(net_managed_link_down(ops, true) && !worker_started);
-    puts("net-managed-wired: PASS no-carrier startup, four fresh leases, link cleanup and resident worker");
+    struct net_device_ops wrong = *ops;
+    wrong.context = NULL;
+    assert(!net_managed_worker_resume(&wrong) && !worker_started);
+    for (unsigned wake = 0; wake < 2; wake++) {
+        assert(net_managed_worker_resume(ops) && worker_started && !local_ip);
+        assert(!net_managed_worker_resume(ops));
+        reset(NORMAL);
+        set_local_ip_bytes((const uint8_t[4]){0});
+        assert(net_dhcp_request_discover_retry(&guard) == 0x0a00020f);
+        assert(net_managed_link_down(ops, true) && !worker_started && !dhcp_configured && !local_ip);
+    }
+    puts("net-managed-wired: PASS no-carrier startup, fresh leases, link cleanup and two worker resumes");
 }
 #endif
 struct configuration {

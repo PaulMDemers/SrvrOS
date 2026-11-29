@@ -16,7 +16,8 @@ bool s3_q35_fixture(void *rsdp, const struct limine_memmap_response *map);
 bool s3_pro81_preflight(const struct limine_memmap_response *map);
 bool s3_pro81_mode_roundtrip(void);
 bool s3_pro81_lid_sleep(void *rsdp, const struct limine_memmap_response *map, const char *release,
-    bool (*checkpoint_and_retire)(void *), void *context, bool *usb_safe);
+    bool (*checkpoint_and_retire)(void *), void *context, bool *usb_safe, bool *woke,
+    void (*pci_trace)(const char *phase));
 void s3_pro81_lid_rtc_usb_ready(void);
 void s3_pro81_lid_rtc_finish(void);
 int s3_desktop_lid_poll(void);

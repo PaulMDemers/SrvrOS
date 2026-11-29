@@ -1,6 +1,6 @@
 # MacBookPro8,1 bring-up record
 
-Updated November 28, 2026. State **Native console output, EHCI enumeration
+Updated November 29, 2026. State **Native console output, EHCI enumeration
 of the built-in topcase and workspace flash drive, and return to Ubuntu
 verified. Both controllers completed their scans and released DMA in the
 enumeration trial. The operator verified built-in keyboard input, command
@@ -13,7 +13,9 @@ malformed frames. The earlier malformed frame remains unexplained. The
 BCM4331 native trials verified channel 10 radio initialization, beacons,
 association, WPA2-PSK/CCMP, DHCP, and same-boot disconnect and reconnect
 with gateway traffic on `Demers2.4`. The native desktop then verified
-Connect, Disconnect, and reconnect from Settings with both USB reports.**
+Connect, Disconnect, and reconnect from Settings with both USB reports.
+The regular desktop passed two consecutive lid suspend/resume cycles in
+one session with networking inactive.**
 
 ## Identity and baseline
 
@@ -1434,6 +1436,241 @@ Both flash reports matched their archived copies byte for byte.
 The offline allocation check passed for 301 files with zero errors
 and preserved the existing user files. Ubuntu returned through the
 one-shot boot path.
+
+The regular-session lid work starts from merge `69a88264` (PR #571).
+It moves the MacBookPro8,1 lid check into the ordinary compositor loop
+and reuses the qualified firmware, display, and EHCI resume paths. AML
+opens only after a qualified lid close. The first native session check
+uses the RAM desktop with networking inactive. Open workspace files,
+busy storage, and other PCI bus masters defer sleep. The startup and
+final reports stay bound to the designated flash workspace.
+
+The first regular-desktop run `45ce5cd9f08a7e04` armed the lid check
+and received the close event. The open Text window and both inputs
+stayed usable. The sleep gate refused the firmware-managed Intel MEI
+function `8086:1c3a` at `00:16.0`, so no S3 transition occurred.
+Both reports matched their archives and allocation passed for 303
+files. The retry leaves the exact captured MEI function under firmware
+control and logs every other PCI endpoint that prevents sleep.
+
+Retry `aa1e59266915857a` found firmware bus mastering still enabled on
+UHCI, SATA, networking, SDXC, FireWire, and Thunderbolt, even though
+the RAM desktop initialized none of those drivers. Both reports saved
+and allocation passed for 305 files. The next candidate captures PCI
+command state before driver startup. It defers sleep for a registered
+network provider, an xHCI controller, or new endpoint bus mastering.
+The existing S3 path continues to retire the EHCI devices it owns.
+
+Release `aca3a6745b367cf0` completed one lid-triggered S3 cycle in the
+regular desktop. Scanout, timer delivery, keyboard, trackpad, and USB
+recovery passed in the same Text session. A second close deferred
+because configuration reads for several firmware-only PCI functions
+returned all ones after wake. Both reports matched their archives and
+allocation passed for 307 files. The repeat-cycle candidate recognizes
+the absent function only after a verified wake and only when both PCI
+identity and command read back as all ones.
+
+The repeat-cycle build `5f269dbe7dd75bdb` armed the lid check and
+drew the Text checklist. The 150-second window ended with zero lid
+closes and zero keyboard or trackpad reports. This boot did not
+exercise the repeat-cycle change. Both flash reports matched their
+archives and allocation passed for 309 files.
+
+The attended retest `0e49cddf9c9964fe` recovered the regular desktop
+after the first lid wake. The second close passed PCI admission and
+captured the restored scanout, then the Apple AML namespace refused
+to open. The adapter had retained its one-run-per-boot guard after
+clean shutdown of the first session. Both reports matched their
+archives, and allocation passed for 311 files. The retry will qualify
+reopening the namespace after complete cleanup.
+
+Release `99ed4664d3ae919e` at `905dc23e` passed two lid-triggered S3
+cycles in the same regular Text session with networking inactive. Both
+reopens reached the wake vector, completed Apple `_WAK`, and rearmed the
+AML adapter after cleanup. The panel, timer interrupts, built-in keyboard
+and trackpad, and USB workspace recovered. Text accepted the keyboard
+checklist and the required pointer clicks. Both flash reports matched
+their archived copies, and offline exFAT allocation passed for 313 files
+with existing files preserved. The one-shot returned to Ubuntu. Sleep
+with an active network provider remains deferred pending device quiesce
+and resume support.
+
+### Network resume, camera, and SDXC follow-up
+
+This block starts on `caabd0f1` with `origin/main` at `69a88264`. The
+open graphics, login, shared-memory and export PRs do not overlap the
+MacBook Ethernet, Wi-Fi, SD host or EHCI discovery paths. First qualify
+the BCM57765 worker and PCI DMA handoff before and after desktop S3.
+BCM4331 needs a separate radio and association handoff. Keep the current
+probe guards and collect the two flash reports for each native test.
+
+Ubuntu binds the internal SDXC function `02:00.1`, `14e4:16bc` revision
+`10`, subsystem `14e4:0000`, to `sdhci-pci`. BAR0 is a 64 KiB memory
+window and Ubuntu registers `mmc0`. The slot was empty during this
+inventory. Start with a read-only, model-gated host register snapshot.
+Card initialization and a read comparison need an inserted card.
+
+Native probe `dcb9f4754ac2454e` returned `CAPTURED`. It read BAR0
+`0xa0420000`, capabilities `0x176ec8b0 / 0x03002177`, host version
+`0x1502` and two matching present-state samples with the slot empty.
+It retired the mapping, preserved PCI command bits, and issued zero
+register writes and card commands. Ubuntu returned and verified both
+flash reports, all existing files and the 315-file exFAT allocation.
+
+Apple lists a built-in FaceTime HD camera for this model family. The
+original Ubuntu inventory and the current boot both lack a USB video
+device, and the current boot has no V4L2 node. The regular lid trial
+also saw neither a camera nor a third connected device on the internal
+three-port hub while enumerating the topcase. Camera scope starts with
+enumeration on this unit. [Apple specifications](https://support.apple.com/en-gb/112600)
+
+The explicit Ethernet lid trial keeps the existing BCM57765 registry
+entry, parks packet processing, and verifies ring and PCI DMA
+quiescence before S3. On wake it checks the same PCI function and
+BAR, rebuilds the rings, restarts the worker, and requires a new
+DHCP lease and gateway echo. The checkpoint is two successive wakes
+in the same desktop, with an echo before sleep and after each wake.
+Both flash reports remain required even when network recovery fails.
+
+Native release `31419e23abe5cbf7` at `ac2f717e` reached the gateway
+before sleep, parked the Ethernet worker and verified that PCI bus
+mastering was off. Opening the lid resumed through the S3 wake vector
+and restored the panel, interrupts, topcase and USB in the same Text
+session. The keyboard and pointer checks passed. BCM57765 configuration
+reads for command, PM and BAR0 all returned ones after wake. The driver
+refused to access its MMIO, retained the DMA buffers and deferred the
+second lid cycle. The run is `INCOMPLETE`. Ubuntu returned and verified
+both reports, RTC restoration and the 317-file exFAT allocation with all
+existing files preserved. Ubuntu's PCI topology places Ethernet and
+SDXC behind `00:1c.0`, and Wi-Fi behind `00:1c.1`.
+The follow-up records both root ports and their endpoints before S3,
+at the wake vector, and before and after Apple `_WAK`. The reads cover
+device identity, bus numbers, apertures, power and link state. This
+can distinguish loss of configuration routing from a disabled link.
+
+Native trace `c3e5f03605d2c16c` at `801622e8` found the loss at the
+first wake-vector checkpoint. The root ports at `00:1c.0` and `00:1c.1`
+still identified correctly in D0, with active links. Their command and
+bus-number registers had cleared and their memory windows had lost the
+pre-sleep values. Ethernet, SDXC and Wi-Fi downstream configuration reads
+returned all ones. `_WAK` completed and the state was unchanged. The
+next recovery step is to restore the captured root-port routing with
+downstream DMA fenced, then verify endpoint identity before driver
+resume. The same desktop recovered after one wake, but Ethernet did
+not resume and the second cycle deferred. Both reports matched their
+archives and the 319-file exFAT allocation check passed.
+
+The routing recovery block starts at `2c127c8f` on `origin/main`
+`69a88264`. The inspected open graphics, login, shared-memory and export
+PRs do not touch this path. Scope is the MacBook wired S3 trial and its
+two captured PCIe root ports. Snapshot each bridge's routing and the
+BCM57765 BARs after the worker and DMA stop. On wake, verify both links,
+restore routing with forwarding disabled, fence downstream functions,
+and reopen forwarding before restarting Ethernet. The native checkpoint
+requires two new DHCP leases and gateway replies after two lid wakes,
+with both flash reports and the Ubuntu recovery path verified.
+
+Native release `c1f68a2ad2978adc` at `d1aa1258` restored both bridges
+and recovered configuration access to Ethernet, SDXC and Wi-Fi after
+the first wake. Ethernet BAR and command readbacks passed with DMA
+still fenced. The NIC restart reached station-address programming,
+then refused before the worker could get a DHCP lease. The pre-sleep
+SRAM signature was absent on wake. The retry restores the captured
+BCM57765 host-control settings before SRAM access, programs the
+station address already bound to the provider, and records separate
+ring, command and RX mailbox checks. Linux's `tg3` also restores its
+host-control settings before accessing controller state after reset.
+[Linux controller recovery](https://github.com/torvalds/linux/blob/master/drivers/net/ethernet/broadcom/tg3.c)
+
+The first desktop wake resumed the same session. The second close
+deferred because Ethernet was offline. Both flash reports matched
+their archives, Ubuntu returned, and the 321-file exFAT check passed.
+
+Native release `8c23218b219f7543` at `17727bc7` completed two lid S3
+wakes in one Text session. Both wakes restored the two PCIe routes
+and BCM57765 host control from `0xf1000000` to `0xf100009a`. The SRAM
+signature became readable again, the retained station address and DMA
+rings verified, and gigabit full-duplex carrier returned. Fresh DHCP
+leases 2 and 3 each produced a gateway reply after their respective
+wakes. Exit released NIC DMA and read back bus mastering off, with 15
+TX completions, 20 RX completions and zero drops. This verifies wired
+Ethernet recovery for the two-cycle trial. The overall checklist
+remains `INCOMPLETE` because no keyboard reports were recorded. Display,
+pointer movement and clicks, and USB recovered. Both flash reports
+matched their archives byte for byte, all existing files were preserved,
+the 323-file exFAT check passed, and Ubuntu returned with its RTC alarm
+restored.
+
+The Wi-Fi resume block starts at `fba13c5d` on integration baseline
+`69a88264`. The open graphics, login, shared-memory and export PRs do
+not touch the MacBook radio or its desktop lid path. Scope is the
+explicit BCM4331 lid trial, verified PCIe routing, D11/DMA retirement,
+fresh WPA2/DHCP and gateway checks, and a keyboard receipt after each
+wake. The trial uses the existing Demers2.4 assets and two flash reports.
+
+Native release `3ce3227ec2f84bc3` at `98dff475` received a Demers2.4
+beacon at startup, then failed association with one transmitted frame
+and no acknowledgement. WPA2 and DHCP did not start. Both lid closes
+deferred and the desktop recorded zero S3 cycles. The keyboard and
+pointer worked in the running desktop. The 150-second checklist
+timeout saved the final report and rebooted to Ubuntu. Both flash
+reports matched their archives, the 325-file exFAT check passed, and
+the credential-free recovery payload was restored.
+
+The retry uses the same 18-second post-checkpoint connection delay as
+the accepted Wi-Fi cold-boot recipe. It logs the beacon, authentication
+and TX status for each association attempt and cues lid closure only
+when Wi-Fi is verified.
+
+Native retry `e5cad664ac1595cc` at `6de0f9a9` associated with
+Demers2.4, completed WPA2, accepted a DHCP ACK, and received all 14
+gateway replies before any lid close. The desktop opened Text and
+timed out with zero recorded lid cycles and zero keyboard or pointer
+reports. This verified startup connectivity for the retry. Both reports
+matched their archives, the 327-file exFAT check passed, and Ubuntu
+returned with its recovery payload and RTC alarm restored.
+
+Native release `7b60f1921e20a7df` at `1649166e` fixed the idle banner
+repaint and passed two S3 cycles in the same Text session. Each wake
+restored PCIe routing and the BCM4331 BAR with DMA fenced. The radio
+revalidated and reconnected to Demers2.4 with fresh WPA2 exchanges
+in epochs 2 and 3. Both epochs accepted a fresh DHCP ACK and received
+14 of 14 gateway replies. The keyboard matched `Ehci-41` after the
+first wake and `Ehci-42` after the second. The pointer and Text
+window controls passed the exit checklist. Both flash reports
+matched their archives, the 329-file exFAT check passed, and Ubuntu
+returned with the RTC alarm and credential-free recovery restored.
+This qualifies the explicit BCM4331 lid trial on this unit.
+
+Regular-desktop Wi-Fi resume starts from `9b190822` on the fetched
+`69a88264` integration base. Scope is the MacBook desktop lid
+controller, BCM4331 provider parking and reconnection, and a staging
+recipe that starts from a Settings connection. The open display,
+login, shared-memory and export work has no overlapping Wi-Fi scope.
+The native checkpoint is two S3 wakes with fresh WPA2 and DHCP, gateway
+replies, built-in keyboard input and verified flash reports.
+
+Native release `38830191d26eae5f` at `75e7c344` identified the
+BCM4331 and its board ROM, then stopped before the first D11 reset
+write. Settings showed zero Wi-Fi adapters. The desktop accepted
+pointer input and returned with no S3 cycles recorded. Both reports
+saved, the 331-file exFAT check passed, and the recovery entry was
+restored. The retry records the exact pre-reset readback that blocks
+startup, allows the expected wrapper value to settle, and tries once
+more after verified hardware retirement.
+
+Native release `7cd4cf535b8955a1` at `5f272d3a` passed the
+regular-desktop Wi-Fi checklist on this unit. The initial D11 reset
+passed on the first attempt. Settings connected to Demers2.4,
+then the same desktop session completed two S3 wakes. Each wake
+verified PCIe routing, the BCM4331 BAR and radio identity, then
+automatically established a fresh WPA2 connection and DHCP lease
+with 14 of 14 gateway replies. Text matched `Ehci-41` after the
+first wake and `Ehci-42` after the second. The desktop exited through
+its normal pointer menu without a timeout. Both flash reports matched
+their archives, the 333-file exFAT check passed, and Ubuntu returned
+with the RTC alarm and credential-free recovery restored. This run
+qualifies resume with an active Wi-Fi connection.
 
 ## Bring-up sequence
 

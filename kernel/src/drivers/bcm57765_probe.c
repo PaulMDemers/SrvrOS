@@ -5,6 +5,7 @@
 #include <srvros/net_device.h>
 #include <srvros/pci.h>
 #include <srvros/pmm.h>
+#include <srvros/pro81_network_s3.h>
 #include <srvros/scheduler.h>
 #include <srvros/timer.h>
 #include <srvros/vmm.h>
@@ -183,5 +184,6 @@ enum bcm57765_probe_result bcm57765_probe(void) {
 }
 
 #include "bcm57765_packet.inc"
+#include "bcm57765_s3_pci.inc"
 #include "bcm57765_desktop.inc"
 #include "bcm57765_wired.inc"

@@ -1264,6 +1264,13 @@ bool ehci_desktop_workspace_start(const char *volume) {
     return true;
 }
 
+bool ehci_desktop_workspace_resume_possible(void) {
+    if (!workspace_active()) return !desktop_workspace.device && !desktop_workspace.unsafe;
+    return desktop_workspace.device && !desktop_workspace.unsafe &&
+        desktop_workspace_attachments < sizeof desktop_workspace_storage / sizeof desktop_workspace_storage[0] &&
+        !block_device_at(BLOCK_MAX_DEVICES - 2);
+}
+
 bool ehci_desktop_workspace_report(const char *release, bool startup) {
     return workspace_active() && persist_flash_report(release, startup, EHCI_TRACKPAD_REPORT) && workspace_flush_committed();
 }
@@ -1274,6 +1281,10 @@ bool ehci_ethernet_workspace_report(const char *release, bool startup) {
 
 bool ehci_lid_workspace_report(const char *release, bool startup) {
     return workspace_active() && persist_flash_report(release, startup, EHCI_LID_REPORT) && workspace_flush_committed();
+}
+
+bool ehci_sdxc_workspace_report(const char *release, bool startup) {
+    return workspace_active() && persist_flash_report(release, startup, EHCI_SDXC_REPORT) && workspace_flush_committed();
 }
 
 bool ehci_lid_desktop_report(const char *release, bool *written) {

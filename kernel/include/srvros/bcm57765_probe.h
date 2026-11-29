@@ -25,11 +25,19 @@ enum bcm57765_wired_trial {
     BCM57765_WIRED_NORMAL,
     BCM57765_WIRED_CONNECTED,
     BCM57765_WIRED_DISCONNECTED,
+    BCM57765_WIRED_LID,
 };
 
 /* Ordinary startup and the two attended qualification recipes use this path. */
 bool bcm57765_wired_start(enum bcm57765_wired_trial trial);
 bool bcm57765_wired_finish(bool *retired);
 bool bcm57765_wired_fence(void);
+
+struct pci_device;
+const struct pci_device *bcm57765_wired_s3_device(void);
+bool bcm57765_wired_s3_pause(void);
+bool bcm57765_wired_s3_quiesce(void);
+bool bcm57765_wired_s3_resume(bool woke);
+bool bcm57765_wired_s3_verified(unsigned cycles);
 
 #endif

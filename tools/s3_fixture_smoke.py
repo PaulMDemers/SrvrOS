@@ -141,7 +141,8 @@ def main():
                     assert "s3-fixture: rtc_access_group=1" in final
                     assert "s3-fixture: rtc_gnvs_group=1" in final
                     assert "s3-fixture: rtc_pnot_sequence=1" in final
-                    assert "s3-fixture: pnot_aml_status=no error clean=1" in final
+                    assert final.count("s3-fixture: pnot_aml_status=no error clean=1") == 2
+                    assert "s3-fixture: aml_reopened=1" in final
                     delay = re.search(r"early-sleep ms=100 elapsed_us=(\d+) complete=1", final)
                     assert delay and int(delay[1]) >= 100000
                     if "q35-s3-usb: saved=1 retired=1" not in final and vm.poll() is None:
@@ -173,6 +174,7 @@ def main():
         assert b"s3-fixture: rtc_access_group=1" in report
         assert b"s3-fixture: rtc_gnvs_group=1" in report
         assert b"s3-fixture: rtc_pnot_sequence=1" in report
+        assert b"s3-fixture: aml_reopened=1" in report
         assert b"q35-s3-usb: mounted=1" in report
         (logs / "q35-s3-final.txt").write_bytes(report)
         check_alarm_reset(args.qemu, work / "reset-qmp.sock")
@@ -184,6 +186,7 @@ def main():
                "rtc_wak_group_verified": True, "rtc_access_group_verified": True,
                "rtc_gnvs_group_verified": True,
                "rtc_pnot_sequence_verified": True, "pnot_aml_sleep_us": int(delay[1]),
+               "aml_namespace_reopened": True,
                "pat_restore_verified": True, "pat_saved": pat[1], "pat_firmware": pat[2], "pat_resumed": pat[3],
                "root_admission_verified": True, "retained_root_verified": True, "runtime_clock_verified": True,
                "interrupt_delivery_verified": True,

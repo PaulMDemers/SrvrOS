@@ -23,6 +23,8 @@
 #include <srvros/backlight.h>
 #include <srvros/bcm4331_probe.h>
 #include <srvros/bcm57765_probe.h>
+#include <srvros/pro81_sdxc.h>
+#include <srvros/pro81_network_s3.h>
 #include <srvros/audio.h>
 #include <srvros/capture_write_timing.h>
 #include <srvros/audio_abi.h>
@@ -61,6 +63,7 @@
 #include <srvros/mouse.h>
 #include <srvros/net.h>
 #include <srvros/pci.h>
+#include <srvros/net_device.h>
 #include <srvros/pmm.h>
 #include <srvros/process.h>
 #include <srvros/http_child_preflight.h>
@@ -1161,9 +1164,35 @@ struct s3_lid_checkpoint {
     bool retired;
 };
 
+static void ehci_sdxc_trial(const char *release, const char *volume) {
+    boot_set_framebuffer_quiet(false);
+    console_clear();
+    console_printf("MacBookPro8,1 SDXC host probe. Release %s.\n", release);
+    console_write("Leave the flash drive attached. The probe reads host registers and returns to Ubuntu.\n");
+    console_sync();
+    xhci_init(); /* Workspace fallback for the foreign-platform VM. */
+    bool mounted = ehci_desktop_workspace_start(volume);
+    console_printf("ehci-sdxc-pci: release=%s phase=startup workspace=%u\n", release, (uint64_t)mounted);
+    bool startup = mounted && ehci_sdxc_workspace_report(release, true);
+    const char *result = startup ? pro81_sdxc_probe() : "INCOMPLETE";
+    console_printf("ehci-sdxc-pci: release=%s phase=final result=%s\n", release, result);
+    bool final = mounted && ehci_sdxc_workspace_report(release, false);
+    bool retired = ehci_desktop_workspace_stop();
+    console_printf("ehci-sdxc-pci: startup=%s final=%s workspace_retirement=%s\n",
+        startup ? "saved" : "unverified", final ? "saved" : "unverified", retired ? "safe" : "unverified");
+    if (retired) {
+        console_write("SDXC host probe finished. Returning to Ubuntu.\n");
+        console_sync();
+        arch_reboot_unattended();
+    }
+    console_write("Workspace retirement could not be verified. Restart manually to return to Ubuntu.\n");
+    console_sync();
+    halt_forever();
+}
+
 static bool ehci_lid_checkpoint_and_retire(void *context) {
     struct s3_lid_checkpoint *checkpoint = context;
-    bool saved = ehci_lid_update_startup_report(checkpoint->release);
+    bool saved = !checkpoint->release || ehci_lid_update_startup_report(checkpoint->release);
     if (saved) checkpoint->retired = ehci_desktop_workspace_stop();
     console_printf("s3-workspace: sleep_checkpoint=%u checkpoint_retired=%u\n",
         (uint64_t)saved, (uint64_t)checkpoint->retired);
@@ -1202,7 +1231,7 @@ static void ehci_lid_trial(const char *release, const char *volume, bool s3_pref
         struct s3_lid_checkpoint checkpoint = {.release = release};
         bool usb_safe = true;
         slept = s3_pro81_lid_sleep(rsdp_request.response ? rsdp_request.response->address : NULL,
-            memmap_request.response, release, ehci_lid_checkpoint_and_retire, &checkpoint, &usb_safe);
+            memmap_request.response, release, ehci_lid_checkpoint_and_retire, &checkpoint, &usb_safe, NULL, NULL);
         bool reopened = checkpoint.retired && usb_safe && ehci_desktop_workspace_start(volume);
         if (reopened) s3_pro81_lid_rtc_usb_ready();
         console_printf("s3-workspace: before_retired=%u reopened=%u usb_safe=%u\n",
@@ -1326,6 +1355,10 @@ static struct {
     struct s3_lid_checkpoint checkpoint;
     const char *volume;
     bool enabled, startup, mounted, attempted, slept, resumed, report_written;
+    bool regular, blocked_until_open, wired, wifi;
+    unsigned cycles;
+    uint64_t firmware_pci_count;
+    bool firmware_bus_master[PCI_MAX_DEVICES];
 } desktop_lid;
 
 void gdt_resume_tss(void);
@@ -1343,6 +1376,7 @@ static void desktop_lid_write_msr(uint32_t number, uint64_t value) {
 static void desktop_lid_finish(bool desktop_passed, bool retired) {
     const char *release = desktop_lid.checkpoint.release;
     bool passed = desktop_passed && desktop_lid.resumed && retired && ehci_desktop_trackpad_verified();
+    if (desktop_lid.regular) passed = passed && desktop_lid.cycles >= 2;
     console_printf("ehci-lidstate: release=%s phase=final result=%s edges=0 sleep=%u\n",
         release, passed ? "PASS" : "INCOMPLETE", (uint64_t)desktop_lid.slept);
     bool final = desktop_lid.mounted && ehci_lid_desktop_report(release, &desktop_lid.report_written);
@@ -1353,30 +1387,119 @@ static void desktop_lid_finish(bool desktop_passed, bool retired) {
 
 static void desktop_lid_wake_report(const char *stage) {
     const char *release = desktop_lid.checkpoint.release;
+    if (!release) return;
     console_printf("ehci-lidstate: release=%s phase=wake-checkpoint stage=%s\n", release, stage);
     if (!ehci_lid_desktop_report(release, &desktop_lid.report_written))
         console_printf("pro81-desktop-lid: checkpoint write failed stage=%s\n", stage);
 }
 
+/* Snapshot inherited firmware state before an SrvrOS driver can claim PCI. */
+static void desktop_lid_capture_pci(void) {
+    desktop_lid.firmware_pci_count = pci_device_count();
+    for (uint64_t i = 0; i < desktop_lid.firmware_pci_count; i++) {
+        uint16_t command = pci_read_config16(pci_device_at(i), 4);
+        desktop_lid.firmware_bus_master[i] = command != UINT16_MAX && (command & 4);
+    }
+}
+
+/* The early S3 trial leaves unused firmware endpoints alone. The regular
+ * desktop may only do the same with no additional DMA owners. */
+static bool desktop_lid_dma_ready(const struct pci_device *network) {
+    if (!desktop_lid.firmware_pci_count || desktop_lid.firmware_pci_count != pci_device_count()) return false;
+    if (!network && !net_device_registry_empty()) {
+        console_write("pro81-desktop-lid: sleep deferred; network provider is active\n");
+        return false;
+    }
+    bool ready = true;
+    for (uint64_t i = 0; i < pci_device_count(); i++) {
+        const struct pci_device *dev = pci_device_at(i);
+        if (!dev || dev->class_code == 0x06) continue;
+        if (dev == network) continue; /* The network driver owns its DMA fence. */
+        bool owned = dev->bus == 0 && dev->vendor_id == 0x8086 &&
+            ((dev->device == 2 && !dev->function && dev->device_id == 0x0126) ||
+             (dev->device == 0x1a && dev->function == 7 && dev->device_id == 0x1c2d) ||
+             (dev->device == 0x1d && dev->function == 7 && dev->device_id == 0x1c26));
+        if (owned) continue;
+        uint16_t command = pci_read_config16(dev, 4);
+        bool xhci_present = dev->class_code == 0x0c && dev->subclass == 3 && dev->prog_if == 0x30;
+        if (!xhci_present && command != UINT16_MAX && (!(command & 4) || desktop_lid.firmware_bus_master[i])) continue;
+        /* Firmware may leave an unused endpoint powered down after wake.
+         * All-ones in both reads is absence, not an enabled command bit. */
+        if (!xhci_present && desktop_lid.cycles && desktop_lid.firmware_bus_master[i] &&
+            command == UINT16_MAX && pci_read_config32(dev, 0) == UINT32_MAX) continue;
+        console_printf("pro81-desktop-lid: sleep deferred active PCI endpoint=%u:%u.%u vendor=%x id=%x command=%x\n",
+            (uint64_t)dev->bus, (uint64_t)dev->device, (uint64_t)dev->function,
+            (uint64_t)dev->vendor_id, (uint64_t)dev->device_id, (uint64_t)command);
+        ready = false;
+    }
+    return ready;
+}
+
+static bool desktop_lid_storage_ready(void) {
+    return !workspace_log_active() && workspace_suspend_ready() && ehci_desktop_workspace_resume_possible();
+}
+
+static void desktop_lid_resume_network(const struct pci_device *network, bool woke) {
+    if (!network) return;
+    if (desktop_lid.wifi) {
+        bool routed = !woke || pro81_network_s3_restore(network);
+        if (woke) pro81_network_s3_trace("after-routing");
+        bcm4331_desktop_s3_resume(woke, routed);
+    } else (void)bcm57765_wired_s3_resume(woke);
+}
+
 int s3_desktop_lid_poll(void) {
-    if (!desktop_lid.enabled || desktop_lid.attempted) return -1;
+    bool regular = desktop_lid.regular;
+    if (!desktop_lid.enabled || (!regular && desktop_lid.attempted)) return -1;
     uint64_t flags;
     __asm__ volatile ("pushfq; popq %0; cli" : "=r"(flags) : : "memory");
     uint8_t closed;
     bool sampled = smc_lid_probe_read(&closed);
-    if (flags & (1ull << 9)) __asm__ volatile ("sti" : : : "memory");
-    if (!sampled || !closed) return sampled ? 0 : -1;
+    if (sampled && !closed) desktop_lid.blocked_until_open = false;
+    if (!sampled || !closed || desktop_lid.blocked_until_open) {
+        if (flags & (1ull << 9)) __asm__ volatile ("sti" : : : "memory");
+        return sampled ? 0 : -1;
+    }
+    const struct pci_device *network = NULL;
+    if (regular) {
+        desktop_lid.blocked_until_open = true;
+        if (desktop_lid.wired) network = bcm57765_wired_s3_device();
+        if (desktop_lid.wifi) network = bcm4331_desktop_s3_device();
+        if (!desktop_lid_storage_ready() || !desktop_lid_dma_ready(network) ||
+            scheduler_io_active() || ((desktop_lid.wired || desktop_lid.wifi) && !network)) {
+            console_write("pro81-desktop-lid: sleep deferred; storage or device ownership is busy\n");
+            if (flags & (1ull << 9)) __asm__ volatile ("sti" : : : "memory");
+            return 2;
+        }
+        if (network) {
+            __asm__ volatile ("sti" : : : "memory");
+            bool paused = desktop_lid.wifi ? bcm4331_desktop_s3_pause() : bcm57765_wired_s3_pause();
+            __asm__ volatile ("cli" : : : "memory");
+            if (!paused) {
+                if (flags & (1ull << 9)) __asm__ volatile ("sti" : : : "memory");
+                return 2;
+            }
+        }
+        if (!desktop_lid_storage_ready() || !scheduler_io_begin()) {
+            desktop_lid_resume_network(network, false);
+            if (flags & (1ull << 9)) __asm__ volatile ("sti" : : : "memory");
+            return 2;
+        }
+    }
     desktop_lid.attempted = true;
     console_write("pro81-desktop-lid: lid close detected\n");
     /* The polling worker must get a timer turn to retire its queues. */
     __asm__ volatile ("sti" : : : "memory");
     bool retired = ehci_desktop_trackpad_stop();
     __asm__ volatile ("cli" : : : "memory");
+    if (regular) scheduler_io_end();
     if (!retired) {
+        desktop_lid_resume_network(network, false);
         if (flags & (1ull << 9)) __asm__ volatile ("sti" : : : "memory");
         return -1;
     }
     if (!scheduler_s3_park()) {
+        desktop_lid_resume_network(network, false);
         if (flags & (1ull << 9)) __asm__ volatile ("sti" : : : "memory");
         return -1;
     }
@@ -1387,40 +1510,81 @@ int s3_desktop_lid_poll(void) {
     uint64_t user_root = vmm_current_address_space();
     vmm_switch_address_space(vmm_kernel_address_space());
 
+    bool had_workspace = workspace_active();
+    desktop_lid.checkpoint.retired = false;
+    const struct limine_framebuffer_response *fb = framebuffer_request.response;
+    bool captured = !regular || (fb && fb->framebuffer_count && pro81_s3_display_capture(fb->framebuffers[0]));
     struct s3_interrupt_state interrupts;
-    bool irq_saved = s3_interrupts_capture(&interrupts, "pre-sleep");
-    bool usb_safe = true;
+    bool irq_saved = captured && (!regular || desktop_lid_dma_ready(network)) &&
+        s3_interrupts_capture(&interrupts, "pre-sleep");
+    if (irq_saved && network) {
+        irq_saved = desktop_lid.wifi ? pro81_network_s3_save(network) : bcm57765_wired_s3_quiesce();
+        if (desktop_lid.wifi) console_printf("pro81-network-pci: routing_saved=%u\n", (uint64_t)irq_saved);
+    }
+    bool usb_safe = true, woke = false;
     bool slept = irq_saved && s3_pro81_lid_sleep(rsdp_request.response ? rsdp_request.response->address : NULL,
         memmap_request.response, desktop_lid.checkpoint.release,
-        ehci_lid_checkpoint_and_retire, &desktop_lid.checkpoint, &usb_safe);
-    desktop_lid.slept = slept;
+        ehci_lid_checkpoint_and_retire, &desktop_lid.checkpoint, &usb_safe, &woke,
+        network ? pro81_network_s3_trace : NULL);
+    desktop_lid.slept |= slept;
     gdt_resume_tss();
     desktop_lid_write_msr(0xc0000100, fs);
     desktop_lid_write_msr(0xc0000101, gs);
     fpu_restore(&fpu);
-    bool clock = slept && s3_interrupts_restore(&interrupts);
+    bool clock = woke && s3_interrupts_restore(&interrupts);
     uint64_t wake_pat = desktop_lid_read_msr(0x277);
     console_printf("pro81-desktop-display: pat_before=%x pat_after=%x\n", pat, wake_pat);
-    bool reopened = desktop_lid.checkpoint.retired && usb_safe && ehci_desktop_workspace_start(desktop_lid.volume);
+    bool reopened = had_workspace && desktop_lid.checkpoint.retired && usb_safe &&
+        ehci_desktop_workspace_start(desktop_lid.volume);
     if (reopened) s3_pro81_lid_rtc_usb_ready();
     desktop_lid.mounted = desktop_lid.checkpoint.retired ? reopened : workspace_active();
     console_printf("s3-workspace: before_retired=%u reopened=%u usb_safe=%u\n",
         (uint64_t)desktop_lid.checkpoint.retired, (uint64_t)reopened, (uint64_t)usb_safe);
     if (reopened) desktop_lid_wake_report("workspace");
-    bool display = slept && clock && pat == wake_pat && pro81_s3_display_restore();
+    bool display = woke && clock && pat == wake_pat && pro81_s3_display_restore();
     if (reopened) desktop_lid_wake_report("display");
     bool delivered = display && s3_interrupts_check_timer();
     if (reopened) desktop_lid_wake_report("interrupts");
-    bool input = delivered && reopened && ehci_desktop_trackpad_start(true);
-    desktop_lid.resumed = input;
+    bool input = ((delivered && (regular || reopened)) || (regular && !woke)) &&
+        ehci_desktop_trackpad_start(desktop_lid.startup);
+    bool workspace_ready = had_workspace ? desktop_lid.mounted : !workspace_active();
+    if (delivered || !woke) desktop_lid_resume_network(network, woke);
+    desktop_lid.resumed = slept && input && workspace_ready;
+    if (desktop_lid.resumed) desktop_lid.cycles++;
     console_printf("pro81-desktop-lid: s3=%u lapic=%u scanout=%u interrupts=%u topcase=%u workspace=%u\n",
         (uint64_t)slept, (uint64_t)clock, (uint64_t)display, (uint64_t)delivered, (uint64_t)input, (uint64_t)reopened);
-    if (!delivered) desktop_lid_finish(false, true);
+    if (!delivered && (!regular || woke)) {
+        if (desktop_lid.startup) desktop_lid_finish(false, true);
+        console_sync();
+        halt_forever();
+    }
     if (reopened) desktop_lid_wake_report("desktop-handoff");
+    if (regular) s3_pro81_lid_rtc_finish();
     vmm_switch_address_space(user_root);
     scheduler_s3_unpark();
     if (flags & (1ull << 9)) __asm__ volatile ("sti" : : : "memory");
+    if (regular && input && workspace_ready && !slept) return 2;
     return desktop_lid.resumed ? 1 : -1;
+}
+
+static void regular_desktop_lid_prepare(const char *release, const char *volume, bool input) {
+    __asm__ volatile ("cli" : : : "memory");
+    desktop_lid.regular = true;
+    desktop_lid.checkpoint.release = release;
+    desktop_lid.volume = volume;
+    if (release) {
+        desktop_lid.mounted = ehci_desktop_workspace_start(volume);
+        console_printf("ehci-lidstate: release=%s phase=startup workspace=%u model=1 sample=0 raw=0\n",
+            release, (uint64_t)desktop_lid.mounted);
+        desktop_lid.startup = desktop_lid.mounted && ehci_lid_workspace_report(release, true);
+    }
+    uint8_t closed = 1;
+    desktop_lid.enabled = input && (!release || desktop_lid.startup) &&
+        smc_lid_probe_start() && smc_lid_probe_read(&closed);
+    desktop_lid.blocked_until_open = closed != 0;
+    console_printf("pro81-desktop-lid: regular armed=%u report=%u\n",
+        (uint64_t)desktop_lid.enabled, (uint64_t)desktop_lid.startup);
+    __asm__ volatile ("sti" : : : "memory");
 }
 
 static void ehci_desktop_lid_trial(const char *release, const char *volume) {
@@ -1689,9 +1853,15 @@ void kmain(void) {
     bool ehci_ethernet_probe = cmdline_has_token(cmdline, "srvros.ehci=ethernet-probe");
     bool ehci_ethernet_dhcp = cmdline_has_token(cmdline, "srvros.ehci=ethernet-dhcp");
     bool ehci_ethernet = ehci_ethernet_probe || ehci_ethernet_dhcp;
+    bool ehci_sdxc = cmdline_has_token(cmdline, "srvros.ehci=sdxc-probe");
     bool ehci_s3_preflight = cmdline_has_token(cmdline, "srvros.ehci=s3-preflight");
     bool ehci_s3_sleep = cmdline_has_token(cmdline, "srvros.ehci=s3-lid-sleep");
     bool ehci_s3_desktop = cmdline_has_token(cmdline, "srvros.ehci=s3-desktop");
+    bool ehci_s3_wired = cmdline_has_token(cmdline, "srvros.ehci=s3-regular-wired");
+    bool ehci_s3_wifi = cmdline_has_token(cmdline, "srvros.ehci=s3-regular-wifi");
+    bool wifi_resume_check = cmdline_has_token(cmdline, "srvros.pro81-wifi-resume-check=1");
+    bool wifi_lid_trial = ehci_s3_wifi || wifi_resume_check;
+    bool ehci_s3_regular = ehci_s3_wired || wifi_lid_trial || cmdline_has_token(cmdline, "srvros.ehci=s3-regular");
     bool ehci_lid = ehci_s3_sleep || ehci_s3_preflight || cmdline_has_token(cmdline, "srvros.ehci=lid-probe");
     bool ehci_wifi4331_firmware = cmdline_has_token(cmdline, "srvros.ehci=wifi4331-firmware");
     bool ehci_wifi4331_channel10 = cmdline_has_token(cmdline, "srvros.ehci=wifi4331-channel10");
@@ -1730,7 +1900,8 @@ void kmain(void) {
     bool ehci_desktop_trace = ehci_workspace_mode || ehci_desktop_gestures ||
         cmdline_has_token(cmdline, "srvros.ehci=topcase-desktop");
     bool ehci_trackpad_desktop_trial = ehci_desktop_trace || cmdline_has_token(cmdline, "srvros.ehci=trackpad-desktop");
-    bool ehci_desktop_input = ehci_trackpad_desktop_trial || cmdline_has_token(cmdline, "srvros.ehci=trackpad");
+    bool ehci_regular_input = cmdline_has_token(cmdline, "srvros.ehci=trackpad");
+    bool ehci_desktop_input = ehci_trackpad_desktop_trial || ehci_regular_input || ehci_s3_regular;
     const char *ehci_trial_mode = ehci_trackpad_trial ? "trackpad-trial" :
         ehci_keyboard_monitor ? "keyboard-monitor" : ehci_keyboard_trial ? "keyboard-trial" :
         cmdline_has_token(cmdline, "srvros.ehci=split-trial") ? "split-trial" : NULL;
@@ -1752,8 +1923,14 @@ void kmain(void) {
         console_write("ehci-ethernet: invalid boot profile\n");
         halt_forever();
     }
-    if ((ehci_lid || ehci_s3_desktop) && (!ehci_trial_release(cmdline, trial_release,
-        ehci_s3_desktop ? "s3-desktop" : ehci_s3_sleep ? "s3-lid-sleep" : ehci_s3_preflight ? "s3-preflight" : "lid-probe", ehci_log_volume) ||
+    if (ehci_sdxc && (!ehci_trial_release(cmdline, trial_release, "sdxc-probe", ehci_log_volume) || !ehci_log_volume[0])) {
+        console_write("ehci-sdxc: invalid boot profile\n");
+        halt_forever();
+    }
+    if ((ehci_lid || ehci_s3_desktop || ehci_s3_regular) && (!ehci_trial_release(cmdline, trial_release,
+        wifi_resume_check ? "trackpad srvros.pro81-wifi-resume-check=1" :
+        ehci_s3_wifi ? "s3-regular-wifi" : ehci_s3_wired ? "s3-regular-wired" : ehci_s3_regular ? "s3-regular" : ehci_s3_desktop ? "s3-desktop" :
+        ehci_s3_sleep ? "s3-lid-sleep" : ehci_s3_preflight ? "s3-preflight" : "lid-probe", ehci_log_volume) ||
         !ehci_log_volume[0])) {
         console_write("ehci-lidstate: invalid boot profile\n");
         halt_forever();
@@ -1765,7 +1942,7 @@ void kmain(void) {
         console_write("ehci-desktop: invalid boot profile\n");
         halt_forever();
     }
-    if (ehci_trackpad_desktop_trial || ehci_ethernet || ehci_wifi4331 || ehci_lid || ehci_s3_desktop)
+    if (ehci_trackpad_desktop_trial || ehci_ethernet || ehci_wifi4331 || ehci_sdxc || ehci_lid || ehci_s3_desktop || ehci_s3_regular)
         bootlog_extend_capture();
     bool startup_diagnostic=cmdline_has_token(cmdline,"srvros.startup-diagnostic=1");
     bool reconnect_journal=cmdline_has_token(cmdline,"srvros.startup-journal=1");
@@ -1784,7 +1961,7 @@ void kmain(void) {
     if (framebuffer_request.response != NULL &&
         framebuffer_request.response->framebuffer_count > 0) {
         struct limine_framebuffer *console_fb=framebuffer_request.response->framebuffers[0];
-        bool readable_ehci=ehci_trial || ehci_lid;
+        bool readable_ehci=ehci_trial || ehci_lid || ehci_sdxc;
         bool readable_capture=readable_ehci || startup_journal_requested || cmdline_has_token(cmdline,"srvros.wifi-desktop-owner=1") ||
             cmdline_has_token(cmdline,"srvros.desktop=retina-trial");
         uint64_t readable_width = readable_ehci ? 1280 : 1920;
@@ -1913,6 +2090,13 @@ void kmain(void) {
 #endif
     }
     pci_init();
+    bool regular_lid_profile = display_profile_is_pro81() &&
+        cmdline_has_token(cmdline, "srvros.storage=ram") &&
+        ((ehci_s3_regular && !wifi_resume_check) || (ehci_regular_input && cmdline_tokens_unique(cmdline) &&
+            !startup_journal_requested && !cmdline_has_token(cmdline, "srvros.smc=read-only") &&
+            !cmdline_has_token(cmdline, "srvros.audio=hda") &&
+            !cmdline_has_token(cmdline, "srvros.virtio=on")));
+    if (regular_lid_profile) desktop_lid_capture_pci();
     if (cmdline_has_token(cmdline, "srvros.s3=q35-fixture")) {
         if (s3_q35_fixture(rsdp_request.response ? rsdp_request.response->address : NULL,
                 memmap_request.response)) {
@@ -1934,8 +2118,10 @@ void kmain(void) {
     }
     if (ehci_wifi4331) ehci_bcm4331_trial(trial_release, ehci_log_volume, wifi4331_mode);
     if (ehci_ethernet) ehci_ethernet_trial(trial_release, ehci_log_volume, ehci_ethernet_dhcp);
+    if (ehci_sdxc) ehci_sdxc_trial(trial_release, ehci_log_volume);
     if (ehci_lid) ehci_lid_trial(trial_release, ehci_log_volume, ehci_s3_preflight, ehci_s3_sleep);
     if (ehci_s3_desktop) ehci_desktop_lid_trial(trial_release, ehci_log_volume);
+    if (ehci_s3_regular && !display_profile_is_pro81()) ehci_lid_trial(trial_release, ehci_log_volume, false, true);
     bool ssd_work = cmdline_has_token(cmdline, "srvros.capture=air61-ssd-work");
     if (ssd_work || cmdline_has_token(cmdline, "srvros.capture=air61-ssd-scratch")) {
         air61_scratch_trial(cmdline, ssd_work);
@@ -2126,9 +2312,10 @@ void kmain(void) {
     console_write(vfs_namespace_system_activate()?
         "namespace: /bin /usr /var /home active; /fat /work retained\n":
         "namespace: activation refused; legacy storage paths retained\n");
-    bool bcm_wifi_desktop = ehci_wifi_desktop || (!ehci_trackpad_desktop_trial &&
-        !cmdline_has_token(cmdline,"srvros.capture=wifi-firmware") && bcm4331_desktop_configured());
-    if (!ehci_ethernet_desktop && !bcm_wifi_desktop) e1000_init();
+    bool ordinary_bcm_wifi = !ehci_trackpad_desktop_trial && (!ehci_s3_regular || wifi_resume_check) &&
+        !cmdline_has_token(cmdline,"srvros.capture=wifi-firmware") && bcm4331_desktop_configured();
+    bool bcm_wifi_desktop = ehci_s3_wifi || ehci_wifi_desktop || ordinary_bcm_wifi;
+    if (!ehci_ethernet_desktop && !bcm_wifi_desktop && !ehci_s3_regular) e1000_init();
     if(virtio_baseline) {
         virtio_net_init();
         virtio_net_print_status();
@@ -2172,7 +2359,13 @@ void kmain(void) {
     struct wifi_desktop_capture wifi_desktop={
         .reconnect=wifi_desktop_reconnect_trial,.reattach=wifi_desktop_reattach_trial,
         .replug=wifi_desktop_replug_trial,.active_remove=wifi_desktop_active_remove_trial};
-    if(bcm_wifi_desktop)console_write("bcm4331-desktop: network selection deferred to the Wi-Fi owner\n");
+    if (ehci_s3_wired) {
+        desktop_lid.wired = true;
+        bool started = bcm57765_wired_start(BCM57765_WIRED_LID);
+        console_printf("bcm57765-lid: provider_started=%u\n", (uint64_t)started);
+    }
+    else if(bcm_wifi_desktop)console_write("bcm4331-desktop: network selection deferred to the Wi-Fi owner\n");
+    else if(ehci_s3_regular)console_write("pro81-desktop-lid: regular trial starts with networking inactive\n");
     else if(ehci_ethernet_desktop && !wired_trial)console_write("ehci-desktop-ethernet: network init deferred until after USB checkpoint\n");
     else if(http_child_trial)console_write("http-child-boot: isolated_init=1 net_init_deferred=1 worker_deferred=1\n");
     else if(wifi_http_reconnect5_requested)console_write("wifi-http-reconnect5-boot: isolated_init=1 net_init_deferred=1 worker_deferred=1\n");
@@ -2198,13 +2391,17 @@ void kmain(void) {
         console_printf("timer: no ticks observed yet ticks=%u\n", timer_ticks());
     }
     if (bcm_wifi_desktop) {
-        enum bcm4331_desktop_trial trial = ehci_wifi_startup ? BCM4331_DESKTOP_STARTUP :
+        enum bcm4331_desktop_trial trial = wifi_lid_trial ? BCM4331_DESKTOP_LID : ehci_wifi_startup ? BCM4331_DESKTOP_STARTUP :
             ehci_wifi_range ? BCM4331_DESKTOP_RANGE : ehci_wifi_gap ? BCM4331_DESKTOP_LOCAL_GAP :
             ehci_wifi_loss ? BCM4331_DESKTOP_SIGNAL_LOSS :
             ehci_wifi_desktop ? BCM4331_DESKTOP_SETTINGS : BCM4331_DESKTOP_NORMAL;
-        bool ready = timer_running && bcm4331_desktop_start(trial);
+        bool lid_resume = regular_lid_profile && (ordinary_bcm_wifi || ehci_s3_wifi);
+        bool ready = timer_running && bcm4331_desktop_start(trial, lid_resume);
+        desktop_lid.wifi = lid_resume && (ready || wifi_lid_trial);
+        if (lid_resume)
+            console_printf("bcm4331-lid: desktop_owner=%u ready=%u\n", (uint64_t)ordinary_bcm_wifi, (uint64_t)ready);
         console_printf("bcm4331-desktop: ready=%u\n", (uint64_t)ready);
-        if (!ehci_wifi_desktop && !ready) {
+        if (!ehci_wifi_desktop && !wifi_lid_trial && !ready) {
             bool retired;
             (void)bcm4331_desktop_finish(&retired);
             if (retired && !bcm57765_wired_start(BCM57765_WIRED_NORMAL)) {
@@ -2216,9 +2413,12 @@ void kmain(void) {
     bool ehci_trackpad_ready = false;
     if (ehci_desktop_input && timer_running) {
         __asm__ volatile ("cli" : : : "memory");
-        ehci_trackpad_ready = ehci_desktop_trackpad_start(ehci_desktop_trace);
+        ehci_trackpad_ready = ehci_desktop_trackpad_start(ehci_desktop_trace || ehci_s3_regular);
         __asm__ volatile ("sti" : : : "memory");
     }
+    if (timer_running && regular_lid_profile)
+        regular_desktop_lid_prepare(ehci_s3_regular ? trial_release : NULL,
+            ehci_s3_regular ? ehci_log_volume : NULL, ehci_trackpad_ready);
     keyboard_print_status();
     xhci_print_input_summary();
     if (cmdline_has_token(cmdline, "srvros.inputprobe=1")) {
@@ -2773,6 +2973,28 @@ void kmain(void) {
     }
     trackpad_test_boot(cmdline);
     autotest_run(cmdline, init_ready && timer_running);
+    if (ehci_s3_regular) {
+        const char *args = wifi_resume_check ? "--apps --pro81-lid-wifi-settings" :
+            ehci_s3_wifi ? "--apps --pro81-lid-wifi-checklist" : "--apps --pro81-lid-checklist";
+        if (ehci_s3_wifi && desktop_lid.enabled) bcm4331_desktop_begin_automatic_trial();
+        bool passed = desktop_lid.enabled && process_run_elf_args("/fat/bin/deskd", args);
+        desktop_lid.enabled = false;
+        bool retired = ehci_desktop_trackpad_stop();
+        if (ehci_s3_wired) {
+            bool network_retired;
+            passed = passed && bcm57765_wired_s3_verified(desktop_lid.cycles);
+            (void)bcm57765_wired_finish(&network_retired);
+            retired = retired && network_retired;
+        }
+        if (wifi_lid_trial) {
+            bool radio_retired;
+            passed = passed && bcm4331_desktop_s3_verified(desktop_lid.cycles);
+            (void)bcm4331_desktop_finish(&radio_retired);
+            retired = retired && radio_retired;
+        }
+        __asm__ volatile ("cli" : : : "memory");
+        desktop_lid_finish(passed, retired);
+    }
     if (cmdline_has_token(cmdline, "srvros.desktop=session")) {
         console_printf("desktop-session: providers brightness=%u audio=%u thermal=%u smc=%u ethernet=%u; kernel services persist across desktop exit\n",
             (uint64_t)cmdline_has_token(cmdline,"srvros.laptop-services=brightness"),

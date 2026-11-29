@@ -120,6 +120,7 @@ int64_t net_dhcp_request(void);
  * Its link supervisor exclusively owns DHCP and IPv4 deconfiguration. */
 bool net_start_managed_worker(const struct net_device_ops *provider);
 bool net_managed_link_down(const struct net_device_ops *provider, bool stop_worker);
+bool net_managed_worker_resume(const struct net_device_ops *provider);
 /* Explicit bounded probe variant;the ordinary API keeps its single Discover.
  * CPU0 callbacks must be nonblocking,side-effect-free and remain unchanged for
  * the call. current binds the original selected provider and secured epoch.

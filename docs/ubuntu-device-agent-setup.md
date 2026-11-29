@@ -802,7 +802,10 @@ PY
 ```
 
 A mismatch needs a host-specific boot plan; do not silently rewrite the default.
-With reboot authorized, work saved and the flash drive attached:
+For an attended trial, finish the build, VM rehearsal, installation, workspace
+preflight and on-disk run record before checking operator availability. Ask
+whether the operator is at the machine only when arming the reboot is the next
+step. With reboot authorized, work saved and the flash drive attached:
 
 ```sh
 sudo grub-reboot srvros-current
@@ -1395,6 +1398,56 @@ remounts, after the display restore, and before the compositor runs
 again. A complete run also has
 `phase=final` and the desktop input verdict. Verify both files and the
 Ubuntu return against the recorded release.
+
+Stage `--ehci-s3-regular UUID` to qualify two lid cycles within the
+regular MacBookPro8,1 desktop session. The test starts with networking
+inactive and saves the same two reports. Verify two wake checkpoints,
+`regular_cycles=2`, and the final desktop verdict. The normal RAM
+desktop with the built-in EHCI topcase polls for lid close. It defers
+sleep for additional DMA owners, including a registered network
+provider, and while workspace files are open or storage cannot retire
+and remount.
+
+Stage `--ehci-s3-wired UUID` for a separate Ethernet resume trial.
+Leave the Ethernet cable attached and follow the waits in Text so
+DHCP and the gateway probe can finish before the next lid close.
+Verify two worker parks, two DMA fences, two wake vectors, and
+gateway replies for wake counters 0, 1 and 2, each with a new lease.
+Check the input verdict, complete flash reports, and Ubuntu return.
+
+The regular MacBookPro8,1 RAM desktop can suspend with the built-in
+BCM4331 as its sole network provider. Stage it with `--pro81-wifi-desktop`,
+the pinned `--bcm4331-radio-profile` and a private `--bcm4331-station-key`
+after building the normal initramfs. Launch `run /fat/bin/deskd` and
+connect from Settings. Wake reconnects only if Wi-Fi was connected
+before sleep. A pending connection change or another active DMA owner
+defers sleep.
+
+Stage `--ehci-s3-wifi UUID` with the same local assets for the
+BCM4331 desktop lid trial. Connect from Settings, return to Text and
+wait for the Wi-Fi banner above the dock before each lid close. Type
+`Ehci-41` in Text's Find field after the first wake and `Ehci-42`
+after the second.
+Verify WPA2 association, DHCP ACK and all gateway replies in epochs
+1, 2 and 3, and the keyboard receipts for wakes 1 and 2. Match both
+lid reports on the flash drive. Archive the manifest and evidence,
+then retire the credential-bearing test payload and restore the
+credential-free recovery entry.
+
+### MacBookPro8,1 SDXC host probe
+
+Stage with `--ehci-sdxc-probe UUID` after building the current kernel.
+Use a fresh `--ehci-sdxc-run ID` to repeat a stage without overwriting
+release-specific reports. Rehearse the exact release with
+`tools/ehci_trial_smoke.py RELEASE`. QEMU must refuse the MacBook-specific
+register access, save two reports, and consume the one-shot selection.
+The native console shows progress and returns to Ubuntu after retiring
+the flash workspace. Verify `ehci-sdxc-pci-*` startup and final reports
+for the same release. `CAPTURED` requires stable host register readback,
+unmodified PCI command bits, and retirement of the temporary mapping.
+The probe reads the card-present line with no controller writes or SD
+card commands. Run it with the slot empty and with a card inserted to
+compare detection before attempting card commands.
 
 ### Prompted Ethernet cable checks
 
