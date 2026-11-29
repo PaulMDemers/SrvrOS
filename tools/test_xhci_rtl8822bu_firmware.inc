@@ -65,6 +65,7 @@ static struct {
     unsigned rx_mac_writes,rx_mac_reads;
     unsigned dhcp_mac_writes,dhcp_mac_reads;
     uint64_t mac_beacon_generation;
+    uint64_t station_authorized_at;
     unsigned rf_grant_writes,rf_scan_enables;
     uint32_t rf_grant;
     unsigned station_posts,eapol_stop,auth_device_logs,auth_stop_logs;
@@ -952,7 +953,12 @@ static void bu_model_station_out(struct xhci_device *d,unsigned dci) {
     xhci.event_ring[xhci.event_dequeue]=(struct xhci_trb){.parameter_low=(uint32_t)pointer,
         .parameter_high=pointer>>32,.status=1u<<24,.control=(32u<<10)|(4u<<24)|(dci<<16)|xhci.event_cycle};
     if(!wrong && post<=2)bu_model_station_receive(post==2?4:post+1,1);
-    if(!wrong && post==3 && bu_rx_owner->station->desktop)bu_model_station_receive(5,1);
+    if(!wrong && post==3 && bu_rx_owner->station->desktop) {
+        /* The AP can acknowledge M4 on the radio before opening its port. */
+        bu_model.station_authorized_at=test_time+80000u;
+        bu_model_station_receive(5,1);
+        bu_model_station_receive(4,2);
+    }
 }
 
 static void bu_model_receive(void) {

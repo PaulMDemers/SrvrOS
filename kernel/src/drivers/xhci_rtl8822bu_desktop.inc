@@ -66,6 +66,53 @@ static bool bu_desktop_take(struct wifi_service_command *command) {
     return taken;
 }
 
+/* Give the AP time to process M4. Drain RX under the normal desktop gate
+ * and yield between samples. Peer-shaped EAPOL is diagnostic only here. */
+static bool bu_desktop_post_m4(struct bu_rx *rx) {
+    enum { HOLD_US=120000, TURNS=32 };
+    const struct bu_station *sta=rx->station;
+    uint64_t start=timer_monotonic_us(),first_m3_us=0;
+    unsigned first_completed=rx->completed,samples=0,same_m3=0,newer_m3=0,protected_rx=0,depth=0;
+    bool ready=false;
+    bu_desktop_gate_end();
+    for(unsigned turn=0;turn<TURNS && !rx->failed && bu_desktop_present(&bu_desktop);turn++) {
+        if(bu_desktop_gate_try()) {
+            uint64_t flags=event_irq_save();
+            bu_ip_dispatch();
+            if(!rx->failed && bu_rx_owner==rx && bu_desktop_present(&bu_desktop)) {
+                for(unsigned record=0;record<32;record++) {
+                    const uint8_t *frame,*eapol;
+                    size_t size,length;
+                    if(!bu_station_next_frame(rx,&frame,&size))break;
+                    protected_rx+=bu_station_ap_data(sta,frame,size);
+                    if(!rtl_cu_station_eapol(&sta->peer,frame,size,&eapol,&length) || length<=99 ||
+                       eapol[1]!=3 || eapol[4]!=2 || bu_ip_be16(eapol+5)!=0x13ca)continue;
+                    uint64_t replay=0;
+                    for(unsigned i=9;i<17;i++)replay=(replay<<8)|eapol[i];
+                    if(replay<sta->handshake.replay)continue;
+                    if(!same_m3 && !newer_m3)first_m3_us=timer_monotonic_us();
+                    same_m3+=replay==sta->handshake.replay;
+                    newer_m3+=replay>sta->handshake.replay;
+                }
+                bu_rx_fill(rx);
+                depth=rx->posted-rx->completed;
+                samples++;
+                ready=depth==BU_RX_DEPTH && timer_monotonic_us()-start>=HOLD_US;
+            }
+            event_irq_restore(flags);
+            bu_desktop_gate_end();
+        }
+        if(ready)break;
+        bu_desktop_turn();
+    }
+    uint64_t end=timer_monotonic_us();
+    console_printf("rtl8822bu-desktop-post-m4: generation=%u start_us=%u end_us=%u elapsed_us=%u samples=%u completions=%u depth=%u m4_radio_ack=%u same_m3=%u newer_m3=%u first_m3_us=%u protected_rx=%u ready=%u\n",
+        sta->generation,start,end,end-start,(uint64_t)samples,(uint64_t)(rx->completed-first_completed),
+        (uint64_t)depth,(uint64_t)bu_ccx_acked(&sta->m4_tx.radio),(uint64_t)same_m3,(uint64_t)newer_m3,
+        first_m3_us,(uint64_t)protected_rx,(uint64_t)ready);
+    return ready;
+}
+
 static bool bu_desktop_network_start(struct bu_upload *up,struct bu_rx *rx) {
     bu_ip_prepare(up,rx,true);
     if(!bu_desktop.registered) {
@@ -182,7 +229,11 @@ static bool bu_desktop_connection(struct bu_upload *up,struct bu_rx *rx,
     struct bu_station *sta=rx->station;
     uint64_t flags=event_irq_save();
     bool joined=bu_station_join(up,rx);
-    bool live=joined && bu_desktop_network_start(up,rx);
+    event_irq_restore(flags);
+    bool settled=joined && bu_desktop_post_m4(rx);
+    if(joined && !bu_desktop_gate_wait()){bu_desktop.unsafe=true;return false;}
+    flags=event_irq_save();
+    bool live=settled && bu_desktop_present(&bu_desktop) && !rx->failed && bu_desktop_network_start(up,rx);
     bool published=wifi_service_finish(bu_desktop.owner,&bu_desktop,connect,live) && live;
     if(published)bu_desktop.connected++;
     if(!live)bu_ip.accepting=false;

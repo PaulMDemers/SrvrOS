@@ -401,7 +401,13 @@ static void bu_test_ip_tx(const uint8_t *raw,size_t length) {
      !bu_ip.request_ordinal;
  unsigned tag=syn?BU_STA_SYN_TAG:discover || request?bu_station_data_tag(bu_rx_owner->station)+(discover?4:8):0;
  assert(raw[10]==(tag?8:0) && raw[24]==tag);
- if(discover)bu_model.discover_report_tag=tag;
+ if(discover) {
+  const struct bu_rx *rx=bu_rx_owner;
+  assert(bu_model.station_authorized_at && test_time>=bu_model.station_authorized_at &&
+         test_time-rx->station->m4_tx.completed_us>=120000 && rx->posted-rx->completed==4 &&
+         rx->station->handshake.emissions==2 && rx->station->handshake.install_handoffs==1);
+  bu_model.discover_report_tag=tag;
+ }
  if(request)bu_model.request_report_tag=tag;
  if(syn) {
   bu_model.syn_report_pending=true;
@@ -1655,6 +1661,7 @@ int STACK5_TEST_MAIN(int argc,char **argv){
   bu_station_ip_fixture=bu_station_desktop_fixture=true;
   bu_station_desktop_no_offer=!strcmp(argv[1],"--rtl8822bu-desktop-no-offer");
   bu_station_desktop_late_ack=!strcmp(argv[1],"--rtl8822bu-desktop-late-ack");
+  batch_trace=true;
   if(bu_station_desktop_no_offer)ap.case_id=56;
   test_io_gate_allowed=true;
   desktop_timer_running=desktop_replug_wait_service=true;
@@ -1677,6 +1684,7 @@ int STACK5_TEST_MAIN(int argc,char **argv){
   puts("rtl8822bu: PASS separate M4 and Discover radio receipts with matched DHCP transaction");
   puts("rtl8822bu: PASS native desktop Request radio receipt and accepted DHCP ACK in both generations");
   puts("rtl8822bu: PASS native MAC selector restore, DMA snapshots, DTIM receipt and four-deep refill before Request");
+  puts("rtl8822bu: PASS native 120 ms post-M4 hold with delayed AP authorization and one key install per connection");
   return 0;
  }
  if(argc==4 && (!strcmp(argv[1],"--rtl8822bu-ip") || !strcmp(argv[1],"--rtl8822bu-ip-backlog") ||
