@@ -1793,6 +1793,24 @@ OUT completion. Keep the original Auth bytes and timeout, four 32 KiB
 receives and all three hub adapters. Repeat the cold Demers2.4 DHCP,
 DNS, HTTP and Leave run with both router taps and the EFI journal.
 
+Candidate `5cf0aa1f6069eae1` (`7b0875bb6`) reports the first Auth USB
+completion, receive counts, FCS and integrity drops, reply parser result,
+and the tagged firmware status. It decodes legacy and extended reports
+from the same bulk-IN aggregates using the
+[Linux rtw88 CCX layouts](https://github.com/torvalds/linux/blob/master/drivers/net/wireless/realtek/rtw88/fw.h#L350-L354).
+The native fixture separated a tagged ACK with a matching AP response
+from successful USB OUT with an extended non-ACK report and no admissible
+reply. It also exercised the wrong tag, a short report, and corrupt or
+wrong-address replies. The full DHCP, DNS, HTTP 204 and Leave path still
+passed across two receive-ring wraps.
+
+All five exact-image rehearsals passed. Ubuntu recovery `74da74e0b57afbb8`,
+the EFI journal extent and 752 existing workspace files were verified.
+The Ubuntu control on the same Netgear reached HTTP 200 and both router
+taps recorded the exchange without drops. The cold trial saves the Auth
+receipts and post-association traffic under
+`build/bringup/pro112-rtl8822bu-auth-reply`; hardware results are pending.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
