@@ -1843,6 +1843,15 @@ and sustained requester exclusion. Preparation completed in 240.882 ms
 under the 250 ms diagnostic budget. The final USB log used 98,177 of
 98,304 bytes. Ubuntu is at 1% volume with the one-shot consumed.
 
+The next Air7,2 checkpoint starts at `715d8de67`. The branch base is
+`4016abf0`; integration main `fdfbf169` and Haswell PR 567 at
+`dfdfd2da` were reviewed. Add a no-PTE-write entry to the existing
+dark-display takeover core and its host/Q35 fixtures. Exercise the same
+reset and display recovery with one exact post-reset loan, require live
+reader and requester proof both before and after panel recovery, and
+verify that the original PTE survives. This checkpoint depends on the
+native traffic-hold/reset provider before it can be tried on the Air.
+
 The guarded store passed all 188 Q35 transfer cases and all 32 takeover
 cases, including loss of the MMIO pin before the first store and during
 rollback. All 409 host transfer cases passed under ASan and UBSan. The host
