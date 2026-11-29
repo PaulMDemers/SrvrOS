@@ -1169,6 +1169,29 @@ write a pre-sleep report and attempt the post-wake report on the flash
 drive. Integration baseline is `origin/main` at `b062ba18` and this
 unit's open draft PR #570.
 
+Release `afc533d3a20323ba` (source `36959862`) verified a native
+lid-triggered return through the S3 wake vector. The MacBook reached
+both CPU0 notification requests with no listeners, completed the
+bounded AML sleep in 100,023 microseconds, returned from `_WAK` with
+uACPI status success, and reopened the EHCI workspace. Both reports
+matched their archives and came from the same native boot. The last
+in-boot RTC marker was `usb-workspace`. The original inactive alarm
+was restored. The overall diagnostic remains `INCOMPLETE` because the
+adapter still counts the refused `TCNT` access against AML acceptance.
+The flash allocation check passed with 272 files and all previous
+files preserved. Ubuntu returned, and the known-good SrvrOS entry was
+restored with no one-shot boot armed.
+
+A read-only Ubuntu sample on the same DSDT profile found `TCNT=4` in
+the captured ACPI NVS range. An isolated ACPICA replay of the captured
+DSDT and nine SSDTs, with only the simulated `TCNT` byte seeded to
+that value, completed `_WAK(3)`. All eight simulated processor
+capability fields held their initial `0x80000000` values, so this
+branch issued neither CPU notification nor a 100 ms sleep. The next
+test can qualify the exact wake-only, one-byte GNVS read and observe
+the native branch. The Ubuntu sample is from the awake host and
+establishes the field's observed value on this unit.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a
