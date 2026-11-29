@@ -1510,12 +1510,27 @@ window and Ubuntu registers `mmc0`. The slot was empty during this
 inventory. Start with a read-only, model-gated host register snapshot.
 Card initialization and a read comparison need an inserted card.
 
+Native probe `dcb9f4754ac2454e` returned `CAPTURED`. It read BAR0
+`0xa0420000`, capabilities `0x176ec8b0 / 0x03002177`, host version
+`0x1502` and two matching present-state samples with the slot empty.
+It retired the mapping, preserved PCI command bits, and issued zero
+register writes and card commands. Ubuntu returned and verified both
+flash reports, all existing files and the 315-file exFAT allocation.
+
 Apple lists a built-in FaceTime HD camera for this model family. The
 original Ubuntu inventory and the current boot both lack a USB video
 device, and the current boot has no V4L2 node. The regular lid trial
 also saw neither a camera nor a third connected device on the internal
 three-port hub while enumerating the topcase. Camera scope starts with
 enumeration on this unit. [Apple specifications](https://support.apple.com/en-gb/112600)
+
+The explicit Ethernet lid trial keeps the existing BCM57765 registry
+entry, parks packet processing, and verifies ring and PCI DMA
+quiescence before S3. On wake it checks the same PCI function and
+BAR, rebuilds the rings, restarts the worker, and requires a new
+DHCP lease and gateway echo. The checkpoint is two successive wakes
+in the same desktop, with an echo before sleep and after each wake.
+Both flash reports remain required even when network recovery fails.
 
 ## Bring-up sequence
 

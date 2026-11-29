@@ -499,11 +499,13 @@ def exercise_report_probe(command, temp, logs, release, log_volume, packets, wif
         if lid[2] == "-s3":
             assert "s3-workspace: before_retired=1 reopened=1 mode_roundtrip=0" in final
             assert "pro81-s3-mode: entered=" not in final
-        elif lid[2] in ("-sleep", "-regular"):
+        elif lid[2] in ("-sleep", "-regular", "-regular-wired"):
             assert "s3-workspace:" not in final and "pro81-s3-aml:" not in final
             assert "s3-fixture: enter" not in final
-            if lid[2] == "-regular":
+            if lid[2] in ("-regular", "-regular-wired"):
                 assert "pro81-desktop-lid: regular armed=" not in final
+            if lid[2] == "-regular-wired":
+                assert "bcm57765-lid: provider_started=" not in final
         return
     suffix = "" if wifi4331 else f" packet_io={int(packets)}"
     assert f"{report}: release={release} phase=final result=REFUSED{suffix}\n" in final

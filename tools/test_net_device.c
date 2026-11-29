@@ -16,6 +16,7 @@ static unsigned release_kind,release_calls;
 static bool release_nested;
 static void release_callback(void *context,unsigned kind) {
     unsigned *live=context;assert(*live==0x1234);release_calls++;
+    assert(!net_device_sole_selected_idle(&release_identity));
     if(release_kind!=kind)return;
     release_kind=0;
     assert(!net_device_retire(&release_identity)); /* This callback still owns it. */
@@ -43,6 +44,7 @@ static void test_shared_release(void) {
         .send=release_send,.poll=release_poll,.link=release_link};
     struct net_device_ops b=a;b.name="second";b.send=alias_send;b.priority=1;
     assert(net_device_register(&a) && net_device_register(&b) && net_device_select());
+    assert(!net_device_sole_selected_idle(&a));
     assert(net_device_retire(&a));
     unsigned calls=release_calls;struct srv_net_adapter_info rows[2];
     assert(net_device_inventory(rows,2)==2 && release_calls==calls+1); /* Second still owns context. */
@@ -58,6 +60,7 @@ static void test_release(void) {
         release_identity=(struct net_device_ops){.name=name,.context=context,.mac={2,1,2,3,4,5},
             .send=release_send,.poll=release_poll,.link=release_link,.rx_wake_ready=release_wake};
         assert(net_device_register(&release_identity) && net_device_select());assert(net_device_selected_is(&release_identity));
+        assert(net_device_sole_selected_idle(&release_identity));
         memset(name,'x',9);assert(!strcmp(net_device_name(),"retirable"));
         struct net_device_ops unknown=release_identity;unknown.context=&kind;
         assert(!net_device_retire(&unknown));
@@ -79,6 +82,7 @@ static void test_release(void) {
         }
         assert(release_calls==(kind==6?2u:1u) && !net_device_register(&release_identity));
         assert(!net_device_selected_is(&release_identity));
+        assert(!net_device_sole_selected_idle(&release_identity));
     }
     assert(!net_device_retire(NULL));
     test_shared_release();

@@ -71,6 +71,10 @@ bool net_device_select(void) {
 }
 const char *net_device_name(void) { return selected?selected->name:"none"; }
 bool net_device_registry_empty(void) { return !provider_count && !selected; }
+
+bool net_device_sole_selected_idle(const struct net_device_ops *identity) {
+    return provider_count == 1 && !references[0] && net_device_selected_is(identity);
+}
 const uint8_t *net_device_mac(void) { return selected?selected->mac:NULL; }
 bool net_device_selected_is(const struct net_device_ops *identity) {
     if (!identity || !identity->send) return false;

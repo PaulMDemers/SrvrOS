@@ -1408,6 +1408,13 @@ sleep for additional DMA owners, including a registered network
 provider, and while workspace files are open or storage cannot retire
 and remount.
 
+Stage `--ehci-s3-wired UUID` for a separate Ethernet resume trial.
+Leave the Ethernet cable attached and follow the waits in Text so
+DHCP and the gateway probe can finish before the next lid close.
+Verify two worker parks, two DMA fences, two wake vectors, and
+gateway replies for wake counters 0, 1 and 2, each with a new lease.
+Check the input verdict, complete flash reports, and Ubuntu return.
+
 ### MacBookPro8,1 SDXC host probe
 
 Stage with `--ehci-sdxc-probe UUID` after building the current kernel.

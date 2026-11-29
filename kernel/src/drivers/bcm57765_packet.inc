@@ -212,10 +212,8 @@ static unsigned ring_distance(unsigned newer, unsigned older) {
     return (newer - older) & RING_MASK;
 }
 
-static bool packet_alloc(struct bcm_packet *nic) {
-    nic->dma = pmm_alloc_frames_tagged(BCM_DMA_PAGES, PMM_FRAME_DMA);
-    if (!nic->dma || nic->dma > UINT64_C(0x100000000) - BCM_DMA_PAGES * PMM_FRAME_SIZE) return false;
-    nic->memory = pmm_phys_to_virt(nic->dma);
+static void packet_init_ring_memory(struct bcm_packet *nic) {
+    nic->tx_post = nic->tx_seen = nic->rx_post = nic->rx_seen = 0;
     memset(nic->memory, 0, BCM_DMA_PAGES * PMM_FRAME_SIZE);
     for (unsigned i = 0; i < RING_SIZE; i++) {
         uint64_t address = packet_buffer(nic->dma, offsetof(struct bcm_packet_memory, rx_data), i);
@@ -223,6 +221,13 @@ static bool packet_alloc(struct bcm_packet *nic) {
             .low = (uint32_t)address, .index_length = RX_DMA_BYTES, .type_flags = 4, .cookie = RX_COOKIE | i,
         };
     }
+}
+
+static bool packet_alloc(struct bcm_packet *nic) {
+    nic->dma = pmm_alloc_frames_tagged(BCM_DMA_PAGES, PMM_FRAME_DMA);
+    if (!nic->dma || nic->dma > UINT64_C(0x100000000) - BCM_DMA_PAGES * PMM_FRAME_SIZE) return false;
+    nic->memory = pmm_phys_to_virt(nic->dma);
+    packet_init_ring_memory(nic);
     return true;
 }
 
@@ -467,7 +472,7 @@ static bool packet_dhcp(struct bcm_packet *nic, const struct net_device_ops *pro
 
 /* A failed retirement must keep the whole allocation pinned. Clearing BME
  * and proving PCIe idle also bounds failure recovery before the warm reboot. */
-static bool packet_stop(struct bcm_packet *nic, bool provider_retired, bool *can_reboot) {
+static bool packet_quiesce(struct bcm_packet *nic, bool callbacks_idle, bool *fenced) {
     nic->active = false;
     bool engines = true;
     if (nic->programmed) {
@@ -485,9 +490,9 @@ static bool packet_stop(struct bcm_packet *nic, bool provider_retired, bool *can
 
     uint16_t stopped_command = (nic->original_command | PCI_INT_DISABLE) & ~PCI_BUS_MASTER;
     pci_write_config16(nic->pci, PCI_COMMAND, stopped_command);
-    *can_reboot = pci_read_config16(nic->pci, PCI_COMMAND) == stopped_command &&
+    *fenced = pci_read_config16(nic->pci, PCI_COMMAND) == stopped_command &&
         packet_pci_idle(nic->pci);
-    if (!*can_reboot || !engines || !provider_retired) return false;
+    if (!*fenced || !engines || !callbacks_idle) return false;
     if (nic->programmed) {
         mac_write(GENERAL_MODE, mac_read(GENERAL_MODE) & ~HOST_STACK_UP);
         sram_write(nic, SRAM_TX_RCB + 8, RCB_DISABLED);
@@ -502,6 +507,11 @@ static bool packet_stop(struct bcm_packet *nic, bool provider_retired, bool *can
     }
     if (pci_read_config32(nic->pci, SRAM_WINDOW) != nic->original_sram_window) return false;
     packet_barrier();
+    return true;
+}
+
+static bool packet_stop(struct bcm_packet *nic, bool provider_retired, bool *can_reboot) {
+    if (!packet_quiesce(nic, provider_retired, can_reboot)) return false;
     if (!packet_unmap(nic)) return false;
     if (nic->dma) pmm_free_frame_range(nic->dma, BCM_DMA_PAGES);
     return true;

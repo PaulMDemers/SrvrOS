@@ -3164,6 +3164,15 @@ bool net_managed_link_down(const struct net_device_ops *provider, bool stop_work
     return owned;
 }
 
+bool net_managed_worker_resume(const struct net_device_ops *provider) {
+    uint64_t flags = bounded_connection_lock();
+    bool ready = initialized && managed_worker && normal_worker_allocated && !normal_worker_connection &&
+        !worker_started && !dhcp_retry_active && !dhcp_configured && net_device_selected_is(provider);
+    if (ready) resume_normal_worker();
+    bounded_connection_unlock(flags);
+    return ready;
+}
+
 static void bounded_connection_deconfigure(void) {
     deconfigure_ipv4();
     bounded_connection.active=false;bounded_connection.scope_identity=0;bounded_connection.resident=false;
