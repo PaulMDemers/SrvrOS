@@ -31,6 +31,7 @@ bool ehci_desktop_workspace_resume_possible(void);
 bool ehci_desktop_workspace_report(const char *release, bool startup);
 bool ehci_ethernet_workspace_report(const char *release, bool startup);
 bool ehci_lid_workspace_report(const char *release, bool startup);
+bool ehci_sdxc_workspace_report(const char *release, bool startup);
 bool ehci_lid_desktop_report(const char *release, bool *written);
 bool ehci_lid_startup_report_exists(const char *release);
 bool ehci_lid_update_startup_report(const char *release);

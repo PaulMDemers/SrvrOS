@@ -1495,6 +1495,28 @@ with existing files preserved. The one-shot returned to Ubuntu. Sleep
 with an active network provider remains deferred pending device quiesce
 and resume support.
 
+### Network resume, camera, and SDXC follow-up
+
+This block starts on `caabd0f1` with `origin/main` at `69a88264`. The
+open graphics, login, shared-memory and export PRs do not overlap the
+MacBook Ethernet, Wi-Fi, SD host or EHCI discovery paths. First qualify
+the BCM57765 worker and PCI DMA handoff before and after desktop S3.
+BCM4331 needs a separate radio and association handoff. Keep the current
+probe guards and collect the two flash reports for each native test.
+
+Ubuntu binds the internal SDXC function `02:00.1`, `14e4:16bc` revision
+`10`, subsystem `14e4:0000`, to `sdhci-pci`. BAR0 is a 64 KiB memory
+window and Ubuntu registers `mmc0`. The slot was empty during this
+inventory. Start with a read-only, model-gated host register snapshot.
+Card initialization and a read comparison need an inserted card.
+
+Apple lists a built-in FaceTime HD camera for this model family. The
+original Ubuntu inventory and the current boot both lack a USB video
+device, and the current boot has no V4L2 node. The regular lid trial
+also saw neither a camera nor a third connected device on the internal
+three-port hub while enumerating the topcase. Camera scope starts with
+enumeration on this unit. [Apple specifications](https://support.apple.com/en-gb/112600)
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a

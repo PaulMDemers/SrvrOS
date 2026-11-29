@@ -23,6 +23,7 @@
 #include <srvros/backlight.h>
 #include <srvros/bcm4331_probe.h>
 #include <srvros/bcm57765_probe.h>
+#include <srvros/pro81_sdxc.h>
 #include <srvros/audio.h>
 #include <srvros/capture_write_timing.h>
 #include <srvros/audio_abi.h>
@@ -1162,6 +1163,32 @@ struct s3_lid_checkpoint {
     bool retired;
 };
 
+static void ehci_sdxc_trial(const char *release, const char *volume) {
+    boot_set_framebuffer_quiet(false);
+    console_clear();
+    console_printf("MacBookPro8,1 SDXC host probe. Release %s.\n", release);
+    console_write("Leave the flash drive attached. The probe reads host registers and returns to Ubuntu.\n");
+    console_sync();
+    xhci_init(); /* Workspace fallback for the foreign-platform VM. */
+    bool mounted = ehci_desktop_workspace_start(volume);
+    console_printf("ehci-sdxc-pci: release=%s phase=startup workspace=%u\n", release, (uint64_t)mounted);
+    bool startup = mounted && ehci_sdxc_workspace_report(release, true);
+    const char *result = startup ? pro81_sdxc_probe() : "INCOMPLETE";
+    console_printf("ehci-sdxc-pci: release=%s phase=final result=%s\n", release, result);
+    bool final = mounted && ehci_sdxc_workspace_report(release, false);
+    bool retired = ehci_desktop_workspace_stop();
+    console_printf("ehci-sdxc-pci: startup=%s final=%s workspace_retirement=%s\n",
+        startup ? "saved" : "unverified", final ? "saved" : "unverified", retired ? "safe" : "unverified");
+    if (retired) {
+        console_write("SDXC host probe finished. Returning to Ubuntu.\n");
+        console_sync();
+        arch_reboot_unattended();
+    }
+    console_write("Workspace retirement could not be verified. Restart manually to return to Ubuntu.\n");
+    console_sync();
+    halt_forever();
+}
+
 static bool ehci_lid_checkpoint_and_retire(void *context) {
     struct s3_lid_checkpoint *checkpoint = context;
     bool saved = !checkpoint->release || ehci_lid_update_startup_report(checkpoint->release);
@@ -1786,6 +1813,7 @@ void kmain(void) {
     bool ehci_ethernet_probe = cmdline_has_token(cmdline, "srvros.ehci=ethernet-probe");
     bool ehci_ethernet_dhcp = cmdline_has_token(cmdline, "srvros.ehci=ethernet-dhcp");
     bool ehci_ethernet = ehci_ethernet_probe || ehci_ethernet_dhcp;
+    bool ehci_sdxc = cmdline_has_token(cmdline, "srvros.ehci=sdxc-probe");
     bool ehci_s3_preflight = cmdline_has_token(cmdline, "srvros.ehci=s3-preflight");
     bool ehci_s3_sleep = cmdline_has_token(cmdline, "srvros.ehci=s3-lid-sleep");
     bool ehci_s3_desktop = cmdline_has_token(cmdline, "srvros.ehci=s3-desktop");
@@ -1851,6 +1879,10 @@ void kmain(void) {
         console_write("ehci-ethernet: invalid boot profile\n");
         halt_forever();
     }
+    if (ehci_sdxc && (!ehci_trial_release(cmdline, trial_release, "sdxc-probe", ehci_log_volume) || !ehci_log_volume[0])) {
+        console_write("ehci-sdxc: invalid boot profile\n");
+        halt_forever();
+    }
     if ((ehci_lid || ehci_s3_desktop || ehci_s3_regular) && (!ehci_trial_release(cmdline, trial_release,
         ehci_s3_regular ? "s3-regular" : ehci_s3_desktop ? "s3-desktop" :
         ehci_s3_sleep ? "s3-lid-sleep" : ehci_s3_preflight ? "s3-preflight" : "lid-probe", ehci_log_volume) ||
@@ -1865,7 +1897,7 @@ void kmain(void) {
         console_write("ehci-desktop: invalid boot profile\n");
         halt_forever();
     }
-    if (ehci_trackpad_desktop_trial || ehci_ethernet || ehci_wifi4331 || ehci_lid || ehci_s3_desktop || ehci_s3_regular)
+    if (ehci_trackpad_desktop_trial || ehci_ethernet || ehci_wifi4331 || ehci_sdxc || ehci_lid || ehci_s3_desktop || ehci_s3_regular)
         bootlog_extend_capture();
     bool startup_diagnostic=cmdline_has_token(cmdline,"srvros.startup-diagnostic=1");
     bool reconnect_journal=cmdline_has_token(cmdline,"srvros.startup-journal=1");
@@ -1884,7 +1916,7 @@ void kmain(void) {
     if (framebuffer_request.response != NULL &&
         framebuffer_request.response->framebuffer_count > 0) {
         struct limine_framebuffer *console_fb=framebuffer_request.response->framebuffers[0];
-        bool readable_ehci=ehci_trial || ehci_lid;
+        bool readable_ehci=ehci_trial || ehci_lid || ehci_sdxc;
         bool readable_capture=readable_ehci || startup_journal_requested || cmdline_has_token(cmdline,"srvros.wifi-desktop-owner=1") ||
             cmdline_has_token(cmdline,"srvros.desktop=retina-trial");
         uint64_t readable_width = readable_ehci ? 1280 : 1920;
@@ -2041,6 +2073,7 @@ void kmain(void) {
     }
     if (ehci_wifi4331) ehci_bcm4331_trial(trial_release, ehci_log_volume, wifi4331_mode);
     if (ehci_ethernet) ehci_ethernet_trial(trial_release, ehci_log_volume, ehci_ethernet_dhcp);
+    if (ehci_sdxc) ehci_sdxc_trial(trial_release, ehci_log_volume);
     if (ehci_lid) ehci_lid_trial(trial_release, ehci_log_volume, ehci_s3_preflight, ehci_s3_sleep);
     if (ehci_s3_desktop) ehci_desktop_lid_trial(trial_release, ehci_log_volume);
     if (ehci_s3_regular && !display_profile_is_pro81()) ehci_lid_trial(trial_release, ehci_log_volume, false, true);

@@ -1408,6 +1408,21 @@ sleep for additional DMA owners, including a registered network
 provider, and while workspace files are open or storage cannot retire
 and remount.
 
+### MacBookPro8,1 SDXC host probe
+
+Stage with `--ehci-sdxc-probe UUID` after building the current kernel.
+Use a fresh `--ehci-sdxc-run ID` to repeat a stage without overwriting
+release-specific reports. Rehearse the exact release with
+`tools/ehci_trial_smoke.py RELEASE`. QEMU must refuse the MacBook-specific
+register access, save two reports, and consume the one-shot selection.
+The native console shows progress and returns to Ubuntu after retiring
+the flash workspace. Verify `ehci-sdxc-pci-*` startup and final reports
+for the same release. `CAPTURED` requires stable host register readback,
+unmodified PCI command bits, and retirement of the temporary mapping.
+The probe reads the card-present line with no controller writes or SD
+card commands. Run it with the slot empty and with a card inserted to
+compare detection before attempting card commands.
+
 ### Prompted Ethernet cable checks
 
 With `--desktop-network`, the hardware desktop opens the automated Terminal
