@@ -177,6 +177,16 @@ struct net_dhcp_identity5 {
     uint64_t rx_client,rx_self_discover,rx_self_request,rx_client_mismatch,rx_client_mask;
     uint64_t rx_offer,rx_ack,rx_server_other,rx_server_mask,rx_malformed;
 };
+enum net_dns_end {
+    NET_DNS_NOT_STARTED, NET_DNS_GUARD_FAILED, NET_DNS_ARGUMENT, NET_DNS_NO_ROUTE,
+    NET_DNS_ARP_SEND_FAILED, NET_DNS_ARP_WAIT_LIMIT, NET_DNS_QUERY_SEND_FAILED,
+    NET_DNS_QUERY_WAIT_LIMIT, NET_DNS_ANSWER,
+};
+struct net_dns_observation {
+    enum net_dns_end end_reason;
+    unsigned arp_polls,query_polls;
+    bool via_gateway,arp_cached,arp_queued;
+};
 struct net_bounded_probe {
     uintptr_t identity;
     const struct net_bounded_probe_io *source;
@@ -191,6 +201,7 @@ struct net_bounded_probe {
     uint64_t dhcp_retries,arp_resolutions,dns_queries,pings_sent,pings_matched;
     struct net_dhcp_observation dhcp_observation;
     struct net_dhcp_identity5 dhcp_identity;
+    struct net_dns_observation dns_observation;
     /* Set only by an ordinary negative protocol result while all preceding
      * guards were healthy. Any guard failure clears it. Never permits forward
      * progress or clears failed; only explicit terminal cleanup may consume it. */
@@ -218,6 +229,10 @@ bool net_bounded_probe_init_connection(struct net_bounded_probe *probe,
     const struct net_bounded_probe_io *io,const struct net_device_ops *provider,
     uint64_t epoch,uint64_t deadline_us);
 bool net_bounded_probe_disconnect(struct net_bounded_probe *probe);
+/* Retire a current, worker-free connection after an ordinary protocol
+ * failure. The caller must already have drained transport I/O. Hard faults
+ * keep the connection fused. This closes only the original software scope. */
+bool net_bounded_connection_abort_bootstrap(struct net_bounded_probe *probe);
 /* Transfer a DHCP-configured scope to the normal kernel worker. The worker
  * outlives client tasks and parks on stop. Keep the original scope object and
  * device alive until stop succeeds. Stop refuses while TCP/UDP have borrowers;

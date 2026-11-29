@@ -6,7 +6,7 @@ static struct provider {
     struct mt76_selection snapshot;
     struct mt76_selection_choice choice;
     struct wifi_service_command command;
-    uint64_t commands;
+    uint64_t commands,failed_connect;
     unsigned connection_state;
     bool controlled, processing;
     bool selected;
@@ -172,6 +172,7 @@ bool wifi_service_finish(uint64_t id,void *context,const struct wifi_service_com
        p->command.serial!=command->serial || p->command.operation!=command->operation)return false;
     p->selected=success && command->operation==SRV_WIFI_CONNECT;
     p->connection_state=success?(p->selected?SRV_WIFI_CONNECTED:0):SRV_WIFI_FAILED;
+    p->failed_connect=!success && command->operation==SRV_WIFI_CONNECT?command->serial:0;
     p->processing=false;
     p->command=(struct wifi_service_command){0};
     return true;
@@ -187,11 +188,24 @@ bool wifi_service_rearm_connection(uint64_t id,void *context,const struct wifi_s
     p->connection_state=SRV_WIFI_DISCONNECTED;
     return true;
 }
+bool wifi_service_retry_connection(uint64_t id,void *context,const struct wifi_service_command *command,uint64_t next){
+    prune();
+    struct provider *p=find(id);
+    if(!p || !p->controlled || p->ops.context!=context || p->connection_state!=SRV_WIFI_FAILED ||
+       p->processing || p->command.serial || !command || command->operation!=SRV_WIFI_CONNECT ||
+       !command->serial || p->failed_connect!=command->serial || p->snapshot.generation==UINT64_MAX ||
+       next!=p->snapshot.generation+1)return false;
+    p->snapshot.generation=next;
+    p->connection_state=SRV_WIFI_DISCONNECTED;
+    p->failed_connect=0;
+    return true;
+}
 void wifi_service_seal_connection(uint64_t id,void *context,bool success){
     struct provider *p=find(id);
     if(!p || !p->controlled || p->ops.context!=context)return;
     p->selected=false;
     p->connection_state=success?SRV_WIFI_CLOSED:SRV_WIFI_FAILED;
+    p->failed_connect=0;
     p->processing=false;
     p->command=(struct wifi_service_command){0};
 }

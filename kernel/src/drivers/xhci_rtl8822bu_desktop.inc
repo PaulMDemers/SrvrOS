@@ -224,17 +224,20 @@ static void bu_desktop_log_dhcp_mac(void) {
     }
 }
 
-static bool bu_desktop_connection(struct bu_upload *up,struct bu_rx *rx,
+enum bu_desktop_result { BU_DESKTOP_TERMINAL, BU_DESKTOP_CYCLE, BU_DESKTOP_RETRY };
+
+static enum bu_desktop_result bu_desktop_connection(struct bu_upload *up,struct bu_rx *rx,
     const struct wifi_service_command *connect,struct wifi_service_command *disconnect) {
     struct bu_station *sta=rx->station;
     uint64_t flags=event_irq_save();
     bool joined=bu_station_join(up,rx);
     event_irq_restore(flags);
     bool settled=joined && bu_desktop_post_m4(rx);
-    if(joined && !bu_desktop_gate_wait()){bu_desktop.unsafe=true;return false;}
+    if(joined && !bu_desktop_gate_wait()){bu_desktop.unsafe=true;return BU_DESKTOP_TERMINAL;}
     flags=event_irq_save();
     bool live=settled && bu_desktop_present(&bu_desktop) && !rx->failed && bu_desktop_network_start(up,rx);
-    bool published=wifi_service_finish(bu_desktop.owner,&bu_desktop,connect,live) && live;
+    bool reported=wifi_service_finish(bu_desktop.owner,&bu_desktop,connect,live);
+    bool published=reported && live;
     if(published)bu_desktop.connected++;
     if(!live)bu_ip.accepting=false;
     event_irq_restore(flags);
@@ -243,20 +246,24 @@ static bool bu_desktop_connection(struct bu_upload *up,struct bu_rx *rx,
     while(published && bu_desktop_present(&bu_desktop) && bu_ip_current(&bu_ip,sta->generation) &&
           bu_desktop.running(bu_desktop.context) && !bu_desktop_take(disconnect))bu_desktop_turn();
 
-    if(!bu_desktop_stop_worker()){bu_desktop.unsafe=true;return false;}
+    if(!bu_desktop_stop_worker()){bu_desktop.unsafe=true;return BU_DESKTOP_TERMINAL;}
     flags=event_irq_save();
-    bool drained=true;
+    bool drained=true,net_clean=!settled;
     if(bu_ip.live) {
         if(bu_ip.late_window && bu_ip.dhcp_mac[BU_MAC_REQUEST].attempted)bu_ip_sample_mac(rx,BU_MAC_LATE);
-        if(bu_ip.probe.identity && !bu_ip.probe.closed && !net_bounded_probe_disconnect(&bu_ip.probe))
-            (void)net_bounded_probe_finish(&bu_ip.probe);
         bu_ip.accepting=false;
         bu_ip.deadline=timer_monotonic_us()+BU_IP_OUT_US;
         drained=bu_ip_drain();
+        struct net_bounded_probe *probe=&bu_ip.probe;
+        if(drained && bu_ip.opened && !bu_ip.failed)
+            net_clean=probe->disconnected || (probe->failed?net_bounded_connection_abort_bootstrap(probe):
+                net_bounded_probe_disconnect(probe));
+        if(!net_clean && probe->identity && !probe->closed)(void)net_bounded_probe_finish(probe);
         const struct net_dhcp_observation *dhcp=&bu_ip.probe.dhcp_observation;
         if(bu_ip.opened) {
             bu_desktop_log_dhcp_rx();
             bu_desktop_log_dhcp_mac();
+            bu_ip_log_l3();
         }
         console_printf("rtl8822bu-desktop-dhcp-ack: generation=%u request_xid=%x request_ordinal=%u waiting=%u late=%u wrong_xid=%u first_us=%u stack_acks=%u stack_naks=%u accepted=%u rejected=%u first_reject=%u last_reject=%u\n",
             sta->generation,(uint64_t)bu_ip.request_xid,(uint64_t)bu_ip.request_ordinal,
@@ -270,11 +277,16 @@ static bool bu_desktop_connection(struct bu_upload *up,struct bu_rx *rx,
     bool closed=bu_station_close(up,rx,bu_desktop_present(&bu_desktop) &&
         drained && !up->device->bulk_pending);
     bool paused=closed && bu_desktop_pause(rx);
+    bool reusable=reported && net_clean && paused && !rx->failed &&
+        !up->device->bulk_pending && !up->device->control_pending && !up->device->control_failed &&
+        bu_desktop_present(&bu_desktop);
     console_printf("rtl8822bu-desktop-link: generation=%u joined=%u disconnected=%u drained=%u paused=%u erased=%u\n",
         sta->generation,(uint64_t)joined,(uint64_t)(paused && disconnect->serial),
         (uint64_t)drained,(uint64_t)paused,(uint64_t)sta->keys_erased);
     event_irq_restore(flags);
-    return published && paused;
+    if(!reusable)return BU_DESKTOP_TERMINAL;
+    if(published && disconnect->serial)return BU_DESKTOP_CYCLE;
+    return !live?BU_DESKTOP_RETRY:BU_DESKTOP_TERMINAL;
 }
 
 static const char *bu_desktop_window(struct bu_upload *up,struct bu_rx *rx) {
@@ -296,13 +308,18 @@ static const char *bu_desktop_window(struct bu_upload *up,struct bu_rx *rx) {
         struct wifi_service_command connect={0},disconnect={0};
         if(sealed || !bu_desktop_take(&connect)){bu_desktop_turn();continue;}
         if(!bu_desktop_gate_wait()){passed=false;break;}
-        bool closed=connect.operation==SRV_WIFI_CONNECT && bu_desktop_connection(up,rx,&connect,&disconnect);
-        passed=passed && closed;
+        enum bu_desktop_result closed=connect.operation==SRV_WIFI_CONNECT?
+            bu_desktop_connection(up,rx,&connect,&disconnect):BU_DESKTOP_TERMINAL;
+        passed=passed && closed!=BU_DESKTOP_TERMINAL;
         flags=event_irq_save();
-        if(closed && disconnect.serial)bu_desktop.disconnected++;
+        if(closed==BU_DESKTOP_CYCLE)bu_desktop.disconnected++;
         uint64_t generation=sta->generation+1;
-        bool rearm=closed && disconnect.serial && generation &&
-            wifi_service_rearm_connection(bu_desktop.owner,&bu_desktop,&disconnect,generation);
+        bool rearm=closed==BU_DESKTOP_CYCLE?
+            wifi_service_rearm_connection(bu_desktop.owner,&bu_desktop,&disconnect,generation):
+            closed==BU_DESKTOP_RETRY && wifi_service_retry_connection(bu_desktop.owner,&bu_desktop,&connect,generation);
+        if(!disconnect.serial)
+            console_printf("rtl8822bu-desktop-retry: generation=%u ready=%u next=%u\n",
+                sta->generation,(uint64_t)rearm,rearm?generation:0);
         if(rearm) {
             /* Preserve the discovered peer and the hardware's sequence frontier. */
             const struct rtl_cu_station_peer peer=sta->peer;
@@ -313,7 +330,7 @@ static const char *bu_desktop_window(struct bu_upload *up,struct bu_rx *rx) {
             *sta=(struct bu_station){.peer=peer,.pmk=pmk,.sequence=sequence,.control_return_us=control,
                 .cut=BU_STATION_IP,.generation=generation,.desktop=true};
         } else {
-            wifi_service_seal_connection(bu_desktop.owner,&bu_desktop,closed && disconnect.serial);
+            wifi_service_seal_connection(bu_desktop.owner,&bu_desktop,closed==BU_DESKTOP_CYCLE);
             sealed=true;
         }
         event_irq_restore(flags);

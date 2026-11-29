@@ -70,6 +70,7 @@ struct bu_station {
     struct bu_auth_trace auth_trace;
     struct bu_ccx_report auth_report,syn_report;
     struct bu_tx_observation m4_tx,discover_tx,request_tx;
+    struct bu_tx_observation arp_tx,dns_tx;
     const uint8_t *pmk;
     uint64_t control_return_us,generation;
     unsigned sequence;

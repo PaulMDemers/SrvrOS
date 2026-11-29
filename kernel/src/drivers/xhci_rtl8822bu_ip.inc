@@ -29,13 +29,13 @@ static struct {
     struct net_bounded_probe_io io;
     struct { uint16_t size; uint8_t frame[RTL_CU_ETH_MAX]; } queue[BU_IP_QUEUE];
     uint8_t plain[WPA2_CCMP_DATA_MAX],ethernet[RTL_CU_ETH_MAX];
-    struct { unsigned posted,completed,received; } traffic[BU_IP_PACKET_COUNT];
+    struct { unsigned enqueued,posted,completed,received; } traffic[BU_IP_PACKET_COUNT];
     struct bu_dhcp_rx_trace dhcp_rx[BU_DHCP_WINDOWS];
     struct bu_dhcp_mac_sample dhcp_mac[BU_MAC_PHASES];
     enum bu_ip_packet in_flight;
     unsigned head,queued,posted,completed,protected_rx,received,http;
     unsigned syn_ordinal,syn_depth;
-    unsigned discover_ordinal,request_ordinal,ack_waiting,ack_late,ack_wrong_xid;
+    unsigned discover_ordinal,request_ordinal,arp_ordinal,dns_ordinal,ack_waiting,ack_late,ack_wrong_xid;
     unsigned dhcp_rx_completed;
     uint32_t discover_xid,request_xid;
     uint64_t first_ack_us;
@@ -94,6 +94,7 @@ static bool bu_ip_send(void *context,const uint8_t *frame,uint16_t size) {
         bu_ip.queue[tail].size=size;
         copy_bytes(bu_ip.queue[tail].frame,frame,size);
         bu_ip.queued++;
+        bu_ip.traffic[bu_ip_classify(frame,size,false)].enqueued++;
     }
     event_irq_restore(flags);
     return ready;
@@ -134,6 +135,10 @@ static bool bu_ip_tx(void) {
             bu_record_tx_completion(&rx->station->discover_tx,d,BU_EAPOL_DCI);
         if(bu_ip.posted==bu_ip.request_ordinal)
             bu_record_tx_completion(&rx->station->request_tx,d,BU_EAPOL_DCI);
+        if(bu_ip.posted==bu_ip.arp_ordinal)
+            bu_record_tx_completion(&rx->station->arp_tx,d,BU_EAPOL_DCI);
+        if(bu_ip.posted==bu_ip.dns_ordinal)
+            bu_record_tx_completion(&rx->station->dns_tx,d,BU_EAPOL_DCI);
         if(!d->bulk_done || d->bulk_dci!=BU_EAPOL_DCI || d->bulk_completion!=1 || d->bulk_remaining)
             return false;
         bu_ip.completed++;
@@ -162,6 +167,8 @@ static bool bu_ip_tx(void) {
          * submitting a Request if a receive completed during the sample. */
         if(rx->posted-rx->completed<BU_RX_DEPTH)return true;
     }
+    bool arp=bu_ip.desktop && kind==BU_IP_ARP_REQUEST && !bu_ip.arp_ordinal;
+    bool dns=bu_ip.desktop && kind==BU_IP_DNS && !bu_ip.dns_ordinal;
     /* The offset skips eight padding bytes when the USB size would otherwise
      * need a zero-length packet. CCMP owns the IV and MIC in the MPDU. */
     unsigned offset=BU_DESC_BYTES+((BU_DESC_BYTES+size+34)%512==0?8:0);
@@ -174,9 +181,9 @@ static bool bu_ip_tx(void) {
     packet[0]=(uint8_t)mpdu;packet[1]=(uint8_t)(mpdu>>8);
     packet[2]=(uint8_t)offset;packet[3]=4; /* Last segment. */
     packet[5]=7;packet[6]=8;packet[13]=5; /* Same pipe and fixed legacy rate as EAPOL. */
-    if(syn || discover || request) {
+    if(syn || discover || request || arp || dns) {
         packet[10]=1u<<3; /* SPE_RPT. */
-        packet[24]=syn?BU_STA_SYN_TAG:bu_station_data_tag(rx->station)+(discover?4:8);
+        packet[24]=syn?BU_STA_SYN_TAG:bu_station_data_tag(rx->station)+(discover?4:request?8:arp?12:16);
     }
     packet[36]=(uint8_t)(sequence<<4);packet[37]=(uint8_t)(sequence>>4);
     unsigned checksum=0;
@@ -188,11 +195,13 @@ static bool bu_ip_tx(void) {
         bu_ip.syn_depth=rx->posted-rx->completed;
         rx->station->syn_report.active=true;
     }
-    if(discover || request) {
-        uint32_t *xid=discover?&bu_ip.discover_xid:&bu_ip.request_xid;
-        unsigned *ordinal=discover?&bu_ip.discover_ordinal:&bu_ip.request_ordinal;
-        struct bu_tx_observation *trace=discover?&rx->station->discover_tx:&rx->station->request_tx;
-        *xid=bu_ip_dhcp_xid(ethernet);
+    if(discover || request || arp || dns) {
+        unsigned *ordinal=discover?&bu_ip.discover_ordinal:request?&bu_ip.request_ordinal:
+            arp?&bu_ip.arp_ordinal:&bu_ip.dns_ordinal;
+        struct bu_station *sta=rx->station;
+        struct bu_tx_observation *trace=discover?&sta->discover_tx:request?&sta->request_tx:arp?&sta->arp_tx:&sta->dns_tx;
+        if(discover)bu_ip.discover_xid=bu_ip_dhcp_xid(ethernet);
+        if(request)bu_ip.request_xid=bu_ip_dhcp_xid(ethernet);
         *ordinal=bu_ip.posted+1;
         *trace=(struct bu_tx_observation){.tag=packet[24],
             .depth=rx->posted-rx->completed,.submitted_us=timer_monotonic_us(),.radio.active=true};
@@ -304,6 +313,21 @@ static bool bu_ip_drain(void) {
     return false;
 }
 
+static void bu_ip_log_l3(void) {
+    static const char *const names[]={"arp-request","arp-reply","dns","http"};
+    for(enum bu_ip_packet kind=BU_IP_ARP_REQUEST;kind<BU_IP_PACKET_COUNT;kind++)
+        console_printf("rtl8822bu-l3-%s: generation=%u queued=%u submitted=%u completed=%u received=%u\n",
+            names[kind-BU_IP_ARP_REQUEST],bu_ip.generation,(uint64_t)bu_ip.traffic[kind].enqueued,
+            (uint64_t)bu_ip.traffic[kind].posted,(uint64_t)bu_ip.traffic[kind].completed,
+            (uint64_t)bu_ip.traffic[kind].received);
+    const struct net_dns_observation *dns=&bu_ip.probe.dns_observation;
+    console_printf("rtl8822bu-l3-progress: generation=%u dns_end=%u via_gateway=%u arp_cached=%u arp_queued=%u arp_polls=%u arp_resolved=%u dns_queries=%u dns_polls=%u polls=%u elapsed_us=%u ip_failed=%u protocol_failed=%u\n",
+        bu_ip.generation,(uint64_t)dns->end_reason,(uint64_t)dns->via_gateway,(uint64_t)dns->arp_cached,
+        (uint64_t)dns->arp_queued,(uint64_t)dns->arp_polls,bu_ip.probe.arp_resolutions,bu_ip.probe.dns_queries,
+        (uint64_t)dns->query_polls,bu_ip.probe.polls,bu_ip.probe.last_us-bu_ip.probe.start_us,
+        (uint64_t)bu_ip.failed,(uint64_t)bu_ip.probe.protocol_failed);
+}
+
 static void bu_ip_prepare(struct bu_upload *up,struct bu_rx *rx,bool desktop) {
     zero_bytes(&bu_ip,sizeof bu_ip);
     bu_ip.up=up;bu_ip.rx=rx;bu_ip.generation=rx->station->generation;bu_ip.desktop=desktop;
@@ -354,14 +378,7 @@ static bool bu_ip_run(struct bu_upload *up,struct bu_rx *rx) {
         dhcp->frames,dhcp->ipv4,dhcp->udp,dhcp->dhcp,dhcp->offers,dhcp->acks,
         dhcp->naks,dhcp->rejected,dhcp->first_reject,dhcp->last_reject,dhcp->reject_mask,
         dhcp->polls,dhcp->elapsed_us);
-    static const char *const names[]={"arp-request","arp-reply","dns","http"};
-    for(enum bu_ip_packet kind=BU_IP_ARP_REQUEST;kind<BU_IP_PACKET_COUNT;kind++)
-        console_printf("rtl8822bu-l3-%s: submitted=%u completed=%u received=%u\n",names[kind-BU_IP_ARP_REQUEST],
-            (uint64_t)bu_ip.traffic[kind].posted,(uint64_t)bu_ip.traffic[kind].completed,
-            (uint64_t)bu_ip.traffic[kind].received);
-    console_printf("rtl8822bu-l3-progress: arp_resolved=%u dns_queries=%u polls=%u elapsed_us=%u\n",
-        bu_ip.probe.arp_resolutions,bu_ip.probe.dns_queries,bu_ip.probe.polls,
-        bu_ip.probe.last_us-bu_ip.probe.start_us);
+    bu_ip_log_l3();
     const struct bu_ccx_report *syn=&rx->station->syn_report;
     console_printf("rtl8822bu-syn-radio: tag=%x ordinal=%u rx_pending=%u usb=%u format=%u matches=%u status=%x acked=%u other=%u short=%u conflicts=%u\n",
         (uint64_t)BU_STA_SYN_TAG,(uint64_t)bu_ip.syn_ordinal,(uint64_t)bu_ip.syn_depth,
