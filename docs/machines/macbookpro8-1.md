@@ -1548,6 +1548,18 @@ at the wake vector, and before and after Apple `_WAK`. The reads cover
 device identity, bus numbers, apertures, power and link state. This
 can distinguish loss of configuration routing from a disabled link.
 
+Native trace `c3e5f03605d2c16c` at `801622e8` found the loss at the
+first wake-vector checkpoint. The root ports at `00:1c.0` and `00:1c.1`
+still identified correctly in D0, with active links. Their command and
+bus-number registers had cleared and their memory windows had lost the
+pre-sleep values. Ethernet, SDXC and Wi-Fi downstream configuration reads
+returned all ones. `_WAK` completed and the state was unchanged. The
+next recovery step is to restore the captured root-port routing with
+downstream DMA fenced, then verify endpoint identity before driver
+resume. The same desktop recovered after one wake, but Ethernet did
+not resume and the second cycle deferred. Both reports matched their
+archives and the 319-file exFAT allocation check passed.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a
