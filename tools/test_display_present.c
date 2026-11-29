@@ -43,18 +43,97 @@ bool virtio_gpu_present_frame(const void *address, uint64_t pitch) {
     frames++; service_callback(service_argument); assert(cr3==11 && !interrupts); return frame_ok;
 }
 bool virtio_gpu_present_end(void) { assert(cr3 == 11 && !interrupts); ends++; active = false; return end_ok; }
+void virtio_gpu_present_damage(uint32_t x,uint32_t y,uint32_t w,uint32_t h) { assert(cr3==11);damages++;damage_x=x;damage_y=y;damage_w=w;damage_h=h; }
+
+static const struct display_present_backend virtio_backend = {
+    .use_inherited_staging = true,
+    .prepare = virtio_gpu_present_prepare,
+    .available = virtio_gpu_present_available,
+    .active = virtio_gpu_present_active,
+    .begin = virtio_gpu_present_begin,
+    .frame = virtio_gpu_present_frame,
+    .end = virtio_gpu_present_end,
+    .configure = virtio_gpu_present_configure,
+    .damage = virtio_gpu_present_damage,
+    .set_checkpoint = virtio_gpu_present_set_checkpoint,
+};
+
+static bool fixed_frame(const void *address, uint64_t pitch) {
+    assert(graphics && address == graphics->address && address != pixels && pitch == 128);
+    assert(*(const uint32_t *)address == 0x12345678 && pixels[0] == 0x76543210);
+    bool ok = virtio_gpu_present_frame(address, pitch);
+    if (!ok) active = false;
+    return ok;
+}
+
+static const struct display_present_backend fixed_backend = {
+    .prepare = virtio_gpu_present_prepare,
+    .available = virtio_gpu_present_available,
+    .active = virtio_gpu_present_active,
+    .begin = virtio_gpu_present_begin,
+    .frame = fixed_frame,
+    .end = virtio_gpu_present_end,
+    .set_checkpoint = virtio_gpu_present_set_checkpoint,
+};
+
+static void test_fixed_mode(struct limine_framebuffer *fb) {
+    /* Start a simulated boot after disposing the previous test arena. */
+    backend = NULL;
+    staging = inherited = graphics = NULL;
+    switched_physical = switched_frames = owner = 0;
+    poisoned = active = false;
+    begin_ok = frame_ok = end_ok = true;
+    pixels[0] = 0x76543210;
+    assert(display_present_prepare(fb, &fixed_backend));
+    assert(!display_present_prepare(fb, &virtio_backend));
+    uint64_t width, height;
+    assert(!display_mode_switch_available() && display_mode_count() == 1 &&
+        display_mode_get(0, &width, &height));
+    assert(width == 32 && height == 16 && !display_mode_get(1, &width, &height));
+
+    const unsigned old_begins = begins, old_frees = retired_ranges;
+    alloc_fail = true;
+    assert(!display_present_begin(7) && begins == old_begins && !graphics && !owner);
+    alloc_fail = begin_ok = false;
+    assert(!display_present_begin(7) && retired_ranges == old_frees + 1 && !graphics && !owner);
+    begin_ok = true;
+    assert(display_present_begin(7) && graphics && graphics->address != pixels && active);
+    assert(display_mode_set(7, 0) && !display_mode_set(7, 1));
+    uint32_t *image = graphics->address;
+    assert(image[0] == 0 && image[32 * 16 - 1] == 0);
+    image[0] = 0x12345678;
+    const unsigned old_damage = damages;
+    display_present_damage(0, 0, 1, 1);
+    assert(damages == old_damage && display_present_frame(7));
+    frame_ok = false;
+    assert(!display_present_frame(7) && !graphics && retired_ranges == old_frees + 2);
+    assert(!display_present_frame(7) && pixels[0] == 0x76543210);
+    assert(display_present_end(7) && !owner && cr3 == 23 && interrupts);
+
+    assert(display_present_begin(8) && graphics);
+    end_ok = false;
+    const uint64_t retained = switched_physical;
+    assert(!display_present_end(8) && !display_present_can_write(8));
+    assert(switched_physical == retained && graphics->address == (void *)(uintptr_t)retained);
+    assert(pixels[0] == 0x76543210 && retired_ranges == old_frees + 2);
+    free((void *)(uintptr_t)retained);
+}
+
 int main(void) {
     struct limine_framebuffer fb = {.address=pixels,.width=32,.height=16,.pitch=128,
         .bpp=32,.memory_model=LIMINE_FRAMEBUFFER_RGB,.red_mask_size=8,.red_mask_shift=16,
         .green_mask_size=8,.green_mask_shift=8,.blue_mask_size=8};
     assert(!display_present_available() && !display_present_begin(7));
-    fb.red_mask_shift = 0; assert(!display_present_prepare(&fb)); fb.red_mask_shift = 16;
-    assert(display_present_prepare(&fb) && display_present_available());
+    const struct display_present_backend incomplete = {0};
+    assert(!display_present_prepare(&fb, NULL) && !display_present_prepare(&fb, &incomplete));
+    fb.red_mask_shift = 0; assert(!display_present_prepare(&fb, &virtio_backend)); fb.red_mask_shift = 16;
+    assert(display_present_prepare(&fb, &virtio_backend) && display_present_available() &&
+        display_mode_switch_available());
     struct display_access_token t;assert(display_access_acquire(1,&t) && display_present_handoff_idle());
     assert(!display_present_begin(7) && !display_present_frame(7) && !display_mode_set(7,1));
     assert(!begins && !frames && !ends && !display_present_can_write(0));
     assert(display_access_release(&t,true));
-    assert(!display_present_prepare(&fb)); cr3 = 23;
+    assert(!display_present_prepare(&fb, &virtio_backend)); cr3 = 23;
     assert(!display_present_begin(0) && display_present_can_write(0));
     begin_ok = false; assert(!display_present_begin(7) && cr3 == 23 && interrupts);
     begin_ok = true; assert(display_present_begin(7) && cr3 == 23 && interrupts);
@@ -95,9 +174,6 @@ int main(void) {
     assert(poisoned && owner==7 && switched_physical==retained && staging==old_staging);
     assert(retired_ranges==old_frees && !display_present_can_write(7));
     free((void *)(uintptr_t)retained); /* Dispose only the private host arena. */
-    puts("display-present: PASS lease isolation, format gate, CR3/IRQ restoration, failure and owner retirement");
+    test_fixed_mode(&fb);
+    puts("display-present: PASS VirtIO lease and mode switches, private fixed-mode staging, recovery and quarantine");
 }
-
-void console_printf(const char *fmt, ...) { (void)fmt; }
-void virtio_gpu_present_get_stats(struct virtio_gpu_present_stats *out) { *out=(struct virtio_gpu_present_stats){0}; }
-void virtio_gpu_present_damage(uint32_t x,uint32_t y,uint32_t w,uint32_t h) { assert(cr3==11);damages++;damage_x=x;damage_y=y;damage_w=w;damage_h=h; }

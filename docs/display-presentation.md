@@ -25,6 +25,25 @@ unit record documents the incomplete Haswell display-resource handoff. Preserve
 its active diagnostic ownership and model-specific gates; do not infer that a
 related model has the same firmware routes or safe registers.
 
+## Kernel presentation backend
+
+Boot code selects one backend for the existing compositor lease. VirtIO can
+stage at the inherited dimensions or switch modes. A fixed-mode backend can
+request private CPU staging at the inherited dimensions and advertises only
+fenced presentation. The desktop writes to that staging for the entire lease.
+The backend copies from it synchronously into its own device buffers. Only
+the backend controls scanout, confirms old-buffer retirement and restores the
+inherited display. Clean recovery returns the desktop to inherited staging.
+Uncertain restoration retains the lease and staging and blocks further writes.
+
+The Broadwell driver still needs independent hardware ownership. Its current
+range transactions pin a display exclusion that blocks all console and desktop
+graphics calls. For ordinary presentation, the driver needs persistent ownership
+of the device, translations and backing while the compositor can write its
+private staging. Keep inherited-aperture writes excluded during the active
+native lease. Console recovery can resume after verified restoration. See the
+[Air7,2 roadmap](intel-tearfree-roadmap.md).
+
 ## Verification and next stages
 
 1. Compare damage coverage, tiled/full pixels, upload order, and failure behavior

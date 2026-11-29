@@ -3,12 +3,38 @@
 #include <stdbool.h>
 #include <stdint.h>
 struct limine_framebuffer;
-bool display_present_prepare(struct limine_framebuffer *framebuffer);
+
+/* One boot-selected backend with static lifetime. prepare() admits the
+ * inherited framebuffer before desktop clients start. begin() preserves
+ * inherited scanout until the first frame. frame() copies from CPU staging
+ * during the call and never lends staging to scanout or DMA. A failed
+ * begin/frame leaves available() true only after restoring safe inherited
+ * scanout. end() confirms restoration and retirement of the device's buffers,
+ * including after an already recovered frame failure. The display lease
+ * serializes state-changing operations. available() and active() only query
+ * cached state. set_checkpoint() must forget the callback when cleared. */
+struct display_present_backend {
+    bool use_inherited_staging;
+    bool (*prepare)(uint64_t physical, uint32_t width, uint32_t height);
+    bool (*available)(void);
+    bool (*active)(void);
+    bool (*begin)(void);
+    bool (*frame)(const void *pixels, uint64_t pitch);
+    bool (*end)(void);
+    bool (*configure)(uint32_t width, uint32_t height); /* Optional mode switching. */
+    void (*damage)(uint32_t x, uint32_t y, uint32_t width, uint32_t height);
+    void (*set_checkpoint)(void (*checkpoint)(void *), void *arg);
+    void (*report_end)(bool restored);
+};
+
+bool display_present_prepare(struct limine_framebuffer *framebuffer,
+    const struct display_present_backend *backend);
 /* Check after acquiring the boot exclusion lease; never cancel an owner. */
 bool display_present_handoff_idle(void);
 bool display_present_available(void);
 bool display_present_info_available(void);
 bool display_present_active(void);
+bool display_mode_switch_available(void);
 uint64_t display_mode_count(void);
 bool display_mode_get(uint64_t index, uint64_t *width, uint64_t *height);
 bool display_mode_set(uint64_t pid, uint64_t index);

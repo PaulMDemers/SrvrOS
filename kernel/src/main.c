@@ -582,6 +582,28 @@ static bool audio_listen_capture(void) {
 
 /* Explicit boot-only diagnostic, before runtime drivers or user processes.
  * The secondary VirtIO device never becomes the inherited display owner. */
+static void report_virtio_present_end(bool restored) {
+    struct virtio_gpu_present_stats stats;
+    virtio_gpu_present_get_stats(&stats);
+    console_printf("virtio-gpu-present: frames=%u skipped=%u copied_bytes=%u transferred_bytes=%u reset=%s\n",
+        stats.presented_frames, stats.skipped_frames, stats.copied_bytes,
+        stats.transferred_bytes, restored ? "ok" : "failed");
+}
+
+static const struct display_present_backend virtio_present_backend = {
+    .use_inherited_staging = true,
+    .prepare = virtio_gpu_present_prepare,
+    .available = virtio_gpu_present_available,
+    .active = virtio_gpu_present_active,
+    .begin = virtio_gpu_present_begin,
+    .frame = virtio_gpu_present_frame,
+    .end = virtio_gpu_present_end,
+    .configure = virtio_gpu_present_configure,
+    .damage = virtio_gpu_present_damage,
+    .set_checkpoint = virtio_gpu_present_set_checkpoint,
+    .report_end = report_virtio_present_end,
+};
+
 static void boot_virtio_gpu_probe(void) {
     uint64_t physical=0;
     if(!framebuffer_request.response || !framebuffer_request.response->framebuffer_count ||
@@ -742,7 +764,8 @@ void kmain(void) {
     }
     if (cmdline_has_token(cmdline, "srvros.virtio-gpu=present")) {
         struct limine_framebuffer_response *r = framebuffer_request.response;
-        bool ready = r && r->framebuffer_count && display_present_prepare(r->framebuffers[0]);
+        bool ready = r && r->framebuffer_count && r->framebuffers &&
+            display_present_prepare(r->framebuffers[0], &virtio_present_backend);
         console_printf("virtio-gpu-present: %s\n", ready ? "ready" : "unavailable");
     }
     if(cmdline_has_token(cmdline,"srvros.virtio-gpu=probe")) boot_virtio_gpu_probe();

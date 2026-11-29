@@ -2494,7 +2494,8 @@ static int64_t syscall_gfx_info(struct syscall_gfx_info *info) {
     copy.green_mask_shift = display.green_mask_shift;
     copy.blue_mask_size = display.blue_mask_size;
     copy.blue_mask_shift = display.blue_mask_shift;
-    copy.flags = intel_gfx_flags() | (display_present_available() ? 0x30ull : 0) |
+    copy.flags = intel_gfx_flags() | (display_present_available() ? 0x10ull : 0) |
+        (display_mode_switch_available() ? 0x20ull : 0) |
         (display_present_active() ? 0x40ull : 0);
     copy.accel_backend = intel_gfx_backend();
     return copy_abi_struct_to_user(info, &copy, sizeof(copy), SRV_ABI_VERSION) ? 0 : -1;
