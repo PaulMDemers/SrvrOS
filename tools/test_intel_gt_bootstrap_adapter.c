@@ -206,6 +206,7 @@ static uint32_t intel_display_test_park_read(unsigned reg) {
     bool stale = (!strcmp(bootstrap_mode,"park-early-l3") || !strcmp(bootstrap_mode,"park-rc1e-stale")) &&
         frame->op == PARK_POLL;
     switch (reg) {
+    case 0x70040: return 0x370 + (air_park.frames_used / 4);
     case 0x70180: return 0xd8000400;
     case 0x7019c: return 0;
     case 0x701ac: return !strcmp(bootstrap_mode,"park-panel-drift") && frame->op==PARK_POLL ? 0x1000 : 0;

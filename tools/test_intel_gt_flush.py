@@ -619,6 +619,15 @@ class FlushAcknowledgements(unittest.TestCase):
         self.assertTrue(result['complete'] and result['powered_block_observed'])
         self.assertEqual((result['fresh_engine_mask'], result['fresh_l3'], result['summary']['held']),
                          (31, True, 2))
+        pinned = result['pinned_pipe']
+        self.assertTrue(pinned['all_packets_bracketed'] and pinned['drain_observed_with_original_pin'])
+        self.assertEqual(len(pinned['samples']), len(result['frames']))
+        pipe_row = next(row for row in acknowledged.splitlines() if row.startswith('intel-park-pipe:'))
+        for key, value in (('physical', '0x1000'), ('samples', '1'), ('frame1', '0x500')):
+            forged = acknowledged.replace(pipe_row, re.sub(rf'{key}=\S+', f'{key}={value}', pipe_row))
+            with self.subTest(pipe_key=key), self.assertRaises(ValueError):
+                bootstrap_result(forged)
+        self.assertFalse(bootstrap_result(text)['flush']['park']['pinned_pipe']['drain_observed_with_original_pin'])
         stuck = bootstrap_result(observe('park-rc1e-stale-closed'))['flush']['park']
         self.assertTrue(stuck['complete'] and stuck['summary']['returned'])
         self.assertEqual((stuck['fresh_engine_mask'], stuck['fresh_l3'], stuck['powered_block_observed']),

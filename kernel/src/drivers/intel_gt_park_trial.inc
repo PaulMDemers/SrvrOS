@@ -21,6 +21,8 @@ struct park_rc6_timing {
 struct park_frame {
     uint64_t begin, end;
     uint32_t raw[PARK_WORDS];
+    uint32_t pipe_frame[2];
+    unsigned pipe_samples;
     unsigned op, count;
 };
 static struct {
@@ -177,6 +179,22 @@ static bool park_panel(void)
     if (!park_panel_bound()) return false;
     ++air_park.panel_checks;
     return true;
+}
+
+static bool park_traffic_panel(struct park_frame *f)
+{
+    if (!park_rc1e_trial()) return park_panel();
+    if (f->pipe_samples >= 2 || !slot_widi_live() || !slot_widi.scanout_physical ||
+        !scanout_interval_boot_framebuffer_matches(result.mmio_base,window_result.aperture_base,
+            window_result.aperture_bytes,window_result.endpoint.fence_end) || !park_panel()) return false;
+#ifdef SRVROS_INTEL_DISPLAY_HOST_TEST
+    uint32_t frame = intel_display_test_park_read(0x70040);
+#else
+    uint32_t frame = *(volatile const uint32_t *)(WAKE_VA + 10*4096 + 0x40);
+#endif
+    if (frame == UINT32_MAX) return false;
+    f->pipe_frame[f->pipe_samples++] = frame;
+    return f->pipe_samples == 1 || (uint32_t)(frame - f->pipe_frame[0]) <= 8;
 }
 
 static bool park_pci_inhibited(struct wake_adapter *a)
@@ -511,7 +529,7 @@ static bool park_sample(struct bdw_traffic_sample *s, enum park_op op, bool *dra
     struct wake_adapter *a = air_park.adapter;
     bool guarded = requested ? !a->uncertain && completion_mapping(a,0) && completion_mapping(a,1) &&
         completion_mapping(a,2) && engine_requesters(a) && intel_hda_gpu_live(&joint.scope) : park_owner(a,air_park.owner) && bootstrap_guard();
-    if (!f->begin || !guarded || (requested && !park_vcs1_current()) || !park_panel() || park_policy_read(PARK_CTL) != ctl ||
+    if (!f->begin || !guarded || (requested && !park_vcs1_current()) || !park_traffic_panel(f) || park_policy_read(PARK_CTL) != ctl ||
         park_policy_read(PARK_STATE) != target) return false;
     bool ok;
     switch (op) {
@@ -520,7 +538,7 @@ static bool park_sample(struct bdw_traffic_sample *s, enum park_op op, bool *dra
     case PARK_HELD: ok = intel_bdw_traffic_still_blocked(f,park_read); break;
     default: return false;
     }
-    if (!ok || !park_panel() || !engine_requesters(air_park.adapter) || (requested && !park_vcs1_current()) ||
+    if (!ok || !park_traffic_panel(f) || !engine_requesters(air_park.adapter) || (requested && !park_vcs1_current()) ||
         park_policy_read(PARK_CTL) != ctl ||
         park_policy_read(PARK_STATE) != target) return false;
     f->end = timer_monotonic_us();
@@ -692,6 +710,10 @@ static void park_report(void)
         entry_requester_base64((const uint8_t *)f->raw,4*f->count,encoded);
         console_printf("intel-park-frame: v=1 n=%u op=%u begin=%u end=%u words=%u data=%s\n",
             (uint64_t)i,(uint64_t)f->op,f->begin,f->end,(uint64_t)f->count,encoded);
+        if (park_rc1e_trial())
+            console_printf("intel-park-pipe: v=1 n=%u samples=%u physical=%x frame0=%x frame1=%x\n",
+                (uint64_t)i,(uint64_t)f->pipe_samples,slot_widi.scanout_physical,
+                (uint64_t)f->pipe_frame[0],(uint64_t)f->pipe_frame[1]);
     }
     console_printf("intel-park: v=%u poll_origin_us=%u returned_us=%u prepare_us=%u smi_checks=%u smi_last=%u panel_checks=%u plane=%x surface=%x live=%x attempts=%u returns=%u opened=%u unmapped=%u sampled=%u held=%u reopened=%u returned=%u ctl=%x target=%x set_ctl=%x set_target=%x final_ctl=%x final_target=%x restore_ctl=%x restore_target=%x\n",
         (uint64_t)(park_rc1e_trial() ? 11 : park_edge_trial() ? 9 : park_vcs1_trial() ? 8 : park_cold_trial() ? 7 : 3),

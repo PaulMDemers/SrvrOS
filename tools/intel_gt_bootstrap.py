@@ -314,7 +314,8 @@ def bootstrap_result(text,*,native=False):
         if any(line.startswith(('intel-park:', 'intel-park-')) for line in text.splitlines()):
             from intel_gt_park import park_result
             flush_proof['park'] = park_result(text, cold, flush_proof.get('idle_change', {}), timing,
-                                              bool(entry and entry['wake']['summary']['complete']), flush_proof)
+                                              bool(entry and entry['wake']['summary']['complete']), flush_proof,
+                                              range_proof.get('scanout_backing_guard', {}))
     elif any(l.startswith(('intel-flush-','intel-l3-power:','intel-smi-guard:','intel-widi-','intel-slot-widi:','intel-slot-reopened:','intel-slot-queues:','intel-command-slots:','intel-boot-page-','intel-driver-range-')) for l in text.splitlines()):raise ValueError('Foreign GT flush receipt')
     return dict(version=s['v'],diagnostic_seconds=seconds,timing=timing,diagnostic_complete=bool(diagnostic and native and complete and entry['native_complete'] and driver_range_verified),maintain=maintain,admission=admission,cost=cost,owner_complete=owner_complete,complete=complete,native_complete=bool(not diagnostic and native and complete and entry['native_complete']),summary=s,
                 binding=b,reset=r,retire=retire,fences=fences,controls=controls,pulses=pulses,pci=pci,display=display,entry=entry,post=post,

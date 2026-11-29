@@ -205,7 +205,7 @@ def park_edge_result(line, origin, cold):
     return dict(begin=begin, end=end, words=words, complete=bool(count))
 
 
-def park_result(text, cold, change, timing, wake_complete, flush):
+def park_result(text, cold, change, timing, wake_complete, flush, backing_guard):
     lines = text.splitlines()
     headers = [l for l in lines if l.startswith('intel-park:')]
     require(len(headers) == 1)
@@ -244,6 +244,22 @@ def park_result(text, cold, change, timing, wake_complete, flush):
         previous = max(end, begin)
     result = dict(summary=h, frames=frames, complete=False, powered_block_observed=False,
                   fresh_engine_mask=0, fresh_l3=False, hardware_ownership=False)
+    pipe_prefix = 'intel-park-pipe:'
+    pipe_rows = [line for line in lines if line.startswith(pipe_prefix)]
+    if pipe_rows:
+        require(rc1e_trial and len(pipe_rows) == len(frames) and backing_guard.get('pages') == 1484)
+        endpoints = []
+        for i, (line, frame) in enumerate(zip(pipe_rows, frames)):
+            pipe = fields(line, pipe_prefix, ('v', 'n', 'samples', 'physical', 'frame0', 'frame1'),
+                          ('physical', 'frame0', 'frame1'))
+            count, first, last = (pipe[k] for k in ('samples', 'frame0', 'frame1'))
+            require(pipe['n'] == i and pipe['physical'] == backing_guard['physical'] and
+                    0 <= count <= 2 and max(first, last) < 0xffffffff and
+                    (count or not first) and (count == 2 or not last) and
+                    (not frame['end'] or (count == 2 and (last - first) & 0xffffffff <= 8)))
+            endpoints.append(pipe)
+        result['pinned_pipe'] = dict(v=1, samples=endpoints,
+                                     all_packets_bracketed=all(f['end'] for f in frames))
     if not detailed:
         require(not any(l.startswith(('intel-park-rc6-clock: ', 'intel-park-rewake: ')) for l in lines))
     if not rc1e_trial:
@@ -378,4 +394,6 @@ def park_result(text, cold, change, timing, wake_complete, flush):
     if rc1e_trial and drained:
         require(frames[-2]['begin'] - frames[-3]['end'] >= 250)
     result.update(complete=True, powered_block_observed=drained, fresh_engine_mask=engine_ack, fresh_l3=fresh)
+    if 'pinned_pipe' in result:
+        result['pinned_pipe']['drain_observed_with_original_pin'] = drained
     return result

@@ -224,6 +224,17 @@ The stage manifest binds the expected park receipt version. Version 10
 reports still use their original interpretation.
 [Broadwell register reference, p. 1317](https://cdrdv2-public.intel.com/v1/dl/getcontent/690789).
 
+New Air7,2 flush stages add a Pipe A receipt around each RC1e traffic
+packet. Both endpoints check that the original framebuffer and its fetch
+tail remain under the boot reservation and CPU alias guard. The same
+receipt records the frame counters. The collector matches the saved
+physical base to the independently parsed framebuffer guard. Only a
+complete traffic sequence with fresh five-engine and L3 acknowledgements,
+both held packets, and the original pin can report that a block was
+observed. A safe return with open clients is a completed diagnostic and
+a failed drain test. The profile writes the existing park controls and
+restores them. It performs zero GGTT entry writes.
+
 The Pipe A writer receipt in `exit.log` qualifies the CPU register mapping
 under the same guard as the five engine ports. The diagnostic makes the
 sole supervisor UC alias writable, pins it across PCI bus-master reopening,

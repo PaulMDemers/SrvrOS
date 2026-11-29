@@ -825,6 +825,9 @@ class Runner:
                 diagnostic_complete = diagnostic_complete and stop.get('v') == 1 and stop.get('verified') == 1 and bool(native['flush'].get('stop_messages'))
             if state.get('software_park_version'):
                 park = native['flush'].get('park', {})
+                if manifest.get('park_pin_version') and park.get('frames') and (
+                        park.get('pinned_pipe', {}).get('v') != manifest['park_pin_version']):
+                    raise ValueError('Missing original framebuffer pin evidence for park packets')
                 diagnostic_complete = (diagnostic_complete and park.get('complete', False) and
                                        park['summary']['v'] == state['software_park_version'])
             if state.get('pipe_writer_version'):
