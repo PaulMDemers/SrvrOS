@@ -932,6 +932,8 @@ def main():
                                         guard = proof['range']['scanout_backing_guard']
                                         assert guard['v'] == backing_guard_version
                                         assert not any(value for key, value in guard.items() if key != 'v')
+                                    if manifest.get('boot_surface_owner_version') == 1:
+                                        assert 'boot_surface_owner' not in proof['flush']
                                     if proof['range'].get('command_slots',{}).get('v')==2:
                                         boot_owner=proof['range']['efi_handoff']['summary']
                                         assert (boot_owner['table'],boot_owner['backing'],boot_owner['state'],boot_owner['grants'])==(1,1,0,0)

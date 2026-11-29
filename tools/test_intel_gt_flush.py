@@ -1362,7 +1362,9 @@ class FlushAcknowledgements(unittest.TestCase):
                   patch.object(boot.subprocess, "check_output", side_effect=["d" * 40, ""])):
                 release = boot.stage(laptop_probe_volume="12345678", intel_gt_flush=True)
             payload = build / "hardware-boot" / release
-            self.assertTrue(boot.verify(payload, release)["source_bound"])
+            staged = boot.verify(payload, release)
+            self.assertTrue(staged["source_bound"])
+            self.assertEqual(staged["boot_surface_owner_version"], 1)
             self.assertEqual((payload / "loader/BOOTX64.EFI").read_text(), "limine-binary/BOOTX64.EFI")
             grub = boot.grub_config("1234-5678", release, "e"*16, handoff_releases=(release,))
             self.assertLess(grub.index("AIRBOOT.EFI"), grub.index("BOOTX64.EFI"))
