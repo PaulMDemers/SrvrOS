@@ -180,6 +180,25 @@ class FirmwareInventoryTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 bios.read_exact(io.BytesIO(invalid))
 
+    def test_exit_module_inventory_requires_ordered_complete_evidence(self):
+        before = CORE_INVENTORY + CORE_BINDING
+        panel = b"\x17\x00"
+        complete = COMPACT[-3:]
+        modules = b"\x18\x01\x01\x02\x03\x00"
+        for row, expected in ((modules, dict(status="observed", images={
+                "SaInitDxe": "matched", "PchInitDxe": "metadata-mismatch",
+                "SmmControl": "ambiguous", "SmmBaseRuntime": "not-seen",
+        })), (b"\x18\x00", dict(status="unavailable"))):
+            result = efi.decode(compact_packet(before + panel + row + complete, version=6), RELEASE, NONCE)
+            self.assertEqual(result["exit_modules"], expected)
+            self.assertEqual(result["firmware_exclusion"], "unverified")
+        for invalid in (panel, modules + panel, panel + modules + modules,
+                        panel + modules[:-1] + b"\x04", panel + modules[:-1], panel + b"\x18\x02"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                efi.decode(compact_packet(before + invalid + complete, version=6), RELEASE, NONCE)
+        with self.assertRaises(ValueError):
+            efi.decode(compact_packet(before + panel + modules + complete, version=5), RELEASE, NONCE)
+
     def test_refuses_stale_truncated_and_partial_receipts(self):
         with self.assertRaises(ValueError):
             efi.decode(packet(BODY), RELEASE, "0" * 32)

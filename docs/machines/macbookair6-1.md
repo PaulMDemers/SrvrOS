@@ -89,6 +89,12 @@ existing scanout and kernel gates retain CoreEG2, Pipe A and the two protected
 slots. PR301 at `a1de90d6` owns the separate Broadwell aperture and backing
 exclusion work.
 
+The [indirect exit audit](../intel-hsw-tearfree.md#indirect-haswell-exit-callbacks)
+traced exit-event registrations in SaInitDxe, PchInitDxe, SmmControl and
+SmmBaseRuntime. The v25 profile records their loaded-image metadata alongside
+the existing panel bracket. The completion-page gate still requires verified
+firmware exclusion. Native validation is pending.
+
 Branch `device/macbookair6-1/tearfree` starts at main `dc4a48d3`.
 The live Ubuntu inventory reports Haswell `8086:0a26` revision 09,
 Apple subsystem `106b:011a`, and one connected 1366×768 eDP panel under

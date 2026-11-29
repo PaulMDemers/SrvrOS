@@ -62,6 +62,7 @@ const Record = enum(u8) {
     complete = 0x15,
     coreeg2 = 0x16,
     panel = 0x17,
+    exit_modules = 0x18,
 };
 
 // The inherited eDP transcoder and primary A words used by the kernel probe.
@@ -102,6 +103,32 @@ const CoreRecord = union(enum(u8)) {
     metadata_unavailable: u8 = 2,
     observed: struct { agent: u8, metadata: CoreMetadata } = 3,
 };
+
+// File identity and loaded PE metadata from the audited Air6,1 BIOS.
+const exit_images = [_]struct { file: efi.Guid, size: u64, runtime: bool }{
+    .{ // SaInitDxe
+        .file = .{ .time_low = 0xde23acee, .time_mid = 0xcf55, .time_high_and_version = 0x4fb6, .clock_seq_high_and_reserved = 0xaa, .clock_seq_low = 0x77, .node = .{ 0x98, 0x4a, 0xb5, 0x3d, 0xe8, 0x11 } },
+        .size = 0x9740,
+        .runtime = false,
+    },
+    .{ // PchInitDxe
+        .file = .{ .time_low = 0xde23acee, .time_mid = 0xcf55, .time_high_and_version = 0x4fb6, .clock_seq_high_and_reserved = 0xaa, .clock_seq_low = 0x77, .node = .{ 0x98, 0x4a, 0xb5, 0x3d, 0xe8, 0x23 } },
+        .size = 0x12cc0,
+        .runtime = false,
+    },
+    .{ // SmmControl
+        .file = .{ .time_low = 0xa0bad9f7, .time_mid = 0xab78, .time_high_and_version = 0x491b, .clock_seq_high_and_reserved = 0xb5, .clock_seq_low = 0x83, .node = .{ 0xc5, 0x2b, 0x7f, 0x84, 0xb9, 0xe0 } },
+        .size = 0xf20,
+        .runtime = true,
+    },
+    .{ // SmmBaseRuntime
+        .file = .{ .time_low = 0x5552575a, .time_mid = 0x7e00, .time_high_and_version = 0x4d61, .clock_seq_high_and_reserved = 0xa3, .clock_seq_low = 0xa4, .node = .{ 0xf7, 0x54, 0x73, 0x51, 0xb4, 0x9e } },
+        .size = 0x49e0,
+        .runtime = true,
+    },
+};
+const ModuleState = enum(u8) { not_seen = 0, matched = 1, metadata_mismatch = 2, ambiguous = 3 };
+const ExitModules = [exit_images.len]ModuleState;
 
 pub const Encoder = struct {
     writer: *std.Io.Writer,
@@ -172,6 +199,13 @@ pub const Encoder = struct {
             .observed, .display_unqualified => |samples| for (samples) |sample| {
                 for (sample) |word| try self.writer.writeInt(u32, word, .little);
             },
+        }
+    }
+
+    pub fn exitModules(self: *Encoder, states: ?ExitModules) !void {
+        try self.writer.writeAll(&.{ @intFromEnum(Record.exit_modules), @intFromBool(states != null) });
+        if (states) |observed| {
+            for (observed) |state| try self.writer.writeByte(@intFromEnum(state));
         }
     }
 
@@ -294,6 +328,30 @@ fn imageFile(image: *efi.protocol.LoadedImage) ?efi.Guid {
         node = @ptrFromInt(@intFromPtr(node) + length);
     }
     return null;
+}
+
+fn observeExitModules(bs: *Services) ?ExitModules {
+    const Image = efi.protocol.LoadedImage;
+    var diagnostic: Diagnostic = .{};
+    const candidates = (locate(bs, &Image.guid, &diagnostic) catch return null) orelse return null;
+    defer bs.freePool(@ptrCast(candidates.ptr)) catch {};
+    if (candidates.len > 256) return null;
+
+    var states = [_]ModuleState{.not_seen} ** exit_images.len;
+    for (candidates) |handle| {
+        const image = get(Image, bs, handle) catch return null;
+        const file = imageFile(image) orelse continue;
+        for (&states, exit_images) |*state, expected| {
+            if (!file.eql(expected.file)) continue;
+            const code = @intFromEnum(image.image_code_type);
+            const data = @intFromEnum(image.image_data_type);
+            const memory_matches = if (expected.runtime) code == 5 and data == 6 else code == 3 and data == 4;
+            state.* = if (state.* != .not_seen) .ambiguous else if (image.image_size == expected.size and
+                @intFromPtr(image.image_base) != 0 and memory_matches) .matched else .metadata_mismatch;
+            break;
+        }
+    }
+    return states;
 }
 
 fn coreMetadata(bs: *Services, h: Handle) ?CoreMetadata {
@@ -460,8 +518,10 @@ fn capture(bs: *Services, out: *Encoder, diagnostic: *Diagnostic) !void {
     while (index <= handles.count) : (index += 1) try writeProtocols(bs, &handles, index, out, &core, diagnostic);
     diagnostic.phase = .receipt;
     const binding = core.record(bs, &handles);
+    const exit_modules = observeExitModules(bs);
     try out.coreeg2(binding);
     try out.panel(if (binding == .observed) panelSnapshot(pci, gops) else .precondition);
+    try out.exitModules(exit_modules);
     try out.complete(@intCast(handles.count), @intCast(gops));
 }
 
@@ -478,7 +538,7 @@ pub fn writeReceipt(bs: *Services, comptime collect: anytype) !void {
     const file = try root.open(path, .read_write, .{});
     defer file.close() catch {};
 
-    const prefix = "SRVROS-HSW-EFI-V5 ";
+    const prefix = "SRVROS-HSW-EFI-V6 ";
     const header_size = prefix.len + 16 + 1 + 32 + 1;
     var seed: [4097]u8 = undefined;
     if (try file.read(&seed) != 4096 or !std.mem.startsWith(u8, &seed, prefix) or

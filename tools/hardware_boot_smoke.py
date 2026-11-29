@@ -42,6 +42,10 @@ def verify_dense_efi_inventory(observation):
                                          code_type=3, data_type=4, binding_version=0x10, image_size=0x9000,
                                          supported_rva=0x1000, start_rva=0x1100, stop_rva=0x1200)
     assert observation["panel"] == dict(status="observed", samples=[dict(zip(PANEL_WORDS, PANEL_BASELINE))] * 2)
+    assert observation["exit_modules"] == dict(status="observed", images={
+        "SaInitDxe": "matched", "PchInitDxe": "metadata-mismatch",
+        "SmmControl": "ambiguous", "SmmBaseRuntime": "not-seen",
+    })
     assert 3800 <= observation["encoded_bytes"] <= CAPACITY
 
 def verify_http5_absent_radio(log):
@@ -349,7 +353,7 @@ def main():
     posix_capture=bool(probe and manifest["config_version"].startswith("ram-usb-v1-posix-"))
     storage_only_capture=bool(probe and manifest["config_version"].startswith(("ram-usb-v1-storage-only-","ram-usb-v2-storage-only-","ram-usb-v3-storage-only-")))
     storage_wait_capture=bool(probe and manifest["config_version"].startswith("ram-usb-v1-storage-wait-"))
-    desktop_idle_capture=bool(probe and manifest["config_version"].startswith(("ram-usb-v25-","ram-usb-v26-")))
+    desktop_idle_capture=bool(probe and manifest["config_version"].startswith(("ram-usb-v25-laptop-probe-","ram-usb-v26-laptop-probe-")))
     battery_preflight=bool(probe and manifest["config_version"].startswith("ram-usb-v60-"))
     power_telemetry=bool(probe and manifest["config_version"].startswith(("ram-usb-v26-","ram-usb-v35-","ram-usb-v1-mwait-")))
     if args.probe_network and not (desktop_idle_capture and power_telemetry):
@@ -382,7 +386,7 @@ def main():
     efi_failure = args.haswell_efi_failure_fixture
     efi_dense = args.haswell_efi_dense_fixture
     if (efi_failure or efi_dense) and (not hsw_efi or not manifest["config_version"].startswith(boot.HSW_EFI_PROFILE)):
-        parser.error("EFI fixtures require a v24 Haswell EFI trial")
+        parser.error("EFI fixtures require the current Haswell EFI trial profile")
     if hsw_efi:
         from hardware_haswell_efi import decode, seed, ESP_NAME
         efi_version = next(version for version, prefix in enumerate(boot.HSW_EFI_PROFILES, 1)

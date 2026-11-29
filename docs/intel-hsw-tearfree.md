@@ -1466,3 +1466,38 @@ with zero page initialization, PTE or PGA write attempts. Ubuntu returned
 with the one-shot consumed, and the installed recovery and offline exFAT
 checks passed. The sampled endpoints qualify inherited scanout. Callback
 execution and firmware exclusion remain unverified.
+
+##### Indirect Haswell exit callbacks
+
+The archived Air6,1 BIOS contains these legacy `CreateEvent` registrations
+with event type `0x201` (`EVT_SIGNAL_EXIT_BOOT_SERVICES`). Addresses are
+relative to the corresponding loaded image.
+
+| Firmware image | Registration call | Notify entry | Observed callback path |
+| --- | ---: | ---: | --- |
+| SaInitDxe | `0x23f2` | `0x6834` | Conditional host-bridge PCI configuration writes, including offsets `0x50` and `0xb0`. |
+| PchInitDxe | `0x43aa` | `0x5441` | Queries a platform protocol and walks eligible controllers. A helper at `0xa95d` conditionally updates PCI configuration at device 20, function 0. |
+| SmmControl | `0x906` | `0x8a9` | Marks the boot-services exit and clears the image's boot-services pointer. |
+| SmmBaseRuntime | `0x602`, `0x134c` | `0x479`, `0x12f4` | Each entry sets an image-local lifecycle flag. |
+
+The DXE core also references the standard exit-event group. Its presence
+identifies a dispatch route and leaves the event subscribers unknown. These
+paths expose no panel-preserving ownership transfer or maintained GPU
+requester exclusion. A usable firmware handoff needs an explicit guarantee
+covering ongoing platform and SMM access to the target GGTT range and its
+backing. The completion-page gate continues to refuse ownership.
+
+The v25 test adds a six-byte record to the existing capped 4 KiB EFI receipt.
+The helper enumerates up to 256 loaded-image handles and identifies the four
+above by firmware-volume file GUID, audited image size and EFI memory types.
+It records a single match, no matching handle, a metadata mismatch or duplicate
+handles. If the enumeration or an image protocol lookup fails, the whole
+four-image observation is unavailable. A match attests only to the observed
+loaded-image metadata. Callback registration, invocation, and firmware
+exclusion remain unverified.
+
+The helper uses EFI `GET_PROTOCOL` and leaves the CoreEG2 binding intact.
+It adds no callbacks, driver invocations, GPU access or firmware writes.
+The existing panel samples and kernel verifier still check the inherited
+scanout endpoints, frame advancement, slots 4096 and 16385, alias retirement
+and zero completion-page writes.

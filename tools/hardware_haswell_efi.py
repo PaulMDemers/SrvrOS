@@ -8,7 +8,7 @@ import struct
 import uuid
 import zlib
 
-PREFIXES = {version: f"SRVROS-HSW-EFI-V{version}" for version in range(1, 6)}
+PREFIXES = {version: f"SRVROS-HSW-EFI-V{version}" for version in range(1, 7)}
 ESP_NAME = "HSW-EFI.LOG"
 CAPACITY = 4096
 PCI_IO = "4cf5b200-68b8-4ca5-9eec-b23e3f50029a"
@@ -24,9 +24,11 @@ CODES = dict(enumerate(("efi-service", "missing-interface", "limit", "duplicate"
                        "invalid-field", "receipt-full"), 1))
 PANEL_WORDS = ("edp_config", "control", "stride", "surf", "live", "source")
 PANEL_BASELINE = (0xc0000018, 0x98004400, 0x1600, 0, 0, 0x055502ff)
+EXIT_MODULES = ("SaInitDxe", "PchInitDxe", "SmmControl", "SmmBaseRuntime")
+EXIT_MODULE_STATES = ("not-seen", "matched", "metadata-mismatch", "ambiguous")
 
 
-def seed(release, nonce, *, version=5):
+def seed(release, nonce, *, version=6):
     if (version not in PREFIXES or not re.fullmatch(r"[0-9a-f]{16}", release) or
             not re.fullmatch(r"[0-9a-f]{32}", nonce)):
         raise ValueError("Invalid EFI inventory release or nonce")
@@ -57,12 +59,12 @@ def compact_rows(framed, version):
     kind, = read("B")
     encoded_bytes = end + 4
     if kind == 0 and cursor == end:
-        return ["absent"], encoded_bytes, None, None
+        return ["absent"], encoded_bytes, None, None, None
     if kind == 1:
         phase, code, status = read("BBQ")
         if cursor != end:
             raise ValueError("Trailing compact EFI failure data")
-        return [f"unavailable {phase:02x} {code:02x} {status:016x}"], encoded_bytes, None, None
+        return [f"unavailable {phase:02x} {code:02x} {status:016x}"], encoded_bytes, None, None, None
     if kind != 2:
         raise ValueError("Invalid compact EFI inventory kind")
     aperture, = read("Q")
@@ -70,6 +72,7 @@ def compact_rows(framed, version):
     guids, guid_set, used = [], set(), set()
     core = None
     panel = None
+    exit_modules = None
 
     def ref(index):
         if index >= len(guids):
@@ -79,7 +82,9 @@ def compact_rows(framed, version):
 
     while cursor < end:
         tag, = read("B")
-        if core is not None and not (tag == 0x15 or (tag == 0x17 and panel is None and version == 5)):
+        next_tag = (0x17 if version >= 5 and panel is None else
+                    0x18 if version >= 6 and exit_modules is None else 0x15)
+        if core is not None and tag != next_tag:
             raise ValueError("CoreEG2 record must precede inventory completion")
         if tag == 0x10:
             guid, = read("16s")
@@ -104,7 +109,7 @@ def compact_rows(framed, version):
             if cursor != end or len(used) != len(guids):
                 raise ValueError("Invalid compact EFI inventory completion")
             rows.append(f"complete {handles} {gops}")
-            return rows, encoded_bytes, core, panel
+            return rows, encoded_bytes, core, panel, exit_modules
         elif tag == 0x16 and version >= 4:
             state, = read("B")
             status = {0: "not-observed", 1: "ambiguous", 2: "metadata-unavailable", 3: "observed"}.get(state)
@@ -120,7 +125,7 @@ def compact_rows(framed, version):
                     raise ValueError("Invalid CoreEG2 image metadata")
                 core.update(code_type=code, data_type=data, binding_version=binding_version, image_size=size,
                             supported_rva=supported, start_rva=start, stop_rva=stop)
-        elif tag == 0x17 and version == 5 and core is not None:
+        elif tag == 0x17 and version >= 5 and core is not None:
             state, = read("B")
             status = {0: "precondition", 1: "read-failed", 2: "display-unqualified", 3: "observed"}.get(state)
             if status is None:
@@ -132,6 +137,16 @@ def compact_rows(framed, version):
                         sample == PANEL_BASELINE for sample in samples):
                     raise ValueError("Invalid EFI panel samples")
                 panel["samples"] = [dict(zip(PANEL_WORDS, sample)) for sample in samples]
+        elif tag == 0x18 and version >= 6 and panel is not None:
+            available, = read("B")
+            if available not in (0, 1):
+                raise ValueError("Invalid exit module inventory state")
+            exit_modules = {"status": "observed" if available else "unavailable"}
+            if available:
+                states = read("B" * len(EXIT_MODULES))
+                if any(state >= len(EXIT_MODULE_STATES) for state in states):
+                    raise ValueError("Invalid exit module state")
+                exit_modules["images"] = {name: EXIT_MODULE_STATES[state] for name, state in zip(EXIT_MODULES, states)}
         else:
             raise ValueError("Unknown compact EFI inventory tag")
     raise ValueError("Missing compact EFI inventory completion")
@@ -150,7 +165,7 @@ def decode(raw, release, nonce, *, version=None):
     result = {"release": release, "nonce": nonce, "version": version, "firmware_exclusion": "unverified"}
     core = None
     if version >= 3:
-        rows, used_bytes, core, panel = compact_rows(raw[len(header):], version)
+        rows, used_bytes, core, panel, exit_modules = compact_rows(raw[len(header):], version)
         result["encoded_bytes"] = len(header) + used_bytes
     else:
         payload = raw[len(header):].rstrip(b"\0")
@@ -229,10 +244,14 @@ def decode(raw, release, nonce, *, version=None):
                 (core["status"] == "observed" and DRIVER_BINDING not in protocols[core["agent"]])):
             raise ValueError("CoreEG2 record disagrees with observed EFI relationships")
         result["coreeg2"] = core
-    if version == 5:
+    if version >= 5:
         if panel is None or (panel["status"] != "precondition" and (core["status"] != "observed" or not modes)):
             raise ValueError("EFI panel receipt lacks its required context")
         result["panel"] = panel
+    if version >= 6:
+        if exit_modules is None:
+            raise ValueError("Missing exit module inventory")
+        result["exit_modules"] = exit_modules
     return {**result, "status": "observed", "aperture": aperture, "protocols": protocols,
             "modes": modes, "opens": opens, "images": images}
 

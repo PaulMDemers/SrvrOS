@@ -66,6 +66,7 @@ fn inventory(_: *efi.tables.BootServices, out: *audit.Encoder, _: anytype) !void
     } } });
     const sample = [_]u32{ 0xc0000018, 0x98004400, 0x1600, 0, 0, 0x055502ff };
     try out.panel(.{ .observed = .{ sample, sample } });
+    try out.exitModules(.{ .matched, .metadata_mismatch, .ambiguous, .not_seen });
     try out.complete(24, 1);
 }
 

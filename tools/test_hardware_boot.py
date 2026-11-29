@@ -913,10 +913,13 @@ class InstallTests(unittest.TestCase):
             release = boot.stage(laptop_probe_volume="6ada85bb", haswell_backing_capture=True,
                                  haswell_tilectl=True, haswell_linux_fences=True,
                                  haswell_completion_page=True, haswell_efi_exclusion=True)
-        profile = "ram-usb-v24-hsw-laptop-probe-6ada85bb-auto-return"
-        self.assertEqual(boot.limine_config(release, profile),
-                         boot.limine_config(release, profile.replace("v24-", "v19-")))
-        self.assertIn(boot.HSW_EFI_FILE, boot.verify(self.stage / release)["sha256"])
+        profile = "ram-usb-v25-hsw-laptop-probe-6ada85bb-auto-return"
+        for revision in range(20, 26):
+            self.assertEqual(boot.limine_config(release, profile.replace("v25-", f"v{revision}-")),
+                             boot.limine_config(release, profile.replace("v25-", "v19-")))
+        manifest = boot.verify(self.stage / release)
+        self.assertEqual(manifest["config_version"], profile)
+        self.assertIn(boot.HSW_EFI_FILE, manifest["sha256"])
         boot.install(release)
         current, previous = self.snippet.read_text().split("--id srvros-previous")
         efi = f"chainloader /EFI/srvros/{release}/{boot.HSW_EFI_FILE}; then\n        if boot; then"
