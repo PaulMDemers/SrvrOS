@@ -1311,6 +1311,12 @@ The protected image and return decoder are staged under
 `build/bringup/pro112-rtl8822bu-early-control/`. The previous journal and
 recovery `74da74e0b57afbb8` remain verified. The cold comparison is pending.
 
+The early-control comparison is installed with recovery `74da74e0b57afbb8`
+verified and a fresh journal bound to the exact image. The pre-boot
+workspace baseline covers 728 files. The local run record tracks the
+one-shot and the separate USB completion and firmware drain receipts.
+The physical result is pending.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
