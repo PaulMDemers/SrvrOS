@@ -2020,6 +2020,13 @@ of outstanding Broadwell accesses. The current EFI handoff supplies no live
 range grant, so no new hardware trial was armed. Ubuntu stayed at 1% volume.
 [Linux PCI power reset](https://github.com/torvalds/linux/blob/v6.12/drivers/pci/pci.c#L4359-L4384)
 
+Air7,2 PR 301 continues from `e6bfbd615` with main `fdfbf169` and Haswell
+PR 567 `dfdfd2da` reviewed. This checkpoint covers the Broadwell boot
+drain, its exact range loan and the Q35 fixtures. Exercise the complete
+second-framebuffer translation vector under the same traffic ticket, with
+the inherited framebuffer pinned throughout. Hardware testing requires a
+native requester owner and a grant for the complete range.
+
 The guarded store passed all 188 Q35 transfer cases and all 32 takeover
 cases, including loss of the MMIO pin before the first store and during
 rollback. All 409 host transfer cases passed under ASan and UBSan. The host
