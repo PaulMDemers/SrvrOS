@@ -10,6 +10,15 @@ tear-free scanout is still pending.
 
 ## Current Air7,2 work on PR 301
 
+The early-boot owner checkpoint starts at `099817de8`. Integration main
+`fdfbf169d` and Haswell PR 567 at `dfdfd2da4` were reviewed. Scope is the
+Broadwell requester-hold lifetime and its VMM protection for the existing
+6 MiB alternate at slot 12352. Join the alternate's software reservation
+and CPU-side backing, aperture and GGTT protection to the original
+framebuffer pin before PCI bus mastering is inhibited. Verify the same
+owner before requester return and exercise lifetime failures locally.
+Hardware activation still requires an independent completion witness.
+
 Physical release `611f57c3cf89ae16` at `b9238469` completed the idle
 configuration comparison in session `session-0006610d19691536-00`.
 The four GT timer registers matched the three Ubuntu/i915 reference samples
