@@ -1362,11 +1362,19 @@ and return decoder passed their host tests.
 The boot recipe, saved-log decoder and qualification receipts are
 under `build/bringup/pro112-rtl8822bu-station-cut/`. The qualified
 payload is archived privately and the previous cold evidence and
-recovery `74da74e0b57afbb8` remain verified. Installation and the cold
-comparison are pending. A post-beacon success moves the comparison
+recovery `74da74e0b57afbb8` remain verified. A post-beacon success moves the comparison
 to the later station writes. A timeout here shows the stall is already
 present before those writes. A missing beacon or setup refusal leaves
 the OUT comparison incomplete.
+
+Candidate `06e4993c4737775c` is installed for the cold comparison.
+Ubuntu remains the default and recovery `74da74e0b57afbb8` was
+verified after installation. The bound internal journal and the
+730-file USB workspace baseline are recorded locally. The older
+`9450081830d4aac5` EFI duplicate was removed to make space after
+verifying its independent archived payload and retained evidence.
+The next boot runs the beacon cutoff once and records the outcome
+automatically. The physical result is pending.
 
 #### RTL8188CUS identity checkpoint
 
