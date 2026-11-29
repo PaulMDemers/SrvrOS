@@ -1972,6 +1972,25 @@ Refuse a one-page seed for a larger range before requesting hardware control.
 The original framebuffer pin stays in the transaction. Native staging still
 depends on a live provider proving prior accesses have retired.
 
+`ca2fb1818` records the exact extent at seal and checks it at confirmation,
+borrowing and active transfer. A one-page scratch bind refuses an oversized
+range before the traffic request. A transfer checks its original driver and
+loan serial. If the extent changes or the loan is replaced after a store,
+rollback refuses and the mapping, backing and original display pin are held.
+
+Q35 passed all 209 mapping, 41 takeover and 59 blitter cases with kernel
+SHA-256 `ad98a198540eedb3b86da90e71a300cedbe9c6090a67dbc6bc7afe3d15fe3ad5`.
+The full scanout bind and rollback passed with the inherited translations
+intact. The new partial seed cases performed no request, store or
+invalidation. Both lost-scope cases retained the backing. All 430 host
+transfer cases passed under ASan and UBSan.
+
+The native EFI handoff still records zero grants. The last physical boot
+preserved the original framebuffer but left requesters open and supplied no
+fresh engine or L3 acknowledgement. Earlier access to the entire second
+scanout extent therefore remains unverified. No new trial was armed. Ubuntu
+remained active at 1% and the existing USB run stayed `DIAGNOSED`.
+
 The guarded store passed all 188 Q35 transfer cases and all 32 takeover
 cases, including loss of the MMIO pin before the first store and during
 rollback. All 409 host transfer cases passed under ASan and UBSan. The host
