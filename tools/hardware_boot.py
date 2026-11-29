@@ -282,13 +282,13 @@ Leave the flash drive attached until Ubuntu returns.
 EHCI_LID_WIFI_CHECKLIST = b"""MacBook lid sleep with Demers2.4 Wi-Fi
 
 Keep the charger and flash drive attached. Leave this Text window open.
-Wait 25 seconds for Wi-Fi. Close the lid for 25 seconds, then reopen it.
+Wait for the Wi-Fi ready notice. Close the lid for 25 seconds, then reopen it.
 After the first wake, use Control+F in Text and type Ehci-41.
-Press Escape to close Find. Wait at least 25 seconds after the wake.
+Press Escape to close Find. Wait for the Wi-Fi restored notice.
 Close the lid for 25 seconds a second time, then reopen it.
 
 After the second wake, use Control+F in Text and type Ehci-42.
-Press Escape to close Find. Wait at least 25 seconds after the wake.
+Press Escape to close Find. Wait for the Wi-Fi restored notice.
 Move the pointer both ways, then click maximize and click again to restore.
 Click SrvrOS at the top left and choose Return to console.
 

@@ -176,6 +176,12 @@ static bool desktop_wifi_connect(struct bcm4331_station *s, struct bcm4331_deskt
     s->aid = 0;
     s->auth_status = s->assoc_status = UINT16_MAX;
     bool joined = station_join(s);
+    if (bcm_desktop.trial == BCM4331_DESKTOP_LID) {
+        console_printf("bcm4331-lid-join: epoch=%u beacon=%u authenticated=%u auth_status=%u assoc_status=%u sent=%u acked=%u fault=%u tx=%x dma=%x error=%x\n",
+            s->epoch, (uint64_t)s->beacon, (uint64_t)s->authenticated,
+            (uint64_t)s->auth_status, (uint64_t)s->assoc_status, (uint64_t)s->sent, (uint64_t)s->acked,
+            (uint64_t)s->fault, (uint64_t)s->tx_status, (uint64_t)s->tx_dma_status, (uint64_t)s->tx_dma_error);
+    }
     bool secured = joined && station_wpa(s, key);
     bool lease = false;
     if (secured) {
@@ -275,7 +281,9 @@ static bool station_desktop(struct bcm4331_station *s, const uint8_t *key) {
     if (registered) bcm_desktop.owner = wifi_service_publish_fixed(&wifi, s->epoch + 1, BEACON_CHANNEL,
         station_ssid, sizeof station_ssid - 1, 1);
     bcm_desktop.published = bcm_desktop.owner != 0;
-    if (lid && bcm_desktop.published) bcm_desktop.auto_connect_at = timer_monotonic_us() + 1;
+    /* The initial request is armed after the desktop USB checkpoint.
+     * Later connections start after the restored desktop settles. */
+    if (lid && s->epoch && bcm_desktop.published) bcm_desktop.auto_connect_at = timer_monotonic_us() + 1000000;
     station_irq_restore(flags);
     scheduler_wake_all(&bcm_desktop.wait);
     struct bcm4331_desktop_link *link = NULL;

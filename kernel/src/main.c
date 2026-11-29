@@ -2968,6 +2968,7 @@ void kmain(void) {
     autotest_run(cmdline, init_ready && timer_running);
     if (ehci_s3_regular) {
         const char *args = ehci_s3_wifi ? "--apps --pro81-lid-wifi-checklist" : "--apps --pro81-lid-checklist";
+        if (ehci_s3_wifi && desktop_lid.enabled) bcm4331_desktop_begin_automatic_trial();
         bool passed = desktop_lid.enabled && process_run_elf_args("/fat/bin/deskd", args);
         desktop_lid.enabled = false;
         bool retired = ehci_desktop_trackpad_stop();

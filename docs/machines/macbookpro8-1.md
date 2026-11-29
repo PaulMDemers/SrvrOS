@@ -1608,6 +1608,21 @@ explicit BCM4331 lid trial, verified PCIe routing, D11/DMA retirement,
 fresh WPA2/DHCP and gateway checks, and a keyboard receipt after each
 wake. The trial uses the existing Demers2.4 assets and two flash reports.
 
+Native release `3ce3227ec2f84bc3` at `98dff475` received a Demers2.4
+beacon at startup, then failed association with one transmitted frame
+and no acknowledgement. WPA2 and DHCP did not start. Both lid closes
+deferred and the desktop recorded zero S3 cycles. The keyboard and
+pointer worked in the running desktop. The 150-second checklist
+timeout saved the final report and rebooted to Ubuntu. Both flash
+reports matched their archives, the 325-file exFAT check passed, and
+the credential-free recovery payload was restored.
+
+The retry uses the same 18-second post-checkpoint connection delay as
+the accepted Wi-Fi cold-boot recipe. It logs the beacon, authentication
+and TX status for each association attempt and cues lid closure only
+when Wi-Fi is verified. The Wi-Fi resume path still needs native
+acceptance.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a

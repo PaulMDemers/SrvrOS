@@ -2547,8 +2547,9 @@ int main(int argc,char **argv) {
     if(battery_guided)strcpy(s.scene.notice,"1/3 Keep AC and USB connected. Waiting for three fresh battery readings.");
     if(ehci_battery_trial)strcpy(s.scene.notice,"1/3 Keep the charger and USB connected. Battery percentage is from the SMC.");
     if(ehci_wifi_range)strcpy(s.scene.notice,"Connecting to Demers2.4. Wait for the move prompt.");
-    if(ehci_lid_trial)strcpy(s.scene.notice,"Close the lid when this checklist is visible. Reopen after 25 seconds.");
-    if(ehci_ethernet_trial || ehci_wifi_range || ehci_wifi_startup)s.scene.automatic_test=1;
+    if(wifi_lid_trial)strcpy(s.scene.notice,"Waiting for Demers2.4 before the first lid close.");
+    else if(ehci_lid_trial)strcpy(s.scene.notice,"Close the lid when this checklist is visible. Reopen after 25 seconds.");
+    if(ehci_ethernet_trial || ehci_wifi_range || ehci_wifi_startup || wifi_lid_trial)s.scene.automatic_test=1;
     if(idle_capture) strcpy(s.scene.notice,"Automatic idle check: leave input alone. Logs and a screenshot will be saved before return.");
     /* Diagnostic: no app menus, preferences, Home or screenshot jobs.
      * The study client exercises independent IPC/surface publication. Generated
@@ -2619,7 +2620,7 @@ int main(int argc,char **argv) {
     uint64_t start=srv_ticks(),frames=0,bytes=0;
     uint64_t ehci_deadline=ehci_trial?(uint64_t)srv_monotonic_us()+
         (ehci_wifi_startup?55000000u:ehci_wifi_range?300000000u:wired_disconnected?240000000u:
-         ehci_wifi_gap?90000000u:ehci_wifi_trial?180000000u:
+         ehci_wifi_gap?90000000u:ehci_wifi_trial?180000000u:wifi_lid_trial?240000000u:
          ehci_telemetry_trial?25000000u:regular_lid_trial || ehci_settings_trial?150000000u:90000000u):0;
     unsigned remaining_seconds=0;
     unsigned wifi_range_phase=0;
@@ -2642,6 +2643,7 @@ int main(int argc,char **argv) {
     unsigned lid_cycles=0;
     unsigned lid_keyboard_wakes=0;
     uint64_t ehci_lid_next=0;
+    bool wifi_lid_link_ready=false;
     bool ehci_wifi_exit=false;
     uint64_t drag_identity=0,resize_identity=0;
     int quit=0,failed=0,drag=-1,resize=-1,grabx=0,graby=0,pending_key=0,io_leaving=0;
@@ -3474,12 +3476,24 @@ int main(int argc,char **argv) {
         if ((ordinary_lid_poll || lid_trial_due) && !failed && !quit && !s.exiting &&
             frames && loop_now >= ehci_lid_next) {
             ehci_lid_next = loop_now + 250000;
+            if(wifi_lid_trial && !wifi_lid_link_ready) {
+                struct srv_wifi_snapshot wifi;
+                if(srv_wifi_snapshot(0,&wifi)==SRV_WIFI_OK && (wifi.flags&SRV_WIFI_CONNECTED)) {
+                    wifi_lid_link_ready=true;
+                    strcpy(s.scene.notice,lid_cycles==0?"Wi-Fi ready. Close the lid for 25 seconds.":
+                        lid_cycles==1?"Wi-Fi restored. Finish Ehci-41, then close the lid for 25 seconds.":
+                        "Wi-Fi restored. Finish Ehci-42 and the pointer checks, then return to console.");
+                    desk_damage_add(&s.damage,(struct desk_rect){0,0,canvas.width,canvas.height});
+                }
+            }
             long result = srv_syscall0(SYS_PRO81_LID_TRIAL);
             if (result < 0) {
                 if(ehci_lid_trial) {failed=1;quit=1;}
                 ordinary_lid_poll=false;
             } else if (result == 2) {
-                strcpy(s.scene.notice,"Sleep deferred. Close any workspace files, then reopen and close the lid.");
+                strcpy(s.scene.notice,wifi_lid_trial && !wifi_lid_link_ready?
+                    "Sleep deferred. Reopen the lid and wait for Wi-Fi before closing it again.":
+                    "Sleep deferred. Close any workspace files, then reopen and close the lid.");
                 desk_damage_add(&s.damage,(struct desk_rect){0,0,canvas.width,canvas.height});
                 continue;
             } else if (result == 1) {
@@ -3493,10 +3507,11 @@ int main(int argc,char **argv) {
                 ehci_axes=ehci_zoom_clicks=ehci_pointer_exit=0;
                 desk_text_buffer_set(&ehci_query,"",0);
                 ehci_find_open=ehci_keyboard=false;
-                if(wifi_lid_trial)
+                if(wifi_lid_trial) {
+                    wifi_lid_link_ready=false;
                     strcpy(s.scene.notice,lid_cycles==1?"Awake. Test Find with Ehci-41 and let Wi-Fi reconnect.":
                         "Awake. Test Find with Ehci-42 and let Wi-Fi reconnect.");
-                else if(regular_lid_trial && lid_cycles==1)
+                } else if(regular_lid_trial && lid_cycles==1)
                     strcpy(s.scene.notice,"Awake. Close and reopen the lid once more before testing the inputs.");
                 else strcpy(s.scene.notice,"Awake. Follow the checklist. In Find, type EhciX, erase X, then type -42.");
                 desk_damage_add(&s.damage,(struct desk_rect){0,0,canvas.width,canvas.height});
