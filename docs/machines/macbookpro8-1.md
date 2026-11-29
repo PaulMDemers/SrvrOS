@@ -1347,6 +1347,19 @@ enabling its controller. i915 documents that an earlier duty write does
 not latch. The trial records and checks the panel status, duty, period,
 and PWM enables before handing the session back to userspace.
 
+Release `7ab7a5bb462b30f3` verified active scanout, panel status
+`0xc0000008`, CPU PWM duty `0x06ab`, and PCH PWM period `0x07100000`.
+It reattached both topcase queues and saved both flash files through
+`desktop-handoff`, with no final desktop verdict. The operator reported
+seeing the panic during boot before the desktop. The photo shows vector 1
+and the log tail for this release's wake checkpoint. Its saved RIP,
+`0xffffffff801c3a99`, resolves to `scheduler_trampoline` just after
+`sti` and the first load of `current_thread`. That code also runs at
+startup. The visible panic and the saved wake checkpoint are recorded
+as distinct evidence. The debug source and interactive desktop and
+input recovery remain unverified. USB allocation passed with 295 files,
+and the original RTC alarm and known-good boot entry were restored.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a
@@ -2363,7 +2376,7 @@ Offline allocation passed for 143 files with zero writes.
 | Audio | Built-in right speaker and stream teardown verified on `024a87e1e8d4bf42`. This unit has a broken left speaker | Qualify audible left-channel output with working hardware |
 | Fan and CPU temperature | Read-only internal fan, core and package readings verified on `5e4d9efffb95d338` | Retain firmware fan control |
 | Battery and AC power | Connected, disconnected and reconnected readings verified on `0cb82183e1678a63` | Retain read-only charger and battery coverage |
-| Lid and suspend | The dedicated trial passed on `1f963df6a1af2eb8`. Desktop trial `06027cc41cfcfdbb` verified native lid wake, PAT, FDI link and scanout readback, USB remount, and both topcase queues. Both files saved through desktop handoff | Qualify the first resumed desktop frame, keyboard and trackpad, and final report |
+| Lid and suspend | The dedicated trial passed on `1f963df6a1af2eb8`. Desktop trial `7ab7a5bb462b30f3` verified native lid wake, PAT, FDI and scanout readback, saved PWM duty, USB remount, and both topcase queues. Both files saved through desktop handoff | Identify the reported vector-1 panic and qualify the desktop frame, keyboard and trackpad, and final report |
 | Wired Ethernet | The production BCM57765 provider passed connected and disconnected desktop startup on `657931e51d2152c8` and `e0c0bff8e7ef17ae`, including 1 Gb/s full-duplex DHCP, sustained gateway traffic, and three cable cycles | Retain both startup and cable recovery checks |
 | Wi-Fi | Settings Connect, Disconnect, and reconnect passed on BCM4331 against `Demers2.4` in `d6defd5b7a97090b`. The original association resumed gateway traffic after a 15-second driver receive gap in `c809111f83871175`. Both trials saved both reports | Three instrumented warm startups passed WPA2, DHCP and gateway traffic. Two corrected cold starts on `1c813017` admitted the Apple subsystem and passed the same connection checks, with both reports verified each time. Access-point outage and automatic reassociation testing are deferred |
 
