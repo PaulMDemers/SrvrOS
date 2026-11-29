@@ -1785,6 +1785,15 @@ with both test files preserved. The retry keeps the existing mapping
 guard and applies IRQ exclusion during desktop admission. Record the
 startup marker at the report writer before taking the snapshot.
 
+Retry `633a6484fd6b77e0` detected the inserted card at boot, mounted it
+from Files, matched both test file hashes, and unmounted it on Eject SD.
+Files stayed at Safe to remove after removal. The reports show zero
+removal and insertion edges. Both USB reports verified and the offline
+allocation check passed for 345 files. The card was absent when Ubuntu
+ran the post-trial readback. The empty-slot baseline `dcb9f4754ac2454e`
+has both detect bits low with the stable bit also clear. Poll for two
+consecutive samples with both detect bits low to confirm removal.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a

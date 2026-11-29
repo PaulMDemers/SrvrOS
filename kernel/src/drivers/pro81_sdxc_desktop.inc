@@ -4,6 +4,8 @@ static struct {
     struct block_device partition;
     enum srv_sdxc_state state;
     bool running, powered, mounted, present, removed, trial, boot_present;
+    unsigned empty_samples;
+    uint32_t detect_bits;
     uint64_t mounts, ejects, insertions, removals, checked;
 } sdxc_desktop;
 
@@ -98,11 +100,21 @@ static bool sdxc_desktop_unmount(void) {
 
 static void sdxc_desktop_poll(void) {
     uint32_t raw = SDHCI32(sdxc_desktop_regs, SDHCI_PRESENT);
-    bool stable = raw != UINT32_MAX && (raw & SDHCI_CARD_STABLE);
+    /* The captured empty BCM57765 slot clears CARD_STABLE as well as
+     * both detect bits. Require stable insertion and debounce removal. */
+    bool empty = raw != UINT32_MAX && !(raw & (SDHCI_CARD_INSERTED | SDHCI_CARD_DETECT));
     bool present = sdxc_card_present(raw);
+    if (!empty) sdxc_desktop.empty_samples = 0;
+    else if (sdxc_desktop.empty_samples < 2) sdxc_desktop.empty_samples++;
+    bool absent = sdxc_desktop.empty_samples == 2;
+    uint32_t detect = raw == UINT32_MAX ? UINT32_MAX : raw & SDHCI_CARD_PRESENT;
+    if (detect != sdxc_desktop.detect_bits) {
+        sdxc_desktop.detect_bits = detect;
+        if (sdxc_desktop.trial) console_printf("pro81-sdxc-files: present-register=%x\n", (uint64_t)raw);
+    }
     bool lost = sdxc_desktop.powered && (raw == UINT32_MAX ||
         (SDHCI32(sdxc_desktop_regs, SDHCI_IRQ_STATUS) & SDHCI_CARD_REMOVAL) ||
-        (stable && !present));
+        empty);
     if (lost && sdxc_desktop.mounted && !sdxc_desktop.removed) {
         sdxc_desktop.removed = true;
         block_invalidate(&sdxc_desktop.partition);
@@ -111,10 +123,11 @@ static void sdxc_desktop_poll(void) {
     if (sdxc_desktop.removed) {
         sdxc_desktop.state = SRV_SDXC_REMOVED;
         if (!sdxc_desktop_unmount() || !sdxc_desktop_power_off()) return;
+        if (!present && !absent) return;
         sdxc_desktop.removed = false;
         sdxc_desktop.state = present ? SRV_SDXC_READY : SRV_SDXC_EMPTY;
     }
-    if (stable && present != sdxc_desktop.present) {
+    if ((present && !sdxc_desktop.present) || (absent && sdxc_desktop.present)) {
         sdxc_desktop.present = present;
         if (present) sdxc_desktop.insertions++;
         else sdxc_desktop.removals++;
@@ -122,7 +135,7 @@ static void sdxc_desktop_poll(void) {
             present ? "inserted" : "removed", sdxc_desktop.insertions, sdxc_desktop.removals);
         if (!sdxc_desktop.mounted) sdxc_desktop.state = present ? SRV_SDXC_READY : SRV_SDXC_EMPTY;
     }
-    if (sdxc_desktop.state == SRV_SDXC_MOUNTING) sdxc_desktop_mount();
+    if (sdxc_desktop.state == SRV_SDXC_MOUNTING && present) sdxc_desktop_mount();
     if (sdxc_desktop.state == SRV_SDXC_EJECTING) {
         if (!sdxc_desktop_unmount()) sdxc_desktop.state = SRV_SDXC_BUSY;
         else if (!sdxc_desktop_power_off()) sdxc_desktop.state = SRV_SDXC_ERROR;
@@ -170,6 +183,7 @@ bool pro81_sdxc_desktop_start(bool trial) {
         sdxc_desktop.slot = slot;
         sdxc_desktop.base = base;
         sdxc_desktop.trial = trial;
+        sdxc_desktop.detect_bits = raw & SDHCI_CARD_PRESENT;
         sdxc_desktop.boot_present = sdxc_desktop.present = sdxc_card_present(raw);
         sdxc_desktop.state = sdxc_desktop.present ? SRV_SDXC_READY : SRV_SDXC_EMPTY;
         sdxc_desktop.running = true;
