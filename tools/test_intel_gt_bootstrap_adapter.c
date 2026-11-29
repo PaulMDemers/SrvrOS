@@ -425,14 +425,21 @@ bool vmm_reserved_guard_hold_readonly_registers(const struct vmm_reserved_guard 
  if(bf("slot-foreign",1+host_port_pins))return false;
  host_port_pins+=count;return true;
 }
-bool vmm_reserved_guard_begin_io_page(struct vmm_reserved_guard *g,uint64_t root,
+bool vmm_reserved_guard_begin_io_page_and_aperture(struct vmm_reserved_guard *g,uint64_t root,
  const struct vmm_physical_span *spans,unsigned count,unsigned bits,const struct vmm_alias_ram *ram,
- unsigned ranges,uint64_t aperture,struct vmm_alias_inventory *out,struct vmm_unmapped_detail *detail) {
+ unsigned ranges,uint64_t aperture,struct vmm_physical_span alternate,
+ struct vmm_alias_inventory *out,struct vmm_unmapped_detail *detail) {
  assert(!host_widi_held && !g->object && root==gt_bootstrap_native.root && wake_irq && gpu_command==7);
- assert(count==2 && spans[1].physical==0x8c001000 && spans[1].pages==1484 && spans[0].physical==0x8f004000 && spans[0].pages==1 && bits>=36 &&
+ assert(count==4 && spans[1].physical==0x8c001000 && spans[1].pages==1484 && spans[0].physical==0x8f004000 && spans[0].pages==1 && bits>=36 &&
         ranges && ram && out && aperture==0xb3003000);
+ assert(spans[2].physical==0x8f041000 && spans[2].pages==1536 &&
+        spans[3].physical==0x8b818000 && spans[3].pages==4 &&
+        alternate.physical==0xb3040000 && alternate.pages==1536 && boot_surface_reserved());
+ struct scanout_interval competitor={0};
+ assert(!scanout_interval_claim(&competitor,result.mmio_base,window_result.aperture_base,window_result.aperture_bytes,
+         window_result.endpoint.fence_end,(struct scanout_space_range){BDW_EXISTING_SLOT+BDW_EXISTING_PAGES-1,1}));
  if(bf("widi-begin",1))return false;
- if(bf("inherited-physical-alias",1)) {
+ if(bf("inherited-physical-alias",1) || bf("boot-surface-alias",1)) {
   assert(detail);
   detail->walk.reason=VMM_ALIAS_PRESENT;
   return false;
@@ -441,6 +448,10 @@ bool vmm_reserved_guard_begin_io_page(struct vmm_reserved_guard *g,uint64_t root
 }
 bool vmm_reserved_guard_io_page_held(const struct vmm_reserved_guard *g,uint64_t root,uint64_t page) {
  return g->object==g && wake_irq && root==gt_bootstrap_native.root && page==0xb3003000 && host_widi_held;
+}
+bool vmm_reserved_guard_aperture_held(const struct vmm_reserved_guard *g,uint64_t root,struct vmm_physical_span aperture) {
+ return vmm_reserved_guard_io_page_held(g,root,0xb3003000) && aperture.physical==0xb3040000 && aperture.pages==1536 &&
+   !(gpu_command==7 && bcommands==2 && bf("boot-surface-reopen",1));
 }
 bool vmm_reserved_guard_exclude_io_range(const struct vmm_reserved_guard *g,uint64_t root,uint64_t page,unsigned n) {
  if(page==0xb4001000ull || page==0x8b820000ull) {

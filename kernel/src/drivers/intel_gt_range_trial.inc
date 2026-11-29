@@ -137,6 +137,7 @@ static struct scanout_transfer_manifest gt_slot_source(unsigned sample) {
 #ifdef SRVROS_INTEL_GT_FLUSH
 #include <srvros/intel_bdw_bcs_port.h>
 #include <srvros/intel_bdw_blitter.h>
+#include <srvros/intel_bdw_existing_flip.h>
 #include <srvros/intel_bdw_ggtt.h>
 #include "intel_alias_ram.inc"
 static struct scanout_transfer independent_slot;
@@ -194,6 +195,13 @@ static bool bootstrap_command_reservation(const struct bdw_boot_binding *b) {
 static bool slot_widi_preflight(void);
 static bool slot_verify_reopened(void);
 static bool slot_submission_restore(void);
+static const struct scanout_space_range boot_surface_pages={BDW_EXISTING_SLOT,BDW_EXISTING_PAGES};
+static struct {
+ struct scanout_interval interval;
+ struct vmm_physical_span aperture,table;
+ uint64_t serial;
+ bool returned;
+} boot_surface;
 static struct {
  struct intel_alias_ram_catalog ram;
  struct vmm_reserved_guard guard;
@@ -203,10 +211,18 @@ static struct {
 } slot_widi;
 static const uint32_t slot_widi_pages[]={0x14000,0x6e000,0x65000};
 
+static bool boot_surface_reserved(void) {
+ return boot_surface.serial && boot_surface.interval.serial==boot_surface.serial &&
+  boot_surface.interval.driver==&gt_bootstrap_native && !boot_surface.interval.sealed &&
+  scanout_interval_held(&boot_surface.interval,result.mmio_base,window_result.aperture_base,
+   window_result.aperture_bytes,window_result.endpoint.fence_end,boot_surface_pages);
+}
+
 static bool slot_widi_live(void) {
  uint64_t root=gt_bootstrap_native.root;
  if(!slot_widi.acquired || slot_widi.closed || slot_widi.pages!=3 ||
     slot_widi.command_pages!=GT_COMMAND_PAGES || slot_widi.driver_exclusions!=2 ||
+    !boot_surface_reserved() || !vmm_reserved_guard_aperture_held(&slot_widi.guard,root,boot_surface.aperture) ||
     !pmm_frame_has_tag(slot_widi.driver_table,PMM_FRAME_RESERVED) ||
     !vmm_reserved_guard_excludes_io_page(&slot_widi.guard,root,slot_widi.driver_aperture) ||
     !vmm_reserved_guard_excludes_io_page(&slot_widi.guard,root,slot_widi.driver_table) ||
@@ -263,17 +279,33 @@ static bool slot_widi_begin(uint64_t original) {
  struct vmm_alias_inventory inventory;
  struct vmm_unmapped_detail detail={0};
  uint64_t scanout_physical=inherited_scanout_span();
+ const uint64_t offset=4096ull*BDW_EXISTING_SLOT;
+ const uint64_t table_start=(8ull*BDW_EXISTING_SLOT)&~4095ull;
+ const uint64_t table_end=(8ull*(BDW_EXISTING_SLOT+BDW_EXISTING_PAGES)+4095)&~4095ull;
+ const uint64_t bgsm=backing.sample[0].endpoint.config[3]&0xfff00000u;
  const struct vmm_physical_span backing_pages[]={
-  {original&~4095ull,1},{scanout_physical,GT_RANGE_FIRST+GT_RANGE_TAIL}
+  {original&~4095ull,1},{scanout_physical,GT_RANGE_FIRST+GT_RANGE_TAIL},
+  {BDW_EXISTING_PHYSICAL,BDW_EXISTING_PAGES},{bgsm+table_start,(table_end-table_start)/4096}
  };
  uint64_t root=gt_bootstrap_native.root;
  if(!wake_irq_off() || !intel_hda_gpu_live(&joint.scope) || original!=0x8f004001ull || !scanout_physical ||
+    boot_surface.serial || !bgsm || bgsm!=(backing.sample[1].endpoint.config[3]&0xfff00000u) ||
+    table_end>backing.ggtt_bytes || offset+BDW_EXISTING_BYTES>window_result.aperture_bytes ||
+    BDW_EXISTING_PHYSICAL<backing.stolen_base || BDW_EXISTING_PHYSICAL+BDW_EXISTING_BYTES>backing.stolen_end ||
     !firmware_command_backing_reserved() ||
     !intel_alias_ram_prepare(&slot_widi.ram,memmap_request.response))return false;
- if(!vmm_reserved_guard_begin_io_page(&slot_widi.guard,root,backing_pages,2,
+ if(!scanout_interval_claim_driver(&boot_surface.interval,&gt_bootstrap_native,result.mmio_base,
+    window_result.aperture_base,window_result.aperture_bytes,window_result.endpoint.fence_end,boot_surface_pages))
+  return false;
+ boot_surface.serial=boot_surface.interval.serial;
+ boot_surface.aperture=(struct vmm_physical_span){window_result.aperture_base+offset,BDW_EXISTING_PAGES};
+ boot_surface.table=backing_pages[3];
+ if(!vmm_reserved_guard_begin_io_page_and_aperture(&slot_widi.guard,root,backing_pages,4,
        gt_bootstrap_native.cache.cpu.physical_bits,slot_widi.ram.ranges,slot_widi.ram.count,
-       window_result.aperture_base+(uint64_t)GT_SECOND_SLOT*4096,&inventory,&detail)) {
+       window_result.aperture_base+(uint64_t)GT_SECOND_SLOT*4096,boot_surface.aperture,&inventory,&detail)) {
   slot_widi.vmm_reason=detail.walk.reason;
+  scanout_interval_release(&boot_surface.interval);
+  boot_surface.returned=!boot_surface_reserved();
   return false;
  }
  slot_widi.acquired=true;
@@ -407,7 +439,10 @@ static bool gt_slot_return(void) {
  if(!slot_submission_restore())return false;
  pmm_free_frame(slot_backing.physical);
  slot_backing.freed=pmm_frame_has_tag(slot_backing.physical,PMM_FRAME_FREE);
- if(!slot_backing.freed || !intel_bdw_bcs_port_release(&slot_backing))return false;
+ if(!slot_backing.freed || !intel_bdw_bcs_port_release(&slot_backing) || !boot_surface_reserved())return false;
+ scanout_interval_release(&boot_surface.interval);
+ boot_surface.returned=!boot_surface_reserved();
+ if(!boot_surface.returned)return false;
 #endif
  return true;
 }

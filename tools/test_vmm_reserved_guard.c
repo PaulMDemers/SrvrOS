@@ -153,6 +153,47 @@ static void command_aperture(void) {
  assert(vmm_map_page_in_space(root,va,pipe,3));
  assert(vmm_unmap_page_in_space(root,va,NULL));
 }
+static void second_scanout_aperture(void) {
+ const uint64_t page=0xb3003000,first=0xb3040000,last=first+1535*4096ull;
+ const struct vmm_physical_span aperture={first,1536};
+ for(unsigned fault=0;fault<5;fault++) {
+  setup();
+  const struct vmm_physical_span spans[]={{pa,1},{pa+4096,1535},
+    {pa+1536*4096ull,1532},{pa+3068*4096ull,4}};
+  const struct vmm_physical_span alternate=fault==1?(struct vmm_physical_span){page,1536}:aperture;
+  if(fault==2)t[3][7]=last|3;
+  if(fault==3)bad_tag=3072;
+  bool ok=vmm_reserved_guard_begin_io_page_and_aperture(&guard,root,spans,4,52,&ram[1],1,page,alternate,&result,&why);
+  if(fault>=1 && fault<=3) {
+   assert(!ok && !reserved_guard.owner);
+   assert(why.walk.reason==(fault==1?VMM_ALIAS_INPUT:fault==2?VMM_ALIAS_PRESENT:VMM_ALIAS_PMM_RESERVED));
+   continue;
+  }
+  assert(ok && vmm_reserved_guard_io_page_held(&guard,root,page));
+  assert(vmm_reserved_guard_aperture_held(&guard,root,aperture));
+  assert(!vmm_reserved_guard_aperture_held(&guard,root,(struct vmm_physical_span){first,1535}));
+  assert(!vmm_reserved_guard_aperture_held(&guard,root+4096,aperture));
+  for(unsigned route=0;route<3;route++) {
+   refused_map(route,first,3);
+   refused_map(route,last,3);
+   refused_map(route,spans[3].physical+3*4096,3);
+  }
+  unsigned child;
+  assert(vmm_reserved_guard_pin_io_page(&guard,root,page,&child));
+  assert(!vmm_reserved_guard_close(&guard,&result,&why));
+  assert(vmm_reserved_guard_unpin_io_page(&guard,root,page,&child));
+  assert(vmm_reserved_guard_check(&guard,&result,&why));
+  if(fault==4)t[3][7]=last|3;
+  assert(vmm_reserved_guard_close(&guard,&result,&why)==!fault);
+  assert(!vmm_reserved_guard_aperture_held(&guard,root,aperture));
+  if(fault==4) {
+   assert(why.walk.reason==VMM_ALIAS_PRESENT);
+   reset_fault();
+  } else {
+   assert(vmm_map_page_in_space(root,va,last,3));
+  }
+ }
+}
 static void scanout_aperture(void) {
  const struct vmm_physical_span aperture={0xb3040000,3072};
  const uint64_t last=aperture.physical+4096ull*(aperture.pages-1);
@@ -426,6 +467,7 @@ int main(int argc,char **argv) {
  command_writer();
  scanout_writer_window();
  readonly_registers();
+ second_scanout_aperture();
  setup();assert(begin(&guard) && tags==3072 && result.tables==9 && result.entries==4608);
  if(argc>1){vmm_switch_address_space(root+4096);return 0;}
  for(unsigned page=0;page<3072;page++)for(unsigned route=0;route<3;route++)refused_map(route,pa+page*4096ull,3);

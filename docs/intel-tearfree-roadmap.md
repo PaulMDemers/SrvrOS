@@ -276,6 +276,16 @@ completion returns the ticket. A writable flip still needs a native owner
 that can hold the candidate through rendering, the flip, and reader
 retirement. [Full-buffer qualification](../kernel/diagnostics/intel_bdw_boot_drain.c)
 
+The native GT bootstrap now reserves that 6 MiB GGTT interval before it
+inhibits PCI bus mastering. The original display owner holds one VMM guard
+over the original framebuffer and fetch tail, the alternate backing and
+aperture, and the four RAM pages containing the alternate translations.
+The reservation stays in place through requester restoration and VMM
+retirement. The receipt records this CPU-side exclusion with zero hardware
+grants. Device-side retirement and a maintained right to the candidate
+are required before a write-capable transfer.
+[Native range owner](../kernel/src/drivers/intel_gt_range_trial.inc)
+
 The occupied-slot path borrows one exact page from its original registered
 firmware interval. It can qualify the hold with zero PTE writes, or keep the
 same loan and traffic ticket for one private bind and exact rollback. It

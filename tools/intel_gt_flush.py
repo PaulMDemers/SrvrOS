@@ -17,6 +17,7 @@ CPD_GAM_GO_MESSAGES = 1 << 25
 
 SMI_PREFIX = "intel-smi-guard:"
 SMI_FAULT = 2048
+BOOT_SURFACE_PREFIX = 'intel-boot-surface-owner:'
 DRIVER_RANGE_PREFIX = 'intel-driver-range-preflight:'
 DRIVER_TRAFFIC_PREFIX = 'intel-driver-range-traffic:'
 DRIVER_CLOSE_PREFIX = 'intel-driver-range-close:'
@@ -30,6 +31,26 @@ DRIVER_CLOSE_STEPS = (
     'first_pte_high_pair', 'second_pte_high_pair', 'pte_high_match', 'pte_low_match',
     'pte_alias_retired', 'positive_elapsed', 'phase_limit',
 )
+
+def boot_surface_owner_result(text, summary, inherited, owner_complete):
+    rows = [line for line in text.splitlines() if line.startswith(BOOT_SURFACE_PREFIX)]
+    if not rows:
+        return None
+    if len(rows) != 1:
+        raise ValueError('Duplicate boot surface owner')
+    owner = fields(rows[0], BOOT_SURFACE_PREFIX,
+                   ('v', 'slot', 'pages', 'aperture', 'table', 'table_pages', 'serial',
+                    'cpu_guard', 'closed', 'returned', 'grants'), ('aperture', 'table'))
+    acquired, closed, returned = (owner[k] for k in ('cpu_guard', 'closed', 'returned'))
+    if (tuple(owner[k] for k in ('slot', 'pages', 'aperture', 'table', 'table_pages')) !=
+            (12352, 1536, 0xb3040000, 0x8b818000, 4) or not 0 < owner['serial'] < 1 << 64 or
+            any(value not in (0, 1) for value in (acquired, closed, returned)) or owner['grants'] or
+            inherited is None or closed != inherited['closed'] or
+            (closed and not acquired) or (acquired and returned and not closed) or
+            (not acquired and (not returned or summary['commands'])) or
+            (owner_complete and (acquired, closed, returned) != (1, 1, 1))):
+        raise ValueError('Boot surface owner lifetime')
+    return owner
 
 
 def driver_range_close(line, sample, parent, baseline, frame_before, phase_us):

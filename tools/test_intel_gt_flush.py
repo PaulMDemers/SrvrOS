@@ -1036,6 +1036,27 @@ class FlushAcknowledgements(unittest.TestCase):
                 held = failed['range']['scanout_backing_guard']
                 self.assertEqual((held['closed'], held['driver_exclusions']), (0, position - 1))
 
+    def test_boot_surface_owner_spans_requester_reopening(self):
+        text = observe('pass')
+        held = bootstrap_result(text)['flush']['boot_surface_owner']
+        self.assertEqual((held['slot'], held['pages'], held['aperture'], held['table'], held['table_pages']),
+                         (12352, 1536, 0xb3040000, 0x8b818000, 4))
+        for fault, commands, acquired, returned in (('pass', 2, 1, 1),
+                                                    ('boot-surface-alias', 0, 0, 1),
+                                                    ('boot-surface-reopen', 2, 1, 0)):
+            with self.subTest(fault=fault):
+                evidence = text if fault == 'pass' else observe(fault, 1)
+                result = bootstrap_result(evidence)
+                self.assertEqual(result['complete'], fault == 'pass')
+                self.assertEqual(result['summary']['commands'], commands)
+                owner = result['flush']['boot_surface_owner']
+                self.assertEqual((owner['cpu_guard'], owner['closed'], owner['returned'], owner['grants']),
+                                 (acquired, fault == 'pass', returned, 0))
+        row, = (line for line in text.splitlines() if line.startswith('intel-boot-surface-owner:'))
+        for new in (row.replace('pages=1536', 'pages=1535'), row.replace('grants=0', 'grants=1'), row + '\n' + row):
+            with self.assertRaises(ValueError):
+                bootstrap_result(text.replace(row, new))
+
     def test_bcs_register_loan_before_requester_reopens(self):
         text = observe("pass")
         receipt = bootstrap_result(text)["range"]["reopened_pte"]

@@ -38,15 +38,22 @@ static bool reserved_guard_observe(struct vmm_alias_inventory *out,struct vmm_un
   for(unsigned page=0;page<reserved_guard.spans[i].pages;page++)
    if(!pmm_frame_has_tag(reserved_guard.spans[i].physical+(uint64_t)page*4096,PMM_FRAME_RESERVED))
     return reserved_guard_fail(d,VMM_ALIAS_PMM_RESERVED);
- if(!vmm_diagnostic_kernel_physical_unmapped(reserved_guard.root,reserved_guard.spans,
-    reserved_guard.count,reserved_guard.bits,reserved_guard.ram,reserved_guard.ram_count,&result,d))return false;
+ for(unsigned first=0;first<reserved_guard.count;first+=VMM_ALIAS_SPANS) {
+  unsigned count=reserved_guard.count-first;
+  if(count>VMM_ALIAS_SPANS)count=VMM_ALIAS_SPANS;
+  struct vmm_alias_inventory extra;
+  if(!vmm_diagnostic_kernel_physical_unmapped(reserved_guard.root,&reserved_guard.spans[first],
+      count,reserved_guard.bits,reserved_guard.ram,reserved_guard.ram_count,first?&extra:&result,d))return false;
+ }
  if(reserved_guard.io_page) {
-  struct vmm_physical_span pages[]={{reserved_guard.io_page,reserved_guard.io_pages},{reserved_guard.register_backing,1}};
+  struct vmm_physical_span pages[]={{reserved_guard.io_page,reserved_guard.io_pages},
+   reserved_guard.extra_aperture.pages?reserved_guard.extra_aperture:
+   (struct vmm_physical_span){reserved_guard.register_backing,reserved_guard.register_backing?1u:0u}};
   if(reserved_guard.register_backing &&
      !pmm_frame_has_tag(reserved_guard.register_backing,PMM_FRAME_RESERVED))
    return reserved_guard_fail(d,VMM_ALIAS_PMM_RESERVED);
   struct vmm_alias_inventory io_walk;
-  if(!vmm_diagnostic_kernel_physical_unmapped(reserved_guard.root,pages,reserved_guard.register_backing?2:1,reserved_guard.bits,
+  if(!vmm_diagnostic_kernel_physical_unmapped(reserved_guard.root,pages,pages[1].pages?2:1,reserved_guard.bits,
       reserved_guard.ram,reserved_guard.ram_count,&io_walk,d))return false;
  }
  for(unsigned first=0;first<reserved_guard.port_count;first+=VMM_ALIAS_SPANS) {
@@ -81,10 +88,10 @@ static bool reserved_guard_observe(struct vmm_alias_inventory *out,struct vmm_un
 static bool reserved_guard_begin(struct vmm_reserved_guard *g,uint64_t root,
  const struct vmm_physical_span *spans,unsigned count,unsigned bits,
  const struct vmm_alias_ram *ram,unsigned ram_count,struct vmm_physical_span aperture,uint64_t backing,uint64_t reg,
- const uint64_t *ports,unsigned port_count,
+ const uint64_t *ports,unsigned port_count,const struct vmm_physical_span *extra,
  struct vmm_alias_inventory *out,struct vmm_unmapped_detail *d) {
  if(d)*d=(struct vmm_unmapped_detail){0};
- if(!g || g->object || g->epoch || !out || !spans || !count || count>VMM_ALIAS_SPANS ||
+ if(!g || g->object || g->epoch || !out || !spans || !count || count>(extra?VMM_GUARD_RAM_SPANS:VMM_ALIAS_SPANS) ||
     !ram || !ram_count || ram_count>VMM_ALIAS_RAM_LIMIT || bits<36 || bits>52)
   return reserved_guard_fail(d,VMM_ALIAS_INPUT);
  if(reserved_guard.owner || __atomic_load_n(&reserved_mutations,__ATOMIC_SEQ_CST))return reserved_guard_fail(d,VMM_ALIAS_BUSY);
@@ -96,6 +103,11 @@ static bool reserved_guard_begin(struct vmm_reserved_guard *g,uint64_t root,
   return reserved_guard_fail(d,VMM_ALIAS_INPUT);
  if((io_page&4095) || io_page>=limit || (!!io_page != !!aperture.pages) ||
     aperture.pages>4096 || io_bytes>limit-io_page || (port_count && !aperture.pages))
+  return reserved_guard_fail(d,VMM_ALIAS_INPUT);
+ if(extra && (aperture.pages!=1 || backing || reg || port_count ||
+    !extra->physical || (extra->physical&4095) || !extra->pages ||
+    extra->pages>4096 || extra->physical>=limit || 4096ull*extra->pages>limit-extra->physical ||
+    (io_page>=extra->physical && io_page-extra->physical<4096ull*extra->pages)))
   return reserved_guard_fail(d,VMM_ALIAS_INPUT);
  if(port_count>VMM_GUARD_IO_LIMIT || (port_count && !ports))return reserved_guard_fail(d,VMM_ALIAS_INPUT);
  for(unsigned i=0;i<port_count;i++) {
@@ -114,6 +126,9 @@ static bool reserved_guard_begin(struct vmm_reserved_guard *g,uint64_t root,
     return reserved_guard_fail(d,VMM_ALIAS_INPUT);
   if(io_page && io_page<spans[i].physical+4096ull*spans[i].pages && spans[i].physical<io_page+io_bytes)
    return reserved_guard_fail(d,VMM_ALIAS_INPUT);
+  if(extra && extra->physical<spans[i].physical+4096ull*spans[i].pages &&
+     spans[i].physical<extra->physical+4096ull*extra->pages)
+   return reserved_guard_fail(d,VMM_ALIAS_INPUT);
   if(reg && ((reg>=spans[i].physical && reg-spans[i].physical<(uint64_t)spans[i].pages*4096) ||
              (backing>=spans[i].physical && backing-spans[i].physical<(uint64_t)spans[i].pages*4096)))
    return reserved_guard_fail(d,VMM_ALIAS_INPUT);
@@ -127,6 +142,7 @@ static bool reserved_guard_begin(struct vmm_reserved_guard *g,uint64_t root,
  reserved_guard.epoch=++reserved_epoch;g->object=g;g->epoch=reserved_guard.epoch;
  reserved_guard.io_page=io_page;
  reserved_guard.io_pages=aperture.pages;
+ reserved_guard.extra_aperture=extra?*extra:(struct vmm_physical_span){0};
  reserved_guard.readonly_count=0;
  reserved_guard.port_count=port_count;
  for(unsigned i=0;i<port_count;i++)reserved_guard.ports[i]=ports[i];
@@ -146,46 +162,60 @@ bool vmm_reserved_guard_begin(struct vmm_reserved_guard *g,uint64_t root,
  const struct vmm_physical_span *spans,unsigned count,unsigned bits,
  const struct vmm_alias_ram *ram,unsigned ram_count,
  struct vmm_alias_inventory *out,struct vmm_unmapped_detail *d) {
- return reserved_guard_begin(g,root,spans,count,bits,ram,ram_count,(struct vmm_physical_span){0},0,0,NULL,0,out,d);
+ return reserved_guard_begin(g,root,spans,count,bits,ram,ram_count,(struct vmm_physical_span){0},0,0,NULL,0,NULL,out,d);
 }
 bool vmm_reserved_guard_begin_io_page(struct vmm_reserved_guard *g,uint64_t root,
  const struct vmm_physical_span *spans,unsigned count,unsigned bits,
  const struct vmm_alias_ram *ram,unsigned ram_count,uint64_t io_page,
  struct vmm_alias_inventory *out,struct vmm_unmapped_detail *d) {
  if(!io_page)return reserved_guard_fail(d,VMM_ALIAS_INPUT);
- return reserved_guard_begin(g,root,spans,count,bits,ram,ram_count,(struct vmm_physical_span){io_page,1},0,0,NULL,0,out,d);
+ return reserved_guard_begin(g,root,spans,count,bits,ram,ram_count,(struct vmm_physical_span){io_page,1},0,0,NULL,0,NULL,out,d);
+}
+bool vmm_reserved_guard_begin_io_page_and_aperture(struct vmm_reserved_guard *g,uint64_t root,
+ const struct vmm_physical_span *spans,unsigned count,unsigned bits,
+ const struct vmm_alias_ram *ram,unsigned ram_count,uint64_t io_page,struct vmm_physical_span aperture,
+ struct vmm_alias_inventory *out,struct vmm_unmapped_detail *d) {
+ if(!io_page)return reserved_guard_fail(d,VMM_ALIAS_INPUT);
+ return reserved_guard_begin(g,root,spans,count,bits,ram,ram_count,(struct vmm_physical_span){io_page,1},0,0,NULL,0,&aperture,out,d);
 }
 bool vmm_reserved_guard_begin_aperture(struct vmm_reserved_guard *g,uint64_t root,
  const struct vmm_physical_span *spans,unsigned count,unsigned bits,
  const struct vmm_alias_ram *ram,unsigned ram_count,struct vmm_physical_span aperture,
  struct vmm_alias_inventory *out,struct vmm_unmapped_detail *d) {
  if(!aperture.physical || aperture.pages<2)return reserved_guard_fail(d,VMM_ALIAS_INPUT);
- return reserved_guard_begin(g,root,spans,count,bits,ram,ram_count,aperture,0,0,NULL,0,out,d);
+ return reserved_guard_begin(g,root,spans,count,bits,ram,ram_count,aperture,0,0,NULL,0,NULL,out,d);
 }
 bool vmm_reserved_guard_begin_aperture_ports(struct vmm_reserved_guard *g,uint64_t root,
  const struct vmm_physical_span *spans,unsigned count,unsigned bits,const struct vmm_alias_ram *ram,unsigned ram_count,
  struct vmm_physical_span aperture,const uint64_t *ports,unsigned port_count,
  struct vmm_alias_inventory *out,struct vmm_unmapped_detail *d) {
  if(!aperture.physical || aperture.pages<2 || !port_count)return reserved_guard_fail(d,VMM_ALIAS_INPUT);
- return reserved_guard_begin(g,root,spans,count,bits,ram,ram_count,aperture,0,0,ports,port_count,out,d);
+ return reserved_guard_begin(g,root,spans,count,bits,ram,ram_count,aperture,0,0,ports,port_count,NULL,out,d);
 }
 bool vmm_reserved_guard_begin_register_window(struct vmm_reserved_guard *g,uint64_t root,
  const struct vmm_physical_span *spans,unsigned count,unsigned bits,const struct vmm_alias_ram *ram,unsigned ram_count,
  uint64_t aperture,uint64_t backing,uint64_t reg,struct vmm_alias_inventory *out,struct vmm_unmapped_detail *d) {
  if(!reg || !backing)return reserved_guard_fail(d,VMM_ALIAS_INPUT);
- return reserved_guard_begin(g,root,spans,count,bits,ram,ram_count,(struct vmm_physical_span){aperture,1},backing,reg,NULL,0,out,d);
+ return reserved_guard_begin(g,root,spans,count,bits,ram,ram_count,(struct vmm_physical_span){aperture,1},backing,reg,NULL,0,NULL,out,d);
 }
 bool vmm_reserved_guard_begin_submission_window(struct vmm_reserved_guard *g,uint64_t root,
  const struct vmm_physical_span *spans,unsigned count,unsigned bits,const struct vmm_alias_ram *ram,unsigned ram_count,
  uint64_t aperture,uint64_t backing,uint64_t reg,const uint64_t *ports,unsigned port_count,
  struct vmm_alias_inventory *out,struct vmm_unmapped_detail *d) {
  if(!reg || !backing || !port_count)return reserved_guard_fail(d,VMM_ALIAS_INPUT);
- return reserved_guard_begin(g,root,spans,count,bits,ram,ram_count,(struct vmm_physical_span){aperture,1},backing,reg,ports,port_count,out,d);
+ return reserved_guard_begin(g,root,spans,count,bits,ram,ram_count,(struct vmm_physical_span){aperture,1},backing,reg,ports,port_count,NULL,out,d);
 }
 static bool reserved_guard_aperture_held(const struct vmm_reserved_guard *g,uint64_t root) {
  return reserved_guard_identity(g) && reserved_guard.state==VMM_GUARD_ACTIVE &&
         reserved_guard.io_pages && reserved_guard.root==root &&
         !(reserved_guard_flags()&512) && read_cr3()==root;
+}
+bool vmm_reserved_guard_aperture_held(const struct vmm_reserved_guard *g,uint64_t root,
+                                     struct vmm_physical_span aperture) {
+ const struct vmm_physical_span extra=reserved_guard.extra_aperture;
+ return aperture.pages && reserved_guard_aperture_held(g,root) &&
+   ((aperture.physical==reserved_guard.io_page && aperture.pages==reserved_guard.io_pages) ||
+    (aperture.physical==extra.physical && aperture.pages==extra.pages));
 }
 bool vmm_reserved_guard_io_page_held(const struct vmm_reserved_guard *g,uint64_t root,uint64_t page) {
  return page && reserved_guard.io_pages==1 && reserved_guard.io_page==page && reserved_guard_aperture_held(g,root);

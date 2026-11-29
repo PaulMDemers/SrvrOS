@@ -408,6 +408,7 @@ bool vmm_diagnostic_contiguous_kernel_range(uint64_t root,uint64_t va,uint64_t p
  * before its first PTE store. Atomics cover interrupt/preemption nesting; this
  * is not an AP/SMP ownership protocol. Guard transitions require IRQ exclusion. */
 static uint32_t reserved_mutations;
+#define VMM_GUARD_RAM_SPANS 4u
 static struct {
  struct vmm_reserved_guard *owner;
  const void *io_borrower;
@@ -415,16 +416,19 @@ static struct {
  struct vmm_alias_span writer_spans[VMM_ALIAS_SPANS];
  unsigned writer_count;
  uint64_t root,epoch,cr4,efer,io_page;
+ struct vmm_physical_span extra_aperture;
  uint64_t register_page, register_backing, register_alias;
  uint64_t ports[VMM_GUARD_IO_LIMIT];
  struct vmm_alias_span readonly[VMM_GUARD_IO_LIMIT];
  unsigned readonly_count,port_count;
  unsigned state,count,bits,ram_count,io_pages;
- struct vmm_physical_span spans[VMM_ALIAS_SPANS];
+ struct vmm_physical_span spans[VMM_GUARD_RAM_SPANS];
  struct vmm_alias_ram ram[VMM_ALIAS_RAM_LIMIT];
 } reserved_guard;
 static bool reserved_aperture_contains(uint64_t physical) {
- return physical>=reserved_guard.io_page && physical-reserved_guard.io_page<4096ull*reserved_guard.io_pages;
+ const struct vmm_physical_span extra=reserved_guard.extra_aperture;
+ return (physical>=reserved_guard.io_page && physical-reserved_guard.io_page<4096ull*reserved_guard.io_pages) ||
+        (physical>=extra.physical && physical-extra.physical<4096ull*extra.pages);
 }
 static bool reserved_mutation_enter(enum reserved_mutation kind,uint64_t root,uint64_t va,uint64_t physical,uint64_t flags) {
  uint32_t old=__atomic_load_n(&reserved_mutations,__ATOMIC_SEQ_CST);

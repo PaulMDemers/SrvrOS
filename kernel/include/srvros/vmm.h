@@ -135,6 +135,14 @@ bool vmm_reserved_guard_begin_io_page(struct vmm_reserved_guard *,uint64_t root,
  const struct vmm_physical_span *,unsigned count,unsigned bits,
  const struct vmm_alias_ram *,unsigned ram_count,uint64_t io_page,
  struct vmm_alias_inventory *,struct vmm_unmapped_detail *);
+/* Also hold a disjoint aperture and up to four reserved backing spans. The
+ * original single I/O page retains its existing borrower and writer APIs. */
+bool vmm_reserved_guard_begin_io_page_and_aperture(struct vmm_reserved_guard *,uint64_t root,
+ const struct vmm_physical_span *,unsigned count,unsigned bits,
+ const struct vmm_alias_ram *,unsigned ram_count,uint64_t io_page,struct vmm_physical_span aperture,
+ struct vmm_alias_inventory *,struct vmm_unmapped_detail *);
+bool vmm_reserved_guard_aperture_held(const struct vmm_reserved_guard *,uint64_t root,
+                                     struct vmm_physical_span aperture);
 /* Deny an entire contiguous CPU aperture (2..4096 pages) in addition to
  * the tagged backing spans. No MMIO loan or register writer is available. */
 bool vmm_reserved_guard_begin_aperture(struct vmm_reserved_guard *,uint64_t root,
