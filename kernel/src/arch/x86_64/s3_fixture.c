@@ -7,6 +7,7 @@
 #include <srvros/pci.h>
 #include <srvros/pmm.h>
 #include <srvros/pro81_sleep_aml.h>
+#include <srvros/s3_interrupts.h>
 #include <srvros/scheduler.h>
 #include <srvros/smc.h>
 #include <srvros/timer.h>
@@ -536,14 +537,17 @@ bool s3_q35_fixture(void *rsdp, const struct limine_memmap_response *map) {
     console_printf("s3-fixture: root_admission=%u\n", (uint64_t)admission);
     volatile uint64_t *contents = pmm_phys_to_virt(frame);
     *contents = sentinel;
+    struct s3_interrupt_state interrupts;
+    bool irq_saved = s3_interrupts_capture(&interrupts, "q35-pre-sleep");
     enum s3_transition transition;
-    bool woke = admission && s3_wake_context(map, facs, 0x604, 1, false, rtc.base, &transition);
+    bool woke = admission && irq_saved && s3_wake_context(map, facs, 0x604, 1, false, rtc.base, &transition);
     bool retained = woke && scheduler_s3_parked() &&
         vmm_virt_to_phys_in_space(retained_root, test_address, &retained_mapping) &&
         retained_mapping == frame && *contents == sentinel;
     if (woke) gdt_resume_tss();
     bool clock = woke && timer_reference_resume(before_sleep) &&
-        timer_monotonic_us() >= before_sleep && lapic_resume_timer();
+        timer_monotonic_us() >= before_sleep && s3_interrupts_restore(&interrupts) &&
+        s3_interrupts_check_timer();
     if (parked) scheduler_s3_unpark();
     vmm_destroy_address_space(retained_root);
     pmm_free_frame(frame);

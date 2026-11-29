@@ -133,6 +133,8 @@ def main():
                     assert pat and int(pat[1], 16) == int(pat[3], 16) != int(pat[2], 16)
                     assert "s3-fixture: resumed=1 vector_restored=1 page_retired=1 result=PASS" in final
                     assert "s3-fixture: retained_root=1 runtime_clock=1" in final
+                    assert "s3-interrupts: pic_restored=1 lapic_restored=1 timer_restored=1 debug_restored=1" in final
+                    assert "s3-interrupts: timer_delivered=1" in final
                     assert "s3-fixture: rtc_stack_marker=1 rtc_alarm_restored=1" in final
                     assert "s3-fixture: rtc_post_group=1" in final
                     assert "s3-fixture: rtc_wak_group=1" in final
@@ -164,6 +166,7 @@ def main():
         assert b"q35-s3-usb: checkpoint=1 unowned_replace_refused=1" in report
         assert b"s3-fixture: resumed=1" in report and b"q35-s3-usb: bar_restored=1" in report
         assert b"s3-fixture: retained_root=1 runtime_clock=1" in report
+        assert b"s3-interrupts: timer_delivered=1" in report
         assert b"s3-fixture: rtc_stack_marker=1 rtc_alarm_restored=1" in report
         assert b"s3-fixture: rtc_post_group=1" in report
         assert b"s3-fixture: rtc_wak_group=1" in report
@@ -183,6 +186,7 @@ def main():
                "rtc_pnot_sequence_verified": True, "pnot_aml_sleep_us": int(delay[1]),
                "pat_restore_verified": True, "pat_saved": pat[1], "pat_firmware": pat[2], "pat_resumed": pat[3],
                "root_admission_verified": True, "retained_root_verified": True, "runtime_clock_verified": True,
+               "interrupt_delivery_verified": True,
                "post_wake_usb_report": "q35-s3-final.txt", "wake_checkpoint_replaced": True}
     (logs / "result.json").write_text(json.dumps(receipt, indent=2) + "\n")
     print(f"s3-fixture: PASS, {logs / 'result.json'}")

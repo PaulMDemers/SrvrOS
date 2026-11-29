@@ -54,6 +54,7 @@
 #include <srvros/display_present.h>
 #include <srvros/display_profile.h>
 #include <srvros/pro81_s3_display.h>
+#include <srvros/s3_interrupts.h>
 #include <srvros/keyboard.h>
 #include <srvros/lpss_spi.h>
 #include <srvros/monitor.h>
@@ -1328,7 +1329,6 @@ static struct {
 } desktop_lid;
 
 void gdt_resume_tss(void);
-bool lapic_resume_timer(void);
 
 static uint64_t desktop_lid_read_msr(uint32_t number) {
     uint32_t low, high;
@@ -1387,8 +1387,10 @@ int s3_desktop_lid_poll(void) {
     uint64_t user_root = vmm_current_address_space();
     vmm_switch_address_space(vmm_kernel_address_space());
 
+    struct s3_interrupt_state interrupts;
+    bool irq_saved = s3_interrupts_capture(&interrupts, "pre-sleep");
     bool usb_safe = true;
-    bool slept = s3_pro81_lid_sleep(rsdp_request.response ? rsdp_request.response->address : NULL,
+    bool slept = irq_saved && s3_pro81_lid_sleep(rsdp_request.response ? rsdp_request.response->address : NULL,
         memmap_request.response, desktop_lid.checkpoint.release,
         ehci_lid_checkpoint_and_retire, &desktop_lid.checkpoint, &usb_safe);
     desktop_lid.slept = slept;
@@ -1396,7 +1398,7 @@ int s3_desktop_lid_poll(void) {
     desktop_lid_write_msr(0xc0000100, fs);
     desktop_lid_write_msr(0xc0000101, gs);
     fpu_restore(&fpu);
-    bool clock = lapic_resume_timer();
+    bool clock = slept && s3_interrupts_restore(&interrupts);
     uint64_t wake_pat = desktop_lid_read_msr(0x277);
     console_printf("pro81-desktop-display: pat_before=%x pat_after=%x\n", pat, wake_pat);
     bool reopened = desktop_lid.checkpoint.retired && usb_safe && ehci_desktop_workspace_start(desktop_lid.volume);
@@ -1407,11 +1409,13 @@ int s3_desktop_lid_poll(void) {
     if (reopened) desktop_lid_wake_report("workspace");
     bool display = slept && clock && pat == wake_pat && pro81_s3_display_restore();
     if (reopened) desktop_lid_wake_report("display");
-    bool input = display && reopened && ehci_desktop_trackpad_start(true);
+    bool delivered = display && s3_interrupts_check_timer();
+    if (reopened) desktop_lid_wake_report("interrupts");
+    bool input = delivered && reopened && ehci_desktop_trackpad_start(true);
     desktop_lid.resumed = input;
-    console_printf("pro81-desktop-lid: s3=%u lapic=%u scanout=%u topcase=%u workspace=%u\n",
-        (uint64_t)slept, (uint64_t)clock, (uint64_t)display, (uint64_t)input, (uint64_t)reopened);
-    if (!display) desktop_lid_finish(false, true);
+    console_printf("pro81-desktop-lid: s3=%u lapic=%u scanout=%u interrupts=%u topcase=%u workspace=%u\n",
+        (uint64_t)slept, (uint64_t)clock, (uint64_t)display, (uint64_t)delivered, (uint64_t)input, (uint64_t)reopened);
+    if (!delivered) desktop_lid_finish(false, true);
     if (reopened) desktop_lid_wake_report("desktop-handoff");
     vmm_switch_address_space(user_root);
     scheduler_s3_unpark();
@@ -1425,6 +1429,8 @@ static void ehci_desktop_lid_trial(const char *release, const char *volume) {
     desktop_lid.checkpoint.release = release;
     desktop_lid.volume = volume;
     desktop_lid.mounted = ehci_desktop_workspace_start(volume);
+    struct s3_interrupt_state interrupts;
+    (void)s3_interrupts_capture(&interrupts, "desktop-boot");
     console_printf("ehci-lidstate: release=%s phase=startup workspace=%u model=1 sample=0 raw=0\n",
         release, (uint64_t)desktop_lid.mounted);
     desktop_lid.startup = desktop_lid.mounted && ehci_lid_workspace_report(release, true);

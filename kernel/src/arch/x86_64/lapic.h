@@ -8,6 +8,8 @@ bool lapic_init(void);
 void lapic_timer_init(uint8_t vector, uint32_t initial_count);
 void lapic_send_eoi(void);
 bool lapic_resume_timer(void);
+bool lapic_s3_read_routing(uint32_t *task_priority, uint32_t *lint0, uint32_t *lint1);
+bool lapic_s3_restore_routing(uint32_t task_priority, uint32_t lint0, uint32_t lint1);
 
 /* Sequential read-only xAPIC snapshot, not an atomic source attribution.
  * Caller serializes CPU0 use; false clears output. bits: ISR=1, IRR=2, TMR=4.

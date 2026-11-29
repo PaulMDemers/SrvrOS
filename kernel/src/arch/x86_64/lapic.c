@@ -11,7 +11,11 @@
 #define LAPIC_BASE_MASK 0x000ffffffffff000ull
 #define LAPIC_EOI_OFFSET 0x0b0
 #define LAPIC_SPURIOUS_OFFSET 0x0f0
+#define LAPIC_TASK_PRIORITY_OFFSET 0x080
 #define LAPIC_LVT_TIMER_OFFSET 0x320
+#define LAPIC_LVT_LINT0_OFFSET 0x350
+#define LAPIC_LVT_LINT1_OFFSET 0x360
+#define LAPIC_LINT_CONFIG_MASK 0x1a7ffu /* Exclude delivery status and remote IRR. */
 #define LAPIC_TIMER_INITIAL_COUNT_OFFSET 0x380
 #define LAPIC_TIMER_CURRENT_COUNT_OFFSET 0x390
 #define LAPIC_TIMER_MASKED (1u << 16)
@@ -65,6 +69,24 @@ bool lapic_resume_timer(void) {
         lapic[LAPIC_TIMER_DIVIDE_OFFSET / 4] == 3 &&
         lapic[LAPIC_TIMER_INITIAL_COUNT_OFFSET / 4] == idle_timer_count &&
         lapic[LAPIC_TIMER_CURRENT_COUNT_OFFSET / 4] != 0;
+}
+
+bool lapic_s3_read_routing(uint32_t *task_priority, uint32_t *lint0, uint32_t *lint1) {
+    if (!lapic || rdmsr(IA32_APIC_BASE_MSR) != boot_apic_base) return false;
+    *task_priority = lapic[LAPIC_TASK_PRIORITY_OFFSET / 4] & 0xff;
+    *lint0 = lapic[LAPIC_LVT_LINT0_OFFSET / 4] & LAPIC_LINT_CONFIG_MASK;
+    *lint1 = lapic[LAPIC_LVT_LINT1_OFFSET / 4] & LAPIC_LINT_CONFIG_MASK;
+    return true;
+}
+
+bool lapic_s3_restore_routing(uint32_t task_priority, uint32_t lint0, uint32_t lint1) {
+    if (!lapic || rdmsr(IA32_APIC_BASE_MSR) != boot_apic_base) return false;
+    lapic[LAPIC_TASK_PRIORITY_OFFSET / 4] = task_priority & 0xff;
+    lapic[LAPIC_LVT_LINT0_OFFSET / 4] = lint0 & LAPIC_LINT_CONFIG_MASK;
+    lapic[LAPIC_LVT_LINT1_OFFSET / 4] = lint1 & LAPIC_LINT_CONFIG_MASK;
+    uint32_t priority, l0, l1;
+    return lapic_s3_read_routing(&priority, &l0, &l1) &&
+        priority == task_priority && l0 == lint0 && l1 == lint1;
 }
 
 void lapic_timer_init(uint8_t vector, uint32_t initial_count) {

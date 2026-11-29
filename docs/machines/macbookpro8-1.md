@@ -1360,6 +1360,14 @@ as distinct evidence. The debug source and interactive desktop and
 input recovery remain unverified. USB allocation passed with 295 files,
 and the original RTC alarm and known-good boot entry were restored.
 
+The vector-1 investigation is scoped to x86 interrupt and debug state
+in the desktop S3 trial on integration baseline `b062ba18` (draft PR
+#570). It records boot and wake state, restores the kernel's legacy PIC
+and local APIC routing before enabling interrupts, and checks that timer
+interrupts arrive while the desktop is still parked. A repeated panic
+prints the CPU debug status. Physical acceptance still requires the
+desktop and input checklist and both release-matched flash reports.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a

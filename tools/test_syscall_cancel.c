@@ -90,6 +90,7 @@ void console_emergency(void) { }
 void console_clear(void) { }
 void console_write(const char *s) { (void)s; }
 void console_printf(const char *format,...) { (void)format; }
+void s3_interrupts_log_vector1(void) { assert(0); }
 void bootlog_dump(uint64_t count) { (void)count; }
 __attribute__((noreturn)) void halt_forever(void) { assert(0); longjmp(exited,1); }
 

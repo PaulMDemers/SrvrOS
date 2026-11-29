@@ -1343,7 +1343,7 @@ static void wake_expired_waits(void) {
 }
 
 static void preempt_tick(bool user_return) {
-    if (!initialized || switching) {
+    if (!initialized || switching || s3_parked) {
         return;
     }
 
