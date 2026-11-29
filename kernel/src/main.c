@@ -806,8 +806,10 @@ static bool hsw_vblank_wake(unsigned phase) {
     return samples && samples + missed == 8;
 }
 
-static bool hsw_vblank_capture(bool copy, bool series) {
-    if (!platform_haswell_vblank_prepare(copy, series)) return false;
+static bool hsw_vblank_capture(enum hsw_vblank_trial trial) {
+    bool copy = trial != HSW_VBLANK_TIMING;
+    bool series = trial == HSW_VBLANK_SERIES || trial == HSW_VBLANK_RETRY;
+    if (!platform_haswell_vblank_prepare(trial)) return false;
     console_write(copy ? "hsw-copy-progress: qualifying a bounded Pipe A copy during automatic desktop scrolling\n" :
                          "hsw-vblank-progress: measuring the inherited Pipe A timing, then running the desktop scroll smoke\n");
     bool timing = copy || platform_haswell_vblank_measure(0);
@@ -826,11 +828,14 @@ static bool hsw_vblank_capture(bool copy, bool series) {
         if (!hsw_vblank_wait_tick(timer_ticks() + 1)) break;
     }
     uint64_t visible = timer_ticks();
-    unsigned phases = series ? HSW_VBLANK_SERIES_PASSES : 2;
+    unsigned phases = trial == HSW_VBLANK_RETRY ? HSW_VBLANK_RETRY_PASSES : series ? HSW_VBLANK_SERIES_PASSES : 2;
     for (unsigned phase = 1; phase <= phases; phase++) {
-        uint64_t target = visible + (series ? 15 + (phase - 1) * 12 : (phase == 1 ? (copy ? 15 : 1) : 75));
+        /* Keep the focused retry at the original late-session size-series offsets. */
+        unsigned slot = phase - 1;
+        if (trial == HSW_VBLANK_RETRY) slot += HSW_VBLANK_SERIES_PASSES - HSW_VBLANK_RETRY_PASSES;
+        uint64_t target = visible + (series ? 15 + slot * 12 : (phase == 1 ? (copy ? 15 : 1) : 75));
         if (target >= deadline || !hsw_vblank_wait_tick(target) || !console_framebuffer_muted_by(pid)) break;
-        enum hsw_vblank_copy_result result = copy ? platform_haswell_vblank_copy(phase, pid, series) :
+        enum hsw_vblank_copy_result result = copy ? platform_haswell_vblank_copy(phase, pid, trial) :
             HSW_VBLANK_COPY_FAILED;
         bool measured = copy ? result != HSW_VBLANK_COPY_FAILED : platform_haswell_vblank_measure(phase);
         bool woke = copy || hsw_vblank_wake(phase);
@@ -2008,12 +2013,14 @@ void kmain(void) {
         }
         if(automatic_hsw && started && (init_ready || hsw_preinit) && timer_running) {
 #ifdef SRVROS_AP_PROBE
-            bool hsw_series = cmdline_has_token(cmdline,"srvros.hsw-vblank=copy-series");
-            bool hsw_copy = hsw_series || cmdline_has_token(cmdline,"srvros.hsw-vblank=copy");
-            if (hsw_copy || cmdline_has_token(cmdline,"srvros.hsw-vblank=read-only")) {
+            enum hsw_vblank_trial hsw_trial = HSW_VBLANK_TIMING;
+            if (cmdline_has_token(cmdline,"srvros.hsw-vblank=copy-retry")) hsw_trial = HSW_VBLANK_RETRY;
+            else if (cmdline_has_token(cmdline,"srvros.hsw-vblank=copy-series")) hsw_trial = HSW_VBLANK_SERIES;
+            else if (cmdline_has_token(cmdline,"srvros.hsw-vblank=copy")) hsw_trial = HSW_VBLANK_COPY;
+            if (hsw_trial != HSW_VBLANK_TIMING || cmdline_has_token(cmdline,"srvros.hsw-vblank=read-only")) {
                 sampled = cmdline_tokens_unique(cmdline) && hsw_probe_identity(cmdline, 6) &&
                     cmdline_has_token(cmdline,"srvros.storage=ram") && return_on_failure &&
-                    !hsw_preinit && hsw_vblank_capture(hsw_copy, hsw_series);
+                    !hsw_preinit && hsw_vblank_capture(hsw_trial);
             } else {
                 enum hsw_range_trial range=hsw_forcewake ? (hsw_completion_page ? HSW_RANGE_COMPLETION_PAGE :
                                            hsw_blitter_provider ? HSW_RANGE_BLITTER_PROVIDER :
@@ -2114,7 +2121,8 @@ void kmain(void) {
         bool return_safe=(!wifi_desktop_trial && !cmdline_has_token(cmdline,"srvros.wifi-nop5=1") && !cmdline_has_token(cmdline,"srvros.wifi-stream5=1")) || unmounted || !workspace_active();
         if ((cmdline_has_token(cmdline,"srvros.hsw-vblank=read-only") ||
              cmdline_has_token(cmdline,"srvros.hsw-vblank=copy") ||
-             cmdline_has_token(cmdline,"srvros.hsw-vblank=copy-series")) && workspace_active() && !unmounted)
+             cmdline_has_token(cmdline,"srvros.hsw-vblank=copy-series") ||
+             cmdline_has_token(cmdline,"srvros.hsw-vblank=copy-retry")) && workspace_active() && !unmounted)
             return_safe = false;
         if(return_safe && (return_on_failure || (saved && (sampled || automatic_load) && unmounted))) {
             console_write("laptop-capture: returning to Ubuntu through normal firmware/GRUB boot\n");

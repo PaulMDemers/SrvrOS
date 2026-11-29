@@ -125,10 +125,15 @@ def copy_result(text):
             r"hsw-copy: v=(3) state=(ready|refused) width=256 max_rows=96 step_rows=16 bottom=768 "
             r"budget_us=500 display_stores=0 ggtt_reads=0 ggtt_stores=0", header[0])
     if not match:
+        match = re.fullmatch(
+            r"hsw-copy: v=(4) state=(ready|refused) width=256 first_rows=80 max_rows=96 step_rows=16 bottom=768 "
+            r"engine=rep-movsl budget_us=500 display_stores=0 ggtt_reads=0 ggtt_stores=0", header[0])
+    if not match:
         return None
     version, state = int(match[1]), match[2]
-    series = version == 3
-    max_passes = 12 if series else 2
+    series = version >= 3
+    max_passes = 4 if version == 4 else 12 if series else 2
+    first_bytes = 81920 if version == 4 else 16384
     passes = [line for line in lines if line.startswith("hsw-copy-pass: ")]
     bursts = [line for line in lines if line.startswith("hsw-copy-burst: ")]
     overlaps = [line for line in lines if line.startswith("hsw-copy-overlap: ")]
@@ -167,7 +172,7 @@ def copy_result(text):
         rows.append(dict(phase=phase, reason=row[2], begin_us=begin, end_us=end, polls=polls,
                          attempts=attempts, copies=copies, desktop_frames=overlap, bursts=[]))
         if series:
-            rows[-1]["target_bytes"] = 16384 * ((phase + 1) // 2)
+            rows[-1]["target_bytes"] = first_bytes + 16384 * ((phase - 1) // 2)
 
     for line in bursts:
         burst = re.fullmatch(
@@ -217,7 +222,7 @@ def copy_result(text):
         row["desktop_blit_matched"] = bool(blit) and any(
             load["begin_us"] <= blit <= load["end_us"] for load in loads)
     if series:
-        return copy_series_result(rows, limits, loads, exits, desktop, completion)
+        return copy_series_result(rows, limits, loads, exits, desktop, completion, max_passes)
     if not completion:
         return dict(status="INCOMPLETE", passes=rows, desktop_frames=len(loads))
     if (len(rows) != 2 or rows[0]["end_us"] >= rows[1]["begin_us"] or
@@ -230,7 +235,7 @@ def copy_result(text):
     return dict(status="QUALIFIED", passes=rows, desktop_frames=len(loads), copy_bytes=16384)
 
 
-def copy_series_result(rows, limits, loads, exits, desktop, completion):
+def copy_series_result(rows, limits, loads, exits, desktop, completion, max_passes):
     stop = None
     if limits:
         limit = re.fullmatch(r"hsw-copy-limit: phase=(\d+) burst=([0-2]) rows=(\d+) at=(\d+) frame=(\d+) line=(\d+)",
@@ -258,7 +263,7 @@ def copy_series_result(rows, limits, loads, exits, desktop, completion):
     if covered and all(row["reason"] == "none" for row in (rows[:-1] if stop else rows)):
         if stop:
             status = "BOUNDED"
-        elif len(rows) == 12:
+        elif len(rows) == max_passes:
             status = "QUALIFIED"
     qualified = [rows[i]["target_bytes"] for i in range(0, len(rows) - 1, 2)
                  if clean and all(row["reason"] == "none" and row["desktop_blit_matched"] for row in rows[i:i + 2])]

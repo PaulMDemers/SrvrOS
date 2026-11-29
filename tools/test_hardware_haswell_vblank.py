@@ -118,13 +118,17 @@ class HaswellCopyTests(unittest.TestCase):
                          "INCOMPLETE")
         self.assertIsNone(copy_result(receipt.replace("blit_us=702500", "blit_us=0")))
 
-    def size_series(self, stop_phase=None):
-        rows = ["hsw-copy: v=3 state=ready width=256 max_rows=96 step_rows=16 bottom=768 "
-                "budget_us=500 display_stores=0 ggtt_reads=0 ggtt_stores=0"]
-        phases = stop_phase or 12
+    def size_series(self, stop_phase=None, retry=False):
+        if retry:
+            header = ("hsw-copy: v=4 state=ready width=256 first_rows=80 max_rows=96 step_rows=16 bottom=768 "
+                      "engine=rep-movsl")
+        else:
+            header = "hsw-copy: v=3 state=ready width=256 max_rows=96 step_rows=16 bottom=768"
+        rows = [header + " budget_us=500 display_stores=0 ggtt_reads=0 ggtt_stores=0"]
+        phases = stop_phase or (4 if retry else 12)
         for phase in range(1, phases + 1):
             base = phase * 120000
-            height = 16 * ((phase + 1) // 2)
+            height = (80 if retry else 16) + 16 * ((phase - 1) // 2)
             stopped = phase == stop_phase
             rows.append(f"hsw-copy-pass: phase={phase} reason={'row-budget' if stopped else 'none'} "
                         f"begin={base} end={base+55000} polls=11000 attempts={1 if stopped else 3} "
@@ -165,3 +169,16 @@ class HaswellCopyTests(unittest.TestCase):
         self.assertIsNone(copy_result(receipt.replace("blit_us=721000", "blit_us=726000")))
         self.assertEqual(copy_result(receipt.replace("blit_us=721000", "blit_us=724800"))["status"],
                          "INCOMPLETE")
+
+    def test_optimized_retry_requires_80_and_96_kib_pass_pairs(self):
+        receipt = self.size_series(retry=True)
+        result = copy_result(receipt)
+        self.assertEqual(result["status"], "QUALIFIED")
+        self.assertEqual(result["qualified_bytes"], [81920, 98304])
+        self.assertIsNone(copy_result(receipt.replace("engine=rep-movsl", "engine=scalar")))
+        self.assertIsNone(copy_result(receipt.replace("rows=80 edge=", "rows=16 edge=", 1)))
+        limited = copy_result(self.size_series(stop_phase=4, retry=True))
+        self.assertEqual(limited["status"], "BOUNDED")
+        self.assertEqual(limited["qualified_bytes"], [81920])
+        self.assertEqual(limited["guard_stop"]["bytes"], 98304)
+        self.assertEqual(limited["guard_stop"]["written_bytes"], 97280)

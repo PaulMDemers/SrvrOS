@@ -1809,3 +1809,21 @@ CoreEG2 attachment. The trial issued zero display programming writes
 and zero GGTT reads or writes. Slots 4096 and 16385 stayed untouched.
 The desktop exited cleanly after 90 frames. The saved exit snapshot,
 Ubuntu return, offline exFAT check and installed recovery verified.
+
+###### Optimized 80 and 96 KiB retry
+
+The opt-in v4 `--haswell-vblank-copy-retry` profile uses a 256-DWORD
+`REP MOVSL` into the existing aperture for each 1 KiB row. This removes
+the scalar copy loop while retaining the same access width, row footprint
+and store fence before the post-write check. The row loop advances source
+and destination addresses outside the IRQ-masked portion and evaluates
+the unchanged row-start guard once per sample.
+[Linux x86 I/O copy primitive](https://github.com/torvalds/linux/blob/v6.12/arch/x86/include/asm/io.h)
+
+The focused retry schedules two loaded passes at 80 KiB followed by
+two at 96 KiB at their original offsets in the scroll workload.
+It keeps three distinct-frame copies and a matched
+desktop upload per pass. The first guarded stop ends the series. The
+100 ms pass, 65,536-poll, 400 µs row-start, 500 µs completion, scanline,
+Pipe A, and protected GGTT checks carry forward. Native performance
+remains pending.

@@ -93,11 +93,14 @@ static bool hsw_copy_target_valid(const struct hsw_vblank_mode *mode) {
            mode->fb_bytes == 768u * HSW_COPY_PITCH && mode->fb_bytes < 4096u * 4096u;
 }
 
-bool platform_haswell_vblank_prepare(bool copy, bool series) {
+bool platform_haswell_vblank_prepare(enum hsw_vblank_trial trial) {
     bool ready = hsw_bind() && hsw_vblank_mode_read(&hsw_vblank_mode);
-    if (copy) {
+    if (trial != HSW_VBLANK_TIMING) {
         ready = ready && hsw_copy_target_valid(&hsw_vblank_mode);
-        if (series) {
+        if (trial == HSW_VBLANK_RETRY) {
+            console_printf("hsw-copy: v=4 state=%s width=256 first_rows=80 max_rows=96 step_rows=16 bottom=768 engine=rep-movsl budget_us=500 display_stores=0 ggtt_reads=0 ggtt_stores=0\n",
+                           ready ? "ready" : "refused");
+        } else if (trial == HSW_VBLANK_SERIES) {
             console_printf("hsw-copy: v=3 state=%s width=%u max_rows=%u step_rows=%u bottom=%u budget_us=500 display_stores=0 ggtt_reads=0 ggtt_stores=0\n",
                            ready ? "ready" : "refused", (uint64_t)HSW_COPY_WIDTH, (uint64_t)HSW_COPY_MAX_ROWS,
                            (uint64_t)HSW_COPY_STEP_ROWS, (uint64_t)HSW_COPY_BOTTOM);
@@ -305,13 +308,18 @@ static uint64_t hsw_copy_wait_load(uint64_t pid, uint64_t first_end, uint64_t de
     return waited ? observed : 0;
 }
 
-static void hsw_copy_row(const struct hsw_vblank_mode *mode, unsigned row, const uint32_t *source) {
-    volatile uint32_t *dest = (volatile uint32_t *)(mode->fb_va + row * HSW_COPY_PITCH);
+static inline void hsw_copy_row_string(volatile uint32_t *dest, const uint32_t *source) {
+    uint64_t words = HSW_COPY_WIDTH;
+    __asm__ volatile("cld; rep movsl" : "+D"(dest), "+S"(source), "+c"(words) :: "memory", "cc");
+}
+
+static void hsw_copy_row(volatile uint32_t *dest, const uint32_t *source, bool fast) {
 #ifdef SRVROS_PLATFORM_HOST_TEST
-    extern void platform_test_hsw_copy_row(volatile uint32_t *, const uint32_t *);
-    platform_test_hsw_copy_row(dest, source);
+    extern void platform_test_hsw_copy_row(volatile uint32_t *, const uint32_t *, bool);
+    platform_test_hsw_copy_row(dest, source, fast);
 #else
-    for (unsigned x = 0; x < HSW_COPY_WIDTH; x++) dest[x] = source[x];
+    if (fast) hsw_copy_row_string(dest, source);
+    else for (unsigned x = 0; x < HSW_COPY_WIDTH; x++) dest[x] = source[x];
     /* Drain/order the aperture stores before reading the post-copy position. */
     __asm__ volatile("mfence; lfence" ::: "memory");
 #endif
@@ -323,9 +331,13 @@ static bool hsw_copy_blank(struct hsw_copy_position position, uint64_t edge, uns
 }
 
 static bool hsw_copy_burst(uint64_t pid, struct hsw_copy_position active,
-                           struct hsw_copy_sample *sample, const uint32_t *pixels, unsigned height) {
+                           struct hsw_copy_sample *sample, const uint32_t *pixels, unsigned height, bool fast) {
     sample->edge = active.before;
-    for (unsigned row = 0; row < height; row++) {
+    /* Build each pointer before taking the row's IRQ exclusion. The existing
+     * exact framebuffer descriptor bounds both the pitch and the visible rows. */
+    uintptr_t dest = hsw_vblank_mode.fb_va + (HSW_COPY_BOTTOM - height) * HSW_COPY_PITCH;
+    const uint32_t *source = pixels;
+    for (unsigned row = 0; row < height; row++, dest += HSW_COPY_PITCH, source += HSW_COPY_WIDTH) {
         /* Only one 1 KiB row can be in flight. Reopen scheduling and obtain
          * fresh position/owner evidence before attempting any further row. */
         uint64_t flags = hsw_copy_irq_save();
@@ -334,23 +346,24 @@ static bool hsw_copy_burst(uint64_t pid, struct hsw_copy_position active,
                      resource_read(0x7f008) == 0xc0000018 &&
                      resource_read(0x70180) == 0x98004400 && !resource_read(0x701ac) &&
                      hsw_copy_position(&start);
+        bool room = ready && hsw_copy_blank(start, sample->edge, HSW_COPY_START_LIMIT_US);
         if (ready && row) {
             ready = start.frame == sample->first.frame && start.line >= sample->last.line &&
                     start.before >= sample->last.after;
             /* An observed budget stop before a store is distinct from a
              * failed position/ownership check or a late store completion. */
             if (ready && start.line >= 770 && start.line < hsw_vblank_mode.blank_end &&
-                !hsw_copy_blank(start, sample->edge, HSW_COPY_START_LIMIT_US))
+                !room)
                 sample->limit = start;
         }
-        ready = ready && hsw_copy_blank(start, sample->edge, HSW_COPY_START_LIMIT_US);
+        ready = ready && room;
         if (ready && !row) {
             ready = start.frame - active.frame <= 1 && start.line <= 772 &&
                     start.before >= active.after && start.after - sample->edge <= HSW_COPY_EDGE_US;
             sample->first = start;
         }
         if (ready) {
-            hsw_copy_row(&hsw_vblank_mode, HSW_COPY_BOTTOM - height + row, pixels + row * HSW_COPY_WIDTH);
+            hsw_copy_row((volatile uint32_t *)dest, source, fast);
             sample->rows++;
             ready = hsw_copy_position(&finish) && hsw_copy_blank(finish, sample->edge, HSW_COPY_DEADLINE_US) &&
                     finish.frame == start.frame && finish.line >= start.line && finish.before >= start.after;
@@ -362,9 +375,13 @@ static bool hsw_copy_burst(uint64_t pid, struct hsw_copy_position active,
     return true;
 }
 
-enum hsw_vblank_copy_result platform_haswell_vblank_copy(unsigned phase, uint64_t pid, bool series) {
-    if (!phase || phase > (series ? HSW_VBLANK_SERIES_PASSES : 2)) return HSW_VBLANK_COPY_FAILED;
-    unsigned height = HSW_COPY_STEP_ROWS * (series ? (phase + 1) / 2 : 1);
+enum hsw_vblank_copy_result platform_haswell_vblank_copy(unsigned phase, uint64_t pid, enum hsw_vblank_trial trial) {
+    bool fast = trial == HSW_VBLANK_RETRY;
+    bool series = trial == HSW_VBLANK_SERIES || fast;
+    unsigned phases = fast ? HSW_VBLANK_RETRY_PASSES : series ? HSW_VBLANK_SERIES_PASSES : 2;
+    if (trial == HSW_VBLANK_TIMING || !phase || phase > phases) return HSW_VBLANK_COPY_FAILED;
+    unsigned first = fast ? HSW_COPY_MAX_ROWS - HSW_COPY_STEP_ROWS : HSW_COPY_STEP_ROWS;
+    unsigned height = first + (series ? (phase - 1) / 2 * HSW_COPY_STEP_ROWS : 0);
     static uint32_t pixels[HSW_COPY_MAX_ROWS * HSW_COPY_WIDTH];
     struct hsw_copy_sample samples[HSW_COPY_REPEATS] = {0};
     struct hsw_copy_position active = {0};
@@ -405,7 +422,7 @@ enum hsw_vblank_copy_result platform_haswell_vblank_copy(unsigned phase, uint64_
             struct hsw_copy_sample *slot = &samples[copies];
             *slot = (struct hsw_copy_sample){0};
             attempts++;
-            if (hsw_copy_burst(pid, active, slot, pixels, height)) {
+            if (hsw_copy_burst(pid, active, slot, pixels, height, fast)) {
                 copies++;
                 if (!series && copies == 1) {
                     blit = hsw_copy_wait_load(pid, slot->last.after, begin + HSW_VBLANK_LIMIT_US);
