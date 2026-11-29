@@ -1871,6 +1871,15 @@ acknowledgements, and preserve exclusion through decode closure and
 recovery. The last native receipt saw open permissions and zero new ACKs.
 Ubuntu remains at 1% volume with no new hardware image armed.
 
+The first-bind follow-up starts at `e8aa68d78`. The device branch still
+uses base `4016abf0`; integration main `fdfbf169` and Haswell PR 567 at
+`dfdfd2da` were reviewed. Scope is Broadwell boot-slot admission, the
+read-only PTE sampler and its receipt and fixtures. Reserve slot 16385
+before PCI requester inhibition and GT reset, then match the baseline
+PTE and the same reservation through reopening. This qualifies the
+software ownership boundary. The device drain and platform producer
+proofs are still needed before a scratch write.
+
 The guarded store passed all 188 Q35 transfer cases and all 32 takeover
 cases, including loss of the MMIO pin before the first store and during
 rollback. All 409 host transfer cases passed under ASan and UBSan. The host
