@@ -1703,6 +1703,14 @@ files matched, offline fsck was clean, and Ubuntu returned automatically.
 The paired result and both packet captures are archived in
 `evidence-29a9368835a47333`.
 
+The Netgear post-lease trace starts from `b9021caf`, with main inspected at
+`b062ba18`. Scope is the bounded Netgear IP diagnostic, its native xHCI
+fixture and router capture on the Demers2.4 interface and LAN bridge.
+Correlate the adapter's ARP, DNS and HTTP USB submissions and completions
+with router traffic and locally decrypted replies. Keep the current
+network timeouts, four 32 KiB receives and all three hub adapters. Verify
+the capture with the same adapter in Ubuntu before the cold run.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
