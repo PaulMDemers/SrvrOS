@@ -1574,6 +1574,16 @@ all 740 pre-boot files matched and the workspace exit and seven EFI
 journal checkpoints survived. The private archive is
 `evidence-e5c16da450ddaeca`.
 
+The Netgear data trial starts from `03966733` with main inspected at
+`b062ba182`. Scope is the private, queue-preserving RTL8822BU station
+profile, software CCMP framing and the bounded network diagnostic.
+Keep the verified H2C and association sequence, use the existing
+DCI 12 station data pipe, and exercise DHCP, DNS and HTTP through
+the real network stack in the native xHCI fixture. Keep four 32 KiB
+receives queued at submission and all three adapters on the hub.
+Collect authenticated RX, USB TX completions, protocol results and
+retirement independently. The trial leaves after the protocol checks.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
