@@ -1238,6 +1238,23 @@ The original framebuffer stays pinned. The CPU guard will be checked and
 retired before display exclusion returns. Firmware, on-chip DMA, cache
 completion and display-reader ownership remain separate prerequisites.
 
+Source `d3e264de`, release `0bb34a5424c68913`, verified CPU mapping
+exclusion on the Air in USB session `session-0006615f2288e11c-00`.
+The guard protected 3,072 pages of stolen backing from `0x8f041000`
+and the corresponding 3,072-page BAR2 interval from `0xb3040000`.
+Admission, recheck and close each walked 110 table paths. The guard
+retired before the original display lease returned. The complete
+GGTT sweep and guard checks took 730.234 ms within the two-second limit.
+Both 6 MiB spans matched all translations, with zero possible outside
+aliases. Pipe A advanced 43 frames and all 2,048 temporary MMIO aliases
+retired. The trial wrote zero PTEs, performed no reset and passed the
+offline USB and Ubuntu return checks.
+
+That lifetime verifies CPU mapping exclusion for the candidate spans.
+The first candidate pixel store still requires native firmware and
+requester exclusion, cache completion and independent display-reader
+retirement. No flip or scratch test was armed.
+
 Release `7508b67b55c47747` returned to GRUB on the Air. The offline USB
 check passed and found zero new sessions. The same release failed to reach
 SrvrOS in OVMF using this Air's installed Ubuntu shim and GRUB. The repaired
