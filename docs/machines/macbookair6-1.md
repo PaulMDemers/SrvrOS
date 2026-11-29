@@ -233,6 +233,13 @@ and the series skipped the second pass. Pipe A stayed active and
 slots 4096 and 16385 stayed untouched. Desktop overlap, normal exit,
 the saved snapshot, offline USB check and Ubuntu recovery verified.
 
+The next 96 KiB retry starts at `b4386760` on integration baseline
+`b062ba18`. PR567 will reuse the trailing PM timestamp as a
+conservative lower bound for the next row's fresh pre-write scanout
+sample. The existing bracket, deadline, scanline and ownership checks
+carry forward, with Pipe A active and slots 4096 and 16385 protected.
+PR301 at `8ef9c467` covers separate Broadwell remapper work.
+
 Branch `device/macbookair6-1/tearfree` starts at main `dc4a48d3`.
 The live Ubuntu inventory reports Haswell `8086:0a26` revision 09,
 Apple subsystem `106b:011a`, and one connected 1366×768 eDP panel under
