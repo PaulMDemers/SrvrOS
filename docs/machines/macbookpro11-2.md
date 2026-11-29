@@ -2356,6 +2356,25 @@ deadline, and retry after verified cleanup. It uses the existing System
 checklist, the same target-only ASUS captures, and four 32 KiB receives
 with all three adapters on the hub.
 
+Release `81cd01210d92001c` from `45e5c6cd7` records the first TCP SYN's
+USB completion and generation-tagged radio receipt, with separate SYN and
+HTTP response poll counts. The router collector pairs each trace with any
+SYN and SYN-ACK seen on the ASUS wireless and LAN taps for that association.
+A local TCP poll timeout can rearm Connect after verified cleanup. The
+native-path fixture passed one full cycle, a timed-out second Connect,
+and a fresh third Connect that reached HTTP and disconnected. It tested
+both missing SYN-ACK and missing HTTP response, with a completed TCP reset
+in the latter case. Injected SYN and reset USB failures both refused
+rearm and retired safely.
+
+Native USB/IP and bounded network regressions, 304 staging tests, four
+exact journal rehearsals, and the exact GPT workspace reboot passed. The
+Linux control reached HTTP 200 and verified both target-only ASUS taps.
+The candidate is installed with recovery `74da74e0b57afbb8` and a fresh
+independent journal. The one-shot record and paired collectors are under
+`build/bringup/pro112-rtl8822bu-desktop-tcp-retry`. Physical acceptance
+depends on the next Demers2.4 desktop run.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
