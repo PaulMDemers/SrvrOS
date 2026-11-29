@@ -71,15 +71,18 @@ def driver_range_preflight_result(rows, traffic_rows, close_rows, parent, baseli
     words = ('a0', 'a1', 'a2', 'b0', 'b1', 'b2')
     keys = ('v', 'slot', 'begin', 'end', 'maps', 'retired', 'reads', 'live', 'samples', 'stable', *words)
     hexkeys = ('live', *words)
-    version = re.match(r'intel-driver-range-preflight: v=([1-4]) ', rows[0])
+    version = re.match(r'intel-driver-range-preflight: v=([1-5]) ', rows[0])
     if not version:
         raise ValueError('Driver range preflight version')
     version = int(version[1])
     if version >= 2:
         keys += ('packets', 'traffic_maps', 'traffic_retired', 'traffic_reads', 'traffic_live')
         hexkeys += ('traffic_live',)
-    if version == 4:
+    if version >= 4:
         keys += ('traffic0_end', 'pte_end', 'traffic1_end', 'wake_checks', 'wake_us')
+    if version == 5:
+        keys += ('claimed', 'sampled', 'serial', 'initial')
+        hexkeys += ('initial',)
     sample = fields(rows[0].removesuffix(suffix), DRIVER_RANGE_PREFIX, keys, hexkeys, versions=(version,))
     maps, retired, reads, count = (sample[key] for key in ('maps', 'retired', 'reads', 'samples'))
     if (sample['slot'] != 16385 or parent['stage'] not in (4, 5) or
@@ -126,7 +129,7 @@ def driver_range_preflight_result(rows, traffic_rows, close_rows, parent, baseli
         report['traffic'].update(drain_verified=False, drain_disposition=reason)
     elif close_rows:
         raise ValueError('Unexpected driver range closing receipt')
-    if version == 4:
+    if version >= 4:
         begin, first, pte, last, end = (sample[k] for k in ('begin', 'traffic0_end', 'pte_end', 'traffic1_end', 'end'))
         wake_checks, wake_us = sample['wake_checks'], sample['wake_us']
         if (not begin <= first <= pte <= last <= end or not 2 * packets <= wake_checks <= 4 or
@@ -252,7 +255,7 @@ def boot_command_range_result(rows, summary, reopened, parent, phase_us):
     return dict(samples=samples, matched=bool(samples[-1]['raw']['matched']), write_authority=False)
 
 
-def boot_page_preflight_result(text, parent, range_proof, primary, aux, flush, phase_us):
+def boot_page_preflight_result(text, parent, reset, range_proof, primary, aux, flush, phase_us):
     prefix = 'intel-boot-page-'
     lines = text.splitlines()
     rows = [line for line in lines if line.startswith(prefix)]
@@ -333,6 +336,14 @@ def boot_page_preflight_result(text, parent, range_proof, primary, aux, flush, p
     reopened = driver_range_reopened(reopen_rows, driver_range, parent, primary['vectors'][1][30:33])
     if reopened is not None:
         driver_range['reopened'] = reopened
+    if driver_range is not None and driver_range['summary']['v'] == 5:
+        record = driver_range['summary']
+        claimed, sampled, serial, pte = (record[key] for key in ('claimed', 'sampled', 'serial', 'initial'))
+        if (not 0 < range_proof['summary']['end0'] <= claimed < sampled <= reset['begin'] or
+                not 0 < serial < 1 << 64 or pte >= 1 << 64 or 0xffffffff in (pte >> 32, pte & 0xffffffff)):
+            raise ValueError('Driver range initial reservation')
+        driver_range['initial'] = dict(claimed=claimed, sampled=sampled, serial=serial, pte=pte,
+                                      preserved=driver_range['pte'] == pte and bool(reopened and reopened['matched']))
     readers = driver_range_readers(reader_rows,reopened,summary,parent,range_proof.get('scanout_backing_guard'),
                                   primary,aux,wireless,translation,phase_us)
     if readers is not None:

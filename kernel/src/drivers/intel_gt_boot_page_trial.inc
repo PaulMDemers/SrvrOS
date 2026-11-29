@@ -32,7 +32,6 @@ static struct {
 
 static struct {
     struct gt_display_access access, traffic;
-    struct scanout_interval interval;
     uint32_t words[2][3];
     uint32_t messages[2][9];
     uint32_t closing_panel[4], closing_smi;
@@ -42,6 +41,12 @@ static struct {
     unsigned samples, packets, close_attempted, close_passed, closing_panel_words;
     bool active, stable;
 } boot_driver_page;
+
+static struct {
+    struct gt_display_access access;
+    uint64_t claimed, sampled, pte;
+    bool reading;
+} boot_driver_initial;
 
 static struct {
     struct gt_display_access access;
@@ -65,12 +70,6 @@ static struct {
     unsigned phase;
     bool reading, complete[2], matched;
 } boot_gpu_commands;
-
-static bool boot_driver_slot_held(void)
-{
-    return scanout_interval_held(&boot_driver_page.interval,result.mmio_base,window_result.aperture_base,
-        window_result.aperture_bytes,window_result.endpoint.fence_end,(struct scanout_space_range){BOOT_DRIVER_SLOT,1});
-}
 
 static bool boot_page_preflight_live(void)
 {
@@ -166,6 +165,39 @@ static bool boot_driver_register(uint32_t offset)
     return offset == BOOT_DRIVER_PTE || offset == BOOT_DRIVER_PTE + 4;
 }
 
+static bool boot_driver_initial_live(void)
+{
+    return boot_driver_initial.reading && boot_driver_slot_held() && bootstrap_parent() &&
+        wake_irq_off() && vmm_current_address_space() == gt_bootstrap_native.root && gt_slot_live() &&
+        gt_range.completed == 1 && !gt_range.mapped && gt_bootstrap_native.pci_samples == 1 &&
+        !gt_bootstrap_native.command_writes && !gt_bootstrap_native.reset.object;
+}
+
+static bool boot_driver_reserve(void)
+{
+    uint64_t address = BOOT_DRIVER_SLOT * 4096ull;
+    if (address < window_result.endpoint.fence_end || address >= window_result.aperture_bytes ||
+        BOOT_DRIVER_SLOT <= BOOT_PAGE_INDEX || BOOT_DRIVER_SLOT < GT_COMMAND_FIRST + GT_COMMAND_PAGES ||
+        boot_driver_slot_serial || !gt_slot_live() || !bootstrap_tick() ||
+        !scanout_interval_claim(&boot_driver_slot,result.mmio_base,window_result.aperture_base,
+            window_result.aperture_bytes,window_result.endpoint.fence_end,(struct scanout_space_range){BOOT_DRIVER_SLOT,1}))
+        return false;
+    boot_driver_slot_serial = boot_driver_slot.serial;
+    boot_driver_initial.claimed = gt_bootstrap_native.last;
+    boot_driver_initial.reading = true;
+    const uint32_t regs[] = {BOOT_DRIVER_PTE + 4, BOOT_DRIVER_PTE, BOOT_DRIVER_PTE + 4};
+    uint32_t words[3];
+    struct gt_display_access *a = &boot_driver_initial.access;
+    bool sampled = gt_held_read_alias(a,regs,words,3,boot_driver_initial_live,boot_driver_register);
+    boot_driver_initial.reading = false;
+    if (!sampled || a->maps != 1 || a->retired != 1 || a->mapped || a->reads != 3 ||
+        words[0] != words[2] || gt_bootstrap_native.last <= boot_driver_initial.claimed)
+        return false;
+    boot_driver_initial.pte = (uint64_t)words[0] << 32 | words[1];
+    boot_driver_initial.sampled = gt_bootstrap_native.last;
+    return true;
+}
+
 static bool boot_driver_message_register(uint32_t offset)
 {
     if (offset == 0x40d0) return true;
@@ -234,12 +266,8 @@ static bool boot_driver_close(void)
 
 static bool boot_driver_sample(void)
 {
-    uint64_t address = BOOT_DRIVER_SLOT * 4096ull;
-    if (address < window_result.endpoint.fence_end || address >= window_result.aperture_bytes ||
-        BOOT_DRIVER_SLOT <= BOOT_PAGE_INDEX || BOOT_DRIVER_SLOT < GT_COMMAND_FIRST + GT_COMMAND_PAGES ||
-        !boot_page_preflight_live() || !bootstrap_tick() ||
-        !scanout_interval_claim(&boot_driver_page.interval,result.mmio_base,window_result.aperture_base,
-            window_result.aperture_bytes,window_result.endpoint.fence_end,(struct scanout_space_range){BOOT_DRIVER_SLOT,1}))
+    if (!boot_driver_slot_held() || !boot_driver_initial.sampled ||
+        !boot_page_preflight_live() || !bootstrap_tick())
         return false;
     static const uint32_t regs[] = {BOOT_DRIVER_PTE + 4, BOOT_DRIVER_PTE, BOOT_DRIVER_PTE + 4};
     boot_driver_page.begin = gt_bootstrap_native.last;
@@ -416,9 +444,11 @@ static bool slot_boot_page_reopened(void)
         boot_driver_reopen.matched &= boot_driver_reopen.pte[i] == boot_driver_page.words[1][i] &&
             boot_driver_reopen.panel[i] == gt_primary.input.sample[1].reader[0][i];
     }
-    if (a->mapped || a->maps != a->retired || !boot_driver_slot_held()) return false;
-    scanout_interval_release(&boot_driver_page.interval);
-    return commands && !boot_driver_slot_held() && !boot_gpu_commands_held() && bootstrap_tick();
+    if (!commands || a->mapped || a->maps != a->retired || !boot_driver_slot_held() ||
+        boot_gpu_commands_held() || !bootstrap_tick()) return false;
+    scanout_interval_release(&boot_driver_slot);
+    boot_driver_slot_returned = !boot_driver_slot_held();
+    return boot_driver_slot_returned;
 }
 
 static bool slot_boot_page_preflight(void)
@@ -495,14 +525,15 @@ static void slot_boot_page_report(void)
         const struct gt_display_access *driver = &boot_driver_page.access;
         const uint32_t *first = boot_driver_page.words[0], *second = boot_driver_page.words[1];
         const struct gt_display_access *traffic = &boot_driver_page.traffic;
-        console_printf("intel-driver-range-preflight: v=4 slot=%u begin=%u end=%u maps=%u retired=%u reads=%u live=%x samples=%u stable=%u a0=%x a1=%x a2=%x b0=%x b1=%x b2=%x packets=%u traffic_maps=%u traffic_retired=%u traffic_reads=%u traffic_live=%x traffic0_end=%u pte_end=%u traffic1_end=%u wake_checks=%u wake_us=%u authority=none\n",
+        console_printf("intel-driver-range-preflight: v=5 slot=%u begin=%u end=%u maps=%u retired=%u reads=%u live=%x samples=%u stable=%u a0=%x a1=%x a2=%x b0=%x b1=%x b2=%x packets=%u traffic_maps=%u traffic_retired=%u traffic_reads=%u traffic_live=%x traffic0_end=%u pte_end=%u traffic1_end=%u wake_checks=%u wake_us=%u claimed=%u sampled=%u serial=%u initial=%x authority=none\n",
             (uint64_t)BOOT_DRIVER_SLOT, boot_driver_page.begin, boot_driver_page.end, (uint64_t)driver->maps,
             (uint64_t)driver->retired, (uint64_t)driver->reads, driver->mapped, (uint64_t)boot_driver_page.samples,
             (uint64_t)boot_driver_page.stable, (uint64_t)first[0], (uint64_t)first[1], (uint64_t)first[2],
             (uint64_t)second[0], (uint64_t)second[1], (uint64_t)second[2], (uint64_t)boot_driver_page.packets,
             (uint64_t)traffic->maps, (uint64_t)traffic->retired, (uint64_t)traffic->reads, traffic->mapped,
             boot_driver_page.first_traffic_end,boot_driver_page.pte_end,boot_driver_page.last_traffic_end,
-            (uint64_t)boot_driver_page.wake_checks,boot_driver_page.wake_us);
+            (uint64_t)boot_driver_page.wake_checks,boot_driver_page.wake_us,boot_driver_initial.claimed,
+            boot_driver_initial.sampled,boot_driver_slot_serial,boot_driver_initial.pte);
         const uint32_t *panel = boot_driver_page.closing_panel;
         console_printf("intel-driver-range-close: v=1 attempted=%u passed=%u panel_words=%u frame=%x plane=%x programmed=%x live=%x smi=%u\n",
             (uint64_t)boot_driver_page.close_attempted,(uint64_t)boot_driver_page.close_passed,

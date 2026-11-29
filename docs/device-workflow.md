@@ -79,6 +79,11 @@ Version 4 also records both traffic packet durations, the PTE read duration,
 the closing duration and the number and combined cost of full wake checks.
 A complete pair takes four full wake checks and retains all raw observations.
 
+Version 5 includes the early reservation serial and its initial PTE
+sample, taken before PCI bus-master inhibition and GT reset. The
+collector checks the clock order and requires the early, post-reset and
+reopened values to agree for the range-preservation result.
+
 New manifests also require a slot 16385 reopen receipt. It observes the
 same reserved slot after PCI bus mastering is restored and before the
 five submission ports and display owner are released. It saves the

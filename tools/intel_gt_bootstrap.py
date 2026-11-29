@@ -279,14 +279,15 @@ def bootstrap_result(text,*,native=False):
     if flush:
         from intel_gt_flush import boot_page_preflight_result, flush_result, pipe_writer_result
         flush_proof=flush_result(text,s,r,range_proof['summary'],primary_proof['summary'],retire,memory_proof['summary'],range_proof.get('widi_messages'))
-        boot_page = boot_page_preflight_result(text,s,range_proof,primary_proof,aux_proof,flush_proof,timing['hardware_phase'])
+        boot_page = boot_page_preflight_result(text,s,r,range_proof,primary_proof,aux_proof,flush_proof,timing['hardware_phase'])
         if boot_page is not None:
             flush_proof['boot_page_preflight'] = boot_page
         guard = range_proof.get('scanout_backing_guard', {})
         if guard.get('v') == 2:
             driver_range = (boot_page or {}).get('driver_range', {})
             driver_range_verified = bool(guard['closed'] and guard['driver_exclusions'] == 2 and
-                                         driver_range.get('reopened', {}).get('matched'))
+                                         driver_range.get('reopened', {}).get('matched') and
+                                         driver_range.get('initial', {}).get('preserved', True))
             range_proof['driver_guard_verified'] = driver_range_verified
         pipe_writer = pipe_writer_result(text,s,primary_proof,aux_proof,retire)
         if pipe_writer is not None:

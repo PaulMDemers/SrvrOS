@@ -1880,6 +1880,26 @@ PTE and the same reservation through reopening. This qualifies the
 software ownership boundary. The device drain and platform producer
 proofs are still needed before a scratch write.
 
+The driver now claims slot 16385 before lowering PCI bus mastering,
+samples it high/low/high under a read-only UC alias, and carries the
+original reservation serial through guarded reset and reopening. The
+version 5 receipt checks the first sample against the post-reset and
+reopened values. A competitor is refused at the early claim. A lost
+reservation stops the protected sequence, and a changed PTE across
+reset defeats preservation even if the two later observations agree.
+Aliases and related command-range observations must close before
+the slot reservation can be returned.
+
+All 49 flush tests, including the sanitizer cases, passed and the
+native Broadwell flush image compiled. The previous Air v4 receipt
+replayed identically through the updated collector. The i915 source
+trace identifies an inherited-framebuffer VMA pin before GEM engine
+initialization and a later explicit scratch reservation. The former
+uses the existing framebuffer backing. The comparison supplies no
+platform proof that slot 16385 can be rebound to unrelated RAM.
+Ubuntu remains at 1% and no new hardware test is armed.
+[i915 first-bind trace](../intel-tearfree-roadmap.md#boot-ownership-decision)
+
 The guarded store passed all 188 Q35 transfer cases and all 32 takeover
 cases, including loss of the MMIO pin before the first store and during
 rollback. All 409 host transfer cases passed under ASan and UBSan. The host

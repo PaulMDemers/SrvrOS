@@ -360,6 +360,7 @@ static bool command_returned(void);
 static bool gt_slot_live(void);
 static bool bootstrap_command_reservation(const struct bdw_boot_binding *);
 static bool slot_queue_boundary(unsigned phase);
+static bool boot_driver_reserve(void);
 static bool slot_boot_page_preflight(void);
 static bool slot_boot_page_reopened(void);
 static bool slot_pipe_writer_open(void);
@@ -686,6 +687,9 @@ static void bootstrap_run(struct wake_adapter *a,struct intel_gt_access *g) {
  if((gt_bootstrap_native.pci[0][1]&65535)!=7 || !bootstrap_pci(0) || !bootstrap_display(0))goto fail;
 #ifdef SRVROS_INTEL_GT_RANGE
  if(!gt_range_capture(0))goto fail;
+#endif
+#ifdef SRVROS_INTEL_GT_FLUSH
+ if(!boot_driver_reserve())goto fail;
 #endif
  if(!bootstrap_command(3) || !bootstrap_pci(1))goto fail;
 #ifdef SRVROS_INTEL_GT_FLUSH

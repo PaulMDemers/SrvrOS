@@ -140,6 +140,17 @@ static struct scanout_transfer_manifest gt_slot_source(unsigned sample) {
 #include <srvros/intel_bdw_ggtt.h>
 #include "intel_alias_ram.inc"
 static struct scanout_transfer independent_slot;
+static struct scanout_interval boot_driver_slot;
+static uint64_t boot_driver_slot_serial;
+static bool boot_driver_slot_returned;
+
+static bool boot_driver_slot_held(void) {
+ return boot_driver_slot_serial && boot_driver_slot.serial==boot_driver_slot_serial &&
+  !boot_driver_slot.lender && !boot_driver_slot.driver && !boot_driver_slot.firmware &&
+  scanout_interval_held(&boot_driver_slot,result.mmio_base,window_result.aperture_base,
+    window_result.aperture_bytes,window_result.endpoint.fence_end,(struct scanout_space_range){BOOT_DRIVER_SLOT,1});
+}
+
 enum { GT_COMMAND_FIRST = 11744, GT_COMMAND_PAGES = BDW_BLITTER_GLOBAL_PAGES,
        GT_COMMAND_FRAMES = GT_COMMAND_PAGES+BDW_PRIVATE_PAGES };
 #define GT_FIRMWARE_COMMAND_PHYS 0x8ede1000ull
@@ -329,6 +340,7 @@ static bool independent_matches(unsigned sample) {
 static bool gt_slot_live(void) {
  if(!gt_bootstrap_native.g)return false;
 #ifdef SRVROS_INTEL_GT_FLUSH
+ if(boot_driver_slot_serial && !boot_driver_slot_returned && !boot_driver_slot_held())return false;
  if(!command_slots_live() || !slot_widi_live() || !intel_bdw_bcs_port_held(&slot_backing) || !independent_matches(gt_slot_checked?1:0))return false;
 #endif
  struct scanout_transfer_manifest source=gt_slot_source(gt_slot_checked?1:0);

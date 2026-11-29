@@ -61,6 +61,21 @@ ACK bits clear. Those runs started with i915 already owning the device.
 · [Mapping retirement](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/i915_vma.c#L1969-L1995)
 · [Air slot comparison](intel-bdw-primary-flip.md#independent-slot-comparison-under-i915)
 
+The earliest GGTT store reached on the successful initial-plane source
+path can come from its fixed global VMA pin. i915 first disables display
+user access and reads out the display configuration. It wraps the
+existing backing in a preallocated object and pins it before
+`i915_gem_init` starts the engines. If it relocates the framebuffer,
+it reserves the original interval while pinning the destination so the
+two ranges cannot overlap during scanout. Later, GEM's explicit error
+capture reservation can be populated with scratch pages. SrvrOS's
+proposed scratch bind changes the inherited alias's physical target
+and requires retirement of its earlier users. This is source ordering, with execution of an
+individual initial-plane bind dependent on its probe conditions.
+[Display probe](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/display/intel_display_driver.c#L430-L452)
+· [Initial VMA pin](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/display/intel_plane_initial.c#L191-L241)
+· [GEM error capture reservation](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/gt/intel_ggtt.c#L813-L829)
+
 Implement the boot-owned path in this order.
 
 1. **Take ownership while Pipe A stays live.** Before desktop clients start,
@@ -167,6 +182,14 @@ what a live provider must cover. It grants no write access. A maintained
 proxy exclusion and evidence of retirement for earlier GPU accesses remain
 required before the one-page writer can attach to this checkpoint.
 [Pre-reopen checkpoint](../kernel/src/drivers/intel_gt_boot_page_trial.inc)
+
+The Broadwell diagnostic now reserves slot 16385 and samples its exact
+original PTE before PCI bus mastering is inhibited. The existing reset
+owner checks the same reservation serial through reset and PCI reopening.
+The collector compares this baseline with the post-reset and reopened
+readbacks. A changed PTE defeats the preservation proof even if both later
+readbacks agree. The driver's live requester and cache-completion proof is
+still required before lending a slot to the writer.
 
 The inherited-alias drain now checks an explicit provider proof for the
 exact driver loan and the entire pinned framebuffer extent, including the

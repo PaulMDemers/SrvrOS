@@ -164,6 +164,34 @@ class FlushAcknowledgements(unittest.TestCase):
         legacy = bootstrap_result(old_text)['flush']['boot_page_preflight']
         self.assertNotIn('driver_range', legacy)
 
+    def test_driver_range_is_reserved_and_sampled_before_reset(self):
+        text = observe("pass")
+        result = bootstrap_result(text)
+        driver = result["flush"]["boot_page_preflight"]["driver_range"]
+        initial = driver["initial"]
+        self.assertTrue(initial["preserved"])
+        self.assertEqual(initial["pte"], driver["reopened"]["pte"])
+        self.assertGreater(initial["sampled"], initial["claimed"])
+
+        mismatch = bootstrap_result(observe("driver-before-reset-mismatch", 1))
+        candidate = mismatch["flush"]["boot_page_preflight"]["driver_range"]
+        self.assertTrue(candidate["reopened"]["matched"])
+        self.assertFalse(candidate["initial"]["preserved"] or mismatch["range"]["driver_guard_verified"])
+        self.assertEqual(candidate["initial"]["pte"], 0x8c001001)
+
+        for mode, position, commands in (("driver-before-reset-read", 2, 0), ("driver-reservation-lost", 1, 1)):
+            with self.subTest(mode=mode):
+                refused = bootstrap_result(observe(mode, position))
+                self.assertFalse(refused["complete"])
+                self.assertEqual(refused["summary"]["commands"], commands)
+                self.assertEqual(refused["summary"]["pte_writes"], 0)
+
+        receipt = next(line for line in text.splitlines() if line.startswith("intel-driver-range-preflight:"))
+        for key, invalid in (("sampled", "0"), ("serial", "0"), ("initial", "0xffffffff")):
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "Driver range initial reservation"):
+                changed = re.sub(rf" {key}=\S+", f" {key}={invalid}", receipt)
+                bootstrap_result(text.replace(receipt, changed))
+
     def test_boot_command_range_census_matches_without_grant(self):
         text = observe('pass')
         def command_range(log):
@@ -1343,6 +1371,8 @@ class FlushAcknowledgements(unittest.TestCase):
                 cc, [*flags, "-O1", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"], sources,
             ))
             for mode, pos in (("pass", 0), ("park-cold-vcs1", 0), ("park-cold-vcs1-restore", 0),
+                              ("driver-before-reset-read", 2), ("driver-reservation-lost", 1),
+                              ("driver-before-reset-mismatch", 1),
                               ("park-cold-vcs1-edge", 0), ("park-cold-vcs1-edge-smi", 0),
                               ("pipe-writer", 0), ("pipe-writer-return", 1),
                               ("flush-clock", 12), ("flush-unmap", 2), ("flush-float", 100),
