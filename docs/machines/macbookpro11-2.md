@@ -1768,8 +1768,22 @@ verified the EFI journal extent, Ubuntu default and known-good recovery
 `74da74e0b57afbb8`. The workspace baseline has 750 files. Both router
 taps saw DHCP, ARP, DNS and HTTP 200 without capture drops in the Ubuntu
 control. The cold trial retains both taps and the workspace and EFI
-logs in `build/bringup/pro112-rtl8822bu-rx-wrap`; the physical result is
-pending.
+logs in `build/bringup/pro112-rtl8822bu-rx-wrap`.
+
+Cold session `session-00066164a633b3e1-00` reached the first Auth USB OUT
+with four 32 KiB receives queued and all three adapters on the hub. The
+adapter accepted the transfer with completion code 1 and zero residue.
+SrvrOS did not match an Auth reply. The Auth descriptor and the roughly
+550 ms gap after the firmware control command matched the prior runs that
+associated. Both station-filtered router captures were empty and the AP
+sampler recorded no station entry. The evidence leaves transmission and
+reply handling unresolved. DHCP, DNS, HTTP and Leave were not reached, and
+the receive ring retired after 14 submissions without a wrap.
+
+Key erase and endpoint retirement passed. The workspace exit log and
+seven EFI checkpoints were verified, all 750 existing workspace files
+matched and Ubuntu returned automatically. The failed hardware trial and
+both router captures are retained in `evidence-e03af9c2aed67dde`.
 
 #### RTL8188CUS identity checkpoint
 
