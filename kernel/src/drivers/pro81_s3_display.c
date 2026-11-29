@@ -205,6 +205,14 @@ static bool capture_ggtt(const struct limine_framebuffer *fb) {
         console_write("pro81-display-s3: refused missing framebuffer fence\n");
         return false;
     }
+    uint32_t framebuffer_end = (saved.fences[fence] >> 32) & 0xfffff000u;
+    for (unsigned i = 0; i < FENCE_COUNT; i++) {
+        if (i != fence && (saved.fences[i] & FENCE_VALID) &&
+            (saved.fences[i] & 0xfffff000ull) <= framebuffer_end) {
+            console_printf("pro81-display-s3: refused framebuffer fence overlap index=%u\n", (uint64_t)i);
+            return false;
+        }
+    }
     saved.framebuffer_fence = fence;
     saved.ggtt_count = pages;
     console_printf("pro81-display-s3: framebuffer=%x stride=%u ggtt_pages=%u first=%x last=%x\n",
@@ -309,12 +317,16 @@ static bool fences_compatible(bool *needs_restore) {
     for (unsigned i = 0; i < FENCE_COUNT; i++) {
         uint64_t current = read_fence(i);
         if (current == saved.fences[i]) continue;
-        if (i == saved.framebuffer_fence && !(current & FENCE_VALID)) {
-            *needs_restore = true;
-        } else if ((current | saved.fences[i]) & FENCE_VALID) {
+        if (current & FENCE_VALID) {
             console_printf("pro81-display-s3: refused changed fence=%u saved=%x wake=%x\n",
                 (uint64_t)i, saved.fences[i], current);
             return false;
+        }
+        if (i == saved.framebuffer_fence) {
+            *needs_restore = true;
+        } else if (saved.fences[i] & FENCE_VALID) {
+            console_printf("pro81-display-s3: disjoint fence left disabled index=%u saved=%x\n",
+                (uint64_t)i, saved.fences[i]);
         }
     }
     return true;
@@ -478,6 +490,9 @@ bool pro81_s3_display_restore(void) {
     uint32_t panel = read_reg(PANEL_STATUS), lvds = read_reg(PCH_LVDS);
     console_printf("pro81-display-s3: wake pipe=%x plane=%x trans=%x lvds=%x panel=%x\n",
         (uint64_t)pipe, (uint64_t)plane, (uint64_t)trans, (uint64_t)lvds, (uint64_t)panel);
+    console_printf("pro81-display-s3: wake tx=%x rx=%x dpll_a=%x dpll_b=%x cpu_pwm=%x pch_pwm=%x\n",
+        (uint64_t)read_reg(TX_CTL), (uint64_t)read_reg(RX_CTL), (uint64_t)read_reg(PCH_DPLL_A),
+        (uint64_t)read_reg(PCH_DPLL_B), (uint64_t)read_reg(CPU_PWM_CTL), (uint64_t)read_reg(PCH_PWM_CTL));
 
     const char *refusal = "wake-state";
     bool fence_needs_restore = false;

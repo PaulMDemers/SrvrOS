@@ -157,7 +157,9 @@ static void initialize_gop(void) {
     registers[PWM / 4] = ON;
     registers[0xc8254 / 4] = 0x7100000;
     registers[FENCE / 4] = 1;
-    registers[(FENCE + 4) / 4] = (999u << 12) | 39u;
+    registers[(FENCE + 4) / 4] = 0x00fff027;
+    registers[(FENCE + 8) / 4] = 0x01000001;
+    registers[(FENCE + 12) / 4] = 0x01fff027;
     for (unsigned i = 0; i < 1000; i++)
         registers[GTT / 4 + i] = (0x8b010000 + i * 4096) | 1;
     memcpy(boot_registers, registers, sizeof registers);
@@ -180,11 +182,16 @@ int main(void) {
     reset_display();
     assert(pro81_s3_display_restore());
     assert(training_bit && training_symbol && registers[FENCE / 4] == 1);
+    assert(!registers[(FENCE + 8) / 4]);
     assert(registers[PWM / 4] & ON);
     assert(registers[SURFACE / 4] == 0 && !mappings);
 
     reset_display();
     registers[GTT / 4 + 8] = 0;
+    assert(!pro81_s3_display_restore() && !writes && !mappings);
+
+    reset_display();
+    registers[(FENCE + 8) / 4] = 0x00080001;
     assert(!pro81_s3_display_restore() && !writes && !mappings);
 
     reset_display();

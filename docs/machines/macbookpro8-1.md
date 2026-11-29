@@ -1313,6 +1313,15 @@ the matching Apple GPU and PCH, the captured pipe A mode and a retained
 GGTT framebuffer mapping. Ubuntu i915 confirms LVDS-1 uses pipe A, with
 pipe B and external connectors inactive. No sibling platform is in scope.
 
+Trial `8d10e151b767dfab` captured the native 5120-byte stride, 1000 GGTT
+framebuffer entries, and fence 0 covering the first 16 MiB of the
+aperture. S3 returned and the GGTT entries matched. The display guard
+refused before programming because a second fence covering 16–32 MiB
+had cleared. Both reports matched their archives, USB allocation passed
+with 289 files, and Ubuntu returned. The retry may leave that disjoint
+fence disabled while restoring the framebuffer fence. A changed active
+fence or an overlapping captured range still refuses.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a
