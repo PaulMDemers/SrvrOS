@@ -807,7 +807,7 @@ static bool display_mapping_held(void)
     return a.state==MEM_GPU && a.publication.state==PUB_PUBLISHED &&
            transfer.state==TRANSFER_ACTIVE && guard(&model);
 }
-bool test_flip_on_published_surface(struct scanout_memory *,const struct scanout_memory_token *,bool,bool (*)(void),
+bool test_flip_on_published_surface(struct scanout_memory *,const struct scanout_memory_token *,bool,bool,bool (*)(void),
                                     uint32_t (*)(uint32_t),uint32_t,uint64_t);
 
 bool test_flip_on_existing_surface(struct bdw_flip_trial *, const struct scanout_space_token *,
@@ -959,7 +959,7 @@ static void existing_flip(const char *mode)
     assert(scanout_transfer_close(&transfer, &token) && display_access_release(&exclusion, true));
 }
 
-static void mapped_flip(bool corrupt, bool uncertain, bool stale_translation)
+static void mapped_flip(bool corrupt, bool uncertain, bool stale_translation, bool reader_pending)
 {
     struct scanout_memory_layout layout;
     assert(scanout_memory_layout(1440,900,6144,true,&layout));
@@ -1000,16 +1000,17 @@ static void mapped_flip(bool corrupt, bool uncertain, bool stale_translation)
     struct scanout_reader other={0};
     assert(scanout_publish_pin_reader(&a.publication,&a.publication_token,&other));
     uint64_t ggtt_address_bytes = (uint64_t)transfer.interval.address_pages * 4096;
-    assert(test_flip_on_published_surface(&a,&at,uncertain,display_mapping_held,scan_crc,image_crc(NULL),
+    assert(test_flip_on_published_surface(&a,&at,uncertain,reader_pending,display_mapping_held,scan_crc,image_crc(NULL),
                                           ggtt_address_bytes) ==
-           (!corrupt && !uncertain && !stale_translation));
+           (!corrupt && !uncertain && !stale_translation && !reader_pending));
     struct scanout_reader copy=other;
     assert(!scanout_publish_unpin_reader(&a.publication,&copy));
     assert(!scanout_memory_close(&a,&at) && !model.releases && model.writes==1484);
     assert(scanout_publish_unpin_reader(&a.publication,&other));
     assert(!scanout_publish_unpin_reader(&a.publication,&other));
-    if(uncertain) {
+    if(uncertain || reader_pending) {
         assert(!scanout_memory_close(&a,&at) && a.publication.readers && !model.releases && model.writes==1484);
+        assert(!scanout_transfer_close(&transfer,&token) && transfer.pinned && !display_access_allowed());
         return;
     }
     assert(!a.publication.readers);
@@ -1061,7 +1062,7 @@ static void gpu_only_flip(void)
     struct intel_bdw_ggtt_page plan;
     assert(!intel_bdw_ggtt_plan_entry(&manifest,range.first,model.physical,&plan));
     assert(!intel_bdw_ggtt_plan_gpu_entry(&manifest,address_pages-1,range.first,model.physical,&plan));
-    mapped_flip(false,false,false);
+    mapped_flip(false,false,false,false);
     close_clean();
 }
 /* An independent address outside the boot fence and both imported images.
@@ -1287,7 +1288,8 @@ int main(int argc,char **argv) {
                     !strcmp(mode,"tiled-tail-no-owner") || !strcmp(mode,"tiled-tail-invalid-original") || !strcmp(mode,"tiled-tail-high-ram");
     bool uncertain_flip=!strcmp(mode,"tiled-flip-retained");
     bool stale_flip = !strcmp(mode, "tiled-flip-stale-translation");
-    bool flip=uncertain_flip || stale_flip || !strcmp(mode,"tiled-flip") || !strcmp(mode,"tiled-flip-wrong-pixels");
+    bool reader_pending = !strcmp(mode, "tiled-flip-reader-pending");
+    bool flip=uncertain_flip || stale_flip || reader_pending || !strcmp(mode,"tiled-flip") || !strcmp(mode,"tiled-flip-wrong-pixels");
     tiled_tail |= flip;
     bool full_tail=linear_tail || tiled_tail;
     bool tail_changed=!strcmp(mode,"linear-tail-original-change");
@@ -1480,8 +1482,8 @@ int main(int argc,char **argv) {
         puts("PASS failed retirement keeps exclusion");return 0;
     }
     if(flip) {
-        mapped_flip(!strcmp(mode,"tiled-flip-wrong-pixels"), uncertain_flip, stale_flip);
-        if(!uncertain_flip)close_clean();
+        mapped_flip(!strcmp(mode,"tiled-flip-wrong-pixels"), uncertain_flip, stale_flip, reader_pending);
+        if (!uncertain_flip && !reader_pending) close_clean();
         printf("PASS %s\n",mode);return 0;
     }
     if(single_page) {

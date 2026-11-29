@@ -518,11 +518,14 @@ a driver-owned range.
 
 The SrvrOS mapped flip registers a reader on the exact published candidate
 before arming Pipe A. A close request seals admission and waits for all
-registered readers. The flip releases its reader after a verified return to
-the original image, or if it failed before attempting the forward write.
-An uncertain latch or return keeps the record and backing alive. The
-publisher still requires independent device-side retirement before its first
-restoration write. Run `make smoke-scanout-owned-page` for the Q35 coverage.
+registered readers. After a forward write attempt, the flip releases its
+reader only after verifying the original image and asking the live plane
+owner to confirm that Pipe A and its prefetch have retired the exact
+candidate. An uncertain latch, return or reader retirement keeps the record
+and backing alive. A refusal before the forward write attempt can release the
+reader immediately. The publisher still checks device retirement separately
+before restoring the GGTT. Run `make smoke-scanout-owned-page` for the Q35
+coverage.
 
 In the slot 12291 diagnostic, SrvrOS changes all five engine submission pages
 to read-only after reset and before reopening PCI bus mastering. The VMM walks

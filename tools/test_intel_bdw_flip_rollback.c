@@ -10,8 +10,8 @@ enum { SECOND = 0x2200000, ORIGINAL_CRC = 0x12344321, SECOND_CRC = 0x76545678 };
 struct panel {
     uint64_t time;
     uint32_t queued, live, frame, mask, interrupts, crc_ctl, crc;
-    unsigned arms;
-    bool owned, uncertain_return, wrong_image;
+    unsigned arms, retirement_checks;
+    bool owned, uncertain_return, wrong_image, reader_pending;
     struct bdw_flip_source source[2];
     struct intel_bdw_primary_flip flip[2];
     struct intel_bdw_primary_flip *registered[2];
@@ -286,16 +286,28 @@ void test_flip_rollback(void)
     puts("reset-free round trip: 6 rollback scenarios and 10 joined CRC diagnostics");
 }
 
+static bool retire_candidate(void *ctx, const struct scanout_space_token *range,
+                             const struct intel_bdw_primary_flip *back)
+{
+    struct panel *p = ctx;
+    assert(held(p) && p->arms == 2 && !p->live && !p->queued);
+    assert(range == p->mapping[1] && back == p->registered[1] &&
+           back->p.state == BDW_FLIP_LATCHED && back->binding.from_mapping == range);
+    ++p->retirement_checks;
+    return !p->reader_pending;
+}
+
 /* Called from the transfer fixture after real memory publication. Model the
  * tap from the emulated GGTT and RAM; the restoration uses the same mapping. */
 bool test_flip_on_published_surface(struct scanout_memory *memory, const struct scanout_memory_token *token,
-                                    bool uncertain_return, bool (*mapping_held)(void),
+                                    bool uncertain_return, bool reader_pending, bool (*mapping_held)(void),
                                     uint32_t (*scan_crc)(uint32_t), uint32_t expected, uint64_t ggtt_address_bytes)
 {
-    struct panel p;
+    static struct panel p; /* Supplies the retained report's callback context. */
     init(&p);
     static struct bdw_flip_trial record; /* Survives a retained reader. */
     p.uncertain_return = uncertain_return;
+    p.reader_pending = reader_pending;
     p.registered[0] = &record.forward;
     p.registered[1] = &record.back;
     p.alternate = memory->range.first * 4096u;
@@ -317,25 +329,30 @@ bool test_flip_on_published_surface(struct scanout_memory *memory, const struct 
     };
     struct scanout_memory_token stale = *token;
     ++stale.epoch;
-    assert(!intel_bdw_mapped_flip_trial(&record, &io, expected, memory, &stale));
+    assert(!intel_bdw_mapped_flip_trial(&record, &io, expected, memory, &stale, retire_candidate));
     struct scanout_reader *prior = memory->publication.readers;
+    assert(!intel_bdw_mapped_flip_trial(&record, &io, expected, memory, token, NULL));
+    assert(record.stage == BDW_TRIAL_EMPTY && memory->publication.readers == prior);
     const struct bdw_flip_binding saved = p.source[0].binding;
     for (unsigned mismatch = 0; mismatch < 3; ++mismatch) {
         struct bdw_flip_trial invalid = {0};
         if (mismatch == 0) p.source[0].binding.to_mapping = &memory->range;
         if (mismatch == 1) p.source[0].binding.to_gpu += 256u * 1024;
         if (mismatch == 2) p.source[0].binding.mapped_bytes += 4096;
-        assert(!intel_bdw_mapped_flip_trial(&invalid, &io, expected, memory, token));
+        assert(!intel_bdw_mapped_flip_trial(&invalid, &io, expected, memory, token, retire_candidate));
         assert(invalid.stage == BDW_TRIAL_FORWARD && !invalid.forward.object && !p.arms);
         assert(prior && memory->publication.readers == prior);
         p.source[0].binding = saved;
     }
-    bool passed = intel_bdw_mapped_flip_trial(&record, &io, expected, memory, token);
+    bool passed = intel_bdw_mapped_flip_trial(&record, &io, expected, memory, token, retire_candidate);
     if (uncertain_return) {
-        assert(!passed && record.back.retained && memory->publication.readers == &record.reader);
+        assert(!passed && record.back.retained && memory->publication.readers == &record.reader &&
+               !p.retirement_checks && !record.candidate_retired);
         return false;
     }
     assert(record.original_restored && p.arms == 2 && !p.live && !p.queued);
+    assert(p.retirement_checks == 1 && record.candidate_retired == !reader_pending);
+    assert(memory->publication.readers == (reader_pending ? &record.reader : prior));
     return passed;
 }
 

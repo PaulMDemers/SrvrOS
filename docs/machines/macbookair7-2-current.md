@@ -1673,6 +1673,21 @@ replay. The staged kernel matches `c420603a` code. Its manifest names the
 preceding `858c5d78` commit because the amendment changed only documentation.
 Ubuntu remained active. Native publication still awaits a live GGTT grant.
 
+Air7,2 PR 301 owns the mapped Broadwell flip's display-reader retirement
+check on main `69a88264`. Air6,1 PR 567 covers independent Haswell
+presentation. After Pipe A rollback, the mapped flip now holds the candidate
+reader pin until the live owner confirms retirement of display reads and
+prefetch. All 406 host transfer cases passed under ASan and UBSan, all 185
+Q35 transfer cases passed, and the primary flip suite passed. The new case
+restores the original CRC while a reported pending reader still prevents
+GGTT rollback and backing release.
+
+Intel documents fence-bound updates as flushing pending CPU aperture cycles.
+This leaves earlier GT and display transactions outside that fence operation's
+scope. The native grant still needs completion and requester exclusion for
+the exact range. Ubuntu remained active with no new hardware run armed.
+[Broadwell register reference, pp. 613–614](https://cdrdv2-public.intel.com/690789/intel-gfx-prm-osrc-bdw-vol-02c-commandreference-registers.pdf)
+
 Release `7508b67b55c47747` returned to GRUB on the Air. The offline USB
 check passed and found zero new sessions. The same release failed to reach
 SrvrOS in OVMF using this Air's installed Ubuntu shim and GRUB. The repaired

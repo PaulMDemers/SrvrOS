@@ -14,7 +14,7 @@ struct bdw_flip_trial {
     struct intel_bdw_primary_flip forward, back;
     struct bdw_edp_baseline_report original, candidate, restored;
     struct scanout_reader reader;
-    bool candidate_matched, original_restored;
+    bool candidate_matched, original_restored, candidate_retired;
 };
 
 struct bdw_flip_trial_io {
@@ -36,12 +36,14 @@ bool intel_bdw_alias_flip_trial(struct bdw_flip_trial *, const struct bdw_flip_t
  * The caller must hold that lease, its backing and all display readers. */
 bool intel_bdw_leased_flip_trial(struct bdw_flip_trial *, const struct bdw_flip_trial_io *,
                                uint32_t expected_candidate_crc, const struct scanout_space_token *);
-/* For a published SrvrOS surface. The record owns the candidate reader until
- * the original scanout returns and its CRC is verified. Keep the record alive
- * across uncertain failures. Forward admission supplies &memory->publication.range
- * as to_mapping and its exact GPU base and byte extent. Device-side retirement
- * remains mandatory. */
+/* Forward admission supplies &memory->publication.range and its exact extent.
+ * After verifying rollback, the provider must independently prove that Pipe A
+ * and any associated prefetch can no longer read that candidate. This callback
+ * runs under the same plane owner and while the publication reader is pinned.
+ * If retirement is uncertain, keep the report and its resources alive. */
 bool intel_bdw_mapped_flip_trial(struct bdw_flip_trial *, const struct bdw_flip_trial_io *,
                                  uint32_t expected_candidate_crc, struct scanout_memory *,
-                                 const struct scanout_memory_token *);
+                                 const struct scanout_memory_token *,
+                                 bool (*retired)(void *, const struct scanout_space_token *,
+                                                 const struct intel_bdw_primary_flip *));
 #endif

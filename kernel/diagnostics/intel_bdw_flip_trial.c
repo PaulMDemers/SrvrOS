@@ -86,9 +86,11 @@ bool intel_bdw_leased_flip_trial(struct bdw_flip_trial *r, const struct bdw_flip
 
 bool intel_bdw_mapped_flip_trial(struct bdw_flip_trial *r, const struct bdw_flip_trial_io *io,
                                  uint32_t expected_candidate_crc, struct scanout_memory *memory,
-                                 const struct scanout_memory_token *token)
+                                 const struct scanout_memory_token *token,
+                                 bool (*retired)(void *, const struct scanout_space_token *,
+                                                 const struct intel_bdw_primary_flip *))
 {
-    if (!r || r->stage != BDW_TRIAL_EMPTY || !memory || memory->object != memory || !token ||
+    if (!r || r->stage != BDW_TRIAL_EMPTY || !retired || !memory || memory->object != memory || !token ||
         token->object != memory || token->epoch != memory->epoch || token->owner != memory->owner ||
         memory->state != MEM_GPU || memory->closing || memory->busy ||
         memory->space != memory->publication.space || memory->owner != memory->publication.owner ||
@@ -96,11 +98,13 @@ bool intel_bdw_mapped_flip_trial(struct bdw_flip_trial *r, const struct bdw_flip
         !scanout_publish_pin_reader(&memory->publication, &memory->publication_token, &r->reader))
         return false;
 
-    bool passed = intel_bdw_leased_flip_trial(r, io, expected_candidate_crc, &memory->publication.range);
-    /* A bad candidate image can still return cleanly. An attempted plane
-     * write followed by uncertain scanout leaves the reader registered. */
-    if (!r->forward.p.attempts || r->original_restored) {
-        if (!scanout_publish_unpin_reader(&memory->publication, &r->reader)) return false;
-    }
+    struct scanout_publication *publication = &memory->publication;
+    bool passed = intel_bdw_leased_flip_trial(r, io, expected_candidate_crc, &publication->range);
+    if (r->forward.p.attempts &&
+        (!r->original_restored || !io->crc.held(io->crc.context) ||
+         !retired(io->plane.ctx, &publication->range, &r->back) || !io->crc.held(io->crc.context)))
+        return false;
+    if (!scanout_publish_unpin_reader(publication, &r->reader)) return false;
+    r->candidate_retired = r->forward.p.attempts != 0;
     return passed;
 }
