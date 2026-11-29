@@ -2133,3 +2133,8 @@ refreshes met their guards, with 96 KiB peak, 376 µs maximum from
 the last active sample and zero late writes. Pipe A passed every
 active check, slots 4096 and 16385 stayed untouched, and the desktop
 returned to Ubuntu cleanly.
+
+The operator confirmed that the corner marks felt faster during the
+drag and that the final drawing still felt very slow. Release tearing
+was unconfirmed in this run. The operator did not recall attempting
+Escape cancellation.
