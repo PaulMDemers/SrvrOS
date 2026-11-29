@@ -1623,6 +1623,15 @@ and TX status for each association attempt and cues lid closure only
 when Wi-Fi is verified. The Wi-Fi resume path still needs native
 acceptance.
 
+Native retry `e5cad664ac1595cc` at `6de0f9a9` associated with
+Demers2.4, completed WPA2, accepted a DHCP ACK, and received all 14
+gateway replies before any lid close. The desktop opened Text and
+timed out with zero recorded lid cycles and zero keyboard or pointer
+reports. This verifies startup connectivity for the retry. Wake
+reconnection and post-wake input remain unverified. Both reports
+matched their archives, the 327-file exFAT check passed, and Ubuntu
+returned with its recovery payload and RTC alarm restored.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a

@@ -3480,6 +3480,7 @@ int main(int argc,char **argv) {
                 struct srv_wifi_snapshot wifi;
                 if(srv_wifi_snapshot(0,&wifi)==SRV_WIFI_OK && (wifi.flags&SRV_WIFI_CONNECTED)) {
                     wifi_lid_link_ready=true;
+                    desk_log("bcm4331-lid-ui: wifi_ready=1 lid_cycles=%u\n",lid_cycles);
                     strcpy(s.scene.notice,lid_cycles==0?"Wi-Fi ready. Close the lid for 25 seconds.":
                         lid_cycles==1?"Wi-Fi restored. Finish Ehci-41, then close the lid for 25 seconds.":
                         "Wi-Fi restored. Finish Ehci-42 and the pointer checks, then return to console.");
