@@ -1717,6 +1717,12 @@ presentation. Bind the aligned hardware store to the active boot-page
 transaction, exact PTE and original CPU root's pinned MMIO writer. The
 native provider must still supply the independent hardware traffic grant.
 
+The next local checkpoint is the one-page CPU aperture reader. Air7,2 PR 301
+owns the boot-page adapter, VMM exact-alias query and associated transfer
+fixtures. Verify that the original root's frozen uncached BAR2 alias is
+required for the baseline, private and restored marker reads. Keep native
+staging gated on the independent hardware traffic grant.
+
 The guarded store passed all 188 Q35 transfer cases and all 32 takeover
 cases, including loss of the MMIO pin before the first store and during
 rollback. All 409 host transfer cases passed under ASan and UBSan. The host
