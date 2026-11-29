@@ -2375,6 +2375,90 @@ independent journal. The one-shot record and paired collectors are under
 `build/bringup/pro112-rtl8822bu-desktop-tcp-retry`. Physical acceptance
 depends on the next Demers2.4 desktop run.
 
+#### Netgear desktop return and lifecycle audit
+
+Release `81cd01210d92001c` returned in `session-0006617263192cd9-00`.
+System queued both Connects. The adapter joined and both ASUS taps recorded
+the matching Discover and Offer for each generation. Both Requests completed
+USB OUT at a receive depth of four and produced a firmware CCX ACK. Neither
+tap saw either Request or an ACK for those transactions. Each DHCP attempt
+ended at 20,000 polls in 272–274 ms. Both failures drained, paused, erased
+keys and rearmed the next generation. Neither attempt reached TCP, so this
+run provides no physical SYN receipt. The last three-attempt run remains
+separate evidence of an intermittent failure farther up the same path.
+
+The exit snapshot, startup journal and both ASUS captures are archived in
+`evidence-81cd01210d92001c`. All three adapters enumerated and all 792
+preexisting workspace files survived. The desktop-cycle check failed with
+zero completed connections. The collector's receive check also reported
+false because the pre-firmware queue line had rolled out of `exit.log`.
+The same session's `session-b.log` retains four 32 KiB posts and the ring
+base. Replaying the cursor verifier with that base confirms 185 of 185
+receives completed over two laps and the stopped cursor matches the final
+ordinal. Fix same-session log selection before using that collector for
+another acceptance decision.
+
+The audit inspected main at `fdfbf169d` and the trial branch at `5b47696ab`.
+System's Wi-Fi tab submits an owner, generation and row to a cached service.
+The separate Settings app has no Wi-Fi workflow. A retry increments the
+generation, which clears the UI row selection and hides the reason behind
+the same Disconnected label as user-initiated Leave. Refresh reads the
+snapshot. Controlled providers publish a single fixed row and refuse scan
+refresh. Adapter presence, driver binding, WPA and usable IP appear on
+different surfaces with different lifetimes.
+
+The Netgear desktop runner is a special boot profile. It defers normal
+network startup and requires DHCP, DNS for `example.com`, a TCP/HTTP answer
+and a worker handoff before publishing Connected. The RTL8188CUS and Edimax
+desktop runners start a worker after DHCP and check gateway/DNS separately.
+The existing one-shot network registry seals on selection and keeps
+retired entries. The stack's bounded connection scope binds the original
+provider, MAC and epoch. A second adapter cannot take ownership through a
+UI selection alone. xHCI quarantines a hub leaf and its descendants on a
+port change. Edimax has a specialized root-port replacement workflow.
+The Netgear and RTL8188CUS hub paths have no equivalent replacement
+lifecycle for an ordinary desktop.
+
+Plan the work in reviewable steps.
+
+1. Make the existing failure reproducible in the native-path fixture.
+   Inject USB completion and a successful radio receipt independently of
+   AP delivery. Replay both saved generations, add a delayed and missing
+   DHCP ACK case, and match each result by adapter instance, attempt and
+   transaction. Combine validated snapshots from the same run for receive
+   retirement. On real hardware the next discriminator is the protected
+   frame between firmware CCX success and the AP's decoded interface.
+   Use a same-topology Linux control and compare the Request with the
+   preceding Discover and a passing Request. Use the existing taps to
+   prove ingress where possible. A radio ACK alone cannot resolve an AP
+   decrypt/replay, receive filtering, or forwarding question.
+2. Agree on a shared link and IP state contract. Report USB presence,
+   driver binding, WPA association, IP configuration and reachability as
+   separate facts. Keep external DNS and HTTP in diagnostics and make
+   Connect success depend on WPA and a usable local configuration. Use
+   elapsed deadlines and a bounded same-transaction DHCP Request retransmit
+   after verified transport progress. Keep poll limits as safety ceilings.
+   Publish the failed stage and retry eligibility after proven cleanup so
+   System can show it and preserve selection for the same verified network.
+3. Establish runtime ownership before adding adapter switching. In order,
+   stop submissions, invalidate commands, drain or prove retirement of
+   callbacks and DMA, erase keys, deconfigure IP and release the provider.
+   Keep unproven ownership quarantined. Give reattached devices new
+   instance IDs and reject late completions and commands for the old one.
+   Validate same-adapter reconnect first, then Netgear hub-leaf reattach,
+   then switching among adapters with a single active default route.
+4. Qualify active USB storage, busy sockets, duplicate Connect, AP loss,
+   removal during WPA/DHCP/online, and controller faults through the
+   actual driver and service paths. Preserve the four 32 KiB receives and
+   all three hub adapters. Repeat same-boot Connect/Disconnect with local
+   data transfer before cold acceptance. Use Edimax, RTL8188CUS and USB
+   Ethernet as regression controls. Retain paired ASUS and SrvrOS logs for
+   each native failure and success.
+
+The next implementation checkpoint is the AP-delivery fault fixture,
+same-session collector replay, and a written association/IP/retry contract.
+No new hardware trial is armed.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
