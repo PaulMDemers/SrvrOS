@@ -183,5 +183,6 @@ enum bcm57765_probe_result bcm57765_probe(void) {
 }
 
 #include "bcm57765_packet.inc"
+#include "bcm57765_s3_pci.inc"
 #include "bcm57765_desktop.inc"
 #include "bcm57765_wired.inc"

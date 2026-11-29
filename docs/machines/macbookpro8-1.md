@@ -1560,6 +1560,16 @@ resume. The same desktop recovered after one wake, but Ethernet did
 not resume and the second cycle deferred. Both reports matched their
 archives and the 319-file exFAT allocation check passed.
 
+The routing recovery block starts at `2c127c8f` on `origin/main`
+`69a88264`. The inspected open graphics, login, shared-memory and export
+PRs do not touch this path. Scope is the MacBook wired S3 trial and its
+two captured PCIe root ports. Snapshot each bridge's routing and the
+BCM57765 BARs after the worker and DMA stop. On wake, verify both links,
+restore routing with forwarding disabled, fence downstream functions,
+and reopen forwarding before restarting Ethernet. The native checkpoint
+requires two new DHCP leases and gateway replies after two lid wakes,
+with both flash reports and the Ubuntu recovery path verified.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a

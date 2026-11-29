@@ -236,7 +236,9 @@ bool bcm57765_wired_s3_quiesce(void) {
     else bcm_wired.unsafe = true;
     console_printf("bcm57765-lid: dma_quiet=%u bus_master_off=%u\n",
         (uint64_t)bcm_wired.s3_quiet, (uint64_t)fenced);
-    return bcm_wired.s3_quiet;
+    bool saved = bcm_wired.s3_quiet && wired_s3_pci_save(nic);
+    console_printf("pro81-network-pci: routing_saved=%u\n", (uint64_t)saved);
+    return saved;
 }
 
 void bcm57765_wired_s3_trace(const char *phase) {
@@ -302,7 +304,11 @@ static bool wired_s3_restart(struct bcm_packet *nic) {
 
 bool bcm57765_wired_s3_resume(bool woke) {
     if (!bcm_wired.paused) return false;
-    bool worker = !bcm_wired.unsafe && net_managed_worker_resume(&bcm_wired.provider);
+    bool routed = !woke || (bcm_wired.s3_quiet && scheduler_s3_parked() &&
+        vmm_kernel_root_current(bcm_wired.nic.root) && wired_s3_pci_restore(&bcm_wired.nic));
+    if (woke) bcm57765_wired_s3_trace("after-routing");
+    if (woke && !routed) console_write("bcm57765-lid: PCI routing recovery refused\n");
+    bool worker = routed && !bcm_wired.unsafe && net_managed_worker_resume(&bcm_wired.provider);
     bool resumed = worker && (!bcm_wired.s3_quiet || wired_s3_restart(&bcm_wired.nic));
     if (!resumed) {
         if (worker) (void)net_managed_link_down(&bcm_wired.provider, true);
