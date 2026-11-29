@@ -1943,3 +1943,24 @@ bracket limits. It uses the inherited framebuffer mapping below slot
 4096. Active Pipe A, scanline and framebuffer ownership checks apply
 throughout. The probe issues zero display programming writes and zero
 GGTT reads or writes, keeping slots 4096 and 16385 untouched.
+
+###### Native 112 and 128 KiB result
+
+Release `41992ea890a42909` from `3e38dbb0` saved session
+`session-0006616375b5bd8c-00`. Both loaded 112 KiB passes qualified
+in 51.990 ms and 48.666 ms. All six full copies finished in their
+respective vblanks, 391–399 µs after the last active sample. The copy
+brackets took 345–352 µs, versus 294–303 µs for the previous run's
+96 KiB copies.
+
+The first 128 KiB pass copied 113 of 128 rows in a 356 µs bracket.
+The last row finished at 401 µs after the last active sample. The
+400 µs row-start guard refused row 114 at 403 µs on corrected line 787
+in the same frame. The second 128 KiB pass was skipped.
+
+Every executed pass matched a desktop upload. Pipe A stayed active at
+every check, the EFI receipt matched the inherited panel and CoreEG2
+attachment, and the diagnostic logged zero display programming writes
+and zero GGTT reads or writes. Slots 4096 and 16385 stayed untouched.
+The desktop exited cleanly after 99 frames. The saved exit snapshot,
+offline USB check, Ubuntu return and installed recovery verified.

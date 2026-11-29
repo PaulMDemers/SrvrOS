@@ -260,6 +260,15 @@ reviewed. The test uses the prior Haswell branch baseline and has no
 Broadwell dependency. Next checkpoint is the exact-stage VM rehearsal
 and one-shot native boot.
 
+The [native large-copy trial](../intel-hsw-tearfree.md#native-112-and-128-kib-result)
+on `3e38dbb0` / `41992ea890a42909` qualified both loaded 112 KiB
+passes. All six copies finished 391–399 µs after the last active
+sample. The first 128 KiB attempt copied 113 rows before the guard
+refused row 114 at 403 µs. The series skipped the second 128 KiB pass.
+Pipe A stayed active and slots 4096 and 16385 stayed untouched. Desktop
+overlap, clean exit, the saved snapshot, offline USB check and Ubuntu
+recovery verified.
+
 Branch `device/macbookair6-1/tearfree` starts at main `dc4a48d3`.
 The live Ubuntu inventory reports Haswell `8086:0a26` revision 09,
 Apple subsystem `106b:011a`, and one connected 1366×768 eDP panel under
