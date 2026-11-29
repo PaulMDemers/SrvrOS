@@ -201,6 +201,12 @@ untouched. Each of the ten passes matched a desktop upload, and the
 desktop exited normally. The saved snapshot, Ubuntu return, offline
 USB check and installed recovery verified.
 
+The focused copy retry starts at `36b388e9` against integration baseline
+`b062ba18`. PR567 will reduce CPU work in the diagnostic's existing 1 KiB
+row transfer and retest 80 and 96 KiB under the same scroll workload.
+The timing limits, per-row checks, Pipe A and protected slots carry
+forward. PR301 at `d3eaec22` retains separate Broadwell requester work.
+
 Branch `device/macbookair6-1/tearfree` starts at main `dc4a48d3`.
 The live Ubuntu inventory reports Haswell `8086:0a26` revision 09,
 Apple subsystem `106b:011a`, and one connected 1366×768 eDP panel under
