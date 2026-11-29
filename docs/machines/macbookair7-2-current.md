@@ -1999,6 +1999,27 @@ reference and prefetch queues and GAM idle are sampled under the closed
 hold. Keep the original display and exact range pinned and retain the
 existing deadlines. The Air still needs a native producer for the hold.
 
+`a6b928f52` brackets the L3 message with outstanding-reference, prefetch and
+GAM-idle samples once the arbiter is closed. A pre-idle pulse cannot satisfy
+acquisition. A later pulse can qualify after a fresh low sample in the idle
+interval. The bind, FLR and command paths use that result. Repeated store
+guards retain their existing queue checks and the 10 ms deadline. The RC6
+observer keeps the same USB packet and remains observational.
+
+All 49 native-adapter host tests passed, including receipt validation.
+Q35 passed 212 mapping, 41 takeover and 59 blitter cases using kernel
+SHA-256 `6478b56ae659332f779a2e9f9580a787ae600746ba06484e71f0297f746d0c72`.
+The three new cases reject L3 pulses sampled before prefetch retirement or
+GAM idle and accept a later pulse once both are idle. The dedicated Broadwell
+flush kernel compiled locally. All 433 transfer cases passed under ASan and
+UBSan.
+
+Ubuntu still reports the GPU in D0 with `af_flr pm`. Linux's generic PCI
+power reset sequences D3hot and D0. That capability supplies no observation
+of outstanding Broadwell accesses. The current EFI handoff supplies no live
+range grant, so no new hardware trial was armed. Ubuntu stayed at 1% volume.
+[Linux PCI power reset](https://github.com/torvalds/linux/blob/v6.12/drivers/pci/pci.c#L4359-L4384)
+
 The guarded store passed all 188 Q35 transfer cases and all 32 takeover
 cases, including loss of the MMIO pin before the first store and during
 rollback. All 409 host transfer cases passed under ASan and UBSan. The host
