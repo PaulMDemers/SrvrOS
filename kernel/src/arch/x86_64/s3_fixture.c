@@ -18,11 +18,13 @@
 
 extern const uint8_t s3_wake_start[], s3_wake_end[], s3_wake_segment[];
 extern const uint8_t s3_wake_cr3[], s3_wake_efer[], s3_wake_cr0[];
+extern const uint8_t s3_wake_pat[];
 extern const uint8_t s3_wake_gdt[], s3_wake_gdt_base[], s3_wake_flat[], s3_wake_long[], s3_wake_return[];
 extern const uint8_t s3_wake_pm32[], s3_wake_pm32_target[];
 extern const uint8_t s3_wake_rtc_base[];
 extern volatile uint16_t s3_resume_pm1_status;
 extern volatile uint8_t s3_resume_lid_status;
+extern volatile uint64_t s3_resume_firmware_pat;
 extern bool s3_fixture_enter(uint16_t port, uint16_t value, bool native, uint8_t rtc_base);
 extern void s3_fixture_resume(void);
 void gdt_resume_tss(void);
@@ -378,13 +380,25 @@ bool s3_pro81_mode_roundtrip(void) {
 
 enum s3_transition { S3_NOT_REQUESTED, S3_RETURNED_IN_PLACE, S3_RETURNED_VIA_VECTOR };
 
+static bool s3_cpu_has_pat(void) {
+    uint32_t eax = 1, ebx, ecx, edx;
+    __asm__ volatile ("cpuid" : "+a"(eax), "=b"(ebx), "=c"(ecx), "=d"(edx));
+    return (edx & ((1u << 16) | (1u << 5))) == ((1u << 16) | (1u << 5));
+}
+
+static uint64_t s3_read_pat(void) {
+    uint32_t low, high;
+    __asm__ volatile ("rdmsr" : "=a"(low), "=d"(high) : "c"(0x277u));
+    return ((uint64_t)high << 32) | low;
+}
+
 static bool s3_wake_context(const struct limine_memmap_response *map, uint64_t facs,
     uint16_t port, unsigned type, bool native, uint8_t rtc_base, enum s3_transition *transition) {
     *transition = S3_NOT_REQUESTED;
     uint64_t root = vmm_kernel_address_space(), cr0, cr4, flags;
     __asm__ volatile ("mov %%cr0,%0; mov %%cr4,%1; pushfq; popq %2" : "=r"(cr0), "=r"(cr4), "=r"(flags));
     bool desktop = scheduler_s3_parked();
-    if (!s3_root_admitted(root, desktop) || root > UINT32_MAX ||
+    if (!s3_root_admitted(root, desktop) || !s3_cpu_has_pat() || root > UINT32_MAX ||
         (cr4 & ((1u << 12) | (1u << 17))) || (flags & (1u << 9))) {
         console_write("s3-fixture: refused processor context\n");
         return false;
@@ -414,9 +428,11 @@ static bool s3_wake_context(const struct limine_memmap_response *map, uint64_t f
     for (uintptr_t i = 0; i < size; i++) page[i] = s3_wake_start[i];
     uint32_t efer, efer_hi;
     __asm__ volatile ("rdmsr" : "=a"(efer), "=d"(efer_hi) : "c"(0xc0000080u));
+    uint64_t pat = s3_read_pat();
     wake_patch(page, s3_wake_segment, low >> 4, 2);
     wake_patch(page, s3_wake_cr3, root, 4);
     wake_patch(page, s3_wake_cr0, cr0, 4);
+    wake_patch(page, s3_wake_pat, pat, 8);
     wake_patch(page, s3_wake_efer, efer & 0x901, 4); /* LMA is read-only. */
     wake_patch(page, s3_wake_gdt_base, low + ((uintptr_t)s3_wake_gdt - (uintptr_t)s3_wake_start), 4);
     wake_patch(page, s3_wake_pm32, low + ((uintptr_t)s3_wake_pm32_target - (uintptr_t)s3_wake_start), 4);
@@ -441,7 +457,14 @@ static bool s3_wake_context(const struct limine_memmap_response *map, uint64_t f
     }
     bool retired = vmm_unmap_page(low, &mapped) && mapped == low;
     if (retired) pmm_free_frame(low);
-    bool pass = returned && *vector == 0 && retired && s3_root_admitted(root, desktop);
+    bool pat_restored = false;
+    if (returned) {
+        uint64_t resumed_pat = s3_read_pat();
+        pat_restored = resumed_pat == pat;
+        console_printf("s3-fixture: pat_saved=%x pat_firmware=%x pat_resumed=%x pat_restored=%u\n",
+            pat, s3_resume_firmware_pat, resumed_pat, (uint64_t)pat_restored);
+    }
+    bool pass = returned && pat_restored && *vector == 0 && retired && s3_root_admitted(root, desktop);
     console_printf("s3-fixture: resumed=%u vector_restored=%u page_retired=%u result=%s\n",
         (uint64_t)returned, (uint64_t)(*vector == 0), (uint64_t)retired, pass ? "PASS" : "INCOMPLETE");
     return pass;

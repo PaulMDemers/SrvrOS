@@ -35,6 +35,7 @@
 .code16
 .global s3_wake_start, s3_wake_end, s3_wake_segment, s3_wake_gdt, s3_wake_gdt_base
 .global s3_wake_cr3, s3_wake_efer, s3_wake_cr0, s3_wake_flat, s3_wake_long, s3_wake_return
+.global s3_wake_pat
 .global s3_wake_pm32, s3_wake_pm32_target
 .global s3_wake_rtc_base
 s3_wake_start:
@@ -71,6 +72,28 @@ s3_wake_pm32_target:
     outb %al, $0x80
     movl $0x20, %eax /* PAE with a four-level root. */
     movl %eax, %cr4
+    /* Snapshot the firmware PAT in EDI:ESI for the return log. Restore the
+     * saved table while paging and global translations are disabled. */
+    movl $0x277, %ecx
+    rdmsr
+    movl %eax, %esi
+    movl %edx, %edi
+    cmpl (s3_wake_pat - s3_wake_start)(%ebx), %eax
+    jne .Lrestore_pat
+    cmpl (s3_wake_pat + 4 - s3_wake_start)(%ebx), %edx
+    je .Lload_paging
+.Lrestore_pat:
+    movl %cr0, %eax
+    andl $0xdfffffff, %eax /* NW=0 */
+    orl $0x40000000, %eax /* CD=1 */
+    movl %eax, %cr0
+    wbinvd
+    movl (s3_wake_pat - s3_wake_start)(%ebx), %eax
+    movl (s3_wake_pat + 4 - s3_wake_start)(%ebx), %edx
+    wrmsr
+    wbinvd
+.Lload_paging:
+    /* Load CR3 with PGE clear before restoring the saved CR0. */
     movl (s3_wake_cr3 - s3_wake_start)(%ebx), %eax
     movl %eax, %cr3
     movl $0xc0000080, %ecx
@@ -96,6 +119,8 @@ s3_wake_long:
 .balign 8
 s3_wake_return:
     .quad 0
+s3_wake_pat:
+    .quad 0
 s3_wake_cr3:
     .long 0
 s3_wake_efer:
@@ -118,6 +143,8 @@ s3_wake_end:
 .balign 8
 .Lreturn_stack: .quad 0
 .Lreturn_cr4: .quad 0
+.global s3_resume_firmware_pat
+s3_resume_firmware_pat: .quad 0
 .Lreturn_gdtr: .skip 10
 .Lreturn_idtr: .skip 10
 .Lreturn_native: .byte 0
@@ -183,6 +210,8 @@ s3_fixture_resume:
     inb %dx, %al
     movb %al, s3_resume_lid_status(%rip)
 .Lresume_stack:
+    movl %esi, s3_resume_firmware_pat(%rip)
+    movl %edi, s3_resume_firmware_pat+4(%rip)
     movq .Lreturn_stack(%rip), %rsp
     movq .Lreturn_cr4(%rip), %rax
     movq %rax, %cr4

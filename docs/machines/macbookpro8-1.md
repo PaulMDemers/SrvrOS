@@ -1271,6 +1271,13 @@ reports matched their archives. Allocation passed with 284 files, prior
 reports were preserved, and the RTC alarm was restored. Ubuntu returned
 and the known-good SrvrOS entry was restored.
 
+The next candidate restores the saved CPU0 PAT in the S3 wake trampoline
+before enabling paging. It retains the desktop's PAT readback and hardware
+checks after firmware wake. Scope is the x86 S3 fixture and the existing
+MacBook desktop trial on integration baseline `b062ba18` (draft PR #570).
+The Q35 fixture must verify the restoration before the next native test
+of the panel, keyboard, trackpad, and USB workspace.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a
