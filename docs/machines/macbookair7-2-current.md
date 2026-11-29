@@ -1663,6 +1663,16 @@ OS-owned X-tiled image and 128-page fetch tail before any device publication.
 The pre-PCI-reopen provider still owns the subsequent driver-range grant,
 device completion and reader retirement.
 
+The private-backing fixture `c62a04017ebb0851` passed the exact-image Q35
+save/return and missing-workspace tests. Both large allocations contained
+1,484 pages. The CPU read back 3,040,256 words and flushed 190,016 cache lines
+across the completed patterns. The guest returned with verified USB bytes
+and clean exFAT. The missing workspace refused before allocation. Seven host
+tests passed including a final fetch-tail byte corruption and version 1 log
+replay. The staged kernel matches `c420603a` code. Its manifest names the
+preceding `858c5d78` commit because the amendment changed only documentation.
+Ubuntu remained active. Native publication still awaits a live GGTT grant.
+
 Release `7508b67b55c47747` returned to GRUB on the Air. The offline USB
 check passed and found zero new sessions. The same release failed to reach
 SrvrOS in OVMF using this Air's installed Ubuntu shim and GRUB. The repaired
