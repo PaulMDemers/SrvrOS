@@ -1388,6 +1388,23 @@ fixture, and lets the device workflow reject an ambiguous multi-session return
 after preserving the evidence. It uses main `b062ba18`. PR 567 at `20f5f486`
 is qualifying Haswell framebuffer copy timing on the Air6,1.
 
+The corrected native retry at `1160d387`, release `01863096e9b6ef53`,
+completed in session `session-000661629e5d2e94-00`. Pipe A advanced 43
+frames with the original framebuffer pinned across the 744,455 µs loan.
+The guard excluded CPU aliases for all eight submission and WiDi pages. The full
+1,048,576-entry sweep found zero outside aliases, checked all 1,536 slot
+12352 translations twice and retired all 2,048 survey mappings. Both
+display reader checkpoints were clear and the loan returned cleanly.
+The two requester samples took 119 and 114 µs and agreed. IGD VT-d
+translation was disabled at both endpoints with root and status zero.
+The candidate span was inside the IGD reserved range
+`[0x8b800000, 0x90000000)`. PCI ASLS stayed `0x8ad03190`, SWSCI stayed
+`0x8000`, and the SMI count stayed 12. The trial made zero GPU or candidate
+stores, saved both samples to USB and returned to Ubuntu at 1% volume.
+Offline USB integrity, one-shot consumption and the recovery payload
+verified. GPU drain and device-side exclusion of firmware and display
+proxy traffic remain unverified.
+
 Release `7508b67b55c47747` returned to GRUB on the Air. The offline USB
 check passed and found zero new sessions. The same release failed to reach
 SrvrOS in OVMF using this Air's installed Ubuntu shim and GRUB. The repaired
