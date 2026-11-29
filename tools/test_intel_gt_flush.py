@@ -906,7 +906,7 @@ class FlushAcknowledgements(unittest.TestCase):
                     bootstrap_result(text.replace(line, ""))
 
     def test_profile_receipt_requirements_match_current_adapter(self):
-        result = bootstrap_result(observe("pass"))
+        result = bootstrap_result(observe("park-rc1e"))
         observed = result["range"]
         self.assertEqual(FLUSH_RECEIPTS, dict(
             independent_slot=observed["independent_slot"]["slot"],
@@ -916,6 +916,7 @@ class FlushAcknowledgements(unittest.TestCase):
             command_slots_version=observed["command_slots"]["v"], range_version=observed["summary"]["v"],
             driver_range_version=result['flush']['boot_page_preflight']['driver_range']['summary']['v'],
             driver_range_reopen_version=result['flush']['boot_page_preflight']['driver_range']['reopened']['raw']['v'],
+            park_pin_version=result['flush']['park']['pinned_pipe']['v'],
         ))
 
     def test_pipe_a_writer_remains_exclusive_across_pci_reopen(self):
