@@ -150,6 +150,13 @@ CoreEG2 was attached before exit. Pipe A qualified at each pass boundary,
 both GGTT slots stayed untouched, and USB, recovery and final snapshots
 verified. The framebuffer copy window remains unqualified.
 
+The bounded Pipe A copy trial starts at `fab6085e` against integration
+baseline `b062ba18`. PR567 covers the Haswell diagnostic, the isolated
+desktop scroll workload and receipt validation. It will use the inherited
+CPU framebuffer mapping and the measured blank window, with a 100 ms
+limit per loaded pass. PR301 at `d8f7ec7e` retains Broadwell ownership
+work. Pipe A stays on and slots 4096 and 16385 stay protected.
+
 Branch `device/macbookair6-1/tearfree` starts at main `dc4a48d3`.
 The live Ubuntu inventory reports Haswell `8086:0a26` revision 09,
 Apple subsystem `106b:011a`, and one connected 1366×768 eDP panel under
