@@ -1586,6 +1586,21 @@ The first desktop wake resumed the same session. The second close
 deferred because Ethernet was offline. Both flash reports matched
 their archives, Ubuntu returned, and the 321-file exFAT check passed.
 
+Native release `8c23218b219f7543` at `17727bc7` completed two lid S3
+wakes in one Text session. Both wakes restored the two PCIe routes
+and BCM57765 host control from `0xf1000000` to `0xf100009a`. The SRAM
+signature became readable again, the retained station address and DMA
+rings verified, and gigabit full-duplex carrier returned. Fresh DHCP
+leases 2 and 3 each produced a gateway reply after their respective
+wakes. Exit released NIC DMA and read back bus mastering off, with 15
+TX completions, 20 RX completions and zero drops. This verifies wired
+Ethernet recovery for the two-cycle trial. The overall checklist
+remains `INCOMPLETE` because no keyboard reports were recorded. Display,
+pointer movement and clicks, and USB recovered. Both flash reports
+matched their archives byte for byte, all existing files were preserved,
+the 323-file exFAT check passed, and Ubuntu returned with its RTC alarm
+restored.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a
