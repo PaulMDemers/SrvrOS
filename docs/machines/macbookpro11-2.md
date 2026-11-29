@@ -2481,6 +2481,11 @@ taps. The archived desktop connection verdict remains failed. The proposed
 the next work. Implement the DHCP timing/retry change and separate usable
 local IP from DNS/HTTP diagnostics before another physical candidate.
 
+The implementation starts at `2a6ec05e1` with main inspected at `fdfbf169d`.
+Scope is the opt-in Netgear desktop DHCP Request retry, local-IP worker
+handoff, native-path tests and the in-guest checklist. Preserve the legacy
+bounded DHCP diagnostic policies, four 32 KiB receives and recovery.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
