@@ -1711,6 +1711,23 @@ with router traffic and locally decrypted replies. Keep the current
 network timeouts, four 32 KiB receives and all three hub adapters. Verify
 the capture with the same adapter in Ubuntu before the cold run.
 
+Candidate `8f277e6c113ac22f` (`3438e715`) records protocol-class USB OUT
+submissions, completions and decrypted Ethernet receives. The bounded
+Netgear probe still attempts HTTP after DNS succeeds. The native xHCI
+fixture matched the new receipts for DHCP, ARP, DNS and HTTP 204, and
+separately verified that an unanswered ARP leaves DNS and HTTP unstarted
+with clean retirement. All five exact-image rehearsals passed. Ubuntu
+default recovery, the EFI journal extent and the baseline of 748 existing
+workspace files are verified.
+
+The same adapter obtained a lease, resolved DNS and received HTTP 200
+under Ubuntu. Both router taps recorded those exchanges and ARP without
+capture drops. The isolated Linux route was removed after the control.
+The cold capture is filtered to this adapter's DHCP and Ethernet traffic
+for ARP, DNS and TCP port 80. Router logs are retained independently from
+the workspace logs and EFI journal. Cold results are pending under
+`build/bringup/pro112-rtl8822bu-l3-router/run.json`.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
