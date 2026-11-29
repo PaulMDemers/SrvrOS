@@ -2459,6 +2459,11 @@ The next implementation checkpoint is the AP-delivery fault fixture,
 same-session collector replay, and a written association/IP/retry contract.
 No new hardware trial is armed.
 
+This checkpoint starts at `469f966d5` with main inspected at `fdfbf169d`.
+It touches the Netgear native-path fixtures, the trial collector's receive
+retirement proof, and the Wi-Fi lifecycle contract. It uses the saved SrvrOS
+and ASUS captures for replay. It does not change driver behavior or arm a trial.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
