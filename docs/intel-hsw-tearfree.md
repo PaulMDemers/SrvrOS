@@ -1739,3 +1739,23 @@ decoder requires it between the first and second bursts and inside the
 timestamp interval of a completed desktop render. The 500 µs copy bound,
 three bursts per pass, 65,536-poll cap, Pipe A checks and protected-slot
 checks carry forward. The stage command stays `--haswell-vblank-copy`.
+
+###### Native loaded-copy qualification
+
+Release `4da33b89d5429914` from `16eafbcb` saved session
+`session-000661620986f1d8-00`. The loaded passes took 34.466 ms and
+34.755 ms, each below 100 ms. Each pass recorded an upload from the
+framebuffer owner between its first and second copies. Both upload
+timestamps matched completed desktop renders of 907,136 bytes each.
+The desktop logged 100 frames and exited normally.
+
+All six 16 KiB copies stayed in their original frames and ended on
+corrected scanline 773. The copy brackets took 69–71 µs, and completion
+came 114–117 µs after the last active sample within the 500 µs limit.
+Pipe A stayed active at every sampled checkpoint. The matched v6 EFI
+receipt showed CoreEG2 attached and the same inherited panel state.
+The trial issued zero display programming writes and zero GGTT reads
+or writes. Slots 4096 and 16385 stayed untouched. The exact exit
+snapshot, Ubuntu return, offline exFAT check and installed recovery
+verified. This qualifies the bounded strip copy. Full-frame presentation
+and page flips remain unqualified.

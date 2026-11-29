@@ -175,6 +175,15 @@ hook and the receipt verifier own this checkpoint. The 100 ms pass and 500 µs
 copy limits, inherited Pipe A mode and protected slots carry forward.
 PR301 at `08d6658c` retains separate Broadwell ownership work.
 
+The [native loaded-copy retry](../intel-hsw-tearfree.md#native-loaded-copy-qualification)
+on `16eafbcb` / `4da33b89d5429914` qualified both passes with a verified
+desktop upload between the first and second copies. The passes took
+34.466 ms and 34.755 ms. All six 16 KiB copies finished in their original
+vblank on corrected scanline 773, 114–117 µs after the last active sample.
+Pipe A stayed active at every check and slots 4096 and 16385 stayed
+untouched. The desktop exited cleanly after 100 frames, and the saved
+snapshot, Ubuntu return, offline USB check and installed recovery verified.
+
 Branch `device/macbookair6-1/tearfree` starts at main `dc4a48d3`.
 The live Ubuntu inventory reports Haswell `8086:0a26` revision 09,
 Apple subsystem `106b:011a`, and one connected 1366×768 eDP panel under
