@@ -28,7 +28,8 @@ struct scanout_interval {
     bool firmware;
     const void *driver;
     const struct scanout_interval *lender;
-    bool sealed;
+    bool sealed, seed_verified;
+    uint64_t seed_loan_serial;
 };
 /* Register the verified inherited display fence [0, fence_end) for the boot.
  * Matching registration is idempotent. No candidate lease or write authority
@@ -65,14 +66,19 @@ bool scanout_interval_claim_driver_gpu_only(struct scanout_interval *, const voi
                                             struct scanout_space_range);
 bool scanout_interval_borrow_driver(struct scanout_interval *, const struct scanout_interval *owner,
                                     const void *driver, struct scanout_space_range);
-/* Validate the original child and parent. Match the serial across callbacks
- * as the same storage may be reused later for a different loan. */
+/* Validate a child of a verified GPU-only range. Match the serial across
+ * callbacks as the same storage may be reused later for a different loan. */
 bool scanout_interval_driver_gpu_loan_held(const struct scanout_interval *, const void *driver,
                                            uint64_t serial);
 /* Commit the live driver's parent range for this boot before installing
- * scratch. It remains reserved even after the child returns. */
+ * scratch. It stays reserved even after the child returns. New loans are
+ * blocked until this original loan confirms the seed. */
 bool scanout_interval_seal_driver(const struct scanout_interval *loan,
                                   struct scanout_interval *owner, const void *driver);
+/* Only the original seeding loan can confirm publication. The provider must
+ * have verified the PTE, invalidation and live scratch translation. */
+bool scanout_interval_confirm_driver_seed(const struct scanout_interval *loan,
+                                          struct scanout_interval *owner, const void *driver);
 bool scanout_interval_held(const struct scanout_interval *,uint64_t mmio,uint64_t aperture,
                            uint64_t bytes,uint64_t fence_end,struct scanout_space_range);
 void scanout_interval_release(struct scanout_interval *);

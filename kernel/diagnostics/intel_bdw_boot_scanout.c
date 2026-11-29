@@ -153,7 +153,7 @@ static bool begin_page(struct bdw_boot_page *p, struct bdw_boot_page_source *sou
     bool full_alias = operation == BOOT_PAGE_SEED_ALIAS || operation == BOOT_PAGE_BIND_ALIAS;
     if ((firmware && (owner || !loan || seed || full_alias)) || (inherited_bytes && !full_alias)) return false;
     if (owner) {
-        if (!low_frame(original_frame) ||
+        if ((owner->sealed && !owner->seed_verified) || !low_frame(original_frame) ||
             !scanout_interval_held(owner,b->mmio,b->aperture,b->aperture_bytes,b->fence_end,owner->pages)) return false;
     } else if (scratch || inherited) return false;
     if (loan && ((!owner && !firmware) || loan == &p->interval || loan->lender != (owner ? owner : firmware) ||
@@ -166,7 +166,7 @@ static bool begin_page(struct bdw_boot_page *p, struct bdw_boot_page_source *sou
          (b->backing >= inherited && b->backing-inherited < inherited_bytes) ||
          b->original != (inherited | 1))) return false;
     if (seed) {
-        if (!owner || !scratch || b->backing != scratch) return false;
+        if (!owner || owner->sealed || !scratch || b->backing != scratch) return false;
         if (!full_alias && (inherited || b->original)) return false;
     } else if (operation == BOOT_PAGE_BIND_ALIAS) {
         if (scratch || loan) return false;
@@ -269,7 +269,9 @@ static bool seed_page(struct bdw_boot_page *p, struct bdw_boot_page_source *sour
     if (!guard(p) || !p->io.invalidate(p->io.ctx)) return retained(p);
     ++p->invalidations;
     if (!aperture(p,words) || !pair_equal(words,b->marker) ||
-        !read_pte(p,b->index,&pte) || pte != p->entry.replacement) return retained(p);
+        !read_pte(p,b->index,&pte) || pte != p->entry.replacement ||
+        !scanout_interval_confirm_driver_seed(loan ? loan : &p->interval,source->driver_range,b->driver))
+        return retained(p);
     return return_page(p,BDW_PAGE_SEEDED);
 }
 

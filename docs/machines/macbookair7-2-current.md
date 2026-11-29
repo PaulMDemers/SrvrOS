@@ -1688,6 +1688,29 @@ scope. The native grant still needs completion and requester exclusion for
 the exact range. Ubuntu remained active with no new hardware run armed.
 [Broadwell register reference, pp. 613–614](https://cdrdv2-public.intel.com/690789/intel-gfx-prm-osrc-bdw-vol-02c-commandreference-registers.pdf)
 
+Air7,2 PR 301 owns the boot scratch-seed and driver-range transfer lifecycle
+on main `69a88264`. Air6,1 PR 567 at `dfdfd2da` covers separate Haswell
+presentation. Keep a range reserved after any possible scratch write, and
+require seed completion from the same child loan before allowing transfers.
+All 407 transfer cases passed under ASan and UBSan. Q35 passed 186 transfer,
+32 takeover and 59 blitter cases. A sealed but unverified range refused both
+direct loans and transfers, and another registered child could not confirm
+the seed. The hardware grant and prior-access completion remain provider
+prerequisites. Ubuntu stayed active and no hardware run was armed.
+
+Ubuntu exposed AUX A for the connected internal eDP panel. Its DPCD revision
+was `0x11` and the six bytes from `0x070` were zero. The panel advertises no
+panel self-refresh, so panel-local refresh cannot provide an alternate path
+for this unit. [DPCD capability definitions](https://github.com/torvalds/linux/blob/v6.12/include/drm/display/drm_dp.h#L333-L353)
+
+The read-only Apple CoreEG2 image review found that GOP initialization
+defaults to its CPU copy route if the `gop-mode` override is absent and the
+software buffer allocates. The loaded GOP method dispatches through that
+route or the Broadwell backend based on its instance flag. The variable was
+absent in Ubuntu. This is consistent with the unchanged firmware blitter
+sequence in `51daa3bdb7d9f457`; a normal GOP request is not evidence of a GPU
+completion. This review called no GOP method and changed no firmware state.
+
 Release `7508b67b55c47747` returned to GRUB on the Air. The offline USB
 check passed and found zero new sessions. The same release failed to reach
 SrvrOS in OVMF using this Air's installed Ubuntu shim and GRUB. The repaired

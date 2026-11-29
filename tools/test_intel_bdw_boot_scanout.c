@@ -336,6 +336,7 @@ int test_bdw_boot_seed(const char *mode)
                     is(&f,"boot-seed-alias-stale") || lost_yield;
     assert(scanout_interval_held(&trial.interval,mmio,aperture_base,aperture_bytes,fence_end,page) == retained);
     assert(driver_range.sealed == (ok || retained));
+    assert(driver_range.seed_verified == ok);
     if (is(&f,"boot-seed-roundtrip") || is(&f,"boot-seed-alias-roundtrip")) {
         assert(ok && trial.state == BDW_PAGE_SEEDED && trial.seed_write == GT_WRITE_DONE &&
                !source.consumer && f.pte == (scratch | 1) && f.cached == f.pte && f.stores == 1 &&

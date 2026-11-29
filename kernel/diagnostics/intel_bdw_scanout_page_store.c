@@ -324,7 +324,7 @@ static bool gpu_surface_store_live(const struct scanout_memory *m, const struct 
         p->writes == index - r->first + 1 + (restoring ? p->pages : 0) &&
         scanout_interval_boot_framebuffer_matches(t->manifest.mmio, t->manifest.aperture,
                                                  t->manifest.aperture_bytes, t->manifest.fence_end) &&
-        scanout_interval_driver_gpu_loan_held(loan, loan->driver, loan->serial) && loan->lender->sealed;
+        scanout_interval_driver_gpu_loan_held(loan, loan->driver, loan->serial);
 }
 
 bool intel_bdw_scanout_store_gpu_entry(struct scanout_memory *m, const struct scanout_memory_token *token,

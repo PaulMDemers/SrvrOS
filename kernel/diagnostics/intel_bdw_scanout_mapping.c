@@ -152,8 +152,7 @@ static bool prepare(struct scanout_memory *m, const struct scanout_memory_token 
     bool gpu_only = transfer->manifest.first >= transfer->manifest.aperture_bytes / 4096;
     const struct scanout_interval *loan = &transfer->interval;
     if (gpu_only && (kind != FULL_SURFACE ||
-        !scanout_interval_driver_gpu_loan_held(loan, loan->driver, loan->serial) ||
-        !loan->lender->sealed))
+        !scanout_interval_driver_gpu_loan_held(loan, loan->driver, loan->serial)))
         return false;
     struct encode_context encoder = {transfer, *grant, m, kind != FULL_SURFACE, gpu_only};
     struct scanout_memory_binding binding = {&encoder, encode, io};

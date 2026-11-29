@@ -15,6 +15,12 @@ a trusted provider, not independent hardware proof. Absent, scratch or populated
 PTEs cannot establish a transfer; neither can the accepted BCS reset or private
 RAM allocation trial. Original physical targets remain pinned by the provider.
 
+The boot driver commits the parent range before the first possible scratch
+store. A failed store, invalidation or translation readback leaves the range
+reserved and blocks new loans. Only the original child that began the seed
+can confirm publication. A subsequent transfer still needs a live provider
+and an exact baseline for every page it borrows.
+
 ## Capture and maintained ownership
 
 The original zero-initialized object owns the complete vector. Allocate it in

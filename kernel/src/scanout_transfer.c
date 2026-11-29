@@ -128,7 +128,7 @@ static bool reserve_range(struct scanout_transfer *t,struct scanout_transfer_poo
     struct scanout_space_range pages={m.first,m.pages};
     bool claimed;
     if(driver) {
-        claimed=lender->sealed && lender->mmio==m.mmio && lender->aperture==m.aperture &&
+        claimed=lender->seed_verified && lender->mmio==m.mmio && lender->aperture==m.aperture &&
             lender->aperture_bytes==m.aperture_bytes && lender->fence_end==m.fence_end &&
             scanout_interval_borrow_driver(&t->interval,lender,driver,pages);
     } else if(lender) {

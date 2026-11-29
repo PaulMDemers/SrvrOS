@@ -635,7 +635,7 @@ static struct scanout_memory_binding binding(void) {
 
 static void driver_transfer(const char *mode) {
     static struct scanout_interval owner;
-    struct scanout_interval seed={0};
+    struct scanout_interval seed={0}, earlier={0};
     struct scanout_space_range owned={12288,4}, imported={8704,2048};
     const uint32_t page=owned.first+1;
     model.first=manifest.first=page;
@@ -650,8 +650,30 @@ static void driver_transfer(const char *mode) {
     assert(scanout_interval_claim_driver(&owner,&model,manifest.mmio,manifest.aperture,
                                          manifest.aperture_bytes,manifest.fence_end,owned));
     assert(!scanout_transfer_reserve_driver(&transfer,&pool,&exclusion,&manifest,&owner,&model,&token));
-    assert(scanout_interval_borrow_driver(&seed,&owner,&model,(struct scanout_space_range){page,1}));
+    assert(scanout_interval_borrow_driver(&earlier,&owner,&model,(struct scanout_space_range){owned.first,1}));
+    assert(scanout_interval_borrow_driver(&seed,&owner,&model,(struct scanout_space_range){page+1,1}));
+    assert(!scanout_interval_confirm_driver_seed(&seed,&owner,&model));
     assert(scanout_interval_seal_driver(&seed,&owner,&model));
+    assert(!scanout_interval_seal_driver(&earlier,&owner,&model));
+    assert(!scanout_interval_confirm_driver_seed(&earlier,&owner,&model));
+    scanout_interval_release(&earlier);
+    assert(!scanout_transfer_reserve_driver(&transfer,&pool,&exclusion,&manifest,&owner,&model,&token));
+    if (!strcmp(mode,"driver-transfer-unverified")) {
+        scanout_interval_release(&seed);
+        scanout_interval_release(&owner);
+        assert(scanout_interval_held(&owner,manifest.mmio,manifest.aperture,
+                                     manifest.aperture_bytes,manifest.fence_end,owned));
+        assert(!scanout_interval_borrow_driver(&earlier,&owner,&model,(struct scanout_space_range){page,1}));
+        assert(!scanout_interval_confirm_driver_seed(&seed,&owner,&model));
+        assert(!scanout_transfer_reserve_driver(&transfer,&pool,&exclusion,&manifest,&owner,&model,&token));
+        assert(!pool.epoch && !token.object && !model.writes && panel_preserved());
+        assert(display_access_release(&exclusion,true));
+        return;
+    }
+    struct scanout_interval copied_seed=seed;
+    assert(!scanout_interval_confirm_driver_seed(&copied_seed,&owner,&model));
+    assert(scanout_interval_confirm_driver_seed(&seed,&owner,&model));
+    assert(!scanout_interval_confirm_driver_seed(&seed,&owner,&model));
     scanout_interval_release(&seed);
 
     struct scanout_interval cloned=owner;
@@ -1055,6 +1077,8 @@ static void gpu_only_flip(void)
     assert(!scanout_transfer_reserve_driver(&transfer,&pool,&exclusion,&manifest,&owner,&model,&token));
     assert(scanout_interval_borrow_driver(&seed,&owner,&model,(struct scanout_space_range){range.first,1}));
     assert(scanout_interval_seal_driver(&seed,&owner,&model));
+    assert(!scanout_interval_driver_gpu_loan_held(&seed,&model,seed.serial));
+    assert(scanout_interval_confirm_driver_seed(&seed,&owner,&model));
     scanout_interval_release(&seed);
     expect_conflict(manifest);
     assert(scanout_transfer_reserve_driver(&transfer,&pool,&exclusion,&manifest,&owner,&model,&token));
