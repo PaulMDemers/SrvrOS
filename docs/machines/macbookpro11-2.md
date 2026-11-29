@@ -2073,6 +2073,33 @@ passed. Ubuntu recovery, a fresh journal and 768 preexisting workspace
 files were verified. Cold handoff is
 `build/bringup/pro112-rtl8822bu-desktop-m4-dhcp/run.json`.
 
+Cold desktop session `session-0006616e911a9fb4-00` recorded successful
+USB completions and matching radio ACKs for EAPOL M4 and the first
+encrypted Discover. Four 32 KiB receives were queued for both sends,
+and Discover was submitted 660 µs after M4 USB completion. SrvrOS
+accepted a matching Offer and queued Request. The DHCP poll limit
+expired after 20,000 polls and 274.7 ms with no accepted DHCP ACK.
+Request radio delivery and the server's reply remain unverified. DNS,
+HTTP, the second desktop cycle and the connected Text check did not run.
+
+The four-hour live packet captures and AP station sampler expired before
+this connection. The retained ASUS wireless syslog covers the attempt
+and records successful Auth and association followed by disassociation.
+There are no target DHCP entries in the retained syslog. The matching
+Offer confirms a working Discover/Offer exchange from the client side.
+The AP's authorization flag and the exact DHCP packets have no router
+capture for this attempt. The next trace must cover the Request/ACK
+boundary and verify that the live captures overlap the connection.
+
+SrvrOS sent Leave, erased session keys and verified the stopped USB
+receive cursor with all 79 submissions complete after one wrap. The
+collector lacks the early pre-firmware queue line after the workspace
+log wrapped, so its aggregate receive check is incomplete. The exit
+snapshot and independent journal confirm safe return, all three hub
+adapters enumerated and all 768 preexisting workspace files survived.
+The native logs, expired tap files and retained ASUS event results are
+saved in `evidence-6ed217777f3d42f8`.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
