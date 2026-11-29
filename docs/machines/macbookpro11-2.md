@@ -1683,7 +1683,25 @@ decryption. The paired cold run uses a four-hour window and filters by the
 Netgear DHCP client address. Logs save to the workspace and EFI journal,
 with the router captures retained independently for comparison after the
 automatic Ubuntu return. The local handoff is
-`build/bringup/pro112-rtl8822bu-dhcp-router/run.json`. Cold results are pending.
+`build/bringup/pro112-rtl8822bu-dhcp-router/run.json`.
+
+Cold session `session-000661638f27fd12-00` on November 29 completed WPA2
+on Demers2.4. All three adapters enumerated on the hub and the Netgear
+had four 32 KiB receives queued at each station transmit and at the
+first protected data submission. The router's Demers2.4 and LAN captures
+both recorded Discover, Offer, Request and ACK for one transaction with
+zero dropped capture packets. The Offer followed the Discover by about
+1 ms at both taps. The AP reported two successful decryptions and zero
+failures. SrvrOS accepted both replies without a DHCP rejection and
+obtained its lease in 153 ms. The previous no-Offer result did not recur.
+
+DNS failed and HTTP was not reached. Three protected sends completed
+USB OUT, but the DHCP-filtered capture does not identify the remaining
+post-lease exchange. Leave, key erase and endpoint retirement succeeded.
+The workspace exit and all seven EFI checkpoints agreed, all 746 existing
+files matched, offline fsck was clean, and Ubuntu returned automatically.
+The paired result and both packet captures are archived in
+`evidence-29a9368835a47333`.
 
 #### RTL8188CUS identity checkpoint
 
