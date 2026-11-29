@@ -1734,6 +1734,13 @@ objects passed the native compiler's 2 KiB frame limit.
 Native staging still needs the live grant, ordered invalidation and the
 read-only BAR2 mapping under that grant. Ubuntu stayed running.
 
+The next PR 301 checkpoint on main `69a88264` covers the Broadwell boot-page
+invalidation protocol, its traffic-hold and display-takeover callers, the
+pinned native register adapter and their local fixtures. Recheck the grant
+before issuing and posting each invalidation, with the exact PTE and
+framebuffer still pinned. The physical test remains gated on a native
+provider for inherited access retirement and sustained requester exclusion.
+
 The guarded store passed all 188 Q35 transfer cases and all 32 takeover
 cases, including loss of the MMIO pin before the first store and during
 rollback. All 409 host transfer cases passed under ASan and UBSan. The host
