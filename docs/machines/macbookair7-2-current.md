@@ -1991,6 +1991,14 @@ fresh engine or L3 acknowledgement. Earlier access to the entire second
 scanout extent therefore remains unverified. No new trial was armed. Ubuntu
 remained active at 1% and the existing USB run stayed `DIAGNOSED`.
 
+Air7,2 PR 301 continues from `84306d04e`. Main `fdfbf169` and the
+independent Haswell PR 567 at `dfdfd2da` were reviewed. This checkpoint
+covers the Broadwell held-traffic verifier shared by boot bind, FLR and
+command publication. Qualify a fresh L3 pulse only after the media
+reference and prefetch queues and GAM idle are sampled under the closed
+hold. Keep the original display and exact range pinned and retain the
+existing deadlines. The Air still needs a native producer for the hold.
+
 The guarded store passed all 188 Q35 transfer cases and all 32 takeover
 cases, including loss of the MMIO pin before the first store and during
 rollback. All 409 host transfer cases passed under ASan and UBSan. The host
