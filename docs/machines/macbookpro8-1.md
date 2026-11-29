@@ -1,6 +1,6 @@
 # MacBookPro8,1 bring-up record
 
-Updated November 28, 2026. State **Native console output, EHCI enumeration
+Updated November 29, 2026. State **Native console output, EHCI enumeration
 of the built-in topcase and workspace flash drive, and return to Ubuntu
 verified. Both controllers completed their scans and released DMA in the
 enumeration trial. The operator verified built-in keyboard input, command
@@ -13,7 +13,9 @@ malformed frames. The earlier malformed frame remains unexplained. The
 BCM4331 native trials verified channel 10 radio initialization, beacons,
 association, WPA2-PSK/CCMP, DHCP, and same-boot disconnect and reconnect
 with gateway traffic on `Demers2.4`. The native desktop then verified
-Connect, Disconnect, and reconnect from Settings with both USB reports.**
+Connect, Disconnect, and reconnect from Settings with both USB reports.
+The regular desktop passed two consecutive lid suspend/resume cycles in
+one session with networking inactive.**
 
 ## Identity and baseline
 
@@ -1481,6 +1483,17 @@ to open. The adapter had retained its one-run-per-boot guard after
 clean shutdown of the first session. Both reports matched their
 archives, and allocation passed for 311 files. The retry will qualify
 reopening the namespace after complete cleanup.
+
+Release `99ed4664d3ae919e` at `905dc23e` passed two lid-triggered S3
+cycles in the same regular Text session with networking inactive. Both
+reopens reached the wake vector, completed Apple `_WAK`, and rearmed the
+AML adapter after cleanup. The panel, timer interrupts, built-in keyboard
+and trackpad, and USB workspace recovered. Text accepted the keyboard
+checklist and the required pointer clicks. Both flash reports matched
+their archived copies, and offline exFAT allocation passed for 313 files
+with existing files preserved. The one-shot returned to Ubuntu. Sleep
+with an active network provider remains deferred pending device quiesce
+and resume support.
 
 ## Bring-up sequence
 
