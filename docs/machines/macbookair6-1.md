@@ -82,6 +82,13 @@ all seven aliases retired, and the completion-page gate refused before
 any writes. Ubuntu recovery and offline exFAT verified. Callback execution,
 requester drain and firmware exclusion remain open.
 
+The indirect exit-callback review starts at `a8c3420b` with integration
+baseline `b062ba18`. PR567 covers static registration paths in the audited
+BIOS and a bounded EFI observation of the relevant firmware images. The
+existing scanout and kernel gates retain CoreEG2, Pipe A and the two protected
+slots. PR301 at `a1de90d6` owns the separate Broadwell aperture and backing
+exclusion work.
+
 Branch `device/macbookair6-1/tearfree` starts at main `dc4a48d3`.
 The live Ubuntu inventory reports Haswell `8086:0a26` revision 09,
 Apple subsystem `106b:011a`, and one connected 1366×768 eDP panel under
