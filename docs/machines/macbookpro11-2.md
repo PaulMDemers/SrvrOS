@@ -1557,8 +1557,22 @@ The image is installed with bound journal, a 740-file workspace
 baseline and recovery `74da74e0b57afbb8` verified. The older
 `fd2daca60e05b6e1` EFI duplicate was removed after verifying its
 private archive. The unattended run is recorded in
-`build/bringup/pro112-rtl8822bu-preserve-assoc/`. Physical acceptance
-is pending.
+`build/bringup/pro112-rtl8822bu-preserve-assoc/`.
+
+Cold session `session-0006616274c9363b-00` passed the queue-preserving
+Netgear association and WPA2 trial on Demers2.4. The control completed
+and drained at `0x3fa60`, where both H2C pointers still read just before
+Auth. The first Auth OUT completed with zero residue and the AP replied.
+The AP accepted association with AID 20. SrvrOS received M1, sent M2,
+verified M3's MIC, completed the M4 USB transfer, sent the leave frame
+and erased session keys. Data transfer remains to be validated.
+
+All three adapters enumerated on the hub. Both logs showed four 32 KiB
+receives pending at each of the five station OUT submissions. Endpoint
+retirement and the return to Ubuntu completed. Offline fsck was clean,
+all 740 pre-boot files matched and the workspace exit and seven EFI
+journal checkpoints survived. The private archive is
+`evidence-e5c16da450ddaeca`.
 
 #### RTL8188CUS identity checkpoint
 
