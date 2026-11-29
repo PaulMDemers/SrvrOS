@@ -5,6 +5,8 @@ enum {
     BU_IP_TIMEOUT_US=12000000, BU_IP_OUT_US=250000,
 };
 
+enum bu_ip_packet { BU_IP_OTHER, BU_IP_ARP_REQUEST, BU_IP_ARP_REPLY, BU_IP_DNS, BU_IP_HTTP, BU_IP_PACKET_COUNT };
+
 static struct {
     struct bu_upload *up;
     struct bu_rx *rx;
@@ -13,10 +15,34 @@ static struct {
     struct net_bounded_probe_io io;
     struct { uint16_t size; uint8_t frame[RTL_CU_ETH_MAX]; } queue[BU_IP_QUEUE];
     uint8_t plain[WPA2_CCMP_DATA_MAX],ethernet[RTL_CU_ETH_MAX];
+    struct { unsigned posted,completed,received; } traffic[BU_IP_PACKET_COUNT];
+    enum bu_ip_packet in_flight;
     unsigned head,queued,posted,completed,protected_rx,received,http;
     uint64_t deadline,tx_started;
     bool live,accepting,failed,opened,dhcp,dns,finished,drained,retired;
 } bu_ip;
+
+static unsigned bu_ip_be16(const uint8_t *p) {
+    return (unsigned)p[0]<<8 | p[1];
+}
+
+/* Classify the Ethernet envelope for the receipt, independent of stack admission. */
+static enum bu_ip_packet bu_ip_classify(const uint8_t *frame,size_t size,bool received) {
+    if(size<14)return BU_IP_OTHER;
+    unsigned type=bu_ip_be16(frame+12);
+    if(type==0x0806 && size>=42 && frame[18]==6 && frame[19]==4) {
+        unsigned opcode=bu_ip_be16(frame+20);
+        if(opcode==1)return BU_IP_ARP_REQUEST;
+        if(opcode==2)return BU_IP_ARP_REPLY;
+    }
+    if(type!=0x0800 || size<34 || frame[14]>>4!=4 || (bu_ip_be16(frame+20)&0x3fff))return BU_IP_OTHER;
+    unsigned header=(frame[14]&15u)*4, length=bu_ip_be16(frame+16);
+    if(header<20 || length<header+4 || length>size-14)return BU_IP_OTHER;
+    unsigned port=bu_ip_be16(frame+14+header+(received?0:2));
+    if(frame[23]==17 && length>=header+8 && port==53)return BU_IP_DNS;
+    if(frame[23]==6 && length>=header+20 && port==80)return BU_IP_HTTP;
+    return BU_IP_OTHER;
+}
 
 static bool bu_ip_current(void *context,uint64_t epoch) {
     if(context!=&bu_ip || !bu_ip.live || bu_ip.failed || epoch!=BU_STA_GENERATION)return false;
@@ -51,6 +77,7 @@ static bool bu_ip_tx(void) {
         if(!d->bulk_done || d->bulk_dci!=BU_EAPOL_DCI || d->bulk_completion!=1 || d->bulk_remaining)
             return false;
         bu_ip.completed++;
+        bu_ip.traffic[bu_ip.in_flight].completed++;
         if(bu_ip.completed==1)
             console_printf("rtl8822bu-ip-first-out: dci=%u cc=%u residue=%u\n",
                 (uint64_t)d->bulk_dci,(uint64_t)d->bulk_completion,(uint64_t)d->bulk_remaining);
@@ -75,6 +102,8 @@ static bool bu_ip_tx(void) {
     for(unsigned i=0;i<32;i+=2)checksum^=packet[i]|(unsigned)packet[i+1]<<8;
     packet[28]=(uint8_t)checksum;packet[29]=(uint8_t)(checksum>>8);
     if(!bu_submit_out(up,&up->eapol,(unsigned)(offset+mpdu),true))return false;
+    bu_ip.in_flight=bu_ip_classify(bu_ip.queue[head].frame,size,false);
+    bu_ip.traffic[bu_ip.in_flight].posted++;
     if(!bu_ip.posted)console_printf("rtl8822bu-ip-first-submit: dci=%u rx_pending=%u bytes=%u\n",
         (uint64_t)BU_EAPOL_DCI,(uint64_t)(rx->posted-rx->completed),(uint64_t)(offset+mpdu));
     rtl_cu_erase(&bu_ip.queue[head],sizeof bu_ip.queue[head]);
@@ -106,6 +135,7 @@ static uint64_t bu_ip_service(uint64_t budget) {
         if(length) {
             received++;
             bu_ip.received++;
+            bu_ip.traffic[bu_ip_classify(bu_ip.ethernet,length,true)].received++;
             net_handle_ethernet_frame(bu_ip.ethernet,(uint16_t)length);
             rtl_cu_erase(bu_ip.ethernet,length);
         }
@@ -180,6 +210,14 @@ static bool bu_ip_run(struct bu_upload *up,struct bu_rx *rx) {
         dhcp->frames,dhcp->ipv4,dhcp->udp,dhcp->dhcp,dhcp->offers,dhcp->acks,
         dhcp->naks,dhcp->rejected,dhcp->first_reject,dhcp->last_reject,dhcp->reject_mask,
         dhcp->polls,dhcp->elapsed_us);
+    static const char *const names[]={"arp-request","arp-reply","dns","http"};
+    for(enum bu_ip_packet kind=BU_IP_ARP_REQUEST;kind<BU_IP_PACKET_COUNT;kind++)
+        console_printf("rtl8822bu-l3-%s: submitted=%u completed=%u received=%u\n",names[kind-BU_IP_ARP_REQUEST],
+            (uint64_t)bu_ip.traffic[kind].posted,(uint64_t)bu_ip.traffic[kind].completed,
+            (uint64_t)bu_ip.traffic[kind].received);
+    console_printf("rtl8822bu-l3-progress: arp_resolved=%u dns_queries=%u polls=%u elapsed_us=%u\n",
+        bu_ip.probe.arp_resolutions,bu_ip.probe.dns_queries,bu_ip.probe.polls,
+        bu_ip.probe.last_us-bu_ip.probe.start_us);
     if(bu_ip.failed)
         console_printf("rtl8822bu-ip-out: dci=%u pending=%u cc=%u residue=%u\n",
             (uint64_t)rx->device->bulk_dci,(uint64_t)rx->device->bulk_pending,

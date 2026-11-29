@@ -1502,13 +1502,15 @@ static void connection_dhcp_receipt(unsigned fault){
 int STACK5_TEST_MAIN(int argc,char **argv){
 #ifdef SRVROS_RTL8188CU_IP_TEST
  if(argc==4 && (!strcmp(argv[1],"--rtl8822bu-ip") || !strcmp(argv[1],"--rtl8822bu-ip-backlog") ||
-                !strcmp(argv[1],"--rtl8822bu-ip-no-offer") ||
+                !strcmp(argv[1],"--rtl8822bu-ip-no-offer") || !strcmp(argv[1],"--rtl8822bu-ip-no-arp") ||
                 !strcmp(argv[1],"--rtl8822bu-ip-stall"))){
   bu_station_ip_fixture=true;
   bu_station_ip_no_offer=!strcmp(argv[1],"--rtl8822bu-ip-no-offer");
   bu_station_ip_stall=!strcmp(argv[1],"--rtl8822bu-ip-stall");
   bu_station_ip_backlog=!strcmp(argv[1],"--rtl8822bu-ip-backlog");
+  bu_station_ip_no_arp=!strcmp(argv[1],"--rtl8822bu-ip-no-arp");
   if(bu_station_ip_no_offer)ap.case_id=56;
+  if(bu_station_ip_no_arp)ap.case_id=13;
   assert(stack5_peer_generation(1));
   test_rtl8822bu_firmware(argv[2],argv[3],true);
   assert(bu_ip.opened && bu_ip.retired && !bu_ip.live && !bu_ip.rx && !bu_ip.up);
@@ -1520,10 +1522,18 @@ int STACK5_TEST_MAIN(int argc,char **argv){
    assert(!bu_ip.failed && bu_ip.drained && bu_ip.posted==bu_ip.completed && !bu_ip.dhcp && !ap.udp);
    assert(dhcp->discover_queued && dhcp->polls && dhcp->elapsed_us && !dhcp->offers && !dhcp->accepted_offer);
    puts("rtl8822bu: PASS no DHCP Offer, bounded retry and clean native teardown");
+  } else if(bu_station_ip_no_arp) {
+   assert(bu_ip.dhcp && !bu_ip.dns && !bu_ip.http && bu_ip.drained && !bu_ip.failed);
+   assert(bu_ip.traffic[BU_IP_ARP_REQUEST].completed==1 && !bu_ip.traffic[BU_IP_ARP_REPLY].received &&
+          !bu_ip.traffic[BU_IP_DNS].posted && !bu_ip.traffic[BU_IP_HTTP].posted);
+   puts("rtl8822bu: PASS missing ARP reply after DHCP, no DNS or HTTP submission, clean teardown");
   } else {
    assert(bu_ip.finished && bu_ip.drained && bu_ip.dhcp && bu_ip.dns && bu_ip.http==204 &&
           bu_ip.posted==bu_ip.completed && bu_ip.received && ap.dhcp==2 && ap.tcp && ap.closed);
    assert(dhcp->offers==1 && dhcp->acks==1 && dhcp->accepted_offer==1 && dhcp->accepted_ack==1);
+   assert(bu_ip.traffic[BU_IP_ARP_REQUEST].completed && bu_ip.traffic[BU_IP_ARP_REPLY].received &&
+          bu_ip.traffic[BU_IP_DNS].completed==1 && bu_ip.traffic[BU_IP_DNS].received==1 &&
+          bu_ip.traffic[BU_IP_HTTP].completed && bu_ip.traffic[BU_IP_HTTP].received);
    puts("rtl8822bu: PASS native xHCI CCMP and real DHCP, DNS, HTTP 204 and teardown");
    if(bu_station_ip_backlog) {
     assert(bu_model.backlog_injected);

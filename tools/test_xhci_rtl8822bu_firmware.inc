@@ -35,6 +35,7 @@ enum bu_firmware_fault {
 
 #ifdef SRVROS_RTL8188CU_IP_TEST
 static bool bu_station_ip_fixture,bu_station_ip_no_offer,bu_station_ip_stall,bu_station_ip_backlog;
+static bool bu_station_ip_no_arp;
 static void bu_test_ip_tx(const uint8_t *,size_t);
 static void bu_test_ip_rx(void);
 static void bu_test_ip_out_event(uint64_t pointer);
@@ -996,7 +997,7 @@ static void test_rtl8822bu_firmware(const char *path,const char *phy_path,bool p
 #ifdef SRVROS_RTL8188CU_IP_TEST
             if(fault==BU_STA_IP) {
                 bu_model.cut=BU_STATION_IP;
-                station_ok=!bu_station_ip_no_offer && !bu_station_ip_stall;
+                station_ok=!bu_station_ip_no_offer && !bu_station_ip_stall && !bu_station_ip_no_arp;
             }
 #endif
             credential[52]=bu_model.cut;
