@@ -1480,6 +1480,25 @@ at index 42 before FIFO and scan setup with four 32 KiB receives.
 Keep all three adapters on the hub. The preservation trial checks
 whether the original drained queue survives through submission.
 
+The split sequence raises HCI TX DMA, TX DMA and the scheduler,
+respectively. The Linux driver enables its DMA bits before initializing
+the H2C queue and reads the packet pointers to verify queue capacity.
+[Linux CR bit definitions](https://github.com/torvalds/linux/blob/v6.17/drivers/net/wireless/realtek/rtw88/reg.h#L196-L210)
+[Linux H2C initialization](https://github.com/torvalds/linux/blob/v6.17/drivers/net/wireless/realtek/rtw88/mac.c#L1217-L1283)
+
+The native xHCI fixture passed reset injection after each bit and
+completion and timeout with preserved pointers. The bit-isolation
+image `fd2daca60e05b6e1` (`05ca22b3`) passed 301 host boot tests,
+the exact GPT rehearsal and four journal configurations. It is
+installed with recovery `74da74e0b57afbb8`, a bound journal and a
+736-file read-only workspace baseline. The old `ae7a289cf3211207`
+EFI duplicate was removed after verifying its private archive.
+The run record is in `build/bringup/pro112-rtl8822bu-dma-bits/`.
+The queue preservation recipe is prepared in
+`build/bringup/pro112-rtl8822bu-dma-preserve/` for exact-image
+qualification after collecting the bit trial. Both physical results
+are pending.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
