@@ -139,6 +139,8 @@ static bool bu_ip_tx(void) {
             bu_record_tx_completion(&rx->station->arp_tx,d,BU_EAPOL_DCI);
         if(bu_ip.posted==bu_ip.dns_ordinal)
             bu_record_tx_completion(&rx->station->dns_tx,d,BU_EAPOL_DCI);
+        if(bu_ip.posted==bu_ip.syn_ordinal)
+            bu_record_tx_completion(&rx->station->syn_tx,d,BU_EAPOL_DCI);
         if(!d->bulk_done || d->bulk_dci!=BU_EAPOL_DCI || d->bulk_completion!=1 || d->bulk_remaining)
             return false;
         bu_ip.completed++;
@@ -183,28 +185,26 @@ static bool bu_ip_tx(void) {
     packet[5]=7;packet[6]=8;packet[13]=5; /* Same pipe and fixed legacy rate as EAPOL. */
     if(syn || discover || request || arp || dns) {
         packet[10]=1u<<3; /* SPE_RPT. */
-        packet[24]=syn?BU_STA_SYN_TAG:bu_station_data_tag(rx->station)+(discover?4:request?8:arp?12:16);
+        packet[24]=syn && !bu_ip.desktop?BU_STA_SYN_TAG:
+            bu_station_data_tag(rx->station)+(syn?20:discover?4:request?8:arp?12:16);
     }
     packet[36]=(uint8_t)(sequence<<4);packet[37]=(uint8_t)(sequence>>4);
     unsigned checksum=0;
     for(unsigned i=0;i<32;i+=2)checksum^=packet[i]|(unsigned)packet[i+1]<<8;
     packet[28]=(uint8_t)checksum;packet[29]=(uint8_t)(checksum>>8);
     if(!bu_submit_out(up,&up->eapol,(unsigned)(offset+mpdu),true))return false;
-    if(syn) {
-        bu_ip.syn_ordinal=bu_ip.posted+1;
-        bu_ip.syn_depth=rx->posted-rx->completed;
-        rx->station->syn_report.active=true;
-    }
-    if(discover || request || arp || dns) {
-        unsigned *ordinal=discover?&bu_ip.discover_ordinal:request?&bu_ip.request_ordinal:
+    if(syn || discover || request || arp || dns) {
+        unsigned *ordinal=syn?&bu_ip.syn_ordinal:discover?&bu_ip.discover_ordinal:request?&bu_ip.request_ordinal:
             arp?&bu_ip.arp_ordinal:&bu_ip.dns_ordinal;
         struct bu_station *sta=rx->station;
-        struct bu_tx_observation *trace=discover?&sta->discover_tx:request?&sta->request_tx:arp?&sta->arp_tx:&sta->dns_tx;
+        struct bu_tx_observation *trace=syn?&sta->syn_tx:discover?&sta->discover_tx:request?&sta->request_tx:
+            arp?&sta->arp_tx:&sta->dns_tx;
         if(discover)bu_ip.discover_xid=bu_ip_dhcp_xid(ethernet);
         if(request)bu_ip.request_xid=bu_ip_dhcp_xid(ethernet);
         *ordinal=bu_ip.posted+1;
         *trace=(struct bu_tx_observation){.tag=packet[24],
             .depth=rx->posted-rx->completed,.submitted_us=timer_monotonic_us(),.radio.active=true};
+        if(syn)bu_ip.syn_depth=trace->depth;
     }
     bu_ip.in_flight=kind;
     bu_ip.traffic[bu_ip.in_flight].posted++;
@@ -321,6 +321,11 @@ static void bu_ip_log_l3(void) {
             (uint64_t)bu_ip.traffic[kind].posted,(uint64_t)bu_ip.traffic[kind].completed,
             (uint64_t)bu_ip.traffic[kind].received);
     const struct net_dns_observation *dns=&bu_ip.probe.dns_observation;
+    const struct net_http_observation *http=&bu_ip.probe.http_observation;
+    if(bu_ip.desktop)
+        console_printf("rtl8822bu-l3-tcp: generation=%u syn_ordinal=%u end=%u syn_polls=%u response_polls=%u\n",
+            bu_ip.generation,(uint64_t)bu_ip.syn_ordinal,(uint64_t)http->end_reason,
+            (uint64_t)http->syn_polls,(uint64_t)http->response_polls);
     console_printf("rtl8822bu-l3-progress: generation=%u dns_end=%u via_gateway=%u arp_cached=%u arp_queued=%u arp_polls=%u arp_resolved=%u dns_queries=%u dns_polls=%u polls=%u elapsed_us=%u ip_failed=%u protocol_failed=%u\n",
         bu_ip.generation,(uint64_t)dns->end_reason,(uint64_t)dns->via_gateway,(uint64_t)dns->arp_cached,
         (uint64_t)dns->arp_queued,(uint64_t)dns->arp_polls,bu_ip.probe.arp_resolutions,bu_ip.probe.dns_queries,
@@ -379,7 +384,7 @@ static bool bu_ip_run(struct bu_upload *up,struct bu_rx *rx) {
         dhcp->naks,dhcp->rejected,dhcp->first_reject,dhcp->last_reject,dhcp->reject_mask,
         dhcp->polls,dhcp->elapsed_us);
     bu_ip_log_l3();
-    const struct bu_ccx_report *syn=&rx->station->syn_report;
+    const struct bu_ccx_report *syn=&rx->station->syn_tx.radio;
     console_printf("rtl8822bu-syn-radio: tag=%x ordinal=%u rx_pending=%u usb=%u format=%u matches=%u status=%x acked=%u other=%u short=%u conflicts=%u\n",
         (uint64_t)BU_STA_SYN_TAG,(uint64_t)bu_ip.syn_ordinal,(uint64_t)bu_ip.syn_depth,
         (uint64_t)(bu_ip.syn_ordinal && bu_ip.completed>=bu_ip.syn_ordinal),

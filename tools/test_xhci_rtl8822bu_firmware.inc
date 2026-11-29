@@ -40,6 +40,8 @@ static bool bu_station_ip_auth_ack_no_reply;
 static bool bu_station_ip_syn_noack,bu_station_desktop_fixture,bu_station_desktop_no_offer;
 static bool bu_station_desktop_late_ack;
 static bool bu_station_desktop_retry,bu_station_desktop_retry_blocked;
+static bool bu_station_desktop_syn_timeout,bu_station_desktop_syn_blocked,bu_station_desktop_response_timeout;
+static bool bu_station_desktop_rst_blocked;
 static bool bu_test_desktop_begin(void *);
 static bool bu_test_desktop_running(void *);
 enum { BU_TEST_RX_LIMIT_NOISE=45, BU_TEST_RX_LINK_STOP_NOISE=115, BU_TEST_RX_WRAP_NOISE=117 };
@@ -72,10 +74,12 @@ static struct {
     unsigned station_posts,eapol_stop,auth_device_logs,auth_stop_logs;
     unsigned auth_ring_logs,auth_filter_logs;
     bool backlog_injected;
-    bool leave_rx_injected,syn_report_pending;
+    bool leave_rx_injected,ip_out_failed;
+    unsigned syn_report_tag;
     unsigned discover_report_tag,request_report_tag,arp_report_tag,dns_report_tag;
     struct bu_auth_trace auth_trace;
     struct bu_ccx_report auth_report,syn_report;
+    struct bu_tx_observation desktop_syn;
     enum bu_station_cut cut;
     unsigned cut_logs;
     unsigned trace_logs,trace_reads;
@@ -322,7 +326,8 @@ static void bu_model_out_log(const char *fmt) {
         bu_model.auth_trace=bu_rx_owner->station->auth_trace;
         bu_model.auth_report=bu_rx_owner->station->auth_report;
     }
-    if(strstr(fmt,"rtl8822bu-syn-radio:"))bu_model.syn_report=bu_rx_owner->station->syn_report;
+    if(strstr(fmt,"rtl8822bu-syn-radio:"))bu_model.syn_report=bu_rx_owner->station->syn_tx.radio;
+    if(strstr(fmt,"rtl8822bu-desktop-link:"))bu_model.desktop_syn=bu_rx_owner->station->syn_tx;
     if(strstr(fmt,"rtl8822bu-h2c-drain:"))bu_model.startup_drained=true;
     if(strstr(fmt,"rtl8822bu-h2c-trace:")) {
         assert(bu_model.trace_logs<bu_model_trace_count() && bu_model.trace_reads==2*(bu_model.trace_logs+1));
@@ -1157,13 +1162,19 @@ static void test_rtl8822bu_firmware(const char *path,const char *phy_path,bool p
             credential[52]=bu_model.cut;
 #ifdef SRVROS_RTL8188CU_IP_TEST
             if(bu_station_desktop_fixture) {
+                unsigned station_posts=10;
+                if(bu_station_desktop_retry_blocked)station_posts=4;
+                if(bu_station_desktop_no_offer || bu_station_desktop_late_ack)station_posts=5;
+                if(bu_station_desktop_syn_blocked || bu_station_desktop_rst_blocked)station_posts=9;
+                if(bu_station_desktop_retry || bu_station_desktop_syn_timeout || bu_station_desktop_response_timeout)
+                    station_posts=15;
                 assert(xhci_rtl8822bu_run_desktop(image,sizeof image,phy,sizeof phy,
                     credential,sizeof credential,NULL,bu_test_desktop_begin,bu_test_desktop_running,&safe)
-                    ==(!bu_station_desktop_no_offer && !bu_station_desktop_late_ack && !bu_station_desktop_retry_blocked));
+                    ==(!bu_station_desktop_no_offer && !bu_station_desktop_late_ack && !bu_station_desktop_retry_blocked &&
+                       !bu_station_desktop_syn_blocked && !bu_station_desktop_rst_blocked));
                 assert(safe && !bu_rx_owner && !d->bulk_pending && bu_model.configure==3 &&
                     bu_model.rx_stops==1 && bu_model.eapol_stop==1 && bu_model.stop==1 &&
-                    bu_model.station_posts==(bu_station_desktop_retry_blocked?4u:
-                        bu_station_desktop_no_offer || bu_station_desktop_late_ack?5u:bu_station_desktop_retry?15u:10u) &&
+                    bu_model.station_posts==station_posts &&
                     bu_model.rf_grant==0xdf03 &&
                     !bu_model_read(BU_CR,1));
                 test_console_printf_hook=NULL;

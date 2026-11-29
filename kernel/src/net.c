@@ -3720,8 +3720,11 @@ static int http_probe_status(const uint8_t *bytes,size_t length) {
 }
 
 static int64_t bounded_http_status(struct net_bounded_probe *p,uint32_t remote_ip,bool connection) {
+    enum { HTTP_POLL_LIMIT=40000 };
     static const uint8_t request[]="GET / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n";
     if(!bounded_probe_enter(p))return -1;
+    struct net_http_observation *o=&p->http_observation;
+    *o=(struct net_http_observation){.end_reason=NET_HTTP_SETUP_FAILED};
     struct tcp_connection *c=NULL;
     unsigned polls=0;
     uint8_t mac[6]={0};
@@ -3731,25 +3734,49 @@ static int64_t bounded_http_status(struct net_bounded_probe *p,uint32_t remote_i
     c=alloc_client_connection_owned(remote_ip,80,mac,NULL,true);
     if(!c || !send_tcp_segment(c,c->local_port,TCP_SYN,NULL,0))goto done;
     uint64_t start=p->last_us;
-    while(c->state==TCP_STATE_SYN_SENT && !c->reset && p->last_us-start<2000000u)
-        if(!bounded_probe_progress(p,&polls,40000u))goto done;
-    if(c->state!=TCP_STATE_ESTABLISHED || c->reset || !bounded_probe_check(p) ||
-       !send_tcp_segment(c,c->local_port,TCP_ACK|TCP_PSH,request,sizeof request-1))goto done;
-    start=p->last_us;
-    while(!c->reset && p->last_us-start<3000000u && bounded_probe_check(p)) {
-        int received=http_probe_status((const uint8_t *)c->rx_data,c->rx_length);
-        if(received) {status=received;break;}
-        if(c->peer_closed || c->rx_length>=TCP_RX_WINDOW || !bounded_probe_progress(p,&polls,40000u))break;
+    unsigned before=polls;
+    while(c->state==TCP_STATE_SYN_SENT && !c->reset && p->last_us-start<2000000u) {
+        /* A desktop protocol budget can expire while the provider remains
+         * healthy. The scope guard and cleanup still have to pass. */
+        if(connection && polls==HTTP_POLL_LIMIT)break;
+        if(!bounded_probe_progress(p,&polls,HTTP_POLL_LIMIT))break;
     }
+    o->syn_polls=polls-before;
+    if(!bounded_probe_check(p))goto done;
+    if(c->state!=TCP_STATE_ESTABLISHED || c->reset) {
+        o->end_reason=c->state==TCP_STATE_SYN_SENT && !c->reset?NET_HTTP_SYN_TIMEOUT:NET_HTTP_PEER_FAILED;
+        goto done;
+    }
+    if(!send_tcp_segment(c,c->local_port,TCP_ACK|TCP_PSH,request,sizeof request-1))goto done;
+    start=p->last_us;
+    before=polls;
+    o->end_reason=NET_HTTP_RESPONSE_TIMEOUT;
+    while(bounded_probe_check(p)) {
+        if(c->reset) {o->end_reason=NET_HTTP_PEER_FAILED;break;}
+        int received=http_probe_status((const uint8_t *)c->rx_data,c->rx_length);
+        if(received) {
+            status=received;
+            o->end_reason=status>=200?NET_HTTP_ANSWER:NET_HTTP_PEER_FAILED;
+            break;
+        }
+        if(c->peer_closed || c->rx_length>=TCP_RX_WINDOW) {o->end_reason=NET_HTTP_PEER_FAILED;break;}
+        if(p->last_us-start>=3000000u || (connection && polls==HTTP_POLL_LIMIT) ||
+           !bounded_probe_progress(p,&polls,HTTP_POLL_LIMIT))break;
+    }
+    o->response_polls=polls-before;
 done:
     if(c) {
         /* This private probe consumes only the headers. Terminate any
          * established connection before dropping the slot and its body. */
         if(tcp_state_can_read(c->state) && !c->reset && !p->failed &&
-           !send_tcp_segment(c,c->local_port,TCP_RST|TCP_ACK,NULL,0))status=-1;
+           !send_tcp_segment(c,c->local_port,TCP_RST|TCP_ACK,NULL,0)) {
+            status=-1;
+            if(connection)bounded_probe_fail(p);
+        }
         close_connection(c);
     }
     bounded_probe_scrub(mac,sizeof mac);
+    if(p->failed)o->end_reason=NET_HTTP_GUARD_FAILED;
     if(status<200)bounded_probe_protocol_fail(p);
     p->busy=false;
     return status>=200?status:-1;

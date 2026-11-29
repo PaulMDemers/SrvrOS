@@ -187,6 +187,15 @@ struct net_dns_observation {
     unsigned arp_polls,query_polls;
     bool via_gateway,arp_cached,arp_queued;
 };
+enum net_http_end {
+    NET_HTTP_NOT_STARTED, NET_HTTP_GUARD_FAILED, NET_HTTP_SETUP_FAILED,
+    NET_HTTP_SYN_TIMEOUT, NET_HTTP_RESPONSE_TIMEOUT, NET_HTTP_PEER_FAILED,
+    NET_HTTP_ANSWER,
+};
+struct net_http_observation {
+    enum net_http_end end_reason;
+    unsigned syn_polls,response_polls;
+};
 struct net_bounded_probe {
     uintptr_t identity;
     const struct net_bounded_probe_io *source;
@@ -202,6 +211,7 @@ struct net_bounded_probe {
     struct net_dhcp_observation dhcp_observation;
     struct net_dhcp_identity5 dhcp_identity;
     struct net_dns_observation dns_observation;
+    struct net_http_observation http_observation;
     /* Set only by an ordinary negative protocol result while all preceding
      * guards were healthy. Any guard failure clears it. Never permits forward
      * progress or clears failed; only explicit terminal cleanup may consume it. */
