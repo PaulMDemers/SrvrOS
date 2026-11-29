@@ -1926,6 +1926,21 @@ four 32 KiB receives and all three hub adapters. Compare the native
 result to timestamped ASUS wireless authentication events, station
 samples and both router packet captures.
 
+The retained ASUS syslog covers both cold repeat windows. It records
+successful Auth and association during the first repeat and no Netgear
+Auth event during the second. A fresh Ubuntu control recorded both
+events and reached HTTP 200 on both router taps. The syslog exposes
+wireless processing events rather than a raw radio capture.
+
+Candidate `a21d70d5d8211eb7` (`356980c7`) counts target beacons,
+management frames, directed Auth and bad-FCS Auth separately. A read-only
+endpoint and [RCR and RX filter-map snapshot](https://github.com/torvalds/linux/blob/master/drivers/net/wireless/realtek/rtw88/reg.h#L500-L568)
+runs after an unanswered Auth wait. The native fixture distinguished
+an ACK and target beacon without a reply, an Auth discarded for bad FCS,
+and an accepted Auth reply. The full IP fixture and all five exact-image
+rehearsals passed. Ubuntu recovery and 760 existing workspace files were
+verified. The cold handoff is `build/bringup/pro112-rtl8822bu-auth-rx-boundary`.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
