@@ -103,7 +103,7 @@ class InstallTests(unittest.TestCase):
             decode(sample + summary, "rf-grant")
 
     def test_netgear_h2c_trace_locates_first_change_with_complete_prefix(self):
-        from rtl8822bu_station_cut import H2C_PHASES, decode_h2c_trace
+        from rtl8822bu_station_cut import H2C_PHASES, H2C_PRESERVE_PHASES, H2C_SPLIT_PHASES, decode_h2c_trace
 
         def sample(phase, pointer, valid=1):
             return (f"rtl8822bu-h2c-trace: phase={phase} wp_raw={pointer:#x} rp_raw={pointer:#x} "
@@ -117,6 +117,15 @@ class InstallTests(unittest.TestCase):
             self.assertTrue(result["all_boundaries_saved"])
         unchanged = "".join(sample(phase, 0x3FA40) for phase in H2C_PHASES)
         self.assertIsNone(decode_h2c_trace(unchanged)["first_change"])
+        self.assertTrue(decode_h2c_trace(unchanged)["pointers_preserved"])
+        for boundary, expected in enumerate(H2C_SPLIT_PHASES[3:6], start=3):
+            log = "".join(sample(phase, 0x3FA40 if index < boundary else 0x3FA00)
+                          for index, phase in enumerate(H2C_SPLIT_PHASES))
+            result = decode_h2c_trace(log, "dma-bits")
+            self.assertEqual(result["first_change"], expected)
+            self.assertFalse(result["pointers_preserved"])
+        held = "".join(sample(phase, 0x3FA40) for phase in H2C_PRESERVE_PHASES)
+        self.assertTrue(decode_h2c_trace(held, "dma-preserve")["pointers_preserved"])
         start = sample("startup-drained", 0x8003FA40)
         after_security = sample("security", 0x3FA00)
         self.assertIsNone(decode_h2c_trace(start + after_security)["first_change"])

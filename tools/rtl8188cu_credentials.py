@@ -13,7 +13,8 @@ NETGEAR_NAME = "cfg/rtl8822bu-wpa2.bin"
 NETGEAR_MAGIC = b"SRBUWPA\x01"
 # Matches enum bu_station_cut in the Netgear RX path. Zero is reserved.
 NETGEAR_CUTS = ("rx-only", "security", "dma", "fifo", "scan-enable", "beacon",
-                "station-mac", "bssid", "rf-grant", "tx-unpause")
+                "station-mac", "bssid", "rf-grant", "tx-unpause", "dma-bits",
+                "dma-preserve")
 
 
 def validate(blob, *, netgear=False):

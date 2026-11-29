@@ -3,29 +3,33 @@
 from rtl8188cu_credentials import NETGEAR_CUTS
 
 H2C_PHASES = ("startup-drained", "rx-only", "security", "dma")
+H2C_SPLIT_PHASES = (*H2C_PHASES[:-1], "dma-bit0", "dma-bit2", "dma-bit5", "dma")
+H2C_PRESERVE_PHASES = ("startup-drained", "dma-held", "security", "dma")
 H2C_MASK = 0x3FFFF
 
 
-def decode_h2c_trace(log):
+def decode_h2c_trace(log, checkpoint="dma"):
+    phases = {"dma": H2C_PHASES, "dma-bits": H2C_SPLIT_PHASES,
+              "dma-preserve": H2C_PRESERVE_PHASES}[checkpoint]
     samples = {}
+    prefix = "rtl8822bu-h2c-trace: "
     for line in log.splitlines():
-        prefix = "rtl8822bu-h2c-trace: "
         if not line.startswith(prefix):
             continue
         fields = dict(field.split("=", 1) for field in line[len(prefix):].split())
         phase = fields.pop("phase")
-        if phase not in H2C_PHASES or phase in samples:
+        if phase not in phases or phase in samples:
             raise ValueError("Unexpected or duplicate Netgear H2C trace phase")
         sample = {key: int(value, 0) for key, value in fields.items()}
         sample["wp"] = sample["wp_raw"] & H2C_MASK if sample["wp_read"] else None
         sample["rp"] = sample["rp_raw"] & H2C_MASK if sample["rp_read"] else None
         samples[phase] = sample
-    if list(samples) != [phase for phase in H2C_PHASES if phase in samples]:
+    if list(samples) != [phase for phase in phases if phase in samples]:
         raise ValueError("Netgear H2C trace phases are out of order")
 
     previous = None
     first_change = None
-    for phase in H2C_PHASES:
+    for phase in phases:
         sample = samples.get(phase)
         if not sample or not sample["valid"] or sample["wp"] is None or sample["rp"] is None:
             break
@@ -34,8 +38,11 @@ def decode_h2c_trace(log):
             first_change = phase
             break
         previous = pointers
+    complete = tuple(samples) == phases
+    all_valid = complete and all(sample["valid"] and sample["wp"] is not None and
+                                 sample["rp"] is not None for sample in samples.values())
     return {"samples": samples, "first_change": first_change,
-            "all_boundaries_saved": tuple(samples) == H2C_PHASES}
+            "all_boundaries_saved": complete, "pointers_preserved": all_valid and first_change is None}
 
 
 def decode(log, checkpoint):

@@ -624,7 +624,7 @@ bool xhci_rtl8822bu_capture_wpa2(const uint8_t *image,uint64_t size,const uint8_
     struct bu_station station={0};
     *return_safe=true;
     if(!record || (record_size!=52 && record_size!=53) || !bytes_equal(record,magic,sizeof magic) ||
-       (record_size==53 && (!record[52] || record[52]>BU_CUT_UNPAUSE))) {
+       (record_size==53 && (!record[52] || record[52]>BU_CUT_DMA_PRESERVE))) {
         console_write("rtl8822bu-wpa2: result=credential\n");
         return false;
     }

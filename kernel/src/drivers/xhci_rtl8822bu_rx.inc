@@ -36,7 +36,7 @@ struct bu_rx_fifo {
 enum bu_station_cut {
     BU_CUT_NONE, BU_CUT_RX_ONLY, BU_CUT_SECURITY, BU_CUT_DMA, BU_CUT_FIFO,
     BU_CUT_SCAN_ENABLE, BU_CUT_BEACON, BU_CUT_MAC, BU_CUT_BSSID, BU_CUT_GRANT,
-    BU_CUT_UNPAUSE,
+    BU_CUT_UNPAUSE, BU_CUT_DMA_BITS, BU_CUT_DMA_PRESERVE,
 };
 
 struct bu_station {
@@ -407,23 +407,29 @@ static const char *bu_rx_window(struct bu_rx *rx) {
     return rx->failed?"rx-event":!guarded?"rx-transmit-inhibit":!observed?"rx-observe":rx->target?NULL:"no-target";
 }
 
+static bool bu_rx_preserve_dma(const struct bu_rx *rx) {
+    return rx->station && rx->station->cut==BU_CUT_DMA_PRESERVE;
+}
+
 static bool bu_rx_enable_security(struct bu_upload *up,const struct bu_rx *rx,struct bu_rx_security *saved) {
     struct xhci_device *d=up->device;
+    bool preserve=bu_rx_preserve_dma(rx);
     uint32_t after=0,config=0,pause=0,rcr=0;
     bool permitted=wifi_hub_check_port(d,up->hub) && bu_read(d,BU_CR,2,&saved->cr) &&
-        (saved->cr&0xff)==BU_RX_CR && !(saved->cr&BU_RX_SEC_ENABLE) &&
+        (saved->cr&0xff)==(preserve?BU_RX_DMA_CR:BU_RX_CR) && !(saved->cr&BU_RX_SEC_ENABLE) &&
         bu_read(d,BU_TXPAUSE,1,&pause) && pause==0xff &&
         bu_read(d,BU_RX_SECCFG,2,&saved->config) && saved->config!=0xffff &&
         bu_read(d,0x608,4,&rcr) && rcr==BU_RX_RCR && !rx->failed;
     bool changed=false;
     if(permitted) {
         /* Linux enables the engine, applies its policy, then reloads RCR.
-         * Preserve the receive-only low CR byte and keep all TX paused. */
+         * Preserve the low CR byte and keep all TX paused. */
         saved->touched=true;
-        changed=bu_write(d,BU_CR,2,saved->cr|BU_RX_SEC_ENABLE) &&
+        uint32_t enabled=saved->cr|BU_RX_SEC_ENABLE;
+        changed=(preserve?bu_write(d,BU_CR+1,1,enabled>>8):bu_write(d,BU_CR,2,enabled)) &&
             bu_write(d,BU_RX_SECCFG,2,saved->config|BU_RX_SEC_POLICY) &&
             bu_write(d,0x608,4,rcr) &&
-            bu_read(d,BU_CR,2,&after) && after==(saved->cr|BU_RX_SEC_ENABLE) &&
+            bu_read(d,BU_CR,2,&after) && after==enabled &&
             bu_read(d,BU_RX_SECCFG,2,&config) && config==(saved->config|BU_RX_SEC_POLICY) &&
             bu_read(d,BU_TXPAUSE,1,&pause) && pause==0xff &&
             bu_read(d,0x608,4,&rcr) && rcr==BU_RX_RCR && !rx->failed;
@@ -434,14 +440,16 @@ static bool bu_rx_enable_security(struct bu_upload *up,const struct bu_rx *rx,st
     return changed;
 }
 
-static bool bu_rx_prepare_dma(struct bu_upload *up,const struct bu_rx *rx,const struct bu_rx_security *security) {
+static bool bu_rx_write_dma(struct bu_rx *rx,uint32_t before);
+
+static bool bu_rx_prepare_dma(struct bu_upload *up,struct bu_rx *rx,const struct bu_rx_security *security) {
     struct xhci_device *d=up->device;
     uint32_t before=0,after=0,config=0,pause=0;
     uint32_t expected=(security->cr&0xff00)|BU_RX_SEC_ENABLE|BU_RX_DMA_CR;
     bool changed=wifi_hub_check_port(d,up->hub) &&
         bu_read(d,BU_CR,2,&before) && before==(security->cr|BU_RX_SEC_ENABLE) &&
         bu_read(d,BU_TXPAUSE,1,&pause) && pause==0xff && !rx->failed &&
-        bu_write(d,BU_CR,1,BU_RX_DMA_CR) && bu_read(d,BU_CR,2,&after) && after==expected &&
+        bu_rx_write_dma(rx,before) && bu_read(d,BU_CR,2,&after) && after==expected &&
         bu_read(d,BU_TXPAUSE,1,&pause) && pause==0xff &&
         bu_read(d,BU_RX_SECCFG,2,&config) && config==(security->config|BU_RX_SEC_POLICY) &&
         !rx->failed;
@@ -566,12 +574,12 @@ static bool bu_h2c_configure(struct xhci_device *d) {
     return ready;
 }
 
-static const char *bu_rx_admit(struct xhci_device *d) {
+static const char *bu_rx_admit(struct xhci_device *d,uint32_t command_cr) {
     uint32_t cr,llt;
     /* Match queue setup order while MAC TX is disabled and TXPAUSE is held. */
     if(!bu_phy_tx_inhibited(d) || !bu_write(d,0x10c,2,BU_RX_DMA_MAP) ||
-       !bu_write(d,BU_CR,1,0) || !bu_write(d,BU_CR,1,BU_H2C_CR) ||
-       !bu_rx_cr_verified(d,BU_H2C_CR))return "rx-enable";
+       !bu_write(d,BU_CR,1,0) || !bu_write(d,BU_CR,1,command_cr) ||
+       !bu_rx_cr_verified(d,command_cr))return "rx-enable";
     if(!bu_h2c_reset_status(d))return "h2c-status-write";
     if(!bu_update(d,0x10c,1,0,BU_RX_ARB))return "rx-enable";
     static const uint16_t pages[]={0x40,0x40,0x40,0,0x70b};
@@ -599,7 +607,7 @@ static const char *bu_rx_admit(struct xhci_device *d) {
        !bu_read(d,0x290,1,&mode))return "rx-readback";
     console_printf("rtl8822bu-rx-admission: cr=%x pause=%x map=%x llt=%x rcr=%x map0=%x map2=%x mode=%x\n",
         (uint64_t)cr,(uint64_t)pause,(uint64_t)map,(uint64_t)llt,(uint64_t)rcr,(uint64_t)map0,(uint64_t)map2,(uint64_t)mode);
-    return cr==BU_H2C_CR && pause==0xff && map==(BU_RX_DMA_MAP|BU_RX_ARB) && rcr==BU_RX_RCR &&
+    return cr==command_cr && pause==0xff && map==(BU_RX_DMA_MAP|BU_RX_ARB) && rcr==BU_RX_RCR &&
            map0==BU_RX_FILTER0 && map2==BU_RX_FILTER2 && mode==0x1e?NULL:"rx-readback";
 }
 
@@ -626,7 +634,7 @@ static bool bu_h2c_wait_drain(struct xhci_device *d,uint32_t before,uint32_t *wp
 /* Fixed RFE3 board data from the Linux USB reference. */
 static const uint8_t bu_h2c_phydm[32]={1,0xff,0x11,0,16,0,1,0,3,2,3,0x33};
 
-static const char *bu_h2c_commands(struct bu_upload *up) {
+static const char *bu_h2c_commands(struct bu_upload *up,uint32_t command_cr) {
     struct xhci_device *d=up->device;
     uint32_t wp=0,rp=0;
     bool empty=bu_h2c_cursor(d,&wp,&rp) && wp==BU_H2C_START && rp==wp;
@@ -640,7 +648,7 @@ static const char *bu_h2c_commands(struct bu_upload *up) {
     static const uint8_t general[32]={1,0xff,0x0d,0,12,0,0,0,0,0,0x30,0};
     const uint8_t *const packets[]={general,bu_h2c_phydm};
     for(unsigned i=0;i<sizeof packets/sizeof packets[0];i++) {
-        if(!bu_rx_cr_verified(d,BU_H2C_CR))return "command-gate";
+        if(!bu_rx_cr_verified(d,command_cr))return "command-gate";
         uint64_t start=timer_monotonic_us();
         bool ok=bu_send(up,packets[i],sizeof general,"h2c-after");
         console_printf("rtl8822bu-h2c-command: id=%x seq=%u out=%u elapsed_us=%u\n",
@@ -664,7 +672,11 @@ static const char *bu_h2c_commands(struct bu_upload *up) {
 
 #include "xhci_rtl8822bu_station.inc"
 
-/* Adjacent samples bracket the existing writes in the DMA cutoff only. */
+static bool bu_rx_trace_dma(enum bu_station_cut cut) {
+    return cut==BU_CUT_DMA || cut==BU_CUT_DMA_BITS || cut==BU_CUT_DMA_PRESERVE;
+}
+
+/* Adjacent samples bracket the writes in the DMA diagnostics. */
 static bool bu_h2c_trace(struct bu_rx *rx,const char *phase) {
     uint32_t wp=0,rp=0;
     bool queued=bu_station_prime_rx(rx);
@@ -679,15 +691,45 @@ static bool bu_h2c_trace(struct bu_rx *rx,const char *phase) {
     return rp_read && full;
 }
 
-static const char *bu_h2c_initialize(struct bu_upload *up,struct bu_rx *rx) {
+static bool bu_rx_write_dma(struct bu_rx *rx,uint32_t before) {
+    struct xhci_device *d=rx->device;
+    if(bu_rx_preserve_dma(rx))return (before&0xff)==BU_RX_DMA_CR;
+    if(!rx->station || rx->station->cut!=BU_CUT_DMA_BITS)return bu_write(d,BU_CR,1,BU_RX_DMA_CR);
+    static const struct {
+        uint8_t mask;
+        const char *phase;
+    } steps[]={
+        {BU_RX_HOST_TXDMA,"dma-bit0"},
+        {BU_RX_TXDMA,"dma-bit2"},
+        {BU_RX_SCHEDULE,"dma-bit5"},
+    };
+    uint32_t desired=before;
+    for(unsigned i=0;i<sizeof steps/sizeof steps[0];i++) {
+        desired|=steps[i].mask;
+        uint32_t actual=0;
+        bool verified=bu_write(d,BU_CR,1,desired&0xff) &&
+            bu_read(d,BU_CR,2,&actual) && actual==desired;
+        console_printf("rtl8822bu-dma-bit: phase=%s cr=%x verified=%u\n",
+            steps[i].phase,(uint64_t)actual,(uint64_t)verified);
+        if(!verified || !bu_h2c_trace(rx,steps[i].phase))return false;
+    }
+    return true;
+}
+
+static const char *bu_h2c_initialize(struct bu_upload *up,struct bu_rx *rx,uint32_t command_cr) {
     struct xhci_device *d=up->device;
-    const char *failure=bu_h2c_commands(up);
+    bool preserve=bu_rx_preserve_dma(rx);
+    const char *failure=bu_h2c_commands(up,command_cr);
     bool control_ok=failure || !rx->station || rx->station->cut || bu_station_early_control(up,rx);
-    if(!failure && rx->station && rx->station->cut==BU_CUT_DMA &&
+    if(!failure && rx->station && bu_rx_trace_dma(rx->station->cut) &&
        !bu_h2c_trace(rx,"startup-drained"))return "h2c-trace";
-    bool restored=bu_write(d,BU_CR,1,BU_RX_CR) && bu_rx_cr_verified(d,BU_RX_CR);
+    bool restored=preserve?bu_rx_cr_verified(d,command_cr):
+        bu_write(d,BU_CR,1,BU_RX_CR) && bu_rx_cr_verified(d,BU_RX_CR);
+    if(preserve)
+        console_printf("rtl8822bu-dma-preserve: command_cr=%x verified=%u\n",
+            (uint64_t)command_cr,(uint64_t)restored);
     console_printf("rtl8822bu-h2c: result=%s rx_only_restored=%u\n",
-        failure?failure:!control_ok?"early-control":restored?"ready":"restore",(uint64_t)restored);
+        failure?failure:!control_ok?"early-control":restored?"ready":"restore",(uint64_t)(restored && !preserve));
     if(failure || !restored)return "firmware-command";
     return control_ok?NULL:"early-control";
 }
@@ -695,19 +737,23 @@ static const char *bu_h2c_initialize(struct bu_upload *up,struct bu_rx *rx) {
 static const char *bu_receive(struct bu_upload *up,struct bu_rx *rx) {
     struct xhci_device *d=up->device;
     enum bu_station_cut cut=rx->station?rx->station->cut:BU_CUT_NONE;
+    bool trace=bu_rx_trace_dma(cut);
+    bool preserve=bu_rx_preserve_dma(rx);
+    uint32_t command_cr=preserve?BU_RX_DMA_CR:BU_H2C_CR;
     if(rx->failed)return "rx-startup-event";
     if(!bu_tune(up,161) || !bu_rx_baseband(d) || !bu_tune(up,10))return "channel";
-    const char *failure=rx->failed?"rx-startup-event":bu_rx_admit(d);
-    if(!failure)failure=bu_h2c_initialize(up,rx);
+    const char *failure=rx->failed?"rx-startup-event":bu_rx_admit(d,command_cr);
+    if(!failure)failure=bu_h2c_initialize(up,rx,command_cr);
     if(!failure && cut==BU_CUT_RX_ONLY)return bu_station_probe(up,rx,"rx-only",BU_RX_CR,0xff);
-    if(!failure && cut==BU_CUT_DMA && !bu_h2c_trace(rx,"rx-only"))return "h2c-trace";
+    if(!failure && trace && !bu_h2c_trace(rx,preserve?"dma-held":"rx-only"))return "h2c-trace";
     if(!failure && !bu_rx_enable_security(up,rx,&rx->security))failure="rx-security";
     if(!failure && cut==BU_CUT_SECURITY)return bu_station_probe(up,rx,"security",BU_RX_CR,0xff);
-    if(!failure && cut==BU_CUT_DMA && !bu_h2c_trace(rx,"security"))return "h2c-trace";
+    if(!failure && trace && !bu_h2c_trace(rx,"security"))return "h2c-trace";
     if(!failure && !bu_rx_prepare_dma(up,rx,&rx->security))failure="rx-dma-enable";
-    if(!failure && cut==BU_CUT_DMA) {
+    if(!failure && trace) {
         if(!bu_h2c_trace(rx,"dma"))return "h2c-trace";
-        return bu_station_probe(up,rx,"dma",BU_RX_DMA_CR,0xff);
+        const char *phase=cut==BU_CUT_DMA_BITS?"dma-bits":preserve?"dma-preserve":"dma";
+        return bu_station_probe(up,rx,phase,BU_RX_DMA_CR,0xff);
     }
     if(!failure && !bu_rx_fifo_control(d,&rx->fifo))failure="rx-fifo-control";
     if(!failure && cut==BU_CUT_FIFO)return bu_station_probe(up,rx,"fifo",BU_RX_DMA_CR,0xff);

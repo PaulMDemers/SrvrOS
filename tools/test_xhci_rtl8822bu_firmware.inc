@@ -26,6 +26,8 @@ enum bu_firmware_fault {
     BU_STA_CUT_GRANT,BU_STA_CUT_UNPAUSE,
     BU_STA_CUT_PENDING,BU_STA_CUT_UNDRAINED,BU_STA_CUT_NO_BEACON,
     BU_STA_TRACE_RESTORE,BU_STA_TRACE_SECURITY,BU_STA_TRACE_DMA,BU_STA_TRACE_INVALID,
+    BU_STA_BITS_OK,BU_STA_BITS_RESET0,BU_STA_BITS_RESET2,BU_STA_BITS_RESET5,
+    BU_STA_PRESERVE_OK,BU_STA_PRESERVE_PENDING,
 };
 
 static struct {
@@ -59,6 +61,22 @@ static uint32_t bu_model_read(unsigned reg,unsigned width) {
     uint32_t value=0;
     for(unsigned i=0;i<width;i++)value|=(uint32_t)bu_model.reg[reg+i]<<(8*i);
     return value;
+}
+static unsigned bu_model_command_cr(void) {
+    return bu_model.cut==BU_CUT_DMA_PRESERVE?0xbf:0x9f;
+}
+static bool bu_model_cut_pending(void) {
+    return bu_model.fault==BU_STA_CUT_PENDING || bu_model.fault==BU_STA_PRESERVE_PENDING;
+}
+static bool bu_model_trace_rebased(unsigned phase) {
+    enum bu_firmware_fault fault=bu_model.fault;
+    if(fault>=BU_STA_TRACE_RESTORE && fault<=BU_STA_TRACE_DMA)
+        return phase>=1u+(unsigned)(fault-BU_STA_TRACE_RESTORE);
+    return fault>=BU_STA_BITS_RESET0 && fault<=BU_STA_BITS_RESET5 &&
+        phase>=3u+(unsigned)(fault-BU_STA_BITS_RESET0);
+}
+static unsigned bu_model_trace_count(void) {
+    return bu_model.cut==BU_CUT_DMA_BITS?7:bu_rx_trace_dma(bu_model.cut)?4:0;
 }
 static bool bu_model_cold_board(void) {
     return bu_model.fault==BU_FW_COLD_LATCH || bu_model.fault>=BU_BOARD_OK;
@@ -134,7 +152,7 @@ static void bu_model_command(struct xhci_device *d) {
     xhci.event_ring[xhci.event_dequeue]=(struct xhci_trb){.parameter_low=(uint32_t)pointer,
         .parameter_high=pointer>>32,.status=1u<<24,.control=(33u<<10)|(4u<<24)|xhci.event_cycle};
     if(type==XHCI_TRB_TYPE_STOP_ENDPOINT && ((command->control>>16)&31)==BU_OUT_DCI &&
-       bu_model.fault==BU_STA_CUT_PENDING) {
+       bu_model_cut_pending()) {
         assert(d->bulk_pending && d->bulk_dci==BU_OUT_DCI);
         unsigned next=xhci.event_dequeue+1;
         struct xhci_trb completed=xhci.event_ring[xhci.event_dequeue];
@@ -206,23 +224,24 @@ static void bu_model_h2c(struct xhci_device *d) {
     uint32_t wp=bu_model_read(BU_H2C_WP,4);
     if(seq==2) {
         assert(bu_rx_owner && bu_rx_owner->posted-bu_rx_owner->completed==4);
-        enum bu_station_cut cut=bu_model.cut;
+        enum bu_station_cut cut=bu_model.cut>=BU_CUT_DMA_BITS?BU_CUT_DMA:bu_model.cut;
         unsigned cr=!cut?0x9f:cut<BU_CUT_DMA?0x9a:cut<BU_CUT_SCAN_ENABLE?0xbf:0xff;
         uint32_t grant=cut<BU_CUT_SCAN_ENABLE?0xdf03:cut<BU_CUT_GRANT?0xdd03:0x7703;
         assert(bu_model_read(BU_CR,1)==cr && bu_model.rf_grant==grant);
         assert(bu_model_read(BU_TXPAUSE,1)==(cut==BU_CUT_UNPAUSE?0:0xff));
         assert(bu_model.rx_samples==(cut>=BU_CUT_BEACON?20u:0u));
         assert(bu_model.rx_security_written==(cut>=BU_CUT_SECURITY));
-        assert(bu_model.rx_dma_written==(cut>=BU_CUT_DMA));
+        assert(bu_model.rx_dma_written==(cut>=BU_CUT_DMA && bu_model.cut!=BU_CUT_DMA_PRESERVE));
         assert(bu_model.rx_fifo_writes==(cut>=BU_CUT_FIFO?3u:0u));
         assert(bu_model.rf_scan_enables==(cut>=BU_CUT_SCAN_ENABLE));
         assert(bu_model_read(BU_STA_MAC,4)==(cut>=BU_CUT_MAC?rtl_cu_le32(hs_spa):0));
         assert(bu_model_read(BU_STA_BSSID,4)==(cut>=BU_CUT_BSSID?rtl_cu_le32(hs_aa):0));
-        uint32_t expected=bu_model.fault>=BU_STA_TRACE_RESTORE?BU_H2C_START:BU_H2C_START+64;
+        uint32_t expected=BU_H2C_START+(bu_model_trace_rebased(6)?0:64);
         assert(d->bulk_trb==bu_model.ring-1+42*sizeof(struct xhci_trb) && wp==expected);
         assert(bu_model_read(BU_H2C_RP,4)==wp);
     } else {
-        assert(bu_model.rx_posts==4 && bu_model_read(BU_CR,1)==0x9f && bu_model_read(BU_TXPAUSE,1)==0xff);
+        assert(bu_model.rx_posts==4 && bu_model_read(BU_CR,1)==bu_model_command_cr() &&
+            bu_model_read(BU_TXPAUSE,1)==0xff);
     }
     assert(bu_model.h2c_status_writes==1 && bu_model.h2c_status_reads==2 &&
            bu_model_read(BU_H2C_INFO,1)==0x09 && bu_model_read(BU_H2C_TAIL,4)==0x3fe00);
@@ -232,7 +251,7 @@ static void bu_model_h2c(struct xhci_device *d) {
     assert(trb->status==80 && trb->control==0x421 && (phys&0xffff)+80<=0x10000);
     assert(!memcmp((const void *)(uintptr_t)phys,expected[seq],sizeof expected[seq]));
     if(bu_model.fault==BU_H2C_OUT_MISSING ||
-       (seq==2 && (bu_model.fault==BU_STA_CONTROL_PENDING || bu_model.fault==BU_STA_CUT_PENDING))) {
+       (seq==2 && (bu_model.fault==BU_STA_CONTROL_PENDING || bu_model_cut_pending()))) {
         test_time_step=10000;
         return;
     }
@@ -258,7 +277,7 @@ static void bu_model_h2c(struct xhci_device *d) {
 static void bu_model_out_log(const char *fmt) {
     if(strstr(fmt,"rtl8822bu-h2c-drain:"))bu_model.startup_drained=true;
     if(strstr(fmt,"rtl8822bu-h2c-trace:")) {
-        assert(bu_model.cut==BU_CUT_DMA && bu_model.trace_reads==2*(bu_model.trace_logs+1));
+        assert(bu_model.trace_logs<bu_model_trace_count() && bu_model.trace_reads==2*(bu_model.trace_logs+1));
         bu_model.trace_logs++;
     }
     if(strstr(fmt,"rtl8822bu-station-cut:"))bu_model.cut_logs++;
@@ -276,6 +295,7 @@ static void bu_model_control(void) {
     assert(strict_control.device==d);
     const struct xhci_trb *setup=(const void *)(uintptr_t)strict_control.setup;
     unsigned reg=setup->parameter_low>>16,width=setup->parameter_high>>16;
+    unsigned security_cr=bu_model.cut==BU_CUT_DMA_PRESERVE?0x06bf:0x069a;
     bool in=strict_control.data_in;
     bool closing=false;
     assert((setup->parameter_low&0xffff)==(in?0x05c0:0x0540) && !(setup->parameter_high&0xffff));
@@ -285,13 +305,15 @@ static void bu_model_control(void) {
         bu_model.echo_expected=false;bu_model.echoes++;
     } else if(in) {
         unsigned cr=bu_model_read(BU_CR,1);
-        if(bu_model.cut==BU_CUT_DMA && bu_model.startup_drained && bu_model.trace_logs<4 &&
+        if(bu_model.startup_drained && bu_model.trace_logs<bu_model_trace_count() &&
            (reg==BU_H2C_WP || reg==BU_H2C_RP)) {
-            static const uint16_t expected_cr[]={0x049f,0x049a,0x069a,0x06bf};
+            static const uint16_t dma_cr[]={0x049f,0x049a,0x069a,0x06bf};
+            static const uint16_t split_cr[]={0x049f,0x049a,0x069a,0x069b,0x069f,0x06bf,0x06bf};
+            static const uint16_t preserve_cr[]={0x04bf,0x04bf,0x06bf,0x06bf};
+            const uint16_t *expected_cr=bu_model.cut==BU_CUT_DMA_BITS?split_cr:
+                bu_model.cut==BU_CUT_DMA_PRESERVE?preserve_cr:dma_cr;
             unsigned phase=bu_model.trace_logs;
-            uint32_t expected=BU_H2C_START+64;
-            if(bu_model.fault>=BU_STA_TRACE_RESTORE && bu_model.fault<=BU_STA_TRACE_DMA &&
-               phase>=1u+(unsigned)(bu_model.fault-BU_STA_TRACE_RESTORE))expected=BU_H2C_START;
+            uint32_t expected=BU_H2C_START+(bu_model_trace_rebased(phase)?0:64);
             if(bu_model.fault==BU_STA_TRACE_INVALID && phase==3)expected=BU_H2C_END;
             assert(width==4 && reg==(bu_model.trace_reads++%2?BU_H2C_RP:BU_H2C_WP));
             assert(bu_model_read(reg,4)==expected && bu_model_read(BU_CR,2)==expected_cr[phase]);
@@ -305,7 +327,7 @@ static void bu_model_control(void) {
             bu_model_store(BU_H2C_RP,4,cursor);
         }
         if(reg==BU_H2C_STATUS) {
-            assert(cr==0x9f && width==4 && bu_model_read(BU_TXPAUSE,1)==0xff);
+            assert(cr==bu_model_command_cr() && width==4 && bu_model_read(BU_TXPAUSE,1)==0xff);
             bu_model.h2c_status_reads++;
             bu_model_store(reg,width,0xeaeaeaea);
         }
@@ -389,7 +411,10 @@ static void bu_model_control(void) {
             unsigned previous=bu_model_read(BU_CR,1);
             bool rebase=(bu_model.fault==BU_STA_TRACE_RESTORE && width==1 && value==0x9a) ||
                 (bu_model.fault==BU_STA_TRACE_SECURITY && width==2 && value==0x069a) ||
-                (bu_model.fault>=BU_STA_TRACE_DMA && width==1 && value==0xbf);
+                ((bu_model.fault==BU_STA_TRACE_DMA || bu_model.fault==BU_STA_TRACE_INVALID) && width==1 && value==0xbf) ||
+                (bu_model.fault==BU_STA_BITS_RESET0 && width==1 && previous==0x9a && value==0x9b) ||
+                (bu_model.fault==BU_STA_BITS_RESET2 && width==1 && previous==0x9b && value==0x9f) ||
+                (bu_model.fault==BU_STA_BITS_RESET5 && width==1 && previous==0x9f && value==0xbf);
             if(rebase) {
                 uint32_t cursor=bu_model.fault==BU_STA_TRACE_INVALID?BU_H2C_END:BU_H2C_START;
                 bu_model_store(BU_H2C_WP,4,cursor);
@@ -398,22 +423,26 @@ static void bu_model_control(void) {
             if(width==2) {
                 assert(!bu_model.rx_security_written && bu_model.h2c_posts==
                     (bu_model.fault>=BU_STA_OK && !bu_model.cut?3u:2u) &&
-                    bu_model_read(BU_CR,2)==0x049a && value==0x069a && bu_model_read(BU_TXPAUSE,1)==0xff &&
+                    bu_model.cut!=BU_CUT_DMA_PRESERVE && bu_model_read(BU_CR,2)==0x049a && value==0x069a &&
+                    bu_model_read(BU_TXPAUSE,1)==0xff &&
                     !bu_model.rx_samples && bu_model.rx_posts==4 && bu_rx_owner);
                 bu_model.rx_security_written=true;
+            } else if(value==bu_model_command_cr() && previous==0) {
+                assert(bu_model.rx_queue_mapped && !bu_model.rx_page_writes &&
+                    bu_model_read(BU_TXPAUSE,1)==0xff && !bu_model.h2c_setup && bu_model.rx_posts==4);
+            } else if(bu_model.cut==BU_CUT_DMA_BITS && (value==0x9b || value==0x9f)) {
+                assert(bu_model.rx_security_rcr_reloaded && (previous^value)==(value==0x9b?1u:4u));
             } else if(value==0xbf) {
+                unsigned low=bu_model.cut==BU_CUT_DMA_BITS?0x9f:0x9a;
                 assert(!bu_model.rx_dma_written && bu_model.rx_security_rcr_reloaded &&
-                    bu_model_read(BU_CR,2)==0x069a && bu_model_read(BU_RX_SECCFG,2)==0x31cf &&
+                    bu_model_read(BU_CR,2)==(0x0600|low) && bu_model_read(BU_RX_SECCFG,2)==0x31cf &&
                     bu_model_read(BU_TXPAUSE,1)==0xff && !bu_model.rx_samples &&
-                    bu_model.rx_posts==4 && bu_rx_owner);
+                    bu_model.rx_posts==4 && bu_rx_owner && bu_model.cut!=BU_CUT_DMA_PRESERVE);
                 bu_model.rx_dma_written=true;
             } else if(value==0xff) {
                 assert(previous==0xbf && bu_model.rx_fifo_writes==3 && bu_model.rf_grant_writes==1 &&
                     bu_model.rf_grant==0xdd03 && bu_model_read(BU_TXPAUSE,1)==0xff &&
                     bu_model.rx_posts==4 && !bu_model.rf_scan_enables++);
-            } else if(value==0x9f) {
-                assert(previous==0 && bu_model.rx_queue_mapped && !bu_model.rx_page_writes &&
-                    bu_model_read(BU_TXPAUSE,1)==0xff && !bu_model.h2c_setup && bu_model.rx_posts==4);
             } else if(value==0x9a && previous==0x9f) {
                 assert(bu_model.h2c_setup==6 && bu_model.rx_posts==4);
                 if(bu_model.fault==BU_H2C_RESTORE_DRIFT)value=0x9f;
@@ -437,7 +466,7 @@ static void bu_model_control(void) {
             unsigned i=bu_model.rx_security_policy_writes++;
             assert(i<2 && width==2 && bu_model.rx_security_written);
             if(!i) {
-                assert(value==0x31cf && bu_model_read(BU_CR,2)==0x069a &&
+                assert(value==0x31cf && bu_model_read(BU_CR,2)==security_cr &&
                       bu_model_read(BU_TXPAUSE,1)==0xff && !bu_model.rx_security_rcr_reloaded);
                 if(bu_model.fault==BU_RX_SEC_SETUP_DRIFT)value=0x3100;
             } else {
@@ -446,15 +475,20 @@ static void bu_model_control(void) {
                 if(bu_model.fault==BU_RX_SEC_RESTORE_DRIFT)value=0x31cf;
             }
         }
-        if(reg==BU_CR+1 && bu_model.rx_security_written && !bu_model.rx_security_cr_restored) {
+        if(reg==BU_CR+1 && bu_model.cut==BU_CUT_DMA_PRESERVE && bu_model.h2c_posts==2 &&
+           !bu_model.rx_security_written) {
+            assert(width==1 && value==6 && bu_model_read(BU_CR,2)==0x04bf);
+            assert(bu_model_read(BU_TXPAUSE,1)==0xff && bu_rx_owner && bu_model.rx_posts==4);
+            bu_model.rx_security_written=true;
+        } else if(reg==BU_CR+1 && bu_model.rx_security_written && !bu_model.rx_security_cr_restored) {
             assert(width==1 && value==4 && !bu_model_read(BU_CR,1) && bu_model.rx_stops==1);
             bu_model.rx_security_cr_restored=true;
         }
-        if(reg==BU_H2C_STATUS && bu_model_read(BU_CR,1)==0x9f) {
+        if(reg==BU_H2C_STATUS && bu_model_read(BU_CR,1)==bu_model_command_cr()) {
             assert(width==4 && value==0x80000000u && bu_model.rx_queue_mapped &&
                 !bu_model.rx_page_writes && !bu_model.h2c_status_writes++ && bu_model.h2c_status_reads==1);
         }
-        if(bu_model_read(BU_CR,1)==0x9f &&
+        if(bu_model_read(BU_CR,1)==bu_model_command_cr() &&
            (reg==0x244 || reg==0x24c || reg==0x248 || reg==0x254 || (reg==0x20d && (value&0x80)))) {
             static const unsigned registers[]={0x244,0x24c,0x248,0x254,0x254,0x20d};
             static const unsigned values[]={0x3fa00,0x3fa00,0x3fe00,0x09,0x0d,0x82};
@@ -472,14 +506,14 @@ static void bu_model_control(void) {
             assert(value==0xf5a0 && !bu_model_read(BU_CR,1) && !bu_model.rx_queue_mapped);
             bu_model.rx_queue_mapped=true;
         }
-        if(bu_rx_owner && bu_model_read(BU_CR,1)==0x9f && reg>=0x230 && reg<=0x240) {
+        if(bu_rx_owner && bu_model_read(BU_CR,1)==bu_model_command_cr() && reg>=0x230 && reg<=0x240) {
             static const unsigned pages[]={0x40,0x40,0x40,0,0x70b};
             unsigned i=bu_model.rx_page_writes++;
             assert(i<5 && reg==0x230+4*i && width==2 && value==pages[i]);
-            assert(bu_model_read(BU_CR,1)==0x9f && bu_model_read(0x10c,2)==0xf5a1 &&
+            assert(bu_model_read(BU_CR,1)==bu_model_command_cr() && bu_model_read(0x10c,2)==0xf5a1 &&
                    bu_model.h2c_status_writes==1 && bu_model.h2c_status_reads==2);
         }
-        if(bu_rx_owner && bu_model_read(BU_CR,1)==0x9f && reg==BU_RX_LLT && (value&1)) {
+        if(bu_rx_owner && bu_model_read(BU_CR,1)==bu_model_command_cr() && reg==BU_RX_LLT && (value&1)) {
             assert(width==1 && !bu_model.rx_llt_requested && bu_model.rx_page_writes==5 &&
                 bu_model_read(0x11c,4)==0x5eff && bu_model_read(0x20b,1)==3 && (bu_model_read(0x20d,1)&2));
             bu_model.rx_llt_requested=true;
@@ -487,9 +521,10 @@ static void bu_model_control(void) {
         }
         if(bu_rx_owner && reg==0x608 && bu_model.rx_security_written) {
             assert(width==4 && value==0xf410400e && bu_model.rx_security_policy_writes==1 &&
-                   bu_model_read(BU_CR,2)==0x069a && !bu_model.rx_security_rcr_reloaded);
+                   bu_model_read(BU_CR,2)==security_cr && !bu_model.rx_security_rcr_reloaded);
             bu_model.rx_security_rcr_reloaded=true;
-        } else if(bu_rx_owner && bu_model_read(BU_CR,1)==0x9f && reg==0x608) {
+        } else if(bu_rx_owner && !bu_model.rx_security_written &&
+                  bu_model_read(BU_CR,1)==bu_model_command_cr() && reg==0x608) {
             assert(width==4 && value==0xf410400e && bu_model.rx_llt_polls==1 && !(bu_model_read(BU_RX_LLT,1)&1) &&
                 bu_model_read(0x6a0,4)==0xffffffffu && bu_model_read(0x6a4,2)==0xffff &&
                 bu_model.h2c_setup==6 && bu_model_read(BU_H2C_INFO,1)==0x09);
@@ -830,7 +865,7 @@ static void test_rtl8822bu_firmware(const char *path,const char *phy_path,bool p
         assert(file && fread(phy,1,sizeof phy,file)==sizeof phy && fgetc(file)==EOF && !fclose(file));
         assert(bu_phy_profile_valid(phy,sizeof phy));
     }
-    for(enum bu_firmware_fault fault=BU_FW_OK;fault<=(passive?BU_STA_TRACE_INVALID:phy_path?BU_PHY_STUCK_RF:BU_BOARD_BAD_STOP);fault++) {
+    for(enum bu_firmware_fault fault=BU_FW_OK;fault<=(passive?BU_STA_PRESERVE_PENDING:phy_path?BU_PHY_STUCK_RF:BU_BOARD_BAD_STOP);fault++) {
         struct xhci_device *rtl=rtl_hub_fixture(),*d=&xhci.devices[3];
         d->device_bcd=0x0210;d->configuration_count=1;d->ep0_max_packet=64;
         uint8_t *command_memory;
@@ -885,23 +920,26 @@ static void test_rtl8822bu_firmware(const char *path,const char *phy_path,bool p
             if(fault>=BU_STA_CUT_RX_ONLY)
                 bu_model.cut=fault<=BU_STA_CUT_UNPAUSE?BU_CUT_RX_ONLY+fault-BU_STA_CUT_RX_ONLY:BU_CUT_BEACON;
             if(fault>=BU_STA_TRACE_RESTORE)bu_model.cut=BU_CUT_DMA;
+            if(fault>=BU_STA_BITS_OK)bu_model.cut=BU_CUT_DMA_BITS;
+            if(fault>=BU_STA_PRESERVE_OK)bu_model.cut=BU_CUT_DMA_PRESERVE;
             credential[52]=bu_model.cut;
             assert(xhci_rtl8822bu_capture_wpa2(image,sizeof image,phy,sizeof phy,credential,52+!!bu_model.cut,&safe)==
                 station_ok);
             assert(safe && !bu_rx_owner && !d->bulk_pending && bu_model.configure==3);
             if(bu_model.cut) {
                 bool attempted=fault!=BU_STA_CUT_NO_BEACON && fault!=BU_STA_TRACE_INVALID;
-                unsigned grant_writes=bu_model.cut>=BU_CUT_GRANT?3:bu_model.cut>=BU_CUT_SCAN_ENABLE?2:0;
+                unsigned grant_writes=bu_model_trace_count()?0:
+                    bu_model.cut>=BU_CUT_GRANT?3:bu_model.cut>=BU_CUT_SCAN_ENABLE?2:0;
                 assert(bu_model.cut_logs==(fault!=BU_STA_CUT_NO_BEACON) && bu_model.h2c_posts==2u+attempted);
-                assert(bu_model.trace_logs==(bu_model.cut==BU_CUT_DMA?4u:0u));
+                assert(bu_model.trace_logs==bu_model_trace_count());
                 assert(!bu_model.station_posts && bu_model.eapol_stop && bu_model.stop && bu_model.rx_stops);
                 assert(bu_model.rf_grant_writes==grant_writes && bu_model.rf_grant==0xdf03);
                 assert(!bu_model_read(BU_CR,1) && bu_model_read(BU_TXPAUSE,1)==0xff);
-                assert(bu_model.cursor==bu_model.ring+16*(attempted && fault!=BU_STA_CUT_PENDING?43:42));
-                if(fault==BU_STA_CUT_PENDING)
+                assert(bu_model.cursor==bu_model.ring+16*(attempted && !bu_model_cut_pending()?43:42));
+                if(bu_model_cut_pending())
                     assert(d->bulk_done && d->bulk_completion==26 && d->bulk_remaining==80);
-                if(attempted && fault!=BU_STA_CUT_PENDING) {
-                    unsigned advance=fault>=BU_STA_TRACE_RESTORE?32:96;
+                if(attempted && !bu_model_cut_pending()) {
+                    unsigned advance=bu_model_trace_rebased(6)?32:96;
                     assert(bu_model_read(BU_H2C_WP,4)==BU_H2C_START+advance);
                     assert(bu_model_read(BU_H2C_RP,4)==BU_H2C_START+(fault==BU_STA_CUT_UNDRAINED?64:advance));
                 }
@@ -1055,4 +1093,5 @@ static void test_rtl8822bu_firmware(const char *path,const char *phy_path,bool p
     if(passive)puts("rtl8822bu: PASS control USB timeout, undrained command, invalid and busy cursors, and endpoint retirement");
     if(passive)puts("rtl8822bu: PASS ten native station cutoffs, fixed control TRB, four 32 KiB RX, timeout stop, no beacon and drain failure");
     if(passive)puts("rtl8822bu: PASS read-only H2C pointer trace brackets restore, security and DMA re-enable, with invalid cursor refusal");
+    if(passive)puts("rtl8822bu: PASS isolated CR bit transitions and pre-armed DMA queue preservation, with control completion and timeout");
 }
