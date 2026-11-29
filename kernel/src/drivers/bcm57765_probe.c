@@ -5,6 +5,7 @@
 #include <srvros/net_device.h>
 #include <srvros/pci.h>
 #include <srvros/pmm.h>
+#include <srvros/pro81_network_s3.h>
 #include <srvros/scheduler.h>
 #include <srvros/timer.h>
 #include <srvros/vmm.h>

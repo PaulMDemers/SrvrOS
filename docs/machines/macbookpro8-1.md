@@ -1601,6 +1601,13 @@ matched their archives byte for byte, all existing files were preserved,
 the 323-file exFAT check passed, and Ubuntu returned with its RTC alarm
 restored.
 
+The Wi-Fi resume block starts at `fba13c5d` on integration baseline
+`69a88264`. The open graphics, login, shared-memory and export PRs do
+not touch the MacBook radio or its desktop lid path. Scope is the
+explicit BCM4331 lid trial, verified PCIe routing, D11/DMA retirement,
+fresh WPA2/DHCP and gateway checks, and a keyboard receipt after each
+wake. The trial uses the existing Demers2.4 assets and two flash reports.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a

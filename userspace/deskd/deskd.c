@@ -2422,7 +2422,8 @@ int main(int argc,char **argv) {
     int retina_screenshot=argc==2 && !strcmp(argv[1],"--retina-screenshot");
     int retina_trial=retina_screenshot || (argc==2 && !strcmp(argv[1],"--retina-trial"));
     int ehci_file_trial=argc==3 && !strcmp(argv[1],"--ehci-file-trial");
-    bool regular_lid_trial=argc==3 && !strcmp(argv[1],"--apps") && !strcmp(argv[2],"--pro81-lid-checklist");
+    bool wifi_lid_trial=argc==3 && !strcmp(argv[1],"--apps") && !strcmp(argv[2],"--pro81-lid-wifi-checklist");
+    bool regular_lid_trial=wifi_lid_trial || (argc==3 && !strcmp(argv[1],"--apps") && !strcmp(argv[2],"--pro81-lid-checklist"));
     bool ehci_lid_trial=regular_lid_trial || (argc==2 && !strcmp(argv[1],"--ehci-desktop-lid-trial"));
     bool ordinary_lid_poll=argc==1 || (argc==2 && !strcmp(argv[1],"--apps"));
     bool ehci_gesture_trial=argc==2 && !strcmp(argv[1],"--ehci-gesture-trial");
@@ -2639,6 +2640,7 @@ int main(int argc,char **argv) {
     bool ehci_find_open=false,ehci_keyboard=false;
     bool ehci_lid_resumed=false;
     unsigned lid_cycles=0;
+    unsigned lid_keyboard_wakes=0;
     uint64_t ehci_lid_next=0;
     bool ehci_wifi_exit=false;
     uint64_t drag_identity=0,resize_identity=0;
@@ -3151,9 +3153,13 @@ int main(int argc,char **argv) {
                     } else if(key.usage==SRV_KEY_ESCAPE) {
                         ehci_find_open=false;
                     } else if(ehci_find_open && (desk_edit_key(&ehci_query_edit,&key)&DESK_WIDGET_CHANGED) &&
-                              strcmp(ehci_query.data,ehci_expected)==0) {
+                              strcmp(ehci_query.data,wifi_lid_trial && lid_cycles==1?"Ehci-41":ehci_expected)==0) {
                         ehci_keyboard=true;
                         desk_log("ehci-desktop-ui: keyboard-checklist=matched\n");
+                        if(wifi_lid_trial && lid_cycles>=1 && lid_cycles<=2) {
+                            lid_keyboard_wakes|=1u<<(lid_cycles-1);
+                            desk_log("bcm4331-lid-ui: keyboard_wake=%u matched=1\n",lid_cycles);
+                        }
                     }
                 }
             }
@@ -3487,7 +3493,10 @@ int main(int argc,char **argv) {
                 ehci_axes=ehci_zoom_clicks=ehci_pointer_exit=0;
                 desk_text_buffer_set(&ehci_query,"",0);
                 ehci_find_open=ehci_keyboard=false;
-                if(regular_lid_trial && lid_cycles==1)
+                if(wifi_lid_trial)
+                    strcpy(s.scene.notice,lid_cycles==1?"Awake. Test Find with Ehci-41 and let Wi-Fi reconnect.":
+                        "Awake. Test Find with Ehci-42 and let Wi-Fi reconnect.");
+                else if(regular_lid_trial && lid_cycles==1)
                     strcpy(s.scene.notice,"Awake. Close and reopen the lid once more before testing the inputs.");
                 else strcpy(s.scene.notice,"Awake. Follow the checklist. In Find, type EhciX, erase X, then type -42.");
                 desk_damage_add(&s.damage,(struct desk_rect){0,0,canvas.width,canvas.height});
@@ -3990,6 +3999,7 @@ int main(int argc,char **argv) {
             if(lid_cycles<2)failed=1;
             desk_log("ehci-desktop-lid-ui: regular_cycles=%u\n",lid_cycles);
         }
+        if(wifi_lid_trial && lid_keyboard_wakes!=3)failed=1;
         if(ehci_gesture_trial) {
             if(ehci_scroll_directions!=3 || ehci_drags<2)failed=1;
             desk_log("ehci-gesture-ui: scroll_directions=%u drags=%u\n",ehci_scroll_directions,ehci_drags);

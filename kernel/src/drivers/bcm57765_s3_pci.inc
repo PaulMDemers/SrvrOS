@@ -19,10 +19,10 @@ static struct {
         uint32_t routing[sizeof wired_s3_route_registers];
         uint16_t io, command;
     } ports[2];
-    const struct pci_device *sdxc, *wifi;
-    uint32_t ethernet_bars[4];
-    uint32_t ethernet_host_control;
-    uint16_t ethernet_command;
+    const struct pci_device *ethernet, *sdxc, *wifi, *active;
+    uint32_t bars[4];
+    uint16_t command;
+    unsigned bar_count;
 } wired_s3_pci;
 
 static bool wired_s3_port_link(const struct pci_device *p) {
@@ -35,9 +35,9 @@ static bool wired_s3_port_link(const struct pci_device *p) {
         !(pci_read_config16(p, S3_PCI_BRIDGE_CONTROL) & S3_PCI_SECONDARY_RESET);
 }
 
-static bool wired_s3_pci_save(const struct bcm_packet *nic) {
+static bool network_s3_pci_save(const struct pci_device *active) {
     wired_s3_pci.ports[0].pci = wired_s3_pci.ports[1].pci = NULL;
-    wired_s3_pci.sdxc = wired_s3_pci.wifi = NULL;
+    wired_s3_pci.ethernet = wired_s3_pci.sdxc = wired_s3_pci.wifi = wired_s3_pci.active = NULL;
     for (uint64_t i = 0; i < pci_device_count(); i++) {
         const struct pci_device *p = pci_device_at(i);
         if (!p->bus && p->device == 28 && p->function <= 1 && p->vendor_id == 0x8086 &&
@@ -45,14 +45,16 @@ static bool wired_s3_pci_save(const struct bcm_packet *nic) {
             p->subclass == 4 && (p->header_type & 0x7f) == 1)
             wired_s3_pci.ports[p->function].pci = p;
         if (p->bus != 2 && p->bus != 3) continue;
-        if (p == nic->pci) continue;
-        if (p->bus == 2 && !p->device && p->function == 1 &&
+        if (p->bus == 2 && !p->device && !p->function &&
+            pci_read_config32(p, 0) == 0x16b414e4u) wired_s3_pci.ethernet = p;
+        else if (p->bus == 2 && !p->device && p->function == 1 &&
             pci_read_config32(p, 0) == 0x16bc14e4u) wired_s3_pci.sdxc = p;
         else if (p->bus == 3 && !p->device && !p->function &&
             pci_read_config32(p, 0) == 0x433114e4u) wired_s3_pci.wifi = p;
         else return false;
     }
-    if (!wired_s3_pci.sdxc || !wired_s3_pci.wifi) return false;
+    if (!wired_s3_pci.ethernet || !wired_s3_pci.sdxc || !wired_s3_pci.wifi ||
+        (active != wired_s3_pci.ethernet && active != wired_s3_pci.wifi)) return false;
     for (unsigned i = 0; i < 2; i++) {
         struct wired_s3_port *port = &wired_s3_pci.ports[i];
         const struct pci_device *p = port->pci;
@@ -65,14 +67,15 @@ static bool wired_s3_pci_save(const struct bcm_packet *nic) {
             (port->routing[0] & 0xffffffu) != 0x010100u * (i + 2)) return false;
     }
 
-    wired_s3_pci.ethernet_command = pci_read_config16(nic->pci, PCI_COMMAND);
-    wired_s3_pci.ethernet_host_control = pci_read_config32(nic->pci, HOST_CONTROL);
-    for (unsigned i = 0; i < 4; i++)
-        wired_s3_pci.ethernet_bars[i] = pci_read_config32(nic->pci, 0x10 + 4 * i);
-    return wired_s3_pci.ethernet_host_control != UINT32_MAX && (wired_s3_pci.ethernet_host_control & IRQ_MASK) &&
-        (wired_s3_pci.ethernet_command & (PCI_MEMORY | PCI_BUS_MASTER)) == PCI_MEMORY &&
-        wired_s3_pci.ethernet_bars[0] == (nic->bar | 0xcu) && !wired_s3_pci.ethernet_bars[1] &&
-        wired_s3_pci.ethernet_bars[2] == ((nic->bar + 0x10000u) | 0xcu) && !wired_s3_pci.ethernet_bars[3];
+    wired_s3_pci.command = pci_read_config16(active, PCI_COMMAND);
+    if ((wired_s3_pci.command & (PCI_MEMORY | PCI_BUS_MASTER)) != PCI_MEMORY) return false;
+    wired_s3_pci.bar_count = active == wired_s3_pci.ethernet ? 4 : 2;
+    for (unsigned i = 0; i < wired_s3_pci.bar_count; i++) {
+        wired_s3_pci.bars[i] = pci_read_config32(active, 0x10 + 4 * i);
+        if (wired_s3_pci.bars[i] != active->bar[i]) return false;
+    }
+    wired_s3_pci.active = active;
+    return true;
 }
 
 static bool wired_s3_set_command(const struct pci_device *p, uint16_t command) {
@@ -103,7 +106,8 @@ static bool wired_s3_fence_endpoint(const struct pci_device *p, uint32_t id, uin
     return status != UINT16_MAX && !(status & PCI_EXP_PENDING);
 }
 
-static bool wired_s3_pci_restore(const struct bcm_packet *nic) {
+static bool network_s3_pci_restore(const struct pci_device *active) {
+    if (!active || active != wired_s3_pci.active) return false;
     struct wired_s3_port *ports = wired_s3_pci.ports;
     for (unsigned i = 0; i < 2; i++) {
         const struct pci_device *p = ports[i].pci;
@@ -113,29 +117,38 @@ static bool wired_s3_pci_restore(const struct bcm_packet *nic) {
         if ((command && command != ports[i].command) || (buses && buses != ports[i].routing[0])) return false;
     }
 
-    const struct pci_device *p = nic->pci;
     bool routed = wired_s3_set_command(ports[0].pci, 0) && wired_s3_set_command(ports[1].pci, 0) &&
         wired_s3_restore_port(&ports[0]) && wired_s3_restore_port(&ports[1]);
-    bool fenced = routed && wired_s3_fence_endpoint(p, 0x16b414e4u, 0xac) &&
+    bool fenced = routed && wired_s3_fence_endpoint(wired_s3_pci.ethernet, 0x16b414e4u, 0xac) &&
         wired_s3_fence_endpoint(wired_s3_pci.sdxc, 0x16bc14e4u, 0xac) &&
         wired_s3_fence_endpoint(wired_s3_pci.wifi, 0x433114e4u, 0xd0);
     bool bars = fenced;
     if (fenced) {
-        for (unsigned i = 0; i < 4; i++) {
+        for (unsigned i = 0; i < wired_s3_pci.bar_count; i++) {
             uint8_t reg = 0x10 + 4 * i;
-            if (pci_read_config32(p, reg) != wired_s3_pci.ethernet_bars[i])
-                pci_write_config32(p, reg, wired_s3_pci.ethernet_bars[i]);
-            bars = (pci_read_config32(p, reg) == wired_s3_pci.ethernet_bars[i]) && bars;
+            if (pci_read_config32(active, reg) != wired_s3_pci.bars[i])
+                pci_write_config32(active, reg, wired_s3_pci.bars[i]);
+            bars = (pci_read_config32(active, reg) == wired_s3_pci.bars[i]) && bars;
         }
     }
-    bool restored = bars && wired_s3_set_command(p, wired_s3_pci.ethernet_command) &&
+    bool restored = bars && wired_s3_set_command(active, wired_s3_pci.command) &&
         wired_s3_set_command(ports[0].pci, ports[0].command) && wired_s3_set_command(ports[1].pci, ports[1].command);
     if (!restored) {
         /* Keep both downstream paths blocked if any readback failed. */
         (void)wired_s3_set_command(ports[0].pci, 0);
         (void)wired_s3_set_command(ports[1].pci, 0);
     }
-    console_printf("pro81-network-pci: routing_restored=%u children_fenced=%u ethernet_bars=%u\n",
-        (uint64_t)restored, (uint64_t)fenced, (uint64_t)bars);
+    console_printf("pro81-network-pci: routing_restored=%u children_fenced=%u %s_bars=%u\n",
+        (uint64_t)restored, (uint64_t)fenced, active == wired_s3_pci.ethernet ? "ethernet" : "wifi", (uint64_t)bars);
     return restored;
+}
+
+bool pro81_network_s3_save(const struct pci_device *active) {
+    return scheduler_s3_parked() && vmm_kernel_root_current(vmm_kernel_address_space()) &&
+        network_s3_pci_save(active);
+}
+
+bool pro81_network_s3_restore(const struct pci_device *active) {
+    return scheduler_s3_parked() && vmm_kernel_root_current(vmm_kernel_address_space()) &&
+        network_s3_pci_restore(active);
 }

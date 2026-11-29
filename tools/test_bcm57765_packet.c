@@ -11,9 +11,9 @@ void console_printf(const char *format, ...) {
 static const struct pci_device devices[] = {
     {.device=28, .vendor_id=0x8086, .device_id=0x1c10, .class_code=6, .subclass=4, .header_type=1},
     {.device=28, .function=1, .vendor_id=0x8086, .device_id=0x1c12, .class_code=6, .subclass=4, .header_type=1},
-    {.bus=2, .vendor_id=0x14e4, .device_id=0x16b4},
+    {.bus=2, .vendor_id=0x14e4, .device_id=0x16b4, .bar={0xa040000c,0,0xa041000c}},
     {.bus=2, .function=1, .vendor_id=0x14e4, .device_id=0x16bc},
-    {.bus=3, .vendor_id=0x14e4, .device_id=0x4331},
+    {.bus=3, .vendor_id=0x14e4, .device_id=0x4331, .bar={0xa0600004}},
 };
 static uint32_t pci_config[sizeof devices / sizeof devices[0]][64];
 static unsigned pci_writes;
@@ -42,7 +42,7 @@ void pci_write_config32(const struct pci_device *p, uint8_t offset, uint32_t val
         assert(!(pci_config[2][1] & PCI_BUS_MASTER) && !(value & 1));
     } else {
         assert((pci_config[0][1] & 7) == 0 && (pci_config[1][1] & 7) == 0);
-        if (p->bus) assert(p == &devices[2] && (pci_config[2][1] & 7) == 0);
+        if (p->bus) assert((p == &devices[2] || p == &devices[4]) && (pci_config[p - devices][1] & 7) == 0);
     }
     pci_writes++;
     pci_config[p - devices][offset / 4] = value;
@@ -94,22 +94,35 @@ static void test_s3_routing(void) {
     pci_config[2][0xac / 4] = pci_config[3][0xac / 4] = pci_config[4][0xd0 / 4] = 0x10;
     const struct bcm_packet nic = {.pci=&devices[2], .bar=0xa0400000};
     for (unsigned wake = 0; wake < 2; wake++) {
-        assert(wired_s3_pci_save(&nic));
+        assert(network_s3_pci_save(nic.pci));
+        uint32_t host = pci_read_config32(nic.pci, HOST_CONTROL);
         s3_test_reset_routing();
         assert(pci_read_config32(nic.pci, 0) == UINT32_MAX);
-        assert(wired_s3_pci_restore(&nic));
+        assert(network_s3_pci_restore(nic.pci));
         assert(pci_config[0][1] == 7 && pci_config[1][1] == 7 && pci_config[2][1] == 0x402);
         assert(pci_config[2][0x10 / 4] == 0xa040000c && pci_config[2][0x18 / 4] == 0xa041000c);
-        assert(packet_restore_host_control(nic.pci, wired_s3_pci.ethernet_host_control));
+        assert(packet_restore_host_control(nic.pci, host));
         assert(pci_config[2][HOST_CONTROL / 4] == 0x405802ba);
     }
+    pci_config[4][1] = PCI_MEMORY;
+    pci_config[4][0x10 / 4] = 0xa0600004;
+    assert(network_s3_pci_save(&devices[4]));
+    s3_test_reset_routing();
+    pci_config[4][0x10 / 4] = 4;
+    assert(network_s3_pci_restore(&devices[4]));
+    assert(pci_config[4][1] == PCI_MEMORY && pci_config[4][0x10 / 4] == 0xa0600004);
+    assert(!pci_config[2][1]);
+    pci_config[2][1] = 0x402;
+    pci_config[2][0x10 / 4] = 0xa040000c;
+    pci_config[2][0x18 / 4] = 0xa041000c;
+    assert(network_s3_pci_save(nic.pci));
     s3_test_reset_routing();
     fail_sdxc_fence = true;
-    assert(!wired_s3_pci_restore(&nic));
+    assert(!network_s3_pci_restore(nic.pci));
     assert(!pci_config[0][1] && !pci_config[1][1] && pci_config[2][0x10 / 4] == 0xc);
     pci_config[1][0x18 / 4] = 0x40400;
     unsigned prior_writes = pci_writes;
-    assert(!wired_s3_pci_restore(&nic) && pci_writes == prior_writes);
+    assert(!network_s3_pci_restore(nic.pci) && pci_writes == prior_writes);
     assert(!packet_restore_host_control(nic.pci, UINT32_MAX) && pci_writes == prior_writes);
     puts("bcm57765-s3-pci: PASS two routing restores, downstream DMA fence before forwarding, failed fence and foreign route refusals");
 }

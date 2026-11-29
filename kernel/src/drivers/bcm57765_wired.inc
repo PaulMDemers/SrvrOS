@@ -8,6 +8,7 @@ static struct {
     uint64_t sample_due, dhcp_due, traffic_due, traffic_start;
     unsigned leases, losses, windows, attempts, replies;
     unsigned s3_wakes, s3_echoes;
+    uint32_t s3_host_control;
     uint16_t sequence;
     bool initial_carrier, leased, unsafe, running, failed;
     volatile bool stop, stopped;
@@ -236,23 +237,23 @@ bool bcm57765_wired_s3_quiesce(void) {
     else bcm_wired.unsafe = true;
     console_printf("bcm57765-lid: dma_quiet=%u bus_master_off=%u\n",
         (uint64_t)bcm_wired.s3_quiet, (uint64_t)fenced);
-    bool saved = bcm_wired.s3_quiet && wired_s3_pci_save(nic);
+    bcm_wired.s3_host_control = pci_read_config32(nic->pci, HOST_CONTROL);
+    bool saved = bcm_wired.s3_quiet && bcm_wired.s3_host_control != UINT32_MAX &&
+        (bcm_wired.s3_host_control & IRQ_MASK) && pro81_network_s3_save(nic->pci);
     console_printf("pro81-network-pci: routing_saved=%u\n", (uint64_t)saved);
     return saved;
 }
 
-void bcm57765_wired_s3_trace(const char *phase) {
-    if (!bcm_wired.s3_quiet || !scheduler_s3_parked() ||
-        !vmm_kernel_root_current(bcm_wired.nic.root)) return;
+void pro81_network_s3_trace(const char *phase) {
+    if (!wired_s3_pci.active || !scheduler_s3_parked() ||
+        !vmm_kernel_root_current(vmm_kernel_address_space())) return;
 
     for (uint64_t i = 0; i < pci_device_count(); i++) {
         const struct pci_device *p = pci_device_at(i);
         bool bridge = !p->bus && p->device == 28 && p->function <= 1 &&
             p->vendor_id == 0x8086 && p->device_id == (p->function ? 0x1c12 : 0x1c10) &&
             p->class_code == 6 && p->subclass == 4 && (p->header_type & 0x7f) == 1;
-        bool endpoint = p == bcm_wired.nic.pci ||
-            (p->bus == 2 && !p->device && p->function == 1 && p->vendor_id == 0x14e4 && p->device_id == 0x16bc) ||
-            (p->bus == 3 && !p->device && !p->function && p->vendor_id == 0x14e4 && p->device_id == 0x4331);
+        bool endpoint = p == wired_s3_pci.ethernet || p == wired_s3_pci.sdxc || p == wired_s3_pci.wifi;
         if (!bridge && !endpoint) continue;
 
         uint32_t id = pci_read_config32(p, 0);
@@ -290,7 +291,7 @@ static bool wired_s3_restart(struct bcm_packet *nic, bool woke) {
         command == UINT16_MAX || (command & (PCI_MEMORY | PCI_BUS_MASTER)) != PCI_MEMORY ||
         (pm & PM_STATE) || bar != (nic->bar | 0xcu) || pci_read_config32(device, 0x14) ||
         !packet_pci_idle(device)) return false;
-    if (woke && !packet_restore_host_control(device, wired_s3_pci.ethernet_host_control)) return false;
+    if (woke && !packet_restore_host_control(device, bcm_wired.s3_host_control)) return false;
     if (!packet_firmware_idle(nic)) return false;
     packet_init_ring_memory(nic);
     bcm_wired.s3_quiet = false;
@@ -303,9 +304,8 @@ static bool wired_s3_restart(struct bcm_packet *nic, bool woke) {
 
 bool bcm57765_wired_s3_resume(bool woke) {
     if (!bcm_wired.paused) return false;
-    bool routed = !woke || (bcm_wired.s3_quiet && scheduler_s3_parked() &&
-        vmm_kernel_root_current(bcm_wired.nic.root) && wired_s3_pci_restore(&bcm_wired.nic));
-    if (woke) bcm57765_wired_s3_trace("after-routing");
+    bool routed = !woke || (bcm_wired.s3_quiet && pro81_network_s3_restore(bcm_wired.nic.pci));
+    if (woke) pro81_network_s3_trace("after-routing");
     if (woke && !routed) console_write("bcm57765-lid: PCI routing recovery refused\n");
     bool worker = routed && !bcm_wired.unsafe && net_managed_worker_resume(&bcm_wired.provider);
     bool resumed = worker && (!bcm_wired.s3_quiet || wired_s3_restart(&bcm_wired.nic, woke));

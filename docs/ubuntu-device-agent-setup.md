@@ -1415,6 +1415,15 @@ Verify two worker parks, two DMA fences, two wake vectors, and
 gateway replies for wake counters 0, 1 and 2, each with a new lease.
 Check the input verdict, complete flash reports, and Ubuntu return.
 
+Stage `--ehci-s3-wifi UUID` with the pinned `--bcm4331-radio-profile`
+and private `--bcm4331-station-key` for the BCM4331 lid trial. Follow
+the on-screen waits and type the different Find text after each wake.
+Verify WPA2 association, DHCP ACK and all gateway replies in epochs
+1, 2 and 3, and the keyboard receipts for wakes 1 and 2. Match both
+lid reports on the flash drive. Archive the manifest and evidence,
+then retire the credential-bearing test payload and restore the
+credential-free recovery entry.
+
 ### MacBookPro8,1 SDXC host probe
 
 Stage with `--ehci-sdxc-probe UUID` after building the current kernel.

@@ -37,7 +37,6 @@ struct pci_device;
 const struct pci_device *bcm57765_wired_s3_device(void);
 bool bcm57765_wired_s3_pause(void);
 bool bcm57765_wired_s3_quiesce(void);
-void bcm57765_wired_s3_trace(const char *phase);
 bool bcm57765_wired_s3_resume(bool woke);
 bool bcm57765_wired_s3_verified(unsigned cycles);
 

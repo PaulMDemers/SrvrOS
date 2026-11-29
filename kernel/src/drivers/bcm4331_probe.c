@@ -239,11 +239,16 @@ static bool wait_d11_register(const volatile uint32_t *regs, unsigned offset, ui
 
 /* Clear the device's retained DMA and PSM state before uploading. Reuse the
  * captured warm 20 MHz PHY/clock settings with host DMA fenced. */
-static bool reset_d11(const struct pci_device *p, const struct bcma_core *core, volatile uint32_t *regs, bool *safe) {
+static bool reset_d11(const struct pci_device *p, const struct bcma_core *core, volatile uint32_t *regs,
+        bool resume, bool *safe) {
     pci_write_config32(p, PCI_BAR0_WINDOW, core->wrapper);
     if (pci_read_config32(p, PCI_BAR0_WINDOW) != core->wrapper) return false;
-    uint32_t ioctl = regs[CORE_IO_CONTROL / 4];
-    if (ioctl != 0x2055 || !wait_d11_register(regs, CORE_RESET_STATUS, UINT32_MAX, 0)) return false;
+    uint32_t live_ioctl = regs[CORE_IO_CONTROL / 4];
+    const uint32_t ioctl = 0x2055;
+    if (resume) console_printf("bcm4331-lid: d11_io_control_before=%x retained=%x\n",
+        (uint64_t)live_ioctl, (uint64_t)ioctl);
+    if (live_ioctl == UINT32_MAX || (!resume && live_ioctl != ioctl) ||
+        !wait_d11_register(regs, CORE_RESET_STATUS, UINT32_MAX, 0)) return false;
 
     regs[CORE_RESET_CONTROL / 4] = CORE_RESET;
     bool asserted = wait_d11_register(regs, CORE_RESET_CONTROL, CORE_RESET, CORE_RESET);
@@ -458,7 +463,7 @@ enum bcm4331_probe_result bcm4331_probe(enum bcm4331_probe_mode mode) {
     if (enabled != fenced) pci_write_config16(p, PCI_COMMAND, enabled);
     bool mapped = false, switched = false, matched = false, pins_restored = true, srom_ready = false, phy_ready = false;
     bool firmware_attempted = false, firmware_ready = false, psm_retired = true;
-    bool completed = false;
+    bool completed = false, pci_reachable = true;
     struct radio_dma dma = {0};
     if (pci_read_config16(p, PCI_COMMAND) == enabled) {
         volatile uint32_t *cc = (volatile uint32_t *)fixed;
@@ -486,10 +491,35 @@ enum bcm4331_probe_result bcm4331_probe(enum bcm4331_probe_mode mode) {
                         srom_ready = inspect_board_rom(cc, &pins_restored, assets.station ? assets.address : 0);
                     if (start_firmware && phy_ready && srom_ready && pins_restored) {
                         volatile uint32_t *regs = (volatile uint32_t *)bcm4331_window;
-                        firmware_attempted = reset_d11(p, &cores[1], regs, &psm_retired);
-                        if (firmware_attempted) firmware_ready = firmware_trial(p, regs, ucode + UCODE_HEADER_BYTES,
-                            radio_trial_mode ? &assets : 0, &completed, &psm_retired, &dma);
-                        if (dma.memory) psm_retired = retire_stuck_radio_dma(p, &cores[1], regs, &dma);
+                        bool resume = false;
+                        do {
+                            completed = false;
+                            firmware_attempted = reset_d11(p, &cores[1], regs, resume, &psm_retired);
+                            if (firmware_attempted) firmware_ready = firmware_trial(p, regs, ucode + UCODE_HEADER_BYTES,
+                                radio_trial_mode ? &assets : 0, &completed, &psm_retired, &dma);
+                            bool retired = psm_retired && !dma.memory;
+                            if (dma.memory) psm_retired = retire_stuck_radio_dma(p, &cores[1], regs, &dma);
+                            if (!desktop_mode || !bcm_desktop.lid_pause || !completed || bcm_desktop.stop) break;
+                            bool fenced = retired && pci_read_config16(p, PCI_COMMAND) == enabled && pci_transactions_drained(p);
+                            console_printf("bcm4331-lid: d11_retired=%u dma_fenced=%u\n", (uint64_t)retired, (uint64_t)fenced);
+                            if (!fenced) break;
+                            resume = desktop_wifi_lid_wait();
+                            pci_reachable = pci_read_config32(p, 0) == 0x433114e4u;
+                            if (!resume) break;
+                            uint64_t live_d11, live_cc;
+                            bool same = pci_reachable && vmm_kernel_root_current(root) &&
+                                pci_read_config16(p, PCI_COMMAND) == enabled &&
+                                pci_read_config32(p, 0x10) == p->bar[0] && !pci_read_config32(p, 0x14) &&
+                                !(pci_read_config16(p, PCI_PMCSR) & 3) && pci_transactions_drained(p) &&
+                                vmm_virt_to_phys_in_space(root, bcm4331_window, &live_d11) && live_d11 == bar &&
+                                vmm_virt_to_phys_in_space(root, fixed, &live_cc) && live_cc == bar + CHIPCOMMON_PAGE &&
+                                cc[CHIP_ID / 4] == 0x13924331 && cc[CHIP_EROM / 4] == 0x18107000;
+                            console_printf("bcm4331-lid: radio_revalidated=%u\n", (uint64_t)same);
+                            if (!same) {
+                                completed = false;
+                                break;
+                            }
+                        } while (resume);
                     }
                 } else if (selected) {
                     console_write("bcm4331: enumeration ROM did not match the captured topology\n");
@@ -500,8 +530,8 @@ enum bcm4331_probe_result bcm4331_probe(enum bcm4331_probe_mode mode) {
         }
     }
 
-    if (switched) pci_write_config32(p, PCI_BAR0_WINDOW, window);
-    if (enabled != fenced) pci_write_config16(p, PCI_COMMAND, fenced);
+    if (pci_reachable && switched) pci_write_config32(p, PCI_BAR0_WINDOW, window);
+    if (pci_reachable && enabled != fenced) pci_write_config16(p, PCI_COMMAND, fenced);
     uint16_t final_command = pci_read_config16(p, PCI_COMMAND);
     bool bus_master_off = final_command != UINT16_MAX && !(final_command & PCI_BUS_MASTER);
     bool restored = pci_read_config32(p, PCI_BAR0_WINDOW) == window && final_command == fenced;
