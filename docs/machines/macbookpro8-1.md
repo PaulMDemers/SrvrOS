@@ -1732,6 +1732,16 @@ The open display, login, shared-memory and export work does not
 overlap this path. Keep the SD partition separate from the USB
 report volume and verify unmount and controller retirement.
 
+Native release `e0e04ad02598735b` at `e04cbb86` returned
+`MOUNT_OK`. SrvrOS mounted the SDXC partition at `/sdxc` read-only.
+The root listing matched two read-only Ubuntu PIO mounts, including
+the approved 12,289-byte `srvros-sdxc-read-test.bin` and its
+SHA-256 digest. The trial unmounted the partition, retired the block
+device and controller, and issued zero card writes. Both USB reports
+matched their archived copies, all existing USB files were preserved,
+and the 339-file exFAT check passed. Ubuntu returned with the
+known-good boot payload restored.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a
