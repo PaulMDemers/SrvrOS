@@ -1511,6 +1511,17 @@ and all 736 pre-boot files matched. The private archive is
 `evidence-fd2daca60e05b6e1`. The preservation comparison is still
 needed to test whether preventing the reset restores OUT completion.
 
+Queue preservation candidate `f323d8b20c97b642` (`fa0dc653`) uses the
+same kernel as the bit trial. It sets `CR=0xbf` before H2C queue setup,
+holds the low byte through security setup, and probes before FIFO
+and scan. The native xHCI and lifecycle fixtures, 301 host boot tests,
+the exact GPT rehearsal and four journal configurations passed.
+Recovery `74da74e0b57afbb8` and Ubuntu's boot default were verified.
+The candidate is installed with the bound journal and a 738-file
+workspace baseline in `build/bringup/pro112-rtl8822bu-dma-preserve/`.
+The older `4a26dfed6724fd71` EFI duplicate was removed after its
+private archive was verified. The physical result is pending.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
