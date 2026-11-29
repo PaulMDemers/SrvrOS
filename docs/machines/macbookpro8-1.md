@@ -1261,6 +1261,16 @@ CPU PAT before and after sleep, the live graphics PCI identity, command
 and BARs, and the first rejected MMIO register access. This distinguishes
 the reason for the early exit before any display programming is attempted.
 
+The display diagnostic trial `a186880f8250ab89` resumed from lid-triggered
+S3 after 16.545 seconds and reported `refused=pat`. IA32_PAT changed from
+`0x0000010500070406` before sleep to `0x0007040600070406` after wake. The
+GPU identity, command register and aperture BARs matched their startup
+values. The trial stopped before reading the display MMIO registers or
+reattaching the topcase. The flash drive remounted after wake and both
+reports matched their archives. Allocation passed with 284 files, prior
+reports were preserved, and the RTC alarm was restored. Ubuntu returned
+and the known-good SrvrOS entry was restored.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a
@@ -2277,7 +2287,7 @@ Offline allocation passed for 143 files with zero writes.
 | Audio | Built-in right speaker and stream teardown verified on `024a87e1e8d4bf42`. This unit has a broken left speaker | Qualify audible left-channel output with working hardware |
 | Fan and CPU temperature | Read-only internal fan, core and package readings verified on `5e4d9efffb95d338` | Retain firmware fan control |
 | Battery and AC power | Connected, disconnected and reconnected readings verified on `0cb82183e1678a63` | Retain read-only charger and battery coverage |
-| Lid and suspend | The dedicated trial passed on `1f963df6a1af2eb8`. Desktop trial `ea95113ee4476200` verified lid-triggered S3 and post-wake USB workspace access with both reports saved | Diagnose the display admission failure, then qualify the desktop display and both input devices after wake |
+| Lid and suspend | The dedicated trial passed on `1f963df6a1af2eb8`. Desktop trials `ea95113ee4476200` and `a186880f8250ab89` verified lid-triggered S3 and post-wake USB workspace access with both reports saved. The display check isolated a changed PAT value on wake | Restore the boot-time PAT, then qualify the desktop display and both input devices after wake |
 | Wired Ethernet | The production BCM57765 provider passed connected and disconnected desktop startup on `657931e51d2152c8` and `e0c0bff8e7ef17ae`, including 1 Gb/s full-duplex DHCP, sustained gateway traffic, and three cable cycles | Retain both startup and cable recovery checks |
 | Wi-Fi | Settings Connect, Disconnect, and reconnect passed on BCM4331 against `Demers2.4` in `d6defd5b7a97090b`. The original association resumed gateway traffic after a 15-second driver receive gap in `c809111f83871175`. Both trials saved both reports | Three instrumented warm startups passed WPA2, DHCP and gateway traffic. Two corrected cold starts on `1c813017` admitted the Apple subsystem and passed the same connection checks, with both reports verified each time. Access-point outage and automatic reassociation testing are deferred |
 
