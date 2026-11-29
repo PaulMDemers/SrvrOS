@@ -1199,6 +1199,22 @@ AML wake and cleanup checks, and both USB reports remain the
 qualification gates. Integration baseline is `origin/main` at
 `b062ba18` and this unit's open draft PR #570.
 
+Release `0b3e6e13228960a9` saved both reports and returned to Ubuntu
+after the lid-close prompt timed out. It recorded no S3 attempt.
+Release `1f963df6a1af2eb8` reused the exact kernel and used fresh report
+filenames. It passed the attended S3 cycle on source `7e0c4e98`. The
+machine entered sleep on lid close and resumed through the firmware
+wake vector with the lid GPE set and the power-button wake bit clear.
+Apple `_WAK(3)` read `TCNT=4` and completed. SCI and AML state were
+restored, and EHCI rediscovered the flash drive after wake. The startup
+and final reports matched their archives and came from the same native
+boot. The last RTC marker was `usb-workspace`, and the original inactive
+alarm was restored. The flash allocation check passed with 276 files
+and all prior files preserved. Ubuntu returned and the known-good
+SrvrOS boot entry was restored. This accepts the dedicated lid trial.
+The next evidence for desktop integration is display, input, and
+workspace recovery across repeated cycles.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a
@@ -2215,7 +2231,7 @@ Offline allocation passed for 143 files with zero writes.
 | Audio | Built-in right speaker and stream teardown verified on `024a87e1e8d4bf42`. This unit has a broken left speaker | Qualify audible left-channel output with working hardware |
 | Fan and CPU temperature | Read-only internal fan, core and package readings verified on `5e4d9efffb95d338` | Retain firmware fan control |
 | Battery and AC power | Connected, disconnected and reconnected readings verified on `0cb82183e1678a63` | Retain read-only charger and battery coverage |
-| Lid and suspend | SrvrOS recorded both physical close/reopen cycles in `080d4028bdb8a4e2`. Awake release `0a57d01e10e4b689` verified SCI rollback, a fresh EHCI attachment and both flash reports. Ubuntu verified S3 suspend/resume | Q35 verified CPU wake and fresh USB discovery after S3. Native Apple sleep/wake AML execution and lid-triggered S3 remain open |
+| Lid and suspend | The dedicated trial passed native lid-triggered S3 suspend and wake on `1f963df6a1af2eb8`, including `TCNT=4`, Apple `_WAK`, SCI and EHCI recovery, both flash reports, and Ubuntu return | Qualify desktop display, input, and workspace recovery across repeated cycles |
 | Wired Ethernet | The production BCM57765 provider passed connected and disconnected desktop startup on `657931e51d2152c8` and `e0c0bff8e7ef17ae`, including 1 Gb/s full-duplex DHCP, sustained gateway traffic, and three cable cycles | Retain both startup and cable recovery checks |
 | Wi-Fi | Settings Connect, Disconnect, and reconnect passed on BCM4331 against `Demers2.4` in `d6defd5b7a97090b`. The original association resumed gateway traffic after a 15-second driver receive gap in `c809111f83871175`. Both trials saved both reports | Three instrumented warm startups passed WPA2, DHCP and gateway traffic. Two corrected cold starts on `1c813017` admitted the Apple subsystem and passed the same connection checks, with both reports verified each time. Access-point outage and automatic reassociation testing are deferred |
 

@@ -1365,6 +1365,17 @@ masked, then rediscovers the selected workspace. Collect both
 `mode_roundtrip=1`, and the second EHCI attachment. `CAPTURED` records
 the observations and `sleep=0` identifies an awake test.
 
+For the attended native trial, stage `--ehci-s3-lid-sleep UUID`.
+Use a fresh `--ehci-lid-run ID` when repeating the same kernel to keep
+both reports. Follow the exact-stage VM, recovery, and one-shot boot
+sequence. Leave the charger and flash drive attached and follow the
+on-screen timing for closing and reopening the lid. Confirm that the
+final report has `result=PASS`, `sleep=1`, `lid_source=1`,
+`power_wake=0`, clean AML and SCI restoration, and a new EHCI attachment.
+Verify both matching reports, Ubuntu return, and RTC alarm restoration.
+This procedure qualifies the dedicated lid-sleep profile. Desktop
+display, input, and workspace recovery require their own trial.
+
 ### Prompted Ethernet cable checks
 
 With `--desktop-network`, the hardware desktop opens the automated Terminal
