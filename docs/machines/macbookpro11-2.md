@@ -2304,6 +2304,25 @@ cleanup, and the System Wi-Fi control. Keep the same AP capture, 120 ms M4
 window, hub, all four 32 KiB receives, workspace and recovery. No open PR
 covers this Netgear desktop path.
 
+Release `268abf23a9ff251d` from `ac904f136` is installed with recovery
+`74da74e0b57afbb8` preserved. The paired `SrvrApps` revision `24be236`
+puts the retry checklist in Help. The DNS receipt records next-hop
+selection, ARP cache or queue admission, poll counts, and resolver outcome.
+Netgear reports ARP and DNS queue, USB completion, radio status and receive
+counts beside the same target-only ASUS taps.
+
+A modeled ARP timeout after DHCP completed native transport drain, closed
+the original stack scope, erased keys and rearmed Connect with a new
+generation. The fixture refused the old Connect request and then passed
+two fresh desktop connections through HTTP and Disconnect. An injected
+USB transmit stall kept Connect disabled and retired the device safely.
+Native IP and passive Netgear, USB lifecycle, CCMP, System, Wi-Fi service
+and bounded-network tests passed. The exact GPT and four journal rehearsals
+passed, with 788 existing workspace files verified at physical preflight.
+The Linux control reached HTTP 200 and verified both ASUS taps. Run record
+`build/bringup/pro112-rtl8822bu-desktop-dns-retry/run.json` binds the
+one-shot boot and capture.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
