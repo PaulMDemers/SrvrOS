@@ -934,7 +934,7 @@ class InstallTests(unittest.TestCase):
 
     def test_haswell_vblank_profile_keeps_display_writes_disabled(self):
         release = "0123456789abcdef"
-        version = "ram-usb-v26-hsw-laptop-probe-6ada85bb-auto-return"
+        version = "ram-usb-v1-hsw-vblank-laptop-probe-6ada85bb-auto-return"
         config = boot.limine_config(release, version)
         cmdline = next(line.split(":", 1)[1].split() for line in config.splitlines()
                        if line.strip().startswith("cmdline:"))
@@ -942,6 +942,7 @@ class InstallTests(unittest.TestCase):
                                    f"srvros.desktop-release={release}", "srvros.capture=haswell-backing",
                                    "srvros.hsw-vblank=read-only", "srvros.capture-failure=reboot"])
         self.assertIn(boot.HSW_EFI_FILE, boot.payload_files(version))
+        self.assertEqual(config, boot.limine_config(release, version.replace("v1-hsw-vblank-", "v26-hsw-", 1)))
         with self.assertRaises(ValueError):
             boot.limine_config(release, version.removesuffix("-auto-return"))
         with self.assertRaises(ValueError):

@@ -18,6 +18,8 @@ static uint64_t occupied;
 static uint32_t well_value;
 static bool test_candidate;
 static unsigned test_vblank;
+static uint64_t test_vblank_gap_at;
+static unsigned test_vblank_gaps;
 static unsigned candidate_frames, candidate_ptes;
 static unsigned survey_reads, survey_route_drop_at;
 static bool survey_drift, survey_ones;
@@ -176,7 +178,14 @@ uint32_t pci_read_config32(const struct pci_device *p,uint8_t offset) {
     assert((p==gpu || p==pch_device || p==hda_device) && !(offset&3));return p==gpu?pci_config[offset/4]:p==pch_device?pch_config[offset/4]:hda_config[offset/4];
 }
 uint64_t timer_monotonic_us(void) {
-    if (test_vblank) return test_ticks += 8;
+    if (test_vblank) {
+        if (test_vblank >= 4 && test_ticks >= test_vblank_gap_at) {
+            test_ticks += 3162;
+            test_vblank_gap_at += 16667;
+            test_vblank_gaps++;
+        }
+        return test_ticks += 8;
+    }
     if(test_forcewake && forcewake_clock_fault && forcewake_stores==1)return 0;
     if(test_engine_drain && forcewake_stores==1 && drain_reads==20 && hsw_engine_drain.samples==1) {
         if(drain_gap_stall) {
@@ -193,6 +202,11 @@ uint64_t timer_monotonic_us(void) {
     return ++test_ticks;
 }
 uint64_t timer_ticks(void) {return drain_irq_ticks;}
+void scheduler_snapshot(struct scheduler_stats *out) {
+    *out = (struct scheduler_stats){.sampled_ticks = test_vblank_gaps,
+                                   .switches = 2 * test_vblank_gaps,
+                                   .preemptions = test_vblank_gaps};
+}
 uint16_t timer_reference_port(void) {return exclusion_timer_port;}
 uint64_t scheduler_preemptions(void) {return drain_preemptions;}
 uint64_t platform_test_hsw_drain_irq_save(void) {

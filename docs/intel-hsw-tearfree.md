@@ -1609,3 +1609,28 @@ unmeasured. The observed blank intervals are usable as timing evidence.
 The larger sampling gaps and incomplete frame counts leave the desktop
 write window unqualified. The final snapshot, consumed one-shot,
 Ubuntu return, recovery payload and offline exFAT check verified.
+
+###### Loaded timing retry
+
+The retry keeps a previously qualified frame edge across a long
+gap when both samples carry the same frame counter. When the counter
+advances through a long gap or skips a frame, the sampler drops that
+frame edge. Scanline-derived blank edges still reset across every
+uncertain gap. Every counted frame or blank interval still has two
+bracketed edges, each within the original 250 µs bound. Each pass still
+requires three of each before 100 ms or 65,536 polls.
+
+The v2 timing receipt records the largest gap per pass, its two frame
+counters, the time between samples, the current read-triplet duration,
+the maximum triplet duration and intervening discarded polls. Scheduler
+snapshots around the gap report sampled ticks, context switches and
+preemptions. Boot CPU SMI counts bracket the whole pass, so they
+indicate SMI activity during the pass without assigning an SMI to a
+particular gap. The receipt also counts the frame edges kept across an
+unchanged frame counter and the uncertain frame edges dropped.
+
+The host fixture injects 3.162 ms gaps within frames and across frame
+edges. The first case retains enough independent intervals to complete.
+The second still refuses ambiguous intervals. The retry uses the same
+inherited Pipe A route, desktop scroll workload and EFI receipt. The
+probe issues no GPU stores and reads no GGTT slots.

@@ -491,8 +491,18 @@ int main(int argc,char **argv) {
   assert(!platform_haswell_vblank_measure(1));
   test_vblank = 3;
   assert(!platform_haswell_vblank_measure(2));
+  test_vblank = 4;
+  test_ticks = 100;
+  test_vblank_gap_at = 22000;
+  test_vblank_gaps = 0;
+  assert(platform_haswell_vblank_measure(1) && test_vblank_gaps >= 2);
+  test_vblank = 5;
+  test_ticks = 100;
+  test_vblank_gap_at = 16000;
+  test_vblank_gaps = 0;
+  assert(!platform_haswell_vblank_measure(2) && test_vblank_gaps >= 3);
   assert(!hsw_vmm_maps && !forcewake_stores && !candidate_ptes);
-  puts("hsw-vblank: PASS read allowlist, wrapped frame count, frozen counter and route refusal");
+  puts("hsw-vblank: PASS read allowlist, counter wrap, same-frame 3.162 ms gaps, edge-crossing gaps, frozen counter and route refusal");
   return 0;
  }
  if(argc==2 && !strcmp(argv[1],"completion-page")) {
