@@ -1331,6 +1331,15 @@ active scanout and frame-counter movement after FDI, DPLL and the
 transcoder are configured. This follows the ordering of i915's
 Sandy Bridge modeset. The backlight still waits for active scanout.
 
+On `06027cc41cfcfdbb`, native FDI training recorded bit and symbol lock
+on the first swing setting and the display restore passed active pipe,
+frame counter, panel and PWM readback. SrvrOS remounted USB and
+reattached both topcase queues before the desktop handoff. Both files
+matched their archives, with `desktop-handoff` as the last report
+checkpoint. There is no final desktop verdict or post-wake input
+receipt. Allocation passed for 293 files and the RTC alarm and known-good
+boot entry were restored after returning to Ubuntu.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a
@@ -2347,7 +2356,7 @@ Offline allocation passed for 143 files with zero writes.
 | Audio | Built-in right speaker and stream teardown verified on `024a87e1e8d4bf42`. This unit has a broken left speaker | Qualify audible left-channel output with working hardware |
 | Fan and CPU temperature | Read-only internal fan, core and package readings verified on `5e4d9efffb95d338` | Retain firmware fan control |
 | Battery and AC power | Connected, disconnected and reconnected readings verified on `0cb82183e1678a63` | Retain read-only charger and battery coverage |
-| Lid and suspend | The dedicated trial passed on `1f963df6a1af2eb8`. Desktop trial `781dec6872269ddb` verified native lid wake, PAT restoration, USB remount and topcase queue reattach. The display pipe and primary plane were disabled after wake, and both flash files preserved the incomplete trial | Restore native scanout and qualify the display and both input devices in the resumed desktop |
+| Lid and suspend | The dedicated trial passed on `1f963df6a1af2eb8`. Desktop trial `06027cc41cfcfdbb` verified native lid wake, PAT, FDI link and scanout readback, USB remount, and both topcase queues. Both files saved through desktop handoff | Qualify the first resumed desktop frame, keyboard and trackpad, and final report |
 | Wired Ethernet | The production BCM57765 provider passed connected and disconnected desktop startup on `657931e51d2152c8` and `e0c0bff8e7ef17ae`, including 1 Gb/s full-duplex DHCP, sustained gateway traffic, and three cable cycles | Retain both startup and cable recovery checks |
 | Wi-Fi | Settings Connect, Disconnect, and reconnect passed on BCM4331 against `Demers2.4` in `d6defd5b7a97090b`. The original association resumed gateway traffic after a 15-second driver receive gap in `c809111f83871175`. Both trials saved both reports | Three instrumented warm startups passed WPA2, DHCP and gateway traffic. Two corrected cold starts on `1c813017` admitted the Apple subsystem and passed the same connection checks, with both reports verified each time. Access-point outage and automatic reassociation testing are deferred |
 
