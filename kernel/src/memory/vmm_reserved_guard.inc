@@ -13,14 +13,21 @@ static uint64_t reserved_guard_flags(void) {
 static bool reserved_guard_identity(const struct vmm_reserved_guard *g) {
  return g && reserved_guard.owner==g && g->object==g && g->epoch==reserved_guard.epoch;
 }
-static bool reserved_register_observe(uint64_t root,uint64_t reg,uint64_t alias) {
- struct vmm_alias_span query={alias,reg,1};
+static bool reserved_writers_observe(uint64_t root,const struct vmm_alias_span *spans,unsigned count) {
  struct vmm_alias_inventory inventory;
- struct vmm_alias_observation a;
- return alias_inventory_walk(root,&query,1,reserved_guard.bits,reserved_guard.ram,reserved_guard.ram_count,
-                              &inventory,NULL,ALIAS_REGISTER,NULL) &&
-         vmm_diagnostic_kernel_alias(root,alias,reg,1,reserved_guard.bits,&a,NULL) &&
-         a.writable && !a.user && a.no_execute && a.leaf_sizes==1 && a.pat_index==2;
+ if(!alias_inventory_walk(root,spans,count,reserved_guard.bits,reserved_guard.ram,reserved_guard.ram_count,
+                          &inventory,NULL,ALIAS_REGISTER,NULL))return false;
+ for(unsigned i=0;i<count;i++) {
+  struct vmm_alias_observation a;
+  if(!vmm_diagnostic_kernel_alias(root,spans[i].virtual_base,spans[i].physical,spans[i].pages,
+      reserved_guard.bits,&a,NULL) || !a.writable || a.user || !a.no_execute || a.leaf_sizes!=1 || a.pat_index!=2)
+   return false;
+ }
+ return true;
+}
+static bool reserved_register_observe(uint64_t root,uint64_t reg,uint64_t alias) {
+ const struct vmm_alias_span query={alias,reg,1};
+ return reserved_writers_observe(root,&query,1);
 }
 static bool reserved_guard_observe(struct vmm_alias_inventory *out,struct vmm_unmapped_detail *d) {
  struct vmm_alias_inventory result;
@@ -58,10 +65,8 @@ static bool reserved_guard_observe(struct vmm_alias_inventory *out,struct vmm_un
         reserved_guard.bits,reserved_guard.ram,reserved_guard.ram_count))
    return reserved_guard_fail(d,VMM_ALIAS_FOREIGN);
  }
- if(reserved_guard.writer && !reserved_register_observe(reserved_guard.root,
-      reserved_guard.writer_page,reserved_guard.writer_alias))return reserved_guard_fail(d,VMM_ALIAS_FOREIGN);
- if(reserved_guard.writer_second_alias && !reserved_register_observe(reserved_guard.root,
-      reserved_guard.writer_second_page,reserved_guard.writer_second_alias))return reserved_guard_fail(d,VMM_ALIAS_FOREIGN);
+ if(reserved_guard.writer && !reserved_writers_observe(reserved_guard.root,
+      reserved_guard.writer_spans,reserved_guard.writer_count))return reserved_guard_fail(d,VMM_ALIAS_FOREIGN);
  if(reserved_guard.register_alias && !reserved_register_observe(reserved_guard.root,
       reserved_guard.register_page,reserved_guard.register_alias))return reserved_guard_fail(d,VMM_ALIAS_FOREIGN);
  if(!reserved_guard_identity(reserved_guard.owner))return reserved_guard_fail(d,VMM_ALIAS_GUARD);
@@ -278,16 +283,19 @@ bool vmm_reserved_guard_readonly_registers_held(const struct vmm_reserved_guard 
  * return keeps both the borrower and the guard alive. */
 bool vmm_reserved_guard_writer_held(const struct vmm_reserved_guard *g,uint64_t root,
                                     uint64_t page,uint64_t alias,const void *owner) {
- return owner && page && alias && reserved_guard.writer==owner &&
-        ((reserved_guard.writer_page==page && reserved_guard.writer_alias==alias) ||
-         (reserved_guard.writer_second_page==page && reserved_guard.writer_second_alias==alias)) &&
-        reserved_guard_aperture_held(g,root);
+ if(!owner || !page || !alias || ((page|alias)&4095) || reserved_guard.writer!=owner ||
+    !reserved_guard_aperture_held(g,root))return false;
+ for(unsigned i=0;i<reserved_guard.writer_count;i++) {
+  const struct vmm_alias_span *span=&reserved_guard.writer_spans[i];
+  if(page>=span->physical && page-span->physical<(uint64_t)span->pages*4096 &&
+     alias>=span->virtual_base && alias-span->virtual_base==page-span->physical)return true;
+ }
+ return false;
 }
-static bool audit_writers(const struct vmm_reserved_guard *g,uint64_t root,uint64_t page,uint64_t alias,
-                          uint64_t second_page,uint64_t second_alias) {
+static bool audit_writers(const struct vmm_reserved_guard *g,uint64_t root,
+                          const struct vmm_alias_span *spans,unsigned count) {
  reserved_guard.state=VMM_GUARD_CHECKING;
- bool ok=reserved_register_observe(root,page,alias) &&
-         (!second_page || reserved_register_observe(root,second_page,second_alias));
+ bool ok=reserved_writers_observe(root,spans,count);
  if(!reserved_guard_identity(g) || reserved_guard.state!=VMM_GUARD_CHECKING ||
     alias_inventory_cr4()!=reserved_guard.cr4 || alias_inventory_efer()!=reserved_guard.efer ||
     (reserved_guard_flags()&512) || read_cr3()!=root || (!ok && reserved_guard.writer)) {
@@ -301,39 +309,50 @@ static bool writer_admissible(const struct vmm_reserved_guard *g,uint64_t root,u
  return page && alias && !((page|alias)&4095) && reserved_guard.register_page!=page &&
         alias!=reserved_guard.register_alias && !vmm_reserved_guard_excludes_io_page(g,root,page);
 }
-static bool pin_writers(const struct vmm_reserved_guard *g,uint64_t root,uint64_t page,uint64_t alias,
-                        uint64_t second_page,uint64_t second_alias,const void *owner) {
+static bool pin_writers(const struct vmm_reserved_guard *g,uint64_t root,struct vmm_alias_span first,
+                        struct vmm_alias_span second,const void *owner) {
  if(!owner || reserved_guard.writer ||
     __atomic_load_n(&reserved_mutations,__ATOMIC_SEQ_CST) ||
-    !reserved_guard_aperture_held(g,root) ||
-    !writer_admissible(g,root,page,alias) ||
-    (second_page && (second_page==page || second_alias==alias || !writer_admissible(g,root,second_page,second_alias))))
-  return false;
- if(!audit_writers(g,root,page,alias,second_page,second_alias))return false;
- reserved_guard.writer_page=page;reserved_guard.writer_alias=alias;reserved_guard.writer=owner;
- reserved_guard.writer_second_page=second_page;reserved_guard.writer_second_alias=second_alias;
+    !reserved_guard_aperture_held(g,root) || !first.pages)return false;
+ const struct vmm_alias_span spans[]={first,second};
+ unsigned count=second.pages?2:1;
+ for(unsigned i=0;i<count;i++) {
+  uint64_t last=(uint64_t)(spans[i].pages-1)*4096;
+  if(spans[i].physical>UINT64_MAX-last || spans[i].virtual_base>UINT64_MAX-last)return false;
+  for(uint64_t off=0;off<=last;off+=4096)
+   if(!writer_admissible(g,root,spans[i].physical+off,spans[i].virtual_base+off))return false;
+ }
+ if(!audit_writers(g,root,spans,count))return false;
+ for(unsigned i=0;i<count;i++)reserved_guard.writer_spans[i]=spans[i];
+ reserved_guard.writer_count=count;reserved_guard.writer=owner;
  return true;
 }
 bool vmm_reserved_guard_pin_writer(const struct vmm_reserved_guard *g,uint64_t root,
                                    uint64_t page,uint64_t alias,const void *owner) {
- return pin_writers(g,root,page,alias,0,0,owner);
+ return pin_writers(g,root,(struct vmm_alias_span){alias,page,1},(struct vmm_alias_span){0},owner);
 }
 bool vmm_reserved_guard_pin_writer_pair(const struct vmm_reserved_guard *g,uint64_t root,
     uint64_t page,uint64_t alias,uint64_t second_page,uint64_t second_alias,const void *owner) {
- return second_page && pin_writers(g,root,page,alias,second_page,second_alias,owner);
+ return pin_writers(g,root,(struct vmm_alias_span){alias,page,1},
+                    (struct vmm_alias_span){second_alias,second_page,1},owner);
+}
+bool vmm_reserved_guard_pin_writer_window(const struct vmm_reserved_guard *g,uint64_t root,
+    uint64_t page,uint64_t alias,unsigned pages,const void *owner) {
+ return pages<=4 && pin_writers(g,root,(struct vmm_alias_span){alias,page,pages},
+                               (struct vmm_alias_span){0},owner);
 }
 bool vmm_reserved_guard_check_writer(const struct vmm_reserved_guard *g,uint64_t root,
                                      uint64_t page,uint64_t alias,const void *owner) {
  return vmm_reserved_guard_writer_held(g,root,page,alias,owner) &&
         !__atomic_load_n(&reserved_mutations,__ATOMIC_SEQ_CST) &&
-        audit_writers(g,root,reserved_guard.writer_page,reserved_guard.writer_alias,
-                      reserved_guard.writer_second_page,reserved_guard.writer_second_alias);
+        audit_writers(g,root,reserved_guard.writer_spans,reserved_guard.writer_count);
 }
 bool vmm_reserved_guard_unpin_writer(const struct vmm_reserved_guard *g,uint64_t root,
                                      uint64_t page,uint64_t alias,const void *owner) {
- if(page!=reserved_guard.writer_page || !vmm_reserved_guard_check_writer(g,root,page,alias,owner))return false;
- reserved_guard.writer=NULL;reserved_guard.writer_page=0;reserved_guard.writer_alias=0;
- reserved_guard.writer_second_page=0;reserved_guard.writer_second_alias=0;
+ const struct vmm_alias_span *first=&reserved_guard.writer_spans[0];
+ if(page!=first->physical || alias!=first->virtual_base ||
+    !vmm_reserved_guard_check_writer(g,root,page,alias,owner))return false;
+ reserved_guard.writer=NULL;reserved_guard.writer_count=0;
  return true;
 }
 bool vmm_reserved_guard_pin_io_page(const struct vmm_reserved_guard *g,uint64_t root,uint64_t page,const void *child) {

@@ -324,6 +324,43 @@ static void command_writer(void) {
   }
  }
 }
+static void scanout_writer_window(void) {
+ const uint64_t aperture=0xb2200000,ggtt=0xc0880000;
+ const uint64_t flags=VMM_PAGE_PRESENT|VMM_PAGE_CACHE_DISABLE|VMM_PAGE_NO_EXECUTE|VMM_PAGE_WRITABLE;
+ int surface;
+ for(unsigned drift=0;drift<2;++drift) {
+  setup();
+  assert(vmm_reserved_guard_begin_io_page(&guard,root,pair,2,52,&ram[1],1,aperture,&result,&why));
+  for(unsigned i=0;i<4;++i)t[3][i]=(ggtt+i*4096u)|flags;
+  t[3][3]&=~VMM_PAGE_WRITABLE;
+  assert(!vmm_reserved_guard_pin_writer_window(&guard,root,ggtt,va,4,&surface));
+  assert(!vmm_reserved_guard_writer_held(&guard,root,ggtt,va,&surface));
+  t[3][3]|=VMM_PAGE_WRITABLE;
+  assert(!vmm_reserved_guard_pin_writer_window(&guard,root,ggtt,va,0,&surface));
+  assert(!vmm_reserved_guard_pin_writer_window(&guard,root,ggtt,va,5,&surface));
+  assert(vmm_reserved_guard_pin_writer_window(&guard,root,ggtt,va,4,&surface));
+  for(unsigned i=0;i<4;++i) {
+   uint64_t page=ggtt+i*4096u,alias=va+i*4096u;
+   assert(vmm_reserved_guard_writer_held(&guard,root,page,alias,&surface));
+   assert(!vmm_reserved_guard_writer_held(&guard,root,page,alias+4096,&surface));
+   assert(!vmm_unmap_page(alias,NULL));
+   assert(!vmm_map_page_in_space(root,va+4*4096,page,flags));
+   assert(!vmm_protect_page_in_space(root,alias,flags&~VMM_PAGE_WRITABLE));
+  }
+  assert(vmm_reserved_guard_check(&guard,&result,&why));
+  assert(!vmm_reserved_guard_unpin_writer(&guard,root,ggtt+4096,va+4096,&surface));
+  assert(!vmm_reserved_guard_close(&guard,&result,&why));
+  if(drift)t[3][4]=t[3][3];
+  assert(vmm_reserved_guard_unpin_writer(&guard,root,ggtt,va,&surface)==!drift);
+  if(drift) {
+   assert(reserved_guard.writer==&surface && !vmm_reserved_guard_close(&guard,&result,&why));
+   reset_fault();
+  } else {
+   assert(vmm_unmap_page(va+3*4096,NULL));
+   assert(vmm_reserved_guard_close(&guard,&result,&why));
+  }
+ }
+}
 static void readonly_registers(void) {
  const uint64_t reg=0xc0002000, aperture=0xb2200000;
  const uint64_t other_reg=reg+4096;
@@ -372,6 +409,7 @@ int main(int argc,char **argv) {
  assert(!guard_alias_regression());
  for(unsigned i=0;i<260;i++){t[i]=aligned_alloc(4096,4096);assert(t[i]);}
  command_writer();
+ scanout_writer_window();
  readonly_registers();
  setup();assert(begin(&guard) && tags==3072 && result.tables==9 && result.entries==4608);
  if(argc>1){vmm_switch_address_space(root+4096);return 0;}
