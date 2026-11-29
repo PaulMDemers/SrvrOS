@@ -2504,10 +2504,16 @@ modes and the exact GPT workspace rehearsal passed.
 
 The qualified payload and receipts are in the private recovery archive.
 The local recipe is `build/bringup/pro112-rtl8822bu-desktop-lease-retry`.
-The previous installed release `81cd01210d92001c` and known-good recovery
-`74da74e0b57afbb8` are present. No one-shot boot is armed. Physical
-validation will match the two Request receipts on the existing ASUS taps
-and check local traffic separately from Internet diagnostics.
+Release `f94e74fb0021e3f6` is installed with a fresh bound startup journal,
+and `74da74e0b57afbb8` remains the verified recovery. Ubuntu is still the
+firmware and GRUB default. The EFI copy of inactive `268abf23a9ff251d`
+was reclaimed after its archived payload and evidence were verified.
+The refreshed workspace baseline inventories 796 existing files. The
+same-topology Linux control reached HTTP 200 and verified both ASUS taps,
+the station sampler and the association log. The local `run.json` records
+installation, capture readiness and one-shot shutdown state. Physical
+validation will match any Request retransmit on the two ASUS taps and
+check local traffic separately from Internet diagnostics.
 
 #### RTL8188CUS identity checkpoint
 
