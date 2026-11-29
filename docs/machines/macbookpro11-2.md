@@ -2198,6 +2198,14 @@ preexisting workspace files were preserved. The native logs, ASUS packet
 captures, station events and pairing report are archived under
 `evidence-9ec0b0399bb6460d`. The two-cycle desktop acceptance remains open.
 
+The next capture starts at `e04a9ff38` with main inspected at `fdfbf169d`.
+The new main changes involve MacBookPro8,1 sleep/resume and have no Netgear
+overlap. Keep the tested integration baseline `50f1978a` for this controlled
+comparison. Scope is the Netgear MAC report, RX DMA and USB receive path
+around the DHCP Request, the native host fixture, and target-only ASUS log
+pairing. Keep the current router, radio, DHCP and hub configuration and all
+four 32 KiB receives. Use the existing startup journal and Ubuntu recovery.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
