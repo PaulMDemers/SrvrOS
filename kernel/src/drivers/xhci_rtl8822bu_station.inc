@@ -48,21 +48,6 @@ static bool bu_station_address(struct xhci_device *d,unsigned reg,const uint8_t 
         bu_read(d,reg,4,&a) && bu_read(d,reg+4,2,&b) && a==low && b==high;
 }
 
-static bool bu_station_radio(struct bu_upload *up,struct bu_rx *rx) {
-    struct xhci_device *d=up->device;
-    uint32_t grant,pause;
-    if(!wifi_hub_check_port(d,up->hub) || !bu_rx_scan_guard(d) || !bu_station_out_average(d,"pre-auth") ||
-       !bu_station_address(d,BU_STA_MAC,rx->station->peer.station) ||
-       !bu_station_address(d,BU_STA_BSSID,rx->station->peer.bssid) ||
-       !bu_rx_rf_grant_read(d,&grant))return false;
-    /* Snapshot the three fields left untouched by the passive inhibit. */
-    rx->rf_grant_saved=(grant&~BU_RX_RF_GRANT_MASK)|(rx->rf_grant_saved&BU_RX_RF_GRANT_MASK);
-    rx->rf_grant_mask=BU_STA_GRANTS;
-    rx->rf_grant_touched=true;
-    return bu_rx_rf_grant_write(d,(grant&~BU_STA_GRANTS)|BU_STA_WLAN_GRANT) &&
-        bu_write(d,BU_TXPAUSE,1,0) && bu_read(d,BU_TXPAUSE,1,&pause) && !pause;
-}
-
 /* Read only after the first management OUT times out, before disabling TX.
  * EP0 may dispatch a late OUT event. Preserve the original failure. */
 static void bu_station_trace_auth(struct bu_upload *up) {
@@ -88,6 +73,13 @@ static bool bu_station_prime_rx(struct bu_rx *rx) {
     return rx->posted-rx->completed==BU_RX_DEPTH;
 }
 
+static bool bu_station_send_control(struct bu_upload *up,const char *phase) {
+    uint8_t phydm[sizeof bu_h2c_phydm];
+    copy_bytes(phydm,bu_h2c_phydm,sizeof phydm);
+    phydm[6]=2;
+    return bu_send(up,phydm,sizeof phydm,phase);
+}
+
 static bool bu_station_early_control(struct bu_upload *up,struct bu_rx *rx) {
     struct xhci_device *d=up->device;
     uint32_t wp=0,rp=0;
@@ -97,14 +89,11 @@ static bool bu_station_early_control(struct bu_upload *up,struct bu_rx *rx) {
     unsigned ring_index=up->out.enqueue;
     bool ready=gated && empty && ring_index==up->packets+2 && bu_station_prime_rx(rx);
     unsigned depth=rx->posted-rx->completed;
-    uint8_t phydm[sizeof bu_h2c_phydm];
-    copy_bytes(phydm,bu_h2c_phydm,sizeof phydm);
-    phydm[6]=2; /* Next H2C sequence, with identical board information. */
     uint64_t start=timer_monotonic_us();
-    bool sent=ready && bu_send(up,phydm,sizeof phydm,"early-control");
+    bool sent=ready && bu_station_send_control(up,"early-control");
     rx->station->control_return_us=timer_monotonic_us();
     console_printf("rtl8822bu-early-control-out: id=%x seq=%u dci=%u bytes=%u ready=%u wp=%x rp=%x rx_pending=%u usb=%u elapsed_us=%u cc=%u residue=%u pending=%u cursor_valid=%u empty=%u ring_index=%u gated=%u\n",
-        (uint64_t)phydm[2],(uint64_t)phydm[6],(uint64_t)up->out.dci,(uint64_t)(sizeof phydm+BU_DESC_BYTES),
+        (uint64_t)bu_h2c_phydm[2],(uint64_t)2,(uint64_t)up->out.dci,(uint64_t)(sizeof bu_h2c_phydm+BU_DESC_BYTES),
         (uint64_t)ready,(uint64_t)wp,(uint64_t)rp,(uint64_t)depth,(uint64_t)sent,
         rx->station->control_return_us-start,(uint64_t)(ready?d->bulk_completion:0),
         (uint64_t)(ready?d->bulk_remaining:0),(uint64_t)d->bulk_pending,(uint64_t)cursor_valid,(uint64_t)empty,
@@ -114,6 +103,59 @@ static bool bu_station_early_control(struct bu_upload *up,struct bu_rx *rx) {
     console_printf("rtl8822bu-early-control-drain: wp=%x rp=%x drained=%u\n",
         (uint64_t)wp,(uint64_t)rp,(uint64_t)drained);
     return drained;
+}
+
+/* One probe per cold boot. Keep the original command bytes and ring index.
+ * A failed or pending transfer goes straight to the existing retirement path. */
+static const char *bu_station_probe(struct bu_upload *up,struct bu_rx *rx,const char *phase,
+                                    uint32_t expected_cr,uint32_t expected_pause) {
+    struct xhci_device *d=up->device;
+    uint32_t cr=0,pause=0,grant=0,wp=0,rp=0;
+    bool passive=rx->station->cut<BU_CUT_GRANT;
+    uint32_t grant_mask=passive?BU_RX_RF_GRANT_MASK:BU_STA_GRANTS;
+    uint32_t grant_expected=passive?BU_RX_RF_GRANT_LOW:BU_STA_WLAN_GRANT;
+    unsigned index=up->out.enqueue;
+    bool ready=wifi_hub_check_port(d,up->hub) && bu_read(d,BU_CR,2,&cr) && (cr&0xff)==expected_cr &&
+        bu_read(d,BU_TXPAUSE,1,&pause) && pause==expected_pause &&
+        bu_rx_rf_grant_read(d,&grant) && (expected_cr!=BU_RX_SCAN_CR || (grant&grant_mask)==grant_expected) &&
+        (context_read32(d->output_context,BU_OUT_DCI,0)&7)==1 &&
+        bu_station_out_average(d,"station-cut") &&
+        !d->bulk_pending && bu_h2c_cursor(d,&wp,&rp) && wp==rp &&
+        index==up->packets+2 && bu_station_prime_rx(rx);
+    unsigned depth=rx->posted-rx->completed;
+    uint64_t start=timer_monotonic_us();
+    bool sent=ready && bu_station_send_control(up,"station-cut");
+    uint64_t elapsed=timer_monotonic_us()-start;
+    up->trace_cut_stop=ready && !sent && d->bulk_pending;
+    uint32_t after_wp=wp,after_rp=rp;
+    bool drained=sent && bu_h2c_wait_drain(d,wp,&after_wp,&after_rp);
+    console_printf("rtl8822bu-station-cut: phase=%s ready=%u cr=%x pause=%x grant=%x rx_pending=%u ring_index=%u wp=%x rp=%x usb=%u elapsed_us=%u cc=%u residue=%u pending=%u drained=%u after_wp=%x after_rp=%x\n",
+        phase,(uint64_t)ready,(uint64_t)cr,(uint64_t)pause,(uint64_t)grant,(uint64_t)depth,(uint64_t)index,
+        (uint64_t)wp,(uint64_t)rp,(uint64_t)sent,elapsed,(uint64_t)(ready?d->bulk_completion:0),
+        (uint64_t)(ready?d->bulk_remaining:0),(uint64_t)d->bulk_pending,(uint64_t)drained,
+        (uint64_t)after_wp,(uint64_t)after_rp);
+    return !ready?"station-cut-admission":!sent?"station-cut-out":!drained?"station-cut-drain":"station-cut-complete";
+}
+
+static const char *bu_station_radio(struct bu_upload *up,struct bu_rx *rx) {
+    struct xhci_device *d=up->device;
+    enum bu_station_cut cut=rx->station->cut;
+    uint32_t grant,pause;
+    if(!wifi_hub_check_port(d,up->hub) || !bu_rx_scan_guard(d) || !bu_station_out_average(d,"pre-auth"))
+        return "station-radio-guard";
+    if(!bu_station_address(d,BU_STA_MAC,rx->station->peer.station))return "station-mac";
+    if(cut==BU_CUT_MAC)return bu_station_probe(up,rx,"station-mac",BU_RX_SCAN_CR,0xff);
+    if(!bu_station_address(d,BU_STA_BSSID,rx->station->peer.bssid))return "station-bssid";
+    if(cut==BU_CUT_BSSID)return bu_station_probe(up,rx,"bssid",BU_RX_SCAN_CR,0xff);
+    if(!bu_rx_rf_grant_read(d,&grant))return "station-grant-read";
+    /* Snapshot the three fields left untouched by the passive inhibit. */
+    rx->rf_grant_saved=(grant&~BU_RX_RF_GRANT_MASK)|(rx->rf_grant_saved&BU_RX_RF_GRANT_MASK);
+    rx->rf_grant_mask=BU_STA_GRANTS;
+    rx->rf_grant_touched=true;
+    if(!bu_rx_rf_grant_write(d,(grant&~BU_STA_GRANTS)|BU_STA_WLAN_GRANT))return "station-grant-write";
+    if(cut==BU_CUT_GRANT)return bu_station_probe(up,rx,"rf-grant",BU_RX_SCAN_CR,0xff);
+    if(!bu_write(d,BU_TXPAUSE,1,0) || !bu_read(d,BU_TXPAUSE,1,&pause) || pause)return "station-unpause";
+    return cut==BU_CUT_UNPAUSE?bu_station_probe(up,rx,"tx-unpause",BU_RX_SCAN_CR,0):NULL;
 }
 
 static bool bu_station_send(struct bu_upload *up,struct bu_rx *rx,enum rtl_cu_station_tx type,
@@ -257,7 +299,7 @@ static const char *bu_station_exchange(struct bu_upload *up,struct bu_rx *rx) {
 #endif
     fresh=fresh && wpa2_hs_start(&sta->handshake,&binding,sta->pmk,nonce,BU_STA_GENERATION);
     rtl_cu_erase(nonce,sizeof nonce);
-    if(fresh && bu_station_radio(up,rx)) {
+    if(fresh && !bu_station_radio(up,rx)) {
         sta->auth=bu_station_send(up,rx,RTL_CU_AUTH,NULL,0) && bu_station_wait(rx,RTL_CU_AUTH);
         sta->assoc=sta->auth && bu_station_send(up,rx,RTL_CU_ASSOC,NULL,0) && bu_station_wait(rx,RTL_CU_ASSOC);
         sta->m1=sta->assoc && bu_update(up->device,BU_CR+2,1,3,2) && bu_station_wait(rx,RTL_CU_M2);

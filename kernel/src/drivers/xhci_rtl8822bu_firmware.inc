@@ -22,6 +22,7 @@ struct bu_upload {
     uint64_t packet_phys;
     unsigned bytes,packets;
     bool trace_auth_stop;
+    bool trace_cut_stop;
     uint8_t station[6];
     uint32_t mcu;
     bool power_touched,unexpected_mcu,endpoint_ready,eapol_ready,stopped,parked,trace_out;
@@ -390,6 +391,10 @@ static bool bu_stop_pipe(struct bu_upload *up,struct xhci_bulk_endpoint *ep) {
         console_printf("rtl8822bu-auth-stop: owned_before=%u done_after=%u cc=%u residue=%u deq=%x auth=%x end=%x\n",
             (uint64_t)owned,(uint64_t)d->bulk_done,(uint64_t)d->bulk_completion,
             (uint64_t)d->bulk_remaining,cursor,d->bulk_trb,end);
+    if(up->trace_cut_stop && ep->dci==BU_OUT_DCI)
+        console_printf("rtl8822bu-station-cut-stop: owned_before=%u done_after=%u cc=%u residue=%u deq=%x trb=%x end=%x\n",
+            (uint64_t)owned,(uint64_t)d->bulk_done,(uint64_t)d->bulk_completion,
+            (uint64_t)d->bulk_remaining,cursor,d->bulk_trb,end);
     if((context_read32(d->output_context,ep->dci,0)&7)!=3 ||
        (cursor!=(pending|1) && cursor!=(end|1)))return false;
     if(owned)d->bulk_pending=false;
@@ -566,6 +571,9 @@ static bool bu_capture(const uint8_t *image,uint64_t size,enum bu_mode mode,
                         }
                     }
                 }
+                if(station && station->cut)
+                    console_printf("rtl8822bu-station-cut-result: cut=%u result=%s\n",
+                        (uint64_t)station->cut,rx_failure?rx_failure:"unknown");
                 if(rx.configured) {
                     if(!rx_failure)rx_failure=failure?failure:board_failure?board_failure:phy_failure;
                     rx_retired=bu_rx_finish(&rx,rx_failure);
@@ -615,10 +623,12 @@ bool xhci_rtl8822bu_capture_wpa2(const uint8_t *image,uint64_t size,const uint8_
     static const uint8_t magic[]={'S','R','B','U','W','P','A',1};
     struct bu_station station={0};
     *return_safe=true;
-    if(!record || record_size!=52 || !bytes_equal(record,magic,sizeof magic)) {
+    if(!record || (record_size!=52 && record_size!=53) || !bytes_equal(record,magic,sizeof magic) ||
+       (record_size==53 && (!record[52] || record[52]>BU_CUT_UNPAUSE))) {
         console_write("rtl8822bu-wpa2: result=credential\n");
         return false;
     }
+    if(record_size==53)station.cut=record[52];
     copy_bytes(station.peer.station,record+8,6);
     copy_bytes(station.peer.bssid,record+14,6);
     if(!rtl_cu_station_identity(&station.peer)) {

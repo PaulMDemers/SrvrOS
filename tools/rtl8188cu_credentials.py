@@ -11,10 +11,14 @@ NAME = "cfg/rtl8188cu-wpa2.bin"
 MAGIC = b"SRCUWPA\x01"
 NETGEAR_NAME = "cfg/rtl8822bu-wpa2.bin"
 NETGEAR_MAGIC = b"SRBUWPA\x01"
+# Matches enum bu_station_cut in the Netgear RX path. Zero is reserved.
+NETGEAR_CUTS = ("rx-only", "security", "dma", "fifo", "scan-enable", "beacon",
+                "station-mac", "bssid", "rf-grant", "tx-unpause")
 
 
 def validate(blob, *, netgear=False):
-    if len(blob) != 52 or blob[:8] != (NETGEAR_MAGIC if netgear else MAGIC):
+    probe = netgear and len(blob) == 53 and 1 <= blob[52] <= len(NETGEAR_CUTS)
+    if (len(blob) != 52 and not probe) or blob[:8] != (NETGEAR_MAGIC if netgear else MAGIC):
         raise ValueError("Invalid Realtek station record")
     station, bssid = blob[8:14], blob[14:20]
     if not all(any(address) and not address[0] & 1 for address in (station, bssid)) or station == bssid:
@@ -43,18 +47,18 @@ def verify_initramfs(archive, required, *, netgear=False):
         if len(entries) != 1:
             raise ValueError("Missing or duplicate Realtek credential")
         entry = entries[0]
-        if entry.name != name or not entry.isfile() or entry.mode != 0o600 or entry.size != 52:
+        if entry.name != name or not entry.isfile() or entry.mode != 0o600 or entry.size not in (52, 53):
             raise ValueError("Invalid Realtek credential tar entry")
-        validate(bundle.extractfile(entry).read(53), netgear=netgear)
+        validate(bundle.extractfile(entry).read(54), netgear=netgear)
 
 
 def add_to_initramfs(record, archive, *, netgear=False):
     fd = os.open(Path(record), os.O_RDONLY | os.O_NOFOLLOW)
     with os.fdopen(fd, "rb") as source:
         state = os.fstat(source.fileno())
-        if not stat.S_ISREG(state.st_mode) or stat.S_IMODE(state.st_mode) != 0o600 or state.st_size != 52:
+        if not stat.S_ISREG(state.st_mode) or stat.S_IMODE(state.st_mode) != 0o600 or state.st_size not in (52, 53):
             raise ValueError("Realtek station record must be a regular 0600 file")
-        data = validate(source.read(53), netgear=netgear)
+        data = validate(source.read(54), netgear=netgear)
     verify_initramfs(archive, False, netgear=netgear)
     with tarfile.open(archive, "a", format=tarfile.USTAR_FORMAT) as bundle:
         entry = tarfile.TarInfo(NETGEAR_NAME if netgear else NAME)

@@ -32,6 +32,13 @@ struct bu_rx_fifo {
     bool touched;
 };
 
+/* The optional trailing byte in the private Netgear station record. */
+enum bu_station_cut {
+    BU_CUT_NONE, BU_CUT_RX_ONLY, BU_CUT_SECURITY, BU_CUT_DMA, BU_CUT_FIFO,
+    BU_CUT_SCAN_ENABLE, BU_CUT_BEACON, BU_CUT_MAC, BU_CUT_BSSID, BU_CUT_GRANT,
+    BU_CUT_UNPAUSE,
+};
+
 struct bu_station {
     struct rtl_cu_station_peer peer;
     struct rtl_cu_station_response reply;
@@ -40,6 +47,7 @@ struct bu_station {
     const uint8_t *pmk;
     uint64_t control_return_us;
     unsigned sequence;
+    enum bu_station_cut cut;
     bool auth,assoc,m1,m2,m3,m4,leave,keys_erased;
 };
 
@@ -655,7 +663,7 @@ static const char *bu_h2c_commands(struct bu_upload *up) {
 static const char *bu_h2c_initialize(struct bu_upload *up,struct bu_rx *rx) {
     struct xhci_device *d=up->device;
     const char *failure=bu_h2c_commands(up);
-    bool control_ok=failure || !rx->station || bu_station_early_control(up,rx);
+    bool control_ok=failure || !rx->station || rx->station->cut || bu_station_early_control(up,rx);
     bool restored=bu_write(d,BU_CR,1,BU_RX_CR) && bu_rx_cr_verified(d,BU_RX_CR);
     console_printf("rtl8822bu-h2c: result=%s rx_only_restored=%u\n",
         failure?failure:!control_ok?"early-control":restored?"ready":"restore",(uint64_t)restored);
@@ -665,19 +673,28 @@ static const char *bu_h2c_initialize(struct bu_upload *up,struct bu_rx *rx) {
 
 static const char *bu_receive(struct bu_upload *up,struct bu_rx *rx) {
     struct xhci_device *d=up->device;
+    enum bu_station_cut cut=rx->station?rx->station->cut:BU_CUT_NONE;
     if(rx->failed)return "rx-startup-event";
     if(!bu_tune(up,161) || !bu_rx_baseband(d) || !bu_tune(up,10))return "channel";
     const char *failure=rx->failed?"rx-startup-event":bu_rx_admit(d);
     if(!failure)failure=bu_h2c_initialize(up,rx);
+    if(!failure && cut==BU_CUT_RX_ONLY)return bu_station_probe(up,rx,"rx-only",BU_RX_CR,0xff);
     if(!failure && !bu_rx_enable_security(up,rx,&rx->security))failure="rx-security";
+    if(!failure && cut==BU_CUT_SECURITY)return bu_station_probe(up,rx,"security",BU_RX_CR,0xff);
     if(!failure && !bu_rx_prepare_dma(up,rx,&rx->security))failure="rx-dma-enable";
+    if(!failure && cut==BU_CUT_DMA)return bu_station_probe(up,rx,"dma",BU_RX_DMA_CR,0xff);
     if(!failure && !bu_rx_fifo_control(d,&rx->fifo))failure="rx-fifo-control";
+    if(!failure && cut==BU_CUT_FIFO)return bu_station_probe(up,rx,"fifo",BU_RX_DMA_CR,0xff);
     if(!failure && rx->station && !bu_station_prepare(up,rx))failure="station-prepare";
     if(!failure && !bu_rx_scan_enable(rx))failure="rx-transmit-inhibit";
     if(failure)return failure;
+    if(cut==BU_CUT_SCAN_ENABLE)return bu_station_probe(up,rx,"scan-enable",BU_RX_SCAN_CR,0xff);
     console_write("rtl8822bu-rx-progress: sampling channel 10 with four prequeued bulk-IN requests\n");
     failure=bu_rx_window(rx);
-    return !failure && rx->station?bu_station_exchange(up,rx):failure;
+    if(failure)return failure;
+    if(cut==BU_CUT_BEACON)return bu_station_probe(up,rx,"beacon",BU_RX_SCAN_CR,0xff);
+    if(cut!=BU_CUT_NONE)return bu_station_radio(up,rx);
+    return rx->station?bu_station_exchange(up,rx):NULL;
 }
 
 static bool bu_rx_finish(struct bu_rx *rx,const char *failure) {

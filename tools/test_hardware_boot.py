@@ -61,6 +61,47 @@ class InstallTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Unexpected private Realtek credential"):
                 credential.verify_initramfs(archive, False, netgear=True)
 
+    def test_netgear_cutoff_record_round_trips_privately(self):
+        import rtl8188cu_credentials as credential
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            record, archive = root / "station", root / "initramfs.tar"
+            binding = b"\x02\x01\x02\x03\x04\x05\x02\x05\x04\x03\x02\x01"
+            plain = credential.NETGEAR_MAGIC + binding + bytes(32)
+            probe = plain + bytes([credential.NETGEAR_CUTS.index("beacon") + 1])
+            record.write_bytes(probe)
+            record.chmod(0o600)
+            with tarfile.open(archive, "w"):
+                pass
+            credential.add_to_initramfs(record, archive, netgear=True)
+            credential.verify_initramfs(archive, True, netgear=True)
+            with tarfile.open(archive) as bundle:
+                self.assertEqual(bundle.extractfile(credential.NETGEAR_NAME).read(), probe)
+            for invalid in (plain + b"\0", plain + b"\xff", probe + b"\0"):
+                with self.assertRaisesRegex(ValueError, "Invalid Realtek station record"):
+                    credential.validate(invalid, netgear=True)
+            with self.assertRaisesRegex(ValueError, "Invalid Realtek station record"):
+                credential.validate(credential.MAGIC + probe[8:])
+
+    def test_netgear_cutoff_decoder_distinguishes_timeout_and_missing_target(self):
+        from rtl8822bu_station_cut import decode
+        sample = ("rtl8822bu-station-cut: phase=beacon ready=1 cr=0x6ff pause=0xff grant=0xdd03 "
+                  "rx_pending=4 ring_index=42 wp=0x3fa40 rp=0x3fa40 usb=0 elapsed_us=250004 "
+                  "cc=0 residue=0 pending=1 drained=0 after_wp=0x3fa40 after_rp=0x3fa40\n")
+        summary = "rtl8822bu-station-cut-result: cut=6 result=station-cut-out\n"
+        stop = ("rtl8822bu-station-cut-stop: owned_before=1 done_after=1 cc=26 residue=80 "
+                "deq=0x6c42a1 trb=0x6c42a0 end=0x6c42b0\n")
+        result = decode(sample + summary + stop, "beacon")
+        self.assertEqual(result["result"], "station-cut-out")
+        self.assertEqual(result["stop"]["residue"], 80)
+        result = decode("rtl8822bu-station-cut-result: cut=6 result=no-target\n", "beacon")
+        self.assertEqual(result["result"], "no-target")
+        self.assertIsNone(result["probe"])
+        with self.assertRaisesRegex(ValueError, "different queue depth or ring index"):
+            decode(sample.replace("rx_pending=4", "rx_pending=3") + summary, "beacon")
+        with self.assertRaisesRegex(ValueError, "wrong cutoff"):
+            decode(sample + summary, "rf-grant")
+
     def test_rtl8822bu_firmware_recipe(self):
         release = "0123456789abcdef"
         identity = "ram-usb-rtl8822bu-v1-laptop-probe-12345678-auto-return"
