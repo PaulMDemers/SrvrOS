@@ -1626,11 +1626,11 @@ requests. Preserve coalesced Association and M1 while waiting for replies.
 Use the same protected DHCP, DNS and HTTP recipe and keep all three
 adapters on the hub.
 
-Candidate `a35241d1b02d8773` (`5897ad47`) reproduced the refusal in the
-native xHCI fixture before the fix. Hub status polling delivered four
-more completions while the Auth reply still held one buffer. With the
-fix, Association reclaimed one completed buffer and sent with four
-32 KiB requests queued. The fixture consumed coalesced Association and
+The native xHCI fixture reproduced the refusal before the fix. Hub status
+polling delivered four more completions while the Auth reply still held
+one buffer. Candidate `a35241d1b02d8773` (`5897ad47`) reclaimed one
+completed buffer and sent Association with four 32 KiB requests queued.
+The fixture consumed coalesced Association and
 M1, completed WPA2 and software CCMP, received DHCP Offer and ACK,
 resolved DNS, received HTTP 204, and retired the endpoints. Both a
 missing DHCP Offer and a stalled encrypted OUT passed their cleanup checks.
@@ -1640,9 +1640,23 @@ The laptop install verified the independent EFI journal extent, Ubuntu as
 the default and recovery payload `74da74e0b57afbb8`. The preflight verified
 all three hub adapters and recorded 744 workspace files for comparison on
 return. EFI space came from a duplicate of the verified archive
-`e5c16da450ddaeca`. Physical Demers2.4 results are pending. The one-shot
-trial saves the station queue, DHCP, DNS, HTTP and retirement results in
-the workspace and EFI journal, then returns automatically to Ubuntu.
+`e5c16da450ddaeca`.
+
+Cold session `session-000661633fe1b431-00` associated with Demers2.4 and
+completed WPA2 with all three adapters on the hub. Every station
+transmit had four 32 KiB receives queued. Before WPA2 M2, the driver
+recycled four of eight held completions to restore the queue from zero
+pending to four. The controlled port opened and the encrypted DHCP
+Discover completed USB OUT on DCI 12 with zero residue. One decrypted
+Ethernet frame reached the stack. DHCP hit its poll limit with no
+accepted Offer or Request, so the boot did not reach DNS or HTTP. The
+USB completion alone leaves AP receipt of the Discover unknown.
+
+Leave, key erase, endpoint retirement, workspace unmount and the
+automatic return to Ubuntu completed. The workspace exit log and
+independent EFI journal agreed, offline fsck was clean and all 744
+existing workspace files matched. The result and replay are in
+`evidence-a35241d1b02d8773`.
 
 #### RTL8188CUS identity checkpoint
 
