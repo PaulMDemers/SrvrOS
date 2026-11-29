@@ -872,6 +872,13 @@ allow the 90-second deadline to end the trial. On Ubuntu, verify both files
 against the run record and preserve a startup-only result as incomplete
 evidence. Use the final report to verify desktop input and teardown.
 
+The current `--ehci-desktop-trial UUID` opens the trackpad gesture
+checklist in Text. Scroll the page in both directions, drag the title
+bar with one finger, then repeat by pressing with one finger before
+adding a steering finger. Confirm visual scrolling and release behavior.
+The final report records wheel delivery to Text, completed window drags,
+and held primary movement with two contacts.
+
 The MacBookPro8,1 saved-file variant stages with
 `--ehci-desktop-trial UUID --ehci-desktop-file`. It keeps the selected
 workspace mounted while Text edits and reopens `ehci-desktop-<release>.txt`.

@@ -2213,17 +2213,18 @@ static int global_click(struct session *s,int x,int y) {
     if(app) {dock_activate(s,app);return 1;}
     return desk_widget_contains(desktop_dock_frame(&s->scene,s->damage.width,s->damage.height),x,y);
 }
-static void scroll_at(struct session *s,int x,int y,int wx,int wy) {
-    if(s->scene.apps && desk_widget_contains(desktop_dock_frame(&s->scene,s->damage.width,s->damage.height),x,y))return;
+static bool scroll_at(struct session *s,int x,int y,int wx,int wy) {
+    if(s->scene.apps && desk_widget_contains(desktop_dock_frame(&s->scene,s->damage.width,s->damage.height),x,y))return false;
     int i=hit(s,x,y);
-    if (i<0 || session_client(s,i)->closing || modal_child(s,i)>=0) return;
+    if (i<0 || session_client(s,i)->closing || modal_child(s,i)>=0) return false;
     struct desktop_window *w=desktop_window_at(&s->scene,i);
-    if (y<w->frame.y+44 || x<=w->frame.x || x>=w->frame.x+w->frame.w-1 || y>=w->frame.y+w->frame.h-1) return;
+    if (y<w->frame.y+44 || x<=w->frame.x || x>=w->frame.x+w->frame.w-1 || y>=w->frame.y+w->frame.h-1) return false;
     struct desk_packet p=desk_packet_new(DESK_SCROLL);
     p.generation=session_client(s,i)->generation;
     p.x=clamp(wx,-16384,16384); p.y=clamp(wy,-16384,16384);
     p.width=(uint32_t)(x-w->frame.x-1);p.height=(uint32_t)(y-w->frame.y-44);
     queue_input(s,i,p);
+    return w->application==DESK_APP_TEXT;
 }
 static void context_damage(struct session *s) {
     struct desk_rect r=s->scene.context.frame;if(r.w>0) { r.w+=4;r.h+=5;desk_damage_add(&s->damage,r); }
@@ -2422,6 +2423,7 @@ int main(int argc,char **argv) {
     int retina_trial=retina_screenshot || (argc==2 && !strcmp(argv[1],"--retina-trial"));
     int ehci_file_trial=argc==3 && !strcmp(argv[1],"--ehci-file-trial");
     bool ehci_lid_trial=argc==2 && !strcmp(argv[1],"--ehci-desktop-lid-trial");
+    bool ehci_gesture_trial=argc==2 && !strcmp(argv[1],"--ehci-gesture-trial");
     int ehci_battery_trial=argc==2 && !strcmp(argv[1],"--ehci-battery-trial");
     bool wired_connected=argc==2 && !strcmp(argv[1],"--ehci-ethernet-connected");
     bool wired_disconnected=argc==2 && !strcmp(argv[1],"--ehci-ethernet-disconnected");
@@ -2434,7 +2436,7 @@ int main(int argc,char **argv) {
     int ehci_wifi_startup=argc==2 && !strcmp(argv[1],"--ehci-wifi-startup-trial");
     int ehci_wifi_trial=ehci_wifi_startup || ehci_wifi_range || ehci_wifi_gap ||
         (argc==2 && !strcmp(argv[1],"--ehci-wifi-trial"));
-    int ehci_topcase_trial=ehci_lid_trial || ehci_wifi_trial || ehci_file_trial || ehci_settings_trial || ehci_telemetry_trial || ehci_battery_trial || ehci_ethernet_trial ||
+    int ehci_topcase_trial=ehci_lid_trial || ehci_gesture_trial || ehci_wifi_trial || ehci_file_trial || ehci_settings_trial || ehci_telemetry_trial || ehci_battery_trial || ehci_ethernet_trial ||
         (argc==2 && !strcmp(argv[1],"--ehci-topcase-trial"));
     int ehci_trial=ehci_topcase_trial || (argc==2 && !strcmp(argv[1],"--ehci-trackpad-trial"));
     int hardware_trial=retina_trial || wifi_trial || wifi_managed_trial || network_trial || (argc==2 && !strcmp(argv[1],"--hardware-trial"));
@@ -2621,6 +2623,8 @@ int main(int argc,char **argv) {
     uint64_t wifi_range_next=0,wifi_range_since=0;
     bool wifi_range_complete=false,wifi_startup_complete=false;
     unsigned ehci_axes=0,ehci_zoom_clicks=0,ehci_pointer_exit=0,ehci_timeout=0;
+    unsigned ehci_scroll_directions=0,ehci_drags=0;
+    bool ehci_drag_displaced=false;
     const char ehci_expected[]="Ehci-42";
     char ehci_query_storage[2][DESK_SEARCH_QUERY];
     struct desk_text_buffer ehci_query;
@@ -3283,8 +3287,13 @@ int main(int argc,char **argv) {
                 context_at(&s,x,y,0);s.context_down=1;s.pointer_blocked=1;
                 buttons=s.pointer_buttons=e.buttons;desk_damage_add(&s.damage,(struct desk_rect){x-8,y-8,25,25});continue;
             }
-            if ((e.wheel_x || e.wheel_y) && drag<0 && resize<0 && !e.buttons && !s.pointer_pid)
-                scroll_at(&s,x,y,e.wheel_x,e.wheel_y);
+            if ((e.wheel_x || e.wheel_y) && drag<0 && resize<0 && !e.buttons && !s.pointer_pid &&
+                scroll_at(&s,x,y,e.wheel_x,e.wheel_y) && ehci_gesture_trial) {
+                unsigned direction=e.wheel_y>0?1u:e.wheel_y<0?2u:0u;
+                if(direction && !(ehci_scroll_directions&direction))
+                    desk_log("ehci-gesture-ui: text-scroll direction=%s\n",direction==1?"down":"up");
+                ehci_scroll_directions|=direction;
+            }
             if ((e.buttons&MOUSE_LEFT) && !(buttons&MOUSE_LEFT)) {
                 if(global_click(&s,x,y)) {
                     pointer_cancel(&s);s.pointer_blocked=1;buttons=s.pointer_buttons=e.buttons;
@@ -3310,6 +3319,7 @@ int main(int argc,char **argv) {
                         resize_edges=edge;resize_start=resize_last=w;resize_x=x;resize_y=y; }
                     else if (y<w.y+43 && !session_client(&s,i)->awaiting) { snap_preview(&s,0,(struct desk_rect){0});drag=i;drag_identity=session_client(&s,i)->identity; grabx=x-w.x; graby=y-w.y;
                         drag_x=x;drag_y=y;drag_last=w;drag_placed=desktop_window_at(&s.scene,i)->maximized;drag_moved=0;
+                        ehci_drag_displaced=false;
                         drag_restore=drag_placed?desktop_window_at(&s.scene,i)->restore:w; }
                 }
             }
@@ -3329,6 +3339,8 @@ int main(int argc,char **argv) {
                     damage_window(&s,drag);
                     if(s.scene.apps)desktop_window_drag(canvas.width,canvas.height,w->frame,(int64_t)x-grabx,(int64_t)y-graby,&w->frame);
                     else {w->frame.x=clamp(x-grabx,0,canvas.width-w->frame.w-6);w->frame.y=clamp(y-graby,44,canvas.height-w->frame.h-36);}
+                    if(ehci_gesture_trial && (e.buttons&MOUSE_LEFT) && (w->frame.x!=drag_last.x || w->frame.y!=drag_last.y))
+                        ehci_drag_displaced=true;
                     damage_window(&s,drag);drag_last=w->frame;
                 }
                 if(drag>=0 && s.scene.apps && drag_moved && !w->dialog) {
@@ -3346,6 +3358,11 @@ int main(int argc,char **argv) {
                 }
             }
             if (!(e.buttons&MOUSE_LEFT)) {
+                if(ehci_gesture_trial && drag>=0 && ehci_drag_displaced &&
+                    desktop_window_at(&s.scene,drag)->application==DESK_APP_TEXT) {
+                    ehci_drags++;
+                    desk_log("ehci-gesture-ui: text-drag completed=%u\n",ehci_drags);
+                }
                 if(drag>=0 && drag_moved && s.scene.snap_preview) snap_apply(&s,drag,s.scene.snap_preview,s.scene.snap_frame,drag_restore);
                 snap_preview(&s,0,(struct desk_rect){0});
                 if(drag>=0 && s.trace && window_lifetime_valid(&s,drag,drag_identity)) {
@@ -3953,6 +3970,10 @@ int main(int argc,char **argv) {
     } else if(ehci_trial) {
         if(ehci_axes!=3 || ehci_zoom_clicks<2 || !ehci_pointer_exit || (!ehci_file_trial && !ehci_keyboard) || ehci_timeout || s.child_errors)failed=1;
         if(ehci_lid_trial && !ehci_lid_resumed)failed=1;
+        if(ehci_gesture_trial) {
+            if(ehci_scroll_directions!=3 || ehci_drags<2)failed=1;
+            desk_log("ehci-gesture-ui: scroll_directions=%u drags=%u\n",ehci_scroll_directions,ehci_drags);
+        }
         desk_log("ehci-desktop-ui: result=%s axes=%u checklist-zoom-clicks=%u pointer-exit=%u timeout=%u\n",
             failed?"INCOMPLETE":"PASS",ehci_axes,ehci_zoom_clicks,ehci_pointer_exit,ehci_timeout);
     }

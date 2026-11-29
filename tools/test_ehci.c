@@ -41,7 +41,7 @@ static unsigned freed_monitor_frames, unmapped_monitor_windows;
 static struct ehci_flash_io *mock_bulk;
 static bool mock_bulk_timeout;
 static unsigned injected_trackpad_events;
-static int32_t trackpad_dx, trackpad_dy;
+static int32_t trackpad_dx, trackpad_dy, trackpad_wheel_x, trackpad_wheel_y;
 static uint8_t trackpad_buttons;
 
 void console_write(const char *message) { assert(message); }
@@ -51,11 +51,42 @@ void mouse_trackpad_get_settings(unsigned *speed, unsigned *options) {
     *options = 0;
 }
 
-void mouse_inject_trackpad(int32_t dx, int32_t dy, uint8_t buttons) {
+void mouse_inject_trackpad_scroll(int32_t dx, int32_t dy, int32_t wheel_x, int32_t wheel_y, uint8_t buttons) {
     injected_trackpad_events++;
     trackpad_dx = dx;
     trackpad_dy = dy;
+    trackpad_wheel_x = wheel_x;
+    trackpad_wheel_y = wheel_y;
     trackpad_buttons = buttons;
+}
+
+static void test_desktop_trackpad_gestures(void) {
+    desktop_trackpad = (struct ehci_desktop_trackpad){0};
+    struct trackpad_pointer pointer = {0};
+    struct apple_trackpad_frame frame = {.count = 2, .contacts = {{.x = 100}, {.x = 1200}}};
+    desktop_trackpad_pointer(&pointer, &frame);
+    frame.contacts[0].y = frame.contacts[1].y = 96;
+    desktop_trackpad_pointer(&pointer, &frame);
+    assert(trackpad_wheel_y > 0 && !trackpad_wheel_x && !trackpad_dx && !trackpad_dy && !trackpad_buttons);
+    frame.contacts[0].y = frame.contacts[1].y = 0;
+    desktop_trackpad_pointer(&pointer, &frame);
+    assert(trackpad_wheel_y < 0 && desktop_trackpad.scroll == 2);
+
+    frame.count = 1;
+    frame.button = 1;
+    desktop_trackpad_pointer(&pointer, &frame);
+    assert(trackpad_buttons == 1 && desktop_trackpad.presses == 1);
+    frame.count = 2;
+    desktop_trackpad_pointer(&pointer, &frame);
+    frame.contacts[1].x += 64;
+    desktop_trackpad_pointer(&pointer, &frame);
+    frame.contacts[1].x += 64;
+    desktop_trackpad_pointer(&pointer, &frame);
+    assert(trackpad_dx > 0 && trackpad_buttons == 1 && desktop_trackpad.steered_motion == 1);
+    assert(!trackpad_wheel_y && desktop_trackpad.presses == 1 && !desktop_trackpad.releases);
+    frame.button = 0;
+    desktop_trackpad_pointer(&pointer, &frame);
+    assert(!trackpad_buttons && !trackpad_wheel_y && desktop_trackpad.releases == 1);
 }
 
 void mouse_cancel_trackpad(void) {
@@ -1178,6 +1209,7 @@ int main(void) {
     test_desktop_persistent_mode_recovery();
     test_desktop_shared_tt_schedule();
     test_desktop_trackpad_input();
+    test_desktop_trackpad_gestures();
     test_flash_bulk();
     test_native_trial_result();
     puts("EHCI host tests passed");

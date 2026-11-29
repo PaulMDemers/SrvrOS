@@ -1413,6 +1413,28 @@ the final match. Both native flash files matched their archives. The
 allocation check passed for 299 files with zero errors. Ubuntu returned
 with the original RTC alarm and verified known-good boot entry.
 
+The operator reported missing two-finger scrolling and intermittent
+click-and-drag. This input pass starts from `ff941dfc` on `main`. It covers the
+MacBookPro8,1 EHCI trackpad event path and an attended Text checklist
+for two-finger scrolling and held-click window dragging. The EHCI path
+currently uses legacy pointing mode and omits wheel events. The change
+uses the existing gesture policy and mouse queue. PR #567 also touches
+the compositor for Air6,1 presentation.
+
+Trackpad UI trial `0461d583cba8b3e7` (`192c56aa`) passed on November
+29. Text received wheel input in both directions and the compositor
+recorded two completed title-bar drags. The EHCI driver recorded 436
+scroll events, 558 held-primary movement events including 297 with
+two contacts, and zero pointer cancellations. The keyboard checklist
+also passed. The driver matched eight primary presses with eight
+releases, restored the original feature mode, and retired both queues
+with zero malformed frames.
+
+Both flash reports matched their archived copies byte for byte.
+The offline allocation check passed for 301 files with zero errors
+and preserved the existing user files. Ubuntu returned through the
+one-shot boot path.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a
@@ -2423,7 +2445,7 @@ Offline allocation passed for 143 files with zero writes.
 | --- | --- | --- |
 | Native boot and display | Console and the 1280 × 800 desktop verified on the internal panel | Retain desktop boot coverage during later trials |
 | Keyboard | Built-in monitor commands and desktop typing verified, including integration release `7cf2eafd5fb1972a` | Retain keyboard coverage during further topcase work |
-| Trackpad | Revised normal-mode polling passed motion, clicks and strict transport checks on four consecutive warm boots. Motion and clicks also passed on integration release `7cf2eafd5fb1972a` | Capture a persistent eight-byte stream if it recurs |
+| Trackpad | Revised normal-mode polling passed motion, clicks and strict transport checks on four consecutive warm boots. Gesture trial `0461d583cba8b3e7` passed two-finger scrolling in both directions and held-click dragging in Text, including movement with two contacts | Retain gesture coverage in later desktop trials. Capture a persistent eight-byte stream if it recurs |
 | USB workspace | Live desktop Text save and reopen and both report files verified, including on integration release `7cf2eafd5fb1972a` | Qualify longer desktop file activity in a separate trial |
 | Brightness | Internal panel adjustment and restoration verified on `4befbb5325d5ed2f` | Retain the explicit brightness trial |
 | Audio | Built-in right speaker and stream teardown verified on `024a87e1e8d4bf42`. This unit has a broken left speaker | Qualify audible left-channel output with working hardware |
