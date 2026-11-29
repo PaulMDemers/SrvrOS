@@ -192,6 +192,15 @@ A guard stop ends the series before any larger size. The existing
 100 ms and 500 µs limits, Pipe A checks and protected slots apply.
 PR301 at `da6e56e3` records separate Broadwell handoff work.
 
+The [native size series](../intel-hsw-tearfree.md#native-copy-size-series-result)
+on `044b04d8` / `3973e9900d8e224a` qualified both loaded passes for 16,
+32, 48 and 64 KiB. The second 80 KiB pass reached the row-start guard at
+401 µs after copying 79 of 80 rows. The series skipped 96 KiB.
+Pipe A stayed active at every check and slots 4096 and 16385 stayed
+untouched. Each of the ten passes matched a desktop upload, and the
+desktop exited normally. The saved snapshot, Ubuntu return, offline
+USB check and installed recovery verified.
+
 Branch `device/macbookair6-1/tearfree` starts at main `dc4a48d3`.
 The live Ubuntu inventory reports Haswell `8086:0a26` revision 09,
 Apple subsystem `106b:011a`, and one connected 1366×768 eDP panel under

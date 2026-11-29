@@ -1780,3 +1780,32 @@ invalid scanline or missing upload cannot establish a size limit. The
 decoder reports the largest size with two verified passes and the first
 guarded stop, if one occurred. The profile uses the existing v6 EFI
 panel receipt and issues zero GGTT accesses or display programming writes.
+
+###### Native copy size series result
+
+Release `3973e9900d8e224a` from `044b04d8` saved session
+`session-0006616247b1e7b5-00`. Every executed pass matched a desktop
+framebuffer upload to a completed render. Both passes for 16, 32, 48
+and 64 KiB completed three copies in vblank. The first 80 KiB pass
+also completed three copies.
+
+| Copy size | Loaded passes completed | Full-copy completion after last active sample (µs) |
+| ---: | ---: | ---: |
+| 16 KiB | 2 of 2 | 115–118 |
+| 32 KiB | 2 of 2 | 186–189 |
+| 48 KiB | 2 of 2 | 255–261 |
+| 64 KiB | 2 of 2 | 327–332 |
+| 80 KiB | 1 of 2 | 397–402 |
+
+The second 80 KiB pass stopped its first burst after 79 rows. Its last
+completed row ended 399 µs after the last active sample. The following
+check reached 401 µs in the same frame on corrected scanline 787, so
+the 400 µs row-start guard refused row 80. The 96 KiB passes were
+skipped. The largest size to pass both loaded repetitions was 64 KiB.
+
+Pipe A stayed active at all checked endpoints and before each row.
+The matching v6 EFI receipt confirmed the unchanged inherited panel and
+CoreEG2 attachment. The trial issued zero display programming writes
+and zero GGTT reads or writes. Slots 4096 and 16385 stayed untouched.
+The desktop exited cleanly after 90 frames. The saved exit snapshot,
+Ubuntu return, offline exFAT check and installed recovery verified.
