@@ -1293,6 +1293,17 @@ cases, including both new pinned-framebuffer reset tests. The previous
 physical RC1e timing report still replays with zero fresh acknowledgements.
 [Traffic-hold contract](../intel-tearfree-roadmap.md#native-rollback-admission-after-the-air-checkpoint)
 
+The follow-up on `b062ba18` covers the boot drain core, its L3 bank I/O
+contract and scanout fixtures. It checks the policy of both powered slices
+before the request and again after fresh engine and L3 acknowledgements
+while the ticket and original framebuffer are still held. It verifies the
+original selector before returning either lifetime. Ubuntu's PCI inventory
+confirms the I/O BAR at `0x3000` on this unit. The Mobile Broadwell register
+description routes I/O BAR reads back to the selected MMIO register.
+The MGSR FIFO block and wake controls provide no documented GPM hold or
+always-on engine/L3 receipt. The active native recipe remains unarmed.
+[Native rollback admission](../intel-tearfree-roadmap.md#native-rollback-admission-after-the-air-checkpoint)
+
 Release `7508b67b55c47747` returned to GRUB on the Air. The offline USB
 check passed and found zero new sessions. The same release failed to reach
 SrvrOS in OVMF using this Air's installed Ubuntu shim and GRUB. The repaired

@@ -11,7 +11,7 @@ enum bdw_boot_drain_state {
 struct bdw_boot_drain_io {
     void *ctx;
     /* Existing boot owner, root and reset epoch, PCI command 3, sealed engine
-     * ports, excluded firmware/proxy, and maintained L3 bank policy.
+     * ports, excluded firmware/proxy, and exclusive L3 policy and steering.
      * For an inherited alias, original must name the independently pinned
      * first framebuffer page throughout the request and its release. */
     bool (*parent)(void *, const struct bdw_boot_page_binding *);
@@ -19,6 +19,9 @@ struct bdw_boot_drain_io {
     void (*pause)(void *);
     bool (*read)(void *, uint32_t offset, uint32_t *);
     bool (*read_pte)(void *, uint32_t index, uint64_t *);
+    /* Change only the bank selector after checking the expected word.
+     * An uncertain write keeps the original display and interval pinned. */
+    enum intel_gt_write (*select_l3)(void *, uint32_t expected, uint32_t target);
     /* Request hardware control. GT_WRITE_NONE guarantees no action. The
      * ticket is live only while this provider owns the actual request. */
     enum intel_gt_write (*request)(void *, uint64_t *ticket);
@@ -41,8 +44,8 @@ struct bdw_boot_drain {
     struct scanout_space_range lender_pages;
     uint64_t begin, last, requested_at, release_begin, ticket, framebuffer_bytes;
     uint32_t engine_acks;
-    bool l3_ack;
-    unsigned state, polls, return_polls;
+    bool l3_ack, l3_selector_retained;
+    unsigned state, polls, return_polls, l3_policy_checks, l3_selector_writes;
 };
 
 /* Serialized on the boot CPU. Use persistent zero-initialized storage.

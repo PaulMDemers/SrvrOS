@@ -61,6 +61,34 @@ static bool originals_live(struct bdw_boot_drain *d, uint64_t expected)
            d->io.read_pte(d->io.ctx, b->index, &pte) && pte == expected && sample_guard(d);
 }
 
+static bool select_bank(void *ctx, uint32_t from, uint32_t to)
+{
+    struct bdw_boot_drain *d = ctx;
+    if (!sample_guard(d)) return false;
+    enum intel_gt_write result = d->io.select_l3(d->io.ctx, from, to);
+    if (result == GT_WRITE_NONE) return false;
+    ++d->l3_selector_writes;
+    uint32_t observed;
+    if (result != GT_WRITE_DONE || !sample(d, 0xfdc, &observed) || observed != to) {
+        d->l3_selector_retained = true;
+        return false;
+    }
+    return true;
+}
+
+static bool check_l3_policy(struct bdw_boot_drain *d, struct bdw_traffic_sample *traffic)
+{
+    uint32_t original, current;
+    if (!sample(d, 0xfdc, &original)) return false;
+    unsigned writes = d->l3_selector_writes;
+    bool covered = intel_bdw_traffic_l3_policy(traffic, select_bank);
+    bool restored = !d->l3_selector_retained && sample(d, 0xfdc, &current) && current == original;
+    if (!restored && d->l3_selector_writes != writes) d->l3_selector_retained = true;
+    if (!covered || !restored) return false;
+    ++d->l3_policy_checks;
+    return true;
+}
+
 static bool wait_for_drain(struct bdw_boot_drain *d)
 {
     struct bdw_traffic_sample traffic = {.ctx=d, .read=sample};
@@ -71,7 +99,8 @@ static bool wait_for_drain(struct bdw_boot_drain *d)
         d->engine_acks = traffic.engine_ack;
         d->l3_ack = traffic.l3_ack;
         if (drained)
-            return originals_live(d,d->binding.original) && intel_bdw_traffic_still_blocked(d, sample) &&
+            return intel_bdw_traffic_still_blocked(d, sample) && check_l3_policy(d, &traffic) &&
+                   originals_live(d,d->binding.original) && intel_bdw_traffic_still_blocked(d, sample) &&
                    d->last > d->requested_at;
         d->io.pause(d->io.ctx);
     }
@@ -106,6 +135,7 @@ static bool held_for_page(struct bdw_boot_bind *b)
 {
     struct bdw_boot_drain *d = &b->hold;
     return d->state == BDW_DRAIN_WAITING && d->engine_acks == 31u && d->l3_ack &&
+           d->l3_policy_checks == 2 && !d->l3_selector_retained &&
            intel_bdw_traffic_still_blocked(d,sample);
 }
 
@@ -164,7 +194,7 @@ static bool run(struct bdw_boot_drain *d, const struct bdw_boot_page_binding *b,
         !(b->plane & (1u << 31)) || (b->plane & (1u << 9)) || (b->surface & 4095u) || b->surface >= b->fence_end ||
         (needs_empty ? b->original != 0 : !(b->original & 1u) || b->original == UINT64_MAX) ||
         !io || !io->ctx || !io->parent || !io->now ||
-        !io->pause || !io->read || !io->read_pte || !io->request || !io->held || !io->release ||
+        !io->pause || !io->read || !io->read_pte || !io->select_l3 || !io->request || !io->held || !io->release ||
         !scanout_interval_boot_framebuffer_matches(b->mmio, b->aperture, b->aperture_bytes, b->fence_end)) return false;
     d->object = d;
     d->binding = *b;
@@ -189,6 +219,8 @@ static bool run(struct bdw_boot_drain *d, const struct bdw_boot_page_binding *b,
     struct bdw_traffic_sample traffic = {.ctx=d, .read=sample};
     uint64_t expected = d->binding.original;
     if (!originals_live(d,expected) || !intel_bdw_traffic_open(&traffic)) return finish(d, BDW_DRAIN_REFUSED);
+    if (!check_l3_policy(d, &traffic) || !originals_live(d, expected) || !intel_bdw_traffic_open(&traffic))
+        return finish(d, d->l3_selector_retained ? BDW_DRAIN_RETAINED : BDW_DRAIN_REFUSED);
     d->requested_at = d->last;
     enum intel_gt_write result = d->io.request(d->io.ctx, &d->ticket);
     if (result == GT_WRITE_NONE && !d->ticket && originals_live(d,expected) && intel_bdw_traffic_open(&traffic))

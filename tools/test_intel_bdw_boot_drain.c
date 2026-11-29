@@ -8,6 +8,7 @@ static const uint64_t mmio = 0xc0000000, aperture = 0xb0000000, bytes = 0x100000
 static const uint64_t fence = 0x02200000, original = 0x8f005001;
 static const uint64_t first_framebuffer = 0x8c001000;
 static const uint64_t framebuffer_bytes = 0x600000;
+static const uint32_t original_selector = 0x47001122;
 enum { SLOT = 12292, DRIVER_SLOT = 16385, TICKET = 127 };
 static struct bdw_boot_drain trial;
 static struct bdw_boot_bind bind;
@@ -20,6 +21,8 @@ struct fixture {
     uint64_t pte, translation;
     unsigned index, requests, releases, waits, return_waits;
     unsigned stores, invalidates;
+    uint32_t selector;
+    unsigned banks[2];
     struct scanout_interval range;
     struct bdw_boot_drain *drain;
     bool binding, occupied, inherited, no_store, permanent;
@@ -100,6 +103,18 @@ static bool read_register(void *opaque, uint32_t reg, uint32_t *word)
     bool closed = f->active || (f->releases && (is(f, "stuck-return") ||
                                                ((is(f, "delayed-return") || is(f, "separate-windows")) && !f->return_waits)));
     switch (reg) {
+    case 0x9120: *word = 3u << 25; break;
+    case 0x138064:
+        *word = f->active && is(f,"inherited-drain-l3-slice-off") ? 1 : 3;
+        break;
+    case 0xfdc: *word = f->selector; break;
+    case 0xb11c: {
+        unsigned bank = (f->selector >> 24) & 7u;
+        f->banks[!!f->active] |= 1u << bank;
+        *word = bank == 5 && (f->active ? is(f,"inherited-drain-l3-narrow-held") :
+                                             is(f,"inherited-drain-l3-narrow-open")) ? 16 : 0;
+        break;
+    }
     case 0x40d0:
         *word = is(f,"air-capture") || is(f,"occupied-air") || is(f,"inherited-air") ||
             is(f,"inherited-drain-air") || is(f,"relinquished-air") ? 0x7fff : (closed ? 0 : BDW_GAM_CLIENTS);
@@ -136,6 +151,19 @@ static bool read_register(void *opaque, uint32_t reg, uint32_t *word)
     default: assert(false); return false;
     }
     return true;
+}
+
+static enum intel_gt_write select_l3(void *opaque, uint32_t expected, uint32_t target)
+{
+    struct fixture *f = opaque;
+    assert(f->selector == expected && !((expected ^ target) & ~(15u << 24)));
+    assert(!display_access_release(&f->drain->binding.display, true));
+    if (!f->active && is(f,"inherited-drain-l3-unposted"))
+        return GT_WRITE_DONE;
+    f->selector = target;
+    if (f->active && is(f,"inherited-drain-l3-steering-lost"))
+        return GT_WRITE_UNCERTAIN;
+    return GT_WRITE_DONE;
 }
 
 static bool read_pte(void *opaque, uint32_t index, uint64_t *word)
@@ -231,7 +259,7 @@ static bool aperture_read(void *opaque, uint64_t address, uint64_t words[2])
 
 int test_bdw_boot_drain(const char *mode)
 {
-    struct fixture f = {.mode=mode + strlen("boot-drain-"), .now=100};
+    struct fixture f = {.mode=mode + strlen("boot-drain-"), .now=100,.selector=original_selector};
     f.permanent = !strncmp(f.mode,"relinquished-",13);
     f.inherited = f.permanent || !strncmp(f.mode,"inherited-",10);
     bool driver = f.inherited || !strncmp(f.mode,"driver-",7);
@@ -263,19 +291,23 @@ int test_bdw_boot_drain(const char *mode)
         .aperture=aperture, .aperture_bytes=bytes, .fence_end=fence, .display=token, .index=f.index,
         .plane=0xd8000400, .original=f.inherited ? f.pte : driver ? 0 : original,.backing=SCRATCH,.marker={7,8}};
     const struct bdw_boot_drain_io io = {&f, parent, clock_now, pause_poll, read_register, read_pte,
-                                        request, held, release, alias_relinquished};
+                                        select_l3, request, held, release, alias_relinquished};
     bool ok;
     if (f.no_store && f.inherited) {
         bool passed = is(&f,"inherited-drain");
         bool wrong_backing = is(&f,"inherited-drain-wrong-backing");
         bool air_capture = is(&f,"inherited-drain-air");
         bool no_provider = is(&f,"inherited-drain-no-provider");
-        bool retained = !passed && !wrong_backing && !air_capture && !no_provider;
+        bool open_narrow = is(&f,"inherited-drain-l3-narrow-open");
+        bool unposted = is(&f,"inherited-drain-l3-unposted");
+        bool steering_lost = is(&f,"inherited-drain-l3-steering-lost");
+        bool retained = !passed && !wrong_backing && !air_capture && !no_provider && !open_narrow;
         uint64_t first = first_framebuffer + (wrong_backing ? 4096 : 0);
         assert(intel_bdw_boot_drain_run_inherited(&trial,&binding,&f.range,first,&io) == passed);
         assert(trial.state == (passed ? BDW_DRAIN_RETURNED : wrong_backing ? BDW_DRAIN_NEW :
                                retained ? BDW_DRAIN_RETAINED : BDW_DRAIN_REFUSED));
-        assert(f.requests == (unsigned)(!wrong_backing && !air_capture) && f.releases == (unsigned)passed);
+        assert(f.requests == (unsigned)(!wrong_backing && !air_capture && !open_narrow && !unposted) &&
+               f.releases == (unsigned)passed);
         assert(!f.stores && !f.invalidates && f.pte == binding.original && f.translation == binding.original);
         assert(scanout_interval_held(&trial.interval,mmio,aperture,bytes,fence,f.range.pages) == retained);
         assert(scanout_interval_held(&f.range,mmio,aperture,bytes,fence,f.range.pages));
@@ -283,6 +315,15 @@ int test_bdw_boot_drain(const char *mode)
         assert(display_access_release(&token,true) == !retained);
         if (passed || is(&f,"inherited-drain-late-reset") || is(&f,"inherited-drain-late-media-reset-ack"))
             assert(trial.engine_acks == 31 && trial.l3_ack);
+        assert(trial.l3_selector_retained == (unposted || steering_lost));
+        assert((f.selector == original_selector) == !steering_lost);
+        if (passed) assert(trial.l3_policy_checks == 2 && f.banks[0] == 255 && f.banks[1] == 255);
+        if (open_narrow) assert(!trial.l3_policy_checks && f.banks[0] == 63);
+        if (is(&f,"inherited-drain-l3-narrow-held")) {
+            assert(trial.engine_acks == 31 && trial.l3_ack && trial.l3_policy_checks == 1);
+            assert(f.banks[0] == 255 && f.banks[1] == 63);
+        }
+        if (is(&f,"inherited-drain-l3-slice-off")) assert(trial.l3_policy_checks == 1 && !f.banks[1]);
         printf("PASS %s\n",mode);
         return 0;
     }

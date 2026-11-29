@@ -187,7 +187,10 @@ requires all five fresh engine acknowledgements, an L3 pulse after GAM and
 WiDi closure, and two held samples at least 250 µs apart. The diagnostic
 restores the original target and control and verifies the open traffic state. The USB
 timing report includes the RC1e policy receipt. The full exit log retains
-the raw traffic samples.
+the raw traffic samples. Version 11 also rejects an overlapping GAM
+reset reason or reset-flow acknowledgement in either arbiter sample.
+The stage manifest binds the expected park receipt version. Version 10
+reports still use their original interpretation.
 [Broadwell register reference, p. 1317](https://cdrdv2-public.intel.com/v1/dl/getcontent/690789).
 
 The Pipe A writer receipt in `exit.log` qualifies the CPU register mapping

@@ -230,7 +230,14 @@ can identify an overlapping reset even after the GAM reason has cleared.
 The gate covers the open baseline, polls, held checks and reopening.
 The version 11 RC1e collector applies the same rule and retains the
 historical interpretation for older receipts.
-Refusal before issuance returns the slot. Uncertainty while the request
+Both the no-PTE-store trial and the paired bind check the power-manager
+flush policy for all eight L3 banks while traffic is open, then repeat the
+check after the fresh L3 edge under the same ticket. Both slices must be
+powered during the bank reads. Each sweep restores the original MCR
+selector and verifies the readback. A coherent-only bank fails the gate.
+An uncertain selector write keeps the framebuffer and child range
+pinned even if the request has yet to issue.
+A clean refusal before issuance returns the slot. Uncertainty while the request
 is held prevents its release and retains the slot and framebuffer pin.
 [Boot drain verifier](../kernel/diagnostics/intel_bdw_boot_drain.c) ·
 [Broadwell register reference, pp. 589–592 and 1334–1336](https://cdrdv2-public.intel.com/690789/intel-gfx-prm-osrc-bdw-vol-02c-commandreference-registers.pdf)
@@ -299,6 +306,20 @@ request `0xff` and response `0x7f`. All five engine flush acknowledgements
 and both L3 acknowledgement bits stayed clear. `MISC_CTRL0` remained
 `0xc5280000`. This is an observation of the powered interval under i915.
 [Broadwell register reference, pp. 544–545 and 801–802](https://cdrdv2-public.intel.com/690789/intel-gfx-prm-osrc-bdw-vol-02c-commandreference-registers.pdf)
+
+The Air's PCI I/O BAR is enabled at `0x3000` under Ubuntu. Broadwell-U's
+index/data pair redirects reads to the selected graphics MMIO register.
+The hardware description does not identify a separate always-on copy of
+GAM or the engine/L3 messages reachable through that path. `SHADOWREG1`
+describes GT FIFO blocking and wake controls. Its FIFO acknowledgement
+at `0x803c` comes from MGSR and can clear when GPM samples it.
+An MGSR acknowledgement therefore witnesses the register FIFO alone.
+Neither route currently supplies a held GPM request with readable fresh
+engine and L3 acknowledgements. Gen8 i915's forcewake rules likewise
+provide no alternate read path for those messages.
+[Mobile Broadwell datasheet, pp. 36 and 83](https://cdrdv2-public.intel.com/332379/mobile-5th-gen-core-family-datasheet-vol-2.pdf) ·
+[Broadwell register reference, pp. 469, 606 and 1042](https://cdrdv2-public.intel.com/690789/intel-gfx-prm-osrc-bdw-vol-02c-commandreference-registers.pdf) ·
+[i915 Gen8 uncore access](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/intel_uncore.c#L2309-L2326)
 
 If the occupied interval cannot be transferred, the boot allocator needs
 an interval explicitly yielded before any firmware or device client can
