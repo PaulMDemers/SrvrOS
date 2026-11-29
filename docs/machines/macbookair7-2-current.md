@@ -19,6 +19,19 @@ streams to be disabled and idle before stopping, hold them until reset,
 and preserve the original display pin and the alternate reservation. Parser
 shutdown supplies no L3, memory completion or framebuffer grant.
 
+`654dc4c4c` adds a live check for empty rings and execlists before the
+four peer stop writes, then verifies the stop through preparation and
+checks that reset clears it while the peers stay disabled and idle. The
+USB receipt records each engine's observed state, including partial
+progress on refusal. The host adapter rejects an enabled or busy peer,
+a pending queue, a failed write readback, a stop lost before reset and
+a stop that remains set afterward. All 51 flush, six auxiliary and 46
+workflow checks passed. Exact release `d771fca7da796a4e` passed Q35 save and automatic
+return with clean exFAT, missing workspace and both missing ACPI cases.
+Q35 exercised the unsupported-device path. Native completion for GPU
+memory traffic and L3 remains unverified. The Air stayed in Ubuntu at
+1% volume and the previous USB capture is still current.
+
 The live alternate-translation checkpoint starts at `dd5c6caf7`.
 Integration main `fdfbf169d` and Haswell PR 567 `dfdfd2da4` were reviewed.
 Scope is the Broadwell boot owner, guarded GGTT read path and USB
