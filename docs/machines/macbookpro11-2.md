@@ -2100,6 +2100,14 @@ adapters enumerated and all 768 preexisting workspace files survived.
 The native logs, expired tap files and retained ASUS event results are
 saved in `evidence-6ed217777f3d42f8`.
 
+The Request/ACK capture starts at `84b73c10c`, with main inspected at
+`69a882641` and no overlapping Wi-Fi work. Scope is the Netgear desktop
+station and IP trace, native fixtures, and target-filtered ASUS capture
+for this trial. Record Request USB and radio outcomes and compare any ACK
+on each side of the DHCP poll limit. Keep the three-adapter hub and four
+32 KiB receive depth. Start the router captures before shutdown and keep
+them active through Connect until Ubuntu collection.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
