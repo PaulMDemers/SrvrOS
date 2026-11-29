@@ -1656,6 +1656,13 @@ candidate pixels with the exact GGTT vector intact. Native firmware yield,
 on-chip completion and cache visibility for this span are still open.
 Ubuntu is active with the accepted alias-flip release and recovery installed.
 
+The fallback work block starts at `ac34c941` on main `69a88264`.
+Air6,1 PR 567 at `dfdfd2da` covers independent Haswell presentation.
+Air7,2 owns the private backing diagnostic and receipt. Prepare the full
+OS-owned X-tiled image and 128-page fetch tail before any device publication.
+The pre-PCI-reopen provider still owns the subsequent driver-range grant,
+device completion and reader retirement.
+
 Release `7508b67b55c47747` returned to GRUB on the Air. The offline USB
 check passed and found zero new sessions. The same release failed to reach
 SrvrOS in OVMF using this Air's installed Ubuntu shim and GRUB. The repaired

@@ -7,15 +7,19 @@
 #define SRVROS_SERVICE_WINDOW_HOST_TEST
 #define SRVROS_INTEL_MEMORY_TRIAL
 #include "../kernel/src/drivers/intel_memory_trial.c"
-static unsigned char ram[12*1024*1024];
+static _Alignas(4096) unsigned char ram[12*1024*1024];
 static struct {uint64_t pa,pages;bool active;} spans[8];
 static unsigned count;
 static uint64_t used,us=100;
-static bool tag_loss,alloc_fail,profile_refused,preserve_fail;
+static bool tag_loss,alloc_fail,profile_refused,preserve_fail,corrupt_tail,corrupted;
 uint64_t service_window_test_irq_save(void){return 512;}
 void service_window_test_irq_restore(uint64_t flags){assert(flags==512);}
 bool scheduler_io_begin(void){return true;}
-void scheduler_io_checkpoint(void){}
+void scheduler_io_checkpoint(void){
+    if(!corrupt_tail || corrupted || count<3)return;
+    uint64_t offset=spans[1].pa-0x1000000+spans[1].pages*4096-1;
+    if(!ram[offset]){ram[offset]=1;corrupted=true;}
+}
 void scheduler_io_end(void){}
 uint64_t timer_monotonic_us(void){return ++us;}
 bool timer_reference_ready(void){return true;}
@@ -58,12 +62,15 @@ int main(int argc,char **argv) {
         else if(!strcmp(argv[i],"--allocation-fail"))alloc_fail=true;
         else if(!strcmp(argv[i],"--profile-refusal")){profile_refused=true;native=true;}
         else if(!strcmp(argv[i],"--preserve-fail")){preserve_fail=true;native=true;}
+        else if(!strcmp(argv[i],"--tail-corruption"))corrupt_tail=true;
         else if(!strcmp(argv[i],"--native"))native=true;
         else assert(false);
     }
     struct limine_framebuffer fb={.bpp=32};
+    memset(ram,0xff,sizeof ram);
     bool ok=intel_memory_trial(&fb,native?"srvros.intel-memory=backing":"srvros.intel-memory=fixture");
-    bool expected=!(tag_loss || alloc_fail || profile_refused || preserve_fail);
+    bool expected=!(tag_loss || alloc_fail || profile_refused || preserve_fail || corrupt_tail);
     assert(ok==expected);assert(!intel_memory_trial(&fb,"srvros.intel-memory=fixture"));
-    assert(intel_memory_retained()==(tag_loss || preserve_fail));
+    assert(intel_memory_retained()==(tag_loss || preserve_fail || corrupt_tail));
+    assert(corrupt_tail==corrupted);
 }

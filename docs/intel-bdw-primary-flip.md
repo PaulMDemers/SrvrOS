@@ -355,6 +355,30 @@ read-only Pipe A flip cover narrower lifetimes. UEFI exit terminates boot
 services. Continued platform access is a separate part of the transfer.
 [UEFI 2.10, ExitBootServices](https://uefi.org/specs/UEFI/2.10/07_Services_Boot_Services.html#efi-boot-services-exitbootservices)
 
+### OS-owned backing for a driver-owned GGTT range
+
+The Air's firmware Stop path clears the GGTT entries backing the active
+panel. The captured graphics remapper `ECAP=0x0000007e1ff0505e` advertises
+queued and device-TLB invalidation. Translation was disabled on the Air.
+Ubuntu exposed only the first 256 bytes of GPU PCI configuration and logged
+that its Broadwell quirk disabled IOMMU translation for this graphics device.
+The captured state therefore supplies no endpoint device-TLB drain proof for
+slot 12352. The OS-owned backing path can proceed independently of a transfer
+of that firmware allocation. Publication still requires a live grant over
+the selected GGTT entries and device-side completion.
+[Air firmware review](machines/macbookair7-2-current.md#current-air72-work-on-pr-301)
+· [Intel VT-d, Extended Capability Register and Device-TLB Invalidation](https://cdrdv2-public.intel.com/774206/vt-directed-io-spec%20.pdf)
+· [Linux Broadwell graphics IOMMU quirk](https://github.com/torvalds/linux/blob/v6.12/drivers/iommu/intel/iommu.c#L4359-L4383)
+
+The private backing diagnostic now allocates 1,484 pages per buffer. Each
+allocation holds the 1,356-page X-tiled image and 128 zeroed fetch-tail pages.
+The CPU walks every cache line with `CLFLUSH` and uses memory fences before
+readback. It checks both disjoint physical extents and releases the full
+allocations. Receipt version 2 binds the per-buffer page count and CPU cache
+line count. Archived version 1 receipts remain readable. The diagnostic
+records zero GGTT writes and leaves device cache and display-reader proof
+to the hardware owner.
+
 The native reservation trial on release `ec94f04d158f8a13` held slot 12291
 across two samples while Pipe A advanced. Its original PTE mapped physical
 page `0x8f004000` in graphics-reserved RAM beyond both imported surfaces.
