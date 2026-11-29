@@ -1747,6 +1747,13 @@ snapshot and all seven EFI checkpoints were saved, offline fsck was
 clean, and the 748 existing files matched. Evidence including both
 router captures is retained in `evidence-8f277e6c113ac22f`.
 
+The Netgear RX ring follow-up starts from `817c359f`. Inspected main
+`ff941dfc7` and the unrelated Pro8,1 lid and S3 changes. Scope is the A6150
+station receive ring, its cycle and Stop Endpoint checks, and the native
+xHCI fixture. Reproduce the 60-descriptor Leave refusal and exercise safe
+ring wrap while preserving four 32 KiB receives. Repeat the paired cold
+Demers2.4 DHCP, DNS, HTTP and Leave trial with all three adapters on the hub.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
