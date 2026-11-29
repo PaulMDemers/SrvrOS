@@ -1964,6 +1964,14 @@ second-buffer extent. The Q35 provider exercises that contract with modeled
 hardware state. The machine remained in Ubuntu at 1% with no new boot armed
 or USB result created.
 
+Air7,2 PR 301 continues from `9f31b0ccd` with integration main `fdfbf169`
+and Haswell PR 567 at `dfdfd2da` reviewed. Scope is the boot range registry,
+Broadwell scratch handoff and their bind and rollback fixtures. Require a seed
+loan to cover the exact driver interval before it can authorize the interval.
+Refuse a one-page seed for a larger range before requesting hardware control.
+The original framebuffer pin stays in the transaction. Native staging still
+depends on a live provider proving prior accesses have retired.
+
 The guarded store passed all 188 Q35 transfer cases and all 32 takeover
 cases, including loss of the MMIO pin before the first store and during
 rollback. All 409 host transfer cases passed under ASan and UBSan. The host
