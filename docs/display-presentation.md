@@ -19,11 +19,11 @@ has not yet been isolated. There is no vblank-synchronized page flip in this
 path. A second software canvas or a full-frame copy alone cannot guarantee a
 tear-free display.
 
-The existing Intel graphics code identifies the controller and maps resources;
-it does not establish display ownership or implement scanout flips. The Air6,1
-unit record documents the incomplete Haswell display-resource handoff. Preserve
-its active diagnostic ownership and model-specific gates; do not infer that a
-related model has the same firmware routes or safe registers.
+The ordinary Intel graphics path identifies the controller and maps resources.
+On the Air7,2, an isolated Broadwell diagnostic demonstrated a vblank latch and
+rollback using existing mappings. The desktop still needs ownership of a
+separately writable scanout buffer. The Air6,1 handoff has its own hardware gates
+and firmware evidence in the unit record.
 
 ## Kernel presentation backend
 

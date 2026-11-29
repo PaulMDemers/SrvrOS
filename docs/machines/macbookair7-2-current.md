@@ -1909,6 +1909,27 @@ recovery. Keep VirtIO's existing admission and mode switching. Qualify the
 lease and the existing VM desktop path. Native registration still depends
 on a boot range grant and verified hardware retirement and restoration.
 
+Commit `69a0b0e9d` adds the boot-selected presentation backend. A fixed-mode
+driver can use private CPU staging at the panel dimensions and advertise
+fenced presentation without advertising mode switching. The host lease
+fixture verifies that the inherited pixels stay untouched during staging,
+clean fallback returns the staging, and unverified restoration retains the
+lease and RAM. The presentation, VirtIO transport and compositor suites passed,
+including ASan and UBSan for the lease fixture.
+
+Both QEMU desktop suites passed with kernel SHA-256
+`a97d20bd3048eee3d0292554544a2d48b8d69f2e5b7c6adcda36df409cb28297`.
+VirtIO passed drag, scroll, console restoration, compositor and supervisor
+termination, and reacquisition. A first run missed an interleaved startup
+line on serial. The full rerun passed. The display-settings suite verified
+mode apply, keep, three rollback routes and persisted selection after restart.
+
+The native diagnostic's global display exclusion currently blocks both
+inherited framebuffer and private staging writes. Separate the runtime
+staging permission before registering a persistent Broadwell owner. The
+second writable scanout still needs a same-boot range and retirement grant.
+Ubuntu stayed at 1% volume and no new one-shot was armed.
+
 The guarded store passed all 188 Q35 transfer cases and all 32 takeover
 cases, including loss of the MMIO pin before the first store and during
 rollback. All 409 host transfer cases passed under ASan and UBSan. The host

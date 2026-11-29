@@ -114,6 +114,15 @@ Implement the boot-owned path in this order.
    or render contexts later, with their own queue, cache and completion proofs.
    [Desktop presentation contract](display-presentation.md)
 
+The compositor can now select a fixed-mode backend with private CPU staging.
+The native integration needs to keep the device and scanout mappings owned
+while permitting writes only to that private staging. The diagnostic display
+exclusion currently pins a global gate across both framebuffer and staging
+access. Split those permissions before connecting the native flip adapter to
+ordinary desktop presentation. The original framebuffer remains pinned until
+verified restoration, with console writes blocked while the native lease is
+active.
+
 The one-page transaction in step 2 passed the host and Q35 models. It
 requires the original, private and restored aperture markers in order. A PTE
 readback alone cannot retire the lease. The native owner must preserve Pipe A
