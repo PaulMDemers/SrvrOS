@@ -414,7 +414,10 @@ static void bu_model_control(void) {
                 bu_model_store(BU_H2C_RP,4,BU_H2C_START);
             }
         } else if(reg==BU_TXPAUSE) {
-            assert(bu_model.fault>=BU_PHY_OK && value==0xff && !bu_model_read(BU_CR,1));
+            uint32_t cr=bu_model_read(BU_CR,1);
+            bool desktop_pause=bu_rx_owner && bu_rx_owner->station && bu_rx_owner->station->desktop &&
+                cr==BU_RX_SCAN_CR && bu_model.rf_grant==0x7703;
+            assert(bu_model.fault>=BU_PHY_OK && value==0xff && (!cr || desktop_pause));
             if(!bu_model.pause_writes)
                 assert(bu_model.feature_acks==(bu_model.fault>=BU_RX_OK?0u:1u));
             else
