@@ -1617,6 +1617,29 @@ admission checks in the USB receipt. Air7,2 owns the changes to the reserved
 VMM guard, native alias adapter and receipt parser on PR 301. Main `69a88264`
 and Air6,1 `8c6f45112` were checked for overlap.
 
+The corrected release `b1c2e08c833390d0` at `df6ccdde1` completed the native
+Pipe A round trip in USB session `session-000661664badb453-00`. The existing
+GPU address `0x10000000` latched at frame 950 after arming at 949. The original
+base latched at frame 957 after arming the return at 956. The original CRC
+`0xf1b55c7c` changed to `0xb6a2f285` and returned to `0xf1b55c7c`. Seven full
+vector checks verified the 1,484 alternate aliases and the inherited
+translations including the fetch tail. The trial made zero PTE and pixel
+writes, kept the original backing pinned through rollback, and released all
+temporary state. It used the inherited first framebuffer page as alternate
+backing. This proves the native panel latch and rollback with a distinct
+image. A separately writable second buffer and desktop presentation remain
+pending.
+
+Both exact-stage QEMU paths and the VMM, primary flip and receipt fixtures
+passed before boot. The startup collector matched the USB logs and verified
+offline integrity. Review closed the run as `EDP_ALIAS_FLIP_COMPLETE`.
+Ubuntu is active with the one-shot consumed. Recovery `9aa8dbf6fbda8252` is
+still installed. The separate 6 MiB mapping at slot 12352 is the next
+candidate for an independent buffer using existing translations. Its
+read-only loan and remapper drain evidence must be joined to a live grant
+covering on-chip accesses, firmware and other display readers before a CPU
+writer is admitted.
+
 Release `7508b67b55c47747` returned to GRUB on the Air. The offline USB
 check passed and found zero new sessions. The same release failed to reach
 SrvrOS in OVMF using this Air's installed Ubuntu shim and GRUB. The repaired

@@ -314,6 +314,15 @@ companion `intel-edp-alias-admission` receipt identifies the failed check,
 the MMIO page or candidate PTE index, any conflicting CPU mapping that the
 guard found, and the last link check.
 
+The corrected release `b1c2e08c833390d0` completed both native latches on the
+Air7,2. Arm and latch advanced from 949 to 950 and from 956 to 957. The three
+Pipe A CRCs were `0xf1b55c7c`, `0xb6a2f285` and `0xf1b55c7c`. The trial
+verified seven full translation observations, retired the temporary state and
+saved the result to USB before Ubuntu resumed. This qualifies the native
+plane programming, frame tracking and rollback. Ownership of distinct
+writable memory and sustained compositor use still need hardware evidence.
+[Air7,2 unit record](machines/macbookair7-2-current.md#current-air72-work-on-pr-301)
+
 The native reservation trial on release `ec94f04d158f8a13` held slot 12291
 across two samples while Pipe A advanced. Its original PTE mapped physical
 page `0x8f004000` in graphics-reserved RAM beyond both imported surfaces.
