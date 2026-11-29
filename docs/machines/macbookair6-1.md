@@ -276,6 +276,15 @@ CPU writes and defers pending damage across refreshes. The ordinary
 desktop and separate Broadwell command path in PR301 at `c1da33c9`
 remain independent. Main was reviewed at `b062ba18`.
 
+The [native guarded desktop trial](../intel-hsw-tearfree.md#native-guarded-desktop-result)
+on `a2140ed8` / `841583c747e4fe91` completed all scripted updates.
+The 122 refreshes stayed within the 96 KiB limit, with a 349 µs
+maximum from the last active sample and zero late stores. One group
+drained in one refresh and four took multiple refreshes. The longest
+drain was 1.112 seconds, and no damage remained pending at exit. Pipe A
+stayed active and slots 4096 and 16385 stayed untouched. Exit,
+offline USB and Ubuntu recovery verified.
+
 Branch `device/macbookair6-1/tearfree` starts at main `dc4a48d3`.
 The live Ubuntu inventory reports Haswell `8086:0a26` revision 09,
 Apple subsystem `106b:011a`, and one connected 1366×768 eDP panel under

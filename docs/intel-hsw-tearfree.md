@@ -1989,3 +1989,22 @@ drains the queue and returns to Ubuntu. The receipt records deadlines,
 deferred work and the longest time to drain pending damage. A full
 redraw spans several refreshes at this budget. Visual observation is
 separate from the timing receipt.
+
+###### Native guarded desktop result
+
+Release `841583c747e4fe91` from `a2140ed8` saved session
+`session-0006616481838660-00`. The desktop completed all four scripted
+updates. The kernel and compositor agreed on 10,808,320 bytes across
+122 refreshes. The peak was 96 KiB per refresh and the latest
+completion was 349 µs after the last active sample. No batch missed
+its window or had a late store. One group of queued updates drained in
+one refresh and four groups took multiple refreshes. The longest
+queue drain took 1.112 seconds. The queue was empty at exit.
+
+Pipe A stayed active at every check. The EFI receipt matched the
+inherited panel and CoreEG2 attachment. The probe recorded zero
+display programming writes and zero GGTT reads or writes, leaving
+slots 4096 and 16385 untouched. The saved exit log, offline USB
+check, desktop retirement, Ubuntu return and installed recovery
+verified. The recipe parser verified the client's scroll receipt
+directly from the saved log.
