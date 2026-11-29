@@ -297,6 +297,15 @@ mapping and 96 KiB refresh budget carry forward. Main `69a88264` and
 Broadwell PR301 at `4d6d854e` were reviewed. The retry builds from the
 qualified Haswell branch and has no dependency on either change.
 
+The [attended native result](../intel-hsw-tearfree.md#native-attended-visibility-result)
+on `6bed46b7` / `77777edb11a6f80c` confirmed the card and the
+V-before-workload order. All 130 refreshes met the guards, with a
+344 µs maximum. The operator saw tearing during the scripted move
+and could not use the pointer. The v2 attended profile adds the
+missing gesture opt-in. Native pointer validation and tear-free
+window movement remain open. Main `69a88264` and Broadwell PR301 at
+`6fba6dbe` were reviewed.
+
 Branch `device/macbookair6-1/tearfree` starts at main `dc4a48d3`.
 The live Ubuntu inventory reports Haswell `8086:0a26` revision 09,
 Apple subsystem `106b:011a`, and one connected 1366×768 eDP panel under

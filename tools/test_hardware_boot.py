@@ -990,6 +990,15 @@ class InstallTests(unittest.TestCase):
         self.assertIn(boot.HSW_EFI_FILE, boot.payload_files(attended))
         with self.assertRaises(ValueError):
             boot.limine_config(release, attended.removesuffix("-auto-return"))
+        with_pointer = boot.HSW_VBLANK_ATTENDED_POINTER_PROFILE + "laptop-probe-6ada85bb-auto-return"
+        expected = boot.limine_config(release, attended).replace(
+            "srvros.hsw-vblank=present-attended srvros.capture-failure=reboot",
+            "srvros.hsw-vblank=present-attended srvros.trackpad=gestures srvros.capture-failure=reboot")
+        self.assertNotEqual(expected, boot.limine_config(release, attended))
+        self.assertEqual(boot.limine_config(release, with_pointer), expected)
+        self.assertIn(boot.HSW_EFI_FILE, boot.payload_files(with_pointer))
+        with self.assertRaises(ValueError):
+            boot.limine_config(release, with_pointer.removesuffix("-auto-return"))
         with self.assertRaises(ValueError):
             boot.limine_config(release, shared_clock.removesuffix("-auto-return"))
         with self.assertRaises(ValueError):
@@ -1015,7 +1024,7 @@ class InstallTests(unittest.TestCase):
                               ("shared-clock", boot.HSW_VBLANK_SHARED_CLOCK_PROFILE),
                               ("copy-large", boot.HSW_VBLANK_LARGE_COPY_PROFILE),
                               ("present", boot.HSW_VBLANK_PRESENT_PROFILE),
-                              ("present-attended", boot.HSW_VBLANK_ATTENDED_PROFILE)]:
+                              ("present-attended", boot.HSW_VBLANK_ATTENDED_POINTER_PROFILE)]:
             with self.subTest(mode=mode), patch.object(boot, "ROOT", self.root), patch.object(
                     boot.subprocess, "check_output", side_effect=["test-revision\n", ""]):
                 release = boot.stage(laptop_probe_volume="6ada85bb", haswell_vblank=mode)

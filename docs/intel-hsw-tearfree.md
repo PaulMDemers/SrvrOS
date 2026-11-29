@@ -2030,3 +2030,26 @@ acknowledgement, the card clears and the scroll and drag checks run for
 about 30 seconds before the automatic return. The receipt records
 card readiness, the key timestamp and workload start. The existing
 scanout, copy timing and ownership guards carry forward.
+
+###### Native attended visibility result
+
+Release `77777edb11a6f80c` from `6bed46b7` saved session
+`session-00066164b68ff200-00`. The operator saw the card and pressed
+V. The first scripted update followed about one second later.
+All 130 upload batches met the timing checks, with 96 KiB peak and
+344 µs maximum from the last active sample. The longest queue drain
+took 1.104 seconds. Pipe A stayed active at every check and the trial
+issued zero display programming writes and zero GGTT reads or writes.
+Exit and Ubuntu recovery verified.
+
+The operator reported visible tearing during the scripted window
+move and unusable pointer input. Vblank timing applies to each
+batch. One large window move can still present a mix of old and new
+pixels across refreshes. The native result does not qualify tear-free
+window movement.
+
+The boot configuration omitted the trackpad gesture opt-in. The v2
+attended profile enables the existing gesture path for pointer motion,
+scrolling and click-drag. V1 remains available for replaying sealed
+evidence. The timing and ownership gates carry forward. Native pointer
+validation is pending.
