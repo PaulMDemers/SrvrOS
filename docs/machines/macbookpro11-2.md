@@ -2108,6 +2108,21 @@ on each side of the DHCP poll limit. Keep the three-adapter hub and four
 32 KiB receive depth. Start the router captures before shutdown and keep
 them active through Connect until Ubuntu collection.
 
+Release `57b6a2a972b9e0b0` from `da574e46b` is installed with recovery
+`74da74e0b57afbb8` preserved. The native xHCI fixture exercised normal
+Request radio acknowledgement and DHCP ACK acceptance through HTTP, plus
+a matching encrypted ACK after the DHCP deadline with no lease installed.
+Both cases verified receive retirement. The exact staged image passed the
+GPT workspace and four startup-journal rehearsals. The physical workspace
+was clean with 772 preexisting files and its journal binding was verified.
+
+Both target-filtered ASUS packet captures and the AP station sampler are
+configured to stay active until collection, bounded by their packet or
+sample counts. A Linux control verified deliberate capture finalization
+and the DHCP-to-HTTP path. The pre-shutdown check verifies that both taps
+and the station sampler are live before arming the one-shot boot. The local
+run record is `build/bringup/pro112-rtl8822bu-desktop-request-ack/run.json`.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
