@@ -2053,6 +2053,13 @@ Auth log and the native evidence. The first desktop data checkpoint is
 to distinguish M4 radio transmission and AP authorization from the first
 encrypted Discover and to record the DHCP outcome in the desktop path.
 
+The next desktop capture starts at `00af998b6`, with main inspected at
+`69a882641` and no overlapping open Wi-Fi work. Scope is the Netgear
+station and IP receipts, the native fixture, and the target-only ASUS
+station and DHCP collectors. Trace the M4 and first Discover radio reports
+separately, correlate the Discover transaction with both router taps, and
+retain the four 32 KiB receives and the existing three-adapter hub setup.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
