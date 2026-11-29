@@ -1672,6 +1672,17 @@ their archives, the 333-file exFAT check passed, and Ubuntu returned
 with the RTC alarm and credential-free recovery restored. This run
 qualifies resume with an active Wi-Fi connection.
 
+### Inserted-card SDXC detection
+
+Desktop Ethernet and Wi-Fi resume landed in PR #572 at `fdfbf169`.
+The next SDXC check uses that integration base and the existing
+read-only `pro81_sdxc` and EHCI reporting code. Compare Ubuntu's
+`mmc0` detection with a stable inserted-card bit in the SrvrOS
+report. Preserve host PCI command bits, retire the MMIO mapping
+and verify both flash reports after Ubuntu returns. The accepted
+empty-slot baseline is `dcb9f4754ac2454e`. This step issues zero
+card commands and makes zero SD host register writes.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a
