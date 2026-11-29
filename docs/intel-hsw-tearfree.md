@@ -2094,3 +2094,22 @@ All 1,238 refreshes stayed within the 96 KiB cap, with a 350 µs
 maximum and zero late writes. Pipe A passed its active checks and
 slots 4096 and 16385 stayed untouched. The desktop retired cleanly
 and returned to Ubuntu. Interactive drag latency remains open.
+
+###### Drag preview and release trial
+
+During the attended manual check, the Type study window stays
+stationary while four compact corner marks follow the drag target.
+The compositor prioritizes the old and new corner and cursor spans
+without merging their damage into a window-sized rectangle. Input
+processed in one compositor loop produces only the latest target.
+An isolated update can dirty at most 180 such spans including the
+cursor. Repeated input and partial kernel acceptance can carry work
+over, so the trial records the longest priority drain.
+
+On release, the compositor clears the markers and applies the
+window move once. It records the release-to-drain time separately
+from preview updates. Escape cancels an active drag without moving
+the window. The scripted full move remains as the baseline before
+the manual check. The final release repaint can still span multiple
+refreshes. The same Pipe A timing, ownership, protected GGTT slots
+and 96 KiB per-refresh cap apply.

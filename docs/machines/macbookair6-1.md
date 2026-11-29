@@ -323,6 +323,13 @@ receipt, which remains unverified on this run. The 96 KiB cap and
 Pipe A guards passed, the protected slots stayed untouched, and
 Ubuntu recovery verified.
 
+The drag-preview trial starts at `8ce04a22` on the Haswell branch.
+It keeps study window content in place while dragging, gives cursor
+and corner updates priority in the existing upload queue, and
+measures the release redraw separately. The Pipe A provider,
+inherited mapping and all guards carry forward. Main `69a88264` and
+Broadwell PR301 at `26de052c` were reviewed.
+
 Branch `device/macbookair6-1/tearfree` starts at main `dc4a48d3`.
 The live Ubuntu inventory reports Haswell `8086:0a26` revision 09,
 Apple subsystem `106b:011a`, and one connected 1366×768 eDP panel under

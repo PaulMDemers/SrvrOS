@@ -67,6 +67,51 @@ int main(void) {
     assert(batches == 48 && submitted == 1366u * 768u * 4u);
     puts("desktop-presentation: PASS guarded span cap, edge width, partial completion, re-damage and full redraw");
 
+    /* Exercise rapid input by keeping the old visible position and presenting
+     * only the final target. The background can already have a full redraw. */
+    struct hsw_present_visual old={.preview={252,70,608,373},.x=255,.y=80};
+    struct hsw_present_visual latest=old;
+    struct desk_rect window=old.preview;
+    latest.preview=hsw_preview_target(window,346,115,1366,768);
+    latest.preview=hsw_preview_target(window,508,211,1366,768);
+    latest.x=511;latest.y=231;
+    struct desk_rect urgent[10];
+    unsigned changes=hsw_present_visual_damage(old,latest,urgent);
+    assert(changes==10 && urgent[0].x==252 && urgent[4].x==508);
+    assert(window.x==252 && window.y==70);
+    hsw_present_damage(&queue,(struct desk_rect){0,0,1366,768});
+    for(unsigned i=0;i<changes;i++) hsw_present_mark(&queue,urgent[i],true);
+    assert(queue.pending==HSW_PRESENT_SPAN_COUNT && queue.priority_pending>HSW_PRESENT_BATCH &&
+           queue.priority_pending<=180);
+    unsigned urgent_batches=0;
+    while(queue.priority_pending) {
+        unsigned selected=hsw_present_select(&queue,spans);
+        unsigned high=queue.priority_pending<selected?queue.priority_pending:selected;
+        for(unsigned i=0;i<selected;i++) {
+            unsigned id=spans[i];
+            bool priority=(queue.priority[hsw_present_y(id)]&(1u<<(id%HSW_PRESENT_COLUMNS)))!=0;
+            assert(priority==(i<high));
+        }
+        assert(hsw_present_commit(&queue,spans,selected)<=HSW_PRESENT_LIMIT_BYTES);
+        urgent_batches++;
+    }
+    assert(urgent_batches==2 && queue.pending==HSW_PRESENT_SPAN_COUNT-2*HSW_PRESENT_BATCH);
+    struct desk_rect edge_preview=hsw_preview_target(window,1500,-500,1366,768);
+    assert(edge_preview.x==752 && edge_preview.y==44);
+    struct desk_rect marks[4];
+    hsw_preview_marks(edge_preview,marks);
+    for(unsigned i=0;i<4;i++) {
+        assert(marks[i].x>=0 && marks[i].x+marks[i].w<=1366 &&
+               marks[i].y>=0 && marks[i].y+marks[i].h<=768);
+    }
+    struct hsw_present_visual cancelled=latest;
+    assert(!hsw_preview_finish(&cancelled.preview,&window,false));
+    assert(window.x==252 && window.y==70);
+    assert(hsw_present_visual_damage(latest,cancelled,urgent)==4 && urgent[0].x==508);
+    assert(hsw_preview_finish(&latest.preview,&window,true) && window.x==508 && window.y==211);
+    assert(!hsw_preview_finish(&latest.preview,&window,true));
+    puts("desktop-presentation: PASS priority spans, coalesced preview, clipped corners, cancel cleanup and one release commit");
+
     struct srv_key_event key = {.time_us=100, .codepoint='v', .flags=SRV_KEY_DOWN_EVENT};
     assert(!hsw_present_visibility_key(0,&key) && !hsw_present_visibility_key(100,&key));
     assert(!hsw_present_visibility_key(110,&key) && hsw_present_visibility_key(90,&key));

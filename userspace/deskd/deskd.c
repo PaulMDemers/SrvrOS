@@ -43,6 +43,7 @@ struct present_frame {
     struct loop_render_record *timing;
     uint32_t *fractional_band;
     bool visibility_card;
+    struct desk_rect drag_preview;
 };
 
 static struct desk_rect visibility_card_rect(const struct desk_canvas *canvas) {
@@ -53,6 +54,15 @@ static void compose_frame_rect(void *context,struct desk_rect rect) {
     struct present_frame *f=context;
     uint64_t begin=f->timing?(uint64_t)srv_monotonic_us():0;
     desk_clip(f->canvas,rect);desktop_draw_ordered(f->canvas,f->scene,f->order,1);
+    if (f->drag_preview.w) {
+        struct desk_rect marks[4];
+        hsw_preview_marks(f->drag_preview,marks);
+        for (unsigned i=0;i<4;i++) {
+            struct desk_rect r=marks[i];
+            desk_fill(f->canvas,r,0x232631);
+            desk_fill(f->canvas,(struct desk_rect){r.x+1,r.y+1,r.w-2,r.h-2},0xffce54);
+        }
+    }
     if (f->visibility_card) {
         struct desk_rect card = visibility_card_rect(f->canvas);
         desk_fill(f->canvas,card,0x164467);
@@ -87,16 +97,40 @@ struct hsw_desktop_present {
     unsigned refreshes, single, multiple, scripted;
     uint64_t move_begin_us, move_drain_us;
     unsigned move_spans, move_refreshes;
+    struct hsw_present_visual visual;
+    uint64_t feedback_begin_us,feedback_max_us,release_begin_us,release_max_us;
+    unsigned feedback_updates,feedback_drains,feedback_refreshes,feedback_max_refreshes,feedback_peak_spans;
+    unsigned releases,release_drains,release_refreshes,release_max_refreshes,cancels;
 };
 
 static int hsw_desktop_present_frame(struct hsw_desktop_present *trial, const struct desk_damage *damage,
-                                      struct present_frame *frame, uint64_t *bytes) {
+                                     struct present_frame *frame, bool urgent_input, uint64_t *bytes) {
     struct hsw_present_queue *q = &trial->queue;
-    if (!q->pending && damage->count) trial->since = (uint64_t)srv_monotonic_us();
+    struct desk_rect priority[10];
+    unsigned priority_count=0;
+    if(urgent_input) {
+        struct hsw_present_visual visual={frame->drag_preview,frame->scene->cursor_x,
+                                          frame->scene->cursor_y,frame->scene->cursor_shape};
+        priority_count=hsw_present_visual_damage(trial->visual,visual,priority);
+        if(visual.preview.w && hsw_preview_changed(trial->visual.preview,visual.preview)) {
+            trial->feedback_updates++;
+            if(!trial->feedback_begin_us) trial->feedback_begin_us=(uint64_t)srv_monotonic_us();
+        }
+        trial->visual=visual;
+    }
+    if (!q->pending && (damage->count || priority_count)) trial->since = (uint64_t)srv_monotonic_us();
     for (unsigned i = 0; i < damage->count; i++) {
         compose_frame_rect(frame, damage->rects[i]);
         hsw_present_damage(q, damage->rects[i]);
     }
+    for (unsigned i=0;i<priority_count;i++) {
+        struct desk_rect r=desk_intersect(priority[i],(struct desk_rect){0,0,HSW_PRESENT_WIDTH,HSW_PRESENT_HEIGHT});
+        if(!r.w || !r.h) continue;
+        compose_frame_rect(frame,r);
+        hsw_present_mark(q,r,true);
+    }
+    if(trial->feedback_begin_us && q->priority_pending>trial->feedback_peak_spans)
+        trial->feedback_peak_spans=q->priority_pending;
     if (!q->pending) return 0;
     if (trial->move_begin_us && !trial->move_spans) trial->move_spans=q->pending;
 
@@ -108,6 +142,18 @@ static int hsw_desktop_present_frame(struct hsw_desktop_present *trial, const st
     if (!copied) return 0;
     *bytes += hsw_present_commit(q, request.spans, (unsigned)copied);
     trial->refreshes++;
+    if(trial->feedback_begin_us) {
+        trial->feedback_refreshes++;
+        if(!q->priority_pending) {
+            uint64_t elapsed=(uint64_t)srv_monotonic_us()-trial->feedback_begin_us;
+            if(elapsed>trial->feedback_max_us) trial->feedback_max_us=elapsed;
+            if(trial->feedback_refreshes>trial->feedback_max_refreshes)
+                trial->feedback_max_refreshes=trial->feedback_refreshes;
+            trial->feedback_drains++;
+            trial->feedback_begin_us=0;trial->feedback_refreshes=0;
+        }
+    }
+    if(trial->release_begin_us) trial->release_refreshes++;
     if (!q->pending) {
         if (trial->refreshes == 1) trial->single++;
         else trial->multiple++;
@@ -119,9 +165,22 @@ static int hsw_desktop_present_frame(struct hsw_desktop_present *trial, const st
             trial->move_refreshes=trial->refreshes;
             trial->move_drain_us=now-trial->move_begin_us;
         }
+        if(trial->release_begin_us) {
+            uint64_t elapsed=now-trial->release_begin_us;
+            if(elapsed>trial->release_max_us) trial->release_max_us=elapsed;
+            if(trial->release_refreshes>trial->release_max_refreshes)
+                trial->release_max_refreshes=trial->release_refreshes;
+            trial->release_drains++;
+            trial->release_begin_us=0;trial->release_refreshes=0;
+        }
         trial->refreshes = 0;
     }
     return 0;
+}
+
+static void hsw_cancel_drag_preview(struct hsw_desktop_present *trial,struct desk_rect *preview) {
+    if(preview->w) trial->cancels++;
+    hsw_preview_finish(preview,NULL,false);
 }
 
 /* Stress-only setup, before the measured loop or PCM owner exists. */
@@ -2633,7 +2692,8 @@ int main(int argc,char **argv) {
     struct srv_scheduler_status idle_before={0};
     int io_started=0,io_ready=0,stop_warning=0;
     uint64_t start=srv_ticks(),frames=0,bytes=0;
-    struct hsw_desktop_present hsw_trial = {0};
+    struct hsw_desktop_present hsw_trial={.visual={.x=s.scene.cursor_x,.y=s.scene.cursor_y,.shape=s.scene.cursor_shape}};
+    struct desk_rect hsw_drag_preview={0};
     uint64_t hsw_ready_us=0,hsw_ack_us=0,hsw_workload_us=0,hsw_workload_tick=start;
     bool hsw_timed_out=false,hsw_cancelled=false,hsw_pointer_live=false;
     unsigned hsw_motion=0,hsw_wheel=0,hsw_drag_moves=0;
@@ -2970,7 +3030,7 @@ int main(int argc,char **argv) {
         }
         if (hsw_attended && !hsw_pointer_live && hsw_trial.scripted==4 && !hsw_trial.queue.pending && !s.damage.count) {
             hsw_pointer_live=true;
-            strcpy(s.scene.notice,"Trackpad check: move the pointer, scroll inside Type study, then drag its title bar.");
+            strcpy(s.scene.notice,"Scroll in Type study. Drag and release its title bar. Escape cancels a held drag.");
             desk_damage_add(&s.damage,(struct desk_rect){0,canvas.height-36,canvas.width,36});
         }
         if (lifecycle) {
@@ -3037,6 +3097,11 @@ int main(int argc,char **argv) {
             if(read<=0) break;
             if(hsw_attended) {
                 if(key.flags==SRV_KEY_DOWN_EVENT && key.usage==SRV_KEY_ESCAPE) {
+                    if(hsw_pointer_live && drag>=0) {
+                        hsw_cancel_drag_preview(&hsw_trial,&hsw_drag_preview);
+                        drag=-1;s.pointer_blocked=(buttons&MOUSE_LEFT)!=0;
+                        continue;
+                    }
                     hsw_cancelled=true;quit=1;break;
                 }
                 if(!hsw_ack_us && hsw_present_visibility_key(hsw_ready_us,&key)) {
@@ -3164,8 +3229,13 @@ int main(int argc,char **argv) {
         uint64_t poll_time=poll_clock>0?(uint64_t)poll_clock:0;
         if(hardware_trial) desktop_timing_poll(&timing,poll_time);
         struct mouse_event e;
+        bool hsw_pointer_done=hsw_pointer_live && (uint64_t)srv_ticks()-hsw_workload_tick>=3000;
+        if(hsw_pointer_done && drag>=0) {
+            hsw_cancel_drag_preview(&hsw_trial,&hsw_drag_preview);
+            drag=-1;
+        }
         for (int n=0;n<32 && mouse_scan(&e)>0;n++) {
-            if(hsw_attended && !hsw_pointer_live) {
+            if(hsw_attended && (!hsw_pointer_live || hsw_pointer_done)) {
                 buttons=s.pointer_buttons=e.buttons;
                 continue;
             }
@@ -3190,7 +3260,7 @@ int main(int argc,char **argv) {
                 if (motion) s.io.motions++;
                 if (e.wheel_x || e.wheel_y) s.io.wheels++;
             }
-            desk_damage_add(&s.damage,(struct desk_rect){s.scene.cursor_x-8,s.scene.cursor_y-8,25,25});
+            if(!hsw_pointer_live) desk_damage_add(&s.damage,(struct desk_rect){s.scene.cursor_x-8,s.scene.cursor_y-8,25,25});
             s.scene.cursor_x=x;
             s.scene.cursor_y=y;
             if (s.trace && !apps) desk_log("deskd: pointer x=%d y=%d buttons=%u\n",x,y,(unsigned)e.buttons);
@@ -3241,6 +3311,7 @@ int main(int argc,char **argv) {
                 buttons=s.pointer_buttons=e.buttons;desk_damage_add(&s.damage,(struct desk_rect){x-8,y-8,25,25});continue;
             }
             if (e.flags&MOUSE_CANCEL) {
+                if(hsw_drag_preview.w) hsw_cancel_drag_preview(&hsw_trial,&hsw_drag_preview);
                 drag=resize=-1; buttons=s.pointer_buttons=e.buttons;
                 cancel_input(&s,e.buttons);
                 if(apps) global_menu_result(&s,desk_menu_pointer(&s.scene.menu,(struct desk_widget_event){.type=DESK_WIDGET_CANCEL}));
@@ -3275,7 +3346,8 @@ int main(int argc,char **argv) {
                 if (i>=0) {
                     if (s.scene.focus!=i && io_trial_active(&s.io)) s.io.focus_changes++;
                     if(modal_child(&s,i)>=0) {focus(&s,i);buttons=s.pointer_buttons=e.buttons;continue;}
-                    focus(&s,i); struct desk_rect w=desktop_window_at(&s.scene,i)->frame;
+                    if(!hsw_pointer_live || s.scene.focus!=i) focus(&s,i);
+                    struct desk_rect w=desktop_window_at(&s.scene,i)->frame;
                     unsigned control=desktop_titlebar_hit(w,apps,x,y);
                     if (control==DESKTOP_CLOSE) request_close(&s,i);
                     else if (control==DESKTOP_MAXIMIZE) { maximize(&s,i);s.pointer_blocked=1; }
@@ -3287,7 +3359,10 @@ int main(int argc,char **argv) {
                         drag_restore=drag_placed?desktop_window_at(&s.scene,i)->restore:w; }
                 }
             }
-            if(drag>=0 && !drag_capture_valid(&s,drag,drag_identity,drag_last)) { drag=-1;snap_preview(&s,0,(struct desk_rect){0});s.pointer_blocked=1; }
+            if(drag>=0 && !drag_capture_valid(&s,drag,drag_identity,drag_last)) {
+                if(hsw_drag_preview.w) hsw_cancel_drag_preview(&hsw_trial,&hsw_drag_preview);
+                drag=-1;snap_preview(&s,0,(struct desk_rect){0});s.pointer_blocked=1;
+            }
             if(resize>=0 && !resize_capture_valid(&s,resize,resize_identity,resize_last)) { resize=-1;s.pointer_blocked=1; }
             if (drag>=0 && session_client(&s,drag)->pid) {
                 struct desktop_window *w=desktop_window_at(&s.scene,drag);
@@ -3299,12 +3374,14 @@ int main(int argc,char **argv) {
                         if(s.trace)desk_log("deskd: drag-restored identity=%llu frame=%d,%d,%d,%d\n",(unsigned long long)drag_identity,target.x,target.y,target.w,target.h);
                     } else {drag=-1;s.pointer_blocked=1;}
                 }
-                if(drag>=0 && !drag_placed && drag_moved) {
-                    struct desk_rect before=w->frame;
+                if(drag>=0 && !drag_placed && drag_moved && hsw_pointer_live) {
+                    struct desk_rect target=hsw_preview_target(w->frame,x-grabx,y-graby,canvas.width,canvas.height);
+                    if(hsw_preview_changed(hsw_drag_preview,target)) hsw_drag_moves++;
+                    hsw_drag_preview=target;
+                } else if(drag>=0 && !drag_placed && drag_moved) {
                     damage_window(&s,drag);
                     if(s.scene.apps)desktop_window_drag(canvas.width,canvas.height,w->frame,(int64_t)x-grabx,(int64_t)y-graby,&w->frame);
                     else {w->frame.x=clamp(x-grabx,0,canvas.width-w->frame.w-6);w->frame.y=clamp(y-graby,44,canvas.height-w->frame.h-36);}
-                    if(hsw_pointer_live && (before.x!=w->frame.x || before.y!=w->frame.y)) hsw_drag_moves++;
                     damage_window(&s,drag);drag_last=w->frame;
                 }
                 if(drag>=0 && s.scene.apps && drag_moved && !w->dialog) {
@@ -3322,6 +3399,17 @@ int main(int argc,char **argv) {
                 }
             }
             if (!(e.buttons&MOUSE_LEFT)) {
+                if(drag>=0 && hsw_drag_preview.w) {
+                    struct desktop_window *w=desktop_window_at(&s.scene,drag);
+                    struct desk_rect target=w->frame;
+                    if(hsw_preview_finish(&hsw_drag_preview,&target,true)) {
+                        hsw_trial.releases++;
+                        if(!hsw_trial.release_begin_us) hsw_trial.release_begin_us=(uint64_t)srv_monotonic_us();
+                        damage_window(&s,drag);
+                        w->frame=target;
+                        damage_window(&s,drag);
+                    }
+                }
                 if(drag>=0 && drag_moved && s.scene.snap_preview) snap_apply(&s,drag,s.scene.snap_preview,s.scene.snap_frame,drag_restore);
                 snap_preview(&s,0,(struct desk_rect){0});
                 if(drag>=0 && s.trace && window_lifetime_valid(&s,drag,drag_identity)) {
@@ -3340,14 +3428,17 @@ int main(int argc,char **argv) {
                 (motion || e.buttons!=buttons))
                 pointer_at(&s,x,y,e.buttons,(e.buttons&MOUSE_LEFT) && !(buttons&MOUSE_LEFT));
             buttons=s.pointer_buttons=e.buttons;
-            desk_damage_add(&s.damage,(struct desk_rect){x-8,y-8,25,25});
+            if(!hsw_pointer_live) desk_damage_add(&s.damage,(struct desk_rect){x-8,y-8,25,25});
         }
         {
             if(resize>=0 && !resize_capture_valid(&s,resize,resize_identity,resize_last)) {
                 resize=-1;s.pointer_blocked=(buttons&MOUSE_LEFT)!=0;
             }
             if(drag>=0 && !drag_capture_valid(&s,drag,drag_identity,drag_last)) {drag=-1;s.pointer_blocked=(buttons&MOUSE_LEFT)!=0;}
-            if(drag<0) snap_preview(&s,0,(struct desk_rect){0});
+            if(drag<0) {
+                if(hsw_drag_preview.w) hsw_cancel_drag_preview(&hsw_trial,&hsw_drag_preview);
+                snap_preview(&s,0,(struct desk_rect){0});
+            }
             unsigned shape=0;
             if(resize>=0 && window_lifetime_valid(&s,resize,resize_identity))shape=resize_edges;
             else if(drag<0 && !s.pointer_pid && !s.pointer_blocked && !s.context_down &&
@@ -3357,7 +3448,8 @@ int main(int argc,char **argv) {
                 !(apps && desk_widget_contains(desktop_dock_frame(&s.scene,canvas.width,canvas.height),s.scene.cursor_x,s.scene.cursor_y)) &&
                 s.scene.cursor_y>=44)
                 (void)resize_hit(&s,s.scene.cursor_x,s.scene.cursor_y,&shape);
-            cursor_shape(&s,shape);
+            if(hsw_pointer_live) s.scene.cursor_shape=(int)shape;
+            else cursor_shape(&s,shape);
         }
         if (io_mode) {
             const char *next=!io_started? (io_ready?"READY - press Space when you are ready to start the USB test.":"Loading both studies..."):stop_warning?
@@ -3401,14 +3493,14 @@ int main(int argc,char **argv) {
         /* No scene mutation/dispatch during this frame. Sort once, then borrow
          * the registry scratch order for all damage rectangles. */
         int inline_order[DESKD_WINDOWS];int *frame_order=s.scene.order?s.scene.order:inline_order;
-        if(s.damage.count) desktop_stack(&s.scene,frame_order);
+        if(s.damage.count || hsw_pointer_live) desktop_stack(&s.scene,frame_order);
         unsigned output_scale=session_output_scale(&s);
         struct present_frame frame={&canvas,&s.scene,frame_order,output_scale,info.width,info.height,render,
-                                    s.display.fractional_band,hsw_attended && !hsw_ack_us};
+                                    s.display.fractional_band,hsw_attended && !hsw_ack_us,hsw_drag_preview};
         const struct desktop_present_ops present_ops={compose_frame_rect,upload_frame_rect};
         if(render)render_record_mark(render,1,(uint64_t)srv_monotonic_us());
         if(hsw_present_trial) {
-            if(hsw_desktop_present_frame(&hsw_trial,&s.damage,&frame,&bytes)) failed=1;
+            if(hsw_desktop_present_frame(&hsw_trial,&s.damage,&frame,hsw_pointer_live,&bytes)) failed=1;
             if(hsw_attended && !failed && !hsw_ready_us && !hsw_trial.queue.pending &&
                bytes>=HSW_PRESENT_WIDTH*HSW_PRESENT_HEIGHT*sizeof(uint32_t) &&
                desktop_window_at(&s.scene,0)->pixels) {
@@ -3428,7 +3520,7 @@ int main(int argc,char **argv) {
         if (!failed && s.damage.count) for (int i=0;i<session_capacity(&s);i++)
             io_trial_text_present(&s.io,session_client(&s,i)->pid,session_client(&s,i)->present_input);
         io_trial_loop_end(&s.io,render_start>0?(uint64_t)render_start:0);
-        int painted=s.damage.count!=0;
+        int painted=s.damage.count!=0 || (hsw_pointer_live && bytes>before_bytes);
         if (painted) frames++;
         if(copy_load && !failed && bytes>before_bytes && render_start>0) {
             long finish=srv_monotonic_us();
@@ -3685,6 +3777,10 @@ int main(int argc,char **argv) {
                      hsw_trial.move_spans,hsw_trial.move_refreshes,(unsigned long long)hsw_trial.move_drain_us);
             desk_log("hsw-present-pointer: active=%u motion=%u wheel=%u drag_moves=%u\n",
                      (unsigned)hsw_pointer_live,hsw_motion,hsw_wheel,hsw_drag_moves);
+            desk_log("hsw-present-drag: updates=%u feedback_drains=%u feedback_us=%llu feedback_refreshes=%u priority_peak=%u releases=%u redraws=%u redraw_us=%llu redraw_refreshes=%u cancels=%u\n",
+                     hsw_trial.feedback_updates,hsw_trial.feedback_drains,(unsigned long long)hsw_trial.feedback_max_us,
+                     hsw_trial.feedback_max_refreshes,hsw_trial.feedback_peak_spans,hsw_trial.releases,
+                     hsw_trial.release_drains,(unsigned long long)hsw_trial.release_max_us,hsw_trial.release_max_refreshes,hsw_trial.cancels);
         }
         if(hsw_trial.scripted!=4 || !hsw_trial.single || !hsw_trial.multiple || hsw_trial.queue.pending) failed=1;
         desk_log("hsw-present-ui: scripted=%u single=%u multiple=%u max_us=%llu pending=%u bytes=%llu\n",

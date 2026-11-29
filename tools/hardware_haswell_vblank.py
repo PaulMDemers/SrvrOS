@@ -129,6 +129,7 @@ def present_result(text, *, attended=False):
         "move": "spans refreshes drain_us",
         "pointer": "active motion wheel drag_moves",
         "trackpad": "found ready pointer gestures contacts motion scroll buttons errors overflow",
+        "drag": "updates feedback_drains feedback_us feedback_refreshes priority_peak releases redraws redraw_us redraw_refreshes cancels",
     }
     reports = {}
     for name, names in keys.items():
@@ -177,6 +178,15 @@ def present_result(text, *, attended=False):
                 all(trackpad[name] for name in ("contacts", "motion", "scroll")) and trackpad.get("buttons", 0) >= 2 and
                 not (trackpad["errors"] or trackpad["overflow"])):
             reports["pointer_status"] = "OBSERVED"
+    drag = reports.get("drag")
+    if drag:
+        if (drag["feedback_drains"] > drag["updates"] or drag["redraws"] > drag["releases"] or
+                drag["priority_peak"] > 4608 or
+                bool(drag["feedback_drains"]) != bool(drag["feedback_us"] and drag["feedback_refreshes"]) or
+                bool(drag["redraws"]) != bool(drag["redraw_us"] and drag["redraw_refreshes"])):
+            return None
+        reports["drag_status"] = ("OBSERVED" if drag["feedback_drains"] and drag["redraws"] else "INCOMPLETE")
+        reports["feedback_within_two_refreshes"] = 0 < drag["feedback_refreshes"] <= 2
     if (complete == 1 and visibility_ok and kernel and ui and desktop == {"exited": 1, "status": 0, "retired": 1} and
             any(re.fullmatch(r"deskclient: scroll=-?\d+", line) for line in lines) and
             not (kernel["late"] or kernel["lost"] or ui["pending"]) and kernel["route"] == kernel["retired"] == 1 and

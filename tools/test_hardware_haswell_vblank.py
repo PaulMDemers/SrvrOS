@@ -296,3 +296,15 @@ class HaswellPresentTests(unittest.TestCase):
                          ("8827784", "8827780"), ("completed=yes", "completed=NO")):
             with self.subTest(old=old):
                 self.assertEqual(present_result(self.receipt.replace(old, new, 1))["status"], "INCOMPLETE")
+
+    def test_drag_preview_and_release_are_scored_separately(self):
+        drag = ("hsw-present-drag: updates=20 feedback_drains=11 feedback_us=28701 feedback_refreshes=2 "
+                "priority_peak=173 releases=2 redraws=2 redraw_us=230000 redraw_refreshes=13 cancels=1")
+        receipt = self.receipt+"\n"+drag
+        result = present_result(receipt)
+        self.assertEqual(result["drag_status"], "OBSERVED")
+        self.assertTrue(result["feedback_within_two_refreshes"])
+        self.assertEqual(result["drag"]["redraw_refreshes"], 13)
+        self.assertFalse(present_result(receipt.replace("feedback_refreshes=2", "feedback_refreshes=3"))[
+            "feedback_within_two_refreshes"])
+        self.assertIsNone(present_result(receipt.replace("redraws=2", "redraws=3")))
