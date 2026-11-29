@@ -1414,8 +1414,22 @@ installed with Ubuntu as the default and recovery `74da74e0b57afbb8`
 verified. The bound journal and the 732-file workspace baseline are in
 `build/bringup/pro112-rtl8822bu-dma-cut/`. The older `6fe2d9bb83ce3cb5`
 EFI duplicate was removed after its private archive was verified.
-The DMA probe results and cleanup are saved automatically. The
-physical result is pending.
+
+Cold session `session-00066160f02c013c-00` reproduced the stall immediately
+after verified DMA setup (`CR=0x06bf`, `TXPAUSE=0xff`), before FIFO setup
+or passive scan. The OUT at index 42 (`0x6c42a0`) received no event in
+250,003 µs. Stop returned code 26, all 80 bytes remaining and dequeue
+`0x6c42a1`. The two startup commands drained at `0x3fa40`; both H2C
+cursors read `0x3fa00` at submission and through the timeout. The interval
+between the earlier successful control and this failure contains RX-only
+restoration, security setup and DMA re-enable. The cursor rebase is
+observed in that interval; its exact step and causal role remain open.
+
+All three adapters enumerated on the hub and four 32 KiB IN requests
+were pending at the probe. Endpoints retired safely and Ubuntu returned.
+The workspace exit and the seven journal checkpoints survived and
+agreed on the result. Offline fsck was clean and all 732 pre-boot
+workspace files matched. The private archive is `evidence-ae7a289cf3211207`.
 
 #### RTL8188CUS identity checkpoint
 
