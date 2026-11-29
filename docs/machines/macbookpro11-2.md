@@ -2486,6 +2486,29 @@ Scope is the opt-in Netgear desktop DHCP Request retry, local-IP worker
 handoff, native-path tests and the in-guest checklist. Preserve the legacy
 bounded DHCP diagnostic policies, four 32 KiB receives and recovery.
 
+Release `f94e74fb0021e3f6` from `27ecfd8c7` is qualified and archived.
+Netgear permits one same-transaction Request retransmit after 250 ms and
+verified original USB completion. The driver uses a fresh protected frame
+and a separate tagged radio receipt. The desktop reports Connected after
+DHCP and resident worker handoff. Help at SrvrApps `97a0f5c` walks through
+local Ping, DNS Lookup, and the separate HTTP command.
+
+The native-path fixture recovered after a dropped first Request, suppressed
+a queued retry when the first ACK arrived, and stopped on a matching NAK.
+A failed USB OUT refused retry. Delayed and late ACK cases, two consecutive
+delivery failures with same-boot recovery, and working local ICMP and UDP
+after DNS and TCP diagnostic timeouts passed. The tests exercised four
+32 KiB receives and clean Disconnect. Standalone Netgear, bounded network,
+USB lifecycle, CCMP, System, trial collector, staging, four exact journal
+modes and the exact GPT workspace rehearsal passed.
+
+The qualified payload and receipts are in the private recovery archive.
+The local recipe is `build/bringup/pro112-rtl8822bu-desktop-lease-retry`.
+The previous installed release `81cd01210d92001c` and known-good recovery
+`74da74e0b57afbb8` are present. No one-shot boot is armed. Physical
+validation will match the two Request receipts on the existing ASUS taps
+and check local traffic separately from Internet diagnostics.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
