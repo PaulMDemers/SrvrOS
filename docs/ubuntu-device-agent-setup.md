@@ -802,7 +802,10 @@ PY
 ```
 
 A mismatch needs a host-specific boot plan; do not silently rewrite the default.
-With reboot authorized, work saved and the flash drive attached:
+For an attended trial, finish the build, VM rehearsal, installation, workspace
+preflight and on-disk run record before checking operator availability. Ask
+whether the operator is at the machine only when arming the reboot is the next
+step. With reboot authorized, work saved and the flash drive attached:
 
 ```sh
 sudo grub-reboot srvros-current

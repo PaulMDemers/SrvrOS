@@ -1474,6 +1474,14 @@ closes and zero keyboard or trackpad reports. This boot did not
 exercise the repeat-cycle change. Both flash reports matched their
 archives and allocation passed for 309 files.
 
+The attended retest `0e49cddf9c9964fe` recovered the regular desktop
+after the first lid wake. The second close passed PCI admission and
+captured the restored scanout, then the Apple AML namespace refused
+to open. The adapter had retained its one-run-per-boot guard after
+clean shutdown of the first session. Both reports matched their
+archives, and allocation passed for 311 files. The retry will qualify
+reopening the namespace after complete cleanup.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a
