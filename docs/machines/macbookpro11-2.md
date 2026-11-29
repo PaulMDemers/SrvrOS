@@ -1520,7 +1520,23 @@ Recovery `74da74e0b57afbb8` and Ubuntu's boot default were verified.
 The candidate is installed with the bound journal and a 738-file
 workspace baseline in `build/bringup/pro112-rtl8822bu-dma-preserve/`.
 The older `4a26dfed6724fd71` EFI duplicate was removed after its
-private archive was verified. The physical result is pending.
+private archive was verified.
+
+Cold session `session-0006616228e7fefa-00` verified `CR=0xbf`
+before the startup H2C commands and `CR=0x06bf` throughout the
+post-security DMA check. Both H2C pointers held at `0x3fa40` from
+startup drain through control submission. The same 80-byte OUT at
+ring index 42 completed with xHCI code 1 and zero residue. Both
+pointers advanced to `0x3fa60`, confirming firmware consumption.
+This validates the queue-preserving setup order through control
+drain before FIFO setup and scanning. Association, WPA2 and data
+transfer still require physical validation on this Netgear adapter.
+
+All three hub adapters enumerated. Four 32 KiB receives were queued
+at each sample and at submission. Endpoints retired safely, both
+saved logs agreed, Ubuntu returned, and offline fsck and all 738
+pre-boot file hashes matched. The private archive is
+`evidence-f323d8b20c97b642`.
 
 #### RTL8188CUS identity checkpoint
 
