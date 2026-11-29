@@ -114,10 +114,11 @@ const char *pro81_sdxc_probe(enum pro81_sdxc_mode mode, bool *safe) {
         uint16_t after = pci_read_config16(slot, PCI_COMMAND);
         bool master_off = after != UINT16_MAX && !(after & PCI_BUS_MASTER);
         *safe = released && storage_retired && (!admitted || (retired && master_off));
-        console_printf("pro81-sdxc-read: admitted=%u fenced=%u host_retired=%u mapping_released=%u bus_master_off=%u card_writes=0\n",
-            (uint64_t)admitted, (uint64_t)fenced, (uint64_t)retired, (uint64_t)released, (uint64_t)master_off);
+        console_printf("pro81-sdxc-read: admitted=%u fenced=%u host_retired=%u mapping_released=%u bus_master_off=%u card_writes=%u\n",
+            (uint64_t)admitted, (uint64_t)fenced, (uint64_t)retired, (uint64_t)released, (uint64_t)master_off,
+            (uint64_t)sdxc_io.writes);
         if (!*safe) return "UNSAFE";
-        if (completed) return mode == PRO81_SDXC_MOUNT ? "MOUNT_OK" : "READ_OK";
+        if (completed) return mode == PRO81_SDXC_WRITE ? "WRITE_OK" : mode == PRO81_SDXC_MOUNT ? "MOUNT_OK" : "READ_OK";
         return admitted ? "INCOMPLETE" : "REFUSED";
     }
     uint64_t removed;

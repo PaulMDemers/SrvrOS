@@ -17,7 +17,10 @@ enum {
     SDHCI_SIGNAL_ENABLE = 0x38,
     SDHCI_HOST_CONTROL_2 = 0x3e,
     SDHCI_INHIBIT = 3,
+    SDHCI_DATA_ACTIVE = 1 << 2,
+    SDHCI_WRITE_AVAILABLE = 1 << 10,
     SDHCI_READ_AVAILABLE = 1 << 11,
+    SDHCI_DAT0 = 1 << 20,
     SDHCI_CARD_PRESENT = SDHCI_CARD_INSERTED | SDHCI_CARD_STABLE | SDHCI_CARD_DETECT,
     SDHCI_CLOCK_INTERNAL = 1,
     SDHCI_CLOCK_STABLE = 2,
@@ -27,10 +30,12 @@ enum {
     SDHCI_RESET_ALL = 1,
     SDHCI_CMD_DONE = 1,
     SDHCI_DATA_DONE = 2,
+    SDHCI_WRITE_READY = 1 << 4,
     SDHCI_BUFFER_READY = 1 << 5,
     SDHCI_IRQ_ERRORS = 0x07ff8000,
-    SDHCI_IRQ_PIO = SDHCI_IRQ_ERRORS | SDHCI_CMD_DONE | SDHCI_DATA_DONE | SDHCI_BUFFER_READY,
-    SDHCI_PIO_READ = (1 << 4) | (1 << 1),
+    SDHCI_IRQ_PIO = SDHCI_IRQ_ERRORS | SDHCI_CMD_DONE | SDHCI_DATA_DONE | SDHCI_BUFFER_READY | SDHCI_WRITE_READY,
+    SDHCI_SINGLE_BLOCK = 1 << 1,
+    SDHCI_TRANSFER_READ = 1 << 4,
     SDHCI_R2 = 1 | (1 << 3),
     SDHCI_R3 = 2,
     SDHCI_R1 = 2 | (1 << 3) | (1 << 4),
@@ -51,9 +56,14 @@ enum {
 struct sdxc_pio {
     volatile uint8_t *regs;
     unsigned commands, last_command;
-    uint64_t read_deadline;
-    bool read_failed;
+    uint32_t rca;
+    uint64_t io_deadline, first_write_lba, write_lbas;
+    unsigned writes, confirmed_writes;
+    bool read_failed, write_failed, programming;
 };
+
+/* The read-only block registry retains the context until reboot. */
+static struct sdxc_pio sdxc_io;
 
 static bool sdxc_card_present(uint32_t present) {
     return present != UINT32_MAX && (present & SDHCI_CARD_PRESENT) == SDHCI_CARD_PRESENT;
@@ -140,6 +150,11 @@ static bool sdxc_r1(struct sdxc_pio *io, unsigned cmd, uint32_t argument, uint16
         !(SDHCI32(io->regs, SDHCI_RESPONSE) & SDXC_R1_ERRORS);
 }
 
+static bool sdxc_card_ready(struct sdxc_pio *io) {
+    return sdxc_r1(io, 13, io->rca, SDHCI_R1) &&
+        (SDHCI32(io->regs, SDHCI_RESPONSE) & 0x1f00) == 0x0900;
+}
+
 static uint64_t sdxc_identify(struct sdxc_pio *io) {
     volatile uint8_t *regs = io->regs;
     if (!sdxc_command(io, 0, 0, 0) || !sdxc_command(io, 8, 0x1aa, SDHCI_R1) ||
@@ -159,6 +174,7 @@ static uint64_t sdxc_identify(struct sdxc_pio *io) {
     uint32_t r6 = SDHCI32(regs, SDHCI_RESPONSE);
     uint32_t rca = r6 & 0xffff0000;
     if (!rca || (r6 & 0xe000) || !sdxc_command(io, 9, rca, SDHCI_R2)) return 0;
+    io->rca = rca;
 
     /* SDHCI strips the low CRC byte from a 136-bit response. */
     uint32_t csd_msb = (SDHCI32(regs, SDHCI_RESPONSE + 12) << 8) | SDHCI8(regs, SDHCI_RESPONSE + 11);
@@ -168,7 +184,7 @@ static uint64_t sdxc_identify(struct sdxc_pio *io) {
     uint32_t c_size = ((csd_hi & 0x3f) << 16) | (csd_lo >> 16);
     uint64_t sectors = ((uint64_t)c_size + 1) * 1024;
     if (!sdxc_r1(io, 7, rca, SDHCI_R1B) || !sdxc_wait_irq(regs, SDHCI_DATA_DONE, SDXC_DATA_US) ||
-        !sdxc_r1(io, 13, rca, SDHCI_R1) || (SDHCI32(regs, SDHCI_RESPONSE) & 0x1f00) != 0x0900) return 0;
+        !sdxc_card_ready(io)) return 0;
     return sectors;
 }
 
@@ -177,7 +193,7 @@ static bool sdxc_read_sector(struct sdxc_pio *io, uint32_t lba, uint8_t block[SD
     if (!sdxc_wait_present(regs, SDHCI_INHIBIT, 0, SDXC_COMMAND_US)) return false;
     SDHCI16(regs, SDHCI_BLOCK_SIZE) = SDXC_BLOCK_BYTES;
     SDHCI16(regs, SDHCI_BLOCK_COUNT) = 1;
-    SDHCI16(regs, SDHCI_TRANSFER_MODE) = SDHCI_PIO_READ;
+    SDHCI16(regs, SDHCI_TRANSFER_MODE) = SDHCI_TRANSFER_READ | SDHCI_SINGLE_BLOCK;
     if (!sdxc_r1(io, 17, lba, SDHCI_R1 | SDHCI_DATA_PRESENT) ||
         !sdxc_wait_irq(regs, SDHCI_BUFFER_READY, SDXC_DATA_US) ||
         !sdxc_wait_present(regs, SDHCI_READ_AVAILABLE, SDHCI_READ_AVAILABLE, SDXC_COMMAND_US)) return false;
@@ -213,34 +229,73 @@ static bool sdxc_log_sector(struct sdxc_pio *io, uint32_t lba) {
     return true;
 }
 
+static bool sdxc_write_sector(struct sdxc_pio *io, uint32_t lba, const uint8_t block[SDXC_BLOCK_BYTES]) {
+    volatile uint8_t *regs = io->regs;
+    uint32_t ready = SDHCI_INHIBIT | SDHCI_WRITE_PROTECT_LEVEL;
+    if (!sdxc_wait_present(regs, ready, SDHCI_WRITE_PROTECT_LEVEL, SDXC_COMMAND_US)) return false;
+    SDHCI16(regs, SDHCI_BLOCK_SIZE) = SDXC_BLOCK_BYTES;
+    SDHCI16(regs, SDHCI_BLOCK_COUNT) = 1;
+    SDHCI16(regs, SDHCI_TRANSFER_MODE) = SDHCI_SINGLE_BLOCK;
+    if (!sdxc_r1(io, 24, lba, SDHCI_R1 | SDHCI_DATA_PRESENT) ||
+        !sdxc_wait_irq(regs, SDHCI_WRITE_READY, SDXC_DATA_US) ||
+        !sdxc_wait_present(regs, SDHCI_WRITE_AVAILABLE, SDHCI_WRITE_AVAILABLE, SDXC_COMMAND_US)) return false;
+    io->programming = true;
+    io->writes++;
+    for (unsigned offset = 0; offset < SDXC_BLOCK_BYTES; offset += 4) {
+        uint32_t word = 0;
+        for (unsigned byte = 0; byte < 4; byte++) word |= (uint32_t)block[offset + byte] << (byte * 8);
+        SDHCI32(regs, SDHCI_DATA) = word;
+    }
+    if (!sdxc_wait_irq(regs, SDHCI_DATA_DONE, SDXC_DATA_US) ||
+        !sdxc_wait_present(regs, SDHCI_INHIBIT | SDHCI_DAT0, SDHCI_DAT0, SDXC_DATA_US)) return false;
+    io->programming = false;
+    if (!sdxc_card_ready(io)) return false;
+    io->confirmed_writes++;
+    return true;
+}
+
 #include "pro81_sdxc_mount.inc"
 
 static bool sdxc_run_pio(volatile uint8_t *regs, uint32_t caps, enum pro81_sdxc_mode mode, bool *storage_retired) {
     /* Block registry contexts outlive the isolated mount and are invalidated
      * before the controller is retired. */
-    static struct sdxc_pio io;
-    io = (struct sdxc_pio){.regs = regs};
+    struct sdxc_pio *io = &sdxc_io;
+    *io = (struct sdxc_pio){.regs = regs};
     console_write("pro81-sdxc-read: initializing at 3.3 V, 400 kHz, one-bit PIO\n");
     bool powered = sdxc_power_on(regs, caps);
-    uint64_t sectors = powered ? sdxc_identify(&io) : 0;
+    uint64_t sectors = powered ? sdxc_identify(io) : 0;
     console_printf("pro81-sdxc-read: powered=%u block_addressed=%u sectors=%u\n",
         (uint64_t)powered, (uint64_t)(sectors != 0), sectors);
     bool valid = sectors > 2048 && sectors - 1 <= UINT32_MAX;
-    if (mode == PRO81_SDXC_MOUNT)
-        return valid && sdxc_mount_partition(&io, sectors, storage_retired);
+    if (mode == PRO81_SDXC_MOUNT || mode == PRO81_SDXC_WRITE)
+        return valid && sdxc_mount_partition(io, sectors, mode == PRO81_SDXC_WRITE, storage_retired);
     unsigned read = 0;
     if (valid) {
         const uint32_t lbas[] = {0, 1, 2048, (uint32_t)(sectors - 1)};
         for (; read < sizeof lbas / sizeof lbas[0]; read++)
-            if (!sdxc_log_sector(&io, lbas[read])) break;
+            if (!sdxc_log_sector(io, lbas[read])) break;
     }
     console_printf("pro81-sdxc-read: blocks=%u commands=%u last_cmd=%u irq=%x present=%x\n",
-        (uint64_t)read, (uint64_t)io.commands, (uint64_t)io.last_command,
+        (uint64_t)read, (uint64_t)io->commands, (uint64_t)io->last_command,
         (uint64_t)SDHCI32(regs, SDHCI_IRQ_STATUS), (uint64_t)SDHCI32(regs, SDHCI_PRESENT));
     return read == 4;
 }
 
 static bool sdxc_retire_pio(volatile uint8_t *regs) {
+    if (sdxc_io.programming) {
+        /* Errors may remain latched. Check the physical busy line before
+         * resetting or removing power from a possibly programming card. */
+        for (unsigned elapsed = 0; elapsed < SDXC_DATA_US; elapsed += SDXC_POLL_US) {
+            uint32_t present = SDHCI32(regs, SDHCI_PRESENT);
+            uint32_t active = SDHCI_INHIBIT | SDHCI_DATA_ACTIVE;
+            if (sdxc_card_present(present) && (present & (active | SDHCI_DAT0)) == SDHCI_DAT0) {
+                sdxc_io.programming = false;
+                break;
+            }
+            if (!timer_delay_us(SDXC_POLL_US)) break;
+        }
+        if (sdxc_io.programming) return false;
+    }
     SDHCI32(regs, SDHCI_SIGNAL_ENABLE) = 0;
     SDHCI32(regs, SDHCI_IRQ_ENABLE) = 0;
     bool reset = sdxc_reset(regs);

@@ -1742,6 +1742,16 @@ matched their archived copies, all existing USB files were preserved,
 and the 339-file exFAT check passed. Ubuntu returned with the
 known-good boot payload restored.
 
+### SDXC scratch-file write
+
+This block starts at `8b6cbd1a` on integration base `fdfbf169`.
+Scope is a separate MacBook SDXC PIO write trial, clean exFAT
+admission and a single new scratch file. The open display, login,
+shared-memory and export work does not overlap this path. Verify
+the existing file is preserved, reopen the new file in Ubuntu and
+compare its digest, and collect both trial reports from the USB
+flash drive.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a

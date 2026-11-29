@@ -1465,6 +1465,15 @@ final report. The trial lists up to 128 entries, hashes files up to
 64 KiB within a 256 KiB aggregate budget, and verifies unmount,
 block-device retirement, and a safe return before acceptance.
 
+Stage `--ehci-sdxc-write UUID` for the isolated scratch-file trial.
+Use the card with the prior read-test fixture. The trial requires
+clean writable exFAT and an unused scratch pathname. It creates
+`srvros-sdxc-write-test.bin`, waits for card programming to finish,
+reopens the file after discarding the block cache, and unmounts.
+Compare its size and SHA-256 with a fresh read-only Ubuntu mount,
+verify the previous files and both USB reports, and record the
+native verdict and controller retirement.
+
 ### Prompted Ethernet cable checks
 
 With `--desktop-network`, the hardware desktop opens the automated Terminal

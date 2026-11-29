@@ -1168,7 +1168,8 @@ static void ehci_sdxc_trial(const char *release, const char *volume, enum pro81_
     boot_set_framebuffer_quiet(false);
     console_clear();
     bool active = mode != PRO81_SDXC_PROBE;
-    const char *title = mode == PRO81_SDXC_MOUNT ? "read-only exFAT trial" :
+    const char *title = mode == PRO81_SDXC_WRITE ? "exFAT scratch-file trial" :
+        mode == PRO81_SDXC_MOUNT ? "read-only exFAT trial" :
         mode == PRO81_SDXC_READ ? "read-only block trial" : "host probe";
     console_printf("MacBookPro8,1 SDXC %s. Release %s.\n", title, release);
     console_write(active ? "Leave the SD card and USB flash drive attached. No input needed.\n" :
@@ -1858,7 +1859,8 @@ void kmain(void) {
     bool ehci_ethernet_probe = cmdline_has_token(cmdline, "srvros.ehci=ethernet-probe");
     bool ehci_ethernet_dhcp = cmdline_has_token(cmdline, "srvros.ehci=ethernet-dhcp");
     bool ehci_ethernet = ehci_ethernet_probe || ehci_ethernet_dhcp;
-    enum pro81_sdxc_mode sdxc_mode = cmdline_has_token(cmdline, "srvros.ehci=sdxc-mount") ? PRO81_SDXC_MOUNT :
+    enum pro81_sdxc_mode sdxc_mode = cmdline_has_token(cmdline, "srvros.ehci=sdxc-write") ? PRO81_SDXC_WRITE :
+        cmdline_has_token(cmdline, "srvros.ehci=sdxc-mount") ? PRO81_SDXC_MOUNT :
         cmdline_has_token(cmdline, "srvros.ehci=sdxc-read") ? PRO81_SDXC_READ : PRO81_SDXC_PROBE;
     bool ehci_sdxc = sdxc_mode != PRO81_SDXC_PROBE || cmdline_has_token(cmdline, "srvros.ehci=sdxc-probe");
     bool ehci_s3_preflight = cmdline_has_token(cmdline, "srvros.ehci=s3-preflight");
@@ -1931,7 +1933,8 @@ void kmain(void) {
         halt_forever();
     }
     if (ehci_sdxc && (!ehci_trial_release(cmdline, trial_release,
-            sdxc_mode == PRO81_SDXC_MOUNT ? "sdxc-mount" : sdxc_mode == PRO81_SDXC_READ ? "sdxc-read" : "sdxc-probe",
+            sdxc_mode == PRO81_SDXC_WRITE ? "sdxc-write" : sdxc_mode == PRO81_SDXC_MOUNT ? "sdxc-mount" :
+            sdxc_mode == PRO81_SDXC_READ ? "sdxc-read" : "sdxc-probe",
             ehci_log_volume) || !ehci_log_volume[0])) {
         console_write("ehci-sdxc: invalid boot profile\n");
         halt_forever();
