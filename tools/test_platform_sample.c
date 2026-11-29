@@ -179,6 +179,7 @@ uint32_t pci_read_config32(const struct pci_device *p,uint8_t offset) {
 }
 uint64_t timer_monotonic_us(void) {
     if (test_vblank) {
+        if (test_vblank == 6) return test_ticks += 2;
         if (test_vblank >= 4 && test_ticks >= test_vblank_gap_at) {
             test_ticks += 3162;
             test_vblank_gap_at += 16667;

@@ -1664,3 +1664,39 @@ The final snapshot, consumed one-shot, Ubuntu return, recovery
 payload and offline exFAT check verified. The bounded read-only timing
 capture qualified under this workload. The time available for an
 actual framebuffer copy remains unverified.
+
+##### Bounded Pipe A framebuffer copy
+
+The opt-in `--haswell-vblank-copy` profile reuses the v6 EFI inventory
+and the exact inherited eDP/primary A mode. It requires the contiguous
+firmware framebuffer at the start of BAR2 with the captured RGB32
+geometry, 800 total lines and blanking on lines 768–799. It copies a
+256 × 16 pixel strip on rows 752–767 using the existing CPU mapping.
+The framebuffer fits wholly below aperture slot 4096. The profile
+neither reads nor programs the GGTT and issues no display control writes.
+
+Each of two loaded passes requires three 16 KiB copies in distinct
+frames within 100 ms and 65,536 polls. The sampler brackets the
+active-to-blank transition within 128 µs and admits the first row only
+on corrected scanlines 770–772. Every subsequent row requires fresh
+ownership, Pipe A and scanline checks. A row may start only before
+500 µs minus a 100 µs reserve from the last active sample and before
+line 792. A memory fence precedes each post-write sample. Local
+interrupts are masked for one row at a time. The test stops on any
+partial or late copy, and never counts completion outside the original
+frame, past line 791 or beyond 500 µs from the last active sample.
+[Intel instruction reference for memory fences](https://cdrdv2-public.intel.com/782151/253667-sdm-vol-2b.pdf)
+
+The sealed desktop workload continuously alternates scrolling for its
+two-second lifetime. The receipt requires successful desktop rendering
+during both copy passes and normal desktop exit. Native acceptance also
+requires the matching EFI panel receipt, final USB snapshot, workspace
+unmount and Ubuntu return. This trial tests a small copy with explicit
+timing margins. Full-frame updates and page flips remain separate.
+
+Build the AP-probe kernel, EFI helper and the four userspace ELFs from
+the read-only timing profile. Stage with
+`--laptop-probe-volume UUID --haswell-vblank-copy`. Rehearse the exact
+stage with and without the disposable workspace in Q35. A separate
+workload rehearsal drives the sealed desktop archive. Q35 refuses the
+native Haswell path by design. Copy timing remains pending on hardware.

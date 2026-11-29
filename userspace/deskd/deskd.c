@@ -2433,7 +2433,10 @@ int main(int argc,char **argv) {
     int dialog_refusal=argc==2 && !strcmp(argv[1],"--dialog-refusal-test");
     int apps=session_child || profile_home || choose_profile || apps_trace || dialog_refusal || pool_wait || multiwindow || battery_guided || home_apps || idle_capture || hardware_trial || argc==1 || (argc==2 && (!strcmp(argv[1],"--apps") || !strcmp(argv[1],"--registry-pressure-test")));
     int scroll_smoke=argc==2 && strcmp(argv[1],"--scroll-smoke")==0,scroll_phase=0;
-    int smoke=scroll_smoke || (argc==2 && strcmp(argv[1],"--smoke")==0);
+    int copy_load=argc==2 && !strcmp(argv[1],"--vblank-copy-load");
+    uint64_t copy_scroll_due=0;
+    unsigned copy_frames=0;
+    int smoke=scroll_smoke || copy_load || (argc==2 && strcmp(argv[1],"--smoke")==0);
     int lifecycle=argc==2 && strcmp(argv[1],"--lifecycle-smoke")==0,phase=0;
     int tap_typing=argc==2 && strcmp(argv[1],"--tap-typing-test")==0;
     int io_mode=argc==3 && strcmp(argv[1],"--io-test")==0 && desk_trial_run_valid(argv[2]);
@@ -2862,6 +2865,11 @@ int main(int argc,char **argv) {
                 scroll_at(&s,r.x+50,r.y+150,0,-24); scroll_phase=2;
             }
         }
+        if (copy_load && desktop_window_at(&s.scene,0)->pixels && (uint64_t)srv_ticks() >= copy_scroll_due) {
+            struct desk_rect r=desktop_window_at(&s.scene,0)->frame;
+            scroll_at(&s,r.x+50,r.y+150,0,(scroll_phase++ & 1) ? -24 : 24);
+            copy_scroll_due=(uint64_t)srv_ticks()+2;
+        }
         if (lifecycle) {
             if (phase==0 && desktop_window_at(&s.scene,0)->pixels && (uint64_t)srv_ticks()-start>=100) {
                 ui_puts("deskd: lifecycle killing client\n");
@@ -3264,7 +3272,8 @@ int main(int argc,char **argv) {
             render_scheduler=srv_sched_trace(SRV_SCHED_TRACE_BEGIN,&render->scheduler)==0;
             if(!render_scheduler)render->valid=0;
         }
-        long render_start=(io_mode || hardware_trial) && s.damage.count?srv_monotonic_us():0;
+        long render_start=(io_mode || hardware_trial || copy_load) && s.damage.count?srv_monotonic_us():0;
+        uint64_t before_bytes=bytes;
         /* No scene mutation/dispatch during this frame. Sort once, then borrow
          * the registry scratch order for all damage rectangles. */
         int inline_order[DESKD_WINDOWS];int *frame_order=s.scene.order?s.scene.order:inline_order;
@@ -3288,6 +3297,15 @@ int main(int argc,char **argv) {
         io_trial_loop_end(&s.io,render_start>0?(uint64_t)render_start:0);
         int painted=s.damage.count!=0;
         if (painted) frames++;
+        if(copy_load && !failed && bytes>before_bytes && render_start>0) {
+            long finish=srv_monotonic_us();
+            if(finish>=render_start) {
+                copy_frames++;
+                desk_log("hsw-copy-load: frame=%u begin=%llu end=%llu bytes=%llu\n",copy_frames,
+                         (unsigned long long)render_start,(unsigned long long)finish,
+                         (unsigned long long)(bytes-before_bytes));
+            }
+        }
         if(coexist && !failed && s.damage.count && session_client(&s,0)->present_input==coexist_sent) {
             if(control_files && coexist_sent!=coexist_ack && !(coexist_sent%12))
                 desk_log("desktop-coexist: file-checkpoint serial=%llu elapsed_us=%llu\n",
@@ -3690,6 +3708,7 @@ int main(int argc,char **argv) {
     }
     if(retina_screenshot)desk_log("retina-screenshot: result=%s scale=%u completed=%u\n",
         !failed && s.capture_success?"PASS":"FAIL",session_output_scale(&s),s.capture_finished);
+    if(copy_load && copy_frames<10)failed=1;
     desk_log("deskd: %s frames=%llu fb_bytes=%llu\n",failed?"FAIL":"exited",
         (unsigned long long)frames,(unsigned long long)bytes);
     return failed?1:s.session_child && s.end_committed?s.end_action:0;

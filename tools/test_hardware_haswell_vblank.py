@@ -1,6 +1,6 @@
 import unittest
 
-from hardware_haswell_vblank import vblank_result
+from hardware_haswell_vblank import copy_result, vblank_result
 
 
 HEADER = ("hsw-vblank: v=1 state=ready total_word=0x00000000031f02ff "
@@ -62,3 +62,45 @@ class HaswellVblankTests(unittest.TestCase):
                          ("smi_valid=1 pass_smis=0", "smi_valid=0 pass_smis=1")):
             with self.subTest(old=old):
                 self.assertIsNone(vblank_result(latest.replace(old, new, 1)))
+
+
+class HaswellCopyTests(unittest.TestCase):
+    header = ("hsw-copy: v=1 state=ready width=256 height=16 y=752 budget_us=500 "
+              "display_stores=0 ggtt_reads=0 ggtt_stores=0")
+
+    def receipt(self):
+        rows = [self.header]
+        for phase, base in [(1, 1000), (2, 700000)]:
+            rows.append(f"hsw-copy-pass: phase={phase} reason=none begin={base} end={base+55000} "
+                        "polls=11000 attempts=3 copies=3")
+            for burst in range(3):
+                edge = base + 1000 + 16667 * burst
+                frame = 25 + burst + 42 * phase
+                rows.append(f"hsw-copy-burst: phase={phase} index={burst} rows=16 edge={edge} "
+                            f"start={edge+40} end={edge+260} frames={frame},{frame} lines=771,781")
+            for i in range(5):
+                start = base + 10000 * i
+                rows.append(f"hsw-copy-load: frame={1 + (phase-1)*5+i} begin={start} end={start+4000} bytes=8192")
+        return "\n".join([*rows, "deskd: exited frames=10 fb_bytes=81920", EXIT,
+                          "laptop-capture: completed=yes"])
+
+    def test_exact_copy_and_overlap(self):
+        result = copy_result(self.receipt())
+        self.assertEqual(result["status"], "QUALIFIED")
+        self.assertEqual(result["copy_bytes"], 16384)
+        self.assertEqual([row["desktop_frames"] for row in result["passes"]], [5, 5])
+
+    def test_rejects_late_cross_frame_and_short_copy(self):
+        for old, new in (("ggtt_stores=0", "ggtt_stores=1"), ("rows=16", "rows=15"),
+                         ("end=2260", "end=2501"), ("frames=67,67", "frames=67,68"),
+                         ("lines=771,781", "lines=771,799"), ("end=56000", "end=101001")):
+            with self.subTest(old=old):
+                self.assertIsNone(copy_result(self.receipt().replace(old, new, 1)))
+
+    def test_refusal_and_missing_overlap(self):
+        self.assertEqual(copy_result(self.header.replace("ready", "refused")), {"status": "REFUSED"})
+        evidence = self.receipt().replace("begin=700000 end=755000", "begin=800000 end=855000")
+        for amount in (701000, 717667, 734334):
+            for value in (amount, amount + 40, amount + 260):
+                evidence = evidence.replace(f"={value} ", f"={value+100000} ")
+        self.assertEqual(copy_result(evidence)["status"], "INCOMPLETE")

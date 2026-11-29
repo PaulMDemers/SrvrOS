@@ -11,6 +11,7 @@
 struct hsw_vblank_mode {
     uint32_t total_word, blank_word, ddi;
     uint32_t total, blank_start, blank_end;
+    uint64_t fb_va, fb_pa, fb_bytes, aperture, fb_class;
 };
 
 struct hsw_timing_bracket { uint64_t low, high; };
@@ -37,6 +38,7 @@ static bool hsw_vblank_mode_read(struct hsw_vblank_mode *mode) {
     if (!hsw_endpoint(NULL, &endpoint) || endpoint.v[HW_CONTROL] != 0x98004400 ||
         endpoint.v[HW_CONTROL2] != endpoint.v[HW_CONTROL] ||
         endpoint.v[HW_STRIDE] != 5632 || endpoint.v[HW_SOURCE] != ((1365u << 16) | 767u) ||
+        endpoint.v[HW_WIDTH] != 1366 || endpoint.v[HW_HEIGHT] != 768 || endpoint.v[HW_PITCH] != 5632 ||
         endpoint.v[HW_SURF] || endpoint.v[HW_SURF2] || endpoint.v[HW_LIVE] ||
         endpoint.v[HW_LINOFF] || endpoint.v[HW_OFFSET] ||
         resource_read(0x7f008) != 0xc0000018)
@@ -51,6 +53,11 @@ static bool hsw_vblank_mode_read(struct hsw_vblank_mode *mode) {
     mode->total = (mode->total_word >> 16) + 1;
     mode->blank_start = (mode->blank_word & 0xffffu) + 1;
     mode->blank_end = (mode->blank_word >> 16) + 1;
+    mode->fb_va = endpoint.v[HW_VA];
+    mode->fb_pa = endpoint.v[HW_PA];
+    mode->fb_bytes = endpoint.v[HW_SPAN];
+    mode->aperture = endpoint.v[HW_AP_LO] & 0xf0000000u;
+    mode->fb_class = endpoint.v[HW_CLASS];
     return (mode->total_word & 0xffffu) == 767 && mode->total <= 1024 &&
            mode->blank_start >= 768 && mode->blank_start < mode->blank_end &&
            mode->blank_end <= mode->total;
@@ -59,11 +66,38 @@ static bool hsw_vblank_mode_read(struct hsw_vblank_mode *mode) {
 static bool hsw_vblank_mode_matches(const struct hsw_vblank_mode *mode) {
     struct hsw_vblank_mode current;
     return hsw_vblank_mode_read(&current) && current.total_word == mode->total_word &&
-           current.blank_word == mode->blank_word && current.ddi == mode->ddi;
+           current.blank_word == mode->blank_word && current.ddi == mode->ddi &&
+           current.fb_va == mode->fb_va && current.fb_pa == mode->fb_pa &&
+           current.fb_bytes == mode->fb_bytes && current.aperture == mode->aperture &&
+           current.fb_class == mode->fb_class;
 }
 
-bool platform_haswell_vblank_prepare(void) {
+#define HSW_COPY_WIDTH 256u
+#define HSW_COPY_HEIGHT 16u
+#define HSW_COPY_Y 752u
+#define HSW_COPY_PITCH 5632u
+#define HSW_COPY_DEADLINE_US 500u
+#define HSW_COPY_START_LIMIT_US 400u
+#define HSW_COPY_EDGE_US 128u
+#define HSW_COPY_READ_US 32u
+#define HSW_COPY_REPEATS 3u
+
+static bool hsw_copy_target_valid(const struct hsw_vblank_mode *mode) {
+    /* The contiguous boot mapping must begin at BAR2 and end below protected
+     * slot 4096. The pixel stores use that existing mapping only. */
+    return mode->total == 800 && mode->blank_start == 768 && mode->blank_end == 800 &&
+           mode->fb_class == 1 && mode->fb_pa == mode->aperture && !(mode->fb_va & 4095u) &&
+           mode->fb_bytes == 768u * HSW_COPY_PITCH && mode->fb_bytes < 4096u * 4096u;
+}
+
+bool platform_haswell_vblank_prepare(bool copy) {
     bool ready = hsw_bind() && hsw_vblank_mode_read(&hsw_vblank_mode);
+    if (copy) {
+        ready = ready && hsw_copy_target_valid(&hsw_vblank_mode);
+        console_printf("hsw-copy: v=1 state=%s width=256 height=16 y=752 budget_us=500 display_stores=0 ggtt_reads=0 ggtt_stores=0\n",
+                       ready ? "ready" : "refused");
+        return ready;
+    }
     console_printf("hsw-vblank: v=2 state=%s total_word=%x blank_word=%x ddi=%x stores=0 ggtt_reads=0\n",
                    ready ? "ready" : "refused", (uint64_t)hsw_vblank_mode.total_word,
                    (uint64_t)hsw_vblank_mode.blank_word, (uint64_t)hsw_vblank_mode.ddi);
@@ -174,4 +208,159 @@ report:
                    worst.last.preemptions - worst.first.preemptions, (uint64_t)smi_valid,
                    smi_valid ? (uint64_t)(uint32_t)(smi_end - smi_begin) : 0, (uint64_t)kept, (uint64_t)dropped);
     return complete;
+}
+
+struct hsw_copy_position {
+    uint64_t before, after;
+    uint32_t frame, line;
+};
+
+struct hsw_copy_sample {
+    struct hsw_copy_position first, last;
+    uint64_t edge;
+    unsigned rows;
+};
+
+static bool hsw_copy_position(struct hsw_copy_position *position) {
+    position->before = timer_monotonic_us();
+    position->frame = resource_read(HSW_PIPEA_FRAME);
+    uint32_t raw = resource_read(HSW_PIPEADSL);
+    uint32_t frame_after = resource_read(HSW_PIPEA_FRAME);
+    position->after = timer_monotonic_us();
+    uint32_t line = raw & 0xfffffu;
+    position->line = (line + 1) % 800;
+    return position->before && position->after >= position->before &&
+           position->after - position->before <= HSW_COPY_READ_US &&
+           frame_after == position->frame && line && line < 800;
+}
+
+static uint64_t hsw_copy_irq_save(void) {
+#ifdef SRVROS_PLATFORM_HOST_TEST
+    extern uint64_t platform_test_hsw_copy_irq_save(void);
+    return platform_test_hsw_copy_irq_save();
+#else
+    uint64_t flags;
+    __asm__ volatile("pushfq; popq %0; cli" : "=r"(flags) :: "memory");
+    return flags;
+#endif
+}
+
+static void hsw_copy_irq_restore(uint64_t flags) {
+#ifdef SRVROS_PLATFORM_HOST_TEST
+    extern void platform_test_hsw_copy_irq_restore(uint64_t);
+    platform_test_hsw_copy_irq_restore(flags);
+#else
+    if (flags & (1u << 9)) __asm__ volatile("sti" ::: "memory");
+#endif
+}
+
+static void hsw_copy_row(const struct hsw_vblank_mode *mode, unsigned row, const uint32_t *source) {
+    volatile uint32_t *dest = (volatile uint32_t *)(mode->fb_va + (HSW_COPY_Y + row) * HSW_COPY_PITCH);
+#ifdef SRVROS_PLATFORM_HOST_TEST
+    extern void platform_test_hsw_copy_row(volatile uint32_t *, const uint32_t *);
+    platform_test_hsw_copy_row(dest, source);
+#else
+    for (unsigned x = 0; x < HSW_COPY_WIDTH; x++) dest[x] = source[x];
+    /* Drain/order the aperture stores before reading the post-copy position. */
+    __asm__ volatile("mfence; lfence" ::: "memory");
+#endif
+}
+
+static bool hsw_copy_blank(struct hsw_copy_position position, uint64_t edge, unsigned budget) {
+    return position.line >= 770 && position.line < 792 &&
+           position.before >= edge && position.after - edge <= budget;
+}
+
+static bool hsw_copy_burst(uint64_t pid, struct hsw_copy_position active,
+                           struct hsw_copy_sample *sample, const uint32_t *pixels) {
+    sample->edge = active.before;
+    for (unsigned row = 0; row < HSW_COPY_HEIGHT; row++) {
+        /* Only one 1 KiB row can be in flight. Reopen scheduling and obtain
+         * fresh position/owner evidence before attempting any further row. */
+        uint64_t flags = hsw_copy_irq_save();
+        struct hsw_copy_position start, finish;
+        bool ready = (flags & (1u << 9)) && console_framebuffer_muted_by(pid) &&
+                     resource_read(0x7f008) == 0xc0000018 &&
+                     resource_read(0x70180) == 0x98004400 && !resource_read(0x701ac) &&
+                     hsw_copy_position(&start) && hsw_copy_blank(start, sample->edge, HSW_COPY_START_LIMIT_US);
+        if (ready && row)
+            ready = start.frame == sample->first.frame && start.line >= sample->last.line &&
+                    start.before >= sample->last.after;
+        if (ready && !row) {
+            ready = start.frame - active.frame <= 1 && start.line <= 772 &&
+                    start.before >= active.after && start.after - sample->edge <= HSW_COPY_EDGE_US;
+            sample->first = start;
+        }
+        if (ready) {
+            hsw_copy_row(&hsw_vblank_mode, row, pixels + row * HSW_COPY_WIDTH);
+            sample->rows++;
+            ready = hsw_copy_position(&finish) && hsw_copy_blank(finish, sample->edge, HSW_COPY_DEADLINE_US) &&
+                    finish.frame == start.frame && finish.line >= start.line && finish.before >= start.after;
+            sample->last = finish;
+        }
+        hsw_copy_irq_restore(flags);
+        if (!ready) return false;
+    }
+    return true;
+}
+
+bool platform_haswell_vblank_copy(unsigned phase, uint64_t pid) {
+    static uint32_t pixels[HSW_COPY_HEIGHT * HSW_COPY_WIDTH];
+    struct hsw_copy_sample samples[HSW_COPY_REPEATS] = {0};
+    struct hsw_copy_position active = {0};
+    unsigned polls = 0, copies = 0, attempts = 0;
+    bool route = false;
+    const char *reason = "mode-or-owner";
+    for (unsigned i = 0; i < HSW_COPY_HEIGHT * HSW_COPY_WIDTH; i++)
+        pixels[i] = ((i / 16 + phase) & 1u) ? 0x217d98 : 0x15233d;
+    uint64_t begin = timer_monotonic_us(), end = begin;
+    if (!begin || !hsw_copy_target_valid(&hsw_vblank_mode) ||
+        !console_framebuffer_muted_by(pid) || !hsw_vblank_mode_matches(&hsw_vblank_mode)) goto report;
+
+    reason = "coverage";
+    for (; polls < HSW_VBLANK_POLLS && copies < HSW_COPY_REPEATS; polls++) {
+        struct hsw_copy_position position;
+        bool valid = hsw_copy_position(&position);
+        end = position.after;
+        if (end < begin || end - begin >= HSW_VBLANK_LIMIT_US) break;
+        if (!valid) {
+            active = (struct hsw_copy_position){0};
+            continue;
+        }
+        if (position.line < 768) {
+            active = position;
+            continue;
+        }
+        if (!active.before || position.line < 770) continue;
+        if (position.line <= 772 && position.frame - active.frame <= 1 &&
+            position.before >= active.after && end - active.before <= HSW_COPY_EDGE_US &&
+            end - begin <= HSW_VBLANK_LIMIT_US - HSW_COPY_DEADLINE_US) {
+            struct hsw_copy_sample *slot = &samples[copies];
+            *slot = (struct hsw_copy_sample){0};
+            attempts++;
+            if (hsw_copy_burst(pid, active, slot, pixels)) {
+                copies++;
+            } else if (slot->rows) {
+                reason = "partial-or-late";
+                end = timer_monotonic_us();
+                break;
+            }
+        }
+        active = (struct hsw_copy_position){0};
+    }
+    route = hsw_vblank_mode_matches(&hsw_vblank_mode) && console_framebuffer_muted_by(pid);
+    end = timer_monotonic_us();
+    if (!route) reason = "mode-or-owner";
+    else if (end < begin || end - begin > HSW_VBLANK_LIMIT_US) reason = "deadline";
+    else if (copies == HSW_COPY_REPEATS) reason = "none";
+report:
+    console_printf("hsw-copy-pass: phase=%u reason=%s begin=%u end=%u polls=%u attempts=%u copies=%u\n",
+                   (uint64_t)phase, reason, begin, end, (uint64_t)polls, (uint64_t)attempts, (uint64_t)copies);
+    for (unsigned i = 0; i < HSW_COPY_REPEATS && samples[i].rows; i++) {
+        const struct hsw_copy_sample *s = &samples[i];
+        console_printf("hsw-copy-burst: phase=%u index=%u rows=%u edge=%u start=%u end=%u frames=%u,%u lines=%u,%u\n",
+                       (uint64_t)phase, (uint64_t)i, (uint64_t)s->rows, s->edge, s->first.before, s->last.after,
+                       (uint64_t)s->first.frame, (uint64_t)s->last.frame, (uint64_t)s->first.line, (uint64_t)s->last.line);
+    }
+    return copies == HSW_COPY_REPEATS && route && end >= begin && end - begin <= HSW_VBLANK_LIMIT_US;
 }

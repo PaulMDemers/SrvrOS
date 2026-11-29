@@ -806,13 +806,14 @@ static bool hsw_vblank_wake(unsigned phase) {
     return samples && samples + missed == 8;
 }
 
-static bool hsw_vblank_capture(void) {
-    if (!platform_haswell_vblank_prepare()) return false;
-    console_write("hsw-vblank-progress: measuring the inherited Pipe A timing, then running the desktop scroll smoke\n");
-    bool timing = platform_haswell_vblank_measure(0);
-    bool wakes = hsw_vblank_wake(0);
+static bool hsw_vblank_capture(bool copy) {
+    if (!platform_haswell_vblank_prepare(copy)) return false;
+    console_write(copy ? "hsw-copy-progress: qualifying a bounded Pipe A copy during automatic desktop scrolling\n" :
+                         "hsw-vblank-progress: measuring the inherited Pipe A timing, then running the desktop scroll smoke\n");
+    bool timing = copy || platform_haswell_vblank_measure(0);
+    bool wakes = copy || hsw_vblank_wake(0);
     uint64_t deadline = timer_ticks() + 600;
-    int64_t child = process_spawn_background_elf_args_quiet("/fat/bin/deskd", "--scroll-smoke");
+    int64_t child = process_spawn_background_elf_args_quiet("/fat/bin/deskd", copy ? "--vblank-copy-load" : "--scroll-smoke");
     if (child <= 0) {
         console_write("hsw-vblank-desktop: state=spawn-failed active=0 status=0\n");
         return false;
@@ -825,14 +826,15 @@ static bool hsw_vblank_capture(void) {
     }
     uint64_t visible = timer_ticks();
     for (unsigned phase = 1; phase <= 2; phase++) {
-        uint64_t target = visible + (phase == 1 ? 1 : 75);
+        uint64_t target = visible + (phase == 1 ? (copy ? 15 : 1) : 75);
         if (target >= deadline || !hsw_vblank_wait_tick(target) || !console_framebuffer_muted_by(pid)) break;
-        bool measured = platform_haswell_vblank_measure(phase);
-        bool woke = hsw_vblank_wake(phase);
+        bool measured = copy ? platform_haswell_vblank_copy(phase, pid) : platform_haswell_vblank_measure(phase);
+        bool woke = copy || hsw_vblank_wake(phase);
         if (!console_framebuffer_muted_by(pid)) break;
         active++;
         timing = timing && measured;
         wakes = wakes && woke;
+        if (copy && !measured) break;
     }
     while (!process_exit_status(pid, &status) && timer_ticks() < deadline) {
         if (!hsw_vblank_wait_tick(timer_ticks() + 1)) break;
@@ -2000,10 +2002,11 @@ void kmain(void) {
         }
         if(automatic_hsw && started && (init_ready || hsw_preinit) && timer_running) {
 #ifdef SRVROS_AP_PROBE
-            if (cmdline_has_token(cmdline,"srvros.hsw-vblank=read-only")) {
+            bool hsw_copy = cmdline_has_token(cmdline,"srvros.hsw-vblank=copy");
+            if (hsw_copy || cmdline_has_token(cmdline,"srvros.hsw-vblank=read-only")) {
                 sampled = cmdline_tokens_unique(cmdline) && hsw_probe_identity(cmdline, 6) &&
                     cmdline_has_token(cmdline,"srvros.storage=ram") && return_on_failure &&
-                    !hsw_preinit && hsw_vblank_capture();
+                    !hsw_preinit && hsw_vblank_capture(hsw_copy);
             } else {
                 enum hsw_range_trial range=hsw_forcewake ? (hsw_completion_page ? HSW_RANGE_COMPLETION_PAGE :
                                            hsw_blitter_provider ? HSW_RANGE_BLITTER_PROVIDER :
@@ -2102,7 +2105,8 @@ void kmain(void) {
             }
         }
         bool return_safe=(!wifi_desktop_trial && !cmdline_has_token(cmdline,"srvros.wifi-nop5=1") && !cmdline_has_token(cmdline,"srvros.wifi-stream5=1")) || unmounted || !workspace_active();
-        if (cmdline_has_token(cmdline,"srvros.hsw-vblank=read-only") && workspace_active() && !unmounted)
+        if ((cmdline_has_token(cmdline,"srvros.hsw-vblank=read-only") ||
+             cmdline_has_token(cmdline,"srvros.hsw-vblank=copy")) && workspace_active() && !unmounted)
             return_safe = false;
         if(return_safe && (return_on_failure || (saved && (sampled || automatic_load) && unmounted))) {
             console_write("laptop-capture: returning to Ubuntu through normal firmware/GRUB boot\n");

@@ -949,6 +949,12 @@ class InstallTests(unittest.TestCase):
             boot.stage(haswell_vblank=True)
         with self.assertRaises(ValueError):
             boot.stage(laptop_probe_volume="6ada85bb", haswell_vblank=True, haswell_forcewake=True)
+        copy_version = version.replace("vblank-", "vblank-copy-")
+        self.assertEqual(boot.limine_config(release, copy_version),
+                         config.replace("hsw-vblank=read-only", "hsw-vblank=copy"))
+        self.assertIn(boot.HSW_EFI_FILE, boot.payload_files(copy_version))
+        with self.assertRaises(ValueError):
+            boot.limine_config(release, copy_version.removesuffix("-auto-return"))
 
     def payload(self, version, config_version=boot.CONFIG_VERSION):
         hashes = {name: hashlib.sha256((name + version).encode()).hexdigest()

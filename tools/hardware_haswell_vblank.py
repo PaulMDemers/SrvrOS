@@ -92,3 +92,95 @@ def vblank_result(text):
             return None
     return dict(status="OBSERVED" if complete else "INCOMPLETE", total=vtotal, blank_lines=[blank_start,blank_end],
                 passes=rows, wakes=wake_rows, workload=workload)
+
+
+def copy_load_result(text):
+    """Decode completed desktop presentations from the scheduled copy workload."""
+    rows = []
+    for line in text.splitlines():
+        if not line.startswith("hsw-copy-load: "):
+            continue
+        match = re.fullmatch(r"hsw-copy-load: frame=(\d+) begin=(\d+) end=(\d+) bytes=(\d+)", line)
+        if not match:
+            return None
+        frame, begin, end, count = map(int, match.groups())
+        if (frame != len(rows) + 1 or not 0 < begin <= end or count <= 0 or
+                (rows and begin < rows[-1]["end_us"])):
+            return None
+        rows.append(dict(begin_us=begin, end_us=end, bytes=count))
+    return rows
+
+
+def copy_result(text):
+    """Validate two loaded Pipe A copy passes, preserving incomplete evidence."""
+    lines = text.splitlines()
+    header = [line for line in lines if line.startswith("hsw-copy: ")]
+    if len(header) != 1:
+        return None
+    match = re.fullmatch(
+        r"hsw-copy: v=1 state=(ready|refused) width=256 height=16 y=752 budget_us=500 "
+        r"display_stores=0 ggtt_reads=0 ggtt_stores=0", header[0])
+    if not match:
+        return None
+    passes = [line for line in lines if line.startswith("hsw-copy-pass: ")]
+    bursts = [line for line in lines if line.startswith("hsw-copy-burst: ")]
+    loads = copy_load_result(text)
+    desktop = [line for line in lines if line.startswith("hsw-vblank-desktop: ")]
+    completion = lines.count("laptop-capture: completed=yes")
+    if loads is None or completion > 1 or len(passes) > 2 or len(desktop) > 1:
+        return None
+    if match[1] == "refused":
+        return {"status": "REFUSED"} if not (passes or bursts or loads or desktop or completion) else None
+
+    end_frame = [re.fullmatch(r"deskd: exited frames=(\d+) fb_bytes=(\d+)", line) for line in lines]
+    exits = [row for row in end_frame if row]
+    rows = []
+    for phase, line in enumerate(passes, 1):
+        row = re.fullmatch(
+            r"hsw-copy-pass: phase=([12]) reason=(none|coverage|deadline|mode-or-owner|partial-or-late) "
+            r"begin=(\d+) end=(\d+) polls=(\d+) attempts=(\d+) copies=(\d+)", line)
+        if not row or int(row[1]) != phase:
+            return None
+        begin, end, polls, attempts, copies = map(int, row.groups()[2:])
+        if not 0 <= copies <= attempts <= polls + 1 <= 65537 or copies > 3:
+            return None
+        if row[2] == "none" and not (0 < begin < end <= begin + 100000 and polls and copies == 3):
+            return None
+        overlap = sum(load["begin_us"] <= end and load["end_us"] >= begin for load in loads)
+        rows.append(dict(phase=phase, reason=row[2], begin_us=begin, end_us=end, polls=polls,
+                         attempts=attempts, copies=copies, desktop_frames=overlap, bursts=[]))
+
+    for line in bursts:
+        burst = re.fullmatch(
+            r"hsw-copy-burst: phase=([12]) index=([0-2]) rows=(\d+) edge=(\d+) start=(\d+) end=(\d+) "
+            r"frames=(\d+),(\d+) lines=(\d+),(\d+)", line)
+        if not burst:
+            return None
+        phase, index, count, edge, start, end, frame0, frame1, line0, line1 = map(int, burst.groups())
+        if phase > len(rows):
+            return None
+        row = rows[phase - 1]
+        if (index != len(row["bursts"]) or not 0 < count <= 16 or
+                max(frame0, frame1) > 0xffffffff or max(line0, line1) >= 800):
+            return None
+        if index < row["copies"]:
+            if not (count == 16 and row["begin_us"] <= edge <= start < end <= row["end_us"] and
+                    start - edge <= 128 and end - edge <= 500 and frame0 == frame1 and
+                    770 <= line0 <= 772 and line0 <= line1 < 792):
+                return None
+            if index and (edge <= row["bursts"][-1]["end_us"] or frame0 == row["bursts"][-1]["frame"]):
+                return None
+        row["bursts"].append(dict(bytes=count * 1024, edge_us=edge, begin_us=start, end_us=end,
+                                  elapsed_us=end - edge, frame=frame0, lines=[line0, line1]))
+    if any(not row["copies"] <= len(row["bursts"]) <= row["copies"] + (row["reason"] != "none")
+           for row in rows):
+        return None
+    if not completion:
+        return dict(status="INCOMPLETE", passes=rows, desktop_frames=len(loads))
+    if (len(rows) != 2 or rows[0]["end_us"] >= rows[1]["begin_us"] or
+            any(row["reason"] != "none" or not row["desktop_frames"] for row in rows) or
+            desktop != ["hsw-vblank-desktop: state=exited active=2 status=0"] or
+            len(loads) < 10 or len(exits) != 1 or int(exits[0][1]) < len(loads) or
+            int(exits[0][2]) < sum(load["bytes"] for load in loads)):
+        return dict(status="INCOMPLETE", passes=rows, desktop_frames=len(loads))
+    return dict(status="QUALIFIED", passes=rows, desktop_frames=len(loads), copy_bytes=16384)

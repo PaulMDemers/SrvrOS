@@ -22,7 +22,8 @@ FILES = ("loader/BOOTX64.EFI", "srvros.elf", "initramfs.tar", "limine.conf", "lo
 HSW_EFI_FILE = "loader/HSWFW.EFI"
 HSW_EFI_PROFILE = "ram-usb-v25-hsw-"
 HSW_VBLANK_PROFILE = "ram-usb-v1-hsw-vblank-"
-HSW_VBLANK_PROFILES = ("ram-usb-v26-hsw-", HSW_VBLANK_PROFILE)
+HSW_VBLANK_COPY_PROFILE = "ram-usb-v1-hsw-vblank-copy-"
+HSW_VBLANK_PROFILES = ("ram-usb-v26-hsw-", HSW_VBLANK_PROFILE, HSW_VBLANK_COPY_PROFILE)
 HSW_EFI_PROFILES = ("ram-usb-v20-hsw-", "ram-usb-v21-hsw-", "ram-usb-v22-hsw-", "ram-usb-v23-hsw-", "ram-usb-v24-hsw-", HSW_EFI_PROFILE)
 HSW_VBLANK_ARCHIVE = ("init", "fat/bin/sh", "fat/bin/deskd", "fat/bin/deskclient", "fat/etc/init.sh")
 HSW_VBLANK_INIT = b"exit 0\n"
@@ -80,7 +81,7 @@ AIR61_SSD_RE = re.compile(r"ram-usb-v[1-5]-air61-ssd-([0-9a-f]{8})")
 AIR61_WORK_RE = re.compile(r"ram-usb-v1-air61-work-([0-9a-f]{8})-([0-9a-f]{128})")
 EMPTY_INITRAMFS = bytes(1024)
 WORKSPACE_RE = re.compile(r"ram-usb-v7-workspace-([0-9a-f]{8})")
-LAPTOP_PROBE_RE = re.compile(r"ram-usb-(?:wifi-fw-v(?:[1-9]|10|11|12|13|14|15|16|17|18|19|20|21|22|23|24|25|26|27|28|29|30|31|32|33|34|35|36|37|38|39|40|41|42|43|44|45|46|47|48|49|50|51|52|53|54|55|56|57|58|59|60|61|62|63|64|65|66|67|68|69|70|71|72|73|74|75|76|77|78|79|80|81|82|83|84|85|86|87|88|89|90|91|92|93|94|95|96|97|98|99|100|101|102|103|104|105|106|107|108|109|110|111|112|113|114|115|116|117|118|119|120|121|122|123|124|125|126|127|128|129|130|131|132|133|134|135|136|137|138|139|140|141|142|143|144|145|146|147|148|149|150|151|152|153|154|155)|wifi-cal-v1|v(?:1-audio-listen|1-hfw|2-hfw|3-hfw|4-hfw|5-hfw|6-hfw|7-hfw|8-hfw|9-hfw|10-hfw|1-hsw|2-hsw|3-hsw|4-hsw|5-hsw|6-hsw|7-hsw|8-hsw|9-hsw|10-hsw|11-hsw|12-hsw|13-hsw|14-hsw|15-hsw|16-hsw|17-hsw|18-hsw|19-hsw|20-hsw|21-hsw|22-hsw|23-hsw|24-hsw|25-hsw|26-hsw|1-hsw-vblank|1-ap-owner|1-ap-c3|1-ap-package|1-ap-platform|1-posix|1-storage-only|2-storage-only|3-storage-only|1-storage-wait|1-mwait|1-mwait-c3|19|23|24|25|26|27|28|31|32|33|34|35|36|38|39|40|41|42|43|44|45|46|47|48|49|51|52|60|61|62|63|64|65|66|67|68|69))-laptop-probe-([0-9a-f]{8})(-auto-return)?")
+LAPTOP_PROBE_RE = re.compile(r"ram-usb-(?:wifi-fw-v(?:[1-9]|10|11|12|13|14|15|16|17|18|19|20|21|22|23|24|25|26|27|28|29|30|31|32|33|34|35|36|37|38|39|40|41|42|43|44|45|46|47|48|49|50|51|52|53|54|55|56|57|58|59|60|61|62|63|64|65|66|67|68|69|70|71|72|73|74|75|76|77|78|79|80|81|82|83|84|85|86|87|88|89|90|91|92|93|94|95|96|97|98|99|100|101|102|103|104|105|106|107|108|109|110|111|112|113|114|115|116|117|118|119|120|121|122|123|124|125|126|127|128|129|130|131|132|133|134|135|136|137|138|139|140|141|142|143|144|145|146|147|148|149|150|151|152|153|154|155)|wifi-cal-v1|v(?:1-audio-listen|1-hfw|2-hfw|3-hfw|4-hfw|5-hfw|6-hfw|7-hfw|8-hfw|9-hfw|10-hfw|1-hsw|2-hsw|3-hsw|4-hsw|5-hsw|6-hsw|7-hsw|8-hsw|9-hsw|10-hsw|11-hsw|12-hsw|13-hsw|14-hsw|15-hsw|16-hsw|17-hsw|18-hsw|19-hsw|20-hsw|21-hsw|22-hsw|23-hsw|24-hsw|25-hsw|26-hsw|1-hsw-vblank(?:-copy)?|1-ap-owner|1-ap-c3|1-ap-package|1-ap-platform|1-posix|1-storage-only|2-storage-only|3-storage-only|1-storage-wait|1-mwait|1-mwait-c3|19|23|24|25|26|27|28|31|32|33|34|35|36|38|39|40|41|42|43|44|45|46|47|48|49|51|52|60|61|62|63|64|65|66|67|68|69))-laptop-probe-([0-9a-f]{8})(-auto-return)?")
 
 DESKTOP_RE = re.compile(r"ram-usb-v(?:17|18|20|21|22|29|30|31|36|37|53|54|55|56|57|58|59|70|71|72|73|74|75|76|77|78|79|80|81|82|1-retina|1-retina-shot|1-capture-write-air61|1-capture-write-air72)-desktop-([0-9a-f]{8})")
 TRACKPAD_RE = re.compile(r"ram-usb-v(?:10|11|12|13|14|15|16|50)-trackpad-([0-9a-f]{8})-([0-9a-f]{16})")
@@ -582,8 +583,9 @@ def limine_config(release, version=CONFIG_VERSION, *, legacy_wifi_calibration=Fa
             cmdline += " srvros.hsw-forcewake=completion-page"
         if version.startswith(HSW_VBLANK_PROFILES):
             if not probe[2]: raise ValueError("Haswell vblank requires automatic return")
+            mode = "copy" if version.startswith(HSW_VBLANK_COPY_PROFILE) else "read-only"
             cmdline = (f"srvros.storage=ram srvros.workspace-volume={probe[1]} "
-                       f"srvros.desktop-release={release} srvros.capture=haswell-backing srvros.hsw-vblank=read-only")
+                       f"srvros.desktop-release={release} srvros.capture=haswell-backing srvros.hsw-vblank={mode}")
         if version.startswith("ram-usb-v1-ap-owner-"):
             cmdline=(f"srvros.storage=ram srvros.workspace-volume={probe[1]} "
                      f"srvros.desktop-release={release} srvros.capture=ap-ownership")
@@ -1134,7 +1136,9 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
         if ap_package_audit: version=f"ram-usb-v1-ap-package-laptop-probe-{laptop_probe_volume}"
         if ap_platform_audit: version=f"ram-usb-v1-ap-platform-laptop-probe-{laptop_probe_volume}"
         if haswell_firmware_capture: version=f"ram-usb-v{10 if haswell_drain_state else 9 if haswell_live_vtd else 8 if haswell_register_sample else 7 if haswell_read_qualification else 6 if haswell_window else 5 if haswell_ecam_boot else 4 if haswell_alias_preinit else 3 if haswell_alias_context else 2 if haswell_cache_context else 1}-hfw-laptop-probe-{laptop_probe_volume}"
-        if haswell_vblank: version=f"{HSW_VBLANK_PROFILE}laptop-probe-{laptop_probe_volume}"
+        if haswell_vblank:
+            profile = HSW_VBLANK_COPY_PROFILE if haswell_vblank == "copy" else HSW_VBLANK_PROFILE
+            version = f"{profile}laptop-probe-{laptop_probe_volume}"
         if haswell_backing_capture: version=f"ram-usb-v{25 if haswell_efi_exclusion else 19 if haswell_completion_page else 18 if haswell_blitter_provider else 17 if haswell_engine_hold else 16 if haswell_reset_free_audit else 15 if haswell_requester_hold else 14 if haswell_handoff_audit else 13 if haswell_exclusion_audit else 12 if haswell_engine_drain else 11 if haswell_forcewake else 10 if haswell_engine_prereqs else 9 if haswell_ownership_refusal else 8 if haswell_sweep else 7 if haswell_survey else 6 if haswell_boot_slot else 5 if haswell_access else 4 if haswell_candidate else 3 if haswell_linux_fences else 2 if haswell_tilectl else 1}-hsw-laptop-probe-{laptop_probe_volume}"
         if ap_ownership_test: version=f"ram-usb-v1-ap-owner-laptop-probe-{laptop_probe_volume}"
         if posix_capture: version=f"ram-usb-v1-posix-laptop-probe-{laptop_probe_volume}"
@@ -1607,7 +1611,10 @@ def main():
     parser.add_argument("--haswell-reset-free-audit",action="store_true",help="Read Haswell ring-stop and sync-flush prerequisites under bounded forcewake")
     parser.add_argument("--haswell-engine-hold",action="store_true",help="Exercise native admission for the Haswell engine hold prototype")
     parser.add_argument("--haswell-blitter-provider",action="store_true",help="Observe the inherited Haswell blitter status page register and masks")
-    parser.add_argument("--haswell-vblank", action="store_true", help="Measure Pipe A timing before and during a desktop scroll smoke")
+    haswell_vblank_mode = parser.add_mutually_exclusive_group()
+    haswell_vblank_mode.add_argument("--haswell-vblank", action="store_true", help="Measure Pipe A timing before and during a desktop scroll smoke")
+    haswell_vblank_mode.add_argument("--haswell-vblank-copy", action="store_const", const="copy", dest="haswell_vblank",
+                                   help="Qualify bounded CPU framebuffer copies during Pipe A vblank under desktop load")
     parser.add_argument("--haswell-efi-exclusion", action="store_true", help="Inventory Haswell EFI graphics services before completion-page refusal")
     parser.add_argument("--haswell-completion-page",action="store_true",help="Exercise Haswell completion-page admission with the firmware exclusion gate")
     parser.add_argument("--haswell-exclusion-audit",action="store_true",help="Read Haswell requester and PCH SMI status under bounded forcewake")
@@ -1956,7 +1963,7 @@ def main():
     if args.desktop_volume and args.action != "stage":
         parser.error("--desktop-volume applies only to stage")
     if args.haswell_vblank and (args.action != "stage" or not args.laptop_probe_volume):
-        parser.error("--haswell-vblank requires stage and --laptop-probe-volume")
+        parser.error("Haswell vblank profiles require stage and --laptop-probe-volume")
     if args.diagnostic and args.action != "stage":
         parser.error("--diagnostic applies only to stage")
     try:
