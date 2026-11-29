@@ -1901,8 +1901,22 @@ four journal rehearsals passed. The host baseline has 758 existing
 workspace files. The same Netgear's Ubuntu control reached HTTP 200 at
 both router taps. The original passing image remains in its verified
 private archive, and Ubuntu recovery `74da74e0b57afbb8` remains
-installed. The second cold result is pending under
-`build/bringup/pro112-rtl8822bu-cold-repeat-2`.
+installed. The handoff is `build/bringup/pro112-rtl8822bu-cold-repeat-2`.
+
+Second cold repeat `session-000661663c3b6419-00` stopped at Auth. USB OUT
+completed at four queued receives and the extended firmware report for
+tag `0x04` showed a radio ACK. SrvrOS did not see an Auth frame during the
+300 ms wait. Association, WPA2, DHCP, DNS, HTTP and Leave were untested
+in this run. Both router taps captured zero packets with zero drops, and
+the AP sampler recorded no station entry. The workspace exit and journal
+matched, endpoint retirement was verified, and Ubuntu returned with all
+758 existing workspace files intact. The raw receipts and router
+captures are saved in `evidence-ea649a26fe1a21d6`.
+
+The two byte-matched repeats stopped at different points. The first
+reached the encrypted DHCP Discover after WPA2. The second received a
+radio ACK for Auth and stopped before the AP reply. Cold reliability
+and desktop integration remain open.
 
 #### RTL8188CUS identity checkpoint
 
