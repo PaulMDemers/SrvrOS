@@ -307,10 +307,18 @@ struct apple_mode {
     bool requested, entered;
 };
 
-static bool apple_mode_enter(struct apple_mode *mode) {
+static bool s3_root_admitted(uint64_t root, bool desktop) {
+    return desktop ? scheduler_s3_parked() && vmm_kernel_root_current(root) :
+        vmm_diagnostic_sole_kernel_root(root);
+}
+
+static bool apple_mode_enter(struct apple_mode *mode, bool desktop) {
+    if (!s3_root_admitted(vmm_kernel_address_space(), desktop)) {
+        console_printf("pro81-s3-mode: refused processor context desktop=%u\n", (uint64_t)desktop);
+        return false;
+    }
     if (!display_profile_is_pro81() || !pch_is(0x1c49) || !apple_s3_fadt() ||
-        !apple_s3_table() || !timer_reference_ready() ||
-        !vmm_diagnostic_sole_kernel_root(vmm_kernel_address_space())) return false;
+        !apple_s3_table() || !timer_reference_ready()) return false;
     const struct acpi_interrupt_source_override *override = acpi_irq_override(9);
     mode->gsi = override ? override->gsi : 9;
     mode->control = inw(0x404);
@@ -364,23 +372,19 @@ static bool apple_mode_leave(const struct apple_mode *mode) {
 /* Awake firmware transition with delivery masked and no EC transactions. */
 bool s3_pro81_mode_roundtrip(void) {
     struct apple_mode mode = {0};
-    bool entered = apple_mode_enter(&mode);
+    bool entered = apple_mode_enter(&mode, false);
     return apple_mode_leave(&mode) && entered;
 }
 
 enum s3_transition { S3_NOT_REQUESTED, S3_RETURNED_IN_PLACE, S3_RETURNED_VIA_VECTOR };
-
-static bool wake_root_admitted(uint64_t root) {
-    return vmm_diagnostic_sole_kernel_root(root) ||
-        (scheduler_s3_parked() && vmm_kernel_root_current(root));
-}
 
 static bool s3_wake_context(const struct limine_memmap_response *map, uint64_t facs,
     uint16_t port, unsigned type, bool native, uint8_t rtc_base, enum s3_transition *transition) {
     *transition = S3_NOT_REQUESTED;
     uint64_t root = vmm_kernel_address_space(), cr0, cr4, flags;
     __asm__ volatile ("mov %%cr0,%0; mov %%cr4,%1; pushfq; popq %2" : "=r"(cr0), "=r"(cr4), "=r"(flags));
-    if (!wake_root_admitted(root) || root > UINT32_MAX ||
+    bool desktop = scheduler_s3_parked();
+    if (!s3_root_admitted(root, desktop) || root > UINT32_MAX ||
         (cr4 & ((1u << 12) | (1u << 17))) || (flags & (1u << 9))) {
         console_write("s3-fixture: refused processor context\n");
         return false;
@@ -437,7 +441,7 @@ static bool s3_wake_context(const struct limine_memmap_response *map, uint64_t f
     }
     bool retired = vmm_unmap_page(low, &mapped) && mapped == low;
     if (retired) pmm_free_frame(low);
-    bool pass = returned && *vector == 0 && retired && wake_root_admitted(root);
+    bool pass = returned && *vector == 0 && retired && s3_root_admitted(root, desktop);
     console_printf("s3-fixture: resumed=%u vector_restored=%u page_retired=%u result=%s\n",
         (uint64_t)returned, (uint64_t)(*vector == 0), (uint64_t)retired, pass ? "PASS" : "INCOMPLETE");
     return pass;
@@ -493,24 +497,31 @@ bool s3_q35_fixture(void *rsdp, const struct limine_memmap_response *map) {
     uint64_t retained_root = 0, retained_mapping, frame = pmm_alloc_frame();
     const uint64_t test_address = 0x400000, sentinel = 0x5a031e7d12345678ull;
     uint64_t before_sleep = timer_monotonic_us();
+    uint64_t kernel_root = vmm_kernel_address_space();
+    bool console_admitted = s3_root_admitted(kernel_root, false);
     if (!frame || !vmm_create_address_space(&retained_root) ||
-        !vmm_map_page_in_space(retained_root, test_address, frame, VMM_PAGE_USER) || !scheduler_s3_park()) {
+        !vmm_map_page_in_space(retained_root, test_address, frame, VMM_PAGE_USER)) {
         if (retained_root) vmm_destroy_address_space(retained_root);
         if (frame) pmm_free_frame(frame);
         (void)rtc_trace_restore(&rtc);
         return false;
     }
+    bool running_refused = !s3_root_admitted(kernel_root, true) && !s3_root_admitted(kernel_root, false);
+    bool parked = scheduler_s3_park();
+    bool admission = console_admitted && running_refused && parked &&
+        s3_root_admitted(kernel_root, true) && !s3_root_admitted(kernel_root, false);
+    console_printf("s3-fixture: root_admission=%u\n", (uint64_t)admission);
     volatile uint64_t *contents = pmm_phys_to_virt(frame);
     *contents = sentinel;
     enum s3_transition transition;
-    bool woke = s3_wake_context(map, facs, 0x604, 1, false, rtc.base, &transition);
+    bool woke = admission && s3_wake_context(map, facs, 0x604, 1, false, rtc.base, &transition);
     bool retained = woke && scheduler_s3_parked() &&
         vmm_virt_to_phys_in_space(retained_root, test_address, &retained_mapping) &&
         retained_mapping == frame && *contents == sentinel;
     if (woke) gdt_resume_tss();
     bool clock = woke && timer_reference_resume(before_sleep) &&
         timer_monotonic_us() >= before_sleep && lapic_resume_timer();
-    scheduler_s3_unpark();
+    if (parked) scheduler_s3_unpark();
     vmm_destroy_address_space(retained_root);
     pmm_free_frame(frame);
     console_printf("s3-fixture: retained_root=%u runtime_clock=%u\n", (uint64_t)retained, (uint64_t)clock);
@@ -637,7 +648,10 @@ bool s3_pro81_lid_sleep(void *rsdp, const struct limine_memmap_response *map, co
     uint16_t wake_status = 0;
     uint8_t lid_status = 0;
     bool clock_ready = true;
-    if (!apple_mode_enter(&mode)) goto cleanup;
+    if (!apple_mode_enter(&mode, desktop)) {
+        console_write("pro81-s3: firmware refused SCI entry\n");
+        goto cleanup;
+    }
     if (mode.active_control != 1 || mode.active_fixed != APPLE_POWER_BUTTON ||
         mode.active_gpe != mode.gpe || !apple_lid_route(&mode)) goto cleanup;
     opened = pro81_sleep_aml_open(rsdp, map, facs);

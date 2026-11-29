@@ -108,6 +108,7 @@ def main():
                     wait_for(serial, lambda log: "s3-fixture: " in log, vm, 45)
                     first = serial.read_text(errors="replace")
                     assert "s3-fixture: enter vector=" in first, first.splitlines()[-4:]
+                    assert "s3-fixture: root_admission=1" in first
                     assert "usb-storage:" not in first
                     for _ in range(100):
                         if monitor.call("query-status")["status"] == "suspended":
@@ -176,7 +177,7 @@ def main():
                "rtc_wak_group_verified": True, "rtc_access_group_verified": True,
                "rtc_gnvs_group_verified": True,
                "rtc_pnot_sequence_verified": True, "pnot_aml_sleep_us": int(delay[1]),
-               "retained_root_verified": True, "runtime_clock_verified": True,
+               "root_admission_verified": True, "retained_root_verified": True, "runtime_clock_verified": True,
                "post_wake_usb_report": "q35-s3-final.txt"}
     (logs / "result.json").write_text(json.dumps(receipt, indent=2) + "\n")
     print(f"s3-fixture: PASS, {logs / 'result.json'}")

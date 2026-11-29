@@ -1384,6 +1384,7 @@ int s3_desktop_lid_poll(void) {
     if (flags & (1ull << 9)) __asm__ volatile ("sti" : : : "memory");
     if (!sampled || !closed) return sampled ? 0 : -1;
     desktop_lid.attempted = true;
+    console_write("pro81-desktop-lid: lid close detected\n");
     /* The polling worker must get a timer turn to retire its queues. */
     __asm__ volatile ("sti" : : : "memory");
     bool retired = ehci_desktop_trackpad_stop();

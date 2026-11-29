@@ -1225,6 +1225,25 @@ drive must reopen in the same boot. The build and VM checks precede
 the hardware run. Integration baseline is `origin/main` at
 `b062ba18` with this unit's open draft PR #570.
 
+Desktop trial `4b76fbff908f9281` opened the Text checklist and timed out
+without a lid close. On retry `a338f9767bb32560`, closing the lid reached
+the suspend syscall, retired the topcase queues, and exited the desktop
+with an incomplete result. The saved log showed no SCI transition,
+AML initialization, pre-sleep checkpoint, or S3 request. Ubuntu
+returned through the trial's normal exit and both flash reports matched
+their archives. The flash allocation check passed with 280 files and all
+prior reports preserved. The RTC alarm was unchanged and the known-good
+boot entry was restored.
+
+The Apple SCI entry and wake-vector setup now share the same CPU
+context check. The parked desktop may retain user address spaces while
+interrupts are masked and the kernel root is active. Standalone SCI
+and console probes still require a sole kernel root. The Q35 S3 fixture
+checks that keeping a user address space is refused before parking and
+that the parked path preserves it across S3. The next native run will
+check actual Apple SCI entry, lid-triggered wake, and the desktop and
+flash checks after wake.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a
