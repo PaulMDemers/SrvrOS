@@ -36,6 +36,7 @@ enum bu_firmware_fault {
 #ifdef SRVROS_RTL8188CU_IP_TEST
 static bool bu_station_ip_fixture,bu_station_ip_no_offer,bu_station_ip_stall,bu_station_ip_backlog;
 static bool bu_station_ip_no_arp,bu_station_ip_auth_no_reply;
+static bool bu_station_ip_syn_noack;
 enum { BU_TEST_RX_LIMIT_NOISE=45, BU_TEST_RX_LINK_STOP_NOISE=115, BU_TEST_RX_WRAP_NOISE=117 };
 static unsigned bu_station_ip_rx_noise;
 static void bu_test_ip_tx(const uint8_t *,size_t);
@@ -62,8 +63,9 @@ static struct {
     uint32_t rf_grant;
     unsigned station_posts,eapol_stop,auth_device_logs,auth_stop_logs;
     bool backlog_injected;
-    bool leave_rx_injected;
+    bool leave_rx_injected,syn_report_pending;
     struct bu_auth_trace auth_trace;
+    struct bu_ccx_report auth_report,syn_report;
     enum bu_station_cut cut;
     unsigned cut_logs;
     unsigned trace_logs,trace_reads;
@@ -304,7 +306,11 @@ static void bu_model_h2c(struct xhci_device *d) {
 }
 
 static void bu_model_out_log(const char *fmt) {
-    if(strstr(fmt,"rtl8822bu-auth-report:"))bu_model.auth_trace=bu_rx_owner->station->auth_trace;
+    if(strstr(fmt,"rtl8822bu-auth-report:")) {
+        bu_model.auth_trace=bu_rx_owner->station->auth_trace;
+        bu_model.auth_report=bu_rx_owner->station->auth_report;
+    }
+    if(strstr(fmt,"rtl8822bu-syn-radio:"))bu_model.syn_report=bu_rx_owner->station->syn_report;
     if(strstr(fmt,"rtl8822bu-h2c-drain:"))bu_model.startup_drained=true;
     if(strstr(fmt,"rtl8822bu-h2c-trace:")) {
         assert(bu_model.trace_logs<bu_model_trace_count() && bu_model.trace_reads==2*(bu_model.trace_logs+1));
@@ -750,15 +756,17 @@ static size_t bu_model_air_frame(uint8_t *row,unsigned kind) {
     return (24+length+7u)&~7u;
 }
 
-static size_t bu_model_auth_report(uint8_t *row,bool extended,unsigned tag,unsigned status,bool short_report) {
+static size_t bu_model_ccx_record(uint8_t *row,bool extended,unsigned tag,unsigned status,bool short_report) {
     unsigned length=short_report?3u:extended?12u:9u;
     memset(row,0,40);
     row[0]=length;
     row[11]=0x10; /* C2H bit in RX descriptor word 2. */
     row[24]=extended?0xff:0x03;
     if(extended)row[26]=0x0f;
-    row[24+(extended?10:8)]=tag;
-    row[24+(extended?11:2)]=status;
+    if(!short_report) {
+        row[24+(extended?10:8)]=tag;
+        row[24+(extended?11:2)]=status;
+    }
     return (24+length+7u)&~7u;
 }
 
@@ -800,9 +808,9 @@ static void bu_model_station_receive(unsigned kind,unsigned ahead) {
 #ifdef SRVROS_RTL8188CU_IP_TEST
         missing=bu_station_ip_auth_no_reply;
 #endif
-        actual+=bu_model_auth_report(data+actual,false,8,0,false);
-        actual+=bu_model_auth_report(data+actual,false,4,0,true);
-        actual+=bu_model_auth_report(data+actual,missing,4,missing?0x40:0,false);
+        actual+=bu_model_ccx_record(data+actual,false,8,0,false);
+        actual+=bu_model_ccx_record(data+actual,false,4,0,true);
+        actual+=bu_model_ccx_record(data+actual,missing,4,missing?0x40:0,false);
         uint8_t *reply=data+actual;
         actual+=bu_model_air_frame(reply,kind);
         if(missing) {
@@ -1062,7 +1070,8 @@ static void test_rtl8822bu_firmware(const char *path,const char *phy_path,bool p
 #ifdef SRVROS_RTL8188CU_IP_TEST
             if(fault==BU_STA_IP) {
                 bu_model.cut=BU_STATION_IP;
-                station_ok=!bu_station_ip_no_offer && !bu_station_ip_stall && !bu_station_ip_no_arp && !bu_station_ip_auth_no_reply;
+                station_ok=!bu_station_ip_no_offer && !bu_station_ip_stall && !bu_station_ip_no_arp &&
+                    !bu_station_ip_auth_no_reply && !bu_station_ip_syn_noack;
             }
 #endif
             credential[52]=bu_model.cut;

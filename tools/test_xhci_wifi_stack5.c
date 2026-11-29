@@ -390,6 +390,12 @@ static void bu_test_ip_tx(const uint8_t *raw,size_t length) {
  wire[26]=60;wire[27]=0;
  size_t size=0;uint64_t pn=0;
  assert(stack5_peer_open(wire,span+8,eth,sizeof eth,&size,&pn) && pn==++ap.tx_pn);
+ bool syn=size>=54 && ap_u16(eth+12)==0x800 && eth[23]==6 && ap_u16(eth+36)==80 && eth[47]==2;
+ assert(raw[10]==(syn?8:0) && raw[24]==(syn?BU_STA_SYN_TAG:0));
+ if(syn) {
+  bu_model.syn_report_pending=true;
+  if(bu_station_ip_syn_noack)return;
+ }
  ap_packet(eth,size);
 }
 
@@ -409,7 +415,8 @@ static void bu_test_ip_out_event(uint64_t pointer) {
 }
 
 static void bu_test_ip_rx(void) {
- if(!ap.count || (xhci.event_ring[xhci.event_dequeue].control&1)==xhci.event_cycle)return;
+ if((!ap.count && !bu_model.syn_report_pending) ||
+    (xhci.event_ring[xhci.event_dequeue].control&1)==xhci.event_cycle)return;
  struct bu_rx *rx=bu_rx_owner;
  unsigned ordinal=bu_model_rx_ordinal();
  if(ordinal>=rx->posted)return;
@@ -418,12 +425,20 @@ static void bu_test_ip_rx(void) {
   bu_model.rx_noise++;
   return;
  }
- size_t size=ap.length[ap.head],actual=28+size;
  uint8_t *raw=rx->buffer+(ordinal%rx->slots)*BU_RX_BYTES;
- memset(raw,0,actual);
- raw[0]=size+4;raw[1]=(size+4)>>8;
- memcpy(raw+24,ap.response[ap.head],size);
- ap.head=(ap.head+1)%8;ap.count--;
+ size_t actual=0;
+ if(bu_model.syn_report_pending) {
+  actual=bu_model_ccx_record(raw,true,BU_STA_SYN_TAG,bu_station_ip_syn_noack?0x40:0,false);
+  bu_model.syn_report_pending=false;
+ }
+ if(ap.count) {
+  size_t size=ap.length[ap.head];
+  memset(raw+actual,0,28+size);
+  raw[actual]=size+4;raw[actual+1]=(size+4)>>8;
+  memcpy(raw+actual+24,ap.response[ap.head],size);
+  actual+=28+size;
+  ap.head=(ap.head+1)%8;ap.count--;
+ }
  uint64_t pointer=bu_model_rx_active_trb();
  bu_model.rx_cursor+=16;
  context_write32(rx->device->output_context,BU_RX_DCI,2,(uint32_t)bu_model.rx_cursor);
@@ -1510,13 +1525,14 @@ int STACK5_TEST_MAIN(int argc,char **argv){
                 !strcmp(argv[1],"--rtl8822bu-ip-no-offer") || !strcmp(argv[1],"--rtl8822bu-ip-no-arp") ||
                 !strcmp(argv[1],"--rtl8822bu-ip-stall") || !strcmp(argv[1],"--rtl8822bu-ip-rx-limit") ||
                 !strcmp(argv[1],"--rtl8822bu-ip-rx-wrap") || !strcmp(argv[1],"--rtl8822bu-ip-rx-link-stop") ||
-                !strcmp(argv[1],"--rtl8822bu-ip-auth-no-reply"))){
+                !strcmp(argv[1],"--rtl8822bu-ip-auth-no-reply") || !strcmp(argv[1],"--rtl8822bu-ip-syn-noack"))){
   bu_station_ip_fixture=true;
   bu_station_ip_no_offer=!strcmp(argv[1],"--rtl8822bu-ip-no-offer");
   bu_station_ip_stall=!strcmp(argv[1],"--rtl8822bu-ip-stall");
   bu_station_ip_backlog=!strcmp(argv[1],"--rtl8822bu-ip-backlog");
   bu_station_ip_no_arp=!strcmp(argv[1],"--rtl8822bu-ip-no-arp");
   bu_station_ip_auth_no_reply=!strcmp(argv[1],"--rtl8822bu-ip-auth-no-reply");
+  bu_station_ip_syn_noack=!strcmp(argv[1],"--rtl8822bu-ip-syn-noack");
   /* The ordinary DHCP/HTTP exchange completes eleven receives. */
   if(!strcmp(argv[1],"--rtl8822bu-ip-rx-limit"))bu_station_ip_rx_noise=BU_TEST_RX_LIMIT_NOISE;
   if(!strcmp(argv[1],"--rtl8822bu-ip-rx-link-stop"))bu_station_ip_rx_noise=BU_TEST_RX_LINK_STOP_NOISE;
@@ -1526,15 +1542,16 @@ int STACK5_TEST_MAIN(int argc,char **argv){
   assert(stack5_peer_generation(1));
   test_rtl8822bu_firmware(argv[2],argv[3],true);
   const struct bu_auth_trace *auth=&bu_model.auth_trace;
-  assert(auth->usb && auth->rx_completed==1 && auth->report_matches==1 &&
-         auth->report_other==1 && auth->report_short==1 && !auth->report_conflicts);
+  const struct bu_ccx_report *report=&bu_model.auth_report,*syn=&bu_model.syn_report;
+  assert(auth->usb && auth->rx_completed==1 && report->matches==1 &&
+         report->other==1 && report->short_report==1 && !report->conflicts);
   if(bu_station_ip_auth_no_reply) {
-   assert(auth->report_format==2 && auth->report_status==0x40 && auth->reply==RTL_CU_REPLY_OTHER &&
+   assert(report->format==2 && report->status==0x40 && auth->reply==RTL_CU_REPLY_OTHER &&
           auth->crc==1 && auth->subtype==1 && auth->elapsed_us && !bu_ip.opened && !bu_ip.live);
    puts("rtl8822bu: PASS Auth USB completed, extended CCX non-ACK and no admitted AP reply");
    return 0;
   }
-  assert(auth->report_format==1 && !auth->report_status && auth->reply==RTL_CU_REPLY_OK && auth->subtype==1);
+  assert(report->format==1 && bu_ccx_acked(report) && auth->reply==RTL_CU_REPLY_OK && auth->subtype==1);
   assert(bu_ip.opened && bu_ip.retired && !bu_ip.live && !bu_ip.rx && !bu_ip.up);
   const struct net_dhcp_observation *dhcp=&bu_ip.probe.dhcp_observation;
   if(bu_station_ip_stall) {
@@ -1549,6 +1566,12 @@ int STACK5_TEST_MAIN(int argc,char **argv){
    assert(bu_ip.traffic[BU_IP_ARP_REQUEST].completed==1 && !bu_ip.traffic[BU_IP_ARP_REPLY].received &&
           !bu_ip.traffic[BU_IP_DNS].posted && !bu_ip.traffic[BU_IP_HTTP].posted);
    puts("rtl8822bu: PASS missing ARP reply after DHCP, no DNS or HTTP submission, clean teardown");
+  } else if(bu_station_ip_syn_noack) {
+   assert(bu_ip.dhcp && bu_ip.dns && !bu_ip.http && bu_ip.drained && !bu_ip.failed);
+   assert(bu_ip.syn_ordinal==5 && bu_ip.syn_depth==4 && bu_ip.completed==bu_ip.syn_ordinal);
+   assert(syn->format==2 && syn->matches==1 && syn->status==0x40 && !bu_ccx_acked(syn) &&
+          !bu_ip.traffic[BU_IP_HTTP].received && bu_model.station_posts==5);
+   puts("rtl8822bu: PASS SYN USB completion separated from radio non-ACK and missing TCP reply");
   } else {
    assert(bu_ip.finished && bu_ip.drained && bu_ip.dhcp && bu_ip.dns && bu_ip.http==204 &&
           bu_ip.posted==bu_ip.completed && bu_ip.received && ap.dhcp==2 && ap.tcp && ap.closed);
@@ -1556,6 +1579,8 @@ int STACK5_TEST_MAIN(int argc,char **argv){
    assert(bu_ip.traffic[BU_IP_ARP_REQUEST].completed && bu_ip.traffic[BU_IP_ARP_REPLY].received &&
           bu_ip.traffic[BU_IP_DNS].completed==1 && bu_ip.traffic[BU_IP_DNS].received==1 &&
           bu_ip.traffic[BU_IP_HTTP].completed && bu_ip.traffic[BU_IP_HTTP].received);
+   assert(bu_ip.syn_ordinal==5 && bu_ip.syn_depth==4 && syn->format==2 && syn->matches==1 && bu_ccx_acked(syn));
+   puts("rtl8822bu: PASS tagged first SYN radio ACK, TCP reply and HTTP");
    puts("rtl8822bu: PASS native xHCI CCMP and real DHCP, DNS, HTTP 204 and teardown");
    puts("rtl8822bu: PASS tagged Auth CCX ACK and matching AP response");
    if(bu_station_ip_backlog) {

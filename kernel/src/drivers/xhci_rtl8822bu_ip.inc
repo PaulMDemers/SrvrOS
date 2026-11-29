@@ -18,6 +18,7 @@ static struct {
     struct { unsigned posted,completed,received; } traffic[BU_IP_PACKET_COUNT];
     enum bu_ip_packet in_flight;
     unsigned head,queued,posted,completed,protected_rx,received,http;
+    unsigned syn_ordinal,syn_depth;
     uint64_t deadline,tx_started;
     bool live,accepting,failed,opened,dhcp,dns,finished,drained,retired;
 } bu_ip;
@@ -85,24 +86,37 @@ static bool bu_ip_tx(void) {
     if(!bu_ip.queued || rx->posted-rx->completed<BU_RX_DEPTH)return true;
 
     unsigned head=bu_ip.head,size=bu_ip.queue[head].size;
+    const uint8_t *ethernet=bu_ip.queue[head].frame;
+    enum bu_ip_packet kind=bu_ip_classify(ethernet,size,false);
+    /* Classification has verified the IPv4 and TCP header lengths. */
+    bool syn=kind==BU_IP_HTTP && !bu_ip.syn_ordinal && ethernet[27+4*(ethernet[14]&15u)]==2;
     /* The offset skips eight padding bytes when the USB size would otherwise
      * need a zero-length packet. CCMP owns the IV and MIC in the MPDU. */
     unsigned offset=BU_DESC_BYTES+((BU_DESC_BYTES+size+34)%512==0?8:0);
     uint8_t *packet=up->packet;
     zero_bytes(packet,offset);
     unsigned sequence=++rx->station->sequence;
-    size_t mpdu=rtl_cu_data_seal(&rx->station->keys,BU_STA_GENERATION,bu_ip.queue[head].frame,
+    size_t mpdu=rtl_cu_data_seal(&rx->station->keys,BU_STA_GENERATION,ethernet,
         size,sequence,bu_ip.plain,packet+offset,PMM_FRAME_SIZE-offset);
     if(!mpdu)return false;
     packet[0]=(uint8_t)mpdu;packet[1]=(uint8_t)(mpdu>>8);
     packet[2]=(uint8_t)offset;packet[3]=4; /* Last segment. */
     packet[5]=7;packet[6]=8;packet[13]=5; /* Same pipe and fixed legacy rate as EAPOL. */
+    if(syn) {
+        packet[10]=1u<<3; /* SPE_RPT. */
+        packet[24]=BU_STA_SYN_TAG;
+    }
     packet[36]=(uint8_t)(sequence<<4);packet[37]=(uint8_t)(sequence>>4);
     unsigned checksum=0;
     for(unsigned i=0;i<32;i+=2)checksum^=packet[i]|(unsigned)packet[i+1]<<8;
     packet[28]=(uint8_t)checksum;packet[29]=(uint8_t)(checksum>>8);
     if(!bu_submit_out(up,&up->eapol,(unsigned)(offset+mpdu),true))return false;
-    bu_ip.in_flight=bu_ip_classify(bu_ip.queue[head].frame,size,false);
+    if(syn) {
+        bu_ip.syn_ordinal=bu_ip.posted+1;
+        bu_ip.syn_depth=rx->posted-rx->completed;
+        rx->station->syn_report.active=true;
+    }
+    bu_ip.in_flight=kind;
     bu_ip.traffic[bu_ip.in_flight].posted++;
     if(!bu_ip.posted)console_printf("rtl8822bu-ip-first-submit: dci=%u rx_pending=%u bytes=%u\n",
         (uint64_t)BU_EAPOL_DCI,(uint64_t)(rx->posted-rx->completed),(uint64_t)(offset+mpdu));
@@ -218,6 +232,12 @@ static bool bu_ip_run(struct bu_upload *up,struct bu_rx *rx) {
     console_printf("rtl8822bu-l3-progress: arp_resolved=%u dns_queries=%u polls=%u elapsed_us=%u\n",
         bu_ip.probe.arp_resolutions,bu_ip.probe.dns_queries,bu_ip.probe.polls,
         bu_ip.probe.last_us-bu_ip.probe.start_us);
+    const struct bu_ccx_report *syn=&rx->station->syn_report;
+    console_printf("rtl8822bu-syn-radio: tag=%x ordinal=%u rx_pending=%u usb=%u format=%u matches=%u status=%x acked=%u other=%u short=%u conflicts=%u\n",
+        (uint64_t)BU_STA_SYN_TAG,(uint64_t)bu_ip.syn_ordinal,(uint64_t)bu_ip.syn_depth,
+        (uint64_t)(bu_ip.syn_ordinal && bu_ip.completed>=bu_ip.syn_ordinal),
+        (uint64_t)syn->format,(uint64_t)syn->matches,(uint64_t)syn->status,(uint64_t)bu_ccx_acked(syn),
+        (uint64_t)syn->other,(uint64_t)syn->short_report,(uint64_t)syn->conflicts);
     if(bu_ip.failed)
         console_printf("rtl8822bu-ip-out: dci=%u pending=%u cc=%u residue=%u\n",
             (uint64_t)rx->device->bulk_dci,(uint64_t)rx->device->bulk_pending,

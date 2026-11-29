@@ -2,13 +2,15 @@
 enum {
     BU_STA_MAC=0x610, BU_STA_BSSID=0x618,
     BU_STA_GRANTS=0xff00, BU_STA_WLAN_GRANT=0x7700, BU_STA_RX_US=300000,
-    BU_STA_GENERATION=1, BU_STA_AUTH_TAG=0x04,
+    BU_STA_GENERATION=1, BU_STA_AUTH_TAG=0x04, BU_STA_SYN_TAG=0x08,
 };
 
 /* rtw88 CCX reports in a USB RX aggregate have a two-byte C2H header.
  * Legacy ID 0x03 and extended ID 0xff/subcommand 0x0f carry the tag and
  * status at different payload offsets. Firmware reports are observational. */
-static void bu_station_auth_report(struct bu_auth_trace *trace,const uint8_t *data,size_t size) {
+static void bu_station_report(struct bu_station *sta,const uint8_t *data,size_t size) {
+    struct bu_ccx_report *active=sta->syn_report.active?&sta->syn_report:&sta->auth_report;
+    if(!active->active)return;
     unsigned format,tag_at,status_at;
     if(data[0]==0x03) {
         format=1;tag_at=8;status_at=2;
@@ -16,19 +18,26 @@ static void bu_station_auth_report(struct bu_auth_trace *trace,const uint8_t *da
         format=2;tag_at=10;status_at=11;
     } else return;
     if(size<=tag_at || size<=status_at) {
-        trace->report_short++;
+        active->short_report++;
         return;
     }
-    if((data[tag_at]&0xfc)!=BU_STA_AUTH_TAG) {
-        trace->report_other++;
+    unsigned tag=data[tag_at]&0xfc;
+    struct bu_ccx_report *report=tag==BU_STA_AUTH_TAG?&sta->auth_report:
+        tag==BU_STA_SYN_TAG?&sta->syn_report:NULL;
+    if(!report || !report->active) {
+        active->other++;
         return;
     }
     unsigned status=data[status_at]&0xc0;
-    if(!trace->report_matches) {
-        trace->report_format=format;
-        trace->report_status=status;
-    } else if(status!=trace->report_status)trace->report_conflicts++;
-    trace->report_matches++;
+    if(!report->matches) {
+        report->format=format;
+        report->status=status;
+    } else if(status!=report->status)report->conflicts++;
+    report->matches++;
+}
+
+static bool bu_ccx_acked(const struct bu_ccx_report *report) {
+    return report->matches && !report->status && !report->conflicts;
 }
 
 static bool bu_station_out_average(const struct xhci_device *d,const char *phase) {
@@ -300,7 +309,7 @@ static bool bu_station_next_frame(struct bu_rx *rx,const uint8_t **mpdu,size_t *
             }
             if(desc&0xc000)continue;
             if(meta&(1u<<28)) {
-                if(auth->usb)bu_station_auth_report(auth,row+prefix,length);
+                bu_station_report(rx->station,row+prefix,length);
                 continue;
             }
             if(length<=4)continue;
@@ -389,6 +398,7 @@ static const char *bu_station_exchange(struct bu_upload *up,struct bu_rx *rx) {
     if(fresh && !bu_station_radio(up,rx)) {
         struct bu_auth_trace *trace=&sta->auth_trace;
         trace->usb=bu_station_send(up,rx,RTL_CU_AUTH,NULL,0);
+        sta->auth_report.active=trace->usb;
         if(trace->usb) {
             uint64_t start=timer_monotonic_us();
             trace->waiting=true;
@@ -416,10 +426,11 @@ static const char *bu_station_exchange(struct bu_upload *up,struct bu_rx *rx) {
         (uint64_t)trace->usb,(uint64_t)trace->rx_completed,(uint64_t)trace->records,
         (uint64_t)trace->bad_length,(uint64_t)trace->crc,(uint64_t)trace->icv,(uint64_t)trace->c2h,
         (uint64_t)trace->subtype,(uint64_t)trace->reply,(uint64_t)trace->reply_status,trace->elapsed_us);
+    const struct bu_ccx_report *report=&sta->auth_report;
     console_printf("rtl8822bu-auth-report: tag=%x format=%u matches=%u status=%x acked=%u other=%u short=%u conflicts=%u\n",
-        (uint64_t)BU_STA_AUTH_TAG,(uint64_t)trace->report_format,(uint64_t)trace->report_matches,
-        (uint64_t)trace->report_status,(uint64_t)(trace->report_matches && !trace->report_status && !trace->report_conflicts),
-        (uint64_t)trace->report_other,(uint64_t)trace->report_short,(uint64_t)trace->report_conflicts);
+        (uint64_t)BU_STA_AUTH_TAG,(uint64_t)report->format,(uint64_t)report->matches,
+        (uint64_t)report->status,(uint64_t)bu_ccx_acked(report),
+        (uint64_t)report->other,(uint64_t)report->short_report,(uint64_t)report->conflicts);
     console_printf("rtl8822bu-wpa2: auth=%u assoc=%u aid=%u status=%u m1=%u m2=%u m3_mic=%u m4_usb=%u leave=%u erased=%u\n",
         (uint64_t)sta->auth,(uint64_t)sta->assoc,(uint64_t)sta->reply.aid,(uint64_t)sta->reply.status,
         (uint64_t)sta->m1,(uint64_t)sta->m2,(uint64_t)sta->m3,(uint64_t)sta->m4,

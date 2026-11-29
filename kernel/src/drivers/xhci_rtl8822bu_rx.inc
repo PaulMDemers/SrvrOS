@@ -41,9 +41,13 @@ enum bu_station_cut {
     BU_CUT_UNPAUSE, BU_CUT_DMA_BITS, BU_CUT_DMA_PRESERVE, BU_STATION_PRESERVE, BU_STATION_IP,
 };
 
+struct bu_ccx_report {
+    unsigned format,status,matches,other,short_report,conflicts;
+    bool active;
+};
+
 struct bu_auth_trace {
     unsigned rx_before,rx_completed,records,bad_length,crc,icv,c2h,subtype;
-    unsigned report_format,report_status,report_matches,report_other,report_short,report_conflicts;
     uint64_t elapsed_us;
     enum rtl_cu_station_reply reply;
     uint16_t reply_status;
@@ -56,6 +60,7 @@ struct bu_station {
     struct wpa2_handshake handshake;
     struct wpa2_ccmp keys;
     struct bu_auth_trace auth_trace;
+    struct bu_ccx_report auth_report,syn_report;
     const uint8_t *pmk;
     uint64_t control_return_us;
     unsigned sequence;
