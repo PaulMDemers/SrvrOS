@@ -2350,6 +2350,12 @@ verified, and Ubuntu recovery passed. All three adapters enumerated and
 all 788 preexisting workspace files survived. Both logs are archived under
 `evidence-268abf23a9ff251d`.
 
+The next trial starts at `6fc69f02b` with main inspected at `fdfbf169d`.
+It covers the Netgear desktop TCP SYN receipt, the bounded TCP bootstrap
+deadline, and retry after verified cleanup. It uses the existing System
+checklist, the same target-only ASUS captures, and four 32 KiB receives
+with all three adapters on the hub.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
