@@ -10,6 +10,16 @@ tear-free scanout is still pending.
 
 ## Current Air7,2 work on PR 301
 
+The live alternate-translation checkpoint starts at `dd5c6caf7`.
+Integration main `fdfbf169d` and Haswell PR 567 `dfdfd2da4` were reviewed.
+Scope is the Broadwell boot owner, guarded GGTT read path and USB
+collector. Verify the complete alternate translation vector before
+PCI inhibit, after GT reset and remapper maintenance, and after PCI
+reopen, all under the same owner and inherited display pin. Preserve
+the existing clocks and report this hardware observation with zero
+write grants. The device-side completion and exclusion requirements
+still apply before a writable test.
+
 The early-boot owner checkpoint starts at `099817de8`. Integration main
 `fdfbf169d` and Haswell PR 567 at `dfdfd2da4` were reviewed. Scope is the
 Broadwell requester-hold lifetime and its VMM protection for the existing
