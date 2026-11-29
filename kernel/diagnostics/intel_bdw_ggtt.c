@@ -7,9 +7,9 @@ const uint32_t intel_bdw_submission_ports[BDW_SUBMISSION_PORT_COUNT]={
 /* Broadwell PRM Vol5 pp7,44-45; Linux v6.12 gen8_ggtt_pte_encode.
  * GTTMMADR+8MiB is the modification aperture. Gen8 entries are 64 bits.
  * This deliberately supports only a present entry with a low 32-bit address. */
-bool intel_bdw_ggtt_plan_entry(const struct scanout_transfer_manifest *m,
-                               uint32_t index, uint64_t physical,
-                               struct intel_bdw_ggtt_page *out)
+static bool plan_entry(const struct scanout_transfer_manifest *m, uint32_t index,
+                       uint64_t physical, uint64_t address_bytes,
+                       struct intel_bdw_ggtt_page *out)
 {
     if (!m || !out || !m->original || !m->pages || m->pages > SCANOUT_TRANSFER_PAGES ||
         index < m->first || index - m->first >= m->pages ||
@@ -20,7 +20,7 @@ bool intel_bdw_ggtt_plan_entry(const struct scanout_transfer_manifest *m,
 
     uint64_t begin = (uint64_t)m->first * 4096;
     uint64_t end = begin + (uint64_t)m->pages * 4096;
-    if (end > m->aperture_bytes || (begin < m->fence_end && m->fence_begin < end))
+    if (end > address_bytes || (begin < m->fence_end && m->fence_begin < end))
         return false;
     uintptr_t vector = (uintptr_t)m->original, output = (uintptr_t)out;
     uintptr_t manifest = (uintptr_t)m;
@@ -39,6 +39,22 @@ bool intel_bdw_ggtt_plan_entry(const struct scanout_transfer_manifest *m,
         .index = index, .mmio_offset = 0x800000 + index * 8
     };
     return true;
+}
+
+bool intel_bdw_ggtt_plan_entry(const struct scanout_transfer_manifest *m,
+                               uint32_t index, uint64_t physical,
+                               struct intel_bdw_ggtt_page *out)
+{
+    return m && plan_entry(m, index, physical, m->aperture_bytes, out);
+}
+
+bool intel_bdw_ggtt_plan_gpu_entry(const struct scanout_transfer_manifest *m,
+                                   uint32_t address_pages, uint32_t index,
+                                   uint64_t physical, struct intel_bdw_ggtt_page *out)
+{
+    return m && address_pages <= 0x800000u / sizeof(uint64_t) &&
+           (uint64_t)m->first * 4096 >= m->aperture_bytes &&
+           plan_entry(m, index, physical, (uint64_t)address_pages * 4096, out);
 }
 
 bool intel_bdw_ggtt_page_plan(const struct scanout_transfer_manifest *m,

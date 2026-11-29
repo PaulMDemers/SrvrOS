@@ -8,7 +8,7 @@ static bool binding_same(const struct bdw_flip_binding *a,const struct bdw_flip_
  return a->owner==b->owner && a->provider==b->provider && a->lifetime==b->lifetime &&
  a->from_mapping==b->from_mapping && a->to_mapping==b->to_mapping &&
  a->root==b->root && a->epoch==b->epoch && a->sequence==b->sequence && a->admitted_at==b->admitted_at &&
- a->aperture_bytes==b->aperture_bytes && a->from_gpu==b->from_gpu && a->to_gpu==b->to_gpu &&
+ a->ggtt_address_bytes==b->ggtt_address_bytes && a->from_gpu==b->from_gpu && a->to_gpu==b->to_gpu &&
  a->mapped_bytes==b->mapped_bytes && a->vendor==b->vendor && a->device==b->device &&
  a->source_size==b->source_size && a->control==b->control && a->stride==b->stride;
 }
@@ -20,11 +20,11 @@ static bool valid(const struct bdw_flip_source *s) {
  const struct bdw_flip_binding *b=&s->binding;
  if(!b->owner || !b->provider || !b->lifetime || !b->from_mapping || !b->to_mapping || b->from_mapping==b->to_mapping ||
  !b->root || (b->root&4095) || !b->epoch || !b->sequence || !b->admitted_at ||
- b->vendor!=0x8086 || b->device!=0x1626 || !b->aperture_bytes || b->aperture_bytes>0x100000000ull ||
- (b->aperture_bytes&4095) || !b->mapped_bytes || (b->mapped_bytes&4095) ||
- b->from_gpu>=b->aperture_bytes || b->to_gpu>=b->aperture_bytes ||
- ((b->from_gpu|b->to_gpu)&0x3ffff) || b->mapped_bytes>b->aperture_bytes-b->from_gpu ||
- b->mapped_bytes>b->aperture_bytes-b->to_gpu ||
+ b->vendor!=0x8086 || b->device!=0x1626 || !b->ggtt_address_bytes || b->ggtt_address_bytes>0x100000000ull ||
+ (b->ggtt_address_bytes&4095) || !b->mapped_bytes || (b->mapped_bytes&4095) ||
+ b->from_gpu>=b->ggtt_address_bytes || b->to_gpu>=b->ggtt_address_bytes ||
+ ((b->from_gpu|b->to_gpu)&0x3ffff) || b->mapped_bytes>b->ggtt_address_bytes-b->from_gpu ||
+ b->mapped_bytes>b->ggtt_address_bytes-b->to_gpu ||
  (b->from_gpu<b->to_gpu+b->mapped_bytes && b->to_gpu<b->from_gpu+b->mapped_bytes) ||
  (b->source_size&~0x1fff0fffu) || !(b->control&0x80000000u) ||
  ((b->control>>26)&15)!=6 || (b->control&~0xfd000400u))return false;

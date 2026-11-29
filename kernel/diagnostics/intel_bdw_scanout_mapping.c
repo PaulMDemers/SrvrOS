@@ -85,7 +85,7 @@ struct encode_context {
     struct scanout_transfer *transfer;
     struct scanout_transfer_token token;
     struct scanout_memory *memory;
-    bool single_page;
+    bool single_page, gpu_only;
 };
 
 static bool encode(void *ctx, uint64_t physical, uint64_t *replacement)
@@ -102,9 +102,13 @@ static bool encode(void *ctx, uint64_t physical, uint64_t *replacement)
     if (encoder->single_page && index != encoder->transfer->manifest.first) return false;
     struct intel_bdw_ggtt_page entry;
     uint64_t original;
-    if (!scanout_transfer_original(encoder->transfer, &encoder->token, index, &original) ||
-        !intel_bdw_ggtt_plan_entry(&encoder->transfer->manifest, index, physical, &entry) ||
-        entry.original != original)
+    struct scanout_transfer *t = encoder->transfer;
+    if (!scanout_transfer_original(t, &encoder->token, index, &original))
+        return false;
+    bool planned = encoder->gpu_only ?
+        intel_bdw_ggtt_plan_gpu_entry(&t->manifest, t->interval.address_pages, index, physical, &entry) :
+        intel_bdw_ggtt_plan_entry(&t->manifest, index, physical, &entry);
+    if (!planned || entry.original != original)
         return false;
     *replacement = entry.replacement;
     return true;
@@ -145,7 +149,13 @@ static bool prepare(struct scanout_memory *m, const struct scanout_memory_token 
 
     /* scanout_memory_prepare consumes encode synchronously and copies only
      * the publisher's long-lived I/O into the transaction. */
-    struct encode_context encoder = {transfer, *grant, m, kind != FULL_SURFACE};
+    bool gpu_only = transfer->manifest.first >= transfer->manifest.aperture_bytes / 4096;
+    const struct scanout_interval *loan = &transfer->interval;
+    if (gpu_only && (kind != FULL_SURFACE ||
+        !scanout_interval_driver_gpu_loan_held(loan, loan->driver, loan->serial) ||
+        !loan->lender->sealed))
+        return false;
+    struct encode_context encoder = {transfer, *grant, m, kind != FULL_SURFACE, gpu_only};
     struct scanout_memory_binding binding = {&encoder, encode, io};
     return scanout_memory_prepare(m, token, &transfer->space, pool, kind == DRIVER_PAGE ? 1 : 64, binding);
 }

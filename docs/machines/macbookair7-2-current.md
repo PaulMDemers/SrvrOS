@@ -1579,6 +1579,25 @@ with original scanout live. The exact second range still needs a boot-owned
 mapping and an ordered native Pipe A adapter before a write-capable run.
 [Primary flip qualification](../intel-bdw-primary-flip.md)
 
+Next Air7,2 work block from `f69f288e` targets native publication of one
+complete CPU-rendered second surface and an exact ordered Pipe A adapter.
+Reuse the guarded boot reset, scanout range, and original framebuffer
+lifetime. Verify the grant and both translations before arming; preserve
+the original through CRC capture and rollback. Shared main `69a88264`
+and the Air6,1 motion/presentation work through `be06338c` were reviewed.
+The hardware checkpoint is the first vblank round trip at 1% volume with
+USB evidence and the existing Ubuntu recovery path.
+
+The full-surface path can now publish and restore an exact GPU-only GGTT
+range through four privileged MMIO pages while leaving the original mapping
+pinned. Q35 verified all 1,484 entries and the original/alternate/return
+CRCs. The VMM fixture verifies the contiguous writer pin and retained failure.
+The saved Air census found zero empty entries across all 1,048,576 slots.
+The native owner must reclaim an already populated interval after taking
+ownership of its inherited users. The boot owner and Pipe A adapter still
+need to carry that grant through the complete flip; no one-shot was armed.
+[GPU-only qualification](../intel-bdw-primary-flip.md#driver-owned-second-surface-on-air72)
+
 Release `7508b67b55c47747` returned to GRUB on the Air. The offline USB
 check passed and found zero new sessions. The same release failed to reach
 SrvrOS in OVMF using this Air's installed Ubuntu shim and GRUB. The repaired

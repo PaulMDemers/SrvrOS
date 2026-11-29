@@ -16,7 +16,8 @@ OWNED_PAGE_MODES = ("owned-no-grant", "owned-short-import", "owned-vacant", "own
                     "owned-mmio-l3-stale-closed", "owned-mmio-l3-widi-edge")
 OWNED_PAGE_MODES += ("owned-mmio-admission-reset", "owned-mmio-acquire-reset", "owned-mmio-store-reset",
                      "owned-mmio-unreadable-reset", "owned-mmio-rollback-reset", "owned-mmio-reopen-reset")
-OWNED_PAGE_MODES += ("tiled-flip", "tiled-flip-wrong-pixels", "tiled-flip-retained", "tiled-flip-stale-translation")
+OWNED_PAGE_MODES += ("tiled-flip", "tiled-flip-wrong-pixels", "tiled-flip-retained", "tiled-flip-stale-translation",
+                     "tiled-flip-gpu-only")
 OWNED_PAGE_MODES += ("driver-transfer-roundtrip", "driver-transfer-provider-refused")
 OWNED_PAGE_MODES += (
     "boot-page-roundtrip", "boot-page-no-port", "boot-page-no-proxy", "boot-page-no-firmware",

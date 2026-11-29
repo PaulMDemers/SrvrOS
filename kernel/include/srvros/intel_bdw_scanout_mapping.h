@@ -85,4 +85,11 @@ bool intel_bdw_scanout_store_owned_page(struct scanout_memory *,const struct sca
         const struct bdw_stolen_layout *,struct intel_bdw_scanout_traffic,const struct vmm_reserved_guard *,
         uint64_t root,uint64_t alias,uint32_t index,uint64_t value);
 
+/* GPU-only full-surface publish/restore callback. The native owner maintains
+ * the boot grant and pins the unique UC page alias to the memory object.
+ * Flush and device-reader retirement still belong to the publication I/O. */
+bool intel_bdw_scanout_store_gpu_entry(struct scanout_memory *, const struct scanout_memory_token *,
+    struct scanout_transfer *, const struct scanout_transfer_token *, const struct vmm_reserved_guard *,
+    uint64_t root, uint64_t alias, uint32_t index, uint64_t value);
+
 #endif

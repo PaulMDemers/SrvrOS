@@ -19,7 +19,8 @@ enum bdw_flip_reason {BDW_FLIP_SOURCE=1,BDW_FLIP_CLOCK=2,BDW_FLIP_OWNERSHIP=4,
 struct intel_bdw_primary_flip;
 struct bdw_flip_binding {
  const void *owner,*provider,*lifetime,*from_mapping,*to_mapping;
- uint64_t root,epoch,sequence,admitted_at,aperture_bytes;
+ /* GPU address limit for both mappings. This can exceed the CPU aperture. */
+ uint64_t root,epoch,sequence,admitted_at,ggtt_address_bytes;
  uint64_t from_gpu,to_gpu,mapped_bytes;
  uint32_t vendor,device,source_size,control,stride;
 };

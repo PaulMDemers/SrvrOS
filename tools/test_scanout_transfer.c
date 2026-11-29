@@ -23,7 +23,8 @@ static struct scanout_memory_pool memories;
 static struct scanout_publish_pool publications;
 static struct scanout_memory_token at,bt;
 static uint64_t input[SCANOUT_TRANSFER_PAGES];
-static _Alignas(4096) uint64_t table[SCANOUT_SPACE_PAGES];
+enum { GPU_SCANOUT_FIRST = SCANOUT_SPACE_PAGES + 64, GPU_SCANOUT_PAGES = 1484 };
+static _Alignas(4096) uint64_t table[GPU_SCANOUT_FIRST + GPU_SCANOUT_PAGES];
 static const char *page_failure = "";
 static const char *release_failure;
 static struct vmm_reserved_guard cpu_guard;
@@ -79,6 +80,16 @@ bool vmm_reserved_guard_unpin_io_page(const struct vmm_reserved_guard *g,uint64_
     borrower=NULL;
     return true;
 }
+bool vmm_reserved_guard_writer_held(const struct vmm_reserved_guard *g, uint64_t root,
+                                    uint64_t page, uint64_t alias, const void *owner)
+{
+    const struct scanout_publication *p = &a.publication;
+    unsigned written = p->state == PUB_RESTORING ? p->writes - p->pages : p->writes;
+    assert(written && written <= p->pages);
+    unsigned first = (p->range.first + written - 1) & ~511u;
+    return g == &cpu_guard && root == 4096 && owner == &a &&
+           page == manifest.mmio + 0x800000u + first * 8u && alias == (uintptr_t)&table[first];
+}
 static unsigned store_alias_walks;
 static uint64_t cached_translation;
 static struct {
@@ -129,7 +140,8 @@ static bool revalidate(void *ctx,const struct scanout_transfer_manifest *m,enum 
 static struct scanout_transfer_io provider(void) {return (struct scanout_transfer_io){&model,revalidate,now};}
 static void setup(void) {
     model.time=100;model.source_epoch=1;model.physical=0x1000000;model.first=8704;model.pages=2712;model.memory_pages=1356;
-    for(unsigned i=0;i<SCANOUT_SPACE_PAGES;i++)table[i]=0x200000001ull+(uint64_t)i*4096;
+    for (unsigned i = 0; i < sizeof(table) / sizeof(table[0]); ++i)
+        table[i] = 0x200000001ull + (uint64_t)i * 4096;
     for(unsigned i=0;i<SCANOUT_TRANSFER_PAGES;i++)input[i]=table[8704+i];
     manifest=(struct scanout_transfer_manifest){.mmio=0xc0000000,.aperture=0xb0000000,
         .aperture_bytes=0x10000000,.fence_end=0x2200000,.source_epoch=1,
@@ -730,6 +742,21 @@ static bool flush_scanout(void *ctx)
     return true;
 }
 
+static bool write_gpu_scanout(void *ctx, uint32_t index, uint64_t value)
+{
+    assert(ctx == &model);
+    uintptr_t alias = (uintptr_t)&table[index & ~511u];
+    if (index == a.publication.range.first) {
+        uint64_t before = table[index];
+        assert(!intel_bdw_scanout_store_gpu_entry(&a,&at,&transfer,&token,&cpu_guard,4096,alias+4096,index,value));
+        assert(!intel_bdw_scanout_store_gpu_entry(&a,&at,&transfer,&token,&cpu_guard,4096,alias,index,value^4096));
+        assert(table[index] == before);
+    }
+    if (!intel_bdw_scanout_store_gpu_entry(&a,&at,&transfer,&token,&cpu_guard,4096,alias,index,value)) return false;
+    ++model.writes;
+    return true;
+}
+
 static uint32_t image_crc(const uint64_t *entries)
 {
     uint32_t crc = UINT32_MAX;
@@ -780,7 +807,7 @@ static bool display_mapping_held(void)
            transfer.state==TRANSFER_ACTIVE && guard(&model);
 }
 bool test_flip_on_published_surface(struct scanout_memory *,const struct scanout_memory_token *,bool,bool (*)(void),
-                                    uint32_t (*)(uint32_t),uint32_t);
+                                    uint32_t (*)(uint32_t),uint32_t,uint64_t);
 
 static void mapped_flip(bool corrupt, bool uncertain, bool stale_translation)
 {
@@ -812,6 +839,7 @@ static void mapped_flip(bool corrupt, bool uncertain, bool stale_translation)
     lose_install_invalidation = stale_translation;
     struct scanout_publish_io scanout_io = binding().publication;
     scanout_io.flush = flush_scanout;
+    if (model.first >= SCANOUT_SPACE_PAGES) scanout_io.write = write_gpu_scanout;
     assert(intel_bdw_scanout_prepare(&a,&at,&transfer,&token,&publications,scanout_io));
     uint32_t first = a.range.first;
     for (unsigned i = 0; i < a.range.pages; ++i) {
@@ -821,7 +849,9 @@ static void mapped_flip(bool corrupt, bool uncertain, bool stale_translation)
     assert(scanout_memory_apply(&a,&at));
     struct scanout_reader other={0};
     assert(scanout_publish_pin_reader(&a.publication,&a.publication_token,&other));
-    assert(test_flip_on_published_surface(&a,&at,uncertain,display_mapping_held,scan_crc,image_crc(NULL)) ==
+    uint64_t ggtt_address_bytes = (uint64_t)transfer.interval.address_pages * 4096;
+    assert(test_flip_on_published_surface(&a,&at,uncertain,display_mapping_held,scan_crc,image_crc(NULL),
+                                          ggtt_address_bytes) ==
            (!corrupt && !uncertain && !stale_translation));
     struct scanout_reader copy=other;
     assert(!scanout_publish_unpin_reader(&a.publication,&copy));
@@ -836,11 +866,11 @@ static void mapped_flip(bool corrupt, bool uncertain, bool stale_translation)
     model.pending=true;
     assert(!scanout_memory_close(&a,&at) && !model.releases && model.writes==1484);
     expect_conflict(manifest);
-    expect_small_conflict();
+    if (model.first < SCANOUT_SPACE_PAGES) expect_small_conflict();
     model.pending=false;
     assert(scanout_memory_close(&a,&at) && model.releases==1 && model.writes==2968);
     expect_conflict(manifest);
-    expect_small_conflict();
+    if (model.first < SCANOUT_SPACE_PAGES) expect_small_conflict();
     for (unsigned i = 0; i < manifest.pages; ++i)
         assert(table[model.first + i] == input[i]);
     for (unsigned i = 0; i < 1484; ++i)
@@ -855,6 +885,34 @@ static void close_clean(void) {
         assert(display_access_unpin(&transfer.exclusion));
     }
     assert(display_access_release(&transfer.exclusion,true));assert(display_access_allowed());
+}
+
+static void gpu_only_flip(void)
+{
+    static struct scanout_interval owner;
+    struct scanout_interval seed = {0};
+    const struct scanout_space_range range = {GPU_SCANOUT_FIRST, GPU_SCANOUT_PAGES};
+    uint32_t address_pages = range.first + range.pages;
+    manifest.first = model.first = range.first;
+    manifest.pages = model.pages = model.memory_pages = range.pages;
+    for (unsigned i = 0; i < range.pages; ++i) input[i] = table[range.first + i];
+
+    assert(scanout_interval_protect_boot_framebuffer(manifest.mmio, manifest.aperture,
+                                                     manifest.aperture_bytes, manifest.fence_end));
+    assert(scanout_interval_claim_driver_gpu_only(&owner, &model, manifest.mmio, manifest.aperture,
+        manifest.aperture_bytes, manifest.fence_end, 0x800000, range));
+    assert(!scanout_transfer_reserve_driver(&transfer,&pool,&exclusion,&manifest,&owner,&model,&token));
+    assert(scanout_interval_borrow_driver(&seed,&owner,&model,(struct scanout_space_range){range.first,1}));
+    assert(scanout_interval_seal_driver(&seed,&owner,&model));
+    scanout_interval_release(&seed);
+    expect_conflict(manifest);
+    assert(scanout_transfer_reserve_driver(&transfer,&pool,&exclusion,&manifest,&owner,&model,&token));
+    assert(scanout_transfer_activate(&transfer,&token,&spaces,&manifest,provider()));
+    struct intel_bdw_ggtt_page plan;
+    assert(!intel_bdw_ggtt_plan_entry(&manifest,range.first,model.physical,&plan));
+    assert(!intel_bdw_ggtt_plan_gpu_entry(&manifest,address_pages-1,range.first,model.physical,&plan));
+    mapped_flip(false,false,false);
+    close_clean();
 }
 /* An independent address outside the boot fence and both imported images.
  * Only an explicit transfer from the model device owner can change it. */
@@ -1052,6 +1110,11 @@ int main(int argc,char **argv) {
     if(!strncmp(mode,"boot-seed-",10))return test_bdw_boot_seed(mode);
     if(!strncmp(mode,"boot-drain-",11))return test_bdw_boot_drain(mode);
     setup();
+    if (!strcmp(mode, "tiled-flip-gpu-only")) {
+        gpu_only_flip();
+        puts("PASS tiled-flip-gpu-only");
+        return 0;
+    }
     if(!strncmp(mode,"driver-transfer-",16)) {
         driver_transfer(mode);printf("PASS %s\n",mode);return 0;
     }

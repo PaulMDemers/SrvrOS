@@ -31,7 +31,7 @@ records a prior ring flip source: mask it for comparisons, never copy it into
 a new MMIO arm. Reserved low bits, async, rotation and unsupported layouts refuse.
 
 Both bases have256KiB alignment. Complete disjoint mapping extents must fit
-the aperture and include padded tiled rows, page rounding and the manual's
+the verified GGTT address space and include padded tiled rows, page rounding and the manual's
 extra128-PTE display tail. The tail consumes translations, not an assertion
 that128 extra RAM pages are fetched. Arithmetic supplies no mapping authority.
 
@@ -285,6 +285,16 @@ after the posted invalidate. With a stale vector or wrong pixels, the
 candidate CRC fails and the modeled original returns. An uncertain return
 keeps both mappings pinned. This Q35 fixture exercises the production flip
 and publication cores against modeled display registers and translations.
+
+The GPU-only case places the alternate beyond BAR2 and fills the backing
+through the CPU mapping of private RAM. An existing sealed driver loan
+supplies the GGTT limit and exact originals. The full-surface writer performs
+aligned QWord exchanges against the expected entry using the pinned UC
+GTTMMADR window and preserves the original firmware footprint. The host VMM
+fixture verifies all four aliases as one contiguous writer window, including
+refusal if a later page is missing or a closing alias check fails. Publication
+still requires a hardware provider for display-cache invalidation and reader
+retirement. The Q35 range belongs to the model and supplies no native grant.
 
 The native reservation trial on release `ec94f04d158f8a13` held slot 12291
 across two samples while Pipe A advanced. Its original PTE mapped physical

@@ -24,7 +24,7 @@ static const struct field binding_fields[]={
  FIELD(bdw_flip_binding,owner),FIELD(bdw_flip_binding,provider),FIELD(bdw_flip_binding,lifetime),
  FIELD(bdw_flip_binding,from_mapping),FIELD(bdw_flip_binding,to_mapping),FIELD(bdw_flip_binding,root),
  FIELD(bdw_flip_binding,epoch),FIELD(bdw_flip_binding,sequence),FIELD(bdw_flip_binding,admitted_at),
- FIELD(bdw_flip_binding,aperture_bytes),FIELD(bdw_flip_binding,from_gpu),FIELD(bdw_flip_binding,to_gpu),
+ FIELD(bdw_flip_binding,ggtt_address_bytes),FIELD(bdw_flip_binding,from_gpu),FIELD(bdw_flip_binding,to_gpu),
  FIELD(bdw_flip_binding,mapped_bytes),FIELD(bdw_flip_binding,vendor),FIELD(bdw_flip_binding,device),
  FIELD(bdw_flip_binding,source_size),FIELD(bdw_flip_binding,control),FIELD(bdw_flip_binding,stride)};
 static const struct field progress_fields[]={
@@ -278,7 +278,7 @@ static void invalid_inputs(void) {
   case 10:source.binding.to_gpu=0x40000;break;
   case 11:source.binding.from_gpu=0x100000000ull;break;
   case 12:source.binding.to_gpu=0xfffc0000;break;
-  case 13:source.binding.aperture_bytes=0x100000001ull;break;
+  case 13:source.binding.ggtt_address_bytes=0x100000001ull;break;
   case 14:source.binding.mapped_bytes=UINT64_MAX;break;
   case 15:source.consumer=&copy;break;
   case 16:source.object=&other_source;break;

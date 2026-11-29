@@ -299,3 +299,60 @@ bool intel_bdw_scanout_store_owned_page(struct scanout_memory *m,const struct sc
 {
     return fw && layout && store_page(m,token,t,grant,fw,layout,traffic,guard,root,alias,index,value);
 }
+
+static bool gpu_surface_store_live(const struct scanout_memory *m, const struct scanout_memory_token *token,
+                                   const struct scanout_transfer *t, uint32_t index)
+{
+    const struct scanout_publication *p = &m->publication;
+    const struct scanout_space_token *r = &p->range;
+    const struct scanout_interval *loan = &t->interval;
+    bool restoring = p->state == PUB_RESTORING;
+    return m->object == m && token->object == m && token->epoch == m->epoch && token->owner == m->owner &&
+        (t->state == TRANSFER_ACTIVE || (restoring && t->state == TRANSFER_CLOSING)) &&
+        m->space == &t->space && m->owner == t->owner && m->busy &&
+        (restoring ? m->state == MEM_GPU && m->closing : m->state == MEM_PREPARED && !m->closing) &&
+        m->backing_pages >= 128 && m->backing_pages - 128 == m->layout.pages &&
+        p->busy && p->object == p && p->space == &t->space && p->owner == m->owner && p->exposed &&
+        (restoring || p->state == PUB_WRITING) && p->pages == m->backing_pages &&
+        p->io.ctx == t->io.ctx && p->io.now == t->io.now &&
+        r->object == &t->space && r->epoch == t->arena_epoch && r->first == m->range.first &&
+        r->object == m->range.object && r->epoch == m->range.epoch && r->serial == m->range.serial &&
+        r->slot == m->range.slot && r->pages == m->range.pages && r->pages == p->pages &&
+        r->slot < SCANOUT_SPACE_LEASES &&
+        t->space.leases[r->slot].use == SPACE_EXPOSED &&
+        index >= r->first && index - r->first < r->pages &&
+        p->writes == index - r->first + 1 + (restoring ? p->pages : 0) &&
+        scanout_interval_boot_framebuffer_matches(t->manifest.mmio, t->manifest.aperture,
+                                                 t->manifest.aperture_bytes, t->manifest.fence_end) &&
+        scanout_interval_driver_gpu_loan_held(loan, loan->driver, loan->serial) && loan->lender->sealed;
+}
+
+bool intel_bdw_scanout_store_gpu_entry(struct scanout_memory *m, const struct scanout_memory_token *token,
+    struct scanout_transfer *t, const struct scanout_transfer_token *grant,
+    const struct vmm_reserved_guard *guard, uint64_t root, uint64_t alias, uint32_t index, uint64_t value)
+{
+    if (!m || !token || !t || !guard || !alias || (alias & 4095) ||
+        !gpu_surface_store_live(m, token, t, index) || !scanout_transfer_check(t, grant) ||
+        !gpu_surface_store_live(m, token, t, index)) return false;
+
+    struct scanout_publication *p = &m->publication;
+    uint32_t offset = index - p->range.first;
+    uint64_t original, frame = m->physical + (uint64_t)offset * 4096;
+    struct intel_bdw_ggtt_page entry;
+    if (frame < m->physical || !scanout_transfer_original(t, grant, index, &original) ||
+        !intel_bdw_ggtt_plan_gpu_entry(&t->manifest, t->interval.address_pages, index, frame, &entry) ||
+        original != entry.original || p->before[offset] != original || p->after[offset] != entry.replacement ||
+        !scanout_space_verify_original(m->space, &p->range, offset, original) ||
+        t->last_us < p->last_us || t->last_us < p->phase_us ||
+        t->last_us - p->phase_us > SCANOUT_PUBLISH_DEADLINE_US ||
+        t->manifest.mmio > UINT64_MAX - entry.mmio_offset) return false;
+
+    bool restoring = p->state == PUB_RESTORING;
+    uint64_t address = t->manifest.mmio + entry.mmio_offset;
+    if (value != (restoring ? original : entry.replacement) ||
+        !vmm_reserved_guard_writer_held(guard, root, address & ~4095ull, alias, m)) return false;
+
+    volatile uint64_t *pte = (volatile uint64_t *)(uintptr_t)(alias + (address & 4095u));
+    uint64_t expected = restoring ? entry.replacement : original;
+    return intel_bdw_ggtt_exchange(pte, expected, value) == GT_WRITE_DONE;
+}

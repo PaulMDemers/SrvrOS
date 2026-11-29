@@ -22,6 +22,10 @@ struct intel_bdw_ggtt_page {
  * entire interval against the aperture and inherited fence before indexing. */
 bool intel_bdw_ggtt_plan_entry(const struct scanout_transfer_manifest *,
                                uint32_t index, uint64_t physical, struct intel_bdw_ggtt_page *);
+/* GPU-only address encoding. The caller supplies the verified table bound
+ * in entries and independently proves the live driver loan. No BAR2 alias. */
+bool intel_bdw_ggtt_plan_gpu_entry(const struct scanout_transfer_manifest *, uint32_t address_pages,
+                                   uint32_t index, uint64_t physical, struct intel_bdw_ggtt_page *);
 
 /* Pure one-page encoding for private, aligned addresses below 4 GiB.
  * It retains the exact original word and rejects the protected fence.

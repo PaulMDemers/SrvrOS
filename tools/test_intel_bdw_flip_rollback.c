@@ -288,7 +288,7 @@ void test_flip_rollback(void)
  * tap from the emulated GGTT and RAM; the restoration uses the same mapping. */
 bool test_flip_on_published_surface(struct scanout_memory *memory, const struct scanout_memory_token *token,
                                     bool uncertain_return, bool (*mapping_held)(void),
-                                    uint32_t (*scan_crc)(uint32_t), uint32_t expected)
+                                    uint32_t (*scan_crc)(uint32_t), uint32_t expected, uint64_t ggtt_address_bytes)
 {
     struct panel p;
     init(&p);
@@ -307,6 +307,7 @@ bool test_flip_on_published_surface(struct scanout_memory *memory, const struct 
         b->from_gpu = i ? p.alternate : 0;
         b->to_gpu = i ? 0 : p.alternate;
         b->mapped_bytes = (uint64_t)memory->range.pages * 4096;
+        b->ggtt_address_bytes = ggtt_address_bytes;
     }
     const struct bdw_flip_trial_io io = {
         {&p, proof, read_reg, write_reg, now},
