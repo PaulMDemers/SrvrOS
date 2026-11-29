@@ -220,7 +220,8 @@ static bool edp_map_all(struct edp_adapter *a)
     for (unsigned i = 0; i < count; ++i) {
         uint32_t page = i < pages ? edp_pages[i] : edp_reader_pages[i - pages];
         if (a->read_only && page == 0x65000) continue; /* WiDi codec programming page stays unmapped. */
-        uint64_t va = EDP_VA + 4096ull * i;
+        unsigned slot = a->mapped;
+        uint64_t va = EDP_VA + 4096ull * slot;
         uint64_t physical = result.mmio_base + page, existing;
         if (!edp_held(a) || !backing_range_reserved(physical, 4096) ||
             !edp_cache_page(a, physical, page) ||
@@ -236,7 +237,8 @@ static bool edp_map_all(struct edp_adapter *a)
             a->map_fault = vmm_virt_to_phys_in_space(a->backing.common.cr3, va, &existing);
             return false;
         }
-        a->mmio_pages[a->mapped++] = page;
+        a->mmio_pages[slot] = page;
+        ++a->mapped;
     }
     return true;
 }
