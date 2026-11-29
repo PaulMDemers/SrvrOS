@@ -2008,3 +2008,9 @@ slots 4096 and 16385 untouched. The saved exit log, offline USB
 check, desktop retirement, Ubuntu return and installed recovery
 verified. The recipe parser verified the client's scroll receipt
 directly from the saved log.
+
+The operator saw text-mode screens and did not see a desktop. The
+receipt establishes timed framebuffer stores and clean exit, while
+panel visibility and tearing remain unverified. The next attended
+check needs a clearly identified image and an explicit acknowledgement
+while that image is still on screen.

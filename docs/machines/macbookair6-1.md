@@ -285,6 +285,11 @@ drain was 1.112 seconds, and no damage remained pending at exit. Pipe A
 stayed active and slots 4096 and 16385 stayed untouched. Exit,
 offline USB and Ubuntu recovery verified.
 
+The operator saw text-mode screens and did not see a desktop during
+the guarded presentation trial. Visual acceptance remains open. The
+next attended check should hold an identifiable panel image for
+operator acknowledgement before moving on to scroll and drag.
+
 Branch `device/macbookair6-1/tearfree` starts at main `dc4a48d3`.
 The live Ubuntu inventory reports Haswell `8086:0a26` revision 09,
 Apple subsystem `106b:011a`, and one connected 1366×768 eDP panel under
