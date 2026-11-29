@@ -1806,6 +1806,14 @@ reports verified and the offline USB allocation check passed for 347
 files. The next check needs to distinguish host power and reset from
 the first failed PIO command.
 
+The initialization trace starts at `9d94e7338` on integration base
+`fdfbf169`. It touches the MacBookPro8,1 SDXC PIO adapter and the
+Files trial profile. The open display, shared-memory, login and export
+PRs do not overlap. A second 58.2 GiB card exposed one empty, clean
+exFAT partition under Ubuntu's read-only PIO check. Trace reset,
+power, clock and command completion during the Files trial, and
+compare each successful native listing against that empty baseline.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a

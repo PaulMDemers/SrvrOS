@@ -48,6 +48,7 @@ enum {
     SDXC_POLL_US = 10,
     SDXC_COMMAND_US = 100000,
     SDXC_DATA_US = 1000000,
+    SDXC_INIT_TRACE_COMMANDS = 24,
 };
 
 #define SDHCI8(regs, offset) (*(volatile uint8_t *)((regs) + (offset)))
@@ -60,7 +61,7 @@ struct sdxc_pio {
     uint32_t rca;
     uint64_t io_deadline, first_write_lba, write_lbas;
     unsigned writes, confirmed_writes;
-    bool read_failed, write_failed, programming;
+    bool read_failed, write_failed, programming, trace_init;
 };
 
 /* The read-only block registry retains the context until reboot. */
@@ -68,6 +69,15 @@ static struct sdxc_pio sdxc_io;
 
 static bool sdxc_card_present(uint32_t present) {
     return present != UINT32_MAX && (present & SDHCI_CARD_PRESENT) == SDHCI_CARD_PRESENT;
+}
+
+static void sdxc_trace_state(const struct sdxc_pio *io, const char *step, bool ok, uint64_t start) {
+    if (!io->trace_init) return;
+    volatile uint8_t *regs = io->regs;
+    console_printf("pro81-sdxc-init: step=%s ok=%u elapsed_us=%u present=%x irq=%x reset=%x power=%x clock=%x\n",
+        step, (uint64_t)ok, timer_monotonic_us() - start, (uint64_t)SDHCI32(regs, SDHCI_PRESENT),
+        (uint64_t)SDHCI32(regs, SDHCI_IRQ_STATUS), (uint64_t)SDHCI8(regs, SDHCI_RESET),
+        (uint64_t)SDHCI8(regs, SDHCI_POWER_CONTROL), (uint64_t)SDHCI16(regs, SDHCI_CLOCK_CONTROL));
 }
 
 static bool sdxc_wait_present(volatile uint8_t *regs, uint32_t mask, uint32_t expected, unsigned timeout) {
@@ -104,8 +114,13 @@ static bool sdxc_reset(volatile uint8_t *regs) {
     return false;
 }
 
-static bool sdxc_power_on(volatile uint8_t *regs, uint32_t caps, bool hotplug) {
-    if (!sdxc_reset(regs)) return false;
+static bool sdxc_power_on(struct sdxc_pio *io, uint32_t caps, bool hotplug) {
+    volatile uint8_t *regs = io->regs;
+    uint64_t start = io->trace_init ? timer_monotonic_us() : 0;
+    sdxc_trace_state(io, "before-reset", true, start);
+    bool reset = sdxc_reset(regs);
+    sdxc_trace_state(io, "reset", reset, start);
+    if (!reset) return false;
     SDHCI32(regs, SDHCI_SIGNAL_ENABLE) = 0;
     SDHCI32(regs, SDHCI_IRQ_STATUS) = SDHCI_IRQ_PIO | SDHCI_CARD_REMOVAL;
     SDHCI32(regs, SDHCI_IRQ_ENABLE) = SDHCI_IRQ_PIO | (hotplug ? SDHCI_CARD_REMOVAL : 0);
@@ -114,11 +129,15 @@ static bool sdxc_power_on(volatile uint8_t *regs, uint32_t caps, bool hotplug) {
     SDHCI8(regs, SDHCI_TIMEOUT_CONTROL) = 0x0e;
     SDHCI16(regs, SDHCI_CLOCK_CONTROL) = 0;
     SDHCI8(regs, SDHCI_POWER_CONTROL) = 0;
-    if (SDHCI8(regs, SDHCI_POWER_CONTROL) || !timer_delay_us(20000)) return false;
+    bool power_off = !SDHCI8(regs, SDHCI_POWER_CONTROL) && timer_delay_us(20000);
+    sdxc_trace_state(io, "power-off", power_off, start);
+    if (!power_off) return false;
     SDHCI8(regs, SDHCI_POWER_CONTROL) = SDHCI_POWER_330;
     SDHCI8(regs, SDHCI_POWER_CONTROL) = SDHCI_POWER_330 | SDHCI_POWER_ON;
-    if (SDHCI8(regs, SDHCI_POWER_CONTROL) != (SDHCI_POWER_330 | SDHCI_POWER_ON) ||
-        !timer_delay_us(10000)) return false;
+    bool power_on = SDHCI8(regs, SDHCI_POWER_CONTROL) == (SDHCI_POWER_330 | SDHCI_POWER_ON) &&
+        timer_delay_us(10000);
+    sdxc_trace_state(io, "power-on", power_on, start);
+    if (!power_on) return false;
 
     /* SDHCI v3 divided clock. The captured base clock is 200 MHz. */
     unsigned base_khz = ((caps >> 8) & 0xff) * 1000;
@@ -129,23 +148,36 @@ static bool sdxc_power_on(volatile uint8_t *regs, uint32_t caps, bool hotplug) {
         uint16_t live = SDHCI16(regs, SDHCI_CLOCK_CONTROL);
         if (live == (clock | SDHCI_CLOCK_STABLE)) {
             SDHCI16(regs, SDHCI_CLOCK_CONTROL) = clock | SDHCI_CLOCK_SD;
-            return SDHCI16(regs, SDHCI_CLOCK_CONTROL) == (live | SDHCI_CLOCK_SD) &&
+            bool ready = SDHCI16(regs, SDHCI_CLOCK_CONTROL) == (live | SDHCI_CLOCK_SD) &&
                 timer_delay_us(1000);
+            sdxc_trace_state(io, "card-clock", ready, start);
+            return ready;
         }
         if (live == UINT16_MAX || !timer_delay_us(SDXC_POLL_US)) break;
     }
+    sdxc_trace_state(io, "internal-clock", false, start);
     return false;
 }
 
 static bool sdxc_command(struct sdxc_pio *io, unsigned cmd, uint32_t argument, uint16_t flags) {
     volatile uint8_t *regs = io->regs;
+    uint64_t start = io->trace_init ? timer_monotonic_us() : 0;
     io->last_command = cmd;
-    if (!sdxc_wait_present(regs, SDHCI_INHIBIT, 0, SDXC_COMMAND_US)) return false;
-    SDHCI32(regs, SDHCI_IRQ_STATUS) = SDHCI_IRQ_PIO;
-    SDHCI32(regs, SDHCI_ARGUMENT) = argument;
-    SDHCI16(regs, SDHCI_COMMAND) = (uint16_t)((cmd << 8) | flags);
-    io->commands++;
-    return sdxc_wait_irq(regs, SDHCI_CMD_DONE, SDXC_COMMAND_US);
+    bool issued = sdxc_wait_present(regs, SDHCI_INHIBIT, 0, SDXC_COMMAND_US);
+    bool completed = false;
+    if (issued) {
+        SDHCI32(regs, SDHCI_IRQ_STATUS) = SDHCI_IRQ_PIO;
+        SDHCI32(regs, SDHCI_ARGUMENT) = argument;
+        SDHCI16(regs, SDHCI_COMMAND) = (uint16_t)((cmd << 8) | flags);
+        io->commands++;
+        completed = sdxc_wait_irq(regs, SDHCI_CMD_DONE, SDXC_COMMAND_US);
+    }
+    if (io->trace_init && (!completed || io->commands <= SDXC_INIT_TRACE_COMMANDS))
+        console_printf("pro81-sdxc-cmd: cmd=%u issued=%u completed=%u elapsed_us=%u present=%x irq=%x response=%x\n",
+            (uint64_t)cmd, (uint64_t)issued, (uint64_t)completed, timer_monotonic_us() - start,
+            (uint64_t)SDHCI32(regs, SDHCI_PRESENT), (uint64_t)SDHCI32(regs, SDHCI_IRQ_STATUS),
+            (uint64_t)SDHCI32(regs, SDHCI_RESPONSE));
+    return completed;
 }
 
 static bool sdxc_r1(struct sdxc_pio *io, unsigned cmd, uint32_t argument, uint16_t flags) {
@@ -265,7 +297,7 @@ static bool sdxc_run_pio(volatile uint8_t *regs, uint32_t caps, enum pro81_sdxc_
     struct sdxc_pio *io = &sdxc_io;
     *io = (struct sdxc_pio){.regs = regs};
     console_write("pro81-sdxc-read: initializing at 3.3 V, 400 kHz, one-bit PIO\n");
-    bool powered = sdxc_power_on(regs, caps, false);
+    bool powered = sdxc_power_on(io, caps, false);
     uint64_t sectors = powered ? sdxc_identify(io) : 0;
     console_printf("pro81-sdxc-read: powered=%u block_addressed=%u sectors=%u\n",
         (uint64_t)powered, (uint64_t)(sectors != 0), sectors);

@@ -60,13 +60,19 @@ static void sdxc_desktop_mount(void) {
         sdxc_desktop.state = SRV_SDXC_ERROR;
         return;
     }
-    sdxc_io = (struct sdxc_pio){.regs = sdxc_desktop_regs,
-        .io_deadline = timer_monotonic_us() + SDXC_MOUNT_READ_BUDGET_US};
+    uint64_t start = timer_monotonic_us();
+    sdxc_io = (struct sdxc_pio){.regs = sdxc_desktop_regs, .trace_init = sdxc_desktop.trial,
+        .io_deadline = start + SDXC_MOUNT_READ_BUDGET_US};
     sdxc_desktop.powered = true;
-    bool powered = sdxc_power_on(sdxc_desktop_regs, 0x176ec8b0, true);
+    bool powered = sdxc_power_on(&sdxc_io, 0x176ec8b0, true);
     uint64_t sectors = powered ? sdxc_identify(&sdxc_io) : 0;
+    if (powered) sdxc_trace_state(&sdxc_io, "identify", sectors != 0, start);
     uint64_t first, length;
-    if (sectors > 2048 && sectors - 1 <= UINT32_MAX && sdxc_desktop_mbr(sectors, &first, &length)) {
+    bool partition = sectors > 2048 && sectors - 1 <= UINT32_MAX &&
+        sdxc_desktop_mbr(sectors, &first, &length);
+    if (sectors) sdxc_trace_state(&sdxc_io, "partition", partition, start);
+    sdxc_io.trace_init = false;
+    if (partition) {
         /* Private descriptor: only the exFAT owner can retain this pointer.
          * It may be reused after unmount and cache retirement. */
         sdxc_desktop.partition_lba = first;
