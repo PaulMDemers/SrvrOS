@@ -905,11 +905,6 @@ HDA PCIe Transactions Pending were clear at both samples. Both
 devices had bus mastering enabled. Requester drain and firmware
 exclusion remain unverified.
 
-Pipe A advanced from frame 918 to 919 on the inherited framebuffer.
-Forcewake released, all six aliases retired, and the protected slots
-4096 and 16385 stayed untouched. The exit snapshot, installed recovery
-and offline USB check verified after Ubuntu returned.
-
 #### Maintained requester hold and firmware handoff
 
 The next admission boundary needs a single owner for IGD, display HDA,
@@ -1518,3 +1513,42 @@ The final snapshot replayed successfully, the one-shot was consumed, and
 Ubuntu recovery and the offline exFAT check verified. The census confirms
 loaded-image metadata. Callback execution, requester drain and firmware
 exclusion remain unverified.
+
+##### Offline graphics OpRegion and SMM audit
+
+The archived Air6,1 BIOS `122.0.0.0.0` contains a checksummed 31,777-byte
+Apple `MacBookA` DSDT. SaInitDxe copies the `IntelGraphicsMem` signature
+into the OpRegion at image RVA `0x36b8` and programs ASLS and SWSCI
+for SCI with the trigger clear at `0x385b`–`0x3875`. This agrees with the earlier native `SWSCI=0x8000` observation.
+The DSDT declares the 8 KiB `IGDM` region and conditionally routes
+`_GPE._L66` to `IGPU.GSCI`. Its two dispatch branches, `GBDA` and
+`SBCB`, service display and platform requests and complete the mailbox.
+The completion tracks the mailbox request and supplies no GGTT range
+or backing lifetime. [Intel OpRegion reference](https://www.intel.com/content/www/us/en/docs/graphics-for-linux/developer-reference/1-0/opregion-specification.html)
+
+The separate PchSmiDispatcher image publishes legacy SMM child-dispatch
+interfaces. AppleBrightnessControl registers a software-SMI handler and
+has an Intel branch at image RVA `0x888` that reads the graphics BAR
+and updates display MMIO at offset `0x61254`. That path shows a potential firmware writer to a
+graphics register independent of the OpRegion SCI mailbox. Whether the
+conditional handler is active on the booted unit remains unverified.
+The selected AML and graphics-related DXE/SMM paths expose no explicit
+transfer of one GGTT range and its backing. Static protocol and register
+references cannot account for every dynamic SMM client. [UEFI MM child dispatch](https://uefi.org/specs/PI/1.8/V4_MM_Child_Dispatch_Protocols.html)
+
+The host fixture applies the existing Haswell DWORD planner to one
+synthetic populated page. It follows Air7,2's separation of an admitted
+source, live publication and verified retirement. Publication rechecks the
+exact original DWORD. Restoration waits for readers and rechecks the
+published DWORD. It verifies the exact original value, including cache
+bits, and the restored translation before releasing either backing.
+Conflict, lost ownership, uncertain stores, mismatched readback and stale
+translations retain both pins. The modeled translation and reader checks
+exercise ordering and failure handling. Native firmware exclusion and
+requester retirement still gate any hardware write.
+[Air7,2 transfer contract](https://github.com/PaulMDemers/SrvrOS/blob/6f49f39848856efb457514e6bba990a91fe0a13c/docs/scanout-transfer.md)
+
+Pipe A advanced from frame 918 to 919 on the inherited framebuffer.
+Forcewake released, all six aliases retired, and the protected slots
+4096 and 16385 stayed untouched. The exit snapshot, installed recovery
+and offline USB check verified after Ubuntu returned.

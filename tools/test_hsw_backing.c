@@ -77,6 +77,144 @@ static void test_ggtt_plan(void) {
  assert(!memcmp(&plan,&previous,sizeof(plan)));
  puts("hsw-ggtt: PASS DWORD encoding, full fence and aperture bounds, borrowed backing rejection, exact rollback word");
 }
+/* A synthetic owner lends one slot and pins both backings. Posted writes
+ * and the translation used by readers are modeled independently. */
+enum ggtt_trial_state {
+    GGTT_ADMITTED, GGTT_BOUND, GGTT_RETAINED, GGTT_RETIRED,
+};
+
+enum ggtt_test_fault {
+    GGTT_NO_FAULT, GGTT_STORE_UNCERTAIN, GGTT_BAD_READBACK, GGTT_STALE_TRANSLATION,
+};
+
+struct ggtt_trial {
+    struct intel_hsw_ggtt_page plan;
+    enum ggtt_trial_state state;
+    uint32_t slot;
+    uint32_t translation;
+    unsigned stores;
+    bool owner_live;
+    bool pinned;
+    bool readers_pending;
+};
+
+static bool ggtt_test_publish(struct ggtt_trial *trial, uint32_t expected, uint32_t next,
+                              enum ggtt_test_fault fault) {
+    assert(trial->pinned);
+    if (!trial->owner_live || trial->slot != expected) {
+        trial->state = GGTT_RETAINED;
+        return false;
+    }
+
+    trial->stores++;
+    trial->slot = next;
+    if (fault == GGTT_STORE_UNCERTAIN) {
+        trial->state = GGTT_RETAINED;
+        return false;
+    }
+    if (fault == GGTT_BAD_READBACK)
+        trial->slot ^= 0x800u; /* Same address, different raw cache bits. */
+    if (fault != GGTT_STALE_TRANSLATION)
+        trial->translation = trial->slot;
+    if (trial->slot != next || trial->translation != next) {
+        trial->state = GGTT_RETAINED;
+        return false;
+    }
+    return true;
+}
+
+static bool ggtt_test_bind(struct ggtt_trial *trial, enum ggtt_test_fault fault) {
+    if (trial->state != GGTT_ADMITTED ||
+        !ggtt_test_publish(trial, trial->plan.original, trial->plan.replacement, fault))
+        return false;
+    trial->state = GGTT_BOUND;
+    return true;
+}
+
+static bool ggtt_test_restore(struct ggtt_trial *trial, enum ggtt_test_fault fault) {
+    if (trial->state != GGTT_BOUND)
+        return false;
+    if (!trial->owner_live) {
+        trial->state = GGTT_RETAINED;
+        return false;
+    }
+    if (trial->readers_pending ||
+        !ggtt_test_publish(trial, trial->plan.replacement, trial->plan.original, fault))
+        return false;
+    trial->state = GGTT_RETIRED;
+    trial->pinned = false;
+    return true;
+}
+
+static void test_ggtt_transaction(void) {
+    const uint32_t original = 0x8ef12805;
+    const uint32_t dma = 0x10000000;
+    struct ggtt_trial admitted = {
+        .state = GGTT_ADMITTED, .slot = original, .translation = original,
+        .owner_live = true, .pinned = true,
+    };
+    setup();
+    io.cpu_control = io.linux_fences = true;
+    tile_value = 0;
+    fence_high = 0x00fff02b;
+    assert(hwb_capture(&result, &io));
+    assert(intel_hsw_ggtt_plan_page(&result, 24576u * 4096u, original, dma, &admitted.plan));
+    assert(admitted.plan.index == 24576 && admitted.plan.original == original);
+
+    struct ggtt_trial trial = admitted;
+    assert(ggtt_test_bind(&trial, GGTT_NO_FAULT));
+    assert(trial.state == GGTT_BOUND && trial.pinned && trial.stores == 1);
+    assert(trial.slot == (dma | 1u) && trial.translation == trial.slot);
+    assert(!ggtt_test_bind(&trial, GGTT_NO_FAULT));
+    trial.readers_pending = true;
+    assert(!ggtt_test_restore(&trial, GGTT_NO_FAULT));
+    assert(trial.state == GGTT_BOUND && trial.stores == 1 && trial.pinned);
+    trial.readers_pending = false;
+    assert(ggtt_test_restore(&trial, GGTT_NO_FAULT));
+    assert(trial.slot == original && trial.translation == original && trial.stores == 2);
+    assert(trial.state == GGTT_RETIRED && !trial.pinned);
+    assert(!ggtt_test_restore(&trial, GGTT_NO_FAULT));
+
+    for (enum ggtt_test_fault fault = GGTT_STORE_UNCERTAIN;
+         fault <= GGTT_STALE_TRANSLATION; fault++) {
+        trial = admitted;
+        assert(!ggtt_test_bind(&trial, fault));
+        assert(trial.state == GGTT_RETAINED && trial.pinned && trial.stores == 1);
+        assert(!ggtt_test_bind(&trial, GGTT_NO_FAULT) && !ggtt_test_restore(&trial, GGTT_NO_FAULT));
+        assert(trial.stores == 1);
+
+        trial = admitted;
+        assert(ggtt_test_bind(&trial, GGTT_NO_FAULT));
+        assert(!ggtt_test_restore(&trial, fault));
+        assert(trial.state == GGTT_RETAINED && trial.pinned && trial.stores == 2);
+        assert(!ggtt_test_restore(&trial, GGTT_NO_FAULT) && trial.stores == 2);
+    }
+
+    trial = admitted;
+    trial.slot ^= 0x800u;
+    assert(!ggtt_test_bind(&trial, GGTT_NO_FAULT));
+    assert(trial.state == GGTT_RETAINED && trial.pinned && trial.stores == 0);
+
+    trial = admitted;
+    trial.owner_live = false;
+    assert(!ggtt_test_bind(&trial, GGTT_NO_FAULT));
+    assert(trial.state == GGTT_RETAINED && trial.pinned && trial.stores == 0);
+
+    trial = admitted;
+    assert(ggtt_test_bind(&trial, GGTT_NO_FAULT));
+    trial.slot ^= 0x800u;
+    const uint32_t conflict = trial.slot;
+    assert(!ggtt_test_restore(&trial, GGTT_NO_FAULT));
+    assert(trial.state == GGTT_RETAINED && trial.pinned && trial.stores == 1 && trial.slot == conflict);
+
+    trial = admitted;
+    assert(ggtt_test_bind(&trial, GGTT_NO_FAULT));
+    trial.owner_live = false;
+    assert(!ggtt_test_restore(&trial, GGTT_NO_FAULT));
+    assert(trial.state == GGTT_RETAINED && trial.pinned && trial.stores == 1);
+    puts("hsw-ggtt transaction: PASS modeled one-page bind, reader drain, exact restore and retained faults");
+}
+
 int main(void){
  setup();assert(hwb_capture(&result,&io));assert(result.status==1 && result.count==1056 && result.maps==8 && maps==unmaps && !live);
  for(unsigned i=0;i<2;i++)assert(result.sample[i].count==1056 && result.sample[i].present==1056 && result.sample[i].stolen==1056 && result.sample[i].reads==1152);
@@ -127,4 +265,5 @@ int main(void){
  assert(hwb_capture(&result,&io) && result.sample[1].reads==1729 && maps==10);
  puts("hsw-backing: PASS exact profile/cache bits/full vectors, map/read/retirement faults, endpoint/PTE changes and bounded clocks");
  test_ggtt_plan();
+ test_ggtt_transaction();
 }

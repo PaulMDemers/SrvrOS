@@ -110,6 +110,13 @@ one-page bind and exact rollback fixture if no firmware grant is found.
 PR301 at `6f49f398` owns the shared lifetime model and Broadwell
 hardware work. The Air6,1 checkpoint does not stage a boot.
 
+The [offline graphics SMM audit](../intel-hsw-tearfree.md#offline-graphics-opregion-and-smm-audit)
+traced the OpRegion SCI path to Apple AML and a separate SMM brightness
+path to Intel display MMIO. An enforceable firmware grant for an exact
+GGTT range remains unavailable. The Haswell host fixture covers a
+one-page bind, reader drain, exact rollback and pin retention on faults.
+The installed v25 release remains the last native evidence.
+
 Branch `device/macbookair6-1/tearfree` starts at main `dc4a48d3`.
 The live Ubuntu inventory reports Haswell `8086:0a26` revision 09,
 Apple subsystem `106b:011a`, and one connected 1366×768 eDP panel under
