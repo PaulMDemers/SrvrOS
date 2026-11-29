@@ -1600,8 +1600,22 @@ The candidate is installed with a bound journal, a 742-file
 workspace baseline and recovery `74da74e0b57afbb8` verified.
 The older `f323d8b20c97b642` EFI duplicate was removed after
 verifying its private archive. The unattended run record is
-in `build/bringup/pro112-rtl8822bu-preserve-ip/`. Physical acceptance
-is pending.
+in `build/bringup/pro112-rtl8822bu-preserve-ip/`.
+
+Cold session `session-00066162ebeb2360-00` preserved the H2C pointers,
+completed and drained the control OUT, found the Demers2.4 beacon
+and received the AP's Auth reply. When the station tried to send
+Association, five of eight RX buffers held completed aggregates
+and three requests were pending. The four-request gate refused
+Association and later refused Leave at the same depth. The capture
+ended before this boot reached the WPA2 exchange or controlled IP
+port, so encrypted data, DHCP, DNS and HTTP remain open.
+
+Both saved logs agreed on the depth and station result. All three
+adapters enumerated on the hub. The station erased its keys, verified
+endpoint retirement and returned to Ubuntu. Offline fsck was clean
+and all 742 pre-boot files matched. The failed run and the verified
+exit log are retained in `evidence-571206ab6c4c6315`.
 
 #### RTL8188CUS identity checkpoint
 
