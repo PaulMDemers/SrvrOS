@@ -1525,13 +1525,15 @@ int STACK5_TEST_MAIN(int argc,char **argv){
                 !strcmp(argv[1],"--rtl8822bu-ip-no-offer") || !strcmp(argv[1],"--rtl8822bu-ip-no-arp") ||
                 !strcmp(argv[1],"--rtl8822bu-ip-stall") || !strcmp(argv[1],"--rtl8822bu-ip-rx-limit") ||
                 !strcmp(argv[1],"--rtl8822bu-ip-rx-wrap") || !strcmp(argv[1],"--rtl8822bu-ip-rx-link-stop") ||
-                !strcmp(argv[1],"--rtl8822bu-ip-auth-no-reply") || !strcmp(argv[1],"--rtl8822bu-ip-syn-noack"))){
+                !strcmp(argv[1],"--rtl8822bu-ip-auth-no-reply") || !strcmp(argv[1],"--rtl8822bu-ip-auth-ack-no-reply") ||
+                !strcmp(argv[1],"--rtl8822bu-ip-syn-noack"))){
   bu_station_ip_fixture=true;
   bu_station_ip_no_offer=!strcmp(argv[1],"--rtl8822bu-ip-no-offer");
   bu_station_ip_stall=!strcmp(argv[1],"--rtl8822bu-ip-stall");
   bu_station_ip_backlog=!strcmp(argv[1],"--rtl8822bu-ip-backlog");
   bu_station_ip_no_arp=!strcmp(argv[1],"--rtl8822bu-ip-no-arp");
-  bu_station_ip_auth_no_reply=!strcmp(argv[1],"--rtl8822bu-ip-auth-no-reply");
+  bu_station_ip_auth_ack_no_reply=!strcmp(argv[1],"--rtl8822bu-ip-auth-ack-no-reply");
+  bu_station_ip_auth_no_reply=bu_station_ip_auth_ack_no_reply || !strcmp(argv[1],"--rtl8822bu-ip-auth-no-reply");
   bu_station_ip_syn_noack=!strcmp(argv[1],"--rtl8822bu-ip-syn-noack");
   /* The ordinary DHCP/HTTP exchange completes eleven receives. */
   if(!strcmp(argv[1],"--rtl8822bu-ip-rx-limit"))bu_station_ip_rx_noise=BU_TEST_RX_LIMIT_NOISE;
@@ -1546,12 +1548,20 @@ int STACK5_TEST_MAIN(int argc,char **argv){
   assert(auth->usb && auth->rx_completed==1 && report->matches==1 &&
          report->other==1 && report->short_report==1 && !report->conflicts);
   if(bu_station_ip_auth_no_reply) {
-   assert(report->format==2 && report->status==0x40 && auth->reply==RTL_CU_REPLY_OTHER &&
-          auth->crc==1 && auth->subtype==1 && auth->elapsed_us && !bu_ip.opened && !bu_ip.live);
-   puts("rtl8822bu: PASS Auth USB completed, extended CCX non-ACK and no admitted AP reply");
+   assert(report->format==2 && auth->reply==RTL_CU_REPLY_OTHER && auth->elapsed_us && !bu_ip.opened && !bu_ip.live);
+   assert(bu_model.auth_ring_logs==1 && bu_model.auth_filter_logs==1);
+   if(bu_station_ip_auth_ack_no_reply) {
+    assert(bu_ccx_acked(report) && !auth->crc && !auth->subtype && !auth->ap_auth &&
+           !auth->ap_auth_bad && auth->ap_beacons==1 && auth->ap_management==1);
+    puts("rtl8822bu: PASS extended Auth ACK, target beacon, no Auth reply and read-only RX snapshot");
+   } else {
+    assert(report->status==0x40 && auth->crc==1 && auth->subtype==1 && !auth->ap_auth && auth->ap_auth_bad==1);
+    puts("rtl8822bu: PASS Auth USB completed, extended CCX non-ACK and no admitted AP reply");
+   }
    return 0;
   }
   assert(report->format==1 && bu_ccx_acked(report) && auth->reply==RTL_CU_REPLY_OK && auth->subtype==1);
+  assert(auth->ap_management==1 && auth->ap_unicast==1 && auth->ap_auth==1 && !auth->ap_auth_bad && !bu_model.auth_filter_logs);
   assert(bu_ip.opened && bu_ip.retired && !bu_ip.live && !bu_ip.rx && !bu_ip.up);
   const struct net_dhcp_observation *dhcp=&bu_ip.probe.dhcp_observation;
   if(bu_station_ip_stall) {

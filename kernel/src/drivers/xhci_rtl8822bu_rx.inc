@@ -48,6 +48,7 @@ struct bu_ccx_report {
 
 struct bu_auth_trace {
     unsigned rx_before,rx_completed,records,bad_length,crc,icv,c2h,subtype;
+    unsigned ap_beacons,ap_management,ap_unicast,ap_auth,ap_auth_bad;
     uint64_t elapsed_us;
     enum rtl_cu_station_reply reply;
     uint16_t reply_status;

@@ -76,11 +76,39 @@ static bool bu_station_prepare(struct bu_upload *up,struct bu_rx *rx) {
     return verified;
 }
 
-static bool bu_station_address(struct xhci_device *d,unsigned reg,const uint8_t *address) {
-    uint32_t low=rtl_cu_le32(address),high=address[4]|(uint32_t)address[5]<<8;
+static bool bu_station_read_address(struct xhci_device *d,unsigned reg,const uint8_t *address,bool *matches) {
     uint32_t a,b;
-    return bu_write(d,reg,4,low) && bu_write(d,reg+4,2,high) &&
-        bu_read(d,reg,4,&a) && bu_read(d,reg+4,2,&b) && a==low && b==high;
+    if(!bu_read(d,reg,4,&a) || !bu_read(d,reg+4,2,&b))return false;
+    *matches=a==rtl_cu_le32(address) && b==(address[4]|(uint32_t)address[5]<<8);
+    return true;
+}
+
+static bool bu_station_address(struct xhci_device *d,unsigned reg,const uint8_t *address) {
+    bool matches;
+    return bu_write(d,reg,4,rtl_cu_le32(address)) && bu_write(d,reg+4,2,address[4]|(uint32_t)address[5]<<8) &&
+        bu_station_read_address(d,reg,address,&matches) && matches;
+}
+
+static void bu_station_auth_rx_snapshot(struct bu_rx *rx) {
+    struct xhci_device *d=rx->device;
+    const struct rtl_cu_station_peer *peer=&rx->station->peer;
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
+    console_printf("rtl8822bu-auth-rx-ring: state=%u posted=%u completed=%u held=%u pending=%u dequeue=%x failed=%u\n",
+        (uint64_t)(context_read32(d->output_context,BU_RX_DCI,0)&7),
+        (uint64_t)rx->posted,(uint64_t)rx->completed,(uint64_t)(rx->completed-rx->consumed),
+        (uint64_t)(rx->posted-rx->completed),bu_rx_cursor(rx),(uint64_t)rx->failed);
+    /* Read after the wait, so EP0 polling cannot change the Auth window. */
+    uint32_t cr=0,rcr=0,map01=0,map2=0;
+    bool mac=false,bssid=false;
+    unsigned valid=0;
+    if(bu_read(d,BU_CR,2,&cr))valid|=1;
+    if(bu_read(d,0x608,4,&rcr))valid|=2;
+    if(bu_read(d,0x6a0,4,&map01))valid|=4;
+    if(bu_read(d,0x6a4,2,&map2))valid|=8;
+    if(bu_station_read_address(d,BU_STA_MAC,peer->station,&mac))valid|=16;
+    if(bu_station_read_address(d,BU_STA_BSSID,peer->bssid,&bssid))valid|=32;
+    console_printf("rtl8822bu-auth-rx-filters: valid=%x cr=%x rcr=%x map01=%x map2=%x mac_match=%u bssid_match=%u\n",
+        (uint64_t)valid,(uint64_t)cr,(uint64_t)rcr,(uint64_t)map01,(uint64_t)map2,(uint64_t)mac,(uint64_t)bssid);
 }
 
 /* Read only after the first management OUT times out, before disabling TX.
@@ -284,6 +312,22 @@ static bool bu_station_send(struct bu_upload *up,struct bu_rx *rx,enum rtl_cu_st
     return sent;
 }
 
+static void bu_station_auth_air(struct bu_station *sta,const uint8_t *frame,size_t length,bool bad) {
+    if(length<24 || (frame[0]&0x0f) || !bytes_equal(frame+10,sta->peer.bssid,6) ||
+       !bytes_equal(frame+16,sta->peer.bssid,6))return;
+    struct bu_auth_trace *trace=&sta->auth_trace;
+    unsigned subtype=frame[0]&0xf0;
+    bool directed=bytes_equal(frame+4,sta->peer.station,6);
+    if(bad) {
+        trace->ap_auth_bad+=subtype==0xb0 && directed;
+        return;
+    }
+    trace->ap_management++;
+    trace->ap_beacons+=subtype==0x80;
+    trace->ap_unicast+=directed;
+    trace->ap_auth+=subtype==0xb0 && directed;
+}
+
 /* The current completion stays owned while a returned MPDU is in use. */
 static bool bu_station_next_frame(struct bu_rx *rx,const uint8_t **mpdu,size_t *size) {
     struct bu_auth_trace *auth=&rx->station->auth_trace;
@@ -306,6 +350,8 @@ static bool bu_station_next_frame(struct bu_rx *rx,const uint8_t **mpdu,size_t *
                 auth->crc+=(desc&0x4000)!=0;
                 auth->icv+=(desc&0x8000)!=0;
                 auth->c2h+=(meta&(1u<<28))!=0;
+                if(!(meta&(1u<<28)) && length>4)
+                    bu_station_auth_air(rx->station,row+prefix,length-4,(desc&0xc000)!=0);
             }
             if(desc&0xc000)continue;
             if(meta&(1u<<28)) {
@@ -406,6 +452,7 @@ static const char *bu_station_exchange(struct bu_upload *up,struct bu_rx *rx) {
             trace->waiting=false;
             trace->elapsed_us=timer_monotonic_us()-start;
             trace->rx_completed=rx->completed-trace->rx_before;
+            if(!sta->auth && !rx->failed && !device_removed(rx->device))bu_station_auth_rx_snapshot(rx);
         }
         sta->assoc=sta->auth && bu_station_send(up,rx,RTL_CU_ASSOC,NULL,0) && bu_station_wait(rx,RTL_CU_ASSOC);
         sta->m1=sta->assoc && bu_update(up->device,BU_CR+2,1,3,2) && bu_station_wait(rx,RTL_CU_M2);
@@ -426,6 +473,9 @@ static const char *bu_station_exchange(struct bu_upload *up,struct bu_rx *rx) {
         (uint64_t)trace->usb,(uint64_t)trace->rx_completed,(uint64_t)trace->records,
         (uint64_t)trace->bad_length,(uint64_t)trace->crc,(uint64_t)trace->icv,(uint64_t)trace->c2h,
         (uint64_t)trace->subtype,(uint64_t)trace->reply,(uint64_t)trace->reply_status,trace->elapsed_us);
+    console_printf("rtl8822bu-auth-air: ap_beacons=%u ap_mgmt=%u ap_unicast=%u ap_auth=%u ap_auth_bad=%u\n",
+        (uint64_t)trace->ap_beacons,(uint64_t)trace->ap_management,(uint64_t)trace->ap_unicast,
+        (uint64_t)trace->ap_auth,(uint64_t)trace->ap_auth_bad);
     const struct bu_ccx_report *report=&sta->auth_report;
     console_printf("rtl8822bu-auth-report: tag=%x format=%u matches=%u status=%x acked=%u other=%u short=%u conflicts=%u\n",
         (uint64_t)BU_STA_AUTH_TAG,(uint64_t)report->format,(uint64_t)report->matches,

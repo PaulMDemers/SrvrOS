@@ -36,6 +36,7 @@ enum bu_firmware_fault {
 #ifdef SRVROS_RTL8188CU_IP_TEST
 static bool bu_station_ip_fixture,bu_station_ip_no_offer,bu_station_ip_stall,bu_station_ip_backlog;
 static bool bu_station_ip_no_arp,bu_station_ip_auth_no_reply;
+static bool bu_station_ip_auth_ack_no_reply;
 static bool bu_station_ip_syn_noack;
 enum { BU_TEST_RX_LIMIT_NOISE=45, BU_TEST_RX_LINK_STOP_NOISE=115, BU_TEST_RX_WRAP_NOISE=117 };
 static unsigned bu_station_ip_rx_noise;
@@ -62,6 +63,7 @@ static struct {
     unsigned rf_grant_writes,rf_scan_enables;
     uint32_t rf_grant;
     unsigned station_posts,eapol_stop,auth_device_logs,auth_stop_logs;
+    unsigned auth_ring_logs,auth_filter_logs;
     bool backlog_injected;
     bool leave_rx_injected,syn_report_pending;
     struct bu_auth_trace auth_trace;
@@ -306,6 +308,8 @@ static void bu_model_h2c(struct xhci_device *d) {
 }
 
 static void bu_model_out_log(const char *fmt) {
+    if(strstr(fmt,"rtl8822bu-auth-rx-ring:"))bu_model.auth_ring_logs++;
+    if(strstr(fmt,"rtl8822bu-auth-rx-filters:"))bu_model.auth_filter_logs++;
     if(strstr(fmt,"rtl8822bu-auth-report:")) {
         bu_model.auth_trace=bu_rx_owner->station->auth_trace;
         bu_model.auth_report=bu_rx_owner->station->auth_report;
@@ -804,16 +808,17 @@ static void bu_model_station_receive(unsigned kind,unsigned ahead) {
         /* A C2H record must never be treated as the AP's Auth reply. */
         data[11]=0x10;
         data[24+28]=13;
-        bool missing=false;
+        bool missing=false,acked=true;
 #ifdef SRVROS_RTL8188CU_IP_TEST
         missing=bu_station_ip_auth_no_reply;
+        acked=!missing || bu_station_ip_auth_ack_no_reply;
 #endif
         actual+=bu_model_ccx_record(data+actual,false,8,0,false);
         actual+=bu_model_ccx_record(data+actual,false,4,0,true);
-        actual+=bu_model_ccx_record(data+actual,missing,4,missing?0x40:0,false);
+        actual+=bu_model_ccx_record(data+actual,missing,4,acked?0:0x40,false);
         uint8_t *reply=data+actual;
-        actual+=bu_model_air_frame(reply,kind);
-        if(missing) {
+        actual+=bu_model_air_frame(reply,missing && acked?0u:kind);
+        if(missing && !acked) {
             reply[1]|=0x40; /* Correct addresses, failed FCS. */
             reply=data+actual;
             actual+=bu_model_air_frame(reply,kind);
