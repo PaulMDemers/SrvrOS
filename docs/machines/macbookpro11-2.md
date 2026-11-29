@@ -1951,10 +1951,10 @@ SrvrOS completed WPA2, the same IP exchange and Leave with all three
 adapters on the hub and four 32 KiB receive requests queued at each
 station transmit checkpoint. The native stop verified zero pending
 receives and matching cursors after all 69 submissions completed. The
-legacy collector's stop and discovery booleans are false for this
-receipt because its stop predicate assumes DCS 1. The native stop checked
-DCS 0 after one ring lap, and the passive receipt recorded the target
-beacon. The exit log and independent journal agreed, Ubuntu returned,
+legacy collector flagged the stop because it assumed DCS 1. The native
+stop checked DCS 0 after one ring lap, and the passive receipt recorded
+the target beacon. The exit log and independent journal agreed on the
+station and IP receipts, Ubuntu returned,
 and all 760 existing workspace files were intact. Both sides' raw logs
 are archived locally in `evidence-a21d70d5d8211eb7`.
 
@@ -1972,6 +1972,15 @@ session's workspace and independent journal. Main `69a882641` and the
 open work on display, shared memory, accounts and export have no overlap
 with the collector. The repeat uses a fresh journal and independent
 ASUS captures on the same hub topology.
+
+Replaying the saved `exit.log` and raw journal with the cycle-aware
+collector changed only the RX-stop check from false to true. Both copies
+record 69 submissions and completions, one lap, and an empty stopped ring.
+The legacy aggregate discovery check also asks the journal for detailed
+early board and firmware command lines that have aged out of its tail.
+The saved per-stage results still record the target beacon and confirm
+WPA2, IP and Leave. The host regression covers both ring cycles, Stop
+at the Link TRB, and refusal of wrong cycle and receipt counters.
 
 #### RTL8188CUS identity checkpoint
 

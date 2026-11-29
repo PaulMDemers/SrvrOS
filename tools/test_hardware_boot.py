@@ -102,6 +102,26 @@ class InstallTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "wrong cutoff"):
             decode(sample + summary, "rf-grant")
 
+    def test_netgear_stopped_receive_cursor_uses_the_ring_cycle(self):
+        from rtl8822bu_station_cut import receive_stop_matches
+
+        base = 0x6C6000
+        stop = dict(deq=base + 0x60, oldest=base + 0x60, next=base + 0x60, pending=0, verified=1)
+        wrap = dict(posted=69, completed=69, producer_laps=1, completed_laps=1, stopped=1)
+        self.assertTrue(receive_stop_matches(stop, wrap, base))
+        self.assertFalse(receive_stop_matches(dict(stop, deq=stop["deq"] | 1), wrap, base))
+        self.assertFalse(receive_stop_matches(stop, dict(wrap, completed_laps=0), base))
+        self.assertFalse(receive_stop_matches(dict(stop, pending=1), wrap, base))
+
+        across_link = dict(deq=base + 0x3F1, oldest=base, next=base + 0x40, pending=4, verified=1)
+        first_wrap = dict(posted=67, completed=63, producer_laps=1, completed_laps=1, stopped=1)
+        self.assertTrue(receive_stop_matches(across_link, first_wrap, base))
+        self.assertFalse(receive_stop_matches(dict(across_link, deq=base + 0x3F0), first_wrap, base))
+        second_wrap = dict(wrap, posted=132, completed=132, producer_laps=2, completed_laps=2)
+        self.assertTrue(receive_stop_matches(dict(stop, deq=stop["deq"] | 1), second_wrap, base))
+        self.assertTrue(receive_stop_matches(dict(stop, deq=stop["deq"] | 1), None, base))
+        self.assertFalse(receive_stop_matches(dict(stop, verified=0), wrap, base))
+
     def test_netgear_h2c_trace_locates_first_change_with_complete_prefix(self):
         from rtl8822bu_station_cut import H2C_PHASES, H2C_PRESERVE_PHASES, H2C_SPLIT_PHASES, decode_h2c_trace
 

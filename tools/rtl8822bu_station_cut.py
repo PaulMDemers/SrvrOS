@@ -6,6 +6,33 @@ H2C_PHASES = ("startup-drained", "rx-only", "security", "dma")
 H2C_SPLIT_PHASES = (*H2C_PHASES[:-1], "dma-bit0", "dma-bit2", "dma-bit5", "dma")
 H2C_PRESERVE_PHASES = ("startup-drained", "dma-held", "security", "dma")
 H2C_MASK = 0x3FFFF
+RX_RING_TDS = 63
+TRB_BYTES = 16
+
+
+def receive_stop_matches(stop, wrap, ring_base):
+    """Check the stopped Netgear bulk-IN cursor against the published TDs."""
+    if not stop or stop["verified"] != 1:
+        return False
+    if not wrap:
+        # Legacy fixed-depth runs did not reuse the transfer ring.
+        return stop["deq"] in (stop["oldest"] | 1, stop["next"] | 1)
+    if (not ring_base or ring_base % TRB_BYTES or wrap["stopped"] != 1 or
+            not 0 <= wrap["posted"] - wrap["completed"] == stop["pending"] < RX_RING_TDS):
+        return False
+
+    valid_cursors = set()
+    for ordinal, laps, pointer in ((wrap["completed"], wrap["completed_laps"], stop["oldest"]),
+                                   (wrap["posted"], wrap["producer_laps"], stop["next"])):
+        expected_laps, index = divmod(ordinal, RX_RING_TDS)
+        if laps != expected_laps or pointer != ring_base + index * TRB_BYTES:
+            return False
+        cycle = 1 ^ (laps & 1)
+        valid_cursors.add(pointer | cycle)
+        if ordinal and index == 0:
+            # Stop can leave the controller at Link before it toggles DCS.
+            valid_cursors.add((ring_base + RX_RING_TDS * TRB_BYTES) | (cycle ^ 1))
+    return stop["deq"] in valid_cursors
 
 
 def decode_h2c_trace(log, checkpoint="dma"):
