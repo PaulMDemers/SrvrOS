@@ -75,6 +75,10 @@ int main(int argc,char **argv) {
         assert(intel_cache_probe_edp_uc_page(0xc0818000,0x818000,0xc0000000) && reads==50);
         scenario=3;
         assert(!intel_cache_probe_edp_uc_page(0xc0100000,0x100000,0xc0000000) && reads==60);
+        scenario=1;
+        assert(intel_cache_probe_edp_uc_page(0xc0071000,0x71000,0xc0000000) && reads==70);
+        assert(intel_cache_probe_edp_uc_page(0xc0072000,0x72000,0xc0000000) && reads==80);
+        assert(!intel_cache_probe_edp_uc_page(0xc0073000,0x73000,0xc0000000) && reads==80);
     }
     if(argc>1 && !strcmp(argv[1],"fresh-uc")) {
         assert(!intel_cache_probe_uc_page(0xc0812000) && reads==20);

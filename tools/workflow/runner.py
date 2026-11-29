@@ -384,7 +384,7 @@ class Runner:
                         hardware_acceptance='Review matching raw native chain, original lifetime retirement and offline integrity; no GPU grant inferred')
         if trial_profile in STOLEN_PREINIT:manifest['stolen_progress_version']=1
         if trial_profile == EDP_BASELINE:
-            manifest['live_ggtt_version'] = 3
+            manifest['live_ggtt_version'] = 4
         if trial_profile=='intel-gt-flush-v59':
             from workflow.gt_range import FLUSH_RECEIPTS
             manifest.update(FLUSH_RECEIPTS)

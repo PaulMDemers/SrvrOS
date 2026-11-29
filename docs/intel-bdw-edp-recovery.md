@@ -712,6 +712,16 @@ reject the layout. A whole-table match establishes only the observed
 GGTT layout. Ownership of the backing and the retirement of outstanding
 GPU and display accesses still need live proof before any writes.
 
+The reader checkpoint keeps the CPU aperture guard active around the full
+sweep. It checks both endpoints for the inherited primary plane, each
+pipe's cursor and sprite, and the programmed and live left-eye surfaces.
+It samples VGA, FBC and compressed-segment status, PSR and the eDP route
+under the original powered wells. Both observations compare all 32 fences
+with the boot capture. The original image and 128-PTE tail must still
+verify. Clear, stable packets describe the observed display layout and
+leave prior device work, cache completion and firmware exclusion open.
+[Intel Broadwell display reference](https://cdrdv2-public.intel.com/690828/intel-gfx-prm-osrc-bdw-vol-11-display.pdf)
+
 The occupied driver-range transaction uses an exact loan at slot 16385.
 The checked original word must encode the pinned first framebuffer page.
 The boot provider identifies the current driver, CPU root and reset epoch,

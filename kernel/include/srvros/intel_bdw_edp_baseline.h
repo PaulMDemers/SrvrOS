@@ -59,6 +59,32 @@ struct bdw_edp_span_counts {
     unsigned matches[2], outside_aliases[2];
 };
 
+struct bdw_edp_readers {
+    /* Primary, cursor, sprite, programmed left, live left. */
+    uint32_t pipe[3][5];
+    /* VGA, FBC, FBC status, DDI, PSR, PSR status, transcoder. */
+    uint32_t aux[7];
+};
+
+/* Current Air single-plane route only. The caller separately proves the
+ * inherited image/tail extent. These declarations cannot retire a reader. */
+static inline unsigned intel_bdw_edp_reader_blockers(const struct bdw_edp_readers *r,
+                                                      uint32_t primary, uint32_t ddi, uint32_t trans)
+{
+    unsigned blockers = 0;
+    for (unsigned p = 0; p < 3; ++p) {
+        if (r->pipe[p][0] != (p ? 0 : primary) || r->pipe[p][1] || r->pipe[p][2] ||
+            r->pipe[p][3] || r->pipe[p][4])
+            blockers |= 1;
+    }
+    if (!(r->aux[0] & (1u << 31))) blockers |= 2;
+    if ((r->aux[1] & (1u << 31)) || (r->aux[2] & 0xfffu)) blockers |= 4;
+    if ((r->aux[4] & (1u << 31)) || (r->aux[5] & (7u << 29))) blockers |= 8;
+    if (r->aux[3] != ddi || ddi != 0x82200000u || r->aux[6] != trans || trans != 0xc0000000u)
+        blockers |= 16;
+    return blockers;
+}
+
 /* Count observations for two adjacent, equal-sized spans of the inherited
  * low-address linear PTE pattern. The caller validates the geometry and
  * supplies each table entry once. This confers no ownership. */

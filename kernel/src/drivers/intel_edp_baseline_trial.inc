@@ -17,6 +17,8 @@ static const uint32_t edp_pages[] = {
     0x64000, 0x6f000, 0x70000, 0x7f000, 0x130000,
     0x42000, 0x48000, 0x65000, 0x68000, 0xc2000, 0xc7000, 0xc8000, 0x138000
 };
+static const uint32_t edp_reader_pages[] = {0x43000, 0x71000, 0x72000};
+#define EDP_MMIO_PAGES (sizeof(edp_pages) / sizeof(edp_pages[0]) + sizeof(edp_reader_pages) / sizeof(edp_reader_pages[0]))
 
 struct edp_cycle_observation {
     uint64_t backing_hash;
@@ -67,12 +69,18 @@ struct edp_live_census {
     struct vmm_reserved_guard cpu_guard;
     uint64_t aperture, physical;
     unsigned guard_stage, guard_reason, guard_tables[3];
+    struct {
+        uint64_t begin, end;
+        struct bdw_edp_readers raw;
+        unsigned blockers;
+    } readers[2];
+    unsigned reader_samples;
 };
 
 enum edp_census_stop {
     EDP_CENSUS_OWNER = 1, EDP_CENSUS_GEOMETRY, EDP_CENSUS_CLOCK, EDP_CENSUS_CACHE,
     EDP_CENSUS_MAP, EDP_CENSUS_ALIAS, EDP_CENSUS_READ, EDP_CENSUS_RETIRE,
-    EDP_CENSUS_CPU_GUARD,
+    EDP_CENSUS_CPU_GUARD, EDP_CENSUS_DISPLAY_READERS,
 };
 
 struct edp_flr_preflight {
@@ -118,8 +126,9 @@ struct edp_adapter {
     struct bdw_edp_baseline_report *crc;
     struct edp_cycle_observation *cycle;
     struct edp_flr_preflight *flr;
+    uint32_t mmio_pages[EDP_MMIO_PAGES];
     unsigned mapped, smi, reason;
-    bool pinned, map_fault, platform, well_requested, run_cycle;
+    bool pinned, map_fault, platform, well_requested, run_cycle, sample_readers;
     bool decode_closed, pci_backing_check;
     uint64_t cycle_epoch;
     const struct bdw_edp_source_image *image;
@@ -190,9 +199,9 @@ static bool edp_unmap_all(struct edp_adapter *a)
         uint64_t va = EDP_VA + 4096ull * i;
         if (vmm_current_address_space() != a->backing.common.cr3 ||
             !vmm_virt_to_phys_in_space(a->backing.common.cr3, va, &phys) ||
-            phys != result.mmio_base + edp_pages[i] ||
+            phys != result.mmio_base + a->mmio_pages[i] ||
             !vmm_unmap_page_in_space(a->backing.common.cr3, va, &phys) ||
-            phys != result.mmio_base + edp_pages[i])
+            phys != result.mmio_base + a->mmio_pages[i])
             return false;
         --a->mapped;
     }
@@ -204,8 +213,9 @@ static bool edp_map_all(struct edp_adapter *a)
     unsigned pages = a->platform ? sizeof(edp_pages) / sizeof(edp_pages[0]) : EDP_BASELINE_PAGES;
     if (a->platform && !(a->flr && a->flr->exercise_pci))
         --pages; /* The final, read-only RC6 page belongs to the PCI hold. */
-    for (unsigned i = 0; i < pages; ++i) {
-        uint32_t page = edp_pages[i];
+    const unsigned count = a->sample_readers ? pages + sizeof(edp_reader_pages) / sizeof(edp_reader_pages[0]) : pages;
+    for (unsigned i = 0; i < count; ++i) {
+        uint32_t page = i < pages ? edp_pages[i] : edp_reader_pages[i - pages];
         uint64_t va = EDP_VA + 4096ull * i;
         uint64_t physical = result.mmio_base + page, existing;
         if (!edp_held(a) || !backing_range_reserved(physical, 4096) ||
@@ -222,7 +232,7 @@ static bool edp_map_all(struct edp_adapter *a)
             a->map_fault = vmm_virt_to_phys_in_space(a->backing.common.cr3, va, &existing);
             return false;
         }
-        ++a->mapped;
+        a->mmio_pages[a->mapped++] = page;
     }
     return true;
 }
@@ -232,11 +242,11 @@ static volatile uint32_t *edp_mmio(struct edp_adapter *a, uint32_t offset)
     if ((offset & 3) || a->decode_closed || !edp_held(a))
         return NULL;
     for (unsigned i = 0; i < a->mapped; ++i) {
-        if (edp_pages[i] != (offset & ~4095u))
+        if (a->mmio_pages[i] != (offset & ~4095u))
             continue;
         uint64_t phys, va = EDP_VA + 4096ull * i;
         if (vmm_virt_to_phys_in_space(a->backing.common.cr3, va, &phys) &&
-            phys == result.mmio_base + edp_pages[i])
+            phys == result.mmio_base + a->mmio_pages[i])
             return (volatile uint32_t *)(va + (offset & 4095u));
         break;
     }
@@ -994,6 +1004,46 @@ static bool edp_live_guard_step(struct edp_adapter *a, struct edp_live_census *l
     return ok;
 }
 
+static bool edp_live_reader_wells(struct edp_adapter *a)
+{
+    for (unsigned i = 0; i < 4; ++i) {
+        uint32_t expected = result.sample[1].well_after[i];
+        if (!(expected & BDW_EDP_WELL_ON) || !edp_expect(a,0x45400 + 4*i,UINT32_MAX,expected))
+            return false;
+    }
+    return true;
+}
+
+static bool edp_live_readers(struct edp_adapter *a, struct edp_live_census *live)
+{
+    static const uint32_t pipe_regs[] = {0x180, 0x080, 0x280, 0x1b0, 0x1bc};
+    static const uint32_t aux_regs[] = {0x41000, 0x43208, 0x43214, 0x6f400, 0x6f800, 0x6f840, 0x7f008};
+    const unsigned n = live->reader_samples;
+    if (n >= 2 || live->guard_stage != 1) return false;
+    struct edp_dark_census *c = &live->survey;
+    struct bdw_edp_readers *out = &live->readers[n].raw;
+    if (!edp_live_census_clock(a,c) || !edp_live_census_owner(a,c->command) ||
+        !edp_live_reader_wells(a)) return false;
+    live->readers[n].begin = c->end;
+    for (unsigned p = 0; p < 3; ++p)
+        for (unsigned i = 0; i < 5; ++i)
+            if (!edp_read(a,0x70000 + p*4096 + pipe_regs[i],&out->pipe[p][i]) ||
+                out->pipe[p][i] == UINT32_MAX) return false;
+    for (unsigned i = 0; i < 7; ++i)
+        if (!edp_read(a,aux_regs[i],&out->aux[i]) || out->aux[i] == UINT32_MAX) return false;
+    if (!edp_fences_preserved(a) || !edp_live_reader_wells(a) || !edp_live_census_owner(a,c->command) ||
+        !edp_live_census_clock(a,c) || c->end <= live->readers[n].begin) return false;
+
+    unsigned blockers = intel_bdw_edp_reader_blockers(out,result.sample[1].pipe[0][2],
+                                                     result.sample[1].trans[3][3],result.sample[1].trans[3][4]);
+    for (unsigned i = 1; i < INTEL_BACKING_FENCES; ++i)
+        if (backing.sample[1].fence[i] & 1u) blockers |= 32;
+    live->readers[n].blockers = blockers;
+    live->readers[n].end = c->end;
+    ++live->reader_samples;
+    return true;
+}
+
 static void edp_live_scan_table(struct edp_adapter *a, struct edp_live_census *live, uint64_t original)
 {
     struct edp_dark_census *c = &live->survey;
@@ -1078,7 +1128,14 @@ static void edp_live_ggtt_census(struct edp_adapter *a, struct edp_live_census *
 
     c->stop = EDP_CENSUS_CPU_GUARD;
     if (!edp_live_guard_step(a,live)) return;
-    edp_live_scan_table(a,live,original);
+    c->stop = EDP_CENSUS_DISPLAY_READERS;
+    if (edp_live_readers(a,live)) {
+        edp_live_scan_table(a,live,original);
+        if (c->complete && !edp_live_readers(a,live)) {
+            c->complete = false;
+            c->stop = EDP_CENSUS_DISPLAY_READERS;
+        }
+    }
     if (a->map_fault || a->backing.mapped || !edp_live_census_owner(a,c->command))
         live->guard_reason = VMM_ALIAS_GUARD;
     else if (edp_live_guard_step(a,live))
@@ -1431,6 +1488,7 @@ static bool edp_try(struct bdw_edp_baseline_report *r, struct bdw_edp_platform_r
     a->cycle = cycle;
     a->flr = flr;
     a->run_cycle = native != NULL;
+    a->sample_readers = live != NULL;
     bool ok = false;
     a->reason = 3;
     if (a->pinned && edp_map_all(a)) {
@@ -1572,7 +1630,7 @@ bool intel_edp_baseline_probe(bool *retained, bool display_cycle, bool flr_prefl
             c->complete = false;
             c->stop = EDP_CENSUS_OWNER;
         }
-        console_printf("intel-edp-live-ggtt: v=3 first=0 end_slot=%u complete=%u entries=%u empty=%u first_empty=%u zero_start=%u zero_pages=%u framebuffer_aliases=%u maps=%u retired=%u begin_us=%u end_us=%u command=%x stop=%u frame0=%u frame1=%u backing=%x pte_writes=0 first_pte=%x span0=%u span1=%u matches0=%u matches1=%u aliases0=%u aliases1=%u\n",
+        console_printf("intel-edp-live-ggtt: v=4 first=0 end_slot=%u complete=%u entries=%u empty=%u first_empty=%u zero_start=%u zero_pages=%u framebuffer_aliases=%u maps=%u retired=%u begin_us=%u end_us=%u command=%x stop=%u frame0=%u frame1=%u backing=%x pte_writes=0 first_pte=%x span0=%u span1=%u matches0=%u matches1=%u aliases0=%u aliases1=%u\n",
             (uint64_t)(EDP_GPU_GGTT_BYTES / sizeof(uint64_t)),
             (uint64_t)c->complete, (uint64_t)c->entries, (uint64_t)c->empty, (uint64_t)c->first_empty,
             (uint64_t)live.zero_start, (uint64_t)live.zero_pages, (uint64_t)c->framebuffer_aliases,
@@ -1585,6 +1643,18 @@ bool intel_edp_baseline_probe(bool *retained, bool display_cycle, bool flr_prefl
             (uint64_t)live.guard_stage,(uint64_t)live.guard_reason,live.aperture,live.physical,
             (uint64_t)(live.aperture ? 2 * EDP_SCANOUT_PAGES : 0),
             (uint64_t)live.guard_tables[0],(uint64_t)live.guard_tables[1],(uint64_t)live.guard_tables[2]);
+        for (unsigned n = 0; n < live.reader_samples; ++n) {
+            const struct bdw_edp_readers *r = &live.readers[n].raw;
+            console_printf("intel-edp-reader-sample: v=1 n=%u begin=%u end=%u fences=32 blockers=%u vga=%x fbc=%x fbc_status=%x ddi=%x psr=%x psr_status=%x trans=%x\n",
+                (uint64_t)n,live.readers[n].begin,live.readers[n].end,(uint64_t)live.readers[n].blockers,
+                (uint64_t)r->aux[0],(uint64_t)r->aux[1],(uint64_t)r->aux[2],(uint64_t)r->aux[3],
+                (uint64_t)r->aux[4],(uint64_t)r->aux[5],(uint64_t)r->aux[6]);
+            for (unsigned p = 0; p < 3; ++p) {
+                const uint32_t *w = r->pipe[p];
+                console_printf("intel-edp-reader-pipe: v=1 n=%u pipe=%u primary=%x cursor=%x sprite=%x left=%x live_left=%x\n",
+                    (uint64_t)n,(uint64_t)p,(uint64_t)w[0],(uint64_t)w[1],(uint64_t)w[2],(uint64_t)w[3],(uint64_t)w[4]);
+            }
+        }
     }
     if (display_cycle) {
         const struct bdw_edp_cycle_report *c = &native.report;

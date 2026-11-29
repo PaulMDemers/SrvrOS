@@ -401,7 +401,10 @@ across the whole GGTT without mapping candidate backing or changing PTEs.
 The live census receipt distinguishes an exact layout match from an
 incomplete survey or a discovered alias. Version 3 additionally requires
 admission, recheck and closing walks for the CPU backing and BAR2 deny
-interval under the original display lease. It supplies no write authority.
+interval under the original display lease. Version 4 brackets the whole
+sweep with fresh plane, VGA, FBC, PSR and well observations and compares all
+32 fences with the inherited capture. Reader blockers and unstable samples
+remain visible in the collector. It supplies no write authority.
 On the Air it saves before reaching live CRC control. A safely retired
 outcome saves and returns to Ubuntu. An uncertain lifetime keeps the lease
 and halts. Review a complete native receipt with `diagnose`. The receipt

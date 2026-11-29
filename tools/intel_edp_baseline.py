@@ -2,6 +2,7 @@
 import re
 
 from intel_display_backing import backing_result
+from intel_display_capture import capture_result
 
 PROFILE = "intel-edp-baseline-v1"
 CYCLE_PROFILE = "intel-edp-cycle-v1"
@@ -42,6 +43,8 @@ SCHEMAS = {
     "intel-edp-live-ggtt": ("v first end_slot complete entries empty first_empty zero_start zero_pages "
                             "framebuffer_aliases maps retired begin_us end_us command stop frame0 frame1 backing pte_writes"),
     "intel-edp-cpu-guard": "v stage reason aperture physical pages tables0 tables1 tables2",
+    "intel-edp-reader-sample": "v n begin end fences blockers vga fbc fbc_status ddi psr psr_status trans",
+    "intel-edp-reader-pipe": "v n pipe primary cursor sprite left live_left",
     "intel-edp-reopen": "v seq check at ok read got want",
     "intel-edp-pwm": "v complete retained writes elapsed_us before_ctl before_data after_ctl after_data",
     "intel-edp-pps": "v complete retained samples writes wait_us program_us initial_status idle_status",
@@ -98,7 +101,7 @@ def rows_of(text):
             if row["v"] == 3:
                 keys.extend(DARK_CENSUS_ALIAS)
         if name == "intel-edp-live-ggtt":
-            versions = (1, 2, 3)
+            versions = (1, 2, 3, 4)
             if row["v"] >= 2:
                 keys.extend(LIVE_GGTT_V2)
         if row.keys() != set(keys) or row["v"] not in versions or any(v >= 1 << 64 for v in row.values()):
@@ -424,7 +427,7 @@ def live_ggtt_result(rows, baseline, reference, *, native, cycle, backing=None, 
     maps, retired = s["maps"], s["retired"]
     frames = tuple(s[k] for k in ("frame0", "frame1"))
     first_expected = 0 if s["v"] >= 2 else 65536
-    stops = DARK_CENSUS_STOPS + (("cpu-guard",) if s["v"] == 3 else ())
+    stops = (*DARK_CENSUS_STOPS, "cpu-guard", "display-readers")[:len(DARK_CENSUS_STOPS) + max(0, s["v"] - 2)]
     geometry = ("v", "first", "end_slot", "span0", "span1")
     if ((first, end_slot) != (first_expected, 1048576) or s["pte_writes"] or
             (not begin and any(v for k, v in s.items() if k not in geometry)) or
@@ -467,7 +470,7 @@ def live_ggtt_result(rows, baseline, reference, *, native, cycle, backing=None, 
         report["scanout_spans"] = spans
         report["layout_matches"] = bool(s["complete"] and all(
             span["matches"] == span["pages"] and not span["outside_aliases"] for span in spans))
-    if s["v"] == 3:
+    if s["v"] >= 3:
         if len(guard_rows) != 1:
             raise ValueError("Missing native CPU aperture guard receipt")
         g = guard_rows[0]
@@ -489,6 +492,53 @@ def live_ggtt_result(rows, baseline, reference, *, native, cycle, backing=None, 
     elif guard_rows:
         raise ValueError("Unexpected CPU guard for legacy live GGTT census")
     return report
+
+
+def live_readers_result(live, samples, pipes, *, capture, backing):
+    if not live or live["survey"]["v"] < 4:
+        if samples or pipes:
+            raise ValueError("Unexpected live display readers")
+        return None
+    survey, guard = live["survey"], live["cpu_guard"]
+    count = len(samples)
+    if (count > 2 or (survey["complete"] and count != 2) or (survey["entries"] and not count) or
+            (count and not guard["stage"]) or [s["n"] for s in samples] != list(range(count)) or
+            [(p["n"], p["pipe"]) for p in pipes] != [(n, p) for n in range(count) for p in range(3)]):
+        raise ValueError("Invalid live display reader coverage")
+    if not count:
+        return dict(samples=[], pipes=[], stable=False, layout_clear=False)
+    if not capture or not capture["observation_complete"] or not backing or not backing["observation_complete"]:
+        raise ValueError("Missing original eDP reader identity")
+    primary = next(p["control"] for p in capture["rows"]["pipe"] if (p["sample"], p["pipe"]) == (1, 0))
+    route = next((r["ddi"], r["config"]) for r in capture["rows"]["transcoder"]
+                 if (r["sample"], r["transcoder"]) == (1, 3))
+    aux_keys = ("vga", "fbc", "fbc_status", "ddi", "psr", "psr_status", "trans")
+    pipe_keys = ("primary", "cursor", "sprite", "left", "live_left")
+    other_fence = any(f["index"] and f["raw"] & 1 for f in backing["rows"]["fence"])
+    previous = survey["begin_us"]
+    observations = []
+    for n, sample in enumerate(samples):
+        aux = tuple(sample[k] for k in aux_keys)
+        triple = tuple(tuple(p[k] for k in pipe_keys) for p in pipes[n * 3 : (n + 1) * 3])
+        if (not 0 < previous < sample["begin"] < sample["end"] <= survey["end_us"] or
+                sample["fences"] != 32 or any(word >= 0xffffffff for row in (*triple, aux) for word in row)):
+            raise ValueError("Invalid live display reader words or timing")
+        vga, fbc, fbc_status, ddi, psr, psr_status, trans = aux
+        blockers = (
+            int(triple != ((primary, 0, 0, 0, 0), (0,) * 5, (0,) * 5))
+            | (int(not vga & (1 << 31)) << 1)
+            | (int(bool(fbc & (1 << 31) or fbc_status & 0xfff)) << 2)
+            | (int(bool(psr & (1 << 31) or psr_status & (7 << 29))) << 3)
+            | (int((ddi, trans) != route or route != (0x82200000, 0xc0000000)) << 4)
+            | (int(other_fence) << 5)
+        )
+        if blockers != sample["blockers"]:
+            raise ValueError("Invalid live display reader blocker classification")
+        previous = sample["end"]
+        observations.append((triple, aux))
+    stable = count == 2 and observations[0] == observations[1]
+    return dict(samples=samples, pipes=pipes, stable=stable,
+                layout_clear=bool(live["cpu_exclusion_verified"] and stable and not any(s["blockers"] for s in samples)))
 
 
 def pci_hold_result(rows, *, native, display):
@@ -741,6 +791,8 @@ def result(text, *, native=True, cycle=False, flr=False, dark_well=False, pci_ho
         raise ValueError("VM eDP access reached CRC writes")
     live_rows = rows.pop("intel-edp-live-ggtt")
     guard_rows = rows.pop("intel-edp-cpu-guard")
+    reader_samples = rows.pop("intel-edp-reader-sample")
+    reader_pipes = rows.pop("intel-edp-reader-pipe")
     new_census = any(row["v"] >= 2 for row in live_rows)
     backing = backing_result(text) if complete or (new_census and native) else None
     if complete:
@@ -753,6 +805,10 @@ def result(text, *, native=True, cycle=False, flr=False, dark_well=False, pci_ho
         del rows["intel-edp-cycle"]  # Keep the original parser receipt shape.
     live_ggtt = live_ggtt_result(live_rows, complete, windows[-1]["hash"],
                                 native=native, cycle=cycle, backing=backing, guard_rows=guard_rows, retained=retained)
+    readers = live_readers_result(live_ggtt, reader_samples, reader_pipes,
+                                  capture=capture_result(text) if reader_samples else None, backing=backing)
+    if readers is not None:
+        live_ggtt["readers"] = readers
     diagnostic_complete = complete and (not new_census or live_ggtt["survey"]["complete"] == 1)
     report = dict(version=1, complete=complete, native_complete=False, pattern_repeated=repeat,
                   well_cycle=well_cycle, cycle_preflight=preflight, diagnostic_complete=diagnostic_complete,

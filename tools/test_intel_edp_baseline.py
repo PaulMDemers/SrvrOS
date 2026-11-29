@@ -10,7 +10,7 @@ from unittest.mock import patch
 from hardware_boot import EDP_CONFIGS, limine_config
 from hardware_boot_smoke import intel_probe_cpu_args, intel_probe_profile
 from intel_edp_baseline import (PREFIX, candidate_result, checkpoint, dark_census_result, dark_rc6_result,
-                                live_ggtt_result, pci_reopen_result, recipe, result, rows_of)
+                                live_ggtt_result, live_readers_result, pci_reopen_result, recipe, result, rows_of)
 
 ROOT = Path(__file__).resolve().parent.parent
 RELEASE = "1" * 16
@@ -194,6 +194,33 @@ class EdpBaseline(unittest.TestCase):
                              (guarded, dict(guard, physical=0x8f042000)), (live, guard)):
             with self.subTest(row=row["v"], witness=witness), self.assertRaises(ValueError):
                 verify_guard(row, witness)
+
+    def test_live_display_readers_keep_valid_observations_separate_from_ownership(self):
+        live = dict(survey=dict(v=4, complete=1, entries=1048576, begin_us=100, end_us=800000),
+                    cpu_guard=dict(stage=3), cpu_exclusion_verified=True, write_authority=False)
+        d = 0x82200000
+        t = 0xc0000000
+        primary = 0xd8000400
+        capture = dict(observation_complete=True, rows=dict(
+            pipe=[dict(sample=1, pipe=0, control=primary)], transcoder=[dict(sample=1, transcoder=3, ddi=d, config=t)]))
+        backing = dict(observation_complete=True, rows=dict(fence=[dict(index=i, raw=0) for i in range(32)]))
+        first = dict(v=1, n=0, begin=200, end=1000, fences=32, blockers=0, vga=0x80002900,
+                     fbc=0, fbc_status=0, ddi=d, psr=0x00100001, psr_status=0x04000000, trans=t)
+        second = dict(first, n=1, begin=790000, end=791000)
+        pipes = [dict(v=1, n=n, pipe=p, primary=primary if p == 0 else 0, cursor=0, sprite=0, left=0, live_left=0)
+                 for n in range(2) for p in range(3)]
+
+        def verify(samples, observed=pipes):
+            return live_readers_result(live,samples,observed,capture=capture,backing=backing)
+
+        self.assertTrue(verify([first, second])["layout_clear"])
+        self.assertFalse(verify([first, dict(second, psr_status=0x20000000, blockers=8)])["layout_clear"])
+        self.assertFalse(verify([first, dict(second, vga=0x80002901)])["stable"])
+        for samples, observed in (([first], pipes[:3]), ([first, dict(second, begin=900)], pipes),
+                                  ([first, dict(second, fbc_status=1)], pipes), ([first, second], pipes[:-1]),
+                                  ([first, second], [*pipes[:-1], dict(pipes[-1], sprite=0x80000000)])):
+            with self.subTest(samples=samples, observed=observed), self.assertRaises(ValueError):
+                verify(samples, observed)
 
     def test_dark_rc6_receipt(self):
         hold = dict(v=4, samples=5, writes=4, elapsed_us=204000, settle_us=250)

@@ -445,6 +445,29 @@ static void test_live_span_counts(void)
     assert(!counts.outside_aliases[0] && counts.outside_aliases[1] == 2);
 }
 
+static void test_live_readers(void)
+{
+    const uint32_t primary = 0xd8000400, ddi = 0x82200000, trans = 0xc0000000;
+    const struct bdw_edp_readers original = {
+        .pipe = {{primary, 0, 0, 0, 0}},
+        .aux = {0x80002900, 0, 0, ddi, 0x00100001, 0x04000000, trans},
+    };
+    assert(!intel_bdw_edp_reader_blockers(&original,primary,ddi,trans));
+    for (unsigned p = 0; p < 3; ++p)
+        for (unsigned i = 0; i < 5; ++i) {
+            struct bdw_edp_readers changed = original;
+            changed.pipe[p][i] ^= 1u;
+            assert(intel_bdw_edp_reader_blockers(&changed,primary,ddi,trans) == 1);
+        }
+    const unsigned bits[] = {31, 31, 0, 0, 31, 29, 0};
+    const unsigned blocked[] = {2, 4, 4, 16, 8, 8, 16};
+    for (unsigned i = 0; i < 7; ++i) {
+        struct bdw_edp_readers changed = original;
+        changed.aux[i] ^= 1u << bits[i];
+        assert(intel_bdw_edp_reader_blockers(&changed,primary,ddi,trans) == blocked[i]);
+    }
+}
+
 int main(void)
 {
     struct fixture f = {0};
@@ -487,6 +510,7 @@ int main(void)
     test_pwm();
     test_pps();
     test_live_span_counts();
+    test_live_readers();
     puts("Broadwell eDP baseline: CRC, PHY, display well, rollback and scanout census passed");
     return 0;
 }
