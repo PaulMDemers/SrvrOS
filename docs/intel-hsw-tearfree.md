@@ -1585,3 +1585,27 @@ The stage packs only those executables and a no-op init script. Native
 acceptance requires the same run's EFI panel receipt and the matching
 complete USB log. The test supplies timing evidence for a later bounded
 copy experiment. Page flips and firmware exclusion remain separate.
+
+###### Native Pipe A timing result
+
+Release `8b7c4be914854e2c` from `57aaf201` saved native session
+`session-00066160570215f1-00`. The 715-byte v6 EFI receipt observed
+CoreEG2 attached and matched the inherited panel samples. The kernel
+observed 800 scanlines with blanking from line 768 through 799. The
+diagnostic issued zero display programming stores and zero GGTT reads.
+
+| Phase | Frame period brackets (µs) | Blank duration brackets (µs) | Frame / blank intervals | Max sample gap (µs) | Timer-to-resume (µs) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Idle | 16,662–16,671 | 663–671 | 3 / 4 | 506 | 29–30 |
+| Desktop 1 | 16,663–16,669 | 662–671 | 2 / 6 | 3,162 | 40–68 |
+| Desktop 2 | 16,663–16,669 | 662–671 | 2 / 6 | 3,136 | 66–68 |
+
+Idle qualified in 74.530 ms. Each desktop pass reached the 100 ms
+deadline with two of the three required frame intervals. The scroll
+workload exited successfully after four frames and roughly 6.9 MB of
+framebuffer updates. All 24 timer waits resumed on the requested tick.
+The timer-to-resume measurements leave the delay from a vblank edge
+unmeasured. The observed blank intervals are usable as timing evidence.
+The larger sampling gaps and incomplete frame counts leave the desktop
+write window unqualified. The final snapshot, consumed one-shot,
+Ubuntu return, recovery payload and offline exFAT check verified.

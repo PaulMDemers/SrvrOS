@@ -124,6 +124,16 @@ return checks. PR301 at `6f49f398` retains the shared transfer and
 Broadwell work. The timing trial leaves display programming and both
 protected GGTT slots outside the probe.
 
+The [native Pipe A timing trial](../intel-hsw-tearfree.md#native-pipe-a-timing-result)
+on `57aaf201` / `8b7c4be914854e2c` qualified the idle sample. Both
+desktop passes measured roughly 0.66 ms of blanking and reached the
+100 ms deadline with two of the required three frame intervals.
+Sampling gaps reached 3.162 ms under the scroll workload, which
+exited successfully. CoreEG2 was attached before exit, and the probe
+issued zero GGTT reads or display programming stores. The saved logs
+and Ubuntu recovery verified. Loaded timing remains incomplete and
+the framebuffer copy window remains unqualified.
+
 Branch `device/macbookair6-1/tearfree` starts at main `dc4a48d3`.
 The live Ubuntu inventory reports Haswell `8086:0a26` revision 09,
 Apple subsystem `106b:011a`, and one connected 1366×768 eDP panel under
