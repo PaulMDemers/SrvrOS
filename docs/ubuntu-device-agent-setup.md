@@ -1396,6 +1396,14 @@ again. A complete run also has
 `phase=final` and the desktop input verdict. Verify both files and the
 Ubuntu return against the recorded release.
 
+Stage `--ehci-s3-regular UUID` to qualify two lid cycles within the
+regular MacBookPro8,1 desktop session. The test starts with networking
+inactive and saves the same two reports. Verify two wake checkpoints,
+`regular_cycles=2`, and the final desktop verdict. The normal RAM
+desktop with the built-in EHCI topcase polls for lid close. It defers
+sleep while another PCI endpoint is bus mastering, workspace files
+are open, or storage cannot retire and remount.
+
 ### Prompted Ethernet cable checks
 
 With `--desktop-network`, the hardware desktop opens the automated Terminal

@@ -26,9 +26,9 @@ static struct ehci_desktop_workspace {
     bool unsafe;
 } desktop_workspace;
 
-/* A retired block descriptor still refers to its owner's name. Keep each
- * attachment distinct across the initial mount and one recovery mount. */
-static struct usb_storage desktop_workspace_storage[2];
+/* A retired block descriptor still refers to its owner's name. Keep
+ * attachments distinct for the lifetime of the block registry. */
+static struct usb_storage desktop_workspace_storage[BLOCK_MAX_DEVICES / 2];
 static unsigned desktop_workspace_attachments;
 
 static bool captured_flash_interface(const uint8_t *config, uint16_t length) {

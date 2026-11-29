@@ -648,7 +648,8 @@ static bool apple_lid_route(const struct apple_mode *mode) {
 }
 
 bool s3_pro81_lid_sleep(void *rsdp, const struct limine_memmap_response *map, const char *release,
-    bool (*checkpoint_and_retire)(void *), void *context, bool *usb_safe) {
+    bool (*checkpoint_and_retire)(void *), void *context, bool *usb_safe, bool *woke) {
+    if (woke) *woke = false;
     uint64_t facs = apple_s3_fadt();
     bool desktop = scheduler_s3_parked();
     const struct pci_device *ehci = apple_s3_ehci(false);
@@ -727,7 +728,7 @@ bool s3_pro81_lid_sleep(void *rsdp, const struct limine_memmap_response *map, co
     armed = apple_gpe_enables() == (1ull << 35) && inw(0x402) == APPLE_POWER_BUTTON &&
         !(inb(APPLE_LID_STATUS) & APPLE_LID_BIT) && apple_lid_route(&mode);
     if (!armed || !smc_lid_probe_read(&lid) || !lid) goto cleanup;
-    if (!rtc_trace_plan(&native_rtc_trace, (uint8_t)release[15])) {
+    if (release && !rtc_trace_plan(&native_rtc_trace, (uint8_t)release[15])) {
         console_write("pro81-s3: refused RTC trace alarm ownership or format\n");
         goto cleanup;
     }
@@ -743,7 +744,7 @@ bool s3_pro81_lid_sleep(void *rsdp, const struct limine_memmap_response *map, co
         console_write("pro81-s3: entry refused after workspace retirement\n");
         goto cleanup;
     }
-    if (!rtc_trace_begin(&native_rtc_trace)) {
+    if (release && !rtc_trace_begin(&native_rtc_trace)) {
         console_write("pro81-s3: RTC trace marker could not be verified\n");
         goto cleanup;
     }
@@ -751,8 +752,9 @@ bool s3_pro81_lid_sleep(void *rsdp, const struct limine_memmap_response *map, co
     enum s3_transition transition;
     sleep_started = timer_realtime_us();
     uint64_t monotonic_before = desktop ? timer_monotonic_us() : 0;
-    cpu_restored = s3_wake_context(map, facs, 0x404, 5, true, native_rtc_trace.base, &transition);
+    cpu_restored = s3_wake_context(map, facs, 0x404, 5, true, release ? native_rtc_trace.base : 0, &transition);
     stack_restored = transition == S3_RETURNED_VIA_VECTOR;
+    if (woke) *woke = stack_restored;
     wake_status = stack_restored ? s3_resume_pm1_status : inw(0x400);
     lid_status = stack_restored ? s3_resume_lid_status : inb(APPLE_LID_STATUS);
     console_printf("pro81-s3: sleep_return=%s early_pm1_status=%x early_lid_gpe_status=%x\n",

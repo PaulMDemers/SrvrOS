@@ -1435,6 +1435,14 @@ The offline allocation check passed for 301 files with zero errors
 and preserved the existing user files. Ubuntu returned through the
 one-shot boot path.
 
+The regular-session lid work starts from merge `69a88264` (PR #571).
+It moves the MacBookPro8,1 lid check into the ordinary compositor loop
+and reuses the qualified firmware, display, and EHCI resume paths. AML
+opens only after a qualified lid close. The first native session check
+uses the RAM desktop with networking inactive. Open workspace files,
+busy storage, and other PCI bus masters defer sleep. The startup and
+final reports stay bound to the designated flash workspace.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a

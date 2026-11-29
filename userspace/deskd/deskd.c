@@ -2422,7 +2422,9 @@ int main(int argc,char **argv) {
     int retina_screenshot=argc==2 && !strcmp(argv[1],"--retina-screenshot");
     int retina_trial=retina_screenshot || (argc==2 && !strcmp(argv[1],"--retina-trial"));
     int ehci_file_trial=argc==3 && !strcmp(argv[1],"--ehci-file-trial");
-    bool ehci_lid_trial=argc==2 && !strcmp(argv[1],"--ehci-desktop-lid-trial");
+    bool regular_lid_trial=argc==3 && !strcmp(argv[1],"--apps") && !strcmp(argv[2],"--pro81-lid-checklist");
+    bool ehci_lid_trial=regular_lid_trial || (argc==2 && !strcmp(argv[1],"--ehci-desktop-lid-trial"));
+    bool ordinary_lid_poll=argc==1 || (argc==2 && !strcmp(argv[1],"--apps"));
     bool ehci_gesture_trial=argc==2 && !strcmp(argv[1],"--ehci-gesture-trial");
     int ehci_battery_trial=argc==2 && !strcmp(argv[1],"--ehci-battery-trial");
     bool wired_connected=argc==2 && !strcmp(argv[1],"--ehci-ethernet-connected");
@@ -2617,7 +2619,7 @@ int main(int argc,char **argv) {
     uint64_t ehci_deadline=ehci_trial?(uint64_t)srv_monotonic_us()+
         (ehci_wifi_startup?55000000u:ehci_wifi_range?300000000u:wired_disconnected?240000000u:
          ehci_wifi_gap?90000000u:ehci_wifi_trial?180000000u:
-         ehci_telemetry_trial?25000000u:ehci_settings_trial?150000000u:90000000u):0;
+         ehci_telemetry_trial?25000000u:regular_lid_trial || ehci_settings_trial?150000000u:90000000u):0;
     unsigned remaining_seconds=0;
     unsigned wifi_range_phase=0;
     uint64_t wifi_range_next=0,wifi_range_since=0;
@@ -2636,6 +2638,7 @@ int main(int argc,char **argv) {
     }
     bool ehci_find_open=false,ehci_keyboard=false;
     bool ehci_lid_resumed=false;
+    unsigned lid_cycles=0;
     uint64_t ehci_lid_next=0;
     bool ehci_wifi_exit=false;
     uint64_t drag_identity=0,resize_identity=0;
@@ -3461,19 +3464,32 @@ int main(int argc,char **argv) {
         io_trial_loop_end(&s.io,render_start>0?(uint64_t)render_start:0);
         int painted=s.damage.count!=0;
         if (painted) frames++;
-        if (ehci_lid_trial && !ehci_lid_resumed && !failed && frames && s.scene.focus>=0 &&
-            loop_now >= ehci_lid_next) {
+        bool lid_trial_due=ehci_lid_trial && (!ehci_lid_resumed || regular_lid_trial) && s.scene.focus>=0;
+        if ((ordinary_lid_poll || lid_trial_due) && !failed && !quit && !s.exiting &&
+            frames && loop_now >= ehci_lid_next) {
             ehci_lid_next = loop_now + 250000;
             long result = srv_syscall0(SYS_PRO81_LID_TRIAL);
             if (result < 0) {
-                failed=1;quit=1;
+                if(ehci_lid_trial) {failed=1;quit=1;}
+                ordinary_lid_poll=false;
+            } else if (result == 2) {
+                strcpy(s.scene.notice,"Sleep deferred. Close any workspace files, then reopen and close the lid.");
+                desk_damage_add(&s.damage,(struct desk_rect){0,0,canvas.width,canvas.height});
+                continue;
             } else if (result == 1) {
+                lid_cycles++;
+                if(ordinary_lid_poll) {
+                    desk_damage_add(&s.damage,(struct desk_rect){0,0,canvas.width,canvas.height});
+                    continue;
+                }
                 ehci_lid_resumed=true;
                 ehci_deadline=(uint64_t)srv_monotonic_us()+90000000;
                 ehci_axes=ehci_zoom_clicks=ehci_pointer_exit=0;
                 desk_text_buffer_set(&ehci_query,"",0);
                 ehci_find_open=ehci_keyboard=false;
-                strcpy(s.scene.notice,"Awake. Follow the checklist. In Find, type EhciX, erase X, then type -42.");
+                if(regular_lid_trial && lid_cycles==1)
+                    strcpy(s.scene.notice,"Awake. Close and reopen the lid once more before testing the inputs.");
+                else strcpy(s.scene.notice,"Awake. Follow the checklist. In Find, type EhciX, erase X, then type -42.");
                 desk_damage_add(&s.damage,(struct desk_rect){0,0,canvas.width,canvas.height});
                 desk_log("ehci-desktop-lid-ui: same_session=1\n");
                 continue;
@@ -3970,6 +3986,10 @@ int main(int argc,char **argv) {
     } else if(ehci_trial) {
         if(ehci_axes!=3 || ehci_zoom_clicks<2 || !ehci_pointer_exit || (!ehci_file_trial && !ehci_keyboard) || ehci_timeout || s.child_errors)failed=1;
         if(ehci_lid_trial && !ehci_lid_resumed)failed=1;
+        if(regular_lid_trial) {
+            if(lid_cycles<2)failed=1;
+            desk_log("ehci-desktop-lid-ui: regular_cycles=%u\n",lid_cycles);
+        }
         if(ehci_gesture_trial) {
             if(ehci_scroll_directions!=3 || ehci_drags<2)failed=1;
             desk_log("ehci-gesture-ui: scroll_directions=%u drags=%u\n",ehci_scroll_directions,ehci_drags);
