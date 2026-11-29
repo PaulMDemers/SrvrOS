@@ -1376,6 +1376,18 @@ submission and WiDi programming pages for the same interval. The trial will
 sample the graphics remapper and firmware registration at both ends of the
 loan. Device-side drain and write authority remain separate gates.
 
+Release `07103e7456329a90` at `d3eaec22` saved two incomplete native
+sessions, `session-000661624dfe546f-00` and `session-0006616259483c45-00`.
+Both pinned the inherited framebuffer and stopped at geometry and backing
+admission with retained software state, zero requester samples and zero GPU
+stores. Ubuntu preserved both raw receipts. The USB was unmounted and passed
+offline integrity checks. Skipping the WiDi page had left a hole between
+the MMIO virtual addresses and the adapter's dense lookup table. The follow-up
+repairs the native map and retirement indexing, verifies the skip with a host
+fixture, and lets the device workflow reject an ambiguous multi-session return
+after preserving the evidence. It uses main `b062ba18`. PR 567 at `20f5f486`
+is qualifying Haswell framebuffer copy timing on the Air6,1.
+
 Release `7508b67b55c47747` returned to GRUB on the Air. The offline USB
 check passed and found zero new sessions. The same release failed to reach
 SrvrOS in OVMF using this Air's installed Ubuntu shim and GRUB. The repaired
