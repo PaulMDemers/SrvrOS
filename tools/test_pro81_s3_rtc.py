@@ -3,7 +3,7 @@ import unittest
 from unittest.mock import patch
 
 from pro81_s3_rtc import (
-    POST_STAGES, RTC_AIE_OFF, RTC_RD_TIME, RTC_WKALM_SET, STAGES, WAK_STAGES, restore_candidate,
+    ACCESS_STAGES, POST_STAGES, RTC_AIE_OFF, RTC_RD_TIME, RTC_WKALM_SET, STAGES, WAK_STAGES, restore_candidate,
     restore_inactive_alarm,
 )
 
@@ -41,7 +41,7 @@ class RtcTraceTests(unittest.TestCase):
 
     def test_wak_access_markers_wrap_and_skip_original_alarm(self):
         report = self.report("tag_base=0x30 post_tag_base=0x40 wak_tag_base=0x50 access_tag_base=0x20")
-        for second, name in zip((*range(30, 60), *range(20, 30)), STAGES, strict=True):
+        for second, name in zip((*range(30, 60), *range(20, 30)), ACCESS_STAGES, strict=True):
             with self.subTest(stage=name):
                 self.assertEqual(restore_candidate(report, self.release, self.before,
                                                        self.observed(second)), name)
@@ -49,6 +49,29 @@ class RtcTraceTests(unittest.TestCase):
         self.assertIsNone(restore_candidate(invalid, self.release, self.before, self.observed(25)))
         for alarm in (self.before, self.observed(8), self.observed(25, enabled=True)):
             self.assertIsNone(restore_candidate(report, self.release, self.before, alarm))
+
+    def test_gnvs_access_fields_and_directions_decode_individually(self):
+        report = self.report(
+            "tag_base=0x30 post_tag_base=0x40 wak_tag_base=0x50 access_tag_base=0x20 gnvs_tag_base=0x00")
+        seconds = (*range(30, 60), *range(20, 30), *range(9))
+        for second, name in zip(seconds, STAGES, strict=True):
+            with self.subTest(stage=name):
+                self.assertEqual(restore_candidate(report, self.release, self.before,
+                                                       self.observed(second)), name)
+        invalid = report.replace("gnvs_tag_base=0x00", "gnvs_tag_base=0x10")
+        self.assertIsNone(restore_candidate(invalid, self.release, self.before, self.observed(0)))
+        for alarm in (self.before, self.observed(9), self.observed(0, enabled=True)):
+            self.assertIsNone(restore_candidate(report, self.release, self.before, alarm))
+
+    def test_gnvs_group_preserves_an_original_single_digit_alarm(self):
+        report = self.report(
+            "tag_base=0x30 post_tag_base=0x40 wak_tag_base=0x50 access_tag_base=0x10 gnvs_tag_base=0x20"
+        ).replace("original_second=0x16", "original_second=0x06")
+        before = self.observed(6)
+        self.assertEqual(restore_candidate(report, self.release, before, self.observed(21)),
+                         "wak-gnvs-p80d-write")
+        self.assertIsNone(restore_candidate(report, self.release, before, self.observed(1)))
+        self.assertIsNone(restore_candidate(report, self.release, before, self.observed(29)))
 
     def test_legacy_results_keep_their_old_meaning(self):
         report = self.report("tag_base=0x30")

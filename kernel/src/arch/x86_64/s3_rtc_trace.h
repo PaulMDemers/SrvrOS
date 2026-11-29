@@ -2,7 +2,7 @@
 #define SRVROS_S3_RTC_TRACE_H
 
 /* The wake assembly writes only the first BCD decimal group. C also
- * uses the other three groups for post-wake recovery. */
+ * uses four groups for post-wake recovery. */
 #define S3_RTC_QUIESCED 0
 #define S3_RTC_REQUEST 1
 #define S3_RTC_IN_PLACE 2
@@ -22,7 +22,7 @@
 #define S3_RTC_SCI_REFUSED 16
 #define S3_RTC_WAK_ENTER 17
 #define S3_RTC_WAK_DETAIL 18
-#define S3_RTC_WAK_RETURN 38
-#define S3_RTC_USB 39
+#define S3_RTC_WAK_RETURN 47
+#define S3_RTC_USB 48
 
 #endif

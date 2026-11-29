@@ -34,11 +34,12 @@ def check_alarm_reset(qemu, socket):
         monitor = None
         try:
             monitor = QMP(socket)
-            monitor_io(monitor, "o /b 0x70 0x01")
-            monitor_io(monitor, "o /b 0x71 0x46")
-            assert alarm_second(monitor) == 0x46
-            monitor.call("system_reset")
-            assert alarm_second(monitor) == 0x46
+            for value in (0x46, 0x00):
+                monitor_io(monitor, "o /b 0x70 0x01")
+                monitor_io(monitor, f"o /b 0x71 {value:#04x}")
+                assert alarm_second(monitor) == value
+                monitor.call("system_reset")
+                assert alarm_second(monitor) == value
         finally:
             if monitor:
                 monitor.stream.close()
@@ -110,7 +111,8 @@ def main():
                     assert before_wake.endswith(b"\xa0"), before_wake[-32:]
                     plan = re.search(
                         r"^s3-rtc: .* tag_base=(0x[0-9a-f]+) post_tag_base=(0x[0-9a-f]+) "
-                        r"wak_tag_base=(0x[0-9a-f]+) access_tag_base=(0x[0-9a-f]+)$", first, re.M)
+                        r"wak_tag_base=(0x[0-9a-f]+) access_tag_base=(0x[0-9a-f]+) "
+                        r"gnvs_tag_base=(0x[0-9a-f]+)$", first, re.M)
                     assert plan and alarm_second(monitor) == (int(plan[1], 16) | 1)
                     print("s3-fixture: QMP observed suspended; triggering wake", flush=True)
                     (logs / "pci-suspended.json").write_text(json.dumps(monitor.call("query-pci"), indent=2) + "\n")
@@ -122,6 +124,7 @@ def main():
                     assert "s3-fixture: rtc_post_group=1" in final
                     assert "s3-fixture: rtc_wak_group=1" in final
                     assert "s3-fixture: rtc_access_group=1" in final
+                    assert "s3-fixture: rtc_gnvs_group=1" in final
                     if "q35-s3-usb: saved=1 retired=1" not in final and vm.poll() is None:
                         (logs / "pci-woken.json").write_text(json.dumps(monitor.call("query-pci"), indent=2) + "\n")
                     assert "q35-s3-usb: saved=1 retired=1" in final
@@ -146,6 +149,7 @@ def main():
         assert b"s3-fixture: rtc_post_group=1" in report
         assert b"s3-fixture: rtc_wak_group=1" in report
         assert b"s3-fixture: rtc_access_group=1" in report
+        assert b"s3-fixture: rtc_gnvs_group=1" in report
         assert b"q35-s3-usb: mounted=1" in report
         (logs / "q35-s3-final.txt").write_bytes(report)
         check_alarm_reset(args.qemu, work / "reset-qmp.sock")
@@ -155,6 +159,7 @@ def main():
                "rtc_alarm_marker_on_suspend": True, "rtc_alarm_marker_after_reset": True,
                "rtc_alarm_restored_after_wake": True, "rtc_post_group_verified": True,
                "rtc_wak_group_verified": True, "rtc_access_group_verified": True,
+               "rtc_gnvs_group_verified": True,
                "post_wake_usb_report": "q35-s3-final.txt"}
     (logs / "result.json").write_text(json.dumps(receipt, indent=2) + "\n")
     print(f"s3-fixture: PASS, {logs / 'result.json'}")

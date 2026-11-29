@@ -38,7 +38,7 @@ static void wake_patch(uint8_t *page, const uint8_t *field, uint64_t value, unsi
 /* Borrow only one writable alarm byte while both wake enables are off.
  * The seconds, minutes and hours timekeeping registers are never written. */
 struct s3_rtc_trace {
-    uint8_t second, minute, hour, base, post_base, wak_base, access_base;
+    uint8_t second, minute, hour, base, post_base, wak_base, access_base, gnvs_base;
     unsigned wak_checkpoint;
     bool owned;
 };
@@ -71,7 +71,8 @@ static uint8_t rtc_next_base(uint8_t base) {
 }
 
 static uint8_t rtc_trace_value(const struct s3_rtc_trace *trace, unsigned stage) {
-    const uint8_t bases[] = {trace->base, trace->post_base, trace->wak_base, trace->access_base};
+    const uint8_t bases[] = {trace->base, trace->post_base, trace->wak_base, trace->access_base, trace->gnvs_base};
+    _Static_assert(S3_RTC_USB < 10 * sizeof bases, "S3 RTC checkpoints fit the alarm byte");
     return bases[stage / 10] | (stage % 10);
 }
 
@@ -91,9 +92,12 @@ static bool rtc_trace_plan(struct s3_rtc_trace *trace, uint8_t salt) {
     if (original_base == trace->wak_base) trace->wak_base = rtc_next_base(trace->wak_base);
     trace->access_base = rtc_next_base(trace->wak_base);
     if (original_base == trace->access_base) trace->access_base = rtc_next_base(trace->access_base);
-    console_printf("s3-rtc: original_second=%x original_minute=%x original_hour=%x tag_base=%x post_tag_base=%x wak_tag_base=%x access_tag_base=%x\n",
+    /* Reuse zero only for the fifth group, which the wake assembly never writes. */
+    trace->gnvs_base = original_base == 0 ? rtc_next_base(trace->access_base) : 0;
+    console_printf("s3-rtc: original_second=%x original_minute=%x original_hour=%x tag_base=%x post_tag_base=%x wak_tag_base=%x access_tag_base=%x gnvs_tag_base=%x\n",
         (uint64_t)trace->second, (uint64_t)trace->minute, (uint64_t)trace->hour, (uint64_t)trace->base,
-        (uint64_t)trace->post_base, (uint64_t)trace->wak_base, (uint64_t)trace->access_base);
+        (uint64_t)trace->post_base, (uint64_t)trace->wak_base, (uint64_t)trace->access_base,
+        (uint64_t)trace->gnvs_base);
     return true;
 }
 
@@ -128,8 +132,8 @@ static bool rtc_trace_restore(struct s3_rtc_trace *trace) {
     if (second != trace->second) {
         uint8_t group = second & 0xf0;
         if ((group != trace->base && group != trace->post_base && group != trace->wak_base &&
-             group != trace->access_base) ||
-            (second & 15u) > 9) return false;
+             group != trace->access_base && group != trace->gnvs_base) ||
+            (second & 15u) > (group == trace->gnvs_base ? S3_RTC_USB % 10 : 9u)) return false;
         rtc_alarm_write_second(trace->second);
         if (rtc_alarm_read(1) != trace->second) return false;
     }
@@ -137,12 +141,12 @@ static bool rtc_trace_restore(struct s3_rtc_trace *trace) {
     return true;
 }
 
-_Static_assert(S3_RTC_WAK_DETAIL + PRO81_WAK_GRAPHICS_LID_ACCESS + 1 == S3_RTC_WAK_RETURN,
+_Static_assert(S3_RTC_WAK_DETAIL + PRO81_WAK_GNVS_TCNT_READ_REFUSED + 1 == S3_RTC_WAK_RETURN,
     "Apple wake checkpoints fit the RTC trace");
 
 static void rtc_trace_apple_wake(enum pro81_wake_checkpoint checkpoint) {
     unsigned stage = S3_RTC_WAK_DETAIL + checkpoint;
-    /* AML can read, write and re-read the same register five times.
+    /* AML can read, write and re-read the same field or register.
      * Keep the exact last access without imposing numeric stage order. */
     if (rtc_trace_replace(&native_rtc_trace, native_rtc_trace.wak_checkpoint, stage))
         native_rtc_trace.wak_checkpoint = stage;
@@ -469,13 +473,18 @@ bool s3_q35_fixture(const struct limine_memmap_response *map) {
     bool access_seen = wak_group_seen && rtc_trace_replace(&rtc, aml_enter, rcba_read) &&
         rtc_trace_replace(&rtc, rcba_read, rcba_write) && rtc_trace_replace(&rtc, rcba_write, rcba_read) &&
         rtc_trace_replace(&rtc, rcba_read, rcba_read);
+    unsigned p80d_read = S3_RTC_WAK_DETAIL + PRO81_WAK_GNVS_P80D_READ;
+    unsigned p80d_write = S3_RTC_WAK_DETAIL + PRO81_WAK_GNVS_P80D_WRITE;
+    bool gnvs_seen = access_seen && rtc_trace_replace(&rtc, rcba_read, p80d_read) &&
+        rtc_trace_replace(&rtc, p80d_read, p80d_write) && rtc_trace_replace(&rtc, p80d_write, p80d_read);
     bool rtc_restored = rtc_trace_restore(&rtc);
     console_printf("s3-fixture: rtc_stack_marker=%u rtc_alarm_restored=%u\n",
         (uint64_t)stage_seen, (uint64_t)rtc_restored);
     console_printf("s3-fixture: rtc_post_group=%u\n", (uint64_t)post_seen);
     console_printf("s3-fixture: rtc_wak_group=%u\n", (uint64_t)wak_group_seen);
     console_printf("s3-fixture: rtc_access_group=%u\n", (uint64_t)access_seen);
-    if (!woke || !stage_seen || !access_seen || !rtc_restored) return false;
+    console_printf("s3-fixture: rtc_gnvs_group=%u\n", (uint64_t)gnvs_seen);
+    if (!woke || !stage_seen || !gnvs_seen || !rtc_restored) return false;
     console_printf("q35-s3-usb: bar_restored=%u\n", (uint64_t)bar_restored);
     return bar_restored;
 }

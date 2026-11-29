@@ -1134,6 +1134,17 @@ The offline flash allocation check passed with 269 files, preserving
 all prior files. The known-good SrvrOS entry was restored, with Ubuntu
 still the default and no one-shot boot armed.
 
+The next MacBook-only diagnostic splits `_WAK(3)` GNVS markers by
+field and access direction. It covers `P80D`, `LIDS`, `PWRS` and
+read-only `OSYS`, plus the GNVS region binding and validated `ASLB`
+address read used for the graphics region. It marks a `TCNT` read
+attempt from `PNOT` as refused under the existing uACPI allowlist.
+The x86 trace and Ubuntu decoder use a fifth BCD group in
+the same inactive seconds alarm byte and retain decoding for earlier
+reports. The exact-stage VM and the pre-sleep and final flash reports
+remain the handoff checks. Integration baseline inspected is
+`origin/main` at `b062ba18` with this unit's draft PR #570.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a

@@ -14,7 +14,7 @@ RTC_AIE_OFF = 0x7002
 RTC_RD_TIME = 0x80247009
 RTC_WKALM_SET = 0x4028700f
 RTC_WKALM_RD = 0x80287010
-STAGES = (
+ACCESS_STAGES = (
     "workspace-retired", "sleep-request", "returned-in-place", "firmware-vector",
     "protected-mode", "long-mode", "kernel-stack", "reference-clock",
     "wall-clock-entered", "wall-clock-returned", "ehci-pci-entered",
@@ -28,9 +28,16 @@ STAGES = (
     "wak-gnvs-access", "wak-post-write", "wak-ec-state-write", "wak-ec-state-readback",
     "wak-ec-read", "wak-graphics-lid-access", "apple-wak-returned", "usb-workspace",
 )
-LEGACY_STAGES = STAGES[:8] + ("apple-wake-method", "usb-workspace")
-POST_STAGES = STAGES[:18] + STAGES[-2:]
-WAK_STAGES = STAGES[:28] + STAGES[-2:]
+STAGES = (
+    *ACCESS_STAGES[:32], "wak-gnvs-map", *ACCESS_STAGES[33:38],
+    "wak-gnvs-aslb-read", "wak-gnvs-osys-read", "wak-gnvs-p80d-read",
+    "wak-gnvs-p80d-write", "wak-gnvs-lids-read", "wak-gnvs-lids-write",
+    "wak-gnvs-pwrs-read", "wak-gnvs-pwrs-write", "wak-gnvs-tcnt-read-refused",
+    *ACCESS_STAGES[-2:],
+)
+LEGACY_STAGES = ACCESS_STAGES[:8] + ("apple-wake-method", "usb-workspace")
+POST_STAGES = ACCESS_STAGES[:18] + ACCESS_STAGES[-2:]
+WAK_STAGES = ACCESS_STAGES[:28] + ACCESS_STAGES[-2:]
 RTC_CONTROL = Path("/proc/driver/rtc")
 WAKEALARM = Path("/sys/class/rtc/rtc0/wakealarm")
 
@@ -95,7 +102,7 @@ def restore_candidate(startup, release, before, after):
         r"^s3-rtc: original_second=(0x[0-9a-f]+) original_minute=(0x[0-9a-f]+) "
         r"original_hour=(0x[0-9a-f]+) tag_base=(0x[0-9a-f]+)"
         r"(?: post_tag_base=(0x[0-9a-f]+)(?: wak_tag_base=(0x[0-9a-f]+)"
-        r"(?: access_tag_base=(0x[0-9a-f]+))?)?)?$", startup, re.M)
+        r"(?: access_tag_base=(0x[0-9a-f]+)(?: gnvs_tag_base=(0x[0-9a-f]+))?)?)?)?$", startup, re.M)
     if not plan or before["enabled"] or before["pending"] or after["enabled"] or after["pending"]:
         return None
     second, minute, hour, base = (int(field, 16) for field in plan.groups()[:4])
@@ -136,8 +143,18 @@ def restore_candidate(startup, release, before, after):
         if access_base != expected_access:
             return None
         bases += (access_base,)
+        names = ACCESS_STAGES
+    if plan[8] is not None:
+        gnvs_base = int(plan[8], 16)
+        expected_gnvs = next_base(access_base) if original_base == 0 else 0
+        if gnvs_base != expected_gnvs:
+            return None
+        bases += (gnvs_base,)
         names = STAGES
-    return names[10 * bases.index(group) + stage] if group in bases else None
+    if group not in bases:
+        return None
+    index = 10 * bases.index(group) + stage
+    return names[index] if index < len(names) else None
 
 
 def main():
