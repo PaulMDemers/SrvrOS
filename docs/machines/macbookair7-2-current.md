@@ -1812,6 +1812,16 @@ requester exclusion and fresh engine/L3 completion on this Air. The
 diagnostic changes alone do not supply those hardware facts. Ubuntu is
 running at 1% volume and no new image is installed or armed.
 
+The next PR 301 checkpoint starts at `f2d8a9ff5`; branch base
+`4016abf0`, integration main `69a88264` and Haswell PR 567 were
+reviewed. Extend the Air's slot 16385 observation across PCI reopening
+to include all three pipes' primary, cursor and sprite registers, the
+VGA/FBC/PSR controls, and the WiDi clock/translation vector. Bind the
+measurements to the existing pinned framebuffer and sealed submission
+ports under the original boot owner. This tests display-side reachability
+after reopening before connecting a writable range. Scope is the optional
+Broadwell boot-page sampler, its collector and the frozen flush recipe.
+
 The guarded store passed all 188 Q35 transfer cases and all 32 takeover
 cases, including loss of the MMIO pin before the first store and during
 rollback. All 409 host transfer cases passed under ASan and UBSan. The host
