@@ -2490,6 +2490,14 @@ build/tests/display-profile-host$(HOST_EXE): tools/test_display_profile.c kernel
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter %.c,$^) -o $@
 
+.PHONY: test-pro81-s3-display
+test-desktop: test-pro81-s3-display
+test-pro81-s3-display: build/tests/pro81-s3-display-host$(HOST_EXE)
+	$<
+build/tests/pro81-s3-display-host$(HOST_EXE): tools/test_pro81_s3_display.c kernel/src/drivers/pro81_s3_display.c kernel/include/srvros/pro81_s3_display.h $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -DSRVROS_PRO81_S3_DISPLAY_HOST_TEST -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter %.c,$^) -o $@
+
 test-core: test-desktop
 test-desktop: build/tests/desktop-host$(HOST_EXE) build/tests/gui-host$(HOST_EXE) build/tests/apple-trackpad-host$(HOST_EXE)
 	build/tests/desktop-host$(HOST_EXE)

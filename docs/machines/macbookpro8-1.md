@@ -1306,6 +1306,13 @@ preserved, and the RTC alarm and known-good Ubuntu/SrvrOS boot path were
 verified. This accepts the PAT restore and isolates the next display
 work to native scanout recovery before desktop input acceptance.
 
+The next trial is scoped to the firmware's 1280 × 800 LVDS mode on
+this MacBookPro8,1. It touches the native display restore and existing
+desktop S3 trial on `b062ba18` (draft PR #570). The restore depends on
+the matching Apple GPU and PCH, the captured pipe A mode and a retained
+GGTT framebuffer mapping. Ubuntu i915 confirms LVDS-1 uses pipe A, with
+pipe B and external connectors inactive. No sibling platform is in scope.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a
