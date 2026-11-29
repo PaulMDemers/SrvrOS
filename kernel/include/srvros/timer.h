@@ -17,6 +17,8 @@ bool timer_delay_us(uint64_t delay);
 void timer_init(uint64_t frequency_hz);
 void timer_handle_tick(void);
 uint64_t timer_ticks(void);
+/* ACPI PM timestamp at delivery of the requested tick, or zero if unavailable. */
+uint64_t timer_tick_reference_us(uint64_t tick);
 void timer_wait_ticks(uint64_t ticks);
 bool timer_wait_ticks_bounded(uint64_t ticks, uint64_t spin_limit);
 

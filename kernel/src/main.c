@@ -273,9 +273,9 @@ static bool cmdline_tokens_unique(const char *text) {
     return true;
 }
 
-/* Six fixed tokens are checked by the caller. The two remaining tokens
+/* The fixed tokens are checked by the caller. The two remaining tokens
  * identify the release and evidence volume. Any extra option refuses admission. */
-static bool hsw_probe_identity(const char *text) {
+static bool hsw_probe_identity(const char *text, unsigned expected) {
     static const struct { const char *prefix; unsigned digits; } identity[] = {
         {"srvros.workspace-volume=", 8}, {"srvros.desktop-release=", 16},
     };
@@ -295,7 +295,7 @@ static bool hsw_probe_identity(const char *text) {
         }
         p = end;
     }
-    return tokens == 8 && found == 3;
+    return tokens == expected && found == 3;
 }
 
 
@@ -776,6 +776,73 @@ static void persist_bootlog(void) {
 }
 
 static bool idle_capture_due(void *arg) { return timer_ticks()>=*(uint64_t *)arg; }
+
+#ifdef SRVROS_AP_PROBE
+static bool hsw_vblank_wait_tick(uint64_t target) {
+    static struct scheduler_wait_queue wait;
+    return scheduler_wait_timeout(&wait, idle_capture_due, &target, target) && timer_ticks() >= target;
+}
+
+static bool hsw_vblank_wake(unsigned phase) {
+    uint64_t low = UINT64_MAX, high = 0;
+    unsigned samples = 0, missed = 0;
+    for (unsigned i = 0; i < 8; i++) {
+        uint64_t target = timer_ticks() + 1;
+        if (!hsw_vblank_wait_tick(target)) break;
+        uint64_t now = timer_monotonic_us(), tick = timer_tick_reference_us(target);
+        if (!tick || tick > now) {
+            missed++;
+            continue;
+        }
+        uint64_t delay = now - tick;
+        if (delay < low) low = delay;
+        if (delay > high) high = delay;
+        samples++;
+    }
+    console_printf("hsw-vblank-wake: phase=%u samples=%u missed=%u min_us=%u max_us=%u\n",
+                   (uint64_t)phase, (uint64_t)samples, (uint64_t)missed, samples ? low : 0, high);
+    return samples && samples + missed == 8;
+}
+
+static bool hsw_vblank_capture(void) {
+    if (!platform_haswell_vblank_prepare()) return false;
+    console_write("hsw-vblank-progress: measuring the inherited Pipe A timing, then running the desktop scroll smoke\n");
+    bool timing = platform_haswell_vblank_measure(0);
+    bool wakes = hsw_vblank_wake(0);
+    uint64_t deadline = timer_ticks() + 600;
+    int64_t child = process_spawn_background_elf_args_quiet("/fat/bin/deskd", "--scroll-smoke");
+    if (child <= 0) {
+        console_write("hsw-vblank-desktop: state=spawn-failed active=0 status=0\n");
+        return false;
+    }
+    uint64_t pid = (uint64_t)child, status = 0;
+    unsigned active = 0;
+    while (!console_framebuffer_muted_by(pid) && !process_exit_status(pid, &status) &&
+           timer_ticks() < deadline) {
+        if (!hsw_vblank_wait_tick(timer_ticks() + 1)) break;
+    }
+    uint64_t visible = timer_ticks();
+    for (unsigned phase = 1; phase <= 2; phase++) {
+        uint64_t target = visible + (phase == 1 ? 1 : 75);
+        if (target >= deadline || !hsw_vblank_wait_tick(target) || !console_framebuffer_muted_by(pid)) break;
+        bool measured = platform_haswell_vblank_measure(phase);
+        bool woke = hsw_vblank_wake(phase);
+        if (!console_framebuffer_muted_by(pid)) break;
+        active++;
+        timing = timing && measured;
+        wakes = wakes && woke;
+    }
+    while (!process_exit_status(pid, &status) && timer_ticks() < deadline) {
+        if (!hsw_vblank_wait_tick(timer_ticks() + 1)) break;
+    }
+    bool exited = process_exit_status(pid, &status);
+    if (!exited) (void)process_kill_pid(pid);
+    console_printf("hsw-vblank-desktop: state=%s active=%u status=%u\n",
+                   exited && !console_framebuffer_muted_by(pid) ? "exited" : "incomplete",
+                   (uint64_t)active, status);
+    return timing && wakes && active == 2 && exited && !status && !console_framebuffer_muted_by(pid);
+}
+#endif
 
 struct wifi_desktop_capture { int64_t pid; bool reconnect,reattach,replug,active_remove; };
 static bool wifi_desktop_launch(void *context) {
@@ -1543,6 +1610,7 @@ void kmain(void) {
     bool hsw_candidate = hsw_isolated && cmdline_has_token(cmdline,"srvros.hsw-candidate=read-only");
     bool hsw_survey = hsw_isolated && cmdline_has_token(cmdline,"srvros.hsw-survey=read-only");
     bool hsw_sweep = hsw_isolated && cmdline_has_token(cmdline,"srvros.hsw-sweep=read-only");
+
     bool hsw_ownership = hsw_isolated && cmdline_has_token(cmdline,"srvros.hsw-ownership=read-only");
     bool hsw_requester_hold = cmdline_has_token(cmdline,"srvros.hsw-ownership=requester-hold");
     bool hsw_engine_prereqs = hsw_isolated && cmdline_has_token(cmdline,"srvros.hsw-engine-prereqs=read-only");
@@ -1554,7 +1622,7 @@ void kmain(void) {
     bool hsw_exclusion_audit = hsw_handoff_audit || cmdline_has_token(cmdline,"srvros.hsw-forcewake=exclusion-audit");
     bool hsw_engine_drain = hsw_exclusion_audit || cmdline_has_token(cmdline,"srvros.hsw-forcewake=engine-drain");
     bool hsw_forcewake_requested = hsw_engine_drain || cmdline_has_token(cmdline,"srvros.hsw-forcewake=acquire-release");
-    bool hsw_forcewake = hsw_forcewake_requested && hsw_isolated && hsw_probe_identity(cmdline);
+    bool hsw_forcewake = hsw_forcewake_requested && hsw_isolated && hsw_probe_identity(cmdline, 8);
     bool hsw_preinit = hsw_candidate || hsw_survey || hsw_sweep || hsw_ownership ||
                        hsw_engine_prereqs || hsw_forcewake_requested || hsw_requester_hold;
     bool init_ready = false;
@@ -1928,23 +1996,29 @@ void kmain(void) {
         }
         if(automatic_hsw && started && (init_ready || hsw_preinit) && timer_running) {
 #ifdef SRVROS_AP_PROBE
-            enum hsw_range_trial range=hsw_forcewake ? (hsw_completion_page ? HSW_RANGE_COMPLETION_PAGE :
-                                       hsw_blitter_provider ? HSW_RANGE_BLITTER_PROVIDER :
-                                       hsw_engine_hold ? HSW_RANGE_ENGINE_HOLD :
-                                       hsw_reset_free_audit ? HSW_RANGE_RESET_FREE_AUDIT :
-                                       hsw_handoff_audit ? HSW_RANGE_HANDOFF_AUDIT :
-                                       hsw_exclusion_audit ? HSW_RANGE_EXCLUSION_AUDIT :
-                                       hsw_engine_drain ? HSW_RANGE_ENGINE_DRAIN : HSW_RANGE_FORCEWAKE) :
-                                       hsw_engine_prereqs ? HSW_RANGE_ENGINE_PREREQS :
-                                       hsw_requester_hold ? HSW_RANGE_REQUESTER_HOLD :
-                                       hsw_ownership ? HSW_RANGE_OWNERSHIP : hsw_sweep ? HSW_RANGE_SWEEP :
-                                       hsw_survey ? HSW_RANGE_SURVEY : HSW_RANGE_NONE;
-            sampled=(!hsw_forcewake_requested || hsw_forcewake) &&
-                (!hsw_requester_hold || (hsw_isolated && hsw_probe_identity(cmdline))) &&
-                hsw_candidate+hsw_survey+hsw_sweep+hsw_ownership+hsw_engine_prereqs+hsw_forcewake+hsw_requester_hold<=1 &&
-                platform_haswell_backing_run(cmdline_has_token(cmdline,"srvros.hsw-cpu-control=read-only"),cmdline_has_token(cmdline,"srvros.hsw-fences=linux-model-32"),hsw_candidate,
-                hsw_preinit && cmdline_has_token(cmdline,"srvros.hsw-access=read-only"),
-                hsw_preinit && cmdline_has_token(cmdline,"srvros.hsw-boot-slot=read-only"),range);
+            if (cmdline_has_token(cmdline,"srvros.hsw-vblank=read-only")) {
+                sampled = cmdline_tokens_unique(cmdline) && hsw_probe_identity(cmdline, 6) &&
+                    cmdline_has_token(cmdline,"srvros.storage=ram") && return_on_failure &&
+                    !hsw_preinit && hsw_vblank_capture();
+            } else {
+                enum hsw_range_trial range=hsw_forcewake ? (hsw_completion_page ? HSW_RANGE_COMPLETION_PAGE :
+                                           hsw_blitter_provider ? HSW_RANGE_BLITTER_PROVIDER :
+                                           hsw_engine_hold ? HSW_RANGE_ENGINE_HOLD :
+                                           hsw_reset_free_audit ? HSW_RANGE_RESET_FREE_AUDIT :
+                                           hsw_handoff_audit ? HSW_RANGE_HANDOFF_AUDIT :
+                                           hsw_exclusion_audit ? HSW_RANGE_EXCLUSION_AUDIT :
+                                           hsw_engine_drain ? HSW_RANGE_ENGINE_DRAIN : HSW_RANGE_FORCEWAKE) :
+                                           hsw_engine_prereqs ? HSW_RANGE_ENGINE_PREREQS :
+                                           hsw_requester_hold ? HSW_RANGE_REQUESTER_HOLD :
+                                           hsw_ownership ? HSW_RANGE_OWNERSHIP : hsw_sweep ? HSW_RANGE_SWEEP :
+                                           hsw_survey ? HSW_RANGE_SURVEY : HSW_RANGE_NONE;
+                sampled=(!hsw_forcewake_requested || hsw_forcewake) &&
+                    (!hsw_requester_hold || (hsw_isolated && hsw_probe_identity(cmdline, 8))) &&
+                    hsw_candidate+hsw_survey+hsw_sweep+hsw_ownership+hsw_engine_prereqs+hsw_forcewake+hsw_requester_hold<=1 &&
+                    platform_haswell_backing_run(cmdline_has_token(cmdline,"srvros.hsw-cpu-control=read-only"),cmdline_has_token(cmdline,"srvros.hsw-fences=linux-model-32"),hsw_candidate,
+                    hsw_preinit && cmdline_has_token(cmdline,"srvros.hsw-access=read-only"),
+                    hsw_preinit && cmdline_has_token(cmdline,"srvros.hsw-boot-slot=read-only"),range);
+            }
 #else
             console_write("hsw-backing: ordinary-kernel refused\n");sampled=false;
 #endif
@@ -2024,6 +2098,8 @@ void kmain(void) {
             }
         }
         bool return_safe=(!wifi_desktop_trial && !cmdline_has_token(cmdline,"srvros.wifi-nop5=1") && !cmdline_has_token(cmdline,"srvros.wifi-stream5=1")) || unmounted || !workspace_active();
+        if (cmdline_has_token(cmdline,"srvros.hsw-vblank=read-only") && workspace_active() && !unmounted)
+            return_safe = false;
         if(return_safe && (return_on_failure || (saved && (sampled || automatic_load) && unmounted))) {
             console_write("laptop-capture: returning to Ubuntu through normal firmware/GRUB boot\n");
             if(reconnect_journal) {

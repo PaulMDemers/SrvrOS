@@ -479,6 +479,22 @@ static void reset_free_tests(void) {
 
 int main(int argc,char **argv) {
 
+ if (argc == 2 && !strcmp(argv[1], "vblank")) {
+  setup_adapter();
+  test_ticks = 100;
+  test_vblank = 1;
+  assert(hsw_vblank_mode_read(&hsw_vblank_mode));
+  assert(hsw_vblank_mode.total == 800 && hsw_vblank_mode.blank_start == 768 &&
+         hsw_vblank_mode.blank_end == 800);
+  assert(platform_haswell_vblank_measure(0));
+  test_vblank = 2;
+  assert(!platform_haswell_vblank_measure(1));
+  test_vblank = 3;
+  assert(!platform_haswell_vblank_measure(2));
+  assert(!hsw_vmm_maps && !forcewake_stores && !candidate_ptes);
+  puts("hsw-vblank: PASS read allowlist, wrapped frame count, frozen counter and route refusal");
+  return 0;
+ }
  if(argc==2 && !strcmp(argv[1],"completion-page")) {
   handoff_setup();
   extern void test_hsw_completion_page(const struct hwb_result *);

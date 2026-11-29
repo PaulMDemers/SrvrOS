@@ -932,6 +932,23 @@ class InstallTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             boot.stage(haswell_efi_exclusion=True)
 
+    def test_haswell_vblank_profile_keeps_display_writes_disabled(self):
+        release = "0123456789abcdef"
+        version = "ram-usb-v26-hsw-laptop-probe-6ada85bb-auto-return"
+        config = boot.limine_config(release, version)
+        cmdline = next(line.split(":", 1)[1].split() for line in config.splitlines()
+                       if line.strip().startswith("cmdline:"))
+        self.assertEqual(cmdline, ["srvros.storage=ram", "srvros.workspace-volume=6ada85bb",
+                                   f"srvros.desktop-release={release}", "srvros.capture=haswell-backing",
+                                   "srvros.hsw-vblank=read-only", "srvros.capture-failure=reboot"])
+        self.assertIn(boot.HSW_EFI_FILE, boot.payload_files(version))
+        with self.assertRaises(ValueError):
+            boot.limine_config(release, version.removesuffix("-auto-return"))
+        with self.assertRaises(ValueError):
+            boot.stage(haswell_vblank=True)
+        with self.assertRaises(ValueError):
+            boot.stage(laptop_probe_volume="6ada85bb", haswell_vblank=True, haswell_forcewake=True)
+
     def payload(self, version, config_version=boot.CONFIG_VERSION):
         hashes = {name: hashlib.sha256((name + version).encode()).hexdigest()
                   for name in boot.FILES if not name.endswith("limine.conf")}

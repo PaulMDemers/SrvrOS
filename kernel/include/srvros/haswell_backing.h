@@ -50,6 +50,8 @@ enum hsw_range_trial {HSW_RANGE_NONE, HSW_RANGE_SURVEY, HSW_RANGE_SWEEP, HSW_RAN
                       HSW_RANGE_COMPLETION_PAGE};
 bool platform_haswell_backing_run(bool cpu_control,bool linux_fences,bool candidate_slot,bool access,
                                  bool boot_slot,enum hsw_range_trial range);
+bool platform_haswell_vblank_prepare(void);
+bool platform_haswell_vblank_measure(unsigned phase);
 /* Only the isolated VT-d audit calls these. No requester mutations. */
 bool platform_haswell_live_requester(void);
 bool platform_haswell_live_slot(bool sampler_saved);

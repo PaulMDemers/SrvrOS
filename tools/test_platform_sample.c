@@ -17,6 +17,7 @@ static unsigned well_reads,map_calls,map_failure;
 static uint64_t occupied;
 static uint32_t well_value;
 static bool test_candidate;
+static unsigned test_vblank;
 static unsigned candidate_frames, candidate_ptes;
 static unsigned survey_reads, survey_route_drop_at;
 static bool survey_drift, survey_ones;
@@ -66,6 +67,21 @@ static uint32_t platform_test_well_read(unsigned off) {
     assert(off==0x400+4*(well_reads%4));well_reads++;return well_drop_at && well_reads>=well_drop_at?0:well_value;
 }
 static uint32_t platform_test_resource_read(unsigned off) {
+    if (test_vblank) {
+        switch (off) {
+        case 0x6f00c: return (799u << 16) | 767u;
+        case 0x6f010: return (799u << 16) | 767u;
+        case 0x6f400: return test_vblank == 3 ? 0x82205000 : 0x82200000;
+        case 0x70040: return test_vblank == 2 ? 100 : (uint32_t)(UINT32_MAX - 1 + test_ticks / 16667);
+        case 0x70000: return (uint32_t)(test_ticks % 16667 * 800 / 16667);
+        case 0x7f008: return 0xc0000018;
+        case 0x70180: return 0x98004400;
+        case 0x70188: return 5632;
+        case 0x6001c: return (1365u << 16) | 767u;
+        case 0x70184: case 0x7019c: case 0x701a4: case 0x701ac: return 0;
+        default: assert(!"unexpected vblank register");
+        }
+    }
     if(test_candidate) {
         switch(off) {
         case 0x70040: return candidate_frozen ? 90 : (uint32_t)(UINT32_MAX + candidate_frames++);
@@ -160,6 +176,7 @@ uint32_t pci_read_config32(const struct pci_device *p,uint8_t offset) {
     assert((p==gpu || p==pch_device || p==hda_device) && !(offset&3));return p==gpu?pci_config[offset/4]:p==pch_device?pch_config[offset/4]:hda_config[offset/4];
 }
 uint64_t timer_monotonic_us(void) {
+    if (test_vblank) return test_ticks += 8;
     if(test_forcewake && forcewake_clock_fault && forcewake_stores==1)return 0;
     if(test_engine_drain && forcewake_stores==1 && drain_reads==20 && hsw_engine_drain.samples==1) {
         if(drain_gap_stall) {

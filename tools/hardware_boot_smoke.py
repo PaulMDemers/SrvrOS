@@ -341,7 +341,8 @@ def main():
         assert not any(t in config for t in ("srvros.wifi-join5=1","srvros.wifi-eapol5=1","srvros.wifi-wpa5=1","srvros.wifi-data5=1","srvros.wifi-provider5=1","srvros.wifi-reuse5=1"))
 
     hfw_capture=bool(probe and manifest["config_version"].startswith(HFW_PROFILES))
-    hsw_capture=bool(probe and manifest["config_version"].startswith(("ram-usb-v1-hsw-","ram-usb-v2-hsw-","ram-usb-v3-hsw-","ram-usb-v4-hsw-","ram-usb-v5-hsw-","ram-usb-v6-hsw-","ram-usb-v7-hsw-","ram-usb-v8-hsw-","ram-usb-v9-hsw-","ram-usb-v10-hsw-","ram-usb-v11-hsw-","ram-usb-v12-hsw-","ram-usb-v13-hsw-","ram-usb-v14-hsw-","ram-usb-v15-hsw-","ram-usb-v16-hsw-","ram-usb-v17-hsw-","ram-usb-v18-hsw-","ram-usb-v19-hsw-",*boot.HSW_EFI_PROFILES)))
+    hsw_vblank = bool(probe and manifest["config_version"].startswith(boot.HSW_VBLANK_PROFILE))
+    hsw_capture=hsw_vblank or bool(probe and manifest["config_version"].startswith(("ram-usb-v1-hsw-","ram-usb-v2-hsw-","ram-usb-v3-hsw-","ram-usb-v4-hsw-","ram-usb-v5-hsw-","ram-usb-v6-hsw-","ram-usb-v7-hsw-","ram-usb-v8-hsw-","ram-usb-v9-hsw-","ram-usb-v10-hsw-","ram-usb-v11-hsw-","ram-usb-v12-hsw-","ram-usb-v13-hsw-","ram-usb-v14-hsw-","ram-usb-v15-hsw-","ram-usb-v16-hsw-","ram-usb-v17-hsw-","ram-usb-v18-hsw-","ram-usb-v19-hsw-",*boot.HSW_EFI_PROFILES)))
     ap_capture=bool(probe and manifest["config_version"].startswith("ram-usb-v1-ap-owner-"))
     coord_capture=bool(probe and manifest["config_version"].startswith(("ram-usb-v1-ap-c3-","ram-usb-v1-ap-package-","ram-usb-v1-ap-platform-")))
     if args.ap_c3_sim and not coord_capture: parser.error("C3 simulation requires coordinated diagnostic stage")
@@ -355,7 +356,7 @@ def main():
     storage_wait_capture=bool(probe and manifest["config_version"].startswith("ram-usb-v1-storage-wait-"))
     desktop_idle_capture=bool(probe and manifest["config_version"].startswith(("ram-usb-v25-laptop-probe-","ram-usb-v26-laptop-probe-")))
     battery_preflight=bool(probe and manifest["config_version"].startswith("ram-usb-v60-"))
-    power_telemetry=bool(probe and manifest["config_version"].startswith(("ram-usb-v26-","ram-usb-v35-","ram-usb-v1-mwait-")))
+    power_telemetry=bool(probe and manifest["config_version"].startswith(("ram-usb-v26-laptop-probe-","ram-usb-v35-","ram-usb-v1-mwait-")))
     if args.probe_network and not (desktop_idle_capture and power_telemetry):
         parser.error("--probe-network requires the v26 desktop idle/power stage")
     auto_return=manifest["config_version"].endswith("-auto-return")
@@ -389,7 +390,7 @@ def main():
         parser.error("EFI fixtures require the current Haswell EFI trial profile")
     if hsw_efi:
         from hardware_haswell_efi import decode, seed, ESP_NAME
-        efi_version = next(version for version, prefix in enumerate(boot.HSW_EFI_PROFILES, 1)
+        efi_version = 6 if hsw_vblank else next(version for version, prefix in enumerate(boot.HSW_EFI_PROFILES, 1)
                            if manifest["config_version"].startswith(prefix))
         efi_nonce = "8b7a6258ce133ed54ea6b081fca8c759"
         efi_case = "failure" if efi_failure else "dense" if efi_dense else "no-usb" if args.probe_missing_workspace else "usb"
@@ -613,6 +614,8 @@ def main():
                             time.sleep(2)
                             assert process.poll() is None and "laptop-capture: returning" not in text
                         assert "laptop-capture: saved=NO unmounted=NO" in text
+                        if hsw_vblank:
+                            assert "hsw-vblank:" not in text and "hsw-vblank-progress:" not in text
                         if manifest['config_version'].startswith('ram-usb-v15-hsw-'):
                             assert 'hsw-ownership-progress:' not in text and 'hsw-requester-hold:' not in text
                         if manifest['config_version'].startswith(('ram-usb-v16-hsw-', 'ram-usb-v17-hsw-', 'ram-usb-v18-hsw-', 'ram-usb-v19-hsw-', *boot.HSW_EFI_PROFILES)):
@@ -807,7 +810,14 @@ def main():
                             assert 'hsw-cache-progress: read-only Air6,1 CPU/cache and page-table RAM' in exit_log
                         else:
                             assert 'hsw-firmware-progress: exact Air6,1' in exit_log
-                    if hsw_capture:
+                    if hsw_vblank:
+                        from hardware_haswell_vblank import vblank_result
+                        exit_log = stored.read(folder+"/exit.log").decode()
+                        assert "init: startup complete" in text and "init: startup failed" not in text
+                        assert vblank_result(exit_log) == {"status": "REFUSED"}
+                        assert "hsw-vblank-progress:" not in text and "deskd: display" not in text
+                        assert "laptop-capture: completed=NO" in exit_log
+                    if hsw_capture and not hsw_vblank:
                         exit_log=stored.read(folder+"/exit.log").decode()
                         from hardware_haswell_backing import backing_result
                         result=backing_result(exit_log)
@@ -1033,7 +1043,7 @@ def main():
                     (logs/"hardware-grub-result.json").write_text(json.dumps({
                         "status":"PASS","release":release,"manifest_sha256":boot.digest(source/"manifest.json"),
                         "battery_home_work":battery_home_work,"battery_home_transitions":battery_home_transitions,"battery_home_desktop":battery_home_desktop,"battery_home_session":battery_home_session,"battery_home":battery_home,"battery_smbus_files":battery_smbus_files,"battery_smbus":battery_smbus,"battery_smbus_transitions":battery_smbus_transitions,"battery_query":battery_query,"battery_controls":battery_controls,"battery_app_files":battery_app_files,"battery_load":battery_load,"battery_text":battery_text,"battery_desktop":battery_desktop,"battery_capture":battery_capture,"battery_transitions":battery_transitions,"battery_service":battery_service,"battery_filesystem":battery_filesystem,"return_on_failure":auto_return,"battery_outcome":"expected platform refusal" if battery_capture else "not requested",
-                        "haswell_firmware_capture":hfw_capture,"haswell_backing_capture":hsw_capture,"haswell_efi_inventory":hsw_efi,"haswell_efi_failure_fixture":efi_failure,"haswell_efi_dense_fixture":efi_dense,"ap_c3_sim":args.ap_c3_sim,"coord_capture":coord_capture,"ap_capture":ap_capture,"ap_cpus":args.ap_cpus if (hfw_capture or hsw_capture or ap_capture or coord_capture) else None,"ap_inject":args.ap_inject,"probe":True,"audio_listen":audio_listen,"posix_capture":posix_capture,"probe_network":args.probe_network,"storage_only_capture":storage_only_capture,"storage_wait_capture":storage_wait_capture,"wifi_capture":wifi_capture,"wifi_nop5":wifi_nop5,"wifi_stream5":wifi_stream5,"wifi_stream5_dhcp":wifi_stream5_dhcp,"wifi_http5":wifi_http5,"wifi_reconnect5":wifi_reconnect5,"wifi_early5":wifi_early5,"wifi_calibration":wifi_calibration,"wifi_firmware":wifi_firmware,"wifi_outcome":"expected absent radio" if wifi_capture else "not requested","battery_preflight":battery_preflight,"preflight_outcome":"expected identity refusal" if battery_preflight else "not requested","cpu_load_capture":cpu_load_capture,"load_result":"refused in VM" if cpu_load_capture else "not requested","power_telemetry":power_telemetry,"power_measurement":"unavailable in VM" if power_telemetry else "not requested","desktop_idle_capture":desktop_idle_capture,"idle_capture":idle_capture,"aml_capture":aml_capture,"saved":True,"unmounted":True,
+                        "haswell_firmware_capture":hfw_capture,"haswell_backing_capture":hsw_capture and not hsw_vblank,"haswell_vblank":hsw_vblank,"haswell_efi_inventory":hsw_efi,"haswell_efi_failure_fixture":efi_failure,"haswell_efi_dense_fixture":efi_dense,"ap_c3_sim":args.ap_c3_sim,"coord_capture":coord_capture,"ap_capture":ap_capture,"ap_cpus":args.ap_cpus if (hfw_capture or hsw_capture or ap_capture or coord_capture) else None,"ap_inject":args.ap_inject,"probe":True,"audio_listen":audio_listen,"posix_capture":posix_capture,"probe_network":args.probe_network,"storage_only_capture":storage_only_capture,"storage_wait_capture":storage_wait_capture,"wifi_capture":wifi_capture,"wifi_nop5":wifi_nop5,"wifi_stream5":wifi_stream5,"wifi_stream5_dhcp":wifi_stream5_dhcp,"wifi_http5":wifi_http5,"wifi_reconnect5":wifi_reconnect5,"wifi_early5":wifi_early5,"wifi_calibration":wifi_calibration,"wifi_firmware":wifi_firmware,"wifi_outcome":"expected absent radio" if wifi_capture else "not requested","battery_preflight":battery_preflight,"preflight_outcome":"expected identity refusal" if battery_preflight else "not requested","cpu_load_capture":cpu_load_capture,"load_result":"refused in VM" if cpu_load_capture else "not requested","power_telemetry":power_telemetry,"power_measurement":"unavailable in VM" if power_telemetry else "not requested","desktop_idle_capture":desktop_idle_capture,"idle_capture":idle_capture,"aml_capture":aml_capture,"saved":True,"unmounted":True,
                         "keyboard_capture":keyboard_capture,"keyboard_expected_failure":keyboard_negative,"workspace_table":args.workspace_table,"physical_acceptance":"pending"},indent=2)+"\n")
                     (logs/"laptop-capture.exfat").write_bytes(volume.read_bytes())
                     print(f"laptop-probe-smoke: PASS ({release}); diagnostics saved, offline file bytes verified, clean exFAT; " + (("native battery refused in VM and returned" if auto_return else "native battery refused in VM and halted") if battery_capture else "held Wi-Fi failure" if wifi_firmware and not auto_return else "automatic reset"))

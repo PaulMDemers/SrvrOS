@@ -10,6 +10,7 @@
 #define PIT_COMMAND 0x43
 
 volatile uint64_t timer_irq_ticks;
+static volatile uint64_t tick_reference_us;
 static uint64_t configured_frequency;
 
 void timer_init(uint64_t frequency_hz) {
@@ -38,11 +39,21 @@ void timer_init(uint64_t frequency_hz) {
 void timer_handle_tick(void) {
     timer_irq_ticks++;
     /* Sample the 24-bit reference at 100 Hz to extend its wrap monotonically. */
-    if (timer_reference_ready()) latency_tick(timer_monotonic_us());
+    if (timer_reference_ready()) {
+        uint64_t now = timer_monotonic_us();
+        tick_reference_us = now;
+        latency_tick(now);
+    }
 }
 
 uint64_t timer_ticks(void) {
     return timer_irq_ticks;
+}
+
+uint64_t timer_tick_reference_us(uint64_t tick) {
+    if (timer_irq_ticks != tick) return 0;
+    uint64_t stamp = tick_reference_us;
+    return timer_irq_ticks == tick ? stamp : 0;
 }
 
 void timer_wait_ticks(uint64_t wait_ticks) {

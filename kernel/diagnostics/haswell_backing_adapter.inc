@@ -271,16 +271,7 @@ static void hsw_backing_refusal(bool candidate_slot, bool access, bool boot_slot
  (void)hsw_range_run(range,false);
 }
 
-static bool hsw_backing_run(bool cpu_control,bool linux_fences,bool candidate_slot,bool access,
-                            bool boot_slot,enum hsw_range_trial range) {
- hsw_cpu_control=cpu_control;hsw_linux_fences=linux_fences;
- hsw_forcewake_backing=range==HSW_RANGE_FORCEWAKE || range==HSW_RANGE_ENGINE_DRAIN ||
-                       range==HSW_RANGE_EXCLUSION_AUDIT || range==HSW_RANGE_HANDOFF_AUDIT ||
-                       range==HSW_RANGE_REQUESTER_HOLD || range==HSW_RANGE_RESET_FREE_AUDIT ||
-                       range==HSW_RANGE_ENGINE_HOLD || range==HSW_RANGE_BLITTER_PROVIDER ||
-                       range==HSW_RANGE_COMPLETION_PAGE;
- hsw_result=(struct hwb_result){.status=2,.version=linux_fences?3:cpu_control?2:1,.fences=linux_fences?32:HWB_FENCES};
- console_write("hsw-backing-progress: exact Air6,1 read-only identity/config preflight\n");
+static bool hsw_bind(void) {
  const struct pci_device *candidate=NULL;
  for(uint64_t i=0;i<pci_device_count();i++) {
   const struct pci_device *p=pci_device_at(i);
@@ -291,11 +282,26 @@ static bool hsw_backing_run(bool cpu_control,bool linux_fences,bool candidate_sl
  uint64_t base;
  if(!candidate || !hsw_host || !timer_reference_ready() ||
     !package_graphics_bar(pci_read_config32(candidate,0x10),pci_read_config32(candidate,0x14),pci_read_config16(candidate,4),&base) ||
-    !hsw_safe_range(base,0x400000,false)) {hsw_backing_refusal(candidate_slot,access,boot_slot,range);return false;}
+    !hsw_safe_range(base,0x400000,false)) return false;
  gpu=candidate;gpu_base=base;
- if(!hsw_config_valid()){hsw_backing_refusal(candidate_slot,access,boot_slot,range);return false;}
+ if(!hsw_config_valid())return false;
  mapped=graphics_bind();hsw_firmware=mapped;
- if(!mapped){hsw_backing_refusal(candidate_slot,access,boot_slot,range);return false;}
+ return mapped;
+}
+
+#include "haswell_vblank.inc"
+
+static bool hsw_backing_run(bool cpu_control,bool linux_fences,bool candidate_slot,bool access,
+                            bool boot_slot,enum hsw_range_trial range) {
+ hsw_cpu_control=cpu_control;hsw_linux_fences=linux_fences;
+ hsw_forcewake_backing=range==HSW_RANGE_FORCEWAKE || range==HSW_RANGE_ENGINE_DRAIN ||
+                       range==HSW_RANGE_EXCLUSION_AUDIT || range==HSW_RANGE_HANDOFF_AUDIT ||
+                       range==HSW_RANGE_REQUESTER_HOLD || range==HSW_RANGE_RESET_FREE_AUDIT ||
+                       range==HSW_RANGE_ENGINE_HOLD || range==HSW_RANGE_BLITTER_PROVIDER ||
+                       range==HSW_RANGE_COMPLETION_PAGE;
+ hsw_result=(struct hwb_result){.status=2,.version=linux_fences?3:cpu_control?2:1,.fences=linux_fences?32:HWB_FENCES};
+ console_write("hsw-backing-progress: exact Air6,1 read-only identity/config preflight\n");
+ if(!hsw_bind()){hsw_backing_refusal(candidate_slot,access,boot_slot,range);return false;}
  bool captured=hsw_capture_bound();
  if(range!=HSW_RANGE_NONE)return hsw_range_run(range,captured);
  if(!candidate_slot)return captured;

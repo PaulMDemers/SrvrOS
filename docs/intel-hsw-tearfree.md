@@ -1553,3 +1553,35 @@ translations retain both pins. The modeled translation and reader checks
 exercise ordering and failure handling. Native firmware exclusion and
 requester retirement still gate any hardware write.
 [Air7,2 transfer contract](https://github.com/PaulMDemers/SrvrOS/blob/6f49f39848856efb457514e6bba990a91fe0a13c/docs/scanout-transfer.md)
+
+##### Bounded Pipe A timing probe
+
+The separate v26 profile reuses the v6 EFI inventory and panel samples.
+It requires the exact Air6,1 identity and active inherited eDP/primary A
+route. The kernel checks the eDP transcoder's vertical total and blank
+registers, pairs Pipe A's scanline with its frame counter and timestamps
+each edge on the ACPI PM clock. It refuses changed timing or scanout at the
+pass boundaries. It discards a sample when the frame changes during the
+read or the Haswell scanline counter returns a transient zero. Gaps over
+250 µs cannot support a paired edge. Each pass requires three complete
+frame and blank intervals, within 100 ms and 65,536 reads of the sample
+triplet. The receipt carries interval bounds and the worst sample gap.
+[Linux i915 Haswell scanline reference](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/display/intel_vblank.c#L223-L283)
+
+After an idle baseline the probe runs the existing desktop scroll smoke
+and repeats the checks twice while the desktop process owns the
+console framebuffer. The desktop uses its ordinary drawing path. The
+probe itself issues no GPU writes, forcewake requests or GGTT reads.
+It uses only existing read-only MMIO aliases. Eight scheduler waits per
+phase report the delay from the delivered timer tick to the measurement
+thread's resume. Missed target ticks remain visible as misses. The clock
+starts at timer interrupt delivery, and the resulting wake numbers do
+not measure vblank-interrupt latency or an end-to-end pixel copy.
+The guest saves the result, unmounts the USB and returns to Ubuntu.
+
+Stage with `--laptop-probe-volume UUID --haswell-vblank` after building the
+AP probe kernel, EFI helper and the init, sh, deskd and deskclient ELFs.
+The stage packs only those executables and a no-op init script. Native
+acceptance requires the same run's EFI panel receipt and the matching
+complete USB log. The test supplies timing evidence for a later bounded
+copy experiment. Page flips and firmware exclusion remain separate.
