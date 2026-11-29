@@ -613,6 +613,15 @@ class FlushAcknowledgements(unittest.TestCase):
             forged = acknowledged.replace(pulse_row, pulse_row.replace(data, base64.b64encode(raw).decode()))
             with self.subTest(widi_word=offset), self.assertRaises(ValueError):
                 bootstrap_result(forged)
+        for offset, value in ((0, 1 << 8), (13, 1 << 14), (2, 1 << 7), (15, 1 << 11)):
+            raw = bytearray(base64.b64decode(data))
+            original = int.from_bytes(raw[4 * offset:4 * offset + 4], 'little')
+            raw[4 * offset:4 * offset + 4] = (original | value).to_bytes(4, 'little')
+            forged = acknowledged.replace(pulse_row, pulse_row.replace(data, base64.b64encode(raw).decode()))
+            with self.subTest(reset_word=offset), self.assertRaises(ValueError):
+                bootstrap_result(forged)
+        historical = acknowledged.replace('intel-park: v=11 ', 'intel-park: v=10 ')
+        self.assertTrue(bootstrap_result(historical)['flush']['park']['powered_block_observed'])
         for fault in ('park-rc1e-stale', 'park-rc1e-cpd-drift'):
             with self.subTest(fault=fault):
                 result = bootstrap_result(observe(fault))['flush']['park']

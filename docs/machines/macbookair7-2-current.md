@@ -1279,6 +1279,20 @@ still requires sustained device-side requester exclusion, retirement of
 any inherited reader accesses, and fresh engine/L3 completion covering
 posted writes and prefetch. The scratch and flip tests remain gated.
 
+The traffic-hold checkpoint on shared baseline `b062ba18` covers the
+shared Broadwell verifier, isolated RC1e adapter and replay collector.
+It rejects any GAM reset reason and any engine, WiDi, GTI or FLR reset-flow
+acknowledgement on either side of each traffic sample. The already-pinned
+framebuffer stays held on a late rejection. The register review confirms
+that the documented GO fields carry GPM-to-GAM requests and that L3
+responses can clear when GPM samples them. No documented CPU-owned
+trigger or firmware acquire/release contract has been identified for
+holding those requests while the verifier reads them. Native traffic-hold
+testing is pending that provider. QEMU passed all 155 modeled scanout
+cases, including both new pinned-framebuffer reset tests. The previous
+physical RC1e timing report still replays with zero fresh acknowledgements.
+[Traffic-hold contract](../intel-tearfree-roadmap.md#native-rollback-admission-after-the-air-checkpoint)
+
 Release `7508b67b55c47747` returned to GRUB on the Air. The offline USB
 check passed and found zero new sessions. The same release failed to reach
 SrvrOS in OVMF using this Air's installed Ubuntu shim and GRUB. The repaired

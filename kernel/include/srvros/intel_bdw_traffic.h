@@ -4,8 +4,10 @@
 #include <stdint.h>
 
 #define BDW_GAM_CLIENTS 0x5fu
+#define BDW_GAM_RESET_REASONS 0xff00u
 #define BDW_RSTFCTLMSG 0x8108u
 #define BDW_PREP_RST_WIDI_ACK (1u << 10)
+#define BDW_RST_FLOW_RESET_ACKS (BDW_PREP_RST_WIDI_ACK | (1u << 11) | (0x1fu << 4) | (1u << 2))
 #define BDW_TRAFFIC_BLOCK_US 10000u
 
 /* One original request. The caller guards each read and rejects all-ones
@@ -19,28 +21,29 @@ struct bdw_traffic_sample {
 
 static inline bool bdw_traffic_gam(struct bdw_traffic_sample *a, uint32_t allowed, bool *matches)
 {
-    /* RSTFCTLMSG is independent of WiDi GO. An acknowledged WiDi
-     * reset can change the reader underneath an otherwise stable GAM sample. */
+    /* Reset acknowledgements can outlive their GAM reasons. An overlapping
+     * reset can change an engine or WiDi underneath a stable GO sample. */
     uint32_t request, response, reset_flow;
     if (!a->read(a->ctx, 0x40d0, &request) || !a->read(a->ctx, 0x8028, &response) ||
-        !a->read(a->ctx, BDW_RSTFCTLMSG, &reset_flow) || (reset_flow & BDW_PREP_RST_WIDI_ACK))
+        !a->read(a->ctx, BDW_RSTFCTLMSG, &reset_flow) ||
+        (reset_flow & BDW_RST_FLOW_RESET_ACKS))
         return false;
     *matches = (request & BDW_GAM_CLIENTS) == allowed && (response & BDW_GAM_CLIENTS) == allowed;
     if (!allowed) {
         /* Each sampled client can close asynchronously. Reopening one
          * invalidates the accumulated evidence, even while others are open. */
-        /* Bit 15 requests preparation for a PCI FLR, which this owner has
-         * not issued. It cannot belong to the pre-reset traffic block. */
+        /* A drain does not authorize any engine, WiDi or device reset. */
         /* A reply sampled closed while its request was still sampled open
          * cannot establish a fresh acknowledgement for that client. */
         if ((request & ~response & BDW_GAM_CLIENTS) ||
-            (request & (a->request_closed | 0x8000u)) || (response & a->response_closed))
+            (request & (a->request_closed | BDW_GAM_RESET_REASONS)) ||
+            (response & a->response_closed))
             return false;
         a->request_closed |= ~request & BDW_GAM_CLIENTS;
         a->response_closed |= ~response & BDW_GAM_CLIENTS;
     }
     /* An existing reset reason is foreign to this new transaction. */
-    if (allowed && (request & 0xff00u))
+    if (allowed && (request & BDW_GAM_RESET_REASONS))
         *matches = false;
     return true;
 }
@@ -198,7 +201,8 @@ static inline bool intel_bdw_traffic_still_blocked(void *ctx, bool (*read)(void 
     static const struct { uint32_t offset, mask, expected; } checks[] = {
         /* Bracket the queue and flush reads with a closed arbiter. A late
          * closure cannot authenticate acknowledgements sampled before it. */
-        {0x40d0, 0x805f, 0}, {0x8028, 0x5f, 0}, {BDW_RSTFCTLMSG, BDW_PREP_RST_WIDI_ACK, 0},
+        {0x40d0, BDW_GAM_RESET_REASONS | BDW_GAM_CLIENTS, 0}, {0x8028, BDW_GAM_CLIENTS, 0},
+        {BDW_RSTFCTLMSG, BDW_RST_FLOW_RESET_ACKS, 0},
         /* Both video engines' reference and prefetch queues. */
         {0x12870, 0xff0000, 0}, {0x12878, 0xff0000, 0},
         {0x1c870, 0xff0000, 0}, {0x1c878, 0xff0000, 0},
@@ -208,8 +212,8 @@ static inline bool intel_bdw_traffic_still_blocked(void *ctx, bool (*read)(void 
         {0x8014, 0x11, 0}, /* WiDi GO acknowledged closed, pipe reports busy. */
         /* GAM idle, WiDi still closed around the L3 sample, no unblock. */
         {0x8040, 1, 1}, {0x8014, 0x11, 0}, {0x8038, 2, 0}, {0x8014, 0x11, 0},
-        {0x40d0, 0x805f, 0}, {0x8028, 0x5f, 0},
-        {BDW_RSTFCTLMSG, BDW_PREP_RST_WIDI_ACK, 0}
+        {0x40d0, BDW_GAM_RESET_REASONS | BDW_GAM_CLIENTS, 0}, {0x8028, BDW_GAM_CLIENTS, 0},
+        {BDW_RSTFCTLMSG, BDW_RST_FLOW_RESET_ACKS, 0}
     };
     if (!read) return false;
     for (unsigned i = 0; i < sizeof(checks) / sizeof(checks[0]); ++i) {

@@ -9,6 +9,9 @@ AUTO = 0x90040000
 PARK = 4 << 16
 RC1E = 2 << 16
 GAM = 0x5f
+RESET_REASONS = 0xff00
+RESET_ACKS = 0xdf4
+RC1E_VERSIONS = ('intel-park: v=10 ', 'intel-park: v=11 ')
 TIMING_FILE = 'park-timing.log'
 TIMING_PREFIXES = (b'laptop-capture: boot options=', b'intel-park-forcewake: ', b'intel-park: ',
                    b'intel-park-rc6: ', b'laptop-capture: completed=', b'intel-park-rc6-clock: ',
@@ -20,7 +23,8 @@ def verify_timing_file(timing, exit_log):
     rows = [row for row in exit_log.splitlines(keepends=True) if row.startswith(TIMING_PREFIXES)]
     counts = [sum(row.startswith(prefix) for row in rows) for prefix in TIMING_PREFIXES]
     edge = any(row.startswith(b'intel-park: v=9 ') for row in rows)
-    rc1e = any(row.startswith(b'intel-park: v=10 ') for row in rows)
+    rc1e_prefixes = tuple(prefix.encode() for prefix in RC1E_VERSIONS)
+    rc1e = any(row.startswith(rc1e_prefixes) for row in rows)
     vcs1 = edge or any(row.startswith(b'intel-park: v=8 ') for row in rows)
     scoped = vcs1 or any(row.startswith(b'intel-park: v=7 ') for row in rows)
     detailed = scoped or any(row.startswith(b'intel-park: v=6 ') for row in rows)
@@ -36,20 +40,22 @@ def require(value):
         raise ValueError('Invalid software park evidence')
 
 
-def arbiter(words, opened):
+def arbiter(words, opened, strict_reset=False):
     request, response, reset = words
+    reasons = RESET_REASONS if opened or strict_reset else 0x8000
+    acknowledgements = RESET_ACKS if strict_reset else 0x400
     return (request & GAM == response & GAM == (GAM if opened else 0)
-            and not request & (0xff00 if opened else 0x8000) and not reset & 0x400)
+            and not request & reasons and not reset & acknowledgements)
 
 
-def open_frame(w):
-    return (arbiter(w[:3], True) and arbiter(w[-3:], True)
+def open_frame(w, strict_reset):
+    return (arbiter(w[:3], True, strict_reset) and arbiter(w[-3:], True, strict_reset)
             and all(v & 0x30 == 0x10 for v in w[3:8])
             and all(v & 0x10 for v in (w[8], w[9], w[11])) and not w[10] & 3)
 
 
-def held_frame(w):
-    return (arbiter(w[:3], False) and arbiter(w[-3:], False)
+def held_frame(w, strict_reset):
+    return (arbiter(w[:3], False, strict_reset) and arbiter(w[-3:], False, strict_reset)
             and all(not v & 0xff0000 for v in w[3:7]) and all(v & 0x31 == 0x20 for v in w[7:12])
             and not (w[12] | w[14] | w[16]) & 0x11 and w[13] & 1 and not w[15] & 2)
 
@@ -205,7 +211,8 @@ def park_result(text, cold, change, timing, wake_complete, flush):
     require(len(headers) == 1)
     regs = ('ctl', 'target', 'set_ctl', 'set_target', 'final_ctl', 'final_target', 'restore_ctl', 'restore_target')
     counts = ('attempts', 'returns', 'opened', 'unmapped', 'sampled', 'held', 'reopened', 'returned')
-    rc1e_trial = headers[0].startswith('intel-park: v=10 ')
+    strict_reset = headers[0].startswith('intel-park: v=11 ')
+    rc1e_trial = headers[0].startswith(RC1E_VERSIONS)
     edge_trial = headers[0].startswith('intel-park: v=9 ')
     vcs1_trial = edge_trial or headers[0].startswith('intel-park: v=8 ')
     scoped = vcs1_trial or headers[0].startswith('intel-park: v=7 ')
@@ -218,7 +225,7 @@ def park_result(text, cold, change, timing, wake_complete, flush):
     stamps = ('returned_us', 'prepare_us', 'smi_checks', 'smi_last', 'panel_checks') if pre_reset else ()
     if spaced:
         stamps = ('poll_origin_us', *stamps)
-    version = 10 if rc1e_trial else 9 if edge_trial else 8 if vcs1_trial else 7 if scoped else 6 if detailed else 5 if timed else 4 if cold_trial else 3 if spaced else 2 if pre_reset else 1
+    version = 11 if strict_reset else 10 if rc1e_trial else 9 if edge_trial else 8 if vcs1_trial else 7 if scoped else 6 if detailed else 5 if timed else 4 if cold_trial else 3 if spaced else 2 if pre_reset else 1
     h = fields(headers[0], 'intel-park:', ('v', *stamps, *panel, *counts, *regs), (*regs, *panel), versions=(version,))
     require(h['returns'] <= h['attempts'] <= 2 and h['unmapped'] <= h['opened'] <= 1 and
             max(h['sampled'], h['reopened'], h['returned']) <= 1 and h['held'] <= 2)
@@ -316,7 +323,7 @@ def park_result(text, cold, change, timing, wake_complete, flush):
     for f in frames:
         require(len(f['words']) == (15, 16, 20, 15)[f['op']] and 0xffffffff not in f['words']
                 and 0 < f['end'] - f['begin'] <= 10000)
-    require(open_frame(frames[0]['words']) and open_frame(frames[-1]['words'])
+    require(open_frame(frames[0]['words'], strict_reset) and open_frame(frames[-1]['words'], strict_reset)
             and frames[-2]['end'] - polls[0]['begin'] <= 10000)
     if pre_reset:
         points = cold.get('samples', [])
@@ -331,6 +338,8 @@ def park_result(text, cold, change, timing, wake_complete, flush):
                 and cold['samples'][5]['end'] <= frames[-1]['begin'] < frames[-1]['end'] <= change['summary']['restore_begin'])
     low = high = fresh = drained = False
     engine_ack = go_closed = request_closed = response_closed = 0
+    reset_reasons = RESET_REASONS if strict_reset else 0x8000
+    reset_acks = RESET_ACKS if strict_reset else 0x400
     for f in polls:
         require(not drained)
         w = f['words']
@@ -340,8 +349,8 @@ def park_result(text, cold, change, timing, wake_complete, flush):
         require(not w[4] & 2 and (not (pulse or previous_widi_closed) or widi_bracket_closed))
         for start in (0, 13):
             req, resp, reset = w[start:start+3]
-            require(not (req & (request_closed | 0x8000) or resp & response_closed or
-                         (req & ~resp & GAM) or reset & 0x400))
+            require(not (req & (request_closed | reset_reasons) or resp & response_closed or
+                         (req & ~resp & GAM) or reset & reset_acks))
             request_closed |= ~req & GAM
             response_closed |= ~resp & GAM
             if start == 0:
@@ -357,7 +366,7 @@ def park_result(text, cold, change, timing, wake_complete, flush):
                         engine_ack |= 1 << i
                     if not permit:
                         go_closed |= 1 << i
-        closed = arbiter(w[:3], False) and arbiter(w[-3:], False)
+        closed = arbiter(w[:3], False, strict_reset) and arbiter(w[-3:], False, strict_reset)
         if closed and widi_bracket_closed and not w[11] & 0x11:
             if not pulse:
                 low = True
@@ -365,7 +374,7 @@ def park_result(text, cold, change, timing, wake_complete, flush):
                 fresh = True
         high = pulse
         drained = bool(closed and fresh and engine_ack == 31 and go_closed == 63 and w[12] & 1)
-    require(drained == bool(h['held']) and all(held_frame(f['words']) for f in frames if f['op'] == 2))
+    require(drained == bool(h['held']) and all(held_frame(f['words'], strict_reset) for f in frames if f['op'] == 2))
     if rc1e_trial and drained:
         require(frames[-2]['begin'] - frames[-3]['end'] >= 250)
     result.update(complete=True, powered_block_observed=drained, fresh_engine_mask=engine_ack, fresh_l3=fresh)

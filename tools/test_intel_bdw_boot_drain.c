@@ -120,7 +120,14 @@ static bool read_register(void *opaque, uint32_t reg, uint32_t *word)
     case 0x8000: case 0x8004: case 0x8008: case 0x800c: case 0x8010:
         *word = closed ? (reg == 0x8010 && is(f,"inherited-no-engine") ? 0 : 0x20) : 0x10;
         break;
-    case 0x8040: case 0x8108: case 0x12870: case 0x12878: case 0x1c870: case 0x1c878:
+    case 0x8108:
+        *word = 0;
+        if (f->active && is(f,"inherited-drain-render-reset-ack"))
+            *word = 1u << 5;
+        if (f->active && f->drain->l3_ack && is(f,"inherited-drain-late-media-reset-ack"))
+            *word = 1u << 11;
+        break;
+    case 0x8040: case 0x12870: case 0x12878: case 0x1c870: case 0x1c878:
         *word = reg == 0x8040;
         break;
     case 0x70180: *word = 0xd8000400; break;
@@ -274,7 +281,8 @@ int test_bdw_boot_drain(const char *mode)
         assert(scanout_interval_held(&f.range,mmio,aperture,bytes,fence,f.range.pages));
         assert(scanout_interval_held(&inherited,mmio,aperture,bytes,fence,inherited.pages));
         assert(display_access_release(&token,true) == !retained);
-        if (passed || is(&f,"inherited-drain-late-reset")) assert(trial.engine_acks == 31 && trial.l3_ack);
+        if (passed || is(&f,"inherited-drain-late-reset") || is(&f,"inherited-drain-late-media-reset-ack"))
+            assert(trial.engine_acks == 31 && trial.l3_ack);
         printf("PASS %s\n",mode);
         return 0;
     }

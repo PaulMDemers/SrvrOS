@@ -37,6 +37,7 @@ OWNED_PAGE_MODES += tuple(f"boot-drain-{mode}" for mode in (
     "inherited-drain", "inherited-drain-wrong-backing", "inherited-drain-air",
     "inherited-drain-no-provider", "inherited-drain-widi", "inherited-drain-no-l3",
     "inherited-drain-reset", "inherited-drain-late-reset",
+    "inherited-drain-render-reset-ack", "inherited-drain-late-media-reset-ack",
 ))
 OWNED_PAGE_MODES += tuple(f"boot-range-{mode}" for mode in (
     "roundtrip", "copy", "foreign-driver", "outside", "firmware", "no-scratch", "unmapped",

@@ -130,7 +130,8 @@ struct source_fixture {
     bool lost_block_owner, reopened_at_config;
     const struct bdw_flr_report *block_owner;
     uint64_t block_epoch;
-    uint32_t gt_fault_offset;
+    uint32_t gt_fault_offset, reset_reason, reset_ack;
+    unsigned reset_sample;
     bool drain_alias_retired;
     struct bdw_edp_reopen_report reopen;
     struct bdw_edp_pps_report pps;
@@ -898,7 +899,9 @@ static bool flr_gt_read(void *context, uint32_t offset, uint32_t *word)
         s->l3_banks[block] |= 1u << bank;
         *word = l3_fault && s->l3_fault == L3_POLICY_NARROW ? 0x11u : 1u;
         break;
-    case 0x8108: *word = 0; break;
+    case 0x8108:
+        *word = s->l3_reads == s->reset_sample ? s->reset_ack : 0;
+        break;
     case 0x8014:
         *word = !block || (s->flr_fault == GT_PROGRESSIVE_BLOCK && s->gam_reads == 1) ? 0x10 : 0;
         break;
@@ -917,6 +920,8 @@ static bool flr_gt_read(void *context, uint32_t offset, uint32_t *word)
         if (s->reopened_at_config && offset == 0x8028) *word |= 1;
         if (block && s->flr_fault == GT_FOREIGN_FLR_AFTER_BLOCK && offset == 0x40d0)
             *word |= 0x8000u;
+        if (offset == 0x40d0 && s->l3_reads == s->reset_sample)
+            *word |= s->reset_reason;
         break;
     case 0x8000: case 0x8004: case 0x8008: case 0x800c: case 0x8010:
         *word = ready ? 0x20 : 0x10;
@@ -1713,6 +1718,25 @@ static unsigned test_cycle(void)
             assert(f.decode_closes == (fault == GT_OWNER_LOST_AT_DRAIN));
             ++traffic_cases;
         }
+    }
+    /* Stale PM reset ACKs can remain after GAM's reset reasons clear.
+     * Check the open sample, the end of the fresh pulse, and the hold. */
+    const unsigned reset_samples[] = {0, 2, 3};
+    const unsigned reset_bits[] = {2, 4, 5, 6, 7, 8, 10, 11};
+    for (unsigned i = 0; i < sizeof(reset_samples)/sizeof(reset_samples[0]); ++i) {
+        unsigned sample = reset_samples[i];
+        for (unsigned j = 0; j < sizeof(reset_bits)/sizeof(reset_bits[0]); ++j) {
+            f = (struct source_fixture){.exercise_flr=true,.reset_sample=sample,.reset_ack=1u<<reset_bits[j]};
+            assert(!run_cycle(&f,&r) && f.flr.block_issued == (sample != 0));
+            assert(!f.flr.traffic_blocked && !f.decode_closes && !f.drain_stores && !f.flr.reset_issued);
+            ++traffic_cases;
+        }
+    }
+    for (unsigned bit = 8; bit <= 15; ++bit) {
+        f = (struct source_fixture){.exercise_flr=true,.reset_sample=2,.reset_reason=1u<<bit};
+        assert(!run_cycle(&f,&r) && f.flr.block_issued && f.flr.retained);
+        assert(!f.flr.traffic_blocked && !f.decode_closes && !f.drain_stores && !f.flr.reset_issued);
+        ++traffic_cases;
     }
     f = (struct source_fixture){.exercise_flr = true, .flr_fault = GT_PROGRESSIVE_BLOCK};
     assert(run_cycle(&f, &r) && f.flr.block_issued && f.flr.traffic_polls == 3);

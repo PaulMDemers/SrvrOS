@@ -224,9 +224,16 @@ borrows its slot with the original display pinned. It checks the same
 PTE and live plane while the request is held and after traffic reopens.
 A competing reset reason invalidates the reset-free transaction, even
 after all five engine acknowledgements and the L3 edge have been seen.
+The verifier also requires clear reset-flow acknowledgements at both
+arbiter brackets. A latched engine, WiDi, GTI or FLR acknowledgement
+can identify an overlapping reset even after the GAM reason has cleared.
+The gate covers the open baseline, polls, held checks and reopening.
+The version 11 RC1e collector applies the same rule and retains the
+historical interpretation for older receipts.
 Refusal before issuance returns the slot. Uncertainty while the request
 is held prevents its release and retains the slot and framebuffer pin.
-[Boot drain verifier](../kernel/diagnostics/intel_bdw_boot_drain.c)
+[Boot drain verifier](../kernel/diagnostics/intel_bdw_boot_drain.c) ·
+[Broadwell register reference, pp. 589–592 and 1334–1336](https://cdrdv2-public.intel.com/690789/intel-gfx-prm-osrc-bdw-vol-02c-commandreference-registers.pdf)
 
 The held bind fixture exercises that next transaction from a vacant slot.
 After a fresh hold, it seeds scratch, binds the private page, and restores

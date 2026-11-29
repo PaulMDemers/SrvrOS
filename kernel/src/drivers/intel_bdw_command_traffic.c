@@ -105,10 +105,13 @@ static bool executing(struct bdw_command_hold *h)
     /* Broadwell's GPM reopens all clients together. The independent WiDi
      * lease stays held, while BCS gets memory access for the first command. */
     static const struct {uint32_t offset,mask,value;} checks[]={
-        {0x40d0,0xff5f,BDW_GAM_CLIENTS},{0x8028,0x5f,BDW_GAM_CLIENTS},{BDW_RSTFCTLMSG,BDW_PREP_RST_WIDI_ACK,0},
+        {0x40d0,BDW_GAM_RESET_REASONS | BDW_GAM_CLIENTS,BDW_GAM_CLIENTS},
+        {0x8028,BDW_GAM_CLIENTS,BDW_GAM_CLIENTS},{BDW_RSTFCTLMSG,BDW_RST_FLOW_RESET_ACKS,0},
         {0x8000,0x30,0x10},{0x8004,0x30,0x10},{0x8008,0x30,0x10},
         {0x800c,0x30,0x10},{0x8010,0x30,0x10},{0x8038,3,0},
-        {0x8028,0x5f,BDW_GAM_CLIENTS},{0x40d0,0xff5f,BDW_GAM_CLIENTS},{BDW_RSTFCTLMSG,BDW_PREP_RST_WIDI_ACK,0}
+        {0x8028,BDW_GAM_CLIENTS,BDW_GAM_CLIENTS},
+        {0x40d0,BDW_GAM_RESET_REASONS | BDW_GAM_CLIENTS,BDW_GAM_CLIENTS},
+        {BDW_RSTFCTLMSG,BDW_RST_FLOW_RESET_ACKS,0}
     };
     if (!widi_excluded(h)) return false;
     for (unsigned i=0;i<sizeof(checks)/sizeof(checks[0]);i++) {
