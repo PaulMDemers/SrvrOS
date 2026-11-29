@@ -1347,6 +1347,27 @@ Keep all three adapters on the hub and four 32 KiB reads pending.
 Separate USB completion, firmware drain and safe retirement in the
 saved evidence. The exact installed recovery remains the dependency.
 
+Candidate `06e4993c4737775c` (`a6927f25`) selects the post-beacon
+cutoff while the passive RF inhibit and TX pause are still active.
+The native xHCI fixture exercises each cutoff from the RX-only command
+gate through security, DMA, FIFO, scan enable, beacon, station MAC,
+BSSID, RF grant and TX unpause. It verifies the same 80-byte command at
+index 42 and four 32 KiB receives, including safe Stop after an OUT
+timeout, separate firmware drain failure, and no submission when the
+beacon is missing. The existing station exchange and controller
+lifecycle fixtures passed. The exact GPT workspace rehearsal and four
+startup journal configurations passed, and the private station record
+and return decoder passed their host tests.
+
+The boot recipe, saved-log decoder and qualification receipts are
+under `build/bringup/pro112-rtl8822bu-station-cut/`. The qualified
+payload is archived privately and the previous cold evidence and
+recovery `74da74e0b57afbb8` remain verified. Installation and the cold
+comparison are pending. A post-beacon success moves the comparison
+to the later station writes. A timeout here shows the stall is already
+present before those writes. A missing beacon or setup refusal leaves
+the OUT comparison incomplete.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
