@@ -1074,6 +1074,7 @@ class InstallTests(unittest.TestCase):
             boot.verify(self.stage / candidate, candidate)
 
     def test_bcm4331_dhcp_private_archive(self):
+        import io
         import tarfile
 
         from bcm4331_station_key import ARCHIVE_NAME
@@ -1091,9 +1092,17 @@ class InstallTests(unittest.TestCase):
         key.write_bytes(MAGIC + b"\x09" + b"Demers2.4".ljust(32, b"\0") + bytes(range(64)))
         key.chmod(0o600)
         assets = {"firmware/bcm4331-station.bin": (profile.stat().st_size, boot.digest(profile), None)}
+        with tarfile.open(self.root / "build/initramfs.tar", "w") as image:
+            item = tarfile.TarInfo("./srvros.exfat")
+            item.size = len(b"fixture")
+            image.addfile(item, io.BytesIO(b"fixture"))
+        userspace = self.root / "build/userspace"
+        userspace.mkdir()
+        for member in boot.EHCI_DESKTOP_FILES[:-1]:
+            (userspace / (Path(member).name + ".elf")).write_bytes(b"fixture")
         with patch.object(boot, "ROOT", self.root), patch.object(boot, "BCM4331_UCODE_SOURCE", firmware), \
                 patch.object(boot, "BCM4331_UCODE_SHA256", boot.digest(firmware)), patch.object(boot, "BCM4331_STATION_ASSETS", assets), \
-                patch.object(boot.subprocess, "check_output", side_effect=["fixture-revision\n", ""] * 2):
+                patch.object(boot.subprocess, "check_output", side_effect=["fixture-revision\n", ""] * 4):
             release = boot.stage(ehci_bcm4331_volume="0d9b53a0", ehci_bcm4331_firmware=True,
                                  ehci_bcm4331_profile=profile, ehci_bcm4331_station=True, ehci_bcm4331_station_key=key)
             payload = self.stage / release
@@ -1108,6 +1117,21 @@ class InstallTests(unittest.TestCase):
             self.assertNotEqual(reconnect, release)
             self.assertIn("srvros.ehci=wifi4331-reconnect", (self.stage / reconnect / "limine.conf").read_text())
             self.assertTrue(boot.verify(self.stage / reconnect, reconnect)["config_version"].startswith(boot.EHCI_BCM4331_RECONNECT))
+            ordinary = boot.stage(pro81_wifi_desktop=True, ehci_bcm4331_profile=profile, ehci_bcm4331_station_key=key)
+            payload = self.stage / ordinary
+            self.assertEqual(boot.verify(payload, ordinary)["config_version"], boot.PRO81_WIFI_DESKTOP_VERSION)
+            self.assertIn("cmdline: srvros.storage=ram srvros.ehci=trackpad\n", (payload / "limine.conf").read_text())
+            with tarfile.open(payload / "initramfs.tar") as archive:
+                self.assertEqual(archive.extractfile("./srvros.exfat").read(), b"fixture")
+                self.assertEqual(archive.getmember(ARCHIVE_NAME).mode, 0o600)
+            self.assertEqual((payload / "initramfs.tar").stat().st_mode & 0o777, 0o600)
+            lid = boot.stage(ehci_lid_volume="0d9b53a0", ehci_lid_wifi=True,
+                             ehci_bcm4331_profile=profile, ehci_bcm4331_station_key=key)
+            payload = self.stage / lid
+            verified = boot.verify(payload, lid)["config_version"]
+            self.assertEqual(verified, boot.EHCI_LID_VERSION + "0d9b53a0-regular-wifi-settings")
+            self.assertIn("srvros.ehci=trackpad srvros.pro81-wifi-resume-check=1", (payload / "limine.conf").read_text())
+            self.assertIn("srvros.ehci=s3-regular-wifi", boot.limine_config(lid, verified.removesuffix("-settings")))
         with self.assertRaisesRegex(ValueError, "station key requires the station trial"):
             boot.stage(ehci_bcm4331_station_key=key)
 

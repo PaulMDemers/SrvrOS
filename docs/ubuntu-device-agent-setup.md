@@ -1415,9 +1415,17 @@ Verify two worker parks, two DMA fences, two wake vectors, and
 gateway replies for wake counters 0, 1 and 2, each with a new lease.
 Check the input verdict, complete flash reports, and Ubuntu return.
 
-Stage `--ehci-s3-wifi UUID` with the pinned `--bcm4331-radio-profile`
-and private `--bcm4331-station-key` for the BCM4331 lid trial. Wait
-for the Wi-Fi banner above the dock before each lid close. Type
+The regular MacBookPro8,1 RAM desktop can suspend with the built-in
+BCM4331 as its sole network provider. Stage it with `--pro81-wifi-desktop`,
+the pinned `--bcm4331-radio-profile` and a private `--bcm4331-station-key`
+after building the normal initramfs. Launch `run /fat/bin/deskd` and
+connect from Settings. Wake reconnects only if Wi-Fi was connected
+before sleep. A pending connection change or another active DMA owner
+defers sleep.
+
+Stage `--ehci-s3-wifi UUID` with the same local assets for the
+BCM4331 desktop lid trial. Connect from Settings, return to Text and
+wait for the Wi-Fi banner above the dock before each lid close. Type
 `Ehci-41` in Text's Find field after the first wake and `Ehci-42`
 after the second.
 Verify WPA2 association, DHCP ACK and all gateway replies in epochs

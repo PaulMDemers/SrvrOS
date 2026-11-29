@@ -21,7 +21,7 @@ static struct {
     uint8_t lid_anonce_digest[32];
     unsigned lid_wakes;
     volatile bool lid_pause, lid_parked, lid_ready;
-    bool lid_registered, lid_routed;
+    bool lid_enabled, lid_registered, lid_routed, lid_reconnect;
 } bcm_desktop;
 
 struct bcm4331_signal_trial {
@@ -176,7 +176,7 @@ static bool desktop_wifi_connect(struct bcm4331_station *s, struct bcm4331_deskt
     s->aid = 0;
     s->auth_status = s->assoc_status = UINT16_MAX;
     bool joined = station_join(s);
-    if (bcm_desktop.trial == BCM4331_DESKTOP_LID) {
+    if (bcm_desktop.lid_enabled) {
         console_printf("bcm4331-lid-join: epoch=%u beacon=%u authenticated=%u auth_status=%u assoc_status=%u sent=%u acked=%u fault=%u tx=%x dma=%x error=%x\n",
             s->epoch, (uint64_t)s->beacon, (uint64_t)s->authenticated,
             (uint64_t)s->auth_status, (uint64_t)s->assoc_status, (uint64_t)s->sent, (uint64_t)s->acked,
@@ -190,6 +190,7 @@ static bool desktop_wifi_connect(struct bcm4331_station *s, struct bcm4331_deskt
         bool admitted = net_bounded_probe_init_connection(&link->scope, &link->io, provider, s->epoch,
             timer_monotonic_us() + 10000000);
         const char *trial_name = desktop_wifi_automatic_trial_name();
+        if (bcm_desktop.lid_enabled) trial_name = "lid";
         lease = admitted && (trial_name ? net_dhcp_request_bounded_paced_retry_request(&link->scope) :
             net_dhcp_request_bounded_paced(&link->scope)) > 0;
         link->worker = lease && net_bounded_connection_start_worker(&link->scope, NULL);
@@ -244,7 +245,7 @@ static bool station_desktop(struct bcm4331_station *s, const uint8_t *key) {
     struct bcm4331_signal_trial signal = {0};
     struct bcm4331_local_gap gap = {0};
     const char *trial_name = desktop_wifi_automatic_trial_name();
-    bool lid = bcm_desktop.trial == BCM4331_DESKTOP_LID;
+    bool lid = bcm_desktop.lid_enabled;
     bool local_gap = bcm_desktop.trial == BCM4331_DESKTOP_LOCAL_GAP;
     s->range_trial = bcm_desktop.trial == BCM4331_DESKTOP_RANGE;
     s->signal_trial = local_gap || s->range_trial || bcm_desktop.trial == BCM4331_DESKTOP_SIGNAL_LOSS;
@@ -276,6 +277,7 @@ static bool station_desktop(struct bcm4331_station *s, const uint8_t *key) {
         if (lid && registered) {
             bcm_desktop.lid_provider = provider;
             bcm_desktop.lid_registered = true;
+            registered = net_device_select();
         }
     }
     if (registered) bcm_desktop.owner = wifi_service_publish_fixed(&wifi, s->epoch + 1, BEACON_CHANNEL,
@@ -283,13 +285,16 @@ static bool station_desktop(struct bcm4331_station *s, const uint8_t *key) {
     bcm_desktop.published = bcm_desktop.owner != 0;
     /* The initial request is armed after the desktop USB checkpoint.
      * Later connections start after the restored desktop settles. */
-    if (lid && s->epoch && bcm_desktop.published) bcm_desktop.auto_connect_at = timer_monotonic_us() + 1000000;
+    if (lid && bcm_desktop.published) {
+        if (bcm_desktop.lid_reconnect) bcm_desktop.auto_connect_at = timer_monotonic_us() + 1000000;
+        else bcm_desktop.lid_ready = true;
+    }
     station_irq_restore(flags);
     scheduler_wake_all(&bcm_desktop.wait);
     struct bcm4331_desktop_link *link = NULL;
     bool healthy = bcm_desktop.published;
     while (healthy && !bcm_desktop.stop && !s->fault && !(lid && bcm_desktop.lid_pause)) {
-        if (trial_name) desktop_wifi_connect_if_due(trial_name, s->epoch + 1);
+        if (lid || trial_name) desktop_wifi_connect_if_due(lid ? "lid" : trial_name, s->epoch + 1);
         struct wifi_service_command command;
         if (!desktop_wifi_take(s, &command)) {
             if (s->signal_trial && link && s->epoch == 1) {
@@ -318,14 +323,15 @@ static bool station_desktop(struct bcm4331_station *s, const uint8_t *key) {
         bool published = desktop_wifi_finish_request(s, &command, connect, success);
         healthy = success && published;
         if (lid) {
-            bcm_desktop.lid_ready = connect && healthy;
-            if (bcm_desktop.lid_ready)
+            bcm_desktop.lid_ready = healthy;
+            if (connect && healthy)
                 console_printf("bcm4331-lid: ready=1 wake=%u epoch=%u\n", (uint64_t)bcm_desktop.lid_wakes, s->epoch);
         }
         console_printf("bcm4331-desktop-command: serial=%u epoch=%u operation=%u success=%u published=%u\n",
             command.serial, s->epoch, (uint64_t)command.operation, (uint64_t)success, (uint64_t)published);
     }
     s->rx_muted = false;
+    bool reconnect = link && link->worker;
     if (link) {
         healthy = desktop_wifi_disconnect(s, link) && healthy;
         s->provider_pinned = s->security != NULL;
@@ -335,6 +341,7 @@ static bool station_desktop(struct bcm4331_station *s, const uint8_t *key) {
     bool park = lid && bcm_desktop.lid_pause && !bcm_desktop.stop && healthy && !s->fault && !s->provider_pinned;
     if (park) {
         bcm_desktop.lid_epoch = s->epoch;
+        bcm_desktop.lid_reconnect = reconnect;
         for (unsigned i = 0; i < sizeof s->last_anonce_digest; i++)
             bcm_desktop.lid_anonce_digest[i] = s->last_anonce_digest[i];
     } else if (registered) {
@@ -403,9 +410,10 @@ bool bcm4331_desktop_configured(void) {
     return display_profile_is_pro81() && station_key() != NULL;
 }
 
-bool bcm4331_desktop_start(enum bcm4331_desktop_trial trial) {
+bool bcm4331_desktop_start(enum bcm4331_desktop_trial trial, bool lid_resume) {
     if (bcm_desktop.starting) return false;
     bcm_desktop.trial = trial;
+    bcm_desktop.lid_enabled = lid_resume;
     if (!bcm4331_desktop_configured()) return false;
     bcm_desktop.starting = scheduler_spawn("bcm4331-wifi", desktop_wifi_worker, NULL);
     if (!bcm_desktop.starting) return false;
@@ -447,8 +455,11 @@ bool bcm4331_desktop_fence(void) {
 }
 
 const struct pci_device *bcm4331_desktop_s3_device(void) {
-    if (bcm_desktop.trial != BCM4331_DESKTOP_LID || !bcm_desktop.lid_ready || bcm_desktop.stop ||
+    if (!bcm_desktop.lid_enabled || !bcm_desktop.lid_ready || bcm_desktop.stop ||
         !bcm_desktop.lid_registered || !net_device_sole_selected_idle(&bcm_desktop.lid_provider)) return NULL;
+    struct srv_wifi_snapshot wifi;
+    if (bcm_desktop.auto_connect_at || wifi_service_snapshot(bcm_desktop.owner, &wifi) != SRV_WIFI_OK ||
+        (wifi.flags & (SRV_WIFI_CONNECTING | SRV_WIFI_DISCONNECTING))) return NULL;
     return bcm_desktop.pci;
 }
 

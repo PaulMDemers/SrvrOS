@@ -1642,6 +1642,14 @@ matched their archives, the 329-file exFAT check passed, and Ubuntu
 returned with the RTC alarm and credential-free recovery restored.
 This qualifies the explicit BCM4331 lid trial on this unit.
 
+Regular-desktop Wi-Fi resume starts from `9b190822` on the fetched
+`69a88264` integration base. Scope is the MacBook desktop lid
+controller, BCM4331 provider parking and reconnection, and a staging
+recipe that starts from a Settings connection. The open display,
+login, shared-memory and export work has no overlapping Wi-Fi scope.
+The native checkpoint is two S3 wakes with fresh WPA2 and DHCP, gateway
+replies, built-in keyboard input and verified flash reports.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a

@@ -29,7 +29,7 @@ enum bcm4331_desktop_trial {
     BCM4331_DESKTOP_NORMAL, BCM4331_DESKTOP_SETTINGS, BCM4331_DESKTOP_SIGNAL_LOSS,
     BCM4331_DESKTOP_LOCAL_GAP, BCM4331_DESKTOP_RANGE, BCM4331_DESKTOP_STARTUP, BCM4331_DESKTOP_LID,
 };
-bool bcm4331_desktop_start(enum bcm4331_desktop_trial trial);
+bool bcm4331_desktop_start(enum bcm4331_desktop_trial trial, bool lid_resume);
 void bcm4331_desktop_begin_automatic_trial(void);
 bool bcm4331_desktop_finish(bool *retired);
 bool bcm4331_desktop_fence(void);

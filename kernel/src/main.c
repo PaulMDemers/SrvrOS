@@ -1404,9 +1404,9 @@ static void desktop_lid_capture_pci(void) {
 
 /* The early S3 trial leaves unused firmware endpoints alone. The regular
  * desktop may only do the same with no additional DMA owners. */
-static bool desktop_lid_dma_ready(const struct pci_device *wired) {
+static bool desktop_lid_dma_ready(const struct pci_device *network) {
     if (!desktop_lid.firmware_pci_count || desktop_lid.firmware_pci_count != pci_device_count()) return false;
-    if (!wired && !net_device_registry_empty()) {
+    if (!network && !net_device_registry_empty()) {
         console_write("pro81-desktop-lid: sleep deferred; network provider is active\n");
         return false;
     }
@@ -1414,7 +1414,7 @@ static bool desktop_lid_dma_ready(const struct pci_device *wired) {
     for (uint64_t i = 0; i < pci_device_count(); i++) {
         const struct pci_device *dev = pci_device_at(i);
         if (!dev || dev->class_code == 0x06) continue;
-        if (dev == wired) continue; /* The wired driver owns its own DMA fence. */
+        if (dev == network) continue; /* The network driver owns its DMA fence. */
         bool owned = dev->bus == 0 && dev->vendor_id == 0x8086 &&
             ((dev->device == 2 && !dev->function && dev->device_id == 0x0126) ||
              (dev->device == 0x1a && dev->function == 7 && dev->device_id == 0x1c2d) ||
@@ -1859,7 +1859,9 @@ void kmain(void) {
     bool ehci_s3_desktop = cmdline_has_token(cmdline, "srvros.ehci=s3-desktop");
     bool ehci_s3_wired = cmdline_has_token(cmdline, "srvros.ehci=s3-regular-wired");
     bool ehci_s3_wifi = cmdline_has_token(cmdline, "srvros.ehci=s3-regular-wifi");
-    bool ehci_s3_regular = ehci_s3_wired || ehci_s3_wifi || cmdline_has_token(cmdline, "srvros.ehci=s3-regular");
+    bool wifi_resume_check = cmdline_has_token(cmdline, "srvros.pro81-wifi-resume-check=1");
+    bool wifi_lid_trial = ehci_s3_wifi || wifi_resume_check;
+    bool ehci_s3_regular = ehci_s3_wired || wifi_lid_trial || cmdline_has_token(cmdline, "srvros.ehci=s3-regular");
     bool ehci_lid = ehci_s3_sleep || ehci_s3_preflight || cmdline_has_token(cmdline, "srvros.ehci=lid-probe");
     bool ehci_wifi4331_firmware = cmdline_has_token(cmdline, "srvros.ehci=wifi4331-firmware");
     bool ehci_wifi4331_channel10 = cmdline_has_token(cmdline, "srvros.ehci=wifi4331-channel10");
@@ -1926,6 +1928,7 @@ void kmain(void) {
         halt_forever();
     }
     if ((ehci_lid || ehci_s3_desktop || ehci_s3_regular) && (!ehci_trial_release(cmdline, trial_release,
+        wifi_resume_check ? "trackpad srvros.pro81-wifi-resume-check=1" :
         ehci_s3_wifi ? "s3-regular-wifi" : ehci_s3_wired ? "s3-regular-wired" : ehci_s3_regular ? "s3-regular" : ehci_s3_desktop ? "s3-desktop" :
         ehci_s3_sleep ? "s3-lid-sleep" : ehci_s3_preflight ? "s3-preflight" : "lid-probe", ehci_log_volume) ||
         !ehci_log_volume[0])) {
@@ -2089,7 +2092,7 @@ void kmain(void) {
     pci_init();
     bool regular_lid_profile = display_profile_is_pro81() &&
         cmdline_has_token(cmdline, "srvros.storage=ram") &&
-        (ehci_s3_regular || (ehci_regular_input && cmdline_tokens_unique(cmdline) &&
+        ((ehci_s3_regular && !wifi_resume_check) || (ehci_regular_input && cmdline_tokens_unique(cmdline) &&
             !startup_journal_requested && !cmdline_has_token(cmdline, "srvros.smc=read-only") &&
             !cmdline_has_token(cmdline, "srvros.audio=hda") &&
             !cmdline_has_token(cmdline, "srvros.virtio=on")));
@@ -2309,8 +2312,9 @@ void kmain(void) {
     console_write(vfs_namespace_system_activate()?
         "namespace: /bin /usr /var /home active; /fat /work retained\n":
         "namespace: activation refused; legacy storage paths retained\n");
-    bool bcm_wifi_desktop = ehci_s3_wifi || ehci_wifi_desktop || (!ehci_trackpad_desktop_trial && !ehci_s3_regular &&
-        !cmdline_has_token(cmdline,"srvros.capture=wifi-firmware") && bcm4331_desktop_configured());
+    bool ordinary_bcm_wifi = !ehci_trackpad_desktop_trial && (!ehci_s3_regular || wifi_resume_check) &&
+        !cmdline_has_token(cmdline,"srvros.capture=wifi-firmware") && bcm4331_desktop_configured();
+    bool bcm_wifi_desktop = ehci_s3_wifi || ehci_wifi_desktop || ordinary_bcm_wifi;
     if (!ehci_ethernet_desktop && !bcm_wifi_desktop && !ehci_s3_regular) e1000_init();
     if(virtio_baseline) {
         virtio_net_init();
@@ -2360,9 +2364,8 @@ void kmain(void) {
         bool started = bcm57765_wired_start(BCM57765_WIRED_LID);
         console_printf("bcm57765-lid: provider_started=%u\n", (uint64_t)started);
     }
-    else if(ehci_s3_wifi)desktop_lid.wifi = true;
-    else if(ehci_s3_regular)console_write("pro81-desktop-lid: regular trial starts with networking inactive\n");
     else if(bcm_wifi_desktop)console_write("bcm4331-desktop: network selection deferred to the Wi-Fi owner\n");
+    else if(ehci_s3_regular)console_write("pro81-desktop-lid: regular trial starts with networking inactive\n");
     else if(ehci_ethernet_desktop && !wired_trial)console_write("ehci-desktop-ethernet: network init deferred until after USB checkpoint\n");
     else if(http_child_trial)console_write("http-child-boot: isolated_init=1 net_init_deferred=1 worker_deferred=1\n");
     else if(wifi_http_reconnect5_requested)console_write("wifi-http-reconnect5-boot: isolated_init=1 net_init_deferred=1 worker_deferred=1\n");
@@ -2388,13 +2391,17 @@ void kmain(void) {
         console_printf("timer: no ticks observed yet ticks=%u\n", timer_ticks());
     }
     if (bcm_wifi_desktop) {
-        enum bcm4331_desktop_trial trial = ehci_s3_wifi ? BCM4331_DESKTOP_LID : ehci_wifi_startup ? BCM4331_DESKTOP_STARTUP :
+        enum bcm4331_desktop_trial trial = wifi_lid_trial ? BCM4331_DESKTOP_LID : ehci_wifi_startup ? BCM4331_DESKTOP_STARTUP :
             ehci_wifi_range ? BCM4331_DESKTOP_RANGE : ehci_wifi_gap ? BCM4331_DESKTOP_LOCAL_GAP :
             ehci_wifi_loss ? BCM4331_DESKTOP_SIGNAL_LOSS :
             ehci_wifi_desktop ? BCM4331_DESKTOP_SETTINGS : BCM4331_DESKTOP_NORMAL;
-        bool ready = timer_running && bcm4331_desktop_start(trial);
+        bool lid_resume = regular_lid_profile && (ordinary_bcm_wifi || ehci_s3_wifi);
+        bool ready = timer_running && bcm4331_desktop_start(trial, lid_resume);
+        desktop_lid.wifi = lid_resume && (ready || wifi_lid_trial);
+        if (lid_resume)
+            console_printf("bcm4331-lid: desktop_owner=%u ready=%u\n", (uint64_t)ordinary_bcm_wifi, (uint64_t)ready);
         console_printf("bcm4331-desktop: ready=%u\n", (uint64_t)ready);
-        if (!ehci_wifi_desktop && !ehci_s3_wifi && !ready) {
+        if (!ehci_wifi_desktop && !wifi_lid_trial && !ready) {
             bool retired;
             (void)bcm4331_desktop_finish(&retired);
             if (retired && !bcm57765_wired_start(BCM57765_WIRED_NORMAL)) {
@@ -2967,7 +2974,8 @@ void kmain(void) {
     trackpad_test_boot(cmdline);
     autotest_run(cmdline, init_ready && timer_running);
     if (ehci_s3_regular) {
-        const char *args = ehci_s3_wifi ? "--apps --pro81-lid-wifi-checklist" : "--apps --pro81-lid-checklist";
+        const char *args = wifi_resume_check ? "--apps --pro81-lid-wifi-settings" :
+            ehci_s3_wifi ? "--apps --pro81-lid-wifi-checklist" : "--apps --pro81-lid-checklist";
         if (ehci_s3_wifi && desktop_lid.enabled) bcm4331_desktop_begin_automatic_trial();
         bool passed = desktop_lid.enabled && process_run_elf_args("/fat/bin/deskd", args);
         desktop_lid.enabled = false;
@@ -2978,7 +2986,7 @@ void kmain(void) {
             (void)bcm57765_wired_finish(&network_retired);
             retired = retired && network_retired;
         }
-        if (ehci_s3_wifi) {
+        if (wifi_lid_trial) {
             bool radio_retired;
             passed = passed && bcm4331_desktop_s3_verified(desktop_lid.cycles);
             (void)bcm4331_desktop_finish(&radio_retired);

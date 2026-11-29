@@ -2422,10 +2422,11 @@ int main(int argc,char **argv) {
     int retina_screenshot=argc==2 && !strcmp(argv[1],"--retina-screenshot");
     int retina_trial=retina_screenshot || (argc==2 && !strcmp(argv[1],"--retina-trial"));
     int ehci_file_trial=argc==3 && !strcmp(argv[1],"--ehci-file-trial");
-    bool wifi_lid_trial=argc==3 && !strcmp(argv[1],"--apps") && !strcmp(argv[2],"--pro81-lid-wifi-checklist");
+    bool wifi_lid_settings=argc==3 && !strcmp(argv[1],"--apps") && !strcmp(argv[2],"--pro81-lid-wifi-settings");
+    bool wifi_lid_trial=wifi_lid_settings || (argc==3 && !strcmp(argv[1],"--apps") && !strcmp(argv[2],"--pro81-lid-wifi-checklist"));
     bool regular_lid_trial=wifi_lid_trial || (argc==3 && !strcmp(argv[1],"--apps") && !strcmp(argv[2],"--pro81-lid-checklist"));
     bool ehci_lid_trial=regular_lid_trial || (argc==2 && !strcmp(argv[1],"--ehci-desktop-lid-trial"));
-    bool ordinary_lid_poll=argc==1 || (argc==2 && !strcmp(argv[1],"--apps"));
+    bool ordinary_lid_poll=ordinary_desktop;
     bool ehci_gesture_trial=argc==2 && !strcmp(argv[1],"--ehci-gesture-trial");
     int ehci_battery_trial=argc==2 && !strcmp(argv[1],"--ehci-battery-trial");
     bool wired_connected=argc==2 && !strcmp(argv[1],"--ehci-ethernet-connected");
@@ -2547,7 +2548,9 @@ int main(int argc,char **argv) {
     if(battery_guided)strcpy(s.scene.notice,"1/3 Keep AC and USB connected. Waiting for three fresh battery readings.");
     if(ehci_battery_trial)strcpy(s.scene.notice,"1/3 Keep the charger and USB connected. Battery percentage is from the SMC.");
     if(ehci_wifi_range)strcpy(s.scene.notice,"Connecting to Demers2.4. Wait for the move prompt.");
-    if(wifi_lid_trial)strcpy(s.scene.notice,"Waiting for Demers2.4 before the first lid close.");
+    if(wifi_lid_trial)strcpy(s.scene.notice,wifi_lid_settings?
+        "Connect to Demers2.4 in Settings. Leave the lid open until Wi-Fi is ready.":
+        "Waiting for Demers2.4 before the first lid close.");
     else if(ehci_lid_trial)strcpy(s.scene.notice,"Close the lid when this checklist is visible. Reopen after 25 seconds.");
     if(ehci_ethernet_trial || ehci_wifi_range || ehci_wifi_startup || wifi_lid_trial)s.scene.automatic_test=1;
     if(idle_capture) strcpy(s.scene.notice,"Automatic idle check: leave input alone. Logs and a screenshot will be saved before return.");
