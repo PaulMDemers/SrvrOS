@@ -22,7 +22,7 @@
 #define S3_RTC_SCI_REFUSED 16
 #define S3_RTC_WAK_ENTER 17
 #define S3_RTC_WAK_DETAIL 18
-#define S3_RTC_WAK_RETURN 47
-#define S3_RTC_USB 48
+#define S3_RTC_WAK_RETURN 48
+#define S3_RTC_USB 49
 
 #endif

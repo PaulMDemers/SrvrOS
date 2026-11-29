@@ -1084,7 +1084,7 @@ $(ZIG):
 
 $(KERNEL): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_OBJ) kernel/linker.ld
 	mkdir -p $(dir $@)
-	$(LD) $(LDFLAGS) $(KERNEL_OBJ) -o $@
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(KERNEL_OBJ) -o $@
 
 # Early-boot paths and trap-state helpers/diagnostics must not use compiler
 # SSE: it may run before CR4.OSFXSR or clobber registers before they are saved.

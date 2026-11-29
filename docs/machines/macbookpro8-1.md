@@ -1157,6 +1157,18 @@ final report was absent. The flash allocation check passed with 270
 files and all prior files preserved. Ubuntu restored the inactive RTC
 alarm and the known-good SrvrOS entry.
 
+The next diagnostic follows Apple `PNOT` through both CPU0
+notifications and its 100 ms AML sleep. The isolated kernel uACPI
+adapter uses the recovered ACPI PM clock for that delay on the current
+stack and records completion or failure. `TCNT` remains a counted
+refusal. The RTC layout reuses slots from the already observed wake
+prologue and region binding, retaining per-field GNVS access markers.
+The Q35 S3 fixture exercises the same uACPI path with a synthetic
+notification/sleep/notification AML method. The MacBook will still
+write a pre-sleep report and attempt the post-wake report on the flash
+drive. Integration baseline is `origin/main` at `b062ba18` and this
+unit's open draft PR #570.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a

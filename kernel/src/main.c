@@ -1774,7 +1774,8 @@ void kmain(void) {
     }
     pci_init();
     if (cmdline_has_token(cmdline, "srvros.s3=q35-fixture")) {
-        if (s3_q35_fixture(memmap_request.response) && timer_reference_init()) {
+        if (s3_q35_fixture(rsdp_request.response ? rsdp_request.response->address : NULL,
+                memmap_request.response)) {
             xhci_init();
             bool mounted = workspace_mount("53525733");
             console_printf("q35-s3-usb: mounted=%u\n", (uint64_t)mounted);

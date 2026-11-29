@@ -3,7 +3,8 @@ import unittest
 from unittest.mock import patch
 
 from pro81_s3_rtc import (
-    ACCESS_STAGES, POST_STAGES, RTC_AIE_OFF, RTC_RD_TIME, RTC_WKALM_SET, STAGES, WAK_STAGES, restore_candidate,
+    ACCESS_STAGES, PNOT_STAGES, POST_STAGES, RTC_AIE_OFF, RTC_RD_TIME, RTC_WKALM_SET, STAGES,
+    WAK_STAGES, restore_candidate,
     restore_inactive_alarm,
 )
 
@@ -72,6 +73,22 @@ class RtcTraceTests(unittest.TestCase):
                          "wak-gnvs-p80d-write")
         self.assertIsNone(restore_candidate(report, self.release, before, self.observed(1)))
         self.assertIsNone(restore_candidate(report, self.release, before, self.observed(29)))
+
+    def test_pnot_layout_keeps_legacy_gnvs_values_distinct(self):
+        tags = ("tag_base=0x30 post_tag_base=0x40 wak_tag_base=0x50 "
+                "access_tag_base=0x20 gnvs_tag_base=0x00")
+        report = self.report(f"{tags} layout=pnot")
+        seconds = (*range(30, 60), *range(20, 30), *range(10))
+        for second, name in zip(seconds, PNOT_STAGES, strict=True):
+            with self.subTest(stage=name):
+                self.assertEqual(restore_candidate(report, self.release, self.before,
+                                                       self.observed(second)), name)
+        self.assertEqual(restore_candidate(report, self.release, self.before, self.observed(5)),
+                         "wak-pnot-sleep-failed")
+        self.assertEqual(restore_candidate(self.report(tags), self.release, self.before,
+                                           self.observed(5)), "wak-gnvs-pwrs-write")
+        self.assertIsNone(restore_candidate(self.report(f"{tags} layout=unknown"), self.release,
+                                            self.before, self.observed(5)))
 
     def test_legacy_results_keep_their_old_meaning(self):
         report = self.report("tag_base=0x30")

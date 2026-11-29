@@ -35,6 +35,16 @@ STAGES = (
     "wak-gnvs-pwrs-read", "wak-gnvs-pwrs-write", "wak-gnvs-tcnt-read-refused",
     *ACCESS_STAGES[-2:],
 )
+PNOT_STAGES = (
+    *ACCESS_STAGES[:18], "wak-hardware-check", "wak-hardware-refused", "wak-global-lock-wait",
+    "wak-aml-entered", "wak-aml-returned", "wak-global-lock-released",
+    "wak-rcba-read", "wak-rcba-write", "wak-rcba-readback",
+    "wak-post-write", "wak-ec-state-write", "wak-ec-state-readback", "wak-ec-read",
+    "wak-graphics-lid-access", *STAGES[38:47],
+    "wak-pnot-notify-80-enter", "wak-pnot-notify-80-return", "wak-pnot-sleep-enter",
+    "wak-pnot-sleep-complete", "wak-pnot-sleep-failed",
+    "wak-pnot-notify-81-enter", "wak-pnot-notify-81-return", *ACCESS_STAGES[-2:],
+)
 LEGACY_STAGES = ACCESS_STAGES[:8] + ("apple-wake-method", "usb-workspace")
 POST_STAGES = ACCESS_STAGES[:18] + ACCESS_STAGES[-2:]
 WAK_STAGES = ACCESS_STAGES[:28] + ACCESS_STAGES[-2:]
@@ -102,7 +112,8 @@ def restore_candidate(startup, release, before, after):
         r"^s3-rtc: original_second=(0x[0-9a-f]+) original_minute=(0x[0-9a-f]+) "
         r"original_hour=(0x[0-9a-f]+) tag_base=(0x[0-9a-f]+)"
         r"(?: post_tag_base=(0x[0-9a-f]+)(?: wak_tag_base=(0x[0-9a-f]+)"
-        r"(?: access_tag_base=(0x[0-9a-f]+)(?: gnvs_tag_base=(0x[0-9a-f]+))?)?)?)?$", startup, re.M)
+        r"(?: access_tag_base=(0x[0-9a-f]+)(?: gnvs_tag_base=(0x[0-9a-f]+)"
+        r"( layout=pnot)?)?)?)?)?$", startup, re.M)
     if not plan or before["enabled"] or before["pending"] or after["enabled"] or after["pending"]:
         return None
     second, minute, hour, base = (int(field, 16) for field in plan.groups()[:4])
@@ -150,7 +161,7 @@ def restore_candidate(startup, release, before, after):
         if gnvs_base != expected_gnvs:
             return None
         bases += (gnvs_base,)
-        names = STAGES
+        names = PNOT_STAGES if plan[9] else STAGES
     if group not in bases:
         return None
     index = 10 * bases.index(group) + stage

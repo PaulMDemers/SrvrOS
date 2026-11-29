@@ -12,7 +12,7 @@ void arch_reboot_unattended(void) __attribute__((noreturn));
 void arch_init(void);
 void arch_enable_interrupts(void);
 void arch_test_breakpoint(void);
-bool s3_q35_fixture(const struct limine_memmap_response *map);
+bool s3_q35_fixture(void *rsdp, const struct limine_memmap_response *map);
 bool s3_pro81_preflight(const struct limine_memmap_response *map);
 bool s3_pro81_mode_roundtrip(void);
 bool s3_pro81_lid_sleep(void *rsdp, const struct limine_memmap_response *map, const char *release,

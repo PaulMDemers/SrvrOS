@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import tarfile
 import tempfile
 import time
 
@@ -52,6 +53,7 @@ def check_alarm_reset(qemu, socket):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--qemu", default="qemu-system-x86_64")
+    parser.add_argument("--iasl", default="iasl")
     parser.add_argument("--ovmf", type=Path, default=Path(default_ovmf_path()))
     args = parser.parse_args()
     build = boot.ROOT / "build"
@@ -73,7 +75,13 @@ def main():
         loader = loader_dir / "BOOTX64.EFI"
         shutil.copyfile(build / "limine-binary/BOOTX64.EFI", loader)
         shutil.copyfile(kernel, payload / "srvros.elf")
-        (payload / "initramfs.tar").write_bytes(boot.EHCI_TRIAL_INITRAMFS)
+        fixture = boot.ROOT / "tools/fixtures/acpi/pnot-s3.asl"
+        compiled = subprocess.run([args.iasl, "-p", str(work / "pnot-fixture"), str(fixture)],
+                                  capture_output=True, text=True)
+        (logs / "pnot-iasl.log").write_text(compiled.stdout + compiled.stderr)
+        compiled.check_returncode()
+        with tarfile.open(payload / "initramfs.tar", "w", format=tarfile.USTAR_FORMAT) as image:
+            image.add(work / "pnot-fixture.aml", arcname="pnot-fixture.aml")
         config = boot.limine_config(release, boot.CONFIG_VERSION).replace(
             "cmdline: srvros.storage=ram", "cmdline: srvros.storage=ram srvros.s3=q35-fixture")
         for directory in (payload, loader_dir):
@@ -112,7 +120,7 @@ def main():
                     plan = re.search(
                         r"^s3-rtc: .* tag_base=(0x[0-9a-f]+) post_tag_base=(0x[0-9a-f]+) "
                         r"wak_tag_base=(0x[0-9a-f]+) access_tag_base=(0x[0-9a-f]+) "
-                        r"gnvs_tag_base=(0x[0-9a-f]+)$", first, re.M)
+                        r"gnvs_tag_base=(0x[0-9a-f]+) layout=pnot$", first, re.M)
                     assert plan and alarm_second(monitor) == (int(plan[1], 16) | 1)
                     print("s3-fixture: QMP observed suspended; triggering wake", flush=True)
                     (logs / "pci-suspended.json").write_text(json.dumps(monitor.call("query-pci"), indent=2) + "\n")
@@ -125,6 +133,10 @@ def main():
                     assert "s3-fixture: rtc_wak_group=1" in final
                     assert "s3-fixture: rtc_access_group=1" in final
                     assert "s3-fixture: rtc_gnvs_group=1" in final
+                    assert "s3-fixture: rtc_pnot_sequence=1" in final
+                    assert "s3-fixture: pnot_aml_status=no error clean=1" in final
+                    delay = re.search(r"early-sleep ms=100 elapsed_us=(\d+) complete=1", final)
+                    assert delay and int(delay[1]) >= 100000
                     if "q35-s3-usb: saved=1 retired=1" not in final and vm.poll() is None:
                         (logs / "pci-woken.json").write_text(json.dumps(monitor.call("query-pci"), indent=2) + "\n")
                     assert "q35-s3-usb: saved=1 retired=1" in final
@@ -150,6 +162,7 @@ def main():
         assert b"s3-fixture: rtc_wak_group=1" in report
         assert b"s3-fixture: rtc_access_group=1" in report
         assert b"s3-fixture: rtc_gnvs_group=1" in report
+        assert b"s3-fixture: rtc_pnot_sequence=1" in report
         assert b"q35-s3-usb: mounted=1" in report
         (logs / "q35-s3-final.txt").write_bytes(report)
         check_alarm_reset(args.qemu, work / "reset-qmp.sock")
@@ -160,6 +173,7 @@ def main():
                "rtc_alarm_restored_after_wake": True, "rtc_post_group_verified": True,
                "rtc_wak_group_verified": True, "rtc_access_group_verified": True,
                "rtc_gnvs_group_verified": True,
+               "rtc_pnot_sequence_verified": True, "pnot_aml_sleep_us": int(delay[1]),
                "post_wake_usb_report": "q35-s3-final.txt"}
     (logs / "result.json").write_text(json.dumps(receipt, indent=2) + "\n")
     print(f"s3-fixture: PASS, {logs / 'result.json'}")

@@ -8,6 +8,22 @@ static unsigned allocated,frees;
 static bool fail_alloc;
 static uint8_t firmware[256];
 static struct pci_device device={.bus=0,.device=31,.function=3};
+static bool delay_ok;
+static uint64_t delay_us, elapsed_us;
+static unsigned yields, sleep_markers;
+static enum pro81_wake_checkpoint last_sleep_marker;
+static void trace_sleep(enum pro81_wake_checkpoint marker) {
+    if (sleep_markers % 2 == 0) assert(marker == PRO81_WAK_PNOT_SLEEP_ENTER);
+    sleep_markers++;
+    last_sleep_marker = marker;
+}
+bool timer_delay_us(uint64_t delay) {
+    delay_us = delay;
+    if (delay_ok) elapsed_us += delay;
+    return delay_ok;
+}
+uint64_t timer_monotonic_us(void) { return elapsed_us; }
+void scheduler_yield(void) { yields++; }
 void *kmalloc(size_t size) { if(fail_alloc)return NULL;void *p=malloc(size);if(p)allocated++;return p; }
 void kfree(void *p) { if(p) frees++;free(p); }
 void console_printf(const char *fmt,...) { (void)fmt; }
@@ -58,5 +74,24 @@ int main(void) {
     live_ops = NULL;
     for(size_t i=0;i<copy_count;i++) kfree(copies[i].data);
     assert(!heap_bytes && allocated==frees);
-    puts("aml-boundary: PASS aligned budgeted allocations, overflow bounds, coherent private snapshots, denied I/O and PCI write isolation");
+    early_wake.active = true;
+    early_wake.trace = trace_sleep;
+    delay_ok = true;
+    uint64_t before_sleep = errors;
+    uacpi_kernel_sleep(100);
+    assert(delay_us == 100000 && elapsed_us == 100000 && yields == 0);
+    assert(sleep_markers == 2 && last_sleep_marker == PRO81_WAK_PNOT_SLEEP_COMPLETE && errors == before_sleep);
+    delay_ok = false;
+    uacpi_kernel_sleep(100);
+    assert(elapsed_us == 100000 && yields == 0);
+    assert(sleep_markers == 4 && last_sleep_marker == PRO81_WAK_PNOT_SLEEP_FAILED && errors == before_sleep + 1);
+    delay_us = 0;
+    uacpi_kernel_sleep(101);
+    assert(delay_us == 0 && yields == 0);
+    assert(sleep_markers == 6 && last_sleep_marker == PRO81_WAK_PNOT_SLEEP_FAILED && errors == before_sleep + 2);
+    early_wake.active = false;
+    delay_ok = true;
+    uacpi_kernel_sleep(1);
+    assert(delay_us == 1000 && yields == 1 && sleep_markers == 6);
+    puts("aml-boundary: PASS bounded early wake sleep, aligned budgeted allocations, coherent private snapshots, denied I/O and PCI write isolation");
 }
