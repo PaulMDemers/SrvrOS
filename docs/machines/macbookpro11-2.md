@@ -1847,6 +1847,23 @@ reached HTTP 200 in Ubuntu and both router taps captured SYN, SYN-ACK
 and HTTP 200 with zero drops. The cold trial handoff and paired traces
 are in `build/bringup/pro112-rtl8822bu-syn-radio`.
 
+Cold session `session-00066165560469e3-00` passed on November 29. The
+Netgear matched the firmware ACK and AP reply for Auth and completed
+WPA2. Both router taps captured DHCP, ARP and DNS, followed by the first
+SYN, its SYN-ACK and HTTP 200. The first SYN completed USB OUT with four
+32 KiB receives queued and had a matching extended firmware ACK for tag
+`0x08`. The HTTP response was visible at both taps about 222 ms after
+the DHCP ACK. Both captures reported zero drops.
+
+Leave completed USB OUT with four receives queued. All three adapters
+enumerated on the hub and the RX ring stopped after 56 completions.
+The prior Auth trace run independently stopped after one wrap with
+Leave verified, so this full IP pass adds the paired SYN and HTTP
+evidence. The workspace exit and EFI journal agreed, all 754 existing
+workspace files were preserved and Ubuntu returned automatically.
+Evidence is retained in `evidence-219c2b143d3874c3`. Repeated cold
+reliability and Netgear desktop operation remain open.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
