@@ -176,6 +176,13 @@ every subsequent bind and return. On Intel those checks belong to the
 GPU generation and machine backend. The compositor can keep its existing
 presentation lease with either the native or VirtIO backend.
 
+The seeding loan must cover the entire driver range. The registry records
+that extent when sealing the range and checks it at confirmation and on
+subsequent borrows. The one-page Broadwell scratch diagnostic can seed an
+exact one-page range. Admitting the second scanout requires a provider to
+verify all of its translations, including the fetch tail, and to maintain
+prior-access retirement and requester exclusion across that extent.
+
 The next Air checkpoint is the initial seed from an actual boot-time
 grant. Every surveyed candidate in the CPU aperture had a firmware PTE.
 An Air backend needs to account for the earlier users of the selected

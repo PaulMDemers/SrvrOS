@@ -41,8 +41,10 @@ static bool same_range(const struct scanout_transfer_manifest *a,const struct sc
 
 static bool interval_held(const struct scanout_transfer *t) {
     const struct scanout_transfer_manifest *r=&t->reservation;
-    return scanout_interval_held(&t->interval,r->mmio,r->aperture,r->aperture_bytes,
-                                 r->fence_end,(struct scanout_space_range){r->first,r->pages});
+    return t->interval.serial == t->reservation_serial && t->interval.driver == t->reservation_driver &&
+        scanout_interval_held(&t->interval,r->mmio,r->aperture,r->aperture_bytes,
+                                 r->fence_end,(struct scanout_space_range){r->first,r->pages}) &&
+        (!t->reservation_driver || scanout_interval_driver_loan_held(&t->interval,t->reservation_driver,t->reservation_serial));
 }
 
 static bool drop_range(struct scanout_transfer *t) {
@@ -143,6 +145,8 @@ static bool reserve_range(struct scanout_transfer *t,struct scanout_transfer_poo
     t->exclusion=token;t->manifest=m;t->manifest.original=t->original;
     t->reservation=t->manifest;
     t->reservation_pool=pool;
+    t->reservation_driver=driver;
+    t->reservation_serial=t->interval.serial;
     return true;
 }
 

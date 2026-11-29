@@ -30,6 +30,7 @@ struct scanout_interval {
     const struct scanout_interval *lender;
     bool sealed, seed_verified;
     uint64_t seed_loan_serial;
+    struct scanout_space_range seed_pages;
 };
 /* Register the verified inherited display fence [0, fence_end) for the boot.
  * Matching registration is idempotent. No candidate lease or write authority
@@ -66,8 +67,11 @@ bool scanout_interval_claim_driver_gpu_only(struct scanout_interval *, const voi
                                             struct scanout_space_range);
 bool scanout_interval_borrow_driver(struct scanout_interval *, const struct scanout_interval *owner,
                                     const void *driver, struct scanout_space_range);
-/* Validate a child of a verified GPU-only range. Match the serial across
- * callbacks as the same storage may be reused later for a different loan. */
+/* Validate a registered child of a verified driver range. Match the original
+ * serial because the same storage may later hold a different loan. */
+bool scanout_interval_driver_loan_held(const struct scanout_interval *, const void *driver,
+                                       uint64_t serial);
+/* Also require that the child has no CPU aperture address. */
 bool scanout_interval_driver_gpu_loan_held(const struct scanout_interval *, const void *driver,
                                            uint64_t serial);
 /* Commit the live driver's parent range for this boot before installing
@@ -75,8 +79,8 @@ bool scanout_interval_driver_gpu_loan_held(const struct scanout_interval *, cons
  * blocked until this original loan confirms the seed. */
 bool scanout_interval_seal_driver(const struct scanout_interval *loan,
                                   struct scanout_interval *owner, const void *driver);
-/* Only the original seeding loan can confirm publication. The provider must
- * have verified the PTE, invalidation and live scratch translation. */
+/* The seeding loan covers the entire parent. Confirmation requires the same
+ * loan and extent, with every PTE and scratch translation verified by the provider. */
 bool scanout_interval_confirm_driver_seed(const struct scanout_interval *loan,
                                           struct scanout_interval *owner, const void *driver);
 bool scanout_interval_held(const struct scanout_interval *,uint64_t mmio,uint64_t aperture,

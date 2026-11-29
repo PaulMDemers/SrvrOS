@@ -289,6 +289,7 @@ static bool bind_scratch(struct bdw_boot_bind *t, const struct bdw_boot_page_bin
                           const struct bdw_boot_drain_io *io, const struct bdw_boot_page_io *page_io)
 {
     if (!t || t->hold.object || t->seed.object || t->page.object || !b || !range ||
+        range->sealed || range->pages.first != b->index || range->pages.pages != 1 ||
         !intel_dma_ordinary_low_page(b->backing) || !intel_dma_ordinary_low_page(private_frame) ||
         private_frame == b->backing ||
         !private_marker || private_marker[0] == private_marker[1] || b->marker[0] == b->marker[1] ||

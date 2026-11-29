@@ -281,6 +281,7 @@ int test_bdw_boot_drain(const char *mode)
     f.permanent = !strncmp(f.mode,"relinquished-",13);
     f.inherited = f.permanent || !strncmp(f.mode,"inherited-",10);
     bool driver = f.inherited || !strncmp(f.mode,"driver-",7);
+    bool partial = is(&f,"driver-bind-partial-range") || is(&f,"relinquished-partial-range");
     f.occupied = (f.inherited && !f.permanent) || !strncmp(f.mode,"occupied-",9);
     f.no_store = is(&f,"occupied-drain") || is(&f,"occupied-air") || !strncmp(f.mode,"inherited-drain",15);
     f.binding = f.permanent || (f.occupied && !f.no_store) || !strncmp(f.mode,"driver-bind-",12);
@@ -298,7 +299,7 @@ int test_bdw_boot_drain(const char *mode)
     if (driver) {
         assert(scanout_interval_import_firmware(&inherited,mmio,aperture,bytes,fence,
                                                 (struct scanout_space_range){SLOT,1}));
-        const struct scanout_space_range page = {DRIVER_SLOT,1};
+        const struct scanout_space_range page = {DRIVER_SLOT,partial ? 4u : 1u};
         if (is(&f,"driver-firmware"))
             assert(scanout_interval_import_firmware(&f.range,mmio,aperture,bytes,fence,page));
         else if (!is(&f,"driver-unowned"))
@@ -361,6 +362,19 @@ int test_bdw_boot_drain(const char *mode)
     }
     if (f.binding) {
         const struct bdw_boot_page_io page = {&f,proof,clock_now,page_pte,exchange,invalidate,post_invalidate,aperture_read};
+        if (partial) {
+            ok = f.permanent ?
+                 intel_bdw_boot_bind_relinquished(&bind,&binding,&f.range,first_framebuffer,framebuffer_bytes,
+                                                PRIVATE,private_marker,&io,&page) :
+                 intel_bdw_boot_bind(&bind,&binding,&f.range,PRIVATE,private_marker,&io,&page);
+            assert(!ok && !bind.hold.object && !bind.seed.object && !f.range.sealed);
+            assert(!f.requests && !f.releases && !f.stores && !f.invalidates && f.selector == original_selector);
+            assert(f.pte == binding.original && f.translation == binding.original);
+            assert(scanout_interval_held(&inherited,mmio,aperture,bytes,fence,inherited.pages));
+            assert(display_access_release(&token,true));
+            printf("PASS %s\n",mode);
+            return 0;
+        }
         if (f.permanent) {
             bool passed = is(&f,"relinquished-roundtrip"), reopened_lost = is(&f,"relinquished-reopen-loss");
             bool refused = is(&f,"relinquished-air") || is(&f,"relinquished-no-yield");

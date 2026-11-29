@@ -40,7 +40,8 @@ struct scanout_transfer {
     struct scanout_transfer_manifest reservation; /* Original source geometry for conflict checks. */
     struct scanout_interval interval;
     const struct scanout_transfer_pool *reservation_pool;
-    uint64_t epoch,owner,arena_epoch,begin_us,last_us;
+    const void *reservation_driver;
+    uint64_t reservation_serial,epoch,owner,arena_epoch,begin_us,last_us;
     struct display_access_token exclusion;
     struct scanout_transfer_manifest manifest;
     struct scanout_transfer_io io;

@@ -18,7 +18,8 @@ OWNED_PAGE_MODES += ("owned-mmio-admission-reset", "owned-mmio-acquire-reset", "
                      "owned-mmio-unreadable-reset", "owned-mmio-rollback-reset", "owned-mmio-reopen-reset")
 OWNED_PAGE_MODES += ("tiled-flip", "tiled-flip-wrong-pixels", "tiled-flip-retained", "tiled-flip-stale-translation",
                      "tiled-flip-gpu-only", "tiled-flip-reader-pending")
-OWNED_PAGE_MODES += ("driver-transfer-roundtrip", "driver-transfer-provider-refused", "driver-transfer-unverified")
+OWNED_PAGE_MODES += ("driver-transfer-roundtrip", "driver-transfer-provider-refused", "driver-transfer-unverified",
+                     "driver-transfer-seed-scope-lost", "driver-transfer-loan-replaced")
 OWNED_PAGE_MODES += tuple(f"existing-flip-{mode}" for mode in (
     "roundtrip", "no-grant", "changed-tail", "wrong-mode", "cpu-refused", "forward-refused", "stale-image", "uncertain-return",
     "reader-pending", "lost-owner", "restore-invisible",
@@ -38,7 +39,7 @@ OWNED_PAGE_MODES += tuple(f"boot-drain-{mode}" for mode in (
     "ambiguous-return", "stuck-return", "expired", "late-parent-loss", "separate-windows",
     "driver-roundtrip", "driver-occupied", "driver-unowned", "driver-firmware", "driver-target-drift",
     "driver-frozen", "driver-range-drift", "driver-bind-roundtrip", "driver-bind-lost", "driver-bind-stale",
-    "driver-bind-no-l3", "occupied-roundtrip", "occupied-foreign", "occupied-no-l3", "occupied-widi",
+    "driver-bind-no-l3", "driver-bind-partial-range", "occupied-roundtrip", "occupied-foreign", "occupied-no-l3", "occupied-widi",
     "occupied-no-firmware", "occupied-lost", "occupied-stale", "occupied-drain", "occupied-air", "occupied-no-provider",
     "inherited-roundtrip", "inherited-wrong-backing", "inherited-wrong-proof", "inherited-no-engine",
     "inherited-no-l3", "inherited-no-firmware", "inherited-lost", "inherited-stale", "inherited-air", "inherited-no-provider",
@@ -61,13 +62,13 @@ OWNED_PAGE_MODES += tuple(f"boot-alias-bind-{mode}" for mode in (
     "overlap-tail", "no-extent", "scope-lost", "stale-rollback", "restore-scope-lost",
 ))
 OWNED_PAGE_MODES += tuple(f"boot-seed-{mode}" for mode in (
-    "roundtrip", "no-range", "no-authority", "occupied", "uncertain", "stale", "front-drift", "close-drift",
+    "roundtrip", "no-range", "no-authority", "occupied", "uncertain", "stale", "front-drift", "close-drift", "partial-range",
 ))
 OWNED_PAGE_MODES += tuple(f"boot-seed-alias-{mode}" for mode in (
-    "roundtrip", "no-yield", "short-proof", "overlap", "changed-pte", "yield-lost", "stale",
+    "roundtrip", "no-yield", "short-proof", "overlap", "changed-pte", "yield-lost", "stale", "partial-range",
 ))
 OWNED_PAGE_MODES += tuple(f"boot-drain-relinquished-{mode}" for mode in (
-    "roundtrip", "air", "no-yield", "no-l3", "yield-lost", "reopen-loss",
+    "roundtrip", "air", "no-yield", "no-l3", "yield-lost", "reopen-loss", "partial-range",
 ))
 MODES = list(OWNED_PAGE_MODES) + """normal missing invalid failed-open clock-open stuck-open deadline-open
 post-open-clock source-open changed-first changed-last pool-exhausted poison-open

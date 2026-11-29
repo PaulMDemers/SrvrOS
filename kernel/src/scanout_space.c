@@ -4,6 +4,9 @@
 static bool range_valid(struct scanout_space_range r, uint32_t pages) {
     return r.pages && r.first < pages && r.pages <= pages - r.first;
 }
+static bool same_extent(struct scanout_space_range a, struct scanout_space_range b) {
+    return a.first == b.first && a.pages == b.pages;
+}
 static struct scanout_interval *intervals;
 static struct scanout_interval boot_framebuffer;
 static uint64_t interval_serial;
@@ -120,9 +123,13 @@ bool scanout_interval_claim_driver(struct scanout_interval *node, const void *dr
                              false, driver, (uint32_t)(bytes / 4096));
 }
 
+static bool seed_verified(const struct scanout_interval *owner) {
+    return owner->sealed && owner->seed_verified && same_extent(owner->pages, owner->seed_pages);
+}
+
 bool scanout_interval_borrow_driver(struct scanout_interval *node, const struct scanout_interval *owner,
                                     const void *driver, struct scanout_space_range pages) {
-    return owner && driver && (!owner->sealed || owner->seed_verified) &&
+    return owner && driver && (!owner->sealed || seed_verified(owner)) &&
         register_interval(node, owner->mmio, owner->aperture, owner->aperture_bytes,
         owner->fence_end, pages, owner, false, driver, owner->address_pages);
 }
@@ -136,17 +143,16 @@ bool scanout_interval_held(const struct scanout_interval *node,uint64_t mmio,uin
     return false;
 }
 
-bool scanout_interval_driver_gpu_loan_held(const struct scanout_interval *loan, const void *driver,
-                                           uint64_t serial) {
+bool scanout_interval_driver_loan_held(const struct scanout_interval *loan, const void *driver,
+                                       uint64_t serial) {
     if (!loan || !driver || !serial || loan->serial != serial || loan->driver != driver ||
         loan->firmware || !loan->lender || !range_valid(loan->pages, loan->address_pages) ||
-        loan->pages.first < loan->aperture_bytes / 4096 ||
         !scanout_interval_held(loan, loan->mmio, loan->aperture, loan->aperture_bytes,
                                  loan->fence_end, loan->pages)) return false;
     const struct scanout_interval *owner = loan->lender;
     for (const struct scanout_interval *held = intervals; held; held = held->next) {
         if (held != owner) continue;
-        return !held->lender && !held->firmware && held->driver == driver && held->seed_verified &&
+        return !held->lender && !held->firmware && held->driver == driver && seed_verified(held) &&
                held->mmio == loan->mmio && held->aperture == loan->aperture &&
                held->aperture_bytes == loan->aperture_bytes && held->fence_end == loan->fence_end &&
                held->address_pages == loan->address_pages &&
@@ -157,10 +163,18 @@ bool scanout_interval_driver_gpu_loan_held(const struct scanout_interval *loan, 
     return false;
 }
 
+bool scanout_interval_driver_gpu_loan_held(const struct scanout_interval *loan, const void *driver,
+                                           uint64_t serial) {
+    return loan && loan->pages.first >= loan->aperture_bytes / 4096 &&
+        scanout_interval_driver_loan_held(loan,driver,serial);
+}
+
 static bool seed_loan_held(const struct scanout_interval *loan, const struct scanout_interval *owner,
                            const void *driver) {
     return loan && owner && driver && loan->serial && loan->lender == owner &&
-        loan->driver == driver && owner->driver == driver && !owner->firmware && !owner->lender &&
+        loan->driver == driver && owner->driver == driver && !loan->firmware && !owner->firmware && !owner->lender &&
+        loan->address_pages == owner->address_pages && range_valid(owner->pages,owner->address_pages) &&
+        same_extent(loan->pages,owner->pages) &&
         scanout_interval_held(loan,owner->mmio,owner->aperture,owner->aperture_bytes,owner->fence_end,loan->pages) &&
         scanout_interval_held(owner,owner->mmio,owner->aperture,owner->aperture_bytes,owner->fence_end,owner->pages);
 }
@@ -171,13 +185,14 @@ bool scanout_interval_seal_driver(const struct scanout_interval *loan,
         return false;
     owner->sealed = true;
     owner->seed_loan_serial = loan->serial;
+    owner->seed_pages = loan->pages;
     return true;
 }
 
 bool scanout_interval_confirm_driver_seed(const struct scanout_interval *loan,
                                           struct scanout_interval *owner, const void *driver) {
     if (!seed_loan_held(loan,owner,driver) || !owner->sealed || owner->seed_verified ||
-        owner->seed_loan_serial != loan->serial)
+        owner->seed_loan_serial != loan->serial || !same_extent(loan->pages, owner->seed_pages))
         return false;
     owner->seed_verified = true;
     return true;

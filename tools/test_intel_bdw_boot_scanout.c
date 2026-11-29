@@ -394,7 +394,9 @@ int test_bdw_boot_alias_bind(const char *mode)
 
 int test_bdw_boot_seed(const char *mode)
 {
-    const struct scanout_space_range managed = {16384, 4}, page = {16385, 1};
+    const struct scanout_space_range page = {16385, 1};
+    const bool partial = !strcmp(mode,"boot-seed-partial-range") || !strcmp(mode,"boot-seed-alias-partial-range");
+    const struct scanout_space_range managed = partial ? (struct scanout_space_range){16385, 4} : page;
     const bool alias = !strncmp(mode,"boot-seed-alias-",16);
     const uint64_t inherited = 0x8c001000;
     const uint64_t scratch = !strcmp(mode,"boot-seed-alias-overlap") ? inherited+4096 : 0x2100000;
@@ -422,6 +424,7 @@ int test_bdw_boot_seed(const char *mode)
     const struct bdw_boot_page_io io = {&f,proof,clock_now,read_pte,exchange,invalidate,post_invalidate,read_aperture};
     if (alias) assert(!intel_bdw_boot_page_seed(&other,&source,&io) && !source.consumed && !f.stores);
     bool ok = alias ? intel_bdw_boot_page_seed_alias(&trial,&source,&io) : intel_bdw_boot_page_seed(&trial,&source,&io);
+    if (partial) assert(!trial.object && !source.consumed && f.clock == 100);
     const bool lost_yield = is(&f,"boot-seed-alias-yield-lost");
     bool retained = is(&f,"boot-seed-uncertain") || is(&f,"boot-seed-stale") ||
                     is(&f,"boot-seed-front-drift") || is(&f,"boot-seed-close-drift") ||

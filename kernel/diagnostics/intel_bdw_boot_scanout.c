@@ -198,7 +198,8 @@ static bool begin_page(struct bdw_boot_page *p, struct bdw_boot_page_source *sou
          (b->backing >= inherited && b->backing-inherited < inherited_bytes) ||
          b->original != (inherited | 1))) return false;
     if (seed) {
-        if (!owner || owner->sealed || !scratch || b->backing != scratch) return false;
+        if (!owner || owner->sealed || owner->pages.first != b->index || owner->pages.pages != 1 ||
+            !scratch || b->backing != scratch) return false;
         if (!full_alias && (inherited || b->original)) return false;
     } else if (operation == BOOT_PAGE_BIND_ALIAS) {
         if (scratch) return false;
