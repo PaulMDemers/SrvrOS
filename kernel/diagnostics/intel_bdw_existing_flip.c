@@ -1,6 +1,5 @@
 #include <srvros/intel_bdw_existing_flip.h>
 
-#define BDW_EXISTING_PHYSICAL 0x8f041000ull
 #define BDW_EXISTING_IMAGE_WORDS (6144u * 904u / sizeof(uint32_t))
 
 static bool overlaps(const volatile void *a, uint64_t an, const volatile void *b, uint64_t bn)

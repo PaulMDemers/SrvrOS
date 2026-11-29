@@ -2027,6 +2027,19 @@ second-framebuffer translation vector under the same traffic ticket, with
 the inherited framebuffer pinned throughout. Hardware testing requires a
 native requester owner and a grant for the complete range.
 
+The full-buffer drain borrows the existing 6 MiB span at GGTT slot 12352
+and verifies its 1,536 PTEs and the 1,484 pinned original scanout pages
+before the request, after fresh engine and L3 completion, and after
+requester return. It keeps the original range loan and display pin through
+all three checks. It performs no framebuffer or PTE stores and retains the
+loan on uncertain drain or return. The two 10 ms windows are unchanged.
+
+The last USB receipt, `371d1e731fa97a53`, still shows the original scanout
+pinned, open GPU requesters and zero grants in the EFI handoff. The
+full-buffer verifier still needs a native owner able to request and hold
+GPU retirement and keep firmware and proxy access to the candidate
+excluded. Ubuntu stayed active at 1% and no new run was armed or saved.
+
 The guarded store passed all 188 Q35 transfer cases and all 32 takeover
 cases, including loss of the MMIO pin before the first store and during
 rollback. All 409 host transfer cases passed under ASan and UBSan. The host

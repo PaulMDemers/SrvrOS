@@ -33,6 +33,11 @@ struct bdw_boot_drain_io {
      * This proof must stay valid after the traffic ticket is released. */
     bool (*alias_owned)(void *, const struct bdw_boot_page_binding *,
                         const struct scanout_interval *, uint64_t framebuffer_bytes, bool permanent);
+    /* Verify the original backing and its entire fetch tail are independently
+     * pinned, and firmware and display proxies cannot touch the full candidate
+     * in this exact loan. This check is read-only and survives ticket return. */
+    bool (*surface_owned)(void *, const struct bdw_boot_page_binding *,
+                           const struct scanout_interval *, uint64_t original_backing);
 };
 
 struct bdw_boot_drain {
@@ -41,8 +46,9 @@ struct bdw_boot_drain {
     struct bdw_boot_drain_io io;
     struct scanout_interval interval;
     const struct scanout_interval *driver_range, *firmware_range;
-    struct scanout_space_range lender_pages;
-    uint64_t begin, last, requested_at, release_begin, ticket, framebuffer_bytes;
+    struct scanout_space_range target_pages, lender_pages;
+    uint64_t loan_serial, lender_serial;
+    uint64_t begin, last, requested_at, release_begin, ticket, framebuffer_bytes, original_backing;
     uint32_t engine_acks;
     bool l3_ack, l3_selector_retained, permanent_alias;
     unsigned state, polls, return_polls, l3_policy_checks, l3_selector_writes;
@@ -67,6 +73,12 @@ bool intel_bdw_boot_drain_run_inherited(struct bdw_boot_drain *, const struct bd
 /* Qualify the same occupied-slot loan and drain without providing a writer. */
 bool intel_bdw_boot_drain_run_occupied(struct bdw_boot_drain *, const struct bdw_boot_page_binding *,
                                       const struct scanout_interval *firmware_range, const struct bdw_boot_drain_io *);
+/* Qualify the full existing Air 6 MiB alternate including its fetch tail.
+ * No PTE or pixel writer. Success returns the traffic ticket and is evidence
+ * of a completed trial. A later writable transfer needs its own live proof. */
+bool intel_bdw_boot_drain_run_surface(struct bdw_boot_drain *, const struct bdw_boot_page_binding *,
+                                     const struct scanout_interval *firmware_range, uint64_t original_backing,
+                                     const struct bdw_boot_drain_io *);
 
 struct bdw_boot_bind {
     struct bdw_boot_drain hold;

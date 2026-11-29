@@ -266,6 +266,16 @@ The provider owns the actual request, checks the pre-reopen boot context
 and retains the firmware, proxy and cache-policy guards. The saved Air
 baseline refuses before any request. [Diagnostic core](../kernel/diagnostics/intel_bdw_boot_drain.c)
 
+The full-buffer version borrows all 1,536 entries of the existing 6 MiB
+alternate at slot 12352. It checks that vector and the original 1,484-page
+scanout and fetch tail before the request, after fresh GPU drain, and once
+traffic has reopened. The same display pin and range loan span all three
+checks. A lost ticket, pin, or mapping after the request keeps the resources
+reserved. The existing 10 ms traffic and return windows still apply. Clean
+completion returns the ticket. A writable flip still needs a native owner
+that can hold the candidate through rendering, the flip, and reader
+retirement. [Full-buffer qualification](../kernel/diagnostics/intel_bdw_boot_drain.c)
+
 The occupied-slot path borrows one exact page from its original registered
 firmware interval. It can qualify the hold with zero PTE writes, or keep the
 same loan and traffic ticket for one private bind and exact rollback. It

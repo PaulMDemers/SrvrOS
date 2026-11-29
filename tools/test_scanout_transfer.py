@@ -54,6 +54,10 @@ OWNED_PAGE_MODES += tuple(f"boot-drain-{mode}" for mode in (
     "inherited-drain-l3-unposted", "inherited-drain-l3-steering-lost",
     "inherited-drain-l3-before-prefetch", "inherited-drain-l3-after-prefetch",
     "inherited-drain-l3-before-gam-idle",
+    "surface-roundtrip", "surface-short-loan", "surface-air", "surface-no-owner", "surface-wrong-stride",
+    "surface-owner-lost", "surface-no-l3", "surface-admit-tail", "surface-held-tail",
+    "surface-front-tail", "surface-return-tail", "surface-reopen-owner-lost", "surface-held-clock",
+    "surface-replaced-loan",
 ))
 OWNED_PAGE_MODES += tuple(f"boot-range-{mode}" for mode in (
     "roundtrip", "copy", "foreign-driver", "outside", "firmware", "no-scratch", "unmapped",

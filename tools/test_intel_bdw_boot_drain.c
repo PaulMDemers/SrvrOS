@@ -1,4 +1,6 @@
 #include <srvros/intel_bdw_boot_drain.h>
+#include <srvros/intel_bdw_edp_baseline.h>
+#include <srvros/intel_bdw_existing_flip.h>
 #include <srvros/intel_bdw_traffic.h>
 #include <assert.h>
 #include <stdio.h>
@@ -22,10 +24,10 @@ struct fixture {
     unsigned index, requests, releases, waits, return_waits;
     unsigned stores, invalidation_writes, invalidates;
     uint32_t selector;
-    unsigned banks[2];
+    unsigned banks[2], surface_passes[3];
     struct scanout_interval range;
     struct bdw_boot_drain *drain;
-    bool binding, occupied, inherited, no_store, permanent;
+    bool binding, occupied, inherited, no_store, permanent, surface;
     bool parent_lost;
 };
 
@@ -91,6 +93,18 @@ static uint64_t held(void *opaque)
            f->active + 1 : f->active;
 }
 
+static bool surface_owned(void *opaque, const struct bdw_boot_page_binding *b,
+                          const struct scanout_interval *loan, uint64_t backing)
+{
+    struct fixture *f = opaque;
+    assert(f->surface && b->driver == f && backing == first_framebuffer);
+    assert(loan->lender == &f->range && loan->pages.first == BDW_EXISTING_SLOT &&
+           loan->pages.pages == BDW_EXISTING_PAGES && !display_access_release(&b->display,true));
+    return !is(f,"surface-no-owner") &&
+           !(f->active && is(f,"surface-owner-lost")) &&
+           !(f->releases && is(f,"surface-reopen-owner-lost"));
+}
+
 static void pause_poll(void *opaque)
 {
     struct fixture *f = opaque;
@@ -119,7 +133,8 @@ static bool read_register(void *opaque, uint32_t reg, uint32_t *word)
     }
     case 0x40d0:
         *word = is(f,"air-capture") || is(f,"occupied-air") || is(f,"inherited-air") ||
-            is(f,"inherited-drain-air") || is(f,"relinquished-air") ? 0x7fff : (closed ? 0 : BDW_GAM_CLIENTS);
+            is(f,"inherited-drain-air") || is(f,"relinquished-air") || is(f,"surface-air") ?
+            0x7fff : (closed ? 0 : BDW_GAM_CLIENTS);
         if (f->active && (is(f,"inherited-drain-reset") ||
             (f->drain->l3_ack && is(f,"inherited-drain-late-reset")))) *word |= 1u << 13;
         break;
@@ -138,7 +153,7 @@ static bool read_register(void *opaque, uint32_t reg, uint32_t *word)
                 (is(f,"inherited-drain-l3-after-prefetch") && f->waits == 3) ||
                 (f->waits == 1 && !is(f,"no-l3") && !is(f,"driver-bind-no-l3") && !is(f,"widi-open") &&
                  !is(f,"occupied-no-l3") && !is(f,"occupied-widi") && !is(f,"inherited-no-l3") &&
-                 !is(f,"inherited-drain-no-l3") && !is(f,"relinquished-no-l3")));
+                 !is(f,"inherited-drain-no-l3") && !is(f,"relinquished-no-l3") && !is(f,"surface-no-l3")));
         break;
     case 0x8000: case 0x8004: case 0x8008: case 0x800c: case 0x8010:
         *word = closed ? (reg == 0x8010 && is(f,"inherited-no-engine") ? 0 : 0x20) : 0x10;
@@ -159,6 +174,9 @@ static bool read_register(void *opaque, uint32_t reg, uint32_t *word)
             1u << 16 : 0;
         break;
     case 0x70180: *word = 0xd8000400; break;
+    case 0x70188: *word = is(f,"surface-wrong-stride") ? 5760 : 6144; break;
+    case 0x6001c: *word = 0x059f0383; break;
+    case 0x701a4: *word = 0; break;
     case 0x7019c: *word = 0; break;
     case 0x701ac: *word = f->active && is(f, "plane-drift") ? 4096 : 0; break;
     default: assert(false); return false;
@@ -182,6 +200,32 @@ static enum intel_gt_write select_l3(void *opaque, uint32_t expected, uint32_t t
 static bool read_pte(void *opaque, uint32_t index, uint64_t *word)
 {
     struct fixture *f = opaque;
+    if (f->surface) {
+        unsigned phase = f->releases ? 2 : f->active ? 1 : 0;
+        if (index < BDW_EDP_BACKING_PAGES) {
+            *word = (first_framebuffer + 4096ull * index) | 1;
+            if (phase == 1 && index == BDW_EDP_BACKING_PAGES - 1 && is(f,"surface-front-tail"))
+                *word = 0;
+        } else {
+            assert(index >= BDW_EXISTING_SLOT && index < BDW_EXISTING_SLOT + BDW_EXISTING_PAGES);
+            *word = (BDW_EXISTING_PHYSICAL + 4096ull * (index - BDW_EXISTING_SLOT)) | 1;
+            if (index == BDW_EXISTING_SLOT + BDW_EXISTING_PAGES - 1) {
+                ++f->surface_passes[phase];
+                if (phase == 1 && is(f,"surface-held-clock")) f->now += BDW_TRAFFIC_BLOCK_US;
+                if (phase == 1 && is(f,"surface-replaced-loan")) {
+                    struct scanout_interval *loan = &f->drain->interval;
+                    struct scanout_space_range extent = loan->pages;
+                    scanout_interval_release(loan);
+                    assert(scanout_interval_borrow(loan,&f->range,mmio,aperture,bytes,fence,extent));
+                    assert(loan->serial != f->drain->loan_serial);
+                }
+                if ((phase == 0 && is(f,"surface-admit-tail")) ||
+                    (phase == 1 && is(f,"surface-held-tail")) ||
+                    (phase == 2 && is(f,"surface-return-tail"))) *word = 0;
+            }
+        }
+        return true;
+    }
     assert(index == f->index);
     if (f->binding || f->inherited)
         *word = f->pte;
@@ -206,6 +250,7 @@ static enum intel_gt_write release(void *opaque, uint64_t ticket)
 {
     struct fixture *f = opaque;
     assert(ticket == TICKET && ticket == f->active && !f->releases++);
+    if (f->surface) assert(f->surface_passes[0] == 1 && f->surface_passes[1] == 1);
     if (f->no_store) assert(f->stores == 0 && f->invalidates == 0);
     else if (f->occupied) assert(f->stores == 2 && f->invalidates == 2 && f->translation == f->drain->binding.original);
     else if (f->binding) assert(f->stores == 3 && f->invalidates == 3 && f->translation == (SCRATCH | 1));
@@ -281,9 +326,47 @@ static bool aperture_read(void *opaque, uint64_t address, uint64_t words[2])
     return true;
 }
 
+static int surface_case(const char *mode, struct fixture *f)
+{
+    f->surface = f->no_store = true;
+    f->index = BDW_EXISTING_SLOT;
+    f->drain = &trial;
+    struct display_access_token token;
+    assert(display_access_acquire(123, &token));
+    assert(scanout_interval_protect_boot_framebuffer(mmio,aperture,bytes,fence));
+    const struct scanout_space_range target = {BDW_EXISTING_SLOT, BDW_EXISTING_PAGES};
+    struct scanout_space_range reserved = target;
+    if (is(f,"surface-short-loan")) --reserved.pages;
+    assert(scanout_interval_import_firmware(&f->range,mmio,aperture,bytes,fence,reserved));
+    const struct bdw_boot_page_binding binding = {.driver=f,.epoch=3,.root=0x4000,.mmio=mmio,
+        .aperture=aperture,.aperture_bytes=bytes,.fence_end=fence,.display=token,.index=target.first,
+        .plane=0xd8000400,.original=BDW_EXISTING_PHYSICAL | 1};
+    const struct bdw_boot_drain_io io = {f,parent,clock_now,pause_poll,read_register,read_pte,
+        select_l3,request,held,release,NULL,surface_owned};
+    bool pass = is(f,"surface-roundtrip");
+    bool return_fault = is(f,"surface-return-tail") || is(f,"surface-reopen-owner-lost");
+    bool retain = return_fault || is(f,"surface-held-tail") || is(f,"surface-front-tail") ||
+                  is(f,"surface-owner-lost") || is(f,"surface-no-l3") || is(f,"surface-held-clock") ||
+                  is(f,"surface-replaced-loan");
+    assert(intel_bdw_boot_drain_run_surface(&trial,&binding,&f->range,first_framebuffer,&io) == pass);
+    assert(trial.state == (pass ? BDW_DRAIN_RETURNED : retain ? BDW_DRAIN_RETAINED : BDW_DRAIN_REFUSED));
+    assert(f->requests == (unsigned)(pass || retain) && f->releases == (unsigned)(pass || return_fault));
+    assert(!f->stores && !f->invalidates && f->selector == original_selector);
+    assert(scanout_interval_held(&f->range,mmio,aperture,bytes,fence,reserved));
+    assert(scanout_interval_held(&trial.interval,mmio,aperture,bytes,fence,target) == retain);
+    assert(display_access_release(&token,true) == !retain);
+    if (pass) {
+        assert(trial.engine_acks == 31 && trial.l3_ack && trial.l3_policy_checks == 2);
+        assert(f->surface_passes[0] == 1 && f->surface_passes[1] == 1 && f->surface_passes[2] == 1);
+    }
+    printf("PASS %s\n",mode);
+    return 0;
+}
+
 int test_bdw_boot_drain(const char *mode)
 {
     struct fixture f = {.mode=mode + strlen("boot-drain-"), .now=100,.selector=original_selector};
+    if (!strncmp(f.mode,"surface-",8)) return surface_case(mode,&f);
     f.permanent = !strncmp(f.mode,"relinquished-",13);
     f.inherited = f.permanent || !strncmp(f.mode,"inherited-",10);
     bool driver = f.inherited || !strncmp(f.mode,"driver-",7);
@@ -317,7 +400,7 @@ int test_bdw_boot_drain(const char *mode)
         .plane=0xd8000400, .original=f.inherited ? f.pte : driver ? 0 : original,.backing=SCRATCH,.marker={7,8}};
     bool missing_hold = is(&f,"inherited-drain-missing-hold");
     const struct bdw_boot_drain_io io = {&f, parent, clock_now, pause_poll, read_register, read_pte,
-                                        select_l3, request, held, release, missing_hold ? NULL : alias_owned};
+                                        select_l3, request, held, release, missing_hold ? NULL : alias_owned, NULL};
     bool ok;
     if (f.no_store && f.inherited) {
         bool fresh_after_prefetch = is(&f,"inherited-drain-l3-after-prefetch");
