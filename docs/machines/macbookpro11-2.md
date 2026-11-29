@@ -1785,6 +1785,14 @@ seven EFI checkpoints were verified, all 750 existing workspace files
 matched and Ubuntu returned automatically. The failed hardware trial and
 both router captures are retained in `evidence-e03af9c2aed67dde`.
 
+The Netgear Auth trace starts from `3b25a5b50` with main inspected at
+`69a882641`. Scope is the A6150 station exchange, its receive decoder and
+native xHCI fixture. Record the firmware TX report for the first Auth
+descriptor tag and the matching AP reply decision independently of USB
+OUT completion. Keep the original Auth bytes and timeout, four 32 KiB
+receives and all three hub adapters. Repeat the cold Demers2.4 DHCP,
+DNS, HTTP and Leave run with both router taps and the EFI journal.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
