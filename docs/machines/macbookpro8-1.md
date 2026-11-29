@@ -1340,6 +1340,13 @@ checkpoint. There is no final desktop verdict or post-wake input
 receipt. Allocation passed for 293 files and the RTC alarm and known-good
 boot entry were restored after returning to Ubuntu.
 
+The operator reported that the screen stayed black. The follow-up
+reasserts the LVDS port after the PCH is active, waits for the panel
+assets and power sequence to settle, then programs CPU PWM duty after
+enabling its controller. i915 documents that an earlier duty write does
+not latch. The trial records and checks the panel status, duty, period,
+and PWM enables before handing the session back to userspace.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a

@@ -25,6 +25,7 @@
 #define PANEL_UNLOCK 0xabcd0000u
 #define PANEL_TARGET_ON 1u
 #define PANEL_BITS 7u
+#define PANEL_SEQUENCE_IN_PROGRESS (7u << 27)
 #define DPLL_A_ROUTE 8u
 #define FENCE_OFFSET 0x100000u
 #define FENCE_COUNT 16u
@@ -398,8 +399,12 @@ static bool pipe_visible(void) {
         read_reg(PIPE_SRC) == saved.src && read_reg(PLANE_STRIDE) == saved.stride &&
         !read_reg(PLANE_SURF) && (read_reg(TRANS_CTL) & ACTIVE) &&
         (read_reg(TX_CTL) & read_reg(RX_CTL) & ENABLE) &&
-        (read_reg(PCH_LVDS) & ENABLE) && (read_reg(PANEL_STATUS) & ENABLE) &&
-        (read_reg(CPU_PWM_CTL) & read_reg(PCH_PWM_CTL) & ENABLE) && frames_advance();
+        read_reg(PCH_LVDS) == saved.lvds &&
+        (read_reg(PANEL_STATUS) & (ENABLE | ACTIVE | PANEL_SEQUENCE_IN_PROGRESS)) == (ENABLE | ACTIVE) &&
+        (read_reg(PANEL_CONTROL) & PANEL_BITS) == saved.panel_control &&
+        read_reg(CPU_PWM_CTL) == saved.cpu_pwm && (read_reg(CPU_PWM_DUTY) & 0xffff) == (saved.cpu_duty & 0xffff) &&
+        read_reg(PCH_PWM_CTL) == saved.pch_pwm && read_reg(PCH_PWM_PERIOD) == saved.pch_period &&
+        frames_advance();
 }
 
 static void darken_failed_mode(void) {
@@ -481,13 +486,25 @@ static const char *program_display(void) {
     if (!wait_bits(TRANS_CTL, ACTIVE, ACTIVE, 100, 1000)) return "pch-transcoder";
     if (!wait_bits(PIPE_CTL, ACTIVE, ACTIVE, 100, 1000) || !frames_advance()) return "pipe-scanout";
 
+    /* Reassert the LVDS port with its transcoder and pixel clock active. */
+    write_reg(PCH_LVDS, saved.lvds);
+    if (!wait_bits(PANEL_STATUS, ACTIVE, ACTIVE, 100, 1000)) return "panel-assets";
     write_reg(PANEL_CONTROL, PANEL_UNLOCK | PANEL_TARGET_ON);
-    if (!wait_bits(PANEL_STATUS, ENABLE, ENABLE, 2000, 1000)) return "panel-power";
-    write_reg(PCH_PWM_PERIOD, saved.pch_period);
-    write_reg(CPU_PWM_DUTY, saved.cpu_duty);
+    if (!wait_bits(PANEL_STATUS, ENABLE | ACTIVE | PANEL_SEQUENCE_IN_PROGRESS,
+                   ENABLE | ACTIVE, 2000, 1000)) return "panel-power";
+
+    /* The CPU PWM duty write is ignored until its PWM is enabled. */
+    write_reg(CPU_PWM_CTL, saved.cpu_pwm & ~ENABLE);
     write_reg(CPU_PWM_CTL, saved.cpu_pwm);
+    write_reg(CPU_PWM_DUTY, saved.cpu_duty);
+    write_reg(PCH_PWM_PERIOD, saved.pch_period);
+    write_reg(PCH_PWM_CTL, saved.pch_pwm & ~ENABLE);
     write_reg(PCH_PWM_CTL, saved.pch_pwm);
     write_reg(PANEL_CONTROL, saved.panel_control);
+    console_printf("pro81-display-s3: panel_status=%x panel_control=%x lvds=%x cpu_pwm=%x cpu_duty=%x pch_pwm=%x period=%x\n",
+        (uint64_t)read_reg(PANEL_STATUS), (uint64_t)read_reg(PANEL_CONTROL), (uint64_t)read_reg(PCH_LVDS),
+        (uint64_t)read_reg(CPU_PWM_CTL), (uint64_t)read_reg(CPU_PWM_DUTY),
+        (uint64_t)read_reg(PCH_PWM_CTL), (uint64_t)read_reg(PCH_PWM_PERIOD));
     return pipe_visible() ? NULL : "panel-readback";
 }
 

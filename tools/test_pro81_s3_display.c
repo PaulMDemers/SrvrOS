@@ -11,7 +11,8 @@ enum {
     GPU_MMIO = 0xa0000000u, GTT = 0x200000, FENCE = 0x100000,
     PIPE = 0x70008, PRIMARY = 0x70180, FRAME = 0x70040, SURFACE = 0x7019c,
     TX = 0x60100, RX = 0xf000c, IIR = 0xf0014, TRANS = 0xf0008,
-    PANEL = 0xc7204, PANEL_STATUS = 0xc7200, PWM = 0xc8250,
+    PANEL = 0xc7204, PANEL_STATUS = 0xc7200, LVDS = 0xe1180,
+    CPU_PWM = 0x48250, CPU_DUTY = 0x48254, PWM = 0xc8250,
     ON = 1u << 31, ACTIVE = 1u << 30,
 };
 
@@ -92,6 +93,7 @@ void pro81_test_write(uint32_t reg, uint32_t value) {
         registers[reg / 4] &= ~value;
         return;
     }
+    if (reg == CPU_DUTY && !(registers[CPU_PWM / 4] & ON)) return;
     registers[reg / 4] = value;
     if (reg == PIPE && (value & ON)) assert((registers[TX / 4] & (1u << 14)) && (registers[RX / 4] & (1u << 13)));
     if (reg == PRIMARY && (value & ON)) assert((registers[PIPE / 4] & ON) && (registers[FENCE / 4] & 1));
@@ -101,15 +103,20 @@ void pro81_test_write(uint32_t reg, uint32_t value) {
         registers[TRANS / 4] |= ACTIVE;
         registers[PIPE / 4] |= ACTIVE;
     }
+    if (reg == LVDS && (value & ON) && (registers[TRANS / 4] & ACTIVE))
+        registers[PANEL_STATUS / 4] |= ACTIVE;
     if (reg == PANEL) {
         if (value & 1) {
-            assert(registers[TRANS / 4] & ACTIVE);
+            assert(registers[PANEL_STATUS / 4] & ACTIVE);
             registers[PANEL_STATUS / 4] = ON | ACTIVE;
         } else {
             registers[PANEL_STATUS / 4] = 0;
         }
     }
-    if (reg == PWM && (value & ON)) assert(registers[PANEL_STATUS / 4] & ON);
+    if (reg == PWM && (value & ON)) {
+        assert(registers[PANEL_STATUS / 4] & ON);
+        assert(registers[CPU_DUTY / 4] == 0x6ab);
+    }
 }
 
 bool timer_delay_us(uint64_t us) {
