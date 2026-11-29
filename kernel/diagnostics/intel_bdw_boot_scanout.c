@@ -77,17 +77,28 @@ static bool read_pte(void *context, uint32_t index, uint64_t *word)
            *word != UINT64_MAX && guard(p);
 }
 
+static enum intel_gt_write exchange_pte(struct bdw_boot_page *p, uint64_t expected, uint64_t replacement)
+{
+    if (p->store_pending || !guard(p)) return GT_WRITE_NONE;
+    p->store_expected = expected;
+    p->store_replacement = replacement;
+    p->store_pending = true;
+    enum intel_gt_write result = p->io.exchange(p->io.ctx,p->entry.mmio_offset,expected,replacement);
+    p->store_pending = false;
+    return result;
+}
+
 static bool write_pte(void *context, uint32_t index, uint64_t word)
 {
     struct bdw_boot_page *p = context;
-    if (index != p->binding.index || !guard(p)) return false;
+    if (index != p->binding.index) return false;
     uint64_t expected;
     if (!p->stores && p->publication.state == PUB_WRITING && word == p->entry.replacement)
         expected = p->entry.original;
     else if (p->stores == 1 && p->publication.state == PUB_RESTORING && word == p->entry.original)
         expected = p->entry.replacement;
     else return false;
-    if (p->io.exchange(p->io.ctx,p->entry.mmio_offset,expected,word) != GT_WRITE_DONE) return false;
+    if (exchange_pte(p,expected,word) != GT_WRITE_DONE) return false;
     ++p->stores;
     return guard(p);
 }
@@ -261,9 +272,7 @@ static bool seed_page(struct bdw_boot_page *p, struct bdw_boot_page_source *sour
     if (!read_pte(p,b->index,&pte)) return retained(p);
     if (pte != p->entry.original) return return_page(p,BDW_PAGE_REFUSED);
     if (!scanout_interval_seal_driver(loan ? loan : &p->interval,source->driver_range,b->driver)) return retained(p);
-    if (operation == BOOT_PAGE_SEED_ALIAS && !guard(p)) return retained(p);
-
-    p->seed_write = p->io.exchange(p->io.ctx,p->entry.mmio_offset,p->entry.original,p->entry.replacement);
+    p->seed_write = exchange_pte(p,p->entry.original,p->entry.replacement);
     if (p->seed_write != GT_WRITE_DONE) return retained(p);
     ++p->stores;
     if (!guard(p) || !p->io.invalidate(p->io.ctx)) return retained(p);

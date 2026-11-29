@@ -81,9 +81,12 @@ bool vmm_reserved_guard_unpin_io_page(const struct vmm_reserved_guard *g,uint64_
     borrower=NULL;
     return true;
 }
+extern const struct vmm_reserved_guard boot_page_test_guard;
+bool boot_page_test_writer_held(uint64_t root, uint64_t physical, uint64_t alias, const void *owner);
 bool vmm_reserved_guard_writer_held(const struct vmm_reserved_guard *g, uint64_t root,
                                     uint64_t page, uint64_t alias, const void *owner)
 {
+    if (g == &boot_page_test_guard) return boot_page_test_writer_held(root,page,alias,owner);
     const struct scanout_publication *p = &a.publication;
     unsigned written = p->state == PUB_RESTORING ? p->writes - p->pages : p->writes;
     assert(written && written <= p->pages);

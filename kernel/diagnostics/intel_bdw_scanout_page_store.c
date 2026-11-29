@@ -1,5 +1,6 @@
 #include <stddef.h>
 #include <srvros/intel_bdw_bcs_port.h>
+#include <srvros/intel_bdw_boot_scanout.h>
 #include <srvros/intel_bdw_ggtt.h>
 #include <srvros/intel_ggtt_window.h>
 #include <srvros/intel_ggtt_invalidate.h>
@@ -8,6 +9,23 @@
 #include <srvros/intel_bdw_traffic.h>
 #include <srvros/intel_bdw_stolen_scanout.h>
 #include <srvros/x86_cache.h>
+
+enum intel_gt_write intel_bdw_boot_page_store(struct bdw_boot_page *p, const struct vmm_reserved_guard *cpu_guard,
+                                              uint64_t alias, uint32_t offset, uint64_t expected, uint64_t value)
+{
+    if (!p || p->object != p || p->state != BDW_PAGE_RUNNING || !p->store_pending ||
+        !p->source || p->source->consumer != p || !display_access_pinned(&p->binding.display) ||
+        !cpu_guard || !alias || (alias & 4095) || offset != p->entry.mmio_offset ||
+        offset != 0x800000 + (uint64_t)p->binding.index * 8 || p->binding.mmio > UINT64_MAX - offset ||
+        expected != p->store_expected || value != p->store_replacement) return GT_WRITE_NONE;
+
+    uint64_t address = p->binding.mmio + offset;
+    uint64_t physical = address & ~4095ull;
+    if (!vmm_reserved_guard_writer_held(cpu_guard,p->binding.root,physical,alias,p)) return GT_WRITE_NONE;
+    p->store_pending = false;
+    volatile uint64_t *pte = (volatile uint64_t *)(uintptr_t)(alias + (address & 4095));
+    return intel_bdw_ggtt_exchange(pte,expected,value);
+}
 
 /* CPU0 only. Keep the original publication, guard and register alias together
  * across both stores and the publisher's final device-reader retirement. */

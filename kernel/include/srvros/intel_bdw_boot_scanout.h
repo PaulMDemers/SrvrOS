@@ -98,9 +98,17 @@ struct bdw_boot_page {
     struct intel_bdw_ggtt_page entry;
     enum intel_gt_write seed_write;
     uint64_t begin, last, baseline[2];
+    uint64_t store_expected, store_replacement;
     unsigned state, stores, invalidations, apertures;
     uint32_t required_rights;
+    bool store_pending;
 };
+
+struct vmm_reserved_guard;
+/* Native exchange for the currently admitted store. The original CPU root
+ * must already pin the sole writable MMIO page to this transaction. */
+enum intel_gt_write intel_bdw_boot_page_store(struct bdw_boot_page *, const struct vmm_reserved_guard *,
+                                              uint64_t alias, uint32_t offset, uint64_t expected, uint64_t value);
 
 /* Run on the boot CPU with submission disabled and zero-initialized driver
  * storage that survives a retained fault. A clean refusal permits the caller

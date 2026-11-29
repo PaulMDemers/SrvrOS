@@ -1,10 +1,13 @@
 #include <srvros/intel_bdw_boot_scanout.h>
+#include <srvros/vmm.h>
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
 
 static struct bdw_boot_page trial, other;
 static struct bdw_boot_page_source source;
+const struct vmm_reserved_guard boot_page_test_guard;
+static _Alignas(4096) volatile uint64_t boot_page_registers[512];
 static const uint64_t original = 0x8f005001, replacement = 0x02000001;
 static const uint64_t baseline[2] = {0x0102030405060708ULL,0x1112131415161718ULL};
 static const uint32_t index = 12292;
@@ -24,6 +27,17 @@ struct fixture {
 static bool is(const struct fixture *f, const char *mode)
 {
     return !strcmp(f->mode,mode);
+}
+
+bool boot_page_test_writer_held(uint64_t held_root, uint64_t physical, uint64_t alias, const void *owner)
+{
+    const struct bdw_boot_page *p = owner;
+    if (!p || p != source.consumer) return false;
+    const struct fixture *f = p->io.ctx;
+    uint64_t address = mmio + 0x800000 + (uint64_t)f->index * 8;
+    return held_root == root && physical == (address & ~4095ull) &&
+           alias == (uintptr_t)boot_page_registers && !is(f,"boot-page-writer-pin-lost") &&
+           !(f->stores && is(f,"boot-page-rollback-pin-lost"));
 }
 
 static uint64_t clock_now(void *context)
@@ -99,13 +113,23 @@ static bool read_pte(void *context, uint32_t offset, uint64_t *word)
 static enum intel_gt_write exchange(void *context, uint32_t offset, uint64_t expected, uint64_t word)
 {
     struct fixture *f = context;
-    const struct bdw_boot_page_io io = source.consumer->io;
+    struct bdw_boot_page *p = source.consumer;
+    const struct bdw_boot_page_io io = p->io;
     assert(offset == 0x800000 + 8 * f->index && f->stores < 2 && f->stores == f->invalidations);
     assert(!intel_bdw_boot_page_run(&other,&source,&io));
     if (f->seeding) assert(expected == f->original && word == (f->scratch | 1) && f->driver_range->sealed);
     else assert(expected == (!f->stores ? f->original : replacement) && word == (!f->stores ? replacement : f->original));
-    enum intel_gt_write result = intel_bdw_ggtt_exchange(&f->pte,expected,word);
-    ++f->stores;
+    uint64_t alias = (uintptr_t)boot_page_registers;
+    volatile uint64_t *entry = &boot_page_registers[(offset & 4095u) / 8];
+    *entry = f->pte;
+    assert(intel_bdw_boot_page_store(p,&boot_page_test_guard,alias,offset+8,expected,word) == GT_WRITE_NONE);
+    assert(intel_bdw_boot_page_store(p,&boot_page_test_guard,alias,offset,expected,word^4096) == GT_WRITE_NONE);
+    assert(intel_bdw_boot_page_store(p,&boot_page_test_guard,alias+4096,offset,expected,word) == GT_WRITE_NONE);
+    assert(*entry == f->pte);
+    enum intel_gt_write result = intel_bdw_boot_page_store(p,&boot_page_test_guard,alias,offset,expected,word);
+    assert(intel_bdw_boot_page_store(p,&boot_page_test_guard,alias,offset,expected,word) == GT_WRITE_NONE);
+    f->pte = *entry;
+    if (result != GT_WRITE_NONE) ++f->stores;
     return is(f,"boot-page-uncertain-store") || is(f,"boot-seed-uncertain") ? GT_WRITE_UNCERTAIN : result;
 }
 
@@ -156,6 +180,8 @@ int test_bdw_boot_page(const char *mode)
                                                  (struct scanout_space_range){index-1,3}));
     bool ok = intel_bdw_boot_page_run(&trial,&source,&io);
     assert(!intel_bdw_boot_page_run(&other,&source,&io));
+    assert(!trial.store_pending && intel_bdw_boot_page_store(&trial,&boot_page_test_guard,
+           (uintptr_t)boot_page_registers,0x800000+8*index,original,replacement) == GT_WRITE_NONE);
     bool claimed = scanout_interval_held(&trial.interval,mmio,aperture_base,aperture_bytes,fence_end,
                                         (struct scanout_space_range){index,1});
     if (is(&f,"boot-page-roundtrip")) {
@@ -170,7 +196,11 @@ int test_bdw_boot_page(const char *mode)
     } else {
         assert(!ok && trial.state == BDW_PAGE_RETAINED && claimed && source.consumer == &trial);
         assert(!display_access_release(&token,true));
-        if (is(&f,"boot-page-foreign-pte")) assert(!f.stores && f.pte != original);
+        if (is(&f,"boot-page-writer-pin-lost"))
+            assert(!f.stores && !f.invalidations && f.pte == original && f.cached == original);
+        else if (is(&f,"boot-page-rollback-pin-lost"))
+            assert(f.stores == 1 && f.invalidations == 1 && f.pte == replacement && f.cached == replacement);
+        else if (is(&f,"boot-page-foreign-pte")) assert(!f.stores && f.pte != original);
         else if (is(&f,"boot-page-stale-rollback") || is(&f,"boot-page-rollback-alias-lost")) {
             uint64_t cached = is(&f,"boot-page-stale-rollback") ? replacement : original;
             assert(f.stores == 2 && f.invalidations == 2 && f.pte == original && f.cached == cached);

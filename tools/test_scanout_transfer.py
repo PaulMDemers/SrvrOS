@@ -28,6 +28,7 @@ OWNED_PAGE_MODES += (
     "boot-page-no-prior", "boot-page-no-alias", "boot-page-stale-proof", "boot-page-overlap", "boot-page-front-drift",
     "boot-page-epoch-lost", "boot-page-cache-lost", "boot-page-clock-expired", "boot-page-foreign-pte",
     "boot-page-uncertain-store", "boot-page-stale-forward", "boot-page-stale-rollback", "boot-page-rollback-alias-lost",
+    "boot-page-writer-pin-lost", "boot-page-rollback-pin-lost",
 )
 OWNED_PAGE_MODES += tuple(f"boot-drain-{mode}" for mode in (
     "roundtrip", "air-capture", "no-parent", "no-effect", "ambiguous-request", "lost-ticket",

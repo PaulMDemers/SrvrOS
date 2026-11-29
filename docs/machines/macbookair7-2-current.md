@@ -1711,6 +1711,25 @@ absent in Ubuntu. This is consistent with the unchanged firmware blitter
 sequence in `51daa3bdb7d9f457`; a normal GOP request is not evidence of a GPU
 completion. This review called no GOP method and changed no firmware state.
 
+Air7,2 PR 301 owns the one-page Broadwell GGTT store and its qualification
+on main `69a88264`. Air6,1 PR 567 at `dfdfd2da` covers separate Haswell
+presentation. Bind the aligned hardware store to the active boot-page
+transaction, exact PTE and original CPU root's pinned MMIO writer. The
+native provider must still supply the independent hardware traffic grant.
+
+The guarded store passed all 188 Q35 transfer cases and all 32 takeover
+cases, including loss of the MMIO pin before the first store and during
+rollback. All 409 host transfer cases passed under ASan and UBSan. The host
+eDP suite passed. Both C objects compile with
+the native kernel flags and 2 KiB frame limit. The modeled Q35 transfer
+checks the exact store path. The writable native image still needs the
+live grant before it can enter exact-stage persistence and return testing.
+
+The installed and banked `9aa8dbf6fbda8252` recovery payloads both match
+all six known-good hashes. The workspace UUID matches the unit and its
+offline exFAT check passed. Ubuntu remains the GRUB default with the
+one-shot empty and audio at 1%. No candidate was installed or armed.
+
 Release `7508b67b55c47747` returned to GRUB on the Air. The offline USB
 check passed and found zero new sessions. The same release failed to reach
 SrvrOS in OVMF using this Air's installed Ubuntu shim and GRUB. The repaired

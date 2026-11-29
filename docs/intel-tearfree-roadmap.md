@@ -114,6 +114,13 @@ producer and establish coverage for any platform firmware access separately.
 [One-page transaction](../kernel/diagnostics/intel_bdw_boot_scanout.c)
 · [Air qualification](machines/macbookair7-2-current.md#current-air72-work-on-pr-301)
 
+The one-page transaction admits one exact MMIO exchange at a time after a
+fresh ownership check. The store adapter requires that live admission and
+the original root's sole pinned writer. It checks the old word immediately
+before the aligned store and checks its readback. The provider still has to
+order invalidation and prove the live aperture translation on both legs.
+The current native checkpoint supplies observations only. [Boot-page protocol](../kernel/diagnostics/intel_bdw_boot_scanout.c)
+
 ### Shared driver-owned transfers
 
 The scanout transfer layer can now borrow a child from a registered,
