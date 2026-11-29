@@ -798,6 +798,20 @@ loan, backing and display pin even if the private bind has issued no store.
 Uncertain rollback retains those resources as well.
 [Takeover core](../kernel/diagnostics/intel_bdw_display_takeover.c)
 
+The no-PTE-write takeover entry uses the same reset, remapper drain and
+panel recovery. It borrows one exact range and brackets the PTE read with
+live provider checks while the panel is dark. After both CRC windows, the
+interrupt mask and the backlight recover, it checks the same loan, reset
+epoch and inherited framebuffer extent and rereads the original word under
+the same proof. Either a vacant entry or an exact first-framebuffer alias
+can be observed under this loan. The probe uses only the page clock and PTE
+reader, so it needs no replacement RAM or page-writing callbacks.
+A confirmed result returns the loan. A clean refusal before the first
+accepted scope allows the original panel to recover. Loss of identity or
+proof after acceptance, a changed PTE, or incomplete panel recovery keeps
+the loan and framebuffer pinned. The diagnostic reports the dark and
+restored sample separately and has no persistent range grant.
+
 The `smoke-intel-bdw-display-takeover` target runs this core, the existing
 reset/recovery cores and the page publisher inside SrvrOS on QEMU Q35
 with modeled Broadwell MMIO. Native staging still requires a documented

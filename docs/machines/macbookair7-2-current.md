@@ -1852,6 +1852,25 @@ reader and requester proof both before and after panel recovery, and
 verify that the original PTE survives. This checkpoint depends on the
 native traffic-hold/reset provider before it can be tried on the Air.
 
+The no-PTE-write entry now exercises the existing PCI function reset and
+eDP recovery sequence in the joined fixture. It checks one unsealed range
+loan and the original pinned framebuffer extent while dark and again
+after both CRC windows, backlight and interrupt-mask restoration. It
+checks the same original PTE with live scope checks on either side of each
+read. A matching vacant or occupied alias completes with zero GGTT stores
+and returns the loan. Failure after an accepted ownership check retains
+the loan and display pin.
+
+All 41 takeover cases passed on the host with ASan and UBSan and in the
+Q35 guest. The nine added cases cover vacant and occupied entries, an
+initial scope refusal, loss of reader exclusion, changed epochs in either
+phase, a changed PTE and failed panel CRC. The changed object compiled
+with the native flags. For the native trial the Air still needs a device
+provider that can hold the GPM request, verify fresh engine and L3
+acknowledgements, and preserve exclusion through decode closure and
+recovery. The last native receipt saw open permissions and zero new ACKs.
+Ubuntu remains at 1% volume with no new hardware image armed.
+
 The guarded store passed all 188 Q35 transfer cases and all 32 takeover
 cases, including loss of the MMIO pin before the first store and during
 rollback. All 409 host transfer cases passed under ASan and UBSan. The host

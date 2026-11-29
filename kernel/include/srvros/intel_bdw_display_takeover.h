@@ -31,14 +31,27 @@ struct bdw_display_takeover_io {
      * or the known first-frame alias. A populated grant also requires a fresh
      * permanent relinquishment proof after restoring the original display.
      * Keep both frames, the PTE alias and original backing pinned through
-     * return or machine recovery. Keep published scratch pinned for the boot. */
+     * return or machine recovery. Keep published scratch pinned for the boot.
+     * The probe uses the binding only and needs no replacement frames. */
     bool (*range)(void *, const struct bdw_edp_source_image *, const struct bdw_flr_report *,
                   struct bdw_display_takeover_grant *);
+    /* Read-only check of live prior-access retirement and exclusive requester, firmware
+     * and display-proxy scope for this exact reset and loan. The original
+     * framebuffer and fetch tail stay pinned. Maintain the same ownership
+     * through the panel cycle. The restored sample must check it again. */
+    bool (*observe_scope)(void *, const struct bdw_edp_source_image *, const struct bdw_flr_report *,
+                          const struct bdw_boot_page_source *, const struct scanout_interval *,
+                          bool restored);
 };
 
 enum bdw_display_takeover_state {
     BDW_TAKEOVER_NEW, BDW_TAKEOVER_RUNNING, BDW_TAKEOVER_REFUSED,
-    BDW_TAKEOVER_READY, BDW_TAKEOVER_RETAINED,
+    BDW_TAKEOVER_READY, BDW_TAKEOVER_RETAINED, BDW_TAKEOVER_PROBED,
+};
+
+struct bdw_display_takeover_sample {
+    uint64_t begin, end, pte;
+    bool scoped, read, complete;
 };
 
 struct bdw_display_takeover {
@@ -48,6 +61,7 @@ struct bdw_display_takeover {
     struct scanout_interval driver_range, recovery_loan;
     struct bdw_boot_page_source seed_source, private_source;
     struct bdw_boot_page seed, page;
+    struct bdw_display_takeover_sample probe[2];
     enum bdw_display_takeover_state state;
 };
 
@@ -57,5 +71,13 @@ struct bdw_display_takeover {
 bool intel_bdw_display_takeover(struct bdw_display_takeover *, const struct display_access_token *,
                                 const struct bdw_display_takeover_io *,
                                 const struct bdw_edp_source_image *, const struct bdw_edp_baseline_report *);
+
+/* Exercise the same reset, range loan and panel recovery. Verify the exact
+ * baseline PTE while dark and after reset-specific display recovery. This
+ * entry needs only the page clock and read callback. A successful probe
+ * returns its range loan and display pin without publishing scratch. */
+bool intel_bdw_display_takeover_probe(struct bdw_display_takeover *, const struct display_access_token *,
+                                      const struct bdw_display_takeover_io *,
+                                      const struct bdw_edp_source_image *, const struct bdw_edp_baseline_report *);
 
 #endif

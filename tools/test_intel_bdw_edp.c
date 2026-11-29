@@ -1320,6 +1320,7 @@ struct takeover_fixture {
     uint64_t epoch, translation;
     volatile uint64_t pte;
     unsigned grants, dark_reads, stores, invalidates, apertures;
+    unsigned scope_checks[2];
     bool recovery_loan_tested;
 };
 
@@ -1331,6 +1332,11 @@ static bool takeover_is(const struct takeover_fixture *f, const char *mode)
 static bool takeover_alias_seed(const struct takeover_fixture *f)
 {
     return takeover_is(f,"takeover-alias-seed") || takeover_is(f,"takeover-alias-no-yield");
+}
+
+static bool takeover_probe_mode(const struct takeover_fixture *f)
+{
+    return !strncmp(f->mode,"takeover-probe-",15);
 }
 
 static bool takeover_reset(void *context, const struct bdw_edp_source_image *image,
@@ -1374,6 +1380,10 @@ static bool takeover_range(void *context, const struct bdw_edp_source_image *ima
             .marker={scratch_marker[0],scratch_marker[1]}},.private_backing=takeover_private,
         .private_marker={private_marker[0],private_marker[1]}};
     if (takeover_alias_seed(f)) out->binding.original = image->backing_physical | 1;
+    if (takeover_probe_mode(f)) {
+        out->binding.backing = out->scratch = out->private_backing = 0;
+        if (takeover_is(f,"takeover-probe-occupied")) out->binding.original = image->backing_physical | 1;
+    }
     if (takeover_is(f,"takeover-overlap")) out->binding.index = f->occupied.pages.first;
     if (takeover_is(f,"takeover-foreign-lease")) ++out->binding.display.epoch;
     if (takeover_is(f,"takeover-epoch-replay")) out->binding.epoch = image->epoch;
@@ -1409,6 +1419,28 @@ static uint64_t takeover_now(void *context)
     return ++f->display.panel.time;
 }
 
+static bool takeover_probe_scope(void *context, const struct bdw_edp_source_image *image,
+                                  const struct bdw_flr_report *report, const struct bdw_boot_page_source *source,
+                                  const struct scanout_interval *loan, bool restored)
+{
+    struct takeover_fixture *f = context;
+    struct source_fixture *s = &f->display;
+    assert(image == &s->image && report == s->active_flr && report->stage == BDW_FLR_COMPLETE &&
+           report->engine_acks == 31 && report->l3_ack && s->drain.complete && s->drain_alias_retired);
+    assert(source == &takeover.seed_source && source->binding.epoch == f->epoch &&
+           loan == &takeover.recovery_loan && loan->lender == &takeover.driver_range &&
+           loan->driver == f && loan->pages.first == TAKEOVER_SLOT && loan->pages.pages == 1);
+    assert(display_access_held(&f->lease) && !display_access_release(&f->lease,true));
+    assert(restored ? s->panel.backlight && s->panel.scanout && s->proofs == 2 && s->irq_mask == UINT32_MAX :
+                      !s->panel.backlight && !s->panel.scanout && !s->proofs);
+    ++f->scope_checks[restored];
+    if (restored && takeover_is(f,"takeover-probe-epoch-lost")) ++takeover.seed_source.binding.epoch;
+    if (!restored && takeover_is(f,"takeover-probe-dark-epoch-lost")) ++takeover.seed_source.binding.epoch;
+    return restored ? !takeover_is(f,"takeover-probe-owner-lost") :
+        !takeover_is(f,"takeover-probe-no-owner") &&
+        !(f->dark_reads && takeover_is(f,"takeover-probe-reader-reopens"));
+}
+
 static bool takeover_prove(void *context, const struct bdw_boot_page_source *source,
                            struct bdw_boot_page_proof *proof)
 {
@@ -1442,6 +1474,8 @@ static bool takeover_read(void *context, uint32_t offset, uint64_t *word)
         assert(f->display.dark && !f->display.panel.backlight && !f->stores && !f->dark_reads++);
         if (takeover_is(f,"takeover-dark-read-error")) return false;
     } else if (!f->stores && takeover_is(f,"takeover-late-framebuffer-alias")) {
+        f->pte = 0x8c001001u;
+    } else if (takeover_is(f,"takeover-probe-pte-drift")) {
         f->pte = 0x8c001001u;
     }
     *word = f->pte;
@@ -1489,6 +1523,7 @@ static bool takeover_aperture_read(void *context, uint64_t address, uint64_t wor
 static int test_takeover(const char *mode)
 {
     struct takeover_fixture f = {.display={.exercise_flr=true},.mode=mode};
+    bool probe = takeover_probe_mode(&f);
     if (takeover_is(&f,"takeover-framebuffer-alias")) f.pte = 0x8c001001u;
     if (takeover_is(&f,"takeover-traffic-open")) f.display.flr_fault = GT_AIR_MEDIA_TRACE;
     if (takeover_is(&f,"takeover-drain-io")) f.display.flr_fault = DRAIN_IO_REPLACED;
@@ -1496,7 +1531,8 @@ static int test_takeover(const char *mode)
     if (takeover_is(&f,"takeover-drain-completion")) f.display.flr_fault = DRAIN_COMPLETION_LOST;
     if (takeover_is(&f,"takeover-drain-result-owner")) f.display.flr_fault = DRAIN_RESULT_OWNER_CHANGED;
     bool drain_fault = f.display.flr_fault >= DRAIN_IO_REPLACED;
-    if (takeover_is(&f,"takeover-bad-crc")) f.display.fault = SOURCE_SECOND_CRC_WRONG;
+    if (takeover_is(&f,"takeover-bad-crc") || takeover_is(&f,"takeover-probe-bad-crc"))
+        f.display.fault = SOURCE_SECOND_CRC_WRONG;
     bool l3_before = takeover_is(&f,"takeover-l3-before"), l3_held = takeover_is(&f,"takeover-l3-held");
     bool l3_selector = takeover_is(&f,"takeover-l3-selector");
     if (l3_before || l3_held || l3_selector) {
@@ -1505,7 +1541,8 @@ static int test_takeover(const char *mode)
         f.display.l3_fault_held = l3_held;
     }
     const struct bdw_edp_baseline_report reference = setup_cycle(&f.display);
-    if (takeover_alias_seed(&f)) f.pte = f.translation = f.display.image.backing_physical | 1;
+    bool probe_alias = takeover_is(&f,"takeover-probe-occupied");
+    if (takeover_alias_seed(&f) || probe_alias) f.pte = f.translation = f.display.image.backing_physical | 1;
     f.display.panel.aux_setup = 0x24030152u;
     struct bdw_display_takeover_io io = {.display=source_io(&f.display),.prepare_reset=takeover_reset,
         .recover=takeover_recover,.range=takeover_range,
@@ -1516,6 +1553,33 @@ static int test_takeover(const char *mode)
     assert(scanout_interval_protect_boot_framebuffer(takeover_mmio,takeover_aperture,takeover_bytes,takeover_fence));
     assert(scanout_interval_import_firmware(&f.occupied,takeover_mmio,takeover_aperture,takeover_bytes,takeover_fence,
                                             (struct scanout_space_range){12292,1}));
+    if (probe) {
+        io.page = (struct bdw_boot_page_io){.ctx=&f,.now=takeover_now,.read_pte=takeover_read};
+        io.observe_scope = takeover_probe_scope;
+        bool passed = takeover_is(&f,"takeover-probe-roundtrip") || probe_alias;
+        bool refused = takeover_is(&f,"takeover-probe-no-owner");
+        bool crc_failed = takeover_is(&f,"takeover-probe-bad-crc");
+        bool lost_dark = takeover_is(&f,"takeover-probe-reader-reopens");
+        bool dark_epoch_lost = takeover_is(&f,"takeover-probe-dark-epoch-lost");
+        bool lost_lit = takeover_is(&f,"takeover-probe-owner-lost") || takeover_is(&f,"takeover-probe-epoch-lost");
+        bool pte_drift = takeover_is(&f,"takeover-probe-pte-drift");
+        assert(intel_bdw_display_takeover_probe(&takeover,&f.lease,&io,&f.display.image,&reference) == passed);
+        assert(!intel_bdw_display_takeover_probe(&takeover,&f.lease,&io,&f.display.image,&reference));
+        assert(takeover.state == (passed ? BDW_TAKEOVER_PROBED : refused ? BDW_TAKEOVER_REFUSED : BDW_TAKEOVER_RETAINED));
+        assert(takeover.probe[0].complete == (!refused && !lost_dark && !dark_epoch_lost) &&
+               takeover.probe[1].complete == passed);
+        assert(f.dark_reads == (unsigned)(!refused && !dark_epoch_lost) &&
+               f.scope_checks[0] == (refused || dark_epoch_lost ? 1u : 2u));
+        assert(f.scope_checks[1] == (passed || pte_drift ? 2u : (unsigned)lost_lit));
+        assert(f.display.panel.backlight == !crc_failed && display_access_release(&f.lease,true) == (passed || refused));
+        assert(scanout_interval_held(&takeover.recovery_loan,takeover_mmio,takeover_aperture,takeover_bytes,
+                                     takeover_fence,(struct scanout_space_range){TAKEOVER_SLOT,1}) == (!passed && !refused));
+        assert(!f.stores && !f.invalidates && !f.apertures && !takeover.driver_range.sealed &&
+               !takeover.seed.object && !takeover.page.object);
+        assert(f.pte == (probe_alias || pte_drift ? 0x8c001001u : 0));
+        printf("PASS %s\n",mode);
+        return 0;
+    }
     bool ok = intel_bdw_display_takeover(&takeover,&f.lease,&io,&f.display.image,&reference);
     assert(!intel_bdw_display_takeover(&takeover,&f.lease,&io,&f.display.image,&reference));
     bool stale = takeover_is(&f,"takeover-stale-rollback");
