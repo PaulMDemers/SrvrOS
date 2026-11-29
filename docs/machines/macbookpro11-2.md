@@ -1982,6 +1982,15 @@ The saved per-stage results still record the target beacon and confirm
 WPA2, IP and Leave. The host regression covers both ring cycles, Stop
 at the Link TRB, and refusal of wrong cycle and receipt counters.
 
+Repeat `2b90a0522f8b49fc` uses the same kernel, EFI loader, Wi-Fi inputs
+and boot options as `a21d70d5d8211eb7`. The only initramfs difference is
+the fresh journal descriptor. The native xHCI fixtures passed, including
+the missing Auth reply diagnostic, HTTP and Link TRB retirement. All four
+exact-image journal cases and the GPT workspace case passed. Installation
+verified Ubuntu recovery and a clean workspace with 762 preexisting
+files. The run record and ASUS captures for this cold boot are under
+`build/bringup/pro112-rtl8822bu-auth-rx-repeat`.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
