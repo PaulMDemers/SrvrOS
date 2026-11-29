@@ -162,7 +162,7 @@ enum net_dhcp_reject {
 enum net_dhcp_end {
     NET_DHCP_NOT_RUN, NET_DHCP_SUCCESS, NET_DHCP_GUARD_FAILED,
     NET_DHCP_TIME_LIMIT, NET_DHCP_POLL_LIMIT, NET_DHCP_SEND_FAILED,
-    NET_DHCP_REQUEST_FAILED, NET_DHCP_BUSY, NET_DHCP_RETRY_FAILED
+    NET_DHCP_REQUEST_FAILED, NET_DHCP_BUSY, NET_DHCP_RETRY_FAILED, NET_DHCP_NAK
 };
 struct net_dhcp_observation {
     uint64_t version,started,finished,success,end_reason;
@@ -170,6 +170,7 @@ struct net_dhcp_observation {
     uint64_t frames,ipv4,udp,dhcp,offers,acks,naks,accepted_offer,accepted_ack;
     uint64_t rejected,first_reject,last_reject,reject_mask,last_message,last_options;
     uint64_t have_offer,request_sent,configured,polls,elapsed_us,elapsed_ticks;
+    uint64_t request_retries;
 };
 /* Categorical diagnostic only; no packet/identity values or admission grant. */
 struct net_dhcp_identity5 {
@@ -258,11 +259,14 @@ bool net_bounded_probe_poll(struct net_bounded_probe *probe);
  * 1second/100ticks/10000polls,then terminal refusal. Success leaves only cache. */
 int64_t net_prepare_route_bounded(struct net_bounded_probe *probe,uint32_t remote_ip);
 int64_t net_dhcp_request_bounded(struct net_bounded_probe *probe);
+/* Desktop connection only. The nonblocking callback proves the original
+ * Request and its transport buffers settled for this exact current epoch. */
+int64_t net_dhcp_request_connection(struct net_bounded_probe *probe,
+    bool (*request_settled)(void *context,uint64_t epoch));
 int64_t net_dns_resolve_bounded(struct net_bounded_probe *probe,const char *name,uint32_t *ip_out);
 /* Boot-only one-shot HTTP GET over the probe's existing provider. Returns
  * the final response status and releases its private TCP slot on all paths. */
 int64_t net_http_status_bounded(struct net_bounded_probe *probe,uint32_t remote_ip);
-int64_t net_http_status_connection_bootstrap(struct net_bounded_probe *probe,uint32_t remote_ip);
 int64_t net_ping_bounded(struct net_bounded_probe *probe,uint32_t remote_ip,
     uint16_t sequence,uint64_t *elapsed_ticks_out);
 /* Final owner/clock check,then clear callback/context/MAC references and close

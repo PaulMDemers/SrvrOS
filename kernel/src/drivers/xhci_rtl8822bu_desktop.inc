@@ -113,6 +113,16 @@ static bool bu_desktop_post_m4(struct bu_rx *rx) {
     return ready;
 }
 
+static bool bu_desktop_request_settled(void *context,uint64_t epoch) {
+    if(!bu_ip_current(context,epoch))return false;
+    const struct xhci_device *d=bu_ip.rx->device;
+    return bu_ip.accepting && !bu_ip.queued &&
+        bu_ip.request_ordinal && !bu_ip.request_retry_ordinal &&
+        bu_ip.completed==bu_ip.posted && bu_ip.completed==bu_ip.request_ordinal &&
+        bu_ip.rx->station->request_tx.usb && !d->bulk_pending &&
+        !d->control_pending && !d->control_failed && !d->ep0_quarantined;
+}
+
 static bool bu_desktop_network_start(struct bu_upload *up,struct bu_rx *rx) {
     bu_ip_prepare(up,rx,true);
     if(!bu_desktop.registered) {
@@ -123,20 +133,17 @@ static bool bu_desktop_network_start(struct bu_upload *up,struct bu_rx *rx) {
     bu_ip.deadline=timer_monotonic_us()+BU_IP_TIMEOUT_US;
     bu_ip.opened=net_bounded_probe_init_connection(&bu_ip.probe,&bu_ip.io,&bu_ip.ops,
         bu_ip.generation,bu_ip.deadline);
-    uint32_t remote=0;
-    bu_ip.dhcp=bu_ip.opened && net_dhcp_request_bounded(&bu_ip.probe)>0;
+    bu_ip.dhcp=bu_ip.opened && net_dhcp_request_connection(&bu_ip.probe,bu_desktop_request_settled)>0;
     if(bu_ip.dhcp_mac[BU_MAC_REQUEST].attempted)bu_ip_sample_mac(rx,BU_MAC_VERDICT);
     const struct net_dhcp_observation *dhcp=&bu_ip.probe.dhcp_observation;
-    console_printf("rtl8822bu-desktop-dhcp: generation=%u opened=%u xid=%x ordinal=%u discover=%u offer=%u request=%u ack=%u rejected=%u end=%u polls=%u elapsed_us=%u\n",
+    console_printf("rtl8822bu-desktop-dhcp: generation=%u opened=%u xid=%x ordinal=%u discover=%u offer=%u request=%u ack=%u rejected=%u end=%u polls=%u elapsed_us=%u request_retries=%u\n",
         bu_ip.generation,(uint64_t)bu_ip.opened,(uint64_t)bu_ip.discover_xid,(uint64_t)bu_ip.discover_ordinal,
         dhcp->discover_queued,dhcp->accepted_offer,dhcp->request_queued,dhcp->accepted_ack,
-        dhcp->rejected,dhcp->end_reason,dhcp->polls,dhcp->elapsed_us);
-    bu_ip.dns=bu_ip.dhcp && net_dns_resolve_bounded(&bu_ip.probe,"example.com",&remote)==0;
-    int64_t status=bu_ip.dns?net_http_status_connection_bootstrap(&bu_ip.probe,remote):-1;
-    bu_desktop.worker=status>=200 && net_bounded_connection_start_worker(&bu_ip.probe,bu_desktop_io_safe);
-    console_printf("rtl8822bu-desktop-data: generation=%u dhcp=%u dns=%u http=%u worker=%u\n",
-        bu_ip.generation,(uint64_t)bu_ip.dhcp,(uint64_t)bu_ip.dns,(uint64_t)(status>=200?status:0),
-        (uint64_t)bu_desktop.worker);
+        dhcp->rejected,dhcp->end_reason,dhcp->polls,dhcp->elapsed_us,dhcp->request_retries);
+    bu_desktop.worker=bu_ip.dhcp && bu_ip_drain() && !bu_ip.failed &&
+        net_bounded_connection_start_worker(&bu_ip.probe,bu_desktop_io_safe);
+    console_printf("rtl8822bu-desktop-data: generation=%u dhcp=%u worker=%u\n",
+        bu_ip.generation,(uint64_t)bu_ip.dhcp,(uint64_t)bu_desktop.worker);
     return bu_desktop.worker;
 }
 
@@ -265,10 +272,11 @@ static enum bu_desktop_result bu_desktop_connection(struct bu_upload *up,struct 
             bu_desktop_log_dhcp_mac();
             bu_ip_log_l3();
         }
-        console_printf("rtl8822bu-desktop-dhcp-ack: generation=%u request_xid=%x request_ordinal=%u waiting=%u late=%u wrong_xid=%u first_us=%u stack_acks=%u stack_naks=%u accepted=%u rejected=%u first_reject=%u last_reject=%u\n",
+        console_printf("rtl8822bu-desktop-dhcp-ack: generation=%u request_xid=%x request_ordinal=%u waiting=%u late=%u wrong_xid=%u first_us=%u stack_acks=%u stack_naks=%u accepted=%u rejected=%u first_reject=%u last_reject=%u retry_xid=%x retry_ordinal=%u\n",
             sta->generation,(uint64_t)bu_ip.request_xid,(uint64_t)bu_ip.request_ordinal,
             (uint64_t)bu_ip.ack_waiting,(uint64_t)bu_ip.ack_late,(uint64_t)bu_ip.ack_wrong_xid,bu_ip.first_ack_us,
-            dhcp->acks,dhcp->naks,dhcp->accepted_ack,dhcp->rejected,dhcp->first_reject,dhcp->last_reject);
+            dhcp->acks,dhcp->naks,dhcp->accepted_ack,dhcp->rejected,dhcp->first_reject,dhcp->last_reject,
+            (uint64_t)bu_ip.request_retry_xid,(uint64_t)bu_ip.request_retry_ordinal);
         bu_ip.live=false;
         rtl_cu_erase(bu_ip.queue,sizeof bu_ip.queue);
         rtl_cu_erase(bu_ip.plain,sizeof bu_ip.plain);

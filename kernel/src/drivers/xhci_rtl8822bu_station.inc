@@ -9,7 +9,8 @@ enum {
  * Legacy ID 0x03 and extended ID 0xff/subcommand 0x0f carry the tag and
  * status at different payload offsets. Firmware reports are observational. */
 static void bu_station_report(struct bu_station *sta,const uint8_t *data,size_t size) {
-    struct bu_tx_observation *tx[]={&sta->syn_tx,&sta->dns_tx,&sta->arp_tx,&sta->request_tx,&sta->discover_tx,&sta->m4_tx};
+    struct bu_tx_observation *tx[]={&sta->syn_tx,&sta->dns_tx,&sta->arp_tx,&sta->request_retry_tx,
+        &sta->request_tx,&sta->discover_tx,&sta->m4_tx};
     struct bu_ccx_report *active=&sta->auth_report;
     for(unsigned i=0;i<sizeof tx/sizeof *tx;i++)if(tx[i]->radio.active){active=&tx[i]->radio;break;}
     if(!active->active)return;
@@ -44,9 +45,9 @@ static bool bu_ccx_acked(const struct bu_ccx_report *report) {
 }
 
 static unsigned bu_station_data_tag(const struct bu_station *sta) {
-    /* Six tags per generation. Reserve 0x04 for Auth and 0x08 for the
+    /* Seven tags per generation. Reserve 0x04 for Auth and 0x08 for the
      * standalone SYN probe. Adjacent desktop generations use separate tags. */
-    return 0x0c+24*((sta->generation-1)%10);
+    return 0x0c+28*((sta->generation-1)%8);
 }
 
 static void bu_record_tx_completion(struct bu_tx_observation *trace,const struct xhci_device *d,
@@ -558,6 +559,7 @@ static bool bu_station_close(struct bu_upload *up,struct bu_rx *rx,bool allow_le
     if(sta->m4_tx.tag)bu_station_print_tx("m4",sta->generation,&sta->m4_tx);
     if(sta->discover_tx.tag)bu_station_print_tx("discover",sta->generation,&sta->discover_tx);
     if(sta->request_tx.tag)bu_station_print_tx("request",sta->generation,&sta->request_tx);
+    if(sta->request_retry_tx.tag)bu_station_print_tx("request-retry",sta->generation,&sta->request_retry_tx);
     if(sta->arp_tx.tag)bu_station_print_tx("arp",sta->generation,&sta->arp_tx);
     if(sta->dns_tx.tag)bu_station_print_tx("dns",sta->generation,&sta->dns_tx);
     if(bu_ip.desktop && sta->syn_tx.tag)bu_station_print_tx("syn",sta->generation,&sta->syn_tx);

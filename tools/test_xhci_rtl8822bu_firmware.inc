@@ -42,11 +42,10 @@ static bool bu_station_desktop_late_ack;
 enum bu_test_dhcp_delivery {
     BU_TEST_DHCP_NORMAL, BU_TEST_DHCP_REQUEST_DROPPED,
     BU_TEST_DHCP_ACK_MISSING, BU_TEST_DHCP_ACK_DELAYED,
+    BU_TEST_DHCP_RETRY_RECOVERS, BU_TEST_DHCP_ACK_BEATS_RETRY, BU_TEST_DHCP_NAK,
 };
 static enum bu_test_dhcp_delivery bu_test_dhcp_delivery;
-static bool bu_station_desktop_retry,bu_station_desktop_retry_blocked;
-static bool bu_station_desktop_syn_timeout,bu_station_desktop_syn_blocked,bu_station_desktop_response_timeout;
-static bool bu_station_desktop_rst_blocked;
+static bool bu_station_desktop_retry_blocked,bu_station_desktop_diagnostics_offline;
 static bool bu_test_desktop_begin(void *);
 static bool bu_test_desktop_running(void *);
 enum { BU_TEST_RX_LIMIT_NOISE=45, BU_TEST_RX_LINK_STOP_NOISE=115, BU_TEST_RX_WRAP_NOISE=117 };
@@ -79,12 +78,13 @@ static struct {
     unsigned station_posts,eapol_stop,auth_device_logs,auth_stop_logs;
     unsigned auth_ring_logs,auth_filter_logs;
     bool backlog_injected;
-    bool leave_rx_injected,ip_out_failed;
+    bool leave_rx_injected;
     unsigned syn_report_tag;
     unsigned discover_report_tag,request_report_tag,arp_report_tag,dns_report_tag;
     struct bu_auth_trace auth_trace;
     struct bu_ccx_report auth_report,syn_report;
-    struct bu_tx_observation desktop_syn,desktop_request;
+    struct bu_tx_observation desktop_request,desktop_request_retry;
+    uint8_t first_request[300];
     enum bu_station_cut cut;
     unsigned cut_logs;
     unsigned trace_logs,trace_reads;
@@ -333,8 +333,8 @@ static void bu_model_out_log(const char *fmt) {
     }
     if(strstr(fmt,"rtl8822bu-syn-radio:"))bu_model.syn_report=bu_rx_owner->station->syn_tx.radio;
     if(strstr(fmt,"rtl8822bu-desktop-link:")) {
-        bu_model.desktop_syn=bu_rx_owner->station->syn_tx;
         bu_model.desktop_request=bu_rx_owner->station->request_tx;
+        bu_model.desktop_request_retry=bu_rx_owner->station->request_retry_tx;
     }
     if(strstr(fmt,"rtl8822bu-h2c-drain:"))bu_model.startup_drained=true;
     if(strstr(fmt,"rtl8822bu-h2c-trace:")) {
@@ -1172,16 +1172,14 @@ static void test_rtl8822bu_firmware(const char *path,const char *phy_path,bool p
             if(bu_station_desktop_fixture) {
                 unsigned station_posts=10;
                 if(bu_station_desktop_retry_blocked)station_posts=4;
-                if(bu_station_desktop_no_offer || bu_station_desktop_late_ack)station_posts=5;
-                if(bu_station_desktop_syn_blocked || bu_station_desktop_rst_blocked)station_posts=9;
-                if(bu_station_desktop_retry || bu_station_desktop_syn_timeout || bu_station_desktop_response_timeout)
-                    station_posts=15;
+                if(bu_station_desktop_no_offer || bu_station_desktop_late_ack ||
+                   bu_test_dhcp_delivery==BU_TEST_DHCP_NAK)station_posts=5;
                 if(bu_test_dhcp_delivery==BU_TEST_DHCP_REQUEST_DROPPED ||
                    bu_test_dhcp_delivery==BU_TEST_DHCP_ACK_MISSING)station_posts=20;
                 assert(xhci_rtl8822bu_run_desktop(image,sizeof image,phy,sizeof phy,
                     credential,sizeof credential,NULL,bu_test_desktop_begin,bu_test_desktop_running,&safe)
                     ==(!bu_station_desktop_no_offer && !bu_station_desktop_late_ack && !bu_station_desktop_retry_blocked &&
-                       !bu_station_desktop_syn_blocked && !bu_station_desktop_rst_blocked));
+                       bu_test_dhcp_delivery!=BU_TEST_DHCP_NAK));
                 assert(safe && !bu_rx_owner && !d->bulk_pending && bu_model.configure==3 &&
                     bu_model.rx_stops==1 && bu_model.eapol_stop==1 && bu_model.stop==1 &&
                     bu_model.station_posts==station_posts &&

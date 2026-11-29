@@ -48,6 +48,15 @@ and normal transfer identity. Stop further sends after a matching ACK, a NAK,
 timeout or loss of the owning attachment. A radio ACK is transport evidence.
 The DHCP server's ACK authorizes installing the lease.
 
+The Netgear desktop path is the first implementation of this policy. Its
+DHCP window is two seconds, with one Request eligible after 250 ms and an
+independent 120,000-poll safety ceiling. The driver proves successful USB
+completion of the original Request. An ACK that arrives after retry queue
+admission can still cancel the queued frame before its USB submission. The
+attempt log records queue admission separately from the retry's USB and
+radio receipts. System publishes Connected after DHCP and worker handoff.
+Network Utility runs Ping and DNS Lookup, and Terminal runs the HTTP check.
+
 Keep local address acquisition failures distinct from USB faults or ownership
 refusals. A fresh Connect after a timeout gets a new DHCP transaction.
 Re-enable Connect only after the original network scope, callbacks, queues,

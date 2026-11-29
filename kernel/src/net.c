@@ -70,6 +70,7 @@
 #define DHCP_OFFER 2
 #define DHCP_REQUEST 3
 #define DHCP_ACK 5
+#define DHCP_NAK 6
 #define DHCP_TIMEOUT_TICKS 200
 #define DNS_PORT 53
 #define DNS_CLIENT_PORT 53000
@@ -202,6 +203,13 @@ static bool dhcp_retry_active;
 /* Explicit one-shot probe keeps console out of the live USB/key window. */
 static bool net_probe_quiet;
 static uint32_t dhcp_retry_source_ip,dhcp_retry_relay_ip;
+enum { DHCP_CONNECTION_WAIT_US=2000000, DHCP_CONNECTION_REQUEST_RETRY_US=250000 };
+struct dhcp_connection_wait {
+    struct net_bounded_probe *owner;
+    uint64_t started_us;
+    bool nak;
+};
+static struct dhcp_connection_wait *dhcp_connection;
 /* CPU0 diagnostic call context only. No worker/ordinary clients run in this
  * explicit quiet first-init profile. Scoped polls never yield or replace a
  * nested context;IRQ-nested publication uses the same frozen owner. */
@@ -905,6 +913,15 @@ static bool dhcp_retry_packet(const uint8_t *p,uint16_t length,uint32_t source,u
         at+=size;
     }
     if (!end || (seen&3)!=3) return dhcp_rx_refused(NET_DHCP_RX_OPTION_END);
+    if (message==DHCP_NAK && dhcp_connection) {
+        if (!dhcp_have_offer || !dhcp_request_sent || dhcp_configured)
+            return dhcp_rx_refused(NET_DHCP_RX_ACK_STATE);
+        if (address || server!=read_be32(dhcp_server_ip_bytes) ||
+            source!=dhcp_retry_source_ip || read_be32(p+24)!=dhcp_retry_relay_ip)
+            return dhcp_rx_refused(NET_DHCP_RX_ACK_BINDING);
+        *type=message;
+        return true;
+    }
     if (!dhcp_retry_unicast(address) || !dhcp_retry_unicast(server) ||
         address==server || (read_be32(p+24) && !dhcp_retry_unicast(read_be32(p+24)))) return dhcp_rx_refused(NET_DHCP_RX_ADDRESS);
     if (seen&4) {
@@ -942,8 +959,19 @@ static void handle_dhcp_packet(const uint8_t *payload, uint16_t length,uint32_t 
         if (bounded_poll_owner && !bounded_probe_check(bounded_poll_owner)) {
             (void)dhcp_rx_refused(NET_DHCP_RX_OWNER);return;
         }
+        if (dhcp_connection &&
+            (dhcp_connection->owner!=bounded_poll_owner || dhcp_connection->nak ||
+             bounded_poll_owner->last_us-dhcp_connection->started_us>=DHCP_CONNECTION_WAIT_US)) {
+            (void)dhcp_rx_refused(NET_DHCP_RX_OWNER);return;
+        }
         unsigned type=0;
         if (!dhcp_retry_packet(payload,length,source_ip,&type)) return;
+        if (type==DHCP_NAK) {
+            dhcp_connection->nak=true;
+            struct net_dhcp_observation *o=bounded_dhcp_observation();
+            if (o)o->end_reason=NET_DHCP_NAK;
+            return;
+        }
         if (type==DHCP_OFFER) {
             dhcp_retry_source_ip=source_ip;
             dhcp_retry_relay_ip=read_be32(payload+24);
@@ -3597,15 +3625,22 @@ int64_t net_prepare_route_bounded(struct net_bounded_probe *p,uint32_t remote_ip
     bounded_probe_scrub(mac,sizeof mac);if(result<0)bounded_probe_fail(p);p->busy=false;return result;
 }
 
-int64_t net_dhcp_request_bounded(struct net_bounded_probe *p) {
+static int64_t bounded_dhcp_request(struct net_bounded_probe *p,
+    bool (*request_settled)(void *,uint64_t)) {
+    enum { PROBE_POLL_LIMIT=20000, CONNECTION_POLL_LIMIT=120000 };
     if (!bounded_probe_enter(p)) return -1;
     int64_t result=-1;bool started=false,retried=false;unsigned polls=0;
+    uint64_t request_at=0;
+    bool request_observed=false;
+    unsigned poll_limit=request_settled?CONNECTION_POLL_LIMIT:PROBE_POLL_LIMIT;
     struct net_dhcp_observation *o=&p->dhcp_observation;
     clear_bytes((uint8_t *)o,sizeof *o);o->version=1;o->end_reason=NET_DHCP_GUARD_FAILED;
     clear_bytes((uint8_t *)&p->dhcp_identity,sizeof p->dhcp_identity);p->dhcp_identity.version=1;
     uint64_t tick=p->last_tick,us=p->last_us;
+    struct dhcp_connection_wait wait={.owner=p,.started_us=us};
     if (dhcp_in_progress || dhcp_retry_active) {o->end_reason=NET_DHCP_BUSY;goto done;}
     dhcp_retry_active=dhcp_in_progress=started=true;o->started=1;
+    if (request_settled)dhcp_connection=&wait;
     dhcp_identity_owner=p;
     dhcp_xid+=0x1021u;if (!dhcp_xid) dhcp_xid=0x73727672u;
     uint32_t xid=dhcp_xid;
@@ -3618,14 +3653,35 @@ int64_t net_dhcp_request_bounded(struct net_bounded_probe *p) {
     bool queued=send_dhcp_message(DHCP_DISCOVER,0,0);o->discover_queued+=queued;
     if (!queued) {o->end_reason=NET_DHCP_SEND_FAILED;goto done;}
     if (!bounded_probe_check(p)) goto done;
-    for (unsigned i=0;i<20000u;i++) {
+    for (unsigned i=0;i<poll_limit;i++) {
         if (!bounded_probe_check(p) || dhcp_xid!=xid) goto done;
         if (p->last_tick-tick>=200 || p->last_us-us>=2000000u) {o->end_reason=NET_DHCP_TIME_LIMIT;goto done;}
         if (dhcp_configured) {if (dhcp_have_offer && dhcp_request_sent) result=(int64_t)local_ip;goto done;}
-        if (!bounded_probe_progress(p,&polls,20000u) || dhcp_xid!=xid) goto done;
+        if (!bounded_probe_progress(p,&polls,poll_limit) || dhcp_xid!=xid) goto done;
+        if (wait.nak) {o->end_reason=NET_DHCP_NAK;goto done;}
+        /* The connection receive path already checked the ACK at delivery. */
+        if (request_settled && dhcp_configured) {result=(int64_t)local_ip;goto done;}
         if (p->last_tick-tick>=200 || p->last_us-us>=2000000u) {o->end_reason=NET_DHCP_TIME_LIMIT;goto done;}
         if (dhcp_configured) {if (dhcp_have_offer && dhcp_request_sent) result=(int64_t)local_ip;goto done;}
         if (dhcp_have_offer && !dhcp_request_sent) {o->end_reason=NET_DHCP_REQUEST_FAILED;goto done;}
+        if (request_settled && dhcp_request_sent && !o->request_retries) {
+            if (!request_observed) {request_at=p->last_us;request_observed=true;}
+            if (p->last_us-request_at>=DHCP_CONNECTION_REQUEST_RETRY_US) {
+                bool settled=request_settled(p->io.context,p->epoch);
+                if (!bounded_probe_check(p) || dhcp_xid!=xid) goto done;
+                if (p->last_tick-tick>=DHCP_TIMEOUT_TICKS || p->last_us-us>=DHCP_CONNECTION_WAIT_US) {
+                    o->end_reason=NET_DHCP_TIME_LIMIT;goto done;
+                }
+                if (settled && dhcp_have_offer && dhcp_request_sent && !dhcp_configured && !wait.nak) {
+                    o->requests++;
+                    queued=send_dhcp_message(DHCP_REQUEST,dhcp_offered_ip_bytes,dhcp_server_ip_bytes);
+                    o->request_queued+=queued;
+                    if (!queued) {o->end_reason=NET_DHCP_RETRY_FAILED;goto done;}
+                    o->request_retries++;
+                    if (!bounded_probe_check(p)) goto done;
+                }
+            }
+        }
         if (!retried && !dhcp_have_offer && !dhcp_request_sent &&
             p->last_tick-tick>=100 && p->last_us-us>=1000000u) {
             if (!bounded_probe_table(p) || !p->io.retry_ready(p->io.context,p->epoch) || !bounded_probe_check(p)) {o->end_reason=NET_DHCP_RETRY_FAILED;goto done;}
@@ -3639,7 +3695,10 @@ int64_t net_dhcp_request_bounded(struct net_bounded_probe *p) {
     }
     o->end_reason=NET_DHCP_POLL_LIMIT;
 done:
-    if (started) {dhcp_identity_owner=NULL;dhcp_in_progress=dhcp_retry_active=false;if (result<0) dhcp_configured=false;}
+    if (started) {
+        dhcp_connection=NULL;dhcp_identity_owner=NULL;dhcp_in_progress=dhcp_retry_active=false;
+        if (result<0) dhcp_configured=false;
+    }
     if (result<0) bounded_probe_protocol_fail(p);
     else if (!bounded_probe_check(p)) {result=-1;dhcp_configured=false;}
     o->success=result>=0;o->finished=1;
@@ -3647,6 +3706,17 @@ done:
     if(started){o->have_offer=dhcp_have_offer;o->request_sent=dhcp_request_sent;o->configured=dhcp_configured;}
     o->polls=polls;o->elapsed_us=p->last_us-us;o->elapsed_ticks=p->last_tick-tick;
     p->busy=false;return result;
+}
+
+int64_t net_dhcp_request_bounded(struct net_bounded_probe *p) {
+    return bounded_dhcp_request(p,NULL);
+}
+
+int64_t net_dhcp_request_connection(struct net_bounded_probe *p,
+    bool (*request_settled)(void *,uint64_t)) {
+    if (!p || !request_settled || !p->connection_scope ||
+        bounded_connection.scope_identity!=(uintptr_t)p || bounded_connection.resident)return -1;
+    return bounded_dhcp_request(p,request_settled);
 }
 
 int64_t net_dns_resolve_bounded(struct net_bounded_probe *p,const char *name,uint32_t *ip_out) {
@@ -3719,7 +3789,7 @@ static int http_probe_status(const uint8_t *bytes,size_t length) {
     return 0;
 }
 
-static int64_t bounded_http_status(struct net_bounded_probe *p,uint32_t remote_ip,bool connection) {
+int64_t net_http_status_bounded(struct net_bounded_probe *p,uint32_t remote_ip) {
     enum { HTTP_POLL_LIMIT=40000 };
     static const uint8_t request[]="GET / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n";
     if(!bounded_probe_enter(p))return -1;
@@ -3729,16 +3799,13 @@ static int64_t bounded_http_status(struct net_bounded_probe *p,uint32_t remote_i
     unsigned polls=0;
     uint8_t mac[6]={0};
     int status=-1;
-    if(!remote_ip || p->connection_scope!=connection || worker_started || !dhcp_configured || !probe_worker_table_empty() ||
+    if(!remote_ip || p->connection_scope || worker_started || !dhcp_configured || !probe_worker_table_empty() ||
        !bounded_resolve_mac(p,route_next_hop(remote_ip),mac,&polls,10000u,NULL))goto done;
     c=alloc_client_connection_owned(remote_ip,80,mac,NULL,true);
     if(!c || !send_tcp_segment(c,c->local_port,TCP_SYN,NULL,0))goto done;
     uint64_t start=p->last_us;
     unsigned before=polls;
     while(c->state==TCP_STATE_SYN_SENT && !c->reset && p->last_us-start<2000000u) {
-        /* A desktop protocol budget can expire while the provider remains
-         * healthy. The scope guard and cleanup still have to pass. */
-        if(connection && polls==HTTP_POLL_LIMIT)break;
         if(!bounded_probe_progress(p,&polls,HTTP_POLL_LIMIT))break;
     }
     o->syn_polls=polls-before;
@@ -3760,8 +3827,7 @@ static int64_t bounded_http_status(struct net_bounded_probe *p,uint32_t remote_i
             break;
         }
         if(c->peer_closed || c->rx_length>=TCP_RX_WINDOW) {o->end_reason=NET_HTTP_PEER_FAILED;break;}
-        if(p->last_us-start>=3000000u || (connection && polls==HTTP_POLL_LIMIT) ||
-           !bounded_probe_progress(p,&polls,HTTP_POLL_LIMIT))break;
+        if(p->last_us-start>=3000000u || !bounded_probe_progress(p,&polls,HTTP_POLL_LIMIT))break;
     }
     o->response_polls=polls-before;
 done:
@@ -3769,10 +3835,7 @@ done:
         /* This private probe consumes only the headers. Terminate any
          * established connection before dropping the slot and its body. */
         if(tcp_state_can_read(c->state) && !c->reset && !p->failed &&
-           !send_tcp_segment(c,c->local_port,TCP_RST|TCP_ACK,NULL,0)) {
-            status=-1;
-            if(connection)bounded_probe_fail(p);
-        }
+           !send_tcp_segment(c,c->local_port,TCP_RST|TCP_ACK,NULL,0))status=-1;
         close_connection(c);
     }
     bounded_probe_scrub(mac,sizeof mac);
@@ -3780,16 +3843,6 @@ done:
     if(status<200)bounded_probe_protocol_fail(p);
     p->busy=false;
     return status>=200?status:-1;
-}
-
-int64_t net_http_status_bounded(struct net_bounded_probe *p,uint32_t remote_ip) {
-    return bounded_http_status(p,remote_ip,false);
-}
-
-int64_t net_http_status_connection_bootstrap(struct net_bounded_probe *p,uint32_t remote_ip) {
-    if(!p || !p->connection_scope || !bounded_connection.active || bounded_connection.resident ||
-       bounded_connection.scope_identity!=(uintptr_t)p || bounded_connection.epoch!=p->epoch)return -1;
-    return bounded_http_status(p,remote_ip,true);
 }
 
 int64_t net_ping_bounded(struct net_bounded_probe *p,uint32_t remote_ip,uint16_t sequence,uint64_t *elapsed_ticks_out) {

@@ -35,9 +35,10 @@ static struct {
     enum bu_ip_packet in_flight;
     unsigned head,queued,posted,completed,protected_rx,received,http;
     unsigned syn_ordinal,syn_depth;
-    unsigned discover_ordinal,request_ordinal,arp_ordinal,dns_ordinal,ack_waiting,ack_late,ack_wrong_xid;
+    unsigned discover_ordinal,request_ordinal,request_retry_ordinal,arp_ordinal,dns_ordinal;
+    unsigned ack_waiting,ack_late,ack_wrong_xid;
     unsigned dhcp_rx_completed;
-    uint32_t discover_xid,request_xid;
+    uint32_t discover_xid,request_xid,request_retry_xid;
     uint64_t first_ack_us;
     uint64_t deadline,tx_started,generation;
     bool live,accepting,failed,opened,dhcp,dns,finished,drained,retired,desktop,late_window;
@@ -135,6 +136,8 @@ static bool bu_ip_tx(void) {
             bu_record_tx_completion(&rx->station->discover_tx,d,BU_EAPOL_DCI);
         if(bu_ip.posted==bu_ip.request_ordinal)
             bu_record_tx_completion(&rx->station->request_tx,d,BU_EAPOL_DCI);
+        if(bu_ip.posted==bu_ip.request_retry_ordinal)
+            bu_record_tx_completion(&rx->station->request_retry_tx,d,BU_EAPOL_DCI);
         if(bu_ip.posted==bu_ip.arp_ordinal)
             bu_record_tx_completion(&rx->station->arp_tx,d,BU_EAPOL_DCI);
         if(bu_ip.posted==bu_ip.dns_ordinal)
@@ -156,13 +159,23 @@ static bool bu_ip_tx(void) {
     enum bu_ip_packet kind=bu_ip_classify(ethernet,size,false);
     /* Classification has verified the IPv4 and TCP header lengths. */
     bool syn=kind==BU_IP_HTTP && !bu_ip.syn_ordinal && ethernet[27+4*(ethernet[14]&15u)]==2;
-    bool discover=false,request=false;
-    if(bu_ip.desktop && (!bu_ip.discover_ordinal || !bu_ip.request_ordinal)) {
+    bool discover=false,request=false,retry=false;
+    if(bu_ip.desktop && !bu_ip.probe.closed &&
+       (!bu_ip.discover_ordinal || !bu_ip.request_retry_ordinal)) {
         struct packet_observation observation=packet_observe(ethernet,size);
         discover=!bu_ip.discover_ordinal && observation.role==4 && observation.message==1;
-        request=!bu_ip.request_ordinal && observation.role==4 && observation.message==3;
+        request=observation.role==4 && observation.message==3;
+        retry=request && bu_ip.request_ordinal;
+        if(retry && bu_ip_dhcp_xid(ethernet)!=bu_ip.request_xid)return false;
+        const struct net_dhcp_observation *dhcp=&bu_ip.probe.dhcp_observation;
+        if(retry && (dhcp->finished || dhcp->accepted_ack || dhcp->end_reason==NET_DHCP_NAK)) {
+            rtl_cu_erase(&bu_ip.queue[head],sizeof bu_ip.queue[head]);
+            bu_ip.head=(head+1)%BU_IP_QUEUE;
+            bu_ip.queued--;
+            return true;
+        }
     }
-    if(request) {
+    if(request && !retry) {
         bu_ip_sample_mac(rx,BU_MAC_REQUEST);
         if(!bu_ip_current(&bu_ip,bu_ip.generation) || d->control_failed || d->ep0_quarantined)return false;
         /* EP0 can dispatch bulk IN. Let the normal consumer refill before
@@ -186,7 +199,7 @@ static bool bu_ip_tx(void) {
     if(syn || discover || request || arp || dns) {
         packet[10]=1u<<3; /* SPE_RPT. */
         packet[24]=syn && !bu_ip.desktop?BU_STA_SYN_TAG:
-            bu_station_data_tag(rx->station)+(syn?20:discover?4:request?8:arp?12:16);
+            bu_station_data_tag(rx->station)+(retry?24:syn?20:discover?4:request?8:arp?12:16);
     }
     packet[36]=(uint8_t)(sequence<<4);packet[37]=(uint8_t)(sequence>>4);
     unsigned checksum=0;
@@ -194,13 +207,16 @@ static bool bu_ip_tx(void) {
     packet[28]=(uint8_t)checksum;packet[29]=(uint8_t)(checksum>>8);
     if(!bu_submit_out(up,&up->eapol,(unsigned)(offset+mpdu),true))return false;
     if(syn || discover || request || arp || dns) {
-        unsigned *ordinal=syn?&bu_ip.syn_ordinal:discover?&bu_ip.discover_ordinal:request?&bu_ip.request_ordinal:
+        unsigned *ordinal=retry?&bu_ip.request_retry_ordinal:syn?&bu_ip.syn_ordinal:
+            discover?&bu_ip.discover_ordinal:request?&bu_ip.request_ordinal:
             arp?&bu_ip.arp_ordinal:&bu_ip.dns_ordinal;
         struct bu_station *sta=rx->station;
-        struct bu_tx_observation *trace=syn?&sta->syn_tx:discover?&sta->discover_tx:request?&sta->request_tx:
+        struct bu_tx_observation *trace=retry?&sta->request_retry_tx:syn?&sta->syn_tx:
+            discover?&sta->discover_tx:request?&sta->request_tx:
             arp?&sta->arp_tx:&sta->dns_tx;
         if(discover)bu_ip.discover_xid=bu_ip_dhcp_xid(ethernet);
-        if(request)bu_ip.request_xid=bu_ip_dhcp_xid(ethernet);
+        if(retry)bu_ip.request_retry_xid=bu_ip_dhcp_xid(ethernet);
+        else if(request)bu_ip.request_xid=bu_ip_dhcp_xid(ethernet);
         *ordinal=bu_ip.posted+1;
         *trace=(struct bu_tx_observation){.tag=packet[24],
             .depth=rx->posted-rx->completed,.submitted_us=timer_monotonic_us(),.radio.active=true};
