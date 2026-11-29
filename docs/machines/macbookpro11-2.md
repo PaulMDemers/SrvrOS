@@ -2323,6 +2323,33 @@ The Linux control reached HTTP 200 and verified both ASUS taps. Run record
 `build/bringup/pro112-rtl8822bu-desktop-dns-retry/run.json` binds the
 one-shot boot and capture.
 
+Native session `session-0006617215d9ac74-00` recorded three Connect
+attempts. Both ASUS taps covered all three and show successful DHCP
+exchanges with zero recorder drops. The AP was observed authorized before
+Discover on each attempt. Four 32 KiB receives were pending at all observed
+station transmit checkpoints.
+
+The first attempt accepted its lease and sent one ARP request. USB OUT and
+the Netgear radio report both acknowledged it, but neither ASUS tap saw
+the ARP request and SrvrOS received no reply. The ARP resolver reached its
+10,000-poll limit before sending DNS. Verified cleanup made Connect
+available with generation 2. This retry completed ARP, DNS, TCP setup,
+and HTTP 200, started the desktop worker, and disconnected cleanly.
+
+Generation 3 accepted DHCP and completed ARP and DNS. SrvrOS queued and
+completed USB OUT for one TCP port 80 packet, the opening SYN. Neither
+ASUS tap saw a matching port 80 packet in that attempt and the desktop
+trace has no SYN radio result. The first 12,571 polls covered DHCP, ARP
+and DNS. The remaining 40,000 match the HTTP bootstrap's poll ceiling,
+which the current guard classifies as a terminal failure. The driver
+drained, paused and erased keys, but did not enable another Connect.
+
+One desktop Connect and Disconnect cycle passed. All 440 USB receives
+retired across six ring wraps, the exit snapshot and startup journal were
+verified, and Ubuntu recovery passed. All three adapters enumerated and
+all 788 preexisting workspace files survived. Both logs are archived under
+`evidence-268abf23a9ff251d`.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
