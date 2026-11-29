@@ -68,17 +68,19 @@ static bool parent(void *opaque, const struct bdw_boot_page_binding *b)
     return !f->parent_lost && !is(f, "no-parent");
 }
 
-static bool alias_relinquished(void *opaque, const struct bdw_boot_page_binding *binding,
-                              const struct scanout_interval *range, uint64_t extent)
+static bool alias_owned(void *opaque, const struct bdw_boot_page_binding *binding,
+                        const struct scanout_interval *range, uint64_t extent, bool permanent)
 {
     struct fixture *f = opaque;
-    assert(f->permanent && binding->driver == f && binding->epoch == 3 && binding->root == 0x4000 &&
+    assert(f->inherited && permanent == f->permanent && binding->driver == f &&
+           binding->epoch == 3 && binding->root == 0x4000 &&
            binding->index == DRIVER_SLOT && binding->original == (first_framebuffer | 1) &&
            range == &f->range && extent == framebuffer_bytes &&
            !display_access_release(&binding->display,true));
-    return !is(f,"relinquished-no-yield") &&
-           !(f->stores && is(f,"relinquished-yield-lost")) &&
-           !(f->releases && is(f,"relinquished-reopen-loss"));
+    return !is(f,"relinquished-no-yield") && !is(f,"inherited-no-alias-hold") &&
+           !(f->active && is(f,"inherited-drain-alias-lost")) &&
+           !(f->stores && (is(f,"relinquished-yield-lost") || is(f,"inherited-alias-lost"))) &&
+           !(f->releases && (is(f,"relinquished-reopen-loss") || is(f,"inherited-drain-reopen-loss")));
 }
 
 static uint64_t held(void *opaque)
@@ -210,15 +212,18 @@ static bool proof(void *opaque, const struct bdw_boot_page_source *source, struc
     struct fixture *f = opaque;
     assert(f->active == TICKET && f->drain->engine_acks == 31u && f->drain->l3_ack);
     bool alias_seed = f->permanent && source == &bind.scratch_source;
+    bool inherited_alias = f->inherited && !f->permanent;
     *out = (struct bdw_boot_page_proof){.source=source,.driver=f,
         .driver_range=f->occupied && !f->inherited ? NULL : &f->range,.scratch=f->occupied ? 0 : SCRATCH,
         .firmware_range=f->occupied && !f->inherited ? &f->range : NULL,
-        .inherited_backing=alias_seed || (f->inherited && !f->permanent) ? first_framebuffer : 0,
-        .inherited_bytes=alias_seed ? framebuffer_bytes : 0,
+        .inherited_backing=alias_seed || inherited_alias ? first_framebuffer : 0,
+        .inherited_bytes=alias_seed || inherited_alias ? framebuffer_bytes : 0,
         .epoch=3,.root=0x4000,.at=f->now,.index=f->index,.rights=BDW_PAGE_REQUIRED,.plane=0xd8000400};
     if (alias_seed) out->rights |= BDW_PAGE_ALIAS_RELINQUISHED;
+    if (inherited_alias) out->rights |= BDW_PAGE_ALIAS_RANGE_EXCLUSIVE;
     if (is(f,"occupied-no-firmware") || is(f,"inherited-no-firmware")) out->rights &= ~BDW_PAGE_FIRMWARE_EXCLUDED;
     if (is(f,"inherited-wrong-proof")) out->inherited_backing += 4096;
+    if (is(f,"inherited-short-proof")) out->inherited_bytes -= 4096;
     return true;
 }
 
@@ -303,8 +308,9 @@ int test_bdw_boot_drain(const char *mode)
     const struct bdw_boot_page_binding binding = {.driver=&f, .epoch=3, .root=0x4000, .mmio=mmio,
         .aperture=aperture, .aperture_bytes=bytes, .fence_end=fence, .display=token, .index=f.index,
         .plane=0xd8000400, .original=f.inherited ? f.pte : driver ? 0 : original,.backing=SCRATCH,.marker={7,8}};
+    bool missing_hold = is(&f,"inherited-drain-missing-hold");
     const struct bdw_boot_drain_io io = {&f, parent, clock_now, pause_poll, read_register, read_pte,
-                                        select_l3, request, held, release, alias_relinquished};
+                                        select_l3, request, held, release, missing_hold ? NULL : alias_owned};
     bool ok;
     if (f.no_store && f.inherited) {
         bool passed = is(&f,"inherited-drain");
@@ -314,13 +320,15 @@ int test_bdw_boot_drain(const char *mode)
         bool open_narrow = is(&f,"inherited-drain-l3-narrow-open");
         bool unposted = is(&f,"inherited-drain-l3-unposted");
         bool steering_lost = is(&f,"inherited-drain-l3-steering-lost");
-        bool retained = !passed && !wrong_backing && !air_capture && !no_provider && !open_narrow;
+        bool reopen_lost = is(&f,"inherited-drain-reopen-loss");
+        bool never_started = wrong_backing || missing_hold;
+        bool retained = !passed && !never_started && !air_capture && !no_provider && !open_narrow;
         uint64_t first = first_framebuffer + (wrong_backing ? 4096 : 0);
-        assert(intel_bdw_boot_drain_run_inherited(&trial,&binding,&f.range,first,&io) == passed);
-        assert(trial.state == (passed ? BDW_DRAIN_RETURNED : wrong_backing ? BDW_DRAIN_NEW :
+        assert(intel_bdw_boot_drain_run_inherited(&trial,&binding,&f.range,first,framebuffer_bytes,&io) == passed);
+        assert(trial.state == (passed ? BDW_DRAIN_RETURNED : never_started ? BDW_DRAIN_NEW :
                                retained ? BDW_DRAIN_RETAINED : BDW_DRAIN_REFUSED));
-        assert(f.requests == (unsigned)(!wrong_backing && !air_capture && !open_narrow && !unposted) &&
-               f.releases == (unsigned)passed);
+        assert(f.requests == (unsigned)(!never_started && !air_capture && !open_narrow && !unposted) &&
+               f.releases == (unsigned)(passed || reopen_lost));
         assert(!f.stores && !f.invalidates && f.pte == binding.original && f.translation == binding.original);
         assert(scanout_interval_held(&trial.interval,mmio,aperture,bytes,fence,f.range.pages) == retained);
         assert(scanout_interval_held(&f.range,mmio,aperture,bytes,fence,f.range.pages));
@@ -373,23 +381,26 @@ int test_bdw_boot_drain(const char *mode)
         }
         if (f.inherited) {
             struct bdw_boot_page_binding occupied = binding;
-            occupied.backing = PRIVATE;
+            bool overlap = is(&f,"inherited-overlap-tail");
+            occupied.backing = overlap ? first_framebuffer + framebuffer_bytes - 4096 : PRIVATE;
             occupied.marker[0] = private_marker[0];
             occupied.marker[1] = private_marker[1];
             uint64_t first = first_framebuffer + (is(&f,"inherited-wrong-backing") ? 4096 : 0);
-            ok = intel_bdw_boot_bind_inherited(&bind,&occupied,&f.range,first,&io,&page);
-            assert(!intel_bdw_boot_bind_inherited(&bind,&occupied,&f.range,first,&io,&page));
+            ok = intel_bdw_boot_bind_inherited(&bind,&occupied,&f.range,first,framebuffer_bytes,&io,&page);
+            assert(!intel_bdw_boot_bind_inherited(&bind,&occupied,&f.range,first,framebuffer_bytes,&io,&page));
             bool passed = is(&f,"inherited-roundtrip");
             bool wrong_backing = is(&f,"inherited-wrong-backing");
             bool air = is(&f,"inherited-air");
-            bool retained = !passed && !wrong_backing && !air && !is(&f,"inherited-no-provider");
-            bool stale = is(&f,"inherited-stale"), lost = is(&f,"inherited-lost");
+            bool never_started = wrong_backing || overlap;
+            bool no_hold = is(&f,"inherited-no-alias-hold");
+            bool retained = !passed && !never_started && !air && !no_hold && !is(&f,"inherited-no-provider");
+            bool stale = is(&f,"inherited-stale"), lost = is(&f,"inherited-lost") || is(&f,"inherited-alias-lost");
             bool forward_lost = is(&f,"inherited-forward-invalidate-lost");
             bool rollback_lost = is(&f,"inherited-rollback-invalidate-lost");
             assert(ok == passed && !bind.seed.object && !f.range.sealed && f.releases == (unsigned)passed);
-            assert(f.requests == (unsigned)(!wrong_backing && !air));
+            assert(f.requests == (unsigned)(!never_started && !air && !no_hold));
             assert(bind.hold.state == (passed ? BDW_DRAIN_RETURNED : retained ? BDW_DRAIN_RETAINED :
-                                       wrong_backing ? BDW_DRAIN_NEW : BDW_DRAIN_REFUSED));
+                                       never_started ? BDW_DRAIN_NEW : BDW_DRAIN_REFUSED));
             assert(display_access_release(&token,true) == !retained);
             assert(scanout_interval_held(&f.range,mmio,aperture,bytes,fence,f.range.pages));
             assert(scanout_interval_held(&inherited,mmio,aperture,bytes,fence,inherited.pages));

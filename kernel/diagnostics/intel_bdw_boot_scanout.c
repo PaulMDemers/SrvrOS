@@ -182,7 +182,8 @@ static bool begin_page(struct bdw_boot_page *p, struct bdw_boot_page_source *sou
     uint64_t original_frame = scratch ? scratch : inherited;
     bool seed = operation == BOOT_PAGE_SEED_VACANT || operation == BOOT_PAGE_SEED_ALIAS;
     bool full_alias = operation == BOOT_PAGE_SEED_ALIAS || operation == BOOT_PAGE_BIND_ALIAS;
-    if ((firmware && (owner || !loan || seed || full_alias)) || (inherited_bytes && !full_alias)) return false;
+    if ((firmware && (owner || !loan || seed || full_alias)) ||
+        ((inherited || inherited_bytes) && !full_alias)) return false;
     if (owner) {
         if ((owner->sealed && !owner->seed_verified) || !low_frame(original_frame) ||
             !scanout_interval_held(owner,b->mmio,b->aperture,b->aperture_bytes,b->fence_end,owner->pages)) return false;
@@ -200,9 +201,8 @@ static bool begin_page(struct bdw_boot_page *p, struct bdw_boot_page_source *sou
         if (!owner || owner->sealed || !scratch || b->backing != scratch) return false;
         if (!full_alias && (inherited || b->original)) return false;
     } else if (operation == BOOT_PAGE_BIND_ALIAS) {
-        if (scratch || loan) return false;
-    } else if (!(b->original & 1) || (owner && b->original != (original_frame | 1)) ||
-               (inherited && (scratch || !loan))) return false;
+        if (scratch) return false;
+    } else if (!(b->original & 1) || (owner && b->original != (original_frame | 1))) return false;
     struct scanout_transfer_manifest m = {.first=b->index,.pages=1,.original=&b->original,
         .aperture_bytes=b->aperture_bytes,.fence_end=b->fence_end};
     struct intel_bdw_ggtt_page entry;
@@ -331,6 +331,6 @@ bool intel_bdw_boot_page_in_loan(struct bdw_boot_page *p, struct bdw_boot_page_s
                                 const struct bdw_boot_page_io *io, const struct scanout_interval *loan, bool seed)
 {
     if (!loan || !source) return false;
-    if (!seed) return run_page(p,source,io,loan,BOOT_PAGE_LOAN);
+    if (!seed) return run_page(p,source,io,loan,source->inherited_bytes ? BOOT_PAGE_BIND_ALIAS : BOOT_PAGE_LOAN);
     return seed_page(p,source,io,loan,source->inherited_bytes ? BOOT_PAGE_SEED_ALIAS : BOOT_PAGE_SEED_VACANT);
 }

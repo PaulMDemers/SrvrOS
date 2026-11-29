@@ -168,6 +168,17 @@ proxy exclusion and evidence of retirement for earlier GPU accesses remain
 required before the one-page writer can attach to this checkpoint.
 [Pre-reopen checkpoint](../kernel/src/drivers/intel_gt_boot_page_trial.inc)
 
+The inherited-alias drain now checks an explicit provider proof for the
+exact driver loan and the entire pinned framebuffer extent, including the
+fetch tail. The proof covers the no-PTE-write drain and the temporary
+one-page bind. Temporary use requires exclusive alias access through
+rollback and reopening. Permanent scratch seeding also requires the
+previous owner's permanent yield. The page operation checks the same
+extent again and refuses replacement backing that intersects it. Failure
+before the hardware request permits a clean refusal. If proof disappears
+after the request, the transaction retains the range and display pin for
+recovery. [Boot drain contract](../kernel/include/srvros/intel_bdw_boot_drain.h)
+
 ## Native rollback admission after the Air checkpoint
 
 The Air's pre-reopen packet shows an occupied slot, empty WiDi translation

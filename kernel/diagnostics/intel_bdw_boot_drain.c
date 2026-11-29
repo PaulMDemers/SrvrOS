@@ -31,8 +31,8 @@ static bool tick(struct bdw_boot_drain *d)
 static bool authorized(struct bdw_boot_drain *d)
 {
     if (!d->io.parent(d->io.ctx, &d->binding) ||
-        (d->framebuffer_bytes && !d->io.alias_relinquished(d->io.ctx,&d->binding,d->driver_range,
-                                                          d->framebuffer_bytes))) return false;
+        (d->framebuffer_bytes && !d->io.alias_owned(d->io.ctx,&d->binding,d->driver_range,
+                                                   d->framebuffer_bytes,d->permanent_alias))) return false;
     uint64_t active = d->io.held(d->io.ctx);
     return active == (d->state == BDW_DRAIN_WAITING ? d->ticket : 0) && interval_held(d);
 }
@@ -193,16 +193,17 @@ static bool bind_pages(struct bdw_boot_bind *b)
 }
 
 static bool run(struct bdw_boot_drain *d, const struct bdw_boot_page_binding *b,
-                const struct scanout_interval *driver_range, uint64_t framebuffer_first,
+                const struct scanout_interval *driver_range, uint64_t framebuffer_bytes,
                 const struct bdw_boot_drain_io *io,
                 struct bdw_boot_bind *bind, const struct scanout_interval *firmware_range)
 {
-    bool needs_empty = driver_range && !framebuffer_first;
+    bool needs_empty = driver_range && !framebuffer_bytes;
     if (!d || d->object || !b || !b->driver || !b->epoch || !b->root || (b->root & 4095u) ||
         !(b->plane & (1u << 31)) || (b->plane & (1u << 9)) || (b->surface & 4095u) || b->surface >= b->fence_end ||
         (needs_empty ? b->original != 0 : !(b->original & 1u) || b->original == UINT64_MAX) ||
         !io || !io->ctx || !io->parent || !io->now ||
         !io->pause || !io->read || !io->read_pte || !io->select_l3 || !io->request || !io->held || !io->release ||
+        (framebuffer_bytes && !io->alias_owned) ||
         !scanout_interval_boot_framebuffer_matches(b->mmio, b->aperture, b->aperture_bytes, b->fence_end)) return false;
     d->object = d;
     d->binding = *b;
@@ -221,7 +222,8 @@ static bool run(struct bdw_boot_drain *d, const struct bdw_boot_page_binding *b,
     if (!claimed) return finish(d, BDW_DRAIN_REFUSED);
     d->driver_range = driver_range;
     d->firmware_range = firmware_range;
-    d->framebuffer_bytes = bind ? bind->scratch_source.inherited_bytes : 0;
+    d->framebuffer_bytes = framebuffer_bytes;
+    d->permanent_alias = bind && bind->scratch_source.inherited_bytes;
     if (d->interval.lender) d->lender_pages = d->interval.lender->pages;
 
     struct bdw_traffic_sample traffic = {.ctx=d, .read=sample};
@@ -259,18 +261,20 @@ bool intel_bdw_boot_drain_run_driver(struct bdw_boot_drain *d, const struct bdw_
     return driver_range && run(d,b,driver_range,0,io,NULL,NULL);
 }
 
-static bool inherited_pte(const struct bdw_boot_page_binding *b, uint64_t framebuffer_first)
+static bool inherited_pte(const struct bdw_boot_page_binding *b, uint64_t first, uint64_t bytes)
 {
-    return b && framebuffer_first && !(framebuffer_first & 4095u) &&
-           framebuffer_first < 0x100000000ull && b->original == (framebuffer_first | 1u);
+    return b && first && !(first & 4095u) && first < 0x100000000ull &&
+           bytes && !(bytes & 4095u) && bytes <= 0x100000000ull - first &&
+           b->original == (first | 1u);
 }
 
 bool intel_bdw_boot_drain_run_inherited(struct bdw_boot_drain *d, const struct bdw_boot_page_binding *b,
-                                       const struct scanout_interval *driver_range, uint64_t framebuffer_first,
+                                       const struct scanout_interval *driver_range,
+                                       uint64_t framebuffer_first, uint64_t framebuffer_bytes,
                                        const struct bdw_boot_drain_io *io)
 {
-    return driver_range && inherited_pte(b,framebuffer_first) &&
-           run(d,b,driver_range,framebuffer_first,io,NULL,NULL);
+    return driver_range && inherited_pte(b,framebuffer_first,framebuffer_bytes) &&
+           run(d,b,driver_range,framebuffer_bytes,io,NULL,NULL);
 }
 
 bool intel_bdw_boot_drain_run_occupied(struct bdw_boot_drain *d, const struct bdw_boot_page_binding *b,
@@ -290,7 +294,8 @@ static bool bind_scratch(struct bdw_boot_bind *t, const struct bdw_boot_page_bin
         !private_marker || private_marker[0] == private_marker[1] || b->marker[0] == b->marker[1] ||
         (private_marker[0] == b->marker[0] && private_marker[1] == b->marker[1]) ||
         !page_io || !page_io->ctx || !page_io->prove || !page_io->read_pte || !page_io->exchange ||
-        !page_io->invalidate || !page_io->post_invalidate || !page_io->read_aperture) return false;
+        !page_io->invalidate || !page_io->post_invalidate || !page_io->read_aperture ||
+        (framebuffer_bytes && (!io || !io->alias_owned))) return false;
     t->page_io = *page_io;
     t->scratch_source = (struct bdw_boot_page_source){.object=&t->scratch_source,.binding=*b,
         .driver_range=range,.scratch=b->backing,.inherited_backing=framebuffer_first,.inherited_bytes=framebuffer_bytes};
@@ -300,7 +305,7 @@ static bool bind_scratch(struct bdw_boot_bind *t, const struct bdw_boot_page_bin
     t->private_source.binding.backing = private_frame;
     t->private_source.binding.marker[0] = private_marker[0];
     t->private_source.binding.marker[1] = private_marker[1];
-    return run(&t->hold,b,range,framebuffer_first,io,t,NULL);
+    return run(&t->hold,b,range,framebuffer_bytes,io,t,NULL);
 }
 
 bool intel_bdw_boot_bind(struct bdw_boot_bind *t, const struct bdw_boot_page_binding *b,
@@ -316,8 +321,7 @@ bool intel_bdw_boot_bind_relinquished(struct bdw_boot_bind *t, const struct bdw_
                                       const uint64_t private_marker[2], const struct bdw_boot_drain_io *io,
                                       const struct bdw_boot_page_io *page_io)
 {
-    if (!inherited_pte(b,framebuffer_first) || !framebuffer_bytes || (framebuffer_bytes & 4095) ||
-        framebuffer_bytes > 0x100000000ull-framebuffer_first || !io || !io->alias_relinquished) return false;
+    if (!inherited_pte(b,framebuffer_first,framebuffer_bytes)) return false;
     uint64_t end = framebuffer_first + framebuffer_bytes;
     if ((b->backing >= framebuffer_first && b->backing < end) ||
         (private_frame >= framebuffer_first && private_frame < end)) return false;
@@ -325,7 +329,8 @@ bool intel_bdw_boot_bind_relinquished(struct bdw_boot_bind *t, const struct bdw_
 }
 
 static bool bind_occupied(struct bdw_boot_bind *t, const struct bdw_boot_page_binding *b,
-                          struct scanout_interval *driver_range, uint64_t framebuffer_first,
+                          struct scanout_interval *driver_range,
+                          uint64_t framebuffer_first, uint64_t framebuffer_bytes,
                           const struct scanout_interval *firmware_range,
                           const struct bdw_boot_drain_io *io, const struct bdw_boot_page_io *page_io)
 {
@@ -333,27 +338,31 @@ static bool bind_occupied(struct bdw_boot_bind *t, const struct bdw_boot_page_bi
         !intel_dma_ordinary_low_page(b->backing) || !(b->original & 1u) ||
         b->original < 4096 || b->original >= 0x100000000ull ||
         b->backing == (b->original & ~4095ull) ||
-        (driver_range && !inherited_pte(b,framebuffer_first)) ||
+        (driver_range && (!inherited_pte(b,framebuffer_first,framebuffer_bytes) ||
+         (b->backing >= framebuffer_first && b->backing - framebuffer_first < framebuffer_bytes) ||
+         !io || !io->alias_owned)) ||
         b->marker[0] == b->marker[1] || !page_io || !page_io->ctx || !page_io->prove ||
         !page_io->read_pte || !page_io->exchange || !page_io->invalidate || !page_io->post_invalidate ||
         !page_io->read_aperture)
         return false;
     t->page_io = *page_io;
     t->private_source = (struct bdw_boot_page_source){.object=&t->private_source,.binding=*b,
-        .driver_range=driver_range,.firmware_range=firmware_range,.inherited_backing=framebuffer_first};
-    return run(&t->hold,b,driver_range,framebuffer_first,io,t,firmware_range);
+        .driver_range=driver_range,.firmware_range=firmware_range,
+        .inherited_backing=framebuffer_first,.inherited_bytes=framebuffer_bytes};
+    return run(&t->hold,b,driver_range,framebuffer_bytes,io,t,firmware_range);
 }
 
 bool intel_bdw_boot_bind_inherited(struct bdw_boot_bind *t, const struct bdw_boot_page_binding *b,
-                                   struct scanout_interval *driver_range, uint64_t framebuffer_first,
+                                   struct scanout_interval *driver_range,
+                                   uint64_t framebuffer_first, uint64_t framebuffer_bytes,
                                    const struct bdw_boot_drain_io *io, const struct bdw_boot_page_io *page_io)
 {
-    return bind_occupied(t,b,driver_range,framebuffer_first,NULL,io,page_io);
+    return driver_range && bind_occupied(t,b,driver_range,framebuffer_first,framebuffer_bytes,NULL,io,page_io);
 }
 
 bool intel_bdw_boot_bind_occupied(struct bdw_boot_bind *t, const struct bdw_boot_page_binding *b,
                                   const struct scanout_interval *firmware_range,
                                   const struct bdw_boot_drain_io *io, const struct bdw_boot_page_io *page_io)
 {
-    return bind_occupied(t,b,NULL,0,firmware_range,io,page_io);
+    return bind_occupied(t,b,NULL,0,0,firmware_range,io,page_io);
 }

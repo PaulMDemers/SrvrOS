@@ -1793,6 +1793,25 @@ no-PTE-write trial and temporary bind as for permanent scratch seeding.
 Distinguish early refusal from ownership loss after the hardware request.
 Do not repeat the unchanged RC1e trial.
 
+The borrowed-alias drain and temporary bind now require the provider to
+maintain exclusive use of the exact slot with the full inherited framebuffer
+and fetch tail pinned. The no-PTE-write path rechecks that proof through
+traffic reopening. The writable child requires its own matching extent
+proof before the first store and through verified rollback. A replacement
+page in the fetch tail is refused before the traffic request. Lost alias
+ownership after acquisition or during reopening retains the reservation and
+display pin. Permanent scratch seeding still requires permanent yield.
+
+All 424 host transfer scenarios passed with ASan and UBSan, as did all
+203 Q35 transfer and 32 Q35 takeover scenarios. The new cases
+cover a missing provider, a refused proof, a shortened extent, overlap with
+the fetch tail, and loss of ownership during a hold, after the first store
+or during reopening. Both modified objects compiled with the native
+flags. Next connect a native provider that can independently demonstrate
+requester exclusion and fresh engine/L3 completion on this Air. The
+diagnostic changes alone do not supply those hardware facts. Ubuntu is
+running at 1% volume and no new image is installed or armed.
+
 The guarded store passed all 188 Q35 transfer cases and all 32 takeover
 cases, including loss of the MMIO pin before the first store and during
 rollback. All 409 host transfer cases passed under ASan and UBSan. The host

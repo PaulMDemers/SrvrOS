@@ -44,9 +44,9 @@ struct bdw_boot_page_binding {
 struct bdw_boot_page_source {
     const struct bdw_boot_page_source *object;
     struct bdw_boot_page_binding binding;
-    /* Optional boot driver loan. An inherited alias needs proof that it
-     * targets the pinned first framebuffer page. Only a permanent alias
-     * seed uses both scratch and inherited_backing in the same source. */
+    /* Optional boot driver loan. An inherited alias names the full pinned
+     * framebuffer extent and targets its first page. Only a permanent
+     * alias seed uses both scratch and inherited_backing in one source. */
     struct scanout_interval *driver_range;
     const struct scanout_interval *firmware_range;
     uint64_t scratch, inherited_backing, inherited_bytes;
@@ -151,9 +151,9 @@ bool intel_bdw_boot_page_seed_alias(struct bdw_boot_page *, struct bdw_boot_page
  * range loan only after confirming that the restored translation is live. */
 bool intel_bdw_boot_page_bind_alias(struct bdw_boot_page *, struct bdw_boot_page_source *,
                                     const struct bdw_boot_page_io *);
-/* The composing owner keeps the exact registered driver or firmware loan alive and is
- * responsible for returning it. A retained child prohibits that return. A seed with
- * an inherited extent requires the permanent alias rights. */
+/* The composing owner keeps the exact driver or firmware loan alive and
+ * returns it only after the child retires. An inherited extent requires
+ * alias exclusivity for a temporary bind or relinquishment for a seed. */
 bool intel_bdw_boot_page_in_loan(struct bdw_boot_page *, struct bdw_boot_page_source *,
                                 const struct bdw_boot_page_io *, const struct scanout_interval *, bool seed);
 

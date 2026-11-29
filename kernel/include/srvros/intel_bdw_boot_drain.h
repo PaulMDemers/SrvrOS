@@ -28,11 +28,11 @@ struct bdw_boot_drain_io {
     uint64_t (*held)(void *);
     /* DONE relinquishes this ticket. The arbiter can still be reopening. */
     enum intel_gt_write (*release)(void *, uint64_t ticket);
-    /* Check that the previous owner has permanently surrendered the exact
-     * alias to this driver. Keep this proof independent of the traffic
-     * ticket so it can be checked after traffic reopens. */
-    bool (*alias_relinquished)(void *, const struct bdw_boot_page_binding *,
-                              const struct scanout_interval *, uint64_t framebuffer_bytes);
+    /* Check the exact alias and pinned framebuffer extent, including the
+     * fetch tail. Permanent publication also needs the old owner's yield.
+     * This proof must stay valid after the traffic ticket is released. */
+    bool (*alias_owned)(void *, const struct bdw_boot_page_binding *,
+                        const struct scanout_interval *, uint64_t framebuffer_bytes, bool permanent);
 };
 
 struct bdw_boot_drain {
@@ -44,7 +44,7 @@ struct bdw_boot_drain {
     struct scanout_space_range lender_pages;
     uint64_t begin, last, requested_at, release_begin, ticket, framebuffer_bytes;
     uint32_t engine_acks;
-    bool l3_ack, l3_selector_retained;
+    bool l3_ack, l3_selector_retained, permanent_alias;
     unsigned state, polls, return_polls, l3_policy_checks, l3_selector_writes;
 };
 
@@ -61,7 +61,8 @@ bool intel_bdw_boot_drain_run_driver(struct bdw_boot_drain *, const struct bdw_b
 /* Test the inherited framebuffer alias under the driver's exact interval loan.
  * The original slot must stay unchanged. No page writer is available here. */
 bool intel_bdw_boot_drain_run_inherited(struct bdw_boot_drain *, const struct bdw_boot_page_binding *,
-                                       const struct scanout_interval *driver_range, uint64_t framebuffer_first,
+                                       const struct scanout_interval *driver_range,
+                                       uint64_t framebuffer_first, uint64_t framebuffer_bytes,
                                        const struct bdw_boot_drain_io *);
 /* Qualify the same occupied-slot loan and drain without providing a writer. */
 bool intel_bdw_boot_drain_run_occupied(struct bdw_boot_drain *, const struct bdw_boot_page_binding *,
@@ -97,7 +98,8 @@ bool intel_bdw_boot_bind_relinquished(struct bdw_boot_bind *, const struct bdw_b
  * page and keeps it pinned. Restore the inherited word before reopening any
  * reader. A clean return leaves the boot driver's reservation registered. */
 bool intel_bdw_boot_bind_inherited(struct bdw_boot_bind *, const struct bdw_boot_page_binding *,
-                                   struct scanout_interval *driver_range, uint64_t framebuffer_first,
+                                   struct scanout_interval *driver_range,
+                                   uint64_t framebuffer_first, uint64_t framebuffer_bytes,
                                    const struct bdw_boot_drain_io *, const struct bdw_boot_page_io *);
 
 /* Borrow one occupied slot from its registered firmware interval. The native
