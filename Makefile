@@ -6897,6 +6897,18 @@ build/intel-edp-span-drain/vtd.o: kernel/diagnostics/intel_vtd_drain.c $(ZIG) $(
 	$(CC) $(CFLAGS) -c $< -o $@
 build/intel-edp-span-drain/srvros.elf: build/intel-edp-span-drain/boot.o build/intel-edp-span-drain/probe.o build/intel-edp-span-drain/vtd.o build/intel-edp-baseline/core.o build/intel-edp-baseline/platform.o build/intel-edp-baseline/recovery.o build/intel-edp-baseline/source.o build/intel-edp-baseline/pci-hold.o build/intel-joint/page.o $(INTEL_EDP_BASELINE_BASE) kernel/linker.ld
 	$(LD) $(LDFLAGS) $(filter-out kernel/linker.ld,$^) -o $@
+INTEL_EDP_ALIAS_FLIP_FLAGS := $(INTEL_EDP_BASELINE_FLAGS) -DSRVROS_INTEL_EDP_ALIAS_FLIP
+build/intel-edp-alias-flip/boot.o: kernel/src/main.c kernel/src/boot_system_init.inc $(KERNEL_HEADERS) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(INTEL_EDP_ALIAS_FLIP_FLAGS) -c $< -o $@
+build/intel-edp-alias-flip/probe.o: kernel/src/drivers/intel_display_probe.c $(wildcard kernel/src/drivers/*.inc) $(KERNEL_HEADERS) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(INTEL_EDP_ALIAS_FLIP_FLAGS) -Wframe-larger-than=2048 -c $< -o $@
+build/intel-edp-alias-flip/%.o: kernel/diagnostics/%.c $(KERNEL_HEADERS) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -Wframe-larger-than=2048 -c $< -o $@
+build/intel-edp-alias-flip/srvros.elf: build/intel-edp-alias-flip/boot.o build/intel-edp-alias-flip/probe.o build/intel-edp-alias-flip/intel_bdw_primary_flip.o build/intel-edp-alias-flip/intel_bdw_flip_trial.o build/intel-edp-baseline/core.o build/intel-edp-baseline/platform.o build/intel-edp-baseline/recovery.o build/intel-edp-baseline/source.o build/intel-edp-baseline/pci-hold.o build/intel-joint/page.o $(INTEL_EDP_BASELINE_BASE) kernel/linker.ld
+	$(LD) $(LDFLAGS) $(filter-out kernel/linker.ld,$^) -o $@
 build/tests/intel-bdw-edp-baseline$(HOST_EXE): tools/test_intel_bdw_edp_baseline.c $(INTEL_EDP_BASELINE_SOURCE) $(INTEL_EDP_PLATFORM_SOURCE) $(KERNEL_HEADERS)
 	@mkdir -p $(dir $@)
 	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -I kernel/include $< $(INTEL_EDP_BASELINE_SOURCE) $(INTEL_EDP_PLATFORM_SOURCE) -o $@
@@ -6914,6 +6926,12 @@ build/tests/boot-edp-span-drain$(HOST_EXE): tools/test_boot_edp_pci_hold.c tools
 	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror $(INTEL_EDP_SPAN_DRAIN_FLAGS) -I kernel/include $< -o $@
 .PHONY: test-boot-edp-span-drain
 test-boot-edp-span-drain: build/tests/boot-edp-span-drain$(HOST_EXE)
+	$<
+build/tests/boot-edp-alias-flip$(HOST_EXE): tools/test_boot_edp_pci_hold.c tools/test_boot_system_init.c kernel/src/boot_system_init.inc
+	@mkdir -p $(dir $@)
+	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror $(INTEL_EDP_ALIAS_FLIP_FLAGS) -I kernel/include $< -o $@
+.PHONY: test-boot-edp-alias-flip
+test-boot-edp-alias-flip: build/tests/boot-edp-alias-flip$(HOST_EXE)
 	$<
 test-core: test-intel-bdw-edp-baseline test-boot-edp-pci-hold
 

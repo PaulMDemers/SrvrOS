@@ -164,7 +164,7 @@ ownership/visibility loss, every callback identity/progress mutation, every read
 failure, proof fields/bits, uncertain stores, all clock positions, exact/+1us
 endpoints, frozen polling and256th-poll outcomes.
 
-The 10,000-case matrix, six rollback scenarios and eight joined CRC trials
+The 10,000-case matrix, six rollback scenarios and ten joined CRC trials
 run under fatal ASan/UBSan. The suite checks 22 runtime-detected compiled
 weakening controls. Actual native compiler flags pass the2KiB frame limit;
 ordinary and accepted CPU-context image plans exclude this core. An initial
@@ -295,6 +295,17 @@ fixture verifies all four aliases as one contiguous writer window, including
 refusal if a later page is missing or a closing alias check fails. Publication
 still requires a hardware provider for display-cache invalidation and reader
 retirement. The Q35 range belongs to the model and supplies no native grant.
+
+The isolated Air7,2 alias trial (`intel-edp-alias-flip-v1`) checks the real
+panel's vblank latch and return without changing translations or rendering
+to a new buffer. It reserves 1,484 existing translations at GPU address
+`0x10000000` and accepts them only when every entry references the pinned
+first page of the inherited framebuffer. Pipe A's exclusive UC register
+alias and read-only GGTT mappings stay pinned while the test observes the
+original, alternate and restored CRCs. The alternate CRC must be stable and
+different. The return must restore the original base and CRC. Unknown
+hardware state retains the pins, and a clean result saves to USB and
+returns to Ubuntu. This diagnostic leaves writable surface ownership open.
 
 The native reservation trial on release `ec94f04d158f8a13` held slot 12291
 across two samples while Pipe A advanced. Its original PTE mapped physical

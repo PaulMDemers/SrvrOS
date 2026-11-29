@@ -109,6 +109,9 @@ static inline void intel_bdw_edp_observe_span_pte(struct bdw_edp_span_counts *co
 }
 
 #ifdef SRVROS_INTEL_EDP_BASELINE
+#ifdef SRVROS_INTEL_EDP_ALIAS_FLIP
+bool intel_edp_alias_flip_probe(bool *retained);
+#endif
 bool intel_edp_span_handoff_probe(bool *retained, bool drain);
 bool intel_edp_baseline_probe(bool *retained, bool display_cycle, bool flr_preflight,
                              bool dark_well, bool pci_hold, bool dark_pwm, bool dark_pps, bool live_ggtt);

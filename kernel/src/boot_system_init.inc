@@ -44,10 +44,22 @@ static bool edp_span_handoff_recipe(const char *cmdline, bool drain) {
         drain ? " srvros.intel-edp-handoff=drain srvros.capture-failure=reboot" :
                 " srvros.intel-edp-handoff=one srvros.capture-failure=reboot") && !*cmdline;
 }
+#ifdef SRVROS_INTEL_EDP_ALIAS_FLIP
+static bool edp_alias_flip_recipe(const char *cmdline) {
+    return edp_boot_prefix(&cmdline) && edp_boot_literal(&cmdline,
+        " srvros.intel-edp-handoff=flip srvros.capture-failure=reboot") && !*cmdline;
+}
+#endif
 #endif
 
 static bool boot_system_init(const char *cmdline, bool timer_running) {
 #if defined(SRVROS_INTEL_EDP_BASELINE)
+#ifdef SRVROS_INTEL_EDP_ALIAS_FLIP
+    if (edp_alias_flip_recipe(cmdline)) {
+        console_write("init: deferred=edp-alias-flip-preinit; terminal automatic capture, no user services\n");
+        return false;
+    }
+#endif
     if (edp_span_handoff_recipe(cmdline,false) || edp_span_handoff_recipe(cmdline,true)) {
         console_write("init: deferred=edp-span-handoff-preinit; terminal automatic capture, no user services\n");
         return false;

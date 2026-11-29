@@ -1598,6 +1598,14 @@ ownership of its inherited users. The boot owner and Pipe A adapter still
 need to carry that grant through the complete flip; no one-shot was armed.
 [GPU-only qualification](../intel-bdw-primary-flip.md#driver-owned-second-surface-on-air72)
 
+From `26de052c`, qualify the Pipe A latch and return on the Air using
+existing aliases of the pinned original backing. The trial owns the CPU
+plane writer and temporarily reserves the second address, verifies the
+complete alias vector, and leaves both framebuffer RAM and GGTT unchanged.
+Shared main `69a88264` and Air6,1 `8ce04a22` were reviewed. This isolated
+display test targets vblank and CRC behavior independently of writable
+second-buffer ownership.
+
 Release `7508b67b55c47747` returned to GRUB on the Air. The offline USB
 check passed and found zero new sessions. The same release failed to reach
 SrvrOS in OVMF using this Air's installed Ubuntu shim and GRUB. The repaired

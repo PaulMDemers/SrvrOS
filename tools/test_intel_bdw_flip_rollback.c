@@ -244,14 +244,14 @@ static struct bdw_flip_source *admit(void *ctx, bool returning)
 static void diagnostic(void)
 {
     enum { PASS, BAD_IMAGE, BAD_RESTORE, UNCERTAIN_STORE, STUCK_SURFACE,
-           DIRTY_CRC, SAME_IMAGE, LINK_DRIFT };
-    for (unsigned kind = PASS; kind <= LINK_DRIFT; ++kind) {
+           DIRTY_CRC, SAME_IMAGE, LINK_DRIFT, ALIAS_PASS, ALIAS_SAME };
+    for (unsigned kind = PASS; kind <= ALIAS_SAME; ++kind) {
         struct panel p;
         init(&p);
         struct bdw_flip_trial record = {0};
         p.registered[0] = &record.forward;
         p.registered[1] = &record.back;
-        p.wrong_image = kind == BAD_IMAGE;
+        p.wrong_image = kind == BAD_IMAGE || kind == ALIAS_SAME;
         p.bad_restore = kind == BAD_RESTORE;
         p.uncertain_return = kind == UNCERTAIN_STORE;
         p.freeze_return = kind == STUCK_SURFACE;
@@ -262,9 +262,11 @@ static void diagnostic(void)
             {&p, held, snapshot, read_reg, write_reg, now, delay}, admit
         };
         uint32_t expected = kind == SAME_IMAGE ? ORIGINAL_CRC : SECOND_CRC;
-        assert(intel_bdw_flip_trial(&record, &io, expected) == (kind == PASS));
+        bool passed = kind >= ALIAS_PASS ? intel_bdw_alias_flip_trial(&record, &io) :
+                                         intel_bdw_flip_trial(&record, &io, expected);
+        assert(passed == (kind == PASS || kind == ALIAS_PASS));
         assert(!intel_bdw_flip_trial(&record, &io, expected));
-        assert(record.original_restored == (kind == PASS || kind == BAD_IMAGE));
+        assert(record.original_restored == (kind == PASS || kind == BAD_IMAGE || kind >= ALIAS_PASS));
         assert(p.arms == (kind == SAME_IMAGE ? 0u : kind == DIRTY_CRC || kind == LINK_DRIFT ? 1u : 2u));
         if (kind == DIRTY_CRC)
             assert(record.candidate.retained && record.stage == BDW_TRIAL_CANDIDATE);
@@ -281,7 +283,7 @@ void test_flip_rollback(void)
     for (enum scenario s = NORMAL; s <= FOREIGN_LIVE; ++s)
         trial(s);
     diagnostic();
-    puts("reset-free round trip: 6 rollback scenarios and 8 joined CRC diagnostics");
+    puts("reset-free round trip: 6 rollback scenarios and 10 joined CRC diagnostics");
 }
 
 /* Called from the transfer fixture after real memory publication. Model the

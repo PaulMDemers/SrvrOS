@@ -1009,6 +1009,19 @@ void kmain(void) {
             bool cache_ok=intel_cache_probe_report();sampled=sampled && cache_ok;
 #ifdef SRVROS_INTEL_EDP_BASELINE
             const bool span_drain = cmdline_has_token(cmdline, "srvros.intel-edp-handoff=drain");
+#ifdef SRVROS_INTEL_EDP_ALIAS_FLIP
+            if (cmdline_has_token(cmdline, "srvros.intel-edp-handoff=flip")) {
+                console_write("intel-edp-alias-flip: automatic vblank round trip. No input, volume 1%.\n"
+                              "intel-edp-alias-flip: existing framebuffer aliases, no GGTT or pixel writes.\n");
+                if (edp_alias_flip_recipe(cmdline) && started && workspace_log_pause()) {
+                    bool flip_ok = intel_edp_alias_flip_probe(&edp_retained);
+                    sampled = sampled && cache_ok && flip_ok;
+                } else {
+                    console_write("intel-edp-baseline: checkpoint unavailable; no trial\n");
+                    sampled = false;
+                }
+            } else
+#endif
             if (span_drain || cmdline_has_token(cmdline, "srvros.intel-edp-handoff=one")) {
                 console_write("intel-edp-span-handoff: checking one existing 6 MiB mapping while the original panel stays on. No GPU writes. Automatic, volume 1%.\n"
                               "intel-edp-span-handoff: saved outcomes return to Ubuntu. If unchanged 60s, photograph and restart manually.\n");

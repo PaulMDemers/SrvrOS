@@ -18,17 +18,18 @@ static bool fresh_capture(const struct intel_bdw_primary_flip *leg,
 }
 
 static bool run_trial(struct bdw_flip_trial *r, const struct bdw_flip_trial_io *io,
-                      uint32_t expected_candidate_crc, const struct scanout_publication *candidate)
+                      uint32_t expected_candidate_crc, const struct scanout_publication *candidate,
+                      bool distinct)
 {
     if (!r || r->stage != BDW_TRIAL_EMPTY || !io || !io->admit || !io->plane.ctx ||
         io->plane.ctx != io->crc.context || io->plane.now != io->crc.now ||
         !io->plane.ownership || !io->plane.read || !io->plane.write ||
-        !expected_candidate_crc || expected_candidate_crc == UINT32_MAX)
+        (!distinct && (!expected_candidate_crc || expected_candidate_crc == UINT32_MAX)))
         return false;
 
     r->stage = BDW_TRIAL_ORIGINAL;
     if (!intel_bdw_edp_baseline(&io->crc, &r->original) ||
-        r->original.crc[3] == expected_candidate_crc)
+        (!distinct && r->original.crc[3] == expected_candidate_crc))
         return false;
 
     r->stage = BDW_TRIAL_FORWARD;
@@ -47,7 +48,8 @@ static bool run_trial(struct bdw_flip_trial *r, const struct bdw_flip_trial_io *
         !intel_bdw_edp_same_link(&r->original.sample, &r->candidate.sample))
         return false;
     r->candidate_matched = captured && fresh_capture(&r->forward, &r->candidate) &&
-                           r->candidate.crc[3] == expected_candidate_crc;
+                           (distinct ? r->candidate.crc[3] != r->original.crc[3] :
+                                       r->candidate.crc[3] == expected_candidate_crc);
 
     /* A bad pattern is a test failure, but a known forward latch with clean
      * CRC state permits one freshly admitted return to the original image. */
@@ -68,7 +70,12 @@ static bool run_trial(struct bdw_flip_trial *r, const struct bdw_flip_trial_io *
 bool intel_bdw_flip_trial(struct bdw_flip_trial *r, const struct bdw_flip_trial_io *io,
                           uint32_t expected_candidate_crc)
 {
-    return run_trial(r, io, expected_candidate_crc, 0);
+    return run_trial(r, io, expected_candidate_crc, 0, false);
+}
+
+bool intel_bdw_alias_flip_trial(struct bdw_flip_trial *r, const struct bdw_flip_trial_io *io)
+{
+    return run_trial(r, io, 0, 0, true);
 }
 
 bool intel_bdw_mapped_flip_trial(struct bdw_flip_trial *r, const struct bdw_flip_trial_io *io,
@@ -83,7 +90,7 @@ bool intel_bdw_mapped_flip_trial(struct bdw_flip_trial *r, const struct bdw_flip
         !scanout_publish_pin_reader(&memory->publication, &memory->publication_token, &r->reader))
         return false;
 
-    bool passed = run_trial(r, io, expected_candidate_crc, &memory->publication);
+    bool passed = run_trial(r, io, expected_candidate_crc, &memory->publication, false);
     /* A bad candidate image can still return cleanly. An attempted plane
      * write followed by uncertain scanout leaves the reader registered. */
     if (!r->forward.p.attempts || r->original_restored) {

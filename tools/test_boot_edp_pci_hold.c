@@ -38,6 +38,15 @@ int main(void) {
     assert(!edp_span_handoff_recipe(bad,true));
     normal(bad);
 #endif
+    snprintf(bad, sizeof bad, "%.*s=flip%s", (int)(mode - handoff), handoff, mode + 4);
+    assert(!edp_span_handoff_recipe(bad,false) && !edp_span_handoff_recipe(bad,true));
+#ifdef SRVROS_INTEL_EDP_ALIAS_FLIP
+    reset();
+    assert(edp_alias_flip_recipe(bad) && !boot_system_init(bad,true));
+    assert(!spawns && !reapers && !waits && !clocks);
+    strncat(bad, " srvros.audio=hda", sizeof bad - strlen(bad) - 1);
+#endif
+    normal(bad);
     for (const char *start = recipe; *start;) {
         const char *end = strchr(start, ' ');
         if (!end) end = start + strlen(start);

@@ -65,11 +65,12 @@ from intel_edp_baseline import DARK_PWM_PROFILE as EDP_DARK_PWM
 from intel_edp_baseline import DARK_PPS_PROFILE as EDP_DARK_PPS
 from intel_edp_baseline import SPAN_HANDOFF_PROFILE as EDP_SPAN_HANDOFF
 from intel_edp_baseline import SPAN_DRAIN_PROFILE as EDP_SPAN_DRAIN
+from intel_edp_alias_flip import PROFILE as EDP_ALIAS_FLIP
 
 EDP_SPAN_PROFILES = (EDP_SPAN_HANDOFF, EDP_SPAN_DRAIN)
 
 EDP_PROFILES = (EDP_BASELINE, EDP_CYCLE, EDP_FLR, EDP_DARK_WELL, EDP_PCI_HOLD, EDP_DARK_PWM, EDP_DARK_PPS,
-                *EDP_SPAN_PROFILES)
+                EDP_ALIAS_FLIP, *EDP_SPAN_PROFILES)
 
 from workflow.prepare_gam import PROFILE as PREPARE_GAM
 
@@ -78,9 +79,13 @@ PROFILES = {PREPARE_GAM:'--intel-engine-prepare', SUBMISSION_GUARD:'--intel-subm
 VTD_FIXTURE = 'build/device-fixtures/macbookair7-2-dmar.bin'
 PROFILES[EDP_SPAN_HANDOFF] = '--intel-edp-span-handoff'
 PROFILES[EDP_SPAN_DRAIN] = '--intel-edp-span-handoff=drain'
+PROFILES[EDP_ALIAS_FLIP] = '--intel-edp-span-handoff=flip'
 
 
 def trial_parsers(name):
+    if name == EDP_ALIAS_FLIP:
+        from intel_edp_alias_flip import recipe, result, checkpoint
+        return recipe, result, checkpoint
     if name == PREPARE_GAM:
         from workflow.prepare_gam import recipe, result
         from intel_gt_wake import verify_wake_checkpoint
@@ -150,7 +155,8 @@ def profile(repo, name='intel-source-audit-v35'):
         return jobs(dependencies)
     if name in EDP_PROFILES:
         from workflow.edp_baseline import jobs
-        return jobs(dependencies, guarded=name in (EDP_BASELINE, *EDP_SPAN_PROFILES), drain=name == EDP_SPAN_DRAIN)
+        return jobs(dependencies, guarded=name in (EDP_BASELINE, EDP_ALIAS_FLIP, *EDP_SPAN_PROFILES),
+                    drain=name == EDP_SPAN_DRAIN, alias_flip=name == EDP_ALIAS_FLIP)
     if name in STOLEN_WIRES:
         from workflow.stolen_scanout import jobs
         return jobs(dependencies, aperture=(name in (SCANOUT_APERTURE,PRIVATE_RANGE,FIRMWARE_IMPORT,SUBMISSION_GUARD)))
@@ -957,6 +963,7 @@ class Runner:
         if manifest['profile'] in EDP_PROFILES:
             display_cycle = report['native'].get('display_cycle')
             result_status = {EDP_BASELINE: 'EDP_PHY_CRC_BASELINE_COMPLETE',
+                             EDP_ALIAS_FLIP: 'EDP_ALIAS_FLIP_COMPLETE',
                              EDP_SPAN_HANDOFF: 'EDP_SPAN_SOFTWARE_LOAN_COMPLETE',
                              EDP_SPAN_DRAIN: 'EDP_SPAN_REMAPPER_DRAIN_COMPLETE',
                              EDP_CYCLE: 'EDP_DISPLAY_CYCLE_COMPLETE',
@@ -1004,10 +1011,13 @@ class Runner:
                 record['pps'] = report['native']['pps']
             if 'span_handoff' in report['native']:
                 record['span_handoff'] = report['native']['span_handoff']
+            if 'alias_flip' in report['native']:
+                record['alias_flip'] = report['native']['alias_flip']
             atomic(directory/'diagnostic.json', record)
             report.update(status=record['status'])
             atomic(directory/'report.json', report)
             status = {EDP_BASELINE: 'inherited PHY/backing/CRC baseline observed',
+                      EDP_ALIAS_FLIP: 'native Pipe A alias latch and rollback observed',
                       EDP_SPAN_HANDOFF: 'one read-only software loan returned; device ownership pending',
                       EDP_SPAN_DRAIN: 'PCI hold and graphics remapper drain observed; device ownership pending',
                       EDP_CYCLE: 'isolated native display cycle observed',

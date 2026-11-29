@@ -135,7 +135,7 @@ struct edp_adapter {
     uint32_t mmio_pages[EDP_MMIO_PAGES];
     unsigned mapped, smi, reason;
     bool pinned, map_fault, platform, well_requested, run_cycle, sample_readers;
-    bool decode_closed, pci_backing_check, read_only;
+    bool decode_closed, pci_backing_check, read_only, alias_flip;
     uint64_t cycle_epoch;
     const struct bdw_edp_source_image *image;
     /* Buffered while the display lease is held. Emitted from ordinary RAM
@@ -222,7 +222,7 @@ static bool edp_map_all(struct edp_adapter *a)
     const unsigned count = a->sample_readers ? pages + sizeof(edp_reader_pages) / sizeof(edp_reader_pages[0]) : pages;
     for (unsigned i = 0; i < count; ++i) {
         uint32_t page = i < pages ? edp_pages[i] : edp_reader_pages[i - pages];
-        if (a->read_only && page == 0x65000) continue; /* WiDi codec programming page stays unmapped. */
+        if ((a->read_only || a->alias_flip) && page == 0x65000) continue;
         unsigned slot = a->mapped;
         uint64_t va = EDP_VA + 4096ull * slot;
         uint64_t physical = result.mmio_base + page, existing;
@@ -234,7 +234,8 @@ static bool edp_map_all(struct edp_adapter *a)
         if (!a->read_only && (page == 0x44000 || page == 0x60000 || (a->platform && page == 0x45000) ||
             (a->run_cycle && (page == 0x46000 || page == 0x64000 || page == 0x6f000 ||
                               page == 0x70000 || page == 0x7f000 || page == 0xc7000)) ||
-            (a->flr && a->flr->exercise_pwm && page == 0xc8000)))
+            (a->flr && a->flr->exercise_pwm && page == 0xc8000) ||
+            (a->alias_flip && page == 0x70000)))
             flags |= VMM_PAGE_WRITABLE;
         if (!vmm_map_page_in_space(a->backing.common.cr3, va, physical, flags)) {
             a->map_fault = vmm_virt_to_phys_in_space(a->backing.common.cr3, va, &existing);
@@ -1747,12 +1748,8 @@ static enum intel_gt_write edp_source_write(void *context, uint32_t offset, uint
     return GT_WRITE_DONE;
 }
 
-static bool edp_snapshot(void *context, struct bdw_edp_baseline_sample *s)
+static bool edp_snapshot_link(struct edp_adapter *a, struct bdw_edp_baseline_sample *s)
 {
-    struct edp_adapter *a = context;
-    a->reason = 4;
-    if (!edp_check_backing(a, &s->backing_hash))
-        return false;
     a->reason = 5;
     for (unsigned i = 0; i < 4; ++i) {
         uint32_t well = result.sample[1].well_after[i];
@@ -1788,6 +1785,13 @@ static bool edp_snapshot(void *context, struct bdw_edp_baseline_sample *s)
         return false;
     a->reason = 0;
     return edp_held(a);
+}
+
+static bool edp_snapshot(void *context, struct bdw_edp_baseline_sample *s)
+{
+    struct edp_adapter *a = context;
+    a->reason = 4;
+    return edp_check_backing(a, &s->backing_hash) && edp_snapshot_link(a, s);
 }
 
 static void edp_pause(void *context, uint32_t us)
@@ -1979,6 +1983,10 @@ static bool edp_try(struct bdw_edp_baseline_report *r, struct bdw_edp_platform_r
     r->reason = r->retained ? 9 : a->reason ? a->reason : ok ? 0 : 8;
     return ok && !r->retained;
 }
+
+#ifdef SRVROS_INTEL_EDP_ALIAS_FLIP
+#include "intel_edp_alias_flip.inc"
+#endif
 
 bool intel_edp_baseline_probe(bool *retained, bool display_cycle, bool flr_preflight,
                              bool dark_well, bool pci_hold, bool dark_pwm, bool dark_pps, bool live_ggtt)
