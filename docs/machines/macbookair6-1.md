@@ -217,6 +217,14 @@ pass matched a desktop upload. Pipe A stayed active and slots 4096
 and 16385 stayed untouched. The desktop exit, snapshot, Ubuntu return,
 offline USB check and installed recovery verified.
 
+The row-timing retry starts at `7bba5b3e` on integration baseline
+`b062ba18`. PR567 will reduce redundant PM-clock work inside the
+IRQ-masked row and repeat the two 96 KiB passes at their original scroll
+offsets. It keeps fresh Pipe A samples before and after each row and
+the existing time, ownership and scanline checks. Slots 4096 and 16385
+remain protected. PR301 at `6aff96a4` records separate Broadwell
+requester handoff work.
+
 Branch `device/macbookair6-1/tearfree` starts at main `dc4a48d3`.
 The live Ubuntu inventory reports Haswell `8086:0a26` revision 09,
 Apple subsystem `106b:011a`, and one connected 1366×768 eDP panel under
