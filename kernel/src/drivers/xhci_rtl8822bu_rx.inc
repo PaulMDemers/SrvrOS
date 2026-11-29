@@ -602,6 +602,15 @@ static bool bu_h2c_cursor(struct xhci_device *d,uint32_t *wp,uint32_t *rp) {
            *rp>=BU_H2C_START && *rp<BU_H2C_END && !((*wp|*rp)&3);
 }
 
+static bool bu_h2c_wait_drain(struct xhci_device *d,uint32_t before,uint32_t *wp,uint32_t *rp) {
+    for(unsigned i=0;i<20;i++) {
+        if(!bu_h2c_cursor(d,wp,rp))break;
+        if(*wp==*rp && *wp!=before)return true;
+        if(!timer_delay_us(1000))break;
+    }
+    return false;
+}
+
 /* Fixed RFE3 board data from the Linux USB reference. */
 static const uint8_t bu_h2c_phydm[32]={1,0xff,0x11,0,16,0,1,0,3,2,3,0x33};
 
@@ -635,34 +644,31 @@ static const char *bu_h2c_commands(struct bu_upload *up) {
             return "command-out";
         }
     }
-    bool drained=false;
-    for(unsigned i=0;i<20;i++) {
-        if(!bu_h2c_cursor(d,&wp,&rp))break;
-        drained=wp==rp && wp!=BU_H2C_START;
-        if(drained || !timer_delay_us(1000))break;
-    }
+    bool drained=bu_h2c_wait_drain(d,BU_H2C_START,&wp,&rp);
     console_printf("rtl8822bu-h2c-drain: wp=%x rp=%x advanced=%u drained=%u\n",
         (uint64_t)wp,(uint64_t)rp,(uint64_t)(wp!=BU_H2C_START),(uint64_t)drained);
     return drained?NULL:"queue-drain";
 }
 
-static bool bu_h2c_initialize(struct bu_upload *up) {
+#include "xhci_rtl8822bu_station.inc"
+
+static const char *bu_h2c_initialize(struct bu_upload *up,struct bu_rx *rx) {
     struct xhci_device *d=up->device;
     const char *failure=bu_h2c_commands(up);
+    bool control_ok=failure || !rx->station || bu_station_early_control(up,rx);
     bool restored=bu_write(d,BU_CR,1,BU_RX_CR) && bu_rx_cr_verified(d,BU_RX_CR);
     console_printf("rtl8822bu-h2c: result=%s rx_only_restored=%u\n",
-        failure?failure:restored?"ready":"restore",(uint64_t)restored);
-    return !failure && restored;
+        failure?failure:!control_ok?"early-control":restored?"ready":"restore",(uint64_t)restored);
+    if(failure || !restored)return "firmware-command";
+    return control_ok?NULL:"early-control";
 }
-
-#include "xhci_rtl8822bu_station.inc"
 
 static const char *bu_receive(struct bu_upload *up,struct bu_rx *rx) {
     struct xhci_device *d=up->device;
     if(rx->failed)return "rx-startup-event";
     if(!bu_tune(up,161) || !bu_rx_baseband(d) || !bu_tune(up,10))return "channel";
     const char *failure=rx->failed?"rx-startup-event":bu_rx_admit(d);
-    if(!failure && !bu_h2c_initialize(up))failure="firmware-command";
+    if(!failure)failure=bu_h2c_initialize(up,rx);
     if(!failure && !bu_rx_enable_security(up,rx,&rx->security))failure="rx-security";
     if(!failure && !bu_rx_prepare_dma(up,rx,&rx->security))failure="rx-dma-enable";
     if(!failure && !bu_rx_fifo_control(d,&rx->fifo))failure="rx-fifo-control";

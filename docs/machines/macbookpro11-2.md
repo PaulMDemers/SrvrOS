@@ -1294,6 +1294,14 @@ exit and all seven journal checkpoints agreed on the control result.
 All 726 previous workspace files matched. The private evidence archive
 is `evidence-9450081830d4aac5`.
 
+The early control comparison starts from `c8318e62b` with main inspected
+at `b062ba18`. Scope is the Netgear firmware command ordering and the
+native xHCI fixture. Submit the same PHYDM Info sequence 2 on DCI 10
+at OUT ring index 42 immediately after the startup H2C drain, while MAC
+TX is disabled and TX pause is held. Keep the four 32 KiB receives.
+Record USB completion and firmware drain separately. Station setup and
+Auth can follow a successful control and drain as a secondary check.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port

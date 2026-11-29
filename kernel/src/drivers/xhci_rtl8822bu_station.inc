@@ -82,33 +82,38 @@ static void bu_station_trace_auth(struct bu_upload *up) {
 
 static bool bu_station_prime_rx(struct bu_rx *rx) {
     if(rx->failed || bu_rx_owner!=rx)return false;
-    /* The station has yet to send Auth. Reclaim completed scan buffers. */
+    /* The station has yet to send Auth. Reclaim completed receive buffers. */
     rx->consumed=rx->completed;
     bu_rx_fill(rx);
     return rx->posted-rx->completed==BU_RX_DEPTH;
 }
 
-static bool bu_station_pre_auth_out(struct bu_upload *up,struct bu_rx *rx) {
+static bool bu_station_early_control(struct bu_upload *up,struct bu_rx *rx) {
     struct xhci_device *d=up->device;
     uint32_t wp=0,rp=0;
-    /* After the initial drain the hardware can return both cursors to the
-     * configured queue start. Their validated equality proves it is empty. */
+    bool gated=bu_rx_cr_verified(d,BU_H2C_CR);
     bool cursor_valid=!d->bulk_pending && bu_h2c_cursor(d,&wp,&rp);
     bool empty=cursor_valid && wp==rp;
-    bool ready=empty && bu_station_prime_rx(rx);
+    unsigned ring_index=up->out.enqueue;
+    bool ready=gated && empty && ring_index==up->packets+2 && bu_station_prime_rx(rx);
     unsigned depth=rx->posted-rx->completed;
     uint8_t phydm[sizeof bu_h2c_phydm];
     copy_bytes(phydm,bu_h2c_phydm,sizeof phydm);
     phydm[6]=2; /* Next H2C sequence, with identical board information. */
     uint64_t start=timer_monotonic_us();
-    bool sent=ready && bu_send(up,phydm,sizeof phydm,"pre-auth-control");
+    bool sent=ready && bu_send(up,phydm,sizeof phydm,"early-control");
     rx->station->control_return_us=timer_monotonic_us();
-    console_printf("rtl8822bu-pre-auth-out: id=%x seq=%u dci=%u bytes=%u ready=%u wp=%x rp=%x rx_pending=%u usb=%u elapsed_us=%u cc=%u residue=%u pending=%u cursor_valid=%u empty=%u\n",
+    console_printf("rtl8822bu-early-control-out: id=%x seq=%u dci=%u bytes=%u ready=%u wp=%x rp=%x rx_pending=%u usb=%u elapsed_us=%u cc=%u residue=%u pending=%u cursor_valid=%u empty=%u ring_index=%u gated=%u\n",
         (uint64_t)phydm[2],(uint64_t)phydm[6],(uint64_t)up->out.dci,(uint64_t)(sizeof phydm+BU_DESC_BYTES),
         (uint64_t)ready,(uint64_t)wp,(uint64_t)rp,(uint64_t)depth,(uint64_t)sent,
         rx->station->control_return_us-start,(uint64_t)(ready?d->bulk_completion:0),
-        (uint64_t)(ready?d->bulk_remaining:0),(uint64_t)d->bulk_pending,(uint64_t)cursor_valid,(uint64_t)empty);
-    return sent;
+        (uint64_t)(ready?d->bulk_remaining:0),(uint64_t)d->bulk_pending,(uint64_t)cursor_valid,(uint64_t)empty,
+        (uint64_t)ring_index,(uint64_t)gated);
+    if(!sent)return false;
+    bool drained=bu_h2c_wait_drain(d,wp,&wp,&rp);
+    console_printf("rtl8822bu-early-control-drain: wp=%x rp=%x drained=%u\n",
+        (uint64_t)wp,(uint64_t)rp,(uint64_t)drained);
+    return drained;
 }
 
 static bool bu_station_send(struct bu_upload *up,struct bu_rx *rx,enum rtl_cu_station_tx type,
@@ -252,7 +257,7 @@ static const char *bu_station_exchange(struct bu_upload *up,struct bu_rx *rx) {
 #endif
     fresh=fresh && wpa2_hs_start(&sta->handshake,&binding,sta->pmk,nonce,BU_STA_GENERATION);
     rtl_cu_erase(nonce,sizeof nonce);
-    if(fresh && bu_station_radio(up,rx) && bu_station_pre_auth_out(up,rx)) {
+    if(fresh && bu_station_radio(up,rx)) {
         sta->auth=bu_station_send(up,rx,RTL_CU_AUTH,NULL,0) && bu_station_wait(rx,RTL_CU_AUTH);
         sta->assoc=sta->auth && bu_station_send(up,rx,RTL_CU_ASSOC,NULL,0) && bu_station_wait(rx,RTL_CU_ASSOC);
         sta->m1=sta->assoc && bu_update(up->device,BU_CR+2,1,3,2) && bu_station_wait(rx,RTL_CU_M2);
