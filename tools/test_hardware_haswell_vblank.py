@@ -274,6 +274,10 @@ class HaswellPresentTests(unittest.TestCase):
         self.assertEqual(result["pointer_status"], "OBSERVED")
         self.assertEqual(result["move"]["spans"], 1239)
         self.assertIsNone(present_result(receipt.replace("refreshes=13 drain", "refreshes=12 drain"), attended=True))
+        legacy = present_result(receipt.replace("buttons=2", "drag=0"), attended=True)
+        self.assertEqual(legacy["status"], "OBSERVED")
+        self.assertEqual(legacy["pointer_status"], "INCOMPLETE")
+        self.assertEqual(legacy["trackpad"]["two_finger_drag"], 0)
         for old, new in (("wheel=5", "wheel=0"), ("drag_moves=20", "drag_moves=0"),
                          ("gestures=1", "gestures=0"), ("scroll=7", "scroll=0"), ("buttons=2", "buttons=1"),
                          ("overflow=0", "overflow=1")):

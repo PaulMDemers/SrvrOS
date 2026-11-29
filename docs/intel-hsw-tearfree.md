@@ -2071,3 +2071,26 @@ prompts for pointer motion, scrolling inside Type study, and a
 title-bar drag. The receipt tracks physical driver events separately
 from compositor events so scripted scrolling or movement cannot
 count as a trackpad pass. All existing display guards apply.
+
+###### Native move timing and trackpad result
+
+Release `3be9dbfaf76aa431` saved session
+`session-00066164f5cd905e-00`. The scripted move queued 1,239 spans
+and drained in 228.615 ms across 13 refreshes. The operator estimated
+200–300 ms for interactive dragging. The measurement is for the
+scripted move. The longest continuously pending queue took 2.375 s
+to drain during the full trial.
+
+The operator confirmed pointer motion and scrolling. The compositor
+recorded 412 pointer moves, 490 wheel events and 180 manual drag
+updates that moved the window. The trackpad reported 714 motion
+events and 864 scroll events with zero errors or queue overflows.
+The staged kernel used the older two-finger-drag receipt, so driver
+button edges were unavailable. The decoder retains that receipt
+without treating it as button evidence. Exact-stage rehearsal now
+checks that the staged kernel contains the button-edge producer.
+
+All 1,238 refreshes stayed within the 96 KiB cap, with a 350 µs
+maximum and zero late writes. Pipe A passed its active checks and
+slots 4096 and 16385 stayed untouched. The desktop retired cleanly
+and returned to Ubuntu. Interactive drag latency remains open.

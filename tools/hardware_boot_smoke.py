@@ -345,6 +345,12 @@ def main():
     hsw_copy = hsw_vblank and manifest["config_version"].startswith(boot.HSW_VBLANK_COPY_PROFILES)
     hsw_attended = hsw_vblank and manifest["config_version"].startswith(boot.HSW_VBLANK_ATTENDED_PROFILES)
     hsw_present = hsw_attended or (hsw_vblank and manifest["config_version"].startswith(boot.HSW_VBLANK_PRESENT_PROFILE))
+    if hsw_attended and manifest["config_version"].startswith(boot.HSW_VBLANK_ATTENDED_POINTER_PROFILE):
+        # A foreign-platform refusal never reaches the native trackpad producer.
+        trackpad_receipt = (b"hsw-present-trackpad: found=%u ready=%u pointer=%u gestures=%u "
+                            b"contacts=%u motion=%u scroll=%u buttons=%u errors=%u overflow=%u\n\0")
+        if trackpad_receipt not in (source / "srvros.elf").read_bytes():
+            parser.error("The staged kernel lacks the attended trackpad button-edge receipt. Rebuild it before staging.")
     hsw_capture=hsw_vblank or bool(probe and manifest["config_version"].startswith(("ram-usb-v1-hsw-","ram-usb-v2-hsw-","ram-usb-v3-hsw-","ram-usb-v4-hsw-","ram-usb-v5-hsw-","ram-usb-v6-hsw-","ram-usb-v7-hsw-","ram-usb-v8-hsw-","ram-usb-v9-hsw-","ram-usb-v10-hsw-","ram-usb-v11-hsw-","ram-usb-v12-hsw-","ram-usb-v13-hsw-","ram-usb-v14-hsw-","ram-usb-v15-hsw-","ram-usb-v16-hsw-","ram-usb-v17-hsw-","ram-usb-v18-hsw-","ram-usb-v19-hsw-",*boot.HSW_EFI_PROFILES)))
     ap_capture=bool(probe and manifest["config_version"].startswith("ram-usb-v1-ap-owner-"))
     coord_capture=bool(probe and manifest["config_version"].startswith(("ram-usb-v1-ap-c3-","ram-usb-v1-ap-package-","ram-usb-v1-ap-platform-")))

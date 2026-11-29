@@ -136,12 +136,16 @@ def present_result(text, *, attended=False):
         rows = [line for line in lines if line.startswith(prefix)]
         if not rows:
             continue
+        if name == "trackpad" and " drag=" in rows[0]:
+            names = names.replace(" buttons ", " drag ")
         names = names.split()
         pattern = re.escape(prefix) + " ".join(rf"{key}=(\d{{1,20}})" for key in names)
         row = re.fullmatch(pattern, rows[0])
         if len(rows) != 1 or not row:
             return None
         reports[name] = dict(zip(names, map(int, row.groups())))
+        if name == "trackpad" and "drag" in reports[name]:
+            reports[name]["two_finger_drag"] = reports[name].pop("drag")
 
     visibility_rows = [line for line in lines if line.startswith("hsw-present-visibility: ")]
     visibility_ok = not attended
@@ -170,7 +174,7 @@ def present_result(text, *, attended=False):
         if (visibility_ok and pointer and trackpad and pointer["active"] == 1 and
                 all(pointer[name] for name in ("motion", "wheel", "drag_moves")) and
                 all(trackpad[name] == 1 for name in ("found", "ready", "pointer", "gestures")) and
-                all(trackpad[name] for name in ("contacts", "motion", "scroll")) and trackpad["buttons"] >= 2 and
+                all(trackpad[name] for name in ("contacts", "motion", "scroll")) and trackpad.get("buttons", 0) >= 2 and
                 not (trackpad["errors"] or trackpad["overflow"])):
             reports["pointer_status"] = "OBSERVED"
     if (complete == 1 and visibility_ok and kernel and ui and desktop == {"exited": 1, "status": 0, "retired": 1} and

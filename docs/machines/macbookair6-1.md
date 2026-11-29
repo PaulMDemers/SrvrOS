@@ -313,6 +313,16 @@ drag events. The same Pipe A provider, framebuffer mapping and copy
 guards apply. The retry validates input while window-move tearing
 remains an open visual issue.
 
+The [native trackpad and move result](../intel-hsw-tearfree.md#native-move-timing-and-trackpad-result)
+on release `3be9dbfaf76aa431` verified motion and scrolling. The
+scripted move took 228.615 ms across 13 refreshes, consistent with
+the operator's estimate of 200–300 ms during interactive dragging.
+The compositor also recorded 180 manual drag updates. The staged
+kernel emitted a two-finger-drag count instead of the button-edge
+receipt, which remains unverified on this run. The 96 KiB cap and
+Pipe A guards passed, the protected slots stayed untouched, and
+Ubuntu recovery verified.
+
 Branch `device/macbookair6-1/tearfree` starts at main `dc4a48d3`.
 The live Ubuntu inventory reports Haswell `8086:0a26` revision 09,
 Apple subsystem `106b:011a`, and one connected 1366×768 eDP panel under
