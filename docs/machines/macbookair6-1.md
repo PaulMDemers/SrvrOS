@@ -225,6 +225,14 @@ the existing time, ownership and scanline checks. Slots 4096 and 16385
 remain protected. PR301 at `6aff96a4` records separate Broadwell
 requester handoff work.
 
+The [native row-timing retry](../intel-hsw-tearfree.md#native-96-kib-row-timing-result)
+on `3ef364a8` / `4cb72f13abbe72e7` copied 93 of 96 rows in the first
+loaded attempt, up from 80 in the prior attempt. Both copy brackets
+took 354 µs. The 400 µs row-start guard refused row 94 at 402 µs
+and the series skipped the second pass. Pipe A stayed active and
+slots 4096 and 16385 stayed untouched. Desktop overlap, normal exit,
+the saved snapshot, offline USB check and Ubuntu recovery verified.
+
 Branch `device/macbookair6-1/tearfree` starts at main `dc4a48d3`.
 The live Ubuntu inventory reports Haswell `8086:0a26` revision 09,
 Apple subsystem `106b:011a`, and one connected 1366×768 eDP panel under

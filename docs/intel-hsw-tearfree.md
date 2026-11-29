@@ -1871,3 +1871,21 @@ The 100 ms pass, 65,536-poll, 400 µs row-start, 500 µs completion,
 scanline, active Pipe A, ownership and protected GGTT checks carry
 forward. Each pass needs a matched desktop upload and three distinct-frame
 copies. The first guarded stop ends the retry.
+
+###### Native 96 KiB row-timing result
+
+Release `4cb72f13abbe72e7` from `3ef364a8` saved session
+`session-00066162c918d5ab-00`. The first 96 KiB attempt copied 93
+of 96 rows in a 354 µs copy bracket. The previous attempt copied
+80 rows in the same elapsed bracket. The last completed row ended
+400 µs after the last active sample. The 400 µs row-start guard
+refused row 94 at 402 µs on corrected scanline 787 in the same frame.
+The series skipped the second pass, leaving 96 KiB unqualified.
+
+The executed pass matched a desktop upload and the desktop exited
+cleanly after 100 frames. Pipe A stayed active at every check and the
+matching EFI receipt verified the inherited panel and CoreEG2
+attachment. The run issued zero display programming writes and zero
+GGTT reads or writes. Slots 4096 and 16385 stayed untouched. The
+exit snapshot replay, Ubuntu return, offline USB check and installed
+recovery verified.
