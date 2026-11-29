@@ -308,6 +308,16 @@ powered during the bank reads. Each sweep restores the original MCR
 selector and verifies the readback. A coherent-only bank fails the gate.
 An uncertain selector write keeps the framebuffer and child range
 pinned even if the request has yet to issue.
+
+On each fully closed arbiter sample, the verifier brackets the L3 message
+with GAM idle and both video engines' outstanding reference and prefetch
+counts. It needs the low observation and the fresh high pulse in the same
+idle interval. A queue that empties after an earlier pulse needs a new
+low-to-high sequence. Held checks around a store or reset continue to
+verify the queues and GAM idle. The 10 ms bound remains in force. The RC6
+observer keeps its fixed USB packet layout and carries no write authority.
+[Broadwell register reference, pp. 859, 980, 994 and 1034](https://cdrdv2-public.intel.com/v1/dl/getcontent/690789)
+
 A clean refusal before issuance returns the slot. Uncertainty while the request
 is held prevents its release and retains the slot and framebuffer pin.
 [Boot drain verifier](../kernel/diagnostics/intel_bdw_boot_drain.c) ·

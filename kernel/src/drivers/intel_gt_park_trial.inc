@@ -534,7 +534,7 @@ static bool park_sample(struct bdw_traffic_sample *s, enum park_op op, bool *dra
     bool ok;
     switch (op) {
     case PARK_OPEN: case PARK_REOPEN: ok = intel_bdw_traffic_open(s); break;
-    case PARK_POLL: ok = intel_bdw_traffic_poll(s,drained); break;
+    case PARK_POLL: ok = intel_bdw_traffic_observe(s,drained); break;
     case PARK_HELD: ok = intel_bdw_traffic_still_blocked(f,park_read); break;
     default: return false;
     }

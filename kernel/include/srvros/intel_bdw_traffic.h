@@ -167,30 +167,65 @@ static inline bool intel_bdw_traffic_open(struct bdw_traffic_sample *s)
            bdw_traffic_gam(s,BDW_GAM_CLIENTS,&arbiter) && arbiter;
 }
 
-static inline bool intel_bdw_traffic_poll(struct bdw_traffic_sample *s,bool *drained)
+static inline bool bdw_traffic_idle(struct bdw_traffic_sample *s, bool *idle)
 {
-    bool arbiter, pipelines, closing;
-    uint32_t l3, eco, widi_before, widi_after;
+    static const uint32_t media[] = {0x12870, 0x12878, 0x1c870, 0x1c878};
+    uint32_t outstanding = 0;
+    for (unsigned i = 0; i < sizeof(media) / sizeof(media[0]); ++i) {
+        uint32_t word;
+        if (!s->read(s->ctx, media[i], &word) || word == UINT32_MAX) return false;
+        outstanding |= word & 0xff0000u;
+    }
+    uint32_t gam;
+    if (!s->read(s->ctx, 0x8040, &gam) || gam == UINT32_MAX) return false;
+    *idle = !outstanding && (gam & 1u);
+    return true;
+}
+
+static inline bool bdw_traffic_poll(struct bdw_traffic_sample *s, bool *drained, bool require_idle_edge)
+{
+    bool arbiter, pipelines, closing, idle_before = !require_idle_edge, idle_after = !require_idle_edge;
+    uint32_t l3, widi_before, widi_after, eco = 1;
     /* Read the request before the acknowledgements. A pulse observed while
      * every request line is still open cannot qualify a later closure. */
     bool widi_was_closed = (s->engine_go_closed & (1u << 5)) != 0;
-    if (!bdw_traffic_gam(s,0,&arbiter) || !bdw_traffic_l3(s,&l3,&widi_before,&widi_after))
+    if (!bdw_traffic_gam(s,0,&arbiter) || (require_idle_edge && arbiter && !bdw_traffic_idle(s,&idle_before)) ||
+        !bdw_traffic_l3(s,&l3,&widi_before,&widi_after))
         return false;
     bool high = (l3 & 1u) != 0;
     bool widi_closed = !((widi_before | widi_after) & 0x11u);
     if ((l3 & 2u) || (high && (!s->request_closed || !widi_closed)) ||
-        (widi_was_closed && !widi_closed) || !bdw_traffic_engines(s,true,&pipelines) ||
-        !s->read(s->ctx,0x8040,&eco) || !bdw_traffic_gam(s,0,&closing)) return false;
+        (widi_was_closed && !widi_closed) || !bdw_traffic_engines(s,true,&pipelines)) return false;
+    if (require_idle_edge) {
+        if (arbiter && !bdw_traffic_idle(s,&idle_after)) return false;
+    } else if (!s->read(s->ctx,0x8040,&eco)) return false;
+    if (!bdw_traffic_gam(s,0,&closing)) return false;
     /* Observe the cleared state under the same closed arbiter and WiDi hold.
      * A high bit at the first closed sample may belong to an earlier phase.
      * GPM may consume a valid pulse before the last engine reports ready. */
-    if (arbiter && closing && widi_closed && (s->engine_go_closed & (1u << 5))) {
+    if (arbiter && closing && idle_before && idle_after && widi_closed && (s->engine_go_closed & (1u << 5))) {
         if (!high) s->l3_closed_low = true;
         else if (s->l3_closed_low && !s->l3_high) s->l3_ack = true;
+    } else if (require_idle_edge) {
+        /* A queue draining after the pulse cannot authenticate that pulse. */
+        if (s->l3_ack) return false;
+        s->l3_closed_low = false;
     }
     s->l3_high = high;
     *drained = arbiter && closing && pipelines && s->l3_ack && (eco & 1u);
     return true;
+}
+
+static inline bool intel_bdw_traffic_poll(struct bdw_traffic_sample *s, bool *drained)
+{
+    return bdw_traffic_poll(s, drained, true);
+}
+
+/* The RC6 observer has a fixed USB packet layout. Its samples supply no
+ * authorization for a translation change, command submission or reset. */
+static inline bool intel_bdw_traffic_observe(struct bdw_traffic_sample *s, bool *drained)
+{
+    return bdw_traffic_poll(s, drained, false);
 }
 
 /* Closing MMIO checks for an already held GPM block with freshly witnessed
@@ -199,8 +234,7 @@ static inline bool intel_bdw_traffic_poll(struct bdw_traffic_sample *s,bool *dra
 static inline bool intel_bdw_traffic_still_blocked(void *ctx, bool (*read)(void *, uint32_t, uint32_t *))
 {
     static const struct { uint32_t offset, mask, expected; } checks[] = {
-        /* Bracket the queue and flush reads with a closed arbiter. A late
-         * closure cannot authenticate acknowledgements sampled before it. */
+        /* Close the arbiter around the queue and flush checks. */
         {0x40d0, BDW_GAM_RESET_REASONS | BDW_GAM_CLIENTS, 0}, {0x8028, BDW_GAM_CLIENTS, 0},
         {BDW_RSTFCTLMSG, BDW_RST_FLOW_RESET_ACKS, 0},
         /* Both video engines' reference and prefetch queues. */

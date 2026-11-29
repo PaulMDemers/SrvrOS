@@ -951,8 +951,8 @@ static bool flr_gt_read(void *context, uint32_t offset, uint32_t *word)
         *word = s->flr_fault != GT_ARBITER_BUSY;
         break;
     case 0x12870: case 0x12878: case 0x1c870: case 0x1c878:
-        assert(ready);
-        ++s->media_reads;
+        assert(block);
+        if (s->active_flr->engine_acks == 31 && s->active_flr->l3_ack) ++s->media_reads;
         *word = 0x40001001u;
         if (s->flr_fault == GT_MEDIA_BUSY && offset == s->gt_fault_offset) *word |= 1u << 16;
         break;

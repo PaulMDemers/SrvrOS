@@ -135,6 +135,7 @@ static bool read_register(void *opaque, uint32_t reg, uint32_t *word)
         break;
     case 0x8038:
         *word = closed && f->active && (is(f,"stale-l3") ||
+                (is(f,"inherited-drain-l3-after-prefetch") && f->waits == 3) ||
                 (f->waits == 1 && !is(f,"no-l3") && !is(f,"driver-bind-no-l3") && !is(f,"widi-open") &&
                  !is(f,"occupied-no-l3") && !is(f,"occupied-widi") && !is(f,"inherited-no-l3") &&
                  !is(f,"inherited-drain-no-l3") && !is(f,"relinquished-no-l3")));
@@ -149,8 +150,13 @@ static bool read_register(void *opaque, uint32_t reg, uint32_t *word)
         if (f->active && f->drain->l3_ack && is(f,"inherited-drain-late-media-reset-ack"))
             *word = 1u << 11;
         break;
-    case 0x8040: case 0x12870: case 0x12878: case 0x1c870: case 0x1c878:
-        *word = reg == 0x8040;
+    case 0x8040:
+        *word = !(closed && f->waits == 1 && is(f,"inherited-drain-l3-before-gam-idle"));
+        break;
+    case 0x12870: case 0x12878: case 0x1c870: case 0x1c878:
+        *word = closed && !f->waits && reg == 0x1c878 &&
+            (is(f,"inherited-drain-l3-before-prefetch") || is(f,"inherited-drain-l3-after-prefetch")) ?
+            1u << 16 : 0;
         break;
     case 0x70180: *word = 0xd8000400; break;
     case 0x7019c: *word = 0; break;
@@ -314,7 +320,8 @@ int test_bdw_boot_drain(const char *mode)
                                         select_l3, request, held, release, missing_hold ? NULL : alias_owned};
     bool ok;
     if (f.no_store && f.inherited) {
-        bool passed = is(&f,"inherited-drain");
+        bool fresh_after_prefetch = is(&f,"inherited-drain-l3-after-prefetch");
+        bool passed = is(&f,"inherited-drain") || fresh_after_prefetch;
         bool wrong_backing = is(&f,"inherited-drain-wrong-backing");
         bool air_capture = is(&f,"inherited-drain-air");
         bool no_provider = is(&f,"inherited-drain-no-provider");
@@ -340,6 +347,9 @@ int test_bdw_boot_drain(const char *mode)
         assert(trial.l3_selector_retained == (unposted || steering_lost));
         assert((f.selector == original_selector) == !steering_lost);
         if (passed) assert(trial.l3_policy_checks == 2 && f.banks[0] == 255 && f.banks[1] == 255);
+        if (fresh_after_prefetch) assert(trial.polls == 4 && trial.engine_acks == 31 && trial.l3_ack);
+        if (is(&f,"inherited-drain-l3-before-prefetch") || is(&f,"inherited-drain-l3-before-gam-idle"))
+            assert(trial.engine_acks == 31 && !trial.l3_ack && trial.l3_policy_checks == 1);
         if (open_narrow) assert(!trial.l3_policy_checks && f.banks[0] == 63);
         if (is(&f,"inherited-drain-l3-narrow-held")) {
             assert(trial.engine_acks == 31 && trial.l3_ack && trial.l3_policy_checks == 1);
