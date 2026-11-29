@@ -905,6 +905,11 @@ HDA PCIe Transactions Pending were clear at both samples. Both
 devices had bus mastering enabled. Requester drain and firmware
 exclusion remain unverified.
 
+Pipe A advanced from frame 918 to 919 on the inherited framebuffer.
+Forcewake released, all six aliases retired, and the protected slots
+4096 and 16385 stayed untouched. The exit snapshot, installed recovery
+and offline USB check verified after Ubuntu returned.
+
 #### Maintained requester hold and firmware handoff
 
 The next admission boundary needs a single owner for IGD, display HDA,
@@ -1519,7 +1524,8 @@ exclusion remain unverified.
 The archived Air6,1 BIOS `122.0.0.0.0` contains a checksummed 31,777-byte
 Apple `MacBookA` DSDT. SaInitDxe copies the `IntelGraphicsMem` signature
 into the OpRegion at image RVA `0x36b8` and programs ASLS and SWSCI
-for SCI with the trigger clear at `0x385b`–`0x3875`. This agrees with the earlier native `SWSCI=0x8000` observation.
+for SCI with the trigger clear at `0x385b`–`0x3875`. This agrees with
+the earlier native `SWSCI=0x8000` observation.
 The DSDT declares the 8 KiB `IGDM` region and conditionally routes
 `_GPE._L66` to `IGPU.GSCI`. Its two dispatch branches, `GBDA` and
 `SBCB`, service display and platform requests and complete the mailbox.
@@ -1529,8 +1535,8 @@ or backing lifetime. [Intel OpRegion reference](https://www.intel.com/content/ww
 The separate PchSmiDispatcher image publishes legacy SMM child-dispatch
 interfaces. AppleBrightnessControl registers a software-SMI handler and
 has an Intel branch at image RVA `0x888` that reads the graphics BAR
-and updates display MMIO at offset `0x61254`. That path shows a potential firmware writer to a
-graphics register independent of the OpRegion SCI mailbox. Whether the
+and updates display MMIO at offset `0x61254`. That path shows a potential
+firmware writer independent of the OpRegion SCI mailbox. Whether the
 conditional handler is active on the booted unit remains unverified.
 The selected AML and graphics-related DXE/SMM paths expose no explicit
 transfer of one GGTT range and its backing. Static protocol and register
@@ -1547,8 +1553,3 @@ translations retain both pins. The modeled translation and reader checks
 exercise ordering and failure handling. Native firmware exclusion and
 requester retirement still gate any hardware write.
 [Air7,2 transfer contract](https://github.com/PaulMDemers/SrvrOS/blob/6f49f39848856efb457514e6bba990a91fe0a13c/docs/scanout-transfer.md)
-
-Pipe A advanced from frame 918 to 919 on the inherited framebuffer.
-Forcewake released, all six aliases retired, and the protected slots
-4096 and 16385 stayed untouched. The exit snapshot, installed recovery
-and offline USB check verified after Ubuntu returned.
