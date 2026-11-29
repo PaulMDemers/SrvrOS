@@ -21,14 +21,21 @@ static struct {
     enum bu_ip_packet in_flight;
     unsigned head,queued,posted,completed,protected_rx,received,http;
     unsigned syn_ordinal,syn_depth;
-    unsigned discover_ordinal;
-    uint32_t discover_xid;
+    unsigned discover_ordinal,request_ordinal,ack_waiting,ack_late,ack_wrong_xid;
+    uint32_t discover_xid,request_xid;
+    uint64_t first_ack_us;
     uint64_t deadline,tx_started,generation;
     bool live,accepting,failed,opened,dhcp,dns,finished,drained,retired,desktop;
 } bu_ip;
 
 static unsigned bu_ip_be16(const uint8_t *p) {
     return (unsigned)p[0]<<8 | p[1];
+}
+
+/* Called only for a DHCP envelope validated by packet_observe. */
+static uint32_t bu_ip_dhcp_xid(const uint8_t *frame) {
+    const uint8_t *xid=frame+26+4*(frame[14]&15u);
+    return (uint32_t)bu_ip_be16(xid)<<16|bu_ip_be16(xid+2);
 }
 
 /* Classify the Ethernet envelope for the receipt, independent of stack admission. */
@@ -85,6 +92,8 @@ static bool bu_ip_tx(void) {
     if(bu_ip.completed!=bu_ip.posted) {
         if(bu_ip.posted==bu_ip.discover_ordinal)
             bu_record_tx_completion(&rx->station->discover_tx,d,BU_EAPOL_DCI);
+        if(bu_ip.posted==bu_ip.request_ordinal)
+            bu_record_tx_completion(&rx->station->request_tx,d,BU_EAPOL_DCI);
         if(!d->bulk_done || d->bulk_dci!=BU_EAPOL_DCI || d->bulk_completion!=1 || d->bulk_remaining)
             return false;
         bu_ip.completed++;
@@ -100,10 +109,11 @@ static bool bu_ip_tx(void) {
     enum bu_ip_packet kind=bu_ip_classify(ethernet,size,false);
     /* Classification has verified the IPv4 and TCP header lengths. */
     bool syn=kind==BU_IP_HTTP && !bu_ip.syn_ordinal && ethernet[27+4*(ethernet[14]&15u)]==2;
-    bool discover=false;
-    if(bu_ip.desktop && !bu_ip.discover_ordinal) {
+    bool discover=false,request=false;
+    if(bu_ip.desktop && (!bu_ip.discover_ordinal || !bu_ip.request_ordinal)) {
         struct packet_observation observation=packet_observe(ethernet,size);
-        discover=observation.role==4 && observation.message==1;
+        discover=!bu_ip.discover_ordinal && observation.role==4 && observation.message==1;
+        request=!bu_ip.request_ordinal && observation.role==4 && observation.message==3;
     }
     /* The offset skips eight padding bytes when the USB size would otherwise
      * need a zero-length packet. CCMP owns the IV and MIC in the MPDU. */
@@ -117,9 +127,9 @@ static bool bu_ip_tx(void) {
     packet[0]=(uint8_t)mpdu;packet[1]=(uint8_t)(mpdu>>8);
     packet[2]=(uint8_t)offset;packet[3]=4; /* Last segment. */
     packet[5]=7;packet[6]=8;packet[13]=5; /* Same pipe and fixed legacy rate as EAPOL. */
-    if(syn || discover) {
+    if(syn || discover || request) {
         packet[10]=1u<<3; /* SPE_RPT. */
-        packet[24]=syn?BU_STA_SYN_TAG:bu_station_data_tag(rx->station)+4;
+        packet[24]=syn?BU_STA_SYN_TAG:bu_station_data_tag(rx->station)+(discover?4:8);
     }
     packet[36]=(uint8_t)(sequence<<4);packet[37]=(uint8_t)(sequence>>4);
     unsigned checksum=0;
@@ -131,13 +141,13 @@ static bool bu_ip_tx(void) {
         bu_ip.syn_depth=rx->posted-rx->completed;
         rx->station->syn_report.active=true;
     }
-    if(discover) {
-        /* packet_observe verified the complete UDP/BOOTP envelope. The
-         * transaction ID is the only packet value kept for router matching. */
-        const uint8_t *xid=ethernet+26+4*(ethernet[14]&15u);
-        bu_ip.discover_xid=(uint32_t)bu_ip_be16(xid)<<16|bu_ip_be16(xid+2);
-        bu_ip.discover_ordinal=bu_ip.posted+1;
-        rx->station->discover_tx=(struct bu_tx_observation){.tag=packet[24],
+    if(discover || request) {
+        uint32_t *xid=discover?&bu_ip.discover_xid:&bu_ip.request_xid;
+        unsigned *ordinal=discover?&bu_ip.discover_ordinal:&bu_ip.request_ordinal;
+        struct bu_tx_observation *trace=discover?&rx->station->discover_tx:&rx->station->request_tx;
+        *xid=bu_ip_dhcp_xid(ethernet);
+        *ordinal=bu_ip.posted+1;
+        *trace=(struct bu_tx_observation){.tag=packet[24],
             .depth=rx->posted-rx->completed,.submitted_us=timer_monotonic_us(),.radio.active=true};
     }
     bu_ip.in_flight=kind;
@@ -152,15 +162,28 @@ static bool bu_ip_tx(void) {
     return true;
 }
 
-static uint64_t bu_ip_service(uint64_t budget) {
-    if(!bu_ip_current(&bu_ip,bu_ip.generation))return 0;
+static void bu_ip_dispatch(void) {
     for(unsigned i=0;i<32;i++) {
         struct xhci_trb event;
         if(!poll_event(&event))break;
         dispatch_transfer_event(&event);
     }
-    struct bu_rx *rx=bu_ip.rx;
-    if(!bu_ip_current(&bu_ip,bu_ip.generation))return 0;
+}
+
+static void bu_ip_observe_ack(const uint8_t *frame,size_t length,bool deliver) {
+    if(!bu_ip.desktop || !bu_ip.request_ordinal || (bu_ip.probe.dhcp_observation.finished && deliver))return;
+    struct packet_observation observation=packet_observe(frame,length);
+    if(observation.role!=5 || observation.message!=5)return;
+    if(bu_ip_dhcp_xid(frame)!=bu_ip.request_xid) {
+        bu_ip.ack_wrong_xid++;
+        return;
+    }
+    if(!bu_ip.ack_waiting && !bu_ip.ack_late)bu_ip.first_ack_us=timer_monotonic_us();
+    if(deliver)bu_ip.ack_waiting++;
+    else bu_ip.ack_late++;
+}
+
+static uint64_t bu_ip_receive(struct bu_rx *rx,uint64_t budget,bool deliver) {
     uint64_t received=0;
     for(unsigned i=0;received<budget && i<32;i++) {
         const uint8_t *frame;
@@ -174,11 +197,21 @@ static uint64_t bu_ip_service(uint64_t budget) {
             received++;
             bu_ip.received++;
             bu_ip.traffic[bu_ip_classify(bu_ip.ethernet,length,true)].received++;
-            net_handle_ethernet_frame(bu_ip.ethernet,(uint16_t)length);
+            bu_ip_observe_ack(bu_ip.ethernet,length,deliver);
+            if(deliver)net_handle_ethernet_frame(bu_ip.ethernet,(uint16_t)length);
             rtl_cu_erase(bu_ip.ethernet,length);
         }
     }
     bu_rx_fill(rx);
+    return received;
+}
+
+static uint64_t bu_ip_service(uint64_t budget) {
+    if(!bu_ip_current(&bu_ip,bu_ip.generation))return 0;
+    bu_ip_dispatch();
+    if(!bu_ip_current(&bu_ip,bu_ip.generation))return 0;
+    struct bu_rx *rx=bu_ip.rx;
+    uint64_t received=bu_ip_receive(rx,budget,true);
     if(rx->posted==rx->consumed || !bu_ip_tx())bu_ip.failed=true;
     return received;
 }

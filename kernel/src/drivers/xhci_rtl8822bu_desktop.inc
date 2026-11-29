@@ -37,13 +37,17 @@ static bool bu_desktop_io_safe(void) {
         !xhci.command_pending && !strict_control.device;
 }
 
+static bool bu_desktop_gate_try(void) {
+    uint64_t flags=event_irq_save();
+    bool acquired=bu_desktop_io_safe() && !scheduler_io_active() && scheduler_io_begin();
+    if(acquired)bu_desktop.gate=true;
+    event_irq_restore(flags);
+    return acquired;
+}
+
 static bool bu_desktop_gate_wait(void) {
     for(unsigned attempt=0;attempt<200;attempt++) {
-        uint64_t flags=event_irq_save();
-        bool acquired=bu_desktop_io_safe() && !scheduler_io_active() && scheduler_io_begin();
-        if(acquired)bu_desktop.gate=true;
-        event_irq_restore(flags);
-        if(acquired)return true;
+        if(bu_desktop_gate_try())return true;
         bu_desktop_turn();
     }
     return false;
@@ -116,28 +120,27 @@ static bool bu_desktop_pause(struct bu_rx *rx) {
 
 /* Leave an associated failure visible to the AP sampler. This is after the
  * DHCP verdict and sends no extra frames. Release the gate during the wait. */
-static bool bu_desktop_observe_failed_dhcp(const struct bu_rx *rx) {
+static void bu_desktop_observe_failed_dhcp(struct bu_rx *rx) {
     if(!bu_ip.opened || bu_ip.dhcp || !rx->station->discover_tx.usb ||
-       bu_ip.queued || rx->device->bulk_pending || rx->failed)return false;
+       bu_ip.queued || rx->device->bulk_pending || rx->failed)return;
     uint64_t start=timer_monotonic_us();
+    unsigned sampled=0;
     for(unsigned tick=0;tick<64 && timer_monotonic_us()-start<550000 &&
-        bu_desktop_present(&bu_desktop);tick++)bu_desktop_turn();
-    console_printf("rtl8822bu-desktop-ap-window: generation=%u elapsed_us=%u\n",
-        rx->station->generation,timer_monotonic_us()-start);
-    return true;
-}
-
-static void bu_desktop_collect_radio(struct bu_rx *rx) {
-    for(unsigned i=0;i<32;i++) {
-        struct xhci_trb event;
-        if(!poll_event(&event))break;
-        dispatch_transfer_event(&event);
+        !rx->failed && bu_desktop_present(&bu_desktop);tick++) {
+        if(bu_desktop_gate_try()) {
+            uint64_t flags=event_irq_save();
+            bu_ip_dispatch();
+            if(bu_ip_current(&bu_ip,rx->station->generation)) {
+                bu_ip_receive(rx,32,false);
+                sampled++;
+            }
+            event_irq_restore(flags);
+            bu_desktop_gate_end();
+        }
+        bu_desktop_turn();
     }
-    for(unsigned i=0;i<32 && !rx->failed;i++) {
-        const uint8_t *frame;
-        size_t size;
-        if(!bu_station_next_frame(rx,&frame,&size))break;
-    }
+    console_printf("rtl8822bu-desktop-ap-window: generation=%u elapsed_us=%u rx_samples=%u\n",
+        rx->station->generation,timer_monotonic_us()-start,(uint64_t)sampled);
 }
 
 static bool bu_desktop_connection(struct bu_upload *up,struct bu_rx *rx,
@@ -151,13 +154,12 @@ static bool bu_desktop_connection(struct bu_upload *up,struct bu_rx *rx,
     if(!live)bu_ip.accepting=false;
     event_irq_restore(flags);
     bu_desktop_gate_end();
-    bool observed=joined && !live && bu_desktop_observe_failed_dhcp(rx);
+    if(joined && !live)bu_desktop_observe_failed_dhcp(rx);
     while(published && bu_desktop_present(&bu_desktop) && bu_ip_current(&bu_ip,sta->generation) &&
           bu_desktop.running(bu_desktop.context) && !bu_desktop_take(disconnect))bu_desktop_turn();
 
     if(!bu_desktop_stop_worker()){bu_desktop.unsafe=true;return false;}
     flags=event_irq_save();
-    if(observed && bu_desktop_present(&bu_desktop))bu_desktop_collect_radio(rx);
     bool drained=true;
     if(bu_ip.live) {
         if(bu_ip.probe.identity && !bu_ip.probe.closed && !net_bounded_probe_disconnect(&bu_ip.probe))
@@ -165,6 +167,11 @@ static bool bu_desktop_connection(struct bu_upload *up,struct bu_rx *rx,
         bu_ip.accepting=false;
         bu_ip.deadline=timer_monotonic_us()+BU_IP_OUT_US;
         drained=bu_ip_drain();
+        const struct net_dhcp_observation *dhcp=&bu_ip.probe.dhcp_observation;
+        console_printf("rtl8822bu-desktop-dhcp-ack: generation=%u request_xid=%x request_ordinal=%u waiting=%u late=%u wrong_xid=%u first_us=%u stack_acks=%u stack_naks=%u accepted=%u rejected=%u first_reject=%u last_reject=%u\n",
+            sta->generation,(uint64_t)bu_ip.request_xid,(uint64_t)bu_ip.request_ordinal,
+            (uint64_t)bu_ip.ack_waiting,(uint64_t)bu_ip.ack_late,(uint64_t)bu_ip.ack_wrong_xid,bu_ip.first_ack_us,
+            dhcp->acks,dhcp->naks,dhcp->accepted_ack,dhcp->rejected,dhcp->first_reject,dhcp->last_reject);
         bu_ip.live=false;
         rtl_cu_erase(bu_ip.queue,sizeof bu_ip.queue);
         rtl_cu_erase(bu_ip.plain,sizeof bu_ip.plain);

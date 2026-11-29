@@ -10,6 +10,7 @@ enum {
  * status at different payload offsets. Firmware reports are observational. */
 static void bu_station_report(struct bu_station *sta,const uint8_t *data,size_t size) {
     struct bu_ccx_report *active=sta->syn_report.active?&sta->syn_report:
+        sta->request_tx.radio.active?&sta->request_tx.radio:
         sta->discover_tx.radio.active?&sta->discover_tx.radio:
         sta->m4_tx.radio.active?&sta->m4_tx.radio:&sta->auth_report;
     if(!active->active)return;
@@ -27,7 +28,8 @@ static void bu_station_report(struct bu_station *sta,const uint8_t *data,size_t 
     struct bu_ccx_report *report=tag==BU_STA_AUTH_TAG?&sta->auth_report:
         tag==BU_STA_SYN_TAG?&sta->syn_report:
         tag==sta->m4_tx.tag?&sta->m4_tx.radio:
-        tag==sta->discover_tx.tag?&sta->discover_tx.radio:NULL;
+        tag==sta->discover_tx.tag?&sta->discover_tx.radio:
+        tag==sta->request_tx.tag?&sta->request_tx.radio:NULL;
     if(!report || !report->active) {
         active->other++;
         return;
@@ -47,7 +49,7 @@ static bool bu_ccx_acked(const struct bu_ccx_report *report) {
 static unsigned bu_station_data_tag(const struct bu_station *sta) {
     /* Reserve 0x04 and 0x08 for Auth and SYN. Keep late reports from one
      * desktop connection from matching the next connection's traffic. */
-    return 0x0c+8*((sta->generation-1)%30);
+    return 0x0c+12*((sta->generation-1)%20);
 }
 
 static void bu_record_tx_completion(struct bu_tx_observation *trace,const struct xhci_device *d,
@@ -507,6 +509,7 @@ static bool bu_station_close(struct bu_upload *up,struct bu_rx *rx,bool allow_le
     const struct bu_auth_trace *trace=&sta->auth_trace;
     if(sta->m4_tx.tag)bu_station_print_tx("m4",sta->generation,&sta->m4_tx);
     if(sta->discover_tx.tag)bu_station_print_tx("discover",sta->generation,&sta->discover_tx);
+    if(sta->request_tx.tag)bu_station_print_tx("request",sta->generation,&sta->request_tx);
     console_printf("rtl8822bu-auth-rx: usb=%u completed=%u records=%u malformed=%u crc=%u icv=%u c2h=%u subtype=%u reply=%u status=%u elapsed_us=%u\n",
         (uint64_t)trace->usb,(uint64_t)trace->rx_completed,(uint64_t)trace->records,
         (uint64_t)trace->bad_length,(uint64_t)trace->crc,(uint64_t)trace->icv,(uint64_t)trace->c2h,
