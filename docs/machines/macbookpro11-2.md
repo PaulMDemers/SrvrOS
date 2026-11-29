@@ -1754,6 +1754,23 @@ xHCI fixture. Reproduce the 60-descriptor Leave refusal and exercise safe
 ring wrap while preserving four 32 KiB receives. Repeat the paired cold
 Demers2.4 DHCP, DNS, HTTP and Leave trial with all three adapters on the hub.
 
+Candidate `e03af9c2aed67dde` (`b3571dde9`) recycles the station RX ring
+while keeping four 32 KiB receives and preserving ownership of unread
+aggregates. The native fixture completed HTTP before reproducing the old
+Leave refusal at 60 posted descriptors. With the fix, it posted the 61st
+descriptor and sent Leave at depth four. Separate cases completed HTTP
+and Leave across two wraps and verified Stop Endpoint with the consumer
+parked at the Link TRB before toggling its cycle. The passive receive
+and DHCP/ARP failure and USB cleanup fixtures also passed.
+
+The exact image passed the GPT and four journal rehearsals. The install
+verified the EFI journal extent, Ubuntu default and known-good recovery
+`74da74e0b57afbb8`. The workspace baseline has 750 files. Both router
+taps saw DHCP, ARP, DNS and HTTP 200 without capture drops in the Ubuntu
+control. The cold trial retains both taps and the workspace and EFI
+logs in `build/bringup/pro112-rtl8822bu-rx-wrap`; the physical result is
+pending.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
