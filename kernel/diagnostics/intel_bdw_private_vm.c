@@ -157,6 +157,15 @@ bool intel_bdw_marker_result_matches(const volatile struct bdw_private_vm_image 
     return true;
 }
 
+bool intel_bdw_marker_result_clear(const volatile struct bdw_private_vm_image *image)
+{
+    if (!image) return false;
+    const volatile uint32_t *result = image->result[BDW_BARRIER_BCS];
+    for (unsigned i = 0; i < PAGE_BYTES / sizeof(*result); ++i)
+        if (result[i]) return false;
+    return true;
+}
+
 bool intel_bdw_private_vm_build(volatile struct bdw_private_vm_image *image,uint64_t base,uint64_t epoch)
 {
     if (!valid(image,base,epoch)) return false;

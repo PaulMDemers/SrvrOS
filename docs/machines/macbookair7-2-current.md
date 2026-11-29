@@ -1461,6 +1461,31 @@ The candidate SrvrOS GGTT interval still needs a live boot grant before
 publication or command submission. Ubuntu remains the active OS at 1%
 volume. No native trial was armed.
 
+The live-grant follow-up starts at `5dd89031e` with main `b062ba18` and
+Air6,1 PR 567 at `3e38dbb04` reviewed. It covers the seven Broadwell
+command entries, the fresh blitter completion check and preservation of
+the inherited framebuffer. It depends on the boot driver obtaining those
+entries from firmware and retiring previous GPU access. The Air6,1
+Haswell copy path is independent.
+
+The saved GPU-only census found all 32 sampled entries at slot 65536
+populated, covering the proposed seven command entries. Broadwell's
+wireless-capture base uses GGTT address bits 31:12, so the CPU aperture
+boundary supplies no requester exclusion. The earlier Air fuse and codec
+checks still establish that both wireless capture routes were disabled
+during those samples. The PCI/VT-d drain supplies no on-chip completion
+receipt for the boot-owned range. The matched firmware driver exposes no
+range handoff, and its full detach clears even the live framebuffer PTEs.
+[Broadwell WD_SURF register, printed p. 1815](https://cdrdv2-public.intel.com/690789/intel-gfx-prm-osrc-bdw-vol-02c-commandreference-registers.pdf)
+
+The blitter now checks the full 4 KiB result page immediately before
+the descriptor trigger and again after the closing owner checks. It
+matches the command nonce independently of the reset epoch. The host and
+Q35 cases reject an unrelated word written before the trigger or during
+the final completion callback and keep the mapping and display pinned.
+The live hardware grant remains open, so Ubuntu stayed up at 1% volume
+and no new USB session was created.
+
 Release `7508b67b55c47747` returned to GRUB on the Air. The offline USB
 check passed and found zero new sessions. The same release failed to reach
 SrvrOS in OVMF using this Air's installed Ubuntu shim and GRUB. The repaired

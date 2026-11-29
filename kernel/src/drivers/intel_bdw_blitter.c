@@ -80,19 +80,6 @@ static bool owner_clock(struct bdw_blitter_request *r)
     return true;
 }
 
-static uint64_t completion_marker(const struct bdw_blitter_request *r)
-{
-    return (r->image->epoch<<8)|(BDW_BARRIER_BCS+1);
-}
-
-static bool completion_words(const struct bdw_blitter_request *r,uint64_t data,uint64_t marker)
-{
-    volatile const uint32_t *words=r->image->vm->result[BDW_BARRIER_BCS];
-    unsigned offset=BDW_QUEUE_DRAIN/sizeof(*words);
-    return words[0]==(uint32_t)data && words[1]==(uint32_t)(data>>32) &&
-           words[offset]==(uint32_t)marker && words[offset+1]==(uint32_t)(marker>>32);
-}
-
 static bool queue_store(struct bdw_blitter_request *r,unsigned offset,uint32_t value)
 {
     if (r->traffic && (!intel_bdw_command_submission_owned(r->traffic) ||
@@ -101,10 +88,11 @@ static bool queue_store(struct bdw_blitter_request *r,unsigned offset,uint32_t v
         return false;
     }
     if (offset==ELSP && r->port.p.writes==3) {
-        /* The fourth DWORD triggers execution. The marker and the CSB
-         * cursors must still be untouched after the last owner callback. */
+        /* The fourth DWORD triggers execution. Check the entire result and
+         * the CSB cursors after the last owner callback. */
+        if (!intel_bdw_marker_result_clear(r->image->vm)) return false;
         uint32_t ptr=reg(r,CSB_PTR);
-        if ((ptr&15u)!=r->csb_start || ((ptr>>8)&15u)!=r->csb_read || !completion_words(r,0,0))
+        if ((ptr&15u)!=r->csb_start || ((ptr>>8)&15u)!=r->csb_read)
             return false;
     }
     r->device.registers[offset/4]=value;
@@ -219,15 +207,15 @@ static bool retire(struct bdw_blitter_request *r)
         if (tail!=r->csb_start && tail!=start && tail!=end) return false;
         if (tail!=end) continue;
         if (!queue_completed(r,ptr,start,end) || !bound(r,request_hwsp(r)) ||
-            !intel_bdw_marker_result_matches(r->image->vm,r->image->epoch)) return false;
+            !intel_bdw_marker_result_matches(r->image->vm,r->image->config.nonce)) return false;
         /* Record the consumed cursor for the queue owner. Only engine
          * initialization resets the hardware CSB pointers. */
         uint64_t closing=clock_now(r);
         if (!within_wait(r,closing,last) || !held(r)) return false;
         uint64_t checked=r->traffic ? r->traffic->last : closing;
-        uint64_t marker=completion_marker(r);
-        if (!within_wait(r,checked,closing) || !queue_completed(r,ptr,start,end) ||
-            reg(r,HWS_PGA)!=request_hwsp(r) || !completion_words(r,~marker,marker)) return false;
+        if (!within_wait(r,checked,closing) ||
+            !intel_bdw_marker_result_matches(r->image->vm,r->image->config.nonce) ||
+            reg(r,HWS_PGA)!=request_hwsp(r) || !queue_completed(r,ptr,start,end)) return false;
         r->last=checked;
         r->csb_end=tail;
         return true;
@@ -280,7 +268,7 @@ static bool run_request(struct bdw_blitter_request *r,const struct bdw_blitter_i
     const struct intel_bdw_bcs_context_config *c=&image->config;
     r->source.object=&r->source;
     r->source.binding=(struct bcs_submit_binding){.owner=device->owner,.provider=r,.lifetime=p,.context=image,
-        .root=device->root,.epoch=token->epoch,.sequence=image->epoch,.descriptor=image->descriptor,
+        .root=device->root,.epoch=token->epoch,.sequence=c->nonce,.descriptor=image->descriptor,
         .ring_gpu=c->ring_gpu,.ring_physical=image->physical,.context_gpu=c->context_gpu,
         .context_physical=image->physical+PAGE,.completion_gpu=c->completion_gpu,
         .completion_physical=image->physical+3*PAGE,.aperture_bytes=c->aperture_bytes,.fence_begin=c->fence_begin,

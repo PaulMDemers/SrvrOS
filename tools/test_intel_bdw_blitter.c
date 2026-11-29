@@ -27,9 +27,9 @@ static unsigned posted;
  * successful path and revoke one lease on its final clock before the store. */
 static unsigned trigger_clocks, revoke_at;
 static bool revoked;
-enum completion_fault { COMPLETION_OK, EARLY_MARKER, EARLY_CURSOR, CLOSING_DEVICE,
+enum completion_fault { COMPLETION_OK, EARLY_MARKER, EARLY_CURSOR, EARLY_PAYLOAD, CLOSING_DEVICE,
                         CLOSING_WIDI, CLOSING_MARKER, CLOSING_CURSOR, CLOSING_WIDI_GO,
-                        CLOSING_WIDI_RESET };
+                        CLOSING_WIDI_RESET, CLOSING_PAYLOAD };
 static enum completion_fault completion_fault;
 static unsigned completion_clocks, closing_fault_at;
 static _Alignas(4096) uint32_t invalidate_regs[1024], aperture[PAGES*1024];
@@ -96,6 +96,8 @@ static uint64_t now(void *ctx)
             ram.vm.result[BDW_BARRIER_BCS][17]=(uint32_t)(marker>>32);
         } else if (completion_fault==EARLY_CURSOR) {
             regs[0x3a0/4]^=1;
+        } else if (completion_fault==EARLY_PAYLOAD) {
+            ram.vm.result[BDW_BARRIER_BCS][1023]=1;
         } else {
             revoked=true;
         }
@@ -123,6 +125,7 @@ static uint64_t now(void *ctx)
         if (++completion_clocks==closing_fault_at) {
             if (completion_fault==CLOSING_MARKER) ram.vm.result[BDW_BARRIER_BCS][16]^=1;
             else if (completion_fault==CLOSING_CURSOR) regs[0x3a0/4]^=1;
+            else if (completion_fault==CLOSING_PAYLOAD) ram.vm.result[BDW_BARRIER_BCS][1023]=1;
             else revoked=true;
         }
         if (fault==EXPIRED)clock_us+=BCS_FLUSH_WAIT_US+1;
@@ -517,7 +520,7 @@ static void run_transfer(enum mapping_case which)
     }
     bool done=intel_bdw_blitter_map_and_run(&mapping,&image,&device,&transfer,&grant,&window);
     if (completion_fault!=COMPLETION_OK) {
-        unsigned expected=completion_fault<=EARLY_CURSOR ? 3 : 4;
+        unsigned expected=completion_fault<=EARLY_PAYLOAD ? 3 : 4;
         assert(!done && posted==expected && mapping.request.port.p.triggered==(expected==4));
         assert(!mapping.request.csb_end && mapping.request.state==BDW_BLITTER_RETAINED &&
                mapping.traffic.phase==BDW_CMD_RETAINED && port_pin==&mapping);
@@ -734,14 +737,17 @@ static void boot_command_image(void)
     assert(display_access_pin(&display) && intel_bdw_blitter_verify(&boot));
     assert(boot.config.aperture_bytes==aperture_bytes && (boot.descriptor&0xfffff000u)==c.context_gpu);
     assert(ram.global[2048+9]==gpu);
+    assert(intel_bdw_marker_result_clear(&ram.vm));
     assert(!intel_bdw_marker_result_matches(&ram.vm,boot.config.nonce));
     uint32_t *result=ram.vm.result[BDW_BARRIER_BCS];
     const uint32_t *packet=ram.vm.commands+BDW_PRIVATE_MARKER_BATCH/4;
     result[0]=packet[3]; result[1]=packet[4];
+    assert(!intel_bdw_marker_result_clear(&ram.vm));
     assert(!intel_bdw_marker_result_matches(&ram.vm,boot.config.nonce));
     const unsigned marker=BDW_QUEUE_DRAIN/4;
     result[marker]=packet[8]; result[marker+1]=packet[9];
     assert(intel_bdw_marker_result_matches(&ram.vm,boot.config.nonce));
+    assert(boot.epoch!=boot.config.nonce && !intel_bdw_marker_result_matches(&ram.vm,boot.epoch));
     assert(!intel_bdw_marker_result_matches(&ram.vm,boot.config.nonce-1));
     result[1023]=1;
     assert(!intel_bdw_marker_result_matches(&ram.vm,boot.config.nonce));
@@ -831,18 +837,18 @@ int main(int argc,char **argv)
         puts("PASS cold rollback retains changed reset epoch");
         return 0;
     }
-    const char *const completion_failures[]={"premature-marker","premature-cursor","completion-device-lease",
+    const char *const completion_failures[]={"premature-marker","premature-cursor","premature-payload","completion-device-lease",
         "completion-widi-lease","completion-marker-changed","completion-cursor-changed","completion-widi-go",
-        "completion-widi-reset"};
+        "completion-widi-reset","completion-payload-changed"};
     for (unsigned i=0;argc==2 && i<sizeof(completion_failures)/sizeof(completion_failures[0]);i++) {
         if (strcmp(argv[1],completion_failures[i])) continue;
         run_transfer(COLD_OK);
         const unsigned trigger=trigger_clocks, closing=completion_clocks;
         assert(trigger>0 && closing>0);
         completion_fault=(enum completion_fault)(i+1);
-        /* Two early cases target the last callback before the trigger.
+        /* Early cases target the last callback before the trigger.
          * The rest target the final clock in the completion proof. */
-        bool early=completion_fault<=EARLY_CURSOR;
+        bool early=completion_fault<=EARLY_PAYLOAD;
         trigger_clocks=completion_clocks=0;
         revoke_at=early ? trigger : 0;
         closing_fault_at=early ? 0 : closing;

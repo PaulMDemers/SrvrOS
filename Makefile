@@ -7468,12 +7468,14 @@ test-intel-bdw-blitter: build/tests/intel-bdw-blitter$(HOST_EXE)
 	$< cold-rollback-fault
 	$< premature-marker
 	$< premature-cursor
+	$< premature-payload
 	$< completion-device-lease
 	$< completion-widi-lease
 	$< completion-marker-changed
 	$< completion-cursor-changed
 	$< completion-widi-go
 	$< completion-widi-reset
+	$< completion-payload-changed
 	$< stale-seventh
 	$< swapped-translations
 	$< unposted-invalidate
