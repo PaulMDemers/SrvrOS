@@ -1826,6 +1826,13 @@ matched. The workspace and EFI journal agreed, and both router captures
 had zero drops. The receipts and captures are in
 `evidence-5cf0aa1f6069eae1`.
 
+The Netgear TCP SYN trace starts from `f0d40e8a` with main inspected at
+`69a882641`. Scope is the first protected port-80 transmit descriptor,
+the tagged firmware report, and the native xHCI fixture. Compare the
+first SYN's USB and radio results with both router taps after DHCP, ARP
+and DNS. Keep the Auth trace, four 32 KiB receives and all three adapters
+on the hub. Recheck HTTP and Leave in the same cold run.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
