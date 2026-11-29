@@ -1905,3 +1905,25 @@ including any time spent handling interrupts. A gap that exceeds it
 fails before the next store. The 32 µs post-write bracket still covers
 the copy and fence. The 100 ms pass, 65,536-poll, 400 µs row-start,
 500 µs completion, scanline, Pipe A, ownership and GGTT guards all apply.
+
+###### Native 96 KiB shared-clock result
+
+Release `70d042b393d886c1` from `2ab96f2b` saved session
+`session-000661631277be3e-00`. Both loaded 96 KiB passes qualified in
+69.047 ms and 65.730 ms against the 100 ms limit. Each pass matched a
+desktop upload and completed three full copies in distinct vblanks.
+All six copies finished on corrected line 784 of the same frame,
+339–349 µs after the last active sample.
+
+The full 96 KiB copy brackets took 294–303 µs. In release
+`4cb72f13abbe72e7`, the first attempt copied 93 KiB in 354 µs and
+completed its last row 400 µs after the last active sample. The 400 µs
+row-start guard refused row 94 at 402 µs and the series skipped the
+second pass.
+
+Pipe A stayed active at every check. The EFI receipt matched the
+inherited panel and observed CoreEG2 still attached. The run logged zero
+display programming writes and zero GGTT reads or writes, leaving
+slots 4096 and 16385 untouched. The desktop exited cleanly after 99
+frames. The exit snapshot replay, Ubuntu return, offline USB check and
+installed recovery verified.

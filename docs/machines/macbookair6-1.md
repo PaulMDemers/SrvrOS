@@ -240,6 +240,16 @@ sample. The existing bracket, deadline, scanline and ownership checks
 carry forward, with Pipe A active and slots 4096 and 16385 protected.
 PR301 at `8ef9c467` covers separate Broadwell remapper work.
 
+The [native shared-clock retry](../intel-hsw-tearfree.md#native-96-kib-shared-clock-result)
+on `2ab96f2b` / `70d042b393d886c1` qualified both loaded 96 KiB passes
+in 69.047 ms and 65.730 ms. All six full copies finished within their
+respective vblanks, 339–349 µs after the last active sample. The copy
+brackets took 294–303 µs, down from 354 µs for the prior partial
+93 KiB attempt. Both passes matched desktop uploads. Pipe A stayed
+active and slots 4096 and 16385 stayed untouched. The desktop exit,
+saved snapshot, Ubuntu return, offline USB check and installed recovery
+verified.
+
 Branch `device/macbookair6-1/tearfree` starts at main `dc4a48d3`.
 The live Ubuntu inventory reports Haswell `8086:0a26` revision 09,
 Apple subsystem `106b:011a`, and one connected 1366×768 eDP panel under
