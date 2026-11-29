@@ -3485,6 +3485,7 @@ int main(int argc,char **argv) {
                         lid_cycles==1?"Wi-Fi restored. Finish Ehci-41, then close the lid for 25 seconds.":
                         "Wi-Fi restored. Finish Ehci-42 and the pointer checks, then return to console.");
                     desk_damage_add(&s.damage,(struct desk_rect){0,0,canvas.width,canvas.height});
+                    continue;
                 }
             }
             long result = srv_syscall0(SYS_PRO81_LID_TRIAL);

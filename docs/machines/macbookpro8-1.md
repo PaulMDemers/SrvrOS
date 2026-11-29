@@ -1631,6 +1631,8 @@ reports. This verifies startup connectivity for the retry. Wake
 reconnection and post-wake input remain unverified. Both reports
 matched their archives, the 327-file exFAT check passed, and Ubuntu
 returned with its recovery payload and RTC alarm restored.
+The repeat preserves the readiness banner's repaint request through
+the next desktop frame so it appears while input is idle.
 
 ## Bring-up sequence
 
