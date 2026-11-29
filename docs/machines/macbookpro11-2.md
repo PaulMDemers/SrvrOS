@@ -1450,7 +1450,23 @@ The run and 734-file workspace baseline are in
 `build/bringup/pro112-rtl8822bu-h2c-trace/`. The older
 `06e4993c4737775c` EFI duplicate was removed after verifying its
 private archive. The pointer trace, control result and teardown save
-automatically. The physical result is pending.
+automatically.
+
+Cold session `session-0006616136923637-00` showed both H2C pointers at
+`0x3fa40` after startup drain, RX-only restoration and security setup.
+The first change was after DMA re-enable (`CR=0x069a` to `0x06bf`),
+when both pointers read `0x3fa00`. All four pairs were valid, with
+four 32 KiB receives pending before and after each sample. The same
+80-byte OUT at index 42 again received no completion in 250,003 µs,
+and Stop returned code 26 with all 80 bytes remaining. FIFO setup
+and passive scan had yet to run. The trace locates the queue rebase
+in the DMA transition; its causal role in the OUT stall remains open.
+
+All three hub adapters enumerated and the endpoints retired safely.
+The workspace exit and seven EFI journal checkpoints survived and
+both logs agreed on the trace and OUT result. Ubuntu returned, offline
+fsck was clean and all 734 pre-boot files matched. The private archive
+is `evidence-4a26dfed6724fd71`.
 
 #### RTL8188CUS identity checkpoint
 
