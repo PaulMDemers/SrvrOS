@@ -2123,6 +2123,30 @@ and the DHCP-to-HTTP path. The pre-shutdown check verifies that both taps
 and the station sampler are live before arming the one-shot boot. The local
 run record is `build/bringup/pro112-rtl8822bu-desktop-request-ack/run.json`.
 
+Native session `session-000661706f0481cc-00` recorded one Demers2.4
+Connect. The AP reported the station authorized and recorded two good
+decrypts. SrvrOS recorded successful USB OUT and radio ACK for WPA M4,
+DHCP Discover, and DHCP Request with four 32 KiB receives pending. The
+ASUS LAN and wireless Ethernet captures covered Connect with zero drops.
+Both show the complete matching DHCP exchange on XID `0x73728693`.
+The server's broadcast ACK followed the Request by 559 µs at the LAN
+tap and 636 µs at the wireless Ethernet tap. The Offer was also
+broadcast and reached the SrvrOS DHCP client.
+
+SrvrOS saw zero matching decrypted ACKs, both in its 273.954 ms DHCP
+window and during the 551.585 ms follow-up receive window. It also
+recorded zero DHCP rejects or wrong-XID ACKs. The router capture does
+not show over-the-air delivery. The remaining gap runs from the AP's
+wireless Ethernet egress through Netgear receive and decryption, before
+the DHCP client. DNS, HTTP, and the second Connect cycle remain pending.
+
+Retirement finished all 84 USB receive submissions and verified the
+stopped dequeue cursor. All three hub adapters enumerated, all 772
+preexisting workspace files survived, and the exit snapshot, startup
+journal, and Ubuntu recovery checks passed. The verified native logs,
+both packet captures, AP records, and pairing report are archived under
+`evidence-57b6a2a972b9e0b0` in the local recovery store.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
