@@ -260,6 +260,28 @@ class HaswellPresentTests(unittest.TestCase):
             self.assertEqual(present_result(case, attended=True)["status"], "INCOMPLETE")
         self.assertEqual(present_result(self.header.replace("ready", "refused"), attended=True), {"status": "REFUSED"})
 
+    def test_attended_pointer_needs_hardware_and_manual_compositor_events(self):
+        receipt = "\n".join([
+            self.receipt,
+            "hsw-present-card: ready_us=2040000",
+            "hsw-present-visibility: state=confirmed ready_us=2040000 ack_us=3000000 workload_us=4010000",
+            "hsw-present-move: spans=1239 refreshes=13 drain_us=240000",
+            "hsw-present-pointer: active=1 motion=90 wheel=5 drag_moves=20",
+            "hsw-present-trackpad: found=1 ready=1 pointer=1 gestures=1 contacts=99 motion=90 scroll=7 buttons=2 errors=0 overflow=0",
+        ])
+        result = present_result(receipt, attended=True)
+        self.assertEqual(result["status"], "OBSERVED")
+        self.assertEqual(result["pointer_status"], "OBSERVED")
+        self.assertEqual(result["move"]["spans"], 1239)
+        self.assertIsNone(present_result(receipt.replace("refreshes=13 drain", "refreshes=12 drain"), attended=True))
+        for old, new in (("wheel=5", "wheel=0"), ("drag_moves=20", "drag_moves=0"),
+                         ("gestures=1", "gestures=0"), ("scroll=7", "scroll=0"), ("buttons=2", "buttons=1"),
+                         ("overflow=0", "overflow=1")):
+            with self.subTest(old=old):
+                result = present_result(receipt.replace(old, new), attended=True)
+                self.assertEqual(result["status"], "OBSERVED")
+                self.assertEqual(result["pointer_status"], "INCOMPLETE")
+
     def test_present_receipt_requires_both_producers_and_unchanged_guards(self):
         self.assertEqual(present_result(self.receipt)["status"], "OBSERVED")
         self.assertEqual(present_result(self.header.replace("ready", "refused")), {"status": "REFUSED"})

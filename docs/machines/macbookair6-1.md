@@ -306,6 +306,13 @@ missing gesture opt-in. Native pointer validation and tear-free
 window movement remain open. Main `69a88264` and Broadwell PR301 at
 `6fba6dbe` were reviewed.
 
+The trackpad retry starts at `fa68884c` on the same Haswell branch.
+It measures the scripted move's queued spans and refreshes, then
+records physical trackpad reports and compositor pointer, scroll and
+drag events. The same Pipe A provider, framebuffer mapping and copy
+guards apply. The retry validates input while window-move tearing
+remains an open visual issue.
+
 Branch `device/macbookair6-1/tearfree` starts at main `dc4a48d3`.
 The live Ubuntu inventory reports Haswell `8086:0a26` revision 09,
 Apple subsystem `106b:011a`, and one connected 1366×768 eDP panel under

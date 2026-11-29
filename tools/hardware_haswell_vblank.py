@@ -126,6 +126,9 @@ def present_result(text, *, attended=False):
         "kernel": "calls refreshes deferred misses spans bytes peak_bytes peak_us late lost route retired",
         "ui": "scripted single multiple max_us pending bytes",
         "desktop": "exited status retired",
+        "move": "spans refreshes drain_us",
+        "pointer": "active motion wheel drag_moves",
+        "trackpad": "found ready pointer gestures contacts motion scroll buttons errors overflow",
     }
     reports = {}
     for name, names in keys.items():
@@ -155,7 +158,21 @@ def present_result(text, *, attended=False):
     complete = lines.count("laptop-capture: completed=yes")
     if header[1] == "refused":
         return {"status": "REFUSED"} if not reports and not complete else None
-    kernel, ui, desktop = (reports.get(name, {}) for name in keys)
+    kernel, ui, desktop = (reports.get(name, {}) for name in ("kernel", "ui", "desktop"))
+    move = reports.get("move")
+    if move and move["refreshes"] and not (
+            0 < move["spans"] <= 4608 and move["spans"] <= 96 * move["refreshes"] and
+            0 < move["drain_us"] and ui and kernel and move["refreshes"] <= kernel["refreshes"]):
+        return None
+    pointer, trackpad = (reports.get(name, {}) for name in ("pointer", "trackpad"))
+    if pointer or trackpad:
+        reports["pointer_status"] = "INCOMPLETE"
+        if (visibility_ok and pointer and trackpad and pointer["active"] == 1 and
+                all(pointer[name] for name in ("motion", "wheel", "drag_moves")) and
+                all(trackpad[name] == 1 for name in ("found", "ready", "pointer", "gestures")) and
+                all(trackpad[name] for name in ("contacts", "motion", "scroll")) and trackpad["buttons"] >= 2 and
+                not (trackpad["errors"] or trackpad["overflow"])):
+            reports["pointer_status"] = "OBSERVED"
     if (complete == 1 and visibility_ok and kernel and ui and desktop == {"exited": 1, "status": 0, "retired": 1} and
             any(re.fullmatch(r"deskclient: scroll=-?\d+", line) for line in lines) and
             not (kernel["late"] or kernel["lost"] or ui["pending"]) and kernel["route"] == kernel["retired"] == 1 and

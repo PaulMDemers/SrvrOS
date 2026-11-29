@@ -85,6 +85,8 @@ struct hsw_desktop_present {
     struct hsw_present_queue queue;
     uint64_t since, max_us;
     unsigned refreshes, single, multiple, scripted;
+    uint64_t move_begin_us, move_drain_us;
+    unsigned move_spans, move_refreshes;
 };
 
 static int hsw_desktop_present_frame(struct hsw_desktop_present *trial, const struct desk_damage *damage,
@@ -96,6 +98,7 @@ static int hsw_desktop_present_frame(struct hsw_desktop_present *trial, const st
         hsw_present_damage(q, damage->rects[i]);
     }
     if (!q->pending) return 0;
+    if (trial->move_begin_us && !trial->move_spans) trial->move_spans=q->pending;
 
     struct srv_hsw_present request = {.abi_version=SRV_ABI_VERSION, .struct_size=sizeof(request),
                                       .canvas=frame->canvas->pixels};
@@ -112,6 +115,10 @@ static int hsw_desktop_present_frame(struct hsw_desktop_present *trial, const st
         if (now <= trial->since) return -1;
         uint64_t age = now - trial->since;
         if (age > trial->max_us) trial->max_us = age;
+        if (trial->move_spans && !trial->move_refreshes) {
+            trial->move_refreshes=trial->refreshes;
+            trial->move_drain_us=now-trial->move_begin_us;
+        }
         trial->refreshes = 0;
     }
     return 0;
@@ -2262,17 +2269,18 @@ static int global_click(struct session *s,int x,int y) {
     if(app) {dock_activate(s,app);return 1;}
     return desk_widget_contains(desktop_dock_frame(&s->scene,s->damage.width,s->damage.height),x,y);
 }
-static void scroll_at(struct session *s,int x,int y,int wx,int wy) {
-    if(s->scene.apps && desk_widget_contains(desktop_dock_frame(&s->scene,s->damage.width,s->damage.height),x,y))return;
+static bool scroll_at(struct session *s,int x,int y,int wx,int wy) {
+    if(s->scene.apps && desk_widget_contains(desktop_dock_frame(&s->scene,s->damage.width,s->damage.height),x,y))return false;
     int i=hit(s,x,y);
-    if (i<0 || session_client(s,i)->closing || modal_child(s,i)>=0) return;
+    if (i<0 || session_client(s,i)->closing || modal_child(s,i)>=0) return false;
     struct desktop_window *w=desktop_window_at(&s->scene,i);
-    if (y<w->frame.y+44 || x<=w->frame.x || x>=w->frame.x+w->frame.w-1 || y>=w->frame.y+w->frame.h-1) return;
+    if (y<w->frame.y+44 || x<=w->frame.x || x>=w->frame.x+w->frame.w-1 || y>=w->frame.y+w->frame.h-1) return false;
     struct desk_packet p=desk_packet_new(DESK_SCROLL);
     p.generation=session_client(s,i)->generation;
     p.x=clamp(wx,-16384,16384); p.y=clamp(wy,-16384,16384);
     p.width=(uint32_t)(x-w->frame.x-1);p.height=(uint32_t)(y-w->frame.y-44);
     queue_input(s,i,p);
+    return true;
 }
 static void context_damage(struct session *s) {
     struct desk_rect r=s->scene.context.frame;if(r.w>0) { r.w+=4;r.h+=5;desk_damage_add(&s->damage,r); }
@@ -2627,7 +2635,8 @@ int main(int argc,char **argv) {
     uint64_t start=srv_ticks(),frames=0,bytes=0;
     struct hsw_desktop_present hsw_trial = {0};
     uint64_t hsw_ready_us=0,hsw_ack_us=0,hsw_workload_us=0,hsw_workload_tick=start;
-    bool hsw_timed_out=false,hsw_cancelled=false;
+    bool hsw_timed_out=false,hsw_cancelled=false,hsw_pointer_live=false;
+    unsigned hsw_motion=0,hsw_wheel=0,hsw_drag_moves=0;
     uint64_t drag_identity=0,resize_identity=0;
     int quit=0,failed=0,drag=-1,resize=-1,grabx=0,graby=0,pending_key=0,io_leaving=0;
     unsigned resize_edges=0;struct desk_rect resize_start={0},resize_last={0},drag_last={0},drag_restore={0};int resize_x=0,resize_y=0,drag_x=0,drag_y=0,drag_placed=0,drag_moved=0;
@@ -2948,6 +2957,7 @@ int main(int argc,char **argv) {
                 scroll_at(&s,r.x+50,r.y+150,0,120);
                 break;
             case 2:
+                if (hsw_attended) hsw_trial.move_begin_us=(uint64_t)srv_monotonic_us();
                 damage_window(&s,0);
                 if (!desktop_window_drag(canvas.width,canvas.height,r,r.x+96,r.y+40,&window->frame) ||
                     (window->frame.x == r.x && window->frame.y == r.y)) failed=1;
@@ -2957,6 +2967,11 @@ int main(int argc,char **argv) {
                 desk_damage_add(&s.damage,(struct desk_rect){0,0,width,height});
                 break;
             }
+        }
+        if (hsw_attended && !hsw_pointer_live && hsw_trial.scripted==4 && !hsw_trial.queue.pending && !s.damage.count) {
+            hsw_pointer_live=true;
+            strcpy(s.scene.notice,"Trackpad check: move the pointer, scroll inside Type study, then drag its title bar.");
+            desk_damage_add(&s.damage,(struct desk_rect){0,canvas.height-36,canvas.width,36});
         }
         if (lifecycle) {
             if (phase==0 && desktop_window_at(&s.scene,0)->pixels && (uint64_t)srv_ticks()-start>=100) {
@@ -3027,7 +3042,7 @@ int main(int argc,char **argv) {
                 if(!hsw_ack_us && hsw_present_visibility_key(hsw_ready_us,&key)) {
                     hsw_ack_us=key.time_us;hsw_workload_tick=srv_ticks();
                     desk_damage_add(&s.damage,visibility_card_rect(&canvas));
-                    strcpy(s.scene.notice,"Watch the scroll and window move. Try scrolling and dragging. Returns automatically.");
+                    strcpy(s.scene.notice,"Watch the scripted window move. Wait for the trackpad instructions.");
                     desk_damage_add(&s.damage,(struct desk_rect){0,canvas.height-36,canvas.width,36});
                 }
                 continue;
@@ -3150,7 +3165,7 @@ int main(int argc,char **argv) {
         if(hardware_trial) desktop_timing_poll(&timing,poll_time);
         struct mouse_event e;
         for (int n=0;n<32 && mouse_scan(&e)>0;n++) {
-            if(hsw_attended && !hsw_ack_us) {
+            if(hsw_attended && !hsw_pointer_live) {
                 buttons=s.pointer_buttons=e.buttons;
                 continue;
             }
@@ -3162,6 +3177,7 @@ int main(int argc,char **argv) {
              * wheel report must not count as motion or insert client HOVER. */
             int motion=!(e.flags&MOUSE_CANCEL) && ((e.flags&MOUSE_ABSOLUTE)?
                 (x!=previous_x || y!=previous_y):(e.dx || e.dy));
+            if(hsw_pointer_live && !(e.flags&MOUSE_CANCEL) && (x!=previous_x || y!=previous_y)) hsw_motion++;
             if(hardware_trial) {
                 long now=srv_monotonic_us();
                 desktop_timing_input(&timing,poll_time,now>0?(uint64_t)now:0,motion);
@@ -3245,8 +3261,10 @@ int main(int argc,char **argv) {
                 context_at(&s,x,y,0);s.context_down=1;s.pointer_blocked=1;
                 buttons=s.pointer_buttons=e.buttons;desk_damage_add(&s.damage,(struct desk_rect){x-8,y-8,25,25});continue;
             }
-            if ((e.wheel_x || e.wheel_y) && drag<0 && resize<0 && !e.buttons && !s.pointer_pid)
-                scroll_at(&s,x,y,e.wheel_x,e.wheel_y);
+            if ((e.wheel_x || e.wheel_y) && drag<0 && resize<0 && !e.buttons && !s.pointer_pid) {
+                bool inside = scroll_at(&s,x,y,e.wheel_x,e.wheel_y);
+                if (hsw_pointer_live && inside && e.wheel_y && !(e.flags&MOUSE_CANCEL)) hsw_wheel++;
+            }
             if ((e.buttons&MOUSE_LEFT) && !(buttons&MOUSE_LEFT)) {
                 if(global_click(&s,x,y)) {
                     pointer_cancel(&s);s.pointer_blocked=1;buttons=s.pointer_buttons=e.buttons;
@@ -3282,9 +3300,11 @@ int main(int argc,char **argv) {
                     } else {drag=-1;s.pointer_blocked=1;}
                 }
                 if(drag>=0 && !drag_placed && drag_moved) {
+                    struct desk_rect before=w->frame;
                     damage_window(&s,drag);
                     if(s.scene.apps)desktop_window_drag(canvas.width,canvas.height,w->frame,(int64_t)x-grabx,(int64_t)y-graby,&w->frame);
                     else {w->frame.x=clamp(x-grabx,0,canvas.width-w->frame.w-6);w->frame.y=clamp(y-graby,44,canvas.height-w->frame.h-36);}
+                    if(hsw_pointer_live && (before.x!=w->frame.x || before.y!=w->frame.y)) hsw_drag_moves++;
                     damage_window(&s,drag);drag_last=w->frame;
                 }
                 if(drag>=0 && s.scene.apps && drag_moved && !w->dialog) {
@@ -3661,6 +3681,10 @@ int main(int argc,char **argv) {
                      hsw_timed_out?"timeout":hsw_cancelled?"cancelled":hsw_ack_us?"confirmed":"incomplete",
                      (unsigned long long)hsw_ready_us,(unsigned long long)hsw_ack_us,
                      (unsigned long long)hsw_workload_us);
+            desk_log("hsw-present-move: spans=%u refreshes=%u drain_us=%llu\n",
+                     hsw_trial.move_spans,hsw_trial.move_refreshes,(unsigned long long)hsw_trial.move_drain_us);
+            desk_log("hsw-present-pointer: active=%u motion=%u wheel=%u drag_moves=%u\n",
+                     (unsigned)hsw_pointer_live,hsw_motion,hsw_wheel,hsw_drag_moves);
         }
         if(hsw_trial.scripted!=4 || !hsw_trial.single || !hsw_trial.multiple || hsw_trial.queue.pending) failed=1;
         desk_log("hsw-present-ui: scripted=%u single=%u multiple=%u max_us=%llu pending=%u bytes=%llu\n",

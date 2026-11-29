@@ -2053,3 +2053,21 @@ attended profile enables the existing gesture path for pointer motion,
 scrolling and click-drag. V1 remains available for replaying sealed
 evidence. The timing and ownership gates carry forward. Native pointer
 validation is pending.
+
+###### Scripted move and trackpad retry
+
+The Type study opens with a 600×320 client raster. Its outer window
+and shadow damage measures 608×373. Moving the frame right by 96
+pixels and down by 40 merges the old and new bounds into a 704×413
+damage rectangle. At the default window position, the queue covers
+three 256-pixel spans per row. The 1,239 spans need at least 13
+refreshes at the 96-span cap. A scanout can show the new position in
+the updated rows and the old position in rows still queued. This
+explains how the observed split can occur without a late write.
+
+The attended retry records the actual queued spans and refresh count
+for the scripted move. After the scripted redraw drains, the desktop
+prompts for pointer motion, scrolling inside Type study, and a
+title-bar drag. The receipt tracks physical driver events separately
+from compositor events so scripted scrolling or movement cannot
+count as a trackpad pass. All existing display guards apply.

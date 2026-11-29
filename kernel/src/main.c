@@ -877,6 +877,13 @@ static bool hsw_present_capture(bool attended) {
     bool exited = process_exit_status(pid, &status);
     if (!exited) (void)process_kill_pid(pid);
     bool retired = platform_haswell_present_finish() && !console_framebuffer_muted_by(pid);
+    if (attended) {
+        struct xhci_trackpad_capture pad;
+        xhci_trackpad_snapshot(&pad);
+        console_printf("hsw-present-trackpad: found=%u ready=%u pointer=%u gestures=%u contacts=%u motion=%u scroll=%u buttons=%u errors=%u overflow=%u\n",
+            (uint64_t)pad.found,(uint64_t)pad.ready,(uint64_t)pad.pointer_enabled,(uint64_t)pad.gestures_enabled,
+            pad.contact_reports,pad.pointer_motion,pad.scroll_events,pad.pointer_buttons,pad.errors,pad.pointer_queue_overflows);
+    }
     console_printf("hsw-present-desktop: exited=%u status=%u retired=%u\n",
                    (uint64_t)exited, status, (uint64_t)retired);
     return exited && !status && retired;
