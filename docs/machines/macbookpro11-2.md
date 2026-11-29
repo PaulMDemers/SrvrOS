@@ -1725,8 +1725,27 @@ under Ubuntu. Both router taps recorded those exchanges and ARP without
 capture drops. The isolated Linux route was removed after the control.
 The cold capture is filtered to this adapter's DHCP and Ethernet traffic
 for ARP, DNS and TCP port 80. Router logs are retained independently from
-the workspace logs and EFI journal. Cold results are pending under
+the workspace logs and EFI journal. The run record is
 `build/bringup/pro112-rtl8822bu-l3-router/run.json`.
+
+Cold session `session-00066163cefe8944-00` on November 29 completed WPA2
+and received HTTP 200. Both router taps recorded DHCP, an ARP request and
+reply, a DNS query and reply, and the HTTP request and status with zero
+dropped capture packets. The HTTP response reached the router taps about
+188 ms after the DHCP ACK. The workspace and EFI journal agree on the
+resolved ARP entry, accepted DNS reply, HTTP 200 and nine completed
+protected USB transfers. All three adapters were present and each
+station setup transmission and protected submission met the four
+32 KiB receive guard.
+
+The teardown gate refused Leave at three pending receives. The receive
+ring reached its 60-descriptor budget, so it could not refill the fourth
+slot. The collector retains the failed strict teardown verdict alongside
+the independently correlated HTTP pass. Keys were erased, the provider
+and endpoints retired, and Ubuntu returned automatically. The exit
+snapshot and all seven EFI checkpoints were saved, offline fsck was
+clean, and the 748 existing files matched. Evidence including both
+router captures is retained in `evidence-8f277e6c113ac22f`.
 
 #### RTL8188CUS identity checkpoint
 
