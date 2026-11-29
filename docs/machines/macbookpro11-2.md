@@ -2019,6 +2019,17 @@ recipe and the desktop Help checklist. The first attended trial covers
 two orderly sessions on Demers2.4 with the separate USB workspace live.
 Adapter replug follows that checkpoint.
 
+Desktop candidate `fda948f012826043` uses runtime `e3b5d292f` and
+SrvrApps `d239b93`. The native xHCI fixture passed two System connection
+cycles, encrypted DHCP/DNS/HTTP, 72 resident UDP echoes across TX and RX
+ring wraps, stale-generation rejection, and final retirement. The earlier
+ACK-without-reply diagnostic and one-shot IP fixtures also passed. All
+four journal/recovery VM cases and the GPT workspace case passed against
+the installed image. The physical checklist opens automatically in Help
+and includes a Text save and reopen while connected. The bound run record
+is `build/bringup/pro112-rtl8822bu-desktop/run.json`; Ubuntu recovery and
+all 764 preexisting workspace files were checked before the cold run.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
