@@ -6,6 +6,14 @@ establish ownership before that first bind and keep it through rollback.
 Native presentation can use CPU-rendered buffers and synchronous Pipe A
 flips. GPU command submission has its own bring-up sequence.
 
+The Air7,2 milestone is tear-free presentation on the internal eDP panel.
+Render the desktop into an owned, inactive buffer with the CPU and switch
+Pipe A at vertical blank. Qualify the latch, frame progression, primary CRC
+and return to the original framebuffer. The seven-slot blitter command
+path and wireless-display support are separate follow-ups. For the display
+path, establish ownership of the exact scanout backing and translations,
+including safety against any inherited reader that can reach those buffers.
+
 This roadmap orders the work in the [managed-memory plan](intel-managed-memory-plan.md).
 The [Air7,2 unit record](machines/macbookair7-2.md) owns physical acceptance;
 the [coordination guide](agent-coordination.md) governs shared implementation.

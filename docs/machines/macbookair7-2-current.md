@@ -1559,6 +1559,15 @@ grant of slots 65536–65542, so its native marker trial remains unarmed.
 Ubuntu remained at 1% volume and no new USB session was created.
 [Broadwell engine TLB protocol](../intel-bdw-tlb-protocol.md)
 
+The current Air7,2 milestone is the internal eDP desktop. From `65723b44`,
+with shared main `69a88264` and Air6,1 `6bed46b7` reviewed, focus on the
+CPU-rendered Pipe A flip. Establish ownership of the candidate scanout
+buffers and their translations while keeping the original backing pinned.
+The first native acceptance is a vertical-blank latch, frame progress and
+primary CRC followed by a verified return to the original surface. The
+seven-slot command publisher and wireless-display support are follow-ups.
+[Internal-panel roadmap](../intel-tearfree-roadmap.md)
+
 Release `7508b67b55c47747` returned to GRUB on the Air. The offline USB
 check passed and found zero new sessions. The same release failed to reach
 SrvrOS in OVMF using this Air's installed Ubuntu shim and GRUB. The repaired
