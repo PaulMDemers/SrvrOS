@@ -66,4 +66,19 @@ int main(void) {
     }
     assert(batches == 48 && submitted == 1366u * 768u * 4u);
     puts("desktop-presentation: PASS guarded span cap, edge width, partial completion, re-damage and full redraw");
+
+    struct srv_key_event key = {.time_us=100, .codepoint='v', .flags=SRV_KEY_DOWN_EVENT};
+    assert(!hsw_present_visibility_key(0,&key) && !hsw_present_visibility_key(100,&key));
+    assert(!hsw_present_visibility_key(110,&key) && hsw_present_visibility_key(90,&key));
+    key.flags|=SRV_KEY_REPEAT;
+    assert(!hsw_present_visibility_key(90,&key));
+    key.flags=0;
+    assert(!hsw_present_visibility_key(90,&key));
+    key.flags=SRV_KEY_DOWN_EVENT;key.codepoint='V';key.modifiers=SRV_KEY_SHIFT;
+    assert(hsw_present_visibility_key(90,&key));
+    key.modifiers=SRV_KEY_CTRL;
+    assert(!hsw_present_visibility_key(90,&key));
+    key.modifiers=0;key.codepoint='b';
+    assert(!hsw_present_visibility_key(90,&key));
+    puts("desktop-presentation: PASS fresh visibility acknowledgement after card readiness");
 }

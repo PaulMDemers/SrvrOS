@@ -42,11 +42,24 @@ struct present_frame {
     uint64_t physical_width,physical_height;
     struct loop_render_record *timing;
     uint32_t *fractional_band;
+    bool visibility_card;
 };
+
+static struct desk_rect visibility_card_rect(const struct desk_canvas *canvas) {
+    return (struct desk_rect){(canvas->width - 640) / 2, (canvas->height - 176) / 2, 640, 176};
+}
+
 static void compose_frame_rect(void *context,struct desk_rect rect) {
     struct present_frame *f=context;
     uint64_t begin=f->timing?(uint64_t)srv_monotonic_us():0;
     desk_clip(f->canvas,rect);desktop_draw_ordered(f->canvas,f->scene,f->order,1);
+    if (f->visibility_card) {
+        struct desk_rect card = visibility_card_rect(f->canvas);
+        desk_fill(f->canvas,card,0x164467);
+        desk_text(f->canvas,&desk_font_20,card.x+28,card.y+25,"SrvrOS Desktop Visibility Check",0xffffff);
+        desk_text(f->canvas,&desk_font_20,card.x+28,card.y+75,"Press V only if you can see this card.",0xffffff);
+        desk_text(f->canvas,&desk_font_16,card.x+28,card.y+125,"Escape cancels. The scroll and drag checks start after V.",0xe4edf6);
+    }
     if(f->timing)render_record_rect(f->timing,0,begin,(uint64_t)srv_monotonic_us(),(uint64_t)rect.w*rect.h);
 }
 static int upload_frame_rect(void *context,struct desk_rect r) {
@@ -2471,7 +2484,8 @@ int main(int argc,char **argv) {
     int apps=session_child || profile_home || choose_profile || apps_trace || dialog_refusal || pool_wait || multiwindow || battery_guided || home_apps || idle_capture || hardware_trial || argc==1 || (argc==2 && (!strcmp(argv[1],"--apps") || !strcmp(argv[1],"--registry-pressure-test")));
     int scroll_smoke=argc==2 && strcmp(argv[1],"--scroll-smoke")==0,scroll_phase=0;
     int copy_load=argc==2 && !strcmp(argv[1],"--vblank-copy-load");
-    bool hsw_present_trial=argc==2 && !strcmp(argv[1],"--vblank-present-trial");
+    bool hsw_attended=argc==2 && !strcmp(argv[1],"--vblank-present-attended");
+    bool hsw_present_trial=hsw_attended || (argc==2 && !strcmp(argv[1],"--vblank-present-trial"));
     uint64_t copy_scroll_due=0;
     unsigned copy_frames=0;
     int smoke=scroll_smoke || copy_load || (argc==2 && strcmp(argv[1],"--smoke")==0);
@@ -2516,7 +2530,7 @@ int main(int argc,char **argv) {
     desk_ui_add(&s.scene.calendar_ui,CALENDAR_TODAY,DESK_CONTROL_BUTTON,&s.scene.calendar_today,"Today");
     desk_ui_add(&s.scene.calendar_ui,CALENDAR_CLOSE,DESK_CONTROL_BUTTON,&s.scene.calendar_close,"Close");
     desk_ui_window_focus(&s.scene.calendar_ui,0);
-    if((apps || coexist_text) && gui_keyboard_mode(1)!=0) { gfx_console_mute(0);return 1; }
+    if((apps || coexist_text || hsw_attended) && gui_keyboard_mode(1)!=0) { gfx_console_mute(0);return 1; }
     if(cache_init(&s)!=0) { gfx_console_mute(0); desk_pixels_free(pixels,width*scale,height*scale); return 1; }
     s.scene.trackpad_trial=tap_typing?4:io_mode?3:argc==2 && strcmp(argv[1],"--gesture-test")==0?2:
         (argc==2 && strcmp(argv[1],"--trackpad-test")==0);
@@ -2562,7 +2576,9 @@ int main(int argc,char **argv) {
     if(battery_work)strcpy(s.scene.notice,"5-minute test: type, save NEW file, reopen, use Files. Keep AC/USB connected.");
     if(battery_guided)strcpy(s.scene.notice,"1/3 Keep AC and USB connected. Waiting for three fresh battery readings.");
     if(idle_capture) strcpy(s.scene.notice,"Automatic idle check: leave input alone. Logs and a screenshot will be saved before return.");
-    if(hsw_present_trial) strcpy(s.scene.notice,"Vblank test: watch scrolling and window movement. Try dragging or scrolling. Returns to Ubuntu.");
+    if(hsw_present_trial) strcpy(s.scene.notice,hsw_attended?
+        "Waiting for desktop visibility confirmation.":
+        "Vblank test: watch scrolling and window movement. Try dragging or scrolling. Returns to Ubuntu.");
     /* Diagnostic: no app menus, preferences, Home or screenshot jobs.
      * The study client exercises independent IPC/surface publication. Generated
      * font-toggle events are not physical keyboard input. */
@@ -2610,6 +2626,8 @@ int main(int argc,char **argv) {
     int io_started=0,io_ready=0,stop_warning=0;
     uint64_t start=srv_ticks(),frames=0,bytes=0;
     struct hsw_desktop_present hsw_trial = {0};
+    uint64_t hsw_ready_us=0,hsw_ack_us=0,hsw_workload_us=0,hsw_workload_tick=start;
+    bool hsw_timed_out=false,hsw_cancelled=false;
     uint64_t drag_identity=0,resize_identity=0;
     int quit=0,failed=0,drag=-1,resize=-1,grabx=0,graby=0,pending_key=0,io_leaving=0;
     unsigned resize_edges=0;struct desk_rect resize_start={0},resize_last={0},drag_last={0},drag_restore={0};int resize_x=0,resize_y=0,drag_x=0,drag_y=0,drag_placed=0,drag_moved=0;
@@ -2912,8 +2930,14 @@ int main(int argc,char **argv) {
             scroll_at(&s,r.x+50,r.y+150,0,(scroll_phase++ & 1) ? -24 : 24);
             copy_scroll_due=(uint64_t)srv_ticks()+2;
         }
-        if (hsw_present_trial && !hsw_trial.queue.pending && hsw_trial.scripted < 4 &&
-            desktop_window_at(&s.scene,0)->pixels && (uint64_t)srv_ticks() - start >= 100 * (hsw_trial.scripted + 1)) {
+        if (hsw_attended && !hsw_ack_us && (uint64_t)srv_ticks()-start>=9000) {
+            hsw_timed_out=true;
+            break;
+        }
+        if (hsw_present_trial && (!hsw_attended || hsw_ack_us) && !hsw_trial.queue.pending && hsw_trial.scripted < 4 &&
+            desktop_window_at(&s.scene,0)->pixels &&
+            (uint64_t)srv_ticks() - hsw_workload_tick >= 100 * (hsw_trial.scripted + 1)) {
+            if (!hsw_trial.scripted && hsw_attended) hsw_workload_us=(uint64_t)srv_monotonic_us();
             struct desktop_window *window = desktop_window_at(&s.scene,0);
             struct desk_rect r = window->frame;
             switch (hsw_trial.scripted++) {
@@ -2949,7 +2973,7 @@ int main(int argc,char **argv) {
             if ((uint64_t)srv_ticks()-start>600) { failed=1; break; }
         }
         loop_trace_stamp(&loop_trace,LOOP_INPUT);
-        for (int n=0;!apps && !coexist_text && n<32;n++) {
+        for (int n=0;!apps && !coexist_text && !hsw_attended && n<32;n++) {
             int key=pending_key?pending_key:kbhit();
             if (key<=0) break;
             if (!pending_key) {
@@ -2993,9 +3017,21 @@ int main(int argc,char **argv) {
             pending_key=0;
             if (io_trial_active(&s.io)) s.io.keys++;
         }
-        for(int n=0;(apps || coexist_text) && n<32;n++) {
+        for(int n=0;(apps || coexist_text || hsw_attended) && n<32;n++) {
             struct srv_key_event key;int read=gui_keyboard_read(&key);
             if(read<=0) break;
+            if(hsw_attended) {
+                if(key.flags==SRV_KEY_DOWN_EVENT && key.usage==SRV_KEY_ESCAPE) {
+                    hsw_cancelled=true;quit=1;break;
+                }
+                if(!hsw_ack_us && hsw_present_visibility_key(hsw_ready_us,&key)) {
+                    hsw_ack_us=key.time_us;hsw_workload_tick=srv_ticks();
+                    desk_damage_add(&s.damage,visibility_card_rect(&canvas));
+                    strcpy(s.scene.notice,"Watch the scroll and window move. Try scrolling and dragging. Returns automatically.");
+                    desk_damage_add(&s.damage,(struct desk_rect){0,canvas.height-36,canvas.width,36});
+                }
+                continue;
+            }
             if((battery_work || (audio_io_attended && audio_io_pid)) && (key.flags&SRV_KEY_DOWN_EVENT) && !(key.flags&SRV_KEY_REPEAT))work_keys++;
             s.modifiers=key.flags&SRV_KEY_CANCEL?0:key.modifiers;
             if((key.flags&SRV_KEY_DOWN_EVENT) && (key.modifiers&SRV_KEY_CTRL) &&
@@ -3114,6 +3150,10 @@ int main(int argc,char **argv) {
         if(hardware_trial) desktop_timing_poll(&timing,poll_time);
         struct mouse_event e;
         for (int n=0;n<32 && mouse_scan(&e)>0;n++) {
+            if(hsw_attended && !hsw_ack_us) {
+                buttons=s.pointer_buttons=e.buttons;
+                continue;
+            }
             if(drag<0 && s.scene.snap_preview)snap_preview(&s,0,(struct desk_rect){0});
             int previous_x=s.scene.cursor_x, previous_y=s.scene.cursor_y;
             int x=(int)mouse_position_axis(previous_x,e.dx,e.flags,canvas.width);
@@ -3343,11 +3383,18 @@ int main(int argc,char **argv) {
         int inline_order[DESKD_WINDOWS];int *frame_order=s.scene.order?s.scene.order:inline_order;
         if(s.damage.count) desktop_stack(&s.scene,frame_order);
         unsigned output_scale=session_output_scale(&s);
-        struct present_frame frame={&canvas,&s.scene,frame_order,output_scale,info.width,info.height,render,s.display.fractional_band};
+        struct present_frame frame={&canvas,&s.scene,frame_order,output_scale,info.width,info.height,render,
+                                    s.display.fractional_band,hsw_attended && !hsw_ack_us};
         const struct desktop_present_ops present_ops={compose_frame_rect,upload_frame_rect};
         if(render)render_record_mark(render,1,(uint64_t)srv_monotonic_us());
         if(hsw_present_trial) {
             if(hsw_desktop_present_frame(&hsw_trial,&s.damage,&frame,&bytes)) failed=1;
+            if(hsw_attended && !failed && !hsw_ready_us && !hsw_trial.queue.pending &&
+               bytes>=HSW_PRESENT_WIDTH*HSW_PRESENT_HEIGHT*sizeof(uint32_t) &&
+               desktop_window_at(&s.scene,0)->pixels) {
+                hsw_ready_us=(uint64_t)srv_monotonic_us();
+                if(hsw_ready_us) desk_log("hsw-present-card: ready_us=%llu\n",(unsigned long long)hsw_ready_us);
+            }
         } else if(desktop_present(&s.damage,output_scale,info.width,info.height,&present_ops,&frame,&bytes)) failed=1;
         if(render)render_record_mark(render,2,(uint64_t)srv_monotonic_us());
         if(!failed && s.damage.count && fenced_present && gfx_present()!=0) {
@@ -3575,7 +3622,8 @@ int main(int argc,char **argv) {
                 } else if(now>=idle_deadline) failed=1;
             }
         }
-        if (hsw_present_trial && (uint64_t)srv_ticks()-start>=3000 && !hsw_trial.queue.pending) break;
+        if (hsw_present_trial && (!hsw_attended || hsw_ack_us) &&
+            (uint64_t)srv_ticks()-hsw_workload_tick>=3000 && !hsw_trial.queue.pending) break;
         if (failed || (smoke && (uint64_t)srv_ticks()-start>=200)) break;
         loop_trace_stamp(&loop_trace,LOOP_WAIT);
         struct loop_wait_record *wait=loop_trace.active?&loop_trace.current.wait:NULL;
@@ -3607,6 +3655,13 @@ int main(int argc,char **argv) {
     }
     control_trace_abort(&loop_trace);
     if(hsw_present_trial) {
+        if(hsw_attended) {
+            if(!hsw_ack_us || hsw_cancelled || !hsw_workload_us || hsw_workload_us<=hsw_ack_us) failed=1;
+            desk_log("hsw-present-visibility: state=%s ready_us=%llu ack_us=%llu workload_us=%llu\n",
+                     hsw_timed_out?"timeout":hsw_cancelled?"cancelled":hsw_ack_us?"confirmed":"incomplete",
+                     (unsigned long long)hsw_ready_us,(unsigned long long)hsw_ack_us,
+                     (unsigned long long)hsw_workload_us);
+        }
         if(hsw_trial.scripted!=4 || !hsw_trial.single || !hsw_trial.multiple || hsw_trial.queue.pending) failed=1;
         desk_log("hsw-present-ui: scripted=%u single=%u multiple=%u max_us=%llu pending=%u bytes=%llu\n",
                  hsw_trial.scripted,hsw_trial.single,hsw_trial.multiple,(unsigned long long)hsw_trial.max_us,

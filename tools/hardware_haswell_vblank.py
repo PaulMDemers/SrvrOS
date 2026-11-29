@@ -111,7 +111,7 @@ def copy_load_result(text):
     return rows
 
 
-def present_result(text):
+def present_result(text, *, attended=False):
     """Validate the native queued-damage result against both producers."""
     lines = text.splitlines()
     headers = [line for line in lines if line.startswith("hsw-present: ")]
@@ -140,11 +140,23 @@ def present_result(text):
             return None
         reports[name] = dict(zip(names, map(int, row.groups())))
 
+    visibility_rows = [line for line in lines if line.startswith("hsw-present-visibility: ")]
+    visibility_ok = not attended
+    if visibility_rows:
+        row = re.fullmatch(r"hsw-present-visibility: state=(confirmed|timeout|cancelled|incomplete) "
+                           r"ready_us=(\d{1,20}) ack_us=(\d{1,20}) workload_us=(\d{1,20})", visibility_rows[0])
+        if len(visibility_rows) != 1 or not row:
+            return None
+        ready, ack, workload = map(int, row.groups()[1:])
+        reports["visibility"] = dict(state=row[1], ready_us=ready, ack_us=ack, workload_us=workload)
+        visibility_ok = (row[1] == "confirmed" and 0 < ready < ack < workload and
+                         lines.count(f"hsw-present-card: ready_us={ready}") == 1)
+
     complete = lines.count("laptop-capture: completed=yes")
     if header[1] == "refused":
         return {"status": "REFUSED"} if not reports and not complete else None
     kernel, ui, desktop = (reports.get(name, {}) for name in keys)
-    if (complete == 1 and kernel and ui and desktop == {"exited": 1, "status": 0, "retired": 1} and
+    if (complete == 1 and visibility_ok and kernel and ui and desktop == {"exited": 1, "status": 0, "retired": 1} and
             any(re.fullmatch(r"deskclient: scroll=-?\d+", line) for line in lines) and
             not (kernel["late"] or kernel["lost"] or ui["pending"]) and kernel["route"] == kernel["retired"] == 1 and
             0 < kernel["refreshes"] <= kernel["calls"] == kernel["refreshes"] + kernel["misses"] and

@@ -290,6 +290,13 @@ the guarded presentation trial. Visual acceptance remains open. The
 next attended check should hold an identifiable panel image for
 operator acknowledgement before moving on to scroll and drag.
 
+PR567's attended retry starts at `c28e126c`. The desktop compositor
+holds a visibility card and waits for a fresh physical key event before
+starting its scripted workload. The guarded provider, framebuffer
+mapping and 96 KiB refresh budget carry forward. Main `69a88264` and
+Broadwell PR301 at `4d6d854e` were reviewed. The retry builds from the
+qualified Haswell branch and has no dependency on either change.
+
 Branch `device/macbookair6-1/tearfree` starts at main `dc4a48d3`.
 The live Ubuntu inventory reports Haswell `8086:0a26` revision 09,
 Apple subsystem `106b:011a`, and one connected 1366×768 eDP panel under

@@ -1,8 +1,16 @@
 #ifndef DESKD_HASWELL_PRESENT_H
 #define DESKD_HASWELL_PRESENT_H
 
+#include <stdbool.h>
 #include <srvros/desk_render.h>
 #include <srvros/haswell_present.h>
+#include <srvros/key_event.h>
+
+static inline bool hsw_present_visibility_key(uint64_t ready_us, const struct srv_key_event *key) {
+    return ready_us && key->time_us > ready_us && key->flags == SRV_KEY_DOWN_EVENT &&
+           !(key->modifiers & (SRV_KEY_CTRL | SRV_KEY_ALT | SRV_KEY_META)) &&
+           (key->codepoint == 'v' || key->codepoint == 'V');
+}
 
 struct hsw_present_queue {
     uint8_t dirty[HSW_PRESENT_HEIGHT];

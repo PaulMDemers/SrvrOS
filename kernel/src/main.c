@@ -858,15 +858,18 @@ static bool hsw_vblank_capture(enum hsw_vblank_trial trial) {
     return timing && wakes && (active == phases || limited) && exited && !status && !console_framebuffer_muted_by(pid);
 }
 
-static bool hsw_present_capture(void) {
+static bool hsw_present_capture(bool attended) {
     if (!platform_haswell_present_arm()) return false;
-    console_write("hsw-present-progress: guarded desktop updates on inherited Pipe A\n");
-    int64_t child = process_spawn_background_elf_args_quiet("/fat/bin/deskd", "--vblank-present-trial");
+    console_write(attended ? "hsw-present-progress: opening attended desktop visibility check on Pipe A\n" :
+                              "hsw-present-progress: guarded desktop updates on inherited Pipe A\n");
+    int64_t child = process_spawn_background_elf_args_quiet("/fat/bin/deskd",
+        attended ? "--vblank-present-attended" : "--vblank-present-trial");
     if (child <= 0) {
         (void)platform_haswell_present_finish();
         return false;
     }
-    uint64_t pid = (uint64_t)child, status = 0, deadline = timer_ticks() + 4000;
+    /* Observation time is outside the provider's per-refresh guards. */
+    uint64_t pid = (uint64_t)child, status = 0, deadline = timer_ticks() + (attended ? 13000 : 4000);
     platform_haswell_present_bind(pid);
     while (!process_exit_status(pid, &status) && timer_ticks() < deadline) {
         if (!hsw_vblank_wait_tick(timer_ticks() + 1)) break;
@@ -2041,8 +2044,9 @@ void kmain(void) {
             else if (cmdline_has_token(cmdline,"srvros.hsw-vblank=copy-retry")) hsw_trial = HSW_VBLANK_RETRY;
             else if (cmdline_has_token(cmdline,"srvros.hsw-vblank=copy-series")) hsw_trial = HSW_VBLANK_SERIES;
             else if (cmdline_has_token(cmdline,"srvros.hsw-vblank=copy")) hsw_trial = HSW_VBLANK_COPY;
-            if (cmdline_has_token(cmdline,"srvros.hsw-vblank=present")) {
-                sampled=hsw_present_capture();
+            bool attended_present=cmdline_has_token(cmdline,"srvros.hsw-vblank=present-attended");
+            if (attended_present || cmdline_has_token(cmdline,"srvros.hsw-vblank=present")) {
+                sampled=hsw_present_capture(attended_present);
             } else if (hsw_trial != HSW_VBLANK_TIMING || cmdline_has_token(cmdline,"srvros.hsw-vblank=read-only")) {
                 sampled = cmdline_tokens_unique(cmdline) && hsw_probe_identity(cmdline, 6) &&
                     cmdline_has_token(cmdline,"srvros.storage=ram") && return_on_failure &&
@@ -2152,6 +2156,7 @@ void kmain(void) {
              cmdline_has_token(cmdline,"srvros.hsw-vblank=row-timing") ||
              cmdline_has_token(cmdline,"srvros.hsw-vblank=shared-clock") ||
              cmdline_has_token(cmdline,"srvros.hsw-vblank=present") ||
+             cmdline_has_token(cmdline,"srvros.hsw-vblank=present-attended") ||
              cmdline_has_token(cmdline,"srvros.hsw-vblank=copy-large")) && workspace_active() && !unmounted)
             return_safe = false;
         if(return_safe && (return_on_failure || (saved && (sampled || automatic_load) && unmounted))) {

@@ -2014,3 +2014,19 @@ receipt establishes timed framebuffer stores and clean exit, while
 panel visibility and tearing remain unverified. The next attended
 check needs a clearly identified image and an explicit acknowledgement
 while that image is still on screen.
+
+###### Attended visibility retry
+
+The `--haswell-vblank-present-attended` profile holds a prominent
+visibility card over the study desktop. It accepts **V** only after
+the initial desktop and card have drained to the framebuffer. Earlier
+key events and repeats do not start the workload. The card, scroll,
+window move and full redraw all use the same guarded upload path.
+The trial suppresses pointer input until acknowledgement.
+
+The visibility window lasts up to 90 seconds. Escape cancels. A
+timeout saves the run without starting the scripted workload. After
+acknowledgement, the card clears and the scroll and drag checks run for
+about 30 seconds before the automatic return. The receipt records
+card readiness, the key timestamp and workload start. The existing
+scanout, copy timing and ownership guards carry forward.

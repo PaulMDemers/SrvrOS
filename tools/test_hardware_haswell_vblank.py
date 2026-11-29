@@ -246,6 +246,20 @@ class HaswellPresentTests(unittest.TestCase):
         "hsw-present-desktop: exited=1 status=0 retired=1",
         "laptop-capture: completed=yes"])
 
+    def test_attended_present_requires_acknowledgement_before_workload(self):
+        card = "hsw-present-card: ready_us=2040000"
+        confirm = "hsw-present-visibility: state=confirmed ready_us=2040000 ack_us=3000000 workload_us=4010000"
+        receipt = "\n".join([self.receipt, card, confirm])
+        self.assertEqual(present_result(receipt, attended=True)["status"], "OBSERVED")
+        for case in (self.receipt, receipt.replace(card, ""),
+                     receipt.replace("ack_us=3000000", "ack_us=2040000"),
+                     receipt.replace("workload_us=4010000", "workload_us=3000000"),
+                     receipt.replace(confirm,
+                         "hsw-present-visibility: state=timeout ready_us=2040000 ack_us=0 workload_us=0"),
+                     receipt.replace("state=confirmed", "state=cancelled")):
+            self.assertEqual(present_result(case, attended=True)["status"], "INCOMPLETE")
+        self.assertEqual(present_result(self.header.replace("ready", "refused"), attended=True), {"status": "REFUSED"})
+
     def test_present_receipt_requires_both_producers_and_unchanged_guards(self):
         self.assertEqual(present_result(self.receipt)["status"], "OBSERVED")
         self.assertEqual(present_result(self.header.replace("ready", "refused")), {"status": "REFUSED"})

@@ -984,6 +984,12 @@ class InstallTests(unittest.TestCase):
         self.assertIn(boot.HSW_EFI_FILE, boot.payload_files(present))
         with self.assertRaises(ValueError):
             boot.limine_config(release, present.removesuffix("-auto-return"))
+        attended = boot.HSW_VBLANK_ATTENDED_PROFILE + "laptop-probe-6ada85bb-auto-return"
+        self.assertEqual(boot.limine_config(release, attended),
+                         config.replace("hsw-vblank=read-only", "hsw-vblank=present-attended"))
+        self.assertIn(boot.HSW_EFI_FILE, boot.payload_files(attended))
+        with self.assertRaises(ValueError):
+            boot.limine_config(release, attended.removesuffix("-auto-return"))
         with self.assertRaises(ValueError):
             boot.limine_config(release, shared_clock.removesuffix("-auto-return"))
         with self.assertRaises(ValueError):
@@ -1008,7 +1014,8 @@ class InstallTests(unittest.TestCase):
                               ("row-timing", boot.HSW_VBLANK_ROW_TIMING_PROFILE),
                               ("shared-clock", boot.HSW_VBLANK_SHARED_CLOCK_PROFILE),
                               ("copy-large", boot.HSW_VBLANK_LARGE_COPY_PROFILE),
-                              ("present", boot.HSW_VBLANK_PRESENT_PROFILE)]:
+                              ("present", boot.HSW_VBLANK_PRESENT_PROFILE),
+                              ("present-attended", boot.HSW_VBLANK_ATTENDED_PROFILE)]:
             with self.subTest(mode=mode), patch.object(boot, "ROOT", self.root), patch.object(
                     boot.subprocess, "check_output", side_effect=["test-revision\n", ""]):
                 release = boot.stage(laptop_probe_volume="6ada85bb", haswell_vblank=mode)
