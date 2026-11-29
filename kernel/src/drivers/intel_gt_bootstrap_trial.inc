@@ -415,6 +415,7 @@ static bool bootstrap_load(uint32_t offset,uint32_t *value) {
 }
 #ifdef SRVROS_INTEL_GT_FLUSH
 static bool bcs_stop_at_reset(void);
+static bool peer_stop_at_reset(void);
 #endif
 static enum intel_gt_write bootstrap_store(uint32_t offset,uint32_t value,bool preparing) {
  unsigned slot=bootstrap_slot(offset);
@@ -427,7 +428,8 @@ static enum intel_gt_write bootstrap_store(uint32_t offset,uint32_t value,bool p
   gt_bootstrap_native.source.consumer!=&gt_bootstrap_native.reset ||
   !gt_bootstrap_native.reset.registered || gt_bootstrap_native.prepared!=5)return GT_WRITE_NONE;
 #ifdef SRVROS_INTEL_GT_FLUSH
- if(offset==BDW_BOOT_GDRST && !gt_bootstrap_native.reset.reset_writes && !bcs_stop_at_reset())
+ if(offset==BDW_BOOT_GDRST && !gt_bootstrap_native.reset.reset_writes &&
+    (!bcs_stop_at_reset() || !peer_stop_at_reset()))
   return GT_WRITE_NONE;
  if(!gt_slot_live() || !bootstrap_smi_check(BOOT_SMI_ENGINE))return GT_WRITE_NONE;
 #endif
@@ -695,7 +697,8 @@ static void bootstrap_run(struct wake_adapter *a,struct intel_gt_access *g) {
 #ifdef SRVROS_INTEL_GT_FLUSH
  if(!gt_flush_sample(0) || !park_before_prepare(a,g) || !bootstrap_tick())goto fail;
  air_park.prepare_us=gt_bootstrap_native.last;
- if(air_park.prepare_us<air_park.returned_us || !bcs_stop_request() || !gt_prepare_messages(0))goto fail;
+ if(air_park.prepare_us<air_park.returned_us || !peer_stop_admit() || !bcs_stop_request() ||
+    !peer_stop_request() || !gt_prepare_messages(0))goto fail;
 #endif
  if(!bootstrap_prepare())goto fail;
 #ifdef SRVROS_INTEL_GT_FLUSH
@@ -719,7 +722,7 @@ static void bootstrap_run(struct wake_adapter *a,struct intel_gt_access *g) {
    bootstrap_preserved,bootstrap_now,bootstrap_pause}))goto fail;
 #ifdef SRVROS_INTEL_GT_MEMORY_PREPARE
 #ifdef SRVROS_INTEL_GT_FLUSH
- if(!bcs_stop_after_reset() || !gt_flush_sample(2))goto fail;
+ if(!bcs_stop_after_reset() || !peer_stop_after_reset() || !gt_flush_sample(2))goto fail;
 #endif
  if(!bootstrap_memory_open())goto fail;
 #endif

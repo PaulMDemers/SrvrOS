@@ -296,6 +296,15 @@ observed translation contents. Fresh hardware completion remains a separate
 requirement for the first store.
 [Native translation check](../kernel/src/drivers/intel_gt_boot_page_trial.inc)
 
+The Air boot owner now applies the Broadwell Stop Ring control to all five
+command streamers before reset. It admits only disabled, idle inherited
+rings, reads back the stop controls during preparation and immediately
+before the first reset, and verifies disabled idle rings afterward. The
+reset consumes the stopped inherited state. This closes command parsing
+in that pre-reset interval. The memory arbiter, outstanding requests and
+L3 still require a separate completion witness.
+[Broadwell register reference, pp. 161–162, 1321–1322, 1701–1702 and 1745–1746](https://cdrdv2-public.intel.com/v1/dl/getcontent/690789)
+
 The occupied-slot path borrows one exact page from its original registered
 firmware interval. It can qualify the hold with zero PTE writes, or keep the
 same loan and traffic ticket for one private bind and exact rollback. It

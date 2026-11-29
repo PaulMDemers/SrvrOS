@@ -661,11 +661,12 @@ static bool gt_prepare_message_offset(uint32_t offset) {
     return offset==0x8014 || gt_flush_offset_allowed(offset);
 }
 static bool bcs_stop_held(void);
+static bool peer_stop_held(void);
 static bool gt_prepare_messages(unsigned stage) {
     static const uint32_t req[]={0x40d0};
     static const uint32_t msgs[]={0x8028,0x8000,0x8004,0x8010,0x8008,0x800c,0x8014,0x8038,0x8028};
     if (stage!=gt_prepare_trace.count || stage>GT_FLUSH_ENGINES || !bootstrap_tick() ||
-        !bcs_stop_held()) return false;
+        !bcs_stop_held() || !peer_stop_held()) return false;
     uint32_t *raw=gt_prepare_trace.stage[stage].raw;
     struct gt_display_access *a=&gt_prepare_trace.access;
     uint64_t begin=gt_bootstrap_native.last;
@@ -674,7 +675,8 @@ static bool gt_prepare_messages(unsigned stage) {
         gt_held_read_alias(a,msgs,raw+1,9,gt_prepare_message_live,gt_prepare_message_offset) &&
         gt_held_read_alias(a,req,raw+10,1,gt_prepare_message_live,gt_flush_offset_allowed);
     gt_prepare_trace.reading=false;
-    if (!ok || a->mapped || a->retired!=3*(stage+1) || !bcs_stop_held() || !bootstrap_tick() ||
+    if (!ok || a->mapped || a->retired!=3*(stage+1) || !bcs_stop_held() ||
+        !peer_stop_held() || !bootstrap_tick() ||
         gt_bootstrap_native.last<=begin || gt_bootstrap_native.last-begin>BDW_BOOT_PHASE_US) return false;
     gt_prepare_trace.stage[stage].begin=begin;
     gt_prepare_trace.stage[stage].end=gt_bootstrap_native.last;
@@ -790,6 +792,117 @@ static bool bcs_stop_after_reset(void)
     bcs_stop.verified = bcs_stop.after == bcs_stop.before &&
                         !(bcs_stop_read(0x3c) & 1) && bootstrap_guard();
     return bcs_stop.verified;
+}
+
+/* Broadwell MI_MODE Stop Rings is for reset preparation. Stopping a live
+ * batch can change its address space, so admit only disabled, idle rings
+ * and keep STOP set until the existing reset consumes the inherited state.
+ * Ring Idle describes the parser, not the memory or L3 pipeline. */
+enum { PEER_STOP_COUNT = 4, PEER_STOP_ALL = (1u << PEER_STOP_COUNT) - 1 };
+static struct {
+    struct { uint32_t ctl, before, stopped, reset, after_ctl, after; } word[PEER_STOP_COUNT];
+    unsigned sampled, writes, stopped, held_at_reset, restored;
+} peer_stop;
+
+static uint32_t peer_stop_read(unsigned engine, uint32_t offset)
+{
+#ifdef SRVROS_INTEL_DISPLAY_HOST_TEST
+    return intel_display_test_peer_stop_read(engine,offset);
+#else
+    return *(volatile const uint32_t *)(WAKE_VA + (engine + 3) * 4096 + offset);
+#endif
+}
+
+static bool peer_stop_alias(unsigned engine)
+{
+    unsigned slot = engine + 3;
+    return bcs_stop_owned() && context_wp() &&
+           wake_pages[slot] == (bootstrap_controls[engine] & ~4095u) &&
+           completion_mapping(gt_bootstrap_native.a,slot);
+}
+
+static bool peer_stop_empty(unsigned engine)
+{
+    uint32_t tail = peer_stop_read(engine,0x30);
+    uint32_t head = peer_stop_read(engine,0x34);
+    uint32_t execlist = peer_stop_read(engine,0x234);
+    return tail != UINT32_MAX && head != UINT32_MAX &&
+           (tail & 0x1ffff8u) == (head & 0x1ffffcu) && !(execlist & 0xc01cu);
+}
+
+static bool peer_stop_admit(void)
+{
+    const struct intel_completion_result *post = &ring_native.result.post;
+    if (peer_stop.sampled || gt_flush.samples != 1 || gt_bootstrap_native.reset.object ||
+        gt_bootstrap_native.issued || !post->complete || !post->stable || post->enabled ||
+        post->pending || post->flip_wait || post->tlb_pending || !bootstrap_guard()) return false;
+    for (unsigned engine = 0; engine < PEER_STOP_COUNT; ++engine) {
+        if (!peer_stop_alias(engine)) return false;
+        peer_stop.word[engine].ctl = peer_stop_read(engine,0x3c);
+        peer_stop.word[engine].before = peer_stop_read(engine,0x9c);
+        peer_stop.sampled |= 1u << engine;
+        if (peer_stop.word[engine].ctl != post->words[1][engine][3] ||
+            (peer_stop.word[engine].ctl & 1) || peer_stop.word[engine].before == UINT32_MAX ||
+            (peer_stop.word[engine].before & 0x300) != 0x200 || !peer_stop_empty(engine) ||
+            (!engine && peer_stop.word[0].before != post->context[1][0])) return false;
+    }
+    return bootstrap_tick();
+}
+
+static bool peer_stop_request(void)
+{
+    if (peer_stop.sampled != PEER_STOP_ALL || peer_stop.writes || !bcs_stop_held()) return false;
+    for (unsigned engine = 0; engine < PEER_STOP_COUNT; ++engine) {
+        if (!peer_stop_alias(engine) || peer_stop_read(engine,0x3c) != peer_stop.word[engine].ctl ||
+            peer_stop_read(engine,0x9c) != peer_stop.word[engine].before || !peer_stop_empty(engine) ||
+            !bootstrap_smi_check(BOOT_SMI_ENGINE) || !bootstrap_tick()) return false;
+#ifdef SRVROS_INTEL_DISPLAY_HOST_TEST
+        intel_display_test_peer_stop_write(engine,0x01000100);
+#else
+        *(volatile uint32_t *)(WAKE_VA + (engine + 3) * 4096 + 0x9c) = 0x01000100;
+#endif
+        peer_stop.writes |= 1u << engine;
+        ++gt_bootstrap_native.native_writes;
+        peer_stop.word[engine].stopped = peer_stop_read(engine,0x9c);
+        if (peer_stop.word[engine].stopped != (peer_stop.word[engine].before | 0x100)) return false;
+        peer_stop.stopped |= 1u << engine;
+    }
+    return bootstrap_guard();
+}
+
+static bool peer_stop_held(void)
+{
+    if (peer_stop.stopped != PEER_STOP_ALL) return false;
+    for (unsigned engine = 0; engine < PEER_STOP_COUNT; ++engine)
+        if (!peer_stop_alias(engine) || peer_stop_read(engine,0x3c) != peer_stop.word[engine].ctl ||
+            peer_stop_read(engine,0x9c) != peer_stop.word[engine].stopped) return false;
+    return true;
+}
+
+static bool peer_stop_at_reset(void)
+{
+    if (peer_stop.held_at_reset || peer_stop.stopped != PEER_STOP_ALL) return false;
+    for (unsigned engine = 0; engine < PEER_STOP_COUNT; ++engine) {
+        if (!peer_stop_alias(engine) || peer_stop_read(engine,0x3c) != peer_stop.word[engine].ctl) return false;
+        peer_stop.word[engine].reset = peer_stop_read(engine,0x9c);
+        if (peer_stop.word[engine].reset != peer_stop.word[engine].stopped) return false;
+        peer_stop.held_at_reset |= 1u << engine;
+    }
+    return true;
+}
+
+static bool peer_stop_after_reset(void)
+{
+    if (!bcs_stop.verified || peer_stop.held_at_reset != PEER_STOP_ALL) return false;
+    for (unsigned engine = 0; engine < PEER_STOP_COUNT; ++engine) {
+        if (!peer_stop_alias(engine)) return false;
+        peer_stop.word[engine].after_ctl = peer_stop_read(engine,0x3c);
+        peer_stop.word[engine].after = peer_stop_read(engine,0x9c);
+        if ((peer_stop.word[engine].after_ctl & 1) || peer_stop.word[engine].after == UINT32_MAX ||
+            (peer_stop.word[engine].after & 0x300) != 0x200) return false;
+        peer_stop.restored |= 1u << engine;
+    }
+    return bootstrap_guard();
 }
 
 /* Always-on samples use RO aliases while the display is excluded.
@@ -1041,6 +1154,18 @@ static void gt_flush_report(void) {
         (uint64_t)bcs_stop.writes, (uint64_t)bcs_stop.verified, (uint64_t)bcs_stop.control,
         (uint64_t)bcs_stop.before, (uint64_t)bcs_stop.stopped, (uint64_t)bcs_stop.at_reset,
         (uint64_t)bcs_stop.after);
+    if (peer_stop.sampled) {
+        console_printf("intel-peer-stop: v=1 sampled=%u writes=%u stopped=%u held=%u restored=%u\n",
+            (uint64_t)peer_stop.sampled,(uint64_t)peer_stop.writes,(uint64_t)peer_stop.stopped,
+            (uint64_t)peer_stop.held_at_reset,(uint64_t)peer_stop.restored);
+        for (unsigned engine=0; engine<PEER_STOP_COUNT; ++engine) {
+            if (!(peer_stop.sampled & (1u << engine))) break;
+            const __typeof__(peer_stop.word[0]) *r = &peer_stop.word[engine];
+            console_printf("intel-peer-stop-engine: v=1 engine=%u ctl=%x before=%x stopped=%x reset=%x after_ctl=%x after=%x\n",
+                (uint64_t)engine,(uint64_t)r->ctl,(uint64_t)r->before,(uint64_t)r->stopped,
+                (uint64_t)r->reset,(uint64_t)r->after_ctl,(uint64_t)r->after);
+        }
+    }
     for (unsigned i=0;i<gt_prepare_trace.count;i++) {
         const uint32_t *w=gt_prepare_trace.stage[i].raw;
         char encoded[(sizeof(gt_prepare_trace.stage[i].raw)+2)/3*4+1];

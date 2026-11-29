@@ -168,6 +168,12 @@ def bootstrap_result(text,*,native=False):
             (stop['verified'] and (not r['complete'] or stop['after'] != stop['before'])) or
             (complete and not stop['verified'])):
             raise ValueError('Invalid blitter stop or reset readback')
+    peer_stop = None
+    if flush:
+        from intel_gt_flush import peer_stop_result
+        peer_stop = peer_stop_result(text,s,r,entry,stop)
+    elif any(line.startswith(('intel-peer-stop:', 'intel-peer-stop-engine:')) for line in text.splitlines()):
+        raise ValueError('Foreign peer parser stop receipt')
     if complete:
         if maintain is not None and (maintain['complete']!=1 or maintain['end']>r['settle_begin']):raise ValueError('Bootstrap missing safe pre-reset maintenance')
         required=dict(state=2,reason=0,failed=0,blocked=1,returned=1,active=0,epoch_calls=1,prepared=5,issued=5,commands=2,pci_samples=4,pci_reads=36,full_before=1,full_after=1,post_bound=1,clock=0,previous=0)
@@ -207,7 +213,8 @@ def bootstrap_result(text,*,native=False):
         if admission:
             if s['guards']<r['proofs'] or admission['active'] or admission['rejected'] or admission['stage']!=5 or admission['consumed']!=r['reads'] or admission['issued']!=r['proofs']:raise ValueError('Bootstrap completed admission lifetime')
             if any(q['calls']!=s['guards'] for q in cost) or sum(q['total'] for q in cost)>s['end']-s['begin']:raise ValueError('Bootstrap completed cost accounting')
-        if s['native_reads']!=r['reads']+5+sum(q['prepare_polls'] for q in controls) or s['native_writes']!=r['writes']+5+(stop['writes'] if stop else 0) or s['alias_checks']!=15*s['guards'] or s['cache_checks']!=s['guards'] or r['proofs']<2*(r['reads']+r['writes']):raise ValueError('Bootstrap native adapter counts')
+        stop_writes = (stop['writes'] if stop else 0) + (peer_stop['summary']['writes'].bit_count() if peer_stop else 0)
+        if s['native_reads']!=r['reads']+5+sum(q['prepare_polls'] for q in controls) or s['native_writes']!=r['writes']+5+stop_writes or s['alias_checks']!=15*s['guards'] or s['cache_checks']!=s['guards'] or r['proofs']<2*(r['reads']+r['writes']):raise ValueError('Bootstrap native adapter counts')
         for q in controls:
             if not 1<=q['prepare_polls']<=256 or not 1<=q['cancel_polls']<=256 or q['prepare_final']&65535!=3 or q['before']&65535!=3 or q['after']&65535 or q['cancel_final']&3 or q['prepare_first']&~0xffff0003 or q['cancel_first']&~0xffff0003:
                 raise ValueError('Bootstrap control endpoints')
@@ -302,6 +309,8 @@ def bootstrap_result(text,*,native=False):
                                      len(flush_proof.get('prepare_messages', [])) != 5):
                 raise ValueError('Missing messages during verified blitter stop')
             flush_proof['bcs_stop'] = stop
+        if peer_stop is not None:
+            flush_proof['peer_stop'] = peer_stop
         if cold_rows:
             from intel_gt_flush import cold_rc6_result
             flush_proof['cold_rc6'] = cold_rc6_result(
@@ -343,7 +352,7 @@ def verify_bootstrap_checkpoint(pre,text,*,native=False):
         if len(boots)!=1:raise ValueError('Bootstrap boot provenance')
         bootstrap_recipe(boots[0],seconds=seconds,practical=practical,memory=memory,arena=arena,context=context,range_check=range_check,primary=primary,aux=aux,flush=flush)
         if value.count('init: deferred=gt-bootstrap-preinit;')!=1 or 'init: started pid=' in value:raise ValueError('Bootstrap preinit provenance')
-    if any(l.startswith(('intel-bootstrap-','intel-range-','intel-primary-','intel-aux-','intel-flush-','intel-l3-power:','intel-smi-guard:','intel-slot-widi:','intel-widi-','intel-slot-reopened:','intel-slot-queues:','intel-command-slots:','intel-scanout-backing-guard:','intel-boot-page-','intel-driver-range-','intel-boot-surface-')) for l in pre.splitlines()):raise ValueError('Bootstrap late prerequisite checkpoint')
+    if any(l.startswith(('intel-bootstrap-','intel-range-','intel-primary-','intel-aux-','intel-flush-','intel-l3-power:','intel-smi-guard:','intel-slot-widi:','intel-widi-','intel-slot-reopened:','intel-slot-queues:','intel-command-slots:','intel-scanout-backing-guard:','intel-boot-page-','intel-driver-range-','intel-boot-surface-','intel-peer-stop:', 'intel-peer-stop-engine:')) for l in pre.splitlines()):raise ValueError('Bootstrap late prerequisite checkpoint')
     verify_entry_checkpoint(historical_view(pre,seconds=seconds,practical=practical,memory=memory,arena=arena,context=context,range_check=range_check,primary=primary,aux=aux,flush=flush),historical_view(text,seconds=seconds,practical=practical,memory=memory,arena=arena,context=context,range_check=range_check,primary=primary,aux=aux,flush=flush),native=native,seconds=seconds,practical=practical)
     if not bootstrap_result(text,native=native):raise ValueError('Bootstrap missing final receipt')
     return True

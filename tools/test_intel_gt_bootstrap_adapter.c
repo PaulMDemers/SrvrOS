@@ -36,6 +36,8 @@ static unsigned model_engine_ro;
 static void intel_display_test_cold_sample(unsigned, uint32_t *, uint32_t *, uint32_t *, uint32_t *, uint32_t *);
 static uint32_t intel_display_test_bcs_stop_read(uint32_t);
 static void intel_display_test_bcs_stop_write(uint32_t);
+static uint32_t intel_display_test_peer_stop_read(unsigned,uint32_t);
+static void intel_display_test_peer_stop_write(unsigned,uint32_t);
 static void intel_display_test_slot_writer_sample(uint32_t *,uint32_t *);
 static bool intel_display_test_pipe_writer_trial(void);
 static uint32_t intel_display_test_pipe_writer_read(uint32_t);
@@ -300,6 +302,25 @@ static void intel_display_test_bcs_stop_write(uint32_t value) {
  assert(value==0x01000100 && !parser_stopped && !pulses && (ring_ctl&1)==0 &&
         !gt_bootstrap_native.issued && !display_access_allowed() && bcs_stop_owned());
  parser_stopped=true;
+}
+static unsigned model_peer_stop;
+static uint32_t intel_display_test_peer_stop_read(unsigned engine,uint32_t offset) {
+ assert(engine<4 && gpu_command==3 && peer_stop_alias(engine));
+ unsigned bit=1u<<engine;
+ if(offset==0x3c)return bf("peer-stop-enabled",engine+1)?1:0;
+ if(offset==0x30 || offset==0x34)return 0;
+ if(offset==0x234)return bf("peer-stop-pending",engine+1)?0x10:0;
+ assert(offset==0x9c);
+ if(pulses)return bf("peer-stop-sticky",engine+1)?0x300:0x200;
+ if(!(model_peer_stop&bit) && bf("peer-stop-busy",engine+1))return 0;
+ if((model_peer_stop&bit) && (bf("peer-stop-unposted",engine+1) ||
+    (gt_bootstrap_native.reset.reset_attempts && bf("peer-stop-lost",engine+1))))return 0x200;
+ return (model_peer_stop&bit)?0x300:0x200;
+}
+static void intel_display_test_peer_stop_write(unsigned engine,uint32_t value) {
+ assert(engine<4 && value==0x01000100 && !pulses && !gt_bootstrap_native.issued &&
+        parser_stopped && peer_stop_alias(engine) && model_peer_stop==(1u<<engine)-1);
+ model_peer_stop|=1u<<engine;
 }
 static bool intel_display_test_command_ram(uint64_t base,volatile const uint32_t *ram) {
  return base==TEST_COMMAND_PA && ram==test_command_ram && air_boot_buffer &&

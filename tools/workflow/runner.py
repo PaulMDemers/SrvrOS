@@ -568,6 +568,8 @@ class Runner:
                 state['efi_protocol_inventory'] = True
             if payload.get('bcs_stop_version') == 1:
                 state['bcs_stop_version'] = 1
+            if payload.get('peer_stop_version') == 1:
+                state['peer_stop_version'] = 1
             if payload.get('software_park_version') in range(1, 12):
                 state['software_park_version'] = payload['software_park_version']
             if payload.get('park_timing_file_version') == 1:
@@ -828,6 +830,9 @@ class Runner:
             if state.get('bcs_stop_version'):
                 stop = native['flush'].get('bcs_stop', {})
                 diagnostic_complete = diagnostic_complete and stop.get('v') == 1 and stop.get('verified') == 1 and bool(native['flush'].get('stop_messages'))
+            if state.get('peer_stop_version'):
+                peer_stop = native['flush'].get('peer_stop', {})
+                diagnostic_complete = diagnostic_complete and peer_stop.get('complete', False)
             if state.get('software_park_version'):
                 park = native['flush'].get('park', {})
                 if manifest.get('park_pin_version') and park.get('frames') and (

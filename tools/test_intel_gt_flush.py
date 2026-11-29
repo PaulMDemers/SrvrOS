@@ -1189,6 +1189,30 @@ class FlushAcknowledgements(unittest.TestCase):
                 bootstrap_result(text.replace(row, bad))
         self.assertFalse(bootstrap_result(observe("slice-read", 1))["complete"])
 
+    def test_all_peer_parsers_are_stopped_before_the_first_reset(self):
+        text = observe('pass')
+        result = bootstrap_result(text)
+        stop = result['flush']['peer_stop']
+        self.assertTrue(stop['complete'])
+        self.assertEqual(stop['summary'], dict(v=1, sampled=15, writes=15, stopped=15, held=15, restored=15))
+        self.assertEqual([(row['before'], row['stopped'], row['reset'], row['after']) for row in stop['engines']],
+                         [(0x200, 0x300, 0x300, 0x200)] * 4)
+        for engine in range(1, 5):
+            for mode in ('peer-stop-enabled', 'peer-stop-busy', 'peer-stop-pending', 'peer-stop-unposted',
+                         'peer-stop-lost', 'peer-stop-sticky'):
+                with self.subTest(engine=engine, mode=mode):
+                    failed = bootstrap_result(observe(mode, engine))
+                    self.assertFalse(failed['complete'])
+                    self.assertEqual(failed['summary']['commands'], 1)
+                    self.assertFalse(failed['summary']['returned'])
+                    self.assertFalse(failed['flush']['peer_stop']['complete'])
+                    self.assertEqual(failed['reset']['reset_writes'], 2 if mode == 'peer-stop-sticky' else 0)
+                    if mode in ('peer-stop-enabled', 'peer-stop-busy', 'peer-stop-pending'):
+                        self.assertFalse(failed['summary']['native_writes'])
+        with self.assertRaises(ValueError):
+            bootstrap_result(text.replace('sampled=15 writes=15 stopped=15 held=15 restored=15',
+                                          'sampled=15 writes=15 stopped=15 held=7 restored=7'))
+
     def test_smi_change_stops_each_store_and_both_retirement_checkpoints(self):
         healthy = bootstrap_result(observe("pass"))
         expected = [2, *([3] * (healthy["summary"]["native_writes"] + healthy["flush"]["l3_banks"]["summary"]["writes"])), 4, 4, 2, 5, 6]
@@ -1269,11 +1293,12 @@ class FlushAcknowledgements(unittest.TestCase):
                 bootstrap_result(text.replace(row, bad))
         old_power = re.sub(r"^intel-l3-(?:power|steer|bank):.*\n|^intel-gam-.*\n|^intel-flush-sample: v=5 n=2 .*\n", "", text, flags=re.M)
         old_power = re.sub(r"^intel-(boot-page-|driver-range-|boot-command-range:).*\n", "", old_power, flags=re.M)
-        old_power = re.sub(r"^intel-(?:bcs-stop|air-rc6|idle-policy):.*\n", "", old_power, flags=re.M)
-        old_power = re.sub(r"native_writes=(\d+)", lambda m: f"native_writes={int(m[1])-1}",
+        old_power = re.sub(r"^intel-(?:bcs-stop|peer-stop(?:-engine)?|air-rc6|idle-policy):.*\n", "", old_power, flags=re.M)
+        stop_writes = flush['bcs_stop']['writes'] + flush['peer_stop']['summary']['writes'].bit_count()
+        old_power = re.sub(r"native_writes=(\d+)", lambda m: f"native_writes={int(m[1])-stop_writes}",
                            old_power, count=1)
         legacy_smi = row.replace(f"reads={flush['smi_guard']['reads']}",
-                                 f"reads={flush['smi_guard']['reads'] - flush['l3_banks']['summary']['writes'] - 1}")
+                                 f"reads={flush['smi_guard']['reads'] - flush['l3_banks']['summary']['writes'] - stop_writes}")
         old_power = old_power.replace(row, legacy_smi)
         old_power = re.sub(r" l3_close=.*", "", old_power)
         old_power = old_power.replace("v=5 n=3 ", "v=5 n=2 ").replace("intel-flush-sample: v=5", "intel-flush-sample: v=4")
@@ -1385,6 +1410,7 @@ class FlushAcknowledgements(unittest.TestCase):
             staged = boot.verify(payload, release)
             self.assertTrue(staged["source_bound"])
             self.assertEqual(staged["boot_surface_owner_version"], 2)
+            self.assertEqual(staged["peer_stop_version"], 1)
             self.assertEqual((payload / "loader/BOOTX64.EFI").read_text(), "limine-binary/BOOTX64.EFI")
             grub = boot.grub_config("1234-5678", release, "e"*16, handoff_releases=(release,))
             self.assertLess(grub.index("AIRBOOT.EFI"), grub.index("BOOTX64.EFI"))

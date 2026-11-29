@@ -17,6 +17,8 @@ CPD_GAM_GO_MESSAGES = 1 << 25
 
 SMI_PREFIX = "intel-smi-guard:"
 SMI_FAULT = 2048
+PEER_STOP_PREFIX = 'intel-peer-stop:'
+PEER_STOP_ENGINE = 'intel-peer-stop-engine:'
 BOOT_SURFACE_PREFIX = 'intel-boot-surface-owner:'
 BOOT_SURFACE_PTE = 'intel-boot-surface-pte:'
 DRIVER_RANGE_PREFIX = 'intel-driver-range-preflight:'
@@ -32,6 +34,39 @@ DRIVER_CLOSE_STEPS = (
     'first_pte_high_pair', 'second_pte_high_pair', 'pte_high_match', 'pte_low_match',
     'pte_alias_retired', 'positive_elapsed', 'phase_limit',
 )
+
+def peer_stop_result(text, parent, reset, entry, blitter):
+    summaries = [line for line in text.splitlines() if line.startswith(PEER_STOP_PREFIX)]
+    rows = [line for line in text.splitlines() if line.startswith(PEER_STOP_ENGINE)]
+    if not summaries and not rows:
+        return None
+    if len(summaries) != 1 or not blitter:
+        raise ValueError('Peer parser stop without its original owner')
+    stop = fields(summaries[0], PEER_STOP_PREFIX, ('v', 'sampled', 'writes', 'stopped', 'held', 'restored'))
+    sampled, writes, stopped, held, restored = (stop[k] for k in ('sampled', 'writes', 'stopped', 'held', 'restored'))
+    if (sampled not in (1, 3, 7, 15) or len(rows) != sampled.bit_count() or
+            any(mask not in (0, 1, 3, 7, 15) for mask in (writes, stopped, held, restored)) or
+            not 0 <= restored <= held <= stopped <= writes <= sampled or
+            (writes and (sampled != 15 or not blitter['writes'])) or
+            (held and stopped != 15) or (reset['reset_writes'] and held != 15) or
+            (restored and not reset['complete']) or (parent['complete'] and restored != 15)):
+        raise ValueError('Invalid peer parser stop lifetime')
+    words = []
+    registers = ('ctl', 'before', 'stopped', 'reset', 'after_ctl', 'after')
+    for engine, line in enumerate(rows):
+        word = fields(line, PEER_STOP_ENGINE, ('v', 'engine', *registers), registers)
+        bit = 1 << engine
+        if (word['engine'] != engine or any(word[key] >= 1 << 32 for key in registers) or
+                (writes & bit and (word['ctl'] & 1 or word['before'] & 0x300 != 0x200 or word['before'] == 0xffffffff)) or
+                (stopped & bit and word['stopped'] != word['before'] | 0x100) or
+                (held & bit and word['reset'] != word['stopped']) or
+                (restored & bit and (word['after_ctl'] & 1 or word['after'] & 0x300 != 0x200))):
+            raise ValueError('Invalid peer parser STOP or reset readback')
+        if parent['complete'] and (any(row['w3'] != word['ctl'] for row in entry['post']['rows'] if row['engine'] == engine) or
+                (engine == 0 and any(row['c0'] != word['before'] for row in entry['post']['contexts']))):
+            raise ValueError('Peer parser stop differs from the initial queue census')
+        words.append(word)
+    return dict(summary=stop, engines=words, complete=restored == 15)
 
 def boot_surface_owner_result(text, summary, reset, inherited, owner_complete, phase_us):
     rows = [line for line in text.splitlines() if line.startswith(BOOT_SURFACE_PREFIX)]
