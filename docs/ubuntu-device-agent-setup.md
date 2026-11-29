@@ -1379,7 +1379,10 @@ display, input, and workspace recovery require their own trial.
 For the attended MacBook desktop check, stage `--ehci-s3-desktop UUID`
 and run the same exact-stage and Q35 rehearsals. Follow the instructions
 in Text, then check for the same desktop after wake, the keyboard Find
-check, and trackpad movement and clicks. A report with
+check, and trackpad movement and clicks. To verify a corrected keystroke,
+type `Ehci` followed by an extra letter, press Backspace, and type
+`-42`. The final report should include `keyboard-checklist=matched`.
+A report with
 `phase=wake-checkpoint` preserves progress after the USB workspace
 remounts, after the display restore, and before the compositor runs
 again. A complete run also has

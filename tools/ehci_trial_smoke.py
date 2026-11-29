@@ -123,7 +123,8 @@ def exercise_trackpad(command, temp, logs, release, log_volume):
         assert marker not in first, marker
 
 
-def exercise_desktop(command, temp, logs, release, log_volume, mode, keyboard_checklist, keyboard_exit, file_checklist):
+def exercise_desktop(command, temp, logs, release, log_volume, mode, keyboard_checklist, keyboard_exit, file_checklist,
+                     keyboard_correction=False):
     saved_file = mode == "desktop-file"
     brightness = mode == "desktop-brightness"
     audio = mode == "desktop-audio"
@@ -267,8 +268,17 @@ def exercise_desktop(command, temp, logs, release, log_volume, mode, keyboard_ch
                     ui.call("human-monitor-command", {"command-line": "sendkey ctrl-f"})
                     time.sleep(.3)
                     ui.key("e", shift=True)
-                    for key in ("h", "c", "i", "minus", "4", "2"):
+                    for key in ("h", "c", "i"):
                         ui.key(key)
+                    if keyboard_correction:
+                        ui.key("x")
+                    for key in ("minus", "4", "2"):
+                        ui.key(key)
+                    if keyboard_correction:
+                        wrong = wait_for(serial, lambda s: s.count("desktools: search no-match") >= 4, vm, 10)
+                        assert "ehci-desktop-ui: keyboard-checklist=matched" not in wrong
+                        for key in ("left", "left", "left", "backspace"):
+                            ui.key(key)
                     wait_for(serial, lambda s: "ehci-desktop-ui: keyboard-checklist=matched" in s, vm, 10)
                     time.sleep(.4)
                     ui.call("screendump", {"filename": str(logs / "vm-typed-checklist.ppm")})
@@ -475,6 +485,8 @@ def exercise_report_probe(command, temp, logs, release, log_volume, packets, wif
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("release", help="exact staged EHCI trial release")
+    parser.add_argument("--keyboard-correction", action="store_true",
+                        help="verify the checklist accepts a typo corrected with the caret and Backspace")
     parser.add_argument("--qemu", default="qemu-system-x86_64")
     parser.add_argument("--ovmf", default=default_ovmf_path())
     parser.add_argument("--stall-hub-status", action="store_true", help="inject a port 2 GET_STATUS stall")
@@ -511,6 +523,8 @@ def main():
     file_checklist = boot.EHCI_DESKTOP_FILE_V4_CHECKLIST if version.startswith(boot.EHCI_DESKTOP_FILE_V4_VERSION) else boot.EHCI_DESKTOP_FILE_CHECKLIST
     desktop_trace = version.startswith(boot.EHCI_DESKTOP_VERSION)
     keyboard_checklist = desktop_trace or brightness or audio or version.startswith(boot.EHCI_DESKTOP_V2_VERSION)
+    if args.keyboard_correction and not keyboard_checklist:
+        parser.error("keyboard correction needs a desktop typing checklist")
     if args.keyboard_exit and not (desktop_trace or desktop_file or brightness or audio):
         parser.error("keyboard exit needs a v3 or later desktop stage")
     volume_match = log_match or desktop_match or wifi4331 or lid_match
@@ -598,7 +612,8 @@ menuentry 'Ubuntu return fixture' --id ubuntu {
                                   "-device", "usb-storage,drive=stick,bus=xhci.0"]
             if audio:
                 trial_command += ["-device", "ich9-intel-hda"]
-            exercise_desktop(trial_command, temp, logs, release, log_volume, mode, keyboard_checklist, args.keyboard_exit, file_checklist)
+            exercise_desktop(trial_command, temp, logs, release, log_volume, mode, keyboard_checklist, args.keyboard_exit,
+                             file_checklist, args.keyboard_correction)
             if desktop_file or brightness or audio or telemetry or battery or desktop_ethernet or desktop_wifi:
                 verify_desktop_workspace(stick, volume, release, args.keyboard_exit,
                                          file_checklist if desktop_file else None, mode)
@@ -635,6 +650,8 @@ menuentry 'Ubuntu return fixture' --id ubuntu {
                       vm_mouse="unused" if args.keyboard_exit else "PS/2")
         if keyboard_checklist:
             result.update(vm_keyboard="PS/2", typed_checklist="vm-typed-checklist.ppm")
+            if args.keyboard_correction:
+                result["keyboard_correction_verified"] = True
         if desktop_trace:
             result.update(startup_checkpoint="attempted", final_report="attempted", keyboard_exit=args.keyboard_exit)
         if desktop_file:

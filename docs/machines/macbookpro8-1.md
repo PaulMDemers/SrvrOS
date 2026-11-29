@@ -1390,6 +1390,14 @@ reports were verified byte-for-byte against their archives. The
 allocation check passed for 297 files with zero errors, and Ubuntu
 returned with the original RTC alarm and known-good boot entry restored.
 
+The next lid trial starts from `52c49fe4` on integration baseline
+`b062ba18` (draft PR #570). Its scope is the EHCI desktop checklist
+in `deskd` and its VM input rehearsal. It reuses the Text field's edit
+model so entered text can still match after a correction. Air6,1's
+overlapping compositor file in PR #567 is for display presentation.
+The native checkpoint repeats the same lid, display, input and USB
+checks and compares both reports for a vector-1 recurrence.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a
