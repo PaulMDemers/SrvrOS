@@ -15,7 +15,7 @@ static struct {
     unsigned connects, disconnects;
     volatile bool stop, done;
     enum bcm4331_desktop_trial trial;
-    bool starting, published, passed, unsafe, beacon_missed;
+    bool starting, published, passed, unsafe, beacon_missed, reset_deferred;
     struct net_device_ops lid_provider;
     uint64_t lid_epoch;
     uint8_t lid_anonce_digest[32];
@@ -375,9 +375,11 @@ static void desktop_wifi_worker(void *unused) {
     (void)unused;
     uint64_t flags = station_irq_save();
     enum bcm4331_probe_result result = bcm4331_probe(BCM4331_STATION_DESKTOP);
-    if (result == BCM4331_BEACON_TIMEOUT && !bcm_desktop.stop) {
+    bool reset_retry = result == BCM4331_INCOMPLETE && bcm_desktop.reset_deferred;
+    if ((result == BCM4331_BEACON_TIMEOUT || reset_retry) && !bcm_desktop.stop) {
         bcm_desktop.pci = NULL;
-        console_write("bcm4331-startup-rx: retrying after verified hardware retirement\n");
+        console_write(reset_retry ? "bcm4331-startup-reset: retrying after verified hardware retirement\n" :
+            "bcm4331-startup-rx: retrying after verified hardware retirement\n");
         station_irq_restore(flags);
         uint64_t until = timer_ticks() + 25;
         bool settled = scheduler_wait_timeout(&bcm_desktop.wait, desktop_wifi_due, &until, until) &&
@@ -385,6 +387,7 @@ static void desktop_wifi_worker(void *unused) {
         flags = station_irq_save();
         if (settled && !bcm_desktop.stop) {
             bcm_desktop.beacon_missed = false;
+            bcm_desktop.reset_deferred = false;
             result = bcm4331_probe(BCM4331_STATION_DESKTOP);
         }
     }

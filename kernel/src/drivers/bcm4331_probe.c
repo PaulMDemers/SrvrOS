@@ -240,16 +240,29 @@ static bool wait_d11_register(const volatile uint32_t *regs, unsigned offset, ui
 /* Clear the device's retained DMA and PSM state before uploading. Reuse the
  * captured warm 20 MHz PHY/clock settings with host DMA fenced. */
 static bool reset_d11(const struct pci_device *p, const struct bcma_core *core, volatile uint32_t *regs,
-        bool resume, bool *safe) {
+        bool resume, bool *safe, bool *written) {
+    *written = false;
     pci_write_config32(p, PCI_BAR0_WINDOW, core->wrapper);
-    if (pci_read_config32(p, PCI_BAR0_WINDOW) != core->wrapper) return false;
+    uint32_t window = pci_read_config32(p, PCI_BAR0_WINDOW);
+    if (window != core->wrapper) {
+        console_printf("bcm4331: d11_reset prewrite=window actual=%x expected=%x\n",
+            (uint64_t)window, (uint64_t)core->wrapper);
+        return false;
+    }
     uint32_t live_ioctl = regs[CORE_IO_CONTROL / 4];
     const uint32_t ioctl = 0x2055;
     if (resume) console_printf("bcm4331-lid: d11_io_control_before=%x retained=%x\n",
         (uint64_t)live_ioctl, (uint64_t)ioctl);
-    if (live_ioctl == UINT32_MAX || (!resume && live_ioctl != ioctl) ||
-        !wait_d11_register(regs, CORE_RESET_STATUS, UINT32_MAX, 0)) return false;
+    /* The wrapper may take time to settle after switching the PCI window. */
+    bool control_ready = live_ioctl != UINT32_MAX && (resume ||
+        wait_d11_register(regs, CORE_IO_CONTROL, UINT32_MAX, ioctl));
+    if (!control_ready || !wait_d11_register(regs, CORE_RESET_STATUS, UINT32_MAX, 0)) {
+        console_printf("bcm4331: d11_reset prewrite=wrapper ioctl_first=%x ioctl_last=%x reset_status=%x\n",
+            (uint64_t)live_ioctl, (uint64_t)regs[CORE_IO_CONTROL / 4], (uint64_t)regs[CORE_RESET_STATUS / 4]);
+        return false;
+    }
 
+    *written = true;
     regs[CORE_RESET_CONTROL / 4] = CORE_RESET;
     bool asserted = wait_d11_register(regs, CORE_RESET_CONTROL, CORE_RESET, CORE_RESET);
     bool released = false, clock_ready = false;
@@ -494,8 +507,11 @@ enum bcm4331_probe_result bcm4331_probe(enum bcm4331_probe_mode mode) {
                         bool resume = false;
                         do {
                             completed = false;
-                            firmware_attempted = reset_d11(p, &cores[1], regs, resume, &psm_retired);
-                            if (firmware_attempted) firmware_ready = firmware_trial(p, regs, ucode + UCODE_HEADER_BYTES,
+                            bool written;
+                            bool core_ready = reset_d11(p, &cores[1], regs, resume, &psm_retired, &written);
+                            firmware_attempted |= written;
+                            if (desktop_mode && !resume && !written) bcm_desktop.reset_deferred = true;
+                            if (core_ready) firmware_ready = firmware_trial(p, regs, ucode + UCODE_HEADER_BYTES,
                                 radio_trial_mode ? &assets : 0, &completed, &psm_retired, &dma);
                             bool retired = psm_retired && !dma.memory;
                             if (dma.memory) psm_retired = retire_stuck_radio_dma(p, &cores[1], regs, &dma);

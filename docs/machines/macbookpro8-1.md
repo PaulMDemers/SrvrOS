@@ -1650,6 +1650,15 @@ login, shared-memory and export work has no overlapping Wi-Fi scope.
 The native checkpoint is two S3 wakes with fresh WPA2 and DHCP, gateway
 replies, built-in keyboard input and verified flash reports.
 
+Native release `38830191d26eae5f` at `75e7c344` identified the
+BCM4331 and its board ROM, then stopped before the first D11 reset
+write. Settings showed zero Wi-Fi adapters. The desktop accepted
+pointer input and returned with no S3 cycles recorded. Both reports
+saved, the 331-file exFAT check passed, and the recovery entry was
+restored. The retry records the exact pre-reset readback that blocks
+startup, allows the expected wrapper value to settle, and tries once
+more after verified hardware retirement.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a
