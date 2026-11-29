@@ -1547,6 +1547,19 @@ exchange. Retain completed aggregate buffers while four 32 KiB
 transfers are pending, so the station can handle an association reply
 and M1 delivered together. Keep all three adapters on the hub.
 
+Candidate `e5c16da450ddaeca` (`faf63d6f`) passed the native xHCI
+fixture for association, WPA2 M1 through M4, leave and key erase.
+The fixture verified four 32 KiB receives at each station OUT,
+preserved coalesced association and M1, and covered control timeout,
+Auth timeout and bad M3 MIC. The lifecycle fixture, 302 host boot
+tests, exact GPT rehearsal and four journal configurations passed.
+The image is installed with bound journal, a 740-file workspace
+baseline and recovery `74da74e0b57afbb8` verified. The older
+`fd2daca60e05b6e1` EFI duplicate was removed after verifying its
+private archive. The unattended run is recorded in
+`build/bringup/pro112-rtl8822bu-preserve-assoc/`. Physical acceptance
+is pending.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
