@@ -27,6 +27,9 @@ bool display_access_held(const struct display_access_token *t) {
     return t && !fault && owner && t->owner==owner && t->epoch==epoch &&
         __atomic_load_n(&state,__ATOMIC_ACQUIRE)==BLOCKED;
 }
+bool display_access_pinned(const struct display_access_token *t) {
+    return display_access_held(t) && pins;
+}
 bool display_access_pin(const struct display_access_token *t) {
     if(!display_access_held(t) || pins==UINT64_MAX)return false;
     ++pins;return true;

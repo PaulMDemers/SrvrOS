@@ -21,7 +21,9 @@ struct scanout_space_range {uint32_t first, pages;}; /* Half-open page intervals
  * on the boot CPU and retain the node until the display pin can be returned. */
 struct scanout_interval {
     uint64_t mmio, aperture, aperture_bytes, fence_end;
+    uint64_t serial;
     struct scanout_space_range pages;
+    uint32_t address_pages;
     struct scanout_interval *next;
     bool firmware;
     const void *driver;
@@ -54,8 +56,19 @@ bool scanout_interval_borrow(struct scanout_interval *, const struct scanout_int
 bool scanout_interval_claim_driver(struct scanout_interval *, const void *driver,
                                    uint64_t mmio, uint64_t aperture, uint64_t bytes, uint64_t fence_end,
                                    struct scanout_space_range);
+/* Register a boot-driver grant entirely above the CPU aperture. The caller
+ * supplies a real hardware grant and the verified GGTT size. The registry
+ * only protects the interval against competing software leases. */
+bool scanout_interval_claim_driver_gpu_only(struct scanout_interval *, const void *driver,
+                                            uint64_t mmio, uint64_t aperture, uint64_t bytes,
+                                            uint64_t fence_end, uint64_t ggtt_bytes,
+                                            struct scanout_space_range);
 bool scanout_interval_borrow_driver(struct scanout_interval *, const struct scanout_interval *owner,
                                     const void *driver, struct scanout_space_range);
+/* Validate the original child and parent. Match the serial across callbacks
+ * as the same storage may be reused later for a different loan. */
+bool scanout_interval_driver_gpu_loan_held(const struct scanout_interval *, const void *driver,
+                                           uint64_t serial);
 /* Commit the live driver's parent range for this boot before installing
  * scratch. It remains reserved even after the child returns. */
 bool scanout_interval_seal_driver(const struct scanout_interval *loan,

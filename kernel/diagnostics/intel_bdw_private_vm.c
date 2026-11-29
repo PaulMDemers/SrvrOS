@@ -145,6 +145,18 @@ bool intel_bdw_marker_vm_verify(const volatile struct bdw_private_vm_image *imag
     return verify_pages(image,base,true);
 }
 
+bool intel_bdw_marker_result_matches(const volatile struct bdw_private_vm_image *image,uint64_t epoch)
+{
+    if (!image || !epoch || epoch > (UINT64_MAX >> 8)) return false;
+    const uint64_t marker = (epoch << 8) | (BDW_BARRIER_BCS + 1);
+    const volatile uint32_t *result = image->result[BDW_BARRIER_BCS];
+    for (unsigned i = 0; i < PAGE_BYTES / sizeof(*result); ++i) {
+        uint64_t expected = i / 2 == 0 ? ~marker : i / 2 == BDW_QUEUE_DRAIN / 8 ? marker : 0;
+        if (result[i] != (uint32_t)(expected >> (32 * (i & 1)))) return false;
+    }
+    return true;
+}
+
 bool intel_bdw_private_vm_build(volatile struct bdw_private_vm_image *image,uint64_t base,uint64_t epoch)
 {
     if (!valid(image,base,epoch)) return false;

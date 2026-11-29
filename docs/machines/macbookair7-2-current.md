@@ -1443,6 +1443,24 @@ cannot be used by an aperture-based publisher. The firmware's existing PTEs
 remain protected, and native boot remains gated on an actual address-space
 grant and a fresh on-chip completion witness.
 
+The command-image fixture now checks slots 65536–65542
+(`[0x10000000, 0x10007000)`) with the inherited display lease pinned.
+It requires a live child of the named boot driver and derives the command
+nonce from that loan's serial, independently of the reset epoch. The host
+and Q35 fixtures refuse a copied or released loan, loss of the display
+pin, a range crossing 512 MiB, a partial marker and a result from the
+prior loan. The existing aperture publisher refuses this command image.
+
+On the same Air under Ubuntu, i915 completed two fresh private blitter
+markers, one dispatched through a ring batch. The latter verified all
+4,096 result bytes, observed hardware context entry and completion, and
+preserved Pipe A's live surface at `0x00b00000` with frame progress on
+the same eDP CRTC. GAM and WiDi permissions remained open. This qualifies
+the command and marker on Broadwell under an existing graphics owner.
+The candidate SrvrOS GGTT interval still needs a live boot grant before
+publication or command submission. Ubuntu remains the active OS at 1%
+volume. No native trial was armed.
+
 Release `7508b67b55c47747` returned to GRUB on the Air. The offline USB
 check passed and found zero new sessions. The same release failed to reach
 SrvrOS in OVMF using this Air's installed Ubuntu shim and GRUB. The repaired

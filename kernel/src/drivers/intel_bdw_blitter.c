@@ -188,17 +188,6 @@ static enum intel_gt_write post(void *ctx,uint32_t offset,uint32_t value)
     return reg(r,STATUS)==UINT32_MAX ? GT_WRITE_UNCERTAIN : GT_WRITE_DONE;
 }
 
-static bool result_matches(const struct bdw_blitter_request *r)
-{
-    uint64_t marker=completion_marker(r);
-    volatile const uint32_t *words=r->image->vm->result[BDW_BARRIER_BCS];
-    for (unsigned i=0;i<PAGE/4;i++) {
-        uint64_t expected=i/2==0 ? ~marker : i/2==BDW_QUEUE_DRAIN/8 ? marker : 0;
-        if (words[i]!=(uint32_t)(expected>>(32*(i&1)))) return false;
-    }
-    return true;
-}
-
 static bool within_wait(const struct bdw_blitter_request *r,uint64_t at,uint64_t previous)
 {
     return at && at>=previous && at-r->port.end<=BCS_FLUSH_WAIT_US &&
@@ -229,7 +218,8 @@ static bool retire(struct bdw_blitter_request *r)
         unsigned start=(r->csb_start+1)%CSB_SLOTS, end=(start+1)%CSB_SLOTS;
         if (tail!=r->csb_start && tail!=start && tail!=end) return false;
         if (tail!=end) continue;
-        if (!queue_completed(r,ptr,start,end) || !bound(r,request_hwsp(r)) || !result_matches(r)) return false;
+        if (!queue_completed(r,ptr,start,end) || !bound(r,request_hwsp(r)) ||
+            !intel_bdw_marker_result_matches(r->image->vm,r->image->epoch)) return false;
         /* Record the consumed cursor for the queue owner. Only engine
          * initialization resets the hardware CSB pointers. */
         uint64_t closing=clock_now(r);
@@ -247,7 +237,7 @@ static bool retire(struct bdw_blitter_request *r)
 
 static bool device_ready(const struct bdw_blitter_device *d,const struct bdw_blitter_image *image)
 {
-    if (!d || !image || !d->owner || !d->registers || ((uintptr_t)d->registers & (PAGE-1)) ||
+    if (!d || !image || image->boot_loan || !d->owner || !d->registers || ((uintptr_t)d->registers & (PAGE-1)) ||
         !d->mmio || (d->mmio&(PAGE-1)) || !d->root || (d->root&(PAGE-1)) || !d->outer ||
         d->gt<d->outer || d->hda<d->outer || d->prepare<d->gt || d->prepare<d->hda ||
         !d->held || !d->now || !d->held(d->owner,image) || !intel_bdw_blitter_verify(image) ||

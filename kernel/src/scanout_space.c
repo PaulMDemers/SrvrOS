@@ -6,6 +6,7 @@ static bool range_valid(struct scanout_space_range r, uint32_t pages) {
 }
 static struct scanout_interval *intervals;
 static struct scanout_interval boot_framebuffer;
+static uint64_t interval_serial;
 
 static bool compatible(const struct scanout_interval *a, const struct scanout_interval *b) {
     bool separate = a->aperture + a->aperture_bytes <= b->aperture ||
@@ -22,10 +23,11 @@ static bool register_interval(struct scanout_interval *node, uint64_t mmio, uint
                               const void *driver, uint32_t address_pages) {
     if (!node || !mmio || !aperture || !bytes || bytes > SCANOUT_SPACE_PAGES * 4096ull ||
         ((mmio | aperture | bytes | fence_end) & 4095) || aperture > UINT64_MAX - bytes ||
-        !fence_end || fence_end > bytes ||
+        !fence_end || fence_end > bytes || interval_serial == UINT64_MAX ||
         !range_valid(pages, address_pages)) return false;
     struct scanout_interval candidate = {.mmio=mmio, .aperture=aperture, .aperture_bytes=bytes,
-        .fence_end=fence_end, .pages=pages, .firmware=firmware, .driver=driver, .lender=lender};
+        .fence_end=fence_end, .pages=pages, .address_pages=address_pages,
+        .firmware=firmware, .driver=driver, .lender=lender};
     if (boot_framebuffer.mmio && !compatible(&candidate, &boot_framebuffer)) return false;
     bool found = !lender;
     for (struct scanout_interval *held = intervals; held; held = held->next) {
@@ -34,12 +36,14 @@ static bool register_interval(struct scanout_interval *node, uint64_t mmio, uint
             bool owner = driver ? held->driver == driver && !held->firmware && !held->lender : held->firmware;
             if (!owner || held->mmio != mmio || held->aperture != aperture ||
                 held->aperture_bytes != bytes || held->fence_end != fence_end ||
+                held->address_pages != address_pages ||
                 pages.first < held->pages.first ||
                 pages.first + pages.pages > held->pages.first + held->pages.pages) return false;
             found = true;
         } else if (!compatible(&candidate, held)) return false;
     }
     if (!found) return false;
+    candidate.serial = ++interval_serial;
     *node = candidate;
     /* Only child leases participate in the releasable list. */
     if (node != &boot_framebuffer) {
@@ -70,16 +74,29 @@ bool scanout_interval_claim(struct scanout_interval *node, uint64_t mmio, uint64
            register_interval(node, mmio, aperture, bytes, fence_end, pages, NULL, false, NULL, (uint32_t)(bytes / 4096));
 }
 
-/* The GGTT can address command memory outside the CPU aperture. Keep the
- * physical BAR identity unchanged so all clients share the interval list. */
-bool scanout_interval_claim_gpu_only(struct scanout_interval *node, uint64_t mmio, uint64_t aperture,
+/* Keep the physical BAR identity unchanged so all clients share the same
+ * registry even when a command address has no CPU aperture alias. */
+static bool claim_gpu_only(struct scanout_interval *node, const void *driver, uint64_t mmio, uint64_t aperture,
                                      uint64_t bytes, uint64_t fence_end, uint64_t ggtt_bytes,
                                      struct scanout_space_range pages) {
     if (!scanout_interval_boot_framebuffer_matches(mmio, aperture, bytes, fence_end) ||
         !ggtt_bytes || ggtt_bytes > 0x800000 || (ggtt_bytes & 4095) || pages.first < bytes / 4096)
         return false;
-    return register_interval(node, mmio, aperture, bytes, fence_end, pages, NULL, false, NULL,
+    return register_interval(node, mmio, aperture, bytes, fence_end, pages, NULL, false, driver,
                              (uint32_t)(ggtt_bytes / sizeof(uint64_t)));
+}
+
+bool scanout_interval_claim_gpu_only(struct scanout_interval *node, uint64_t mmio, uint64_t aperture,
+                                     uint64_t bytes, uint64_t fence_end, uint64_t ggtt_bytes,
+                                     struct scanout_space_range pages) {
+    return claim_gpu_only(node, NULL, mmio, aperture, bytes, fence_end, ggtt_bytes, pages);
+}
+
+bool scanout_interval_claim_driver_gpu_only(struct scanout_interval *node, const void *driver,
+                                            uint64_t mmio, uint64_t aperture, uint64_t bytes,
+                                            uint64_t fence_end, uint64_t ggtt_bytes,
+                                            struct scanout_space_range pages) {
+    return driver && claim_gpu_only(node, driver, mmio, aperture, bytes, fence_end, ggtt_bytes, pages);
 }
 
 bool scanout_interval_import_firmware(struct scanout_interval *node, uint64_t mmio, uint64_t aperture,
@@ -106,7 +123,7 @@ bool scanout_interval_claim_driver(struct scanout_interval *node, const void *dr
 bool scanout_interval_borrow_driver(struct scanout_interval *node, const struct scanout_interval *owner,
                                     const void *driver, struct scanout_space_range pages) {
     return owner && driver && register_interval(node, owner->mmio, owner->aperture, owner->aperture_bytes,
-        owner->fence_end, pages, owner, false, driver, (uint32_t)(owner->aperture_bytes / 4096));
+        owner->fence_end, pages, owner, false, driver, owner->address_pages);
 }
 
 bool scanout_interval_held(const struct scanout_interval *node,uint64_t mmio,uint64_t aperture,
@@ -115,6 +132,27 @@ bool scanout_interval_held(const struct scanout_interval *node,uint64_t mmio,uin
         if (held == node)
             return held->mmio == mmio && held->aperture == aperture && held->aperture_bytes == bytes &&
                    held->fence_end == fence_end && held->pages.first == pages.first && held->pages.pages == pages.pages;
+    return false;
+}
+
+bool scanout_interval_driver_gpu_loan_held(const struct scanout_interval *loan, const void *driver,
+                                           uint64_t serial) {
+    if (!loan || !driver || !serial || loan->serial != serial || loan->driver != driver ||
+        loan->firmware || !loan->lender || !range_valid(loan->pages, loan->address_pages) ||
+        loan->pages.first < loan->aperture_bytes / 4096 ||
+        !scanout_interval_held(loan, loan->mmio, loan->aperture, loan->aperture_bytes,
+                                 loan->fence_end, loan->pages)) return false;
+    const struct scanout_interval *owner = loan->lender;
+    for (const struct scanout_interval *held = intervals; held; held = held->next) {
+        if (held != owner) continue;
+        return !held->lender && !held->firmware && held->driver == driver &&
+               held->mmio == loan->mmio && held->aperture == loan->aperture &&
+               held->aperture_bytes == loan->aperture_bytes && held->fence_end == loan->fence_end &&
+               held->address_pages == loan->address_pages &&
+               range_valid(held->pages, held->address_pages) &&
+               held->pages.first <= loan->pages.first &&
+               loan->pages.first + loan->pages.pages <= held->pages.first + held->pages.pages;
+    }
     return false;
 }
 

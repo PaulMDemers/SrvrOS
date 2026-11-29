@@ -11,6 +11,7 @@ void display_access_leave(void);
 bool display_access_allowed(void);
 bool display_access_acquire(uint64_t owner,struct display_access_token *);
 bool display_access_held(const struct display_access_token *);
+bool display_access_pinned(const struct display_access_token *);
 bool display_access_pin(const struct display_access_token *);
 bool display_access_unpin(const struct display_access_token *);
 /* Dirty/uncertain retirement stays blocked until machine reset. Wrong tokens

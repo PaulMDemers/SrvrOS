@@ -18,11 +18,24 @@ struct bdw_blitter_image {
     volatile uint32_t *global;
     volatile struct bdw_private_vm_image *vm;
     uint64_t physical, epoch, descriptor;
+    const struct scanout_interval *boot_loan;
+    const void *boot_driver;
+    uint64_t loan_serial;
+    struct display_access_token boot_display;
 };
 bool intel_bdw_blitter_prepare(struct bdw_blitter_image *,const struct intel_bdw_bcs_context_config *,
                               volatile uint32_t *global,volatile struct bdw_private_vm_image *,
                               uint64_t physical,uint64_t epoch);
 bool intel_bdw_blitter_verify(const struct bdw_blitter_image *);
+/* Prepare a CPU image for an original driver loan outside the CPU aperture.
+ * Supply that loan's serial as the marker nonce and the separate reset epoch.
+ * The existing aperture publisher cannot use this image. This call performs
+ * no GGTT store or submission and obtains no hardware rights. */
+bool intel_bdw_blitter_prepare_boot(struct bdw_blitter_image *,const struct intel_bdw_bcs_context_config *,
+                                   volatile uint32_t *global,volatile struct bdw_private_vm_image *,
+                                   uint64_t physical,uint64_t epoch,
+                                   const struct scanout_interval *loan,const void *driver,
+                                   const struct display_access_token *display);
 
 /* One BCS engine. The warm path adopts an initialized queue. held() revalidates exclusive
  * submission, the pinned UC BCS register page at BAR0+0x22000, forcewake,

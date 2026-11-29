@@ -7462,6 +7462,7 @@ build/tests/intel-bdw-blitter$(HOST_EXE): tools/test_intel_bdw_blitter.c $(BDW_B
 .PHONY: test-intel-bdw-blitter
 test-intel-bdw-blitter: build/tests/intel-bdw-blitter$(HOST_EXE)
 	$<
+	$< boot-command-image
 	$< warm-lost-completion
 	$< cold-init-fault
 	$< cold-rollback-fault

@@ -32,4 +32,8 @@ bool intel_bdw_private_vm_verify(volatile const struct bdw_private_vm_image *, u
 /* First submission maps only its read-only command page and writable BCS result. */
 bool intel_bdw_marker_vm_build(volatile struct bdw_private_vm_image *, uint64_t dma_base, uint64_t epoch);
 bool intel_bdw_marker_vm_verify(volatile const struct bdw_private_vm_image *, uint64_t dma_base, uint64_t epoch);
+/* Check the two cache lines and untouched result padding for this epoch.
+ * The submission owner must separately show a zero result before triggering
+ * the command and fresh, matching context-status events after it. */
+bool intel_bdw_marker_result_matches(volatile const struct bdw_private_vm_image *, uint64_t epoch);
 #endif

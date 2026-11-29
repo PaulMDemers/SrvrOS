@@ -695,8 +695,93 @@ static void run_transfer(enum mapping_case which)
     }
 }
 
+static void boot_command_image(void)
+{
+    const uint64_t mmio=0xc0000000, aperture=0xb0000000, aperture_bytes=1ull<<28;
+    const uint64_t fence=0x2200000, ggtt_bytes=0x800000;
+    const uint64_t epoch=0x123456789abc;
+    struct scanout_space_range range={65536,BDW_BLITTER_GLOBAL_PAGES};
+    struct scanout_interval owner={0}, loan={0}, competitor={0};
+    struct display_access_token display={0};
+    const char driver=0, peer=0;
+    assert(display_access_acquire(0x424f4f54,&display) && display_access_pin(&display));
+    assert(scanout_interval_protect_boot_framebuffer(mmio,aperture,aperture_bytes,fence));
+    assert(!scanout_interval_claim_driver(&owner,&driver,mmio,aperture,aperture_bytes,fence,range));
+    assert(!scanout_interval_claim_driver_gpu_only(&owner,&driver,mmio,aperture,aperture_bytes,fence,0x80000,range));
+    assert(scanout_interval_claim_driver_gpu_only(&owner,&driver,mmio,aperture,aperture_bytes,fence,ggtt_bytes,range));
+    assert(!scanout_interval_claim_gpu_only(&competitor,mmio,aperture,aperture_bytes,fence,ggtt_bytes,range));
+    assert(!scanout_interval_borrow_driver(&loan,&owner,&peer,range));
+    struct scanout_interval copied_owner=owner;
+    assert(!scanout_interval_borrow_driver(&loan,&copied_owner,&driver,range));
+    assert(scanout_interval_borrow_driver(&loan,&owner,&driver,range));
+    struct scanout_interval copied_loan=loan;
+    assert(!scanout_interval_driver_gpu_loan_held(&copied_loan,&driver,loan.serial));
+    scanout_interval_release(&owner);
+    assert(scanout_interval_driver_gpu_loan_held(&loan,&driver,loan.serial));
+    assert(!display_access_release(&display,true));
+
+    const uint64_t gpu=(uint64_t)range.first*4096;
+    struct intel_bdw_bcs_context_config c={.ring_gpu=gpu,.context_gpu=gpu+4096,
+        .completion_gpu=gpu+3*4096,.aperture_bytes=aperture_bytes,.fence_end=fence,
+        .nonce=loan.serial,.context_id=23,.vendor=0x8086,.device=0x1626};
+    struct bdw_blitter_image boot={0};
+    assert(!intel_bdw_blitter_prepare(&boot,&c,ram.global,&ram.vm,BASE,epoch));
+    assert(!intel_bdw_blitter_prepare_boot(&boot,&c,ram.global,&ram.vm,BASE,epoch,&copied_loan,&driver,&display));
+    assert(!intel_bdw_blitter_prepare_boot(&boot,&c,ram.global,&ram.vm,BASE,epoch,&loan,&peer,&display));
+    assert(intel_bdw_blitter_prepare_boot(&boot,&c,ram.global,&ram.vm,BASE,epoch,&loan,&driver,&display));
+    assert(intel_bdw_blitter_verify(&boot));
+    assert(display_access_unpin(&display) && !intel_bdw_blitter_verify(&boot));
+    assert(display_access_pin(&display) && intel_bdw_blitter_verify(&boot));
+    assert(boot.config.aperture_bytes==aperture_bytes && (boot.descriptor&0xfffff000u)==c.context_gpu);
+    assert(ram.global[2048+9]==gpu);
+    assert(!intel_bdw_marker_result_matches(&ram.vm,boot.config.nonce));
+    uint32_t *result=ram.vm.result[BDW_BARRIER_BCS];
+    const uint32_t *packet=ram.vm.commands+BDW_PRIVATE_MARKER_BATCH/4;
+    result[0]=packet[3]; result[1]=packet[4];
+    assert(!intel_bdw_marker_result_matches(&ram.vm,boot.config.nonce));
+    const unsigned marker=BDW_QUEUE_DRAIN/4;
+    result[marker]=packet[8]; result[marker+1]=packet[9];
+    assert(intel_bdw_marker_result_matches(&ram.vm,boot.config.nonce));
+    assert(!intel_bdw_marker_result_matches(&ram.vm,boot.config.nonce-1));
+    result[1023]=1;
+    assert(!intel_bdw_marker_result_matches(&ram.vm,boot.config.nonce));
+    scanout_interval_release(&loan);
+    assert(!intel_bdw_blitter_verify(&boot));
+    assert(scanout_interval_borrow_driver(&loan,&owner,&driver,range));
+    assert(loan.serial!=boot.loan_serial && !intel_bdw_blitter_verify(&boot));
+    struct bdw_blitter_image retry={0};
+    assert(!intel_bdw_blitter_prepare_boot(&retry,&c,ram.global,&ram.vm,BASE,epoch,&loan,&driver,&display));
+    c.nonce=loan.serial;
+    const uint32_t stale[4]={result[0],result[1],result[marker],result[marker+1]};
+    assert(intel_bdw_blitter_prepare_boot(&retry,&c,ram.global,&ram.vm,BASE,epoch,&loan,&driver,&display));
+    assert(intel_bdw_blitter_verify(&retry));
+    result[0]=stale[0]; result[1]=stale[1]; result[marker]=stale[2]; result[marker+1]=stale[3];
+    assert(!intel_bdw_marker_result_matches(&ram.vm,retry.config.nonce));
+    scanout_interval_release(&loan);
+    scanout_interval_release(&owner);
+
+    range.first=(1u<<17)-BDW_BLITTER_GLOBAL_PAGES+1;
+    assert(scanout_interval_claim_driver_gpu_only(&owner,&driver,mmio,aperture,aperture_bytes,fence,ggtt_bytes,range));
+    assert(scanout_interval_borrow_driver(&loan,&owner,&driver,range));
+    c.ring_gpu=(uint64_t)range.first*4096;
+    c.context_gpu=c.ring_gpu+4096;
+    c.completion_gpu=c.ring_gpu+3*4096;
+    c.nonce=loan.serial;
+    boot=(struct bdw_blitter_image){0};
+    assert(!intel_bdw_blitter_prepare_boot(&boot,&c,ram.global,&ram.vm,BASE,epoch,&loan,&driver,&display));
+    scanout_interval_release(&loan);
+    scanout_interval_release(&owner);
+    assert(display_access_held(&display) && display_access_unpin(&display) && display_access_release(&display,true));
+    assert(scanout_interval_boot_framebuffer_matches(mmio,aperture,aperture_bytes,fence));
+}
+
 int main(int argc,char **argv)
 {
+    if (argc==2 && !strcmp(argv[1],"boot-command-image")) {
+        boot_command_image();
+        puts("PASS boot-command-image");
+        return 0;
+    }
     const char *const traffic_failures[]={"missing-engine-ack","early-l3","missing-l3","widi-escapes",
                                          "changed-traffic-epoch","moving-scanout","missing-rollback-ack",
                                          "air-reset-reasons","partial-gam-go","unowned-widi-clock","wireless-audio-reopens","uncertain-release",

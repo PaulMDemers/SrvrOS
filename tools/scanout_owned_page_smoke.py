@@ -51,6 +51,7 @@ def main():
     args = parser.parse_args()
     program = 'blitter' if args.blitter else 'ownedpage'
     cases = [('', 'PASS Broadwell blitter driver (30 cases)'),
+             ('boot-command-image', 'PASS boot-command-image'),
              ('warm-lost-completion', 'PASS warm mapping retains lost completion'),
              ('cold-init-fault', 'PASS cold initialization retains selected status page'),
              ('cold-rollback-fault', 'PASS cold rollback retains changed reset epoch')] if args.blitter else [
