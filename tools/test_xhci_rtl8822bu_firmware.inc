@@ -34,7 +34,7 @@ enum bu_firmware_fault {
 };
 
 #ifdef SRVROS_RTL8188CU_IP_TEST
-static bool bu_station_ip_fixture,bu_station_ip_no_offer,bu_station_ip_stall;
+static bool bu_station_ip_fixture,bu_station_ip_no_offer,bu_station_ip_stall,bu_station_ip_backlog;
 static void bu_test_ip_tx(const uint8_t *,size_t);
 static void bu_test_ip_rx(void);
 static void bu_test_ip_out_event(uint64_t pointer);
@@ -58,6 +58,7 @@ static struct {
     unsigned rf_grant_writes,rf_scan_enables;
     uint32_t rf_grant;
     unsigned station_posts,eapol_stop,auth_device_logs,auth_stop_logs;
+    bool backlog_injected;
     enum bu_station_cut cut;
     unsigned cut_logs;
     unsigned trace_logs,trace_reads;
@@ -763,7 +764,7 @@ static void bu_model_station_receive(unsigned kind,unsigned ahead) {
     context_write32(rx->device->output_context,BU_RX_DCI,2,(uint32_t)bu_model.rx_cursor);
     unsigned index=xhci.event_dequeue+ahead;
     bool cycle=xhci.event_cycle;
-    if(index==XHCI_EVENT_TRB_COUNT){index=0;cycle=!cycle;}
+    if(index>=XHCI_EVENT_TRB_COUNT){index-=XHCI_EVENT_TRB_COUNT;cycle=!cycle;}
     xhci.event_ring[index]=(struct xhci_trb){.parameter_low=(uint32_t)pointer,
         .parameter_high=pointer>>32,.status=(13u<<24)|(BU_RX_BYTES-(unsigned)actual),
         .control=(32u<<10)|(4u<<24)|(BU_RX_DCI<<16)|cycle};
@@ -888,7 +889,22 @@ static void bu_model_mmio(uint64_t offset,uint32_t value) {
     }
     else if(offset==xhci.db_base+16 && value==BU_RX_DCI)bu_model_receive();
     else if(offset==xhci.db_base+16 && value==1)bu_model_control();
-    else rtl8822bu_probe_model(offset,value);
+    else {
+        rtl8822bu_probe_model(offset,value);
+#ifdef SRVROS_RTL8188CU_IP_TEST
+        if(bu_station_ip_backlog && offset==xhci.db_base+4 && value==1 &&
+           bu_model.station_posts==1 && !bu_model.backlog_injected) {
+            struct bu_rx *rx=bu_rx_owner;
+            assert(rx->posted-rx->completed==4 && rx->completed-rx->consumed==1);
+            struct xhci_trb hub=xhci.event_ring[xhci.event_dequeue];
+            unsigned index=xhci.event_dequeue+4;
+            if(index>=XHCI_EVENT_TRB_COUNT){index-=XHCI_EVENT_TRB_COUNT;hub.control^=1;}
+            xhci.event_ring[index]=hub;
+            for(unsigned i=0;i<4;i++)bu_model_station_receive(0,i);
+            bu_model.backlog_injected=true;
+        }
+#endif
+    }
 }
 
 static bool bu_model_delay(uint64_t us) {

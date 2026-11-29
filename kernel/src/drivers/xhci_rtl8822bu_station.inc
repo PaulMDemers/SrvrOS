@@ -67,8 +67,9 @@ static void bu_station_trace_auth(struct bu_upload *up) {
 
 static bool bu_station_prime_rx(struct bu_rx *rx) {
     if(rx->failed || bu_rx_owner!=rx)return false;
-    /* The station has yet to send Auth. Reclaim completed receive buffers. */
+    /* This caller starts a new receive window. Drop the completed backlog. */
     rx->consumed=rx->completed;
+    rx->frame_offset=0;
     bu_rx_fill(rx);
     return rx->posted-rx->completed==BU_RX_DEPTH;
 }
@@ -179,9 +180,22 @@ static bool bu_station_send(struct bu_upload *up,struct bu_rx *rx,enum rtl_cu_st
     }
     if(type==RTL_CU_AUTH && !bu_station_prime_rx(rx))return false;
     if(bu_rx_preserved_station(rx)) {
-        if(rx->failed)return false;
+        if(rx->failed || bu_rx_owner!=rx)return false;
         bu_rx_fill(rx);
         unsigned pending=rx->posted-rx->completed;
+        unsigned held=rx->completed-rx->consumed;
+        unsigned needed=BU_RX_DEPTH-pending;
+        if(needed && held>=needed && BU_STA_TDS-rx->posted>=needed) {
+            /* The previous phase has consumed its reply. Retire only enough
+             * pre-submit completions to make room for the next reply. */
+            rx->consumed+=needed;
+            rx->frame_offset=0;
+            bu_rx_fill(rx);
+            unsigned before=pending;
+            pending=rx->posted-rx->completed;
+            console_printf("rtl8822bu-rx-reclaim: frame=%u pending_before=%u held=%u recycled=%u pending_after=%u\n",
+                (uint64_t)type,(uint64_t)before,(uint64_t)held,(uint64_t)needed,(uint64_t)pending);
+        }
         console_printf("rtl8822bu-station-depth: frame=%u pending=%u held=%u\n",
             (uint64_t)type,(uint64_t)pending,(uint64_t)(rx->completed-rx->consumed));
         if(pending!=BU_RX_DEPTH)return false;

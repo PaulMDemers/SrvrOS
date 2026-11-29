@@ -1501,11 +1501,13 @@ static void connection_dhcp_receipt(unsigned fault){
 #endif
 int STACK5_TEST_MAIN(int argc,char **argv){
 #ifdef SRVROS_RTL8188CU_IP_TEST
- if(argc==4 && (!strcmp(argv[1],"--rtl8822bu-ip") || !strcmp(argv[1],"--rtl8822bu-ip-no-offer") ||
+ if(argc==4 && (!strcmp(argv[1],"--rtl8822bu-ip") || !strcmp(argv[1],"--rtl8822bu-ip-backlog") ||
+                !strcmp(argv[1],"--rtl8822bu-ip-no-offer") ||
                 !strcmp(argv[1],"--rtl8822bu-ip-stall"))){
   bu_station_ip_fixture=true;
   bu_station_ip_no_offer=!strcmp(argv[1],"--rtl8822bu-ip-no-offer");
   bu_station_ip_stall=!strcmp(argv[1],"--rtl8822bu-ip-stall");
+  bu_station_ip_backlog=!strcmp(argv[1],"--rtl8822bu-ip-backlog");
   if(bu_station_ip_no_offer)ap.case_id=56;
   assert(stack5_peer_generation(1));
   test_rtl8822bu_firmware(argv[2],argv[3],true);
@@ -1520,6 +1522,10 @@ int STACK5_TEST_MAIN(int argc,char **argv){
    assert(bu_ip.finished && bu_ip.drained && bu_ip.dhcp && bu_ip.dns && bu_ip.http==204 &&
           bu_ip.posted==bu_ip.completed && bu_ip.received && ap.dhcp==2 && ap.tcp && ap.closed);
    puts("rtl8822bu: PASS native xHCI CCMP and real DHCP, DNS, HTTP 204 and teardown");
+   if(bu_station_ip_backlog) {
+    assert(bu_model.backlog_injected);
+    puts("rtl8822bu: PASS Auth backlog recovery with four queued receives through HTTP");
+   }
   }
   return 0;
  }
