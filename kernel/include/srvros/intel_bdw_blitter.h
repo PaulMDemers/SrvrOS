@@ -29,8 +29,7 @@ bool intel_bdw_blitter_prepare(struct bdw_blitter_image *,const struct intel_bdw
 bool intel_bdw_blitter_verify(const struct bdw_blitter_image *);
 /* Prepare a CPU image for an original driver loan outside the CPU aperture.
  * Supply that loan's serial as the marker nonce and the separate reset epoch.
- * The existing aperture publisher cannot use this image. This call performs
- * no GGTT store or submission and obtains no hardware rights. */
+ * This performs no GGTT store or submission and obtains no hardware rights. */
 bool intel_bdw_blitter_prepare_boot(struct bdw_blitter_image *,const struct intel_bdw_bcs_context_config *,
                                    volatile uint32_t *global,volatile struct bdw_private_vm_image *,
                                    uint64_t physical,uint64_t epoch,
@@ -100,6 +99,12 @@ struct bdw_blitter_window {
     const struct scanout_transfer_manifest *handoff;
     struct scanout_transfer_io provider;
     struct scanout_space_pool *spaces;
+    /* Required for a graphics-only transfer, which has no BAR2 alias. The
+     * live hardware owner must establish translation visibility/retirement
+     * for the exact GGTT entries after the ordered invalidate. The posting
+     * read and unchanged PTE contents alone cannot supply that evidence. */
+    bool (*translations_retired)(void *,const struct bdw_blitter_window *,
+                                const struct scanout_transfer *,const struct intel_ggtt_invalidate *,bool restoring);
 };
 struct bdw_blitter_mapping {
     struct bdw_command_hold traffic;

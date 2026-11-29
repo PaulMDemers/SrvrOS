@@ -1486,6 +1486,26 @@ the final completion callback and keep the mapping and display pinned.
 The live hardware grant remains open, so Ubuntu stayed up at 1% volume
 and no new USB session was created.
 
+The seven-slot publication follow-up starts at `c1da33c96`, with main
+`b062ba18`, Air6,1 `3e38dbb04` and Pro11,2 network work `44a6515a1`
+reviewed. Scope is the Broadwell graphics-only transfer, existing blitter
+queue and rollback, and the exact pre-reopen native census. The trial
+depends on a live range grant, continuing requester exclusion and hardware
+translation retirement. Preserve the original Pipe A backing throughout.
+
+The new publisher binds slots 65536–65542 without a BAR2 mapping and
+checks the posted invalidation, seven absolute PTEs and independent
+translation evidence before BCS submission. It keeps the original display
+pin through the nonce-bound marker, context completion and a second reset
+that detaches the hardware status writer. It restores the seven original
+words and checks translation retirement before returning the child loan.
+All 59 Q35 cases passed, including stale translations during installation
+and rollback and a missing marker after the queue advances. Each fault keeps
+the exposed storage pinned. The native flash-drive collector can now decode
+the exact read-only PTE census before and after PCI reopening. The Air
+still needs a live provider for the range and translation evidence. The
+automated native marker trial remains unarmed, with Ubuntu at 1% volume.
+
 Release `7508b67b55c47747` returned to GRUB on the Air. The offline USB
 check passed and found zero new sessions. The same release failed to reach
 SrvrOS in OVMF using this Air's installed Ubuntu shim and GRUB. The repaired

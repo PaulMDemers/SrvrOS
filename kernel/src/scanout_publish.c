@@ -11,7 +11,8 @@ static bool range_valid(uint64_t owner,const struct scanout_space *s,const struc
        (s->state!=SPACE_ACTIVE && (active || s->state!=SPACE_CLOSING)))return false;
     const struct scanout_space_entry *e=&s->leases[r->slot];
     return e->use==use && e->serial==r->serial && e->first==r->first && e->pages==r->pages &&
-           pages==r->pages && r->first<s->pages && r->pages<=s->pages-r->first;
+           pages==r->pages && r->first>=s->base && r->first-s->base<s->pages &&
+           r->pages<=s->pages-(r->first-s->base);
 }
 static bool range_live(const struct scanout_publication *p,unsigned use,bool active) {
     return range_valid(p->owner,p->space,&p->range,p->pages,use,active);

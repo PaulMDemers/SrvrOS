@@ -225,7 +225,7 @@ static bool retire(struct bdw_blitter_request *r)
 
 static bool device_ready(const struct bdw_blitter_device *d,const struct bdw_blitter_image *image)
 {
-    if (!d || !image || image->boot_loan || !d->owner || !d->registers || ((uintptr_t)d->registers & (PAGE-1)) ||
+    if (!d || !image || (image->boot_loan && !d->reset) || !d->owner || !d->registers || ((uintptr_t)d->registers & (PAGE-1)) ||
         !d->mmio || (d->mmio&(PAGE-1)) || !d->root || (d->root&(PAGE-1)) || !d->outer ||
         d->gt<d->outer || d->hda<d->outer || d->prepare<d->gt || d->prepare<d->hda ||
         !d->held || !d->now || !d->held(d->owner,image) || !intel_bdw_blitter_verify(image) ||
@@ -273,7 +273,8 @@ static bool run_request(struct bdw_blitter_request *r,const struct bdw_blitter_i
         .context_physical=image->physical+PAGE,.completion_gpu=c->completion_gpu,
         .completion_physical=image->physical+3*PAGE,.aperture_bytes=c->aperture_bytes,.fence_begin=c->fence_begin,
         .fence_end=c->fence_end,.prepare=device->prepare,.gt=device->gt,.hda=device->hda,.outer=device->outer,
-        .admitted_at=clock_now(r),.vendor=c->vendor,.device=c->device,.tail=24};
+        .admitted_at=clock_now(r),.vendor=c->vendor,.device=c->device,.tail=24,
+        .graphics_end=image->boot_loan ? c->ring_gpu+BDW_BLITTER_GLOBAL_PAGES*PAGE : 0};
     struct bcs_submit_io io={r,port_proof,post,clock_now};
     bool issued=device->reset ? intel_bdw_bcs_submit_lent(&r->port,&r->source,io,device->port_owner)
                               : intel_bdw_bcs_submit_run(&r->port,&r->source,io);
@@ -310,6 +311,15 @@ static bool reset_owns_pages(const struct intel_bdw_gt_bootstrap *r,const struct
 {
     return r->binding.command_pages==t && r->binding.command_pages_epoch==t->epoch &&
            r->source->binding.command_pages==t && r->source->binding.command_pages_epoch==t->epoch;
+}
+
+static bool boot_transfer_matches(const struct bdw_blitter_image *image,const struct scanout_transfer *t)
+{
+    if (!image->boot_loan) return t->manifest.first<t->manifest.aperture_bytes/PAGE;
+    return image->boot_loan==&t->interval && t->manifest.pages==BDW_BLITTER_GLOBAL_PAGES &&
+           t->manifest.first==t->interval.pages.first && image->boot_display.owner==t->exclusion.owner &&
+           image->boot_display.epoch==t->exclusion.epoch && display_access_pinned(&image->boot_display) &&
+           scanout_interval_driver_gpu_loan_held(image->boot_loan,image->boot_driver,image->loan_serial);
 }
 
 static bool command_transfer_ready(const struct bdw_blitter_device *d,struct scanout_transfer *t,
@@ -352,10 +362,11 @@ static bool mapping_epoch_held(struct bdw_blitter_mapping *m)
 static bool window_held(void *ctx)
 {
     struct bdw_blitter_mapping *m=ctx;
-    return m->transfer->device_publication==&m->pages && command_port_held(&m->traffic,&m->device) &&
+    return m->transfer->device_publication==&m->pages && boot_transfer_matches(m->image,m->transfer) &&
+           command_port_held(&m->traffic,&m->device) &&
            scanout_transfer_check(m->transfer,&m->grant) && m->device.held(m->device.owner,m->image) &&
            m->window.held(m->window.owner,&m->window,m->transfer) && mapping_epoch_held(m) &&
-           intel_bdw_command_held(m);
+           intel_bdw_command_held(m) && (!m->image->boot_loan || boot_transfer_matches(m->image,m->transfer));
 }
 
 static bool read_entry(void *ctx,uint32_t index,uint64_t *value)
@@ -480,8 +491,18 @@ static bool complete_entries(void *ctx)
         .hda_begin=b?b->hda:m->device.hda,.outer_begin=b?b->outer:m->device.outer,
         .vendor=m->image->config.vendor,.device=m->image->config.device};
     struct intel_ggtt_invalidate_io io={m,invalidate_guard,invalidate_read,invalidate_write,mapping_clock};
-    return intel_ggtt_invalidate_run(&m->invalidation[restoring],s,io) &&
-        intel_bdw_widi_translations_empty(&m->traffic) && verify_translations(m,restoring);
+    const struct intel_ggtt_invalidate *done=&m->invalidation[restoring];
+    if (!intel_ggtt_invalidate_run(&m->invalidation[restoring],s,io) ||
+        !intel_bdw_widi_translations_empty(&m->traffic)) return false;
+    if (!m->image->boot_loan) return verify_translations(m,restoring);
+    if (!m->window.translations_retired(m->window.owner,&m->window,m->transfer,done,restoring)) return false;
+    const uint64_t *expected=restoring?m->pages.before:m->pages.after;
+    for (unsigned i=0;i<BDW_BLITTER_GLOBAL_PAGES;i++) {
+        uint64_t value;
+        if (!read_entry(m,m->range.first+i,&value) || value!=expected[i]) return false;
+        ++m->verified_pages[restoring];
+    }
+    return window_held(m);
 }
 
 static bool readers_done(void *ctx)
@@ -522,14 +543,22 @@ static bool map_with_port(struct bdw_blitter_mapping *m,const struct bdw_blitter
     if (!m || m->range.object || m->pages.object || !t || !grant ||
         t->device_publication || !device || !device->held || !image ||
         !window || !window->pte || ((uintptr_t)window->pte&(PAGE-1)) || !window->owner ||
-        !window->held || !window->readers_retired || !window->invalidate_page || !window->aperture_pages ||
-        (((uintptr_t)window->invalidate_page | (uintptr_t)window->aperture_pages) & (PAGE-1)) ||
-        (uintptr_t)window->aperture_pages>UINTPTR_MAX-BDW_BLITTER_GLOBAL_PAGES*PAGE ||
+        !window->held || !window->readers_retired || !window->invalidate_page ||
+        ((uintptr_t)window->invalidate_page&(PAGE-1)) ||
         (t->manifest.first&511u)>512-BDW_BLITTER_GLOBAL_PAGES ||
-        image->epoch!=grant->epoch || t->manifest.mmio!=device->mmio || !device_ready(device,image) ||
+        t->manifest.mmio!=device->mmio || !device_ready(device,image) ||
         (uint64_t)t->manifest.first*PAGE!=image->config.ring_gpu ||
         t->manifest.pages<BDW_BLITTER_GLOBAL_PAGES || t->manifest.aperture_bytes!=image->config.aperture_bytes ||
-        t->manifest.fence_begin!=image->config.fence_begin || t->manifest.fence_end!=image->config.fence_end) return false;
+        t->manifest.fence_begin!=image->config.fence_begin || t->manifest.fence_end!=image->config.fence_end ||
+        !boot_transfer_matches(image,t)) return false;
+    if (image->boot_loan) {
+        if (image->epoch!=device->post_reset->engine_epoch || !window->translations_retired ||
+            window->aperture_pages || window->aperture_physical) return false;
+    } else if (image->epoch!=grant->epoch || !window->aperture_pages ||
+               ((uintptr_t)window->aperture_pages&(PAGE-1)) ||
+               (uintptr_t)window->aperture_pages>UINTPTR_MAX-BDW_BLITTER_GLOBAL_PAGES*PAGE ||
+               t->manifest.aperture>UINT64_MAX-image->config.aperture_bytes ||
+               window->aperture_physical!=t->manifest.aperture+image->config.ring_gpu) return false;
     uint64_t offset=0x800000ull+(t->manifest.first/512ull)*PAGE;
     if (m->traffic.transfer!=t || m->traffic.phase!=BDW_CMD_BLOCKED ||
         m->traffic.routes.root!=device->root ||
@@ -537,8 +566,6 @@ static bool map_with_port(struct bdw_blitter_mapping *m,const struct bdw_blitter
         m->traffic.grant.epoch!=grant->epoch || !intel_bdw_command_held(m) ||
         window->mmio_bytes<offset+PAGE || device->mmio>UINT64_MAX-window->mmio_bytes ||
         window->invalidate_physical!=device->mmio+(INTEL_GGTT_INVALIDATE_REGISTER & ~(PAGE-1)) ||
-        t->manifest.aperture>UINT64_MAX-image->config.aperture_bytes ||
-        window->aperture_physical!=t->manifest.aperture+image->config.ring_gpu ||
         window->physical!=t->manifest.mmio+offset ||
         !command_transfer_ready(device,t,grant,window) || !window->held(window->owner,window,t)) return false;
     struct scanout_publish_io io={m,window_held,read_entry,exchange_entry,complete_entries,readers_done,mapping_clock};
@@ -573,8 +600,9 @@ static bool map_with_port(struct bdw_blitter_mapping *m,const struct bdw_blitter
     if (!scanout_publish_prepare(&m->pages,&m->pool,t->owner,&t->space,&m->range,entries,
                                  BDW_BLITTER_GLOBAL_PAGES,&io,&m->publication) ||
         !window_held(m)) goto publication_failed;
-    for (unsigned i=0;i<BDW_BLITTER_GLOBAL_PAGES;i++)
-        m->inherited[i]=window->aperture_pages[i*PAGE_WORDS+PROBE_WORD];
+    if (!image->boot_loan)
+        for (unsigned i=0;i<BDW_BLITTER_GLOBAL_PAGES;i++)
+            m->inherited[i]=window->aperture_pages[i*PAGE_WORDS+PROBE_WORD];
     if (!window_held(m) || !scanout_publish_apply(&m->pages,&m->publication)) goto publication_failed;
     m->request.traffic=&m->traffic;
     if (m->verified_pages[0]!=BDW_BLITTER_GLOBAL_PAGES || !m->invalidation[0].complete ||

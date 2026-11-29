@@ -187,6 +187,7 @@ static bool ranges_valid(const struct scanout_space_range *r, uint32_t count, ui
 }
 static bool live(const struct scanout_space *s) {
     return s && s->object==s && s->epoch && s->owner && s->pages && s->pages <= SCANOUT_SPACE_PAGES &&
+           s->base <= UINT32_MAX - s->pages &&
            (s->state == SPACE_ACTIVE || s->state == SPACE_CLOSING || s->state == SPACE_FAULT);
 }
 static void mark(struct scanout_space *s, uint32_t first, uint32_t pages, bool free) {
@@ -218,20 +219,35 @@ bool scanout_space_open(struct scanout_space *s, struct scanout_space_pool *pool
     for (uint32_t i = 0; i < protected_count; i++) mark(s, guards[i].first, guards[i].pages, false);
     return true;
 }
+static bool originals_disjoint(struct scanout_space *s, struct scanout_space_pool *pool,
+                               uint32_t pages, const uint64_t *originals) {
+    if (!s || !pool || !originals) return false;
+    uintptr_t base = (uintptr_t)originals, space = (uintptr_t)s, epoch = (uintptr_t)pool;
+    uint64_t bytes = (uint64_t)pages * sizeof(*originals);
+    return !(base % _Alignof(uint64_t)) && bytes <= UINTPTR_MAX - base &&
+        space <= UINTPTR_MAX - sizeof(*s) && epoch <= UINTPTR_MAX - sizeof(*pool) &&
+        (base >= space + sizeof(*s) || space >= base + bytes) &&
+        (base >= epoch + sizeof(*pool) || epoch >= base + bytes);
+}
 bool scanout_space_open_transferred(struct scanout_space *s, struct scanout_space_pool *pool, uint64_t owner,
                                     uint32_t pages, struct scanout_space_range managed,
                                     struct scanout_space_range protected, const uint64_t *originals) {
-    if (!s || !pool || !originals || !range_valid(managed, pages) || !range_valid(protected, pages) ||
-        (managed.first < protected.first + protected.pages && protected.first < managed.first + managed.pages))
-        return false;
-    uintptr_t base = (uintptr_t)originals, space = (uintptr_t)s, epoch = (uintptr_t)pool;
-    uint64_t bytes = (uint64_t)managed.pages * sizeof(*originals);
-    if (base % _Alignof(uint64_t) || bytes > UINTPTR_MAX - base ||
-        space > UINTPTR_MAX - sizeof(*s) || epoch > UINTPTR_MAX - sizeof(*pool) ||
-        (base < space + sizeof(*s) && space < base + bytes) ||
-        (base < epoch + sizeof(*pool) && epoch < base + bytes))
-        return false;
+    if (!range_valid(managed, pages) || !range_valid(protected, pages) ||
+        (managed.first < protected.first + protected.pages && protected.first < managed.first + managed.pages) ||
+        !originals_disjoint(s, pool, managed.pages, originals)) return false;
     if (!scanout_space_open(s, pool, owner, pages, &managed, 1, &protected, 1)) return false;
+    s->originals = originals;
+    s->original_range = managed;
+    return true;
+}
+bool scanout_space_open_gpu_transferred(struct scanout_space *s, struct scanout_space_pool *pool,
+                                        uint64_t owner, struct scanout_space_range managed,
+                                        const uint64_t *originals) {
+    if (!managed.first || !managed.pages || managed.pages > UINT32_MAX - managed.first ||
+        !originals_disjoint(s, pool, managed.pages, originals)) return false;
+    const struct scanout_space_range local = {0, managed.pages};
+    if (!scanout_space_open(s, pool, owner, managed.pages, &local, 1, NULL, 0)) return false;
+    s->base = managed.first;
     s->originals = originals;
     s->original_range = managed;
     return true;
@@ -243,24 +259,26 @@ bool scanout_space_reserve(struct scanout_space *s, uint64_t owner, uint64_t epo
     uint32_t slot = 0;
     while (slot < SCANOUT_SPACE_LEASES && s->leases[slot].use) slot++;
     if (slot == SCANOUT_SPACE_LEASES) return false;
-    for (uint32_t first = 0; first <= s->pages - pages;) {
+    for (uint32_t first = (0u - s->base) & (align - 1); first <= s->pages - pages;) {
         uint32_t n = 0;
         while (n < pages && (s->available[(first + n) / 64] & (1ull << ((first + n) % 64)))) n++;
         if (n == pages) {
             mark(s, first, pages, false);
+            first += s->base;
             s->leases[slot] = (struct scanout_space_entry){++s->serial, first, pages, SPACE_RESERVED};
             *out = (struct scanout_space_token){s, s->epoch, s->serial, slot, first, pages};
             return true;
         }
         /* Everything up to the first occupied page cannot fit this request. */
-        first = (first + n + align) & ~(align - 1);
+        first += n + align - ((s->base + first + n) & (align - 1));
     }
     return false;
 }
 static struct scanout_space_entry *entry(struct scanout_space *s, const struct scanout_space_token *t) {
     if (!live(s) || !t || t->object != s || t->epoch != s->epoch || !t->serial || t->slot >= SCANOUT_SPACE_LEASES) return 0;
     struct scanout_space_entry *e = &s->leases[t->slot];
-    if (!e->use || e->serial != t->serial || e->first != t->first || e->pages != t->pages) return 0;
+    if (!e->use || e->serial != t->serial || e->first != t->first || e->pages != t->pages ||
+        e->first < s->base || !range_valid((struct scanout_space_range){e->first-s->base,e->pages},s->pages)) return 0;
     return e;
 }
 bool scanout_space_verify_original(struct scanout_space *s, const struct scanout_space_token *t,
@@ -299,7 +317,7 @@ bool scanout_space_quarantine(struct scanout_space *s, const struct scanout_spac
 bool scanout_space_release(struct scanout_space *s, const struct scanout_space_token *t) {
     struct scanout_space_entry *e = entry(s, t);
     if (!e || (e->use != SPACE_RESERVED && e->use != SPACE_RETIRED)) return false;
-    mark(s, e->first, e->pages, true);
+    mark(s, e->first - s->base, e->pages, true);
     e->use = SPACE_UNUSED;
     finish_close(s);
     return true;

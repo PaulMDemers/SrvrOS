@@ -203,8 +203,24 @@ static void gpu_only_interval(void) {
     ++pages.first;
     assert(!scanout_interval_claim_gpu_only(&other, mmio, aperture, bytes, fence, table, pages));
 }
+static void gpu_only_arena(void) {
+    reset();
+    const uint64_t originals[]={101,102,103,104,105,106,107};
+    const struct scanout_space_range upper={65537,7};
+    struct scanout_space_token range;
+    assert(scanout_space_open_gpu_transferred(&s,&pool,42,upper,originals));
+    assert(scanout_space_reserve(&s,42,s.epoch,4,4,&range) && range.first==65540);
+    assert(scanout_space_verify_original(&s,&range,3,107));
+    assert(scanout_space_expose(&s,&range));
+    assert(scanout_space_retire(&s,&range,SCANOUT_SPACE_RETIRE_ALL));
+    assert(scanout_space_release(&s,&range));
+    assert(scanout_space_reserve(&s,42,s.epoch,7,1,&range) && range.first==upper.first);
+    assert(scanout_space_release(&s,&range) && scanout_space_close(&s,42,s.epoch));
+}
+
 int main(void) {
     gpu_only_interval();
+    gpu_only_arena();
     no_authority_and_protected(); exposure_and_quarantine(); close_and_reuse(); limits(); oracle();
     puts("scanout-space: PASS protected full fence, unavailable gaps, epoch/serial reuse, exposure retirement, sticky quarantine and 50000-operation allocation oracle");
 }

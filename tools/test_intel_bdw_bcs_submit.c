@@ -104,7 +104,7 @@ static void setup(unsigned kind,unsigned at,unsigned field,unsigned domain) {
  source.object=&source;
  source.binding=(struct bcs_submit_binding){&owner,&m,&lifetime,&context,0x1000,9,1,0x000000010220101dull,
   0x2200000,0x1000000,0x2201000,0x1001000,0x2203000,0x1003000,0x10000000,0,0x2200000,
-  m.time,m.time,m.time,m.time,m.time,0x8086,0x1626,24};
+  m.time,m.time,m.time,m.time,m.time,0x8086,0x1626,24,0};
  uint64_t *origins[]={&source.binding.prepare,&source.binding.gt,&source.binding.hda,&source.binding.outer};
  const uint64_t caps[]={INTEL_DIAGNOSTIC_PREPARE_US,INTEL_DIAGNOSTIC_GT_TOTAL_US,INTEL_DIAGNOSTIC_HDA_US,INTEL_DIAGNOSTIC_OUTER_US};
  if(domain<4){*origins[domain]=m.time-caps[domain]+2000;for(unsigned i=domain+1;i<4;i++)*origins[i]=*origins[domain];m.limit=m.time+2000;}

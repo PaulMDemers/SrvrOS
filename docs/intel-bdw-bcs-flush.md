@@ -430,6 +430,24 @@ The aperture reads verify CPU-visible translations. The submitted blitter's
 completion and scratch values furnish the subsequent engine-side evidence.
 [Linux i915 Gen8 GGTT invalidation](https://code.googlesource.com/linux/torvalds/linux/%2B/f032c53bea6d2057c14553832d846be2f151cfb2/drivers/gpu/drm/i915/gt/intel_ggtt.c#202)
 
+The graphics-only path accepts the exact child of a sealed boot-driver
+range above the CPU aperture. The occupied-entry baseline, Pipe A pin and
+requester proof stay attached to that same transfer. This path uses the
+same GGTT publisher and queue, with no BAR2 alias. After the posting read,
+the device provider must prove translation visibility for installation and
+translation retirement for rollback. The driver reads all seven exact PTEs
+and checks the new blitter context events and nonce-bound result. It keeps
+the status-page writer pinned until a fresh reset and queue census detach
+it. Failure of either translation proof keeps the mapping and backing
+pinned even if the PTE words have already been restored.
+
+On the Air, the no-write native census can compare slots 65536–65542
+before and after PCI bus mastering reopens. This records matching or
+changed PTEs, temporary alias retirement and the live inherited display
+scope on USB. The census supplies no hardware grant. The native command
+trial still requires prior on-chip retirement, continued requester exclusion
+and a hardware translation proof for the same seven entries.
+
 Run `make test-intel-bdw-blitter`, `make smoke-intel-bdw-blitter` and
 `make test-intel-gt-flush` for the host, guest and reset-owner checks.
 On the Air running Ubuntu, build `build/tests/intel-bdw-engine-drain-host`

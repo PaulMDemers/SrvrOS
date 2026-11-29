@@ -696,7 +696,7 @@ static bool intel_display_test_bootstrap_expected(void) {
  if(!strcmp(bootstrap_mode,"pipe-writer") || !strcmp(bootstrap_mode,"boot-page-valid") ||
     !strcmp(bootstrap_mode,"driver-page-occupied") || !strcmp(bootstrap_mode,"driver-traffic-read") ||
     !strcmp(bootstrap_mode,"driver-traffic-vecs-ack") || !strcmp(bootstrap_mode,"driver-page-framebuffer") ||
-    !strcmp(bootstrap_mode,"driver-reopen-pte") ||
+    !strcmp(bootstrap_mode,"driver-reopen-pte") || !strcmp(bootstrap_mode,"boot-command-reopen-drift") ||
     !strcmp(bootstrap_mode,"driver-traffic-unowned-block"))return true;
  if(!strcmp(bootstrap_mode,"park-ack") || !strcmp(bootstrap_mode,"park-late-ack") ||
     !strcmp(bootstrap_mode,"park-rc1e") || !strcmp(bootstrap_mode,"park-rc1e-ack") ||
@@ -943,6 +943,7 @@ static bool intel_display_test_range_alias(struct vmm_alias_observation *out) {
  assert(bootstrap_parent() && range_pa && wake_irq && !display_access_allowed());
  *out=(struct vmm_alias_observation){1,1,3,0,0,1,1};
 #ifdef SRVROS_INTEL_GT_FLUSH
+ if(boot_gpu_commands.reading)return true;
  if(boot_driver_reopen.reading)return true;
  if(boot_page_preflight.sampling) {
   if(boot_driver_page.active ? (range_pa==0xc0820000 && bf("driver-page-alias",boot_driver_page.access.maps)) :
@@ -972,6 +973,11 @@ static bool intel_display_test_range_alias(struct vmm_alias_observation *out) {
 }
 static bool intel_display_test_range_map(uint64_t physical) {
 #ifdef SRVROS_INTEL_GT_FLUSH
+ if(boot_gpu_commands.reading) {
+  assert(boot_gpu_commands_live() && !range_pa && physical==0xc0880000 &&
+     gpu_command==(boot_gpu_commands.phase?7:3) && model_engine_ro==31 && host_widi_held);
+  range_pa=physical;return true;
+ }
  if(boot_driver_reopen.reading) {
   assert(boot_driver_reopen_live() && !range_pa && (physical==0xc0004000 || physical==0xc0008000 ||
          physical==0xc0820000 || physical==0xc0070000));
@@ -1083,6 +1089,7 @@ static bool intel_display_test_range_unmap(uint64_t *physical) {
 #endif
  assert(bootstrap_parent() && range_pa);
 #ifdef SRVROS_INTEL_GT_FLUSH
+ if(boot_gpu_commands.reading){*physical=range_pa;range_pa=0;return true;}
  if(boot_page_preflight.sampling) {
   if(boot_driver_page.active ? (range_pa==0xc0820000 && bf("driver-page-unmap",boot_driver_page.access.maps)) :
                               bf("boot-page-unmap",boot_page_preflight.access.maps))return false;
@@ -1122,6 +1129,12 @@ static void test_queue_handoff_word(unsigned e, unsigned i, uint32_t *word) {
 static bool intel_display_test_primary_read(uint32_t offset,uint32_t *out) {
  static const uint32_t reader_offsets[13]={0x180,0x19c,0x1ac,0x1b0,0x1bc,0x80,0x84,0xac,0x280,0x29c,0x2ac,0x2b0,0x2bc};
 #ifdef SRVROS_INTEL_GT_FLUSH
+ if(boot_gpu_commands.reading) {
+  assert(boot_gpu_commands_live() && boot_gpu_command_register(offset) && range_pa==0xc0880000);
+  *out=(offset&4u)?0:0x8c001001;
+  if(offset==BOOT_GPU_COMMAND_PTE+8 && boot_gpu_commands.phase && bf("boot-command-reopen-drift",1)) *out^=4096;
+  return true;
+ }
  if(boot_driver_reopen.reading) {
   assert(boot_driver_reopen_live() && gpu_command==7 && model_engine_ro==31 && host_widi_held);
   assert(range_pa==result.mmio_base+(offset&~4095u));

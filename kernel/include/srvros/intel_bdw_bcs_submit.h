@@ -25,6 +25,9 @@ struct bcs_submit_binding {
  uint64_t aperture_bytes,fence_begin,fence_end;
  uint64_t prepare,gt,hda,outer,admitted_at;
  uint32_t vendor,device,tail;
+ /* Zero for ordinary aperture placement. Only a separately admitted boot
+  * publisher can supply an exact graphics-only upper bound. */
+ uint64_t graphics_end;
 };
 struct bcs_submit_source {
  const struct bcs_submit_source *object;

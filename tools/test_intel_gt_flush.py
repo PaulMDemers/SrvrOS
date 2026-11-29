@@ -76,7 +76,7 @@ class FlushAcknowledgements(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'power policy bracket'):
             bootstrap_result(text.replace(current, current.replace('policy1=0xc5280000', 'policy1=0xc7280000')))
         legacy = re.sub(r' policy_samples=\d+ policy0=\w+ policy1=\w+', '', current.replace('v=3', 'v=1', 1))
-        old_text = re.sub(r'^intel-driver-range-(?:preflight|traffic|close|reopened):.*\n', '', text, flags=re.M)
+        old_text = re.sub(r'^intel-(?:driver-range-(?:preflight|traffic|close|reopened)|boot-command-range):.*\n', '', text, flags=re.M)
         old = bootstrap_result(old_text.replace(current, legacy))['flush']['boot_page_preflight']
         self.assertTrue(old['capture_complete'])
         self.assertNotIn('power_policy', old)
@@ -159,10 +159,26 @@ class FlushAcknowledgements(unittest.TestCase):
         packet = next(line for line in text.splitlines() if line.startswith('intel-driver-range-traffic:'))
         with self.assertRaisesRegex(ValueError, 'Driver range preflight'):
             bootstrap_result(text.replace(packet, ''))
-        old_text = re.sub(r'^intel-driver-range-(?:preflight|traffic|close|reopened):.*\n', '', text, flags=re.M)
+        old_text = re.sub(r'^intel-(?:driver-range-(?:preflight|traffic|close|reopened)|boot-command-range):.*\n', '', text, flags=re.M)
         old_text = old_text.replace('intel-boot-page-preflight: v=3 ', 'intel-boot-page-preflight: v=2 ')
         legacy = bootstrap_result(old_text)['flush']['boot_page_preflight']
         self.assertNotIn('driver_range', legacy)
+
+    def test_boot_command_range_census_matches_without_grant(self):
+        text = observe('pass')
+        def command_range(log):
+            return bootstrap_result(log)['flush']['boot_page_preflight']['command_range']
+        matched = command_range(text)
+        self.assertTrue(matched['matched'])
+        self.assertFalse(matched['write_authority'])
+        self.assertEqual([s['ptes'] for s in matched['samples']], [[0x8c001001] * 7] * 2)
+        drift = command_range(observe('boot-command-reopen-drift', 1))
+        self.assertTrue(drift['samples'][1]['complete'])
+        self.assertFalse(drift['matched'] or drift['write_authority'])
+        row = next(line for line in text.splitlines() if line.startswith('intel-boot-command-range:') and 'phase=1' in line)
+        for mutation in (row.replace('authority=none', 'authority=write'), row.replace('matched=1', 'matched=0')):
+            with self.assertRaisesRegex(ValueError, 'Boot command range'):
+                command_range(text.replace(row, mutation))
 
     def test_driver_closing_checks_pinpoint_failure_and_keep_traffic_diagnostic(self):
         def driver(text):
@@ -847,7 +863,7 @@ class FlushAcknowledgements(unittest.TestCase):
         legacy = legacy.replace("intel-widi-device: v=2", "intel-widi-device: v=1")
         with self.assertRaises(ValueError):
             bootstrap_result(legacy)
-        legacy = re.sub(r"^(intel-boot-page-|intel-driver-range-).*\n", "", legacy, flags=re.M)
+        legacy = re.sub(r"^intel-(boot-page-|driver-range-|boot-command-range:).*\n", "", legacy, flags=re.M)
         old = bootstrap_result(legacy.replace("intel-range-summary: v=8", "intel-range-summary: v=7"))
         self.assertTrue(old["complete"])
         self.assertNotIn("clock_ack", old["range"]["widi_messages"][0])
@@ -991,7 +1007,7 @@ class FlushAcknowledgements(unittest.TestCase):
             "intel-slot-reopened: v=4 pinned=5 restored=5 ro_mask=0 writer=3 hwsp=0 hwstam=0xffffffff", "intel-slot-reopened: v=2")
         old = re.sub(r" clock_before=\w+ clock_ack=\w+ clock_after=\w+", "", old).replace(
             "intel-widi-device: v=2", "intel-widi-device: v=1")
-        old = re.sub(r"^(intel-boot-page-|intel-driver-range-).*\n", "", old, flags=re.M)
+        old = re.sub(r"^intel-(boot-page-|driver-range-|boot-command-range:).*\n", "", old, flags=re.M)
         self.assertTrue(bootstrap_result(old)["complete"])
 
     def test_wireless_programming_guard_spans_requester_reopening(self):
@@ -1034,7 +1050,7 @@ class FlushAcknowledgements(unittest.TestCase):
             with self.assertRaises(ValueError):
                 bootstrap_result(text.replace(row, bad))
         legacy = re.sub(r"^intel-(?:command-slots|scanout-backing-guard|slot-queues|slot-reopened|slot-widi|widi-producers|widi-device|air-rc6|idle-change|idle-engine|park|park-frame):.*\n", "", text, flags=re.M).replace(row, "").replace("intel-range-summary: v=8 ", "intel-range-summary: v=3 ")
-        legacy = re.sub(r"^(intel-boot-page-|intel-driver-range-).*\n", "", legacy, flags=re.M)
+        legacy = re.sub(r"^intel-(boot-page-|driver-range-|boot-command-range:).*\n", "", legacy, flags=re.M)
         self.assertTrue(bootstrap_result(legacy)["complete"])
 
     def test_primary_backing_with_independent_slot(self):
@@ -1146,7 +1162,7 @@ class FlushAcknowledgements(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 bootstrap_result(text.replace(row, bad))
         old_power = re.sub(r"^intel-l3-(?:power|steer|bank):.*\n|^intel-gam-.*\n|^intel-flush-sample: v=5 n=2 .*\n", "", text, flags=re.M)
-        old_power = re.sub(r"^(intel-boot-page-|intel-driver-range-).*\n", "", old_power, flags=re.M)
+        old_power = re.sub(r"^intel-(boot-page-|driver-range-|boot-command-range:).*\n", "", old_power, flags=re.M)
         old_power = re.sub(r"^intel-(?:bcs-stop|air-rc6|idle-policy):.*\n", "", old_power, flags=re.M)
         old_power = re.sub(r"native_writes=(\d+)", lambda m: f"native_writes={int(m[1])-1}",
                            old_power, count=1)

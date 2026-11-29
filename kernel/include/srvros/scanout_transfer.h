@@ -67,7 +67,8 @@ bool scanout_transfer_reserve_imported(struct scanout_transfer *,struct scanout_
     const struct scanout_interval *firmware,struct scanout_transfer_token *);
 /* Borrow a child of the named driver's sealed, boot-owned range. The
  * original vector is that owner's baseline. A reservation still needs live
- * provider approval before it can allocate or publish any entries. */
+ * provider approval before it can allocate or publish any entries. An
+ * explicitly registered GPU-only range keeps its absolute GGTT indices. */
 bool scanout_transfer_reserve_driver(struct scanout_transfer *,struct scanout_transfer_pool *,
     const struct display_access_token *,const struct scanout_transfer_manifest *,
     const struct scanout_interval *range,const void *driver,struct scanout_transfer_token *);

@@ -63,7 +63,7 @@ static enum intel_gt_write submit(void *ctx,const void *c,uint64_t gpu,uint32_t 
  submission.object=&submission;
  submission.binding=(struct bcs_submit_binding){&owner,&m,&lifetime,&context,0x9000,7,19,0x000000170240201dull,
   0x2400000,0x1000000,0x2402000,0x1002000,0x2401000,0x1001000,0x10000000,0x100000,0x2300000,
-  1000000,1000000,1000000,1000000,flush.p.last,0x8086,0x1626,24};
+  1000000,1000000,1000000,1000000,flush.p.last,0x8086,0x1626,24,0};
  bool issued=intel_bdw_bcs_submit_run(&port,&submission,(struct bcs_submit_io){&m,port_proof,port_write,now});
  if(issued)return GT_WRITE_DONE;
  /* A partial FIFO or known trigger followed by lost verification is never

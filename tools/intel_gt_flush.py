@@ -170,6 +170,39 @@ def driver_range_reopened(rows, sample, parent, baseline):
                 l3=raw['l3'] & 3 if complete else None, write_authority=False)
 
 
+def boot_command_range_result(rows, summary, reopened, parent, phase_us):
+    if not rows:
+        return None
+    words = tuple(f'p{i}' for i in range(7))
+    keys = ('v', 'phase', 'first', 'epoch', 'begin', 'end', 'maps', 'retired',
+            'reads', 'live', 'complete', 'matched', *words)
+    samples = []
+    if len(rows) > 2 or summary['stage'] != 5:
+        raise ValueError('Boot command range scope')
+    for phase, row in enumerate(rows):
+        suffix = ' authority=none'
+        if not row.endswith(suffix):
+            raise ValueError('Boot command range authority')
+        sample = fields(row.removesuffix(suffix), 'intel-boot-command-range:', keys, ('live', *words))
+        ptes = [sample[key] for key in words]
+        if phase and (not samples[0]['complete'] or not reopened or not reopened['raw']['complete'] or
+                      (parent['commands'], parent['pci_samples']) != (2, 4)):
+            raise ValueError('Boot command range reopening')
+        boundary = reopened['raw']['end'] if phase else summary['end']
+        matched = bool(phase and sample['complete'] and ptes == samples[0]['ptes'])
+        if (sample['phase'] != phase or sample['first'] != 65536 or sample['epoch'] != summary['epoch'] or
+                not boundary <= sample['begin'] <= sample['end'] <= parent['last'] or
+                not 0 <= sample['retired'] <= sample['maps'] <= 1 or not 0 <= sample['reads'] <= 21 or
+                sample['complete'] not in (0, 1) or sample['matched'] != matched or
+                any(not 0 <= pte < 1 << 64 for pte in ptes) or
+                (not sample['complete'] and any(ptes)) or
+                (sample['complete'] and (sample['live'] or not 0 < sample['end'] - sample['begin'] <= phase_us or
+                 (sample['maps'], sample['retired'], sample['reads']) != (1, 1, 21)))):
+            raise ValueError('Boot command range sample')
+        samples.append(dict(raw=sample, ptes=ptes, complete=bool(sample['complete'])))
+    return dict(samples=samples, matched=bool(samples[-1]['raw']['matched']), write_authority=False)
+
+
 def boot_page_preflight_result(text, parent, range_proof, primary, flush, phase_us):
     prefix = 'intel-boot-page-'
     lines = text.splitlines()
@@ -178,8 +211,9 @@ def boot_page_preflight_result(text, parent, range_proof, primary, flush, phase_
     traffic_rows = [line for line in lines if line.startswith(DRIVER_TRAFFIC_PREFIX)]
     close_rows = [line for line in lines if line.startswith(DRIVER_CLOSE_PREFIX)]
     reopen_rows = [line for line in lines if line.startswith(DRIVER_REOPEN_PREFIX)]
+    command_rows = [line for line in lines if line.startswith('intel-boot-command-range:')]
     if not rows:
-        if driver_rows or traffic_rows or close_rows or reopen_rows:
+        if driver_rows or traffic_rows or close_rows or reopen_rows or command_rows:
             raise ValueError('Driver range preflight lacks the boot-page record')
         return None
     if flush['summary']['v'] != 9 or range_proof['summary']['v'] != 8:
@@ -249,12 +283,14 @@ def boot_page_preflight_result(text, parent, range_proof, primary, flush, phase_
     reopened = driver_range_reopened(reopen_rows, driver_range, parent, primary['vectors'][1][30:33])
     if reopened is not None:
         driver_range['reopened'] = reopened
+    command_range = boot_command_range_result(command_rows, summary, reopened, parent, phase_us)
     return dict(summary=summary, translation=translation, wireless=wireless, frame_delta=frame_delta, capture_complete=stage == 5,
                 widi_go=[bool(sample['win'] & 16) for sample in wireless],
                 win_clock_gated=[bool(sample['req'] & sample['ack'] & 32) for sample in wireless],
                 widi_tlb_empty=translation is not None and not any(translation[key] for key in ('wtcr0', 'wtcr1', 'valid0', 'valid1')),
                 **({'power_policy': policy} if policy is not None else {}),
                 **({'driver_range': driver_range} if driver_range is not None else {}),
+                **({'command_range': command_range} if command_range is not None else {}),
                 write_authority=False)
 
 

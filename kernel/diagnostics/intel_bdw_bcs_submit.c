@@ -18,7 +18,7 @@ static bool binding_same(const struct bcs_submit_binding *a,const struct bcs_sub
  a->completion_gpu==b->completion_gpu && a->completion_physical==b->completion_physical &&
  a->aperture_bytes==b->aperture_bytes && a->fence_begin==b->fence_begin && a->fence_end==b->fence_end &&
  a->prepare==b->prepare && a->gt==b->gt && a->hda==b->hda && a->outer==b->outer && a->admitted_at==b->admitted_at &&
- a->vendor==b->vendor && a->device==b->device && a->tail==b->tail;
+ a->vendor==b->vendor && a->device==b->device && a->tail==b->tail && a->graphics_end==b->graphics_end;
 }
 static bool io_same(const struct bcs_submit_io *a,const struct bcs_submit_io *b) {
  return a->ctx==b->ctx && a->ownership==b->ownership && a->write==b->write && a->now==b->now;
@@ -33,10 +33,13 @@ static bool valid(const struct bcs_submit_source *s) {
  (b->descriptor&0xfffff000ull)!=b->context_gpu || !(b->descriptor>>32) || (b->descriptor>>32)>0x1fffff ||
  (b->descriptor&0xec0) || !b->aperture_bytes || b->aperture_bytes>0x100000000ull || (b->aperture_bytes&4095) ||
  b->fence_begin>=b->fence_end || ((b->fence_begin|b->fence_end)&4095) || b->fence_end>b->aperture_bytes ||
+ (b->graphics_end && ((b->graphics_end&4095) || b->graphics_end<=b->aperture_bytes || b->graphics_end>(1ull<<29))) ||
  !b->outer || b->gt<b->outer || b->hda<b->outer || b->prepare<b->gt || b->prepare<b->hda || b->admitted_at<b->prepare)return false;
  const uint64_t gpu[]={b->ring_gpu,b->context_gpu,b->completion_gpu},physical[]={b->ring_physical,b->context_physical,b->completion_physical},bytes[]={4096,8192,4096};
+ uint64_t limit=b->graphics_end?b->graphics_end:b->aperture_bytes;
  for(unsigned i=0;i<3;i++) {
-  if(!span(gpu[i],bytes[i]) || !span(physical[i],bytes[i]) || gpu[i]+bytes[i]>b->aperture_bytes ||
+  if(!span(gpu[i],bytes[i]) || !span(physical[i],bytes[i]) || gpu[i]+bytes[i]>limit ||
+   (b->graphics_end && gpu[i]<b->aperture_bytes) ||
    !disjoint(gpu[i],bytes[i],b->fence_begin,b->fence_end-b->fence_begin) ||
    !disjoint(physical[i],bytes[i],b->root,4096))return false;
   for(unsigned j=0;j<i;j++)if(!disjoint(gpu[i],bytes[i],gpu[j],bytes[j]) || !disjoint(physical[i],bytes[i],physical[j],bytes[j]))return false;

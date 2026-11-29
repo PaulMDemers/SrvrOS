@@ -4,21 +4,28 @@ static bool overlap(const void *a,uint64_t an,const void *b,uint64_t bn) {
     uintptr_t x=(uintptr_t)a,y=(uintptr_t)b;
     return !a || !b || x>UINTPTR_MAX-an || y>UINTPTR_MAX-bn || (x<y+bn && y<x+an);
 }
-static bool geometry(const struct scanout_transfer_manifest *m) {
-    return m && m->mmio && !(m->mmio&4095) && m->aperture && !(m->aperture&4095) &&
+static bool geometry(const struct scanout_transfer_manifest *m, uint32_t address_pages) {
+    if (!m) return false;
+    uint64_t aperture_pages = m->aperture_bytes/4096;
+    if (!address_pages) address_pages = aperture_pages;
+    bool gpu_only = address_pages > aperture_pages;
+    return m->mmio && !(m->mmio&4095) && m->aperture && !(m->aperture&4095) &&
         m->aperture_bytes && !(m->aperture_bytes&4095) && m->aperture_bytes<=SCANOUT_SPACE_PAGES*4096ull &&
         m->aperture<=UINT64_MAX-m->aperture_bytes && !m->fence_begin && m->fence_end &&
         !(m->fence_end&4095) && m->fence_end<=m->aperture_bytes && m->source_epoch &&
         m->pages && m->pages<=SCANOUT_TRANSFER_PAGES && m->first>=m->fence_end/4096 &&
-        m->first<m->aperture_bytes/4096 && m->pages<=m->aperture_bytes/4096-m->first &&
+        (!gpu_only || m->first>=aperture_pages) && m->first<address_pages && m->pages<=address_pages-m->first &&
         !(m->assurances&~HANDOFF_ALL) && m->original && !((uintptr_t)m->original % _Alignof(uint64_t));
 }
-enum scanout_transfer_error scanout_transfer_admission(const struct scanout_transfer_manifest *m) {
-    if (!geometry(m))
+static enum scanout_transfer_error admission(const struct scanout_transfer_manifest *m, uint32_t address_pages) {
+    if (!geometry(m,address_pages))
         return TRANSFER_INPUT;
     if (m->assurances != HANDOFF_ALL || m->obligations)
         return TRANSFER_ASSURANCE;
     return TRANSFER_OK;
+}
+enum scanout_transfer_error scanout_transfer_admission(const struct scanout_transfer_manifest *m) {
+    return admission(m,0);
 }
 
 static bool same_aperture(const struct scanout_transfer_manifest *a,
@@ -54,8 +61,10 @@ static bool parent(const struct scanout_transfer *t) {
     return t->pinned && same_range(&t->manifest,&t->reservation) && t->manifest.original==t->original && display_access_held(&t->exclusion) && interval_held(t);
 }
 static bool arena(const struct scanout_transfer *t) {
+    bool gpu_only=t->manifest.first>=t->manifest.aperture_bytes/4096;
     return t->space.object==&t->space && t->space.epoch==t->arena_epoch &&
-        t->space.owner==t->owner && t->space.pages==t->manifest.aperture_bytes/4096 &&
+        t->space.owner==t->owner && t->space.base==(gpu_only?t->manifest.first:0) &&
+        t->space.pages==(gpu_only?t->manifest.pages:t->manifest.aperture_bytes/4096) &&
         t->space.originals==t->original && t->space.original_range.first==t->manifest.first &&
         t->space.original_range.pages==t->manifest.pages &&
         (t->space.state==SPACE_ACTIVE || t->space.state==SPACE_CLOSING || t->space.state==SPACE_CLOSED);
@@ -103,7 +112,7 @@ static bool reserve_range(struct scanout_transfer *t,struct scanout_transfer_poo
     const struct display_access_token *exclusion,const struct scanout_transfer_manifest *input,
     const struct scanout_interval *lender,const void *driver,struct scanout_transfer_token *out) {
     if(!t || (t->object && t->object!=t) || t->busy || t->pinned ||
-       (t->state!=TRANSFER_EMPTY && t->state!=TRANSFER_CLOSED) || !geometry(input) ||
+       (t->state!=TRANSFER_EMPTY && t->state!=TRANSFER_CLOSED) || !geometry(input,driver?lender->address_pages:0) ||
        !exclusion || overlap(pool,sizeof(*pool),t,sizeof(*t)) ||
        overlap(out,sizeof(*out),t,sizeof(*t)) ||
        overlap(input->original,(uint64_t)input->pages*8,t,sizeof(*t)) ||
@@ -140,7 +149,7 @@ static bool reserve_range(struct scanout_transfer *t,struct scanout_transfer_poo
 static bool reserve_originals(struct scanout_transfer *t,struct scanout_transfer_pool *pool,
     const struct display_access_token *exclusion,const struct scanout_transfer_manifest *input,
     const struct scanout_interval *lender,const void *driver,struct scanout_transfer_token *out) {
-    if(!geometry(input))return false;
+    if(!geometry(input,driver?lender->address_pages:0))return false;
     const uint64_t *entries=input->original;
     if(!reserve_range(t,pool,exclusion,input,lender,driver,out))return false;
     for(uint32_t i=0;i<t->manifest.pages;i++)t->original[i]=entries[i];
@@ -187,7 +196,10 @@ static bool start_transfer(struct scanout_transfer *t,struct scanout_space_pool 
     }
     if(!validate(t,TRANSFER_ADMIT))return false;
     struct scanout_space_range managed={m.first,m.pages},protected={0,(uint32_t)(m.fence_end/4096)};
-    if(!scanout_space_open_transferred(&t->space,spaces,t->owner,(uint32_t)(m.aperture_bytes/4096),managed,protected,t->original)) {
+    bool opened=m.first>=m.aperture_bytes/4096 ?
+        scanout_space_open_gpu_transferred(&t->space,spaces,t->owner,managed,t->original) :
+        scanout_space_open_transferred(&t->space,spaces,t->owner,(uint32_t)(m.aperture_bytes/4096),managed,protected,t->original);
+    if(!opened) {
         t->error=TRANSFER_SPACE;return false;
     }
     t->arena_epoch=t->space.epoch;
@@ -205,7 +217,8 @@ static bool reserved(const struct scanout_transfer *t,const struct scanout_trans
 
 bool scanout_transfer_reservation_matches(const struct scanout_transfer *t,const struct scanout_transfer_token *token,
     const struct scanout_transfer_manifest *source) {
-    if(!reserved(t,token) || !parent(t) || !geometry(source) || !same_range(&t->reservation,source))return false;
+    if(!reserved(t,token) || !parent(t) || !geometry(source,t->interval.address_pages) ||
+       !same_range(&t->reservation,source))return false;
     for(unsigned i=0;i<source->pages;i++)
         if(source->original[i]!=t->original[i])return false;
     return true;
@@ -213,7 +226,7 @@ bool scanout_transfer_reservation_matches(const struct scanout_transfer *t,const
 
 bool scanout_transfer_activate(struct scanout_transfer *t,const struct scanout_transfer_token *token,
     struct scanout_space_pool *spaces,const struct scanout_transfer_manifest *m,struct scanout_transfer_io io) {
-    if(!reserved(t,token) || scanout_transfer_admission(m)!=TRANSFER_OK || !io.now || !io.revalidate ||
+    if(!reserved(t,token) || admission(m,t->interval.address_pages)!=TRANSFER_OK || !io.now || !io.revalidate ||
        !same_range(&t->reservation,m) || overlap(spaces,sizeof(*spaces),t,sizeof(*t)) ||
        overlap(spaces,sizeof(*spaces),t->reservation_pool,sizeof(*t->reservation_pool)) ||
        overlap(spaces,sizeof(*spaces),token,sizeof(*token)) ||

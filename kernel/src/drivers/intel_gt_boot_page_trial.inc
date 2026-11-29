@@ -2,6 +2,7 @@
  * sealed, under the original reset owner and with PCI bus mastering off. */
 enum { BOOT_PAGE_INDEX = GT_SECOND_SLOT + 1, BOOT_PAGE_PTE = 0x800000 + 8 * BOOT_PAGE_INDEX,
        BOOT_DRIVER_PTE = 0x800000 + 8 * BOOT_DRIVER_SLOT,
+       BOOT_GPU_COMMAND_FIRST = 65536, BOOT_GPU_COMMAND_PTE = 0x800000 + 8 * BOOT_GPU_COMMAND_FIRST,
        BOOT_PAGE_MISC_CTRL0 = 0xa180, BOOT_PAGE_POWER_SLOT = 0 };
 static const uint32_t boot_page_widi_regs[] = {0x8104, 0x802c, 0x8014, 0x8108, 0x8028};
 static const uint32_t boot_page_tlb_regs[] = {0x40d0, 0x4278, 0x4dc0, 0x4dc4, 0x4278, 0x40d0};
@@ -48,6 +49,14 @@ static struct {
     uint64_t begin,end;
     bool reading,complete,matched;
 } boot_driver_reopen;
+
+static struct {
+    struct scanout_interval interval;
+    struct gt_display_access access[2];
+    uint64_t begin[2], end[2], pte[2][GT_COMMAND_PAGES];
+    unsigned phase;
+    bool reading, complete[2], matched;
+} boot_gpu_commands;
 
 static bool boot_driver_slot_held(void)
 {
@@ -255,6 +264,67 @@ static bool boot_driver_reopen_live(void)
         vmm_current_address_space() == gt_bootstrap_native.root && bootstrap_parent() && gt_slot_live();
 }
 
+static bool boot_gpu_commands_held(void)
+{
+    return scanout_interval_held(&boot_gpu_commands.interval,result.mmio_base,window_result.aperture_base,
+        window_result.aperture_bytes,window_result.endpoint.fence_end,
+        (struct scanout_space_range){BOOT_GPU_COMMAND_FIRST,GT_COMMAND_PAGES});
+}
+
+static bool boot_gpu_commands_live(void)
+{
+    return boot_gpu_commands.reading && boot_gpu_commands_held() &&
+        display_access_pinned(&gt_bootstrap_native.g->exclusion) &&
+        (boot_gpu_commands.phase ? boot_driver_reopen_live() : boot_page_preflight_live());
+}
+
+static bool boot_gpu_command_register(uint32_t offset)
+{
+    return !(offset&3u) && offset-BOOT_GPU_COMMAND_PTE<GT_COMMAND_PAGES*8u;
+}
+
+/* Sample the proposed command range across PCI reopening. These observations
+ * and the software interval withhold all hardware authority. */
+static bool boot_gpu_commands_sample(unsigned phase)
+{
+    if (phase>1 || !bootstrap_tick() || boot_gpu_commands.begin[phase]) return false;
+    uint64_t ggtt_bytes=window_result.endpoint.ggtt_bytes;
+    if (!phase && (ggtt_bytes!=backing.ggtt_bytes ||
+        !scanout_interval_claim_gpu_only(&boot_gpu_commands.interval,result.mmio_base,
+            window_result.aperture_base,window_result.aperture_bytes,window_result.endpoint.fence_end,
+            ggtt_bytes,(struct scanout_space_range){BOOT_GPU_COMMAND_FIRST,GT_COMMAND_PAGES}))) return false;
+    if (phase && !boot_gpu_commands.complete[0]) return false;
+    uint32_t offsets[GT_COMMAND_PAGES*3], words[GT_COMMAND_PAGES*3];
+    for (unsigned i=0;i<GT_COMMAND_PAGES;i++) {
+        uint32_t low=BOOT_GPU_COMMAND_PTE+i*8;
+        offsets[i*3]=offsets[i*3+2]=low+4;
+        offsets[i*3+1]=low;
+    }
+    boot_gpu_commands.phase=phase;
+    boot_gpu_commands.begin[phase]=gt_bootstrap_native.last;
+    boot_gpu_commands.reading=true;
+    struct gt_display_access *a=&boot_gpu_commands.access[phase];
+    bool sampled=gt_held_read_alias(a,offsets,words,GT_COMMAND_PAGES*3,
+                                  boot_gpu_commands_live,boot_gpu_command_register);
+    boot_gpu_commands.reading=false;
+    uint64_t end=gt_bootstrap_native.last;
+    boot_gpu_commands.end[phase]=end;
+    if (!sampled || a->mapped || a->maps!=1 || a->retired!=1 || a->reads!=GT_COMMAND_PAGES*3 ||
+        end<=boot_gpu_commands.begin[phase] || end-boot_gpu_commands.begin[phase]>BDW_BOOT_PHASE_US) return false;
+    for (unsigned i=0;i<GT_COMMAND_PAGES;i++)
+        if (words[i*3]!=words[i*3+2]) return false;
+    for (unsigned i=0;i<GT_COMMAND_PAGES;i++)
+        boot_gpu_commands.pte[phase][i]=(uint64_t)words[i*3]<<32 | words[i*3+1];
+    boot_gpu_commands.complete[phase]=true;
+    if (phase) {
+        boot_gpu_commands.matched=true;
+        for (unsigned i=0;i<GT_COMMAND_PAGES;i++)
+            boot_gpu_commands.matched &= boot_gpu_commands.pte[0][i]==boot_gpu_commands.pte[1][i];
+        scanout_interval_release(&boot_gpu_commands.interval);
+    }
+    return true;
+}
+
 static bool boot_driver_reopen_register(uint32_t offset)
 {
     return boot_driver_register(offset) || boot_driver_message_register(offset) ||
@@ -276,8 +346,9 @@ static bool slot_boot_page_reopened(void)
         gt_held_read_alias(a,pte,boot_driver_reopen.pte,3,boot_driver_reopen_live,boot_driver_reopen_register) &&
         gt_held_read_alias(a,panel,boot_driver_reopen.panel,3,boot_driver_reopen_live,boot_driver_reopen_register) &&
         boot_driver_reopen_live() && bootstrap_tick();
-    boot_driver_reopen.reading = false;
     boot_driver_reopen.end = gt_bootstrap_native.last;
+    bool commands = boot_driver_reopen.complete && boot_gpu_commands_sample(1);
+    boot_driver_reopen.reading = false;
     boot_driver_reopen.matched = boot_driver_reopen.complete;
     for (unsigned i = 0; i < 3; ++i) {
         boot_driver_reopen.matched &= boot_driver_reopen.pte[i] == boot_driver_page.words[1][i] &&
@@ -285,7 +356,7 @@ static bool slot_boot_page_reopened(void)
     }
     if (a->mapped || a->maps != a->retired || !boot_driver_slot_held()) return false;
     scanout_interval_release(&boot_driver_page.interval);
-    return !boot_driver_slot_held() && bootstrap_tick();
+    return commands && !boot_driver_slot_held() && !boot_gpu_commands_held() && bootstrap_tick();
 }
 
 static bool slot_boot_page_preflight(void)
@@ -321,13 +392,24 @@ static bool slot_boot_page_preflight(void)
     if (!boot_driver_sample()) boot_page_preflight.stage = 4;
 finished:
     boot_page_preflight.end = gt_bootstrap_native.last;
+    bool commands = boot_page_preflight.stage == 5 && boot_gpu_commands_sample(0);
     boot_page_preflight.sampling = false;
-    return boot_page_preflight.stage == 5;
+    return commands;
 }
 
 static void slot_boot_page_report(void)
 {
     if (!boot_page_preflight.stage) return;
+    for (unsigned n=0;n<2;n++) {
+        if (!boot_gpu_commands.begin[n]) continue;
+        const struct gt_display_access *gpu=&boot_gpu_commands.access[n];
+        const uint64_t *pte=boot_gpu_commands.pte[n];
+        console_printf("intel-boot-command-range: v=1 phase=%u first=%u epoch=%u begin=%u end=%u maps=%u retired=%u reads=%u live=%x complete=%u matched=%u p0=%x p1=%x p2=%x p3=%x p4=%x p5=%x p6=%x authority=none\n",
+            (uint64_t)n,(uint64_t)BOOT_GPU_COMMAND_FIRST,boot_page_preflight.epoch,
+            boot_gpu_commands.begin[n],boot_gpu_commands.end[n],(uint64_t)gpu->maps,(uint64_t)gpu->retired,
+            (uint64_t)gpu->reads,gpu->mapped,(uint64_t)boot_gpu_commands.complete[n],
+            (uint64_t)(n && boot_gpu_commands.matched),pte[0],pte[1],pte[2],pte[3],pte[4],pte[5],pte[6]);
+    }
     const struct gt_display_access *a = &boot_page_preflight.access;
     console_printf("intel-boot-page-preflight: v=3 slot=%u stage=%u epoch=%u begin=%u end=%u smi0=%u smi1=%u maps=%u retired=%u reads=%u live=%x policy_samples=%u policy0=%x policy1=%x authority=none\n",
         (uint64_t)BOOT_PAGE_INDEX, (uint64_t)boot_page_preflight.stage, boot_page_preflight.epoch,

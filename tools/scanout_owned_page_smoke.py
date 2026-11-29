@@ -58,7 +58,9 @@ def main():
         (mode, f'PASS {mode}') for mode in OWNED_PAGE_MODES]
     if args.blitter:
         cases.extend((mode, f'PASS {mode}') for mode in
-                     ('premature-marker', 'premature-cursor', 'premature-payload', 'completion-device-lease', 'completion-widi-lease',
+                     ('boot-command-rollback', 'boot-command-stale-install', 'boot-command-stale-rollback',
+                      'boot-command-lost-marker', 'premature-marker', 'premature-cursor', 'premature-payload',
+                      'completion-device-lease', 'completion-widi-lease',
                       'completion-marker-changed', 'completion-cursor-changed', 'completion-widi-go', 'completion-widi-reset',
                       'completion-payload-changed',
                       'stale-seventh', 'swapped-translations', 'unposted-invalidate', 'stale-restore',

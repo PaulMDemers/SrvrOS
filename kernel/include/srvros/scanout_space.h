@@ -80,7 +80,7 @@ struct scanout_space_entry {uint64_t serial; uint32_t first, pages, use;};
 struct scanout_space {
     const struct scanout_space *object;
     uint64_t epoch, owner, serial;
-    uint32_t state, pages;
+    uint32_t state, pages, base;
     const uint64_t *originals;
     struct scanout_space_range original_range;
     uint64_t available[SCANOUT_SPACE_PAGES / 64];
@@ -103,6 +103,11 @@ bool scanout_space_open(struct scanout_space *, struct scanout_space_pool *, uin
 bool scanout_space_open_transferred(struct scanout_space *, struct scanout_space_pool *, uint64_t owner,
                                     uint32_t pages, struct scanout_space_range managed,
                                     struct scanout_space_range protected, const uint64_t *originals);
+/* A compact arena for an already granted graphics-only range. Its bitmap is
+ * local to the range, but leases and I/O still carry absolute GGTT indices. */
+bool scanout_space_open_gpu_transferred(struct scanout_space *, struct scanout_space_pool *,
+                                        uint64_t owner, struct scanout_space_range managed,
+                                        const uint64_t *originals);
 bool scanout_space_reserve(struct scanout_space *, uint64_t owner, uint64_t epoch,
                            uint32_t pages, uint32_t align_pages, struct scanout_space_token *);
 /* Compare an entry within the actual lease. A conflict with transferred

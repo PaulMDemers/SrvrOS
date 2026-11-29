@@ -5,8 +5,8 @@
 #include <string.h>
 
 enum fault { OK, UNPUBLISHED, WRONG_BINDING, LOST_HOLD, NO_COMPLETION, OTHER_CONTEXT,
-             PREEMPT, BUSY, WRONG_DATA, SCRIBBLE, EXPIRED, WRONG_MODE, WRONG_HWSP, STALE_CURSOR, DETACH_PENDING, LOST_DURING_INIT };
-enum { FIRST=11744, BASE=0x1000000, PAGES=BDW_BLITTER_GLOBAL_PAGES };
+             PREEMPT, BUSY, WRONG_DATA, SCRIBBLE, EXPIRED, WRONG_MODE, WRONG_HWSP, STALE_CURSOR, DETACH_PENDING, LOST_DURING_INIT, LOST_MARKER };
+enum { FIRST=11744, GPU_FIRST=65536, BASE=0x1000000, PAGES=BDW_BLITTER_GLOBAL_PAGES };
 static struct {
     _Alignas(4096) uint32_t global[PAGES*1024];
     struct bdw_private_vm_image vm;
@@ -20,7 +20,7 @@ static struct bdw_blitter_image image;
 static struct bdw_blitter_request request;
 static struct bdw_blitter_request *active=&request;
 static _Alignas(4096) uint64_t ggtt[512];
-#define entries (&ggtt[FIRST&511u])
+static uint64_t *entries=&ggtt[FIRST&511u];
 static uint64_t originals[PAGES], clock_us;
 static unsigned posted;
 /* Count the clocks inside the fourth port-write callback. Replay the same
@@ -36,13 +36,14 @@ static _Alignas(4096) uint32_t invalidate_regs[1024], aperture[PAGES*1024];
 static uint64_t translations[PAGES];
 enum translation_fault { NORMAL_TRANSLATION, STALE_SEVENTH, SWAPPED, UNPOSTED, STALE_RESTORE };
 static enum translation_fault translation_fault;
-static unsigned invalidates;
+static unsigned invalidates, gpu_stale_pass;
 static void model_aperture(void)
 {
     if (invalidate_regs[2]==1 && translation_fault!=UNPOSTED) {
         invalidate_regs[2]=0;
         ++invalidates;
         for (unsigned i=0;i<PAGES;i++) {
+            if (invalidates==gpu_stale_pass && i==2) continue;
             if (translation_fault==STALE_SEVENTH && i==6) continue;
             if (translation_fault==STALE_RESTORE && invalidates==2 && i==2) continue;
             unsigned source=(translation_fault==SWAPPED && i<2)?1-i:i;
@@ -91,7 +92,7 @@ static uint64_t now(void *ctx)
     assert(ctx==&space);
     if (active->port.p.attempts==4 && active->port.p.writes==3 && ++trigger_clocks==revoke_at) {
         if (completion_fault==EARLY_MARKER) {
-            uint64_t marker=(image.epoch<<8)|2;
+            uint64_t marker=(image.config.nonce<<8)|2;
             ram.vm.result[BDW_BARRIER_BCS][16]=(uint32_t)marker;
             ram.vm.result[BDW_BARRIER_BCS][17]=(uint32_t)(marker>>32);
         } else if (completion_fault==EARLY_CURSOR) {
@@ -108,10 +109,12 @@ static uint64_t now(void *ctx)
         ++posted;
         regs[0x234/4]=posted<4 ? 17 : 2;
         if (posted==4) {
-            uint64_t marker=(image.epoch<<8)|2;
+            uint64_t marker=(image.config.nonce<<8)|2;
             uint32_t *result=ram.vm.result[BDW_BARRIER_BCS];
-            result[0]=(uint32_t)~marker;result[1]=(uint32_t)(~marker>>32);
-            result[16]=(uint32_t)marker;result[17]=(uint32_t)(marker>>32);
+            if (fault!=LOST_MARKER) {
+                result[0]=(uint32_t)~marker;result[1]=(uint32_t)(~marker>>32);
+                result[16]=(uint32_t)marker;result[17]=(uint32_t)(marker>>32);
+            }
             if (fault==WRONG_DATA)result[1]^=1;
             if (fault==SCRIBBLE)result[1023]=1;
             unsigned enter=(active->csb_start+1)%6, end=(enter+1)%6;
@@ -136,6 +139,7 @@ static uint64_t now(void *ctx)
 
 static void run(enum fault injected)
 {
+    entries=&ggtt[FIRST&511u];
     memset(&space,0,sizeof(space));memset(&pub,0,sizeof(pub));memset(regs,0,sizeof(regs));
     memset(&request,0,sizeof(request));memset(&image,0,sizeof(image));memset(entries,0,sizeof(originals));
     intel_bdw_bcs_fixture_new_device();
@@ -179,7 +183,8 @@ static void run(enum fault injected)
 }
 static bool validate_transfer(void *ctx,const struct scanout_transfer_manifest *m,enum scanout_transfer_phase phase)
 {
-    if (ctx!=&space || m->first!=FIRST || m->pages!=PAGES || m->assurances!=HANDOFF_ALL || m->obligations)
+    if (ctx!=&space || (m->first!=FIRST && m->first!=GPU_FIRST) || m->pages!=PAGES ||
+        m->assurances!=HANDOFF_ALL || m->obligations)
         return false;
     return phase==TRANSFER_LIVE || !memcmp(entries,m->original,sizeof(originals));
 }
@@ -192,13 +197,25 @@ static bool window_held(void *ctx,const struct bdw_blitter_window *w,const struc
         ++gt.engine_epoch;
         lose_rollback_epoch=false;
     }
-    return ctx==&space && w->pte==ggtt && w->physical==0xc0800000ull+(FIRST/512)*4096 &&
+    return ctx==&space && w->pte==ggtt && w->physical==0xc0800000ull+(t->manifest.first/512)*4096 &&
            t->manifest.mmio==0xc0000000 && t->state==TRANSFER_ACTIVE;
+}
+
+static bool gpu_translation_proof(void *owner,const struct bdw_blitter_window *w,
+                                  const struct scanout_transfer *t,const struct intel_ggtt_invalidate *done,
+                                  bool restoring)
+{
+    assert(owner==&space && t->manifest.first==GPU_FIRST && !w->aperture_pages && !w->aperture_physical);
+    assert(done->complete && done->binding.sequence==1u+restoring);
+    assert(display_access_pinned(&t->exclusion) && t->interval.lender);
+    if (invalidates!=1u+restoring) return false;
+    return !memcmp(entries,translations,sizeof(translations));
 }
 
 enum mapping_case { MAP_OK, MAP_PREEXISTING_ALIAS, MAP_MISSING_COMPLETION,
     COLD_OK, COLD_RETURNED_BORROW, COLD_STALE_EPOCH, COLD_RING_BUSY, COLD_PORT_BUSY,
-    COLD_LOST_COMPLETION, COLD_STALE_DETACH, COLD_ATTACHED_HWSP, COLD_UNDRAINED, COLD_LOST_INIT, COLD_WRONG_OWNER, COLD_CHANGED_HEAD, COLD_UNMASKED_STATUS, COLD_PARSER_ALREADY_RUNNING, COLD_EPOCH_DURING_ROLLBACK };
+    COLD_LOST_COMPLETION, COLD_STALE_DETACH, COLD_ATTACHED_HWSP, COLD_UNDRAINED, COLD_LOST_INIT, COLD_WRONG_OWNER, COLD_CHANGED_HEAD, COLD_UNMASKED_STATUS, COLD_PARSER_ALREADY_RUNNING, COLD_EPOCH_DURING_ROLLBACK,
+    GPU_OK, GPU_INSTALL_STALE, GPU_ROLLBACK_STALE, GPU_LOST_COMPLETION };
 
 static struct intel_gt_borrow borrow;
 static struct bdw_boot_source sources[2];
@@ -414,14 +431,22 @@ static void run_transfer(enum mapping_case which)
     static struct bdw_blitter_mapping mapping;
     static struct scanout_transfer transfer;
     static struct scanout_transfer_pool transfers;
+    static struct scanout_interval driver_range;
     struct display_access_token exclusion;
     struct scanout_transfer_token grant;
+    bool gpu_only=which>=GPU_OK;
+    uint32_t first=gpu_only?GPU_FIRST:FIRST;
+    entries=&ggtt[first&511u];
+    gpu_stale_pass=which==GPU_INSTALL_STALE?1:which==GPU_ROLLBACK_STALE?2:0;
     struct scanout_transfer_manifest manifest={.mmio=0xc0000000,.aperture=0xb0000000,.aperture_bytes=0x10000000,
-        .fence_end=0x2300000,.source_epoch=47,.first=FIRST,.pages=PAGES,.assurances=HANDOFF_ALL,.original=originals};
+        .fence_end=0x2300000,.source_epoch=47,.first=first,.pages=PAGES,.assurances=HANDOFF_ALL,.original=originals};
     memset(&mapping,0,sizeof(mapping));memset(&transfer,0,sizeof(transfer));memset(&image,0,sizeof(image));
-    memset(regs,0,sizeof(regs));active=&mapping.request;posted=0;clock_us=1000000;fault=which==MAP_MISSING_COMPLETION || which==COLD_LOST_COMPLETION ? NO_COMPLETION : OK;
+    memset(regs,0,sizeof(regs));active=&mapping.request;posted=0;clock_us=1000000;
+    bool lost_completion=which==COLD_LOST_COMPLETION || which==GPU_LOST_COMPLETION;
+    fault=which==GPU_LOST_COMPLETION ? LOST_MARKER :
+        (which==MAP_MISSING_COMPLETION || lost_completion ? NO_COMPLETION : OK);
     intel_bdw_bcs_fixture_new_device();
-    for (unsigned i=0;i<PAGES;i++)originals[i]=entries[i]=0x110000001ull+i*4096;
+    for (unsigned i=0;i<PAGES;i++)originals[i]=entries[i]=gpu_only?0x8c001001:0x110000001ull+i*4096;
     memset(invalidate_regs,0,sizeof(invalidate_regs)); invalidates=0;
     memcpy(translations,originals,sizeof(translations));
     if (which==MAP_PREEXISTING_ALIAS)originals[PAGES-1]=entries[PAGES-1]=(BASE+12*4096)|1u;
@@ -431,21 +456,39 @@ static void run_transfer(enum mapping_case which)
     if (cold) {
         struct scanout_transfer_manifest reservation=manifest;
         reservation.assurances=0;
-        assert(scanout_transfer_reserve(&transfer,&transfers,&exclusion,&reservation,&grant));
+        if (gpu_only) {
+            struct scanout_interval child={0};
+            struct scanout_space_range range={first,PAGES};
+            assert(scanout_interval_protect_boot_framebuffer(manifest.mmio,manifest.aperture,
+                manifest.aperture_bytes,manifest.fence_end));
+            assert(scanout_interval_claim_driver_gpu_only(&driver_range,&space,manifest.mmio,manifest.aperture,
+                manifest.aperture_bytes,manifest.fence_end,0x800000,range));
+            assert(!scanout_transfer_reserve(&transfer,&transfers,&exclusion,&reservation,&grant));
+            assert(!scanout_transfer_reserve_driver(&transfer,&transfers,&exclusion,&reservation,&driver_range,&space,&grant));
+            assert(scanout_interval_borrow_driver(&child,&driver_range,&space,range));
+            assert(scanout_interval_seal_driver(&child,&driver_range,&space));
+            scanout_interval_release(&child);
+            assert(scanout_transfer_reserve_driver(&transfer,&transfers,&exclusion,&reservation,&driver_range,&space,&grant));
+        } else assert(scanout_transfer_reserve(&transfer,&transfers,&exclusion,&reservation,&grant));
     } else assert(scanout_transfer_open(&transfer,&transfers,&ranges,&exclusion,&manifest,
                                  (struct scanout_transfer_io){&space,validate_transfer,now},&grant));
-    struct intel_bdw_bcs_context_config c={.ring_gpu=FIRST*4096,.context_gpu=(FIRST+1)*4096,
-        .completion_gpu=(FIRST+3)*4096,.aperture_bytes=0x10000000,.fence_end=manifest.fence_end,
-        .nonce=grant.epoch,.context_id=23,.vendor=0x8086,.device=0x1626};
-    assert(intel_bdw_blitter_prepare(&image,&c,ram.global,&ram.vm,BASE,grant.epoch));
+    struct intel_bdw_bcs_context_config c={.ring_gpu=first*4096,.context_gpu=(first+1)*4096,
+        .completion_gpu=(first+3)*4096,.aperture_bytes=0x10000000,.fence_end=manifest.fence_end,
+        .nonce=gpu_only?transfer.interval.serial:grant.epoch,.context_id=23,.vendor=0x8086,.device=0x1626};
+    if (!gpu_only) assert(intel_bdw_blitter_prepare(&image,&c,ram.global,&ram.vm,BASE,grant.epoch));
     struct bdw_blitter_device device={.registers=regs,.owner=&space,.held=hardware_held,.now=now,
         .mmio=manifest.mmio,.root=0x9000,.outer=1000000,.gt=1000000,.hda=1000000,.prepare=1000000,
-        .original_hwsp=(FIRST+32)*4096,.csb_head=4};
+        .original_hwsp=(first+32)*4096,.csb_head=4};
     regs[0x80/4]=device.original_hwsp;regs[0x29c/4]=1u<<15;regs[0x234/4]=1;regs[0x3a0/4]=0x504;
 
     if (cold) {
         assert(intel_bdw_bcs_port_claim(&fifo));
         reset_epoch(0,&exclusion,&transfer);
+        if (gpu_only) {
+            assert(c.nonce!=audits[0].engine_epoch);
+            assert(intel_bdw_blitter_prepare_boot(&image,&c,ram.global,&ram.vm,BASE,audits[0].engine_epoch,
+                &transfer.interval,&space,&exclusion));
+        }
         device.reset=&resets[0];device.post_reset=&audits[0];device.port_owner=&fifo;
         device.original_hwsp=0;device.csb_head=0;
         regs[0x80/4]=0;regs[0x29c/4]=0;regs[0x9c/4]=0x300;regs[0x98/4]=UINT32_MAX;regs[0x3a0/4]=0;
@@ -462,10 +505,10 @@ static void run_transfer(enum mapping_case which)
         if (which==COLD_RING_BUSY)regs[0x3c/4]=1;
         if (which==COLD_PORT_BUSY)assert(intel_bdw_bcs_port_lend(&fifo,&other_request));
     }
-    struct bdw_blitter_window window={.pte=ggtt,.physical=0xc0800000ull+(FIRST/512)*4096,
+    struct bdw_blitter_window window={.pte=ggtt,.physical=0xc0800000ull+(first/512)*4096,
         .owner=&space,.held=window_held,.readers_retired=readers_retired,
         .invalidate_page=invalidate_regs,.invalidate_physical=device.mmio+0x101000,.mmio_bytes=0x1000000,
-        .aperture_pages=aperture,.aperture_physical=manifest.aperture+FIRST*4096};
+        .aperture_pages=gpu_only?NULL:aperture,.aperture_physical=gpu_only?0:manifest.aperture+first*4096};
     if (which==MAP_OK) {
         assert(!intel_bdw_blitter_map_and_run(&mapping,&image,&device,&transfer,&grant,&window));
         assert(!posted && !mapping.pages.writes && !transfer.command_hold);
@@ -518,7 +561,18 @@ static void run_transfer(enum mapping_case which)
             assert(transfer.state==TRANSFER_RESERVED && !posted && !mapping.pages.writes);
         }
     }
+    if (gpu_only) {
+        assert(!intel_bdw_blitter_map_and_run(&mapping,&image,&device,&transfer,&grant,&window));
+        assert(transfer.state==TRANSFER_RESERVED && !posted && !mapping.pages.writes && !port_pin);
+        window.translations_retired=gpu_translation_proof;
+    }
     bool done=intel_bdw_blitter_map_and_run(&mapping,&image,&device,&transfer,&grant,&window);
+    if (which==GPU_INSTALL_STALE) {
+        assert(!done && !posted && invalidates==1 && !mapping.verified_pages[0]);
+        assert(mapping.pages.state==PUB_FAULT && mapping.pages.writes==PAGES && display_access_pinned(&exclusion));
+        assert(port_pin==&mapping && transfer.device_publication==&mapping.pages && !scanout_transfer_close(&transfer,&grant));
+        return;
+    }
     if (completion_fault!=COMPLETION_OK) {
         unsigned expected=completion_fault<=EARLY_PAYLOAD ? 3 : 4;
         assert(!done && posted==expected && mapping.request.port.p.triggered==(expected==4));
@@ -621,7 +675,7 @@ static void run_transfer(enum mapping_case which)
         if (which==COLD_LOST_INIT) {
             assert(!done && !posted && mapping.request.state==BDW_BLITTER_RETAINED);
             assert(mapping.pages.readers==&mapping.request.reader && mapping.pages.writes==PAGES);
-            assert(regs[0x80/4]==(FIRST+6)*4096 && !regs[0x29c/4] && !regs[0x3a0/4]);
+            assert(regs[0x80/4]==(first+6)*4096 && !regs[0x29c/4] && !regs[0x3a0/4]);
             assert(!intel_bdw_bcs_port_release(&fifo) && !scanout_transfer_close(&transfer,&grant));
             return;
         }
@@ -635,9 +689,9 @@ static void run_transfer(enum mapping_case which)
             assert(posted==4 && intel_bdw_bcs_port_lent(&fifo,&mapping.request.port));
             assert(!intel_bdw_bcs_port_release(&fifo) && !intel_bdw_bcs_port_claim(&other_request));
             assert(!scanout_transfer_close(&transfer,&grant) && mapping.pages.writes==PAGES);
-            assert(regs[0x80/4]==(FIRST+6)*4096 && (regs[0x29c/4]&(1u<<15)) && !(regs[0x9c/4]&(1u<<8)));
+            assert(regs[0x80/4]==(first+6)*4096 && (regs[0x29c/4]&(1u<<15)) && !(regs[0x9c/4]&(1u<<8)));
             assert(!intel_bdw_blitter_detach(&mapping,&resets[0],&audits[0]));
-            if (which!=COLD_LOST_COMPLETION) {
+            if (!lost_completion) {
                 assert(done && mapping.request.state==BDW_BLITTER_STATUS_PINNED && mapping.request.csb_end==1);
                 reset_epoch(1,&exclusion,&transfer);
                 if (which==COLD_STALE_DETACH)--audits[1].engine_epoch;
@@ -646,7 +700,14 @@ static void run_transfer(enum mapping_case which)
                 regs[0x29c/4]=0;regs[0x9c/4]=0x200;regs[0x234/4]=1;
                 lose_rollback_epoch=which==COLD_EPOCH_DURING_ROLLBACK;
                 bool detached=intel_bdw_blitter_detach(&mapping,&resets[1],&audits[1]);
-                assert(detached==(which==COLD_OK || which==COLD_PARSER_ALREADY_RUNNING));
+                assert(detached==(which==COLD_OK || which==COLD_PARSER_ALREADY_RUNNING || which==GPU_OK));
+                if (which==GPU_ROLLBACK_STALE) {
+                    assert(mapping.request.state==BDW_BLITTER_RETAINED && mapping.pages.state==PUB_FAULT);
+                    assert(mapping.pages.writes==2*PAGES && !memcmp(entries,originals,sizeof(originals)));
+                    assert(port_pin==&mapping && display_access_pinned(&exclusion));
+                    assert(!scanout_transfer_close(&transfer,&grant));
+                    return;
+                }
                 if (which==COLD_EPOCH_DURING_ROLLBACK) {
                     /* Publication counts attempted stores. The second restore
                      * attempt detects the epoch change before touching its PTE. */
@@ -660,6 +721,8 @@ static void run_transfer(enum mapping_case which)
                     assert(!port_pin && mapping.verified_pages[1]==PAGES && invalidates==2);
                     assert(!memcmp(entries,originals,sizeof(originals)) && mapping.pages.writes==2*PAGES);
                     assert(!intel_bdw_bcs_port_lent(&fifo,&mapping.request.port));
+                if (gpu_only) assert(!memcmp(entries,translations,sizeof(translations)) &&
+                    mapping.range.first==GPU_FIRST && mapping.request.source.binding.graphics_end==(GPU_FIRST+PAGES)*4096ull);
                 }
             } else assert(!done && mapping.request.state==BDW_BLITTER_RETAINED);
             if (which==COLD_STALE_DETACH || which==COLD_ATTACHED_HWSP || which==COLD_UNDRAINED) {
@@ -667,7 +730,7 @@ static void run_transfer(enum mapping_case which)
                 audits[1].engine_epoch=gt.engine_epoch;regs[0x80/4]=0;fault=OK;
                 assert(intel_bdw_blitter_detach(&mapping,&resets[1],&audits[1]));
             }
-            if (which==COLD_LOST_COMPLETION) {
+            if (lost_completion) {
                 assert(mapping.pages.writes==PAGES && !scanout_transfer_close(&transfer,&grant));
                 assert(mapping.pages.readers==&mapping.request.reader);
                 assert(!intel_bdw_bcs_port_release(&fifo));
@@ -786,6 +849,14 @@ int main(int argc,char **argv)
     if (argc==2 && !strcmp(argv[1],"boot-command-image")) {
         boot_command_image();
         puts("PASS boot-command-image");
+        return 0;
+    }
+    const char *const gpu_cases[]={"boot-command-rollback","boot-command-stale-install",
+        "boot-command-stale-rollback","boot-command-lost-marker"};
+    for (unsigned i=0;argc==2 && i<sizeof(gpu_cases)/sizeof(gpu_cases[0]);i++) {
+        if (strcmp(argv[1],gpu_cases[i])) continue;
+        run_transfer((enum mapping_case)(GPU_OK+i));
+        printf("PASS %s\n",gpu_cases[i]);
         return 0;
     }
     const char *const traffic_failures[]={"missing-engine-ack","early-l3","missing-l3","widi-escapes",

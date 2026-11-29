@@ -7463,6 +7463,10 @@ build/tests/intel-bdw-blitter$(HOST_EXE): tools/test_intel_bdw_blitter.c $(BDW_B
 test-intel-bdw-blitter: build/tests/intel-bdw-blitter$(HOST_EXE)
 	$<
 	$< boot-command-image
+	$< boot-command-rollback
+	$< boot-command-stale-install
+	$< boot-command-stale-rollback
+	$< boot-command-lost-marker
 	$< warm-lost-completion
 	$< cold-init-fault
 	$< cold-rollback-fault
