@@ -1683,6 +1683,18 @@ and verify both flash reports after Ubuntu returns. The accepted
 empty-slot baseline is `dcb9f4754ac2454e`. This step issues zero
 card commands and makes zero SD host register writes.
 
+Native release `e96c7099ea58a017` at `c9060552` returned
+`CAPTURED` with the 64 GB SDXC card seated. Ubuntu enumerated the
+same card through the built-in reader. SrvrOS read `inserted=1`,
+`stable=1` and `card_detect_level=1` twice at present state
+`0x1fff0000`, compared with `0x1ff80000` and all three bits clear
+in the empty-slot baseline. The PCI command was unchanged, the MMIO
+mapping was released, and the probe issued zero host register writes
+and card commands. Both reports matched their archived copies, all
+existing flash files were preserved, the 335-file exFAT check passed,
+and Ubuntu returned with the known-good boot payload restored.
+Card initialization and block reads remain separate checks.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a
