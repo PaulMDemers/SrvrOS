@@ -103,6 +103,13 @@ stayed untouched, and all seven aliases retired. Completion-page ownership
 refused before writes. Ubuntu return, installed recovery and offline exFAT
 verified. Callback execution and firmware exclusion remain unverified.
 
+The graphics SMM review starts at `6faeb712` against integration
+baseline `b062ba18`. PR567 covers offline OpRegion and SMM dispatch
+analysis on this unit's archived BIOS, with an Air6,1 host-only
+one-page bind and exact rollback fixture if no firmware grant is found.
+PR301 at `6f49f398` owns the shared lifetime model and Broadwell
+hardware work. The Air6,1 checkpoint does not stage a boot.
+
 Branch `device/macbookair6-1/tearfree` starts at main `dc4a48d3`.
 The live Ubuntu inventory reports Haswell `8086:0a26` revision 09,
 Apple subsystem `106b:011a`, and one connected 1366×768 eDP panel under
