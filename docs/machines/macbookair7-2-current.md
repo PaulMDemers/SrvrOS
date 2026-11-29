@@ -1301,8 +1301,19 @@ original selector before returning either lifetime. Ubuntu's PCI inventory
 confirms the I/O BAR at `0x3000` on this unit. The Mobile Broadwell register
 description routes I/O BAR reads back to the selected MMIO register.
 The MGSR FIFO block and wake controls provide no documented GPM hold or
-always-on engine/L3 receipt. The active native recipe remains unarmed.
+always-on engine/L3 receipt. The saved `5afb11538a09de41` session records
+`SCRATCH1=1` on all eight banks with both slices powered and exact selector
+restoration. Its 1,186 GAM trace samples all allowed the six clients, and
+no fresh engine or L3 acknowledgements appeared. The active native recipe
+remains unarmed.
 [Native rollback admission](../intel-tearfree-roadmap.md#native-rollback-admission-after-the-air-checkpoint)
+
+The host scanout suite and all 160 modeled Q35 cases passed at
+`bf700423`, including missing slice power, a coherent-only bank and an
+uncertain selector store. VM-only release `390c1e4b3d5a34d3` verified
+the version 11 receipt, virtual USB save and automatic return, plus
+the missing-workspace and two ACPI fault cases. That release was kept
+in the review directory for VM evidence.
 
 Release `7508b67b55c47747` returned to GRUB on the Air. The offline USB
 check passed and found zero new sessions. The same release failed to reach

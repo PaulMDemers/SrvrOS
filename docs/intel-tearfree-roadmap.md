@@ -319,7 +319,8 @@ engine and L3 acknowledgements. Gen8 i915's forcewake rules likewise
 provide no alternate read path for those messages.
 [Mobile Broadwell datasheet, pp. 36 and 83](https://cdrdv2-public.intel.com/332379/mobile-5th-gen-core-family-datasheet-vol-2.pdf) ·
 [Broadwell register reference, pp. 469, 606 and 1042](https://cdrdv2-public.intel.com/690789/intel-gfx-prm-osrc-bdw-vol-02c-commandreference-registers.pdf) ·
-[i915 Gen8 uncore access](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/intel_uncore.c#L2309-L2326)
+[i915 forcewake range](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/intel_uncore.c#L1231-L1233) ·
+[i915 Gen8 uncore selection](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/intel_uncore.c#L2448-L2452)
 
 If the occupied interval cannot be transferred, the boot allocator needs
 an interval explicitly yielded before any firmware or device client can
