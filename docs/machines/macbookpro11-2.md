@@ -2297,6 +2297,13 @@ the exit snapshot and startup journal. All three hub adapters enumerated,
 all 784 preexisting workspace files survived and Ubuntu recovery passed.
 The paired logs are archived under `evidence-cc8659085728f408`.
 
+The next trial starts at `218d1fe72` with main inspected at `fdfbf169d` and
+integration baseline `50f1978a`. Scope covers bounded DNS/ARP observation,
+Netgear transport receipts, retry admission after verified original-scope
+cleanup, and the System Wi-Fi control. Keep the same AP capture, 120 ms M4
+window, hub, all four 32 KiB receives, workspace and recovery. No open PR
+covers this Netgear desktop path.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
