@@ -961,6 +961,7 @@ static bool intel_display_test_range_alias(struct vmm_alias_observation *out) {
  assert(bootstrap_parent() && range_pa && wake_irq && !display_access_allowed());
  *out=(struct vmm_alias_observation){1,1,3,0,0,1,1};
 #ifdef SRVROS_INTEL_GT_FLUSH
+ if(boot_surface_scan.reading)return true;
  if(boot_gpu_commands.reading)return true;
  if(boot_driver_initial.reading)return true;
  if(boot_driver_reopen.reading)return true;
@@ -992,6 +993,12 @@ static bool intel_display_test_range_alias(struct vmm_alias_observation *out) {
 }
 static bool intel_display_test_range_map(uint64_t physical) {
 #ifdef SRVROS_INTEL_GT_FLUSH
+ if(boot_surface_scan.reading) {
+  assert(boot_surface_scan_live() && !range_pa && host_widi_held &&
+         physical>=0xc0818000 && physical<0xc081c000);
+  assert(gpu_command==(boot_surface_scan.phase==1?3u:7u));
+  range_pa=physical;return true;
+ }
  if(boot_driver_initial.reading) {
   assert(boot_driver_initial_live() && !range_pa && physical==0xc0820000 && gpu_command==7);
   struct scanout_interval competing={0};
@@ -1121,6 +1128,10 @@ static bool intel_display_test_range_unmap(uint64_t *physical) {
 #endif
  assert(bootstrap_parent() && range_pa);
 #ifdef SRVROS_INTEL_GT_FLUSH
+ if(boot_surface_scan.reading) {
+  if(bf("boot-surface-pte-unmap",boot_surface_scan.phase+1))return false;
+  *physical=range_pa;range_pa=0;return true;
+ }
  if(boot_gpu_commands.reading){*physical=range_pa;range_pa=0;return true;}
  if(boot_driver_initial.reading){*physical=range_pa;range_pa=0;return true;}
  if(boot_page_preflight.sampling) {
@@ -1162,6 +1173,15 @@ static void test_queue_handoff_word(unsigned e, unsigned i, uint32_t *word) {
 static bool intel_display_test_primary_read(uint32_t offset,uint32_t *out) {
  static const uint32_t reader_offsets[13]={0x180,0x19c,0x1ac,0x1b0,0x1bc,0x80,0x84,0xac,0x280,0x29c,0x2ac,0x2b0,0x2bc};
 #ifdef SRVROS_INTEL_GT_FLUSH
+ if(boot_surface_scan.reading) {
+  assert(range_pa==result.mmio_base+(offset&~4095u));
+  unsigned index=(offset-0x800000u)/8;
+  assert(index>=BDW_EXISTING_SLOT && index<BDW_EXISTING_SLOT+BDW_EXISTING_PAGES);
+  *out=(offset&4u)?0:(uint32_t)((BDW_EXISTING_PHYSICAL+4096ull*(index-BDW_EXISTING_SLOT))|1);
+  if(!(offset&4u) && index==BDW_EXISTING_SLOT+BDW_EXISTING_PAGES-1 &&
+     bf("boot-surface-pte-tail",boot_surface_scan.phase+1))*out^=4096;
+  return true;
+ }
  if(boot_driver_initial.reading) {
   assert(boot_driver_initial_live() && boot_driver_register(offset) && range_pa==0xc0820000);
   *out=0;

@@ -576,8 +576,8 @@ class Runner:
                 state['pipe_writer_version'] = 1
             if payload.get('scanout_backing_guard_version') in (1, 2):
                 state['scanout_backing_guard_version'] = payload['scanout_backing_guard_version']
-            if payload.get('boot_surface_owner_version') == 1:
-                state['boot_surface_owner_version'] = 1
+            if payload.get('boot_surface_owner_version') in (1, 2):
+                state['boot_surface_owner_version'] = payload['boot_surface_owner_version']
             if payload.get('idle_policy_version') == 1:
                 state['idle_policy_version'] = 1
             if payload.get('cold_rc6_version') in (1, 2, 3):
@@ -844,9 +844,9 @@ class Runner:
                 diagnostic_complete = (diagnostic_complete and backing_guard.get('closed') == 1 and
                                        backing_guard.get('v') == state['scanout_backing_guard_version'] and
                                        (backing_guard['v'] == 1 or backing_guard.get('driver_exclusions') == 2))
-            if state.get('boot_surface_owner_version') == 1:
+            if state.get('boot_surface_owner_version'):
                 surface = native['flush'].get('boot_surface_owner', {})
-                diagnostic_complete = (diagnostic_complete and surface.get('v') == 1 and
+                diagnostic_complete = (diagnostic_complete and surface.get('v') == state['boot_surface_owner_version'] and
                                        surface['cpu_guard'] == surface['closed'] == surface['returned'] == 1)
             if state.get('idle_policy_version'):
                 diagnostic_complete = diagnostic_complete and len(native['flush'].get('idle_policy', [])) == 2

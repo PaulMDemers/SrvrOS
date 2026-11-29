@@ -48,16 +48,10 @@ static bool gt_held_read(struct gt_display_access *access, uint64_t address, uin
     return live() && bootstrap_tick() && *value != UINT32_MAX;
 }
 
-/* Each caller admits exact offsets and the stage where the range VA is free. */
-static bool gt_held_read_alias(struct gt_display_access *access, const uint32_t *offsets,
-                               uint32_t *out, unsigned count, bool (*live)(void),
-                               bool (*allowed)(uint32_t)) {
-    /* Batches never cross a register page. The largest caller samples seven
-     * GGTT entries as high/low/high under a single read-only mapping. */
-    if (!count || count > 21) return false;
-    uint32_t page = offsets[0] & ~4095u;
-    for (unsigned i = 0; i < count; ++i)
-        if (!allowed(offsets[i]) || (offsets[i] & ~4095u) != page) return false;
+/* The caller admits one BAR page and its exact allowable offsets. Both
+ * register packets and full GGTT pages use the same temporary alias. */
+static bool gt_held_alias(struct gt_display_access *access, uint32_t page, bool (*live)(void),
+                         bool (*read_page)(struct gt_display_access *, void *, bool (*)(void)), void *ctx) {
     uint64_t actual, physical = result.mmio_base + page;
     unsigned mtrr, pat, effective;
     if (!live() || !bootstrap_guard() || access->mapped) return false;
@@ -93,8 +87,7 @@ static bool gt_held_read_alias(struct gt_display_access *access, const uint32_t 
         ok = ok && alias.pages == 1 && alias.leaves == 1 && alias.pat_index == 3 &&
             !alias.writable && !alias.user && alias.no_execute == 1 && alias.leaf_sizes == 1;
     }
-    for (unsigned i = 0; ok && i < count; ++i)
-        ok = gt_held_read(access, GT_RANGE_VA + (offsets[i] & 4095), offsets[i], &out[i], live);
+    if (ok) ok = read_page(access, ctx, live);
     if (!live() || !bootstrap_tick() ||
         !gt_range_translation(&actual) || actual != physical) return false;
 #ifdef SRVROS_INTEL_DISPLAY_HOST_TEST
@@ -106,6 +99,33 @@ static bool gt_held_read_alias(struct gt_display_access *access, const uint32_t 
     access->mapped = 0;
     ++access->retired;
     return live() && bootstrap_guard() && ok;
+}
+
+struct gt_register_packet {
+    const uint32_t *offsets;
+    uint32_t *out;
+    unsigned count;
+};
+
+static bool gt_held_register_packet(struct gt_display_access *access, void *ctx, bool (*live)(void)) {
+    const struct gt_register_packet *packet = ctx;
+    for (unsigned i = 0; i < packet->count; ++i) {
+        uint32_t offset = packet->offsets[i];
+        if (!gt_held_read(access, GT_RANGE_VA + (offset & 4095), offset, &packet->out[i], live))
+            return false;
+    }
+    return true;
+}
+
+static bool gt_held_read_alias(struct gt_display_access *access, const uint32_t *offsets,
+                               uint32_t *out, unsigned count, bool (*live)(void),
+                               bool (*allowed)(uint32_t)) {
+    if (!count || count > 21) return false;
+    uint32_t page = offsets[0] & ~4095u;
+    for (unsigned i = 0; i < count; ++i)
+        if (!allowed(offsets[i]) || (offsets[i] & ~4095u) != page) return false;
+    struct gt_register_packet packet = {offsets, out, count};
+    return gt_held_alias(access, page, live, gt_held_register_packet, &packet);
 }
 
 static bool gt_primary_offset_allowed(uint32_t offset) {

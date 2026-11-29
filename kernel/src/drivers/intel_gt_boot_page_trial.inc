@@ -71,6 +71,19 @@ static struct {
     bool reading, complete[2], matched;
 } boot_gpu_commands;
 
+struct boot_surface_snapshot {
+    struct gt_display_access access;
+    uint64_t begin, end;
+    unsigned checked;
+    bool complete;
+};
+static struct {
+    struct boot_surface_snapshot sample[3];
+    unsigned phase;
+    bool reading;
+} boot_surface_scan;
+static bool boot_driver_reopen_live(void);
+
 static bool boot_page_preflight_live(void)
 {
     return boot_page_preflight.sampling && wake_irq_off() && bootstrap_parent() && context_wp() &&
@@ -81,6 +94,76 @@ static bool boot_page_preflight_live(void)
         slot_queue_matches == 1 && gt_bootstrap_native.engine_ro_mask == 31 &&
         intel_bdw_peer_ports_held(&command_slots.routes) && gt_slot_live() &&
         gt_primary.complete && gt_aux.samples == 2 && !(gt_aux.blockers[0] | gt_aux.blockers[1]);
+}
+
+static bool boot_surface_scan_live(void)
+{
+    if (!boot_surface_scan.reading || !display_access_pinned(&gt_bootstrap_native.g->exclusion))
+        return false;
+    if (!boot_surface_scan.phase)
+        return gt_slot_live() && bootstrap_parent() && context_wp() && wake_irq_off() &&
+               vmm_current_address_space() == gt_bootstrap_native.root &&
+               gt_range.completed == 1 && gt_bootstrap_native.pci_samples == 1 &&
+               !gt_bootstrap_native.command_writes && !gt_bootstrap_native.reset.object;
+    return boot_surface_scan.phase == 1 ? boot_page_preflight_live() : boot_driver_reopen_live();
+}
+
+static bool boot_surface_pte_word(struct gt_display_access *access, uint32_t offset, uint32_t *value)
+{
+#ifdef SRVROS_INTEL_DISPLAY_HOST_TEST
+    if (!intel_display_test_primary_read(offset, value)) return false;
+#else
+    *value = *(volatile const uint32_t *)(GT_RANGE_VA + (offset & 4095u));
+#endif
+    ++access->reads;
+    return true;
+}
+
+struct boot_surface_batch { uint32_t first, count; };
+
+static bool boot_surface_read_page(struct gt_display_access *access, void *context, bool (*live)(void))
+{
+    const struct boot_surface_batch *batch = context;
+    struct boot_surface_snapshot *sample = &boot_surface_scan.sample[boot_surface_scan.phase];
+    for (uint32_t i = 0; i < batch->count; ++i) {
+        if (i % 64 == 0 && (!live() || !bootstrap_tick() ||
+            gt_bootstrap_native.last - sample->begin > BDW_BOOT_PHASE_US)) return false;
+        uint32_t high, low, again;
+        uint32_t offset = 0x800000u + 8 * (batch->first + i);
+        uint64_t expected = (BDW_EXISTING_PHYSICAL + 4096ull * (batch->first + i - BDW_EXISTING_SLOT)) | 1;
+        if (!boot_surface_pte_word(access, offset + 4, &high) ||
+            !boot_surface_pte_word(access, offset, &low) ||
+            !boot_surface_pte_word(access, offset + 4, &again) ||
+            high != again || ((uint64_t)high << 32 | low) != expected) return false;
+        ++sample->checked;
+    }
+    return true;
+}
+
+static bool boot_surface_sample(unsigned phase)
+{
+    struct boot_surface_snapshot *sample = &boot_surface_scan.sample[phase];
+    if (sample->begin || (phase && !boot_surface_scan.sample[phase-1].complete) || !bootstrap_tick())
+        return false;
+    boot_surface_scan.phase = phase;
+    boot_surface_scan.reading = true;
+    sample->begin = gt_bootstrap_native.last;
+    bool ok = true;
+    const uint32_t limit = BDW_EXISTING_SLOT + BDW_EXISTING_PAGES;
+    for (uint32_t first = BDW_EXISTING_SLOT; ok && first < limit;) {
+        uint32_t count = 512 - (first & 511u);
+        if (count > limit - first) count = limit - first;
+        struct boot_surface_batch batch = {first, count};
+        uint32_t page = (0x800000u + 8 * first) & ~4095u;
+        ok = gt_held_alias(&sample->access, page, boot_surface_scan_live, boot_surface_read_page, &batch);
+        first += count;
+    }
+    boot_surface_scan.reading = false;
+    sample->end = gt_bootstrap_native.last;
+    sample->complete = ok && sample->checked == BDW_EXISTING_PAGES &&
+        sample->access.maps == boot_surface.table.pages && sample->access.retired == sample->access.maps &&
+        !sample->access.mapped && sample->end > sample->begin && sample->end - sample->begin <= BDW_BOOT_PHASE_US;
+    return sample->complete;
 }
 
 static bool boot_page_preflight_register(uint32_t offset)
@@ -195,7 +278,7 @@ static bool boot_driver_reserve(void)
         return false;
     boot_driver_initial.pte = (uint64_t)words[0] << 32 | words[1];
     boot_driver_initial.sampled = gt_bootstrap_native.last;
-    return true;
+    return boot_surface_sample(0);
 }
 
 static bool boot_driver_message_register(uint32_t offset)
@@ -437,7 +520,8 @@ static bool slot_boot_page_reopened(void)
         gt_held_read_alias(a,panel,boot_driver_reopen.panel,3,boot_driver_reopen_live,boot_driver_reopen_register) &&
         boot_driver_reopen_live() && bootstrap_tick();
     boot_driver_reopen.end = gt_bootstrap_native.last;
-    bool commands = boot_driver_reopen.complete && boot_reader_reopen_sample() && boot_gpu_commands_sample(1);
+    bool commands = boot_driver_reopen.complete && boot_reader_reopen_sample() && boot_gpu_commands_sample(1) &&
+                    boot_surface_sample(2);
     boot_driver_reopen.reading = false;
     boot_driver_reopen.matched = boot_driver_reopen.complete;
     for (unsigned i = 0; i < 3; ++i) {
@@ -484,7 +568,7 @@ static bool slot_boot_page_preflight(void)
     if (!boot_driver_sample()) boot_page_preflight.stage = 4;
 finished:
     boot_page_preflight.end = gt_bootstrap_native.last;
-    bool commands = boot_page_preflight.stage == 5 && boot_gpu_commands_sample(0);
+    bool commands = boot_page_preflight.stage == 5 && boot_gpu_commands_sample(0) && boot_surface_sample(1);
     boot_page_preflight.sampling = false;
     return commands;
 }

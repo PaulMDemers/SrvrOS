@@ -286,6 +286,16 @@ grants. Device-side retirement and a maintained right to the candidate
 are required before a write-capable transfer.
 [Native range owner](../kernel/src/drivers/intel_gt_range_trial.inc)
 
+The version 2 owner receipt requires all 1,536 alternate translations to
+match the expected backing at three boundaries. The driver checks them before
+inhibiting PCI bus mastering, after the reset and remapper work, and after
+PCI bus mastering returns. Each check uses four temporary read-only BAR
+aliases and the existing 10 ms phase limit. A mismatch stops the sequence
+and retains the display pin and reservation. These checks establish the
+observed translation contents. Fresh hardware completion remains a separate
+requirement for the first store.
+[Native translation check](../kernel/src/drivers/intel_gt_boot_page_trial.inc)
+
 The occupied-slot path borrows one exact page from its original registered
 firmware interval. It can qualify the hold with zero PTE writes, or keep the
 same loan and traffic ticket for one private bind and exact rollback. It

@@ -18,6 +18,7 @@ CPD_GAM_GO_MESSAGES = 1 << 25
 SMI_PREFIX = "intel-smi-guard:"
 SMI_FAULT = 2048
 BOOT_SURFACE_PREFIX = 'intel-boot-surface-owner:'
+BOOT_SURFACE_PTE = 'intel-boot-surface-pte:'
 DRIVER_RANGE_PREFIX = 'intel-driver-range-preflight:'
 DRIVER_TRAFFIC_PREFIX = 'intel-driver-range-traffic:'
 DRIVER_CLOSE_PREFIX = 'intel-driver-range-close:'
@@ -32,24 +33,55 @@ DRIVER_CLOSE_STEPS = (
     'pte_alias_retired', 'positive_elapsed', 'phase_limit',
 )
 
-def boot_surface_owner_result(text, summary, inherited, owner_complete):
+def boot_surface_owner_result(text, summary, reset, inherited, owner_complete, phase_us):
     rows = [line for line in text.splitlines() if line.startswith(BOOT_SURFACE_PREFIX)]
+    translations = [line for line in text.splitlines() if line.startswith(BOOT_SURFACE_PTE)]
     if not rows:
+        if translations:
+            raise ValueError('Boot surface translations without a range owner')
         return None
     if len(rows) != 1:
         raise ValueError('Duplicate boot surface owner')
     owner = fields(rows[0], BOOT_SURFACE_PREFIX,
                    ('v', 'slot', 'pages', 'aperture', 'table', 'table_pages', 'serial',
-                    'cpu_guard', 'closed', 'returned', 'grants'), ('aperture', 'table'))
+                    'cpu_guard', 'closed', 'returned', 'grants'), ('aperture', 'table'), versions=(1, 2))
     acquired, closed, returned = (owner[k] for k in ('cpu_guard', 'closed', 'returned'))
     if (tuple(owner[k] for k in ('slot', 'pages', 'aperture', 'table', 'table_pages')) !=
             (12352, 1536, 0xb3040000, 0x8b818000, 4) or not 0 < owner['serial'] < 1 << 64 or
             any(value not in (0, 1) for value in (acquired, closed, returned)) or owner['grants'] or
-            inherited is None or closed != inherited['closed'] or
+            inherited is None or closed != inherited['closed'] or acquired != bool(inherited['pages']) or
             (closed and not acquired) or (acquired and returned and not closed) or
             (not acquired and (not returned or summary['commands'])) or
             (owner_complete and (acquired, closed, returned) != (1, 1, 1))):
         raise ValueError('Boot surface owner lifetime')
+    if owner['v'] == 1:
+        if translations:
+            raise ValueError('Unexpected boot surface translations for legacy owner')
+        return owner
+    if len(translations) > 3 or (translations and not acquired):
+        raise ValueError('Boot surface translation count')
+    samples = []
+    for phase, line in enumerate(translations):
+        pte = fields(line, BOOT_SURFACE_PTE,
+                     ('v', 'phase', 'begin', 'end', 'checked', 'reads', 'maps', 'retired', 'live', 'complete'), ('live',))
+        checked, reads, maps, retired, live, complete = (pte[k] for k in ('checked', 'reads', 'maps', 'retired', 'live', 'complete'))
+        if (pte['phase'] != phase or summary['commands'] < phase or
+                not summary['begin'] <= pte['begin'] <= pte['end'] <= summary['last'] or
+                (phase and (not samples[-1]['complete'] or pte['begin'] < samples[-1]['end'])) or
+                (phase == 0 and reset['begin'] and pte['end'] > reset['begin']) or
+                (phase > 0 and (not reset['end'] or pte['begin'] < reset['end'])) or
+                not 0 <= checked <= owner['pages'] or not 3 * checked <= reads <= min(3 * checked + 3, 3 * owner['pages']) or
+                not 0 <= retired <= maps <= owner['table_pages'] or maps - retired > 1 or
+                (maps != retired and not live) or
+                (live and live not in range(0xc0818000, 0xc081c000, 4096)) or
+                complete not in (0, 1) or
+                (complete and (checked != owner['pages'] or retired != owner['table_pages'] or live or
+                               not 0 < pte['end'] - pte['begin'] <= phase_us))):
+            raise ValueError('Boot surface translation lifetime')
+        samples.append(pte)
+    if closed and (len(samples) != 3 or not samples[-1]['complete']):
+        raise ValueError('Boot surface guard closed before translation verification')
+    owner['translations'] = samples
     return owner
 
 

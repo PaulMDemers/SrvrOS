@@ -1002,10 +1002,17 @@ static void gt_flush_report(void) {
     slot_pipe_writer_report();
     slot_boot_page_report();
     if (boot_surface.serial)
-        console_printf("intel-boot-surface-owner: v=1 slot=%u pages=%u aperture=%x table=%x table_pages=%u serial=%u cpu_guard=%u closed=%u returned=%u grants=0\n",
+        console_printf("intel-boot-surface-owner: v=2 slot=%u pages=%u aperture=%x table=%x table_pages=%u serial=%u cpu_guard=%u closed=%u returned=%u grants=0\n",
             (uint64_t)boot_surface_pages.first,(uint64_t)boot_surface_pages.pages,boot_surface.aperture.physical,
             boot_surface.table.physical,(uint64_t)boot_surface.table.pages,boot_surface.serial,
             (uint64_t)slot_widi.acquired,(uint64_t)slot_widi.closed,(uint64_t)boot_surface.returned);
+    for (unsigned n = 0; n < 3; ++n) {
+        const struct boot_surface_snapshot *sample = &boot_surface_scan.sample[n];
+        if (sample->begin)
+            console_printf("intel-boot-surface-pte: v=1 phase=%u begin=%u end=%u checked=%u reads=%u maps=%u retired=%u live=%x complete=%u\n",
+                (uint64_t)n,sample->begin,sample->end,(uint64_t)sample->checked,(uint64_t)sample->access.reads,
+                (uint64_t)sample->access.maps,(uint64_t)sample->access.retired,sample->access.mapped,(uint64_t)sample->complete);
+    }
     for (unsigned n = 0; n < gt_flush.samples; n += 2) {
         const uint32_t *w = gt_idle_samples[n / 2].words;
         console_printf("intel-idle-policy: v=1 phase=%u begin=%u end=%u wake_rate=%x evaluation=%x hysteresis=%x sleep=%x rcs=%x vcs0=%x vecs=%x vcs1=%x bcs=%x\n",

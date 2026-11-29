@@ -900,7 +900,7 @@ class FlushAcknowledgements(unittest.TestCase):
         legacy = legacy.replace("intel-widi-device: v=2", "intel-widi-device: v=1")
         with self.assertRaises(ValueError):
             bootstrap_result(legacy)
-        legacy = re.sub(r"^intel-(boot-page-|driver-range-|boot-command-range:|boot-surface-owner:).*\n", "", legacy, flags=re.M)
+        legacy = re.sub(r"^intel-(boot-page-|driver-range-|boot-command-range:|boot-surface-).*\n", "", legacy, flags=re.M)
         old = bootstrap_result(legacy.replace("intel-range-summary: v=8", "intel-range-summary: v=7"))
         self.assertTrue(old["complete"])
         self.assertNotIn("clock_ack", old["range"]["widi_messages"][0])
@@ -1056,6 +1056,26 @@ class FlushAcknowledgements(unittest.TestCase):
         for new in (row.replace('pages=1536', 'pages=1535'), row.replace('grants=0', 'grants=1'), row + '\n' + row):
             with self.assertRaises(ValueError):
                 bootstrap_result(text.replace(row, new))
+        samples = held['translations']
+        self.assertEqual([(s['checked'], s['reads'], s['maps'], s['retired'], s['complete']) for s in samples],
+                         [(1536, 4608, 4, 4, 1)] * 3)
+        for phase in range(3):
+            with self.subTest(phase=phase):
+                failed = bootstrap_result(observe('boot-surface-pte-tail', phase+1))
+                owner = failed['flush']['boot_surface_owner']
+                self.assertFalse(failed['complete'])
+                self.assertEqual(failed['summary']['commands'], phase)
+                self.assertEqual((owner['returned'], len(owner['translations'])), (0, phase+1))
+                self.assertEqual(owner['translations'][-1]['checked'], 1535)
+                self.assertEqual(owner['translations'][-1]['retired'], 4)
+        retained = bootstrap_result(observe('boot-surface-pte-unmap', 3))['flush']['boot_surface_owner']
+        self.assertEqual(retained['returned'], 0)
+        self.assertEqual(retained['translations'][-1]['live'], 0xc0818000)
+        last_sample = next(line for line in text.splitlines() if 'intel-boot-surface-pte: v=1 phase=2 ' in line)
+        with self.assertRaises(ValueError):
+            bootstrap_result(text.replace(last_sample, ''))
+        legacy = re.sub(r'^intel-boot-surface-pte:.*\n', '', text, flags=re.M).replace(row, row.replace('v=2', 'v=1'))
+        self.assertEqual(bootstrap_result(legacy)['flush']['boot_surface_owner']['v'], 1)
 
     def test_bcs_register_loan_before_requester_reopens(self):
         text = observe("pass")
@@ -1136,7 +1156,7 @@ class FlushAcknowledgements(unittest.TestCase):
             with self.assertRaises(ValueError):
                 bootstrap_result(text.replace(row, bad))
         legacy = re.sub(r"^intel-(?:command-slots|scanout-backing-guard|slot-queues|slot-reopened|slot-widi|widi-producers|widi-device|air-rc6|idle-change|idle-engine|park|park-frame):.*\n", "", text, flags=re.M).replace(row, "").replace("intel-range-summary: v=8 ", "intel-range-summary: v=3 ")
-        legacy = re.sub(r"^intel-(boot-page-|driver-range-|boot-command-range:|boot-surface-owner:).*\n", "", legacy, flags=re.M)
+        legacy = re.sub(r"^intel-(boot-page-|driver-range-|boot-command-range:|boot-surface-).*\n", "", legacy, flags=re.M)
         self.assertTrue(bootstrap_result(legacy)["complete"])
 
     def test_primary_backing_with_independent_slot(self):
@@ -1260,7 +1280,7 @@ class FlushAcknowledgements(unittest.TestCase):
         old_power = re.sub(r"^intel-slot-summary:.*\n", "", old_power, flags=re.M)
         old_power = re.sub(r"^intel-independent-slot:.*\n", "", old_power, flags=re.M)
         old_power = re.sub(r"^intel-slot-backing:.*\n", "", old_power, flags=re.M)
-        old_power = re.sub(r"^intel-(?:command-slots|scanout-backing-guard|slot-queues|slot-reopened|slot-widi|widi-producers|widi-device|air-rc6|idle-change|idle-engine|park|park-frame|boot-surface-owner):.*\n", "", old_power, flags=re.M)
+        old_power = re.sub(r"^intel-(?:command-slots|scanout-backing-guard|slot-queues|slot-reopened|slot-widi|widi-producers|widi-device|air-rc6|idle-change|idle-engine|park|park-frame|boot-surface-(?:owner|pte)):.*\n", "", old_power, flags=re.M)
         old_power = old_power.replace("intel-range-summary: v=8 ", "intel-range-summary: v=1 ")
         old_power = old_power.replace("maps=6 retired=6 live=0 reads=792",
                                       "maps=4 retired=4 live=0 reads=774")
@@ -1364,7 +1384,7 @@ class FlushAcknowledgements(unittest.TestCase):
             payload = build / "hardware-boot" / release
             staged = boot.verify(payload, release)
             self.assertTrue(staged["source_bound"])
-            self.assertEqual(staged["boot_surface_owner_version"], 1)
+            self.assertEqual(staged["boot_surface_owner_version"], 2)
             self.assertEqual((payload / "loader/BOOTX64.EFI").read_text(), "limine-binary/BOOTX64.EFI")
             grub = boot.grub_config("1234-5678", release, "e"*16, handoff_releases=(release,))
             self.assertLess(grub.index("AIRBOOT.EFI"), grub.index("BOOTX64.EFI"))
