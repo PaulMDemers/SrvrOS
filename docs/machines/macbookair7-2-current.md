@@ -1262,6 +1262,23 @@ isolated eDP census under the same CPU aperture guard. It must distinguish
 the original Pipe A fetch from candidate access by other planes, VGA, FBC
 or PSR. Firmware yield and outstanding GPU work remain independent gates.
 
+Release `e1d04e559bfcc00e` (`6f49f398`, session
+`session-0006615f88a3051b-00`) completed that read-only checkpoint on the
+Air. Both reader snapshots agreed with zero blockers. Pipe A's original
+primary plane was the only enabled plane. The cursor, sprite, stereo
+surface, VGA, FBC and PSR checks found no candidate reader, and all 32
+fences matched at both checks. Pipe A advanced 43 frames while the CPU
+guard covered the two 6 MiB spans at GGTT slots 12352 and 13888. The
+1,048,576-entry sweep took 730.955 ms, matched all 3,072 candidate pages
+without outside aliases and retired all 2,048 temporary MMIO aliases.
+The run made zero PTE writes, saved to USB, passed the offline filesystem
+check and returned automatically to Ubuntu at 1% volume.
+
+The sampled layout clears the display-reader census. The first write
+still requires sustained device-side requester exclusion, retirement of
+any inherited reader accesses, and fresh engine/L3 completion covering
+posted writes and prefetch. The scratch and flip tests remain gated.
+
 Release `7508b67b55c47747` returned to GRUB on the Air. The offline USB
 check passed and found zero new sessions. The same release failed to reach
 SrvrOS in OVMF using this Air's installed Ubuntu shim and GRUB. The repaired
