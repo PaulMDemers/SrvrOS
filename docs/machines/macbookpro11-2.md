@@ -1302,6 +1302,15 @@ TX is disabled and TX pause is held. Keep the four 32 KiB receives.
 Record USB completion and firmware drain separately. Station setup and
 Auth can follow a successful control and drain as a secondary check.
 
+Candidate `6fe2d9bb83ce3cb5` (`58364a323`) passed the native xHCI
+fixture for the exact bytes at ring index 42, with four 32 KiB receive
+requests pending. The fixture covers USB timeout, an undrained command
+after successful USB completion, and endpoint retirement. The exact GPT
+workspace rehearsal and all four startup journal rehearsals passed.
+The protected image and return decoder are staged under
+`build/bringup/pro112-rtl8822bu-early-control/`. The previous journal and
+recovery `74da74e0b57afbb8` remain verified. The cold comparison is pending.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
