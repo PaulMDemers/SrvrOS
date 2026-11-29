@@ -1965,6 +1965,14 @@ diagnostics still need a failing cold sample. Those diagnostics and the
 router's wireless events can narrow the failing stage. The router's
 Ethernet-level captures do not contain raw 802.11 management frames.
 
+The controlled repeat keeps the `a21d70d5d8211eb7` guest runtime, Netgear
+profile and boot options. Host work is limited to checking the stopped
+RX cursor and its cycle in the Netgear collector, then replaying this
+session's workspace and independent journal. Main `69a882641` and the
+open work on display, shared memory, accounts and export have no overlap
+with the collector. The repeat uses a fresh journal and independent
+ASUS captures on the same hub topology.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
