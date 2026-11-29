@@ -2225,6 +2225,27 @@ DHCP, DNS and HTTP on the same adapter. Run record
 `build/bringup/pro112-rtl8822bu-desktop-mac-trace/run.json` binds the
 workspace, recovery image and pending one-shot boot.
 
+Native session `session-00066171315356a4-00` stopped before the DHCP
+Request. SrvrOS verified M3 and saw successful USB OUT and radio ACKs for
+M4 and the first encrypted Discover, 667 µs apart. Both target ASUS taps
+covered the attempt with zero recorder drops and captured no DHCP traffic.
+The AP logged successful authentication and association. Its single
+associated station sample showed `authorized=0`, `decrypt_ok=0` and
+`decrypt_fail=1`. The reports do not establish whether the AP accepted M4
+or which received frame produced the decrypt failure.
+
+Native receive saw two AP DTIMs in the Offer window, one advertising
+buffered group traffic. One authenticated group frame failed Ethernet
+decapsulation. There is no matching DHCP Offer in either tap or SrvrOS.
+No Request was sent, so the Request-triggered MAC and DMA snapshots were
+not taken. This leaves the previous intermittent ACK loss unresolved.
+
+SrvrOS erased keys and retired all 88 USB receives cleanly, with four
+32 KiB receives queued at each observed TX checkpoint. All three hub
+adapters enumerated, all 780 preexisting workspace files were preserved,
+and the exit snapshot, startup journal and Ubuntu recovery checks passed.
+The SrvrOS and ASUS logs are archived under `evidence-66207d413ac4f715`.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
