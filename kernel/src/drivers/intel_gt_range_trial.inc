@@ -5,6 +5,7 @@
 #define GT_RANGE_TAIL 128u
 #ifdef SRVROS_INTEL_GT_FLUSH
 #define GT_SECOND_SLOT 12291u
+#define BOOT_DRIVER_SLOT 16385u
 #define GT_RANGE_WORDS (GT_RANGE_TAIL + 4)
 #else
 #define GT_RANGE_WORDS (GT_RANGE_TAIL + 1)
@@ -185,8 +186,8 @@ static bool slot_submission_restore(void);
 static struct {
  struct intel_alias_ram_catalog ram;
  struct vmm_reserved_guard guard;
- uint64_t scanout_physical;
- unsigned pages,command_pages,vmm_reason;
+ uint64_t scanout_physical,driver_aperture,driver_table;
+ unsigned pages,command_pages,driver_exclusions,vmm_reason;
  bool acquired, closed;
 } slot_widi;
 static const uint32_t slot_widi_pages[]={0x14000,0x6e000,0x65000};
@@ -194,7 +195,10 @@ static const uint32_t slot_widi_pages[]={0x14000,0x6e000,0x65000};
 static bool slot_widi_live(void) {
  uint64_t root=gt_bootstrap_native.root;
  if(!slot_widi.acquired || slot_widi.closed || slot_widi.pages!=3 ||
-    slot_widi.command_pages!=GT_COMMAND_PAGES ||
+    slot_widi.command_pages!=GT_COMMAND_PAGES || slot_widi.driver_exclusions!=2 ||
+    !pmm_frame_has_tag(slot_widi.driver_table,PMM_FRAME_RESERVED) ||
+    !vmm_reserved_guard_excludes_io_page(&slot_widi.guard,root,slot_widi.driver_aperture) ||
+    !vmm_reserved_guard_excludes_io_page(&slot_widi.guard,root,slot_widi.driver_table) ||
     !intel_hda_gpu_live(&joint.scope) || !vmm_reserved_guard_io_page_held(&slot_widi.guard,root,
         window_result.aperture_base+(uint64_t)GT_SECOND_SLOT*4096))return false;
  for(unsigned i=0;i<slot_widi.pages;i++)
@@ -219,6 +223,26 @@ static uint64_t inherited_scanout_span(void) {
  for(unsigned i=0;i<GT_RANGE_TAIL;i++)
   if(gt_range.words[0][i]!=first+4096ull*(GT_RANGE_FIRST+i))return 0;
  return first-1;
+}
+
+/* The GGTT update window and the physical RAM that holds the same PTE
+ * are distinct. Deny direct aliases of the latter while the diagnostic
+ * can still take its bounded read-only sample through the BAR. */
+static bool slot_driver_cpu_guard(uint64_t root) {
+ const uint64_t offset = BOOT_DRIVER_SLOT * 4096ull;
+ const uint64_t table_offset = (BOOT_DRIVER_SLOT * 8ull) & ~4095ull;
+ const uint64_t bgsm = backing.sample[0].endpoint.config[3] & 0xfff00000u;
+ if(offset < window_result.endpoint.fence_end || offset >= window_result.aperture_bytes ||
+    !bgsm || table_offset >= backing.ggtt_bytes ||
+    bgsm != (backing.sample[1].endpoint.config[3] & 0xfff00000u))return false;
+ slot_widi.driver_aperture=window_result.aperture_base+offset;
+ slot_widi.driver_table=bgsm+table_offset;
+ if(!pmm_frame_has_tag(slot_widi.driver_table,PMM_FRAME_RESERVED) ||
+    !vmm_reserved_guard_exclude_io_range(&slot_widi.guard,root,slot_widi.driver_aperture,1))return false;
+ slot_widi.driver_exclusions=1;
+ if(!vmm_reserved_guard_exclude_io_range(&slot_widi.guard,root,slot_widi.driver_table,1))return false;
+ slot_widi.driver_exclusions=2;
+ return true;
 }
 
 /* Exclude the whole inherited image and tail, the slot's original backing
@@ -250,7 +274,7 @@ static bool slot_widi_begin(uint64_t original) {
  }
  if(!vmm_reserved_guard_exclude_io_range(&slot_widi.guard,root,GT_FIRMWARE_COMMAND_PHYS,GT_COMMAND_PAGES))return false;
  slot_widi.command_pages=GT_COMMAND_PAGES;
- return slot_widi_live();
+ return slot_driver_cpu_guard(root) && slot_widi_live();
 }
 
 static struct {
@@ -410,9 +434,10 @@ static void gt_range_report(void) {
   (uint64_t)command_aperture.samples,(uint64_t)command_aperture.retired);
  console_printf("intel-slot-widi: v=1 acquired=%u pages=%u closed=%u device_grant=0\n",
   (uint64_t)slot_widi.acquired,(uint64_t)slot_widi.pages,(uint64_t)slot_widi.closed);
- console_printf("intel-scanout-backing-guard: v=1 physical=%x pages=%u command_pages=%u closed=%u vmm_reason=%u\n",
+ console_printf("intel-scanout-backing-guard: v=2 physical=%x pages=%u command_pages=%u closed=%u vmm_reason=%u driver_aperture=%x driver_table=%x driver_exclusions=%u\n",
   slot_widi.scanout_physical,(uint64_t)(slot_widi.acquired?GT_RANGE_FIRST+GT_RANGE_TAIL:0),
-  (uint64_t)slot_widi.command_pages,(uint64_t)slot_widi.closed,(uint64_t)slot_widi.vmm_reason);
+  (uint64_t)slot_widi.command_pages,(uint64_t)slot_widi.closed,(uint64_t)slot_widi.vmm_reason,
+  slot_widi.driver_aperture,slot_widi.driver_table,(uint64_t)slot_widi.driver_exclusions);
  console_printf("intel-slot-backing: v=1 physical=%x original=%x planned=%x checks=%u acquired=%u held=%u freed=%u pte_writes=0\n",
   slot_backing.physical,slot_backing.plan.original,slot_backing.plan.replacement,(uint64_t)slot_backing.checks,
   (uint64_t)slot_backing.port,(uint64_t)intel_bdw_bcs_port_held(&slot_backing),(uint64_t)slot_backing.freed);

@@ -919,12 +919,18 @@ class FlushAcknowledgements(unittest.TestCase):
         result = bootstrap_result(text)
         self.assertTrue(result['complete'])
         self.assertEqual(result['range']['scanout_backing_guard'],
-                         dict(v=1, physical=0x8c001000, pages=1484, command_pages=7, closed=1, vmm_reason=0))
+                         dict(v=2, physical=0x8c001000, pages=1484, command_pages=7, closed=1, vmm_reason=0,
+                              driver_aperture=0xb4001000, driver_table=0x8b820000, driver_exclusions=2))
         row = next(line for line in text.splitlines() if line.startswith('intel-scanout-backing-guard:'))
         for old, new in (('pages=1484', 'pages=1356'), ('command_pages=7', 'command_pages=0'),
-                         ('closed=1', 'closed=0')):
+                         ('closed=1', 'closed=0'), ('driver_exclusions=2', 'driver_exclusions=1'),
+                         ('driver_aperture=0xb4001000', 'driver_aperture=0xb4000000'),
+                         ('driver_table=0x8b820000', 'driver_table=0x8b821000')):
+            self.assertIn(old, row)
             with self.subTest(old=old), self.assertRaises(ValueError):
                 bootstrap_result(text.replace(row, row.replace(old, new)))
+        legacy = row.split(' driver_aperture=')[0].replace('v=2 ', 'v=1 ')
+        self.assertTrue(bootstrap_result(text.replace(row, legacy))['complete'])
         for fault, pages, reason in (('inherited-tail-gap', 0, 0), ('inherited-physical-alias', 0, 12),
                                      ('firmware-command-alias', 1484, 0)):
             with self.subTest(fault=fault):
@@ -935,6 +941,14 @@ class FlushAcknowledgements(unittest.TestCase):
                 held = failed['range']['scanout_backing_guard']
                 self.assertEqual((held['pages'], held['command_pages'], held['closed']), (pages, 0, 0))
                 self.assertEqual(held['vmm_reason'], reason)
+        for position in (1, 2):
+            with self.subTest(alias_position=position):
+                failed = bootstrap_result(observe('driver-aperture-alias', position))
+                self.assertFalse(failed['complete'])
+                self.assertEqual(failed['summary']['commands'], 0)
+                self.assertEqual(failed['reset']['reset_attempts'], 0)
+                held = failed['range']['scanout_backing_guard']
+                self.assertEqual((held['closed'], held['driver_exclusions']), (0, position - 1))
 
     def test_bcs_register_loan_before_requester_reopens(self):
         text = observe("pass")

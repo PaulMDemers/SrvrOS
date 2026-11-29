@@ -1,7 +1,7 @@
 /* Read-only qualification at the point where all five submission ports are
  * sealed, under the original reset owner and with PCI bus mastering off. */
 enum { BOOT_PAGE_INDEX = GT_SECOND_SLOT + 1, BOOT_PAGE_PTE = 0x800000 + 8 * BOOT_PAGE_INDEX,
-       BOOT_DRIVER_SLOT = 16385, BOOT_DRIVER_PTE = 0x800000 + 8 * BOOT_DRIVER_SLOT,
+       BOOT_DRIVER_PTE = 0x800000 + 8 * BOOT_DRIVER_SLOT,
        BOOT_PAGE_MISC_CTRL0 = 0xa180, BOOT_PAGE_POWER_SLOT = 0 };
 static const uint32_t boot_page_widi_regs[] = {0x8104, 0x802c, 0x8014, 0x8108, 0x8028};
 static const uint32_t boot_page_tlb_regs[] = {0x40d0, 0x4278, 0x4dc0, 0x4dc4, 0x4278, 0x40d0};

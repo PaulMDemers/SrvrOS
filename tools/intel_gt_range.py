@@ -250,8 +250,12 @@ def range_result(text, parent, reset, memory, retire, owner_complete, post):
                 or (owner_complete and not guard["closed"])):
             raise ValueError("Invalid WiDi guard lifetime")
         if backing_guard_rows:
-            held = fields(backing_guard_rows[0], "intel-scanout-backing-guard:",
-                          ("v", "physical", "pages", "command_pages", "closed", "vmm_reason"), ("physical",))
+            row = backing_guard_rows[0]
+            extended = row.startswith("intel-scanout-backing-guard: v=2 ")
+            extra = ("driver_aperture", "driver_table", "driver_exclusions") if extended else ()
+            held = fields(row, "intel-scanout-backing-guard:",
+                          ("v", "physical", "pages", "command_pages", "closed", "vmm_reason", *extra),
+                          ("physical", *extra[:2]), versions=(2,) if extended else (1,))
             base, pages, commands = (held[key] for key in ("physical", "pages", "command_pages"))
             end = base + pages * 4096
             if (held["closed"] != guard["closed"] or pages != 1484 * guard["acquired"]
@@ -265,6 +269,12 @@ def range_result(text, parent, reset, memory, retire, owner_complete, post):
                                    or any(base <= entry - 1 < end for entry in vectors[0][128:])
                                    or (base < 0x8ede8000 and end > 0x8ede1000)))):
                 raise ValueError("Invalid inherited scanout backing guard")
+            if extended:
+                aperture, table, count = (held[k] for k in extra)
+                if (not 0 <= count <= 2 or bool(aperture) != bool(table)
+                        or (aperture and (commands != 7 or (aperture, table) != (0xb4001000, 0x8b820000)))
+                        or (count and not aperture) or ((phase or b["acquired"] or held["closed"]) and count != 2)):
+                    raise ValueError("Invalid slot 16385 CPU guard")
             result["scanout_backing_guard"] = held
         words = "strap function well_before codec_before control codec_after well_after".split()
         prod = fields(producers[0], "intel-widi-producers:",

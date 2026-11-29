@@ -307,6 +307,7 @@ static bool intel_display_test_command_ram(uint64_t base,volatile const uint32_t
 static const uint64_t host_widi_pages[]={0xc0014000,0xc006e000,0xc0065000};
 static bool host_widi_held;
 static bool host_command_backing_held;
+static unsigned host_driver_exclusions;
 static unsigned host_widi_count;
 static bool host_aperture[GT_COMMAND_PAGES];
 static bool intel_display_test_command_aperture_map(unsigned i,uint64_t va,uint64_t pa) {
@@ -441,6 +442,12 @@ bool vmm_reserved_guard_io_page_held(const struct vmm_reserved_guard *g,uint64_t
  return g->object==g && wake_irq && root==gt_bootstrap_native.root && page==0xb3003000 && host_widi_held;
 }
 bool vmm_reserved_guard_exclude_io_range(const struct vmm_reserved_guard *g,uint64_t root,uint64_t page,unsigned n) {
+ if(page==0xb4001000ull || page==0x8b820000ull) {
+  assert(vmm_reserved_guard_io_page_held(g,root,0xb3003000) && host_command_backing_held &&
+         gpu_command==7 && n==1 && host_driver_exclusions==(unsigned)(page==0x8b820000ull));
+  if(bf("driver-aperture-alias",1+host_driver_exclusions))return false;
+  ++host_driver_exclusions;return true;
+ }
  if(page==GT_FIRMWARE_COMMAND_PHYS) {
   assert(vmm_reserved_guard_io_page_held(g,root,0xb3003000) && host_widi_count==3 &&
          !host_command_backing_held && n==GT_COMMAND_PAGES && gpu_command==7);
@@ -465,6 +472,8 @@ bool vmm_reserved_guard_readonly_registers_held(const struct vmm_reserved_guard 
 }
 bool vmm_reserved_guard_excludes_io_page(const struct vmm_reserved_guard *g,uint64_t root,uint64_t page) {
  if(!vmm_reserved_guard_io_page_held(g,root,0xb3003000))return false;
+ if(page==0xb4001000ull || page==0x8b820000ull)
+  return host_driver_exclusions>(unsigned)(page==0x8b820000ull);
  for(unsigned i=0;i<host_widi_count;i++)
   if(page==host_widi_pages[i])return true;
  return false;
@@ -473,6 +482,7 @@ bool vmm_reserved_guard_close(struct vmm_reserved_guard *g,struct vmm_alias_inve
                              struct vmm_unmapped_detail *detail) {
  (void)detail;
  assert(g->object==g && host_widi_held && host_widi_count==3 && host_command_backing_held && out && independent_reopened &&
+        host_driver_exclusions==2 &&
         gpu_command==7 && bcommands==2 && gt_bootstrap_native.pci_samples==4);
  if(bf("widi-retire",1))return false;
  host_widi_held=false;host_command_backing_held=false;return true;

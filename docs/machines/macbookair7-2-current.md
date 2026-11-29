@@ -1330,6 +1330,17 @@ rollback or loss of the live proof retains the loan and the display pin,
 even when the original PTE reads back. The native test remains unarmed.
 [Driver-owned range qualification](../intel-tearfree-roadmap.md#driver-owned-range-qualification)
 
+The same-boot handoff follow-up starts at `d8f7ec7e` on main `b062ba18`.
+It extends the native Air range diagnostic, VMM guard coverage and collector
+receipt. The v4 eDP census found that slot 16385 aliases the first inherited
+framebuffer page. Before PCI inhibit the CPU guard now excludes its aperture
+page at `0xb4001000` and reserved GGTT backing page at `0x8b820000`, alongside
+the existing 1,484 pinned framebuffer and fetch-tail pages. Both exclusions
+must hold across requester reopening until the guard is returned. The bounded
+GGTT register sample remains read-only. A native bind still requires same-boot
+proof that prior GPU accesses have retired and that firmware and the display
+proxy remain excluded through rollback.
+
 Release `7508b67b55c47747` returned to GRUB on the Air. The offline USB
 check passed and found zero new sessions. The same release failed to reach
 SrvrOS in OVMF using this Air's installed Ubuntu shim and GRUB. The repaired
