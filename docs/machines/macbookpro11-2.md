@@ -1626,6 +1626,24 @@ requests. Preserve coalesced Association and M1 while waiting for replies.
 Use the same protected DHCP, DNS and HTTP recipe and keep all three
 adapters on the hub.
 
+Candidate `a35241d1b02d8773` (`5897ad47`) reproduced the refusal in the
+native xHCI fixture before the fix. Hub status polling delivered four
+more completions while the Auth reply still held one buffer. With the
+fix, Association reclaimed one completed buffer and sent with four
+32 KiB requests queued. The fixture consumed coalesced Association and
+M1, completed WPA2 and software CCMP, received DHCP Offer and ACK,
+resolved DNS, received HTTP 204, and retired the endpoints. Both a
+missing DHCP Offer and a stalled encrypted OUT passed their cleanup checks.
+
+The exact image passed the GPT workspace and all four journal rehearsals.
+The laptop install verified the independent EFI journal extent, Ubuntu as
+the default and recovery payload `74da74e0b57afbb8`. The preflight verified
+all three hub adapters and recorded 744 workspace files for comparison on
+return. EFI space came from a duplicate of the verified archive
+`e5c16da450ddaeca`. Physical Demers2.4 results are pending. The one-shot
+trial saves the station queue, DHCP, DNS, HTTP and retirement results in
+the workspace and EFI journal, then returns automatically to Ubuntu.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
