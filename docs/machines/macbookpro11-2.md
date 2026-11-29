@@ -1617,6 +1617,15 @@ endpoint retirement and returned to Ubuntu. Offline fsck was clean
 and all 742 pre-boot files matched. The failed run and the verified
 exit log are retained in `evidence-571206ab6c4c6315`.
 
+The receive-backlog retry starts from `0d8c602f` with main inspected at
+`b062ba182`. Scope is the queue-preserving Netgear station TX gate and
+its native xHCI fixture. Reproduce five completed buffers and three
+pending requests between Auth and Association. At an outbound station
+boundary recycle only the completed buffers required for four queued
+requests. Preserve coalesced Association and M1 while waiting for replies.
+Use the same protected DHCP, DNS and HTTP recipe and keep all three
+adapters on the hub.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
