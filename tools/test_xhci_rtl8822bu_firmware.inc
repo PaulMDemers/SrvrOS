@@ -63,6 +63,8 @@ static struct {
     unsigned h2c_status_writes,h2c_status_reads;
     unsigned rx_security_policy_writes,rx_fifo_writes;
     unsigned rx_mac_writes,rx_mac_reads;
+    unsigned dhcp_mac_writes,dhcp_mac_reads;
+    uint64_t mac_beacon_generation;
     unsigned rf_grant_writes,rf_scan_enables;
     uint32_t rf_grant;
     unsigned station_posts,eapol_stop,auth_device_logs,auth_stop_logs;
@@ -333,6 +335,7 @@ static void bu_model_out_log(const char *fmt) {
 }
 
 static void bu_model_receive_completion(bool closing);
+static void bu_model_station_receive(unsigned kind,unsigned ahead);
 
 static void bu_model_control(void) {
     struct xhci_device *d=&xhci.devices[3];
@@ -341,7 +344,7 @@ static void bu_model_control(void) {
     unsigned reg=setup->parameter_low>>16,width=setup->parameter_high>>16;
     unsigned security_cr=bu_model_preserves_dma()?0x06bf:0x069a;
     bool in=strict_control.data_in;
-    bool closing=false;
+    bool closing=false,dhcp_beacon=false;
     assert((setup->parameter_low&0xffff)==(in?0x05c0:0x0540) && !(setup->parameter_high&0xffff));
     assert((width==1 || width==2 || width==4) && reg+width<=sizeof bu_model.reg);
     if(bu_model.echo_expected) {
@@ -391,7 +394,20 @@ static void bu_model_control(void) {
         if(bu_model.rx_llt_requested && reg==BU_RX_LLT && width==4)bu_model.rx_llt_polls++;
         if(reg==0x11c && cr==0xbf && bu_model.fault==BU_RX_FIFO_BOUNDARY_DRIFT)
             bu_model_store(reg,width,0x6000);
-        if(reg==BU_RX_MAC_REPORT) {
+#ifdef SRVROS_RTL8188CU_IP_TEST
+        if(reg==BU_RX_MAC_REPORT+3 && bu_station_desktop_fixture && bu_ip.live &&
+           !bu_ip.request_ordinal && bu_model.mac_beacon_generation!=bu_ip.generation) {
+            assert(bu_ip.dhcp_mac[BU_MAC_REQUEST].attempted && bu_ip.queued==1);
+            bu_model.mac_beacon_generation=bu_ip.generation;
+            dhcp_beacon=true;
+        }
+#endif
+        if(reg==BU_RX_MAC_REPORT && !bu_model_read(BU_TXPAUSE,1)) {
+            unsigned count=bu_model.dhcp_mac_reads++;
+            assert(width==4 && cr==0xff && bu_rx_owner->station->desktop &&
+                   bu_model.dhcp_mac_writes==5*(count/4)+count%4+1);
+            bu_model_store(reg,2,0x2200+count);
+        } else if(reg==BU_RX_MAC_REPORT) {
             unsigned count=bu_model.rx_mac_reads++;
             assert(count<8 && width==4 && cr==0xff && bu_model_read(BU_TXPAUSE,1)==0xff);
             if(bu_model.fault==BU_RX_MAC_SELECTOR_DRIFT)
@@ -429,7 +445,11 @@ static void bu_model_control(void) {
             if(bu_model.fault==BU_RX_PAUSE_REFUSED && bu_model.pause_writes>1)value=0;
             bu_model.phy_started=true;
         }
-        if(reg==BU_RX_MAC_REPORT+3) {
+        if(reg==BU_RX_MAC_REPORT+3 && !bu_model_read(BU_TXPAUSE,1)) {
+            static const uint8_t expected[]={0x32,0x02,0x62,0xa2,0x56};
+            unsigned count=bu_model.dhcp_mac_writes++;
+            assert(width==1 && bu_rx_owner->station->desktop && value==expected[count%5]);
+        } else if(reg==BU_RX_MAC_REPORT+3) {
             static const uint8_t expected[]={0x32,0x02,0x42,0x12,0x56};
             unsigned count=bu_model.rx_mac_writes++;
             assert(count<10 && width==1 && !(value&8) && bu_model_read(BU_CR,1)==0xff &&
@@ -684,14 +704,25 @@ static void bu_model_control(void) {
     if(reg<=0xff || (reg>=0x1000 && reg<=0x10ff)) {
         bu_model.echo_expected=true;bu_model.echo=d->descriptor_buffer[0];
     }
-    rtl_firmware_completion(strict_control.status,4,1,0);
-    if(closing) {
-        unsigned index=xhci.event_dequeue+1;
-        struct xhci_trb control=xhci.event_ring[xhci.event_dequeue];
-        if(index==XHCI_EVENT_TRB_COUNT){index=0;control.control^=1;}
-        bu_model_receive_completion(true);
-        xhci.event_ring[index]=control;
+    if(closing || dhcp_beacon) {
+        if(dhcp_beacon)bu_model_station_receive(6,0);
+        else bu_model_receive_completion(true);
     }
+    /* A timed bulk-IN event can already be queued when the EP0 doorbell
+     * arrives. Publish after it, in controller order across the wrap. */
+    unsigned index=xhci.event_dequeue;
+    bool cycle=xhci.event_cycle;
+    for(unsigned i=0;i<XHCI_EVENT_TRB_COUNT;i++) {
+        if((xhci.event_ring[index].control&1)!=cycle) {
+            uint64_t pointer=strict_control.status;
+            xhci.event_ring[index]=(struct xhci_trb){
+                .parameter_low=(uint32_t)pointer,.parameter_high=pointer>>32,
+                .status=1u<<24,.control=(32u<<10)|(4u<<24)|(1u<<16)|cycle};
+            return;
+        }
+        if(++index==XHCI_EVENT_TRB_COUNT){index=0;cycle=!cycle;}
+    }
+    assert(!"modeled event ring full");
 }
 
 static void bu_model_receive_event(bool closing,unsigned ahead) {
@@ -823,6 +854,17 @@ static void bu_model_station_receive(unsigned kind,unsigned ahead) {
         if(bu_station_desktop_no_offer)status=0x40;
 #endif
         actual=bu_model_ccx_record(data,true,sta->m4_tx.tag,status,false);
+    } else if(kind==6) {
+        /* A real descriptor and FCS-sized tail, with the target AP's TIM. */
+        actual=72;
+        memset(data,0,actual);
+        data[0]=46;
+        uint8_t *beacon=data+24;
+        beacon[0]=0x80;
+        memset(beacon+4,0xff,6);
+        memcpy(beacon+10,hs_aa,6);
+        memcpy(beacon+16,hs_aa,6);
+        beacon[36]=5;beacon[37]=4;beacon[39]=2;beacon[40]=1;
     } else actual=bu_model_air_frame(data,kind);
     if(kind==1) {
         /* A C2H record must never be treated as the AP's Auth reply. */

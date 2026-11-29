@@ -78,6 +78,7 @@ static bool bu_desktop_network_start(struct bu_upload *up,struct bu_rx *rx) {
         bu_ip.generation,bu_ip.deadline);
     uint32_t remote=0;
     bu_ip.dhcp=bu_ip.opened && net_dhcp_request_bounded(&bu_ip.probe)>0;
+    if(bu_ip.dhcp_mac[BU_MAC_REQUEST].attempted)bu_ip_sample_mac(rx,BU_MAC_VERDICT);
     const struct net_dhcp_observation *dhcp=&bu_ip.probe.dhcp_observation;
     console_printf("rtl8822bu-desktop-dhcp: generation=%u opened=%u xid=%x ordinal=%u discover=%u offer=%u request=%u ack=%u rejected=%u end=%u polls=%u elapsed_us=%u\n",
         bu_ip.generation,(uint64_t)bu_ip.opened,(uint64_t)bu_ip.discover_xid,(uint64_t)bu_ip.discover_ordinal,
@@ -139,6 +140,7 @@ static void bu_desktop_observe_failed_dhcp(struct bu_rx *rx) {
         }
         bu_desktop_turn();
     }
+    bu_ip.late_window=sampled!=0;
     console_printf("rtl8822bu-desktop-ap-window: generation=%u elapsed_us=%u rx_samples=%u\n",
         rx->station->generation,timer_monotonic_us()-start,(uint64_t)sampled);
 }
@@ -154,6 +156,24 @@ static void bu_desktop_log_dhcp_rx(void) {
             (uint64_t)t->group_hw_decrypted,(uint64_t)t->group_ccmp_reject,(uint64_t)t->group_llc_reject,
             (uint64_t)t->group_ethernet,(uint64_t)t->directed_ccmp_reject,
             (uint64_t)t->directed_llc_reject,(uint64_t)t->directed_ethernet);
+        console_printf("rtl8822bu-desktop-dtim: generation=%u window=%s beacons=%u dtim=%u group_pending=%u first_us=%u last_us=%u\n",
+            bu_ip.generation,windows[i],(uint64_t)t->beacons,(uint64_t)t->dtim,(uint64_t)t->dtim_group,
+            t->first_dtim_us,t->last_dtim_us);
+    }
+}
+
+static void bu_desktop_log_dhcp_mac(void) {
+    static const char *const phases[]={"request","verdict","late"};
+    for(unsigned i=0;i<BU_MAC_PHASES;i++) {
+        const struct bu_dhcp_mac_sample *s=&bu_ip.dhcp_mac[i];
+        if(!s->attempted)continue;
+        console_printf("rtl8822bu-desktop-dhcp-mac: generation=%u sample=%s start_us=%u end_us=%u sampled=%u selector=%x restored=%u cck_ok=%u ofdm_ok=%u ht_ok=%u full_drop=%u dma_valid=%x queue=%x status=%x pointer=%x state=%u dequeue=%x posted_before=%u completed_before=%u posted=%u completed=%u consumed=%u\n",
+            bu_ip.generation,phases[i],s->start_us,s->end_us,(uint64_t)s->report.sampled,
+            (uint64_t)s->report.selector,(uint64_t)s->report.restored,(uint64_t)s->counters[0],
+            (uint64_t)s->counters[1],(uint64_t)s->counters[2],(uint64_t)s->counters[3],
+            (uint64_t)s->dma_valid,(uint64_t)s->queue,(uint64_t)s->status,(uint64_t)s->pointer,
+            (uint64_t)s->state,s->dequeue,(uint64_t)s->posted_before,(uint64_t)s->completed_before,
+            (uint64_t)s->posted,(uint64_t)s->completed,(uint64_t)s->consumed);
     }
 }
 
@@ -176,13 +196,17 @@ static bool bu_desktop_connection(struct bu_upload *up,struct bu_rx *rx,
     flags=event_irq_save();
     bool drained=true;
     if(bu_ip.live) {
+        if(bu_ip.late_window && bu_ip.dhcp_mac[BU_MAC_REQUEST].attempted)bu_ip_sample_mac(rx,BU_MAC_LATE);
         if(bu_ip.probe.identity && !bu_ip.probe.closed && !net_bounded_probe_disconnect(&bu_ip.probe))
             (void)net_bounded_probe_finish(&bu_ip.probe);
         bu_ip.accepting=false;
         bu_ip.deadline=timer_monotonic_us()+BU_IP_OUT_US;
         drained=bu_ip_drain();
         const struct net_dhcp_observation *dhcp=&bu_ip.probe.dhcp_observation;
-        if(bu_ip.opened)bu_desktop_log_dhcp_rx();
+        if(bu_ip.opened) {
+            bu_desktop_log_dhcp_rx();
+            bu_desktop_log_dhcp_mac();
+        }
         console_printf("rtl8822bu-desktop-dhcp-ack: generation=%u request_xid=%x request_ordinal=%u waiting=%u late=%u wrong_xid=%u first_us=%u stack_acks=%u stack_naks=%u accepted=%u rejected=%u first_reject=%u last_reject=%u\n",
             sta->generation,(uint64_t)bu_ip.request_xid,(uint64_t)bu_ip.request_ordinal,
             (uint64_t)bu_ip.ack_waiting,(uint64_t)bu_ip.ack_late,(uint64_t)bu_ip.ack_wrong_xid,bu_ip.first_ack_us,

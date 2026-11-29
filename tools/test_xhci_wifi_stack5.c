@@ -582,6 +582,9 @@ static bool bu_test_desktop_running(void *context) {
   assert(offer->group_ethernet==1 && late->completions==1 && late->records==4 && late->group==4 &&
          late->group_crc==1 && late->group_icv==1 && late->group_ccmp_reject==1 &&
          !late->group_llc_reject && late->group_ethernet==1);
+  const struct bu_dhcp_mac_sample *watch=&bu_ip.dhcp_mac[BU_MAC_LATE];
+  assert(watch->attempted && watch->report.sampled==4 && watch->report.restored && watch->dma_valid==7 &&
+         watch->completed>bu_ip.dhcp_mac[BU_MAC_VERDICT].completed_before);
   return false;
  }
  if((row.flags&SRV_WIFI_CONNECTED) && (bu_test_desktop_commands&1)) {
@@ -591,6 +594,17 @@ static bool bu_test_desktop_running(void *context) {
          ap.dhcp==2 && ap.dns==1);
   const struct bu_station *sta=&bu_desktop.station;
   assert(bu_ip.dhcp_rx[BU_DHCP_OFFER].group_ethernet==1 && bu_ip.dhcp_rx[BU_DHCP_ACK].group_ethernet==1);
+  const struct bu_dhcp_mac_sample *before=&bu_ip.dhcp_mac[BU_MAC_REQUEST],*after=&bu_ip.dhcp_mac[BU_MAC_VERDICT];
+  const struct bu_dhcp_rx_trace *offer=&bu_ip.dhcp_rx[BU_DHCP_OFFER];
+  assert(before->attempted && after->attempted && before->report.sampled==4 && after->report.sampled==4 &&
+         before->report.restored && after->report.restored && before->report.selector==0x56 &&
+         before->dma_valid==7 && after->dma_valid==7 && after->state==1 &&
+         before->posted_before-before->completed_before==4 && before->completed==before->completed_before+1 &&
+         before->posted-before->completed==3 && sta->request_tx.depth==4 &&
+         before->end_us<=sta->request_tx.submitted_us && after->start_us>=bu_ip.first_ack_us &&
+         after->counters[0]-before->counters[0]==4 && !bu_ip.dhcp_mac[BU_MAC_LATE].attempted);
+  assert(offer->dtim==1 && offer->dtim_group==1 && offer->first_dtim_us==offer->last_dtim_us &&
+         offer->first_dtim_us>=before->start_us && offer->last_dtim_us<=sta->request_tx.submitted_us);
   assert(sta->m4_tx.usb && sta->discover_tx.usb && bu_ccx_acked(&sta->m4_tx.radio) &&
          bu_ccx_acked(&sta->discover_tx.radio) && sta->m4_tx.depth==4 && sta->discover_tx.depth==4 &&
          sta->discover_tx.tag==sta->m4_tx.tag+4 && sta->m4_tx.completed_us<=sta->discover_tx.submitted_us &&
@@ -1662,6 +1676,7 @@ int STACK5_TEST_MAIN(int argc,char **argv){
   puts("rtl8822bu: PASS native desktop WPA2/DHCP/DNS/HTTP, resident TX/RX wrap, and fresh same-boot generation");
   puts("rtl8822bu: PASS separate M4 and Discover radio receipts with matched DHCP transaction");
   puts("rtl8822bu: PASS native desktop Request radio receipt and accepted DHCP ACK in both generations");
+  puts("rtl8822bu: PASS native MAC selector restore, DMA snapshots, DTIM receipt and four-deep refill before Request");
   return 0;
  }
  if(argc==4 && (!strcmp(argv[1],"--rtl8822bu-ip") || !strcmp(argv[1],"--rtl8822bu-ip-backlog") ||

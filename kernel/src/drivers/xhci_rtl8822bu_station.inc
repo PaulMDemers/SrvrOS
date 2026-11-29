@@ -369,6 +369,27 @@ static bool bu_station_ap_data(const struct bu_station *sta,const uint8_t *frame
         ((frame[4]&1) || bytes_equal(frame+4,sta->peer.station,6));
 }
 
+static void bu_station_dhcp_beacon(struct bu_dhcp_rx_trace *t,const uint8_t *frame,size_t size) {
+    t->beacons++;
+    for(size_t pos=36;size-pos>=2;) {
+        unsigned tag=frame[pos],bytes=frame[pos+1];
+        pos+=2;
+        if(bytes>size-pos)return;
+        if(tag==5) {
+            /* A zero DTIM count announces this beacon's group delivery slot.
+             * TIM bitmap-control bit 0 advertises buffered group traffic. */
+            if(bytes>=4 && !frame[pos] && frame[pos+1]) {
+                t->last_dtim_us=timer_monotonic_us();
+                if(!t->dtim)t->first_dtim_us=t->last_dtim_us;
+                t->dtim++;
+                t->dtim_group+=(frame[pos+2]&1)!=0;
+            }
+            return;
+        }
+        pos+=bytes;
+    }
+}
+
 static void bu_station_dhcp_record(struct bu_rx *rx,uint32_t desc,uint32_t meta,
     const uint8_t *frame,size_t length) {
     struct bu_dhcp_rx_trace *t=rx->dhcp_trace;
@@ -377,6 +398,9 @@ static void bu_station_dhcp_record(struct bu_rx *rx,uint32_t desc,uint32_t meta,
     t->c2h+=c2h;
     t->crc+=crc;
     t->icv+=icv;
+    if(!c2h && !crc && !icv && length>=40 && (frame[0]&0xfc)==0x80 &&
+       bytes_equal(frame+10,rx->station->peer.bssid,6) && bytes_equal(frame+16,rx->station->peer.bssid,6))
+        bu_station_dhcp_beacon(t,frame,length-4);
     if(c2h || length<4 || !bu_station_ap_data(rx->station,frame,length-4))return;
     if(frame[4]&1) {
         t->group++;

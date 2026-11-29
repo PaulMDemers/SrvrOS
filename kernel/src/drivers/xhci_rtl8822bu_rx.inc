@@ -82,6 +82,8 @@ struct bu_dhcp_rx_trace {
     unsigned group,directed,group_crc,group_icv,group_hw_decrypted;
     unsigned group_ccmp_reject,group_llc_reject,group_ethernet;
     unsigned directed_ccmp_reject,directed_llc_reject,directed_ethernet;
+    unsigned beacons,dtim,dtim_group;
+    uint64_t first_dtim_us,last_dtim_us;
 };
 
 struct bu_rx {
@@ -355,34 +357,47 @@ static bool bu_rx_rf_grant_restore(struct bu_rx *rx) {
     return restored;
 }
 
+struct bu_mac_report {
+    uint32_t selector;
+    unsigned sampled;
+    bool selected,restored;
+};
+
+/* Change only the report selector byte. Counter, reset, packet filtering,
+ * and RX DMA are left alone. Call under the owning station/scan I/O gate. */
+static void bu_rx_mac_report(struct xhci_device *d,const uint8_t *selectors,unsigned count,
+    uint16_t *counters,struct bu_mac_report *report) {
+    uint32_t readback;
+    report->selected=bu_read(d,BU_RX_MAC_REPORT+3,1,&report->selector) &&
+        !(report->selector&BU_RX_MAC_RESET);
+    if(!report->selected)return;
+    for(;report->sampled<count;report->sampled++) {
+        uint32_t selected=(report->selector&~BU_RX_MAC_SELECTOR)|selectors[report->sampled];
+        uint32_t value;
+        if(!bu_write(d,BU_RX_MAC_REPORT+3,1,selected) ||
+           !bu_read(d,BU_RX_MAC_REPORT,4,&value) || value>>24!=selected)break;
+        counters[report->sampled]=(uint16_t)value;
+    }
+    report->restored=bu_write(d,BU_RX_MAC_REPORT+3,1,report->selector) &&
+        bu_read(d,BU_RX_MAC_REPORT+3,1,&readback) && readback==report->selector;
+}
+
 static bool bu_rx_mac_sample(const struct bu_rx *rx,const char *sample) {
     struct xhci_device *d=rx->device;
-    /* RTL8822B legacy MAC report selectors: CCK and OFDM good/FCS error.
-     * Change only the high byte, leaving the counter and reset untouched. */
-    static const uint8_t selector[]={0x30,0x00,0x40,0x10};
-    uint32_t cr,pause,saved=0,readback=0,counters[4]={0};
-    unsigned sampled=0;
+    /* RTL8822B legacy MAC report selectors: CCK and OFDM good/FCS error. */
+    static const uint8_t selectors[]={0x30,0x00,0x40,0x10};
+    uint32_t cr,pause;
+    uint16_t counters[sizeof selectors]={0};
+    struct bu_mac_report report={0};
     bool gated=bu_read(d,BU_CR,1,&cr) && cr==BU_RX_SCAN_CR &&
         bu_read(d,BU_TXPAUSE,1,&pause) && pause==0xff;
-    bool selected=gated && bu_read(d,BU_RX_MAC_REPORT+3,1,&saved) && !(saved&BU_RX_MAC_RESET);
-    bool restored=false;
-    if(selected) {
-        for(;sampled<sizeof selector;sampled++) {
-            uint32_t selected=(saved&~BU_RX_MAC_SELECTOR)|selector[sampled];
-            uint32_t value;
-            if(!bu_write(d,BU_RX_MAC_REPORT+3,1,selected) ||
-               !bu_read(d,BU_RX_MAC_REPORT,4,&value) || value>>24!=selected)break;
-            counters[sampled]=value&0xffff;
-        }
-        restored=bu_write(d,BU_RX_MAC_REPORT+3,1,saved) &&
-            bu_read(d,BU_RX_MAC_REPORT+3,1,&readback) && readback==saved;
-    }
+    if(gated)bu_rx_mac_report(d,selectors,sizeof selectors,counters,&report);
     console_printf("rtl8822bu-rx-mac: sample=%s cck_ok=%u ofdm_ok=%u cck_error=%u ofdm_error=%u sampled=%u selector=%x restored=%u\n",
         sample,(uint64_t)counters[0],(uint64_t)counters[1],(uint64_t)counters[2],(uint64_t)counters[3],
-        (uint64_t)sampled,(uint64_t)saved,(uint64_t)restored);
+        (uint64_t)report.sampled,(uint64_t)report.selector,(uint64_t)report.restored);
     /* An unavailable counter is optional. Once written, the selector must
      * be restored before continuing to sample receive traffic. */
-    return gated && (!selected || restored);
+    return gated && (!report.selected || report.restored);
 }
 
 static bool bu_rx_observe(const struct bu_rx *rx,const char *sample) {

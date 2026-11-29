@@ -9,6 +9,17 @@ enum {
 
 enum bu_ip_packet { BU_IP_OTHER, BU_IP_ARP_REQUEST, BU_IP_ARP_REPLY, BU_IP_DNS, BU_IP_HTTP, BU_IP_PACKET_COUNT };
 enum bu_dhcp_rx_window { BU_DHCP_OFFER, BU_DHCP_ACK, BU_DHCP_LATE, BU_DHCP_WINDOWS };
+enum bu_dhcp_mac_phase { BU_MAC_REQUEST, BU_MAC_VERDICT, BU_MAC_LATE, BU_MAC_PHASES };
+
+static const uint8_t bu_dhcp_mac_selectors[]={0x30,0x00,0x60,0xa0};
+struct bu_dhcp_mac_sample {
+    struct bu_mac_report report;
+    uint16_t counters[sizeof bu_dhcp_mac_selectors];
+    uint32_t queue,status,pointer;
+    unsigned dma_valid,posted_before,completed_before,posted,completed,consumed,state;
+    uint64_t start_us,end_us,dequeue;
+    bool attempted;
+};
 
 static struct {
     struct bu_upload *up;
@@ -20,6 +31,7 @@ static struct {
     uint8_t plain[WPA2_CCMP_DATA_MAX],ethernet[RTL_CU_ETH_MAX];
     struct { unsigned posted,completed,received; } traffic[BU_IP_PACKET_COUNT];
     struct bu_dhcp_rx_trace dhcp_rx[BU_DHCP_WINDOWS];
+    struct bu_dhcp_mac_sample dhcp_mac[BU_MAC_PHASES];
     enum bu_ip_packet in_flight;
     unsigned head,queued,posted,completed,protected_rx,received,http;
     unsigned syn_ordinal,syn_depth;
@@ -28,7 +40,7 @@ static struct {
     uint32_t discover_xid,request_xid;
     uint64_t first_ack_us;
     uint64_t deadline,tx_started,generation;
-    bool live,accepting,failed,opened,dhcp,dns,finished,drained,retired,desktop;
+    bool live,accepting,failed,opened,dhcp,dns,finished,drained,retired,desktop,late_window;
 } bu_ip;
 
 static unsigned bu_ip_be16(const uint8_t *p) {
@@ -87,6 +99,31 @@ static bool bu_ip_send(void *context,const uint8_t *frame,uint16_t size) {
     return ready;
 }
 
+static void bu_ip_sample_mac(struct bu_rx *rx,enum bu_dhcp_mac_phase phase) {
+    struct bu_dhcp_mac_sample *s=&bu_ip.dhcp_mac[phase];
+    struct xhci_device *d=rx->device;
+    if(s->attempted || !bu_ip_current(&bu_ip,bu_ip.generation) || d->control_pending ||
+       d->control_failed || d->ep0_quarantined)return;
+    for(unsigned i=0;i<phase;i++) {
+        const struct bu_mac_report *previous=&bu_ip.dhcp_mac[i].report;
+        if(previous->selected && !previous->restored)return;
+    }
+    s->attempted=true;
+    s->start_us=timer_monotonic_us();
+    s->posted_before=rx->posted;s->completed_before=rx->completed;
+    /* RTL8822B RXERR reports: CCK, OFDM, HT good MPDUs and RX-full drops.
+     * The counts cover all matching MAC activity, without identifying XID. */
+    bu_rx_mac_report(d,bu_dhcp_mac_selectors,sizeof bu_dhcp_mac_selectors,s->counters,&s->report);
+    if(bu_read(d,0x284,4,&s->queue))s->dma_valid|=1; /* RXPKT_NUM */
+    if(bu_read(d,0x288,4,&s->status))s->dma_valid|=2; /* RXDMA_STATUS */
+    if(bu_read(d,0x28c,4,&s->pointer))s->dma_valid|=4; /* RXDMA_DPR */
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
+    s->state=context_read32(d->output_context,BU_RX_DCI,0)&7;
+    s->dequeue=bu_rx_cursor(rx);
+    s->posted=rx->posted;s->completed=rx->completed;s->consumed=rx->consumed;
+    s->end_us=timer_monotonic_us();
+}
+
 static bool bu_ip_tx(void) {
     struct bu_upload *up=bu_ip.up;
     struct bu_rx *rx=bu_ip.rx;
@@ -117,6 +154,13 @@ static bool bu_ip_tx(void) {
         struct packet_observation observation=packet_observe(ethernet,size);
         discover=!bu_ip.discover_ordinal && observation.role==4 && observation.message==1;
         request=!bu_ip.request_ordinal && observation.role==4 && observation.message==3;
+    }
+    if(request) {
+        bu_ip_sample_mac(rx,BU_MAC_REQUEST);
+        if(!bu_ip_current(&bu_ip,bu_ip.generation) || d->control_failed || d->ep0_quarantined)return false;
+        /* EP0 can dispatch bulk IN. Let the normal consumer refill before
+         * submitting a Request if a receive completed during the sample. */
+        if(rx->posted-rx->completed<BU_RX_DEPTH)return true;
     }
     /* The offset skips eight padding bytes when the USB size would otherwise
      * need a zero-length packet. CCMP owns the IV and MIC in the MPDU. */
