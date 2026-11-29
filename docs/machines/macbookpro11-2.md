@@ -2147,6 +2147,14 @@ journal, and Ubuntu recovery checks passed. The verified native logs,
 both packet captures, AP records, and pairing report are archived under
 `evidence-57b6a2a972b9e0b0` in the local recovery store.
 
+The next Netgear run starts from `a663d8326` with main inspected at
+`69a882641`. It observes the native Netgear station RX path from USB
+completion and descriptor validation through CCMP and Ethernet delivery,
+with separate windows before the Request, after it, and after the DHCP
+verdict. Keep the same hub topology, queue depth, DHCP policy, router
+settings, and on-device startup/recovery workflow. No other open device
+PR covers this receive path.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
