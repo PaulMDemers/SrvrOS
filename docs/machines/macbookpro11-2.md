@@ -1872,6 +1872,16 @@ installation. Each repeat keeps the three adapters on the hub and checks
 Auth, WPA2, DHCP, ARP, DNS, HTTP 200 and Leave at four queued 32 KiB receives.
 Advance to desktop Wi-Fi controls after two complete repeat results.
 
+First repeat `32ea63f892f58214` retains source `e90a4d075`. The kernel
+and loader hashes match `219c2b143d3874c3`. The initramfs hash also
+matches after substituting the original EFI journal descriptor, and
+both boot configurations match with the release ID normalized.
+The native fixtures, GPT workspace and four journal rehearsals passed.
+Ubuntu recovery `74da74e0b57afbb8` and the baseline of 756 workspace
+files were verified. Both router taps captured the Ubuntu control
+through HTTP 200 with zero drops. The repeat handoff is
+`build/bringup/pro112-rtl8822bu-cold-repeat-1`; the cold result is pending.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
