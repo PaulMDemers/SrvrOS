@@ -390,6 +390,8 @@ class Runner:
         if trial_profile in STOLEN_PREINIT:manifest['stolen_progress_version']=1
         if trial_profile == EDP_BASELINE:
             manifest['live_ggtt_version'] = 4
+        if trial_profile == EDP_SPAN_HANDOFF:
+            manifest['span_handoff_version'] = 2
         if trial_profile=='intel-gt-flush-v59':
             from workflow.gt_range import FLUSH_RECEIPTS
             manifest.update(FLUSH_RECEIPTS)
@@ -528,6 +530,8 @@ class Runner:
             raise ValueError('Range payload release does not bind the frozen source')
         if payload.get('stolen_progress_version')!=manifest.get('stolen_progress_version'):
             raise ValueError('Staged progress contract differs from frozen manifest')
+        if payload.get('span_handoff_version') != manifest.get('span_handoff_version'):
+            raise ValueError('Staged span handoff contract differs from frozen manifest')
         recipe = next(line.split('cmdline:', 1)[1].strip() for line in (stage / 'limine.conf').read_text().splitlines() if 'cmdline:' in line)
         recipe_parser, _, _ = trial_parsers(manifest['profile'])
         if recipe_parser(recipe) != dict(release=release, volume=manifest['unit']['volume']):
@@ -778,6 +782,9 @@ class Runner:
             if 'live_ggtt_version' in manifest and native.get('diagnostic_complete'):
                 if native.get('live_ggtt', {}).get('survey', {}).get('v') != manifest['live_ggtt_version']:
                     raise ValueError('Missing whole-table live scanout census')
+            if 'span_handoff_version' in manifest:
+                if native['span_handoff']['raw']['v'] != manifest['span_handoff_version']:
+                    raise ValueError('Native span handoff differs from frozen profile')
             native_complete = bool(native['complete'] and native['native_complete'])
             diagnostic_complete = bool(((manifest['profile'] in STOLEN_WIRES and native.get('diagnostic_stolen')) or (manifest['profile']=='intel-bcs-context-v46' and native.get('diagnostic_context')) or (manifest['profile']=='intel-gt-arena-v45' and native.get('diagnostic_arena')) or (manifest['profile']=='intel-gt-memory-v44' and native.get('diagnostic_memory')) or (manifest['profile']=='intel-gt-range-v56' and native.get('diagnostic_range')) or (manifest['profile']=='intel-gt-primary-v57' and native.get('diagnostic_primary')) or (manifest['profile']=='intel-gt-aux-v58' and native.get('diagnostic_aux')) or (manifest['profile']=='intel-gt-flush-v59' and native.get('diagnostic_flush')) or (manifest['profile']=='intel-gt-seconds-v42' and native.get('diagnostic_seconds')) or (manifest['profile']=='intel-gt-practical-v43' and native.get('diagnostic_practical'))) and native.get('diagnostic_complete'))
             if manifest['profile'] in (*EDP_PROFILES, PREPARE_GAM):

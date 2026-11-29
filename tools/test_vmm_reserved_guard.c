@@ -182,6 +182,28 @@ static void scanout_aperture(void) {
  assert(vmm_map_page_in_space(root,va,last,3));
  assert(vmm_unmap_page_in_space(root,va,NULL));
 
+ const uint64_t ports[]={0xc0002000,0xc0065000};
+ const uint64_t overlap[]={last};
+ setup();
+ assert(!vmm_reserved_guard_begin_aperture_ports(&guard,root,pair,2,52,&ram[1],1,
+        aperture,overlap,1,&result,&why) && why.walk.reason==VMM_ALIAS_INPUT);
+ t[3][7]=ports[1]|3;
+ assert(!vmm_reserved_guard_begin_aperture_ports(&guard,root,pair,2,52,&ram[1],1,
+        aperture,ports,2,&result,&why) && why.walk.reason==VMM_ALIAS_PRESENT && why.physical==ports[1]);
+ setup();
+ assert(vmm_reserved_guard_begin_aperture_ports(&guard,root,pair,2,52,&ram[1],1,
+        aperture,ports,2,&result,&why));
+ assert(vmm_reserved_guard_excludes_io_page(&guard,root,last));
+ assert(vmm_reserved_guard_excludes_io_page(&guard,root,ports[1]));
+ assert(!vmm_reserved_guard_excludes_io_page(&guard,root,ports[1]+1));
+ assert(!vmm_reserved_guard_excludes_io_page(&guard,root+4096,ports[1]));
+ assert(!vmm_reserved_guard_pin_io_page(&guard,root,aperture.physical,&borrower));
+ for(unsigned route=0;route<3;route++)refused_map(route,ports[1],3);
+ assert(vmm_reserved_guard_check(&guard,&result,&why));
+ t[3][7]=ports[1]|3;
+ assert(!vmm_reserved_guard_close(&guard,&result,&why) && why.walk.reason==VMM_ALIAS_PRESENT && why.physical==ports[1]);
+ reset_fault();
+
  setup();
  assert(vmm_reserved_guard_begin_aperture(&guard,root,pair,2,52,&ram[1],1,aperture,&result,&why));
  t[3][7]=last|3; /* A bypass must still be caught at retirement. */

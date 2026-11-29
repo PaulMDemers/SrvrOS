@@ -35,6 +35,10 @@ static bool pair(const struct intel_dma_io *io,struct intel_dma_sample *s,uint32
     if(!word(io,s,off+4,&a) || !word(io,s,off,&b) || !word(io,s,off+4,&c) || a!=c)return false;
     *v=(uint64_t)a<<32|b;return true;
 }
+bool intel_dma_read_endpoint(struct intel_dma_sample *s, const struct intel_dma_io *io) {
+    return word(io,s,28,&s->before) && word(io,s,0,&s->version) && pair(io,s,8,&s->cap) &&
+           pair(io,s,16,&s->ecap) && pair(io,s,32,&s->root) && word(io,s,28,&s->after);
+}
 bool intel_dma_observe(struct intel_dma_result *r,const struct intel_dma_topology *t,const struct intel_dma_io *io) {
     if(!r)return false;
     *r=(struct intel_dma_result){.status=DMA_REFUSED};
@@ -48,8 +52,7 @@ bool intel_dma_observe(struct intel_dma_result *r,const struct intel_dma_topolog
         if(n && (s->begin_us<r->sample[0].end_us || s->begin_us-r->sample[0].end_us<20000 || s->begin_us-r->sample[0].end_us>100000)){r->status=DMA_CLOCK;return false;}
         if(!io->map(io->ctx,t->unit)){r->status=DMA_MAP;return false;}
         r->maps++;r->status=DMA_READ;
-        bool ok=word(io,s,28,&s->before) && word(io,s,0,&s->version) && pair(io,s,8,&s->cap) &&
-            pair(io,s,16,&s->ecap) && pair(io,s,32,&s->root) && word(io,s,28,&s->after);
+        bool ok=intel_dma_read_endpoint(s,io);
         if(!io->unmap(io->ctx)){r->retained=1;r->status=DMA_RETAINED;return false;}
         if(!ok)return false;
         s->end_us=io->now(io->ctx);

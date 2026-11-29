@@ -34,6 +34,8 @@ struct intel_dma_io {
     bool (*read)(void *, uint32_t, uint32_t *);
     uint64_t (*now)(void *);
 };
+/* Read the fixed register packet from an already admitted mapping. */
+bool intel_dma_read_endpoint(struct intel_dma_sample *, const struct intel_dma_io *);
 bool intel_dma_observe(struct intel_dma_result *, const struct intel_dma_topology *, const struct intel_dma_io *);
 void intel_dma_probe_boot(void);
 bool intel_dma_probe_report(void);

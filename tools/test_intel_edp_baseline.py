@@ -60,10 +60,12 @@ class EdpBaseline(unittest.TestCase):
         row = dict.fromkeys(SCHEMAS['intel-edp-span-handoff'].split(), 0)
         row.update(v=1, slot=12352, pages=1536, stop=1)
 
-        def terminal(values):
+        def terminal(values, requesters=()):
             fields = ' '.join(f'{k}={v}' for k, v in values.items())
             completed = 'yes' if not values['stop'] else 'NO'
-            return pre + f'intel-edp-span-handoff: {fields}\nlaptop-capture: completed={completed}\n'
+            packets = ''.join('intel-edp-span-requester: ' + ' '.join(f'{k}={v}' for k, v in r.items()) + '\n'
+                              for r in requesters)
+            return pre + f'intel-edp-span-handoff: {fields}\n{packets}laptop-capture: completed={completed}\n'
 
         unsupported = terminal(row)
         self.assertTrue(verify(pre, unsupported, native=False))
@@ -85,6 +87,27 @@ class EdpBaseline(unittest.TestCase):
                     parse(terminal(dict(row, **change)))
         with self.assertRaises(ValueError):
             parse(terminal(row), native=False)
+
+        row.update(v=2, ports=8, requester_samples=2, requester_failure=0)
+        opening = dict(v=1, phase=0, begin=120, end=160, asls=0x8ad03190, swsci=0x8000, unit=0xfed90000,
+                       dmar=0x722775ad66626863, reserved_base=0x8b800000, reserved_end=0x90000000,
+                       version=0x10, cap=1, ecap=2, root=0, gsts=0, reads=12)
+        closing = dict(opening, phase=1, begin=710000, end=720000)
+        with patch('intel_edp_baseline.backing_result', return_value=backing):
+            extended = parse(terminal(row, (opening, closing)))['span_handoff']
+            self.assertTrue(extended['software_submission_excluded'])
+            self.assertTrue(extended['candidate_in_igd_rmrr'])
+            self.assertEqual(extended['translation_enabled'], [False, False])
+            self.assertFalse(extended['display_proxy_excluded'])
+            for packet in (dict(closing, gsts=1), dict(closing, asls=0), dict(closing, phase=0),
+                           dict(closing, end=750000), dict(closing, unit=0xfed91000)):
+                with self.subTest(packet=packet), self.assertRaises(ValueError):
+                    parse(terminal(row, (opening, packet)))
+            drift = parse(terminal(dict(row, stop=14, requester_failure=9),
+                                   (opening, dict(closing, gsts=1))))['span_handoff']
+            self.assertFalse(drift['requester_state_stable'])
+            with self.assertRaises(ValueError):
+                parse(terminal(dict(row, ports=7), (opening, closing)))
 
     def test_dark_candidate_coverage_and_recovery(self):
         hold = dict(v=5, samples=5, complete=1)

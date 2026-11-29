@@ -576,10 +576,6 @@ bool intel_scanout_trial_cache_pages(uint64_t pages[3]) {
            backing_endpoint(&a,&e) && trial_endpoint_same(&e) && trial_cache_pages(&e,pages);
 }
 
-#ifdef SRVROS_INTEL_EDP_BASELINE
-#include "intel_edp_baseline_trial.inc"
-#endif
-
 /* VT-d v4.1 sections11.4.1-5. No GCMD/FSTS reads or any write callback.
  * Share the retired backing window; guards run only while it is unmapped. */
 #include <srvros/intel_dma_observe.h>
@@ -758,6 +754,10 @@ bool intel_dma_probe_report(void) {
     }
     return r->status==DMA_OBSERVED;
 }
+
+#ifdef SRVROS_INTEL_EDP_BASELINE
+#include "intel_edp_baseline_trial.inc"
+#endif
 
 /* One explicit read-only candidate window. It does not import managed slots. */
 #include <srvros/intel_ggtt_window.h>

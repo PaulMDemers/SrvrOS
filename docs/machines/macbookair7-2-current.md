@@ -1368,6 +1368,14 @@ volume. Offline integrity and the installed recovery payload verified.
 GPU drain and continuing firmware and display-proxy exclusion remain open
 before any pixel write or flip.
 
+The requester follow-up starts from `da6e56e3` with main `b062ba18` and
+the independent Haswell branch in PR 567 at `16eafbcba` reviewed. Its scope
+is the Air single-buffer diagnostic, the CPU aperture guard and the USB
+collector. It keeps the existing framebuffer pin and excludes the Broadwell
+submission and WiDi programming pages for the same interval. The trial will
+sample the graphics remapper and firmware registration at both ends of the
+loan. Device-side drain and write authority remain separate gates.
+
 Release `7508b67b55c47747` returned to GRUB on the Air. The offline USB
 check passed and found zero new sessions. The same release failed to reach
 SrvrOS in OVMF using this Air's installed Ubuntu shim and GRUB. The repaired

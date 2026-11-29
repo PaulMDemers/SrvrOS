@@ -27,6 +27,13 @@ checks CPU alias exclusion, sweeps all 1,048,576 GGTT entries and rereads
 the 1,536 selected translations before returning the reservation. The USB
 exit log records the first failed check, PCI AF and wireless-display strap
 endpoints, original frame progress, guard retirement and zero GPU stores.
+Version 2 includes the five engine submission pages and three WiDi programming
+pages in the same CPU alias guard. It brackets the loan with read-only IGD
+VT-d status and root-pointer snapshots and PCI ASLS/SWSCI words. The parser
+records whether the candidate lies in the IGD reserved range and whether
+translation was enabled at either endpoint. These are observations of the
+remapper and firmware registration. Earlier native traffic remains a separate
+completion check. [Intel VT-d architecture specification](https://cdrdv2-public.intel.com/831418/vt-directed-io-spec.pdf)
 GPU drain and continuing firmware or display-proxy exclusion remain
 unverified. The silent one-shot profile returns to Ubuntu after a saved,
 clean unmount whenever the software guard was retired safely.

@@ -726,6 +726,9 @@ def main():
                             assert checkpoint(pre, terminal, native=False, **trial)
                             edp = result(terminal, native=False, **trial)
                             assert not edp["complete"] and not edp["retained"]
+                            if handoff:
+                                expected = manifest.get("span_handoff_version", 1)
+                                assert edp["span_handoff"]["raw"]["v"] == expected
                             (logs/'intel-edp-baseline-result.json').write_text(json.dumps(edp,indent=2)+"\n")
                         if 'srvros.intel-memory=' in text:
                             from intel_memory import memory_result,verify_memory_checkpoint

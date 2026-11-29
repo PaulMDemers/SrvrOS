@@ -48,6 +48,8 @@ SCHEMAS = {
                               "matches aliases reread guard reason readers reader_flags command af0 af1 fuse0 fuse1 "
                               "frame0 frame1 smi0 smi1 begin end acquired pinned blocked returned retained "
                               "gpu_writes candidate_writes authority"),
+    "intel-edp-span-requester": ("v phase begin end asls swsci unit dmar reserved_base reserved_end "
+                                "version cap ecap root gsts reads"),
     "intel-edp-reader-sample": "v n begin end fences blockers vga fbc fbc_status ddi psr psr_status trans",
     "intel-edp-reader-pipe": "v n pipe primary cursor sprite left live_left",
     "intel-edp-reopen": "v seq check at ok read got want",
@@ -111,6 +113,10 @@ def rows_of(text):
             versions = (1, 2, 3, 4)
             if row["v"] >= 2:
                 keys.extend(LIVE_GGTT_V2)
+        if name == "intel-edp-span-handoff":
+            versions = (1, 2)
+            if row["v"] == 2:
+                keys.extend(("ports", "requester_samples", "requester_failure"))
         if row.keys() != set(keys) or row["v"] not in versions or any(v >= 1 << 64 for v in row.values()):
             raise ValueError("Unsupported eDP row")
         rows[name].append(row)
@@ -677,18 +683,20 @@ def pps_result(rows, *, native, display, panel_off):
 
 def span_handoff_result(text, rows, *, native):
     reports = rows.pop("intel-edp-span-handoff")
+    requesters = rows.pop("intel-edp-span-requester")
     if len(reports) != 1 or any(rows.values()):
         raise ValueError("Missing or mixed single-span handoff receipt")
     s, = reports
     steps = ("complete", "identity", "display-lease", "readonly-mmio", "geometry-and-backing", "reservation",
              "cpu-guard", "opening-sample", "full-ggtt-survey", "candidate-layout", "candidate-reread",
-             "closing-sample", "retirement")
+             "closing-sample", "retirement", "opening-requesters", "closing-requesters")
     booleans = ("acquired", "pinned", "blocked", "returned", "retained")
     complete = s["stop"] == 0
     if ((s["slot"], s["pages"]) != (SCANOUT_SPANS[0], SCANOUT_PAGES) or s["stop"] >= len(steps) or
             s["gpu_writes"] or s["candidate_writes"] or s["authority"] or any(s[k] > 1 for k in booleans) or
             s["returned"] > s["blocked"] or s["blocked"] > s["pinned"] or s["pinned"] > s["acquired"] or
             (s["guard"] in (1, 2) and not s["retained"]) or s["guard"] > 3 or s["reason"] > 15 or
+            (s["v"] == 1 and (s["stop"] > 12 or requesters)) or
             s["survey_stop"] > 10 or not 0 <= s["maps"] - s["retired_maps"] <= 1 or
             (s["maps"] != s["retired_maps"] and not s["retained"]) or
             not 0 <= s["entries"] <= 512 * s["maps"] <= 1048576 or
@@ -720,11 +728,40 @@ def span_handoff_result(text, rows, *, native):
         raise ValueError("Incomplete single-span handoff lifetime")
     if ("laptop-capture: completed=yes" in text.splitlines()) != complete:
         raise ValueError("Single-span handoff terminal mismatch")
+    endpoint_report = {}
+    if s["v"] == 2:
+        count = len(requesters)
+        failures = (None, "owner", "dmar-resource", "cache-type", "pci-read", "map", "read-or-retire",
+                    "unstable-endpoint", "closing-owner", "state-changed")
+        failure = s["requester_failure"]
+        if (s["ports"] != (8 if s["guard"] else 0) or s["requester_samples"] != count or
+                count > 2 or (count and not s["ports"]) or (s["entries"] and not count) or
+                (count == 2 and s["stop"] not in (0, 12, 14)) or (complete and count != 2) or
+                failure >= len(failures) or bool(failure) != (s["stop"] in (13, 14)) or
+                (s["stop"] == 13 and count) or (s["stop"] == 14 and count != (2 if failure == 9 else 1))):
+            raise ValueError("Invalid held requester coverage")
+        previous = s["begin"]
+        for i, row in enumerate(requesters):
+            if (row["phase"] != i or not 0 < previous < row["begin"] < row["end"] <= s["end"] or
+                    (row["unit"], row["dmar"], row["reserved_base"], row["reserved_end"], row["reads"]) !=
+                    (0xfed90000, 0x722775ad66626863, 0x8b800000, 0x90000000, 12) or
+                    any(row[k] >= 0xffffffff for k in ("asls", "swsci", "version", "gsts")) or
+                    not row["version"] or not row["cap"] or not row["ecap"]):
+                raise ValueError("Invalid held requester endpoint")
+            previous = row["end"]
+        hardware_keys = ("asls", "swsci", "version", "cap", "ecap", "root", "gsts")
+        stable = count == 2 and all(requesters[0][k] == requesters[1][k] for k in hardware_keys)
+        if (complete and not stable) or (failure == 9 and stable):
+            raise ValueError("Requester state changed during a complete handoff")
+        endpoint_report = dict(requesters=requesters, requester_state_stable=stable, requester_failure=failures[failure],
+            software_submission_excluded=complete, translation_enabled=[bool(r["gsts"] & (1 << 31)) for r in requesters],
+            candidate_in_igd_rmrr=(requesters[0]["reserved_base"] <= s["physical"] and
+                                   s["physical"] + s["pages"] * 4096 <= requesters[0]["reserved_end"]) if count else None)
     return dict(version=1, complete=complete, diagnostic_complete=complete, native_complete=False,
                 retained=bool(s["retained"]), span_handoff=dict(raw=s, stop=steps[s["stop"]],
                     frame_delta=frames if complete else None, software_loan_complete=complete,
                     gpu_accesses_drained=False, firmware_excluded=False, display_proxy_excluded=False,
-                    write_authority=False))
+                    write_authority=False, **endpoint_report))
 
 
 def result(text, *, native=True, cycle=False, flr=False, dark_well=False, pci_hold=False, dark_pwm=False,
@@ -734,7 +771,7 @@ def result(text, *, native=True, cycle=False, flr=False, dark_well=False, pci_ho
     rows = rows_of(text)
     if handoff:
         return span_handoff_result(text, rows, native=native)
-    if rows.pop("intel-edp-span-handoff"):
+    if rows.pop("intel-edp-span-handoff") or rows.pop("intel-edp-span-requester"):
         raise ValueError("Unexpected single-span handoff for baseline")
     summaries = rows[SUMMARY]
     windows = rows["intel-edp-window"]

@@ -6,6 +6,7 @@
 #include <srvros/display_access.h>
 #include <srvros/display_present.h>
 #include <srvros/scanout_space.h>
+#include <srvros/intel_bdw_ggtt.h>
 #include "intel_alias_ram.inc"
 
 #define EDP_VA (CAPTURE_VA + 0x180000)
@@ -18,7 +19,7 @@ static const uint32_t edp_pages[] = {
     0x64000, 0x6f000, 0x70000, 0x7f000, 0x130000,
     0x42000, 0x48000, 0x65000, 0x68000, 0xc2000, 0xc7000, 0xc8000, 0x138000
 };
-static const uint32_t edp_reader_pages[] = {0x43000, 0x71000, 0x72000, 0x42000};
+static const uint32_t edp_reader_pages[] = {0x43000, 0x71000, 0x72000};
 #define EDP_MMIO_PAGES (sizeof(edp_pages) / sizeof(edp_pages[0]) + sizeof(edp_reader_pages) / sizeof(edp_reader_pages[0]))
 
 struct edp_cycle_observation {
@@ -215,9 +216,10 @@ static bool edp_map_all(struct edp_adapter *a)
     unsigned pages = a->platform ? sizeof(edp_pages) / sizeof(edp_pages[0]) : EDP_BASELINE_PAGES;
     if (a->platform && !(a->flr && a->flr->exercise_pci))
         --pages; /* The final, read-only RC6 page belongs to the PCI hold. */
-    const unsigned count = a->sample_readers ? pages + (a->read_only ? 4 : 3) : pages;
+    const unsigned count = a->sample_readers ? pages + sizeof(edp_reader_pages) / sizeof(edp_reader_pages[0]) : pages;
     for (unsigned i = 0; i < count; ++i) {
         uint32_t page = i < pages ? edp_pages[i] : edp_reader_pages[i - pages];
+        if (a->read_only && page == 0x65000) continue; /* WiDi codec programming page stays unmapped. */
         uint64_t va = EDP_VA + 4096ull * i;
         uint64_t physical = result.mmio_base + page, existing;
         if (!edp_held(a) || !backing_range_reserved(physical, 4096) ||
@@ -994,8 +996,17 @@ static bool edp_live_guard_step(struct edp_adapter *a, struct edp_live_census *l
                              : (struct vmm_physical_span){live->physical + EDP_SCANOUT_PAGES * 4096ull,EDP_SCANOUT_PAGES},
         };
         const struct vmm_physical_span aperture = {live->aperture,(live->single_span ? 1 : 2) * EDP_SCANOUT_PAGES};
-        ok = vmm_reserved_guard_begin_aperture(&live->cpu_guard,a->backing.common.cr3,spans,2,
+        if (live->single_span) {
+            uint64_t ports[BDW_SUBMISSION_PORT_COUNT];
+            for (unsigned i = 0; i < BDW_SUBMISSION_PORT_COUNT; ++i)
+                ports[i] = result.mmio_base + intel_bdw_submission_ports[i];
+            ok = vmm_reserved_guard_begin_aperture_ports(&live->cpu_guard,a->backing.common.cr3,spans,2,
+                  cache.cpu.physical_bits,ram.ranges,ram.count,aperture,ports,BDW_SUBMISSION_PORT_COUNT,
+                  &inventory,&detail);
+        } else {
+            ok = vmm_reserved_guard_begin_aperture(&live->cpu_guard,a->backing.common.cr3,spans,2,
                   cache.cpu.physical_bits,ram.ranges,ram.count,aperture,&inventory,&detail);
+        }
     } else if (live->guard_stage == 1) {
         ok = vmm_reserved_guard_check(&live->cpu_guard,&inventory,&detail);
     } else {
@@ -1184,6 +1195,70 @@ static bool edp_span_reread(struct edp_adapter *a, struct edp_live_census *live,
     return true;
 }
 
+struct edp_requester_sample {
+    struct intel_dma_sample dma;
+    uint32_t asls, swsci;
+};
+
+static bool edp_requester_ports_held(struct edp_adapter *a, struct edp_live_census *live)
+{
+    uint64_t flags;
+    __asm__ volatile("pushfq; popq %0; cli" : "=r"(flags) :: "memory");
+    bool held = vmm_reserved_guard_excludes_io_page(&live->cpu_guard,a->backing.common.cr3,live->aperture);
+    for (unsigned i = 0; held && i < BDW_SUBMISSION_PORT_COUNT; ++i)
+        held = vmm_reserved_guard_excludes_io_page(&live->cpu_guard,a->backing.common.cr3,
+                                                   result.mmio_base + intel_bdw_submission_ports[i]);
+    if (flags & (1ull << 9)) __asm__ volatile("sti" ::: "memory");
+    return held;
+}
+
+static bool edp_requester_sample(struct edp_adapter *a, struct edp_live_census *live,
+                                 struct edp_requester_sample *sample, unsigned *failure)
+{
+    const struct pci_device *gpu = a->backing.common.gpu;
+    const struct intel_dma_io io = {.ctx = &a->backing, .read = dma_read};
+    struct x86_cache_snapshot cache;
+    unsigned mtrr, pat, effective;
+    *failure = 1;
+    if (!edp_live_census_clock(a,&live->survey) || !edp_live_census_owner(a,live->survey.command) ||
+        !edp_requester_ports_held(a,live)) return false;
+    *failure = 2;
+    if (!dma_guard(&a->backing)) return false;
+    *failure = 3;
+    if (!intel_cache_probe_context(&cache) ||
+        !x86_cache_page(&cache,dma_result.topology.unit,2,&mtrr,&pat,&effective) || mtrr || effective)
+        return false;
+    *failure = 4;
+    sample->dma.begin_us = live->survey.end;
+    sample->asls = pci_read_config32(gpu,0xfc);
+    sample->swsci = pci_read_config32(gpu,0xe8);
+    if (sample->asls == UINT32_MAX || sample->swsci == UINT32_MAX) return false;
+    *failure = 5;
+    if (!dma_map(&a->backing,dma_result.topology.unit)) return false;
+    *failure = 6;
+    bool read = intel_dma_read_endpoint(&sample->dma,&io);
+    if (!dma_unmap(&a->backing) || !read) return false;
+    *failure = 7;
+    if (!sample->dma.version || !sample->dma.cap || !sample->dma.ecap || sample->dma.before != sample->dma.after ||
+        sample->asls != pci_read_config32(gpu,0xfc) || sample->swsci != pci_read_config32(gpu,0xe8)) return false;
+    *failure = 8;
+    if (!edp_requester_ports_held(a,live) || !edp_live_census_owner(a,live->survey.command) ||
+        !edp_live_census_clock(a,&live->survey)) return false;
+    sample->dma.end_us = live->survey.end;
+    if (sample->dma.end_us <= sample->dma.begin_us) return false;
+    *failure = 0;
+    return true;
+}
+
+static bool edp_requesters_match(const struct edp_requester_sample *first,
+                                 const struct edp_requester_sample *last)
+{
+    return first->asls == last->asls && first->swsci == last->swsci &&
+           first->dma.version == last->dma.version && first->dma.cap == last->dma.cap &&
+           first->dma.ecap == last->dma.ecap && first->dma.root == last->dma.root &&
+           first->dma.after == last->dma.after;
+}
+
 bool intel_edp_span_handoff_probe(bool *retained)
 {
     static struct edp_live_census live = {.single_span = true};
@@ -1195,7 +1270,8 @@ bool intel_edp_span_handoff_probe(bool *retained)
     const uint64_t fence = 0x2200000u;
     uint64_t original = 0;
     uint32_t fuse[2] = {0}, pci_af[2] = {0}, smi_end = 0;
-    unsigned stop = 1, reread = 0;
+    unsigned stop = 1, reread = 0, requester_samples = 0, requester_failure = 0;
+    struct edp_requester_sample requesters[2] = {0};
     bool acquired = false, blocked = false, returned = false;
     *retained = false;
     *a = (struct edp_adapter){.read_only = true, .platform = true, .sample_readers = true};
@@ -1224,6 +1300,9 @@ bool intel_edp_span_handoff_probe(bool *retained)
     }
     stop = 6;
     if (!edp_live_guard_step(a,&live)) goto close;
+    stop = 13;
+    if (!edp_requester_sample(a,&live,&requesters[0],&requester_failure)) goto close;
+    ++requester_samples;
     stop = 7;
     pci_af[0] = pci_read_config32(a->backing.common.gpu,0xa8);
     if (pci_af[0] == UINT32_MAX || !edp_read(a,0x42014,&fuse[0]) || fuse[0] == UINT32_MAX ||
@@ -1241,6 +1320,13 @@ bool intel_edp_span_handoff_probe(bool *retained)
         !edp_live_readers(a,&live) || live.readers[0].blockers || live.readers[1].blockers ||
         __builtin_memcmp(&live.readers[0].raw,&live.readers[1].raw,sizeof(live.readers[0].raw)) ||
         !scanout_interval_held(&loan,result.mmio_base,aperture,bytes,fence,range)) goto close;
+    stop = 14;
+    if (!edp_requester_sample(a,&live,&requesters[1],&requester_failure)) goto close;
+    ++requester_samples;
+    if (!edp_requesters_match(&requesters[0],&requesters[1])) {
+        requester_failure = 9;
+        goto close;
+    }
     stop = 0;
 close:
     smi_end = edp_smi();
@@ -1257,7 +1343,7 @@ close:
                 (a->pinned && !display_access_unpin(&a->lease)) || !display_access_release(&a->lease,true);
     if (!stop && (*retained || smi_end != a->smi || !edp_live_census_clock(a,c))) stop = 12;
 report:
-    console_printf("intel-edp-span-handoff: v=1 slot=%u pages=%u physical=%x aperture=%x original=%x hash=%x stop=%u survey_stop=%u entries=%u maps=%u retired_maps=%u matches=%u aliases=%u reread=%u guard=%u reason=%u readers=%u reader_flags=%x command=%x af0=%x af1=%x fuse0=%x fuse1=%x frame0=%u frame1=%u smi0=%u smi1=%u begin=%u end=%u acquired=%u pinned=%u blocked=%u returned=%u retained=%u gpu_writes=0 candidate_writes=0 authority=0\n",
+    console_printf("intel-edp-span-handoff: v=2 slot=%u pages=%u physical=%x aperture=%x original=%x hash=%x stop=%u survey_stop=%u entries=%u maps=%u retired_maps=%u matches=%u aliases=%u reread=%u guard=%u reason=%u readers=%u reader_flags=%x command=%x af0=%x af1=%x fuse0=%x fuse1=%x frame0=%u frame1=%u smi0=%u smi1=%u begin=%u end=%u acquired=%u pinned=%u blocked=%u returned=%u retained=%u gpu_writes=0 candidate_writes=0 authority=0 ports=%u requester_samples=%u requester_failure=%u\n",
         (uint64_t)range.first,(uint64_t)range.pages,live.physical,live.aperture,live.first_pte,live.backing,
         (uint64_t)stop,(uint64_t)c->stop,(uint64_t)c->entries,(uint64_t)c->maps,(uint64_t)c->retired,
         (uint64_t)live.spans.matches[0],(uint64_t)live.spans.outside_aliases[0],(uint64_t)reread,
@@ -1265,7 +1351,18 @@ report:
         (uint64_t)(live.readers[0].blockers | live.readers[1].blockers),(uint64_t)c->command,
         (uint64_t)pci_af[0],(uint64_t)pci_af[1],(uint64_t)fuse[0],(uint64_t)fuse[1],
         (uint64_t)live.frame[0],(uint64_t)live.frame[1],(uint64_t)a->smi,(uint64_t)smi_end,c->begin,c->end,
-        (uint64_t)acquired,(uint64_t)a->pinned,(uint64_t)blocked,(uint64_t)returned,(uint64_t)*retained);
+        (uint64_t)acquired,(uint64_t)a->pinned,(uint64_t)blocked,(uint64_t)returned,(uint64_t)*retained,
+        (uint64_t)(live.guard_stage ? BDW_SUBMISSION_PORT_COUNT : 0),(uint64_t)requester_samples,
+        (uint64_t)requester_failure);
+    for (unsigned i = 0; i < requester_samples; ++i) {
+        const struct edp_requester_sample *sample = &requesters[i];
+        const struct intel_dma_sample *dma = &sample->dma;
+        console_printf("intel-edp-span-requester: v=1 phase=%u begin=%u end=%u asls=%x swsci=%x unit=%x dmar=%x reserved_base=%x reserved_end=%x version=%x cap=%x ecap=%x root=%x gsts=%x reads=%u\n",
+            (uint64_t)i,dma->begin_us,dma->end_us,(uint64_t)sample->asls,(uint64_t)sample->swsci,
+            dma_result.topology.unit,dma_result.topology.hash,dma_result.topology.reserved_base,
+            dma_result.topology.reserved_end,(uint64_t)dma->version,dma->cap,dma->ecap,dma->root,
+            (uint64_t)dma->after,(uint64_t)dma->reads);
+    }
     return stop == 0;
 }
 
