@@ -167,6 +167,14 @@ normally with 98 frames, and the saved log, offline USB check and
 Ubuntu recovery verified. The under-load gate remains incomplete
 because desktop rendering overlapped the first pass only.
 
+The loaded-copy retry starts at `facb3a06` against integration baseline
+`b062ba18`. PR567 will give the existing desktop workload an explicit
+scheduling window between copies and verify an upload from the framebuffer
+owner during each pass. The Haswell sampler, its isolated graphics syscall
+hook and the receipt verifier own this checkpoint. The 100 ms pass and 500 µs
+copy limits, inherited Pipe A mode and protected slots carry forward.
+PR301 at `08d6658c` retains separate Broadwell ownership work.
+
 Branch `device/macbookair6-1/tearfree` starts at main `dc4a48d3`.
 The live Ubuntu inventory reports Haswell `8086:0a26` revision 09,
 Apple subsystem `106b:011a`, and one connected 1366×768 eDP panel under
