@@ -2113,3 +2113,23 @@ the window. The scripted full move remains as the baseline before
 the manual check. The final release repaint can still span multiple
 refreshes. The same Pipe A timing, ownership, protected GGTT slots
 and 96 KiB per-refresh cap apply.
+
+###### Native drag preview and release result
+
+Release `4343c1c7fccd5834` from `8c6f4511` saved session
+`session-00066165823b5e16-00`. The compositor recorded 187 preview
+updates and 170 completed priority drains. The worst cases took
+75.335 ms and three refreshes, missing the two-refresh target.
+Seven window releases completed. Their maximum pending-queue drain
+time was 777.002 ms, and the maximum refresh count was 31. The
+release timer includes other desktop damage that shares the queue.
+The isolated scripted move took 266.384 ms across 14 refreshes,
+compared with 228.615 ms across 13 in the prior run.
+
+Trackpad and compositor coverage passed, including 16 driver
+button edges, 104 compositor wheel events and 196 drag target
+updates. The receipt recorded zero cancellations. All 1,025
+refreshes met their guards, with 96 KiB peak, 376 µs maximum from
+the last active sample and zero late writes. Pipe A passed every
+active check, slots 4096 and 16385 stayed untouched, and the desktop
+returned to Ubuntu cleanly.

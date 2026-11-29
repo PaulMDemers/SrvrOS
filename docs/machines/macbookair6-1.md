@@ -330,6 +330,14 @@ measures the release redraw separately. The Pipe A provider,
 inherited mapping and all guards carry forward. Main `69a88264` and
 Broadwell PR301 at `26de052c` were reviewed.
 
+The [native drag preview result](../intel-hsw-tearfree.md#native-drag-preview-and-release-result)
+on `8c6f4511` / `4343c1c7fccd5834` confirmed trackpad and button-edge
+coverage. The worst preview drains reached 75.335 ms and three
+refreshes, missing the two-refresh target. All seven releases
+completed and their longest queue drain was 777.002 ms. The receipt
+recorded zero cancellations. All display guards and Ubuntu
+recovery verified.
+
 Branch `device/macbookair6-1/tearfree` starts at main `dc4a48d3`.
 The live Ubuntu inventory reports Haswell `8086:0a26` revision 09,
 Apple subsystem `106b:011a`, and one connected 1366×768 eDP panel under
