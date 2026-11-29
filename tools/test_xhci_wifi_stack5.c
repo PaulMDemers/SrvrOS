@@ -417,7 +417,14 @@ static void bu_test_ip_tx(const uint8_t *raw,size_t length) {
          rx->station->handshake.emissions==2 && rx->station->handshake.install_handoffs==1);
   bu_model.discover_report_tag=tag;
  }
- if(request)bu_model.request_report_tag=tag;
+ if(request) {
+  bu_model.request_report_tag=tag;
+  /* Device completion and the radio report are independent of the
+   * modeled AP forwarding the decrypted Request to its DHCP service. */
+  if(bu_ip.generation<=2 && bu_test_dhcp_delivery==BU_TEST_DHCP_REQUEST_DROPPED)return;
+  if(bu_ip.generation<=2 && bu_test_dhcp_delivery==BU_TEST_DHCP_ACK_MISSING)ap.case_id=42;
+  if(bu_test_dhcp_delivery==BU_TEST_DHCP_ACK_DELAYED)ap.ack_release=test_time+5000;
+ }
  if(arp && !bu_station_desktop_retry_blocked)bu_model.arp_report_tag=tag;
  if(dns)bu_model.dns_report_tag=tag;
  bu_model.ip_out_failed=bu_ip.generation==2 &&
@@ -449,7 +456,7 @@ static void bu_test_ip_out_event(uint64_t pointer) {
 
 static void bu_test_ip_rx(void) {
  bool packet_ready=ap.count && !(bu_station_desktop_late_ack && ap.dhcp==2 &&
-     !bu_ip.probe.dhcp_observation.finished);
+     !bu_ip.probe.dhcp_observation.finished) && test_time>=ap.ack_release;
  if((!packet_ready && !bu_model.syn_report_tag && !bu_model.discover_report_tag && !bu_model.request_report_tag &&
      !bu_model.arp_report_tag && !bu_model.dns_report_tag) ||
     (xhci.event_ring[xhci.event_dequeue].control&1)==xhci.event_cycle)return;
@@ -577,7 +584,8 @@ static void rtl_test_desktop_traffic(unsigned count) {
  assert(net_close((uint64_t)socket)==0);
 }
 
-static unsigned bu_test_desktop_commands;
+static unsigned bu_test_desktop_commands,bu_test_dhcp_failures;
+static uint32_t bu_test_previous_xid;
 static bool bu_test_desktop_begin(void *context) {
  struct srv_wifi_snapshot row;
  assert(!context && wifi_service_snapshot(0,&row)==SRV_WIFI_OK && row.adapter_count==1 &&
@@ -615,6 +623,33 @@ static bool bu_test_desktop_running(void *context) {
   assert(watch->attempted && watch->report.sampled==4 && watch->report.restored && watch->dma_valid==7 &&
          watch->completed>bu_ip.dhcp_mac[BU_MAC_VERDICT].completed_before);
   return false;
+ }
+ if((row.flags&SRV_WIFI_DISCONNECTED) && bu_ip.generation<=2 &&
+    (bu_test_dhcp_delivery==BU_TEST_DHCP_REQUEST_DROPPED || bu_test_dhcp_delivery==BU_TEST_DHCP_ACK_MISSING)) {
+  const struct net_bounded_probe *p=&bu_ip.probe;
+  const struct net_dhcp_observation *dhcp=&p->dhcp_observation;
+  const struct bu_tx_observation *tx=&bu_model.desktop_request;
+  struct srv_net_status_info status;
+  assert(bu_ip.generation==++bu_test_dhcp_failures && row.generation==bu_ip.generation+1 &&
+         dhcp->end_reason==NET_DHCP_POLL_LIMIT && dhcp->accepted_offer==1 &&
+         dhcp->request_queued==1 && !dhcp->accepted_ack && !dhcp->rejected &&
+         bu_ip.discover_xid==bu_ip.request_xid && bu_ip.request_xid==ap.dhcp_xid &&
+         bu_ip.request_xid!=bu_test_previous_xid && bu_ip.request_ordinal==2 &&
+         bu_ip.posted==2 && bu_ip.completed==2 && tx->usb && tx->depth==4 && bu_ccx_acked(&tx->radio));
+  assert(ap.dhcp==(bu_test_dhcp_delivery==BU_TEST_DHCP_REQUEST_DROPPED?1u:2u) &&
+         !bu_ip.ack_waiting && !bu_ip.ack_late && !bu_ip.dhcp && !bu_ip.dns && !bu_desktop.worker &&
+         !bu_ip.failed && !bu_ip.live && p->failed && p->protocol_failed && p->disconnected &&
+         bu_desktop.station.keys.phase==WPA2_CCMP_EMPTY && !bu_rx_owner->device->bulk_pending &&
+         !net_status_info(&status) && !status.local_ip && !status.dhcp_configured);
+  bu_test_previous_xid=bu_ip.request_xid;
+  struct srv_wifi_select request=rtl_test_desktop_request(&row,0);
+  request.generation=bu_ip.generation;
+  assert(wifi_service_request(SRV_WIFI_CONNECT,&request)==SRV_WIFI_STALE);
+  request.generation=row.generation;
+  assert(!ap.count && stack5_peer_generation(1));
+  memset(&ap,0,sizeof ap);
+  assert(wifi_service_request(SRV_WIFI_CONNECT,&request)==SRV_WIFI_OK);
+  return true;
  }
  if(bu_station_desktop_retry_blocked && (row.flags&SRV_WIFI_FAILED)) {
   struct srv_wifi_select request=rtl_test_desktop_request(&row,0);
@@ -702,6 +737,8 @@ static bool bu_test_desktop_running(void *context) {
   assert(sta->request_tx.usb && bu_ccx_acked(&sta->request_tx.radio) && sta->request_tx.depth==4 &&
          sta->request_tx.tag==sta->discover_tx.tag+4 && bu_ip.request_xid==ap.dhcp_xid &&
          bu_ip.ack_waiting==1 && bu_ip.first_ack_us && !bu_ip.ack_late && !bu_ip.ack_wrong_xid);
+  if(bu_test_dhcp_delivery==BU_TEST_DHCP_ACK_DELAYED)
+   assert(ap.ack_release && bu_ip.first_ack_us>=ap.ack_release);
   assert(bu_ip.probe.dns_observation.end_reason==NET_DNS_ANSWER && sta->arp_tx.usb && sta->dns_tx.usb &&
          bu_ccx_acked(&sta->arp_tx.radio) && bu_ccx_acked(&sta->dns_tx.radio) &&
          sta->arp_tx.depth==4 && sta->dns_tx.depth==4 && bu_ip.traffic[BU_IP_ARP_REPLY].received);
@@ -713,7 +750,8 @@ static bool bu_test_desktop_running(void *context) {
   bu_test_desktop_commands++;
  } else if((row.flags&SRV_WIFI_DISCONNECTED) && bu_test_desktop_commands==2) {
   struct srv_net_status_info status;
-  assert(row.generation==(bu_station_desktop_retry?3u:2u) && !net_status_info(&status) && !status.local_ip && !status.dhcp_configured &&
+  assert(row.generation==2u+bu_test_dhcp_failures+(unsigned)bu_station_desktop_retry &&
+         !net_status_info(&status) && !status.local_ip && !status.dhcp_configured &&
          bu_ip.probe.disconnected && !bu_desktop.worker && !bu_ip.live &&
          !bu_desktop.up.eapol.cycle && bu_rx_owner->posted>=BU_RX_RING_TDS);
   struct srv_wifi_select request=rtl_test_desktop_request(&row,0);
@@ -1747,12 +1785,17 @@ int STACK5_TEST_MAIN(int argc,char **argv){
 #ifdef SRVROS_RTL8188CU_IP_TEST
  if(argc==4 && (!strcmp(argv[1],"--rtl8822bu-desktop") || !strcmp(argv[1],"--rtl8822bu-desktop-no-offer") ||
                  !strcmp(argv[1],"--rtl8822bu-desktop-late-ack") || !strcmp(argv[1],"--rtl8822bu-desktop-retry") ||
+                 !strcmp(argv[1],"--rtl8822bu-desktop-request-dropped") || !strcmp(argv[1],"--rtl8822bu-desktop-ack-missing") ||
+                 !strcmp(argv[1],"--rtl8822bu-desktop-ack-delayed") ||
                  !strcmp(argv[1],"--rtl8822bu-desktop-retry-blocked") || !strcmp(argv[1],"--rtl8822bu-desktop-syn-timeout") ||
                  !strcmp(argv[1],"--rtl8822bu-desktop-syn-blocked") || !strcmp(argv[1],"--rtl8822bu-desktop-response-timeout") ||
                  !strcmp(argv[1],"--rtl8822bu-desktop-rst-blocked"))){
   bu_station_ip_fixture=bu_station_desktop_fixture=true;
   bu_station_desktop_no_offer=!strcmp(argv[1],"--rtl8822bu-desktop-no-offer");
   bu_station_desktop_late_ack=!strcmp(argv[1],"--rtl8822bu-desktop-late-ack");
+  if(!strcmp(argv[1],"--rtl8822bu-desktop-request-dropped"))bu_test_dhcp_delivery=BU_TEST_DHCP_REQUEST_DROPPED;
+  if(!strcmp(argv[1],"--rtl8822bu-desktop-ack-missing"))bu_test_dhcp_delivery=BU_TEST_DHCP_ACK_MISSING;
+  if(!strcmp(argv[1],"--rtl8822bu-desktop-ack-delayed"))bu_test_dhcp_delivery=BU_TEST_DHCP_ACK_DELAYED;
   bu_station_desktop_retry=!strcmp(argv[1],"--rtl8822bu-desktop-retry");
   bu_station_desktop_retry_blocked=!strcmp(argv[1],"--rtl8822bu-desktop-retry-blocked");
   bu_station_desktop_syn_timeout=!strcmp(argv[1],"--rtl8822bu-desktop-syn-timeout");
@@ -1789,6 +1832,14 @@ int STACK5_TEST_MAIN(int argc,char **argv){
   }
   assert(bu_desktop.connected==2 && bu_desktop.disconnected==2 &&
          bu_test_desktop_commands==4 && bu_ip.retired && ap.udp==2);
+  if(bu_test_dhcp_delivery==BU_TEST_DHCP_REQUEST_DROPPED || bu_test_dhcp_delivery==BU_TEST_DHCP_ACK_MISSING) {
+   assert(bu_test_dhcp_failures==2);
+   puts(bu_test_dhcp_delivery==BU_TEST_DHCP_REQUEST_DROPPED?
+        "rtl8822bu: PASS native two USB/radio-acknowledged Requests with no AP delivery, followed by same-boot recovery":
+        "rtl8822bu: PASS native two AP-delivered Requests with no server ACK, followed by same-boot recovery");
+  }
+  if(bu_test_dhcp_delivery==BU_TEST_DHCP_ACK_DELAYED)
+   puts("rtl8822bu: PASS native delayed DHCP ACKs accepted before timeout");
   puts("rtl8822bu: PASS native desktop WPA2/DHCP/DNS/HTTP, resident TX/RX wrap, and fresh same-boot generation");
   puts("rtl8822bu: PASS separate M4 and Discover radio receipts with matched DHCP transaction");
   puts("rtl8822bu: PASS native desktop Request radio receipt and accepted DHCP ACK in both generations");

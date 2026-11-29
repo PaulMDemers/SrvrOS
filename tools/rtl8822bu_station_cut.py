@@ -1,5 +1,7 @@
 """Decode the Netgear single-boundary OUT capture from either saved log."""
 
+import re
+
 from rtl8188cu_credentials import NETGEAR_CUTS
 
 H2C_PHASES = ("startup-drained", "rx-only", "security", "dma")
@@ -33,6 +35,51 @@ def receive_stop_matches(stop, wrap, ring_base):
             # Stop can leave the controller at Link before it toggles DCS.
             valid_cursors.add((ring_base + RX_RING_TDS * TRB_BYTES) | (cycle ^ 1))
     return stop["deq"] in valid_cursors
+
+
+def desktop_receive_retirement(snapshots):
+    """Verify a Netgear stop using validated snapshots from one session."""
+    setup_prefix = b"rtl8822bu-rx-queue: phase=pre-firmware "
+    setup = re.compile(re.escape(setup_prefix) +
+                       rb"request=32768 posted=4 pending=4 completed=0 first=(0x[0-9a-f]+) "
+                       rb"deq=(0x[0-9a-f]+) failed=0")
+    bases = set()
+    sources = []
+    for name in ("boot.log", "session-a.log", "session-b.log", "exit.log"):
+        for line in snapshots.get(name, b"").splitlines():
+            if not line.startswith(setup_prefix):
+                continue
+            match = setup.fullmatch(line)
+            if not match or int(match[2], 16) != (int(match[1], 16) | 1):
+                return {"verified": False, "reason": "invalid_queue_setup"}
+            bases.add(int(match[1], 16))
+            if name not in sources:
+                sources.append(name)
+    if len(bases) != 1:
+        return {"verified": False, "reason": "conflicting_queue_setup" if bases else "missing_queue_setup"}
+
+    exit_lines = snapshots.get("exit.log", b"").splitlines()
+
+    def receipt(tag, fields):
+        prefix = b"rtl8822bu-" + tag + b": "
+        lines = [line for line in exit_lines if line.startswith(prefix)]
+        if len(lines) != 1:
+            return None
+        values = rb" ".join(key + rb"=(0x[0-9a-f]+|[0-9]+)" for key in fields)
+        match = re.fullmatch(values, lines[0][len(prefix):])
+        if match:
+            return {key.decode(): int(val, 16 if val.startswith(b"0x") else 10)
+                    for key, val in zip(fields, match.groups())}
+
+    stop = receipt(b"rx-stop", (b"deq", b"oldest", b"next", b"pending", b"verified"))
+    wrap = receipt(b"rx-wrap", (b"posted", b"completed", b"producer_laps", b"completed_laps", b"stopped"))
+    if not stop or not wrap:
+        return {"verified": False, "reason": "missing_or_duplicate_exit_receipt"}
+    if (stop["pending"] > 4 or
+            not receive_stop_matches(stop, wrap, next(iter(bases)))):
+        return {"verified": False, "reason": "invalid_stop_cursor"}
+    return {"verified": True, "queue_sources": sources, "posted": wrap["posted"],
+            "completed": wrap["completed"], "pending": stop["pending"], "laps": wrap["completed_laps"]}
 
 
 def decode_h2c_trace(log, checkpoint="dma"):

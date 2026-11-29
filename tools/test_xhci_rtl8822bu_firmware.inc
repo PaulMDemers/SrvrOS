@@ -39,6 +39,11 @@ static bool bu_station_ip_no_arp,bu_station_ip_auth_no_reply;
 static bool bu_station_ip_auth_ack_no_reply;
 static bool bu_station_ip_syn_noack,bu_station_desktop_fixture,bu_station_desktop_no_offer;
 static bool bu_station_desktop_late_ack;
+enum bu_test_dhcp_delivery {
+    BU_TEST_DHCP_NORMAL, BU_TEST_DHCP_REQUEST_DROPPED,
+    BU_TEST_DHCP_ACK_MISSING, BU_TEST_DHCP_ACK_DELAYED,
+};
+static enum bu_test_dhcp_delivery bu_test_dhcp_delivery;
 static bool bu_station_desktop_retry,bu_station_desktop_retry_blocked;
 static bool bu_station_desktop_syn_timeout,bu_station_desktop_syn_blocked,bu_station_desktop_response_timeout;
 static bool bu_station_desktop_rst_blocked;
@@ -79,7 +84,7 @@ static struct {
     unsigned discover_report_tag,request_report_tag,arp_report_tag,dns_report_tag;
     struct bu_auth_trace auth_trace;
     struct bu_ccx_report auth_report,syn_report;
-    struct bu_tx_observation desktop_syn;
+    struct bu_tx_observation desktop_syn,desktop_request;
     enum bu_station_cut cut;
     unsigned cut_logs;
     unsigned trace_logs,trace_reads;
@@ -327,7 +332,10 @@ static void bu_model_out_log(const char *fmt) {
         bu_model.auth_report=bu_rx_owner->station->auth_report;
     }
     if(strstr(fmt,"rtl8822bu-syn-radio:"))bu_model.syn_report=bu_rx_owner->station->syn_tx.radio;
-    if(strstr(fmt,"rtl8822bu-desktop-link:"))bu_model.desktop_syn=bu_rx_owner->station->syn_tx;
+    if(strstr(fmt,"rtl8822bu-desktop-link:")) {
+        bu_model.desktop_syn=bu_rx_owner->station->syn_tx;
+        bu_model.desktop_request=bu_rx_owner->station->request_tx;
+    }
     if(strstr(fmt,"rtl8822bu-h2c-drain:"))bu_model.startup_drained=true;
     if(strstr(fmt,"rtl8822bu-h2c-trace:")) {
         assert(bu_model.trace_logs<bu_model_trace_count() && bu_model.trace_reads==2*(bu_model.trace_logs+1));
@@ -1168,6 +1176,8 @@ static void test_rtl8822bu_firmware(const char *path,const char *phy_path,bool p
                 if(bu_station_desktop_syn_blocked || bu_station_desktop_rst_blocked)station_posts=9;
                 if(bu_station_desktop_retry || bu_station_desktop_syn_timeout || bu_station_desktop_response_timeout)
                     station_posts=15;
+                if(bu_test_dhcp_delivery==BU_TEST_DHCP_REQUEST_DROPPED ||
+                   bu_test_dhcp_delivery==BU_TEST_DHCP_ACK_MISSING)station_posts=20;
                 assert(xhci_rtl8822bu_run_desktop(image,sizeof image,phy,sizeof phy,
                     credential,sizeof credential,NULL,bu_test_desktop_begin,bu_test_desktop_running,&safe)
                     ==(!bu_station_desktop_no_offer && !bu_station_desktop_late_ack && !bu_station_desktop_retry_blocked &&

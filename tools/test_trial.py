@@ -52,6 +52,39 @@ class TrialTest(unittest.TestCase):
     def report(self):
         return trial.collect(self.root, True)
 
+    def test_netgear_retirement_uses_only_matching_session_and_verified_exit(self):
+        session = self.session()
+        (session / "boot.log").write_bytes(
+            f"cmdline: srvros.desktop-release={RELEASE} srvros.capture=wifi-rtl8822bu-desktop\n".encode())
+        setup = (b"rtl8822bu-rx-queue: phase=pre-firmware request=32768 posted=4 pending=4 completed=0 "
+                 b"first=0x1000 deq=0x1001 failed=0\n")
+        stop = (b"rtl8822bu-rx-stop: deq=0x1031 oldest=0x1030 next=0x1030 pending=0 verified=1\n"
+                b"rtl8822bu-rx-wrap: posted=129 completed=129 producer_laps=2 completed_laps=2 stopped=1\n")
+        (session / "exit.log").write_bytes(framed("exit.log", stop))
+        other = self.session(OTHER, "fedcba9876543210")
+        (other / "session-b.log").write_bytes(framed("session-b.log", setup))
+        key = "netgear_receive_retirement"
+        self.assertEqual(self.report()[0][key]["reason"], "missing_queue_setup")
+
+        (session / "session-b.log").write_bytes(framed("session-b.log", setup))
+        self.assertEqual(self.report()[0][key], dict(verified=True, queue_sources=["session-b.log"],
+                                                    posted=129, completed=129, pending=0, laps=2))
+
+        (session / "session-a.log").write_bytes(framed("session-a.log", setup))
+        self.assertEqual(self.report()[0][key]["queue_sources"], ["session-a.log", "session-b.log"])
+        (session / "session-a.log").write_bytes(framed("session-a.log", setup.replace(b"0x10", b"0x20")))
+        self.assertEqual(self.report()[0][key]["reason"], "conflicting_queue_setup")
+        (session / "session-a.log").unlink()
+        (session / "session-b.log").write_bytes(framed("session-b.log", setup + stop))
+        (session / "exit.log").write_bytes(framed("exit.log", b"fixture: complete\n"))
+        self.assertEqual(self.report()[0][key]["reason"], "missing_or_duplicate_exit_receipt")
+        (session / "exit.log").write_bytes(framed("exit.log", stop + stop))
+        self.assertEqual(self.report()[0][key]["reason"], "missing_or_duplicate_exit_receipt")
+        (session / "exit.log").write_bytes(framed("exit.log", stop.replace(b"deq=0x1031", b"deq=0x1030")))
+        self.assertEqual(self.report()[0][key]["reason"], "invalid_stop_cursor")
+        (session / "exit.log").write_bytes(stop)
+        self.assertEqual(self.report()[0][key]["reason"], "unverified_exit_snapshot")
+
     def test_archive_cli_and_save(self):
         folder = self.session()
         result = subprocess.run([CLI, "collect", self.root, "--archive"], capture_output=True, check=True)

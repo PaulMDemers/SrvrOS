@@ -2464,6 +2464,23 @@ It touches the Netgear native-path fixtures, the trial collector's receive
 retirement proof, and the Wi-Fi lifecycle contract. It uses the saved SrvrOS
 and ASUS captures for replay. It does not change driver behavior or arm a trial.
 
+The native driver fixtures now distinguish the USB completion, firmware radio
+ACK, AP delivery, and server ACK. Two consecutive missing Requests and two
+consecutive missing server ACKs each rearmed the next generation, refused the
+stale command, and recovered into working DHCP, DNS and HTTP with orderly
+Disconnect in the same boot. Delayed valid ACKs succeeded inside the wait
+window. The existing post-deadline ACK case kept the lease uninstalled.
+These are native-path tests with modeled USB and AP, with no new RF acceptance.
+
+The tracked trial collector now reports receive retirement from the matched
+session's rolling queue setup and verified exit cursor. Replaying
+`81cd01210d92001c` verifies 185/185 receives retired, and re-pairing the two
+saved DHCP transactions reproduces the absent Requests and ACKs on both ASUS
+taps. The archived desktop connection verdict remains failed. The proposed
+[desktop Wi-Fi lifecycle contract](../wifi-connection-lifecycle.md) defines
+the next work. Implement the DHCP timing/retry change and separate usable
+local IP from DNS/HTTP diagnostics before another physical candidate.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
