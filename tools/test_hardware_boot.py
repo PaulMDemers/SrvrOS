@@ -991,7 +991,7 @@ class InstallTests(unittest.TestCase):
         self.assertIn(f"srvros.ehci=ethernet-dhcp srvros.ehci-release={packets}",
                       (self.stage / packets / "limine.conf").read_text())
 
-    def test_ehci_sdxc_read_separates_probe_and_active_trial(self):
+    def test_ehci_sdxc_modes_have_distinct_release_profiles(self):
         for name in ("limine-binary/BOOTX64.EFI", "kernel/srvros.elf"):
             path = self.root / "build" / name
             path.parent.mkdir(parents=True)
@@ -999,11 +999,12 @@ class InstallTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             boot.stage(ehci_sdxc_read=True)
         with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "check_output",
-                side_effect=["test-revision\n", ""] * 2):
+                side_effect=["test-revision\n", ""] * 3):
             probe = boot.stage(ehci_sdxc_volume="0d9b53a0")
             read = boot.stage(ehci_sdxc_volume="0d9b53a0", ehci_sdxc_read=True, ehci_sdxc_run="0123456789abcdef")
-        self.assertNotEqual(probe, read)
-        for release, mode in ((probe, "sdxc-probe"), (read, "sdxc-read")):
+            mount = boot.stage(ehci_sdxc_volume="0d9b53a0", ehci_sdxc_mount=True)
+        self.assertEqual(len({probe, read, mount}), 3)
+        for release, mode in ((probe, "sdxc-probe"), (read, "sdxc-read"), (mount, "sdxc-mount")):
             payload = self.stage / release
             boot.verify(payload, release)
             self.assertIn(f"srvros.ehci={mode} srvros.ehci-release={release} srvros.ehci-log-volume=0d9b53a0",

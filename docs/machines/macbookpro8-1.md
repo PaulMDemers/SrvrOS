@@ -1723,6 +1723,15 @@ matched their archived copies, the 337-file exFAT check passed,
 and Ubuntu returned with the known-good boot payload restored.
 This qualifies the isolated card initialization and block-read path.
 
+### SDXC read-only exFAT mount
+
+This block starts at `e8b56a61` on integration base `fdfbf169`.
+Scope is the isolated SDXC PIO block adapter, the existing MBR and
+read-only exFAT mount APIs, and a report comparison against Ubuntu.
+The open display, login, shared-memory and export work does not
+overlap this path. Keep the SD partition separate from the USB
+report volume and verify unmount and controller retirement.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a

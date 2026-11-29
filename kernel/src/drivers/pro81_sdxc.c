@@ -1,9 +1,12 @@
 #include <srvros/pro81_sdxc.h>
+#include <srvros/block.h>
 #include <srvros/console.h>
 #include <srvros/display_profile.h>
+#include <srvros/exfat.h>
 #include <srvros/pci.h>
 #include <srvros/sha256.h>
 #include <srvros/timer.h>
+#include <srvros/vfs.h>
 #include <srvros/vmm.h>
 
 enum {
@@ -42,8 +45,9 @@ static bool sdxc_fence(const struct pci_device *slot, uint16_t command) {
     return false;
 }
 
-const char *pro81_sdxc_probe(bool read_blocks, bool *safe) {
+const char *pro81_sdxc_probe(enum pro81_sdxc_mode mode, bool *safe) {
     *safe = true;
+    bool active = mode != PRO81_SDXC_PROBE;
     if (!display_profile_is_pro81()) {
         console_write("pro81-sdxc: refused platform identity\n");
         return "REFUSED";
@@ -72,7 +76,7 @@ const char *pro81_sdxc_probe(bool read_blocks, bool *safe) {
         !(command & PCI_MEMORY) || !vmm_diagnostic_sole_kernel_root(root) ||
         vmm_virt_to_phys_in_space(root, window, &occupied) ||
         !vmm_map_page_in_space(root, window, base, VMM_PAGE_CACHE_DISABLE | VMM_PAGE_NO_EXECUTE |
-            (read_blocks ? VMM_PAGE_WRITABLE : 0))) {
+            (active ? VMM_PAGE_WRITABLE : 0))) {
         console_printf("pro81-sdxc: refused BAR or mapping low=%x high=%x command=%x\n",
             (uint64_t)low, (uint64_t)high, (uint64_t)command);
         return "REFUSED";
@@ -96,22 +100,25 @@ const char *pro81_sdxc_probe(bool read_blocks, bool *safe) {
     } else {
         console_write("pro81-sdxc: register sample unavailable or changed\n");
     }
-    if (read_blocks) {
+    if (active) {
         bool admitted = valid && sdxc_card_present(present_after) && caps == 0x176ec8b0 &&
             caps1 == 0x03002177 && slot_version >> 16 == 0x1502 && timer_reference_ready() &&
             pci_read_config32(slot, 0) == 0x16bc14e4 && pci_read_config8(slot, PCI_EXPRESS_CAP) == 0x10;
         bool fenced = admitted && sdxc_fence(slot, command);
         volatile uint8_t *writable = (volatile uint8_t *)window;
-        bool matched = fenced && sdxc_run_pio(writable, caps);
+        bool storage_retired = true;
+        bool completed = fenced && sdxc_run_pio(writable, caps, mode, &storage_retired);
         bool retired = fenced && sdxc_retire_pio(writable);
         uint64_t removed;
         bool released = vmm_unmap_page_in_space(root, window, &removed) && removed == base;
         uint16_t after = pci_read_config16(slot, PCI_COMMAND);
         bool master_off = after != UINT16_MAX && !(after & PCI_BUS_MASTER);
-        *safe = released && (!admitted || (retired && master_off));
+        *safe = released && storage_retired && (!admitted || (retired && master_off));
         console_printf("pro81-sdxc-read: admitted=%u fenced=%u host_retired=%u mapping_released=%u bus_master_off=%u card_writes=0\n",
             (uint64_t)admitted, (uint64_t)fenced, (uint64_t)retired, (uint64_t)released, (uint64_t)master_off);
-        return !*safe ? "UNSAFE" : matched ? "READ_OK" : admitted ? "INCOMPLETE" : "REFUSED";
+        if (!*safe) return "UNSAFE";
+        if (completed) return mode == PRO81_SDXC_MOUNT ? "MOUNT_OK" : "READ_OK";
+        return admitted ? "INCOMPLETE" : "REFUSED";
     }
     uint64_t removed;
     bool released = vmm_unmap_page_in_space(root, window, &removed) && removed == base;

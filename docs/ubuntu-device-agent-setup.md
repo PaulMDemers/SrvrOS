@@ -1457,6 +1457,14 @@ report. `READ_OK` requires four single-block PIO reads and verified
 host retirement with bus mastering disabled. The trial uses 3.3 V
 signaling and does not mount or write to the card.
 
+Stage `--ehci-sdxc-mount UUID` to open the card's sole primary MBR
+partition as a read-only exFAT volume at `/sdxc`. Capture the
+directory tree and eligible file digests in Ubuntu first. Compare
+relative paths, entry types, file sizes and SHA-256 digests with the
+final report. The trial lists up to 128 entries, hashes files up to
+64 KiB within a 256 KiB aggregate budget, and verifies unmount,
+block-device retirement, and a safe return before acceptance.
+
 ### Prompted Ethernet cable checks
 
 With `--desktop-network`, the hardware desktop opens the automated Terminal

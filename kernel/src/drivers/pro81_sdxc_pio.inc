@@ -51,6 +51,8 @@ enum {
 struct sdxc_pio {
     volatile uint8_t *regs;
     unsigned commands, last_command;
+    uint64_t read_deadline;
+    bool read_failed;
 };
 
 static bool sdxc_card_present(uint32_t present) {
@@ -170,7 +172,7 @@ static uint64_t sdxc_identify(struct sdxc_pio *io) {
     return sectors;
 }
 
-static bool sdxc_read_block(struct sdxc_pio *io, uint32_t lba) {
+static bool sdxc_read_sector(struct sdxc_pio *io, uint32_t lba, uint8_t block[SDXC_BLOCK_BYTES]) {
     volatile uint8_t *regs = io->regs;
     if (!sdxc_wait_present(regs, SDHCI_INHIBIT, 0, SDXC_COMMAND_US)) return false;
     SDHCI16(regs, SDHCI_BLOCK_SIZE) = SDXC_BLOCK_BYTES;
@@ -179,39 +181,58 @@ static bool sdxc_read_block(struct sdxc_pio *io, uint32_t lba) {
     if (!sdxc_r1(io, 17, lba, SDHCI_R1 | SDHCI_DATA_PRESENT) ||
         !sdxc_wait_irq(regs, SDHCI_BUFFER_READY, SDXC_DATA_US) ||
         !sdxc_wait_present(regs, SDHCI_READ_AVAILABLE, SDHCI_READ_AVAILABLE, SDXC_COMMAND_US)) return false;
-    uint8_t block[SDXC_BLOCK_BYTES];
-    for (unsigned offset = 0; offset < sizeof block; offset += 4) {
+    for (unsigned offset = 0; offset < SDXC_BLOCK_BYTES; offset += 4) {
         uint32_t word = SDHCI32(regs, SDHCI_DATA);
         for (unsigned byte = 0; byte < 4; byte++) block[offset + byte] = (uint8_t)(word >> (byte * 8));
     }
-    if (!sdxc_wait_irq(regs, SDHCI_DATA_DONE, SDXC_DATA_US) ||
-        !sdxc_wait_present(regs, SDHCI_INHIBIT, 0, SDXC_COMMAND_US)) return false;
+    return sdxc_wait_irq(regs, SDHCI_DATA_DONE, SDXC_DATA_US) &&
+        sdxc_wait_present(regs, SDHCI_INHIBIT, 0, SDXC_COMMAND_US);
+}
 
-    uint8_t digest[32];
-    char hex[65];
+static void sdxc_hex(const uint8_t *bytes, uint64_t size, char *hex) {
     const char digits[] = "0123456789abcdef";
-    sha256_digest(block, sizeof block, digest);
-    for (unsigned i = 0; i < sizeof digest; i++) {
-        hex[2 * i] = digits[digest[i] >> 4];
-        hex[2 * i + 1] = digits[digest[i] & 15];
+    for (uint64_t i = 0; i < size; i++) {
+        hex[2 * i] = digits[bytes[i] >> 4];
+        hex[2 * i + 1] = digits[bytes[i] & 15];
     }
-    hex[64] = '\0';
+    hex[2 * size] = '\0';
+}
+
+static void sdxc_digest(const uint8_t *data, uint64_t size, char hex[65]) {
+    uint8_t digest[32];
+    sha256_digest(data, size, digest);
+    sdxc_hex(digest, sizeof digest, hex);
+}
+
+static bool sdxc_log_sector(struct sdxc_pio *io, uint32_t lba) {
+    uint8_t block[SDXC_BLOCK_BYTES];
+    if (!sdxc_read_sector(io, lba, block)) return false;
+    char hex[65];
+    sdxc_digest(block, sizeof block, hex);
     console_printf("pro81-sdxc-read: lba=%u bytes=512 sha256=%s\n", (uint64_t)lba, hex);
     return true;
 }
 
-static bool sdxc_run_pio(volatile uint8_t *regs, uint32_t caps) {
-    struct sdxc_pio io = {.regs = regs};
+#include "pro81_sdxc_mount.inc"
+
+static bool sdxc_run_pio(volatile uint8_t *regs, uint32_t caps, enum pro81_sdxc_mode mode, bool *storage_retired) {
+    /* Block registry contexts outlive the isolated mount and are invalidated
+     * before the controller is retired. */
+    static struct sdxc_pio io;
+    io = (struct sdxc_pio){.regs = regs};
     console_write("pro81-sdxc-read: initializing at 3.3 V, 400 kHz, one-bit PIO\n");
     bool powered = sdxc_power_on(regs, caps);
     uint64_t sectors = powered ? sdxc_identify(&io) : 0;
     console_printf("pro81-sdxc-read: powered=%u block_addressed=%u sectors=%u\n",
         (uint64_t)powered, (uint64_t)(sectors != 0), sectors);
+    bool valid = sectors > 2048 && sectors - 1 <= UINT32_MAX;
+    if (mode == PRO81_SDXC_MOUNT)
+        return valid && sdxc_mount_partition(&io, sectors, storage_retired);
     unsigned read = 0;
-    if (sectors > 2048 && sectors - 1 <= UINT32_MAX) {
+    if (valid) {
         const uint32_t lbas[] = {0, 1, 2048, (uint32_t)(sectors - 1)};
         for (; read < sizeof lbas / sizeof lbas[0]; read++)
-            if (!sdxc_read_block(&io, lbas[read])) break;
+            if (!sdxc_log_sector(&io, lbas[read])) break;
     }
     console_printf("pro81-sdxc-read: blocks=%u commands=%u last_cmd=%u irq=%x present=%x\n",
         (uint64_t)read, (uint64_t)io.commands, (uint64_t)io.last_command,
