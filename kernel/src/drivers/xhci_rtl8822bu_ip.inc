@@ -176,6 +176,10 @@ static bool bu_ip_run(struct bu_upload *up,struct bu_rx *rx) {
         (uint64_t)bu_ip.drained,(uint64_t)bu_ip.retired,(uint64_t)bu_ip.failed);
     console_printf("rtl8822bu-dhcp: discover=%u request=%u accepted_offer=%u accepted_ack=%u end=%u\n",
         dhcp->discover_queued,dhcp->request_queued,dhcp->accepted_offer,dhcp->accepted_ack,dhcp->end_reason);
+    console_printf("rtl8822bu-dhcp-rx: frames=%u ipv4=%u udp=%u dhcp=%u offers=%u acks=%u naks=%u rejected=%u first=%u last=%u mask=%x polls=%u elapsed_us=%u\n",
+        dhcp->frames,dhcp->ipv4,dhcp->udp,dhcp->dhcp,dhcp->offers,dhcp->acks,
+        dhcp->naks,dhcp->rejected,dhcp->first_reject,dhcp->last_reject,dhcp->reject_mask,
+        dhcp->polls,dhcp->elapsed_us);
     if(bu_ip.failed)
         console_printf("rtl8822bu-ip-out: dci=%u pending=%u cc=%u residue=%u\n",
             (uint64_t)rx->device->bulk_dci,(uint64_t)rx->device->bulk_pending,

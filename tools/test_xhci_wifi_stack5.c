@@ -1512,15 +1512,18 @@ int STACK5_TEST_MAIN(int argc,char **argv){
   assert(stack5_peer_generation(1));
   test_rtl8822bu_firmware(argv[2],argv[3],true);
   assert(bu_ip.opened && bu_ip.retired && !bu_ip.live && !bu_ip.rx && !bu_ip.up);
+  const struct net_dhcp_observation *dhcp=&bu_ip.probe.dhcp_observation;
   if(bu_station_ip_stall) {
    assert(bu_ip.failed && !bu_ip.drained && bu_ip.posted==1 && !bu_ip.completed && !bu_ip.dhcp);
    puts("rtl8822bu: PASS stalled protected OUT retired without reusing its DMA buffer");
   } else if(bu_station_ip_no_offer) {
    assert(!bu_ip.failed && bu_ip.drained && bu_ip.posted==bu_ip.completed && !bu_ip.dhcp && !ap.udp);
+   assert(dhcp->discover_queued && dhcp->polls && dhcp->elapsed_us && !dhcp->offers && !dhcp->accepted_offer);
    puts("rtl8822bu: PASS no DHCP Offer, bounded retry and clean native teardown");
   } else {
    assert(bu_ip.finished && bu_ip.drained && bu_ip.dhcp && bu_ip.dns && bu_ip.http==204 &&
           bu_ip.posted==bu_ip.completed && bu_ip.received && ap.dhcp==2 && ap.tcp && ap.closed);
+   assert(dhcp->offers==1 && dhcp->acks==1 && dhcp->accepted_offer==1 && dhcp->accepted_ack==1);
    puts("rtl8822bu: PASS native xHCI CCMP and real DHCP, DNS, HTTP 204 and teardown");
    if(bu_station_ip_backlog) {
     assert(bu_model.backlog_injected);
