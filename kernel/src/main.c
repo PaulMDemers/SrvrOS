@@ -1363,8 +1363,10 @@ static void desktop_lid_wake_report(const char *stage) {
 }
 
 /* The qualified regular session owns the two EHCI controllers and the
- * Sandy Bridge scanout. Other endpoints must not be bus mastering. */
+ * Sandy Bridge scanout. Leave the captured, firmware-managed ME interface
+ * with firmware. No SrvrOS MEI driver creates a host transfer context. */
 static bool desktop_lid_dma_ready(void) {
+    bool ready = true;
     for (uint64_t i = 0; i < pci_device_count(); i++) {
         const struct pci_device *dev = pci_device_at(i);
         if (!dev || dev->class_code == 0x06) continue;
@@ -1372,13 +1374,19 @@ static bool desktop_lid_dma_ready(void) {
             ((dev->device == 2 && !dev->function && dev->device_id == 0x0126) ||
              (dev->device == 0x1a && dev->function == 7 && dev->device_id == 0x1c2d) ||
              (dev->device == 0x1d && dev->function == 7 && dev->device_id == 0x1c26));
-        if (!owned && (pci_read_config16(dev, 4) & 4)) {
-            console_printf("pro81-desktop-lid: sleep deferred active PCI endpoint=%u:%u.%u id=%x\n",
-                (uint64_t)dev->bus, (uint64_t)dev->device, (uint64_t)dev->function, (uint64_t)dev->device_id);
-            return false;
-        }
+        if (owned) continue;
+        uint16_t command = pci_read_config16(dev, 4);
+        if (!(command & 4)) continue;
+        bool firmware_mei = dev->bus == 0 && dev->device == 0x16 && !dev->function &&
+            dev->class_code == 7 && dev->subclass == 0x80 && dev->revision == 4 &&
+            pci_read_config32(dev, 0) == 0x1c3a8086 && pci_read_config32(dev, 0x2c) == 0x72708086;
+        if (firmware_mei) continue;
+        console_printf("pro81-desktop-lid: sleep deferred active PCI endpoint=%u:%u.%u vendor=%x id=%x command=%x\n",
+            (uint64_t)dev->bus, (uint64_t)dev->device, (uint64_t)dev->function,
+            (uint64_t)dev->vendor_id, (uint64_t)dev->device_id, (uint64_t)command);
+        ready = false;
     }
-    return true;
+    return ready;
 }
 
 int s3_desktop_lid_poll(void) {

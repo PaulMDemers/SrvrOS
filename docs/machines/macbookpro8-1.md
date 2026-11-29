@@ -1443,6 +1443,14 @@ uses the RAM desktop with networking inactive. Open workspace files,
 busy storage, and other PCI bus masters defer sleep. The startup and
 final reports stay bound to the designated flash workspace.
 
+The first regular-desktop run `45ce5cd9f08a7e04` armed the lid check
+and received the close event. The open Text window and both inputs
+stayed usable. The sleep gate refused the firmware-managed Intel MEI
+function `8086:1c3a` at `00:16.0`, so no S3 transition occurred.
+Both reports matched their archives and allocation passed for 303
+files. The retry leaves the exact captured MEI function under firmware
+control and logs every other PCI endpoint that prevents sleep.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a
