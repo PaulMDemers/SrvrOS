@@ -1880,7 +1880,19 @@ The native fixtures, GPT workspace and four journal rehearsals passed.
 Ubuntu recovery `74da74e0b57afbb8` and the baseline of 756 workspace
 files were verified. Both router taps captured the Ubuntu control
 through HTTP 200 with zero drops. The repeat handoff is
-`build/bringup/pro112-rtl8822bu-cold-repeat-1`; the cold result is pending.
+`build/bringup/pro112-rtl8822bu-cold-repeat-1`.
+
+First cold repeat `session-000661660b1903cc-00` passed Auth and WPA2 but
+timed out before an Offer. USB OUT completed for the encrypted DHCP
+Discover at four queued receives, and neither router tap observed it.
+Both taps reported zero drops. The AP sampler saw one decryption failure
+and did not observe authorization or successful decryption during the
+session. The samples do not identify which frame failed. SrvrOS sent
+Leave with four queued receives, retired the endpoints, erased keys and
+returned to Ubuntu. All 756 existing workspace files matched, and the
+workspace and EFI journal receipts agreed. Evidence is retained in
+`evidence-32ea63f892f58214`. Repeat the same payload once more to check
+whether this failure recurs before starting desktop integration.
 
 #### RTL8188CUS identity checkpoint
 
