@@ -61,6 +61,7 @@
 #include <srvros/mouse.h>
 #include <srvros/net.h>
 #include <srvros/pci.h>
+#include <srvros/net_device.h>
 #include <srvros/pmm.h>
 #include <srvros/process.h>
 #include <srvros/http_child_preflight.h>
@@ -1328,6 +1329,8 @@ static struct {
     bool enabled, startup, mounted, attempted, slept, resumed, report_written;
     bool regular, blocked_until_open;
     unsigned cycles;
+    uint64_t firmware_pci_count;
+    bool firmware_bus_master[PCI_MAX_DEVICES];
 } desktop_lid;
 
 void gdt_resume_tss(void);
@@ -1362,10 +1365,21 @@ static void desktop_lid_wake_report(const char *stage) {
         console_printf("pro81-desktop-lid: checkpoint write failed stage=%s\n", stage);
 }
 
-/* The qualified regular session owns the two EHCI controllers and the
- * Sandy Bridge scanout. Leave the captured, firmware-managed ME interface
- * with firmware. No SrvrOS MEI driver creates a host transfer context. */
+/* Snapshot inherited firmware state before an SrvrOS driver can claim PCI. */
+static void desktop_lid_capture_pci(void) {
+    desktop_lid.firmware_pci_count = pci_device_count();
+    for (uint64_t i = 0; i < desktop_lid.firmware_pci_count; i++)
+        desktop_lid.firmware_bus_master[i] = (pci_read_config16(pci_device_at(i), 4) & 4) != 0;
+}
+
+/* The early S3 trial leaves unused firmware endpoints alone. The regular
+ * desktop may only do the same with no additional DMA owners. */
 static bool desktop_lid_dma_ready(void) {
+    if (!desktop_lid.firmware_pci_count || desktop_lid.firmware_pci_count != pci_device_count()) return false;
+    if (!net_device_registry_empty()) {
+        console_write("pro81-desktop-lid: sleep deferred; network provider is active\n");
+        return false;
+    }
     bool ready = true;
     for (uint64_t i = 0; i < pci_device_count(); i++) {
         const struct pci_device *dev = pci_device_at(i);
@@ -1376,11 +1390,8 @@ static bool desktop_lid_dma_ready(void) {
              (dev->device == 0x1d && dev->function == 7 && dev->device_id == 0x1c26));
         if (owned) continue;
         uint16_t command = pci_read_config16(dev, 4);
-        if (!(command & 4)) continue;
-        bool firmware_mei = dev->bus == 0 && dev->device == 0x16 && !dev->function &&
-            dev->class_code == 7 && dev->subclass == 0x80 && dev->revision == 4 &&
-            pci_read_config32(dev, 0) == 0x1c3a8086 && pci_read_config32(dev, 0x2c) == 0x72708086;
-        if (firmware_mei) continue;
+        bool xhci_present = dev->class_code == 0x0c && dev->subclass == 3 && dev->prog_if == 0x30;
+        if (!xhci_present && command != UINT16_MAX && (!(command & 4) || desktop_lid.firmware_bus_master[i])) continue;
         console_printf("pro81-desktop-lid: sleep deferred active PCI endpoint=%u:%u.%u vendor=%x id=%x command=%x\n",
             (uint64_t)dev->bus, (uint64_t)dev->device, (uint64_t)dev->function,
             (uint64_t)dev->vendor_id, (uint64_t)dev->device_id, (uint64_t)command);
@@ -1996,6 +2007,13 @@ void kmain(void) {
 #endif
     }
     pci_init();
+    bool regular_lid_profile = display_profile_is_pro81() &&
+        cmdline_has_token(cmdline, "srvros.storage=ram") &&
+        (ehci_s3_regular || (ehci_regular_input && cmdline_tokens_unique(cmdline) &&
+            !startup_journal_requested && !cmdline_has_token(cmdline, "srvros.smc=read-only") &&
+            !cmdline_has_token(cmdline, "srvros.audio=hda") &&
+            !cmdline_has_token(cmdline, "srvros.virtio=on")));
+    if (regular_lid_profile) desktop_lid_capture_pci();
     if (cmdline_has_token(cmdline, "srvros.s3=q35-fixture")) {
         if (s3_q35_fixture(rsdp_request.response ? rsdp_request.response->address : NULL,
                 memmap_request.response)) {
@@ -2304,8 +2322,7 @@ void kmain(void) {
         ehci_trackpad_ready = ehci_desktop_trackpad_start(ehci_desktop_trace || ehci_s3_regular);
         __asm__ volatile ("sti" : : : "memory");
     }
-    if (timer_running && display_profile_is_pro81() && cmdline_has_token(cmdline, "srvros.storage=ram") &&
-        (ehci_s3_regular || (ehci_regular_input && !cmdline_has_token(cmdline, "srvros.smc=read-only"))))
+    if (timer_running && regular_lid_profile)
         regular_desktop_lid_prepare(ehci_s3_regular ? trial_release : NULL,
             ehci_s3_regular ? ehci_log_volume : NULL, ehci_trackpad_ready);
     keyboard_print_status();

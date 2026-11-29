@@ -1451,6 +1451,14 @@ Both reports matched their archives and allocation passed for 303
 files. The retry leaves the exact captured MEI function under firmware
 control and logs every other PCI endpoint that prevents sleep.
 
+Retry `aa1e59266915857a` found firmware bus mastering still enabled on
+UHCI, SATA, networking, SDXC, FireWire, and Thunderbolt, even though
+the RAM desktop initialized none of those drivers. Both reports saved
+and allocation passed for 305 files. The next candidate captures PCI
+command state before driver startup. It defers sleep for a registered
+network provider, an xHCI controller, or new endpoint bus mastering.
+The existing S3 path continues to retire the EHCI devices it owns.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a
