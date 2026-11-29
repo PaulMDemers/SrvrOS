@@ -1230,6 +1230,14 @@ for these existing mappings and prove requester, cache and display-reader
 ownership before a reversible first write and flip. The diagnostic grants
 no write authority, and native tear-free acceptance remains open.
 
+The next checkpoint starts at `795322cb` with shared main `b062ba18` and
+Air6,1 PR 567 at `47df4a8d` reviewed. It extends the VMM reserved-span
+guard and the isolated eDP census to hold the two observed stolen-memory
+spans and their complete BAR2 aperture interval in the same boot lifetime.
+The original framebuffer stays pinned. The CPU guard will be checked and
+retired before display exclusion returns. Firmware, on-chip DMA, cache
+completion and display-reader ownership remain separate prerequisites.
+
 Release `7508b67b55c47747` returned to GRUB on the Air. The offline USB
 check passed and found zero new sessions. The same release failed to reach
 SrvrOS in OVMF using this Air's installed Ubuntu shim and GRUB. The repaired
