@@ -277,7 +277,7 @@ bool vmm_reserved_guard_readonly_registers_held(const struct vmm_reserved_guard 
 bool vmm_reserved_guard_writer_held(const struct vmm_reserved_guard *g,uint64_t root,
                                     uint64_t page,uint64_t alias,const void *owner) {
  return owner && reserved_guard.writer==owner && reserved_guard.writer_page==page &&
-        reserved_guard.writer_alias==alias && vmm_reserved_guard_io_page_held(g,root,reserved_guard.io_page);
+        reserved_guard.writer_alias==alias && reserved_guard_aperture_held(g,root);
 }
 static bool audit_writer(const struct vmm_reserved_guard *g,uint64_t root,uint64_t page,uint64_t alias) {
  reserved_guard.state=VMM_GUARD_CHECKING;
@@ -296,7 +296,7 @@ bool vmm_reserved_guard_pin_writer(const struct vmm_reserved_guard *g,uint64_t r
  if(!owner || !page || !alias || ((page|alias)&4095) || reserved_guard.writer ||
     reserved_guard.register_page==page || alias==reserved_guard.register_alias ||
     __atomic_load_n(&reserved_mutations,__ATOMIC_SEQ_CST) ||
-    !vmm_reserved_guard_io_page_held(g,root,reserved_guard.io_page) ||
+    !reserved_guard_aperture_held(g,root) ||
     vmm_reserved_guard_excludes_io_page(g,root,page))return false;
  if(!audit_writer(g,root,page,alias))return false;
  reserved_guard.writer_page=page;reserved_guard.writer_alias=alias;reserved_guard.writer=owner;

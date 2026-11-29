@@ -23,10 +23,21 @@ int main(void) {
         " srvros.intel-backing=read-only srvros.intel-cache=read-only srvros.intel-edp-baseline=on"
         " srvros.intel-edp-handoff=one srvros.capture-failure=reboot";
     reset();
-    assert(edp_span_handoff_recipe(handoff) && !edp_live_ggtt_recipe(handoff) && !boot_system_init(handoff, true));
+    assert(edp_span_handoff_recipe(handoff,false) && !edp_live_ggtt_recipe(handoff) && !boot_system_init(handoff, true));
     assert(!spawns && !reapers && !waits && !clocks);
 
     char bad[512];
+    const char *mode = strstr(handoff, "=one");
+    snprintf(bad, sizeof bad, "%.*s=drain%s", (int)(mode - handoff), handoff, mode + 4);
+    assert(!edp_span_handoff_recipe(bad,false));
+#ifdef SRVROS_INTEL_EDP_SPAN_DRAIN
+    reset();
+    assert(edp_span_handoff_recipe(bad,true) && !boot_system_init(bad,true));
+    assert(!spawns && !reapers && !waits && !clocks);
+#else
+    assert(!edp_span_handoff_recipe(bad,true));
+    normal(bad);
+#endif
     for (const char *start = recipe; *start;) {
         const char *end = strchr(start, ' ');
         if (!end) end = start + strlen(start);

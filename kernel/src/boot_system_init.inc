@@ -36,15 +36,19 @@ static bool edp_live_ggtt_recipe(const char *cmdline) {
     return edp_boot_prefix(&cmdline) && edp_boot_literal(&cmdline, " srvros.capture-failure=reboot") && !*cmdline;
 }
 
-static bool edp_span_handoff_recipe(const char *cmdline) {
+static bool edp_span_handoff_recipe(const char *cmdline, bool drain) {
+#ifndef SRVROS_INTEL_EDP_SPAN_DRAIN
+    if (drain) return false;
+#endif
     return edp_boot_prefix(&cmdline) && edp_boot_literal(&cmdline,
-        " srvros.intel-edp-handoff=one srvros.capture-failure=reboot") && !*cmdline;
+        drain ? " srvros.intel-edp-handoff=drain srvros.capture-failure=reboot" :
+                " srvros.intel-edp-handoff=one srvros.capture-failure=reboot") && !*cmdline;
 }
 #endif
 
 static bool boot_system_init(const char *cmdline, bool timer_running) {
 #if defined(SRVROS_INTEL_EDP_BASELINE)
-    if (edp_span_handoff_recipe(cmdline)) {
+    if (edp_span_handoff_recipe(cmdline,false) || edp_span_handoff_recipe(cmdline,true)) {
         console_write("init: deferred=edp-span-handoff-preinit; terminal automatic capture, no user services\n");
         return false;
     }

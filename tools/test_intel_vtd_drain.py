@@ -94,14 +94,19 @@ class Drain(unittest.TestCase):
         self.assertTrue(references)
         self.assertTrue(all(any(x in line for x in ('build/tests/intel-vtd-drain', 'build/tests/intel-vtd-native', 'build/tests/intel-ggtt-native', 'build/tests/intel-command-native', 'build/tests/intel-command-ownership','build/tests/intel-gt-memory-adapter','build/tests/intel-gt-arena-adapter','build/tests/intel-bcs-context-adapter', 'build/intel-vtd-drain/drain.o', 'build/intel-gt-memory/','build/intel-gt-arena/vtd.o:','build/intel-bcs-context/vtd.o:', '$(HOST_CC)'))
                             or line.startswith(("BDW_EDP_HOST_SOURCES := ", "BDW_EDP_RECOVERY_SOURCES := ",
+                                                "build/intel-edp-span-drain/vtd.o:",
                                                 "build/tests/intel-gt-range-adapter$(HOST_EXE):",
                                                 "build/tests/intel-gt-primary-adapter$(HOST_EXE) build/tests/intel-gt-aux-adapter$(HOST_EXE) build/tests/intel-gt-flush-adapter$(HOST_EXE):")) for line in references))
         for path in (ROOT / 'kernel/src').rglob('*'):
-            if path.suffix in ('.c', '.inc') and path.name not in ('intel_vtd_drain_trial.inc', 'intel_source_engines_trial.inc', 'intel_gt_memory_trial.inc'):
+            if path.suffix in ('.c', '.inc') and path.name not in ('intel_vtd_drain_trial.inc', 'intel_source_engines_trial.inc', 'intel_gt_memory_trial.inc', 'intel_edp_baseline_trial.inc'):
                 self.assertNotIn('intel_vtd_drain', path.read_text(), str(path))
         plan = subprocess.check_output(['make', '-Bn', '--', 'build/kernel/srvros.elf',
             'build/intel-source-audit/srvros.elf', 'build/intel-edp-baseline/srvros.elf'], cwd=ROOT, text=True, timeout=120)
         self.assertNotIn(CORE, plan)
+        span = subprocess.check_output(['make', '-Bn', '--', 'build/intel-edp-span-drain/srvros.elf'],
+                                       cwd=ROOT, text=True, timeout=120)
+        self.assertIn(CORE, span)
+        self.assertIn('-DSRVROS_INTEL_EDP_SPAN_DRAIN', span)
         native = subprocess.check_output(['make', '-Bn', '--', 'build/intel-vtd-drain/srvros.elf'], cwd=ROOT, text=True, timeout=120)
         self.assertIn(CORE, native)
         self.assertIn('-DSRVROS_INTEL_VTD_DRAIN', native)

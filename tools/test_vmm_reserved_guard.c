@@ -199,6 +199,14 @@ static void scanout_aperture(void) {
  assert(!vmm_reserved_guard_excludes_io_page(&guard,root+4096,ports[1]));
  assert(!vmm_reserved_guard_pin_io_page(&guard,root,aperture.physical,&borrower));
  for(unsigned route=0;route<3;route++)refused_map(route,ports[1],3);
+ const uint64_t unit=0xfed90000, flags=VMM_PAGE_PRESENT|VMM_PAGE_CACHE_DISABLE|VMM_PAGE_NO_EXECUTE|VMM_PAGE_WRITABLE;
+ assert(!vmm_reserved_guard_pin_writer(&guard,root,ports[1],va,&borrower));
+ assert(vmm_map_page_in_space(root,va,unit,flags));
+ assert(vmm_reserved_guard_pin_writer(&guard,root,unit,va,&borrower));
+ assert(vmm_reserved_guard_writer_held(&guard,root,unit,va,&borrower));
+ assert(!vmm_unmap_page_in_space(root,va,NULL) && !vmm_reserved_guard_close(&guard,&result,&why));
+ assert(vmm_reserved_guard_unpin_writer(&guard,root,unit,va,&borrower));
+ assert(vmm_unmap_page_in_space(root,va,NULL));
  assert(vmm_reserved_guard_check(&guard,&result,&why));
  t[3][7]=ports[1]|3;
  assert(!vmm_reserved_guard_close(&guard,&result,&why) && why.walk.reason==VMM_ALIAS_PRESENT && why.physical==ports[1]);

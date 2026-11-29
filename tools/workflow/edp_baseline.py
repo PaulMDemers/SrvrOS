@@ -2,8 +2,8 @@
 import sys
 
 
-def jobs(dependencies, *, guarded=False):
-    image = "build/intel-edp-baseline/srvros.elf"
+def jobs(dependencies, *, guarded=False, drain=False):
+    image = "build/intel-edp-span-drain/srvros.elf" if drain else "build/intel-edp-baseline/srvros.elf"
     host = ["build/tests/intel-bdw-edp-baseline", "build/tests/intel-bdw-edp", "build/tests/boot-edp-pci-hold"]
     stage = [image, "build/initramfs.tar", "build/limine-binary/BOOTX64.EFI"]
     build = dict(name="edp-image", argv=["make", "-j2", *stage[:2], "build/limine-binary/.ready"], inputs=dependencies,
@@ -21,5 +21,7 @@ def jobs(dependencies, *, guarded=False):
                   outputs=[], cache=False, timeout=180)
     guard_checks = [dict(name="edp-aperture-guard", argv=["make", "test-vmm-reserved-guard"],
                          inputs=dependencies, outputs=[], cache=False, timeout=180)] if guarded else []
+    drain_checks = [dict(name="edp-remapper-drain", argv=["make", "test-intel-vtd-drain", "test-boot-edp-span-drain"],
+                         inputs=dependencies, outputs=[], cache=False, timeout=180)] if drain else []
     return dict(development=[fixtures, build_cache, cache, build],
-                qualification=[fixtures, build_cache, cache, checks, *guard_checks, build])
+                qualification=[fixtures, build_cache, cache, checks, *guard_checks, *drain_checks, build])

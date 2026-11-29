@@ -721,8 +721,9 @@ def main():
                             dark_pwm = manifest["config_version"].startswith(boot.EDP_CONFIGS[5])
                             dark_pps = manifest["config_version"].startswith(boot.EDP_CONFIGS[6])
                             handoff = manifest["config_version"].startswith(boot.EDP_CONFIGS[-1])
+                            drain = manifest["config_version"].startswith(boot.EDP_CONFIGS[-1] + "drain-")
                             trial = dict(cycle=cycle, flr=flr, dark_well=dark_well, pci_hold=pci_hold,
-                                         dark_pwm=dark_pwm, dark_pps=dark_pps, handoff=handoff)
+                                         dark_pwm=dark_pwm, dark_pps=dark_pps, handoff=handoff, drain=drain)
                             assert checkpoint(pre, terminal, native=False, **trial)
                             edp = result(terminal, native=False, **trial)
                             assert not edp["complete"] and not edp["retained"]

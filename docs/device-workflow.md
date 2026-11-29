@@ -38,6 +38,19 @@ GPU drain and continuing firmware or display-proxy exclusion remain
 unverified. The silent one-shot profile returns to Ubuntu after a saved,
 clean unmount whenever the software guard was retired safely.
 
+The separate Air7,2 `intel-edp-span-drain-v1` profile selects the
+`srvros.intel-edp-handoff=drain` recipe. After both read-only requester
+samples agree, it denies further PCI bus mastering without closing memory
+decode. With the original framebuffer pinned, it issues the validated
+global read/write drain on the disabled graphics remapper and verifies a
+new Pipe A frame before restoring the original PCI command. It then
+rechecks the original and candidate translations before releasing the loan.
+The receipt records both PCI command writes, the remapper response, frame
+progress and verified retirement. It records no device-wide grant. The
+remapper drains prior `AT=00` requests that have already reached it. This
+leaves GPU cache and prefetch, firmware, and on-chip display-proxy traffic
+as separate obligations. [Remapper protocol](intel-vtd-drain.md)
+
 The Air7,2 `intel-firmware-import-v1` profile selects `--intel-firmware-import`.
 It imports both classified firmware buffers as a permanent GPU-address reservation
 and borrows slot 8704 under the existing CPU and display guard. The receipt

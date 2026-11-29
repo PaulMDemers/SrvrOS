@@ -12,6 +12,7 @@ PCI_HOLD_PROFILE = "intel-edp-pci-hold-v1"
 DARK_PWM_PROFILE = "intel-edp-dark-pwm-v1"
 DARK_PPS_PROFILE = "intel-edp-dark-pps-v1"
 SPAN_HANDOFF_PROFILE = "intel-edp-span-handoff-v1"
+SPAN_DRAIN_PROFILE = "intel-edp-span-drain-v1"
 PREFIX = "ram-usb-v1-intel-edp-baseline-"
 SUMMARY = "intel-edp-baseline"
 SCHEMAS = {
@@ -50,6 +51,8 @@ SCHEMAS = {
                               "gpu_writes candidate_writes authority"),
     "intel-edp-span-requester": ("v phase begin end asls swsci unit dmar reserved_base reserved_end "
                                 "version cap ecap root gsts reads"),
+    "intel-edp-span-drain": ("v stop begin end open held restored pci_writes frame0 frame1 vtd_begin vtd_end "
+                            "initial final polls reads guards attempts writes uncertain reason complete retired retained"),
     "intel-edp-reader-sample": "v n begin end fences blockers vga fbc fbc_status ddi psr psr_status trans",
     "intel-edp-reader-pipe": "v n pipe primary cursor sprite left live_left",
     "intel-edp-reopen": "v seq check at ok read got want",
@@ -70,7 +73,7 @@ LIVE_GGTT_V2 = "first_pte span0 span1 matches0 matches1 aliases0 aliases1".split
 
 
 def recipe(command, *, cycle=False, flr=False, dark_well=False, pci_hold=False, dark_pwm=False, dark_pps=False,
-           handoff=False):
+           handoff=False, drain=False):
     flr = flr or dark_well or pci_hold or dark_pwm or dark_pps
     cycle = cycle or flr
     subtest = ("dark-pps" if dark_pps else "dark-pwm" if dark_pwm else "pci-hold" if pci_hold else
@@ -82,7 +85,7 @@ def recipe(command, *, cycle=False, flr=False, dark_well=False, pci_hold=False, 
         r"srvros.intel-edp-baseline=on" +
         (r" srvros.intel-edp-cycle=on" if cycle else "") +
         (r" srvros.intel-edp-flr=" + subtest if flr else "") +
-        (r" srvros.intel-edp-handoff=one" if handoff else "") +
+        (r" srvros.intel-edp-handoff=" + ("drain" if drain else "one") if handoff else "") +
         r" srvros.capture-failure=reboot", command)
     if not match:
         raise ValueError("Invalid eDP baseline recipe")
@@ -114,8 +117,8 @@ def rows_of(text):
             if row["v"] >= 2:
                 keys.extend(LIVE_GGTT_V2)
         if name == "intel-edp-span-handoff":
-            versions = (1, 2)
-            if row["v"] == 2:
+            versions = (1, 2, 3)
+            if row["v"] >= 2:
                 keys.extend(("ports", "requester_samples", "requester_failure"))
         if row.keys() != set(keys) or row["v"] not in versions or any(v >= 1 << 64 for v in row.values()):
             raise ValueError("Unsupported eDP row")
@@ -681,21 +684,55 @@ def pps_result(rows, *, native, display, panel_off):
     return s
 
 
-def span_handoff_result(text, rows, *, native):
+def span_drain_result(d, s, requesters):
+    if s["stop"] not in (0, 12, 15, 16):
+        if any(value for key, value in d.items() if key != "v"):
+            raise ValueError("Unexpected eDP span drain activity")
+        return dict(raw=d, pci_hold_completed=False, remapper_drained=False)
+    if (len(requesters) != 2 or d["stop"] > 6 or bool(d["stop"]) != (s["stop"] == 15) or
+            d["pci_writes"] > 2 or not 0 <= d["writes"] <= d["attempts"] <= 1 or d["polls"] > 256 or
+            any(d[key] > 1 for key in ("complete", "retired", "retained", "uncertain")) or
+            any(d[key] >= 1 << 32 for key in ("open", "held", "restored", "frame0", "frame1")) or
+            d["retained"] > s["retained"] or d["retained"] and d["retired"] or
+            d["pci_writes"] == 1 and not d["retained"] or
+            d["pci_writes"] < 2 and d["restored"] or d["pci_writes"] < 1 and d["held"] or
+            d["attempts"] and not d["pci_writes"] or
+            (d["writes"] or d["uncertain"]) and not (d["complete"] or d["retained"]) or
+            d["complete"] and (d["reason"] or d["uncertain"] or d["writes"] != 1)):
+        raise ValueError("Invalid eDP span drain coverage")
+    drained = bool(d["complete"])
+    if drained and (not requesters[1]["end"] <= d["begin"] <= d["vtd_begin"] < d["vtd_end"] <= d["end"] or
+                    d["initial"] not in (0x0200000000000000, 0x1203000000000000) or
+                    d["final"] != 0x1203000000000000 or not d["polls"] or
+                    d["reads"] != 43 + 7 * d["polls"] or d["guards"] != 45 + 8 * d["polls"]):
+        raise ValueError("Invalid graphics remapper completion")
+    held = not d["stop"]
+    if held and (not drained or not d["retired"] or d["retained"] or d["pci_writes"] != 2 or
+                 d["open"] != s["command"] or d["held"] != (d["open"] & ~4) or d["restored"] != d["open"] or
+                 not 0 < (d["frame1"] - d["frame0"]) & 0xffffffff <= 6 or
+                 not 0 < d["end"] - d["begin"] < 100000 or (not s["stop"] and d["end"] >= s["end"])):
+        raise ValueError("Incomplete PCI hold or display progress")
+    return dict(raw=d, pci_hold_completed=held, remapper_drained=drained)
+
+
+def span_handoff_result(text, rows, *, native, drain=False):
     reports = rows.pop("intel-edp-span-handoff")
     requesters = rows.pop("intel-edp-span-requester")
-    if len(reports) != 1 or any(rows.values()):
+    drain_rows = rows.pop("intel-edp-span-drain")
+    if len(reports) != 1 or len(drain_rows) != int(drain) or any(rows.values()):
         raise ValueError("Missing or mixed single-span handoff receipt")
     s, = reports
     steps = ("complete", "identity", "display-lease", "readonly-mmio", "geometry-and-backing", "reservation",
              "cpu-guard", "opening-sample", "full-ggtt-survey", "candidate-layout", "candidate-reread",
-             "closing-sample", "retirement", "opening-requesters", "closing-requesters")
+             "closing-sample", "retirement", "opening-requesters", "closing-requesters",
+             "pci-remapper-drain", "post-drain-backing")
     booleans = ("acquired", "pinned", "blocked", "returned", "retained")
     complete = s["stop"] == 0
     if ((s["slot"], s["pages"]) != (SCANOUT_SPANS[0], SCANOUT_PAGES) or s["stop"] >= len(steps) or
             s["gpu_writes"] or s["candidate_writes"] or s["authority"] or any(s[k] > 1 for k in booleans) or
             s["returned"] > s["blocked"] or s["blocked"] > s["pinned"] or s["pinned"] > s["acquired"] or
             (s["guard"] in (1, 2) and not s["retained"]) or s["guard"] > 3 or s["reason"] > 15 or
+            (s["v"] == 3) != drain or (s["v"] < 3 and s["stop"] > 14) or
             (s["v"] == 1 and (s["stop"] > 12 or requesters)) or
             s["survey_stop"] > 10 or not 0 <= s["maps"] - s["retired_maps"] <= 1 or
             (s["maps"] != s["retired_maps"] and not s["retained"]) or
@@ -729,14 +766,14 @@ def span_handoff_result(text, rows, *, native):
     if ("laptop-capture: completed=yes" in text.splitlines()) != complete:
         raise ValueError("Single-span handoff terminal mismatch")
     endpoint_report = {}
-    if s["v"] == 2:
+    if s["v"] >= 2:
         count = len(requesters)
         failures = (None, "owner", "dmar-resource", "cache-type", "pci-read", "map", "read-or-retire",
                     "unstable-endpoint", "closing-owner", "state-changed")
         failure = s["requester_failure"]
         if (s["ports"] != (8 if s["guard"] else 0) or s["requester_samples"] != count or
                 count > 2 or (count and not s["ports"]) or (s["entries"] and not count) or
-                (count == 2 and s["stop"] not in (0, 12, 14)) or (complete and count != 2) or
+                (count == 2 and s["stop"] not in (0, 12, 14, 15, 16)) or (complete and count != 2) or
                 failure >= len(failures) or bool(failure) != (s["stop"] in (13, 14)) or
                 (s["stop"] == 13 and count) or (s["stop"] == 14 and count != (2 if failure == 9 else 1))):
             raise ValueError("Invalid held requester coverage")
@@ -751,12 +788,14 @@ def span_handoff_result(text, rows, *, native):
             previous = row["end"]
         hardware_keys = ("asls", "swsci", "version", "cap", "ecap", "root", "gsts")
         stable = count == 2 and all(requesters[0][k] == requesters[1][k] for k in hardware_keys)
-        if (complete and not stable) or (failure == 9 and stable):
+        if ((complete or s["stop"] in (15, 16)) and not stable) or (failure == 9 and stable):
             raise ValueError("Requester state changed during a complete handoff")
         endpoint_report = dict(requesters=requesters, requester_state_stable=stable, requester_failure=failures[failure],
             software_submission_excluded=complete, translation_enabled=[bool(r["gsts"] & (1 << 31)) for r in requesters],
             candidate_in_igd_rmrr=(requesters[0]["reserved_base"] <= s["physical"] and
                                    s["physical"] + s["pages"] * 4096 <= requesters[0]["reserved_end"]) if count else None)
+        if drain:
+            endpoint_report["drain"] = span_drain_result(drain_rows[0],s,requesters)
     return dict(version=1, complete=complete, diagnostic_complete=complete, native_complete=False,
                 retained=bool(s["retained"]), span_handoff=dict(raw=s, stop=steps[s["stop"]],
                     frame_delta=frames if complete else None, software_loan_complete=complete,
@@ -765,13 +804,13 @@ def span_handoff_result(text, rows, *, native):
 
 
 def result(text, *, native=True, cycle=False, flr=False, dark_well=False, pci_hold=False, dark_pwm=False,
-           dark_pps=False, handoff=False):
+           dark_pps=False, handoff=False, drain=False):
     flr = flr or dark_well or pci_hold or dark_pwm or dark_pps
     cycle = cycle or flr
     rows = rows_of(text)
     if handoff:
-        return span_handoff_result(text, rows, native=native)
-    if rows.pop("intel-edp-span-handoff") or rows.pop("intel-edp-span-requester"):
+        return span_handoff_result(text, rows, native=native, drain=drain)
+    if rows.pop("intel-edp-span-handoff") or rows.pop("intel-edp-span-requester") or rows.pop("intel-edp-span-drain"):
         raise ValueError("Unexpected single-span handoff for baseline")
     summaries = rows[SUMMARY]
     windows = rows["intel-edp-window"]
@@ -946,14 +985,14 @@ def result(text, *, native=True, cycle=False, flr=False, dark_well=False, pci_ho
 
 
 def checkpoint(pre, text, native=False, *, cycle=False, flr=False, dark_well=False, pci_hold=False, dark_pwm=False,
-               dark_pps=False, handoff=False):
+               dark_pps=False, handoff=False, drain=False):
     boot = "laptop-capture: boot options="
     a = [line[len(boot):] for line in pre.splitlines() if line.startswith(boot)]
     b = [line[len(boot):] for line in text.splitlines() if line.startswith(boot)]
     if len(a) != 1 or a != b or any(rows_of(pre).values()):
         raise ValueError("Invalid eDP baseline preflight checkpoint")
     mode = dict(cycle=cycle, flr=flr, dark_well=dark_well, pci_hold=pci_hold, dark_pwm=dark_pwm,
-                dark_pps=dark_pps, handoff=handoff)
+                dark_pps=dark_pps, handoff=handoff, drain=drain)
     recipe(a[0], **mode)
     prefixes = ("intel-display-", "intel-backing-", "intel-cache-")
     original = [line for line in pre.splitlines() if line.startswith(prefixes)]

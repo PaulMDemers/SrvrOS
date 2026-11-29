@@ -11,7 +11,7 @@ from hardware_boot import EDP_CONFIGS, limine_config
 from hardware_boot_smoke import intel_probe_cpu_args, intel_probe_profile
 from intel_edp_baseline import (PREFIX, candidate_result, checkpoint, dark_census_result, dark_rc6_result,
                                 live_ggtt_result, live_readers_result, pci_reopen_result, recipe, result, rows_of,
-                                SCHEMAS, SPAN_HANDOFF_PROFILE)
+                                SCHEMAS, SPAN_DRAIN_PROFILE, SPAN_HANDOFF_PROFILE)
 
 ROOT = Path(__file__).resolve().parent.parent
 RELEASE = "1" * 16
@@ -60,11 +60,13 @@ class EdpBaseline(unittest.TestCase):
         row = dict.fromkeys(SCHEMAS['intel-edp-span-handoff'].split(), 0)
         row.update(v=1, slot=12352, pages=1536, stop=1)
 
-        def terminal(values, requesters=()):
+        def terminal(values, requesters=(), drain=None):
             fields = ' '.join(f'{k}={v}' for k, v in values.items())
             completed = 'yes' if not values['stop'] else 'NO'
             packets = ''.join('intel-edp-span-requester: ' + ' '.join(f'{k}={v}' for k, v in r.items()) + '\n'
                               for r in requesters)
+            if drain is not None:
+                packets += 'intel-edp-span-drain: ' + ' '.join(f'{k}={v}' for k, v in drain.items()) + '\n'
             return pre + f'intel-edp-span-handoff: {fields}\n{packets}laptop-capture: completed={completed}\n'
 
         unsupported = terminal(row)
@@ -108,6 +110,40 @@ class EdpBaseline(unittest.TestCase):
             self.assertFalse(drift['requester_state_stable'])
             with self.assertRaises(ValueError):
                 parse(terminal(dict(row, ports=7), (opening, closing)))
+
+        parse_recipe, parse, verify = trial_parsers(SPAN_DRAIN_PROFILE)
+        drain_config = limine_config(RELEASE, EDP_CONFIGS[-1] + 'drain-laptop-probe-' + VOLUME + '-auto-return')
+        drain_command = next(line.split('cmdline:', 1)[1].strip() for line in drain_config.splitlines()
+                             if 'cmdline:' in line)
+        self.assertEqual(parse_recipe(drain_command), dict(release=RELEASE, volume=VOLUME))
+        with self.assertRaises(ValueError):
+            parse_recipe(command)
+        pre = BOOT + drain_command + '\nintel-display-observe: preflight\n'
+        drain = dict.fromkeys(SCHEMAS['intel-edp-span-drain'].split(), 0)
+        drain['v'] = 1
+        row.update(v=3, end=750000)
+        vm = dict.fromkeys(row, 0)
+        vm.update(v=3, slot=12352, pages=1536, stop=1)
+        self.assertTrue(verify(pre, terminal(vm, drain=drain), native=False))
+        drain.update(begin=720100, end=739000, open=7, held=3, restored=7, pci_writes=2,
+                     frame0=82, frame1=83, vtd_begin=720101, vtd_end=721000,
+                     initial=0x0200000000000000, final=0x1203000000000000,
+                     polls=1, reads=50, guards=53, attempts=1, writes=1, complete=1, retired=1)
+        with patch('intel_edp_baseline.backing_result', return_value=backing):
+            proof = parse(terminal(row, (opening, closing), drain))['span_handoff']
+            self.assertTrue(proof['drain']['remapper_drained'])
+            self.assertTrue(proof['drain']['pci_hold_completed'])
+            for key in ('gpu_accesses_drained', 'firmware_excluded', 'display_proxy_excluded', 'write_authority'):
+                self.assertFalse(proof[key])
+            for change in (dict(held=7), dict(restored=3), dict(frame1=82), dict(retired=0),
+                           dict(final=0x1003000000000000), dict(polls=0), dict(vtd_end=720100),
+                           dict(begin=719999), dict(writes=0)):
+                with self.subTest(change=change), self.assertRaises(ValueError):
+                    parse(terminal(row, (opening, closing), dict(drain, **change)))
+            refused = parse(terminal(dict(row, stop=15, retained=1, returned=0, guard=1), (opening, closing),
+                                     dict(drain, stop=4, complete=0, vtd_end=0, retired=0, retained=1,
+                                          pci_writes=1, restored=0, reason=128)))['span_handoff']
+            self.assertFalse(refused['drain']['remapper_drained'])
 
     def test_dark_candidate_coverage_and_recovery(self):
         hold = dict(v=5, samples=5, complete=1)
@@ -357,7 +393,8 @@ class EdpBaseline(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="edp-stage-") as tmp:
             root = Path(tmp)
             stage = root / "stage"
-            for name in ("limine-binary/BOOTX64.EFI", "intel-edp-baseline/srvros.elf", "initramfs.tar"):
+            for name in ("limine-binary/BOOTX64.EFI", "intel-edp-baseline/srvros.elf",
+                         "intel-edp-span-drain/srvros.elf", "initramfs.tar"):
                 path = root / "build" / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(name)
@@ -375,6 +412,13 @@ class EdpBaseline(unittest.TestCase):
                 path.write_text(json.dumps(manifest))
                 with self.assertRaises(ValueError):
                     boot.verify(payload)
+            with patch.object(boot, "ROOT", root), patch.object(boot, "STAGE", stage), \
+                    patch.object(boot.subprocess, "check_output", side_effect=["a" * 40, ""]):
+                release = boot.stage(laptop_probe_volume=VOLUME, intel_edp_span_handoff="drain")
+            payload = stage / release
+            self.assertEqual(boot.verify(payload)["span_handoff_version"], 3)
+            self.assertEqual((payload / "srvros.elf").read_text(), "intel-edp-span-drain/srvros.elf")
+            self.assertIn("srvros.intel-edp-handoff=drain", (payload / "limine.conf").read_text())
 
     def test_exact_recipe_and_vm_refusal(self):
         version = PREFIX + "laptop-probe-" + VOLUME + "-auto-return"

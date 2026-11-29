@@ -1008,11 +1008,14 @@ void kmain(void) {
             bool dma_ok=intel_dma_probe_report();sampled=sampled && dma_ok;
             bool cache_ok=intel_cache_probe_report();sampled=sampled && cache_ok;
 #ifdef SRVROS_INTEL_EDP_BASELINE
-            if (cmdline_has_token(cmdline, "srvros.intel-edp-handoff=one")) {
+            const bool span_drain = cmdline_has_token(cmdline, "srvros.intel-edp-handoff=drain");
+            if (span_drain || cmdline_has_token(cmdline, "srvros.intel-edp-handoff=one")) {
                 console_write("intel-edp-span-handoff: checking one existing 6 MiB mapping while the original panel stays on. No GPU writes. Automatic, volume 1%.\n"
                               "intel-edp-span-handoff: saved outcomes return to Ubuntu. If unchanged 60s, photograph and restart manually.\n");
-                if (edp_span_handoff_recipe(cmdline) && started && workspace_log_pause()) {
-                    bool handoff_ok = intel_edp_span_handoff_probe(&edp_retained);
+                if (span_drain)
+                    console_write("intel-edp-span-drain: holding PCI bus mastering off for a graphics-remapper drain while Pipe A stays live. No input needed.\n");
+                if (edp_span_handoff_recipe(cmdline,span_drain) && started && workspace_log_pause()) {
+                    bool handoff_ok = intel_edp_span_handoff_probe(&edp_retained,span_drain);
                     sampled = sampled && cache_ok && handoff_ok;
                 } else {
                     console_write("intel-edp-baseline: checkpoint unavailable; no trial\n");

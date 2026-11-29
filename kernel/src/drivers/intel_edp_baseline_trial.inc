@@ -7,6 +7,9 @@
 #include <srvros/display_present.h>
 #include <srvros/scanout_space.h>
 #include <srvros/intel_bdw_ggtt.h>
+#ifdef SRVROS_INTEL_EDP_SPAN_DRAIN
+#include <srvros/intel_vtd_drain.h>
+#endif
 #include "intel_alias_ram.inc"
 
 #define EDP_VA (CAPTURE_VA + 0x180000)
@@ -957,16 +960,21 @@ static void edp_dark_census(struct edp_adapter *a)
     c->complete = true;
 }
 
-static bool edp_live_census_owner(struct edp_adapter *a, uint32_t command)
+static bool edp_live_display_owner(struct edp_adapter *a, uint32_t command, uint16_t expected)
 {
     const struct pci_device *gpu = a->backing.common.gpu;
-    return edp_held(a) && (command & 0xffffu) == 7u &&
+    return edp_held(a) && (command & 0xffffu) == expected &&
            pci_read_config32(gpu,0x04) == command &&
            (pci_read_config32(gpu,0x10) & ~15u) == result.mmio_base && !pci_read_config32(gpu,0x14) &&
            (pci_read_config32(gpu,0x18) & ~15u) == 0xb0000000u && !pci_read_config32(gpu,0x1c) &&
            edp_expect(a,0xc7204,UINT32_MAX,7u) && edp_expect(a,0xc7200,0xb0000000u,0x80000000u) &&
            edp_expect(a,0x70180,(1u << 31) | (1u << 9),1u << 31) &&
            edp_expect(a,0x7019c,~8u,0) && edp_expect(a,0x701ac,UINT32_MAX,0);
+}
+
+static bool edp_live_census_owner(struct edp_adapter *a, uint32_t command)
+{
+    return edp_live_display_owner(a,command,7u);
 }
 
 static bool edp_live_census_clock(struct edp_adapter *a, struct edp_dark_census *c)
@@ -1261,7 +1269,191 @@ static bool edp_requesters_match(const struct edp_requester_sample *first,
            first->dma.after == last->dma.after;
 }
 
-bool intel_edp_span_handoff_probe(bool *retained)
+#ifdef SRVROS_INTEL_EDP_SPAN_DRAIN
+#define EDP_SPAN_PCI_LIMIT_US 100000u
+
+static struct edp_span_drain {
+    struct intel_vtd_drain_source source;
+    struct intel_vtd_drain result;
+    struct edp_adapter *adapter;
+    struct edp_live_census *live;
+    const struct scanout_interval *loan;
+    uint64_t begin, end;
+    uint32_t command[3], frame[2], asls, swsci;
+    unsigned writes, stop;
+    bool alias, writer, retired, retained;
+} edp_span_drain;
+
+static bool edp_span_pci_owner(struct edp_span_drain *d, uint16_t command)
+{
+    struct edp_adapter *a = d->adapter;
+    const struct pci_device *gpu = a->backing.common.gpu;
+    const struct scanout_space_range range = {EDP_SCANOUT_FIRST,EDP_SCANOUT_PAGES};
+    return !a->map_fault && !trial_mapping_fault && edp_requester_ports_held(a,d->live) &&
+           scanout_interval_held(d->loan,result.mmio_base,0xb0000000u,EDP_CENSUS_END * 4096ull,0x2200000u,range) &&
+           edp_live_display_owner(a,(d->live->survey.command & 0xffff0000u) | command,command) &&
+           !pci_read_config32(gpu,0xa8) && pci_read_config32(gpu,0xfc) == d->asls &&
+           pci_read_config32(gpu,0xe8) == d->swsci && edp_held(a);
+}
+
+static bool edp_span_drain_guard(void *context, const struct intel_vtd_drain_source *source)
+{
+    struct edp_span_drain *d = context;
+    const struct intel_vtd_drain_binding *b = &source->binding;
+    if (d != &edp_span_drain || source != &d->source || source->object != source ||
+        source->consumer != &d->result || d->result.source != source || !d->alias || !d->writer ||
+        b->owner != &d->adapter->lease || b->lifetime != &d->live->cpu_guard || b->provider != d ||
+        b->root != d->adapter->backing.common.cr3 || b->epoch != d->live->cpu_guard.epoch ||
+        b->sequence != 1 || b->hash != dma_result.topology.hash || b->unit != dma_result.topology.unit ||
+        b->prepare_begin != d->begin || b->gt_begin != d->begin ||
+        b->hda_begin != d->begin || b->outer_begin != d->begin || d->writes != 1)
+        return false;
+    return vmm_reserved_guard_writer_held(&d->live->cpu_guard,b->root,b->unit,BACKING_VA,d) &&
+           edp_span_pci_owner(d,3u);
+}
+
+static uint64_t edp_span_drain_now(void *context)
+{
+    struct edp_span_drain *d = context;
+    return d == &edp_span_drain ? now(&d->adapter->backing) : 0;
+}
+
+static void edp_span_drain_pause(void *context)
+{
+    (void)context;
+    __asm__ volatile("pause" ::: "memory");
+}
+
+static bool edp_span_drain_read(void *context, uint32_t offset, uint32_t *out)
+{
+    struct edp_span_drain *d = context;
+    if (!out || (offset & 3u) || offset > 0x50cu || !edp_span_drain_guard(d,&d->source)) return false;
+    __asm__ volatile("lfence" ::: "memory");
+    *out = *(volatile const uint32_t *)(BACKING_VA + offset);
+    __asm__ volatile("lfence" ::: "memory");
+    return true;
+}
+
+static enum intel_gt_write edp_span_drain_write(void *context, uint32_t offset, uint32_t value)
+{
+    struct edp_span_drain *d = context;
+    if (offset != 0x50cu || value != INTEL_VTD_DRAIN_REQUEST ||
+        !edp_span_drain_guard(d,&d->source)) return GT_WRITE_NONE;
+    __asm__ volatile("mfence" ::: "memory");
+    *(volatile uint32_t *)(BACKING_VA + offset) = value;
+    __asm__ volatile("mfence" ::: "memory");
+    return GT_WRITE_DONE;
+}
+
+static bool edp_span_drain_frame(struct edp_span_drain *d)
+{
+    struct edp_adapter *a = d->adapter;
+    if (!edp_span_pci_owner(d,3u) || !edp_read(a,0x70040,&d->frame[0])) return false;
+    uint64_t previous = d->result.end;
+    for (unsigned poll = 0; poll < 262144; ++poll) {
+        const uint64_t at = now(&a->backing);
+        if (at < previous || at - d->begin >= EDP_SPAN_PCI_LIMIT_US ||
+            !edp_span_pci_owner(d,3u) || !edp_read(a,0x70040,&d->frame[1])) return false;
+        if (d->frame[1] != d->frame[0])
+            return d->frame[1] - d->frame[0] <= 6 && edp_span_pci_owner(d,3u);
+        previous = at;
+        edp_span_drain_pause(d);
+    }
+    return false;
+}
+
+/* Clear only PCI bus mastering, leaving memory decode and Pipe A active.
+ * The drain covers only requests already processed by the IGD remapper.
+ * Neither this PCI control nor the software guard grants a firmware or
+ * on-chip display proxy hold. No graphics MMIO or translation is written. */
+static bool edp_span_drain_run(struct edp_adapter *a, struct edp_live_census *live,
+                               const struct scanout_interval *loan, const struct edp_requester_sample *sample)
+{
+    struct edp_span_drain *d = &edp_span_drain;
+    const uint64_t root = a->backing.common.cr3, unit = INTEL_VTD_DRAIN_UNIT;
+    const struct pci_device *gpu = a->backing.common.gpu;
+    struct x86_cache_snapshot cache;
+    unsigned mtrr, pat, effective;
+    d->adapter = a;
+    d->live = live;
+    d->loan = loan;
+    d->asls = sample->asls;
+    d->swsci = sample->swsci;
+    d->stop = 1;
+    if (sample->dma.version != 0x10 || sample->dma.cap != INTEL_VTD_DRAIN_CAP ||
+        sample->dma.ecap != INTEL_VTD_DRAIN_ECAP || sample->dma.root || sample->dma.after ||
+        !dma_guard(&a->backing) || dma_result.topology.unit != unit ||
+        !intel_cache_probe_context(&cache) ||
+        !x86_cache_page(&cache,unit,2,&mtrr,&pat,&effective) || mtrr || effective)
+        return false;
+
+    uint64_t flags, existing;
+    __asm__ volatile("pushfq; popq %0; cli" : "=r"(flags) :: "memory");
+    d->stop = 2;
+    if (!edp_span_pci_owner(d,7u)) goto out;
+    if (vmm_virt_to_phys_in_space(root,BACKING_VA,&existing)) goto retain;
+    d->alias = vmm_map_page_in_space(root,BACKING_VA,unit,
+        VMM_PAGE_NO_EXECUTE | VMM_PAGE_CACHE_DISABLE | VMM_PAGE_WRITABLE);
+    if (!d->alias) {
+        d->retained = vmm_virt_to_phys_in_space(root,BACKING_VA,&existing);
+        goto out;
+    }
+    d->writer = vmm_reserved_guard_pin_writer(&live->cpu_guard,root,unit,BACKING_VA,d);
+    if (!d->writer) goto retire;
+
+    d->stop = 3;
+    d->begin = now(&a->backing);
+    d->command[0] = live->survey.command;
+    if (!d->begin || !edp_span_pci_owner(d,7u)) goto retire;
+    pci_write_config16(gpu,4,3u);
+    ++d->writes;
+    d->command[1] = pci_read_config32(gpu,4);
+    if (!edp_span_pci_owner(d,3u)) goto retain;
+
+    d->stop = 4;
+    d->source.object = &d->source;
+    d->source.binding = (struct intel_vtd_drain_binding){
+        .owner = &a->lease, .provider = d, .lifetime = &live->cpu_guard,
+        .root = root, .epoch = live->cpu_guard.epoch, .sequence = 1,
+        .hash = dma_result.topology.hash, .unit = unit, .prepare_begin = d->begin,
+        .gt_begin = d->begin, .hda_begin = d->begin, .outer_begin = d->begin,
+        .vendor = gpu->vendor_id, .device = gpu->device_id,
+    };
+    const struct intel_vtd_drain_io io = {d, edp_span_drain_guard, edp_span_drain_read,
+        edp_span_drain_write, edp_span_drain_now, edp_span_drain_pause};
+    if (intel_vtd_drain_run(&d->result,&d->source,io)) {
+        d->stop = edp_span_drain_frame(d) ? 0 : 5;
+    } else if (d->result.p.writes || d->result.p.uncertain) {
+        goto retain;
+    }
+
+    if (!edp_span_pci_owner(d,3u)) goto retain;
+    pci_write_config16(gpu,4,7u);
+    ++d->writes;
+    d->command[2] = pci_read_config32(gpu,4);
+    if (d->command[2] != d->command[0] || !edp_span_pci_owner(d,7u)) goto retain;
+retire:
+    if (d->writer && !vmm_reserved_guard_unpin_writer(&live->cpu_guard,root,unit,BACKING_VA,d))
+        goto retain;
+    d->writer = false;
+    if (!vmm_virt_to_phys_in_space(root,BACKING_VA,&existing) || existing != unit ||
+        !vmm_unmap_page_in_space(root,BACKING_VA,&existing) || existing != unit)
+        goto retain;
+    d->alias = false;
+    d->retired = true;
+    goto out;
+retain:
+    if (!d->stop) d->stop = 6;
+    d->retained = true;
+out:
+    d->end = now(&a->backing);
+    if (!d->stop && (d->end <= d->begin || d->end - d->begin >= EDP_SPAN_PCI_LIMIT_US)) d->stop = 5;
+    if (flags & (1ull << 9)) __asm__ volatile("sti" ::: "memory");
+    return !d->stop && !d->retained;
+}
+#endif
+
+bool intel_edp_span_handoff_probe(bool *retained, bool drain)
 {
     static struct edp_live_census live = {.single_span = true};
     static struct scanout_interval loan;
@@ -1274,8 +1466,11 @@ bool intel_edp_span_handoff_probe(bool *retained)
     uint32_t fuse[2] = {0}, pci_af[2] = {0}, smi_end = 0;
     unsigned stop = 1, reread = 0, requester_samples = 0, requester_failure = 0;
     struct edp_requester_sample requesters[2] = {0};
-    bool acquired = false, blocked = false, returned = false;
+    bool acquired = false, blocked = false, returned = false, drain_retained = false;
     *retained = false;
+#ifndef SRVROS_INTEL_EDP_SPAN_DRAIN
+    if (drain) return false;
+#endif
     *a = (struct edp_adapter){.read_only = true, .platform = true, .sample_readers = true};
     if (!edp_smi_supported() || !trial_adapter(&a->backing)) goto report;
     stop = 2;
@@ -1329,10 +1524,24 @@ bool intel_edp_span_handoff_probe(bool *retained)
         requester_failure = 9;
         goto close;
     }
+#ifdef SRVROS_INTEL_EDP_SPAN_DRAIN
+    if (drain) {
+        stop = 15;
+        if (!edp_span_drain_run(a,&live,&loan,&requesters[1])) {
+            drain_retained = edp_span_drain.retained;
+            goto close;
+        }
+        stop = 16;
+        unsigned reread_after = 0;
+        uint64_t verified = 0;
+        if (!edp_span_reread(a,&live,&reread_after) || reread_after != EDP_SCANOUT_PAGES ||
+            !edp_check_backing(a,&verified) || verified != original) goto close;
+    }
+#endif
     stop = 0;
 close:
     smi_end = edp_smi();
-    if (live.guard_stage && !a->map_fault && !a->backing.mapped && edp_live_guard_step(a,&live))
+    if (live.guard_stage && !drain_retained && !a->map_fault && !a->backing.mapped && edp_live_guard_step(a,&live))
         (void)edp_live_guard_step(a,&live);
     if (blocked && live.guard_stage != 1 && live.guard_stage != 2 && !a->map_fault && !a->backing.mapped) {
         scanout_interval_release(&loan);
@@ -1340,13 +1549,13 @@ close:
     } else if (!blocked) {
         scanout_interval_release(&loan);
     }
-    *retained = live.guard_stage == 1 || live.guard_stage == 2 || (blocked && !returned) ||
+    *retained = drain_retained || live.guard_stage == 1 || live.guard_stage == 2 || (blocked && !returned) ||
                 a->map_fault || a->backing.mapped || trial_mapping_fault || !edp_unmap_all(a) ||
                 (a->pinned && !display_access_unpin(&a->lease)) || !display_access_release(&a->lease,true);
     if (!stop && (*retained || smi_end != a->smi || !edp_live_census_clock(a,c))) stop = 12;
 report:
-    console_printf("intel-edp-span-handoff: v=2 slot=%u pages=%u physical=%x aperture=%x original=%x hash=%x stop=%u survey_stop=%u entries=%u maps=%u retired_maps=%u matches=%u aliases=%u reread=%u guard=%u reason=%u readers=%u reader_flags=%x command=%x af0=%x af1=%x fuse0=%x fuse1=%x frame0=%u frame1=%u smi0=%u smi1=%u begin=%u end=%u acquired=%u pinned=%u blocked=%u returned=%u retained=%u gpu_writes=0 candidate_writes=0 authority=0 ports=%u requester_samples=%u requester_failure=%u\n",
-        (uint64_t)range.first,(uint64_t)range.pages,live.physical,live.aperture,live.first_pte,live.backing,
+    console_printf("intel-edp-span-handoff: v=%u slot=%u pages=%u physical=%x aperture=%x original=%x hash=%x stop=%u survey_stop=%u entries=%u maps=%u retired_maps=%u matches=%u aliases=%u reread=%u guard=%u reason=%u readers=%u reader_flags=%x command=%x af0=%x af1=%x fuse0=%x fuse1=%x frame0=%u frame1=%u smi0=%u smi1=%u begin=%u end=%u acquired=%u pinned=%u blocked=%u returned=%u retained=%u gpu_writes=0 candidate_writes=0 authority=0 ports=%u requester_samples=%u requester_failure=%u\n",
+        (uint64_t)(drain ? 3 : 2),(uint64_t)range.first,(uint64_t)range.pages,live.physical,live.aperture,live.first_pte,live.backing,
         (uint64_t)stop,(uint64_t)c->stop,(uint64_t)c->entries,(uint64_t)c->maps,(uint64_t)c->retired,
         (uint64_t)live.spans.matches[0],(uint64_t)live.spans.outside_aliases[0],(uint64_t)reread,
         (uint64_t)live.guard_stage,(uint64_t)live.guard_reason,(uint64_t)live.reader_samples,
@@ -1365,6 +1574,17 @@ report:
             dma_result.topology.reserved_end,(uint64_t)dma->version,dma->cap,dma->ecap,dma->root,
             (uint64_t)dma->after,(uint64_t)dma->reads);
     }
+#ifdef SRVROS_INTEL_EDP_SPAN_DRAIN
+    if (drain) {
+        const struct edp_span_drain *d = &edp_span_drain;
+        const struct intel_vtd_drain *r = &d->result;
+        console_printf("intel-edp-span-drain: v=1 stop=%u begin=%u end=%u open=%x held=%x restored=%x pci_writes=%u frame0=%u frame1=%u vtd_begin=%u vtd_end=%u initial=%x final=%x polls=%u reads=%u guards=%u attempts=%u writes=%u uncertain=%u reason=%u complete=%u retired=%u retained=%u\n",
+            (uint64_t)d->stop,d->begin,d->end,(uint64_t)d->command[0],(uint64_t)d->command[1],
+            (uint64_t)d->command[2],(uint64_t)d->writes,(uint64_t)d->frame[0],(uint64_t)d->frame[1],
+            r->p.begin,r->end,r->p.initial,r->p.final,r->p.polls,r->p.reads,r->p.guards,r->p.attempts,r->p.writes,
+            r->p.uncertain,(uint64_t)r->reason,(uint64_t)r->complete,(uint64_t)d->retired,(uint64_t)d->retained);
+    }
+#endif
     return stop == 0;
 }
 
