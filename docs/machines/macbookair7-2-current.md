@@ -1255,6 +1255,13 @@ The first candidate pixel store still requires native firmware and
 requester exclusion, cache completion and independent display-reader
 retirement. No flip or scratch test was armed.
 
+The next Air checkpoint starts at `65830a83`, with shared main
+`b062ba18` and the separate Air6,1 EFI exit audit in PR 567 at
+`c5842c93` reviewed. It adds fresh display reader and fence checks to the
+isolated eDP census under the same CPU aperture guard. It must distinguish
+the original Pipe A fetch from candidate access by other planes, VGA, FBC
+or PSR. Firmware yield and outstanding GPU work remain independent gates.
+
 Release `7508b67b55c47747` returned to GRUB on the Air. The offline USB
 check passed and found zero new sessions. The same release failed to reach
 SrvrOS in OVMF using this Air's installed Ubuntu shim and GRUB. The repaired
