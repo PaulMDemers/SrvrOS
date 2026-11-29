@@ -1164,28 +1164,30 @@ struct s3_lid_checkpoint {
     bool retired;
 };
 
-static void ehci_sdxc_trial(const char *release, const char *volume) {
+static void ehci_sdxc_trial(const char *release, const char *volume, bool read_blocks) {
     boot_set_framebuffer_quiet(false);
     console_clear();
-    console_printf("MacBookPro8,1 SDXC host probe. Release %s.\n", release);
-    console_write("Leave the flash drive attached. The probe reads host registers and returns to Ubuntu.\n");
+    console_printf("MacBookPro8,1 SDXC %s. Release %s.\n", read_blocks ? "read-only block trial" : "host probe", release);
+    console_write(read_blocks ? "Leave the SD card and USB flash drive attached. No input needed.\n" :
+        "Leave the flash drive attached. The probe reads host registers and returns to Ubuntu.\n");
     console_sync();
     xhci_init(); /* Workspace fallback for the foreign-platform VM. */
     bool mounted = ehci_desktop_workspace_start(volume);
     console_printf("ehci-sdxc-pci: release=%s phase=startup workspace=%u\n", release, (uint64_t)mounted);
     bool startup = mounted && ehci_sdxc_workspace_report(release, true);
-    const char *result = startup ? pro81_sdxc_probe() : "INCOMPLETE";
+    bool sdxc_safe = true;
+    const char *result = startup ? pro81_sdxc_probe(read_blocks, &sdxc_safe) : "INCOMPLETE";
     console_printf("ehci-sdxc-pci: release=%s phase=final result=%s\n", release, result);
     bool final = mounted && ehci_sdxc_workspace_report(release, false);
     bool retired = ehci_desktop_workspace_stop();
     console_printf("ehci-sdxc-pci: startup=%s final=%s workspace_retirement=%s\n",
         startup ? "saved" : "unverified", final ? "saved" : "unverified", retired ? "safe" : "unverified");
-    if (retired) {
+    if (retired && sdxc_safe && (!read_blocks || final)) {
         console_write("SDXC host probe finished. Returning to Ubuntu.\n");
         console_sync();
         arch_reboot_unattended();
     }
-    console_write("Workspace retirement could not be verified. Restart manually to return to Ubuntu.\n");
+    console_write("SDXC or workspace cleanup could not be verified. Restart manually to return to Ubuntu.\n");
     console_sync();
     halt_forever();
 }
@@ -1853,7 +1855,8 @@ void kmain(void) {
     bool ehci_ethernet_probe = cmdline_has_token(cmdline, "srvros.ehci=ethernet-probe");
     bool ehci_ethernet_dhcp = cmdline_has_token(cmdline, "srvros.ehci=ethernet-dhcp");
     bool ehci_ethernet = ehci_ethernet_probe || ehci_ethernet_dhcp;
-    bool ehci_sdxc = cmdline_has_token(cmdline, "srvros.ehci=sdxc-probe");
+    bool ehci_sdxc_read = cmdline_has_token(cmdline, "srvros.ehci=sdxc-read");
+    bool ehci_sdxc = ehci_sdxc_read || cmdline_has_token(cmdline, "srvros.ehci=sdxc-probe");
     bool ehci_s3_preflight = cmdline_has_token(cmdline, "srvros.ehci=s3-preflight");
     bool ehci_s3_sleep = cmdline_has_token(cmdline, "srvros.ehci=s3-lid-sleep");
     bool ehci_s3_desktop = cmdline_has_token(cmdline, "srvros.ehci=s3-desktop");
@@ -1923,7 +1926,8 @@ void kmain(void) {
         console_write("ehci-ethernet: invalid boot profile\n");
         halt_forever();
     }
-    if (ehci_sdxc && (!ehci_trial_release(cmdline, trial_release, "sdxc-probe", ehci_log_volume) || !ehci_log_volume[0])) {
+    if (ehci_sdxc && (!ehci_trial_release(cmdline, trial_release,
+            ehci_sdxc_read ? "sdxc-read" : "sdxc-probe", ehci_log_volume) || !ehci_log_volume[0])) {
         console_write("ehci-sdxc: invalid boot profile\n");
         halt_forever();
     }
@@ -2118,7 +2122,7 @@ void kmain(void) {
     }
     if (ehci_wifi4331) ehci_bcm4331_trial(trial_release, ehci_log_volume, wifi4331_mode);
     if (ehci_ethernet) ehci_ethernet_trial(trial_release, ehci_log_volume, ehci_ethernet_dhcp);
-    if (ehci_sdxc) ehci_sdxc_trial(trial_release, ehci_log_volume);
+    if (ehci_sdxc) ehci_sdxc_trial(trial_release, ehci_log_volume, ehci_sdxc_read);
     if (ehci_lid) ehci_lid_trial(trial_release, ehci_log_volume, ehci_s3_preflight, ehci_s3_sleep);
     if (ehci_s3_desktop) ehci_desktop_lid_trial(trial_release, ehci_log_volume);
     if (ehci_s3_regular && !display_profile_is_pro81()) ehci_lid_trial(trial_release, ehci_log_volume, false, true);

@@ -491,6 +491,7 @@ def exercise_report_probe(command, temp, logs, release, log_volume, packets, wif
         assert f"{report}: release={release} phase=final result=REFUSED\n" in final
         assert "pro81-sdxc: refused platform identity" in final
         assert "pro81-sdxc: pci=" not in final
+        assert "pro81-sdxc-read:" not in final
         return
     if lid:
         assert f"{report}: release={release} phase=startup workspace=1 model=0 sample=0 raw=0\n" in startup

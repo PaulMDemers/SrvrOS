@@ -1,0 +1,234 @@
+/* Isolated SDHC/SDXC read trial at 3.3 V, one bit and 400 kHz. */
+enum {
+    SDHCI_BLOCK_SIZE = 0x04,
+    SDHCI_BLOCK_COUNT = 0x06,
+    SDHCI_ARGUMENT = 0x08,
+    SDHCI_TRANSFER_MODE = 0x0c,
+    SDHCI_COMMAND = 0x0e,
+    SDHCI_RESPONSE = 0x10,
+    SDHCI_DATA = 0x20,
+    SDHCI_HOST_CONTROL = 0x28,
+    SDHCI_POWER_CONTROL = 0x29,
+    SDHCI_CLOCK_CONTROL = 0x2c,
+    SDHCI_TIMEOUT_CONTROL = 0x2e,
+    SDHCI_RESET = 0x2f,
+    SDHCI_IRQ_STATUS = 0x30,
+    SDHCI_IRQ_ENABLE = 0x34,
+    SDHCI_SIGNAL_ENABLE = 0x38,
+    SDHCI_HOST_CONTROL_2 = 0x3e,
+    SDHCI_INHIBIT = 3,
+    SDHCI_READ_AVAILABLE = 1 << 11,
+    SDHCI_CARD_PRESENT = SDHCI_CARD_INSERTED | SDHCI_CARD_STABLE | SDHCI_CARD_DETECT,
+    SDHCI_CLOCK_INTERNAL = 1,
+    SDHCI_CLOCK_STABLE = 2,
+    SDHCI_CLOCK_SD = 4,
+    SDHCI_POWER_330 = 0x0e,
+    SDHCI_POWER_ON = 1,
+    SDHCI_RESET_ALL = 1,
+    SDHCI_CMD_DONE = 1,
+    SDHCI_DATA_DONE = 2,
+    SDHCI_BUFFER_READY = 1 << 5,
+    SDHCI_IRQ_ERRORS = 0x07ff8000,
+    SDHCI_IRQ_PIO = SDHCI_IRQ_ERRORS | SDHCI_CMD_DONE | SDHCI_DATA_DONE | SDHCI_BUFFER_READY,
+    SDHCI_PIO_READ = (1 << 4) | (1 << 1),
+    SDHCI_R2 = 1 | (1 << 3),
+    SDHCI_R3 = 2,
+    SDHCI_R1 = 2 | (1 << 3) | (1 << 4),
+    SDHCI_R1B = SDHCI_R1 | 1,
+    SDHCI_DATA_PRESENT = 1 << 5,
+    SDXC_OCR_330 = (1 << 20) | (1 << 21),
+    SDXC_R1_ERRORS = 0xfff9a008,
+    SDXC_BLOCK_BYTES = 512,
+    SDXC_POLL_US = 10,
+    SDXC_COMMAND_US = 100000,
+    SDXC_DATA_US = 1000000,
+};
+
+#define SDHCI8(regs, offset) (*(volatile uint8_t *)((regs) + (offset)))
+#define SDHCI16(regs, offset) (*(volatile uint16_t *)((regs) + (offset)))
+#define SDHCI32(regs, offset) (*(volatile uint32_t *)((regs) + (offset)))
+
+struct sdxc_pio {
+    volatile uint8_t *regs;
+    unsigned commands, last_command;
+};
+
+static bool sdxc_card_present(uint32_t present) {
+    return present != UINT32_MAX && (present & SDHCI_CARD_PRESENT) == SDHCI_CARD_PRESENT;
+}
+
+static bool sdxc_wait_present(volatile uint8_t *regs, uint32_t mask, uint32_t expected, unsigned timeout) {
+    for (unsigned elapsed = 0; elapsed < timeout; elapsed += SDXC_POLL_US) {
+        uint32_t present = SDHCI32(regs, SDHCI_PRESENT);
+        if (!sdxc_card_present(present) || (SDHCI32(regs, SDHCI_IRQ_STATUS) & SDHCI_IRQ_ERRORS)) return false;
+        if ((present & mask) == expected) return true;
+        if (!timer_delay_us(SDXC_POLL_US)) break;
+    }
+    return false;
+}
+
+static bool sdxc_wait_irq(volatile uint8_t *regs, uint32_t wanted, unsigned timeout) {
+    for (unsigned elapsed = 0; elapsed < timeout; elapsed += SDXC_POLL_US) {
+        uint32_t status = SDHCI32(regs, SDHCI_IRQ_STATUS);
+        if ((status & SDHCI_IRQ_ERRORS) || !sdxc_card_present(SDHCI32(regs, SDHCI_PRESENT))) return false;
+        if (status & wanted) {
+            SDHCI32(regs, SDHCI_IRQ_STATUS) = wanted;
+            return true;
+        }
+        if (!timer_delay_us(SDXC_POLL_US)) break;
+    }
+    return false;
+}
+
+static bool sdxc_reset(volatile uint8_t *regs) {
+    SDHCI8(regs, SDHCI_RESET) = SDHCI_RESET_ALL;
+    for (unsigned elapsed = 0; elapsed < SDXC_COMMAND_US; elapsed += SDXC_POLL_US) {
+        if (!SDHCI8(regs, SDHCI_RESET)) return true;
+        if (!timer_delay_us(SDXC_POLL_US)) break;
+    }
+    return false;
+}
+
+static bool sdxc_power_on(volatile uint8_t *regs, uint32_t caps) {
+    if (!sdxc_reset(regs)) return false;
+    SDHCI32(regs, SDHCI_SIGNAL_ENABLE) = 0;
+    SDHCI32(regs, SDHCI_IRQ_STATUS) = SDHCI_IRQ_PIO;
+    SDHCI32(regs, SDHCI_IRQ_ENABLE) = SDHCI_IRQ_PIO;
+    SDHCI8(regs, SDHCI_HOST_CONTROL) = 0;
+    SDHCI16(regs, SDHCI_HOST_CONTROL_2) = 0;
+    SDHCI8(regs, SDHCI_TIMEOUT_CONTROL) = 0x0e;
+    SDHCI16(regs, SDHCI_CLOCK_CONTROL) = 0;
+    SDHCI8(regs, SDHCI_POWER_CONTROL) = 0;
+    if (SDHCI8(regs, SDHCI_POWER_CONTROL) || !timer_delay_us(20000)) return false;
+    SDHCI8(regs, SDHCI_POWER_CONTROL) = SDHCI_POWER_330;
+    SDHCI8(regs, SDHCI_POWER_CONTROL) = SDHCI_POWER_330 | SDHCI_POWER_ON;
+    if (SDHCI8(regs, SDHCI_POWER_CONTROL) != (SDHCI_POWER_330 | SDHCI_POWER_ON) ||
+        !timer_delay_us(10000)) return false;
+
+    /* SDHCI v3 divided clock. The captured base clock is 200 MHz. */
+    unsigned base_khz = ((caps >> 8) & 0xff) * 1000;
+    unsigned divisor = (base_khz + 799) / 800;
+    uint16_t clock = (uint16_t)(((divisor & 0xff) << 8) | ((divisor & 0x300) >> 2) | SDHCI_CLOCK_INTERNAL);
+    SDHCI16(regs, SDHCI_CLOCK_CONTROL) = clock;
+    for (unsigned elapsed = 0; elapsed < SDXC_COMMAND_US; elapsed += SDXC_POLL_US) {
+        uint16_t live = SDHCI16(regs, SDHCI_CLOCK_CONTROL);
+        if (live == (clock | SDHCI_CLOCK_STABLE)) {
+            SDHCI16(regs, SDHCI_CLOCK_CONTROL) = clock | SDHCI_CLOCK_SD;
+            return SDHCI16(regs, SDHCI_CLOCK_CONTROL) == (live | SDHCI_CLOCK_SD) &&
+                timer_delay_us(1000);
+        }
+        if (live == UINT16_MAX || !timer_delay_us(SDXC_POLL_US)) break;
+    }
+    return false;
+}
+
+static bool sdxc_command(struct sdxc_pio *io, unsigned cmd, uint32_t argument, uint16_t flags) {
+    volatile uint8_t *regs = io->regs;
+    io->last_command = cmd;
+    if (!sdxc_wait_present(regs, SDHCI_INHIBIT, 0, SDXC_COMMAND_US)) return false;
+    SDHCI32(regs, SDHCI_IRQ_STATUS) = SDHCI_IRQ_PIO;
+    SDHCI32(regs, SDHCI_ARGUMENT) = argument;
+    SDHCI16(regs, SDHCI_COMMAND) = (uint16_t)((cmd << 8) | flags);
+    io->commands++;
+    return sdxc_wait_irq(regs, SDHCI_CMD_DONE, SDXC_COMMAND_US);
+}
+
+static bool sdxc_r1(struct sdxc_pio *io, unsigned cmd, uint32_t argument, uint16_t flags) {
+    return sdxc_command(io, cmd, argument, flags) &&
+        !(SDHCI32(io->regs, SDHCI_RESPONSE) & SDXC_R1_ERRORS);
+}
+
+static uint64_t sdxc_identify(struct sdxc_pio *io) {
+    volatile uint8_t *regs = io->regs;
+    if (!sdxc_command(io, 0, 0, 0) || !sdxc_command(io, 8, 0x1aa, SDHCI_R1) ||
+        SDHCI32(regs, SDHCI_RESPONSE) != 0x1aa) return 0;
+
+    uint32_t ocr = 0;
+    uint64_t start = timer_monotonic_us();
+    for (unsigned attempt = 0; attempt < 100 && timer_monotonic_us() - start < SDXC_DATA_US; attempt++) {
+        if (!sdxc_r1(io, 55, 0, SDHCI_R1) || !(SDHCI32(regs, SDHCI_RESPONSE) & (1u << 5)) ||
+            !sdxc_command(io, 41, SDXC_OCR_330 | (1u << 30), SDHCI_R3)) return 0;
+        ocr = SDHCI32(regs, SDHCI_RESPONSE);
+        if (ocr & (1u << 31)) break;
+        if (!timer_delay_us(10000)) return 0;
+    }
+    if ((ocr >> 30) != 3 || !(ocr & SDXC_OCR_330) ||
+        !sdxc_command(io, 2, 0, SDHCI_R2) || !sdxc_command(io, 3, 0, SDHCI_R1)) return 0;
+    uint32_t r6 = SDHCI32(regs, SDHCI_RESPONSE);
+    uint32_t rca = r6 & 0xffff0000;
+    if (!rca || (r6 & 0xe000) || !sdxc_command(io, 9, rca, SDHCI_R2)) return 0;
+
+    /* SDHCI strips the low CRC byte from a 136-bit response. */
+    uint32_t csd_msb = (SDHCI32(regs, SDHCI_RESPONSE + 12) << 8) | SDHCI8(regs, SDHCI_RESPONSE + 11);
+    uint32_t csd_hi = (SDHCI32(regs, SDHCI_RESPONSE + 8) << 8) | SDHCI8(regs, SDHCI_RESPONSE + 7);
+    uint32_t csd_lo = (SDHCI32(regs, SDHCI_RESPONSE + 4) << 8) | SDHCI8(regs, SDHCI_RESPONSE + 3);
+    if ((csd_msb >> 30) != 1) return 0;
+    uint32_t c_size = ((csd_hi & 0x3f) << 16) | (csd_lo >> 16);
+    uint64_t sectors = ((uint64_t)c_size + 1) * 1024;
+    if (!sdxc_r1(io, 7, rca, SDHCI_R1B) || !sdxc_wait_irq(regs, SDHCI_DATA_DONE, SDXC_DATA_US) ||
+        !sdxc_r1(io, 13, rca, SDHCI_R1) || (SDHCI32(regs, SDHCI_RESPONSE) & 0x1f00) != 0x0900) return 0;
+    return sectors;
+}
+
+static bool sdxc_read_block(struct sdxc_pio *io, uint32_t lba) {
+    volatile uint8_t *regs = io->regs;
+    if (!sdxc_wait_present(regs, SDHCI_INHIBIT, 0, SDXC_COMMAND_US)) return false;
+    SDHCI16(regs, SDHCI_BLOCK_SIZE) = SDXC_BLOCK_BYTES;
+    SDHCI16(regs, SDHCI_BLOCK_COUNT) = 1;
+    SDHCI16(regs, SDHCI_TRANSFER_MODE) = SDHCI_PIO_READ;
+    if (!sdxc_r1(io, 17, lba, SDHCI_R1 | SDHCI_DATA_PRESENT) ||
+        !sdxc_wait_irq(regs, SDHCI_BUFFER_READY, SDXC_DATA_US) ||
+        !sdxc_wait_present(regs, SDHCI_READ_AVAILABLE, SDHCI_READ_AVAILABLE, SDXC_COMMAND_US)) return false;
+    uint8_t block[SDXC_BLOCK_BYTES];
+    for (unsigned offset = 0; offset < sizeof block; offset += 4) {
+        uint32_t word = SDHCI32(regs, SDHCI_DATA);
+        for (unsigned byte = 0; byte < 4; byte++) block[offset + byte] = (uint8_t)(word >> (byte * 8));
+    }
+    if (!sdxc_wait_irq(regs, SDHCI_DATA_DONE, SDXC_DATA_US) ||
+        !sdxc_wait_present(regs, SDHCI_INHIBIT, 0, SDXC_COMMAND_US)) return false;
+
+    uint8_t digest[32];
+    char hex[65];
+    const char digits[] = "0123456789abcdef";
+    sha256_digest(block, sizeof block, digest);
+    for (unsigned i = 0; i < sizeof digest; i++) {
+        hex[2 * i] = digits[digest[i] >> 4];
+        hex[2 * i + 1] = digits[digest[i] & 15];
+    }
+    hex[64] = '\0';
+    console_printf("pro81-sdxc-read: lba=%u bytes=512 sha256=%s\n", (uint64_t)lba, hex);
+    return true;
+}
+
+static bool sdxc_run_pio(volatile uint8_t *regs, uint32_t caps) {
+    struct sdxc_pio io = {.regs = regs};
+    console_write("pro81-sdxc-read: initializing at 3.3 V, 400 kHz, one-bit PIO\n");
+    bool powered = sdxc_power_on(regs, caps);
+    uint64_t sectors = powered ? sdxc_identify(&io) : 0;
+    console_printf("pro81-sdxc-read: powered=%u block_addressed=%u sectors=%u\n",
+        (uint64_t)powered, (uint64_t)(sectors != 0), sectors);
+    unsigned read = 0;
+    if (sectors > 2048 && sectors - 1 <= UINT32_MAX) {
+        const uint32_t lbas[] = {0, 1, 2048, (uint32_t)(sectors - 1)};
+        for (; read < sizeof lbas / sizeof lbas[0]; read++)
+            if (!sdxc_read_block(&io, lbas[read])) break;
+    }
+    console_printf("pro81-sdxc-read: blocks=%u commands=%u last_cmd=%u irq=%x present=%x\n",
+        (uint64_t)read, (uint64_t)io.commands, (uint64_t)io.last_command,
+        (uint64_t)SDHCI32(regs, SDHCI_IRQ_STATUS), (uint64_t)SDHCI32(regs, SDHCI_PRESENT));
+    return read == 4;
+}
+
+static bool sdxc_retire_pio(volatile uint8_t *regs) {
+    SDHCI32(regs, SDHCI_SIGNAL_ENABLE) = 0;
+    SDHCI32(regs, SDHCI_IRQ_ENABLE) = 0;
+    bool reset = sdxc_reset(regs);
+    SDHCI16(regs, SDHCI_CLOCK_CONTROL) = 0;
+    SDHCI8(regs, SDHCI_POWER_CONTROL) = 0;
+    return reset && !SDHCI16(regs, SDHCI_CLOCK_CONTROL) && !SDHCI8(regs, SDHCI_POWER_CONTROL) &&
+        !SDHCI32(regs, SDHCI_SIGNAL_ENABLE) && !SDHCI32(regs, SDHCI_IRQ_ENABLE);
+}
+
+#undef SDHCI8
+#undef SDHCI16
+#undef SDHCI32

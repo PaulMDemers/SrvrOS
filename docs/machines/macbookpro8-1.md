@@ -1695,6 +1695,24 @@ existing flash files were preserved, the 335-file exFAT check passed,
 and Ubuntu returned with the known-good boot payload restored.
 Card initialization and block reads remain separate checks.
 
+### SDXC initialization and block comparison
+
+This block starts at `92bb1d79` on integration base `fdfbf169`.
+Scope is the MacBook SDHCI function and its isolated EHCI report
+recipe. The open display, login, shared-memory and export work
+does not overlap this path. Initialize the inserted card with
+3.3 V signaling and one-bit PIO. Fence PCI bus mastering, admit
+only SD initialization and single-block read commands, and compare
+four 512-byte sector hashes and the reported capacity with Ubuntu.
+Keep startup and final reports on the separate USB flash drive.
+
+Ubuntu's default 64-bit ADMA path logged timeouts and produced
+inconsistent direct reads. A temporary PIO session at 3.3 V
+identified an MBR and an exFAT partition and returned matching
+digests on both passes. The card reported 122,138,624 sectors of
+512 bytes. Ubuntu's default driver parameters were restored after
+the capture. [SD Association specifications](https://www.sdcard.org/downloads/pls/)
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a

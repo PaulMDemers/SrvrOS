@@ -1449,6 +1449,14 @@ The probe reads the card-present line with no controller writes or SD
 card commands. Run it with the slot empty and with a card inserted to
 compare detection before attempting card commands.
 
+Stage `--ehci-sdxc-read UUID` for the separate initialization and block
+comparison with the SD card already inserted. Capture reproducible
+512-byte reads in Ubuntu first. Compare the capacity and SHA-256
+digests for LBAs 0, 1, 2048 and the last LBA with the final flash
+report. `READ_OK` requires four single-block PIO reads and verified
+host retirement with bus mastering disabled. The trial uses 3.3 V
+signaling and does not mount or write to the card.
+
 ### Prompted Ethernet cable checks
 
 With `--desktop-network`, the hardware desktop opens the automated Terminal
