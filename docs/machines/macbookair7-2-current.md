@@ -10,6 +10,15 @@ tear-free scanout is still pending.
 
 ## Current Air7,2 work on PR 301
 
+The hardware parser-stop checkpoint starts at `2dbc9f705`. Integration
+main `fdfbf169d` and Haswell PR 567 `dfdfd2da4` were reviewed. Scope is
+the Air-only Broadwell full-GT bootstrap, its controlled register writer
+and the matching USB receipt. Extend the existing blitter stop-before-reset
+sequence to the other four command streamers. Require all inherited
+streams to be disabled and idle before stopping, hold them until reset,
+and preserve the original display pin and the alternate reservation. Parser
+shutdown supplies no L3, memory completion or framebuffer grant.
+
 The live alternate-translation checkpoint starts at `dd5c6caf7`.
 Integration main `fdfbf169d` and Haswell PR 567 `dfdfd2da4` were reviewed.
 Scope is the Broadwell boot owner, guarded GGTT read path and USB
