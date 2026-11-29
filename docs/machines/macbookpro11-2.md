@@ -1397,6 +1397,15 @@ result. Ubuntu returned, offline fsck was clean and all 730 pre-boot
 workspace files matched. The private archive is
 `evidence-06e4993c4737775c`.
 
+The next cutoff uses the same kernel as the post-beacon trial, with
+main inspected at `b062ba182`. Scope is the private Netgear boot recipe
+and return evidence. Send sequence 2 immediately after the verified
+RX DMA enable write (`CR` low byte `0xbf`), before FIFO configuration
+and passive scan enablement. Keep TX paused, all three hub adapters
+connected, and four 32 KiB receives queued. A timeout here puts the
+stall at or before DMA setup. A completed and drained command puts it
+later in the tested sequence.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
