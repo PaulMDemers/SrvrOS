@@ -1833,6 +1833,20 @@ first SYN's USB and radio results with both router taps after DHCP, ARP
 and DNS. Keep the Auth trace, four 32 KiB receives and all three adapters
 on the hub. Recheck HTTP and Leave in the same cold run.
 
+Candidate `219c2b143d3874c3` (`e90a4d075`) requests a firmware report
+for the first protected TCP SYN to port 80 using descriptor tag `0x08`.
+Auth retains tag `0x04`. The native fixture verified tagged SYN USB
+completion with a radio non-ACK and absent TCP reply, then independently
+verified a matching radio ACK, SYN-ACK, HTTP 204 and Leave across two
+RX wraps. Both modeled SYN submissions had four 32 KiB receives queued.
+
+The exact image passed the GPT workspace and all four journal modes.
+The install verified recovery `74da74e0b57afbb8`, Ubuntu as the default,
+the journal extent and 754 existing workspace files. The same Netgear
+reached HTTP 200 in Ubuntu and both router taps captured SYN, SYN-ACK
+and HTTP 200 with zero drops. The cold trial handoff and paired traces
+are in `build/bringup/pro112-rtl8822bu-syn-radio`.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
