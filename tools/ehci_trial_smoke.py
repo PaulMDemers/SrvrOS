@@ -506,6 +506,7 @@ def exercise_report_probe(command, temp, logs, release, log_volume, packets, wif
                 assert "pro81-desktop-lid: regular armed=" not in final
             if lid[2] == "-regular-wired":
                 assert "bcm57765-lid: provider_started=" not in final
+                assert "pro81-network-pci:" not in final
         return
     suffix = "" if wifi4331 else f" packet_io={int(packets)}"
     assert f"{report}: release={release} phase=final result=REFUSED{suffix}\n" in final

@@ -1532,6 +1532,22 @@ DHCP lease and gateway echo. The checkpoint is two successive wakes
 in the same desktop, with an echo before sleep and after each wake.
 Both flash reports remain required even when network recovery fails.
 
+Native release `31419e23abe5cbf7` at `ac2f717e` reached the gateway
+before sleep, parked the Ethernet worker and verified that PCI bus
+mastering was off. Opening the lid resumed through the S3 wake vector
+and restored the panel, interrupts, topcase and USB in the same Text
+session. The keyboard and pointer checks passed. BCM57765 configuration
+reads for command, PM and BAR0 all returned ones after wake. The driver
+refused to access its MMIO, retained the DMA buffers and deferred the
+second lid cycle. The run is `INCOMPLETE`. Ubuntu returned and verified
+both reports, RTC restoration and the 317-file exFAT allocation with all
+existing files preserved. Ubuntu's PCI topology places Ethernet and
+SDXC behind `00:1c.0`, and Wi-Fi behind `00:1c.1`.
+The follow-up records both root ports and their endpoints before S3,
+at the wake vector, and before and after Apple `_WAK`. The reads cover
+device identity, bus numbers, apertures, power and link state. This
+can distinguish loss of configuration routing from a disabled link.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a

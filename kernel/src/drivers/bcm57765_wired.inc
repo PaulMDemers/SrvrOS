@@ -239,6 +239,42 @@ bool bcm57765_wired_s3_quiesce(void) {
     return bcm_wired.s3_quiet;
 }
 
+void bcm57765_wired_s3_trace(const char *phase) {
+    if (!bcm_wired.s3_quiet || !scheduler_s3_parked() ||
+        !vmm_kernel_root_current(bcm_wired.nic.root)) return;
+
+    for (uint64_t i = 0; i < pci_device_count(); i++) {
+        const struct pci_device *p = pci_device_at(i);
+        bool bridge = !p->bus && p->device == 28 && p->function <= 1 &&
+            p->vendor_id == 0x8086 && p->device_id == (p->function ? 0x1c12 : 0x1c10) &&
+            p->class_code == 6 && p->subclass == 4 && (p->header_type & 0x7f) == 1;
+        bool endpoint = p == bcm_wired.nic.pci ||
+            (p->bus == 2 && !p->device && p->function == 1 && p->vendor_id == 0x14e4 && p->device_id == 0x16bc) ||
+            (p->bus == 3 && !p->device && !p->function && p->vendor_id == 0x14e4 && p->device_id == 0x4331);
+        if (!bridge && !endpoint) continue;
+
+        uint32_t id = pci_read_config32(p, 0);
+        uint16_t command = pci_read_config16(p, PCI_COMMAND);
+        if (bridge) {
+            console_printf("pro81-network-pci: phase=%s bridge=00:1c.%u id=%x command=%x buses=%x memory=%x prefetch=%x\n",
+                phase, (uint64_t)p->function, (uint64_t)id, (uint64_t)command,
+                (uint64_t)pci_read_config32(p, 0x18), (uint64_t)pci_read_config32(p, 0x20),
+                (uint64_t)pci_read_config32(p, 0x24));
+            if (id == ((uint32_t)p->device_id << 16 | p->vendor_id) &&
+                pci_read_config8(p, 0x40) == 0x10 && pci_read_config8(p, 0xa0) == 1) {
+                console_printf("pro81-network-pci: phase=%s bridge=00:1c.%u bridge_control=%x pm=%x link_control=%x link_status=%x\n",
+                    phase, (uint64_t)p->function, (uint64_t)pci_read_config16(p, 0x3e),
+                    (uint64_t)pci_read_config16(p, 0xa4), (uint64_t)pci_read_config16(p, 0x50),
+                    (uint64_t)pci_read_config16(p, 0x52));
+            }
+        } else {
+            console_printf("pro81-network-pci: phase=%s endpoint=%u:0.%u id=%x command=%x bar0=%x\n",
+                phase, (uint64_t)p->bus, (uint64_t)p->function, (uint64_t)id, (uint64_t)command,
+                (uint64_t)pci_read_config32(p, 0x10));
+        }
+    }
+}
+
 static bool wired_s3_restart(struct bcm_packet *nic) {
     const struct pci_device *device = nic->pci;
     uint16_t command = pci_read_config16(device, PCI_COMMAND);

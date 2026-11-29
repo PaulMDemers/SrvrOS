@@ -1230,7 +1230,7 @@ static void ehci_lid_trial(const char *release, const char *volume, bool s3_pref
         struct s3_lid_checkpoint checkpoint = {.release = release};
         bool usb_safe = true;
         slept = s3_pro81_lid_sleep(rsdp_request.response ? rsdp_request.response->address : NULL,
-            memmap_request.response, release, ehci_lid_checkpoint_and_retire, &checkpoint, &usb_safe, NULL);
+            memmap_request.response, release, ehci_lid_checkpoint_and_retire, &checkpoint, &usb_safe, NULL, NULL);
         bool reopened = checkpoint.retired && usb_safe && ehci_desktop_workspace_start(volume);
         if (reopened) s3_pro81_lid_rtc_usb_ready();
         console_printf("s3-workspace: before_retired=%u reopened=%u usb_safe=%u\n",
@@ -1509,7 +1509,8 @@ int s3_desktop_lid_poll(void) {
     bool usb_safe = true, woke = false;
     bool slept = irq_saved && s3_pro81_lid_sleep(rsdp_request.response ? rsdp_request.response->address : NULL,
         memmap_request.response, desktop_lid.checkpoint.release,
-        ehci_lid_checkpoint_and_retire, &desktop_lid.checkpoint, &usb_safe, &woke);
+        ehci_lid_checkpoint_and_retire, &desktop_lid.checkpoint, &usb_safe, &woke,
+        wired ? bcm57765_wired_s3_trace : NULL);
     desktop_lid.slept |= slept;
     gdt_resume_tss();
     desktop_lid_write_msr(0xc0000100, fs);

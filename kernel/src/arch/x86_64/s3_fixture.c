@@ -648,7 +648,8 @@ static bool apple_lid_route(const struct apple_mode *mode) {
 }
 
 bool s3_pro81_lid_sleep(void *rsdp, const struct limine_memmap_response *map, const char *release,
-    bool (*checkpoint_and_retire)(void *), void *context, bool *usb_safe, bool *woke) {
+    bool (*checkpoint_and_retire)(void *), void *context, bool *usb_safe, bool *woke,
+    void (*pci_trace)(const char *phase)) {
     if (woke) *woke = false;
     uint64_t facs = apple_s3_fadt();
     bool desktop = scheduler_s3_parked();
@@ -734,6 +735,7 @@ bool s3_pro81_lid_sleep(void *rsdp, const struct limine_memmap_response *map, co
     }
     console_printf("pro81-s3: pre_sleep_checkpoint=1 lid_closed=1 pts=1 lid_gpe_armed=1 pm1_control=%x pm1_status=%x lid_gpe_status=%x\n",
         (uint64_t)inw(0x404), (uint64_t)inw(0x400), (uint64_t)inb(APPLE_LID_STATUS));
+    if (pci_trace) pci_trace("pre-sleep");
     if (!checkpoint_and_retire(context)) goto cleanup;
     if (pci_read_config32(ehci, 0) != 0x1c268086 || (pci_read_config16(ehci, 4) & 4) ||
         (topcase && (pci_read_config16(topcase, 4) & 4)) ||
@@ -761,6 +763,7 @@ bool s3_pro81_lid_sleep(void *rsdp, const struct limine_memmap_response *map, co
         stack_restored ? "wake-vector" : transition == S3_RETURNED_IN_PLACE ? "in-place" : "not-requested",
         (uint64_t)wake_status, (uint64_t)lid_status);
     if (stack_restored) {
+        if (pci_trace) pci_trace("wake-vector");
         clock_ready = desktop ? timer_reference_resume(monotonic_before) : timer_reference_init();
         if (clock_ready) {
             (void)rtc_trace_step(&native_rtc_trace, S3_RTC_STACK, S3_RTC_CLOCK);
@@ -800,6 +803,7 @@ cleanup:
             sci_ready ? S3_RTC_SCI_READY : S3_RTC_SCI_REFUSED);
     }
     if (prepared && clock_ready && sci_ready) {
+        if (stack_restored && pci_trace) pci_trace("before-wak");
         pro81_wake_trace_fn trace = NULL;
         if (stack_restored && rtc_trace_step(&native_rtc_trace, S3_RTC_SCI_READY, S3_RTC_WAK_ENTER)) {
             native_rtc_trace.wak_checkpoint = S3_RTC_WAK_ENTER;
@@ -809,6 +813,7 @@ cleanup:
         unsigned released = S3_RTC_WAK_DETAIL + PRO81_WAK_LOCK_RELEASED;
         if (trace && native_rtc_trace.wak_checkpoint == released)
             (void)rtc_trace_step(&native_rtc_trace, released, S3_RTC_WAK_RETURN);
+        if (stack_restored && pci_trace) pci_trace("after-wak");
     }
     if (stack_restored && clock_ready) lid_open = wait_for_lid(0, 15000000);
     bool aml_restored = pro81_sleep_aml_close();
