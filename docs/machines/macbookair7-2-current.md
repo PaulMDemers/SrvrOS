@@ -1763,6 +1763,28 @@ frame-counter endpoints beside the raw packets, and verify the receipt in
 the collector. Keep the current clock limit and recovery path. A completed
 run with open traffic is a failed drain test. Stop before the hardware reboot.
 
+Physical release `85528f112a258eb7` on source `a0ab3d968` returned
+automatically to Ubuntu. The collector verified the four USB logs from
+`session-0006616f53627d5e-00`, including `park-timing.log`, and passed
+the offline exFAT integrity check. The guest ran without audio and the
+Ubuntu sink was verified at 1%.
+
+The park diagnostic confirmed the original Pipe A control and programmed
+and live surface at both ends of all ten observation packets. All 20
+checks matched the backing at `0x8c001000` under the closed VMM guard
+for all 1,484 pages, including the 128-page fetch tail. The frame counter
+stayed at `0x38b` over these packets, so this run verifies the pin and
+the observed plane state only. After PCI reopening, slot 16385 still
+held `0x8c001001` and matched the pinned backing.
+
+The pre-reset park request returned after 9,235 µs with zero held
+samples. All eight polls reported GAM request `0xff`, reply `0x7f`,
+WiDi GO `0x1f`, and L3 message `0`. The fresh engine mask was zero,
+and no fresh L3 acknowledgement was observed. The RC1e controls were
+restored, GPU PTE writes stayed at zero, and no native traffic or range
+grant was issued. Keep the writable bind and rollback gated on a fresh
+same-boot drain under sustained requester exclusion.
+
 The guarded store passed all 188 Q35 transfer cases and all 32 takeover
 cases, including loss of the MMIO pin before the first store and during
 rollback. All 409 host transfer cases passed under ASan and UBSan. The host
