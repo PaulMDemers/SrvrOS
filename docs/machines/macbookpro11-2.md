@@ -1337,6 +1337,16 @@ checkpoints survived, and both sources agreed on the control and Auth
 receipts. All 728 previous workspace files matched. The private
 evidence archive is `evidence-6fe2d9bb83ce3cb5`.
 
+The station setup comparison starts from `052e745e5` with main inspected
+at `b062ba182`. Scope is the Netgear receive and station setup, the
+native xHCI fixture and its private diagnostic boot record. Use one
+PHYDM Info sequence 2 OUT at ring index 42 per boot so earlier probe
+commands cannot change the queue or ring history. Start after the
+Demers2.4 beacon window and before writing the station addresses.
+Keep all three adapters on the hub and four 32 KiB reads pending.
+Separate USB completion, firmware drain and safe retirement in the
+saved evidence. The exact installed recovery remains the dependency.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
