@@ -20,6 +20,21 @@ the existing clocks and report this hardware observation with zero
 write grants. The device-side completion and exclusion requirements
 still apply before a writable test.
 
+`75a15154f` verifies the expected backing for all 1,536 entries using four
+read-only BAR aliases at each boundary. The version 2 USB receipt records
+the number checked, alias retirement and elapsed time. Each pass keeps the
+existing 10 ms limit. A modeled last-entry difference in any pass stops the
+sequence and retains the owner. A failed read-alias retirement also
+retains the owner. The previous owner receipt remains replayable.
+
+The 50 flush, eight primary and six auxiliary tests passed. Exact Q35
+release `643632a30e169c12` saved and reset with clean exFAT, and passed the
+missing workspace and both missing ACPI variants. Q35 exercised the safe
+unsupported-device path. The Air's most recent USB capture still reports
+open GPU requesters and zero fresh engine and L3 acknowledgements. The new
+checks do not establish drain or a writable grant. Ubuntu stayed at 1%
+volume and no new hardware run was armed.
+
 The early-boot owner checkpoint starts at `099817de8`. Integration main
 `fdfbf169d` and Haswell PR 567 at `dfdfd2da4` were reviewed. Scope is the
 Broadwell requester-hold lifetime and its VMM protection for the existing
