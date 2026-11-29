@@ -37,7 +37,7 @@ def provision(path, credentials, station, bssid, *, netgear=False):
         output.write(data)
 
 
-def verify_initramfs(archive, required, *, netgear=False):
+def verify_initramfs(archive, required, *, netgear=False, preserve_ip=False):
     name = NETGEAR_NAME if netgear else NAME
     with tarfile.open(archive, "r:") as bundle:
         entries = [item for item in bundle.getmembers() if item.name.lstrip("./") == name]
@@ -50,7 +50,9 @@ def verify_initramfs(archive, required, *, netgear=False):
         entry = entries[0]
         if entry.name != name or not entry.isfile() or entry.mode != 0o600 or entry.size not in (52, 53):
             raise ValueError("Invalid Realtek credential tar entry")
-        validate(bundle.extractfile(entry).read(54), netgear=netgear)
+        record = validate(bundle.extractfile(entry).read(54), netgear=netgear)
+        if preserve_ip and (len(record) != 53 or record[52] != NETGEAR_CUTS.index("preserve-ip") + 1):
+            raise ValueError("Netgear desktop requires the preserve-ip station record")
 
 
 def add_to_initramfs(record, archive, *, netgear=False):

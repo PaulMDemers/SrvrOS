@@ -750,11 +750,11 @@ static void persist_bootlog(void) {
 
 static bool idle_capture_due(void *arg) { return timer_ticks()>=*(uint64_t *)arg; }
 
-struct wifi_desktop_capture { int64_t pid; bool reconnect,reattach,replug,active_remove,realtek; };
+struct wifi_desktop_capture { int64_t pid; bool reconnect,reattach,replug,active_remove,realtek,netgear; };
 static bool wifi_desktop_launch(void *context) {
     struct wifi_desktop_capture *desktop=context;
     desktop->pid=process_spawn_background_elf_args_quiet("/fat/bin/deskd",
-        desktop->realtek?"--wifi-realtek-trial":desktop->active_remove?"--wifi-active-remove-trial":desktop->replug?"--wifi-replug-trial":desktop->reattach?"--wifi-reattach-trial":desktop->reconnect?"--wifi-reconnect-trial":"--wifi-managed-trial");
+        desktop->netgear?"--wifi-netgear-trial":desktop->realtek?"--wifi-realtek-trial":desktop->active_remove?"--wifi-active-remove-trial":desktop->replug?"--wifi-replug-trial":desktop->reattach?"--wifi-reattach-trial":desktop->reconnect?"--wifi-reconnect-trial":"--wifi-managed-trial");
     return desktop->pid>0;
 }
 static bool wifi_desktop_running(void *context) {
@@ -970,7 +970,9 @@ void kmain(void) {
     const char *netgear_phy_token="srvros.capture=wifi-rtl8822bu-phy";
     const char *netgear_rx_token="srvros.capture=wifi-rtl8822bu-passive";
     const char *netgear_wpa_token="srvros.capture=wifi-rtl8822bu-wpa2";
-    bool netgear_wpa=cmdline_has_token(cmdline,netgear_wpa_token);
+    const char *netgear_desktop_token="srvros.capture=wifi-rtl8822bu-desktop";
+    bool netgear_desktop=cmdline_has_token(cmdline,netgear_desktop_token);
+    bool netgear_wpa=netgear_desktop || cmdline_has_token(cmdline,netgear_wpa_token);
     bool netgear_rx=netgear_wpa || cmdline_has_token(cmdline,netgear_rx_token);
     bool netgear_phy=netgear_rx || cmdline_has_token(cmdline,netgear_phy_token);
     bool netgear_board=netgear_phy || cmdline_has_token(cmdline,netgear_board_token);
@@ -988,7 +990,7 @@ void kmain(void) {
     bool rtl8188cu_passive=rtl8188cu_wpa2 || cmdline_has_token(cmdline,realtek_passive_token);
     bool rtl8188cu_firmware=rtl8188cu_passive || cmdline_has_token(cmdline,realtek_firmware_token);
     bool rtl8188cu_capture=rtl8188cu_firmware || cmdline_has_token(cmdline,realtek_identity_token);
-    if(netgear_capture && !journaled_usb_radio_recipe(cmdline,netgear_wpa?netgear_wpa_token:netgear_rx?netgear_rx_token:netgear_phy?netgear_phy_token:netgear_board?netgear_board_token:
+    if(netgear_capture && !journaled_usb_radio_recipe(cmdline,netgear_desktop?netgear_desktop_token:netgear_wpa?netgear_wpa_token:netgear_rx?netgear_rx_token:netgear_phy?netgear_phy_token:netgear_board?netgear_board_token:
         netgear_firmware?netgear_firmware_token:netgear_identity_token))halt_forever();
     if(rtl8188cu_capture && !journaled_usb_radio_recipe(cmdline,rtl8188cu_desktop?realtek_desktop_token:rtl8188cu_ip?realtek_ip_token:rtl8188cu_wpa2?realtek_wpa_token:rtl8188cu_passive?realtek_passive_token:
         rtl8188cu_firmware?realtek_firmware_token:realtek_identity_token))halt_forever();
@@ -1130,6 +1132,8 @@ void kmain(void) {
             boot_status("Realtek passive Wi-Fi trial: checking channel 10 for Demers2.4. No input required.\n");
         else if(rtl8188cu_firmware)
             boot_status("Realtek firmware trial: checking USB identity, starting the MCU, and saving results. No input required.\n");
+        else if(netgear_desktop)
+            boot_status("Netgear Demers2.4 desktop trial: checking the adapter. Help will open when ready.\n");
         else if(netgear_wpa)
             boot_status("Netgear Wi-Fi trial: testing Demers2.4 association and WPA2. No input required.\n");
         else if(netgear_firmware)
@@ -1174,7 +1178,7 @@ void kmain(void) {
     xhci_set_storage_writable(cmdline_has_token(cmdline, "srvros.usb-storage=rw"));
     bool gestures=cmdline_has_token(cmdline,"srvros.trackpad=gestures");
     xhci_set_trackpad_gestures(gestures);
-    xhci_set_trackpad_pointer(rtl8188cu_desktop || gestures || cmdline_has_token(cmdline, "srvros.trackpad=pointer"));
+    xhci_set_trackpad_pointer(netgear_desktop || rtl8188cu_desktop || gestures || cmdline_has_token(cmdline, "srvros.trackpad=pointer"));
     xhci_set_trackpad_capture(cmdline_has_token(cmdline, "srvros.trackpad=capture"));
     xhci_set_network_enabled(cmdline_has_token(cmdline,"srvros.usb-network=ecm"));
     xhci_set_wifi_probe_enabled(cmdline_has_token(cmdline,"srvros.usb-wifi=probe"));
@@ -1187,7 +1191,7 @@ void kmain(void) {
     if(netgear_wpa && !startup_journal_admitted) {
         console_write("rtl8822bu-station-skipped: reason=journal-unavailable\n");
         netgear_sampled=false;
-    } else if(netgear_firmware) {
+    } else if(netgear_firmware && !netgear_desktop) {
         const struct initramfs_file *image=initramfs_find("/firmware/rtw8822b_fw.bin");
         bool safe;
         if(netgear_phy) {
@@ -1350,12 +1354,13 @@ void kmain(void) {
         cmdline_has_token(cmdline,"srvros.wifi-desktop-active-remove=1");
     struct wifi_desktop_capture wifi_desktop={
         .reconnect=wifi_desktop_reconnect_trial,.reattach=wifi_desktop_reattach_trial,
-        .replug=wifi_desktop_replug_trial,.active_remove=wifi_desktop_active_remove_trial,.realtek=rtl8188cu_desktop};
+        .replug=wifi_desktop_replug_trial,.active_remove=wifi_desktop_active_remove_trial,.realtek=rtl8188cu_desktop,.netgear=netgear_desktop};
     if(http_child_trial)console_write("http-child-boot: isolated_init=1 net_init_deferred=1 worker_deferred=1\n");
     else if(wifi_http_reconnect5_requested)console_write("wifi-http-reconnect5-boot: isolated_init=1 net_init_deferred=1 worker_deferred=1\n");
     else if(wifi_early5_requested)console_write("wifi-early5-boot: calibration_only=1 net_init_deferred=1 worker_deferred=1\n");
     else if(wifi_reconnect5_requested)console_write("wifi-reconnect5-boot: net_init_deferred=1 worker_deferred=1\n");
     else if(wifi_stack5_trial)console_write("wifi-stack5-boot: net_init_deferred=1 worker_deferred=1\n");
+    else if(netgear_desktop)console_write("rtl8822bu-desktop-boot: ordinary network worker deferred\n");
     else if(rtl8188cu_ip || rtl8188cu_desktop)console_write("rtl8188cu-ip-boot: private probe; ordinary network worker deferred\n");
     else if(wifi_provider_trial)console_write("wifi-provider5-boot: net_init_deferred=1 worker_deferred=1\n");
     else {
@@ -1903,6 +1908,31 @@ void kmain(void) {
                 if(wifi_desktop.pid<=0 || process_wait((uint64_t)wifi_desktop.pid,&status,false)!=wifi_desktop.pid || status)
                     sampled=false;
             } else console_write("rtl8188cu-desktop-final: connections=0 disconnects=0 return_safe=1 complete=0\n");
+        } else if(netgear_desktop) {
+            sampled=false;
+            bool safe=true;
+            if(started && init_ready && timer_running && netgear_sampled && startup_journal_admitted) {
+                const struct initramfs_file *image=initramfs_find("/firmware/rtw8822b_fw.bin");
+                const struct initramfs_file *profile=initramfs_find("/rtl8822bu-phy.bin");
+                const struct initramfs_file *credential=initramfs_find("/cfg/rtl8822bu-wpa2.bin");
+                sampled=xhci_rtl8822bu_run_desktop(image?image->data:NULL,image?image->size:0,
+                    profile?profile->data:NULL,profile?profile->size:0,credential?credential->data:NULL,
+                    credential?credential->size:0,&wifi_desktop,wifi_desktop_launch,wifi_desktop_running,&safe);
+                if(!safe) {
+                    __asm__ volatile("cli":::"memory");
+                    console_set_framebuffer_muted(false);
+                    console_clear();
+                    console_write("Netgear desktop stopped. USB ownership retained.\n");
+                    console_printf("Wi-Fi failure journal saved=%u\n",
+                        (uint64_t)startup_journal_checkpoint_held(startup_flags));
+                    console_write("Hold Power OFF, then Power ON for Ubuntu.\n");
+                    console_sync();
+                    halt_forever();
+                }
+                uint64_t status=0;
+                if(wifi_desktop.pid<=0 || process_wait((uint64_t)wifi_desktop.pid,&status,false)!=wifi_desktop.pid || status)
+                    sampled=false;
+            } else console_write("rtl8822bu-desktop-final: connections=0 disconnects=0 return_safe=1 complete=0\n");
         } else if(rtl8188cu_capture)sampled=rtl8188cu_sampled;
         else if(netgear_capture)sampled=netgear_sampled;
         console_printf("laptop-capture: completed=%s\n",sampled?"yes":"NO");
@@ -1919,7 +1949,7 @@ void kmain(void) {
                 console_sync();halt_forever();
             }
         }
-        bool return_safe=(!wifi_desktop_trial && !cmdline_has_token(cmdline,"srvros.wifi-nop5=1") && !cmdline_has_token(cmdline,"srvros.wifi-stream5=1")) || unmounted || !workspace_active();
+        bool return_safe=(!netgear_desktop && !wifi_desktop_trial && !cmdline_has_token(cmdline,"srvros.wifi-nop5=1") && !cmdline_has_token(cmdline,"srvros.wifi-stream5=1")) || unmounted || !workspace_active();
         if(return_safe && (return_on_failure || (saved && (sampled || automatic_load) && unmounted))) {
             console_write("laptop-capture: returning to Ubuntu through normal firmware/GRUB boot\n");
             if(reconnect_journal) {

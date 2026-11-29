@@ -5036,6 +5036,9 @@ int64_t xhci_device_snapshot(uint64_t index,struct srv_device_info *out) {
         if(d->hub_ports) bound|=SRV_DEVICE_HUB;
         if(d->network && d->network->ready) bound|=SRV_DEVICE_NETWORK;
         if(wifi_desktop5_driver_bound(d)) bound|=SRV_DEVICE_WIFI;
+#if BU_DESKTOP_SUPPORT
+        if(bu_desktop_driver_bound(d)) bound|=SRV_DEVICE_WIFI;
+#endif
 #if RTL_CU_DESKTOP_SUPPORT
         if(rtl_cu_desktop_driver_bound(d)) bound|=SRV_DEVICE_WIFI;
 #endif

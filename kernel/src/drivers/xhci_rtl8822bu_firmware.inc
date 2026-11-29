@@ -21,7 +21,7 @@ struct bu_upload {
     uint8_t *packet;
     uint64_t packet_phys;
     unsigned bytes,packets;
-    bool trace_auth_stop;
+    bool trace_auth_stop,desktop;
     bool trace_cut_stop;
     uint8_t station[6];
     uint32_t mcu;
@@ -234,7 +234,8 @@ static void bu_out_state(struct bu_upload *up,const char *phase) {
 static bool bu_submit_out(struct bu_upload *up,struct xhci_bulk_endpoint *ep,
                           unsigned length,bool command) {
     struct xhci_device *d=up->device;
-    if(!ep->ring || d->bulk_pending || device_removed(d) || !length || ep->enqueue>=XHCI_TRB_COUNT-2)
+    unsigned last=up->desktop?XHCI_TRB_COUNT-1:XHCI_TRB_COUNT-2;
+    if(!ep->ring || d->bulk_pending || device_removed(d) || !length || ep->enqueue>=last)
         return false;
     const struct xhci_trb trb={.parameter_low=(uint32_t)up->packet_phys,.parameter_high=up->packet_phys>>32,
         .status=length,.control=(XHCI_TRB_TYPE_NORMAL<<10)|XHCI_TRB_IOC|(command?0:XHCI_TRB_ISP)};
@@ -256,8 +257,9 @@ static bool bu_submit_out(struct bu_upload *up,struct xhci_bulk_endpoint *ep,
 static bool bu_post_out(struct bu_upload *up,struct xhci_bulk_endpoint *ep,unsigned length,
                         bool command,const char *trace_phase) {
     struct xhci_device *d=up->device;
+    uint64_t index=ep->enqueue;
     if(!bu_submit_out(up,ep,length,command))return false;
-    const volatile struct xhci_trb *entry=&ep->ring[ep->enqueue-1];
+    const volatile struct xhci_trb *entry=&ep->ring[index];
     uint32_t control=entry->control;
     bool trace=trace_phase!=NULL;
     uint64_t start=timer_monotonic_us();
@@ -403,8 +405,11 @@ static bool bu_stop_pipe(struct bu_upload *up,struct xhci_bulk_endpoint *ep) {
         console_printf("rtl8822bu-station-cut-stop: owned_before=%u done_after=%u cc=%u residue=%u deq=%x trb=%x end=%x\n",
             (uint64_t)owned,(uint64_t)d->bulk_done,(uint64_t)d->bulk_completion,
             (uint64_t)d->bulk_remaining,cursor,d->bulk_trb,end);
+    bool pending_cycle=ep->cycle ^ (owned && !ep->enqueue);
+    uint64_t link=ep->ring_phys+(XHCI_TRB_COUNT-1)*sizeof(struct xhci_trb);
+    bool at_link=up->desktop && !ep->enqueue && cursor==(link|!ep->cycle);
     if((context_read32(d->output_context,ep->dci,0)&7)!=3 ||
-       (cursor!=(pending|1) && cursor!=(end|1)))return false;
+       (cursor!=(pending|pending_cycle) && cursor!=(end|ep->cycle) && !at_link))return false;
     if(owned)d->bulk_pending=false;
     return true;
 }
@@ -513,11 +518,25 @@ static const char *bu_capture_board(struct bu_upload *up) {
 #include "xhci_rtl8822bu_phy.inc"
 #include "xhci_rtl8822bu_rx.inc"
 
+#if !defined(SRVROS_XHCI_TEST_MMIO) || defined(SRVROS_XHCI_STACK5_TEST)
+#define BU_DESKTOP_SUPPORT 1
+#include "xhci_rtl8822bu_desktop.inc"
+#else
+#define BU_DESKTOP_SUPPORT 0
+#endif
+
 enum bu_mode { BU_FIRMWARE_ONLY, BU_BOARD_ONLY, BU_PHY_INIT, BU_PASSIVE };
 
 static bool bu_capture(const uint8_t *image,uint64_t size,enum bu_mode mode,
                        const uint8_t *phy,uint64_t phy_size,struct bu_station *station,bool *return_safe) {
-    struct bu_upload up={.trace_out=mode==BU_PASSIVE};
+    struct bu_upload capture_up;
+    struct bu_rx capture_rx;
+    struct bu_upload *up=&capture_up;
+    struct bu_rx *rx=&capture_rx;
+#if BU_DESKTOP_SUPPORT
+    if(station && station->desktop){up=&bu_desktop.up;rx=&bu_desktop.rx;}
+#endif
+    *up=(struct bu_upload){.trace_out=mode==BU_PASSIVE,.desktop=station && station->desktop};
     const char *failure="identity";
     const char *board_failure="not-run";
     const char *phy_failure="not-run";
@@ -526,15 +545,15 @@ static bool bu_capture(const uint8_t *image,uint64_t size,enum bu_mode mode,
     bool phy_touched=false,radio_parked=true,rx_retired=true;
     uint64_t flags=event_irq_save();
     for(unsigned i=0;i<XHCI_MAX_DEVICES;i++) {
-        if(xhci.devices[i].rtl8822bu_identified){up.device=&xhci.devices[i];break;}
+        if(xhci.devices[i].rtl8822bu_identified){up->device=&xhci.devices[i];break;}
     }
     *return_safe=true;
-    struct xhci_device *d=up.device;
-    struct bu_rx rx={.device=d,.station=station};
+    struct xhci_device *d=up->device;
+    *rx=(struct bu_rx){.device=d,.station=station};
     if(d) {
-        up.hub=device_by_slot(d->parent_slot_id);
+        up->hub=device_by_slot(d->parent_slot_id);
         failure="admission";
-        if(up.hub && !d->rtl8822bu_firmware_attempted && !d->control_failed &&
+        if(up->hub && !d->rtl8822bu_firmware_attempted && !d->control_failed &&
            !d->control_pending && !d->ep0_quarantined && !d->configured &&
            !xhci.sync_users && !xhci.command_pending && !strict_control.device &&
            timer_reference_ready() && wifi_hub_path_present(d)) {
@@ -543,30 +562,30 @@ static bool bu_capture(const uint8_t *image,uint64_t size,enum bu_mode mode,
             if(bu_image_valid(image,size)) {
                 d->rtl8822bu_firmware_active=true;
                 failure="endpoint";
-                if(wifi_hub_check_port(d,up.hub) && bu_configure_out(&up,station!=NULL)) {
-                    const char *power=bu_power_on(&up);
+                if(wifi_hub_check_port(d,up->hub) && bu_configure_out(up,station!=NULL)) {
+                    const char *power=bu_power_on(up);
                     failure=NULL;
                     if(power) {
                         console_printf("rtl8822bu-power: stage=%s ok=0\n",power);
                         failure="digital-power";
-                    } else if(station && !bu_station_configure(&up)) {
+                    } else if(station && !bu_station_configure(up)) {
                         failure="station-endpoint";
                     } else if(mode==BU_PASSIVE) {
-                        rx_failure=bu_rx_prequeue(&up,&rx);
+                        rx_failure=bu_rx_prequeue(up,rx);
                         if(rx_failure)failure="rx-prequeue";
                     }
                     if(!failure) {
-                        failure=bu_download(&up,image);
+                        failure=bu_download(up,image);
                         if(mode==BU_PASSIVE) {
-                            bu_rx_checkpoint(&rx,"post-firmware");
-                            if(!failure && rx.failed)failure="rx-startup-event";
+                            bu_rx_checkpoint(rx,"post-firmware");
+                            if(!failure && rx->failed)failure="rx-startup-event";
                             if(failure)rx_failure=failure;
                         }
                     }
                 }
                 if(mode!=BU_FIRMWARE_ONLY && !failure) {
                     console_write("rtl8822bu-board-progress: reading eFuse and firmware features\n");
-                    board_failure=bu_capture_board(&up);
+                    board_failure=bu_capture_board(up);
                 }
                 if(mode>=BU_PHY_INIT && !board_failure) {
                     phy_failure="profile";
@@ -574,24 +593,36 @@ static bool bu_capture(const uint8_t *image,uint64_t size,enum bu_mode mode,
                         phy_failure="tx-pause";
                         if(mode==BU_PASSIVE?bu_phy_reassert_tx_pause(d,"phy-entry"):bu_write(d,BU_TXPAUSE,1,0xff)) {
                             console_write("rtl8822bu-phy-progress: loading RFE type 3 tables with MAC traffic disabled\n");
-                            phy_failure=bu_phy_run(&up,phy,&phy_written,&phy_touched);
-                            if(mode==BU_PASSIVE && !phy_failure)rx_failure=bu_receive(&up,&rx);
+                            phy_failure=bu_phy_run(up,phy,&phy_written,&phy_touched);
+                            if(mode==BU_PASSIVE && !phy_failure)rx_failure=bu_receive(up,rx);
                         }
                     }
                 }
                 if(!rx_failure)rx_failure=failure?failure:board_failure?board_failure:phy_failure;
+#if BU_DESKTOP_SUPPORT
+                if(up->desktop && !rx_failure) {
+                    event_irq_restore(flags);
+                    rx_failure=bu_desktop_window(up,rx);
+                    flags=event_irq_save();
+                    if(bu_desktop.unsafe) {
+                        *return_safe=false;
+                        event_irq_restore(flags);
+                        return false;
+                    }
+                }
+#endif
                 if(station && station->cut)
                     console_printf("rtl8822bu-station-cut-result: cut=%u result=%s\n",
                         (uint64_t)station->cut,rx_failure?rx_failure:"ready");
-                if(rx.configured) {
-                    rx_retired=bu_rx_finish(&rx,rx_failure);
+                if(rx->configured) {
+                    rx_retired=bu_rx_finish(rx,rx_failure);
                     if(!rx_retired)rx_failure="rx-retirement";
                 }
-                if(phy_touched)radio_parked=bu_phy_park(&up);
-                up.stopped=bu_stop(&up);
-                up.parked=up.stopped && bu_park(&up);
-                *return_safe=radio_parked && rx_retired && up.stopped && !d->ep0_quarantined && !xhci.command_failed &&
-                    (!up.power_touched || up.parked);
+                if(phy_touched)radio_parked=bu_phy_park(up);
+                up->stopped=bu_stop(up);
+                up->parked=up->stopped && bu_park(up);
+                *return_safe=radio_parked && rx_retired && up->stopped && !d->ep0_quarantined && !xhci.command_failed &&
+                    (!up->power_touched || up->parked);
                 if(!failure && !*return_safe)failure="retirement";
                 d->rtl8822bu_firmware_active=false;
             }
@@ -599,8 +630,8 @@ static bool bu_capture(const uint8_t *image,uint64_t size,enum bu_mode mode,
     }
     event_irq_restore(flags);
     console_printf("rtl8822bu-firmware: result=%s bytes=%u packets=%u mcu=%x stopped=%u parked=%u safe=%u\n",
-        failure?failure:"ready",(uint64_t)up.bytes,(uint64_t)up.packets,(uint64_t)up.mcu,
-        (uint64_t)up.stopped,(uint64_t)up.parked,(uint64_t)*return_safe);
+        failure?failure:"ready",(uint64_t)up->bytes,(uint64_t)up->packets,(uint64_t)up->mcu,
+        (uint64_t)up->stopped,(uint64_t)up->parked,(uint64_t)*return_safe);
     if(mode!=BU_FIRMWARE_ONLY)console_printf("rtl8822bu-board: result=%s\n",board_failure?board_failure:"ready");
     if(mode>=BU_PHY_INIT)console_printf("rtl8822bu-phy: result=%s writes=%u radio_parked=%u\n",
         phy_failure?phy_failure:"ready",(uint64_t)phy_written,(uint64_t)radio_parked);
@@ -626,25 +657,55 @@ bool xhci_rtl8822bu_capture_passive(const uint8_t *image,uint64_t size,const uin
     return bu_capture(image,size,BU_PASSIVE,phy,phy_size,NULL,return_safe);
 }
 
-bool xhci_rtl8822bu_capture_wpa2(const uint8_t *image,uint64_t size,const uint8_t *phy,uint64_t phy_size,
-                               const uint8_t *record,uint64_t record_size,bool *return_safe) {
+static bool bu_station_record(struct bu_station *station,const uint8_t *record,uint64_t record_size) {
     static const uint8_t magic[]={'S','R','B','U','W','P','A',1};
-    struct bu_station station={0};
-    *return_safe=true;
     if(!record || (record_size!=52 && record_size!=53) || !bytes_equal(record,magic,sizeof magic) ||
        (record_size==53 && (!record[52] || record[52]>BU_STATION_IP))) {
         console_write("rtl8822bu-wpa2: result=credential\n");
         return false;
     }
-    if(record_size==53)station.cut=record[52];
-    copy_bytes(station.peer.station,record+8,6);
-    copy_bytes(station.peer.bssid,record+14,6);
-    if(!rtl_cu_station_identity(&station.peer)) {
+    if(record_size==53)station->cut=record[52];
+    copy_bytes(station->peer.station,record+8,6);
+    copy_bytes(station->peer.bssid,record+14,6);
+    if(!rtl_cu_station_identity(&station->peer)) {
         console_write("rtl8822bu-wpa2: result=peer\n");
         return false;
     }
-    station.pmk=record+20;
+    station->pmk=record+20;
+    station->generation=1;
+    return true;
+}
+
+bool xhci_rtl8822bu_capture_wpa2(const uint8_t *image,uint64_t size,const uint8_t *phy,uint64_t phy_size,
+                               const uint8_t *record,uint64_t record_size,bool *return_safe) {
+    struct bu_station station={0};
+    *return_safe=true;
+    if(!bu_station_record(&station,record,record_size))return false;
     bool ok=bu_capture(image,size,BU_PASSIVE,phy,phy_size,&station,return_safe);
     rtl_cu_erase(&station,sizeof station);
     return ok;
 }
+
+#if BU_DESKTOP_SUPPORT
+bool xhci_rtl8822bu_run_desktop(const uint8_t *image,uint64_t size,const uint8_t *phy,uint64_t phy_size,
+    const uint8_t *record,uint64_t record_size,void *context,bool (*begin)(void *),bool (*running)(void *),
+    bool *return_safe) {
+    *return_safe=true;
+    if(!begin || !running || bu_rx_owner || bu_desktop.attempted ||
+       !record || record_size!=53 || record[52]!=BU_STATION_IP)return false;
+    if(!bu_station_record(&bu_desktop.station,record,record_size))return false;
+    bu_desktop.attempted=true;
+    bu_desktop.station.desktop=true;
+    bu_desktop.context=context;bu_desktop.begin=begin;bu_desktop.running=running;
+    bool passed=bu_desktop_gate_wait() &&
+        bu_capture(image,size,BU_PASSIVE,phy,phy_size,&bu_desktop.station,return_safe);
+    if(*return_safe) {
+        rtl_cu_erase(&bu_desktop.station,sizeof bu_desktop.station);
+        bu_desktop_gate_end();
+    }
+    console_printf("rtl8822bu-desktop-final: connections=%u disconnects=%u return_safe=%u complete=%u\n",
+        (uint64_t)bu_desktop.connected,(uint64_t)bu_desktop.disconnected,(uint64_t)*return_safe,
+        (uint64_t)(passed && *return_safe));
+    return passed && *return_safe;
+}
+#endif

@@ -37,7 +37,9 @@ enum bu_firmware_fault {
 static bool bu_station_ip_fixture,bu_station_ip_no_offer,bu_station_ip_stall,bu_station_ip_backlog;
 static bool bu_station_ip_no_arp,bu_station_ip_auth_no_reply;
 static bool bu_station_ip_auth_ack_no_reply;
-static bool bu_station_ip_syn_noack;
+static bool bu_station_ip_syn_noack,bu_station_desktop_fixture;
+static bool bu_test_desktop_begin(void *);
+static bool bu_test_desktop_running(void *);
 enum { BU_TEST_RX_LIMIT_NOISE=45, BU_TEST_RX_LINK_STOP_NOISE=115, BU_TEST_RX_WRAP_NOISE=117 };
 static unsigned bu_station_ip_rx_noise;
 static void bu_test_ip_tx(const uint8_t *,size_t);
@@ -636,10 +638,14 @@ static void bu_model_control(void) {
                 bool station_tx=bu_model.fault>=BU_STA_OK && bu_model.fault!=BU_STA_OUT_AVG_DRIFT &&
                     (!bu_model.cut || bu_model.cut==BU_CUT_GRANT || bu_model.cut==BU_CUT_UNPAUSE ||
                      bu_model_preserved_station());
-                assert(i<(station_tx?3u:2u) && bu_model_read(BU_TXPAUSE,1)==0xff);
+                bool desktop=bu_rx_owner && bu_rx_owner->station && bu_rx_owner->station->desktop;
+                assert((desktop || i<(station_tx?3u:2u)) && bu_model_read(BU_TXPAUSE,1)==0xff);
                 if(!i) {
                     assert(cr==0xbf && grant==0xdd03 && !bu_model.rf_scan_enables && !bu_model.rx_samples);
                     if(bu_model.fault!=BU_RX_GRANT_ADMIT_DRIFT)bu_model.rf_grant=grant;
+                } else if(desktop && cr==0xff) {
+                    assert(!bu_model.rx_stops && grant==(i&1?0x7703:0xdd03));
+                    bu_model.rf_grant=grant;
                 } else if(i==1 && station_tx) {
                     assert(cr==0xff && grant==0x7703 && bu_model.rx_stops==0);
                     bu_model.rf_grant=grant;
@@ -838,7 +844,7 @@ static void bu_model_station_receive(unsigned kind,unsigned ahead) {
 }
 
 static void bu_model_station_out(struct xhci_device *d,unsigned dci) {
-    unsigned post=bu_model.station_posts++;
+    unsigned post=bu_model.station_posts++%5;
     uint64_t *cursor=dci==BU_OUT_DCI?&bu_model.cursor:&bu_model.eapol_cursor;
     const struct xhci_trb *trb=(const void *)(uintptr_t)d->bulk_trb;
     uint64_t address=trb->parameter_low|(uint64_t)trb->parameter_high<<32;
@@ -949,7 +955,9 @@ static void bu_model_mmio(uint64_t offset,uint32_t value) {
             if(bu_station_ip_stall){test_time_step=10000;return;}
             bu_test_ip_tx((const void *)(uintptr_t)address,trb->status);
             uint64_t pointer=d->bulk_trb;
-            bu_model.eapol_cursor+=16;
+            const struct xhci_bulk_endpoint *ep=&bu_ip.up->eapol;
+            assert((trb->control&1)==(bu_model.eapol_cursor&1));
+            bu_model.eapol_cursor=(ep->ring_phys+ep->enqueue*sizeof *trb)|ep->cycle;
             bu_test_ip_out_event(pointer);
         } else
 #endif
@@ -1080,6 +1088,18 @@ static void test_rtl8822bu_firmware(const char *path,const char *phy_path,bool p
             }
 #endif
             credential[52]=bu_model.cut;
+#ifdef SRVROS_RTL8188CU_IP_TEST
+            if(bu_station_desktop_fixture) {
+                assert(xhci_rtl8822bu_run_desktop(image,sizeof image,phy,sizeof phy,
+                    credential,sizeof credential,NULL,bu_test_desktop_begin,bu_test_desktop_running,&safe));
+                assert(safe && !bu_rx_owner && !d->bulk_pending && bu_model.configure==3 &&
+                    bu_model.rx_stops==1 && bu_model.eapol_stop==1 && bu_model.stop==1 &&
+                    bu_model.station_posts==10 && bu_model.rf_grant==0xdf03 &&
+                    !bu_model_read(BU_CR,1));
+                test_console_printf_hook=NULL;
+                return;
+            }
+#endif
             assert(xhci_rtl8822bu_capture_wpa2(image,sizeof image,phy,sizeof phy,credential,52+!!bu_model.cut,&safe)==
                 station_ok);
             assert(safe && !bu_rx_owner && !d->bulk_pending && bu_model.configure==3);

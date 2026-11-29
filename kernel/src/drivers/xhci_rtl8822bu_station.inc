@@ -2,7 +2,7 @@
 enum {
     BU_STA_MAC=0x610, BU_STA_BSSID=0x618,
     BU_STA_GRANTS=0xff00, BU_STA_WLAN_GRANT=0x7700, BU_STA_RX_US=300000,
-    BU_STA_GENERATION=1, BU_STA_AUTH_TAG=0x04, BU_STA_SYN_TAG=0x08,
+    BU_STA_AUTH_TAG=0x04, BU_STA_SYN_TAG=0x08,
 };
 
 /* rtw88 CCX reports in a USB RX aggregate have a two-byte C2H header.
@@ -395,7 +395,7 @@ static bool bu_station_wait(struct bu_rx *rx,enum rtl_cu_station_tx wanted) {
                 if(!rtl_cu_station_eapol(&sta->peer,frame,size,&eapol,&length))continue;
                 /* Skip a retransmitted M1 after our M2. */
                 if(wanted==RTL_CU_M4 && !(eapol[5]&1))continue;
-                return wpa2_hs_receive(&sta->handshake,BU_STA_GENERATION,sta->peer.bssid,
+                return wpa2_hs_receive(&sta->handshake,sta->generation,sta->peer.bssid,
                     sta->peer.station,eapol,length);
             }
         }
@@ -408,24 +408,24 @@ static bool bu_station_wait(struct bu_rx *rx,enum rtl_cu_station_tx wanted) {
 static bool bu_station_key_tx(struct bu_upload *up,struct bu_rx *rx,enum rtl_cu_station_tx type) {
     struct wpa2_handshake *hs=&rx->station->handshake;
     uint8_t key[121];
-    size_t length=wpa2_hs_emit(hs,BU_STA_GENERATION,key,sizeof key);
+    size_t length=wpa2_hs_emit(hs,rx->station->generation,key,sizeof key);
     bool sent=length && bu_station_send(up,rx,type,key,length);
     rtl_cu_erase(key,sizeof key);
-    return length && wpa2_hs_tx_result(hs,BU_STA_GENERATION,sent?WPA2_HS_CONFIRMED:
+    return length && wpa2_hs_tx_result(hs,rx->station->generation,sent?WPA2_HS_CONFIRMED:
         up->device->bulk_pending?WPA2_HS_UNCERTAIN:WPA2_HS_REFUSED) && sent;
 }
 
 static bool bu_station_install_keys(struct bu_station *sta) {
     struct wpa2_hs_keys exported={0};
-    bool ready=wpa2_hs_take_keys(&sta->handshake,BU_STA_GENERATION,&exported) &&
+    bool ready=wpa2_hs_take_keys(&sta->handshake,sta->generation,&exported) &&
         wpa2_ccmp_install(&sta->keys,&sta->handshake,&exported);
     rtl_cu_erase(&exported,sizeof exported);
-    return ready && wpa2_hs_install_result(&sta->handshake,BU_STA_GENERATION,WPA2_HS_CONFIRMED);
+    return ready && wpa2_hs_install_result(&sta->handshake,sta->generation,WPA2_HS_CONFIRMED);
 }
 
 #include "xhci_rtl8822bu_ip.inc"
 
-static const char *bu_station_exchange(struct bu_upload *up,struct bu_rx *rx) {
+static bool bu_station_join(struct bu_upload *up,struct bu_rx *rx) {
     struct bu_station *sta=rx->station;
     struct wpa2_hs_peer binding={.rsne_size=sta->peer.rsne_size};
     copy_bytes(binding.aa,sta->peer.bssid,6);
@@ -438,9 +438,8 @@ static const char *bu_station_exchange(struct bu_upload *up,struct bu_rx *rx) {
 #else
     bool fresh=wpa2_nonce_generate(nonce);
 #endif
-    fresh=fresh && wpa2_hs_start(&sta->handshake,&binding,sta->pmk,nonce,BU_STA_GENERATION);
+    fresh=fresh && wpa2_hs_start(&sta->handshake,&binding,sta->pmk,nonce,sta->generation);
     rtl_cu_erase(nonce,sizeof nonce);
-    bool ip_ok=sta->cut!=BU_STATION_IP;
     if(fresh && !bu_station_radio(up,rx)) {
         struct bu_auth_trace *trace=&sta->auth_trace;
         trace->usb=bu_station_send(up,rx,RTL_CU_AUTH,NULL,0);
@@ -460,14 +459,18 @@ static const char *bu_station_exchange(struct bu_upload *up,struct bu_rx *rx) {
         sta->m3=sta->m2 && bu_station_wait(rx,RTL_CU_M4);
         sta->m4=sta->m3 && bu_station_install_keys(sta) && bu_station_key_tx(up,rx,RTL_CU_M4) &&
             wpa2_ccmp_activate(&sta->keys,&sta->handshake);
-        if(sta->m4 && sta->cut==BU_STATION_IP)ip_ok=bu_ip_run(up,rx);
-        if(sta->auth && !rx->failed && !up->device->bulk_pending && timer_delay_us(25000))
-            sta->leave=bu_station_send(up,rx,RTL_CU_LEAVE,NULL,0) && timer_delay_us(25000);
     }
+    return sta->m4;
+}
+
+static bool bu_station_close(struct bu_upload *up,struct bu_rx *rx,bool allow_leave) {
+    struct bu_station *sta=rx->station;
+    if(allow_leave && sta->auth && !rx->failed && !up->device->bulk_pending && timer_delay_us(25000))
+        sta->leave=bu_station_send(up,rx,RTL_CU_LEAVE,NULL,0) && timer_delay_us(25000);
     sta->keys_erased=sta->keys.phase==WPA2_CCMP_EMPTY ||
-        (wpa2_ccmp_retire(&sta->keys,BU_STA_GENERATION) && wpa2_ccmp_erased(&sta->keys,BU_STA_GENERATION));
+        (wpa2_ccmp_retire(&sta->keys,sta->generation) && wpa2_ccmp_erased(&sta->keys,sta->generation));
     if(sta->handshake.phase!=WPA2_HS_EMPTY)
-        sta->keys_erased=wpa2_hs_retire(&sta->handshake,BU_STA_GENERATION,sta->keys_erased) && sta->keys_erased;
+        sta->keys_erased=wpa2_hs_retire(&sta->handshake,sta->generation,sta->keys_erased) && sta->keys_erased;
     const struct bu_auth_trace *trace=&sta->auth_trace;
     console_printf("rtl8822bu-auth-rx: usb=%u completed=%u records=%u malformed=%u crc=%u icv=%u c2h=%u subtype=%u reply=%u status=%u elapsed_us=%u\n",
         (uint64_t)trace->usb,(uint64_t)trace->rx_completed,(uint64_t)trace->records,
@@ -485,6 +488,13 @@ static const char *bu_station_exchange(struct bu_upload *up,struct bu_rx *rx) {
         (uint64_t)sta->auth,(uint64_t)sta->assoc,(uint64_t)sta->reply.aid,(uint64_t)sta->reply.status,
         (uint64_t)sta->m1,(uint64_t)sta->m2,(uint64_t)sta->m3,(uint64_t)sta->m4,
         (uint64_t)sta->leave,(uint64_t)sta->keys_erased);
-    if(sta->m4 && !ip_ok)return "station-ip";
-    return sta->m4 && sta->leave && sta->keys_erased?NULL:"station-exchange";
+    return sta->leave && sta->keys_erased;
+}
+
+static const char *bu_station_exchange(struct bu_upload *up,struct bu_rx *rx) {
+    bool joined=bu_station_join(up,rx);
+    bool ip_ok=!joined || rx->station->cut!=BU_STATION_IP || bu_ip_run(up,rx);
+    bool closed=bu_station_close(up,rx,true);
+    if(!ip_ok)return "station-ip";
+    return joined && closed?NULL:"station-exchange";
 }

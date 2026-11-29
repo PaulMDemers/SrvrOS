@@ -63,10 +63,10 @@ struct bu_station {
     struct bu_auth_trace auth_trace;
     struct bu_ccx_report auth_report,syn_report;
     const uint8_t *pmk;
-    uint64_t control_return_us;
+    uint64_t control_return_us,generation;
     unsigned sequence;
     enum bu_station_cut cut;
-    bool auth,assoc,m1,m2,m3,m4,leave,keys_erased;
+    bool auth,assoc,m1,m2,m3,m4,leave,keys_erased,desktop;
 };
 
 struct bu_rx {
@@ -814,7 +814,7 @@ static const char *bu_receive(struct bu_upload *up,struct bu_rx *rx) {
     if(failure)return failure;
     if(cut==BU_CUT_BEACON)return bu_station_probe(up,rx,"beacon",BU_RX_SCAN_CR,0xff);
     if(cut!=BU_CUT_NONE && !bu_rx_preserved_station(rx))return bu_station_radio(up,rx);
-    return rx->station?bu_station_exchange(up,rx):NULL;
+    return rx->station && !rx->station->desktop?bu_station_exchange(up,rx):NULL;
 }
 
 static bool bu_rx_finish(struct bu_rx *rx,const char *failure) {

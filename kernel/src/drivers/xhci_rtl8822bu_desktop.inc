@@ -1,0 +1,202 @@
+/* Only this owner may run management transfers or hand the data pipes to
+ * the resident network worker. The desktop submits wifi_service commands. */
+static struct {
+    struct bu_upload up;
+    struct bu_rx rx;
+    struct bu_station station;
+    struct scheduler_wait_queue wait;
+    void *context;
+    bool (*begin)(void *),(*running)(void *);
+    uint64_t owner;
+    uint32_t media;
+    unsigned connected,disconnected;
+    bool attempted,gate,worker,registered,unsafe;
+} bu_desktop;
+
+static bool bu_desktop_present(void *context) {
+    const struct xhci_device *d=bu_desktop.up.device;
+    return context==&bu_desktop && d && d->present && !d->removed && !d->retiring &&
+        !d->slot_disabled && !d->ep0_quarantined && xhci.operational && !xhci.stopping &&
+        wifi_hub_path_present(d);
+}
+
+static bool bu_desktop_driver_bound(const struct xhci_device *d) {
+    return d==bu_desktop.up.device && bu_desktop.owner && !bu_desktop.unsafe &&
+        !d->control_failed && bu_desktop_present(&bu_desktop);
+}
+
+static bool bu_desktop_due(void *context) {return timer_ticks()>=*(const uint64_t *)context;}
+
+static void bu_desktop_turn(void) {
+    uint64_t next=timer_ticks()+1;
+    if(!scheduler_wait_timeout(&bu_desktop.wait,bu_desktop_due,&next,next))scheduler_yield();
+}
+
+static bool bu_desktop_io_safe(void) {
+    return !bu_desktop.gate && !xhci.sync_users && !xhci.poll_users &&
+        !xhci.command_pending && !strict_control.device;
+}
+
+static bool bu_desktop_gate_wait(void) {
+    for(unsigned attempt=0;attempt<200;attempt++) {
+        uint64_t flags=event_irq_save();
+        bool acquired=bu_desktop_io_safe() && !scheduler_io_active() && scheduler_io_begin();
+        if(acquired)bu_desktop.gate=true;
+        event_irq_restore(flags);
+        if(acquired)return true;
+        bu_desktop_turn();
+    }
+    return false;
+}
+
+static void bu_desktop_gate_end(void) {
+    uint64_t flags=event_irq_save();
+    if(bu_desktop.gate){scheduler_io_end();bu_desktop.gate=false;}
+    event_irq_restore(flags);
+}
+
+static bool bu_desktop_take(struct wifi_service_command *command) {
+    uint64_t flags=event_irq_save();
+    bool taken=wifi_service_take(bu_desktop.owner,&bu_desktop,command);
+    event_irq_restore(flags);
+    return taken;
+}
+
+static bool bu_desktop_network_start(struct bu_upload *up,struct bu_rx *rx) {
+    bu_ip_prepare(up,rx,true);
+    if(!bu_desktop.registered) {
+        if(!net_device_registry_empty() || !net_device_register(&bu_ip.ops))return false;
+        bu_desktop.registered=true;
+    }
+    bu_ip.live=bu_ip.accepting=true;
+    bu_ip.deadline=timer_monotonic_us()+BU_IP_TIMEOUT_US;
+    bu_ip.opened=net_bounded_probe_init_connection(&bu_ip.probe,&bu_ip.io,&bu_ip.ops,
+        bu_ip.generation,bu_ip.deadline);
+    uint32_t remote=0;
+    bu_ip.dhcp=bu_ip.opened && net_dhcp_request_bounded(&bu_ip.probe)>0;
+    bu_ip.dns=bu_ip.dhcp && net_dns_resolve_bounded(&bu_ip.probe,"example.com",&remote)==0;
+    int64_t status=bu_ip.dns?net_http_status_connection_bootstrap(&bu_ip.probe,remote):-1;
+    bu_desktop.worker=status>=200 && net_bounded_connection_start_worker(&bu_ip.probe,bu_desktop_io_safe);
+    console_printf("rtl8822bu-desktop-data: generation=%u dhcp=%u dns=%u http=%u worker=%u\n",
+        bu_ip.generation,(uint64_t)bu_ip.dhcp,(uint64_t)bu_ip.dns,(uint64_t)(status>=200?status:0),
+        (uint64_t)bu_desktop.worker);
+    return bu_desktop.worker;
+}
+
+/* Leave the gate held for management frames and endpoint retirement. Let
+ * the worker run between retries so existing TCP close can complete. */
+static bool bu_desktop_stop_worker(void) {
+    for(unsigned attempt=0;attempt<400;attempt++) {
+        if(!bu_desktop.gate && !bu_desktop_gate_wait())break;
+        if(!bu_desktop.worker || net_bounded_connection_stop_worker(&bu_ip.probe)) {
+            bu_desktop.worker=false;
+            return true;
+        }
+        bu_desktop_gate_end();
+        bu_desktop_turn();
+    }
+    return false;
+}
+
+static bool bu_desktop_pause(struct bu_rx *rx) {
+    struct xhci_device *d=rx->device;
+    uint32_t grant,media,pause;
+    const uint32_t passive=(rx->rf_grant_saved&~BU_RX_RF_GRANT_MASK)|BU_RX_RF_GRANT_LOW;
+    return bu_write(d,BU_TXPAUSE,1,0xff) && bu_read(d,BU_TXPAUSE,1,&pause) && pause==0xff &&
+        bu_update(d,BU_CR+2,1,3,bu_desktop.media) && bu_read(d,BU_CR+2,1,&media) &&
+        (media&3)==bu_desktop.media && bu_rx_rf_grant_read(d,&grant) &&
+        bu_rx_rf_grant_write(d,(grant&~BU_STA_GRANTS)|(passive&BU_STA_GRANTS)) &&
+        bu_rx_scan_guard(d) && bu_station_prime_rx(rx);
+}
+
+static bool bu_desktop_connection(struct bu_upload *up,struct bu_rx *rx,
+    const struct wifi_service_command *connect,struct wifi_service_command *disconnect) {
+    struct bu_station *sta=rx->station;
+    uint64_t flags=event_irq_save();
+    bool joined=bu_station_join(up,rx);
+    bool live=joined && bu_desktop_network_start(up,rx);
+    bool published=wifi_service_finish(bu_desktop.owner,&bu_desktop,connect,live) && live;
+    if(published)bu_desktop.connected++;
+    event_irq_restore(flags);
+    bu_desktop_gate_end();
+    while(published && bu_desktop_present(&bu_desktop) && bu_ip_current(&bu_ip,sta->generation) &&
+          bu_desktop.running(bu_desktop.context) && !bu_desktop_take(disconnect))bu_desktop_turn();
+
+    if(!bu_desktop_stop_worker()){bu_desktop.unsafe=true;return false;}
+    flags=event_irq_save();
+    bool drained=true;
+    if(bu_ip.live) {
+        if(bu_ip.probe.identity && !bu_ip.probe.closed && !net_bounded_probe_disconnect(&bu_ip.probe))
+            (void)net_bounded_probe_finish(&bu_ip.probe);
+        bu_ip.accepting=false;
+        bu_ip.deadline=timer_monotonic_us()+BU_IP_OUT_US;
+        drained=bu_ip_drain();
+        bu_ip.live=false;
+        rtl_cu_erase(bu_ip.queue,sizeof bu_ip.queue);
+        rtl_cu_erase(bu_ip.plain,sizeof bu_ip.plain);
+        rtl_cu_erase(bu_ip.ethernet,sizeof bu_ip.ethernet);
+    }
+    bool closed=bu_station_close(up,rx,bu_desktop_present(&bu_desktop) &&
+        drained && !up->device->bulk_pending);
+    bool paused=closed && bu_desktop_pause(rx);
+    console_printf("rtl8822bu-desktop-link: generation=%u joined=%u disconnected=%u drained=%u paused=%u erased=%u\n",
+        sta->generation,(uint64_t)joined,(uint64_t)(paused && disconnect->serial),
+        (uint64_t)drained,(uint64_t)paused,(uint64_t)sta->keys_erased);
+    event_irq_restore(flags);
+    return published && paused;
+}
+
+static const char *bu_desktop_window(struct bu_upload *up,struct bu_rx *rx) {
+    struct bu_station *sta=rx->station;
+    static const uint8_t ssid[]=RTL_CU_STATION_SSID;
+    uint32_t media;
+    if(!bu_read(rx->device,BU_CR+2,1,&media))return "desktop-media";
+    bu_desktop.media=media&3;
+    const struct wifi_service_provider provider={&bu_desktop,"Netgear USB Wi-Fi",bu_desktop_present};
+    uint64_t flags=event_irq_save();
+    bu_desktop.owner=wifi_service_publish_fixed(&provider,ssid,sizeof ssid-1,RTL_CU_STATION_CHANNEL,
+        rx->target,sta->generation);
+    event_irq_restore(flags);
+    if(!bu_desktop.owner)return "desktop-provider";
+    bu_desktop_gate_end();
+    bool started=bu_desktop.begin(bu_desktop.context),passed=started,sealed=false;
+    while(started && !bu_desktop.unsafe && bu_desktop_present(&bu_desktop) &&
+          bu_desktop.running(bu_desktop.context)) {
+        struct wifi_service_command connect={0},disconnect={0};
+        if(sealed || !bu_desktop_take(&connect)){bu_desktop_turn();continue;}
+        if(!bu_desktop_gate_wait()){passed=false;break;}
+        bool closed=connect.operation==SRV_WIFI_CONNECT && bu_desktop_connection(up,rx,&connect,&disconnect);
+        passed=passed && closed;
+        flags=event_irq_save();
+        if(closed && disconnect.serial)bu_desktop.disconnected++;
+        uint64_t generation=sta->generation+1;
+        bool rearm=closed && disconnect.serial && generation &&
+            wifi_service_rearm_connection(bu_desktop.owner,&bu_desktop,&disconnect,generation);
+        if(rearm) {
+            /* Preserve the discovered peer and the hardware's sequence frontier. */
+            const struct rtl_cu_station_peer peer=sta->peer;
+            const uint8_t *pmk=sta->pmk;
+            unsigned sequence=sta->sequence;
+            uint64_t control=sta->control_return_us;
+            rtl_cu_erase(sta,sizeof *sta);
+            *sta=(struct bu_station){.peer=peer,.pmk=pmk,.sequence=sequence,.control_return_us=control,
+                .cut=BU_STATION_IP,.generation=generation,.desktop=true};
+        } else {
+            wifi_service_seal_connection(bu_desktop.owner,&bu_desktop,closed && disconnect.serial);
+            sealed=true;
+        }
+        event_irq_restore(flags);
+        if(!bu_desktop.unsafe)bu_desktop_gate_end();
+    }
+    if(!bu_desktop.gate && !bu_desktop_gate_wait())bu_desktop.unsafe=true;
+    flags=event_irq_save();
+    wifi_service_remove(bu_desktop.owner);
+    bu_desktop.owner=0;
+    if(!bu_desktop.unsafe && bu_desktop.registered) {
+        bu_ip.retired=net_device_retire(&bu_ip.ops);
+        if(!bu_ip.retired)bu_desktop.unsafe=true;
+    }
+    event_irq_restore(flags);
+    return passed && !bu_desktop.unsafe && bu_desktop.connected>=2 && bu_desktop.disconnected>=2?
+        NULL:"desktop-incomplete";
+}

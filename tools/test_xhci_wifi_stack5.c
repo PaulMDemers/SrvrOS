@@ -496,13 +496,59 @@ static void rtl_test_desktop_traffic(unsigned count) {
  for(unsigned i=0;i<count;i++) {
   memset(payload,(int)i,sizeof payload);
   assert(net_udp_sendto_mode((uint64_t)socket,ap_ip,9000,payload,sizeof payload,true)==sizeof payload);
-  for(unsigned j=0;j<4;j++)resident_turn();
+  for(unsigned j=0;j<4;j++) {
+   if(bu_station_desktop_fixture)bu_model_depth_tick();
+   resident_turn();
+  }
   uint32_t remote=0;
   uint16_t port=0;
   assert(net_udp_recvfrom((uint64_t)socket,reply,sizeof reply,&remote,&port,true)==sizeof reply);
   assert(!memcmp(payload,reply,sizeof reply) && remote==ap_ip && port==9000);
  }
  assert(net_close((uint64_t)socket)==0);
+}
+
+static unsigned bu_test_desktop_commands;
+static bool bu_test_desktop_begin(void *context) {
+ struct srv_wifi_snapshot row;
+ assert(!context && wifi_service_snapshot(0,&row)==SRV_WIFI_OK && row.adapter_count==1 &&
+        row.generation==1 && row.count==1 && row.row[0].channel==10 &&
+        !strcmp(row.adapter,"Netgear USB Wi-Fi") && !strcmp(row.row[0].name,"Demers2.4"));
+ struct srv_wifi_select request=rtl_test_desktop_request(&row,0);
+ assert(wifi_service_request(SRV_WIFI_CONNECT,&request)==SRV_WIFI_OK);
+ bu_test_desktop_commands=1;
+ return true;
+}
+
+static bool bu_test_desktop_running(void *context) {
+ if(bu_test_desktop_commands==4 && bu_desktop.disconnected==2)return false;
+ struct srv_wifi_snapshot row;
+ assert(!context && wifi_service_snapshot(0,&row)==SRV_WIFI_OK);
+ if((row.flags&SRV_WIFI_CONNECTED) && (bu_test_desktop_commands&1)) {
+  struct srv_net_status_info status;
+  assert(resident_thread && net_status_info(&status)==0 && status.dhcp_configured &&
+         bu_ip.generation==row.generation && bu_desktop.station.keys.generation==row.generation &&
+         ap.dhcp==2 && ap.dns==1);
+  rtl_test_desktop_traffic(row.generation==1?70:2);
+  struct srv_wifi_select request=rtl_test_desktop_request(&row,SRV_WIFI_NONE);
+  assert(wifi_service_request(SRV_WIFI_DISCONNECT,&request)==SRV_WIFI_OK);
+  bu_test_desktop_commands++;
+ } else if((row.flags&SRV_WIFI_DISCONNECTED) && bu_test_desktop_commands==2) {
+  struct srv_net_status_info status;
+  assert(row.generation==2 && !net_status_info(&status) && !status.local_ip && !status.dhcp_configured &&
+         bu_ip.probe.disconnected && !bu_desktop.worker && !bu_ip.live &&
+         !bu_desktop.up.eapol.cycle && bu_rx_owner->posted>=BU_RX_RING_TDS);
+  struct srv_wifi_select request=rtl_test_desktop_request(&row,0);
+  request.generation=1;
+  assert(wifi_service_request(SRV_WIFI_CONNECT,&request)==SRV_WIFI_STALE);
+  request.generation=2;
+  assert(!ap.count && stack5_peer_generation(1));
+  memset(&ap,0,sizeof ap);
+  assert(wifi_service_request(SRV_WIFI_CONNECT,&request)==SRV_WIFI_OK);
+  bu_test_desktop_commands++;
+ }
+ assert(!(row.flags&SRV_WIFI_FAILED));
+ return true;
 }
 
 static bool rtl_test_desktop_running(void *context) {
@@ -1521,6 +1567,17 @@ static void connection_dhcp_receipt(unsigned fault){
 #endif
 int STACK5_TEST_MAIN(int argc,char **argv){
 #ifdef SRVROS_RTL8188CU_IP_TEST
+ if(argc==4 && !strcmp(argv[1],"--rtl8822bu-desktop")){
+  bu_station_ip_fixture=bu_station_desktop_fixture=true;
+  test_io_gate_allowed=true;
+  desktop_timer_running=desktop_replug_wait_service=true;
+  assert(stack5_peer_generation(1));
+  test_rtl8822bu_firmware(argv[2],argv[3],true);
+  assert(bu_desktop.connected==2 && bu_desktop.disconnected==2 &&
+         bu_test_desktop_commands==4 && bu_ip.retired && ap.udp==2);
+  puts("rtl8822bu: PASS native desktop WPA2/DHCP/DNS/HTTP, resident TX/RX wrap, and fresh same-boot generation");
+  return 0;
+ }
  if(argc==4 && (!strcmp(argv[1],"--rtl8822bu-ip") || !strcmp(argv[1],"--rtl8822bu-ip-backlog") ||
                 !strcmp(argv[1],"--rtl8822bu-ip-no-offer") || !strcmp(argv[1],"--rtl8822bu-ip-no-arp") ||
                 !strcmp(argv[1],"--rtl8822bu-ip-stall") || !strcmp(argv[1],"--rtl8822bu-ip-rx-limit") ||

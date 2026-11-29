@@ -3658,14 +3658,14 @@ static int http_probe_status(const uint8_t *bytes,size_t length) {
     return 0;
 }
 
-int64_t net_http_status_bounded(struct net_bounded_probe *p,uint32_t remote_ip) {
+static int64_t bounded_http_status(struct net_bounded_probe *p,uint32_t remote_ip,bool connection) {
     static const uint8_t request[]="GET / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n";
     if(!bounded_probe_enter(p))return -1;
     struct tcp_connection *c=NULL;
     unsigned polls=0;
     uint8_t mac[6]={0};
     int status=-1;
-    if(!remote_ip || p->connection_scope || !dhcp_configured || !probe_worker_table_empty() ||
+    if(!remote_ip || p->connection_scope!=connection || worker_started || !dhcp_configured || !probe_worker_table_empty() ||
        !bounded_resolve_mac(p,route_next_hop(remote_ip),mac,&polls,10000u))goto done;
     c=alloc_client_connection_owned(remote_ip,80,mac,NULL,true);
     if(!c || !send_tcp_segment(c,c->local_port,TCP_SYN,NULL,0))goto done;
@@ -3692,6 +3692,16 @@ done:
     if(status<200)bounded_probe_protocol_fail(p);
     p->busy=false;
     return status>=200?status:-1;
+}
+
+int64_t net_http_status_bounded(struct net_bounded_probe *p,uint32_t remote_ip) {
+    return bounded_http_status(p,remote_ip,false);
+}
+
+int64_t net_http_status_connection_bootstrap(struct net_bounded_probe *p,uint32_t remote_ip) {
+    if(!p || !p->connection_scope || !bounded_connection.active || bounded_connection.resident ||
+       bounded_connection.scope_identity!=(uintptr_t)p || bounded_connection.epoch!=p->epoch)return -1;
+    return bounded_http_status(p,remote_ip,true);
 }
 
 int64_t net_ping_bounded(struct net_bounded_probe *p,uint32_t remote_ip,uint16_t sequence,uint64_t *elapsed_ticks_out) {

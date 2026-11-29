@@ -19,8 +19,8 @@ static struct {
     enum bu_ip_packet in_flight;
     unsigned head,queued,posted,completed,protected_rx,received,http;
     unsigned syn_ordinal,syn_depth;
-    uint64_t deadline,tx_started;
-    bool live,accepting,failed,opened,dhcp,dns,finished,drained,retired;
+    uint64_t deadline,tx_started,generation;
+    bool live,accepting,failed,opened,dhcp,dns,finished,drained,retired,desktop;
 } bu_ip;
 
 static unsigned bu_ip_be16(const uint8_t *p) {
@@ -46,7 +46,7 @@ static enum bu_ip_packet bu_ip_classify(const uint8_t *frame,size_t size,bool re
 }
 
 static bool bu_ip_current(void *context,uint64_t epoch) {
-    if(context!=&bu_ip || !bu_ip.live || bu_ip.failed || epoch!=BU_STA_GENERATION)return false;
+    if(context!=&bu_ip || !bu_ip.live || bu_ip.failed || epoch!=bu_ip.generation)return false;
     const struct bu_rx *rx=bu_ip.rx;
     return bu_rx_owner==rx && !rx->failed && !device_removed(rx->device) &&
         wifi_hub_path_present(rx->device) && rx->station->keys.phase==WPA2_CCMP_ACTIVE &&
@@ -54,19 +54,23 @@ static bool bu_ip_current(void *context,uint64_t epoch) {
 }
 
 static bool bu_ip_link(void *context,struct net_device_link *link) {
-    link->up=bu_ip_current(context,BU_STA_GENERATION);
+    link->up=bu_ip_current(context,bu_ip.generation);
     return true;
 }
 
 static bool bu_ip_send(void *context,const uint8_t *frame,uint16_t size) {
-    if(!bu_ip.accepting || !bu_ip_current(context,BU_STA_GENERATION) ||
-       size<14 || size>RTL_CU_ETH_MAX || bu_ip.queued==BU_IP_QUEUE ||
-       bu_ip.posted+bu_ip.queued>=BU_IP_TX_LIMIT)return false;
-    unsigned tail=(bu_ip.head+bu_ip.queued)%BU_IP_QUEUE;
-    bu_ip.queue[tail].size=size;
-    copy_bytes(bu_ip.queue[tail].frame,frame,size);
-    bu_ip.queued++;
-    return true;
+    uint64_t flags=event_irq_save();
+    bool ready=bu_ip.accepting && bu_ip_current(context,bu_ip.generation) &&
+        size>=14 && size<=RTL_CU_ETH_MAX && bu_ip.queued<BU_IP_QUEUE &&
+        (bu_ip.desktop || bu_ip.posted+bu_ip.queued<BU_IP_TX_LIMIT);
+    if(ready) {
+        unsigned tail=(bu_ip.head+bu_ip.queued)%BU_IP_QUEUE;
+        bu_ip.queue[tail].size=size;
+        copy_bytes(bu_ip.queue[tail].frame,frame,size);
+        bu_ip.queued++;
+    }
+    event_irq_restore(flags);
+    return ready;
 }
 
 static bool bu_ip_tx(void) {
@@ -96,7 +100,7 @@ static bool bu_ip_tx(void) {
     uint8_t *packet=up->packet;
     zero_bytes(packet,offset);
     unsigned sequence=++rx->station->sequence;
-    size_t mpdu=rtl_cu_data_seal(&rx->station->keys,BU_STA_GENERATION,ethernet,
+    size_t mpdu=rtl_cu_data_seal(&rx->station->keys,bu_ip.generation,ethernet,
         size,sequence,bu_ip.plain,packet+offset,PMM_FRAME_SIZE-offset);
     if(!mpdu)return false;
     packet[0]=(uint8_t)mpdu;packet[1]=(uint8_t)(mpdu>>8);
@@ -129,14 +133,14 @@ static bool bu_ip_tx(void) {
 }
 
 static uint64_t bu_ip_service(uint64_t budget) {
-    if(!bu_ip_current(&bu_ip,BU_STA_GENERATION))return 0;
+    if(!bu_ip_current(&bu_ip,bu_ip.generation))return 0;
     for(unsigned i=0;i<32;i++) {
         struct xhci_trb event;
         if(!poll_event(&event))break;
         dispatch_transfer_event(&event);
     }
     struct bu_rx *rx=bu_ip.rx;
-    if(!bu_ip_current(&bu_ip,BU_STA_GENERATION))return 0;
+    if(!bu_ip_current(&bu_ip,bu_ip.generation))return 0;
     uint64_t received=0;
     for(unsigned i=0;received<budget && i<32;i++) {
         const uint8_t *frame;
@@ -144,7 +148,7 @@ static uint64_t bu_ip_service(uint64_t budget) {
         if(!bu_station_next_frame(rx,&frame,&size))break;
         if(size<2 || !(frame[1]&0x40))continue;
         bu_ip.protected_rx++;
-        size_t length=rtl_cu_data_rx(&rx->station->keys,BU_STA_GENERATION,
+        size_t length=rtl_cu_data_rx(&rx->station->keys,bu_ip.generation,
             frame,size,bu_ip.plain,bu_ip.ethernet);
         if(length) {
             received++;
@@ -172,28 +176,32 @@ static bool bu_ip_retry(void *context,uint64_t epoch) {
 static bool bu_ip_drain(void) {
     for(unsigned i=0;i<BU_IP_POLLS;i++) {
         if(!bu_ip.queued && bu_ip.posted==bu_ip.completed && !bu_ip.rx->device->bulk_pending)return true;
-        if(timer_monotonic_us()>=bu_ip.deadline || !bu_ip_current(&bu_ip,BU_STA_GENERATION))break;
+        if(timer_monotonic_us()>=bu_ip.deadline || !bu_ip_current(&bu_ip,bu_ip.generation))break;
         if(!bu_station_prime_rx(bu_ip.rx))break;
         bu_ip_service(0);
     }
     return false;
 }
 
-static bool bu_ip_run(struct bu_upload *up,struct bu_rx *rx) {
-    if(!net_device_registry_empty())return false;
+static void bu_ip_prepare(struct bu_upload *up,struct bu_rx *rx,bool desktop) {
     zero_bytes(&bu_ip,sizeof bu_ip);
-    bu_ip.up=up;bu_ip.rx=rx;
+    bu_ip.up=up;bu_ip.rx=rx;bu_ip.generation=rx->station->generation;bu_ip.desktop=desktop;
     bu_ip.ops=(struct net_device_ops){
         .name="rtl8822bu-ccmp",.context=&bu_ip,.priority=1,
         .send=bu_ip_send,.poll=bu_ip_poll,.link=bu_ip_link,
     };
     copy_bytes(bu_ip.ops.mac,rx->station->peer.station,sizeof bu_ip.ops.mac);
-    if(!net_device_register(&bu_ip.ops))return false;
     bu_ip.io=(struct net_bounded_probe_io){&bu_ip,bu_ip_current,bu_ip_retry};
+}
+
+static bool bu_ip_run(struct bu_upload *up,struct bu_rx *rx) {
+    if(!net_device_registry_empty())return false;
+    bu_ip_prepare(up,rx,false);
+    if(!net_device_register(&bu_ip.ops))return false;
     bu_ip.live=bu_ip.accepting=true;
     bu_ip.deadline=timer_monotonic_us()+BU_IP_TIMEOUT_US;
     bu_ip.opened=net_init_bounded_probe() &&
-        net_bounded_probe_init(&bu_ip.probe,&bu_ip.io,BU_STA_GENERATION,bu_ip.deadline);
+        net_bounded_probe_init(&bu_ip.probe,&bu_ip.io,bu_ip.generation,bu_ip.deadline);
     if(bu_ip.opened) {
         uint32_t remote=0;
         bu_ip.dhcp=net_dhcp_request_bounded(&bu_ip.probe)>0;

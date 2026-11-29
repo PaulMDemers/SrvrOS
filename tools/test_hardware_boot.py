@@ -75,6 +75,8 @@ class InstallTests(unittest.TestCase):
                 pass
             credential.add_to_initramfs(record, archive, netgear=True)
             credential.verify_initramfs(archive, True, netgear=True)
+            with self.assertRaisesRegex(ValueError, "preserve-ip station record"):
+                credential.verify_initramfs(archive, True, netgear=True, preserve_ip=True)
             with tarfile.open(archive) as bundle:
                 self.assertEqual(bundle.extractfile(credential.NETGEAR_NAME).read(), probe)
             for invalid in (plain + b"\0", plain + b"\xff", probe + b"\0"):
@@ -82,6 +84,18 @@ class InstallTests(unittest.TestCase):
                     credential.validate(invalid, netgear=True)
             with self.assertRaisesRegex(ValueError, "Invalid Realtek station record"):
                 credential.validate(credential.MAGIC + probe[8:])
+            record.write_bytes(plain + bytes([credential.NETGEAR_CUTS.index("preserve-ip") + 1]))
+            with tarfile.open(archive, "w"):
+                pass
+            credential.add_to_initramfs(record, archive, netgear=True)
+            credential.verify_initramfs(archive, True, netgear=True, preserve_ip=True)
+
+    def test_netgear_desktop_recipe(self):
+        version = "ram-usb-rtl8822bu-v7-laptop-probe-12345678-auto-return"
+        config = boot.limine_config("0123456789abcdef", version)
+        self.assertIn("srvros.capture=wifi-rtl8822bu-desktop srvros.startup-journal=1", config)
+        with self.assertRaisesRegex(ValueError, "requires the private station record"):
+            boot.stage(rtl8822bu_desktop=True)
 
     def test_netgear_cutoff_decoder_distinguishes_timeout_and_missing_target(self):
         from rtl8822bu_station_cut import decode
