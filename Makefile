@@ -3533,7 +3533,7 @@ build/tests/process-loader-host$(HOST_EXE): tools/test_process_loader.c kernel/s
 test-core: test-aml-boundary
 test-aml-boundary: build/tests/aml-boundary-host$(HOST_EXE)
 	$<
-build/tests/aml-boundary-host$(HOST_EXE): tools/test_aml_probe_boundary.c ports/srvros/uacpi/kernel/probe.c ports/srvros/uacpi/kernel/probe_session.h $(KERNEL_HEADERS) $(UACPI_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+build/tests/aml-boundary-host$(HOST_EXE): tools/test_aml_probe_boundary.c ports/srvros/uacpi/kernel/probe.c ports/srvros/uacpi/kernel/pro81_sleep_aml.c ports/srvros/uacpi/kernel/probe_session.h $(KERNEL_HEADERS) $(UACPI_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=gnu11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -DUACPI_REDUCED_HARDWARE -DUACPI_NATIVE_MMIO -I ports/upstream/uacpi/include -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
 

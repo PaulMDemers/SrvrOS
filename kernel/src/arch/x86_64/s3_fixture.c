@@ -94,7 +94,7 @@ static bool rtc_trace_plan(struct s3_rtc_trace *trace, uint8_t salt) {
     if (original_base == trace->access_base) trace->access_base = rtc_next_base(trace->access_base);
     /* Reuse zero only for the fifth group, which the wake assembly never writes. */
     trace->gnvs_base = original_base == 0 ? rtc_next_base(trace->access_base) : 0;
-    console_printf("s3-rtc: original_second=%x original_minute=%x original_hour=%x tag_base=%x post_tag_base=%x wak_tag_base=%x access_tag_base=%x gnvs_tag_base=%x layout=pnot\n",
+    console_printf("s3-rtc: original_second=%x original_minute=%x original_hour=%x tag_base=%x post_tag_base=%x wak_tag_base=%x access_tag_base=%x gnvs_tag_base=%x layout=pnot-tcnt\n",
         (uint64_t)trace->second, (uint64_t)trace->minute, (uint64_t)trace->hour, (uint64_t)trace->base,
         (uint64_t)trace->post_base, (uint64_t)trace->wak_base, (uint64_t)trace->access_base,
         (uint64_t)trace->gnvs_base);

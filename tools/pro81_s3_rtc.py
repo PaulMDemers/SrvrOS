@@ -45,6 +45,7 @@ PNOT_STAGES = (
     "wak-pnot-sleep-complete", "wak-pnot-sleep-failed",
     "wak-pnot-notify-81-enter", "wak-pnot-notify-81-return", *ACCESS_STAGES[-2:],
 )
+PNOT_TCNT_STAGES = (*PNOT_STAGES[:40], "wak-gnvs-tcnt-read", *PNOT_STAGES[41:])
 LEGACY_STAGES = ACCESS_STAGES[:8] + ("apple-wake-method", "usb-workspace")
 POST_STAGES = ACCESS_STAGES[:18] + ACCESS_STAGES[-2:]
 WAK_STAGES = ACCESS_STAGES[:28] + ACCESS_STAGES[-2:]
@@ -113,7 +114,7 @@ def restore_candidate(startup, release, before, after):
         r"original_hour=(0x[0-9a-f]+) tag_base=(0x[0-9a-f]+)"
         r"(?: post_tag_base=(0x[0-9a-f]+)(?: wak_tag_base=(0x[0-9a-f]+)"
         r"(?: access_tag_base=(0x[0-9a-f]+)(?: gnvs_tag_base=(0x[0-9a-f]+)"
-        r"( layout=pnot)?)?)?)?)?$", startup, re.M)
+        r"(?: layout=(pnot(?:-tcnt)?))?)?)?)?)?$", startup, re.M)
     if not plan or before["enabled"] or before["pending"] or after["enabled"] or after["pending"]:
         return None
     second, minute, hour, base = (int(field, 16) for field in plan.groups()[:4])
@@ -161,7 +162,10 @@ def restore_candidate(startup, release, before, after):
         if gnvs_base != expected_gnvs:
             return None
         bases += (gnvs_base,)
-        names = PNOT_STAGES if plan[9] else STAGES
+        if plan[9] == "pnot-tcnt":
+            names = PNOT_TCNT_STAGES
+        else:
+            names = PNOT_STAGES if plan[9] else STAGES
     if group not in bases:
         return None
     index = 10 * bases.index(group) + stage

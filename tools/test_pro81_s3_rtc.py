@@ -90,6 +90,15 @@ class RtcTraceTests(unittest.TestCase):
         self.assertIsNone(restore_candidate(self.report(f"{tags} layout=unknown"), self.release,
                                             self.before, self.observed(5)))
 
+    def test_tcnt_read_label_preserves_the_prior_refused_checkpoint(self):
+        tags = ("tag_base=0x30 post_tag_base=0x40 wak_tag_base=0x50 "
+                "access_tag_base=0x20 gnvs_tag_base=0x00")
+        for layout, expected in (("pnot", "wak-gnvs-tcnt-read-refused"),
+                                 ("pnot-tcnt", "wak-gnvs-tcnt-read")):
+            report = self.report(f"{tags} layout={layout}")
+            self.assertEqual(restore_candidate(report, self.release, self.before, self.observed(0)),
+                             expected)
+
     def test_legacy_results_keep_their_old_meaning(self):
         report = self.report("tag_base=0x30")
         self.assertEqual(restore_candidate(report, self.release, self.before, self.observed(38)),

@@ -4,6 +4,7 @@
 #include <string.h>
 #include <stdio.h>
 #include "../ports/srvros/uacpi/kernel/probe.c"
+#include "../ports/srvros/uacpi/kernel/pro81_sleep_aml.c"
 static unsigned allocated,frees;
 static bool fail_alloc;
 static uint8_t firmware[256];
@@ -93,5 +94,24 @@ int main(void) {
     delay_ok = true;
     uacpi_kernel_sleep(1);
     assert(delay_us == 1000 && yields == 1 && sleep_markers == 6);
-    puts("aml-boundary: PASS bounded early wake sleep, aligned budgeted allocations, coherent private snapshots, denied I/O and PCI write isolation");
+    live_ops = &sleep_ops;
+    sleep_aml.gnvs = firmware;
+    uint8_t *tcnt = firmware + 0x29;
+    *tcnt = 4;
+    uint64_t before_tcnt = denied;
+    for (enum aml_phase phase = AML_NONE; phase <= AML_DISARM; phase++) {
+        sleep_aml.phase = phase;
+        if (phase != AML_WAKE) assert(uacpi_kernel_mmio_read8(tcnt) == 0);
+    }
+    assert(denied == before_tcnt + 7);
+    sleep_aml.phase = AML_WAKE;
+    before_tcnt = denied;
+    assert(uacpi_kernel_mmio_read8(tcnt) == 4);
+    *tcnt = 7;
+    assert(uacpi_kernel_mmio_read8(tcnt) == 7 && denied == before_tcnt);
+    uacpi_kernel_mmio_write8(tcnt, 9);
+    assert(*tcnt == 7 && uacpi_kernel_mmio_read16(tcnt) == 0);
+    assert(uacpi_kernel_mmio_read8(tcnt - 1) == 0 && uacpi_kernel_mmio_read8(tcnt + 1) == 0);
+    assert(uacpi_kernel_mmio_read16(tcnt - 1) == 0 && denied == before_tcnt + 5);
+    puts("aml-boundary: PASS wake-only TCNT read, bounded early wake sleep, aligned budgeted allocations, coherent private snapshots, denied I/O and PCI write isolation");
 }

@@ -1192,6 +1192,13 @@ test can qualify the exact wake-only, one-byte GNVS read and observe
 the native branch. The Ubuntu sample is from the awake host and
 establishes the field's observed value on this unit.
 
+The next MacBook-only trial admits `TCNT` at GNVS offset `0x29` as
+one byte read during `_WAK(3)`. It logs the actual value and updates
+the RTC label for this access. The existing profile, ACPI NVS bounds,
+AML wake and cleanup checks, and both USB reports remain the
+qualification gates. Integration baseline is `origin/main` at
+`b062ba18` and this unit's open draft PR #570.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a

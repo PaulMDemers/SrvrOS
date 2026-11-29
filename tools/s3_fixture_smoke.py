@@ -120,7 +120,7 @@ def main():
                     plan = re.search(
                         r"^s3-rtc: .* tag_base=(0x[0-9a-f]+) post_tag_base=(0x[0-9a-f]+) "
                         r"wak_tag_base=(0x[0-9a-f]+) access_tag_base=(0x[0-9a-f]+) "
-                        r"gnvs_tag_base=(0x[0-9a-f]+) layout=pnot$", first, re.M)
+                        r"gnvs_tag_base=(0x[0-9a-f]+) layout=pnot-tcnt$", first, re.M)
                     assert plan and alarm_second(monitor) == (int(plan[1], 16) | 1)
                     print("s3-fixture: QMP observed suspended; triggering wake", flush=True)
                     (logs / "pci-suspended.json").write_text(json.dumps(monitor.call("query-pci"), indent=2) + "\n")
