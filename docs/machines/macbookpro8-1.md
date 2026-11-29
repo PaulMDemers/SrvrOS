@@ -1794,6 +1794,18 @@ ran the post-trial readback. The empty-slot baseline `dcb9f4754ac2454e`
 has both detect bits low with the stable bit also clear. Poll for two
 consecutive samples with both detect bits low to confirm removal.
 
+Retry `09ad60d4ebde8592` detected the card at boot and recorded one
+removal and one reinsertion. The raw present register changed from
+`0x1ff80001` to `0x1fff0001` on insertion. Both mount requests
+returned zero sectors, so the safe-eject and remount sequence remains
+unverified. Ubuntu did not enumerate the card before the one-shot
+even after a driver rebind and a PIO probe. The operator confirmed it
+was seated. After the trial, Ubuntu PIO readback matched the previous
+card listing and file hashes, and the SD exFAT check passed. Both USB
+reports verified and the offline USB allocation check passed for 347
+files. The next check needs to distinguish host power and reset from
+the first failed PIO command.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a
