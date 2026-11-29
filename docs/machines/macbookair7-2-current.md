@@ -1930,6 +1930,15 @@ staging permission before registering a persistent Broadwell owner. The
 second writable scanout still needs a same-boot range and retirement grant.
 Ubuntu stayed at 1% volume and no new one-shot was armed.
 
+The next Air7,2 PR 301 checkpoint starts at `851825162`. Integration main
+`fdfbf169` and Haswell PR 567 at `dfdfd2da` were reviewed. Scope is the
+console, graphics-syscall and presentation paths while a native driver holds
+the original display exclusion, and the proof needed to admit one exact
+writable second scanout extent. Bind private staging to the boot owner's
+current display token and the compositor PID. Keep inherited writes excluded
+and refuse hardware publication while the live range and retirement proof
+is missing. Qualify the joined path locally before arming a physical test.
+
 The guarded store passed all 188 Q35 transfer cases and all 32 takeover
 cases, including loss of the MMIO pin before the first store and during
 rollback. All 409 host transfer cases passed under ASan and UBSan. The host
