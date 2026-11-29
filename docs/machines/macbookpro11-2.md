@@ -1468,6 +1468,18 @@ both logs agreed on the trace and OUT result. Ubuntu returned, offline
 fsck was clean and all 734 pre-boot files matched. The private archive
 is `evidence-4a26dfed6724fd71`.
 
+The next comparisons start from `487812c9` with main inspected at
+`b062ba182`. Scope is the private Netgear DMA diagnostics, native xHCI
+fixture and saved-log decoder. First raise CR bits 0, 2 and 5 in that
+order, reading both pointers after each verified write. The first
+change identifies the transition in this order. For the queue
+preservation trial, set the final DMA and scheduler bits before H2C
+queue setup and keep them set through security setup. Both trials
+hold TX pause, keep MAC TX disabled, and submit the same 80-byte OUT
+at index 42 before FIFO and scan setup with four 32 KiB receives.
+Keep all three adapters on the hub. The preservation trial checks
+whether the original drained queue survives through submission.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
