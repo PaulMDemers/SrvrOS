@@ -83,7 +83,9 @@ class FlushAcknowledgements(unittest.TestCase):
 
     def test_driver_range_keeps_pci_hold_and_grants_no_authority(self):
         text = observe('pass')
-        preflight = bootstrap_result(text)['flush']['boot_page_preflight']['driver_range']
+        report = bootstrap_result(text)
+        self.assertTrue(report['range']['driver_guard_verified'])
+        preflight = report['flush']['boot_page_preflight']['driver_range']
         self.assertEqual(preflight['summary']['slot'], 16385)
         self.assertEqual(preflight['pte'], 0)
         self.assertTrue(preflight['empty_encoding'])
@@ -98,7 +100,10 @@ class FlushAcknowledgements(unittest.TestCase):
         self.assertTrue(reopened['matched'] and reopened['traffic_open'])
         self.assertEqual((reopened['pte'], reopened['engine_acks'], reopened['l3']), (0, 0, 0))
         self.assertFalse(reopened['write_authority'])
-        compared = bootstrap_result(observe('driver-reopen-pte', 1))['flush']['boot_page_preflight']['driver_range']['reopened']
+        drift = bootstrap_result(observe('driver-reopen-pte', 1))
+        self.assertTrue(drift['complete'])
+        self.assertFalse(drift['range']['driver_guard_verified'])
+        compared = drift['flush']['boot_page_preflight']['driver_range']['reopened']
         self.assertEqual(compared['pte'], 4096)
         self.assertFalse(compared['matched'])
         row = next(line for line in text.splitlines() if line.startswith('intel-driver-range-reopened:'))

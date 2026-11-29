@@ -1340,6 +1340,11 @@ must hold across requester reopening until the guard is returned. The bounded
 GGTT register sample remains read-only. A native bind still requires same-boot
 proof that prior GPU accesses have retired and that firmware and the display
 proxy remain excluded through rollback.
+The native diagnostic image at `f77d72b9` built successfully. VM release
+`54ab06c47436f8f6` saved to virtual USB and returned automatically and
+passed the missing workspace and both missing ACPI protocol cases. Version
+2 keeps virtual hardware classified as unsupported and requires matching
+pre-reopen and post-reopen PTE and plane samples for diagnostic completion.
 
 Release `7508b67b55c47747` returned to GRUB on the Air. The offline USB
 check passed and found zero new sessions. The same release failed to reach

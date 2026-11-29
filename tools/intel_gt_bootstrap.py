@@ -275,12 +275,19 @@ def bootstrap_result(text,*,native=False):
     if cold_rows and not (flush and stop):
         raise ValueError("Unexpected active panel RC6 observation")
     flush_proof=None
+    driver_range_verified = True
     if flush:
         from intel_gt_flush import boot_page_preflight_result, flush_result, pipe_writer_result
         flush_proof=flush_result(text,s,r,range_proof['summary'],primary_proof['summary'],retire,memory_proof['summary'],range_proof.get('widi_messages'))
         boot_page = boot_page_preflight_result(text,s,range_proof,primary_proof,flush_proof,timing['hardware_phase'])
         if boot_page is not None:
             flush_proof['boot_page_preflight'] = boot_page
+        guard = range_proof.get('scanout_backing_guard', {})
+        if guard.get('v') == 2:
+            driver_range = (boot_page or {}).get('driver_range', {})
+            driver_range_verified = bool(guard['closed'] and guard['driver_exclusions'] == 2 and
+                                         driver_range.get('reopened', {}).get('matched'))
+            range_proof['driver_guard_verified'] = driver_range_verified
         pipe_writer = pipe_writer_result(text,s,primary_proof,aux_proof,retire)
         if pipe_writer is not None:
             flush_proof['pipe_writer'] = pipe_writer
@@ -309,7 +316,7 @@ def bootstrap_result(text,*,native=False):
             flush_proof['park'] = park_result(text, cold, flush_proof.get('idle_change', {}), timing,
                                               bool(entry and entry['wake']['summary']['complete']), flush_proof)
     elif any(l.startswith(('intel-flush-','intel-l3-power:','intel-smi-guard:','intel-widi-','intel-slot-widi:','intel-slot-reopened:','intel-slot-queues:','intel-command-slots:','intel-boot-page-','intel-driver-range-')) for l in text.splitlines()):raise ValueError('Foreign GT flush receipt')
-    return dict(version=s['v'],diagnostic_seconds=seconds,timing=timing,diagnostic_complete=bool(diagnostic and native and complete and entry['native_complete']),maintain=maintain,admission=admission,cost=cost,owner_complete=owner_complete,complete=complete,native_complete=bool(not diagnostic and native and complete and entry['native_complete']),summary=s,
+    return dict(version=s['v'],diagnostic_seconds=seconds,timing=timing,diagnostic_complete=bool(diagnostic and native and complete and entry['native_complete'] and driver_range_verified),maintain=maintain,admission=admission,cost=cost,owner_complete=owner_complete,complete=complete,native_complete=bool(not diagnostic and native and complete and entry['native_complete']),summary=s,
                 binding=b,reset=r,retire=retire,fences=fences,controls=controls,pulses=pulses,pci=pci,display=display,entry=entry,post=post,
                 hardware_ownership=False,managed_pages=0,physical_tearfree=False,
                 scope='one original full-GT reset/fence restoration/new engine epoch; DMA/cache/all-reader authority unproved',**({'diagnostic_practical':True} if practical else {}),**({'diagnostic_memory':True,'memory':memory_proof} if memory else {}),**({'diagnostic_arena':True,'arena':arena_proof} if arena else {}),**({'diagnostic_context':True,'context':context_proof} if context else {}),**({'diagnostic_range':True,'range':range_proof} if range_check else {}),**({'diagnostic_primary':True,'primary':primary_proof} if primary else {}),**({'diagnostic_aux':True,'aux':aux_proof} if aux else {}),**({'diagnostic_flush':True,'flush':flush_proof} if flush else {}))

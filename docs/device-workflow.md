@@ -210,9 +210,11 @@ records the protected physical base, page count, command coverage, final
 return and any VMM refusal code. Version 2 also records exclusion of the
 slot 16385 aperture page and the reserved physical page containing its GGTT
 entry. The exclusions start before PCI inhibit and are verified through
-requester reopening and guard return. A noncontiguous tail or a competing
-CPU alias refuses admission before reset. GPU traffic and cache completion,
-including firmware and display-proxy exclusion, require device-side proof.
+requester reopening and guard return. A complete diagnostic requires the
+reopened PTE and live plane to match the held sample. A noncontiguous tail or
+a competing CPU alias refuses admission before reset. GPU traffic and cache
+completion require device-side proof, as does continued exclusion of firmware
+and the display proxy.
 
 The opt-in [private CPU context-image](intel-bdw-bcs-context.md) profile
 `intel-bcs-context-v46` selects a separate `--intel-bcs-context` image/recipe
