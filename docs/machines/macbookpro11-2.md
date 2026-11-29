@@ -1658,6 +1658,15 @@ independent EFI journal agreed, offline fsck was clean and all 744
 existing workspace files matched. The result and replay are in
 `evidence-a35241d1b02d8773`.
 
+The paired Netgear DHCP trace starts from `96498628` with main inspected
+at `b062ba18`. The open Air scanout and Pro8,1 lid work is independent.
+Scope is the Netgear protected IP diagnostic, its native xHCI fixture and
+station-filtered ASUS captures on the Demers2.4 interface and LAN bridge.
+Keep the preserved H2C queue, four 32 KiB receives and all three adapters
+on the hub. Verify the router taps with the same adapter under Ubuntu,
+then record whether the cold Discover and matching Offer cross each tap
+and whether SrvrOS delivers the Offer to DHCP before its poll limit.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
