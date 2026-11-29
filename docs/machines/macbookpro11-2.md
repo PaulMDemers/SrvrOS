@@ -1667,6 +1667,24 @@ on the hub. Verify the router taps with the same adapter under Ubuntu,
 then record whether the cold Discover and matching Offer cross each tap
 and whether SrvrOS delivers the Offer to DHCP before its poll limit.
 
+Candidate `29a9368835a47333` (`c61ce392`) adds the DHCP receive counts,
+rejection mask, polls and elapsed time to the saved Netgear diagnostic.
+The native xHCI fixture distinguished a successful Offer/ACK and HTTP 204
+from the no-Offer poll limit. Backlog recovery and a stalled OUT cleanup
+also passed. The exact image passed the GPT workspace and all four EFI
+journal modes. Installed recovery `74da74e0b57afbb8`, Ubuntu as default,
+and the EFI journal extent were verified. Before boot, 746 workspace files
+were recorded for comparison.
+
+The same Netgear adapter obtained a lease on Demers2.4 in Ubuntu while
+preserving its existing default route. Both router taps captured its DHCP
+exchange without drops, and the AP reported authorization and successful
+decryption. The paired cold run uses a four-hour window and filters by the
+Netgear DHCP client address. Logs save to the workspace and EFI journal,
+with the router captures retained independently for comparison after the
+automatic Ubuntu return. The local handoff is
+`build/bringup/pro112-rtl8822bu-dhcp-router/run.json`. Cold results are pending.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
