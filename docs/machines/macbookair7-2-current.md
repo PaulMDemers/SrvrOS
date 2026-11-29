@@ -1355,6 +1355,19 @@ read-only software loan. It requires the native framebuffer, VMM guard and
 live GGTT census. All GPU accesses in the trial are reads and the hardware
 ownership fields remain unset.
 
+Source `6eb3764b`, release `4b186ea749dbf2b0`, completed the read-only loan
+on the Air in session `session-00066161776a8406-00`. The full 1,048,576-entry
+sweep found zero outside aliases and matched all 1,536 selected entries on
+both reads. Pipe A advanced 43 frames with the original framebuffer pinned.
+The 732,919 µs lifetime rejected a competing reservation, retired all 2,048
+survey mappings and returned the loan. Both display-reader checks were clear.
+PCI AF read zero at both endpoints, the wireless-display strap stayed
+`0x20100042`, and the SMI count stayed 12. The diagnostic made zero GPU or
+candidate stores, saved to USB and returned automatically to Ubuntu at 1%
+volume. Offline integrity and the installed recovery payload verified.
+GPU drain and continuing firmware and display-proxy exclusion remain open
+before any pixel write or flip.
+
 Release `7508b67b55c47747` returned to GRUB on the Air. The offline USB
 check passed and found zero new sessions. The same release failed to reach
 SrvrOS in OVMF using this Air's installed Ubuntu shim and GRUB. The repaired
