@@ -125,6 +125,7 @@ def exercise_trackpad(command, temp, logs, release, log_volume):
 
 def exercise_desktop(command, temp, logs, release, log_volume, mode, keyboard_checklist, keyboard_exit, file_checklist,
                      keyboard_correction=False):
+    gesture_trial = mode == "topcase-gestures"
     saved_file = mode == "desktop-file"
     brightness = mode == "desktop-brightness"
     audio = mode == "desktop-audio"
@@ -138,6 +139,8 @@ def exercise_desktop(command, temp, logs, release, log_volume, mode, keyboard_ch
     serial.unlink(missing_ok=True)
     qmp = temp / "qmp.sock"
     command = [arg.replace("i8042=off", "i8042=on") for arg in command]
+    if gesture_trial:
+        command += ["-device", "virtio-mouse-pci,disable-legacy=on"]
     command += ["-qmp", f"unix:{qmp},server=on,wait=off", "-serial", f"file:{serial}"]
     geometry = r"deskd: geometry pid=\d+ window=\d+ frame=(\d+),(\d+),(\d+),(\d+)"
     zoom = r"deskd: zoom pid=\d+ maximized=1 frame=(\d+),(\d+),(\d+),(\d+)"
@@ -149,7 +152,9 @@ def exercise_desktop(command, temp, logs, release, log_volume, mode, keyboard_ch
                                f"srvros.ehci={mode} srvros.ehci-release={release} srvros.ehci-log-volume={log_volume}",
                                "deskd: display physical=1280x800 logical=1280x800 scale=1", "input: ps2_keyboard=yes ps2_mouse=yes"):
                     assert marker in first, marker
-                if mode == "topcase-desktop" or live_workspace:
+                if gesture_trial:
+                    assert "virtio: input=ready" in first
+                if mode in ("topcase-desktop", "topcase-gestures") or live_workspace:
                     saved = "saved" if live_workspace else "unverified"
                     for marker in (f"ehci-desktop-startup: release={release} phase=startup",
                                    "ehci-desktop-queue: phase=startup endpoint=0x0000000000000081",
@@ -257,8 +262,11 @@ def exercise_desktop(command, temp, logs, release, log_volume, mode, keyboard_ch
                 ui.call("screendump", {"filename": str(logs / "vm-screen.ppm")})
                 pointer = [24, 56]
 
-                def click(x, y):
+                def move(x, y):
                     ui.mouse(x - pointer[0], y - pointer[1]); pointer[:] = [x, y]
+
+                def click(x, y):
+                    move(x, y)
                     ui.mouse(0, 0, 1)
                     ui.mouse(0, 0, 0)
 
@@ -293,6 +301,19 @@ def exercise_desktop(command, temp, logs, release, log_volume, mode, keyboard_ch
                     x, y, width, _ = map(int, re.search(zoom, resized).groups())
                     click(x + width - 56, y + 20)
                     wait_for(serial, lambda s: "maximized=0 frame=" in s, vm, 15)
+                    if gesture_trial:
+                        move(original_x + 150, original_y + 170)
+                        for direction in ("down", "up"):
+                            for down in (True, False):
+                                ui.call("input-send-event", {"events": [{"type": "btn", "data": {
+                                    "button": f"wheel-{direction}", "down": down}}]})
+                            wait_for(serial, lambda s: f"ehci-gesture-ui: text-scroll direction={direction}" in s, vm, 10)
+                        move(original_x + 175, original_y + 22)
+                        for dx, dy in ((110, 75), (-110, -75)):
+                            ui.mouse(0, 0, 1)
+                            move(pointer[0] + dx, pointer[1] + dy)
+                            ui.mouse(0, 0, 0)
+                        wait_for(serial, lambda s: "ehci-gesture-ui: text-drag completed=2" in s, vm, 10)
                     if saved_file:
                         seed = len(file_checklist)
                         wait_for(serial, lambda s: f"file-result role=text op=1 status=0 bytes={seed}" in s, vm, 15)
@@ -341,10 +362,12 @@ def exercise_desktop(command, temp, logs, release, log_volume, mode, keyboard_ch
                     assert "ehci-desktop-file: report=saved flash-retirement=safe" in final
                 else:
                     assert "ehci-log: captured flash controller absent" in final
-                if mode == "topcase-desktop":
+                if mode in ("topcase-desktop", "topcase-gestures"):
                     assert "ehci-desktop-queue: phase=final endpoint=0x0000000000000081" in final
                     assert "ehci-desktop-queue: phase=final endpoint=0x0000000000000083" in final
                     assert final.count("ehci-log: captured flash controller absent") == 2
+                if gesture_trial and not keyboard_exit:
+                    assert "ehci-gesture-ui: scroll_directions=3 drags=2" in final
                 if keyboard_exit:
                     assert "ehci-desktop-ui: keyboard-exit=1" in final
                 assert not has_fatal_exception(final)
@@ -521,7 +544,8 @@ def main():
     desktop_wifi = version.startswith(boot.EHCI_DESKTOP_WIFI_VERSIONS)
     desktop_ethernet = wired_start or version.startswith(boot.EHCI_DESKTOP_ETHERNET_VERSION)
     file_checklist = boot.EHCI_DESKTOP_FILE_V4_CHECKLIST if version.startswith(boot.EHCI_DESKTOP_FILE_V4_VERSION) else boot.EHCI_DESKTOP_FILE_CHECKLIST
-    desktop_trace = version.startswith(boot.EHCI_DESKTOP_VERSION)
+    gesture_trial = version.startswith(boot.EHCI_DESKTOP_GESTURE_VERSION)
+    desktop_trace = gesture_trial or version.startswith(boot.EHCI_DESKTOP_VERSION)
     keyboard_checklist = desktop_trace or brightness or audio or version.startswith(boot.EHCI_DESKTOP_V2_VERSION)
     if args.keyboard_correction and not keyboard_checklist:
         parser.error("keyboard correction needs a desktop typing checklist")
@@ -541,7 +565,7 @@ def main():
             "desktop-wifi-startup" if wifi_startup else "desktop-wifi-range" if wifi_range else "desktop-wifi-gap" if wifi_gap else "desktop-wifi-loss" if wifi_loss else "desktop-wifi" if desktop_wifi else "desktop-ethernet" if desktop_ethernet else "desktop-battery" if battery else
             "desktop-telemetry" if telemetry else "desktop-audio" if audio else
             "desktop-brightness" if brightness else "desktop-file" if desktop_file
-            else "topcase-desktop" if desktop_trace else "trackpad-desktop" if desktop_match else
+            else "topcase-gestures" if gesture_trial else "topcase-desktop" if desktop_trace else "trackpad-desktop" if desktop_match else
             "trackpad-trial" if log_match else boot.EHCI_TRIAL_MODES[version])
     logs = boot.ROOT / "build/review" / f"macbookpro8-1-ehci-trial-{release}"
     if args.keyboard_exit:
@@ -654,6 +678,9 @@ menuentry 'Ubuntu return fixture' --id ubuntu {
                 result["keyboard_correction_verified"] = True
         if desktop_trace:
             result.update(startup_checkpoint="attempted", final_report="attempted", keyboard_exit=args.keyboard_exit)
+        if gesture_trial:
+            result.update(gesture_ui_verified=not args.keyboard_exit,
+                          vm_mouse="virtio" if not args.keyboard_exit else "unused")
         if desktop_file:
             result.update(startup_checkpoint="verified", final_report="verified", keyboard_exit=args.keyboard_exit,
                           vm_keyboard="PS/2", file_roundtrip="unmodified" if args.keyboard_exit else "verified")

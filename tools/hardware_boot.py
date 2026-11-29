@@ -69,10 +69,11 @@ EHCI_DESKTOP_WIFI_LOSS_VERSION = "ram-usb-v15-macbookpro8-1-ehci-desktop"
 EHCI_DESKTOP_WIFI_GAP_VERSION = "ram-usb-v16-macbookpro8-1-ehci-desktop"
 EHCI_DESKTOP_WIFI_RANGE_VERSION = "ram-usb-v17-macbookpro8-1-ehci-desktop"
 EHCI_DESKTOP_WIFI_STARTUP_VERSION = "ram-usb-v18-macbookpro8-1-ehci-desktop"
+EHCI_DESKTOP_GESTURE_VERSION = "ram-usb-v19-macbookpro8-1-ehci-desktop"
 EHCI_DESKTOP_WIFI_VERSIONS = (EHCI_DESKTOP_WIFI_VERSION, EHCI_DESKTOP_WIFI_LOSS_VERSION,
                              EHCI_DESKTOP_WIFI_GAP_VERSION, EHCI_DESKTOP_WIFI_RANGE_VERSION, EHCI_DESKTOP_WIFI_STARTUP_VERSION)
 EHCI_BCM4331_PRIVATE = (EHCI_BCM4331_DHCP, EHCI_BCM4331_RECONNECT, *EHCI_DESKTOP_WIFI_VERSIONS)
-EHCI_DESKTOP_RE = re.compile(r"ram-usb-v(?:[1-9]|1[0-8])-macbookpro8-1-ehci-desktop-log-([0-9a-f]{8})(?:-run-[0-9a-f]{16})?")
+EHCI_DESKTOP_RE = re.compile(r"ram-usb-v(?:[1-9]|1[0-9])-macbookpro8-1-ehci-desktop-log-([0-9a-f]{8})(?:-run-[0-9a-f]{16})?")
 EHCI_DESKTOP_FILES = ("fat/bin/deskd", "fat/bin/desktools", "fat/bin/deskclient", "fat/bin/deskfs",
                       "fat/share/Trackpad trial.txt")
 EHCI_DESKTOP_ETHERNET_FILES = (*EHCI_DESKTOP_FILES[:-1], "fat/share/Ethernet trial.txt")
@@ -211,6 +212,26 @@ If the pointer fails, press Control+Alt+Escape to finish the trial.
 If neither input works, wait 90 seconds for the automatic exit.
 Leave the flash drive connected for the reports and restart.
 """
+EHCI_DESKTOP_GESTURE_CHECKLIST = b"""Built-in trackpad scroll and drag
+
+Point inside this Text page. Slide two fingers down, then up.
+Check that the page moves both ways while the pointer stays put.
+Scroll down far enough to see the numbered rows, then back here.
+
+Press and hold on the title bar with one finger. Move it, then release.
+Repeat: press and hold with one finger, then add a second finger to steer.
+Hold the first finger still and keep it pressed until the window moves.
+Lift the steering finger and release the click. The window should stop.
+
+Press Control+F, type Ehci-42, then press Escape.
+Click maximize, lift, then click again to restore Text.
+Click SrvrOS at the top left and choose Return to console.
+
+If the pointer fails, press Control+Alt+Escape or wait for automatic exit.
+Leave the flash drive attached until Ubuntu returns.
+
+Scroll target
+""" + b"".join(f"Scroll row {row:02d}\n".encode() for row in range(1, 49))
 EHCI_LID_DESKTOP_CHECKLIST = b"""MacBook desktop lid trial
 
 When this checklist is visible, close the lid. Keep AC and USB attached.
@@ -844,6 +865,8 @@ def limine_config(release, version=CONFIG_VERSION, *, legacy_wifi_calibration=Fa
     elif logfile := EHCI_DESKTOP_RE.fullmatch(version):
         if wired_start := ehci_desktop_wired_start(version):
             mode = f"desktop-ethernet-{wired_start}"
+        elif version.startswith(EHCI_DESKTOP_GESTURE_VERSION):
+            mode = "topcase-gestures"
         elif version.startswith(EHCI_DESKTOP_WIFI_STARTUP_VERSION):
             mode = "desktop-wifi-startup"
         elif version.startswith(EHCI_DESKTOP_WIFI_RANGE_VERSION):
@@ -1037,6 +1060,8 @@ def verify(directory, expected_release=None):
                 checklist = EHCI_DESKTOP_FILE_CHECKLIST
             elif version.startswith(EHCI_DESKTOP_FILE_V4_VERSION):
                 checklist = EHCI_DESKTOP_FILE_V4_CHECKLIST
+            elif version.startswith(EHCI_DESKTOP_GESTURE_VERSION):
+                checklist = EHCI_DESKTOP_GESTURE_CHECKLIST
             elif version.startswith(EHCI_DESKTOP_VERSION):
                 checklist = EHCI_DESKTOP_CHECKLIST
             elif version.startswith(EHCI_DESKTOP_V2_VERSION):
@@ -1521,7 +1546,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
             EHCI_DESKTOP_TELEMETRY_VERSION if ehci_desktop_telemetry else
             EHCI_DESKTOP_AUDIO_VERSION if ehci_desktop_audio else
             EHCI_DESKTOP_BRIGHTNESS_VERSION if ehci_desktop_brightness else
-            EHCI_DESKTOP_FILE_VERSION if ehci_desktop_file else EHCI_DESKTOP_VERSION)
+            EHCI_DESKTOP_FILE_VERSION if ehci_desktop_file else EHCI_DESKTOP_GESTURE_VERSION)
         version = f"{profile}-log-{ehci_desktop_volume}"
         if ehci_desktop_run is not None:
             version += f"-run-{ehci_desktop_run}"
@@ -1575,7 +1600,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
                         EHCI_DESKTOP_ETHERNET_CHECKLIST if ehci_desktop_ethernet else
                         EHCI_DESKTOP_AUDIO_CHECKLIST if ehci_desktop_audio else
                         EHCI_DESKTOP_BRIGHTNESS_CHECKLIST if ehci_desktop_brightness else
-                        EHCI_DESKTOP_FILE_CHECKLIST if ehci_desktop_file else EHCI_DESKTOP_CHECKLIST)
+                        EHCI_DESKTOP_FILE_CHECKLIST if ehci_desktop_file else EHCI_DESKTOP_GESTURE_CHECKLIST)
                     opens_system = ehci_desktop_telemetry or ehci_desktop_battery
                     files = EHCI_DESKTOP_WIFI_FILES if ehci_desktop_wifi else EHCI_DESKTOP_ETHERNET_FILES if ehci_desktop_ethernet else (
                         EHCI_DESKTOP_FILES[:-1] if opens_system else EHCI_DESKTOP_FILES)

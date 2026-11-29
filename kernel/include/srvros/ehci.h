@@ -22,6 +22,7 @@ bool ehci_boot_trackpad_trial(const char *release, const char *log_volume);
 bool ehci_desktop_trackpad_start(bool trace);
 bool ehci_desktop_trackpad_stop(void);
 bool ehci_desktop_trackpad_verified(void);
+bool ehci_desktop_trackpad_gestures_verified(void);
 bool ehci_desktop_trackpad_save(const char *release, const char *volume);
 void ehci_desktop_trackpad_print_trace(const char *phase);
 bool ehci_desktop_trackpad_checkpoint(const char *release, const char *volume);

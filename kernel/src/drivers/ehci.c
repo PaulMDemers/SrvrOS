@@ -325,6 +325,7 @@ static struct ehci_desktop_trackpad {
     uint16_t memory_command;
     enum ehci_monitor_state state;
     unsigned completions, reports, ignored, malformed, motion, presses, releases;
+    unsigned scroll, held_motion, steered_motion, drag_rebases, pointer_cancels;
     unsigned keyboard_reports, keyboard_invalid, keyboard_presses, keyboard_releases;
     unsigned legacy_reports, mode_attempts;
     bool trace;

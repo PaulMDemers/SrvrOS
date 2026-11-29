@@ -1454,7 +1454,7 @@ static void ehci_desktop_lid_trial(const char *release, const char *volume) {
 }
 
 static void ehci_desktop_trial(const char *release, const char *volume, bool trackpad_ready, bool timer_running,
-    bool trace) {
+    bool trace, bool gestures) {
     boot_set_framebuffer_quiet(false);
     bool checkpoint_saved = false;
     if (trace) {
@@ -1466,9 +1466,10 @@ static void ehci_desktop_trial(const char *release, const char *volume, bool tra
     console_printf("ehci-desktop: opening desktop release=%s\n", release);
     console_sync();
     bool desktop_passed = timer_running && process_run_elf_args("/fat/bin/deskd",
-        trace ? "--ehci-topcase-trial" : "--ehci-trackpad-trial");
+        gestures ? "--ehci-gesture-trial" : trace ? "--ehci-topcase-trial" : "--ehci-trackpad-trial");
     bool retired = ehci_desktop_trackpad_stop();
     bool passed = trackpad_ready && desktop_passed && retired && ehci_desktop_trackpad_verified();
+    if (gestures) passed = passed && ehci_desktop_trackpad_gestures_verified();
     console_printf("ehci-desktop: release=%s result=%s desktop=%s retirement=%s\n", release,
         passed ? "PASS" : "INCOMPLETE", desktop_passed ? "passed" : "unverified", retired ? "safe" : "unverified");
     console_write("Saving desktop trial to the USB workspace...\n");
@@ -1725,7 +1726,9 @@ void kmain(void) {
         ehci_battery_trial ? "desktop-battery" : ehci_telemetry_trial ? "desktop-telemetry" :
         ehci_audio_trial ? "desktop-audio" : ehci_brightness_trial ? "desktop-brightness" :
         ehci_file_trial ? "desktop-file" : NULL;
-    bool ehci_desktop_trace = ehci_workspace_mode || cmdline_has_token(cmdline, "srvros.ehci=topcase-desktop");
+    bool ehci_desktop_gestures = cmdline_has_token(cmdline, "srvros.ehci=topcase-gestures");
+    bool ehci_desktop_trace = ehci_workspace_mode || ehci_desktop_gestures ||
+        cmdline_has_token(cmdline, "srvros.ehci=topcase-desktop");
     bool ehci_trackpad_desktop_trial = ehci_desktop_trace || cmdline_has_token(cmdline, "srvros.ehci=trackpad-desktop");
     bool ehci_desktop_input = ehci_trackpad_desktop_trial || cmdline_has_token(cmdline, "srvros.ehci=trackpad");
     const char *ehci_trial_mode = ehci_trackpad_trial ? "trackpad-trial" :
@@ -1756,7 +1759,8 @@ void kmain(void) {
         halt_forever();
     }
     if (ehci_trackpad_desktop_trial && (!ehci_trial_release(cmdline, trial_release,
-            ehci_workspace_mode ? ehci_workspace_mode : ehci_desktop_trace ? "topcase-desktop" : "trackpad-desktop", ehci_log_volume) ||
+            ehci_workspace_mode ? ehci_workspace_mode : ehci_desktop_gestures ? "topcase-gestures" :
+            ehci_desktop_trace ? "topcase-desktop" : "trackpad-desktop", ehci_log_volume) ||
             !ehci_log_volume[0])) {
         console_write("ehci-desktop: invalid boot profile\n");
         halt_forever();
@@ -2008,9 +2012,10 @@ void kmain(void) {
         startup_checkpoint(1,0);
     }
     bool virtio_baseline=cmdline_has_token(cmdline,"srvros.virtio=on");
-    if(virtio_baseline) {
+    /* The gesture rehearsal needs a wheel-capable pointer on QEMU. */
+    if(virtio_baseline || (ehci_desktop_gestures && !display_profile_is_pro81())) {
         bool input=virtio_input_init();
-        bool rng=virtio_rng_init();
+        bool rng=virtio_baseline && virtio_rng_init();
         console_printf("virtio: input=%s rng=%s\n",input?"ready":"unavailable",rng?"ready":"unavailable");
         if((input || rng) && !scheduler_spawn_io_service("virtio-input",virtio_service,0,virtio_service_ready)) {
             console_write("virtio: input/rng worker failed\n");
@@ -2247,7 +2252,8 @@ void kmain(void) {
             ehci_telemetry_trial?EHCI_WORKSPACE_TELEMETRY:ehci_audio_trial?EHCI_WORKSPACE_AUDIO:
             ehci_brightness_trial?EHCI_WORKSPACE_BRIGHTNESS:EHCI_WORKSPACE_FILE, wired_trial);
     if (ehci_trackpad_desktop_trial)
-        ehci_desktop_trial(trial_release, ehci_log_volume, ehci_trackpad_ready, timer_running, ehci_desktop_trace);
+        ehci_desktop_trial(trial_release, ehci_log_volume, ehci_trackpad_ready, timer_running,
+            ehci_desktop_trace, ehci_desktop_gestures);
     if (auth_mode == LOCAL_AUTH_SIGNIN) {
         boot_set_framebuffer_quiet(false);
         console_clear();

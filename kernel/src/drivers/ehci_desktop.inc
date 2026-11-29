@@ -41,14 +41,23 @@ static void desktop_trackpad_pointer(struct trackpad_pointer *pointer, const str
     unsigned speed, options;
     mouse_trackpad_get_settings(&speed, &options);
     uint8_t previous = pointer->buttons;
-    if (!trackpad_pointer_configured(pointer, frame, false, false, timer_monotonic_us(), speed, options, &motion))
+    bool changed = trackpad_pointer_timed(pointer, frame, true, false, timer_monotonic_us(),
+        speed, (options & SRV_POINTER_ACCELERATION) != 0, false, &motion);
+    desktop_trackpad.drag_rebases += motion.drag_rebased;
+    if (!changed)
         return;
     if (previous && motion.palm_suppressed) {
         mouse_cancel_trackpad();
+        desktop_trackpad.pointer_cancels++;
         return;
     }
-    mouse_inject_trackpad(motion.dx, motion.dy, motion.buttons);
-    desktop_trackpad.motion += motion.dx != 0 || motion.dy != 0;
+    mouse_inject_trackpad_scroll(motion.dx, motion.dy, motion.wheel_x, motion.wheel_y, motion.buttons);
+    bool moving = motion.dx != 0 || motion.dy != 0;
+    bool held = moving && (previous & motion.buttons & 1u);
+    desktop_trackpad.motion += moving;
+    desktop_trackpad.held_motion += held;
+    desktop_trackpad.steered_motion += held && motion.two_finger_drag;
+    desktop_trackpad.scroll += motion.wheel_x != 0 || motion.wheel_y != 0;
     if (motion.buttons != previous) {
         if (motion.buttons & 1u) desktop_trackpad.presses++;
         else if (previous & 1u) desktop_trackpad.releases++;
@@ -469,6 +478,10 @@ bool ehci_desktop_trackpad_stop(void) {
     console_printf("ehci-desktop-keyboard: reports=%u invalid=%u presses=%u releases=%u\n",
         (uint64_t)desktop_trackpad.keyboard_reports, (uint64_t)desktop_trackpad.keyboard_invalid,
         (uint64_t)desktop_trackpad.keyboard_presses, (uint64_t)desktop_trackpad.keyboard_releases);
+    console_printf("ehci-desktop-gestures: scroll=%u held_motion=%u steered_motion=%u rebases=%u cancels=%u\n",
+        (uint64_t)desktop_trackpad.scroll, (uint64_t)desktop_trackpad.held_motion,
+        (uint64_t)desktop_trackpad.steered_motion, (uint64_t)desktop_trackpad.drag_rebases,
+        (uint64_t)desktop_trackpad.pointer_cancels);
     print_desktop_frame_samples();
     return state == EHCI_MONITOR_RELEASED;
 }
@@ -477,4 +490,9 @@ bool ehci_desktop_trackpad_verified(void) {
     return desktop_trackpad_state(NULL) == EHCI_MONITOR_RELEASED && !desktop_trackpad.failure &&
         !desktop_trackpad.malformed && desktop_trackpad.motion && desktop_trackpad.presses && desktop_trackpad.releases &&
         !desktop_trackpad.keyboard_invalid && desktop_trackpad.keyboard_presses && desktop_trackpad.keyboard_releases;
+}
+
+bool ehci_desktop_trackpad_gestures_verified(void) {
+    return desktop_trackpad_state(NULL) == EHCI_MONITOR_RELEASED &&
+        desktop_trackpad.scroll && desktop_trackpad.steered_motion;
 }

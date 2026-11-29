@@ -1413,6 +1413,13 @@ the final match. Both native flash files matched their archives. The
 allocation check passed for 299 files with zero errors. Ubuntu returned
 with the original RTC alarm and verified known-good boot entry.
 
+The next input pass starts from `ff941dfc` on `main`. It covers the
+MacBookPro8,1 EHCI trackpad event path and an attended Text checklist
+for two-finger scrolling and held-click window dragging. The EHCI path
+currently uses legacy pointing mode and omits wheel events. The change
+uses the existing gesture policy and mouse queue. PR #567 also touches
+the compositor for Air6,1 presentation.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a
@@ -2423,7 +2430,7 @@ Offline allocation passed for 143 files with zero writes.
 | --- | --- | --- |
 | Native boot and display | Console and the 1280 × 800 desktop verified on the internal panel | Retain desktop boot coverage during later trials |
 | Keyboard | Built-in monitor commands and desktop typing verified, including integration release `7cf2eafd5fb1972a` | Retain keyboard coverage during further topcase work |
-| Trackpad | Revised normal-mode polling passed motion, clicks and strict transport checks on four consecutive warm boots. Motion and clicks also passed on integration release `7cf2eafd5fb1972a` | Capture a persistent eight-byte stream if it recurs |
+| Trackpad | Revised normal-mode polling passed motion, clicks and strict transport checks on four consecutive warm boots. Motion and clicks also passed on integration release `7cf2eafd5fb1972a`. The operator reports that two-finger scrolling does not work and click-and-drag is intermittent | Retest scrolling and held-click dragging in Text. Capture a persistent eight-byte stream if it recurs |
 | USB workspace | Live desktop Text save and reopen and both report files verified, including on integration release `7cf2eafd5fb1972a` | Qualify longer desktop file activity in a separate trial |
 | Brightness | Internal panel adjustment and restoration verified on `4befbb5325d5ed2f` | Retain the explicit brightness trial |
 | Audio | Built-in right speaker and stream teardown verified on `024a87e1e8d4bf42`. This unit has a broken left speaker | Qualify audible left-channel output with working hardware |
