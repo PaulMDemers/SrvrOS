@@ -35,7 +35,7 @@ enum bu_firmware_fault {
 
 #ifdef SRVROS_RTL8188CU_IP_TEST
 static bool bu_station_ip_fixture,bu_station_ip_no_offer,bu_station_ip_stall,bu_station_ip_backlog;
-static bool bu_station_ip_no_arp;
+static bool bu_station_ip_no_arp,bu_station_ip_auth_no_reply;
 enum { BU_TEST_RX_LIMIT_NOISE=45, BU_TEST_RX_LINK_STOP_NOISE=115, BU_TEST_RX_WRAP_NOISE=117 };
 static unsigned bu_station_ip_rx_noise;
 static void bu_test_ip_tx(const uint8_t *,size_t);
@@ -63,6 +63,7 @@ static struct {
     unsigned station_posts,eapol_stop,auth_device_logs,auth_stop_logs;
     bool backlog_injected;
     bool leave_rx_injected;
+    struct bu_auth_trace auth_trace;
     enum bu_station_cut cut;
     unsigned cut_logs;
     unsigned trace_logs,trace_reads;
@@ -303,6 +304,7 @@ static void bu_model_h2c(struct xhci_device *d) {
 }
 
 static void bu_model_out_log(const char *fmt) {
+    if(strstr(fmt,"rtl8822bu-auth-report:"))bu_model.auth_trace=bu_rx_owner->station->auth_trace;
     if(strstr(fmt,"rtl8822bu-h2c-drain:"))bu_model.startup_drained=true;
     if(strstr(fmt,"rtl8822bu-h2c-trace:")) {
         assert(bu_model.trace_logs<bu_model_trace_count() && bu_model.trace_reads==2*(bu_model.trace_logs+1));
@@ -748,6 +750,18 @@ static size_t bu_model_air_frame(uint8_t *row,unsigned kind) {
     return (24+length+7u)&~7u;
 }
 
+static size_t bu_model_auth_report(uint8_t *row,bool extended,unsigned tag,unsigned status,bool short_report) {
+    unsigned length=short_report?3u:extended?12u:9u;
+    memset(row,0,40);
+    row[0]=length;
+    row[11]=0x10; /* C2H bit in RX descriptor word 2. */
+    row[24]=extended?0xff:0x03;
+    if(extended)row[26]=0x0f;
+    row[24+(extended?10:8)]=tag;
+    row[24+(extended?11:2)]=status;
+    return (24+length+7u)&~7u;
+}
+
 static unsigned bu_model_rx_ordinal(void) {
     uint64_t offset=(bu_model.rx_cursor&~1ull)-(bu_model.rx_ring&~1ull);
     return bu_model.rx_links*BU_RX_RING_TDS+(unsigned)(offset/16);
@@ -782,7 +796,21 @@ static void bu_model_station_receive(unsigned kind,unsigned ahead) {
         /* A C2H record must never be treated as the AP's Auth reply. */
         data[11]=0x10;
         data[24+28]=13;
-        actual+=bu_model_air_frame(data+actual,kind);
+        bool missing=false;
+#ifdef SRVROS_RTL8188CU_IP_TEST
+        missing=bu_station_ip_auth_no_reply;
+#endif
+        actual+=bu_model_auth_report(data+actual,false,8,0,false);
+        actual+=bu_model_auth_report(data+actual,false,4,0,true);
+        actual+=bu_model_auth_report(data+actual,missing,4,missing?0x40:0,false);
+        uint8_t *reply=data+actual;
+        actual+=bu_model_air_frame(reply,kind);
+        if(missing) {
+            reply[1]|=0x40; /* Correct addresses, failed FCS. */
+            reply=data+actual;
+            actual+=bu_model_air_frame(reply,kind);
+            reply[28]^=1; /* Valid envelope for a different station. */
+        }
     }
     /* The AP can deliver the association reply and M1 in one USB completion. */
     if(kind==2)actual+=bu_model_air_frame(data+actual,3);
@@ -1034,7 +1062,7 @@ static void test_rtl8822bu_firmware(const char *path,const char *phy_path,bool p
 #ifdef SRVROS_RTL8188CU_IP_TEST
             if(fault==BU_STA_IP) {
                 bu_model.cut=BU_STATION_IP;
-                station_ok=!bu_station_ip_no_offer && !bu_station_ip_stall && !bu_station_ip_no_arp;
+                station_ok=!bu_station_ip_no_offer && !bu_station_ip_stall && !bu_station_ip_no_arp && !bu_station_ip_auth_no_reply;
             }
 #endif
             credential[52]=bu_model.cut;
@@ -1045,7 +1073,7 @@ static void test_rtl8822bu_firmware(const char *path,const char *phy_path,bool p
             if(fault==BU_STA_IP) {
                 assert(bu_model.rx_stops==1 && bu_model.eapol_stop==1 && bu_model.stop==1 &&
                     bu_model.rf_grant==0xdf03 && !bu_model_read(BU_CR,1));
-                assert(bu_model.station_posts==(bu_station_ip_stall?4u:5u));
+                assert(bu_model.station_posts==(bu_station_ip_auth_no_reply?1u:bu_station_ip_stall?4u:5u));
                 test_console_printf_hook=NULL;
                 return;
             }

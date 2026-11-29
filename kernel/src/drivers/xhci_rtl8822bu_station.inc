@@ -1,9 +1,35 @@
-/* One-shot Demers2.4 station exchange. This path never opens an IP port. */
+/* One-shot Demers2.4 station exchange and optional bounded IP probe. */
 enum {
     BU_STA_MAC=0x610, BU_STA_BSSID=0x618,
     BU_STA_GRANTS=0xff00, BU_STA_WLAN_GRANT=0x7700, BU_STA_RX_US=300000,
-    BU_STA_GENERATION=1,
+    BU_STA_GENERATION=1, BU_STA_AUTH_TAG=0x04,
 };
+
+/* rtw88 CCX reports in a USB RX aggregate have a two-byte C2H header.
+ * Legacy ID 0x03 and extended ID 0xff/subcommand 0x0f carry the tag and
+ * status at different payload offsets. Firmware reports are observational. */
+static void bu_station_auth_report(struct bu_auth_trace *trace,const uint8_t *data,size_t size) {
+    unsigned format,tag_at,status_at;
+    if(data[0]==0x03) {
+        format=1;tag_at=8;status_at=2;
+    } else if(data[0]==0xff && size>=3 && data[2]==0x0f) {
+        format=2;tag_at=10;status_at=11;
+    } else return;
+    if(size<=tag_at || size<=status_at) {
+        trace->report_short++;
+        return;
+    }
+    if((data[tag_at]&0xfc)!=BU_STA_AUTH_TAG) {
+        trace->report_other++;
+        return;
+    }
+    unsigned status=data[status_at]&0xc0;
+    if(!trace->report_matches) {
+        trace->report_format=format;
+        trace->report_status=status;
+    } else if(status!=trace->report_status)trace->report_conflicts++;
+    trace->report_matches++;
+}
 
 static bool bu_station_out_average(const struct xhci_device *d,const char *phase) {
     uint32_t average=context_read32(d->output_context,BU_OUT_DCI,4)&0xffffu;
@@ -219,7 +245,7 @@ static bool bu_station_send(struct bu_upload *up,struct bu_rx *rx,enum rtl_cu_st
     if(type==RTL_CU_AUTH) {
         /* Request the same report as Linux's first Auth in the USB capture. */
         tx[10]=1u<<3; /* SPE_RPT, word 2 bit 19. */
-        tx[24]=0x04; /* Captured SW_DEFINE tag for this one-shot request. */
+        tx[24]=BU_STA_AUTH_TAG; /* Captured SW_DEFINE tag for this one-shot request. */
     }
     if(key) {
         tx[36]=(uint8_t)(sta->sequence<<4);
@@ -232,6 +258,7 @@ static bool bu_station_send(struct bu_upload *up,struct bu_rx *rx,enum rtl_cu_st
     rtl_cu_erase(frame,sizeof frame);
     unsigned depth=rx->posted-rx->completed;
     uint64_t control_gap=type==RTL_CU_AUTH?timer_monotonic_us()-sta->control_return_us:0;
+    if(type==RTL_CU_AUTH)sta->auth_trace.rx_before=rx->completed;
     bool sent=bu_post_out(up,ep,(unsigned)(length+BU_DESC_BYTES),true,"station");
     if(type==RTL_CU_AUTH)console_printf("rtl8822bu-auth-timing: control_to_auth_us=%u rx_pending=%u\n",
         control_gap,(uint64_t)depth);
@@ -250,6 +277,7 @@ static bool bu_station_send(struct bu_upload *up,struct bu_rx *rx,enum rtl_cu_st
 
 /* The current completion stays owned while a returned MPDU is in use. */
 static bool bu_station_next_frame(struct bu_rx *rx,const uint8_t **mpdu,size_t *size) {
+    struct bu_auth_trace *auth=&rx->station->auth_trace;
     __atomic_thread_fence(__ATOMIC_ACQUIRE);
     while(rx->consumed<rx->completed) {
         unsigned slot=rx->consumed%rx->slots;
@@ -259,9 +287,24 @@ static bool bu_station_next_frame(struct bu_rx *rx,const uint8_t **mpdu,size_t *
             const uint8_t *row=data+rx->frame_offset;
             uint32_t desc=rtl_cu_le32(row),meta=rtl_cu_le32(row+8);
             size_t prefix=24+8*((desc>>16)&15)+((desc>>24)&3),length=desc&0x3fff;
-            if(!length || prefix+length>actual-rx->frame_offset)break;
+            if(!length || prefix+length>actual-rx->frame_offset) {
+                if(auth->waiting)auth->bad_length++;
+                break;
+            }
             rx->frame_offset+=(prefix+length+7u)&~7u;
-            if((meta&(1u<<28)) || (desc&0xc000) || length<=4)continue;
+            if(auth->waiting) {
+                auth->records++;
+                auth->crc+=(desc&0x4000)!=0;
+                auth->icv+=(desc&0x8000)!=0;
+                auth->c2h+=(meta&(1u<<28))!=0;
+            }
+            if(desc&0xc000)continue;
+            if(meta&(1u<<28)) {
+                if(auth->usb)bu_station_auth_report(auth,row+prefix,length);
+                continue;
+            }
+            if(length<=4)continue;
+            if(auth->waiting && (row[prefix]&0xfc)==0xb0)auth->subtype++;
             *mpdu=row+prefix;
             *size=length-4;
             return true;
@@ -286,6 +329,10 @@ static bool bu_station_wait(struct bu_rx *rx,enum rtl_cu_station_tx wanted) {
         while(bu_station_next_frame(rx,&frame,&size)) {
             if(wanted==RTL_CU_AUTH || wanted==RTL_CU_ASSOC) {
                 enum rtl_cu_station_reply match=rtl_cu_station_reply(&sta->peer,wanted,frame,size,&sta->reply);
+                if(wanted==RTL_CU_AUTH && match!=RTL_CU_REPLY_OTHER) {
+                    sta->auth_trace.reply=match;
+                    sta->auth_trace.reply_status=sta->reply.status;
+                }
                 if(match!=RTL_CU_REPLY_OTHER)return match==RTL_CU_REPLY_OK;
             } else {
                 const uint8_t *eapol;
@@ -340,7 +387,16 @@ static const char *bu_station_exchange(struct bu_upload *up,struct bu_rx *rx) {
     rtl_cu_erase(nonce,sizeof nonce);
     bool ip_ok=sta->cut!=BU_STATION_IP;
     if(fresh && !bu_station_radio(up,rx)) {
-        sta->auth=bu_station_send(up,rx,RTL_CU_AUTH,NULL,0) && bu_station_wait(rx,RTL_CU_AUTH);
+        struct bu_auth_trace *trace=&sta->auth_trace;
+        trace->usb=bu_station_send(up,rx,RTL_CU_AUTH,NULL,0);
+        if(trace->usb) {
+            uint64_t start=timer_monotonic_us();
+            trace->waiting=true;
+            sta->auth=bu_station_wait(rx,RTL_CU_AUTH);
+            trace->waiting=false;
+            trace->elapsed_us=timer_monotonic_us()-start;
+            trace->rx_completed=rx->completed-trace->rx_before;
+        }
         sta->assoc=sta->auth && bu_station_send(up,rx,RTL_CU_ASSOC,NULL,0) && bu_station_wait(rx,RTL_CU_ASSOC);
         sta->m1=sta->assoc && bu_update(up->device,BU_CR+2,1,3,2) && bu_station_wait(rx,RTL_CU_M2);
         sta->m2=sta->m1 && bu_station_key_tx(up,rx,RTL_CU_M2);
@@ -355,6 +411,15 @@ static const char *bu_station_exchange(struct bu_upload *up,struct bu_rx *rx) {
         (wpa2_ccmp_retire(&sta->keys,BU_STA_GENERATION) && wpa2_ccmp_erased(&sta->keys,BU_STA_GENERATION));
     if(sta->handshake.phase!=WPA2_HS_EMPTY)
         sta->keys_erased=wpa2_hs_retire(&sta->handshake,BU_STA_GENERATION,sta->keys_erased) && sta->keys_erased;
+    const struct bu_auth_trace *trace=&sta->auth_trace;
+    console_printf("rtl8822bu-auth-rx: usb=%u completed=%u records=%u malformed=%u crc=%u icv=%u c2h=%u subtype=%u reply=%u status=%u elapsed_us=%u\n",
+        (uint64_t)trace->usb,(uint64_t)trace->rx_completed,(uint64_t)trace->records,
+        (uint64_t)trace->bad_length,(uint64_t)trace->crc,(uint64_t)trace->icv,(uint64_t)trace->c2h,
+        (uint64_t)trace->subtype,(uint64_t)trace->reply,(uint64_t)trace->reply_status,trace->elapsed_us);
+    console_printf("rtl8822bu-auth-report: tag=%x format=%u matches=%u status=%x acked=%u other=%u short=%u conflicts=%u\n",
+        (uint64_t)BU_STA_AUTH_TAG,(uint64_t)trace->report_format,(uint64_t)trace->report_matches,
+        (uint64_t)trace->report_status,(uint64_t)(trace->report_matches && !trace->report_status && !trace->report_conflicts),
+        (uint64_t)trace->report_other,(uint64_t)trace->report_short,(uint64_t)trace->report_conflicts);
     console_printf("rtl8822bu-wpa2: auth=%u assoc=%u aid=%u status=%u m1=%u m2=%u m3_mic=%u m4_usb=%u leave=%u erased=%u\n",
         (uint64_t)sta->auth,(uint64_t)sta->assoc,(uint64_t)sta->reply.aid,(uint64_t)sta->reply.status,
         (uint64_t)sta->m1,(uint64_t)sta->m2,(uint64_t)sta->m3,(uint64_t)sta->m4,

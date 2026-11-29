@@ -1509,12 +1509,14 @@ int STACK5_TEST_MAIN(int argc,char **argv){
  if(argc==4 && (!strcmp(argv[1],"--rtl8822bu-ip") || !strcmp(argv[1],"--rtl8822bu-ip-backlog") ||
                 !strcmp(argv[1],"--rtl8822bu-ip-no-offer") || !strcmp(argv[1],"--rtl8822bu-ip-no-arp") ||
                 !strcmp(argv[1],"--rtl8822bu-ip-stall") || !strcmp(argv[1],"--rtl8822bu-ip-rx-limit") ||
-                !strcmp(argv[1],"--rtl8822bu-ip-rx-wrap") || !strcmp(argv[1],"--rtl8822bu-ip-rx-link-stop"))){
+                !strcmp(argv[1],"--rtl8822bu-ip-rx-wrap") || !strcmp(argv[1],"--rtl8822bu-ip-rx-link-stop") ||
+                !strcmp(argv[1],"--rtl8822bu-ip-auth-no-reply"))){
   bu_station_ip_fixture=true;
   bu_station_ip_no_offer=!strcmp(argv[1],"--rtl8822bu-ip-no-offer");
   bu_station_ip_stall=!strcmp(argv[1],"--rtl8822bu-ip-stall");
   bu_station_ip_backlog=!strcmp(argv[1],"--rtl8822bu-ip-backlog");
   bu_station_ip_no_arp=!strcmp(argv[1],"--rtl8822bu-ip-no-arp");
+  bu_station_ip_auth_no_reply=!strcmp(argv[1],"--rtl8822bu-ip-auth-no-reply");
   /* The ordinary DHCP/HTTP exchange completes eleven receives. */
   if(!strcmp(argv[1],"--rtl8822bu-ip-rx-limit"))bu_station_ip_rx_noise=BU_TEST_RX_LIMIT_NOISE;
   if(!strcmp(argv[1],"--rtl8822bu-ip-rx-link-stop"))bu_station_ip_rx_noise=BU_TEST_RX_LINK_STOP_NOISE;
@@ -1523,6 +1525,16 @@ int STACK5_TEST_MAIN(int argc,char **argv){
   if(bu_station_ip_no_arp)ap.case_id=13;
   assert(stack5_peer_generation(1));
   test_rtl8822bu_firmware(argv[2],argv[3],true);
+  const struct bu_auth_trace *auth=&bu_model.auth_trace;
+  assert(auth->usb && auth->rx_completed==1 && auth->report_matches==1 &&
+         auth->report_other==1 && auth->report_short==1 && !auth->report_conflicts);
+  if(bu_station_ip_auth_no_reply) {
+   assert(auth->report_format==2 && auth->report_status==0x40 && auth->reply==RTL_CU_REPLY_OTHER &&
+          auth->crc==1 && auth->subtype==1 && auth->elapsed_us && !bu_ip.opened && !bu_ip.live);
+   puts("rtl8822bu: PASS Auth USB completed, extended CCX non-ACK and no admitted AP reply");
+   return 0;
+  }
+  assert(auth->report_format==1 && !auth->report_status && auth->reply==RTL_CU_REPLY_OK && auth->subtype==1);
   assert(bu_ip.opened && bu_ip.retired && !bu_ip.live && !bu_ip.rx && !bu_ip.up);
   const struct net_dhcp_observation *dhcp=&bu_ip.probe.dhcp_observation;
   if(bu_station_ip_stall) {
@@ -1545,6 +1557,7 @@ int STACK5_TEST_MAIN(int argc,char **argv){
           bu_ip.traffic[BU_IP_DNS].completed==1 && bu_ip.traffic[BU_IP_DNS].received==1 &&
           bu_ip.traffic[BU_IP_HTTP].completed && bu_ip.traffic[BU_IP_HTTP].received);
    puts("rtl8822bu: PASS native xHCI CCMP and real DHCP, DNS, HTTP 204 and teardown");
+   puts("rtl8822bu: PASS tagged Auth CCX ACK and matching AP response");
    if(bu_station_ip_backlog) {
     assert(bu_model.backlog_injected);
     puts("rtl8822bu: PASS Auth backlog recovery with four queued receives through HTTP");
