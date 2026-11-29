@@ -1496,8 +1496,20 @@ EFI duplicate was removed after verifying its private archive.
 The run record is in `build/bringup/pro112-rtl8822bu-dma-bits/`.
 The queue preservation recipe is prepared in
 `build/bringup/pro112-rtl8822bu-dma-preserve/` for exact-image
-qualification after collecting the bit trial. Both physical results
-are pending.
+qualification after collecting the bit trial.
+
+Cold session `session-0006616206a97531-00` located the pointer reset at
+the TX DMA bit 2 transition. Setting bit 0 (`CR=0x069b`) left both
+pointers at `0x3fa40`. Setting bit 2 (`CR=0x069f`) moved both to
+`0x3fa00`, and enabling the scheduler (`CR=0x06bf`) left them there.
+The 80-byte OUT at index 42 received no completion for 250,004 µs.
+Stop returned code 26 with all 80 bytes remaining. Both saved logs
+agreed on the seven samples and OUT result. All three hub adapters
+enumerated, four 32 KiB receives were queued at every sample and at
+submission, and teardown returned to Ubuntu. Offline fsck was clean
+and all 736 pre-boot files matched. The private archive is
+`evidence-fd2daca60e05b6e1`. The preservation comparison is still
+needed to test whether preventing the reset restores OUT completion.
 
 #### RTL8188CUS identity checkpoint
 
