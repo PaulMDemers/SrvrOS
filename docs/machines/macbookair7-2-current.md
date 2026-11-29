@@ -1506,6 +1506,35 @@ the exact read-only PTE census before and after PCI reopening. The Air
 still needs a live provider for the range and translation evidence. The
 automated native marker trial remains unarmed, with Ubuntu at 1% volume.
 
+The live-provider follow-up starts at `50d7b6cf`, with main `ff941dfc`,
+Air6,1 `f7295ce0` and Pro11,2 networking `8eb9cbc4` reviewed. It covers
+the Air's exact boot-owned window, Broadwell's inherited-request retirement
+boundary and the same Air's running i915 reference. The i915 reference can
+qualify an address and a GPU command while Pipe A remains live. The native
+provider must independently establish the continual range ownership.
+
+Under Ubuntu on the same Air, all five engines produced new drain and
+resume markers and the final render batch gathered the four peer markers.
+Pipe A advanced during the held interval. In a separate comparison, i915
+soft-pinned seven private PPGTT pages at `[0x10000000, 0x10007000)` and
+completed two new blitter markers. Both result pages matched all 4,096
+bytes. The second run kept framebuffer ID 93 and advanced eDP CRTC 52
+from frame 223588 to 223589. The request for global GTT binding at the same
+address failed with `EINVAL`, as expected for a full-PPGTT context. The
+raw GGTT comparison could not run without host authentication. The
+private comparison supplies no live grant for the inherited GGTT entries.
+[i915 execbuffer validation](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/gem/i915_gem_execbuffer.c#L475-L487)
+· [Full-PPGTT context rules](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/gem/i915_gem_execbuffer.c#L779-L790)
+
+Stock i915's shutdown disables KMS and suspends GEM. A handoff from an
+i915-owned device would require an explicit in-kernel transfer that keeps
+scanout and the required mappings live. The normal render-node request
+and shutdown path supply no such transfer. The boot-owned SrvrOS trial
+still needs independently established retirement of inherited on-chip
+accesses and sustained ownership of the seven GGTT slots. No native test
+ran. Ubuntu remained at 1% volume and the USB workspace was untouched.
+[i915 shutdown](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/i915_driver.c#L882-L908)
+
 Release `7508b67b55c47747` returned to GRUB on the Air. The offline USB
 check passed and found zero new sessions. The same release failed to reach
 SrvrOS in OVMF using this Air's installed Ubuntu shim and GRUB. The repaired
