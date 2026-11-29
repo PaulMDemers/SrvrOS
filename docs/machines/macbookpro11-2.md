@@ -1406,6 +1406,17 @@ connected, and four 32 KiB receives queued. A timeout here puts the
 stall at or before DMA setup. A completed and drained command puts it
 later in the tested sequence.
 
+Candidate `ae7a289cf3211207` (`0c5fe731`) preserves the exact kernel
+from the post-beacon test and selects the DMA cutoff. The native xHCI
+and lifecycle fixtures, 300 host boot tests, the exact GPT rehearsal,
+and four startup journal configurations passed. The image is
+installed with Ubuntu as the default and recovery `74da74e0b57afbb8`
+verified. The bound journal and the 732-file workspace baseline are in
+`build/bringup/pro112-rtl8822bu-dma-cut/`. The older `6fe2d9bb83ce3cb5`
+EFI duplicate was removed after its private archive was verified.
+The DMA probe results and cleanup are saved automatically. The
+physical result is pending.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
