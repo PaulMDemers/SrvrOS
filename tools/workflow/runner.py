@@ -65,7 +65,7 @@ from intel_edp_baseline import DARK_PWM_PROFILE as EDP_DARK_PWM
 from intel_edp_baseline import DARK_PPS_PROFILE as EDP_DARK_PPS
 from intel_edp_baseline import SPAN_HANDOFF_PROFILE as EDP_SPAN_HANDOFF
 from intel_edp_baseline import SPAN_DRAIN_PROFILE as EDP_SPAN_DRAIN
-from intel_edp_alias_flip import PROFILE as EDP_ALIAS_FLIP
+from intel_edp_alias_flip import CURRENT_VERSION as ALIAS_FLIP_VERSION, PROFILE as EDP_ALIAS_FLIP
 
 EDP_SPAN_PROFILES = (EDP_SPAN_HANDOFF, EDP_SPAN_DRAIN)
 
@@ -404,7 +404,7 @@ class Runner:
         if trial_profile in EDP_SPAN_PROFILES:
             manifest['span_handoff_version'] = 3 if trial_profile == EDP_SPAN_DRAIN else 2
         if trial_profile == EDP_ALIAS_FLIP:
-            manifest['alias_flip_version'] = 2
+            manifest['alias_flip_version'] = ALIAS_FLIP_VERSION
         if trial_profile=='intel-gt-flush-v59':
             from workflow.gt_range import FLUSH_RECEIPTS
             manifest.update(FLUSH_RECEIPTS)

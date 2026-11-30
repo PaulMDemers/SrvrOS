@@ -2,6 +2,7 @@
 import re
 
 PROFILE = "intel-edp-alias-flip-v1"
+CURRENT_VERSION = 3
 ROW = "intel-edp-alias-flip: v="
 ADMISSION = "intel-edp-alias-admission: v="
 SERIES = "intel-edp-alias-series: v="

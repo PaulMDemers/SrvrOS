@@ -11,6 +11,8 @@ import shutil
 import subprocess
 import tempfile
 
+from intel_edp_alias_flip import CURRENT_VERSION as ALIAS_FLIP_VERSION
+
 ROOT = Path(__file__).resolve().parents[1]
 STAGE = ROOT / "build/hardware-boot"
 ESP = Path("/boot/efi")
@@ -801,7 +803,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
         if intel_edp_span_handoff and intel_edp_span_handoff != "flip":
             manifest["span_handoff_version"] = 3 if intel_edp_span_handoff == "drain" else 2
         if intel_edp_span_handoff == "flip":
-            manifest["alias_flip_version"] = 2
+            manifest["alias_flip_version"] = ALIAS_FLIP_VERSION
         if intel_gt_flush:
             manifest["efi_trace_version"] = 1
             manifest["efi_config_handoff"] = 1
