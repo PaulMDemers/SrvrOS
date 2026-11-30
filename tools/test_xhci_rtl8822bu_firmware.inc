@@ -47,6 +47,8 @@ enum bu_test_dhcp_delivery {
 static enum bu_test_dhcp_delivery bu_test_dhcp_delivery;
 static bool bu_station_desktop_retry_blocked,bu_station_desktop_diagnostics_offline;
 static unsigned bu_test_replug_case;
+static bool (*bu_test_replug_check)(void);
+static bool bu_test_replug_checks_fail;
 static void bu_test_replug_assert(bool safe);
 static bool bu_test_desktop_begin(void *);
 static bool bu_test_desktop_running(void *);
@@ -1184,8 +1186,10 @@ static void test_rtl8822bu_firmware(const char *path,const char *phy_path,bool p
                 if(bu_test_dhcp_delivery==BU_TEST_DHCP_REQUEST_DROPPED ||
                    bu_test_dhcp_delivery==BU_TEST_DHCP_ACK_MISSING)station_posts=20;
                 assert(xhci_rtl8822bu_run_desktop(image,sizeof image,phy,sizeof phy,
-                    credential,sizeof credential,NULL,bu_test_desktop_begin,bu_test_desktop_running,bu_test_replug_case!=0,&safe)
-                    ==((!bu_test_replug_case || bu_test_replug_case==1) && !bu_station_desktop_no_offer && !bu_station_desktop_late_ack && !bu_station_desktop_retry_blocked &&
+                    credential,sizeof credential,NULL,bu_test_desktop_begin,bu_test_desktop_running,
+                    bu_test_replug_case!=0,bu_test_replug_check,&safe)
+                    ==((!bu_test_replug_case || bu_test_replug_case==1) && !bu_test_replug_checks_fail &&
+                       !bu_station_desktop_no_offer && !bu_station_desktop_late_ack && !bu_station_desktop_retry_blocked &&
                        bu_test_dhcp_delivery!=BU_TEST_DHCP_NAK));
                 if(bu_test_replug_case) {
                     bu_test_replug_assert(safe);

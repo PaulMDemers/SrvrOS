@@ -129,6 +129,51 @@ static bool wait_tcp_retired(void) {
     return false;
 }
 
+struct netgear_checks {
+    bool dhcp, ping, dns, http_attempted, tcp_retired;
+    unsigned http_status;
+};
+
+static struct netgear_checks run_checks(uint16_t sequence) {
+    struct netgear_checks result = {0};
+    struct srv_net_status_info net = {0};
+    uint32_t ip = 0;
+    result.dhcp = srv_net_status_info(&net) == 0 && net.initialized &&
+        net.worker_started && net.dhcp_configured && net.local_ip && net.router_ip;
+    result.ping = result.dhcp && srv_net_ping(net.router_ip, sequence, 200, NULL) == 0;
+    result.dns = result.dhcp && srv_net_dns(host, &ip) == 0 && ip != 0;
+    /* Keep the independent DNS verdict if a fresh lookup lets HTTP run. */
+    if (result.dhcp && !result.dns) {
+        ip = 0;
+        if (srv_net_dns(host, &ip) != 0) ip = 0;
+    }
+    result.http_attempted = ip != 0;
+    result.http_status = probe_http(ip);
+    result.tcp_retired = wait_tcp_retired();
+    return result;
+}
+
+static bool checks_passed(const struct netgear_checks *result) {
+    return result->dhcp && result->ping && result->dns &&
+        result->http_status == 200 && result->tcp_retired;
+}
+
+int netgear_replug_check_main(void) {
+    struct srv_wifi_snapshot snapshot;
+    if (srv_wifi_snapshot(0, &snapshot) != SRV_WIFI_OK ||
+        strcmp(snapshot.adapter, "Netgear USB Wi-Fi") || snapshot.generation < 2 ||
+        !(snapshot.flags & (SRV_WIFI_CONNECTED | SRV_WIFI_DISCONNECTING))) {
+        puts("netgear-replug-checks: replacement connection unavailable");
+        return 2;
+    }
+    struct netgear_checks result = run_checks(2);
+    printf("netgear-replug-checks: generation=%llu dhcp=%u ping=%u dns=%u http_attempted=%u http_status=%u tcp_retired=%u\n",
+           (unsigned long long)snapshot.generation, (unsigned)result.dhcp,
+           (unsigned)result.ping, (unsigned)result.dns, (unsigned)result.http_attempted,
+           result.http_status, (unsigned)result.tcp_retired);
+    return checks_passed(&result) ? 0 : 1;
+}
+
 int netgear_trial_main(void) {
     struct srv_wifi_snapshot snapshot;
     unsigned completed = 0, passed = 0;
@@ -149,23 +194,12 @@ int netgear_trial_main(void) {
             printf("netgear-auto-connection-failed: cycle=%u state=%u\n", cycle, state);
             break;
         }
-        struct srv_net_status_info net = {0};
-        uint32_t ip = 0;
-        bool dhcp = srv_net_status_info(&net) == 0 && net.initialized &&
-            net.worker_started && net.dhcp_configured && net.local_ip && net.router_ip;
         puts("netgear-auto: checking gateway, DNS and HTTP");
-        bool ping = dhcp && srv_net_ping(net.router_ip, (uint16_t)cycle, 200, NULL) == 0;
-        bool dns = dhcp && srv_net_dns(host, &ip) == 0 && ip != 0;
-        /* A first DNS failure stays visible even if a fresh lookup lets HTTP run. */
-        if (dhcp && !dns) {
-            ip = 0;
-            if (srv_net_dns(host, &ip) != 0) ip = 0;
-        }
-        unsigned status = probe_http(ip);
-        bool retired = wait_tcp_retired();
+        struct netgear_checks result = run_checks((uint16_t)cycle);
         printf("netgear-auto-checks: cycle=%u generation=%llu dhcp=%u ping=%u dns=%u http_attempted=%u http_status=%u tcp_retired=%u\n",
-               cycle, (unsigned long long)request.generation, (unsigned)dhcp,
-               (unsigned)ping, (unsigned)dns, (unsigned)(ip != 0), status, (unsigned)retired);
+               cycle, (unsigned long long)request.generation, (unsigned)result.dhcp,
+               (unsigned)result.ping, (unsigned)result.dns, (unsigned)result.http_attempted,
+               result.http_status, (unsigned)result.tcp_retired);
         puts("netgear-auto: disconnecting");
         request.index = SRV_WIFI_NONE;
         bool disconnected = srv_wifi_disconnect(&request) == SRV_WIFI_OK &&
@@ -174,7 +208,7 @@ int netgear_trial_main(void) {
                cycle, (unsigned long long)request.generation, (unsigned)disconnected);
         if (!disconnected) break;
         completed++;
-        if (dhcp && ping && dns && status == 200 && retired) passed++;
+        if (checks_passed(&result)) passed++;
     }
 finished:
     printf("netgear-auto-final: cycles=%u passed=%u\n", completed, passed);

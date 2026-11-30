@@ -8,10 +8,12 @@ static struct {
     struct scheduler_wait_queue wait;
     void *context;
     bool (*begin)(void *),(*running)(void *);
+    bool (*check_replug)(void);
     uint64_t owner;
     uint32_t media;
     unsigned connected,disconnected;
     bool attempted,gate,worker,registered,unsafe,started,replug,park_for_replug;
+    bool check_attempted,check_passed;
 } bu_desktop;
 
 static bool bu_desktop_present(void *context) {
@@ -241,6 +243,21 @@ static void bu_desktop_log_dhcp_mac(void) {
 
 enum bu_desktop_result { BU_DESKTOP_TERMINAL, BU_DESKTOP_CYCLE, BU_DESKTOP_RETRY };
 
+static void bu_desktop_check_replacement(uint64_t generation,struct wifi_service_command *disconnect) {
+    bu_desktop.check_attempted=true;
+    /* The resident worker must be free to serve the userspace socket. */
+    bu_desktop.check_passed=bu_desktop.check_replug();
+    struct srv_wifi_select request={.version=SRV_WIFI_VERSION,.size=sizeof request,
+        .owner=bu_desktop.owner,.generation=generation,.index=SRV_WIFI_NONE};
+    uint64_t flags=event_irq_save();
+    long result=wifi_service_request(SRV_WIFI_DISCONNECT,&request);
+    event_irq_restore(flags);
+    /* Honor a user Disconnect already queued while the checks were running. */
+    bool taken=bu_desktop_take(disconnect);
+    console_printf("rtl8822bu-replug-check: generation=%u passed=%u disconnect_request=%u taken=%u\n",
+        generation,(uint64_t)bu_desktop.check_passed,(uint64_t)result,(uint64_t)taken);
+}
+
 static enum bu_desktop_result bu_desktop_connection(struct bu_upload *up,struct bu_rx *rx,
     const struct wifi_service_command *connect,struct wifi_service_command *disconnect) {
     struct bu_station *sta=rx->station;
@@ -258,7 +275,9 @@ static enum bu_desktop_result bu_desktop_connection(struct bu_upload *up,struct 
     event_irq_restore(flags);
     bu_desktop_gate_end();
     if(joined && !live)bu_desktop_observe_failed_dhcp(rx);
-    while(published && bu_desktop_present(&bu_desktop) && bu_ip_current(&bu_ip,sta->generation) &&
+    if(published && bu_desktop.replacement && bu_desktop.check_replug && !bu_desktop.check_attempted)
+        bu_desktop_check_replacement(sta->generation,disconnect);
+    while(published && !disconnect->serial && bu_desktop_present(&bu_desktop) && bu_ip_current(&bu_ip,sta->generation) &&
           bu_desktop.running(bu_desktop.context) && !bu_desktop_take(disconnect))bu_desktop_turn();
 
     if(!bu_desktop_stop_worker()){bu_desktop.unsafe=true;return BU_DESKTOP_TERMINAL;}
@@ -337,9 +356,9 @@ static const char *bu_desktop_window(struct bu_upload *up,struct bu_rx *rx) {
             break;
         }
         uint64_t generation=sta->generation+1;
-        bool rearm=closed==BU_DESKTOP_CYCLE?
+        bool rearm=!bu_desktop.check_attempted && (closed==BU_DESKTOP_CYCLE?
             wifi_service_rearm_connection(bu_desktop.owner,&bu_desktop,&disconnect,generation):
-            closed==BU_DESKTOP_RETRY && wifi_service_retry_connection(bu_desktop.owner,&bu_desktop,&connect,generation);
+            closed==BU_DESKTOP_RETRY && wifi_service_retry_connection(bu_desktop.owner,&bu_desktop,&connect,generation));
         if(!disconnect.serial)
             console_printf("rtl8822bu-desktop-retry: generation=%u ready=%u next=%u\n",
                 sta->generation,(uint64_t)rearm,rearm?generation:0);

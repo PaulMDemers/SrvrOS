@@ -30,7 +30,8 @@ static bool netgear_fixture_run(void) {
 
 long srv_sleep_ticks(uint64_t count) {
     assert(count == 1);
-    assert(!swapcontext(&netgear_child_context, &netgear_owner_context));
+    if(bu_test_replug_check)scheduler_wait_timeout(NULL,NULL,NULL,0);
+    else assert(!swapcontext(&netgear_child_context, &netgear_owner_context));
     return 0;
 }
 

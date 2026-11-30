@@ -614,6 +614,28 @@ static uint32_t bu_test_previous_xid;
 #include "test_xhci_netgear_auto.inc"
 #endif
 #include "test_xhci_netgear_replug.inc"
+#if defined(SRVROS_NETGEAR_AUTO_FIXTURE) && defined(__linux__)
+static unsigned netgear_replug_check_case;
+static bool netgear_fixture_replug_check(void) {
+ struct srv_wifi_snapshot view;
+ assert(bu_test_replug_phase==4 && bu_desktop.replacement && !bu_desktop.gate && !test_io_active &&
+        wifi_service_snapshot(0,&view)==SRV_WIFI_OK && view.generation==2 &&
+        view.owner!=bu_test_old_owner && (view.flags&SRV_WIFI_CONNECTED) && !ap.dns && !ap.tcp);
+ if(netgear_replug_check_case==2)ap.case_id=59;
+ if(netgear_replug_check_case==4) {
+  struct srv_wifi_select disconnect=rtl_test_desktop_request(&view,SRV_WIFI_NONE);
+  assert(wifi_service_request(SRV_WIFI_DISCONNECT,&disconnect)==SRV_WIFI_OK);
+ }
+ int status=netgear_replug_check_main();
+ struct srv_net_status_info net;
+ assert(!netgear_socket && ap.icmp==1 && !net_status_info(&net) && !net.tcp_connection_count);
+ assert(status==(bu_test_replug_checks_fail?1:0));
+ if(netgear_replug_check_case==2)assert(!ap.dns && !ap.tcp);
+ else assert(ap.dns==1 && (ap.closed==!bu_test_replug_checks_fail));
+ bu_test_replug_phase=5;
+ return !status;
+}
+#endif
 static bool bu_test_desktop_begin(void *context) {
  struct srv_wifi_snapshot row;
  assert(!context && wifi_service_snapshot(0,&row)==SRV_WIFI_OK && row.adapter_count==1 &&
@@ -1804,6 +1826,26 @@ int STACK5_TEST_MAIN(int argc,char **argv){
          netgear_child_exited && !netgear_socket && ap.icmp==1 && ap.dns==1 &&
          (netgear_auto_case==1?netgear_child_result==0 && ap.closed:netgear_child_result==1));
   puts("rtl8822bu: PASS unattended user program through two native desktop owner cycles and TCP retirement");
+  return 0;
+ }
+ if(argc==4 && (!strcmp(argv[1],"--rtl8822bu-replug-check") ||
+                 !strcmp(argv[1],"--rtl8822bu-replug-check-dns-failure") ||
+                 !strcmp(argv[1],"--rtl8822bu-replug-check-http-failure") ||
+                 !strcmp(argv[1],"--rtl8822bu-replug-check-disconnect-queued"))){
+  netgear_replug_check_case=!strcmp(argv[1],"--rtl8822bu-replug-check")?1:
+      !strcmp(argv[1],"--rtl8822bu-replug-check-dns-failure")?2:
+      !strcmp(argv[1],"--rtl8822bu-replug-check-http-failure")?3:4;
+  bu_test_replug_case=1;
+  bu_test_replug_check=netgear_fixture_replug_check;
+  bu_test_replug_checks_fail=netgear_replug_check_case==2 || netgear_replug_check_case==3;
+  bu_station_desktop_diagnostics_offline=netgear_replug_check_case==3;
+  bu_station_ip_fixture=bu_station_desktop_fixture=true;
+  batch_trace=test_io_gate_allowed=desktop_timer_running=desktop_replug_wait_service=true;
+  assert(stack5_peer_generation(1));
+  test_rtl8822bu_firmware(argv[2],argv[3],true);
+  assert(bu_desktop.check_attempted && bu_desktop.check_passed==!bu_test_replug_checks_fail);
+  printf("rtl8822bu: PASS automatic post-replug checks case=%u through the native USB and network owner\n",
+      netgear_replug_check_case);
   return 0;
  }
 #endif

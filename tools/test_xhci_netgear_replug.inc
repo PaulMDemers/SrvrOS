@@ -126,7 +126,7 @@ static bool bu_test_replug_running(void) {
         struct srv_wifi_select request=rtl_test_desktop_request(&view,0);
         assert(wifi_service_request(SRV_WIFI_CONNECT,&request)==SRV_WIFI_OK);
         bu_test_replug_phase=4;
-    } else if(bu_test_replug_phase==4 && (view.flags&SRV_WIFI_CONNECTED)) {
+    } else if(!bu_test_replug_check && bu_test_replug_phase==4 && (view.flags&SRV_WIFI_CONNECTED)) {
         struct srv_net_status_info net;
         uint32_t address=0;
         assert(net_status_info(&net)==0 && net.dhcp_configured && net.worker_started);

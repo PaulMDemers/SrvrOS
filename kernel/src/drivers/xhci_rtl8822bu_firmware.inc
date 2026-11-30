@@ -692,13 +692,14 @@ bool xhci_rtl8822bu_capture_wpa2(const uint8_t *image,uint64_t size,const uint8_
 #if BU_DESKTOP_SUPPORT
 bool xhci_rtl8822bu_run_desktop(const uint8_t *image,uint64_t size,const uint8_t *phy,uint64_t phy_size,
     const uint8_t *record,uint64_t record_size,void *context,bool (*begin)(void *),bool (*running)(void *),
-    bool replug,bool *return_safe) {
+    bool replug,bool (*check_replug)(void),bool *return_safe) {
     *return_safe=true;
-    if(!begin || !running || bu_rx_owner || bu_desktop.attempted ||
+    if(!begin || !running || (check_replug && !replug) || bu_rx_owner || bu_desktop.attempted ||
        !record || record_size!=53 || record[52]!=BU_STATION_IP)return false;
     if(!bu_station_record(&bu_desktop.station,record,record_size))return false;
     bu_desktop.attempted=true;
     bu_desktop.replug=replug;
+    bu_desktop.check_replug=check_replug;
     bu_desktop.station.desktop=true;
     bu_desktop.context=context;bu_desktop.begin=begin;bu_desktop.running=running;
     bool passed=bu_desktop_gate_wait() &&
@@ -720,6 +721,7 @@ bool xhci_rtl8822bu_run_desktop(const uint8_t *image,uint64_t size,const uint8_t
         uint64_t flags=event_irq_save();
         if(*return_safe && !bu_desktop_retire_provider())*return_safe=false;
         event_irq_restore(flags);
+        if(check_replug)passed=passed && bu_desktop.check_attempted && bu_desktop.check_passed;
         console_printf("rtl8822bu-replug-final: replaced=%u generation=%u complete=%u return_safe=%u\n",
             (uint64_t)replaced,replaced?generation:0,(uint64_t)(passed && *return_safe),(uint64_t)*return_safe);
     }

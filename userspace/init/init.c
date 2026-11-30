@@ -556,6 +556,7 @@ int main(int argc, char **argv) {
 
     if (argc > 1 && streq(argv[1], "--network-probe")) return argc==2?init_network_probe_main():2;
     if (argc > 1 && streq(argv[1], "--netgear-trial")) return argc==2?netgear_trial_main():2;
+    if (argc > 1 && streq(argv[1], "--netgear-replug-check")) return argc==2?netgear_replug_check_main():2;
 
     if (argc > 1 && streq(argv[1], "--system")) {
         return system_main();
