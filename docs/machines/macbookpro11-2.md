@@ -2711,6 +2711,16 @@ and the laptop returned to Ubuntu. All 812 pre-existing workspace files
 were preserved. The exact session, replay and router captures are archived
 under `evidence-b28b0a3623080f55`.
 
+The three-adapter regression starts at `cd5c5be01` and integrates main
+`fc8410da9`, including its pinned applications and ports. Scope is the
+merge conflicts in shared boot, desktop, network and xHCI code, followed by
+one matched kernel and base userspace build. Qualify the Edimax Demers5
+connected hub profile, the RTL8188CUS Demers2.4 desktop profile, and the
+Netgear Demers2.4 hub reattach profile as separate boots from that build.
+Each run keeps all three adapters on the hub, adds or retains an HTTP check,
+and saves its results and cleanup automatically. Native and exact-image
+tests gate hardware installation. Cross-adapter switching is deferred.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
