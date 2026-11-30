@@ -52,6 +52,11 @@ PR #575 also covers restoring the SDXC Files host fixture before the full
 desktop suite and merge.
 The camera work remains on its device branch.
 
+`device/macbookpro8-1/cursor-trial` starts at merged PR #575 (`8ae4d0f16`).
+It reuses the MacBook EHCI workspace trial to verify live cursor changes and
+load the same saved preferences after a reboot. The trial uses a separate
+preference file and keeps the SDXC and camera scope independent.
+
 `device/macbookpro8-1/bringup` starts from `origin/main` at
 `61111819eb4d99bc397b0cdb944bd34bfa9813da`. This branch owns the initial
 MacBookPro8,1 console, input and USB workspace milestones. The EHCI split

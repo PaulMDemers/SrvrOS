@@ -124,7 +124,8 @@ def exercise_trackpad(command, temp, logs, release, log_volume):
 
 
 def exercise_desktop(command, temp, logs, release, log_volume, mode, keyboard_checklist, keyboard_exit, file_checklist,
-                     keyboard_correction=False):
+                     keyboard_correction=False, cursor_restore=False):
+    cursor = mode == "desktop-cursor"
     gesture_trial = mode == "topcase-gestures"
     saved_file = mode == "desktop-file"
     brightness = mode == "desktop-brightness"
@@ -134,7 +135,7 @@ def exercise_desktop(command, temp, logs, release, log_volume, mode, keyboard_ch
     wifi = mode in ("desktop-wifi", "desktop-wifi-loss", "desktop-wifi-gap", "desktop-wifi-range", "desktop-wifi-startup")
     ethernet = mode.startswith("desktop-ethernet")
     wired_start = mode.removeprefix("desktop-ethernet-") if mode != "desktop-ethernet" and ethernet else None
-    live_workspace = saved_file or brightness or audio or telemetry or battery or ethernet or wifi
+    live_workspace = cursor or saved_file or brightness or audio or telemetry or battery or ethernet or wifi
     serial = logs / "trial-serial.log"
     serial.unlink(missing_ok=True)
     qmp = temp / "qmp.sock"
@@ -162,6 +163,53 @@ def exercise_desktop(command, temp, logs, release, log_volume, mode, keyboard_ch
                                    f"ehci-desktop-startup: USB checkpoint={saved}"):
                         assert first.index(marker) < first.index("ehci-desktop: opening desktop"), marker
                 ui = QMP(qmp)
+                if cursor:
+                    size = len(boot.EHCI_DESKTOP_CURSOR_CHECKLIST)
+                    expected = "cursor_icon=2 cursor_scale=200" if cursor_restore else "cursor_icon=0 cursor_scale=100"
+                    wait_for(serial, lambda s: f"file-result role=text op=1 status=0 bytes={size}" in s
+                             and any("status=1 " in line and expected in line for line in s.splitlines()), vm, 25)
+                    ui.call("screendump", {"filename": str(logs / "vm-checklist.ppm")})
+                    if not cursor_restore:
+                        pointer = [24, 56]
+
+                        def click(x, y):
+                            ui.mouse(x-pointer[0], y-pointer[1])
+                            pointer[:] = [x, y]
+                            ui.mouse(0, 0, 1)
+                            ui.mouse(0, 0, 0)
+                            time.sleep(.3)
+
+                        click(790, 750)
+                        settings = wait_for(serial, lambda s: len(re.findall(geometry, s)) >= 2 and
+                                            "desktools: brightness percent=-1" in s, vm, 25)
+                        x, y, w, _ = map(int, re.findall(geometry, settings)[1])
+                        click(x+w-56, y+20)
+                        resized = wait_for(serial, lambda s: re.search(zoom, s), vm, 15)
+                        x, y, w, h = map(int, re.search(zoom, resized).groups())
+                        for _ in range(5):
+                            ui.key("pgdn")
+                        ui.key("pgup")
+                        time.sleep(.5)
+                        offset = 2076-2*(h-45-108)
+                        column = (w-2-64)//3
+                        radio_y = y+44+64+900+328+16-offset
+                        scale_y = y+44+64+900+412+16-offset
+                        click(x+35+column, radio_y)
+                        wait_for(serial, lambda s: "cursor_icon=1 cursor_scale=100" in s, vm, 15)
+                        click(x+35+2*column, radio_y)
+                        wait_for(serial, lambda s: "cursor_icon=2 cursor_scale=100" in s, vm, 15)
+                        click(x+w-55, scale_y)
+                        wait_for(serial, lambda s: any("status=1 " in line and "cursor_icon=2 cursor_scale=200" in line
+                                                      for line in s.splitlines()), vm, 20)
+                        ui.call("screendump", {"filename": str(logs / "vm-cursor-settings.ppm")})
+                    ui.call("human-monitor-command", {"command-line": "sendkey ctrl-alt-esc"})
+                    final = wait_for(serial, lambda s: "USB report saved. Restarting into Ubuntu." in s, vm, 40)
+                    assert "ehci-desktop-cursor-ui: result=PASS icon=2 scale=200 saved=1 timeout=0" in final
+                    assert "ehci-desktop-cursor: report=saved flash-retirement=safe" in final
+                    assert not has_fatal_exception(final)
+                    ui.sock.close()
+                    assert vm.wait(timeout=20) == 0
+                    return
                 if mode in ("desktop-wifi-range", "desktop-wifi-startup"):
                     startup = mode == "desktop-wifi-startup"
                     trial_name = "startup" if startup else "range"
@@ -378,15 +426,17 @@ def exercise_desktop(command, temp, logs, release, log_volume, mode, keyboard_ch
                     vm.wait()
 
 
-def desktop_workspace_image(temp, serial):
+def desktop_workspace_image(temp, serial, cursor_settings=None):
     volume = temp / "workspace.exfat"
     with volume.open("wb") as stream:
         stream.truncate(128 * 1024 * 1024)
     subprocess.run(["/usr/sbin/mkfs.exfat", "-c", "128K", str(volume)], check=True, stdout=subprocess.DEVNULL)
     subprocess.run(["/usr/sbin/tune.exfat", "-I", "0x" + serial, str(volume)], check=True, stdout=subprocess.DEVNULL)
     image = ExfatFixture(volume.read_bytes())
-    image.add_directory_files("srvros-work", {".workspace": f"SRVROS-WORKSPACE-V1 {serial}\n".encode(),
-                                              "anchor.txt": b"workspace anchor\n"})
+    files = {".workspace": f"SRVROS-WORKSPACE-V1 {serial}\n".encode(), "anchor.txt": b"workspace anchor\n"}
+    if cursor_settings is not None:
+        files["cursor-trial.conf"] = cursor_settings
+    image.add_directory_files("srvros-work", files)
     mbr = bytearray(512)
     mbr[450] = 7
     struct.pack_into("<II", mbr, 454, 2048, len(image.data) // 512)
@@ -421,6 +471,11 @@ def verify_desktop_workspace(stick, volume, release, keyboard_exit, file_checkli
     final = image.read(f"srvros-work/{report}-{release}.txt")
     assert f"ehci-desktop-startup: release={release} phase=startup".encode() in startup
     assert f"ehci-desktop: release={release} result=INCOMPLETE".encode() in final
+    if mode == "desktop-cursor":
+        assert b"ehci-desktop-cursor-ui: result=PASS icon=2 scale=200 saved=1 timeout=0" in final
+        data = image.read("srvros-work/cursor-trial.conf")
+        assert data.startswith(b"srvros-desktop-v8\n") and data.endswith(b"cursor_icon=2\ncursor_scale=200\n")
+        return data
     if wifi:
         assert f"ehci-wifi4331: release={release} phase=startup workspace=1".encode() in startup
         assert b"bcm4331-desktop: ready=0" in startup
@@ -536,6 +591,7 @@ def main():
     parser.add_argument("--ovmf", default=default_ovmf_path())
     parser.add_argument("--stall-hub-status", action="store_true", help="inject a port 2 GET_STATUS stall")
     parser.add_argument("--keyboard-exit", action="store_true", help="finish the combined desktop trial without mouse input")
+    parser.add_argument("--cursor-restore", type=Path, help="replay the preferences saved by the first cursor VM boot")
     args = parser.parse_args()
     if not boot.RELEASE_RE.fullmatch(args.release):
         parser.error("expected a 16-digit release identifier")
@@ -554,6 +610,9 @@ def main():
                      "station" if version.startswith(boot.EHCI_BCM4331_STATION) else
                      "channel10" if version.startswith(boot.EHCI_BCM4331_CHANNEL10) else
                      "firmware" if version.startswith(boot.EHCI_BCM4331_FIRMWARE) else "topology" if wifi4331 else None)
+    cursor = version.startswith(boot.EHCI_DESKTOP_CURSOR_VERSION)
+    if args.cursor_restore and not cursor:
+        parser.error("--cursor-restore requires a cursor trial stage")
     desktop_file = version.startswith((boot.EHCI_DESKTOP_FILE_VERSION, boot.EHCI_DESKTOP_FILE_V4_VERSION))
     brightness = version.startswith(boot.EHCI_DESKTOP_BRIGHTNESS_VERSION)
     audio = version.startswith((boot.EHCI_DESKTOP_AUDIO_VERSION, boot.EHCI_DESKTOP_AUDIO_V7_VERSION))
@@ -587,7 +646,7 @@ def main():
     mode = ("sdxc-probe" if sdxc_match else "lid-probe" if lid_match else "wifi4331-probe" if wifi4331 else "ethernet-probe" if ethernet_match else f"desktop-ethernet-{wired_start}" if wired_start else
             "desktop-wifi-startup" if wifi_startup else "desktop-wifi-range" if wifi_range else "desktop-wifi-gap" if wifi_gap else "desktop-wifi-loss" if wifi_loss else "desktop-wifi" if desktop_wifi else "desktop-ethernet" if desktop_ethernet else "desktop-battery" if battery else
             "desktop-telemetry" if telemetry else "desktop-audio" if audio else
-            "desktop-brightness" if brightness else "desktop-file" if desktop_file
+            "desktop-brightness" if brightness else "desktop-cursor" if cursor else "desktop-file" if desktop_file
             else "topcase-gestures" if gesture_trial else "topcase-desktop" if desktop_trace else "trackpad-desktop" if desktop_match else
             "trackpad-trial" if log_match else boot.EHCI_TRIAL_MODES[version])
     logs = boot.ROOT / "build/review" / f"macbookpro8-1-ehci-trial-{release}"
@@ -654,17 +713,22 @@ menuentry 'Ubuntu return fixture' --id ubuntu {
             exercise_monitor(command.copy(), temp, logs, release)
         elif desktop_match:
             trial_command = command.copy()
-            if desktop_file or brightness or audio or telemetry or battery or desktop_ethernet or desktop_wifi:
-                stick, volume = desktop_workspace_image(temp, log_volume)
+            if cursor or desktop_file or brightness or audio or telemetry or battery or desktop_ethernet or desktop_wifi:
+                initial = args.cursor_restore.read_bytes() if args.cursor_restore else None
+                stick, volume = desktop_workspace_image(temp, log_volume, initial)
                 trial_command += ["-device", "qemu-xhci,id=xhci", "-drive", f"if=none,id=stick,format=raw,file={stick}",
                                   "-device", "usb-storage,drive=stick,bus=xhci.0"]
             if audio:
                 trial_command += ["-device", "ich9-intel-hda"]
             exercise_desktop(trial_command, temp, logs, release, log_volume, mode, keyboard_checklist, args.keyboard_exit,
-                             file_checklist, args.keyboard_correction)
-            if desktop_file or brightness or audio or telemetry or battery or desktop_ethernet or desktop_wifi:
-                verify_desktop_workspace(stick, volume, release, args.keyboard_exit,
-                                         file_checklist if desktop_file else None, mode)
+                             file_checklist, args.keyboard_correction, bool(args.cursor_restore))
+            if cursor or desktop_file or brightness or audio or telemetry or battery or desktop_ethernet or desktop_wifi:
+                data = verify_desktop_workspace(stick, volume, release, args.keyboard_exit,
+                                                file_checklist if desktop_file else None, mode)
+                if cursor:
+                    if initial is not None:
+                        assert data == initial
+                    (logs / "vm-cursor.conf").write_bytes(data)
         elif trackpad_trial:
             exercise_trackpad(command, temp, logs, release, log_volume)
         else:
@@ -708,6 +772,9 @@ menuentry 'Ubuntu return fixture' --id ubuntu {
         if gesture_trial:
             result.update(gesture_ui_verified=not args.keyboard_exit,
                           vm_mouse="virtio" if not args.keyboard_exit else "unused")
+        if cursor:
+            result.update(startup_checkpoint="verified", final_report="verified",
+                          cursor_preferences="restored" if args.cursor_restore else "saved")
         if desktop_file:
             result.update(startup_checkpoint="verified", final_report="verified", keyboard_exit=args.keyboard_exit,
                           vm_keyboard="PS/2", file_roundtrip="unmodified" if args.keyboard_exit else "verified")
