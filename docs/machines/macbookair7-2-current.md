@@ -10,6 +10,15 @@ tear-free scanout is still pending.
 
 ## Current Air7,2 work on PR 301
 
+The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
+`fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
+is the existing aliased-scanout diagnostic and its boot/USB collector. Keep
+the original display, read-only PTE vectors and pipe writer pinned across
+four independently admitted vblank flip/return pairs. Check frame and CRC
+evidence for every pair. Maintain zero pixel and GGTT writes. Separately
+inspect the Air's read-only firmware inventory for the inherited requester
+handoff required by a writable second framebuffer.
+
 The boot-time takeover follow-up starts at `df0f8bb61`. Main `fc8410da9`
 and the independent Air6,1 branch `dfdfd2da4` were reviewed. Scope is the
 native Broadwell PCI reopening boundary and its queue and display owner
