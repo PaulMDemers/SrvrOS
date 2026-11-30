@@ -34,7 +34,7 @@ int main(void) {
     t.window.width=560;t.window.height=480;t.body_size=16;
     desk_ui_init(&t.ui);assert(!desk_text_buffer_init(&t.name_text,t.name_store[0],t.name_store[1],128));
     desk_edit_init(&t.name,&t.name_text,0);tool_settings_init(&t);tool_layout(&t);
-    assert(t.ui.count==36);
+    assert(t.ui.count==40);
     tool_settings_action(&t,(struct desk_action){SETTINGS_WIFI,DESK_WIDGET_ACTIVATED});
     assert(launches==1);
     for(unsigned id=SETTINGS_DISPLAY_MODE;id<=SETTINGS_DISPLAY_REVERT;id++) {
@@ -42,7 +42,7 @@ int main(void) {
         assert(found==1);
     }
     assert(t.checks[0].checked && !t.checks[1].checked && t.checks[2].checked && t.checks[3].checked);
-    assert(!strcmp(t.name_text.data,"+00:00") && t.settings_scroll.content==1912);
+    assert(!strcmp(t.name_text.data,"+00:00") && t.settings_scroll.content==2076);
     tool_settings_action(&t,(struct desk_action){2,DESK_WIDGET_ACTIVATED});
     assert(sends==1 && mask==DESK_PREF_TEXT && requested.text_size==20 && t.body_size==20 && t.checks[1].checked && !t.checks[0].checked);
     t.checks[2].checked=0;tool_settings_action(&t,(struct desk_action){3,DESK_WIDGET_ACTIVATED});
@@ -78,7 +78,7 @@ int main(void) {
     appearance.theme_style=DESK_THEME_AERO;memcpy(p.text,&appearance,sizeof(appearance));
     tool_settings_receive(&t,&p);assert(!t.appearance_pending && t.checks[20].checked);
     tool_settings_scroll(&t,68);assert(t.settings_scroll.offset==508 && t.checks[6].button.enabled);
-    t.window.width=280;t.window.height=240;tool_layout(&t);assert(t.settings_scroll.content==1984);
+    t.window.width=280;t.window.height=240;tool_layout(&t);assert(t.settings_scroll.content==2220);
     tool_settings_scroll(&t,-t.settings_scroll.offset);
     assert(desk_text_width(&desk_font_16,"Silver")<=(280-64)/3-22);
     assert(t.settings_scroll.offset==0 && t.checks[19].button.frame.y==156);
@@ -159,9 +159,9 @@ int main(void) {
     assert(t.settings_scroll.offset<desk_scrollbar_limit(&t.settings_scroll));
     dp.serial=brightness_sent.serial;dp.generation=7;ds.scale=2;ds.phase=DESK_DISPLAY_TRIAL;ds.remaining_seconds=15;memcpy(dp.text,&ds,sizeof(ds));
     tool_settings_display(&t,&dp);assert(t.display_token==7 && t.buttons[21].enabled);
-    assert(t.settings_scroll.offset==1610);
+    assert(t.settings_scroll.offset==1774);
     struct desk_rect display_view=viewport(&t);
-    int display_heading=64-t.settings_scroll.offset+1610;
+    int display_heading=64-t.settings_scroll.offset+1774;
     assert(display_heading>=display_view.y && display_heading+64<=display_view.y+display_view.h);
     assert(t.buttons[21].frame.y>=display_view.y &&
         t.buttons[21].frame.y+t.buttons[21].frame.h<=display_view.y+display_view.h &&
@@ -228,7 +228,7 @@ int main(void) {
     tool_settings_tick(&t);assert(t.audio_pending && brightness_sent.type==DESK_AUDIO);
     struct desk_packet ap=brightness_sent;struct srv_audio_status audio={.version=SRV_AUDIO_VERSION,.state=SRV_AUDIO_READY,.volume=25};
     memcpy(ap.text,&audio,sizeof(audio));tool_settings_audio(&t,&ap);assert(!t.audio_pending && t.audio.volume==25);
-    tool_settings_scroll(&t,1090-t.settings_scroll.offset);assert(t.audio_volume.enabled && !t.checks[12].button.enabled);
+    tool_settings_scroll(&t,1254-t.settings_scroll.offset);assert(t.audio_volume.enabled && !t.checks[12].button.enabled);
     t.audio_volume.value=60;t.audio_volume.dragging=1;
     tool_settings_action(&t,(struct desk_action){SETTINGS_AUDIO_VOLUME,DESK_WIDGET_CHANGED});tool_settings_tick(&t);
     assert(t.audio_pending && brightness_sent.value==SRV_AUDIO_VOLUME && brightness_sent.width==60);

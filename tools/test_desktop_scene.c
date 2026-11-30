@@ -49,12 +49,23 @@ static void dynamic_damage(void) {
         draw_damage(&partial,&s,&damage);desktop_draw(&fresh,&s);assert(!memcmp(full,tiles,sizeof(full)));
         desk_damage_init(&damage,W,H);desk_damage_add(&damage,s.snap_frame);s.snap_preview=0;
         draw_damage(&partial,&s,&damage);desktop_draw(&fresh,&s);assert(!memcmp(full,tiles,sizeof(full)));
-        /* A stationary pointer changing shape must repaint both old and new pixels. */
+        /* Redraw the old and new footprints across cursor sizes and hotspots. */
         const int shapes[]={1,2,4,8,5,6,9,10,0};
         for(unsigned k=0;k<sizeof(shapes)/sizeof(shapes[0]);k++) {
             desk_damage_init(&damage,W,H);
-            desk_damage_add(&damage,(struct desk_rect){s.cursor_x-8,s.cursor_y-8,25,25});
-            s.cursor_shape=shapes[k];draw_damage(&partial,&s,&damage);desktop_draw(&fresh,&s);
+            desk_damage_add(&damage,desktop_cursor_bounds(&s));
+            s.cursor_shape=shapes[k];s.cursor_scale=DESK_CURSOR_SCALE_MIN+k%5*DESK_CURSOR_SCALE_STEP;
+            if(k==7) { s.cursor_x=W-2;s.cursor_y=H-2; }
+            desk_damage_add(&damage,desktop_cursor_bounds(&s));
+            draw_damage(&partial,&s,&damage);desktop_draw(&fresh,&s);
+            assert(!memcmp(full,tiles,sizeof(full)));
+        }
+        for(unsigned icon=0;icon<DESK_CURSOR_ICON_COUNT;icon++) {
+            desk_damage_init(&damage,W,H);
+            desk_damage_add(&damage,desktop_cursor_bounds(&s));
+            s.cursor_icon=icon;s.cursor_scale=DESK_CURSOR_SCALE_MAX;s.cursor_x=500;s.cursor_y=410;
+            desk_damage_add(&damage,desktop_cursor_bounds(&s));
+            draw_damage(&partial,&s,&damage);desktop_draw(&fresh,&s);
             assert(!memcmp(full,tiles,sizeof(full)));
         }
         /* Replace the lower window's cached pixels while foreground glass

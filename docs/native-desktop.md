@@ -234,7 +234,7 @@ Home is `/fat/home` normally and `/work/srvros-work` for the prepared USB laptop
 | Calculator | Expressions, parentheses, keypad, explicit errors, copied results and calculation history |
 | System | Live process and memory information; supported adapter inventory, active interface, address, link state, speed and duplex; open diagnostics |
 | Network Utility | Background Ping and DNS lookup; Stop; copied reports |
-| Settings | Persisted desktop color, document text size, clock display/UTC offset and trackpad speed/acceleration |
+| Settings | Persisted desktop color, document text size, clock display/UTC offset, trackpad speed and acceleration, and cursor appearance |
 | Clock | Countdown and stopwatch; pause/resume, laps and copied times; completion notification |
 | Help | Offline topics, topic search, Back/Forward, keyboard navigation and copied pages |
 
@@ -351,7 +351,12 @@ repeated slashes and `.` collapse, and `..` stops at root. This is lexical path
 normalization, not symbolic-link resolution. Operations target the mounted VFS;
 the desktop does not yet offer a removable-volume manager or automatic mounting.
 
-## Trackpad and saved preferences
+## Pointer and saved preferences
+
+Scroll below the trackpad controls in Settings to choose Arrow, Triangle, or
+Crosshair. The outlined arrow defaults to 100%. Cursor scale runs from 100% to
+200% in 25-point steps and also applies to the arrows shown at window edges.
+Changes appear immediately and save with the desktop preferences.
 
 Settings offers five trackpad speed levels and an acceleration toggle. Slow
 movement retains precision; fast swipes gain more travel. Two-finger scrolling
@@ -372,10 +377,9 @@ The prepared laptop trial saves preferences in
 `/work/srvros-work/desktop.conf` using the existing verified background writer.
 Normal desktop sessions use `/fat/home/desktop.conf`; if `/fat` is RAM-backed,
 those settings last only until reboot. Settings reports save errors and external
-file conflicts. Existing v1 and v2 preference files load with typing suppression
-off and migrate to v3 on the next successful change. v1 also receives default
-speed and acceleration values. Save verification does not
-provide power-loss atomicity.
+file conflicts. Existing v1 through v7 preference files load with defaults for
+fields added in later versions and migrate to v8 on the next successful change.
+Save verification does not provide power-loss atomicity.
 
 ## Deliberate current limits
 
@@ -548,7 +552,7 @@ after Ubuntu returns. A saved capture is not desktop hardware acceptance.
 
 The v20 interactive laptop profile enables the brightness provider after the
 same exact firmware/resource and PCI checks used by the read-only preflight.
-Startup only reads registers. Settings adds a shared slider below Trackpad with
+Startup only reads registers. Settings adds a shared slider below Cursor Scale with
 a 5–100% range; opening Settings also only queries the provider. Other hardware
 shows unavailable. Changes apply to this session and are not loaded from the
 preferences file or changed automatically at startup.
