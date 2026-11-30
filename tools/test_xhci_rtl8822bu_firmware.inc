@@ -46,6 +46,8 @@ enum bu_test_dhcp_delivery {
 };
 static enum bu_test_dhcp_delivery bu_test_dhcp_delivery;
 static bool bu_station_desktop_retry_blocked,bu_station_desktop_diagnostics_offline;
+static unsigned bu_test_replug_case;
+static void bu_test_replug_assert(bool safe);
 static bool bu_test_desktop_begin(void *);
 static bool bu_test_desktop_running(void *);
 enum { BU_TEST_RX_LIMIT_NOISE=45, BU_TEST_RX_LINK_STOP_NOISE=115, BU_TEST_RX_WRAP_NOISE=117 };
@@ -353,8 +355,8 @@ static void bu_model_receive_completion(bool closing);
 static void bu_model_station_receive(unsigned kind,unsigned ahead);
 
 static void bu_model_control(void) {
-    struct xhci_device *d=&xhci.devices[3];
-    assert(strict_control.device==d);
+    struct xhci_device *d=device_by_slot(4);
+    assert(d && strict_control.device==d);
     const struct xhci_trb *setup=(const void *)(uintptr_t)strict_control.setup;
     unsigned reg=setup->parameter_low>>16,width=setup->parameter_high>>16;
     unsigned security_cr=bu_model_preserves_dma()?0x06bf:0x069a;
@@ -1018,7 +1020,7 @@ static void bu_model_depth_tick(void) {
 }
 
 static void bu_model_mmio(uint64_t offset,uint32_t value) {
-    struct xhci_device *d=&xhci.devices[3];
+    struct xhci_device *d=device_by_slot(4);
     if(offset==xhci.db_base && !value)bu_model_command(d);
     else if(offset==xhci.db_base+16 && value==10) {
         if(bu_model.fault>=BU_STA_OK && bu_model.h2c_posts==3)bu_model_station_out(d,value);
@@ -1085,6 +1087,37 @@ static bool bu_model_delay(uint64_t us) {
     return true;
 }
 
+static void bu_model_reset(const uint8_t *image,const uint8_t *phy,enum bu_firmware_fault fault) {
+    memset(&bu_model,0,sizeof bu_model);bu_model.image=image;bu_model.phy=phy;bu_model.fault=fault;
+    bu_model_store(0x100,1,fault==BU_FW_WARM?0:0xea);
+    bu_model_store(0x6,1,3);bu_model_store(0x80,2,0x78);
+    bu_model_store(0xec,4,0x1f000004);
+    if((fault>=BU_FW_COLD_LATCH && fault<=BU_FW_OTHER_STATUS) || bu_model_cold_board()) {
+        bu_model_store(0xf5,1,fault==BU_FW_OTHER_STATUS?0x11:0x10);
+        bu_model_store(0x80,4,fault==BU_FW_OTHER_LATCH?0x00600003:0x00600001);
+        bu_model_store(0x1d,1,1);
+    }
+    if(fault==BU_FW_COLD_DMA_BUSY)bu_model_store(0x1208,4,0x80000000);
+    if(fault==BU_FW_FLASH) {
+        bu_model_store(0x80,4,0x00100078);
+        bu_model_store(0x40,4,0x00080200);
+    }
+    if(fault==BU_FW_ENTRY_MCU)bu_model_store(0x80,2,0xc078);
+    bu_model_store(0x3,1,0xd8);bu_model_store(0x550,1,0x14);
+    bu_model_store(0x254,1,8);
+    bu_model_store(BU_RX_SECCFG,2,0x3100);
+    bu_model_store(BU_RX_MAC_REPORT+3,1,fault==BU_RX_MAC_RESET_BUSY?0x5e:0x56);
+    bu_model_store(0x280,4,0x80001234u);
+    bu_model_store(0x1700,4,0x20000000);
+    bu_model.rf_grant=0xdf03;
+    bool board=fault>=BU_BOARD_OK;
+    if(board) {
+        bu_model_store(BU_EFUSE_CTRL,4,fault==BU_BOARD_BAD_MODE?0x906000ff:0xb163f0ff);
+        bu_model_store(BU_EFUSE_LDO,4,fault==BU_BOARD_BAD_BANK?0x98000100:0x18000000);
+        bu_model_store(BU_FEATURE_MAILBOX+6,4,fault==BU_BOARD_WRONG_FEATURE?0xff37ff72:0xff57ff72);
+    }
+}
+
 static void test_rtl8822bu_firmware(const char *path,const char *phy_path,bool passive) {
     static uint8_t image[BU_FW_BYTES];
     static uint8_t phy[BU_PHY_BYTES];
@@ -1110,34 +1143,8 @@ static void test_rtl8822bu_firmware(const char *path,const char *phy_path,bool p
         test_time_step=1;bu_probe_case=BU_OK;bu_leaf_requests=bu_hub_reads=0;
         native_boundary_mmio_hook=rtl8822bu_probe_model;
         assert(xhci_rtl8822bu_capture_identity());
-        memset(&bu_model,0,sizeof bu_model);bu_model.image=image;bu_model.phy=phy;bu_model.fault=fault;
-        bu_model_store(0x100,1,fault==BU_FW_WARM?0:0xea);
-        bu_model_store(0x6,1,3);bu_model_store(0x80,2,0x78);
-        bu_model_store(0xec,4,0x1f000004);
-        if((fault>=BU_FW_COLD_LATCH && fault<=BU_FW_OTHER_STATUS) || bu_model_cold_board()) {
-            bu_model_store(0xf5,1,fault==BU_FW_OTHER_STATUS?0x11:0x10);
-            bu_model_store(0x80,4,fault==BU_FW_OTHER_LATCH?0x00600003:0x00600001);
-            bu_model_store(0x1d,1,1);
-        }
-        if(fault==BU_FW_COLD_DMA_BUSY)bu_model_store(0x1208,4,0x80000000);
-        if(fault==BU_FW_FLASH) {
-            bu_model_store(0x80,4,0x00100078);
-            bu_model_store(0x40,4,0x00080200);
-        }
-        if(fault==BU_FW_ENTRY_MCU)bu_model_store(0x80,2,0xc078);
-        bu_model_store(0x3,1,0xd8);bu_model_store(0x550,1,0x14);
-        bu_model_store(0x254,1,8);
-        bu_model_store(BU_RX_SECCFG,2,0x3100);
-        bu_model_store(BU_RX_MAC_REPORT+3,1,fault==BU_RX_MAC_RESET_BUSY?0x5e:0x56);
-        bu_model_store(0x280,4,0x80001234u);
-        bu_model_store(0x1700,4,0x20000000);
-        bu_model.rf_grant=0xdf03;
+        bu_model_reset(image,phy,fault);
         bool board=fault>=BU_BOARD_OK;
-        if(board) {
-            bu_model_store(BU_EFUSE_CTRL,4,fault==BU_BOARD_BAD_MODE?0x906000ff:0xb163f0ff);
-            bu_model_store(BU_EFUSE_LDO,4,fault==BU_BOARD_BAD_BANK?0x98000100:0x18000000);
-            bu_model_store(BU_FEATURE_MAILBOX+6,4,fault==BU_BOARD_WRONG_FEATURE?0xff37ff72:0xff57ff72);
-        }
         rtl_test_clock=true;rtl_test_delay=bu_model_delay;
         if(fault==BU_FW_MISSING)test_time_step=10000;
         native_boundary_mmio_hook=bu_model_mmio;
@@ -1177,9 +1184,14 @@ static void test_rtl8822bu_firmware(const char *path,const char *phy_path,bool p
                 if(bu_test_dhcp_delivery==BU_TEST_DHCP_REQUEST_DROPPED ||
                    bu_test_dhcp_delivery==BU_TEST_DHCP_ACK_MISSING)station_posts=20;
                 assert(xhci_rtl8822bu_run_desktop(image,sizeof image,phy,sizeof phy,
-                    credential,sizeof credential,NULL,bu_test_desktop_begin,bu_test_desktop_running,&safe)
-                    ==(!bu_station_desktop_no_offer && !bu_station_desktop_late_ack && !bu_station_desktop_retry_blocked &&
+                    credential,sizeof credential,NULL,bu_test_desktop_begin,bu_test_desktop_running,bu_test_replug_case!=0,&safe)
+                    ==((!bu_test_replug_case || bu_test_replug_case==1) && !bu_station_desktop_no_offer && !bu_station_desktop_late_ack && !bu_station_desktop_retry_blocked &&
                        bu_test_dhcp_delivery!=BU_TEST_DHCP_NAK));
+                if(bu_test_replug_case) {
+                    bu_test_replug_assert(safe);
+                    test_console_printf_hook=NULL;
+                    return;
+                }
                 assert(safe && !bu_rx_owner && !d->bulk_pending && bu_model.configure==3 &&
                     bu_model.rx_stops==1 && bu_model.eapol_stop==1 && bu_model.stop==1 &&
                     bu_model.station_posts==station_posts &&

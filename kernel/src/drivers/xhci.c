@@ -2897,11 +2897,11 @@ static bool rtl8188cu_read(struct xhci_device *d,uint16_t reg,uint16_t length,ui
 /* IRQs are excluded. The desktop can arrive after the USB worker has
  * queued GET_STATUS on the shared hub EP0. Let the normal event owner
  * retire that TD before issuing another request to the hub. */
-static bool rtl8188cu_hub_idle(struct xhci_device *d,struct xhci_device *hub) {
+static bool wifi_hub_status_idle(struct xhci_device *hub) {
     if(!hub->control_pending)return !hub->hub_status_pending;
     if(!hub->hub_status_pending || hub->tt_cleanup_owner || xhci.sync_users ||
        xhci.poll_users || xhci.command_pending || strict_control.device ||
-       !timer_reference_ready() || !wifi_hub_path_present(d))return false;
+       !timer_reference_ready())return false;
     uint64_t started=timer_monotonic_us();
     for(unsigned i=0;i<65536 && hub->hub_status_pending;i++) {
         struct xhci_trb event;
@@ -2909,7 +2909,12 @@ static bool rtl8188cu_hub_idle(struct xhci_device *d,struct xhci_device *hub) {
         if(timer_monotonic_us()-started>=10000)break;
         __asm__ volatile("pause");
     }
-    return !hub->hub_status_pending && !hub->control_pending && wifi_hub_path_present(d);
+    return !hub->hub_status_pending && !hub->control_pending && !hub->control_failed;
+}
+
+static bool rtl8188cu_hub_idle(struct xhci_device *d,struct xhci_device *hub) {
+    if(!hub->control_pending)return !hub->hub_status_pending;
+    return wifi_hub_path_present(d) && wifi_hub_status_idle(hub) && wifi_hub_path_present(d);
 }
 
 static bool wifi_hub_check_port(struct xhci_device *d,struct xhci_device *hub) {
@@ -3013,6 +3018,20 @@ static const char *rtl8822bu_probe(struct xhci_device *d,struct xhci_device *hub
     return (sys_cfg1&(1u<<23)) || cut!=3 || chains!=2?"silicon":NULL;
 }
 
+static const char *rtl8822bu_identify(struct xhci_device *d,struct xhci_device *hub) {
+    if(!hub || hub->vendor_id!=0x05e3 || hub->product_id!=0x0608 || hub->hub_ports!=4 ||
+       d->vendor_id!=0x0846 || d->product_id!=0x9055 ||
+       d->hub_port_id!=4 || d->device_bcd!=0x0210 || d->configuration_count!=1 ||
+       d->ep0_max_packet!=64 || !d->descriptor_buffer || !d->descriptor_buffer_phys ||
+       d->configured || d->control_failed || d->control_pending || d->ep0_quarantined ||
+       d->rtl8822bu_probe_attempted || hub->control_pending ||
+       xhci.sync_users || strict_control.device || !wifi_hub_route_present(d))return "admission";
+    d->rtl8822bu_probe_attempted=true;
+    const char *failure=rtl8822bu_probe(d,hub);
+    d->rtl8822bu_identified=!failure;
+    return failure;
+}
+
 bool xhci_rtl8822bu_capture_identity(void) {
     const char *failure="absent";
     struct xhci_device *target=NULL;
@@ -3024,20 +3043,7 @@ bool xhci_rtl8822bu_capture_identity(void) {
         if(target){failure="ambiguous";target=NULL;break;}
         target=d;
     }
-    if(target) {
-        struct xhci_device *hub=device_by_slot(target->parent_slot_id);
-        failure="admission";
-        if(hub && hub->vendor_id==0x05e3 && hub->product_id==0x0608 && hub->hub_ports==4 &&
-           target->hub_port_id==4 && target->device_bcd==0x0210 && target->configuration_count==1 &&
-           target->ep0_max_packet==64 && target->descriptor_buffer && target->descriptor_buffer_phys &&
-           !target->configured && !target->control_failed && !target->control_pending && !target->ep0_quarantined &&
-           !target->rtl8822bu_probe_attempted && !xhci.sync_users && !strict_control.device &&
-           wifi_hub_route_present(target)) {
-            target->rtl8822bu_probe_attempted=true;
-            failure=rtl8822bu_probe(target,hub);
-            target->rtl8822bu_identified=!failure;
-        }
-    }
+    if(target)failure=rtl8822bu_identify(target,device_by_slot(target->parent_slot_id));
     event_irq_restore(flags);
     console_printf("rtl8822bu-probe: result=%s register_writes=0 firmware=0 rf=0\n",
         failure?failure:"identified");
@@ -3300,6 +3306,10 @@ bool xhci_rtl8188cu_capture_firmware(const uint8_t *image,uint64_t size) {
 }
 
 #include "xhci_rtl8188cu_passive.inc"
+static struct xhci_device *allocate_device_record(void);
+static bool read_device_descriptors(struct xhci_device *,uint16_t *);
+static bool reset_connected_hub_port(struct xhci_device *,uint8_t,uint32_t,uint32_t *,uint64_t);
+static uint8_t hub_status_speed(uint32_t);
 #include "xhci_rtl8822bu_firmware.inc"
 
 static void hub_status_event(struct xhci_device *d,const struct xhci_trb *event) {
@@ -3940,24 +3950,14 @@ static bool clear_hub_port_changes(struct xhci_device *hub, uint8_t port, uint32
     return true;
 }
 
-static bool reset_hub_port(struct xhci_device *hub, uint8_t port, uint32_t *status_out) {
-    uint32_t status = 0;
-    if (!hub_set_port_feature(hub, port, USB_FEATURE_PORT_POWER)) {
-        return false;
-    }
-    xhci.hub_ports_powered++;
-    for (uint64_t i = 0; i < 250000; i++) {
-        __asm__ volatile ("pause");
-    }
-    if (!hub_get_port_status(hub, port, &status) ||
-        (status & USB_HUB_PORT_CONNECTION) == 0) {
-        return false;
-    }
+static bool reset_connected_hub_port(struct xhci_device *hub,uint8_t port,
+                                     uint32_t status,uint32_t *status_out,uint64_t deadline) {
     if(!clear_hub_port_changes(hub,port,status))return false;
     if (!hub_set_port_feature(hub, port, USB_FEATURE_PORT_RESET)) {
         return false;
     }
     for (uint64_t i = 0; i < XHCI_RESET_TIMEOUT; i++) {
+        if(deadline && (i>=512 || timer_monotonic_us()>=deadline))return false;
         if (!hub_get_port_status(hub, port, &status)) {
             return false;
         }
@@ -3973,6 +3973,15 @@ static bool reset_hub_port(struct xhci_device *hub, uint8_t port, uint32_t *stat
     xhci.hub_ports_reset++;
     *status_out = status;
     return (status & USB_HUB_PORT_ENABLE) != 0;
+}
+
+static bool reset_hub_port(struct xhci_device *hub, uint8_t port, uint32_t *status_out) {
+    if(!hub_set_port_feature(hub,port,USB_FEATURE_PORT_POWER))return false;
+    xhci.hub_ports_powered++;
+    for(uint64_t i=0;i<250000;i++)__asm__ volatile("pause");
+    uint32_t status=0;
+    return hub_get_port_status(hub,port,&status) && (status&USB_HUB_PORT_CONNECTION) &&
+        reset_connected_hub_port(hub,port,status,status_out,0);
 }
 
 static bool enumerate_device(struct xhci_device *device);

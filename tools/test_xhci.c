@@ -366,7 +366,7 @@ uint16_t pci_read_config16(const struct pci_device *p,uint8_t offset) {assert(p=
 void pci_write_config16(const struct pci_device *p,uint8_t offset,uint16_t value) {assert(p==&reclaim_pci && offset==4);if(!reject_bus_master)pci_command=value;}
 bool net_device_retire(const struct net_device_ops *ops) {
 #ifdef SRVROS_RTL8188CU_IP_TEST
-    if(ops==&rtl_ip.ops)return rtl_test_retire(ops);
+    if(ops==&rtl_ip.ops || ops==&bu_ip.ops)return rtl_test_retire(ops);
 #endif
     assert(ops && ops->send && ops->context);retire_calls++;return retire_ready;
 }

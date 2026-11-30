@@ -544,9 +544,12 @@ static bool bu_capture(const uint8_t *image,uint64_t size,enum bu_mode mode,
     unsigned phy_written=0;
     bool phy_touched=false,radio_parked=true,rx_retired=true;
     uint64_t flags=event_irq_save();
-    for(unsigned i=0;i<XHCI_MAX_DEVICES;i++) {
-        if(xhci.devices[i].rtl8822bu_identified){up->device=&xhci.devices[i];break;}
-    }
+#if BU_DESKTOP_SUPPORT
+    if(up->desktop)up->device=bu_desktop.replacement;
+#endif
+    for(unsigned i=0;!up->device && i<XHCI_MAX_DEVICES;i++)
+        if(xhci.devices[i].rtl8822bu_identified && !xhci.devices[i].removed)
+            up->device=&xhci.devices[i];
     *return_safe=true;
     struct xhci_device *d=up->device;
     *rx=(struct bu_rx){.device=d,.station=station};
@@ -689,16 +692,37 @@ bool xhci_rtl8822bu_capture_wpa2(const uint8_t *image,uint64_t size,const uint8_
 #if BU_DESKTOP_SUPPORT
 bool xhci_rtl8822bu_run_desktop(const uint8_t *image,uint64_t size,const uint8_t *phy,uint64_t phy_size,
     const uint8_t *record,uint64_t record_size,void *context,bool (*begin)(void *),bool (*running)(void *),
-    bool *return_safe) {
+    bool replug,bool *return_safe) {
     *return_safe=true;
     if(!begin || !running || bu_rx_owner || bu_desktop.attempted ||
        !record || record_size!=53 || record[52]!=BU_STATION_IP)return false;
     if(!bu_station_record(&bu_desktop.station,record,record_size))return false;
     bu_desktop.attempted=true;
+    bu_desktop.replug=replug;
     bu_desktop.station.desktop=true;
     bu_desktop.context=context;bu_desktop.begin=begin;bu_desktop.running=running;
     bool passed=bu_desktop_gate_wait() &&
         bu_capture(image,size,BU_PASSIVE,phy,phy_size,&bu_desktop.station,return_safe);
+    if(replug) {
+        bool replaced=passed && bu_desktop.park_for_replug &&
+            bu_wait_replacement(bu_desktop.up.device,return_safe);
+        uint64_t generation=bu_desktop.station.generation+1;
+        bu_desktop.park_for_replug=false;
+        passed=false;
+        if(replaced) {
+            rtl_cu_erase(&bu_desktop.station,sizeof bu_desktop.station);
+            if(bu_station_record(&bu_desktop.station,record,record_size)) {
+                bu_desktop.station.desktop=true;
+                bu_desktop.station.generation=generation;
+                passed=bu_capture(image,size,BU_PASSIVE,phy,phy_size,&bu_desktop.station,return_safe);
+            }
+        }
+        uint64_t flags=event_irq_save();
+        if(*return_safe && !bu_desktop_retire_provider())*return_safe=false;
+        event_irq_restore(flags);
+        console_printf("rtl8822bu-replug-final: replaced=%u generation=%u complete=%u return_safe=%u\n",
+            (uint64_t)replaced,replaced?generation:0,(uint64_t)(passed && *return_safe),(uint64_t)*return_safe);
+    }
     if(*return_safe) {
         rtl_cu_erase(&bu_desktop.station,sizeof bu_desktop.station);
         bu_desktop_gate_end();

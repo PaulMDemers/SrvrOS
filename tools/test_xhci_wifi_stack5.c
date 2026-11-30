@@ -309,7 +309,7 @@ static void ap_packet(const uint8_t *p,size_t n){
  if(flags&2){assert(flags==2);ap.server_seq=9000;ap_tcp_reply(p,0x12,ap.server_seq++,seq+1,NULL,0);}
  else if(size>header){
 #ifdef SRVROS_RTL8188CU_IP_TEST
-  if(netgear_auto_case){
+  if(netgear_auto_case || bu_test_replug_case){
    static const char request[]="GET / HTTP/1.0\r\nHost: example.com\r\nConnection: close\r\n\r\n";
    static const uint8_t response[]="HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK";
    assert(size-header==sizeof request-1 && !memcmp(t+header,request,sizeof request-1));
@@ -337,7 +337,7 @@ static void ap_packet(const uint8_t *p,size_t n){
   uint8_t bytes[sizeof stack_header-1+3072];memcpy(bytes,stack_header,sizeof stack_header-1);for(unsigned i=0;i<3072;i++)bytes[sizeof stack_header-1+i]=(uint8_t)('A'+i%26);
   for(unsigned at=0;at<sizeof bytes;){unsigned count=(unsigned)sizeof bytes-at;if(count>1100)count=1100;bool last=(http_reconnect_peer || wifi_desktop5.reconnect) && !http_reconnect_peer_no_fin && at+count==sizeof bytes;ap_tcp_reply(p,last?0x19:0x18,ap.server_seq,seq+size-header,bytes+at,count);ap.server_seq+=count+(unsigned)last;at+=count;}
  }else if(flags&1){
-  bool sent_fin=http_reconnect_peer || wifi_desktop5.reconnect || netgear_auto_case;
+  bool sent_fin=http_reconnect_peer || wifi_desktop5.reconnect || netgear_auto_case || bu_test_replug_case;
   ap_tcp_reply(p,sent_fin?0x10:0x11,ap.server_seq,seq+1,NULL,0);
   if(!sent_fin)ap.server_seq++;
   ap.closed=true;
@@ -613,6 +613,7 @@ static uint32_t bu_test_previous_xid;
 #if defined(SRVROS_NETGEAR_AUTO_FIXTURE) && defined(__linux__)
 #include "test_xhci_netgear_auto.inc"
 #endif
+#include "test_xhci_netgear_replug.inc"
 static bool bu_test_desktop_begin(void *context) {
  struct srv_wifi_snapshot row;
  assert(!context && wifi_service_snapshot(0,&row)==SRV_WIFI_OK && row.adapter_count==1 &&
@@ -621,6 +622,7 @@ static bool bu_test_desktop_begin(void *context) {
 #if defined(SRVROS_NETGEAR_AUTO_FIXTURE) && defined(__linux__)
  if(netgear_auto_case)return netgear_fixture_begin();
 #endif
+ if(bu_test_replug_case)return bu_test_replug_begin(&row);
  struct srv_wifi_select request=rtl_test_desktop_request(&row,0);
  assert(wifi_service_request(SRV_WIFI_CONNECT,&request)==SRV_WIFI_OK);
  bu_test_desktop_commands=1;
@@ -631,6 +633,7 @@ static bool bu_test_desktop_running(void *context) {
 #if defined(SRVROS_NETGEAR_AUTO_FIXTURE) && defined(__linux__)
  if(netgear_auto_case)return netgear_fixture_run();
 #endif
+ if(bu_test_replug_case)return bu_test_replug_running();
  if(bu_test_desktop_commands==4 && bu_desktop.disconnected==2)return false;
  struct srv_wifi_snapshot row;
  assert(!context && wifi_service_snapshot(0,&row)==SRV_WIFI_OK);
@@ -1804,6 +1807,16 @@ int STACK5_TEST_MAIN(int argc,char **argv){
   return 0;
  }
 #endif
+ if(argc==4 && (!strcmp(argv[1],"--rtl8822bu-replug") || !strcmp(argv[1],"--rtl8822bu-replug-wrong-device") ||
+                 !strcmp(argv[1],"--rtl8822bu-replug-exit-wait"))){
+  bu_test_replug_case=!strcmp(argv[1],"--rtl8822bu-replug")?1:!strcmp(argv[1],"--rtl8822bu-replug-wrong-device")?2:3;
+  bu_station_ip_fixture=bu_station_desktop_fixture=true;
+  batch_trace=test_io_gate_allowed=desktop_timer_running=desktop_replug_wait_service=true;
+  assert(stack5_peer_generation(1));
+  test_rtl8822bu_firmware(argv[2],argv[3],true);
+  printf("rtl8822bu: PASS native hub replug trial case=%u with modeled USB and AP\n",bu_test_replug_case);
+  return 0;
+ }
  if(argc==4 && (!strcmp(argv[1],"--rtl8822bu-desktop") || !strcmp(argv[1],"--rtl8822bu-desktop-no-offer") ||
                  !strcmp(argv[1],"--rtl8822bu-desktop-late-ack") || !strcmp(argv[1],"--rtl8822bu-desktop-retry-blocked") ||
                  !strcmp(argv[1],"--rtl8822bu-desktop-request-dropped") || !strcmp(argv[1],"--rtl8822bu-desktop-ack-missing") ||

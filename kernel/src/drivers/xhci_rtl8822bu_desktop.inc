@@ -4,13 +4,14 @@ static struct {
     struct bu_upload up;
     struct bu_rx rx;
     struct bu_station station;
+    struct xhci_device *replacement;
     struct scheduler_wait_queue wait;
     void *context;
     bool (*begin)(void *),(*running)(void *);
     uint64_t owner;
     uint32_t media;
     unsigned connected,disconnected;
-    bool attempted,gate,worker,registered,unsafe;
+    bool attempted,gate,worker,registered,unsafe,started,replug,park_for_replug;
 } bu_desktop;
 
 static bool bu_desktop_present(void *context) {
@@ -21,7 +22,7 @@ static bool bu_desktop_present(void *context) {
 }
 
 static bool bu_desktop_driver_bound(const struct xhci_device *d) {
-    return d==bu_desktop.up.device && bu_desktop.owner && !bu_desktop.unsafe &&
+    return d==bu_desktop.up.device && bu_desktop.owner && !bu_desktop.unsafe && !bu_desktop.park_for_replug &&
         !d->control_failed && bu_desktop_present(&bu_desktop);
 }
 
@@ -160,6 +161,13 @@ static bool bu_desktop_stop_worker(void) {
         bu_desktop_turn();
     }
     return false;
+}
+
+static bool bu_desktop_retire_provider(void) {
+    if(!bu_desktop.registered)return true;
+    bu_ip.retired=net_device_retire(&bu_ip.ops);
+    if(bu_ip.retired)bu_desktop.registered=false;
+    return bu_ip.retired;
 }
 
 static bool bu_desktop_pause(struct bu_rx *rx) {
@@ -310,8 +318,9 @@ static const char *bu_desktop_window(struct bu_upload *up,struct bu_rx *rx) {
     event_irq_restore(flags);
     if(!bu_desktop.owner)return "desktop-provider";
     bu_desktop_gate_end();
-    bool started=bu_desktop.begin(bu_desktop.context),passed=started,sealed=false;
-    while(started && !bu_desktop.unsafe && bu_desktop_present(&bu_desktop) &&
+    if(!bu_desktop.started)bu_desktop.started=bu_desktop.begin(bu_desktop.context);
+    bool passed=bu_desktop.started,sealed=false;
+    while(bu_desktop.started && !bu_desktop.unsafe && bu_desktop_present(&bu_desktop) &&
           bu_desktop.running(bu_desktop.context)) {
         struct wifi_service_command connect={0},disconnect={0};
         if(sealed || !bu_desktop_take(&connect)){bu_desktop_turn();continue;}
@@ -321,6 +330,12 @@ static const char *bu_desktop_window(struct bu_upload *up,struct bu_rx *rx) {
         passed=passed && closed!=BU_DESKTOP_TERMINAL;
         flags=event_irq_save();
         if(closed==BU_DESKTOP_CYCLE)bu_desktop.disconnected++;
+        if(passed && closed==BU_DESKTOP_CYCLE && bu_desktop.replug && !bu_desktop.replacement) {
+            /* Keep Disconnecting visible until endpoint retirement is proven. */
+            bu_desktop.park_for_replug=true;
+            event_irq_restore(flags);
+            break;
+        }
         uint64_t generation=sta->generation+1;
         bool rearm=closed==BU_DESKTOP_CYCLE?
             wifi_service_rearm_connection(bu_desktop.owner,&bu_desktop,&disconnect,generation):
@@ -346,13 +361,122 @@ static const char *bu_desktop_window(struct bu_upload *up,struct bu_rx *rx) {
     }
     if(!bu_desktop.gate && !bu_desktop_gate_wait())bu_desktop.unsafe=true;
     flags=event_irq_save();
+    if(!bu_desktop.park_for_replug) {
+        wifi_service_remove(bu_desktop.owner);
+        bu_desktop.owner=0;
+    }
+    if(!bu_desktop.unsafe && !bu_desktop.park_for_replug && !bu_desktop_retire_provider())
+        bu_desktop.unsafe=true;
+    event_irq_restore(flags);
+    return passed && !bu_desktop.unsafe &&
+        (bu_desktop.park_for_replug || (bu_desktop.connected>=2 && bu_desktop.disconnected>=2))?
+        NULL:"desktop-incomplete";
+}
+
+/* Only the already parked Netgear leaf may be replaced. Keep the old record
+ * and DMA allocated even when Enable Slot returns the same numerical ID. */
+static const char *bu_replug_step(struct xhci_device *old,uint64_t *stable_at) {
+    struct xhci_device *hub=device_by_slot(old->parent_slot_id);
+    if(!hub || device_removed(hub) || hub->control_failed || hub->ep0_quarantined ||
+       xhci.command_failed || !xhci.operational || xhci.stopping)return "hub-unavailable";
+    if(hub->tt_cleanup_owner)return NULL;
+    if(!wifi_hub_status_idle(hub))return hub->hub_status_pending && !hub->control_failed?NULL:"hub-busy";
+    uint8_t port=old->hub_port_id;
+    uint32_t status;
+    if(!hub_get_port_status(hub,port,&status))return "hub-status";
+    apply_hub_port_status(hub,port,status);
+
+    if(!old->slot_disabled) {
+        if(status&USB_HUB_PORT_CONNECTION)return NULL;
+        if(!old->removed || !xhci_retire_slot(old->slot_id) ||
+           !old->slot_disabled || xhci.dcbaa[old->slot_id])return "disable-slot";
+        old->wifi_replaced=true;
+        console_printf("rtl8822bu-replug: phase=removed port=%u slot=%u disabled=1\n",
+            (uint64_t)port,(uint64_t)old->slot_id);
+        return NULL;
+    }
+
+    const uint32_t connected=USB_HUB_PORT_CONNECTION|USB_HUB_PORT_POWER;
+    if((status&connected)!=connected || (status&(0x1cu|USB_HUB_PORT_LOW_SPEED))) {
+        *stable_at=0;
+        return NULL;
+    }
+    uint64_t now=timer_monotonic_us();
+    if(!*stable_at) {*stable_at=now;return NULL;}
+    if(now<*stable_at)return "clock";
+    if(now-*stable_at<100000)return NULL;
+    if(now>UINT64_MAX-500000 ||
+       !reset_connected_hub_port(hub,port,status,&status,now+500000) || hub_status_speed(status)!=old->speed)
+        return "hub-reset";
+    if(!wait_microframes(80) || !hub_get_port_status(hub,port,&status) ||
+       (status&(0xffff0000u|0x1cu|USB_HUB_PORT_LOW_SPEED)) ||
+       (status&(connected|USB_HUB_PORT_ENABLE|USB_HUB_PORT_HIGH_SPEED))!=
+           (connected|USB_HUB_PORT_ENABLE|USB_HUB_PORT_HIGH_SPEED))return "hub-after-reset";
+
+    struct xhci_trb event;
+    unsigned drained=0;
+    while(drained<XHCI_EVENT_TRB_COUNT && poll_event(&event)) {
+        dispatch_transfer_event(&event);
+        drained++;
+    }
+    if(drained==XHCI_EVENT_TRB_COUNT)return "event-drain";
+
+    struct xhci_device *next=allocate_device_record();
+    if(!next)return "record";
+    *next=(struct xhci_device){.present=true,.port_id=old->port_id,.parent_slot_id=old->parent_slot_id,
+        .hub_port_id=port,.speed=old->speed,.route_string=old->route_string,.slot_type=old->slot_type,
+        .hub_port_status=status,.ep0_max_packet=default_ep0_packet_for_speed(old->speed)};
+    bu_desktop.replacement=next;
+    uint16_t length;
+    if(!read_device_descriptors(next,&length) || length!=53)return "descriptors";
+    const char *failure=rtl8822bu_identify(next,hub);
+    if(failure)return failure;
+    xhci.routed_devices++;
+    next->stage="netgear-hub-reattached";
+    console_printf("rtl8822bu-replug: phase=identified port=%u old_slot=%u slot=%u fresh=1\n",
+        (uint64_t)port,(uint64_t)old->slot_id,(uint64_t)next->slot_id);
+    return NULL;
+}
+
+static bool bu_wait_replacement(struct xhci_device *old,bool *return_safe) {
+    const char *failure=NULL;
+    uint64_t stable_at=0;
+    /* The sealed network registry keeps the logical adapter. Park its facade
+     * with no live scope, worker, or reference to the old USB lifetime. */
+    if(!xhci.dcbaa || !old || !old->slot_id || old->slot_disabled ||
+       bu_rx_owner || bu_desktop.worker || !bu_desktop.registered || bu_ip.live || bu_ip.accepting ||
+       !bu_ip.probe.disconnected || !net_device_selected_is(&bu_ip.ops) ||
+       old->bulk_pending || old->control_pending || old->ep0_quarantined) {
+        *return_safe=false;
+        return false;
+    }
+    uint64_t flags=event_irq_save();
+    bu_ip.up=NULL;
+    bu_ip.rx=NULL;
+    wifi_service_seal_connection(bu_desktop.owner,&bu_desktop,true);
+    event_irq_restore(flags);
+    bu_desktop_gate_end();
+    console_write("rtl8822bu-replug: phase=parked port=4 worker_retired=1 endpoints_stopped=1\n");
+    while(bu_desktop.running(bu_desktop.context)) {
+        if(bu_desktop_gate_try()) {
+            uint64_t flags=event_irq_save();
+            failure=bu_replug_step(old,&stable_at);
+            event_irq_restore(flags);
+            if(failure || bu_desktop.replacement)break;
+            bu_desktop_gate_end();
+        }
+        bu_desktop_turn();
+    }
+    flags=event_irq_save();
     wifi_service_remove(bu_desktop.owner);
     bu_desktop.owner=0;
-    if(!bu_desktop.unsafe && bu_desktop.registered) {
-        bu_ip.retired=net_device_retire(&bu_ip.ops);
-        if(!bu_ip.retired)bu_desktop.unsafe=true;
+    if(failure) {
+        struct xhci_device *next=bu_desktop.replacement;
+        if(xhci.command_pending || xhci.command_failed ||
+           (next && next->slot_id && !xhci_retire_slot(next->slot_id))) *return_safe=false;
+        console_printf("rtl8822bu-replug: phase=failed reason=%s safe=%u\n",
+            failure,(uint64_t)*return_safe);
     }
     event_irq_restore(flags);
-    return passed && !bu_desktop.unsafe && bu_desktop.connected>=2 && bu_desktop.disconnected>=2?
-        NULL:"desktop-incomplete";
+    return !failure && bu_desktop.replacement;
 }
