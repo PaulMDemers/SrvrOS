@@ -53,6 +53,14 @@ Demers2.4 Discover and any Offer across the ASUS wireless and DHCP-server
 interfaces and the saved SrvrOS receipts. Keep all three dongles on the
 hub. Adapter switching remains deferred.
 
+The shared loop now uses its two-second monotonic deadline even when the
+native USB owner masks timer interrupts. It limits work per millisecond,
+detects a stalled clock, and permits the existing one-second Discover
+retry when the interrupt-driven tick is stationary. Packet admission
+checks the same deadline before accepting an Offer or ACK. The cold
+capture will distinguish AP ingress, the DHCP server bridge, and SrvrOS
+receive for the same transaction ID.
+
 ### External USB Wi-Fi hub
 
 The attached USB2 topology on this unit is a Genesys Logic `05e3:0608`

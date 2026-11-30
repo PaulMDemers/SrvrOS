@@ -663,7 +663,11 @@ static bool bu_test_desktop_running(void *context) {
  struct srv_wifi_snapshot row;
  assert(!context && wifi_service_snapshot(0,&row)==SRV_WIFI_OK);
  if((row.flags&SRV_WIFI_DISCONNECTED) && bu_station_desktop_no_offer) {
+  const struct net_dhcp_observation *dhcp=&bu_ip.probe.dhcp_observation;
   assert(row.generation==2 && bu_ip.discover_xid==ap.dhcp_xid && bu_ip.discover_ordinal==1 &&
+         dhcp->end_reason==NET_DHCP_TIME_LIMIT && dhcp->elapsed_us>=2000000 &&
+         dhcp->discover_queued==2 && ap.dhcp==2 &&
+         !dhcp->accepted_offer && !dhcp->request_queued &&
          !bu_ip.dhcp && !bu_desktop.worker && bu_ip.probe.disconnected &&
          bu_desktop.station.keys.phase==WPA2_CCMP_EMPTY);
   return false;
@@ -1897,7 +1901,7 @@ int STACK5_TEST_MAIN(int argc,char **argv){
   }
   if(bu_station_desktop_no_offer) {
    assert(!bu_desktop.connected && !bu_desktop.disconnected && bu_ip.retired);
-   puts("rtl8822bu: PASS native M4 non-ACK distinguished from Discover ACK, absent Offer and clean retirement");
+   puts("rtl8822bu: PASS native Discover ACK, full two-second Offer window with same-XID retry, and clean retirement");
    return 0;
   }
   if(bu_station_desktop_late_ack) {

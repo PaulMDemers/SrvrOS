@@ -15,7 +15,7 @@ static uint64_t owner_epoch=42;
 static bool freeze_ticks,freeze_mono,no_arp,no_dns,no_ping,first_dns_drop;
 static bool lose_in_poll,lose_request,late,corrupt_body,short_body,nested,arp_request,icmp_request,refused;
 static bool local_late,boundary_recurse;
-static uint64_t queued_tick,queued_us;
+static uint64_t queued_tick,queued_us,offer_delay_us;
 static uint8_t incoming[1514];static uint16_t incoming_size;
 static void packet(uint8_t *p,unsigned protocol,unsigned size,uint32_t source,uint32_t destination){
  memset(p,0,34+size);memcpy(p,station,6);memcpy(p+6,server_mac,6);put16(p+12,0x800);
@@ -72,7 +72,12 @@ static uint64_t bounded_peer_poll(void *context,uint64_t budget,bool verbose){
  if(icmp_request){icmp_request=false;uint8_t p[74];packet(p,1,40,0x0a00020f,0x0a000202);p[34]=8;
   put16(p+38,0x7372);put16(p+40,1);queue_icmp(p,74,true);owner=false;}
  if(lose_in_poll)owner=false;
- if(dhcp_in_progress){if(lose_request)owner=false;if(late && requests)test_us=bounded->deadline_us;return provider_poll(context,budget,verbose);}
+ if(dhcp_in_progress){
+  if(lose_request)owner=false;
+  if(late && requests)test_us=bounded->deadline_us;
+  if(offer_delay_us && !offer_delivered && test_us-first_us<offer_delay_us)return 0;
+  return provider_poll(context,budget,verbose);
+ }
  if(!incoming_size)return 0;
  uint8_t p[1514];uint16_t n=incoming_size;memcpy(p,incoming,n);incoming_size=0;memset(incoming,0,sizeof incoming);
  if(late)test_us=bounded->deadline_us;
@@ -88,7 +93,7 @@ static void begin_bounded(void){
  owner_epoch=42;
  freeze_ticks=freeze_mono=no_arp=no_dns=no_ping=first_dns_drop=false;
  lose_in_poll=lose_request=late=corrupt_body=short_body=nested=arp_request=icmp_request=refused=false;
- local_late=false;
+ local_late=false;offer_delay_us=0;
  incoming_size=0;memset(incoming,0,sizeof incoming);memset(arp_cache,0,sizeof arp_cache);
  assert(net_bounded_probe_init(bounded,&ios[objects_used-1],42,test_us+15000000));
 }
@@ -251,15 +256,28 @@ int BOUNDED_TEST_MAIN(void){
  assert(!net_bounded_probe_init(bounded,&ios[objects_used-1],42,test_us+15000000));no_more();
  begin_bounded();scenario=DROP_FIRST;assert(net_dhcp_request_bounded(bounded)==0x0a00020f && discovers==2 && ready_calls==1 && bounded->dhcp_retries==1);clean_bounded();
  begin_bounded();scenario=ABSENT;freeze_ticks=freeze_mono=true;
- assert(net_dhcp_request_bounded(bounded)<0 && bpolls==20000 && discovers==1 && !ready_calls);
+ assert(net_dhcp_request_bounded(bounded)<0 && bpolls==DHCP_POLLS_PER_WINDOW && discovers==1 && !ready_calls);
  assert(bounded->dhcp_observation.end_reason==NET_DHCP_POLL_LIMIT && !bounded->dhcp_observation.frames &&
   bounded->dhcp_observation.finished && !bounded->dhcp_observation.success);no_more();
  begin_bounded();scenario=TX_UNCERTAIN;assert(net_dhcp_request_bounded(bounded)<0 && discovers==1 && ready_calls==1);no_more();
  begin_bounded();lose_request=true;assert(net_dhcp_request_bounded(bounded)<0 && discovers==1 && !requests);no_more();
  begin_bounded();scenario=LINK_OWNER_LOST_ACK;assert(net_dhcp_request_bounded(bounded)<0 && discovers==1 && requests==1 && !dhcp_configured);no_more();
  begin_bounded();late=true;assert(net_dhcp_request_bounded(bounded)<0 && requests==1 && !dhcp_configured);no_more();
- begin_bounded();scenario=ABSENT;freeze_ticks=true;assert(net_dhcp_request_bounded(bounded)<0 && discovers==1 && !ready_calls);no_more();
+ begin_bounded();scenario=ABSENT;freeze_ticks=true;
+ assert(net_dhcp_request_bounded(bounded)<0 && discovers==2 && ready_calls==1 &&
+        bounded->dhcp_observation.end_reason==NET_DHCP_TIME_LIMIT);no_more();
  begin_bounded();scenario=ABSENT;freeze_mono=true;assert(net_dhcp_request_bounded(bounded)<0 && discovers==1 && !ready_calls);no_more();
+ /* Model the independent PM clock advancing while IRQ ticks stay masked. */
+ begin_bounded();freeze_ticks=freeze_mono=true;monotonic_step=1;offer_delay_us=1900000;
+ assert(net_dhcp_request_bounded(bounded)==0x0a00020f && bpolls>120000 &&
+        discovers==2 && requests==1 && bounded->dhcp_observation.accepted_offer==1 &&
+        bounded->dhcp_observation.elapsed_us>=1900000 && !bounded->dhcp_observation.elapsed_ticks);
+ clean_bounded();
+ begin_bounded();freeze_ticks=freeze_mono=true;monotonic_step=1;offer_delay_us=2000000;
+ assert(net_dhcp_request_bounded(bounded)<0 && discovers==2 && !requests && bpolls>120000 &&
+        bounded->dhcp_observation.end_reason==NET_DHCP_TIME_LIMIT &&
+        bounded->dhcp_observation.elapsed_us>=2000000 && !bounded->dhcp_observation.accepted_offer);
+ no_more();
  begin_bounded();freeze_ticks=freeze_mono=no_arp=true;answer=0xdeadbeef;
  assert(net_dns_resolve_bounded(bounded,"example.com",&answer)<0 && answer==0xdeadbeef && arps==1 && !queries && bpolls==10000);no_more();
  begin_bounded();cache_address(0x0a000203);freeze_ticks=freeze_mono=no_dns=true;
