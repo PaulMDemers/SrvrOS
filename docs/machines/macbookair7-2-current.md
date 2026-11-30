@@ -38,6 +38,21 @@ image and fetch-tail translations with the physical range SrvrOS is
 about to pin before changing PCI command. Carry the same backing into
 the post-reset check. Keep all hardware requester and retirement gates.
 
+Release `0a7825891dd76354` at `bbddddf42` matched all 1,484 original
+Pipe A translations across EFI capture and both kernel pin boundaries.
+The original base remained `0x8c001000` and the backing guard closed
+cleanly. The Air returned to Ubuntu at 1% and all four USB files from
+`session-00066186ea0db8de-00` passed offline verification. The powered
+park diagnostic again saw no requester block or fresh engine and L3
+completion. GGTT stores and grants remained zero.
+
+The next local checkpoint uses the existing slot 12352 CPU-rendered
+flip transaction and its host and Q35 fixtures. Main `d93fcc865`, Air6,1
+`dfdfd2da4` and Pro11,2 `9cba70db8` were reviewed. Require the device
+provider's prior-reader retirement before opening a candidate CPU alias
+for the first frame, and recheck the original mapping after that callback.
+The native transfer still needs a verified requester and completion provider.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep
