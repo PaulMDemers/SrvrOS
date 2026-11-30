@@ -29,8 +29,9 @@ static struct scanout_memory_pool memories;
 static struct scanout_publish_pool publications;
 static struct scanout_memory_token at,bt;
 static uint64_t input[SCANOUT_TRANSFER_PAGES];
-enum { GPU_SCANOUT_FIRST = SCANOUT_SPACE_PAGES + 64, GPU_SCANOUT_PAGES = 1484 };
-static _Alignas(4096) uint64_t table[GPU_SCANOUT_FIRST + GPU_SCANOUT_PAGES];
+enum { GPU_SCANOUT_FIRST = SCANOUT_SPACE_PAGES + 64, GPU_SCANOUT_PAGES = 1484,
+       GPU_DESKTOP_PAGES = 3072 };
+static _Alignas(4096) uint64_t table[GPU_SCANOUT_FIRST + GPU_DESKTOP_PAGES];
 static const char *page_failure = "";
 static const char *release_failure;
 static struct vmm_reserved_guard cpu_guard;
@@ -1232,15 +1233,48 @@ static bool runtime_copy(void *ctx,uint64_t physical,uint64_t bytes) {
     return intel_bdw_scanout_copy_xrgb8888(&memory->layout,target==1?image:runtime_second,bytes,
         staging,sizeof(staging),sizeof(staging[0]));
 }
-static struct intel_bdw_present_config runtime_buffers(void) {
+static void open_gpu_only_range(uint32_t pages)
+{
+    static struct scanout_interval owner;
+    struct scanout_interval seed = {0};
+    const struct scanout_space_range range = {GPU_SCANOUT_FIRST, pages};
+    manifest.first = model.first = range.first;
+    manifest.pages = model.pages = range.pages;
+    for (unsigned i = 0; i < range.pages; ++i) input[i] = table[range.first + i];
+
+    assert(scanout_interval_protect_boot_framebuffer(manifest.mmio, manifest.aperture,
+                                                     manifest.aperture_bytes, manifest.fence_end));
+    assert(scanout_interval_claim_driver_gpu_only(&owner, &model, manifest.mmio, manifest.aperture,
+        manifest.aperture_bytes, manifest.fence_end, 0x800000, range));
+    assert(!scanout_transfer_reserve_driver(&transfer,&pool,&exclusion,&manifest,&owner,&model,&token));
+    assert(scanout_interval_borrow_driver(&seed,&owner,&model,(struct scanout_space_range){range.first,1}));
+    assert(!scanout_interval_seal_driver(&seed,&owner,&model));
+    assert(!scanout_interval_confirm_driver_seed(&seed,&owner,&model));
+    scanout_interval_release(&seed);
+    assert(scanout_interval_borrow_driver(&seed,&owner,&model,range));
+    assert(scanout_interval_seal_driver(&seed,&owner,&model));
+    assert(!scanout_interval_driver_gpu_loan_held(&seed,&model,seed.serial));
+    assert(scanout_interval_confirm_driver_seed(&seed,&owner,&model));
+    scanout_interval_release(&seed);
+    expect_conflict(manifest);
+    assert(scanout_transfer_reserve_driver(&transfer,&pool,&exclusion,&manifest,&owner,&model,&token));
+    assert(scanout_transfer_activate(&transfer,&token,&spaces,&manifest,provider()));
+}
+
+static struct intel_bdw_present_config runtime_buffers(bool gpu_only) {
     model.pages=manifest.pages=3072;
     model.memory_pages=1484;
-    opened();
+    if (gpu_only) {
+        inherited_plane_entry=table[inherited_plane_slot];
+        memcpy(front_entries,table,sizeof(front_entries));
+        open_gpu_only_range(GPU_DESKTOP_PAGES);
+    } else opened();
     assert(prepare_memory(&a,&at,128) && prepare_memory(&b,&bt,128));
     assert(scanout_memory_apply(&a,&at) && scanout_memory_apply(&b,&bt));
     return (struct intel_bdw_present_config){
         .route={.owner=&model,.provider=&runtime,.lifetime=&transfer,.root=4096,.epoch=1,
-            .from_mapping=&exclusion,.mapped_bytes=sizeof(image),.ggtt_address_bytes=manifest.aperture_bytes,
+            .from_mapping=&exclusion,.mapped_bytes=sizeof(image),
+            .ggtt_address_bytes=(uint64_t)transfer.interval.address_pages*4096,
             .vendor=0x8086,.device=0x1626,.source_size=(1439u<<16)|899,.control=0xd8000400,.stride=6144},
         .profile={{0x80000000,a.physical,b.physical},6144u*900,1440,900,6144,SCANOUT_ASSURED_ALL,SCANOUT_HARDWARE},
         .buffers={at,bt},
@@ -1254,7 +1288,7 @@ static struct intel_bdw_present_io runtime_io(void) {
 static void runtime_flip(const char *mode) {
     struct intel_bdw_present *session=&runtime.session;
     struct scanout_pool pool={0};
-    struct intel_bdw_present_config config=runtime_buffers();
+    struct intel_bdw_present_config config=runtime_buffers(false);
     struct intel_bdw_present_io io=runtime_io();
     config.route.from_gpu=a.range.first*4096u;
     assert(!intel_bdw_present_open(session,&pool,7,&config,io));
@@ -1362,7 +1396,8 @@ static bool desktop_wait(void *ctx) {
 static void desktop_flip(const char *mode) {
     runtime.desktop=true;
     runtime.uncertain=!strcmp(mode,"desktop-flip-retained");
-    struct intel_bdw_present_provider provider={runtime_buffers(),runtime_io(),0xb0000000,desktop_publish,desktop_wait};
+    bool gpu_only=!strcmp(mode,"desktop-flip-gpu-only");
+    struct intel_bdw_present_provider provider={runtime_buffers(gpu_only),runtime_io(),0xb0000000,desktop_publish,desktop_wait};
     struct limine_framebuffer framebuffer={.address=&inherited_pixel,.width=1440,.height=900,.pitch=6144,
         .bpp=32,.memory_model=LIMINE_FRAMEBUFFER_RGB,.red_mask_size=8,.red_mask_shift=16,
         .green_mask_size=8,.green_mask_shift=8,.blue_mask_size=8};
@@ -1373,6 +1408,13 @@ static void desktop_flip(const char *mode) {
     assert(scanout_publish_pin_reader(&b.publication,&b.publication_token,&other));
     assert(!intel_bdw_present_attach(&framebuffer,&exclusion,&provider) && !display_present_available());
     assert(scanout_publish_unpin_reader(&b.publication,&other));
+    if (gpu_only) {
+        assert(a.range.first*4096ull>=manifest.aperture_bytes && b.range.first*4096ull>=manifest.aperture_bytes);
+        assert(provider.config.route.ggtt_address_bytes==0x100000000ull);
+        wrong=provider;
+        wrong.config.route.ggtt_address_bytes=manifest.aperture_bytes;
+        assert(!intel_bdw_present_attach(&framebuffer,&exclusion,&wrong) && !display_present_available());
+    }
     assert(intel_bdw_present_attach(&framebuffer,&exclusion,&provider));
     assert(display_present_available() && !display_mode_switch_available() && display_mode_count()==1);
     assert(display_present_begin(91) && display_present_active() && !runtime.arms && !runtime.live);
@@ -1400,37 +1442,20 @@ static void desktop_flip(const char *mode) {
     assert(display_present_end(92) && !runtime.live && !runtime.queued && runtime.arms==5 && desktop_frees==2);
     assert(inherited_pixel==0x345678 && !display_access_allowed() && desktop_checks>5);
     assert(intel_bdw_present_detach(&exclusion) && !display_present_available() && !display_access_allowed());
+    assert(model.writes==2*GPU_SCANOUT_PAGES && !model.releases);
     assert(scanout_memory_close(&a,&at) && scanout_memory_close(&b,&bt));
+    assert(model.writes==4*GPU_SCANOUT_PAGES && model.releases==2);
+    for (unsigned i=0;i<manifest.pages;i++) assert(table[manifest.first+i]==input[i]);
+    if (gpu_only) assert(panel_preserved() && !memcmp(front_entries,table,sizeof(front_entries)));
     close_clean();
 }
 
 static void gpu_only_flip(void)
 {
-    static struct scanout_interval owner;
-    struct scanout_interval seed = {0};
     const struct scanout_space_range range = {GPU_SCANOUT_FIRST, GPU_SCANOUT_PAGES};
     uint32_t address_pages = range.first + range.pages;
-    manifest.first = model.first = range.first;
-    manifest.pages = model.pages = model.memory_pages = range.pages;
-    for (unsigned i = 0; i < range.pages; ++i) input[i] = table[range.first + i];
-
-    assert(scanout_interval_protect_boot_framebuffer(manifest.mmio, manifest.aperture,
-                                                     manifest.aperture_bytes, manifest.fence_end));
-    assert(scanout_interval_claim_driver_gpu_only(&owner, &model, manifest.mmio, manifest.aperture,
-        manifest.aperture_bytes, manifest.fence_end, 0x800000, range));
-    assert(!scanout_transfer_reserve_driver(&transfer,&pool,&exclusion,&manifest,&owner,&model,&token));
-    assert(scanout_interval_borrow_driver(&seed,&owner,&model,(struct scanout_space_range){range.first,1}));
-    assert(!scanout_interval_seal_driver(&seed,&owner,&model));
-    assert(!scanout_interval_confirm_driver_seed(&seed,&owner,&model));
-    scanout_interval_release(&seed);
-    assert(scanout_interval_borrow_driver(&seed,&owner,&model,range));
-    assert(scanout_interval_seal_driver(&seed,&owner,&model));
-    assert(!scanout_interval_driver_gpu_loan_held(&seed,&model,seed.serial));
-    assert(scanout_interval_confirm_driver_seed(&seed,&owner,&model));
-    scanout_interval_release(&seed);
-    expect_conflict(manifest);
-    assert(scanout_transfer_reserve_driver(&transfer,&pool,&exclusion,&manifest,&owner,&model,&token));
-    assert(scanout_transfer_activate(&transfer,&token,&spaces,&manifest,provider()));
+    model.memory_pages = range.pages;
+    open_gpu_only_range(range.pages);
     struct intel_bdw_ggtt_page plan;
     assert(!intel_bdw_ggtt_plan_entry(&manifest,range.first,model.physical,&plan));
     assert(!intel_bdw_ggtt_plan_gpu_entry(&manifest,address_pages-1,range.first,model.physical,&plan));

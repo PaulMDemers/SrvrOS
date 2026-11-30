@@ -1,18 +1,24 @@
 #include <srvros/intel_bdw_flip_trial.h>
 
 #define ALIAS_FLIP_VA (EDP_VA + 0x100000)
-#define ALIAS_FLIP_BASE 0x10000000u
-#define ALIAS_FLIP_TABLE 0x880000u
-#define ALIAS_FLIP_MAPS 3u
+#define ALIAS_FLIP_APERTURE_BYTES 0x10000000u
+#define ALIAS_FLIP_BASE 0xffa00000u
+#define ALIAS_FLIP_TABLE (0x800000u + ALIAS_FLIP_BASE / 4096u * sizeof(uint64_t))
+#define ALIAS_FLIP_MAPS ((BDW_EDP_BACKING_PAGES * sizeof(uint64_t) + 4095u) / 4096u)
 #define ALIAS_FLIP_SURF 0x7019cu
 #define ALIAS_FLIP_LIVE 0x701acu
 #define ALIAS_FLIP_ROUNDS 4u
+
+_Static_assert(!(ALIAS_FLIP_TABLE & 4095u) && ALIAS_FLIP_MAPS == 3 &&
+    ALIAS_FLIP_TABLE + ALIAS_FLIP_MAPS * 4096u <= 0x800000u + EDP_GPU_GGTT_BYTES,
+    "The upper-GGTT scanout alias fits three complete register pages");
 
 enum alias_flip_check {
     ALIAS_CHECK_NONE, ALIAS_CHECK_GEOMETRY, ALIAS_CHECK_OWNER, ALIAS_CHECK_BACKING,
     ALIAS_CHECK_WELLS, ALIAS_CHECK_FENCES, ALIAS_CHECK_INTERVAL, ALIAS_CHECK_RAM,
     ALIAS_CHECK_CACHE, ALIAS_CHECK_GUARD, ALIAS_CHECK_MMIO_CACHE, ALIAS_CHECK_MMIO_VA,
     ALIAS_CHECK_MMIO_MAP, ALIAS_CHECK_MMIO_PIN, ALIAS_CHECK_PIPE_PIN, ALIAS_CHECK_VECTOR,
+    ALIAS_CHECK_MMIO_RESOURCE,
 };
 
 struct alias_flip_round {
@@ -43,7 +49,7 @@ static bool alias_flip_owner(struct edp_adapter *a)
     return edp_held(a) && pci_read_config32(gpu, 4) == alias_flip.command &&
         (pci_read_config32(gpu, 0x10) & ~15u) == mmio && !pci_read_config32(gpu, 0x14) &&
         pci_read_config32(gpu, 0x18) == result.after.bar[2] && !pci_read_config32(gpu, 0x1c) &&
-        scanout_interval_held(&alias_flip.interval, mmio, 0xb0000000, ALIAS_FLIP_BASE, 0x2200000,
+        scanout_interval_held(&alias_flip.interval, mmio, 0xb0000000, ALIAS_FLIP_APERTURE_BYTES, 0x2200000,
                               (struct scanout_space_range){ALIAS_FLIP_BASE/4096, BDW_EDP_BACKING_PAGES}) &&
         vmm_reserved_guard_writer_held(&alias_flip.guard, root, mmio + 0x70000, alias_flip.pipe_alias, &alias_flip);
 }
@@ -170,8 +176,8 @@ static bool alias_flip_prepare(struct edp_adapter *a)
     if (!edp_fences_preserved(a)) return false;
     alias_flip.stage = 4;
     alias_flip.check = ALIAS_CHECK_INTERVAL;
-    if (!scanout_interval_protect_boot_framebuffer(mmio, 0xb0000000, ALIAS_FLIP_BASE, 0x2200000) ||
-        !scanout_interval_claim_gpu_only(&alias_flip.interval, mmio, 0xb0000000, ALIAS_FLIP_BASE,
+    if (!scanout_interval_protect_boot_framebuffer(mmio, 0xb0000000, ALIAS_FLIP_APERTURE_BYTES, 0x2200000) ||
+        !scanout_interval_claim_gpu_only(&alias_flip.interval, mmio, 0xb0000000, ALIAS_FLIP_APERTURE_BYTES,
             0x2200000, backing.ggtt_bytes, (struct scanout_space_range){ALIAS_FLIP_BASE/4096, BDW_EDP_BACKING_PAGES})) return false;
     alias_flip.loan = true;
 
@@ -199,6 +205,8 @@ static bool alias_flip_prepare(struct edp_adapter *a)
         const struct vmm_alias_span p = {ALIAS_FLIP_VA + i * 4096u, mmio + ALIAS_FLIP_TABLE + i * 4096u, 1};
         uint64_t existing;
         alias_flip.index = i;
+        alias_flip.check = ALIAS_CHECK_MMIO_RESOURCE;
+        if (!backing_range_reserved(p.physical, 4096)) return false;
         alias_flip.check = ALIAS_CHECK_MMIO_CACHE;
         if (!x86_cache_page(&cache, p.physical, 2, &mtrr, &pat, &effective) || mtrr || effective) return false;
         alias_flip.check = ALIAS_CHECK_MMIO_VA;
@@ -325,7 +333,7 @@ bool intel_edp_alias_flip_probe(bool *retained)
     console_printf("intel-edp-alias-admission: v=1 check=%u index=%u observed=%x guard_reason=%u conflict_va=%x conflict_pa=%x conflict_bytes=%u link_reason=%u\n",
         (uint64_t)alias_flip.check, (uint64_t)alias_flip.index, alias_flip.observed, (uint64_t)d->walk.reason,
         d->virtual_base, d->physical, d->bytes, (uint64_t)a->reason);
-    console_printf("intel-edp-alias-flip: v=2 stage=%u trial=%u complete=%u retained=%u vectors=%u pages=%u base=%x first_pte=%x maps=%u forward=%u back=%u start_frame=%u next_frame=%u back_start=%u back_frame=%u start_crc=%x next_crc=%x back_crc=%x restored=%u pte_writes=0 pixel_writes=0 authority=0\n",
+    console_printf("intel-edp-alias-flip: v=3 stage=%u trial=%u complete=%u retained=%u vectors=%u pages=%u base=%x first_pte=%x maps=%u forward=%u back=%u start_frame=%u next_frame=%u back_start=%u back_frame=%u start_crc=%x next_crc=%x back_crc=%x restored=%u pte_writes=0 pixel_writes=0 authority=0\n",
         (uint64_t)alias_flip.stage, (uint64_t)r->stage, (uint64_t)(passed && !*retained), (uint64_t)*retained,
         (uint64_t)alias_flip.vectors, (uint64_t)BDW_EDP_BACKING_PAGES, (uint64_t)ALIAS_FLIP_BASE,
         backing.pte[0], (uint64_t)alias_flip.maps, (uint64_t)r->forward.p.writes, (uint64_t)r->back.p.writes,

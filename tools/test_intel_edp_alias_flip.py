@@ -62,6 +62,15 @@ class AliasFlipTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             result(admission + admission + refusal)
 
+    def test_upper_ggtt_series_requires_its_exact_base_and_receipt(self):
+        original = self.series_receipt()
+        high = original.replace(ROW + '2 ', ROW + '3 ').replace('base=0x10000000', 'base=0xffa00000')
+        self.assertEqual(result(high)['alias_flip']['base'], 0xffa00000)
+        with self.assertRaises(ValueError):
+            result(original.replace(ROW + '2 ', ROW + '3 '))
+        with self.assertRaises(ValueError):
+            result(high.replace(ROW + '3 ', ROW + '2 '))
+
     def test_staged_recipe_and_virtual_refusal(self):
         release = '1' * 16
         volume = '2' * 8

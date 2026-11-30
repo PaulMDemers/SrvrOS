@@ -8,7 +8,8 @@ SERIES = "intel-edp-alias-series: v="
 ROUND = "intel-edp-alias-round: v="
 ADMISSION_FIELDS = "check index observed guard_reason conflict_va conflict_pa conflict_bytes link_reason".split()
 ADMISSION_CHECKS = ("none", "geometry", "owner", "backing", "wells", "fences", "interval", "ram",
-                    "cache", "guard", "mmio-cache", "mmio-va", "mmio-map", "mmio-pin", "pipe-pin", "vector")
+                    "cache", "guard", "mmio-cache", "mmio-va", "mmio-map", "mmio-pin", "pipe-pin", "vector",
+                    "mmio-resource")
 FIELDS = ("stage trial complete retained vectors pages base first_pte maps forward back "
           "start_frame next_frame back_start back_frame start_crc next_crc back_crc "
           "restored pte_writes pixel_writes authority").split()
@@ -81,15 +82,16 @@ def result(text, *, native=True):
     lines = [line for line in transcript if line.startswith(ROW)]
     if len(lines) != 1:
         raise ValueError("Missing or duplicate alias flip receipt")
-    version, r = row_values(ROW, FIELDS, lines[0], '[12]')
-    if (r['base'] != 0x10000000 or r['pages'] != 1484 or not 1 <= r['stage'] <= 7 or r['trial'] > 5
+    version, r = row_values(ROW, FIELDS, lines[0], '[123]')
+    expected_base = 0xffa00000 if version == 3 else 0x10000000
+    if (r['base'] != expected_base or r['pages'] != 1484 or not 1 <= r['stage'] <= 7 or r['trial'] > 5
             or any(r[k] not in (0, 1) for k in ('complete', 'retained', 'forward', 'back', 'restored'))
             or any(r[k] for k in ('pte_writes', 'pixel_writes', 'authority')) or r['maps'] > 3
             or (r['maps'] and not r['retained']) or (r['back'] and not r['forward'])
             or (r['restored'] and not r['back']) or (r['forward'] and not r['restored'] and not r['retained'])):
         raise ValueError("Invalid alias flip lifetime")
 
-    if r['complete'] and not (native and r['stage'] == 7 and (version == 2 or r['vectors'] == 7) and
+    if r['complete'] and not (native and r['stage'] == 7 and (version > 1 or r['vectors'] == 7) and
          not r['retained'] and r['first_pte'] == 0x8c001001 and verified_pair(r)):
         raise ValueError("Alias flip completion lacks live latch and return evidence")
     if not native and (r['stage'] != 1 or r['trial'] or r['retained'] or r['forward'] or r['back']):
@@ -100,10 +102,10 @@ def result(text, *, native=True):
         raise ValueError("Kernel completion disagrees with alias flip receipt")
     parsed = dict(version=version, complete=complete, diagnostic_complete=complete, native_complete=False,
                   retained=bool(r['retained']), alias_flip=r)
-    if version == 2:
+    if version > 1:
         parsed['alias_flip_series'] = verify_series(transcript, r)
     elif any(line.startswith((SERIES, ROUND)) for line in transcript):
-        raise ValueError('Alias flip series requires a version 2 receipt')
+        raise ValueError('Alias flip series requires a version 2 or later receipt')
     admission = [line for line in text.splitlines() if line.startswith(ADMISSION)]
     if admission:
         pattern = ADMISSION + "1 " + " ".join(f"{key}=([0-9]+|0x[0-9a-f]+)" for key in ADMISSION_FIELDS)
