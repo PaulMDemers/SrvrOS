@@ -177,6 +177,13 @@ with code for the same four RCBA trap registers. The code corroborates
 firmware management of the trap configuration. The active trap's owner
 and whether its handler accesses the GPU remain unverified.
 
+The upper-GGTT VM qualification exhausted host disk space while
+copying the 128 MiB disposable workspace before compression. The
+next workflow checkpoint uses a sparse copy for that image and
+compares the archived bytes against the original. The exact boot
+payload and the receipt checks stay the same. The Air6,1 branch
+modifies neighboring profile checks and uses the same image output.
+
 The firmware review also followed the Broadwell EG2 blit operation 1.
 Its accelerated path programs temporary GGTT entries before the copy.
 It cannot supply an untouched-translation checkpoint. The review used
