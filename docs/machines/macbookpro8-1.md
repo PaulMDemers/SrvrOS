@@ -48,6 +48,8 @@ and covers cursor rendering, desktop preferences, and Settings in SrvrOS
 and SrvrApps. It uses the regular desktop VM for validation. The Haswell
 scanout work in #567 also touches `deskd.c` in the presentation path, and
 the account-owned profile work in #550 uses the portable preferences model.
+PR #575 also covers restoring the SDXC Files host fixture before the full
+desktop suite and merge.
 The camera work remains on its device branch.
 
 `device/macbookpro8-1/bringup` starts from `origin/main` at
