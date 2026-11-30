@@ -10,6 +10,15 @@ tear-free scanout is still pending.
 
 ## Current Air7,2 work on PR 301
 
+The arbiter completion checkpoint starts at `382895eb8`. Main
+`fdfbf169d` and the separate Air6,1 work at `dfdfd2da4` were reviewed.
+Scope is the optional Broadwell flush sampler, its USB collector and
+host/Q35 qualification. Read the GAM and GAMT done signals around the
+last packet before reset and the first packet afterward. Bind these reads
+to the original pinned scanout and current boot owner. Keep the deadlines
+and write admission gates. The done signals cover their documented GT
+queues and do not authorize an inherited or separate range.
+
 The hardware parser-stop checkpoint starts at `2dbc9f705`. Integration
 main `fdfbf169d` and Haswell PR 567 `dfdfd2da4` were reviewed. Scope is
 the Air-only Broadwell full-GT bootstrap, its controlled register writer
