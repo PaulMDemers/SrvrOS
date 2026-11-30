@@ -31,7 +31,7 @@ EHCI_LID_VERSION = "ram-usb-v1-macbookpro8-1-ehci-lid-log-"
 EHCI_LID_RE = re.compile(re.escape(EHCI_LID_VERSION) + r"([0-9a-f]{8})(-s3|-sleep|-desktop|-regular(?:-wired|-wifi(?:-settings)?)?)?(?:-run-[0-9a-f]{16})?")
 PRO81_WIFI_DESKTOP_VERSION = "ram-usb-v1-macbookpro8-1-wifi-desktop"
 EHCI_SDXC_VERSION = "ram-usb-v1-macbookpro8-1-ehci-sdxc-log-"
-EHCI_SDXC_RE = re.compile(re.escape(EHCI_SDXC_VERSION) + r"([0-9a-f]{8})(-read|-mount|-write|-auto|-desktop(?:-trace)?)?(?:-run-[0-9a-f]{16})?")
+EHCI_SDXC_RE = re.compile(re.escape(EHCI_SDXC_VERSION) + r"([0-9a-f]{8})(-read|-mount|-write|-auto|-desktop(?:-trace|-files)?)?(?:-run-[0-9a-f]{16})?")
 EHCI_SDXC_DESKTOP_CHECKLIST = (
     "SD card in Files\n\n"
     "Leave the USB flash drive and charger connected. Only handle the SD card.\n"
@@ -56,6 +56,21 @@ EHCI_SDXC_TRACE_CHECKLIST = (
     "If Mount SD shows an error, remove and reinsert the card after the error,\n"
     "try Mount SD once more, then leave the card seated and exit with the shortcut.\n"
 ).encode()
+EHCI_SDXC_FILES_CHECKLIST = (
+    "SD card in Files\n\n"
+    "Keep the USB flash drive and charger attached. Start with the SD card seated.\n"
+    "1. Open Files from the dock and click Mount SD. Check that /sdxc opens.\n"
+    "2. Click Eject SD and wait for Safe to remove. Pull the SD card.\n"
+    "3. Wait for No SD card, then reinsert it and click Mount SD again.\n"
+    "4. Check that /sdxc opens again. Click Eject SD and wait for Safe to remove.\n"
+    "5. Leave the card seated and press Control+Option+Escape to save both reports.\n\n"
+    "If mounting fails, keep the card seated and use the shortcut to save the trace.\n"
+).encode()
+EHCI_SDXC_DESKTOP_CHECKLISTS = {
+    "-desktop": EHCI_SDXC_DESKTOP_CHECKLIST,
+    "-desktop-trace": EHCI_SDXC_TRACE_CHECKLIST,
+    "-desktop-files": EHCI_SDXC_FILES_CHECKLIST,
+}
 EHCI_ETHERNET_RE = re.compile(r"ram-usb-v([12])-macbookpro8-1-ehci-ethernet-log-([0-9a-f]{8})")
 EHCI_BCM4331_RE = re.compile(r"ram-usb-v[123456]-macbookpro8-1-ehci-wifi4331-log-([0-9a-f]{8})")
 EHCI_BCM4331_FIRMWARE = "ram-usb-v2-macbookpro8-1-ehci-wifi4331-log-"
@@ -932,7 +947,7 @@ def limine_config(release, version=CONFIG_VERSION, *, legacy_wifi_calibration=Fa
     elif version == CONFIG_VERSION:
         cmdline = "srvros.storage=ram"
     elif sdxc := EHCI_SDXC_RE.fullmatch(version):
-        mode = "sdxc-desktop" if sdxc[2] == "-desktop-trace" else "sdxc" + (sdxc[2] or "-probe")
+        mode = "sdxc-desktop" if sdxc[2] in EHCI_SDXC_DESKTOP_CHECKLISTS else "sdxc" + (sdxc[2] or "-probe")
         cmdline = f"srvros.storage=ram srvros.ehci={mode} srvros.ehci-release={release} srvros.ehci-log-volume={sdxc[1]}"
     elif version == PRO81_WIFI_DESKTOP_VERSION:
         cmdline = "srvros.storage=ram srvros.ehci=trackpad"
@@ -1078,7 +1093,7 @@ def verify(directory, expected_release=None):
     lid_desktop = bool(lid and lid[2] in EHCI_LID_DESKTOP_CHECKLISTS)
     lid_wifi = bool(lid and lid[2] in ("-regular-wifi", "-regular-wifi-settings"))
     sdxc = EHCI_SDXC_RE.fullmatch(version) if isinstance(version, str) else None
-    sdxc_desktop = bool(sdxc and sdxc[2] in ("-desktop", "-desktop-trace"))
+    sdxc_desktop = bool(sdxc and sdxc[2] in EHCI_SDXC_DESKTOP_CHECKLISTS)
     pro81_wifi_desktop = version == PRO81_WIFI_DESKTOP_VERSION
     ehci_desktop = lid_desktop or sdxc_desktop or (isinstance(version, str) and EHCI_DESKTOP_RE.fullmatch(version))
     if not ehci_profile and not ehci_desktop and not pro81_wifi_desktop and version not in CONFIG_VERSIONS and not (isinstance(version, str) and
@@ -1139,7 +1154,7 @@ def verify(directory, expected_release=None):
             if lid_desktop:
                 checklist = EHCI_LID_DESKTOP_CHECKLISTS[lid[2]]
             elif sdxc_desktop:
-                checklist = EHCI_SDXC_TRACE_CHECKLIST if sdxc[2] == "-desktop-trace" else EHCI_SDXC_DESKTOP_CHECKLIST
+                checklist = EHCI_SDXC_DESKTOP_CHECKLISTS[sdxc[2]]
             elif wifi:
                 checklist = (EHCI_DESKTOP_WIFI_STARTUP_CHECKLIST if version.startswith(EHCI_DESKTOP_WIFI_STARTUP_VERSION) else
                              EHCI_DESKTOP_WIFI_RANGE_CHECKLIST if version.startswith(EHCI_DESKTOP_WIFI_RANGE_VERSION) else
@@ -1648,7 +1663,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
         elif ehci_sdxc_write:
             version += "-write"
         elif ehci_sdxc_desktop:
-            version += "-desktop-trace"
+            version += "-desktop-files"
         elif ehci_sdxc_auto:
             version += "-auto"
         if ehci_sdxc_run is not None:
@@ -1732,7 +1747,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
                     executables = tuple((ROOT / "build/userspace" / f"{Path(member).name}.elf").read_bytes()
                                         for member in EHCI_DESKTOP_FILES[:-1])
                     checklist = EHCI_LID_WIFI_SETTINGS_CHECKLIST if ehci_lid_wifi else EHCI_LID_WIRED_CHECKLIST if ehci_lid_wired else EHCI_LID_REGULAR_CHECKLIST if ehci_lid_regular else EHCI_LID_DESKTOP_CHECKLIST if ehci_lid_desktop else (
-                        EHCI_SDXC_TRACE_CHECKLIST if ehci_sdxc_desktop else
+                        EHCI_SDXC_FILES_CHECKLIST if ehci_sdxc_desktop else
                         EHCI_DESKTOP_WIRED_CHECKLISTS[ehci_desktop_wired] if ehci_desktop_wired else
                         EHCI_DESKTOP_WIFI_STARTUP_CHECKLIST if ehci_desktop_wifi_startup else
                         EHCI_DESKTOP_WIFI_RANGE_CHECKLIST if ehci_desktop_wifi_range else

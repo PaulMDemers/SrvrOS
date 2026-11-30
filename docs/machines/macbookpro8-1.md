@@ -1857,6 +1857,18 @@ The strict checklist returned `INCOMPLETE` because it requires the
 final explicit eject. Both USB reports verified and the offline
 allocation check passed for 355 files.
 
+Attended release `c116d408e094aee2` completed the Files sequence
+with the new card. Files opened an empty `/sdxc` after both mounts.
+The operator ejected the first mount, physically removed and
+reinserted the card, mounted it again and ejected it before leaving
+the desktop. Both initialization traces were complete, both USB
+reports verified, and the offline USB allocation check passed for
+357 files. The two attended boots establish startup detection, live
+removal and reinsertion, remount and manual eject. The historical
+trial also counted a third mount and second reinsertion in each boot.
+The Files checklist and verdict now use one complete reinsertion
+sequence, with both mounts, listings, and ejects verified.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a

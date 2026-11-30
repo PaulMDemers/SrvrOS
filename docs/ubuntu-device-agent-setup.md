@@ -1474,6 +1474,19 @@ Compare its size and SHA-256 with a fresh read-only Ubuntu mount,
 verify the previous files and both USB reports, and record the
 native verdict and controller retirement.
 
+Stage `--ehci-sdxc-desktop UUID` for the Files check. Use a card with
+one primary MBR exFAT partition and capture its Ubuntu read-only
+listing. Start with the card seated. In Files, mount it, confirm the
+listing and eject it. Remove it once Files says Safe to remove, wait
+for No SD card, then reinsert, mount and eject it again. Leave it
+seated and exit with Control+Option+Escape. Verify both USB reports
+for `FILES_OK`, matching listings and the ordered eject, removal,
+insertion and remount. The Files mounts are read-only.
+
+Stage `--ehci-sdxc-auto UUID` for two unattended initialization
+traces through the same worker with the card seated. Verify both
+USB reports, command completion, both listings and both ejects.
+
 ### Prompted Ethernet cable checks
 
 With `--desktop-network`, the hardware desktop opens the automated Terminal

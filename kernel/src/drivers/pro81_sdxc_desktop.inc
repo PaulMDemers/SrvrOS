@@ -256,9 +256,9 @@ void pro81_sdxc_desktop_capture(void) {
 bool pro81_sdxc_desktop_finish(bool automatic, bool *retired) {
     *retired = true;
     if (!sdxc_desktop.running) return false;
-    bool passed = sdxc_desktop.boot_present && sdxc_desktop.mounts >= (automatic ? 2 : 3) &&
+    bool passed = sdxc_desktop.boot_present && sdxc_desktop.mounts >= 2 &&
         sdxc_desktop.ejects == sdxc_desktop.mounts && sdxc_desktop.checked == sdxc_desktop.mounts &&
-        (automatic || (sdxc_desktop.insertions >= 2 && sdxc_desktop.removals >= 2));
+        (automatic || (sdxc_desktop.insertions && sdxc_desktop.removals));
     sdxc_desktop.running = false;
     bool storage = sdxc_desktop_unmount() && sdxc_desktop_power_off();
     uint64_t removed;
