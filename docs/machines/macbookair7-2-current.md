@@ -280,6 +280,14 @@ space for a 139.1 MiB file. Q35 booted that copy, saved diagnostics to clean
 exFAT, verified the offline file bytes and reset. With the workspace removed,
 the same copy halted as expected. All 173 boot and workflow host tests passed.
 
+The runtime flip retirement follow-up starts at `8d15aa9f9`. Main
+`fc8410da9`, Air6,1 `dfdfd2da4` and Pro11,2 `30614ce55` were reviewed.
+Scope is the Broadwell presentation controller and joined host/Q35 fixture.
+Check both scanout leases after the final clock sample and before releasing
+the old reader pin. Keep the same deadline and preserve both pins if the
+closing sample loses a loan. A writable native range remains a separate
+hardware prerequisite.
+
 The upper-GGTT VM qualification exhausted host disk space while
 copying the 128 MiB disposable workspace before compression. With
 sparse copying, the exact `5ecc9926160a2a6e` Q35 rerun allocated 4 MiB
