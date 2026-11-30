@@ -212,6 +212,13 @@ with no traffic request, release callback or PTE write. The joined host
 suite and all 242 Q35 scanout cases passed. The updated drain also passed
 the freestanding 2 KiB stack-frame check.
 
+The display-takeover cleanup follow-up starts at `281dc37be`. Main
+`fc8410da9`, Air6,1 `dfdfd2da4` and Pro11,2 `30614ce55` were reviewed.
+Scope is the original parent and child allocator loans across dark-panel
+observation, panel restore and cleanup. The Air6,1 Makefile changes are
+outside the Broadwell takeover fixture. Keep the inherited pin if the
+original loan is replaced during provider validation.
+
 Three read-only Ubuntu samples of the Air's Wildcat Point-LP LPC
 controller (`8086:9cc3`, revision 3) found global SMI enabled and I/O
 trap 0 enabled (`IOTR0=0x000000f000fc2001`). The other three trap
