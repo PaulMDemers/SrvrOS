@@ -2682,6 +2682,21 @@ connection after physical reinsertion. Record DNS and HTTP separately before
 automatically disconnecting. Native owner tests and exact-image workspace and
 journal checks precede installation.
 
+Release `b28b0a3623080f55` from `34015b25b` is installed. Help guides
+the physical reinsert and Connect, then the replacement owner starts the
+userspace probe after WPA2 and DHCP. It saves independent gateway ping, DNS,
+HTTP status and TCP retirement receipts before automatic Disconnect.
+The native-path fixture verified HTTP 200, isolated DNS and HTTP failures,
+and safe Disconnect when a user request was already queued. The collector
+replay distinguished all four cases. The exact-image GPT workspace and
+four journal rehearsals passed, as did the same-adapter Linux router control.
+
+Ubuntu's default and recovery `74da74e0b57afbb8` were verified. The
+archived inactive `36048c34054b7851` EFI duplicate was reclaimed for space.
+The installed release, 812-file workspace baseline and one-shot state are
+recorded in `build/bringup/pro112-rtl8822bu-hub-replug-check/run.json`.
+Physical DNS and HTTP after reattach await the saved SrvrOS and router logs.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
