@@ -12,6 +12,7 @@ import subprocess
 import tempfile
 
 from intel_edp_alias_flip import CURRENT_VERSION as ALIAS_FLIP_VERSION
+from workflow.artifacts import copy_sparse_image
 
 ROOT = Path(__file__).resolve().parents[1]
 STAGE = ROOT / "build/hardware-boot"
@@ -785,7 +786,11 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
         target = Path(tmp)
         (target / "loader").mkdir()
         for name, source in sources.items():
-            shutil.copyfile(source, target / name)
+            if name == "initramfs.tar":
+                copy_sparse_image(source, target / name)
+                shutil.copymode(source, target / name)
+            else:
+                shutil.copyfile(source, target / name)
         hashes = {name: digest(target / name) for name in sources}
         git_head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
         bind_source = intel_engine_prepare or intel_stolen_capture in ("scanout-range","private-range","firmware-import","submission-guard") or intel_edp_baseline or intel_edp_cycle or intel_edp_flr_preflight or intel_edp_dark_well or intel_edp_pci_hold or intel_edp_dark_pwm or intel_edp_dark_pps or intel_edp_span_handoff or intel_gt_range or intel_gt_primary or intel_gt_aux or intel_gt_flush

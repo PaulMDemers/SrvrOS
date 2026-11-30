@@ -274,6 +274,12 @@ while keeping the original bytes, release manifest, independent recovery
 copy and FAT installation checks. The Air6,1 stage code has separate profile
 changes. This follow-up keeps its copy behavior scoped to the initramfs.
 
+The staged and banked copies preserve the initramfs bytes and mode. The
+banked copy of exact release `5ecc9926160a2a6e` used 54.1 MiB of allocated
+space for a 139.1 MiB file. Q35 booted that copy, saved diagnostics to clean
+exFAT, verified the offline file bytes and reset. With the workspace removed,
+the same copy halted as expected. All 173 boot and workflow host tests passed.
+
 The upper-GGTT VM qualification exhausted host disk space while
 copying the 128 MiB disposable workspace before compression. With
 sparse copying, the exact `5ecc9926160a2a6e` Q35 rerun allocated 4 MiB

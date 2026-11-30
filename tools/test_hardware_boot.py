@@ -16,6 +16,34 @@ import hardware_boot as boot
 
 
 class InstallTests(unittest.TestCase):
+    def test_stage_and_bank_keep_initramfs_sparse_and_exact(self):
+        from workflow.media import durable_copy
+
+        for name in ('limine-binary/BOOTX64.EFI', 'kernel/srvros.elf'):
+            path = self.root / 'build' / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        original = self.root / 'build/initramfs.tar'
+        original.write_bytes(b'header' + bytes(8 * 1024 * 1024) + b'payload' + bytes(2 * 1024 * 1024))
+        original.chmod(0o640)
+        source_hash = boot.digest(original)
+        with (
+            patch.object(boot, 'ROOT', self.root),
+            patch.object(boot.subprocess, 'check_output', side_effect=['tested-source', '']),
+        ):
+            release = boot.stage()
+
+        staged, bank = self.stage / release, self.root / 'bank'
+        original_stat = original.stat()
+        durable_copy(staged, bank, sparse_initramfs=True)
+        self.assertEqual(boot.verify(staged, release), boot.verify(bank, release))
+        for directory in (staged, bank):
+            archive = directory / 'initramfs.tar'
+            copied_stat = archive.stat()
+            self.assertEqual(boot.digest(archive), source_hash)
+            self.assertEqual(copied_stat.st_mode, original_stat.st_mode)
+            self.assertLess(copied_stat.st_blocks * 512, original_stat.st_size // 2)
+
     def test_gt_bootstrap_dedicated_stage_and_original_recipe(self):
         version='ram-usb-v1-intel-gt-bootstrap-laptop-probe-37d8c5d0-auto-return'
         for name in ('limine-binary/BOOTX64.EFI','kernel/srvros.elf','intel-gt-bootstrap/srvros.elf','initramfs.tar'):

@@ -1,4 +1,4 @@
-"""Lossless copies and packing of a completed run's disposable VM disks."""
+"""Lossless copies of sparse run artifacts and packing of disposable VM disks."""
 import gzip
 import hashlib
 import os

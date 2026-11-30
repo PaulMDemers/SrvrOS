@@ -10,6 +10,7 @@ import subprocess
 from check_exfat_allocation import select_partition
 from hardware_desktop import collect, SESSION
 from inspect_hardware_test import Reader
+from workflow.artifacts import copy_sparse_image
 from workflow.store import atomic, sha, fsync_dir
 
 
@@ -51,7 +52,7 @@ def tree(path):
     return result
 
 
-def durable_copy(source, destination):
+def durable_copy(source, destination, *, sparse_initramfs=False):
     source, destination = Path(source), Path(destination)
     expected = tree(source)
     if destination.exists():
@@ -61,7 +62,16 @@ def durable_copy(source, destination):
         temporary = destination.with_name(destination.name + '.copying')
         if temporary.exists():
             shutil.rmtree(temporary)  # only our incomplete copy, never the source/raw bank
-        shutil.copytree(source, temporary)
+
+        def copy_file(src, dst):
+            if Path(src) != source / 'initramfs.tar':
+                return shutil.copy2(src, dst)
+            copy_sparse_image(src, dst)
+            shutil.copystat(src, dst)
+            return dst
+
+        copy_function = copy_file if sparse_initramfs else shutil.copy2
+        shutil.copytree(source, temporary, copy_function=copy_function)
         if tree(temporary) != expected:
             raise ValueError('Raw copy verification failed')
         for item in temporary.rglob('*'):

@@ -555,7 +555,7 @@ class Runner:
         if not bank.exists():
             from workflow.media import durable_copy
             bank.parent.mkdir(parents=True, exist_ok=True)
-            durable_copy(stage, bank)
+            durable_copy(stage, bank, sparse_initramfs=True)
         if verify(bank, release) != payload:
             raise ValueError('Payload bank mismatch')
         if payload.get('efi_trace_version') == 1:

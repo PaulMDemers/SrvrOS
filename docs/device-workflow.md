@@ -395,6 +395,10 @@ before offline access. A busy filesystem is refused: no force/lazy unmount or
 process killing. After closing host files, retry with
 `systemctl --user start srvros-return-collect`.
 
+The staged and banked `initramfs.tar` copies preserve zero-filled extents as
+sparse holes on the host filesystem. Release and installation checks still
+verify the full file contents against the manifest.
+
 ## One candidate, one hardware question
 
 Commit the implementation and start with a clean checkout. Review the full
