@@ -34,6 +34,25 @@ return with clean exFAT, missing workspace and both missing ACPI cases.
 Q35 exercised the unsupported-device path. The Air stayed in Ubuntu at
 1% volume. A writable bind still requires a live native range grant.
 
+Physical release `bbf8071e043619b2` at `0e0c2b2a7` returned to Ubuntu
+and saved `session-00066174f1592965-00` to USB. Main `e2a0b4a8a` was
+reviewed and the frozen Air source was used for this comparison. Both
+brackets read `DONE_REG=0x07ffffff` and `GAMT_DONE=0xffffffff`, identical
+to the repeated Ubuntu result. The pre-reset bracket took 2.650 ms and
+the post-reset bracket took 1.679 ms, within the 10 ms phase limit. The
+video reference and prefetch counters were zero throughout. After PCI
+reopened, GAM request/reply were `0x7fff`/`0x7f`, WiDi reply was `0x1f`,
+and the engine and L3 acknowledgements were still zero.
+
+The original Pipe A pin and all five parser stops verified. All 1,536
+alternate PTEs matched at each of the three checks. The diagnostic made
+zero PTE writes and issued no grant. Ubuntu automatically recovered the
+1,770-byte exit-log prefix using the verified overlap, and offline exFAT
+and allocation checks passed. The result establishes the reset-boundary
+register readings with the original scanout pinned. L3 writeback and
+continued exclusion of firmware and display-proxy traffic remain open.
+Ubuntu returned at 1% volume and the one-shot entry was consumed.
+
 The hardware parser-stop checkpoint starts at `2dbc9f705`. Integration
 main `fdfbf169d` and Haswell PR 567 `dfdfd2da4` were reviewed. Scope is
 the Air-only Broadwell full-GT bootstrap, its controlled register writer
