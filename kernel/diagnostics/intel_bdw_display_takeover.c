@@ -7,7 +7,7 @@ struct takeover_attempt {
     struct display_access_token display;
     bool probe;
     uint32_t offset, index;
-    uint64_t original, loan_serial, root, epoch;
+    uint64_t original, parent_serial, loan_serial, root, epoch;
     uint64_t framebuffer, framebuffer_bytes;
     const void *driver, *backing;
 };
@@ -17,11 +17,24 @@ static bool overlaps_backing(const struct bdw_edp_source_image *image, uint64_t 
     return frame >= image->backing_physical && frame - image->backing_physical < image->mapped_bytes;
 }
 
+static bool reservation_held(const struct takeover_attempt *a)
+{
+    const struct bdw_display_takeover *t = a->result;
+    const struct bdw_boot_page_binding *b = &t->seed_source.binding;
+    const struct scanout_interval *parent = &t->driver_range, *loan = &t->recovery_loan;
+    const struct scanout_space_range slot = {a->index,1};
+    return a->parent_serial && parent->serial == a->parent_serial && parent->driver == a->driver &&
+        !parent->lender && !parent->firmware &&
+        scanout_interval_held(parent,b->mmio,b->aperture,b->aperture_bytes,b->fence_end,slot) &&
+        (!a->loan_serial || (loan->serial == a->loan_serial && loan->lender == parent &&
+          loan->driver == a->driver && !loan->firmware &&
+          scanout_interval_held(loan,b->mmio,b->aperture,b->aperture_bytes,b->fence_end,slot)));
+}
+
 static bool range_owned(const struct takeover_attempt *a, const struct bdw_edp_source_image *image)
 {
     const struct bdw_display_takeover *t = a->result;
     const struct bdw_boot_page_binding *b = &t->seed_source.binding;
-    const struct scanout_interval *loan = &t->recovery_loan;
     const struct bdw_edp_source_io *d = &a->io->display;
 
     return display_access_held(&a->display) && d->held(d->context,image) &&
@@ -32,10 +45,8 @@ static bool range_owned(const struct takeover_attempt *a, const struct bdw_edp_s
         b->index == a->index && b->epoch == a->epoch && b->display.owner == a->display.owner &&
         b->display.epoch == a->display.epoch &&
         (!t->driver_range.sealed || (!a->probe && t->driver_range.seed_verified &&
-                                    t->seed.state == BDW_PAGE_SEEDED)) && loan->serial == a->loan_serial &&
-        loan->lender == &t->driver_range && loan->driver == b->driver &&
-        scanout_interval_held(loan,b->mmio,b->aperture,b->aperture_bytes,b->fence_end,
-                              (struct scanout_space_range){b->index,1}) &&
+                                    t->seed.state == BDW_PAGE_SEEDED)) &&
+        a->loan_serial && reservation_held(a) &&
         t->reset.stage == BDW_FLR_COMPLETE && t->reset.reset_issued && !t->reset.retained &&
         t->reset.engine_acks == 31 && t->reset.l3_ack && t->reset.traffic_blocked;
 }
@@ -95,23 +106,24 @@ static bool reserve_range(struct takeover_attempt *a, const struct bdw_edp_sourc
         .aperture_bytes=b->aperture_bytes,.fence_end=b->fence_end};
     struct intel_bdw_ggtt_page page;
     if ((!a->probe && !intel_bdw_ggtt_page_plan(&manifest,grant.scratch,&page)) ||
-        !scanout_interval_claim_driver(parent,b->driver,b->mmio,b->aperture,b->aperture_bytes,b->fence_end,slot) ||
-        !scanout_interval_borrow_driver(&t->recovery_loan,parent,b->driver,slot)) return false;
+        !scanout_interval_claim_driver(parent,b->driver,b->mmio,b->aperture,b->aperture_bytes,b->fence_end,slot)) return false;
 
-    t->seed_source = (struct bdw_boot_page_source){.object=&t->seed_source,.binding=*b,
-        .driver_range=parent,.scratch=grant.scratch};
+    a->parent_serial = parent->serial;
+    a->index = b->index;
+    a->driver = b->driver;
+    t->seed_source = (struct bdw_boot_page_source){.binding=*b,.driver_range=parent,.scratch=grant.scratch};
+    if (!scanout_interval_borrow_driver(&t->recovery_loan,parent,b->driver,slot)) return false;
+    t->seed_source.object = &t->seed_source;
     if (b->original) {
         t->seed_source.inherited_backing = image->backing_physical;
         t->seed_source.inherited_bytes = image->mapped_bytes;
     }
     /* The aperture-limited claim above bounds the Gen8 index in either path. */
     a->offset = a->probe ? 0x800000u + 8u * b->index : page.mmio_offset;
-    a->index = b->index;
     a->original = b->original;
     a->loan_serial = t->recovery_loan.serial;
     a->root = b->root;
     a->epoch = b->epoch;
-    a->driver = b->driver;
     if (a->probe) return true;
     t->private_source = (struct bdw_boot_page_source){.object=&t->private_source,.binding=*b,
         .driver_range=parent,.scratch=grant.scratch};
@@ -151,11 +163,12 @@ static enum bdw_edp_dark_result take_while_dark(void *opaque, const struct bdw_e
 static bool finish(struct takeover_attempt *a, enum bdw_display_takeover_state state)
 {
     if (state != BDW_TAKEOVER_RETAINED) {
-        if (display_access_unpin(&a->display)) {
-            scanout_interval_release(&a->result->recovery_loan);
-            scanout_interval_release(&a->result->driver_range);
-        } else
+        if ((a->parent_serial && !reservation_held(a)) || !display_access_unpin(&a->display))
             state = BDW_TAKEOVER_RETAINED;
+        else if (a->parent_serial) {
+            if (a->loan_serial) scanout_interval_release(&a->result->recovery_loan);
+            scanout_interval_release(&a->result->driver_range);
+        }
     }
     a->result->state = state;
     return state == BDW_TAKEOVER_READY || state == BDW_TAKEOVER_PROBED;

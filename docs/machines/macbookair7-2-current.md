@@ -219,6 +219,13 @@ observation, panel restore and cleanup. The Air6,1 Makefile changes are
 outside the Broadwell takeover fixture. Keep the inherited pin if the
 original loan is replaced during provider validation.
 
+The takeover now records both original allocator serials and verifies their
+reservations before returning the framebuffer pin. The regression replaces
+both records during the dark-panel check. The fixed path restores the panel,
+keeps the pin and leaves the replacement loans untouched. It issues no GGTT
+store. The host suite and all 47 Q35 takeover cases passed, along with the
+freestanding 2 KiB stack-frame check.
+
 Three read-only Ubuntu samples of the Air's Wildcat Point-LP LPC
 controller (`8086:9cc3`, revision 3) found global SMI enabled and I/O
 trap 0 enabled (`IOTR0=0x000000f000fc2001`). The other three trap

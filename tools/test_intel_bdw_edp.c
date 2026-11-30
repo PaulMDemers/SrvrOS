@@ -1438,6 +1438,17 @@ static bool takeover_probe_scope(void *context, const struct bdw_edp_source_imag
     assert(restored ? s->panel.backlight && s->panel.scanout && s->proofs == 2 && s->irq_mask == UINT32_MAX :
                       !s->panel.backlight && !s->panel.scanout && !s->proofs);
     ++f->scope_checks[restored];
+    if (!restored && takeover_is(f,"takeover-probe-dark-reissued-loan")) {
+        struct scanout_interval *parent = &takeover.driver_range, *child = &takeover.recovery_loan;
+        uint64_t parent_serial = parent->serial, child_serial = child->serial;
+        const struct scanout_space_range slot = {TAKEOVER_SLOT,1};
+        scanout_interval_release(child);
+        scanout_interval_release(parent);
+        assert(scanout_interval_claim_driver(parent,f,takeover_mmio,takeover_aperture,takeover_bytes,takeover_fence,slot));
+        assert(scanout_interval_borrow_driver(child,parent,f,slot));
+        assert(parent->serial != parent_serial && child->serial != child_serial);
+        return false;
+    }
     if (restored && takeover_is(f,"takeover-probe-epoch-lost")) ++takeover.seed_source.binding.epoch;
     if (!restored && takeover_is(f,"takeover-probe-dark-epoch-lost")) ++takeover.seed_source.binding.epoch;
     return restored ? !takeover_is(f,"takeover-probe-owner-lost") &&
@@ -1569,19 +1580,22 @@ static int test_takeover(const char *mode)
         bool crc_failed = takeover_is(&f,"takeover-probe-bad-crc");
         bool lost_dark = takeover_is(&f,"takeover-probe-reader-reopens");
         bool dark_epoch_lost = takeover_is(&f,"takeover-probe-dark-epoch-lost");
+        bool reissued = takeover_is(&f,"takeover-probe-dark-reissued-loan");
         bool lost_lit = takeover_is(&f,"takeover-probe-owner-lost") || takeover_is(&f,"takeover-probe-epoch-lost");
         bool pte_drift = takeover_is(&f,"takeover-probe-pte-drift");
         assert(intel_bdw_display_takeover_probe(&takeover,&f.lease,&io,&f.display.image,&reference) == passed);
         assert(!intel_bdw_display_takeover_probe(&takeover,&f.lease,&io,&f.display.image,&reference));
         assert(takeover.state == (passed ? BDW_TAKEOVER_PROBED : refused ? BDW_TAKEOVER_REFUSED : BDW_TAKEOVER_RETAINED));
-        assert(takeover.probe[0].complete == (!refused && !lost_dark && !dark_epoch_lost) &&
+        assert(takeover.probe[0].complete == (!refused && !lost_dark && !dark_epoch_lost && !reissued) &&
                takeover.probe[1].complete == passed);
-        assert(f.dark_reads == (unsigned)(!refused && !dark_epoch_lost) &&
-               f.scope_checks[0] == (refused || dark_epoch_lost ? 1u : 2u));
+        assert(f.dark_reads == (unsigned)(!refused && !dark_epoch_lost && !reissued) &&
+               f.scope_checks[0] == (refused || dark_epoch_lost || reissued ? 1u : 2u));
         assert(f.scope_checks[1] == (passed || pte_drift ? 2u : (unsigned)lost_lit));
         assert(f.display.panel.backlight == !crc_failed && display_access_release(&f.lease,true) == (passed || refused));
         assert(scanout_interval_held(&takeover.recovery_loan,takeover_mmio,takeover_aperture,takeover_bytes,
                                      takeover_fence,(struct scanout_space_range){TAKEOVER_SLOT,1}) == (!passed && !refused));
+        if (reissued) assert(scanout_interval_held(&takeover.driver_range,takeover_mmio,takeover_aperture,
+            takeover_bytes,takeover_fence,(struct scanout_space_range){TAKEOVER_SLOT,1}));
         assert(!f.stores && !f.invalidates && !f.apertures && !takeover.driver_range.sealed &&
                !takeover.seed.object && !takeover.page.object);
         assert(f.pte == (probe_alias || pte_drift ? 0x8c001001u : 0));
