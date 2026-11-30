@@ -23,12 +23,13 @@ struct fixture {
     uint64_t pte, translation;
     unsigned index, requests, releases, waits, return_waits;
     unsigned stores, invalidation_writes, invalidates;
+    unsigned final_guard_reads, final_guard_owners;
     uint32_t selector;
     unsigned banks[2], surface_passes[3];
     struct scanout_interval range;
     struct bdw_boot_drain *drain;
     bool binding, occupied, inherited, no_store, permanent, surface;
-    bool parent_lost;
+    bool parent_lost, expire_before_store, expire_before_invalidate;
 };
 
 static bool is(const struct fixture *f, const char *mode)
@@ -90,6 +91,8 @@ static bool alias_owned(void *opaque, const struct bdw_boot_page_binding *bindin
 static uint64_t held(void *opaque)
 {
     struct fixture *f = opaque;
+    if (f->final_guard_owners && !--f->final_guard_owners)
+        f->now = f->drain->begin + BDW_TRAFFIC_BLOCK_US + 1;
     return f->active && (is(f,"lost-ticket") || (is(f,"driver-bind-lost") && f->stores == 2) ||
                          ((is(f,"occupied-lost") || is(f,"inherited-lost")) && f->stores == 1)) ?
            f->active + 1 : f->active;
@@ -164,6 +167,11 @@ static bool read_register(void *opaque, uint32_t reg, uint32_t *word)
         break;
     case 0x8108:
         *word = 0;
+        /* Expire inside the last ownership callback of the closing packet. */
+        if (((f->expire_before_store && bind.page.store_pending) ||
+             (f->expire_before_invalidate && bind.page.invalidate_step == BDW_BOOT_INVALIDATE_ISSUE)) &&
+             ++f->final_guard_reads == 2)
+            f->final_guard_owners = 2;
         if (f->active && is(f,"inherited-drain-render-reset-ack"))
             *word = 1u << 5;
         if (f->active && f->drain->l3_ack && is(f,"inherited-drain-late-media-reset-ack"))
@@ -380,6 +388,8 @@ static int surface_case(const char *mode, struct fixture *f)
 int test_bdw_boot_drain(const char *mode)
 {
     struct fixture f = {.mode=mode + strlen("boot-drain-"), .now=100,.selector=original_selector};
+    f.expire_before_store = is(&f,"inherited-store-clock-expired");
+    f.expire_before_invalidate = is(&f,"inherited-invalidate-clock-expired");
     if (!strncmp(f.mode,"surface-",8)) return surface_case(mode,&f);
     f.permanent = !strncmp(f.mode,"relinquished-",13);
     f.inherited = f.permanent || !strncmp(f.mode,"inherited-",10);
@@ -526,8 +536,14 @@ int test_bdw_boot_drain(const char *mode)
             assert(scanout_interval_held(&f.range,mmio,aperture,bytes,fence,f.range.pages));
             assert(scanout_interval_held(&inherited,mmio,aperture,bytes,fence,inherited.pages));
             assert(scanout_interval_held(&bind.hold.interval,mmio,aperture,bytes,fence,f.range.pages) == retained);
-            assert(f.stores == (passed || stale || rollback_lost ? 2u : (unsigned)(lost || forward_lost)));
-            assert(f.pte == (lost || forward_lost ? PRIVATE | 1 : binding.original));
+            bool changed = lost || forward_lost || f.expire_before_invalidate;
+            assert(f.stores == (passed || stale || rollback_lost ? 2u : (unsigned)changed));
+            assert(f.pte == (changed ? PRIVATE | 1 : binding.original));
+            if (f.expire_before_store || f.expire_before_invalidate) {
+                assert(f.final_guard_reads == 2 && !f.final_guard_owners);
+                assert(f.active == TICKET && !f.invalidation_writes && !f.invalidates);
+                assert(f.translation == binding.original && bind.page.state == BDW_PAGE_RETAINED);
+            }
             if (forward_lost || rollback_lost) {
                 assert(f.active == TICKET && f.invalidation_writes == (rollback_lost ? 2u : 1u) &&
                        f.invalidates == (unsigned)rollback_lost && bind.page.state == BDW_PAGE_RETAINED);

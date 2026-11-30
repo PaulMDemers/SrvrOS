@@ -192,22 +192,29 @@ static bool page_pte(void *context, uint32_t offset, uint64_t *word)
     return b->page_io.read_pte(b->page_io.ctx,offset,word);
 }
 
+static bool page_write_ready(struct bdw_boot_bind *b)
+{
+    /* The final powered read checks the owner after its clock. Check the
+     * original deadline again before accessing the write or posting path. */
+    return held_for_page(b) && tick(&b->hold);
+}
+
 static enum intel_gt_write page_exchange(void *context, uint32_t offset, uint64_t before, uint64_t after)
 {
     struct bdw_boot_bind *b = context;
-    return held_for_page(b) ? b->page_io.exchange(b->page_io.ctx,offset,before,after) : GT_WRITE_NONE;
+    return page_write_ready(b) ? b->page_io.exchange(b->page_io.ctx,offset,before,after) : GT_WRITE_NONE;
 }
 
 static enum intel_gt_write page_invalidate(void *context)
 {
     struct bdw_boot_bind *b = context;
-    return held_for_page(b) ? b->page_io.invalidate(b->page_io.ctx) : GT_WRITE_NONE;
+    return page_write_ready(b) ? b->page_io.invalidate(b->page_io.ctx) : GT_WRITE_NONE;
 }
 
 static bool page_post_invalidate(void *context)
 {
     struct bdw_boot_bind *b = context;
-    return held_for_page(b) && b->page_io.post_invalidate(b->page_io.ctx);
+    return page_write_ready(b) && b->page_io.post_invalidate(b->page_io.ctx);
 }
 
 static bool page_aperture(void *context, uint64_t address, uint64_t words[2])

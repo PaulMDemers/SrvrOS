@@ -47,6 +47,7 @@ OWNED_PAGE_MODES += tuple(f"boot-drain-{mode}" for mode in (
     "driver-bind-no-l3", "driver-bind-partial-range", "occupied-roundtrip", "occupied-foreign", "occupied-no-l3", "occupied-widi",
     "occupied-no-firmware", "occupied-lost", "occupied-stale", "occupied-drain", "occupied-air", "occupied-no-provider",
     "inherited-roundtrip", "inherited-wrong-backing", "inherited-wrong-proof", "inherited-no-engine",
+    "inherited-store-clock-expired", "inherited-invalidate-clock-expired",
     "inherited-no-l3", "inherited-no-firmware", "inherited-lost", "inherited-stale", "inherited-air", "inherited-no-provider",
     "inherited-forward-invalidate-lost", "inherited-rollback-invalidate-lost",
     "inherited-l3-before-engine", "inherited-l3-after-engine",

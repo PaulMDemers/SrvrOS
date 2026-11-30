@@ -234,6 +234,13 @@ chipset I/O traps are armed. This rules out toggling global SMI with
 that trap configuration. No PCH control or status register was written.
 [Intel platform I/O datasheet, pp. 166 and 329](https://www.intel.com/content/dam/www/public/us/en/documents/datasheets/core-m-processor-platform-i-o-datasheet.pdf)
 
+Decoding the saved IOTR0 word shows a write-only port-I/O trap at
+`0x2000`–`0x20ff`, with all byte enables ignored for matching. The raw
+address mask covers the entire low address byte. Ubuntu's resource map
+has no assigned I/O port resource in that window. The trap covers port
+cycles and gives no bound on which memory the handler could access.
+[IOTRn register fields, p. 329](https://www.intel.com/content/dam/www/public/us/en/documents/datasheets/core-m-processor-platform-i-o-datasheet.pdf#page=329)
+
 The read-only Boot ROM review found two legacy SMM-related modules
 with code for the same four RCBA trap registers. The code corroborates
 firmware management of the trap configuration. Cross-references found
@@ -302,6 +309,15 @@ original deadline again after the final powered traffic and owner checks
 for the exact PTE exchange and invalidation. Keep the inherited framebuffer
 and any uncertain mapping pinned. A native request provider and fresh GPU
 completion remain prerequisites for every GGTT store.
+
+Both fault injections reproduced a late write on the previous code. The
+fixed path refuses the exchange if the original deadline has expired. If
+the entry was already exchanged when the deadline expires, it refuses
+invalidation and retains the original framebuffer, interval, traffic
+ticket and uncertain translation. The same clock check covers posting.
+The fix adds a clock sample at those three boundaries under the existing
+10 ms deadline. All 466 host transfer cases and 245 Q35 cases passed, along
+with the publication and lifetime suites and the freestanding frame check.
 
 The upper-GGTT VM qualification exhausted host disk space while
 copying the 128 MiB disposable workspace before compression. With
