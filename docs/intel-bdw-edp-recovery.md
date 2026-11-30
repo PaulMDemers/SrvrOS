@@ -854,6 +854,11 @@ The register descriptions do not establish a CPU protocol for acquiring
 and holding ownership by overwriting the message bits.
 [Intel Broadwell register reference, pp. 587–592, 805–814, 859](https://cdrdv2.intel.com/v1/dl/getcontent/690789)
 
+The Air's captured `MISC_CTRL0=0xc5280000` sets `ECOLOCK` and leaves CPD
+GAM messaging disabled. The register is outside the function-level reset
+domain. PCI FLR therefore cannot unlock this policy so SrvrOS can use CPD
+as the request source. [Intel Broadwell register reference, pp. 606–607](https://cdrdv2-public.intel.com/690789/intel-gfx-prm-osrc-bdw-vol-02c-commandreference-registers.pdf#page=606)
+
 The saved powered RC1e run saw `GO_GAM_REQ=0xff` and `MSG_GO_GAM=0x7f`
 in all eight polls, with WiDi GO still set and no fresh acknowledgement
 from any engine or L3. The pre-reopen run also recorded `grants=0` in
@@ -902,9 +907,9 @@ The slot 8704 writer witnesses an initially open arbiter, issues one
 request for the original publication, and reads the GAM request before
 the engine and L3 messages on each poll. Each engine's flush and GO
 acknowledgements require its own observed request closure. The writer
-checks WiDi GO against GAM bit 6. A one-shot L3 acknowledgement can
-arrive after the first observed request closure while the final engine
-is still draining. The writer also checks the
+checks WiDi GO against GAM bit 6. The writer requires a quiet packet
+with L3 low and all five engines blocked, then a fresh L3 rising edge
+under the same hold before touching the PTE. The writer also checks the
 power-manager flush policy for every bank in both enabled slices. Volume
 13 identifies the register range as replicated per bank and slice, and the
 Broadwell GT3 has eight L3 banks. Each addressed read must succeed under

@@ -511,7 +511,7 @@ static bool traffic_word(const struct scanout_transfer *t,uint32_t offset,uint32
     case 0x12870: case 0x12878: case 0x1c870: case 0x1c878:
         *word=!strcmp(page_failure,"media-busy") ? 0x10000 : 0; break;
     case 0x8000: case 0x8004: case 0x8008: case 0x800c: case 0x8010: {
-        /* The last engine closes only after L3's one-shot ACK disappears. */
+        /* The last engine closes on the third packet, while L3 is low. */
         *word=(!block_active || !strcmp(page_failure,"engine-go") ||
                (offset==0x8010 && l3_reads<=2)) ? 0x10 : 0x20;
         char early_ack[32];
@@ -528,7 +528,9 @@ static bool traffic_word(const struct scanout_transfer *t,uint32_t offset,uint32
             break;
         }
         ++l3_reads;
-        *word=!strcmp(page_failure,"l3-unblock")?2:(l3_reads==2 && strcmp(page_failure,"missing-l3"));
+        if (!strcmp(page_failure,"l3-unblock")) *word=2;
+        else if (!strcmp(page_failure,"owned-mmio-l3-before-engines")) *word=l3_reads==2;
+        else *word=l3_reads==4 && strcmp(page_failure,"missing-l3");
         if (!strcmp(page_failure,"owned-mmio-l3-stale-closed")) *word=1;
         if (!strcmp(page_failure,"owned-mmio-l3-widi-edge") && l3_reads==2) *word=1;
         if (!strcmp(page_failure,"sa-post-l3") && ggtt_posts==a.publication.writes) *word=2;
@@ -550,9 +552,7 @@ static bool traffic_word(const struct scanout_transfer *t,uint32_t offset,uint32
             strcmp(page_failure,"owned-mmio-l3-before-widi-response")))) *word |= 1u<<6;
         if (request_reads==1 && offset==0x8014) *word=0x10;
         if (offset==0x8038 && l3_reads==1) *word=strcmp(page_failure,"owned-mmio-l3-after-widi")!=0;
-        if (offset==0x8038 && l3_reads==2 && !strcmp(page_failure,"owned-mmio-l3-after-widi")) *word=0;
         if (offset==0x8038 && l3_reads==2 && !strcmp(page_failure,"owned-mmio-l3-across-widi")) *word=1;
-        if (offset==0x8038 && l3_reads==3 && !strcmp(page_failure,"owned-mmio-l3-after-widi")) *word=1;
     }
     if (block_active && !strcmp(page_failure,"owned-mmio-l3-widi-edge") &&
         l3_reads==2 && previous==0x8038 && offset==0x8014) *word=0x10;
@@ -1236,10 +1236,13 @@ static void owned_page_case(const char *mode)
         } else if (!strcmp(mode,"owned-mmio-acquire-reset") || !strcmp(mode,"owned-mmio-store-reset") ||
                    !strcmp(mode,"owned-mmio-unreadable-reset") || !strcmp(mode,"owned-mmio-l3-before-widi") || !strcmp(mode,"owned-mmio-l3-across-widi") ||
                    !strcmp(mode,"owned-mmio-l3-before-widi-response") || !strcmp(mode,"owned-mmio-acquire-reopen") ||
-                   !strcmp(mode,"owned-mmio-l3-stale-closed") || !strcmp(mode,"owned-mmio-l3-widi-edge")) {
+                   !strcmp(mode,"owned-mmio-l3-stale-closed") || !strcmp(mode,"owned-mmio-l3-widi-edge") ||
+                   !strcmp(mode,"owned-mmio-l3-before-engines")) {
             assert(!scanout_memory_apply(&a,&at));
             assert(block_requests==1 && !model.writes && !ggtt_posts && table[target]==input[0]);
             assert(borrower && !block_releases && !model.releases);
+            if (!strcmp(mode,"owned-mmio-l3-before-engines"))
+                assert(l3_reads>=4 && block_active && display_access_held(&transfer.exclusion));
         } else if (!strcmp(mode,"owned-mmio-admission-reset") || !strcmp(mode,"owned-mmio-admission-drift") || !strcmp(mode,"owned-mmio-parked-queues")) {
             assert(!scanout_memory_apply(&a,&at) && !model.writes && !ggtt_posts && table[target]==input[0]);
             assert(block_requests==(unsigned)(!strcmp(mode,"owned-mmio-parked-queues")));

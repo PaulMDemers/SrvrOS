@@ -210,7 +210,7 @@ static bool original_plane(struct traffic_check *check)
 
 static bool acquire_traffic(struct traffic_check *check)
 {
-    struct bdw_traffic_sample sample={.ctx=check,.read=read_traffic};
+    struct bdw_traffic_sample sample={.ctx=check,.read=read_traffic,.l3_after_engines=true};
     if (!original_plane(check) || !l3_flush_covers_all_lines(check) ||
         !intel_bdw_traffic_open(&sample) || !traffic_live(check) ||
         *borrow.entry!=borrow.publication->before[0]) return false;
