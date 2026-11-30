@@ -73,6 +73,15 @@ route if its backing is private and has no writable lower alias. The
 accepted upper read-only flip still aliases the pinned original backing.
 [Inbound PCI access review](../intel-tearfree-roadmap.md#inbound-pci-access-to-the-aperture)
 
+The next checkpoint starts at `1e1ddcdb5`. Main `d93fcc865`, Air6,1
+`dfdfd2da4` and Pro11,2 `9cba70db8` were reviewed. Scope is a read-only
+include-all DRHD packet under the existing Air GT-flush diagnostic,
+before PCI bus mastering is inhibited and again before it is reopened.
+Match the exact DMAR and resource, keep the original framebuffer pinned,
+and report the two observations without enabling the remapper or claiming
+inbound exclusion. Ubuntu's driver reports `VER=0x10`,
+`CAP=0x00d2008c20660462` and `ECAP=0x00f010da` for this separate unit.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep
