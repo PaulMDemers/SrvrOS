@@ -18,6 +18,18 @@ kernel observations before the reset path can borrow the original display.
 Keep the existing framebuffer pin and separate hardware requester and
 completion checks before any GGTT store.
 
+Release `16530a35cbb3a7a6` at `e8d47a6ef` matched the same-boot EFI
+and kernel Pipe A layout on the Air: 1440 × 900, stride 6,144 bytes and
+offset zero. The configuration table preserved all seven sampled GGTT
+entries and all 19 reserved pages. The original framebuffer stayed pinned.
+All 1,536 alternate entries matched at the three PCI boundaries, and the
+park diagnostic reported no powered requester block, no fresh engine
+acknowledgement and no fresh L3 completion. GGTT stores and grants stayed
+at zero. The system returned to Ubuntu automatically at 1%. The four USB
+logs in `session-0006618672e7648d-00` passed offline verification. The 53
+flush and guard tests, 16 memory and invalidation tests and four
+exact-release Q35 cases passed before installation.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep
