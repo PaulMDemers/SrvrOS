@@ -261,6 +261,25 @@ change. Context backing, exclusion of new requests and completion of
 outstanding memory traffic each require separate evidence.
 [Air7,2 dark-display samples](intel-bdw-edp-recovery.md#gt-power-state-during-the-dark-pci-hold)
 
+The mobile Broadwell datasheet describes RC6 entry after render, blitter
+and video workloads and outstanding graphics memory transactions finish.
+`MISC_CTRL0[21]` selects whether entry requires both command streamer and
+CP/MBC/DT idleness. The Air's captured locked word `0xc5280000` sets that
+bit. An advancing residency counter with that policy gives evidence of
+completed GT activity during the observed idle interval. Intel also
+identifies RC6 entry as the main use of the power manager's L3 flush,
+which requests completion status from the cache. The residency counter
+carries no cache-response status or bank coverage. Continuing
+requester exclusion, all-bank L3 writeback and display-proxy or firmware
+retirement still need separate proof. On this Air, acquiring forcewake
+leaves RC6 before the powered engine and L3 registers can be sampled.
+The earlier qualification therefore cannot use those samples as evidence
+of a maintained hold across an invalidation.
+[Mobile Broadwell datasheet, section 4.4.2](https://cdrdv2-public.intel.com/330834/5th-gen-core-family-datasheet-vol-1.pdf#page=58)
+[Broadwell PRM volume 2c, printed page 607](https://cdrdv2-public.intel.com/690789/intel-gfx-prm-osrc-bdw-vol-02c-commandreference-registers.pdf)
+[Broadwell PRM volume 7, printed pages 744–745](https://kiwitree.net/~lina/intel-gfx-docs/prm/bdw/intel-gfx-prm-osrc-bdw-vol07-3d_media_gpgpu_1.pdf)
+[Air forcewake comparison](machines/macbookair7-2-current.md#reset-free-primary-plane-flip)
+
 #### Air7,2 inherited RC6 controls and reset reasons
 
 Release `9eb54abb15203e80` (source `4888fb6d`) saved
