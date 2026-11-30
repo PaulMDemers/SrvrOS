@@ -2641,6 +2641,23 @@ The Help checklist covers the attended steps. The existing root-port Edimax
 path and the other hub ports remain independent. Native-path modeling and
 the exact-image workspace and journal checks precede installation.
 
+Release `20715b9f0d61ec6c` from `0a3bf96d0` is installed. The initial
+Disconnect stops all Netgear endpoints and parks the network facade before
+showing Disconnected. The hub-port observer disables the old slot after
+proving removal, then uses a fresh record and DMA after reinsertion.
+The native-path fixture reused the numerical slot, proved the fresh driver
+binding, and passed gateway ping, DNS, HTTP 200 with a response body and
+explicit Disconnect. It also refused a different USB identity and exited
+cleanly while waiting for reinsert. Help opens the complete untimed checklist.
+
+The exact-image workspace and four journal rehearsals passed. The Linux
+control reached HTTP 200 and verified both router taps. Ubuntu's default
+and recovery `74da74e0b57afbb8` were verified. The archived inactive
+`4be3afc0ea71f213` EFI duplicate was reclaimed for space. The protected
+installed image, 808-file baseline and one-shot state are recorded in
+`build/bringup/pro112-rtl8822bu-hub-replug/run.json`. Same-boot physical
+reattach acceptance awaits the saved session and router captures.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
