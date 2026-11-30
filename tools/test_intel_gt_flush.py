@@ -853,6 +853,20 @@ class FlushAcknowledgements(unittest.TestCase):
                          dict(v=1, source=0x059f0383, stride=6144, offset=0, matched=1))
         self.assertEqual(proof["efi_handoff"]["scanout_span"],
                          dict(v=1, first=0x8c001001, pages=1484, checks=3))
+        self.assertEqual([row["state"] for row in proof["peer_dma"]], [0, 0])
+        peer_rows = [row for row in text.splitlines() if row.startswith("intel-peer-dma:")]
+        changed_peer = peer_rows[0].replace("writes=0", "writes=1")
+        with self.assertRaisesRegex(ValueError, "Invalid inbound DMA sample"):
+            bootstrap_result(text.replace(peer_rows[0], changed_peer))
+        begin, end = (proof["summary"][name] for name in ("begin0", "end0"))
+        observed_peer = (f"intel-peer-dma: v=1 phase=0 state=3 unit=0xfed91000 begin={begin} end={end} "
+                         "ver=0x10 cap=0xd2008c20660462 ecap=0xf010da root=0 before=0 after=0 reads=12 writes=0")
+        observed = text.replace(peer_rows[0], observed_peer)
+        self.assertEqual(bootstrap_result(observed)["range"]["peer_dma"][0]["state"], 3)
+        with self.assertRaisesRegex(ValueError, "Inbound DMA sample outside pinned range phase"):
+            bootstrap_result(observed.replace(observed_peer, observed_peer.replace(f"end={end}", f"end={end + 1}")))
+        self.assertNotIn("peer_dma", bootstrap_result(text.replace(peer_rows[0], "")
+                         .replace(peer_rows[1], ""))["range"])
         self.assertIn("intel-efi-scanout-checks: v=1 checks=0", observe("efi-scanout-drift"))
         span = next(line for line in text.splitlines() if line.startswith("intel-efi-scanout:"))
         checks = next(line for line in text.splitlines() if line.startswith("intel-efi-scanout-checks:"))

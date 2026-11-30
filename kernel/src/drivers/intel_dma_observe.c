@@ -20,7 +20,7 @@ bool intel_dma_table(const uint8_t *p,uint32_t n,struct intel_dma_topology *out)
        le(b,2)!=0 || le(b+2,2)!=32 || le(b+4,4)!=1 || le(b+8,8)!=0xfed91000 ||
        le(c,2)!=1 || le(c+2,2)!=32 || le(c+4,4) || le(c+8,8)!=INTEL_DMA_RMRR_BEGIN ||
        le(c+16,8)!=INTEL_DMA_RMRR_END-1 || !endpoint(c+24))return false;
-    /* The include-all unit's non-PCI scopes are also exact; never read it. */
+    /* Pin the include-all unit's non-PCI scopes as part of the exact table. */
     const uint8_t scopes[16]={3,8,0,0,2,240,31,0,4,8,0,0,0,240,15,0};
     for(unsigned i=0;i<16;i++)if(b[16+i]!=scopes[i])return false;
     *out=(struct intel_dma_topology){hash,0xfed90000,0xfed91000,INTEL_DMA_RMRR_BEGIN,INTEL_DMA_RMRR_END};return true;

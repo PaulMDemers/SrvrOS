@@ -618,47 +618,48 @@ static bool dma_table_current(void);
 /* Admission of a single read-only register page, never RAM/DMA authority.
  * The gap alternative is pinned to this unit's independently captured edges.
  * Its caller must revalidate the full exact DRHD bytes before accepting it. */
-static unsigned dma_resource_select(bool declared) {
+static unsigned dma_resource_select(uint64_t page,bool declared) {
     if(!dma_memory.valid || dma_memory.conflicts)return DMA_RESOURCE_REFUSED;
-    if(dma_overlaps==1 && dma_region_type==LIMINE_MEMMAP_RESERVED && dma_region_base<=0xfed90000 &&
-       dma_region_length>=0xfed91000-dma_region_base)return DMA_RESOURCE_RESERVED;
+    if(dma_overlaps==1 && dma_region_type==LIMINE_MEMMAP_RESERVED && dma_region_base<=page &&
+       dma_region_length>=page+4096-dma_region_base)return DMA_RESOURCE_RESERVED;
     if(declared && !dma_overlaps && dma_memory.has_before && dma_memory.has_after &&
        dma_memory.before.base==0xfed1c000 && dma_memory.before.length==0x4000 && dma_memory.before.type==LIMINE_MEMMAP_RESERVED &&
        dma_memory.after.base==0xffd70000 && dma_memory.after.length==0x30000 && dma_memory.after.type==LIMINE_MEMMAP_RESERVED)
         return DMA_RESOURCE_DECLARED_GAP;
     return DMA_RESOURCE_REFUSED;
 }
-static bool dma_resource(void) {
+static bool dma_resource_at(uint64_t page) {
     const struct limine_memmap_response *m=memmap_request.response;
     dma_region_base=dma_region_length=dma_region_type=0;dma_overlaps=0;
     dma_memory=(struct dma_memory_snapshot){.checked=true};
     dma_resource_source=DMA_RESOURCE_REFUSED;dma_resource_declared=false;
-    if(!m)return false;
+    if(!m || (page!=0xfed90000 && page!=0xfed91000))return false;
     dma_memory.entries=m->entry_count;
     if(!m->entries || !m->entry_count || m->entry_count>4096)return false;
     for(uint64_t i=0;i<m->entry_count;i++) {
         const struct limine_memmap_entry *e=m->entries[i];
         if(!e || !e->length || e->base>UINT64_MAX-e->length)return false;
         uint64_t end=e->base+e->length;
-        if(e->base<0xfed91000 && 0xfed90000<end) {
+        if(e->base<page+4096 && page<end) {
             dma_overlaps++;dma_region_base=e->base;dma_region_length=e->length;dma_region_type=e->type;
             if(e->type!=LIMINE_MEMMAP_RESERVED)dma_memory.conflicts++;
             if(dma_memory.shown<4)dma_memory.overlap[dma_memory.shown++]=*e;
             else dma_memory.omitted++;
-        } else if(end<=0xfed90000 && (!dma_memory.has_before || end>dma_memory.before.base+dma_memory.before.length)) {
+        } else if(end<=page && (!dma_memory.has_before || end>dma_memory.before.base+dma_memory.before.length)) {
             dma_memory.before=*e;dma_memory.has_before=true;
-        } else if(e->base>=0xfed91000 && (!dma_memory.has_after || e->base<dma_memory.after.base)) {
+        } else if(e->base>=page+4096 && (!dma_memory.has_after || e->base<dma_memory.after.base)) {
             dma_memory.after=*e;dma_memory.has_after=true;
         }
     }
     dma_memory.valid=true;
-    dma_resource_source=dma_resource_select(false);
-    if(!dma_resource_source && dma_resource_select(true)==DMA_RESOURCE_DECLARED_GAP) {
+    dma_resource_source=dma_resource_select(page,false);
+    if(!dma_resource_source && dma_resource_select(page,true)==DMA_RESOURCE_DECLARED_GAP) {
         dma_resource_declared=dma_table_current();
-        dma_resource_source=dma_resource_select(dma_resource_declared);
+        dma_resource_source=dma_resource_select(page,dma_resource_declared);
     }
     return dma_resource_source!=DMA_RESOURCE_REFUSED;
 }
+static bool dma_resource(void) {return dma_resource_at(0xfed90000);}
 static bool dma_table_current(void) {
     unsigned found=0;const uint8_t *bytes=NULL;
     uint64_t count=acpi_table_count();
@@ -690,12 +691,15 @@ static bool dma_guard(void *opaque) {
         dma_check(DMA_CHECK_PROFILE,intel_scanout_trial_profile(&profile)) && dma_check(DMA_CHECK_TABLE,dma_table_current()) &&
         dma_check(DMA_CHECK_RESOURCE,dma_resource()) && dma_check(DMA_CHECK_CLOCK,intel_scanout_trial_clock(&clock));
 }
-static bool dma_map(void *opaque,uint64_t physical) {
+static bool dma_map_page(void *opaque,uint64_t physical) {
     struct backing_adapter *a=opaque;uint64_t old;
-    if(physical!=0xfed90000 || a->mapped || trial_mapping_fault || !dma_resource() || a->common.cr3!=vmm_current_address_space() ||
+    if(a->mapped || trial_mapping_fault || !dma_resource_at(physical) || a->common.cr3!=vmm_current_address_space() ||
        vmm_virt_to_phys_in_space(a->common.cr3,BACKING_VA,&old) ||
        !vmm_map_page_in_space(a->common.cr3,BACKING_VA,physical,VMM_PAGE_NO_EXECUTE|VMM_PAGE_CACHE_DISABLE))return false;
     a->physical=physical;a->mapped=true;return true;
+}
+static bool dma_map(void *opaque,uint64_t physical) {
+    return physical==0xfed90000 && dma_map_page(opaque,physical);
 }
 static bool dma_unmap(void *opaque) {
     if(backing_unmap(opaque))return true;
@@ -703,11 +707,11 @@ static bool dma_unmap(void *opaque) {
 }
 static bool dma_read(void *opaque,uint32_t off,uint32_t *v) {
     struct backing_adapter *a=opaque;uint64_t actual;
-    if(!v || !a->mapped || a->physical!=0xfed90000 || vmm_current_address_space()!=a->common.cr3 ||
+    if(!v || !a->mapped || (a->physical!=0xfed90000 && a->physical!=0xfed91000) || vmm_current_address_space()!=a->common.cr3 ||
        (off!=0 && off!=8 && off!=12 && off!=16 && off!=20 && off!=28 && off!=32 && off!=36) ||
        !vmm_virt_to_phys_in_space(a->common.cr3,BACKING_VA,&actual) || actual!=a->physical)return false;
 #ifdef SRVROS_INTEL_DISPLAY_HOST_TEST
-    return intel_display_test_read(0x1000000+off,v);
+    return intel_display_test_read(0x1000000+(uint32_t)(a->physical-0xfed90000)+off,v);
 #else
     *v=*(volatile const uint32_t *)(BACKING_VA+off);return true;
 #endif

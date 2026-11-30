@@ -942,6 +942,8 @@ def main():
                                     if proof['range'].get('command_slots',{}).get('v')==2:
                                         boot_owner=proof['range']['efi_handoff']['summary']
                                         assert (boot_owner['table'],boot_owner['backing'],boot_owner['state'],boot_owner['grants'])==(1,1,0,0)
+                                    if manifest.get('peer_dma_version') == 1:
+                                        assert [(p['v'], p['state']) for p in proof['range']['peer_dma']] == [(1, 0), (1, 0)]
                                     assert not any(value for key,value in proof['flush']['summary'].items() if key!='v')
                                     assert not any(value for row in proof['flush']['partial'] for key,value in row.items() if key not in ('v','n'))
                                     smi = proof['flush'].get('smi_guard')

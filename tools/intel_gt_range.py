@@ -82,6 +82,25 @@ def efi_protocol_inventory(text):
     return dict(branch=branch, handles=result)
 
 
+def peer_dma_samples(text):
+    prefix = "intel-peer-dma:"
+    keys = "v phase state unit begin end ver cap ecap root before after reads writes".split()
+    words = ("unit", "ver", "cap", "ecap", "root", "before", "after")
+    rows = [fields(line, prefix, keys, words) for line in text.splitlines() if line.startswith(prefix)]
+    if rows and [row["phase"] for row in rows] != [0, 1]:
+        raise ValueError("Inbound DMA sample coverage")
+    for row in rows:
+        state = row["state"]
+        if (state > 3 or row["unit"] != (0xfed91000 if state else 0) or row["writes"] or row["reads"] > 12
+                or any(row[k] > 0xffffffff for k in ("ver", "before", "after"))
+                or (state < 2 and any(row[k] for k in keys[4:]))
+                or (state >= 2 and (not row["begin"] or row["end"] and row["end"] <= row["begin"]))
+                or (state == 3 and (not all(row[k] for k in ("end", "ver", "cap", "ecap"))
+                    or row["before"] != row["after"] or row["reads"] != 12))):
+            raise ValueError("Invalid inbound DMA sample")
+    return rows
+
+
 def boot_handoff(text, slots, pin=None):
     def rows(prefix, keys, hexkeys=()):
         return [fields(line, prefix, keys.split(), hexkeys) for line in text.splitlines() if line.startswith(prefix)]
@@ -426,4 +445,10 @@ def range_result(text, parent, reset, memory, retire, owner_complete, post):
         result["command_slots"] = slots
         if slots["v"]==2:
             result["efi_handoff"] = boot_handoff(text, slots, result.get("scanout_backing_guard"))
+    peers = peer_dma_samples(text)
+    if peers:
+        for n, row in enumerate(peers):
+            if row["state"] == 3 and (row["begin"] < summary[f"begin{n}"] or row["end"] > summary[f"end{n}"]):
+                raise ValueError("Inbound DMA sample outside pinned range phase")
+        result["peer_dma"] = peers
     return result

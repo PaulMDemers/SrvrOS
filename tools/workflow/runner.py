@@ -574,6 +574,8 @@ class Runner:
                 state['efi_plane_layout'] = True
             if payload.get('efi_scanout_span') == 1:
                 state['efi_scanout_span'] = True
+            if payload.get('peer_dma_version') == 1:
+                state['peer_dma_version'] = 1
             if payload.get('bcs_stop_version') == 1:
                 state['bcs_stop_version'] = 1
             if payload.get('peer_stop_version') == 1:
@@ -850,6 +852,9 @@ class Runner:
             if state.get('efi_scanout_span'):
                 span = native.get('range', {}).get('efi_handoff', {}).get('scanout_span', {})
                 diagnostic_complete = diagnostic_complete and span.get('checks') == 3
+            if state.get('peer_dma_version') == 1:
+                peers = native.get('range', {}).get('peer_dma', [])
+                diagnostic_complete = diagnostic_complete and [(p['v'], p['state']) for p in peers] == [(1, 3), (1, 3)]
             if state.get('bcs_stop_version'):
                 stop = native['flush'].get('bcs_stop', {})
                 diagnostic_complete = diagnostic_complete and stop.get('v') == 1 and stop.get('verified') == 1 and bool(native['flush'].get('stop_messages'))

@@ -127,6 +127,14 @@ raw PTE and page count. SrvrOS matches both against the sole pinned span
 before changing PCI Command and confirms them again before PCI bus
 mastering resumes. The collector joins the record with the kernel's pin
 and requires both checks. The trial does not write GGTT entries.
+
+The Air GT flush profile also records the separate include-all VT-d unit
+on the two sides of the held PCI interval. Each packet covers the stable
+global status, capabilities and root pointer. The match uses the exact
+DMAR table and one uncached read-only mapping under the original pin.
+The collector keeps incomplete packets and requires both phases for
+diagnostic completion. The snapshot observes the unit without changing
+its configuration or granting requester exclusion.
 It grants no control over firmware or GPU traffic.
 
 The Air7,2 `intel-private-range-v1` profile selects `--intel-private-range`.

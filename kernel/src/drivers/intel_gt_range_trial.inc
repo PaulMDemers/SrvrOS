@@ -411,6 +411,44 @@ static bool gt_slot_boundary(unsigned phase) {
  return true;
 }
 
+#ifdef SRVROS_INTEL_GT_FLUSH
+static struct intel_dma_sample gt_peer_dma[2];
+static unsigned gt_peer_dma_state[2];
+
+/* The include-all unit serves inbound peers. It is distinct from the IGD
+ * unit used by the disabled-state drain. Observe only fixed read-only words. */
+static bool gt_peer_dma_sample(unsigned phase)
+{
+    if (!dma_table_current()) return true;
+    uint64_t unit=dma_result.topology.other_unit;
+    unsigned mtrr,pat,effective;
+    struct x86_cache_snapshot cache;
+    gt_peer_dma_state[phase]=1;
+#ifdef SRVROS_INTEL_DISPLAY_HOST_TEST
+    bool cache_read=intel_display_test_bootstrap_cache(&cache);
+#else
+    bool cache_read=intel_cache_probe_context(&cache);
+#endif
+    if (unit!=0xfed91000 || !cache_read ||
+        !x86_cache_equal(&cache,&gt_bootstrap_native.cache) ||
+        !x86_cache_page(&cache,unit,2,&mtrr,&pat,&effective) || effective) return true;
+    if (!gt_range_live(phase) || !slot_widi_live() || !bootstrap_guard() || !bootstrap_tick()) return false;
+    struct backing_adapter a={.common={.cr3=gt_bootstrap_native.root}};
+    struct intel_dma_sample *s=&gt_peer_dma[phase];
+    if (!dma_map_page(&a,unit)) return true;
+    gt_peer_dma_state[phase]=2;
+    s->begin_us=gt_bootstrap_native.last;
+    bool read=intel_dma_read_endpoint(s,&(struct intel_dma_io){.ctx=&a,.read=dma_read});
+    if (!dma_unmap(&a)) return false;
+    if (!gt_range_live(phase) || !slot_widi_live() || !bootstrap_guard() || !bootstrap_tick()) return false;
+    s->end_us=gt_bootstrap_native.last;
+    if (read && s->version && s->cap && s->ecap && s->before==s->after &&
+        s->end_us>s->begin_us && dma_table_current())
+        gt_peer_dma_state[phase]=3;
+    return true;
+}
+#endif
+
 static bool gt_slot_return(void) {
  if(!gt_slot_reserved || !gt_slot_checked || gt_slot_returned || !gt_slot_live() ||
 #ifdef SRVROS_INTEL_GT_FLUSH
@@ -469,6 +507,9 @@ static bool gt_range_capture(unsigned phase) {
 #ifdef SRVROS_INTEL_GT_SLOT
  if(!gt_slot_boundary(phase) || !bootstrap_tick())return false;
 #endif
+#ifdef SRVROS_INTEL_GT_FLUSH
+ if(!gt_peer_dma_sample(phase))return false;
+#endif
  gt_range.end[phase]=gt_bootstrap_native.last;
  ++gt_range.completed;
  return true;
@@ -477,6 +518,12 @@ static void gt_range_report(void) {
 #if defined(SRVROS_INTEL_GT_FLUSH)
  const unsigned version=8;
  air_boot_report();
+ for (unsigned i=0;i<2;i++) {
+  const struct intel_dma_sample *s=&gt_peer_dma[i];
+  console_printf("intel-peer-dma: v=1 phase=%u state=%u unit=%x begin=%u end=%u ver=%x cap=%x ecap=%x root=%x before=%x after=%x reads=%u writes=0\n",
+   (uint64_t)i,(uint64_t)gt_peer_dma_state[i],(uint64_t)(gt_peer_dma_state[i]?0xfed91000:0),s->begin_us,s->end_us,
+   (uint64_t)s->version,s->cap,s->ecap,s->root,(uint64_t)s->before,(uint64_t)s->after,(uint64_t)s->reads);
+ }
  console_printf("intel-command-slots: v=2 first=%u pages=%u samples=%u reserved=%u returned=%u ram=%x boot_returned=%u mapped=%u pinned=%u observations=%u retired=%u device_grant=0\n",
   (uint64_t)GT_COMMAND_FIRST,(uint64_t)GT_COMMAND_PAGES,(uint64_t)command_slots.samples,
   (uint64_t)(command_slots.token.object!=NULL),(uint64_t)command_slots.returned,command_slots.physical,

@@ -789,7 +789,7 @@ bool vmm_map_page_in_space(uint64_t space,uint64_t v,uint64_t p,uint64_t flags) 
 #if defined(SRVROS_INTEL_HDA_OBSERVER) || defined(SRVROS_INTEL_HDA_OWNER) || (defined(SRVROS_INTEL_JOINT) || defined(SRVROS_INTEL_HDA_SHUTDOWN) || defined(SRVROS_INTEL_RING_TRANSITION))
  || (p==INTEL_HDA_BASE && v==HDA_VA)
 #endif
- || p==0xfed90000 || (fw_mode && p==0x12345000));else assert(p==0xc0000000ull+intel_capture_pages[n]);pa[n]=p;map_calls++;
+ || p==0xfed90000 || p==0xfed91000 || (fw_mode && p==0x12345000));else assert(p==0xc0000000ull+intel_capture_pages[n]);pa[n]=p;map_calls++;
 #ifdef SRVROS_INTEL_READER_TRIAL
  if(v==READER_VA && !intel_display_test_pinned_map())return false;
 #endif
@@ -897,6 +897,7 @@ static bool intel_display_test_read(uint32_t off,uint32_t *value) {
         mmio_reads++;return true;
     }
     if(off>=0x1000000 && off<=0x1000024){mmio_reads++;*value=off;return true;}
+    if(off>=0x1001000 && off<=0x1001024){mmio_reads++;*value=off;return true;}
     if(window_mode && off>=INTEL_WINDOW_PAGE && off<INTEL_WINDOW_PAGE+128) {
         unsigned i=(off-INTEL_WINDOW_PAGE)/8;uint64_t entry=i?0x180000000ull+i*4096+1:0;
 #ifdef SRVROS_INTEL_BCS_CONTEXT
@@ -1085,12 +1086,17 @@ int main(int argc,char **argv) {
         assert(dma_map(&a,0xfed90000));
         for(unsigned i=0;i<8;i++)assert(dma_read(&a,(uint32_t[]){0,8,12,16,20,28,32,36}[i],&value));
         assert(dma_unmap(&a) && map_calls==1 && unmap_calls==1 && mmio_reads==8);
-        extra_bytes[9]^=1;assert(!dma_resource() && !dma_map(&a,0xfed90000) && map_calls==1 && mmio_reads==8);
+        assert(!dma_map(&a,0xfed91000) && !dma_map_page(&a,0xfed92000));
+        assert(dma_map_page(&a,0xfed91000));
+        assert(dma_read(&a,0,&value) && value==0x1001000 && !dma_read(&a,24,&value));
+        assert(dma_unmap(&a) && map_calls==2 && unmap_calls==2 && mmio_reads==9);
+        extra_bytes[9]^=1;assert(!dma_map_page(&a,0xfed91000));
+        assert(!dma_resource() && !dma_map(&a,0xfed90000) && map_calls==2 && mmio_reads==9);
         extra_bytes[9]^=1;extra_bytes[10]^=1;
         unsigned sum=0;for(unsigned i=0;i<sizeof(extra_bytes);i++)sum+=extra_bytes[i];extra_bytes[9]-=(uint8_t)sum;
         struct intel_dma_topology changed;assert(intel_dma_table(extra_bytes,sizeof(extra_bytes),&changed) && changed.hash!=INTEL_DMA_DMAR_HASH);
-        assert(!dma_resource() && !dma_map(&a,0xfed90000) && map_calls==1 && mmio_reads==8);
-        puts("declared-MMIO adapter: pinned reference maps one MOCK read-only page, eight allowed reads, clean retirement; changed table refused");return 0;
+        assert(!dma_resource() && !dma_map(&a,0xfed90000) && map_calls==2 && mmio_reads==9);
+        puts("declared-MMIO adapter: pinned reference, separate MOCK read-only pages, clean retirement and changed-table refusal");return 0;
     }
     if(argc==2 && !strncmp(argv[1],"--dma-resource-",15)) {
         reset();struct limine_memmap_entry units[5];
@@ -1380,16 +1386,16 @@ if(good){
     struct limine_memmap_entry after_gap={.base=0xffd70000,.length=0x30000,.type=LIMINE_MEMMAP_RESERVED};
     struct limine_memmap_entry *gap_entries[]={&ram,&aperture,&stolen_region,&before_gap,&after_gap};
     memory.entries=gap_entries;memory.entry_count=5;unsigned old_maps=map_calls,old_mmio=mmio_reads;
-    assert(!dma_resource() && !dma_resource_select(false) && dma_resource_select(true)==DMA_RESOURCE_DECLARED_GAP);
+    assert(!dma_resource() && !dma_resource_select(0xfed90000,false) && dma_resource_select(0xfed90000,true)==DMA_RESOURCE_DECLARED_GAP);
     assert(!dma_map(&a,0xfed90000) && map_calls==old_maps && mmio_reads==old_mmio && !dma_resource_declared);
-    before_gap.base+=4096;assert(!dma_resource() && !dma_resource_select(true));before_gap.base-=4096;
-    after_gap.length-=4096;assert(!dma_resource() && !dma_resource_select(true));after_gap.length+=4096;
-    before_gap.type=LIMINE_MEMMAP_USABLE;assert(!dma_resource() && !dma_resource_select(true));before_gap.type=LIMINE_MEMMAP_RESERVED;
-    gap_entries[2]=NULL;assert(!dma_resource() && !dma_resource_select(true));gap_entries[2]=&stolen_region;
+    before_gap.base+=4096;assert(!dma_resource() && !dma_resource_select(0xfed90000,true));before_gap.base-=4096;
+    after_gap.length-=4096;assert(!dma_resource() && !dma_resource_select(0xfed90000,true));after_gap.length+=4096;
+    before_gap.type=LIMINE_MEMMAP_USABLE;assert(!dma_resource() && !dma_resource_select(0xfed90000,true));before_gap.type=LIMINE_MEMMAP_RESERVED;
+    gap_entries[2]=NULL;assert(!dma_resource() && !dma_resource_select(0xfed90000,true));gap_entries[2]=&stolen_region;
     gap_entries[2]=&unit;
     for(uint64_t type=0;type<=8;type++) {
         unit.type=type;unit.length=4095;
-        assert(!dma_resource() && !dma_resource_select(true));
+        assert(!dma_resource() && !dma_resource_select(0xfed90000,true));
     }
     unit.type=LIMINE_MEMMAP_RESERVED;unit.length=4096;
     memory.entries=dma_entries;memory.entry_count=4;
