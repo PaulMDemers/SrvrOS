@@ -167,6 +167,25 @@ all 92,544 padded pixels as expected. This used an i915-owned object with
 no modeset or scanout change. [Broadwell Memory Views, pp. 16–18](https://www.x.org/docs/intel/BDW/intel-gfx-prm-osrc-bdw-vol05-memory_views_0.pdf)
 · [i915 Gen8 tiling policy](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/gt/intel_ggtt_fencing.c#L534-L554)
 
+## Fixed-mode presentation lifetime
+
+The Broadwell presentation controller takes an already owned Pipe A route
+and two live, disjoint publications. Its copy operation selects the inactive
+buffer through the shared scanout lifetime and uses the mapped CPU update.
+Submission registers the new buffer's reader before arming the surface.
+Each poll checks the live latch. Once it has latched, the controller waits
+for the provider's separate retirement of the old reader before allowing
+another copy. A timeout or uncertain store retains both reader pins.
+Closing stops new copies, finishes an in-flight request, then submits the
+same vblank sequence to return to the inherited surface. The owner releases
+the private mappings after that return and retirement are confirmed.
+
+The joined host and Q35 fixture alternates between two mapped surfaces,
+checks the new pixels after each latch, and restores the inherited surface.
+It also withholds old-reader retirement and injects an uncertain surface
+store. The controller requires a native owner for the mappings, cache
+visibility, and display readers before it can back the desktop.
+
 ## Qualification and remaining integration
 
 `make test-intel-bdw-primary-flip` exercises the actual C core against independent

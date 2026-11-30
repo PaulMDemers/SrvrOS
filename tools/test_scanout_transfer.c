@@ -7,6 +7,7 @@
 #include <srvros/intel_bdw_ggtt.h>
 #include <srvros/intel_bdw_stolen_scanout.h>
 #include <srvros/intel_bdw_existing_flip.h>
+#include <srvros/intel_bdw_present.h>
 #include <srvros/x86_cache.h>
 #include <assert.h>
 #include <stdio.h>
@@ -1147,6 +1148,141 @@ static void close_clean(void) {
     assert(display_access_release(&transfer.exclusion,true));assert(display_access_allowed());
 }
 
+static struct {
+    struct intel_bdw_present session;
+    uint64_t time;
+    uint32_t frame, queued, live;
+    unsigned arms, copies, old_read_checks;
+    bool retired, uncertain;
+} runtime;
+static uint32_t runtime_second[1484][1024];
+
+static bool runtime_held(void *ctx,const struct intel_bdw_present *session) {
+    assert(ctx==&runtime && session==&runtime.session && session->busy);
+    assert(!intel_bdw_present_close(&runtime.session));
+    return transfer.pinned && guard(&model);
+}
+static uint64_t runtime_now(void *ctx) {
+    assert(ctx==&runtime);
+    return ++runtime.time;
+}
+static const void *runtime_mapping(unsigned target) {
+    return target==0 ? (const void *)&exclusion :
+        target==1 ? (const void *)&a.publication.range : (const void *)&b.publication.range;
+}
+static bool runtime_proof(void *ctx,const struct bdw_flip_source *source,struct bdw_flip_proof *out) {
+    const struct intel_bdw_present *session=&runtime.session;
+    assert(source==&session->source && source->consumer==&session->flip && runtime_held(ctx,session));
+    *out=(struct bdw_flip_proof){source,&model,ctx,&transfer,runtime_mapping(session->lifetime.front),
+        runtime_mapping(session->lifetime.target),4096,1,session->pending.serial,runtime.time,
+        BDW_FLIP_REQUIRED,session->flip.p.state};
+    return true;
+}
+static bool runtime_read(void *ctx,uint32_t reg,uint32_t *word) {
+    assert(ctx==&runtime);
+    switch (reg) {
+    case 0x70180: *word=0xd8000400; break;
+    case 0x70188: *word=6144; break;
+    case 0x6001c: *word=(1439u<<16)|899; break;
+    case 0x701a4: *word=0; break;
+    case 0x7019c: *word=runtime.queued; break;
+    case 0x701ac: *word=runtime.live; break;
+    case 0x70040: *word=runtime.frame; break;
+    default: return false;
+    }
+    return true;
+}
+static enum intel_gt_write runtime_write(void *ctx,uint32_t reg,uint32_t word) {
+    assert(ctx==&runtime && reg==0x7019c);
+    const uint32_t expected[]={a.range.first*4096u,b.range.first*4096u,a.range.first*4096u,0};
+    assert(runtime.arms<4 && expected[runtime.arms]==word);
+    runtime.queued=word;
+    ++runtime.arms;
+    return runtime.uncertain && runtime.arms==2 ? GT_WRITE_UNCERTAIN : GT_WRITE_DONE;
+}
+static bool runtime_retirement(void *ctx,const struct intel_bdw_primary_flip *flip) {
+    assert(ctx==&runtime && flip==&runtime.session.flip && flip->p.state==BDW_FLIP_LATCHED);
+    assert(runtime.live==flip->binding.to_gpu);
+    if (runtime.live) {
+        bool first=runtime.live==a.range.first*4096u;
+        const struct scanout_memory *memory=first?&a:&b;
+        assert(table[runtime.live/4096]==(memory->physical|1));
+        assert((first?image[0][0]:runtime_second[0][0])==runtime.copies);
+    }
+    ++runtime.old_read_checks;
+    return runtime.retired;
+}
+static bool runtime_copy(void *ctx,uint64_t physical,uint64_t bytes) {
+    assert(ctx==&runtime && bytes==sizeof(image) && runtime.session.busy);
+    unsigned target=runtime.session.lifetime.copy;
+    struct scanout_memory *memory=target==1?&a:&b;
+    assert(memory->publication.busy && !memory->publication.readers && memory->physical==physical);
+    staging[0][0]=++runtime.copies;
+    return intel_bdw_scanout_copy_xrgb8888(&memory->layout,target==1?image:runtime_second,bytes,
+        staging,sizeof(staging),sizeof(staging[0]));
+}
+static void runtime_flip(const char *mode) {
+    model.pages=manifest.pages=3072;
+    model.memory_pages=1484;
+    opened();
+    assert(prepare_memory(&a,&at,128) && prepare_memory(&b,&bt,128));
+    assert(scanout_memory_apply(&a,&at) && scanout_memory_apply(&b,&bt));
+    struct intel_bdw_present *session=&runtime.session;
+    struct scanout_pool pool={0};
+    struct intel_bdw_present_config config={
+        .route={.owner=&model,.provider=&runtime,.lifetime=&transfer,.root=4096,.epoch=1,
+            .from_mapping=&exclusion,.mapped_bytes=sizeof(image),.ggtt_address_bytes=manifest.aperture_bytes,
+            .vendor=0x8086,.device=0x1626,.source_size=(1439u<<16)|899,.control=0xd8000400,.stride=6144},
+        .profile={{0x80000000,a.physical,b.physical},6144u*900,1440,900,6144,SCANOUT_ASSURED_ALL,SCANOUT_HARDWARE},
+        .buffers={at,bt},
+    };
+    struct intel_bdw_present_io io={
+        {&runtime,runtime_proof,runtime_read,runtime_write,runtime_now},runtime_held,runtime_retirement,
+    };
+    config.route.from_gpu=a.range.first*4096u;
+    assert(!intel_bdw_present_open(session,&pool,7,&config,io));
+    config.route.from_gpu=0;
+    assert(intel_bdw_present_open(session,&pool,7,&config,io));
+    assert(!intel_bdw_present_open(session,&pool,7,&config,io));
+    runtime.uncertain=!strcmp(mode,"runtime-flip-uncertain");
+    bool timeout=!strcmp(mode,"runtime-flip-reader-timeout");
+    bool retirement_polls=!strcmp(mode,"runtime-flip-retirement-polls");
+    for (unsigned step=0;step<4;step++) {
+        if (step<3) assert(intel_bdw_present_copy(session,runtime_copy,&runtime));
+        else assert(intel_bdw_present_close(session));
+        if (runtime.uncertain && step==1) {
+            assert(!intel_bdw_present_submit(session) && session->lifetime.state==SCANOUT_FAULT);
+            assert(a.publication.readers && b.publication.readers && runtime.arms==2);
+            return;
+        }
+        assert(intel_bdw_present_submit(session));
+        assert(intel_bdw_present_poll(session)==BDW_FLIP_WAIT);
+        assert(!intel_bdw_present_copy(session,runtime_copy,&runtime));
+        runtime.frame++;
+        runtime.live=runtime.queued;
+        runtime.retired=false;
+        assert(intel_bdw_present_poll(session)==BDW_FLIP_WAIT);
+        if (step==1) assert(a.publication.readers && b.publication.readers);
+        if ((timeout || retirement_polls) && step==1) {
+            if (timeout) runtime.time=session->lifetime.deadline_us;
+            else for (unsigned i=1;i<BDW_FLIP_POLLS-1;i++)
+                assert(intel_bdw_present_poll(session)==BDW_FLIP_WAIT);
+            assert(intel_bdw_present_poll(session)==BDW_FLIP_FAILED && session->lifetime.state==SCANOUT_FAULT);
+            assert(a.publication.readers && b.publication.readers);
+            return;
+        }
+        runtime.retired=true;
+        assert(intel_bdw_present_poll(session)==BDW_FLIP_DONE);
+        if (step==1) assert(!a.publication.readers && b.publication.readers);
+    }
+    assert(session->lifetime.state==SCANOUT_RETIRED && !a.publication.readers && !b.publication.readers);
+    assert(!runtime.live && !runtime.queued && runtime.copies==3 && runtime.old_read_checks==8);
+    assert(model.writes==2*1484 && model.flushes==2);
+    assert(scanout_memory_close(&a,&at) && scanout_memory_close(&b,&bt));
+    assert(model.writes==4*1484 && model.releases==2);
+    close_clean();
+}
+
 static void gpu_only_flip(void)
 {
     static struct scanout_interval owner;
@@ -1379,6 +1515,11 @@ int main(int argc,char **argv) {
     if(!strncmp(mode,"boot-seed-",10))return test_bdw_boot_seed(mode);
     if(!strncmp(mode,"boot-drain-",11))return test_bdw_boot_drain(mode);
     setup();
+    if (!strncmp(mode,"runtime-flip-",13)) {
+        runtime_flip(mode);
+        printf("PASS %s\n",mode);
+        return 0;
+    }
     if (!strncmp(mode, "existing-flip-", 14)) {
         existing_flip(mode + 14);
         printf("PASS %s\n", mode);

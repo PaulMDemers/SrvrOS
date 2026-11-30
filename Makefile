@@ -5703,6 +5703,7 @@ SCANOUT_TRANSFER_HOST_SOURCES := $(PRIMARY_FLIP_HOST_SOURCES) kernel/diagnostics
 SCANOUT_TRANSFER_HOST_SOURCES += kernel/diagnostics/intel_bdw_boot_scanout.c tools/test_intel_bdw_boot_scanout.c
 SCANOUT_TRANSFER_HOST_SOURCES += kernel/diagnostics/intel_bdw_boot_drain.c tools/test_intel_bdw_boot_drain.c
 SCANOUT_TRANSFER_HOST_SOURCES += kernel/diagnostics/intel_bdw_existing_flip.c
+SCANOUT_TRANSFER_HOST_SOURCES += kernel/diagnostics/intel_bdw_present.c kernel/src/scanout_lifetime.c
 build/tests/scanout-transfer$(HOST_EXE): tools/test_scanout_transfer.c $(SCANOUT_TRANSFER_HOST_SOURCES) $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -Ikernel/include $< $(SCANOUT_TRANSFER_HOST_SOURCES) -o $@

@@ -18,6 +18,8 @@ OWNED_PAGE_MODES += ("owned-mmio-admission-reset", "owned-mmio-acquire-reset", "
                      "owned-mmio-unreadable-reset", "owned-mmio-rollback-reset", "owned-mmio-reopen-reset")
 OWNED_PAGE_MODES += ("tiled-flip", "tiled-flip-wrong-pixels", "tiled-flip-retained", "tiled-flip-stale-translation",
                      "tiled-flip-gpu-only", "tiled-flip-reader-pending")
+OWNED_PAGE_MODES += ("runtime-flip-alternate", "runtime-flip-reader-timeout", "runtime-flip-retirement-polls",
+                     "runtime-flip-uncertain")
 OWNED_PAGE_MODES += ("driver-transfer-roundtrip", "driver-transfer-provider-refused", "driver-transfer-unverified",
                      "driver-transfer-seed-scope-lost", "driver-transfer-loan-replaced")
 OWNED_PAGE_MODES += tuple(f"existing-flip-{mode}" for mode in (

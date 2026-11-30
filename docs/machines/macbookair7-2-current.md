@@ -77,6 +77,21 @@ scanout fixture. Reuse the existing lifetime and publication interfaces
 to alternate two owned buffers, keep the original pinned, and separate
 the vblank latch from old-reader retirement before reusing either buffer.
 
+The controller now alternates two published surfaces and restores the
+inherited surface through the same vblank protocol. The fixture checks
+the staged pixel after each latch and keeps both reader pins on an
+uncertain surface store, an elapsed retirement deadline or exhausted
+retirement polls. All 456 host transfer cases and 235 Q35 cases passed.
+All four runtime cases passed under fatal ASan/UBSan. The actual core also
+compiled with the kernel's 2 KiB stack-frame limit.
+The live Air range provider and connection to normal desktop presentation
+are pending.
+
+The firmware review also followed the Broadwell EG2 blit operation 1.
+Its accelerated path programs temporary GGTT entries before the copy.
+It cannot supply an untouched-translation checkpoint. The review used
+the extracted code and left the running firmware and panel untouched.
+
 The boot-time takeover follow-up starts at `df0f8bb61`. Main `fc8410da9`
 and the independent Air6,1 branch `dfdfd2da4` were reviewed. Scope is the
 native Broadwell PCI reopening boundary and its queue and display owner
