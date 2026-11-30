@@ -38,9 +38,9 @@ passes below remain the references for Edimax replug and active removal,
 Realtek cold HTTP and two desktop cycles, and Netgear HTTP after reinsert.
 
 Integrate the code and evidence with the Realtek recipes opt-in. Pause
-physical testing and keep adapter switching deferred. The follow-up for
-Demers2.4 is to correlate the over-the-air Discover, AP/server Offer and
-SrvrOS receive window in the same attempt. For Demers5, trace desktop
+physical testing and keep adapter switching deferred. The following
+Demers2.4 trial correlates Discover and Offer on the AP's wireless
+interface, the server bridge and SrvrOS. For Demers5, trace desktop
 hostname resolution separately from the driver's successful DNS probe.
 
 ### DHCP deadline follow-up
@@ -57,9 +57,28 @@ The shared loop now uses its two-second monotonic deadline even when the
 native USB owner masks timer interrupts. It limits work per millisecond,
 detects a stalled clock, and permits the existing one-second Discover
 retry when the interrupt-driven tick is stationary. Packet admission
-checks the same deadline before accepting an Offer or ACK. The cold
-capture will distinguish AP ingress, the DHCP server bridge, and SrvrOS
-receive for the same transaction ID.
+checks the same deadline before accepting an Offer or ACK.
+
+Cold Netgear release `2582413b20d6c785` (source `2c16029d`, session
+`session-000661869d13acfc-00`) passed two automatic Connect/Disconnect
+cycles with all three adapters still on the hub. Both cycles completed
+WPA2, DHCP, gateway ping, DNS, HTTP 200 and verified disconnect. The native
+receive path kept four 32 KiB requests queued and retired cleanly. The
+workspace exit log and internal journal were saved, the workspace
+unmounted, and Ubuntu came back with all 827 preexisting files intact.
+
+The first Discover had a successful USB completion and radio ACK. The
+ASUS Demers2.4 interface (`eth6`) and server-facing bridge (`br0`) both
+captured Discover, Offer, Request and ACK for XID `0x73728693` without
+capture drops. The Offer came from the router address served by local
+`dnsmasq`, 0.34 ms after Discover on `br0`, and appeared 0.88 ms after
+Discover on `eth6`. SrvrOS accepted the Offer and ACK and acquired the
+lease in 140.2 ms. The second lease took 153.9 ms. Neither cycle needed
+a retry, so the late-Offer and timeout checks remain fixture coverage, and
+the previous hardware runs' missing Offers remain unexplained. This run
+did not retest the RTL8188CU or Edimax connection paths. The paired
+capture and replay are archived by release under
+`/var/local/srvros-recovery/macbookpro11-2`.
 
 ### External USB Wi-Fi hub
 
