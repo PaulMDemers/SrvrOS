@@ -48,6 +48,13 @@ int64_t net_respond_try_checked(uint64_t handle, const char *data, uint64_t leng
     const struct net_transfer *transfer);
 int64_t net_udp_send_checked(uint64_t handle, uint32_t ip, uint16_t port,
     const uint8_t *data, uint64_t length, bool nonblock, const struct net_transfer *transfer);
+/* Option access is serialized with descriptor lookup on CPU0. A stored zero
+ * selects the default TTL. Configured TCP opens apply TTL before sending. */
+int64_t net_ipv4_ttl(uint64_t handle, bool set, uint8_t ttl);
+int64_t net_connect_with_ttl(uint32_t ip, uint16_t port, bool nonblock, uint8_t ttl);
+int64_t net_listen_with_ttl(uint16_t port, uint8_t ttl);
+/* Serialized with native UDP descriptor lookup and option updates on CPU0. */
+int64_t net_udp_broadcast(uint64_t handle, bool set, bool enabled);
 
 void net_init(void);
 /* Explicit one-shot native probe:register the secured provider first. Refuses
@@ -109,6 +116,11 @@ void net_notify_rx_deferred(void *arg);
 void net_timer_tick(void);
 void net_print_status(void);
 int64_t net_dhcp_request(void);
+/* A selected wired provider holds the ordinary worker across carrier changes.
+ * Its link supervisor exclusively owns DHCP and IPv4 deconfiguration. */
+bool net_start_managed_worker(const struct net_device_ops *provider);
+bool net_managed_link_down(const struct net_device_ops *provider, bool stop_worker);
+bool net_managed_worker_resume(const struct net_device_ops *provider);
 /* Explicit bounded probe variant;the ordinary API keeps its single Discover.
  * CPU0 callbacks must be nonblocking,side-effect-free and remain unchanged for
  * the call. current binds the original selected provider and secured epoch.
@@ -263,6 +275,12 @@ int64_t net_dhcp_request_bounded(struct net_bounded_probe *probe);
  * Request and its transport buffers settled for this exact current epoch. */
 int64_t net_dhcp_request_connection(struct net_bounded_probe *probe,
     bool (*request_settled)(void *context,uint64_t epoch));
+/* Connection-scope DHCP for a schedulable supervisor. Wait up to one tick
+ * between polls so the existing elapsed-time retry can run on a fast NIC. */
+int64_t net_dhcp_request_bounded_paced(struct net_bounded_probe *probe);
+/* Also allow the single timed retry to retransmit the original Request once.
+ * The guard must confirm every submitted TX, including the first Request. */
+int64_t net_dhcp_request_bounded_paced_retry_request(struct net_bounded_probe *probe);
 int64_t net_dns_resolve_bounded(struct net_bounded_probe *probe,const char *name,uint32_t *ip_out);
 /* Boot-only one-shot HTTP GET over the probe's existing provider. Returns
  * the final response status and releases its private TCP slot on all paths. */
@@ -308,6 +326,7 @@ int64_t net_read(uint64_t connection_id, char *buffer, uint64_t length, bool non
 int64_t net_peek(uint64_t connection_id, char *buffer, uint64_t length, bool nonblock);
 int64_t net_respond(uint64_t connection_id, const char *buffer, uint64_t length, bool nonblock);
 uint16_t net_poll_events(uint64_t handle, uint16_t events);
+int64_t net_readable_bytes(uint64_t handle);
 int64_t net_hold(uint64_t handle);
 int64_t net_close(uint64_t handle);
 void net_process_cleanup(struct process *process);

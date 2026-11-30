@@ -89,6 +89,7 @@ struct net_listener {
     uint32_t refs;
     struct process *owner;
     uint16_t port;
+    uint8_t ipv4_ttl;
 };
 
 struct tcp_tx_record {
@@ -104,6 +105,7 @@ struct tcp_tx_record {
 
 struct tcp_connection {
     uint8_t state;
+    uint8_t ipv4_ttl;
     bool pending;
     bool accepted;
     bool outbound;
@@ -163,6 +165,8 @@ struct udp_socket {
     uint32_t refs;
     struct process *owner;
     uint16_t local_port;
+    uint8_t ipv4_ttl;
+    bool broadcast_enabled;
     uint8_t head;
     uint8_t tail;
     uint8_t count;
@@ -177,11 +181,13 @@ struct arp_cache_entry {
 };
 
 static uint8_t local_ip_bytes[4] = {10, 0, 2, 15};
+static const uint8_t broadcast_mac[6] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
 static uint8_t dhcp_server_ip_bytes[4];
 static uint8_t dhcp_router_ip_bytes[4];
 static uint8_t dhcp_dns_ip_bytes[4];
 static uint8_t dhcp_offered_ip_bytes[4];
 static bool icmp_ping_waiting;
+static bool icmp_ping_busy;
 static bool icmp_ping_reply;
 static uint32_t icmp_ping_ip;
 static uint16_t icmp_ping_sequence;
@@ -238,6 +244,8 @@ static const uint8_t *local_mac;
 static bool initialized;
 static bool worker_started;
 static bool normal_worker_allocated,normal_worker_connection;
+static bool managed_worker;
+static uint64_t managed_generation;
 static bool (*normal_worker_io_safe)(void);
 static struct scheduler_wait_queue normal_worker_wait;
 /* Explicit one-shot probe worker: thread/stack are prepared before a live key.
@@ -474,7 +482,9 @@ static bool send_ethernet(uint8_t *frame, uint16_t length) {
     if (!probe_worker_packet_allowed()) return false;
     struct net_bounded_probe *scope=bounded_poll_owner;
     if (scope && !bounded_probe_check(scope)) return false;
+    uint64_t flags = managed_worker ? bounded_connection_lock() : 0;
     bool sent=net_device_send(frame,length);
+    if (managed_worker) bounded_connection_unlock(flags);
     if (scope && (bounded_poll_owner!=scope || !sent || !bounded_probe_check(scope)))
         return bounded_probe_fail(scope);
     if (probe_worker.handoff_started && !probe_worker_guard()) return false;
@@ -574,7 +584,7 @@ static bool send_ipv4_packet_from(const uint8_t *dst_mac,
     uint32_t dst_ip,
     uint8_t protocol,
     const uint8_t *payload,
-    uint16_t payload_length) {
+    uint16_t payload_length, uint8_t ttl) {
     uint8_t frame[1514];
     uint16_t total_length = 20 + payload_length;
 
@@ -592,7 +602,7 @@ static bool send_ipv4_packet_from(const uint8_t *dst_mac,
     write_be16(ip + 2, total_length);
     write_be16(ip + 4, ip_ident++);
     write_be16(ip + 6, 0x4000);
-    ip[8] = 64;
+    ip[8] = ttl ? ttl : SRV_IPV4_TTL_DEFAULT;
     ip[9] = protocol;
     write_be16(ip + 10, 0);
     copy_bytes(ip + 12, src_ip_bytes, 4);
@@ -609,7 +619,7 @@ static bool send_ipv4_packet(const uint8_t *dst_mac,
     uint8_t protocol,
     const uint8_t *payload,
     uint16_t payload_length) {
-    return send_ipv4_packet_from(dst_mac, local_ip_bytes, dst_ip, protocol, payload, payload_length);
+    return send_ipv4_packet_from(dst_mac, local_ip_bytes, dst_ip, protocol, payload, payload_length, 0);
 }
 
 static bool send_udp_packet(const uint8_t *dst_mac,
@@ -618,7 +628,7 @@ static bool send_udp_packet(const uint8_t *dst_mac,
     uint16_t src_port,
     uint16_t dst_port,
     const uint8_t *payload,
-    uint16_t payload_length) {
+    uint16_t payload_length, uint8_t ttl) {
     uint8_t packet[1500];
     uint16_t udp_length = payload_length + 8;
     if ((uint64_t)udp_length > sizeof(packet)) {
@@ -630,7 +640,7 @@ static bool send_udp_packet(const uint8_t *dst_mac,
     write_be16(packet + 4, udp_length);
     write_be16(packet + 6, 0);
     copy_bytes(packet + 8, payload, payload_length);
-    return send_ipv4_packet_from(dst_mac, src_ip_bytes, dst_ip, IP_PROTO_UDP, packet, udp_length);
+    return send_ipv4_packet_from(dst_mac, src_ip_bytes, dst_ip, IP_PROTO_UDP, packet, udp_length, ttl);
 }
 
 static bool rx_signaled(void *arg) { return rx_signal_generation!=*(uint64_t *)arg; }
@@ -666,13 +676,14 @@ static bool send_icmp_echo_request(uint32_t remote_ip, uint16_t sequence) {
 }
 
 static bool resolve_ipv4_mac(uint32_t ip, uint8_t *mac_out) {
-    if (mac_out == 0 || !initialized || local_mac == 0) {
+    if (mac_out == 0 || !initialized || local_mac == 0 || (managed_worker && !local_ip)) {
         return false;
     }
     if (arp_cache_lookup(ip, mac_out)) {
         return true;
     }
 
+    uint64_t generation = managed_generation;
     if (!send_arp_request(ip)) {
         return false;
     }
@@ -681,7 +692,7 @@ static bool resolve_ipv4_mac(uint32_t ip, uint8_t *mac_out) {
     while (timer_ticks() - start < 100) {
         /* Another caller may resolve a different target while this one waits.
          * Only this caller's address can satisfy its lookup. */
-        if (process_should_exit_current()) {
+        if (process_should_exit_current() || generation != managed_generation) {
             return false;
         }
         if (arp_cache_lookup(ip, mac_out)) {
@@ -701,8 +712,11 @@ static uint32_t default_gateway_ip(void) {
     return ((uint32_t)10 << 24) | ((uint32_t)0 << 16) | ((uint32_t)2 << 8) | 2;
 }
 
+/* The current single-interface route uses a fixed /24. */
+static const uint32_t ipv4_link_mask = 0xffffff00u;
+
 static uint32_t route_next_hop(uint32_t remote_ip) {
-    if ((remote_ip & 0xffffff00u) == (local_ip & 0xffffff00u)) {
+    if ((remote_ip & ipv4_link_mask) == (local_ip & ipv4_link_mask)) {
         return remote_ip;
     }
     return default_gateway_ip();
@@ -763,7 +777,7 @@ static bool send_dns_query(uint32_t server_ip, const uint8_t *server_mac, const 
         DNS_CLIENT_PORT,
         DNS_PORT,
         packet,
-        (uint16_t)offset);
+        (uint16_t)offset, 0);
 }
 
 static void handle_dns_packet(const uint8_t *payload, uint16_t length) {
@@ -786,7 +800,6 @@ static void append_dhcp_option_ip(uint8_t *packet, uint64_t *offset, uint8_t opt
 }
 
 static bool send_dhcp_message(uint8_t message_type, const uint8_t *requested_ip, const uint8_t *server_ip) {
-    static const uint8_t broadcast_mac[6] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
     static const uint8_t zero_ip[4] = {0, 0, 0, 0};
     uint8_t packet[300];
     clear_bytes(packet, sizeof(packet));
@@ -831,7 +844,7 @@ static bool send_dhcp_message(uint8_t message_type, const uint8_t *requested_ip,
         DHCP_CLIENT_PORT,
         DHCP_SERVER_PORT,
         packet,
-        sizeof(packet));
+        sizeof(packet), 0);
 }
 
 /* The existing bounded owner scopes this observation. It adds no guard/clock
@@ -1033,7 +1046,7 @@ static void handle_dhcp_packet(const uint8_t *payload, uint16_t length,uint32_t 
 }
 
 static void handle_arp(const uint8_t *frame, uint16_t length) {
-    if (length < 42) {
+    if (length < 42 || (managed_worker && !local_ip)) {
         return;
     }
 
@@ -1350,6 +1363,7 @@ retry:
     for (uint64_t i = 0; i < TCP_MAX_CONNECTIONS; i++) {
         if (tcp_connections[i].state == TCP_STATE_EMPTY) {
             tcp_connections[i].state = TCP_STATE_SYN_RECEIVED;
+            tcp_connections[i].ipv4_ttl = listener->ipv4_ttl;
             tcp_connections[i].pending = false;
             tcp_connections[i].accepted = false;
             tcp_connections[i].outbound = false;
@@ -1451,6 +1465,7 @@ retry:
     for (uint64_t i = 0; i < TCP_MAX_CONNECTIONS; i++) {
         if (tcp_connections[i].state == TCP_STATE_EMPTY) {
             tcp_connections[i].state = TCP_STATE_SYN_SENT;
+            tcp_connections[i].ipv4_ttl = 0;
             tcp_connections[i].pending = false;
             tcp_connections[i].accepted = true;
             tcp_connections[i].outbound = true;
@@ -1713,7 +1728,8 @@ static bool send_tcp_segment_at(struct tcp_connection *connection,
     }
     write_be16(segment + 16, tcp_checksum(local_ip, connection->remote_ip, segment, tcp_length));
 
-    if (!send_ipv4_packet(connection->remote_mac, connection->remote_ip, IP_PROTO_TCP, segment, tcp_length)) {
+    if (!send_ipv4_packet_from(connection->remote_mac, local_ip_bytes, connection->remote_ip,
+            IP_PROTO_TCP, segment, tcp_length, connection->ipv4_ttl)) {
         return false;
     }
 
@@ -2689,7 +2705,8 @@ static void net_init_mode(bool quiet) {
 
     initialized = true;
     if (!quiet) console_printf("net: provider=%s\n",net_device_name());
-    if (!quiet) console_printf("net: static ipv4=%u.%u.%u.%u tcp=:80 icmp=on dhcp=available\n",
+    if (!quiet && managed_worker) console_write("net: IPv4 managed by the wired link service\n");
+    else if (!quiet) console_printf("net: static ipv4=%u.%u.%u.%u tcp=:80 icmp=on dhcp=available\n",
         local_ip_bytes[0],
         local_ip_bytes[1],
         local_ip_bytes[2],
@@ -2735,7 +2752,18 @@ bool net_start_worker(void) {
     return true;
 }
 
+bool net_start_managed_worker(const struct net_device_ops *provider) {
+    if (initialized || managed_worker || !net_device_select() || !net_device_selected_is(provider)) return false;
+    clear_bytes(local_ip_bytes, sizeof local_ip_bytes);
+    managed_worker = true;
+    net_init();
+    if (net_start_worker()) return true;
+    managed_worker = false;
+    return false;
+}
+
 int64_t net_dhcp_request(void) {
+    if (managed_worker) return dhcp_configured ? (int64_t)local_ip : SRV_ERR_AGAIN;
     if (dhcp_retry_active) {
         return SRV_ERR_AGAIN;
     }
@@ -3140,7 +3168,7 @@ bool net_bounded_probe_finish(struct net_bounded_probe *p) {
     return ok;
 }
 
-static void bounded_connection_deconfigure(void) {
+static void deconfigure_ipv4(void) {
     clear_bytes(local_ip_bytes,sizeof local_ip_bytes);local_ip=0;
     clear_bytes(dhcp_server_ip_bytes,sizeof dhcp_server_ip_bytes);
     clear_bytes(dhcp_router_ip_bytes,sizeof dhcp_router_ip_bytes);
@@ -3152,6 +3180,42 @@ static void bounded_connection_deconfigure(void) {
     dns_server_ip=dns_answer_ip=0;dns_answer_ready=dns_response_done=false;
     clear_bytes((uint8_t *)dns_question_name,sizeof dns_question_name);
     icmp_ping_reply=false;icmp_ping_ip=0;icmp_ping_sequence=0;icmp_ping_start_tick=0;
+}
+
+bool net_managed_link_down(const struct net_device_ops *provider, bool stop_worker) {
+    uint64_t flags = bounded_connection_lock();
+    bool owned = managed_worker && net_device_selected_is(provider) && !dhcp_retry_active;
+    if (owned) {
+        managed_generation++;
+        deconfigure_ipv4();
+        dns_response_done = true;
+        dns_waiting = icmp_ping_waiting = false;
+        uint64_t now = timer_ticks();
+        for (unsigned i = 0; i < TCP_MAX_CONNECTIONS; i++) {
+            struct tcp_connection *connection = &tcp_connections[i];
+            if (connection->state != TCP_STATE_EMPTY && connection->state != TCP_STATE_CLOSED && !connection->reset) {
+                if (connection->pending && !connection->accepted) close_connection(connection);
+                else tcp_fail_connection(connection, SRV_NETERR_RESET, now);
+            }
+        }
+        if (stop_worker) worker_started = false;
+        net_notify_rx();
+    }
+    bounded_connection_unlock(flags);
+    return owned;
+}
+
+bool net_managed_worker_resume(const struct net_device_ops *provider) {
+    uint64_t flags = bounded_connection_lock();
+    bool ready = initialized && managed_worker && normal_worker_allocated && !normal_worker_connection &&
+        !worker_started && !dhcp_retry_active && !dhcp_configured && net_device_selected_is(provider);
+    if (ready) resume_normal_worker();
+    bounded_connection_unlock(flags);
+    return ready;
+}
+
+static void bounded_connection_deconfigure(void) {
+    deconfigure_ipv4();
     bounded_connection.active=false;bounded_connection.scope_identity=0;bounded_connection.resident=false;
 }
 
@@ -3307,6 +3371,12 @@ done:
     probe_worker_unlock(f);return ok;
 }
 static uint64_t probe_worker_device_poll(uint64_t budget,bool verbose) {
+    if (managed_worker) {
+        uint64_t flags = bounded_connection_lock();
+        uint64_t count = worker_started ? net_device_poll(budget,verbose) : 0;
+        bounded_connection_unlock(flags);
+        return count;
+    }
     if(!probe_worker.handoff_started)return net_device_poll(budget,verbose);
     uint64_t f=probe_worker_lock();
     if(probe_worker.poll_busy || !probe_worker_guard()) {
@@ -3625,9 +3695,10 @@ int64_t net_prepare_route_bounded(struct net_bounded_probe *p,uint32_t remote_ip
     bounded_probe_scrub(mac,sizeof mac);if(result<0)bounded_probe_fail(p);p->busy=false;return result;
 }
 
-static int64_t bounded_dhcp_request(struct net_bounded_probe *p,
+static int64_t net_dhcp_request_bounded_mode(struct net_bounded_probe *p, bool paced, bool retry_request,
     bool (*request_settled)(void *,uint64_t)) {
     enum { PROBE_POLL_LIMIT=20000, CONNECTION_POLL_LIMIT=120000 };
+    if (paced && (!p || !p->connection_scope)) return -1;
     if (!bounded_probe_enter(p)) return -1;
     int64_t result=-1;bool started=false,retried=false;unsigned polls=0;
     uint64_t request_at=0;
@@ -3682,16 +3753,27 @@ static int64_t bounded_dhcp_request(struct net_bounded_probe *p,
                 }
             }
         }
-        if (!retried && !dhcp_have_offer && !dhcp_request_sent &&
+        bool awaiting_offer = !dhcp_have_offer && !dhcp_request_sent;
+        bool awaiting_ack = retry_request && dhcp_have_offer && dhcp_request_sent;
+        if (!retried && (awaiting_offer || awaiting_ack) &&
             p->last_tick-tick>=100 && p->last_us-us>=1000000u) {
             if (!bounded_probe_table(p) || !p->io.retry_ready(p->io.context,p->epoch) || !bounded_probe_check(p)) {o->end_reason=NET_DHCP_RETRY_FAILED;goto done;}
-            if (dhcp_have_offer || dhcp_request_sent || dhcp_configured) continue;
-            retried=true;o->discovers++;
-            queued=send_dhcp_message(DHCP_DISCOVER,0,0);o->discover_queued+=queued;
+            if (dhcp_configured || dhcp_have_offer != awaiting_ack || dhcp_request_sent != awaiting_ack) continue;
+            retried=true;
+            if (awaiting_ack) {
+                o->requests++;
+                queued=send_dhcp_message(DHCP_REQUEST,dhcp_offered_ip_bytes,dhcp_server_ip_bytes);
+                o->request_queued+=queued;
+            } else {
+                o->discovers++;
+                queued=send_dhcp_message(DHCP_DISCOVER,0,0);
+                o->discover_queued+=queued;
+            }
             if (!queued) {o->end_reason=NET_DHCP_SEND_FAILED;goto done;}
             if (!bounded_probe_check(p)) goto done;
             p->dhcp_retries++;
         }
+        if (paced) net_wait_tick();
     }
     o->end_reason=NET_DHCP_POLL_LIMIT;
 done:
@@ -3709,14 +3791,22 @@ done:
 }
 
 int64_t net_dhcp_request_bounded(struct net_bounded_probe *p) {
-    return bounded_dhcp_request(p,NULL);
+    return net_dhcp_request_bounded_mode(p, false, false, NULL);
+}
+
+int64_t net_dhcp_request_bounded_paced(struct net_bounded_probe *p) {
+    return net_dhcp_request_bounded_mode(p, true, false, NULL);
+}
+
+int64_t net_dhcp_request_bounded_paced_retry_request(struct net_bounded_probe *p) {
+    return net_dhcp_request_bounded_mode(p, true, true, NULL);
 }
 
 int64_t net_dhcp_request_connection(struct net_bounded_probe *p,
     bool (*request_settled)(void *,uint64_t)) {
     if (!p || !request_settled || !p->connection_scope ||
         bounded_connection.scope_identity!=(uintptr_t)p || bounded_connection.resident)return -1;
-    return bounded_dhcp_request(p,request_settled);
+    return net_dhcp_request_bounded_mode(p,false,false,request_settled);
 }
 
 int64_t net_dns_resolve_bounded(struct net_bounded_probe *p,const char *name,uint32_t *ip_out) {
@@ -4204,7 +4294,7 @@ int64_t net_arp_list(uint64_t index, struct srv_arp_info *info) {
 }
 
 int64_t net_ping(uint32_t remote_ip, uint16_t sequence, uint64_t timeout_ticks, uint64_t *elapsed_ticks_out) {
-    if (icmp_bounded_owner) return SRV_ERR_AGAIN;
+    if (icmp_bounded_owner || icmp_ping_busy) return SRV_ERR_AGAIN;
     if (!initialized || remote_ip == 0) {
         return -1;
     }
@@ -4212,6 +4302,8 @@ int64_t net_ping(uint32_t remote_ip, uint16_t sequence, uint64_t timeout_ticks, 
         timeout_ticks = 100;
     }
 
+    uint64_t generation = managed_generation;
+    icmp_ping_busy = true;
     icmp_ping_ip = remote_ip;
     icmp_ping_sequence = sequence;
     icmp_ping_start_tick = timer_ticks();
@@ -4219,14 +4311,16 @@ int64_t net_ping(uint32_t remote_ip, uint16_t sequence, uint64_t timeout_ticks, 
     icmp_ping_waiting = true;
     if (!send_icmp_echo_request(remote_ip, sequence)) {
         icmp_ping_waiting = false;
+        icmp_ping_busy = false;
         return -1;
     }
 
-    while (timer_ticks() - icmp_ping_start_tick < timeout_ticks) {
+    while (generation == managed_generation && timer_ticks() - icmp_ping_start_tick < timeout_ticks) {
         if (icmp_ping_reply) {
             if (elapsed_ticks_out != 0) {
                 *elapsed_ticks_out = timer_ticks() - icmp_ping_start_tick;
             }
+            icmp_ping_busy = false;
             return 0;
         }
         (void)probe_worker_device_poll(32, false);
@@ -4234,10 +4328,11 @@ int64_t net_ping(uint32_t remote_ip, uint16_t sequence, uint64_t timeout_ticks, 
     }
 
     icmp_ping_waiting = false;
+    icmp_ping_busy = false;
     return -1;
 }
 
-int64_t net_listen(uint16_t port) {
+int64_t net_listen_with_ttl(uint16_t port, uint8_t ttl) {
     if (!initialized || port == 0) {
         return -1;
     }
@@ -4250,6 +4345,10 @@ int64_t net_listen(uint16_t port) {
     for (uint64_t i = 0; i < NET_LISTENERS; i++) {
         if (listeners[i].used && listeners[i].port == port) {
             if (listeners[i].owner != owner) {
+                return -1;
+            }
+            /* A configured open cannot change an already shared listener. */
+            if (ttl && ttl != (listeners[i].ipv4_ttl ? listeners[i].ipv4_ttl : SRV_IPV4_TTL_DEFAULT)) {
                 return -1;
             }
             if (listeners[i].refs == UINT32_MAX) {
@@ -4267,6 +4366,7 @@ int64_t net_listen(uint16_t port) {
             listeners[i].refs = 1;
             listeners[i].owner = owner;
             listeners[i].port = port;
+            listeners[i].ipv4_ttl = ttl;
             if (next_listener_id == 0) {
                 next_listener_id = 1;
             }
@@ -4275,6 +4375,10 @@ int64_t net_listen(uint16_t port) {
     }
 
     return -1;
+}
+
+int64_t net_listen(uint16_t port) {
+    return net_listen_with_ttl(port, 0);
 }
 
 int64_t net_udp_open(void) {
@@ -4324,6 +4428,14 @@ int64_t net_udp_bind(uint64_t socket_id, uint16_t port) {
     return 0;
 }
 
+int64_t net_udp_broadcast(uint64_t socket_id, bool set, bool enabled) {
+    struct udp_socket *socket = find_udp_socket(socket_id);
+    if (!socket) return SRV_ERR_BADF;
+    if (!set) return socket->broadcast_enabled;
+    socket->broadcast_enabled = enabled;
+    return 0;
+}
+
 int64_t net_udp_send_checked(uint64_t socket_id,
     uint32_t remote_ip,
     uint16_t remote_port,
@@ -4340,8 +4452,16 @@ int64_t net_udp_send_checked(uint64_t socket_id,
         return -1;
     }
 
+    bool broadcast = remote_ip == UINT32_MAX || (local_ip && remote_ip == (local_ip | ~ipv4_link_mask));
+    if (broadcast && !socket->broadcast_enabled) return SRV_ERR_ACCES;
+
     if (socket->local_port == 0 && net_udp_bind(socket_id, 0) < 0) {
         return -1;
+    }
+
+    if (broadcast) {
+        return send_udp_packet(broadcast_mac, local_ip_bytes, remote_ip, socket->local_port,
+            remote_port, buffer, (uint16_t)length, socket->ipv4_ttl) ? (int64_t)length : -1;
     }
 
     if (remote_ip == local_ip) {
@@ -4372,7 +4492,7 @@ int64_t net_udp_send_checked(uint64_t socket_id,
         socket->local_port,
         remote_port,
         buffer,
-        (uint16_t)length) ? (int64_t)length : -1;
+        (uint16_t)length, socket->ipv4_ttl) ? (int64_t)length : -1;
 }
 
 int64_t net_udp_sendto_mode(uint64_t handle, uint32_t ip, uint16_t port,
@@ -4561,6 +4681,33 @@ int64_t net_error(uint64_t handle) {
     return SRV_NETERR_NONE;
 }
 
+int64_t net_ipv4_ttl(uint64_t handle, bool set, uint8_t ttl) {
+    uint8_t *value = NULL;
+    switch (handle_type(handle)) {
+    case NET_HANDLE_LISTENER: {
+        struct net_listener *listener = find_listener(handle);
+        if (listener) value = &listener->ipv4_ttl;
+        break;
+    }
+    case NET_HANDLE_CONNECTION: {
+        struct tcp_connection *connection = find_referenced_connection_by_id(handle_value(handle));
+        if (connection) value = &connection->ipv4_ttl;
+        break;
+    }
+    case NET_HANDLE_UDP_SOCKET: {
+        struct udp_socket *socket = find_udp_socket(handle);
+        if (socket) value = &socket->ipv4_ttl;
+        break;
+    }
+    }
+    if (!value) return SRV_ERR_BADF;
+    if (set) {
+        *value = ttl;
+        return 0;
+    }
+    return *value ? *value : SRV_IPV4_TTL_DEFAULT;
+}
+
 struct connect_wait_arg {
     struct process *owner;
     uint64_t connection_id;
@@ -4596,7 +4743,7 @@ int64_t net_connect_try(uint32_t remote_ip, uint16_t remote_port) {
     return (int64_t)make_handle(NET_HANDLE_CONNECTION, id);
 }
 
-int64_t net_connect(uint32_t remote_ip, uint16_t remote_port, bool nonblock) {
+int64_t net_connect_with_ttl(uint32_t remote_ip, uint16_t remote_port, bool nonblock, uint8_t ttl) {
     if (!initialized || remote_ip == 0 || remote_port == 0) {
         return -1;
     }
@@ -4610,6 +4757,7 @@ int64_t net_connect(uint32_t remote_ip, uint16_t remote_port, bool nonblock) {
     if (connection == 0) {
         return -1;
     }
+    connection->ipv4_ttl = ttl;
     uint64_t connection_id = connection->id;
     struct process *owner = connection->owner;
     if (!send_tcp_segment(connection, connection->local_port, TCP_SYN, 0, 0)) {
@@ -4660,6 +4808,10 @@ int64_t net_connect(uint32_t remote_ip, uint16_t remote_port, bool nonblock) {
             return SRV_ERR_INTR;
         }
     }
+}
+
+int64_t net_connect(uint32_t remote_ip, uint16_t remote_port, bool nonblock) {
+    return net_connect_with_ttl(remote_ip, remote_port, nonblock, 0);
 }
 
 struct accept_wait_arg { uint64_t handle; const struct net_transfer *transfer; };
@@ -4970,6 +5122,21 @@ int64_t net_respond_checked(uint64_t connection_id, const char *buffer, uint64_t
 
 int64_t net_respond(uint64_t handle, const char *data, uint64_t length, bool nonblock) {
     return net_respond_checked(handle, data, length, nonblock, NULL);
+}
+
+int64_t net_readable_bytes(uint64_t handle) {
+    if (handle_type(handle) == NET_HANDLE_CONNECTION) {
+        struct tcp_connection *connection = find_referenced_connection_by_id(handle_value(handle));
+        if (!connection) return SRV_ERR_BADF;
+        return connection->rx_length > connection->rx_offset ?
+            (int64_t)(connection->rx_length - connection->rx_offset) : 0;
+    }
+    if (handle_type(handle) == NET_HANDLE_UDP_SOCKET) {
+        struct udp_socket *socket = find_udp_socket(handle);
+        if (!socket) return SRV_ERR_BADF;
+        return socket->count ? socket->queue[socket->head].length : 0;
+    }
+    return SRV_ERR_NOTTY;
 }
 
 uint16_t net_poll_events(uint64_t handle, uint16_t events) {

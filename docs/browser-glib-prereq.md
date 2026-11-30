@@ -1,14 +1,31 @@
 # GLib 2.90.1 prerequisites on SrvrOS
 
-November 22, 2026. The original target configure stopped at GLib's
+Updated November 23, 2026. The original target configure stopped at GLib's
 `sys/poll.h` lookup. A diagnostic copy using the SDK's `<poll.h>` reached
 the missing `iconv` dependency. GLib now configures through the SrvrOS
 poll fallback, GNU libiconv, PCRE2 8-bit, bundled GVDB, libffi, zlib,
 proxy-libintl and GIO's `C_IN` and `res_query()` checks. Meson generates
 the static build graph. GLib, GObject and GModule build as target static
 archives. An executable linked against target GLib passed the child-watch
-probe twice on SrvrOS. The static GIO build stops in `xdgmimealias.c`
-because the SDK lacks `<fnmatch.h>`.
+probe twice on SrvrOS. GIO's XDG MIME objects compile with SDK `fnmatch()`.
+A local-file-only GIO link verified the polling fallback on private exFAT.
+Guest-verified SDK address declarations let `ginetaddress.c` compile.
+Linked guests verified the IPv4 ToS and IPv6 traffic-class codecs.
+The linked resolver passed its IPv4 literal checks. Native Unix sequenced
+packet pairs passed guest verification. The SDK now exports `EPROTOTYPE`.
+The SDK exposes the verified Unix listener ceiling through `SOMAXCONN`.
+IPv4 UDP and TCP unicast `IP_TTL` passed guest packet verification.
+The SDK declares `IPV6_UNICAST_HOPS` for GIO. IPv6 transport remains unsupported.
+IPv4 UDP `SO_BROADCAST` passed guest packet verification.
+The SDK declares `IP_MULTICAST_LOOP` for GIO. IPv4 UDP calls for this option
+return `ENOSYS`.
+The SDK also declares `IPV6_MULTICAST_LOOP`. IPv6 sockets return `EAFNOSUPPORT`.
+The SDK declares `IP_MULTICAST_TTL` and `IPV6_MULTICAST_HOPS` for GIO.
+The SDK declares both multicast membership request layouts and join/leave options.
+The pinned GLib build now produces all four target static archives, including
+`libgio-2.0.a`. A linked GioUnix probe passed on SrvrOS with and without
+a mounted exFAT volume. The mounted guest also verified the active
+`/bin`, `/usr`, `/var` and `/home` projections backed by `/fat`.
 
 The tested SDK and normal kernel came from audit branch `14edc87b` after
 merging OS main `b275e57d`. The matched ports pin was `276eb1b0`, apps
@@ -348,8 +365,8 @@ was released.
 The run used the matched SDK and boot inputs verified for PR #522.
 Fresh Meson configuration and static GLib, GObject and GModule builds
 passed. GLib's test diagnostics still warn on the SDK's separate
-`PRI*64` format macros. The static GIO build stops at `gio/xdgmime/xdgmimealias.c:22`,
-which includes `<fnmatch.h>`.
+`PRI*64` format macros. That static GIO build stopped at the missing
+`<fnmatch.h>` in `gio/xdgmime/xdgmimealias.c:22`.
 See the [linked child-watch receipt](assets/evidence/glib-unix-abi/receipt.json).
 
 With an offline configured tree from `tools/browser_glib_iconv.py`,
@@ -369,6 +386,463 @@ ports/srvros/webkit/cc "$stage/linked-child-watch.o" "$obj/glib/libglib-2.0.a" \
 python3 tools/glib_platform_guest.py --child-watch \
   --linked-child-watch "$stage/linked-child-watch.elf"
 ```
+
+## XDG MIME filename patterns
+
+The public SDK `<fnmatch.h>` exports `fnmatch()` for the single-byte C
+locale. It handles literal bytes, `*`, `?`, escaping, sets and ranges,
+negated sets, ASCII character classes, and single-byte collating and
+equivalence entries. The public flags control slash, leading period,
+backslash and ASCII case folding. The matcher uses constant auxiliary
+space.
+
+The host ASan/UBSan suite passed 58 cases and an alternating-star match
+and near miss. A C-locale comparison against the host matcher agreed on
+1,386,528 generated pattern, filename and flag combinations. The SDK
+export audit found only the new `fnmatch` symbol compared with the exact
+prior archive. Its 37 unrelated missing entries were unchanged.
+
+The diskless guest ran both the `fnmatch` and platform probes twice with
+four zero exits. It checked complex MIME-style patterns with flags zero,
+then exercised the public flags and byte-oriented locale behavior. The
+kernel and three packed executables matched the boot ISO readback.
+QEMU stopped and the VM window was released. Reproduce with the built
+SDK, init and boot inputs using `python3 tools/glib_platform_guest.py --fnmatch`.
+
+Fresh configure and all five XDG MIME objects that include
+`<fnmatch.h>` passed. The two actual GIO callers are in
+`xdgmimecache.c` and `xdgmimeglob.c`. That static GIO build failed
+in `gio/inotify/inotify-kernel.c` at the undeclared `FIONREAD` and
+`inotify_init()`. Meson auto-selects inotify because its
+`inotify_init1()` link probe succeeds. The SDK function returns
+`ENOSYS` at runtime. See the [fnmatch receipt](assets/evidence/glib-fnmatch/receipt.json).
+
+## Local file monitoring
+
+The SrvrOS port selects GIO's existing five-second individual-file polling
+fallback in the automatic backend choice. The SDK's `inotify_init1()`
+continues to link and return `ENOSYS`. A fresh configure recorded the polling
+selection and generated no native monitor backend defines or inotify targets.
+
+Two linked SrvrOS probes on a disposable exFAT disk verified the
+`GLocalFile` and `GPollFileMonitor` types. Public GIO directory monitoring
+returned `G_IO_ERROR_FAILED`. The file monitor emitted creation and a done
+hint, a change and a done hint after an in-place equal-size rewrite with
+a confirmed newer mtime, and deletion. It stayed quiet for seven seconds
+after cancellation and recreation. The fixture was removed before exit.
+Both platform controls also passed. Boot ISO readback matched the kernel
+and all three packed executables. QEMU stopped and the VM window was released.
+
+The guest uses a private local-file link because full static GIO is still
+blocked. It retains actual GFile dispatch, local VFS registration, local
+monitor extension lookup, metadata queries, GTask and the upstream polling
+implementation. The proof-only build supplies declarations for existing
+SDK fields, limits module registration to local services, and makes every
+unavailable network, D-Bus or mount reference fault if called. These inputs
+are recorded separately from the production configure and build. The
+filesystem owner reviewed the scope and independently verified the stopped
+guest and ISO readback.
+
+Size and mtime changes are observable once sampled. SrvrOS reports
+whole-second mtime, so same-size writes in one second and short-lived
+changes between polls can be missed. A done hint describes observation,
+and provides no storage durability guarantee.
+
+That full build reached `gio/ginetaddress.c:461` and stopped at
+`AI_NUMERICHOST`, followed by missing IPv6 address constants and
+predicates. See the [polling build and guest receipt](assets/evidence/gio-poll-monitor/receipt.json).
+
+## GIO address declarations
+
+PR #527 retained the bundled GNU matcher in the production and diagnostic
+Grep and Diffutils links. Integration verified all four links in full
+builds at the merge and at main `54b1596c`. The address probe uses the
+SDK, kernel and init rebuilt on that newer baseline.
+[Earlier CLI receipt](assets/evidence/earlier-cli/receipt.json)
+
+The SDK supplies the IPv4 multicast predicate, IPv6 unspecified and
+loopback data, and IPv6 address classification over the network-order
+bytes. The classifiers cover link-local and site-local prefixes and the
+multicast scopes used by GIO. `getaddrinfo()` supports numeric IPv4 lookup with
+`AI_NUMERICHOST` and returns `EAI_NONAME` for nonnumeric input. A numeric
+request for an unsupported family returns `EAI_FAMILY` before either
+resolver path can run. [RFC 3493](https://www.rfc-editor.org/rfc/rfc3493) ·
+[RFC 4291](https://www.rfc-editor.org/rfc/rfc4291)
+
+Integration found the historical networking chat archived and identified
+no active successor. The filesystem owner independently reviewed the
+SDK contract and the stopped guest. The host socket suite passed 55
+modes. Numeric cases left both the UDP DNS and native DNS fallback
+counters at zero. The C and C++ target header checks passed.
+
+Both address and both platform probes passed in the normal diskless
+guest. The native probes checked the IPv4 multicast boundaries, exact
+IPv6 constants, prefix and scope classification with single evaluation,
+numeric IPv4 result shape and both numeric error cases. ISO readback
+matched the kernel and all three packed executables. QEMU stopped and
+the VM window was released.
+
+The fresh post-guest configure retained the polling fallback. Static GIO
+compiled `ginetaddress.c`, `ginetaddressmask.c` and `ginetsocketaddress.c`.
+The next failed unit was `gio/giptosmessage.c`, at `IP_TOS` on lines 73
+and 87. [Address build and guest receipt](assets/evidence/gio-inet-address/receipt.json)
+
+## IPv4 traffic class messages
+
+The topic starts from merged OS #528 at `8c5565d4` and reuses the verified
+kernel, init, SDK and static providers. On SrvrOS, `giptosmessage.c` includes
+`<netinet/ip.h>` for the SDK's existing `IP_TOS` constant. The full build
+compiles the source with the pinned target configuration.
+
+Two guest runs verified all 256 DSCP and ECN combinations, the one-byte
+level/type/size contract, and refusal of malformed control messages. The
+focused link uses the real IPv4 message and base class objects, with the
+probe calling the IPv4 class decoder directly.
+The generic ancillary-message dispatcher, packet marking and ancillary
+reception are outside the test. The two platform control runs also passed.
+
+The first boot lacked a NIC, so creating a UDP socket failed with SDK
+`EMFILE`. The successful retry reused the exact codec ELF in a diskless guest
+with a private e1000 on an idle local socketpair. On a valid IPv4 UDP socket,
+both `getsockopt()` and `setsockopt()` for `IP_TOS` returned `ENOSYS`.
+ISO readback matched the kernel and all three packed executables. QEMU
+stopped and the VM window was released.
+
+After guest shutdown, the pinned static GIO build stopped at the undeclared
+`IPV6_TCLASS` on lines 73 and 87 of `gipv6tclassmessage.c`.
+See the [codec and build receipt](assets/evidence/gio-ip-tos/receipt.json)
+and the [upstream GIPTosMessage API](https://docs.gtk.org/gio/class.IPTosMessage.html).
+
+## IPv6 traffic class messages
+
+From merged OS #530 at `66fbf299`, GIO's `gipv6tclassmessage.c` includes
+the SDK's `<netinet/ip6.h>` on SrvrOS for its existing `IPV6_TCLASS`
+declaration. The standard target graph compiles the source. The focused
+guest link uses the real IPv6 codec and GSocketControlMessage base
+objects and calls the IPv6 class decoder directly.
+
+Two runs verified all 256 DSCP/ECN combinations and the aligned native
+`int` payload. The decoder rejected incorrect levels, types and sizes.
+IPv6 UDP and TCP socket creation returned `EAFNOSUPPORT`. This proof
+covers the class codec and the SDK's socket refusal. The generic
+ancillary-message dispatcher and IPv6 transport are outside its scope.
+
+Both platform controls also passed. The guest used one CPU and 512 MiB
+with no disk or NIC. ISO readback matched the kernel and all three
+packed executables. The guest stopped and the VM window was released.
+
+The post-guest static GIO build stopped at the undeclared `inet_aton()` call
+in `gio/gresolver.c:461`.
+See the [codec and build receipt](assets/evidence/gio-ipv6-tclass/receipt.json)
+and the [upstream GIPv6TclassMessage API](https://docs.gtk.org/gio/class.IPv6TclassMessage.html).
+
+## GIO IPv4 numbers-and-dots parsing
+
+From merged OS #531 at `0117e6cf`, the SDK exports `inet_aton()` in
+`<arpa/inet.h>`. It accepts one to four IPv4 parts in decimal, octal
+or hexadecimal and returns network-order bytes. It checks component
+widths and overflow, allows trailing ASCII whitespace, and rejects
+trailing text. A null destination validates the input. Failed parses
+preserve the destination and `errno`. [OpenBSD interface reference](https://man.openbsd.org/inet_aton.3)
+
+GResolver checks IPv4 spelling before returning an address because the
+SDK's `inet_pton()` accepts padded decimal octets. GResolver rejects those
+spellings and uses `inet_aton()` to identify abbreviated and mixed-base
+forms. The SDK's `inet_pton()` and existing resolver entry points retain
+their previous parsing behavior.
+
+Two guest runs passed the SDK cases. Two linked public GResolver runs
+returned canonical IPv4, rejected five legacy or padded forms with
+`NOT_FOUND` before calling the backend, and sent an ordinary hostname
+to the test backend exactly once. Both platform controls passed. ISO
+readback matched the kernel and executables. The diskless guest stopped
+and the VM window was released.
+
+The host parser passed address and undefined-behavior sanitizer checks.
+All 55 socket and 23 libc DNS cases passed. A target C++ object linked
+against the new C symbol. The ARM host could not compile the x86 kernel
+DNS fixture.
+
+The production static target compiled `gresolver.c` and next stopped in
+`gsocket.c`. The first error was the undeclared `SOCK_SEQPACKET` at line 523.
+The compiler also reported missing errno, backlog and socket-option
+declarations. [Verification receipt](assets/evidence/gio-inet-aton/receipt.json)
+
+## Native Unix sequenced-packet pairs
+
+From merged OS #534 at `b5187cdd`, the SDK exports `SOCK_SEQPACKET` and
+`socketpair(AF_UNIX, SOCK_SEQPACKET, 0, fds)` creates kernel-owned packet
+endpoints. The native descriptor type survives duplication and transfer.
+The pair supports records up to 4096 bytes and four `SCM_RIGHTS` attachments
+per record. Rights require a nonempty payload. Empty data-only records are
+supported. Standalone `socket()` and half-close remain unsupported for this
+type. [Socket type semantics](https://man.openbsd.org/socket.2)
+
+Two diskless SrvrOS guest runs verified scalar, vector and message I/O,
+ordered record boundaries, short receive with `MSG_TRUNC`, empty records,
+and `MSG_PEEK` preserving records and rights. Full queues and oversized
+writes added no prefix. A failed receive destination check left the record
+available for retry. Transferred descriptors stayed live after sender close,
+`MSG_CMSG_CLOEXEC` set the new descriptor flags, and a transferred packet
+endpoint retained its type. The checks also covered readiness, close/EOF,
+socket metadata, and ordinary stream pairs. Both platform controls passed.
+ISO readback matched the rebuilt kernel and all three executables. QEMU
+stopped and the VM window was released.
+
+Host socket, pipe-message, process-output and syscall I/O regressions passed. The x86
+host fixtures ran under Rosetta. Fresh static GIO reached `gsocket.c`
+and now reports undeclared `EPROTOTYPE` first at line 677, followed by
+other missing socket declarations.
+[Verification receipt](assets/evidence/gio-seqpacket/receipt.json)
+
+## Socket protocol/type errno
+
+From merged OS #535 at `e77f468f`, the SDK exports `EPROTOTYPE` as 91 and
+provides its error text through `strerror()` and `strerror_r()`. Pinned
+GIO uses the value when deciding whether to retry socket creation without
+flags. SrvrOS accepts `SOCK_CLOEXEC` and `SOCK_NONBLOCK` at creation.
+[Errno numbering reference](https://raw.githubusercontent.com/torvalds/linux/master/include/uapi/asm-generic/errno.h)
+
+Two diskless guest runs verified the errno value and error text, including
+short-buffer handling, flagged `AF_UNIX` stream creation and the existing
+error codes for incompatible requests. Both native packet-pair controls
+and both platform controls passed. The ISO matched the kernel and all
+four executables. QEMU stopped and the VM window was released.
+
+Fresh static GIO advanced past the errno check in `gsocket.c`. Its first
+error is now undeclared `SOMAXCONN` at line 1083.
+[Verification receipt](assets/evidence/gio-eprototype/receipt.json)
+
+## Unix listener backlog ceiling
+
+From merged OS #537 at `028404c2`, the SDK exports `SOMAXCONN=16` in
+`<sys/socket.h>`. The SDK declaration, native Unix queue and backlog
+clamp use the same constant. GIO uses this value as the upper bound of
+its `listen-backlog` property, which defaults to 10.
+[Upstream GIO backlog contract](https://docs.gtk.org/gio/method.Socket.set_listen_backlog.html)
+
+Two diskless guest runs requested Unix backlogs of -1, 0, 3, 10, 16
+and 64. The observed capacities were 1, 1, 3, 10, 16 and 16. The probe
+used public bind, listen and accept and native Unix clients to fill all
+16 positions. It verified overflow, POSIX `EAGAIN`, refill after accept
+and complete data drain. Both packet-pair and both platform controls
+passed. The ISO matched the rebuilt kernel and all four executables.
+The guest stopped and the VM window was released.
+
+TCP uses a separate shared eight-entry pending pool. Its existing
+`listen()` path ignores the numeric backlog. Fresh static GIO advanced
+past `SOMAXCONN` and stopped at undeclared `IP_TTL` in `gsocket.c:1681`.
+[Verification receipt](assets/evidence/gio-somaxconn/receipt.json)
+
+## IPv4 unicast TTL
+
+After OS #538 landed at `ee3c9db3`, the SDK exported `IP_TTL` through
+`<netinet/in.h>` and added working IPv4 UDP and TCP get/set support. The
+native `int` option accepts 1 through 255, with `-1` restoring the default
+of 64. Native aliases share the endpoint setting. A TCP socket can set
+its TTL before connect or listen. An inbound connection inherits the
+listener's TTL at SYN time. A legacy same-owner alias retains the shared
+listener's setting, and a conflicting configured listen returns `EADDRINUSE`.
+[Upstream GIO unicast TTL contract](https://docs.gtk.org/gio/method.Socket.set_ttl.html)
+
+Two runs in the same private diskless guest verified UDP default, change,
+socket isolation, reset and alias behavior. The private e1000 peer captured
+TCP's first and retransmitted SYN, the listener's SYN-ACK, and data sent
+with inherited and updated TTL values. It verified 30 guest IPv4 header
+checksums and 18 guest TCP checksums. Both platform controls also passed.
+Integration reviewed the shared runtime and coordinated the guest.
+Filesystem independently checked the stopped guest's ISO, serial and capture.
+The guest and peer stopped and the VM window was released.
+
+Host socket and network regressions passed, including the experimental
+signal image's refusal of the new syscall. The option covers IPv4 unicast.
+Fresh pinned GLib configure passed, and the static GIO build advanced past
+`IP_TTL` to undeclared `IPV6_UNICAST_HOPS` at `gio/gsocket.c:1686`.
+[Verification receipt](assets/evidence/gio-ip-ttl/receipt.json)
+
+## IPv6 unicast hop-limit declaration
+
+After OS #539 landed at `d0a4ada4`, the SDK exported
+`IPV6_UNICAST_HOPS=16` through `<netinet/in.h>`. GIO uses the identifier
+at the `IPPROTO_IPV6` level in its TTL getter and setter. RFC 3493 defines
+the option, and the SDK follows the Linux UAPI number.
+[RFC 3493 §5.1](https://www.rfc-editor.org/rfc/rfc3493#section-5.1)
+[Linux IPv6 socket constants](https://github.com/torvalds/linux/blob/master/include/uapi/linux/in6.h)
+
+Two runs in a private diskless guest with no NIC verified that `AF_INET6`
+TCP and UDP socket creation returns `EAFNOSUPPORT`. The IPv6 option on a
+valid IPv4 TCP socket returns `ENOSYS` for get and set. The get output
+and length stayed unchanged. The same socket's IPv4 TTL was 64 by default,
+changed to 37, stayed at 37 across the refused calls and reset to 64.
+Both platform controls passed. The kernel, init and SDK library hashes
+match the IPv4 TTL baseline. IPv6 transport remains unsupported.
+Integration reviewed the shared runtime boundary and coordinated the VM.
+The guest stopped and the reserved window was released.
+
+Fresh pinned GLib configuration passed. Static GIO advanced past both uses
+of `IPV6_UNICAST_HOPS` and stopped at undeclared `SO_BROADCAST` in
+`gio/gsocket.c:1765`.
+[Verification receipt](assets/evidence/gio-ipv6-unicast-hops/receipt.json)
+
+## IPv4 UDP broadcast
+
+After OS #540 landed at `53f18cff`, the SDK exported `SO_BROADCAST=6`
+through `<sys/socket.h>`. The Boolean `SOL_SOCKET` option starts disabled
+and is shared by aliases of the native IPv4 UDP endpoint. It controls sends
+to `255.255.255.255` and the directed broadcast of the local `/24` route.
+Disabled sends return `EACCES` before autobind or ARP. Enabled broadcasts
+go directly to the Ethernet broadcast address. UDP `connect()` records the
+peer, and the permission check runs when a datagram is sent. The IPv4
+receive filter admits local unicast and limited broadcast. DHCP uses its
+internal transmit path. [Linux socket option constants](https://github.com/torvalds/linux/blob/master/include/uapi/asm-generic/socket.h)
+
+Both runs in a private diskless guest passed the default, nonzero
+normalization, descriptor alias, reset and fresh endpoint checks. The
+peer captured eight enabled broadcast datagrams and two unicast controls
+from blocking, nonblocking message, connected and native sends. All ten
+IPv4 header checksums verified. The capture contained no denied datagrams
+or broadcast ARP requests. The two platform controls and ISO readback
+passed. Integration reviewed the runtime contract and coordinated the VM.
+The guest and peer stopped and the window was released.
+
+Fresh pinned GLib configuration passed. Static GIO advanced past
+`SO_BROADCAST` and first stopped at undeclared `IP_MULTICAST_LOOP` in
+`gio/gsocket.c:1830`.
+[Verification receipt](assets/evidence/gio-so-broadcast/receipt.json)
+
+## IPv4 multicast loopback declaration
+
+After OS #541 landed at `4663140d`, the SDK exported
+`IP_MULTICAST_LOOP=34` through `<netinet/in.h>`. GIO uses the option at
+`IPPROTO_IP` to control local delivery of outgoing multicast datagrams to
+group listeners. The SDK follows the Linux option number. Multicast group
+delivery and loopback remain unsupported in SrvrOS.
+[RFC 1112, section 6](https://www.rfc-editor.org/rfc/rfc1112.html)
+[Linux IPv4 socket option constants](https://github.com/torvalds/linux/blob/master/include/uapi/linux/in.h)
+
+Both runs in a private diskless guest verified `ENOSYS` for get and set
+on a real IPv4 UDP socket, including setter values zero and one. The
+get output and length stayed intact. IPv4 `IP_TTL` and `SO_BROADCAST`
+get, set and reset checks passed, and both platform controls passed.
+The kernel, init and SDK library hashes match the `SO_BROADCAST` baseline.
+Integration reviewed the runtime boundary and coordinated the window.
+The guest stopped and the window was released.
+
+Fresh pinned GLib configuration passed. Static GIO advanced past
+`IP_MULTICAST_LOOP` and first stopped at undeclared `IPV6_MULTICAST_LOOP`
+in `gio/gsocket.c:1835`.
+[Verification receipt](assets/evidence/gio-ip-multicast-loop/receipt.json)
+
+## IPv6 multicast loopback declaration
+
+After OS #542 landed at `9a9501a4`, the SDK exported
+`IPV6_MULTICAST_LOOP=19` through `<netinet/in.h>`. GIO uses it at the
+`IPPROTO_IPV6` level to control local delivery of outgoing multicast
+datagrams. The SDK follows the Linux option number. IPv6 transport
+remains unsupported in SrvrOS.
+[RFC 3493, section 5.2](https://www.rfc-editor.org/rfc/rfc3493.html#section-5.2)
+[Linux IPv6 socket option constants](https://github.com/torvalds/linux/blob/master/include/uapi/linux/in6.h)
+
+The expanded IPv6 probe passed twice in a private diskless guest with no
+NIC. IPv6 TCP and UDP socket creation returned `EAFNOSUPPORT`. On a valid
+IPv4 TCP socket, the new option returned `ENOSYS` for get and set with
+setter values zero and one. The caller buffers and get length stayed
+intact, and IPv4 TTL and the earlier IPv6 unicast-hop checks passed.
+Both platform controls passed. Kernel, init and SDK library hashes match
+the prior baseline. Integration coordinated the VM, and the guest stopped
+and released its window.
+
+Fresh pinned GLib configuration passed. Static GIO advanced past
+`IPV6_MULTICAST_LOOP` and first stopped at undeclared `IP_MULTICAST_TTL`
+in `gio/gsocket.c:1919`.
+[Verification receipt](assets/evidence/gio-ipv6-multicast-loop/receipt.json)
+
+## Multicast TTL declarations
+
+After OS #543 landed at `07879c52`, the SDK exported
+`IP_MULTICAST_TTL=33` and `IPV6_MULTICAST_HOPS=18` in `<netinet/in.h>`.
+The declarations use the Linux option numbers required by GIO's IPv4
+and IPv6 multicast TTL calls. Multicast transport remains unsupported.
+[Linux IPv4 options](https://github.com/torvalds/linux/blob/master/include/uapi/linux/in.h)
+[Linux IPv6 options](https://github.com/torvalds/linux/blob/master/include/uapi/linux/in6.h)
+
+The expanded IPv4 UDP probe verified `ENOSYS` for get and set of both
+options, including setter values zero and one. It checked caller buffers
+and length, live IPv4 unicast TTL and broadcast get, set and reset, and
+the existing IPv4 multicast-loop refusal. The IPv6 probe also verified
+`EAFNOSUPPORT` for IPv6 TCP and UDP creation. Both probes and the platform
+control passed twice in one diskless guest with a private idle e1000
+socketpair. ISO readback matched, and kernel, init and SDK library hashes
+match the prior baseline. Integration coordinated the guest window.
+The guest stopped and the window was released.
+
+Fresh pinned GLib configuration passed. Static GIO advanced past both
+multicast TTL options and first stopped at incomplete `struct ip_mreq`
+in `gio/gsocket.c:2495`.
+[Verification receipt](assets/evidence/gio-multicast-ttl/receipt.json)
+
+## Multicast membership declarations
+
+After OS #544 landed at `b5847586`, the SDK added `struct ip_mreq`,
+`struct ipv6_mreq`, `IP_ADD_MEMBERSHIP`, `IP_DROP_MEMBERSHIP`,
+`IPV6_JOIN_GROUP`, and `IPV6_LEAVE_GROUP` to `<netinet/in.h>`.
+GIO uses these layouts and option identifiers in its group join and leave
+paths. The SDK follows the Linux option numbers and the IPv6 layout in
+RFC 3493. Multicast group membership remains unsupported.
+[Linux IPv4 options and layout](https://github.com/torvalds/linux/blob/master/include/uapi/linux/in.h)
+[Linux IPv6 option numbers](https://github.com/torvalds/linux/blob/master/include/uapi/linux/in6.h)
+[RFC 3493, section 5.2](https://www.rfc-editor.org/rfc/rfc3493.html#section-5.2)
+
+The x86-64 UDP probe verified sizes of 8 and 20 bytes, 4-byte alignment,
+the member offsets and the encoded request bytes. All four membership
+calls on a valid IPv4 UDP socket returned `ENOSYS` and preserved the
+request and the working IPv4 TTL and broadcast settings. The IPv6 and
+platform controls also passed. All six checks passed in one diskless
+guest with a private idle e1000. ISO readback matched, and Integration
+coordinated the window. The guest stopped and the window was released.
+
+Fresh pinned GLib configuration passed. Static GIO compiled past the
+membership declarations and first stopped at undeclared `FIONREAD` in
+`gio/gsocket.c:3327`.
+[Verification receipt](assets/evidence/gio-multicast-membership/receipt.json)
+
+## Static GIO and mount enumeration
+
+The topic starts from merged OS #545 at `ddc37b8f` and reuses the GIO
+socket and SDK address/metadata changes already tested on the GTK topic.
+It adds the native readable-byte query to the GIO datagram path.
+Pinned GLib 2.90.1 configured with the selected file-polling backend.
+All 390 build steps completed and produced static GLib, GObject, GModule
+and GIO archives. Both mount executables linked using those archives and
+the pinned target dependencies.
+
+The native versioned snapshot reads the ready mount table under filesystem
+exclusion. It reports the base VFS, ready exFAT volumes and active system
+namespace projections. It uses the effective exFAT write-admission state
+for readonly flags. Source labels are opaque, and projections share the
+label of their backing volume. Visibility requires read and search access
+at the underlying root. This can hide search-only roots even when a
+particular descendant is accessible. GIO checks the supplied path before
+normalizing it, then chooses the longest visible component-boundary match.
+SrvrOS has no configured mount table or file-based mount parser.
+
+Two linked runs per boot verified root-only enumeration without a disk
+and six rows with a disposable exFAT disk. The mounted guest checked
+`/fat` plus `/bin`, `/usr`, `/var` and `/home`, including the projections'
+backing roots and source labels. It found `/fat/hello.html` on `/fat`
+and `/usr/hello.html` on the `/usr` projection. Both guests passed their
+platform controls. The mounted guest also passed two readable-byte
+controls using a private idle e1000 peer. ISO readback matched the kernel,
+init and all packaged probe payloads. Both guests stopped after testing.
+
+Host regressions checked mount and unmount transitions, credential
+filtering, zero media reads, writes or flushes during a snapshot, and
+early refusal by the experimental signal dispatcher. The guest disk
+recorded normal boot logging. The GIO adapter selects the existing
+snapshot poller for live mount changes. This milestone verified enumeration
+and lookup. Live monitor signal delivery and mounting or ejecting through
+GIO remain unqualified.
+[Verification receipt](assets/evidence/gio-unix-mounts/receipt.json)
 
 ## Verification
 
@@ -489,13 +963,13 @@ host GLib loop plus the guest's underlying wait primitives. An integrated guest
 test must still measure wake latency, verify actual GLib backend selection,
 exercise mixed interests and show idle progress without a busy loop.
 
-The current WPE IPC gate remains concrete. Its GLib launcher requests
-`SOCK_SEQPACKET`. SrvrOS `socketpair` accepts only AF_UNIX/SOCK_STREAM. Native
-stream descriptor transfer is bounded to four descriptors while WPE's receiver
-allows up to 254 attachments. The runtime owner should establish the actual
-requirements of the first page and its handoffs before defining a transport.
+WPE's GLib launcher requests `SOCK_SEQPACKET`. The guest-verified SrvrOS
+pair now provides records up to 4096 bytes with four descriptor attachments
+per record. WPE's receiver allows up to 254 attachments. The actual Web/UI
+process exchange and its attachment budget still need qualification.
 SrvrOS `mmap` also rejects `MAP_SHARED`. UI frame release versus publication
 continues to require explicit outcome and cancellation design.
+[Pinned GLib launcher](https://github.com/WebKit/WebKit/blob/wpewebkit-2.54.2/Source/WebKit/UIProcess/Launcher/glib/ProcessLauncherGLib.cpp#L112)
 
 ## Reproduction
 
@@ -547,6 +1021,3 @@ env -u PKG_CONFIG_PATH -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CPATH -u SDKROOT \
 For the diagnostic, copy that source and replace `sys/poll.h` with `poll.h`
 only in the `has_syspoll` check and the adjacent constants-test include in
 `meson.build`. Use that copy and a new output directory with the same flags.
-
-The next configure task is to define and verify the resolver API contract
-for GIO's `res_query()` dependency with the networking owner.

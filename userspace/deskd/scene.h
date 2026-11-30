@@ -1,5 +1,6 @@
 #ifndef DESKD_SCENE_H
 #define DESKD_SCENE_H
+#include <srvros/desktop_preferences.h>
 #include <srvros/desktop_protocol.h>
 #include <srvros/desk_render.h>
 #include <srvros/desk_menu.h>
@@ -21,6 +22,7 @@ struct desktop_scene {
     struct desktop_window **records;
     int capacity,*order;
     int focus,cursor_x,cursor_y,cursor_shape,trackpad_trial,apps,sound_visible;
+    unsigned cursor_icon,cursor_scale;
     struct desk_menu menu;
     struct desk_popup context;
     struct desktop_notice_view notifications;
@@ -64,6 +66,8 @@ struct desk_rect desktop_battery_rect(int width,const char *clock);
 struct desk_rect desktop_sound_rect(int width,const char *clock);
 struct desk_rect desktop_alert_rect(int width,const char *clock);
 struct desk_rect desktop_clock_rect(int width,const char *clock);
+struct desk_rect desktop_cursor_bounds(const struct desktop_scene *s);
+void desktop_cursor_draw(struct desk_canvas *c,int x,int y,unsigned icon,unsigned scale,unsigned resize_edges);
 void desktop_draw(struct desk_canvas *c,const struct desktop_scene *s);
 /* Borrow one desktop_stack() result for an immutable frame's damage clips.
  * Occlusion=0 retains the unculled pixel oracle; neither path allocates or

@@ -332,8 +332,8 @@ static const char *bu_desktop_window(struct bu_upload *up,struct bu_rx *rx) {
     bu_desktop.media=media&3;
     const struct wifi_service_provider provider={&bu_desktop,"Netgear USB Wi-Fi",bu_desktop_present};
     uint64_t flags=event_irq_save();
-    bu_desktop.owner=wifi_service_publish_fixed(&provider,ssid,sizeof ssid-1,RTL_CU_STATION_CHANNEL,
-        rx->target,sta->generation);
+    bu_desktop.owner=wifi_service_publish_fixed(&provider,sta->generation,RTL_CU_STATION_CHANNEL,ssid,
+        sizeof ssid-1,rx->target);
     event_irq_restore(flags);
     if(!bu_desktop.owner)return "desktop-provider";
     bu_desktop_gate_end();

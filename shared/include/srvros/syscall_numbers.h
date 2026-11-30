@@ -172,6 +172,11 @@
 #define SYS_FILE_STREAM 168
 #define SYS_FILE_VERIFY 170 /* 169 is used by the active Wi-Fi device branch. */
 #define SYS_PROCESS_CREDENTIALS 171
+#define SYS_NET_IPV4_TTL 172
+#define SYS_NET_UDP_BROADCAST 173
+#define SYS_MOUNT_SNAPSHOT 174 /* Output pointer and exact v1 byte size. */
+#define SYS_PRO81_LID_TRIAL 175 /* Compositor lid poll. 0 idle, 1 resumed, 2 deferred, negative unavailable. */
+#define SYS_PRO81_SDXC 176 /* Operation argument; returns the SD slot state. */
 
 /* Device branch Wi-Fi call moved from163;matched image required. */
 #define SYS_WIFI 169
@@ -274,6 +279,8 @@ struct srv_file_change {
 #define SRV_FD_READ 0x04
 #define SRV_FD_WRITE 0x08
 #define SRV_FD_APPEND 0x10
+/* Duplex pair creation and read-only endpoint status. */
+#define SRV_FD_SEQPACKET 0x20
 
 /* SYS_NET_CONNECT only, not a descriptor status flag. Requires NONBLOCK.
  * Old kernels may ignore unknown connect flags: negotiate TCP_TRY first. */
@@ -325,6 +332,7 @@ struct srv_termios {
 #define SRV_TIOCGPGRP 0x540Fu
 #define SRV_TIOCSPGRP 0x5410u
 #define SRV_TIOCGWINSZ 0x5413u
+#define SRV_FIONREAD 0x541Bu
 #define SRV_TIOCSWINSZ 0x5414u
 
 #define SRV_PROC_GET_PGROUP 1
@@ -372,6 +380,8 @@ struct srv_winsize {
 #define SRV_ERR_NOSPC -28
 #define SRV_ERR_SPIPE -29
 #define SRV_ERR_OVERFLOW -75
+#define SRV_ERR_MSGSIZE -90
+#define SRV_ERR_ADDRINUSE -98
 
 #define SRV_RIGHTS_MAX 4
 #define SRV_PIPE_MESSAGE_SEND 0u
@@ -383,6 +393,7 @@ struct srv_winsize {
 #define SRV_PIPE_MSG_CTRUNC 0x04u
 #define SRV_PIPE_MSG_PEEK 0x08u
 #define SRV_PIPE_MSG_NOSIGNAL 0x10u
+#define SRV_PIPE_MSG_TRUNC 0x20u
 
 struct srv_pipe_message {
     int32_t fds[SRV_RIGHTS_MAX];
@@ -426,6 +437,20 @@ struct srv_pipe_message_layout {
 
 #define SRV_NET_ABI_VERSION 1
 #define SRV_NET_UDP_PAYLOAD_MAX 1472
+#define SRV_IPV4_TTL_DEFAULT 64
+
+/* SYS_NET_IPV4_TTL operands after the operation. Unused operands are zero.
+ * GET returns the effective TTL. SET uses 0 to restore the default.
+ * CONNECT and LISTEN take a nonzero TTL for the initial TCP packets. */
+#define SRV_NET_TTL_PROBE 0u    /* No operands. Returns the default TTL. */
+#define SRV_NET_TTL_GET 1u      /* fd */
+#define SRV_NET_TTL_SET 2u      /* fd, ttl */
+#define SRV_NET_TTL_CONNECT 3u  /* IPv4 address, port, nonblocking flag, ttl */
+#define SRV_NET_TTL_LISTEN 4u   /* port, ttl */
+
+/* SYS_NET_UDP_BROADCAST takes an operation, native UDP fd, and value. */
+#define SRV_NET_BROADCAST_GET 0u /* Pass value 0. Returns the enabled bit. */
+#define SRV_NET_BROADCAST_SET 1u /* Pass 0 or 1. Returns 0 on success. */
 
 struct srv_net_abi_header {
     uint64_t abi_version;

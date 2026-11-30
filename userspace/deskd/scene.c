@@ -470,35 +470,96 @@ void desktop_draw_ordered(struct desk_canvas *c,const struct desktop_scene *s,
         if(s->notifications.opened || (!s->launcher_open && !s->calendar_open && s->menu.open<0 && !desk_popup_active(&s->context))) desktop_notice_view_draw(c,&s->notifications,t);
     }
     if(s->apps) desk_popup_draw(c,&s->context,t);
-    if(!s->cursor_shape) {
-        for (int y=0;y<16;y++) {
-            desk_fill(c,(struct desk_rect){s->cursor_x,s->cursor_y+y,1+y/2,1},0x252a30);
-            if (y>1 && y<13) desk_fill(c,(struct desk_rect){s->cursor_x+1,s->cursor_y+y,y/2,1},0xf0f1f3);
+    desktop_cursor_draw(c,s->cursor_x,s->cursor_y,s->cursor_icon,s->cursor_scale,s->cursor_shape);
+}
+
+enum { CURSOR_GRID=17,CURSOR_CENTER=8 };
+static const char arrow[][13]={
+    "#",
+    "##",
+    "#.#",
+    "#..#",
+    "#...#",
+    "#....#",
+    "#.....#",
+    "#......#",
+    "#.......#",
+    "#........#",
+    "#.........#",
+    "#......#####",
+    "#...#..#",
+    "#..##...#",
+    "#.## #..#",
+    "##   #...#",
+    "#     #..#",
+    "      #...#",
+    "       ####",
+};
+
+static int cursor_scaled(int n,unsigned scale) {
+    return (n*(int)scale+50)/100;
+}
+
+static struct desk_rect cursor_bounds(int x,int y,unsigned icon,unsigned scale,unsigned edges) {
+    int centered=edges || icon==DESK_CURSOR_CROSSHAIR;
+    int anchor=centered?cursor_scaled(CURSOR_CENTER,scale):0;
+    if(centered)return (struct desk_rect){x-anchor,y-anchor,
+        cursor_scaled(CURSOR_GRID,scale),cursor_scaled(CURSOR_GRID,scale)};
+    int w=icon==DESK_CURSOR_TRIANGLE?8:(int)sizeof(arrow[0])-1;
+    int h=icon==DESK_CURSOR_TRIANGLE?16:(int)(sizeof(arrow)/sizeof(arrow[0]));
+    return (struct desk_rect){x,y,cursor_scaled(w,scale),cursor_scaled(h,scale)};
+}
+
+struct desk_rect desktop_cursor_bounds(const struct desktop_scene *s) {
+    unsigned scale=s->cursor_scale?s->cursor_scale:DESK_CURSOR_SCALE_MIN;
+    return cursor_bounds(s->cursor_x,s->cursor_y,s->cursor_icon,scale,s->cursor_shape);
+}
+
+static void cursor_cell(struct desk_canvas *c,struct desk_rect bounds,unsigned scale,int x,int y,int fill) {
+    int left=cursor_scaled(x,scale),top=cursor_scaled(y,scale);
+    desk_fill(c,(struct desk_rect){bounds.x+left,bounds.y+top,
+        cursor_scaled(x+1,scale)-left,cursor_scaled(y+1,scale)-top},
+        fill?0xf0f1f3:0x252a30);
+}
+
+void desktop_cursor_draw(struct desk_canvas *c,int x,int y,unsigned icon,unsigned scale,unsigned edges) {
+    if(!scale)scale=DESK_CURSOR_SCALE_MIN;
+    struct desk_rect bounds=cursor_bounds(x,y,icon,scale,edges);
+    struct desk_rect clip=desk_intersect(c->clip,bounds);
+    if(clip.w<=0 || clip.h<=0)return;
+    if(!edges && icon==DESK_CURSOR_TRIANGLE) {
+        for(int row=0;row<16;row++)for(int col=0;col<=row/2;col++)
+            cursor_cell(c,bounds,scale,col,row,col && row>1 && row<13);
+        return;
+    }
+    if(!edges && icon!=DESK_CURSOR_CROSSHAIR) {
+        for(unsigned row=0;row<sizeof(arrow)/sizeof(arrow[0]);row++)
+            for(int col=0;arrow[row][col];col++)
+                if(arrow[row][col]!=' ')cursor_cell(c,bounds,scale,col,row,arrow[row][col]=='.');
+        return;
+    }
+    /* Center the targeting and resize cursors on the same input coordinate. */
+    int horizontal=(edges&3)!=0,vertical=(edges&12)!=0;
+    unsigned char mask[CURSOR_GRID][CURSOR_GRID]={{0}};
+    for(int row=0;row<CURSOR_GRID;row++)for(int col=0;col<CURSOR_GRID;col++) {
+        if(!edges) {
+            mask[row][col]=(row==8 && col>=2 && col<=14) || (col==8 && row>=2 && row<=14);
+        } else if(horizontal && vertical) {
+            int u=col,v=(edges==5 || edges==10)?row:16-row;
+            mask[row][col]=(u>=2 && u<=14 && v>=2 && v<=14 &&
+                ((u-v>=-1 && u-v<=1) || (u<=6 && v<=6 && (u<=3 || v<=3)) ||
+                 (u>=10 && v>=10 && (u>=13 || v>=13))));
+        } else {
+            int u=horizontal?col:row,v=horizontal?row:col;
+            int head=u<=6?u-2:14-u;
+            mask[row][col]=(u>=2 && u<=14 && ((v>=7 && v<=9) ||
+                ((u<=6 || u>=10) && v>=8-head && v<=8+head)));
         }
-    } else {
-        /* Rasterize a two-headed arrow, then outline the mask. The hotspot is
-         * its center, so switching shapes does not change the target point. */
-        unsigned e=(unsigned)s->cursor_shape;
-        int horizontal=(e&3)!=0,vertical=(e&12)!=0;
-        unsigned char mask[17][17]={{0}};
-        for(int y=0;y<17;y++)for(int x=0;x<17;x++) {
-            int u,v;
-            if(horizontal && vertical) {
-                u=x;v=(e==5 || e==10)?y:16-y;
-                mask[y][x]=(u>=2 && u<=14 && v>=2 && v<=14 &&
-                    ((u-v>=-1 && u-v<=1) || (u<=6 && v<=6 && (u<=3 || v<=3)) ||
-                     (u>=10 && v>=10 && (u>=13 || v>=13))));
-            } else {
-                u=horizontal?x:y;v=horizontal?y:x;
-                mask[y][x]=(u>=2 && u<=14 && ((v>=7 && v<=9) ||
-                    ((u<=6 || u>=10) && v>=8-(u<=6?u-2:14-u) && v<=8+(u<=6?u-2:14-u))));
-            }
-        }
-        for(int y=0;y<17;y++)for(int x=0;x<17;x++) {
-            int near=0;
-            for(int yy=y-1;yy<=y+1;yy++)for(int xx=x-1;xx<=x+1;xx++)
-                if(xx>=0 && xx<17 && yy>=0 && yy<17 && mask[yy][xx])near=1;
-            if(near)desk_fill(c,(struct desk_rect){s->cursor_x+x-8,s->cursor_y+y-8,1,1},mask[y][x]?0xf0f1f3:0x252a30);
-        }
+    }
+    for(int row=1;row<CURSOR_GRID-1;row++)for(int col=1;col<CURSOR_GRID-1;col++) {
+        int near=0;
+        for(int yy=row-1;yy<=row+1;yy++)for(int xx=col-1;xx<=col+1;xx++)
+            near|=mask[yy][xx];
+        if(near)cursor_cell(c,bounds,scale,col,row,mask[row][col]);
     }
 }

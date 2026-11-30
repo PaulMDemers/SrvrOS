@@ -12,6 +12,7 @@
 #include "profile_startup.h"
 #include "profile_chooser.h"
 #include "session_supervisor.h"
+#include <srvros/desk_searchbar.h>
 #include <srvros/desk_text.h>
 #include "io_trial.h"
 #include "input_timing.h"
@@ -24,6 +25,7 @@
 #include <srvros/mouse.h>
 #include <srvros/mouse_position.h>
 #include <srvros/sys.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
@@ -151,8 +153,14 @@ static void life_cycle_log(unsigned cycle,uint64_t pid,uint64_t ready_elapsed,
         cycle,(unsigned long long)pid,(unsigned long long)ready_elapsed,
         (unsigned long long)closed_elapsed,errors);
 }
-struct pixel_cache { uint32_t *pixels,width,height; struct life_memory *job; };
+struct pixel_cache {
+    uint32_t *pixels,width,height;
+    struct life_memory *job;
+    bool startup_reserve;
+};
 #define DESKD_CACHE_BUDGET DESK_CACHE_BYTES
+#define DESKD_STARTUP_WIDTH 760u
+#define DESKD_STARTUP_HEIGHT 500u
 struct client {
     uint64_t pid,window,identity,generation,progress,present_input,parent_window;
     int managed,retiring,cooperative_close;
@@ -433,20 +441,22 @@ static void cache_release(struct session *s,struct pixel_cache *c) {
         desk_pixels_free(c->pixels,c->width,c->height);*c=(struct pixel_cache){0};
     }
 }
-/* Seed the existing two retained slots before clients/storage are launched.
- * A cold compositor helper cannot use sole-process mmap admission while its
- * dispatcher/report peers exist. Reserve common-size buffers once at startup,
- * keeping the same byte budget, reuse and actual-unmap retirement accounting.
- * Larger/different frames still use the asynchronous fallback. */
+/* Reserve two buffers for the largest default tool window (System, 760x500)
+ * before clients and storage start. The allocation worker can wait on a
+ * storage commit when it needs a cold mapping. Larger windows still use it. */
 static void cache_seed(struct session *s,struct lifecycle_worker *worker) {
     for(unsigned n=0;n<2;n++) {
-        const unsigned width=720*session_scale(s),height=480*session_scale(s);uint64_t bytes=(uint64_t)width*height*4;
+        unsigned scale=session_scale(s);
+        const unsigned width=DESKD_STARTUP_WIDTH*scale,height=DESKD_STARTUP_HEIGHT*scale;
+        uint64_t bytes=(uint64_t)width*height*4;
         if(bytes>DESKD_CACHE_BUDGET-s->cache_bytes)break;
         uint32_t *pixels=desk_pixels_alloc(width,height);
         if(!pixels)break;
         struct life_memory *m=&worker->memory[n];
         *m=(struct life_memory){.state=LIFE_DONE,.width=width,.height=height,.pixels=pixels};
-        s->retained_cache[n]=(struct pixel_cache){.pixels=pixels,.width=width,.height=height,.job=m};
+        s->retained_cache[n]=(struct pixel_cache){
+            .pixels=pixels,.width=width,.height=height,.job=m,.startup_reserve=true
+        };
         s->cache_bytes+=bytes;if(s->cache_bytes>s->cache_peak)s->cache_peak=s->cache_bytes;
     }
 }
@@ -532,8 +542,16 @@ static uint32_t *cache_prepare(struct session *s,int i,unsigned width,unsigned h
     return pixels;
 }
 static void cache_trim(struct session *s,int i,uint64_t bytes) {
-    for(int j=0;j<2;j++)if(session_cache(s,i)[j].pixels!=desktop_window_at(&s->scene,i)->pixels &&
-        (uint64_t)session_cache(s,i)[j].width*session_cache(s,i)[j].height*4>bytes)cache_drop(s,i,j);
+    const uint32_t *front=desktop_window_at(&s->scene,i)->pixels;
+    unsigned scale=session_scale(s);
+    for(int j=0;j<2;j++) {
+        const struct pixel_cache *cache=&session_cache(s,i)[j];
+        /* A smaller Text or Files frame may borrow either startup buffer.
+         * Retain the pair for the next window, subject to normal reclamation. */
+        if(cache->startup_reserve && cache->width==DESKD_STARTUP_WIDTH*scale &&
+           cache->height==DESKD_STARTUP_HEIGHT*scale)continue;
+        if(cache->pixels!=front && (uint64_t)cache->width*cache->height*4>bytes)cache_drop(s,i,j);
+    }
 }
 static int clamp(int64_t v,int lo,int hi) { return v<lo?lo:v>hi?hi:v; }
 static void close_client(struct session *s,int i);
@@ -1059,6 +1077,9 @@ static void clock_update(struct session *s,int force) {
         desk_damage_add(&s->damage,(struct desk_rect){s->damage.width-reserve,0,reserve,44});
     }
 }
+static void cursor_damage(struct session *s) {
+    desk_damage_add(&s->damage,desktop_cursor_bounds(&s->scene));
+}
 static void pointer_preferences(struct session *s) {
     const struct desk_preferences *p=&s->preferences.value;
     gui_pointer_config(p->pointer_speed,(p->pointer_acceleration?SRV_POINTER_ACCELERATION:0)|
@@ -1075,18 +1096,26 @@ static void preferences_changed(struct session *s) {
         desk_damage_add(&s->damage,(struct desk_rect){0,0,s->damage.width,s->damage.height});
     }
     pointer_preferences(s);
+    if(s->scene.cursor_icon!=s->preferences.value.cursor_icon ||
+       s->scene.cursor_scale!=s->preferences.value.cursor_scale) {
+        cursor_damage(s);
+        s->scene.cursor_icon=s->preferences.value.cursor_icon;
+        s->scene.cursor_scale=s->preferences.value.cursor_scale;
+        cursor_damage(s);
+    }
     if(s->scene.wallpaper!=(int)s->preferences.value.wallpaper) {
         s->scene.wallpaper=s->preferences.value.wallpaper;
         desk_damage_add(&s->damage,(struct desk_rect){0,0,s->damage.width,s->damage.height});
     }
     clock_update(s,1);
     for(int n=0;n<session_capacity(s);n++) if(session_client(s,n)->pid) session_client(s,n)->preferences_dirty=1;
-    if(s->trace) desk_log("deskd: preferences revision=%llu status=%u text=%u offset=%d flags=%u wallpaper=%u pointer_speed=%u acceleration=%u disable_while_typing=%u tap_to_click=%u two_finger_tap=%u theme_accent=%u glass_level=%u theme_style=%u\n",
+    if(s->trace) desk_log("deskd: preferences revision=%llu status=%u text=%u offset=%d flags=%u wallpaper=%u pointer_speed=%u acceleration=%u disable_while_typing=%u tap_to_click=%u two_finger_tap=%u theme_accent=%u glass_level=%u theme_style=%u cursor_icon=%u cursor_scale=%u\n",
         (unsigned long long)s->preferences.revision,s->preferences.status,s->preferences.value.text_size,
         s->preferences.value.utc_offset_minutes,s->preferences.value.clock_flags,s->preferences.value.wallpaper,
         s->preferences.value.pointer_speed,s->preferences.value.pointer_acceleration,s->preferences.value.disable_while_typing,
         s->preferences.value.tap_to_click,s->preferences.value.two_finger_tap,
-        s->preferences.value.theme_accent,s->preferences.value.glass_level,s->preferences.value.theme_style);
+        s->preferences.value.theme_accent,s->preferences.value.glass_level,s->preferences.value.theme_style,
+        s->preferences.value.cursor_icon,s->preferences.value.cursor_scale);
 }
 static void global_menu_rebuild(struct session *s) {
     if(!s->scene.apps) return;
@@ -2213,8 +2242,9 @@ static int snap_apply(struct session *s,int i,unsigned mode,struct desk_rect tar
 }
 static void cursor_shape(struct session *s,unsigned shape) {
     if(s->scene.cursor_shape==(int)shape)return;
-    desk_damage_add(&s->damage,(struct desk_rect){s->scene.cursor_x-8,s->scene.cursor_y-8,25,25});
+    cursor_damage(s);
     s->scene.cursor_shape=(int)shape;
+    cursor_damage(s);
     if(s->trace)desk_log("deskd: cursor shape=%u\n",shape);
 }
 static int dock_activate(struct session *s,unsigned app) {
@@ -2249,17 +2279,18 @@ static int global_click(struct session *s,int x,int y) {
     if(app) {dock_activate(s,app);return 1;}
     return desk_widget_contains(desktop_dock_frame(&s->scene,s->damage.width,s->damage.height),x,y);
 }
-static void scroll_at(struct session *s,int x,int y,int wx,int wy) {
-    if(s->scene.apps && desk_widget_contains(desktop_dock_frame(&s->scene,s->damage.width,s->damage.height),x,y))return;
+static bool scroll_at(struct session *s,int x,int y,int wx,int wy) {
+    if(s->scene.apps && desk_widget_contains(desktop_dock_frame(&s->scene,s->damage.width,s->damage.height),x,y))return false;
     int i=hit(s,x,y);
-    if (i<0 || session_client(s,i)->closing || modal_child(s,i)>=0) return;
+    if (i<0 || session_client(s,i)->closing || modal_child(s,i)>=0) return false;
     struct desktop_window *w=desktop_window_at(&s->scene,i);
-    if (y<w->frame.y+44 || x<=w->frame.x || x>=w->frame.x+w->frame.w-1 || y>=w->frame.y+w->frame.h-1) return;
+    if (y<w->frame.y+44 || x<=w->frame.x || x>=w->frame.x+w->frame.w-1 || y>=w->frame.y+w->frame.h-1) return false;
     struct desk_packet p=desk_packet_new(DESK_SCROLL);
     p.generation=session_client(s,i)->generation;
     p.x=clamp(wx,-16384,16384); p.y=clamp(wy,-16384,16384);
     p.width=(uint32_t)(x-w->frame.x-1);p.height=(uint32_t)(y-w->frame.y-44);
     queue_input(s,i,p);
+    return w->application==DESK_APP_TEXT;
 }
 static void context_damage(struct session *s) {
     struct desk_rect r=s->scene.context.frame;if(r.w>0) { r.w+=4;r.h+=5;desk_damage_add(&s->damage,r); }
@@ -2486,6 +2517,30 @@ int main(int argc,char **argv) {
     int retina_screenshot=argc==2 && !strcmp(argv[1],"--retina-screenshot");
     int sound_trial=argc==2 && !strcmp(argv[1],"--sound-trial");
     int retina_trial=retina_screenshot || (argc==2 && !strcmp(argv[1],"--retina-trial"));
+    int ehci_file_trial=argc==3 && !strcmp(argv[1],"--ehci-file-trial");
+    bool wifi_lid_settings=argc==3 && !strcmp(argv[1],"--apps") && !strcmp(argv[2],"--pro81-lid-wifi-settings");
+    bool wifi_lid_trial=wifi_lid_settings || (argc==3 && !strcmp(argv[1],"--apps") && !strcmp(argv[2],"--pro81-lid-wifi-checklist"));
+    bool regular_lid_trial=wifi_lid_trial || (argc==3 && !strcmp(argv[1],"--apps") && !strcmp(argv[2],"--pro81-lid-checklist"));
+    bool ehci_lid_trial=regular_lid_trial || (argc==2 && !strcmp(argv[1],"--ehci-desktop-lid-trial"));
+    bool ordinary_lid_poll=ordinary_desktop;
+    bool ehci_gesture_trial=argc==2 && !strcmp(argv[1],"--ehci-gesture-trial");
+    int ehci_battery_trial=argc==2 && !strcmp(argv[1],"--ehci-battery-trial");
+    bool wired_connected=argc==2 && !strcmp(argv[1],"--ehci-ethernet-connected");
+    bool wired_disconnected=argc==2 && !strcmp(argv[1],"--ehci-ethernet-disconnected");
+    bool wired_trial=wired_connected || wired_disconnected;
+    int ehci_ethernet_trial=wired_trial || (argc==2 && !strcmp(argv[1],"--ehci-ethernet-trial"));
+    int ehci_telemetry_trial=argc==2 && !strcmp(argv[1],"--ehci-telemetry-trial");
+    int ehci_settings_trial=argc==2 && (!strcmp(argv[1],"--ehci-brightness-trial") || !strcmp(argv[1],"--ehci-audio-trial"));
+    int ehci_wifi_gap=argc==2 && !strcmp(argv[1],"--ehci-wifi-gap-trial");
+    int ehci_wifi_range=argc==2 && !strcmp(argv[1],"--ehci-wifi-range-trial");
+    int ehci_wifi_startup=argc==2 && !strcmp(argv[1],"--ehci-wifi-startup-trial");
+    int ehci_wifi_trial=ehci_wifi_startup || ehci_wifi_range || ehci_wifi_gap ||
+        (argc==2 && !strcmp(argv[1],"--ehci-wifi-trial"));
+    bool ehci_cursor_trial=argc==2 && !strcmp(argv[1],"--ehci-cursor-trial");
+    bool ehci_sdxc_trial=argc==2 && !strcmp(argv[1],"--ehci-sdxc-trial");
+    int ehci_topcase_trial=ehci_lid_trial || ehci_gesture_trial || ehci_wifi_trial || ehci_file_trial || ehci_settings_trial || ehci_telemetry_trial || ehci_battery_trial || ehci_ethernet_trial || ehci_sdxc_trial || ehci_cursor_trial ||
+        (argc==2 && !strcmp(argv[1],"--ehci-topcase-trial"));
+    int ehci_trial=ehci_topcase_trial || (argc==2 && !strcmp(argv[1],"--ehci-trackpad-trial"));
     int hardware_trial=retina_trial || sound_trial || wifi_trial || wifi_managed_trial || network_trial || (argc==2 && !strcmp(argv[1],"--hardware-trial"));
     int capacity_capture=argc==2 && !strcmp(argv[1],"--capacity-capture");
     int navigation_trial=argc==2 && !strcmp(argv[1],"--navigation-trial");
@@ -2498,7 +2553,7 @@ int main(int argc,char **argv) {
     int growth=argc==2 && !strcmp(argv[1],"--window-growth-smoke");
     int multiwindow=growth || (argc==2 && !strcmp(argv[1],"--multiwindow-smoke"));
     int dialog_refusal=argc==2 && !strcmp(argv[1],"--dialog-refusal-test");
-    int apps=session_child || profile_home || choose_profile || apps_trace || dialog_refusal || pool_wait || multiwindow || battery_guided || home_apps || idle_capture || hardware_trial || argc==1 || (argc==2 && (!strcmp(argv[1],"--apps") || !strcmp(argv[1],"--registry-pressure-test")));
+    int apps=session_child || profile_home || choose_profile || apps_trace || dialog_refusal || pool_wait || multiwindow || battery_guided || home_apps || idle_capture || hardware_trial || ehci_trial || argc==1 || (argc==2 && (!strcmp(argv[1],"--apps") || !strcmp(argv[1],"--registry-pressure-test")));
     int scroll_smoke=argc==2 && strcmp(argv[1],"--scroll-smoke")==0,scroll_phase=0;
     int smoke=scroll_smoke || (argc==2 && strcmp(argv[1],"--smoke")==0);
     int lifecycle=argc==2 && strcmp(argv[1],"--lifecycle-smoke")==0,phase=0;
@@ -2521,7 +2576,7 @@ int main(int argc,char **argv) {
     if(stress_volume<0){ui_puts("audio-io: result=FAIL reason=volume-override\n");return 1;}
     if (gfx_console_mute(1)!=0) return 1;
     struct session s={.session_child=session_child,.dynamic=1,.refuse_dialogs=dialog_refusal,.registry_budget=argc==2 && !strcmp(argv[1],"--registry-pressure-test")?1:DESK_REGISTRY_BYTES,.ram_text=coexist_text || control_capture,.home=(battery_guided || hardware_trial || idle_capture || home_apps)?DESK_WORKSPACE_HOME:DESK_RAM_HOME,.scene={.focus=-1,.cursor_x=24,.cursor_y=56,.automatic_test=capacity_capture},
-        .trace=retina_trial || wifi_trial || pointer_trace || apps_trace || audio_io_attended || dialog_refusal || capacity_capture || pool_wait || multiwindow || battery_guided || coexist || idle_capture || lifecycle || (argc==2 && !strcmp(argv[1],"--registry-pressure-test"))};
+        .trace=ehci_trial || retina_trial || wifi_trial || pointer_trace || apps_trace || audio_io_attended || dialog_refusal || capacity_capture || pool_wait || multiwindow || battery_guided || coexist || idle_capture || lifecycle || (argc==2 && !strcmp(argv[1],"--registry-pressure-test"))};
     if(profile_home) {
         s.profile=selected_profile;s.home=s.profile.home;
         desk_log("deskd: profile id=%s home=%s credentials=unchanged\n",s.profile.id,s.home);
@@ -2554,7 +2609,8 @@ int main(int argc,char **argv) {
     }
     desk_damage_init(&s.damage,width,height);
     if(apps) {
-        const char *machine_path=(battery_guided || hardware_trial || idle_capture || home_apps)?DESKTOP_WORKSPACE_PREFERENCES_PATH:DESKTOP_PREFERENCES_PATH;
+        const char *machine_path=ehci_cursor_trial?"/work/srvros-work/cursor-trial.conf":
+            (battery_guided || hardware_trial || idle_capture || home_apps)?DESKTOP_WORKSPACE_PREFERENCES_PATH:DESKTOP_PREFERENCES_PATH;
         if(profile_home)desktop_preferences_init_profile(&s.preferences,machine_path,portable_path);
         else desktop_preferences_init_path(&s.preferences,machine_path);
         preferences_changed(&s);
@@ -2584,10 +2640,21 @@ int main(int argc,char **argv) {
     else if(audio_io || capacity_capture) { /* Launch serially after each rendered admission below. */ }
     else if(navigation_trial) spawn_app(&s,DESK_APP_HELP,"window-navigation-trial");
     else if(lifecycle_trial) spawn_app(&s,DESK_APP_HELP,"lifecycle-trial");
+    else if(ehci_telemetry_trial || ehci_battery_trial) spawn_app(&s,DESK_APP_SYSTEM,"--sensors");
+    else if(ehci_wifi_trial) spawn_app(&s,DESK_APP_TEXT,"/fat/share/Wi-Fi trial.txt");
+    else if(ehci_ethernet_trial) spawn_app(&s,DESK_APP_TEXT,"/fat/share/Ethernet trial.txt");
+    else if(ehci_trial) spawn_app(&s,DESK_APP_TEXT,ehci_file_trial?argv[2]:"/fat/share/Trackpad trial.txt");
     else if(apps) spawn_app(&s,hardware_trial?DESK_APP_HELP:DESK_APP_TEXT,hardware_trial?"laptop-trial":"");else spawn_client(&s);
     if (io_mode) spawn_client(&s); /* Load both studies before storage starts. */
     if(battery_work)strcpy(s.scene.notice,"5-minute test: type, save NEW file, reopen, use Files. Keep AC/USB connected.");
     if(battery_guided)strcpy(s.scene.notice,"1/3 Keep AC and USB connected. Waiting for three fresh battery readings.");
+    if(ehci_battery_trial)strcpy(s.scene.notice,"1/3 Keep the charger and USB connected. Battery percentage is from the SMC.");
+    if(ehci_wifi_range)strcpy(s.scene.notice,"Connecting to Demers2.4. Wait for the move prompt.");
+    if(wifi_lid_trial)strcpy(s.scene.notice,wifi_lid_settings?
+        "Connect to Demers2.4 in Settings. Leave the lid open until Wi-Fi is ready.":
+        "Waiting for Demers2.4 before the first lid close.");
+    else if(ehci_lid_trial)strcpy(s.scene.notice,"Close the lid when this checklist is visible. Reopen after 25 seconds.");
+    if(ehci_ethernet_trial || ehci_wifi_range || ehci_wifi_startup || wifi_lid_trial)s.scene.automatic_test=1;
     if(idle_capture) strcpy(s.scene.notice,"Automatic idle check: leave input alone. Logs and a screenshot will be saved before return.");
     /* Diagnostic: no app menus, preferences, Home or screenshot jobs.
      * The study client exercises independent IPC/surface publication. Generated
@@ -2604,6 +2671,27 @@ int main(int argc,char **argv) {
     int coexist_complete=0,coexist_script_done=0;
     uint64_t coexist_keys=0,coexist_key_ack=0;
     struct desk_battery_trial battery_trial={.began=(uint64_t)srv_monotonic_us()};
+    unsigned ethernet_phase=0;
+    unsigned ethernet_goal=wired_disconnected?8:wired_connected?1:3;
+    uint64_t ethernet_start=(uint64_t)srv_monotonic_us(), ethernet_next=0, ethernet_return=0;
+    uint64_t ethernet_stable_since=0;
+    static const char *const ethernet_prompts[]={
+        "Keep Ethernet and USB connected. Checking DHCP and the gateway.",
+        "Connected. Unplug only Ethernet. Leave the USB flash drive connected.",
+        "Link down. Reconnect the Ethernet cable now.",
+        "Ethernet reconnected. Saving reports and returning to Ubuntu."
+    };
+    static const char *const wired_cycle_prompts[]={
+        "Keep Ethernet unplugged. Checking desktop startup without a cable.",
+        "Connect Ethernet now. Leave it connected until the next prompt.",
+        "1 of 3. Unplug only Ethernet. Leave the flash drive connected.",
+        "Reconnect Ethernet now. Leave it connected until the next prompt.",
+        "2 of 3. Unplug only Ethernet. Leave the flash drive connected.",
+        "Reconnect Ethernet now. Leave it connected until the next prompt.",
+        "3 of 3. Unplug only Ethernet. Leave the flash drive connected.",
+        "Reconnect Ethernet now. Leave it connected for the return to Ubuntu.",
+        "Cable cycles complete. Saving both reports and returning to Ubuntu.",
+    };
     int battery_saving=0;unsigned battery_shot_serial=0;uint64_t battery_shot_due=0;
     uint64_t work_begin=(uint64_t)srv_monotonic_us(),work_keys=0,work_motion=0,work_due=0;
     unsigned work_shot=0;int work_phase=0;
@@ -2635,6 +2723,33 @@ int main(int argc,char **argv) {
     struct srv_scheduler_status idle_before={0};
     int io_started=0,io_ready=0,stop_warning=0;
     uint64_t start=srv_ticks(),frames=0,bytes=0;
+    uint64_t ehci_deadline=ehci_trial?(uint64_t)srv_monotonic_us()+
+        (ehci_wifi_startup?55000000u:ehci_wifi_range || ehci_sdxc_trial || ehci_cursor_trial?300000000u:wired_disconnected?240000000u:
+         ehci_wifi_gap?90000000u:ehci_wifi_trial?180000000u:wifi_lid_trial?240000000u:
+         ehci_telemetry_trial?25000000u:regular_lid_trial || ehci_settings_trial?150000000u:90000000u):0;
+    unsigned remaining_seconds=0;
+    unsigned wifi_range_phase=0;
+    uint64_t wifi_range_next=0,wifi_range_since=0;
+    bool wifi_range_complete=false,wifi_startup_complete=false;
+    unsigned ehci_axes=0,ehci_zoom_clicks=0,ehci_pointer_exit=0,ehci_timeout=0;
+    unsigned ehci_scroll_directions=0,ehci_drags=0;
+    bool ehci_drag_displaced=false;
+    const char ehci_expected[]="Ehci-42";
+    char ehci_query_storage[2][DESK_SEARCH_QUERY];
+    struct desk_text_buffer ehci_query;
+    struct desk_edit ehci_query_edit;
+    if(ehci_trial && !ehci_file_trial) {
+        desk_text_buffer_init(&ehci_query,ehci_query_storage[0],ehci_query_storage[1],DESK_SEARCH_QUERY);
+        desk_edit_init(&ehci_query_edit,&ehci_query,0);
+        ehci_query_edit.enabled=ehci_query_edit.focused=1;
+    }
+    bool ehci_find_open=false,ehci_keyboard=false;
+    bool ehci_lid_resumed=false;
+    unsigned lid_cycles=0;
+    unsigned lid_keyboard_wakes=0;
+    uint64_t ehci_lid_next=0;
+    bool wifi_lid_link_ready=false;
+    bool ehci_wifi_exit=false;
     uint64_t drag_identity=0,resize_identity=0;
     int quit=0,failed=0,drag=-1,resize=-1,grabx=0,graby=0,pending_key=0,io_leaving=0;
     unsigned resize_edges=0;struct desk_rect resize_start={0},resize_last={0},drag_last={0},drag_restore={0};int resize_x=0,resize_y=0,drag_x=0,drag_y=0,drag_placed=0,drag_moved=0;
@@ -2649,6 +2764,70 @@ int main(int argc,char **argv) {
     if(!failed) ui_puts("deskd: ready; independent clients, sealed surfaces\n");
     while (!quit) {
         uint64_t loop_now=(uint64_t)srv_monotonic_us();
+        if((ehci_wifi_range || ehci_wifi_startup) && !s.exiting && loop_now>=wifi_range_next) {
+            wifi_range_next=loop_now+250000u;
+            struct srv_net_status_info network;
+            bool known=srv_net_status_info(&network)==0 && network.worker_started &&
+                network.dhcp_configured && (network.link_flags&SRV_NET_LINK_KNOWN);
+            bool up=known && (network.link_flags&SRV_NET_LINK_UP);
+            const char *notice=NULL;
+            if(!wifi_range_phase && up) {
+                struct srv_wifi_snapshot wifi;
+                if(srv_wifi_snapshot(0,&wifi)==SRV_WIFI_OK && (wifi.flags&SRV_WIFI_CONNECTED)) {
+                    if(ehci_wifi_startup) {
+                        wifi_startup_complete=true;
+                        global_menu_action(&s,GLOBAL_EXIT);
+                    } else {
+                        wifi_range_phase=1;
+                        notice="Move out of range now. Keep the MacBook open and USB attached.";
+                    }
+                }
+            } else if(wifi_range_phase==1 && known && !up) {
+                wifi_range_phase=2;wifi_range_since=loop_now;
+                notice="Signal lost. Stay here until the return prompt.";
+            } else if(wifi_range_phase==2 && up) {
+                wifi_range_phase=1;
+                notice="Signal returned early. Move farther out of range.";
+            } else if(wifi_range_phase==2 && known && loop_now-wifi_range_since>=15000000u) {
+                wifi_range_phase=3;
+                notice="Bring the MacBook back to the starting spot.";
+            } else if(wifi_range_phase==3 && up) {
+                wifi_range_phase=4;wifi_range_since=loop_now;
+                notice="Signal back. Stay here and reconnect Ethernet. Testing gateway traffic.";
+            }
+            if(notice) {
+                strcpy(s.scene.notice,notice);
+                desk_damage_add(&s.damage,(struct desk_rect){0,0,s.damage.width,s.damage.height});
+                desk_log("ehci-desktop-wifi-range-ui: phase=%u\n",wifi_range_phase);
+            }
+            if(wifi_range_phase==4 && loop_now-wifi_range_since>=20000000u) {
+                wifi_range_complete=true;
+                global_menu_action(&s,GLOBAL_EXIT);
+            }
+        }
+        if((ehci_telemetry_trial || ehci_wifi_gap || ehci_wifi_startup) && !s.exiting && loop_now<ehci_deadline) {
+            unsigned remaining=(unsigned)((ehci_deadline-loop_now+999999)/1000000);
+            if(remaining!=remaining_seconds) {
+                remaining_seconds=remaining;
+                snprintf(s.scene.notice,sizeof(s.scene.notice),(ehci_wifi_gap || ehci_wifi_startup)?
+                    "Testing Wi-Fi for %u more seconds. Leave USB connected.":
+                    "Sampling CPU and fan for %u more seconds. Leave USB connected.",remaining);
+                desk_damage_add(&s.damage,(struct desk_rect){0,0,s.damage.width,s.damage.height});
+            }
+        }
+        if(ehci_trial && !ehci_battery_trial && (!s.exiting ||
+            (ehci_topcase_trial && !ehci_telemetry_trial && !ehci_wifi_gap && !ehci_wifi_range && !ehci_wifi_startup)) &&
+            loop_now>=ehci_deadline) {
+            ehci_timeout=1;
+            /* Only this RAM trial may force cleanup of an unresponsive checklist. */
+            if(ehci_topcase_trial && !ehci_telemetry_trial && !ehci_wifi_gap && !ehci_wifi_range && !ehci_wifi_startup) {
+                quit=1;break;
+            }
+            global_menu_action(&s,GLOBAL_EXIT);
+        }
+        if((ehci_wifi_gap || ehci_wifi_range || ehci_wifi_startup) && s.exiting && loop_now>=ehci_deadline+5000000u) {
+            failed=1;break;
+        }
         if(audio_io && (audio_io_pid || audio_io_finished)) {
             uint64_t gap=loop_sample(&loop_last,&loop_max,loop_now);
             loop_trace_end(&loop_trace,loop_now,life_cycles,life_pid,life_phase);
@@ -2998,7 +3177,9 @@ int main(int argc,char **argv) {
             s.modifiers=key.flags&SRV_KEY_CANCEL?0:key.modifiers;
             if((key.flags&SRV_KEY_DOWN_EVENT) && (key.modifiers&SRV_KEY_CTRL) &&
                 (key.modifiers&SRV_KEY_ALT) && key.usage==SRV_KEY_ESCAPE) {
-                if(s.session_child)global_menu_action(&s,GLOBAL_EXIT);else quit=1;
+                if(ehci_topcase_trial) desk_log("ehci-desktop-ui: keyboard-exit=1\n");
+                ehci_wifi_exit=ehci_wifi_trial;
+                if(s.session_child || ehci_wifi_trial || ehci_sdxc_trial || ehci_cursor_trial)global_menu_action(&s,GLOBAL_EXIT);else quit=1;
                 break;
             }
             if(coexist_text) {
@@ -3071,6 +3252,23 @@ int main(int argc,char **argv) {
             if(s.scene.focus>=0) {
                 struct desk_packet p=desk_packet_new(DESK_KEY);memcpy(p.text,&key,sizeof(key));
                 queue_input(&s,s.scene.focus,p);
+                if(ehci_trial && !ehci_file_trial && !ehci_keyboard && desktop_window_at(&s.scene,s.scene.focus)->application==DESK_APP_TEXT &&
+                    (key.flags&SRV_KEY_DOWN_EVENT)) {
+                    if(key.usage==0x09 && (key.modifiers&(SRV_KEY_CTRL|SRV_KEY_META))) {
+                        ehci_find_open=true;
+                        desk_text_buffer_select(&ehci_query,0,ehci_query.length);
+                    } else if(key.usage==SRV_KEY_ESCAPE) {
+                        ehci_find_open=false;
+                    } else if(ehci_find_open && (desk_edit_key(&ehci_query_edit,&key)&DESK_WIDGET_CHANGED) &&
+                              strcmp(ehci_query.data,wifi_lid_trial && lid_cycles==1?"Ehci-41":ehci_expected)==0) {
+                        ehci_keyboard=true;
+                        desk_log("ehci-desktop-ui: keyboard-checklist=matched\n");
+                        if(wifi_lid_trial && lid_cycles>=1 && lid_cycles<=2) {
+                            lid_keyboard_wakes|=1u<<(lid_cycles-1);
+                            desk_log("bcm4331-lid-ui: keyboard_wake=%u matched=1\n",lid_cycles);
+                        }
+                    }
+                }
             }
         }
         if(apps && s.exiting) {
@@ -3120,6 +3318,7 @@ int main(int argc,char **argv) {
              * wheel report must not count as motion or insert client HOVER. */
             int motion=!(e.flags&MOUSE_CANCEL) && ((e.flags&MOUSE_ABSOLUTE)?
                 (x!=previous_x || y!=previous_y):(e.dx || e.dy));
+            if(ehci_trial && motion) ehci_axes|=(x!=previous_x?1u:0u)|(y!=previous_y?2u:0u);
             if(hardware_trial) {
                 long now=srv_monotonic_us();
                 desktop_timing_input(&timing,poll_time,now>0?(uint64_t)now:0,motion);
@@ -3132,19 +3331,22 @@ int main(int argc,char **argv) {
                 if (motion) s.io.motions++;
                 if (e.wheel_x || e.wheel_y) s.io.wheels++;
             }
-            desk_damage_add(&s.damage,(struct desk_rect){s.scene.cursor_x-8,s.scene.cursor_y-8,25,25});
-            s.scene.cursor_x=x;
-            s.scene.cursor_y=y;
+            if(x!=previous_x || y!=previous_y) {
+                cursor_damage(&s);
+                s.scene.cursor_x=x;
+                s.scene.cursor_y=y;
+                cursor_damage(&s);
+            }
             if (s.trace && !apps) desk_log("deskd: pointer x=%d y=%d buttons=%u\n",x,y,(unsigned)e.buttons);
             if(s.context_down) {
                 if(!e.buttons || (e.flags&MOUSE_CANCEL)) { s.context_down=0;s.pointer_blocked=0; }
-                buttons=s.pointer_buttons=e.buttons;desk_damage_add(&s.damage,(struct desk_rect){x-8,y-8,25,25});continue;
+                buttons=s.pointer_buttons=e.buttons;continue;
             }
             if(apps && desk_popup_active(&s.scene.context)) {
                 drag=resize=-1;
                 if(e.wheel_y && !e.buttons) desktop_context_result(&s,desk_popup_scroll(&s.scene.context,e.wheel_y));
                 else desktop_context_result(&s,desk_popup_pointer(&s.scene.context,(struct desk_widget_event){.type=e.flags&MOUSE_CANCEL?DESK_WIDGET_CANCEL:DESK_WIDGET_POINTER,.x=x,.y=y,.down=(e.buttons&MOUSE_LEFT)!=0,.pressed=(e.buttons&MOUSE_LEFT) && !(buttons&MOUSE_LEFT)}));
-                buttons=s.pointer_buttons=e.buttons;desk_damage_add(&s.damage,(struct desk_rect){x-8,y-8,25,25});continue;
+                buttons=s.pointer_buttons=e.buttons;continue;
             }
             if(apps && s.scene.notifications.opened) {
                 drag=resize=-1;s.overlay_down=(e.buttons&MOUSE_LEFT)!=0;
@@ -3154,14 +3356,14 @@ int main(int argc,char **argv) {
                     if(e.wheel_y && !e.buttons) notifications_action(&s,desk_ui_scroll(&s.scene.notifications.ui,x,y,0,e.wheel_y));
                     notifications_action(&s,desk_ui_pointer(&s.scene.notifications.ui,event,srv_monotonic_us()));
                 }
-                buttons=s.pointer_buttons=e.buttons;desk_damage_add(&s.damage,(struct desk_rect){x-8,y-8,25,25});continue;
+                buttons=s.pointer_buttons=e.buttons;continue;
             }
             if(apps && notifications_toast_visible(&s) && drag<0 && resize<0 && !s.pointer_pid && !s.pointer_blocked &&
                 (s.scene.notifications.toast_ui.capture>=0 || desk_widget_contains(s.scene.notifications.toast_frame,x,y))) {
                 struct desk_widget_event event={.type=e.flags&MOUSE_CANCEL?DESK_WIDGET_CANCEL:DESK_WIDGET_POINTER,.x=x,.y=y,.down=(e.buttons&MOUSE_LEFT)!=0,.pressed=(e.buttons&MOUSE_LEFT) && !(buttons&MOUSE_LEFT)};
                 struct desk_action action=desk_ui_pointer(&s.scene.notifications.toast_ui,event,srv_monotonic_us());
                 if(action.flags) notifications_apply(&s,desktop_notice_toast_action(&s.scene.notifications,action));
-                buttons=s.pointer_buttons=e.buttons;desk_damage_add(&s.damage,(struct desk_rect){x-8,y-8,25,25});continue;
+                buttons=s.pointer_buttons=e.buttons;continue;
             }
             if(apps && s.scene.calendar_open) {
                 drag=resize=-1;s.overlay_down=(e.buttons&MOUSE_LEFT)!=0;
@@ -3169,7 +3371,7 @@ int main(int argc,char **argv) {
                     .x=x,.y=y,.down=s.overlay_down,.pressed=s.overlay_down && !(buttons&MOUSE_LEFT)};
                 if(event.type==DESK_WIDGET_POINTER && event.pressed && !desk_widget_contains(s.scene.calendar_frame,x,y)) calendar_close(&s);
                 else calendar_action(&s,desk_ui_pointer(&s.scene.calendar_ui,event,srv_monotonic_us()));
-                buttons=s.pointer_buttons=e.buttons;desk_damage_add(&s.damage,(struct desk_rect){x-8,y-8,25,25});continue;
+                buttons=s.pointer_buttons=e.buttons;continue;
             }
             if(apps && s.scene.launcher_open) {
                 drag=resize=-1;s.overlay_down=(e.buttons&MOUSE_LEFT)!=0;
@@ -3180,7 +3382,7 @@ int main(int argc,char **argv) {
                 /* The overlay owns this release. Do not leave the opener's
                  * right-click block latched onto the next application click. */
                 if(!e.buttons) {s.pointer_blocked=0;s.context_down=0;}
-                buttons=s.pointer_buttons=e.buttons;desk_damage_add(&s.damage,(struct desk_rect){x-8,y-8,25,25});continue;
+                buttons=s.pointer_buttons=e.buttons;continue;
             }
             if (e.flags&MOUSE_CANCEL) {
                 drag=resize=-1; buttons=s.pointer_buttons=e.buttons;
@@ -3192,23 +3394,29 @@ int main(int argc,char **argv) {
                 struct desk_menu_result result=desk_menu_pointer(&s.scene.menu,(struct desk_widget_event){
                     .type=DESK_WIDGET_POINTER,.x=x,.y=y,.down=(e.buttons&MOUSE_LEFT)!=0,
                     .pressed=(e.buttons&MOUSE_LEFT) && !(buttons&MOUSE_LEFT)});
+                if(ehci_trial && result.action==GLOBAL_EXIT) ehci_pointer_exit=1;
                 global_menu_result(&s,result);
                 if(result.consumed) {
                     s.pointer_blocked=(e.buttons&MOUSE_LEFT)!=0;buttons=s.pointer_buttons=e.buttons;
-                    desk_damage_add(&s.damage,(struct desk_rect){x-8,y-8,25,25});continue;
+                    continue;
                 }
             }
             if(apps && !buttons && !(e.flags&MOUSE_CANCEL) && drag<0 && resize<0 && !s.pointer_pid &&
                 ((e.buttons&MOUSE_RIGHT) || ((e.buttons&MOUSE_LEFT) && (s.modifiers&SRV_KEY_CTRL)))) {
                 context_at(&s,x,y,0);s.context_down=1;s.pointer_blocked=1;
-                buttons=s.pointer_buttons=e.buttons;desk_damage_add(&s.damage,(struct desk_rect){x-8,y-8,25,25});continue;
+                buttons=s.pointer_buttons=e.buttons;continue;
             }
-            if ((e.wheel_x || e.wheel_y) && drag<0 && resize<0 && !e.buttons && !s.pointer_pid)
-                scroll_at(&s,x,y,e.wheel_x,e.wheel_y);
+            if ((e.wheel_x || e.wheel_y) && drag<0 && resize<0 && !e.buttons && !s.pointer_pid &&
+                scroll_at(&s,x,y,e.wheel_x,e.wheel_y) && ehci_gesture_trial) {
+                unsigned direction=e.wheel_y>0?1u:e.wheel_y<0?2u:0u;
+                if(direction && !(ehci_scroll_directions&direction))
+                    desk_log("ehci-gesture-ui: text-scroll direction=%s\n",direction==1?"down":"up");
+                ehci_scroll_directions|=direction;
+            }
             if ((e.buttons&MOUSE_LEFT) && !(buttons&MOUSE_LEFT)) {
                 if(global_click(&s,x,y)) {
                     pointer_cancel(&s);s.pointer_blocked=1;buttons=s.pointer_buttons=e.buttons;
-                    desk_damage_add(&s.damage,(struct desk_rect){x-8,y-8,25,25});continue;
+                    continue;
                 }
                 unsigned edge=0;int i=resize_hit(&s,x,y,&edge);
                 if(i<0)i=hit(&s,x,y);
@@ -3218,12 +3426,19 @@ int main(int argc,char **argv) {
                     focus(&s,i); struct desk_rect w=desktop_window_at(&s.scene,i)->frame;
                     unsigned control=desktop_titlebar_hit(w,apps,x,y);
                     if (control==DESKTOP_CLOSE) request_close(&s,i);
-                    else if (control==DESKTOP_MAXIMIZE) { maximize(&s,i);s.pointer_blocked=1; }
+                    else if (control==DESKTOP_MAXIMIZE) {
+                        struct desktop_window *window=desktop_window_at(&s.scene,i);
+                        int was_maximized=window->maximized;
+                        maximize(&s,i);s.pointer_blocked=1;
+                        if(ehci_trial && window->application==DESK_APP_TEXT && was_maximized!=window->maximized)
+                            ehci_zoom_clicks++;
+                    }
                     else if (control==DESKTOP_MINIMIZE) { minimize(&s,i);s.pointer_blocked=1; }
                     else if (edge) { resize=i;resize_identity=session_client(&s,i)->identity;
                         resize_edges=edge;resize_start=resize_last=w;resize_x=x;resize_y=y; }
                     else if (y<w.y+43 && !session_client(&s,i)->awaiting) { snap_preview(&s,0,(struct desk_rect){0});drag=i;drag_identity=session_client(&s,i)->identity; grabx=x-w.x; graby=y-w.y;
                         drag_x=x;drag_y=y;drag_last=w;drag_placed=desktop_window_at(&s.scene,i)->maximized;drag_moved=0;
+                        ehci_drag_displaced=false;
                         drag_restore=drag_placed?desktop_window_at(&s.scene,i)->restore:w; }
                 }
             }
@@ -3243,6 +3458,8 @@ int main(int argc,char **argv) {
                     damage_window(&s,drag);
                     if(s.scene.apps)desktop_window_drag(canvas.width,canvas.height,w->frame,(int64_t)x-grabx,(int64_t)y-graby,&w->frame);
                     else {w->frame.x=clamp(x-grabx,0,canvas.width-w->frame.w-6);w->frame.y=clamp(y-graby,44,canvas.height-w->frame.h-36);}
+                    if(ehci_gesture_trial && (e.buttons&MOUSE_LEFT) && (w->frame.x!=drag_last.x || w->frame.y!=drag_last.y))
+                        ehci_drag_displaced=true;
                     damage_window(&s,drag);drag_last=w->frame;
                 }
                 if(drag>=0 && s.scene.apps && drag_moved && !w->dialog) {
@@ -3260,6 +3477,11 @@ int main(int argc,char **argv) {
                 }
             }
             if (!(e.buttons&MOUSE_LEFT)) {
+                if(ehci_gesture_trial && drag>=0 && ehci_drag_displaced &&
+                    desktop_window_at(&s.scene,drag)->application==DESK_APP_TEXT) {
+                    ehci_drags++;
+                    desk_log("ehci-gesture-ui: text-drag completed=%u\n",ehci_drags);
+                }
                 if(drag>=0 && drag_moved && s.scene.snap_preview) snap_apply(&s,drag,s.scene.snap_preview,s.scene.snap_frame,drag_restore);
                 snap_preview(&s,0,(struct desk_rect){0});
                 if(drag>=0 && s.trace && window_lifetime_valid(&s,drag,drag_identity)) {
@@ -3278,7 +3500,6 @@ int main(int argc,char **argv) {
                 (motion || e.buttons!=buttons))
                 pointer_at(&s,x,y,e.buttons,(e.buttons&MOUSE_LEFT) && !(buttons&MOUSE_LEFT));
             buttons=s.pointer_buttons=e.buttons;
-            desk_damage_add(&s.damage,(struct desk_rect){x-8,y-8,25,25});
         }
         {
             if(resize>=0 && !resize_capture_valid(&s,resize,resize_identity,resize_last)) {
@@ -3358,6 +3579,55 @@ int main(int argc,char **argv) {
         io_trial_loop_end(&s.io,render_start>0?(uint64_t)render_start:0);
         int painted=s.damage.count!=0;
         if (painted) frames++;
+        bool lid_trial_due=ehci_lid_trial && (!ehci_lid_resumed || regular_lid_trial) && s.scene.focus>=0;
+        if ((ordinary_lid_poll || lid_trial_due) && !failed && !quit && !s.exiting &&
+            frames && loop_now >= ehci_lid_next) {
+            ehci_lid_next = loop_now + 250000;
+            if(wifi_lid_trial && !wifi_lid_link_ready) {
+                struct srv_wifi_snapshot wifi;
+                if(srv_wifi_snapshot(0,&wifi)==SRV_WIFI_OK && (wifi.flags&SRV_WIFI_CONNECTED)) {
+                    wifi_lid_link_ready=true;
+                    desk_log("bcm4331-lid-ui: wifi_ready=1 lid_cycles=%u\n",lid_cycles);
+                    strcpy(s.scene.notice,lid_cycles==0?"Wi-Fi ready. Close the lid for 25 seconds.":
+                        lid_cycles==1?"Wi-Fi restored. Finish Ehci-41, then close the lid for 25 seconds.":
+                        "Wi-Fi restored. Finish Ehci-42 and the pointer checks, then return to console.");
+                    desk_damage_add(&s.damage,(struct desk_rect){0,0,canvas.width,canvas.height});
+                    continue;
+                }
+            }
+            long result = srv_syscall0(SYS_PRO81_LID_TRIAL);
+            if (result < 0) {
+                if(ehci_lid_trial) {failed=1;quit=1;}
+                ordinary_lid_poll=false;
+            } else if (result == 2) {
+                strcpy(s.scene.notice,wifi_lid_trial && !wifi_lid_link_ready?
+                    "Sleep deferred. Reopen the lid and wait for Wi-Fi before closing it again.":
+                    "Sleep deferred. Close any workspace files, then reopen and close the lid.");
+                desk_damage_add(&s.damage,(struct desk_rect){0,0,canvas.width,canvas.height});
+                continue;
+            } else if (result == 1) {
+                lid_cycles++;
+                if(ordinary_lid_poll) {
+                    desk_damage_add(&s.damage,(struct desk_rect){0,0,canvas.width,canvas.height});
+                    continue;
+                }
+                ehci_lid_resumed=true;
+                ehci_deadline=(uint64_t)srv_monotonic_us()+90000000;
+                ehci_axes=ehci_zoom_clicks=ehci_pointer_exit=0;
+                desk_text_buffer_set(&ehci_query,"",0);
+                ehci_find_open=ehci_keyboard=false;
+                if(wifi_lid_trial) {
+                    wifi_lid_link_ready=false;
+                    strcpy(s.scene.notice,lid_cycles==1?"Awake. Test Find with Ehci-41 and let Wi-Fi reconnect.":
+                        "Awake. Test Find with Ehci-42 and let Wi-Fi reconnect.");
+                } else if(regular_lid_trial && lid_cycles==1)
+                    strcpy(s.scene.notice,"Awake. Close and reopen the lid once more before testing the inputs.");
+                else strcpy(s.scene.notice,"Awake. Follow the checklist. In Find, type EhciX, erase X, then type -42.");
+                desk_damage_add(&s.damage,(struct desk_rect){0,0,canvas.width,canvas.height});
+                desk_log("ehci-desktop-lid-ui: same_session=1\n");
+                continue;
+            }
+        }
         if(coexist && !failed && s.damage.count && session_client(&s,0)->present_input==coexist_sent) {
             if(control_files && coexist_sent!=coexist_ack && !(coexist_sent%12))
                 desk_log("desktop-coexist: file-checkpoint serial=%llu elapsed_us=%llu\n",
@@ -3487,7 +3757,7 @@ int main(int argc,char **argv) {
                 } else if(now>=work_due)failed=1;
             }
         }
-        if(battery_guided && !failed) {
+        if((battery_guided || (ehci_battery_trial && !s.exiting)) && !failed) {
             uint64_t now=(uint64_t)srv_monotonic_us();
             if(battery_saving) {
                 if(s.capture_finished>battery_shot_serial) {
@@ -3507,7 +3777,13 @@ int main(int argc,char **argv) {
                 } else if(now>=battery_shot_due)failed=1;
             } else {
                 int ready=desk_battery_trial_step(&battery_trial,s.battery_result?NULL:&s.battery_status,now);
-                if(ready<0) {desk_log("desktop-ac: timeout-or-invalid phase=%u\n",battery_trial.phase);failed=1;}
+                int unavailable=ehci_battery_trial && now-battery_trial.began>=5000000u &&
+                    (s.battery_status.state==SRV_BATTERY_UNAVAILABLE || s.battery_status.state==SRV_BATTERY_FAULTED);
+                if(ready<0 || unavailable) {
+                    desk_log("desktop-ac: %s phase=%u\n",unavailable?"provider-unavailable":"timeout-or-invalid",battery_trial.phase);
+                    failed=1;
+                    if(ehci_battery_trial)global_menu_action(&s,GLOBAL_EXIT);
+                }
                 else if(ready) {
                     const struct srv_battery_status *v=&s.battery_status;
                     desk_log("desktop-ac: accepted=%u stable=3 epoch=%llu first_gen=%llu last_gen=%llu ac=%u soc=%u current_ua=%lld voltage_uv=%llu remaining=%llu full=%llu unit=%u ac_us=%llu sampled_us=%llu age_us=%llu label=%s\n",
@@ -3516,13 +3792,70 @@ int main(int argc,char **argv) {
                         (long long)v->current_ua,(unsigned long long)v->voltage_uv,(unsigned long long)v->remaining_capacity,
                         (unsigned long long)v->full_capacity,v->capacity_unit,(unsigned long long)v->ac_sampled_us,
                         (unsigned long long)v->sampled_us,(unsigned long long)v->age_us,s.scene.battery);
-                    strcpy(s.scene.notice,battery_trial.phase==1?"Battery confirmed. Saving screenshot; keep AC unplugged until the next instruction.":
-                        "AC confirmed. Saving screenshot; keep AC connected until the next instruction.");
+                    if(ehci_battery_trial) {
+                        desk_battery_trial_advance(&battery_trial,now);
+                        if(battery_trial.phase==3)global_menu_action(&s,GLOBAL_EXIT);
+                        else {
+                            strcpy(s.scene.notice,battery_trial.phase==1?
+                                "2/3 Unplug the charger now. Leave USB connected and wait for the reconnect prompt.":
+                                "3/3 Reconnect the charger now. Wait for the reports and automatic reboot.");
+                            desk_log("desktop-ac: prompt phase=%u\n",battery_trial.phase);
+                        }
+                    } else {
+                        strcpy(s.scene.notice,battery_trial.phase==1?"Battery confirmed. Saving screenshot; keep AC unplugged until the next instruction.":
+                            "AC confirmed. Saving screenshot; keep AC connected until the next instruction.");
+                        battery_saving=1;battery_shot_serial=s.capture_finished;battery_shot_due=now+30000000;
+                        capture_request(&s);
+                    }
                     desk_damage_add(&s.damage,(struct desk_rect){0,0,width,height});
-                    battery_saving=1;battery_shot_serial=s.capture_finished;battery_shot_due=now+30000000;
-                    capture_request(&s);
                 }
             }
+        }
+        if(ehci_ethernet_trial && !s.exiting && loop_now>=ethernet_next) {
+            struct srv_net_status_info network;
+            ethernet_next=loop_now+150000u;
+            if(srv_net_status_info(&network)==0 && network.abi_version==SRV_NET_ABI_VERSION &&
+               network.struct_size>=sizeof(network)) {
+                bool known=(network.link_flags&SRV_NET_LINK_KNOWN)!=0;
+                bool up=(network.link_flags&SRV_NET_LINK_UP)!=0;
+                bool ready=known && up && network.link_speed_mbps==1000 && network.worker_started &&
+                    network.dhcp_configured && network.local_ip && network.router_ip;
+                bool down=known && !up && (network.worker_started!=0)==wired_trial && !network.dhcp_configured &&
+                    !network.local_ip && !network.router_ip;
+                bool advance=false;
+                if(wired_trial && ethernet_phase<ethernet_goal) {
+                    bool expect_down=wired_disconnected && ethernet_phase%2==0;
+                    bool matches=expect_down?down:ready;
+                    if(!matches) ethernet_stable_since=0;
+                    else if(!ethernet_stable_since) ethernet_stable_since=loop_now;
+                    else advance=loop_now-ethernet_stable_since>=(expect_down?4000000u:20000000u);
+                } else if(!wired_trial) {
+                    advance=(ethernet_phase==0 && ready) || (ethernet_phase==1 && down) ||
+                        (ethernet_phase==2 && ready);
+                }
+                if(advance) {
+                    ethernet_phase++;
+                    ethernet_stable_since=0;
+                    desk_log("ehci-desktop-ethernet-ui: phase=%u link=%u dhcp=%u worker=%u\n",
+                        ethernet_phase,(unsigned)up,(unsigned)network.dhcp_configured,(unsigned)network.worker_started);
+                    if(ethernet_phase==ethernet_goal)ethernet_return=loop_now+2000000u;
+                } else if(!network.adapter_count && loop_now-ethernet_start>=6000000u) {
+                    desk_log("ehci-desktop-ethernet-ui: provider unavailable\n");
+                    failed=1;
+                    global_menu_action(&s,GLOBAL_EXIT);
+                }
+            }
+            const char *prompt=wired_disconnected?wired_cycle_prompts[ethernet_phase]:
+                wired_connected?(ethernet_phase?"Traffic check complete. Saving both reports and returning to Ubuntu.":
+                    "Leave Ethernet and USB connected. Checking DHCP and sustained gateway traffic."):
+                ethernet_prompts[ethernet_phase];
+            if(wired_trial && ethernet_stable_since && (wired_connected || ethernet_phase%2!=0))
+                prompt="Ethernet connected. Checking sustained traffic. Leave the cable connected.";
+            if(!s.exiting && strcmp(s.scene.notice,prompt)) {
+                strcpy(s.scene.notice,prompt);
+                desk_damage_add(&s.damage,(struct desk_rect){0,0,width,height});
+            }
+            if(ethernet_return && loop_now>=ethernet_return)global_menu_action(&s,GLOBAL_EXIT);
         }
         if(idle_capture && !failed) {
             uint64_t now=srv_ticks();
@@ -3569,7 +3902,7 @@ int main(int argc,char **argv) {
             if(srv_sched_trace(SRV_SCHED_TRACE_BEGIN,&wait->scheduler))loop_trace.invalid++;
             else wait->valid=1;
         }
-        int sleep=!apps || coexist || control_capture || battery_guided || hardware_trial ||
+        int sleep=!apps || coexist || control_capture || battery_guided || hardware_trial || ehci_trial ||
             quit || painted || buttons || drag>=0 || resize>=0 || pending_key || !session_quiescent(&s);
         if(!sleep) {
             if(wait)wait->gui_begin=(uint64_t)srv_monotonic_us();
@@ -3760,6 +4093,54 @@ int main(int argc,char **argv) {
     }
     if(retina_screenshot)desk_log("retina-screenshot: result=%s scale=%u completed=%u\n",
         !failed && s.capture_success?"PASS":"FAIL",session_output_scale(&s),s.capture_finished);
+    if(ehci_cursor_trial) {
+        bool saved=s.preferences.status==DESK_PREF_SAVED && !s.preferences.dirty;
+        if(ehci_timeout || s.child_errors || !s.exiting || !saved ||
+           s.preferences.value.cursor_icon!=DESK_CURSOR_CROSSHAIR ||
+           s.preferences.value.cursor_scale!=DESK_CURSOR_SCALE_MAX)failed=1;
+        desk_log("ehci-desktop-cursor-ui: result=%s icon=%u scale=%u saved=%u timeout=%u\n",
+            failed?"INCOMPLETE":"PASS",s.preferences.value.cursor_icon,s.preferences.value.cursor_scale,saved,ehci_timeout);
+    } else if(ehci_sdxc_trial) {
+        if(ehci_timeout || s.child_errors)failed=1;
+        desk_log("ehci-desktop-sdxc-ui: result=%s timeout=%u\n",failed?"INCOMPLETE":"PASS",ehci_timeout);
+    } else if(ehci_ethernet_trial) {
+        if(ethernet_phase!=ethernet_goal || ehci_timeout || s.child_errors)failed=1;
+        desk_log("ehci-desktop-ethernet-ui: result=%s phases=%u\n",failed?"INCOMPLETE":"PASS",ethernet_phase);
+    } else if(ehci_battery_trial) {
+        if(battery_trial.phase!=3 || s.child_errors)failed=1;
+        desk_log("ehci-desktop-battery-ui: result=%s phases=%u\n",failed?"INCOMPLETE":"PASS",battery_trial.phase);
+    } else if(ehci_telemetry_trial) {
+        if(!ehci_timeout || s.child_errors)failed=1;
+        desk_log("ehci-desktop-telemetry-ui: result=%s planned-exit=%u\n",failed?"INCOMPLETE":"PASS",ehci_timeout);
+    } else if(ehci_wifi_startup) {
+        if(!wifi_startup_complete || ehci_timeout || s.child_errors)failed=1;
+        desk_log("ehci-desktop-wifi-startup-ui: result=%s connected=%u timeout=%u\n",
+            failed?"INCOMPLETE":"PASS",wifi_startup_complete,ehci_timeout);
+    } else if(ehci_wifi_range) {
+        if(!wifi_range_complete || ehci_timeout || s.child_errors)failed=1;
+        desk_log("ehci-desktop-wifi-range-ui: result=%s phase=%u timeout=%u\n",
+            failed?"INCOMPLETE":"PASS",wifi_range_phase,ehci_timeout);
+    } else if(ehci_wifi_gap) {
+        if(!ehci_timeout || s.child_errors)failed=1;
+        desk_log("ehci-desktop-wifi-gap-ui: result=%s planned-exit=%u\n",failed?"INCOMPLETE":"PASS",ehci_timeout);
+    } else if(ehci_wifi_trial) {
+        if(!ehci_wifi_exit || ehci_timeout || s.child_errors)failed=1;
+        desk_log("ehci-desktop-wifi-ui: result=%s checklist-exit=%u\n",failed?"INCOMPLETE":"PASS",ehci_wifi_exit);
+    } else if(ehci_trial) {
+        if(ehci_axes!=3 || ehci_zoom_clicks<2 || !ehci_pointer_exit || (!ehci_file_trial && !ehci_keyboard) || ehci_timeout || s.child_errors)failed=1;
+        if(ehci_lid_trial && !ehci_lid_resumed)failed=1;
+        if(regular_lid_trial) {
+            if(lid_cycles<2)failed=1;
+            desk_log("ehci-desktop-lid-ui: regular_cycles=%u\n",lid_cycles);
+        }
+        if(wifi_lid_trial && lid_keyboard_wakes!=3)failed=1;
+        if(ehci_gesture_trial) {
+            if(ehci_scroll_directions!=3 || ehci_drags<2)failed=1;
+            desk_log("ehci-gesture-ui: scroll_directions=%u drags=%u\n",ehci_scroll_directions,ehci_drags);
+        }
+        desk_log("ehci-desktop-ui: result=%s axes=%u checklist-zoom-clicks=%u pointer-exit=%u timeout=%u\n",
+            failed?"INCOMPLETE":"PASS",ehci_axes,ehci_zoom_clicks,ehci_pointer_exit,ehci_timeout);
+    }
     desk_log("deskd: %s frames=%llu fb_bytes=%llu\n",failed?"FAIL":"exited",
         (unsigned long long)frames,(unsigned long long)bytes);
     return failed?1:s.session_child && s.end_committed?s.end_action:0;

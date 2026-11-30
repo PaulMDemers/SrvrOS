@@ -57,6 +57,7 @@ struct process;
 struct process_credentials { uint64_t uid, gid; };
 struct process_credentials process_get_credentials(const struct process *process);
 int64_t process_drop_credentials(uint64_t uid, uint64_t gid);
+int64_t process_drop_credentials_terminal(uint64_t uid, uint64_t gid);
 struct isr_frame;
 int64_t process_fork(const struct isr_frame *frame);
 struct scheduler_wait_queue;
@@ -135,6 +136,7 @@ int64_t process_scope_create(uint64_t *out);
 int64_t process_scope_reserve(uint64_t token);
 void process_scope_cancel_reservation(uint64_t token);
 int64_t process_scope_control(unsigned op,uint64_t token,struct srv_scope_status *out);
+int64_t process_scope_terminate(uint64_t token);
 int64_t process_scope_reap(uint64_t token);
 
 /* Kernel-only owner capability; no userspace setter or syscall. One root per
@@ -292,6 +294,7 @@ bool process_tty_set_group(struct process *process,uint64_t fd,uint64_t group);
 void process_tty_hangup(uint64_t handle);
 void process_tty_signal(uint64_t handle,uint64_t signal);
 int64_t process_file_pipe_pair(struct process *process, uint64_t fds_out[2]);
+int64_t process_file_seqpacket_pair(struct process *process, uint64_t fds_out[2]);
 /* IRQ-disabled bounded nonblocking byte transfer, with no rights cleanup or
  * broken-pipe signal. Scheduler same-process exclusion still applies. */
 bool process_file_pipe_io_safe(struct process *process, uint64_t fd, uint64_t length, bool writing);
@@ -322,6 +325,8 @@ int64_t process_unix_unlink(const char *path);
 /* The checked receive copies to userspace before committing queue consumption. */
 typedef bool (*process_message_copyout)(void *context, const void *data,
     uint64_t length, const struct srv_pipe_message *message);
+/* Set inside the kernel after validating the user's message flags. */
+#define PROCESS_PIPE_MSG_OVERSIZE 0x80000000u
 int64_t process_file_send_message(struct process *process, uint64_t fd,
     const uint8_t *buffer, uint64_t length, const struct srv_pipe_message *message);
 int64_t process_file_recv_message_checked(struct process *process, uint64_t fd,
@@ -333,6 +338,8 @@ typedef bool (*process_rights_copyout)(void *context, const int32_t *fds,
 int64_t process_file_recv_rights_checked(struct process *process, uint64_t fd,
     uint64_t capacity, process_rights_copyout copyout, void *context);
 uint16_t process_file_poll(struct process *process, int64_t fd, uint16_t events);
+/* Caller excludes concurrent updates while taking and copying the snapshot. */
+int64_t process_file_readable_bytes(struct process *process, uint64_t fd);
 /* GUI wait snapshots only explicit nonblocking pipe/PTY endpoints. Replaced
  * descriptor numbers report NVAL; readiness is suppressed during owned I/O. */
 int process_file_watch_capture(struct process *process,int64_t fd,uint16_t events,uint64_t *generation);

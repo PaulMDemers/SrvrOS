@@ -3,6 +3,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <srvros/io_limits.h>
 #include <sys/types.h>
 #include <sys/uio.h>
 
@@ -20,6 +21,9 @@
 #define PF_PACKET AF_PACKET
 #define SOCK_STREAM 1
 #define SOCK_DGRAM 2
+#define SOCK_SEQPACKET 5
+/* Ceiling for the configurable AF_UNIX listener backlog. */
+#define SOMAXCONN SRV_UNIX_LISTEN_BACKLOG_MAX
 #define SOCK_NONBLOCK 0x0800
 #define SOCK_CLOEXEC 0x80000
 #define IPPROTO_IP 0
@@ -29,6 +33,7 @@
 #define SOL_SOCKET 1
 #define SO_REUSEADDR 2
 #define SO_ERROR 4
+#define SO_BROADCAST 6
 #define SO_TYPE 3
 #define SO_ACCEPTCONN 30
 #define SO_RCVBUF 8

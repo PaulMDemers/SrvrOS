@@ -1,6 +1,6 @@
 # Current status
 
-Updated 2026-11-22. SrvrOS is an experimental x86_64 desktop OS with a shell and
+Updated 2026-11-23. SrvrOS is an experimental x86_64 desktop OS with a shell and
 server capabilities. This page describes the current source baseline.
 Check the source commit of an image before assuming it contains a change;
 there is no supported stable binary release yet.
@@ -26,8 +26,27 @@ exFAT disk. GLib's hostname utilities compile and the native hostname checks
 passed. The SDK's `creat()` passed on private exFAT and `gstdio.c` compiles.
 With the corrected `GPid` ABI and an explicit unsupported descriptor-path
 result, a target GLib-linked child-watch test passed twice. Static GLib,
-GObject and GModule archives build. Static GIO next stops at missing
-`<fnmatch.h>` in its XDG MIME code.
+GObject and GModule archives build. XDG MIME objects compile with the
+SDK's guest-verified C-locale `fnmatch()`. A local-file-only GIO link verified
+the polling fallback on private exFAT, including cancellation and directory
+refusal. The SDK address declarations and numeric IPv4 lookup passed in
+the guest, and `ginetaddress.c` compiles. Linked guests verified the IPv4
+ToS and IPv6 traffic-class codecs.
+The linked resolver passed its IPv4 literal checks. Native Unix sequenced
+packet pairs passed guest verification. The SDK now exports `EPROTOTYPE`.
+The SDK exposes the verified Unix listener ceiling through `SOMAXCONN`.
+IPv4 UDP and TCP unicast `IP_TTL` passed guest packet verification.
+The SDK declares `IPV6_UNICAST_HOPS` for GIO. IPv6 transport remains unsupported.
+IPv4 UDP `SO_BROADCAST` passed guest packet verification.
+The SDK declares `IP_MULTICAST_LOOP` for GIO. IPv4 UDP calls for this option
+return `ENOSYS`.
+The SDK also declares `IPV6_MULTICAST_LOOP`. IPv6 sockets return `EAFNOSUPPORT`.
+The SDK declares `IP_MULTICAST_TTL` and `IPV6_MULTICAST_HOPS` for GIO.
+The SDK declares both multicast membership request layouts and join/leave options.
+The pinned GLib build now produces all four target static archives, including
+`libgio-2.0.a`. A linked GioUnix probe passed on SrvrOS with and without
+a mounted exFAT volume. The mounted guest also verified the active
+`/bin`, `/usr`, `/var` and `/home` projections backed by `/fat`.
 See the [GLib probe record](browser-glib-prereq.md).
 
 The Pro Wi-Fi PR #19 merged as `b275e57d`. Native GPU work in PR #301 remains

@@ -67,3 +67,8 @@ uint64_t gdt_default_kernel_stack_top(void) {
 void gdt_set_kernel_stack(uint64_t stack_top) {
     kernel_tss.rsp0 = stack_top;
 }
+
+void gdt_resume_tss(void) {
+    gdt_set_tss(5, (uint64_t)&kernel_tss, sizeof(kernel_tss) - 1);
+    tss_load(GDT_TSS);
+}

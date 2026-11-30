@@ -89,11 +89,18 @@ static void reset(void) {
 }
 int main(void) {
     reset();assert(!workspace_mount_hold_acquire()&&!workspace_mount_held());
+    assert(workspace_suspend_ready());
     assert(!workspace_mount_hold_valid(0)&&!workspace_mount_hold_release(0));
     assert(workspace_mount("37d8c5d0"));
+    assert(workspace_suspend_ready());
+    busy_files=true;assert(!workspace_suspend_ready());busy_files=false;
+    foreign=true;assert(!workspace_suspend_ready());foreign=false;
+    image_busy=true;assert(!workspace_suspend_ready());image_busy=false;
+    assert(workspace_suspend_ready()&&!flushes&&!disables&&mounted);
     foreign=true;assert(!workspace_mount_hold_acquire());foreign=false;
     dirty=true;assert(!workspace_mount_hold_acquire());dirty=false;
     uint64_t token=workspace_mount_hold_acquire();assert(token&&workspace_mount_held());
+    assert(!workspace_suspend_ready());
     assert(workspace_mount_hold_valid(token)&&!workspace_mount_hold_acquire());
     assert(!workspace_mount_hold_valid(token+1)&&!workspace_mount_hold_release(token+1));
     assert(!workspace_unmount()&&!flushes&&!disables&&mounted);
@@ -107,6 +114,7 @@ int main(void) {
     uint64_t next=workspace_mount_hold_acquire();assert(next>token);
     assert(!workspace_mount_hold_release(token)&&workspace_mount_hold_valid(next));
     assert(workspace_mount_hold_release(next)&&workspace_unmount());
+    assert(workspace_suspend_ready());
     assert(workspace_mount("37d8c5d0"));token=workspace_mount_hold_acquire();assert(token>next);
     assert(!workspace_mount_hold_valid(next)&&!workspace_mount_hold_release(next));
     /* Fail closed on an unexpected mount identity change, even the same device

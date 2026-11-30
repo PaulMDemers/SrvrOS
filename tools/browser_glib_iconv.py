@@ -157,6 +157,12 @@ def main():
         (ROOT / 'tools/glib-srvros-poll.patch', 'glib-patch.log'),
         (ROOT / 'tools/glib-srvros-unix-watch.patch', 'glib-unix-watch-patch.log'),
         (ROOT / 'tools/glib-srvros-unix-abi.patch', 'glib-unix-abi-patch.log'),
+        (ROOT / 'tools/glib-srvros-file-monitor.patch', 'glib-file-monitor-patch.log'),
+        (ROOT / 'tools/glib-srvros-ip-tos.patch', 'glib-ip-tos-patch.log'),
+        (ROOT / 'tools/glib-srvros-ipv6-tclass.patch', 'glib-ipv6-tclass-patch.log'),
+        (ROOT / 'tools/glib-srvros-resolver-address.patch', 'glib-resolver-address-patch.log'),
+        (ROOT / 'tools/glib-srvros-socket-probes.patch', 'glib-socket-probes-patch.log'),
+        (ROOT / 'tools/glib-srvros-mounts.patch', 'glib-mounts-patch.log'),
     )
     meson = args.meson.resolve()
     env = {key: value for key, value in os.environ.items()

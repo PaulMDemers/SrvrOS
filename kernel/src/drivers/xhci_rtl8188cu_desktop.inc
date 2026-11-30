@@ -176,8 +176,8 @@ static bool rtl_cu_desktop_window(struct xhci_device *d,struct xhci_device *hub,
     rtl_desktop.device=d;
     const struct wifi_service_provider ops={&rtl_desktop,"Realtek USB Wi-Fi",rtl_cu_desktop_present};
     uint64_t flags=event_irq_save();
-    rtl_desktop.owner=wifi_service_publish_fixed(&ops,ssid,sizeof ssid-1,RTL_CU_STATION_CHANNEL,
-        rtl_passive.matches,rtl_station.generation);
+    rtl_desktop.owner=wifi_service_publish_fixed(&ops,rtl_station.generation,RTL_CU_STATION_CHANNEL,ssid,
+        sizeof ssid-1,rtl_passive.matches);
     event_irq_restore(flags);
     rtl_cu_desktop_gate_end();
     bool started=rtl_desktop.owner && rtl_desktop.begin(rtl_desktop.context),verified=true;
