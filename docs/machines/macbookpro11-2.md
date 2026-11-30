@@ -2543,6 +2543,13 @@ startup journal, matched capture, and replay are archived under
 `evidence-f94e74fb0021e3f6`. The read-only workspace check and Ubuntu
 recovery check passed.
 
+The repeat cold trial starts at `7bb12717d` with main inspected at
+`fdfbf169d`. Scope is retaining the original Netgear receive-ring setup
+with the exit receipts, updating the collector, and repeating both
+Demers2.4 desktop cycles. The in-guest checks include local Ping, DNS,
+and HTTP as separate results. Reattach and provider switching follow
+physical validation of this session.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
