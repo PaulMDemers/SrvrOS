@@ -171,6 +171,16 @@ and the joined host and Q35 fixture. Recheck both exact allocator entries
 around the provider callback so loss of a lease cannot complete a flip or
 release a reader pin. Preserve the native hardware admission checks.
 
+The Broadwell controller now checks each buffer's exposed allocator
+entry before and after the device owner's validation. The late-fault
+fixture quarantines the old buffer after the new surface latches and
+before releasing the old reader. The previous controller accepted the
+flip. The fixed controller faults and retains both pins and the display
+reservation. Host scanout, command-mapping, blitter and eDP suites
+passed. Q35 passed all 239 joined scanout cases and both presentation
+fixtures. The Broadwell alias image built. The native writable range
+and hardware completion proof remain pending.
+
 Three read-only Ubuntu samples of the Air's Wildcat Point-LP LPC
 controller (`8086:9cc3`, revision 3) found global SMI enabled and I/O
 trap 0 enabled (`IOTR0=0x000000f000fc2001`). The other three trap

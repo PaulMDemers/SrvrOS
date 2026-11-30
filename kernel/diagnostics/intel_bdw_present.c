@@ -10,20 +10,19 @@ static bool intact(const struct intel_bdw_present_config *config,unsigned target
     const struct scanout_memory_token *token=&config->buffers[target-1];
     const struct scanout_memory *memory=token->object;
     const struct scanout_publication *publication=memory ? &memory->publication : 0;
-    return publication && memory->object==memory && memory->state==MEM_GPU && !memory->closing &&
+    return publication && memory->object==memory && memory->state==MEM_GPU && !memory->busy && !memory->closing &&
         memory->epoch==token->epoch && memory->owner==token->owner &&
         memory->physical==config->profile.physical[target] &&
         memory->layout.width==config->profile.width && memory->layout.height==config->profile.height &&
         memory->layout.pitch==config->profile.pitch && memory->layout.tiled==((config->route.control>>10)&1) &&
         memory->backing_pages>=128 && memory->layout.pages==memory->backing_pages-128 &&
         (uint64_t)memory->backing_pages*4096==config->route.mapped_bytes &&
-        publication->object==publication && publication->state==PUB_PUBLISHED && !publication->closing &&
-        publication->space==memory->space && publication->range.object==memory->space &&
+        publication->space==memory->space && memory->range.object==memory->space &&
         publication->range.epoch==memory->range.epoch &&
         publication->range.serial==memory->range.serial && publication->range.slot==memory->range.slot &&
         publication->range.first==memory->range.first && publication->range.pages==memory->backing_pages &&
-        memory->publication_token.object==publication && publication->epoch==memory->publication_token.epoch &&
-        publication->owner==token->owner && memory->publication_token.owner==token->owner;
+        memory->range.pages==memory->backing_pages && publication->owner==token->owner &&
+        scanout_publish_mapping_held(publication,&memory->publication_token);
 }
 
 static uint64_t address(const struct intel_bdw_present *present,unsigned target)
@@ -52,7 +51,8 @@ static bool finish(struct intel_bdw_present *present,bool ok)
 static bool held(const struct intel_bdw_present *present)
 {
     return intact(&present->config,1) && intact(&present->config,2) &&
-        present->io.held(present->io.flip.ctx,present);
+        present->io.held(present->io.flip.ctx,present) &&
+        intact(&present->config,1) && intact(&present->config,2);
 }
 
 bool intel_bdw_present_open(struct intel_bdw_present *present,struct scanout_pool *pool,uint64_t owner,

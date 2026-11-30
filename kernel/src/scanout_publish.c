@@ -23,10 +23,14 @@ static bool active_phase(const struct scanout_publication *p) {
 static bool auth(const struct scanout_publication *p,const struct scanout_publish_token *t) {
     return p && t && p->object==p && !p->busy && t->object==p && t->epoch==p->epoch && t->owner==p->owner && p->epoch && p->owner;
 }
+bool scanout_publish_mapping_held(const struct scanout_publication *p,const struct scanout_publish_token *t) {
+    return auth(p,t) && p->state==PUB_PUBLISHED && p->exposed && !p->closing &&
+        range_live(p,SPACE_EXPOSED,false);
+}
 bool scanout_publish_pin_reader(struct scanout_publication *p,const struct scanout_publish_token *token,
                                struct scanout_reader *reader) {
-    if (!auth(p,token) || !reader || reader->binding.object || p->state!=PUB_PUBLISHED ||
-        p->closing || !range_live(p,SPACE_EXPOSED,true)) return false;
+    if (!reader || reader->binding.object || !scanout_publish_mapping_held(p,token) ||
+        p->space->state!=SPACE_ACTIVE) return false;
     reader->binding=*token;
     reader->next=p->readers;
     p->readers=reader;

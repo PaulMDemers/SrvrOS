@@ -1165,6 +1165,7 @@ static struct {
     uint32_t frame, queued, live;
     unsigned arms, copies, old_read_checks;
     bool retired, uncertain, desktop;
+    bool lose_lease, quarantine_on_check;
 } runtime;
 static uint32_t runtime_second[1484][1024];
 
@@ -1172,7 +1173,12 @@ static bool runtime_held(void *ctx,const struct intel_bdw_present *session) {
     assert(ctx==&runtime && (runtime.desktop || session==&runtime.session) && session->busy);
     runtime.bound=session;
     assert(!intel_bdw_present_close((struct intel_bdw_present *)session));
-    return transfer.pinned && guard(&model);
+    bool held=transfer.pinned && guard(&model);
+    if (runtime.quarantine_on_check) {
+        assert(held && scanout_space_quarantine(a.space,&a.range));
+        runtime.quarantine_on_check=false;
+    }
+    return held;
 }
 static uint64_t runtime_now(void *ctx) {
     assert(ctx==&runtime);
@@ -1226,6 +1232,7 @@ static bool runtime_retirement(void *ctx,const struct intel_bdw_primary_flip *fl
         assert((first?image[0][0]:runtime_second[0][0])==runtime.copies);
     }
     ++runtime.old_read_checks;
+    if (runtime.retired && runtime.lose_lease) runtime.quarantine_on_check=true;
     return runtime.retired;
 }
 static bool runtime_copy(void *ctx,uint64_t physical,uint64_t bytes) {
@@ -1327,6 +1334,13 @@ static void runtime_flip(const char *mode) {
             return;
         }
         runtime.retired=true;
+        if (step==1 && !strcmp(mode,"runtime-flip-lease-lost")) {
+            runtime.lose_lease=true;
+            assert(intel_bdw_present_poll(session)==BDW_FLIP_FAILED && session->lifetime.state==SCANOUT_FAULT);
+            assert(!runtime.quarantine_on_check && a.space->state==SPACE_FAULT);
+            assert(a.publication.readers && b.publication.readers && !model.releases && !display_access_allowed());
+            return;
+        }
         assert(intel_bdw_present_poll(session)==BDW_FLIP_DONE);
         if (step==1) assert(!a.publication.readers && b.publication.readers);
     }

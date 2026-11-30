@@ -54,6 +54,9 @@ struct scanout_publication {
     struct scanout_reader *readers;
     uint64_t before[SCANOUT_PUBLISH_PAGES],after[SCANOUT_PUBLISH_PAGES];
 };
+/* Verify the original publication and its exact exposed allocator entry.
+ * An arena may stop taking reservations while old mappings still retire. */
+bool scanout_publish_mapping_held(const struct scanout_publication *,const struct scanout_publish_token *);
 bool scanout_publish_pin_reader(struct scanout_publication *,const struct scanout_publish_token *,
                                struct scanout_reader *);
 bool scanout_publish_unpin_reader(struct scanout_publication *,struct scanout_reader *);
