@@ -403,6 +403,8 @@ class Runner:
             manifest['live_ggtt_version'] = 4
         if trial_profile in EDP_SPAN_PROFILES:
             manifest['span_handoff_version'] = 3 if trial_profile == EDP_SPAN_DRAIN else 2
+        if trial_profile == EDP_ALIAS_FLIP:
+            manifest['alias_flip_version'] = 2
         if trial_profile=='intel-gt-flush-v59':
             from workflow.gt_range import FLUSH_RECEIPTS
             manifest.update(FLUSH_RECEIPTS)
@@ -543,6 +545,8 @@ class Runner:
             raise ValueError('Staged progress contract differs from frozen manifest')
         if payload.get('span_handoff_version') != manifest.get('span_handoff_version'):
             raise ValueError('Staged span handoff contract differs from frozen manifest')
+        if payload.get('alias_flip_version') != manifest.get('alias_flip_version'):
+            raise ValueError('Staged alias flip contract differs from frozen manifest')
         recipe = next(line.split('cmdline:', 1)[1].strip() for line in (stage / 'limine.conf').read_text().splitlines() if 'cmdline:' in line)
         recipe_parser, _, _ = trial_parsers(manifest['profile'])
         if recipe_parser(recipe) != dict(release=release, volume=manifest['unit']['volume']):
@@ -774,6 +778,8 @@ class Runner:
             if not verify_checkpoint(pre, text, native=True):
                 raise ValueError('Native checkpoint mismatch')
             native = native_parser(text)
+            if manifest.get('alias_flip_version') and native.get('version') != manifest['alias_flip_version']:
+                raise ValueError('Native alias flip differs from frozen receipt version')
             if manifest.get('wire_version') is not None and native.get('version') != manifest['wire_version']:
                 raise ValueError('Native receipt differs from frozen wire version')
             if 'independent_slot' in manifest and native.get('range',{}).get('independent_slot',{}).get('slot') != manifest['independent_slot']:
@@ -1027,6 +1033,8 @@ class Runner:
                     record['panel_off'] = report['native']['panel_off']
             if 'flr_preflight' in report['native']:
                 record['flr_preflight'] = report['native']['flr_preflight']
+            if 'alias_flip_series' in report['native']:
+                record['alias_flip_series'] = report['native']['alias_flip_series']
             if 'dark_well' in report['native']:
                 record['dark_well'] = report['native']['dark_well']
             if 'pci_hold' in report['native']:

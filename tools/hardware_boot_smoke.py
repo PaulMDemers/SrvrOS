@@ -716,6 +716,7 @@ def main():
                             terminal = stored.read(folder+"/exit.log").decode()
                             assert checkpoint(pre, terminal, native=False)
                             edp = result(terminal, native=False)
+                            assert edp['version'] == manifest.get('alias_flip_version', 1)
                             (logs/'intel-edp-alias-flip-result.json').write_text(json.dumps(edp, indent=2)+"\n")
                         elif manifest["config_version"].startswith(boot.EDP_CONFIGS):
                             from intel_edp_baseline import checkpoint, result

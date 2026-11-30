@@ -6,6 +6,7 @@
 #define ALIAS_FLIP_MAPS 3u
 #define ALIAS_FLIP_SURF 0x7019cu
 #define ALIAS_FLIP_LIVE 0x701acu
+#define ALIAS_FLIP_ROUNDS 4u
 
 enum alias_flip_check {
     ALIAS_CHECK_NONE, ALIAS_CHECK_GEOMETRY, ALIAS_CHECK_OWNER, ALIAS_CHECK_BACKING,
@@ -14,16 +15,23 @@ enum alias_flip_check {
     ALIAS_CHECK_MMIO_MAP, ALIAS_CHECK_MMIO_PIN, ALIAS_CHECK_PIPE_PIN, ALIAS_CHECK_VECTOR,
 };
 
-static struct {
+struct alias_flip_round {
     struct bdw_flip_trial report;
     struct bdw_flip_source source[2];
+    uint64_t begin, end;
+    unsigned vectors;
+    bool passed;
+};
+
+static struct {
+    struct alias_flip_round round[ALIAS_FLIP_ROUNDS];
     struct scanout_interval interval;
     struct vmm_reserved_guard guard;
     struct vmm_unmapped_detail guard_detail;
     uint64_t pipe_alias;
     uint64_t observed;
     uint32_t command;
-    unsigned stage, maps, vectors, index;
+    unsigned stage, maps, vectors, index, started, completed;
     enum alias_flip_check check;
     bool acquired, pinned, guarded, writer, loan;
 } alias_flip;
@@ -95,7 +103,7 @@ static bool alias_flip_held(void *context)
 static struct bdw_flip_source *alias_flip_admit(void *context, bool returning)
 {
     struct edp_adapter *a = context;
-    struct bdw_flip_source *source = &alias_flip.source[returning];
+    struct bdw_flip_source *source = &alias_flip.round[alias_flip.started - 1].source[returning];
     if (!alias_flip_owner(a) || source->object) return NULL;
     source->object = source;
     source->binding = (struct bdw_flip_binding){
@@ -103,7 +111,7 @@ static struct bdw_flip_source *alias_flip_admit(void *context, bool returning)
         .from_mapping = returning ? (const void *)&alias_flip.interval : &backing,
         .to_mapping = returning ? (const void *)&backing : &alias_flip.interval,
         .root = a->backing.common.cr3, .epoch = alias_flip.guard.epoch,
-        .sequence = returning ? 2 : 1, .admitted_at = now(a),
+        .sequence = 2u * alias_flip.started - (unsigned)!returning, .admitted_at = now(a),
         .ggtt_address_bytes = backing.ggtt_bytes / 8 * 4096,
         .from_gpu = returning ? ALIAS_FLIP_BASE : 0, .to_gpu = returning ? 0 : ALIAS_FLIP_BASE,
         .mapped_bytes = BDW_EDP_BACKING_PAGES * 4096ull,
@@ -116,8 +124,9 @@ static struct bdw_flip_source *alias_flip_admit(void *context, bool returning)
 static bool alias_flip_prove(void *context, const struct bdw_flip_source *s, struct bdw_flip_proof *proof)
 {
     const struct bdw_flip_binding *b = &s->binding;
-    if (!alias_flip_owner(context) || (s != &alias_flip.source[0] && s != &alias_flip.source[1]) ||
-        s->consumer != (s == &alias_flip.source[0] ? &alias_flip.report.forward : &alias_flip.report.back)) return false;
+    const struct alias_flip_round *round = &alias_flip.round[alias_flip.started - 1];
+    if (!alias_flip_owner(context) || (s != &round->source[0] && s != &round->source[1]) ||
+        s->consumer != (s == &round->source[0] ? &round->report.forward : &round->report.back)) return false;
     *proof = (struct bdw_flip_proof){s, b->owner, context, b->lifetime, b->from_mapping, b->to_mapping,
         b->root, b->epoch, b->sequence, now(context), BDW_FLIP_REQUIRED, s->consumer->p.state};
     return true;
@@ -132,9 +141,10 @@ static enum intel_gt_write alias_flip_write(void *context, uint32_t offset, uint
 {
     struct edp_adapter *a = context;
     if (offset != ALIAS_FLIP_SURF) return alias_flip_owner(a) ? edp_write(a, offset, value) : GT_WRITE_NONE;
-    bool returning = alias_flip.report.stage == BDW_TRIAL_RETURN;
+    unsigned stage = alias_flip.round[alias_flip.started - 1].report.stage;
+    bool returning = stage == BDW_TRIAL_RETURN;
     if (value != (returning ? 0 : ALIAS_FLIP_BASE) ||
-        (!returning && alias_flip.report.stage != BDW_TRIAL_FORWARD)) return GT_WRITE_NONE;
+        (!returning && stage != BDW_TRIAL_FORWARD)) return GT_WRITE_NONE;
     volatile uint32_t *reg = edp_mmio(a, offset);
     if (!reg || (uintptr_t)reg != alias_flip.pipe_alias + (offset & 4095) || !alias_flip_owner(a) ||
         !edp_expect(a, ALIAS_FLIP_LIVE, UINT32_MAX, returning ? ALIAS_FLIP_BASE : 0) ||
@@ -242,6 +252,42 @@ static bool alias_flip_cleanup(struct edp_adapter *a)
            (!alias_flip.acquired || display_access_release(&a->lease, true));
 }
 
+static void alias_flip_series(const struct bdw_flip_trial_io *io)
+{
+    unsigned previous_vectors = alias_flip.vectors;
+    for (unsigned i = 0; i < ALIAS_FLIP_ROUNDS; ++i) {
+        struct alias_flip_round *round = &alias_flip.round[i];
+        ++alias_flip.started;
+        round->begin = now(io->plane.ctx);
+        bool ok = round->begin && (!i || round->begin >= alias_flip.round[i-1].end) &&
+            intel_bdw_alias_flip_trial(&round->report, io);
+        round->end = now(io->plane.ctx);
+        round->vectors = alias_flip.vectors - previous_vectors;
+        previous_vectors = alias_flip.vectors;
+        round->passed = ok && round->end > round->begin && round->vectors == 6 &&
+            round->report.original.crc[3] == alias_flip.round[0].report.original.crc[3] &&
+            round->report.candidate.crc[3] == alias_flip.round[0].report.candidate.crc[3];
+        if (!round->passed) return;
+        ++alias_flip.completed;
+    }
+}
+
+static void alias_flip_series_report(void)
+{
+    console_printf("intel-edp-alias-series: v=1 target=%u started=%u completed=%u\n",
+        (uint64_t)ALIAS_FLIP_ROUNDS, (uint64_t)alias_flip.started, (uint64_t)alias_flip.completed);
+    for (unsigned i = 0; i < alias_flip.started; ++i) {
+        const struct alias_flip_round *round = &alias_flip.round[i];
+        const struct bdw_flip_trial *r = &round->report;
+        console_printf("intel-edp-alias-round: v=1 n=%u begin=%u end=%u trial=%u vectors=%u passed=%u forward=%u back=%u start_frame=%u next_frame=%u back_start=%u back_frame=%u start_crc=%x next_crc=%x back_crc=%x restored=%u\n",
+            (uint64_t)i, round->begin, round->end, (uint64_t)r->stage, (uint64_t)round->vectors,
+            (uint64_t)round->passed, (uint64_t)r->forward.p.writes, (uint64_t)r->back.p.writes,
+            (uint64_t)r->forward.p.frame, (uint64_t)r->forward.p.after_frame, (uint64_t)r->back.p.frame,
+            (uint64_t)r->back.p.after_frame, (uint64_t)r->original.crc[3],
+            (uint64_t)r->candidate.crc[3], (uint64_t)r->restored.crc[3], (uint64_t)r->original_restored);
+    }
+}
+
 bool intel_edp_alias_flip_probe(bool *retained)
 {
     struct edp_adapter *a = &edp_session;
@@ -249,7 +295,7 @@ bool intel_edp_alias_flip_probe(bool *retained)
     *retained = false;
     *a = (struct edp_adapter){.platform = true, .sample_readers = true, .alias_flip = true};
     alias_flip.stage = 1;
-    bool passed = false;
+    const struct bdw_flip_trial *r = &alias_flip.round[0].report;
     uint64_t flags;
     if (edp_smi_supported() && trial_adapter(&a->backing) && console_sync() && display_access_acquire(EDP_LEASE, &a->lease)) {
         alias_flip.stage = 2;
@@ -266,25 +312,26 @@ bool intel_edp_alias_flip_probe(bool *retained)
                     {a, alias_flip_held, alias_flip_snapshot, alias_flip_read, alias_flip_write, now, edp_pause},
                     alias_flip_admit,
                 };
-                passed = intel_bdw_alias_flip_trial(&alias_flip.report, &io);
+                alias_flip_series(&io);
+                r = &alias_flip.round[alias_flip.started - 1].report;
             }
         }
-        const struct bdw_flip_trial *r = &alias_flip.report;
         *retained = (r->forward.p.attempts && !r->original_restored) || r->original.retained ||
                     r->candidate.retained || r->restored.retained || !alias_flip_cleanup(a);
         if (flags & (1ull << 9)) __asm__ volatile("sti" ::: "memory");
     }
-    const struct bdw_flip_trial *r = &alias_flip.report;
+    const bool passed = alias_flip.completed == ALIAS_FLIP_ROUNDS;
     const struct vmm_unmapped_detail *d = &alias_flip.guard_detail;
     console_printf("intel-edp-alias-admission: v=1 check=%u index=%u observed=%x guard_reason=%u conflict_va=%x conflict_pa=%x conflict_bytes=%u link_reason=%u\n",
         (uint64_t)alias_flip.check, (uint64_t)alias_flip.index, alias_flip.observed, (uint64_t)d->walk.reason,
         d->virtual_base, d->physical, d->bytes, (uint64_t)a->reason);
-    console_printf("intel-edp-alias-flip: v=1 stage=%u trial=%u complete=%u retained=%u vectors=%u pages=%u base=%x first_pte=%x maps=%u forward=%u back=%u start_frame=%u next_frame=%u back_start=%u back_frame=%u start_crc=%x next_crc=%x back_crc=%x restored=%u pte_writes=0 pixel_writes=0 authority=0\n",
+    console_printf("intel-edp-alias-flip: v=2 stage=%u trial=%u complete=%u retained=%u vectors=%u pages=%u base=%x first_pte=%x maps=%u forward=%u back=%u start_frame=%u next_frame=%u back_start=%u back_frame=%u start_crc=%x next_crc=%x back_crc=%x restored=%u pte_writes=0 pixel_writes=0 authority=0\n",
         (uint64_t)alias_flip.stage, (uint64_t)r->stage, (uint64_t)(passed && !*retained), (uint64_t)*retained,
         (uint64_t)alias_flip.vectors, (uint64_t)BDW_EDP_BACKING_PAGES, (uint64_t)ALIAS_FLIP_BASE,
         backing.pte[0], (uint64_t)alias_flip.maps, (uint64_t)r->forward.p.writes, (uint64_t)r->back.p.writes,
         (uint64_t)r->forward.p.frame, (uint64_t)r->forward.p.after_frame, (uint64_t)r->back.p.frame,
         (uint64_t)r->back.p.after_frame, (uint64_t)r->original.crc[3], (uint64_t)r->candidate.crc[3],
         (uint64_t)r->restored.crc[3], (uint64_t)r->original_restored);
+    alias_flip_series_report();
     return passed && !*retained;
 }

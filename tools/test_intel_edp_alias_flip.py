@@ -1,7 +1,7 @@
 import unittest
 
 import hardware_boot
-from intel_edp_alias_flip import ADMISSION, ADMISSION_FIELDS, FIELDS, ROW, checkpoint, recipe, result
+from intel_edp_alias_flip import ADMISSION, ADMISSION_FIELDS, FIELDS, ROUND, ROUND_FIELDS, ROW, SERIES, checkpoint, recipe, result
 
 
 class AliasFlipTests(unittest.TestCase):
@@ -22,6 +22,31 @@ class AliasFlipTests(unittest.TestCase):
                        dict(start_frame=0), dict(retained=1), dict(vectors=6)):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 result(self.receipt(**change))
+
+    def series_receipt(self):
+        rows = [SERIES + '1 target=4 started=4 completed=4']
+        for n in range(4):
+            frame = (0xffffffe0 + n * 8) & 0xffffffff
+            row = dict(n=n, begin=100 + 30*n, end=120 + 30*n, trial=5, vectors=6, passed=1,
+                       forward=1, back=1, restored=1, start_frame=frame, next_frame=frame+1,
+                       back_start=frame+4, back_frame=frame+5, start_crc=1, next_crc=2, back_crc=1)
+            rows.append(ROUND + '1 ' + ' '.join(f'{key}={row[key]}' for key in ROUND_FIELDS))
+        fields = {key: row[key] for key in ('start_frame', 'next_frame', 'back_start', 'back_frame')}
+        return self.receipt(vectors=25, **fields).replace(ROW + '1 ', ROW + '2 ') + '\n'.join(rows) + '\n'
+
+    def test_four_rounds_require_distinct_timelines_and_stable_crcs(self):
+        transcript = self.series_receipt()
+        self.assertTrue(result(transcript)['complete'])
+        self.assertEqual(result(transcript)['alias_flip_series']['completed'], 4)
+        for old, new in (('completed=4', 'completed=3'), ('n=1 begin=130', 'n=1 begin=111'),
+                         ('next_crc=2 back_crc=1 restored=1', 'next_crc=3 back_crc=1 restored=1'),
+                         ('n=2 begin=160', 'n=1 begin=160'), ('vectors=6', 'vectors=5'),
+                         (ROW + '2 ', ROW + '1 ')):
+            with self.subTest(new=new), self.assertRaises(ValueError):
+                result(transcript.replace(old, new, 1))
+        unsupported = self.receipt(passes=False).replace(ROW + '1 ', ROW + '2 ')
+        unsupported += SERIES + '1 target=4 started=0 completed=0\n'
+        self.assertFalse(result(unsupported, native=False)['complete'])
 
     def test_admission_receipt_localizes_a_guard_refusal(self):
         row = dict.fromkeys(ADMISSION_FIELDS, 0)

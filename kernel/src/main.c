@@ -1034,7 +1034,7 @@ void kmain(void) {
             const bool span_drain = cmdline_has_token(cmdline, "srvros.intel-edp-handoff=drain");
 #ifdef SRVROS_INTEL_EDP_ALIAS_FLIP
             if (cmdline_has_token(cmdline, "srvros.intel-edp-handoff=flip")) {
-                console_write("intel-edp-alias-flip: automatic vblank round trip. No input, volume 1%.\n"
+                console_write("intel-edp-alias-flip: four automatic vblank round trips. No input, volume 1%.\n"
                               "intel-edp-alias-flip: existing framebuffer aliases, no GGTT or pixel writes.\n"
                               "intel-edp-alias-flip: saved safe outcomes return to Ubuntu. If unchanged 60s, photograph and restart manually.\n");
                 if (edp_alias_flip_recipe(cmdline) && started && workspace_log_pause()) {

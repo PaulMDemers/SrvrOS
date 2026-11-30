@@ -800,6 +800,8 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
                     "git_dirty": bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT))}
         if intel_edp_span_handoff and intel_edp_span_handoff != "flip":
             manifest["span_handoff_version"] = 3 if intel_edp_span_handoff == "drain" else 2
+        if intel_edp_span_handoff == "flip":
+            manifest["alias_flip_version"] = 2
         if intel_gt_flush:
             manifest["efi_trace_version"] = 1
             manifest["efi_config_handoff"] = 1

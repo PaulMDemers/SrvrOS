@@ -323,6 +323,13 @@ plane programming, frame tracking and rollback. Ownership of distinct
 writable memory and sustained compositor use still need hardware evidence.
 [Air7,2 unit record](machines/macbookair7-2-current.md#current-air72-work-on-pr-301)
 
+The version 2 receipt qualifies four consecutive round trips under one
+display lease and the same read-only translations. Each pair has fresh
+forward and return admissions, separate frame and CRC evidence, and its
+own original-image restoration. The collector checks all four pairs and
+their order. A failed pair ends the series. Uncertain restoration retains
+the affected owner and mappings. The guest writes no pixels or GGTT entries.
+
 ### Rendered flip using the existing slot 12352 mapping
 
 The rendered-frame transaction uses the existing span at GPU address
