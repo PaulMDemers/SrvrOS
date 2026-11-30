@@ -2632,6 +2632,15 @@ all 806 prior workspace files were preserved. The native logs, router
 captures and replay are archived under `evidence-36048c34054b7851`.
 The next physical check is same-boot Netgear reattach through the hub.
 
+The Netgear reattach trial starts at `449d11cad`, with main inspected at
+`e2a0b4a8a`. Scope is an orderly Disconnect followed by removal and insertion
+of the Netgear in the same Genesys hub port, fresh identity and firmware
+startup, then Demers2.4 data transfer and Disconnect. The RTL8822BU owner
+must retire the old endpoint and provider before admitting the replacement.
+The Help checklist covers the attended steps. The existing root-port Edimax
+path and the other hub ports remain independent. Native-path modeling and
+the exact-image workspace and journal checks precede installation.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
