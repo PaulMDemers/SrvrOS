@@ -70,6 +70,13 @@ All 452 host and 231 Q35 transfer cases passed. Publication and backing
 checks also passed under fatal ASan/UBSan. Failed cache publication keeps
 both the mapping and RAM pinned. The native writable range remains pending.
 
+The two-buffer flip checkpoint starts at `de0316886`. Shared main
+`fc8410da9`, Air6,1 `dfdfd2da4` and Pro11,2 `ae07da8ec` were reviewed.
+Scope is the Broadwell primary-plane runtime controller and the joined
+scanout fixture. Reuse the existing lifetime and publication interfaces
+to alternate two owned buffers, keep the original pinned, and separate
+the vblank latch from old-reader retirement before reusing either buffer.
+
 The boot-time takeover follow-up starts at `df0f8bb61`. Main `fc8410da9`
 and the independent Air6,1 branch `dfdfd2da4` were reviewed. Scope is the
 native Broadwell PCI reopening boundary and its queue and display owner
