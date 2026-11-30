@@ -1308,8 +1308,12 @@ samples bracketing that footprint. The
 Ready for Reset on all five engines and observed no engine or L3 flush-and-block
 acknowledgements. Before granting a writable interval, the hardware-backed
 owner must maintain this exclusion and establish completion of outstanding
-accesses, prefetched reads and cache effects. Physical flip qualification
-remains open.
+accesses, prefetched reads and cache effects. The Air7,2 has since verified
+four consecutive vblank round trips to an existing read-only alias near
+the top of the GGTT, with distinct Pipe A CRCs and exact restoration.
+Physical qualification of newly staged pixels, writable range ownership
+and desktop teardown remains open.
+[Air7,2 upper-GGTT result](machines/macbookair7-2-current.md#current-air72-work-on-pr-301)
 
 The [first candidate's physical backing check](intel-bdw-primary-range.md#first-candidates-original-physical-backing)
 now checks aliases between the selected PTE's original physical target and the

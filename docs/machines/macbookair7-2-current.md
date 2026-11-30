@@ -174,7 +174,10 @@ that trap configuration. No PCH control or status register was written.
 
 The read-only Boot ROM review found two legacy SMM-related modules
 with code for the same four RCBA trap registers. The code corroborates
-firmware management of the trap configuration. The active trap's owner
+firmware management of the trap configuration. Cross-references found
+one executable consumer of both trap-provider interfaces, plus a second
+module with a dispatch dependency. The executable consumer registers
+both fixed and dynamically assigned I/O ranges. The active trap's owner
 and whether its handler accesses the GPU remain unverified.
 
 The upper-GGTT VM qualification exhausted host disk space while
