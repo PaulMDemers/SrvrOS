@@ -2655,8 +2655,25 @@ control reached HTTP 200 and verified both router taps. Ubuntu's default
 and recovery `74da74e0b57afbb8` were verified. The archived inactive
 `4be3afc0ea71f213` EFI duplicate was reclaimed for space. The protected
 installed image, 808-file baseline and one-shot state are recorded in
-`build/bringup/pro112-rtl8822bu-hub-replug/run.json`. Same-boot physical
-reattach acceptance awaits the saved session and router captures.
+`build/bringup/pro112-rtl8822bu-hub-replug/run.json`.
+
+The Nov 29 physical run passed same-boot Netgear reattach and local data
+transfer in `session-00066176362a2b02-00`. After the first Disconnect,
+System showed an empty Wi-Fi list. xHCI disabled slot 4 and identified the
+Netgear in slot 12 on the same hub port 4. Fresh firmware loaded, System
+published Demers2.4 again, and generation 2 completed WPA2, DHCP, gateway
+ping and explicit Disconnect. Both ASUS taps captured the replacement's
+first DHCP Request and matching ACK with zero drops. Neither the kernel
+nor the router captures recorded DNS or HTTP traffic after reinsertion,
+so those checklist checks remain unverified.
+
+Both receive queues retired with verified cursors. The exit snapshot and
+independent journal were saved, the workspace was cleanly unmounted,
+Ubuntu booted normally, and all 808 prior workspace files were preserved.
+The archived recipe verifier checked all three reattach phases directly
+in the framed exit snapshot. The generic replay recognized the snapshot
+but accepts only bare log tags and filenames as expected receipts.
+The results and router captures are in `evidence-20715b9f0d61ec6c`.
 
 #### RTL8188CUS identity checkpoint
 
