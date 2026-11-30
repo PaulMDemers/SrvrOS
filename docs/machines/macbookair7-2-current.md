@@ -249,6 +249,14 @@ module with a dispatch dependency. The executable consumer registers
 both fixed and dynamically assigned I/O ranges. The active trap's owner
 and whether its handler accesses the GPU remain unverified.
 
+The two dynamic write registrations in the captured consumer ask for four
+bytes each. The provider's allocation branch programs a 256-byte hardware
+trap, which reproduces the saved IOTR0 word if it allocates base `0x2000`.
+One candidate's fixed PCI table covers PCH devices and root ports. The other
+candidate enters a PCH root-port power path. The register word cannot
+distinguish those callbacks or account for their indirect accesses. The
+review used the saved ROM bytes and did not trigger the trap.
+
 An Ubuntu `7.0.0-44-generic` read-only comparison sampled `MSR_SMI_COUNT`
 on all four online logical CPUs 61 times over 15 seconds. Every sample
 read `13,14,14,14`. CPU 0 and CPU 2 share a physical core and reported
