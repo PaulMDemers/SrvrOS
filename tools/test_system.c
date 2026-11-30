@@ -116,7 +116,7 @@ static void test_managed_wifi(bool realtek) {
     static const uint8_t demers24[]="Demers2.4";
     const struct wifi_service_provider provider={&managed,realtek?"Realtek USB Wi-Fi":"Edimax",wifi_present};
     const struct mt76_peer5 peer={.complete=true,.generation=9,.observations=2,.peer={.channel=161,.ssid="Test",.ssid_size=4}};
-    uint64_t owner=realtek?wifi_service_publish_fixed(&provider,demers24,sizeof demers24-1,10,2,9):
+    uint64_t owner=realtek?wifi_service_publish_fixed(&provider,9,10,demers24,sizeof demers24-1,2):
         wifi_service_publish_connection(&provider,&peer);
     assert(owner);
     tool_system_refresh(&t,1);
