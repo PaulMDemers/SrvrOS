@@ -112,6 +112,25 @@ buffer calibrated the bind and invalidation function tracepoints. Keep
 Ubuntu's default and the installed SrvrOS recovery payload available.
 This comparison supplies reference ordering for the native owner.
 
+The stock Ubuntu `7.0.0-44-generic` one-shot captured the Air's actual
+probe with zero trace overruns and eDP enabled. The first Gen8 engine
+reset ran 0.617 ms into probe. The initial-plane import began 166.447 ms
+after the reset entry and bound offset zero, spanning `0x54c000` bytes.
+The trace shows the GGTT insert and invalidate in that bind. Private
+binds near the top of the 4 GiB GGTT followed, and the first traced
+Pipe A primary update came after GT hardware initialization. Ubuntu
+returned normally at 1%. The trace supplies execution order. It does
+not establish reset completion, prior memory retirement or firmware
+and proxy exclusion for SrvrOS.
+
+The next above-aperture desktop checkpoint uses main `fc8410da9`,
+Air6,1 `dfdfd2da4` and Pro11,2 `30614ce55` as reviewed references.
+Scope is the joined Broadwell host and Q35 presentation fixture. Drive
+both compositor buffers from one modeled GPU-only range, retain the
+original framebuffer, and verify both the inherited base and the
+original GPU-only translations on return. Native range admission
+continues to require independent requester exclusion and completion.
+
 The firmware review also followed the Broadwell EG2 blit operation 1.
 Its accelerated path programs temporary GGTT entries before the copy.
 It cannot supply an untouched-translation checkpoint. The review used
