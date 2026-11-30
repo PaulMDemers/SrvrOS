@@ -152,6 +152,26 @@ force.
 [Mobile Broadwell datasheet, sections 2.13 and 3.2.3](https://cdrdv2-public.intel.com/332379/mobile-5th-gen-core-family-datasheet-vol-2.pdf)
 [Broadwell PRM volume 2c, printed pages 497–498, 1554 and 1812–1813](https://cdrdv2-public.intel.com/690789/intel-gfx-prm-osrc-bdw-vol-02c-commandreference-registers.pdf)
 
+### Management Engine memory decode on Air7,2
+
+Three read-only Ubuntu PCI snapshots of the `8086:1604` host bridge
+found the Management Engine DRAM segment enabled and locked. The direct
+DRAM span is `[0x1ff000000, 0x200000000)`, 16 MiB at the top of populated
+memory. Intel specifies that Management Engine traffic on DMI VCm bypasses
+VT-d and address remapping, and the DMI decoder aborts these transactions
+outside that span.
+
+The same samples found locked CPU remap registers. CPU addresses in
+`[0x1ff000000, 0x26f000000)` map to DRAM `[0x90000000, 0x100000000)`.
+This explains why the Ubuntu RAM map includes CPU addresses numerically
+equal to the ME span. The two address views point at different DRAM.
+The low private backing used by the one-page bind lies outside both the
+ME segment and the CPU remap window. This accounts for the documented
+VCm route. Other firmware access paths and the independent on-chip GPU
+completion proof still require verification in the native ownership
+lifetime.
+[Mobile Broadwell datasheet, sections 2.6, 2.13, 2.14.2, 3.1.19–20 and 3.1.30–33](https://cdrdv2-public.intel.com/332379/mobile-5th-gen-core-family-datasheet-vol-2.pdf)
+
 ### Native wire11 result
 
 MacBookAir7,2 ran release `19e263fec39500ce` from source `d796b38f` and

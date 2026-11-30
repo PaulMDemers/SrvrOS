@@ -256,6 +256,12 @@ disabled capture function. The WD activity counters and KVMR display-well
 request also read zero. The [display reader review](../intel-bdw-primary-range.md#auxiliary-display-readers-under-the-same-hold)
 records the documented scope of the fuse and the separate open GT requester.
 
+Three read-only Ubuntu host-bridge samples confirmed a locked 16 MiB
+Management Engine DRAM segment above 4 GiB. The CPU window at the same
+numeric address maps to reclaimed low DRAM. The [address-decode review](../intel-bdw-primary-range.md#management-engine-memory-decode-on-air72)
+accounts for the dedicated DMI VCm path when choosing private backing.
+Native GPU retirement and the other firmware access paths remain open.
+
 Reclaimed 181 MiB from zero-filled extents in three archived initramfs
 paths, two of which reference the same inode. All three kept their original
 length and manifest SHA-256. The current and recovery payloads were outside
