@@ -11,15 +11,15 @@
 enum bdw_boot_page_rights {
     BDW_PAGE_SCANOUT_PINNED = 1u << 0,
     BDW_PAGE_ENGINE_PORTS_SEALED = 1u << 1,
-    /* Includes outstanding GPU writes, reads, prefetch and cache traffic
-     * that may still reach the candidate. */
+    /* Includes GPU writes, reads, prefetch, cache traffic and inbound
+     * posted writes that may still reach the candidate. */
     BDW_PAGE_PRIOR_ACCESS_RETIRED = 1u << 2,
     BDW_PAGE_PROXY_EXCLUDED = 1u << 3,
     BDW_PAGE_FIRMWARE_EXCLUDED = 1u << 4,
     BDW_PAGE_ALIASES_PINNED = 1u << 5,
     BDW_PAGE_BACKING_VISIBLE = 1u << 6,
-    /* Device paths must stay excluded independently of engine submission.
-     * This does not witness completion of work already in flight. */
+    /* Device paths, including any peer path to the aperture, must stay
+     * excluded independently of engine submission and prior completion. */
     BDW_PAGE_REQUESTERS_EXCLUDED = 1u << 7,
     BDW_PAGE_REQUIRED = (1u << 8) - 1,
     /* The old owner has permanently yielded this exact alias. Its original

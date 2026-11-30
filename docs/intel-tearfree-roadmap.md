@@ -88,6 +88,43 @@ requester exclusion and completion checks still gate a new mapping.
 · [Linux v7.0 probe](https://github.com/torvalds/linux/blob/v7.0/drivers/gpu/drm/i915/i915_driver.c#L194-L202)
 · [Linux v7.0 Gen8 invalidation](https://github.com/torvalds/linux/blob/v7.0/drivers/gpu/drm/i915/gt/intel_ggtt.c#L204-L217)
 
+### Inbound PCI access to the aperture
+
+Broadwell routes DMI VC0 posted writes to linear addresses in the graphics
+aperture (GMADR). This path is unsnooped and enters the GPU target from the
+host bridge. The IGD Bus Master Enable bit controls the GPU as a requester.
+Clearing it while memory decoding stays enabled does not account for an
+inbound peer write already posted to a linear aperture address. Intel
+excludes DMI and PEG writes to regions covered by a valid X/Y tile fence.
+[Mobile Broadwell datasheet, sections 2.6, 2.12 and 2.15](https://cdrdv2-public.intel.com/332379/mobile-5th-gen-core-family-datasheet-vol-2.pdf#page=39)
+
+On this Air, BAR2 is `[0xb0000000, 0xc0000000)` and the inherited X-tiled
+fence ends at GPU offset `0x02200000`. Slots 12352 and 16385 are beyond that
+fence and remain within BAR2. PCI inspection under Ubuntu found active bus
+mastering on xHCI, the PCIe SSD, camera, wireless and Thunderbolt NHI. This
+inventory identifies a route to account for. It does not observe a device
+writing the graphics aperture. Before selecting an in-aperture range,
+establish a live exclusion and prior posted-write completion for inbound
+peers in addition to the on-chip GPU proofs.
+
+Driver-only space above BAR2 avoids that aperture route to its addresses.
+Prove that the complete backing has no writable below-BAR2 alias and
+remains unavailable to ordinary peer DMA. The verified `0xffa00000` flip
+still uses the original physical framebuffer through an inherited alias.
+The high address therefore establishes reachability by Pipe A, while a
+distinct backing grant remains open. A GPU-only spare page also needs an
+independent translation witness because the existing one-page protocol
+checks through BAR2.
+[Air upper alias result](machines/macbookair7-2-current.md#current-air72-work-on-pr-301)
+
+Intel Gen8 CPU snoops into graphics L3 apply to globally coherent memory.
+Sampler L1 and L2 are outside that coherency path. CPU cache maintenance
+and readback can verify the CPU publication step without completing the
+unsnooped peer path, sampler prefetch or earlier engine traffic.
+[Intel Gen8 compute architecture, section 5.7.2](https://www.intel.com/content/dam/develop/external/us/en/documents/compute-architecture-of-intel-processor-graphics-gen8.pdf#page=16)
+
+### Implementation order
+
 Implement the boot-owned path in this order.
 
 1. **Take ownership while Pipe A stays live.** Before desktop clients start,

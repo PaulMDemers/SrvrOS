@@ -60,6 +60,19 @@ original framebuffer pinned. This is a local qualification of the
 rendered flip path. The Air's latest USB result still withholds native
 requester exclusion and GPU completion.
 
+The inbound aperture review used the collected `0a7825891dd76354`
+session and read-only Ubuntu PCI and IOMMU inventory. The linear BAR2
+offsets used by slots 12352 and 16385 are within the DMI VC0 write path
+and beyond the inherited tile fence. Ubuntu shows DMA-FQ domains for
+xHCI, SSD, camera, wireless and Thunderbolt NHI on the include-all DRHD
+at `0xfed91000`. The graphics DRHD at `0xfed90000` is separate. Existing
+SrvrOS drain evidence is confined to the graphics unit. For a native
+in-aperture writer, qualify inbound peer exclusion and posted completion
+under the same owner. A driver-only address above BAR2 avoids the aperture
+route if its backing is private and has no writable lower alias. The
+accepted upper read-only flip still aliases the pinned original backing.
+[Inbound PCI access review](../intel-tearfree-roadmap.md#inbound-pci-access-to-the-aperture)
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep
