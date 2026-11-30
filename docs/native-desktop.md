@@ -408,9 +408,12 @@ Save verification does not provide power-loss atomicity.
   lines; combining and double-width glyph semantics remain open.
 - Notification history and calculator/stopwatch history belong to the session.
   Windows and unsaved documents are not restored after reboot.
-- Network Utility uses the existing network stack with boot-selected e1000 or
-  opt-in [USB CDC ECM](usb-network-2026-10-18.md). Other USB Ethernet chipsets,
-  Wi-Fi, live failover and re-enumeration remain open.
+- Network Utility uses the active network provider. On MacBookPro11,2 the
+  opt-in USB Wi-Fi profiles expose Connect and Disconnect in System and open
+  the matching checklist in Help. The [integrated hardware results](machines/macbookpro11-2.md#integrated-three-adapter-regression)
+  distinguish local IP connectivity from DNS and HTTP results. Adapter
+  switching remains deferred. USB CDC ECM is a separate
+  [wired profile](usb-network-2026-10-18.md).
 - Settings has target-specific brightness and initial HDA sound controls; System
   has Devices and Sensors tabs. [Audio](macbook-air-audio-2026-10-18.md) and
   [temperature reporting](macbook-air-sensors-2026-10-18.md) need physical

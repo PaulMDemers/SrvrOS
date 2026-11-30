@@ -7,6 +7,11 @@
 static unsigned order[16],count;
 static void mark(unsigned n){assert(count<16);order[count++]=n;}
 static void outb(uint16_t port,uint8_t value){assert(value==0x20);mark(port==0xa0?2:3);}
+static uint8_t inb(uint16_t port) {
+    (void)port;
+    assert(!"IRQ completion must not read PIC registers");
+    return 0;
+}
 static void io_wait(void){}
 #include "../kernel/src/irq_handlers.c"
 #include "../kernel/src/arch/x86_64/irq.c"

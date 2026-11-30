@@ -83,6 +83,28 @@ int main(void){
     live[0]=false;assert(wifi_service_snapshot(empty_owner,&out)==SRV_WIFI_STALE);
     assert(!wifi_service_trial_ready(SRV_WIFI_STALE,&out,true));live[0]=true;
     assert(wifi_service_snapshot(empty_owner,&out)==SRV_WIFI_STALE);
+    const struct wifi_service_provider retry_provider={&live[0],"Test Wi-Fi",present};
+    uint64_t retry=wifi_service_publish_fixed(&retry_provider,1,10,(const uint8_t *)"Test",4,1);
+    assert(retry);
+    q=request(retry,1);
+    struct wifi_service_command command;
+    assert(wifi_service_request(SRV_WIFI_CONNECT,&q)==SRV_WIFI_OK && wifi_service_take(retry,&live[0],&command));
+    assert(!wifi_service_retry_connection(retry,&live[0],&command,2));
+    assert(wifi_service_finish(retry,&live[0],&command,false));
+    struct wifi_service_command wrong=command;wrong.serial++;
+    assert(!wifi_service_retry_connection(retry,&live[0],&wrong,2) &&
+           !wifi_service_retry_connection(retry,&live[0],&command,3) &&
+           wifi_service_request(SRV_WIFI_CONNECT,&q)==SRV_WIFI_UNAVAILABLE);
+    assert(wifi_service_retry_connection(retry,&live[0],&command,2) &&
+           wifi_service_snapshot(retry,&out)==SRV_WIFI_OK && (out.flags&SRV_WIFI_DISCONNECTED) &&
+           wifi_service_request(SRV_WIFI_CONNECT,&q)==SRV_WIFI_STALE);
+    assert(!wifi_service_retry_connection(retry,&live[0],&command,2));
+    q.generation=2;
+    assert(wifi_service_request(SRV_WIFI_CONNECT,&q)==SRV_WIFI_OK && wifi_service_take(retry,&live[0],&command));
+    assert(wifi_service_finish(retry,&live[0],&command,false));
+    wifi_service_seal_connection(retry,&live[0],false);
+    assert(!wifi_service_retry_connection(retry,&live[0],&command,3));
+    wifi_service_remove(retry);
     const struct wifi_service_provider fixed={&live[0],"BCM4331",present};
     const uint8_t ssid[]="Demers2.4";
     assert(!wifi_service_publish_fixed(&fixed,1,0,ssid,sizeof ssid-1,1));

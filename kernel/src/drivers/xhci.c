@@ -20,6 +20,7 @@
 #include <srvros/mt76_channel_plan.h>
 #include <srvros/mt76_channel_tune.h>
 #include <srvros/mt76_radio.h>
+#include <srvros/mt76_rx.h>
 #include <srvros/latency.h>
 #include <srvros/console.h>
 #include <srvros/keyboard.h>
@@ -27,6 +28,7 @@
 #include <srvros/pci.h>
 #include <srvros/pmm.h>
 #include <srvros/scheduler.h>
+#include <srvros/sha256.h>
 #include <srvros/timer.h>
 #include <srvros/vmm.h>
 #include <srvros/xhci.h>
@@ -568,10 +570,30 @@ struct xhci_wifi_firmware {
     struct mt76_firmware_session upload;
 };
 
+enum rtl8188cu_power_phase {
+    RTL8188CU_POWER_BEFORE_REGULATOR,
+    RTL8188CU_POWER_AFTER_ISO_CLEAR,
+    RTL8188CU_POWER_BEFORE_AUTO_ON,
+    RTL8188CU_POWER_AFTER_AUTO_ON,
+    RTL8188CU_POWER_FIRMWARE_READY,
+    RTL8188CU_POWER_BEFORE_APS,
+    RTL8188CU_POWER_BEFORE_RF_RELEASE,
+    RTL8188CU_POWER_AFTER_RF_RELEASE,
+    RTL8188CU_POWER_PHASE_COUNT,
+};
+
 struct xhci_device {
     bool present;
     bool ep0_quarantined;
     bool wifi_probe_attempted, wifi_probe_ok;
+    bool rtl8188cu_probe_attempted,rtl8188cu_identified;
+    bool rtl8188cu_firmware_attempted,rtl8188cu_firmware_active;
+    bool rtl8822bu_probe_attempted,rtl8822bu_identified;
+    bool rtl8822bu_firmware_attempted,rtl8822bu_firmware_active;
+    bool rtl8188cu_firmware_ready;
+    uint64_t rtl8188cu_download_started_us;
+    uint32_t rtl8188cu_power_samples[RTL8188CU_POWER_PHASE_COUNT];
+    unsigned rtl8188cu_power_valid;
     struct mt76_identity wifi_identity;
     bool wifi_calibration_attempted, wifi_calibration_active, wifi_efuse_control_valid;
     uint32_t wifi_efuse_control;
@@ -599,6 +621,7 @@ struct xhci_device {
     uint8_t parent_slot_id;
     uint8_t hub_port_id;
     uint8_t hub_ports,hub_tt_think_time,tt_cleanup_owner;
+    uint32_t hub_port_status;
     bool tt_cleanup_failed;
     uint8_t slot_type;
     uint8_t speed;
@@ -1692,7 +1715,7 @@ static bool dispatch_strict_control(const struct xhci_trb *event) {
 }
 
 static int wait_control_exact(struct xhci_device *device) {
-    bool timed=device->firmware.active;
+    bool timed=device->firmware.active || device->rtl8188cu_firmware_active || device->rtl8822bu_firmware_active;
     uint64_t start=timed?timer_monotonic_us():0,clock_at=start,stalled=0;
     for (uint64_t i = 0; timed || i < XHCI_TRANSFER_TIMEOUT; ++i) {
         uint64_t flags = event_irq_save();
@@ -1702,13 +1725,13 @@ static int wait_control_exact(struct xhci_device *device) {
             int actual = strict_control.actual;
             strict_control.device = 0;
             event_irq_restore(flags);
-            if(timed)device->firmware.control_elapsed_us=timer_monotonic_us()-start;
+            if(device->firmware.active)device->firmware.control_elapsed_us=timer_monotonic_us()-start;
             return actual;
         }
         event_irq_restore(flags);
         if(timed && (i&255)==0) {
             uint64_t now=timer_monotonic_us();
-            device->firmware.control_elapsed_us=now-start;
+            if(device->firmware.active)device->firmware.control_elapsed_us=now-start;
             if(now-start>=300000)break;
             stalled=now==clock_at?stalled+256:0;clock_at=now;
             if(stalled>=XHCI_TRANSFER_TIMEOUT)break;
@@ -2766,14 +2789,501 @@ static void quarantine_subtree(struct xhci_device *root) {
 static void apply_hub_port_status(struct xhci_device *hub,uint8_t port,uint32_t status) {
     /* Replacement can already have CCS set again. Any change, reset, suspend,
      * overcurrent or lost enable quarantines that port's old descendants. */
-    if((status&3)==3 && !(status&(0xffff0000u|0x1cu)))return;
+    bool unchanged=(status&3)==3 && !(status&(0xffff0000u|0x1cu));
     for(unsigned i=0;i<XHCI_MAX_DEVICES;i++) {
         struct xhci_device *d=&xhci.devices[i];
-        if(d->present && d->parent_slot_id==hub->slot_id && d->hub_port_id==port)
-            quarantine_subtree(d);
+        if(!d->present || d->removed || d->retiring || d->slot_disabled ||
+           d->parent_slot_id!=hub->slot_id || d->hub_port_id!=port)continue;
+        d->hub_port_status=status;
+        if(!unchanged)quarantine_subtree(d);
     }
 }
+
+/* Admit a high-speed leaf through one high-speed root-attached USB2 hub.
+ * The status is set only by the matching port observer's completed GET_STATUS.
+ * A connection-change latch retires the old leaf even when CCS is set again. */
+static bool wifi_hub_route_present(const struct xhci_device *d) {
+    if(!xhci.operational || xhci.stopping || !d->addressed || d->removed || d->retiring ||
+       device_by_slot(d->slot_id)!=d || d->speed!=3 || !d->port_id || d->port_id>xhci.port_count ||
+       !d->hub_port_id || d->hub_ports)return false;
+    const struct xhci_device *hub=device_by_slot(d->parent_slot_id);
+    if(!hub || !hub->addressed || !hub->configured || hub->removed || hub->retiring ||
+       hub->control_failed || hub->ep0_quarantined || hub->speed!=3 || hub->parent_slot_id ||
+       hub->hub_port_id || hub->route_string || hub->port_id!=d->port_id ||
+       d->hub_port_id>hub->hub_ports || d->route_string!=child_route_string(0,d->hub_port_id))return false;
+    uint32_t state=op_read32(port_offset(d->port_id-1));
+    return state!=UINT32_MAX && (state&(XHCI_PORTSC_CCS|XHCI_PORTSC_PED))==(XHCI_PORTSC_CCS|XHCI_PORTSC_PED) &&
+        !(state&(XHCI_PORTSC_CSC|XHCI_PORTSC_PR));
+}
+
+static bool wifi_hub_path_present(const struct xhci_device *d) {
+    const uint32_t required=USB_HUB_PORT_CONNECTION|USB_HUB_PORT_ENABLE|USB_HUB_PORT_POWER|USB_HUB_PORT_HIGH_SPEED;
+    return (d->hub_port_status&required)==required &&
+        !(d->hub_port_status&(0xffff0000u|USB_HUB_PORT_LOW_SPEED|0x1cu)) && wifi_hub_route_present(d);
+}
+
+/* Captured 0bda:8176 rev 0200, configuration 1, interface 0 alt 0.
+ * Compare the endpoint descriptors before granting even vendor reads. */
+static bool rtl8188cu_config_matches(const uint8_t *actual) {
+    static const uint8_t configuration[] = {
+        9, USB_DESC_CONFIGURATION, 46, 0, 1, 1, 0, 0x80, 250,
+        9, USB_DESC_INTERFACE, 0, 0, 4, 0xff, 0xff, 0xff, 0,
+        7, USB_DESC_ENDPOINT, 0x81, 2, 0, 2, 0,
+        7, USB_DESC_ENDPOINT, 0x02, 2, 0, 2, 0,
+        7, USB_DESC_ENDPOINT, 0x03, 2, 0, 2, 0,
+        7, USB_DESC_ENDPOINT, 0x84, 3, 64, 0, 1,
+    };
+    for (size_t i=0; i<sizeof configuration; i++)
+        if (actual[i]!=configuration[i]) return false;
+    return true;
+}
+
+enum rtl8188cu_register {
+    RTL8188CU_ISOLATION = 0x00,
+    RTL8188CU_SYS_FUNC = 0x02,
+    RTL8188CU_POWER = 0x04,
+    RTL8188CU_BOOT_SOURCE = 0x0a,
+    RTL8188CU_SWITCH_REGULATOR = 0x11,
+    RTL8188CU_REG_CONTROL = 0x1c,
+    RTL8188CU_RF_CONTROL = 0x1f,
+    RTL8188CU_LDO = 0x21,
+    RTL8188CU_MCU_STATUS = 0x80,
+    RTL8188CU_MCU_PAGE = 0x82,
+    RTL8188CU_SYS_CFG = 0xf0,
+    RTL8188CU_MAC_CONTROL = 0x100,
+};
+
+static bool rtl8188cu_read(struct xhci_device *d,uint16_t reg,uint16_t length,uint32_t *value) {
+    if(length!=1 && length!=2 && length!=4)return false;
+    const struct usb_setup_packet setup={.request_type=0xc0,.request=5,.value=reg,.length=length};
+    int actual;
+    if(!control_transfer_internal(d,&setup,d->descriptor_buffer_phys,length,true,&actual) ||
+       actual!=length)return false;
+    *value=0;
+    for(unsigned i=0;i<length;i++)*value|=(uint32_t)d->descriptor_buffer[i]<<(8*i);
+    return true;
+}
+
+/* IRQs are excluded. The desktop can arrive after the USB worker has
+ * queued GET_STATUS on the shared hub EP0. Let the normal event owner
+ * retire that TD before issuing another request to the hub. */
+static bool wifi_hub_status_idle(struct xhci_device *hub) {
+    if(!hub->control_pending)return !hub->hub_status_pending;
+    if(!hub->hub_status_pending || hub->tt_cleanup_owner || xhci.sync_users ||
+       xhci.poll_users || xhci.command_pending || strict_control.device ||
+       !timer_reference_ready())return false;
+    uint64_t started=timer_monotonic_us();
+    for(unsigned i=0;i<65536 && hub->hub_status_pending;i++) {
+        struct xhci_trb event;
+        if(poll_event(&event))dispatch_transfer_event(&event);
+        if(timer_monotonic_us()-started>=10000)break;
+        __asm__ volatile("pause");
+    }
+    return !hub->hub_status_pending && !hub->control_pending && !hub->control_failed;
+}
+
+static bool rtl8188cu_hub_idle(struct xhci_device *d,struct xhci_device *hub) {
+    if(!hub->control_pending)return !hub->hub_status_pending;
+    return wifi_hub_path_present(d) && wifi_hub_status_idle(hub) && wifi_hub_path_present(d);
+}
+
+static bool wifi_hub_check_port(struct xhci_device *d,struct xhci_device *hub) {
+    uint64_t flags=event_irq_save();
+    uint32_t status;
+    bool read=rtl8188cu_hub_idle(d,hub) && hub_get_port_status(hub,d->hub_port_id,&status);
+    if(read)apply_hub_port_status(hub,d->hub_port_id,status);
+    bool present=read && wifi_hub_path_present(d);
+    event_irq_restore(flags);
+    return present;
+}
+
+static const char *rtl8188cu_probe(struct xhci_device *d,struct xhci_device *hub) {
+    if(!wifi_hub_check_port(d,hub))return "port";
+    zero_bytes(d->descriptor_buffer,46);
+    if(!get_descriptor(d,USB_DESC_CONFIGURATION,0,0,46) ||
+       !rtl8188cu_config_matches(d->descriptor_buffer))return "descriptor";
+    if(!set_configuration(d,1))return "configuration";
+
+    uint32_t sys_cfg=0,boot=0,mcu=0;
+    if(!rtl8188cu_read(d,RTL8188CU_SYS_CFG,4,&sys_cfg))return "sys-cfg";
+    /* Linux uses these three bits for test silicon, 92C and UMC. This
+     * probe only admits the normal TSMC 88C observed in Ubuntu. */
+    if(!sys_cfg || (sys_cfg&((1u<<23)|(1u<<27)|(1u<<19)))) {
+        console_printf("rtl8188cu-identity: unsupported sys_cfg=%x\n",(uint64_t)sys_cfg);
+        return "silicon";
+    }
+    if(!rtl8188cu_read(d,RTL8188CU_BOOT_SOURCE,1,&boot))return "boot-source";
+    if(!rtl8188cu_read(d,RTL8188CU_MCU_STATUS,1,&mcu))return "mcu-status";
+    if(!wifi_hub_check_port(d,hub))return "port-after";
+    console_printf("rtl8188cu-identity: slot=%u parent=%u port=%u sys_cfg=%x boot=%x mcu_status=%x\n",
+        (uint64_t)d->slot_id,(uint64_t)hub->slot_id,(uint64_t)d->hub_port_id,
+        (uint64_t)sys_cfg,(uint64_t)boot,(uint64_t)mcu);
+    return NULL;
+}
+
+bool xhci_rtl8188cu_capture_identity(void) {
+    struct xhci_device *target=NULL;
+    for(unsigned i=0;i<XHCI_MAX_DEVICES;i++) {
+        struct xhci_device *d=&xhci.devices[i];
+        if(!d->present || d->removed || d->slot_disabled ||
+           d->vendor_id!=0x0bda || d->product_id!=0x8176)continue;
+        if(target) {
+            console_write("rtl8188cu-probe: result=ambiguous\n");
+            return false;
+        }
+        target=d;
+    }
+    const char *failure="absent";
+    if(target) {
+        uint64_t flags=event_irq_save();
+        struct xhci_device *hub=device_by_slot(target->parent_slot_id);
+        failure="admission";
+        if(hub && hub->vendor_id==0x05e3 && hub->product_id==0x0608 && hub->hub_ports==4 &&
+           target->hub_port_id==1 && target->device_bcd==0x0200 && target->configuration_count==1 &&
+           target->ep0_max_packet==64 && target->descriptor_buffer && target->descriptor_buffer_phys &&
+           !target->configured && !target->control_failed && !target->control_pending &&
+           !target->ep0_quarantined && !target->rtl8188cu_probe_attempted && !hub->control_pending &&
+           !xhci.sync_users && wifi_hub_route_present(target)) {
+            target->rtl8188cu_probe_attempted=true;
+            failure=rtl8188cu_probe(target,hub);
+            target->rtl8188cu_identified=!failure;
+        }
+        event_irq_restore(flags);
+    }
+    console_printf("rtl8188cu-probe: result=%s register_writes=0 firmware=0 rf=0\n",
+        failure?failure:"identified");
+    return !failure;
+}
+
+static const char *rtl8822bu_probe(struct xhci_device *d,struct xhci_device *hub) {
+    /* The A6150's captured high-speed, configuration 1, interface 0 descriptor. */
+    static const uint8_t configuration[]={
+        9,USB_DESC_CONFIGURATION,53,0,1,1,0,0x80,250,
+        9,USB_DESC_INTERFACE,0,0,5,0xff,0xff,0xff,2,
+        7,USB_DESC_ENDPOINT,0x84,2,0,2,0,
+        7,USB_DESC_ENDPOINT,0x05,2,0,2,0,
+        7,USB_DESC_ENDPOINT,0x06,2,0,2,0,
+        7,USB_DESC_ENDPOINT,0x87,3,64,0,3,
+        7,USB_DESC_ENDPOINT,0x08,2,0,2,0,
+    };
+    if(!wifi_hub_check_port(d,hub))return "port";
+    zero_bytes(d->descriptor_buffer,sizeof configuration);
+    if(!get_descriptor(d,USB_DESC_CONFIGURATION,0,0,sizeof configuration) ||
+       !bytes_equal(d->descriptor_buffer,configuration,sizeof configuration))return "descriptor";
+    if(!set_configuration(d,1))return "configuration";
+
+    /* One read from the always-on identity register. The Linux driver
+     * follows these reads with a vendor write during regular operation. */
+    const struct usb_setup_packet setup={.request_type=0xc0,.request=5,.value=0xf0,.length=4};
+    int actual;
+    if(!control_transfer_internal(d,&setup,d->descriptor_buffer_phys,4,true,&actual) || actual!=4)
+        return "sys-cfg1";
+    uint32_t sys_cfg1=0;
+    for(unsigned i=0;i<4;i++)sys_cfg1|=(uint32_t)d->descriptor_buffer[i]<<(8*i);
+    unsigned cut=(sys_cfg1>>12)&15,chains=(sys_cfg1&(1u<<27))?2:1;
+    if(!wifi_hub_check_port(d,hub))return "port-after";
+    console_printf("rtl8822bu-identity: slot=%u parent=%u port=%u sys_cfg1=%x cut=%u rf_chains=%u\n",
+        (uint64_t)d->slot_id,(uint64_t)hub->slot_id,(uint64_t)d->hub_port_id,
+        (uint64_t)sys_cfg1,(uint64_t)cut,(uint64_t)chains);
+    return (sys_cfg1&(1u<<23)) || cut!=3 || chains!=2?"silicon":NULL;
+}
+
+static const char *rtl8822bu_identify(struct xhci_device *d,struct xhci_device *hub) {
+    if(!hub || hub->vendor_id!=0x05e3 || hub->product_id!=0x0608 || hub->hub_ports!=4 ||
+       d->vendor_id!=0x0846 || d->product_id!=0x9055 ||
+       d->hub_port_id!=4 || d->device_bcd!=0x0210 || d->configuration_count!=1 ||
+       d->ep0_max_packet!=64 || !d->descriptor_buffer || !d->descriptor_buffer_phys ||
+       d->configured || d->control_failed || d->control_pending || d->ep0_quarantined ||
+       d->rtl8822bu_probe_attempted || hub->control_pending ||
+       xhci.sync_users || strict_control.device || !wifi_hub_route_present(d))return "admission";
+    d->rtl8822bu_probe_attempted=true;
+    const char *failure=rtl8822bu_probe(d,hub);
+    d->rtl8822bu_identified=!failure;
+    return failure;
+}
+
+bool xhci_rtl8822bu_capture_identity(void) {
+    const char *failure="absent";
+    struct xhci_device *target=NULL;
+    uint64_t flags=event_irq_save();
+    for(unsigned i=0;i<XHCI_MAX_DEVICES;i++) {
+        struct xhci_device *d=&xhci.devices[i];
+        if(!d->present || d->removed || d->slot_disabled ||
+           d->vendor_id!=0x0846 || d->product_id!=0x9055)continue;
+        if(target){failure="ambiguous";target=NULL;break;}
+        target=d;
+    }
+    if(target)failure=rtl8822bu_identify(target,device_by_slot(target->parent_slot_id));
+    event_irq_restore(flags);
+    console_printf("rtl8822bu-probe: result=%s register_writes=0 firmware=0 rf=0\n",
+        failure?failure:"identified");
+    return !failure;
+}
+
+#define RTL8188CU_IMAGE_SIZE 16126u
+#define RTL8188CU_HEADER_SIZE 32u
+#define RTL8188CU_PAGE_SIZE 4096u
+#define RTL8188CU_BLOCK_SIZE 64u
+#define RTL8188CU_WINDOW 0x1000u
+enum rtl8188cu_firmware_bits {
+    RTL8188CU_DL_ENABLE=1u,RTL8188CU_DL_READY=2u,RTL8188CU_CHECKSUM=4u,
+    RTL8188CU_INT_READY=0x40u,RTL8188CU_RAM_SELECTED=0x80u,
+    RTL8188CU_CPU_ENABLE=1u<<10,RTL8188CU_AUTOLOAD=1u<<1,RTL8188CU_MAC_ON=1u<<8,
+    RTL8188CU_TX_DMA_ENABLE=(1u<<0)|(1u<<2),
+    RTL8188CU_TX_ENABLE=RTL8188CU_TX_DMA_ENABLE|(1u<<6),RTL8188CU_RF_ENABLE=7u,
+};
+
+static bool rtl8188cu_image_matches(const uint8_t *image,uint64_t size) {
+    static const uint8_t expected[]={
+        0xc0,0x83,0xf2,0xdb,0x36,0xef,0x33,0xd0,0xff,0xff,0xc9,0x79,0xab,0xa1,0xd4,0x0f,
+        0x55,0xfa,0x9d,0xc3,0x8d,0xce,0x50,0xf2,0x6e,0x01,0x08,0xa2,0x1c,0x08,0x02,0x86,
+    };
+    if(!image || size!=RTL8188CU_IMAGE_SIZE)return false;
+    uint8_t digest[sizeof expected];
+    sha256_digest(image,size,digest);
+    for(unsigned i=0;i<sizeof digest;i++)if(digest[i]!=expected[i])return false;
+    return true;
+}
+
+static bool rtl8188cu_write(struct xhci_device *d,uint16_t reg,const uint8_t *data,uint16_t length) {
+    if(!length || length>RTL8188CU_BLOCK_SIZE || d->control_pending || d->ep0_quarantined)return false;
+    const struct usb_setup_packet setup={.request_type=0x40,.request=5,.value=reg,.length=length};
+    for(unsigned i=0;i<length;i++)d->descriptor_buffer[i]=data[i];
+    int actual;
+    return control_transfer_internal(d,&setup,d->descriptor_buffer_phys,length,false,&actual) && actual==length;
+}
+
+static bool rtl8188cu_write_value(struct xhci_device *d,uint16_t reg,uint16_t length,uint32_t value) {
+    uint8_t data[4];
+    for(unsigned i=0;i<length;i++)data[i]=(uint8_t)(value>>(8*i));
+    return rtl8188cu_write(d,reg,data,length);
+}
+
+static bool rtl8188cu_update(struct xhci_device *d,uint16_t reg,uint16_t length,uint32_t clear,uint32_t set) {
+    uint32_t value;
+    return rtl8188cu_read(d,reg,length,&value) && rtl8188cu_write_value(d,reg,length,(value&~clear)|set);
+}
+
+static bool rtl8188cu_poll(struct xhci_device *d,uint16_t reg,uint16_t length,uint32_t mask,
+                          uint32_t expected,unsigned attempts,uint32_t *last) {
+    const uint64_t start=timer_monotonic_us();
+    for(unsigned i=0;i<attempts;i++) {
+        if(timer_monotonic_us()-start>=500000)return false;
+        if(!rtl8188cu_read(d,reg,length,last))return false;
+        if((*last&mask)==expected)return true;
+        if(!timer_delay_us(1000))return false;
+    }
+    return false;
+}
+
+static bool rtl8188cu_power_sample(struct xhci_device *d,enum rtl8188cu_power_phase phase) {
+    uint32_t iso,aps;
+    if(!rtl8188cu_read(d,RTL8188CU_ISOLATION,2,&iso) || !rtl8188cu_read(d,RTL8188CU_POWER,2,&aps))
+        return false;
+    d->rtl8188cu_power_samples[phase]=(iso<<16)|aps;
+    d->rtl8188cu_power_valid|=1u<<phase;
+    return true;
+}
+
+static void rtl8188cu_power_log(const struct xhci_device *d,const char *stage) {
+    if(!d || !d->rtl8188cu_power_valid)return;
+    console_printf("rtl8188cu-power-chain: %s %u",stage,(uint64_t)d->rtl8188cu_power_valid);
+    for(unsigned i=0;i<RTL8188CU_POWER_PHASE_COUNT;i++) {
+        if(d->rtl8188cu_power_valid&(1u<<i))
+            console_printf(" %x",((uint64_t)i<<32)|d->rtl8188cu_power_samples[i]);
+    }
+    console_write("\n");
+}
+
+static bool rtl8188cu_clear_cold_isolation_byte(struct xhci_device *d) {
+    /* The cold CU Linux trace writes a zero byte to SYS_ISO_CTRL before
+     * MAC auto-on. Match that access and verify the retained high byte. */
+    uint32_t iso=d->rtl8188cu_power_samples[RTL8188CU_POWER_BEFORE_REGULATOR]>>16;
+    if(iso!=0x82f8 && iso!=0x8200)return false;
+    return (iso==0x8200 || rtl8188cu_write_value(d,RTL8188CU_ISOLATION,1,0)) &&
+        rtl8188cu_power_sample(d,RTL8188CU_POWER_AFTER_ISO_CLEAR) &&
+        (d->rtl8188cu_power_samples[RTL8188CU_POWER_AFTER_ISO_CLEAR]>>16)==0x8200;
+}
+
+/* Bring up only digital power. Leave RF isolation, radio, and TX gates off. */
+static bool rtl8188cu_digital_power(struct xhci_device *d) {
+    uint32_t value;
+    if(!rtl8188cu_poll(d,RTL8188CU_POWER,1,RTL8188CU_AUTOLOAD,RTL8188CU_AUTOLOAD,32,&value) ||
+       !rtl8188cu_power_sample(d,RTL8188CU_POWER_BEFORE_REGULATOR) ||
+       !rtl8188cu_clear_cold_isolation_byte(d) ||
+       !rtl8188cu_write_value(d,RTL8188CU_REG_CONTROL,1,0) ||
+       !rtl8188cu_write_value(d,RTL8188CU_SWITCH_REGULATOR,1,0x2b) ||
+       !timer_delay_us(100) || !rtl8188cu_read(d,RTL8188CU_LDO,1,&value))return false;
+    if(!(value&1) && (!rtl8188cu_write_value(d,RTL8188CU_LDO,1,value|1) ||
+       !timer_delay_us(100) || !rtl8188cu_update(d,RTL8188CU_ISOLATION,1,1,0)))return false;
+    return rtl8188cu_power_sample(d,RTL8188CU_POWER_BEFORE_AUTO_ON) &&
+        rtl8188cu_update(d,RTL8188CU_POWER,2,0,RTL8188CU_MAC_ON) &&
+        rtl8188cu_poll(d,RTL8188CU_POWER,2,RTL8188CU_MAC_ON,0,64,&value) &&
+        rtl8188cu_power_sample(d,RTL8188CU_POWER_AFTER_AUTO_ON);
+}
+
+static bool rtl8188cu_rf_off(struct xhci_device *d) {
+    uint32_t rf;
+    return rtl8188cu_read(d,RTL8188CU_RF_CONTROL,1,&rf) && !(rf&RTL8188CU_RF_ENABLE);
+}
+
+static bool rtl8188cu_radio_parked(struct xhci_device *d) {
+    uint32_t mac;
+    return rtl8188cu_rf_off(d) && rtl8188cu_read(d,RTL8188CU_MAC_CONTROL,1,&mac) && !(mac&RTL8188CU_TX_ENABLE);
+}
+
+static bool rtl8188cu_setup_read(struct xhci_device *d,const char *step,uint16_t reg,
+                               uint16_t length,uint32_t *value) {
+    bool ok=rtl8188cu_read(d,reg,length,value);
+    console_printf("rtl8188cu-fw-setup: step=%s direction=read reg=%x width=%u ok=%u value=%x\n",
+        step,(uint64_t)reg,(uint64_t)length,(uint64_t)ok,ok?(uint64_t)*value:0);
+    return ok;
+}
+
+static bool rtl8188cu_setup_write(struct xhci_device *d,const char *step,uint16_t reg,
+                                uint16_t length,uint32_t value) {
+    bool ok=rtl8188cu_write_value(d,reg,length,value);
+    console_printf("rtl8188cu-fw-setup: step=%s direction=write reg=%x width=%u ok=%u value=%x\n",
+        step,(uint64_t)reg,(uint64_t)length,(uint64_t)ok,(uint64_t)value);
+    return ok;
+}
+
+static bool rtl8188cu_select_page(struct xhci_device *d,unsigned page) {
+    uint32_t value,check;
+    return rtl8188cu_setup_read(d,"page-before",RTL8188CU_MCU_PAGE,1,&value) &&
+        rtl8188cu_setup_write(d,"page-write",RTL8188CU_MCU_PAGE,1,(value&~7u)|page) &&
+        rtl8188cu_setup_read(d,"page-readback",RTL8188CU_MCU_PAGE,1,&check) && (check&7)==page;
+}
+
+static const char *rtl_cu_prepare_passive_start(struct xhci_device *d,struct xhci_device *hub);
+static bool rtl_cu_rx_held(struct xhci_device *d);
+static void rtl_cu_park(struct xhci_device *d,struct xhci_device *hub);
+
+static const char *rtl8188cu_upload(struct xhci_device *d,struct xhci_device *hub,
+                                  const uint8_t *image,unsigned *bytes,uint32_t *status,
+                                  bool *download_touched,bool passive) {
+    const unsigned body=RTL8188CU_IMAGE_SIZE-RTL8188CU_HEADER_SIZE;
+    if(!wifi_hub_check_port(d,hub))return "port";
+    uint32_t sys_cfg,boot;
+    if(!rtl8188cu_read(d,RTL8188CU_SYS_CFG,4,&sys_cfg) || (sys_cfg&~3u)!=0x04400734 ||
+       !rtl8188cu_read(d,RTL8188CU_BOOT_SOURCE,1,&boot) || (boot&0x30)!=0x20 ||
+       !rtl8188cu_read(d,RTL8188CU_MCU_STATUS,1,status) ||
+       (*status&(RTL8188CU_DL_READY|RTL8188CU_INT_READY|RTL8188CU_RAM_SELECTED)))return "cold-state";
+    if(!rtl8188cu_digital_power(d))return "power";
+    if(!rtl8188cu_radio_parked(d))return "rf-baseline";
+    if(passive) {
+        const char *failure=rtl_cu_prepare_passive_start(d,hub);
+        if(failure)return failure;
+    }
+    if(!rtl8188cu_update(d,RTL8188CU_SYS_FUNC,2,0,RTL8188CU_CPU_ENABLE))return "cpu-enable";
+    const uint32_t running=RTL8188CU_DL_READY|RTL8188CU_INT_READY|RTL8188CU_RAM_SELECTED;
+    if(!rtl8188cu_setup_read(d,"enable-before",RTL8188CU_MCU_STATUS,4,status) ||
+       (*status&running))return "download-arm";
+    *download_touched=true;
+    /* This CU follows the captured Linux dword enable and byte page select.
+     * The pre-upload checksum bit is not a readiness or freshness test. */
+    if(!rtl8188cu_setup_write(d,"enable-write",RTL8188CU_MCU_STATUS,4,*status|RTL8188CU_DL_ENABLE) ||
+       !rtl8188cu_setup_read(d,"enable-readback",RTL8188CU_MCU_STATUS,4,status) ||
+       (*status&(RTL8188CU_DL_ENABLE|running))!=RTL8188CU_DL_ENABLE)return "download-arm";
+    console_write("rtl8188cu-firmware-progress: digital ready; loading four MCU pages\n");
+    uint64_t start=timer_monotonic_us();
+    while(*bytes<body) {
+        unsigned offset=*bytes%RTL8188CU_PAGE_SIZE;
+        if(!offset && (!wifi_hub_check_port(d,hub) ||
+           !rtl8188cu_select_page(d,*bytes/RTL8188CU_PAGE_SIZE)))return "page";
+        unsigned remaining=body-*bytes;
+        unsigned n=remaining>=RTL8188CU_BLOCK_SIZE?RTL8188CU_BLOCK_SIZE:remaining>=8?8:1;
+        if(passive && !*bytes)d->rtl8188cu_download_started_us=timer_monotonic_us();
+        if(timer_monotonic_us()-start>=3000000 ||
+           !rtl8188cu_write(d,RTL8188CU_WINDOW+offset,image+RTL8188CU_HEADER_SIZE+*bytes,n))return "image-write";
+        *bytes+=n;
+    }
+    if(!wifi_hub_check_port(d,hub))return "port-before-start";
+    if(!rtl8188cu_setup_read(d,"disable-before",RTL8188CU_MCU_STATUS,4,status) ||
+       !rtl8188cu_setup_write(d,"disable-write",RTL8188CU_MCU_STATUS,4,*status&~RTL8188CU_DL_ENABLE))
+        return "download-disable";
+    bool checksum=rtl8188cu_poll(d,RTL8188CU_MCU_STATUS,4,RTL8188CU_CHECKSUM|RTL8188CU_DL_ENABLE,
+                                RTL8188CU_CHECKSUM,96,status);
+    console_printf("rtl8188cu-fw-setup: step=checksum-after-upload ok=%u value=%x\n",
+        (uint64_t)checksum,(uint64_t)*status);
+    if(!checksum)
+        return "checksum";
+    /* The Linux CU path hands execution to the MCU with the ready write
+     * alone. Require a transition from a non-running state after upload. */
+    if((*status&running) || !rtl8188cu_setup_write(d,"ready-write",RTL8188CU_MCU_STATUS,4,
+        *status|RTL8188CU_DL_READY))return "start";
+    if(!rtl8188cu_poll(d,RTL8188CU_MCU_STATUS,4,running|RTL8188CU_DL_ENABLE,running,192,status))return "ready";
+    if(!wifi_hub_check_port(d,hub) ||
+       (passive?(!rtl8188cu_rf_off(d) || !rtl_cu_rx_held(d)):!rtl8188cu_radio_parked(d)))return "final-gates";
+    if(!rtl8188cu_power_sample(d,RTL8188CU_POWER_FIRMWARE_READY))return "power-sample";
+    return NULL;
+}
+
+static bool rtl8188cu_capture_firmware(const uint8_t *image,uint64_t size,bool passive) {
+    struct xhci_device *d=NULL;
+    for(unsigned i=0;i<XHCI_MAX_DEVICES;i++)
+        if(xhci.devices[i].rtl8188cu_identified){d=&xhci.devices[i];break;}
+    const char *failure="identity";
+    unsigned bytes=0;
+    uint32_t status=0;
+    bool touched=false,disabled=false;
+    if(d) {
+        uint64_t flags=event_irq_save();
+        struct xhci_device *hub=device_by_slot(d->parent_slot_id);
+        failure="admission";
+        bool hub_pending=hub && hub->hub_status_pending;
+        bool path=wifi_hub_path_present(d),clock=timer_reference_ready();
+        bool admitted=hub && !d->control_pending && !d->control_failed && !d->ep0_quarantined &&
+           !d->rtl8188cu_firmware_attempted && !xhci.sync_users && !strict_control.device &&
+           path && clock && rtl8188cu_hub_idle(d,hub);
+        if(hub_pending || !admitted)
+            console_printf("rtl8188cu-firmware-admission: admitted=%u path=%u clock=%u hub_status_pending=%u hub_control_pending=%u child_control_pending=%u child_control_failed=%u attempted=%u sync=%u strict=%u\n",
+                (uint64_t)admitted,(uint64_t)path,(uint64_t)clock,(uint64_t)hub_pending,
+                (uint64_t)(hub && hub->control_pending),(uint64_t)d->control_pending,
+                (uint64_t)d->control_failed,(uint64_t)d->rtl8188cu_firmware_attempted,
+                xhci.sync_users,(uint64_t)(strict_control.device!=NULL));
+        if(admitted) {
+            d->rtl8188cu_firmware_attempted=true;
+            failure="image";
+            if(rtl8188cu_image_matches(image,size)) {
+                d->rtl8188cu_firmware_active=true;
+                failure=rtl8188cu_upload(d,hub,image,&bytes,&status,&touched,passive);
+                if(failure && touched && !d->ep0_quarantined && !d->control_failed && !d->control_pending &&
+                   wifi_hub_check_port(d,hub)) {
+                    uint32_t check;
+                    const uint32_t clear=RTL8188CU_DL_ENABLE|RTL8188CU_DL_READY;
+                    disabled=rtl8188cu_setup_read(d,"cleanup-before",RTL8188CU_MCU_STATUS,4,&check) &&
+                        rtl8188cu_setup_write(d,"cleanup-write",RTL8188CU_MCU_STATUS,4,check&~clear) &&
+                        rtl8188cu_setup_read(d,"cleanup-readback",RTL8188CU_MCU_STATUS,4,&check) &&
+                        !(check&clear);
+                }
+                if(failure && passive)rtl_cu_park(d,hub);
+                d->rtl8188cu_firmware_active=false;
+                d->rtl8188cu_firmware_ready=!failure;
+            }
+        }
+        event_irq_restore(flags);
+    }
+    console_printf("rtl8188cu-firmware: result=%s bytes=%u status=%x download_touched=%u cleanup_disabled=%u ep0_quarantined=%u\n",
+        failure?failure:"ready",(uint64_t)bytes,(uint64_t)status,(uint64_t)touched,(uint64_t)disabled,
+        (uint64_t)(d && d->ep0_quarantined));
+    rtl8188cu_power_log(d,"firmware");
+    return !failure;
+}
+
+bool xhci_rtl8188cu_capture_firmware(const uint8_t *image,uint64_t size) {
+    return rtl8188cu_capture_firmware(image,size,false);
+}
+
+#include "xhci_rtl8188cu_passive.inc"
+static struct xhci_device *allocate_device_record(void);
+static bool read_device_descriptors(struct xhci_device *,uint16_t *);
+static bool reset_connected_hub_port(struct xhci_device *,uint8_t,uint32_t,uint32_t *,uint64_t);
+static uint8_t hub_status_speed(uint32_t);
+#include "xhci_rtl8822bu_firmware.inc"
+
 static void hub_status_event(struct xhci_device *d,const struct xhci_trb *event) {
+    if(event->control&4)return;
     int result=control_event_result(d,event);
     if(!result)return;
     d->hub_status_pending=d->control_pending=false;
@@ -3199,6 +3709,9 @@ static void dispatch_transfer_event(const struct xhci_trb *event) {
     xhci.last_slot_id = slot;
     if (dispatch_strict_control(event)) return;
     struct xhci_device *device = device_by_slot(slot);
+    if(bu_rx_event(device,dci,pointer,completion,remaining,(event->control&4)!=0))return;
+    if(rtl8188cu_passive_event(device,dci,pointer,completion,remaining,(event->control&4)!=0))return;
+    if(rtl_cu_station_event(device,dci,pointer,completion,remaining,(event->control&4)!=0))return;
     if(wifi_stream5_event(device,event)) return;
     if(wifi_nop5_event(device,event)) return;
     if(wifi_wpa5_event(device,event)) return;
@@ -3407,24 +3920,14 @@ static bool clear_hub_port_changes(struct xhci_device *hub, uint8_t port, uint32
     return true;
 }
 
-static bool reset_hub_port(struct xhci_device *hub, uint8_t port, uint32_t *status_out) {
-    uint32_t status = 0;
-    if (!hub_set_port_feature(hub, port, USB_FEATURE_PORT_POWER)) {
-        return false;
-    }
-    xhci.hub_ports_powered++;
-    for (uint64_t i = 0; i < 250000; i++) {
-        __asm__ volatile ("pause");
-    }
-    if (!hub_get_port_status(hub, port, &status) ||
-        (status & USB_HUB_PORT_CONNECTION) == 0) {
-        return false;
-    }
+static bool reset_connected_hub_port(struct xhci_device *hub,uint8_t port,
+                                     uint32_t status,uint32_t *status_out,uint64_t deadline) {
     if(!clear_hub_port_changes(hub,port,status))return false;
     if (!hub_set_port_feature(hub, port, USB_FEATURE_PORT_RESET)) {
         return false;
     }
     for (uint64_t i = 0; i < XHCI_RESET_TIMEOUT; i++) {
+        if(deadline && (i>=512 || timer_monotonic_us()>=deadline))return false;
         if (!hub_get_port_status(hub, port, &status)) {
             return false;
         }
@@ -3440,6 +3943,15 @@ static bool reset_hub_port(struct xhci_device *hub, uint8_t port, uint32_t *stat
     xhci.hub_ports_reset++;
     *status_out = status;
     return (status & USB_HUB_PORT_ENABLE) != 0;
+}
+
+static bool reset_hub_port(struct xhci_device *hub, uint8_t port, uint32_t *status_out) {
+    if(!hub_set_port_feature(hub,port,USB_FEATURE_PORT_POWER))return false;
+    xhci.hub_ports_powered++;
+    for(uint64_t i=0;i<250000;i++)__asm__ volatile("pause");
+    uint32_t status=0;
+    return hub_get_port_status(hub,port,&status) && (status&USB_HUB_PORT_CONNECTION) &&
+        reset_connected_hub_port(hub,port,status,status_out,0);
 }
 
 static bool enumerate_device(struct xhci_device *device);
@@ -4398,6 +4910,9 @@ void xhci_print_status(void) {
                 (uint64_t)device->slot_id, device->wifi_probe_ok ? "read" : "failed",
                 (uint64_t)device->wifi_identity.asic, (uint64_t)device->wifi_identity.mac,
                 (uint64_t)device->ep0_quarantined);
+            if(device->parent_slot_id)console_printf("xhci-wifi-hub: slot=%u parent=%u port=%u status=%x admitted=%u\n",
+                (uint64_t)device->slot_id,(uint64_t)device->parent_slot_id,(uint64_t)device->hub_port_id,
+                (uint64_t)device->hub_port_status,(uint64_t)wifi_hub_path_present(device));
         }
         if(device->network) {
             const struct xhci_network *n=device->network;
@@ -4500,6 +5015,12 @@ int64_t xhci_device_snapshot(uint64_t index,struct srv_device_info *out) {
         if(d->hub_ports) bound|=SRV_DEVICE_HUB;
         if(d->network && d->network->ready) bound|=SRV_DEVICE_NETWORK;
         if(wifi_desktop5_driver_bound(d)) bound|=SRV_DEVICE_WIFI;
+#if BU_DESKTOP_SUPPORT
+        if(bu_desktop_driver_bound(d)) bound|=SRV_DEVICE_WIFI;
+#endif
+#if RTL_CU_DESKTOP_SUPPORT
+        if(rtl_cu_desktop_driver_bound(d)) bound|=SRV_DEVICE_WIFI;
+#endif
         if(d->ep0_quarantined || d->removed || d->control_failed || d->interrupt_failed || d->storage.failed || d->bulk_failed || (d->network && d->network->failed)) bound|=SRV_DEVICE_FAILED;
         *out=(struct srv_device_info){.version=SRV_DEVICE_VERSION,.size=sizeof(*out),.bus_kind=SRV_DEVICE_USB,
             .index=i,.vendor_id=d->vendor_id,.product_id=d->product_id,.revision=d->device_bcd,

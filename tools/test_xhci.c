@@ -26,6 +26,7 @@ static bool cal5_drain_test_delay(unsigned);
 static bool cal5_drain_test_command(const struct xhci_trb *,unsigned,uint64_t *);
 #endif
 static void xhci_test_control_publish(struct xhci_device *, uint64_t, bool);
+#define SRVROS_RTL8822BU_STATION_TEST
 #include "../kernel/src/drivers/xhci.c"
 
 static struct xhci_device *receive_test_device;
@@ -169,7 +170,9 @@ static struct xhci_device *recovery_device;
 static unsigned recovery_fault, recovery_calls;
 static bool recovery_integrated, recovery_delay_ok=true;
 static uint64_t rf_wait_expected_delay;
-bool timer_delay_us(uint64_t us) { if(tune_test_device)return tune_test_delay(us);if(mac_cycle_model)return xhci_test_mac_delay(us);assert(us==(rf_wait_expected_delay?rf_wait_expected_delay:10000)); return recovery_delay_ok; }
+static bool rtl_test_clock;
+static bool (*rtl_test_delay)(uint64_t);
+bool timer_delay_us(uint64_t us) { if(rtl_test_clock){if(rtl_test_delay)return rtl_test_delay(us);assert(us==100 || us==1000);return true;}if(tune_test_device)return tune_test_delay(us);if(mac_cycle_model)return xhci_test_mac_delay(us);assert(us==(rf_wait_expected_delay?rf_wait_expected_delay:10000)); return recovery_delay_ok; }
 
 static void xhci_test_write32(uint64_t offset, uint32_t value) {
     if(native_boundary_mmio_hook)native_boundary_mmio_hook(offset,value);
@@ -318,21 +321,55 @@ static void xhci_test_write32(uint64_t offset, uint32_t value) {
 
 /* Removal admission must return before any provider registration/allocation. */
 void *kcalloc(size_t count,size_t size) { (void)count;(void)size;abort(); }
-bool net_device_register(const struct net_device_ops *ops) { (void)ops;abort(); }
+#ifdef SRVROS_RTL8188CU_IP_TEST
+static bool rtl_test_register(const struct net_device_ops *);
+static bool rtl_test_retire(const struct net_device_ops *);
+static void rtl_test_ethernet(const uint8_t *,uint16_t);
+#else
+/* Legacy controller-only tests never open the protected IP profile. */
+__attribute__((weak)) bool net_device_registry_empty(void) { abort(); }
+__attribute__((weak)) bool net_init_bounded_probe(void) { abort(); }
+__attribute__((weak)) bool net_bounded_probe_init(struct net_bounded_probe *p,const struct net_bounded_probe_io *io,
+    uint64_t epoch,uint64_t deadline) { (void)p;(void)io;(void)epoch;(void)deadline;abort(); }
+__attribute__((weak)) bool net_bounded_probe_finish(struct net_bounded_probe *p) { (void)p;abort(); }
+__attribute__((weak)) int64_t net_dhcp_request_bounded(struct net_bounded_probe *p) { (void)p;abort(); }
+__attribute__((weak)) int64_t net_dns_resolve_bounded(struct net_bounded_probe *p,const char *name,uint32_t *ip) {
+    (void)p;(void)name;(void)ip;abort();
+}
+__attribute__((weak)) int64_t net_http_status_bounded(struct net_bounded_probe *p,uint32_t ip) { (void)p;(void)ip;abort(); }
+#endif
+bool net_device_register(const struct net_device_ops *ops) {
+#ifdef SRVROS_RTL8188CU_IP_TEST
+    return rtl_test_register(ops);
+#else
+    (void)ops;abort();
+#endif
+}
 bool net_device_select(void){abort();}
 const char *net_device_name(void){abort();}
 #ifndef SRVROS_XHCI_STACK5_TEST
 const uint8_t *net_device_mac(void){abort();}
 #endif
 bool net_device_send(const uint8_t *frame,uint16_t length){(void)frame;(void)length;abort();}
-void net_handle_ethernet_frame(const uint8_t *frame,uint16_t length) { (void)frame;(void)length;abort(); }
+void net_handle_ethernet_frame(const uint8_t *frame,uint16_t length) {
+#ifdef SRVROS_RTL8188CU_IP_TEST
+    rtl_test_ethernet(frame,length);
+#else
+    (void)frame;(void)length;abort();
+#endif
+}
 bool usb_storage_attach(struct usb_storage *s,void *context,usb_bulk_fn bulk,bool writable) {
     (void)s;(void)context;(void)bulk;(void)writable;abort();
 }
 bool usb_storage_retire(struct usb_storage *s) {if(!storage_retire_ready || s->busy || s->diagnostic_users)return false;s->failed=s->retired=true;return true;}
 uint16_t pci_read_config16(const struct pci_device *p,uint8_t offset) {assert(p==&reclaim_pci && offset==4);return pci_command;}
 void pci_write_config16(const struct pci_device *p,uint8_t offset,uint16_t value) {assert(p==&reclaim_pci && offset==4);if(!reject_bus_master)pci_command=value;}
-bool net_device_retire(const struct net_device_ops *ops) { assert(ops && ops->send && ops->context);retire_calls++;return retire_ready; }
+bool net_device_retire(const struct net_device_ops *ops) {
+#ifdef SRVROS_RTL8188CU_IP_TEST
+    if(ops==&rtl_ip.ops || ops==&bu_ip.ops)return rtl_test_retire(ops);
+#endif
+    assert(ops && ops->send && ops->context);retire_calls++;return retire_ready;
+}
 uint64_t vmm_current_address_space(void) { return test_space; }
 uint64_t vmm_kernel_address_space(void) { return 1; }
 void console_write(const char *s) { if(batch_trace)fputs(s,stdout); }
@@ -747,7 +784,7 @@ bool scheduler_io_begin(void) {
     return test_io_active=true;
 }
 void scheduler_io_end(void) { assert(test_io_gate_allowed && test_io_active);test_io_active=false; }
-bool timer_reference_ready(void) { return false; }
+bool timer_reference_ready(void) { return rtl_test_clock; }
 void scheduler_wake_all(struct scheduler_wait_queue *q) { (void)q;bulk_wakes++; }
 bool scheduler_io_wait_timeout(struct scheduler_wait_queue *q,
     scheduler_wait_condition_fn ready,void *arg,uint64_t deadline) {
@@ -7249,6 +7286,1603 @@ static void test_hub_changes(void) {
     assert(!reset_hub_port(hub,1,&status) && hub->control_failed && hub->control_completion==6 && !xhci.hub_ports_reset);
     puts("xhci-hub-change: PASS asynchronous poll, missed disconnect, descendant/sibling isolation, short/timeout quarantine and stuck reset refusal");
 }
+
+static void test_wifi_hub_path(void) {
+    struct xhci_device *hub=control_fixture();
+    hub->addressed=true;hub->speed=3;hub->hub_ports=4;hub->hub_poll_port=2;
+    struct xhci_device *wifi=&xhci.devices[1],*sibling=&xhci.devices[2];
+    *wifi=(struct xhci_device){.present=true,.addressed=true,.slot_id=2,.port_id=1,
+        .speed=3,.parent_slot_id=1,.hub_port_id=2,.route_string=2,.wifi_probe_ok=true};
+    *sibling=(struct xhci_device){.present=true,.addressed=true,.slot_id=3,.port_id=1,
+        .speed=3,.parent_slot_id=1,.hub_port_id=4,.route_string=4};
+    wifi->firmware.configured=wifi->firmware.ready=true;
+    wifi->firmware.mcu.configured=wifi->firmware.mcu.rx.configured=true;
+    wifi->firmware.mcu.scan_batch_mode=wifi->firmware.mcu.scan.batch.complete=true;
+    assert(!wifi_scan_service_present(wifi));
+    control_model=hub;hub_model_status=0x503;test_time=100;test_time_step=0;
+    service_hub_changes();
+    struct xhci_trb event;assert(poll_event(&event));dispatch_transfer_event(&event);
+    assert(wifi_scan_service_present(wifi) && !wifi_hub_path_present(sibling));
+    wifi_desktop5.device=wifi;assert(wifi_desktop5_present(&wifi_desktop5));
+    wifi->route_string=4;assert(!wifi_scan_service_present(wifi));wifi->route_string=2;
+    hub->ep0_quarantined=true;assert(!wifi_desktop5_present(&wifi_desktop5));hub->ep0_quarantined=false;
+    uint32_t *root=(uint32_t *)(registers+xhci.op_base+XHCI_OP_PORTS);
+    *root|=XHCI_PORTSC_CSC;assert(!wifi_scan_service_present(wifi));*root&=~XHCI_PORTSC_CSC;
+    apply_hub_port_status(hub,4,0x100);
+    assert(sibling->removed && wifi_scan_service_present(wifi));
+    apply_hub_port_status(hub,2,0x10503); /* Old leaf cannot survive a latched reconnect. */
+    assert(wifi->removed && !wifi_desktop5_present(&wifi_desktop5) && !hub->removed);
+    apply_hub_port_status(hub,2,0x503);assert(!wifi_scan_service_present(wifi));
+    wifi_desktop5.device=NULL;
+    puts("xhci-wifi-hub: PASS live port required, sibling removal isolated, lost route and latched reconnect rejected");
+}
+
+static unsigned rtl_probe_case,rtl_probe_hub_requests,rtl_probe_device_requests;
+static const uint8_t rtl_probe_config[]={
+    9,2,46,0,1,1,0,0x80,250,9,4,0,0,4,0xff,0xff,0xff,0,
+    7,5,0x81,2,0,2,0,7,5,2,2,0,2,0,7,5,3,2,0,2,0,7,5,0x84,3,64,0,1
+};
+
+static void rtl_probe_model(uint64_t offset,uint32_t value) {
+    if(value!=1 || offset<=xhci.db_base || offset>xhci.db_base+4*4)return;
+    unsigned slot=(unsigned)(offset-xhci.db_base)/4;
+    assert(slot==1 || slot==2);
+    struct xhci_device *d=&xhci.devices[slot-1];
+    bool strict=strict_control.device==d;
+    uint64_t setup_ptr=strict?strict_control.setup:d->control_td[0];
+    uint64_t status_ptr=strict?strict_control.status:d->control_td[d->control_td_count-1];
+    const struct xhci_trb *setup=(const struct xhci_trb *)(uintptr_t)setup_ptr;
+    uint32_t control=(32u<<10)|(slot<<24)|(1u<<16)|(xhci.event_cycle?1u:0u);
+    unsigned event=xhci.event_dequeue;
+    if(slot==1) {
+        assert(!strict && setup->parameter_low==0x000000a3 && setup->parameter_high==0x00040001);
+        rtl_probe_hub_requests++;
+        uint32_t status=0x503;
+        if(rtl_probe_case==5 || (rtl_probe_case==9 && rtl_probe_hub_requests==2))status|=1u<<16;
+        for(unsigned i=0;i<4;i++)d->descriptor_buffer[i]=status>>(8*i);
+    } else {
+        switch(++rtl_probe_device_requests) {
+        case 1:
+            assert(!strict && setup->parameter_low==0x02000680 && setup->parameter_high==0x002e0000);
+            memcpy(d->descriptor_buffer,rtl_probe_config,sizeof rtl_probe_config);
+            if(rtl_probe_case==6)d->descriptor_buffer[20]^=1;
+            break;
+        case 2:
+            assert(!strict && setup->parameter_low==0x00010900 && setup->parameter_high==0);
+            break;
+        case 3:
+            assert(strict && setup->parameter_low==0x00f005c0 && setup->parameter_high==0x00040000);
+            d->descriptor_buffer[0]=0x37;d->descriptor_buffer[1]=7;d->descriptor_buffer[2]=0x40;
+            d->descriptor_buffer[3]=rtl_probe_case==8?0x0c:0x04;
+            if(rtl_probe_case==7) {
+                uint64_t data_ptr=strict_control.data;
+                xhci.event_ring[event++]=(struct xhci_trb){.parameter_low=(uint32_t)data_ptr,
+                    .parameter_high=data_ptr>>32,.status=(13u<<24)|1,.control=control};
+            }
+            if(rtl_probe_case==10) {
+                xhci.event_ring[event]=(struct xhci_trb){.parameter_low=(uint32_t)setup_ptr,
+                    .parameter_high=setup_ptr>>32,.status=6u<<24,.control=control};
+                return;
+            }
+            break;
+        case 4:
+            assert(strict && setup->parameter_low==0x000a05c0 && setup->parameter_high==0x00010000);
+            d->descriptor_buffer[0]=0x20;
+            break;
+        case 5:
+            assert(strict && setup->parameter_low==0x008005c0 && setup->parameter_high==0x00010000);
+            d->descriptor_buffer[0]=0;
+            break;
+        default:assert(false);
+        }
+    }
+    xhci.event_ring[event]=(struct xhci_trb){.parameter_low=(uint32_t)status_ptr,
+        .parameter_high=status_ptr>>32,.status=1u<<24,.control=control};
+}
+
+static struct xhci_device *rtl_hub_fixture(void) {
+    struct xhci_device *hub=control_fixture();
+    hub->addressed=true;hub->speed=3;hub->hub_ports=4;hub->vendor_id=0x05e3;hub->product_id=0x0608;
+    struct xhci_device *rtl=&xhci.devices[1],*edimax=&xhci.devices[2],*netgear=&xhci.devices[3];
+    *rtl=(struct xhci_device){.present=true,.addressed=true,.slot_id=2,.port_id=1,
+        .speed=3,.parent_slot_id=1,.hub_port_id=1,.route_string=1,.vendor_id=0x0bda,
+        .product_id=0x8176,.device_bcd=0x0200,.configuration_count=1,.ep0_max_packet=64};
+    *edimax=(struct xhci_device){.present=true,.addressed=true,.slot_id=3,.port_id=1,
+        .speed=3,.parent_slot_id=1,.hub_port_id=2,.route_string=2,.vendor_id=0x7392,.product_id=0xa711};
+    *netgear=(struct xhci_device){.present=true,.addressed=true,.slot_id=4,.port_id=1,
+        .speed=3,.parent_slot_id=1,.hub_port_id=4,.route_string=4,.vendor_id=0x0846,.product_id=0x9055};
+    assert(allocate_device_runtime(rtl));
+    return rtl;
+}
+
+static void test_rtl8188cu_probe(void) {
+    static const unsigned hub_calls[]={2,0,0,0,0,1,1,1,1,2,1};
+    static const unsigned device_calls[]={5,0,0,0,0,0,1,3,3,5,3};
+    for(rtl_probe_case=0;rtl_probe_case<sizeof hub_calls/sizeof hub_calls[0];rtl_probe_case++) {
+        rtl_probe_hub_requests=rtl_probe_device_requests=0;
+        struct xhci_device *rtl=rtl_hub_fixture(), *hub=&xhci.devices[0];
+        struct xhci_device *edimax=&xhci.devices[2],*netgear=&xhci.devices[3];
+        if(rtl_probe_case==1)rtl->present=false;
+        if(rtl_probe_case==2){netgear->vendor_id=0x0bda;netgear->product_id=0x8176;}
+        if(rtl_probe_case==3)rtl->device_bcd=0x0100;
+        if(rtl_probe_case==4)rtl->route_string=2;
+        native_boundary_mmio_hook=rtl_probe_model;
+        assert(xhci_rtl8188cu_capture_identity()==(rtl_probe_case==0));
+        assert(!xhci_rtl8188cu_capture_identity());
+        assert(rtl_probe_hub_requests==hub_calls[rtl_probe_case]);
+        assert(rtl_probe_device_requests==device_calls[rtl_probe_case]);
+        assert(!hub->removed && !edimax->removed && !netgear->removed &&
+            !edimax->control_success && !netgear->control_success);
+        assert(!xhci.sync_users && !strict_control.device && !network_count);
+        assert(rtl->ep0_quarantined==(rtl_probe_case==10));
+        assert(rtl->removed==(rtl_probe_case==5 || rtl_probe_case==9));
+    }
+    native_boundary_mmio_hook=NULL;
+    puts("rtl8188cu: PASS native hub and EP0 path, three exact reads, sibling isolation and 10 refusal cases");
+}
+
+enum rtl_fw_fault {
+    RTL_FW_NORMAL,RTL_FW_BAD_IMAGE,RTL_FW_WARM,RTL_FW_POWER,RTL_FW_RADIO,
+    RTL_FW_SHORT,RTL_FW_CHECKSUM,RTL_FW_READY,RTL_FW_REPLACED,RTL_FW_CLOCK,
+    RTL_FW_ENABLE_DROPPED,RTL_FW_PAGE_DROPPED,RTL_FW_POWER_SAMPLE,
+    RTL_FW_ISO_ALREADY_CLEAR,RTL_FW_ISO_UNEXPECTED,RTL_FW_ISO_READBACK,RTL_FW_ISO_HIGH_BYTE,
+};
+static struct {
+    const uint8_t *image;
+    enum rtl_fw_fault fault;
+    unsigned bytes,blocks,ports,writes,pages,arm_writes,mac_on_writes,iso_clears;
+    uint8_t *shared_regs;
+    bool rx_drift;
+    uint8_t regs[0x101];
+} rtl_fw_model;
+
+static void rtl_firmware_completion(uint64_t pointer,unsigned slot,unsigned cc,unsigned residue) {
+    xhci.event_ring[xhci.event_dequeue]=(struct xhci_trb){
+        .parameter_low=(uint32_t)pointer,.parameter_high=pointer>>32,.status=(cc<<24)|residue,
+        .control=(32u<<10)|(slot<<24)|(1u<<16)|(xhci.event_cycle?1u:0u),
+    };
+}
+
+enum rtl8822bu_probe_case {
+    BU_OK,BU_ABSENT,BU_DUPLICATE,BU_WRONG_REV,BU_WRONG_HUB,BU_REPLACED,BU_DESCRIPTOR,
+    BU_CONFIG_FAILED,BU_SHORT,BU_STALL,BU_WRONG_CHIP,BU_REPLACED_AFTER,
+};
+static enum rtl8822bu_probe_case bu_probe_case;
+static unsigned bu_hub_reads,bu_leaf_requests;
+
+static void rtl8822bu_probe_model(uint64_t offset,uint32_t value) {
+    if(value!=1 || offset<=xhci.db_base || offset>xhci.db_base+4*4)return;
+    unsigned slot=(offset-xhci.db_base)/4;
+    assert(slot==1 || slot==4);
+    struct xhci_device *d=&xhci.devices[slot-1];
+    bool vendor=slot==4 && bu_leaf_requests==2;
+    uint64_t pointer=vendor?strict_control.status:d->control_td[d->control_td_count-1];
+    if(slot==1) {
+        const struct xhci_trb *setup=(const void *)(uintptr_t)d->control_td[0];
+        assert(setup->parameter_low==0xa3 && setup->parameter_high==0x00040004);
+        bu_hub_reads++;
+        uint32_t status=0x503;
+        if(bu_probe_case==BU_REPLACED || (bu_probe_case==BU_REPLACED_AFTER && bu_hub_reads==2))status|=1u<<16;
+        for(unsigned i=0;i<4;i++)d->descriptor_buffer[i]=status>>(8*i);
+    } else {
+        const struct xhci_trb *setup=(const void *)(uintptr_t)(vendor?strict_control.setup:d->control_td[0]);
+        switch(++bu_leaf_requests) {
+        case 1: {
+            static const uint8_t configuration[]={
+                9,2,53,0,1,1,0,0x80,250,9,4,0,0,5,0xff,0xff,0xff,2,
+                7,5,0x84,2,0,2,0,7,5,5,2,0,2,0,7,5,6,2,0,2,0,7,5,0x87,3,64,0,3,7,5,8,2,0,2,0,
+            };
+            assert(setup->parameter_low==0x02000680 && setup->parameter_high==0x00350000);
+            memcpy(d->descriptor_buffer,configuration,sizeof configuration);
+            if(bu_probe_case==BU_DESCRIPTOR)d->descriptor_buffer[20]^=1;
+            break;
+        }
+        case 2:
+            assert(setup->parameter_low==0x00010900 && setup->parameter_high==0);
+            if(bu_probe_case==BU_CONFIG_FAILED){rtl_firmware_completion(pointer,slot,6,0);return;}
+            break;
+        case 3: {
+            assert(strict_control.device==d && strict_control.data_in && strict_control.length==4);
+            assert(setup->parameter_low==0x00f005c0 && setup->parameter_high==0x00040000);
+            uint8_t bytes[]={0x35,0x3d,0x49,bu_probe_case==BU_WRONG_CHIP?4:12};
+            memcpy(d->descriptor_buffer,bytes,sizeof bytes);
+            if(bu_probe_case==BU_STALL){rtl_firmware_completion(strict_control.setup,slot,6,0);return;}
+            if(bu_probe_case==BU_SHORT){
+                unsigned head=xhci.event_dequeue,next=(head+1)%XHCI_EVENT_TRB_COUNT;
+                rtl_firmware_completion(pointer,slot,1,0);
+                xhci.event_ring[next]=xhci.event_ring[head];
+                if(!next)xhci.event_ring[next].control^=1;
+                rtl_firmware_completion(strict_control.data,slot,13,1);
+                return;
+            }
+            break;
+        }
+        default:assert(false);
+        }
+    }
+    rtl_firmware_completion(pointer,slot,1,0);
+}
+
+static void test_rtl8822bu_probe(void) {
+    for(bu_probe_case=BU_OK;bu_probe_case<=BU_REPLACED_AFTER;bu_probe_case++) {
+        struct xhci_device *rtl=rtl_hub_fixture(),*hub=&xhci.devices[0],*d=&xhci.devices[3];
+        d->device_bcd=0x0210;d->configuration_count=1;d->ep0_max_packet=64;
+        assert(allocate_device_runtime(d));
+        if(bu_probe_case==BU_ABSENT)d->present=false;
+        if(bu_probe_case==BU_DUPLICATE){rtl->vendor_id=d->vendor_id;rtl->product_id=d->product_id;}
+        if(bu_probe_case==BU_WRONG_REV)d->device_bcd++;
+        if(bu_probe_case==BU_WRONG_HUB)hub->product_id++;
+        bu_hub_reads=bu_leaf_requests=0;
+        native_boundary_mmio_hook=rtl8822bu_probe_model;
+        assert(xhci_rtl8822bu_capture_identity()==(bu_probe_case==BU_OK));
+        unsigned leaf_requests=bu_probe_case>BU_OK && bu_probe_case<=BU_REPLACED?0:bu_probe_case==BU_DESCRIPTOR?1:
+            bu_probe_case==BU_CONFIG_FAILED?2:3;
+        assert(bu_leaf_requests==leaf_requests);
+        unsigned hub_reads=bu_probe_case==BU_OK || bu_probe_case>=BU_WRONG_CHIP?2:
+            bu_probe_case<=BU_WRONG_HUB?0:1;
+        assert(bu_hub_reads==hub_reads);
+        assert(!rtl->removed && !rtl->control_success && !xhci.devices[2].removed &&
+            !xhci.devices[2].control_success && !network_count && !d->configured);
+        assert(!xhci_rtl8822bu_capture_identity() && bu_leaf_requests==leaf_requests);
+    }
+    native_boundary_mmio_hook=NULL;
+    puts("rtl8822bu: PASS native Netgear USB2 route, one exact read, sibling isolation and eleven refusal cases");
+}
+
+#include "fixtures/wpa2-handshake-synthetic.h"
+#include "test_xhci_rtl8822bu_firmware.inc"
+
+static void rtl_firmware_model(uint64_t offset,uint32_t value) {
+    if(value!=1 || offset<=xhci.db_base || offset>xhci.db_base+4*4)return;
+    unsigned slot=(unsigned)(offset-xhci.db_base)/4;
+    assert(slot==1 || slot==2);
+    struct xhci_device *d=&xhci.devices[slot-1];
+    struct xhci_device *rtl=&xhci.devices[1];
+    assert(rtl->rtl8188cu_firmware_active);
+    if(slot==1) {
+        const struct xhci_trb *setup=(const struct xhci_trb *)(uintptr_t)d->control_td[0];
+        assert(setup->parameter_low==0x000000a3 && setup->parameter_high==0x00040001);
+        rtl_fw_model.ports++;
+        uint32_t status=0x503;
+        if(rtl_fw_model.fault==RTL_FW_REPLACED && rtl_fw_model.ports==3)status|=1u<<16;
+        for(unsigned i=0;i<4;i++)d->descriptor_buffer[i]=status>>(8*i);
+        rtl_firmware_completion(d->control_td[d->control_td_count-1],slot,1,0);
+        return;
+    }
+    assert(strict_control.device==d && !d->firmware.active && d->control_pending);
+    const struct xhci_trb *setup=(const struct xhci_trb *)(uintptr_t)strict_control.setup;
+    const struct xhci_trb *data=(const struct xhci_trb *)(uintptr_t)strict_control.data;
+    unsigned reg=setup->parameter_low>>16, length=setup->parameter_high>>16;
+    assert((setup->parameter_low&0xffff)==(strict_control.data_in?0x05c0:0x0540));
+    assert((setup->parameter_high&0xffff)==0 && length==strict_control.length);
+    assert(((uint64_t)data->parameter_high<<32 | data->parameter_low)==d->descriptor_buffer_phys);
+    assert(data->status==length && !!(data->control&XHCI_DATA_DIR_IN)==strict_control.data_in);
+    uint8_t *regs=rtl_fw_model.shared_regs?rtl_fw_model.shared_regs:rtl_fw_model.regs;
+    if(strict_control.data_in) {
+        assert(reg+length<=sizeof rtl_fw_model.regs && (length==1 || length==2 || length==4));
+        if(reg==0x00 && length==2 && rtl_fw_model.mac_on_writes && rtl_fw_model.fault==RTL_FW_POWER_SAMPLE) {
+            rtl_firmware_completion(strict_control.status,slot,6,0);
+            return;
+        }
+        memcpy(d->descriptor_buffer,regs+reg,length);
+    } else if(reg>=0x1000) {
+        unsigned bytes=rtl_fw_model.bytes;
+        unsigned expected=RTL8188CU_IMAGE_SIZE-RTL8188CU_HEADER_SIZE-bytes;
+        expected=expected>=64?64:expected>=8?8:1;
+        assert(reg==0x1000+bytes%4096 && length==expected && (regs[0x82]&7)==bytes/4096);
+        assert((regs[0x80]&7)==5 && rtl_fw_model.arm_writes==1);
+        assert(!memcmp(d->descriptor_buffer,rtl_fw_model.image+RTL8188CU_HEADER_SIZE+bytes,length));
+        if(rtl_fw_model.fault==RTL_FW_SHORT && rtl_fw_model.blocks==64) {
+            rtl_firmware_completion(strict_control.data,slot,13,1);
+            return;
+        }
+        rtl_fw_model.bytes+=length;
+        rtl_fw_model.blocks++;
+        if(rtl_fw_model.bytes==RTL8188CU_IMAGE_SIZE-RTL8188CU_HEADER_SIZE &&
+           rtl_fw_model.fault==RTL_FW_CHECKSUM)regs[0x80]&=~4;
+    } else {
+        rtl_fw_model.writes++;
+        const uint8_t *buffer=d->descriptor_buffer;
+        uint8_t old_cpu=regs[3],old_status=regs[0x80];
+        switch(reg) {
+        case 0x00:
+            assert(length==1 && !buffer[0] && !rtl_fw_model.mac_on_writes);
+            if(d->rtl8188cu_power_valid==1) {
+                assert(rtl_fw_model.writes==1 && regs[0]==0xf8 && regs[1]==0x82);
+                rtl_fw_model.iso_clears++;
+                if(rtl_fw_model.fault==RTL_FW_ISO_READBACK) {
+                    rtl_firmware_completion(strict_control.status,slot,1,0);
+                    return;
+                }
+                if(rtl_fw_model.fault==RTL_FW_ISO_HIGH_BYTE)regs[1]=0x80;
+            }
+            break;
+        case 0x02: assert(length==2 && buffer[0]==regs[2] && !((buffer[1]^old_cpu)&~4));break;
+        case 0x04: assert(length==2 && (buffer[1]&1));break;
+        case 0x11: assert(length==1 && buffer[0]==0x2b && regs[0]==0 && regs[1]==0x82);break;
+        case 0x1c: assert(length==1 && buffer[0]==0);break;
+        case 0x21: assert(length==1 && buffer[0]==(regs[0x21]|1));break;
+        case 0x80:
+            assert(length==4 && !memcmp(buffer+1,regs+0x81,3));
+            if(buffer[0]&1) {
+                assert(!rtl_fw_model.bytes && !(buffer[0]&0xc2));
+                assert(++rtl_fw_model.arm_writes==1 && buffer[0]==(old_status|1));
+            }
+            if(buffer[0]&2)
+                assert(rtl_fw_model.bytes==16094 && (old_status&0xc7)==4 && buffer[0]==6);
+            break;
+        case 0x82:
+            assert(length==1 && (buffer[0]&~7)==(regs[0x82]&~7));
+            assert((buffer[0]&7)==rtl_fw_model.pages++);
+            if(rtl_fw_model.fault==RTL_FW_PAGE_DROPPED) {
+                rtl_firmware_completion(strict_control.status,slot,1,0);
+                return;
+            }
+            break;
+        default:assert(false); /* No write to RF, MAC TX, baseband or a sibling. */
+        }
+        memcpy(regs+reg,buffer,length);
+        if(reg==0x04) {
+            rtl_fw_model.mac_on_writes++;
+            regs[5]&=~1;
+            regs[0]&=~0x20u; /* Modeled isolation side effect of MAC auto-on. */
+        }
+        if(reg==0x80) {
+            if(rtl_fw_model.fault==RTL_FW_ENABLE_DROPPED)regs[0x80]&=~1;
+            if((regs[0x80]&2) && rtl_fw_model.fault!=RTL_FW_READY) {
+                regs[0x80]|=0xc0;
+                if(rtl_fw_model.rx_drift) {
+                    assert(rtl_fw_model.shared_regs);
+                    regs[0x100]&=~(1u<<5);
+                }
+            }
+        }
+    }
+    rtl_firmware_completion(strict_control.status,slot,1,0);
+}
+
+static void test_rtl8188cu_firmware(const char *path) {
+    uint8_t image[RTL8188CU_IMAGE_SIZE];
+    FILE *firmware=fopen(path,"rb");
+    assert(firmware && fread(image,1,sizeof image,firmware)==sizeof image && fgetc(firmware)==EOF);
+    assert(fclose(firmware)==0 && rtl8188cu_image_matches(image,sizeof image));
+    for(enum rtl_fw_fault fault=RTL_FW_NORMAL;fault<=RTL_FW_ISO_HIGH_BYTE;fault++) {
+        struct xhci_device *rtl=rtl_hub_fixture();
+        test_time_step=1;
+        rtl_probe_case=rtl_probe_hub_requests=rtl_probe_device_requests=0;
+        native_boundary_mmio_hook=rtl_probe_model;
+        assert(xhci_rtl8188cu_capture_identity());
+        memset(&rtl_fw_model,0,sizeof rtl_fw_model);
+        rtl_fw_model.image=image;rtl_fw_model.fault=fault;
+        rtl_fw_model.regs[0]=fault==RTL_FW_ISO_ALREADY_CLEAR?0:fault==RTL_FW_ISO_UNEXPECTED?0xf0:0xf8;
+        rtl_fw_model.regs[1]=0x82;
+        rtl_fw_model.regs[4]=fault==RTL_FW_POWER?0:2;
+        rtl_fw_model.regs[0x0a]=0x20;rtl_fw_model.regs[0x1f]=fault==RTL_FW_RADIO?7:0;
+        rtl_fw_model.regs[0x80]=fault==RTL_FW_WARM?0xc6:5;
+        rtl_fw_model.regs[0x82]=fault==RTL_FW_PAGE_DROPPED?3:0x0b;
+        rtl_fw_model.regs[0xf0]=0x35;rtl_fw_model.regs[0xf1]=7;
+        rtl_fw_model.regs[0xf2]=0x40;rtl_fw_model.regs[0xf3]=4;
+        rtl_test_clock=fault!=RTL_FW_CLOCK;
+        native_boundary_mmio_hook=rtl_firmware_model;
+        if(fault==RTL_FW_BAD_IMAGE)image[32]^=1;
+        bool ready=fault==RTL_FW_NORMAL || fault==RTL_FW_ISO_ALREADY_CLEAR;
+        assert(xhci_rtl8188cu_capture_firmware(image,sizeof image)==ready);
+        if(fault==RTL_FW_BAD_IMAGE)image[32]^=1;
+        unsigned attempted=rtl_fw_model.writes;
+        assert(!xhci_rtl8188cu_capture_firmware(image,sizeof image) && attempted==rtl_fw_model.writes);
+        assert(!xhci.sync_users && !strict_control.device && !rtl->rtl8188cu_firmware_active && !network_count);
+        assert(!xhci.devices[0].removed && !xhci.devices[2].removed && !xhci.devices[3].removed);
+        assert(!xhci.devices[2].control_success && !xhci.devices[3].control_success);
+        assert(rtl->ep0_quarantined==(fault==RTL_FW_SHORT || fault==RTL_FW_POWER_SAMPLE) &&
+               rtl->removed==(fault==RTL_FW_REPLACED));
+        if(ready) {
+            assert(rtl_fw_model.bytes==16094 && rtl_fw_model.blocks==260 && rtl_fw_model.pages==4);
+            assert((rtl_fw_model.regs[0x80]&0xc7)==0xc6 && (rtl_fw_model.regs[0x82]&0x0f)==0x0b);
+            assert(rtl->rtl8188cu_power_valid==0x1f && rtl_fw_model.mac_on_writes==1);
+            assert(rtl_fw_model.iso_clears==(fault==RTL_FW_NORMAL?1u:0u));
+            assert(rtl->rtl8188cu_power_samples[RTL8188CU_POWER_BEFORE_REGULATOR]==
+                   (fault==RTL_FW_NORMAL?0x82f80002u:0x82000002u));
+            assert(rtl->rtl8188cu_power_samples[RTL8188CU_POWER_AFTER_ISO_CLEAR]==0x82000002);
+            assert(rtl->rtl8188cu_power_samples[RTL8188CU_POWER_BEFORE_AUTO_ON]==0x82000002);
+            assert(rtl->rtl8188cu_power_samples[RTL8188CU_POWER_AFTER_AUTO_ON]==0x82000002);
+            assert(rtl->rtl8188cu_power_samples[RTL8188CU_POWER_FIRMWARE_READY]==0x82000002);
+        }
+        if(fault==RTL_FW_POWER_SAMPLE)
+            assert(!rtl_fw_model.bytes && rtl_fw_model.mac_on_writes==1 && rtl->rtl8188cu_power_valid==7 &&
+                   rtl->rtl8188cu_power_samples[RTL8188CU_POWER_BEFORE_AUTO_ON]==0x82000002);
+        if(fault==RTL_FW_ISO_UNEXPECTED)
+            assert(!attempted && !rtl_fw_model.mac_on_writes && rtl->rtl8188cu_power_valid==1);
+        if(fault==RTL_FW_ISO_READBACK || fault==RTL_FW_ISO_HIGH_BYTE)
+            assert(attempted==1 && rtl_fw_model.iso_clears==1 && !rtl_fw_model.mac_on_writes &&
+                   !rtl_fw_model.bytes && rtl->rtl8188cu_power_valid==3 &&
+                   rtl->rtl8188cu_power_samples[RTL8188CU_POWER_AFTER_ISO_CLEAR]==
+                       (fault==RTL_FW_ISO_READBACK?0x82f80002u:0x80000002u));
+        if(fault==RTL_FW_CHECKSUM || fault==RTL_FW_READY)assert(!(rtl_fw_model.regs[0x80]&3));
+        if(fault==RTL_FW_BAD_IMAGE || fault==RTL_FW_WARM || fault==RTL_FW_POWER || fault==RTL_FW_CLOCK)
+            assert(!attempted && !rtl_fw_model.bytes);
+        if(fault==RTL_FW_SHORT || fault==RTL_FW_REPLACED)assert(rtl_fw_model.bytes==4096);
+        if(fault==RTL_FW_ENABLE_DROPPED || fault==RTL_FW_PAGE_DROPPED)
+            assert(!rtl_fw_model.bytes && !(rtl_fw_model.regs[0x80]&3));
+    }
+    rtl_test_clock=false;test_time_step=1000;
+    native_boundary_mmio_hook=NULL;
+    puts("rtl8188cu: PASS native cold byte write and high-byte guard, firmware, sibling isolation and fifteen faults");
+}
+
+enum rtl_radio_fault {
+    RTL_RADIO_OK,RTL_RADIO_PROFILE,RTL_RADIO_LLT,RTL_RADIO_APS_BUSY,RTL_RADIO_APS_READBACK,
+    RTL_RADIO_XTAL_READBACK,RTL_RADIO_XTAL_DRIFT,RTL_RADIO_WAIT,RTL_RADIO_CAL_BUSY,
+    RTL_RADIO_POST_TEST_MODE,RTL_RADIO_POST_CAL_BUSY,
+    RTL_RADIO_CHANNEL,RTL_RADIO_DMA_CONTROL,RTL_RADIO_USB_AGG,
+    RTL_RADIO_FILTER,RTL_RADIO_DRIVER_INFO,RTL_RADIO_BASEBAND,RTL_RADIO_RF0,RTL_RADIO_RF0_READ,
+    RTL_RADIO_PATH,RTL_RADIO_LED_MUX,RTL_RADIO_LED_MUX_DRIFT,RTL_RADIO_SIFS,RTL_RADIO_SIFS_RETRY,RTL_RADIO_B68,
+    RTL_RADIO_E4C,RTL_RADIO_IQ_MODE,RTL_RADIO_RX_IQ,RTL_RADIO_RX_IQ_EXT,RTL_RADIO_TX_IQ,RTL_RADIO_PROTOCOL,
+    RTL_RADIO_RX_GATE_DRIFT,RTL_RADIO_SILENT,RTL_RADIO_SAMPLE,RTL_RADIO_PHY_SAMPLE,RTL_RADIO_REPORT,
+    RTL_RADIO_DECODE_REPORT,RTL_RADIO_STOP,RTL_RADIO_FW_SHORT,RTL_RADIO_FW_CHECKSUM,
+    RTL_RADIO_FW_GATE_DRIFT,RTL_RADIO_BAD_IMAGE,RTL_RADIO_APSD_STUCK,
+    RTL_RADIO_SCHEDULE_READBACK,RTL_RADIO_SCHEDULE_DRIFT,RTL_RADIO_SCHEDULE_PARK,
+    RTL_RADIO_TX_GATE_DRIFT,RTL_RADIO_TX_PAUSE_DRIFT,
+    RTL_RADIO_SECURITY_READBACK,RTL_RADIO_SECURITY_DRIFT,RTL_RADIO_SECURITY_PARK,
+    RTL_RADIO_LOOPBACK_READY,RTL_RADIO_LOOPBACK_BASELINE,RTL_RADIO_LOOPBACK_READBACK,RTL_RADIO_LOOPBACK_DRIFT,
+    RTL_RADIO_USB_IF_READY,RTL_RADIO_USB_IF_BASELINE,RTL_RADIO_USB_IF_READBACK,RTL_RADIO_USB_IF_STUCK,
+    RTL_RADIO_USB_IF_SHORT,RTL_RADIO_USB_IF_DRIFT,RTL_RADIO_RCR_READBACK,RTL_RADIO_RCR_DRIFT,
+    RTL_RADIO_IQ_TUNE_DRIFT,RTL_RADIO_MAC_LISTEN_READBACK,RTL_RADIO_MAC_LISTEN_PAUSE,
+    RTL_RADIO_MAC_LISTEN_DRIFT,RTL_RADIO_MAC_LISTEN_PARK,RTL_RADIO_RX_STALE_WRAP,
+    RTL_RADIO_RX_LINK_STOP,RTL_RADIO_RX_LINK_PENDING,RTL_RADIO_RX_LATE_COMPLETE,
+    RTL_RADIO_RX_BAD_CYCLE,RTL_RADIO_RX_BAD_CURSOR
+};
+static struct {
+    const uint8_t *profile;
+    enum rtl_radio_fault fault;
+    unsigned writes,links,profile_writes,profile_waits,post_lc_triggers,post_lc_waits,posts,commands;
+    unsigned report_selector,report_writes,report_bad_echoes,iq_writes,b68_writes,ledcfg_writes,sifs_writes,e4c_writes;
+    unsigned dma_writes,aps_writes,apsd_polls,xtal_writes,rx_gate_writes,security_writes,loopback_writes;
+    unsigned usb_if_writes,usb_if_busy_reads,listen_writes;
+    unsigned tx_queue_step,out_status_reads;
+    unsigned rx_index,rx_wraps;
+    uint64_t stopped_dequeue;
+    bool rx_cycle;
+    uint32_t channel,rf0,rf_read_address;
+    uint8_t reg[65536];
+} rtl_radio_model;
+
+static unsigned rtl_radio_cr(void) {
+    return rtl_radio_model.reg[0x100]|(unsigned)rtl_radio_model.reg[0x101]<<8;
+}
+
+static unsigned rtl_radio_startup_cr(void) {
+    return rtl_station.requested && xhci.devices[2].present?0x02bf:0x02ba;
+}
+
+static bool rtl_radio_delay(uint64_t us) {
+    unsigned writes=rtl_radio_model.profile_writes;
+    if(rtl_station.enabled && us==25000) {
+        test_time+=us;
+        return true;
+    }
+    if(writes==482 || writes==483) {
+        assert(us==100000 && rtl_radio_model.profile_waits==writes-482);
+        rtl_radio_model.profile_waits++;
+        if(rtl_radio_model.fault==RTL_RADIO_WAIT)return false;
+        if(writes==482 && rtl_radio_model.fault!=RTL_RADIO_CAL_BUSY)rtl_radio_model.channel&=~0x8000u;
+    } else if(writes==495 && us==100000) {
+        assert(rtl_radio_model.post_lc_triggers==1 && !rtl_radio_model.post_lc_waits);
+        rtl_radio_model.post_lc_waits++;
+        if(rtl_radio_model.fault!=RTL_RADIO_POST_CAL_BUSY)rtl_radio_model.channel&=~0x8000u;
+        rtl_radio_model.rf0=0x130df4;
+    } else {
+        assert(us==1000 || (us==100 && !rtl_fw_model.mac_on_writes));
+        if(writes>=488 && writes<=493) {
+            assert(rtl_radio_model.profile_waits==writes-486);
+            rtl_radio_model.profile_waits++;
+        }
+    }
+    test_time+=us;
+    return true;
+}
+
+static void rtl_radio_transfer_event(unsigned offset,uint64_t pointer,unsigned code,unsigned residue) {
+    unsigned index=xhci.event_dequeue+offset;
+    bool cycle=xhci.event_cycle;
+    if(index>=XHCI_EVENT_TRB_COUNT){index-=XHCI_EVENT_TRB_COUNT;cycle=!cycle;}
+    xhci.event_ring[index]=(struct xhci_trb){
+        .parameter_low=(uint32_t)pointer,.parameter_high=pointer>>32,.status=(code<<24)|residue,
+        .control=(XHCI_TRB_TYPE_TRANSFER_EVENT<<10)|(2u<<24)|(3u<<16)|cycle,
+    };
+}
+
+#ifdef SRVROS_RTL8188CU_STATION_TEST
+#include "test_xhci_rtl8188cu_station.inc"
+#endif
+
+static void rtl_radio_beacon(unsigned attempt) {
+    static const uint8_t body[]={
+        0x80,0,0,0,0xff,0xff,0xff,0xff,0xff,0xff,0x02,1,2,3,4,5,0x02,1,2,3,4,5,
+        0,0,0,0,0,0,0,0,0,0,100,0,0x11,0,
+        0,9,'D','e','m','e','r','s','2','.','4',1,1,0x82,3,1,10,48,2,1,0,
+    };
+    uint8_t *dma=rtl_passive.buffer;
+    const unsigned frame_offset=24+32+2;
+    const uint8_t trailer[]={0xde,0xad,0xbe,0xef};
+    unsigned actual=frame_offset+sizeof body+sizeof trailer;
+    memset(dma+24,0xa5,32+2);
+    memcpy(dma+frame_offset,body,sizeof body);
+    memcpy(dma+frame_offset+sizeof body,trailer,sizeof trailer);
+    dma[0]=sizeof body+sizeof trailer;
+    dma[2]=4; /* Four eight-byte driver-info units. */
+    dma[3]=6; /* PHY status present, two alignment bytes. */
+    if(attempt==1)dma[1]=0x40; /* CRC error */
+    if(attempt==2)dma[frame_offset+38]='X'; /* unrelated SSID */
+    if(attempt==3)dma[frame_offset+52]=9; /* other channel */
+    if(attempt==4)dma[frame_offset]=0x08; /* data frame */
+    if(attempt==5)actual=24+8; /* Truncated PHY status. */
+    if(attempt==6)dma[0]=3; /* Shorter than the FCS. */
+    if(attempt==7)dma[1]=0x80; /* ICV error */
+#ifdef SRVROS_RTL8188CU_STATION_TEST
+    if(rtl_station.requested && attempt==14) {
+        size_t end=frame_offset+sizeof body-4;
+        memcpy(dma+end,hs_rsne,sizeof hs_rsne);
+        memcpy(dma+end+sizeof hs_rsne,trailer,sizeof trailer);
+        actual+=sizeof hs_rsne-4;
+        dma[0]+=sizeof hs_rsne-4;
+    }
+#endif
+    if(attempt==8)actual=0;
+    if(attempt==9)actual=23;
+    if(attempt==10)actual--;
+    if(attempt==11)dma[1]=0xc0;
+    if(attempt==12)dma[frame_offset+sizeof body-3]=250; /* IE exceeds the frame. */
+    if(attempt==13)dma[frame_offset+50]=7; /* Replace DS Parameter Set IE. */
+    rtl_radio_transfer_event(0,rtl_passive.trb,13,RTL_CU_RX_BYTES-actual);
+}
+
+static void rtl_radio_transport(uint64_t offset,uint32_t value) {
+    struct xhci_device *d=&xhci.devices[1];
+    if(offset==xhci.db_base && value==0) {
+        unsigned index=(unsigned)(xhci.command_enqueue+62)%63;
+        const struct xhci_trb *cmd=&xhci.command_ring[index];
+        unsigned type=(cmd->control>>10)&63;
+        unsigned event_offset=0;
+        assert((cmd->control>>24)==2);
+        if(!rtl_radio_model.commands) {
+            assert(rtl_radio_model.rx_gate_writes==1 && rtl_radio_cr()==rtl_radio_startup_cr() &&
+                   rtl_radio_model.reg[0x522]==0xff && rtl_passive.early_rx_us);
+            assert(rtl_passive.loopback_reads==2 && rtl_passive.loopback_after==0xe9 && rtl_radio_model.reg[0x15]==0xe9);
+            assert(rtl_radio_model.loopback_writes==(rtl_radio_model.fault==RTL_RADIO_LOOPBACK_READY?0u:1u));
+            assert(rtl_passive.usb_if_ready && rtl_passive.usb_if_after==0x008de0);
+            assert(rtl_radio_model.reg[0xfe40]==0xe0 && rtl_radio_model.reg[0xfe41]==0x8d && !rtl_radio_model.reg[0xfe42]);
+            bool already=rtl_radio_model.fault==RTL_RADIO_USB_IF_READY;
+            assert(rtl_passive.usb_if_before==(already?0x008de0u:0x01ade7u) &&
+                   rtl_passive.usb_if_first42==(already?0u:0x80u) && rtl_radio_model.usb_if_writes==(already?0u:3u));
+            assert(rtl_radio_model.links==256 && rtl_radio_model.reg[0x114]==0xf9 &&
+                rtl_radio_model.reg[0x116]==0xff && rtl_radio_model.reg[0x117]==0x27 &&
+                rtl_radio_model.reg[0x104]==0x11);
+            assert(rtl_passive.startup_rf_valid && rtl_passive.startup_rf_channel==0x7401 &&
+                rtl_passive.profile_waits==8 && rtl_passive.profile_wait_us>=206000);
+            assert(rtl_radio_model.post_lc_triggers==1 && rtl_radio_model.post_lc_waits==1 &&
+                rtl_passive.post_lc_triggered && rtl_passive.post_lc_read_valid &&
+                rtl_passive.post_lc_channel==0x7401 && rtl_passive.post_lc_wait_us>=100000 &&
+                rtl_passive.gain_valid==3 && rtl_passive.gain[0]==0x69543420 && rtl_passive.gain[1]==0x69543420);
+            assert(rtl_passive.admission_ok && rtl_passive.admission_valid==0x3ff &&
+                rtl_passive.admission[RTL_CU_FILTER_RCR]==0xf000790f &&
+                rtl_passive.admission[RTL_CU_FILTER_MGT]==0xffff &&
+                !rtl_passive.admission[RTL_CU_FILTER_CTL] && rtl_passive.admission[RTL_CU_FILTER_DATA]==0xffff &&
+                rtl_passive.admission[RTL_CU_DRIVER_INFO]==4 &&
+                rtl_passive.admission[RTL_CU_FPGA0_RFMOD]==0x83040000 &&
+                !rtl_passive.admission[RTL_CU_FPGA1_RFMOD] &&
+                rtl_passive.admission[RTL_CU_OFDM_TRX]==0x03a05611 &&
+                rtl_passive.admission[RTL_CU_MAR0]==UINT32_MAX && rtl_passive.admission[RTL_CU_MAR1]==UINT32_MAX);
+            assert(rtl_passive.dma_ready && rtl_passive.dma_reads==10 && rtl_passive.dma_before_valid==3 &&
+                   rtl_passive.trxdma_before==(rtl_station.queue_ready?0xfaf7:0xabf7) &&
+                   rtl_passive.dma_regs[RTL_CU_DMA_TRXDMA]==(rtl_station.queue_ready?0xfaf0:0xabf0) &&
+                   rtl_passive.usb_opt_before==0x28 && rtl_passive.dma_regs[RTL_CU_DMA_USB_OPTION]==0x20 &&
+                   rtl_radio_model.dma_writes==2);
+            assert(type==XHCI_TRB_TYPE_CONFIGURE_ENDPOINT);
+            assert(rtl_passive.phy_radio_ready && rtl_passive.phy_radio_reads==28 &&
+                   rtl_passive.rf0_write_ok && rtl_passive.rf0_valid==15 &&
+                   rtl_passive.rf0[RTL_CU_RF0_BEFORE_WRITE]==0x132e15 &&
+                   rtl_passive.rf0[RTL_CU_RF0_PRE_LC]==0x132e14 &&
+                   rtl_passive.rf0[RTL_CU_RF0_POST_LC]==0x130df4 &&
+                   rtl_passive.rf0[RTL_CU_RF0_TUNED]==0x130e14);
+            assert(rtl_passive.iq_ready && rtl_passive.iq_valid==0x3ff &&
+                   rtl_passive.iq_retained && rtl_passive.iq_verified_us<rtl_passive.post_lc_started_us &&
+                   rtl_passive.iq_startup_reads==6 &&
+                   rtl_passive.ledcfg_valid==3 && rtl_passive.ledcfg_before==0x00028282 &&
+                   rtl_passive.ledcfg_after==0x00828282 && rtl_passive.iq_startup[0]==0x00828282 &&
+                   rtl_radio_model.ledcfg_writes==1 &&
+                   rtl_passive.iq_startup[1]==0x07071616 && rtl_passive.sifs_valid &&
+                   rtl_passive.sifs_readback==0x07070a10 && rtl_radio_model.sifs_writes==1 &&
+                   rtl_passive.iq_startup[5]==0x000028d1 && rtl_passive.e4c_valid &&
+                   rtl_passive.e4c_readback==0x001028d1 && rtl_radio_model.e4c_writes==1 &&
+                   rtl_passive.iq_startup[2]==0x80000000 &&
+                   rtl_passive.b68_attempted && rtl_passive.b68_valid &&
+                   rtl_passive.b68_readback==0x00080000 && rtl_radio_model.b68_writes==1 &&
+                   rtl_passive.iq_before[RTL_CU_IQ_RX]==0x40000100 &&
+                   rtl_passive.iq_after[RTL_CU_IQ_RX]==0x400004f7 &&
+                   !rtl_passive.iq_before[RTL_CU_IQ_RX_EXT] && !rtl_passive.iq_after[RTL_CU_IQ_RX_EXT] &&
+                   rtl_passive.iq_before[RTL_CU_IQ_TX]==0x40000100 &&
+                   rtl_passive.iq_after[RTL_CU_IQ_TX]==0x400b0102 &&
+                   !rtl_passive.iq_after[RTL_CU_IQ_TX_EXT] &&
+                   rtl_passive.iq_after[RTL_CU_IQ_TX_CCA]==0x007f037f &&
+                   rtl_radio_model.iq_writes==2);
+            assert(context_read32(d->input_context,0,1)==(1u|(1u<<3)|(rtl_station.requested?(1u<<4):0)));
+            assert(context_read32(d->input_context,4,1)==((3u<<1)|(6u<<3)|(512u<<16)));
+            assert(context_read32(d->input_context,5,1)==(rtl_station.requested?((3u<<1)|(2u<<3)|(512u<<16)):0));
+            if(rtl_station.requested) {
+                context_write32(d->output_context,4,0,1);
+                uint32_t out_info=context_read32(d->input_context,5,1);
+#ifdef SRVROS_RTL8188CU_STATION_TEST
+                if(rtl_station_fixture==RTL_STATION_OUT_BAD_CONTEXT)out_info=(out_info&0xffff)|(64u<<16);
+#endif
+                context_write32(d->output_context,4,1,out_info);
+                context_write32(d->output_context,4,2,context_read32(d->input_context,5,2));
+                context_write32(d->output_context,4,3,context_read32(d->input_context,5,3));
+            }
+            context_write32(d->output_context,3,0,1);
+            context_write32(d->output_context,3,2,context_read32(d->input_context,4,2));
+            context_write32(d->output_context,3,3,context_read32(d->input_context,4,3));
+            rtl_radio_model.rx_cycle=true;
+        } else if(rtl_station.requested && rtl_radio_model.commands==1) {
+            assert(type==XHCI_TRB_TYPE_STOP_ENDPOINT && ((cmd->control>>16)&31)==4);
+            bool pending=rtl_station.pending;
+#ifdef SRVROS_RTL8188CU_STATION_TEST
+            if(rtl_station_fixture==RTL_STATION_USB_LATE) {
+                assert(pending);
+                rtl_radio_out_event(event_offset++,rtl_station.trb,1,0,false);
+                pending=false;
+            }
+#endif
+            uint64_t pointer=(pending?rtl_station.trb:rtl_station.ep.ring_phys+rtl_station.ep.enqueue*16)|
+                (pending?rtl_station.trb_cycle:rtl_station.ep.cycle);
+#ifdef SRVROS_RTL8188CU_STATION_TEST
+            if(pending)rtl_radio_out_event(event_offset++,pointer&~1ull,26,rtl_station.auth_out.length,false);
+#endif
+            context_write32(d->output_context,4,0,3);
+            context_write32(d->output_context,4,2,(uint32_t)pointer);
+            context_write32(d->output_context,4,3,pointer>>32);
+        } else {
+            assert(rtl_radio_model.commands==(rtl_station.requested?2u:1u) && type==XHCI_TRB_TYPE_STOP_ENDPOINT);
+            assert(((cmd->control>>16)&31)==3);
+            if(rtl_radio_model.fault==RTL_RADIO_RX_LATE_COMPLETE) {
+                assert(rtl_passive.pending && rtl_radio_model.posts==65);
+                rtl_radio_beacon(14);
+                rtl_radio_model.rx_index++;
+                event_offset=1;
+            } else if(rtl_radio_model.posts>=160 && rtl_passive.pending) {
+                rtl_radio_transfer_event(0,rtl_passive.trb,26,4096);
+                event_offset=1;
+            }
+            context_write32(d->output_context,3,0,rtl_radio_model.fault==RTL_RADIO_STOP?1:3);
+            uint64_t pointer=(rtl_passive.ep.ring_phys+rtl_radio_model.rx_index*16)|rtl_radio_model.rx_cycle;
+            if(rtl_radio_model.fault==RTL_RADIO_RX_BAD_CYCLE)pointer^=1;
+            if(rtl_radio_model.fault==RTL_RADIO_RX_BAD_CURSOR)pointer+=16;
+            rtl_radio_model.stopped_dequeue=pointer;
+            context_write32(d->output_context,3,2,(uint32_t)pointer);
+            context_write32(d->output_context,3,3,pointer>>32);
+        }
+        rtl_radio_model.commands++;
+        uint64_t pointer=xhci.command_ring_phys+index*16;
+        unsigned event_index=xhci.event_dequeue+event_offset;
+        bool event_cycle=xhci.event_cycle;
+        if(event_index>=XHCI_EVENT_TRB_COUNT){event_index-=XHCI_EVENT_TRB_COUNT;event_cycle=!event_cycle;}
+        xhci.event_ring[event_index]=(struct xhci_trb){.parameter_low=(uint32_t)pointer,
+            .parameter_high=pointer>>32,.status=1u<<24,
+            .control=(33u<<10)|(2u<<24)|event_cycle};
+        return;
+    }
+#ifdef SRVROS_RTL8188CU_STATION_TEST
+    if(offset==xhci.db_base+8 && rtl_radio_station_doorbell(value)) {
+        if(value==RTL_CU_RX_DCI) {
+            rtl_radio_model.posts++;
+        }
+        return;
+    }
+#endif
+    if(offset==xhci.db_base+8 && value==3) {
+        assert(rtl_radio_cr()==(rtl_radio_startup_cr()|0x40) && rtl_radio_model.reg[0x522]==0xff && rtl_radio_model.listen_writes==1);
+        assert((rtl_radio_model.channel&0x3ff)==10);
+        assert(rtl_passive.pending && rtl_passive.completed==rtl_radio_model.posts &&
+               rtl_passive.inspected==rtl_passive.completed);
+        unsigned attempt=++rtl_radio_model.posts;
+        if(rtl_radio_model.rx_index==63) {
+            const struct xhci_trb *link=&rtl_passive.ep.ring[63];
+            assert(((uint64_t)link->parameter_high<<32|link->parameter_low)==rtl_passive.ep.ring_phys);
+            assert(link->control==((XHCI_TRB_TYPE_LINK<<10)|2u|rtl_radio_model.rx_cycle));
+            if(rtl_radio_model.fault==RTL_RADIO_RX_LINK_PENDING) {
+                assert(attempt==64 && rtl_passive.trb==rtl_passive.ep.ring_phys &&
+                       rtl_passive.ep.ring[0].control==((XHCI_TRB_TYPE_NORMAL<<10)|XHCI_TRB_IOC|XHCI_TRB_ISP));
+                test_time_step=50000;
+                return;
+            }
+            rtl_radio_model.rx_index=0;
+            rtl_radio_model.rx_cycle=!rtl_radio_model.rx_cycle;
+            rtl_radio_model.rx_wraps++;
+        }
+        assert(rtl_passive.trb==rtl_passive.ep.ring_phys+rtl_radio_model.rx_index*16);
+        const struct xhci_trb *trb=(const struct xhci_trb *)(uintptr_t)rtl_passive.trb;
+        assert(((uint64_t)trb->parameter_high<<32|trb->parameter_low)==rtl_passive.physical);
+        assert(trb->status==4096);
+        assert(trb->control==((XHCI_TRB_TYPE_NORMAL<<10)|XHCI_TRB_IOC|XHCI_TRB_ISP|rtl_radio_model.rx_cycle));
+        for(unsigned i=0;i<4096;i++)assert(rtl_passive.buffer[i]==0);
+        if(rtl_radio_model.fault==RTL_RADIO_MAC_LISTEN_DRIFT) {
+            rtl_radio_model.reg[0x100]&=~(1u<<6);
+            test_time_step=50000;
+            return;
+        }
+        if(rtl_radio_model.fault==RTL_RADIO_SILENT || rtl_radio_model.fault==RTL_RADIO_SAMPLE ||
+           rtl_radio_model.fault==RTL_RADIO_PHY_SAMPLE || rtl_radio_model.fault==RTL_RADIO_REPORT ||
+           rtl_radio_model.fault==RTL_RADIO_DECODE_REPORT) {
+            test_time_step=50000;
+            rtl_radio_model.reg[0x11c]=0x40;
+            rtl_radio_model.reg[0x284]=1;
+            rtl_radio_model.reg[0x288]=2;
+            rtl_radio_model.reg[0xda2]=3;
+            rtl_radio_model.reg[0xcf0]=7;
+            return;
+        }
+        if(attempt==160 || (attempt==65 && rtl_radio_model.fault==RTL_RADIO_RX_LATE_COMPLETE)) {
+            test_time_step=50000;
+            return;
+        }
+        test_time+=20000;
+        bool target=attempt==64 || attempt==127;
+        if(rtl_radio_model.fault==RTL_RADIO_RX_LINK_STOP || rtl_radio_model.fault==RTL_RADIO_RX_LINK_PENDING)
+            target=attempt==14 || attempt==15;
+        if(rtl_radio_model.fault==RTL_RADIO_RX_LATE_COMPLETE)target=attempt==14;
+        rtl_radio_beacon(attempt<=13?attempt:target?14:8);
+        rtl_radio_model.rx_index++;
+        if(attempt==63 && rtl_radio_model.fault==RTL_RADIO_RX_STALE_WRAP)
+            rtl_radio_transfer_event(1,rtl_passive.ep.ring_phys,13,4096);
+        if(attempt==63 && rtl_radio_model.fault==RTL_RADIO_RX_LINK_STOP)
+            test_time=rtl_passive.started_us+RTL_CU_RX_WINDOW_US;
+        return;
+    }
+    if(value!=1 || offset<=xhci.db_base || offset>xhci.db_base+16)return;
+    unsigned slot=(offset-xhci.db_base)/4;
+    if(slot==1){rtl_firmware_model(offset,value);return;}
+    assert(slot==2 && strict_control.device==d);
+    const struct xhci_trb *setup=(const struct xhci_trb *)(uintptr_t)strict_control.setup;
+    unsigned reg=setup->parameter_low>>16,length=setup->parameter_high>>16;
+    if(!d->rtl8188cu_firmware_ready) {
+        if(reg==0x80 && !strict_control.data_in && (d->descriptor_buffer[0]&1)) {
+            assert(rtl_passive.buffer_ready && rtl_passive.linked==256 && rtl_radio_model.links==256);
+            assert(rtl_passive.early_rx_us<rtl_passive.llt_started_us && rtl_radio_cr()==rtl_radio_startup_cr());
+            if(rtl_station.queue_attempted)
+                assert(rtl_station.queue_ready && rtl_radio_model.tx_queue_step==10 &&
+                       rtl_station.early_queue.value[RTL_CU_TX_MAP_SAMPLE]==0xfaf7 &&
+                       rtl_station.early_queue.value[RTL_CU_TX_PAUSE_SAMPLE]==0xff);
+        }
+        if(reg>=0x1000 && reg<0x2000) {
+            assert(rtl_passive.llt_started_us<d->rtl8188cu_download_started_us);
+            assert(rtl_radio_cr()==rtl_radio_startup_cr() && rtl_radio_model.reg[0x522]==0xff &&
+                   !rtl_radio_model.reg[0x1f] && !rtl_radio_model.commands && !rtl_radio_model.posts);
+        }
+        if(!rtl_fw_model.mac_on_writes || reg==0x80 || reg==0x82 || (reg>=0x1000 && reg<0x2000) ||
+           (reg==0x02 && length==2 && !strict_control.data_in)) {
+            rtl_firmware_model(offset,value);
+#ifdef SRVROS_RTL8188CU_STATION_TEST
+            if(reg==0x80 && !strict_control.data_in && (d->descriptor_buffer[0]&2) &&
+               rtl_station_fixture==RTL_STATION_DMA_FIRMWARE)
+                rtl_radio_model.reg[0x100]&=~4u;
+#endif
+            if(reg==0x04 && !strict_control.data_in && rtl_radio_model.fault==RTL_RADIO_SILENT) {
+                rtl_radio_model.reg[4]=0x12;
+                rtl_radio_model.reg[5]=0x08;
+            }
+            return;
+        }
+    }
+#ifdef SRVROS_RTL8188CU_STATION_TEST
+    if((setup->parameter_low&0xffff)==0x0082) {
+        assert(strict_control.data_in && !reg && length==2 && (setup->parameter_high&0xffff)==2);
+        assert(rtl_radio_cr()==(rtl_radio_startup_cr()|0x40) && rtl_radio_model.reg[0x522]==0xff && !rtl_station.sends);
+        rtl_radio_model.out_status_reads++;
+        d->descriptor_buffer[0]=rtl_station_fixture==RTL_STATION_OUT_HALTED;
+        d->descriptor_buffer[1]=0;
+        rtl_firmware_completion(strict_control.status,slot,1,0);
+        return;
+    }
+#endif
+    assert((setup->parameter_low&0xffff)==(strict_control.data_in?0x05c0:0x0540));
+    assert((setup->parameter_high&0xffff)==0 && reg+length<=sizeof rtl_radio_model.reg);
+    uint8_t *bytes=rtl_radio_model.reg+reg;
+    if(strict_control.data_in) {
+        if(rtl_radio_model.posts &&
+           ((reg==0x288 && rtl_radio_model.fault==RTL_RADIO_SAMPLE) ||
+            (reg==0xda4 && rtl_radio_model.fault==RTL_RADIO_PHY_SAMPLE))) {
+            assert(length==4 && rtl_radio_model.commands==1);
+            rtl_firmware_completion(strict_control.status,slot,6,0);
+            return;
+        }
+        if(reg==0xda0 || reg==0xda4 || reg==0xda8 || reg==0xcf0)
+            assert(length==4 && rtl_radio_model.commands==1);
+        if(reg==0x8a0 || reg==0x8b8) {
+            assert(rtl_radio_model.rf_read_address==0 || rtl_radio_model.rf_read_address==0x18);
+            if(rtl_radio_model.rf_read_address==0 && rtl_radio_model.post_lc_waits &&
+               rtl_radio_model.fault==RTL_RADIO_RF0_READ) {
+                assert(length==4 && !rtl_radio_model.commands);
+                rtl_firmware_completion(strict_control.status,slot,6,0);
+                return;
+            }
+            uint32_t rf=rtl_radio_model.rf_read_address==0?rtl_radio_model.rf0:rtl_radio_model.channel;
+            if(rtl_radio_model.fault==RTL_RADIO_CHANNEL && rtl_radio_model.rf_read_address==0x18 &&
+               (rf&0x3ff)==10)rf=0x7409;
+            for(unsigned i=0;i<4;i++)bytes[i]=rf>>(8*i);
+        }
+        memcpy(d->descriptor_buffer,bytes,length);
+#ifdef SRVROS_RTL8188CU_STATION_TEST
+        if(rtl_station.auth_queue.reads==0 && rtl_radio_model.listen_writes && reg==0x200 &&
+           rtl_station_fixture==RTL_STATION_QUEUE_DRIFT)d->descriptor_buffer[0]=8;
+        if(rtl_radio_model.listen_writes && reg==0xfe66 && rtl_station_fixture==RTL_STATION_SIE_MAP)
+            d->descriptor_buffer[0]=0x23;
+#endif
+        if(reg==0x100 && length==2 && rtl_radio_model.commands==1 &&
+           rtl_radio_model.fault==RTL_RADIO_RX_GATE_DRIFT)d->descriptor_buffer[0]&=~(1u<<4);
+        if(reg==0x100 && length==2 && rtl_radio_model.commands==1 &&
+           rtl_radio_model.fault==RTL_RADIO_SCHEDULE_DRIFT)d->descriptor_buffer[0]&=~(1u<<5);
+        if(reg==0x100 && length==2 && rtl_radio_model.commands==1 &&
+           rtl_radio_model.fault==RTL_RADIO_SECURITY_DRIFT)d->descriptor_buffer[1]=0;
+        if(reg==0x100 && length==1 && rtl_radio_model.commands==1 &&
+           rtl_radio_model.fault==RTL_RADIO_TX_GATE_DRIFT)d->descriptor_buffer[0]|=1u<<6;
+        if(reg==0x522 && rtl_radio_model.commands==1 && rtl_radio_model.fault==RTL_RADIO_TX_PAUSE_DRIFT)
+            d->descriptor_buffer[0]=0;
+        if(reg==0x522 && rtl_radio_model.commands==1 && rtl_radio_model.listen_writes &&
+           rtl_radio_model.fault==RTL_RADIO_MAC_LISTEN_PAUSE)d->descriptor_buffer[0]=0;
+        if(reg==0x15 && rtl_radio_model.commands==1 && rtl_radio_model.fault==RTL_RADIO_LOOPBACK_DRIFT)
+            d->descriptor_buffer[0]=0xa9;
+        if(reg==0xfe42 && bytes[0]==0x80 && ++rtl_radio_model.usb_if_busy_reads==2 &&
+           rtl_radio_model.fault!=RTL_RADIO_USB_IF_STUCK)bytes[0]=d->descriptor_buffer[0]=0;
+        if(reg==0xfe42 && rtl_radio_model.commands==1 && rtl_radio_model.fault==RTL_RADIO_USB_IF_DRIFT)
+            d->descriptor_buffer[0]=1;
+        if(reg==0x608 && rtl_radio_model.commands==1 && rtl_radio_model.fault==RTL_RADIO_RCR_DRIFT)
+            d->descriptor_buffer[3]&=0x7f;
+        if(reg==0x24 && rtl_radio_model.commands && rtl_radio_model.fault==RTL_RADIO_XTAL_DRIFT) {
+            assert(length==4 && rtl_radio_model.commands==1 && !rtl_radio_model.posts);
+            d->descriptor_buffer[3]=3;
+        }
+        if(reg==0x664) {
+            assert(length==4 && rtl_radio_model.commands==1);
+            unsigned selector=rtl_radio_model.report_selector;
+            uint32_t report=selector<<28;
+            if(rtl_radio_model.posts && selector==2)report|=42;
+            if(rtl_radio_model.posts && selector==6)report|=3;
+            if(rtl_radio_model.posts && selector==0)report|=0xabcde;
+            if(rtl_radio_model.posts && selector==1)report|=0xfedcb;
+            if(rtl_radio_model.posts && selector==12)report|=0x54321;
+            if(rtl_radio_model.posts && selector==6 && rtl_radio_model.fault==RTL_RADIO_REPORT &&
+               !rtl_radio_model.report_bad_echoes) {
+                report=0x20000003;
+                rtl_radio_model.report_bad_echoes++;
+            }
+            if(rtl_radio_model.posts && selector==10 && rtl_radio_model.fault==RTL_RADIO_DECODE_REPORT &&
+               !rtl_radio_model.report_bad_echoes) {
+                report=0xc0000002;
+                rtl_radio_model.report_bad_echoes++;
+            }
+            for(unsigned i=0;i<4;i++)d->descriptor_buffer[i]=report>>(8*i);
+        }
+        if(reg==0xd03 && rtl_radio_model.fault==RTL_RADIO_POST_TEST_MODE)d->descriptor_buffer[0]=0x70;
+        if(reg==0x04 && rtl_passive.aps_attempted && !rtl_passive.aps_reads &&
+           rtl_radio_model.fault==RTL_RADIO_APS_BUSY)d->descriptor_buffer[1]|=1;
+        if(reg==0x600 && bytes[0]==0x80 && ++rtl_radio_model.apsd_polls==2 &&
+           rtl_radio_model.fault!=RTL_RADIO_APSD_STUCK)bytes[0]=d->descriptor_buffer[0]=0;
+        if(reg==0xe28 && rtl_radio_model.fault==RTL_RADIO_IQ_MODE)d->descriptor_buffer[3]=0x80;
+        if(reg==0xc04 && rtl_radio_model.fault==RTL_RADIO_BASEBAND) {
+            assert(length==4);
+            d->descriptor_buffer[0]=0;
+        }
+    } else {
+        uint32_t val=0;
+        for(unsigned i=0;i<length;i++)val|=(uint32_t)d->descriptor_buffer[i]<<(8*i);
+        rtl_radio_model.writes++;
+        bool after_profile=rtl_radio_model.profile_writes==RTL_CU_PROFILE_WRITES;
+        if(after_profile)
+            assert(reg!=0xe28 && reg!=0xe48 && reg!=0x429 && reg!=0x42b &&
+                   (reg!=0x42a || (rtl_station.requested && rtl_radio_model.commands==1)));
+        assert(reg!=0x10d);
+        if(after_profile && reg==0x824 && !(bytes[3]&0x80) && (val&0x80000000u))
+            rtl_radio_model.rf_read_address=(val>>23)&0xff;
+        if(reg>=0x800 && reg<0x1000 &&
+           (reg==0x800 || rtl_radio_model.profile_writes) && rtl_radio_model.profile_writes<RTL_CU_PROFILE_WRITES) {
+            unsigned index=rtl_radio_model.profile_writes++;
+            const uint8_t *row=rtl_radio_model.profile+6*index;
+            assert(rtl_passive.xtal_ready && rtl_radio_model.xtal_writes==1);
+            assert(rtl_passive.early_rx_us && rtl_radio_cr()==rtl_radio_startup_cr());
+            assert(length==4 && reg==(row[0]|(unsigned)row[1]<<8) && val==rtl_cu_le32(row+2));
+            if(index>=482 && index<=483)assert(rtl_radio_model.profile_waits==index-481);
+            if(index>=488 && index<=493)assert(rtl_radio_model.profile_waits==index-485);
+        }
+        if(reg==0x04) {
+            assert(length==2 && val==0x0812 && !rtl_radio_model.links && !rtl_fw_model.arm_writes &&
+                   !rtl_radio_model.profile_writes && !rtl_radio_model.commands &&
+                   !rtl_radio_model.reg[0x100] && !rtl_radio_model.reg[0x1f] &&
+                   rtl_radio_model.reg[0x01]==0x82 && rtl_radio_model.reg[0x522]==0xff);
+            rtl_radio_model.aps_writes++;
+            if(rtl_radio_model.fault!=RTL_RADIO_APS_READBACK) {
+                bytes[0]=0x12;
+                bytes[1]=0x08;
+            }
+        } else if(reg==0x600 && !rtl_radio_model.profile_writes) {
+            assert(length==1 && bytes[0]==0xc0 && val==0x80 && !rtl_radio_model.rx_gate_writes);
+            bytes[0]=(uint8_t)val;
+        } else if(reg==0x608) {
+            assert(length==4 && rtl_radio_model.reg[0x522]==0xff);
+            if(rtl_station.requested && rtl_radio_model.commands) {
+                assert(val==0xf000690e && rtl_radio_cr()==(rtl_radio_startup_cr()|0x40));
+                test_time_step=1;
+            } else
+                assert(val==0xf000790f && !rtl_radio_model.commands && rtl_radio_cr()==rtl_radio_startup_cr());
+            memcpy(bytes,d->descriptor_buffer,length);
+            if(rtl_radio_model.fault==RTL_RADIO_RCR_READBACK)bytes[3]&=0x7f;
+        } else if(reg>=0xfe40 && reg<=0xfe42) {
+            static const uint8_t expected[]={0xe0,0x8d,0x80};
+            unsigned index=reg-0xfe40;
+            assert(length==1 && val==expected[index] && index==rtl_radio_model.usb_if_writes++);
+            assert(rtl_passive.loopback_after==0xe9 && rtl_radio_model.channel==0x7401 &&
+                   rtl_radio_cr()==rtl_radio_startup_cr() && rtl_radio_model.reg[0x522]==0xff && !rtl_radio_model.commands &&
+                   !rtl_radio_model.dma_writes && !rtl_radio_model.posts);
+            if(index==1 && rtl_radio_model.fault==RTL_RADIO_USB_IF_SHORT) {
+                rtl_firmware_completion(strict_control.data,slot,13,1);
+                return;
+            }
+            if(index!=1 || rtl_radio_model.fault!=RTL_RADIO_USB_IF_READBACK)bytes[0]=(uint8_t)val;
+        } else if(reg==0x15) {
+            assert(length==1 && val==0xe9 && bytes[0]==0xa9 && ++rtl_radio_model.loopback_writes==1);
+            assert(rtl_passive.post_lc_read_valid && rtl_radio_model.channel==0x7401 &&
+                   rtl_radio_cr()==rtl_radio_startup_cr() && rtl_radio_model.reg[0x522]==0xff && !rtl_radio_model.commands);
+            if(rtl_radio_model.fault!=RTL_RADIO_LOOPBACK_READBACK)bytes[0]=(uint8_t)val;
+        } else if(reg==0x24) {
+            assert(length==4 && val==0x0011800f && !rtl_radio_model.profile_writes &&
+                   !rtl_radio_model.commands && rtl_passive.aps_ready &&
+                   rtl_radio_model.reg[0x25]==0x80 && rtl_radio_model.reg[0x1f]==7 &&
+                   rtl_radio_cr()==rtl_radio_startup_cr() && rtl_radio_model.reg[0x522]==0xff);
+            rtl_radio_model.xtal_writes++;
+            if(rtl_radio_model.fault!=RTL_RADIO_XTAL_READBACK)
+                memcpy(bytes,d->descriptor_buffer,length);
+        } else if(reg==0x101) {
+            assert(length==1 && val==2 && !rtl_radio_cr() && ++rtl_radio_model.security_writes==1);
+            assert(!rtl_radio_model.links && !rtl_radio_model.rx_gate_writes && !rtl_fw_model.arm_writes &&
+                   rtl_radio_model.apsd_polls==2 && !rtl_radio_model.reg[0x1f] && rtl_radio_model.reg[0x522]==0xff);
+            if(rtl_radio_model.fault!=RTL_RADIO_SECURITY_READBACK)bytes[0]=(uint8_t)val;
+        } else if(reg==0x100) {
+            if(length==1 && val==((rtl_radio_startup_cr()|0x40)&0xff)) {
+                assert(rtl_radio_cr()==rtl_radio_startup_cr() && rtl_radio_model.commands==1 &&
+                       rtl_radio_model.reg[0x522]==0xff && !rtl_radio_model.posts);
+                assert(++rtl_radio_model.listen_writes==1);
+                if(rtl_radio_model.fault!=RTL_RADIO_MAC_LISTEN_READBACK)bytes[0]=(uint8_t)val;
+            } else if(length==1) {
+                assert(val==(rtl_radio_startup_cr()&0xff) && rtl_radio_model.security_writes==1);
+                assert(rtl_radio_cr()==(rtl_radio_model.fault==RTL_RADIO_SECURITY_READBACK?0:0x0200));
+                assert(++rtl_radio_model.rx_gate_writes==1 && !rtl_radio_model.links && !rtl_fw_model.arm_writes &&
+                       !rtl_radio_model.commands && !rtl_radio_model.profile_writes && !rtl_radio_model.posts &&
+                       rtl_passive.aps_ready && rtl_radio_model.reg[0x01]==0x80 &&
+                       !rtl_radio_model.reg[0x1f] && !rtl_radio_model.reg[0x600] && rtl_radio_model.apsd_polls==2 &&
+                       rtl_radio_model.reg[0x522]==0xff);
+                if(rtl_radio_model.fault==RTL_RADIO_PROTOCOL)val&=~(1u<<4);
+                if(rtl_radio_model.fault==RTL_RADIO_SCHEDULE_READBACK)val&=~(1u<<5);
+#ifdef SRVROS_RTL8188CU_STATION_TEST
+                if(rtl_station_fixture==RTL_STATION_DMA_READBACK)val&=~4u;
+                if(rtl_station_fixture==RTL_STATION_DMA_PAUSE)rtl_radio_model.reg[0x522]=0x7f;
+#endif
+                bytes[0]=(uint8_t)val;
+            } else {
+                assert(length==2 && !val);
+#ifdef SRVROS_RTL8188CU_STATION_TEST
+                unsigned pause=rtl_station_fixture==RTL_STATION_DMA_PAUSE?0x7f:0xff;
+#else
+                unsigned pause=0xff;
+#endif
+                assert(rtl_radio_model.reg[0x522]==pause);
+                bytes[0]=rtl_radio_model.fault==RTL_RADIO_SCHEDULE_PARK?0x20:0;
+                if(rtl_radio_model.fault==RTL_RADIO_MAC_LISTEN_PARK)bytes[0]=0x40;
+                bytes[1]=rtl_radio_model.fault==RTL_RADIO_SECURITY_PARK?2:0;
+            }
+        } else if(reg==0x01e0) {
+            unsigned page=rtl_radio_model.links++;
+            unsigned next=page==0xf8?0xff:page==0xff?0xf9:page+1;
+            assert(length==4 && page<256 && val==(0x40000000u|(page<<8)|next));
+            assert(rtl_passive.early_rx_us && rtl_radio_cr()==rtl_radio_startup_cr() &&
+                   rtl_radio_model.reg[0x522]==0xff && !rtl_fw_model.arm_writes);
+            if(rtl_radio_model.fault!=RTL_RADIO_LLT || page!=0xf9)val=page<<8;
+            for(unsigned i=0;i<4;i++)bytes[i]=val>>(8*i);
+        } else if(reg==0x664) {
+            assert(length==4 && rtl_radio_model.commands==1 && !(val&0x0fffffffu));
+            assert((val>>28)!=13 && (val>>28)!=14);
+            rtl_radio_model.report_selector=val>>28;
+            rtl_radio_model.report_writes++;
+        } else {
+            if(rtl_station.queue_attempted && !d->rtl8188cu_firmware_ready) {
+                static const unsigned sequence[]={0x214,0x200,0x424,0x425,0x45d,0x114,0x209,0x116,0x104,0x10c};
+                unsigned step=rtl_radio_model.tx_queue_step;
+                for(unsigned i=0;i<sizeof sequence/sizeof sequence[0];i++) {
+                    if(reg!=sequence[i])continue;
+                    assert(rtl_radio_model.links==256 && !rtl_fw_model.arm_writes && !rtl_radio_model.commands &&
+                           rtl_radio_cr()==rtl_radio_startup_cr() && rtl_radio_model.reg[0x522]==0xff);
+                    assert(step==i);
+                    rtl_radio_model.tx_queue_step++;
+                    break;
+                }
+            }
+            memcpy(bytes,d->descriptor_buffer,length);
+            if(reg==0x200 && rtl_station.queue_attempted) {
+                assert(rtl_radio_model.tx_queue_step==2 && val==0x80e70009);
+#ifdef SRVROS_RTL8188CU_STATION_TEST
+                if(rtl_station_fixture!=RTL_STATION_QUEUE_LOAD)
+#endif
+                    bytes[3]=0;
+            }
+            if(reg==0x522)assert(val==0xff || (rtl_station.requested && !val && rtl_radio_cr()==0x02ff));
+            if(reg==0x00 && length==2)assert(rtl_passive.aps_ready && val==0x8000);
+            if(reg==0x1f && val)assert(rtl_passive.early_rx_us && rtl_radio_cr()==rtl_radio_startup_cr());
+            if(reg==0x6a0 && rtl_radio_model.fault==RTL_RADIO_FILTER) {
+                assert(length==2 && val==0xffff);
+                bytes[0]=0;bytes[1]=1;
+            }
+            if(after_profile && reg==0x60f) {
+                assert(length==1 && val==4 && !rtl_radio_model.commands && rtl_radio_cr()==rtl_radio_startup_cr());
+                if(rtl_radio_model.fault==RTL_RADIO_DRIVER_INFO)bytes[0]=0;
+            }
+            if(after_profile && !rtl_radio_model.commands && (reg==0x10c || reg==0xfe55)) {
+                assert(length==1 && !rtl_radio_model.commands && rtl_radio_cr()==rtl_radio_startup_cr());
+                rtl_radio_model.dma_writes++;
+                if(reg==0x10c) {
+                    assert(val==0xf0 && bytes[1]==(rtl_station.queue_ready?0xfa:0xab));
+                    if(rtl_radio_model.fault==RTL_RADIO_DMA_CONTROL)bytes[0]|=2;
+                } else {
+                    assert(val==0x20);
+                    if(rtl_radio_model.fault==RTL_RADIO_USB_AGG)bytes[0]|=8;
+                }
+            }
+            if(after_profile && reg==0x878) {
+                assert(length==4 && val==0x2808 && rtl_radio_model.rf0==0x132e15 &&
+                       rtl_radio_model.ledcfg_writes==1);
+                if(rtl_radio_model.fault==RTL_RADIO_PATH)bytes[1]&=~0x20u;
+            }
+            if(after_profile && reg==0x04c) {
+                assert(length==4 && val==0x00828282 && !rtl_radio_model.commands &&
+                       rtl_radio_cr()==rtl_radio_startup_cr() && rtl_radio_model.reg[0x522]==0xff);
+                rtl_radio_model.ledcfg_writes++;
+                if(rtl_radio_model.fault==RTL_RADIO_LED_MUX)bytes[2]&=0x7f;
+            }
+            if(after_profile && reg==0xb68) {
+                assert(length==4 && val==0x00080000 && !rtl_radio_model.commands &&
+                       rtl_radio_cr()==rtl_radio_startup_cr() && rtl_radio_model.reg[0x522]==0xff);
+                rtl_radio_model.b68_writes++;
+                if(rtl_radio_model.fault==RTL_RADIO_B68) {
+                    bytes[2]=0;
+                    bytes[3]=0x80;
+                }
+            }
+            if(after_profile && reg==0x428) {
+                assert(length==2 && val==0x0a10 && !rtl_radio_model.commands &&
+                       rtl_radio_cr()==rtl_radio_startup_cr() && rtl_radio_model.reg[0x522]==0xff);
+                rtl_radio_model.sifs_writes++;
+                if(rtl_radio_model.fault==RTL_RADIO_SIFS) {
+                    bytes[0]=0x16;
+                    bytes[1]=0x16;
+                }
+                if(rtl_radio_model.fault==RTL_RADIO_SIFS_RETRY)bytes[2]=0;
+            }
+            if(after_profile && reg==0xe4c) {
+                assert(length==4 && val==0x001028d1 && !rtl_radio_model.commands &&
+                       rtl_radio_cr()==rtl_radio_startup_cr() && rtl_radio_model.reg[0x522]==0xff &&
+                       !rtl_radio_model.reg[0xe2b]);
+                rtl_radio_model.e4c_writes++;
+                if(rtl_radio_model.fault==RTL_RADIO_E4C)bytes[2]&=~0x10u;
+            }
+            if(after_profile && (reg==0xc14 || reg==0xca0 || reg==0xc80 || reg==0xc94 || reg==0xc4c)) {
+                assert(length==4 && !rtl_radio_model.commands &&
+                       !rtl_radio_model.post_lc_triggers && rtl_radio_model.channel==0x7401 &&
+                       rtl_radio_cr()==rtl_radio_startup_cr() && rtl_radio_model.reg[0x522]==0xff);
+                rtl_radio_model.iq_writes++;
+                if(reg==0xc14) {
+                    assert(val==0x400004f7);
+                    if(rtl_radio_model.fault==RTL_RADIO_RX_IQ)bytes[3]=0; /* Lost non-IQ bits. */
+                } else if(reg==0xca0) {
+                    assert(val==0x5a && rtl_radio_model.fault==RTL_RADIO_RX_IQ_EXT);
+                    bytes[3]=0xa0; /* Dropped extension update. */
+                } else {
+                    assert(reg==0xc80 && val==0x400b0102);
+                    if(rtl_radio_model.fault==RTL_RADIO_TX_IQ)bytes[2]=0; /* Lost TX coefficient. */
+                }
+            }
+        }
+        assert(reg!=0xda0 && reg!=0xda4 && reg!=0xda8 && reg!=0xcf0);
+        if(reg==0x840 && val>>20==0) {
+            if(after_profile) {
+                assert(val==0x32ed3 && rtl_radio_model.rf0==0x132e15 &&
+                    rtl_radio_cr()==rtl_radio_startup_cr() && rtl_radio_model.reg[0x522]==0xff);
+                rtl_radio_model.rf0=0x132e14;
+                if(rtl_radio_model.fault==RTL_RADIO_RX_IQ_EXT) {
+                    rtl_radio_model.reg[0xca0]=0x5a;
+                    rtl_radio_model.reg[0xca3]=0xa0;
+                }
+            } else rtl_radio_model.rf0=val==0x30159?0x132e15:val;
+        }
+        if(reg==0x840 && val>>20==0x18) {
+            if(after_profile && (val&0x8000)) {
+                assert(val==0x0180f401 && !rtl_radio_model.post_lc_triggers &&
+                    rtl_passive.rf0_valid==3 && rtl_passive.rf0[RTL_CU_RF0_PRE_LC]==0x132e14 &&
+                    rtl_passive.iq_ready && rtl_passive.iq_valid==0x3ff && rtl_radio_model.iq_writes==2 &&
+                    rtl_passive.iq_verified_us<rtl_passive.post_lc_started_us &&
+                    rtl_radio_cr()==rtl_radio_startup_cr() && rtl_radio_model.reg[0x522]==0xff);
+                rtl_radio_model.post_lc_triggers++;
+            }
+            if(after_profile && (val&0x3ff)==10)
+                rtl_radio_model.rf0=rtl_radio_model.fault==RTL_RADIO_RF0?0x110e14:0x130e14;
+            if(after_profile && (val&0x3ff)==10 && rtl_radio_model.fault==RTL_RADIO_LED_MUX_DRIFT)
+                rtl_radio_model.reg[0x04e]&=0x7f;
+            if(after_profile && (val&0x3ff)==10 && rtl_radio_model.fault==RTL_RADIO_IQ_TUNE_DRIFT)
+                rtl_radio_model.reg[0xc14]^=1;
+            rtl_radio_model.channel=val&0xfffff;
+        }
+    }
+    rtl_firmware_completion(strict_control.status,slot,1,0);
+}
+
+static void test_rtl8188cu_passive(const char *path,const char *firmware_path) {
+    uint8_t blob[RTL_CU_PROFILE_BYTES];
+    FILE *profile=fopen(path,"rb");
+    assert(profile && fread(blob,1,sizeof blob,profile)==sizeof blob && fgetc(profile)==EOF);
+    assert(fclose(profile)==0 && rtl_cu_profile_valid(blob,sizeof blob));
+    uint8_t image[RTL8188CU_IMAGE_SIZE];
+    FILE *firmware=fopen(firmware_path,"rb");
+    assert(firmware && fread(image,1,sizeof image,firmware)==sizeof image && fgetc(firmware)==EOF);
+    assert(fclose(firmware)==0 && rtl8188cu_image_matches(image,sizeof image));
+    unsigned trials=RTL_RADIO_RX_BAD_CURSOR+1;
+#ifdef SRVROS_RTL8188CU_STATION_TEST
+    trials+=RTL_STATION_NO_SIBLING;
+#endif
+    for(unsigned trial=0;trial<trials;trial++) {
+#ifdef SRVROS_RTL8188CU_IP_TEST
+        if(rtl_station_ip_fixture && trial!=RTL_RADIO_RX_BAD_CURSOR+RTL_STATION_OK)continue;
+#endif
+        enum rtl_radio_fault fault=trial<=RTL_RADIO_RX_BAD_CURSOR?(enum rtl_radio_fault)trial:RTL_RADIO_OK;
+        struct xhci_device *d=rtl_hub_fixture();
+        uint8_t *command_memory;
+        assert(alloc_frame_zero(&xhci.command_ring_phys,(void **)&command_memory));
+        xhci.command_ring=(struct xhci_trb *)command_memory;xhci.command_cycle=true;
+        test_time_step=1;
+        rtl_probe_case=rtl_probe_hub_requests=rtl_probe_device_requests=0;
+        native_boundary_mmio_hook=rtl_probe_model;
+        assert(xhci_rtl8188cu_capture_identity());
+        memset(&rtl_passive,0,sizeof rtl_passive);
+        memset(&rtl_station,0,sizeof rtl_station);
+#ifdef SRVROS_RTL8188CU_STATION_TEST
+        rtl_station_fixture=trial<=RTL_RADIO_RX_BAD_CURSOR?RTL_STATION_OFF:
+            (enum rtl_station_fixture)(trial-RTL_RADIO_RX_BAD_CURSOR);
+        rtl_station_test_m1=false;
+        if(rtl_station_fixture==RTL_STATION_NO_SIBLING)xhci.devices[2].present=false;
+#endif
+        memset(&rtl_radio_model,0,sizeof rtl_radio_model);
+        memset(&rtl_fw_model,0,sizeof rtl_fw_model);
+        rtl_fw_model.image=image;
+        rtl_fw_model.shared_regs=rtl_radio_model.reg;
+        rtl_fw_model.fault=fault==RTL_RADIO_FW_SHORT?RTL_FW_SHORT:
+            fault==RTL_RADIO_FW_CHECKSUM?RTL_FW_CHECKSUM:RTL_FW_NORMAL;
+        rtl_fw_model.rx_drift=fault==RTL_RADIO_FW_GATE_DRIFT;
+        rtl_radio_model.reg[0]=0xf8;
+        rtl_radio_model.reg[0x01]=0x82;
+        rtl_radio_model.reg[0x04]=0x02;
+        rtl_radio_model.reg[0x05]=0x48;
+        rtl_radio_model.reg[0x0a]=0x20;
+        rtl_radio_model.reg[0x15]=fault==RTL_RADIO_LOOPBACK_READY?0xe9:fault==RTL_RADIO_LOOPBACK_BASELINE?0xa8:0xa9;
+        rtl_radio_model.reg[0x80]=5;
+        rtl_radio_model.reg[0x82]=0x0b;
+        rtl_radio_model.reg[0xf0]=0x35;rtl_radio_model.reg[0xf1]=7;
+        rtl_radio_model.reg[0xf2]=0x40;rtl_radio_model.reg[0xf3]=4;
+        rtl_radio_model.reg[0x24]=0x0f;
+        rtl_radio_model.reg[0x26]=0x91;
+        rtl_radio_model.reg[0x27]=0x03;
+        rtl_radio_model.reg[0x2a]=0xff;
+        rtl_radio_model.reg[0x66a]=0x30;
+        rtl_radio_model.reg[0x66b]=0x0e;
+        rtl_radio_model.reg[0x04c]=0x82;
+        rtl_radio_model.reg[0x04d]=0x82;
+        rtl_radio_model.reg[0x04e]=0x02;
+        rtl_radio_model.reg[0x428]=0x16;
+        rtl_radio_model.reg[0x429]=0x16;
+        rtl_radio_model.reg[0x42a]=0x07;
+        rtl_radio_model.reg[0x42b]=0x07;
+        rtl_radio_model.reg[0x600]=0xc0;
+        rtl_radio_model.reg[0x10c]=0xf7;
+        rtl_radio_model.reg[0x10d]=0xab;
+        rtl_radio_model.reg[0xfe55]=0x28;
+        rtl_radio_model.reg[0xfe40]=fault==RTL_RADIO_USB_IF_READY?0xe0:0xe7;
+        rtl_radio_model.reg[0xfe41]=fault==RTL_RADIO_USB_IF_READY?0x8d:fault==RTL_RADIO_USB_IF_BASELINE?0xac:0xad;
+        rtl_radio_model.reg[0xfe42]=fault==RTL_RADIO_USB_IF_READY?0:1;
+        rtl_radio_model.reg[0xfe66]=0x32;
+        rtl_radio_model.reg[0xb6b]=0x80;
+        rtl_radio_model.report_selector=1;
+        rtl_radio_model.fault=fault;rtl_radio_model.profile=blob;
+        test_time_step=1;rtl_test_clock=true;
+        rtl_test_delay=rtl_radio_delay;
+        native_boundary_mmio_hook=rtl_radio_transport;
+#ifdef SRVROS_RTL8188CU_STATION_TEST
+        if(rtl_station_fixture) {
+            uint8_t credential[52]={'S','R','C','U','W','P','A',1};
+            memcpy(credential+8,hs_spa,6);
+            memcpy(credential+14,hs_aa,6);
+            memcpy(credential+20,hs_pmk,32);
+            bool ip=false;
+            bool expect_success=rtl_station_fixture==RTL_STATION_OK;
+#ifdef SRVROS_RTL8188CU_IP_TEST
+            ip=rtl_station_ip_fixture;
+            expect_success=expect_success && !rtl_station_no_offer;
+            if(rtl_station_report_fixture==RTL_CU_CCX_UNAVAILABLE)
+                rtl_radio_model.reg[RTL_CU_C2H_OWNER]=0xff;
+#endif
+            bool ok;
+#ifdef SRVROS_RTL8188CU_IP_TEST
+            if(rtl_station_desktop_fixture) {
+                struct xhci_device *hub=&xhci.devices[0];
+                native_boundary_mmio_hook=NULL;
+                control_model=hub;hub_model_status=0x503;
+                service_hub_changes();
+                assert(hub->hub_status_pending && hub->control_pending && hub->hub_poll_port==1);
+                control_model=NULL;
+                native_boundary_mmio_hook=rtl_radio_transport;
+                ok=xhci_rtl8188cu_run_desktop(image,sizeof image,blob,sizeof blob,credential,sizeof credential,
+                    NULL,rtl_test_desktop_begin,rtl_test_desktop_running);
+                assert(!hub->hub_status_pending && !hub->control_pending && hub->hub_poll_port==2);
+            }
+            else
+#endif
+                ok=rtl_cu_capture_station(image,sizeof image,blob,sizeof blob,credential,sizeof credential,ip);
+            assert(ok==expect_success);
+            if(rtl_station_fixture==RTL_STATION_QUEUE_LOAD || rtl_station_early_dma_failure()) {
+                assert(rtl_passive.parked && !rtl_radio_cr() && rtl_radio_model.reg[0x522]==0xff &&
+                       !rtl_radio_model.commands && !rtl_radio_model.posts && !d->rtl8188cu_firmware_ready &&
+                       !xhci.devices[2].control_success && !xhci.devices[3].control_success && !network_count);
+                rtl_radio_assert_auth_trace();
+                continue;
+            }
+            assert(rtl_station.keys_erased && rtl_station.tx_stopped && rtl_passive.parked &&
+                   !rtl_station.pending && !rtl_passive.pending && rtl_radio_model.commands==3 &&
+                   !rtl_radio_cr() && rtl_radio_model.reg[0x522]==0xff && !network_count);
+            assert(!xhci.devices[2].control_success && !xhci.devices[3].control_success);
+            if(rtl_station_fixture==RTL_STATION_OK) {
+                assert(rtl_station.auth_ok && rtl_station.assoc_ok && rtl_station.aid==23 && rtl_station.qos &&
+                       rtl_station.m1 && rtl_station.m2 && rtl_station.m3 && rtl_station.m4 &&
+                       rtl_station.leave && rtl_station.sends==rtl_station.completed);
+                assert(rtl_station.sends==(ip?rtl_ip.completed+5u:5u));
+            } else if(rtl_station_fixture==RTL_STATION_BAD_MIC) {
+                assert(rtl_station.last_rx==WPA2_HS_RX_MIC && rtl_station.m1 && rtl_station.m2 &&
+                       !rtl_station.m3 && !rtl_station.m4 && rtl_station.leave && rtl_station.sends==4);
+            } else {
+                assert(!rtl_station.leave);
+            }
+            rtl_radio_assert_auth_trace();
+            continue;
+        }
+#endif
+        if(fault==RTL_RADIO_PROFILE)blob[0]^=1;
+        if(fault==RTL_RADIO_BAD_IMAGE)image[32]^=1;
+        bool received=fault==RTL_RADIO_OK || fault==RTL_RADIO_LOOPBACK_READY || fault==RTL_RADIO_USB_IF_READY ||
+            fault==RTL_RADIO_RX_LINK_STOP || fault==RTL_RADIO_RX_LINK_PENDING || fault==RTL_RADIO_RX_LATE_COMPLETE;
+        assert(xhci_rtl8188cu_capture_passive(image,sizeof image,blob,sizeof blob)==received);
+        if(fault==RTL_RADIO_PROFILE)blob[0]^=1;
+        if(fault==RTL_RADIO_BAD_IMAGE)image[32]^=1;
+        if(fault==RTL_RADIO_PROFILE || fault==RTL_RADIO_BAD_IMAGE) {
+            assert(!rtl_fw_model.writes && !rtl_radio_model.writes && !rtl_radio_model.commands && !rtl_radio_model.posts);
+        } else if(fault==RTL_RADIO_LLT) {
+            assert(rtl_radio_model.links==250 && rtl_passive.linked==249 && !rtl_radio_model.profile_writes &&
+                !rtl_fw_model.arm_writes && !d->rtl8188cu_download_started_us && rtl_passive.parked &&
+                !rtl_radio_model.commands && !rtl_radio_model.posts);
+        } else if(fault==RTL_RADIO_APS_BUSY || fault==RTL_RADIO_APS_READBACK) {
+            assert(!rtl_radio_model.links && !rtl_radio_model.profile_writes && !rtl_fw_model.arm_writes &&
+                !rtl_radio_model.commands && !rtl_radio_model.posts && rtl_radio_model.reg[0x01]==0x82);
+            assert(rtl_passive.aps_attempted && !rtl_passive.aps_ready && !rtl_passive.enable_reads);
+            if(fault==RTL_RADIO_APS_BUSY)
+                assert(!rtl_radio_model.aps_writes && rtl_passive.aps_reads==1 && rtl_passive.aps_before==0x4902);
+            else
+                assert(rtl_radio_model.aps_writes==1 && rtl_passive.aps_reads==2 &&
+                    rtl_passive.aps_before==0x4802 && rtl_passive.aps_after==0x4802);
+        } else if(fault==RTL_RADIO_XTAL_READBACK) {
+            assert(rtl_radio_model.links==256 && !rtl_radio_model.profile_writes &&
+                   !rtl_radio_model.commands && !rtl_radio_model.posts && rtl_radio_model.xtal_writes==1);
+            assert(rtl_passive.xtal_attempted && !rtl_passive.xtal_ready && rtl_passive.xtal_reads==2 &&
+                   rtl_passive.xtal_before==0x0391800f && rtl_passive.xtal_after==0x0391800f);
+        } else if(fault==RTL_RADIO_APSD_STUCK) {
+            assert(rtl_radio_model.apsd_polls==32 && !rtl_radio_model.rx_gate_writes &&
+                   !rtl_radio_model.links && !rtl_fw_model.arm_writes && !rtl_radio_model.profile_writes &&
+                   !rtl_radio_model.commands && !rtl_radio_model.posts && rtl_passive.parked);
+        } else if(fault==RTL_RADIO_PROTOCOL || fault==RTL_RADIO_SCHEDULE_READBACK || fault==RTL_RADIO_SECURITY_READBACK) {
+            unsigned readback=fault==RTL_RADIO_PROTOCOL?0x02aa:fault==RTL_RADIO_SCHEDULE_READBACK?0x029a:0x00ba;
+            assert(!rtl_radio_model.links && !rtl_radio_model.profile_writes && !rtl_fw_model.arm_writes &&
+                   !rtl_radio_model.commands && !rtl_radio_model.posts && rtl_radio_model.rx_gate_writes==1 &&
+                   rtl_passive.early_rx_reads==2 && !rtl_passive.early_rx_before &&
+                   rtl_passive.early_rx_after==readback &&
+                   !rtl_passive.early_rx_us && !rtl_passive.rx_cr_valid &&
+                   rtl_passive.parked);
+        } else if(fault==RTL_RADIO_FW_SHORT || fault==RTL_RADIO_FW_CHECKSUM || fault==RTL_RADIO_FW_GATE_DRIFT) {
+            assert(rtl_passive.buffer_ready && rtl_fw_model.arm_writes==1 && !d->rtl8188cu_firmware_ready &&
+                   !rtl_radio_model.profile_writes && !rtl_radio_model.commands && !rtl_radio_model.posts);
+            if(fault==RTL_RADIO_FW_SHORT)
+                assert(rtl_fw_model.bytes==4096 && d->ep0_quarantined && !rtl_passive.parked);
+            else
+                assert(rtl_fw_model.bytes==16094 && !(rtl_radio_model.reg[0x80]&3) && rtl_passive.parked);
+        } else if(fault==RTL_RADIO_WAIT) {
+            assert(rtl_radio_model.profile_writes==482 && rtl_radio_model.profile_waits==1 &&
+                !rtl_passive.profile_waits && !rtl_passive.startup_rf_valid &&
+                !rtl_radio_model.commands && !rtl_radio_model.posts);
+        } else {
+            assert(rtl_radio_model.links==256 && rtl_radio_model.profile_writes==495);
+        }
+        if(rtl_radio_model.profile_writes) {
+            assert(rtl_passive.xtal_reads==2 && rtl_passive.xtal_ready && rtl_passive.xtal_before==0x0391800f &&
+                   rtl_passive.xtal_after==0x0011800f);
+            assert(rtl_passive.aps_reads==2 && rtl_passive.aps_ready && rtl_passive.aps_after==0x0812 &&
+                   rtl_radio_model.aps_writes==(fault==RTL_RADIO_SILENT?0u:1u));
+            assert(rtl_passive.aps_before==(fault==RTL_RADIO_SILENT?0x0812u:0x4802u));
+            assert(d->rtl8188cu_power_valid==0xff && rtl_fw_model.bytes==16094);
+            assert(d->rtl8188cu_power_samples[RTL8188CU_POWER_AFTER_ISO_CLEAR]==0x82004802);
+            assert(d->rtl8188cu_power_samples[RTL8188CU_POWER_BEFORE_APS]==
+                   (fault==RTL_RADIO_SILENT?0x82000812u:0x82004802u));
+            assert(d->rtl8188cu_power_samples[RTL8188CU_POWER_BEFORE_RF_RELEASE]==0x82000812);
+            assert(d->rtl8188cu_power_samples[RTL8188CU_POWER_AFTER_RF_RELEASE]==0x80000812);
+            assert(d->rtl8188cu_power_samples[RTL8188CU_POWER_FIRMWARE_READY]==0x80000812);
+        }
+        if(fault==RTL_RADIO_CAL_BUSY)
+            assert(rtl_passive.startup_rf_valid && rtl_passive.startup_rf_channel==0xf401 &&
+                rtl_passive.profile_waits==8 && !rtl_radio_model.commands && !rtl_radio_model.posts);
+        if(fault==RTL_RADIO_POST_TEST_MODE)
+            assert(rtl_passive.post_lc_attempted && !rtl_passive.post_lc_triggered &&
+                !rtl_radio_model.post_lc_triggers && !rtl_radio_model.commands && !rtl_radio_model.posts);
+        if(fault==RTL_RADIO_POST_CAL_BUSY)
+            assert(rtl_passive.post_lc_triggered && rtl_passive.post_lc_read_valid &&
+                rtl_passive.post_lc_channel==0xf401 && !rtl_radio_model.commands && !rtl_radio_model.posts);
+        if(fault==RTL_RADIO_CHANNEL)assert(!rtl_radio_model.commands && !rtl_radio_model.posts);
+        if(fault==RTL_RADIO_LOOPBACK_BASELINE || fault==RTL_RADIO_LOOPBACK_READBACK) {
+            assert(!rtl_radio_model.commands && !rtl_radio_model.posts && !rtl_passive.dma_attempted && rtl_passive.parked);
+            if(fault==RTL_RADIO_LOOPBACK_BASELINE)
+                assert(!rtl_radio_model.loopback_writes && rtl_passive.loopback_reads==1 && rtl_passive.loopback_before==0xa8);
+            else
+                assert(rtl_radio_model.loopback_writes==1 && rtl_passive.loopback_reads==2 && rtl_passive.loopback_after==0xa9);
+        }
+        if(fault>=RTL_RADIO_USB_IF_BASELINE && fault<=RTL_RADIO_USB_IF_SHORT) {
+            assert(!rtl_radio_model.commands && !rtl_radio_model.posts && !rtl_passive.dma_attempted &&
+                   !rtl_passive.usb_if_ready && rtl_passive.usb_if_before_reads==3);
+            if(fault==RTL_RADIO_USB_IF_BASELINE)
+                assert(!rtl_radio_model.usb_if_writes && !rtl_passive.usb_if_after_reads && rtl_passive.usb_if_before==0x01ace7);
+            if(fault==RTL_RADIO_USB_IF_READBACK)
+                assert(rtl_passive.usb_if_writes==3 && rtl_passive.usb_if_after_reads==3 && rtl_passive.usb_if_after==0x00ade0);
+            if(fault==RTL_RADIO_USB_IF_STUCK)
+                assert(rtl_passive.usb_if_writes==3 && rtl_radio_model.usb_if_busy_reads==17 && rtl_passive.usb_if_after==0x808de0);
+            if(fault==RTL_RADIO_USB_IF_SHORT)
+                assert(rtl_passive.usb_if_writes==1 && rtl_radio_model.usb_if_writes==2 && !rtl_passive.usb_if_after_reads);
+        }
+        if(fault==RTL_RADIO_DMA_CONTROL || fault==RTL_RADIO_USB_AGG) {
+            assert(!rtl_radio_model.commands && !rtl_radio_model.posts && !rtl_passive.admission_attempted &&
+                   !rtl_passive.dma_ready && rtl_passive.dma_reads==10 && rtl_radio_model.dma_writes==2);
+            if(fault==RTL_RADIO_DMA_CONTROL)assert(rtl_passive.dma_regs[RTL_CU_DMA_TRXDMA]==0xabf2);
+            else assert(rtl_passive.dma_regs[RTL_CU_DMA_USB_OPTION]==0x28);
+        }
+        if(fault==RTL_RADIO_FILTER || fault==RTL_RADIO_DRIVER_INFO || fault==RTL_RADIO_BASEBAND) {
+            assert(!rtl_radio_model.commands && !rtl_radio_model.posts &&
+                !rtl_passive.admission_ok && rtl_passive.admission_valid==0x3ff);
+            if(fault==RTL_RADIO_FILTER)assert(rtl_passive.admission[RTL_CU_FILTER_MGT]==0x100);
+            if(fault==RTL_RADIO_DRIVER_INFO)assert(!rtl_passive.admission[RTL_CU_DRIVER_INFO]);
+            if(fault==RTL_RADIO_BASEBAND)assert(rtl_passive.admission[RTL_CU_OFDM_TRX]==0x03a05600);
+        }
+        if(fault==RTL_RADIO_RCR_READBACK)
+            assert(!rtl_radio_model.commands && !rtl_radio_model.posts && rtl_passive.admission_valid==0x3ff &&
+                   !rtl_passive.admission_ok && rtl_passive.admission[RTL_CU_FILTER_RCR]==0x7000790f);
+        if(fault==RTL_RADIO_RF0 || fault==RTL_RADIO_PATH) {
+            assert(!rtl_radio_model.commands && !rtl_radio_model.posts && rtl_passive.admission_ok &&
+                !rtl_passive.phy_radio_ready && rtl_passive.phy_radio_reads==28 && rtl_passive.rf0_valid==15);
+            assert(rtl_passive.rf0[RTL_CU_RF0_TUNED]==(fault==RTL_RADIO_RF0?0x110e14u:0x130e14u));
+        }
+        if(fault==RTL_RADIO_RF0_READ)
+            assert(!rtl_radio_model.commands && !rtl_radio_model.posts && d->ep0_quarantined &&
+                rtl_passive.rf0_write_ok && rtl_passive.rf0_valid==3 && !rtl_passive.post_lc_read_valid);
+        if(fault==RTL_RADIO_LED_MUX) {
+            assert(!rtl_radio_model.commands && !rtl_radio_model.posts && !rtl_radio_model.b68_writes &&
+                   rtl_radio_model.ledcfg_writes==1 && rtl_passive.ledcfg_valid==3 &&
+                   !rtl_passive.iq_ready && !rtl_passive.iq_valid && rtl_passive.ledcfg_after==0x00028282 &&
+                   !rtl_passive.post_lc_attempted && !rtl_passive.iq_attempted);
+        }
+        if(fault==RTL_RADIO_LED_MUX_DRIFT || fault==RTL_RADIO_IQ_TUNE_DRIFT) {
+            assert(!rtl_radio_model.commands && !rtl_radio_model.posts && rtl_passive.iq_ready &&
+                   rtl_passive.post_lc_read_valid && rtl_passive.phy_radio_ready && !rtl_passive.iq_retained);
+            if(fault==RTL_RADIO_LED_MUX_DRIFT)assert(!(rtl_radio_model.reg[0x04e]&0x80));
+            else assert(rtl_passive.phy_radio[RTL_CU_PHY_IQ_RX]==0x400004f6);
+        }
+        if(fault==RTL_RADIO_B68)
+            assert(!rtl_radio_model.commands && !rtl_radio_model.posts && !rtl_radio_model.iq_writes &&
+                   rtl_radio_model.b68_writes==1 && rtl_passive.b68_attempted && rtl_passive.b68_valid &&
+                   rtl_passive.b68_readback==0x80000000 && !rtl_passive.iq_ready && !rtl_passive.iq_valid);
+        if(fault==RTL_RADIO_SIFS || fault==RTL_RADIO_SIFS_RETRY) {
+            assert(!rtl_radio_model.commands && !rtl_radio_model.posts && !rtl_radio_model.b68_writes &&
+                   !rtl_radio_model.iq_writes && rtl_radio_model.sifs_writes==1 && rtl_passive.sifs_valid &&
+                   !rtl_passive.iq_ready && !rtl_passive.iq_valid);
+            assert(rtl_passive.sifs_readback==(fault==RTL_RADIO_SIFS?0x07071616u:0x07000a10u));
+        }
+        if(fault==RTL_RADIO_E4C || fault==RTL_RADIO_IQ_MODE) {
+            assert(!rtl_radio_model.commands && !rtl_radio_model.posts && !rtl_radio_model.iq_writes &&
+                   !rtl_passive.iq_ready && !rtl_passive.iq_valid && rtl_passive.iq_startup_reads==6);
+            if(fault==RTL_RADIO_E4C)
+                assert(rtl_radio_model.e4c_writes==1 && rtl_passive.e4c_valid &&
+                       rtl_passive.e4c_readback==0x000028d1);
+            else
+                assert(!rtl_radio_model.e4c_writes && !rtl_radio_model.b68_writes && !rtl_radio_model.sifs_writes &&
+                       !rtl_passive.e4c_valid && rtl_passive.iq_startup[3]==0x80000000);
+        }
+        if(fault==RTL_RADIO_RX_IQ || fault==RTL_RADIO_RX_IQ_EXT || fault==RTL_RADIO_TX_IQ) {
+            assert(!rtl_radio_model.commands && !rtl_radio_model.posts && !rtl_passive.post_lc_attempted &&
+                   rtl_passive.iq_attempted && !rtl_passive.iq_ready && rtl_passive.iq_startup_reads==6);
+            if(fault==RTL_RADIO_RX_IQ)
+                assert(rtl_radio_model.iq_writes==1 && rtl_passive.iq_valid==3 &&
+                       rtl_passive.iq_after[RTL_CU_IQ_RX]==0x4f7);
+            else if(fault==RTL_RADIO_RX_IQ_EXT)
+                assert(rtl_radio_model.iq_writes==2 && rtl_passive.iq_valid==15 &&
+                       rtl_passive.iq_before[RTL_CU_IQ_RX_EXT]==0xa000005a &&
+                       rtl_passive.iq_after[RTL_CU_IQ_RX_EXT]==0xa000005a);
+            else
+                assert(rtl_radio_model.iq_writes==2 && rtl_passive.iq_valid==0x3f &&
+                       rtl_passive.iq_after[RTL_CU_IQ_TX]==0x40000102);
+        }
+        if(fault==RTL_RADIO_RX_GATE_DRIFT || fault==RTL_RADIO_SCHEDULE_DRIFT || fault==RTL_RADIO_SECURITY_DRIFT) {
+            unsigned readback=fault==RTL_RADIO_RX_GATE_DRIFT?0x02aa:fault==RTL_RADIO_SCHEDULE_DRIFT?0x029a:0x00ba;
+            assert(rtl_radio_model.commands==2 && !rtl_radio_model.posts && !rtl_passive.events &&
+                rtl_passive.early_rx_us && rtl_passive.rx_cr_valid &&
+                rtl_passive.rx_cr==readback);
+            assert(!rtl_passive.samples[RTL_CU_ARMED].present &&
+                rtl_passive.samples[RTL_CU_AFTER_STOP].state==3 && !rtl_passive.pending);
+        } else if(fault==RTL_RADIO_TX_GATE_DRIFT || fault==RTL_RADIO_TX_PAUSE_DRIFT) {
+            assert(rtl_radio_model.commands==2 && !rtl_radio_model.posts && !rtl_passive.events &&
+                   !rtl_passive.rx_cr_valid && !rtl_passive.samples[RTL_CU_ARMED].present &&
+                   rtl_passive.samples[RTL_CU_AFTER_STOP].state==3 && rtl_passive.parked);
+        } else if(fault==RTL_RADIO_MAC_LISTEN_READBACK || fault==RTL_RADIO_MAC_LISTEN_PAUSE) {
+            assert(rtl_radio_model.commands==2 && !rtl_radio_model.posts && rtl_radio_model.listen_writes==1);
+            assert(rtl_passive.listen_written && rtl_passive.rx_cr_valid && !rtl_passive.listen_pause &&
+                   rtl_passive.rx_cr==(fault==RTL_RADIO_MAC_LISTEN_READBACK?0x02bau:0x02fau));
+            assert(!rtl_passive.samples[RTL_CU_ARMED].present && rtl_passive.parked);
+        } else if(fault==RTL_RADIO_XTAL_DRIFT || fault==RTL_RADIO_LOOPBACK_DRIFT || fault==RTL_RADIO_USB_IF_DRIFT ||
+                  fault==RTL_RADIO_RCR_DRIFT) {
+            assert(rtl_radio_model.commands==2 && !rtl_radio_model.posts && !rtl_passive.events &&
+                   rtl_passive.enable_reads==24);
+            if(fault==RTL_RADIO_XTAL_DRIFT)assert(rtl_passive.enable_regs[RTL_CU_ENABLE_XTAL]==0x0311800f);
+            if(fault==RTL_RADIO_LOOPBACK_DRIFT)assert(rtl_passive.enable_regs[RTL_CU_ENABLE_LOOPBACK]==0xa9);
+            if(fault==RTL_RADIO_USB_IF_DRIFT)assert(rtl_passive.enable_regs[RTL_CU_ENABLE_USB_IF+2]==1);
+            if(fault==RTL_RADIO_RCR_DRIFT)assert(rtl_passive.enable_regs[RTL_CU_ENABLE_RCR]==0x7000790f);
+            assert(!rtl_radio_model.listen_writes);
+            assert(!rtl_passive.samples[RTL_CU_ARMED].present && rtl_passive.samples[RTL_CU_AFTER_STOP].state==3);
+        } else if(rtl_radio_model.commands) {
+            const struct rtl_cu_rx_sample *armed=&rtl_passive.samples[RTL_CU_ARMED];
+            const struct rtl_cu_rx_sample *before=&rtl_passive.samples[RTL_CU_BEFORE_STOP];
+            const struct rtl_cu_rx_sample *after=&rtl_passive.samples[RTL_CU_AFTER_STOP];
+            assert(armed->present && armed->state==1 && armed->valid==31 && !armed->posted);
+            assert(rtl_passive.listen_written && rtl_passive.rx_cr_valid &&
+                   rtl_passive.rx_cr==0x02fa && rtl_passive.listen_pause==0xff);
+            assert(rtl_passive.early_rx_reads==2 && !rtl_passive.early_rx_before &&
+                   rtl_passive.early_rx_after==0x02ba && rtl_passive.early_rx_us<rtl_passive.llt_started_us &&
+                   rtl_passive.llt_started_us<d->rtl8188cu_download_started_us &&
+                   d->rtl8188cu_download_started_us<armed->start_us &&
+                   armed->end_us<rtl_passive.started_us);
+            assert(rtl_passive.enable_reads==24 && rtl_passive.enable_regs[2]==0x0812 &&
+                   rtl_passive.enable_regs[9]==0x02ba && rtl_passive.enable_regs[12]==0xf000790f &&
+                   rtl_passive.enable_regs[16]==0x0e300000);
+            assert(rtl_passive.enable_regs[RTL_CU_ENABLE_XTAL]==0x0011800f &&
+                   rtl_passive.enable_regs[RTL_CU_ENABLE_XTAL+1]==0x00ffdb83 &&
+                   rtl_passive.enable_regs[RTL_CU_ENABLE_LOOPBACK]==0xe9);
+            assert(armed->phy_valid==15 && !after->phy_valid);
+            assert(armed->report_valid==0x3fff && armed->report_restored && !after->report_valid &&
+                armed->report[RTL_CU_OFDM_OK]==0x20000000 && armed->report[RTL_CU_CCK_OK]==0x60000000);
+            assert(armed->dequeue==(rtl_passive.ep.ring_phys|1) && !armed->trb &&
+                armed->regs[RTL_CU_CR]==0x02fa && armed->regs[RTL_CU_RCR]==0xf000790f);
+            assert(before->present && before->state==1 && before->trb==rtl_passive.trb);
+            assert(after->present && !after->valid && after->dequeue==rtl_radio_model.stopped_dequeue &&
+                after->state==(fault==RTL_RADIO_STOP?1u:3u));
+            assert(before->end_us>=before->start_us && after->start_us>=before->end_us);
+        }
+        if(fault==RTL_RADIO_MAC_LISTEN_DRIFT) {
+            assert(rtl_radio_model.posts==1 && !rtl_passive.completed && rtl_passive.parked);
+            assert(rtl_passive.samples[RTL_CU_AFTER_STOP].state==3);
+        }
+        if(fault==RTL_RADIO_SILENT || fault==RTL_RADIO_SAMPLE || fault==RTL_RADIO_PHY_SAMPLE) {
+            const struct rtl_cu_rx_sample *pending=&rtl_passive.samples[RTL_CU_PENDING];
+            assert(rtl_radio_model.commands==2 && rtl_radio_model.posts==1 &&
+                !rtl_passive.pending && !rtl_passive.beacons && !rtl_passive.events);
+            assert(pending->present && pending->pending && pending->posted==1 && pending->state==1 &&
+                pending->dequeue==(pending->trb|1) && !pending->completed_after &&
+                pending->regs[RTL_CU_RXFF_PTR]==0x40 && pending->regs[RTL_CU_RXPKT_NUM]==1);
+            assert(pending->valid==(fault==RTL_RADIO_SAMPLE?15u:31u));
+            assert(pending->phy_valid==(fault==RTL_RADIO_SILENT?15u:fault==RTL_RADIO_PHY_SAMPLE?1u:0u));
+            if(pending->phy_valid)assert(pending->phy[RTL_CU_OFDM1]==0x30000);
+            if(pending->phy_valid==15)assert(pending->phy[RTL_CU_SYNC]==7);
+            const struct rtl_cu_rx_sample *before=&rtl_passive.samples[RTL_CU_BEFORE_STOP];
+            assert(before->valid==(fault==RTL_RADIO_SILENT?31u:0u));
+            assert(before->phy_valid==(fault==RTL_RADIO_SILENT?15u:0u));
+            if(fault==RTL_RADIO_SILENT)
+                assert(pending->report_valid==0x3fff && pending->report_restored &&
+                    pending->report[RTL_CU_OFDM_OK]==0x2000002a && pending->report[RTL_CU_CCK_OK]==0x60000003 &&
+                    pending->report[RTL_CU_OFDM_PPDU]==0xabcde && pending->report[RTL_CU_OFDM_FALSE]==0x100fedcb &&
+                    pending->report[RTL_CU_HT_FAIL]==0xc0054321 &&
+                    before->report_valid==0x3fff && before->report_restored && rtl_radio_model.report_writes==45);
+        }
+        if(fault==RTL_RADIO_REPORT) {
+            const struct rtl_cu_rx_sample *pending=&rtl_passive.samples[RTL_CU_PENDING];
+            assert(pending->present && pending->report_valid==1 && pending->report_restored &&
+                pending->report[RTL_CU_OFDM_OK]==0x2000002a && !pending->report[RTL_CU_CCK_OK]);
+            assert(rtl_radio_model.posts==1 && rtl_radio_model.commands==2 &&
+                rtl_radio_model.report_bad_echoes==1 && rtl_radio_model.report_writes==33 &&
+                rtl_passive.samples[RTL_CU_AFTER_STOP].state==3);
+        }
+        if(fault==RTL_RADIO_DECODE_REPORT) {
+            const struct rtl_cu_rx_sample *pending=&rtl_passive.samples[RTL_CU_PENDING];
+            assert(pending->present && pending->report_valid==0xfff && pending->report_restored &&
+                pending->report[RTL_CU_OFDM_PPDU]==0xabcde && !pending->report[RTL_CU_HT_TOTAL] &&
+                !pending->report[RTL_CU_HT_FAIL]);
+            assert(rtl_radio_model.posts==1 && rtl_radio_model.commands==2 &&
+                rtl_radio_model.report_bad_echoes==1 && rtl_radio_model.report_writes==44 &&
+                rtl_passive.samples[RTL_CU_AFTER_STOP].state==3);
+        }
+        assert(rtl_radio_model.report_selector==1);
+        if(received || fault==RTL_RADIO_STOP || fault==RTL_RADIO_RX_BAD_CYCLE || fault==RTL_RADIO_RX_BAD_CURSOR) {
+            bool stopped_at_link=fault==RTL_RADIO_RX_LINK_STOP || fault==RTL_RADIO_RX_LINK_PENDING;
+            unsigned inspected=stopped_at_link?63:fault==RTL_RADIO_RX_LATE_COMPLETE?65:159;
+            assert(rtl_passive.elapsed_us>=4000000 && rtl_passive.elapsed_us<4100000);
+            assert(rtl_passive.inspected==inspected && rtl_passive.completed==inspected);
+            assert(rtl_passive.matches==2 && rtl_passive.beacons==4 && rtl_passive.rejected==inspected-4);
+            for(unsigned reason=RTL_CU_RX_SHORT_DESC;reason<RTL_CU_RX_TARGET;reason++)
+                assert(rtl_passive.dispositions[reason]==1);
+            assert(rtl_passive.dispositions[RTL_CU_RX_TARGET]==2);
+            assert(rtl_passive.dispositions[RTL_CU_RX_EMPTY]==inspected-14);
+            assert(!rtl_passive.unexpected_events && rtl_passive.samples[RTL_CU_BEFORE_STOP].valid==31);
+            if(stopped_at_link) {
+                assert(rtl_radio_model.posts==(fault==RTL_RADIO_RX_LINK_STOP?63u:64u) && !rtl_radio_model.rx_wraps &&
+                       rtl_radio_model.stopped_dequeue==((rtl_passive.ep.ring_phys+63*16)|1));
+            } else if(fault==RTL_RADIO_RX_LATE_COMPLETE) {
+                assert(rtl_radio_model.posts==65 && rtl_radio_model.rx_wraps==1 &&
+                       !(rtl_radio_model.stopped_dequeue&1));
+                assert(rtl_passive.samples[RTL_CU_BEFORE_STOP].completed_before==64);
+            } else {
+                assert(rtl_radio_model.posts==160 && rtl_radio_model.rx_wraps==2 && rtl_radio_model.rx_cycle);
+                assert(rtl_passive.events==160 && rtl_passive.event_code==26 &&
+                       rtl_passive.event_trb==rtl_passive.trb && rtl_passive.event_residue==4096);
+            }
+            bool stop_proved=fault!=RTL_RADIO_STOP && fault!=RTL_RADIO_RX_BAD_CYCLE && fault!=RTL_RADIO_RX_BAD_CURSOR;
+            assert(rtl_passive.pending==!stop_proved);
+        }
+        if(fault==RTL_RADIO_RX_STALE_WRAP) {
+            assert(rtl_passive.unexpected_events==1 && rtl_passive.failed);
+            assert(rtl_radio_model.posts==63 && rtl_passive.inspected==63 && !rtl_radio_model.rx_wraps);
+            assert(!rtl_passive.pending && rtl_passive.parked && rtl_passive.elapsed_us<4000000);
+        }
+        if(fault==RTL_RADIO_OK) {
+            unsigned control=d->control_success;
+            assert(!xhci_rtl8188cu_capture_passive(image,sizeof image,blob,sizeof blob) &&
+                   d->control_success==control);
+        }
+        assert(!(rtl_radio_cr()&0x0005));
+        if(fault==RTL_RADIO_SCHEDULE_PARK || fault==RTL_RADIO_SECURITY_PARK || fault==RTL_RADIO_MAC_LISTEN_PARK) {
+            unsigned uncleared=fault==RTL_RADIO_SCHEDULE_PARK?0x0020:
+                fault==RTL_RADIO_SECURITY_PARK?0x0200:0x0040;
+            assert(rtl_passive.parked_cr_valid && rtl_passive.parked_cr==uncleared && rtl_passive.parked_pause==0xff);
+            assert(!rtl_passive.parked && rtl_radio_model.posts==160 && rtl_passive.matches==2);
+        } else if(fault==RTL_RADIO_SAMPLE || fault==RTL_RADIO_PHY_SAMPLE || fault==RTL_RADIO_RF0_READ ||
+                  fault==RTL_RADIO_FW_SHORT || fault==RTL_RADIO_USB_IF_SHORT) {
+            assert(d->ep0_quarantined && !d->rtl8188cu_firmware_active && !rtl_passive.parked_cr_valid);
+            assert(rtl_radio_cr()==(rtl_passive.listen_written?0x02fau:0x02bau));
+        } else {
+            assert(!rtl_radio_cr() && !(rtl_radio_model.reg[0x1f]&7));
+            if(rtl_passive.owner)
+                assert(rtl_passive.parked_cr_valid && !rtl_passive.parked_cr && rtl_passive.parked_pause==0xff);
+        }
+        assert(!xhci.devices[2].control_success && !xhci.devices[3].control_success && !network_count);
+    }
+    rtl_test_clock=false;test_time_step=1000;
+    rtl_test_delay=NULL;
+    native_boundary_mmio_hook=NULL;
+    memset(&rtl_passive,0,sizeof rtl_passive);
+    puts("rtl8188cu: PASS native four-second RX, ring reuse, dispositions, stale events and stop proof");
+#ifdef SRVROS_RTL8188CU_STATION_TEST
+    puts("rtl8188cu: PASS native Auth/Assoc/WPA2, bad MIC, uncertain OUT, missing sibling and teardown");
+    puts("rtl8188cu: PASS native pre-firmware TX queue order, retained allocation and USB OUT admission");
+    puts("rtl8188cu: PASS native early TX DMA with TX paused, firmware gate drift and rollback");
+#endif
+}
 static struct xhci_device *tt_cleanup_fixture(void) {
     struct xhci_device *d=control_fixture();
     d->parent_slot_id=3;d->hub_port_id=4;d->addressed=true;
@@ -7954,12 +9588,19 @@ static void test_repeated_init(void) {
     puts("xhci-init: PASS repeated entry preserves modeled controller/DMA/quarantine/worker state");
 }
 int main(int argc, char **argv) {
+    if(argc==3 && !strcmp(argv[1],"--rtl8822bu-firmware")){test_rtl8822bu_firmware(argv[2],NULL,false);return 0;}
+    if(argc==4 && !strcmp(argv[1],"--rtl8822bu-phy")){test_rtl8822bu_firmware(argv[2],argv[3],false);return 0;}
+    if(argc==4 && !strcmp(argv[1],"--rtl8822bu-passive")){test_rtl8822bu_firmware(argv[2],argv[3],true);return 0;}
+    if(argc==2 && !strcmp(argv[1],"--rtl8822bu-identity")){test_rtl8822bu_probe();return 0;}
+    if(argc==2 && !strcmp(argv[1],"--rtl8188cu-identity")){test_rtl8188cu_probe();return 0;}
+    if(argc==3 && !strcmp(argv[1],"--rtl8188cu-firmware")){test_rtl8188cu_firmware(argv[2]);return 0;}
+    if(argc==4 && !strcmp(argv[1],"--rtl8188cu-passive")){test_rtl8188cu_passive(argv[2],argv[3]);return 0;}
     if(argc==2 && !strcmp(argv[1],"--wifi-root-reattach")){test_wifi_root_reattach();return 0;}
     if(argc==2 && !strcmp(argv[1],"--integration-lifecycle")){
         test_repeated_init();test_failed_init_restart();test_terminal_stop();test_slot_retirement();test_wifi_root_reattach();
         test_hub_route_depth();test_nested_tt();test_shared_tt_cleanup();test_hid_cancellation();
         test_short_hid_recovery();test_class_recovery_refusal();test_interrupt_recovery();test_ep0_recovery();
-        test_hub_changes();test_start_reset_boundaries();test_backing_reclaim();test_retired_event_drain();
+        test_hub_changes();test_wifi_hub_path();test_start_reset_boundaries();test_backing_reclaim();test_retired_event_drain();
         test_network_retirement();test_interrupt_retirement();test_storage_retirement();test_device_record_lifetime();
         test_command_identity();test_removal_lifetime();test_control_failure();test_strict_control();test_strict_no_data();test_wifi_recovery();test_pa5_refusal();return 0;
     }
@@ -8112,6 +9753,7 @@ int main(int argc, char **argv) {
     test_interrupt_recovery();
     test_ep0_recovery();
     test_hub_changes();
+    test_wifi_hub_path();
     test_start_reset_boundaries();
     test_backing_reclaim();
     test_retired_event_drain();

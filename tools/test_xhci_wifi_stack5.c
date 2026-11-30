@@ -36,11 +36,20 @@ void net_notify_rx(void);
 #undef net_handle_ethernet_frame
 #undef net_notify_rx
 #include "fixtures/mt76-stack5-peer.h"
+#ifdef SRVROS_RTL8188CU_IP_TEST
+#include <openssl/evp.h>
+#endif
 static bool stack_test_nonce(uint8_t out[32]){return stack5_peer_nonce(out);}
 static bool stack_test_message3(uint8_t *out,size_t cap,size_t *size){return stack5_peer_message3(out,cap,size);}
 #include <sys/wait.h>
 #include <unistd.h>
 #include <setjmp.h>
+#if defined(SRVROS_NETGEAR_AUTO_FIXTURE) && defined(__linux__)
+#include <ucontext.h>
+static unsigned netgear_auto_case;
+#else
+#define netgear_auto_case 0
+#endif
 void *kmalloc(size_t n){return malloc(n);}
 void kfree(void *p){free(p);}
 static unsigned stack_process;
@@ -81,6 +90,9 @@ bool scheduler_wait(struct scheduler_wait_queue *q,scheduler_wait_condition_fn f
 }
 static void resident_turn(void){
  assert(resident_thread && !in_resident);
+#ifdef SRVROS_RTL8188CU_IP_TEST
+ if(bu_station_desktop_fixture && bu_ip.live)bu_model_depth_tick();
+#endif
  in_resident=true;
  if(!setjmp(resident_wait)){resident_thread(NULL);assert(0);}
  in_resident=false;
@@ -209,10 +221,23 @@ static void ap_udp_reply(const uint8_t *p,size_t n){
   /* A unicast AP echo of client UDP is authenticated, not a server reply. */
   if((ap.case_id==60 || ap.case_id==61) && type==1){memcpy(r,p,n);memcpy(r,hs_spa,6);ap_enqueue(r,n);}
   if((ap.case_id==60 || ap.case_id==61) && type==3){ap.ack_noise=68;if(ap.case_id==60)ap.ack_release=test_time+350000;}
+#ifdef SRVROS_RTL8188CU_IP_TEST
+  if(rtl_station_no_offer && type==1)return;
+#endif
   if((ap.case_id==42 || ap.case_id==61) && type==3)return; /* no ACK, not a parser rejection */
   body=274;ap_ip_header(r,p,17,8+body);memset(v,0,body);v[0]=2;v[1]=1;v[2]=6;memcpy(v+4,u+12,4);ap_p32(v+16,0x0a00020f);memcpy(v+28,hs_spa,6);ap_p32(v+236,0x63825363);unsigned at=240;v[at++]=53;v[at++]=1;v[at++]=type==1?2:5;
   const unsigned kinds[]={54,1,3,6,51};const uint32_t values[]={0x0a000202,0xffffff00,0x0a000202,0x0a000202,3600};for(unsigned i=0;i<5;i++){v[at++]=kinds[i];v[at++]=4;ap_p32(v+at,values[i]);at+=4;}v[at++]=255;assert(at==body);ap_p32(r+30,0xffffffff);ap_p16(r+24,0);ap_p16(r+24,~ap_sum(r+14,20,0));ap_p16(r+34,67);ap_p16(r+36,68);
-  if(type==1 && (ap.case_id==70 || ap.case_id==71)){
+#ifdef SRVROS_RTL8188CU_IP_TEST
+  if(bu_test_dhcp_delivery==BU_TEST_DHCP_NAK && type==3) {
+   v[242]=6;
+   memset(v+16,0,4);
+  }
+#endif
+  bool group_dhcp=type==1 && (ap.case_id==70 || ap.case_id==71);
+#ifdef SRVROS_RTL8188CU_IP_TEST
+  group_dhcp|=bu_station_desktop_fixture;
+#endif
+  if(group_dhcp){
    memset(r,0xff,6);
    /* The synthetic M3 supplies a nonzero initial GTK replay counter. */
    if(ap.rx_pn<(1ull<<47))ap.rx_pn=1ull<<47;
@@ -268,7 +293,8 @@ static void ap_packet(const uint8_t *p,size_t n){
  if(protocol==0x806){
   assert(n==42 && ap_u32(p+38)==ap_ip);
   if(ap_u16(p+20)==2){ap.arp_replies++;if(ap.arp_noise_left){ap.arp_noise_left--;ap_arp_request();}else if(ap.deferred_dns_size){ap_udp_reply(ap.deferred_dns,ap.deferred_dns_size);ap.deferred_dns_size=0;}return;}
-  assert(ap_u16(p+20)==1);ap.arp++;if(ap.case_id==13){ap_freeze();return;}uint8_t r[42]={0};memcpy(r,hs_spa,6);memcpy(r+6,ap_mac,6);ap_p16(r+12,0x806);ap_p16(r+14,1);ap_p16(r+16,0x800);r[18]=6;r[19]=4;ap_p16(r+20,2);memcpy(r+22,ap_mac,6);ap_p32(r+28,ap_ip);memcpy(r+32,hs_spa,6);memcpy(r+38,p+28,4);ap_enqueue(r,sizeof r);return;
+  assert(ap_u16(p+20)==1);ap.arp++;if(ap.case_id==13){ap_freeze();return;}
+  uint8_t r[42]={0};memcpy(r,hs_spa,6);memcpy(r+6,ap_mac,6);ap_p16(r+12,0x806);ap_p16(r+14,1);ap_p16(r+16,0x800);r[18]=6;r[19]=4;ap_p16(r+20,2);memcpy(r+22,ap_mac,6);ap_p32(r+28,ap_ip);memcpy(r+32,hs_spa,6);memcpy(r+38,p+28,4);ap_enqueue(r,sizeof r);return;
  }
  assert(protocol==0x800 && p[14]==0x45 && ap_u16(p+16)==n-14 && ap_sum(p+14,20,0)==65535);
  if(p[23]==17){
@@ -282,6 +308,25 @@ static void ap_packet(const uint8_t *p,size_t n){
  assert(p[23]==6);ap.tcp++;const uint8_t *t=p+34;unsigned header=(t[12]>>4)*4,size=(unsigned)n-34;assert(header>=20 && header<=size && ap_u16(t+2)==80 && ap_sum(t,size,ap_sum(p+26,8,6+size))==65535);uint32_t seq=ap_u32(t+4);unsigned flags=t[13];
  if(flags&2){assert(flags==2);ap.server_seq=9000;ap_tcp_reply(p,0x12,ap.server_seq++,seq+1,NULL,0);}
  else if(size>header){
+#ifdef SRVROS_RTL8188CU_IP_TEST
+  if(netgear_auto_case || bu_test_replug_case){
+   static const char request[]="GET / HTTP/1.0\r\nHost: example.com\r\nConnection: close\r\n\r\n";
+   static const uint8_t response[]="HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK";
+   assert(size-header==sizeof request-1 && !memcmp(t+header,request,sizeof request-1));
+   ap_tcp_reply(p,0x18,ap.server_seq,seq+size-header,response,11);ap.server_seq+=11;
+   ap_tcp_reply(p,0x19,ap.server_seq,seq+size-header,response+11,sizeof response-12);
+   ap.server_seq+=sizeof response-11;
+   return;
+  }
+  if(rtl_station_ip_fixture || bu_station_ip_fixture){
+   static const char request[]="GET / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n";
+   static const uint8_t headers[]="HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n";
+   assert(size-header==sizeof request-1 && !memcmp(t+header,request,sizeof request-1));
+   ap_tcp_reply(p,0x18,ap.server_seq,seq+size-header,headers,15);ap.server_seq+=15;
+   ap_tcp_reply(p,0x18,ap.server_seq,seq+size-header,headers+15,sizeof headers-16);ap.server_seq+=sizeof headers-16;
+   return;
+  }
+#endif
   if(http_reconnect_peer){
    assert(size-header<=sizeof http_peer_request-http_peer_length);
    memcpy(http_peer_request+http_peer_length,t+header,size-header);http_peer_length+=size-header;
@@ -293,12 +338,499 @@ static void ap_packet(const uint8_t *p,size_t n){
   for(unsigned at=0;at<sizeof bytes;){unsigned count=(unsigned)sizeof bytes-at;if(count>1100)count=1100;bool last=(http_reconnect_peer || wifi_desktop5.reconnect) && !http_reconnect_peer_no_fin && at+count==sizeof bytes;ap_tcp_reply(p,last?0x19:0x18,ap.server_seq,seq+size-header,bytes+at,count);ap.server_seq+=count+(unsigned)last;at+=count;}
  }else if(flags&1){
   bool sent_fin=http_reconnect_peer || wifi_desktop5.reconnect;
+#ifdef SRVROS_NETGEAR_AUTO_FIXTURE
+  sent_fin=sent_fin || netgear_auto_case || bu_test_replug_case;
+#endif
   ap_tcp_reply(p,sent_fin?0x10:0x11,ap.server_seq,seq+1,NULL,0);
   if(!sent_fin)ap.server_seq++;
   ap.closed=true;
  }
- else assert(flags==0x10);
+ else {
+#ifdef SRVROS_RTL8188CU_IP_TEST
+  if((rtl_station_ip_fixture || bu_station_ip_fixture) && flags==0x14){ap.closed=true;return;}
+#endif
+  assert(flags==0x10);
+ }
 }
+#ifdef SRVROS_RTL8188CU_IP_TEST
+static bool rtl_test_register(const struct net_device_ops *ops) {
+ assert((rtl_station_ip_fixture && ops==&rtl_ip.ops) ||
+        (bu_station_ip_fixture && ops==&bu_ip.ops));
+ return net_device_register(ops);
+}
+static bool rtl_test_retire(const struct net_device_ops *ops) {
+ assert((rtl_station_ip_fixture && ops==&rtl_ip.ops) ||
+        (bu_station_ip_fixture && ops==&bu_ip.ops));
+ return net_device_retire(ops);
+}
+static void rtl_test_ethernet(const uint8_t *frame,uint16_t length) {
+ assert((rtl_station_ip_fixture && rtl_ip.live) || (bu_station_ip_fixture && bu_ip.live));
+ net_handle_ethernet_frame(frame,length);
+}
+static void rtl_test_ap_tx(const uint8_t *raw,size_t length) {
+ size_t n=raw[0]|(unsigned)raw[1]<<8;
+ unsigned pad=raw[7]>>2;
+ unsigned check=0;
+ for(unsigned i=0;i<32;i+=2)check^=raw[i]|(unsigned)raw[i+1]<<8;
+ assert(!check && raw[2]==32 && raw[3]==0x8c && raw[5]==7 && pad<=1 && n+32+8*pad==length);
+ if(!ap.tx_pn){
+  const uint8_t *mpdu=raw+32+8*pad;
+  uint8_t digest[32];unsigned bytes=0;uint64_t fingerprint=0;
+  assert(n>40 && EVP_Digest(mpdu+32,n-32,digest,&bytes,EVP_sha256(),NULL) && bytes==sizeof digest);
+  for(unsigned i=0;i<8;i++)fingerprint=(fingerprint<<8)|digest[i];
+  unsigned seq=(mpdu[22]|(unsigned)mpdu[23]<<8)>>4;
+  assert(rtl_ip.first_tx.fingerprint==fingerprint && rtl_ip.first_tx.mpdu==n &&
+         rtl_ip.first_tx.sequence==seq && (rtl_station_desktop_fixture || seq==5));
+ }
+ uint8_t wire[1580]={0},eth[1514];
+ unsigned span=(20+n+3)&~3u,descriptor=span|(1u<<19)|(1u<<24)|(2u<<25);
+ for(unsigned i=0;i<4;i++)wire[i]=descriptor>>(i*8);
+ wire[7]=0x20;wire[8]=1;wire[9]=255;wire[10]=n;wire[11]=n>>8;wire[23]=128;
+ memcpy(wire+24,raw+32+8*pad,n);
+ assert(wire[26]==0x3a && wire[27]==1); /* duration is outside CCMP AAD */
+ wire[26]=60;wire[27]=0;
+ size_t size=0;uint64_t pn=0;
+ assert(stack5_peer_open(wire,span+8,eth,sizeof eth,&size,&pn) && pn==++ap.tx_pn);
+ ap_packet(eth,size);
+}
+static void rtl_test_ap_rx(unsigned offset) {
+ if(!ap.count || !rtl_passive.pending)return;
+ size_t n=ap.length[ap.head];
+ uint8_t *raw=rtl_passive.buffer;
+ memset(raw,0,28+n);
+ raw[0]=n+4;raw[1]=(n+4)>>8;
+ memcpy(raw+24,ap.response[ap.head],n);
+ ap.head=(ap.head+1)%8;ap.count--;
+ rtl_radio_transfer_event(offset,rtl_passive.trb,13,4096-28-n);
+ rtl_radio_station_rx_complete();
+}
+
+static void bu_test_ip_tx(const uint8_t *raw,size_t length) {
+ size_t n=raw[0]|(unsigned)raw[1]<<8,offset=raw[2];
+ unsigned check=0;
+ for(unsigned i=0;i<32;i+=2)check^=raw[i]|(unsigned)raw[i+1]<<8;
+ assert(!check && (offset==48 || offset==56) && raw[3]==4 && raw[5]==7 &&
+        raw[6]==8 && raw[13]==5 && n+offset==length && length%512);
+ assert((raw[offset+1]&0x40) && !(raw[7]&0xc0));
+ uint8_t wire[1580]={0},eth[1514];
+ unsigned span=(20+n+3)&~3u,descriptor=span|(1u<<19)|(1u<<24)|(2u<<25);
+ for(unsigned i=0;i<4;i++)wire[i]=descriptor>>(i*8);
+ wire[7]=0x20;wire[8]=1;wire[9]=255;wire[10]=n;wire[11]=n>>8;wire[23]=128;
+ assert(24+n<=sizeof wire);
+ memcpy(wire+24,raw+offset,n);
+ assert(ap_u16(wire+26)==0x3a01); /* Radio fills duration outside CCMP AAD. */
+ wire[26]=60;wire[27]=0;
+ size_t size=0;uint64_t pn=0;
+ assert(stack5_peer_open(wire,span+8,eth,sizeof eth,&size,&pn) && pn==++ap.tx_pn);
+ bool syn_packet=size>=54 && ap_u16(eth+12)==0x800 && eth[23]==6 && ap_u16(eth+36)==80 && eth[47]==2;
+ bool syn=syn_packet && !bu_ip.syn_ordinal;
+ struct packet_observation packet=packet_observe(eth,size);
+ bool discover=bu_station_desktop_fixture && packet.role==4 && packet.message==1 && !ap.dhcp;
+ bool request=bu_station_desktop_fixture && packet.role==4 && packet.message==3;
+ bool retry=request && bu_ip.request_ordinal;
+ enum bu_ip_packet kind=bu_ip_classify(eth,size,false);
+ bool arp=bu_station_desktop_fixture && kind==BU_IP_ARP_REQUEST && !bu_ip.arp_ordinal;
+ bool dns=bu_station_desktop_fixture && kind==BU_IP_DNS && !bu_ip.dns_ordinal;
+ unsigned tag=syn && !bu_station_desktop_fixture?BU_STA_SYN_TAG:syn || discover || request || arp || dns?
+    bu_station_data_tag(bu_rx_owner->station)+(retry?24:syn?20:discover?4:request?8:arp?12:16):0;
+ assert(raw[10]==(tag?8:0) && raw[24]==tag);
+ if(discover) {
+  const struct bu_rx *rx=bu_rx_owner;
+  assert(bu_model.station_authorized_at && test_time>=bu_model.station_authorized_at &&
+         test_time-rx->station->m4_tx.completed_us>=120000 && rx->posted-rx->completed==4 &&
+         rx->station->handshake.emissions==2 && rx->station->handshake.install_handoffs==1);
+  bu_model.discover_report_tag=tag;
+ }
+ if(request) {
+  assert(size==42+sizeof bu_model.first_request);
+  if(retry) {
+   assert(!memcmp(bu_model.first_request,eth+42,sizeof bu_model.first_request) &&
+          bu_ip.probe.dhcp_observation.request_retries==1);
+  } else memcpy(bu_model.first_request,eth+42,sizeof bu_model.first_request);
+  if(!bu_station_desktop_retry_blocked)bu_model.request_report_tag=tag;
+  /* Device completion and the radio report are independent of the
+   * modeled AP forwarding the decrypted Request to its DHCP service. */
+  if(bu_ip.generation<=2 && bu_test_dhcp_delivery==BU_TEST_DHCP_REQUEST_DROPPED)return;
+  if(bu_ip.generation<=2 && bu_test_dhcp_delivery==BU_TEST_DHCP_ACK_MISSING)ap.case_id=42;
+  if(!retry && bu_test_dhcp_delivery==BU_TEST_DHCP_RETRY_RECOVERS)return;
+  if(retry && bu_station_desktop_late_ack)return;
+  if(bu_station_desktop_retry_blocked)return;
+  if(bu_test_dhcp_delivery==BU_TEST_DHCP_ACK_DELAYED)ap.ack_release=test_time+5000;
+ }
+ if(arp)bu_model.arp_report_tag=tag;
+ if(dns)bu_model.dns_report_tag=tag;
+ if(syn) {
+  bu_model.syn_report_tag=tag;
+ }
+ if(syn_packet && (bu_station_ip_syn_noack ||
+                   (bu_station_desktop_diagnostics_offline && bu_ip.generation==2)))return;
+ ap_packet(eth,size);
+}
+
+static void bu_test_ip_out_event(uint64_t pointer) {
+ unsigned index=xhci.event_dequeue;
+ bool cycle=xhci.event_cycle;
+ for(unsigned i=0;i<XHCI_EVENT_TRB_COUNT;i++){
+  if((xhci.event_ring[index].control&1)!=cycle){
+   unsigned completion=bu_station_desktop_retry_blocked && bu_ip.posted==1?6u:1u;
+   xhci.event_ring[index]=(struct xhci_trb){
+       .parameter_low=(uint32_t)pointer,.parameter_high=pointer>>32,
+       .status=completion<<24,.control=(32u<<10)|(4u<<24)|(BU_EAPOL_DCI<<16)|cycle};
+   return;
+  }
+  if(++index==XHCI_EVENT_TRB_COUNT){index=0;cycle=!cycle;}
+ }
+ assert(!"modeled event ring full");
+}
+
+static void bu_test_ip_rx(void) {
+ const struct net_dhcp_observation *dhcp=&bu_ip.probe.dhcp_observation;
+ if(bu_station_desktop_fixture && dhcp->started && !dhcp->finished)test_time+=16;
+ bool packet_ready=ap.count && !(bu_station_desktop_late_ack && ap.dhcp==2 &&
+     !dhcp->finished) && !(bu_test_dhcp_delivery==BU_TEST_DHCP_ACK_BEATS_RETRY &&
+     ap.dhcp==2 && !dhcp->request_retries) && test_time>=ap.ack_release;
+ if((!packet_ready && !bu_model.syn_report_tag && !bu_model.discover_report_tag && !bu_model.request_report_tag &&
+     !bu_model.arp_report_tag && !bu_model.dns_report_tag) ||
+    (xhci.event_ring[xhci.event_dequeue].control&1)==xhci.event_cycle)return;
+ struct bu_rx *rx=bu_rx_owner;
+ unsigned ordinal=bu_model_rx_ordinal();
+ if(ordinal>=rx->posted)return;
+ if(bu_ip.probe.dhcp_observation.accepted_ack && bu_model.rx_noise<bu_station_ip_rx_noise){
+  bu_model_station_receive(0,0);
+  bu_model.rx_noise++;
+  return;
+ }
+ uint8_t *raw=rx->buffer+(ordinal%rx->slots)*BU_RX_BYTES;
+ size_t actual=0;
+ if(bu_model.discover_report_tag) {
+  actual=bu_model_ccx_record(raw,true,bu_model.discover_report_tag,0,false);
+  bu_model.discover_report_tag=0;
+ }
+ if(bu_model.request_report_tag) {
+  actual+=bu_model_ccx_record(raw+actual,true,bu_model.request_report_tag,0,false);
+  bu_model.request_report_tag=0;
+ }
+ if(bu_model.arp_report_tag) {
+  actual+=bu_model_ccx_record(raw+actual,true,bu_model.arp_report_tag,0,false);
+  bu_model.arp_report_tag=0;
+ }
+ if(bu_model.dns_report_tag) {
+  actual+=bu_model_ccx_record(raw+actual,true,bu_model.dns_report_tag,0,false);
+  bu_model.dns_report_tag=0;
+ }
+ if(bu_model.syn_report_tag) {
+  actual+=bu_model_ccx_record(raw+actual,true,bu_model.syn_report_tag,bu_station_ip_syn_noack?0x40:0,false);
+  bu_model.syn_report_tag=0;
+ }
+ if(packet_ready) {
+  size_t size=ap.length[ap.head];
+  if(bu_station_desktop_late_ack && ap.dhcp==2) {
+   /* Three rejected copies in the same USB aggregate before the valid GTK
+    * frame. Even the bad MIC has the correct PN; it must not consume it. */
+   const size_t span=(28+size+7)&~7u;
+   for(unsigned fault=0;fault<3;fault++) {
+    uint8_t *record=raw+actual;
+    memset(record,0,span);
+    record[0]=size+4;record[1]=(size+4)>>8;
+    memcpy(record+24,ap.response[ap.head],size);
+    if(fault==0)record[1]|=0x40;
+    if(fault==1)record[1]|=0x80;
+    if(fault==2)record[24+size-1]^=1;
+    actual+=span;
+   }
+  }
+  memset(raw+actual,0,28+size);
+  raw[actual]=size+4;raw[actual+1]=(size+4)>>8;
+  memcpy(raw+actual+24,ap.response[ap.head],size);
+  actual+=28+size;
+  ap.head=(ap.head+1)%8;ap.count--;
+ }
+ uint64_t pointer=bu_model_rx_active_trb();
+ bu_model.rx_cursor+=16;
+ context_write32(rx->device->output_context,BU_RX_DCI,2,(uint32_t)bu_model.rx_cursor);
+ xhci.event_ring[xhci.event_dequeue]=(struct xhci_trb){
+    .parameter_low=(uint32_t)pointer,.parameter_high=pointer>>32,
+    .status=(13u<<24)|(BU_RX_BYTES-(unsigned)actual),
+    .control=(32u<<10)|(4u<<24)|(BU_RX_DCI<<16)|xhci.event_cycle};
+}
+
+static unsigned rtl_test_desktop_commands;
+static void rtl_test_desktop_hub_refusals(void) {
+ for(unsigned fault=0;fault<4;fault++) {
+  struct xhci_device *d=rtl_hub_fixture(),*hub=&xhci.devices[0];
+  rtl_probe_case=rtl_probe_hub_requests=rtl_probe_device_requests=0;
+  native_boundary_mmio_hook=rtl_probe_model;
+  assert(xhci_rtl8188cu_capture_identity());
+  native_boundary_mmio_hook=NULL;
+  rtl_test_clock=true;test_time_step=100;
+  control_model=fault?hub:NULL;
+  hub_model_status=fault==3?0x10503:0x503;
+  service_hub_changes();
+  assert(hub->hub_status_pending && hub->control_pending);
+  struct xhci_trb *event=&xhci.event_ring[xhci.event_dequeue];
+  if(fault==1)event->parameter_low^=0x10;
+  if(fault==2)event->control|=4;
+  control_model=NULL;
+  uint64_t enqueue=hub->ep0_enqueue,started=test_time;
+  assert(!wifi_hub_check_port(d,hub) && hub->ep0_enqueue==enqueue && test_time-started<=10200);
+  assert(hub->hub_status_pending==(fault!=3) && hub->control_pending==(fault!=3) &&
+         d->removed==(fault==3) && !xhci.devices[2].removed && !xhci.devices[3].removed && !freed);
+ }
+ puts("rtl8188cu: PASS hub handoff retains an unanswered or invalid TD and rejects port replacement");
+}
+
+static struct srv_wifi_select rtl_test_desktop_request(const struct srv_wifi_snapshot *snapshot,unsigned index) {
+ return (struct srv_wifi_select){.version=SRV_WIFI_VERSION,.size=sizeof(struct srv_wifi_select),
+    .owner=snapshot->owner,.generation=snapshot->generation,.index=index};
+}
+
+static bool rtl_test_desktop_begin(void *context) {
+ struct srv_wifi_snapshot row;
+ assert(!context && wifi_service_snapshot(0,&row)==SRV_WIFI_OK && row.adapter_count==1 &&
+        row.generation==1 && row.count==1 && row.row[0].channel==10 &&
+        !strcmp(row.row[0].name,"Demers2.4") && (row.flags&SRV_WIFI_CONTROL));
+ struct srv_wifi_select request=rtl_test_desktop_request(&row,0);
+ assert(wifi_service_request(SRV_WIFI_CONNECT,&request)==SRV_WIFI_OK);
+ rtl_test_desktop_commands=1;
+ return true;
+}
+
+static void rtl_test_desktop_traffic(unsigned count) {
+ int64_t socket=net_udp_open();
+ assert(socket>0);
+ uint8_t payload[256],reply[sizeof payload];
+ for(unsigned i=0;i<count;i++) {
+  memset(payload,(int)i,sizeof payload);
+  assert(net_udp_sendto_mode((uint64_t)socket,ap_ip,9000,payload,sizeof payload,true)==sizeof payload);
+  for(unsigned j=0;j<4;j++)resident_turn();
+  uint32_t remote=0;
+  uint16_t port=0;
+  assert(net_udp_recvfrom((uint64_t)socket,reply,sizeof reply,&remote,&port,true)==sizeof reply);
+  assert(!memcmp(payload,reply,sizeof reply) && remote==ap_ip && port==9000);
+ }
+ assert(net_close((uint64_t)socket)==0);
+}
+
+static unsigned bu_test_desktop_commands,bu_test_dhcp_failures;
+static uint32_t bu_test_previous_xid;
+#if defined(SRVROS_NETGEAR_AUTO_FIXTURE) && defined(__linux__)
+#include "test_xhci_netgear_auto.inc"
+#endif
+#include "test_xhci_netgear_replug.inc"
+#if defined(SRVROS_NETGEAR_AUTO_FIXTURE) && defined(__linux__)
+static unsigned netgear_replug_check_case;
+static bool netgear_fixture_replug_check(void) {
+ struct srv_wifi_snapshot view;
+ assert(bu_test_replug_phase==4 && bu_desktop.replacement && !bu_desktop.gate && !test_io_active &&
+        wifi_service_snapshot(0,&view)==SRV_WIFI_OK && view.generation==2 &&
+        view.owner!=bu_test_old_owner && (view.flags&SRV_WIFI_CONNECTED) && !ap.dns && !ap.tcp);
+ if(netgear_replug_check_case==2)ap.case_id=59;
+ if(netgear_replug_check_case==4) {
+  struct srv_wifi_select disconnect=rtl_test_desktop_request(&view,SRV_WIFI_NONE);
+  assert(wifi_service_request(SRV_WIFI_DISCONNECT,&disconnect)==SRV_WIFI_OK);
+ }
+ int status=netgear_replug_check_main();
+ struct srv_net_status_info net;
+ assert(!netgear_socket && ap.icmp==1 && !net_status_info(&net) && !net.tcp_connection_count);
+ assert(status==(bu_test_replug_checks_fail?1:0));
+ if(netgear_replug_check_case==2)assert(!ap.dns && !ap.tcp);
+ else assert(ap.dns==1 && (ap.closed==!bu_test_replug_checks_fail));
+ bu_test_replug_phase=5;
+ return !status;
+}
+#endif
+static bool bu_test_desktop_begin(void *context) {
+ struct srv_wifi_snapshot row;
+ assert(!context && wifi_service_snapshot(0,&row)==SRV_WIFI_OK && row.adapter_count==1 &&
+        row.generation==1 && row.count==1 && row.row[0].channel==10 &&
+        !strcmp(row.adapter,"Netgear USB Wi-Fi") && !strcmp(row.row[0].name,"Demers2.4"));
+#if defined(SRVROS_NETGEAR_AUTO_FIXTURE) && defined(__linux__)
+ if(netgear_auto_case)return netgear_fixture_begin();
+#endif
+ if(bu_test_replug_case)return bu_test_replug_begin(&row);
+ struct srv_wifi_select request=rtl_test_desktop_request(&row,0);
+ assert(wifi_service_request(SRV_WIFI_CONNECT,&request)==SRV_WIFI_OK);
+ bu_test_desktop_commands=1;
+ return true;
+}
+
+static bool bu_test_desktop_running(void *context) {
+#if defined(SRVROS_NETGEAR_AUTO_FIXTURE) && defined(__linux__)
+ if(netgear_auto_case)return netgear_fixture_run();
+#endif
+ if(bu_test_replug_case)return bu_test_replug_running();
+ if(bu_test_desktop_commands==4 && bu_desktop.disconnected==2)return false;
+ struct srv_wifi_snapshot row;
+ assert(!context && wifi_service_snapshot(0,&row)==SRV_WIFI_OK);
+ if((row.flags&SRV_WIFI_DISCONNECTED) && bu_station_desktop_no_offer) {
+  assert(row.generation==2 && bu_ip.discover_xid==ap.dhcp_xid && bu_ip.discover_ordinal==1 &&
+         !bu_ip.dhcp && !bu_desktop.worker && bu_ip.probe.disconnected &&
+         bu_desktop.station.keys.phase==WPA2_CCMP_EMPTY);
+  return false;
+ }
+ if((row.flags&SRV_WIFI_DISCONNECTED) && bu_station_desktop_late_ack) {
+  const struct net_dhcp_observation *dhcp=&bu_ip.probe.dhcp_observation;
+  const struct bu_dhcp_rx_trace *offer=&bu_ip.dhcp_rx[BU_DHCP_OFFER];
+  const struct bu_dhcp_rx_trace *late=&bu_ip.dhcp_rx[BU_DHCP_LATE];
+  assert(row.generation==2 && bu_ip.request_xid==ap.dhcp_xid && bu_ip.request_ordinal==2 &&
+         !bu_ip.ack_waiting && bu_ip.ack_late==1 && !bu_ip.ack_wrong_xid &&
+         dhcp->accepted_offer==1 && dhcp->request_queued==2 && dhcp->request_retries==1 &&
+         bu_ip.request_retry_ordinal==3 && !dhcp->accepted_ack &&
+         bu_ip.first_ack_us && !bu_ip.dhcp && !bu_desktop.worker && bu_ip.probe.disconnected &&
+         bu_desktop.station.keys.phase==WPA2_CCMP_EMPTY);
+  assert(offer->group_ethernet==1 && late->completions==1 && late->records==4 && late->group==4 &&
+         late->group_crc==1 && late->group_icv==1 && late->group_ccmp_reject==1 &&
+         !late->group_llc_reject && late->group_ethernet==1);
+  const struct bu_dhcp_mac_sample *watch=&bu_ip.dhcp_mac[BU_MAC_LATE];
+  assert(watch->attempted && watch->report.sampled==4 && watch->report.restored && watch->dma_valid==7 &&
+         watch->completed>bu_ip.dhcp_mac[BU_MAC_VERDICT].completed_before);
+  return false;
+ }
+ if((row.flags&SRV_WIFI_DISCONNECTED) && bu_test_dhcp_delivery==BU_TEST_DHCP_NAK) {
+  const struct net_dhcp_observation *dhcp=&bu_ip.probe.dhcp_observation;
+  assert(row.generation==2 && dhcp->end_reason==NET_DHCP_NAK && dhcp->naks==1 &&
+         dhcp->request_queued==1 && !dhcp->request_retries && !dhcp->accepted_ack &&
+         !bu_ip.dhcp && !bu_desktop.worker && bu_ip.probe.disconnected);
+  return false;
+ }
+ if((row.flags&SRV_WIFI_DISCONNECTED) && bu_ip.generation<=2 &&
+    (bu_test_dhcp_delivery==BU_TEST_DHCP_REQUEST_DROPPED || bu_test_dhcp_delivery==BU_TEST_DHCP_ACK_MISSING)) {
+  const struct net_bounded_probe *p=&bu_ip.probe;
+  const struct net_dhcp_observation *dhcp=&p->dhcp_observation;
+  const struct bu_tx_observation *tx=&bu_model.desktop_request;
+  const struct bu_tx_observation *retry=&bu_model.desktop_request_retry;
+  struct srv_net_status_info status;
+  assert(bu_ip.generation==++bu_test_dhcp_failures && row.generation==bu_ip.generation+1 &&
+         dhcp->end_reason==NET_DHCP_TIME_LIMIT && dhcp->accepted_offer==1 &&
+         dhcp->request_queued==2 && dhcp->request_retries==1 && !dhcp->accepted_ack && !dhcp->rejected &&
+         bu_ip.discover_xid==bu_ip.request_xid && bu_ip.request_xid==ap.dhcp_xid &&
+         bu_ip.request_xid==bu_ip.request_retry_xid && bu_ip.request_xid!=bu_test_previous_xid &&
+         bu_ip.request_ordinal==2 && bu_ip.request_retry_ordinal==3 &&
+         bu_ip.posted==3 && bu_ip.completed==3 && tx->usb && tx->depth==4 && bu_ccx_acked(&tx->radio) &&
+         retry->usb && retry->depth==4 && bu_ccx_acked(&retry->radio) && retry->tag!=tx->tag &&
+         retry->submitted_us>=tx->submitted_us+250000 && retry->submitted_us>=tx->completed_us);
+  assert(ap.dhcp==(bu_test_dhcp_delivery==BU_TEST_DHCP_REQUEST_DROPPED?1u:3u) &&
+         !bu_ip.ack_waiting && !bu_ip.ack_late && !bu_ip.dhcp && !bu_ip.dns && !bu_desktop.worker &&
+         !bu_ip.failed && !bu_ip.live && p->failed && p->protocol_failed && p->disconnected &&
+         bu_desktop.station.keys.phase==WPA2_CCMP_EMPTY && !bu_rx_owner->device->bulk_pending &&
+         !net_status_info(&status) && !status.local_ip && !status.dhcp_configured);
+  bu_test_previous_xid=bu_ip.request_xid;
+  struct srv_wifi_select request=rtl_test_desktop_request(&row,0);
+  request.generation=bu_ip.generation;
+  assert(wifi_service_request(SRV_WIFI_CONNECT,&request)==SRV_WIFI_STALE);
+  request.generation=row.generation;
+  assert(!ap.count && stack5_peer_generation(1));
+  memset(&ap,0,sizeof ap);
+  assert(wifi_service_request(SRV_WIFI_CONNECT,&request)==SRV_WIFI_OK);
+  return true;
+ }
+ if(bu_station_desktop_retry_blocked && (row.flags&SRV_WIFI_FAILED)) {
+  struct srv_wifi_select request=rtl_test_desktop_request(&row,0);
+  assert(row.generation==1 && !bu_ip.dhcp && bu_ip.failed &&
+         bu_model.desktop_request.completion==6 && !bu_ip.probe.dhcp_observation.request_retries &&
+         !bu_ip.probe.disconnected && bu_desktop.station.keys_erased &&
+         wifi_service_request(SRV_WIFI_CONNECT,&request)==SRV_WIFI_UNAVAILABLE);
+  return false;
+ }
+ if((row.flags&SRV_WIFI_CONNECTED) && (bu_test_desktop_commands&1)) {
+  struct srv_net_status_info status;
+  assert(resident_thread && net_status_info(&status)==0 && status.dhcp_configured &&
+         bu_ip.generation==row.generation && bu_desktop.station.keys.generation==row.generation &&
+         ap.dhcp==2 && !ap.dns && !ap.tcp);
+  const struct bu_station *sta=&bu_desktop.station;
+  assert(bu_ip.dhcp_rx[BU_DHCP_OFFER].group_ethernet==1 && bu_ip.dhcp_rx[BU_DHCP_ACK].group_ethernet==1);
+  const struct bu_dhcp_mac_sample *before=&bu_ip.dhcp_mac[BU_MAC_REQUEST],*after=&bu_ip.dhcp_mac[BU_MAC_VERDICT];
+  const struct bu_dhcp_rx_trace *offer=&bu_ip.dhcp_rx[BU_DHCP_OFFER];
+  assert(before->attempted && after->attempted && before->report.sampled==4 && after->report.sampled==4 &&
+         before->report.restored && after->report.restored && before->report.selector==0x56 &&
+         before->dma_valid==7 && after->dma_valid==7 && after->state==1 &&
+         before->posted_before-before->completed_before==4 && before->completed==before->completed_before+1 &&
+         before->posted-before->completed==3 && sta->request_tx.depth==4 &&
+         before->end_us<=sta->request_tx.submitted_us && after->start_us>=bu_ip.first_ack_us &&
+         after->counters[0]-before->counters[0]==4 && !bu_ip.dhcp_mac[BU_MAC_LATE].attempted);
+  assert(offer->dtim==1 && offer->dtim_group==1 && offer->first_dtim_us==offer->last_dtim_us &&
+         offer->first_dtim_us>=before->start_us && offer->last_dtim_us<=sta->request_tx.submitted_us);
+  assert(sta->m4_tx.usb && sta->discover_tx.usb && bu_ccx_acked(&sta->m4_tx.radio) &&
+         bu_ccx_acked(&sta->discover_tx.radio) && sta->m4_tx.depth==4 && sta->discover_tx.depth==4 &&
+         sta->discover_tx.tag==sta->m4_tx.tag+4 && sta->m4_tx.completed_us<=sta->discover_tx.submitted_us &&
+         bu_ip.discover_xid && bu_ip.discover_xid==ap.dhcp_xid);
+  assert(sta->request_tx.usb && bu_ccx_acked(&sta->request_tx.radio) && sta->request_tx.depth==4 &&
+         sta->request_tx.tag==sta->discover_tx.tag+4 && bu_ip.request_xid==ap.dhcp_xid &&
+         bu_ip.ack_waiting==1 && bu_ip.first_ack_us && !bu_ip.ack_late && !bu_ip.ack_wrong_xid);
+  if(bu_test_dhcp_delivery==BU_TEST_DHCP_ACK_DELAYED)
+   assert(ap.ack_release && bu_ip.first_ack_us>=ap.ack_release);
+  if(bu_test_dhcp_delivery==BU_TEST_DHCP_RETRY_RECOVERS)
+   assert(bu_ip.request_retry_ordinal==3 && bu_ip.request_retry_xid==ap.dhcp_xid &&
+          sta->request_retry_tx.usb && sta->request_retry_tx.depth==4 &&
+          bu_ccx_acked(&sta->request_retry_tx.radio) && bu_ip.probe.dhcp_observation.request_retries==1);
+  if(bu_test_dhcp_delivery==BU_TEST_DHCP_ACK_BEATS_RETRY)
+   assert(!bu_ip.request_retry_ordinal && bu_ip.posted==2 && bu_ip.completed==2 &&
+          bu_ip.probe.dhcp_observation.request_retries==1);
+  if(bu_station_desktop_diagnostics_offline) {
+   uint32_t remote=0;
+   if(row.generation==1) {
+    ap.case_id=59;
+    assert(net_dns_resolve("example.com",&remote)<0 && ap.dns==0 && sta->dns_tx.usb);
+   } else {
+    assert(net_dns_resolve("example.com",&remote)==0 && remote && ap.dns==1);
+    assert(net_connect(remote,80,false)<0 && sta->syn_tx.usb && bu_ccx_acked(&sta->syn_tx.radio));
+   }
+   assert(wifi_service_snapshot(row.owner,&row)==SRV_WIFI_OK && (row.flags&SRV_WIFI_CONNECTED));
+  }
+  assert(net_ping(status.router_ip,0x6400+row.generation,100,NULL)==0);
+  rtl_test_desktop_traffic(bu_test_desktop_commands==1?70:2);
+  struct srv_wifi_select request=rtl_test_desktop_request(&row,SRV_WIFI_NONE);
+  assert(wifi_service_request(SRV_WIFI_DISCONNECT,&request)==SRV_WIFI_OK);
+  bu_test_desktop_commands++;
+ } else if((row.flags&SRV_WIFI_DISCONNECTED) && bu_test_desktop_commands==2) {
+  struct srv_net_status_info status;
+  assert(row.generation==2u+bu_test_dhcp_failures &&
+         !net_status_info(&status) && !status.local_ip && !status.dhcp_configured &&
+         bu_ip.probe.disconnected && !bu_desktop.worker && !bu_ip.live &&
+         !bu_desktop.up.eapol.cycle && bu_rx_owner->posted>=BU_RX_RING_TDS);
+  struct srv_wifi_select request=rtl_test_desktop_request(&row,0);
+  request.generation=row.generation-1;
+  assert(wifi_service_request(SRV_WIFI_CONNECT,&request)==SRV_WIFI_STALE);
+  request.generation=row.generation;
+  assert(!ap.count && stack5_peer_generation(1));
+  memset(&ap,0,sizeof ap);
+  assert(wifi_service_request(SRV_WIFI_CONNECT,&request)==SRV_WIFI_OK);
+  bu_test_desktop_commands++;
+ }
+ assert(!(row.flags&SRV_WIFI_FAILED));
+ return true;
+}
+
+static bool rtl_test_desktop_running(void *context) {
+ struct srv_wifi_snapshot row;
+ assert(!context && wifi_service_snapshot(0,&row)==SRV_WIFI_OK);
+ if(rtl_test_desktop_commands==4 && rtl_desktop.disconnected==2)return false;
+ if((row.flags&SRV_WIFI_CONNECTED) && (rtl_test_desktop_commands&1)) {
+  struct srv_net_status_info status;
+  assert(resident_thread && net_status_info(&status)==0 && status.dhcp_configured && ap.dhcp==2 &&
+         ap.icmp==1 && ap.dns==1 && rtl_station.keys.generation==row.generation);
+  rtl_test_desktop_traffic(row.generation==1?70:2);
+  struct srv_wifi_select request=rtl_test_desktop_request(&row,SRV_WIFI_NONE);
+  assert(wifi_service_request(SRV_WIFI_DISCONNECT,&request)==SRV_WIFI_OK);
+  rtl_test_desktop_commands++;
+ } else if((row.flags&SRV_WIFI_DISCONNECTED) && rtl_test_desktop_commands==2) {
+  struct srv_net_status_info status;
+  assert(row.generation==2 && !net_status_info(&status) && !status.local_ip && !status.dhcp_configured);
+  assert(rtl_station.tx_reused && rtl_ip.registered && !rtl_ip.live && !rtl_desktop.worker);
+  struct srv_wifi_select request=rtl_test_desktop_request(&row,0);
+  request.generation=1;
+  assert(wifi_service_request(SRV_WIFI_CONNECT,&request)==SRV_WIFI_STALE);
+  request.generation=2;
+  assert(!ap.count && stack5_peer_generation(2));
+  memset(&ap,0,sizeof ap);
+  rtl_station_test_m1=false;
+  assert(wifi_service_request(SRV_WIFI_CONNECT,&request)==SRV_WIFI_OK);
+  rtl_test_desktop_commands++;
+ }
+ assert(!(row.flags&SRV_WIFI_FAILED));
+ return true;
+}
+#endif
 static void stack_test_progress(void){
  if(wifi_stream5.connection_mode && wifi_stream5.data_active){
   unsigned g=wifi_stream5_current==&wifi_stream5_slots[1];
@@ -921,6 +1453,36 @@ static void desktop_case(bool removed){
  assert(!test_io_active && !xhci.storage_sync_owner);
  puts("xhci desktop Wi-Fi: PASS System request lifecycle, paced USB storage and Wi-Fi overlap, traffic beyond diagnostic limits, exact disconnect; modeled hardware and scheduler");
 }
+static unsigned desktop_hub_padding;
+static void desktop_hub_command_model(uint64_t offset,uint32_t value){
+ if(offset!=xhci.db_base || value)return;
+ unsigned index=(unsigned)(xhci.command_enqueue+62)%63;
+ assert(index==51+desktop_hub_padding++ && wifi_desktop5.gate && test_io_active);
+ assert((xhci.command_ring[index].control>>10)==XHCI_TRB_TYPE_NOOP);
+ uint64_t pointer=xhci.command_ring_phys+16*index;
+ stream_enqueue(&(struct xhci_trb){.parameter_low=(uint32_t)pointer,.parameter_high=pointer>>32,
+  .status=1u<<24,.control=XHCI_TRB_TYPE_COMMAND_COMPLETION<<10},0);
+}
+static void desktop_hub_case(void){
+ probe_setup(0);test_io_gate_allowed=true;desktop_timer_running=true;
+ struct xhci_device *wifi=wifi_cal5.d,*hub=&xhci.devices[2];
+ xhci.port_count=1;
+ *(uint32_t *)(registers+xhci.op_base+XHCI_OP_PORTS)=XHCI_PORTSC_CCS|XHCI_PORTSC_PED;
+ *hub=(struct xhci_device){.present=true,.addressed=true,.configured=true,
+  .slot_id=3,.port_id=1,.speed=3,.hub_ports=4};
+ wifi->addressed=true;wifi->speed=3;wifi->port_id=1;
+ wifi->parent_slot_id=3;wifi->hub_port_id=2;wifi->route_string=2;
+ apply_hub_port_status(hub,2,0x503);
+ xhci.command_enqueue=51;
+ native_boundary_mmio_hook=desktop_hub_command_model;
+ assert(xhci_wifi_capture_desktop5(&ap,desktop_begin,desktop_running));
+ assert(desktop_hub_padding==12 && !xhci.command_cycle);
+ assert(ap.dhcp==2 && ap.icmp==1 && ap.dns==1 && ap.udp==181);
+ assert(wifi_desktop5.data_verified[0] && wifi_desktop5.disconnect.serial && wifi_stack5.retired);
+ assert(xhci_wifi_desktop5_return_safe() && !test_io_active && !xhci.storage_sync_owner);
+ assert(wifi_hub_path_present(wifi) && hub->configured && !hub->removed);
+ puts("xhci desktop Wi-Fi: PASS routed Edimax session at frontier 51, exact command wrap, DHCP, gateway ping, DNS, UDP, shared storage and orderly retirement");
+}
 #ifndef SRVROS_XHCI_HTTP5_HOST_TEST
 bool survey5_test_RF_parent(bool (*)(void),bool);
 static void desktop_rf_case(void){
@@ -1254,7 +1816,276 @@ static void connection_dhcp_receipt(unsigned fault){
 #define STACK5_TEST_MAIN main
 #endif
 int STACK5_TEST_MAIN(int argc,char **argv){
+#ifdef SRVROS_RTL8188CU_IP_TEST
+#if defined(SRVROS_NETGEAR_AUTO_FIXTURE) && defined(__linux__)
+ if(argc==4 && (!strcmp(argv[1],"--rtl8822bu-auto") || !strcmp(argv[1],"--rtl8822bu-auto-offline"))){
+  netgear_auto_case=!strcmp(argv[1],"--rtl8822bu-auto")?1:2;
+  bu_station_ip_fixture=bu_station_desktop_fixture=true;
+  bu_station_desktop_diagnostics_offline=netgear_auto_case==2;
+  batch_trace=test_io_gate_allowed=desktop_timer_running=desktop_replug_wait_service=true;
+  assert(stack5_peer_generation(1));
+  test_rtl8822bu_firmware(argv[2],argv[3],true);
+  assert(bu_desktop.connected==2 && bu_desktop.disconnected==2 && bu_ip.retired &&
+         netgear_child_exited && !netgear_socket && ap.icmp==1 && ap.dns==1 &&
+         (netgear_auto_case==1?netgear_child_result==0 && ap.closed:netgear_child_result==1));
+  puts("rtl8822bu: PASS unattended user program through two native desktop owner cycles and TCP retirement");
+  return 0;
+ }
+ if(argc==4 && (!strcmp(argv[1],"--rtl8822bu-replug-check") ||
+                 !strcmp(argv[1],"--rtl8822bu-replug-check-dns-failure") ||
+                 !strcmp(argv[1],"--rtl8822bu-replug-check-http-failure") ||
+                 !strcmp(argv[1],"--rtl8822bu-replug-check-disconnect-queued"))){
+  netgear_replug_check_case=!strcmp(argv[1],"--rtl8822bu-replug-check")?1:
+      !strcmp(argv[1],"--rtl8822bu-replug-check-dns-failure")?2:
+      !strcmp(argv[1],"--rtl8822bu-replug-check-http-failure")?3:4;
+  bu_test_replug_case=1;
+  bu_test_replug_check=netgear_fixture_replug_check;
+  bu_test_replug_checks_fail=netgear_replug_check_case==2 || netgear_replug_check_case==3;
+  bu_station_desktop_diagnostics_offline=netgear_replug_check_case==3;
+  bu_station_ip_fixture=bu_station_desktop_fixture=true;
+  batch_trace=test_io_gate_allowed=desktop_timer_running=desktop_replug_wait_service=true;
+  assert(stack5_peer_generation(1));
+  test_rtl8822bu_firmware(argv[2],argv[3],true);
+  assert(bu_desktop.check_attempted && bu_desktop.check_passed==!bu_test_replug_checks_fail);
+  printf("rtl8822bu: PASS automatic post-replug checks case=%u through the native USB and network owner\n",
+      netgear_replug_check_case);
+  return 0;
+ }
+#endif
+ if(argc==4 && (!strcmp(argv[1],"--rtl8822bu-replug") || !strcmp(argv[1],"--rtl8822bu-replug-wrong-device") ||
+                 !strcmp(argv[1],"--rtl8822bu-replug-exit-wait"))){
+  bu_test_replug_case=!strcmp(argv[1],"--rtl8822bu-replug")?1:!strcmp(argv[1],"--rtl8822bu-replug-wrong-device")?2:3;
+  bu_station_ip_fixture=bu_station_desktop_fixture=true;
+  batch_trace=test_io_gate_allowed=desktop_timer_running=desktop_replug_wait_service=true;
+  assert(stack5_peer_generation(1));
+  test_rtl8822bu_firmware(argv[2],argv[3],true);
+  printf("rtl8822bu: PASS native hub replug trial case=%u with modeled USB and AP\n",bu_test_replug_case);
+  return 0;
+ }
+ if(argc==4 && (!strcmp(argv[1],"--rtl8822bu-desktop") || !strcmp(argv[1],"--rtl8822bu-desktop-no-offer") ||
+                 !strcmp(argv[1],"--rtl8822bu-desktop-late-ack") || !strcmp(argv[1],"--rtl8822bu-desktop-retry-blocked") ||
+                 !strcmp(argv[1],"--rtl8822bu-desktop-request-dropped") || !strcmp(argv[1],"--rtl8822bu-desktop-ack-missing") ||
+                 !strcmp(argv[1],"--rtl8822bu-desktop-ack-delayed") || !strcmp(argv[1],"--rtl8822bu-desktop-retry-recovers") ||
+                 !strcmp(argv[1],"--rtl8822bu-desktop-ack-beats-retry") || !strcmp(argv[1],"--rtl8822bu-desktop-nak") ||
+                 !strcmp(argv[1],"--rtl8822bu-desktop-diagnostics-offline"))){
+  bu_station_ip_fixture=bu_station_desktop_fixture=true;
+  bu_station_desktop_no_offer=!strcmp(argv[1],"--rtl8822bu-desktop-no-offer");
+  bu_station_desktop_late_ack=!strcmp(argv[1],"--rtl8822bu-desktop-late-ack");
+  if(!strcmp(argv[1],"--rtl8822bu-desktop-request-dropped"))bu_test_dhcp_delivery=BU_TEST_DHCP_REQUEST_DROPPED;
+  if(!strcmp(argv[1],"--rtl8822bu-desktop-ack-missing"))bu_test_dhcp_delivery=BU_TEST_DHCP_ACK_MISSING;
+  if(!strcmp(argv[1],"--rtl8822bu-desktop-ack-delayed"))bu_test_dhcp_delivery=BU_TEST_DHCP_ACK_DELAYED;
+  if(!strcmp(argv[1],"--rtl8822bu-desktop-retry-recovers"))bu_test_dhcp_delivery=BU_TEST_DHCP_RETRY_RECOVERS;
+  if(!strcmp(argv[1],"--rtl8822bu-desktop-ack-beats-retry"))bu_test_dhcp_delivery=BU_TEST_DHCP_ACK_BEATS_RETRY;
+  if(!strcmp(argv[1],"--rtl8822bu-desktop-nak"))bu_test_dhcp_delivery=BU_TEST_DHCP_NAK;
+  bu_station_desktop_retry_blocked=!strcmp(argv[1],"--rtl8822bu-desktop-retry-blocked");
+  bu_station_desktop_diagnostics_offline=!strcmp(argv[1],"--rtl8822bu-desktop-diagnostics-offline");
+  batch_trace=true;
+  if(bu_station_desktop_no_offer)ap.case_id=56;
+  test_io_gate_allowed=true;
+  desktop_timer_running=desktop_replug_wait_service=true;
+  assert(stack5_peer_generation(1));
+  test_rtl8822bu_firmware(argv[2],argv[3],true);
+  if(bu_test_dhcp_delivery==BU_TEST_DHCP_NAK) {
+   assert(!bu_desktop.connected && bu_ip.retired);
+   puts("rtl8822bu: PASS native matching DHCP NAK suppresses the retransmission");
+   return 0;
+  }
+  if(bu_station_desktop_retry_blocked) {
+   assert(!bu_desktop.connected && bu_ip.retired);
+   puts("rtl8822bu: PASS native original DHCP Request USB failure refuses retry and retires the connection");
+   return 0;
+  }
+  if(bu_station_desktop_no_offer) {
+   assert(!bu_desktop.connected && !bu_desktop.disconnected && bu_ip.retired);
+   puts("rtl8822bu: PASS native M4 non-ACK distinguished from Discover ACK, absent Offer and clean retirement");
+   return 0;
+  }
+  if(bu_station_desktop_late_ack) {
+   assert(!bu_desktop.connected && !bu_desktop.disconnected && bu_ip.retired);
+   puts("rtl8822bu: PASS native Request radio ACK and late encrypted DHCP ACK preserved without installing a lease");
+   puts("rtl8822bu: PASS native group RX distinguishes USB CRC/ICV, CCMP MIC refusal, and good Ethernet in the late window");
+   return 0;
+  }
+  assert(bu_desktop.connected==2 && bu_desktop.disconnected==2 &&
+         bu_test_desktop_commands==4 && bu_ip.retired && ap.udp==2);
+  if(bu_test_dhcp_delivery==BU_TEST_DHCP_REQUEST_DROPPED || bu_test_dhcp_delivery==BU_TEST_DHCP_ACK_MISSING) {
+   assert(bu_test_dhcp_failures==2);
+   puts(bu_test_dhcp_delivery==BU_TEST_DHCP_REQUEST_DROPPED?
+        "rtl8822bu: PASS native two USB/radio-acknowledged Requests with no AP delivery, followed by same-boot recovery":
+        "rtl8822bu: PASS native two AP-delivered Requests with no server ACK, followed by same-boot recovery");
+  }
+  if(bu_test_dhcp_delivery==BU_TEST_DHCP_ACK_DELAYED)
+   puts("rtl8822bu: PASS native delayed DHCP ACKs accepted before timeout");
+  puts("rtl8822bu: PASS native desktop WPA2/DHCP, resident local data with TX/RX wrap, and fresh same-boot generation");
+  puts("rtl8822bu: PASS separate M4 and Discover radio receipts with matched DHCP transaction");
+  puts("rtl8822bu: PASS native desktop Request radio receipt and accepted DHCP ACK in both generations");
+  puts("rtl8822bu: PASS native MAC selector restore, DMA snapshots, DTIM receipt and four-deep refill before Request");
+  puts("rtl8822bu: PASS native 120 ms post-M4 hold with delayed AP authorization and one key install per connection");
+  if(bu_test_dhcp_delivery==BU_TEST_DHCP_RETRY_RECOVERS)
+   puts("rtl8822bu: PASS native same-XID Request retransmit recovers the lease with a fresh protected frame");
+  if(bu_test_dhcp_delivery==BU_TEST_DHCP_ACK_BEATS_RETRY)
+   puts("rtl8822bu: PASS native incoming ACK suppresses the already queued retransmit");
+  if(bu_station_desktop_diagnostics_offline)
+   puts("rtl8822bu: PASS native local data remains available after DNS and HTTP connection timeouts");
+  return 0;
+ }
+ if(argc==4 && (!strcmp(argv[1],"--rtl8822bu-ip") || !strcmp(argv[1],"--rtl8822bu-ip-backlog") ||
+                !strcmp(argv[1],"--rtl8822bu-ip-no-offer") || !strcmp(argv[1],"--rtl8822bu-ip-no-arp") ||
+                !strcmp(argv[1],"--rtl8822bu-ip-stall") || !strcmp(argv[1],"--rtl8822bu-ip-rx-limit") ||
+                !strcmp(argv[1],"--rtl8822bu-ip-rx-wrap") || !strcmp(argv[1],"--rtl8822bu-ip-rx-link-stop") ||
+                !strcmp(argv[1],"--rtl8822bu-ip-auth-no-reply") || !strcmp(argv[1],"--rtl8822bu-ip-auth-ack-no-reply") ||
+                !strcmp(argv[1],"--rtl8822bu-ip-syn-noack"))){
+  bu_station_ip_fixture=true;
+  bu_station_ip_no_offer=!strcmp(argv[1],"--rtl8822bu-ip-no-offer");
+  bu_station_ip_stall=!strcmp(argv[1],"--rtl8822bu-ip-stall");
+  bu_station_ip_backlog=!strcmp(argv[1],"--rtl8822bu-ip-backlog");
+  bu_station_ip_no_arp=!strcmp(argv[1],"--rtl8822bu-ip-no-arp");
+  bu_station_ip_auth_ack_no_reply=!strcmp(argv[1],"--rtl8822bu-ip-auth-ack-no-reply");
+  bu_station_ip_auth_no_reply=bu_station_ip_auth_ack_no_reply || !strcmp(argv[1],"--rtl8822bu-ip-auth-no-reply");
+  bu_station_ip_syn_noack=!strcmp(argv[1],"--rtl8822bu-ip-syn-noack");
+  /* The ordinary DHCP/HTTP exchange completes eleven receives. */
+  if(!strcmp(argv[1],"--rtl8822bu-ip-rx-limit"))bu_station_ip_rx_noise=BU_TEST_RX_LIMIT_NOISE;
+  if(!strcmp(argv[1],"--rtl8822bu-ip-rx-link-stop"))bu_station_ip_rx_noise=BU_TEST_RX_LINK_STOP_NOISE;
+  if(!strcmp(argv[1],"--rtl8822bu-ip-rx-wrap"))bu_station_ip_rx_noise=BU_TEST_RX_WRAP_NOISE;
+  if(bu_station_ip_no_offer)ap.case_id=56;
+  if(bu_station_ip_no_arp)ap.case_id=13;
+  assert(stack5_peer_generation(1));
+  test_rtl8822bu_firmware(argv[2],argv[3],true);
+  const struct bu_auth_trace *auth=&bu_model.auth_trace;
+  const struct bu_ccx_report *report=&bu_model.auth_report,*syn=&bu_model.syn_report;
+  assert(auth->usb && auth->rx_completed==1 && report->matches==1 &&
+         report->other==1 && report->short_report==1 && !report->conflicts);
+  if(bu_station_ip_auth_no_reply) {
+   assert(report->format==2 && auth->reply==RTL_CU_REPLY_OTHER && auth->elapsed_us && !bu_ip.opened && !bu_ip.live);
+   assert(bu_model.auth_ring_logs==1 && bu_model.auth_filter_logs==1);
+   if(bu_station_ip_auth_ack_no_reply) {
+    assert(bu_ccx_acked(report) && !auth->crc && !auth->subtype && !auth->ap_auth &&
+           !auth->ap_auth_bad && auth->ap_beacons==1 && auth->ap_management==1);
+    puts("rtl8822bu: PASS extended Auth ACK, target beacon, no Auth reply and read-only RX snapshot");
+   } else {
+    assert(report->status==0x40 && auth->crc==1 && auth->subtype==1 && !auth->ap_auth && auth->ap_auth_bad==1);
+    puts("rtl8822bu: PASS Auth USB completed, extended CCX non-ACK and no admitted AP reply");
+   }
+   return 0;
+  }
+  assert(report->format==1 && bu_ccx_acked(report) && auth->reply==RTL_CU_REPLY_OK && auth->subtype==1);
+  assert(auth->ap_management==1 && auth->ap_unicast==1 && auth->ap_auth==1 && !auth->ap_auth_bad && !bu_model.auth_filter_logs);
+  assert(bu_ip.opened && bu_ip.retired && !bu_ip.live && !bu_ip.rx && !bu_ip.up);
+  const struct net_dhcp_observation *dhcp=&bu_ip.probe.dhcp_observation;
+  if(bu_station_ip_stall) {
+   assert(bu_ip.failed && !bu_ip.drained && bu_ip.posted==1 && !bu_ip.completed && !bu_ip.dhcp);
+   puts("rtl8822bu: PASS stalled protected OUT retired without reusing its DMA buffer");
+  } else if(bu_station_ip_no_offer) {
+   assert(!bu_ip.failed && bu_ip.drained && bu_ip.posted==bu_ip.completed && !bu_ip.dhcp && !ap.udp);
+   assert(dhcp->discover_queued && dhcp->polls && dhcp->elapsed_us && !dhcp->offers && !dhcp->accepted_offer);
+   puts("rtl8822bu: PASS no DHCP Offer, bounded retry and clean native teardown");
+  } else if(bu_station_ip_no_arp) {
+   assert(bu_ip.dhcp && !bu_ip.dns && !bu_ip.http && bu_ip.drained && !bu_ip.failed);
+   assert(bu_ip.traffic[BU_IP_ARP_REQUEST].completed==1 && !bu_ip.traffic[BU_IP_ARP_REPLY].received &&
+          !bu_ip.traffic[BU_IP_DNS].posted && !bu_ip.traffic[BU_IP_HTTP].posted);
+   puts("rtl8822bu: PASS missing ARP reply after DHCP, no DNS or HTTP submission, clean teardown");
+  } else if(bu_station_ip_syn_noack) {
+   assert(bu_ip.dhcp && bu_ip.dns && !bu_ip.http && bu_ip.drained && !bu_ip.failed);
+   assert(bu_ip.syn_ordinal==5 && bu_ip.syn_depth==4 && bu_ip.completed==bu_ip.syn_ordinal);
+   assert(syn->format==2 && syn->matches==1 && syn->status==0x40 && !bu_ccx_acked(syn) &&
+          !bu_ip.traffic[BU_IP_HTTP].received && bu_model.station_posts==5);
+   puts("rtl8822bu: PASS SYN USB completion separated from radio non-ACK and missing TCP reply");
+  } else {
+   assert(bu_ip.finished && bu_ip.drained && bu_ip.dhcp && bu_ip.dns && bu_ip.http==204 &&
+          bu_ip.posted==bu_ip.completed && bu_ip.received && ap.dhcp==2 && ap.tcp && ap.closed);
+   assert(dhcp->offers==1 && dhcp->acks==1 && dhcp->accepted_offer==1 && dhcp->accepted_ack==1);
+   assert(bu_ip.traffic[BU_IP_ARP_REQUEST].completed && bu_ip.traffic[BU_IP_ARP_REPLY].received &&
+          bu_ip.traffic[BU_IP_DNS].completed==1 && bu_ip.traffic[BU_IP_DNS].received==1 &&
+          bu_ip.traffic[BU_IP_HTTP].completed && bu_ip.traffic[BU_IP_HTTP].received);
+   assert(bu_ip.syn_ordinal==5 && bu_ip.syn_depth==4 && syn->format==2 && syn->matches==1 && bu_ccx_acked(syn));
+   puts("rtl8822bu: PASS tagged first SYN radio ACK, TCP reply and HTTP");
+   puts("rtl8822bu: PASS native xHCI CCMP and real DHCP, DNS, HTTP 204 and teardown");
+   puts("rtl8822bu: PASS tagged Auth CCX ACK and matching AP response");
+   if(bu_station_ip_backlog) {
+    assert(bu_model.backlog_injected);
+    puts("rtl8822bu: PASS Auth backlog recovery with four queued receives through HTTP");
+   }
+   if(bu_station_ip_rx_noise==BU_TEST_RX_LIMIT_NOISE) {
+    assert(bu_model.rx_noise==BU_TEST_RX_LIMIT_NOISE && bu_model.leave_rx_injected && bu_model.station_posts==5);
+    puts("rtl8822bu: PASS former RX descriptor cap at Leave with four queued 32 KiB receives");
+   }
+   if(bu_station_ip_rx_noise==BU_TEST_RX_LINK_STOP_NOISE) {
+    assert(bu_model.rx_noise==BU_TEST_RX_LINK_STOP_NOISE && bu_model.rx_links==1 &&
+           (bu_model.rx_cursor&~1ull)==(bu_model.rx_ring&~1ull)+BU_RX_RING_TDS*16);
+    puts("rtl8822bu: PASS Stop at the RX Link TRB with the previous consumer cycle");
+   }
+   if(bu_station_ip_rx_noise==BU_TEST_RX_WRAP_NOISE) {
+    assert(bu_model.rx_noise==BU_TEST_RX_WRAP_NOISE && bu_model.rx_links==2);
+    puts("rtl8822bu: PASS two RX ring wraps through HTTP and Leave");
+   }
+  }
+  return 0;
+ }
+ if(argc==4 && !strcmp(argv[1],"--rtl8188cu-desktop")){
+  rtl_station_ip_fixture=rtl_station_desktop_fixture=true;
+  rtl_station_report_fixture=RTL_CU_CCX_ACKED;
+  test_io_gate_allowed=true;
+  desktop_timer_running=desktop_replug_wait_service=true;
+  assert(stack5_peer_generation(1));
+  test_rtl8188cu_passive(argv[2],argv[3]);
+  assert(xhci_rtl8188cu_desktop_return_safe() && rtl_desktop.connected==2 &&
+         rtl_desktop.disconnected==2 && rtl_test_desktop_commands==4 && rtl_ip.retired && ap.udp==2);
+  puts("rtl8188cu: PASS native desktop Connect, resident traffic, TX wrap, Disconnect and fresh same-boot generation");
+  rtl_test_desktop_hub_refusals();
+  return 0;
+ }
+ if(argc==4 && (!strcmp(argv[1],"--rtl8188cu-ip") || !strcmp(argv[1],"--rtl8188cu-no-offer") ||
+       !strcmp(argv[1],"--rtl8188cu-no-report") || !strcmp(argv[1],"--rtl8188cu-stale-report") ||
+       !strcmp(argv[1],"--rtl8188cu-other-report"))){
+  rtl_station_ip_fixture=true;
+  rtl_station_no_offer=!strcmp(argv[1],"--rtl8188cu-no-offer");
+  rtl_station_report_fixture=!strcmp(argv[1],"--rtl8188cu-no-report")?RTL_CU_CCX_MISSING:
+   !strcmp(argv[1],"--rtl8188cu-stale-report")?RTL_CU_CCX_UNAVAILABLE:
+   !strcmp(argv[1],"--rtl8188cu-other-report")?RTL_CU_CCX_OTHER_EVENT:
+   rtl_station_no_offer?RTL_CU_CCX_NO_ACK:RTL_CU_CCX_ACKED;
+  assert(stack5_peer_generation(1));
+  test_rtl8188cu_passive(argv[2],argv[3]);
+  const struct net_dhcp_observation *dhcp=&rtl_ip.probe.dhcp_observation;
+  assert(rtl_ip.opened && rtl_ip.retired && rtl_ip.drained && dhcp->started && dhcp->finished &&
+         dhcp->discover_queued==dhcp->discovers && dhcp->discover_queued);
+  assert(rtl_ip.first_tx.result==rtl_station_report_fixture);
+  switch(rtl_station_report_fixture){
+   case RTL_CU_CCX_ACKED:
+   case RTL_CU_CCX_NO_ACK:
+    assert(rtl_ip.first_tx.requested && rtl_ip.first_tx.polls==1 && rtl_ip.first_tx.event==0x83 &&
+           rtl_ip.first_tx.retries==2 && !rtl_radio_model.reg[RTL_CU_C2H_OWNER]);
+    assert(!!(rtl_ip.first_tx.status&RTL_CU_CCX_ACK)==(rtl_station_report_fixture==RTL_CU_CCX_ACKED));
+    break;
+   case RTL_CU_CCX_MISSING:
+    assert(rtl_ip.first_tx.requested && rtl_ip.first_tx.polls && !rtl_ip.first_tx.event);
+    break;
+   case RTL_CU_CCX_UNAVAILABLE:
+    assert(!rtl_ip.first_tx.requested && !rtl_ip.first_tx.polls && rtl_ip.first_tx.initial_owner==0xff &&
+           rtl_radio_model.reg[RTL_CU_C2H_OWNER]==0xff);
+    break;
+   default:
+    assert(rtl_ip.first_tx.requested && rtl_ip.first_tx.polls==1 && rtl_ip.first_tx.event==0x81 &&
+           rtl_radio_model.reg[RTL_CU_C2H_OWNER]==0xff);
+  }
+  printf("rtl8188cu: PASS native Discover fingerprint and CCX result %u\n",rtl_ip.first_tx.result);
+  if(rtl_station_no_offer){
+   assert(!rtl_ip.dhcp && !rtl_ip.dns && !rtl_ip.http && !dhcp->offers &&
+          !dhcp->accepted_offer && !dhcp->requests && !dhcp->accepted_ack && !dhcp->rejected);
+   assert(dhcp->end_reason==NET_DHCP_POLL_LIMIT || dhcp->end_reason==NET_DHCP_TIME_LIMIT);
+   assert(ap.dhcp==dhcp->discover_queued && ap.tx_pn==ap.dhcp && rtl_ip.completed==ap.dhcp);
+   puts("rtl8188cu: PASS native encrypted Discover without Offer and clean USB retirement");
+   return 0;
+  }
+  assert(dhcp->end_reason==NET_DHCP_SUCCESS && dhcp->accepted_offer==1 && dhcp->accepted_ack==1 &&
+         dhcp->requests==1 && dhcp->request_queued==1);
+  assert(rtl_ip.retired && rtl_ip.drained && rtl_ip.dhcp && rtl_ip.dns && rtl_ip.http==204 &&
+         ap.dhcp==2 && ap.dns==1 && ap.closed && rtl_ip.completed==ap.tx_pn);
+  puts("rtl8188cu: PASS native encrypted xHCI, DHCP, DNS and HTTP through production stack and OpenSSL peer");
+  return 0;
+ }
+#endif
  if(argc==2 && !strcmp(argv[1],"--desktop-case")){desktop_case(false);return 0;}
+ if(argc==2 && !strcmp(argv[1],"--desktop-hub")){desktop_hub_case();return 0;}
  if(argc==2 && !strcmp(argv[1],"--desktop-removed")){desktop_case(true);return 0;}
  if(argc==2 && !strcmp(argv[1],"--desktop-reconnect")){desktop_reconnect_case();return 0;}
  if(argc==3 && !strcmp(argv[1],"--desktop-active-remove")){

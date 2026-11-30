@@ -51,7 +51,9 @@ def run(args):
     refusal_reason = 8 if args.mode == 'dirty-state' else 6
     source = boot.STAGE / args.release
     manifest = boot.verify(source)
-    assert manifest['config_version'].startswith(('ram-usb-wifi-fw-v141-','ram-usb-wifi-fw-v142-','ram-usb-wifi-fw-v143-','ram-usb-wifi-fw-v147-','ram-usb-wifi-fw-v148-','ram-usb-wifi-fw-v149-','ram-usb-wifi-fw-v144-','ram-usb-wifi-fw-v145-','ram-usb-wifi-fw-v146-','ram-usb-wifi-fw-v151-','ram-usb-wifi-fw-v152-','ram-usb-wifi-fw-v153-','ram-usb-wifi-fw-v154-','ram-usb-wifi-fw-v155-'))
+    assert manifest['config_version'].startswith(('ram-usb-rtl8822bu-v1-','ram-usb-rtl8822bu-v2-','ram-usb-rtl8822bu-v3-','ram-usb-rtl8822bu-v4-','ram-usb-rtl8822bu-v5-','ram-usb-rtl8822bu-v6-','ram-usb-rtl8822bu-v7-','ram-usb-rtl8822bu-v8-','ram-usb-rtl8822bu-v9-','ram-usb-rtl8822bu-v10-','ram-usb-rtl8188cu-v1-','ram-usb-rtl8188cu-v2-','ram-usb-rtl8188cu-v3-','ram-usb-rtl8188cu-v4-','ram-usb-rtl8188cu-v5-','ram-usb-rtl8188cu-v6-','ram-usb-wifi-fw-v141-','ram-usb-wifi-fw-v142-','ram-usb-wifi-fw-v143-','ram-usb-wifi-fw-v147-','ram-usb-wifi-fw-v148-','ram-usb-wifi-fw-v149-','ram-usb-wifi-fw-v144-','ram-usb-wifi-fw-v145-','ram-usb-wifi-fw-v146-','ram-usb-wifi-fw-v151-','ram-usb-wifi-fw-v152-','ram-usb-wifi-fw-v153-','ram-usb-wifi-fw-v154-','ram-usb-wifi-fw-v155-'))
+    rtl8822bu = manifest['config_version'].startswith("ram-usb-rtl8822bu-")
+    rtl8188cu = manifest['config_version'].startswith(("ram-usb-rtl8188cu-v1-","ram-usb-rtl8188cu-v2-","ram-usb-rtl8188cu-v3-","ram-usb-rtl8188cu-v4-","ram-usb-rtl8188cu-v5-","ram-usb-rtl8188cu-v6-"))
     desktop_owner = manifest['config_version'].startswith(('ram-usb-wifi-fw-v151-','ram-usb-wifi-fw-v152-','ram-usb-wifi-fw-v153-','ram-usb-wifi-fw-v154-','ram-usb-wifi-fw-v155-'))
     early_compare = manifest['config_version'].startswith(('ram-usb-wifi-fw-v144-','ram-usb-wifi-fw-v145-','ram-usb-wifi-fw-v146-'))
     http_reconnect = manifest['config_version'].startswith(('ram-usb-wifi-fw-v143-','ram-usb-wifi-fw-v147-','ram-usb-wifi-fw-v148-','ram-usb-wifi-fw-v149-'))
@@ -133,7 +135,7 @@ def run(args):
             process = subprocess.Popen(command, stdout=errors, stderr=errors)
             try:
                 marker = ('neither persistent destination admitted' if args.mode == 'both-refused' else
-                          'laptop-capture: returning to Ubuntu' if full_reconnect or early_compare or desktop_owner else 'Startup diagnostic complete.')
+                          'laptop-capture: returning to Ubuntu' if full_reconnect or early_compare or desktop_owner or rtl8188cu or rtl8822bu else 'Startup diagnostic complete.')
                 text = wait_for(serial, lambda s: marker in s, process, 100)
                 if args.mode == 'both-refused':
                     assert process.poll() is None
@@ -170,6 +172,73 @@ def run(args):
             elif http_reconnect:verify_http_reconnect5_absent_radio(text,require_prepare=args.mode in ('present','journal-refused','dirty-state'))
             else:verify_reconnect5_absent_radio(text)
             assert 'wifi-journal-summary: version=1 sampled=0' in text
+        if rtl8822bu:
+            receipt = "rtl8822bu-probe: result=absent register_writes=0 firmware=0 rf=0"
+            assert text.count(receipt) == 1 and "rtl8822bu-identity:" not in text
+            if not refusal:
+                assert receipt in parsed['records'][1]['tail']
+            station = manifest['config_version'].startswith("ram-usb-rtl8822bu-v6-")
+            netgear_desktop = manifest['config_version'].startswith("ram-usb-rtl8822bu-v7-")
+            netgear_auto = manifest['config_version'].startswith("ram-usb-rtl8822bu-v8-")
+            netgear_replug = manifest['config_version'].startswith("ram-usb-rtl8822bu-v9-")
+            netgear_check = manifest['config_version'].startswith("ram-usb-rtl8822bu-v10-")
+            skipped = (station or netgear_desktop or netgear_auto or netgear_replug or netgear_check) and refusal
+            if not skipped and manifest['config_version'].startswith(("ram-usb-rtl8822bu-v2-", "ram-usb-rtl8822bu-v3-", "ram-usb-rtl8822bu-v4-", "ram-usb-rtl8822bu-v5-", "ram-usb-rtl8822bu-v6-")):
+                firmware_receipt = "rtl8822bu-firmware: result=identity bytes=0 packets=0"
+                assert firmware_receipt in text
+                if not refusal:
+                    assert firmware_receipt in parsed['records'][1]['tail']
+                assert "rtl8822bu-firmware-progress:" not in text
+            if not skipped and manifest['config_version'].startswith(("ram-usb-rtl8822bu-v3-", "ram-usb-rtl8822bu-v4-", "ram-usb-rtl8822bu-v5-", "ram-usb-rtl8822bu-v6-")):
+                board_receipt = "rtl8822bu-board: result=not-run"
+                assert board_receipt in text and "rtl8822bu-board-entry:" not in text
+                if not refusal:
+                    assert board_receipt in parsed['records'][1]['tail']
+            if not skipped and manifest['config_version'].startswith(("ram-usb-rtl8822bu-v4-", "ram-usb-rtl8822bu-v5-", "ram-usb-rtl8822bu-v6-")):
+                phy_receipt = "rtl8822bu-phy: result=not-run writes=0"
+                assert phy_receipt in text
+                if not refusal:
+                    assert phy_receipt in parsed['records'][1]['tail']
+            if not skipped and manifest['config_version'].startswith(("ram-usb-rtl8822bu-v5-", "ram-usb-rtl8822bu-v6-")):
+                rx_receipt = "rtl8822bu-passive: result=not-run"
+                assert rx_receipt in text
+                if not refusal:
+                    assert rx_receipt in parsed['records'][1]['tail']
+            if station:
+                assert "srvros.capture=wifi-rtl8822bu-wpa2" in text
+                assert "rtl8822bu-station-tx:" not in text and "rtl8822bu-wpa2: result=credential" not in text
+                assert ("rtl8822bu-station-skipped: reason=journal-unavailable" in text) == skipped
+                if skipped:
+                    assert "rtl8822bu-firmware: result=" not in text
+            if netgear_desktop or netgear_auto or netgear_replug or netgear_check:
+                token = "replug-check" if netgear_check else "replug" if netgear_replug else "auto" if netgear_auto else "desktop"
+                assert f"srvros.capture=wifi-rtl8822bu-{token}" in text
+                assert "netgear-auto: beginning" not in text and "netgear-replug-checks:" not in text
+                assert "rtl8822bu-firmware-progress:" not in text and "rtl8822bu-station-tx:" not in text
+                assert ("rtl8822bu-station-skipped: reason=journal-unavailable" in text) == skipped
+                if args.mode != 'both-refused':
+                    assert "rtl8822bu-desktop-final: connections=0 disconnects=0 return_safe=1 complete=0" in text
+        if rtl8188cu:
+            receipt = 'rtl8188cu-probe: result=absent register_writes=0 firmware=0 rf=0'
+            assert text.count(receipt) == 1 and 'rtl8188cu-identity:' not in text
+            if manifest["config_version"].startswith(("ram-usb-rtl8188cu-v2-","ram-usb-rtl8188cu-v3-","ram-usb-rtl8188cu-v4-","ram-usb-rtl8188cu-v5-")):
+                assert "rtl8188cu-firmware: result=identity bytes=0" in text
+                assert "rtl8188cu-firmware-progress:" not in text
+            if manifest["config_version"].startswith(("ram-usb-rtl8188cu-v4-","ram-usb-rtl8188cu-v5-")):
+                assert "rtl8188cu-wpa2: phase=admission" in text
+                assert "auth_tx=0 auth=0 assoc_tx=0 assoc=0" in text
+            if manifest["config_version"].startswith("ram-usb-rtl8188cu-v5-"):
+                assert "rtl8188cu-ip: opened=0 tx=0 completed=0" in text
+            if manifest["config_version"].startswith(("ram-usb-rtl8188cu-v3-","ram-usb-rtl8188cu-v4-","ram-usb-rtl8188cu-v5-")):
+                assert "rtl8188cu-passive: result=admission writes=0" in text
+                assert "rtl8188cu-passive-progress:" not in text
+            if manifest["config_version"].startswith("ram-usb-rtl8188cu-v6-") and args.mode != 'both-refused':
+                assert "rtl8188cu-desktop-final: connections=0 disconnects=0 return_safe=1 complete=0" in text
+                assert "rtl8188cu-firmware-progress:" not in text
+            if not refusal:
+                assert receipt in parsed['records'][1]['tail']
+            if args.mode != 'both-refused':
+                assert 'wifi-journal-summary: version=1 sampled=0' in text
         if desktop_owner and args.mode != 'both-refused':
             assert 'wifi-journal-summary: version=1 sampled=0' in text
             assert 'wifi-desktop5-capture: complete=0 launched=0' in text
@@ -192,6 +261,8 @@ def run(args):
                 assert f'startup-journal-hash: offset={start if args.mode == "dirty-state" else 512}'.encode() in log
                 assert b'srvros.desktop-release='+args.release.encode() in log
                 assert b'workspace-log: snapshot=exit.log ' in log
+                if manifest['config_version'].startswith(("ram-usb-rtl8822bu-v6-", "ram-usb-rtl8822bu-v7-", "ram-usb-rtl8822bu-v8-", "ram-usb-rtl8822bu-v9-", "ram-usb-rtl8822bu-v10-")):
+                    assert b"rtl8822bu-station-skipped: reason=journal-unavailable" in log
         report = dict(status='PASS', source=manifest['git_head'], release=args.release, mode=args.mode,
                       exact_stage=True, exact_descriptor=True, independent_ahci=True, full_reconnect_profile=full_reconnect, early_compare_profile=early_compare,
                       native_accepted=False, phases=len(parsed['records']), refusal_exercised=refusal, fallback_saved=args.mode in ('journal-refused','dirty-state'), clean_boot_sector_pinned=True, expected_hold=args.mode=='both-refused', allocated_bytes_compared=checked,

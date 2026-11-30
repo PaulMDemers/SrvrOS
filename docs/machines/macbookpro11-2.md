@@ -1,11 +1,5270 @@
 # MacBookPro11,2 / A1398
 
-Updated: 2026-11-22. State: **native desktop, input, brightness, speaker audio, CPU and two-fan telemetry, and USB Ethernet accepted on this unit. The Retina desktop selects 2× at 2880 × 1800. Demers5 desktop connection and same-boot recovery after orderly Disconnect and USB replug passed on v154. Both v155 cold runs completed native association and safely handled active USB removal. The second passed all 60 paced gateway probes before removal and returned to Ubuntu with the workspace intact. Earlier native TCP/HTTP and USB workspace results remain recorded below.**
+Updated 2026-11-30. **Native desktop, input, brightness, speaker audio, CPU
+and two-fan telemetry, and USB Ethernet are accepted on this unit. The
+Retina desktop selects 2× at 2880 × 1800. USB Wi-Fi has release-specific
+physical passes and open repeatability failures on the integrated candidate.**
 
 The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
 
 ## Current handoff
+
+### Integrated three-adapter regression
+
+Source `ae07da8e` integrates main `fc8410da9` and uses Apps `15a2dee`,
+Ports `64921e8` and UI `3a695ce`. The three cold trial releases used the
+same kernel and base userspace with separate adapter-specific firmware,
+credentials, boot options and journal bindings. All three adapters stayed
+on the same hub. The native xHCI and Wi-Fi fixtures passed, including
+Realtek same-boot reconnect and Netgear replacement, DNS/HTTP and cleanup
+cases. Each exact image passed a GPT workspace boot and four journal
+scenarios covering workspace availability and journal refusal.
+
+| Adapter | Release and native session | Observed outcome |
+| --- | --- | --- |
+| Edimax MT7610U, Demers5 | `db99c22b1b4779e3`, `session-0006617704652832-00` | Hub admission, WPA2, DHCP, gateway ping, the driver's DNS probe, Disconnect and provider/key retirement passed. The saved desktop `httpget` output reports a hostname resolution failure. Desktop HTTP is open. |
+| Realtek RTL8188CUS, Demers2.4 | `c9b4ad12bfcfb7d9`, `session-0006618442d4e86d-00` | Association and the four-way exchange progressed through USB completion of message 4. One DHCP Discover had USB completion and a radio ACK. SrvrOS reached its poll ceiling after 1.57 seconds with zero DHCP Offers. Keys, worker and transport were retired safely. Same-boot reconnect and HTTP are open. |
+| Netgear A6150 RTL8822BU, Demers2.4 | `40699fc1e9e68a93`, `session-000661857abe3d31-00` | Association and the four-way exchange progressed through USB completion of message 4. A DHCP Discover completed with four 32 KiB receives pending and a radio ACK. SrvrOS reached 120,000 polls after 1.64 seconds with zero DHCP Offers. Cleanup drained and parked the connection, erased keys and re-enabled Connect. Reinsert and automatic post-reinsert DNS/HTTP were unexercised. |
+
+Each trial saved `exit.log` and its independent journal, unmounted the
+workspace and returned to Ubuntu. The exFAT checks passed and all prior
+workspace files were preserved. The Netgear trial is still the installed
+SrvrOS payload, its one-shot entry was consumed, and Ubuntu remains the
+default. The recovery release is `74da74e0b57afbb8`.
+Collect and replay receipts are archived by release under
+`/var/local/srvros-recovery/macbookpro11-2`. The earlier release-specific
+passes below remain the references for Edimax replug and active removal,
+Realtek cold HTTP and two desktop cycles, and Netgear HTTP after reinsert.
+
+Integrate the code and evidence with the Realtek recipes opt-in. Pause
+physical testing and keep adapter switching deferred. The follow-up for
+Demers2.4 is to correlate the over-the-air Discover, AP/server Offer and
+SrvrOS receive window in the same attempt. For Demers5, trace desktop
+hostname resolution separately from the driver's successful DNS probe.
+
+### External USB Wi-Fi hub
+
+The attached USB2 topology on this unit is a Genesys Logic `05e3:0608`
+four-port high-speed single-TT hub. Ubuntu reports the existing Edimax
+`7392:a711` on downstream port 2, Realtek `0bda:8176` on port 1, and
+Netgear `0846:9055` on port 4. All three negotiated 480 Mbit/s. The exFAT
+workspace is on a separate SuperSpeed root port.
+
+The first change covers xHCI port observation, Edimax Wi-Fi cache and owner
+admission, and child removal containment. It keeps the accepted board's
+MediaTek identity and firmware gates. A hub child must have a matched
+downstream port status and a live root-attached high-speed hub before its
+Wi-Fi provider is exposed. The root-only replacement and active-removal
+retirement paths remain separate. The initial native checkpoint is boot,
+hub and three-leaf enumeration, Edimax identity and a clean automatic return
+with the workspace still on its own root port. DHCP and traffic over the hub
+need an independent connected trial. The device branch carries the qualified
+Wi-Fi and audio base at main `50f1978a`. Fetched main was `ddc37b8f`.
+
+Image `e1c95fbc6481a90b` (`f40186ba`) restores the v39 identity-only staging
+selection. The xHCI host tests pass hub-child admission, sibling isolation,
+and stale child rejection, and the existing desktop Wi-Fi tests pass their
+connect/disconnect and root replug cases. The exact image passed a USB2 hub
+keyboard and separate GPT workspace VM, and returned with the workspace
+absent. Ubuntu's default boot and the installed recovery were checked before
+installing the native topology capture. No Wi-Fi firmware upload or traffic
+is part of this capture.
+
+Native session `session-000660f4750b5542-00` configured the Genesys hub on
+root port 1 and addressed all three dongles on downstream ports 1, 2, and 4.
+The Edimax on slot 3 returned the expected MT7610 identity. Its hub port
+reported powered, enabled, high-speed and connected (`0x0503`), and the new
+route check admitted it. The matching `exit.log` is complete. Ubuntu
+returned with the one-shot entry consumed, a clean exFAT workspace, all 563
+prior workspace files intact, and recovery verified. The exact image and
+evidence are archived under `evidence-e1c95fbc6481a90b`. The next connected
+trial covers Edimax association, WPA, DHCP, DNS and traffic through the same
+hub port, followed by orderly disconnect. The Realtek devices already have
+enumeration evidence for their separate driver bring-up.
+
+The connected hub trial uses v151 image `5dc51adbf723307d` (`b0c6a039`,
+Apps `a95dbca`). For a routed Edimax desktop session it records an automatic
+DHCP lease, gateway echo and DNS check, and requires a requested Disconnect
+and provider retirement for a passing result. Help opens the single-connection
+checklist. The native-path host fixture passed the routed admission, WPA
+connection, traffic, USB storage overlap and orderly disconnect. The exact
+image passed a GPT workspace VM and four independent startup-journal scenarios.
+The native trial starts with a cold Edimax on hub port 2 and leaves the hub,
+both Realtek devices and the workspace connected throughout the desktop test.
+
+The cold connected session `session-000660f4bdb9b8ff-00` reached Demers5
+discovery and stopped after Connect with USB ownership retained. The saved
+boot log confirms the Edimax route at hub port 2. The independent journal
+has valid phases 1–5 and no post-Connect receipt. The exFAT scan was clean
+and all 565 prior workspace files matched after manual recovery. The failed
+image, logs, journal and console photo are in `evidence-5dc51adbf723307d`.
+
+The accepted root run used 24 xHCI commands by startup and began the stream at
+command index 44. This hub run used 31 commands by startup. With the same
+intervening commands it would reach index 51, past the single-session ceiling
+of 47 when 16 commands must fit before Link63. The repair advances to the next
+cycle with exactly completed No-Op commands before the routed stream takes
+ownership. The added host case uses index 51. A terminal USB hold now records
+compact connection state in the bound AHCI journal with scheduler service
+turns disabled, while retaining the xHCI and workspace ownership. The original
+native refusal remains unconfirmed until a connect attempt captures its state.
+
+Repair source `458b8eed` passed the desktop driver regression suite and the
+AHCI and journal writer tests. Exact image `d9006dda99f12b13` passed the GPT
+workspace boot and all four startup-journal VM scenarios. The VM uses an
+emulated USB hub. Physical Demers5 traffic and the held-state journal on
+this Mac still need validation. No one-shot boot was armed for the repair.
+
+The cold follow-up uses installed image `227874258a004d3d`, built with the
+same kernel and initramfs contents apart from a fresh journal descriptor.
+All five exact-image VM rehearsals passed and recovery `74da74e0b57afbb8`
+was verified. Help opens the managed Wi-Fi checklist at desktop startup.
+The cold reset removes power from the hub while the laptop is off, with the
+three adapters staying in ports 1, 2 and 4 and the workspace staying on its
+direct USB port. On a safe exit the workspace receives `exit.log`. An unsafe
+USB hold writes the diagnostic tail to the bound internal journal instead.
+The local `pro112-wifi-hub-repair-cold/run.json` owns one-shot state and return
+collection; hardware acceptance is pending.
+
+Native session `session-000660f52dc84830-00` accepted one Demers5 Connect and
+Disconnect through Edimax on hub port 2 with all three dongles present. The
+saved command receipt measured the predicted frontier 51 and verified wrap to
+0 with 16 command positions reserved. The WPA handshake, DHCP lease, gateway
+ping, DNS lookup, key erasure and provider retirement all passed. `exit.log`
+and all seven internal journal checkpoints survived. SrvrOS unmounted the
+workspace and returned to Ubuntu; all 566 pre-existing files were intact and
+the filesystem check was clean. The Text save/reopen check has no receipt in
+this run. The terminal-hold journal path was not exercised. The exact payload
+and return evidence are preserved under `evidence-227874258a004d3d`.
+
+For the Realtek devices, the observed interfaces are both vendor-specific.
+Linux binds `0bda:8176` through `rtl8192cu` and exposes 2.4 GHz. Its interface
+has two bulk OUT, one bulk IN, and one interrupt IN endpoint. Ubuntu selected
+`rtl8192cufw_TMSC.bin` for the attached chip. Linux binds
+`0846:9055` through `rtw88_8822bu` using `rtw8822b_hw_spec` and exposes 2.4 and
+5 GHz. It presents three bulk OUT, one bulk IN, and one interrupt IN endpoint
+in the captured USB2 configuration, and Ubuntu reported firmware 30.20.0.
+Start with `0bda:8176` for Demers2.4.
+Each chip family needs an exact-identity, read-only probe and its own measured
+firmware, register, RX and TX paths before publishing a Wi-Fi provider. The
+Linux reference entry points are [rtl8192cu](https://github.com/torvalds/linux/blob/master/drivers/net/wireless/realtek/rtlwifi/rtl8192cu/sw.c)
+and [rtw8822bu](https://github.com/torvalds/linux/blob/master/drivers/net/wireless/realtek/rtw88/rtw8822bu.c).
+
+#### Netgear A6150 RTL8822BU identity checkpoint
+
+Start from `f5cba01f`, with integration base `50f1978a`. Inspected main
+`dc4a48d3` and the open Air6,1 display and Pro8,1 EHCI work. The change
+covers xHCI EP0 identification and an unattended journaled boot recipe.
+All three adapters stay in their recorded ports on the Genesys hub.
+
+The Netgear `0846:9055` enumerates on port 4 at 480 Mbit/s, revision
+`0210`. Ubuntu's read-only vendor request returned SYS_CFG1 `0x0c493d35`,
+cut 3 with two RF chains, as a warm reference. Linux selects
+`rtw88/rtw8822b_fw.bin`. The first SrvrOS cold trial checks the exact
+USB2 descriptor and reads SYS_CFG1 through EP0 before verifying that the
+port is still current. It performs zero register writes and transfers no
+firmware or Wi-Fi traffic. Save the workspace exit and independent EFI
+checkpoints and return automatically to Ubuntu.
+
+Release `ea2166d7504f1e3d` on `1501f171` passed the native xHCI probe
+with both sibling adapters present and eleven refusal cases. The existing
+RTL8188CUS and Edimax desktop reconnect tests, 328 boot and trial tests,
+and all five exact-image VM rehearsals passed. The independent journal
+records phase 2 even with the USB workspace missing. The assisted cold
+start requires powering off the hub while leaving all three adapters in
+their ports. The guest probe then runs unattended. Local run record
+`build/bringup/pro112-rtl8822bu-identity/run.json`.
+
+Physical session `session-0006614945254e08-00` identified the Netgear
+in slot 4 on hub port 4. Cold SYS_CFG1 was `0x0c493d35`, matching the
+Ubuntu warm reference, with cut 3 and two RF chains. All three adapters
+enumerated under the same parent. The workspace exit log and independent
+EFI phase 2 recorded the same read-only result. All seven checkpoints
+passed, all 674 existing workspace files matched, and SrvrOS unmounted
+the workspace and returned to Ubuntu. The collector was corrected to
+read both regex groups and use the generic replay's line-prefix marker.
+The exact image and both forms of evidence are archived under
+`/var/local/srvros-recovery/macbookpro11-2/evidence-ea2166d7504f1e3d`.
+This accepts cold identity. Firmware startup and RF operation remain
+untested on SrvrOS for this adapter.
+
+#### Netgear A6150 RTL8822BU firmware startup
+
+Start from the accepted Netgear identity on `fa530f5a`. Inspected
+`origin/main` at `dc4a48d3` and the open display and EHCI work. This stage
+owns the Netgear EP0 register protocol, its firmware-only bulk OUT endpoint,
+digital power, download checksums, MCU readiness, and orderly retirement.
+Keep all three adapters on the Genesys hub and the workspace on its own
+root port. Save the result to the workspace and independent EFI journal.
+
+The installed Ubuntu `rtw88` driver completed a fresh Netgear probe using
+firmware 30.20.0. A target-only USB trace showed the firmware download
+through bulk OUT endpoint 5, followed by internal DMA to DMEM and IMEM.
+The first run uses the verified Ubuntu firmware image and keeps baseband
+and RF disabled through startup and retirement. Linux references are the
+[USB transfer path](https://github.com/torvalds/linux/blob/v7.0/drivers/net/wireless/realtek/rtw88/usb.c)
+and [MAC and firmware loader](https://github.com/torvalds/linux/blob/v7.0/drivers/net/wireless/realtek/rtw88/mac.c).
+
+Release `dc23a246707dfa6c` on `e503cee8` matches the Ubuntu trace across
+all 40 USB packets and all DMEM/IMEM DMA destinations. The native path
+passed both checksums, MCU readiness and endpoint retirement, plus
+short/missing OUT, invalid firmware, warm device, checksum, missing MCU
+ready, bad retirement cursor and busy DMA cases. Both sibling desktop
+regressions and all 329 boot and trial tests passed. The five exact-image
+VM runs passed and verified EFI phase 2 capture before the workspace
+mounts. The physical test is unattended once the hub has been cold-reset.
+Run record `build/bringup/pro112-rtl8822bu-firmware/run.json`.
+
+Physical session `session-00066149cca0c4bd-00` identified the Netgear
+with both siblings present, then stopped at digital power with zero USB
+firmware packets. The Netgear slot recorded 163 EP0 successes, up from
+seven at the identity checkpoint. The probe stopped its OUT endpoint,
+saved both logs and all seven EFI checkpoints, and returned to Ubuntu.
+All 676 existing workspace files matched. The rejected payload and
+evidence are under `evidence-dc23a246707dfa6c` in the recovery archive.
+
+Continue from `3adf338f`. Inspected main `24feebdd`, including the
+separate Pro8,1 integration. Limit the retry to the digital-power gates
+and readbacks. Linux clears WLRF1 bits 24–26 and conditionally disables
+flash boot before downloading from the host. The first SrvrOS image
+used a different RF mask and rejected the flash-boot selection. Keep
+the observed MAC-off gate and reject a live MCU or download owner.
+Test both RF-mask isolation and the flash-select path in the native
+fixture. The first failure record identifies the stage and transfer
+count. It has no register values to attribute the exact refused check.
+
+Retry `b55734ac90635da7` on `97d39ba4` records the entry power state,
+MCU platform state, RF gates and exact refusal stage. The native fixture
+passed flash-select readback before CPU enable, preservation of adjacent
+WLRF1 bits, and active-MCU refusal. Both sibling desktop regressions and
+329 boot and trial tests passed, along with all five exact-image VM
+rehearsals. The retry uses the same pinned firmware, hub ports and
+workspace. Run record `build/bringup/pro112-rtl8822bu-firmware-retry/run.json`.
+
+Physical session `session-0006614a00d84750-00` stopped at `entry-owner`.
+The Netgear reported `CR=0xea`, `SYS_STATUS=0x10` and `MCUFW_CTRL=0x00600001`.
+The MAC was off, both firmware-ready bits were clear, and the old check
+refused because bit 0 was already set. No firmware bytes were sent.
+Both copies of the log agreed, all 678 workspace files matched, and the
+system returned cleanly to Ubuntu. Evidence and payload are archived under
+`evidence-b55734ac90635da7` in the recovery archive.
+
+Continue from `106819a2` on the same integration baseline. Recognize
+only the observed cold signature on this adapter. Before clearing bit 0,
+confirm the hub route, closed CPU interface, disabled RF and idle DDMA.
+The native fixture must cover that exact signature and refuse different
+entry values, a running MCU and busy DMA. Preserve the existing RF and
+flash-selection checks, 40 firmware transfers and unattended log capture.
+
+Release `30a249384a9b9f08` on `94201a6d` cleared the observed latch in
+the native xHCI fixture, completed all 40 firmware transfers and parked
+the adapter. The fixture refused the changed signatures, running MCU and
+busy DMA. Both sibling desktop regressions, 329 boot and trial tests and
+all five exact-image VM rehearsals passed.
+Run record `build/bringup/pro112-rtl8822bu-cold-latch/run.json`.
+
+Physical session `session-0006614aa2be6cd1-00` reproduced the cold entry
+state, cleared the latch after confirming idle ownership, uploaded
+161,176 bytes in all 40 USB transfers, and reached MCU ready
+(`MCUFW_CTRL=0x0060c078`). The adapter stopped and parked safely with
+all three adapters on the hub. The independent EFI journal and final
+workspace log agree. The workspace unmounted cleanly, all 680 existing
+files matched, and the system returned automatically to Ubuntu. The
+exact payload and logs are in `evidence-30a249384a9b9f08` in the recovery
+archive. Netgear radio initialization and passive discovery remain open.
+
+#### Netgear A6150 radio prerequisites
+
+Continue from `eaeec9b4` with main `24feebdd`. Pro8,1 wired-Ethernet
+PR #568 has separate device scope. Use the captured Linux RTL8822BU USB
+startup to verify the board data before selecting PHY tables. This
+checkpoint owns the Netgear-only xHCI firmware continuation, the boot
+recipe and receipts. Test bounded Wi-Fi eFuse reads, the firmware feature
+reply, refusal paths and existing firmware/USB sibling behavior. Keep
+baseband and RF gated. Carry the same pinned firmware, three hub ports,
+independent EFI journal and workspace evidence into the cold run.
+
+The Ubuntu USB trace reports board ID `0x8129`, RFE type 3, crystal
+trim `0x28` and channel-plan byte `0x34`. The firmware feature reply
+matches USB, VHT, two spatial streams and two antennas. The v3 recipe
+reads the 928-byte unprotected Wi-Fi eFuse area with programming power
+off, decodes the board fields, and acknowledges the feature reply. It
+leaves the radio gated and omits raw eFuse data from the logs. The
+existing firmware-only recipe remains available. Linux references are
+[eFuse reads](https://github.com/torvalds/linux/blob/v7.0/drivers/net/wireless/realtek/rtw88/efuse.c)
+and [chip discovery](https://github.com/torvalds/linux/blob/v7.0/drivers/net/wireless/realtek/rtw88/main.c).
+
+Release `cb159e6b83f08752` on `3b038452` preserves the previously
+verified userspace and boot loader. The native fixture exercises the
+captured cold latch, firmware upload, eFuse addressing, feature reply
+and endpoint retirement with malformed signatures and replies refused.
+Both sibling desktop regressions, 329 boot and trial tests and all five
+exact-image VM rehearsals passed. Collect native board acceptance from
+`build/bringup/pro112-rtl8822bu-board/run.json` before applying PHY tables.
+
+Physical session `session-0006614c896e4b0c-00` completed all 40 firmware
+transfers and read all 928 unprotected eFuse bytes. The board ID, RFE
+type, crystal trim, channel plan and firmware feature fields matched
+the Ubuntu USB trace. The adapter parked safely with the radio gated
+and all three adapters still on the hub. The EFI journal and final
+workspace log agree, all 682 prior workspace files matched, and the
+machine returned automatically to Ubuntu. The exact payload and logs
+are in `evidence-cb159e6b83f08752` in the recovery archive. Radio
+initialization using the RFE type 3 settings and passive discovery
+remain open.
+
+#### Netgear A6150 PHY initialization
+
+Continue from the native board acceptance at `2e965d2d` with main
+`24feebdd`. Use the Linux RTL8822BU trace from this routed adapter to
+select the MAC, baseband, AGC and two RF tables for RFE type 3. Keep the
+MAC transmit and receive engines disabled and pause transmit queues while
+loading the tables. Verify the crystal trim, baseband readback, shutdown
+and journaled return before starting channel tuning or USB receive.
+Scope is the Netgear-only xHCI continuation and its pinned PHY recipe.
+
+Release `b8a1111ac4081f76` on `de00ae72` uses 2,891 ordered writes
+from the unit's Linux USB trace, with the two observed RF settling
+intervals. The native fixture verifies disabled MAC traffic, all
+table writes, both crystal readbacks, and shutdown. Invalid table
+bytes and wrong crystal readback fail the trial. An RF gate stuck
+on refuses normal return. The Linux receive reference contained valid
+Demers2.4 and Demers5 beacons on channels 10 and 161. A focused scan
+with its cache flushed returned neither, so the reference does not
+establish discovery reliability. Both sibling desktop regressions, 329
+boot and trial tests and all five exact-image VM rehearsals passed.
+Channel tuning and USB receive requests are pending. Run record
+`build/bringup/pro112-rtl8822bu-phy/run.json`.
+
+Physical session `session-0006614cc5d73eca-00` completed all 2,891 PHY
+writes after passing firmware and board checks. Both crystal trims
+read back `0x28` and `RXPSEL` read back `0x3e028233`. The radio parked
+safely with all three adapters on the hub. The final workspace log and
+independent EFI journal agree. The workspace unmounted cleanly, all
+684 prior files matched, and the machine returned automatically to
+Ubuntu. The verified payload and logs are in
+`evidence-b8a1111ac4081f76` in the recovery archive. Channel tuning,
+USB bulk receive and passive discovery remain open.
+
+#### Netgear A6150 tuning and USB receive
+
+Continue from native PHY acceptance `9fc69824` with main `24feebdd`.
+Limit this work to the Netgear's two RF paths and bulk IN endpoint 0x84.
+Use the Linux reference for 20 MHz tuning and receive descriptor layout.
+Keep MAC transmit disabled, verify both synthesizer readbacks, bound all
+receive waits and require endpoint retirement before returning to Ubuntu.
+
+Release `4c85dbab8fbdf291` on `f056c4d6` checks RF18 on both paths
+at channel 161, then at channel 10. It posts the Linux-observed 32 KiB
+bulk IN request and samples channel 10 with MAC TX disabled. The result
+records tuning, USB completions and a valid Demers2.4 beacon separately.
+The native fixture refuses a wrong RF readback, stale transfer event,
+and invalid stop cursor. It also exercises timeout, CRC-error and
+truncated receive data. Both sibling desktop regressions, 329 boot and
+trial tests and five exact-image VM rehearsals passed. Channel 161 is a
+synthesizer check only.
+Run record `build/bringup/pro112-rtl8822bu-passive/run.json`.
+
+Physical session `session-0006614d0482ce11-00` confirmed RF18 readbacks
+on both paths (`0x50da1` at channel 161 and `0x0c0a` at channel 10).
+The channel 10 receive window posted one 32 KiB bulk IN transfer and
+observed zero completions. No frames reached the descriptor parser.
+SrvrOS gated MAC receive, verified the endpoint stop and parked the radio
+with all three adapters on the hub. The workspace log and EFI journal
+agree. All 686 prior files matched, and the laptop returned automatically
+to Ubuntu. The payload and logs are in `evidence-4c85dbab8fbdf291` in
+the recovery archive. USB receive and passive discovery remain open.
+Next compare PHY frame and RX FIFO counts across the receive window to
+locate the stall before changing the channel settings or parser.
+
+#### Netgear A6150 receive counters
+
+Continue from `f81f1226` with main `24feebdd`. Keep the channel sequence,
+TX inhibit, MAC filtering and 32 KiB IN request from the physical trial.
+Capture PHY CCA and CRC counters, RX DMA and packet queue registers,
+and the xHCI endpoint state on both sides of the receive wait. Preserve
+the distinction between a transfer completed during the wait and one
+observed during the closing register sample. Keep existing stop and
+EFI journal recovery checks.
+
+Release `dcfa2ac84069edd9` on `0659f36e` adds two read-only samples to
+the same passive recipe. The logs record elapsed time, CCK and OFDM CCA,
+good and bad CRC counters, raw DMA state and queue values, and the xHCI
+dequeue pointer. The collector checks for agreement between the
+workspace and EFI copies and handles 16-bit counter wrap. Both
+the no-completion and closing-completion cases were exercised on the
+native path. Both sibling desktop regressions, 329 boot and trial tests
+and all five exact-image VM rehearsals passed. The archived Linux
+beacons provide a traffic reference. The counter comparison uses the
+two SrvrOS samples. Register definitions follow
+[Linux rtw88](https://github.com/torvalds/linux/blob/v7.0/drivers/net/wireless/realtek/rtw88/reg.h).
+Run record `build/bringup/pro112-rtl8822bu-rx-counters/run.json`.
+
+Physical session `session-0006614d7827ff9b-00` observed 12 CCK and 6
+OFDM frames with valid CRCs during the 333.174 ms channel 10 window.
+The PHY also counted 8 CCK and 20 OFDM CRC errors. RX DMA stayed idle
+(`RXPKT_NUM=0x00020000`), its status, pointer and packet registers stayed
+zero, and the xHCI dequeue stayed at the pending IN TRB. There were no
+USB completions during the wait or closing sample. This places the
+observed stall between PHY frame validation and the USB receive queue.
+Compare MAC receive admission and RX DMA setup to Linux next. Both logs
+agree, the endpoint and radio retired safely, all 688 workspace files
+matched, and Ubuntu returned automatically. The verified payload and
+logs are in `evidence-dcfa2ac84069edd9` in the recovery archive.
+
+#### Netgear A6150 MAC receive admission
+
+Continue from `7e77cf5f` with main `24feebdd`. Compare the channel 10
+trial against the captured Linux WMAC filters, RX DMA arbitration and
+shared FIFO initialization. Apply those settings after the established
+PHY tune and keep TX paused with its MAC and DMA bits clear. Keep the
+existing 32 KiB request, receive window, parser and EFI journal checks.
+The native fixture must exercise enable ordering, LLT completion, actual
+bulk IN handling and safe retirement when admission fails.
+
+The Linux USB capture had the same register state when both Demers
+beacons arrived. It used `RCR=0xf410400e`, `RXFLTMAP0=0xffffffff`,
+`RXFLTMAP2=0xffff`, queue map `0xf5a1`, RX boundary `0x5eff`, and
+high-speed DMA mode `0x1e`. Linux writes the queue map and enables CR
+before loading the shared page table and polling for LLT completion.
+See [Linux rtw88 MAC initialization](https://github.com/torvalds/linux/blob/v7.0/drivers/net/wireless/realtek/rtw88/mac.c)
+and [USB setup](https://github.com/torvalds/linux/blob/v7.0/drivers/net/wireless/realtek/rtw88/usb.c).
+
+Release `5c9a82d1e9c3718a` on `48ed3212` uses the captured filter
+values and orders the MAC sequence the same way after tuning. It uses
+`CR=0x9a` for protocol and receive with TX bits clear and `TXPAUSE=0xff`.
+The trial evaluates the filter and DMA adjustments together and saves
+their readback before posting IN. The native fixture proves a stuck LLT
+or mismatched filter blocks the request and permits safe retirement.
+Both sibling desktop regressions, 329 boot and trial tests, and all five
+exact-image VM rehearsals passed.
+Run record `build/bringup/pro112-rtl8822bu-rx-admission/run.json`.
+
+Physical session `session-0006614dce2b0ce8-00` verified all captured
+MAC filters, DMA arbitration, `CR=0x9a`, `TXPAUSE=0xff`, and LLT ready
+(`0x03000030`). Over 333.129 ms the PHY counted 71 valid CRCs (24 CCK,
+37 OFDM and 10 HT). RX DMA stayed idle (`RXPKT_NUM=0x00020000`) with
+zero packet count and pointer movement. The 32 KiB IN request remained
+pending at the same xHCI dequeue position and completed neither during
+the wait nor the closing sample. The common MAC filter and FIFO changes
+leave the receive stall unresolved. Compare the remaining MAC enable
+and initialization differences against the Linux trace while preserving
+the transmit gate. Both logs agree, the endpoint and radio retired
+safely, all 690 workspace files matched, and Ubuntu returned
+automatically. The verified payload and logs are in
+`evidence-5c9a82d1e9c3718a` in the recovery archive.
+
+#### Netgear A6150 scheduler comparison
+
+Continue from `4226e6f2` with main `24feebdd`. Linux had `CR=0xff`
+when the two target beacons arrived. First compare its scheduler bit
+in one boot. Run the existing `CR=0x9a` window, then test `CR=0xba`
+only when the first IN remains pending at its original dequeue and
+RX DMA reports idle with an empty queue. Keep TX engines and DMA
+disabled, queues paused, and the 32 KiB request and PHY tune fixed.
+Record each window separately and exclude completions received during
+the switch from the scheduler window's frame counts.
+
+Release `4d207e420eb0e290` on `4f4773f7` repeats the reference receive
+window on channel 10. The second window requires the baseline IN
+to remain at the original dequeue with idle DMA at both samples and
+zero completions. It sets `CR` bit 5 and verifies `CR=0xba` and
+`TXPAUSE=0xff`. The native fixture covers a beacon arriving during the
+second window, both windows timing out, a completion during the switch
+and a scheduler readback refusal. Both sibling desktop regressions,
+329 boot and trial tests, and five exact-image VM rehearsals passed.
+Register definitions follow
+[Linux rtw88](https://github.com/torvalds/linux/blob/v7.0/drivers/net/wireless/realtek/rtw88/reg.h).
+Run record `build/bringup/pro112-rtl8822bu-rx-scheduler/run.json`.
+
+Physical session `session-0006614ec03331cc-00` ran both channel 10
+windows with the same pending IN. The baseline (`CR=0x9a`) counted 47
+valid CRCs over 323.680 ms. The scheduler window verified `CR=0xba`
+and `TXPAUSE=0xff` and counted 12 valid CRCs over 323.665 ms. RX DMA
+stayed idle and the xHCI dequeue held at the original IN request across
+both windows, with zero completions during sampling or the switch.
+The receive stall persists with the scheduler enabled. Trace the Linux
+host-to-firmware initialization commands and device state before the
+first successful IN completion. Both logs agree, the endpoint and radio
+retired safely, all 692 workspace files matched, and Ubuntu returned
+automatically. The verified payload and logs are in
+`evidence-4d207e420eb0e290` in the recovery archive.
+
+#### RTL8822BU host-to-firmware initialization
+
+Device branch scope from `3f900582`, with main inspected at `24feebdd`.
+Compare the Netgear firmware command queue and the first two USB commands
+against a Linux startup trace. This touches the bounded xHCI diagnostic
+and its native-path fixture. Keep the 32 KiB IN, channel 10, TX pause,
+three-adapter hub and independent journal from the scheduler trial.
+Keep MAC transmit disabled while testing command delivery.
+
+The Ubuntu USB capture had zero drops. General Info (0x0d) and PHYDM
+Info (0x11) completed as 80-byte USB OUTs on endpoint 5 at 623.327 ms
+and 623.329 ms from capture start. Linux sent two additional coexistence
+mailbox writes before the first successful bulk IN on endpoint 0x84
+at 697.243 ms, with 391 bytes returned from a 32 KiB request. A passive
+scan found both Demers networks. The cold comparison isolates the two
+board information packets.
+Sources include the
+[Linux rtw88 firmware commands](https://github.com/torvalds/linux/blob/v7.0/drivers/net/wireless/realtek/rtw88/fw.c)
+and [USB packet framing](https://github.com/torvalds/linux/blob/v7.0/drivers/net/wireless/realtek/rtw88/usb.c).
+
+Release `5ba5ed4e7dede568` on `7e2ef5d3` adds the firmware command
+queue after receive admission and before the first receive window. It
+temporarily enables host TX DMA for the two fixed Linux USB packets,
+checks the queue pointers, then restores RX-only control. MAC TX stays
+disabled and TXPAUSE stays at `0xff`. The logs record each USB
+completion separately from queue movement and retirement. The xHCI
+fixture checked the exact 80-byte packets and register order, a nonempty
+initial queue, short or missing OUT, an undrained queue and a refused
+RX-only restore. The xHCI lifecycle and both sibling desktop regressions,
+329 boot and trial tests and all five exact-image VM rehearsals passed.
+The cold run uses `build/bringup/pro112-rtl8822bu-h2c/run.json` on the same
+hub, workspace `0E53-5900` and recovery `74da74e0b57afbb8`.
+
+Physical session `session-0006614f779cffce-00` completed all 40 firmware
+download OUTs, board setup, PHY programming and RX admission. Both H2C
+queue pointers read `0x3fa00` at entry. The first 80-byte General Info
+OUT remained pending after 268.950 ms with no xHCI transfer completion.
+The diagnostic skipped PHYDM Info and the USB IN window after that
+timeout, so this run leaves firmware queue consumption and passive
+discovery unverified. RX-only control was restored, both USB endpoints
+retired, and the radio parked. The workspace exit log and EFI journal
+agree, all seven journal phases verified, all three dongles enumerated,
+all 694 workspace files matched, and SrvrOS requested return to Ubuntu.
+The payload and logs are preserved under `evidence-5ba5ed4e7dede568`.
+
+#### RTL8822BU General Info OUT and dequeue
+
+Device-only scope from `ef818832` with main reviewed at `24feebdd` and
+the Pro8,1 wired Ethernet change in PR #568. Compare the same Netgear
+port and hardware controller on Ubuntu and SrvrOS. Changes are limited
+to the Netgear OUT diagnostic and native xHCI fixture. Keep firmware,
+RF, TX pause, 32 KiB IN and all three adapters on the Genesys hub.
+
+Linux tracepoints on MacBookPro11,2 show one IOC Normal TRB per 80-byte
+command, with EP5 OUT (DCI 10), matching transfer event and full URB
+completion. The first TRB completed about 28 microseconds after its
+doorbell. The raw output-context dequeue stayed at its original value
+across the scan while Linux's software cursor moved, so a running
+context snapshot alone cannot show which TD the controller consumed.
+Capture SrvrOS's software ring, output context, transfer-event pointer
+and stopped-context cursor separately. Match Linux's OUT TRB ownership
+publication and doorbell flush for these firmware commands.
+[Linux xHCI tracepoints](https://github.com/torvalds/linux/blob/v7.0/drivers/usb/host/xhci-trace.h)
+and [transfer ring implementation](https://github.com/torvalds/linux/blob/v7.0/drivers/usb/host/xhci-ring.c).
+
+Release `6bdef8c70130ba12` on `4e660c90` traces the final firmware OUT,
+the addition of bulk IN, each initialization OUT and OUT endpoint Stop.
+If a command fails, it also samples the Netgear H2C pointers, TXDMA
+status and H2C queue status before restoring RX-only control. Linux
+writes the queue-full bit at `0x1330` before its queue setup and uses
+`CR=0xff`. This trial keeps SrvrOS's prior MAC transmit gate and
+samples the status without writing it. The native fixture checks Linux
+TRB flags, stale runtime context, a wrong event pointer, timeout and
+safe stopped ownership. Both sibling regressions, 329 boot and trial
+tests, and all five exact-image rehearsals passed. The one-shot run and
+automatic log collection use `build/bringup/pro112-rtl8822bu-h2c-out/run.json`.
+
+Physical session `session-0006615000026bc6-00` completed the final
+firmware OUT with a matching event and zero residue. Adding bulk IN
+preserved the sampled OUT configuration and running dequeue. The first
+General Info OUT used the same Normal TRB flags and max packet as Linux,
+but recorded no transfer event. Endpoint Stop showed dequeue
+`0x6c1281`, the pending TRB plus its cycle bit, rather than the next
+TRB at `0x6c1290`. The H2C pointers still read `0x3fa00` after the
+timeout. TXDMA status read zero. The queue status read `0xeaeaeaea`;
+this value needs validation before interpreting its full bit. The test
+did not reach PHYDM Info or USB IN. The endpoints and radio retired,
+all three adapters enumerated, all 696 workspace files matched, and all
+seven EFI journal phases agreed with the exit evidence. The verified
+payload and logs are under `evidence-6bdef8c70130ba12`.
+
+#### RTL8822BU queue initialization and status readback
+
+Device scope from `2fedf161`, against main `24feebdd`. The Netgear RX
+diagnostic and its native xHCI fixture are the only code in scope.
+Keep all adapters in the Genesys hub, the same firmware and target
+channel, the 32 KiB IN, TX pause and the MAC transmit gate.
+
+A new Linux control and bulk capture found both Demers networks in a
+passive scan without changing Ubuntu's default route. The Linux driver
+reads `0xeaeaeaea` at `0x1330` even while MAC control is `0xff`,
+the FIFO registers read correctly and bulk IN is working. The full bit
+is unobservable in that read. The firmware queue starts at `0x3fa00`;
+after the two 80-byte commands and the first IN, Linux reads both
+cursors at `0x3fa40`. The capture shows Linux writes the constant
+`0x80000000` to the queue status after enabling host DMA and before
+programming the page table and LLT. Reproduce that write and ordering
+with MAC TX still disabled, then verify the H2C boundary, mode and
+offset registers before issuing General Info.
+[Linux RTL8822B USB MAC initialization](https://github.com/torvalds/linux/blob/v7.0/drivers/net/wireless/realtek/rtw88/mac.c).
+
+Release `5238fa6500794559` on `444d1d13` enables host DMA under
+`CR=0x9f` while holding `TXPAUSE=0xff`, then issues the fixed
+`0x1330` write before RX arbitration, FIFO pages and LLT. It checks
+the queue addresses, offset and completed mode transition after LLT
+and before RX filters and General Info. It reports the raw status
+readback separately from pointer movement and endpoint completion.
+After H2C it restores `CR=0x9a` before sampling. The native fixture
+passed the reordered initialization, unavailable status, boundary
+drift and stuck initialization cases. The xHCI lifecycle and both
+sibling adapters, 329 boot and trial tests, and all five exact-image
+VM rehearsals passed. The run record and collector are under
+`build/bringup/pro112-rtl8822bu-h2c-queue/`.
+
+Physical session `session-000661503f026844-00` verified the reordered
+setup, including the completed mode transition to `0x09`. The
+`0x1330` reads returned the same unavailable pattern as working Linux
+before and after the successful write. General Info and PHYDM Info both
+completed with matching USB events and zero residue. The queue
+advanced from `0x3fa00` to `0x3fa40` and drained, matching Linux.
+Endpoint Stop reached the next OUT TRB. This trial accepts the revised
+firmware command path on this unit. Both channel 10 windows still show
+idle RX DMA and a pending 32 KiB IN, with 26 and 17 valid PHY CRCs
+respectively and zero completions. Passive discovery remains open.
+Both logs agree, the endpoints and radio retired, all 698 existing
+workspace files matched, and all seven journal phases verified.
+The payload and logs are preserved under `evidence-5238fa6500794559`.
+
+#### RTL8822BU post-firmware receive enable
+
+Device scope from `2806b091` with main inspected at `24feebdd`. Keep
+the accepted firmware queue, all three adapters on the Genesys hub,
+channel 10 and the 32 KiB USB request. Compare the post-firmware MAC
+security configuration in the bounded Netgear diagnostic and native
+xHCI fixture while preserving MAC transmit and TX DMA gates.
+
+The Linux trace shows `CR=0x04ff` becoming `0x06ff` after General
+Info and PHYDM Info. Linux then sets `SECCFG=0x00cf` and writes the
+receive filter, which settles to `RCR=0xf410400e` during scan. Its
+passive scan found both Demers networks. All sampled Linux DMA
+registers were idle or zero even while bulk IN completed, so those
+registers alone cannot establish a stalled DMA path. Compare a control
+window with the same IN pending during the security transition. Match
+the two security settings and reapply the existing scan filter while
+keeping the low CR byte and TXPAUSE fixed. Restore the original
+security settings on exit.
+[Linux rtw88 security setup](https://github.com/torvalds/linux/blob/v7.0/drivers/net/wireless/realtek/rtw88/sec.c).
+
+Release `bc47b6209efb614b` on `07cca01b` uses a channel 10 control
+window and retains its pending IN across a bounded `CR` bit 9,
+`SECCFG` and RCR transition. The low CR byte stays `0x9a` and TXPAUSE
+stays `0xff`. At exit the code gates and stops bulk IN, then verifies
+restoration of the original high CR byte and policy. The native
+fixture exercised a completion in the second window, an opening
+completion excluded from the comparison, timeout, bad readback and
+failed restoration. Both sibling adapter regressions, 329 boot and
+trial tests, and the five exact-image VM rehearsals passed. The run
+record and Linux summary are under
+`build/bringup/pro112-rtl8822bu-rx-enable/`.
+
+Physical session `session-00066150c1b9962f-00` passed H2C and the
+same-boot comparison. The control window held `CR=0x049a` and
+`SECCFG=0x0000`. The second window verified `CR=0x069a`,
+`SECCFG=0x00cf`, `TXPAUSE=0xff` and `RCR=0xf410400e` with the
+original 32 KiB IN still pending. The two 328 ms windows counted 2
+and 53 valid PHY CRCs respectively, with no USB IN completion in either
+window or across the transition. The DMA snapshots were idle or zero
+in both windows, as in the successful Linux samples. Passive discovery
+remains open. Both logs verified the original security values were
+restored and the endpoints retired. All three adapters enumerated,
+all 700 existing workspace files matched, and all seven EFI journal
+phases verified. The payload and logs are under
+`evidence-bc47b6209efb614b`.
+
+#### RTL8822BU DMA and scheduler comparison
+
+Device scope from `62d8b109`, with main inspected at `24feebdd` and
+the wired Ethernet work in PR #568. Compare the Netgear's post-H2C
+receive control in the bounded xHCI diagnostic and native fixture.
+The captured working Linux control word is `0x06ff`. Hold the previously
+validated MAC security policy in both windows. Compare the original
+receive control against the same control plus HCI TXDMA, TXDMA and
+scheduler bits. The resulting low byte is `0xbf`, with MAC TX bit 6
+clear and TXPAUSE at `0xff`. Keep channel 10, the same 32 KiB bulk-IN
+request, and all three dongles on the hub. The transition must retain
+the pending IN owner and verify the transmit gates before sampling.
+
+Release `b176140dd88a0dab` on `9ed46bd3` applies the previous security
+settings after the firmware queue drains and before posting the control
+IN. On an eligible control timeout it compares low CR `0x9a` and
+`0xbf` with the same pending transfer. Cleanup gates CR, retires
+bulk IN and verifies restoration of the original security settings.
+The native fixture covered a second-window completion, an opening
+completion excluded from the count, no completion, refused readback
+and failed restoration. Both sibling adapter regressions, 329 boot
+and trial tests and all five exact-image VM rehearsals passed. Evidence
+and the run record use `build/bringup/pro112-rtl8822bu-dma-scheduler/`.
+
+Physical session `session-00066151af9bf712-00` passed H2C, RX admission
+and security setup. The channel 10 comparison verified the change
+from `CR=0x069a` to `0x06bf` with `SECCFG=0x00cf`,
+`TXPAUSE=0xff` and the same pending 32 KiB IN. The two 324 ms
+windows counted 8 and 5 valid PHY CRCs respectively, with zero USB
+completions in either window or during the transition. The sampled
+DMA registers were idle or zero. Passive discovery remains open.
+Both logs agree on endpoint retirement and security restoration.
+All three adapters enumerated, all 702 workspace files matched and
+all seven EFI journal phases verified. The payload and logs are
+preserved under `evidence-b176140dd88a0dab`.
+
+#### RTL8822BU RX FIFO and USB aggregation
+
+Device scope from `ca6a7c26` against main `24feebdd`. Keep the bound
+Netgear on hub port 4 with the two sibling dongles, the same passive
+channel and the fixed 32 KiB IN. Changes are limited to the Netgear RX
+diagnostic and native xHCI fixture. A fresh Linux scan on this unit
+received both Demers networks with FIFO boundary `0x5eff`, RXDMA
+burst mode `0x1e`, offset control `0x8200`, queue map `0xf5a1`
+and the aggregation threshold register `0x00002003`. The queue map
+has aggregation disabled in those scan samples.
+
+Use the measured Linux tuple for the first window. If the same IN is
+still pending with zero completions, try rtw88's short-timeout settings
+(`0xf5a5`, `0x0100` and USB threshold bit 31 clear). Verify FIFO and
+burst mode across both windows. Hold MAC TX disabled with `CR` low
+byte `0xbf` and `TXPAUSE=0xff`. Gate and stop IN before verifying
+restoration of the original aggregation and security settings.
+[Linux USB aggregation routine](https://github.com/torvalds/linux/blob/v7.0/drivers/net/wireless/realtek/rtw88/usb.c).
+
+Release `0b7b3bacada36cb3` on `476226fa` verifies the captured FIFO
+boundary, 512-byte USB burst mode and offset control before posting.
+Both windows hold MAC security, DMA and scheduler setup fixed. The
+second changes only the aggregation fields and preserves the original
+IN owner. Cleanup restores the saved aggregation values after a
+verified RX gate and Stop. The native fixture covered the two windows,
+boundary and readback refusal, an opening completion excluded from
+the second window, and cleanup failures. Both sibling adapter
+regressions, 329 boot and trial tests, and all five exact-image VM
+rehearsals passed. The run and Linux proof use
+`build/bringup/pro112-rtl8822bu-rx-fifo/`.
+
+Physical session `session-000661521b450eb4-00` verified the measured
+Linux FIFO tuple and the short-timeout comparison. Map and threshold
+changed from `0xf5a1/0x2003` to `0xf5a5/0x0100`; boundary
+`0x5eff`, burst mode `0x1e`, offset `0x8200`, `CR=0x06bf`,
+`TXPAUSE=0xff` and the original 32 KiB transfer matched across
+both windows. The PHY counted 12 and 30 valid CRCs respectively.
+No USB IN completed in either 328 ms window or during the switch.
+Original FIFO and security settings were restored, the endpoints
+retired, all three adapters appeared, and all 704 existing workspace
+files matched. The EFI journal validated all seven phases, and its
+phase-2 tail matches the exit log byte for byte. The 7,680-byte tail
+omits adapter identity and the last firmware-download OUT details,
+which survive in the workspace exit log. Preserve this coverage
+limitation in `evidence-0b7b3bacada36cb3/archive-note.json`.
+
+#### RTL8822BU bulk-IN depth and endpoint setup
+
+Device scope from `34106eee` against main `24feebdd`. Keep all three
+adapters on the Genesys hub, existing Netgear H2C, security and passive
+FIFO settings, channel 10, `TXPAUSE=0xff` and MAC TX disabled.
+Changes are limited to the Netgear passive xHCI diagnostic and fixture.
+
+The target-only Linux driver rebind retained the hub and default route.
+Linux configured EP4 IN (DCI 9), 512-byte max packet, three errors,
+zero max burst, no streams and Average TRB Length zero. The driver
+queued four distinct 32 KiB requests before scanning and resubmitted
+them as short completions arrived. Use the measured endpoint context
+for both SrvrOS windows. Keep one request in the control window, then
+add three distinct DMA buffers if that request is still pending with
+zero completions. Verify transfer ownership and the stopped dequeue
+before retiring the diagnostic.
+[Linux rtw88 USB receive definitions](https://github.com/torvalds/linux/blob/v7.0/drivers/net/wireless/realtek/rtw88/usb.h).
+
+Release `791018b16f30adab` on `8ccaae92` checks that the configured
+bulk-IN context matches Linux before firmware setup. Its first
+window keeps one 32 KiB TD. The second fills to four on the same
+ring, with independent aligned buffers. The native fixture covered
+ordered back-to-back short completions, buffer reuse after consumption,
+a duplicate event, an opening completion, a context mismatch and
+failed Stop proof. xHCI lifecycle, both sibling adapter regressions,
+329 boot and trial tests, and all five exact-image rehearsals passed.
+The run record and Linux trace summary use
+`build/bringup/pro112-rtl8822bu-rx-depth/`.
+
+Physical session `session-0006615279afa551-00` verified EP4 IN
+(DCI 9) with `cfg=0x02000036` and Average TRB Length zero. H2C and
+the Linux FIFO control passed. The first channel 10 window held one
+32 KiB request and counted 4 valid PHY CRCs in 333 ms. The second
+retained that owner, added three requests of the same size and
+counted 7 valid CRCs in 352 ms. No USB IN completed in either window.
+All four were outstanding at Stop, which verified the dequeue at the
+oldest request and retired the endpoint. Both settings were restored,
+all three adapters appeared, and all 706 workspace files matched.
+The verified EFI phase-2 tail retains both windows and cleanup.
+The workspace exit log retains identity and the first OUT details
+that rolled out of the EFI tail. The payload and logs are preserved
+under `evidence-791018b16f30adab`.
+
+#### RTL8822BU pre-firmware bulk-IN queue
+
+Device scope from `eb00a619` against main `24feebdd`. The previous
+Linux trace had four 32 KiB requests outstanding before firmware
+startup. Reuse the same endpoint context and queue all four requests
+as soon as SrvrOS has verified digital power with MAC transmit
+disabled and TX paused, before setting up firmware DMA or uploading
+the image. Keep the queue owned through firmware, board, PHY and H2C
+setup. Count startup completions separately from the channel 10 scan.
+Stop and verify the IN endpoint on every exit after configuration,
+including firmware failures. Keep all three adapters in the Genesys
+hub and preserve the workspace and independent journal.
+
+Release `eb22d584762b48d8` on `8a7002ff` posts all four requests after
+proving digital power, CR zero and TXPAUSE held, ahead of firmware
+DMA setup. The same owner stays registered through firmware and H2C.
+Queue checkpoints cover the pre-firmware post, firmware result and
+channel 10 scan. Completed startup buffers are discarded before
+parsing the scan window. The optimized native fixture passed normal
+and back-to-back scan completions, valid startup completion,
+stale startup event, short firmware OUT and failed Stop proof.
+Both sibling regressions, 329 boot and trial tests and five
+exact-image rehearsals passed. The run record uses
+`build/bringup/pro112-rtl8822bu-rx-prequeue/`.
+
+Cold release `eb22d584762b48d8` queued all four 32 KiB IN requests
+before firmware DMA. All four remained pending at the same dequeue
+after both firmware checksums and 40 OUTs. The feature report passed.
+The PHY entry check returned `tx-pause` with zero table writes, so
+there was no scan. Both endpoints stopped, but the combined RX gate
+proof failed and boot stopped before the workspace mounted. The EFI
+journal saved phases 1 and 2, including the queue and Stop receipts.
+The later held-record helper returned zero because phase 6 was not yet
+available. Preserve this failure as `evidence-eb22d584762b48d8`.
+
+The retry scope is the passive Netgear path on the current device
+branch. Main `117a0294` adds Pro8,1 wired Ethernet work. Recheck CR
+zero before reapplying TXPAUSE at PHY entry and after gating CR at
+retirement. Log the actual values and keep all four IN owners through
+firmware startup. The failed image sampled the two gates as one
+boolean, so the cold trace does not establish which register differed.
+
+Retry release `6b7437a819dd3f4d` on `02434246` verifies CR is zero
+and reasserts TXPAUSE when needed before running any PHY table writes.
+The driver repeats the check during retirement and logs the register
+readbacks at both points. The native xHCI fixture reproduced a cleared
+pause on MCU startup and verified recovery with the four 32 KiB IN
+requests still owned. It also verified that a failed pause readback
+prevents PHY and receive setup and does not allow an unverified return.
+The xHCI lifecycle, both sibling adapters, 329 boot and trial tests and
+five exact-image VM rehearsals passed. The candidate is installed,
+with `74da74e0b57afbb8` verified as recovery. The run record is under
+`build/bringup/pro112-rtl8822bu-rx-prequeue-retry/`. Cold hardware
+session `session-0006615353931b75-00` verified that CR was zero at
+PHY entry and TXPAUSE read back as `0x00` after firmware startup.
+The new write restored `0xff` and PHY initialization and both H2C
+commands completed. Passive channel 10 sampling ran for about 391 ms
+with all four 32 KiB requests pending. The PHY counted six good CCK
+frames, while the RX DMA packet count and pointer stayed at zero and
+xHCI completed none of the four requests. No beacons were received.
+TXPAUSE remained `0xff` during verified endpoint retirement. The
+workspace exit log and EFI checkpoints agree on the pause, scan and
+retirement. All three adapters remained on the hub, all 708 prior
+workspace files matched, and Ubuntu recovery was verified. This
+accepts the TX-pause fix and early queue on this unit. Netgear receive
+delivery and discovery remain open.
+
+#### RTL8822BU PHY-to-MAC receive counters
+
+Device scope from `becfaba9`, integration fork `50f1978a`, with main
+inspected at `117a0294`. The Linux USB reference had hundreds of
+successful bulk completions while snapshots of the RX DMA status
+and packet count still read zero. Those registers alone cannot place
+the loss. Sample the RTL8822B MAC receive report next to the existing
+PHY, DMA and xHCI measurements. This affects the passive Netgear xHCI
+diagnostic and its native fixture. Preserve the existing scan setup,
+MAC TX gate, four 32 KiB requests and all three adapters on the hub.
+Validate selection, readback and restoration in the native path before
+qualifying the next cold image. Compare both saved logs on return.
+[Realtek RTL8822B MAC counter routine](https://android.googlesource.com/kernel/amlogic-tv-modules/wifi_rtl8822BS/+/6d5c40773c4be0a5166ba438382f03c159fb41b5/hal/hal_com.c#11725).
+
+Release `4b5c976f8122b59b` on `20fc81e1` adds CCK and OFDM good-frame
+and FCS-error reports around the unchanged channel 10 window. It
+checks CR and TXPAUSE, selects counters through the high byte of
+`0x664` without resetting them, and verifies restoration. An
+unavailable sample stays visible in the log and permits the baseline
+scan when the transmit gate remains valid. The Ubuntu spot check
+returned the unavailable `0xea` pattern across the MAC report and
+DMA registers. The before/after MAC deltas still need native evidence.
+The native xHCI tests, sibling hub regressions, 329 boot and trial
+tests and all five exact-image VM cases passed. The decoder covers
+16-bit wrap and rejects incomplete samples. The qualified release is
+installed with verified Ubuntu default and recovery `74da74e0b57afbb8`.
+The unarmed run and automatic workspace and EFI evidence contract are
+under `build/bringup/pro112-rtl8822bu-rx-mac/`.
+
+Cold session `session-00066153b8b9c5df-00` verified all four MAC
+selector readbacks and restored the original value at both ends of the
+384 ms channel 10 window. The PHY counted 11 good CCK frames. MAC good
+and FCS-error counters for CCK and OFDM stayed at zero. RX DMA snapshots
+were static and no bulk-IN request completed. This points upstream of
+USB delivery, but a working receive-path reference for the MAC counters
+is still needed before assigning the loss to a particular MAC gate.
+MAC transmit stayed disabled and all four 32 KiB requests remained
+queued until verified retirement. All three hub devices were present.
+The exit snapshot matched the independent EFI journal, all seven
+checkpoints verified, and all 710 prior workspace files were preserved.
+The result and boot payload are archived as `evidence-4b5c976f8122b59b`.
+
+#### RTL8822BU Linux MAC gate reference
+
+On `2a9aedfd`, against inspected main `117a0294`, use the same Netgear
+at hub port 4 in Linux passive monitor mode on channel 10 at 20 MHz.
+Ubuntu's default route stays on the Edimax. Selector writes use the
+same single-byte sequence as SrvrOS and verify readback and restoration.
+An initial managed scan powered down during sampling and was discarded.
+
+With TXPAUSE fixed at `0xff` throughout the three measured windows,
+the reference at CR `0xff` gave 16 good CCK frames at the MAC and 16
+successful bulk-IN completions. Clearing only CR bit 6 to `0xbf` left
+at least 11 good CCK frames at the PHY, counted between counter
+decreases, with no MAC counts or USB completions. Restoring bit 6
+gave 10 good CCK frames at the MAC and 10 completions. The four
+32 KiB requests remained outstanding across the failed window. No
+bulk OUT was submitted in the three windows. The DMA snapshots stayed
+at the same values in all three windows. This establishes that the
+CR bit 6 gate blocks receive delivery on this Linux-initialized chip
+and reproduces the SrvrOS symptom. The USB trace does not measure
+autonomous radio transmissions. The Linux state was restored and the
+SrvrOS image and its passive transmit gate were untouched.
+Evidence is archived as `netgear-linux-mac-gate-reference`.
+
+#### RTL8822BU RF coexistence transmit inhibit
+
+Device scope from `25fa871e`, against inspected main `117a0294`. In an
+isolated channel 10 Linux test, the RTL8188CU supplied directed traffic
+and its monitor interface observed the Netgear's replies. The Edimax
+carried Ubuntu's default route. With CR bit 6 set and TXPAUSE fixed at
+`0xff`, forcing the RF WLAN grant low at coexistence register `0x38`
+preserved all 16 directed receives and produced zero observed ACKs
+and CTS replies. The preceding window captured 19 ACKs and 16 CTS
+replies. Restoring the RF grant restored both response types and delivery.
+The baseband grant, TX pause, scheduler, protocol and host TX DMA controls
+alone all allowed replies. Scope the native comparison to the fixed
+Netgear profile, verify the RF grant before enabling bit 6 in the scan,
+keep the four 32 KiB requests, and restore the grant after the MAC is
+disabled and the RX endpoint has stopped.
+[Linux rtw88 coexistence grant control](https://github.com/torvalds/linux/blob/v7.0/drivers/net/wireless/realtek/rtw88/coex.c).
+
+Release `7d0941a5138371ea` on `f8e8060c` keeps the existing setup and
+changes CR bit 6 only inside the guarded receive window. The driver
+verifies TX pause and the low RF grant on entry, during the window,
+and on exit. It clears CR and verifies endpoint Stop before restoring
+the original grant field. Native xHCI tests passed grant admission
+drift, loss in the window, failed restoration, and prequeued receive
+ownership. Both sibling tests, 329 boot and trial tests, and all five
+exact-image VM cases passed. The installed release has fresh automatic
+workspace and EFI capture, with verified Ubuntu default and recovery
+`74da74e0b57afbb8`. The run record in
+`build/bringup/pro112-rtl8822bu-tx-inhibit/` is unarmed and cold
+Demers2.4 validation is pending. The Linux evidence is archived as
+`netgear-linux-rf-inhibit-reference`.
+
+Cold session `session-0006615989090b21-00` decoded a Demers2.4 beacon
+from bulk IN on channel 10. All four 32 KiB requests were queued before
+firmware and the driver replenished the opening completion before
+sampling. The matching beacon arrived during the 37.6 ms scan window.
+The RF grant was already forced low at `0xdd03` and verified at both
+ends of the window. CR was cleared and endpoint Stop verified before
+return. All three adapters remained on the hub. The workspace exit and
+EFI journal agree, all seven EFI checkpoints verified, and all 712
+existing files matched. This accepts cold native passive Demers2.4
+discovery on this Netgear. Association, WPA2 and data transfer are open.
+The payload and evidence are archived as `evidence-7d0941a5138371ea`.
+
+#### RTL8822BU Demers2.4 station bring-up
+
+Device scope from `16bbf9b8`, with main inspected at `b062ba18` and
+Pro8,1 work in PR #569 outside this scope. Preserve the passive
+Netgear path as the receive baseline. The Linux control used the
+same Netgear on hub port 4 and joined Demers2.4 on channel 10 with
+WPA2-PSK and CCMP. The Edimax retained Ubuntu's default route and all
+three adapters remained attached. The isolated trace identifies the
+48-byte management descriptor on bulk OUT `0x05` and the EAPOL
+data queue on `0x06`. Linux used 32 KiB bulk IN throughout.
+Use the verified 802.11 station frame and WPA2 implementations and
+qualify the Netgear-specific descriptor, endpoint and RF ownership in
+the native xHCI path before scheduling a cold association run. Keep
+private credentials out of logs and source control.
+
+The opt-in station profile preserves the four 32 KiB bulk-IN requests,
+binds the target to a fresh passive beacon and the adapter's eFuse MAC,
+and uses the two Linux-confirmed OUT endpoints for management and WPA2.
+It records AUTH and association replies, the WPA2 messages through M4's
+USB completion, the leave frame, key erasure and endpoint retirement.
+The station path requires the independent startup journal to be open
+before firmware and RF startup. If admission fails, the workspace can
+still save the refusal. If the USB endpoint cannot be retired, the
+internal journal records the halt. The credential-bearing image requires
+a root-only EFI mount. Cold authentication and over-the-air reception of
+M4 are pending.
+
+Candidate `6805a2ba3db92ff7` (`57cca214`) passed the production xHCI
+fixture's station exchange, invalid M3 MIC rejection, stale EAPOL OUT
+completion handling and endpoint retirement. The exact boot image
+passed the four workspace and journal combinations and the GPT
+workspace save and reset rehearsal. The image is archived privately
+on this host. The current and recovery boot entries are still
+`7d0941a5138371ea` and `74da74e0b57afbb8`. Install the candidate only
+after the EFI mount is root-only across the cold trial and return to
+Ubuntu.
+
+Ubuntu now mounts `/boot/efi` with `umask=0077` in `/etc/fstab`.
+The mount was reapplied and checked from both root and the ordinary
+desktop account before installing `6805a2ba3db92ff7`. Ubuntu remains
+the default and `74da74e0b57afbb8` remains the verified recovery entry.
+The first cold station run uses the same three hub ports and the direct
+USB workspace. Its local run record binds the exact candidate, the
+fresh internal startup journal, and the one-shot GRUB state.
+
+The cold return for `6805a2ba3db92ff7`, session
+`session-0006615a974ebf53-00`, captured the target beacon and verified
+station setup. The first authentication frame on DCI 10 remained pending
+without a USB completion. Authentication, association and the WPA2 exchange
+did not complete. The workspace and independent journal agree. The driver
+erased key material and retired reception. Ubuntu returned with the one-shot
+entry consumed, the exit log verified, all 714 prior workspace files intact,
+and recovery verified. The private archive is `evidence-6805a2ba3db92ff7`.
+The next diagnostic is the first management OUT completion on DCI 10.
+
+Trace scope from `f1c70898` with main at `b062ba18` covers the first Netgear
+station OUT, its cleanup, and the xHCI host fixture. Use the archived
+station return and the Linux authentication capture from the same adapter.
+
+The station exit log contains the full phase-2 journal tail. DCI 10
+completed firmware commands at TRBs `0x6c4280` and `0x6c4290`, and the
+adapter drained both. The next TRB, `0x6c42a0`, held the 78-byte
+authentication transfer. The poll counted zero events for this slot and
+endpoint before dispatch. At Stop the dequeue was `0x6c42a1` (that TRB,
+cycle one), one TRB behind the producer. The running-context dequeue
+stayed at its initial value even during the successful firmware commands.
+The receipt cannot distinguish host scheduling from endpoint backpressure.
+
+Ubuntu completed a 78-byte authentication transfer on EP5 OUT on the same
+adapter. Comparing its captured 48-byte descriptor with the SrvrOS builder
+shows differences in the firmware TX report request at byte 10,
+the report sequence tag at byte 24, and the resulting checksum at byte 28.
+The effect of those differences on this timeout is unverified.
+[Linux rtw88 transmit descriptor and report handling](https://github.com/torvalds/linux/blob/v6.17/drivers/net/wireless/realtek/rtw88/tx.c).
+
+Image `5fafa9293311c5df` (source `369e16c5`) records the published TRB
+and wait duration, reads adapter TXDMA, queue, CR and pause state on
+authentication timeout, and captures the final completion code and cursor
+across Stop. The xHCI host fixture withholds the first authentication
+completion and checks single submission and cleanup. The lifecycle fixture
+and all five exact-image VM rehearsals passed. The private candidate and
+qualification receipt are archived. The trace image is installed with
+verified recovery `74da74e0b57afbb8` and a fresh journal matching the VM
+descriptor. The pre-boot baseline covers 716 workspace files. The on-disk
+`build/bringup/pro112-rtl8822bu-auth-trace/run.json` tracks the one-shot.
+On return use that directory’s `collect-local.py` to compare the workspace
+and EFI journal records for the authentication transfer.
+
+Cold trace session `session-0006615b00932dda-00` again decoded the
+Demers2.4 beacon on channel 10 with all three adapters on the hub.
+Four 32 KiB bulk-IN requests were pending at firmware startup and at
+scan entry. The first 78-byte authentication OUT on DCI 10 had a
+matching published buffer and stayed pending for 250,002 µs. The
+Netgear reported `TXPAUSE=0` and `TXDMA_STATUS=0`. Endpoint Stop produced
+completion 26 with all 78 bytes remaining and left the dequeue at the
+authentication TRB. This bounds the failure to the first USB management
+transfer. It does not distinguish host scheduling from USB endpoint
+backpressure. Association and WPA2 remain unverified.
+
+The workspace `exit.log` and independent journal agree on the four
+authentication trace records. Both endpoint retirement and an automatic
+return to Ubuntu were recorded. The journal has all seven checkpoints,
+all 716 previous workspace files matched, the EFI partition retained
+its root-only mount, and recovery verified. The saved evidence is in
+the private `evidence-5fafa9293311c5df` archive.
+
+The first-Auth comparison uses the same USB hub and three adapters with
+main inspected at `b062ba18`. The Linux Netgear control captured a
+paired 78-byte EP5 OUT submit and completion in 23 µs in usbmon and
+13 µs between Linux xHCI enqueue and giveback. The Auth used a single
+Normal TRB with TD Size zero and IOC, followed by the DCI 10 doorbell.
+Linux reported no Configure Endpoint command during the association
+capture. The xHCI trace had no drops. The usbmon monitor reported drops
+elsewhere, but retained the matched Auth pair and the WPA2 exchange.
+The Edimax default route stayed active.
+
+The next comparison moves the EAPOL endpoint configuration earlier,
+before the firmware upload and the four bulk-IN submissions. Its
+verification still runs immediately before opening the passive scan.
+The last successful H2C OUT and the first Auth now use the same endpoint
+set. The Auth descriptor, DCI 10, radio sequence and four 32 KiB receive
+owners stay fixed. This tests whether the late Configure Endpoint command
+is required to reproduce the timeout. A repeated timeout with all 78
+bytes remaining would still need USB bus evidence to distinguish missed
+scheduling from NAKs. The separate Linux zero Average TRB Length hint
+and the report-tag bytes are recorded differences for later comparisons.
+
+Comparison image `aa87147f444c7fae` (`82fb3175`) passed the production
+xHCI fixture, including the pending first-Auth case, with all three
+endpoint contexts in place before firmware. The exact GPT workspace
+boot and four independent journal rehearsals passed. The image and
+Linux reference are in the host's root-only recovery archive. The
+physical journal still contains the prior trace, Ubuntu is the default,
+and recovery `74da74e0b57afbb8` is verified. The new image awaits
+installation and a cold run. Its local stage receipt and collection
+recipe are under `build/bringup/pro112-rtl8822bu-auth-out-compare/`.
+
+The comparison image is installed with the same verified recovery and a
+fresh journal descriptor. The pre-boot workspace baseline covers 718
+files. The return collector checks the first Auth USB completion and
+the AP's authentication reply separately, and compares workspace and
+journal evidence. The hardware result is pending.
+
+Cold session `session-0006615ca796d092-00` verified that both OUT pipes
+were configured before firmware. The two successful H2C OUTs and the
+first Auth shared the same 12-entry slot context. The first Auth again
+stayed pending on DCI 10, this time for 250,001 µs. Endpoint Stop returned
+completion 26 with all 78 bytes remaining, and the stopped cursor,
+device queue readbacks, and Auth submission records matched the prior
+run. Late EAPOL endpoint configuration is ruled out as a prerequisite
+for the stall. The saved evidence still leaves scheduling and adapter
+backpressure unresolved. No authentication reply or association followed.
+
+All three adapters enumerated on the hub and four 32 KiB receive requests
+were pending before firmware, after firmware and at scan entry. SrvrOS
+decoded the Demers2.4 beacon and verified endpoint retirement. The
+verified workspace exit log and all seven independent journal checkpoints
+survived the automatic return to Ubuntu. All 718 previous workspace
+files matched. The private archive is `evidence-aa87147f444c7fae`.
+
+The next Netgear comparison starts from `ccda9882` with main inspected
+at `b062ba18`. Its scope is the station DCI 10 endpoint context, the
+native xHCI fixture, and the cold return decoder. Set Average TRB Length
+to zero, matching the Linux context read on the same hub and port.
+Keep the Auth descriptor, early endpoint setup, DCI 12 context, and four
+32 KiB receive requests as in `aa87147f444c7fae`. Verify the field before
+firmware upload and again before enabling the station's transmit path.
+
+Candidate `0c65873e92283b28` (`419fab7a`) passed the production xHCI
+fixture. It checked all 48 Auth descriptor bytes, preserved the four
+receive submissions and refused Auth when the output context drifted.
+The exact GPT workspace rehearsal and all four journal rehearsals passed.
+The protected archive includes fresh Linux context readback for DCI 10.
+The cold return decoder checks the pre-firmware and pre-Auth readbacks
+alongside the Auth USB completion and AP reply. The trial is staged
+under `build/bringup/pro112-rtl8822bu-auth-avg-trb/`. Ubuntu is running
+with recovery `74da74e0b57afbb8` verified and no one-shot armed.
+
+The Average TRB Length image is installed with the same verified
+recovery and a fresh journal matching the qualified descriptor. The
+pre-boot workspace baseline covers 720 files. The local run record
+tracks the cold one-shot and the collector for the DCI 10 readback,
+first Auth USB completion and AP reply. The physical result is pending.
+
+Cold session `session-0006615d46e9b3de-00` verified DCI 10 Average TRB
+Length zero before firmware and again before Auth. The first 78-byte
+Auth OUT still timed out after 250,002 µs. Endpoint Stop returned
+completion 26 with all 78 bytes remaining, and the stopped cursor,
+device queue registers and Auth submission matched `aa87147f444c7fae`.
+The prior Average TRB Length is ruled out as a prerequisite for the
+stall. No AP reply arrived and association did not start. The USB
+evidence still leaves scheduling and adapter backpressure unresolved.
+
+All three adapters stayed on the hub. Four 32 KiB requests were pending
+at each firmware and scan checkpoint, and the Netgear decoded the target
+beacon. SrvrOS retired the endpoints and returned automatically to
+Ubuntu. The exit log verified and the independent journal held all seven
+checkpoints, including the zero pre-Auth readback and matching timeout.
+All 720 existing workspace files matched. The private evidence archive
+is `evidence-0c65873e92283b28`.
+
+The next Netgear comparison starts from `34145d97` with main inspected
+at `b062ba18`. Only the first Auth transmit descriptor will change. Match
+the `rtw88` report-request bit and single captured report tag, then recompute
+its checksum. Keep DCI 10 Average TRB Length zero, the early endpoint setup,
+and all four 32 KiB receive requests. The native xHCI fixture will check
+all 48 descriptor bytes and verify the receive parser skips a firmware
+report ahead of the AP's Auth reply. The cold trace will record the safe
+descriptor fields and the USB outcome separately.
+
+Candidate `1e8aad2d558cec07` (`e2b717c9`) matched the captured Linux
+48-byte descriptor. The three changed offsets are 10 (`0x08`),
+24 (`0x04`) and 28 (`0x2a`). The native fixture passed the full byte
+comparison and ignored a modeled C2H record before the real Auth reply.
+The four journal rehearsals and exact GPT workspace rehearsal passed.
+The private archive includes the verified payload and Linux reference.
+The cold return decoder checks the first Auth descriptor receipt and USB
+outcome. The image is staged under
+`build/bringup/pro112-rtl8822bu-auth-report/`. Ubuntu is running with the
+same recovery and no one-shot armed.
+
+The Linux descriptor comparison is installed with verified recovery
+`74da74e0b57afbb8` and a fresh journal matching the qualified descriptor.
+The pre-boot workspace baseline covers 722 files. The local run record
+tracks the one-shot, the descriptor receipt, first Auth USB completion
+and AP reply. The physical result is pending.
+
+Cold session `session-0006615d941a3ab2-00` saved the Linux-matched Auth
+descriptor values in both the workspace and independent journal. DCI 10
+still timed out after 250,002 µs. Endpoint Stop returned completion 26
+with all 78 bytes remaining. The complete Auth timeout trace matched
+`0c65873e92283b28`. The former descriptor bytes are ruled out as a
+prerequisite for the stall. No AP reply or association followed. This
+capture leaves xHCI scheduling and endpoint backpressure unresolved.
+
+All three adapters enumerated on the hub. Four 32 KiB receive requests
+were pending before firmware, after firmware and at scan entry. The
+Netgear decoded Demers2.4 and retired its endpoints. SrvrOS saved the
+verified exit log and seven journal checkpoints, then returned to
+Ubuntu. All 722 pre-existing workspace files matched. The private
+archive is `evidence-1e8aad2d558cec07`.
+
+The wire capture scope starts at `5b7e268b` with main inspected at
+`b062ba18`. It uses the installed `1e8aad2d558cec07` behavior as the
+reference. The local kernel hash and recovery payload were verified and
+the production xHCI fixture passed again with four 32 KiB receive owners.
+The previous first Auth and both working H2C transfers are saved as
+correlation markers under `build/bringup/pro112-rtl8822bu-auth-wire/`.
+
+Capture with a 480 Mb/s USB 2.0 protocol analyzer on a separate recording
+host. Keep the three adapters in hub ports 1, 2 and 4, with the workspace
+on its direct laptop port. Start at the MacBook-to-hub link to see the
+host tokens. If the host emits a token and the reply is absent upstream,
+compare a second capture on the port 4 link to the Netgear. Record from
+enumeration through endpoint retirement. Resolve the target USB address
+from enumeration in each capture and check for dropped packets. The two
+earlier 80-byte H2C transfers on endpoint 5 serve as a positive control.
+
+Within the timeout run, locate the completed one-byte vendor read of
+`TXPAUSE` at `0x0522` returning zero and the following two-byte diagnostic
+read of `CR` at `0x0100`. These bracket the first Auth wait. Inspect the
+target address and endpoint 5 for OUT and PING, matching 78-byte DATA and
+its handshake. A lossless upstream capture with neither token in this
+window supports a host scheduling issue. Repeated PING/NAK or matching
+OUT/DATA/NAK confirms endpoint backpressure. ACK or NYET after the matching
+DATA shows USB acceptance and shifts attention to completion handling.
+[USB 2.0 specification, sections 8.5.1 and 8.5.2](https://www.usb.org/document-library/usb-20-specification).
+
+No analyzer is available on this unit. Linux usbmon and the xHCI transfer
+ring remain host-side evidence. The wire capture is pending and the
+one-shot entry is clear. [Linux usbmon documentation](https://docs.kernel.org/usb/usbmon.html).
+
+The software comparison starts from `2e0ade6e` with main inspected at
+`b062ba18`. Scope is the Netgear station diagnostic and its native xHCI
+fixture. Keep the same hub, Linux-matched Auth descriptor and DCI 10
+configuration. After TX admission, verify the earlier H2C queue has
+drained and send one 80-byte PHYDM Info command on endpoint 5. It uses
+the previously completed board payload with the next H2C sequence.
+The command must complete with its matching USB event and zero residue
+before Auth can use the shared OUT buffer. Refill four 32 KiB receive
+requests before each submission and save both outcomes and the interval
+between the control return and the Auth call. This compares endpoint
+service under the same station setup. Wire handshakes remain a separate
+measurement. [Linux rtw88 PHYDM command](https://github.com/torvalds/linux/blob/v6.17/drivers/net/wireless/realtek/rtw88/fw.c).
+
+Candidate `3723c859ed91faa5` (`4fc0e556`) passed the production xHCI
+fixture. It verified consecutive OUT submissions on DCI 10 and replenished
+a receive completion between the control OUT and Auth. The modeled cases
+cover both an Auth timeout after a successful control and a control timeout
+that retires without Auth. The exact GPT workspace rehearsal and all four
+startup journal rehearsals passed. The staged image and return collector
+are under `build/bringup/pro112-rtl8822bu-pre-auth-out/`. The prior journal
+and recovery image remain verified. The physical comparison is pending.
+
+The pre-Auth control comparison is installed with recovery
+`74da74e0b57afbb8` verified and a fresh journal bound to the exact image.
+The pre-boot workspace baseline covers 724 files. The local run record
+tracks the one-shot and the collector for the separate control OUT and
+first Auth completions. The physical result is pending.
+
+Cold session `session-0006615e2527c198-00` completed the two initial H2C
+transfers and verified an empty queue at `WP=RP=0x3fa40`. At the pre-Auth
+check the hardware instead reported `WP=RP=0x3fa00`, the configured queue
+start. The guard required the earlier address and stopped before the
+receive refill or either test submission. The TX comparison is still
+unmeasured. The fixture had covered only the earlier empty cursor.
+
+All three adapters enumerated, four 32 KiB requests were pending at the
+firmware and scan checkpoints, and the Netgear decoded a Demers2.4 beacon.
+SrvrOS retired the endpoints and returned automatically to Ubuntu. The
+workspace exit and all seven journal checkpoints saved, and all 724
+pre-existing files matched. The private evidence archive is
+`evidence-3723c859ed91faa5`.
+
+The corrected comparison starts from `e6e41eb1` with main inspected
+at `b062ba18`. Scope is the pre-Auth H2C admission check and native xHCI
+fixture. After the earlier H2C drain, require matching validated cursors
+inside the configured queue. The observed queue start satisfies that
+check. Cover the physical cursor change plus busy and invalid queue
+rejections. Keep the control OUT, Auth descriptor, hub and RX depth
+as in the prior comparison.
+
+Candidate `9450081830d4aac5` (`50f4ac0f`) passed the production xHCI
+fixture for the observed start-address readback, with both OUTs and
+four 32 KiB receive requests at each submission. Busy and out-of-range
+cases refused before transmission and retired safely. The exact GPT
+workspace and four startup journal rehearsals passed. The staged image,
+native logs and return decoder are under
+`build/bringup/pro112-rtl8822bu-pre-auth-queue/`. The installed recovery
+and the prior refusal journal remain verified. The physical retry is
+pending.
+
+The corrected comparison is installed with recovery `74da74e0b57afbb8`
+verified and a fresh journal bound to the exact image. The pre-boot
+workspace baseline covers 726 files. The local run record tracks the
+one-shot and the queue admission, control OUT and first Auth receipts.
+The physical result is pending.
+
+Cold session `session-0006615ef800c249-00` passed the corrected queue
+check at `WP=RP=0x3fa00`. SrvrOS queued the 80-byte PHYDM Info control
+on DCI 10 with four 32 KiB receives pending. The two early H2C transfers
+had completed with zero residue. The late control timed out after
+250,004 µs with zero matching events and was still pending. Endpoint
+Stop placed the cursor at the control TRB (`0x6c42a1`, cycle 1). The
+prior Auth had stalled at the same TRB location. The test ended before
+sending Auth. The stall now reproduces with a firmware command after
+station setup, as well as with Auth in the previous runs. Host scheduling
+and endpoint backpressure remain unresolved.
+
+All three adapters enumerated. The Netgear decoded a Demers2.4 beacon,
+retired its endpoints and returned to Ubuntu. The verified workspace
+exit and all seven journal checkpoints agreed on the control result.
+All 726 previous workspace files matched. The private evidence archive
+is `evidence-9450081830d4aac5`.
+
+The early control comparison starts from `c8318e62b` with main inspected
+at `b062ba18`. Scope is the Netgear firmware command ordering and the
+native xHCI fixture. Submit the same PHYDM Info sequence 2 on DCI 10
+at OUT ring index 42 immediately after the startup H2C drain, while MAC
+TX is disabled and TX pause is held. Keep the four 32 KiB receives.
+Record USB completion and firmware drain separately. Station setup and
+Auth can follow a successful control and drain as a secondary check.
+
+Candidate `6fe2d9bb83ce3cb5` (`58364a323`) passed the native xHCI
+fixture for the exact bytes at ring index 42, with four 32 KiB receive
+requests pending. The fixture covers USB timeout, an undrained command
+after successful USB completion, and endpoint retirement. The exact GPT
+workspace rehearsal and all four startup journal rehearsals passed.
+The protected image and return decoder are staged under
+`build/bringup/pro112-rtl8822bu-early-control/`. The previous journal and
+recovery `74da74e0b57afbb8` remain verified. The cold comparison is pending.
+
+The early-control comparison is installed with recovery `74da74e0b57afbb8`
+verified and a fresh journal bound to the exact image. The pre-boot
+workspace baseline covers 728 files. The local run record tracks the
+one-shot and the separate USB completion and firmware drain receipts.
+
+The cold run of `6fe2d9bb83ce3cb5` completed the 80-byte PHYDM Info OUT
+on DCI 10 at ring index 42 (`0x6c42a0`) before station setup, with MAC TX
+disabled and TX pause held. xHCI returned completion code 1 and zero
+residue. The firmware write and read cursors both advanced from
+`0x3fa40` to `0x3fa60`, confirming the command drained. The previous
+late control timed out at the same descriptor address with a different
+empty firmware queue cursor (`0x3fa00`). The ring position can carry the
+command successfully. The comparison leaves the relevant setup change
+and the source of the late OUT stall unresolved.
+
+After receiving a Demers2.4 beacon, the first 78-byte Auth OUT on the
+same endpoint at index 43 (`0x6c42b0`) had no completion event in
+250,004 µs. Stop reported code 26, 78 bytes of residue and dequeue
+`0x6c42b1`. No Auth reply, association or WPA2 exchange was observed.
+All three adapters enumerated on the hub, and four 32 KiB receives were
+pending at control submission and at Auth. Endpoint retirement and the
+return to Ubuntu completed. The workspace exit and all seven journal
+checkpoints survived, and both sources agreed on the control and Auth
+receipts. All 728 previous workspace files matched. The private
+evidence archive is `evidence-6fe2d9bb83ce3cb5`.
+
+The station setup comparison starts from `052e745e5` with main inspected
+at `b062ba182`. Scope is the Netgear receive and station setup, the
+native xHCI fixture and its private diagnostic boot record. Use one
+PHYDM Info sequence 2 OUT at ring index 42 per boot so earlier probe
+commands cannot change the queue or ring history. Start after the
+Demers2.4 beacon window and before writing the station addresses.
+Keep all three adapters on the hub and four 32 KiB reads pending.
+Separate USB completion, firmware drain and safe retirement in the
+saved evidence. The exact installed recovery remains the dependency.
+
+Candidate `06e4993c4737775c` (`a6927f25`) selects the post-beacon
+cutoff while the passive RF inhibit and TX pause are still active.
+The native xHCI fixture exercises each cutoff from the RX-only command
+gate through security, DMA, FIFO, scan enable, beacon, station MAC,
+BSSID, RF grant and TX unpause. It verifies the same 80-byte command at
+index 42 and four 32 KiB receives, including safe Stop after an OUT
+timeout, separate firmware drain failure, and no submission when the
+beacon is missing. The existing station exchange and controller
+lifecycle fixtures passed. The exact GPT workspace rehearsal and four
+startup journal configurations passed, and the private station record
+and return decoder passed their host tests.
+
+The boot recipe, saved-log decoder and qualification receipts are
+under `build/bringup/pro112-rtl8822bu-station-cut/`. The qualified
+payload is archived privately and the previous cold evidence and
+recovery `74da74e0b57afbb8` remain verified. A post-beacon success moves the comparison
+to the later station writes. A timeout here shows the stall is already
+present before those writes. A missing beacon or setup refusal leaves
+the OUT comparison incomplete.
+
+Candidate `06e4993c4737775c` is installed for the cold comparison.
+Ubuntu remains the default and recovery `74da74e0b57afbb8` was
+verified after installation. The bound internal journal and the
+730-file USB workspace baseline are recorded locally. The older
+`9450081830d4aac5` EFI duplicate was removed to make space after
+verifying its independent archived payload and retained evidence.
+The next boot runs the beacon cutoff once and records the outcome
+automatically.
+
+Cold session `session-0006616067c33f73-00` decoded a Demers2.4 beacon
+with TX pause and the passive RF inhibit held. Before station MAC or
+BSSID programming, the 80-byte PHYDM Info OUT on DCI 10 at ring index
+42 (`0x6c42a0`) received no transfer event in 250,001 µs. Stop
+returned code 26 with all 80 bytes remaining and dequeue `0x6c42a1`.
+The two startup H2C commands had drained at `0x3fa40`. At the
+post-beacon submission both cursors read `0x3fa00`, and stayed there
+through the timeout. The earlier control at the same descriptor
+completed before RX-only restoration. The failure is already present
+before station address writes, the station RF grant and TX unpause.
+The remaining interval covers RX-only restoration, security, DMA,
+FIFO, passive scan enable and the beacon window. The exact transition
+and whether the adapter or the controller is stalling remain open.
+
+All three adapters enumerated on the hub. Four 32 KiB receives remained
+pending at the probe, and the endpoints retired safely. The workspace
+exit and all seven journal checkpoints survived and agreed on the OUT
+result. Ubuntu returned, offline fsck was clean and all 730 pre-boot
+workspace files matched. The private archive is
+`evidence-06e4993c4737775c`.
+
+The next cutoff uses the same kernel as the post-beacon trial, with
+main inspected at `b062ba182`. Scope is the private Netgear boot recipe
+and return evidence. Send sequence 2 immediately after the verified
+RX DMA enable write (`CR` low byte `0xbf`), before FIFO configuration
+and passive scan enablement. Keep TX paused, all three hub adapters
+connected, and four 32 KiB receives queued. A timeout here puts the
+stall at or before DMA setup. A completed and drained command puts it
+later in the tested sequence.
+
+Candidate `ae7a289cf3211207` (`0c5fe731`) preserves the exact kernel
+from the post-beacon test and selects the DMA cutoff. The native xHCI
+and lifecycle fixtures, 300 host boot tests, the exact GPT rehearsal,
+and four startup journal configurations passed. The image is
+installed with Ubuntu as the default and recovery `74da74e0b57afbb8`
+verified. The bound journal and the 732-file workspace baseline are in
+`build/bringup/pro112-rtl8822bu-dma-cut/`. The older `6fe2d9bb83ce3cb5`
+EFI duplicate was removed after its private archive was verified.
+
+Cold session `session-00066160f02c013c-00` reproduced the stall immediately
+after verified DMA setup (`CR=0x06bf`, `TXPAUSE=0xff`), before FIFO setup
+or passive scan. The OUT at index 42 (`0x6c42a0`) received no event in
+250,003 µs. Stop returned code 26, all 80 bytes remaining and dequeue
+`0x6c42a1`. The two startup commands drained at `0x3fa40`; both H2C
+cursors read `0x3fa00` at submission and through the timeout. The interval
+between the earlier successful control and this failure contains RX-only
+restoration, security setup and DMA re-enable. The cursor rebase is
+observed in that interval; its exact step and causal role remain open.
+
+All three adapters enumerated on the hub and four 32 KiB IN requests
+were pending at the probe. Endpoints retired safely and Ubuntu returned.
+The workspace exit and the seven journal checkpoints survived and
+agreed on the result. Offline fsck was clean and all 732 pre-boot
+workspace files matched. The private archive is `evidence-ae7a289cf3211207`.
+
+The pointer trace starts from `30f749b3` with main inspected at
+`b062ba182`. Scope is the Netgear DMA-cutoff kernel path, native xHCI
+fixture and saved-log decoder. Sample the H2C write and read pointers
+after startup drain and after each of RX-only restoration, security
+setup and DMA re-enable. Keep the existing setup writes and the single
+control OUT at index 42. Keep four 32 KiB receives and all three hub
+adapters. The trace records where a change was first observed. Another
+comparison is required to establish that the change causes the stall.
+
+Candidate `4a26dfed6724fd71` (`4db0ccf0`) passed the native xHCI
+fixture with simulated pointer rebases at each step, invalid cursor
+refusal, and four pending 32 KiB receives at every sample. The 301 host
+boot tests, exact GPT rehearsal and four journal configurations passed.
+The image is installed, the new journal extent is bound to the candidate,
+Ubuntu remains default, and recovery `74da74e0b57afbb8` is verified.
+The run and 734-file workspace baseline are in
+`build/bringup/pro112-rtl8822bu-h2c-trace/`. The older
+`06e4993c4737775c` EFI duplicate was removed after verifying its
+private archive. The pointer trace, control result and teardown save
+automatically.
+
+Cold session `session-0006616136923637-00` showed both H2C pointers at
+`0x3fa40` after startup drain, RX-only restoration and security setup.
+The first change was after DMA re-enable (`CR=0x069a` to `0x06bf`),
+when both pointers read `0x3fa00`. All four pairs were valid, with
+four 32 KiB receives pending before and after each sample. The same
+80-byte OUT at index 42 again received no completion in 250,003 µs,
+and Stop returned code 26 with all 80 bytes remaining. FIFO setup
+and passive scan had yet to run. The trace locates the queue rebase
+in the DMA transition; its causal role in the OUT stall remains open.
+
+All three hub adapters enumerated and the endpoints retired safely.
+The workspace exit and seven EFI journal checkpoints survived and
+both logs agreed on the trace and OUT result. Ubuntu returned, offline
+fsck was clean and all 734 pre-boot files matched. The private archive
+is `evidence-4a26dfed6724fd71`.
+
+The next comparisons start from `487812c9` with main inspected at
+`b062ba182`. Scope is the private Netgear DMA diagnostics, native xHCI
+fixture and saved-log decoder. First raise CR bits 0, 2 and 5 in that
+order, reading both pointers after each verified write. The first
+change identifies the transition in this order. For the queue
+preservation trial, set the final DMA and scheduler bits before H2C
+queue setup and keep them set through security setup. Both trials
+hold TX pause, keep MAC TX disabled, and submit the same 80-byte OUT
+at index 42 before FIFO and scan setup with four 32 KiB receives.
+Keep all three adapters on the hub. The preservation trial checks
+whether the original drained queue survives through submission.
+
+The split sequence raises HCI TX DMA, TX DMA and the scheduler,
+respectively. The Linux driver enables its DMA bits before initializing
+the H2C queue and reads the packet pointers to verify queue capacity.
+[Linux CR bit definitions](https://github.com/torvalds/linux/blob/v6.17/drivers/net/wireless/realtek/rtw88/reg.h#L196-L210)
+[Linux H2C initialization](https://github.com/torvalds/linux/blob/v6.17/drivers/net/wireless/realtek/rtw88/mac.c#L1217-L1283)
+
+The native xHCI fixture passed reset injection after each bit and
+completion and timeout with preserved pointers. The bit-isolation
+image `fd2daca60e05b6e1` (`05ca22b3`) passed 301 host boot tests,
+the exact GPT rehearsal and four journal configurations. It is
+installed with recovery `74da74e0b57afbb8`, a bound journal and a
+736-file read-only workspace baseline. The old `ae7a289cf3211207`
+EFI duplicate was removed after verifying its private archive.
+The run record is in `build/bringup/pro112-rtl8822bu-dma-bits/`.
+The queue preservation recipe is prepared in
+`build/bringup/pro112-rtl8822bu-dma-preserve/` for exact-image
+qualification after collecting the bit trial.
+
+Cold session `session-0006616206a97531-00` located the pointer reset at
+the TX DMA bit 2 transition. Setting bit 0 (`CR=0x069b`) left both
+pointers at `0x3fa40`. Setting bit 2 (`CR=0x069f`) moved both to
+`0x3fa00`, and enabling the scheduler (`CR=0x06bf`) left them there.
+The 80-byte OUT at index 42 received no completion for 250,004 µs.
+Stop returned code 26 with all 80 bytes remaining. Both saved logs
+agreed on the seven samples and OUT result. All three hub adapters
+enumerated, four 32 KiB receives were queued at every sample and at
+submission, and teardown returned to Ubuntu. Offline fsck was clean
+and all 736 pre-boot files matched. The private archive is
+`evidence-fd2daca60e05b6e1`. The preservation comparison is still
+needed to test whether preventing the reset restores OUT completion.
+
+Queue preservation candidate `f323d8b20c97b642` (`fa0dc653`) uses the
+same kernel as the bit trial. It sets `CR=0xbf` before H2C queue setup,
+holds the low byte through security setup, and probes before FIFO
+and scan. The native xHCI and lifecycle fixtures, 301 host boot tests,
+the exact GPT rehearsal and four journal configurations passed.
+Recovery `74da74e0b57afbb8` and Ubuntu's boot default were verified.
+The candidate is installed with the bound journal and a 738-file
+workspace baseline in `build/bringup/pro112-rtl8822bu-dma-preserve/`.
+The older `4a26dfed6724fd71` EFI duplicate was removed after its
+private archive was verified.
+
+Cold session `session-0006616228e7fefa-00` verified `CR=0xbf`
+before the startup H2C commands and `CR=0x06bf` throughout the
+post-security DMA check. Both H2C pointers held at `0x3fa40` from
+startup drain through control submission. The same 80-byte OUT at
+ring index 42 completed with xHCI code 1 and zero residue. Both
+pointers advanced to `0x3fa60`, confirming firmware consumption.
+This validates the queue-preserving setup order through control
+drain before FIFO setup and scanning. Association, WPA2 and data
+transfer still require physical validation on this Netgear adapter.
+
+All three hub adapters enumerated. Four 32 KiB receives were queued
+at each sample and at submission. Endpoints retired safely, both
+saved logs agreed, Ubuntu returned, and offline fsck and all 738
+pre-boot file hashes matched. The private archive is
+`evidence-f323d8b20c97b642`.
+
+The queue-preserving association trial starts from `d7efeb99` with
+main inspected at `b062ba182`. Scope is the private Netgear station
+profile, RX buffer ownership, native xHCI fixture and return decoder.
+Require the known control OUT and firmware drain before continuing
+through FIFO setup, Demers2.4 discovery and the existing WPA2
+exchange. Retain completed aggregate buffers while four 32 KiB
+transfers are pending, so the station can handle an association reply
+and M1 delivered together. Keep all three adapters on the hub.
+
+Candidate `e5c16da450ddaeca` (`faf63d6f`) passed the native xHCI
+fixture for association, WPA2 M1 through M4, leave and key erase.
+The fixture verified four 32 KiB receives at each station OUT,
+preserved coalesced association and M1, and covered control timeout,
+Auth timeout and bad M3 MIC. The lifecycle fixture, 302 host boot
+tests, exact GPT rehearsal and four journal configurations passed.
+The image is installed with bound journal, a 740-file workspace
+baseline and recovery `74da74e0b57afbb8` verified. The older
+`fd2daca60e05b6e1` EFI duplicate was removed after verifying its
+private archive. The unattended run is recorded in
+`build/bringup/pro112-rtl8822bu-preserve-assoc/`.
+
+Cold session `session-0006616274c9363b-00` passed the queue-preserving
+Netgear association and WPA2 trial on Demers2.4. The control completed
+and drained at `0x3fa60`, where both H2C pointers still read just before
+Auth. The first Auth OUT completed with zero residue and the AP replied.
+The AP accepted association with AID 20. SrvrOS received M1, sent M2,
+verified M3's MIC, completed the M4 USB transfer, sent the leave frame
+and erased session keys. Data transfer remains to be validated.
+
+All three adapters enumerated on the hub. Both logs showed four 32 KiB
+receives pending at each of the five station OUT submissions. Endpoint
+retirement and the return to Ubuntu completed. Offline fsck was clean,
+all 740 pre-boot files matched and the workspace exit and seven EFI
+journal checkpoints survived. The private archive is
+`evidence-e5c16da450ddaeca`.
+
+The Netgear data trial starts from `03966733` with main inspected at
+`b062ba182`. Scope is the private, queue-preserving RTL8822BU station
+profile, software CCMP framing and the bounded network diagnostic.
+Keep the verified H2C and association sequence, use the existing
+DCI 12 station data pipe, and exercise DHCP, DNS and HTTP through
+the real network stack in the native xHCI fixture. Keep four 32 KiB
+receives queued at submission and all three adapters on the hub.
+Collect authenticated RX, USB TX completions, protocol results and
+retirement independently. The trial leaves after the protocol checks.
+
+The data recipe uses the validated DCI 12/QSEL 7 path and a 48-byte
+Netgear descriptor around the software-encrypted MPDU. The
+[Linux USB queue selection](https://github.com/torvalds/linux/blob/v6.17/drivers/net/wireless/realtek/rtw88/usb.c#L257-L294)
+and [TX descriptor fields](https://github.com/torvalds/linux/blob/v6.17/drivers/net/wireless/realtek/rtw88/tx.c#L32-L75)
+served as references.
+
+Candidate `571206ab6c4c6315` (`e621f5fa`) passed the native xHCI
+fixture with authenticated CCMP and production DHCP, DNS and HTTP
+204. The fixture also exercised missing DHCP Offer and stalled data
+OUT retirement, plus the independently tested prior station
+exchange and RTL8188CU IP regression. The 302 host boot tests,
+exact GPT rehearsal and four journal configurations passed.
+The candidate is installed with a bound journal, a 742-file
+workspace baseline and recovery `74da74e0b57afbb8` verified.
+The older `f323d8b20c97b642` EFI duplicate was removed after
+verifying its private archive. The unattended run record is
+in `build/bringup/pro112-rtl8822bu-preserve-ip/`.
+
+Cold session `session-00066162ebeb2360-00` preserved the H2C pointers,
+completed and drained the control OUT, found the Demers2.4 beacon
+and received the AP's Auth reply. When the station tried to send
+Association, five of eight RX buffers held completed aggregates
+and three requests were pending. The four-request gate refused
+Association and later refused Leave at the same depth. The capture
+ended before this boot reached the WPA2 exchange or controlled IP
+port, so encrypted data, DHCP, DNS and HTTP remain open.
+
+Both saved logs agreed on the depth and station result. All three
+adapters enumerated on the hub. The station erased its keys, verified
+endpoint retirement and returned to Ubuntu. Offline fsck was clean
+and all 742 pre-boot files matched. The failed run and the verified
+exit log are retained in `evidence-571206ab6c4c6315`.
+
+The receive-backlog retry starts from `0d8c602f` with main inspected at
+`b062ba182`. Scope is the queue-preserving Netgear station TX gate and
+its native xHCI fixture. Reproduce five completed buffers and three
+pending requests between Auth and Association. At an outbound station
+boundary recycle only the completed buffers required for four queued
+requests. Preserve coalesced Association and M1 while waiting for replies.
+Use the same protected DHCP, DNS and HTTP recipe and keep all three
+adapters on the hub.
+
+The native xHCI fixture reproduced the refusal before the fix. Hub status
+polling delivered four more completions while the Auth reply still held
+one buffer. Candidate `a35241d1b02d8773` (`5897ad47`) reclaimed one
+completed buffer and sent Association with four 32 KiB requests queued.
+The fixture consumed coalesced Association and
+M1, completed WPA2 and software CCMP, received DHCP Offer and ACK,
+resolved DNS, received HTTP 204, and retired the endpoints. Both a
+missing DHCP Offer and a stalled encrypted OUT passed their cleanup checks.
+
+The exact image passed the GPT workspace and all four journal rehearsals.
+The laptop install verified the independent EFI journal extent, Ubuntu as
+the default and recovery payload `74da74e0b57afbb8`. The preflight verified
+all three hub adapters and recorded 744 workspace files for comparison on
+return. EFI space came from a duplicate of the verified archive
+`e5c16da450ddaeca`.
+
+Cold session `session-000661633fe1b431-00` associated with Demers2.4 and
+completed WPA2 with all three adapters on the hub. Every station
+transmit had four 32 KiB receives queued. Before WPA2 M2, the driver
+recycled four of eight held completions to restore the queue from zero
+pending to four. The controlled port opened and the encrypted DHCP
+Discover completed USB OUT on DCI 12 with zero residue. One decrypted
+Ethernet frame reached the stack. DHCP hit its poll limit with no
+accepted Offer or Request, so the boot did not reach DNS or HTTP. The
+USB completion alone leaves AP receipt of the Discover unknown.
+
+Leave, key erase, endpoint retirement, workspace unmount and the
+automatic return to Ubuntu completed. The workspace exit log and
+independent EFI journal agreed, offline fsck was clean and all 744
+existing workspace files matched. The result and replay are in
+`evidence-a35241d1b02d8773`.
+
+The paired Netgear DHCP trace starts from `96498628` with main inspected
+at `b062ba18`. The open Air scanout and Pro8,1 lid work is independent.
+Scope is the Netgear protected IP diagnostic, its native xHCI fixture and
+station-filtered ASUS captures on the Demers2.4 interface and LAN bridge.
+Keep the preserved H2C queue, four 32 KiB receives and all three adapters
+on the hub. Verify the router taps with the same adapter under Ubuntu,
+then record whether the cold Discover and matching Offer cross each tap
+and whether SrvrOS delivers the Offer to DHCP before its poll limit.
+
+Candidate `29a9368835a47333` (`c61ce392`) adds the DHCP receive counts,
+rejection mask, polls and elapsed time to the saved Netgear diagnostic.
+The native xHCI fixture distinguished a successful Offer/ACK and HTTP 204
+from the no-Offer poll limit. Backlog recovery and a stalled OUT cleanup
+also passed. The exact image passed the GPT workspace and all four EFI
+journal modes. Installed recovery `74da74e0b57afbb8`, Ubuntu as default,
+and the EFI journal extent were verified. Before boot, 746 workspace files
+were recorded for comparison.
+
+The same Netgear adapter obtained a lease on Demers2.4 in Ubuntu while
+preserving its existing default route. Both router taps captured its DHCP
+exchange without drops, and the AP reported authorization and successful
+decryption. The paired cold run uses a four-hour window and filters by the
+Netgear DHCP client address. Logs save to the workspace and EFI journal,
+with the router captures retained independently for comparison after the
+automatic Ubuntu return. The local handoff is
+`build/bringup/pro112-rtl8822bu-dhcp-router/run.json`.
+
+Cold session `session-000661638f27fd12-00` on November 29 completed WPA2
+on Demers2.4. All three adapters enumerated on the hub and the Netgear
+had four 32 KiB receives queued at each station transmit and at the
+first protected data submission. The router's Demers2.4 and LAN captures
+both recorded Discover, Offer, Request and ACK for one transaction with
+zero dropped capture packets. The Offer followed the Discover by about
+1 ms at both taps. The AP reported two successful decryptions and zero
+failures. SrvrOS accepted both replies without a DHCP rejection and
+obtained its lease in 153 ms. The previous no-Offer result did not recur.
+
+DNS failed and HTTP was not reached. Three protected sends completed
+USB OUT, but the DHCP-filtered capture does not identify the remaining
+post-lease exchange. Leave, key erase and endpoint retirement succeeded.
+The workspace exit and all seven EFI checkpoints agreed, all 746 existing
+files matched, offline fsck was clean, and Ubuntu returned automatically.
+The paired result and both packet captures are archived in
+`evidence-29a9368835a47333`.
+
+The Netgear post-lease trace starts from `b9021caf`, with main inspected at
+`b062ba18`. Scope is the bounded Netgear IP diagnostic, its native xHCI
+fixture and router capture on the Demers2.4 interface and LAN bridge.
+Correlate the adapter's ARP, DNS and HTTP USB submissions and completions
+with router traffic and locally decrypted replies. Keep the current
+network timeouts, four 32 KiB receives and all three hub adapters. Verify
+the capture with the same adapter in Ubuntu before the cold run.
+
+Candidate `8f277e6c113ac22f` (`3438e715`) records protocol-class USB OUT
+submissions, completions and decrypted Ethernet receives. The bounded
+Netgear probe still attempts HTTP after DNS succeeds. The native xHCI
+fixture matched the new receipts for DHCP, ARP, DNS and HTTP 204, and
+separately verified that an unanswered ARP leaves DNS and HTTP unstarted
+with clean retirement. All five exact-image rehearsals passed. Ubuntu
+default recovery, the EFI journal extent and the baseline of 748 existing
+workspace files are verified.
+
+The same adapter obtained a lease, resolved DNS and received HTTP 200
+under Ubuntu. Both router taps recorded those exchanges and ARP without
+capture drops. The isolated Linux route was removed after the control.
+The cold capture is filtered to this adapter's DHCP and Ethernet traffic
+for ARP, DNS and TCP port 80. Router logs are retained independently from
+the workspace logs and EFI journal. The run record is
+`build/bringup/pro112-rtl8822bu-l3-router/run.json`.
+
+Cold session `session-00066163cefe8944-00` on November 29 completed WPA2
+and received HTTP 200. Both router taps recorded DHCP, an ARP request and
+reply, a DNS query and reply, and the HTTP request and status with zero
+dropped capture packets. The HTTP response reached the router taps about
+188 ms after the DHCP ACK. The workspace and EFI journal agree on the
+resolved ARP entry, accepted DNS reply, HTTP 200 and nine completed
+protected USB transfers. All three adapters were present and each
+station setup transmission and protected submission met the four
+32 KiB receive guard.
+
+The teardown gate refused Leave at three pending receives. The receive
+ring reached its 60-descriptor budget, so it could not refill the fourth
+slot. The collector retains the failed strict teardown verdict alongside
+the independently correlated HTTP pass. Keys were erased, the provider
+and endpoints retired, and Ubuntu returned automatically. The exit
+snapshot and all seven EFI checkpoints were saved, offline fsck was
+clean, and the 748 existing files matched. Evidence including both
+router captures is retained in `evidence-8f277e6c113ac22f`.
+
+The Netgear RX ring follow-up starts from `817c359f`. Inspected main
+`ff941dfc7` and the unrelated Pro8,1 lid and S3 changes. Scope is the A6150
+station receive ring, its cycle and Stop Endpoint checks, and the native
+xHCI fixture. Reproduce the 60-descriptor Leave refusal and exercise safe
+ring wrap while preserving four 32 KiB receives. Repeat the paired cold
+Demers2.4 DHCP, DNS, HTTP and Leave trial with all three adapters on the hub.
+
+Candidate `e03af9c2aed67dde` (`b3571dde9`) recycles the station RX ring
+while keeping four 32 KiB receives and preserving ownership of unread
+aggregates. The native fixture completed HTTP before reproducing the old
+Leave refusal at 60 posted descriptors. With the fix, it posted the 61st
+descriptor and sent Leave at depth four. Separate cases completed HTTP
+and Leave across two wraps and verified Stop Endpoint with the consumer
+parked at the Link TRB before toggling its cycle. The passive receive
+and DHCP/ARP failure and USB cleanup fixtures also passed.
+
+The exact image passed the GPT and four journal rehearsals. The install
+verified the EFI journal extent, Ubuntu default and known-good recovery
+`74da74e0b57afbb8`. The workspace baseline has 750 files. Both router
+taps saw DHCP, ARP, DNS and HTTP 200 without capture drops in the Ubuntu
+control. The cold trial retains both taps and the workspace and EFI
+logs in `build/bringup/pro112-rtl8822bu-rx-wrap`.
+
+Cold session `session-00066164a633b3e1-00` reached the first Auth USB OUT
+with four 32 KiB receives queued and all three adapters on the hub. The
+adapter accepted the transfer with completion code 1 and zero residue.
+SrvrOS did not match an Auth reply. The Auth descriptor and the roughly
+550 ms gap after the firmware control command matched the prior runs that
+associated. Both station-filtered router captures were empty and the AP
+sampler recorded no station entry. The evidence leaves transmission and
+reply handling unresolved. DHCP, DNS, HTTP and Leave were not reached, and
+the receive ring retired after 14 submissions without a wrap.
+
+Key erase and endpoint retirement passed. The workspace exit log and
+seven EFI checkpoints were verified, all 750 existing workspace files
+matched and Ubuntu returned automatically. The failed hardware trial and
+both router captures are retained in `evidence-e03af9c2aed67dde`.
+
+The Netgear Auth trace starts from `3b25a5b50` with main inspected at
+`69a882641`. Scope is the A6150 station exchange, its receive decoder and
+native xHCI fixture. Record the firmware TX report for the first Auth
+descriptor tag and the matching AP reply decision independently of USB
+OUT completion. Keep the original Auth bytes and timeout, four 32 KiB
+receives and all three hub adapters. Repeat the cold Demers2.4 DHCP,
+DNS, HTTP and Leave run with both router taps and the EFI journal.
+
+Candidate `5cf0aa1f6069eae1` (`7b0875bb6`) reports the first Auth USB
+completion, receive counts, FCS and integrity drops, reply parser result,
+and the tagged firmware status. It decodes legacy and extended reports
+from the same bulk-IN aggregates using the
+[Linux rtw88 CCX layouts](https://github.com/torvalds/linux/blob/master/drivers/net/wireless/realtek/rtw88/fw.h#L350-L354).
+The native fixture separated a tagged ACK with a matching AP response
+from successful USB OUT with an extended non-ACK report and no admissible
+reply. It also exercised the wrong tag, a short report, and corrupt or
+wrong-address replies. The full DHCP, DNS, HTTP 204 and Leave path still
+passed across two receive-ring wraps.
+
+All five exact-image rehearsals passed. Ubuntu recovery `74da74e0b57afbb8`,
+the EFI journal extent and 752 existing workspace files were verified.
+The Ubuntu control on the same Netgear reached HTTP 200 and both router
+taps recorded the exchange without drops. The cold trial saves the Auth
+receipts and post-association traffic under
+`build/bringup/pro112-rtl8822bu-auth-reply`.
+
+Cold session `session-00066164e6df439c-00` matched the first Auth USB
+completion to an extended firmware report for tag `0x04` with ACK
+status. SrvrOS accepted the AP Auth response, completed WPA2 and confirmed
+DHCP, ARP and DNS on both router taps. It completed USB OUT for the
+first TCP SYN on port 80. Neither router tap recorded the SYN and
+SrvrOS received no TCP reply. HTTP remains unverified in this trial.
+
+The ring wrapped and stopped cleanly after 93 submissions and 93
+completions. Leave completed USB OUT with four 32 KiB receives queued,
+and all three hub adapters were present. Key erase and retirement passed.
+Ubuntu returned automatically and all 752 existing workspace files
+matched. The workspace and EFI journal agreed, and both router captures
+had zero drops. The receipts and captures are in
+`evidence-5cf0aa1f6069eae1`.
+
+The Netgear TCP SYN trace starts from `f0d40e8a` with main inspected at
+`69a882641`. Scope is the first protected port-80 transmit descriptor,
+the tagged firmware report, and the native xHCI fixture. Compare the
+first SYN's USB and radio results with both router taps after DHCP, ARP
+and DNS. Keep the Auth trace, four 32 KiB receives and all three adapters
+on the hub. Recheck HTTP and Leave in the same cold run.
+
+Candidate `219c2b143d3874c3` (`e90a4d075`) requests a firmware report
+for the first protected TCP SYN to port 80 using descriptor tag `0x08`.
+Auth retains tag `0x04`. The native fixture verified tagged SYN USB
+completion with a radio non-ACK and absent TCP reply, then independently
+verified a matching radio ACK, SYN-ACK, HTTP 204 and Leave across two
+RX wraps. Both modeled SYN submissions had four 32 KiB receives queued.
+
+The exact image passed the GPT workspace and all four journal modes.
+The install verified recovery `74da74e0b57afbb8`, Ubuntu as the default,
+the journal extent and 754 existing workspace files. The same Netgear
+reached HTTP 200 in Ubuntu and both router taps captured SYN, SYN-ACK
+and HTTP 200 with zero drops. The cold trial handoff and paired traces
+are in `build/bringup/pro112-rtl8822bu-syn-radio`.
+
+Cold session `session-00066165560469e3-00` passed on November 29. The
+Netgear matched the firmware ACK and AP reply for Auth and completed
+WPA2. Both router taps captured DHCP, ARP and DNS, followed by the first
+SYN, its SYN-ACK and HTTP 200. The first SYN completed USB OUT with four
+32 KiB receives queued and had a matching extended firmware ACK for tag
+`0x08`. The HTTP response was visible at both taps about 222 ms after
+the DHCP ACK. Both captures reported zero drops.
+
+Leave completed USB OUT with four receives queued. All three adapters
+enumerated on the hub and the RX ring stopped after 56 completions.
+The prior Auth trace run independently stopped after one wrap with
+Leave verified, so this full IP pass adds the paired SYN and HTTP
+evidence. The workspace exit and EFI journal agreed, all 754 existing
+workspace files were preserved and Ubuntu returned automatically.
+Evidence is retained in `evidence-219c2b143d3874c3`. Repeated cold
+reliability and Netgear desktop operation remain open.
+
+The Netgear cold reliability repeats start from `30974481` with main
+inspected at `69a882641`. Reuse the passing `219c2b143d3874c3` payload
+and give each repeat a fresh EFI journal binding and both router captures.
+Verify equal kernel, loader, firmware, userspace and boot options before
+installation. Each repeat keeps the three adapters on the hub and checks
+Auth, WPA2, DHCP, ARP, DNS, HTTP 200 and Leave at four queued 32 KiB receives.
+Advance to desktop Wi-Fi controls after two complete repeat results.
+
+First repeat `32ea63f892f58214` retains source `e90a4d075`. The kernel
+and loader hashes match `219c2b143d3874c3`. The initramfs hash also
+matches after substituting the original EFI journal descriptor, and
+both boot configurations match with the release ID normalized.
+The native fixtures, GPT workspace and four journal rehearsals passed.
+Ubuntu recovery `74da74e0b57afbb8` and the baseline of 756 workspace
+files were verified. Both router taps captured the Ubuntu control
+through HTTP 200 with zero drops. The repeat handoff is
+`build/bringup/pro112-rtl8822bu-cold-repeat-1`.
+
+First cold repeat `session-000661660b1903cc-00` passed Auth and WPA2 but
+timed out before an Offer. USB OUT completed for the encrypted DHCP
+Discover at four queued receives, and neither router tap observed it.
+Both taps reported zero drops. The AP sampler saw one decryption failure
+and did not observe authorization or successful decryption during the
+session. The samples do not identify which frame failed. SrvrOS sent
+Leave with four queued receives, retired the endpoints, erased keys and
+returned to Ubuntu. All 756 existing workspace files matched, and the
+workspace and EFI journal receipts agreed. Evidence is retained in
+`evidence-32ea63f892f58214`. Repeat the same payload once more to check
+whether this failure recurs before starting desktop integration.
+
+Second repeat `ea649a26fe1a21d6` matches the original passing kernel,
+loader, initramfs and boot options after normalizing the release ID and
+journal binding. Native fixtures, the GPT workspace rehearsal and all
+four journal rehearsals passed. The host baseline has 758 existing
+workspace files. The same Netgear's Ubuntu control reached HTTP 200 at
+both router taps. The original passing image remains in its verified
+private archive, and Ubuntu recovery `74da74e0b57afbb8` remains
+installed. The handoff is `build/bringup/pro112-rtl8822bu-cold-repeat-2`.
+
+Second cold repeat `session-000661663c3b6419-00` stopped at Auth. USB OUT
+completed at four queued receives and the extended firmware report for
+tag `0x04` showed a radio ACK. SrvrOS did not see an Auth frame during the
+300 ms wait. Association, WPA2, DHCP, DNS, HTTP and Leave were untested
+in this run. Both router taps captured zero packets with zero drops, and
+the AP sampler recorded no station entry. The workspace exit and journal
+matched, endpoint retirement was verified, and Ubuntu returned with all
+758 existing workspace files intact. The raw receipts and router
+captures are saved in `evidence-ea649a26fe1a21d6`.
+
+The two byte-matched repeats stopped at different points. The first
+reached the encrypted DHCP Discover after WPA2. The second received a
+radio ACK for Auth and stopped before the AP reply. Cold reliability
+and desktop integration remain open.
+
+The Netgear Auth reply investigation starts from `bdb55016` with main
+inspected at `69a882641`. Capture target management traffic during the
+existing Auth window and read the MAC/BSSID, receive filters and xHCI
+state after a missing reply. Preserve the Auth request, 300 ms wait,
+four 32 KiB receives and all three hub adapters. Compare the native
+result to timestamped ASUS wireless authentication events, station
+samples and both router packet captures.
+
+The retained ASUS syslog covers both cold repeat windows. It records
+successful Auth and association during the first repeat and no Netgear
+Auth event during the second. A fresh Ubuntu control recorded both
+events and reached HTTP 200 on both router taps. The syslog exposes
+wireless processing events rather than a raw radio capture.
+
+Candidate `a21d70d5d8211eb7` (`356980c7`) counts target beacons,
+management frames, directed Auth and bad-FCS Auth separately. A read-only
+endpoint and [RCR and RX filter-map snapshot](https://github.com/torvalds/linux/blob/master/drivers/net/wireless/realtek/rtw88/reg.h#L500-L568)
+runs after an unanswered Auth wait. The native fixture distinguished
+an ACK and target beacon without a reply, an Auth discarded for bad FCS,
+and an accepted Auth reply. The full IP fixture and all five exact-image
+rehearsals passed. Ubuntu recovery and 760 existing workspace files were
+verified. The cold handoff is `build/bringup/pro112-rtl8822bu-auth-rx-boundary`.
+
+Cold session `session-00066166ec1a3b55-00` received one directed Auth
+reply with status 0 and no bad-FCS Auth frames after the firmware reported
+a radio ACK. ASUS logged Auth and association with status 0, authorized
+the station, and recorded eight successful decryptions and zero failures
+in the last associated sample. Both router taps saw DHCP Discover,
+Offer, Request and ACK, then ARP, DNS and HTTP 200, with zero drops.
+SrvrOS completed WPA2, the same IP exchange and Leave with all three
+adapters on the hub and four 32 KiB receive requests queued at each
+station transmit checkpoint. The native stop verified zero pending
+receives and matching cursors after all 69 submissions completed. The
+legacy collector flagged the stop because it assumed DCS 1. The native
+stop checked DCS 0 after one ring lap, and the passive receipt recorded
+the target beacon. The exit log and independent journal agreed on the
+station and IP receipts, Ubuntu returned,
+and all 760 existing workspace files were intact. Both sides' raw logs
+are archived locally in `evidence-a21d70d5d8211eb7`.
+
+This run established the expected sequence from radio ACK to AP
+authentication and receipt of the reply in SrvrOS. The earlier
+ACK-without-reply did not recur, so the timeout-only ring and filter
+diagnostics still need a failing cold sample. Those diagnostics and the
+router's wireless events can narrow the failing stage. The router's
+Ethernet-level captures do not contain raw 802.11 management frames.
+
+The controlled repeat keeps the `a21d70d5d8211eb7` guest runtime, Netgear
+profile and boot options. Host work is limited to checking the stopped
+RX cursor and its cycle in the Netgear collector, then replaying this
+session's workspace and independent journal. Main `69a882641` and the
+open work on display, shared memory, accounts and export have no overlap
+with the collector. The repeat uses a fresh journal and independent
+ASUS captures on the same hub topology.
+
+Replaying the saved `exit.log` and raw journal with the cycle-aware
+collector changed only the RX-stop check from false to true. Both copies
+record 69 submissions and completions, one lap, and an empty stopped ring.
+The legacy aggregate discovery check also asks the journal for detailed
+early board and firmware command lines that have aged out of its tail.
+The saved per-stage results still record the target beacon and confirm
+WPA2, IP and Leave. The host regression covers both ring cycles, Stop
+at the Link TRB, and refusal of wrong cycle and receipt counters.
+
+Repeat `2b90a0522f8b49fc` uses the same kernel, EFI loader, Wi-Fi inputs
+and boot options as `a21d70d5d8211eb7`. The only initramfs difference is
+the fresh journal descriptor. The native xHCI fixtures passed, including
+the missing Auth reply diagnostic, HTTP and Link TRB retirement. All four
+exact-image journal cases and the GPT workspace case passed. Installation
+verified Ubuntu recovery and a clean workspace with 762 preexisting
+files. The run record and ASUS captures for this cold boot are under
+`build/bringup/pro112-rtl8822bu-auth-rx-repeat`.
+
+Repeat session `session-000661671d0961c7-00` received the directed Auth
+reply with status 0 after the radio ACK. ASUS logged Auth and association
+with status 0, authorized the Netgear and reported zero decrypt failures
+in the associated samples. Both taps captured the complete DHCP exchange,
+ARP, DNS, TCP and HTTP with no capture drops. SrvrOS completed WPA2,
+received HTTP 200 and sent Leave. All three adapters enumerated on the
+hub. Each station transmit checkpoint had four 32 KiB receives queued.
+The corrected collector verified the stopped cursor after one wrap,
+with all 85 submissions complete and none pending. The exit log and
+independent journal were saved, Ubuntu returned through the default
+entry, and the clean workspace retained all 762 earlier files. The
+verified local archive `evidence-2b90a0522f8b49fc` contains both logs,
+including both router packet captures and its Auth events.
+
+This is the second consecutive cold pass with the Auth diagnostics and
+the same guest runtime. The earlier missing-reply cause remains open.
+Netgear System Connect/Disconnect, same-boot reconnect and replug
+recovery are still unverified.
+
+The first Netgear desktop candidate starts at `5a95a1593`, with main
+inspected at `69a882641`. It will reuse System's fixed-network command
+interface and the resident network worker, with the Netgear's own native
+xHCI owner keeping four 32 KiB receives in flight at each transmit
+checkpoint. Scope includes the Netgear station/IP driver, private boot
+recipe and the desktop Help checklist. The first attended trial covers
+two orderly sessions on Demers2.4 with the separate USB workspace live.
+Adapter replug follows that checkpoint.
+
+Desktop candidate `fda948f012826043` uses runtime `e3b5d292f` and
+SrvrApps `d239b93`. The native xHCI fixture passed two System connection
+cycles, encrypted DHCP/DNS/HTTP, 72 resident UDP echoes across TX and RX
+ring wraps, stale-generation rejection, and final retirement. The earlier
+ACK-without-reply diagnostic and one-shot IP fixtures also passed. All
+four journal/recovery VM cases and the GPT workspace case passed against
+the installed image. The physical checklist opens automatically in Help
+and includes a Text save and reopen while connected. The bound run record
+is `build/bringup/pro112-rtl8822bu-desktop/run.json`; Ubuntu recovery and
+all 764 preexisting workspace files were checked before the cold run.
+
+Desktop session `session-0006616780c2225a-00` opened the Netgear Help
+checklist and accepted one System Connect request. The ASUS log recorded
+successful Auth and association, followed by disassociation in the same
+second. SrvrOS received the Auth reply, verified the EAPOL M3 MIC and
+recorded USB completion for M4 and the first encrypted data OUT. The AP
+sampler captured no authorization state and both router taps recorded no
+DHCP traffic or packet drops. SrvrOS did not obtain a lease or start the
+resident worker. USB completions establish delivery to the adapter. The
+evidence leaves M4 acceptance and encrypted Discover transmission or
+acceptance unresolved. DNS, HTTP, the second Connect/Disconnect cycle and
+the connected Text save/reopen remain unverified.
+
+The failure path sent Leave and erased the keys. Four 32 KiB receives
+were queued at all station transmit checkpoints, and the corrected
+collector verified an empty stopped ring after 76 completions and one
+wrap. All three adapters were present on the hub. The desktop exited
+cleanly, SrvrOS saved the exit log and journal, and Ubuntu returned with
+all 764 previous workspace files intact. The verified private archive
+`evidence-fda948f012826043` contains the two router captures, the wireless
+Auth log and the native evidence. The first desktop data checkpoint is
+to distinguish M4 radio transmission and AP authorization from the first
+encrypted Discover and to record the DHCP outcome in the desktop path.
+
+The next desktop capture starts at `00af998b6`, with main inspected at
+`69a882641` and no overlapping open Wi-Fi work. Scope is the Netgear
+station and IP receipts, the native fixture, and the target-only ASUS
+station and DHCP collectors. Trace the M4 and first Discover radio reports
+separately, correlate the Discover transaction with both router taps, and
+retain the four 32 KiB receives and the existing three-adapter hub setup.
+
+Installed desktop capture `6ed217777f3d42f8` (`ce128bd2e`) records each
+frame's CCX report, USB completion, RX depth and timing. It matches the
+Discover to the router capture by DHCP transaction ID and preserves AP
+authorization samples even when the firmware omits decryption counters.
+There is no added wait between M4 and Discover. After a failed DHCP
+attempt with a completed Discover and no pending transmit, a short
+post-result sampling window runs before Leave. The native fixture passed
+two desktop connections and a clean failed connection with M4 non-ACK,
+Discover ACK and no DHCP Offer. All five exact-image VM rehearsals
+passed. Ubuntu recovery, a fresh journal and 768 preexisting workspace
+files were verified. Cold handoff is
+`build/bringup/pro112-rtl8822bu-desktop-m4-dhcp/run.json`.
+
+Cold desktop session `session-0006616e911a9fb4-00` recorded successful
+USB completions and matching radio ACKs for EAPOL M4 and the first
+encrypted Discover. Four 32 KiB receives were queued for both sends,
+and Discover was submitted 660 µs after M4 USB completion. SrvrOS
+accepted a matching Offer and queued Request. The DHCP poll limit
+expired after 20,000 polls and 274.7 ms with no accepted DHCP ACK.
+Request radio delivery and the server's reply remain unverified. DNS,
+HTTP, the second desktop cycle and the connected Text check did not run.
+
+The four-hour live packet captures and AP station sampler expired before
+this connection. The retained ASUS wireless syslog covers the attempt
+and records successful Auth and association followed by disassociation.
+There are no target DHCP entries in the retained syslog. The matching
+Offer confirms a working Discover/Offer exchange from the client side.
+The AP's authorization flag and the exact DHCP packets have no router
+capture for this attempt. The next trace must cover the Request/ACK
+boundary and verify that the live captures overlap the connection.
+
+SrvrOS sent Leave, erased session keys and verified the stopped USB
+receive cursor with all 79 submissions complete after one wrap. The
+collector lacks the early pre-firmware queue line after the workspace
+log wrapped, so its aggregate receive check is incomplete. The exit
+snapshot and independent journal confirm safe return, all three hub
+adapters enumerated and all 768 preexisting workspace files survived.
+The native logs, expired tap files and retained ASUS event results are
+saved in `evidence-6ed217777f3d42f8`.
+
+The Request/ACK capture starts at `84b73c10c`, with main inspected at
+`69a882641` and no overlapping Wi-Fi work. Scope is the Netgear desktop
+station and IP trace, native fixtures, and target-filtered ASUS capture
+for this trial. Record Request USB and radio outcomes and compare any ACK
+on each side of the DHCP poll limit. Keep the three-adapter hub and four
+32 KiB receive depth. Start the router captures before shutdown and keep
+them active through Connect until Ubuntu collection.
+
+Release `57b6a2a972b9e0b0` from `da574e46b` is installed with recovery
+`74da74e0b57afbb8` preserved. The native xHCI fixture exercised normal
+Request radio acknowledgement and DHCP ACK acceptance through HTTP, plus
+a matching encrypted ACK after the DHCP deadline with no lease installed.
+Both cases verified receive retirement. The exact staged image passed the
+GPT workspace and four startup-journal rehearsals. The physical workspace
+was clean with 772 preexisting files and its journal binding was verified.
+
+Both target-filtered ASUS packet captures and the AP station sampler are
+configured to stay active until collection, bounded by their packet or
+sample counts. A Linux control verified deliberate capture finalization
+and the DHCP-to-HTTP path. The pre-shutdown check verifies that both taps
+and the station sampler are live before arming the one-shot boot. The local
+run record is `build/bringup/pro112-rtl8822bu-desktop-request-ack/run.json`.
+
+Native session `session-000661706f0481cc-00` recorded one Demers2.4
+Connect. The AP reported the station authorized and recorded two good
+decrypts. SrvrOS recorded successful USB OUT and radio ACK for WPA M4,
+DHCP Discover, and DHCP Request with four 32 KiB receives pending. The
+ASUS LAN and wireless Ethernet captures covered Connect with zero drops.
+Both show the complete matching DHCP exchange on XID `0x73728693`.
+The server's broadcast ACK followed the Request by 559 µs at the LAN
+tap and 636 µs at the wireless Ethernet tap. The Offer was also
+broadcast and reached the SrvrOS DHCP client.
+
+SrvrOS saw zero matching decrypted ACKs, both in its 273.954 ms DHCP
+window and during the 551.585 ms follow-up receive window. It also
+recorded zero DHCP rejects or wrong-XID ACKs. The router capture does
+not show over-the-air delivery. The remaining gap runs from the AP's
+wireless Ethernet egress through Netgear receive and decryption, before
+the DHCP client. DNS, HTTP, and the second Connect cycle remain pending.
+
+Retirement finished all 84 USB receive submissions and verified the
+stopped dequeue cursor. All three hub adapters enumerated, all 772
+preexisting workspace files survived, and the exit snapshot, startup
+journal, and Ubuntu recovery checks passed. The verified native logs,
+both packet captures, AP records, and pairing report are archived under
+`evidence-57b6a2a972b9e0b0` in the local recovery store.
+
+The next Netgear run starts from `a663d8326` with main inspected at
+`69a882641`. It observes the native Netgear station RX path from USB
+completion and descriptor validation through CCMP and Ethernet delivery,
+with separate windows before the Request, after it, and after the DHCP
+verdict. Keep the same hub topology, queue depth, DHCP policy, router
+settings, and on-device startup/recovery workflow. No other open device
+PR covers this receive path.
+
+Release `9ec0b0399bb6460d` from `8301c4ac6` is installed with recovery
+`74da74e0b57afbb8` preserved. Its native fixture passed two desktop
+WPA2/DHCP/DNS/HTTP cycles with GTK-encrypted broadcast DHCP replies. The
+late-ACK case placed CRC, ICV, and MIC failures ahead of a valid GTK frame
+in one xHCI completion; the trace distinguished all four and the DHCP
+client installed no lease. Native IP, USB lifecycle and CCMP regressions,
+the exact GPT rehearsal, and all four journal rehearsals passed. The
+physical journal binding and 776 existing workspace files were verified.
+
+The trace counts completed USB buffers, descriptor errors, protected AP
+group and directed traffic, CCMP refusals, LLC refusals and Ethernet
+frames. It records counts without saving raw 802.11 frames or key material.
+The ASUS LAN and wireless Ethernet taps and station sampler run through
+Connect without a time-based cutoff. The Linux control confirmed DHCP,
+DNS and HTTP on the same Netgear before the cold run. Run record
+`build/bringup/pro112-rtl8822bu-desktop-rx-trace/run.json` binds the firmware,
+recovery, workspace and one-shot boot.
+
+Native session `session-00066170b11ea33f-00` completed one Demers2.4
+desktop connection through WPA2, DHCP, DNS, and HTTP 200, then cleanly
+disconnected. The next Connect associated and authorized again and
+accepted its DHCP Offer. The ASUS LAN and wireless Ethernet taps covered
+both attempts with zero recorder drops. Both show a broadcast DHCP ACK
+for the matching Request about 0.65 ms later at the wireless tap. SrvrOS
+accepted the first ACK and decoded one group-addressed protected data frame
+in that window. Both Requests completed USB OUT and received radio ACKs
+with all four 32 KiB bulk-IN requests queued.
+
+After the second Request, SrvrOS parsed three USB receives during DHCP and
+nine during the 556 ms follow-up. Neither window contained a protected
+group or directed data frame from the AP, and descriptor error counts
+were zero. The ACK did not reach software CCMP or DHCP. The remaining
+gap includes AP wireless transmission and Netgear MAC-to-USB receive.
+The preceding cold run showed the same symptom on the first Connect,
+so the evidence does not establish a reconnect-only defect.
+
+The failed second Connect erased keys, drained traffic and retired all
+409 USB receives across six ring wraps. The final exit snapshot and
+startup journal were verified, and all three hub adapters and all 776
+preexisting workspace files were preserved. The native logs, ASUS packet
+captures, station events and pairing report are archived under
+`evidence-9ec0b0399bb6460d`. The two-cycle desktop acceptance remains open.
+
+The next capture starts at `e04a9ff38` with main inspected at `fdfbf169d`.
+The new main changes involve MacBookPro8,1 sleep/resume and have no Netgear
+overlap. Keep the tested integration baseline `50f1978a` for this controlled
+comparison. Scope is the Netgear MAC report, RX DMA and USB receive path
+around the DHCP Request, the native host fixture, and target-only ASUS log
+pairing. Keep the current router, radio, DHCP and hub configuration and all
+four 32 KiB receives. Use the existing startup journal and Ubuntu recovery.
+
+Release `66207d413ac4f715` from `370691b83` is installed with recovery
+`74da74e0b57afbb8` preserved. The native fixture passed both desktop
+connections and delayed ACK teardown. An interleaved EP0/bulk-IN case
+verified that the station records the AP's group-pending DTIM, restores
+the report selector, and refills to four bulk-IN requests before sending
+the DHCP Request. Native Netgear passive and IP, USB lifecycle, CCMP,
+the exact GPT rehearsal and all four journal rehearsals passed. The
+physical journal binding and 780 existing workspace files were verified.
+
+The Request, DHCP verdict and late snapshots record aggregate CCK, OFDM
+and HT good MPDUs, RX-full drops, RX DMA state and the xHCI receive
+cursor. Received AP beacons supply DTIM counts and group-pending bits.
+The decoder pairs these observations with the DHCP XID and ACK address
+type on both ASUS taps. MAC counters and DTIM alone do not identify a
+particular over-the-air packet. A fresh Linux control verified captured
+DHCP, DNS and HTTP on the same adapter. Run record
+`build/bringup/pro112-rtl8822bu-desktop-mac-trace/run.json` binds the
+workspace, recovery image and pending one-shot boot.
+
+Native session `session-00066171315356a4-00` stopped before the DHCP
+Request. SrvrOS verified M3 and saw successful USB OUT and radio ACKs for
+M4 and the first encrypted Discover, 667 µs apart. Both target ASUS taps
+covered the attempt with zero recorder drops and captured no DHCP traffic.
+The AP logged successful authentication and association. Its single
+associated station sample showed `authorized=0`, `decrypt_ok=0` and
+`decrypt_fail=1`. The reports do not establish whether the AP accepted M4
+or which received frame produced the decrypt failure.
+
+Native receive saw two AP DTIMs in the Offer window, one advertising
+buffered group traffic. One authenticated group frame failed Ethernet
+decapsulation. There is no matching DHCP Offer in either tap or SrvrOS.
+No Request was sent, so the Request-triggered MAC and DMA snapshots were
+not taken. This leaves the previous intermittent ACK loss unresolved.
+
+SrvrOS erased keys and retired all 88 USB receives cleanly, with four
+32 KiB receives queued at each observed TX checkpoint. All three hub
+adapters enumerated, all 780 preexisting workspace files were preserved,
+and the exit snapshot, startup journal and Ubuntu recovery checks passed.
+The SrvrOS and ASUS logs are archived under `evidence-66207d413ac4f715`.
+
+The next cold comparison starts at `01d3115f2`. Main was inspected at
+`fdfbf169d`; the fixture keeps integration baseline `50f1978a` and the
+same Netgear, hub, workspace and recovery. Scope is a bounded 120 ms
+desktop receive window between local M4 completion and DHCP, native tests
+of that transition, and denser target-only AP station observations. Count
+peer M3-shaped EAPOL frames without changing the handshake or keys, keep
+four 32 KiB receives, and retain the Request-to-ACK trace when DHCP starts.
+
+Release `cc8659085728f408` from `1e36cb75e` is installed with recovery
+`74da74e0b57afbb8` preserved. The native fixture modeled an AP authorization
+delay and a repeated M3. Both desktop connections reached HTTP with four
+receives queued at Discover and one key install per connection. The
+no-Offer and late-ACK cases retired safely. The exact GPT and all four
+journal rehearsals passed, and physical preflight verified the journal
+binding and 784 existing workspace files.
+
+The target AP sampler brackets each station query on the same router
+clock as the packet taps. The Linux control observed authorization 11.8 ms
+before the matching Discover appeared on the wireless tap and completed
+DHCP, DNS and HTTP 200. The trial pairs this evidence with the native
+post-M4 receive window and existing DHCP MAC and DMA receipts. Run record
+`build/bringup/pro112-rtl8822bu-desktop-m4-settle/run.json` binds the
+one-shot boot, workspace and recovery image.
+
+Native session `session-000661719e94c099-00` saved one driver Connect
+attempt. The active receive window lasted 122.5 ms at four queued receives
+and recorded no repeat M3 candidates. The AP station query reported
+authorization 95.9 ms before the matching Discover appeared on the wireless
+tap. Both ASUS taps covered Connect with zero drops and captured Discover,
+Offer, Request and broadcast ACK. The station reported two successful
+decrypts and zero failures in its next associated sample.
+
+SrvrOS accepted the ACK 202.6 ms after Request submission. The request and
+verdict snapshots each restored the MAC selector and read all three DMA
+registers. The bracket saw 38 additional CCK good frames, no new RX-full
+drops, and six USB receives. The ACK window included two DTIMs advertising
+group traffic and one authenticated group frame delivered to DHCP.
+
+The desktop bootstrap stopped during DNS setup after the lease. Both
+ASUS captures contained no target ARP, DNS or HTTP packets. The saved
+SrvrOS log does not establish whether route setup, ARP submission or radio
+delivery failed. The provider published no ready connection and the saved
+evidence has no second driver attempt. The operator reported an error
+when pressing Connect again. Two-cycle acceptance and intermittent DHCP
+reliability remain open.
+
+The driver drained and erased keys, retired all 93 receives and verified
+the exit snapshot and startup journal. All three hub adapters enumerated,
+all 784 preexisting workspace files survived and Ubuntu recovery passed.
+The paired logs are archived under `evidence-cc8659085728f408`.
+
+The next trial starts at `218d1fe72` with main inspected at `fdfbf169d` and
+integration baseline `50f1978a`. Scope covers bounded DNS/ARP observation,
+Netgear transport receipts, retry admission after verified original-scope
+cleanup, and the System Wi-Fi control. Keep the same AP capture, 120 ms M4
+window, hub, all four 32 KiB receives, workspace and recovery. No open PR
+covers this Netgear desktop path.
+
+Release `268abf23a9ff251d` from `ac904f136` is installed with recovery
+`74da74e0b57afbb8` preserved. The paired `SrvrApps` revision `24be236`
+puts the retry checklist in Help. The DNS receipt records next-hop
+selection, ARP cache or queue admission, poll counts, and resolver outcome.
+Netgear reports ARP and DNS queue, USB completion, radio status and receive
+counts beside the same target-only ASUS taps.
+
+A modeled ARP timeout after DHCP completed native transport drain, closed
+the original stack scope, erased keys and rearmed Connect with a new
+generation. The fixture refused the old Connect request and then passed
+two fresh desktop connections through HTTP and Disconnect. An injected
+USB transmit stall kept Connect disabled and retired the device safely.
+Native IP and passive Netgear, USB lifecycle, CCMP, System, Wi-Fi service
+and bounded-network tests passed. The exact GPT and four journal rehearsals
+passed, with 788 existing workspace files verified at physical preflight.
+The Linux control reached HTTP 200 and verified both ASUS taps. Run record
+`build/bringup/pro112-rtl8822bu-desktop-dns-retry/run.json` binds the
+one-shot boot and capture.
+
+Native session `session-0006617215d9ac74-00` recorded three Connect
+attempts. Both ASUS taps covered all three and show successful DHCP
+exchanges with zero recorder drops. The AP was observed authorized before
+Discover on each attempt. Four 32 KiB receives were pending at all observed
+station transmit checkpoints.
+
+The first attempt accepted its lease and sent one ARP request. USB OUT and
+the Netgear radio report both acknowledged it, but neither ASUS tap saw
+the ARP request and SrvrOS received no reply. The ARP resolver reached its
+10,000-poll limit before sending DNS. Verified cleanup made Connect
+available with generation 2. This retry completed ARP, DNS, TCP setup,
+and HTTP 200, started the desktop worker, and disconnected cleanly.
+
+Generation 3 accepted DHCP and completed ARP and DNS. SrvrOS queued and
+completed USB OUT for one TCP port 80 packet, the opening SYN. Neither
+ASUS tap saw a matching port 80 packet in that attempt and the desktop
+trace has no SYN radio result. The first 12,571 polls covered DHCP, ARP
+and DNS. The remaining 40,000 match the HTTP bootstrap's poll ceiling,
+which the current guard classifies as a terminal failure. The driver
+drained, paused and erased keys, but did not enable another Connect.
+
+One desktop Connect and Disconnect cycle passed. All 440 USB receives
+retired across six ring wraps, the exit snapshot and startup journal were
+verified, and Ubuntu recovery passed. All three adapters enumerated and
+all 788 preexisting workspace files survived. Both logs are archived under
+`evidence-268abf23a9ff251d`.
+
+The next trial starts at `6fc69f02b` with main inspected at `fdfbf169d`.
+It covers the Netgear desktop TCP SYN receipt, the bounded TCP bootstrap
+deadline, and retry after verified cleanup. It uses the existing System
+checklist, the same target-only ASUS captures, and four 32 KiB receives
+with all three adapters on the hub.
+
+Release `81cd01210d92001c` from `45e5c6cd7` records the first TCP SYN's
+USB completion and generation-tagged radio receipt, with separate SYN and
+HTTP response poll counts. The router collector pairs each trace with any
+SYN and SYN-ACK seen on the ASUS wireless and LAN taps for that association.
+A local TCP poll timeout can rearm Connect after verified cleanup. The
+native-path fixture passed one full cycle, a timed-out second Connect,
+and a fresh third Connect that reached HTTP and disconnected. It tested
+both missing SYN-ACK and missing HTTP response, with a completed TCP reset
+in the latter case. Injected SYN and reset USB failures both refused
+rearm and retired safely.
+
+Native USB/IP and bounded network regressions, 304 staging tests, four
+exact journal rehearsals, and the exact GPT workspace reboot passed. The
+Linux control reached HTTP 200 and verified both target-only ASUS taps.
+The candidate is installed with recovery `74da74e0b57afbb8` and a fresh
+independent journal. The one-shot record and paired collectors are under
+`build/bringup/pro112-rtl8822bu-desktop-tcp-retry`. Physical acceptance
+depends on the next Demers2.4 desktop run.
+
+#### Netgear desktop return and lifecycle audit
+
+Release `81cd01210d92001c` returned in `session-0006617263192cd9-00`.
+System queued both Connects. The adapter joined and both ASUS taps recorded
+the matching Discover and Offer for each generation. Both Requests completed
+USB OUT at a receive depth of four and produced a firmware CCX ACK. Neither
+tap saw either Request or an ACK for those transactions. Each DHCP attempt
+ended at 20,000 polls in 272–274 ms. Both failures drained, paused, erased
+keys and rearmed the next generation. Neither attempt reached TCP, so this
+run provides no physical SYN receipt. The last three-attempt run remains
+separate evidence of an intermittent failure farther up the same path.
+
+The exit snapshot, startup journal and both ASUS captures are archived in
+`evidence-81cd01210d92001c`. All three adapters enumerated and all 792
+preexisting workspace files survived. The desktop-cycle check failed with
+zero completed connections. The collector's receive check also reported
+false because the pre-firmware queue line had rolled out of `exit.log`.
+The same session's `session-b.log` retains four 32 KiB posts and the ring
+base. Replaying the cursor verifier with that base confirms 185 of 185
+receives completed over two laps and the stopped cursor matches the final
+ordinal. Fix same-session log selection before using that collector for
+another acceptance decision.
+
+The audit inspected main at `fdfbf169d` and the trial branch at `5b47696ab`.
+System's Wi-Fi tab submits an owner, generation and row to a cached service.
+The separate Settings app has no Wi-Fi workflow. A retry increments the
+generation, which clears the UI row selection and hides the reason behind
+the same Disconnected label as user-initiated Leave. Refresh reads the
+snapshot. Controlled providers publish a single fixed row and refuse scan
+refresh. Adapter presence, driver binding, WPA and usable IP appear on
+different surfaces with different lifetimes.
+
+The Netgear desktop runner is a special boot profile. It defers normal
+network startup and requires DHCP, DNS for `example.com`, a TCP/HTTP answer
+and a worker handoff before publishing Connected. The RTL8188CUS and Edimax
+desktop runners start a worker after DHCP and check gateway/DNS separately.
+The existing one-shot network registry seals on selection and keeps
+retired entries. The stack's bounded connection scope binds the original
+provider, MAC and epoch. A second adapter cannot take ownership through a
+UI selection alone. xHCI quarantines a hub leaf and its descendants on a
+port change. Edimax has a specialized root-port replacement workflow.
+The Netgear and RTL8188CUS hub paths have no equivalent replacement
+lifecycle for an ordinary desktop.
+
+Plan the work in reviewable steps.
+
+1. Make the existing failure reproducible in the native-path fixture.
+   Inject USB completion and a successful radio receipt independently of
+   AP delivery. Replay both saved generations, add a delayed and missing
+   DHCP ACK case, and match each result by adapter instance, attempt and
+   transaction. Combine validated snapshots from the same run for receive
+   retirement. On real hardware the next discriminator is the protected
+   frame between firmware CCX success and the AP's decoded interface.
+   Use a same-topology Linux control and compare the Request with the
+   preceding Discover and a passing Request. Use the existing taps to
+   prove ingress where possible. A radio ACK alone cannot resolve an AP
+   decrypt/replay, receive filtering, or forwarding question.
+2. Agree on a shared link and IP state contract. Report USB presence,
+   driver binding, WPA association, IP configuration and reachability as
+   separate facts. Keep external DNS and HTTP in diagnostics and make
+   Connect success depend on WPA and a usable local configuration. Use
+   elapsed deadlines and a bounded same-transaction DHCP Request retransmit
+   after verified transport progress. Keep poll limits as safety ceilings.
+   Publish the failed stage and retry eligibility after proven cleanup so
+   System can show it and preserve selection for the same verified network.
+3. Establish runtime ownership before adding adapter switching. In order,
+   stop submissions, invalidate commands, drain or prove retirement of
+   callbacks and DMA, erase keys, deconfigure IP and release the provider.
+   Keep unproven ownership quarantined. Give reattached devices new
+   instance IDs and reject late completions and commands for the old one.
+   Validate same-adapter reconnect first, then Netgear hub-leaf reattach,
+   then switching among adapters with a single active default route.
+4. Qualify active USB storage, busy sockets, duplicate Connect, AP loss,
+   removal during WPA/DHCP/online, and controller faults through the
+   actual driver and service paths. Preserve the four 32 KiB receives and
+   all three hub adapters. Repeat same-boot Connect/Disconnect with local
+   data transfer before cold acceptance. Use Edimax, RTL8188CUS and USB
+   Ethernet as regression controls. Retain paired ASUS and SrvrOS logs for
+   each native failure and success.
+
+The next implementation checkpoint is the AP-delivery fault fixture,
+same-session collector replay, and a written association/IP/retry contract.
+No new hardware trial is armed.
+
+This checkpoint starts at `469f966d5` with main inspected at `fdfbf169d`.
+It touches the Netgear native-path fixtures, the trial collector's receive
+retirement proof, and the Wi-Fi lifecycle contract. It uses the saved SrvrOS
+and ASUS captures for replay. It does not change driver behavior or arm a trial.
+
+The native driver fixtures now distinguish the USB completion, firmware radio
+ACK, AP delivery, and server ACK. Two consecutive missing Requests and two
+consecutive missing server ACKs each rearmed the next generation, refused the
+stale command, and recovered into working DHCP, DNS and HTTP with orderly
+Disconnect in the same boot. Delayed valid ACKs succeeded inside the wait
+window. The existing post-deadline ACK case kept the lease uninstalled.
+These are native-path tests with modeled USB and AP, with no new RF acceptance.
+
+The tracked trial collector now reports receive retirement from the matched
+session's rolling queue setup and verified exit cursor. Replaying
+`81cd01210d92001c` verifies 185/185 receives retired, and re-pairing the two
+saved DHCP transactions reproduces the absent Requests and ACKs on both ASUS
+taps. The archived desktop connection verdict remains failed. The proposed
+[desktop Wi-Fi lifecycle contract](../wifi-connection-lifecycle.md) defines
+the next work. Implement the DHCP timing/retry change and separate usable
+local IP from DNS/HTTP diagnostics before another physical candidate.
+
+The implementation starts at `2a6ec05e1` with main inspected at `fdfbf169d`.
+Scope is the opt-in Netgear desktop DHCP Request retry, local-IP worker
+handoff, native-path tests and the in-guest checklist. Preserve the legacy
+bounded DHCP diagnostic policies, four 32 KiB receives and recovery.
+
+Release `f94e74fb0021e3f6` from `27ecfd8c7` is qualified and archived.
+Netgear permits one same-transaction Request retransmit after 250 ms and
+verified original USB completion. The driver uses a fresh protected frame
+and a separate tagged radio receipt. The desktop reports Connected after
+DHCP and resident worker handoff. Help at SrvrApps `97a0f5c` walks through
+local Ping, DNS Lookup, and the separate HTTP command.
+
+The native-path fixture recovered after a dropped first Request, suppressed
+a queued retry when the first ACK arrived, and stopped on a matching NAK.
+A failed USB OUT refused retry. Delayed and late ACK cases, two consecutive
+delivery failures with same-boot recovery, and working local ICMP and UDP
+after DNS and TCP diagnostic timeouts passed. The tests exercised four
+32 KiB receives and clean Disconnect. Standalone Netgear, bounded network,
+USB lifecycle, CCMP, System, trial collector, staging, four exact journal
+modes and the exact GPT workspace rehearsal passed.
+
+The qualified payload and receipts are in the private recovery archive.
+The local recipe is `build/bringup/pro112-rtl8822bu-desktop-lease-retry`.
+Release `f94e74fb0021e3f6` is installed with a fresh bound startup journal,
+and `74da74e0b57afbb8` remains the verified recovery. Ubuntu is still the
+firmware and GRUB default. The EFI copy of inactive `268abf23a9ff251d`
+was reclaimed after its archived payload and evidence were verified.
+The refreshed workspace baseline inventories 796 existing files. The
+same-topology Linux control reached HTTP 200 and verified both ASUS taps,
+the station sampler and the association log. The local `run.json` records
+installation, capture readiness and one-shot shutdown state. Physical
+validation will match any Request retransmit on the two ASUS taps and
+check local traffic separately from Internet diagnostics.
+
+The cold run returned in `session-0006617337d3d667-00`. Both Netgear
+Connect and Disconnect cycles completed in the same boot. The network
+worker started after both leases, Network Utility exited successfully
+after a gateway ping on each connection, and both disconnects drained,
+paused TX and erased the keys. The workspace saved the Text check file
+and preserved all 796 prior files. DNS and HTTP were not exercised in
+this physical run.
+
+Generation 1 submitted its first DHCP Request 86.434 ms after Discover
+and the same-XID retransmit at 337.035 ms. Both USB completions and both
+radio reports succeeded at a depth of four receives. The ASUS wireless
+and LAN taps each saw a single Request, at 337.030 ms and 337.041 ms
+after Discover respectively, followed by a DHCP ACK within 1.7 ms.
+That timing matches the retransmit. SrvrOS accepted the ACK and
+connected. Generation 2 succeeded on its first Request. Both taps
+covered both transactions with zero recorder drops.
+
+The end of the first attempt and the second attempt were present in
+`exit.log`, while the first DHCP and worker receipts survived in the
+rolling snapshots. Replay verified the overlapping byte ranges and
+recovered both attempts. The driver reported a verified stop with
+1,046 of 1,046 receives retired over 16 ring laps. The independent
+startup queue record aged out of every saved snapshot, so the full
+queue-to-stop correlator remains incomplete. The exit snapshot,
+startup journal, matched capture, and replay are archived under
+`evidence-f94e74fb0021e3f6`. The read-only workspace check and Ubuntu
+recovery check passed.
+
+The repeat cold trial starts at `7bb12717d` with main inspected at
+`fdfbf169d`. Scope is retaining the original Netgear receive-ring setup
+with the exit receipts, updating the collector, and repeating both
+Demers2.4 desktop cycles. The in-guest checks include local Ping, DNS,
+and HTTP as separate results. Reattach and provider switching follow
+physical validation of this session.
+
+Release `4be3afc0ea71f213` from `7e2aca17e` is installed. The driver
+captures its initial bulk-IN queue and cursor before firmware startup and
+writes the same fields next to the stop receipt. Native-path replay removed
+the early line from a 64 KiB tail and verified the exit receipt against the
+independent stop cursor. It also rejected an invalid retained queue. The
+return collector joins overlapping workspace snapshots by byte range to
+recover each connection's stage receipts.
+
+The native desktop, standalone, USB, bounded network, System and CCMP tests
+passed. Four journal rehearsals and the exact GPT workspace boot and
+recovery rehearsal passed. Recovery `74da74e0b57afbb8` and Ubuntu's boot
+default were verified. EFI space was reclaimed from the archived inactive
+`81cd01210d92001c` payload. The Linux control reached HTTP 200 and confirmed
+both ASUS taps. The repeat run tracks 801 preexisting workspace files and
+records its one-shot state in
+`build/bringup/pro112-rtl8822bu-desktop-retained-ring/run.json`.
+
+The repeat cold run returned in `session-00066173df6fb0d8-00`. Both
+generations received a DHCP lease, started the network worker, and
+passed gateway Ping. Generation 1 completed an explicit Disconnect.
+Generation 2 drained, paused TX and erased keys during Exit desktop,
+with no second Disconnect command in the UI trace. The two-cycle
+check remains incomplete for this run. DNS and HTTP have no captured
+traffic. The workspace saved `desktop-check.txt`, preserved all 801
+prior files, and passed the read-only filesystem check.
+
+The first lease again recovered after one same-XID retry. Each ASUS
+tap recorded a single Request and matching ACK with zero recorder
+drops. The Request IPv4 identification advanced by two from Discover,
+matching the third USB submission. The second lease used the first
+Request, identified by a delta of one and USB ordinal two. USB OUT
+and firmware radio reports succeeded for the original and retry
+at four 32 KiB receives.
+
+The retained startup record in `exit.log` independently matched the
+stopped receive cursor after 15 laps. xHCI had posted 971 receives,
+completed 967 and stopped with the four remaining descriptors still
+queued. The verified exit, startup journal and both ASUS captures are
+archived under `evidence-4be3afc0ea71f213`. Ubuntu booted with the
+normal default and recovery verified. The next hardware work still
+needs a full second Disconnect plus explicit DNS and HTTP evidence.
+
+The next Netgear scope starts at `823a467f5` with main inspected at
+`fdfbf169d`. An unattended diagnostic will exercise two Connect and explicit
+Disconnect cycles through the same Wi-Fi service as System, recording gateway
+ping, standalone DNS and HTTP results for each cycle. Scope is the local
+trial image, userspace diagnostic and native owner validation. It depends on
+the preserved Demers2.4 station profile, four 32 KiB receive requests and the
+existing journal and workspace return path. Reattach remains a separate trial.
+
+Release `36048c34054b7851` from `390d479a5` is installed for the unattended
+cold trial. The v8 profile uses System's ordinary Wi-Fi service and native
+Netgear owner. It records DHCP, gateway ping, DNS, HTTP status, TCP retirement
+and explicit Disconnect by generation. Both modeled-radio native cycles
+received HTTP 200. An injected DNS failure in one cycle and a TCP failure in
+the other were distinguished and both cycles still disconnected cleanly.
+The native receive-ring, DHCP retry, and saved-receipt replays passed.
+
+The exact-image GPT workspace and four independent journal rehearsals passed.
+The Linux control on the same Netgear reached HTTP 200 and confirmed both
+ASUS packet taps. Recovery `74da74e0b57afbb8` and Ubuntu's default were
+verified. The archived inactive `f94e74fb0021e3f6` EFI duplicate was reclaimed
+for space. This trial's 806-file workspace baseline and one-shot state are
+in `build/bringup/pro112-rtl8822bu-desktop-automated/run.json`.
+
+The physical Nov 29 cold run passed in `session-00066174a2b2d35a-00`.
+Both Demers2.4 generations completed WPA2, DHCP, gateway ping, DNS,
+HTTP 200 with response data, TCP retirement and explicit Disconnect.
+Both ASUS taps recorded one matching Discover, Offer, Request and ACK per
+generation. The first Request succeeded both times. The taps also matched
+one successful DNS query/reply and one HTTP 200 exchange per generation,
+with zero capture drops. All three adapters stayed on the hub.
+
+The initial four 32 KiB receives matched the verified stop cursor after
+two ring laps, with 145 posts, 142 completions and three outstanding at the
+stop. The framed exit snapshot and independent journal were saved. The
+journal reached phase 7 after unmount and recorded the automatic return to
+Ubuntu. Ubuntu's default and recovery were verified, exFAT was clean, and
+all 806 prior workspace files were preserved. The native logs, router
+captures and replay are archived under `evidence-36048c34054b7851`.
+The next physical check is same-boot Netgear reattach through the hub.
+
+The Netgear reattach trial starts at `449d11cad`, with main inspected at
+`e2a0b4a8a`. Scope is an orderly Disconnect followed by removal and insertion
+of the Netgear in the same Genesys hub port, fresh identity and firmware
+startup, then Demers2.4 data transfer and Disconnect. The RTL8822BU owner
+must retire the old endpoint and provider before admitting the replacement.
+The Help checklist covers the attended steps. The existing root-port Edimax
+path and the other hub ports remain independent. Native-path modeling and
+the exact-image workspace and journal checks precede installation.
+
+Release `20715b9f0d61ec6c` from `0a3bf96d0` is installed. The initial
+Disconnect stops all Netgear endpoints and parks the network facade before
+showing Disconnected. The hub-port observer disables the old slot after
+proving removal, then uses a fresh record and DMA after reinsertion.
+The native-path fixture reused the numerical slot, proved the fresh driver
+binding, and passed gateway ping, DNS, HTTP 200 with a response body and
+explicit Disconnect. It also refused a different USB identity and exited
+cleanly while waiting for reinsert. Help opens the complete untimed checklist.
+
+The exact-image workspace and four journal rehearsals passed. The Linux
+control reached HTTP 200 and verified both router taps. Ubuntu's default
+and recovery `74da74e0b57afbb8` were verified. The archived inactive
+`4be3afc0ea71f213` EFI duplicate was reclaimed for space. The protected
+installed image, 808-file baseline and one-shot state are recorded in
+`build/bringup/pro112-rtl8822bu-hub-replug/run.json`.
+
+The Nov 29 physical run passed same-boot Netgear reattach and local data
+transfer in `session-00066176362a2b02-00`. After the first Disconnect,
+System showed an empty Wi-Fi list. xHCI disabled slot 4 and identified the
+Netgear in slot 12 on the same hub port 4. Fresh firmware loaded, System
+published Demers2.4 again, and generation 2 completed WPA2, DHCP, gateway
+ping and explicit Disconnect. Both ASUS taps captured the replacement's
+first DHCP Request and matching ACK with zero drops. Neither the kernel
+nor the router captures recorded DNS or HTTP traffic after reinsertion,
+so those checklist checks remain unverified.
+
+Both receive queues retired with verified cursors. The exit snapshot and
+independent journal were saved, the workspace was cleanly unmounted,
+Ubuntu booted normally, and all 808 prior workspace files were preserved.
+The archived recipe verifier checked all three reattach phases directly
+in the framed exit snapshot. The generic replay recognized the snapshot
+but accepts only bare log tags and filenames as expected receipts.
+The results and router captures are in `evidence-20715b9f0d61ec6c`.
+
+The next trial starts at `0137f2518` with main inspected at `8ae4d0f16`.
+Scope is the Netgear hub reattach profile, its Help topic and saved-result
+verifier. Reuse the bounded userspace connectivity probe on the replacement
+connection after physical reinsertion. Record DNS and HTTP separately before
+automatically disconnecting. Native owner tests and exact-image workspace and
+journal checks precede installation.
+
+Release `b28b0a3623080f55` from `34015b25b` is installed. Help guides
+the physical reinsert and Connect, then the replacement owner starts the
+userspace probe after WPA2 and DHCP. It saves independent gateway ping, DNS,
+HTTP status and TCP retirement receipts before automatic Disconnect.
+The native-path fixture verified HTTP 200, isolated DNS and HTTP failures,
+and safe Disconnect when a user request was already queued. The collector
+replay distinguished all four cases. The exact-image GPT workspace and
+four journal rehearsals passed, as did the same-adapter Linux router control.
+
+Ubuntu's default and recovery `74da74e0b57afbb8` were verified. The
+archived inactive `36048c34054b7851` EFI duplicate was reclaimed for space.
+The installed release, 812-file workspace baseline and one-shot state are
+recorded in `build/bringup/pro112-rtl8822bu-hub-replug-check/run.json`.
+
+The physical run passed in `session-00066176954b4c92-00`. With the three
+adapters on the hub, xHCI retired old slot 4 and loaded fresh Netgear
+firmware in slot 12 on the same hub port 4. The replacement completed
+WPA2, DHCP and gateway ping. The automatic probe resolved `example.com`,
+received HTTP 200 with response data, and waited for TCP retirement before
+the automatic Disconnect. Both ASUS taps independently matched the DNS
+query/reply and HTTP request/200 response after the replacement DHCP ACK.
+Both leases succeeded on the first Request, with zero capture drops.
+
+Both receive queues retired with verified cursors. The exit log and
+independent journal saved automatically, the workspace unmounted cleanly,
+and the laptop returned to Ubuntu. All 812 pre-existing workspace files
+were preserved. The exact session, replay and router captures are archived
+under `evidence-b28b0a3623080f55`.
+
+The three-adapter regression starts at `cd5c5be01` and integrates main
+`fc8410da9`, including its pinned applications and ports. Scope is the
+merge conflicts in shared boot, desktop, network and xHCI code, followed by
+one matched kernel and base userspace build. Qualify the Edimax Demers5
+connected hub profile, the RTL8188CUS Demers2.4 desktop profile, and the
+Netgear Demers2.4 hub reattach profile as separate boots from that build.
+Each run keeps all three adapters on the hub, adds or retains an HTTP check,
+and saves its results and cleanup automatically. Native and exact-image
+tests gate hardware installation. Cross-adapter switching is deferred.
+
+#### RTL8188CUS identity checkpoint
+
+The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
+1 of this Genesys hub. Keep the Edimax and Netgear adapters in ports 2 and
+4 respectively. The device branch starts at native Edimax acceptance
+`7d7a9c02`. Fetched main `87503968` adds unrelated userspace work. The scope
+is xHCI EP0, capture dispatch and its journaled boot recipe.
+
+Ubuntu read `SYS_CFG=0x04400737`, `9346CR=0x20` and `MCUFWDL=0xc6` using
+device-recipient vendor IN request 5 while the Linux driver was live.
+The firmware status is a warm reference. Native cold values can differ.
+Ubuntu's scan cache on this adapter lists Demers2.4 on channel 10 with WPA2.
+The [Linux CU identity routine](https://github.com/torvalds/linux/blob/v6.17/drivers/net/wireless/realtek/rtlwifi/rtl8192cu/mac.c)
+uses SYS_CFG to report the silicon family. SrvrOS checks the hub port and
+matches the complete configuration descriptor before the standard USB
+configuration request and the three bounded register reads. This image
+does not upload firmware, enable RF, publish a network provider or use an
+AP credential. It saves the probe receipt in phase 2 of the independent
+journal and in the workspace logs, then returns to Ubuntu. Discovery,
+WPA and traffic on Demers2.4 remain future checkpoints.
+
+Source `b9ce14a6` passed the production xHCI path in a three-adapter hub
+fixture, including exact EP0 setup and completions, sibling isolation and
+ten refusal cases. The existing routed Edimax traffic and retirement test
+also passed. Exact VM image `8dfdc1b4ff15b4e1` passed GPT workspace fallback
+and all four independent-journal scenarios with the Realtek absent. A
+physical run requires a newly bound, empty internal journal and its own
+qualification and run record. No boot was armed for this implementation.
+
+The cold hardware image `571544c294dead1f` carries the identical runtime
+with a fresh bound journal. The exact image passed the GPT workspace and
+four journal/recovery VM rehearsals. Installation verified Ubuntu as the
+default, recovery `74da74e0b57afbb8`, and a clean direct USB workspace
+with 568 existing files. All three adapters stay in their original hub
+ports during the cold reset and unattended capture. The local
+`pro112-rtl8188cu-cold/run.json` owns one-shot state and return collection.
+
+Native session `session-000660f5908db8c5-00` identified the RTL8188CUS on hub
+port 1 with the Edimax and Netgear still enumerated on the same hub. The
+cold values were `SYS_CFG=0x04400735`, `9346CR=0x20` and `MCUFWDL=0x05`.
+The identity receipt survived in both `exit.log` and internal journal phase
+2. All seven checkpoints verified, SrvrOS unmounted the USB workspace and
+returned to Ubuntu through GRUB, and all 568 pre-existing workspace files
+matched. The exact image and evidence are under `evidence-571544c294dead1f`.
+This accepts cold USB identity and boot-state capture. Firmware startup,
+RF, Demers2.4 discovery and connectivity are still untested on SrvrOS.
+
+#### RTL8188CUS firmware startup
+
+Continue from cold identity acceptance `a5df7343` with all three adapters on
+the Genesys hub. Fetched main is `87503968`. The separate v2 trial scopes
+register writes to the identified port 1 Realtek and its digital power and
+MCU download controls. It verifies the RF and transmit gates are off before
+release and after readiness. No PHY tables, bulk endpoints, network provider,
+or credentials are used.
+
+The installed Ubuntu TSMC image matches linux-firmware at tag `20250917`.
+The v2 package pins the firmware and license. The MCU receives the 16,094-byte
+body as four pages of exact vendor control writes. The driver clears the
+cold checksum report, requires a fresh checksum, disables download, then
+checks the MCU ready and RAM-selected bits after the 8051 reset.
+The sequence uses the digital portion of the
+[RTL8192CU power-on reference](https://github.com/torvalds/linux/blob/v6.17/drivers/net/wireless/realtek/rtl8xxxu/8192c.c)
+and the [rtl8xxxu firmware reference](https://github.com/torvalds/linux/blob/v6.17/drivers/net/wireless/realtek/rtl8xxxu/core.c).
+The internal journal retains identity before writes and the firmware result
+on return. The trial is unattended and saves the USB exit snapshot when
+the workspace is admitted.
+
+Source `1fb9bdfc` passed the production EP0 path with the pinned image on
+modeled hardware, including 126 writes across four pages, a fresh checksum,
+MCU readiness, sibling isolation and nine fault cases. The existing routed
+Edimax DHCP, ping, DNS, UDP and retirement regression passed. Exact VM image
+`6b453db0a6222378` passed all four journal and recovery cases plus the GPT
+workspace save. The Realtek was absent from the VM. Native firmware readiness
+is pending. A physical run needs a fresh bound journal and run record.
+
+The cold firmware image `fb60c770af22c79b` carries the same kernel and
+pinned firmware with a fresh bound journal. It passed the exact GPT and
+all four journal VM checks. Installation verified Ubuntu as the default,
+recovery `74da74e0b57afbb8`, and a clean direct USB workspace with 570
+pre-existing files. Keep the Realtek, Edimax, and Netgear in hub ports 1,
+2, and 4 while cold-resetting the hub. The unattended trial saves the
+firmware receipt before automatic return. The local
+`pro112-rtl8188cu-firmware-cold/run.json` owns boot state and collection.
+
+Native session `session-000660f64fb55444-00` confirmed the Realtek identity
+and all three hub routes. The digital power, parked RF/TX and CPU-enable
+checks completed. Download arming failed before any firmware bytes were
+sent, with `MCUFWDL` reported as `0x05`. The result does not distinguish
+the two register updates from the final arm readback. Cleanup verified
+download disabled and EP0 was not quarantined. Both `exit.log` and the
+internal journal captured the refusal. All seven checkpoints and all 570
+pre-existing workspace files verified, and SrvrOS returned to Ubuntu.
+The exact failed image and receipts are under `evidence-fb60c770af22c79b`.
+Firmware startup remains unaccepted. The next diagnostic should capture
+each arm transaction and compare its status transition with Linux.
+
+#### RTL8188CUS download setup comparison
+
+On Ubuntu kernel `7.0.0-43-generic`, rebinding only the idle `rtl8192cu`
+interface kept the hub powered, its three device addresses intact, and the
+Edimax default route online. The usbmon trace has 3,668 target vendor control
+transfers with zero drops or unmatched completions. Its SHA-256 is
+`41bef0afebb6e1f7bf80ede91a0226452efc5afea4c75e2adf41301232154198`.
+The filtered evidence and `linux-summary.json` are under local
+`build/bringup/pro112-rtl8188cu-arm/`.
+
+Linux read `MCUFWDL=0x00030004`, wrote `0x00030005` as a dword, selected
+page 0 with a byte write at `0x82`, then sent the first 64 bytes. It did
+not require an intervening checksum-clear readback. It sent 16,094 bytes
+in 260 writes, then read `0x00030005`, disabled download with dword
+`0x00030004`, and posted host ready with dword `0x00030006`. Readback
+advanced from `0x00030006` to `0x000300c6` without a separate CPU reset.
+This was a software rebind with a full firmware download, whereas the
+SrvrOS `0x05` refusal was seen after a cold boot.
+
+The correction uses the observed dword, page and transfer sequence. It
+records the enable read, write and readback, each page transaction and
+readback, and download close, checksum and ready milestones. Acceptance
+requires exact completion of all 260 transfers, the checksum report after
+upload, download disabled and a new MCU-ready/RAM-selected transition.
+The checksum bit's pre-upload value is logged as an observation. The
+existing exact adapter identity, live hub route and RF/TX gates stay in place.
+
+Source `e4988fdb` passed the native xHCI fixture with the real pinned image
+and the observed `0x05` arm readback, all 260 writes, the ready transition
+and eleven fault cases. It also passed the xHCI lifecycle suite. Exact VM
+image `b31e8ee110905979` passed four journal/recovery checks and the GPT
+workspace save with the dongle absent. Linux capture and summary are also
+preserved in `reference-rtl8188cu-linux-rebind-41bef0af` under the recovery
+archive. Hardware acceptance remains pending, with Ubuntu unarmed.
+
+The cold follow-up uses `f2f26465b6103e42`, the same corrected runtime and
+pinned firmware with a newly bound journal. It passed the GPT save and four
+exact-image journal/recovery VM checks. Installation verified Ubuntu as
+the default, recovery `74da74e0b57afbb8`, and the clean direct USB workspace
+with 572 pre-existing files. All three dongles stay in their hub ports while
+the powered-off hub is cold-reset. The unattended capture records the setup
+steps and result before returning. The local `pro112-rtl8188cu-arm-cold/run.json`
+owns one-shot state and return collection.
+
+Native session `session-000660f79474d5cd-00` accepted RTL8188CUS firmware
+startup with all three dongles on the same hub. The enable readback kept
+`MCUFWDL=0x05`. All four page selectors read back correctly, and the full
+16,094-byte upload completed. Download closed at `0x00030004`, the host
+wrote `0x00030006`, and the MCU reported ready at `0x000300c6` with the
+RF/TX gates parked. All 19 setup receipts are in both `exit.log` and the
+independent journal. SrvrOS saved all seven journal phases, unmounted
+the workspace and returned to Ubuntu automatically. All 572 pre-existing
+files matched. The exact image and logs are under `evidence-f2f26465b6103e42`.
+The next milestone is radio initialization and passive Demers2.4 discovery.
+
+#### RTL8188CUS passive discovery
+
+Start from firmware acceptance `1b4b83d0`; fetched main is `87503968`. This
+trial extends only the routed RTL8188CUS profile on hub port 1. The Edimax
+and Netgear remain on ports 2 and 4. The scope covers the xHCI bulk IN
+endpoint and stop proof, measured board initialization, and the existing
+beacon parser after stripping the Realtek USB descriptor.
+
+Ubuntu's scan cache on the Realtek shows Demers2.4 at 2457 MHz (channel 10)
+with WPA2. The Linux control capture after a Realtek-only interface rebind
+contains 3,659 correlated target transfers, no dropped events and no pending
+target transfers. Its SHA-256 is
+`5f9db83576eddf05e3c2e3ec3fa127bedfaf1fe0f201a357ef0187198aed7904`.
+The RF path is bounded to the measured single-chain board and a
+fixed 20 MHz channel 10 receive window. The v3 image pins the 495 measured
+baseband/RF writes before IQ calibration. Build the data from the local
+`pro112-rtl8188cu-passive/linux-radio.json` with `tools/rtl8188cu_passive.py`.
+The [Linux USB PHY](https://github.com/torvalds/linux/blob/v6.17/drivers/net/wireless/realtek/rtlwifi/rtl8192cu/phy.c)
+and [Linux RX descriptor](https://github.com/torvalds/linux/blob/v6.17/drivers/net/wireless/realtek/rtlwifi/rtl8192cu/trx.h)
+identify the control and receive fields used here.
+
+SrvrOS holds MAC transmit and DMA disabled and keeps every TX queue paused.
+The only radio data endpoint configured is bulk IN `0x81`. Two valid
+channel-10 Demers2.4 beacons, a stopped endpoint and parked RF/RX are required
+for acceptance. The trial saves counters and its outcome in the workspace
+and independent journal. It performs no association or data transfer.
+
+Source `ebe51dcf` passed the production xHCI receive path on a modeled
+three-adapter hub, starting from the accepted firmware-ready state. The
+model covered the exact board profile, channel and RX-only endpoint,
+unrelated, CRC-failed and wrong-channel frames, two target beacons, and
+stop verification. It also exercised profile, channel, silent endpoint and
+stop faults. The firmware, xHCI lifecycle, and both beacon decoder regression
+suites passed. Exact image `8b413096f6defa45` passed the GPT workspace and four
+journal/recovery VM checks with the Realtek absent. The measured capture and
+profile are preserved under `reference-rtl8188cu-radio-5f9db835`.
+
+The cold candidate `6f8f17af22d37166` uses source `5429c30a` and a freshly
+bound internal journal. The native-path host fixture passed again. The
+exact installed image passed the GPT workspace check and all four VM
+save/refusal checks. The preflight found a clean workspace with 574 files
+and verified recovery release `74da74e0b57afbb8` and Ubuntu as the boot
+default. The installed payload, prior firmware trial and recovery all
+verified after freeing space from one independently archived EFI copy.
+There were no overlapping driver or boot/journal changes in the fetched main
+`61111819` since integration baseline `50f1978a`.
+
+Cold session `session-000660f82badc75d-00` enumerated all three hub leaves,
+repeated the Realtek firmware-ready result, applied all 495 settings and
+read back channel 10. **Passive discovery failed.** The four-second receive
+window posted one bulk IN transfer, received zero completions and gave the
+beacon decoder zero frames. The endpoint stopped and the RF/RX parked with
+TX disabled. Ubuntu's scan cache on the same adapter still listed Demers2.4
+on channel 10 after the return.
+
+The workspace and independent journal agree on the result. All seven
+journal phases, the verified `exit.log`, clean unmount, automatic Ubuntu
+return path and preservation of all 574 existing files were recorded.
+The local return record is `build/bringup/pro112-rtl8188cu-passive-cold/run.json`.
+The logs and exact failed payload are preserved in local recovery archive
+`evidence-6f8f17af22d37166`.
+
+Ubuntu's `rtl8192cu` trace on the same adapter and hub contained 3,572
+correlated vendor-control transfers with no drops or pending controls and 442
+successful bulk IN completions. The first USB receive request completed in
+307 us with 322 bytes. The first observed channel-10 dwell had 12 completions,
+starting 10.898 ms after its first tune write completed. This trace uses the
+concurrent Linux scan because the explicit passive request reported busy.
+Only receive transfer metadata was saved for bulk IN. The trace and comparison
+are preserved in `reference-rtl8188cu-rx-3753a4c3`.
+
+Before starting bulk IN, Linux programmed all 256 packet-buffer linked-list
+entries via `0x01e0`, waited for each operation to clear and set the FIFO
+boundary to `0xf9` and RX limit to `0x27ff`. SrvrOS had set the RX limit
+without programming the page links or the FIFO boundary. The updated passive
+recipe programs and checks that layout before enabling RF or opening bulk IN.
+All TX queues stay paused and MAC TX and TX DMA stay disabled. The diagnostic
+records the link count, first completion latency and a distinct `rx-timeout`
+when a quiet window sees no USB completions. Linux uses eight queued 15,360-byte
+receives and a broader filter. The comparison leaves SrvrOS's receive depth,
+buffer size and filter unchanged so the cold test can isolate the buffer
+layout. A fresh native run is needed to confirm the effect.
+
+The kernel build, full xHCI host suite, Realtek firmware and passive
+native-path fixtures, integration lifecycle and both receive decoder suites
+passed. The fixture checks every observed page link, buffer bounds before
+endpoint configuration, refusal on a stuck link operation, and continued
+TX closure. The correction is ready for exact-image qualification.
+
+Cold candidate `52220a9ab4f8f271` uses source `65e845c5`, a fresh bound
+internal journal and the prior image's verified userspace, firmware and
+radio profile. The exact image passed the GPT workspace boot and all four
+journal and recovery VM checks. Preflight verified the clean workspace
+with 576 existing files, all three hub leaves, installed recovery
+`74da74e0b57afbb8`, and Ubuntu as the boot default. A byte-verified archived
+copy of the firmware-only trial was kept off the EFI partition to make room.
+Only regenerable old host-test and VM build outputs were cleared from the
+Ubuntu workspace, reclaiming about 3 GiB.
+The unattended return record is
+`build/bringup/pro112-rtl8188cu-rx-cold/run.json`. Collect the packet-buffer
+receipt and first bulk IN completion timing from both saved log paths.
+Discovery acceptance still requires two validated Demers2.4 beacons on
+channel 10 and verified teardown.
+
+Cold session `session-000660f8d170afe6-00` verified firmware ready, all three
+hub leaves, all 256 packet-buffer links with the FIFO bounds verified, all
+495 radio settings, and channel 10 readback. Passive discovery still failed
+at the first bulk IN transfer. The four-second window posted one request
+and recorded zero completions or frames, then stopped the endpoint and
+parked RF/RX. The USB workspace and independent journal agree on the
+`rx-timeout` receipt. All seven journal phases completed, the 27,918-byte
+`exit.log` verified, Ubuntu returned, and all 576 prior files were
+preserved. The exact payload and results are archived in
+`evidence-52220a9ab4f8f271`. Compare chip-side RX status and the xHCI
+endpoint/dequeue state during the next receive window to determine where
+the first transfer stalls.
+
+The next cold trial adds paired Realtek CR, RCR, RX FIFO pointer, RX packet
+number and RX DMA status reads with xHCI bulk-IN endpoint state, raw dequeue
+and pending TRB pointer. It samples before posting, at the first quarter-
+second if no completion has arrived, and before Stop Endpoint. The
+post-stop controller snapshot adds no USB control request. Phase timestamps
+and completion counts bracket the register reads, since an event may arrive
+during a sample. The live xHCI context is an observation. The stop result
+logs the saved controller cursor. The probe leaves the radio profile,
+filter, one-request receive queue and TX gates unchanged.
+
+The production-path host fixture verifies register and context pairing,
+receive events, pending timeout, and the stop attempt after a fault in a
+pending status read. An unsuccessful USB status read preserves the valid
+prefix and follows the existing endpoint stop and EP0 quarantine rules.
+Real RF behavior requires the cold hardware run.
+
+Cold tracing candidate `fd232be7e62e2b0c` is installed from source
+`470b0738`. The compiled kernel, focused native path, firmware and
+integration lifecycle fixtures passed. The exact-stage GPT boot and four
+journal fallback/recovery checks passed. Recovery release `74da74e0b57afbb8`
+and Ubuntu default verified. The earlier failed passive payload remains
+byte-verified in its recovery archive. The fresh bound journal and the
+clean USB workspace with 578 existing files are recorded in
+`build/bringup/pro112-rtl8188cu-rx-trace/run.json`. Keep all three adapters
+on the hub and the workspace drive connected. Progress, saving and Ubuntu
+return follow the unattended recipe. On return compare chip samples and
+the post-stop dequeue with the posted TRB, timestamps and transfer events.
+
+Cold session `session-000660f969266ceb-00` reproduced `rx-timeout` after
+verified firmware startup, 256 packet-buffer links and channel 10 tuning.
+All five Realtek reads succeeded at each of the three phases. CR stayed
+`0x008a`, RCR `0x00002009`, RX FIFO pointer and RX DMA status zero, and
+RXPKT_NUM `0x00020000` (the Linux register definition labels bit 17 RX DMA
+idle). The endpoint context was running with the first TRB pending and
+zero transfer events through the four-second window. Stop Endpoint moved
+it to Stopped at that same TRB, cycle 1, and generated the only transfer
+event, code 26 with 4,096 bytes of residue. No bytes transferred before
+stop. These observations favor investigating the chip's MAC/RF receive
+setup and filter against the working Linux trace. The samples do not
+establish which chip setting prevented frames from reaching the USB path.
+
+The workspace and independent journal contain the same complete trace.
+The 28,603-byte exit snapshot verified, all seven journal phases completed,
+RF/RX parked, Ubuntu returned, and all 578 existing workspace files were
+preserved. The local archive `evidence-fd232be7e62e2b0c` holds the matching
+payload and evidence.
+
+The working Linux trace `3753a4c3` set CR to `0x02ff` before its
+first bulk completion. SrvrOS's native trace had `0x008a` throughout
+the receive window. The [Realtek register definitions](https://github.com/torvalds/linux/blob/v6.17/drivers/net/wireless/realtek/rtlwifi/rtl8192ce/reg.h)
+identify bit 4 as `PROTOCOL_EN`, separate from the TX, TX DMA,
+RX DMA and scheduling bits. The next comparison adds just bit 4 to the
+receive configuration, so RX must read back CR low byte `0x9a` before
+posting. MAC TX, both TX DMA gates and scheduling must remain off, with
+all TX queues paused. The radio profile, receive filter and USB endpoint
+parameters carry over from the trace trial. Teardown clears the protocol
+bit with the RX gates. The paired snapshots and explicit gate readback
+will show whether this change is sufficient to restart chip-side RX.
+
+Cold candidate `e474b0e82dd86947`, source `fdf033f1`, compiled and passed
+the production xHCI RX fixture, including the corrected fault injection
+for a dropped protocol bit. Firmware and integration lifecycle tests
+also passed. The installed image passed the exact GPT workspace boot and
+four journal/recovery VM cases. Preflight verified all three hub leaves,
+580 existing files on the clean workspace, Ubuntu default and recovery
+`74da74e0b57afbb8`. The earlier payload cleared from the EFI partition
+has a byte-verified copy in its recovery archive. The fresh journal and
+one-shot record are in `build/bringup/pro112-rtl8188cu-rx-protocol/run.json`.
+The unattended trial should log the `0x9a` gate, paired RX samples, beacon
+outcome and teardown before returning to Ubuntu.
+
+Cold session `session-000660f9fbf50da2-00` verified the MAC protocol bit
+at all three receive samples. Compared with the previous cold trial,
+the only chip-register difference in the paired samples was CR
+`0x008a` to `0x009a`. The FIFO pointer and RX DMA status remained zero,
+RXPKT_NUM remained `0x00020000`, and the four-second window again had one
+posted bulk IN transfer and zero completions. The sole xHCI transfer
+event was the stop of that same TRB with all 4,096 bytes outstanding.
+Passive discovery still failed. Compare the receive filter and
+baseband receive enable against the working Linux trace next.
+
+Both saved paths agree. The 28,690-byte exit snapshot verified, all
+seven journal phases completed, RF/RX parked, Ubuntu returned, and
+all 580 prior workspace files were preserved. The exact payload and
+evidence are archived as `evidence-e474b0e82dd86947`.
+
+The Linux reference read RCR `0xf0002a0e` just before the first bulk
+completion and configured management/control/data maps
+`0xffff/0x0000/0xffff`. SrvrOS previously ran with `0x00002009` and
+`0x0100/0x0000/0x0000`. The new comparison uses the Linux management
+subtype map and destination admission bits, with RCR `0x0000200e` and
+maps `0xffff/0x0000/0x0000`. Data, control and optional receive
+descriptor trailers remain disabled. Software still requires the exact
+Demers2.4 beacon identity on channel 10. The [Linux WMAC setup](https://github.com/torvalds/linux/blob/v6.17/drivers/net/wireless/realtek/rtlwifi/rtl8192cu/hw.c)
+identifies the management filter separately from the other frame maps.
+
+The same trace and pinned radio table agree on FPGA0 `0x83040000`
+(both CCK and OFDM enabled), FPGA1 `0x00000000` and OFDM TRx path
+`0x03a05611`. The candidate compares all eight receive filter, receive
+descriptor and baseband readbacks before opening bulk IN, while retaining
+the protocol gate, TX closure and prior paired RX snapshots. Changing the
+filter and observing these baseband settings will distinguish setup
+readback failure from another empty receive window.
+
+Cold candidate `56965a29fdbd3e76` is installed from source `65d3dffb`.
+The kernel build, native RX fault fixture, firmware and USB lifecycle
+regressions passed. The exact GPT workspace boot and all four
+journal/recovery VM cases passed. The run record
+`build/bringup/pro112-rtl8188cu-rx-filter/run.json` identifies the fresh
+internal journal, clean workspace with 582 files, all three hub leaves,
+Ubuntu default and recovery release `74da74e0b57afbb8`. The earlier EFI
+copy removed for space is preserved in its verified recovery archive.
+Collect the receive-setup readbacks and paired RX trace before deciding
+whether the filter changed packet and beacon delivery. Guest progress,
+log saving and Ubuntu return follow the unattended cold recipe.
+
+Cold session `session-000660fd0637c232-00` passed all eight receive-setup
+readbacks before posting. The broadened management map read back
+`0xffff`, RCR read `0x200e` at all three live phases, and the FPGA/OFDM
+values matched the Linux reference. Passive discovery still timed out
+with one bulk IN request posted and no completions. The sampled RX FIFO
+pointer stayed zero, RXPKT_NUM remained `0x00020000`, and the stop event
+reported all 4,096 bytes outstanding. This rules out a missed setup
+write for these registers. Compare RF startup and calibration against
+the working Linux sequence next.
+
+The workspace and independent journal agree, the 28,944-byte exit
+snapshot verified, and all seven journal phases completed. RF/RX
+parked, Ubuntu returned, and all 582 prior workspace files survived.
+The exact payload and evidence are archived in
+`evidence-56965a29fdbd3e76`.
+
+The original measured radio capture `5f9db835` shows two long gaps
+discarded by the register-only profile. After the RF path A register
+`0x18` calibration trigger at zero-based row 481, Linux waited 100,028 us
+before writing RF register `0x1f` at row 482 and another 100,013 us before
+the next RF write. Rows 487 through 492 also have gaps of at least 1 ms
+before the next profile write. The [Linux LC calibration code](https://github.com/torvalds/linux/blob/v6.17/drivers/net/wireless/realtek/rtlwifi/rtl8192cu/phy.c#L316-L350)
+confirms the RF `0x18` trigger and 100 ms hold.
+
+The timing-only candidate uses the same 495 pinned writes, with minimum
+waits of 100 ms at rows 481 and 482 and 1 ms at rows 487 through 492.
+It records the total elapsed wait and reads RF path A register `0x18`
+before tuning to channel 10. The comparison requires the source-captured
+default channel payload `0x07401` and cleared calibration bit before
+opening bulk IN. The MAC TX and TX DMA gates stay closed and TX queues
+remain paused. The candidate carries over the latest verified filter
+and receive setup.
+
+Cold candidate `96ea7b51cf8e38c1`, source `d310700b`, compiled and
+passed the native RF timing, beacon, firmware and lifecycle fixtures.
+The timing fixture verifies the eight waits in order, refusal after
+a failed wait, and refusal while the calibration bit remains set.
+The exact GPT workspace boot and all four journal/recovery VM cases
+passed. Preflight verified all three hub leaves, a clean workspace
+with 584 existing files, Ubuntu default and recovery `74da74e0b57afbb8`.
+The fresh journal and one-shot boot are recorded in
+`build/bringup/pro112-rtl8188cu-rf-settle/run.json`. The superseded EFI
+copy removed for space was verified against its recovery archive.
+The unattended boot saves the startup RF readback, actual waits and
+receive trace before returning to Ubuntu.
+
+Cold session `session-000660fd50060845-00` completed all eight waits in
+206,010 us and read `0x107401` before tuning to channel 10, confirming
+the expected startup channel and cleared calibration bit. Discovery
+still timed out. The three receive-register snapshots match the prior
+filter trial, and the single bulk IN request again ended with zero
+completions and all 4,096 bytes outstanding at endpoint stop. The next
+comparison is the RF and gain setup between the end of the profile and
+the first successful Linux receive.
+
+The two saved paths agree, the 29,383-byte exit snapshot verified and
+all seven journal phases completed. RF/RX parked, Ubuntu returned, and
+all 584 prior workspace files were preserved. The exact payload and
+evidence are archived as `evidence-96ea7b51cf8e38c1`.
+
+The working Linux USB trace `3753a4c3` contains a second LC calibration
+after the table. It read a normal-mode value of zero at `0xd03`, paused
+all queues, read RF path A `0x18` as `0x107401`, and wrote `0x0180f401`
+100,949 us before the first successful bulk IN completion. Linux waited
+100,064 us before its next queue write. The [Linux normal-mode LC code](https://github.com/torvalds/linux/blob/v6.17/drivers/net/wireless/realtek/rtlwifi/rtl8192cu/phy.c#L316-L350)
+shows the same trigger and 100 ms delay.
+
+The new comparison adds the second LC pulse on the verified startup
+channel, checks that continuous test mode is clear, waits at least 100 ms
+and verifies that the original channel and cleared calibration bit read
+back before tuning to channel 10. MAC TX, TX DMA and scheduling stay
+disabled and the queues remain paused throughout. The candidate also reads
+`0xc50` and `0xc58` before opening RX. The Linux trace shows these registers
+at `0x69543420` before its first receive and updated to `0x6954341e`
+after it, so the comparison observes them without changing gain.
+
+Cold candidate `a493064f0a20ab53`, source `d085b963`, compiled and
+passed the native LC fixture, including test-mode and stuck-calibration
+refusal, along with firmware startup and USB lifecycle regressions.
+The exact GPT workspace boot and all four journal/recovery VM cases
+passed. Preflight verified all three hub leaves, a clean workspace
+with 586 existing files, Ubuntu default and recovery release
+`74da74e0b57afbb8`. The fresh journal and one-shot boot are recorded
+in `build/bringup/pro112-rtl8188cu-post-lc/run.json`. The prior inactive
+EFI copy removed for space was byte-verified against its recovery archive.
+The unattended boot logs the pulse, measured hold, RF readback, gain
+and paired RX snapshots before returning to Ubuntu.
+
+Cold session `session-000660fdd1226b7b-00` verified the second LC pulse,
+a 100,001 us hold, and RF readback `0x107401` with the calibration bit
+clear before tuning to channel 10. Both gain readbacks were
+`0x69543420`, matching the Linux trace before first receive. Passive
+discovery still timed out. The three RX snapshots matched the prior
+trial, and the stop event again returned all 4,096 bytes outstanding.
+The next comparison should measure PHY frame detection against Linux
+to distinguish a silent receiver from a frame delivery problem.
+
+The workspace and independent journal agree on the LC, gain and RX
+results. The journal's fixed-size tail clipped the start of the first
+firmware setup line; the full workspace exit log retains all 19 setup
+lines. The 29,185-byte exit snapshot verified, all seven journal phases
+completed, RF/RX parked, Ubuntu returned and all 586 prior workspace
+files were preserved. The exact payload and evidence are archived in
+`evidence-a493064f0a20ab53`.
+
+On Ubuntu, the same `0bda:8176` revision and hub port ran a four-second
+20 MHz passive monitor window on channel 10. The capture recorded 987
+successful bulk IN completions by metadata only, with zero usbmon drops.
+Five raw OFDM counter samples showed parity failures `39, 179, 838, 1924,
+2229` and sideband search failures `9, 32, 120, 252, 550`. The Linux
+driver issued its normal counter-control writes just after the two-second
+sample. Use the baseline to identify activity and compare value changes
+over similar intervals. Driver resets can affect absolute deltas.
+The adapter returned to managed/disconnected state after the capture.
+The local reference is `linux-phy-channel10.json` in
+`build/bringup/pro112-rtl8188cu-phy-counters`, SHA-256
+`e3b1c514afcf3f7e63bd456d31a7d5ad49dc93349b220a2f4711c2f7d9318741`.
+
+The [Linux 92C false-alarm routine](https://github.com/torvalds/linux/blob/v6.17/drivers/net/wireless/realtek/rtlwifi/rtl8192c/dm_common.c#L191-L237)
+defines the OFDM parity, illegal-rate, CRC8, MCS and frame-sync fields.
+The SrvrOS probe reads the same four baseband registers
+(`0xda0/0xda4/0xda8/0xcf0`) at its paired RX checkpoints without issuing
+the Linux counter reset writes. It records a validity mask so a partial
+status read remains distinguishable from a fully sampled zero value.
+These OFDM counters measure detection errors and synchronization
+attempts. They cannot establish successful frame decoding or CCK
+activity. Bulk IN completions and validated beacons remain the checks
+for successful reception. The previous RF, gain and USB setup carries
+over to the cold comparison.
+
+Cold candidate `0b26fd3816a91c84` is installed from source `04f328ef`.
+The compiled kernel and native PHY fixture passed, including partial
+counter reads, a stalled PHY read followed by endpoint stop, and
+firmware and USB lifecycle regressions. The exact GPT workspace boot
+and all four journal/recovery VM cases passed. The fresh journal, local
+Linux reference, all three hub leaves, clean workspace with 588 existing
+files, Ubuntu default and verified recovery release `74da74e0b57afbb8`
+are recorded in `build/bringup/pro112-rtl8188cu-phy-counters/run.json`.
+The inactive EFI copy removed for space was verified against its recovery
+archive. The unattended boot saves the paired RX and PHY samples before
+returning to Ubuntu.
+
+Cold session `session-000660fdfabe998e-00` saved all three complete PHY
+samples in both logs. During the SrvrOS window the OFDM parity counter
+rose from 9 to 2,255, illegal rate from 15 to 2,201, CRC8 from 0 to 81,
+MCS from 0 to 75, and sideband search from 2 to 440. The Linux channel-10
+baseline showed comparable activity and 987 successful bulk IN
+completions. SrvrOS again received zero bytes, with an idle RX DMA
+snapshot and a stop event showing the full 4,096 bytes outstanding.
+The PHY observed RF activity. The false-alarm counters do not show
+whether valid frames reached the MAC. A good-frame counter or a
+controlled comparison of the receive delivery settings is needed to
+locate that boundary.
+
+The 29,643-byte exit snapshot and all seven journal phases verified.
+The bounded journal clipped four early firmware setup lines; the full
+workspace log retained all 19. RF/RX parked, Ubuntu returned, all three
+hub leaves were enumerated and all 588 prior workspace files survived.
+The exact payload, SrvrOS receipts and Linux reference are archived as
+`evidence-0b26fd3816a91c84`.
+
+The [Realtek 8192C register definitions](https://github.com/pvaret/rtl8192cu-fixes/blob/master/include/rtl8192c_spec.h#L1608-L1625)
+and [vendor counter routine](https://github.com/pvaret/rtl8192cu-fixes/blob/master/core/rtw_mp.c#L1131-L1151)
+identify RXERR_RPT at `0x0664`. Its high nibble selects a report and the
+low 20 bits carry the count. The Linux baseline on the same adapter and
+hub port used selectors 2, 6, 11 and 15 for successful OFDM, CCK and
+HT MPDUs and receive FIFO drops. The readback echoed all four selectors
+and the previous selection restored after each sample.
+
+Over four seconds of 20 MHz passive monitor receive on channel 10, Linux
+reported three good OFDM MPDUs, four good CCK MPDUs, zero good HT MPDUs
+and zero FIFO drops. It independently recorded 629 successful bulk IN
+completions by metadata only with no usbmon drops. This report gives
+positive evidence of good hardware reception, with different coverage
+from a USB completion count. A zero report alone cannot localize the
+failure. The Realtek interface returned to managed/disconnected state.
+The local reference is `linux-good-channel10.json` in
+`build/bringup/pro112-rtl8188cu-good-frames`, SHA-256
+`9834b967df7f2fc343251490ac2377b5c46bafb63e3ce93dc535827626b08e06`.
+
+SrvrOS samples those four values alongside the prior PHY and xHCI
+checkpoints. It verifies each selector echo, clears the reset bit from
+every selector write and restores the original selector if EP0 is safe.
+Partial or unrestored samples are recorded as incomplete. This is a
+diagnostic comparison with the same radio, filter and USB receive setup.
+
+Cold candidate `f848af8b989023a6`, source `cc54771a`, passed the compiled
+native fixture, including selector restore, wrong-selector refusal and
+bulk teardown. The firmware and USB lifecycle regressions and the five
+exact-image GPT/journal/recovery VM checks passed. Verified installation
+kept Ubuntu as the default and recovery release `74da74e0b57afbb8`.
+The run record `build/bringup/pro112-rtl8188cu-good-frames/run.json`
+binds the two Linux references, all three hub leaves, the clean workspace
+with 590 existing files, and the fresh journal. The inactive EFI copy
+removed for space was verified against its recovery archive. The cold
+boot saves selector counts, PHY and USB evidence automatically.
+
+Cold session `session-000660fe554a9599-00` recorded complete good-frame
+samples with verified selector restoration at all three checkpoints.
+Good OFDM, CCK and HT MPDUs and FIFO drops all read zero. The same Linux
+reference reported three good OFDM and four good CCK MPDUs alongside
+629 bulk completions. SrvrOS still observed PHY activity (OFDM parity
+failures rose from 16 to 3,527) but its one bulk IN request ended with
+zero completions and all 4,096 bytes outstanding. There is no positive
+good-frame evidence from this run. The counter's limited coverage in
+the Linux baseline leaves the boundary between decoding, acceptance
+and delivery unresolved. Next compare Linux-equivalent frame admission
+while holding the SrvrOS USB receive request fixed.
+
+Both logs retain the full report and PHY samples, the 30,144-byte exit
+snapshot verified and all seven journal phases completed. The independent
+journal retained 10 of the 19 firmware setup lines; the USB workspace log
+contains all 19. RF/RX parked, Ubuntu returned and all 590 prior workspace
+files were preserved. The exact payload and both Linux references are
+archived as `evidence-f848af8b989023a6`.
+
+The next cold trial compares Linux frame admission with SrvrOS receive
+and USB settings held fixed. Five passive `rtl8192cu` samples on this
+Realtek at channel 10 and 20 MHz agreed on RCR `0xf000790f`, multicast
+masks `0xffffffff` in both words, and management/control/data maps
+`0xffff/0x0000/0xffff`. The Linux capture recorded 753 successful bulk
+IN completions and zero usbmon drops. The local reference is
+`build/bringup/pro112-rtl8188cu-linux-filter/linux-filter-channel10.json`,
+SHA-256 `9712a160a2ec022851db931b014d506517793efe6b37e16015ee0cd5efeeccd7`.
+
+SrvrOS uses the measured frame admission bits (`0x0000790f`) and maps,
+and verifies the two multicast masks. It leaves Linux's optional
+descriptor metadata disabled and continues to post one 4,096-byte
+bulk IN request. The software still rejects corrupt frames and
+requires matching Demers2.4 beacons. The compiled native xHCI fixture
+verifies the filter writes, the unchanged USB request size and
+rejection of a data frame before successful beacon proof. Native
+firmware and lifecycle regressions passed.
+
+Candidate `f5d06ccb9879d3e1` from `26598b65` passed all five exact-image
+GPT workspace and journal/recovery VM checks. The verified install
+kept Ubuntu as the default and recovery release `74da74e0b57afbb8`.
+The local run record at `build/bringup/pro112-rtl8188cu-linux-filter/run.json`
+binds the Linux captures, the three adapters on the same hub, the
+clean workspace with 592 existing files, and a fresh independent
+internal-disk journal. The unattended cold boot saves the filter
+readbacks, PHY and MAC counters, USB completions and teardown before
+returning to Ubuntu.
+
+Cold session `session-000660feb18f6274-00` verified all ten receive
+setup readbacks, including the Linux-equivalent frame admission
+settings. PHY parity failures rose from 16 to 3,268, while the sampled
+good OFDM, CCK and HT counters and FIFO drops remained zero. The fixed
+4,096-byte bulk IN request recorded zero receive completions. The
+only transfer event reported the request stopped, with all 4,096
+bytes outstanding. This reproduces the preceding receive
+timeout with the admission filters matched and leaves the first
+good-frame or USB-delivery boundary unresolved.
+
+All three devices were on the same hub. The adapter's receive
+endpoint stopped and the radio parked. The 30,195-byte exit snapshot
+and all seven independent journal phases verified, all 592 previous
+workspace files were preserved, and the laptop returned to Ubuntu.
+The exact payload and logs are archived as `evidence-f5d06ccb9879d3e1`.
+
+The next RTL8188CUS trial compares the radio and PHY on channel 10 at
+20 MHz after the verified filter trial. Scope is limited to the routed
+passive xHCI path and its native fixture. It keeps the bulk IN request
+and the three-adapter hub topology fixed. The fetched main `61111819`
+has no overlapping changes to this path since integration baseline
+`50f1978a`. Capture the board's working Linux values, test the two
+fixed radio settings identified in that trace, and save a matched
+pre-receive snapshot so that any remaining calibration differences
+are visible. The TX gates remain closed throughout.
+
+Five Linux monitor samples agreed on all 28 PHY/radio values and
+recorded 858 successful bulk IN completions with zero monitor drops.
+The measured RF path word at `0x878` was `0x2808` versus the pinned
+profile's `0x0808`. The earlier USB trace records Linux writing RF0
+`0x32ed3` twice during calibration cleanup, after the profile's
+`0x30159`. The [Linux 92C implementation](https://github.com/torvalds/linux/blob/v6.17/drivers/net/wireless/realtek/rtlwifi/rtl8192c/phy_common.c#L1301-L1346)
+identifies the path bit and cleanup write. Linux also measured different
+path-A RX and TX IQ values at `0xc14` and `0xc80`. The new diagnostic
+matches only the fixed path bit and RF0 state before LC, verifies their
+readbacks before arming RX, and saves the IQ and gain values without
+running IQ calibration tones or copying coefficients from Linux.
+The single outstanding 4,096-byte bulk IN request, filters and four-second
+receive window carry over from the preceding trial. Local reference
+`build/bringup/pro112-rtl8188cu-phy-radio/linux-phy-radio-channel10.json`
+has SHA-256 `41d38ed53b18c83d4141941629c897b3b35707f99f4be6286793cf5fc457bdc7`.
+
+Candidate `4a1fa9ad4f9d9829` from `f03c45a5` passes the native xHCI
+fixture, including refusal before bulk IN on either missing radio
+readback, plus the firmware and lifecycle tests. The saved-result
+decoder reads the native accepted and refused snapshots, and a
+bounded-tail replay retains the new and existing receipts. The exact
+image passed the GPT workspace boot and all four journal/recovery VM
+cases. The verified install kept Ubuntu as default and
+`74da74e0b57afbb8` as recovery. The local record
+`build/bringup/pro112-rtl8188cu-phy-radio/run.json` binds the three
+adapters on their original hub ports, clean workspace with 594
+existing files, and fresh independent journal. The cold run saves
+radio, PHY, MAC and USB evidence automatically and returns to Ubuntu.
+Physical session `session-000660feee2dc5d6-00` saved all 28 PHY and
+radio readbacks for comparison with the working Linux reference. The RF path
+selection at `0x878` matched `0x2808`. The only differences among
+the 28 sampled MAC/baseband words were the path-A RX and TX IQ values
+at `0xc14` and `0xc80`, which retained their profile defaults. RF0
+read `0x32e15` both before and after the requested `0x32ed3` write
+and subsequent LC/channel setup. The RF0 check refused to arm bulk IN.
+This run did not exercise reception. The readbacks establish a mismatch
+with the Linux write value, while its actual retained RF0 value and the
+effect of the SrvrOS write before LC are still unknown.
+
+All three adapters stayed on the hub. RF/RX parked and Ubuntu returned.
+Both saved paths contain the same radio snapshot, the 29,586-byte exit
+log and all seven journal phases verified, and all 594 previous
+workspace files were preserved. The exact image and logs are archived
+as `evidence-4a1fa9ad4f9d9829`.
+
+The staged kernel was compiled before the final log-format edit and
+emitted individual register lines. The return decoder was replayed
+against that format and recovered all 28 values from both persistent
+copies. The packed logging format was tested in the native fixture but
+was absent from the installed image.
+
+The next receive-only trial reads RF0 on this board in Linux monitor
+mode on channel 10 at 20 MHz and traces RF0 around the same SrvrOS
+write, LC wait and channel tune. Scope is limited to the RTL8188CUS
+passive xHCI path and its native fixture. Fetched main remains
+`61111819` with no overlapping changes to that path since
+`50f1978a`. The single outstanding 4,096-byte request, filters,
+TX closure and three-adapter hub topology carry over. Require a
+freshly rebuilt and identified kernel before staging.
+
+On the active Linux `rtl8192cu` monitor, five RF0 reads returned
+`0x32e14`, `0x30df4`, `0x30e14`, `0x32e14` and `0x32e14`. Each
+read was bracketed by path-A RF18 reads confirming channel 10. USB
+monitor recorded 841 successful bulk IN completions and zero drops.
+The probe restored its HSSI selector, and usbmon confirmed that the
+read brackets contained just its selector writes. It issued no RF0
+writes. This capture is
+`build/bringup/pro112-rtl8188cu-rf0/linux-rf0-channel10.json` with
+SHA-256 `083bcba5ae9f62f99925e8dfce454622d262fd33e58bfc8a4fdc48d77010530c`.
+
+The SrvrOS trial keeps the original `0x32ed3` write and saves raw RF0
+before the write, immediately after it, after the LC wait and after the
+channel tune. The final admission check compares the bits common to
+every live Linux reading (`0x30000` under `0xf0000`), with the
+existing path, filter and TX-off checks. The rest of RF0 is telemetry.
+The captured Linux variation explains why the previous strict full-word
+check was unsuitable. The receive window still needs native evidence.
+
+Candidate `403644c1cfc2e769` from `79405814` passed the production xHCI
+fixture with the four RF0 checkpoints, changing low bits, rejection of
+a wrong final RF0 mode and refusal after a failed post-LC read. Firmware
+and USB lifecycle tests passed. The saved-result decoder replayed the
+successful and failed native fixture traces within the journal limit.
+The GPT workspace boot and all four exact-image journal/recovery
+checks passed. The staged and installed ELF hash matches the fresh
+kernel build, with the new RF0 and packed PHY receipts verified.
+Ubuntu remains the default, with recovery release `74da74e0b57afbb8`.
+The local run record `build/bringup/pro112-rtl8188cu-rf0/run.json` binds
+the Linux capture, all original hub ports, and the clean workspace with
+596 existing files. The unattended boot saves the RF0 checkpoints and
+the receive outcome to the workspace and independent journal before
+returning to Ubuntu.
+
+Cold session `session-000660ff591e4a6f-00` read RF0 `0x32e15` at
+all four checkpoints. The write control completed, and the stable bits
+matched the live Linux samples. The 28-word snapshot confirmed the
+same two IQ coefficient differences from Linux at `0xc14` and
+`0xc80`. The receiver armed its single 4,096-byte bulk IN request.
+PHY parity failures rose from 37 to 3,173, but all sampled good OFDM,
+CCK and HT counts remained zero. The only transfer event stopped the
+request with all 4,096 bytes outstanding. Passive discovery timed out
+with the RF0 check satisfied. This run confirms the check change
+restored the receive test. The cause of the missing frames is still open.
+
+All three adapters remained on the hub. The endpoint stopped and
+the radio parked. The 30,927-byte exit snapshot and all seven journal
+phases verified, 596 prior workspace files were preserved, and Ubuntu
+returned. The image and evidence are archived as
+`evidence-403644c1cfc2e769`.
+
+The next cold trial compares Linux's path-A receive IQ correction with
+the defaults from the last native RF0 trial. Scope is the routed
+RTL8188CUS passive xHCI path and its fixture. Fetched main `61111819`
+has no overlap on that path since integration baseline `50f1978a`.
+Use a working Linux sample from this board and keep the 4,096-byte
+request, channel, TX gates and three-adapter hub topology fixed. Record
+the correction readbacks alongside the existing good-frame, PHY and
+USB counters, then save and return to Ubuntu automatically.
+
+Two Linux monitor starts on the same board at channel 10 and 20 MHz
+each produced five internally stable samples. The first read
+`0xc14=0x400000f5`, `0xca0=0`, with 709 successful bulk completions.
+The second read `0xc14=0x400004f7`, `0xca0=0`, with 685 completions.
+Neither capture dropped usbmon records. The second working pair is
+the preselected diagnostic comparison. The Linux path-A IQ correction
+routine identifies the receive masks as `0x0000ffff` at `0xc14` and
+`0xf0000000` at `0xca0`.
+[Linux path-A IQ correction](https://github.com/torvalds/linux/blob/v6.17/drivers/net/wireless/realtek/rtlwifi/rtl8192c/phy_common.c#L997-L1005)
+
+The probe applies the two receive fields with the MAC gates closed
+and verifies each full register against the masked update before
+configuring bulk IN. It skips a write when the field already matches.
+The TX matrix and IQ calibration trigger are untouched. The two Linux
+captures are `linux-iq-1.json` and `linux-iq-2.json` in
+`build/bringup/pro112-rtl8188cu-rx-iq`. The selected capture SHA-256 is
+`71dd290bb3c85d312711a0cd3f793c725ffd90acc1fdf111e58288bf49a0cf15`.
+
+Candidate `1ff3fc700a7466fa` from `c70eeca7` passed the production
+xHCI fixture for correction, unchanged 4,096-byte receive scheduling,
+corrupted IQ readback, dropped extension update and beacon proof.
+Firmware and USB lifecycle regressions passed. The result decoder
+verified native fixture receipts and fit them within the journal tail.
+The exact image passed the GPT workspace boot and all four
+journal/recovery VM cases. The verified install matches the fresh
+kernel hash and keeps Ubuntu as default with recovery
+`74da74e0b57afbb8`. The run record
+`build/bringup/pro112-rtl8188cu-rx-iq/run.json` binds both Linux captures,
+the original hub ports and the clean workspace with 598 existing files.
+The unattended test saves the IQ readback, good-frame counters, USB
+outcome and teardown before returning to Ubuntu.
+
+Cold session `session-000660ffd1a44739-00` verified that the receive IQ
+word changed from `0x40000100` to the selected Linux `0x400004f7`,
+with the extension at zero. The RF0 and frame-filter checks passed.
+The single 4,096-byte receive request stayed pending for the four-second
+window. PHY parity failures rose from 23 to 3,921, while good OFDM,
+CCK and HT counts and bulk receive completions remained zero. The
+only transfer event stopped the request with all 4,096 bytes
+outstanding. Applying the measured RX correction alone did not
+restore frame delivery or Demers2.4 discovery on this run.
+
+All three adapters stayed on the hub. RF and RX parked, all 598 prior
+workspace files were preserved and the Mac returned to Ubuntu. The
+31,096-byte exit snapshot and all seven journal phases verified. Both
+saved paths contained the correction readback and RX evidence. The
+image, Linux references and native evidence are archived as
+`evidence-1ff3fc700a7466fa`.
+
+The next experiment compares the complete Linux 1T IQ calibration and
+PHY startup with the routed SrvrOS RTL8188CUS probe. Scope is limited to
+the passive xHCI path and fixture. Fetched main `61111819` has no
+overlap since integration baseline `50f1978a`. Capture startup on the
+same adapter, apply its retained path-A correction matrix with the MAC
+gates closed, and save the remaining startup readbacks. Keep the
+channel, four-second window, single 4,096-byte request and hub topology.
+Keep live IQ calibration triggers out of the receive-only SrvrOS probe.
+
+The target-only Linux rebind and monitor startup trace captured 5,239
+vendor controls with zero usbmon drops or pending controls. The monitor
+startup entered IQ mode twice. It ran two trigger attempts on the first
+pass and one on the second, waiting 1,006–1,023 us before each result
+read. Linux then cleared IQ mode, restored ADDA and MAC setup, wrote the
+retained matrix and triggered LC. All 16 live ADDA readbacks matched the
+pinned SrvrOS profile. Five Linux monitor samples stayed stable at
+channel 10 and 20 MHz while 963 bulk IN completions succeeded. The
+capture and summary are under `build/bringup/pro112-rtl8188cu-iq-startup`.
+The raw capture SHA-256 is
+`d6e0b46fa576fd7a448229edb92173b4b2e5bf39c28e96c3b5741eb976661f4d`.
+
+The candidate verifies the path-A RX words `0xc14/0xca0` and TX matrix
+bits at `0xc80/0xc94/0xc4c` before arming bulk IN. It preserves bits
+outside the Linux correction masks. The monitor matrix includes RX
+`0x400004f7` and TX `0x400b0102`. The six startup observations include
+the previously unmeasured live `0xb68` write retained by Linux at
+`0x00080000` and the IQ control residues `0xe28/0xe48/0xe4c`.
+The SrvrOS trial samples those startup controls and limits its writes
+to applying the retained matrix.
+
+Candidate `e322a91f597732d0` from `09f85948` passed the native xHCI
+matrix tests, three readback refusals, 4,096-byte receive and beacon
+proof, firmware and USB lifecycle regressions. The decoder replayed
+both complete and refused matrix records and verified the bounded
+journal. The exact GPT workspace and four journal/recovery VM cases
+passed. The installed kernel hash matched the fresh build and Ubuntu
+remains default with recovery `74da74e0b57afbb8`. The cold run record
+`build/bringup/pro112-rtl8188cu-iq-startup/run.json` binds the Linux
+trace, all three hub leaves and the clean workspace with 600 files.
+The unattended run saves the matrix, PHY startup controls, good-frame
+counts and USB results before returning to Ubuntu.
+
+Cold session `session-00066100289c13d7-00` verified all five retained
+matrix words, including RX `0x400004f7` and TX `0x400b0102`. RX
+admission and RF0 checks passed. The four-second channel-10 test
+posted one 4,096-byte bulk IN request and received no data.
+PHY parity failures rose from 36 to 2,825. Good OFDM, CCK and HT
+counters remained zero, and the stop event reported all 4,096 bytes
+outstanding. The complete retained calibration matrix did not restore
+frame delivery or Demers2.4 discovery in this run.
+
+Of the six new startup readbacks, `0xe28` matched Linux at zero.
+SrvrOS and Linux respectively reported `0x00028282/0x00828080` at
+`0x04c`, `0x07071616/0x30300a10` at `0x428` and
+`0x80000000/0x00080000` at `0xb68`. The registers used in the
+Linux IQ trigger sequence `0xe48` and `0xe4c` also differed
+(`0xfb000000/0xf8000000` and `0x000028d1/0x001028d1`).
+These are measured differences. Their effect on frame delivery
+remains unverified.
+
+All three adapters stayed on the hub. SrvrOS parked the radio,
+stopped the endpoint, preserved the 600 prior workspace files
+and returned to Ubuntu. The 31,219-byte exit log and all seven
+independent journal checkpoints verified. The image and both
+Linux and SrvrOS evidence are archived as
+`evidence-e322a91f597732d0`.
+
+The next receive-only experiment isolates `0xb68`. The working Linux
+driver writes the full word `0x00080000` before entering IQ mode, and
+the live monitor trace still reads that value. Fetched main `61111819`
+has no overlapping changes to this path since `50f1978a`. The scope
+is the RTL8188CUS passive xHCI path and fixture. Verify the retained
+word with the MAC gates closed and run the same channel-10 test with
+the existing IQ matrix, single 4,096-byte bulk IN request and all three
+hub adapters.
+
+This comparison applies the Linux word after tuning and before the
+retained IQ matrix. The six-word startup snapshot captures the
+original value, and a separate receipt captures the write readback.
+A mismatch refuses endpoint setup. The trial includes no IQ trigger
+or calibration tone. Linux issued the same full-word write ahead of
+its calibration passes.
+[Linux IQ setup](https://raw.githubusercontent.com/torvalds/linux/v6.17/drivers/net/wireless/realtek/rtlwifi/rtl8192c/phy_common.c)
+
+Candidate `71c5791486a3d9b3` from `2c0f176e` passed the native xHCI
+write, readback refusal, fixed-size receive and beacon tests, plus
+firmware and USB lifecycle tests. The collector replayed both B68
+outcomes and the journal tail. The exact GPT workspace and four
+journal/recovery VM cases passed. The installed kernel hash matched
+the fresh build. Ubuntu remains default with recovery
+`74da74e0b57afbb8`. The cold run record
+`build/bringup/pro112-rtl8188cu-b68/run.json` identifies the three hub
+leaves, clean workspace with 602 files and fresh independent journal.
+The unattended run saves the startup and receive evidence before
+returning to Ubuntu.
+
+Cold session `session-00066101db2fc235-00` read `0x80000000` at
+`0xb68` before the change and verified `0x00080000` before arming
+bulk IN. The IQ matrix, RF0 and receive setup verified again. The
+four-second window posted one 4,096-byte receive request. PHY parity
+failures rose from 32 to 2,995, while the sampled good OFDM, CCK and
+HT frame counters stayed at zero. The only transfer event stopped the
+request with all 4,096 bytes outstanding. Demers2.4 discovery remained
+unresolved with the Linux B68 word in place.
+
+All three adapters stayed on the hub. The endpoint stopped, the radio
+parked and Ubuntu returned. All 602 prior workspace files were
+preserved. Both persistent copies contain the B68 readback and
+receive evidence. The 31,271-byte exit snapshot and all seven journal
+checkpoints verified. The image and evidence are archived as
+`evidence-71c5791486a3d9b3`.
+
+The next trial isolates bit 23 in the RF path setup at `0x04c`.
+The Linux trace shows this bit set when Linux applies the path-A
+settings at `0x878` and `0x860`. The cold SrvrOS sample had the bit
+clear. Scope is the RTL8188CUS passive xHCI path and fixture.
+Fetched main `61111819` has no overlap since `50f1978a`.
+Preserve the other bits in the SrvrOS word and verify the selected
+bit before and after tuning. Keep the retained IQ matrix, B68,
+receive gates, single 4,096-byte request and hub topology.
+
+In both Linux startup sequences, the path-selection routine read
+and wrote `0x00828080` at `0x04c`, then changed `0x878` from
+`0x00000808` to `0x00002808` and retained `0x66f60230` at `0x860`.
+The prior cold SrvrOS startup sampled `0x00028282` at `0x04c`;
+the two baseband path words already matched Linux. This trial
+preserves the other LEDCFG fields and expects `0x00828282` on this
+unit. It records the original value and immediate readback before RF0
+and LC, then checks that bit 23 remains set after the channel tune.
+[Linux path selection](https://raw.githubusercontent.com/torvalds/linux/v6.17/drivers/net/wireless/realtek/rtlwifi/rtl8192c/phy_common.c)
+
+Candidate `fd1b75a1c27f8a60` from `e9cff877` passed the native xHCI
+mux write and readbacks, refusal on dropped write and on post-tune
+drift, fixed-size RX and beacon proof. Firmware and USB lifecycle
+tests passed. The saved-results decoder recovered all three outcomes
+and preserved the required bounded journal evidence. The exact image
+passed the GPT workspace and four journal/recovery VM checks.
+The verified install retains Ubuntu as default and recovery
+`74da74e0b57afbb8`. The cold run record
+`build/bringup/pro112-rtl8188cu-rf-mux/run.json` binds all three hub
+leaves, the clean workspace with 604 files and a fresh independent
+journal. The unattended trial saves RF, MAC and USB results before
+returning to Ubuntu.
+
+Cold session `session-0006610cc61bb524-00` verified bit 23 at
+`0x04c`. The word changed from `0x00028282` to `0x00828282` and
+retained the new value after tuning, with the other bits preserved.
+The baseband path words, retained IQ matrix, B68 and RF0 checks also
+passed. The four-second receive window posted one 4,096-byte request.
+PHY parity failures rose from 29 to 3,681, but the sampled good OFDM,
+CCK and HT counts stayed at zero. The stop event left all 4,096 bytes
+outstanding. Demers2.4 discovery remained unresolved with the mux bit
+set.
+
+All three adapters stayed on the hub. SrvrOS stopped the endpoint,
+parked the radio, preserved all 604 prior workspace files and returned
+to Ubuntu. Both saved paths include the mux readback and RX evidence.
+The 31,312-byte exit snapshot and all seven independent journal phases
+verified. The exact image and logs are archived as
+`evidence-fd1b75a1c27f8a60`.
+
+The next comparison covers the SIFS word at `0x428` in the routed
+RTL8188CUS passive xHCI path and fixture. Fetched main `61111819`
+has no overlapping changes since integration baseline `50f1978a`.
+The previous dword reads included the adjacent retry limit at
+`0x42a`. The Linux trace writes `0x1010` to `0x428` with width two
+and later writes `0x0a` to `0x429`. The working monitor retained
+`0x0a10` at `0x428`. Apply that halfword with the MAC gates closed,
+then check the full word for preservation of the retry limit. Keep
+the existing radio setup, single 4,096-byte request and hub topology.
+
+The cold comparison uses one 16-bit write of the final monitor value.
+With the prior SrvrOS readback of `0x07071616`, the expected result
+is `0x07070a10`. The packed startup receipt records the SIFS window
+and B68 readbacks. Either the wrong SIFS value or a different retry
+limit refuses endpoint setup.
+[Linux 92C register definitions](https://raw.githubusercontent.com/torvalds/linux/v6.17/drivers/net/wireless/realtek/rtlwifi/rtl8192ce/reg.h)
+
+Candidate `e838bed24355cc07` from `ebb470ed` passed the native xHCI
+halfword write, retry preservation, two refusal cases and fixed-size
+receive and beacon tests. Firmware and USB lifecycle tests passed.
+The result decoder replayed the complete and failed reads within the
+journal limit. The exact image passed the GPT workspace and four
+journal/recovery VM checks, and the install matched the fresh kernel
+hash. Ubuntu is default with recovery `74da74e0b57afbb8`. The run
+record `build/bringup/pro112-rtl8188cu-sifs/run.json` binds all
+three hub leaves, the clean workspace with 606 files and the new
+independent journal. The unattended trial saves the timing readback,
+MAC and USB results before returning.
+
+Cold session `session-0006610fd46be243-00` verified the SIFS halfword
+at `0x428`. The full readback changed from `0x07071616` to
+`0x07070a10`, preserving the retry limit. The RF mux, RF0, B68 and
+IQ matrix checks passed. PHY parity failures rose from 26 to 4,272
+during the four-second receive window. Good OFDM, CCK and HT counts
+remained zero. The single 4,096-byte bulk IN request returned no data.
+The stop event reported all 4,096 bytes outstanding.
+Demers2.4 discovery remained unresolved with the Linux SIFS word.
+
+All three adapters stayed on the hub. SrvrOS stopped the endpoint,
+parked the radio, preserved all 606 prior workspace files and returned
+to Ubuntu. Both persistent copies contain the timing and RX results.
+The 31,313-byte exit snapshot and all seven independent journal
+checkpoints verified. The image and evidence are archived as
+`evidence-e838bed24355cc07`.
+
+The next comparison isolates the observed bit-20 difference at
+`0xe4c` in the routed RTL8188CUS passive xHCI path and fixture.
+Fetched main `61111819` has no overlapping changes since
+`50f1978a`. The Linux trace retained `0x001028d1`, and SrvrOS
+read `0x000028d1`. Apply the observed bit with the MAC gates
+closed and IQ mode clear. Preserve the single 4,096-byte request,
+channel, hub topology and automatic evidence capture. The separate
+IQ trigger register at `0xe48` stays an observation.
+
+In the captured Linux startup, `0xe4c=0x001028d1` preceded the
+distinct two-write trigger sequence at `0xe48`. This trial sets
+bit 20 at `0xe4c` and checks the full readback before applying the
+retained IQ matrix and arming bulk IN. The startup snapshot records
+`0xe28`, `0xe48` and the original `0xe4c` word. The compact
+startup receipt records SIFS, B68 and the new control readback.
+[Linux path-A IQ calibration](https://raw.githubusercontent.com/torvalds/linux/v6.17/drivers/net/wireless/realtek/rtlwifi/rtl8192c/phy_common.c)
+
+Candidate `7cca15833b8598aa` from `88f18228` passed the native xHCI
+control write and readback, dropped-write and active IQ mode refusals,
+4,096-byte receive and beacon tests. Firmware and USB lifecycle
+regressions passed. The collector decoded all three control outcomes
+and the journal replay. The exact image passed the GPT workspace and
+four journal/recovery VM checks. The install matched the fresh
+kernel hash. Ubuntu remains default with recovery `74da74e0b57afbb8`.
+The run record `build/bringup/pro112-rtl8188cu-e4c/run.json` binds the
+three hub leaves, clean workspace with 608 files and fresh independent
+journal. The unattended cold test saves control and receive evidence
+before returning to Ubuntu.
+
+Cold session `session-000661102b8060b9-00` changed `0xe4c` from
+`0x000028d1` to the Linux value `0x001028d1` with IQ mode clear.
+The RF mux, RF0, B68, SIFS and IQ matrix checks passed. The four-second
+receive window posted one 4,096-byte request. PHY parity failures
+rose from 23 to 2,456. The sampled good OFDM, CCK and HT counts stayed
+at zero, and the stop event left all 4,096 bytes outstanding.
+Demers2.4 discovery remained unresolved with the retained E4C control
+matched. The observed `0xe48` value was `0xfb000000`.
+
+All three adapters stayed on the hub. SrvrOS stopped the endpoint,
+parked the radio, preserved all 608 prior workspace files and returned
+to Ubuntu. Both saved paths include the E4C readback and RX evidence.
+The 31,314-byte exit snapshot and all seven independent journal phases
+verified. The exact image and logs are archived as
+`evidence-7cca15833b8598aa`.
+
+The next receive comparison enables the Linux PHY status field and
+driver-info size in the routed RTL8188CUS passive xHCI path. Fetched
+main `61111819` has no overlapping changes since `50f1978a`.
+The working Linux monitor reported RCR `0xf000790f` and four
+eight-byte driver-info units. Test RCR bit 28 and the four-unit
+prefix as a pair. Keep the existing frame filters, packet parser,
+single 4,096-byte request, and three-adapter hub topology.
+Exercise the production descriptor decoder with the larger prefix
+and save the channel-10 results on both persistent paths.
+
+The trial sets RCR `0x1000790f` and `0x60f=4`. The descriptor
+parser already advances by the reported driver-info units and
+alignment shift, and validates the MPDU against the reported USB
+length. The fixture presents a 32-byte status prefix, two alignment
+bytes, and a transfer truncated within that prefix. This comparison
+uses PHY status as the only Linux descriptor-format addition.
+[Linux receive descriptor decoder](https://raw.githubusercontent.com/torvalds/linux/v6.17/drivers/net/wireless/realtek/rtlwifi/rtl8192cu/trx.c)
+
+Candidate `b0f0990938eb6814` from `eb387210` passed the native xHCI
+driver-info write/readback, fixed-size RX, longer-prefix beacon,
+truncation and dropped-write tests. Firmware and USB lifecycle
+regressions passed. The collector verified setup receipts and
+bounded-tail replay. The exact image passed the GPT workspace
+and four journal/recovery VM checks. The installed hash matched
+the fresh build, with Ubuntu default and recovery `74da74e0b57afbb8`.
+The cold record `build/bringup/pro112-rtl8188cu-rx-physts/run.json`
+binds all three hub leaves, the clean workspace with 610 files and
+the fresh independent journal. The unattended trial saves the
+receive setup, MAC and USB results before returning to Ubuntu.
+
+Cold session `session-000661108fb26ed4-00` verified RCR
+`0x1000790f` and four driver-info units. The frame-admission fields
+matched the Linux reference. The four-second channel-10 window
+posted one 4,096-byte receive request. PHY parity failures rose
+from 26 to 3,954, while the good OFDM, CCK and HT counters remained
+zero. The sole transfer event stopped the request with all 4,096
+bytes outstanding. Demers2.4 discovery remained unresolved with
+the Linux PHY status prefix configured.
+
+All three adapters stayed on the hub. SrvrOS stopped the endpoint,
+parked the radio, preserved all 610 prior workspace files and
+returned to Ubuntu. Both persistent copies contain the setup
+readbacks and RX results. The 31,315-byte exit snapshot and all
+seven independent journal checkpoints verified. The image and
+evidence are archived as `evidence-b0f0990938eb6814`.
+
+The next comparison covers the chip-side RX DMA controls in the
+routed RTL8188CUS passive xHCI path and fixture. Fetched main
+`61111819` has no overlapping changes since `50f1978a`.
+Match the three low receive control bits at `0x10c` and the USB
+aggregation bit at `0xfe55` to the live Linux reference.
+Preserve the queue-map bits, keep one 4,096-byte bulk IN request
+and all three adapters on the same hub, and save the configuration
+alongside the existing FIFO, MAC and endpoint observations.
+
+Five monitor samples from working Linux on channel 10 at 20 MHz
+recorded 1,138 bulk IN completions and zero usbmon drops. Page size
+`0x11`, bounds `0xf9/0x27ff` and the receive bits in
+`TRXDMA_CTRL=0xfaf0` were stable. The aggregation controls and
+thresholds sampled zero. The RX FIFO pointer varied across all five
+samples while RXPKT_NUM read `0x00020000` and RXDMA_STATUS read zero.
+Linux's active traffic shows that the latter two values can occur
+while receive works.
+
+The probe logs both original words, clears only bits 0–2 at
+`0x10c` and bit 3 at `0xfe55`, and verifies the preserved bits along
+with ten configuration readbacks. The packet page and threshold
+fields are observations. The Linux capture is
+`build/bringup/pro112-rtl8188cu-rx-dma/linux-rx-dma-channel10.json`
+with SHA-256 `50e7e210d9137db44316b55dc07b260e08d87bfb8be1ee5fe901a81ff8fecd9e`.
+[Linux RX DMA and TX queue control definitions](https://raw.githubusercontent.com/torvalds/linux/v6.17/drivers/net/wireless/realtek/rtlwifi/rtl8192ce/reg.h)
+
+Installed cold candidate `adcc6cf5723a5bbe` from source `f4d96935`
+with recovery `74da74e0b57afbb8`, workspace `0E53-5900`, and the
+three original hub ports verified. Native xHCI tests covered the
+4 KiB transfer, beacon parsing, queue-map preservation and refusal
+after either control readback mismatch. Exact-image rehearsals passed
+GPT workspace save and automatic return, plus all four independent
+journal availability cases. Decoder checks recovered the new DMA
+record from both bounded RX checkpoints. The complete firmware setup
+receipt is kept in the workspace log. The run record and qualification
+logs are under `build/bringup/pro112-rtl8188cu-rx-dma`.
+
+Cold session `session-00066110c28ad8cd-00` verified the hub topology
+and all ten RX DMA readbacks. Both masked receive controls were already
+clear. The page, boundary and aggregation threshold values matched the
+working Linux sample. The upper TX queue-map bits remained zero on
+SrvrOS. This run preserved them as designed.
+
+The 4 KiB request stayed pending until Stop Endpoint produced completion
+code 26 with the full 4,096 bytes remaining. PHY detection counters
+advanced, but reported good OFDM, CCK and HT counts stayed zero. The
+RX FIFO pointer remained zero, while working Linux showed five distinct
+pointer values and 1,138 bulk IN completions with the same sampled
+RXPKT_NUM and RXDMA_STATUS values. No Demers2.4 beacon was received.
+This confirms the tested RX DMA controls were already set as intended
+and leaves the lack of valid frames at the MAC unresolved.
+
+The probe stopped and parked receive, saved `exit.log` and all seven
+independent journal checkpoints, unmounted the workspace and requested
+its normal return to Ubuntu. The collector verified the matched exit
+snapshot, clean exFAT, all 612 existing workspace files and Ubuntu's
+default boot. Evidence and the verified payload are archived locally
+under `/var/local/srvros-recovery/macbookpro11-2/evidence-adcc6cf5723a5bbe`.
+
+#### RTL8188CUS PHY-to-MAC receive reports
+
+Compare the documented receive report selectors for OFDM, CCK and HT
+physical packets, false alarms, MAC frame failures and good frames. The
+existing baseband false-alarm counters only show that the detector runs.
+Use the same channel 10 and 20 MHz Linux monitor reference and retain a
+single 4 KiB request on SrvrOS. The passive profile keeps TX parked,
+preserves the three-adapter hub topology and restores the report
+selector without resetting the counters. The change is confined to
+the RTL8188CUS native passive xHCI path and its fixture. Fetched main
+`61111819` and the open reviews have no overlapping changes.
+[Realtek receive report selector definitions](https://github.com/pvaret/rtl8192cu-fixes/blob/master/include/rtl8192c_spec.h#L1608-L1625)
+
+The working Linux reference on the same adapter and hub recorded
+929 successful bulk IN completions and zero usbmon drops. In four
+seconds the receive reports advanced by 181 OFDM PPDUs, 11 CCK
+PPDUs, 54 OFDM frame failures, three CCK frame failures and three
+good frames in each of OFDM and CCK. These are separate hardware
+reports. Their counts do not map one-to-one to USB completions.
+The saved reference and Linux capture command are under
+`build/bringup/pro112-rtl8188cu-rx-decode`.
+
+Installed cold candidate `0b2e4a530fce2b94` from `d1459735`, with
+recovery `74da74e0b57afbb8`, workspace `0E53-5900` and all three
+hub ports verified. The native xHCI suite and the Realtek receive
+and firmware fixtures passed. Coverage includes the fixed 4 KiB
+request, beacon parsing and partial counter reads after a wrong
+selector echo. The exact image passed the GPT workspace rehearsal
+and four journal availability cases. The decoder recovered all
+14 reports at the three receive checkpoints from bounded EFI tails.
+
+Cold session `session-0006611161afbb9c-00` verified all three
+hub adapters, firmware startup and 14 valid report reads with selector
+restoration at each of the three sampling points. Every report count
+stayed zero, including PPDUs, false alarms, frame failures and good
+frames. The separate baseband counters did advance: OFDM parity failures
+rose from 30 to 4,016 and illegal-rate detections from 26 to 3,899.
+This localizes the observed gap between baseband detection and the
+hardware receive reports. It does not distinguish a decode problem
+from missing PHY-to-MAC delivery or report enablement. There were no
+beacons, no FIFO movement and no successful completion of the 4 KiB
+request. Stop Endpoint produced code 26 with all 4,096 bytes remaining.
+
+The probe stopped the endpoint, parked the radio, saved `exit.log`
+and all seven EFI checkpoints, unmounted the workspace and requested
+its normal return to Ubuntu. The collector verified the exit snapshot,
+clean exFAT, all 614 existing workspace files and Ubuntu's default
+boot. Evidence and the verified payload are archived locally under
+`/var/local/srvros-recovery/macbookpro11-2/evidence-0b2e4a530fce2b94`.
+
+#### RTL8188CUS receive and report enablement
+
+Compare the working Linux power, baseband and WMAC state with the
+armed SrvrOS endpoint. The captured Linux startup completes MAC
+auto-on, writes the APS_FSMCO radio/GPIO/LED enable value `0x0812`,
+then releases RF isolation. SrvrOS previously proceeded from the
+auto-on handshake to RF isolation release without that write. Test
+this one change in the native passive path before releasing RF
+isolation, with verified readback. Retain the fixed 4 KiB request,
+receive-only CR bits, TX pause and all three hub adapters. Record
+the remaining state differences without writing those registers.
+Main `61111819` and the open reviews have no overlapping changes.
+[Linux RTL8192CU MAC power sequence](https://github.com/torvalds/linux/blob/v6.17/drivers/net/wireless/realtek/rtlwifi/rtl8192cu/hw.c#L390-L465)
+
+The recorded Linux startup repeated this power transition twice and
+accessed no RXERR_RPT selector. In the new working Linux monitor
+capture, all 24 enablement values were stable across five samples,
+including APS `0x0812` and CR `0x02ff`. There were 912 successful
+bulk IN completions and zero usbmon drops. The startup sequence and
+monitor reference are saved under
+`build/bringup/pro112-rtl8188cu-rx-enable`. The probe preserves the
+receive-only CR value `0x009a` and logs the remaining differences for
+comparison with the 14 receive reports.
+
+Installed cold candidate `b6ded61e0646f36f` from `14bbca6e` with
+recovery `74da74e0b57afbb8`, workspace `0E53-5900` and all three
+hub ports verified. The native Realtek fixture passed the ordered
+APS write, already configured path, busy/readback refusal, fixed
+4 KiB request and beacon parsing. Exact-image tests passed the GPT
+workspace rehearsal and the four journal availability cases. The
+decoder retained the new enablement snapshot and all three counter
+samples in both bounded journal checkpoints.
+
+Cold session `session-00066111d45ec334-00` recorded APS_FSMCO
+`0x0002` before the write and `0x0812` immediately afterward and
+while RX was armed. All 24 enablement reads succeeded and matched
+between the workspace and EFI journal. The three hub adapters were
+present. Baseband parity failures rose from 47 to 1,834 and
+illegal-rate detections from 39 to 1,763. All 14 hardware receive
+reports stayed at zero, with no FIFO movement or Demers2.4 beacons.
+The fixed 4 KiB request timed out. Stop Endpoint produced code 26
+with 4,096 bytes remaining, and the probe parked the radio.
+
+SrvrOS and the working Linux reference agreed on APS, SYS_FUNC_EN,
+SYS_CLKR, APSD_CTRL, WMAC_TRXPTCL_CTL, PHY mode, packet limit and
+driver-info size. The raw remaining differences (SrvrOS / Linux)
+were `0x000 0x80f8/0x8000`, `0x015 0xa9/0xe9`,
+`0x024 0x0391800f/0x0011800f`, `0x100 0x009a/0x02ff`,
+`0x604 0x0000/0x3000`, `0x608 0x1000790f/0xf000790f`,
+`0x692 0x00/0x1f` and `0xfe40–0xfe42 e7/ad/01 versus e0/8d/00`.
+The verified APS change did not restore delivery from the PHY
+through the MAC. The role of the other differences is unresolved.
+
+The probe saved `exit.log` and all seven EFI checkpoints, unmounted
+the workspace and requested the normal Ubuntu return. The collector
+verified clean exFAT, all 616 existing files and Ubuntu's default boot.
+Evidence and the verified payload are archived locally under
+`/var/local/srvros-recovery/macbookpro11-2/evidence-b6ded61e0646f36f`.
+
+#### RTL8188CUS crystal control
+
+Linux's 1T PHY table begins with AFE_XTAL_CTRL `0x0011800f`
+before the baseband register rows. The USB trace has a successful
+four-byte write at that point in both bring-ups. The working Linux
+adapter retained the table value, while the SrvrOS capture retained
+`0x0391800f`. The pinned SrvrOS profile contains the baseband
+rows from `0x800` onward and its preceding setup writes only byte
+`0x025`. Apply the exact Linux crystal-control word before the first
+baseband row. Verify the immediate and armed readbacks with TX still
+parked. Hold the PLL, 4 KiB request and three hub ports constant.
+Fetched main `61111819` and the open reviews have no overlap.
+[Linux RTL8192CU 1T PHY table](https://github.com/torvalds/linux/blob/v6.17/drivers/net/wireless/realtek/rtlwifi/rtl8192cu/table.c#L193-L198)
+
+Installed cold candidate `08712adbde733426` from `6745f03e` with
+recovery `74da74e0b57afbb8`, workspace `0E53-5900` and the three hub
+ports verified. The routed Realtek native fixture covered the exact
+write order, failed immediate readback, armed drift, the fixed 4 KiB
+request and validated beacons. Exact-image rehearsals passed GPT
+workspace logging and all four journal availability cases. Both
+bounded EFI checkpoints retained the crystal record and all receive
+counter samples in the decoder check. The source table, captured
+sequence, monitor reference and run record are saved locally under
+`build/bringup/pro112-rtl8188cu-xtal`.
+
+Cold session `session-0006613722b440bd-00` measured
+`AFE_XTAL_CTRL=0x0391800f` before the write and `0x0011800f` both
+immediately afterward and with RX armed. The armed PLL remained
+`0x00ffdb83`, matching Linux. The crystal control was the only raw
+enablement difference cleared since the previous trial.
+
+OFDM parity failures rose from 17 to 3,231 and illegal-rate detections
+from 17 to 3,224. All 14 receive reports and the FIFO pointer stayed
+zero. The fixed 4 KiB request delivered no bytes or Demers2.4 beacons.
+Stop Endpoint reported code 26 with 4,096 bytes remaining, and RX and
+the radio were parked. The other nine raw enablement differences remain
+open. The two crystal readbacks and the 24-register receive snapshot
+matched in the workspace and EFI records.
+
+The probe saved `exit.log` and all seven EFI checkpoints, unmounted
+the workspace and requested the normal Ubuntu return. The collector
+verified clean exFAT, all 618 existing files and Ubuntu's default boot.
+Evidence and the verified payload are archived locally under
+`/var/local/srvros-recovery/macbookpro11-2/evidence-08712adbde733426`.
+
+#### RTL8188CUS power and isolation trace
+
+Locate the first native isolation divergence from the working Linux
+startup. Record paired SYS_ISO_CTRL and APS_FSMCO values around
+regulator setup, MAC auto-on, firmware readiness, APS finalization
+and RF isolation release. Reuse the existing armed receive snapshot
+for the final comparison. Keep the writes, fixed 4 KiB request, TX
+park and three-adapter topology as in the crystal trial. Scope is the
+RTL8188CUS firmware and passive paths, fixtures and local collector.
+Fetched main `61111819` and open reviews have no overlapping changes.
+
+The Linux reference comes from two startup sequences during a
+target-only driver rebind. Both show APS `0x4802` before and after
+MAC auto-on, then APS `0x0812` followed by an isolation read and
+write of `0x8000`. The first captured isolation read follows APS
+finalization. The Linux trace and the armed monitor reads do not
+resolve earlier cold isolation state.
+
+Installed cold candidate `e5f3a6aeef258349` from `d710b3c1`, with
+recovery `74da74e0b57afbb8`, workspace `0E53-5900` and all three hub
+ports verified. Native firmware and passive fixtures passed the
+ordered checkpoints, partial failure, fixed 4 KiB request and
+beacon parsing. Exact-image tests passed GPT workspace logging and
+all four journal availability cases. The decoder recovered the full
+power trace and receive counters from both bounded checkpoints.
+The run record and Linux sequence are in
+`build/bringup/pro112-rtl8188cu-power-chain`.
+
+Cold session `session-000661379629777e-00` captured all seven
+checkpoints in both the workspace and independent EFI journal. Native
+SYS_ISO_CTRL was already `0x82f8` before regulator setup and stayed
+there across MAC auto-on, firmware readiness and APS finalization.
+APS was `0x0002` before and after auto-on, then reached `0x0812`.
+The RF isolation write cleared bit 9 as intended. The low byte
+remained `0xf8` through armed RX. Linux read `0x8000` before RF
+release and at armed RX, with the same `0x0812` APS value. This
+confirms the low-byte difference predates the first native checkpoint.
+The Linux rebind reference leaves its initial cold state unknown.
+
+Baseband parity failures rose from 45 to 4,903, while all 14 receive
+reports and the FIFO pointer stayed zero. The 4 KiB request timed
+out with no bytes or Demers2.4 beacons. Stop Endpoint left all 4,096
+bytes remaining and the probe parked the radio. All three hub
+adapters were present.
+
+SrvrOS saved `exit.log` and all seven EFI checkpoints, unmounted
+the workspace and requested the normal Ubuntu return. The collector
+verified clean exFAT, all 620 existing files and the default Ubuntu
+boot. Evidence and the verified payload are archived locally under
+`/var/local/srvros-recovery/macbookpro11-2/evidence-e5f3a6aeef258349`.
+
+#### RTL8188CUS Linux cold power reference
+
+Match the SrvrOS cold topology in Ubuntu. Defer automatic binding of
+the two Linux modules matching `0bda:8176` for a single boot, sample
+the unbound adapter, then trace the first `rtl8192cu` probe and
+passive channel-10 receive. The downstream ports, workspace and
+normal Ubuntu/SrvrOS entries stay as recorded. Scope is a local
+Ubuntu boot service and collector. No shared kernel changes are
+planned for this reference. Fetched main is `61111819`.
+
+The native rehearsal verified all 17 unbound reads before the first
+driver write, captured 5,173 vendor controls and 479 bulk IN
+completions with zero losses, and restored managed mode. The warm
+prebind sample read isolation `0x8000`, APS `0x4802` and MCU
+`0x00030004`. This is a rehearsal baseline for the upcoming
+true-cold prebind read.
+
+Verified the marker-bound systemd service and the one-time GRUB
+entry using the installed Ubuntu `7.0.0-44-generic` kernel and
+initramfs. The default entry and firmware order remain verified.
+The SrvrOS payload `e5f3a6aeef258349` and recovery
+`74da74e0b57afbb8` are installed. The collector saves the prebind
+snapshot before loading the driver, then saves the startup and
+passive receive evidence on Ubuntu's internal disk. The run
+record and collector are under
+`build/bringup/pro112-rtl8188cu-linux-cold`.
+
+The returned cold reference sampled all 17 registers with the
+target unbound. SYS_ISO_CTRL was `0x82f8`, APS was `0x0002` and
+MCU status was `0x00000005`, matching the native cold state. The
+first Linux driver bind wrote `0x69` then `0x00` as byte accesses
+to `0x00` during its board data phase. Before RF release it read
+`0x8200` and then wrote `0x8000`. The monitor retained
+`0x8000` and recorded 1,196 bulk IN completions with zero trace
+drops. The temporary Ubuntu entry and service were removed.
+
+#### RTL8188CUS isolation low-byte comparison
+
+On the same captured cold state, apply the observed zero-byte write
+after the first power sample and before regulator setup. Accept the
+captured already-clear state and verify the full isolation word after
+the byte operation. Continue the existing firmware and passive
+receive sequence with TX parked and one 4 KiB request on the same
+three-port hub topology. Scope is the existing pinned RTL8188CUS
+firmware capture and its native fixtures. Main `61111819` and open
+reviews have no overlap.
+
+Installed cold candidate `4754d4d28671317e` from `845bb203` with
+recovery `74da74e0b57afbb8`, workspace `0E53-5900` and all three
+hub ports verified. Native tests covered the one-byte write before
+regulator setup, the already-clear path, unexpected initial state,
+failed readback and high-byte change. Exact-image rehearsals passed
+GPT workspace logging and all four journal availability cases. Both
+bounded journal checkpoints preserved the eight-step trace and RX
+counters in decoder tests. The cold Linux reference and next run
+record are under `build/bringup/pro112-rtl8188cu-iso-low`.
+
+Before arming, reclaimed 7.99 GiB by losslessly compressing 34 retired
+VM images and staged initramfs tarballs. Verified the compressed
+stream and original SHA-256 before removing each original. The
+cleanup ledger and restorable archives are under
+`/var/local/srvros-recovery/macbookpro11-2/retired-artifacts`. The
+existing acceptance logs and installed recovery were preserved.
+
+Cold session `session-0006613916604064-00` verified the zero-byte
+write. Isolation went from `0x82f8` to `0x8200` and retained the
+high byte. It held through MAC auto-on, firmware download and APS
+finalization, then reached `0x8000` after RF release and at armed
+RX. The comparable isolation and APS pairs matched the cold Linux
+reference. The workspace and EFI journal agreed on the trace.
+
+Firmware was ready and all three adapters were present. Baseband
+parity failures went from 32 to 3,596, while all 14 receive reports
+and the FIFO pointer stayed zero. The fixed 4 KiB request timed out
+with no bytes or Demers2.4 beacons. Stop Endpoint left 4,096 bytes
+remaining and the radio was parked. Matching the isolation
+sequence alone did not resolve reception.
+
+SrvrOS saved the exit snapshot and all seven EFI checkpoints,
+unmounted the workspace and requested normal return to Ubuntu.
+The collector verified clean exFAT, all 622 existing files and
+Ubuntu's default boot. Evidence and the verified payload are
+archived locally under
+`/var/local/srvros-recovery/macbookpro11-2/evidence-4754d4d28671317e`.
+
+#### RTL8188CUS MAC receive timing
+
+Cold Linux writes CR `0x02ff` after clearing APSD and before packet
+buffer and firmware setup. SrvrOS previously wrote CR `0x9a` after
+baseband setup, calibration and USB endpoint configuration. Move the
+same receive-only write to the earliest equivalent point in the
+passive stage, immediately after APSD settles and before baseband
+or RF programming. The passive stage still follows firmware and
+packet buffer setup. Keep TX paused, the three hub ports and the
+single 4 KiB USB buffer. Verify early and late CR readbacks, receive
+counters and cleanup. Main `61111819` has no overlapping changes.
+[Linux RTL8192CU power-on and CR order](https://github.com/torvalds/linux/blob/v6.17/drivers/net/wireless/realtek/rtlwifi/rtl8192cu/hw.c#L443-L460)
+
+Release `cb30e13ebd413f9e` (`687e98b3`) is installed with recovery
+`74da74e0b57afbb8`, workspace `0E53-5900` and all three hub ports
+verified. Native fixtures exercised the early gate, refused a bad
+readback before RF setup and stopped the endpoint on later CR drift.
+The exact image passed workspace logging and automatic reset, plus
+all four EFI journal availability cases. The decoder recovered the
+CR timing row and receive counters from both bounded checkpoints.
+The run record and Linux timing trace are under
+`build/bringup/pro112-rtl8188cu-early-rx`. Radio reception still needs
+the cold hardware result.
+
+Cold session `session-000661395a44196f-00` verified CR moved from
+`0x00` to `0x9a` before RF and baseband setup and still read `0x9a`
+when the fixed 4 KiB request was armed. The write readback preceded
+the first USB RX submission by 360,248 µs. All three adapters were
+present and Realtek firmware was ready. Baseband parity failures
+rose from 29 to 2,896 during the receive window. All 14 receive
+report counters and the RX FIFO pointer stayed at zero. The request
+timed out with no bytes or Demers2.4 beacons. Stop Endpoint reported
+4,096 bytes remaining and the radio was parked. Advancing the
+receive-only write within the passive stage did not restore reception.
+Linux enables MAC RX before LLT and firmware, and that earlier
+ordering remains untested in SrvrOS.
+
+The workspace snapshot and independent EFI journal agreed on the
+timing and receive data. The seven checkpoints included save,
+unmount and normal return to Ubuntu. The collector verified a clean
+workspace, all 624 prior files and the installed recovery. Evidence
+and the verified payload are archived locally under
+`/var/local/srvros-recovery/macbookpro11-2/evidence-cb30e13ebd413f9e`.
+
+The next `0bda:8176` comparison starts at `d2c4d5e7` (integration
+base `50f1978a`, upstream inspected at `61111819`). In the opt-in
+passive xHCI path, finish APS and release RF digital isolation after
+MAC auto-on. Wait for APSD, enable receive-only CR, build the packet
+buffer, then download firmware. Firmware-only startup stays parked.
+Keep TX paused, the single 4 KiB request and all three hub ports.
+Exercise the combined native entry and failure retirement before
+staging and rehearsing the unattended image with both log sinks.
+
+Release `7b559d227649f423` (`24fef541`) is installed with Ubuntu as
+the default and recovery `74da74e0b57afbb8` verified. Native xHCI
+fixtures ran identity through passive receive, checked the order
+of APSD, CR, LLT and firmware, and exercised refusal and cleanup
+with the unchanged 4 KiB request. Exact-image VM rehearsals verified
+the workspace save and reset plus the four EFI journal modes. The
+collector decodes the CR, LLT, first firmware write and first USB
+receive timestamps. The run record is under
+`build/bringup/pro112-rtl8188cu-pre-fw-rx`. Reception on the Mac
+still needs the cold result.
+
+Cold session `session-00066139975cbbd9-00` confirmed the new order.
+CR `0x9a` read back 275 µs before the first LLT command and
+142.290 ms before the first firmware payload write. All 256 LLT
+links completed, the MCU reported ready after 16,094 bytes, and
+the receive-only value still read back at the USB request. This
+matches Linux's ordering with the passive CR value and TX paused.
+The difference in CR values, `0x009a` versus Linux `0x02ff`, remains.
+
+All three hub adapters were present. PHY parity failures rose from
+50 to 4,318 during the receive window, while the 14 receive report
+counters and the RX FIFO pointer stayed at zero. The fixed 4 KiB
+request timed out with no bytes or Demers2.4 beacons. Stop Endpoint
+reported all 4,096 bytes remaining, and the radio was parked. The
+earlier power and receive sequence completed without restoring
+frame reception.
+
+The workspace exit snapshot and all seven EFI journal checkpoints
+saved automatically and agreed on the timing. SrvrOS recorded a
+clean unmount and normal return to Ubuntu. The collector verified
+all 626 prior workspace files and the installed recovery. Evidence
+and the verified payload are archived locally under
+`/var/local/srvros-recovery/macbookpro11-2/evidence-7b559d227649f423`.
+
+The next comparison starts at `06a18b9b` (integration base
+`50f1978a`, upstream inspected at `61111819`). The four receive and
+protocol bits are already set in `0x009a`. The Linux mask adds TX
+DMA bits 0 and 2, scheduler bit 5, MAC TX bit 6 and shared security
+bit 9. Test bit 9 alone (`0x029a`) before the existing low-byte
+write. Keep `TXPAUSE=0xff`, the four TX/scheduler bits clear, the
+same passive profile and fixed 4 KiB request, and all three hub
+ports. The opt-in xHCI path will verify the full word through
+receive and cleanup. Check the native fixture and both saved log
+paths before arming. [Linux MAC control bits](https://github.com/torvalds/linux/blob/v6.17/drivers/net/wireless/realtek/rtlwifi/rtl8192ce/reg.h#L822-L833)
+
+Release `d2c591aaa60004a3` (`d9743a1b`) is installed with recovery
+`74da74e0b57afbb8`, workspace `0E53-5900` and all three hub ports
+verified. The native fixture checks the byte write and full-word
+readbacks before LLT and at the unchanged 4 KiB receive request.
+Fault injection checks missing ENSEC at startup, drift after
+firmware and endpoint configuration, and a stuck bit after stop.
+The exact image passed automatic reset and workspace logging,
+plus all four EFI journal modes. Decoder replay retained full-word
+CR, cleanup readback and receive counters in both journal tails.
+The run record is under `build/bringup/pro112-rtl8188cu-cr-security`.
+The effect on reception still needs the cold hardware result.
+
+Cold session `session-00066139cc1dc972-00` confirmed CR `0x029a`
+before LLT and firmware, and at all three receive snapshots. The
+MCU reached ready and all three hub adapters were present. PHY
+parity failures rose from 28 to 3,596. The 14 receive counters and
+the FIFO pointer stayed at zero, and the single 4 KiB request timed
+out with no bytes or Demers2.4 beacons. Adding ENSEC alone left the
+same receive failure observed at `0x009a`.
+
+Stop Endpoint reported all 4,096 bytes remaining. The radio parked
+with CR `0x0000` and `TXPAUSE=0xff`. The workspace exit snapshot and
+seven EFI checkpoints saved automatically and agreed on the timing
+and cleanup readbacks. SrvrOS recorded a clean unmount and normal
+return to Ubuntu. The collector verified all 628 prior workspace
+files and the installed recovery. Evidence and the verified payload
+are archived locally under
+`/var/local/srvros-recovery/macbookpro11-2/evidence-d2c591aaa60004a3`.
+
+The scheduler comparison starts at `3bcd8515` (integration base
+`50f1978a`, upstream inspected at `61111819`). In the opt-in
+RTL8188CUS passive xHCI path, set bit 5 on top of the tested
+`0x009a` baseline, yielding `0x00ba`. Keep ENSEC, MAC TX and both
+TX DMA gates clear, with `TXPAUSE=0xff`. Keep the fixed 4 KiB
+request, pre-LLT timing, firmware, RF profile and all three hub
+ports. Verify the native path and both log sinks before the cold
+run. [Linux MAC control bits](https://github.com/torvalds/linux/blob/v6.17/drivers/net/wireless/realtek/rtlwifi/rtl8192ce/reg.h#L822-L833)
+
+The alternate Linux `rtl8xxxu` CU power-on path also adds the
+scheduler to CR after APSD settles. Its OR mask omits ENSEC. Both
+Linux CU drivers enable TX for normal operation. The SrvrOS trial
+tests the scheduler with `TXPAUSE=0xff`, MAC TX and TX DMA clear.
+[Linux rtl8xxxu CU power-on](https://github.com/torvalds/linux/blob/v6.17/drivers/net/wireless/realtek/rtl8xxxu/8192c.c#L537-L558)
+
+Release `e94ac7fc57df8ce9` (`639e3150`) is installed with recovery
+`74da74e0b57afbb8`, workspace `0E53-5900` and all three hub ports
+verified. The native fixture verifies CR `0x00ba`, the unchanged
+4 KiB request, refusal on scheduler, MAC TX or TXPAUSE readback
+drift, and retirement with bit 5 cleared. The exact image passed
+automatic reset, workspace logging and the four EFI journal modes.
+The run record under `build/bringup/pro112-rtl8188cu-cr-schedule`
+binds the `0x009a` hardware control session for return comparison.
+The effect on reception still needs the cold result.
+
+Cold session `session-00066139fc463ebb-00` verified CR `0x00ba`
+before LLT and firmware and at all three receive snapshots. All
+three hub adapters were present and the MCU reached ready. PHY
+parity failures rose from 21 to 4,090, while all 14 receive report
+counters and the RX FIFO pointer stayed at zero. The single 4 KiB
+request timed out with no bytes or Demers2.4 beacons, matching the
+`0x009a` control outcome. Scheduler bit 5 alone did not restore
+reception with TX paused.
+
+Stop Endpoint reported 4,096 bytes remaining. The radio parked
+with CR `0x0000` and `TXPAUSE=0xff`. The workspace exit snapshot
+and seven EFI checkpoints saved automatically and agreed on the
+timing and cleanup readbacks. SrvrOS recorded a clean unmount and
+normal return to Ubuntu. The collector verified all 630 prior
+workspace files and the installed recovery. Evidence and the
+verified payload are archived locally under
+`/var/local/srvros-recovery/macbookpro11-2/evidence-e94ac7fc57df8ce9`.
+
+The combined CR trial starts at `c73a5299` (integration base
+`50f1978a`, upstream inspected at `61111819`). Set scheduler bit 5
+and ENSEC bit 9 together on the `0x009a` baseline. Hold `0x02ba`
+with `TXPAUSE=0xff`, MAC TX and TX DMA clear, and the same fixed
+4 KiB request and three hub ports. Reuse the byte writes from the
+single-bit trials and verify both bits through receive and teardown.
+Compare with the control and both single-bit cold sessions. Qualify
+the native path and both logging paths before arming.
+
+Release `ae5625fa39f5b7de` (`121db334`) is installed with recovery
+`74da74e0b57afbb8`, workspace `0E53-5900` and all three hub ports
+verified. The native fixtures verify CR `0x02ba`, the fixed 4 KiB
+request and refusal if either CR bit drops, MAC TX is enabled or
+TX pause drops. Cleanup faults cover either bit remaining set.
+The exact image passed automatic reset, workspace logging and all
+four EFI journal modes. Decoder replay retained the combined CR,
+receive counters and cleanup readback. The run record under
+`build/bringup/pro112-rtl8188cu-cr-combined` binds the three earlier
+hardware sessions. Reception still needs the cold result.
+
+Cold session `session-0006613a2909a0bf-00` verified CR `0x02ba`
+before LLT and firmware and at all three receive snapshots. All
+three hub adapters were present and the MCU reached ready. PHY
+parity failures rose from 24 to 3,311. The 14 receive report
+counters and the RX FIFO pointer stayed at zero. The fixed 4 KiB
+request timed out with no bytes or Demers2.4 beacons. The combined
+mask matched the receive outcome of the `0x009a` control and the
+`0x029a` and `0x00ba` single-bit trials.
+
+Stop Endpoint reported all 4,096 bytes remaining. Both CR bits
+cleared to `0x0000` with `TXPAUSE=0xff`, and the radio parked. The
+workspace exit snapshot and all seven EFI checkpoints saved
+automatically and agreed on the timing and cleanup readbacks.
+SrvrOS recorded a clean unmount and normal return to Ubuntu. The
+collector verified all 632 prior workspace files and the installed
+recovery. Evidence, the three comparisons and the verified payload
+are archived locally under
+`/var/local/srvros-recovery/macbookpro11-2/evidence-ae5625fa39f5b7de`.
+
+The next comparison starts at `4182fac8` (integration base
+`50f1978a`, upstream inspected at `61111819`). The cold Linux trace
+records the byte write `0x015=0xe9` twice, with the first write
+3,541 µs before the first successful USB payload. SrvrOS reads
+`0xa9` at armed receive. Linux groups its write with the MAC
+loopback fix in post-calibration hardware configuration. In the
+opt-in RTL8188CUS xHCI path, match just that byte after LC with an
+exact guard and readback. Keep CR `0x02ba`, TX paused, the 4 KiB
+request and all three hub ports. Qualify native refusal and both
+log sinks before the cold run. [Linux CU hardware configuration](https://github.com/torvalds/linux/blob/v6.17/drivers/net/wireless/realtek/rtlwifi/rtl8192cu/hw.c#L767-L780)
+
+Release `8a47a308e7ec0538` (`d2199675`) is installed with recovery
+`74da74e0b57afbb8`, workspace `0E53-5900` and all three hub ports
+verified. Native xHCI fixtures cover write order, an already-set
+byte, unexpected starting value, failed readback and drift before
+the first 4 KiB request. Exact-image VM rehearsals passed workspace
+logging, automatic reset and all four EFI journal modes. Decoder
+replay retained the before/after byte and receive evidence in both
+journal tails. The run record under
+`build/bringup/pro112-rtl8188cu-mac-loopback` binds the `0x02ba`
+control session and Linux timing reference. Reception still needs
+the cold result.
+
+Cold session `session-0006613a65893a3d-00` verified `0x015`
+changed from `0xa9` to `0xe9` after calibration and still read
+`0xe9` at armed receive. CR held at `0x02ba`, the MCU reached ready,
+and all three hub adapters were present. PHY parity failures rose
+from 34 to 4,218. All 14 receive report counters and the FIFO
+pointer stayed at zero. The fixed 4 KiB request timed out with no
+bytes or Demers2.4 beacons, matching the `0xa9` control outcome.
+
+Stop Endpoint reported all 4,096 bytes remaining. The radio
+parked with CR `0x0000` and `TXPAUSE=0xff`. Both log paths saved
+automatically, and the EFI journal recorded all seven checkpoints,
+including the clean unmount and normal Ubuntu return. The collector
+verified all 634 prior workspace files and the installed recovery.
+Evidence, comparison and the verified payload are archived under
+`/var/local/srvros-recovery/macbookpro11-2/evidence-8a47a308e7ec0538`.
+
+The USB interface comparison starts at `4b7f2475` (integration base
+`50f1978a`, upstream inspected at `61111819`). Linux writes
+`0xe0`, `0x8d` and `0x80` to `0xfe40` through `0xfe42` in order.
+The cold trace records this sequence twice, with the first final
+write 3,383 µs before the first successful USB payload. Working
+Linux reads `e0/8d/00` while SrvrOS reads `e7/ad/01`. Apply the
+three one-byte writes after the MAC loopback setting, accepting
+only the measured initial or settled tuple. Verify the settled
+tuple again at receive admission. Retain CR `0x02ba`, TX pause,
+the fixed 4 KiB request and all three hub ports. Exercise the
+native path and both log sinks before the cold run.
+[Linux CU hardware configuration](https://github.com/torvalds/linux/blob/v6.17/drivers/net/wireless/realtek/rtlwifi/rtl8192cu/hw.c#L767-L782)
+
+Release `e1c25099a8e3bd3e` (`4e8f7bc7`) is installed with recovery
+`74da74e0b57afbb8`, workspace `0E53-5900` and all three hub ports
+verified. Native xHCI fixtures cover the ordered writes, a bounded
+`0xfe42` settle, the already-set path, an unexpected starting tuple,
+short control transfer, failed readback and drift before RX. The
+exact image passed workspace logging, reset and all four EFI
+journal modes. Decoder replay retained the before/after tuple and
+receive evidence in both journal tails. The run record under
+`build/bringup/pro112-rtl8188cu-usb-interface` binds the `0xe9`
+MAC-loopback control and the Linux timing and readback references.
+Reception still needs the cold result.
+
+Cold session `session-0006613a960e936f-00` verified the starting
+`e7/ad/01` tuple, all three ordered byte writes and the settled
+`e0/8d/00` readback at `0xfe40–0xfe42`. The first read of `0xfe42`
+already returned zero. The settled tuple held at receive admission
+with CR `0x02ba`. All three hub adapters were present and the MCU
+reached ready. PHY parity failures rose from 16 to 4,105, while
+all 14 receive reports and the FIFO pointer stayed at zero. The
+fixed 4 KiB request timed out with no bytes or Demers2.4 beacons,
+matching the control result.
+
+Stop Endpoint reported all 4,096 bytes remaining. The radio parked
+with CR `0x0000` and `TXPAUSE=0xff`. The workspace and EFI journal
+saved automatically and agreed on the USB readbacks. All seven EFI
+checkpoints survived, including clean unmount and normal Ubuntu
+return. The collector verified all 636 prior files and the installed
+recovery. Evidence, comparison and the verified payload are under
+`/var/local/srvros-recovery/macbookpro11-2/evidence-e1c25099a8e3bd3e`.
+
+The next comparison starts at `2ba1e4a6` (integration base
+`50f1978a`, upstream inspected at `c523e036`). The working Linux
+monitor readback is `RCR=0xf000790f`, while the last SrvrOS run
+held `0x1000790f`. Add only bits 29–31 for appended ICV, MIC and
+FCS, keeping the PHY prefix and existing receive filters. Check
+the complete RCR again before posting RX. Strip the four-byte FCS
+from plaintext beacons before parsing their information elements.
+Keep TX paused, the fixed 4 KiB request and all three hub ports.
+Qualify the native path and both log sinks before the cold run.
+[Linux RCR definitions](https://github.com/torvalds/linux/blob/v6.17/drivers/net/wireless/realtek/rtlwifi/rtl8192ce/reg.h#L589-L595)
+[Linux CU receive setup](https://github.com/torvalds/linux/blob/v6.17/drivers/net/wireless/realtek/rtlwifi/rtl8192cu/hw.c#L659-L678)
+
+Release `9a088d0b7f9867a1` (`24153568`) is installed with recovery
+`74da74e0b57afbb8`, workspace `0E53-5900` and all three hub ports
+verified. Native xHCI fixtures validated the `0xf000790f` write,
+setup and armed refusal, and beacon parsing with a four-byte FCS.
+They also covered short frames and CRC/ICV errors at the fixed
+4 KiB request size. Exact-image checks passed workspace logging,
+automatic reset and all four EFI journal modes. Replay verified
+the armed RCR and receive counters in both bounded EFI checkpoints.
+The run record under `build/bringup/pro112-rtl8188cu-rcr-trailer`
+binds the USB interface control session and Linux reference.
+Reception still needs the cold result.
+
+Cold session `session-0006613ac3b699e1-00` verified `RCR=0xf000790f`
+at setup, armed receive, while pending and before Stop Endpoint.
+The MCU reached ready and all three hub adapters were present. PHY
+parity failures rose from 26 to 4,561. All 14 receive report
+counters and the FIFO pointer stayed at zero. The fixed 4 KiB
+request timed out with no bytes or Demers2.4 beacons, matching the
+`0x1000790f` control. The payload parser had no native frames to
+inspect during this run.
+
+Stop Endpoint reported 4,096 bytes remaining, and the radio parked
+with CR `0x0000` and `TXPAUSE=0xff`. Both logs saved automatically
+and agreed on RCR and the receive counters. All seven EFI checkpoints
+survived, including clean unmount and normal Ubuntu return. The
+collector verified all 638 prior files and the installed recovery.
+Evidence, comparison and the verified payload are archived under
+`/var/local/srvros-recovery/macbookpro11-2/evidence-9a088d0b7f9867a1`.
+
+The calibration-order comparison starts at `cba8a206` (integration
+base `50f1978a`, upstream inspected at `c523e036`). In both Linux
+startup phases the final retained path-A RX IQ word at `0xc14`
+preceded the post-IQ LC trigger by 6,981 and 10,454 µs. SrvrOS
+applies its retained IQ correction block after LC and channel
+tuning. Move the same block ahead of post-profile LC and verify the
+matrix and RF mux again after tuning. Keep live IQ triggers idle,
+TX paused, the 4 KiB request fixed and all three hub adapters in
+place. Qualify the native path and both log sinks before the cold
+run. [Linux CU calibration order](https://github.com/torvalds/linux/blob/v6.17/drivers/net/wireless/realtek/rtlwifi/rtl8192cu/hw.c#L858-L874)
+
+Release `13712a298b34232a` (`49aaf69c`) is installed with recovery
+`74da74e0b57afbb8`, workspace `0E53-5900` and all three hub ports
+verified. Native fixtures covered IQ before LC, masked matrix
+retention, refusal on matrix or mux drift, and the unchanged 4 KiB
+request with TX paused. The exact image passed workspace logging,
+automatic reset and all four EFI journal modes. Decoder replay
+retained the calibration-order receipt and receive counters in both
+EFI checkpoints. The run record under
+`build/bringup/pro112-rtl8188cu-iq-before-lc` binds the RCR trial as
+the control and the two Linux calibration sequences. Reception still
+needs the cold result.
+
+Cold session `session-0006613af88646f4-00` verified IQ correction
+47 µs before the LC submission and retained the matrix through
+channel-10 tuning. The Realtek MCU reached ready and all three hub
+adapters were present. As in the RCR control, PHY activity increased
+while the 14 receive report counters and FIFO pointer stayed at zero.
+The fixed 4 KiB USB request timed out with the full 4,096 bytes
+remaining and zero Demers2.4 beacons. Moving the retained IQ block
+earlier preserved the expected settings and left passive discovery
+failing.
+
+Stop Endpoint and radio park completed with CR `0x0000` and
+`TXPAUSE=0xff`. The verified exit snapshot and seven independent EFI
+checkpoints agreed on the calibration receipt and receive result. The
+workspace unmounted cleanly and SrvrOS requested normal Ubuntu return.
+Collection verified all 640 prior files and the installed recovery.
+Evidence, comparison and the verified payload are archived under
+`/var/local/srvros-recovery/macbookpro11-2/evidence-13712a298b34232a`.
+
+#### RTL8188CUS MAC control receive gate
+
+The controlled Ubuntu `rtl8192cu` comparison starts from `f4c98790`
+(integration base `50f1978a`, upstream inspected at `93e10a44`).
+On the same adapter, hub and channel, with `TXPAUSE=0xff`, Ubuntu
+received at `CR=0x02ff` and stopped receiving at the current SrvrOS
+value `0x02ba`. Adding either TX DMA bit, or both together, still
+gave zero bulk IN completions. Adding only bit 6 (`0x02fa`) yielded
+737 and 785 positive-length completions in two three-second windows.
+The repeated `0x02ba` control returned zero. USB monitoring saw no
+bulk OUT submissions in any measured window and dropped no events.
+Ubuntu used its usual 15,360-byte receive buffers. The script restored
+the original Realtek registers and managed interface, and checked
+that the default routes and hub topology were preserved.
+
+In the opt-in xHCI trial, keep startup and calibration at `0x02ba`
+and set only the Linux `MACTXEN` bit immediately before the bounded
+receive window. Verify the full CR value and TX pause at receive
+admission and during the window. Leave both TX DMA bits clear, post
+only the fixed 4 KiB bulk IN request, and clear the added bit on park.
+Keep the three adapters on the hub. Cover the production path with
+the native xHCI fixture and qualify automatic return with both log
+sinks before the cold run. Local Linux evidence is under
+`build/bringup/pro112-rtl8188cu-linux-cr-check`.
+[Linux CR setup](https://github.com/torvalds/linux/blob/v6.17/drivers/net/wireless/realtek/rtlwifi/rtl8192cu/hw.c#L472-L476)
+[Linux gate definitions](https://github.com/torvalds/linux/blob/v6.17/drivers/net/wireless/realtek/rtlwifi/rtl8192ce/reg.h#L872-L881)
+
+Release `fc150a451faf921d` (`ea6f625f`) is installed with recovery
+`74da74e0b57afbb8`, workspace `0E53-5900` and all three hub ports
+verified. The native fixture exercises the transition at bulk IN
+admission, refusal on bad readback or lost TX pause, drift while
+receiving, and refusal to accept cleanup if bit 6 stays set. It
+verifies no TX DMA gate opens and that every USB receive is 4 KiB.
+Saved-log replay covered accepted and refused readbacks and
+before-stop drift. The exact image passed the GPT workspace boot
+and four EFI journal modes. The trial record under
+`build/bringup/pro112-rtl8188cu-mac-listen` binds the prior cold
+control and both Linux comparisons. Native reception and Demers2.4
+discovery still need the cold result.
+
+Cold session `session-0006613b40b4ba6c-00` confirmed native RX with
+`CR=0x02fa` and `TXPAUSE=0xff`. The control logged zero USB
+completions. This run completed its first 4 KiB receive request in
+64 µs and all 62 posted requests in about 132 ms. The first-ring
+limit ended the four-second window early. The parser validated one
+Demers2.4 beacon and counted 61 rejected buffers. The trial requires
+two target beacons, so passive discovery remains unaccepted. The
+aggregate rejection count does not identify the discarded buffers'
+failure reasons.
+
+The RX endpoint stopped and the radio parked with `CR=0x0000` and
+`TXPAUSE=0xff`. Both logs agreed on the MAC transition and RX
+outcome, the exit snapshot verified and all seven EFI checkpoints
+survived. SrvrOS requested normal Ubuntu return after a clean
+unmount. Collection verified the installed recovery and all 642
+prior workspace files. The evidence, comparison and verified
+payload are under
+`/var/local/srvros-recovery/macbookpro11-2/evidence-fc150a451faf921d`.
+
+#### RTL8188CUS receive-ring reuse
+
+Start at `7d09ef06` (integration base `50f1978a`, upstream inspected
+at `93e10a44`). Extend only the routed RTL8188CUS passive xHCI
+path and native fixture. Keep one fixed 4 KiB transfer in flight,
+and recycle the ring only after the prior completion and buffer
+inspection. Cover Link TRB cycle transitions and verify the
+stopped dequeue position and cycle. Run for the full four seconds
+and record aggregate descriptor and frame dispositions in both
+log sinks. Keep TX paused, both TX DMA gates clear and all three
+adapters on the hub. The prior 62-completion, one-beacon cold
+session is the control.
+[xHCI Transfer Ring and Stop Endpoint specification](https://cdrdv2-public.intel.com/625472/625472_xHCI_Rev1_2b.pdf)
+[Linux CU receive descriptor](https://github.com/torvalds/linux/blob/v6.17/drivers/net/wireless/realtek/rtlwifi/rtl8192cu/trx.h)
+
+Release `a662f7851095412c` (`cdab5cd0`) is installed with recovery
+`74da74e0b57afbb8`, workspace `0E53-5900` and all three hub ports
+verified. The native-path fixture completed 159 requests across
+two Link transitions, reached the full deadline after the second
+target beacon, and covered every rejection reason. It also checked
+stale events before reuse, Stop on either side of a wrap, a late
+completion during Stop, and refusal on an incorrect stopped
+address or cycle. The exact image passed GPT workspace logging and
+all four EFI journal modes. Decoder replay verified the counters and
+stop positions and kept the new receipts in both bounded EFI tails.
+The handoff is in `build/bringup/pro112-rtl8188cu-rx-reuse`. Physical
+four-second reception and discovery still need the cold result.
+
+Cold session `session-0006613bb00b3053-00` passed passive
+Demers2.4 discovery and receive-ring reuse. Over 4,000,001 µs it
+posted 552 fixed 4 KiB bulk IN requests, inspected all 551 completions
+and crossed the Link TRB eight times. There were no unexpected
+transfer events. All 36 valid beacons matched Demers2.4 on channel
+10. The remaining 515 buffers contained 505 descriptor-reported CRC
+errors and ten unsupported frames, with no empty or truncated
+buffers. The counts agree across both log sinks.
+
+Stop Endpoint cancelled the last request with all 4,096 bytes
+remaining and verified the stopped dequeue address and cycle. TX
+stayed paused, and park verified `CR=0x0000` and `TXPAUSE=0xff`.
+All seven EFI checkpoints and the final workspace snapshot
+survived. The workspace unmounted cleanly before normal Ubuntu
+return, and collection verified all 644 existing files and recovery.
+This accepts passive discovery. Association, authentication and data
+transfer on this adapter remain untested. Evidence, comparison and
+the verified payload are archived under
+`/var/local/srvros-recovery/macbookpro11-2/evidence-a662f7851095412c`.
+
+#### RTL8188CUS Demers2.4 association and WPA2
+
+Start at `9d11068e` (integration base `50f1978a`, upstream inspected
+at `37de62ed`). Scope the active trial to the accepted channel-10
+Realtek USB route, its station framing, xHCI IN and OUT ownership,
+and the existing WPA2/CCMP handshake engine. Preserve the passive
+recipe. Use a separate, explicit one-shot profile with private
+credentials and both saved log sinks. The trial stops at WPA2
+authentication and teardown.
+
+Ubuntu on the actual Realtek adapter reached WPA2-PSK and CCMP
+on channel 10 twice with the other adapters in place. The second
+capture confirms 32-byte TX descriptors, USB OUT endpoint `0x02`
+for Auth, Association, EAPOL M2/M4 and Leave, and matching Auth,
+Association, M1 and M3 receipts. The fixture will bind peer addresses,
+queue and USB completion ownership, full M3 MIC/key validation,
+retirement, and refusal to accept uncertain DMA or cleanup.
+Both Linux default routes and the managed adapter state survived
+collection. Captures in `build/bringup/pro112-rtl8188cu-wpa2`
+contain metadata only.
+[Linux CU TX descriptor and queue implementation](https://github.com/torvalds/linux/blob/v6.17/drivers/net/wireless/realtek/rtlwifi/rtl8192cu/trx.c)
+
+Release `acd08221b588ce4a` (`d1faeebc`) is installed with recovery
+`74da74e0b57afbb8` and workspace `0E53-5900`. The native xHCI
+fixture exercised successful Auth/Association and all four EAPOL
+messages, bad M3 MIC refusal, uncertain OUT, missing sibling refusal
+and stopped IN/OUT with radio park. The full xHCI regression, boot
+unit suite and exact-image workspace and EFI journal modes passed.
+The live run tests the matched Association Response, AP M3 MIC,
+local M4 USB completion, software key erasure and teardown.
+
+The one-shot run is under `build/bringup/pro112-rtl8188cu-wpa2`.
+Ubuntu mounts the EFI partition root-only while this release holds
+the private station record. On return, collect and replay the two
+log copies, then archive the receipts without the credential-bearing
+image. Restore the accepted passive release and the original EFI
+mount options after retiring the private image. The cold result is
+still pending.
+
+Cold session `session-0006613c3e658b69-00` rediscovered Demers2.4
+on channel 10, with 31 target beacons and 1,063 completed 4 KiB IN
+requests across 16 ring wraps. All three hub adapters were present.
+The active setup passed and the driver posted one Auth request to
+bulk OUT. It recorded zero successful OUT completions and marked
+the transfer uncertain, so there was no association or EAPOL
+exchange. The saved receipt does not distinguish a timeout from a
+rejected OUT event. The next comparison needs the OUT completion
+code, residue, TRB pointer and endpoint state around that request.
+
+The software key state was erased, both endpoints stopped and the
+radio parked. The workspace and independent EFI logs agreed, all
+seven checkpoints survived, and SrvrOS unmounted the workspace and
+returned to Ubuntu. Collection verified all 646 prior files.
+The logs are archived under
+`/var/local/srvros-recovery/macbookpro11-2/evidence-acd08221b588ce4a`.
+After collection, the credential-bearing EFI image was removed,
+the accepted passive release `a662f7851095412c` was restored as
+the SrvrOS entry, and the original Ubuntu EFI mount options were
+restored and verified.
+
+#### RTL8188CUS first Auth USB OUT trace
+
+This unit will repeat the active Demers2.4 trial from `5015ccae`.
+Integration main `54632d47` and Air6,1 AHCI work in #556 were
+inspected. Keep this comparison on the same Pro boot profile,
+hub ports and 4 KiB receive path. Scope is the Realtek station
+OUT driver, native xHCI fixture, and saved trial evidence.
+Capture the first OUT transfer event and endpoint context before
+the doorbell, at wait exit, and after Stop Endpoint. Keep teardown
+events distinct from the live completion. Preserve the independent
+EFI checkpoint path, Ubuntu recovery and private image retirement.
+
+The first Auth OUT receipt records slot, DCI, submitted TRB and
+length, wait outcome and elapsed time. Separate wait, late and
+Stop Endpoint event rows preserve presence, completion code,
+residue, pointer and Event Data bit. Each output-context sample
+reports the state and raw dequeue, including the dequeue cycle
+bit. The Linux comparison uses physical endpoint `0x02` (DCI 4).
+USB completion establishes delivery to the adapter. The separately
+recorded Auth response establishes an over-the-air exchange.
+
+The native xHCI fixture for `2acff8a1` exercises the normal
+Auth/Association/WPA2 exchange, a deadline with no event, the
+spin cap, a late completion during stop, and rejects bad completion
+code, nonzero residue, wrong TRB and Event Data. The exact release
+`172a04f4aebc3243` passed the GPT workspace rehearsal and all four
+EFI journal rehearsals. The saved-result decoder also fit the new
+receipt into the previous physical run's bounded EFI tail.
+
+Use `build/bringup/pro112-rtl8188cu-auth-out` to collect the matching
+workspace and EFI logs on return. Keep all three dongles in place.
+With the laptop off, disconnect the hub's upstream cable and any
+external hub power for 10 seconds. Leave the workspace connected.
+Reconnect the hub to the same laptop port, restore hub power and
+start the laptop. SrvrOS saves its outcome and returns to Ubuntu.
+Retire the private image after collection as in the prior trial.
+
+Cold session `session-0006613cc68ad841-00` found all three adapters
+on the hub and 32 Demers2.4 beacons on channel 10 across 652 completed
+4 KiB IN requests. The first 62-byte Auth request went to slot 2,
+bulk OUT `0x02` (DCI 4), at TRB `0x6c3000`. There was no OUT event
+during the 250,564 µs wait or between the deadline and teardown.
+The endpoint was Running with dequeue `0x6c3001` before the doorbell
+and at the deadline. Stop Endpoint returned code 26 (Stopped) for
+the submitted TRB with Event Data clear and all 62 bytes remaining.
+The Stopped context retained dequeue `0x6c3001`. The host controller
+reported no bytes moved by the time it stopped the transfer. The
+remaining question is why the bulk OUT transfer made no progress.
+The next comparison is USB OUT readiness and transmit queue setup
+against the working Linux path.
+[xHCI 1.2b §4.6.9 and Table 6-90](https://cdrdv2-public.intel.com/625472/625472_xHCI_Rev1_2b.pdf)
+
+The workspace exit log and independent EFI journal matched, and all
+seven checkpoints survived. Both endpoints stopped, keys were erased,
+the radio parked, and the guest recorded its automatic return to Ubuntu.
+The workspace check verified all 648 pre-existing files. Archived logs
+are in `/var/local/srvros-recovery/macbookpro11-2/evidence-172a04f4aebc3243`.
+The private image was retired and the accepted passive boot entry and
+original EFI mount options were restored. Association and WPA2 remain open.
+
+#### RTL8188CUS transmit-queue startup comparison
+
+Start from `b244036c` on the Pro device branch. Integration main
+`54632d47`, Air6,1 AHCI #556 and the Pro8,1 EHCI work in #552
+were inspected. The prior trial stopped bulk OUT with all 62 bytes
+remaining. Compare this unit's working Linux `rtl8192cu` OUT
+completion and TX page reservation against the station-only path.
+The code scope is the Realtek packet-buffer order, pre-Auth
+endpoint and queue receipts, and its native xHCI fixture. Keep all
+three hub leaves, channel 10, the four-second 4 KiB receive path,
+the 250 ms wait, and the existing boot/save/recovery recipe.
+
+The present Ubuntu `rtl8192cu` driver completed the first 62-byte
+Auth on bulk OUT `0x02` in 14 µs with status 0 and actual length 62,
+then completed WPA2 on Demers2.4. The cold Linux capture places the
+queue writes between the last LLT write and firmware download.
+The working readbacks were RQPN `0x00e70009`, NPQ `8`, TRXDMA
+`0xfaf0`, management boundary `0xf9` and SIE queue bytes
+`0x32/0x00` (high queue on OUT 2, normal queue on OUT 3).
+Linux usbfs returned EBUSY for a separate user-space endpoint status
+query while the kernel driver owned the interface.
+[Linux CU initialization](https://github.com/torvalds/linux/blob/v6.17/drivers/net/wireless/realtek/rtlwifi/rtl8192cu/hw.c)
+[Linux CU endpoint mapping](https://github.com/torvalds/linux/blob/v6.17/drivers/net/wireless/realtek/rtlwifi/rtl8192cu/trx.c)
+
+Source `af08e485` applies the observed queue order to the active
+station profile. TX DMA and radio TX stay gated through queue setup
+and passive discovery. Before Auth, the driver checks retained TX
+allocation and SIE mapping, confirms the xHCI bulk OUT context, and
+queries endpoint `0x02` for halt. It saves queue samples from before
+firmware and immediately before Auth, plus the existing transfer
+trace. The native xHCI fixture exercised the new order, a stuck load
+bit, lost reservation, swapped SIE queues, endpoint halt and wrong
+xHCI packet size, as well as the successful WPA2 and cleanup paths.
+The saved-result decoder fit both new receipts within the bounded
+EFI journal tail. Use `build/bringup/pro112-rtl8188cu-tx-queue` for
+the source-matched cold run and its workspace and EFI evidence.
+Release `a8950ab3cf3d03a5` passed the exact GPT workspace and four
+EFI journal rehearsals, including the missing-workspace save path.
+The test is unattended. Cold-cycle the hub upstream cable and any
+external hub power for ten seconds while keeping the three adapters
+in their ports and the workspace connected to the laptop. Verify
+return to Ubuntu and retire the private image after collecting.
+
+Cold session `session-00066144c3491576-00` found all three adapters
+on the hub, 35 Demers2.4 beacons and 947 completed 4 KiB receives.
+Both snapshots matched Linux's TX page counts, priority map,
+management boundary and SIE mapping. Endpoint `0x02` reported
+GET_STATUS zero; xHCI showed Running, bulk OUT, 512-byte max packet
+and dequeue `0x6c3001`. The first 62-byte Auth still had no
+completion after 250,509 µs. Stop Endpoint reported code 26 for
+TRB `0x6c3000` with all 62 bytes remaining and the same dequeue.
+Association and WPA2 remain open. Linux enables both TX DMA bits
+before LLT and firmware. This trial kept them clear until after
+discovery, leaving that timing difference as a separate comparison.
+
+The workspace exit log and independent EFI journal agreed, with
+all seven checkpoints and all 650 prior files verified. Both
+endpoints stopped, keys were erased, the radio parked and Ubuntu
+returned. The receipt archive is
+`/var/local/srvros-recovery/macbookpro11-2/evidence-a8950ab3cf3d03a5`.
+The credential-bearing release was removed and the accepted
+passive boot entry and original EFI mount options restored.
+
+#### RTL8188CUS early TX DMA comparison
+
+Start from `4b4a6515` on the Pro device branch. Inspected main
+`ae1a64d8` and Air6,1 SATA reset #557. The active station trial
+will set HCI_TXDMA_EN and TXDMA_EN before LLT and firmware, in the
+order observed on Linux. MAC TX stays disabled at that point and
+all TX queues stay paused through discovery and Auth readiness.
+Scope is the Realtek startup/firmware gates, handoff, xHCI fixture
+and existing log/recovery recipe. Use the same three hub adapters,
+channel 10, 4 KiB receive request, and 250 ms Auth timeout.
+
+Source `3c8708e6` sets both DMA bits in the early CR write,
+readbacks CR `0x02bf` and TXPAUSE `0xff`, and then starts the LLT
+and queue allocation. RF stays off through firmware. Listening
+uses CR `0x02ff` with TXPAUSE still `0xff`. The station releases
+that pause after queue, MAC and USB OUT admission, immediately
+before the existing Auth exchange. A failed readiness check
+keeps Auth closed. Native fixtures exercise this order, missing
+siblings, dropped DMA bits before LLT and after firmware start,
+pause drift, and verified parking on refusal.
+
+The `rtl8188cu-tx-dma:` receipt captures readback validity,
+CR, TXPAUSE, ordered timestamps for enable, first LLT and
+firmware payload, and terminal parking. The saved-result decoder
+fits this receipt beside the queue and Auth trace in the bounded
+EFI journal and reads the same fields from the workspace exit
+log. Use `build/bringup/pro112-rtl8188cu-early-tx-dma` for the
+trial and return evidence.
+
+Release `bed12b3eedbff693` passed the exact GPT workspace and four
+EFI journal rehearsals, including the missing-workspace save path.
+Cold-cycle hub power and the upstream cable for ten seconds with
+all three adapters in place and the workspace attached separately.
+The unattended trial records the first Auth outcome and returns
+to Ubuntu for collection and private image retirement.
+
+Cold session `session-0006614518838792-00` verified CR `0x02bf`
+and TXPAUSE `0xff` 294 µs before the first LLT write and 142,987 µs
+before the first firmware payload. All three adapters remained on
+the hub. Discovery received 34 Demers2.4 beacons on channel 10 across
+721 completed 4 KiB requests. The 62-byte Auth transfer on bulk OUT
+`0x02` completed in 15 µs with code 1 and zero residue, compared
+with the prior 250.5 ms timeout and full residue. The AP replied
+to Auth and Association with status zero and assigned AID 13.
+The station accepted M1, verified the M3 MIC and recorded local
+USB completion of M4. The five OUT transfers, including Leave,
+completed. Protected data and IP operation remain untested for
+this Realtek adapter.
+
+Both saved logs agreed. The run stopped IN and OUT, erased keys,
+parked the radio and returned to Ubuntu. All seven EFI checkpoints
+and all 652 pre-existing workspace files were verified. Evidence is
+archived under `/var/local/srvros-recovery/macbookpro11-2/evidence-bed12b3eedbff693`.
+The credential-bearing release was retired and the accepted passive
+entry and original EFI mount options restored.
+
+#### RTL8188CUS encrypted traffic and IP trial
+
+Start from `dd8d60aa` on the Pro device branch. Inspected main
+`0d764d9f` and the Air6,1 EFI work in #558. This explicit station
+trial will hold the confirmed WPA2 CCMP owner through encrypted
+Ethernet, DHCP, DNS and one HTTP GET, then retire the provider,
+stop the two USB endpoints and erase keys. Scope is the Realtek
+TX/RX framing and xHCI owner, bounded IP probe, boot/log recipe
+and native tests. Use the same three hub adapters, Demers2.4
+channel 10 and 4 KiB IN requests.
+
+Source `7fb198e3` adds the explicit Realtek v5 IP boot profile.
+The existing WPA2 station retains software CCMP keys after M4.
+Realtek OUT posts a bounded sequence of protected Ethernet frames.
+IN delivers Ethernet only after CCMP integrity and replay checks.
+The quiet IPv4 stack runs its bounded DHCP and DNS transactions,
+then requests `http://example.com/` and records the final HTTP
+status. The probe closes its TCP slot, drains OUT, retires the
+boot-only provider, erases keys, sends Leave and stops IN and OUT.
+The workspace and EFI logs carry counts and phase outcomes.
+
+The combined native fixture drove the Realtek xHCI rings, WPA2
+and CCMP through the production DHCP, DNS and TCP code against an
+independent OpenSSL AP peer. It verified matching encrypted PNs,
+two DHCP messages, DNS, an HTTP 204 header split across TCP
+segments, and provider and USB retirement. This is modeled USB
+qualification before physical validation. The run directory is
+`build/bringup/pro112-rtl8188cu-ip`.
+
+Release `a77dbe98a73728cb` passed the exact GPT workspace rehearsal
+and all four EFI journal modes, including the missing-workspace
+save path. The one-shot native run needs a ten-second cold cycle
+of the hub with all three dongles still attached and the workspace
+drive kept on the laptop. It saves the receipts and returns to
+Ubuntu for collection and private-image retirement.
+
+Cold session `session-0006614563c2964d-00` found all three
+adapters on the hub and 37 Demers2.4 beacons. Auth completed
+on USB OUT in 16 µs, the AP accepted association with AID 17,
+and the WPA2 trace again verified M3 and local M4 completion.
+The IP provider posted one protected OUT, the initial DHCP
+Discover, and received its USB completion. Two incoming CCMP
+frames passed authentication and reached the Ethernet stack.
+No lease was acquired, so DNS and HTTP were skipped. The
+receipt contains frame counts and phase outcomes; an incoming
+Offer and the Discover's receipt at the AP remain unverified.
+
+Both log paths agreed, including the verified exit snapshot
+and all seven EFI checkpoints. The provider drained and retired,
+Leave completed, keys were erased, both endpoints stopped and
+the radio parked. Ubuntu returned and the workspace check
+verified all 654 pre-existing files. The archive is
+`/var/local/srvros-recovery/macbookpro11-2/evidence-a77dbe98a73728cb`.
+The private image was retired and the accepted passive boot entry
+and original EFI mount options restored.
+
+#### RTL8188CUS Demers2.4 DHCP Discover trace
+
+Start from `48a55b20` on the Pro hub branch. Inspected main
+`59da8a8c` and the Air6,1 SSD and EFI work in #559–560.
+Keep all three dongles on the hub and retain the measured channel 10
+profile, 4 KiB USB IN requests, and bounded WPA2 and IPv4 workload.
+Add DHCP queue and receive outcomes to the Realtek receipt, cover a
+missing Offer through the native xHCI fixture, and correlate the
+one-shot cold run against a station-filtered capture on the router.
+The capture uses the Demers2.4 interface and LAN bridge. The accepted
+passive payload and Ubuntu remain available for recovery.
+
+Source `6372d271` adds queue, receive, and terminal DHCP counts to the
+Realtek IP receipt. The modeled native xHCI path passed both a full
+DHCP/DNS/HTTP exchange and an Offer-free exchange with a completed
+encrypted Discover, bounded exit and clean USB retirement. Ubuntu on
+the same adapter recorded a matched Discover, Offer, Request and ACK
+on the router's Demers2.4 interface and LAN bridge. The prior trial has
+no matching entries in the regular router log.
+
+Release `a019ab3043fad1b5` passed the exact GPT workspace rehearsal
+and four EFI journal modes. The prior completed EFI journal was
+archived byte-for-byte before rearming its contiguous allocation
+with a fresh nonce. The cold run keeps all three adapters attached
+and pairs the saved guest receipts with the four-hour station-filtered
+router capture. The local run directory is
+`build/bringup/pro112-rtl8188cu-discover-trace`.
+
+Cold session `session-00066145a4325818-00` at 12:46 p.m. EST on
+November 27 enumerated all three hub adapters, associated with
+Demers2.4, verified the WPA2 M3 MIC and completed M4 on USB. The
+Realtek submitted and completed one encrypted Discover on USB OUT.
+Two incoming protected frames passed CCMP but neither was IPv4.
+The DHCP poll limit expired after 1.446 seconds without an Offer.
+The station-filtered router captures on both `eth6` and `br0` were
+empty throughout the run. The same adapter's Ubuntu control had
+captured Discover, Offer, Request and ACK on both interfaces. DNS
+and HTTP were never reached. The open boundary is the adapter's
+radio transmission and the AP's reception and acceptance of the
+protected data frame.
+
+The USB workspace and EFI diagnostics agreed. Teardown and automatic
+Ubuntu return passed with a verified exit snapshot, seven EFI journal
+checkpoints, a clean filesystem check, and 656 pre-existing files
+preserved. The paired capture and Ubuntu control are archived under
+`/var/local/srvros-recovery/macbookpro11-2/evidence-a019ab3043fad1b5`.
+The private image was retired, the accepted passive entry and EFI
+mount options were restored, and the two router captures were stopped.
+
+#### RTL8188CUS protected Discover radio trace
+
+Start from `f50004f9` on the Pro hub branch. Inspected main
+`d29abcf1` and the separate Air6,1 SSD work in #561–562. Probe
+the first protected DHCP transmit through the existing Realtek station
+owner and correlate the radio outcome with the station-filtered router
+captures. Keep the hub and all three dongles in place. Scope is the
+Realtek protected data descriptor, optional firmware TX report, native
+xHCI test path and cold diagnostic evidence. The WPA2 setup, DHCP
+behavior and 4 KiB receive request stay the same.
+
+Source `92c6b002` fingerprints the first protected MPDU and requests
+one CCX firmware TX report when the mailbox is empty. The report
+records the MAC ACK and retries separately from the USB completion.
+The routed native-path fixture checks the fingerprint with OpenSSL,
+and exercises ACK, no ACK, a missing report, a busy mailbox and an
+unrelated event. The [Linux RTL8188CU/RTL8192CU report series](https://lore.kernel.org/linux-wireless/20261122-b4-tx-status-v2-2-bbfdbd880acf@proton.me/)
+documents the mailbox behavior.
+
+Ubuntu's Netgear monitor on channel 10 captured protected frames
+from this Realtek and ACKs addressed to it. The router's target-only
+station sample saw association, authorization and decrypt successes.
+The DHCP control passed on the router radio interface and LAN bridge.
+The ASUS firmware refused a live raw monitor interface, so the cold
+run uses the Realtek's MAC report and the AP's station and DHCP
+receipts. The Ubuntu Netgear monitor cannot run during a SrvrOS boot.
+
+Release `9790d1223cc87ea3` passed the exact GPT workspace rehearsal
+and all four EFI journal modes. The run directory
+`build/bringup/pro112-rtl8188cu-radio-tx` carries the paired router
+collectors, the local Netgear control and the independent EFI journal. The
+cold trial keeps all three dongles attached and returns to Ubuntu
+after saving the receipt through the workspace and EFI journal.
+
+Cold session `session-00066145f51294bb-00` on November 27 at
+1:09 p.m. EST completed the first Demers2.4 encrypted IP run.
+All three adapters enumerated on the hub. After WPA2, the Realtek
+completed USB OUT for the 376-byte protected Discover and reported
+a MAC ACK with zero retries. Both router captures saw Discover,
+Offer, Request and ACK with the same transaction ID. The AP sample
+showed the station associated and authorized, with four successful
+decryptions and zero failures. SrvrOS accepted the Offer and ACK
+without a parser rejection, resolved DNS and received HTTP 200.
+
+The trace is corroborated by the firmware report and router receipts.
+The independent Netgear monitor ran in the Ubuntu control only.
+The reason the prior Discover failed to reach the router remains
+open. This one cold success leaves repeatability, persistent desktop
+operation and same-boot reconnect on Realtek to be verified.
+
+The clean exit and all seven EFI checkpoints agree. The provider
+retired, Ubuntu returned automatically and all 658 existing workspace
+files were preserved. The paired evidence is archived under
+`/var/local/srvros-recovery/macbookpro11-2/evidence-9790d1223cc87ea3`.
+The private image was retired, the accepted passive entry and EFI
+mount options were restored, and the router collectors were stopped.
+
+#### RTL8188CUS Demers2.4 cold repeats
+
+Start from `4bd0d0ba` on the Pro hub branch. Inspected main
+`5cb57eab` and the Air6,1 SSD work in #563–564. Keep the kernel,
+firmware, radio profile, WPA2 station binding and 4 KiB USB requests
+from the successful `9790d1223cc87ea3` diagnostic. Repeat with fresh
+EFI journal and router capture records. Each cold boot keeps the three
+adapters on the same hub ports and the workspace on its separate port.
+Compare WPA2, DHCP through both router taps, DNS, HTTP and clean
+automatic return across the runs. Revisit the first failing boundary
+if either repeat fails. After two fresh successful repeats, start the
+Realtek desktop Connect, Disconnect and same-boot reconnect trial.
+
+First repeat `2cbeb0e63aac144d` matches the successful kernel, loader,
+boot options and initramfs after normalizing the new release ID and
+EFI journal descriptor. The matched native xHCI fixture and all five
+exact-image rehearsals passed. The fresh Linux control verified the
+router DHCP captures and station decryption view. The local run record
+is `build/bringup/pro112-rtl8188cu-radio-repeat1/run.json`.
+
+The first repeat passed in `session-000661466b736197-00` at
+1:42 p.m. EST on November 27. All three adapters enumerated. The
+Realtek completed WPA2 and reported a MAC ACK with zero retries
+for the Discover. Both router capture points recorded Discover,
+Offer, Request and ACK, and the AP reported successful decryption
+with no failures. SrvrOS obtained the lease, resolved DNS and
+received HTTP 200. Exit and all seven EFI checkpoints agreed, all
+660 existing workspace files were preserved, and Ubuntu returned
+automatically. The paired evidence is saved under
+`/var/local/srvros-recovery/macbookpro11-2/evidence-2cbeb0e63aac144d`.
+The private image was retired, the passive entry restored and the
+router collectors stopped. Inspected main `94a65bc9` and the
+independent AHCI persistence coverage in #565 before the final repeat.
+
+Final repeat `36b158205fc065ae` again matches the successful payload
+after normalizing the fresh release ID and EFI journal descriptor.
+The native-path fixture, five exact-image rehearsals and fresh router
+control passed. The local run record is
+`build/bringup/pro112-rtl8188cu-radio-repeat2/run.json`.
+
+Final cold session `session-00066146b772d46c-00` passed. The
+Realtek again got a MAC ACK with zero retries. Both router taps
+recorded the full DHCP exchange and the AP showed successful
+decryption with zero failures. SrvrOS verified the lease, DNS
+and HTTP 200, then saved the workspace exit and seven EFI
+checkpoints and returned automatically. All 662 existing files
+were preserved. The paired evidence is archived under
+`/var/local/srvros-recovery/macbookpro11-2/evidence-36b158205fc065ae`.
+The private payload was retired, the previous boot entry restored,
+and the two DHCP recorders and the AP sampler stopped.
+
+#### RTL8188CUS desktop connection lifecycle
+
+The Demers2.4 boot-only probe passed three consecutive cold runs
+with matching payload bytes. Start desktop work from `5cfc1d27`.
+Inspected main `dc4a48d3` and the separate Air6,1 SSD trial in
+#566. Scope is the controlled System Wi-Fi provider, Realtek USB
+and WPA2 lifetime, resident network ownership, and native same-boot
+Disconnect and Connect with a fresh generation. Keep the accepted
+boot-only probe and Edimax behavior, and keep all three adapters
+on the hub. Qualify the real driver and provider path before an
+attended desktop run.
+
+Source `64873821` lets System queue Connect and Disconnect for the
+Realtek's pinned Demers2.4 peer. The resident worker starts after
+DHCP. The first Disconnect drains OUT, stops the worker, clears
+network state and erases keys before a fresh WPA2 and DHCP
+association can start. The native routed fixture passed both
+connections, DHCP, ping and DNS twice, resident UDP traffic
+across a TX ring wrap, stale-generation refusal and two clean
+disconnects. The existing Edimax desktop reconnect and Realtek
+boot-only probes passed their regressions.
+
+Release `1f1c77d2ad6bbe2b` passed the exact GPT workspace rehearsal
+and four EFI journal modes. The attended trial opens the complete
+Demers2.4 checklist in Help. It tests two connections in one boot
+with all three dongles attached and saves the workspace exit and
+EFI journal before the automatic Ubuntu return. Local run record
+`build/bringup/pro112-rtl8188cu-desktop/run.json`.
+
+Physical session `session-000661471ddca649-00` enumerated all three
+adapters and identified the Realtek. The delayed firmware admission
+refused before any download or radio commands, so the desktop never
+opened. The exit snapshot and seven EFI checkpoints agreed, Ubuntu
+returned automatically, and all 664 existing workspace files were
+preserved. Archived under
+`/var/local/srvros-recovery/macbookpro11-2/evidence-1f1c77d2ad6bbe2b`;
+the private payload was removed and the known passive image restored.
+
+Continue on the same integration baseline `dc4a48d3`. Scope the retry
+to the Realtek's shared hub EP0 handoff after workspace startup. The
+boot-only path runs before asynchronous hub status polling. The
+desktop path must finish any existing status request through its
+normal completion owner before issuing a synchronous request. Cover
+this timing in the native fixture and preserve refusals for a changed
+port or an unresolved transfer.
+
+The native desktop stack reproduced the pre-firmware failure with a
+queued hub status completion. With the fix, the normal xHCI completion
+handler retires the request and both desktop connections pass DHCP,
+gateway ping and DNS, resident UDP traffic and clean retirement.
+The guard retains hub EP0 ownership for unanswered transfers, wrong
+completion pointers and Event Data completions. A replacement indication
+retires the old child and keeps the sibling adapters intact. The hardware
+retry records the admission flags for comparison with the reproduced race.
+
+Retry release `1edb2bebd5f7c7ea` on `0cb5cc28` passed the native
+desktop and hub refusal tests, Realtek identity, firmware and IP
+regressions, the Edimax desktop reconnect, and shared xHCI lifecycle
+tests. All 327 boot, journal and trial unit checks and the five
+exact-image VM rehearsals passed. The trial keeps the previous Help
+checklist and saves both workspace and independent EFI evidence. Local
+run record `build/bringup/pro112-rtl8188cu-desktop-retry/run.json`.
+
+Physical session `session-00066147a9c11ee8-00` booted the desktop
+and opened Help. Firmware loaded, the receive window saw 33 target
+beacons on channel 10 and System opened its Wi-Fi tab. No connection
+reached the network owner. System's app-level snapshot check required
+channel 161 for every controlled provider, discarding the Realtek's
+otherwise valid channel 10 row. Both logs and all seven EFI checkpoints
+were saved, all 666 workspace files were preserved, and Ubuntu returned.
+Archived under `/var/local/srvros-recovery/macbookpro11-2/evidence-1edb2bebd5f7c7ea`.
+
+Continue from kernel `0cb5cc28` with System's snapshot validation and
+its Connect and Disconnect action receipts. The existing Wi-Fi service
+reports the channel chosen by the driver. The app accepts its published
+range and still checks the snapshot, row flags and selection. Exercise
+the actual System actions against both the Edimax and Realtek providers.
+Inspected `origin/main` at `dc4a48d3` and SrvrApps main at `27e8203`.
+
+Release `87649100cf3cbfe5` pins SrvrApps `b8e7765` on SrvrOS
+`b640ea25`. System's production view and command handlers pass both
+generations on channels 10 and 161, and the native Realtek test passes
+both generations through xHCI and the resident network stack. The
+Edimax reconnect, shared xHCI lifecycle, 327 boot and trial tests, and
+five exact-image VM rehearsals passed. Keep all three adapters on the
+hub for the cold run. Help opens the same checklist and the session
+saves each System command result and the final receipts. Local run
+record `build/bringup/pro112-rtl8188cu-desktop-channel/run.json`.
+
+Physical session `session-00066147cbc9ff7c-00` passed both System
+Connect and Disconnect cycles on Demers2.4 with all three adapters
+enumerated on the hub. Both generations completed WPA2, DHCP, gateway
+ping and DNS. Each Disconnect stopped the network worker and erased
+the association keys. The workspace exit log preserved all four UI
+commands and both sets of connection receipts. The independent EFI
+journal saved all seven checkpoints and the matching final success.
+The collector now checks detailed receipts against the workspace and
+the terminal receipt against both copies. Its first verdict required
+the full detail in each copy, which the EFI tail cap had truncated.
+Both verdicts are in the evidence archive.
+
+The workspace passed its filesystem check with all 670 existing files
+preserved, and SrvrOS returned to Ubuntu automatically. The Text save
+and reopen checklist item has no saved evidence in this session.
+Archived under `/var/local/srvros-recovery/macbookpro11-2/evidence-87649100cf3cbfe5`.
+The credential-bearing trial was retired and passive recovery
+`a662f7851095412c` was restored alongside `74da74e0b57afbb8`.
 
 ### Retina desktop default
 
@@ -133,6 +5392,99 @@ with the 2880 × 1800 framebuffer for the attended fractional workflow
 (`8880ceaeaa9117bf`), automatic screenshot, and missing-workspace
 return (`b03534015293d497`). The physical results above apply to the
 archived releases and sessions.
+
+PR #501 merged at `6f4c8b92`. The exact merged image `bb43014ec2e628ef`
+passed its unattended screenshot regression on the MacBook in session
+`session-000660e7491ea406-00`. The firmware selected 2×, the capture
+desktop rendered at 1.75×, and the capture owner saved one decodable
+1646 × 1029 BMP. The saved 1× preference and all 549 existing workspace
+files matched. The framed `exit.log`, the clean exFAT check and the new
+Ubuntu boot complete the return evidence. The recovery directory holds
+the exact image and `evidence-bb43014ec2e628ef`.
+
+### Headphone isolation preflight
+
+The next analog output check covers headphone jack detection, left and
+right output, speaker isolation, and speaker recovery after unplugging.
+It uses the existing Pro CS4208 route and v31 Settings/Help workflow on
+source `c375a7db`, with the runtime from main `6f4c8b92`. HDA, audio
+service, audio stream, Settings and Help host checks passed. Exact-stage
+QEMU release `626968f367beb8de` passed the 2880 × 1800 desktop path,
+including a 500 ms stereo test tone, saved logs and clean USB unmount.
+The native run used session `session-000660e7ea1d1124-00`. The user
+confirmed that the headphones worked. Its verified exit snapshot
+records the exact CS4208 identity, headphone output, tone playback
+requests, and speaker output selected again. The workspace check
+matched all 552 existing files.
+
+The recovery directory holds the manual trial image and collected evidence
+under `evidence-626968f367beb8de`.
+
+### Automatic analog routing and top-bar Sound
+
+The device branch starts from main `577ffcd1`. On the Pro's CS4208,
+confirmed jack edges select headphones on insertion and speakers on removal.
+The audio worker stops playback before switching. Manual output selection
+remains available and takes effect until the next confirmed jack edge. The
+Sound menu shows the selected output and provides volume and mute controls.
+Existing exclusive PCM streams hold their volume until playback ends.
+
+The host audio-service and desktop session tests passed, including debouncing,
+manual selection, active-stream teardown, and reversible mute. Exact-stage
+QEMU release `65f696dade05f148` exercised volume and mute from the desktop at
+2×, verified a stereo test tone after unmuting, and saved logs with a clean
+USB unmount.
+
+The attended `--desktop-sound-trial` image `135f2b31e959ab38` uses source
+`b41867a3`, Apps `ded4bac` and main `50f1978a`. It opens the dedicated Help
+checklist for jack insertion, removal, manual routing, volume and mute.
+Confirmed jack transitions and menu actions are recorded in the normal
+workspace logs. Return to console saves the exit snapshot, unmounts and
+reboots. Exact-image VM runs verified the Help page, Sound controls, stereo
+WAV playback with zero underruns, the saved exit snapshot and automatic
+return. The same image also returned with the workspace absent. The
+installed recovery and exact manual headphone payload were verified before
+the trial.
+
+Native session `session-000660e847ee9ea7-00` accepts automatic CS4208
+routing on this unit. The boot and rolling snapshots verify headphone
+selection at startup, followed by unplug, replug, and unplug in one boot.
+Every transition selected the expected output, and the operator confirmed
+automatic switching. Five Settings tones completed. The matching snapshots
+verify that Help opened and that the desktop exited cleanly. Ubuntu returned
+with the one-shot entry cleared, exFAT clean, and all 556 prior workspace
+files preserved. The follow-up below covers physical top-bar volume, mute,
+manual selection, and unplug during active playback. The recovery archive
+holds the trial evidence and exact payload under `evidence-135f2b31e959ab38`.
+
+The follow-up image `ef8b00c5e4eb9e42` (`9673cec3`, Apps `037912b`) opens a
+focused Help checklist for physical volume, mute, manual output selection,
+and unplug during the bundled two-minute WAV. The Sound trial uses the existing
+512 KiB log capture. The jack log marks a playback stop when the DMA engine
+was playing at the confirmed edge. Host tests cover active and buffering
+streams, and exact-image VM checks cover the Sound controls, stereo output,
+saved logs and automatic return with and without the workspace. The follow-up
+uses main `50f1978a`; building on newer `4c95594e` hit duplicate `fnmatch`
+symbols in the bundled grep and diff ports. Ubuntu's default and the prior
+automatic-routing payload were verified before arming the one-shot boot.
+
+The follow-up native session `session-000660e887789241-00` saved startup,
+Help launch, and 12 minutes of periodic diagnostics. Its last snapshot
+contained 518185 bytes, just below the 512 KiB limit. The operator confirmed
+that sound worked as expected, completed the full hardware checklist covering
+volume, mute/unmute, manual speaker/headphone selection, and unplug during
+playback, and returned to Ubuntu through SrvrOS > Return to console. The
+archived `operator-confirmation.json` records these observations. The saved
+snapshots end before the Sound actions and lack the final `exit.log`, so the
+checklist and return are operator-confirmed. The workspace was clean with
+all 560 prior files intact. This candidate selected the full-prefix capture
+used by bounded diagnostics, which refuses writes once the ring wraps. Sound
+now uses its own 512 KiB rolling policy. The host regression checks that
+periodic and final saves survive rollover and that full-prefix captures still
+refuse incomplete evidence. The incomplete native session and its verified
+payload are archived under `evidence-ef8b00c5e4eb9e42`. Exact-image stage
+`3c54e0dbec042f92` (`9f68c6a8`) passes normal Sound desktop and absent-workspace
+VM return checks. Physical validation of the corrected logger is pending.
 
 ### Wi-Fi release qualification
 
