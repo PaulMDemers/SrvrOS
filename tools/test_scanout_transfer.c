@@ -786,6 +786,7 @@ static bool prepare_memory(struct scanout_memory *m,struct scanout_memory_token 
  * fixture. CRC-32 distinguishes its images; the hardware tap has its own
  * polynomial. The expected checksum never consults a page-table entry. */
 static uint32_t image[1484][1024], crc_table[256];
+static uint32_t staging[900][1472];
 static uint64_t front_entries[1484], scanout_entries[1484];
 static bool lose_install_invalidation;
 
@@ -821,7 +822,7 @@ static uint32_t image_crc(const uint64_t *entries)
         for (unsigned x=0; x<1440; ++x) {
             unsigned tile = (y/8)*12 + x/128;
             unsigned word = (y%8)*128 + x%128;
-            uint32_t pixel = tile*1024 + word;
+            uint32_t pixel = staging[y][x];
             if (entries) {
                 uint64_t pte = entries[tile];
                 assert((pte & 4095) == 1);
@@ -1023,9 +1024,34 @@ static void mapped_flip(bool corrupt, bool uncertain, bool stale_translation, bo
            (struct scanout_memory_io){&model,allocate,backing,release},&at));
     struct scanout_memory_cpu cpu;
     assert(scanout_memory_cpu_begin(&a,&at,&cpu) && cpu.bytes==sizeof(image));
-    for (unsigned page=0;page<1484;++page)
-        for (unsigned word=0;word<1024;++word)
-            image[page][word]=page*1024+word;
+    for (unsigned y = 0; y < 900; ++y)
+        for (unsigned x = 0; x < 1472; ++x)
+            staging[y][x] = x < 1440 ? (0x00120000u ^ (y * 1087) ^ (x * 37)) : UINT32_MAX;
+
+    struct scanout_memory_layout wrong_layout = layout;
+    --wrong_layout.rows;
+    memset(image, 0xff, sizeof(image));
+    assert(!intel_bdw_scanout_copy_xrgb8888(&wrong_layout, image, cpu.bytes, staging,
+                                          sizeof(staging), sizeof(staging[0])));
+    assert(!intel_bdw_scanout_copy_xrgb8888(&layout, image, cpu.bytes - 1, staging,
+                                          sizeof(staging), sizeof(staging[0])));
+    assert(!intel_bdw_scanout_copy_xrgb8888(&layout, image, cpu.bytes, staging,
+                                          sizeof(staging) - (1472 - 1440) * 4 - 1,
+                                          sizeof(staging[0])));
+    assert(!intel_bdw_scanout_copy_xrgb8888(&layout, image, cpu.bytes, staging,
+                                          sizeof(staging), 1440 * 4 - 1));
+    assert(!intel_bdw_scanout_copy_xrgb8888(&layout, image, cpu.bytes, image[0],
+                                          sizeof(image), sizeof(staging[0])));
+    assert(image[0][0] == UINT32_MAX && image[1483][1023] == UINT32_MAX);
+    assert(intel_bdw_scanout_copy_xrgb8888(&layout, image, cpu.bytes, staging,
+                                         sizeof(staging) - (1472 - 1440) * 4,
+                                         sizeof(staging[0])));
+    for (unsigned y = 0; y < 904; ++y)
+        for (unsigned x = y < 900 ? 1440 : 0; x < 1536; ++x)
+            assert(!image[(y / 8) * 12 + x / 128][(y % 8) * 128 + x % 128]);
+    for (unsigned page = 1356; page < 1484; ++page)
+        for (unsigned word = 0; word < 1024; ++word)
+            assert(!image[page][word]);
     if (corrupt)image[0][0]^=1;
     assert(scanout_memory_cpu_end(&a,&cpu));
 

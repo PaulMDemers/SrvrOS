@@ -23,7 +23,7 @@ Physical release `9d14efd305604c84` (`56c8b3a50`, session
 `session-000661830177db53-00`) completed all four Pipe A round trips in
 320.783, 333.376, 333.372 and 333.342 ms, including the diagnostic CRC
 windows. In every pair both surface changes latched one frame after they
-were armed. The original and alternate CRCs were `0x3a6237c6` and
+were armed. The original and alternate CRCs were `0x3a6265c6` and
 `0xb6a2f285`, with the original CRC restored each time. All 25 guarded
 translation checks passed, with zero GGTT or pixel writes. The three
 USB logs passed offline exFAT verification. The one-shot returned to
@@ -44,6 +44,15 @@ XRGB8888 staging into an explicitly admitted unswizzled X-tiled inactive
 buffer, including its padded rows and fetch tail, then verify the image
 through the modeled published mapping and flip/return. Native layout,
 live range ownership and cache visibility still require hardware proof.
+
+All 452 host transfer cases and 231 Q35 cases passed. The joined test
+verifies the linear source against the displayed CRC after tiling and
+publication, checks all padding and fetch-tail bytes, and refuses invalid
+strides, spans and overlapping buffers before writing. The exact routine
+also matched 1,388,544 pixels including padding through the Air's
+hardware-detiled aperture on an Ubuntu/i915 private object. The panel
+remained active at 1%. A SrvrOS-admitted buffer and native Pipe A CRC of
+its staged pixels remain to be qualified.
 
 The boot-time takeover follow-up starts at `df0f8bb61`. Main `fc8410da9`
 and the independent Air6,1 branch `dfdfd2da4` were reviewed. Scope is the

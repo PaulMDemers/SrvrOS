@@ -5,6 +5,14 @@
 #include <srvros/intel_gt_access.h>
 #include <srvros/scanout_transfer.h>
 
+/* Copy XRGB8888 staging into an inactive, CPU-owned Broadwell X-tiled
+ * buffer with no address swizzle. The caller must have admitted that
+ * layout and hold the exact writable CPU alias. This initializes every
+ * padding byte and all 128 fetch-tail pages before GPU publication. */
+bool intel_bdw_scanout_copy_xrgb8888(const struct scanout_memory_layout *,
+    void *destination, uint64_t destination_bytes, const void *pixels,
+    uint64_t pixel_bytes, uint32_t pixel_pitch);
+
 /* Prepare an OS-owned BGRX surface inside an already transferred interval.
  * Publication I/O belongs to that provider and must maintain its guard,
  * cache policy, translation completion and reader retirement on every use.

@@ -145,14 +145,27 @@ writes and verifies the new entries, then restores the originals after the
 provider confirms reader retirement. The provider must maintain real device
 ownership, ordered MMIO and translation completion throughout.
 
-`make test-scanout-transfer` joins that path to the round-trip diagnostic.
-At the captured Air geometry the fixture initializes 904 padded X-tiled rows
-plus the 128-entry tail. The simulated primary tap fetches the visible pixels
-through published entries and compares their checksum with an independently
-generated reference. It catches a corrupted pixel, verifies the return flip,
-and holds the range and RAM while reader retirement is pending. The fixture
-uses software CRC-32 and models X tiling without address swizzling. The
-physical trial must use the actual pixel layout and Pipe A CRC tap.
+`intel_bdw_scanout_copy_xrgb8888` copies linear XRGB8888 staging into an
+inactive, CPU-owned unswizzled X-tiled buffer. It bounds the source and
+destination, refuses overlap and initializes every padded byte and all 128
+fetch-tail pages. The caller supplies the admitted pixel layout and writable
+CPU alias, then establishes cache visibility before scanout.
+
+`make test-scanout-transfer` joins this copy and publication to the round-trip
+diagnostic. At the captured Air geometry the fixture checks 904 padded rows
+and the tail. The simulated primary tap fetches through the published entries
+and compares its CRC-32 with the CRC from the original linear staging image.
+It catches a corrupted pixel, verifies the return flip, and holds range and
+RAM while reader retirement is pending. The physical trial must verify the
+native image with the Pipe A CRC tap.
+
+The Broadwell memory reference reserves the legacy bit-6 swizzle fields,
+and i915 uses no software swizzle on Gen8. On this Air under Ubuntu, the
+same copy routine wrote a private i915 object through its write-back RAM
+view. The fenced GGTT aperture returned all 1,296,000 visible pixels and
+all 92,544 padded pixels as expected. This used an i915-owned object with
+no modeset or scanout change. [Broadwell Memory Views, pp. 16–18](https://www.x.org/docs/intel/BDW/intel-gfx-prm-osrc-bdw-vol05-memory_views_0.pdf)
+· [i915 Gen8 tiling policy](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/gt/intel_ggtt_fencing.c#L534-L554)
 
 ## Qualification and remaining integration
 

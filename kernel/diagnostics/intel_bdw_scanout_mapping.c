@@ -3,6 +3,50 @@
 #include <srvros/intel_bdw_stolen_scanout.h>
 #include <srvros/intel_ggtt_window.h>
 
+#define BDW_X_TILE_ROW_BYTES 512u
+#define BDW_X_TILE_ROWS 8u
+#define BDW_SCANOUT_TAIL_PAGES 128u
+
+bool intel_bdw_scanout_copy_xrgb8888(const struct scanout_memory_layout *layout,
+    void *destination, uint64_t destination_bytes, const void *pixels,
+    uint64_t pixel_bytes, uint32_t pixel_pitch)
+{
+    struct scanout_memory_layout checked;
+    if (!layout || layout->tiled != 1 || !destination || !pixels ||
+        !scanout_memory_layout(layout->width, layout->height, layout->pitch, true, &checked) ||
+        layout->rows != checked.rows || layout->bytes != checked.bytes ||
+        layout->pages != checked.pages || layout->visible_bytes != checked.visible_bytes ||
+        checked.pages > SCANOUT_PUBLISH_PAGES - BDW_SCANOUT_TAIL_PAGES)
+        return false;
+
+    uint32_t row_bytes = checked.width * 4u;
+    uint64_t needed = (uint64_t)pixel_pitch * (checked.height - 1) + row_bytes;
+    uint64_t full_bytes = checked.bytes + BDW_SCANOUT_TAIL_PAGES * 4096u;
+    uintptr_t source_address = (uintptr_t)pixels, target_address = (uintptr_t)destination;
+    if (pixel_pitch < row_bytes || needed > pixel_bytes || destination_bytes != full_bytes ||
+        needed > UINTPTR_MAX - source_address || full_bytes > UINTPTR_MAX - target_address ||
+        (source_address < target_address + full_bytes && target_address < source_address + needed))
+        return false;
+
+    unsigned char *target = destination;
+    const unsigned char *source = pixels;
+    for (uint32_t band = 0; band < checked.rows; band += BDW_X_TILE_ROWS) {
+        for (uint32_t column = 0; column < checked.pitch; column += BDW_X_TILE_ROW_BYTES) {
+            uint32_t visible = column < row_bytes ? row_bytes - column : 0;
+            if (visible > BDW_X_TILE_ROW_BYTES) visible = BDW_X_TILE_ROW_BYTES;
+            for (uint32_t row = band; row < band + BDW_X_TILE_ROWS; ++row) {
+                uint32_t copied = row < checked.height ? visible : 0;
+                if (copied)
+                    __builtin_memcpy(target, source + (uint64_t)row * pixel_pitch + column, copied);
+                __builtin_memset(target + copied, 0, BDW_X_TILE_ROW_BYTES - copied);
+                target += BDW_X_TILE_ROW_BYTES;
+            }
+        }
+    }
+    __builtin_memset(target, 0, BDW_SCANOUT_TAIL_PAGES * 4096u);
+    return true;
+}
+
 static bool page_store_active(const struct scanout_memory *m, const struct scanout_memory_token *token,
                          const struct scanout_transfer *t, uint32_t index)
 {
@@ -141,7 +185,8 @@ static bool prepare(struct scanout_memory *m, const struct scanout_memory_token 
             return false;
         if (kind == INHERITED_PAGE && s->first != INTEL_WINDOW_FIRST) return false;
         if (kind == DRIVER_PAGE && !owned_page_range(s, firmware, layout)) return false;
-    } else if (m->backing_pages < 128 || m->layout.pages != m->backing_pages - 128) {
+    } else if (m->backing_pages < BDW_SCANOUT_TAIL_PAGES ||
+               m->layout.pages != m->backing_pages - BDW_SCANOUT_TAIL_PAGES) {
         return false;
     }
 
