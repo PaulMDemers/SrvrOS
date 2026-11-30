@@ -139,6 +139,19 @@ and PSR idle wait address transitions controlled by their driver. Outstanding
 accesses, prefetched requests, write visibility and hardware ownership still
 require independent evidence. [Intel Broadwell display manual](https://cdrdv2-public.intel.com/690828/intel-gfx-prm-osrc-bdw-vol-11-display.pdf) · [Intel i915 PSR implementation](https://raw.githubusercontent.com/torvalds/linux/v6.12/drivers/gpu/drm/i915/display/intel_psr.c).
 
+Broadwell permits the display engine to access Management Engine stolen
+memory for remote KVM capture. The WD capture block also has a KVMR
+session input. On Air7,2, `FUSE_STRAP=0x20100042` sets Display WD Disable
+and prevents the WD function from being enabled. Native release
+`e6b0bc1441ad1308` also read zero from `TRANS_WD_FUNC_CTL`. Five read-only
+Ubuntu samples found the same fuse and function words, zero WD status and
+performance counters, and zero KVMR display-well request. The fuse covers
+the WD capture function. The native run still observed open WiDi GT
+permissions, so its separate requester and completion checks remain in
+force.
+[Mobile Broadwell datasheet, sections 2.13 and 3.2.3](https://cdrdv2-public.intel.com/332379/mobile-5th-gen-core-family-datasheet-vol-2.pdf)
+[Broadwell PRM volume 2c, printed pages 497–498, 1554 and 1812–1813](https://cdrdv2-public.intel.com/690789/intel-gfx-prm-osrc-bdw-vol-02c-commandreference-registers.pdf)
+
 ### Native wire11 result
 
 MacBookAir7,2 ran release `19e263fec39500ce` from source `d796b38f` and

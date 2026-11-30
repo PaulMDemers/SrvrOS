@@ -251,6 +251,16 @@ GPU drain or exclusive GGTT interval.
 [ACPI display methods](https://uefi.org/htmlspecs/ACPI_Spec_6_4_html/Apx_B_Video_Extensions/display-specific-methods.html)
 [Linux i915 OpRegion readiness](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/display/intel_opregion.c#L1095-L1132)
 
+Five read-only Ubuntu samples matched the native display WD fuse and
+disabled capture function. The WD activity counters and KVMR display-well
+request also read zero. The [display reader review](../intel-bdw-primary-range.md#auxiliary-display-readers-under-the-same-hold)
+records the documented scope of the fuse and the separate open GT requester.
+
+Reclaimed 181 MiB from zero-filled extents in three archived initramfs
+paths, two of which reference the same inode. All three kept their original
+length and manifest SHA-256. The current and recovery payloads were outside
+the cleanup.
+
 The upper-GGTT VM qualification exhausted host disk space while
 copying the 128 MiB disposable workspace before compression. With
 sparse copying, the exact `5ecc9926160a2a6e` Q35 rerun allocated 4 MiB
