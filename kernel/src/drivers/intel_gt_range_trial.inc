@@ -243,6 +243,7 @@ static bool firmware_command_backing_reserved(void) {
  * full physical span. The VMM checks PMM tags and the complete CPU root. */
 static uint64_t inherited_scanout_span(void) {
  uint64_t first=backing.pte[0];
+ if(!air_boot_scanout_matches(first,GT_RANGE_FIRST+GT_RANGE_TAIL))return 0;
  if((first&4095)!=1 || first-1<backing.stolen_base || first>=backing.stolen_end ||
     4096ull*(GT_RANGE_FIRST+GT_RANGE_TAIL)>backing.stolen_end-(first-1))return 0;
  for(unsigned i=0;i<GT_RANGE_FIRST;i++)
@@ -317,7 +318,9 @@ static bool slot_widi_begin(uint64_t original) {
  }
  if(!vmm_reserved_guard_exclude_io_range(&slot_widi.guard,root,GT_FIRMWARE_COMMAND_PHYS,GT_COMMAND_PAGES))return false;
  slot_widi.command_pages=GT_COMMAND_PAGES;
- return slot_driver_cpu_guard(root) && slot_widi_live();
+ if(!slot_driver_cpu_guard(root) || !slot_widi_live())return false;
+ air_boot_scanout_checks=1;
+ return true;
 }
 
 static struct {

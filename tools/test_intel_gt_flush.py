@@ -851,11 +851,19 @@ class FlushAcknowledgements(unittest.TestCase):
         self.assertEqual(proof["efi_handoff"]["summary"]["ram"], proof["command_slots"]["ram"])
         self.assertEqual(proof["efi_handoff"]["plane_layout"],
                          dict(v=1, source=0x059f0383, stride=6144, offset=0, matched=1))
+        self.assertEqual(proof["efi_handoff"]["scanout_span"],
+                         dict(v=1, first=0x8c001001, pages=1484, checks=3))
+        self.assertIn("intel-efi-scanout-checks: v=1 checks=0", observe("efi-scanout-drift"))
+        span = next(line for line in text.splitlines() if line.startswith("intel-efi-scanout:"))
+        checks = next(line for line in text.splitlines() if line.startswith("intel-efi-scanout-checks:"))
+        with self.assertRaisesRegex(ValueError, "EFI scanout span differs"):
+            bootstrap_result(text.replace(span, span.replace("8c001001", "8c002001")))
         layout = next(line for line in text.splitlines() if line.startswith("intel-efi-layout:"))
         for changed in (layout + "\n" + layout, layout.replace("matched=1", "matched=2")):
             with self.assertRaisesRegex(ValueError, "EFI plane layout"):
                 bootstrap_result(text.replace(layout, changed))
-        self.assertNotIn("plane_layout", bootstrap_result(text.replace(layout, ""))["range"]["efi_handoff"])
+        legacy_layout = text.replace(layout, "").replace(span, "").replace(checks, "")
+        self.assertNotIn("plane_layout", bootstrap_result(legacy_layout)["range"]["efi_handoff"])
         inventory = proof["efi_handoff"]["protocol_inventory"]
         self.assertEqual(inventory["branch"], 0x1234567800000201)
         self.assertEqual(inventory["handles"]["gop"], ["9042a9de-23dc-4a38-96fb-7aded080516a"])

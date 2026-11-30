@@ -1501,6 +1501,11 @@ def main():
                                 layout = efi_plane_layout(output)
                                 if layout != dict(v=1, source=0x059f0383, stride=6144, offset=0, matched=0):
                                     raise ValueError(f"Unexpected EFI plane layout record: {layout}")
+                            if manifest.get("efi_scanout_span"):
+                                from intel_gt_range import efi_scanout_span
+                                span = efi_scanout_span(output)
+                                if span != dict(v=1, first=0x8c001001, pages=1484):
+                                    raise ValueError(f"Unexpected EFI scanout span: {span}")
                     elif args.efi_probe_fault == "missing-acpi":
                         grub_state, kernel = "start-failed", "absent"
                         checkpoints = dict(entered=0, capture=0, locate=0x800000000000000e)

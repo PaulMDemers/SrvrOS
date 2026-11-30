@@ -105,6 +105,23 @@ fn planeLayout(p: *Pci) !wire.struct_air_boot_plane_layout {
         .reserved = 0,
     };
 }
+fn scanoutBacking(p: *Pci, plane: u32, surface: u32, layout: wire.struct_air_boot_plane_layout) !wire.struct_air_boot_scanout {
+    if (plane != 0xd8000400 or surface != 0 or layout.source != 0x059f0383 or layout.stride != 6144 or layout.offset != 0)
+        return error.ForeignScanoutLayout;
+    const base = 0x800000;
+    const first = try p.word(base);
+    const bytes = (wire.AIR_BOOT_SCANOUT_PAGES - 1) * 4096;
+    if (first <= 1 or first & 4095 != 1 or first > std.math.maxInt(u32) - bytes)
+        return error.ForeignScanoutBacking;
+    for (0..wire.AIR_BOOT_SCANOUT_PAGES) |i| {
+        const offset = base + 8 * @as(u64, i);
+        const high = try p.word(offset + 4);
+        const low = try p.word(offset);
+        if (high != 0 or low != first + 4096 * @as(u64, i) or try p.word(offset + 4) != high)
+            return error.ScanoutBackingChanged;
+    }
+    return .{ .first_pte = first, .pages = wire.AIR_BOOT_SCANOUT_PAGES, .reserved = 0 };
+}
 fn snapshot(p: *Pci, r: *Record) !void {
     const plane = try p.word(0x70180);
     const surface = try p.word(0x701ac);
@@ -115,6 +132,8 @@ fn snapshot(p: *Pci, r: *Record) !void {
         return error.ForeignPlaneLayout;
     if (r.plane != 0 and (r.plane != plane or r.surface != surface or !std.meta.eql(r.layout, layout)))
         return error.PlaneChanged;
+    const scanout = try scanoutBacking(p, plane, surface, layout);
+    if (r.scanout.pages != 0 and !std.meta.eql(r.scanout, scanout)) return error.ScanoutBackingChanged;
     for (0..wire.AIR_BOOT_PAGES) |i| {
         const offset = 0x800000 + 8 * (wire.AIR_BOOT_SLOT + i);
         const hi = try p.word(offset + 4);
@@ -128,6 +147,7 @@ fn snapshot(p: *Pci, r: *Record) !void {
     r.plane = plane;
     r.surface = surface;
     r.layout = layout;
+    r.scanout = scanout;
 }
 const DriverBinding = extern struct {
     supported: usize,
@@ -634,7 +654,7 @@ fn publish(bs: *Services, file: ?*File, comptime captureRecord: anytype) Status 
     r.revision = 1;
     r.oem = "SRVROS".*;
     r.table_id = "BDWBOOT1".*;
-    r.oem_revision = 5;
+    r.oem_revision = 6;
     r.first = wire.AIR_BOOT_SLOT;
     var clients: ?Eg2Clients = null;
     captureRecord(bs, &r, &clients) catch {
@@ -642,6 +662,7 @@ fn publish(bs: *Services, file: ?*File, comptime captureRecord: anytype) Status 
         @memset(&r.protocol_counts, 0);
         r.bcs = std.mem.zeroes(wire.struct_air_boot_bcs);
         r.layout = std.mem.zeroes(wire.struct_air_boot_plane_layout);
+        r.scanout = std.mem.zeroes(wire.struct_air_boot_scanout);
     };
     if (clients) |c| {
         if (r.state == wire.AIR_BOOT_CAPTURED) r.display_branch = c.branch;

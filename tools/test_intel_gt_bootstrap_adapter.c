@@ -1467,6 +1467,10 @@ static int test_efi_import(void) {
  reset();
  test_prepare_boot();
  struct air_gpu_boot older=test_boot_record;
+ older.oem_revision=5;
+ older.length=__builtin_offsetof(struct air_gpu_boot,scanout);
+ test_efi_checksum(&older);
+ assert(air_valid_record(&older));
  older.oem_revision=4;
  older.length=__builtin_offsetof(struct air_gpu_boot,layout);
  test_efi_checksum(&older);
@@ -1508,6 +1512,9 @@ static int test_efi_import(void) {
  assert(!air_valid_record(&bad_layout));
  air_boot_import();
  assert(!strcmp(air_import_status,"ready") && air_boot_buffer && air_boot.ram==TEST_COMMAND_PA);
+ assert(air_boot_scanout_matches(0x8c001001,1484));
+ assert(!air_boot_scanout_matches(0x8c002001,1484));
+ assert(!air_boot_scanout_matches(0x8c001001,1483));
  assert(air_boot.protocol_counts[AIR_BOOT_GOP]==1 &&
         !memcmp(air_boot.handle_protocol_ids,test_boot_record.handle_protocol_ids,
                 sizeof(air_boot.handle_protocol_ids)));
@@ -1538,7 +1545,7 @@ static int test_efi_import(void) {
  assert(air_boot_matches(test_boot_record.mmio,test_boot_record.aperture,test_boot_record.entries));
  air_boot.oem_revision=4;
  assert(!air_boot_display(test_boot_record.mmio,test_boot_record.aperture));
- air_boot.oem_revision=5;
+ air_boot.oem_revision=6;
  result.fb.pitch-=512;
  assert(!air_boot_display(test_boot_record.mmio,test_boot_record.aperture));
  result.fb.pitch+=512;
@@ -1608,10 +1615,18 @@ int main(int argc,char **argv) {
  if(argc>2)fault_at=(unsigned)atoi(argv[2]);
  if(argc>3){assert(!strcmp(argv[3],"disabled"));ring_fixture_disabled=true;ring_ctl=0;}
  preserve_fences=!strcmp(bootstrap_mode,"preserved");
+#ifdef SRVROS_INTEL_GT_FLUSH
+ if(!strcmp(bootstrap_mode,"efi-scanout-drift"))test_efi_scanout_delta=4096;
+#endif
  char *args[]={argv[0],"--wake-engine-report",NULL};
  int code=original_display_fixture_main(2,args);
  bootstrap_churn_stack();
 #ifdef SRVROS_INTEL_GT_FLUSH
+ if(test_efi_scanout_delta) {
+  assert(!air_boot_scanout_checks && !slot_widi.acquired && !bcommands && !pulses && gpu_command==7);
+  assert(intel_gt_wake_retained() && !display_access_allowed());
+  return code;
+ }
  if(intel_display_test_pipe_writer_trial() && strcmp(bootstrap_mode,"pipe-writer")) {
   assert(hit && bcommands==(!strcmp(bootstrap_mode,"pipe-writer-admit") ? 1u : 2u));
   assert(intel_gt_wake_retained() && model_pipe_writable && !pipe_writer.return_us && !display_access_allowed());

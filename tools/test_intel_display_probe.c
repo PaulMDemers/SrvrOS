@@ -610,6 +610,7 @@ uint32_t pci_read_config32(const struct pci_device *d,uint8_t off) {
 #define TEST_BACKING_PA 0x01000000ull
 #define TEST_COMMAND_PA 0x75000000ull
 static struct air_gpu_boot test_boot_record;
+static uint64_t test_efi_scanout_delta;
 static struct acpi_table_info test_boot_table;
 static struct limine_memmap_entry test_nvs;
 static struct limine_memmap_entry *test_boot_ranges[16];
@@ -621,10 +622,11 @@ static uint8_t test_metadata[4096] __attribute__((aligned(4096)));
 static uint8_t test_efi_directory[4096] __attribute__((aligned(4096)));
 static void test_prepare_boot(void) {
     test_boot_record=(struct air_gpu_boot){
-        .length=sizeof(test_boot_record),.revision=1,.oem_revision=5,.display_branch=0x1234567800000201ull,.pci_id=0x16268086,.subsystem=0x011b106b,
+        .length=sizeof(test_boot_record),.revision=1,.oem_revision=6,.display_branch=0x1234567800000201ull,.pci_id=0x16268086,.subsystem=0x011b106b,
         .state=AIR_BOOT_CAPTURED,.step=6,.first=AIR_BOOT_SLOT,.mmio=0xc0000000,.aperture=0xb0000000,
         .framebuffer=0xb0000000,.framebuffer_bytes=6144*900,.plane=0xd8000400,.ram=TEST_COMMAND_PA,
-        .layout={.source=0x059f0383,.stride=6144}};
+        .layout={.source=0x059f0383,.stride=6144},
+        .scanout={.first_pte=0x8c001001ull+test_efi_scanout_delta,.pages=AIR_BOOT_SCANOUT_PAGES}};
     test_boot_record.protocol_counts[AIR_BOOT_GOP]=1;
     const uint8_t gop_guid[16]={0xde,0xa9,0x42,0x90,0xdc,0x23,0x38,0x4a,0x96,0xfb,0x7a,0xde,0xd0,0x80,0x51,0x6a};
     memcpy(test_boot_record.handle_protocol_ids[AIR_BOOT_GOP][0],gop_guid,sizeof(gop_guid));

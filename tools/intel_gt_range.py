@@ -33,6 +33,20 @@ def efi_plane_layout(text):
     return layout
 
 
+def efi_scanout_span(text):
+    prefix = "intel-efi-scanout:"
+    records = [line for line in text.splitlines() if line.startswith(prefix)]
+    if not records:
+        return None
+    if len(records) != 1:
+        raise ValueError("EFI scanout span coverage")
+    span = fields(records[0], prefix, ("v", "first", "pages"), ("first",))
+    if (span["pages"] != 1484 or span["first"] <= 1 or span["first"] % 4096 != 1
+            or span["first"] + 4096 * (span["pages"] - 1) > 0xffffffff):
+        raise ValueError("Invalid EFI scanout span")
+    return span
+
+
 def efi_protocol_inventory(text):
     headers = [line for line in text.splitlines() if line.startswith("intel-efi-inventory:")]
     vectors = [line for line in text.splitlines() if line.startswith("intel-efi-handle-guids:")]
@@ -68,7 +82,7 @@ def efi_protocol_inventory(text):
     return dict(branch=branch, handles=result)
 
 
-def boot_handoff(text, slots):
+def boot_handoff(text, slots, pin=None):
     def rows(prefix, keys, hexkeys=()):
         return [fields(line, prefix, keys.split(), hexkeys) for line in text.splitlines() if line.startswith(prefix)]
     summaries = rows("intel-efi-handoff:", "v table state step backing drivers children protocols files ram grants", ("ram",))
@@ -131,9 +145,21 @@ def boot_handoff(text, slots):
     layout = efi_plane_layout(text)
     if layout is not None and (not captured or (layout["matched"] and (not h["backing"] or inventory is None))):
         raise ValueError("EFI plane layout lacks a verified boot record")
+    span = efi_scanout_span(text)
+    checks = rows("intel-efi-scanout-checks:", "v checks")
+    if len(checks) != int(span is not None):
+        raise ValueError("EFI scanout span check coverage")
+    if span is not None:
+        count = checks[0]["checks"]
+        if (not captured or not layout or count not in (0, 1, 3) or count and
+                (not layout["matched"] or not pin or pin["physical"] != span["first"] - 1
+                 or pin["pages"] != span["pages"])):
+            raise ValueError("EFI scanout span differs from the kernel pin")
+        span["checks"] = count
     return dict(summary=h, guids=ids, display=surfaces, entries=entries,
                 **({"protocol_inventory": inventory} if inventory is not None else {}),
                 **({"plane_layout": layout} if layout is not None else {}),
+                **({"scanout_span": span} if span is not None else {}),
                 **({"bcs_marker": marker} if marker is not None else {}))
 
 
@@ -399,5 +425,5 @@ def range_result(text, parent, reset, memory, retire, owner_complete, post):
             raise ValueError("Command slot reservation lifetime")
         result["command_slots"] = slots
         if slots["v"]==2:
-            result["efi_handoff"] = boot_handoff(text, slots)
+            result["efi_handoff"] = boot_handoff(text, slots, result.get("scanout_backing_guard"))
     return result

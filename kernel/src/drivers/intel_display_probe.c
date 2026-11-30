@@ -160,6 +160,9 @@ void intel_display_probe_boot(struct limine_framebuffer *fb) {
         console_printf("intel-efi-layout: v=1 source=%x stride=%x offset=%x matched=%u\n",
             (uint64_t)air_boot.layout.source,(uint64_t)air_boot.layout.stride,(uint64_t)air_boot.layout.offset,
             (uint64_t)air_boot_display(result.mmio_base,air_boot.aperture));
+    if (air_boot.oem_revision>=6 && air_boot.state==AIR_BOOT_CAPTURED)
+        console_printf("intel-efi-scanout: v=1 first=%x pages=%u\n",air_boot.scanout.first_pte,
+            (uint64_t)air_boot.scanout.pages);
 #endif
 }
 bool intel_display_probe_report(void) {

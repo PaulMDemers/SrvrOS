@@ -3,6 +3,7 @@
 static struct air_gpu_boot air_boot;
 static struct air_gpu_boot air_boot_candidate;
 static bool air_boot_buffer;
+static unsigned air_boot_scanout_checks;
 static const char *air_import_status;
 static unsigned air_oem_tables;
 /* Limine base revision 6 supplies the system table as an HHDM pointer.
@@ -99,7 +100,9 @@ static bool air_valid_record(const struct air_gpu_boot *r)
     const size_t routes=__builtin_offsetof(struct air_gpu_boot,protocol_counts);
     const size_t inventory=__builtin_offsetof(struct air_gpu_boot,bcs);
     const size_t marker=__builtin_offsetof(struct air_gpu_boot,layout);
-    if (!((r->oem_revision==5 && r->length==sizeof(*r)) ||
+    const size_t layout=__builtin_offsetof(struct air_gpu_boot,scanout);
+    if (!((r->oem_revision==6 && r->length==sizeof(*r)) ||
+          (r->oem_revision==5 && r->length==layout) ||
           (r->oem_revision==4 && r->length==marker) ||
           (r->oem_revision==3 && r->length==inventory) ||
           (r->oem_revision==2 && r->length==routes) ||
@@ -129,6 +132,14 @@ static bool air_valid_record(const struct air_gpu_boot *r)
         if (l->reserved || l->offset || (l->source&~0x1fff0fffu) ||
             (r->state==AIR_BOOT_CAPTURED ? !l->stride : (l->source || l->stride))) return false;
     }
+    if (r->oem_revision>=6) {
+        const struct air_boot_scanout *s=&r->scanout;
+        if (s->reserved) return false;
+        if (r->state==AIR_BOOT_CAPTURED) {
+            if (s->pages!=AIR_BOOT_SCANOUT_PAGES || s->first_pte<=1 || (s->first_pte&4095)!=1 ||
+                s->first_pte>UINT32_MAX-4096ull*(AIR_BOOT_SCANOUT_PAGES-1)) return false;
+        } else if (s->pages || s->first_pte) return false;
+    }
     for (unsigned j=0;j<r->length;j++) sum+=((const uint8_t *)r)[j];
     return !sum && !__builtin_memcmp(r->signature,"OEMG",4) &&
         !__builtin_memcmp(r->oem,"SRVROS",6) && !__builtin_memcmp(r->table_id,"BDWBOOT1",8) &&
@@ -145,6 +156,7 @@ static void air_boot_import(void)
     air_import_status="absent";
     air_boot=(struct air_gpu_boot){0};
     air_boot_buffer=false;
+    air_boot_scanout_checks=0;
     uint64_t config=0;
     if (!air_config_record(&config)) { air_import_status="configuration-directory"; return; }
     if (config) {
@@ -163,7 +175,8 @@ static void air_boot_import(void)
         if (t->length!=sizeof(air_boot) && t->length!=__builtin_offsetof(struct air_gpu_boot,display_branch) &&
             t->length!=__builtin_offsetof(struct air_gpu_boot,protocol_counts) &&
             t->length!=__builtin_offsetof(struct air_gpu_boot,bcs) &&
-            t->length!=__builtin_offsetof(struct air_gpu_boot,layout)) continue;
+            t->length!=__builtin_offsetof(struct air_gpu_boot,layout) &&
+            t->length!=__builtin_offsetof(struct air_gpu_boot,scanout)) continue;
         const uint8_t *record=pmm_phys_to_virt(t->physical_address);
         uint32_t length;
         __builtin_memcpy(&length,record+__builtin_offsetof(struct air_gpu_boot,length),sizeof(length));
@@ -226,6 +239,11 @@ static bool air_boot_matches(uint64_t mmio,uint64_t aperture,const uint64_t *wor
         if (!(words[i]&1) || air_boot.entries[i]!=words[i]) return false;
     return true;
 }
+static bool air_boot_scanout_matches(uint64_t first_pte,unsigned pages)
+{
+    return air_boot.oem_revision>=6 && air_boot_buffer && air_boot.state==AIR_BOOT_CAPTURED &&
+           air_boot.scanout.first_pte==first_pte && air_boot.scanout.pages==pages;
+}
 
 static void air_boot_inventory_report(void)
 {
@@ -267,6 +285,8 @@ static void air_boot_report(void)
         }
     }
     if (air_boot.state!=AIR_BOOT_CAPTURED) return;
+    if (air_boot.oem_revision>=6)
+        console_printf("intel-efi-scanout-checks: v=1 checks=%u\n",(uint64_t)air_boot_scanout_checks);
     console_printf("intel-efi-display: v=1 id=%x subsystem=%x mmio=%x aperture=%x framebuffer=%x bytes=%u plane=%x surface=%x\n",
         (uint64_t)air_boot.pci_id,(uint64_t)air_boot.subsystem,air_boot.mmio,air_boot.aperture,air_boot.framebuffer,
         air_boot.framebuffer_bytes,(uint64_t)air_boot.plane,(uint64_t)air_boot.surface);

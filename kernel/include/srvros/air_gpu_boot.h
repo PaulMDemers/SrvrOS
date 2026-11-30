@@ -12,6 +12,7 @@
 #define AIR_BOOT_SLOT 11744u
 #define AIR_BOOT_PAGES 7u
 #define AIR_BOOT_FRAMES 19u
+#define AIR_BOOT_SCANOUT_PAGES 1484u /* 1356 X-tiled image pages and 128 fetch-tail pages. */
 #define AIR_BOOT_PROTOCOL_LIMIT 16u
 #define AIR_BOOT_BCS_MARKER_VA 0x03eee000u
 #define AIR_BOOT_BCS_MARKER_PTE 0x8feef001ULL
@@ -26,6 +27,10 @@ struct air_boot_bcs {
 };
 struct air_boot_plane_layout {
     uint32_t source, stride, offset, reserved;
+};
+struct air_boot_scanout {
+    uint64_t first_pte;
+    uint32_t pages, reserved;
 };
 enum air_boot_protocol_role {
     AIR_BOOT_GOP, AIR_BOOT_GOP_CHILD, AIR_BOOT_PCI_DRIVER, AIR_BOOT_EG2_DRIVER,
@@ -55,6 +60,8 @@ struct air_gpu_boot {
     struct air_boot_bcs bcs;
     /* OEM revision 5. Raw Pipe A fetch layout for the original framebuffer. */
     struct air_boot_plane_layout layout;
+    /* OEM revision 6. Both firmware passes observed all consecutive PTEs. */
+    struct air_boot_scanout scanout;
 };
 #define AIR_BOOT_MARKER 0x53525652414d0000ULL
 #endif

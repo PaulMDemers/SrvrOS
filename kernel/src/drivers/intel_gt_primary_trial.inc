@@ -218,6 +218,11 @@ static bool gt_primary_capture(void) {
         return false;
     }
     if (!gt_primary_live() || !bootstrap_tick()) return false;
+#ifdef SRVROS_INTEL_GT_FLUSH
+    if (air_boot_scanout_checks!=1 || slot_widi.scanout_physical!=(backing.pte[0]&~4095ull) ||
+        !air_boot_scanout_matches(backing.pte[0],out->pte_end/4096-out->begin/4096)) return false;
+    air_boot_scanout_checks=3;
+#endif
     gt_primary.complete = true;
     return true;
 }

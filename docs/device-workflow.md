@@ -120,6 +120,13 @@ against both kernel snapshots and compares the dimensions and pitch with
 the boot framebuffer. The USB receipt records the raw values and match.
 An older EFI record can still be decoded but cannot pass this admission.
 The geometry check supplies no requester hold or GPU completion proof.
+EFI record revision 6 also checks every PTE in the 1,356-page X-tiled
+image and 128-page fetch tail twice before the loader starts the kernel.
+For the reference Air's contiguous backing, the record carries the first
+raw PTE and page count. SrvrOS matches both against the sole pinned span
+before changing PCI Command and confirms them again before PCI bus
+mastering resumes. The collector joins the record with the kernel's pin
+and requires both checks. The trial does not write GGTT entries.
 It grants no control over firmware or GPU traffic.
 
 The Air7,2 `intel-private-range-v1` profile selects `--intel-private-range`.
