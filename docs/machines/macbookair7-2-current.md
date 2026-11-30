@@ -10,6 +10,15 @@ tear-free scanout is still pending.
 
 ## Current Air7,2 work on PR 301
 
+The L3 writeback ordering checkpoint starts at `d940f65ec`. Integration
+main `e2a0b4a8a` and the independent Air6,1 scope at `dfdfd2da4` were
+reviewed. The shared Broadwell traffic verifier must see a closed,
+quiet, fully acknowledged engine packet with L3 low before crediting a
+fresh L3 writeback pulse. Qualify the one-page writer's refusal when
+that ordering fails or the provider can no longer exclude firmware or
+the display proxy. Keep the original framebuffer pin and existing
+deadlines. A hardware write still depends on a native request provider.
+
 The arbiter completion checkpoint starts at `382895eb8`. Main
 `fdfbf169d` and the separate Air6,1 work at `dfdfd2da4` were reviewed.
 Scope is the optional Broadwell flush sampler, its USB collector and
