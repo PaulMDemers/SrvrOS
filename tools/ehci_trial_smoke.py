@@ -466,6 +466,7 @@ def exercise_report_probe(command, temp, logs, release, log_volume, packets, wif
                 "-device", "usb-storage,drive=stick,bus=xhci.0"]
     serial = logs / "trial-serial.log"
     wifi4331 = wifi4331_mode is not None
+    sdxc_auto = bool(sdxc and sdxc[2] == "-auto")
     finished = "SDXC host probe finished" if sdxc else "Lid trial finished" if lid else {"station-reconnect": "Wi-Fi gateway and reconnect trial finished",
                 "station-dhcp": "Wi-Fi WPA2 and DHCP trial finished", "station": "Wi-Fi station trial finished",
                 "channel10": "Wi-Fi channel 10 trial finished", "firmware": "Wi-Fi firmware trial finished",
@@ -475,7 +476,8 @@ def exercise_report_probe(command, temp, logs, release, log_volume, packets, wif
     with (logs / "trial-qemu.log").open("wb") as errors:
         with subprocess.Popen(command + ["-serial", f"file:{serial}"], stdout=errors, stderr=errors) as vm:
             try:
-                text = wait_for(serial, lambda s: f"{finished}. Returning to Ubuntu." in s, vm, 90)
+                return_message = "USB report saved. Restarting into Ubuntu." if sdxc_auto else f"{finished}. Returning to Ubuntu."
+                text = wait_for(serial, lambda s: return_message in s, vm, 90)
                 assert vm.wait(timeout=20) == 0
             finally:
                 if vm.poll() is None:
@@ -496,6 +498,9 @@ def exercise_report_probe(command, temp, logs, release, log_volume, packets, wif
         assert "pro81-sdxc-write:" not in final
         assert "pro81-sdxc-init:" not in final
         assert "pro81-sdxc-cmd:" not in final
+        if sdxc_auto:
+            assert f"MacBookPro8,1 SDXC initialization trace. Release {release}." in startup
+            assert "pro81-sdxc-auto: mount attempt" not in final
         return
     if lid:
         assert f"{report}: release={release} phase=startup workspace=1 model=0 sample=0 raw=0\n" in startup

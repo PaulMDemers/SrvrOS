@@ -1712,16 +1712,21 @@ static void ehci_sdxc_auto_trial(const char *release, const char *volume) {
     console_printf("MacBookPro8,1 SDXC initialization trace. Release %s.\n", release);
     console_write("Leave the SD card and USB flash drive attached. No input needed.\n");
     console_sync();
+    __asm__ volatile ("cli" : : : "memory");
     bool mounted = ehci_desktop_workspace_start(volume);
     bool startup = mounted && ehci_sdxc_workspace_report(release, true);
-    if (startup) pro81_sdxc_desktop_capture();
+    __asm__ volatile ("sti" : : : "memory");
+    bool native = display_profile_is_pro81();
+    if (startup && native) pro81_sdxc_desktop_capture();
     __asm__ volatile ("cli" : : : "memory");
     bool retired;
     bool passed = pro81_sdxc_desktop_finish(true, &retired);
     console_printf("ehci-sdxc-pci: release=%s phase=final result=%s\n", release,
-        startup && passed ? "INIT_OK" : "INCOMPLETE");
+        !native ? "REFUSED" : startup && passed ? "INIT_OK" : "INCOMPLETE");
     bool saved = mounted && ehci_sdxc_workspace_report(release, false);
     bool flash_retired = ehci_desktop_workspace_stop();
+    console_printf("ehci-sdxc-pci: startup=%s final=%s workspace_retirement=%s\n",
+        startup ? "saved" : "unverified", saved ? "saved" : "unverified", flash_retired ? "safe" : "unverified");
     ehci_desktop_return(saved && retired && flash_retired, startup);
 }
 
@@ -2158,7 +2163,7 @@ void kmain(void) {
     }
     if (ehci_wifi4331) ehci_bcm4331_trial(trial_release, ehci_log_volume, wifi4331_mode);
     if (ehci_ethernet) ehci_ethernet_trial(trial_release, ehci_log_volume, ehci_ethernet_dhcp);
-    if (ehci_sdxc && (!sdxc_auto_trial || !display_profile_is_pro81()))
+    if (ehci_sdxc && !sdxc_auto_trial)
         ehci_sdxc_trial(trial_release, ehci_log_volume, sdxc_mode);
     if (sdxc_desktop_trial && !display_profile_is_pro81())
         ehci_sdxc_trial(trial_release, ehci_log_volume, PRO81_SDXC_PROBE);

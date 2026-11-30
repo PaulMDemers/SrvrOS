@@ -1822,6 +1822,14 @@ unattended follow-up queues two mounts through the same desktop worker
 and ejects each successful mount. The Files UI and physical reinsertion
 still require the attended checklist.
 
+Unattended release `98280b440d7dcaaa` consumed the one-shot and
+returned to Ubuntu with neither USB report. The USB allocation
+check passed for 349 files. Source inspection found that the
+unattended workspace attach ran with interrupts enabled, which
+the EHCI mapping guard rejects. Apply the same IRQ exclusion as
+the attended path and rehearse unattended report persistence
+through the shared path on the foreign-platform VM.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a
