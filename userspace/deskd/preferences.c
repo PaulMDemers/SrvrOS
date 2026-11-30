@@ -21,7 +21,7 @@ void desktop_preferences_init_profile(struct desktop_preferences_store *s,const 
  * clock bits. This avoids losing edits made during an asynchronous write. */
 static unsigned profile_differences(const struct desk_preferences *a,const struct desk_preferences *b,unsigned mask) {
     unsigned changed=0;
-    for(unsigned bit=1;bit<=DESK_PREF_DISPLAY_MODE;bit<<=1) if(mask&bit) {
+    for(unsigned bit=1;bit<=DESK_PREF_ALL;bit<<=1) if(mask&bit) {
         struct desk_preferences t=*a;
         if(!desk_preferences_merge(&t,b,bit) && memcmp(&t,a,sizeof(t))) changed|=bit;
     }

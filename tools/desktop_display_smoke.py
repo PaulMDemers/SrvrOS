@@ -150,6 +150,22 @@ def main():
                     for _ in range(12):
                         shortcut('pgdn')
 
+                def cursor_row(content_y):
+                    sx, sy, sw, sh = maximized_frame()
+                    # The cursor controls are visible one page above the bottom at 1440x900.
+                    offset = 2076 - 2*(sh-45-108)
+                    return sx+1, sy+44+64+content_y-offset, sw-2
+
+                def cursor_pixels(name, expected):
+                    x, y = 1200, 536
+                    move(x, y)
+                    shot(name, (1440, 900))
+                    w, _, pixels = ppm(out / (name + '.ppm'))
+                    for dx, dy, color in expected:
+                        start = ((y+dy)*w+x+dx)*3
+                        if pixels[start:start+3] != bytes.fromhex(color):
+                            raise AssertionError(f'{name}: unexpected cursor pixel at {dx},{dy}')
+
                 def maximized_frame():
                     w = min(logical[0] - 16, 1442)
                     h = min(logical[1] - 132, 945)
@@ -157,11 +173,11 @@ def main():
 
                 def display_button(which):
                     # Maximized Settings occupies the standard work area. The
-                    # scrollbar is at its end; Settings content height is 1912.
+                    # scrollbar is at its end; Settings content height is 2076.
                     sx, sy, _, sh = maximized_frame()
                     content_h = sh - 45
-                    offset = 1912 - (content_h - 108)
-                    local_y = 64 + 1610 + (72 if which in ('mode', 'scale') else 112) - offset + 16
+                    offset = 2076 - (content_h - 108)
+                    local_y = 64 + 1774 + (72 if which in ('mode', 'scale') else 112) - offset + 16
                     x = {'mode': 24+55, 'scale': 172+36, 'apply': 24+40,
                          'keep': 24+40, 'revert': 120+40}[which]
                     click(sx + 1 + x, sy + 44 + local_y)
@@ -200,6 +216,17 @@ def main():
                 sx, sy, sw, sh = geometry(settings_pid)
                 click(sx + sw - 56, sy + 20)
                 wait(b'deskd: zoom pid=' + settings_pid + b' maximized=1 ')
+                scroll_bottom()
+                shortcut('pgup')
+                cursor_pixels('cursor-arrow-100', [(0, 0, '252a30'), (8, 18, '252a30')])
+                x, y, width = cursor_row(900+328+16)
+                column = (width-64)//3
+                click(x+34+column, y); wait(b'cursor_icon=1 cursor_scale=100')
+                cursor_pixels('cursor-triangle-100', [(0, 0, '252a30'), (7, 15, '252a30')])
+                click(x+34+2*column, y); wait(b'cursor_icon=2 cursor_scale=100')
+                _, y, _ = cursor_row(900+412+16)
+                click(x+width-54, y); wait(b'cursor_icon=2 cursor_scale=200')
+                cursor_pixels('cursor-crosshair-200', [(0, 0, 'f0f1f3'), (-14, 0, '252a30'), (0, 14, '252a30')])
                 scroll_bottom()
                 # Index zero is inherited1440x900, then deduplicated presets
                 # 1024x768,1280x800,1920x1080.
@@ -265,10 +292,13 @@ def main():
                 if not match:
                     raise AssertionError(f'document bytes differ: {readback!r}')
                 serial.sendall(b'cat /fat/home/desktop.conf\n')
-                wait(f'display_scale={scale_choice}\r\ndisplay_width=1920\r\ndisplay_height=1080\r\n'.encode()); wait(b'srv> ')
+                wait(f'display_scale={scale_choice}\r\ndisplay_width=1920\r\ndisplay_height=1080\r\n'.encode())
+                wait(b'cursor_icon=2\r\ncursor_scale=200\r\n'); wait(b'srv> ')
                 logical[:] = [1440, 900]
                 serial.sendall(b'run /fat/bin/deskd --apps-trace\n')
+                restore_start = consumed
                 applied(1920, 1080, scale_choice, 0)
+                wait(b'cursor_icon=2 cursor_scale=200', start=restore_start)
                 shot('restored-after-restart', (1920, 1080))
                 desktop_exit()
                 log = output.decode(errors='replace')
@@ -288,9 +318,9 @@ def main():
                 if qmp: qmp.stream.close(); qmp.sock.close()
                 if process: stop_process(process)
     (out / 'result.json').write_text(json.dumps({'status': 'PASS', 'metadata': metadata,
-        'checks': ['Settings apply and keep', 'Text selection, snap, resize and saved document',
+        'checks': ['Settings apply and keep', 'live cursor shapes, scale and persistence', 'Text selection, snap, resize and saved document',
                    'timed rollback with held switcher; explicit and owner-close rollback', 'saved preference and fresh desktop restore'],
-        'limitations': 'Requires current preset ordering and Settings layout. Screenshots prove dimensions, not native glyph detail.'}, indent=2) + '\n')
+        'limitations': 'Requires current preset ordering and Settings layout. Cursor pixels are checked at 1x display density.'}, indent=2) + '\n')
     print(f'desktop-display: PASS; evidence: {out}')
 
 

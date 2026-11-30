@@ -1,6 +1,7 @@
 #include "profile_chooser.h"
 #include "profile_catalog.h"
 #include "profile_startup.h"
+#include "scene.h"
 #include <srvros/desktop.h>
 #include <srvros/desk_widgets.h>
 #include <srvros/desk_edit.h>
@@ -339,10 +340,7 @@ static void draw(struct chooser *ui) {
     desk_label_ellipsis(c,(struct desk_rect){24,c->height-24,c->width-48,22},&desk_font_16,
         "Up/Down Select   Tab Focus   Enter Continue   Esc Console",0x354352);
 cursor:
-    for(int y=0;y<16;y++) {
-        desk_fill(c,(struct desk_rect){ui->cursor_x,ui->cursor_y+y,1+y/2,1},0x252a30);
-        if(y>1 && y<13)desk_fill(c,(struct desk_rect){ui->cursor_x+1,ui->cursor_y+y,y/2,1},0xf0f1f3);
-    }
+    desktop_cursor_draw(c,ui->cursor_x,ui->cursor_y,DESK_CURSOR_ARROW,DESK_CURSOR_SCALE_MIN,0);
 }
 static void back_to_console(struct chooser *ui) {
     ui->return_pending=1;

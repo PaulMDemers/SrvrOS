@@ -1061,6 +1061,9 @@ static void clock_update(struct session *s,int force) {
         desk_damage_add(&s->damage,(struct desk_rect){s->damage.width-reserve,0,reserve,44});
     }
 }
+static void cursor_damage(struct session *s) {
+    desk_damage_add(&s->damage,desktop_cursor_bounds(&s->scene));
+}
 static void pointer_preferences(struct session *s) {
     const struct desk_preferences *p=&s->preferences.value;
     gui_pointer_config(p->pointer_speed,(p->pointer_acceleration?SRV_POINTER_ACCELERATION:0)|
@@ -1077,18 +1080,26 @@ static void preferences_changed(struct session *s) {
         desk_damage_add(&s->damage,(struct desk_rect){0,0,s->damage.width,s->damage.height});
     }
     pointer_preferences(s);
+    if(s->scene.cursor_icon!=s->preferences.value.cursor_icon ||
+       s->scene.cursor_scale!=s->preferences.value.cursor_scale) {
+        cursor_damage(s);
+        s->scene.cursor_icon=s->preferences.value.cursor_icon;
+        s->scene.cursor_scale=s->preferences.value.cursor_scale;
+        cursor_damage(s);
+    }
     if(s->scene.wallpaper!=(int)s->preferences.value.wallpaper) {
         s->scene.wallpaper=s->preferences.value.wallpaper;
         desk_damage_add(&s->damage,(struct desk_rect){0,0,s->damage.width,s->damage.height});
     }
     clock_update(s,1);
     for(int n=0;n<session_capacity(s);n++) if(session_client(s,n)->pid) session_client(s,n)->preferences_dirty=1;
-    if(s->trace) desk_log("deskd: preferences revision=%llu status=%u text=%u offset=%d flags=%u wallpaper=%u pointer_speed=%u acceleration=%u disable_while_typing=%u tap_to_click=%u two_finger_tap=%u theme_accent=%u glass_level=%u theme_style=%u\n",
+    if(s->trace) desk_log("deskd: preferences revision=%llu status=%u text=%u offset=%d flags=%u wallpaper=%u pointer_speed=%u acceleration=%u disable_while_typing=%u tap_to_click=%u two_finger_tap=%u theme_accent=%u glass_level=%u theme_style=%u cursor_icon=%u cursor_scale=%u\n",
         (unsigned long long)s->preferences.revision,s->preferences.status,s->preferences.value.text_size,
         s->preferences.value.utc_offset_minutes,s->preferences.value.clock_flags,s->preferences.value.wallpaper,
         s->preferences.value.pointer_speed,s->preferences.value.pointer_acceleration,s->preferences.value.disable_while_typing,
         s->preferences.value.tap_to_click,s->preferences.value.two_finger_tap,
-        s->preferences.value.theme_accent,s->preferences.value.glass_level,s->preferences.value.theme_style);
+        s->preferences.value.theme_accent,s->preferences.value.glass_level,s->preferences.value.theme_style,
+        s->preferences.value.cursor_icon,s->preferences.value.cursor_scale);
 }
 static void global_menu_rebuild(struct session *s) {
     if(!s->scene.apps) return;
@@ -2180,8 +2191,9 @@ static int snap_apply(struct session *s,int i,unsigned mode,struct desk_rect tar
 }
 static void cursor_shape(struct session *s,unsigned shape) {
     if(s->scene.cursor_shape==(int)shape)return;
-    desk_damage_add(&s->damage,(struct desk_rect){s->scene.cursor_x-8,s->scene.cursor_y-8,25,25});
+    cursor_damage(s);
     s->scene.cursor_shape=(int)shape;
+    cursor_damage(s);
     if(s->trace)desk_log("deskd: cursor shape=%u\n",shape);
 }
 static int dock_activate(struct session *s,unsigned app) {
@@ -3230,19 +3242,22 @@ int main(int argc,char **argv) {
                 if (motion) s.io.motions++;
                 if (e.wheel_x || e.wheel_y) s.io.wheels++;
             }
-            desk_damage_add(&s.damage,(struct desk_rect){s.scene.cursor_x-8,s.scene.cursor_y-8,25,25});
-            s.scene.cursor_x=x;
-            s.scene.cursor_y=y;
+            if(x!=previous_x || y!=previous_y) {
+                cursor_damage(&s);
+                s.scene.cursor_x=x;
+                s.scene.cursor_y=y;
+                cursor_damage(&s);
+            }
             if (s.trace && !apps) desk_log("deskd: pointer x=%d y=%d buttons=%u\n",x,y,(unsigned)e.buttons);
             if(s.context_down) {
                 if(!e.buttons || (e.flags&MOUSE_CANCEL)) { s.context_down=0;s.pointer_blocked=0; }
-                buttons=s.pointer_buttons=e.buttons;desk_damage_add(&s.damage,(struct desk_rect){x-8,y-8,25,25});continue;
+                buttons=s.pointer_buttons=e.buttons;continue;
             }
             if(apps && desk_popup_active(&s.scene.context)) {
                 drag=resize=-1;
                 if(e.wheel_y && !e.buttons) desktop_context_result(&s,desk_popup_scroll(&s.scene.context,e.wheel_y));
                 else desktop_context_result(&s,desk_popup_pointer(&s.scene.context,(struct desk_widget_event){.type=e.flags&MOUSE_CANCEL?DESK_WIDGET_CANCEL:DESK_WIDGET_POINTER,.x=x,.y=y,.down=(e.buttons&MOUSE_LEFT)!=0,.pressed=(e.buttons&MOUSE_LEFT) && !(buttons&MOUSE_LEFT)}));
-                buttons=s.pointer_buttons=e.buttons;desk_damage_add(&s.damage,(struct desk_rect){x-8,y-8,25,25});continue;
+                buttons=s.pointer_buttons=e.buttons;continue;
             }
             if(apps && s.scene.notifications.opened) {
                 drag=resize=-1;s.overlay_down=(e.buttons&MOUSE_LEFT)!=0;
@@ -3252,14 +3267,14 @@ int main(int argc,char **argv) {
                     if(e.wheel_y && !e.buttons) notifications_action(&s,desk_ui_scroll(&s.scene.notifications.ui,x,y,0,e.wheel_y));
                     notifications_action(&s,desk_ui_pointer(&s.scene.notifications.ui,event,srv_monotonic_us()));
                 }
-                buttons=s.pointer_buttons=e.buttons;desk_damage_add(&s.damage,(struct desk_rect){x-8,y-8,25,25});continue;
+                buttons=s.pointer_buttons=e.buttons;continue;
             }
             if(apps && notifications_toast_visible(&s) && drag<0 && resize<0 && !s.pointer_pid && !s.pointer_blocked &&
                 (s.scene.notifications.toast_ui.capture>=0 || desk_widget_contains(s.scene.notifications.toast_frame,x,y))) {
                 struct desk_widget_event event={.type=e.flags&MOUSE_CANCEL?DESK_WIDGET_CANCEL:DESK_WIDGET_POINTER,.x=x,.y=y,.down=(e.buttons&MOUSE_LEFT)!=0,.pressed=(e.buttons&MOUSE_LEFT) && !(buttons&MOUSE_LEFT)};
                 struct desk_action action=desk_ui_pointer(&s.scene.notifications.toast_ui,event,srv_monotonic_us());
                 if(action.flags) notifications_apply(&s,desktop_notice_toast_action(&s.scene.notifications,action));
-                buttons=s.pointer_buttons=e.buttons;desk_damage_add(&s.damage,(struct desk_rect){x-8,y-8,25,25});continue;
+                buttons=s.pointer_buttons=e.buttons;continue;
             }
             if(apps && s.scene.calendar_open) {
                 drag=resize=-1;s.overlay_down=(e.buttons&MOUSE_LEFT)!=0;
@@ -3267,7 +3282,7 @@ int main(int argc,char **argv) {
                     .x=x,.y=y,.down=s.overlay_down,.pressed=s.overlay_down && !(buttons&MOUSE_LEFT)};
                 if(event.type==DESK_WIDGET_POINTER && event.pressed && !desk_widget_contains(s.scene.calendar_frame,x,y)) calendar_close(&s);
                 else calendar_action(&s,desk_ui_pointer(&s.scene.calendar_ui,event,srv_monotonic_us()));
-                buttons=s.pointer_buttons=e.buttons;desk_damage_add(&s.damage,(struct desk_rect){x-8,y-8,25,25});continue;
+                buttons=s.pointer_buttons=e.buttons;continue;
             }
             if(apps && s.scene.launcher_open) {
                 drag=resize=-1;s.overlay_down=(e.buttons&MOUSE_LEFT)!=0;
@@ -3278,7 +3293,7 @@ int main(int argc,char **argv) {
                 /* The overlay owns this release. Do not leave the opener's
                  * right-click block latched onto the next application click. */
                 if(!e.buttons) {s.pointer_blocked=0;s.context_down=0;}
-                buttons=s.pointer_buttons=e.buttons;desk_damage_add(&s.damage,(struct desk_rect){x-8,y-8,25,25});continue;
+                buttons=s.pointer_buttons=e.buttons;continue;
             }
             if (e.flags&MOUSE_CANCEL) {
                 drag=resize=-1; buttons=s.pointer_buttons=e.buttons;
@@ -3294,13 +3309,13 @@ int main(int argc,char **argv) {
                 global_menu_result(&s,result);
                 if(result.consumed) {
                     s.pointer_blocked=(e.buttons&MOUSE_LEFT)!=0;buttons=s.pointer_buttons=e.buttons;
-                    desk_damage_add(&s.damage,(struct desk_rect){x-8,y-8,25,25});continue;
+                    continue;
                 }
             }
             if(apps && !buttons && !(e.flags&MOUSE_CANCEL) && drag<0 && resize<0 && !s.pointer_pid &&
                 ((e.buttons&MOUSE_RIGHT) || ((e.buttons&MOUSE_LEFT) && (s.modifiers&SRV_KEY_CTRL)))) {
                 context_at(&s,x,y,0);s.context_down=1;s.pointer_blocked=1;
-                buttons=s.pointer_buttons=e.buttons;desk_damage_add(&s.damage,(struct desk_rect){x-8,y-8,25,25});continue;
+                buttons=s.pointer_buttons=e.buttons;continue;
             }
             if ((e.wheel_x || e.wheel_y) && drag<0 && resize<0 && !e.buttons && !s.pointer_pid &&
                 scroll_at(&s,x,y,e.wheel_x,e.wheel_y) && ehci_gesture_trial) {
@@ -3312,7 +3327,7 @@ int main(int argc,char **argv) {
             if ((e.buttons&MOUSE_LEFT) && !(buttons&MOUSE_LEFT)) {
                 if(global_click(&s,x,y)) {
                     pointer_cancel(&s);s.pointer_blocked=1;buttons=s.pointer_buttons=e.buttons;
-                    desk_damage_add(&s.damage,(struct desk_rect){x-8,y-8,25,25});continue;
+                    continue;
                 }
                 unsigned edge=0;int i=resize_hit(&s,x,y,&edge);
                 if(i<0)i=hit(&s,x,y);
@@ -3396,7 +3411,6 @@ int main(int argc,char **argv) {
                 (motion || e.buttons!=buttons))
                 pointer_at(&s,x,y,e.buttons,(e.buttons&MOUSE_LEFT) && !(buttons&MOUSE_LEFT));
             buttons=s.pointer_buttons=e.buttons;
-            desk_damage_add(&s.damage,(struct desk_rect){x-8,y-8,25,25});
         }
         {
             if(resize>=0 && !resize_capture_valid(&s,resize,resize_identity,resize_last)) {

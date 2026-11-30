@@ -1018,10 +1018,10 @@ def main():
                                 w = min(logical[0]-16, 1442)
                                 h = min(logical[1]-132, 945)
                                 sx = (logical[0]-w)//2
-                                offset = 1912-(h-45-108)
+                                offset = 2076-(h-45-108)
                                 x = {"scale": 208, "apply": 64, "keep": 64, "revert": 160}[name]
                                 y = 72 if name == "scale" else 112
-                                click(sx+1+x, 52+44+64+1610+y+16-offset)
+                                click(sx+1+x, 52+44+64+1774+y+16-offset)
 
                             def scroll_bottom():
                                 for _ in range(5):

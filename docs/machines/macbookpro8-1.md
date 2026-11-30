@@ -43,6 +43,13 @@ one session with networking inactive.**
 
 ## Active scope
 
+The shared `codex/desktop-cursor` branch starts at `origin/main` (`e2a0b4a8a`)
+and covers cursor rendering, desktop preferences, and Settings in SrvrOS
+and SrvrApps. It uses the regular desktop VM for validation. The Haswell
+scanout work in #567 also touches `deskd.c` in the presentation path, and
+the account-owned profile work in #550 uses the portable preferences model.
+The camera work remains on its device branch.
+
 `device/macbookpro8-1/bringup` starts from `origin/main` at
 `61111819eb4d99bc397b0cdb944bd34bfa9813da`. This branch owns the initial
 MacBookPro8,1 console, input and USB workspace milestones. The EHCI split
