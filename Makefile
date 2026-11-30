@@ -6697,7 +6697,7 @@ build/tests/init-network-probe-host$(HOST_EXE): tools/test_init_network_probe.c 
 test-core: test-xhci-http5-bridge
 test-xhci-http5-bridge: build/tests/xhci-http5-bridge-host$(HOST_EXE)
 	$<
-build/tests/xhci-http5-bridge-host$(HOST_EXE): tools/test_xhci_wifi_http5_bridge.c kernel/src/drivers/xhci_wifi_http5.inc $(KERNEL_HEADERS)
+build/tests/xhci-http5-bridge-host$(HOST_EXE): tools/test_xhci_wifi_http5_bridge.c kernel/src/drivers/xhci_wifi_http5.inc $(KERNEL_HEADERS) kernel/include/srvros/dhcp_radio5.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include $< -o $@
 
