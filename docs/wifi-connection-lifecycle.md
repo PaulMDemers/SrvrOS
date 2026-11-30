@@ -5,6 +5,13 @@ one active network provider and the existing same-adapter recovery checks.
 See the [MacBook Pro trial record](machines/macbookpro11-2.md#netgear-desktop-return-and-lifecycle-audit)
 for the observations that motivate the change.
 
+The [three-adapter regression](machines/macbookpro11-2.md#integrated-three-adapter-regression)
+records two cases where the radio acknowledged Discover and the DHCP loop
+reached its poll ceiling before receiving an Offer. The Request retry policy
+below applies after an Offer has been accepted. A follow-up capture should
+record AP/server visibility and the receive window for the same transaction.
+The Edimax desktop resolver failure is tracked separately from DHCP.
+
 ## Identity and state
 
 Track attachment, the discovered network, and the connection attempt separately.

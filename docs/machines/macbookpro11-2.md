@@ -1,11 +1,45 @@
 # MacBookPro11,2 / A1398
 
-Updated: 2026-11-27. State: **native desktop, input, brightness, speaker audio, CPU and two-fan telemetry, and USB Ethernet accepted on this unit. The Retina desktop selects 2× at 2880 × 1800. Demers5 desktop connection and same-boot recovery after orderly Disconnect and USB replug passed on v154. Both v155 cold runs completed native association and safely handled active USB removal. The second passed all 60 paced gateway probes before removal and returned to Ubuntu with the workspace intact. The Realtek RTL8188CUS passed the cold Demers2.4 WPA2, DHCP, DNS and HTTP 200 diagnostics, then passed desktop Connect, Disconnect and same-boot reconnect with all three adapters on the hub. Earlier native TCP/HTTP and USB workspace results remain recorded below.**
+Updated 2026-11-30. **Native desktop, input, brightness, speaker audio, CPU
+and two-fan telemetry, and USB Ethernet are accepted on this unit. The
+Retina desktop selects 2× at 2880 × 1800. USB Wi-Fi has release-specific
+physical passes and open repeatability failures on the integrated candidate.**
 
 The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
 
 ## Current handoff
+
+### Integrated three-adapter regression
+
+Source `ae07da8e` integrates main `fc8410da9` and uses Apps `15a2dee`,
+Ports `64921e8` and UI `3a695ce`. The three cold trial releases used the
+same kernel and base userspace with separate adapter-specific firmware,
+credentials, boot options and journal bindings. All three adapters stayed
+on the same hub. The native xHCI and Wi-Fi fixtures passed, including
+Realtek same-boot reconnect and Netgear replacement, DNS/HTTP and cleanup
+cases. Each exact image passed a GPT workspace boot and four journal
+scenarios covering workspace availability and journal refusal.
+
+| Adapter | Release and native session | Observed outcome |
+| --- | --- | --- |
+| Edimax MT7610U, Demers5 | `db99c22b1b4779e3`, `session-0006617704652832-00` | Hub admission, WPA2, DHCP, gateway ping, the driver's DNS probe, Disconnect and provider/key retirement passed. The saved desktop `httpget` output reports a hostname resolution failure. Desktop HTTP is open. |
+| Realtek RTL8188CUS, Demers2.4 | `c9b4ad12bfcfb7d9`, `session-0006618442d4e86d-00` | Association and the four-way exchange progressed through USB completion of message 4. One DHCP Discover had USB completion and a radio ACK. SrvrOS reached its poll ceiling after 1.57 seconds with zero DHCP Offers. Keys, worker and transport were retired safely. Same-boot reconnect and HTTP are open. |
+| Netgear A6150 RTL8822BU, Demers2.4 | `40699fc1e9e68a93`, `session-000661857abe3d31-00` | Association and the four-way exchange progressed through USB completion of message 4. A DHCP Discover completed with four 32 KiB receives pending and a radio ACK. SrvrOS reached 120,000 polls after 1.64 seconds with zero DHCP Offers. Cleanup drained and parked the connection, erased keys and re-enabled Connect. Reinsert and automatic post-reinsert DNS/HTTP were unexercised. |
+
+Each trial saved `exit.log` and its independent journal, unmounted the
+workspace and returned to Ubuntu. The exFAT checks passed and all prior
+workspace files were preserved. The recovery release is `74da74e0b57afbb8`.
+Collect and replay receipts are archived by release under
+`/var/local/srvros-recovery/macbookpro11-2`. The earlier release-specific
+passes below remain the references for Edimax replug and active removal,
+Realtek cold HTTP and two desktop cycles, and Netgear HTTP after reinsert.
+
+Integrate the code and evidence with the Realtek recipes opt-in. Pause
+physical testing and keep adapter switching deferred. The follow-up for
+Demers2.4 is to correlate the over-the-air Discover, AP/server Offer and
+SrvrOS receive window in the same attempt. For Demers5, trace desktop
+hostname resolution separately from the driver's successful DNS probe.
 
 ### External USB Wi-Fi hub
 
