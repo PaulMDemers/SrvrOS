@@ -337,7 +337,10 @@ static void ap_packet(const uint8_t *p,size_t n){
   uint8_t bytes[sizeof stack_header-1+3072];memcpy(bytes,stack_header,sizeof stack_header-1);for(unsigned i=0;i<3072;i++)bytes[sizeof stack_header-1+i]=(uint8_t)('A'+i%26);
   for(unsigned at=0;at<sizeof bytes;){unsigned count=(unsigned)sizeof bytes-at;if(count>1100)count=1100;bool last=(http_reconnect_peer || wifi_desktop5.reconnect) && !http_reconnect_peer_no_fin && at+count==sizeof bytes;ap_tcp_reply(p,last?0x19:0x18,ap.server_seq,seq+size-header,bytes+at,count);ap.server_seq+=count+(unsigned)last;at+=count;}
  }else if(flags&1){
-  bool sent_fin=http_reconnect_peer || wifi_desktop5.reconnect || netgear_auto_case || bu_test_replug_case;
+  bool sent_fin=http_reconnect_peer || wifi_desktop5.reconnect;
+#ifdef SRVROS_NETGEAR_AUTO_FIXTURE
+  sent_fin=sent_fin || netgear_auto_case || bu_test_replug_case;
+#endif
   ap_tcp_reply(p,sent_fin?0x10:0x11,ap.server_seq,seq+1,NULL,0);
   if(!sent_fin)ap.server_seq++;
   ap.closed=true;
