@@ -18,6 +18,21 @@ def efi_bcs_markers(text):
             for line in text.splitlines() if line.startswith(prefix)]
 
 
+def efi_plane_layout(text):
+    prefix = "intel-efi-layout:"
+    records = [line for line in text.splitlines() if line.startswith(prefix)]
+    if not records:
+        return None
+    if len(records) != 1:
+        raise ValueError("EFI plane layout coverage")
+    layout = fields(records[0], prefix, ("v", "source", "stride", "offset", "matched"),
+                    ("source", "stride", "offset"))
+    if (layout["source"] & ~0x1fff0fff or not 0 < layout["stride"] <= 0xffffffff
+            or layout["offset"] or layout["matched"] not in (0, 1)):
+        raise ValueError("Invalid EFI plane layout")
+    return layout
+
+
 def efi_protocol_inventory(text):
     headers = [line for line in text.splitlines() if line.startswith("intel-efi-inventory:")]
     vectors = [line for line in text.splitlines() if line.startswith("intel-efi-handle-guids:")]
@@ -113,8 +128,12 @@ def boot_handoff(text, slots):
             raise ValueError("Unbacked EFI blitter marker")
         marker["matches_firmware_blit"] = bool(marker["pte"] and marker["expected"] > 0x1000 and not marker["timeouts"]
                                               and marker["first"] == marker["second"] == marker["expected"])
+    layout = efi_plane_layout(text)
+    if layout is not None and (not captured or (layout["matched"] and (not h["backing"] or inventory is None))):
+        raise ValueError("EFI plane layout lacks a verified boot record")
     return dict(summary=h, guids=ids, display=surfaces, entries=entries,
                 **({"protocol_inventory": inventory} if inventory is not None else {}),
+                **({"plane_layout": layout} if layout is not None else {}),
                 **({"bcs_marker": marker} if marker is not None else {}))
 
 

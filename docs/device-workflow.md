@@ -113,6 +113,13 @@ handle, its matched child and the bound PCI and CoreEG2 driver handles.
 The kernel saves these inventories alongside the verified branch token
 in the USB capture. The collector checks it against the same boot's ESP
 trace. The record gives handle identities and advertised interfaces.
+EFI record revision 5 also saves the original Pipe A source size, stride
+and offset. The helper checks them across both firmware snapshots. Before
+the reset diagnostic uses the inherited framebuffer, SrvrOS compares them
+against both kernel snapshots and compares the dimensions and pitch with
+the boot framebuffer. The USB receipt records the raw values and match.
+An older EFI record can still be decoded but cannot pass this admission.
+The geometry check supplies no requester hold or GPU completion proof.
 It grants no control over firmware or GPU traffic.
 
 The Air7,2 `intel-private-range-v1` profile selects `--intel-private-range`.

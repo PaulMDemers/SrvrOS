@@ -98,7 +98,9 @@ static bool air_valid_record(const struct air_gpu_boot *r)
     const size_t legacy=__builtin_offsetof(struct air_gpu_boot,display_branch);
     const size_t routes=__builtin_offsetof(struct air_gpu_boot,protocol_counts);
     const size_t inventory=__builtin_offsetof(struct air_gpu_boot,bcs);
-    if (!((r->oem_revision==4 && r->length==sizeof(*r)) ||
+    const size_t marker=__builtin_offsetof(struct air_gpu_boot,layout);
+    if (!((r->oem_revision==5 && r->length==sizeof(*r)) ||
+          (r->oem_revision==4 && r->length==marker) ||
           (r->oem_revision==3 && r->length==inventory) ||
           (r->oem_revision==2 && r->length==routes) ||
           (r->oem_revision==1 && r->length==legacy))) return false;
@@ -109,7 +111,7 @@ static bool air_valid_record(const struct air_gpu_boot *r)
                 return false;
         }
     }
-    if (r->oem_revision==4) {
+    if (r->oem_revision>=4) {
         const struct air_boot_bcs *b=&r->bcs;
         static const uint8_t driver[16]={0x1b,0xe5,0xb4,0x0c,0xca,0xa3,0xfe,0x4a,0xb5,0xb6,0xcb,0x38,0x7e,0xd1,0xae,0xe3};
         if (b->reserved || b->status>AIR_BOOT_BCS_OBSERVED) return false;
@@ -121,6 +123,11 @@ static bool air_valid_record(const struct air_gpu_boot *r)
         if (b->status==AIR_BOOT_BCS_OBSERVED &&
             (b->pte!=AIR_BOOT_BCS_MARKER_PTE || b->timeouts>255 || r->aperture!=0xb0000000 ||
              r->surface>=AIR_BOOT_BCS_MARKER_VA || r->framebuffer_bytes>AIR_BOOT_BCS_MARKER_VA-r->surface)) return false;
+    }
+    if (r->oem_revision>=5) {
+        const struct air_boot_plane_layout *l=&r->layout;
+        if (l->reserved || l->offset || (l->source&~0x1fff0fffu) ||
+            (r->state==AIR_BOOT_CAPTURED ? !l->stride : (l->source || l->stride))) return false;
     }
     for (unsigned j=0;j<r->length;j++) sum+=((const uint8_t *)r)[j];
     return !sum && !__builtin_memcmp(r->signature,"OEMG",4) &&
@@ -155,7 +162,8 @@ static void air_boot_import(void)
         ++air_oem_tables;
         if (t->length!=sizeof(air_boot) && t->length!=__builtin_offsetof(struct air_gpu_boot,display_branch) &&
             t->length!=__builtin_offsetof(struct air_gpu_boot,protocol_counts) &&
-            t->length!=__builtin_offsetof(struct air_gpu_boot,bcs)) continue;
+            t->length!=__builtin_offsetof(struct air_gpu_boot,bcs) &&
+            t->length!=__builtin_offsetof(struct air_gpu_boot,layout)) continue;
         const uint8_t *record=pmm_phys_to_virt(t->physical_address);
         uint32_t length;
         __builtin_memcpy(&length,record+__builtin_offsetof(struct air_gpu_boot,length),sizeof(length));
@@ -183,9 +191,21 @@ static bool air_branch_selected(void)
     return air_boot_buffer && air_boot.oem_revision>=2 && air_boot.state==AIR_BOOT_CAPTURED &&
         child>=1 && child<=16 && gop>=1 && gop<=16;
 }
+static bool air_boot_layout(void)
+{
+    const struct air_boot_plane_layout *layout=&air_boot.layout;
+    if (air_boot.oem_revision<5 || result.status!=INTEL_CAPTURE_OBSERVED || result.fb.width!=(layout->source>>16)+1 ||
+        result.fb.height!=(layout->source&0xfffu)+1 || result.fb.pitch!=layout->stride) return false;
+    for (unsigned n=0;n<2;n++) {
+        const struct intel_capture_sample *sample=&result.sample[n];
+        if (sample->source[0]!=layout->source || sample->pipe[0][3]!=layout->stride ||
+            sample->pipe[0][5]!=layout->offset) return false;
+    }
+    return true;
+}
 static bool air_boot_display(uint64_t mmio,uint64_t aperture)
 {
-    if (!air_branch_selected() || air_boot.pci_id!=result.after.id ||
+    if (!air_branch_selected() || !air_boot_layout() || air_boot.pci_id!=result.after.id ||
         air_boot.subsystem!=result.after.subsystem || air_boot.mmio!=mmio || air_boot.aperture!=aperture ||
         air_boot.framebuffer!=result.fb.physical || !result.fb.pitch || !result.fb.height ||
         result.fb.height>air_boot.framebuffer_bytes/result.fb.pitch ||
@@ -222,7 +242,7 @@ static void air_boot_inventory_report(void)
         entry_requester_base64((const uint8_t *)&air_boot.handle_protocol_ids[role],n*16,encoded);
         console_printf("intel-efi-handle-guids: v=1 role=%u data=%s\n",(uint64_t)role,encoded);
     }
-    if (air_boot.oem_revision==4) {
+    if (air_boot.oem_revision>=4) {
         const struct air_boot_bcs *b=&air_boot.bcs;
         console_printf("intel-efi-bcs-marker: v=1 branch=%x pte=%x expected=%x first=%x second=%x timeouts=%u status=%u\n",
             air_boot.display_branch,b->pte,(uint64_t)b->expected,(uint64_t)b->first,(uint64_t)b->second,

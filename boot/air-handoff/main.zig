@@ -97,12 +97,24 @@ fn captureBcs(bs: *Services, p: *Pci, r: *const Record, agent: Handle) !wire.str
         sequence.* != expected or timeouts.* != failed) return error.MarkerChanged;
     return .{ .pte = before, .expected = expected, .first = first, .second = second, .timeouts = failed, .status = wire.AIR_BOOT_BCS_OBSERVED, .reserved = 0 };
 }
+fn planeLayout(p: *Pci) !wire.struct_air_boot_plane_layout {
+    return .{
+        .source = try p.word(0x6001c),
+        .stride = try p.word(0x70188),
+        .offset = try p.word(0x701a4),
+        .reserved = 0,
+    };
+}
 fn snapshot(p: *Pci, r: *Record) !void {
     const plane = try p.word(0x70180);
     const surface = try p.word(0x701ac);
     if (plane & (1 << 31) == 0 or surface & 4095 != 0 or ((try p.word(0x7019c)) & ~@as(u32, 8)) != surface)
         return error.PlaneChanged;
-    if (r.plane != 0 and (r.plane != plane or r.surface != surface)) return error.PlaneChanged;
+    const layout = try planeLayout(p);
+    if (layout.source & ~@as(u32, 0x1fff0fff) != 0 or layout.stride == 0 or layout.offset != 0)
+        return error.ForeignPlaneLayout;
+    if (r.plane != 0 and (r.plane != plane or r.surface != surface or !std.meta.eql(r.layout, layout)))
+        return error.PlaneChanged;
     for (0..wire.AIR_BOOT_PAGES) |i| {
         const offset = 0x800000 + 8 * (wire.AIR_BOOT_SLOT + i);
         const hi = try p.word(offset + 4);
@@ -111,10 +123,11 @@ fn snapshot(p: *Pci, r: *Record) !void {
             return error.TranslationChanged;
         r.entries[i] = value;
     }
-    if ((try p.word(0x70180)) != plane or (try p.word(0x701ac)) != surface or
+    if (!std.meta.eql(try planeLayout(p), layout) or (try p.word(0x70180)) != plane or (try p.word(0x701ac)) != surface or
         ((try p.word(0x7019c)) & ~@as(u32, 8)) != surface) return error.PlaneChanged;
     r.plane = plane;
     r.surface = surface;
+    r.layout = layout;
 }
 const DriverBinding = extern struct {
     supported: usize,
@@ -621,13 +634,14 @@ fn publish(bs: *Services, file: ?*File, comptime captureRecord: anytype) Status 
     r.revision = 1;
     r.oem = "SRVROS".*;
     r.table_id = "BDWBOOT1".*;
-    r.oem_revision = 4;
+    r.oem_revision = 5;
     r.first = wire.AIR_BOOT_SLOT;
     var clients: ?Eg2Clients = null;
     captureRecord(bs, &r, &clients) catch {
         r.state = wire.AIR_BOOT_PROBING;
         @memset(&r.protocol_counts, 0);
         r.bcs = std.mem.zeroes(wire.struct_air_boot_bcs);
+        r.layout = std.mem.zeroes(wire.struct_air_boot_plane_layout);
     };
     if (clients) |c| {
         if (r.state == wire.AIR_BOOT_CAPTURED) r.display_branch = c.branch;

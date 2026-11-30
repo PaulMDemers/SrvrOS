@@ -24,6 +24,9 @@ struct air_boot_bcs {
     uint32_t expected, first, second, timeouts;
     uint32_t status, reserved;
 };
+struct air_boot_plane_layout {
+    uint32_t source, stride, offset, reserved;
+};
 enum air_boot_protocol_role {
     AIR_BOOT_GOP, AIR_BOOT_GOP_CHILD, AIR_BOOT_PCI_DRIVER, AIR_BOOT_EG2_DRIVER,
     AIR_BOOT_PROTOCOL_ROLES
@@ -50,6 +53,8 @@ struct air_gpu_boot {
     uint8_t handle_protocol_ids[AIR_BOOT_PROTOCOL_ROLES][AIR_BOOT_PROTOCOL_LIMIT][16];
     /* OEM revision 4. Only an observed marker supplies evidence words. */
     struct air_boot_bcs bcs;
+    /* OEM revision 5. Raw Pipe A fetch layout for the original framebuffer. */
+    struct air_boot_plane_layout layout;
 };
 #define AIR_BOOT_MARKER 0x53525652414d0000ULL
 #endif

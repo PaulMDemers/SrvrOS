@@ -849,6 +849,13 @@ class FlushAcknowledgements(unittest.TestCase):
         text = observe("pass")
         proof = bootstrap_result(text)["range"]
         self.assertEqual(proof["efi_handoff"]["summary"]["ram"], proof["command_slots"]["ram"])
+        self.assertEqual(proof["efi_handoff"]["plane_layout"],
+                         dict(v=1, source=0x059f0383, stride=6144, offset=0, matched=1))
+        layout = next(line for line in text.splitlines() if line.startswith("intel-efi-layout:"))
+        for changed in (layout + "\n" + layout, layout.replace("matched=1", "matched=2")):
+            with self.assertRaisesRegex(ValueError, "EFI plane layout"):
+                bootstrap_result(text.replace(layout, changed))
+        self.assertNotIn("plane_layout", bootstrap_result(text.replace(layout, ""))["range"]["efi_handoff"])
         inventory = proof["efi_handoff"]["protocol_inventory"]
         self.assertEqual(inventory["branch"], 0x1234567800000201)
         self.assertEqual(inventory["handles"]["gop"], ["9042a9de-23dc-4a38-96fb-7aded080516a"])

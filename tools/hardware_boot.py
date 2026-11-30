@@ -818,6 +818,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
             manifest["efi_display_branch"] = 1
             manifest["efi_protocol_inventory"] = 1
             manifest["efi_bcs_marker"] = 1
+            manifest["efi_plane_layout"] = 1
             manifest["bcs_stop_version"] = 1
             manifest["peer_stop_version"] = 1
             manifest["gt_arbiter_version"] = 1

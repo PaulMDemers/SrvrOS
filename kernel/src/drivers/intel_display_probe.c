@@ -155,6 +155,12 @@ void intel_display_probe_boot(struct limine_framebuffer *fb) {
         (void)intel_display_capture(&result,&f,&(struct intel_capture_io){&a,identity,map_page,unmap_page,read_word,now});
     }
     console_printf("intel-display-observe: boot result=%s; display ownership unchanged\n",intel_capture_status_name(result.status));
+#ifdef SRVROS_INTEL_GT_FLUSH
+    if (air_boot.oem_revision>=5 && air_boot.state==AIR_BOOT_CAPTURED)
+        console_printf("intel-efi-layout: v=1 source=%x stride=%x offset=%x matched=%u\n",
+            (uint64_t)air_boot.layout.source,(uint64_t)air_boot.layout.stride,(uint64_t)air_boot.layout.offset,
+            (uint64_t)air_boot_display(result.mmio_base,air_boot.aperture));
+#endif
 }
 bool intel_display_probe_report(void) {
     if(!attempted) return false;

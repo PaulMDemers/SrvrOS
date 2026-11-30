@@ -1496,6 +1496,11 @@ def main():
                                 r"^intel-efi-imported-slot: slot=(\d+) word=(0x[0-9a-f]+)\s*$", output, re.M)]
                             if actual_words != expected_words:
                                 raise ValueError(f"Seven-slot configuration handoff mismatch: {actual_words}")
+                            if manifest.get("efi_plane_layout"):
+                                from intel_gt_range import efi_plane_layout
+                                layout = efi_plane_layout(output)
+                                if layout != dict(v=1, source=0x059f0383, stride=6144, offset=0, matched=0):
+                                    raise ValueError(f"Unexpected EFI plane layout record: {layout}")
                     elif args.efi_probe_fault == "missing-acpi":
                         grub_state, kernel = "start-failed", "absent"
                         checkpoints = dict(entered=0, capture=0, locate=0x800000000000000e)

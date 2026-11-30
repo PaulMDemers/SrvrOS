@@ -1467,6 +1467,10 @@ static int test_efi_import(void) {
  reset();
  test_prepare_boot();
  struct air_gpu_boot older=test_boot_record;
+ older.oem_revision=4;
+ older.length=__builtin_offsetof(struct air_gpu_boot,layout);
+ test_efi_checksum(&older);
+ assert(air_valid_record(&older));
  older.oem_revision=3;
  older.length=__builtin_offsetof(struct air_gpu_boot,bcs);
  test_efi_checksum(&older);
@@ -1498,6 +1502,10 @@ static int test_efi_import(void) {
  marked.bcs.first=1;
  test_efi_checksum(&marked);
  assert(!air_valid_record(&marked));
+ struct air_gpu_boot bad_layout=test_boot_record;
+ bad_layout.layout.stride=0;
+ test_efi_checksum(&bad_layout);
+ assert(!air_valid_record(&bad_layout));
  air_boot_import();
  assert(!strcmp(air_import_status,"ready") && air_boot_buffer && air_boot.ram==TEST_COMMAND_PA);
  assert(air_boot.protocol_counts[AIR_BOOT_GOP]==1 &&
@@ -1519,9 +1527,30 @@ static int test_efi_import(void) {
  test_boot_record.entries[6]^=4096;
  air_boot_import();
  assert(air_boot_buffer);
+ result.status=INTEL_CAPTURE_OBSERVED;
  result.after.id=0x16268086; result.after.subsystem=0x011b106b;
- result.fb.physical=test_boot_record.framebuffer; result.fb.height=900; result.fb.pitch=6144;
- for(unsigned n=0;n<2;n++) result.sample[n].pipe[0][2]=test_boot_record.plane;
+ result.fb.physical=test_boot_record.framebuffer; result.fb.width=1440; result.fb.height=900; result.fb.pitch=6144;
+ for(unsigned n=0;n<2;n++) {
+  result.sample[n].source[0]=test_boot_record.layout.source;
+  result.sample[n].pipe[0][2]=test_boot_record.plane;
+  result.sample[n].pipe[0][3]=test_boot_record.layout.stride;
+ }
+ assert(air_boot_matches(test_boot_record.mmio,test_boot_record.aperture,test_boot_record.entries));
+ air_boot.oem_revision=4;
+ assert(!air_boot_display(test_boot_record.mmio,test_boot_record.aperture));
+ air_boot.oem_revision=5;
+ result.fb.pitch-=512;
+ assert(!air_boot_display(test_boot_record.mmio,test_boot_record.aperture));
+ result.fb.pitch+=512;
+ result.sample[0].source[0]^=1;
+ assert(!air_boot_display(test_boot_record.mmio,test_boot_record.aperture));
+ result.sample[0].source[0]^=1;
+ result.sample[1].pipe[0][3]^=512;
+ assert(!air_boot_display(test_boot_record.mmio,test_boot_record.aperture));
+ result.sample[1].pipe[0][3]^=512;
+ result.sample[1].pipe[0][5]=512;
+ assert(!air_boot_display(test_boot_record.mmio,test_boot_record.aperture));
+ result.sample[1].pipe[0][5]=0;
  assert(air_boot_matches(test_boot_record.mmio,test_boot_record.aperture,test_boot_record.entries));
  air_boot.display_branch=0;
  assert(!air_boot_display(test_boot_record.mmio,test_boot_record.aperture));
