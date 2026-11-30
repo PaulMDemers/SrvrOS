@@ -29,7 +29,9 @@ scenarios covering workspace availability and journal refusal.
 
 Each trial saved `exit.log` and its independent journal, unmounted the
 workspace and returned to Ubuntu. The exFAT checks passed and all prior
-workspace files were preserved. The recovery release is `74da74e0b57afbb8`.
+workspace files were preserved. The Netgear trial is still the installed
+SrvrOS payload, its one-shot entry was consumed, and Ubuntu remains the
+default. The recovery release is `74da74e0b57afbb8`.
 Collect and replay receipts are archived by release under
 `/var/local/srvros-recovery/macbookpro11-2`. The earlier release-specific
 passes below remain the references for Edimax replug and active removal,
