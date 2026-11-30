@@ -181,6 +181,13 @@ passed. Q35 passed all 239 joined scanout cases and both presentation
 fixtures. The Broadwell alias image built. The native writable range
 and hardware completion proof remain pending.
 
+The next one-page bind checkpoint starts at `3c0a5f785`. Main
+`fc8410da9`, Air6,1 `dfdfd2da4` and Pro11,2 `30614ce55` were reviewed.
+Scope is the Broadwell boot-page borrower, its guarded MMIO adapter and
+the host and Q35 fixtures. Keep the original allocator loan serial from
+admission through exchange, invalidation, marker reads and return. Reject
+use of the same loan storage after it has been released and reissued.
+
 Three read-only Ubuntu samples of the Air's Wildcat Point-LP LPC
 controller (`8086:9cc3`, revision 3) found global SMI enabled and I/O
 trap 0 enabled (`IOTR0=0x000000f000fc2001`). The other three trap
