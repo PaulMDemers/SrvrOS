@@ -10,6 +10,7 @@ const char *pro81_sdxc_probe(enum pro81_sdxc_mode mode, bool *safe);
 bool pro81_sdxc_desktop_start(bool trial);
 int64_t pro81_sdxc_desktop_control(uint64_t operation);
 bool pro81_sdxc_desktop_can_sleep(void);
-bool pro81_sdxc_desktop_finish(bool *retired);
+void pro81_sdxc_desktop_capture(void);
+bool pro81_sdxc_desktop_finish(bool automatic, bool *retired);
 
 #endif

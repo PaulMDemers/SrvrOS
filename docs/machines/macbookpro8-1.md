@@ -1814,6 +1814,14 @@ exFAT partition under Ubuntu's read-only PIO check. Trace reset,
 power, clock and command completion during the Files trial, and
 compare each successful native listing against that empty baseline.
 
+Trace release `ddc0326412f3a25a` found the card at boot. The desktop
+timed out before Files opened and the SD command trace remained empty.
+Both USB reports verified, the USB allocation check passed for 349
+files, and Ubuntu read the same empty, clean card afterward. The
+unattended follow-up queues two mounts through the same desktop worker
+and ejects each successful mount. The Files UI and physical reinsertion
+still require the attended checklist.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a

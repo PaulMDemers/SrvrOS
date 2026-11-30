@@ -221,12 +221,44 @@ bool pro81_sdxc_desktop_can_sleep(void) {
         sdxc_desktop.state != SRV_SDXC_MOUNTING && sdxc_desktop.state != SRV_SDXC_EJECTING);
 }
 
-bool pro81_sdxc_desktop_finish(bool *retired) {
+static bool sdxc_action_done(void *arg) {
+    return sdxc_desktop.state != *(const enum srv_sdxc_state *)arg;
+}
+
+static bool sdxc_capture_action(enum srv_sdxc_operation operation, enum srv_sdxc_state pending,
+    enum srv_sdxc_state completed, uint64_t timeout_ticks) {
+    __asm__ volatile ("cli" : : : "memory");
+    bool accepted = pro81_sdxc_desktop_control(operation) == pending;
+    __asm__ volatile ("sti" : : : "memory");
+    if (!accepted) return false;
+    struct scheduler_wait_queue wait = {0};
+    uint64_t deadline = timer_ticks() + timeout_ticks;
+    while (!sdxc_action_done(&pending) && timer_ticks() < deadline) {
+        uint64_t next = timer_ticks() + 10;
+        if (!scheduler_wait_timeout(&wait, sdxc_action_done, &pending, next)) scheduler_yield();
+    }
+    return sdxc_desktop.state == completed;
+}
+
+void pro81_sdxc_desktop_capture(void) {
+    for (unsigned i = 1; i <= 2; i++) {
+        console_printf("pro81-sdxc-auto: mount attempt %u of 2\n", (uint64_t)i);
+        bool mounted = sdxc_capture_action(SRV_SDXC_MOUNT, SRV_SDXC_MOUNTING, SRV_SDXC_MOUNTED, 9500);
+        bool ejected = mounted &&
+            sdxc_capture_action(SRV_SDXC_EJECT, SRV_SDXC_EJECTING, SRV_SDXC_EJECTED, 200);
+        console_printf("pro81-sdxc-auto: attempt=%u mounted=%u ejected=%u state=%u\n",
+            (uint64_t)i, (uint64_t)mounted, (uint64_t)ejected, (uint64_t)sdxc_desktop.state);
+        if (mounted && !ejected) break;
+        if (sdxc_desktop.state != SRV_SDXC_EJECTED && sdxc_desktop.state != SRV_SDXC_ERROR) break;
+    }
+}
+
+bool pro81_sdxc_desktop_finish(bool automatic, bool *retired) {
     *retired = true;
     if (!sdxc_desktop.running) return false;
-    bool passed = sdxc_desktop.boot_present && sdxc_desktop.mounts >= 3 &&
+    bool passed = sdxc_desktop.boot_present && sdxc_desktop.mounts >= (automatic ? 2 : 3) &&
         sdxc_desktop.ejects == sdxc_desktop.mounts && sdxc_desktop.checked == sdxc_desktop.mounts &&
-        sdxc_desktop.insertions >= 2 && sdxc_desktop.removals >= 2;
+        (automatic || (sdxc_desktop.insertions >= 2 && sdxc_desktop.removals >= 2));
     sdxc_desktop.running = false;
     bool storage = sdxc_desktop_unmount() && sdxc_desktop_power_off();
     uint64_t removed;

@@ -1706,6 +1706,25 @@ static struct ehci_telemetry_sample ehci_telemetry_report(const char *phase) {
     return (struct ehci_telemetry_sample){cpu.samples,fan.samples,cpu_fresh && fan_fresh};
 }
 
+static void ehci_sdxc_auto_trial(const char *release, const char *volume) {
+    boot_set_framebuffer_quiet(false);
+    console_clear();
+    console_printf("MacBookPro8,1 SDXC initialization trace. Release %s.\n", release);
+    console_write("Leave the SD card and USB flash drive attached. No input needed.\n");
+    console_sync();
+    bool mounted = ehci_desktop_workspace_start(volume);
+    bool startup = mounted && ehci_sdxc_workspace_report(release, true);
+    if (startup) pro81_sdxc_desktop_capture();
+    __asm__ volatile ("cli" : : : "memory");
+    bool retired;
+    bool passed = pro81_sdxc_desktop_finish(true, &retired);
+    console_printf("ehci-sdxc-pci: release=%s phase=final result=%s\n", release,
+        startup && passed ? "INIT_OK" : "INCOMPLETE");
+    bool saved = mounted && ehci_sdxc_workspace_report(release, false);
+    bool flash_retired = ehci_desktop_workspace_stop();
+    ehci_desktop_return(saved && retired && flash_retired, startup);
+}
+
 static void ehci_desktop_workspace_trial(const char *release, const char *volume, bool trackpad_ready,
     bool timer_running, enum ehci_workspace_trial kind, enum bcm57765_wired_trial wired_trial) {
     char args[] = "--ehci-file-trial /work/srvros-work/ehci-desktop-0000000000000000.txt";
@@ -1811,7 +1830,7 @@ static void ehci_desktop_workspace_trial(const char *release, const char *volume
             checked?"PASS":"INCOMPLETE",(uint64_t)smc_stopped);
         smc_print_status();
     } else if (sdxc_trial) {
-        checked = pro81_sdxc_desktop_finish(&sdxc_retired);
+        checked = pro81_sdxc_desktop_finish(false, &sdxc_retired);
     } else if (!file_trial) {
         struct backlight_trial result=backlight_pro81_finish();
         checked=result.low && result.high && result.restored;
@@ -1869,7 +1888,8 @@ void kmain(void) {
     enum pro81_sdxc_mode sdxc_mode = cmdline_has_token(cmdline, "srvros.ehci=sdxc-write") ? PRO81_SDXC_WRITE :
         cmdline_has_token(cmdline, "srvros.ehci=sdxc-mount") ? PRO81_SDXC_MOUNT :
         cmdline_has_token(cmdline, "srvros.ehci=sdxc-read") ? PRO81_SDXC_READ : PRO81_SDXC_PROBE;
-    bool ehci_sdxc = sdxc_mode != PRO81_SDXC_PROBE || cmdline_has_token(cmdline, "srvros.ehci=sdxc-probe");
+    bool sdxc_auto_trial = cmdline_has_token(cmdline, "srvros.ehci=sdxc-auto");
+    bool ehci_sdxc = sdxc_auto_trial || sdxc_mode != PRO81_SDXC_PROBE || cmdline_has_token(cmdline, "srvros.ehci=sdxc-probe");
     bool sdxc_desktop_trial = cmdline_has_token(cmdline, "srvros.ehci=sdxc-desktop");
     bool ehci_s3_preflight = cmdline_has_token(cmdline, "srvros.ehci=s3-preflight");
     bool ehci_s3_sleep = cmdline_has_token(cmdline, "srvros.ehci=s3-lid-sleep");
@@ -1941,7 +1961,7 @@ void kmain(void) {
         halt_forever();
     }
     if (ehci_sdxc && (!ehci_trial_release(cmdline, trial_release,
-            sdxc_mode == PRO81_SDXC_WRITE ? "sdxc-write" : sdxc_mode == PRO81_SDXC_MOUNT ? "sdxc-mount" :
+            sdxc_auto_trial ? "sdxc-auto" : sdxc_mode == PRO81_SDXC_WRITE ? "sdxc-write" : sdxc_mode == PRO81_SDXC_MOUNT ? "sdxc-mount" :
             sdxc_mode == PRO81_SDXC_READ ? "sdxc-read" : "sdxc-probe",
             ehci_log_volume) || !ehci_log_volume[0])) {
         console_write("ehci-sdxc: invalid boot profile\n");
@@ -2138,7 +2158,8 @@ void kmain(void) {
     }
     if (ehci_wifi4331) ehci_bcm4331_trial(trial_release, ehci_log_volume, wifi4331_mode);
     if (ehci_ethernet) ehci_ethernet_trial(trial_release, ehci_log_volume, ehci_ethernet_dhcp);
-    if (ehci_sdxc) ehci_sdxc_trial(trial_release, ehci_log_volume, sdxc_mode);
+    if (ehci_sdxc && (!sdxc_auto_trial || !display_profile_is_pro81()))
+        ehci_sdxc_trial(trial_release, ehci_log_volume, sdxc_mode);
     if (sdxc_desktop_trial && !display_profile_is_pro81())
         ehci_sdxc_trial(trial_release, ehci_log_volume, PRO81_SDXC_PROBE);
     if (ehci_lid) ehci_lid_trial(trial_release, ehci_log_volume, ehci_s3_preflight, ehci_s3_sleep);
@@ -2406,7 +2427,7 @@ void kmain(void) {
         console_write("lpss-spi: polling worker not started\n");
     }
     bool timer_running = timer_wait_ticks_bounded(5, 100000000);
-    if (timer_running && (sdxc_desktop_trial || (regular_lid_profile && ehci_regular_input))) {
+    if (timer_running && (sdxc_auto_trial || sdxc_desktop_trial || (regular_lid_profile && ehci_regular_input))) {
         /* MMIO admission requires the sole kernel root with interrupts masked. */
         __asm__ volatile ("cli" : : : "memory");
         bool ready = pro81_sdxc_desktop_start(sdxc_desktop_trial);
@@ -2419,6 +2440,7 @@ void kmain(void) {
     } else {
         console_printf("timer: no ticks observed yet ticks=%u\n", timer_ticks());
     }
+    if (sdxc_auto_trial) ehci_sdxc_auto_trial(trial_release, ehci_log_volume);
     if (bcm_wifi_desktop) {
         enum bcm4331_desktop_trial trial = wifi_lid_trial ? BCM4331_DESKTOP_LID : ehci_wifi_startup ? BCM4331_DESKTOP_STARTUP :
             ehci_wifi_range ? BCM4331_DESKTOP_RANGE : ehci_wifi_gap ? BCM4331_DESKTOP_LOCAL_GAP :

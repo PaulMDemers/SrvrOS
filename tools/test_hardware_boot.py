@@ -1000,15 +1000,16 @@ class InstallTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             boot.stage(ehci_sdxc_read=True)
         with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "check_output",
-                side_effect=["test-revision\n", ""] * 5):
+                side_effect=["test-revision\n", ""] * 6):
             probe = boot.stage(ehci_sdxc_volume="0d9b53a0")
             read = boot.stage(ehci_sdxc_volume="0d9b53a0", ehci_sdxc_read=True, ehci_sdxc_run="0123456789abcdef")
             mount = boot.stage(ehci_sdxc_volume="0d9b53a0", ehci_sdxc_mount=True)
             write = boot.stage(ehci_sdxc_volume="0d9b53a0", ehci_sdxc_write=True)
             desktop = boot.stage(ehci_sdxc_volume="0d9b53a0", ehci_sdxc_desktop=True)
-        self.assertEqual(len({probe, read, mount, write, desktop}), 5)
+            automatic = boot.stage(ehci_sdxc_volume="0d9b53a0", ehci_sdxc_auto=True)
+        self.assertEqual(len({probe, read, mount, write, desktop, automatic}), 6)
         for release, mode in ((probe, "sdxc-probe"), (read, "sdxc-read"), (mount, "sdxc-mount"),
-                              (write, "sdxc-write"), (desktop, "sdxc-desktop")):
+                              (write, "sdxc-write"), (desktop, "sdxc-desktop"), (automatic, "sdxc-auto")):
             payload = self.stage / release
             boot.verify(payload, release)
             self.assertIn(f"srvros.ehci={mode} srvros.ehci-release={release} srvros.ehci-log-volume=0d9b53a0",
