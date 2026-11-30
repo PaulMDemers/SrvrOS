@@ -10,6 +10,13 @@ tear-free scanout is still pending.
 
 ## Current Air7,2 work on PR 301
 
+The ordered native no-GGTT-write diagnostic starts at `d9e629cbb`.
+Reviewed main `fc8410da9` and the independent Air6,1 branch `dfdfd2da4`.
+Scope is the Air RC1e park sampler, USB receipt and workflow fixtures.
+Require a quiet post-engine low packet before an L3 pulse can qualify.
+Keep the original Pipe A backing pinned and report an open requester as
+a completed negative diagnostic. The trial grants no writable range.
+
 The one-page MMIO writer follow-up starts at `57fbb53ff`. Main
 `8ae4d0f16` and the independent Air6,1 branch at `dfdfd2da4` were reviewed.
 Scope is the Broadwell one-page writer and its scanout fixtures. Require
