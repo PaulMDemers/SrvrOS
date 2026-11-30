@@ -228,7 +228,7 @@ int main(void) {
     tool_settings_tick(&t);assert(t.audio_pending && brightness_sent.type==DESK_AUDIO);
     struct desk_packet ap=brightness_sent;struct srv_audio_status audio={.version=SRV_AUDIO_VERSION,.state=SRV_AUDIO_READY,.volume=25};
     memcpy(ap.text,&audio,sizeof(audio));tool_settings_audio(&t,&ap);assert(!t.audio_pending && t.audio.volume==25);
-    tool_settings_scroll(&t,1090-t.settings_scroll.offset);assert(t.audio_volume.enabled && !t.checks[12].button.enabled);
+    tool_settings_scroll(&t,1254-t.settings_scroll.offset);assert(t.audio_volume.enabled && !t.checks[12].button.enabled);
     t.audio_volume.value=60;t.audio_volume.dragging=1;
     tool_settings_action(&t,(struct desk_action){SETTINGS_AUDIO_VOLUME,DESK_WIDGET_CHANGED});tool_settings_tick(&t);
     assert(t.audio_pending && brightness_sent.value==SRV_AUDIO_VOLUME && brightness_sent.width==60);
