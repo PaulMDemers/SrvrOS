@@ -8,6 +8,10 @@
 #include <srvros/intel_bdw_stolen_scanout.h>
 #include <srvros/intel_bdw_existing_flip.h>
 #include <srvros/intel_bdw_present.h>
+#include <srvros/intel_bdw_present_backend.h>
+#include <srvros/pmm.h>
+#include <srvros/console.h>
+#include <limine.h>
 #include <srvros/x86_cache.h>
 #include <assert.h>
 #include <stdio.h>
@@ -1150,16 +1154,19 @@ static void close_clean(void) {
 
 static struct {
     struct intel_bdw_present session;
+    const struct intel_bdw_present *bound;
     uint64_t time;
+    uint64_t last_sequence;
     uint32_t frame, queued, live;
     unsigned arms, copies, old_read_checks;
-    bool retired, uncertain;
+    bool retired, uncertain, desktop;
 } runtime;
 static uint32_t runtime_second[1484][1024];
 
 static bool runtime_held(void *ctx,const struct intel_bdw_present *session) {
-    assert(ctx==&runtime && session==&runtime.session && session->busy);
-    assert(!intel_bdw_present_close(&runtime.session));
+    assert(ctx==&runtime && (runtime.desktop || session==&runtime.session) && session->busy);
+    runtime.bound=session;
+    assert(!intel_bdw_present_close((struct intel_bdw_present *)session));
     return transfer.pinned && guard(&model);
 }
 static uint64_t runtime_now(void *ctx) {
@@ -1171,7 +1178,7 @@ static const void *runtime_mapping(unsigned target) {
         target==1 ? (const void *)&a.publication.range : (const void *)&b.publication.range;
 }
 static bool runtime_proof(void *ctx,const struct bdw_flip_source *source,struct bdw_flip_proof *out) {
-    const struct intel_bdw_present *session=&runtime.session;
+    const struct intel_bdw_present *session=runtime.bound;
     assert(source==&session->source && source->consumer==&session->flip && runtime_held(ctx,session));
     *out=(struct bdw_flip_proof){source,&model,ctx,&transfer,runtime_mapping(session->lifetime.front),
         runtime_mapping(session->lifetime.target),4096,1,session->pending.serial,runtime.time,
@@ -1194,14 +1201,18 @@ static bool runtime_read(void *ctx,uint32_t reg,uint32_t *word) {
 }
 static enum intel_gt_write runtime_write(void *ctx,uint32_t reg,uint32_t word) {
     assert(ctx==&runtime && reg==0x7019c);
-    const uint32_t expected[]={a.range.first*4096u,b.range.first*4096u,a.range.first*4096u,0};
-    assert(runtime.arms<4 && expected[runtime.arms]==word);
+    const uint32_t expected[]={a.range.first*4096u,b.range.first*4096u,
+        runtime.desktop?0:a.range.first*4096u,runtime.desktop?a.range.first*4096u:0,0};
+    assert(runtime.arms<5 && expected[runtime.arms]==word);
+    uint64_t sequence=runtime.bound->pending.serial;
+    assert(sequence>runtime.last_sequence);
+    runtime.last_sequence=sequence;
     runtime.queued=word;
     ++runtime.arms;
     return runtime.uncertain && runtime.arms==2 ? GT_WRITE_UNCERTAIN : GT_WRITE_DONE;
 }
 static bool runtime_retirement(void *ctx,const struct intel_bdw_primary_flip *flip) {
-    assert(ctx==&runtime && flip==&runtime.session.flip && flip->p.state==BDW_FLIP_LATCHED);
+    assert(ctx==&runtime && flip==&runtime.bound->flip && flip->p.state==BDW_FLIP_LATCHED);
     assert(runtime.live==flip->binding.to_gpu);
     if (runtime.live) {
         bool first=runtime.live==a.range.first*4096u;
@@ -1221,24 +1232,30 @@ static bool runtime_copy(void *ctx,uint64_t physical,uint64_t bytes) {
     return intel_bdw_scanout_copy_xrgb8888(&memory->layout,target==1?image:runtime_second,bytes,
         staging,sizeof(staging),sizeof(staging[0]));
 }
-static void runtime_flip(const char *mode) {
+static struct intel_bdw_present_config runtime_buffers(void) {
     model.pages=manifest.pages=3072;
     model.memory_pages=1484;
     opened();
     assert(prepare_memory(&a,&at,128) && prepare_memory(&b,&bt,128));
     assert(scanout_memory_apply(&a,&at) && scanout_memory_apply(&b,&bt));
-    struct intel_bdw_present *session=&runtime.session;
-    struct scanout_pool pool={0};
-    struct intel_bdw_present_config config={
+    return (struct intel_bdw_present_config){
         .route={.owner=&model,.provider=&runtime,.lifetime=&transfer,.root=4096,.epoch=1,
             .from_mapping=&exclusion,.mapped_bytes=sizeof(image),.ggtt_address_bytes=manifest.aperture_bytes,
             .vendor=0x8086,.device=0x1626,.source_size=(1439u<<16)|899,.control=0xd8000400,.stride=6144},
         .profile={{0x80000000,a.physical,b.physical},6144u*900,1440,900,6144,SCANOUT_ASSURED_ALL,SCANOUT_HARDWARE},
         .buffers={at,bt},
     };
-    struct intel_bdw_present_io io={
+}
+static struct intel_bdw_present_io runtime_io(void) {
+    return (struct intel_bdw_present_io){
         {&runtime,runtime_proof,runtime_read,runtime_write,runtime_now},runtime_held,runtime_retirement,
     };
+}
+static void runtime_flip(const char *mode) {
+    struct intel_bdw_present *session=&runtime.session;
+    struct scanout_pool pool={0};
+    struct intel_bdw_present_config config=runtime_buffers();
+    struct intel_bdw_present_io io=runtime_io();
     config.route.from_gpu=a.range.first*4096u;
     assert(!intel_bdw_present_open(session,&pool,7,&config,io));
     config.route.from_gpu=0;
@@ -1280,6 +1297,110 @@ static void runtime_flip(const char *mode) {
     assert(model.writes==2*1484 && model.flushes==2);
     assert(scanout_memory_close(&a,&at) && scanout_memory_close(&b,&bt));
     assert(model.writes==4*1484 && model.releases==2);
+    close_clean();
+}
+
+static bool desktop_irqs=true, desktop_service;
+static uint64_t desktop_root=23;
+static unsigned desktop_checks, desktop_frees;
+static uint32_t inherited_pixel=0x345678;
+
+uint64_t service_window_test_irq_save(void) {
+    bool enabled=desktop_irqs;
+    desktop_irqs=false;
+    return enabled?512:0;
+}
+void service_window_test_irq_restore(uint64_t flags) { desktop_irqs=!!(flags&512); }
+bool scheduler_io_begin(void) { assert(!desktop_service); return desktop_service=true; }
+void scheduler_io_end(void) { assert(desktop_service); desktop_service=false; }
+void scheduler_io_checkpoint(void) {
+    assert(desktop_service && desktop_root==23 && !display_present_can_write(91));
+    ++desktop_checks;
+}
+uint64_t vmm_current_address_space(void) { return desktop_root; }
+uint64_t vmm_kernel_address_space(void) { return 11; }
+void vmm_switch_address_space(uint64_t base) { assert(!desktop_irqs); desktop_root=base; }
+bool vmm_virt_to_phys(uint64_t address,uint64_t *physical) {
+    assert(address==(uintptr_t)&inherited_pixel);
+    *physical=0xb0000000;
+    return true;
+}
+uint64_t pmm_alloc_frames_tagged(uint64_t frames,enum pmm_frame_tag tag) {
+    assert(tag==PMM_FRAME_GENERAL);
+    return (uintptr_t)calloc(frames,4096);
+}
+void pmm_free_frame_range(uint64_t physical,uint64_t frames) {
+    assert(frames);
+    ++desktop_frees;
+    free((void *)(uintptr_t)physical);
+}
+void *pmm_phys_to_virt(uint64_t physical) { return (void *)(uintptr_t)physical; }
+void console_set_graphics_framebuffer(struct limine_framebuffer *framebuffer) {
+    (void)framebuffer;
+    assert(false);
+}
+
+static bool desktop_publish(void *ctx,uint64_t physical,uint64_t bytes,const struct intel_bdw_frame *frame) {
+    assert(ctx==&runtime && desktop_root==11 && desktop_service && !desktop_irqs);
+    assert(frame->pixels!=&inherited_pixel && frame->checkpoint);
+    struct scanout_memory *memory=physical==a.physical?&a:&b;
+    assert(memory->physical==physical && frame->layout==&memory->layout && !memory->publication.readers);
+    assert(*(const uint32_t *)frame->pixels==++runtime.copies);
+    frame->checkpoint(frame->checkpoint_context);
+    assert(desktop_root==11 && !desktop_irqs);
+    return intel_bdw_scanout_copy_xrgb8888(frame->layout,memory==&a?image:runtime_second,bytes,
+        frame->pixels,frame->bytes,frame->pitch);
+}
+static bool desktop_wait(void *ctx) {
+    assert(ctx==&runtime && desktop_root==11 && desktop_service && !desktop_irqs);
+    runtime.frame++;
+    runtime.live=runtime.queued;
+    runtime.retired=true;
+    runtime.time+=16667;
+    return true;
+}
+static void desktop_flip(const char *mode) {
+    runtime.desktop=true;
+    runtime.uncertain=!strcmp(mode,"desktop-flip-retained");
+    struct intel_bdw_present_provider provider={runtime_buffers(),runtime_io(),0xb0000000,desktop_publish,desktop_wait};
+    struct limine_framebuffer framebuffer={.address=&inherited_pixel,.width=1440,.height=900,.pitch=6144,
+        .bpp=32,.memory_model=LIMINE_FRAMEBUFFER_RGB,.red_mask_size=8,.red_mask_shift=16,
+        .green_mask_size=8,.green_mask_shift=8,.blue_mask_size=8};
+    struct intel_bdw_present_provider wrong=provider;
+    wrong.config.buffers[1]=wrong.config.buffers[0];
+    assert(!intel_bdw_present_attach(&framebuffer,&exclusion,&wrong) && !display_present_available());
+    struct scanout_reader other={0};
+    assert(scanout_publish_pin_reader(&b.publication,&b.publication_token,&other));
+    assert(!intel_bdw_present_attach(&framebuffer,&exclusion,&provider) && !display_present_available());
+    assert(scanout_publish_unpin_reader(&b.publication,&other));
+    assert(intel_bdw_present_attach(&framebuffer,&exclusion,&provider));
+    assert(display_present_available() && !display_mode_switch_available() && display_mode_count()==1);
+    assert(display_present_begin(91) && display_present_active() && !runtime.arms && !runtime.live);
+    assert(!display_present_frame(92) && !intel_bdw_present_detach(&exclusion));
+    struct limine_framebuffer *stage=display_present_owned_staging(91);
+    assert(stage && stage->address!=framebuffer.address);
+    *(uint32_t *)stage->address=1;
+    assert(display_present_frame(91) && runtime.live==a.range.first*4096u);
+    *(uint32_t *)stage->address=2;
+    if (runtime.uncertain) {
+        assert(!display_present_frame(91) && !display_present_available());
+        assert(a.publication.readers && b.publication.readers && !desktop_frees);
+        assert(!display_present_end(91) && !intel_bdw_present_detach(&exclusion));
+        assert(inherited_pixel==0x345678 && !display_access_allowed());
+        return;
+    }
+    assert(display_present_frame(91) && runtime.live==b.range.first*4096u);
+    display_present_release(91);
+    assert(!runtime.live && !display_present_active() && desktop_frees==1);
+    assert(display_present_begin(92));
+    stage=display_present_owned_staging(92);
+    assert(stage);
+    *(uint32_t *)stage->address=3;
+    assert(display_present_frame(92) && runtime.live==a.range.first*4096u);
+    assert(display_present_end(92) && !runtime.live && !runtime.queued && runtime.arms==5 && desktop_frees==2);
+    assert(inherited_pixel==0x345678 && !display_access_allowed() && desktop_checks>5);
+    assert(intel_bdw_present_detach(&exclusion) && !display_present_available() && !display_access_allowed());
+    assert(scanout_memory_close(&a,&at) && scanout_memory_close(&b,&bt));
     close_clean();
 }
 
@@ -1515,6 +1636,11 @@ int main(int argc,char **argv) {
     if(!strncmp(mode,"boot-seed-",10))return test_bdw_boot_seed(mode);
     if(!strncmp(mode,"boot-drain-",11))return test_bdw_boot_drain(mode);
     setup();
+    if (!strncmp(mode,"desktop-flip-",13)) {
+        desktop_flip(mode);
+        printf("PASS %s\n",mode);
+        return 0;
+    }
     if (!strncmp(mode,"runtime-flip-",13)) {
         runtime_flip(mode);
         printf("PASS %s\n",mode);

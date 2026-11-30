@@ -94,6 +94,16 @@ and the joined host and Q35 fixture. Use the normal desktop staging,
 checkpoint, close and owner-reacquisition paths with two persistent mapped
 buffers. The adapter requires a live device owner before registration.
 
+The Broadwell backend now runs through the normal owned display API.
+The joined fixture stages three changing frames, restores the inherited
+surface on owner exit, and admits a new process with a later request
+sequence. An uncertain second flip retains both reader pins and staging.
+All 458 host transfer cases and 237 Q35 cases passed, along with the normal
+presentation regressions, both desktop cases under fatal ASan/UBSan, and the
+freestanding compiler stack check. The
+Air's ordinary boot continues to use its inherited framebuffer until a
+native provider can supply both writable scanout mappings.
+
 The firmware review also followed the Broadwell EG2 blit operation 1.
 Its accelerated path programs temporary GGTT entries before the copy.
 It cannot supply an untouched-translation checkpoint. The review used

@@ -20,6 +20,7 @@ struct intel_bdw_present_config {
     struct bdw_flip_binding route;
     struct scanout_profile profile;
     struct scanout_memory_token buffers[2];
+    uint64_t sequence_floor;
 };
 struct intel_bdw_present {
     const struct intel_bdw_present *object;

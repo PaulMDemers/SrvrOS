@@ -186,6 +186,15 @@ It also withholds old-reader retirement and injects an uncertain surface
 store. The controller requires a native owner for the mappings, cache
 visibility, and display readers before it can back the desktop.
 
+The fixed-mode backend registers through `display_present_prepare_owned`.
+It checks the inherited CPU aperture address and live mapped-buffer owner
+at registration. Each desktop session uses private CPU staging and retains
+the inherited image until the first flip. Polling checkpoints the normal
+display service window and uses bounded waits. A clean process exit restores
+the inherited image and retires its private readers. Another process can
+reacquire the same two mappings with a later flip sequence. An uncertain
+frame holds the display lease, scanout mappings and backing for recovery.
+
 ## Qualification and remaining integration
 
 `make test-intel-bdw-primary-flip` exercises the actual C core against independent

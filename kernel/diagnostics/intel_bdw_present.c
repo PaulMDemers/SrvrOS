@@ -59,7 +59,9 @@ bool intel_bdw_present_open(struct intel_bdw_present *present,struct scanout_poo
     const struct intel_bdw_present_config *config,struct intel_bdw_present_io io)
 {
     if (!present || present->object || present->busy || !config || config->profile.mode!=SCANOUT_HARDWARE ||
+        config->sequence_floor==UINT64_MAX ||
         !intact(config,1) || !intact(config,2) || config->buffers[0].object==config->buffers[1].object ||
+        config->buffers[0].object->publication.readers || config->buffers[1].object->publication.readers ||
         config->buffers[0].owner!=owner || config->buffers[1].owner!=owner ||
         !io.flip.ctx || config->route.provider!=io.flip.ctx || !io.flip.ownership || !io.flip.read ||
         !io.flip.write || !io.flip.now || !io.held || !io.old_reader_retired ||
@@ -94,6 +96,7 @@ bool intel_bdw_present_open(struct intel_bdw_present *present,struct scanout_poo
         present->busy=false;
         return false;
     }
+    present->lifetime.serial=config->sequence_floor;
     present->object=present;
     return finish(present,held(present));
 }

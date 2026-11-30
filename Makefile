@@ -5704,9 +5704,10 @@ SCANOUT_TRANSFER_HOST_SOURCES += kernel/diagnostics/intel_bdw_boot_scanout.c too
 SCANOUT_TRANSFER_HOST_SOURCES += kernel/diagnostics/intel_bdw_boot_drain.c tools/test_intel_bdw_boot_drain.c
 SCANOUT_TRANSFER_HOST_SOURCES += kernel/diagnostics/intel_bdw_existing_flip.c
 SCANOUT_TRANSFER_HOST_SOURCES += kernel/diagnostics/intel_bdw_present.c kernel/src/scanout_lifetime.c
-build/tests/scanout-transfer$(HOST_EXE): tools/test_scanout_transfer.c $(SCANOUT_TRANSFER_HOST_SOURCES) $(KERNEL_HEADERS)
+SCANOUT_TRANSFER_HOST_SOURCES += kernel/diagnostics/intel_bdw_present_backend.c kernel/src/display_present.c
+build/tests/scanout-transfer$(HOST_EXE): tools/test_scanout_transfer.c $(SCANOUT_TRANSFER_HOST_SOURCES) $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -Ikernel/include $< $(SCANOUT_TRANSFER_HOST_SOURCES) -o $@
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -DSRVROS_SERVICE_WINDOW_HOST_TEST -Ikernel/include -I$(LIMINE_PROTOCOL_DIR)/include $< $(SCANOUT_TRANSFER_HOST_SOURCES) -o $@
 
 # Linux i915 comparator used on the physical Broadwell host.
 build/tests/intel-bdw-engine-drain-host: tools/intel_bdw_engine_drain_host.c kernel/diagnostics/intel_bdw_bcs_context.c kernel/diagnostics/intel_bdw_private_vm.c kernel/diagnostics/intel_bdw_bcs_flush.c tools/intel_bdw_i915_host.h $(KERNEL_HEADERS)
@@ -5718,6 +5719,10 @@ SCANOUT_GUEST_OBJECTS := $(addprefix $(SCANOUT_GUEST_DIR)/,$(patsubst %.c,%.o,to
 $(SCANOUT_GUEST_DIR)/%.o: %.c $(KERNEL_HEADERS) $(USER_SYSROOT_HEADERS) $(ZIG)
 	@mkdir -p $(dir $@)
 	$(CC) $(USER_CFLAGS) -UNDEBUG -Ikernel/include -c $< -o $@
+
+$(SCANOUT_GUEST_DIR)/tools/test_scanout_transfer.o: private USER_CFLAGS += -I$(LIMINE_PROTOCOL_DIR)/include
+$(SCANOUT_GUEST_DIR)/kernel/src/display_present.o: private USER_CFLAGS += -DSRVROS_SERVICE_WINDOW_HOST_TEST -I$(LIMINE_PROTOCOL_DIR)/include
+$(SCANOUT_GUEST_DIR)/tools/test_scanout_transfer.o $(SCANOUT_GUEST_DIR)/kernel/src/display_present.o: $(LIMINE_PROTOCOL_DIR)/.ready
 
 $(SCANOUT_GUEST_DIR)/ownedpage: $(SCANOUT_GUEST_OBJECTS) $(USER_CRT0_OBJ) $(USER_LIB_A) userspace/app.ld
 	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) $(SCANOUT_GUEST_OBJECTS) $(USER_LIB_A) -o $@

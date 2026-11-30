@@ -20,6 +20,7 @@ OWNED_PAGE_MODES += ("tiled-flip", "tiled-flip-wrong-pixels", "tiled-flip-retain
                      "tiled-flip-gpu-only", "tiled-flip-reader-pending")
 OWNED_PAGE_MODES += ("runtime-flip-alternate", "runtime-flip-reader-timeout", "runtime-flip-retirement-polls",
                      "runtime-flip-uncertain")
+OWNED_PAGE_MODES += ("desktop-flip-reacquire", "desktop-flip-retained")
 OWNED_PAGE_MODES += ("driver-transfer-roundtrip", "driver-transfer-provider-refused", "driver-transfer-unverified",
                      "driver-transfer-seed-scope-lost", "driver-transfer-loan-replaced")
 OWNED_PAGE_MODES += tuple(f"existing-flip-{mode}" for mode in (
