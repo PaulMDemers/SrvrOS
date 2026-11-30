@@ -18,6 +18,15 @@ and before the command write. Keep the original Pipe A pin and existing
 clocks. A no-write takeover result still requires a maintained device and
 firmware exclusion and fresh evidence of retired inherited accesses.
 
+`97c6b5b6e` adds a final live queue sample bound to the same completed
+reset and original read-only aliases. The Broadwell image built and all
+52 host tests passed. Injecting a late pending request into each of the
+five queues independently left PCI Command at `3` and kept the original
+display and range pins. Three read-only Ubuntu samples found the PCH
+global SMI enable set. The current hold covers the OS aliases and the
+sampled queues. Device-side requester closure and L3 writeback are still
+unproved, so Ubuntu stayed at 1% and no new USB run was armed.
+
 The ordered native no-GGTT-write diagnostic starts at `d9e629cbb`.
 Reviewed main `fc8410da9` and the independent Air6,1 branch `dfdfd2da4`.
 Scope is the Air RC1e park sampler, USB receipt and workflow fixtures.
