@@ -1449,6 +1449,44 @@ The probe reads the card-present line with no controller writes or SD
 card commands. Run it with the slot empty and with a card inserted to
 compare detection before attempting card commands.
 
+Stage `--ehci-sdxc-read UUID` for the separate initialization and block
+comparison with the SD card already inserted. Capture reproducible
+512-byte reads in Ubuntu first. Compare the capacity and SHA-256
+digests for LBAs 0, 1, 2048 and the last LBA with the final flash
+report. `READ_OK` requires four single-block PIO reads and verified
+host retirement with bus mastering disabled. The trial uses 3.3 V
+signaling and does not mount or write to the card.
+
+Stage `--ehci-sdxc-mount UUID` to open the card's sole primary MBR
+partition as a read-only exFAT volume at `/sdxc`. Capture the
+directory tree and eligible file digests in Ubuntu first. Compare
+relative paths, entry types, file sizes and SHA-256 digests with the
+final report. The trial lists up to 128 entries, hashes files up to
+64 KiB within a 256 KiB aggregate budget, and verifies unmount,
+block-device retirement, and a safe return before acceptance.
+
+Stage `--ehci-sdxc-write UUID` for the isolated scratch-file trial.
+Use the card with the prior read-test fixture. The trial requires
+clean writable exFAT and an unused scratch pathname. It creates
+`srvros-sdxc-write-test.bin`, waits for card programming to finish,
+reopens the file after discarding the block cache, and unmounts.
+Compare its size and SHA-256 with a fresh read-only Ubuntu mount,
+verify the previous files and both USB reports, and record the
+native verdict and controller retirement.
+
+Stage `--ehci-sdxc-desktop UUID` for the Files check. Use a card with
+one primary MBR exFAT partition and capture its Ubuntu read-only
+listing. Start with the card seated. In Files, mount it, confirm the
+listing and eject it. Remove it once Files says Safe to remove, wait
+for No SD card, then reinsert, mount and eject it again. Leave it
+seated and exit with Control+Option+Escape. Verify both USB reports
+for `FILES_OK`, matching listings and the ordered eject, removal,
+insertion and remount. The Files mounts are read-only.
+
+Stage `--ehci-sdxc-auto UUID` for two unattended initialization
+traces through the same worker with the card seated. Verify both
+USB reports, command completion, both listings and both ejects.
+
 ### Prompted Ethernet cable checks
 
 With `--desktop-network`, the hardware desktop opens the automated Terminal

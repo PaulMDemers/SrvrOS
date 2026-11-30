@@ -1672,6 +1672,203 @@ their archives, the 333-file exFAT check passed, and Ubuntu returned
 with the RTC alarm and credential-free recovery restored. This run
 qualifies resume with an active Wi-Fi connection.
 
+### Inserted-card SDXC detection
+
+Desktop Ethernet and Wi-Fi resume landed in PR #572 at `fdfbf169`.
+The next SDXC check uses that integration base and the existing
+read-only `pro81_sdxc` and EHCI reporting code. Compare Ubuntu's
+`mmc0` detection with a stable inserted-card bit in the SrvrOS
+report. Preserve host PCI command bits, retire the MMIO mapping
+and verify both flash reports after Ubuntu returns. The accepted
+empty-slot baseline is `dcb9f4754ac2454e`. This step issues zero
+card commands and makes zero SD host register writes.
+
+Native release `e96c7099ea58a017` at `c9060552` returned
+`CAPTURED` with the 64 GB SDXC card seated. Ubuntu enumerated the
+same card through the built-in reader. SrvrOS read `inserted=1`,
+`stable=1` and `card_detect_level=1` twice at present state
+`0x1fff0000`, compared with `0x1ff80000` and all three bits clear
+in the empty-slot baseline. The PCI command was unchanged, the MMIO
+mapping was released, and the probe issued zero host register writes
+and card commands. Both reports matched their archived copies, all
+existing flash files were preserved, the 335-file exFAT check passed,
+and Ubuntu returned with the known-good boot payload restored.
+Card initialization and block reads remain separate checks.
+
+### SDXC initialization and block comparison
+
+This block starts at `92bb1d79` on integration base `fdfbf169`.
+Scope is the MacBook SDHCI function and its isolated EHCI report
+recipe. The open display, login, shared-memory and export work
+does not overlap this path. Initialize the inserted card with
+3.3 V signaling and one-bit PIO. Fence PCI bus mastering, admit
+only SD initialization and single-block read commands, and compare
+four 512-byte sector hashes and the reported capacity with Ubuntu.
+Keep startup and final reports on the separate USB flash drive.
+
+Ubuntu's default 64-bit ADMA path logged timeouts and produced
+inconsistent direct reads. A temporary PIO session at 3.3 V
+identified an MBR and an exFAT partition and returned matching
+digests on both passes. The card reported 122,138,624 sectors of
+512 bytes. Ubuntu's default driver parameters were restored after
+the capture. [SD Association specifications](https://www.sdcard.org/downloads/pls/)
+
+Native release `196e2f10b31be3e8` at `1df20a35` returned
+`READ_OK`. The card initialized in one-bit PIO at 400 kHz and
+reported the same 122,138,624 sectors as Ubuntu. SHA-256 digests
+matched at LBAs 0, 1, 2048 and 122138623. All four reads completed
+with no card writes. The host powered down, released its mapping
+and left PCI bus mastering off. The startup and final flash reports
+matched their archived copies, the 337-file exFAT check passed,
+and Ubuntu returned with the known-good boot payload restored.
+This qualifies the isolated card initialization and block-read path.
+
+### SDXC read-only exFAT mount
+
+This block starts at `e8b56a61` on integration base `fdfbf169`.
+Scope is the isolated SDXC PIO block adapter, the existing MBR and
+read-only exFAT mount APIs, and a report comparison against Ubuntu.
+The open display, login, shared-memory and export work does not
+overlap this path. Keep the SD partition separate from the USB
+report volume and verify unmount and controller retirement.
+
+Native release `e0e04ad02598735b` at `e04cbb86` returned
+`MOUNT_OK`. SrvrOS mounted the SDXC partition at `/sdxc` read-only.
+The root listing matched two read-only Ubuntu PIO mounts, including
+the approved 12,289-byte `srvros-sdxc-read-test.bin` and its
+SHA-256 digest. The trial unmounted the partition, retired the block
+device and controller, and issued zero card writes. Both USB reports
+matched their archived copies, all existing USB files were preserved,
+and the 339-file exFAT check passed. Ubuntu returned with the
+known-good boot payload restored.
+
+### SDXC scratch-file write
+
+This block starts at `8b6cbd1a` on integration base `fdfbf169`.
+Scope is a separate MacBook SDXC PIO write trial, clean exFAT
+admission and a single new scratch file. The open display, login,
+shared-memory and export work does not overlap this path. Verify
+the existing file is preserved, reopen the new file in Ubuntu and
+compare its digest, and collect both trial reports from the USB
+flash drive.
+
+Native release `e17326cfefb74b8c` at `d7f33b8b` returned
+`WRITE_OK`. SrvrOS created and flushed the 4,097-byte
+`srvros-sdxc-write-test.bin`, reread it from the card, and completed
+all 523 submitted single-block writes. Ubuntu reopened the file
+read-only. Its SHA-256 matched the SrvrOS digest, and the existing
+read-test file retained its size and hash. The write created the
+usual `.srvros/meta` sidecar, and Ubuntu's read-only exFAT check
+reported the card clean. Both USB reports matched their archives,
+the 341-file USB allocation check passed, and Ubuntu returned with
+the recovery payload restored.
+
+### SDXC Files integration
+
+Scope starts at `07b06279e` on integration base `fdfbf169`.
+It covers the MacBookPro8,1 SDXC PIO adapter, a manual read-only
+exFAT mount in Files, and the USB evidence profile. The current
+display, login, shared-memory and export PRs do not touch this path.
+Check card discovery at startup and after insertion, safe eject,
+and mounting again after reinsertion.
+
+Files accepts the single primary MBR exFAT layout qualified above.
+It defers lid sleep while this mount or its controller is active.
+
+Release `283489754f904c2e` booted into Files and returned to Ubuntu.
+The SDXC PCI function reported the expected BAR, but the MMIO mapping
+guard refused startup. Files recorded no SD card listing. Both USB
+files were recovered and the final report began with the exact startup
+bytes. The startup report lacked its phase marker. The offline USB
+allocation check passed for 343 files and the SD card remained clean
+with both test files preserved. The retry keeps the existing mapping
+guard and applies IRQ exclusion during desktop admission. Record the
+startup marker at the report writer before taking the snapshot.
+
+Retry `633a6484fd6b77e0` detected the inserted card at boot, mounted it
+from Files, matched both test file hashes, and unmounted it on Eject SD.
+Files stayed at Safe to remove after removal. The reports show zero
+removal and insertion edges. Both USB reports verified and the offline
+allocation check passed for 345 files. The card was absent when Ubuntu
+ran the post-trial readback. The empty-slot baseline `dcb9f4754ac2454e`
+has both detect bits low with the stable bit also clear. Poll for two
+consecutive samples with both detect bits low to confirm removal.
+
+Retry `09ad60d4ebde8592` detected the card at boot and recorded one
+removal and one reinsertion. The raw present register changed from
+`0x1ff80001` to `0x1fff0001` on insertion. Both mount requests
+returned zero sectors, so the safe-eject and remount sequence remains
+unverified. Ubuntu did not enumerate the card before the one-shot
+even after a driver rebind and a PIO probe. The operator confirmed it
+was seated. After the trial, Ubuntu PIO readback matched the previous
+card listing and file hashes, and the SD exFAT check passed. Both USB
+reports verified and the offline USB allocation check passed for 347
+files. The next check needs to distinguish host power and reset from
+the first failed PIO command.
+
+The initialization trace starts at `9d94e7338` on integration base
+`fdfbf169`. It touches the MacBookPro8,1 SDXC PIO adapter and the
+Files trial profile. The open display, shared-memory, login and export
+PRs do not overlap. A second 58.2 GiB card exposed one empty, clean
+exFAT partition under Ubuntu's read-only PIO check. Trace reset,
+power, clock and command completion during the Files trial, and
+compare each successful native listing against that empty baseline.
+
+Trace release `ddc0326412f3a25a` found the card at boot. The desktop
+timed out before Files opened and the SD command trace remained empty.
+Both USB reports verified, the USB allocation check passed for 349
+files, and Ubuntu read the same empty, clean card afterward. The
+unattended follow-up queues two mounts through the same desktop worker
+and ejects each successful mount. The Files UI and physical reinsertion
+still require the attended checklist.
+
+Unattended release `98280b440d7dcaaa` consumed the one-shot and
+returned to Ubuntu with neither USB report. The USB allocation
+check passed for 349 files. Source inspection found that the
+unattended workspace attach ran with interrupts enabled, which
+the EHCI mapping guard rejects. Apply the same IRQ exclusion as
+the attended path and rehearse unattended report persistence
+through the shared path on the foreign-platform VM.
+
+Release `cc31e58408a798cb` mounted the second SD card read-only twice,
+reported zero files both times and ejected both mounts cleanly. Ubuntu
+returned, both USB reports verified, and the 351-file allocation check
+passed. The unattended profile had started the worker without its trial
+flag, so no command trace or listing verification was captured. Enable
+the same trial flag for both attended and unattended initialization.
+
+Unattended release `f823b19bd03af35b` returned `INIT_OK`. Both
+mounts completed host reset, power and clock setup, CMD0 and CMD8,
+card identification and MBR reads. Identification took 142.388 and
+142.471 ms. Both read-only mounts reported the expected empty
+directory, both ejected, and the controller retired cleanly. Both
+USB reports verified and the 353-file allocation check passed.
+The card stayed seated, so the full Files reinsertion sequence is
+the next attended check. The earlier initialization failure did not
+recur in this run.
+
+Attended release `b34f13e052e6e00d` verified three read-only
+mounts from Files, with three empty directory listings and three
+complete initialization traces. Two manual ejects were each
+followed by physical removal, reinsertion and a successful remount.
+The keyboard exit arrived after the third listing and before the
+last manual eject. Shutdown unmounted the card and retired the host.
+The strict checklist returned `INCOMPLETE` because it requires the
+final explicit eject. Both USB reports verified and the offline
+allocation check passed for 355 files.
+
+Attended release `c116d408e094aee2` completed the Files sequence
+with the new card. Files opened an empty `/sdxc` after both mounts.
+The operator ejected the first mount, physically removed and
+reinserted the card, mounted it again and ejected it before leaving
+the desktop. Both initialization traces were complete, both USB
+reports verified, and the offline USB allocation check passed for
+357 files. The two attended boots establish startup detection, live
+removal and reinsertion, remount and manual eject. The historical
+trial also counted a third mount and second reinsertion in each boot.
+The Files checklist and verdict now use one complete reinsertion
+sequence, with both mounts, listings, and ejects verified.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a

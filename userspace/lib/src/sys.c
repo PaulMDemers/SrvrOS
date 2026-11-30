@@ -305,6 +305,10 @@ long srv_get_mount_snapshot(struct srv_mount_snapshot *snapshot) {
     return srv_syscall2(SYS_MOUNT_SNAPSHOT, (long)snapshot, sizeof(*snapshot));
 }
 
+long srv_sdxc_control(unsigned operation) {
+    return srv_syscall1(SYS_PRO81_SDXC, operation);
+}
+
 long srv_unlink(const char *path) {
     char full[CLI_PATH_MAX];
     return srv_syscall1(SYS_UNLINK, (long)srv_make_path(path, full, sizeof(full)));
