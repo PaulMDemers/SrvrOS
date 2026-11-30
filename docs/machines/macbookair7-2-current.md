@@ -17,6 +17,16 @@ post-engine L3 writeback under the same requester hold as the newer
 boot-page and reset paths. Keep the inherited framebuffer pinned. The
 hardware bind still requires a native maintained requester hold.
 
+`a8d8ae84f` applies the ordered L3 verifier to the one-page MMIO write
+path. All 452 host transfer cases and 231 Q35 cases passed. A pulse
+before the last engine acknowledgement leaves the original framebuffer
+pinned and the original slot unchanged, with zero GGTT invalidations.
+Disabling the ordering check makes the new regression case fail at its
+write-refusal assertion. The Broadwell register reference confirms PCI
+function reset preserves `MISC_CTRL0`, including the Air's lock on
+disabled CPD traffic messaging. The native requester hold is still open.
+Ubuntu stayed at 1% and no one-page reboot or new USB result was armed.
+
 The native reset admission checkpoint starts at `f6c32d2d0`. Main
 `e2a0b4a8a` and the separate Air6,1 work at `dfdfd2da4` were reviewed.
 Scope is the Broadwell PCI reset gate and its joined eDP host and Q35
