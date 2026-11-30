@@ -555,6 +555,7 @@ static struct {
     struct gt_display_access access;
     uint32_t raw[GT_FLUSH_SAMPLES][GT_FLUSH_WORDS];
     uint32_t slice[GT_FLUSH_SAMPLES][3];
+    uint32_t arbiter[2][2][2];
     uint64_t begin[GT_FLUSH_SAMPLES], end[GT_FLUSH_SAMPLES];
     unsigned samples;
 } gt_flush;
@@ -593,6 +594,24 @@ static bool gt_flush_alias_read(unsigned slot, uint32_t offset, uint32_t *value)
     *value = *(volatile const uint32_t *)(WAKE_VA + slot * 4096 + (offset & 4095));
 #endif
     return *value != UINT32_MAX && gt_flush_live() && bootstrap_tick();
+}
+
+/* Broadwell PRM 2c pp. 528 and 532. These bits describe local GAM/GAMT
+ * pipelines and FIFOs. Neither register vouches for global cache writeback
+ * or tells us that a firmware or display-proxy requester is held out. */
+static bool gt_arbiter_read(uint32_t words[2])
+{
+    const unsigned slot = 8;
+    if (!gt_flush_live() || !bootstrap_tick() || wake_pages[slot] != 0x4000 ||
+        !completion_mapping(gt_bootstrap_native.a, slot)) return false;
+#ifdef SRVROS_INTEL_DISPLAY_HOST_TEST
+    if (!intel_display_test_primary_read(0x40b0, &words[0]) ||
+        !intel_display_test_primary_read(0x4ac0, &words[1])) return false;
+#else
+    words[0] = *(volatile const uint32_t *)(WAKE_VA + slot * 4096 + 0x0b0);
+    words[1] = *(volatile const uint32_t *)(WAKE_VA + slot * 4096 + 0x0ac0);
+#endif
+    return completion_mapping(gt_bootstrap_native.a, slot) && gt_flush_live() && bootstrap_tick();
 }
 
 /* Gen8 GT power timers and MAX_IDLE for RCS, VCS0, VECS, VCS1 and BCS. */
@@ -689,6 +708,8 @@ static bool gt_flush_sample(unsigned n) {
         return false;
     struct gt_display_access *access = &gt_flush.access;
     gt_flush.begin[n] = gt_bootstrap_native.last;
+    bool observe_arbiter = n == 1 || n == 2;
+    if (observe_arbiter && !gt_arbiter_read(gt_flush.arbiter[n-1][0])) return false;
     if ((n == 0 || n == 2) && !gt_idle_sample(n)) return false;
     uint32_t *slice = gt_flush.slice[n];
     if (!slot_widi_sample(n) || !gt_flush_alias_read(9, 0x9120, &slice[0]) ||
@@ -713,6 +734,7 @@ static bool gt_flush_sample(unsigned n) {
     if (!gt_flush_alias_read(2, 0x138064, &slice[2]) ||
         (n == 1 && (slice[2] & 7u) != 3) ||
         ((slice[1] | slice[2]) & 7u & ~(slice[0] >> 25)) ||
+        (observe_arbiter && !gt_arbiter_read(gt_flush.arbiter[n-1][1])) ||
         gt_bootstrap_native.last - gt_flush.begin[n] > BDW_BOOT_PHASE_US) return false;
     gt_flush.end[n] = gt_bootstrap_native.last;
     ++gt_flush.samples;
@@ -1208,6 +1230,12 @@ static void gt_flush_report(void) {
     console_printf("intel-flush-summary: v=9 samples=%u reads=%u maps=%u retired=%u live=%x authority=none\n",
         (uint64_t)gt_flush.samples, (uint64_t)gt_flush.access.reads, (uint64_t)gt_flush.access.maps,
         (uint64_t)gt_flush.access.retired, gt_flush.access.mapped);
+    for (unsigned n = 1; n <= 2 && n < gt_flush.samples; ++n) {
+        uint32_t (*words)[2] = gt_flush.arbiter[n-1];
+        console_printf("intel-arbiter-done: v=1 n=%u gam_before=%x gamt_before=%x gam_after=%x gamt_after=%x\n",
+            (uint64_t)n, (uint64_t)words[0][0], (uint64_t)words[0][1],
+            (uint64_t)words[1][0], (uint64_t)words[1][1]);
+    }
     for (unsigned n = 0; n < GT_FLUSH_SAMPLES; ++n) {
         const uint32_t *w = gt_flush.raw[n];
         if (n < gt_flush.samples)

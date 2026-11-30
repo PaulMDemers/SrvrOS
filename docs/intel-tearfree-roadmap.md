@@ -305,6 +305,16 @@ in that pre-reset interval. The memory arbiter, outstanding requests and
 L3 still require a separate completion witness.
 [Broadwell register reference, pp. 161–162, 1321–1322, 1701–1702 and 1745–1746](https://cdrdv2-public.intel.com/v1/dl/getcontent/690789)
 
+The pre-reset and first post-reset traffic packets now bracket their reads
+with `DONE_REG` and `GAMT_DONE`. The existing forcewake mapping provides
+read-only access to both registers. Their documented flags cover local
+credit and write FIFOs, translation work and fence state. The report
+preserves the raw words and decodes clear flags without assuming that every
+clear bit means pending work on the Air. The sample cannot establish L3
+writeback or prevent future firmware or display-proxy requests. The
+occupied-slot and separate-range write gates still require their own live
+proof. [Broadwell register reference, pp. 528 and 532](https://cdrdv2-public.intel.com/v1/dl/getcontent/690789)
+
 The occupied-slot path borrows one exact page from its original registered
 firmware interval. It can qualify the hold with zero PTE writes, or keep the
 same loan and traffic ticket for one private bind and exact rollback. It

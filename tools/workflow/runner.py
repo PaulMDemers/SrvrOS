@@ -570,6 +570,8 @@ class Runner:
                 state['bcs_stop_version'] = 1
             if payload.get('peer_stop_version') == 1:
                 state['peer_stop_version'] = 1
+            if payload.get('gt_arbiter_version') == 1:
+                state['gt_arbiter_version'] = 1
             if payload.get('software_park_version') in range(1, 12):
                 state['software_park_version'] = payload['software_park_version']
             if payload.get('park_timing_file_version') == 1:
@@ -838,6 +840,8 @@ class Runner:
             if state.get('peer_stop_version'):
                 peer_stop = native['flush'].get('peer_stop', {})
                 diagnostic_complete = diagnostic_complete and peer_stop.get('complete', False)
+            if state.get('gt_arbiter_version'):
+                diagnostic_complete = diagnostic_complete and len(native['flush'].get('arbiter', [])) == 2
             if state.get('software_park_version'):
                 park = native['flush'].get('park', {})
                 if manifest.get('park_pin_version') and park.get('frames') and (
@@ -1097,6 +1101,8 @@ class Runner:
             record['flush_sample_us']=[row['end']-row['begin'] for row in observed['samples']]
             record['prepare_engine_ack_rise']=observed['engine_ack_rise']
             record['l3_flush_ack_samples']=observed['l3_flush_ack']
+            if 'arbiter' in observed:
+                record['arbiter']=observed['arbiter']
             if 'slice_power' in observed:
                 record['slice_power']=observed['slice_power']
             if 'l3_banks' in observed:

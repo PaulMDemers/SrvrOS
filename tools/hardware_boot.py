@@ -811,6 +811,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
             manifest["efi_bcs_marker"] = 1
             manifest["bcs_stop_version"] = 1
             manifest["peer_stop_version"] = 1
+            manifest["gt_arbiter_version"] = 1
             manifest["cold_rc6_version"] = 3
             manifest["idle_policy_version"] = 1
             manifest["software_park_version"] = 11

@@ -19,6 +19,7 @@ SMI_PREFIX = "intel-smi-guard:"
 SMI_FAULT = 2048
 PEER_STOP_PREFIX = 'intel-peer-stop:'
 PEER_STOP_ENGINE = 'intel-peer-stop-engine:'
+ARBITER_PREFIX = 'intel-arbiter-done:'
 BOOT_SURFACE_PREFIX = 'intel-boot-surface-owner:'
 BOOT_SURFACE_PTE = 'intel-boot-surface-pte:'
 DRIVER_RANGE_PREFIX = 'intel-driver-range-preflight:'
@@ -34,6 +35,28 @@ DRIVER_CLOSE_STEPS = (
     'first_pte_high_pair', 'second_pte_high_pair', 'pte_high_match', 'pte_low_match',
     'pte_alias_retired', 'positive_elapsed', 'phase_limit',
 )
+
+def arbiter_result(text, samples, version):
+    rows = [line for line in text.splitlines() if line.startswith(ARBITER_PREFIX)]
+    if not rows:
+        return None
+    phases = list(range(1, min(len(samples), 3)))
+    if version != 9 or len(rows) != len(phases):
+        raise ValueError('GT arbiter observation coverage')
+    names = ('gam_before', 'gamt_before', 'gam_after', 'gamt_after')
+    result = []
+    for phase, line in zip(phases, rows):
+        raw = fields(line, ARBITER_PREFIX, ('v', 'n', *names), names)
+        if raw['n'] != phase or any(raw[key] > 0xffffffff for key in names):
+            raise ValueError('GT arbiter phase or DWORD width')
+        # GAM bits 4, 3 and 0 are reserved or tied; GAMT bits 3:0 are tied high.
+        usable = all(raw['gam_' + side] != 0xffffffff for side in ('before', 'after'))
+        clear_bits = {key: ~raw[key] & (0xffffffe6 if key.startswith('gam_') else 0xfffffff0)
+                      for key in names} if usable else None
+        result.append(dict(raw=raw, begin=samples[phase]['begin'], end=samples[phase]['end'],
+                           clear_bits=clear_bits, all_done_observed=usable and not any(clear_bits.values()),
+                           write_authority=False))
+    return result
 
 def peer_stop_result(text, parent, reset, entry, blitter):
     summaries = [line for line in text.splitlines() if line.startswith(PEER_STOP_PREFIX)]
@@ -766,6 +789,9 @@ def flush_result(text, parent, reset, translation, primary, retire, memory, widi
     result = dict(summary=summary, samples=samples[:count], partial=samples[count:],
                   engine_ack=engine_ack, engine_ack_rise=engine_ack_rise,
                   l3_flush_ack=[bool(row["l3"] & 1) for row in samples[:count]])
+    arbiter = arbiter_result(text, samples[:count], summary['v'])
+    if arbiter is not None:
+        result['arbiter'] = arbiter
     slice_rows = [line for line in text.splitlines() if line.startswith("intel-l3-power:")]
     if len(slice_rows) != (count if summary["v"] >= 8 else 0):
         raise ValueError("GT slice power sample coverage")

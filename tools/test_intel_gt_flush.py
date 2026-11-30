@@ -32,6 +32,31 @@ def observe(mode, position=0, *, entry=None, binary=ROOT / TARGET):
 
 
 class FlushAcknowledgements(unittest.TestCase):
+    def test_arbiter_readback_brackets_reset_without_granting_authority(self):
+        text = observe('pass')
+        report = bootstrap_result(text)
+        arbiter = report['flush']['arbiter']
+        self.assertEqual([row['raw']['n'] for row in arbiter], [1, 2])
+        self.assertTrue(all(row['all_done_observed'] for row in arbiter))
+        self.assertFalse(any(row['write_authority'] for row in arbiter))
+        self.assertFalse(report['hardware_ownership'])
+        for phase in (1, 2):
+            with self.subTest(phase=phase):
+                busy = bootstrap_result(observe('arbiter-busy', phase))['flush']['arbiter'][phase-1]
+                self.assertFalse(busy['all_done_observed'])
+                self.assertEqual(busy['clear_bits']['gam_before'], 1 << 8)
+                unavailable = bootstrap_result(observe('arbiter-unavailable', phase))['flush']['arbiter'][phase-1]
+                self.assertFalse(unavailable['all_done_observed'])
+                self.assertIsNone(unavailable['clear_bits'])
+                fault = bootstrap_result(observe('arbiter-read', phase))
+                self.assertFalse(fault['complete'])
+                self.assertEqual(fault['summary']['commands'], 1)
+                self.assertEqual(fault['reset']['reset_writes'], 0 if phase == 1 else 2)
+        row = next(line for line in text.splitlines() if line.startswith('intel-arbiter-done:'))
+        for invalid in ('', row.replace('n=1 ', 'n=0 '), row.replace('0xffffffef', '0x100000000')):
+            with self.assertRaises(ValueError):
+                bootstrap_result(text.replace(row, invalid))
+
     def test_boot_page_preflight_stays_inside_the_pci_hold(self):
         text = observe('pass')
         preflight = bootstrap_result(text)['flush']['boot_page_preflight']
@@ -1293,7 +1318,7 @@ class FlushAcknowledgements(unittest.TestCase):
                 bootstrap_result(text.replace(row, bad))
         old_power = re.sub(r"^intel-l3-(?:power|steer|bank):.*\n|^intel-gam-.*\n|^intel-flush-sample: v=5 n=2 .*\n", "", text, flags=re.M)
         old_power = re.sub(r"^intel-(boot-page-|driver-range-|boot-command-range:).*\n", "", old_power, flags=re.M)
-        old_power = re.sub(r"^intel-(?:bcs-stop|peer-stop(?:-engine)?|air-rc6|idle-policy):.*\n", "", old_power, flags=re.M)
+        old_power = re.sub(r"^intel-(?:bcs-stop|peer-stop(?:-engine)?|air-rc6|idle-policy|arbiter-done):.*\n", "", old_power, flags=re.M)
         stop_writes = flush['bcs_stop']['writes'] + flush['peer_stop']['summary']['writes'].bit_count()
         old_power = re.sub(r"native_writes=(\d+)", lambda m: f"native_writes={int(m[1])-stop_writes}",
                            old_power, count=1)
@@ -1346,8 +1371,9 @@ class FlushAcknowledgements(unittest.TestCase):
                         sample.rsplit("=", 1)[0] + "=0x100000000"):
                 with self.subTest(bad=bad), self.assertRaises(ValueError):
                     bootstrap_result(text.replace(sample, bad))
+        flush_summary = next(line for line in text.splitlines() if line.startswith('intel-flush-summary:'))
         for before, after in (("intel-bootstrap-summary: v=12 ", "intel-bootstrap-summary: v=11 "),
-                              ("authority=none\nintel-l3-power", "authority=write\nintel-l3-power"),
+                              (flush_summary, flush_summary.replace(' authority=none', ' authority=write')),
                               ("samples=4 reads=100 maps=28 retired=28", "samples=4 reads=100 maps=28 retired=27"),
                               ("samples=4 reads=100 maps=28 retired=28", "samples=4 reads=99 maps=28 retired=28"),
                               ("intel-flush-summary: v=9 ", "intel-flush-summary: v=6 ")):
@@ -1411,6 +1437,7 @@ class FlushAcknowledgements(unittest.TestCase):
             self.assertTrue(staged["source_bound"])
             self.assertEqual(staged["boot_surface_owner_version"], 2)
             self.assertEqual(staged["peer_stop_version"], 1)
+            self.assertEqual(staged["gt_arbiter_version"], 1)
             self.assertEqual((payload / "loader/BOOTX64.EFI").read_text(), "limine-binary/BOOTX64.EFI")
             grub = boot.grub_config("1234-5678", release, "e"*16, handoff_releases=(release,))
             self.assertLess(grub.index("AIRBOOT.EFI"), grub.index("BOOTX64.EFI"))

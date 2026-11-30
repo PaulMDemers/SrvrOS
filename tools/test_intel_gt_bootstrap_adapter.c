@@ -736,6 +736,7 @@ static bool intel_display_test_bootstrap_expected(void) {
     !strcmp(bootstrap_mode,"driver-reopen-pte") || !strcmp(bootstrap_mode,"boot-command-reopen-drift") ||
     !strcmp(bootstrap_mode,"driver-before-reset-mismatch") ||
     !strcmp(bootstrap_mode,"driver-traffic-unowned-block") ||
+    !strcmp(bootstrap_mode,"arbiter-busy") || !strcmp(bootstrap_mode,"arbiter-unavailable") ||
     !strncmp(bootstrap_mode,"reader-reopen-",14))return true;
  if(!strcmp(bootstrap_mode,"park-ack") || !strcmp(bootstrap_mode,"park-late-ack") ||
     !strcmp(bootstrap_mode,"park-rc1e") || !strcmp(bootstrap_mode,"park-rc1e-ack") ||
@@ -1194,6 +1195,13 @@ static void test_queue_handoff_word(unsigned e, unsigned i, uint32_t *word) {
 static bool intel_display_test_primary_read(uint32_t offset,uint32_t *out) {
  static const uint32_t reader_offsets[13]={0x180,0x19c,0x1ac,0x1b0,0x1bc,0x80,0x84,0xac,0x280,0x29c,0x2ac,0x2b0,0x2bc};
 #ifdef SRVROS_INTEL_GT_FLUSH
+ if(offset==0x40b0 || offset==0x4ac0) {
+  assert(!range_pa && gt_flush_live() && (gt_flush.samples==1 || gt_flush.samples==2));
+  *out=offset==0x40b0 ? 0xffffffefu : UINT32_MAX;
+  if(offset==0x40b0 && bf("arbiter-busy",gt_flush.samples))*out&=~(1u<<8);
+  if(bf("arbiter-unavailable",gt_flush.samples))*out=UINT32_MAX;
+  return !bf("arbiter-read",gt_flush.samples);
+ }
  if(boot_surface_scan.reading) {
   assert(range_pa==result.mmio_base+(offset&~4095u));
   unsigned index=(offset-0x800000u)/8;
