@@ -104,6 +104,14 @@ freestanding compiler stack check. The
 Air's ordinary boot continues to use its inherited framebuffer until a
 native provider can supply both writable scanout mappings.
 
+The i915 boot-order comparison starts at `70b671f18`. Main `fc8410da9`
+and the separate Air6,1 `dfdfd2da4` scope were reviewed. The local Ubuntu
+test uses its stock kernel and initramfs with a one-shot trace for GT
+reset, initial plane import, first GGTT bind and invalidation. A private
+buffer calibrated the bind and invalidation function tracepoints. Keep
+Ubuntu's default and the installed SrvrOS recovery payload available.
+This comparison supplies reference ordering for the native owner.
+
 The firmware review also followed the Broadwell EG2 blit operation 1.
 Its accelerated path programs temporary GGTT entries before the copy.
 It cannot supply an untouched-translation checkpoint. The review used
