@@ -274,6 +274,17 @@ GPU drain or exclusive GGTT interval.
 [ACPI display methods](https://uefi.org/htmlspecs/ACPI_Spec_6_4_html/Apx_B_Video_Extensions/display-specific-methods.html)
 [Linux i915 OpRegion readiness](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/display/intel_opregion.c#L1095-L1132)
 
+The loaded ACPI tables were checked for an independent IGPU power-off or
+reset route. The DSDT identifies `\_SB.PCI0.IGPU` as `00:02.0`. It has no
+device power or reset methods, and none of the eleven SSDTs, including
+three dynamic CPU tables, extends that scope. All twelve raw tables lack
+`_PR3`, `_PRR` and `_RST`. Linux reports `d3cold_allowed=1` as policy
+while the GPU is active in D0. The firmware tables supply no ACPI IGPU
+power-removal or reset operation for this handoff. The Linux check used
+read-only queries and did not evaluate AML methods.
+[ACPI device power management objects](https://uefi.org/specs/ACPI/6.5_A/07_Power_and_Performance_Mgmt.html)
+[Linux PCI power policy attribute](https://github.com/torvalds/linux/blob/v7.0/Documentation/ABI/testing/sysfs-bus-pci#L260-L270)
+
 Five read-only Ubuntu samples matched the native display WD fuse and
 disabled capture function. The WD activity counters and KVMR display-well
 request also read zero. The [display reader review](../intel-bdw-primary-range.md#auxiliary-display-readers-under-the-same-hold)
