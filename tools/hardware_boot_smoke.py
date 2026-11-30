@@ -648,12 +648,12 @@ def main():
                             assert b"rtl8822bu-phy: result=not-run writes=0" in exit_log
                         if manifest["config_version"].startswith("ram-usb-rtl8822bu-v5-"):
                             assert b"rtl8822bu-passive: result=not-run" in exit_log
-                        if manifest["config_version"].startswith(("ram-usb-rtl8822bu-v6-", "ram-usb-rtl8822bu-v7-")):
+                        if manifest["config_version"].startswith(("ram-usb-rtl8822bu-v6-", "ram-usb-rtl8822bu-v7-", "ram-usb-rtl8822bu-v8-")):
                             assert b"rtl8822bu-station-skipped: reason=journal-unavailable" in exit_log
                             assert b"rtl8822bu-firmware: result=" not in exit_log
                             assert b"rtl8822bu-station-tx:" not in exit_log
                             assert b"rtl8822bu-wpa2: result=credential" not in exit_log
-                        if manifest["config_version"].startswith("ram-usb-rtl8822bu-v7-"):
+                        if manifest["config_version"].startswith(("ram-usb-rtl8822bu-v7-", "ram-usb-rtl8822bu-v8-")):
                             assert b"rtl8822bu-desktop-final: connections=0 disconnects=0 return_safe=1 complete=0" in exit_log
                         assert b"laptop-capture: completed=NO" in exit_log
                     if rtl8188cu:

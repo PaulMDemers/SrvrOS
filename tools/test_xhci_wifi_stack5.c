@@ -44,6 +44,12 @@ static bool stack_test_message3(uint8_t *out,size_t cap,size_t *size){return sta
 #include <sys/wait.h>
 #include <unistd.h>
 #include <setjmp.h>
+#if defined(SRVROS_NETGEAR_AUTO_FIXTURE) && defined(__linux__)
+#include <ucontext.h>
+static unsigned netgear_auto_case;
+#else
+#define netgear_auto_case 0
+#endif
 void *kmalloc(size_t n){return malloc(n);}
 void kfree(void *p){free(p);}
 static unsigned stack_process;
@@ -303,6 +309,15 @@ static void ap_packet(const uint8_t *p,size_t n){
  if(flags&2){assert(flags==2);ap.server_seq=9000;ap_tcp_reply(p,0x12,ap.server_seq++,seq+1,NULL,0);}
  else if(size>header){
 #ifdef SRVROS_RTL8188CU_IP_TEST
+  if(netgear_auto_case){
+   static const char request[]="GET / HTTP/1.0\r\nHost: example.com\r\nConnection: close\r\n\r\n";
+   static const uint8_t response[]="HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK";
+   assert(size-header==sizeof request-1 && !memcmp(t+header,request,sizeof request-1));
+   ap_tcp_reply(p,0x18,ap.server_seq,seq+size-header,response,11);ap.server_seq+=11;
+   ap_tcp_reply(p,0x19,ap.server_seq,seq+size-header,response+11,sizeof response-12);
+   ap.server_seq+=sizeof response-11;
+   return;
+  }
   if(rtl_station_ip_fixture || bu_station_ip_fixture){
    static const char request[]="GET / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n";
    static const uint8_t headers[]="HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n";
@@ -322,7 +337,7 @@ static void ap_packet(const uint8_t *p,size_t n){
   uint8_t bytes[sizeof stack_header-1+3072];memcpy(bytes,stack_header,sizeof stack_header-1);for(unsigned i=0;i<3072;i++)bytes[sizeof stack_header-1+i]=(uint8_t)('A'+i%26);
   for(unsigned at=0;at<sizeof bytes;){unsigned count=(unsigned)sizeof bytes-at;if(count>1100)count=1100;bool last=(http_reconnect_peer || wifi_desktop5.reconnect) && !http_reconnect_peer_no_fin && at+count==sizeof bytes;ap_tcp_reply(p,last?0x19:0x18,ap.server_seq,seq+size-header,bytes+at,count);ap.server_seq+=count+(unsigned)last;at+=count;}
  }else if(flags&1){
-  bool sent_fin=http_reconnect_peer || wifi_desktop5.reconnect;
+  bool sent_fin=http_reconnect_peer || wifi_desktop5.reconnect || netgear_auto_case;
   ap_tcp_reply(p,sent_fin?0x10:0x11,ap.server_seq,seq+1,NULL,0);
   if(!sent_fin)ap.server_seq++;
   ap.closed=true;
@@ -595,11 +610,17 @@ static void rtl_test_desktop_traffic(unsigned count) {
 
 static unsigned bu_test_desktop_commands,bu_test_dhcp_failures;
 static uint32_t bu_test_previous_xid;
+#if defined(SRVROS_NETGEAR_AUTO_FIXTURE) && defined(__linux__)
+#include "test_xhci_netgear_auto.inc"
+#endif
 static bool bu_test_desktop_begin(void *context) {
  struct srv_wifi_snapshot row;
  assert(!context && wifi_service_snapshot(0,&row)==SRV_WIFI_OK && row.adapter_count==1 &&
         row.generation==1 && row.count==1 && row.row[0].channel==10 &&
         !strcmp(row.adapter,"Netgear USB Wi-Fi") && !strcmp(row.row[0].name,"Demers2.4"));
+#if defined(SRVROS_NETGEAR_AUTO_FIXTURE) && defined(__linux__)
+ if(netgear_auto_case)return netgear_fixture_begin();
+#endif
  struct srv_wifi_select request=rtl_test_desktop_request(&row,0);
  assert(wifi_service_request(SRV_WIFI_CONNECT,&request)==SRV_WIFI_OK);
  bu_test_desktop_commands=1;
@@ -607,6 +628,9 @@ static bool bu_test_desktop_begin(void *context) {
 }
 
 static bool bu_test_desktop_running(void *context) {
+#if defined(SRVROS_NETGEAR_AUTO_FIXTURE) && defined(__linux__)
+ if(netgear_auto_case)return netgear_fixture_run();
+#endif
  if(bu_test_desktop_commands==4 && bu_desktop.disconnected==2)return false;
  struct srv_wifi_snapshot row;
  assert(!context && wifi_service_snapshot(0,&row)==SRV_WIFI_OK);
@@ -1765,6 +1789,21 @@ static void connection_dhcp_receipt(unsigned fault){
 #endif
 int STACK5_TEST_MAIN(int argc,char **argv){
 #ifdef SRVROS_RTL8188CU_IP_TEST
+#if defined(SRVROS_NETGEAR_AUTO_FIXTURE) && defined(__linux__)
+ if(argc==4 && (!strcmp(argv[1],"--rtl8822bu-auto") || !strcmp(argv[1],"--rtl8822bu-auto-offline"))){
+  netgear_auto_case=!strcmp(argv[1],"--rtl8822bu-auto")?1:2;
+  bu_station_ip_fixture=bu_station_desktop_fixture=true;
+  bu_station_desktop_diagnostics_offline=netgear_auto_case==2;
+  batch_trace=test_io_gate_allowed=desktop_timer_running=desktop_replug_wait_service=true;
+  assert(stack5_peer_generation(1));
+  test_rtl8822bu_firmware(argv[2],argv[3],true);
+  assert(bu_desktop.connected==2 && bu_desktop.disconnected==2 && bu_ip.retired &&
+         netgear_child_exited && !netgear_socket && ap.icmp==1 && ap.dns==1 &&
+         (netgear_auto_case==1?netgear_child_result==0 && ap.closed:netgear_child_result==1));
+  puts("rtl8822bu: PASS unattended user program through two native desktop owner cycles and TCP retirement");
+  return 0;
+ }
+#endif
  if(argc==4 && (!strcmp(argv[1],"--rtl8822bu-desktop") || !strcmp(argv[1],"--rtl8822bu-desktop-no-offer") ||
                  !strcmp(argv[1],"--rtl8822bu-desktop-late-ack") || !strcmp(argv[1],"--rtl8822bu-desktop-retry-blocked") ||
                  !strcmp(argv[1],"--rtl8822bu-desktop-request-dropped") || !strcmp(argv[1],"--rtl8822bu-desktop-ack-missing") ||

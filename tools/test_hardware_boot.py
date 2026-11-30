@@ -97,6 +97,16 @@ class InstallTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "requires the private station record"):
             boot.stage(rtl8822bu_desktop=True)
 
+    def test_netgear_unattended_recipe(self):
+        version = "ram-usb-rtl8822bu-v8-laptop-probe-12345678-auto-return"
+        config = boot.limine_config("0123456789abcdef", version)
+        self.assertIn("srvros.capture=wifi-rtl8822bu-auto srvros.startup-journal=1 "
+                      "srvros.capture-failure=reboot", config)
+        with self.assertRaisesRegex(ValueError, "requires the private station record"):
+            boot.stage(rtl8822bu_auto=True)
+        with self.assertRaisesRegex(ValueError, "Choose one Netgear desktop trial"):
+            boot.stage(rtl8822bu_auto=True, rtl8822bu_desktop=True)
+
     def test_netgear_cutoff_decoder_distinguishes_timeout_and_missing_target(self):
         from rtl8822bu_station_cut import decode
         sample = ("rtl8822bu-station-cut: phase=beacon ready=1 cr=0x6ff pause=0xff grant=0xdd03 "
