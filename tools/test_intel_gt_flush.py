@@ -672,6 +672,11 @@ class FlushAcknowledgements(unittest.TestCase):
         self.assertTrue(result['complete'] and result['powered_block_observed'])
         self.assertEqual((result['fresh_engine_mask'], result['fresh_l3'], result['summary']['held']),
                          (31, True, 2))
+        self.assertEqual(result['post_engine_l3_poll'], 1)
+        early = bootstrap_result(observe('park-rc1e-l3-before-engines'))['flush']['park']
+        self.assertTrue(early['complete'] and early['summary']['returned'])
+        self.assertEqual((early['fresh_engine_mask'], early['fresh_l3'], early['powered_block_observed']),
+                         (31, False, False))
         pinned = result['pinned_pipe']
         self.assertTrue(pinned['all_packets_bracketed'] and pinned['drain_observed_with_original_pin'])
         self.assertEqual(len(pinned['samples']), len(result['frames']))
@@ -690,20 +695,27 @@ class FlushAcknowledgements(unittest.TestCase):
         pulse_row = next(row for row in acknowledged.splitlines()
                          if row.startswith('intel-park-frame: v=1 n=2 op=1 '))
         data = pulse_row.split(' data=')[1]
-        for offset in (3, 5):
+        for offset in (8, 10):
             raw = bytearray(base64.b64decode(data))
             raw[4 * offset] = 0x10
             forged = acknowledged.replace(pulse_row, pulse_row.replace(data, base64.b64encode(raw).decode()))
             with self.subTest(widi_word=offset), self.assertRaises(ValueError):
                 bootstrap_result(forged)
-        for offset, value in ((0, 1 << 8), (13, 1 << 14), (2, 1 << 7), (15, 1 << 11)):
+        for offset, value in ((0, 1 << 8), (22, 1 << 14), (2, 1 << 7), (24, 1 << 11),
+                              (3, 1 << 16), (17, 1 << 16)):
             raw = bytearray(base64.b64decode(data))
             original = int.from_bytes(raw[4 * offset:4 * offset + 4], 'little')
             raw[4 * offset:4 * offset + 4] = (original | value).to_bytes(4, 'little')
             forged = acknowledged.replace(pulse_row, pulse_row.replace(data, base64.b64encode(raw).decode()))
             with self.subTest(reset_word=offset), self.assertRaises(ValueError):
                 bootstrap_result(forged)
-        historical = acknowledged.replace('intel-park: v=11 ', 'intel-park: v=10 ')
+        def legacy_packet(match):
+            raw = base64.b64decode(match[2])
+            compact = raw[:12] + raw[32:68] + raw[84:88] + raw[88:]
+            return match[1] + 'words=16 data=' + base64.b64encode(compact).decode()
+
+        historical = re.sub(r'(?m)(^intel-park-frame: v=1 n=\d+ op=1 [^\n]*?)words=25 data=(\S+)',
+                            legacy_packet, acknowledged.replace('intel-park: v=12 ', 'intel-park: v=10 '))
         self.assertTrue(bootstrap_result(historical)['flush']['park']['powered_block_observed'])
         for fault in ('park-rc1e-stale', 'park-rc1e-cpd-drift'):
             with self.subTest(fault=fault):

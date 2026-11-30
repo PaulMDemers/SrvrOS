@@ -4,7 +4,7 @@
 
 enum { PARK_CTL = 0xa090, PARK_STATE = 0xa094, PARK_CPD = 0xa180,
        PARK_RC1E = 2u << 16, PARK_RC6 = 4u << 16,
-       PARK_AUTO = 0x90040000, PARK_POLLS = 8, PARK_WORDS = 24,
+       PARK_AUTO = 0x90040000, PARK_POLLS = 8, PARK_WORDS = 25,
        PARK_INTERVAL_US = BDW_TRAFFIC_BLOCK_US / PARK_POLLS,
        PARK_COLD_END_US = 5000, PARK_COLD_FIRST_POLL = 6, PARK_EDGE_US = 250,
        PARK_RC1E_HOLD_US = 250,
@@ -534,7 +534,8 @@ static bool park_sample(struct bdw_traffic_sample *s, enum park_op op, bool *dra
     bool ok;
     switch (op) {
     case PARK_OPEN: case PARK_REOPEN: ok = intel_bdw_traffic_open(s); break;
-    case PARK_POLL: ok = intel_bdw_traffic_observe(s,drained); break;
+    case PARK_POLL: ok = s->l3_after_engines ? intel_bdw_traffic_poll(s,drained) :
+                                              intel_bdw_traffic_observe(s,drained); break;
     case PARK_HELD: ok = intel_bdw_traffic_still_blocked(f,park_read); break;
     default: return false;
     }
@@ -556,7 +557,7 @@ static bool park_start(struct wake_adapter *a, struct intel_gt_access *g)
     if (air_park.original[0] != PARK_AUTO || air_park.original[1] != PARK_RC6 ||
         gt_flush.raw[0][13] != PARK_AUTO || gt_flush.raw[0][14] != PARK_RC6 ||
         !park_alias(true)) return false;
-    struct bdw_traffic_sample sample = {.read=park_read};
+    struct bdw_traffic_sample sample = {.read=park_read,.l3_after_engines=park_rc1e_trial()};
     bool drained = false;
     if (!park_sample(&sample,PARK_OPEN,&drained) || !park_owner(a,g) || !park_vcs1_apply()) return false;
     if (park_rc1e_trial()) {
@@ -596,7 +597,9 @@ static bool park_start(struct wake_adapter *a, struct intel_gt_access *g)
         if (i && !park_wait_offset(i * PARK_INTERVAL_US,air_park.frames[air_park.frames_used-1].end)) return false;
         if (!park_sample(&sample,PARK_POLL,&drained)) return false;
         struct park_frame *f = &air_park.frames[air_park.frames_used-1];
-        if (f->count != 16) return false;
+        unsigned expected = !sample.l3_after_engines ? 16 :
+            ((f->raw[0] | f->raw[1]) & BDW_GAM_CLIENTS) ? 15 : 25;
+        if (f->count != expected) return false;
         uint64_t end = f->end;
         if (end < begin || end-begin > BDW_TRAFFIC_BLOCK_US) return false;
         if (drained) {
@@ -716,7 +719,7 @@ static void park_report(void)
                 (uint64_t)f->pipe_frame[0],(uint64_t)f->pipe_frame[1]);
     }
     console_printf("intel-park: v=%u poll_origin_us=%u returned_us=%u prepare_us=%u smi_checks=%u smi_last=%u panel_checks=%u plane=%x surface=%x live=%x attempts=%u returns=%u opened=%u unmapped=%u sampled=%u held=%u reopened=%u returned=%u ctl=%x target=%x set_ctl=%x set_target=%x final_ctl=%x final_target=%x restore_ctl=%x restore_target=%x\n",
-        (uint64_t)(park_rc1e_trial() ? 11 : park_edge_trial() ? 9 : park_vcs1_trial() ? 8 : park_cold_trial() ? 7 : 3),
+        (uint64_t)(park_rc1e_trial() ? 12 : park_edge_trial() ? 9 : park_vcs1_trial() ? 8 : park_cold_trial() ? 7 : 3),
         air_park.poll_origin_us,air_park.returned_us,air_park.prepare_us,(uint64_t)air_park.smi_checks,(uint64_t)air_park.smi_last,
         (uint64_t)air_park.panel_checks,(uint64_t)air_park.plane,(uint64_t)air_park.surface,(uint64_t)air_park.live,
         (uint64_t)air_park.attempts,(uint64_t)air_park.returns,(uint64_t)air_park.mapped,

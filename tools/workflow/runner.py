@@ -572,7 +572,7 @@ class Runner:
                 state['peer_stop_version'] = 1
             if payload.get('gt_arbiter_version') == 1:
                 state['gt_arbiter_version'] = 1
-            if payload.get('software_park_version') in range(1, 12):
+            if payload.get('software_park_version') in range(1, 13):
                 state['software_park_version'] = payload['software_park_version']
             if payload.get('park_timing_file_version') == 1:
                 state['park_timing_file_version'] = 1

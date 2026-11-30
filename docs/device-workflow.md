@@ -242,7 +242,13 @@ timing report includes the RC1e policy receipt. The full exit log retains
 the raw traffic samples. Version 11 also rejects an overlapping GAM
 reset reason or reset-flow acknowledgement in either arbiter sample.
 The stage manifest binds the expected park receipt version. Version 10
-reports still use their original interpretation.
+and 11 reports still use their original interpretation. Version 12 saves
+the GAM idle and both video engines' reference and prefetch reads on each
+side of the L3 and engine messages in a closed request packet. It requires
+a quiet packet with L3 low and all five engines blocked before a later L3
+edge can qualify. The collector checks that order again from the raw USB
+log and records the qualifying poll if present. The original Pipe A
+and backing checks bracket every packet under the same 10 ms window.
 [Broadwell register reference, p. 1317](https://cdrdv2-public.intel.com/v1/dl/getcontent/690789).
 
 New Air7,2 flush stages add a Pipe A receipt around each RC1e traffic

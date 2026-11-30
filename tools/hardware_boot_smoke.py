@@ -919,7 +919,7 @@ def main():
                                 if flush:
                                     assert proof['diagnostic_flush'] and not proof['flush']['samples']
                                     park_version = manifest.get('software_park_version')
-                                    if park_version in (10, 11):
+                                    if park_version in (10, 11, 12):
                                         park = proof['flush']['park']
                                         assert park['summary']['v'] == park_version and not park['complete'] and not park['frames']
                                         assert not any(value for key, value in park['rc1e'].items() if key != 'v')

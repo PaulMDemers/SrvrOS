@@ -11,7 +11,7 @@ RC1E = 2 << 16
 GAM = 0x5f
 RESET_REASONS = 0xff00
 RESET_ACKS = 0xdf4
-RC1E_VERSIONS = ('intel-park: v=10 ', 'intel-park: v=11 ')
+RC1E_VERSIONS = ('intel-park: v=10 ', 'intel-park: v=11 ', 'intel-park: v=12 ')
 TIMING_FILE = 'park-timing.log'
 TIMING_PREFIXES = (b'laptop-capture: boot options=', b'intel-park-forcewake: ', b'intel-park: ',
                    b'intel-park-rc6: ', b'laptop-capture: completed=', b'intel-park-rc6-clock: ',
@@ -211,7 +211,8 @@ def park_result(text, cold, change, timing, wake_complete, flush, backing_guard)
     require(len(headers) == 1)
     regs = ('ctl', 'target', 'set_ctl', 'set_target', 'final_ctl', 'final_target', 'restore_ctl', 'restore_target')
     counts = ('attempts', 'returns', 'opened', 'unmapped', 'sampled', 'held', 'reopened', 'returned')
-    strict_reset = headers[0].startswith('intel-park: v=11 ')
+    ordered_l3 = headers[0].startswith(RC1E_VERSIONS[2])
+    strict_reset = headers[0].startswith(RC1E_VERSIONS[1:])
     rc1e_trial = headers[0].startswith(RC1E_VERSIONS)
     edge_trial = headers[0].startswith('intel-park: v=9 ')
     vcs1_trial = edge_trial or headers[0].startswith('intel-park: v=8 ')
@@ -225,7 +226,7 @@ def park_result(text, cold, change, timing, wake_complete, flush, backing_guard)
     stamps = ('returned_us', 'prepare_us', 'smi_checks', 'smi_last', 'panel_checks') if pre_reset else ()
     if spaced:
         stamps = ('poll_origin_us', *stamps)
-    version = 11 if strict_reset else 10 if rc1e_trial else 9 if edge_trial else 8 if vcs1_trial else 7 if scoped else 6 if detailed else 5 if timed else 4 if cold_trial else 3 if spaced else 2 if pre_reset else 1
+    version = 12 if ordered_l3 else 11 if strict_reset else 10 if rc1e_trial else 9 if edge_trial else 8 if vcs1_trial else 7 if scoped else 6 if detailed else 5 if timed else 4 if cold_trial else 3 if spaced else 2 if pre_reset else 1
     h = fields(headers[0], 'intel-park:', ('v', *stamps, *panel, *counts, *regs), (*regs, *panel), versions=(version,))
     require(h['returns'] <= h['attempts'] <= 2 and h['unmapped'] <= h['opened'] <= 1 and
             max(h['sampled'], h['reopened'], h['returned']) <= 1 and h['held'] <= 2)
@@ -238,7 +239,7 @@ def park_result(text, cold, change, timing, wake_complete, flush, backing_guard)
         require(m)
         n, op, begin, end, size = map(int, m.groups()[:5])
         raw = base64.b64decode(m[6], validate=True)
-        require(n == len(frames) < 12 and size <= (15, 16, 20, 15)[op] and len(raw) == size * 4
+        require(n == len(frames) < 12 and size <= (15, 25 if ordered_l3 else 16, 20, 15)[op] and len(raw) == size * 4
                 and begin >= previous and (not end or end > begin))
         frames.append(dict(op=op, begin=begin, end=end, words=list(struct.unpack(f'<{size}I', raw))))
         previous = max(end, begin)
@@ -337,7 +338,12 @@ def park_result(text, cold, change, timing, wake_complete, flush, backing_guard)
         require(len(result['cold']['samples']) == 2 and
                 0 < result['cold']['wake']['rewake_us'] <= polls[0]['begin'])
     for f in frames:
-        require(len(f['words']) == (15, 16, 20, 15)[f['op']] and 0xffffffff not in f['words']
+        w = f['words']
+        expected = (15, 16, 20, 15)[f['op']]
+        if ordered_l3 and f['op'] == 1:
+            require(len(w) >= 3)
+            expected = 15 if (w[0] | w[1]) & GAM else 25
+        require(len(w) == expected and 0xffffffff not in w
                 and 0 < f['end'] - f['begin'] <= 10000)
     require(open_frame(frames[0]['words'], strict_reset) and open_frame(frames[-1]['words'], strict_reset)
             and frames[-2]['end'] - polls[0]['begin'] <= 10000)
@@ -356,9 +362,16 @@ def park_result(text, cold, change, timing, wake_complete, flush, backing_guard)
     engine_ack = go_closed = request_closed = response_closed = 0
     reset_reasons = RESET_REASONS if strict_reset else 0x8000
     reset_acks = RESET_ACKS if strict_reset else 0x400
-    for f in polls:
+    for index, f in enumerate(polls):
         require(not drained)
         w = f['words']
+        idle = True
+        if ordered_l3:
+            if len(w) == 25:
+                idle = all(not value & 0xff0000 for value in w[3:7] + w[17:21]) and bool(w[7] & w[21] & 1)
+                w = w[:3] + w[8:17] + [int(idle)] + w[22:]
+            else:
+                w = w[:12] + [0] + w[12:]
         previous_widi_closed = bool(go_closed & (1 << 5))
         pulse = bool(w[4] & 1)
         widi_bracket_closed = not (w[3] | w[5]) & 0x11
@@ -383,11 +396,17 @@ def park_result(text, cold, change, timing, wake_complete, flush, backing_guard)
                     if not permit:
                         go_closed |= 1 << i
         closed = arbiter(w[:3], False, strict_reset) and arbiter(w[-3:], False, strict_reset)
-        if closed and widi_bracket_closed and not w[11] & 0x11:
+        if (closed and widi_bracket_closed and not w[11] & 0x11 and
+                (not ordered_l3 or (idle and engine_ack == 31 and go_closed == 63))):
             if not pulse:
                 low = True
             elif low and not high:
                 fresh = True
+                if ordered_l3:
+                    result['post_engine_l3_poll'] = index
+        elif ordered_l3:
+            require(not fresh)
+            low = False
         high = pulse
         drained = bool(closed and fresh and engine_ack == 31 and go_closed == 63 and w[12] & 1)
     require(drained == bool(h['held']) and all(held_frame(f['words'], strict_reset) for f in frames if f['op'] == 2))
