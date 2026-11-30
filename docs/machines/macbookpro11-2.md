@@ -2550,6 +2550,23 @@ Demers2.4 desktop cycles. The in-guest checks include local Ping, DNS,
 and HTTP as separate results. Reattach and provider switching follow
 physical validation of this session.
 
+Release `4be3afc0ea71f213` from `7e2aca17e` is installed. The driver
+captures its initial bulk-IN queue and cursor before firmware startup and
+writes the same fields next to the stop receipt. Native-path replay removed
+the early line from a 64 KiB tail and verified the exit receipt against the
+independent stop cursor. It also rejected an invalid retained queue. The
+return collector joins overlapping workspace snapshots by byte range to
+recover each connection's stage receipts.
+
+The native desktop, standalone, USB, bounded network, System and CCMP tests
+passed. Four journal rehearsals and the exact GPT workspace boot and
+recovery rehearsal passed. Recovery `74da74e0b57afbb8` and Ubuntu's boot
+default were verified. EFI space was reclaimed from the archived inactive
+`81cd01210d92001c` payload. The Linux control reached HTTP 200 and confirmed
+both ASUS taps. The repeat run tracks 801 preexisting workspace files and
+records its one-shot state in
+`build/bringup/pro112-rtl8822bu-desktop-retained-ring/run.json`.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
