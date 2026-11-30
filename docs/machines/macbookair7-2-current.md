@@ -180,6 +180,15 @@ module with a dispatch dependency. The executable consumer registers
 both fixed and dynamically assigned I/O ranges. The active trap's owner
 and whether its handler accesses the GPU remain unverified.
 
+The Air's `IGPU._DOS` method updates the ACPI output-switch policy.
+The OpRegion event paths use the ACPI video and backlight readiness
+fields. Ubuntu's read-only i915 snapshot confirmed OpRegion 2.0.0,
+`DRDY=1`, `ARDY=1`, and `TCHE=2` (backlight). These readiness fields
+describe display event handling. The interface supplies no completed
+GPU drain or exclusive GGTT interval.
+[ACPI display methods](https://uefi.org/htmlspecs/ACPI_Spec_6_4_html/Apx_B_Video_Extensions/display-specific-methods.html)
+[Linux i915 OpRegion readiness](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/display/intel_opregion.c#L1095-L1132)
+
 The upper-GGTT VM qualification exhausted host disk space while
 copying the 128 MiB disposable workspace before compression. With
 sparse copying, the exact `5ecc9926160a2a6e` Q35 rerun allocated 4 MiB
