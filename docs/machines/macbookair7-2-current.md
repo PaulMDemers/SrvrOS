@@ -10,6 +10,14 @@ tear-free scanout is still pending.
 
 ## Current Air7,2 work on PR 301
 
+The native reset admission checkpoint starts at `f6c32d2d0`. Main
+`e2a0b4a8a` and the separate Air6,1 work at `dfdfd2da4` were reviewed.
+Scope is the Broadwell PCI reset gate and its joined eDP host and Q35
+fixtures. Require the same post-engine L3 writeback edge before closing
+PCI decode, with the original framebuffer pinned. A reset receipt can
+underpin the driver-owned range only if the native provider also holds
+firmware and display-proxy requests out across the reset.
+
 The driver-owned takeover checkpoint starts at `4287b4102`. Integration
 main `e2a0b4a8a` and Air6,1 at `dfdfd2da4` were reviewed. The Air's native
 EFI teardown still supplies no framebuffer-preserving range handoff.
