@@ -164,6 +164,13 @@ takeover cases. The Broadwell alias image also built. Native deployment
 still requires the live range and independent requester and completion
 proofs.
 
+The next presentation lifetime checkpoint starts at `15836e4a0`. Main
+`fc8410da9`, Air6,1 `dfdfd2da4` and Pro11,2 `30614ce55` were reviewed.
+Scope is the Broadwell two-buffer controller, publication lease validation
+and the joined host and Q35 fixture. Recheck both exact allocator entries
+around the provider callback so loss of a lease cannot complete a flip or
+release a reader pin. Preserve the native hardware admission checks.
+
 Three read-only Ubuntu samples of the Air's Wildcat Point-LP LPC
 controller (`8086:9cc3`, revision 3) found global SMI enabled and I/O
 trap 0 enabled (`IOTR0=0x000000f000fc2001`). The other three trap
