@@ -335,6 +335,13 @@ The fix adds a clock sample at those three boundaries under the existing
 10 ms deadline. All 466 host transfer cases and 245 Q35 cases passed, along
 with the publication and lifetime suites and the freestanding frame check.
 
+The traffic ticket timing follow-up starts at `469af303e`. Main `fc8410da9`,
+Air6,1 `dfdfd2da4` and Pro11,2 `30614ce55` were reviewed. Scope is the
+Broadwell drain transaction before acquisition and relinquishment of the
+device traffic ticket, and its joined fixture. Check the original clock after
+the final hardware observation and before requesting or releasing the ticket.
+An expired held transaction keeps the range and framebuffer pinned.
+
 The upper-GGTT VM qualification exhausted host disk space while
 copying the 128 MiB disposable workspace before compression. With
 sparse copying, the exact `5ecc9926160a2a6e` Q35 rerun allocated 4 MiB
