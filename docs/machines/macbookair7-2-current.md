@@ -54,6 +54,14 @@ hardware-detiled aperture on an Ubuntu/i915 private object. The panel
 remained active at 1%. A SrvrOS-admitted buffer and native Pipe A CRC of
 its staged pixels remain to be qualified.
 
+The mapped-buffer update checkpoint starts at `425b27c6e`. Shared main
+`fc8410da9`, Air6,1 `dfdfd2da4` and Pro11,2 `ae07da8ec` were reviewed.
+Scope is the scanout publication and RAM lifetimes. Serialize a CPU copy
+into an inactive, already mapped buffer with software reader pins and an
+independent device-retirement check. Finish cache publication before
+admitting another reader, without changing GGTT entries. Reuse the live
+range provider and existing host and Q35 transfer fixtures.
+
 The boot-time takeover follow-up starts at `df0f8bb61`. Main `fc8410da9`
 and the independent Air6,1 branch `dfdfd2da4` were reviewed. Scope is the
 native Broadwell PCI reopening boundary and its queue and display owner
