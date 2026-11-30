@@ -2592,6 +2592,14 @@ archived under `evidence-4be3afc0ea71f213`. Ubuntu booted with the
 normal default and recovery verified. The next hardware work still
 needs a full second Disconnect plus explicit DNS and HTTP evidence.
 
+The next Netgear scope starts at `823a467f5` with main inspected at
+`fdfbf169d`. An unattended diagnostic will exercise two Connect and explicit
+Disconnect cycles through the same Wi-Fi service as System, recording gateway
+ping, standalone DNS and HTTP results for each cycle. Scope is the local
+trial image, userspace diagnostic and native owner validation. It depends on
+the preserved Demers2.4 station profile, four 32 KiB receive requests and the
+existing journal and workspace return path. Reattach remains a separate trial.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
