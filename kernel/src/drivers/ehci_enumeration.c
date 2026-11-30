@@ -9,6 +9,7 @@
 #define EHCI_HUB_POLL_US 2000u
 #define USB_HUB_CHANGE_CONNECTION (1u << USB_FEATURE_C_PORT_CONNECTION)
 #define USB_HUB_CHANGE_RESET (1u << USB_FEATURE_C_PORT_RESET)
+#define USB_CLASS_VIDEO 0x0eu
 
 static uint16_t read_le16(const uint8_t *bytes) {
     return bytes[0] | ((uint16_t)bytes[1] << 8);
@@ -140,6 +141,8 @@ static bool enumerate_hub(struct ehci_enumeration *bus, const struct ehci_contro
         if (!hub_status(bus, hub, port, &status) || (status & (USB_HUB_PORT_ENABLE | USB_HUB_PORT_RESET))) {
             return false;
         }
+        if (bus->camera_topology) console_printf("ehci-camera-port: hub=%u port=%u status=%x\n",
+            (uint64_t)hub->address, (uint64_t)port, (uint64_t)status);
     }
     for (uint8_t port = 1; port <= ports; port++) {
         uint32_t status;
@@ -195,6 +198,11 @@ bool ehci_enumerate_device(struct ehci_enumeration *bus, uint8_t parent, uint8_t
         descriptor[7] != target.packet_size || !descriptor[17]) return false;
     bool hub = descriptor[4] == USB_CLASS_HUB;
     if (hub && !full_speed && (descriptor[6] < 1 || descriptor[6] > 2 || depth == EHCI_HUB_DEPTH_LIMIT)) return false;
+    uint16_t vendor = read_le16(descriptor + 8);
+    uint16_t product = read_le16(descriptor + 10);
+    if (bus->camera_topology) console_printf(
+        "ehci-camera-device: parent=%u port=%u vendor=%x product=%x class=%x\n",
+        (uint64_t)parent, (uint64_t)port, (uint64_t)vendor, (uint64_t)product, (uint64_t)descriptor[4]);
 
     uint8_t address = (uint8_t)(bus->devices + 1);
     bus->step.operation = "set device address";
@@ -206,8 +214,15 @@ bool ehci_enumerate_device(struct ehci_enumeration *bus, uint8_t parent, uint8_t
     uint16_t configuration_length = read_configuration(bus, &target, hub, configuration);
     if (!configuration_length) return false;
     bus->devices++;
-    uint16_t vendor = read_le16(descriptor + 8);
-    uint16_t product = read_le16(descriptor + 10);
+    if (bus->camera_topology) {
+        for (unsigned pos = 9; pos < configuration_length; pos += configuration[pos]) {
+            const uint8_t *entry = configuration + pos;
+            if (entry[1] != USB_DESC_INTERFACE || entry[3] || entry[5] != USB_CLASS_VIDEO) continue;
+            bus->video_interfaces++;
+            console_printf("ehci-camera-video: address=%u interface=%u subclass=%u protocol=%u\n",
+                (uint64_t)address, (uint64_t)entry[2], (uint64_t)entry[6], (uint64_t)entry[7]);
+        }
+    }
     if (bus->device_found) bus->device_found(bus->context, &target, vendor, product, parent, port,
         configuration, configuration_length);
     console_printf("ehci: device address=%u parent=%u port=%u vendor=%x product=%x class=%x configuration=%u\n",

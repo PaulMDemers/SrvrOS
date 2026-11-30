@@ -23,6 +23,7 @@ struct fixture {
     bool low_speed;
     bool bad_packet;
     bool split_stuck;
+    bool video;
     bool multi_tt, multi_tt_selected, wrong_alternate, missing_alternate;
 };
 
@@ -103,7 +104,7 @@ static bool control_fixture(void *context, const struct ehci_control_target *tar
         uint8_t bytes[] = {9, USB_DESC_CONFIGURATION, 25, 0, 1, 1, 0, 0xe0, 0,
             9, USB_DESC_INTERFACE, 0, 0, 1, USB_CLASS_HUB, 0, 0, 0,
             7, USB_DESC_ENDPOINT, 0x81, 3, 1, 0, 12};
-        if (address > 1) bytes[14] = 3;
+        if (address > 1) bytes[14] = f->video ? 0x0e : 3;
         return reply(setup, data, received, bytes, sizeof(bytes));
     }
     if (setup->request_type == 0 && setup->request == USB_REQ_SET_ADDRESS) {
@@ -182,7 +183,7 @@ static bool run(struct fixture *f, struct ehci_enumeration *bus) {
     f->ports[0] = f->ports[1] = USB_HUB_PORT_CONNECTION | PORT_CHANGED;
     now = 0;
     *bus = (struct ehci_enumeration) { .control = control_fixture, .context = f, .split = f->split,
-        .trackpad_multi_tt = f->multi_tt };
+        .trackpad_multi_tt = f->multi_tt, .camera_topology = f->video };
     return ehci_enumerate_device(bus, 0, 1, 0, false);
 }
 
@@ -192,6 +193,10 @@ int main(void) {
     assert(run(&f, &bus));
     assert(bus.devices == 2 && bus.hubs == 1 && bus.deferred == 1 && f.addresses == 2);
     assert(!f.default_port && !f.reset_polls[2]);
+
+    f = (struct fixture) { .video = true };
+    assert(run(&f, &bus));
+    assert(bus.devices == 2 && bus.video_interfaces == 1 && f.addresses == 2);
 
     f = (struct fixture) { .bad_hub = true };
     assert(!run(&f, &bus));

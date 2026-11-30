@@ -37,10 +37,12 @@ struct ehci_enumeration {
         const uint8_t *configuration, uint16_t configuration_length);
     bool split;
     bool trackpad_multi_tt;
+    bool camera_topology;
     unsigned devices;
     unsigned split_devices;
     unsigned hubs;
     unsigned deferred;
+    unsigned video_interfaces;
     struct ehci_scan_step step;
 };
 

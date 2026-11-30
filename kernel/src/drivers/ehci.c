@@ -191,6 +191,8 @@ struct ehci_probe_report {
     bool enumerated;
     bool dma_released;
     bool access_retired;
+    bool camera_topology;
+    unsigned video_interfaces;
     uint8_t trial_hub;
     uint8_t topcase_address;
     uint8_t flash_address;
@@ -645,6 +647,10 @@ static bool enumerate_root_ports(const struct ehci_probe_report *report, struct 
     }
     bus->step = (struct ehci_scan_step) { .operation = "root port power and debounce" };
     if (!timer_delay_us(100000)) return false;
+    if (bus->camera_topology) {
+        for (unsigned i = 0; i < report->ports; i++)
+            console_printf("ehci-camera-port: hub=0 port=%u status=%x\n", (uint64_t)i + 1, (uint64_t)ports[i]);
+    }
     for (unsigned i = 0; i < report->ports; i++) {
         bus->step = (struct ehci_scan_step) { .operation = "root port status", .port = (uint8_t)(i + 1) };
         uint32_t status = read_root_port(bus, &ports[i]);
@@ -729,8 +735,12 @@ static void enumerate_controller(const struct pci_device *device, volatile uint3
     struct ehci_control_path path = { .op = op, .dma = pmm_phys_to_virt(physical), .physical = (uint32_t)physical,
         .report = report, .trial_slot = trial_slot };
     struct ehci_enumeration bus = { .control = control_transfer, .context = &path, .split = split,
-        .trackpad_multi_tt = mode == EHCI_BOOT_TRACKPAD_TRIAL || keep_trackpad,
+        .trackpad_multi_tt = mode == EHCI_BOOT_TRACKPAD_TRIAL || keep_trackpad ||
+            (report->camera_topology && trial_slot == 0),
+        .camera_topology = report->camera_topology,
         .device_found = trial_slot >= 0 ? track_trial_device : 0, .step = { .operation = "configure DMA and bus mastering" } };
+    if (bus.camera_topology) console_printf("ehci-camera: scan pci=%u:%u.%u ports=%u\n",
+        (uint64_t)device->bus, (uint64_t)device->device, (uint64_t)device->function, (uint64_t)report->ports);
     path.scan = &bus.step;
     *path.dma = (struct ehci_dma) { .qh = { .link = EHCI_LINK_END,
         .overlay = { .next = EHCI_LINK_END, .alternate = EHCI_LINK_END } } };
@@ -754,6 +764,10 @@ static void enumerate_controller(const struct pci_device *device, volatile uint3
         report->stopped = bus.step;
         report->stopped_usbsts = report->transfer_failure.reason ? report->transfer_failure.usbsts : op[EHCI_USBSTS];
     }
+    report->video_interfaces = bus.video_interfaces;
+    if (bus.camera_topology) console_printf("ehci-camera: scanned pci=%u:%u.%u complete=%u devices=%u deferred=%u video_interfaces=%u\n",
+        (uint64_t)device->bus, (uint64_t)device->device, (uint64_t)device->function, (uint64_t)complete,
+        (uint64_t)bus.devices, (uint64_t)bus.deferred, (uint64_t)bus.video_interfaces);
     uint64_t frame_list = 0, transfer_page = 0;
     if (complete && keep_keyboard) {
         report->keyboard_result = configure_keyboard(&path, &frame_list);
@@ -1234,7 +1248,7 @@ bool ehci_desktop_trackpad_save(const char *release, const char *volume) {
     return save_trackpad_log(vmm_kernel_address_space(), release, volume, false);
 }
 
-bool ehci_desktop_workspace_start(const char *volume) {
+static bool desktop_workspace_start(const char *volume, bool camera_topology) {
     uint64_t root = vmm_kernel_address_space();
     if (!timer_reference_ready() || !desktop_ehci_root(root) || workspace_active() ||
         desktop_workspace.device || desktop_workspace.unsafe) return false;
@@ -1244,6 +1258,7 @@ bool ehci_desktop_workspace_start(const char *volume) {
         if (desktop_workspace_attachments >= sizeof desktop_workspace_storage / sizeof desktop_workspace_storage[0])
             return false;
         struct ehci_probe_report *report = &desktop_workspace.report;
+        report->camera_topology = camera_topology;
         bool reusable = probe_controller(device, root, EHCI_BOOT_DESKTOP_WORKSPACE, report, 1, NULL);
         if (!desktop_workspace.device) {
             desktop_workspace.unsafe = !reusable || (report->reset_halted && !report->dma_released);
@@ -1262,6 +1277,36 @@ bool ehci_desktop_workspace_start(const char *volume) {
     if (!workspace_mount(volume)) return false;
     console_write("ehci-desktop-workspace: backend=usb mounted=1\n");
     return true;
+}
+
+bool ehci_desktop_workspace_start(const char *volume) {
+    return desktop_workspace_start(volume, false);
+}
+
+bool ehci_camera_workspace_start(const char *volume) {
+    return desktop_workspace_start(volume, true);
+}
+
+const char *ehci_camera_scan(bool *safe) {
+    uint64_t root = vmm_kernel_address_space();
+    const struct pci_device *device = captured_topcase_controller();
+    *safe = true;
+    if (!device || !desktop_workspace.device || !timer_reference_ready() ||
+        !vmm_diagnostic_sole_kernel_root(root)) return "INCOMPLETE";
+    struct ehci_probe_report report = {.handoff = "not-attempted", .mapping = "none", .camera_topology = true};
+    bool reusable = probe_controller(device, root, EHCI_BOOT_SPLIT, &report, 0, NULL);
+    print_scan_stop(&report);
+    *safe = reusable && report.access_retired && (!report.reset_halted || report.dma_released);
+    console_printf("ehci-camera: topcase-controller dma=%s mapping=%s\n",
+        report.dma_released ? "released" : "unverified", report.mapping);
+    if (!*safe || !report.enumerated || !desktop_workspace.report.enumerated) return "INCOMPLETE";
+    return report.video_interfaces || desktop_workspace.report.video_interfaces ? "VIDEO_FOUND" : "NO_VIDEO_SEEN";
+}
+
+bool ehci_camera_workspace_report(const char *release, bool startup) {
+    if (!workspace_active()) return false;
+    if (startup) console_printf("ehci-camera: release=%s phase=startup workspace=1\n", release);
+    return persist_flash_report(release, startup, EHCI_CAMERA_REPORT) && workspace_flush_committed();
 }
 
 bool ehci_desktop_workspace_resume_possible(void) {

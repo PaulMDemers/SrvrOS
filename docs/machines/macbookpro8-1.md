@@ -1869,6 +1869,33 @@ trial also counted a third mount and second reinsertion in each boot.
 The Files checklist and verdict now use one complete reinsertion
 sequence, with both mounts, listings, and ejects verified.
 
+### Built-in camera topology
+
+This block starts at integration merge `e2a0b4a8a`. It scopes the
+MacBookPro8,1 EHCI enumeration diagnostics and USB report profile.
+The open display, login, shared-memory and export PRs do not overlap.
+Collect controller, hub-port and USB video interface evidence before
+selecting a camera driver or attempting video transfers.
+
+Ubuntu enumerated the internal hubs, topcase, Bluetooth and IR
+receiver and exposed no V4L2 node. Both EHCI root hubs report port 2
+powered and disconnected. The three-port internal hub also reports
+port 3 powered and disconnected with no over-current event. There is
+no PCI multimedia camera function on this unit. The next checkpoint
+is an unattended native scan of the captured EHCI paths with startup
+and final reports on the USB flash drive.
+
+Native release `67be4f3400e94750` completed both EHCI scans and
+reported `NO_VIDEO_SEEN`. The two root hubs showed port 2 powered
+with no attachment, and the three-port internal hub showed the same
+status on port 3. The scan found both hubs, the full-speed Bluetooth
+hub, the topcase and the flash drive. The low-speed IR branch was
+deferred. Neither scan exposed a video interface. This matches the
+Ubuntu topology on this unit. Both USB reports verified, the offline
+allocation check passed for 359 files, and Ubuntu returned with its
+recovery payload restored. Camera streaming work needs an enumerated
+camera before it can continue.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a
