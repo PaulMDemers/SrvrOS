@@ -2432,10 +2432,11 @@ void kmain(void) {
         console_write("lpss-spi: polling worker not started\n");
     }
     bool timer_running = timer_wait_ticks_bounded(5, 100000000);
-    if (timer_running && (sdxc_auto_trial || sdxc_desktop_trial || (regular_lid_profile && ehci_regular_input))) {
+    bool sdxc_trial = sdxc_auto_trial || sdxc_desktop_trial;
+    if (timer_running && (sdxc_trial || (regular_lid_profile && ehci_regular_input))) {
         /* MMIO admission requires the sole kernel root with interrupts masked. */
         __asm__ volatile ("cli" : : : "memory");
-        bool ready = pro81_sdxc_desktop_start(sdxc_desktop_trial);
+        bool ready = pro81_sdxc_desktop_start(sdxc_trial);
         __asm__ volatile ("sti" : : : "memory");
         if (!ready) console_write("pro81-sdxc-files: reader unavailable\n");
     }

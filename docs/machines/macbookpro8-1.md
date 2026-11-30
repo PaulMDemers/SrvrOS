@@ -1830,6 +1830,13 @@ the EHCI mapping guard rejects. Apply the same IRQ exclusion as
 the attended path and rehearse unattended report persistence
 through the shared path on the foreign-platform VM.
 
+Release `cc31e58408a798cb` mounted the second SD card read-only twice,
+reported zero files both times and ejected both mounts cleanly. Ubuntu
+returned, both USB reports verified, and the 351-file allocation check
+passed. The unattended profile had started the worker without its trial
+flag, so no command trace or listing verification was captured. Enable
+the same trial flag for both attended and unattended initialization.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a
