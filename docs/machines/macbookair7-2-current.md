@@ -19,6 +19,21 @@ to the original pinned scanout and current boot owner. Keep the deadlines
 and write admission gates. The done signals cover their documented GT
 queues and do not authorize an inherited or separate range.
 
+An eight-sample Ubuntu/i915 comparison with forcewake held and the
+internal panel active read `DONE_REG=0x07ffffff` and
+`GAMT_DONE=0xffffffff` in seven packets. The final packet read
+`0x0387f07f` and `0xe777ffff`. GAM request and reply stayed at
+`0xff` and `0x7f`, and the L3 acknowledgement stayed zero. The new
+report keeps both raw values and their clear documented bits. It leaves
+firmware and display-proxy exclusion and L3 writeback unverified.
+
+`d06084846` brackets the two reset-boundary packets using the existing
+forcewake alias. The 52 flush, six auxiliary and 47 workflow checks
+passed. Exact Q35 release `4cec1c480d167559` passed USB save and automatic
+return with clean exFAT, missing workspace and both missing ACPI cases.
+Q35 exercised the unsupported-device path. The Air stayed in Ubuntu at
+1% volume. A writable bind still requires a live native range grant.
+
 The hardware parser-stop checkpoint starts at `2dbc9f705`. Integration
 main `fdfbf169d` and Haswell PR 567 `dfdfd2da4` were reviewed. Scope is
 the Air-only Broadwell full-GT bootstrap, its controlled register writer
