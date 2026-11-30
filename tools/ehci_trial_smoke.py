@@ -168,7 +168,7 @@ def exercise_desktop(command, temp, logs, release, log_volume, mode, keyboard_ch
                     expected = "cursor_icon=2 cursor_scale=200" if cursor_restore else "cursor_icon=0 cursor_scale=100"
                     wait_for(serial, lambda s: f"file-result role=text op=1 status=0 bytes={size}" in s
                              and any("status=1 " in line and expected in line for line in s.splitlines()), vm, 25)
-                    ui.call("screendump", {"filename": str(logs / "vm-checklist.ppm")})
+                    ui.call("screendump", {"filename": str(logs / "vm-screen.ppm")})
                     if not cursor_restore:
                         pointer = [24, 56]
 
