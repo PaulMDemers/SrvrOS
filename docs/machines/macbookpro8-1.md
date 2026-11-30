@@ -1837,6 +1837,16 @@ passed. The unattended profile had started the worker without its trial
 flag, so no command trace or listing verification was captured. Enable
 the same trial flag for both attended and unattended initialization.
 
+Unattended release `f823b19bd03af35b` returned `INIT_OK`. Both
+mounts completed host reset, power and clock setup, CMD0 and CMD8,
+card identification and MBR reads. Identification took 142.388 and
+142.471 ms. Both read-only mounts reported the expected empty
+directory, both ejected, and the controller retired cleanly. Both
+USB reports verified and the 353-file allocation check passed.
+The card stayed seated, so the full Files reinsertion sequence is
+the next attended check. The earlier initialization failure did not
+recur in this run.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a
