@@ -177,7 +177,17 @@ static bool read_register(void *opaque, uint32_t reg, uint32_t *word)
             (is(f,"inherited-drain-l3-before-prefetch") || is(f,"inherited-drain-l3-after-prefetch")) ?
             1u << 16 : 0;
         break;
-    case 0x70180: *word = 0xd8000400; break;
+    case 0x70180:
+        if (is(f,"reissued-before-request")) {
+            struct scanout_interval *loan = &f->drain->interval;
+            struct scanout_space_range extent = loan->pages;
+            assert(!f->requests && loan->serial == f->drain->loan_serial);
+            scanout_interval_release(loan);
+            assert(scanout_interval_claim(loan,mmio,aperture,bytes,fence,extent));
+            assert(loan->serial != f->drain->loan_serial);
+        }
+        *word = 0xd8000400;
+        break;
     case 0x70188: *word = is(f,"surface-wrong-stride") ? 5760 : 6144; break;
     case 0x6001c: *word = 0x059f0383; break;
     case 0x701a4: *word = 0; break;
@@ -582,6 +592,10 @@ int test_bdw_boot_drain(const char *mode)
         assert(trial.return_polls == (is(&f, "roundtrip") || driver ? 1u : 2u));
         if (is(&f, "separate-windows")) assert(trial.last - trial.begin > BDW_TRAFFIC_BLOCK_US);
         assert(!f.active && !pinned && display_access_release(&token, true));
+    } else if (is(&f,"reissued-before-request")) {
+        assert(!ok && trial.state == BDW_DRAIN_RETAINED && pinned && !f.active);
+        assert(!trial.polls && !f.requests && !f.releases && !f.stores && !f.invalidates);
+        assert(!display_access_release(&token,true));
     } else if (driver_refused || is(&f, "air-capture") || is(&f, "no-parent") || is(&f, "no-effect")) {
         assert(!ok && trial.state == BDW_DRAIN_REFUSED && !trial.polls && !f.releases);
         assert(f.requests == (unsigned)is(&f, "no-effect"));

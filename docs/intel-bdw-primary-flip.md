@@ -35,6 +35,12 @@ the verified GGTT address space and include padded tiled rows, page rounding and
 extra128-PTE display tail. The tail consumes translations, not an assertion
 that128 extra RAM pages are fetched. Arithmetic supplies no mapping authority.
 
+`PRI_SURF` takes a graphics address translated through the GGTT. The
+documented translation bypass is a GAM arbiter mode, with no per-plane
+selector or way to leave the inherited primary translation active for
+another surface. Keep the two buffer addresses in the normal GGTT path.
+[Broadwell PRM volume 2c, printed pages 537 and 1255](https://cdrdv2-public.intel.com/690789/intel-gfx-prm-osrc-bdw-vol-02c-commandreference-registers.pdf)
+
 ## Independent native prerequisites
 
 The consumed-once source binds original owner/provider/lifetime, distinct

@@ -205,6 +205,13 @@ the first traffic request must verify the original allocator loan before
 returning it or the framebuffer pin. This uses the existing drain guard
 and keeps all hardware prerequisites intact.
 
+The new drain regression reissues the interval during the first Pipe A
+read. The previous cleanup released the replacement and the framebuffer
+pin. The fixed path retains the pin and leaves the replacement untouched,
+with no traffic request, release callback or PTE write. The joined host
+suite and all 242 Q35 scanout cases passed. The updated drain also passed
+the freestanding 2 KiB stack-frame check.
+
 Three read-only Ubuntu samples of the Air's Wildcat Point-LP LPC
 controller (`8086:9cc3`, revision 3) found global SMI enabled and I/O
 trap 0 enabled (`IOTR0=0x000000f000fc2001`). The other three trap

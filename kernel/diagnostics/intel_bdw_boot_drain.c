@@ -157,8 +157,10 @@ static bool wait_for_return(struct bdw_boot_drain *d, uint64_t expected)
 static bool finish(struct bdw_boot_drain *d, unsigned state)
 {
     if (state != BDW_DRAIN_RETAINED) {
-        if (display_access_unpin(&d->binding.display)) scanout_interval_release(&d->interval);
-        else state = BDW_DRAIN_RETAINED;
+        if ((d->loan_serial && !interval_held(d)) || !display_access_unpin(&d->binding.display))
+            state = BDW_DRAIN_RETAINED;
+        else if (d->loan_serial)
+            scanout_interval_release(&d->interval);
     }
     d->state = state;
     return state == BDW_DRAIN_RETURNED;
