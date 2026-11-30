@@ -87,6 +87,13 @@ compiled with the kernel's 2 KiB stack-frame limit.
 The live Air range provider and connection to normal desktop presentation
 are pending.
 
+The desktop backend checkpoint starts at `724df1495`. Shared main
+`fc8410da9`, Air6,1 `dfdfd2da4` and Pro11,2 `ae07da8ec` were reviewed.
+Scope is the fixed-mode owned presentation API, its Broadwell adapter,
+and the joined host and Q35 fixture. Use the normal desktop staging,
+checkpoint, close and owner-reacquisition paths with two persistent mapped
+buffers. The adapter requires a live device owner before registration.
+
 The firmware review also followed the Broadwell EG2 blit operation 1.
 Its accelerated path programs temporary GGTT entries before the copy.
 It cannot supply an untouched-translation checkpoint. The review used
