@@ -188,6 +188,16 @@ the host and Q35 fixtures. Keep the original allocator loan serial from
 admission through exchange, invalidation, marker reads and return. Reject
 use of the same loan storage after it has been released and reissued.
 
+The one-page transaction now retains the original loan serial and checks
+the lender's serial and extent. The guarded MMIO path checks the same loan
+before any store, invalidation, posting read or aperture sample. Both
+regressions reproduced stale-loan acceptance on the previous code. The
+fixed code refused the first store in one case and refused the first
+posting read in the other. Both failures retained the display pin. The
+host suites, 241 Q35 scanout cases and 46 Q35 display-takeover cases passed.
+Both updated objects passed the freestanding compiler's 2 KiB stack-frame
+check. The native traffic hold and writable grant remain unverified.
+
 Three read-only Ubuntu samples of the Air's Wildcat Point-LP LPC
 controller (`8086:9cc3`, revision 3) found global SMI enabled and I/O
 trap 0 enabled (`IOTR0=0x000000f000fc2001`). The other three trap

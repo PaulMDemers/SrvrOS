@@ -97,6 +97,8 @@ struct bdw_boot_page {
     struct bdw_boot_page_io io;
     struct scanout_interval interval;
     const struct scanout_interval *outer_loan;
+    uint64_t loan_serial, lender_serial;
+    struct scanout_space_range lender_pages;
     struct scanout_space space;
     struct scanout_space_token range;
     struct scanout_publication publication;
@@ -111,6 +113,8 @@ struct bdw_boot_page {
 };
 
 struct vmm_reserved_guard;
+/* The allocator and display pin must still belong to the original operation. */
+bool intel_bdw_boot_page_loan_held(const struct bdw_boot_page *);
 /* Native exchange for the currently admitted store. The original CPU root
  * must already pin the sole writable MMIO page to this transaction. */
 enum intel_gt_write intel_bdw_boot_page_store(struct bdw_boot_page *, const struct vmm_reserved_guard *,

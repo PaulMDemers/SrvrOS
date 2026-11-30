@@ -15,7 +15,7 @@ static bool same_binding(const struct bdw_boot_page_binding *a, const struct bdw
 
 static bool live(const struct bdw_boot_page *p)
 {
-    return p->object == p && p->state == BDW_PAGE_RUNNING && p->source->object == p->source &&
+    return p && p->object == p && p->state == BDW_PAGE_RUNNING && p->source && p->source->object == p->source &&
            p->source->consumer == p && p->source->consumed && same_binding(&p->binding,&p->source->binding) &&
            p->source->driver_range == p->driver_range && p->source->firmware_range == p->firmware_range &&
            p->source->scratch == p->scratch && p->source->inherited_backing == p->inherited_backing &&
@@ -23,15 +23,17 @@ static bool live(const struct bdw_boot_page *p)
            display_access_held(&p->binding.display);
 }
 
-static bool interval_held(const struct bdw_boot_page *p)
+bool intel_bdw_boot_page_loan_held(const struct bdw_boot_page *p)
 {
+    if (!live(p) || !p->loan_serial || !display_access_pinned(&p->binding.display)) return false;
     const struct bdw_boot_page_binding *b = &p->binding;
     const struct scanout_interval *loan = p->outer_loan ? p->outer_loan : &p->interval;
     const struct scanout_interval *lender = p->driver_range ? p->driver_range : p->firmware_range;
-    return loan->lender == lender && loan->driver == (p->driver_range ? b->driver : NULL) && !loan->firmware &&
-           (!p->firmware_range || (p->firmware_range->firmware && !p->firmware_range->driver &&
-             !p->firmware_range->lender && scanout_interval_held(p->firmware_range,b->mmio,b->aperture,
-                 b->aperture_bytes,b->fence_end,p->firmware_range->pages))) &&
+    const void *driver = p->driver_range ? b->driver : NULL;
+    return loan->serial == p->loan_serial && loan->lender == lender && loan->driver == driver && !loan->firmware &&
+           (!lender || (lender->serial == p->lender_serial && !lender->lender && lender->driver == driver &&
+             lender->firmware == (lender == p->firmware_range) && scanout_interval_held(lender,b->mmio,b->aperture,
+                 b->aperture_bytes,b->fence_end,p->lender_pages))) &&
            scanout_interval_held(loan,b->mmio,b->aperture,b->aperture_bytes,
                                  b->fence_end,(struct scanout_space_range){b->index,1});
 }
@@ -67,7 +69,7 @@ static bool prove(struct bdw_boot_page *p)
 static bool guard(void *context)
 {
     struct bdw_boot_page *p = context;
-    return interval_held(p) && prove(p) && interval_held(p);
+    return intel_bdw_boot_page_loan_held(p) && prove(p) && intel_bdw_boot_page_loan_held(p);
 }
 
 static bool readers_retired(void *context, const struct scanout_publication *publication)
@@ -235,16 +237,22 @@ static bool begin_page(struct bdw_boot_page *p, struct bdw_boot_page_source *sou
     b = &p->binding;
     if ((!owner && !firmware && !prove(p)) || !display_access_pin(&b->display)) goto refuse;
     struct scanout_space_range managed = {b->index,1};
-    bool claimed = loan ? interval_held(p) : owner ? scanout_interval_borrow_driver(&p->interval,owner,b->driver,managed) :
-        scanout_interval_claim(&p->interval,b->mmio,b->aperture,b->aperture_bytes,b->fence_end,managed);
+    bool claimed = loan || (owner ? scanout_interval_borrow_driver(&p->interval,owner,b->driver,managed) :
+        scanout_interval_claim(&p->interval,b->mmio,b->aperture,b->aperture_bytes,b->fence_end,managed));
     if (!claimed) {
         if (!display_access_unpin(&b->display)) return retained(p);
         goto refuse;
     }
+    const struct scanout_interval *child = loan ? loan : &p->interval;
+    p->loan_serial = child->serial;
+    if (child->lender) {
+        p->lender_serial = child->lender->serial;
+        p->lender_pages = child->lender->pages;
+    }
     /* Establish the first proof after holding the exact child, so a provider
      * cannot release the parent between admission and reservation. */
     if ((owner || firmware) && !guard(p)) {
-        if (!interval_held(p) || !display_access_unpin(&b->display)) return retained(p);
+        if (!intel_bdw_boot_page_loan_held(p) || !display_access_unpin(&b->display)) return retained(p);
         if (!loan) scanout_interval_release(&p->interval);
         goto refuse;
     }
@@ -258,7 +266,7 @@ refuse:
 
 static bool return_page(struct bdw_boot_page *p, enum bdw_boot_page_state state)
 {
-    if (!display_access_unpin(&p->binding.display)) return retained(p);
+    if (!intel_bdw_boot_page_loan_held(p) || !display_access_unpin(&p->binding.display)) return retained(p);
     if (!p->outer_loan) scanout_interval_release(&p->interval);
     p->source->consumer = NULL;
     p->state = state;

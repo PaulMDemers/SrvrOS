@@ -35,6 +35,7 @@ OWNED_PAGE_MODES += (
     "boot-page-writer-pin-lost", "boot-page-rollback-pin-lost",
     "boot-page-baseline-bar2-pin-lost", "boot-page-forward-bar2-pin-lost", "boot-page-restored-bar2-pin-lost",
     "boot-page-invalidate-not-zero", "boot-page-invalidate-not-posted", "boot-page-invalidate-uncertain",
+    "boot-page-reissued-before-store", "boot-page-reissued-before-post",
 )
 OWNED_PAGE_MODES += tuple(f"boot-drain-{mode}" for mode in (
     "roundtrip", "air-capture", "no-parent", "no-effect", "ambiguous-request", "lost-ticket",

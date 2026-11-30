@@ -21,7 +21,8 @@ enum intel_gt_write intel_bdw_boot_page_store(struct bdw_boot_page *p, const str
 
     uint64_t address = p->binding.mmio + offset;
     uint64_t physical = address & ~4095ull;
-    if (!vmm_reserved_guard_writer_held(cpu_guard,p->binding.root,physical,alias,p)) return GT_WRITE_NONE;
+    if (!vmm_reserved_guard_writer_held(cpu_guard,p->binding.root,physical,alias,p) ||
+        !intel_bdw_boot_page_loan_held(p)) return GT_WRITE_NONE;
     p->store_pending = false;
     volatile uint64_t *pte = (volatile uint64_t *)(uintptr_t)(alias + (address & 4095));
     return intel_bdw_ggtt_exchange(pte,expected,value);
@@ -39,7 +40,8 @@ static volatile uint32_t *boot_invalidate_register(struct bdw_boot_page *p,
     uint64_t pte_address = p->binding.mmio + p->entry.mmio_offset;
     uint64_t reg_address = p->binding.mmio + INTEL_GGTT_INVALIDATE_REGISTER;
     if (!vmm_reserved_guard_writer_held(cpu_guard,p->binding.root,pte_address & ~4095ull,pte_alias,p) ||
-        !vmm_reserved_guard_writer_held(cpu_guard,p->binding.root,reg_address & ~4095ull,invalidate_alias,p))
+        !vmm_reserved_guard_writer_held(cpu_guard,p->binding.root,reg_address & ~4095ull,invalidate_alias,p) ||
+        !intel_bdw_boot_page_loan_held(p))
         return NULL;
 
     const volatile uint64_t *pte = (const volatile uint64_t *)(uintptr_t)(pte_alias + (pte_address & 4095));
@@ -76,7 +78,8 @@ bool intel_bdw_boot_page_read_aperture(struct bdw_boot_page *p, const struct vmm
         !p->source || p->source->consumer != p || !display_access_pinned(&p->binding.display) ||
         !words || !alias || (alias & 4095) ||
         physical != p->binding.aperture + p->entry.gpu_address ||
-        !vmm_reserved_guard_readonly_alias_held(cpu_guard,p->binding.root,physical,alias)) return false;
+        !vmm_reserved_guard_readonly_alias_held(cpu_guard,p->binding.root,physical,alias) ||
+        !intel_bdw_boot_page_loan_held(p)) return false;
 
     p->aperture_pending = false;
     const volatile uint64_t *page = (const volatile uint64_t *)(uintptr_t)alias;

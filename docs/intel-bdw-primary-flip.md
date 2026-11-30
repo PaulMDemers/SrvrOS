@@ -601,6 +601,11 @@ under a boot-scoped driver owner. Its allocator must establish exclusive use
 of a disjoint interval under the same epoch, accounting for inherited queues,
 posted traffic, cache visibility and every reader that can reach it. Its first
 bind and rollback involve one private page while Pipe A stays on the original
-surface. Slot 12291 remains the target of the inherited-slot diagnostic. The
-physical i915 comparison and the Q35 flip cover later lifetime rules.
+surface. The writer keeps the original allocator loan serial and lender
+identity through both stores, translation invalidations, aperture marker
+reads and the final return. If the allocator reissues the same slot in the
+same loan storage, the transaction retains the display pin and refuses
+further access. Slot 12291 remains the target of the inherited-slot
+diagnostic. The physical i915 comparison and the Q35 flip cover later
+lifetime rules.
 [Boot ownership decision and checkpoints](intel-tearfree-roadmap.md#boot-ownership-decision)
