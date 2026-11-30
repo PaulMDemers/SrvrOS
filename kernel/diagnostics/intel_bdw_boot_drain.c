@@ -281,6 +281,7 @@ static bool run(struct bdw_boot_drain *d, const struct bdw_boot_page_binding *b,
     if (!surface_live(d) || !check_l3_policy(d, &traffic) ||
         !originals_live(d, expected) || !intel_bdw_traffic_open(&traffic))
         return finish(d, d->l3_selector_retained ? BDW_DRAIN_RETAINED : BDW_DRAIN_REFUSED);
+    if (!tick(d)) return finish(d, BDW_DRAIN_REFUSED);
     d->requested_at = d->last;
     enum intel_gt_write result = d->io.request(d->io.ctx, &d->ticket);
     if (result == GT_WRITE_NONE && !d->ticket && originals_live(d,expected) &&
@@ -294,6 +295,7 @@ static bool run(struct bdw_boot_drain *d, const struct bdw_boot_page_binding *b,
         if (bind->seed.state == BDW_PAGE_SEEDED) expected = bind->seed.entry.replacement;
         if (!originals_live(d,expected) || !held_for_page(bind)) return finish(d, BDW_DRAIN_RETAINED);
     }
+    if (!tick(d)) return finish(d, BDW_DRAIN_RETAINED);
     d->release_begin = d->last;
     if (d->io.release(d->io.ctx, d->ticket) != GT_WRITE_DONE) return finish(d, BDW_DRAIN_RETAINED);
     d->state = BDW_DRAIN_RELEASING;

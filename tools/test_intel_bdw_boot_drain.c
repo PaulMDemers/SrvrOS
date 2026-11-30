@@ -30,6 +30,7 @@ struct fixture {
     struct bdw_boot_drain *drain;
     bool binding, occupied, inherited, no_store, permanent, surface;
     bool parent_lost, expire_before_store, expire_before_invalidate;
+    bool expire_before_request, expire_before_release;
 };
 
 static bool is(const struct fixture *f, const char *mode)
@@ -171,6 +172,10 @@ static bool read_register(void *opaque, uint32_t reg, uint32_t *word)
         if (((f->expire_before_store && bind.page.store_pending) ||
              (f->expire_before_invalidate && bind.page.invalidate_step == BDW_BOOT_INVALIDATE_ISSUE)) &&
              ++f->final_guard_reads == 2)
+            f->final_guard_owners = 2;
+        if (f->expire_before_request && f->drain->state == BDW_DRAIN_ADMITTING && ++f->final_guard_reads == 4)
+            f->final_guard_owners = 2;
+        if (f->expire_before_release && f->active && f->drain->l3_policy_checks == 2 && ++f->final_guard_reads == 2)
             f->final_guard_owners = 2;
         if (f->active && is(f,"inherited-drain-render-reset-ack"))
             *word = 1u << 5;
@@ -390,6 +395,8 @@ int test_bdw_boot_drain(const char *mode)
     struct fixture f = {.mode=mode + strlen("boot-drain-"), .now=100,.selector=original_selector};
     f.expire_before_store = is(&f,"inherited-store-clock-expired");
     f.expire_before_invalidate = is(&f,"inherited-invalidate-clock-expired");
+    f.expire_before_request = is(&f,"request-clock-expired");
+    f.expire_before_release = is(&f,"release-clock-expired");
     if (!strncmp(f.mode,"surface-",8)) return surface_case(mode,&f);
     f.permanent = !strncmp(f.mode,"relinquished-",13);
     f.inherited = f.permanent || !strncmp(f.mode,"inherited-",10);
@@ -602,7 +609,14 @@ int test_bdw_boot_drain(const char *mode)
     bool pinned = scanout_interval_held(&trial.interval, mmio, aperture, bytes, fence,
                                        (struct scanout_space_range){f.index, 1});
     bool driver_refused = is(&f,"driver-unowned") || is(&f,"driver-firmware") || is(&f,"driver-occupied");
-    if (is(&f, "roundtrip") || is(&f, "driver-roundtrip") || is(&f, "delayed-return") || is(&f, "separate-windows")) {
+    if (f.expire_before_request || f.expire_before_release) {
+        assert(!ok && !f.releases && !f.stores && !f.invalidation_writes && !f.final_guard_owners);
+        assert(f.final_guard_reads == (f.expire_before_request ? 4u : 2u));
+        assert(f.requests == (unsigned)f.expire_before_release && f.active == (f.expire_before_release ? TICKET : 0));
+        assert(trial.state == (f.expire_before_release ? BDW_DRAIN_RETAINED : BDW_DRAIN_REFUSED));
+        assert(pinned == f.expire_before_release && display_access_release(&token,true) == !pinned);
+        assert(f.selector == original_selector);
+    } else if (is(&f, "roundtrip") || is(&f, "driver-roundtrip") || is(&f, "delayed-return") || is(&f, "separate-windows")) {
         assert(ok && trial.state == BDW_DRAIN_RETURNED && trial.polls == 2 && f.requests == 1 && f.releases == 1);
         assert(trial.engine_acks == 31u && trial.l3_ack && trial.requested_at < trial.release_begin);
         assert(trial.return_polls == (is(&f, "roundtrip") || driver ? 1u : 2u));

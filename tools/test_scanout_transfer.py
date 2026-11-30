@@ -42,6 +42,7 @@ OWNED_PAGE_MODES += tuple(f"boot-drain-{mode}" for mode in (
     "reissued-before-request",
     "stale-l3", "no-l3", "widi-open", "target-drift", "plane-drift", "delayed-return",
     "ambiguous-return", "stuck-return", "expired", "late-parent-loss", "separate-windows",
+    "request-clock-expired", "release-clock-expired",
     "driver-roundtrip", "driver-occupied", "driver-unowned", "driver-firmware", "driver-target-drift",
     "driver-frozen", "driver-range-drift", "driver-bind-roundtrip", "driver-bind-lost", "driver-bind-stale",
     "driver-bind-no-l3", "driver-bind-partial-range", "occupied-roundtrip", "occupied-foreign", "occupied-no-l3", "occupied-widi",

@@ -279,6 +279,19 @@ disabled capture function. The WD activity counters and KVMR display-well
 request also read zero. The [display reader review](../intel-bdw-primary-range.md#auxiliary-display-readers-under-the-same-hold)
 records the documented scope of the fuse and the separate open GT requester.
 
+Three Ubuntu reads with the i915 forcewake reference held returned zero
+from `GAMTARBMODE` (`0x4a08`). Bit 0 is an arbiter-wide translation bypass.
+The register provides no interval boundary or retirement receipt. Bit 2
+forces the HDC invalidation acknowledgement instead of relaying the client
+value. Both controls were clear in the sampled i915 state. The native bind
+uses ordinary translations and requires the actual client completion.
+[Broadwell register reference, pp. 535–537](https://cdrdv2-public.intel.com/v1/dl/getcontent/690789)
+
+Intel specifies `GTTMMADR` as the CPU programming route for GGTT entries.
+The physical GTT stolen-memory address therefore provides no alternate
+writer while PCI memory decode is closed.
+[Broadwell Memory Views](https://www.x.org/docs/intel/BDW/intel-gfx-prm-osrc-bdw-vol05-memory_views_0.pdf#page=16)
+
 Three read-only Ubuntu host-bridge samples confirmed a locked 16 MiB
 Management Engine DRAM segment above 4 GiB. The CPU window at the same
 numeric address maps to reclaimed low DRAM. The [address-decode review](../intel-bdw-primary-range.md#management-engine-memory-decode-on-air72)
@@ -341,6 +354,13 @@ Broadwell drain transaction before acquisition and relinquishment of the
 device traffic ticket, and its joined fixture. Check the original clock after
 the final hardware observation and before requesting or releasing the ticket.
 An expired held transaction keeps the range and framebuffer pinned.
+
+Both regressions reproduced a late hardware callback. The corrected
+admission refuses before asking for a ticket. Expiry during the closing
+observation retains the existing ticket, slot and framebuffer pin. The
+separate reopen window still begins at the release boundary. All 468 host
+transfer cases, 247 Q35 cases, lifetime and publication suites, and the
+freestanding frame check passed.
 
 The upper-GGTT VM qualification exhausted host disk space while
 copying the 128 MiB disposable workspace before compression. With
