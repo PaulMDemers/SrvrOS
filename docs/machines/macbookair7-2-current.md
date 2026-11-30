@@ -10,6 +10,14 @@ tear-free scanout is still pending.
 
 ## Current Air7,2 work on PR 301
 
+The boot framebuffer identity checkpoint starts at `2d65a987d` on main
+`fc8410da9`. Air6,1 `dfdfd2da4` and Pro11,2 `9cba70db8` were reviewed.
+Scope is the same-boot EFI helper, Broadwell import and Q35 transport.
+Bind the inherited Pipe A source, stride and offset across firmware and
+kernel observations before the reset path can borrow the original display.
+Keep the existing framebuffer pin and separate hardware requester and
+completion checks before any GGTT store.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep
