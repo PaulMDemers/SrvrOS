@@ -76,6 +76,18 @@ individual initial-plane bind dependent on its probe conditions.
 · [Initial VMA pin](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/display/intel_plane_initial.c#L191-L241)
 · [GEM error capture reservation](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/gt/intel_ggtt.c#L813-L829)
 
+The Air's stock Ubuntu one-shot now shows that order on the physical
+machine. The first Gen8 reset entry precedes the initial-plane import,
+its offset-zero bind, and the associated GGTT insert and invalidate.
+The trace then shows private binds near the top of the 4 GiB GGTT.
+The Air's BAR2 aperture covers 256 MiB. Review higher GPU addresses
+independently of that CPU aperture when selecting the two scanout
+buffers. Function tracing records the order of entry. SrvrOS's
+requester exclusion and completion checks still gate a new mapping.
+[Air unit result](machines/macbookair7-2-current.md#current-air72-work-on-pr-301)
+· [Linux v7.0 probe](https://github.com/torvalds/linux/blob/v7.0/drivers/gpu/drm/i915/i915_driver.c#L194-L202)
+· [Linux v7.0 Gen8 invalidation](https://github.com/torvalds/linux/blob/v7.0/drivers/gpu/drm/i915/gt/intel_ggtt.c#L204-L217)
+
 Implement the boot-owned path in this order.
 
 1. **Take ownership while Pipe A stays live.** Before desktop clients start,

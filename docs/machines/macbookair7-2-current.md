@@ -113,8 +113,8 @@ Ubuntu's default and the installed SrvrOS recovery payload available.
 This comparison supplies reference ordering for the native owner.
 
 The stock Ubuntu `7.0.0-44-generic` one-shot captured the Air's actual
-probe with zero trace overruns and eDP enabled. The first Gen8 engine
-reset ran 0.617 ms into probe. The initial-plane import began 166.447 ms
+probe with zero trace overruns and eDP enabled. It entered the first Gen8
+engine reset 0.617 ms into probe. The initial-plane import began 166.447 ms
 after the reset entry and bound offset zero, spanning `0x54c000` bytes.
 The trace shows the GGTT insert and invalidate in that bind. Private
 binds near the top of the 4 GiB GGTT followed, and the first traced
@@ -130,6 +130,14 @@ both compositor buffers from one modeled GPU-only range, retain the
 original framebuffer, and verify both the inherited base and the
 original GPU-only translations on return. Native range admission
 continues to require independent requester exclusion and completion.
+
+The next physical checkpoint reuses the read-only alias flip recipe and
+qualifies a Pipe A base of `0xffa00000`, near the top of the observed
+4 GiB GGTT. The aperture and original framebuffer stay pinned. Read and
+compare the full alternate extent and original backing before each
+flip. Keep zero GGTT and pixel writes, retain the existing rollback and
+record the exact high address in the USB receipt. This checks the upper
+address bits used by scanout while the native range grant is still pending.
 
 The firmware review also followed the Broadwell EG2 blit operation 1.
 Its accelerated path programs temporary GGTT entries before the copy.
