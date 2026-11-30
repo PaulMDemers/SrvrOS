@@ -35,10 +35,11 @@ struct bdw_display_takeover_io {
      * The probe uses the binding only and needs no replacement frames. */
     bool (*range)(void *, const struct bdw_edp_source_image *, const struct bdw_flr_report *,
                   struct bdw_display_takeover_grant *);
-    /* Read-only check of live prior-access retirement and exclusive requester, firmware
-     * and display-proxy scope for this exact reset and loan. The original
-     * framebuffer and fetch tail stay pinned. Maintain the same ownership
-     * through the panel cycle. The restored sample must check it again. */
+    /* Read-only check of live prior-access retirement and exclusive requester,
+     * firmware and display-proxy scope for this exact reset and loan. The
+     * original framebuffer and fetch tail stay pinned. Both entries require
+     * this check around panel recovery. The writer also checks it after the
+     * scratch seed and before returning the rolled-back range. */
     bool (*observe_scope)(void *, const struct bdw_edp_source_image *, const struct bdw_flr_report *,
                           const struct bdw_boot_page_source *, const struct scanout_interval *,
                           bool restored);

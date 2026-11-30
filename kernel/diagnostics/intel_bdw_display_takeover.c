@@ -17,7 +17,7 @@ static bool overlaps_backing(const struct bdw_edp_source_image *image, uint64_t 
     return frame >= image->backing_physical && frame - image->backing_physical < image->mapped_bytes;
 }
 
-static bool probe_owned(const struct takeover_attempt *a, const struct bdw_edp_source_image *image)
+static bool range_owned(const struct takeover_attempt *a, const struct bdw_edp_source_image *image)
 {
     const struct bdw_display_takeover *t = a->result;
     const struct bdw_boot_page_binding *b = &t->seed_source.binding;
@@ -31,7 +31,8 @@ static bool probe_owned(const struct takeover_attempt *a, const struct bdw_edp_s
         b->original == a->original && b->driver == a->driver && b->root == a->root &&
         b->index == a->index && b->epoch == a->epoch && b->display.owner == a->display.owner &&
         b->display.epoch == a->display.epoch &&
-        !t->driver_range.sealed && loan->serial == a->loan_serial &&
+        (!t->driver_range.sealed || (!a->probe && t->driver_range.seed_verified &&
+                                    t->seed.state == BDW_PAGE_SEEDED)) && loan->serial == a->loan_serial &&
         loan->lender == &t->driver_range && loan->driver == b->driver &&
         scanout_interval_held(loan,b->mmio,b->aperture,b->aperture_bytes,b->fence_end,
                               (struct scanout_space_range){b->index,1}) &&
@@ -42,11 +43,11 @@ static bool probe_owned(const struct takeover_attempt *a, const struct bdw_edp_s
 static bool probe_scope(struct takeover_attempt *a, const struct bdw_edp_source_image *image, bool restored)
 {
     struct bdw_display_takeover *t = a->result;
-    if (!probe_owned(a,image) ||
+    if (!range_owned(a,image) ||
         !a->io->observe_scope(a->io->display.context,image,&t->reset,&t->seed_source,&t->recovery_loan,restored))
         return false;
     t->probe[restored].scoped = true;
-    return probe_owned(a,image);
+    return range_owned(a,image);
 }
 
 static bool probe_sample(struct takeover_attempt *a, const struct bdw_edp_source_image *image, bool restored)
@@ -57,12 +58,12 @@ static bool probe_sample(struct takeover_attempt *a, const struct bdw_edp_source
     if (!s->begin || (restored && s->begin < a->result->probe[0].end) ||
         !probe_scope(a,image,restored)) return false;
     uint64_t at = io->now(io->ctx);
-    if (at < s->begin || at - s->begin >= SCANOUT_PUBLISH_DEADLINE_US || !probe_owned(a,image))
+    if (at < s->begin || at - s->begin >= SCANOUT_PUBLISH_DEADLINE_US || !range_owned(a,image))
         return false;
     s->read = io->read_pte(io->ctx,a->offset,&s->pte);
     bool scoped = probe_scope(a,image,restored);
     s->end = io->now(io->ctx);
-    s->complete = s->read && scoped && probe_owned(a,image) && s->pte == a->original &&
+    s->complete = s->read && scoped && range_owned(a,image) && s->pte == a->original &&
         s->end > at && s->end - s->begin <= SCANOUT_PUBLISH_DEADLINE_US;
     return s->complete;
 }
@@ -97,28 +98,21 @@ static bool reserve_range(struct takeover_attempt *a, const struct bdw_edp_sourc
         !scanout_interval_claim_driver(parent,b->driver,b->mmio,b->aperture,b->aperture_bytes,b->fence_end,slot) ||
         !scanout_interval_borrow_driver(&t->recovery_loan,parent,b->driver,slot)) return false;
 
-    if (!a->probe) {
-        uint64_t pte;
-        if (!a->io->page.read_pte(a->io->page.ctx,page.mmio_offset,&pte) || pte != b->original) return false;
-    }
-
     t->seed_source = (struct bdw_boot_page_source){.object=&t->seed_source,.binding=*b,
         .driver_range=parent,.scratch=grant.scratch};
     if (b->original) {
         t->seed_source.inherited_backing = image->backing_physical;
         t->seed_source.inherited_bytes = image->mapped_bytes;
     }
-    if (a->probe) {
-        /* The aperture-limited claim above already bounds the Gen8 index. */
-        a->offset = 0x800000u + 8u * b->index;
-        a->index = b->index;
-        a->original = b->original;
-        a->loan_serial = t->recovery_loan.serial;
-        a->root = b->root;
-        a->epoch = b->epoch;
-        a->driver = b->driver;
-        return true;
-    }
+    /* The aperture-limited claim above bounds the Gen8 index in either path. */
+    a->offset = a->probe ? 0x800000u + 8u * b->index : page.mmio_offset;
+    a->index = b->index;
+    a->original = b->original;
+    a->loan_serial = t->recovery_loan.serial;
+    a->root = b->root;
+    a->epoch = b->epoch;
+    a->driver = b->driver;
+    if (a->probe) return true;
     t->private_source = (struct bdw_boot_page_source){.object=&t->private_source,.binding=*b,
         .driver_range=parent,.scratch=grant.scratch};
     t->private_source.binding.original = grant.scratch | 1;
@@ -148,7 +142,7 @@ static enum bdw_edp_dark_result take_while_dark(void *opaque, const struct bdw_e
     if (!display_access_held(&a->display) || !a->io->recover(d->context,image,&t->reset) ||
         !display_access_held(&a->display) || !d->held(d->context,image))
         return BDW_EDP_DARK_REFUSED;
-    if (reserve_range(a,image,&pci,&drained) && a->probe)
+    if (reserve_range(a,image,&pci,&drained))
         (void)probe_sample(a,image,false);
     return display_access_held(&a->display) && d->held(d->context,image) ?
         BDW_EDP_DARK_RESET_RECOVERED : BDW_EDP_DARK_REFUSED;
@@ -173,10 +167,10 @@ static bool run_takeover(struct bdw_display_takeover *t, const struct display_ac
 {
     if (!t || t->object || !image || !image->backing_physical || (image->backing_physical & 4095) ||
         image->mapped_bytes > UINT64_MAX - image->backing_physical ||
-        !io || !io->prepare_reset || !io->recover || !io->range || !io->display.held ||
+        !io || !io->prepare_reset || !io->recover || !io->range || !io->display.held || !io->observe_scope ||
         !io->page.ctx || !io->page.now || !io->page.read_pte ||
-        (probe ? !io->observe_scope : (!io->page.prove || !io->page.exchange || !io->page.invalidate ||
-                                      !io->page.post_invalidate || !io->page.read_aperture)) ||
+        (!probe && (!io->page.prove || !io->page.exchange || !io->page.invalidate ||
+                    !io->page.post_invalidate || !io->page.read_aperture)) ||
         !display_access_pin(display)) return false;
     t->object = t;
     t->state = BDW_TAKEOVER_RUNNING;
@@ -184,23 +178,21 @@ static bool run_takeover(struct bdw_display_takeover *t, const struct display_ac
         .framebuffer=image->backing_physical,.framebuffer_bytes=image->mapped_bytes,.backing=image->backing};
     if (!intel_bdw_edp_source_cycle(&io->display,image,reference,take_while_dark,&a,&t->cycle))
         return finish(&a,t->cycle.retained ? BDW_TAKEOVER_RETAINED : BDW_TAKEOVER_REFUSED);
-    const struct bdw_boot_page_binding *b = &t->seed_source.binding;
     if (t->cycle.dark_result != BDW_EDP_DARK_RESET_RECOVERED || !t->seed_source.object)
         return finish(&a,BDW_TAKEOVER_REFUSED);
-    if (probe) {
-        if (!t->probe[0].complete)
-            return finish(&a,t->probe[0].scoped ? BDW_TAKEOVER_RETAINED : BDW_TAKEOVER_REFUSED);
-        return finish(&a,probe_sample(&a,image,true) ? BDW_TAKEOVER_PROBED : BDW_TAKEOVER_RETAINED);
-    }
-    if (!scanout_interval_held(&t->recovery_loan,b->mmio,b->aperture,b->aperture_bytes,b->fence_end,
-                               (struct scanout_space_range){b->index,1}))
+    if (!t->probe[0].complete)
+        return finish(&a,t->probe[0].scoped ? BDW_TAKEOVER_RETAINED : BDW_TAKEOVER_REFUSED);
+    if (!probe_sample(&a,image,true))
         return finish(&a,BDW_TAKEOVER_RETAINED);
+    if (probe) return finish(&a,BDW_TAKEOVER_PROBED);
     /* Keep the same loan across both transactions and all provider callbacks. */
     if (!intel_bdw_boot_page_in_loan(&t->seed,&t->seed_source,&io->page,&t->recovery_loan,true))
         return finish(&a,t->seed.state == BDW_PAGE_RETAINED ? BDW_TAKEOVER_RETAINED : BDW_TAKEOVER_REFUSED);
     /* Scratch is already visible to the GPU. Even a refused second admission
      * must keep the outer page loan, backing and display pin attached. */
-    if (!intel_bdw_boot_page_in_loan(&t->page,&t->private_source,&io->page,&t->recovery_loan,false))
+    if (!probe_scope(&a,image,true) ||
+        !intel_bdw_boot_page_in_loan(&t->page,&t->private_source,&io->page,&t->recovery_loan,false) ||
+        !probe_scope(&a,image,true))
         return finish(&a,BDW_TAKEOVER_RETAINED);
     return finish(&a,BDW_TAKEOVER_READY);
 }

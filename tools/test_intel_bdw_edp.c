@@ -1436,8 +1436,11 @@ static bool takeover_probe_scope(void *context, const struct bdw_edp_source_imag
     ++f->scope_checks[restored];
     if (restored && takeover_is(f,"takeover-probe-epoch-lost")) ++takeover.seed_source.binding.epoch;
     if (!restored && takeover_is(f,"takeover-probe-dark-epoch-lost")) ++takeover.seed_source.binding.epoch;
-    return restored ? !takeover_is(f,"takeover-probe-owner-lost") :
-        !takeover_is(f,"takeover-probe-no-owner") &&
+    return restored ? !takeover_is(f,"takeover-probe-owner-lost") &&
+        !takeover_is(f,"takeover-write-owner-lost") &&
+        !(f->stores == 1 && takeover_is(f,"takeover-write-proxy-after-seed")) &&
+        !(f->stores == 3 && takeover_is(f,"takeover-write-firmware-after-rollback")) :
+        !takeover_is(f,"takeover-probe-no-owner") && !takeover_is(f,"takeover-write-no-dark-owner") &&
         !(f->dark_reads && takeover_is(f,"takeover-probe-reader-reopens"));
 }
 
@@ -1545,7 +1548,7 @@ static int test_takeover(const char *mode)
     if (takeover_alias_seed(&f) || probe_alias) f.pte = f.translation = f.display.image.backing_physical | 1;
     f.display.panel.aux_setup = 0x24030152u;
     struct bdw_display_takeover_io io = {.display=source_io(&f.display),.prepare_reset=takeover_reset,
-        .recover=takeover_recover,.range=takeover_range,
+        .recover=takeover_recover,.range=takeover_range,.observe_scope=takeover_probe_scope,
         .page={&f,takeover_prove,takeover_now,takeover_read,takeover_exchange,takeover_invalidate,
                takeover_post_invalidate,takeover_aperture_read}};
     io.display.read = takeover_read_display;
@@ -1555,7 +1558,6 @@ static int test_takeover(const char *mode)
                                             (struct scanout_space_range){12292,1}));
     if (probe) {
         io.page = (struct bdw_boot_page_io){.ctx=&f,.now=takeover_now,.read_pte=takeover_read};
-        io.observe_scope = takeover_probe_scope;
         bool passed = takeover_is(&f,"takeover-probe-roundtrip") || probe_alias;
         bool refused = takeover_is(&f,"takeover-probe-no-owner");
         bool crc_failed = takeover_is(&f,"takeover-probe-bad-crc");
@@ -1584,13 +1586,18 @@ static int test_takeover(const char *mode)
     assert(!intel_bdw_display_takeover(&takeover,&f.lease,&io,&f.display.image,&reference));
     bool stale = takeover_is(&f,"takeover-stale-rollback");
     bool after_seed = takeover_is(&f,"takeover-completion-after-seed") || takeover_is(&f,"takeover-requester-after-seed");
-    bool retained = stale || after_seed || drain_fault || l3_held || l3_selector || takeover_is(&f,"takeover-traffic-open") ||
-                    takeover_is(&f,"takeover-bad-crc");
+    bool proxy_after_seed = takeover_is(&f,"takeover-write-proxy-after-seed");
+    bool firmware_after_rollback = takeover_is(&f,"takeover-write-firmware-after-rollback");
+    bool lost_owner = takeover_is(&f,"takeover-write-owner-lost");
+    bool failed_sample = takeover_is(&f,"takeover-framebuffer-alias") ||
+                         takeover_is(&f,"takeover-late-framebuffer-alias") || takeover_is(&f,"takeover-dark-read-error");
+    bool loan_retained = stale || after_seed || proxy_after_seed || firmware_after_rollback ||
+                         lost_owner || failed_sample || takeover_is(&f,"takeover-bad-crc");
+    bool retained = loan_retained || drain_fault || l3_held || l3_selector || takeover_is(&f,"takeover-traffic-open");
     assert(ok == (takeover_is(&f,"takeover-roundtrip") || takeover_is(&f,"takeover-range-protected") ||
                   takeover_is(&f,"takeover-alias-seed")));
     assert(f.recovery_loan_tested == takeover_is(&f,"takeover-range-protected"));
-    if (takeover_is(&f,"takeover-framebuffer-alias") || takeover_is(&f,"takeover-late-framebuffer-alias") ||
-        takeover_is(&f,"takeover-dark-read-error")) {
+    if (failed_sample) {
         assert(f.dark_reads == 1 && f.display.proofs == 2 && !f.stores);
         assert(f.pte == (takeover_is(&f,"takeover-dark-read-error") ? 0 : 0x8c001001u));
     }
@@ -1613,13 +1620,14 @@ static int test_takeover(const char *mode)
     if (l3_held) assert(takeover.reset.engine_acks == 31u && takeover.reset.l3_ack &&
                         takeover.reset.l3_policy_checks == 1 && !f.display.decode_closes);
     if (l3_selector) assert(takeover.reset.l3_selector_retained && !takeover.reset.block_issued);
-    if (ok || stale) {
+    if (ok || stale || firmware_after_rollback) {
         assert(takeover.seed.state == BDW_PAGE_SEEDED && f.grants == 1 && f.dark_reads == 1 &&
                takeover.driver_range.sealed && f.stores == 3 &&
                f.invalidates == 3 && f.apertures == 4 && f.pte == (takeover_scratch | 1));
         assert(f.translation == ((stale ? takeover_private : takeover_scratch) | 1));
-    } else if (after_seed) {
-        assert(takeover.seed.state == BDW_PAGE_SEEDED && takeover.page.state == BDW_PAGE_REFUSED);
+    } else if (after_seed || proxy_after_seed) {
+        assert(takeover.seed.state == BDW_PAGE_SEEDED &&
+               takeover.page.state == (proxy_after_seed ? BDW_PAGE_NEW : BDW_PAGE_REFUSED));
         assert(takeover.driver_range.sealed && f.stores == 1 && f.invalidates == 1 && f.apertures == 1);
         assert(f.pte == (takeover_scratch | 1) && f.translation == f.pte);
     } else {
@@ -1628,13 +1636,19 @@ static int test_takeover(const char *mode)
     if (takeover_is(&f,"takeover-requester-open") || takeover_is(&f,"takeover-alias-no-yield"))
         assert(takeover.seed.state == BDW_PAGE_REFUSED && takeover.page.state == BDW_PAGE_NEW && f.display.proofs == 2);
     if (takeover_is(&f,"takeover-alias-no-yield")) assert(f.pte == (f.display.image.backing_physical | 1));
+    if (takeover_is(&f,"takeover-write-no-dark-owner"))
+        assert(f.scope_checks[0] == 1 && !f.scope_checks[1] && !f.dark_reads && !takeover.seed.object);
+    if (lost_owner)
+        assert(takeover.probe[0].complete && f.scope_checks[1] == 1 && !takeover.probe[1].complete && !takeover.seed.object);
+    if (firmware_after_rollback)
+        assert(takeover.page.state == BDW_PAGE_RETURNED && f.translation == f.pte);
     const struct scanout_space_range slot = {TAKEOVER_SLOT, 1};
     bool crc_failed = takeover_is(&f,"takeover-bad-crc");
     assert(scanout_interval_held(&takeover.recovery_loan,takeover_mmio,takeover_aperture,takeover_bytes,
-                                 takeover_fence,slot) == (crc_failed || stale || after_seed));
+                                 takeover_fence,slot) == loan_retained);
     assert(scanout_interval_held(&takeover.driver_range,takeover_mmio,takeover_aperture,takeover_bytes,
-                                 takeover_fence,slot) == (ok || crc_failed || stale || after_seed));
-    assert(f.display.panel.backlight == (stale || after_seed || !retained));
+                                 takeover_fence,slot) == (ok || loan_retained));
+    assert(f.display.panel.backlight == (!retained || (loan_retained && !crc_failed)));
     printf("PASS %s\n",mode);
     return 0;
 }

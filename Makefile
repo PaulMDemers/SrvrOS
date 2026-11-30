@@ -6857,6 +6857,8 @@ BDW_EDP_TAKEOVER_CASES += takeover-alias-seed takeover-alias-no-yield
 BDW_EDP_TAKEOVER_CASES += takeover-probe-roundtrip takeover-probe-occupied takeover-probe-no-owner takeover-probe-reader-reopens
 BDW_EDP_TAKEOVER_CASES += takeover-probe-owner-lost takeover-probe-epoch-lost takeover-probe-pte-drift takeover-probe-bad-crc
 BDW_EDP_TAKEOVER_CASES += takeover-probe-dark-epoch-lost
+BDW_EDP_TAKEOVER_CASES += takeover-write-no-dark-owner takeover-write-owner-lost
+BDW_EDP_TAKEOVER_CASES += takeover-write-proxy-after-seed takeover-write-firmware-after-rollback
 BDW_EDP_GUEST_OBJECTS := $(addprefix $(SCANOUT_GUEST_DIR)/,$(patsubst %.c,%.o,tools/test_intel_bdw_edp.c $(BDW_EDP_HOST_SOURCES)))
 build/tests/intel-bdw-edp$(HOST_EXE): tools/test_intel_bdw_edp.c $(BDW_EDP_HOST_SOURCES) $(KERNEL_HEADERS)
 	@mkdir -p $(dir $@)

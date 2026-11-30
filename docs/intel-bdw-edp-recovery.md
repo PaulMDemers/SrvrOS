@@ -780,14 +780,16 @@ issued request or reset with uncertain completion retains ownership.
 After reset and powered-resource recovery, the same boot driver can
 grant one candidate under the original CPU root and a new ownership
 epoch. While the panel is still dark, the takeover registers the exact
-address, takes its exclusive loan and verifies an empty GGTT entry. Scratch
-and private backing must both fall outside the original framebuffer's pinned
-physical extent, including its fetch tail. Pipe A must then pass both
-reference CRC windows, restore its
-interrupt mask and light the backlight before the first PTE store. The
-driver checks the entry is still empty, then publishes scratch, binds the
-private page and restores scratch under the same loan. Each transition
-checks its ordered invalidation and aperture marker.
+address and checks the original GGTT word under its exclusive loan and
+live requester scope. Scratch and private backing must both fall outside
+the original framebuffer's pinned physical extent, including its fetch
+tail. Pipe A must then pass both reference CRC windows, restore its
+interrupt mask and light the backlight. Before the first PTE store, the
+driver rechecks the same scope and original GGTT word. It then publishes
+scratch, binds the private page and restores scratch under the same loan.
+Each transition checks its ordered invalidation and aperture marker. The
+takeover checks the provider scope again after scratch publication and
+after the final rollback before returning the loan.
 An absent or stale grant allows recovery of the original display and
 prevents GGTT writes. An occupied entry at either check also refuses the
 bind and leaves the original display active. The page proof requires both
