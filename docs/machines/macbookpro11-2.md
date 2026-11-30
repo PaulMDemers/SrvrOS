@@ -2695,7 +2695,21 @@ Ubuntu's default and recovery `74da74e0b57afbb8` were verified. The
 archived inactive `36048c34054b7851` EFI duplicate was reclaimed for space.
 The installed release, 812-file workspace baseline and one-shot state are
 recorded in `build/bringup/pro112-rtl8822bu-hub-replug-check/run.json`.
-Physical DNS and HTTP after reattach await the saved SrvrOS and router logs.
+
+The physical run passed in `session-00066176954b4c92-00`. With the three
+adapters on the hub, xHCI retired old slot 4 and loaded fresh Netgear
+firmware in slot 12 on the same hub port 4. The replacement completed
+WPA2, DHCP and gateway ping. The automatic probe resolved `example.com`,
+received HTTP 200 with response data, and waited for TCP retirement before
+the automatic Disconnect. Both ASUS taps independently matched the DNS
+query/reply and HTTP request/200 response after the replacement DHCP ACK.
+Both leases succeeded on the first Request, with zero capture drops.
+
+Both receive queues retired with verified cursors. The exit log and
+independent journal saved automatically, the workspace unmounted cleanly,
+and the laptop returned to Ubuntu. All 812 pre-existing workspace files
+were preserved. The exact session, replay and router captures are archived
+under `evidence-b28b0a3623080f55`.
 
 #### RTL8188CUS identity checkpoint
 
