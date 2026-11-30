@@ -760,9 +760,14 @@ class Runner:
                            if line.startswith('laptop-capture: boot options=')]
                 if options != ['laptop-capture: boot options=' + state['recipe']]:
                     raise ValueError('Raw session recipe differs from the frozen stage')
-            text, pre = (logs / 'exit.log').read_text(), (logs / 'session-a.log').read_text()
             if state.get('park_timing_file_version')==1:
                 verify_timing_file((logs / TIMING_FILE).read_bytes(), (logs / 'exit.log').read_bytes())
+            exit_prefix_bytes = 0
+            if manifest['profile'] == 'intel-gt-flush-v59':
+                from workflow.media import gt_exit_transcript
+                pre, text, exit_prefix_bytes = gt_exit_transcript(logs)
+            else:
+                text, pre = (logs / 'exit.log').read_text(), (logs / 'session-a.log').read_text()
             _, native_parser, verify_checkpoint = trial_parsers(manifest['profile'])
             if not verify_checkpoint(pre, text, native=True):
                 raise ValueError('Native checkpoint mismatch')
@@ -865,6 +870,9 @@ class Runner:
                           session=session, parser_source=command(['git', 'rev-parse', 'HEAD'], self.repo),
                           raw_manifest=after['raw'][session], native=native, offline_integrity='PASS',
                           native_acceptance=False, physical_tearfree=False)
+            if exit_prefix_bytes:
+                report['exit_prefix_bytes'] = exit_prefix_bytes
+                report['parser_input_sha256'] = hashlib.sha256(text.encode()).hexdigest()
             if state.get('efi_eg2_clients'):
                 report['efi_eg2_clients'] = eg2 or dict(state='missing')
             if state.get('efi_eg2_panel'):
@@ -954,7 +962,14 @@ class Runner:
             path=logs/name
             if path.stat().st_size!=item['bytes'] or sha(path)!=item['sha256']:raise ValueError('Diagnostic raw changed')
         _,parse,checkpoint=trial_parsers(manifest['profile'])
-        text=(logs/'exit.log').read_text();pre=(logs/'session-a.log').read_text()
+        if manifest['profile'] == 'intel-gt-flush-v59':
+            from workflow.media import gt_exit_transcript
+            pre, text, exit_prefix_bytes = gt_exit_transcript(logs)
+            if (report.get('exit_prefix_bytes', 0) != exit_prefix_bytes or
+                    (exit_prefix_bytes and report.get('parser_input_sha256') != hashlib.sha256(text.encode()).hexdigest())):
+                raise ValueError('Diagnostic snapshot recovery proof changed')
+        else:
+            text, pre = (logs / 'exit.log').read_text(), (logs / 'session-a.log').read_text()
         if not checkpoint(pre,text,native=True) or parse(text)!=report['native']:raise ValueError('Diagnostic proof changed')
         if (report['source'],report['release'],report['session'])!=(manifest['source'],state['release'],state['session']):raise ValueError('Diagnostic provenance changed')
         self.guard(manifest,state,installed=True,armed=False)

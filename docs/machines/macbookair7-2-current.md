@@ -28,9 +28,26 @@ a pending queue, a failed write readback, a stop lost before reset and
 a stop that remains set afterward. All 51 flush, six auxiliary and 46
 workflow checks passed. Exact release `d771fca7da796a4e` passed Q35 save and automatic
 return with clean exFAT, missing workspace and both missing ACPI cases.
-Q35 exercised the unsupported-device path. Native completion for GPU
-memory traffic and L3 remains unverified. The Air stayed in Ubuntu at
-1% volume and the previous USB capture is still current.
+Q35 exercised the unsupported-device path.
+
+Physical release `b728f57848f1b659` at `fa595a191` saved and returned to
+Ubuntu in `session-00066173996d860f-00`. All five engines read `0x200`
+before the stop, `0x300` after the write and immediately before reset,
+then `0x200` again with their ring controls disabled. Pipe A kept its
+original backing pinned and advanced a frame in the park observations.
+All 1,536 alternate translations matched on each of the three checks.
+The four powered samples reported zero outstanding video reference and
+prefetch counts, but GAM still advertised open traffic. After PCI reopened,
+the WiDi reply was `0x1f` and fresh engine and L3 acknowledgements were zero.
+The trial issued no GPU PTE stores and granted no write authority.
+
+The USB passed offline exFAT and allocation checks. The 96 KiB exit
+snapshot omitted the first 1,416 bytes, including the loader line. An
+explicit replay recovered that prefix from the matching early snapshots and
+passed the original strict checks. The original files and replay hashes
+remain in the run record. Future flush captures apply the same recovery
+only when the snapshot offsets, line boundary and overlap agree. Ubuntu
+returned automatically at 1% volume.
 
 The live alternate-translation checkpoint starts at `dd5c6caf7`.
 Integration main `fdfbf169d` and Haswell PR 567 `dfdfd2da4` were reviewed.

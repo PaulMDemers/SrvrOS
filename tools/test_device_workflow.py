@@ -8,8 +8,38 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from workflow.media import gt_exit_transcript
 from workflow.runner import Runner, boot_id
 from workflow.store import Cache, atomic, files, gc, lock, sha
+
+
+class GTExitSnapshotTests(unittest.TestCase):
+    def test_wrap_recovers_only_an_overlapping_same_boot_prefix(self):
+        def snapshot(prior, name, time):
+            return prior + (f'workspace-log: snapshot={name} monotonic_us={time} '
+                            f'total_before={len(prior)} tail_limit=98304\n').encode()
+
+        boot = snapshot(b'bootloader: Limine 11.4.1\n', 'boot.log', 110)
+        pre = snapshot(boot + b'protected framebuffer\n' * 300, 'session-a.log', 220)
+        final = snapshot(pre + b'progress\n' * 10600, 'exit.log', 330)
+        start = len(final) - 98304
+        if final[start - 1] != ord('\n'):
+            start = final.index(b'\n', start) + 1
+        self.assertGreater(start, 0)
+        with tempfile.TemporaryDirectory() as rooted:
+            root = Path(rooted)
+            (root / 'boot.log').write_bytes(boot)
+            (root / 'session-a.log').write_bytes(pre)
+            exit_log = root / 'exit.log'
+            exit_log.write_bytes(final[start:])
+            self.assertEqual(gt_exit_transcript(root), (pre.decode(), final.decode(), start))
+            self.assertEqual(exit_log.read_bytes(), final[start:])
+            exit_log.write_bytes(b'X' + final[start + 1:])
+            with self.assertRaisesRegex(ValueError, 'does not overlap'):
+                gt_exit_transcript(root)
+            shortened = snapshot(pre + b'complete\n', 'exit.log', 330)
+            exit_log.write_bytes(shortened)
+            self.assertEqual(gt_exit_transcript(root), (pre.decode(), shortened.decode(), 0))
 
 
 class CacheTests(unittest.TestCase):

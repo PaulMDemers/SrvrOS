@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import subprocess
@@ -75,6 +76,43 @@ def durable_copy(source, destination):
 
 def raw_log_limit(profile):
     return 98304 if profile in ('intel-command-ownership-v38','intel-gt-bootstrap-v39','intel-gt-bootstrap-v40','intel-gt-bootstrap-v41','intel-gt-seconds-v42','intel-gt-practical-v43','intel-gt-memory-v44','intel-gt-arena-v45','intel-bcs-context-v46','intel-gt-range-v56','intel-gt-primary-v57','intel-gt-aux-v58','intel-gt-flush-v59') else 65536
+
+
+def gt_exit_transcript(logs):
+    """Recover the opening of a wrapped exit snapshot from its earlier checkpoint."""
+    pre = (logs / 'session-a.log').read_bytes()
+    final = (logs / 'exit.log').read_bytes()
+    if pre and final.startswith(pre):
+        return pre.decode(), final.decode(), 0
+
+    limit = raw_log_limit('intel-gt-flush-v59')
+
+    def bounds(name, content):
+        footer = re.search(rb'(?m)^workspace-log: snapshot=' + re.escape(name.encode()) +
+                           rb' monotonic_us=([0-9]{1,20}) total_before=([0-9]{1,20}) tail_limit=' +
+                           str(limit).encode() + rb'\n\Z', content)
+        if footer is None or len(content) > limit:
+            raise ValueError('Invalid GT log snapshot footer or size: ' + name)
+        return int(footer[1]), int(footer[2]) + len(footer[0]) - len(content), footer.start()
+
+    boot = (logs / 'boot.log').read_bytes()
+    boot_time, boot_start, _ = bounds('boot.log', boot)
+    pre_time, pre_start, pre_footer = bounds('session-a.log', pre)
+    final_time, start, _ = bounds('exit.log', final)
+    if (boot_start != 0 or pre_start != 0 or not boot_time < pre_time < final_time or
+            not pre.startswith(boot) or not 0 < start <= pre_footer or
+            not final.startswith(pre[start:])):
+        raise ValueError('GT exit snapshot does not overlap its same-boot checkpoint')
+
+    transcript = pre[:start] + final
+    first = len(transcript) - limit
+    if first <= 0:
+        raise ValueError('GT exit snapshot has no wrapped tail')
+    if transcript[first - 1] != ord('\n'):
+        first = transcript.index(b'\n', first) + 1
+    if first != start:
+        raise ValueError('GT exit snapshot starts outside its expected line boundary')
+    return pre.decode(), transcript.decode(), start
 
 
 def snapshot(config, destination, *, before=None, max_log_bytes=65536):

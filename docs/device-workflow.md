@@ -101,6 +101,13 @@ pin. It reports each changed group and records an interrupted census with
 its mapping and read counts. A complete sample records 57 reads and six
 retired temporary aliases. The comparison records observed reader state.
 
+If the 96 KiB flush exit snapshot wraps, the collector can recover its
+opening bytes from the same session's boot and preflight snapshots. It
+requires the recorded offsets and clocks, complete-line boundary and
+byte-for-byte overlap to agree before replaying the normal checks. The raw
+USB files stay unchanged. The report records the recovered byte count and
+the parser input hash for diagnostic review.
+
 The Air UEFI handoff also records protocol GUIDs from the selected GOP
 handle, its matched child and the bound PCI and CoreEG2 driver handles.
 The kernel saves these inventories alongside the verified branch token
