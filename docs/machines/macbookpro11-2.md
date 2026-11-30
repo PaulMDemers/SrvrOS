@@ -2515,6 +2515,34 @@ installation, capture readiness and one-shot shutdown state. Physical
 validation will match any Request retransmit on the two ASUS taps and
 check local traffic separately from Internet diagnostics.
 
+The cold run returned in `session-0006617337d3d667-00`. Both Netgear
+Connect and Disconnect cycles completed in the same boot. The network
+worker started after both leases, Network Utility exited successfully
+after a gateway ping on each connection, and both disconnects drained,
+paused TX and erased the keys. The workspace saved the Text check file
+and preserved all 796 prior files. DNS and HTTP were not exercised in
+this physical run.
+
+Generation 1 submitted its first DHCP Request 86.434 ms after Discover
+and the same-XID retransmit at 337.035 ms. Both USB completions and both
+radio reports succeeded at a depth of four receives. The ASUS wireless
+and LAN taps each saw a single Request, at 337.030 ms and 337.041 ms
+after Discover respectively, followed by a DHCP ACK within 1.7 ms.
+That timing matches the retransmit. SrvrOS accepted the ACK and
+connected. Generation 2 succeeded on its first Request. Both taps
+covered both transactions with zero recorder drops.
+
+The end of the first attempt and the second attempt were present in
+`exit.log`, while the first DHCP and worker receipts survived in the
+rolling snapshots. Replay verified the overlapping byte ranges and
+recovered both attempts. The driver reported a verified stop with
+1,046 of 1,046 receives retired over 16 ring laps. The independent
+startup queue record aged out of every saved snapshot, so the full
+queue-to-stop correlator remains incomplete. The exit snapshot,
+startup journal, matched capture, and replay are archived under
+`evidence-f94e74fb0021e3f6`. The read-only workspace check and Ubuntu
+recovery check passed.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
