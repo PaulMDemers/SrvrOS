@@ -10,6 +10,14 @@ tear-free scanout is still pending.
 
 ## Current Air7,2 work on PR 301
 
+The boot-time takeover follow-up starts at `df0f8bb61`. Main `fc8410da9`
+and the independent Air6,1 branch `dfdfd2da4` were reviewed. Scope is the
+native Broadwell PCI reopening boundary and its queue and display owner
+checks. Reread all five held queues after the framebuffer and range census
+and before the command write. Keep the original Pipe A pin and existing
+clocks. A no-write takeover result still requires a maintained device and
+firmware exclusion and fresh evidence of retired inherited accesses.
+
 The ordered native no-GGTT-write diagnostic starts at `d9e629cbb`.
 Reviewed main `fc8410da9` and the independent Air6,1 branch `dfdfd2da4`.
 Scope is the Air RC1e park sampler, USB receipt and workflow fixtures.
