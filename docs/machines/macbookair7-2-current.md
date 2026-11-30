@@ -198,6 +198,13 @@ host suites, 241 Q35 scanout cases and 46 Q35 display-takeover cases passed.
 Both updated objects passed the freestanding compiler's 2 KiB stack-frame
 check. The native traffic hold and writable grant remain unverified.
 
+The outer drain follow-up starts at `8c28d7481`. Main `fc8410da9`, Air6,1
+`dfdfd2da4` and Pro11,2 `30614ce55` were reviewed. Scope is Broadwell
+traffic-drain cleanup and its joined fixture. A failed observation before
+the first traffic request must verify the original allocator loan before
+returning it or the framebuffer pin. This uses the existing drain guard
+and keeps all hardware prerequisites intact.
+
 Three read-only Ubuntu samples of the Air's Wildcat Point-LP LPC
 controller (`8086:9cc3`, revision 3) found global SMI enabled and I/O
 trap 0 enabled (`IOTR0=0x000000f000fc2001`). The other three trap
