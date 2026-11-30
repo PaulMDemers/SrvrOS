@@ -38,10 +38,9 @@ static bool completion_mapping(void *ctx,unsigned slot) {
  return slot<WAKE_MAPS && a->mapped[slot] && vmm_current_address_space()==a->fw.gt.a.common.cr3 &&
   vmm_virt_to_phys_in_space(a->fw.gt.a.common.cr3,WAKE_VA+4096*slot,&physical) && physical==result.mmio_base+wake_pages[slot];
 }
-/* Same46 non-clearing DWORDs/order, one fresh full provider admission. The
- * core brackets the complete sample; requesters remain fresh between groups. */
-static bool completion_snapshot(void *ctx,uint32_t words[INTEL_ENGINE_COUNT][INTEL_COMPLETION_WORDS],uint32_t context[INTEL_COMPLETION_CONTEXT]) {
- if(!words || !context || !engine_guard(ctx))return false;
+/* The caller brackets the complete sample with its owner guard. Check the
+ * actual mappings and requester on each group. */
+static bool completion_snapshot_groups(void *ctx,uint32_t words[INTEL_ENGINE_COUNT][INTEL_COMPLETION_WORDS],uint32_t context[INTEL_COMPLETION_CONTEXT]) {
  for(unsigned e=0;e<INTEL_ENGINE_COUNT;e++) {
   if(!completion_mapping(ctx,e+3) || !completion_mapping(ctx,8) || !engine_requesters(ctx) || !completion_group_raw(ctx,e,words[e]))return false;
   for(unsigned i=0;i<INTEL_COMPLETION_WORDS;i++)if(words[e][i]==UINT32_MAX)return false;
@@ -50,6 +49,9 @@ static bool completion_snapshot(void *ctx,uint32_t words[INTEL_ENGINE_COUNT][INT
  if(!completion_mapping(ctx,3) || !completion_mapping(ctx,7) || !engine_requesters(ctx) || !completion_context_raw(ctx,context))return false;
  for(unsigned i=0;i<INTEL_COMPLETION_CONTEXT;i++)if(context[i]==UINT32_MAX)return false;
  return engine_requesters(ctx);
+}
+static bool completion_snapshot(void *ctx,uint32_t words[INTEL_ENGINE_COUNT][INTEL_COMPLETION_WORDS],uint32_t context[INTEL_COMPLETION_CONTEXT]) {
+ return words && context && engine_guard(ctx) && completion_snapshot_groups(ctx,words,context);
 }
 #define COMPLETION_SAMPLE completion_snapshot
 #else

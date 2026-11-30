@@ -198,6 +198,21 @@ proxy exclusion and evidence of retirement for earlier GPU accesses remain
 required before the one-page writer can attach to this checkpoint.
 [Pre-reopen checkpoint](../kernel/src/drivers/intel_gt_boot_page_trial.inc)
 
+The boot diagnostic rereads all five queue groups and the render and
+blitter context words after the range census, with the PCI requester
+still inhibited. It compares the result with the completed reset epoch
+through the original read-only queue aliases. A queue or owner change
+stops before the PCI Command write and keeps the framebuffer and range
+pinned. Queue equality covers the sampled engine controls. Device-side
+traffic closure and L3 writeback require independent evidence.
+
+Three read-only Ubuntu samples on this Air found PMBASE `0x1800`, ACPI
+decode enabled, `GEN_PMCON_1=0x12e4` and `SMI_EN=0x33`. The PCH's global
+SMI enable was set with its lock clear in that boot. An unchanged boot-CPU
+SMI count records the sampled interval. The OS's CPU aperture guard does
+not make that control a firmware yield for the candidate page.
+[Intel Core M platform I/O datasheet, §§10.1.13–14, 10.7.1.1, 10.7.3.5](https://www.intel.com/content/dam/www/public/us/en/documents/datasheets/core-m-processor-platform-i-o-datasheet.pdf)
+
 The Broadwell diagnostic now reserves slot 16385 and samples its exact
 original PTE before PCI bus mastering is inhibited. The existing reset
 owner checks the same reservation serial through reset and PCI reopening.

@@ -473,6 +473,39 @@ static bool slot_submission_restore(void) {
     return bootstrap_guard() && bootstrap_tick();
 }
 
+static bool slot_queue_matches_post(const struct slot_queue_sample *sample)
+{
+    const struct intel_completion_result *post = &gt_bootstrap_native.post;
+    for (unsigned e = 0; e < INTEL_ENGINE_COUNT; ++e)
+        for (unsigned i = 0; i < INTEL_COMPLETION_WORDS; ++i)
+            if (sample->words[e][i] != post->words[1][e][i]) return false;
+    for (unsigned i = 0; i < INTEL_COMPLETION_CONTEXT; ++i)
+        if (sample->context[i] != post->context[1][i]) return false;
+    return true;
+}
+
+static bool slot_queue_owner_live(void)
+{
+    struct wake_adapter *a = gt_bootstrap_native.a;
+    return gt_slot_live() && bootstrap_parent() && wake_irq_off() && context_wp() &&
+        intel_bdw_reset_epoch_live(&gt_bootstrap_native.reset,&gt_bootstrap_native.post) &&
+        slot_ports_pinned == INTEL_ENGINE_COUNT && gt_bootstrap_native.engine_ro_mask == 31 &&
+        intel_bdw_peer_ports_held(&command_slots.routes) &&
+        completion_mapping(a,0) && completion_mapping(a,1) && completion_mapping(a,2);
+}
+
+static bool slot_queue_reopen_bound(void)
+{
+    /* Close the interval between the first queue snapshot and the PCI store.
+     * Only read through the existing five read-only ports and wake owner. */
+    struct slot_queue_sample sample;
+    return slot_queue_matches == 1 && slot_queue_samples == 1 &&
+        gt_bootstrap_native.command_writes == 1 && gt_bootstrap_native.pci_samples == 3 &&
+        slot_queue_owner_live() &&
+        completion_snapshot_groups(gt_bootstrap_native.a,sample.words,sample.context) &&
+        slot_queue_matches_post(&sample) && slot_queue_owner_live() && bootstrap_tick();
+}
+
 static bool slot_queue_boundary(unsigned phase) {
     const struct intel_completion_result *post = &gt_bootstrap_native.post;
     if (phase > 1 || slot_queue_matches != phase || slot_queue_samples != phase ||
@@ -482,17 +515,11 @@ static bool slot_queue_boundary(unsigned phase) {
         post->enabled || post->pending || post->flip_wait || post->tlb_pending ||
         !gt_slot_live() || !bootstrap_guard() || !bootstrap_tick()) return false;
 
-    if ((!phase && !slot_submission_hold()) || slot_ports_pinned != INTEL_ENGINE_COUNT ||
-        gt_bootstrap_native.engine_ro_mask != 31 || !intel_bdw_peer_ports_held(&command_slots.routes) || !context_wp()) return false;
+    if ((!phase && !slot_submission_hold()) || !slot_queue_owner_live()) return false;
     struct slot_queue_sample *sample = &slot_queues[phase];
     if (!completion_snapshot(gt_bootstrap_native.a, sample->words, sample->context)) return false;
     ++slot_queue_samples;
-    for (unsigned e = 0; e < INTEL_ENGINE_COUNT; ++e)
-        for (unsigned i = 0; i < INTEL_COMPLETION_WORDS; ++i)
-            if (sample->words[e][i] != post->words[1][e][i]) return false;
-    for (unsigned i = 0; i < INTEL_COMPLETION_CONTEXT; ++i)
-        if (sample->context[i] != post->context[1][i]) return false;
-    if (!gt_slot_live() || !bootstrap_guard() || !bootstrap_tick()) return false;
+    if (!slot_queue_matches_post(sample) || !gt_slot_live() || !bootstrap_guard() || !bootstrap_tick()) return false;
     ++slot_queue_matches;
     return true;
 }

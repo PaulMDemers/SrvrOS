@@ -360,6 +360,7 @@ static bool command_returned(void);
 static bool gt_slot_live(void);
 static bool bootstrap_command_reservation(const struct bdw_boot_binding *);
 static bool slot_queue_boundary(unsigned phase);
+static bool slot_queue_reopen_bound(void);
 static bool boot_driver_reserve(void);
 static bool slot_boot_page_preflight(void);
 static bool slot_boot_page_reopened(void);
@@ -383,7 +384,7 @@ static bool bootstrap_command(unsigned value) {
 #ifdef SRVROS_INTEL_GT_FLUSH
  if(value==7 && (!slot_queue_boundary(0) || !slot_boot_page_preflight() || !slot_pipe_writer_open()))return false;
  if(!gt_slot_live() || !bootstrap_smi_check(BOOT_SMI_PCI) || !bootstrap_tick())return false;
- if(value==7 && !slot_pipe_writer_reopen_bound())return false;
+ if(value==7 && (!slot_queue_reopen_bound() || !slot_pipe_writer_reopen_bound()))return false;
 #endif
 #ifdef SRVROS_INTEL_DISPLAY_HOST_TEST
  if(!intel_display_test_bootstrap_command(value))return bootstrap_fail(32);

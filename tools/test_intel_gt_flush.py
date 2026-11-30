@@ -965,6 +965,14 @@ class FlushAcknowledgements(unittest.TestCase):
                     self.assertEqual(result["range"]["queue_handoff"][-1]["matched"], 0)
                     with self.assertRaises(ValueError):
                         bootstrap_result(failed.replace(f"phase={phase} matched=0", f"phase={phase} matched=1"))
+        for engine in range(5):
+            with self.subTest(closing_engine=engine):
+                result = bootstrap_result(observe("queue-before-store", engine + 1))
+                self.assertFalse(result["complete"])
+                self.assertEqual(result["summary"]["commands"], 1)
+                self.assertEqual([row["matched"] for row in result["range"]["queue_handoff"]], [1])
+                self.assertEqual(result["range"]["independent_slot"]["returned"], 0)
+                self.assertEqual(result["range"]["widi_guard"]["closed"], 0)
         for line in text.splitlines():
             if line.startswith("intel-slot-queues:"):
                 with self.assertRaises(ValueError):

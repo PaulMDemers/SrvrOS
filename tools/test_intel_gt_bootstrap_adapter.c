@@ -1194,6 +1194,8 @@ static void test_queue_handoff_word(unsigned e, unsigned i, uint32_t *word) {
  if (!gt_bootstrap_native.post_bound || gt_bootstrap_native.pci_samples < 3) return;
  unsigned phase = gt_bootstrap_native.pci_samples - 3;
  if (i == 4 && bf(phase ? "queue-after" : "queue-before", e + 1)) *word ^= 1u << 4;
+ if (i == 4 && !phase && boot_surface_scan.sample[1].complete &&
+     bf("queue-before-store", e + 1)) *word ^= 1u << 4;
 }
 #endif
 static bool intel_display_test_primary_read(uint32_t offset,uint32_t *out) {
