@@ -200,7 +200,7 @@ static inline bool bdw_traffic_poll(struct bdw_traffic_sample *s, bool *drained,
         if (arbiter && !bdw_traffic_idle(s,&idle_after)) return false;
     } else if (!s->read(s->ctx,0x8040,&eco)) return false;
     if (!bdw_traffic_gam(s,0,&closing)) return false;
-    /* A boot-page drain arms the edge only after a complete low packet
+    /* The boot-page and PCI reset drains arm the edge only after a complete low packet
      * with all upstream pipelines acknowledged and held. An engine
      * that retires its final writes after an earlier L3 pulse can dirty L3
      * again. This packet reads L3 before the engines, so checking them in

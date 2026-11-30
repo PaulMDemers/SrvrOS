@@ -578,11 +578,12 @@ The five engine words must show Go and a clear flush acknowledgement.
 The core verifies both powered slices and the power-manager flush policy
 in all eight banks before issuing a request. Both L3 acknowledgement bits
 must be clear. A registered provider then issues one block request. The
-core requires the request and response masks
-to reach zero, all five engines to acknowledge flush and block with Go
-clear and busy indicated, and a fresh L3 flush acknowledgement. It latches
-that L3 event under the exclusive request because GPM can clear it before
-the engines finish. An observed L3 unblock ends the attempt.
+core requires the request and response masks to reach zero. It arms L3
+acknowledgement only after a packet with L3 low, GAM and the video queues
+idle, WiDi closed and all five engines acknowledging flush and block with
+Go clear and busy indicated. A later L3 rising edge under the same hold
+completes the writeback check. An early pulse cannot cover writes retired
+later by an engine. An observed L3 unblock ends the attempt.
 
 With GAM idle, both video engines must report zero outstanding reference
 and prefetch reads. The core repeats all eight bank checks under the same

@@ -87,6 +87,7 @@ enum flr_admission_fault {
     GT_LOST_AT_RESET, GT_CLOSE_UNCERTAIN, GT_BLOCK_CLOCK_FROZEN, GT_AIR_MEDIA_TRACE, GT_READ_FAILED, GT_BLOCK_REFUSED,
     GT_REQUEST_REOPENS_ONCE, GT_RESPONSE_REOPENS_ONCE, GT_ENGINE_LOSES_ACK, GT_ENGINE_RESUMES, GT_ENGINE_GO_REOPEN,
     GT_FOREIGN_FLR_AFTER_BLOCK, GT_OWNER_NOT_REGISTERED, GT_OWNER_REPLACED, GT_OWNER_LOST_AT_DRAIN, GT_REOPEN_AT_CONFIG, GT_PROGRESSIVE_BLOCK,
+    GT_L3_BEFORE_ENGINES,
     DRAIN_IO_REPLACED, DRAIN_SEQUENCE_CHANGED, DRAIN_COMPLETION_LOST, DRAIN_RESULT_OWNER_CHANGED,
 };
 
@@ -866,8 +867,8 @@ static bool flr_admitted(void *context, const struct bdw_flr_pci_image *image,
            (s->flr_fault != DRAIN_OWNER_LOST || !s->drain.complete);
 }
 
-/* Modeled GPM transaction. L3 first reads low under closure, then pulses
- * and clears before the five engines finish the handshake. */
+/* Modeled GPM transaction. L3 reads low with all five engines blocked,
+ * then pulses and clears while the parent still owns the hold. */
 static bool flr_gt_read(void *context, uint32_t offset, uint32_t *word)
 {
     struct source_fixture *s = context;
@@ -940,9 +941,12 @@ static bool flr_gt_read(void *context, uint32_t offset, uint32_t *word)
         }
         break;
     case 0x8038:
-        *word = block ? (++s->l3_reads == 2 && s->flr_fault != GT_NO_L3) : s->flr_fault == GT_STALE_L3;
-        if (block && s->flr_fault == GT_PROGRESSIVE_BLOCK)
-            *word = s->l3_reads == 3;
+        if (block) {
+            unsigned pulse = s->flr_fault == GT_L3_BEFORE_ENGINES ? 2 : 4;
+            *word = ++s->l3_reads == pulse && s->flr_fault != GT_NO_L3;
+        } else {
+            *word = s->flr_fault == GT_STALE_L3;
+        }
         if (block && s->flr_fault == GT_OWNER_REPLACED && s->l3_reads == 2)
             ++s->block_epoch;
         if (block && s->flr_fault == GT_L3_UNBLOCK && s->media_reads == 4) *word = 2;
@@ -1529,6 +1533,8 @@ static int test_takeover(const char *mode)
     bool probe = takeover_probe_mode(&f);
     if (takeover_is(&f,"takeover-framebuffer-alias")) f.pte = 0x8c001001u;
     if (takeover_is(&f,"takeover-traffic-open")) f.display.flr_fault = GT_AIR_MEDIA_TRACE;
+    bool early_l3 = takeover_is(&f,"takeover-l3-before-engines");
+    if (early_l3) f.display.flr_fault = GT_L3_BEFORE_ENGINES;
     if (takeover_is(&f,"takeover-drain-io")) f.display.flr_fault = DRAIN_IO_REPLACED;
     if (takeover_is(&f,"takeover-drain-sequence")) f.display.flr_fault = DRAIN_SEQUENCE_CHANGED;
     if (takeover_is(&f,"takeover-drain-completion")) f.display.flr_fault = DRAIN_COMPLETION_LOST;
@@ -1593,7 +1599,8 @@ static int test_takeover(const char *mode)
                          takeover_is(&f,"takeover-late-framebuffer-alias") || takeover_is(&f,"takeover-dark-read-error");
     bool loan_retained = stale || after_seed || proxy_after_seed || firmware_after_rollback ||
                          lost_owner || failed_sample || takeover_is(&f,"takeover-bad-crc");
-    bool retained = loan_retained || drain_fault || l3_held || l3_selector || takeover_is(&f,"takeover-traffic-open");
+    bool retained = loan_retained || drain_fault || l3_held || l3_selector || early_l3 ||
+                    takeover_is(&f,"takeover-traffic-open");
     assert(ok == (takeover_is(&f,"takeover-roundtrip") || takeover_is(&f,"takeover-range-protected") ||
                   takeover_is(&f,"takeover-alias-seed")));
     assert(f.recovery_loan_tested == takeover_is(&f,"takeover-range-protected"));
@@ -1611,7 +1618,12 @@ static int test_takeover(const char *mode)
     assert(scanout_interval_held(&f.occupied,takeover_mmio,takeover_aperture,takeover_bytes,takeover_fence,f.occupied.pages));
     assert(takeover.reset.reset_issued == (!takeover_is(&f,"takeover-reset-declined") &&
                                          !takeover_is(&f,"takeover-traffic-open") && !drain_fault &&
-                                         !l3_before && !l3_held && !l3_selector));
+                                         !l3_before && !l3_held && !l3_selector && !early_l3));
+    if (early_l3) {
+        assert(takeover.reset.block_issued && takeover.reset.engine_acks == 31u &&
+               !takeover.reset.l3_ack && !takeover.reset.traffic_blocked && takeover.reset.retained);
+        assert(!f.display.decode_closes && !f.display.flr_writes && !f.display.drain_stores && !f.grants);
+    }
     if (drain_fault) {
         bool remapper_ran = f.display.flr_fault != DRAIN_IO_REPLACED;
         assert(f.display.block_calls == 1 && !f.grants && !f.display.flr_writes &&
@@ -1706,7 +1718,7 @@ static unsigned test_cycle(void)
     f = (struct source_fixture){.exercise_flr = true};
     assert(run_cycle(&f, &r) && r.stage == BDW_EDP_CYCLE_COMPLETE && !r.retained);
     assert(f.flr.reset_issued && f.flr.ready_polls == 3 && f.flr_writes == 5);
-    assert(f.flr.block_issued && f.flr.traffic_blocked && f.flr.l3_ack && f.flr.traffic_polls == 3);
+    assert(f.flr.block_issued && f.flr.traffic_blocked && f.flr.l3_ack && f.flr.traffic_polls == 4);
     assert(f.flr.stores == 6 && f.media_reads == 4 && f.decode_closes == 1);
     assert(f.flr.stage == BDW_FLR_COMPLETE && !f.flr.retained);
     assert(f.reopen.phase == BDW_EDP_REOPEN_READY && f.reopen.writes == 3 && !f.reopen.retained);
@@ -1807,7 +1819,7 @@ static unsigned test_cycle(void)
     }
     /* Stale PM reset ACKs can remain after GAM's reset reasons clear.
      * Check the open sample, the end of the fresh pulse, and the hold. */
-    const unsigned reset_samples[] = {0, 2, 3};
+    const unsigned reset_samples[] = {0, 3, 4};
     const unsigned reset_bits[] = {2, 4, 5, 6, 7, 8, 10, 11};
     for (unsigned i = 0; i < sizeof(reset_samples)/sizeof(reset_samples[0]); ++i) {
         unsigned sample = reset_samples[i];
@@ -1825,7 +1837,7 @@ static unsigned test_cycle(void)
         ++traffic_cases;
     }
     f = (struct source_fixture){.exercise_flr = true, .flr_fault = GT_PROGRESSIVE_BLOCK};
-    assert(run_cycle(&f, &r) && f.flr.block_issued && f.flr.traffic_polls == 3);
+    assert(run_cycle(&f, &r) && f.flr.block_issued && f.flr.traffic_polls == 4);
     assert(f.flr.l3_ack && f.flr.traffic_blocked && f.flr.reset_issued && f.drain_stores == 1);
     return writes + 49 + traffic_cases;
 }

@@ -152,7 +152,7 @@ static bool l3_policy(struct attempt *a, struct bdw_traffic_sample *sample)
 
 static bool block_traffic(struct attempt *a)
 {
-    struct bdw_traffic_sample sample = {.ctx=a, .read=held_gt_word};
+    struct bdw_traffic_sample sample = {.ctx=a, .read=held_gt_word, .l3_after_engines=true};
     a->traffic_begin = a->last;
     if (!l3_policy(a,&sample) || !intel_bdw_traffic_open(&sample) || !check(a)) return false;
     enum intel_gt_write issued = a->io->block(a->io->context, a->report);
