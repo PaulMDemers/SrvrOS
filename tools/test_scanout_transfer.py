@@ -25,7 +25,7 @@ OWNED_PAGE_MODES += ("driver-transfer-roundtrip", "driver-transfer-provider-refu
                      "driver-transfer-seed-scope-lost", "driver-transfer-loan-replaced")
 OWNED_PAGE_MODES += tuple(f"existing-flip-{mode}" for mode in (
     "roundtrip", "no-grant", "changed-tail", "wrong-mode", "cpu-refused", "forward-refused", "stale-image", "uncertain-return",
-    "reader-pending", "lost-owner", "restore-invisible",
+    "prior-reader-pending", "prior-retirement-drift", "reader-pending", "lost-owner", "restore-invisible",
 ))
 OWNED_PAGE_MODES += (
     "boot-page-roundtrip", "boot-page-no-port", "boot-page-no-proxy", "boot-page-no-firmware",

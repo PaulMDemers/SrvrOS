@@ -394,8 +394,10 @@ The rendered-frame transaction uses the existing span at GPU address
 `0x03040000`, backed by 6 MiB of stolen memory at `0x8f041000`. An active
 same-boot scanout transfer must cover all 1,536 PTEs and keep the inherited
 framebuffer pinned. The transaction rereads the exact contiguous PTEs and
-checks the enabled 1440 × 900 X-tiled original plane before acquiring a CPU
-alias. It saves all original candidate bytes, writes a solid color and
+checks the enabled 1440 × 900 X-tiled original plane. Before acquiring a
+CPU alias it asks the hardware provider to retire prior candidate readers
+and rechecks both the translations and the original plane. It saves all
+original candidate bytes, writes a solid color and
 clears the fetch tail. The provider orders and establishes device visibility
 before the CPU alias is removed and Pipe A is armed. The flip requires a
 known checksum for that image on the active pipeline.

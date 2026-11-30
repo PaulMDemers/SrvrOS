@@ -70,10 +70,11 @@ bool intel_bdw_existing_flip_run(struct bdw_existing_flip *r, struct scanout_tra
     if (!scanout_space_reserve(&t->space, t->owner, t->arena_epoch, BDW_EXISTING_PAGES, 64, &r->range))
         return false;
     if (r->range.first != BDW_EXISTING_SLOT || !vector(t, token, io, &r->range)) goto retain;
-    if (!original_plane(&flip->plane)) {
+    if (!original_plane(&flip->plane) || !io->readers_retired(io->ctx)) {
         if (scanout_transfer_check(t, token) && scanout_space_release(&t->space, &r->range)) return false;
         goto retain;
     }
+    if (!vector(t, token, io, &r->range) || !original_plane(&flip->plane)) goto retain;
 
     const uint64_t aperture = t->manifest.aperture + BDW_EXISTING_SLOT * 4096ull;
     r->stage = BDW_EXISTING_PAINT;
@@ -94,8 +95,8 @@ bool intel_bdw_existing_flip_run(struct bdw_existing_flip *r, struct scanout_tra
         r->flip.candidate.retained || r->flip.restored.retained) goto retain;
 
     r->stage = BDW_EXISTING_DRAIN;
-    if (!vector(t, token, io, &r->range) || !io->readers_retired(io->ctx) ||
-        !scanout_transfer_check(t, token)) goto retain;
+    if (!io->readers_retired(io->ctx) || !vector(t, token, io, &r->range) ||
+        !original_plane(&flip->plane)) goto retain;
 
     r->stage = BDW_EXISTING_RESTORE;
     r->alias = io->map(io->ctx, aperture, BDW_EXISTING_PHYSICAL, bytes);

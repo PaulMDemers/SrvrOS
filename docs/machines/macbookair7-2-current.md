@@ -53,6 +53,13 @@ provider's prior-reader retirement before opening a candidate CPU alias
 for the first frame, and recheck the original mapping after that callback.
 The native transfer still needs a verified requester and completion provider.
 
+All 470 host and 249 Q35 transfer cases passed. The new cases refuse the
+CPU mapping when prior readers remain active or the tail translation
+changes during the provider callback. The latter keeps the range and
+original framebuffer pinned. This is a local qualification of the
+rendered flip path. The Air's latest USB result still withholds native
+requester exclusion and GPU completion.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep

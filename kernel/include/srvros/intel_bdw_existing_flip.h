@@ -25,7 +25,7 @@ struct bdw_existing_flip_io {
     /* Complete CPU writes and display-side visibility for the exact span. */
     bool (*visible)(void *, bool restoring);
     /* Prove the original is active and no device access to the candidate
-     * remains before any saved pixel is written back. */
+     * remains before the first CPU mapping and again before restoration. */
     bool (*readers_retired)(void *);
 };
 

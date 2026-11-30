@@ -919,7 +919,7 @@ static volatile uint32_t *existing_map(void *ctx, uint64_t bar, uint64_t physica
     assert(!existing_cpu && transfer.pinned && !display_access_allowed());
     ++existing_maps;
     if (existing_is("cpu-refused")) return NULL;
-    if (existing.painted) assert(existing_drains == 1);
+    assert(existing_drains == (existing.painted ? 2u : 1u));
     existing_cpu = true;
     return existing_pixels;
 }
@@ -976,6 +976,10 @@ static bool existing_retired(void *ctx)
 {
     assert(ctx && !existing_cpu && (existing.flip.original_restored || !existing.flip.forward.p.attempts));
     ++existing_drains;
+    if (existing_drains == 1) {
+        if (existing_is("prior-retirement-drift")) table[manifest.first + manifest.pages - 1] ^= 4096;
+        return !existing_is("prior-reader-pending");
+    }
     return !existing_is("reader-pending");
 }
 
@@ -1017,22 +1021,24 @@ static void existing_flip(const char *mode)
     assert(pass == existing_is("roundtrip"));
     assert(!model.writes && !model.flushes);
 
-    if (no_grant || existing_is("cpu-refused") || existing_is("wrong-mode")) {
+    if (no_grant || existing_is("cpu-refused") || existing_is("wrong-mode") || existing_is("prior-reader-pending")) {
         assert(existing_maps == (existing_is("cpu-refused") ? 1u : 0u) && !existing.painted && !existing.retained);
+        assert(existing_drains == (existing_is("cpu-refused") || existing_is("prior-reader-pending")));
     } else if (pass || existing_is("stale-image") || existing_is("forward-refused")) {
         assert(existing.stage == BDW_EXISTING_DONE && existing.restored);
         assert(existing.flip.original_restored == !existing_is("forward-refused"));
-        assert(existing_maps == 2 && existing_unmaps == 2 && existing_drains == 1 && !existing.retained);
-        assert(existing_pte_reads == 4 * BDW_EXISTING_PAGES);
+        assert(existing_maps == 2 && existing_unmaps == 2 && existing_drains == 2 && !existing.retained);
+        assert(existing_pte_reads == 5 * BDW_EXISTING_PAGES);
         for (unsigned i = 0; i < sizeof(existing_pixels) / 4; ++i) assert(existing_pixels[i] == (i ^ 0xabcdefu));
     } else {
         assert(existing.retained && !existing.restored && !scanout_transfer_close(&transfer, &token));
         assert(!display_access_allowed());
         if (existing_is("changed-tail")) assert(existing_pte_reads == BDW_EXISTING_PAGES && !existing_maps);
-        if (existing_is("uncertain-return")) assert(existing_maps == 1 && !existing_drains && existing.flip.back.retained);
-        if (existing_is("reader-pending")) assert(existing_maps == 1 && existing_drains == 1 && existing.flip.original_restored);
+        if (existing_is("prior-retirement-drift")) assert(!existing_maps && existing_drains == 1 && !existing.painted);
+        if (existing_is("uncertain-return")) assert(existing_maps == 1 && existing_drains == 1 && existing.flip.back.retained);
+        if (existing_is("reader-pending")) assert(existing_maps == 1 && existing_drains == 2 && existing.flip.original_restored);
         if (existing_is("lost-owner"))
-            assert(existing_maps == 1 && !existing_unmaps && !existing_drains && !existing.flip.forward.p.attempts);
+            assert(existing_maps == 1 && !existing_unmaps && existing_drains == 1 && !existing.flip.forward.p.attempts);
         if (existing_is("restore-invisible")) assert(existing_maps == 2 && existing_unmaps == 1 && existing_cpu);
         return;
     }
