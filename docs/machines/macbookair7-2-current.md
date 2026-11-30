@@ -19,6 +19,21 @@ that ordering fails or the provider can no longer exclude firmware or
 the display proxy. Keep the original framebuffer pin and existing
 deadlines. A hardware write still depends on a native request provider.
 
+`0de706110` rejects an L3 pulse observed before the last upstream
+engine acknowledges. A fresh pulse after a qualifying low sample permits
+the modeled bind and exact rollback. Losing the provider's firmware
+check during forward invalidation or its display-proxy check during
+rollback retains the ticket, both backings and the original Pipe A pin.
+The 451 host transfer cases and 230 Q35 cases passed, along with the eDP,
+blitter, command-mapping and 52 GT flush checks.
+
+The last native report still shows open GAM and WiDi and no fresh L3
+acknowledgement. The Broadwell documentation describes a global L3
+invalidation, but the reviewed register definitions supply no CPU trigger
+and completion pair for it. A live, maintained firmware and display-proxy
+hold is also still missing. The physical one-page test remains gated.
+Ubuntu is at 1% volume and GRUB has no one-shot selected.
+
 The arbiter completion checkpoint starts at `382895eb8`. Main
 `fdfbf169d` and the separate Air6,1 work at `dfdfd2da4` were reviewed.
 Scope is the optional Broadwell flush sampler, its USB collector and
