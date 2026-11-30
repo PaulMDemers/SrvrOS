@@ -295,6 +295,14 @@ inherited display pin. All 464 host transfer cases and 243 Q35 cases passed,
 along with the lifetime and publication suites and the freestanding 2 KiB
 stack-frame check.
 
+The one-page write-admission follow-up starts at `b3f167f77`. Main
+`fc8410da9`, Air6,1 `dfdfd2da4` and Pro11,2 `30614ce55` were reviewed.
+Scope is the Broadwell boot drain and joined transfer fixture. Sample the
+original deadline again after the final powered traffic and owner checks
+for the exact PTE exchange and invalidation. Keep the inherited framebuffer
+and any uncertain mapping pinned. A native request provider and fresh GPU
+completion remain prerequisites for every GGTT store.
+
 The upper-GGTT VM qualification exhausted host disk space while
 copying the 128 MiB disposable workspace before compression. With
 sparse copying, the exact `5ecc9926160a2a6e` Q35 rerun allocated 4 MiB
