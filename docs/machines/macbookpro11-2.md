@@ -2613,8 +2613,24 @@ The Linux control on the same Netgear reached HTTP 200 and confirmed both
 ASUS packet taps. Recovery `74da74e0b57afbb8` and Ubuntu's default were
 verified. The archived inactive `f94e74fb0021e3f6` EFI duplicate was reclaimed
 for space. This trial's 806-file workspace baseline and one-shot state are
-in `build/bringup/pro112-rtl8822bu-desktop-automated/run.json`. Physical
-acceptance awaits the saved results from this boot.
+in `build/bringup/pro112-rtl8822bu-desktop-automated/run.json`.
+
+The physical Nov 29 cold run passed in `session-00066174a2b2d35a-00`.
+Both Demers2.4 generations completed WPA2, DHCP, gateway ping, DNS,
+HTTP 200 with response data, TCP retirement and explicit Disconnect.
+Both ASUS taps recorded one matching Discover, Offer, Request and ACK per
+generation. The first Request succeeded both times. The taps also matched
+one successful DNS query/reply and one HTTP 200 exchange per generation,
+with zero capture drops. All three adapters stayed on the hub.
+
+The initial four 32 KiB receives matched the verified stop cursor after
+two ring laps, with 145 posts, 142 completions and three outstanding at the
+stop. The framed exit snapshot and independent journal were saved. The
+journal reached phase 7 after unmount and recorded the automatic return to
+Ubuntu. Ubuntu's default and recovery were verified, exFAT was clean, and
+all 806 prior workspace files were preserved. The native logs, router
+captures and replay are archived under `evidence-36048c34054b7851`.
+The next physical check is same-boot Netgear reattach through the hub.
 
 #### RTL8188CUS identity checkpoint
 
