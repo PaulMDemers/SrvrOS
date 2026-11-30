@@ -1847,6 +1847,16 @@ The card stayed seated, so the full Files reinsertion sequence is
 the next attended check. The earlier initialization failure did not
 recur in this run.
 
+Attended release `b34f13e052e6e00d` verified three read-only
+mounts from Files, with three empty directory listings and three
+complete initialization traces. Two manual ejects were each
+followed by physical removal, reinsertion and a successful remount.
+The keyboard exit arrived after the third listing and before the
+last manual eject. Shutdown unmounted the card and retired the host.
+The strict checklist returned `INCOMPLETE` because it requires the
+final explicit eject. Both USB reports verified and the offline
+allocation check passed for 355 files.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a
