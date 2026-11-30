@@ -1,6 +1,6 @@
 # MacBookAir7,2 current status
 
-Updated 2026-11-29 (America/New_York). Reference A1466 with partial desktop/device acceptance.
+Updated 2026-11-30 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
 
 The inherited-framebuffer desktop remains usable, with independent evidence for
@@ -16,6 +16,24 @@ Scope is the Air RC1e park sampler, USB receipt and workflow fixtures.
 Require a quiet post-engine low packet before an L3 pulse can qualify.
 Keep the original Pipe A backing pinned and report an open requester as
 a completed negative diagnostic. The trial grants no writable range.
+
+Physical release `e6b0bc1441ad1308` (`4419a847e`, session
+`session-000661770514d747-00`) completed the ordered no-GGTT-write trial.
+Pipe A and all 1,484 original backing pages stayed pinned through the
+request and return. Slot 16385 still matched its original PTE across
+PCI reopening. All eight polls through 8.779 ms showed GAM request and
+response `0xff` and `0x7f`, WiDi `0x1f`, engine acknowledgement mask `0`
+and L3 `0`. The first unmet condition was requester closure. Both park
+controls were restored by 9.246 ms. The report recorded zero GGTT stores
+and grants. The native hold and one-page bind remain unqualified.
+
+The 53 source-bound flush and guard checks, 16 memory/VT-d/invalidation
+checks and all four exact-image QEMU paths passed before boot. The Air
+saved four files to USB and returned automatically to Ubuntu at 1%. The
+return collector verified their hashes and offline exFAT integrity,
+authenticated the truncated exit prefix by its overlap with the saved
+checkpoint, and verified the recovery release and consumed GRUB one-shot.
+The run closed as a diagnostic under the wider timing policy.
 
 The one-page MMIO writer follow-up starts at `57fbb53ff`. Main
 `8ae4d0f16` and the independent Air6,1 branch at `dfdfd2da4` were reviewed.
