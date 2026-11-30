@@ -1164,6 +1164,33 @@ struct s3_lid_checkpoint {
     bool retired;
 };
 
+static void ehci_camera_trial(const char *release, const char *volume) {
+    boot_set_framebuffer_quiet(false);
+    console_clear();
+    console_printf("MacBookPro8,1 camera topology probe. Release %s.\n", release);
+    console_write("Leave the USB flash drive connected. No input needed.\n");
+    console_sync();
+    xhci_init();
+    bool native = display_profile_is_pro81();
+    bool mounted = native ? ehci_camera_workspace_start(volume) : ehci_desktop_workspace_start(volume);
+    bool startup = mounted && ehci_camera_workspace_report(release, true);
+    bool safe = true;
+    const char *result = !native ? "REFUSED" : startup ? ehci_camera_scan(&safe) : "INCOMPLETE";
+    console_printf("ehci-camera: release=%s phase=final result=%s\n", release, result);
+    bool final = mounted && ehci_camera_workspace_report(release, false);
+    bool retired = ehci_desktop_workspace_stop();
+    console_printf("ehci-camera: startup=%s final=%s workspace_retirement=%s\n",
+        startup ? "saved" : "unverified", final ? "saved" : "unverified", retired ? "safe" : "unverified");
+    if (retired && safe && final) {
+        console_write("Camera topology probe finished. Returning to Ubuntu.\n");
+        console_sync();
+        arch_reboot_unattended();
+    }
+    console_write("Camera topology report or controller retirement could not be verified. Restart manually.\n");
+    console_sync();
+    halt_forever();
+}
+
 static void ehci_sdxc_trial(const char *release, const char *volume, enum pro81_sdxc_mode mode) {
     boot_set_framebuffer_quiet(false);
     console_clear();
@@ -1890,6 +1917,7 @@ void kmain(void) {
     bool ehci_ethernet_probe = cmdline_has_token(cmdline, "srvros.ehci=ethernet-probe");
     bool ehci_ethernet_dhcp = cmdline_has_token(cmdline, "srvros.ehci=ethernet-dhcp");
     bool ehci_ethernet = ehci_ethernet_probe || ehci_ethernet_dhcp;
+    bool ehci_camera = cmdline_has_token(cmdline, "srvros.ehci=camera-topology");
     enum pro81_sdxc_mode sdxc_mode = cmdline_has_token(cmdline, "srvros.ehci=sdxc-write") ? PRO81_SDXC_WRITE :
         cmdline_has_token(cmdline, "srvros.ehci=sdxc-mount") ? PRO81_SDXC_MOUNT :
         cmdline_has_token(cmdline, "srvros.ehci=sdxc-read") ? PRO81_SDXC_READ : PRO81_SDXC_PROBE;
@@ -1965,6 +1993,11 @@ void kmain(void) {
         console_write("ehci-ethernet: invalid boot profile\n");
         halt_forever();
     }
+    if (ehci_camera && (!ehci_trial_release(cmdline, trial_release, "camera-topology", ehci_log_volume) ||
+            !ehci_log_volume[0])) {
+        console_write("ehci-camera: invalid boot profile\n");
+        halt_forever();
+    }
     if (ehci_sdxc && (!ehci_trial_release(cmdline, trial_release,
             sdxc_auto_trial ? "sdxc-auto" : sdxc_mode == PRO81_SDXC_WRITE ? "sdxc-write" : sdxc_mode == PRO81_SDXC_MOUNT ? "sdxc-mount" :
             sdxc_mode == PRO81_SDXC_READ ? "sdxc-read" : "sdxc-probe",
@@ -1987,7 +2020,8 @@ void kmain(void) {
         console_write("ehci-desktop: invalid boot profile\n");
         halt_forever();
     }
-    if (ehci_trackpad_desktop_trial || ehci_ethernet || ehci_wifi4331 || ehci_sdxc || ehci_lid || ehci_s3_desktop || ehci_s3_regular)
+    if (ehci_trackpad_desktop_trial || ehci_ethernet || ehci_wifi4331 || ehci_sdxc || ehci_camera ||
+        ehci_lid || ehci_s3_desktop || ehci_s3_regular)
         bootlog_extend_capture();
     bool startup_diagnostic=cmdline_has_token(cmdline,"srvros.startup-diagnostic=1");
     bool reconnect_journal=cmdline_has_token(cmdline,"srvros.startup-journal=1");
@@ -2006,7 +2040,7 @@ void kmain(void) {
     if (framebuffer_request.response != NULL &&
         framebuffer_request.response->framebuffer_count > 0) {
         struct limine_framebuffer *console_fb=framebuffer_request.response->framebuffers[0];
-        bool readable_ehci=ehci_trial || ehci_lid || ehci_sdxc;
+        bool readable_ehci=ehci_trial || ehci_lid || ehci_sdxc || ehci_camera;
         bool readable_capture=readable_ehci || startup_journal_requested || cmdline_has_token(cmdline,"srvros.wifi-desktop-owner=1") ||
             cmdline_has_token(cmdline,"srvros.desktop=retina-trial");
         uint64_t readable_width = readable_ehci ? 1280 : 1920;
@@ -2163,6 +2197,7 @@ void kmain(void) {
     }
     if (ehci_wifi4331) ehci_bcm4331_trial(trial_release, ehci_log_volume, wifi4331_mode);
     if (ehci_ethernet) ehci_ethernet_trial(trial_release, ehci_log_volume, ehci_ethernet_dhcp);
+    if (ehci_camera) ehci_camera_trial(trial_release, ehci_log_volume);
     if (ehci_sdxc && !sdxc_auto_trial)
         ehci_sdxc_trial(trial_release, ehci_log_volume, sdxc_mode);
     if (sdxc_desktop_trial && !display_profile_is_pro81())

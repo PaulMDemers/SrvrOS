@@ -1434,6 +1434,20 @@ lid reports on the flash drive. Archive the manifest and evidence,
 then retire the credential-bearing test payload and restore the
 credential-free recovery entry.
 
+### MacBookPro8,1 camera topology probe
+
+Stage with `--ehci-camera UUID` and an optional fresh
+`--ehci-camera-run ID`. The unattended trial records root and downstream
+hub port status and identifies USB video interfaces on the captured
+EHCI paths. It uses standard USB enumeration, saves startup and
+final reports, and retires both controllers before the return. The probe
+stops at enumeration, before video interface selection or frame capture.
+Rehearse the exact image with `tools/ehci_trial_smoke.py RELEASE` and
+verify both `ehci-cam-scan-*` report files on the flash drive. Treat
+an incomplete scan separately from a completed scan with no video
+interfaces. A detected USB video interface is the prerequisite for
+camera streaming work.
+
 ### MacBookPro8,1 SDXC host probe
 
 Stage with `--ehci-sdxc-probe UUID` after building the current kernel.
