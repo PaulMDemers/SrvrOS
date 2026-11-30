@@ -259,6 +259,9 @@ static bool slot_owned(void *ctx,const struct scanout_transfer_manifest *p,enum 
         p->assurances==HANDOFF_ALL && !p->obligations && (phase==TRANSFER_LIVE || table[0]==slot_original);
 }
 static bool slot_held(void *ctx){return ctx==&m && active_block && requests==1 && !releases;}
+static bool slot_retired(void *ctx,const struct scanout_publication *publication) {
+ return publication->range.first==target_slot && publication->range.pages==1 && slot_held(ctx);
+}
 
 static void test_joint(struct command_map_io provider,struct command_map_window *window)
 {
@@ -268,7 +271,7 @@ static void test_joint(struct command_map_io provider,struct command_map_window 
  struct scanout_memory_pool pool={0};
  struct scanout_memory_layout layout;
  struct command_map_slot slot={.transfer=&second,.pool=&publications,.memory=&memory,
-     .io={.ctx=&m,.guard=slot_held,.flush=slot_held,.readers_retired=slot_held,.now=now}};
+     .io={.ctx=&m,.guard=slot_held,.flush=slot_held,.readers_retired=slot_retired,.now=now}};
  struct scanout_transfer_manifest manifest=transfer.manifest;
  manifest.first=target_slot;manifest.pages=1;manifest.original=&slot_original;
  joint=true;table[0]=slot_original;table[5]=0xbad5001;

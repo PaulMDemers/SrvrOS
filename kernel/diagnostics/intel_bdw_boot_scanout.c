@@ -70,6 +70,12 @@ static bool guard(void *context)
     return interval_held(p) && prove(p) && interval_held(p);
 }
 
+static bool readers_retired(void *context, const struct scanout_publication *publication)
+{
+    struct bdw_boot_page *page = context;
+    return publication == &page->publication && guard(page);
+}
+
 static bool read_pte(void *context, uint32_t index, uint64_t *word)
 {
     struct bdw_boot_page *p = context;
@@ -270,7 +276,7 @@ static bool run_page(struct bdw_boot_page *p, struct bdw_boot_page_source *sourc
     struct scanout_space_pool spaces = {0};
     struct scanout_publish_pool publications = {0};
     struct scanout_publish_token publication;
-    struct scanout_publish_io writer = {p,guard,read_pte,write_pte,invalidate,guard,page_clock};
+    struct scanout_publish_io writer = {p,guard,read_pte,write_pte,invalidate,readers_retired,page_clock};
     if (!scanout_space_open_transferred(&p->space,&spaces,b->display.owner,SCANOUT_SPACE_PAGES,
                                        managed,protected,&b->original) ||
         !scanout_space_reserve(&p->space,b->display.owner,p->space.epoch,1,1,&p->range) ||

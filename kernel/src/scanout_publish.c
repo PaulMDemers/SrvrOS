@@ -151,7 +151,7 @@ bool scanout_publish_update(struct scanout_publication *p,const struct scanout_p
     if (!auth(p,t) || p->state != PUB_PUBLISHED || p->closing || p->readers || !write_and_publish)
         return false;
     if (!start(p,true)) return false;
-    bool idle = p->io.readers_retired(p->io.ctx);
+    bool idle = p->io.readers_retired(p->io.ctx,p);
     if (!guard(p,true)) return false;
     if (!idle) {
         p->busy=false;
@@ -160,7 +160,7 @@ bool scanout_publish_update(struct scanout_publication *p,const struct scanout_p
     if (p->last_us == p->phase_us) return fail(p,PUB_CLOCK);
     if (!write_and_publish(ctx)) return fail(p,PUB_IO);
     if (!guard(p,true)) return false;
-    if (!p->io.readers_retired(p->io.ctx)) return fail(p,PUB_GUARD);
+    if (!p->io.readers_retired(p->io.ctx,p)) return fail(p,PUB_GUARD);
     if (!guard(p,true)) return false;
     p->busy=false;
     return true;
@@ -174,7 +174,7 @@ bool scanout_publish_restore(struct scanout_publication *p,const struct scanout_
     if(p->readers)return false;
     if(!start(p,false))return false;
     if(!tick(p))return false;
-    if(!p->io.readers_retired(p->io.ctx)) {
+    if(!p->io.readers_retired(p->io.ctx,p)) {
         if(!tick(p) || !guard(p,false))return false;
         p->busy=false;return false;
     }
@@ -185,7 +185,7 @@ bool scanout_publish_restore(struct scanout_publication *p,const struct scanout_
     p->state=PUB_RESTORING;
     if(!write_entries(p,p->before) || !match(p,p->before) || !guard(p,false))return false;
     if(!tick(p))return false;
-    if(!p->io.readers_retired(p->io.ctx))return fail(p,PUB_GUARD);
+    if(!p->io.readers_retired(p->io.ctx,p))return fail(p,PUB_GUARD);
     if(!tick(p) || p->last_us==p->phase_us)return fail(p,PUB_CLOCK);
     if(p->hold_live || p->release_hold) {
         p->state=PUB_RELEASING;

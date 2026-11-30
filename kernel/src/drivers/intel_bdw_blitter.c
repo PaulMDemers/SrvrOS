@@ -286,7 +286,7 @@ static bool run_request(struct bdw_blitter_request *r,const struct bdw_blitter_i
         return true;
     }
     if (!switch_hwsp(r,request_hwsp(r),device->original_hwsp) ||
-        !p->io.readers_retired || !p->io.readers_retired(p->io.ctx) ||
+        !p->io.readers_retired || !p->io.readers_retired(p->io.ctx,p) ||
         !bound(r,device->original_hwsp) || !owner_clock(r) || !scanout_publish_unpin_reader(p,&r->reader)) goto retained;
     r->state=BDW_BLITTER_RETIRED;
     return true;
@@ -581,10 +581,11 @@ static bool complete_entries(void *ctx)
     return window_held(m);
 }
 
-static bool readers_done(void *ctx)
+static bool readers_done(void *ctx,const struct scanout_publication *publication)
 {
     struct bdw_blitter_mapping *m=ctx;
-    return window_held(m) && m->window.readers_retired(m->window.owner) && window_held(m);
+    return publication==&m->pages && window_held(m) &&
+        m->window.readers_retired(m->window.owner) && window_held(m);
 }
 
 static uint64_t mapping_clock(void *ctx)
@@ -744,7 +745,8 @@ bool intel_bdw_blitter_detach(struct bdw_blitter_mapping *m,const struct intel_b
     /* The new full reset must have removed both the private HWSP and the
      * active queue. Drain outstanding readers before removing its last pin. */
     if (!window_held(m) || (m->traffic.phase==BDW_CMD_EXECUTING && !intel_bdw_command_bcs(m,false)) ||
-        m->traffic.phase!=BDW_CMD_BLOCKED || !readers_done(m) || !window_held(m) || !scanout_publish_unpin_reader(&m->pages,&r->reader))
+        m->traffic.phase!=BDW_CMD_BLOCKED || !readers_done(m,&m->pages) || !window_held(m) ||
+        !scanout_publish_unpin_reader(&m->pages,&r->reader))
         return false;
     if (!return_mapping(m) || !intel_bdw_bcs_port_return(r->device.port_owner,&r->port)) {
         r->state=BDW_BLITTER_RETAINED;

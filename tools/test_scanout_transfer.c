@@ -112,6 +112,9 @@ static uint64_t cached_translation;
 static struct {
     uint64_t time,source_epoch,physical;
     unsigned calls[3],releases,allocations,reads,writes,flushes,write_fail,first,pages,memory_pages;
+    const struct scanout_publication *checked_publication;
+    unsigned retirement_checks[2];
+    uint32_t live_scanout_slot;
     bool mutate,reenter,poison,pending,fail,stuck,regress,clock_fail,step_deadline,post_open_clock,other_pin;
     bool late_restore_change;
 } model;
@@ -634,16 +637,17 @@ static bool flush_test_page(void *ctx) {
     ++model.flushes;
     return cached_translation==expected;
 }
-static bool readers(void *ctx) {
-    assert(ctx==&model);
-    if(a.publication.state==PUB_RESTORING) {
+static bool readers(void *ctx,const struct scanout_publication *publication) {
+    assert(ctx==&model && (publication==&a.publication || publication==&b.publication));
+    model.checked_publication=publication;
+    ++model.retirement_checks[publication==&b.publication];
+    if(publication==&a.publication && publication->state==PUB_RESTORING) {
         if(a.publication.release_hold)assert(!a.publication.release_hold(&a.publication));
         if(release_failure)page_failure=release_failure;
         if(!strcmp(page_failure,"owned-mmio-retire-pte"))table[manifest.first]=a.entries[0];
+        if(!strcmp(page_failure,"retirement-block"))block_revoked=true;
     }
-    if(!strcmp(page_failure,"retirement-block") && a.publication.state==PUB_RESTORING)
-        block_revoked=true;
-    return !model.pending;
+    return !model.pending && publication->range.first!=model.live_scanout_slot;
 }
 static struct scanout_memory_binding binding(void) {
     return (struct scanout_memory_binding){&model,encode,{&model,guard,read_entry,write_entry,flush,readers,now}};
@@ -1379,6 +1383,7 @@ static bool desktop_publish(void *ctx,uint64_t physical,uint64_t bytes,const str
     assert(frame->pixels!=&inherited_pixel && frame->checkpoint);
     struct scanout_memory *memory=physical==a.physical?&a:&b;
     assert(memory->physical==physical && frame->layout==&memory->layout && !memory->publication.readers);
+    assert(model.checked_publication==&memory->publication);
     assert(*(const uint32_t *)frame->pixels==++runtime.copies);
     frame->checkpoint(frame->checkpoint_context);
     assert(desktop_root==11 && !desktop_irqs);
@@ -1389,6 +1394,7 @@ static bool desktop_wait(void *ctx) {
     assert(ctx==&runtime && desktop_root==11 && desktop_service && !desktop_irqs);
     runtime.frame++;
     runtime.live=runtime.queued;
+    model.live_scanout_slot=runtime.live/4096;
     runtime.retired=true;
     runtime.time+=16667;
     return true;
@@ -1440,11 +1446,13 @@ static void desktop_flip(const char *mode) {
     *(uint32_t *)stage->address=3;
     assert(display_present_frame(92) && runtime.live==a.range.first*4096u);
     assert(display_present_end(92) && !runtime.live && !runtime.queued && runtime.arms==5 && desktop_frees==2);
+    assert(model.retirement_checks[0]==4 && model.retirement_checks[1]==2);
     assert(inherited_pixel==0x345678 && !display_access_allowed() && desktop_checks>5);
     assert(intel_bdw_present_detach(&exclusion) && !display_present_available() && !display_access_allowed());
     assert(model.writes==2*GPU_SCANOUT_PAGES && !model.releases);
     assert(scanout_memory_close(&a,&at) && scanout_memory_close(&b,&bt));
     assert(model.writes==4*GPU_SCANOUT_PAGES && model.releases==2);
+    assert(model.retirement_checks[0]==6 && model.retirement_checks[1]==4);
     for (unsigned i=0;i<manifest.pages;i++) assert(table[manifest.first+i]==input[i]);
     if (gpu_only) assert(panel_preserved() && !memcmp(front_entries,table,sizeof(front_entries)));
     close_clean();

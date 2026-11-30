@@ -100,6 +100,12 @@ static bool readers_retired(void *ctx)
     return fault!=DETACH_PENDING || !posted;
 }
 
+static bool publication_retired(void *ctx,const struct scanout_publication *publication)
+{
+    assert(publication==&pub);
+    return readers_retired(ctx);
+}
+
 static bool hardware_held(void *ctx,const struct bdw_blitter_image *p)
 {
     assert(ctx==&space && p==&image);
@@ -177,7 +183,7 @@ static void run(enum fault injected)
     struct scanout_publish_token token={0};
     assert(scanout_space_open_transferred(&space,&ranges,7,65536,allowed,protected,originals));
     assert(scanout_space_reserve(&space,7,space.epoch,PAGES,1,&lease));
-    struct scanout_publish_io io={&space,yes,read_entry,write_entry,yes,readers_retired,now};
+    struct scanout_publish_io io={&space,yes,read_entry,write_entry,yes,publication_retired,now};
     assert(scanout_publish_prepare(&pub,&publications,7,&space,&lease,desired,PAGES,&io,&token));
     if (fault!=UNPUBLISHED)assert(scanout_publish_apply(&pub,&token));
     if (fault==WRONG_BINDING)entries[6]^=4096;

@@ -9,6 +9,7 @@
 #define SCANOUT_PUBLISH_DEADLINE_US 100000u
 enum scanout_publish_state {PUB_EMPTY,PUB_PREPARING,PUB_PREPARED,PUB_WRITING,PUB_PUBLISHED,PUB_RESTORING,PUB_RETIRED,PUB_CANCELLED,PUB_FAULT,PUB_RELEASING};
 enum scanout_publish_error {PUB_OK,PUB_IO,PUB_CHANGED,PUB_CLOCK,PUB_GUARD,PUB_LEASE};
+struct scanout_publication;
 struct scanout_publish_io {
     void *ctx;
     bool (*guard)(void *);
@@ -18,9 +19,10 @@ struct scanout_publish_io {
     /* Adapter must complete posted writes AND retire relevant translations.
      * A CPU barrier or PTE readback alone is NOT this proof. */
     bool (*flush)(void *);
-    /* True only after exact route completion and all device readers retire.
-     * False means still busy: restore writes nothing and can be retried. */
-    bool (*readers_retired)(void *);
+    /* Check completion and retirement of all readers of this publication.
+     * One device context may serve several independently active ranges.
+     * False before an update or restore means still busy and permits retry. */
+    bool (*readers_retired)(void *,const struct scanout_publication *);
     uint64_t (*now)(void *);
 };
 struct scanout_publish_pool {uint64_t epoch;};

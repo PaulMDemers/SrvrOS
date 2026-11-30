@@ -48,7 +48,11 @@ static bool write_entry(void *ctx,uint32_t index,uint64_t v) {
     return step() && model.write!=model.fail_write_at;
 }
 static bool flush(void *ctx){assert(ctx==&model);model.flush++;return step();}
-static bool readers(void *ctx){assert(ctx==&model);model.readers++;return step() && !model.pending;}
+static bool readers(void *ctx,const struct scanout_publication *publication) {
+    assert(ctx==&model && publication==&a.publication);
+    model.readers++;
+    return step() && !model.pending;
+}
 static uint64_t now(void *ctx){assert(ctx==&model);return ++model.time;}
 static bool encode(void *ctx,uint64_t pa,uint64_t *v) {
     assert(ctx==&model && pa==model.physical+(uint64_t)model.encode*4096);model.encode++;

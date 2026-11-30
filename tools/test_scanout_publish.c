@@ -52,7 +52,11 @@ static bool flush(void *ctx) {
     if(ok)for(unsigned i=lease.first;i<lease.first+lease.pages;i++)m.tlb[i]=m.table[i];
     return ok;
 }
-static bool retired(void *ctx){assert(ctx==&m);m.retire_calls++;return pass() && m.readers;}
+static bool retired(void *ctx,const struct scanout_publication *publication) {
+    assert(ctx==&m && publication==&pub);
+    m.retire_calls++;
+    return pass() && m.readers;
+}
 static uint64_t now(void *ctx) {
     assert(ctx==&m);reentry();m.clock++;
     if(m.clock==m.rollback)return m.time-100;

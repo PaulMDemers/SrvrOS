@@ -150,8 +150,11 @@ transfer remain unaccepted. See the [native result](intel-startup-transfer.md#na
 
 `scanout_memory_update_mapped` runs a bounded CPU copy under the existing
 publication owner. It requires no registered readers and fresh device
-retirement from the provider. It serializes the callback with reader pins,
-restore and release, while the provider keeps competing readers excluded.
+retirement from the provider. The provider receives the exact publication
+and its live range, so it can validate an inactive buffer while another
+buffer owned by the same device is still scanning out. The publication
+serializes the callback with reader pins, restore and release, while the
+provider keeps competing readers excluded.
 The callback receives the whole pinned span and returns only after the
 writes are visible to scanout and its writable alias has retired. A closing
 guard and retirement check precede the next reader pin.

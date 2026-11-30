@@ -156,6 +156,27 @@ exact publication so two buffers can share a device owner and retire
 independently. Preserve the original framebuffer pin and hardware
 admission requirements.
 
+Both CPU-update and mapping-restore checks now receive the original
+publication. The desktop fixture verifies each buffer against its own
+reader state while the other is active. The host scanout, command mapping,
+blitter and eDP suites passed, along with 238 Q35 scanout cases and 46 Q35
+takeover cases. The Broadwell alias image also built. Native deployment
+still requires the live range and independent requester and completion
+proofs.
+
+Three read-only Ubuntu samples of the Air's Wildcat Point-LP LPC
+controller (`8086:9cc3`, revision 3) found global SMI enabled and I/O
+trap 0 enabled (`IOTR0=0x000000f000fc2001`). The other three trap
+registers were zero. Intel requires SMI to remain enabled while
+chipset I/O traps are armed. This rules out toggling global SMI with
+that trap configuration. No PCH control or status register was written.
+[Intel platform I/O datasheet, pp. 166 and 329](https://www.intel.com/content/dam/www/public/us/en/documents/datasheets/core-m-processor-platform-i-o-datasheet.pdf)
+
+The read-only Boot ROM review found two legacy SMM-related modules
+with code for the same four RCBA trap registers. The code corroborates
+firmware management of the trap configuration. The active trap's owner
+and whether its handler accesses the GPU remain unverified.
+
 The firmware review also followed the Broadwell EG2 blit operation 1.
 Its accelerated path programs temporary GGTT entries before the copy.
 It cannot supply an untouched-translation checkpoint. The review used

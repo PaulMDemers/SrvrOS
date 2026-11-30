@@ -320,9 +320,9 @@ static bool completion(void *ctx) {
  if(!sample(r))return false;
  return ok?true:fail(r,COMMAND_MAP_COMPLETE);
 }
-static bool readers(void *ctx) {
+static bool readers(void *ctx,const struct scanout_publication *publication) {
  struct intel_command_mapping *r=ctx;
- if(!guard(r))return false;
+ if(publication!=&r->publication || !guard(r))return false;
  struct saved s;capture(r,&s);bool ok=r->io.readers_retired(r->io.ctx,r);
  if(!unchanged(r,&s))return fail(r,COMMAND_MAP_SOURCE);
  ++r->reader_checks;
@@ -407,12 +407,12 @@ static bool slot_flush(void *ctx)
  struct saved saved;capture(r,&saved);
  return r->slot.io.flush(ctx) && unchanged(r,&saved) && slot_live(r);
 }
-static bool slot_retired(void *ctx)
+static bool slot_retired(void *ctx,const struct scanout_publication *publication)
 {
  struct intel_command_mapping *r=slot_owner;
- if(!slot_guard(ctx))return false;
+ if(!slot_guard(ctx) || publication!=&r->slot.memory->publication)return false;
  struct saved saved;capture(r,&saved);
- return r->slot.io.readers_retired(ctx) && unchanged(r,&saved) && slot_live(r);
+ return r->slot.io.readers_retired(ctx,publication) && unchanged(r,&saved) && slot_live(r);
 }
 static bool slot_roundtrip(struct intel_command_mapping *r)
 {

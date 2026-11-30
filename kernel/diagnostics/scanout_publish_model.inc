@@ -29,7 +29,10 @@ static bool pub_model_flush(void *p) {
     for(unsigned i=0;i<PUB_MODEL_PAGES;i++)b->visible[i]=b->translation[i]=b->posted[i];
     return true;
 }
-static bool pub_model_readers(void *p){return ((struct pub_model_bank *)p)->readers;}
+static bool pub_model_readers(void *p,const struct scanout_publication *publication) {
+    const struct pub_model_bank *b=p;
+    return publication==&b->pub && b->readers;
+}
 static uint64_t pub_model_now(void *p){(void)p;return clock_us();}
 static bool pub_model_view(struct pub_model_bank *b,bool after) {
     for(unsigned i=0;i<PUB_MODEL_PAGES;i++) {
