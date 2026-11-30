@@ -48,11 +48,15 @@ static bool finish(struct intel_bdw_present *present,bool ok)
     return ok;
 }
 
+static bool buffers_intact(const struct intel_bdw_present *present)
+{
+    return intact(&present->config,1) && intact(&present->config,2);
+}
+
 static bool held(const struct intel_bdw_present *present)
 {
-    return intact(&present->config,1) && intact(&present->config,2) &&
-        present->io.held(present->io.flip.ctx,present) &&
-        intact(&present->config,1) && intact(&present->config,2);
+    return buffers_intact(present) && present->io.held(present->io.flip.ctx,present) &&
+        buffers_intact(present);
 }
 
 bool intel_bdw_present_open(struct intel_bdw_present *present,struct scanout_pool *pool,uint64_t owner,
@@ -173,7 +177,8 @@ enum bdw_flip_status intel_bdw_present_poll(struct intel_bdw_present *present)
         present->busy=false;
         return BDW_FLIP_WAIT;
     }
-    if (!held(present) || !scanout_tick(lifetime,lifetime->epoch,io->now(io->ctx))) goto fault;
+    if (!held(present) || !scanout_tick(lifetime,lifetime->epoch,io->now(io->ctx)) ||
+        !buffers_intact(present)) goto fault;
     unsigned from=lifetime->front;
     if (from) {
         struct scanout_reader *reader=&present->readers[from-1];

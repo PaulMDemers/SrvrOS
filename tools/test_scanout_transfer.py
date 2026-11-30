@@ -19,7 +19,7 @@ OWNED_PAGE_MODES += ("owned-mmio-admission-reset", "owned-mmio-acquire-reset", "
 OWNED_PAGE_MODES += ("tiled-flip", "tiled-flip-wrong-pixels", "tiled-flip-retained", "tiled-flip-stale-translation",
                      "tiled-flip-gpu-only", "tiled-flip-reader-pending")
 OWNED_PAGE_MODES += ("runtime-flip-alternate", "runtime-flip-reader-timeout", "runtime-flip-retirement-polls",
-                     "runtime-flip-uncertain", "runtime-flip-lease-lost")
+                     "runtime-flip-uncertain", "runtime-flip-lease-lost", "runtime-flip-lease-lost-at-clock")
 OWNED_PAGE_MODES += ("desktop-flip-reacquire", "desktop-flip-retained", "desktop-flip-gpu-only")
 OWNED_PAGE_MODES += ("driver-transfer-roundtrip", "driver-transfer-provider-refused", "driver-transfer-unverified",
                      "driver-transfer-seed-scope-lost", "driver-transfer-loan-replaced")

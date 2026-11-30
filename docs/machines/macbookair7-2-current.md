@@ -288,6 +288,13 @@ the old reader pin. Keep the same deadline and preserve both pins if the
 closing sample loses a loan. A writable native range remains a separate
 hardware prerequisite.
 
+The regression quarantines the new scanout buffer during the deadline sample
+after the provider confirms old-reader retirement. The previous path reported
+the flip complete. The fixed path faults and keeps both reader pins and the
+inherited display pin. All 464 host transfer cases and 243 Q35 cases passed,
+along with the lifetime and publication suites and the freestanding 2 KiB
+stack-frame check.
+
 The upper-GGTT VM qualification exhausted host disk space while
 copying the 128 MiB disposable workspace before compression. With
 sparse copying, the exact `5ecc9926160a2a6e` Q35 rerun allocated 4 MiB

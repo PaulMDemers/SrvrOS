@@ -1165,7 +1165,7 @@ static struct {
     uint32_t frame, queued, live;
     unsigned arms, copies, old_read_checks;
     bool retired, uncertain, desktop;
-    bool lose_lease, quarantine_on_check;
+    bool lose_lease, quarantine_on_check, lose_lease_at_clock, quarantine_on_clock;
 } runtime;
 static uint32_t runtime_second[1484][1024];
 
@@ -1182,6 +1182,10 @@ static bool runtime_held(void *ctx,const struct intel_bdw_present *session) {
 }
 static uint64_t runtime_now(void *ctx) {
     assert(ctx==&runtime);
+    if (runtime.quarantine_on_clock) {
+        assert(scanout_space_quarantine(b.space,&b.range));
+        runtime.quarantine_on_clock=false;
+    }
     return ++runtime.time;
 }
 static const void *runtime_mapping(unsigned target) {
@@ -1233,6 +1237,7 @@ static bool runtime_retirement(void *ctx,const struct intel_bdw_primary_flip *fl
     }
     ++runtime.old_read_checks;
     if (runtime.retired && runtime.lose_lease) runtime.quarantine_on_check=true;
+    if (runtime.retired && runtime.lose_lease_at_clock) runtime.quarantine_on_clock=true;
     return runtime.retired;
 }
 static bool runtime_copy(void *ctx,uint64_t physical,uint64_t bytes) {
@@ -1334,10 +1339,13 @@ static void runtime_flip(const char *mode) {
             return;
         }
         runtime.retired=true;
-        if (step==1 && !strcmp(mode,"runtime-flip-lease-lost")) {
-            runtime.lose_lease=true;
+        if (step==1) {
+            runtime.lose_lease=!strcmp(mode,"runtime-flip-lease-lost");
+            runtime.lose_lease_at_clock=!strcmp(mode,"runtime-flip-lease-lost-at-clock");
+        }
+        if (runtime.lose_lease || runtime.lose_lease_at_clock) {
             assert(intel_bdw_present_poll(session)==BDW_FLIP_FAILED && session->lifetime.state==SCANOUT_FAULT);
-            assert(!runtime.quarantine_on_check && a.space->state==SPACE_FAULT);
+            assert(!runtime.quarantine_on_check && !runtime.quarantine_on_clock && a.space->state==SPACE_FAULT);
             assert(a.publication.readers && b.publication.readers && !model.releases && !display_access_allowed());
             return;
         }
