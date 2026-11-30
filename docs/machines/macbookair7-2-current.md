@@ -19,6 +19,32 @@ evidence for every pair. Maintain zero pixel and GGTT writes. Separately
 inspect the Air's read-only firmware inventory for the inherited requester
 handoff required by a writable second framebuffer.
 
+Physical release `9d14efd305604c84` (`56c8b3a50`, session
+`session-000661830177db53-00`) completed all four Pipe A round trips in
+320.783, 333.376, 333.372 and 333.342 ms, including the diagnostic CRC
+windows. In every pair both surface changes latched one frame after they
+were armed. The original and alternate CRCs were `0x3a6237c6` and
+`0xb6a2f285`, with the original CRC restored each time. All 25 guarded
+translation checks passed, with zero GGTT or pixel writes. The three
+USB logs passed offline exFAT verification. The one-shot returned to
+Ubuntu automatically at 1%. This qualifies repeated aliased flips and
+restoration. The writable second buffer and desktop backend are pending.
+
+The read-only firmware inventory for Boot ROM `489.0.0.0.0` found legacy
+EFI SMM registration and dispatch protocols in conventional firmware
+driver files. The inspected drivers did not establish a display-range
+handoff or attest that their SMM paths are unable to access IGD. Ubuntu
+i915 also reports that this internal eDP sink lacks panel self-refresh
+and panel replay.
+
+The next CPU staging checkpoint starts at `56c8b3a50`. Main `fc8410da9`
+and Air6,1 `dfdfd2da4` were reviewed. Scope is the Broadwell private
+scanout buffer preparation and its joined transfer fixture. Copy desktop
+XRGB8888 staging into an explicitly admitted unswizzled X-tiled inactive
+buffer, including its padded rows and fetch tail, then verify the image
+through the modeled published mapping and flip/return. Native layout,
+live range ownership and cache visibility still require hardware proof.
+
 The boot-time takeover follow-up starts at `df0f8bb61`. Main `fc8410da9`
 and the independent Air6,1 branch `dfdfd2da4` were reviewed. Scope is the
 native Broadwell PCI reopening boundary and its queue and display owner
