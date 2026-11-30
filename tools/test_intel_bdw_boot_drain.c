@@ -67,7 +67,9 @@ static bool parent(void *opaque, const struct bdw_boot_page_binding *b)
         assert(!scanout_interval_borrow(&conflict,&f->range,mmio,aperture,bytes,fence,page));
     }
     assert(!display_access_release(&b->display, true));
-    return !f->parent_lost && !is(f, "no-parent");
+    return !f->parent_lost && !is(f, "no-parent") &&
+           !(f->invalidation_writes == 1 && is(f,"inherited-firmware-returned")) &&
+           !(f->invalidation_writes == 2 && is(f,"inherited-proxy-returned"));
 }
 
 static bool alias_owned(void *opaque, const struct bdw_boot_page_binding *binding,
@@ -151,12 +153,14 @@ static bool read_register(void *opaque, uint32_t reg, uint32_t *word)
     case 0x8038:
         *word = closed && f->active && (is(f,"stale-l3") ||
                 (is(f,"inherited-drain-l3-after-prefetch") && f->waits == 3) ||
+                (is(f,"inherited-l3-after-engine") && f->waits == 3) ||
                 (f->waits == 1 && !is(f,"no-l3") && !is(f,"driver-bind-no-l3") && !is(f,"widi-open") &&
                  !is(f,"occupied-no-l3") && !is(f,"occupied-widi") && !is(f,"inherited-no-l3") &&
                  !is(f,"inherited-drain-no-l3") && !is(f,"relinquished-no-l3") && !is(f,"surface-no-l3")));
         break;
     case 0x8000: case 0x8004: case 0x8008: case 0x800c: case 0x8010:
-        *word = closed ? (reg == 0x8010 && is(f,"inherited-no-engine") ? 0 : 0x20) : 0x10;
+        *word = closed ? (reg == 0x8010 && (is(f,"inherited-no-engine") ||
+                (!f->waits && (is(f,"inherited-l3-before-engine") || is(f,"inherited-l3-after-engine")))) ? 0 : 0x20) : 0x10;
         break;
     case 0x8108:
         *word = 0;
@@ -495,15 +499,15 @@ int test_bdw_boot_drain(const char *mode)
             uint64_t first = first_framebuffer + (is(&f,"inherited-wrong-backing") ? 4096 : 0);
             ok = intel_bdw_boot_bind_inherited(&bind,&occupied,&f.range,first,framebuffer_bytes,&io,&page);
             assert(!intel_bdw_boot_bind_inherited(&bind,&occupied,&f.range,first,framebuffer_bytes,&io,&page));
-            bool passed = is(&f,"inherited-roundtrip");
+            bool passed = is(&f,"inherited-roundtrip") || is(&f,"inherited-l3-after-engine");
             bool wrong_backing = is(&f,"inherited-wrong-backing");
             bool air = is(&f,"inherited-air");
             bool never_started = wrong_backing || overlap;
             bool no_hold = is(&f,"inherited-no-alias-hold");
             bool retained = !passed && !never_started && !air && !no_hold && !is(&f,"inherited-no-provider");
             bool stale = is(&f,"inherited-stale"), lost = is(&f,"inherited-lost") || is(&f,"inherited-alias-lost");
-            bool forward_lost = is(&f,"inherited-forward-invalidate-lost");
-            bool rollback_lost = is(&f,"inherited-rollback-invalidate-lost");
+            bool forward_lost = is(&f,"inherited-forward-invalidate-lost") || is(&f,"inherited-firmware-returned");
+            bool rollback_lost = is(&f,"inherited-rollback-invalidate-lost") || is(&f,"inherited-proxy-returned");
             assert(ok == passed && !bind.seed.object && !f.range.sealed && f.releases == (unsigned)passed);
             assert(f.requests == (unsigned)(!never_started && !air && !no_hold));
             assert(bind.hold.state == (passed ? BDW_DRAIN_RETURNED : retained ? BDW_DRAIN_RETAINED :
@@ -521,6 +525,10 @@ int test_bdw_boot_drain(const char *mode)
                 assert(f.translation == (rollback_lost ? PRIVATE | 1 : binding.original));
             }
             if (passed) assert(f.translation == binding.original && bind.page.state == BDW_PAGE_RETURNED);
+            if (is(&f,"inherited-l3-before-engine"))
+                assert(bind.hold.engine_acks == 31 && !bind.hold.l3_ack && !bind.page.object);
+            if (is(&f,"inherited-l3-after-engine"))
+                assert(bind.hold.polls == 4 && bind.hold.l3_ack);
             printf("PASS %s\n",mode);
             return 0;
         }

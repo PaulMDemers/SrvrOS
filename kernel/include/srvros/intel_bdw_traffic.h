@@ -16,7 +16,7 @@ struct bdw_traffic_sample {
     void *ctx;
     bool (*read)(void *,uint32_t,uint32_t *);
     uint32_t request_closed, response_closed, engine_ack, engine_go_closed, engine_blocked;
-    bool l3_closed_low, l3_high, l3_ack;
+    bool l3_closed_low, l3_high, l3_ack, l3_after_engines;
 };
 
 static inline bool bdw_traffic_gam(struct bdw_traffic_sample *a, uint32_t allowed, bool *matches)
@@ -200,14 +200,17 @@ static inline bool bdw_traffic_poll(struct bdw_traffic_sample *s, bool *drained,
         if (arbiter && !bdw_traffic_idle(s,&idle_after)) return false;
     } else if (!s->read(s->ctx,0x8040,&eco)) return false;
     if (!bdw_traffic_gam(s,0,&closing)) return false;
-    /* Observe the cleared state under the same closed arbiter and WiDi hold.
-     * A high bit at the first closed sample may belong to an earlier phase.
-     * GPM may consume a valid pulse before the last engine reports ready. */
-    if (arbiter && closing && idle_before && idle_after && widi_closed && (s->engine_go_closed & (1u << 5))) {
+    /* A boot-page drain arms the edge only after a complete low packet
+     * with all upstream pipelines acknowledged and held. An engine
+     * that retires its final writes after an earlier L3 pulse can dirty L3
+     * again. This packet reads L3 before the engines, so checking them in
+     * the pulse packet alone cannot establish that ordering. */
+    if (arbiter && closing && idle_before && idle_after && widi_closed && (s->engine_go_closed & (1u << 5)) &&
+        (!s->l3_after_engines || pipelines)) {
         if (!high) s->l3_closed_low = true;
         else if (s->l3_closed_low && !s->l3_high) s->l3_ack = true;
     } else if (require_idle_edge) {
-        /* A queue draining after the pulse cannot authenticate that pulse. */
+        /* A queue or engine draining after the pulse cannot authenticate it. */
         if (s->l3_ack) return false;
         s->l3_closed_low = false;
     }

@@ -44,6 +44,8 @@ OWNED_PAGE_MODES += tuple(f"boot-drain-{mode}" for mode in (
     "inherited-roundtrip", "inherited-wrong-backing", "inherited-wrong-proof", "inherited-no-engine",
     "inherited-no-l3", "inherited-no-firmware", "inherited-lost", "inherited-stale", "inherited-air", "inherited-no-provider",
     "inherited-forward-invalidate-lost", "inherited-rollback-invalidate-lost",
+    "inherited-l3-before-engine", "inherited-l3-after-engine",
+    "inherited-firmware-returned", "inherited-proxy-returned",
     "inherited-no-alias-hold", "inherited-alias-lost", "inherited-short-proof", "inherited-overlap-tail",
     "inherited-drain", "inherited-drain-wrong-backing", "inherited-drain-air",
     "inherited-drain-missing-hold", "inherited-drain-alias-lost", "inherited-drain-reopen-loss",

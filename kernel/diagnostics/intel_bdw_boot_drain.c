@@ -123,7 +123,7 @@ static bool check_l3_policy(struct bdw_boot_drain *d, struct bdw_traffic_sample 
 
 static bool wait_for_drain(struct bdw_boot_drain *d)
 {
-    struct bdw_traffic_sample traffic = {.ctx=d, .read=sample};
+    struct bdw_traffic_sample traffic = {.ctx=d, .read=sample, .l3_after_engines=true};
     for (unsigned n = 0; n < GT_ACCESS_POLL_CAP; ++n) {
         bool drained;
         ++d->polls;

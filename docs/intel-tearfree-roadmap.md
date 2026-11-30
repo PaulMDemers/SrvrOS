@@ -360,12 +360,23 @@ pinned even if the request has yet to issue.
 
 On each fully closed arbiter sample, the verifier brackets the L3 message
 with GAM idle and both video engines' outstanding reference and prefetch
-counts. It needs the low observation and the fresh high pulse in the same
-idle interval. A queue that empties after an earlier pulse needs a new
-low-to-high sequence. Held checks around a store or reset continue to
+counts. For a boot-page drain it records the low observation only after the packet also shows
+all five engines acknowledging flush and WiDi closed. The fresh high pulse
+must follow while those conditions still hold. A queue or engine that
+finishes after an earlier pulse needs a new low-to-high sequence. Held checks around a store or reset continue to
 verify the queues and GAM idle. The 10 ms bound remains in force. The RC6
 observer keeps its fixed USB packet layout and carries no write authority.
 [Broadwell register reference, pp. 859, 980, 994 and 1034](https://cdrdv2-public.intel.com/v1/dl/getcontent/690789)
+
+Broadwell's documented L3 global invalidation covers both coherency modes
+and describes completion at the cache configuration agent. The register
+named `GLBLINVL` at `0xb404` exposes a cross-sync read override and hash
+selection. The manuals reviewed here leave the CPU trigger and completion
+register unidentified. The existing System Agent invalidate applies to
+GGTT translations. The command-streamer flush path still needs an owned
+command mapping and a separate hold on firmware and proxy traffic.
+[Broadwell 3D-Media-GPGPU, pp. 742–744](https://cdrdv2.intel.com/v1/dl/getcontent/690799)
+· [Broadwell register reference, pp. 571 and 859](https://cdrdv2-public.intel.com/v1/dl/getcontent/690789)
 
 A clean refusal before issuance returns the slot. Uncertainty while the request
 is held prevents its release and retains the slot and framebuffer pin.
