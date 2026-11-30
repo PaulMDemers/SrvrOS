@@ -10,6 +10,15 @@ tear-free scanout is still pending.
 
 ## Current Air7,2 work on PR 301
 
+The driver-owned takeover checkpoint starts at `4287b4102`. Integration
+main `e2a0b4a8a` and Air6,1 at `dfdfd2da4` were reviewed. The Air's native
+EFI teardown still supplies no framebuffer-preserving range handoff.
+Scope is the joined Broadwell display takeover and its host/Q35 fixture.
+Require the writable path to check the exact post-reset loan and live
+requester scope across panel recovery, scratch publication and rollback.
+The original framebuffer stays pinned. Native testing depends on a real
+reset and range provider with independent completion evidence.
+
 The L3 writeback ordering checkpoint starts at `d940f65ec`. Integration
 main `e2a0b4a8a` and the independent Air6,1 scope at `dfdfd2da4` were
 reviewed. The shared Broadwell traffic verifier must see a closed,
