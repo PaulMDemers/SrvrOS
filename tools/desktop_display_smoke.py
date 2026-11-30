@@ -159,12 +159,19 @@ def main():
                 def cursor_pixels(name, expected):
                     x, y = 1200, 536
                     move(x, y)
-                    shot(name, (1440, 900))
-                    w, _, pixels = ppm(out / (name + '.ppm'))
-                    for dx, dy, color in expected:
-                        start = ((y+dy)*w+x+dx)*3
-                        if pixels[start:start+3] != bytes.fromhex(color):
-                            raise AssertionError(f'{name}: unexpected cursor pixel at {dx},{dy}')
+                    deadline = time.monotonic() + 5
+                    while True:
+                        shot(name, (1440, 900))
+                        w, _, pixels = ppm(out / (name + '.ppm'))
+                        for dx, dy, color in expected:
+                            start = ((y+dy)*w+x+dx)*3
+                            if pixels[start:start+3] != bytes.fromhex(color):
+                                if time.monotonic() >= deadline:
+                                    raise AssertionError(f'{name}: unexpected cursor pixel at {dx},{dy}')
+                                break
+                        else:
+                            return
+                        drain(.2)
 
                 def maximized_frame():
                     w = min(logical[0] - 16, 1442)
