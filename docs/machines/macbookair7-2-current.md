@@ -267,6 +267,13 @@ paths, two of which reference the same inode. All three kept their original
 length and manifest SHA-256. The current and recovery payloads were outside
 the cleanup.
 
+The preparation follow-up starts at `efce8dff4`. Main `fc8410da9`, Air6,1
+`dfdfd2da4` and Pro11,2 `30614ce55` were reviewed. Scope is the host-side
+staged initramfs and verified payload bank. Preserve zero extents as holes
+while keeping the original bytes, release manifest, independent recovery
+copy and FAT installation checks. The Air6,1 stage code has separate profile
+changes. This follow-up keeps its copy behavior scoped to the initramfs.
+
 The upper-GGTT VM qualification exhausted host disk space while
 copying the 128 MiB disposable workspace before compression. With
 sparse copying, the exact `5ecc9926160a2a6e` Q35 rerun allocated 4 MiB
