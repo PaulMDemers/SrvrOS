@@ -2675,6 +2675,13 @@ in the framed exit snapshot. The generic replay recognized the snapshot
 but accepts only bare log tags and filenames as expected receipts.
 The results and router captures are in `evidence-20715b9f0d61ec6c`.
 
+The next trial starts at `0137f2518` with main inspected at `8ae4d0f16`.
+Scope is the Netgear hub reattach profile, its Help topic and saved-result
+verifier. Reuse the bounded userspace connectivity probe on the replacement
+connection after physical reinsertion. Record DNS and HTTP separately before
+automatically disconnecting. Native owner tests and exact-image workspace and
+journal checks precede installation.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
