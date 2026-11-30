@@ -2567,6 +2567,31 @@ both ASUS taps. The repeat run tracks 801 preexisting workspace files and
 records its one-shot state in
 `build/bringup/pro112-rtl8822bu-desktop-retained-ring/run.json`.
 
+The repeat cold run returned in `session-00066173df6fb0d8-00`. Both
+generations received a DHCP lease, started the network worker, and
+passed gateway Ping. Generation 1 completed an explicit Disconnect.
+Generation 2 drained, paused TX and erased keys during Exit desktop,
+with no second Disconnect command in the UI trace. The two-cycle
+check remains incomplete for this run. DNS and HTTP have no captured
+traffic. The workspace saved `desktop-check.txt`, preserved all 801
+prior files, and passed the read-only filesystem check.
+
+The first lease again recovered after one same-XID retry. Each ASUS
+tap recorded a single Request and matching ACK with zero recorder
+drops. The Request IPv4 identification advanced by two from Discover,
+matching the third USB submission. The second lease used the first
+Request, identified by a delta of one and USB ordinal two. USB OUT
+and firmware radio reports succeeded for the original and retry
+at four 32 KiB receives.
+
+The retained startup record in `exit.log` independently matched the
+stopped receive cursor after 15 laps. xHCI had posted 971 receives,
+completed 967 and stopped with the four remaining descriptors still
+queued. The verified exit, startup journal and both ASUS captures are
+archived under `evidence-4be3afc0ea71f213`. Ubuntu booted with the
+normal default and recovery verified. The next hardware work still
+needs a full second Disconnect plus explicit DNS and HTTP evidence.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
