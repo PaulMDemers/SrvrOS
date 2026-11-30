@@ -1,11 +1,33 @@
-"""Lossless packing of a completed run's own disposable VM disk images."""
+"""Lossless copies and packing of a completed run's disposable VM disks."""
 import gzip
 import hashlib
 import os
 from pathlib import Path
 import shutil
+import tempfile
 
 from workflow.store import atomic, fsync_dir, sha
+
+
+def copy_sparse_image(source, destination):
+    destination = Path(destination)
+    with tempfile.NamedTemporaryFile(dir=destination.parent, prefix='.' + destination.name + '.',
+                                     delete=False) as output:
+        temporary = Path(output.name)
+        try:
+            with Path(source).open('rb') as original:
+                for block in iter(lambda: original.read(1024 * 1024), b''):
+                    if block.strip(b'\0'):
+                        output.write(block)
+                    else:
+                        output.seek(len(block), os.SEEK_CUR)
+                output.truncate()
+                output.flush()
+                os.fsync(output.fileno())
+            temporary.replace(destination)
+            fsync_dir(destination.parent)
+        finally:
+            temporary.unlink(missing_ok=True)
 
 
 def unpacked_digest(path):

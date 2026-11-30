@@ -178,11 +178,13 @@ firmware management of the trap configuration. The active trap's owner
 and whether its handler accesses the GPU remain unverified.
 
 The upper-GGTT VM qualification exhausted host disk space while
-copying the 128 MiB disposable workspace before compression. The
-next workflow checkpoint uses a sparse copy for that image and
-compares the archived bytes against the original. The exact boot
-payload and the receipt checks stay the same. The Air6,1 branch
-modifies neighboring profile checks and uses the same image output.
+copying the 128 MiB disposable workspace before compression. With
+sparse copying, the exact `5ecc9926160a2a6e` Q35 rerun allocated 4 MiB
+for the 128 MiB image. The guest saved its diagnostics, passed the
+offline file and exFAT checks, and reset automatically. The archive
+passed decompressed SHA-256 verification and all 48 workflow tests
+passed. The Air6,1 branch modifies neighboring profile checks and
+uses the same image output.
 
 The firmware review also followed the Broadwell EG2 blit operation 1.
 Its accelerated path programs temporary GGTT entries before the copy.

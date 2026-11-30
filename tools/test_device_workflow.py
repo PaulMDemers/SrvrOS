@@ -750,6 +750,20 @@ class MediaTests(unittest.TestCase):
             archive_image(image)
         self.assertEqual(image.read_bytes(), b'changed')
 
+    def test_vm_image_sparse_copy_keeps_data_and_trailing_holes(self):
+        from workflow.artifacts import copy_sparse_image
+        source, image = self.root / 'source.exfat', self.root / 'scratch.exfat'
+        size = 8 * 1024 * 1024 + 19
+        with source.open('wb') as stream:
+            stream.write(b'metadata\x00\x07')
+            stream.seek(4 * 1024 * 1024 + 17)
+            stream.write(b'log at an unaligned address')
+            stream.truncate(size)
+        copy_sparse_image(source, image)
+        self.assertEqual(image.stat().st_size, size)
+        self.assertEqual(sha(source), sha(image))
+        self.assertLess(image.stat().st_blocks * 512, size // 2)
+
 
 class AutomountTests(unittest.TestCase):
     def inventory(self, mounted=True, duplicate=False):
