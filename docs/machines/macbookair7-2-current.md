@@ -10,6 +10,13 @@ tear-free scanout is still pending.
 
 ## Current Air7,2 work on PR 301
 
+The one-page MMIO writer follow-up starts at `57fbb53ff`. Main
+`8ae4d0f16` and the independent Air6,1 branch at `dfdfd2da4` were reviewed.
+Scope is the Broadwell one-page writer and its scanout fixtures. Require
+post-engine L3 writeback under the same requester hold as the newer
+boot-page and reset paths. Keep the inherited framebuffer pinned. The
+hardware bind still requires a native maintained requester hold.
+
 The native reset admission checkpoint starts at `f6c32d2d0`. Main
 `e2a0b4a8a` and the separate Air6,1 work at `dfdfd2da4` were reviewed.
 Scope is the Broadwell PCI reset gate and its joined eDP host and Q35
