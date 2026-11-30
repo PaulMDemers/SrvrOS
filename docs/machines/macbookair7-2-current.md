@@ -19,6 +19,16 @@ requester scope across panel recovery, scratch publication and rollback.
 The original framebuffer stays pinned. Native testing depends on a real
 reset and range provider with independent completion evidence.
 
+`3e264ff62` makes the writable path verify the original GGTT word and live
+scope on the same loan before and after panel recovery. It checks ownership
+again after seeding scratch and after rollback. All 45 takeover cases passed
+on the host and in Q35. The four new cases cover refusal before acquiring
+scope, scope lost after panel recovery, proxy return after the scratch seed
+and firmware return after rollback. Once a live scope has been observed,
+failed validation keeps the loan and framebuffer pin for recovery. The Air
+remains in Ubuntu at 1% volume. The native reset and range grant are still
+pending, so the one-page hardware run has no armed boot.
+
 The L3 writeback ordering checkpoint starts at `d940f65ec`. Integration
 main `e2a0b4a8a` and the independent Air6,1 scope at `dfdfd2da4` were
 reviewed. The shared Broadwell traffic verifier must see a closed,
