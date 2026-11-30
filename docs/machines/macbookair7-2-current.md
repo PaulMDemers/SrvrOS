@@ -139,6 +139,23 @@ flip. Keep zero GGTT and pixel writes, retain the existing rollback and
 record the exact high address in the USB receipt. This checks the upper
 address bits used by scanout while the native range grant is still pending.
 
+Physical release `5ecc9926160a2a6e` (`3d3aaac8a`, session
+`session-0006618411fb7e7c-00`) completed all four round trips at
+`0xffa00000`. Each of the eight switches latched on the next frame.
+The stable alternate CRC was `0xb6a2f285` and the restored original CRC
+was `0xf6aa04e2`. All 25 vectors passed with zero GGTT or pixel stores.
+The matching USB receipt passed offline verification and Ubuntu
+returned automatically at 1%. The modeled desktop also passed 459
+host and 238 Q35 cases with two buffers beyond BAR2.
+
+The next checkpoint starts at `3d3aaac8a`. Main `fc8410da9`, Air6,1
+`dfdfd2da4` and Pro11,2 `30614ce55` were reviewed. Scope is the shared
+scanout publication interface, its Broadwell command and scanout
+callers, and the host and Q35 fixtures. Give the retirement check the
+exact publication so two buffers can share a device owner and retire
+independently. Preserve the original framebuffer pin and hardware
+admission requirements.
+
 The firmware review also followed the Broadwell EG2 blit operation 1.
 Its accelerated path programs temporary GGTT entries before the copy.
 It cannot supply an untouched-translation checkpoint. The review used
