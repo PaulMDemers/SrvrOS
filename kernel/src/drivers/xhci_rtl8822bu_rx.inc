@@ -87,11 +87,18 @@ struct bu_dhcp_rx_trace {
     uint64_t first_dtim_us,last_dtim_us;
 };
 
+struct bu_rx_queue_sample {
+    uint64_t first,cursor;
+    unsigned posted,completed;
+    bool failed;
+};
+
 struct bu_rx {
     struct xhci_device *device;
     struct xhci_bulk_endpoint ep;
     struct bu_rx_security security;
     struct bu_rx_fifo fifo;
+    struct bu_rx_queue_sample startup;
     struct bu_station *station;
     struct bu_dhcp_rx_trace *dhcp_trace;
     uint8_t *buffer;
@@ -257,11 +264,20 @@ static void bu_rx_fill(struct bu_rx *rx) {
     }
 }
 
-static void bu_rx_checkpoint(const struct bu_rx *rx,const char *phase) {
-    __atomic_thread_fence(__ATOMIC_ACQUIRE);
+static void bu_rx_log_queue(const struct bu_rx_queue_sample *sample,const char *phase) {
     console_printf("rtl8822bu-rx-queue: phase=%s request=%u posted=%u pending=%u completed=%u first=%x deq=%x failed=%u\n",
-        phase,(uint64_t)BU_RX_BYTES,(uint64_t)rx->posted,(uint64_t)(rx->posted-rx->completed),
-        (uint64_t)rx->completed,bu_rx_td(rx,rx->completed),bu_rx_cursor(rx),(uint64_t)rx->failed);
+        phase,(uint64_t)BU_RX_BYTES,(uint64_t)sample->posted,(uint64_t)(sample->posted-sample->completed),
+        (uint64_t)sample->completed,sample->first,sample->cursor,(uint64_t)sample->failed);
+}
+
+static struct bu_rx_queue_sample bu_rx_checkpoint(const struct bu_rx *rx,const char *phase) {
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
+    const struct bu_rx_queue_sample sample={
+        .first=bu_rx_td(rx,rx->completed),.cursor=bu_rx_cursor(rx),
+        .posted=rx->posted,.completed=rx->completed,.failed=rx->failed,
+    };
+    bu_rx_log_queue(&sample,phase);
+    return sample;
 }
 
 static const char *bu_rx_prequeue(struct bu_upload *up,struct bu_rx *rx) {
@@ -274,7 +290,7 @@ static const char *bu_rx_prequeue(struct bu_upload *up,struct bu_rx *rx) {
     bu_out_state(up,"rx-add-after");
     if(!bu_rx_endpoint_verified(rx))return "endpoint-readback";
     bu_rx_fill(rx);
-    bu_rx_checkpoint(rx,"pre-firmware");
+    rx->startup=bu_rx_checkpoint(rx,"pre-firmware");
     return NULL;
 }
 
@@ -596,6 +612,10 @@ static bool bu_rx_stop(struct bu_rx *rx) {
     uint64_t next=bu_rx_td(rx,rx->posted),oldest=bu_rx_td(rx,rx->completed);
     bool verified=(context_read32(d->output_context,BU_RX_DCI,0)&7)==3 &&
            (bu_rx_cursor_matches(rx,cursor,rx->completed) || bu_rx_cursor_matches(rx,cursor,rx->posted));
+    /* Preserve the original observation across rolling log truncation, using
+     * the startup cursor and counts captured before firmware touched the ring. */
+    if(rx->station && rx->station->desktop && rx->startup.first)
+        bu_rx_log_queue(&rx->startup,"retained-pre-firmware");
     console_printf("rtl8822bu-rx-stop: deq=%x oldest=%x next=%x pending=%u verified=%u\n",
         cursor,oldest,next,(uint64_t)(rx->posted-rx->completed),(uint64_t)verified);
     if(bu_rx_preserved_station(rx))

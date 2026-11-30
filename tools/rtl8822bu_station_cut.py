@@ -40,21 +40,29 @@ def receive_stop_matches(stop, wrap, ring_base):
 def desktop_receive_retirement(snapshots):
     """Verify a Netgear stop using validated snapshots from one session."""
     setup_prefix = b"rtl8822bu-rx-queue: phase=pre-firmware "
-    setup = re.compile(re.escape(setup_prefix) +
-                       rb"request=32768 posted=4 pending=4 completed=0 first=(0x[0-9a-f]+) "
+    retained_prefix = b"rtl8822bu-rx-queue: phase=retained-pre-firmware "
+    setup = re.compile(rb"request=32768 posted=4 pending=4 completed=0 first=(0x[0-9a-f]+) "
                        rb"deq=(0x[0-9a-f]+) failed=0")
     bases = set()
     sources = []
+    retained_count = 0
     for name in ("boot.log", "session-a.log", "session-b.log", "exit.log"):
         for line in snapshots.get(name, b"").splitlines():
-            if not line.startswith(setup_prefix):
+            if name == "exit.log" and line.startswith(retained_prefix):
+                retained_count += 1
+                fields = line[len(retained_prefix):]
+            elif line.startswith(setup_prefix):
+                fields = line[len(setup_prefix):]
+            else:
                 continue
-            match = setup.fullmatch(line)
+            match = setup.fullmatch(fields)
             if not match or int(match[2], 16) != (int(match[1], 16) | 1):
                 return {"verified": False, "reason": "invalid_queue_setup"}
             bases.add(int(match[1], 16))
             if name not in sources:
                 sources.append(name)
+    if retained_count > 1:
+        return {"verified": False, "reason": "duplicate_retained_queue_setup"}
     if len(bases) != 1:
         return {"verified": False, "reason": "conflicting_queue_setup" if bases else "missing_queue_setup"}
 

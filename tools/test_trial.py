@@ -85,6 +85,30 @@ class TrialTest(unittest.TestCase):
         (session / "exit.log").write_bytes(stop)
         self.assertEqual(self.report()[0][key]["reason"], "unverified_exit_snapshot")
 
+    def test_netgear_retains_startup_queue_after_rolling_logs_wrap(self):
+        session = self.session()
+        (session / "boot.log").write_bytes(
+            f"cmdline: srvros.desktop-release={RELEASE} srvros.capture=wifi-rtl8822bu-desktop\n".encode())
+        original = (b"rtl8822bu-rx-queue: phase=pre-firmware request=32768 posted=4 pending=4 completed=0 "
+                    b"first=0x1000 deq=0x1001 failed=0\n")
+        retained = original.replace(b"phase=pre-firmware", b"phase=retained-pre-firmware")
+        stop = (b"rtl8822bu-rx-stop: deq=0x1031 oldest=0x1030 next=0x1030 pending=0 verified=1\n"
+                b"rtl8822bu-rx-wrap: posted=129 completed=129 producer_laps=2 completed_laps=2 stopped=1\n")
+        key = "netgear_receive_retirement"
+        (session / "session-b.log").write_bytes(framed("session-b.log", b"recent line\n" * 7000))
+        (session / "exit.log").write_bytes(framed("exit.log", original + b"recent line\n" * 7000 + retained + stop))
+        report, data, _ = self.report()
+        self.assertNotIn(original, data["exit.log"])
+        self.assertEqual(report[key], dict(verified=True, queue_sources=["exit.log"],
+                                           posted=129, completed=129, pending=0, laps=2))
+        (session / "session-b.log").write_bytes(framed("session-b.log", original.replace(b"0x10", b"0x20")))
+        self.assertEqual(self.report()[0][key]["reason"], "conflicting_queue_setup")
+        (session / "session-b.log").unlink()
+        (session / "exit.log").write_bytes(framed("exit.log", retained + retained + stop))
+        self.assertEqual(self.report()[0][key]["reason"], "duplicate_retained_queue_setup")
+        (session / "exit.log").write_bytes(framed("exit.log", retained.replace(b"posted=4", b"posted=3") + stop))
+        self.assertEqual(self.report()[0][key]["reason"], "invalid_queue_setup")
+
     def test_archive_cli_and_save(self):
         folder = self.session()
         result = subprocess.run([CLI, "collect", self.root, "--archive"], capture_output=True, check=True)
