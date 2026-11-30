@@ -18,6 +18,18 @@ PCI decode, with the original framebuffer pinned. A reset receipt can
 underpin the driver-owned range only if the native provider also holds
 firmware and display-proxy requests out across the reset.
 
+`5baac393b` uses the ordered L3 verifier at PCI reset admission. It
+requires a quiet low sample after all five engine acknowledgements and
+a later L3 rising edge under the same hold. The 10 ms budget is unchanged.
+The 24,663 eDP recovery cases and all 46 joined takeover cases passed on
+the host. All 46 takeover cases also passed in Q35. The new early-pulse
+case retains the original framebuffer pin and leaves PCI decode open,
+with zero remapper drain, reset or GGTT stores and no range grant.
+The existing loss-of-owner case still stops before AFCTL even after
+remapper completion and alias retirement. The Air has yet to supply the
+live firmware/display-proxy hold or post-engine L3 acknowledgement.
+Ubuntu stayed at 1% and there was no armed one-page run or new USB result.
+
 The driver-owned takeover checkpoint starts at `4287b4102`. Integration
 main `e2a0b4a8a` and Air6,1 at `dfdfd2da4` were reviewed. The Air's native
 EFI teardown still supplies no framebuffer-preserving range handoff.
