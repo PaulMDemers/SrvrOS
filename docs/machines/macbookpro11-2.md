@@ -2600,6 +2600,22 @@ trial image, userspace diagnostic and native owner validation. It depends on
 the preserved Demers2.4 station profile, four 32 KiB receive requests and the
 existing journal and workspace return path. Reattach remains a separate trial.
 
+Release `36048c34054b7851` from `390d479a5` is installed for the unattended
+cold trial. The v8 profile uses System's ordinary Wi-Fi service and native
+Netgear owner. It records DHCP, gateway ping, DNS, HTTP status, TCP retirement
+and explicit Disconnect by generation. Both modeled-radio native cycles
+received HTTP 200. An injected DNS failure in one cycle and a TCP failure in
+the other were distinguished and both cycles still disconnected cleanly.
+The native receive-ring, DHCP retry, and saved-receipt replays passed.
+
+The exact-image GPT workspace and four independent journal rehearsals passed.
+The Linux control on the same Netgear reached HTTP 200 and confirmed both
+ASUS packet taps. Recovery `74da74e0b57afbb8` and Ubuntu's default were
+verified. The archived inactive `f94e74fb0021e3f6` EFI duplicate was reclaimed
+for space. This trial's 806-file workspace baseline and one-shot state are
+in `build/bringup/pro112-rtl8822bu-desktop-automated/run.json`. Physical
+acceptance awaits the saved results from this boot.
+
 #### RTL8188CUS identity checkpoint
 
 The Demers2.4 bring-up starts with the exact `0bda:8176` rev `0200` on port
