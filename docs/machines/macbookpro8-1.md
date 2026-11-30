@@ -1885,6 +1885,17 @@ no PCI multimedia camera function on this unit. The next checkpoint
 is an unattended native scan of the captured EHCI paths with startup
 and final reports on the USB flash drive.
 
+Native release `67be4f3400e94750` completed both EHCI scans and
+reported `NO_VIDEO_SEEN`. The two root hubs showed port 2 powered
+with no attachment, and the three-port internal hub showed the same
+status on port 3. The scan found both hubs, the full-speed Bluetooth
+hub, the topcase and the flash drive. The low-speed IR branch was
+deferred. Neither scan exposed a video interface. This matches the
+Ubuntu topology on this unit. Both USB reports verified, the offline
+allocation check passed for 359 files, and Ubuntu returned with its
+recovery payload restored. Camera streaming work needs an enumerated
+camera before it can continue.
+
 ## Bring-up sequence
 
 1. **Qualify a console-only candidate.** Rehearse the exact EFI payload in a
