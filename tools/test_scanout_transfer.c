@@ -789,6 +789,19 @@ static uint32_t image[1484][1024], crc_table[256];
 static uint32_t staging[900][1472];
 static uint64_t front_entries[1484], scanout_entries[1484];
 static bool lose_install_invalidation;
+static unsigned mapped_updates;
+
+static bool update_pixels(void *ctx, uint64_t physical, uint64_t bytes)
+{
+    struct scanout_reader reader = {0};
+    assert(ctx == &model && a.busy && a.publication.busy);
+    assert(physical == a.physical && bytes == sizeof(image));
+    assert(!scanout_publish_pin_reader(&a.publication, &a.publication_token, &reader));
+    assert(!scanout_memory_close(&a, &at));
+    ++mapped_updates;
+    return intel_bdw_scanout_copy_xrgb8888(&a.layout, image, bytes, staging,
+                                          sizeof(staging), sizeof(staging[0]));
+}
 
 static bool flush_scanout(void *ctx)
 {
@@ -1052,7 +1065,6 @@ static void mapped_flip(bool corrupt, bool uncertain, bool stale_translation, bo
     for (unsigned page = 1356; page < 1484; ++page)
         for (unsigned word = 0; word < 1024; ++word)
             assert(!image[page][word]);
-    if (corrupt)image[0][0]^=1;
     assert(scanout_memory_cpu_end(&a,&cpu));
 
     struct scanout_publish_io wrong=binding().publication;
@@ -1079,6 +1091,21 @@ static void mapped_flip(bool corrupt, bool uncertain, bool stale_translation, bo
         scanout_entries[i] = table[first + i];
     }
     assert(scanout_memory_apply(&a,&at));
+    uint32_t writes = a.publication.writes, flushes = a.publication.flushes;
+    model.pending = true;
+    assert(!scanout_memory_update_mapped(&a,&at,update_pixels,&model) && !mapped_updates);
+    model.pending = false;
+    struct scanout_reader queued = {0};
+    assert(scanout_publish_pin_reader(&a.publication,&a.publication_token,&queued));
+    assert(!scanout_memory_update_mapped(&a,&at,update_pixels,&model) && !mapped_updates);
+    assert(scanout_publish_unpin_reader(&a.publication,&queued));
+    for (unsigned frame = 0; frame < 2; ++frame) {
+        staging[0][0] ^= 1u << frame;
+        assert(scanout_memory_update_mapped(&a,&at,update_pixels,&model));
+        assert(image[0][0] == staging[0][0] && mapped_updates == frame + 1);
+    }
+    assert(a.publication.writes == writes && a.publication.flushes == flushes);
+    if (corrupt) image[0][0] ^= 1;
     struct scanout_reader other={0};
     assert(scanout_publish_pin_reader(&a.publication,&a.publication_token,&other));
     uint64_t ggtt_address_bytes = (uint64_t)transfer.interval.address_pages * 4096;

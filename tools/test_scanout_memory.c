@@ -134,8 +134,26 @@ static void translation_tail(void) {
     assert(!scanout_memory_create_with_tail(&a,&pool,7,&layout,128,model.physical+129*4096-1,allocator(),&sentinel));
     assert(model.alloc==1 && a.state==MEM_FAULT && !model.valid && !model.release);
 }
+
+static bool update_pixels(void *ctx,uint64_t physical,uint64_t bytes) {
+    bool visible=*(const bool *)ctx;
+    assert(a.busy && a.publication.busy && physical==model.physical && bytes==4096);
+    assert(!scanout_memory_update_mapped(&a,&token,update_pixels,ctx));
+    return visible;
+}
+static void invisible_update_retains_memory(void) {
+    setup(false);create();arena();
+    assert(scanout_memory_prepare(&a,&token,&space,&publications,1,binding()));
+    assert(scanout_memory_apply(&a,&token));
+    bool visible=false;
+    assert(!scanout_memory_update_mapped(&a,&token,update_pixels,&visible));
+    assert(a.state==MEM_FAULT && a.publication.state==PUB_FAULT && space.state==SPACE_FAULT);
+    assert(!scanout_memory_close(&a,&token) && !model.release);
+    assert(model.write==1 && model.flush==1 && model.entries[8704]==(model.physical|1));
+}
 int main(void) {
     translation_tail();
+    invisible_update_retains_memory();
     setup(true);assert(layout.visible_bytes==5529600 && layout.bytes==5554176 && layout.rows==904 && layout.pages==1356);
     struct scanout_memory_layout saved=layout;
     assert(!scanout_memory_layout(1440,900,6145,true,&layout) && !memcmp(&saved,&layout,sizeof layout));

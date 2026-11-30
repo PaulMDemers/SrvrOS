@@ -146,6 +146,25 @@ bool scanout_publish_apply(struct scanout_publication *p,const struct scanout_pu
     if(p->last_us==p->phase_us)return fail(p,PUB_CLOCK);
     p->state=PUB_PUBLISHED;p->busy=false;return true;
 }
+bool scanout_publish_update(struct scanout_publication *p,const struct scanout_publish_token *t,
+                            bool (*write_and_publish)(void *),void *ctx) {
+    if (!auth(p,t) || p->state != PUB_PUBLISHED || p->closing || p->readers || !write_and_publish)
+        return false;
+    if (!start(p,true)) return false;
+    bool idle = p->io.readers_retired(p->io.ctx);
+    if (!guard(p,true)) return false;
+    if (!idle) {
+        p->busy=false;
+        return false;
+    }
+    if (p->last_us == p->phase_us) return fail(p,PUB_CLOCK);
+    if (!write_and_publish(ctx)) return fail(p,PUB_IO);
+    if (!guard(p,true)) return false;
+    if (!p->io.readers_retired(p->io.ctx)) return fail(p,PUB_GUARD);
+    if (!guard(p,true)) return false;
+    p->busy=false;
+    return true;
+}
 bool scanout_publish_restore(struct scanout_publication *p,const struct scanout_publish_token *t) {
     if(!auth(p,t) || p->state!=PUB_PUBLISHED)return false;
     /* Stop new submissions before testing the outstanding users. The caller

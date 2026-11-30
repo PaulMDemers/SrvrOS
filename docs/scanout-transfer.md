@@ -146,6 +146,23 @@ check/close lifetime, with full source/RAM/root retirement on `f638ae7c`.
 This supplies no positive interval assurance; enabled entry and real hardware
 transfer remain unaccepted. See the [native result](intel-startup-transfer.md#native-original-kind-2-lifetime-accepted).
 
+### Updating an inactive mapped buffer
+
+`scanout_memory_update_mapped` runs a bounded CPU copy under the existing
+publication owner. It requires no registered readers and fresh device
+retirement from the provider. It serializes the callback with reader pins,
+restore and release, while the provider keeps competing readers excluded.
+The callback receives the whole pinned span and returns only after the
+writes are visible to scanout and its writable alias has retired. A closing
+guard and retirement check precede the next reader pin.
+
+A busy reader leaves the current mapping available for a later attempt. If
+visibility, device exclusion, backing or the deadline cannot be verified
+after the callback begins, the publication and the RAM stay quarantined.
+Successful updates reuse the same GGTT entries. The joined Broadwell fixture
+updates the buffer twice, checks its latest pixels through the mapped CRC
+path, then restores and retires the original mapping.
+
 ### Broadwell one-page checkpoint
 
 The Air7,2 diagnostic store targets GGTT index 8,704, the first entry after

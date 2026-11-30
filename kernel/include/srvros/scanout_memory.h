@@ -87,6 +87,12 @@ bool scanout_memory_cpu_end(struct scanout_memory *,const struct scanout_memory_
 bool scanout_memory_prepare(struct scanout_memory *,const struct scanout_memory_token *,struct scanout_space *,
     struct scanout_publish_pool *,uint32_t align_pages,struct scanout_memory_binding);
 bool scanout_memory_apply(struct scanout_memory *,const struct scanout_memory_token *);
+/* Update an inactive mapped image under the publication's reader exclusion.
+ * The callback receives the pinned full span, including padding and tail.
+ * It keeps all writable aliases local to the callback and returns true only
+ * when their writes are visible to scanout and the aliases have retired. */
+bool scanout_memory_update_mapped(struct scanout_memory *,const struct scanout_memory_token *,
+                                  bool (*write_and_publish)(void *,uint64_t physical,uint64_t bytes),void *);
 /* Blocks new CPU borrows and mapping. Pending readers return false with all RAM
  * and address leases retained. Uncertain stores/releases latch a terminal fault.
  * After restore/translation/reader retirement, releases address then RAM once. */

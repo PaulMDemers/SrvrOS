@@ -62,6 +62,12 @@ bool scanout_publish_prepare(struct scanout_publication *,struct scanout_publish
                             const uint64_t *entries,uint32_t pages,const struct scanout_publish_io *,
                             struct scanout_publish_token *);
 bool scanout_publish_apply(struct scanout_publication *,const struct scanout_publish_token *);
+/* The provider keeps all device readers excluded across the synchronous CPU
+ * update. The callback must make its writes device-visible and retire its
+ * writable alias before returning true. Failure after entering the callback
+ * keeps the publication and its backing quarantined. */
+bool scanout_publish_update(struct scanout_publication *,const struct scanout_publish_token *,
+                            bool (*write_and_publish)(void *),void *);
 bool scanout_publish_restore(struct scanout_publication *,const struct scanout_publish_token *);
 bool scanout_publish_cancel(struct scanout_publication *,const struct scanout_publish_token *);
 #endif

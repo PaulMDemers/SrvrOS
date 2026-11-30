@@ -97,6 +97,32 @@ bool scanout_memory_apply(struct scanout_memory *m,const struct scanout_memory_t
     if(!backing(m))return false;
     m->state=MEM_GPU;m->busy=false;return true;
 }
+struct mapped_update {
+    struct scanout_memory *memory;
+    bool (*write_and_publish)(void *,uint64_t,uint64_t);
+    void *context;
+};
+static bool update_mapped_pixels(void *ctx) {
+    const struct mapped_update *update=ctx;
+    struct scanout_memory *memory=update->memory;
+    uint64_t physical=memory->physical;
+    uint32_t pages=memory->backing_pages;
+    return backing(memory) && update->write_and_publish(update->context,physical,(uint64_t)pages*4096) &&
+           memory->physical==physical && memory->backing_pages==pages && backing(memory);
+}
+bool scanout_memory_update_mapped(struct scanout_memory *m,const struct scanout_memory_token *t,
+                                 bool (*write_and_publish)(void *,uint64_t,uint64_t),void *ctx) {
+    if (!auth(m,t) || m->state != MEM_GPU || m->closing || !write_and_publish) return false;
+    struct mapped_update update={m,write_and_publish,ctx};
+    m->busy=true;
+    if (!scanout_publish_update(&m->publication,&m->publication_token,update_mapped_pixels,&update)) {
+        if (m->publication.state==PUB_FAULT) return fault(m,MEM_MAPPING);
+        m->busy=false;
+        return false;
+    }
+    m->busy=false;
+    return true;
+}
 bool scanout_memory_close(struct scanout_memory *m,const struct scanout_memory_token *t) {
     if(!auth(m,t) || (m->state!=MEM_RAM && m->state!=MEM_PREPARED && m->state!=MEM_GPU))return false;
     m->closing=true;if(m->cpu_serial || m->dependent || m->registered || m->hold_serial)return false;

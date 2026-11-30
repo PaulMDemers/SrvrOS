@@ -103,6 +103,62 @@ static bool full(void) {
     oracle(false);assert(pub.state==PUB_RETIRED && space.leases[lease.slot].use==SPACE_RETIRED);
     return true;
 }
+
+enum update_fault {UPDATE_OK,UPDATE_INVISIBLE,UPDATE_READER_RETURNED,UPDATE_EXPIRED,UPDATE_OWNER_CLOSING};
+static unsigned updates;
+static bool update_pixels(void *ctx) {
+    struct scanout_reader new_reader={0};
+    enum update_fault fault=*(const enum update_fault *)ctx;
+    assert(pub.busy && !pub.readers && !pub.closing);
+    assert(!scanout_publish_pin_reader(&pub,&token,&new_reader));
+    assert(!scanout_publish_update(&pub,&token,update_pixels,ctx));
+    assert(!scanout_publish_restore(&pub,&token));
+    updates++;
+    if (fault==UPDATE_READER_RETURNED) m.readers=false;
+    if (fault==UPDATE_EXPIRED) m.time+=SCANOUT_PUBLISH_DEADLINE_US+1;
+    if (fault==UPDATE_OWNER_CLOSING) assert(scanout_space_close(&space,7,space.epoch));
+    return fault!=UPDATE_INVISIBLE;
+}
+
+static void mapped_updates(void) {
+    enum update_fault mode=UPDATE_OK;
+    setup(4);assert(prepare() && scanout_publish_apply(&pub,&token));
+    struct scanout_publish_token foreign=token;
+    foreign.epoch++;
+    assert(!scanout_publish_update(&pub,&foreign,update_pixels,&mode) && !updates);
+    m.readers=false;
+    assert(!scanout_publish_update(&pub,&token,update_pixels,&mode) && !updates);
+    m.readers=true;
+    struct scanout_reader waiting={0}, after={0};
+    assert(scanout_publish_pin_reader(&pub,&token,&waiting));
+    assert(!scanout_publish_update(&pub,&token,update_pixels,&mode) && !updates);
+    assert(scanout_publish_unpin_reader(&pub,&waiting));
+    assert(scanout_publish_update(&pub,&token,update_pixels,&mode) && updates==1);
+    assert(scanout_publish_update(&pub,&token,update_pixels,&mode) && updates==2);
+    assert(scanout_publish_pin_reader(&pub,&token,&after));
+    assert(!scanout_publish_restore(&pub,&token) && pub.closing);
+    assert(scanout_publish_unpin_reader(&pub,&after));
+    assert(!scanout_publish_update(&pub,&token,update_pixels,&mode) && updates==2);
+    assert(m.write_calls==4 && m.flush_calls==1);oracle(true);
+    assert(scanout_publish_restore(&pub,&token) && scanout_space_release(&space,&lease));oracle(false);
+
+    for (mode=UPDATE_INVISIBLE;mode<=UPDATE_OWNER_CLOSING;mode++) {
+        setup(4);assert(prepare() && scanout_publish_apply(&pub,&token));
+        unsigned before=updates;
+        assert(!scanout_publish_update(&pub,&token,update_pixels,&mode) && updates==before+1);
+        assert(m.write_calls==4 && m.flush_calls==1);oracle(true);
+        struct scanout_reader blocked={0};
+        assert(!scanout_publish_pin_reader(&pub,&token,&blocked));
+        assert(!scanout_publish_update(&pub,&token,update_pixels,&mode) && updates==before+1);
+        fault_or_cancel();
+    }
+    setup(4);assert(prepare() && scanout_publish_apply(&pub,&token));
+    unsigned before=updates;
+    mode=UPDATE_OK;m.frozen=true;
+    assert(!scanout_publish_update(&pub,&token,update_pixels,&mode) && updates==before);
+    fault_or_cancel();
+}
+
 int main(void) {
     uint64_t bytes=9;uint32_t pages=9;
     assert(scanout_linear_storage(1440,900,6144,&bytes,&pages) && bytes==5529600 && pages==1350);
@@ -201,5 +257,6 @@ int main(void) {
     assert(prepare() && scanout_publish_apply(&pub,&token) && scanout_publish_restore(&pub,&token));
     assert(scanout_space_release(&space,&lease));oracle(false);
     setup(SCANOUT_PUBLISH_PAGES);assert(full() && pub.writes==2*SCANOUT_PUBLISH_PAGES);assert(scanout_space_release(&space,&lease));
+    mapped_updates();
     printf("scanout-publish: PASS full-fence isolation, posted writes/TLB oracle, %u callback faults, %u clock points, %u read corruptions, stale identity, reentry and 1536-page restore\n",operations,clocks,reads);
 }

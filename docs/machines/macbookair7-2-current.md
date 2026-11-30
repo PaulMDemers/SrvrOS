@@ -62,6 +62,14 @@ independent device-retirement check. Finish cache publication before
 admitting another reader, without changing GGTT entries. Reuse the live
 range provider and existing host and Q35 transfer fixtures.
 
+Mapped-buffer updates now verify retirement before the copy and again
+before permitting any new reader. The joined Broadwell fixture copies
+two frames into the existing mapping, observes the latest frame through
+modeled scanout, and restores the original surface and translations.
+All 452 host and 231 Q35 transfer cases passed. Publication and backing
+checks also passed under fatal ASan/UBSan. Failed cache publication keeps
+both the mapping and RAM pinned. The native writable range remains pending.
+
 The boot-time takeover follow-up starts at `df0f8bb61`. Main `fc8410da9`
 and the independent Air6,1 branch `dfdfd2da4` were reviewed. Scope is the
 native Broadwell PCI reopening boundary and its queue and display owner
