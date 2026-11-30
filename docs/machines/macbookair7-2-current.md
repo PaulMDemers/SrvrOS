@@ -249,6 +249,14 @@ module with a dispatch dependency. The executable consumer registers
 both fixed and dynamically assigned I/O ranges. The active trap's owner
 and whether its handler accesses the GPU remain unverified.
 
+An Ubuntu `7.0.0-44-generic` read-only comparison sampled `MSR_SMI_COUNT`
+on all four online logical CPUs 61 times over 15 seconds. Every sample
+read `13,14,14,14`. CPU 0 and CPU 2 share a physical core and reported
+different totals. The earlier SrvrOS boot-CPU check covers its own sampled
+counter. The Ubuntu comparison does not identify when the counts diverged
+or establish firmware exclusion during the native transaction.
+[Linux turbostat SMI counter reference](https://raw.githubusercontent.com/torvalds/linux/v7.0/tools/power/x86/turbostat/turbostat.8)
+
 The Air's `IGPU._DOS` method updates the ACPI output-switch policy.
 The OpRegion event paths use the ACPI video and backlight readiness
 fields. Ubuntu's read-only i915 snapshot confirmed OpRegion 2.0.0,
