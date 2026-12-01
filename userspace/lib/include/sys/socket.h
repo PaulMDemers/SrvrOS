@@ -101,6 +101,10 @@ static inline struct cmsghdr *CMSG_NXTHDR(const struct msghdr *message, const st
     return next + sizeof(struct cmsghdr) <= end ? (struct cmsghdr *)next : (struct cmsghdr *)0;
 }
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 int socket(int domain, int type, int protocol);
 int socketpair(int domain, int type, int protocol, int fds[2]);
 int bind(int fd, const struct sockaddr *addr, socklen_t addrlen);
@@ -129,5 +133,9 @@ ssize_t sendmsg(int fd, const struct msghdr *message, int flags);
 ssize_t recvmsg(int fd, struct msghdr *message, int flags);
 int setsockopt(int fd, int level, int option_name, const void *option_value, socklen_t option_len);
 int getsockopt(int fd, int level, int option_name, void *option_value, socklen_t *option_len);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif
