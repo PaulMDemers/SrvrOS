@@ -427,6 +427,29 @@ retains the table and framebuffer leases before USB startup. The
 host fault cases and Q35 activate, exercise and restore the identity
 root with bus mastering left enabled.
 
+Physical release `e1b604eff28d8c54` at `322775385` activated and
+restored the Air's include-all remapper in 2.828 ms. It latched
+`GSTS=0xc1000000` with root `0x401000`, then restored the disabled
+`0x8afa8000` root after a fresh read and write drain. The nine used
+table pages matched the preflight digest. All three PCI inventories
+and interrupt table pointers matched, and the original framebuffer
+and fence stayed pinned and unchanged. All 13 remapper writes completed
+with zero PCI or GGTT writes. The three exact USB files from
+`session-0006618d78b952fe-00` passed offline verification, the one-shot
+cleared, and Ubuntu returned automatically at 1%. The physical trial
+did not inject a DMA transfer. This qualifies the controller transition
+and restoration, with the private-hole behavior exercised in Q35.
+
+The next checkpoint starts at `322775385` with main `949da67a6`,
+Air6,1 `dfdfd2da4` and Pro11,2 `0533f713f` reviewed. Scope is the
+peer identity root, private backing allocation and read-only BAR2
+translation census. Reserve one complete second-scanout backing,
+including the fetch tail. With the original framebuffer pinned, keep
+the peer root active while checking every lower GGTT entry for an
+alias into that backing. Restore the disabled root before releasing
+the allocation. This tests both inbound paths for the same extent in
+one boot. The on-chip GPU and platform firmware proofs remain separate.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep
