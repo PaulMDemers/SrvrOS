@@ -183,7 +183,7 @@ static bool run_takeover(struct bdw_display_takeover *t, const struct display_ac
         !io || !io->prepare_reset || !io->recover || !io->range || !io->display.held || !io->observe_scope ||
         !io->page.ctx || !io->page.now || !io->page.read_pte ||
         (!probe && (!io->page.prove || !io->page.exchange || !io->page.invalidate ||
-                    !io->page.post_invalidate || !io->page.read_aperture)) ||
+                    !io->page.post_invalidate || !io->page.read_aperture || !io->page.peer_writes_retired)) ||
         !display_access_pin(display)) return false;
     t->object = t;
     t->state = BDW_TAKEOVER_RUNNING;

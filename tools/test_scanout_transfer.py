@@ -39,6 +39,7 @@ OWNED_PAGE_MODES += (
     "boot-page-reissued-before-store", "boot-page-reissued-before-post",
     "boot-page-store-requester-lost", "boot-page-rollback-completion-lost",
     "boot-page-invalidate-requester-lost", "boot-page-post-completion-lost",
+    "boot-page-no-peer-drain", "boot-page-rollback-peer-pending",
 )
 OWNED_PAGE_MODES += tuple(f"boot-drain-{mode}" for mode in (
     "roundtrip", "air-capture", "no-parent", "no-effect", "ambiguous-request", "lost-ticket",
@@ -54,6 +55,7 @@ OWNED_PAGE_MODES += tuple(f"boot-drain-{mode}" for mode in (
     "inherited-store-clock-expired", "inherited-invalidate-clock-expired",
     "inherited-no-l3", "inherited-no-firmware", "inherited-lost", "inherited-stale", "inherited-air", "inherited-no-provider",
     "inherited-forward-invalidate-lost", "inherited-rollback-invalidate-lost",
+    "inherited-peer-write-pending", "inherited-peer-proof-lost",
     "inherited-l3-before-engine", "inherited-l3-after-engine",
     "inherited-firmware-returned", "inherited-proxy-returned",
     "inherited-no-alias-hold", "inherited-alias-lost", "inherited-short-proof", "inherited-overlap-tail",

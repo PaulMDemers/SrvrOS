@@ -318,6 +318,15 @@ the CPU register mappings again before access. Loss of requester exclusion
 or prior GPU completion at that boundary stops the operation and retains
 the original framebuffer and any uncertain mapping.
 
+The writer requires a separate, live check that earlier posted peer writes
+to the exact loan have completed and that peer access remains excluded.
+The joined bind checks this before requesting the GPU hold. It checks
+again under the same loan through each store and invalidation, independent
+of the five engine and L3 acknowledgements and the firmware and proxy
+checks. A failure after the GPU hold was acquired retains the original
+pin and the uncertain device state. A memory-drain receipt cannot satisfy
+the peer check. [Intel VT-d specification, §6.5.4](https://cdrdv2-public.intel.com/774206/vt-directed-io-spec%20.pdf#page=124)
+
 Run `make smoke-scanout-owned-page` to exercise the mapping core inside
 SrvrOS under QEMU. The fixture uses slot 12291 and models the device owner,
 page table, active plane and translation invalidation. It covers mapping and

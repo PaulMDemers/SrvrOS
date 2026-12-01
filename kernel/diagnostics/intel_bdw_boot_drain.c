@@ -223,10 +223,18 @@ static bool page_aperture(void *context, uint64_t address, uint64_t words[2])
     return b->page_io.read_aperture(b->page_io.ctx,address,words);
 }
 
+static bool page_peers_retired(void *context, const struct bdw_boot_page_source *source,
+                              const struct scanout_interval *loan)
+{
+    struct bdw_boot_bind *b = context;
+    return loan == &b->hold.interval && b->page_io.peer_writes_retired(b->page_io.ctx,source,loan);
+}
+
 static bool bind_pages(struct bdw_boot_bind *b)
 {
     const struct bdw_boot_page_io io = {
         b,page_proof,page_now,page_pte,page_exchange,page_invalidate,page_post_invalidate,page_aperture,
+        page_peers_retired,
     };
     const struct scanout_interval *loan = &b->hold.interval;
     bool needs_seed = b->hold.driver_range && !b->private_source.inherited_backing;
@@ -273,6 +281,14 @@ static bool run(struct bdw_boot_drain *d, const struct bdw_boot_page_binding *b,
     if (d->interval.lender) {
         d->lender_pages = d->interval.lender->pages;
         d->lender_serial = d->interval.lender->serial;
+    }
+
+    /* Refuse an undrained peer path before requesting the GPU traffic hold. */
+    if (bind) {
+        const struct bdw_boot_page_source *source = bind->scratch_source.object ?
+            &bind->scratch_source : &bind->private_source;
+        if (!tick(d) || !page_peers_retired(bind,source,&d->interval) || !tick(d))
+            return finish(d, BDW_DRAIN_REFUSED);
     }
 
     struct bdw_traffic_sample traffic = {.ctx=d, .read=sample};
@@ -362,6 +378,7 @@ static bool bind_scratch(struct bdw_boot_bind *t, const struct bdw_boot_page_bin
         (private_marker[0] == b->marker[0] && private_marker[1] == b->marker[1]) ||
         !page_io || !page_io->ctx || !page_io->prove || !page_io->read_pte || !page_io->exchange ||
         !page_io->invalidate || !page_io->post_invalidate || !page_io->read_aperture ||
+        !page_io->peer_writes_retired ||
         (framebuffer_bytes && (!io || !io->alias_owned))) return false;
     t->page_io = *page_io;
     t->scratch_source = (struct bdw_boot_page_source){.object=&t->scratch_source,.binding=*b,
@@ -410,7 +427,7 @@ static bool bind_occupied(struct bdw_boot_bind *t, const struct bdw_boot_page_bi
          !io || !io->alias_owned)) ||
         b->marker[0] == b->marker[1] || !page_io || !page_io->ctx || !page_io->prove ||
         !page_io->read_pte || !page_io->exchange || !page_io->invalidate || !page_io->post_invalidate ||
-        !page_io->read_aperture)
+        !page_io->read_aperture || !page_io->peer_writes_retired)
         return false;
     t->page_io = *page_io;
     t->private_source = (struct bdw_boot_page_source){.object=&t->private_source,.binding=*b,

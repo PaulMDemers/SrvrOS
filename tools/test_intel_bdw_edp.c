@@ -1500,6 +1500,14 @@ static bool takeover_read(void *context, uint32_t offset, uint64_t *word)
     return true;
 }
 
+static bool takeover_peers_retired(void *context, const struct bdw_boot_page_source *source,
+                                   const struct scanout_interval *loan)
+{
+    struct takeover_fixture *f = context;
+    return source->binding.driver == f && source->binding.epoch == f->epoch &&
+           loan == &takeover.recovery_loan && display_access_pinned(&source->binding.display);
+}
+
 static enum intel_gt_write takeover_exchange(void *context, uint32_t offset, uint64_t expected, uint64_t replacement)
 {
     struct takeover_fixture *f = context;
@@ -1567,7 +1575,7 @@ static int test_takeover(const char *mode)
     struct bdw_display_takeover_io io = {.display=source_io(&f.display),.prepare_reset=takeover_reset,
         .recover=takeover_recover,.range=takeover_range,.observe_scope=takeover_probe_scope,
         .page={&f,takeover_prove,takeover_now,takeover_read,takeover_exchange,takeover_invalidate,
-               takeover_post_invalidate,takeover_aperture_read}};
+               takeover_post_invalidate,takeover_aperture_read,takeover_peers_retired}};
     io.display.read = takeover_read_display;
     assert(display_access_acquire(42,&f.lease));
     assert(scanout_interval_protect_boot_framebuffer(takeover_mmio,takeover_aperture,takeover_bytes,takeover_fence));

@@ -25,7 +25,7 @@ struct fixture {
     uint32_t index;
     uint32_t lost_right;
     unsigned stores, invalidations, apertures;
-    bool seeding, scoped_alias;
+    bool seeding, scoped_alias, peer_pending;
 };
 
 static bool is(const struct fixture *f, const char *mode)
@@ -131,6 +131,18 @@ static bool proof(void *context, const struct bdw_boot_page_source *s, struct bd
     return true;
 }
 
+static bool peer_writes_retired(void *context, const struct bdw_boot_page_source *s,
+                                const struct scanout_interval *loan)
+{
+    struct fixture *f = context;
+    assert(s == &source && s->binding.driver == f && s->binding.root == root &&
+           s->binding.epoch == 1 && display_access_pinned(&s->binding.display));
+    assert(loan == &s->consumer->interval || loan == s->consumer->outer_loan);
+    assert(scanout_interval_held(loan,mmio,aperture_base,aperture_bytes,fence_end,
+                                 (struct scanout_space_range){f->index,1}));
+    return !f->peer_pending;
+}
+
 static bool read_pte(void *context, uint32_t offset, uint64_t *word)
 {
     struct fixture *f = context;
@@ -160,6 +172,8 @@ static enum intel_gt_write exchange(void *context, uint32_t offset, uint64_t exp
         f->lost_right = BDW_PAGE_REQUESTERS_EXCLUDED;
     if (f->stores && is(f,"boot-page-rollback-completion-lost"))
         f->lost_right = BDW_PAGE_PRIOR_ACCESS_RETIRED;
+    if (f->stores && is(f,"boot-page-rollback-peer-pending"))
+        f->peer_pending = true;
     enum intel_gt_write result = intel_bdw_boot_page_store(p,&boot_page_test_guard,alias,offset,expected,word);
     assert(intel_bdw_boot_page_store(p,&boot_page_test_guard,alias,offset,expected,word) == GT_WRITE_NONE);
     f->pte = *entry;
@@ -244,7 +258,9 @@ int test_bdw_boot_page(const char *mode)
         .mmio=mmio,.aperture=aperture_base,.aperture_bytes=aperture_bytes,.fence_end=fence_end,.display=token,
         .index=index,.plane=0xd8000400,.original=original,.backing=replacement-1,
         .marker={0x9a8b7c6d5e4f3210ULL,0xfedcba9876543210ULL}}};
-    const struct bdw_boot_page_io io = {&f,proof,clock_now,read_pte,exchange,invalidate,post_invalidate,read_aperture};
+    const struct bdw_boot_page_io io = {&f,proof,clock_now,read_pte,exchange,invalidate,post_invalidate,
+                                         read_aperture,peer_writes_retired};
+    f.peer_pending = is(&f,"boot-page-no-peer-drain");
 
     struct scanout_interval conflict = {0};
     if (is(&f,"boot-page-overlap"))
@@ -275,7 +291,8 @@ int test_bdw_boot_page(const char *mode)
         if (is(&f,"boot-page-writer-pin-lost") || is(&f,"boot-page-baseline-bar2-pin-lost") ||
             is(&f,"boot-page-reissued-before-store") || is(&f,"boot-page-store-requester-lost"))
             assert(!f.stores && !f.invalidations && f.pte == original && f.cached == original);
-        else if (is(&f,"boot-page-rollback-pin-lost") || is(&f,"boot-page-rollback-completion-lost"))
+        else if (is(&f,"boot-page-rollback-pin-lost") || is(&f,"boot-page-rollback-completion-lost") ||
+                 is(&f,"boot-page-rollback-peer-pending"))
             assert(f.stores == 1 && f.invalidations == 1 && f.pte == replacement && f.cached == replacement);
         else if (is(&f,"boot-page-forward-bar2-pin-lost"))
             assert(f.stores == 1 && f.invalidations == 1 && trial.apertures == 1 &&
@@ -338,7 +355,8 @@ int test_bdw_boot_range(const char *mode)
     if (is(&f,"boot-range-no-scratch")) source.scratch = 0;
     if (is(&f,"boot-range-unmapped")) source.binding.original = f.original = f.pte = f.cached = 0;
     if (is(&f,"boot-range-foreign-original")) source.binding.original = original;
-    const struct bdw_boot_page_io io = {&f,proof,clock_now,read_pte,exchange,invalidate,post_invalidate,read_aperture};
+    const struct bdw_boot_page_io io = {&f,proof,clock_now,read_pte,exchange,invalidate,post_invalidate,
+                                         read_aperture,peer_writes_retired};
     bool ok = intel_bdw_boot_page_run(&trial,&source,&io);
     bool retained = is(&f,"boot-range-stale-rollback") || is(&f,"boot-range-scratch-drift") ||
                     is(&f,"boot-range-front-drift");
@@ -387,7 +405,8 @@ int test_bdw_boot_alias_bind(const char *mode)
         .index=f.index,.plane=0xd8000400,.original=f.original,.backing=replacement-1,
         .marker={0x9a8b7c6d5e4f3210ULL,0xfedcba9876543210ULL}},.driver_range=&driver_range,
         .inherited_backing=inherited,.inherited_bytes=bytes};
-    const struct bdw_boot_page_io io = {&f,proof,clock_now,read_pte,exchange,invalidate,post_invalidate,read_aperture};
+    const struct bdw_boot_page_io io = {&f,proof,clock_now,read_pte,exchange,invalidate,post_invalidate,
+                                         read_aperture,peer_writes_retired};
     const bool overlap = is(&f,"boot-alias-bind-overlap-tail");
     const bool missing_extent = is(&f,"boot-alias-bind-no-extent");
     if (overlap) source.binding.backing = inherited + bytes - 4096;
@@ -448,7 +467,8 @@ int test_bdw_boot_seed(const char *mode)
         if (is(&f,"boot-seed-alias-changed-pte")) f.pte += 4096;
     }
     const uint64_t entry = f.pte;
-    const struct bdw_boot_page_io io = {&f,proof,clock_now,read_pte,exchange,invalidate,post_invalidate,read_aperture};
+    const struct bdw_boot_page_io io = {&f,proof,clock_now,read_pte,exchange,invalidate,post_invalidate,
+                                         read_aperture,peer_writes_retired};
     if (alias) assert(!intel_bdw_boot_page_seed(&other,&source,&io) && !source.consumed && !f.stores);
     bool ok = alias ? intel_bdw_boot_page_seed_alias(&trial,&source,&io) : intel_bdw_boot_page_seed(&trial,&source,&io);
     if (partial) assert(!trial.object && !source.consumed && f.clock == 100);

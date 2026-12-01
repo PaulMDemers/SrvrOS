@@ -50,12 +50,14 @@ static uint64_t page_clock(void *context)
     return at;
 }
 
-static bool prove(struct bdw_boot_page *p)
+static bool prove(struct bdw_boot_page *p, const struct scanout_interval *loan)
 {
     struct bdw_boot_page_proof proof = {0};
     const struct bdw_boot_page_binding *b = &p->binding;
     uint64_t before = page_clock(p);
-    if (!before || !p->io.prove(p->io.ctx,p->source,&proof)) return false;
+    if (!before || (loan && (!p->io.peer_writes_retired(p->io.ctx,p->source,loan) ||
+                            !intel_bdw_boot_page_loan_held(p))) ||
+        !p->io.prove(p->io.ctx,p->source,&proof)) return false;
     uint64_t after = page_clock(p);
     return after && proof.at >= before && proof.at <= after && proof.source == p->source &&
            proof.driver == b->driver && proof.epoch == b->epoch && proof.root == b->root &&
@@ -68,7 +70,9 @@ static bool prove(struct bdw_boot_page *p)
 
 bool intel_bdw_boot_page_access_live(struct bdw_boot_page *p)
 {
-    return intel_bdw_boot_page_loan_held(p) && prove(p) && intel_bdw_boot_page_loan_held(p);
+    if (!intel_bdw_boot_page_loan_held(p)) return false;
+    const struct scanout_interval *loan = p->outer_loan ? p->outer_loan : &p->interval;
+    return prove(p,loan) && intel_bdw_boot_page_loan_held(p);
 }
 
 static bool guard(void *context)
@@ -179,7 +183,7 @@ static bool begin_page(struct bdw_boot_page *p, struct bdw_boot_page_source *sou
 {
     if (!p || p->object || !source || source->object != source || source->consumer || source->consumed || !io ||
         !io->ctx || !io->prove || !io->now || !io->read_pte || !io->exchange || !io->invalidate ||
-        !io->post_invalidate || !io->read_aperture) return false;
+        !io->post_invalidate || !io->read_aperture || !io->peer_writes_retired) return false;
     const struct bdw_boot_page_binding *b = &source->binding;
     if (!b->driver || !b->epoch || !b->root || (b->root & 4095) || b->aperture_bytes != 4096ull * SCANOUT_SPACE_PAGES ||
         !b->aperture || (b->aperture & (b->aperture_bytes - 1)) || b->aperture > UINT64_MAX - b->aperture_bytes ||
@@ -239,7 +243,7 @@ static bool begin_page(struct bdw_boot_page *p, struct bdw_boot_page_source *sou
     source->consumed = true;
     source->consumer = p;
     b = &p->binding;
-    if ((!owner && !firmware && !prove(p)) || !display_access_pin(&b->display)) goto refuse;
+    if ((!owner && !firmware && !prove(p,NULL)) || !display_access_pin(&b->display)) goto refuse;
     struct scanout_space_range managed = {b->index,1};
     bool claimed = loan || (owner ? scanout_interval_borrow_driver(&p->interval,owner,b->driver,managed) :
         scanout_interval_claim(&p->interval,b->mmio,b->aperture,b->aperture_bytes,b->fence_end,managed));
@@ -255,7 +259,7 @@ static bool begin_page(struct bdw_boot_page *p, struct bdw_boot_page_source *sou
     }
     /* Establish the first proof after holding the exact child, so a provider
      * cannot release the parent between admission and reservation. */
-    if ((owner || firmware) && !guard(p)) {
+    if (!guard(p)) {
         if (!intel_bdw_boot_page_loan_held(p) || !display_access_unpin(&b->display)) return retained(p);
         if (!loan) scanout_interval_release(&p->interval);
         goto refuse;

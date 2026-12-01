@@ -11,8 +11,8 @@
 enum bdw_boot_page_rights {
     BDW_PAGE_SCANOUT_PINNED = 1u << 0,
     BDW_PAGE_ENGINE_PORTS_SEALED = 1u << 1,
-    /* Includes GPU writes, reads, prefetch, cache traffic and inbound
-     * posted writes that may still reach the candidate. */
+    /* Includes GPU writes, reads, prefetch and cache traffic. Earlier inbound
+     * posted writes to peer destinations require the separate peer check. */
     BDW_PAGE_PRIOR_ACCESS_RETIRED = 1u << 2,
     BDW_PAGE_PROXY_EXCLUDED = 1u << 3,
     BDW_PAGE_FIRMWARE_EXCLUDED = 1u << 4,
@@ -77,6 +77,11 @@ struct bdw_boot_page_io {
     bool (*post_invalidate)(void *);
     /* Read the first and last QWORD via the admitted CPU aperture alias. */
     bool (*read_aperture)(void *, uint64_t physical, uint64_t words[2]);
+    /* Verify that older posted peer writes that could affect the exact loan
+     * have completed and that its peer exclusion is still live. This is a
+     * read-only check. A VT-d memory-drain acknowledgement is insufficient. */
+    bool (*peer_writes_retired)(void *, const struct bdw_boot_page_source *,
+                                const struct scanout_interval *loan);
 };
 
 enum bdw_boot_page_state {

@@ -312,6 +312,22 @@ static bool page_pte(void *opaque, uint32_t offset, uint64_t *word)
     return read_pte(opaque,f->index,word);
 }
 
+static bool peer_writes_retired(void *opaque, const struct bdw_boot_page_source *source,
+                                const struct scanout_interval *loan)
+{
+    struct fixture *f = opaque;
+    assert(source->binding.driver == f && source->binding.index == f->index &&
+           source->binding.root == 0x4000 && source->binding.epoch == 3 &&
+           loan == &f->drain->interval && loan->serial == f->drain->loan_serial &&
+           display_access_pinned(&source->binding.display));
+    if (!f->active) {
+        assert(f->drain->state == BDW_DRAIN_ADMITTING);
+        return !is(f,"inherited-peer-write-pending");
+    }
+    assert(f->active == TICKET && f->drain->engine_acks == 31 && f->drain->l3_ack);
+    return !is(f,"inherited-peer-proof-lost");
+}
+
 static enum intel_gt_write exchange(void *opaque, uint32_t offset, uint64_t before, uint64_t after)
 {
     struct fixture *f = opaque;
@@ -485,7 +501,8 @@ int test_bdw_boot_drain(const char *mode)
         return 0;
     }
     if (f.binding) {
-        const struct bdw_boot_page_io page = {&f,proof,clock_now,page_pte,exchange,invalidate,post_invalidate,aperture_read};
+        const struct bdw_boot_page_io page = {&f,proof,clock_now,page_pte,exchange,invalidate,post_invalidate,
+                                               aperture_read,peer_writes_retired};
         if (partial) {
             ok = f.permanent ?
                  intel_bdw_boot_bind_relinquished(&bind,&binding,&f.range,first_framebuffer,framebuffer_bytes,
@@ -531,12 +548,14 @@ int test_bdw_boot_drain(const char *mode)
             bool air = is(&f,"inherited-air");
             bool never_started = wrong_backing || overlap;
             bool no_hold = is(&f,"inherited-no-alias-hold");
-            bool retained = !passed && !never_started && !air && !no_hold && !is(&f,"inherited-no-provider");
+            bool peer_pending = is(&f,"inherited-peer-write-pending");
+            bool retained = !passed && !never_started && !air && !no_hold && !peer_pending &&
+                !is(&f,"inherited-no-provider");
             bool stale = is(&f,"inherited-stale"), lost = is(&f,"inherited-lost") || is(&f,"inherited-alias-lost");
             bool forward_lost = is(&f,"inherited-forward-invalidate-lost") || is(&f,"inherited-firmware-returned");
             bool rollback_lost = is(&f,"inherited-rollback-invalidate-lost") || is(&f,"inherited-proxy-returned");
             assert(ok == passed && !bind.seed.object && !f.range.sealed && f.releases == (unsigned)passed);
-            assert(f.requests == (unsigned)(!never_started && !air && !no_hold));
+            assert(f.requests == (unsigned)(!never_started && !air && !no_hold && !peer_pending));
             assert(bind.hold.state == (passed ? BDW_DRAIN_RETURNED : retained ? BDW_DRAIN_RETAINED :
                                        never_started ? BDW_DRAIN_NEW : BDW_DRAIN_REFUSED));
             assert(display_access_release(&token,true) == !retained);
@@ -562,6 +581,11 @@ int test_bdw_boot_drain(const char *mode)
                 assert(bind.hold.engine_acks == 31 && !bind.hold.l3_ack && !bind.page.object);
             if (is(&f,"inherited-l3-after-engine"))
                 assert(bind.hold.polls == 4 && bind.hold.l3_ack);
+            if (peer_pending)
+                assert(!bind.hold.engine_acks && !bind.hold.l3_ack && !bind.page.object && !f.invalidates);
+            if (is(&f,"inherited-peer-proof-lost"))
+                assert(bind.hold.engine_acks == 31 && bind.hold.l3_ack &&
+                       bind.page.state == BDW_PAGE_REFUSED && !f.invalidates);
             printf("PASS %s\n",mode);
             return 0;
         }

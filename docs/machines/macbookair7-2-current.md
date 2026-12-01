@@ -759,6 +759,33 @@ inject a peer access on the Air. Q35 provides the directed DMA-denial
 evidence. Native requester exclusion for on-chip and firmware clients,
 earlier peer-destination writes, and GPU completion remain open.
 
+The posted-peer checkpoint starts at `dfae59b08`. Upstream `479aa4c6b`
+changes application bundles, and Air6,1 PR 567 and Pro11,2 PR 590 do
+not overlap this change. The Broadwell boot-page writer and joined
+bind now require a separate peer completion check for the exact pinned
+interval. It runs before the joined bind requests the GPU hold and
+again at the MMIO boundaries. The on-chip acknowledgement and
+firmware/display-proxy checks remain independent. Hosts that cannot
+prove a peer destination has retired refuse before the hold. Loss
+of proof during the hold or rollback retains the original framebuffer
+and tentative mappings.
+
+All 480 host transfer cases, 259 Q35 transfer cases, and 47 takeover
+cases in each environment passed. In four regression cases a compiled
+control without the peer checks failed. The new cases cover refusal
+before requesting the GPU hold, loss of peer proof after the five
+engine and L3 acknowledgements, and loss before rollback. The native
+diagnostic objects passed the 2 KiB frame check.
+
+The native peer-root test qualifies the new exclusion mapping for
+requests routed through the peer remapper. Intel VT-d's read/write
+drain does not guarantee completion at a peer destination, and the Air
+tests have no independent completion signal for that route. The
+Broadwell on-chip verification still needs a sustained hold and
+independent completion. There is no write-capable hardware trial at
+this checkpoint.
+[Intel VT-d specification, §6.5.4](https://cdrdv2-public.intel.com/774206/vt-directed-io-spec%20.pdf#page=124)
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep
