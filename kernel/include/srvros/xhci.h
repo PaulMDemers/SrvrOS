@@ -185,6 +185,8 @@ bool xhci_wifi_capture_stack5_paired(bool (*exercise)(void *,struct mt76_net5 *)
  * A returned success proves the desktop connection and its complete close. */
 bool xhci_wifi_capture_desktop5(void *context,bool (*begin)(void *),bool (*running)(void *));
 bool xhci_wifi_capture_desktop_reconnect5(void *context,bool (*begin)(void *),bool (*running)(void *));
+bool xhci_wifi_run_shared_desktop5(const uint8_t *,uint64_t,void *,bool (*begin)(void *),bool (*running)(void *));
+bool xhci_wifi_switch_hub_ready(void);
 bool xhci_wifi_capture_desktop_reattach5(void *context,bool (*begin)(void *),bool (*running)(void *));
 bool xhci_wifi_capture_desktop_replug5(void *context,bool (*begin)(void *),bool (*running)(void *),
                                       bool (*checkpoint)(void));

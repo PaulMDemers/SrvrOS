@@ -5,7 +5,7 @@
 #include <srvros/syscall_numbers.h>
 #define NET_DEVICE_FRAME_MAX 1514
 struct net_device_link { bool up, full_duplex, duplex_known;uint16_t speed_mbps; };
-/* Register before net_init. The selected provider is immutable for this boot.
+/* Register before net_init. Ordinary selection is immutable for this boot.
  * Callback context stays valid until net_device_retire reports drained. Names
  * and MAC metadata are copied; slots/selection remain boot-lifetime tombstones.
  * Hardware quiescence is a separate prerequisite before reclaiming DMA.
@@ -30,6 +30,11 @@ struct net_device_ops {
 };
 bool net_device_register(const struct net_device_ops *ops);
 bool net_device_select(void);
+/* Reserved for the bounded Wi-Fi stack. Ordinary registrations and outstanding
+ * callback references prevent a handoff. The stack must separately prove all
+ * IP state and workers are retired before calling select under IF0. */
+bool net_device_register_bounded_wifi(const struct net_device_ops *);
+bool net_device_select_bounded_wifi(const struct net_device_ops *,uint64_t epoch);
 /* Callback-free registry proof. Caller keeps IF0 through its use; even a
  * retired registration refuses, since its metadata belongs to the provider. */
 bool net_device_registry_empty(void);

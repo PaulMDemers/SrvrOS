@@ -48,6 +48,9 @@ const uint8_t *net_device_mac(void){return station;}
 bool net_device_link(struct net_device_link *out){*out=(struct net_device_link){.up=link_up};return true;}
 bool net_device_select(void){return true;}
 bool net_device_selected_is(const struct net_device_ops *p){return provider_match && p->context==provider.context && p->send==provider.send;}
+bool net_device_select_bounded_wifi(const struct net_device_ops *p,uint64_t epoch){
+    (void)p;(void)epoch;assert(0);return false;
+}
 const char *net_device_name(void){return "HOST-model";}
 bool net_device_rx_wake_ready(void){return false;}
 bool timer_delay_us(uint64_t n){(void)n;assert(!"no delay");return false;}

@@ -237,10 +237,78 @@ static void connection_tests(const struct net_device_ops *ops){
 }
 #ifndef BOUNDED_TEST_MAIN
 #define BOUNDED_TEST_MAIN main
+#define BOUNDED_ADAPTER_TEST
+#endif
+#ifdef BOUNDED_ADAPTER_TEST
+static unsigned spawned,second_sends;
+static bool ready_first(void){return true;}
+static bool ready_second(void){return false;}
+bool scheduler_spawn(const char *name,scheduler_thread_fn entry,void *arg) {
+    (void)name;(void)entry;(void)arg;
+    assert(0);
+    return false;
+}
+bool scheduler_spawn_io_service(const char *name,scheduler_thread_fn entry,void *arg,
+    scheduler_wait_condition_fn eligible) {
+    assert(!strcmp(name,"net-wifi") && entry==net_worker && !arg && eligible==normal_worker_io_ready);
+    spawned++;
+    return true;
+}
+static bool second_adapter_send(void *context,const uint8_t *frame,uint16_t bytes){
+    second_sends++;
+    return bounded_send(context,frame,bytes);
+}
+static void switch_adapters(const struct net_device_ops *ops){
+    pid_t child=fork();assert(child>=0);
+    if(!child){
+        test_ticks=100;test_us=1000000;
+        struct net_device_ops other=*ops;
+        other.name="second-peer";other.mac[5]=42;other.send=second_adapter_send;
+        assert(net_bounded_connection_enable_adapter_switching());
+        assert(net_device_register_bounded_wifi(ops));
+        const struct net_bounded_probe_io io={&caller_token,bounded_owned,bounded_ready};
+        for(unsigned round=0;round<3;round++){
+            bool second=round==1;
+            const struct net_device_ops *target=second?&other:ops;
+            if(second)assert(net_device_register_bounded_wifi(&other));
+            connection_peer_next();
+            memcpy(station,target->mac,6);
+            owner_epoch=round==2?2:1; /* Equal epochs across adapters are valid. */
+            bounded=&connection_objects[round];
+            uint64_t deadline=test_us+15000000;
+            assert(net_bounded_probe_init_connection(bounded,&io,target,owner_epoch,deadline));
+            assert(net_device_selected_is(target) && net_device_mac()[5]==target->mac[5] && !local_ip && !dhcp_configured);
+            struct net_bounded_probe refused_scope={0};
+            const struct net_device_ops *sibling=second?ops:&other;
+            assert(!net_bounded_probe_init_connection(&refused_scope,&io,sibling,99,deadline));
+            assert(net_dhcp_request_bounded(bounded)==0x0a00020f && discovers==1 && requests==1);
+            bool (*io_safe)(void)=second?ready_second:ready_first;
+            assert(net_bounded_connection_start_worker(bounded,io_safe) && spawned==1 &&
+                normal_worker_io_safe==io_safe && normal_worker_io_ready(NULL)==!second);
+            assert(net_bounded_connection_stop_worker(bounded) && !worker_started && !local_ip && !dhcp_configured);
+            assert(!net_bounded_probe_init_connection(&refused_scope,&io,target,owner_epoch,deadline));
+            if(round)assert(!net_bounded_connection_stop_worker(&connection_objects[round-1]));
+        }
+        assert(second_sends==2 && !net_bounded_connection_enable_adapter_switching());
+        assert(bounded_route_count==6);
+        for(unsigned i=0;i<6;i++){
+            assert(bounded_route_events[i].release==(i%2!=0));
+            assert(!strcmp(bounded_route_events[i].driver,i/2==1?other.name:ops->name));
+            assert(bounded_route_events[i].epoch==(i/2==2?2:1));
+        }
+        _exit(0);
+    }
+    int status;assert(waitpid(child,&status,0)==child && WIFEXITED(status) && !WEXITSTATUS(status));
+    puts("net-bounded adapter switch: PASS A to B to A, distinct MACs, DHCP, stale epochs, and one resident worker");
+}
 #endif
 int BOUNDED_TEST_MAIN(void){
  struct net_device_ops ops={.name="bounded-peer",.context=&caller_token,.priority=40,.send=bounded_send,.poll=bounded_peer_poll,.link=provider_link};
- memcpy(ops.mac,station,6);assert(net_device_register(&ops) && net_init_bounded_probe());
+ memcpy(ops.mac,station,6);
+#ifdef BOUNDED_ADAPTER_TEST
+ switch_adapters(&ops);
+#endif
+ assert(net_device_register(&ops) && net_init_bounded_probe());
  begin_bounded();assert(net_dhcp_request_bounded(bounded)==0x0a00020f && discovers==1 && requests==1);
  const struct net_dhcp_observation receipt=bounded->dhcp_observation;
  assert(receipt.version==1 && receipt.started && receipt.finished && receipt.success &&

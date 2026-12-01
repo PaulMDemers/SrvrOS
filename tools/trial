@@ -259,6 +259,24 @@ def observed_receipts(markers, data):
             for m in markers}
 
 
+def wifi_adapter_route_result(raw):
+    summaries = re.findall(rb"^wifi-adapter-route: total=(\d{1,20}) discarded=(\d{1,20})$", raw, re.M)
+    events = re.findall(rb"^wifi-adapter-route: seq=(\d{1,20}) action=(bind|release) "
+                        rb"driver=([a-z0-9-]{1,31}) epoch=(\d{1,20})$", raw, re.M)
+    expected = (b"mt76-ccmp", b"rtl8188cu-ccmp", b"rtl8822bu-ccmp", b"mt76-ccmp")
+    paired = len(events) == len(expected) * 2
+    if paired:
+        for index, driver in enumerate(expected):
+            bind, release = events[2 * index:2 * index + 2]
+            paired &= (int(bind[0]) == 2 * index + 1 and int(release[0]) == 2 * index + 2
+                       and bind[1] == b"bind" and release[1] == b"release"
+                       and bind[2] == release[2] == driver and bind[3] == release[3] and int(bind[3]) > 0)
+        paired &= int(events[-1][3]) > int(events[0][3])
+    finished = raw.splitlines().count(b"wifi-adapter-trial: complete=1 desktop_status=0") == 1
+    return {"verified": summaries == [(b"8", b"0")] and bool(paired) and finished,
+            "event_count": len(events), "desktop_completed": finished}
+
+
 def collect(run_dir, archive):
     run = record(directory(run_dir) / "run.json")
     release = run["release"]
@@ -294,6 +312,9 @@ def collect(run_dir, archive):
     report["snapshots"] = snapshot_fingerprints(data)
     report["observed_receipts"] = observed_receipts(run.get("expected_receipts", []), data)
     report["exit_snapshot"] = exit_snapshot(data)
+    if b"srvros.capture=wifi-adapter-switch" in data["boot.log"].split():
+        report["wifi_adapter_routes"] = wifi_adapter_route_result(
+            data.get("exit.log", b"") if report["exit_snapshot"].startswith("verified") else b"")
     if b"srvros.capture=wifi-rtl8822bu-desktop" in data["boot.log"].split():
         from rtl8822bu_station_cut import desktop_receive_retirement
         report["netgear_receive_retirement"] = (desktop_receive_retirement(data)
@@ -310,7 +331,9 @@ def collect(run_dir, archive):
     }
     if archive:
         report["previously_reported"] = reported_checks(run_dir, run, volume, session)
-    return report, data, report["exit_snapshot"].startswith("verified") and all(report["observed_receipts"].values())
+    routes_verified = report.get("wifi_adapter_routes", {}).get("verified", True)
+    return report, data, (report["exit_snapshot"].startswith("verified") and routes_verified and
+                          all(report["observed_receipts"].values()))
 
 
 def save(report, data):

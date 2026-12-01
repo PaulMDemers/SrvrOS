@@ -1388,7 +1388,13 @@ bool xhci_rtl8188cu_run_desktop(const uint8_t *image,uint64_t image_size,
     rtl_desktop.running=running;
     bool passed=rtl_cu_capture_station(image,image_size,profile,profile_size,credential,credential_size,true);
     if(!rtl_passive.owner && !xhci.command_failed && !strict_control.device)rtl_desktop.return_safe=true;
-    if(rtl_desktop.return_safe)rtl_cu_desktop_gate_end();
+    if(rtl_desktop.return_safe){
+        uint64_t flags=event_irq_save();
+        (void)wifi_service_release(rtl_desktop.owner,&rtl_desktop);
+        rtl_desktop.owner=0;
+        event_irq_restore(flags);
+        rtl_cu_desktop_gate_end();
+    }
     console_printf("rtl8188cu-desktop-final: connections=%u disconnects=%u return_safe=%u complete=%u\n",
         (uint64_t)rtl_desktop.connected,(uint64_t)rtl_desktop.disconnected,
         (uint64_t)rtl_desktop.return_safe,(uint64_t)(passed && rtl_desktop.return_safe));

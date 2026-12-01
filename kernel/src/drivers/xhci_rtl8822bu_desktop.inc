@@ -129,7 +129,9 @@ static bool bu_desktop_request_settled(void *context,uint64_t epoch) {
 static bool bu_desktop_network_start(struct bu_upload *up,struct bu_rx *rx) {
     bu_ip_prepare(up,rx,true);
     if(!bu_desktop.registered) {
-        if(!net_device_registry_empty() || !net_device_register(&bu_ip.ops))return false;
+        bool registered=net_bounded_connection_adapter_switching()?net_device_register_bounded_wifi(&bu_ip.ops):
+            net_device_registry_empty() && net_device_register(&bu_ip.ops);
+        if(!registered)return false;
         bu_desktop.registered=true;
     }
     bu_ip.live=bu_ip.accepting=true;
@@ -380,15 +382,13 @@ static const char *bu_desktop_window(struct bu_upload *up,struct bu_rx *rx) {
     }
     if(!bu_desktop.gate && !bu_desktop_gate_wait())bu_desktop.unsafe=true;
     flags=event_irq_save();
-    if(!bu_desktop.park_for_replug) {
-        wifi_service_remove(bu_desktop.owner);
-        bu_desktop.owner=0;
-    }
+    if(!bu_desktop.park_for_replug)wifi_service_remove(bu_desktop.owner);
     if(!bu_desktop.unsafe && !bu_desktop.park_for_replug && !bu_desktop_retire_provider())
         bu_desktop.unsafe=true;
     event_irq_restore(flags);
+    unsigned required=net_bounded_connection_adapter_switching()?1:2;
     return passed && !bu_desktop.unsafe &&
-        (bu_desktop.park_for_replug || (bu_desktop.connected>=2 && bu_desktop.disconnected>=2))?
+        (bu_desktop.park_for_replug || (bu_desktop.connected>=required && bu_desktop.disconnected>=required))?
         NULL:"desktop-incomplete";
 }
 

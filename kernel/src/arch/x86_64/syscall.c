@@ -3347,6 +3347,14 @@ static int64_t syscall_net_list(uint64_t index, struct srv_net_info *info) {
 
 /* Cache and queued operations only. The native owner runs RF/USB and IP. */
 static int64_t syscall_wifi(uint64_t op,uint64_t owner,void *user) {
+    if(op==SRV_WIFI_ADAPTER_LIST) {
+        struct srv_wifi_adapter_list list;
+        if(owner || !abi_user_struct_size(user,sizeof list,SRV_WIFI_VERSION))return SRV_WIFI_INVALID;
+        uint64_t flags=irq_save();
+        int result=wifi_service_adapter_list(&list);
+        irq_restore(flags);
+        return copy_abi_struct_to_user(user,&list,sizeof list,SRV_WIFI_VERSION)?result:SRV_WIFI_INVALID;
+    }
     if(op==SRV_WIFI_SELECT || op==SRV_WIFI_CONNECT || op==SRV_WIFI_DISCONNECT) {
         struct srv_wifi_select request;
         if(owner || !copy_from_user(&request,user,sizeof request))return SRV_WIFI_INVALID;

@@ -8,6 +8,7 @@ from pathlib import Path
 from wifi_firmware_audit import inspect, MAX_BYTES
 
 LICENSE_SHA256 = 'a90d3f66704d85889945fec5525ea77622549da83aced1aac99828383f8f1805'
+MEDIA_TEK_MEMBERS = ('LICENCE.mediatek', 'mt7610e.bin')
 
 
 def package(image, license_path, output):
@@ -65,11 +66,12 @@ def add_to_initramfs(directory, archive):
             tar.addfile(info,io.BytesIO(content))
 
 
-def verify_initramfs(archive):
+def verify_initramfs(archive, *, other_firmware=()):
     import tarfile
     with tarfile.open(archive, 'r:') as tar:
         members=[m for m in tar.getmembers() if m.name.lstrip('./').split('/')[0]=='firmware']
-        if sorted(m.name for m in members)!=['firmware/LICENCE.mediatek','firmware/mt7610e.bin'] or any(not m.isfile() for m in members):
+        expected=sorted('firmware/'+name for name in (*MEDIA_TEK_MEMBERS,*other_firmware))
+        if sorted(m.name for m in members)!=expected or any(not m.isfile() for m in members):
             raise ValueError('unexpected or duplicate firmware tar entries')
         for m in members:
             if m.size>MAX_BYTES:raise ValueError('oversized packaged firmware entry')

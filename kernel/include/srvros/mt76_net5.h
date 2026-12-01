@@ -43,6 +43,8 @@ struct mt76_net5 {
  uint64_t enqueued,submitted,completed,dropped,received,faults;
 };
 bool mt76_net5_init(struct mt76_net5 *,const uint8_t station[6]);
+bool mt76_net5_init_with_registry(struct mt76_net5 *,const uint8_t station[6],
+    bool (*register_provider)(const struct net_device_ops *));
 /* New epoch strictly exceeds every previously attached epoch. Call only after
  * local secured-port/key activation and native lifetime admission. No new
  * provider registration/selection or key copy occurs on attach/reconnect. */

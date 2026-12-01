@@ -210,11 +210,11 @@ static bool rtl_cu_desktop_window(struct xhci_device *d,struct xhci_device *hub,
     if(!rtl_desktop.gate && !rtl_cu_desktop_gate_wait())rtl_desktop.unsafe=true;
     flags=event_irq_save();
     wifi_service_remove(rtl_desktop.owner);
-    rtl_desktop.owner=0;
     if(rtl_ip.registered && !rtl_desktop.worker && !rtl_ip.live) {
         rtl_ip.retired=net_device_retire(&rtl_ip.ops);
         if(!rtl_ip.retired)rtl_desktop.unsafe=true;
     }
     event_irq_restore(flags);
-    return verified && rtl_desktop.connected==2 && rtl_desktop.disconnected==2;
+    unsigned required=net_bounded_connection_adapter_switching()?1:2;
+    return verified && rtl_desktop.connected>=required && rtl_desktop.disconnected==rtl_desktop.connected;
 }

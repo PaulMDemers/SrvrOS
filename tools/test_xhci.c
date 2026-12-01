@@ -327,6 +327,8 @@ static bool rtl_test_retire(const struct net_device_ops *);
 static void rtl_test_ethernet(const uint8_t *,uint16_t);
 #else
 /* Legacy controller-only tests never open the protected IP profile. */
+__attribute__((weak)) bool net_bounded_connection_adapter_switching(void) { return false; }
+__attribute__((weak)) bool net_device_register_bounded_wifi(const struct net_device_ops *ops) { (void)ops;abort(); }
 __attribute__((weak)) bool net_device_registry_empty(void) { abort(); }
 __attribute__((weak)) bool net_init_bounded_probe(void) { abort(); }
 __attribute__((weak)) bool net_bounded_probe_init(struct net_bounded_probe *p,const struct net_bounded_probe_io *io,
@@ -7303,6 +7305,17 @@ static void test_wifi_hub_path(void) {
     service_hub_changes();
     struct xhci_trb event;assert(poll_event(&event));dispatch_transfer_event(&event);
     assert(wifi_scan_service_present(wifi) && !wifi_hub_path_present(sibling));
+    hub->vendor_id=0x05e3;hub->product_id=0x0608;
+    sibling->hub_port_status=0x503;sibling->rtl8822bu_identified=true;
+    struct xhci_device *realtek=&xhci.devices[3];
+    *realtek=(struct xhci_device){.present=true,.addressed=true,.slot_id=4,.port_id=1,.speed=3,
+        .parent_slot_id=1,.hub_port_id=1,.route_string=1,.hub_port_status=0x503,.rtl8188cu_identified=true};
+    assert(xhci_wifi_switch_hub_ready());
+    realtek->hub_port_status|=1u<<16;assert(!xhci_wifi_switch_hub_ready());realtek->hub_port_status=0x503;
+    sibling->rtl8822bu_identified=false;assert(!xhci_wifi_switch_hub_ready());sibling->rtl8822bu_identified=true;
+    sibling->hub_port_id=3;assert(!xhci_wifi_switch_hub_ready());sibling->hub_port_id=4;
+    *realtek=(struct xhci_device){0};
+    sibling->hub_port_status=0;sibling->rtl8822bu_identified=false;
     wifi_desktop5.device=wifi;assert(wifi_desktop5_present(&wifi_desktop5));
     wifi->route_string=4;assert(!wifi_scan_service_present(wifi));wifi->route_string=2;
     hub->ep0_quarantined=true;assert(!wifi_desktop5_present(&wifi_desktop5));hub->ep0_quarantined=false;

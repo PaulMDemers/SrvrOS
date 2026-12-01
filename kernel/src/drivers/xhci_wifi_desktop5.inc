@@ -12,7 +12,7 @@ static struct {
  struct scheduler_wait_queue wait;
  uint64_t epochs[2],tokens[2];
  unsigned connections,disconnects;
- bool requested,reconnect,replug,gate,started,connected,return_safe;
+ bool requested,reconnect,replug,shared,gate,started,connected,return_safe;
  bool data_verified[2],driver_bound;
  bool active_remove,endurance_passed,removed;
 } wifi_desktop5;
@@ -249,8 +249,8 @@ static bool wifi_desktop5_window(void){
  wifi_desktop5.driver_bound=wifi_desktop5.owner!=0;
  event_irq_restore(flags);
  if(!wifi_desktop5.owner)return false;
- if(wifi_radio5_bank)wifi_desktop5_gate_end();
- else wifi_desktop5.started=wifi_desktop5.begin(wifi_desktop5.context);
+ if(wifi_radio5_bank || wifi_desktop5.shared)wifi_desktop5_gate_end();
+ if(!wifi_radio5_bank)wifi_desktop5.started=wifi_desktop5.begin(wifi_desktop5.context);
  if(!wifi_desktop5.started)return false;
  while(wifi_desktop5.running(wifi_desktop5.context) && wifi_desktop5_present(&wifi_desktop5)){
   if(!wifi_desktop5.connect.serial)(void)wifi_desktop5_take(&wifi_desktop5.connect);
@@ -350,6 +350,8 @@ static bool wifi_desktop5_run(void *context,bool (*begin)(void *),bool (*running
  if(wifi_desktop5.disconnect.serial)
   (void)wifi_service_finish(wifi_desktop5.owner,&wifi_desktop5,&wifi_desktop5.disconnect,good);
  wifi_service_seal_connection(wifi_desktop5.owner,&wifi_desktop5,good);
+ if(wifi_desktop5.return_safe)
+  (void)wifi_service_release(wifi_desktop5.owner,&wifi_desktop5);
  wifi_desktop5.driver_bound=false;
  event_irq_restore(flags);
  console_printf("wifi-desktop5-final: started=%u connected=%u requested_disconnect=%u retired=%u return_safe=%u\n",
@@ -381,6 +383,24 @@ bool xhci_wifi_capture_desktop5(void *context,bool (*begin)(void *),bool (*runni
 }
 bool xhci_wifi_capture_desktop_reconnect5(void *context,bool (*begin)(void *),bool (*running)(void *)){
  return wifi_desktop5_capture(context,begin,running,true,false,false);
+}
+
+bool xhci_wifi_run_shared_desktop5(const uint8_t *image,uint64_t size,
+    void *context,bool (*begin)(void *),bool (*running)(void *)){
+ if(!image || !size || !context || !begin || !running || wifi_desktop5.requested ||
+    !net_bounded_connection_adapter_switching())return false;
+ for(unsigned attempt=0;attempt<200 && !wifi_desktop5.gate;attempt++){
+  if(!wifi_desktop5_gate_begin())wifi_desktop5_turn();
+ }
+ if(!wifi_desktop5.gate){
+  wifi_desktop5.return_safe=true;
+  return false;
+ }
+ wifi_desktop5.shared=true;
+ if(!xhci_wifi_capture_firmware(image,size) || !xhci_wifi_cal5_cleanup_enable() ||
+    !xhci_wifi_cal5_prime_enable() || !xhci_wifi_cal5_survey_enable() || !xhci_wifi_join5_radio_enable())
+  return false;
+ return xhci_wifi_capture_desktop_reconnect5(context,begin,running);
 }
 
 static bool wifi_desktop5_wait_replacement(struct wifi_root_reattach *trial,void *context,

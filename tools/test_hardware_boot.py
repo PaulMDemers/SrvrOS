@@ -15,6 +15,27 @@ import hardware_boot as boot
 
 
 class InstallTests(unittest.TestCase):
+    def test_wifi_adapter_switch_has_one_journaled_recipe(self):
+        release = "0123456789abcdef"
+        version = "ram-usb-wifi-adapter-switch-v1-laptop-probe-12345678"
+        config = boot.limine_config(release, version + "-auto-return")
+        tokens = next(line.strip().split()[1:] for line in config.splitlines()
+                      if line.strip().startswith("cmdline:"))
+        self.assertEqual(tokens, ["srvros.storage=ram", "srvros.workspace-volume=12345678",
+            f"srvros.desktop-release={release}", "srvros.capture=wifi-adapter-switch",
+            "srvros.startup-journal=1", "srvros.capture-failure=reboot"])
+        with self.assertRaisesRegex(ValueError, "automatic return"):
+            boot.limine_config(release, version)
+        with self.assertRaisesRegex(ValueError, "all three stations"):
+            boot.stage(wifi_adapter_switch=True, laptop_probe_volume="12345678")
+        options = dict(laptop_probe_volume="12345678", startup_journal=Path("journal"),
+            wifi_firmware_package=Path("edimax"), wifi_wpa5_pmk=Path("edimax-key"),
+            rtl8188cu_firmware=Path("realtek"), rtl8188cu_passive=Path("realtek-phy"),
+            rtl8188cu_wpa2=Path("realtek-key"), rtl8822bu_firmware=Path("netgear"),
+            rtl8822bu_phy=Path("netgear-phy"), rtl8822bu_wpa2=Path("netgear-key"))
+        with self.assertRaisesRegex(ValueError, "isolated automatic profile"):
+            boot.stage(wifi_adapter_switch=True, rtl8822bu_auto=True, **options)
+
     def test_realtek_ip_profile_has_distinct_auto_return_recipe(self):
         release = "0123456789abcdef"
         version = "ram-usb-rtl8188cu-v5-laptop-probe-12345678-auto-return"

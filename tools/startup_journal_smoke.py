@@ -51,7 +51,8 @@ def run(args):
     refusal_reason = 8 if args.mode == 'dirty-state' else 6
     source = boot.STAGE / args.release
     manifest = boot.verify(source)
-    assert manifest['config_version'].startswith(('ram-usb-rtl8822bu-v1-','ram-usb-rtl8822bu-v2-','ram-usb-rtl8822bu-v3-','ram-usb-rtl8822bu-v4-','ram-usb-rtl8822bu-v5-','ram-usb-rtl8822bu-v6-','ram-usb-rtl8822bu-v7-','ram-usb-rtl8822bu-v8-','ram-usb-rtl8822bu-v9-','ram-usb-rtl8822bu-v10-','ram-usb-rtl8188cu-v1-','ram-usb-rtl8188cu-v2-','ram-usb-rtl8188cu-v3-','ram-usb-rtl8188cu-v4-','ram-usb-rtl8188cu-v5-','ram-usb-rtl8188cu-v6-','ram-usb-wifi-fw-v141-','ram-usb-wifi-fw-v142-','ram-usb-wifi-fw-v143-','ram-usb-wifi-fw-v147-','ram-usb-wifi-fw-v148-','ram-usb-wifi-fw-v149-','ram-usb-wifi-fw-v144-','ram-usb-wifi-fw-v145-','ram-usb-wifi-fw-v146-','ram-usb-wifi-fw-v151-','ram-usb-wifi-fw-v152-','ram-usb-wifi-fw-v153-','ram-usb-wifi-fw-v154-','ram-usb-wifi-fw-v155-','ram-usb-wifi-fw-v156-'))
+    assert manifest['config_version'].startswith(('ram-usb-wifi-adapter-switch-v1-','ram-usb-rtl8822bu-v1-','ram-usb-rtl8822bu-v2-','ram-usb-rtl8822bu-v3-','ram-usb-rtl8822bu-v4-','ram-usb-rtl8822bu-v5-','ram-usb-rtl8822bu-v6-','ram-usb-rtl8822bu-v7-','ram-usb-rtl8822bu-v8-','ram-usb-rtl8822bu-v9-','ram-usb-rtl8822bu-v10-','ram-usb-rtl8188cu-v1-','ram-usb-rtl8188cu-v2-','ram-usb-rtl8188cu-v3-','ram-usb-rtl8188cu-v4-','ram-usb-rtl8188cu-v5-','ram-usb-rtl8188cu-v6-','ram-usb-wifi-fw-v141-','ram-usb-wifi-fw-v142-','ram-usb-wifi-fw-v143-','ram-usb-wifi-fw-v147-','ram-usb-wifi-fw-v148-','ram-usb-wifi-fw-v149-','ram-usb-wifi-fw-v144-','ram-usb-wifi-fw-v145-','ram-usb-wifi-fw-v146-','ram-usb-wifi-fw-v151-','ram-usb-wifi-fw-v152-','ram-usb-wifi-fw-v153-','ram-usb-wifi-fw-v154-','ram-usb-wifi-fw-v155-','ram-usb-wifi-fw-v156-'))
+    wifi_adapter_switch = manifest['config_version'].startswith("ram-usb-wifi-adapter-switch-v1-")
     rtl8822bu = manifest['config_version'].startswith("ram-usb-rtl8822bu-")
     rtl8188cu = manifest['config_version'].startswith(("ram-usb-rtl8188cu-v1-","ram-usb-rtl8188cu-v2-","ram-usb-rtl8188cu-v3-","ram-usb-rtl8188cu-v4-","ram-usb-rtl8188cu-v5-","ram-usb-rtl8188cu-v6-"))
     desktop_owner = manifest['config_version'].startswith(('ram-usb-wifi-fw-v151-','ram-usb-wifi-fw-v152-','ram-usb-wifi-fw-v153-','ram-usb-wifi-fw-v154-','ram-usb-wifi-fw-v155-','ram-usb-wifi-fw-v156-'))
@@ -135,7 +136,7 @@ def run(args):
             process = subprocess.Popen(command, stdout=errors, stderr=errors)
             try:
                 marker = ('neither persistent destination admitted' if args.mode == 'both-refused' else
-                          'laptop-capture: returning to Ubuntu' if full_reconnect or early_compare or desktop_owner or rtl8188cu or rtl8822bu else 'Startup diagnostic complete.')
+                          'laptop-capture: returning to Ubuntu' if full_reconnect or early_compare or desktop_owner or rtl8188cu or rtl8822bu or wifi_adapter_switch else 'Startup diagnostic complete.')
                 text = wait_for(serial, lambda s: marker in s, process, 100)
                 if args.mode == 'both-refused':
                     assert process.poll() is None
@@ -166,6 +167,9 @@ def run(args):
             assert 'REFUSED insufficient file/directory slots' in text
         elif not refusal:
             assert not any(parsed[x] for x in ('workspace_ready','logger_started','saved','unmounted'))
+        if wifi_adapter_switch and args.mode != 'both-refused':
+            from hardware_boot_smoke import verify_adapter_switch_absent
+            verify_adapter_switch_absent(text)
         if (full_reconnect or early_compare) and args.mode != 'both-refused':
             from hardware_boot_smoke import verify_reconnect5_absent_radio,verify_http_reconnect5_absent_radio,verify_early5_absent_radio
             if early_compare:verify_early5_absent_radio(text,require_logger_parked=args.mode in ('present','journal-refused','dirty-state'))

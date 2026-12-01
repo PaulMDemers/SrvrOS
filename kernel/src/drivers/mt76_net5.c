@@ -62,13 +62,17 @@ static bool owned(struct mt76_net5 *s){
  if(s->epoch!=epoch){fault(s);return false;}
  if(!ok){fault(s);return false;}return true;
 }
-bool mt76_net5_init(struct mt76_net5 *s,const uint8_t station[6]){
- if(!s || !station || overlaps(s,sizeof *s,station,6) || !zero(s,sizeof *s) || (station[0]&1) || zero(station,6))return false;
+bool mt76_net5_init_with_registry(struct mt76_net5 *s,const uint8_t station[6],
+    bool (*register_provider)(const struct net_device_ops *)){
+ if(!register_provider || !s || !station || overlaps(s,sizeof *s,station,6) || !zero(s,sizeof *s) || (station[0]&1) || zero(station,6))return false;
  uint64_t f=lock();
  struct net_device_ops ops={.name="mt76-ccmp",.context=s,.priority=40,.send=send,.poll=poll,.link=link};copy(ops.mac,station,6);
- bool ok=net_device_register(&ops);
+ bool ok=register_provider(&ops);
  if(ok){s->ops=ops;s->identity=(uintptr_t)s;s->state=MT76_NET5_DOWN;}
  unlock(f);return ok;
+}
+bool mt76_net5_init(struct mt76_net5 *s,const uint8_t station[6]){
+ return mt76_net5_init_with_registry(s,station,net_device_register);
 }
 bool mt76_net5_attach(struct mt76_net5 *s,uint64_t epoch,const struct mt76_net5_io *io){
  if(!valid(s) || !io || !io->context || !io->owned || !io->submit || !io->service || !io->receive || !io->retired ||

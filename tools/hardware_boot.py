@@ -438,7 +438,7 @@ AIR61_SSD_RE = re.compile(r"ram-usb-v[1-5]-air61-ssd-([0-9a-f]{8})")
 AIR61_WORK_RE = re.compile(r"ram-usb-v1-air61-work-([0-9a-f]{8})-([0-9a-f]{128})")
 EMPTY_INITRAMFS = bytes(1024)
 WORKSPACE_RE = re.compile(r"ram-usb-v7-workspace-([0-9a-f]{8})")
-LAPTOP_PROBE_RE = re.compile(r"ram-usb-(?:wifi-fw-v(?:[1-9]|10|11|12|13|14|15|16|17|18|19|20|21|22|23|24|25|26|27|28|29|30|31|32|33|34|35|36|37|38|39|40|41|42|43|44|45|46|47|48|49|50|51|52|53|54|55|56|57|58|59|60|61|62|63|64|65|66|67|68|69|70|71|72|73|74|75|76|77|78|79|80|81|82|83|84|85|86|87|88|89|90|91|92|93|94|95|96|97|98|99|100|101|102|103|104|105|106|107|108|109|110|111|112|113|114|115|116|117|118|119|120|121|122|123|124|125|126|127|128|129|130|131|132|133|134|135|136|137|138|139|140|141|142|143|144|145|146|147|148|149|150|151|152|153|154|155|156)|wifi-cal-v1|rtl8188cu-v[123456]|rtl8822bu-v(?:[123456789]|10)|v(?:1-audio-listen|1-hfw|2-hfw|3-hfw|4-hfw|5-hfw|6-hfw|7-hfw|8-hfw|1-hsw|2-hsw|3-hsw|1-ap-owner|1-ap-c3|1-ap-package|1-ap-platform|1-posix|1-storage-only|2-storage-only|3-storage-only|1-storage-wait|1-mwait|1-mwait-c3|19|23|24|25|26|27|28|31|32|33|34|35|36|38|39|40|41|42|43|44|45|46|47|48|49|51|52|60|61|62|63|64|65|66|67|68|69))-laptop-probe-([0-9a-f]{8})(-auto-return)?")
+LAPTOP_PROBE_RE = re.compile(r"ram-usb-(?:wifi-fw-v(?:[1-9]|10|11|12|13|14|15|16|17|18|19|20|21|22|23|24|25|26|27|28|29|30|31|32|33|34|35|36|37|38|39|40|41|42|43|44|45|46|47|48|49|50|51|52|53|54|55|56|57|58|59|60|61|62|63|64|65|66|67|68|69|70|71|72|73|74|75|76|77|78|79|80|81|82|83|84|85|86|87|88|89|90|91|92|93|94|95|96|97|98|99|100|101|102|103|104|105|106|107|108|109|110|111|112|113|114|115|116|117|118|119|120|121|122|123|124|125|126|127|128|129|130|131|132|133|134|135|136|137|138|139|140|141|142|143|144|145|146|147|148|149|150|151|152|153|154|155|156)|wifi-cal-v1|wifi-adapter-switch-v1|rtl8188cu-v[123456]|rtl8822bu-v(?:[123456789]|10)|v(?:1-audio-listen|1-hfw|2-hfw|3-hfw|4-hfw|5-hfw|6-hfw|7-hfw|8-hfw|1-hsw|2-hsw|3-hsw|1-ap-owner|1-ap-c3|1-ap-package|1-ap-platform|1-posix|1-storage-only|2-storage-only|3-storage-only|1-storage-wait|1-mwait|1-mwait-c3|19|23|24|25|26|27|28|31|32|33|34|35|36|38|39|40|41|42|43|44|45|46|47|48|49|51|52|60|61|62|63|64|65|66|67|68|69))-laptop-probe-([0-9a-f]{8})(-auto-return)?")
 
 DESKTOP_RE = re.compile(r"ram-usb-v(?:17|18|20|21|22|29|30|31|36|37|53|54|55|56|57|58|59|70|71|72|73|74|75|76|77|78|79|80|81|82|1-retina|1-retina-shot|1-sound|1-capture-write-air61|1-capture-write-air72)-desktop-([0-9a-f]{8})")
 TRACKPAD_RE = re.compile(r"ram-usb-v(?:10|11|12|13|14|15|16|50)-trackpad-([0-9a-f]{8})-([0-9a-f]{16})")
@@ -800,6 +800,12 @@ def limine_config(release, version=CONFIG_VERSION, *, legacy_wifi_calibration=Fa
             if version.startswith("ram-usb-rtl8188cu-v6-"):
                 cmdline += "-desktop"
             cmdline += " srvros.startup-journal=1"
+        if version.startswith("ram-usb-wifi-adapter-switch-v1-"):
+            if not probe[2]:
+                raise ValueError("Wi-Fi adapter switching requires automatic return")
+            cmdline = (f"srvros.storage=ram srvros.workspace-volume={probe[1]} "
+                       f"srvros.desktop-release={release} srvros.capture=wifi-adapter-switch "
+                       "srvros.startup-journal=1")
         if version.startswith("ram-usb-v39-"):
             cmdline = (f"srvros.storage=ram srvros.workspace-volume={probe[1]} "
                        f"srvros.desktop-release={release} srvros.capture=wifi srvros.usb-wifi=probe")
@@ -1281,6 +1287,25 @@ def verify(directory, expected_release=None):
     if version.startswith(("ram-usb-wifi-fw-v141-","ram-usb-wifi-fw-v142-","ram-usb-wifi-fw-v143-","ram-usb-wifi-fw-v147-","ram-usb-wifi-fw-v148-","ram-usb-wifi-fw-v149-","ram-usb-wifi-fw-v144-","ram-usb-wifi-fw-v145-","ram-usb-wifi-fw-v146-","ram-usb-wifi-fw-v151-","ram-usb-wifi-fw-v152-","ram-usb-wifi-fw-v153-","ram-usb-wifi-fw-v154-","ram-usb-wifi-fw-v155-","ram-usb-wifi-fw-v156-")):
         from startup_journal import verify_initramfs as verify_startup_journal
         verify_startup_journal(directory / "initramfs.tar")
+    if version.startswith("ram-usb-wifi-adapter-switch-v1-"):
+        archive = directory / "initramfs.tar"
+        from startup_journal import verify_initramfs as verify_journal
+        from wifi_firmware_package import MEDIA_TEK_MEMBERS, verify_initramfs as verify_edimax
+        from wifi_wpa5_credentials import verify_initramfs as verify_edimax_pmk
+        from rtl8188cu_firmware import FILES as REALTEK_FIRMWARE, verify_initramfs as verify_realtek_firmware
+        from rtl8188cu_passive import verify_initramfs as verify_realtek_phy
+        from rtl8822bu_firmware import FILES as NETGEAR_FIRMWARE
+        from rtl8822bu_phy import verify_initramfs as verify_netgear_phy
+        from rtl8188cu_credentials import verify_initramfs as verify_station
+        verify_journal(archive)
+        realtek_members = REALTEK_FIRMWARE | NETGEAR_FIRMWARE
+        verify_edimax(archive, other_firmware=realtek_members)
+        verify_edimax_pmk(archive, True)
+        verify_realtek_firmware(archive, files=realtek_members, other_firmware=MEDIA_TEK_MEMBERS)
+        verify_realtek_phy(archive)
+        verify_netgear_phy(archive)
+        verify_station(archive, True)
+        verify_station(archive, True, netgear=True, preserve_ip=True)
     if version.startswith(("ram-usb-rtl8822bu-", "ram-usb-rtl8188cu-")):
         from startup_journal import verify_initramfs as verify_startup_journal
         verify_startup_journal(directory / "initramfs.tar")
@@ -1307,7 +1332,7 @@ def verify(directory, expected_release=None):
     return manifest
 
 
-def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=None, repeat=1, trackpad_run=None, pointer=False, gestures=False, desktop_io=False, desktop_volume=None, laptop_probe_volume=None, idle_capture=False, aml_capture=False, desktop_idle_capture=False, power_telemetry=False, battery_capture=False, battery_transitions=False, battery_service=False, hold_on_failure=False, battery_usb_read=False, battery_usb_write=False, battery_filesystem=False, keyboard_capture=False, cpu_load_capture=False, desktop_scale=1, desktop_brightness=False, desktop_audio=False, desktop_sensors=False, desktop_network=False, battery_desktop=False, battery_text=False, battery_load=False, battery_app_files=False, battery_controls=False, battery_query=False, battery_smbus=False, battery_smbus_files=False, battery_home=False, battery_home_session=False, wifi_capture=False, wifi_calibration=False, wifi_firmware_package=None, wifi_mac_startup=False, wifi_mcu_probe=False, wifi_radio_reset=False, wifi_write_probe=False, wifi_pair_probe=False, wifi_timing_probe=False, wifi_mac_basics=False, wifi_mac_format=False, wifi_bbp_ready=False, wifi_bbp_core=False, wifi_bbp_front=False, wifi_bbp_agc=False, wifi_bbp_batch=False, wifi_compact=False, wifi_agc_more=False, wifi_agc_next=False, wifi_agc_tail=False, wifi_rxc_start=False, wifi_rxc_tail=False, wifi_txbe_start=False, wifi_txbe_next=False, wifi_txbe_observe=False, wifi_txbe_first=False, wifi_txbe_second=False, wifi_txbe_access=False, wifi_txbe_direct=False, wifi_clock=False, wifi_clock_direct=False, wifi_clock_pair=False, wifi_bbp_table=False, wifi_mac_snapshot=False, wifi_mac_raw=False, wifi_mac_route=False, wifi_mac_policy=False, wifi_mac_policy_observe=False, wifi_mac_policy_validate=False, wifi_mac_protect=False, wifi_mac_contention=False, wifi_mac_txsw=False, wifi_mac_beacon=False, wifi_mac_vht=False, wifi_mac_buffer=False, wifi_mac_fce_observe=False, wifi_mac_fce_validate=False, wifi_mac_ampdu=False, wifi_bbp_after_mac=False, wifi_bbp_switch=False, wifi_dcoc=False, wifi_skey=False, wifi_wcid=False, wifi_mac_tail=False, wifi_mac_fixed=False, wifi_efuse_map=False, wifi_mac_address=False, wifi_mac_address_validate=False, wifi_mac_board=False, wifi_ant_snapshot=False, wifi_ant_init=False, wifi_rf_probe=False, wifi_rf_central=False, wifi_rf_six=False, wifi_rf_csr=False, wifi_rf_write=False, wifi_rf_state=False, wifi_rf_table=False, wifi_rf_bank5=False, wifi_rf_bank6=False, wifi_rf_vga=False, wifi_rf_g20=False, wifi_rf_trim=False, wifi_rf_cal=False, wifi_rf_wait=False, wifi_path=False, wifi_channel_state=False, wifi_channel_observe=False, wifi_vco_ready=False, wifi_usb_cycle=False, wifi_bw_observe=False, wifi_bbp20=False, wifi_channel_probe=False, wifi_band2g=False, wifi_synth1=False, wifi_post=False, wifi_gain=False, wifi_channel_bbp=False, wifi_post_vco=False, wifi_agc_state=False, wifi_rx_lifecycle=False, wifi_mac_cycle=False, wifi_cal_probe=False, wifi_poweron=False, wifi_passive=False, wifi_window=False, wifi_window_long=False, wifi_discovery=False, wifi_channel_preview=False, wifi_channel_tune=False, wifi_channel_receive=False, wifi_scan=False, wifi_scan_retry=False, wifi_scan_batch=False, wifi_desktop_trial=False, wifi_log_isolation=False, wifi_desktop_input=False, wifi_desktop_empty=False, wifi_channel_diagnosis=False, battery_home_desktop=False, battery_home_transitions=False, battery_home_work=False, tap_typing=False, desktop_basic=False, desktop_battery=False, desktop_services=False, desktop_device_checks=False, battery_preflight=False, battery_air61=False, storage_wait_capture=False, desktop_reopen_test=False, posix_capture=False, desktop_capacity_test=False, desktop_lifecycle_trial=False, desktop_audio_io_test=False, desktop_audio_io_attended=False, desktop_navigation_trial=False, desktop_power_test=False, mwait_wakeup_test=False, mwait_deep_test=False, ap_ownership_test=False, ap_coordinated_c3=False, ap_package_audit=False, ap_platform_audit=False, wifi_5ghz_prereq=False, wifi_5ghz_band=False, wifi_5ghz_channel=False, wifi_a20_inventory=False, wifi_a20_cycle=False, wifi_frontend=False, wifi_pa5_cycle=False, wifi_bbp5_cycle=False, wifi_held_channel=False, wifi_trim5_channel=False, haswell_backing_capture=False, wifi_dac5=False, wifi_vco5=False, haswell_tilectl=False, wifi_channel_vco5=False, wifi_cal5=False, wifi_discovery5=False, haswell_linux_fences=False, haswell_firmware_capture=False, wifi_power5=False, haswell_cache_context=False, wifi_handoff5=False, haswell_alias_context=False, haswell_alias_preinit=False, wifi_peer5=False, wifi_tx5_owner=False, wifi_join5=False, wifi_eapol5=False, haswell_ecam_boot=False, haswell_window=False, wifi_wpa5=False, wifi_wpa5_pmk=None, wifi_data5=False, wifi_provider5=False, wifi_reuse5=False, wifi_nop5=False, haswell_read_qualification=False, haswell_register_sample=False, audio_listen=False, desktop_capture_write_timing=False, wifi_stream5=False, wifi_stream5_dhcp=False, wifi_stack5=False, wifi_cal5_cleanup=False, wifi_http5=False, wifi_reconnect5=False, startup_journal=None, wifi_reconnect5_journal=False, wifi_reconnect5_http=False, wifi_early5=False, wifi_early5_timing=None, wifi_cal5_prime=False, storage_only_capture=False, storage_command_trace=False, wifi_survey5=False, wifi_first_auth5=False, storage_metadata_trace=False, wifi_desktop_owner=False, wifi_desktop_reconnect=False, wifi_desktop_auto_http=False, wifi_desktop_reattach=False, wifi_desktop_replug=False, wifi_desktop_active_remove=False, desktop_retina=False, desktop_retina_screenshot=False, desktop_sound_trial=False, rtl8188cu_identity=False, rtl8188cu_firmware=None, rtl8188cu_passive=None, rtl8188cu_wpa2=None, rtl8188cu_ip=False, rtl8188cu_desktop=False, rtl8822bu_identity=False, rtl8822bu_firmware=None, rtl8822bu_board=False, rtl8822bu_phy=None, rtl8822bu_passive=False, rtl8822bu_wpa2=None, rtl8822bu_desktop=False, rtl8822bu_auto=False, rtl8822bu_replug=False, rtl8822bu_replug_check=False, air61_ssd_probe_volume=None, air61_ssd_port_state=False, air61_ssd_reset=False, air61_ssd_partition_read=False, air61_ssd_discovery=False, air61_work_proof=None, *, ehci_bcm4331_volume=None, ehci_bcm4331_firmware=False, ehci_bcm4331_profile=None, ehci_bcm4331_station=False, ehci_bcm4331_station_key=None, ehci_bcm4331_reconnect=False, ehci_ethernet_volume=None, ehci_ethernet_dhcp=False, ehci_sdxc_volume=None, ehci_sdxc_run=None, ehci_sdxc_read=False, ehci_sdxc_mount=False, ehci_sdxc_write=False, ehci_sdxc_desktop=False, ehci_sdxc_auto=False, ehci_lid_volume=None, ehci_lid_run=None, ehci_lid_s3=False, ehci_lid_sleep=False, ehci_lid_desktop=False, ehci_lid_regular=False, ehci_lid_wired=False, ehci_lid_wifi=False, pro81_wifi_desktop=False, ehci_split_trial=False, ehci_keyboard_trial=False, ehci_keyboard_monitor=False, ehci_trackpad_trial=False, ehci_trackpad_log_volume=None, ehci_desktop_volume=None, ehci_desktop_run=None, ehci_desktop_cursor=False, ehci_desktop_file=False, ehci_desktop_brightness=False, ehci_desktop_audio=False, ehci_desktop_telemetry=False, ehci_desktop_battery=False, ehci_desktop_ethernet=False, ehci_desktop_wired=None, ehci_desktop_wifi=False, ehci_desktop_wifi_loss=False, ehci_desktop_wifi_gap=False, ehci_desktop_wifi_range=False, ehci_desktop_wifi_startup=False):
+def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=None, repeat=1, trackpad_run=None, pointer=False, gestures=False, desktop_io=False, desktop_volume=None, laptop_probe_volume=None, idle_capture=False, aml_capture=False, desktop_idle_capture=False, power_telemetry=False, battery_capture=False, battery_transitions=False, battery_service=False, hold_on_failure=False, battery_usb_read=False, battery_usb_write=False, battery_filesystem=False, keyboard_capture=False, cpu_load_capture=False, desktop_scale=1, desktop_brightness=False, desktop_audio=False, desktop_sensors=False, desktop_network=False, battery_desktop=False, battery_text=False, battery_load=False, battery_app_files=False, battery_controls=False, battery_query=False, battery_smbus=False, battery_smbus_files=False, battery_home=False, battery_home_session=False, wifi_capture=False, wifi_calibration=False, wifi_firmware_package=None, wifi_mac_startup=False, wifi_mcu_probe=False, wifi_radio_reset=False, wifi_write_probe=False, wifi_pair_probe=False, wifi_timing_probe=False, wifi_mac_basics=False, wifi_mac_format=False, wifi_bbp_ready=False, wifi_bbp_core=False, wifi_bbp_front=False, wifi_bbp_agc=False, wifi_bbp_batch=False, wifi_compact=False, wifi_agc_more=False, wifi_agc_next=False, wifi_agc_tail=False, wifi_rxc_start=False, wifi_rxc_tail=False, wifi_txbe_start=False, wifi_txbe_next=False, wifi_txbe_observe=False, wifi_txbe_first=False, wifi_txbe_second=False, wifi_txbe_access=False, wifi_txbe_direct=False, wifi_clock=False, wifi_clock_direct=False, wifi_clock_pair=False, wifi_bbp_table=False, wifi_mac_snapshot=False, wifi_mac_raw=False, wifi_mac_route=False, wifi_mac_policy=False, wifi_mac_policy_observe=False, wifi_mac_policy_validate=False, wifi_mac_protect=False, wifi_mac_contention=False, wifi_mac_txsw=False, wifi_mac_beacon=False, wifi_mac_vht=False, wifi_mac_buffer=False, wifi_mac_fce_observe=False, wifi_mac_fce_validate=False, wifi_mac_ampdu=False, wifi_bbp_after_mac=False, wifi_bbp_switch=False, wifi_dcoc=False, wifi_skey=False, wifi_wcid=False, wifi_mac_tail=False, wifi_mac_fixed=False, wifi_efuse_map=False, wifi_mac_address=False, wifi_mac_address_validate=False, wifi_mac_board=False, wifi_ant_snapshot=False, wifi_ant_init=False, wifi_rf_probe=False, wifi_rf_central=False, wifi_rf_six=False, wifi_rf_csr=False, wifi_rf_write=False, wifi_rf_state=False, wifi_rf_table=False, wifi_rf_bank5=False, wifi_rf_bank6=False, wifi_rf_vga=False, wifi_rf_g20=False, wifi_rf_trim=False, wifi_rf_cal=False, wifi_rf_wait=False, wifi_path=False, wifi_channel_state=False, wifi_channel_observe=False, wifi_vco_ready=False, wifi_usb_cycle=False, wifi_bw_observe=False, wifi_bbp20=False, wifi_channel_probe=False, wifi_band2g=False, wifi_synth1=False, wifi_post=False, wifi_gain=False, wifi_channel_bbp=False, wifi_post_vco=False, wifi_agc_state=False, wifi_rx_lifecycle=False, wifi_mac_cycle=False, wifi_cal_probe=False, wifi_poweron=False, wifi_passive=False, wifi_window=False, wifi_window_long=False, wifi_discovery=False, wifi_channel_preview=False, wifi_channel_tune=False, wifi_channel_receive=False, wifi_scan=False, wifi_scan_retry=False, wifi_scan_batch=False, wifi_desktop_trial=False, wifi_log_isolation=False, wifi_desktop_input=False, wifi_desktop_empty=False, wifi_channel_diagnosis=False, battery_home_desktop=False, battery_home_transitions=False, battery_home_work=False, tap_typing=False, desktop_basic=False, desktop_battery=False, desktop_services=False, desktop_device_checks=False, battery_preflight=False, battery_air61=False, storage_wait_capture=False, desktop_reopen_test=False, posix_capture=False, desktop_capacity_test=False, desktop_lifecycle_trial=False, desktop_audio_io_test=False, desktop_audio_io_attended=False, desktop_navigation_trial=False, desktop_power_test=False, mwait_wakeup_test=False, mwait_deep_test=False, ap_ownership_test=False, ap_coordinated_c3=False, ap_package_audit=False, ap_platform_audit=False, wifi_5ghz_prereq=False, wifi_5ghz_band=False, wifi_5ghz_channel=False, wifi_a20_inventory=False, wifi_a20_cycle=False, wifi_frontend=False, wifi_pa5_cycle=False, wifi_bbp5_cycle=False, wifi_held_channel=False, wifi_trim5_channel=False, haswell_backing_capture=False, wifi_dac5=False, wifi_vco5=False, haswell_tilectl=False, wifi_channel_vco5=False, wifi_cal5=False, wifi_discovery5=False, haswell_linux_fences=False, haswell_firmware_capture=False, wifi_power5=False, haswell_cache_context=False, wifi_handoff5=False, haswell_alias_context=False, haswell_alias_preinit=False, wifi_peer5=False, wifi_tx5_owner=False, wifi_join5=False, wifi_eapol5=False, haswell_ecam_boot=False, haswell_window=False, wifi_wpa5=False, wifi_wpa5_pmk=None, wifi_data5=False, wifi_provider5=False, wifi_reuse5=False, wifi_nop5=False, haswell_read_qualification=False, haswell_register_sample=False, audio_listen=False, desktop_capture_write_timing=False, wifi_stream5=False, wifi_stream5_dhcp=False, wifi_stack5=False, wifi_cal5_cleanup=False, wifi_http5=False, wifi_reconnect5=False, startup_journal=None, wifi_reconnect5_journal=False, wifi_reconnect5_http=False, wifi_early5=False, wifi_early5_timing=None, wifi_cal5_prime=False, storage_only_capture=False, storage_command_trace=False, wifi_survey5=False, wifi_first_auth5=False, storage_metadata_trace=False, wifi_desktop_owner=False, wifi_desktop_reconnect=False, wifi_desktop_auto_http=False, wifi_desktop_reattach=False, wifi_desktop_replug=False, wifi_desktop_active_remove=False, desktop_retina=False, desktop_retina_screenshot=False, desktop_sound_trial=False, rtl8188cu_identity=False, rtl8188cu_firmware=None, rtl8188cu_passive=None, rtl8188cu_wpa2=None, rtl8188cu_ip=False, rtl8188cu_desktop=False, rtl8822bu_identity=False, rtl8822bu_firmware=None, rtl8822bu_board=False, rtl8822bu_phy=None, rtl8822bu_passive=False, rtl8822bu_wpa2=None, rtl8822bu_desktop=False, rtl8822bu_auto=False, rtl8822bu_replug=False, rtl8822bu_replug_check=False, air61_ssd_probe_volume=None, air61_ssd_port_state=False, air61_ssd_reset=False, air61_ssd_partition_read=False, air61_ssd_discovery=False, air61_work_proof=None, *, ehci_bcm4331_volume=None, ehci_bcm4331_firmware=False, ehci_bcm4331_profile=None, ehci_bcm4331_station=False, ehci_bcm4331_station_key=None, ehci_bcm4331_reconnect=False, ehci_ethernet_volume=None, ehci_ethernet_dhcp=False, ehci_sdxc_volume=None, ehci_sdxc_run=None, ehci_sdxc_read=False, ehci_sdxc_mount=False, ehci_sdxc_write=False, ehci_sdxc_desktop=False, ehci_sdxc_auto=False, ehci_lid_volume=None, ehci_lid_run=None, ehci_lid_s3=False, ehci_lid_sleep=False, ehci_lid_desktop=False, ehci_lid_regular=False, ehci_lid_wired=False, ehci_lid_wifi=False, pro81_wifi_desktop=False, ehci_split_trial=False, ehci_keyboard_trial=False, ehci_keyboard_monitor=False, ehci_trackpad_trial=False, ehci_trackpad_log_volume=None, ehci_desktop_volume=None, ehci_desktop_run=None, ehci_desktop_cursor=False, ehci_desktop_file=False, ehci_desktop_brightness=False, ehci_desktop_audio=False, ehci_desktop_telemetry=False, ehci_desktop_battery=False, ehci_desktop_ethernet=False, ehci_desktop_wired=None, ehci_desktop_wifi=False, ehci_desktop_wifi_loss=False, ehci_desktop_wifi_gap=False, ehci_desktop_wifi_range=False, ehci_desktop_wifi_startup=False, wifi_adapter_switch=False):
     if desktop_sound_trial:
         allowed = {"desktop_sound_trial", "desktop_volume", "repeat", "desktop_scale"}
         if not desktop_volume or repeat != 1 or desktop_scale != 1 or any(
@@ -1359,7 +1384,16 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
         raise ValueError("RTL8188CUS WPA2 requires the accepted passive radio profile")
     if rtl8188cu_passive is not None and rtl8188cu_firmware is None:
         raise ValueError("RTL8188CUS passive capture requires the pinned firmware")
-    if rtl8188cu_identity or rtl8188cu_firmware is not None:
+    if wifi_adapter_switch:
+        required = {"laptop_probe_volume", "startup_journal", "wifi_firmware_package", "wifi_wpa5_pmk",
+                    "rtl8188cu_firmware", "rtl8188cu_passive", "rtl8188cu_wpa2",
+                    "rtl8822bu_firmware", "rtl8822bu_phy", "rtl8822bu_wpa2"}
+        options = locals().copy()
+        if (not all(options[key] for key in required) or repeat != 1 or desktop_scale != 1 or
+                any(value for key, value in options.items() if key not in required |
+                    {"wifi_adapter_switch", "required", "repeat", "desktop_scale"})):
+            raise ValueError("Adapter switching requires an isolated automatic profile with all three stations and a bound journal")
+    if not wifi_adapter_switch and (rtl8188cu_identity or rtl8188cu_firmware is not None):
         if rtl8188cu_identity and rtl8188cu_firmware is not None:
             raise ValueError("Choose one RTL8188CUS profile")
         allowed = {"rtl8188cu_identity", "rtl8188cu_firmware", "rtl8188cu_passive", "rtl8188cu_wpa2", "rtl8188cu_ip", "rtl8188cu_desktop", "laptop_probe_volume", "startup_journal",
@@ -1371,7 +1405,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
         raise ValueError("Choose one Netgear desktop trial")
     if (rtl8822bu_desktop or rtl8822bu_auto or rtl8822bu_replug or rtl8822bu_replug_check) and rtl8822bu_wpa2 is None:
         raise ValueError("Netgear desktop trial requires the private station record")
-    if rtl8822bu_wpa2 is not None and not rtl8822bu_passive:
+    if rtl8822bu_wpa2 is not None and not (rtl8822bu_passive or wifi_adapter_switch):
         raise ValueError("RTL8822BU WPA2 requires the passive receive profile")
     if rtl8822bu_passive and rtl8822bu_phy is None:
         raise ValueError("RTL8822BU passive capture requires its pinned PHY profile")
@@ -1379,7 +1413,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
         raise ValueError("RTL8822BU PHY capture requires the pinned firmware and a separate profile")
     if rtl8822bu_board and rtl8822bu_firmware is None:
         raise ValueError("RTL8822BU board capture requires the pinned firmware")
-    if rtl8822bu_identity or rtl8822bu_firmware is not None:
+    if not wifi_adapter_switch and (rtl8822bu_identity or rtl8822bu_firmware is not None):
         if rtl8822bu_identity and rtl8822bu_firmware is not None:
             raise ValueError("Choose one RTL8822BU profile")
         allowed = {"rtl8822bu_identity", "rtl8822bu_firmware", "rtl8822bu_board", "rtl8822bu_phy", "rtl8822bu_passive", "rtl8822bu_wpa2", "rtl8822bu_desktop", "rtl8822bu_auto", "rtl8822bu_replug", "rtl8822bu_replug_check", "laptop_probe_volume", "startup_journal", "repeat", "desktop_scale"}
@@ -1417,7 +1451,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
     if wifi_data5 and not wifi_wpa5:raise ValueError("encrypted data requires explicit WPA5 parent")
     if wifi_wpa5 and (not wifi_eapol5 or hold_on_failure or not wifi_wpa5_pmk):
         raise ValueError("WPA5 requires explicit EAPOL parent,private PMK and automatic return")
-    if wifi_wpa5_pmk and not (wifi_wpa5 or wifi_stream5):raise ValueError("private PMK requires explicit WPA5 or encrypted-stream profile")
+    if wifi_wpa5_pmk and not (wifi_wpa5 or wifi_stream5 or wifi_adapter_switch):raise ValueError("private PMK requires explicit WPA5 or encrypted-stream profile")
     if haswell_window and (not haswell_ecam_boot or hold_on_failure):
         raise ValueError("window-only profile requires explicit ECAM and automatic return")
     if haswell_ecam_boot and (not haswell_alias_preinit or hold_on_failure):
@@ -1722,6 +1756,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
 
         if mwait_wakeup_test: version=f"ram-usb-v1-mwait-laptop-probe-{laptop_probe_volume}"
         if mwait_deep_test: version=f"ram-usb-v1-mwait-c3-laptop-probe-{laptop_probe_volume}"
+        if wifi_adapter_switch: version=f"ram-usb-wifi-adapter-switch-v1-laptop-probe-{laptop_probe_volume}"
         if not hold_on_failure and (not battery_transitions or battery_air61) and not keyboard_capture and not cpu_load_capture: version += "-auto-return"
         if diagnostic or autotest_volume is not None or run_id is not None or workspace_volume is not None or trackpad_run is not None or pointer or repeat != 1 or desktop_volume is not None or not LAPTOP_PROBE_RE.fullmatch(version):
             raise ValueError("Invalid or conflicting automatic laptop probe profile")
@@ -1929,20 +1964,29 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
             # only the loadable program and fits without pruning old releases.
             subprocess.run(["objcopy", "--strip-debug", str(target / "srvros.elf")], check=True)
         from wifi_wpa5_credentials import verify_initramfs as verify_private_pmk
-        if wifi_wpa5 or wifi_stream5:verify_private_pmk(target / "initramfs.tar",False)
+        if wifi_wpa5 or wifi_stream5 or wifi_adapter_switch:verify_private_pmk(target / "initramfs.tar",False)
         if wifi_firmware_package:
             from wifi_firmware_package import add_to_initramfs
             add_to_initramfs(Path(wifi_firmware_package), target / "initramfs.tar")
-        if wifi_wpa5 or wifi_stream5:
+        if wifi_wpa5 or wifi_stream5 or wifi_adapter_switch:
             from wifi_wpa5_credentials import add_to_initramfs as add_private_pmk
             add_private_pmk(Path(wifi_wpa5_pmk),target / "initramfs.tar")
-        if rtl8822bu_firmware is not None:
+        if wifi_adapter_switch:
+            from rtl8188cu_firmware import FILES as REALTEK_FIRMWARE, add_to_initramfs as add_realtek_firmware
+            from rtl8822bu_firmware import FILES as NETGEAR_FIRMWARE
+            from wifi_firmware_package import MEDIA_TEK_MEMBERS
+            archive = target / "initramfs.tar"
+            add_realtek_firmware(Path(rtl8188cu_firmware), archive, existing=MEDIA_TEK_MEMBERS)
+            netgear_only = {name: special for name, special in NETGEAR_FIRMWARE.items() if name not in REALTEK_FIRMWARE}
+            add_realtek_firmware(Path(rtl8822bu_firmware), archive, files=netgear_only,
+                                 existing=(*MEDIA_TEK_MEMBERS, *REALTEK_FIRMWARE))
+        elif rtl8822bu_firmware is not None:
             from rtl8822bu_firmware import add_to_initramfs as add_netgear
             add_netgear(Path(rtl8822bu_firmware), target / "initramfs.tar")
         if rtl8822bu_phy is not None:
             from rtl8822bu_phy import add_to_initramfs as add_netgear_phy
             add_netgear_phy(Path(rtl8822bu_phy), target / "initramfs.tar")
-        if rtl8188cu_firmware is not None:
+        if rtl8188cu_firmware is not None and not wifi_adapter_switch:
             from rtl8188cu_firmware import add_to_initramfs as add_realtek
             add_realtek(Path(rtl8188cu_firmware), target / "initramfs.tar")
         if rtl8188cu_passive is not None:
@@ -2042,6 +2086,8 @@ def install(release=None, keep_previous=False):
         raise ValueError("Invalid staged release")
     source = STAGE / release
     manifest = verify(source, release)
+    if manifest.get("config_version", "").startswith("ram-usb-wifi-adapter-switch-v1-") and ESP.stat().st_mode & 0o077:
+        raise ValueError("The Wi-Fi adapter switching profile requires a root-only EFI mount")
     if manifest.get("config_version", "").startswith(("ram-usb-rtl8188cu-v4-","ram-usb-rtl8188cu-v5-","ram-usb-rtl8188cu-v6-")) and ESP.stat().st_mode & 0o077:
         raise ValueError("The Realtek WPA2 profile requires a root-only EFI mount")
     if manifest.get("config_version", "").startswith(("ram-usb-rtl8822bu-v6-", "ram-usb-rtl8822bu-v7-", "ram-usb-rtl8822bu-v8-", "ram-usb-rtl8822bu-v9-", "ram-usb-rtl8822bu-v10-")) and ESP.stat().st_mode & 0o077:
@@ -2413,6 +2459,10 @@ def main():
     parser.add_argument("--wifi-mcu-probe",action="store_true",help="one-shot firmware register-read response capture; requires MAC startup and firmware package")
     parser.add_argument("--wifi-mac-startup",action="store_true",help="opt-in upstream MAC startup before MCU reset; requires firmware package")
     capture.add_argument("--wifi-firmware-package", type=Path, help="verified local mt7610e package; automatic MCU-readiness capture")
+    capture.add_argument("--wifi-adapter-switch", nargs=8, type=Path,
+        metavar=("EDIMAX_FW", "EDIMAX_PMK", "REALTEK_FW", "REALTEK_PHY", "REALTEK_PMK",
+                 "NETGEAR_FW", "NETGEAR_PHY", "NETGEAR_PMK"),
+        help="stage the attended three-adapter trial with local firmware and private station files")
     parser.add_argument("--rtl8188cu-passive", type=Path,
                         help="use the measured channel 10 receive profile with --rtl8188cu-firmware")
     parser.add_argument("--rtl8188cu-wpa2", type=Path,
@@ -2510,6 +2560,21 @@ def main():
     parser.add_argument("--storage-command-trace",action="store_true",help="attribute existing filesystem commands; requires --storage-only-capture")
     parser.add_argument("--air61-work-proof", help="pin both GPT hashes for the internal work partition")
     args = parser.parse_args()
+    if args.wifi_adapter_switch:
+        if not args.laptop_probe_volume or not args.startup_journal or args != parser.parse_args([
+            "stage", "--laptop-probe-volume", args.laptop_probe_volume, "--startup-journal",
+            str(args.startup_journal), "--wifi-adapter-switch", *map(str,args.wifi_adapter_switch)
+        ]):
+            parser.error("Wi-Fi adapter switching uses a standalone stage with --laptop-probe-volume and --startup-journal")
+        edimax,edimax_key,realtek,realtek_phy,realtek_key,netgear,netgear_phy,netgear_key=args.wifi_adapter_switch
+        try:
+            stage(wifi_adapter_switch=True, laptop_probe_volume=args.laptop_probe_volume,
+                  startup_journal=args.startup_journal, wifi_firmware_package=edimax, wifi_wpa5_pmk=edimax_key,
+                  rtl8188cu_firmware=realtek, rtl8188cu_passive=realtek_phy, rtl8188cu_wpa2=realtek_key,
+                  rtl8822bu_firmware=netgear, rtl8822bu_phy=netgear_phy, rtl8822bu_wpa2=netgear_key)
+        except (OSError, ValueError, KeyError, RuntimeError, subprocess.CalledProcessError) as error:
+            parser.exit(1, f"hardware-boot: {error}\n")
+        return
     if args.air61_work_proof is not None or args.air61_ssd_probe_volume or args.air61_ssd_port_state or args.air61_ssd_reset or args.air61_ssd_partition_read or args.air61_ssd_discovery:
         if not args.air61_ssd_probe_volume:
             parser.error("Air6,1 SSD profile requires --air61-ssd-probe-volume")

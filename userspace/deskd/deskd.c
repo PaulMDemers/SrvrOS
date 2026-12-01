@@ -2684,6 +2684,7 @@ int main(int argc,char **argv) {
     int battery_idle=argc==2 && !strcmp(argv[1],"--battery-idle-capture");
     int idle_capture=battery_idle || (argc==2 && !strcmp(argv[1],"--idle-capture"));
     int wifi_trial=argc==2 && !strcmp(argv[1],"--wifi-trial");
+    int wifi_adapter_trial=argc==2 && !strcmp(argv[1],"--wifi-adapter-trial");
     int wifi_reconnect_trial=argc==2 && !strcmp(argv[1],"--wifi-reconnect-trial");
     int wifi_realtek_trial=argc==2 && !strcmp(argv[1],"--wifi-realtek-trial");
     int wifi_netgear_trial=argc==2 && !strcmp(argv[1],"--wifi-netgear-trial");
@@ -2692,7 +2693,7 @@ int main(int argc,char **argv) {
     int wifi_reattach_trial=argc==2 && !strcmp(argv[1],"--wifi-reattach-trial");
     int wifi_replug_trial=argc==2 && !strcmp(argv[1],"--wifi-replug-trial");
     int wifi_active_remove_trial=argc==2 && !strcmp(argv[1],"--wifi-active-remove-trial");
-    int wifi_managed_trial=wifi_netgear_replug_check || wifi_netgear_replug_trial || wifi_netgear_trial || wifi_realtek_trial || wifi_active_remove_trial || wifi_replug_trial || wifi_reattach_trial || wifi_reconnect_trial || (argc==2 && !strcmp(argv[1],"--wifi-managed-trial"));
+    int wifi_managed_trial=wifi_adapter_trial || wifi_netgear_replug_check || wifi_netgear_replug_trial || wifi_netgear_trial || wifi_realtek_trial || wifi_active_remove_trial || wifi_replug_trial || wifi_reattach_trial || wifi_reconnect_trial || (argc==2 && !strcmp(argv[1],"--wifi-managed-trial"));
     int network_trial=argc==2 && !strcmp(argv[1],"--network-trial");
     int retina_screenshot=argc==2 && !strcmp(argv[1],"--retina-screenshot");
     int sound_trial=argc==2 && !strcmp(argv[1],"--sound-trial");
@@ -2756,7 +2757,7 @@ int main(int argc,char **argv) {
     if(stress_volume<0){ui_puts("audio-io: result=FAIL reason=volume-override\n");return 1;}
     if (gfx_console_mute(1)!=0) return 1;
     struct session s={.session_child=session_child,.dynamic=1,.refuse_dialogs=dialog_refusal,.registry_budget=argc==2 && !strcmp(argv[1],"--registry-pressure-test")?1:DESK_REGISTRY_BYTES,.ram_text=coexist_text || control_capture,.home=(battery_guided || hardware_trial || idle_capture || home_apps)?DESK_WORKSPACE_HOME:DESK_RAM_HOME,.scene={.focus=-1,.cursor_x=24,.cursor_y=56,.automatic_test=capacity_capture},
-        .trace=ehci_trial || retina_trial || wifi_trial || pointer_trace || apps_trace || audio_io_attended || dialog_refusal || capacity_capture || pool_wait || multiwindow || battery_guided || coexist || idle_capture || lifecycle || (argc==2 && !strcmp(argv[1],"--registry-pressure-test"))};
+        .trace=ehci_trial || retina_trial || wifi_trial || wifi_adapter_trial || pointer_trace || apps_trace || audio_io_attended || dialog_refusal || capacity_capture || pool_wait || multiwindow || battery_guided || coexist || idle_capture || lifecycle || (argc==2 && !strcmp(argv[1],"--registry-pressure-test"))};
     if(profile_home) {
         s.profile=selected_profile;s.home=s.profile.home;
         desk_log("deskd: profile id=%s home=%s credentials=unchanged\n",s.profile.id,s.home);
@@ -2808,6 +2809,7 @@ int main(int argc,char **argv) {
     s.capture_owner=&capture_worker;
     if(control_capture)spawn_app(&s,DESK_APP_SYSTEM,control_manual?"--battery-controls":"--battery-control-capture");
     else if(coexist_text) spawn_capture_text(&s,control_files_cancel?4:control_files?3:coexist_workspace?2:coexist_files);
+    else if(wifi_adapter_trial) spawn_app(&s,DESK_APP_HELP,"wifi-adapter-trial");
     else if(wifi_managed_trial) spawn_app(&s,DESK_APP_HELP,wifi_netgear_replug_check?"wifi-netgear-replug-check":wifi_netgear_replug_trial?"wifi-netgear-replug-trial":wifi_netgear_trial?"wifi-netgear-trial":wifi_realtek_trial?"wifi-realtek-trial":wifi_active_remove_trial?"wifi-active-remove-trial":wifi_replug_trial?"wifi-replug-trial":wifi_reattach_trial?"wifi-reattach-trial":wifi_reconnect_trial?"wifi-reconnect-trial":"wifi-managed-trial");
     else if(wifi_trial) spawn_app(&s,DESK_APP_HELP,"wifi-trial");
     else if(retina_screenshot) strcpy(s.scene.notice,"Automatic 1.75x screenshot. Leave the workspace connected. Returning to Ubuntu after save.");

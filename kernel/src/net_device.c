@@ -7,6 +7,8 @@ static const struct net_device_ops *selected;
 static bool sealed;
 static bool retiring[PROVIDERS];
 static unsigned references[PROVIDERS];
+static bool bounded_wifi[PROVIDERS];
+static uint64_t wifi_epoch[PROVIDERS];
 static struct net_device_ops identities[PROVIDERS];
 static char names[PROVIDERS][sizeof(((struct srv_net_adapter_info *)0)->driver)];
 static uint64_t registry_lock(void) {
@@ -53,15 +55,44 @@ static bool mac_valid(const uint8_t *mac) {
     unsigned any=0;for(unsigned i=0;i<6;i++) any|=mac[i];
     return any && !(mac[0]&1);
 }
-bool net_device_register(const struct net_device_ops *ops) {
-    if(sealed || !ops || !ops->name || !*ops->name || !ops->send || !ops->poll || !ops->link || !mac_valid(ops->mac)) return false;
+static bool register_provider(const struct net_device_ops *ops,bool wifi) {
+    if((sealed && !wifi) || !ops || !ops->name || !*ops->name || !ops->send || !ops->poll || !ops->link || !mac_valid(ops->mac)) return false;
     for(unsigned i=0;i<provider_count;i++) if(identities[i].context==ops->context && identities[i].send==ops->send) return false;
     if(provider_count==PROVIDERS) return false;
     unsigned i=provider_count++;
     identities[i]=(struct net_device_ops){.context=ops->context,.send=ops->send};
     providers[i]=*ops;retiring[i]=false;references[i]=0;
+    bounded_wifi[i]=wifi;wifi_epoch[i]=0;
     unsigned j=0;for(;j<sizeof(names[i])-1 && ops->name[j];j++)names[i][j]=ops->name[j];
     names[i][j]=0;providers[i].name=names[i];return true;
+}
+bool net_device_register(const struct net_device_ops *ops) {
+    return register_provider(ops,false);
+}
+bool net_device_register_bounded_wifi(const struct net_device_ops *ops) {
+    uint64_t flags=registry_lock();
+    bool allowed=!sealed || selected;
+    for(unsigned i=0;i<provider_count;i++)if(!bounded_wifi[i])allowed=false;
+    bool ok=allowed && register_provider(ops,true);
+    registry_unlock(flags);
+    return ok;
+}
+bool net_device_select_bounded_wifi(const struct net_device_ops *ops,uint64_t epoch) {
+    if(!ops || !ops->send || !epoch)return false;
+    uint64_t flags=registry_lock();
+    unsigned target=provider_count;
+    for(unsigned i=0;i<provider_count;i++){
+        if(!bounded_wifi[i] || references[i])goto refused;
+        if(identities[i].context==ops->context && identities[i].send==ops->send)target=i;
+    }
+    if(target==provider_count || retiring[target] || epoch<=wifi_epoch[target])goto refused;
+    for(unsigned i=0;i<6;i++)if(ops->mac[i]!=providers[target].mac[i])goto refused;
+    selected=&providers[target];sealed=true;wifi_epoch[target]=epoch;
+    registry_unlock(flags);
+    return true;
+refused:
+    registry_unlock(flags);
+    return false;
 }
 bool net_device_select(void) {
     if(sealed) return selected!=NULL;

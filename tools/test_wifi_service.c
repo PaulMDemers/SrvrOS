@@ -105,27 +105,46 @@ int main(void){
     wifi_service_seal_connection(retry,&live[0],false);
     assert(!wifi_service_retry_connection(retry,&live[0],&command,3));
     wifi_service_remove(retry);
+    struct srv_wifi_adapter_list list;
+    assert(wifi_service_adapter_list(&list)==SRV_WIFI_OK && !list.count && list.active_owner==retry);
+    assert(!wifi_service_release(retry,&live[1]) && wifi_service_release(retry,&live[0]));
     const struct wifi_service_provider fixed={&live[0],"BCM4331",present};
     const uint8_t ssid[]="Demers2.4";
     assert(!wifi_service_publish_fixed(&fixed,1,0,ssid,sizeof ssid-1,1));
     uint64_t station=wifi_service_publish_fixed(&fixed,1,10,ssid,sizeof ssid-1,1);
     assert(station && wifi_service_snapshot(station,&out)==SRV_WIFI_OK &&
         (out.flags&SRV_WIFI_CONTROL) && out.row[0].channel==10 && !strcmp(out.row[0].name,(const char *)ssid));
+    const struct wifi_service_provider second={&live[1],"Edimax USB Wi-Fi",present};
+    uint64_t sibling=wifi_service_publish_fixed(&second,1,161,ssid,sizeof ssid-1,1);
+    assert(sibling && wifi_service_adapter_list(&list)==SRV_WIFI_OK && list.count==2 &&
+        list.adapter[0].owner==station && !strcmp(list.adapter[0].label,"BCM4331") &&
+        list.adapter[1].owner==sibling && !strcmp(list.adapter[1].label,"Edimax USB Wi-Fi"));
     q=request(station,1);
+    struct srv_wifi_select other=request(sibling,1);
     struct wifi_service_command wifi;
     assert(wifi_service_request(SRV_WIFI_CONNECT,&q)==SRV_WIFI_OK);
+    assert(wifi_service_request(SRV_WIFI_CONNECT,&other)==SRV_WIFI_BUSY);
     assert(wifi_service_take(station,&live[0],&wifi) && wifi.operation==SRV_WIFI_CONNECT);
     assert(wifi_service_finish(station,&live[0],&wifi,true));
+    assert(wifi_service_request(SRV_WIFI_CONNECT,&other)==SRV_WIFI_BUSY);
     q.index=SRV_WIFI_NONE;
     assert(wifi_service_request(SRV_WIFI_DISCONNECT,&q)==SRV_WIFI_OK);
     assert(wifi_service_take(station,&live[0],&wifi) && wifi.operation==SRV_WIFI_DISCONNECT);
+    assert(wifi_service_request(SRV_WIFI_CONNECT,&other)==SRV_WIFI_BUSY);
     assert(wifi_service_rearm_connection(station,&live[0],&wifi,2));
+    assert(wifi_service_request(SRV_WIFI_CONNECT,&other)==SRV_WIFI_OK);
+    assert(wifi_service_snapshot(0,&out)==SRV_WIFI_OK && out.owner==sibling);
+    live[1]=false;
+    assert(wifi_service_adapter_list(&list)==SRV_WIFI_OK && list.count==1 && list.active_owner==sibling);
     q.index=0;
     assert(wifi_service_request(SRV_WIFI_CONNECT,&q)==SRV_WIFI_STALE);
     q.generation=2;
+    assert(wifi_service_request(SRV_WIFI_CONNECT,&q)==SRV_WIFI_BUSY);
+    assert(wifi_service_release(sibling,&live[1]));
     assert(wifi_service_request(SRV_WIFI_CONNECT,&q)==SRV_WIFI_OK);
     wifi_service_remove(station);
+    assert(wifi_service_release(station,&live[0]));
     counts.selected=UINT64_MAX;increment(&counts.selected);assert(counts.selected==UINT64_MAX);
     serial=UINT64_MAX;assert(!publish(0,&b));
-    puts("wifi-service: PASS four adapters,exact owner/generation selection,disconnected identity retirement,refresh proof failures,hidden/conflict/ABI refusals and owner exhaustion");
+    puts("wifi-service: PASS adapter inventory, exclusive Connect through retirement and attachment loss, stale generations, refresh failure, hidden/conflict and owner exhaustion");
 }
