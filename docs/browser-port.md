@@ -258,11 +258,18 @@ JavaScriptCore proof and the static GLib/GIO prerequisite work through
   read-only descriptor export. It verified live producer writes, protection,
   unmap ordering and reference cleanup. The runtime code remains in its
   owner's [draft #551](https://github.com/PaulMDemers/SrvrOS/pull/551).
+  Its syscall number, 175, now belongs to `SYS_PRO81_LID_TRIAL` on main.
+  Integration requires a free number, reconciliation with the current kernel
+  dispatcher and SDK wrappers, and a fresh matched guest and WPE helper
+  startup check.
 - **Normal no-JIT JSC.** On runtime candidate `eca66311`, the private
   single-CPU diskless guest used the separate thread-context adapter and strict
   entropy with RDRAND. The shell printed `42` and exited zero. The no-root
   control collected the object, and roots in R12, XMM15 and the stack red zone
   survived collection until the workers retired. This run used UID zero.
+  The [published candidate](https://github.com/PaulMDemers/SrvrOS/tree/eca66311bfca78b1f6a7052a14b10c9f2b129b9a)
+  predates `SYS_PRO81_SDXC`, which now uses its syscall number, 176.
+  Integration requires a free number and fresh matched runtime evidence.
   Installed-user admission and broader futex and retirement cases remain open.
 - **Library and rendering prerequisites.** Focused guest checks passed for
   selected C, C++23 and libm APIs, including the private `stdbit.h` and
