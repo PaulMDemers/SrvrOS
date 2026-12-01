@@ -914,6 +914,15 @@ The next native no-write checkpoint still needs to prove that earlier
 peer writes reached their destination and that L3 writeback completed
 while firmware and the display proxy remain excluded.
 
+The full-surface no-write checkpoint starts at `50fe6d811`. Main
+`8160256cd` and the independent scopes of Air6,1 PR 567 and Pro11,2
+PR 590 were reviewed. The Broadwell boot drain core and its host and Q35
+fixtures will require independent peer-destination completion for the
+entire alternate surface, after fresh engine and L3 acknowledgements
+and before returning the requester hold. Keep both translation vectors
+and the original Pipe A pin under the same owner. A native test needs
+live hardware providers for all of these checks.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep
