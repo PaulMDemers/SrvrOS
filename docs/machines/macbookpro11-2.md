@@ -147,6 +147,20 @@ matches the same DNS question on the Demers5 interface and LAN bridge.
 The ordinary `httpget` path uses the same resolver without tracing.
 Local socket, DNS and native hub tests precede exact-image qualification.
 
+The fixed-hostname cold run passed on release `3d61bd4b5e455502`
+(source `a28756e4`, session `session-0006618b516238b6-00`). Ordinary
+bootstrap DHCP, gateway ping and DNS passed. The fixed `httpget` sent
+one 29-byte DNS query, accepted its first reply and completed HTTP 200
+with a saved response body. It needed no kernel fallback. The ASUS
+wireless and bridge captures both recorded DNS ID `0x7372` from port
+`49152`, a successful answer with two A records, then the TCP handshake.
+The capture had zero drops. Disconnect, retirement, workspace save and
+unmount, and return to Ubuntu passed with all 840 preexisting workspace
+files preserved. The earlier manually entered command's failure remains
+unexplained. The fixed run verified the socket path on hardware, and
+the host fixtures cover the failure and fallback receipts. Evidence is
+archived by release under `/var/local/srvros-recovery/macbookpro11-2`.
+
 ### External USB Wi-Fi hub
 
 The attached USB2 topology on this unit is a Genesys Logic `05e3:0608`
