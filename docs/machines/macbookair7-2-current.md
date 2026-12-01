@@ -205,6 +205,14 @@ commands only after the include-all owner proves that it restored the
 disabled root. The PCI hold prevents new ordinary requests under the boot
 owner. The remapper supplies the memory drain separately.
 
+The host qualification checks the full inventory before any Command write,
+blocks downstream requesters before their upstream ports, and restores the
+original Command words only after the disabled-root proof. It refused every
+single-entry identity substitution and every injected write failure. Native
+integration needs a pre-driver display pin and a live ownership check for
+the xHCI controller before changing its Command register. The previous USB
+receipt reported xHCI ownership only after the regular driver had claimed it.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep

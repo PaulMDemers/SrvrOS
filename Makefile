@@ -4784,8 +4784,8 @@ build/tests/intel-dma$(HOST_EXE): tools/test_intel_dma_observe.c kernel/src/driv
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include tools/test_intel_dma_observe.c kernel/src/drivers/intel_dma_observe.c -o $@
 
-.PHONY: test-intel-peer-dma-tables test-intel-peer-dma-control test-intel-peer-dma-q35
-test-core: test-intel-peer-dma-tables test-intel-peer-dma-control
+.PHONY: test-intel-peer-dma-tables test-intel-peer-dma-control test-intel-peer-dma-q35 test-intel-peer-pci-hold
+test-core: test-intel-peer-dma-tables test-intel-peer-dma-control test-intel-peer-pci-hold
 test-intel-peer-dma-tables: build/tests/intel-peer-dma-tables$(HOST_EXE)
 	$<
 build/tests/intel-peer-dma-tables$(HOST_EXE): tools/test_intel_peer_dma_tables.c kernel/diagnostics/intel_peer_dma_tables.c kernel/include/srvros/intel_peer_dma_tables.h kernel/include/srvros/intel_dma_observe.h
@@ -4798,6 +4798,11 @@ build/tests/intel-peer-dma-control$(HOST_EXE): tools/test_intel_peer_dma_control
 	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -I kernel/include $(filter %.c,$^) -o $@
 test-intel-peer-dma-q35: build/tests/intel-peer-dma-tables$(HOST_EXE) build/tests/intel-peer-dma-control$(HOST_EXE)
 	$(PYTHON) tools/test_intel_peer_dma_q35.py $^
+test-intel-peer-pci-hold: build/tests/intel-peer-pci-hold$(HOST_EXE)
+	$<
+build/tests/intel-peer-pci-hold$(HOST_EXE): tools/test_intel_peer_pci_hold.c kernel/diagnostics/intel_peer_pci_hold.c kernel/include/srvros/intel_peer_pci_hold.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -I kernel/include $(filter %.c,$^) -o $@
 
 .PHONY: test-fpu-init-mask
 test-fpu-init-mask: build/tests/fpu-init-mask-host$(HOST_EXE)
