@@ -8,7 +8,7 @@ long srv_read(int fd,void *data,size_t size) {
     if(size>71) size=71;
     return read(fd,data,size);
 }
-long srv_write(int fd,const void *data,size_t size) { assert(fd==2);(void)data;return size; }
+long srv_write(int fd,const void *data,size_t size) { return fd==2?(long)size:write(fd,data,size); }
 static unsigned load_fixture(const char *path,enum desk_image_operation operation,uint32_t **pixels,
                              struct desk_image_response *response) {
     struct desk_image_request request={.operation=operation};
@@ -16,6 +16,28 @@ static unsigned load_fixture(const char *path,enum desk_image_operation operatio
     strcpy(request.path,path);
     *response=(struct desk_image_response){0};
     return load(DESK_RAM_HOME,&request,pixels,response);
+}
+static void remove_fixture(void) {
+    char home[]="/tmp/srvros-gallery-XXXXXX";assert(mkdtemp(home));
+    struct desk_image_request q={.operation=DESK_IMAGE_IMPORT_WALLPAPER};
+    strcpy(q.path,"tools/fixtures/images/pattern.png");
+    struct desk_image_response r={0};uint32_t *pixels=NULL;
+    assert(load(home,&q,&pixels,&r)==DESK_IMAGE_OK && r.wallpaper==DESK_WALLPAPER_CUSTOM_FIRST && r.file.inode);
+    image_decode_free(pixels);
+    q.operation=DESK_IMAGE_REMOVE_WALLPAPER;q.wallpaper=r.wallpaper;q.file=r.file;
+    strcpy(q.path,home);
+    q.wallpaper=1;assert(change_wallpaper(&q)==DESK_IMAGE_INVALID);
+    q.wallpaper=r.wallpaper;q.file.size++;
+    assert(change_wallpaper(&q)==DESK_IMAGE_WALLPAPER_CHANGED);
+    q.file=r.file;q.operation=DESK_IMAGE_CHECK_WALLPAPER;
+    assert(change_wallpaper(&q)==DESK_IMAGE_OK);
+    q.operation=DESK_IMAGE_REMOVE_WALLPAPER;
+    assert(change_wallpaper(&q)==DESK_IMAGE_OK);
+    assert(change_wallpaper(&q)==DESK_IMAGE_NOT_FOUND);
+    char folder[DESK_IMAGE_PATH],lock[DESK_IMAGE_PATH];
+    snprintf(folder,sizeof(folder),"%s/%s",home,DESK_WALLPAPER_FOLDER);
+    snprintf(lock,sizeof(lock),"%s/%s/.import.lock",home,DESK_WALLPAPER_FOLDER);
+    assert(!unlink(lock) && !rmdir(folder) && !rmdir(home));
 }
 int main(void) {
     const char *paths[]={"tools/fixtures/images/pattern.png","tools/fixtures/images/pattern.jpg","tools/fixtures/images/pattern.bmp","tools/fixtures/images/large.png"};
@@ -32,5 +54,6 @@ int main(void) {
     char path[]="/tmp/srvros-image-worker-XXXXXX";int fd=mkstemp(path);assert(fd>=0);assert(!ftruncate(fd,SRV_IMAGE_MAX_FILE+1u));close(fd);
     assert(load_fixture(path,DESK_IMAGE_DECODE,&p,&response)==DESK_IMAGE_LIMIT);unlink(path);
     assert(!p && !response.width && !response.height && reads>100);
-    puts("image-worker: PASS mapped source reads, short reads/EINTR, all formats, large image, thumbnail, absent/directory/oversized input and ownership cleanup");
+    remove_fixture();
+    puts("image-worker: PASS image decoding, thumbnail generation, checked custom copy removal and stale selection rejection");
 }

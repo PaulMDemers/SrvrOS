@@ -20,6 +20,52 @@ long srv_poll(struct srv_pollfd *p,size_t n,int64_t timeout){(void)p;(void)n;(vo
 int desk_file_job_init(struct desk_file_job *job) {(void)job;assert(!"unexpected file helper start");return -1;}
 void desk_file_job_close(struct desk_file_job *job) {(void)job;assert(!"unexpected file helper close");}
 
+static unsigned wallpaper_checks,wallpaper_deletes;
+static int wallpaper_completed;
+int desk_image_job_wallpaper_change(struct desk_image_job *job,const char *home,uint64_t tick,
+    enum desk_image_operation operation,unsigned wallpaper,struct desk_wallpaper_file file) {
+    (void)tick;
+    assert(!strcmp(home,DESK_RAM_HOME) && wallpaper==DESK_WALLPAPER_CUSTOM_FIRST && file.inode==7);
+    if(operation==DESK_IMAGE_CHECK_WALLPAPER) wallpaper_checks++;
+    else { assert(operation==DESK_IMAGE_REMOVE_WALLPAPER);wallpaper_deletes++; }
+    job->busy=1;return 0;
+}
+int desk_image_job_poll(struct desk_image_job *job,uint64_t tick) {
+    (void)tick;
+    if(!job->busy || !wallpaper_completed) return 0;
+    job->busy=0;wallpaper_completed=0;return 1;
+}
+static void wallpaper_removal_order(void) {
+    static struct session s;
+    s.home=DESK_RAM_HOME;s.scene.apps=1;s.scene.focus=0;
+    s.scene.windows[0].application=s.scene.windows[1].application=DESK_APP_SETTINGS;
+    s.clients[0].pid=41;s.clients[0].identity=1;s.clients[1].pid=42;s.clients[1].identity=2;
+    s.preferences.value=desk_preferences_default();s.preferences.value.wallpaper=DESK_WALLPAPER_SAND;
+    s.preferences.value.image_wallpaper=DESK_WALLPAPER_CUSTOM_FIRST;
+    s.preferences.writable=1;s.preferences.status=DESK_PREF_SAVED;
+    struct desk_packet p=desk_packet_new(DESK_WALLPAPER_REMOVE);p.serial=12;p.value=DESK_WALLPAPER_CUSTOM_FIRST;
+    const struct desk_wallpaper_file file={7,600,30};memcpy(p.text,&file,sizeof(file));
+    wallpaper_removal_start(&s,0,&p,1);
+    assert(wallpaper_checks==1 && s.wallpaper_removal.phase==WALLPAPER_REMOVAL_CHECK);
+    wallpaper_completed=1;wallpaper_removal_tick(&s,2);
+    assert(s.wallpaper_removal.phase==WALLPAPER_REMOVAL_SAVE && !s.preferences.value.image_wallpaper);
+    assert(s.preferences.value.wallpaper==DESK_WALLPAPER_SAND && s.preferences.dirty && !wallpaper_deletes);
+    wallpaper_removal_tick(&s,3);assert(!wallpaper_deletes);
+    s.preferences.writable=0;wallpaper_removal_tick(&s,4);
+    assert(s.clients[0].wallpaper_reply_status==DESK_WALLPAPER_SAVE_FAILED && !s.clients[0].wallpaper_invalidated);
+    assert(s.preferences.value.image_wallpaper==DESK_WALLPAPER_CUSTOM_FIRST && !wallpaper_deletes);
+    s.clients[0].wallpaper_reply_serial=0;s.preferences.writable=1;s.preferences.status=DESK_PREF_SAVED;
+    wallpaper_removal_start(&s,0,&p,5);
+    wallpaper_completed=1;wallpaper_removal_tick(&s,6);assert(!wallpaper_deletes);
+    s.preferences.status=DESK_PREF_SAVED;s.preferences.dirty=0;wallpaper_removal_tick(&s,7);
+    assert(wallpaper_deletes==1 && s.wallpaper_removal.phase==WALLPAPER_REMOVAL_DELETE);
+    wallpaper_completed=1;wallpaper_removal_tick(&s,8);
+    assert(!s.wallpaper_removal.phase && s.clients[0].wallpaper_reply_serial==12 &&
+           s.clients[0].wallpaper_reply_status==DESK_WALLPAPER_REMOVED && s.clients[0].wallpaper_invalidated==1 &&
+           !s.clients[1].wallpaper_reply_serial && s.clients[1].wallpaper_invalidated==1);
+    puts("desktop-wallpaper: PASS preference write ordering, save failure retention and gallery invalidation");
+}
+
 static unsigned capture_closes,capture_reap_pending;
 static unsigned scaled_capture_probe,scaled_capture_snapshots;
 int desk_capture_job_snapshot(struct desk_capture_job *j,const uint32_t *pixels,uint32_t width,uint32_t height) {
@@ -1766,6 +1812,7 @@ int main(int argc,char **argv) {
     supervised_shutdown_policy();
     dynamic_registry();
     document_routing_failures();
+    wallpaper_removal_order();
     sound_menu_controls();
     puts("desktop-session: PASS stale resize release, queue retry, partial-copy isolation, dead/unresponsive/already-reaped client cleanup");
     return 0;

@@ -253,6 +253,10 @@ wallpaper at startup. Moving or deleting the original leaves the imported
 copy available. Each profile can hold eight custom images up to 8 MiB and
 4 million pixels each.
 
+Use **Remove** below a custom wallpaper to delete its gallery copy and free
+its slot. If the wallpaper is active, SrvrOS saves the last selected built-in
+gradient before removing the copy. Blue is the default gradient.
+
 The release includes the Blue, Sand, and Slate gradients plus three image
 presets generated with `node cli.js --size 1920x1200 --format png` from
 `geom_gen` revision `4840376`.

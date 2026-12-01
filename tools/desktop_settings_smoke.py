@@ -84,10 +84,16 @@ def main():
                     width, _, pixels=ppm(out/f"{name}.ppm")
                     at=(360*width+1050)*3
                     return pixels[at:at+3]
-                def custom_thumbnail(name):
+                def custom_thumbnail(name,card_x=81,card_y=480):
                     width, _, pixels=ppm(out/f"{name}.ppm")
-                    offsets=[(y*width+x)*3 for x,y in ((100,500),(135,525),(170,535))]
+                    offsets=[((card_y+y)*width+card_x+x)*3 for x,y in ((19,20),(54,45),(89,55))]
                     return tuple(pixels[at:at+3] for at in offsets)
+                def wait_thumbnail(name,expected,x=81,y=480):
+                    deadline=time.monotonic()+30
+                    while True:
+                        shot(name)
+                        if custom_thumbnail(name,x,y)==expected: return
+                        if time.monotonic()>deadline: raise RuntimeError("Custom thumbnail did not load")
                 def files_wallpaper(id):
                     click(390,750);wait(b"file-result role=files op=3 status=0")
                     shortcut("ctrl-l");type_text("/fat/wallpaper-input");qmp.key("ret")
@@ -177,14 +183,22 @@ def main():
                 select_tab(1)
                 thumbnail=custom_thumbnail("wallpaper-imported")
                 assert len(set(thumbnail))>1
-                deadline=time.monotonic()+30
-                while True:
-                    shot("wallpaper-import-restored")
-                    if custom_thumbnail("wallpaper-import-restored")==thumbnail: break
-                    if time.monotonic()>deadline: raise RuntimeError("Custom thumbnail did not reload")
+                wait_thumbnail("wallpaper-import-restored",thumbnail)
                 assert desktop_pixel("wallpaper-imported")==desktop_pixel("wallpaper-import-restored")
                 files_wallpaper(101)
                 shot("wallpaper-from-files")
+                # A second Settings window can remove an inactive image while
+                # leaving the current wallpaper and the other window in sync.
+                wait_thumbnail("wallpaper-before-inactive-removal",thumbnail,129,528)
+                menu_thumbnail=custom_thumbnail("wallpaper-before-inactive-removal",298,528)
+                assert len(set(menu_thumbnail))>1
+                click(185,648)
+                wait(b"deskd: wallpaper removed id=100 fallback=1 image=101")
+                wait_thumbnail("wallpaper-inactive-removed",menu_thumbnail,129,528)
+                assert desktop_pixel("wallpaper-from-files")==desktop_pixel("wallpaper-inactive-removed")
+                shortcut("ctrl-w");wait(b"desktools: exited role=settings failure=0")
+                click(70,106);shot("wallpaper-other-gallery-updated")
+                assert custom_thumbnail("wallpaper-other-gallery-updated")!=thumbnail
                 shortcut("f10");shortcut("end");shortcut("ret");wait(b"deskd: exited",60);wait(b"srv> ")
 
                 for command in (
@@ -209,6 +223,21 @@ def main():
                 wait(b"deskd: wallpaper loaded id=100 width=1920 height=1200",60)
                 shot("wallpaper-profile-restored")
                 assert desktop_pixel("wallpaper-from-files")==desktop_pixel("wallpaper-profile-restored")
+                pointer[:]=[24,56]
+                click(790,750);wait(b"desktools: starting role=settings");wait(b"deskd: commit")
+                select_tab(1);wait_thumbnail("wallpaper-active-before-removal",menu_thumbnail)
+                qmp.mouse(620-pointer[0],695-pointer[1]);pointer[:]=[620,695]
+                qmp.mouse(0,0,1);qmp.mouse(-220,-240,1);qmp.mouse(0,0,0);pointer[:]=[400,455]
+                wait(b"frame=56,88,342,365")
+                shortcut("pgdn");shortcut("pgdn");shot("wallpaper-compact-remove")
+                click(125,384);wait(b"deskd: wallpaper removed id=100 fallback=0 image=0",60)
+                shot("wallpaper-active-removed")
+                assert desktop_pixel("wallpaper-active-removed")==desktop_pixel("wallpaper-gallery-blue")
+                shortcut("f10");shortcut("end");shortcut("ret");wait(b"deskd: exited",60);wait(b"srv> ")
+                serial.sendall(start_profile)
+                wait_all([b"status=1 text=16 offset=-240 flags=3 wallpaper=0",b"deskd: commit"],60)
+                shot("wallpaper-fallback-restored")
+                assert desktop_pixel("wallpaper-fallback-restored")==desktop_pixel("wallpaper-active-removed")
                 shortcut("f10");shortcut("end");shortcut("ret");wait(b"deskd: exited",60);wait(b"srv> ")
                 if b"failure=1" in output or b"deskd: FAIL" in output or b"exception:" in output:
                     raise RuntimeError("Guest failure; see serial.log")
@@ -217,11 +246,13 @@ def main():
                 stop_process(process);(out/"serial.log").write_bytes(output)
         stored=ExfatFixture((tmp/"disk.exfat").read_bytes())
         assert "Import.png" not in {name for name,_ in stored.entries(stored.read("wallpaper-input"))}
-        assert stored.read("home/.wallpapers/100.image")==sample
+        assert "100.image" not in {name for name,_ in stored.entries(stored.read("home/.wallpapers"))}
         assert stored.read("home/.wallpapers/101.image")==menu_sample
-        assert stored.read("home/wallpaper-check/.wallpapers/100.image")==menu_sample
-        assert json.loads(stored.read("home/wallpaper-check/.config/srvros/portable.json"))["image_wallpaper"]==100
-    print(f"desktop-settings: PASS gallery, file picker and Files imports, named profile isolation, restart after source removal, and clock/trackpad preferences. Evidence: {out}")
+        assert stored.read("wallpaper-input/Menu sample.png")==menu_sample
+        assert "100.image" not in {name for name,_ in stored.entries(stored.read("home/wallpaper-check/.wallpapers"))}
+        portable=json.loads(stored.read("home/wallpaper-check/.config/srvros/portable.json"))
+        assert portable["wallpaper"]==0 and not portable.get("image_wallpaper")
+    print(f"desktop-settings: PASS imports, inactive and active removal, saved fallback after restart, profile isolation, and clock/trackpad preferences. Evidence: {out}")
 
 
 if __name__=="__main__": main()
