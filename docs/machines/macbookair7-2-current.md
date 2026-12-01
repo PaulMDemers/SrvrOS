@@ -119,6 +119,18 @@ matching table fingerprints before the established read-only flip series.
 The private extent is unused and stays reserved until Ubuntu recovery.
 The sweep adds no hardware ownership or store authority.
 
+Release `7be946efaf3ae2d2` at `9d03b0b94` reserved 1,484 pages at
+`0x906000`. Both 65,536-entry read-only scans completed in 45.310 and
+45.396 ms with hash `0xb74a01e9c3f7d325` and all 256 register windows
+retired. The closing check refused at stage 6 before the flip series.
+It attempted the general backing probe after the exclusive Pipe A alias
+was pinned, which conflicts with the guard's mapping restriction.
+The machine returned to Ubuntu at 1% and the three exact USB logs in
+`session-00066187e11daab3-00` verified offline. No GGTT, plane or pixel
+writes occurred. The retry reads the closing geometry through the pinned
+Pipe A alias and verifies all original translations and fences through
+their existing read-only register windows.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep

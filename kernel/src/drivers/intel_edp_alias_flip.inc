@@ -18,7 +18,8 @@ enum alias_flip_check {
     ALIAS_CHECK_WELLS, ALIAS_CHECK_FENCES, ALIAS_CHECK_INTERVAL, ALIAS_CHECK_RAM,
     ALIAS_CHECK_CACHE, ALIAS_CHECK_GUARD, ALIAS_CHECK_MMIO_CACHE, ALIAS_CHECK_MMIO_VA,
     ALIAS_CHECK_MMIO_MAP, ALIAS_CHECK_MMIO_PIN, ALIAS_CHECK_PIPE_PIN, ALIAS_CHECK_VECTOR,
-    ALIAS_CHECK_MMIO_RESOURCE, ALIAS_CHECK_PRIVATE_BACKING,
+    ALIAS_CHECK_MMIO_RESOURCE, ALIAS_CHECK_PRIVATE_BACKING, ALIAS_CHECK_PRIVATE_FRONT,
+    ALIAS_CHECK_PRIVATE_DISPLAY,
 };
 
 struct alias_flip_round {
@@ -61,6 +62,17 @@ static bool alias_flip_owner(struct edp_adapter *a)
         vmm_reserved_guard_writer_held(&alias_flip.guard, root, mmio + 0x70000, alias_flip.pipe_alias, &alias_flip);
 }
 
+static bool alias_flip_front_vector(struct edp_adapter *a, uint64_t *hash)
+{
+    *hash = backing.sample[1].hash;
+    for (unsigned first = 0; first < BDW_EDP_BACKING_PAGES; first += 512) {
+        unsigned end = first + 512;
+        if (end > BDW_EDP_BACKING_PAGES) end = BDW_EDP_BACKING_PAGES;
+        if (!edp_pte_page(a, first, end, hash)) return false;
+    }
+    return edp_fences_preserved(a) && alias_flip_owner(a);
+}
+
 static bool alias_flip_vectors(struct edp_adapter *a, uint64_t *hash)
 {
     uint64_t physical[ALIAS_FLIP_MAPS], pte = backing.pte[0];
@@ -81,14 +93,9 @@ static bool alias_flip_vectors(struct edp_adapter *a, uint64_t *hash)
 
     /* Verify the full original range, including the prefetch tail, even
      * while the alternate GPU address is live. Both reference stolen RAM. */
-    *hash = backing.sample[1].hash;
-    for (unsigned first = 0; first < BDW_EDP_BACKING_PAGES; first += 512) {
-        unsigned end = first + 512;
-        if (end > BDW_EDP_BACKING_PAGES) end = BDW_EDP_BACKING_PAGES;
-        if (!edp_pte_page(a, first, end, hash)) return false;
-    }
+    if (!alias_flip_front_vector(a, hash)) return false;
     ++alias_flip.vectors;
-    return edp_fences_preserved(a) && alias_flip_owner(a);
+    return true;
 }
 
 struct alias_flip_lower_io {
@@ -159,10 +166,19 @@ static bool alias_flip_check_private_backing(struct edp_adapter *a, uint64_t exp
         if (!clear || !alias_flip_lower_held(&io) || walk->end <= at) return false;
         walk->complete = true;
     }
+    if (!alias_flip.lower[0].hash || alias_flip.lower[0].hash != alias_flip.lower[1].hash)
+        return false;
+    /* Pipe A's existing writer alias is part of the guard. Reread its
+     * registers through that alias and its translations through GTTMMADR. */
+    alias_flip.check = ALIAS_CHECK_PRIVATE_FRONT;
     uint64_t original;
-    return alias_flip.lower[0].hash && alias_flip.lower[0].hash == alias_flip.lower[1].hash &&
-        edp_check_backing(a, &original) && original == expected &&
-        alias_flip_owner(a) && edp_live_census_owner(a, alias_flip.command);
+    if (!alias_flip_front_vector(a, &original) || original != expected) return false;
+    alias_flip.check = ALIAS_CHECK_PRIVATE_DISPLAY;
+    return edp_live_census_owner(a, alias_flip.command) &&
+        edp_expect(a, 0x70180, UINT32_MAX, 0xd8000400u) &&
+        edp_expect(a, 0x70188, UINT32_MAX, 6144) &&
+        edp_expect(a, 0x6001c, UINT32_MAX, 0x059f0383u) &&
+        edp_expect(a, 0x701a4, UINT32_MAX, 0) && alias_flip_owner(a);
 }
 
 static bool alias_flip_snapshot(void *context, struct bdw_edp_baseline_sample *sample)

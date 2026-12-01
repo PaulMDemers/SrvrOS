@@ -12,7 +12,7 @@ LOWER = "intel-edp-alias-lower: v="
 ADMISSION_FIELDS = "check index observed guard_reason conflict_va conflict_pa conflict_bytes link_reason".split()
 ADMISSION_CHECKS = ("none", "geometry", "owner", "backing", "wells", "fences", "interval", "ram",
                     "cache", "guard", "mmio-cache", "mmio-va", "mmio-map", "mmio-pin", "pipe-pin", "vector",
-                    "mmio-resource", "private-backing")
+                    "mmio-resource", "private-backing", "private-front", "private-display")
 FIELDS = ("stage trial complete retained vectors pages base first_pte maps forward back "
           "start_frame next_frame back_start back_frame start_crc next_crc back_crc "
           "restored pte_writes pixel_writes authority").split()
