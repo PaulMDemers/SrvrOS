@@ -1000,6 +1000,14 @@ automatically at 1% and the one-shot cleared. This closes the read-only
 PCH checkpoint. Native firmware exclusion, peer-destination completion,
 and L3 writeback remain open.
 
+The requester-hold checkpoint starts at `0409e6f5f` on main
+`69c2047d9`. Air6,1 PR 567 and Pro11,2 PR 590 have separate scopes.
+Scope is the Broadwell no-write drain and its host and Q35 fixtures.
+Bind independent firmware and display-proxy hold generations to the
+same pinned loan. A replacement hold cannot inherit evidence of engine,
+L3 or peer completion from the previous generation. Keep both outer
+holds through verified graphics reopening.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep
