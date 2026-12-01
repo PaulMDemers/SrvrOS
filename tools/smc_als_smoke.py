@@ -194,14 +194,13 @@ def main():
     kernel = root / "build/smc-als-vm/srvros.elf"
     cmdline = "srvros.storage=ram srvros.smc=read-only"
     with tempfile.TemporaryDirectory(prefix="srvros-smc-als-", dir="/tmp") as folder:
-        temp = Path(folder)
         standard = build_iso(str(root), folder, 800, 600, os.environ.copy(), cmdline=cmdline)
         run_guest(qemu, standard, [], [("smc", "smc: state=1 "),
                                      ("smc-probe als", "smc-probe: unavailable or busy"),
                                      ("smc-probe", "smc-probe: kind=0 state=0 ")], out / "standard.log")
         assert b"smc-als-vm:" not in (out / "standard.log").read_bytes(), "Fixture active in the ordinary kernel"
-        fixture = temp / "fixture"
-        fixture.mkdir()
+    with tempfile.TemporaryDirectory(prefix="srvros-smc-als-", dir="/tmp") as folder:
+        fixture = Path(folder)
         iso = build_iso(str(root), str(fixture), 800, 600, os.environ.copy(), kernel_path=kernel, cmdline=cmdline)
         result = run_sensor_checks(qemu, iso, fixture, out / "fixture.log")
     with kernel.open("rb") as binary:

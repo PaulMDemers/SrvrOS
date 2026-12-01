@@ -169,19 +169,17 @@ def main():
     refused = [("smc-keyboard-trial 60", NOT_ADMITTED.decode()),
                ("smc-keyboard-trial", "smc-keyboard-trial: state=0 outcome=0 writes=0 errors=0 restored=0")]
     results = {}
-    with tempfile.TemporaryDirectory(prefix="srvros-lksb-", dir="/tmp") as folder:
-        temp = Path(folder)
-        for name, test_kernel, flags in (("ordinary", None, " srvros.smc-lksb-vm=0"), ("fixture-no-opt-in", kernel, "")):
-            directory = temp / name
-            directory.mkdir()
+    for name, test_kernel, flags in (("ordinary", None, " srvros.smc-lksb-vm=0"), ("fixture-no-opt-in", kernel, "")):
+        with tempfile.TemporaryDirectory(prefix="srvros-lksb-", dir="/tmp") as folder:
+            directory = Path(folder)
             iso = build_iso(str(root), str(directory), 800, 600, os.environ.copy(), kernel_path=test_kernel, cmdline=cmdline + flags)
             log = out / f"{name}.log"
             run_guest(qemu, iso, [], refused, log)
             assert b"smc-lksb-vm:" not in log.read_bytes()
             results[name] = {"refused": True, "wire_write_commands": 0}
-        for scenario, name in enumerate(CASES):
-            directory = temp / f"case-{scenario}"
-            directory.mkdir()
+    for scenario, name in enumerate(CASES):
+        with tempfile.TemporaryDirectory(prefix="srvros-lksb-", dir="/tmp") as folder:
+            directory = Path(folder)
             iso = build_iso(str(root), str(directory), 800, 600, os.environ.copy(), kernel_path=kernel,
                             cmdline=f"{cmdline} srvros.smc-lksb-vm={scenario}")
             results[name] = run_case(qemu, iso, directory, out / f"{name}.log", scenario)
