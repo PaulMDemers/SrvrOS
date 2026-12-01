@@ -851,6 +851,41 @@ remapper controls are qualified on this Air. Native posted-write
 completion at a peer destination, on-chip cache retirement and
 firmware/display-proxy exclusion remain open.
 
+The inherited no-GGTT-write proof checkpoint starts at `60e5be30c`.
+Main `e00ee17f4` changes Settings and desktop smoke tests. Air6,1 PR 567
+and Pro11,2 PR 590 remain separate. Scope is the inherited test's
+completion checks and its host and Q35 fixtures. Require independent
+peer-destination retirement after the engine and L3 acknowledgements,
+under the same framebuffer pin and firmware/display-proxy exclusion.
+
+The Ubuntu comparison enumerated 26 PCI functions using read-only
+configuration access. No Address Translation Services capability was
+reported. Only 16 functions exposed extended configuration space, and
+the integrated GPU exposed 256 bytes. The inventory supplies no device
+TLB invalidation route for proving earlier writes reached graphics BARs.
+The native boot owner still needs independent peer-destination evidence
+and fresh L3 writeback inside a live firmware/display-proxy hold.
+[Intel VT-d specification, §6.5.4](https://cdrdv2-public.intel.com/774206/vt-directed-io-spec%20.pdf#page=124)
+
+The read-only comparison also found the graphics I/O BAR enabled at
+`0x3000` with a 64-byte extent. Intel documents this address/data port as
+a way for CPU I/O instructions to reach the graphics registers and GGTT.
+The previous joined trial held PCI Command at `0x0003`, leaving I/O
+decode enabled. Firmware exclusion therefore needs to account for this
+route in addition to CPU MMIO. The datasheet also specifies writes to
+linear GMADR from DMI with unsupported GMADR reads, so a requester-side
+readback through that aperture cannot serve as the destination witness.
+[Intel Broadwell-U datasheet, §§2.3, 2.13 and 3.2.12](https://cdrdv2-public.intel.com/330835/5th-gen-core-family-datasheet-vol-2.pdf)
+
+The inherited no-write verifier passed all 485 host transfer cases,
+264 Q35 transfer cases and 47 host takeover cases. It refuses a missing
+peer completion provider before acquiring the hold. A pending peer
+write, expired clock, firmware return or display-proxy reopen after
+acquisition retains the original pin and issues zero GGTT writes. The
+freestanding build passed the 2 KiB frame check. These results qualify
+the verifier under modeled device controls. Ubuntu remains at 1%
+with release `a5e9a187915b9e6d` installed and no new one-shot armed.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep

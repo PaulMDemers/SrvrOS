@@ -9,7 +9,7 @@ static bool interval_held(const struct bdw_boot_drain *d)
 {
     const struct bdw_boot_page_binding *b = &d->binding;
     const struct scanout_interval *lender = d->driver_range ? d->driver_range : d->firmware_range;
-    return d->object == d && display_access_held(&b->display) &&
+    return d->object == d && display_access_pinned(&b->display) &&
            d->interval.serial == d->loan_serial && d->interval.lender == lender && !d->interval.firmware &&
            d->interval.driver == (d->driver_range ? b->driver : NULL) &&
            scanout_interval_held(&d->interval, b->mmio, b->aperture, b->aperture_bytes,
@@ -311,7 +311,14 @@ static bool run(struct bdw_boot_drain *d, const struct bdw_boot_page_binding *b,
         if (bind->seed.state == BDW_PAGE_SEEDED) expected = bind->seed.entry.replacement;
         if (!originals_live(d,expected) || !held_for_page(bind)) return finish(d, BDW_DRAIN_RETAINED);
     }
-    if (!tick(d)) return finish(d, BDW_DRAIN_RETAINED);
+    if (!bind && driver_range && framebuffer_bytes) {
+        /* Observe the separate peer completion while the acknowledged GPU
+         * block and the pinned interval still belong to this boot owner. */
+        if (!d->io.peer_writes_retired(d->io.ctx, &d->binding, &d->interval, d->ticket) ||
+            !originals_live(d, expected) || !intel_bdw_traffic_still_blocked(d, sample) || !tick(d) || !authorized(d))
+            return finish(d, BDW_DRAIN_RETAINED);
+        d->peer_completion_seen = true;
+    } else if (!tick(d)) return finish(d, BDW_DRAIN_RETAINED);
     d->release_begin = d->last;
     if (d->io.release(d->io.ctx, d->ticket) != GT_WRITE_DONE) return finish(d, BDW_DRAIN_RETAINED);
     d->state = BDW_DRAIN_RELEASING;
@@ -342,7 +349,7 @@ bool intel_bdw_boot_drain_run_inherited(struct bdw_boot_drain *d, const struct b
                                        uint64_t framebuffer_first, uint64_t framebuffer_bytes,
                                        const struct bdw_boot_drain_io *io)
 {
-    return driver_range && inherited_pte(b,framebuffer_first,framebuffer_bytes) &&
+    return driver_range && io && io->peer_writes_retired && inherited_pte(b,framebuffer_first,framebuffer_bytes) &&
            run(d,b,driver_range,framebuffer_bytes,io,NULL,NULL,0);
 }
 

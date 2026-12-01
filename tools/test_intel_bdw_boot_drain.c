@@ -24,6 +24,7 @@ struct fixture {
     unsigned index, requests, releases, waits, return_waits;
     unsigned stores, invalidation_writes, invalidates;
     unsigned final_guard_reads, final_guard_owners;
+    unsigned peer_checks;
     uint32_t selector;
     unsigned banks[2], surface_passes[3];
     struct scanout_interval range;
@@ -147,7 +148,8 @@ static bool read_register(void *opaque, uint32_t reg, uint32_t *word)
     case 0x8028: *word = closed ? 0 : 0x7f; break;
     case 0x8014:
         if ((f->invalidation_writes == 1 && is(f,"inherited-forward-invalidate-lost")) ||
-            (f->invalidation_writes == 2 && is(f,"inherited-rollback-invalidate-lost"))) {
+            (f->invalidation_writes == 2 && is(f,"inherited-rollback-invalidate-lost")) ||
+            (f->peer_checks && is(f,"inherited-drain-peer-proxy-reopened"))) {
             *word = 0x1f;
             break;
         }
@@ -328,6 +330,19 @@ static bool peer_writes_retired(void *opaque, const struct bdw_boot_page_source 
     return !is(f,"inherited-peer-proof-lost");
 }
 
+static bool no_write_peer_completion(void *opaque, const struct bdw_boot_page_binding *b,
+                                     const struct scanout_interval *loan, uint64_t ticket)
+{
+    struct fixture *f = opaque;
+    assert(b == &f->drain->binding && b->driver == f && b->index == f->index && display_access_pinned(&b->display));
+    assert(loan == &f->drain->interval && loan->serial == f->drain->loan_serial && loan->lender == &f->range);
+    assert(ticket == TICKET && ticket == f->active && !f->releases && !f->peer_checks++);
+    assert(f->drain->engine_acks == 31 && f->drain->l3_ack && f->drain->l3_policy_checks == 2);
+    if (is(f,"inherited-drain-peer-expired")) f->now = f->drain->begin + BDW_TRAFFIC_BLOCK_US;
+    if (is(f,"inherited-drain-peer-firmware-returned")) f->parent_lost = true;
+    return !is(f,"inherited-drain-peer-pending");
+}
+
 static enum intel_gt_write exchange(void *opaque, uint32_t offset, uint64_t before, uint64_t after)
 {
     struct fixture *f = opaque;
@@ -385,7 +400,7 @@ static int surface_case(const char *mode, struct fixture *f)
         .aperture=aperture,.aperture_bytes=bytes,.fence_end=fence,.display=token,.index=target.first,
         .plane=0xd8000400,.original=BDW_EXISTING_PHYSICAL | 1};
     const struct bdw_boot_drain_io io = {f,parent,clock_now,pause_poll,read_register,read_pte,
-        select_l3,request,held,release,NULL,surface_owned};
+        select_l3,request,held,release,NULL,surface_owned,NULL};
     bool pass = is(f,"surface-roundtrip");
     bool return_fault = is(f,"surface-return-tail") || is(f,"surface-reopen-owner-lost");
     bool retain = return_fault || is(f,"surface-held-tail") || is(f,"surface-front-tail") ||
@@ -446,8 +461,10 @@ int test_bdw_boot_drain(const char *mode)
         .aperture=aperture, .aperture_bytes=bytes, .fence_end=fence, .display=token, .index=f.index,
         .plane=0xd8000400, .original=f.inherited ? f.pte : driver ? 0 : original,.backing=SCRATCH,.marker={7,8}};
     bool missing_hold = is(&f,"inherited-drain-missing-hold");
+    bool missing_peer = is(&f,"inherited-drain-missing-peer");
     const struct bdw_boot_drain_io io = {&f, parent, clock_now, pause_poll, read_register, read_pte,
-                                        select_l3, request, held, release, missing_hold ? NULL : alias_owned, NULL};
+                                        select_l3, request, held, release, missing_hold ? NULL : alias_owned, NULL,
+                                        missing_peer ? NULL : no_write_peer_completion};
     bool ok;
     if (f.no_store && f.inherited) {
         bool fresh_after_prefetch = is(&f,"inherited-drain-l3-after-prefetch");
@@ -459,7 +476,8 @@ int test_bdw_boot_drain(const char *mode)
         bool unposted = is(&f,"inherited-drain-l3-unposted");
         bool steering_lost = is(&f,"inherited-drain-l3-steering-lost");
         bool reopen_lost = is(&f,"inherited-drain-reopen-loss");
-        bool never_started = wrong_backing || missing_hold;
+        bool never_started = wrong_backing || missing_hold || missing_peer;
+        bool peer_failed = !strncmp(f.mode,"inherited-drain-peer-",21);
         bool retained = !passed && !never_started && !air_capture && !no_provider && !open_narrow;
         uint64_t first = first_framebuffer + (wrong_backing ? 4096 : 0);
         assert(intel_bdw_boot_drain_run_inherited(&trial,&binding,&f.range,first,framebuffer_bytes,&io) == passed);
@@ -467,6 +485,8 @@ int test_bdw_boot_drain(const char *mode)
                                retained ? BDW_DRAIN_RETAINED : BDW_DRAIN_REFUSED));
         assert(f.requests == (unsigned)(!never_started && !air_capture && !open_narrow && !unposted) &&
                f.releases == (unsigned)(passed || reopen_lost));
+        assert(f.peer_checks == (unsigned)(passed || reopen_lost || peer_failed));
+        assert(trial.peer_completion_seen == (passed || reopen_lost));
         assert(!f.stores && !f.invalidates && f.pte == binding.original && f.translation == binding.original);
         assert(scanout_interval_held(&trial.interval,mmio,aperture,bytes,fence,f.range.pages) == retained);
         assert(scanout_interval_held(&f.range,mmio,aperture,bytes,fence,f.range.pages));

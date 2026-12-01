@@ -38,6 +38,11 @@ struct bdw_boot_drain_io {
      * in this exact loan. This check is read-only and survives ticket return. */
     bool (*surface_owned)(void *, const struct bdw_boot_page_binding *,
                            const struct scanout_interval *, uint64_t original_backing);
+    /* Inherited no-write trial: independently verify earlier posted peer
+     * writes have completed at their destinations and future peer traffic
+     * remains excluded under this exact loan and live traffic ticket. */
+    bool (*peer_writes_retired)(void *, const struct bdw_boot_page_binding *,
+                                 const struct scanout_interval *, uint64_t ticket);
 };
 
 struct bdw_boot_drain {
@@ -50,7 +55,7 @@ struct bdw_boot_drain {
     uint64_t loan_serial, lender_serial;
     uint64_t begin, last, requested_at, release_begin, ticket, framebuffer_bytes, original_backing;
     uint32_t engine_acks;
-    bool l3_ack, l3_selector_retained, permanent_alias;
+    bool l3_ack, l3_selector_retained, permanent_alias, peer_completion_seen;
     unsigned state, polls, return_polls, l3_policy_checks, l3_selector_writes;
 };
 
@@ -64,8 +69,8 @@ bool intel_bdw_boot_drain_run(struct bdw_boot_drain *, const struct bdw_boot_pag
  * trial leaves both the page and its parent's publication state unchanged. */
 bool intel_bdw_boot_drain_run_driver(struct bdw_boot_drain *, const struct bdw_boot_page_binding *,
                                     const struct scanout_interval *driver_range, const struct bdw_boot_drain_io *);
-/* Test the inherited framebuffer alias under the driver's exact interval loan.
- * The original slot must stay unchanged. No page writer is available here. */
+/* Test both completions under one live hold on the inherited alias. Require
+ * a peer completion provider. The original slot stays unchanged. */
 bool intel_bdw_boot_drain_run_inherited(struct bdw_boot_drain *, const struct bdw_boot_page_binding *,
                                        const struct scanout_interval *driver_range,
                                        uint64_t framebuffer_first, uint64_t framebuffer_bytes,
