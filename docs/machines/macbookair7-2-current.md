@@ -1069,6 +1069,32 @@ both peer-destination completion and a fresh L3 acknowledgement after
 the engine drain. The Air stayed on Ubuntu at 1% with no one-shot
 armed. No new trial or USB session was created.
 
+The peer exclusion lifetime checkpoint starts at `35e9446d6` on main
+`6ce8d9333`. Air6,1 PR 567 and Pro11,2 PR 590 remain separate. Scope is
+the Broadwell no-write verifier and its host and Q35 fixtures. Keep the
+same live peer exclusion from admission through verified reopening.
+Destination completion still requires its own observation under the
+active GPU ticket. The Pipe A pin and range loan stay held on uncertain
+return.
+
+The Air's Thunderbolt root port exposed PCIe Transactions Pending, and
+its integrated, bus-master-enabled xHCI controller exposed only power
+management and MSI capabilities. Root-port status cannot cover that
+integrated requester. The host DMI VC0 Resource Status register reports
+virtual channel negotiation and flow-control initialization. Neither
+observation provides a destination receipt for previously posted peer
+writes to the graphics aperture.
+[Broadwell-U datasheet, §§2.14 and 4.1.7](https://www.intel.com/content/www/us/en/content-details/330835/5th-generation-intel-core-processor-family-volume-2-of-2-datasheet.html)
+
+The verifier now checks the peer exclusion generation separately from
+the destination receipt and the firmware and display-proxy holds. Five
+new cases reproduced on the previous implementation. They cover a
+missing provider, an absent hold, loss during the L3 wait, and replacement
+after the completion receipt or during reopening. All 501 host cases and
+280 Q35 cases passed, along with the freestanding 2 KiB frame check. The
+Air still lacks a qualified destination receipt under a sustained native
+hold with fresh L3 completion. Ubuntu stayed at 1% and no boot was armed.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep

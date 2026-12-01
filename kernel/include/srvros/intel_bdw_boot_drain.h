@@ -43,12 +43,13 @@ struct bdw_boot_drain_io {
      * remains excluded under this exact loan and live traffic ticket. */
     bool (*peer_writes_retired)(void *, const struct bdw_boot_page_binding *,
                                  const struct scanout_interval *, uint64_t ticket);
-    /* Inherited and full-surface no-write trials require two live outer
-     * holds for this exact binding and loan. Return zero if a hold is
+    /* Inherited and full-surface no-write trials require live firmware,
+     * display-proxy and peer exclusion for this exact binding and loan. Return zero if a hold is
      * absent or unverified. Each owner issues a new, never-reused
      * generation on acquisition and holds it across GPU reopening. */
     uint64_t (*firmware_generation)(void *, const struct bdw_boot_page_binding *, const struct scanout_interval *);
     uint64_t (*proxy_generation)(void *, const struct bdw_boot_page_binding *, const struct scanout_interval *);
+    uint64_t (*peer_generation)(void *, const struct bdw_boot_page_binding *, const struct scanout_interval *);
 };
 
 struct bdw_boot_drain {
@@ -59,7 +60,7 @@ struct bdw_boot_drain {
     const struct scanout_interval *driver_range, *firmware_range;
     struct scanout_space_range target_pages, lender_pages;
     uint64_t loan_serial, lender_serial;
-    uint64_t firmware_generation, proxy_generation;
+    uint64_t firmware_generation, proxy_generation, peer_generation;
     uint64_t begin, last, requested_at, release_begin, ticket, framebuffer_bytes, original_backing;
     uint32_t engine_acks;
     bool l3_ack, l3_selector_retained, permanent_alias, peer_completion_seen;

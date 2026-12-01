@@ -43,6 +43,7 @@ static bool authorized(struct bdw_boot_drain *d)
         (!d->firmware_generation ||
          (d->io.firmware_generation(d->io.ctx,&d->binding,&d->interval) == d->firmware_generation &&
           d->io.proxy_generation(d->io.ctx,&d->binding,&d->interval) == d->proxy_generation &&
+          d->io.peer_generation(d->io.ctx,&d->binding,&d->interval) == d->peer_generation &&
           interval_held(d)));
 }
 
@@ -260,7 +261,8 @@ static bool run(struct bdw_boot_drain *d, const struct bdw_boot_page_binding *b,
         !io || !io->ctx || !io->parent || !io->now ||
         !io->pause || !io->read || !io->read_pte || !io->select_l3 || !io->request || !io->held || !io->release ||
         (framebuffer_bytes && !io->alias_owned) ||
-        (needs_peer_completion && (!io->peer_writes_retired || !io->firmware_generation || !io->proxy_generation)) ||
+        (needs_peer_completion && (!io->peer_writes_retired || !io->firmware_generation ||
+                                   !io->proxy_generation || !io->peer_generation)) ||
         !scanout_interval_boot_framebuffer_matches(b->mmio, b->aperture, b->aperture_bytes, b->fence_end)) return false;
     d->object = d;
     d->binding = *b;
@@ -292,7 +294,8 @@ static bool run(struct bdw_boot_drain *d, const struct bdw_boot_page_binding *b,
         if (!tick(d)) return finish(d, BDW_DRAIN_REFUSED);
         d->firmware_generation = d->io.firmware_generation(d->io.ctx,&d->binding,&d->interval);
         d->proxy_generation = d->io.proxy_generation(d->io.ctx,&d->binding,&d->interval);
-        if (!d->firmware_generation || !d->proxy_generation || !tick(d))
+        d->peer_generation = d->io.peer_generation(d->io.ctx,&d->binding,&d->interval);
+        if (!d->firmware_generation || !d->proxy_generation || !d->peer_generation || !tick(d))
             return finish(d, BDW_DRAIN_REFUSED);
     }
 
