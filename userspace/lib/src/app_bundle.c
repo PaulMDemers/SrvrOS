@@ -92,40 +92,38 @@ static uint64_t read_le(const unsigned char *bytes, unsigned size) {
     return value;
 }
 
-static int bundle_elf(int contents, const char *entry) {
-    int fd = open_below(contents, entry);
-    if (fd < 0) return 0;
-    struct stat st;
+struct bundle_file {
+    srv_bundle_reader read_file;
+    void *context;
+    const char *name;
+};
+
+static int bundle_elf(const struct bundle_file *file) {
     unsigned char header[64];
-    int valid = !fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size >= (off_t)sizeof(header) &&
-        read_exact(fd, header, sizeof(header)) &&
-        !memcmp(header, "\177ELF\002\001\001", 7) &&
-        read_le(header + 16, 2) == 2 && read_le(header + 18, 2) == 62 &&
-        read_le(header + 20, 4) == 1 && read_le(header + 52, 2) == 64 &&
-        read_le(header + 54, 2) == 56;
-    if (valid) {
-        uint64_t end = (uint64_t)st.st_size, offset = read_le(header + 32, 8);
-        uint64_t pc = read_le(header + 24, 8), count = read_le(header + 56, 2);
-        valid = offset >= sizeof(header) && offset <= end && count && count <= 1024 &&
-            count * 56 <= end - offset && lseek(fd, (off_t)offset, SEEK_SET) >= 0;
-        int entry_found = 0;
-        for (uint64_t i = 0; valid && i < count; i++) {
-            unsigned char segment[56];
-            if (!read_exact(fd, segment, sizeof(segment))) {
-                valid = 0;
-                break;
-            }
-            uint64_t type = read_le(segment, 4), file = read_le(segment + 8, 8);
-            uint64_t address = read_le(segment + 16, 8), bytes = read_le(segment + 32, 8);
-            uint64_t memory = read_le(segment + 40, 8);
-            if (type == 3 || (bytes && (file > end || bytes > end - file)) ||
-                (type == 1 && bytes > memory)) valid = 0;
-            if (type == 1 && (segment[4] & 1) && pc >= address && pc - address < memory) entry_found = 1;
-        }
-        valid = valid && entry_found;
+    size_t end;
+    if (!file->read_file(file->context, file->name, 0, header, sizeof(header), &end) ||
+        memcmp(header, "\177ELF\002\001\001", 7) ||
+        read_le(header + 16, 2) != 2 || read_le(header + 18, 2) != 62 ||
+        read_le(header + 20, 4) != 1 || read_le(header + 52, 2) != 64 ||
+        read_le(header + 54, 2) != 56) return 0;
+    uint64_t offset = read_le(header + 32, 8), pc = read_le(header + 24, 8);
+    uint64_t count = read_le(header + 56, 2);
+    if (offset < sizeof(header) || offset > end || !count || count > 1024 ||
+        count * 56 > end - offset) return 0;
+    int entry_found = 0;
+    for (uint64_t i = 0; i < count; i++) {
+        unsigned char segment[56];
+        size_t size;
+        if (!file->read_file(file->context, file->name, offset + i * sizeof(segment),
+                             segment, sizeof(segment), &size) || size != end) return 0;
+        uint64_t type = read_le(segment, 4), file_offset = read_le(segment + 8, 8);
+        uint64_t address = read_le(segment + 16, 8), bytes = read_le(segment + 32, 8);
+        uint64_t memory = read_le(segment + 40, 8);
+        if (type == 3 || (bytes && (file_offset > end || bytes > end - file_offset)) ||
+            (type == 1 && bytes > memory)) return 0;
+        if (type == 1 && (segment[4] & 1) && pc >= address && pc - address < memory) entry_found = 1;
     }
-    close(fd);
-    return valid;
+    return entry_found;
 }
 
 static void skip_space(const char **cursor) {
@@ -195,16 +193,15 @@ static int document_types(const char **cursor, struct srv_bundle *bundle) {
     return token(cursor, ']');
 }
 
-static int manifest(int contents, const char *root, struct srv_bundle *bundle) {
-    int fd = open_below(contents, "manifest.json");
-    if (fd < 0) return 0;
-    struct stat st;
+static int manifest(const char *root, srv_bundle_reader read_file, void *context,
+                    struct srv_bundle *bundle) {
+    const char *name = "manifest.json";
     char text[SRV_BUNDLE_MANIFEST_MAX + 1];
-    int valid = !fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size > 0 &&
-        st.st_size <= SRV_BUNDLE_MANIFEST_MAX && read_exact(fd, text, (size_t)st.st_size);
-    close(fd);
-    if (!valid || memchr(text, 0, (size_t)st.st_size)) return 0;
-    text[st.st_size] = 0;
+    size_t length, size;
+    if (!read_file(context, name, 0, NULL, 0, &length) || !length || length >= sizeof(text) ||
+        !read_file(context, name, 0, text, length, &size) || size != length ||
+        memchr(text, 0, length)) return 0;
+    text[length] = 0;
     const char *cursor = text;
     enum { FIELD_ICON = 7, FIELD_DOCUMENTS };
     static const char *const keys[] = {"format","id","name","version","entry","platform","sdk","icon","documents"};
@@ -229,21 +226,49 @@ static int manifest(int contents, const char *root, struct srv_bundle *bundle) {
     } while (token(&cursor, ','));
     if (!token(&cursor, '}')) return 0;
     skip_space(&cursor);
-    valid = !*cursor && (present & 0x7f) == 0x7f && srv_bundle_id_valid(bundle->id) &&
+    struct bundle_file executable = {read_file, context, entry};
+    int valid = !*cursor && (present & 0x7f) == 0x7f && srv_bundle_id_valid(bundle->id) &&
         !strncmp(entry, "bin/", 4) && srv_bundle_relative(entry) &&
         !strcmp(platform, "x86_64-srvros") &&
         full_path(bundle->executable, sizeof(bundle->executable), root, entry) &&
-        bundle_elf(contents, entry);
+        bundle_elf(&executable);
     if (valid && (present & (1u << FIELD_ICON))) {
         valid = !strncmp(icon, "resources/", 10) &&
             srv_bundle_relative(icon) && full_path(bundle->icon, sizeof(bundle->icon), root, icon);
-        if (valid) {
-            fd = open_below(contents, icon);
-            valid = fd >= 0 && !fstat(fd, &st) && S_ISREG(st.st_mode);
-            if (fd >= 0) close(fd);
-        }
+        if (valid) valid = read_file(context, icon, 0, NULL, 0, &size);
     }
     return valid;
+}
+
+int srv_bundle_validate(const char *root, srv_bundle_reader read_file, void *context,
+                        struct srv_bundle *out) {
+    if (!root || !out || !bundle_path_valid(root)) return 0;
+    struct srv_bundle bundle = {0};
+    if (!manifest(root, read_file, context, &bundle)) return 0;
+    strcpy(bundle.root, root);
+    *out = bundle;
+    return 1;
+}
+
+struct directory_reader {
+    int directory, fd;
+    char name[SRV_BUNDLE_PATH];
+};
+
+static int read_bundle_file(void *context, const char *name, size_t offset, void *data,
+                            size_t length, size_t *size) {
+    struct directory_reader *reader = context;
+    if (strcmp(reader->name, name)) {
+        if (reader->fd >= 0) close(reader->fd);
+        reader->fd = open_below(reader->directory, name);
+        strcpy(reader->name, name);
+    }
+    struct stat st;
+    int fd = reader->fd;
+    if (fd < 0 || fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_size < 0 ||
+        offset > (uint64_t)st.st_size || length > (uint64_t)st.st_size - offset) return 0;
+    *size = (size_t)st.st_size;
+    return !length || (lseek(fd, (off_t)offset, SEEK_SET) >= 0 && read_exact(fd, data, length));
 }
 
 enum srv_bundle_result srv_bundle_open(const char *root, struct srv_bundle *out) {
@@ -252,15 +277,14 @@ enum srv_bundle_result srv_bundle_open(const char *root, struct srv_bundle *out)
     if (fd < 0) return errno == ENOENT ? SRV_BUNDLE_MISSING : SRV_BUNDLE_IO;
     int contents = open_below(fd, "Contents");
     close(fd);
+    if (contents < 0) return SRV_BUNDLE_INVALID;
     struct stat st;
-    struct srv_bundle bundle = {0};
-    int valid = contents >= 0 && !fstat(contents, &st) && S_ISDIR(st.st_mode) &&
-        manifest(contents, root, &bundle);
-    if (contents >= 0) close(contents);
-    if (!valid) return SRV_BUNDLE_INVALID;
-    strcpy(bundle.root, root);
-    *out = bundle;
-    return SRV_BUNDLE_OK;
+    struct directory_reader reader = {.directory = contents, .fd = -1};
+    int valid = !fstat(contents, &st) && S_ISDIR(st.st_mode) &&
+        srv_bundle_validate(root, read_bundle_file, &reader, out);
+    if (reader.fd >= 0) close(reader.fd);
+    close(contents);
+    return valid ? SRV_BUNDLE_OK : SRV_BUNDLE_INVALID;
 }
 
 enum srv_bundle_result srv_bundle_find(const char *id, struct srv_bundle *out) {

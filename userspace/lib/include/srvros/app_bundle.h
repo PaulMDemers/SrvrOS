@@ -51,6 +51,12 @@ static inline int srv_bundle_relative(const char *path) {
 int srv_bundle_id_valid(const char *id);
 int srv_bundle_document_extension(const char *path, char extension[SRV_BUNDLE_EXTENSION]);
 int srv_bundle_accepts_document(const struct srv_bundle *bundle, const char *path);
+/* Read from one immutable Contents tree. A zero-length read tests that a
+ * member is a regular file and returns its size through the last argument. */
+typedef int (*srv_bundle_reader)(void *context, const char *path, size_t offset,
+                                void *data, size_t length, size_t *size);
+int srv_bundle_validate(const char *root, srv_bundle_reader read_file, void *context,
+                        struct srv_bundle *out);
 enum srv_bundle_result srv_bundle_open(const char *root, struct srv_bundle *out);
 enum srv_bundle_result srv_bundle_find(const char *id, struct srv_bundle *out);
 const char *srv_bundle_error(enum srv_bundle_result result);

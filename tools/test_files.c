@@ -79,6 +79,16 @@ static void bundle_actions(void) {
     assert(bundle_launches==1 && t.job.busy && t.job.request.operation==DESK_FILE_LIST &&
            !strcmp(t.job.request.path,"/fat/Sketch.app"));
 }
+static void package_actions(void) {
+    init();
+    t.entries[0]=(struct desk_file_entry){.name="Sketch.SRVPKG",.inode=72};
+    t.file_count=1;file_rows(&t);
+    expected_app=DESK_APP_PACKAGES;expected_path="/fat/Sketch.SRVPKG";
+    choose(72);activate(TOOL_OPEN);
+    assert(launched==1 && !t.job.busy);
+    activate(TOOL_LIST);
+    assert(launched==2 && !t.job.busy);
+}
 static void finish_status(unsigned status) {
     t.job.busy=0;t.job.response.status=status;tool_files_finish(&t,1);
 }
@@ -275,7 +285,7 @@ int main(int argc,char **argv) {
     recovery_selection(0,DESK_FILE_COPY);recovery_selection(1,DESK_FILE_COPY);
     for(int i=0;i<4;i++)recovery_notice(i);
     recovery_worker();
-    transfer_tests();alias_tests();close_failure_tests();bundle_actions();
+    transfer_tests();alias_tests();close_failure_tests();bundle_actions();package_actions();
     init();
     assert(t.file_count==3 && t.entries[0].directory && !strcmp(t.entries[1].name,"Alpha"));
     assert(!strcmp(t.file_dates[2],"2026-10-18 12:34"));choose(5);activate(TOOL_OPEN);assert(launched==1);

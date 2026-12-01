@@ -5,6 +5,9 @@ Normal executable paths, PATH lookup, and the existing `/bin`, `/usr/bin`, and
 `/fat/bin` namespace continue to work. A bundle adds desktop identity, an entry
 point, and resources to a regular executable.
 
+Publish bundles alongside commands or libraries using the
+[software package format](software-packages.md).
+
 A bundle directory follows the packaging pattern used by
 [macOS](https://developer.apple.com/library/archive/documentation/CoreFoundation/Conceptual/CFBundles/BundleTypes/BundleTypes.html).
 Discovery and document routing belong to the desktop, as in

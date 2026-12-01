@@ -1,0 +1,42 @@
+#ifndef SRVPKG_PACKAGE_H
+#define SRVPKG_PACKAGE_H
+
+#include <srvros/app_store.h>
+
+#define PACKAGE_FILES 258
+#define PACKAGE_BYTES (32u << 20)
+#define PACKAGE_BLOCK 512u
+#define PACKAGE_LIMIT (36u << 20)
+
+struct package_file {
+    char path[256], hash[65];
+    uint32_t size, mode;
+    int directory;
+    const unsigned char *data;
+};
+
+struct package_signature {
+    char key[65], value[129];
+};
+
+struct package {
+    struct srv_package_receipt receipt;
+    char name[97], application[SRV_BUNDLE_ID], app_path[256], payload_hash[65], publisher[64];
+    unsigned count, signatures;
+    uint32_t compressed_size, unpacked_size;
+    size_t tar_size;
+    struct package_file files[PACKAGE_FILES];
+    struct package_signature signatures_by_key[16];
+    unsigned char *payload;
+};
+
+const char *package_manifest(struct package *pkg, const char *json);
+int package_signatures(struct package *pkg, const char *json);
+void package_release(struct package *pkg);
+const char *package_read(struct package *pkg, const char *path, const char *home);
+const char *package_trust(const char *home, const char *path, const char *publisher, char fingerprint[65]);
+const char *package_ready(struct package *pkg, const char *home);
+const char *package_install(struct package *pkg, const char *home);
+int package_review(const char *path, const char *home);
+
+#endif

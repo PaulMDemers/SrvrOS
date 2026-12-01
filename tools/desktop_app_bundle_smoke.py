@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Exercise release and profile bundles and legacy execution in a disposable VM."""
+"""Exercise app bundles, legacy execution, and signed packages in a disposable VM."""
 import json
 import os
 from pathlib import Path
+import shutil
 import socket
 import struct
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -26,6 +28,81 @@ def drawing_bitmap():
     pixels = row * 2
     return (struct.pack("<2sIHHI", b"BM", 54 + len(pixels), 0, 0, 54) +
             struct.pack("<IiiHHIIiiII", 40, 2, 2, 1, 24, 0, len(pixels), 0, 0, 0, 0) + pixels)
+
+
+def package_fixture(root, scratch):
+    package_id = "org.example.sketch-package"
+    bundle_id = "org.example.packaged-sketch"
+    payload = scratch / "payload"
+    bundle = payload / "apps/Sketch.app"
+    shutil.copytree(root / "build/app-bundles/Sketch.app", bundle)
+    manifest_path = bundle / "Contents/manifest.json"
+    manifest = json.loads(manifest_path.read_bytes())
+    manifest.update(id=bundle_id, name="Packaged Sketch", documents=[])
+    (bundle / "Contents/bin/sketch").chmod(0o755)
+    recipe = scratch / "recipe.json"
+    metadata = {
+        "id": package_id, "name": "Packaged Sketch", "version": "1.0.0", "revision": 1,
+        "platform": "x86_64-srvros", "abi": "srvros-static-1", "scope": "profile", "requires": [],
+        "applications": [{"id": bundle_id, "path": "apps/Sketch.app"}],
+    }
+    key = scratch / "publisher.pem"
+    subprocess.run(["openssl", "genpkey", "-algorithm", "Ed25519", "-out", key], check=True)
+    der = subprocess.check_output(["openssl", "pkey", "-in", key, "-pubout", "-outform", "DER"])
+    files = {"publisher.hex": (der[-32:].hex() + "\n").encode()}
+    releases = (("install.srvpkg", "1.0.0"), ("upgrade.srvpkg", "2.0.0"),
+                ("interrupt.srvpkg", "3.0.0"))
+    for filename, version in releases:
+        if version == "3.0.0":
+            # The first file appears before the large resource directory is
+            # staged. Splitting the data respects the guest's per-file limit.
+            (bundle / "Contents/z-stage-witness").write_bytes(b"staging\n")
+            resources = bundle / "Contents/zz-assets"
+            resources.mkdir()
+            for part in range(24):
+                with (resources / f"part-{part:02d}").open("wb") as resource:
+                    resource.truncate(1280 << 10)
+        manifest_path.write_text(json.dumps(manifest | {"version": version}))
+        recipe.write_text(json.dumps(metadata | {"version": version}))
+        archive = scratch / filename
+        subprocess.run([sys.executable, root / "tools/srvpkg.py", "pack", recipe, payload,
+                        "-o", archive, "--sign-key", key], check=True, capture_output=True)
+        files[filename] = archive.read_bytes()
+    store = f"{PROFILE}/.local/share/srvros/apps/{bundle_id}"
+    files["upgrade.sh"] = f"""export PATH=/fat/bin:/bin
+export HOME={PROFILE}
+export SRVROS_DESKTOP_HOME={PROFILE}
+export SRVROS_PROFILE_ID={PROFILE_ID}
+export XDG_CONFIG_HOME={PROFILE}/.config
+export XDG_DATA_HOME={PROFILE}/.local/share
+export XDG_CACHE_HOME={PROFILE}/.cache
+srvapp inspect {bundle_id} || exit 1
+srvpkg install /fat/package-test/upgrade.srvpkg || exit 1
+srvapp inspect {bundle_id} || exit 1
+if srvpkg install /fat/package-test/install.srvpkg; then exit 1; fi
+srvpkg install /fat/package-test/interrupt.srvpkg &
+installer=$!
+caught=no
+attempt=0
+while test "$attempt" -lt 160; do
+    if find {store} -name z-stage-witness | grep -q z-stage-witness; then
+        kill -9 "$installer" || exit 1
+        caught=yes
+        break
+    fi
+    attempt=$((attempt + 1))
+done
+test "$caught" = yes || exit 1
+wait $installer
+status=$?
+test "$status" -eq 137 || exit 1
+echo package-stage-interrupted
+srvapp inspect {bundle_id} || exit 1
+srvpkg remove {package_id} || exit 1
+if srvapp inspect {bundle_id}; then exit 1; fi
+echo package-removal-verified
+""".encode()
+    return files
 
 
 def prepare_disk(root, disk):
@@ -60,9 +137,13 @@ for version in first second; do
     cp /fat/bundle-test/$version.json /fat/home/User.app/Contents/manifest.json || exit 1
     srvapp install /fat/home/User.app || exit 1
 done
-srvapp inspect org.example.sketch
+srvapp inspect org.example.sketch || exit 1
+if srvpkg verify /fat/package-test/install.srvpkg; then exit 1; fi
+srvpkg trust /fat/package-test/publisher.hex "Smoke Publisher" || exit 1
+srvpkg verify /fat/package-test/install.srvpkg || exit 1
 """.encode(),
     })
+    image.add_directory_files("package-test", package_fixture(root, disk.parent))
     disk.write_bytes(image.data)
 
 
@@ -154,7 +235,8 @@ def main():
                 serial.sendall(b"run /fat/bin/sh /fat/bundle-test/prepare.sh\n")
                 wait(b"Installed Installed Sketch (org.example.sketch) 1.0.0", timeout=75)
                 wait(b"Installed Installed Sketch (org.example.sketch) 2.0.0", timeout=75)
-                wait(b"Installed Sketch (org.example.sketch) 2.0.0", b"srv> ")
+                wait(b"Installed Sketch (org.example.sketch) 2.0.0", b"srvpkg: No valid signature")
+                wait(b"Trusted Smoke Publisher", b"Signature, payload and application verified.", b"srv> ")
                 serial.sendall(f"run /fat/bin/deskd --profile={PROFILE} --apps-trace\n".encode())
                 wait(f"deskd: profile id={PROFILE_ID} home={PROFILE}".encode(),
                      b"desktools: starting role=text", b"deskd: commit")
@@ -270,11 +352,46 @@ def main():
                 wait(b"document-default id=system path=" + DOCUMENT)
                 expect_document(b"deskview")
 
+                shortcut("ctrl-l")
+                type_text("/fat/package-test")
+                qmp.key("ret")
+                wait(b"file-result role=files op=3 status=0")
+                # Files is tiled left at 1280 by 800. The package is the
+                # first item in its table, below the path and column headers.
+                qmp.mouse(130 - 940, 242 - 750)
+                for button in (1, 0, 1, 0):
+                    qmp.call("human-monitor-command", {"command-line": f"mouse_button {button}"})
+                    time.sleep(.09)
+                wait(b"srvpkg: review ready", b"deskd: commit")
+                shot("package-review")
+                shortcut("esc")
+                wait(b"deskd: retired pid=")
+                qmp.key("ret")
+                wait(b"srvpkg: review ready", b"deskd: commit")
+                qmp.key("tab")
+                qmp.key("ret")
+                wait(b"srvpkg: activation complete", timeout=75)
+                shot("package-installed")
+                shortcut("esc")
+                wait(b"deskd: retired pid=")
+                search("Packaged Sketch")
+                wait(b"desktop-bundle: launched id=org.example.packaged-sketch root=",
+                     b"desksketch: loaded bundle welcome resource", b"deskd: commit")
+                shortcut("ctrl-w")
+                wait(b"desksketch: exited failure=0")
+
                 shortcut("f10")
                 shortcut("end")
                 shortcut("ret")
                 wait(b"deskd: exited", timeout=60)
                 wait(b"srv> ")
+                serial.sendall(b"run /fat/bin/sh /fat/package-test/upgrade.sh\n")
+                wait(b"Packaged Sketch (org.example.packaged-sketch) 1.0.0")
+                wait(b"Packaged Sketch (org.example.packaged-sketch) 2.0.0", timeout=75)
+                wait(b"srvpkg: Package conflicts")
+                wait(b" status 137", b"package-stage-interrupted", timeout=90)
+                wait(b"Packaged Sketch (org.example.packaged-sketch) 2.0.0")
+                wait(b"package-removal-verified", b"srv> ")
                 serial.sendall(b"cat /fat/home/bundle.log\n")
                 wait(b"bundle-args", b"srv> ")
                 serial.sendall(b"cat /fat/home/legacy.log\n")
@@ -288,7 +405,7 @@ def main():
                 qmp.sock.close()
             finally:
                 stop_process(process)
-    print(f"desktop-app-bundle: PASS launch, relocation, profile upgrades, Open With and document defaults. Evidence: {evidence}")
+    print(f"desktop-app-bundle: PASS launch, relocation, profile upgrades, Open With, document defaults, and signed package review, upgrades, interruption and removal. Evidence: {evidence}")
 
 
 if __name__ == "__main__":
