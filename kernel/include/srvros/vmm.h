@@ -14,6 +14,9 @@
 /* CPU0, IRQs masked: observational guard only, no lease or SMP proof.
  * Requires current untagged kernel CR3 and no registered nonkernel root. */
 bool vmm_diagnostic_sole_kernel_root(uint64_t expected);
+/* Checks the current untagged kernel CR3 with IRQs masked. Callers that
+ * retain other roots must separately exclude scheduling. */
+bool vmm_kernel_root_current(uint64_t expected);
 void vmm_init(void);
 /* Page operations require canonical virtual addresses; mapping/mutation also
  * require page alignment. Invalid addresses are refused before table access. */

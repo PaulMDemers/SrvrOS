@@ -9,21 +9,25 @@ import subprocess
 import time
 
 
-def capture_laptop_state(output, errors):
+def capture_laptop_state(output, errors, sys_root=Path("/sys")):
     """Read an explicit non-identifying property set; never alter power/display state."""
     fields = {
         "power_supply": ("type", "status", "online", "present", "capacity",
             "voltage_now", "current_now", "power_now", "energy_now", "energy_full",
             "energy_full_design", "charge_now", "charge_full", "charge_full_design",
-            "cycle_count", "technology", "temp"),
+            "cycle_count", "technology", "temp", "charge_behaviour",
+            "charge_control_start_threshold", "charge_control_end_threshold"),
         "backlight": ("type", "brightness", "actual_brightness", "max_brightness", "bl_power"),
+        "leds": ("brightness", "max_brightness"),
     }
     captured = {}
     for kind, names in fields.items():
-        root = Path("/sys/class") / kind
+        root = sys_root / "class" / kind
         devices = []
         if root.is_dir():
             for node in sorted(root.iterdir()):
+                if kind == "leds" and not node.name.endswith(":kbd_backlight"):
+                    continue
                 item = {"name": node.name, "sysfs_path": str(node.resolve()), "properties": {}}
                 for name in names:
                     source = node / name
@@ -48,6 +52,14 @@ def capture_laptop_state(output, errors):
                         item[name] = str(source.resolve())
                 devices.append(item)
         captured[kind] = devices
+    captured["ambient_light"] = []
+    for node in sorted((sys_root / "bus/platform/devices").glob("applesmc.*")):
+        source = node / "light"
+        if source.exists():
+            try:
+                captured["ambient_light"].append({"name": node.name, "value": source.read_text().strip()})
+            except OSError as error:
+                errors.append(f"{source}: {error}")
     captured["note"] = "Read-only Linux sysfs snapshots; values retain kernel units and are not sampled atomically. Battery serial/manufacturer/model fields are excluded."
     (output / "laptop-state.json").write_text(json.dumps(captured, indent=2) + "\n")
 

@@ -1,10 +1,13 @@
 #include <srvros/sync_timing.h>
+#include <srvros/arch.h>
 #include <srvros/syscall.h>
 #include <srvros/capture_write_timing.h>
 #include <srvros/session_scope.h>
 #include <srvros/file_stream_kernel.h>
 #include <srvros/file_verify_kernel.h>
 #include <srvros/mount_snapshot.h>
+#include <srvros/pro81_sdxc.h>
+#include <srvros/sdxc.h>
 #include <srvros/exfat_stream.h>
 #include <srvros/path_limits.h>
 #include <srvros/devices.h>
@@ -4373,6 +4376,17 @@ static void syscall_dispatch_impl(struct isr_frame *frame) {
     case SYS_GUI_REGISTER:
         frame->rax = (uint64_t)syscall_gui_register();
         return;
+    case SYS_PRO81_LID_TRIAL:
+        frame->rax = (uint64_t)(gui_server_is_owner(process_pid(process_current())) &&
+            !scheduler_current_user_thread_context() ? s3_desktop_lid_poll() : -1);
+        return;
+    case SYS_PRO81_SDXC: {
+        uint64_t flags = irq_save();
+        frame->rax = frame->rdi <= SRV_SDXC_EJECT ?
+            (uint64_t)pro81_sdxc_desktop_control(frame->rdi) : (uint64_t)SRV_ERR_INVAL;
+        irq_restore(flags);
+        return;
+    }
     case SYS_SCHED_TRACE:
         frame->rax=(uint64_t)syscall_sched_trace(frame->rdi,(struct srv_sched_trace *)frame->rsi,frame->rdx);
         return;

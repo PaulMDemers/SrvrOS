@@ -23,6 +23,7 @@ prefix=r'''
 #include <string.h>
 #include <srvros/syscall_numbers.h>
 #include <srvros/path_limits.h>
+#include <srvros/process_credentials.h>
 #define MAX_PATH_LENGTH SRV_PATH_MAX
 struct isr_frame {uint64_t rax,rdi,rsi,rdx,rcx,r8,r9;};
 static bool irq_enabled=true,foreign,user_safe,eligible,mapped,killed;
@@ -33,6 +34,14 @@ static void irq_restore(uint64_t f) {if(f&512)irq_enabled=true;}
 static bool user_buffer_ok(void *out,uint64_t n,bool write) {(void)write;assert(!irq_enabled);return out && n && mapped;}
 static bool copy_to_user(void *out,const void *in,uint64_t n) {assert(!irq_enabled && mapped);memcpy(out,in,n);copies++;return true;}
 static bool process_should_exit_current(void) {return killed;}
+static inline void *process_current(void) {return NULL;}
+static inline struct srv_process_credentials process_get_credentials(const void *process) {
+    assert(!process);return (struct srv_process_credentials){0};
+}
+static inline bool process_fd_is_console(void *process,uint64_t fd,bool input) {
+    (void)process;(void)fd;(void)input;
+    assert(!"the fixture dispatches as root");return false;
+}
 static bool process_directory_try_read_info(uint64_t fd,void *out,uint64_t cap,int64_t *result) {
     assert(!irq_enabled && cap<=SRV_DIRECTORY_BATCH_MAX*sizeof(struct srv_dirent_info));attempts++;
     if(!eligible || !foreign || held || !user_safe || fd!=3)return false;

@@ -1,24 +1,21 @@
 # Roadmap
 
-Updated November 23, 2026. The goal is a pleasant native desktop on the MacBook
+Updated November 30, 2026. The goal is a pleasant native desktop on the MacBook
 Air, with a solid shell and server foundation. The [current status](status.md)
 and [machine records](machines/README.md) separate implementation from physical
 acceptance. The [device parity ledger](device-parity.md) compares the Air with
 ongoing Pro work.
 
-## Current browser work — WebCore audit, November 5, 2026
+## Current browser work
 
-The user explicitly resumed the next browser milestone after the completed
-workspace reset: dependency/configuration audit and software-backend design
-review only. The [WebCore audit](browser-webcore-audit.md) records checksum-pinned
-WPE2.54.2 findings, a proposed CPU SHM frame adapter, runtime gaps and owner review.
-Source inspection confirms a noncomposited Skia raster path; the first mandatory
-WPE target-library lookup is GLib. Current MAP_SHARED/IPC and signal/session
-qualification boundaries prevent claiming that stock WPE can run. A full target
-configure, dependency/engine build and rendered page are not accepted by this
-audit. Runtime and SrvrUI owner reviews are complete with explicit shared-memory, IPC,
-wait and frame-completion implementation gates. No shared implementation or
-production capability change is in scope.
+The [WebCore audit](browser-webcore-audit.md) records the reviewed Skia and SHM
+design. The [qualification record](browser-port.md#november-30-browser-closeout)
+covers the pinned WPE 2.54.2 diagnostic compile and link and the separately
+matched no-JIT JSC guest. The next browser acceptance target is a bundled page
+that repaints and presents in a native SrvrOS window, with the full helper
+lifecycle and frame outcome verified. Integration owns the anonymous-memory
+draft and the normal thread-context candidate. The standalone root-guest proof
+leaves installed-account admission open.
 
 The [GLib prerequisite probe](browser-glib-prereq.md) verifies
 native wait primitives and the iconv, PCRE2, libffi, zlib and proxy-libintl
@@ -52,7 +49,6 @@ The pinned GLib build now produces all four target static archives, including
 `libgio-2.0.a`. A linked GioUnix probe passed on SrvrOS with and without
 a mounted exFAT volume. The mounted guest also verified the active
 `/bin`, `/usr`, `/var` and `/home` projections backed by `/fat`.
-Shared-memory and IPC design remains with its runtime owner.
 
 ## Final integration and workspace reset — November 4, 2026
 

@@ -11,6 +11,7 @@ static struct acpi_table_info table={.signature="DSDT",.physical_address=0x1000,
 uint64_t timer_ticks(void) { return clock_us/10000; }
 uint64_t timer_monotonic_us(void) { return clock_us; }
 bool timer_reference_ready(void) { return true; }
+bool display_profile_is_pro81(void) { return false; }
 bool timer_delay_us(uint64_t us) { assert(us==8);clock_us+=us;return delay_ok; }
 uint64_t pci_device_count(void) { return chipset?2:0; }
 const struct pci_device *pci_device_at(uint64_t i) { assert(i<2);return &devices[i]; }
@@ -24,6 +25,9 @@ bool laptop_pro_display_match(uint16_t gpu,uint16_t pch,const uint8_t *data,size
 bool laptop_air61_display_match(uint16_t gpu,uint16_t pch,const uint8_t *data,size_t size) {
     assert(data==(uint8_t*)&table && size==35034);return firmware && gpu==0x0a26 && pch==0x9c43;
 }
+bool laptop_pro81_firmware_match(uint16_t gpu,uint16_t pch,const uint8_t *data,size_t size) {
+    assert(data==(uint8_t*)&table && size==35034);return firmware && gpu==0x0126 && pch==0x1c49;
+}
 bool scheduler_spawn_io_service(const char *name,scheduler_thread_fn fn,void *arg,scheduler_wait_condition_fn eligible) { assert(!strcmp(name,"smc") && fn==worker && !arg && eligible==ready);return spawn_ok; }
 bool scheduler_wait(struct scheduler_wait_queue *q,scheduler_wait_condition_fn fn,void *arg) { (void)q;(void)fn;(void)arg;assert(0);return false; }
 bool scheduler_wait_timeout(struct scheduler_wait_queue *q,scheduler_wait_condition_fn fn,void *arg,uint64_t deadline) { (void)q;(void)fn;(void)arg;(void)deadline;assert(0);return false; }
@@ -34,7 +38,16 @@ static void reply(const uint8_t *data,unsigned length) {
     transport.io=(struct smc_io){&m,model_status,model_read,model_command,model_argument};
     step();assert(m.commands==1 && m.args==5 && m.reads==length);
 }
-static void init(void) { initialized=false;stage=0;snapshot=(struct srv_smc_status){.version=SRV_SMC_VERSION};smc_init(); }
+static void init(void) { initialized=stopping=false;stage=0;snapshot=(struct srv_smc_status){.version=SRV_SMC_VERSION};smc_init(); }
+static void battery_sample(const uint16_t words[AC_END+1]) {
+    clock_us+=1500000;
+    for(unsigned i=0;i<=AC_END;i++) {
+        uint8_t data[2]={(uint8_t)words[i],0};
+        if(battery_keys[i].size==2) { data[0]=(uint8_t)(words[i]>>8);data[1]=(uint8_t)words[i]; }
+        reply(data,battery_keys[i].size);
+        assert(m.command==0x10 && !memcmp(m.key,battery_keys[i].name,4));
+    }
+}
 int main(void) {
     chipset=false;init();assert(snapshot.state==SRV_SMC_UNAVAILABLE);
     chipset=true;firmware=false;init();assert(snapshot.state==SRV_SMC_UNAVAILABLE);
@@ -85,5 +98,104 @@ int main(void) {
     assert(cached.samples==1 && m.commands==commands);
     clock_us+=1000000;reply(fan,2);assert(snapshot.samples==2 && !memcmp(m.key,"F0Ac",4));
     init();count[0]=2;reply(count_info,6);reply(count,1);assert(snapshot.state==SRV_SMC_FAULT && snapshot.error==0x102);
+    devices[0].device_id=0x0126;devices[1].device_id=0x1c49;
+    firmware=false;init();assert(snapshot.state==SRV_SMC_UNAVAILABLE && !expected_fans);
+    firmware=true;init();assert(expected_fans==1 && snapshot.state==SRV_SMC_STARTING);
+    count[0]=1;reply(count_info,6);reply(count,1);reply(fan_info,6);
+    assert(stage==4 && !memcmp(m.key,"F0Ac",4));
+    fan[0]=0x1f;fan[1]=0x48;reply(fan,2);
+    assert(snapshot.state==SRV_SMC_ACTIVE && snapshot.fan_count==1 && snapshot.fan_millirpm==2002000);
+    commands=m.commands;
+    stopping=true;step();
+    assert(!working && transaction_boundary() && m.commands==commands && snapshot.samples==1);
+    initialized=stopping=false;smc_battery_init();
+    assert(working && battery.value.state==BATTERY_SERVICE_STARTING);
+    for(unsigned i=0;i<AC_END;i++) {
+        uint8_t info[6]={battery_keys[i].size,0,0,0,0,0x80};
+        memcpy(info+1,battery_keys[i].type,4);
+        reply(info,6);assert(m.command==0x13 && !memcmp(m.key,battery_keys[i].name,4));
+    }
+    uint16_t words[AC_END+1]={1,1,0,12435,5276,5401,98,1};
+    battery_sample(words);
+    struct battery_service_status power;
+    smc_battery_status(&power);
+    assert(power.flags==(BATTERY_CACHE_VALID|BATTERY_CACHE_FRESH|BATTERY_CACHE_AC_PRESENT));
+    assert(power.sample.voltage_uv==12435000 && power.sample.current_ua==0 && power.sample.relative_soc==98);
+    assert(power.sample.remaining_capacity==5276000 && power.sample.full_capacity==5401000);
+    words[AC_END]=0;battery_sample(words);
+    smc_battery_status(&power);
+    assert(power.error==BATTERY_SERVICE_AC_CHANGED && power.rejected==1 && (power.flags&BATTERY_CACHE_STALE));
+    words[AC_BEGIN]=0;words[CURRENT]=0xf8f0;battery_sample(words);
+    smc_battery_status(&power);
+    assert(power.sample.current_ua==-1808000 && power.sample.generation==3);
+    assert(power.flags==(BATTERY_CACHE_VALID|BATTERY_CACHE_FRESH));
+    stopping=true;step();
+    assert(!working && transaction_boundary());
+    initialized=stopping=false;devices[1].device_id=0x9c43;smc_battery_init();
+    assert(!working && battery.value.state==BATTERY_SERVICE_UNAVAILABLE);
+    initialized=false;
+    assert(!smc_lid_probe_start());
+    lid_probe=true;
+    smc_transport_init(&transport,(struct smc_io){&m,model_status,model_read,model_command,model_argument});
+    uint8_t closed;
+    for (uint8_t raw=0;raw<2;raw++) {
+        m=(struct model){.length=1,.reply={raw}};
+        assert(smc_lid_probe_read(&closed) && closed==raw);
+        assert(m.command==0x10 && !memcmp(m.key,"MSLD",4));
+    }
+    m=(struct model){.length=1,.reply={2}};
+    assert(!smc_lid_probe_read(&closed) && !lid_probe);
+    assert(!smc_lid_probe_read(&closed) && m.commands==1);
+    devices[0].device_id=0x1626;devices[1].device_id=0x9cc3;
+    /* Discovery is opt-in and shares the serialized worker. */
+    init();count[0]=1;reply(count_info,6);reply(count,1);reply(fan_info,6);reply(fan,2);
+    assert(!smc_probe_request(SMC_PROBE_FAN_TARGET,1));
+    assert(smc_probe_request(SMC_PROBE_ALS,0));
+    assert(!smc_probe_request(SMC_PROBE_KEYBOARD,0));
+    uint8_t als_info[]={10,'{','a','l','v',0x80};
+    uint8_t als_value[]={0,1,2,3,4,5,6,7,8,9};
+    reply(als_info,6);assert(probe.state==SMC_PROBE_PENDING && probe.length==10);
+    reply(als_value,10);assert(probe.state==SMC_PROBE_DONE && !memcmp(probe.value,als_value,10));
+    assert(probe.als_valid && probe.alv0_raw_level==385 && probe.sampled_us==clock_us);
+    uint64_t als_sampled=probe.sampled_us;
+    assert(!smc_probe_request(SMC_PROBE_FAN_TARGET,1));
+    assert(probe.als_valid && probe.alv0_raw_level==385 && probe.sampled_us==als_sampled);
+    assert(smc_probe_request(SMC_PROBE_ALS,0));
+    assert(!probe.als_valid && !probe.sampled_us && !probe.alv0_raw_level);
+    uint8_t als6_info[]={6,'{','a','l','v',0x80};
+    uint8_t als6_value[]={0,1,180,3,4,5};
+    reply(als6_info,6);reply(als6_value,6);
+    assert(probe.state==SMC_PROBE_DONE && probe.als_valid && probe.alv0_raw_level==180 && probe.sampled_us==clock_us);
+    assert(smc_probe_request(SMC_PROBE_KEYBOARD,0));
+    uint8_t kbd_info[]={2,'{','l','k','b',0x40};reply(kbd_info,6);
+    assert(probe.state==SMC_PROBE_DONE && probe.length==2 && m.command==0x13);
+    assert(smc_probe_request(SMC_PROBE_FAN_MODE,0));
+    uint8_t bad_info[]={2,'u','i','1','6',0};reply(bad_info,6);
+    assert(probe.state==SMC_PROBE_REFUSED && snapshot.state==SRV_SMC_ACTIVE);
+    struct smc_probe_result p;smc_probe_status(&p);assert(p.state==SMC_PROBE_REFUSED);
+    assert(smc_probe_request(SMC_PROBE_FAN_TARGET,0));
+    m=(struct model){.status=1};transport.io=(struct smc_io){&m,model_status,model_read,model_command,model_argument};
+    step();smc_probe_status(&p);
+    assert(p.state==SMC_PROBE_FAULT && p.error==SMC_EXTRA_DATA && snapshot.state==SRV_SMC_FAULT && !working && !m.commands);
+    /* A later regular fan failure quarantines and erases a completed ALS. */
+    init();count[0]=1;reply(count_info,6);reply(count,1);reply(fan_info,6);reply(fan,2);
+    assert(smc_probe_request(SMC_PROBE_ALS,0));reply(als6_info,6);reply(als6_value,6);
+    assert(probe.state==SMC_PROBE_DONE && probe.als_valid);
+    m=(struct model){.status=1};transport.phase=SMC_IDLE;
+    transport.io=(struct smc_io){&m,model_status,model_read,model_command,model_argument};
+    step();smc_probe_status(&p);
+    assert(p.kind==SMC_PROBE_ALS && p.state==SMC_PROBE_FAULT && p.error==SMC_EXTRA_DATA);
+    assert(!p.als_valid && !p.alv0_raw_level && !p.sampled_us && !p.length);
+    for(unsigned i=0;i<sizeof(p.metadata);i++)assert(!p.metadata[i]);
+    for(unsigned i=0;i<sizeof(p.value);i++)assert(!p.value[i]);
+    /* A queued probe must retire if the preceding regular read faults. */
+    init();count[0]=1;reply(count_info,6);reply(count,1);reply(fan_info,6);reply(fan,2);
+    m=(struct model){.length=2};transport.io=(struct smc_io){&m,model_status,model_read,model_command,model_argument};
+    assert(smc_transport_begin(&transport,false,"F0Ac",2,clock_us));
+    assert(!smc_transport_poll(&transport,clock_us) && m.commands==1);
+    assert(smc_probe_request(SMC_PROBE_ALS,0));
+    m.status=1;step();smc_probe_status(&p);
+    assert(p.state==SMC_PROBE_FAULT && p.error==SMC_EXTRA_DATA && !working);
+    assert(m.commands==1 && m.args==0 && m.reads==0);
     puts("smc-service: PASS exact-target gate, worker failure, metadata/count checks, cached fan samples, zero RPM and fault invalidation without control writes");
 }

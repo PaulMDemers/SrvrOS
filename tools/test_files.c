@@ -15,6 +15,12 @@ int desk_app_cancel_close(struct desk_app *app) { (void)app;cancels++;return 0; 
 static int refuse_start;
 static unsigned expected_app=DESK_APP_TEXT;
 static const char *expected_path="/fat/notes.txt";
+/* This fixture runs synchronous Files actions on a host without an SD slot. */
+long srv_ticks(void) { return 10; }
+long srv_sdxc_control(unsigned operation) {
+    assert(operation==SRV_SDXC_STATUS);
+    return SRV_SDXC_UNAVAILABLE;
+}
 void srv_puts(const char *s) { (void)s; }
 void tool_status(struct tool *p,const char *s) { snprintf(p->status,sizeof(p->status),"%s",s);if(p->prompt_mode) snprintf(p->prompt.dialog.message,sizeof(p->prompt.dialog.message),"%s",s); }
 void tool_layout(struct tool *p) {

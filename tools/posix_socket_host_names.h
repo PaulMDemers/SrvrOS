@@ -87,6 +87,9 @@
 #ifndef gai_strerror
 #define gai_strerror audit_gai_strerror
 #endif
+#ifndef res_query
+#define res_query audit_res_query
+#endif
 #ifndef getnameinfo
 #define getnameinfo audit_getnameinfo
 #endif

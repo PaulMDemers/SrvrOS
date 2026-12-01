@@ -26,7 +26,8 @@ static bool wifi_desktop5_unattempted(void){
 static bool wifi_desktop5_present(void *context){
  struct xhci_device *d=wifi_desktop5.device;
  return context==&wifi_desktop5 && d && d->present && !d->removed && !d->retiring &&
-  !d->slot_disabled && xhci.operational && !xhci.stopping;
+  !d->slot_disabled && xhci.operational && !xhci.stopping &&
+  (!d->parent_slot_id || wifi_hub_path_present(d));
 }
 /* xhci_device_snapshot reads this while holding the event IRQ lock. */
 static bool wifi_desktop5_driver_bound(const struct xhci_device *d){
@@ -63,13 +64,18 @@ static bool wifi_desktop5_io_safe(void){
  return !wifi_desktop5.gate && !xhci.command_pending && !strict_control.device &&
   (!xhci.sync_users || wifi_stream5_storage_shared());
 }
+static bool wifi_desktop5_hub_trial(void){
+ return wifi_desktop5.device && wifi_desktop5.device->parent_slot_id &&
+  !wifi_desktop5.reconnect && !wifi_desktop5.replug && !wifi_desktop5.active_remove;
+}
 static bool wifi_desktop5_verify_data(uint64_t epoch){
  struct srv_net_status_info status;
  uint32_t resolved=0;
  bool dhcp=net_status_info(&status)==0 && status.dhcp_configured && status.local_ip && status.router_ip;
  bool ping=dhcp && net_ping(status.router_ip,(uint16_t)(0x5300u+epoch),200,NULL)==0;
  bool dns=dhcp && net_dns_resolve("example.com",&resolved)==0 && resolved;
- console_printf("wifi-desktop-replug5-data: version=1 epoch=%u dhcp=%u gateway_ping=%u dns=%u\n",
+ console_printf("%s: version=1 epoch=%u dhcp=%u gateway_ping=%u dns=%u\n",
+  wifi_desktop5_hub_trial()?"wifi-desktop-hub5-data":"wifi-desktop-replug5-data",
   epoch,(uint64_t)dhcp,(uint64_t)ping,(uint64_t)dns);
  return ping && dns;
 }
@@ -119,7 +125,7 @@ static bool wifi_desktop5_data(void *context,struct mt76_net5 *provider){
   net_bounded_probe_init_connection(scope,io,&provider->ops,provider->epoch,now+WIFI_STACK5_TOTAL_US) &&
   net_dhcp_request_bounded(scope)>0 && net_bounded_connection_start_worker(scope,wifi_desktop5_io_safe);
  if(!live && scope->identity && !scope->closed)(void)net_bounded_probe_finish(scope);
- if(live && (wifi_desktop5.replug || wifi_desktop5.active_remove))
+ if(live && (wifi_desktop5.replug || wifi_desktop5.active_remove || wifi_desktop5_hub_trial()))
   wifi_desktop5.data_verified[slot]=wifi_desktop5_verify_data(provider->epoch);
  if(live && wifi_desktop5.active_remove && wifi_desktop5.data_verified[slot])
   wifi_desktop5.endurance_passed=wifi_desktop5_endurance();
@@ -208,16 +214,15 @@ static bool wifi_desktop5_next(void){
 
 /* A stream cannot straddle the xHCI Link TRB during its ownership
  * change. Finish the last commands in the ring before taking its snapshot. */
-static bool wifi_desktop5_command_runway(void){
- for(unsigned i=0;i<WIFI_STREAM5_SESSION_COMMANDS-1 &&
-     xhci.command_enqueue>63-WIFI_STREAM5_SESSION_COMMANDS;i++){
+static bool wifi_desktop5_command_runway(unsigned reserve){
+ for(unsigned i=0;i<reserve-1 && xhci.command_enqueue>63-reserve;i++){
   uint64_t slot=UINT64_MAX;
   if(!submit_command(XHCI_TRB_TYPE_NOOP,0,&slot) || slot!=0){
    xhci.command_failed=true;
    return false;
   }
  }
- return xhci.command_enqueue<=63-WIFI_STREAM5_SESSION_COMMANDS;
+ return xhci.command_enqueue<=63-reserve;
 }
 
 static bool wifi_desktop5_window(void){
@@ -228,6 +233,7 @@ static bool wifi_desktop5_window(void){
   return true;
  }
  wifi_desktop5.device=wifi_cal5.d;
+ if(!wifi_desktop5_present(&wifi_desktop5))return false;
  const struct wifi_service_provider ops={&wifi_desktop5,"Edimax USB Wi-Fi",wifi_desktop5_present};
  uint64_t flags=event_irq_save();
  wifi_desktop5.owner=wifi_service_publish_connection(&ops,&wifi_join5.peer);
@@ -241,10 +247,19 @@ static bool wifi_desktop5_window(void){
   if(!wifi_desktop5.connect.serial)(void)wifi_desktop5_take(&wifi_desktop5.connect);
   if(wifi_desktop5.connect.serial && wifi_desktop5_gate_begin()){
    if(wifi_desktop5.replug){
-    if(wifi_radio5_bank && !wifi_desktop5_command_runway())return false;
+    if(wifi_radio5_bank && !wifi_desktop5_command_runway(WIFI_STREAM5_SESSION_COMMANDS))return false;
     return wifi_desktop5_retire_connection();
    }
-   if(!wifi_desktop5.reconnect)return wifi_stream5_inspect();
+   if(!wifi_desktop5.reconnect){
+    if(wifi_desktop5_hub_trial()){
+     unsigned reserve=wifi_stream5_command_reserve(),before=(unsigned)xhci.command_enqueue;
+     bool ready=wifi_desktop5_command_runway(reserve);
+     console_printf("wifi-desktop-hub5-command: reserve=%u before=%u after=%u ready=%u\n",
+      (uint64_t)reserve,(uint64_t)before,xhci.command_enqueue,(uint64_t)ready);
+     if(!ready)return false;
+    }
+    return wifi_stream5_inspect();
+   }
    if(wifi_desktop5.connections && !wifi_desktop5_next())return false;
    if(!wifi_desktop5_retire_connection())return false;
    if(wifi_desktop5.connections==2 || !wifi_desktop5.disconnect.serial ||
@@ -338,6 +353,13 @@ static bool wifi_desktop5_run(void *context,bool (*begin)(void *),bool (*running
  console_printf("wifi-desktop5-final: started=%u connected=%u requested_disconnect=%u retired=%u return_safe=%u\n",
   (uint64_t)wifi_desktop5.started,(uint64_t)wifi_desktop5.connected,(uint64_t)(wifi_desktop5.disconnect.serial!=0),
   (uint64_t)(wifi_desktop5.replug?wifi_stack5.detached:good),(uint64_t)wifi_desktop5.return_safe);
+ if(wifi_desktop5_hub_trial()){
+  bool complete=good && wifi_desktop5.disconnect.serial && wifi_desktop5.data_verified[0];
+  console_printf("wifi-desktop-hub5-final: version=1 complete=%u parent=%u port=%u data=%u disconnected=%u retired=%u\n",
+   (uint64_t)complete,(uint64_t)wifi_desktop5.device->parent_slot_id,(uint64_t)wifi_desktop5.device->hub_port_id,
+   (uint64_t)wifi_desktop5.data_verified[0],(uint64_t)(wifi_desktop5.disconnect.serial!=0),(uint64_t)wifi_stack5.retired);
+  good=complete;
+ }
  if(wifi_desktop5.return_safe || !wifi_desktop5.started)wifi_desktop5_gate_end();
  wifi_desktop5.context=NULL;wifi_desktop5.begin=NULL;wifi_desktop5.running=NULL;
  wifi_stack5.context=NULL;wifi_stack5.exercise=NULL;
@@ -479,3 +501,14 @@ bool xhci_wifi_capture_desktop_active_remove5(void *context,bool (*begin)(void *
  return completed;
 }
 bool xhci_wifi_desktop5_return_safe(void){return wifi_desktop5.return_safe;}
+void xhci_wifi_desktop5_print_hold(void){
+ unsigned port=wifi_desktop5.device?wifi_desktop5.device->hub_port_id:0;
+ console_printf("wifi-desktop5-hold: port=%u frontier=%u required=%u command_failed=%u stream_attempted=%u\n",
+  (uint64_t)port,xhci.command_enqueue,(uint64_t)wifi_stream5_command_reserve(),(uint64_t)xhci.command_failed,
+  (uint64_t)wifi_stream5.attempted);
+ console_printf("wifi-desktop5-hold-state: stream_failed=%u phase=%u fault_phase=%u stack_failed=%u\n",
+  (uint64_t)wifi_stream5.failed,(uint64_t)wifi_stream5.phase,(uint64_t)wifi_stream5.fault_phase,(uint64_t)wifi_stack5.failed);
+ console_printf("wifi-desktop5-hold-session: auth=%u assoc=%u keys_erased=%u tx_pending=%u rx_pending=%u\n",
+  (uint64_t)wifi_stream5.exchange.auth_matched,(uint64_t)wifi_stream5.exchange.assoc_matched,
+  (uint64_t)wifi_stream5.exchange.keys_erased,(uint64_t)wifi_stream5.pending[0],(uint64_t)wifi_stream5.pending[1]);
+}

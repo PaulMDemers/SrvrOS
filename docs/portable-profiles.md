@@ -151,7 +151,7 @@ account deletion or credential-reset operation.
 | Class | v1 behavior |
 | --- | --- |
 | Documents | Only individual explicitly selected `Documents/...` regular files; no recursive/home-wide export |
-| Portable preferences | Typed allowlist: `text_size` (16 or 20), `clock_flags` (0–3), `wallpaper`, `theme_accent`, `glass_level`, `theme_style` (each 0–2) |
+| Portable preferences | `text_size` (16 or 20), `clock_flags` (0–3), `wallpaper`, `theme_accent`, `glass_level`, `theme_style`, `cursor_icon` (each 0–2), and `cursor_scale` (100–200 in steps of 25) |
 | Application data | Provider reserves `.local/share`; arbitrary databases/extensions/binaries are not portable in v1 without a versioned application adapter |
 | Machine settings | Display size/scale, pointer/device behavior, timezone and driver bindings excluded |
 | Credentials | Password hashes, keys, tokens, cookies and credential databases excluded; no credentials in the manifest or local binding |

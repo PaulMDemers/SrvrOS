@@ -12,6 +12,7 @@ bool workspace_sync(void);
 bool workspace_flush_committed(void);
 bool workspace_unmount(void);
 bool workspace_active(void);
+bool workspace_suspend_ready(void);
 /* CPU0 mounted-lifetime pin, not an I/O lock or permission to access raw blocks.
  * One owner; acquisition requires a healthy mount and no active I/O scope.
  * A nonzero token binds this volume/parent and mount generation. It prevents
