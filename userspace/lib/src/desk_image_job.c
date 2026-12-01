@@ -68,11 +68,22 @@ int desk_image_job_start_operation(struct desk_image_job *j,const char *path,uin
     j->request=(struct desk_image_request){.magic=DESK_IMAGE_MAGIC,.id=j->next_id,.operation=operation};strcpy(j->request.path,path);
     j->response=(struct desk_image_response){0};j->sent=j->received=0;j->hash=DESK_IMAGE_HASH_INITIAL;j->busy=1;j->started=now;return 0;
 }
+int desk_image_job_wallpaper_change(struct desk_image_job *j,const char *home,uint64_t now,
+    enum desk_image_operation operation,unsigned wallpaper,struct desk_wallpaper_file file) {
+    if((operation!=DESK_IMAGE_CHECK_WALLPAPER && operation!=DESK_IMAGE_REMOVE_WALLPAPER) ||
+       !desk_wallpaper_is_custom(wallpaper) || !file.inode || !file.size || file.size>SRV_IMAGE_MAX_FILE ||
+       desk_image_job_start_operation(j,home,now,operation)) return -1;
+    j->request.wallpaper=wallpaper;j->request.file=file;
+    return 0;
+}
 static int header(struct desk_image_job *j) {
     const struct desk_image_response *r=&j->response;
-    if(r->magic!=DESK_IMAGE_MAGIC || r->id!=j->request.id || r->status>DESK_IMAGE_GALLERY_FULL) return -1;
-    if(r->status) return r->wallpaper || r->width || r->height || r->length || r->checksum!=DESK_IMAGE_HASH_INITIAL?-1:0;
+    if(r->magic!=DESK_IMAGE_MAGIC || r->id!=j->request.id || r->status>DESK_IMAGE_WALLPAPER_CHANGED) return -1;
+    if(r->status || j->request.operation>=DESK_IMAGE_CHECK_WALLPAPER)
+        return r->wallpaper || r->width || r->height || r->length || r->file.inode || r->file.size ||
+            r->file.modified || r->checksum!=DESK_IMAGE_HASH_INITIAL?-1:0;
     if(j->request.operation==DESK_IMAGE_IMPORT_WALLPAPER ? !desk_wallpaper_is_custom(r->wallpaper) : r->wallpaper) return -1;
+    if(j->request.operation!=DESK_IMAGE_DECODE && (!r->file.inode || !r->file.size || r->file.size>SRV_IMAGE_MAX_FILE)) return -1;
     if(!r->width || !r->height || r->width>SRV_IMAGE_MAX_DIMENSION || r->height>SRV_IMAGE_MAX_DIMENSION ||
        (uint64_t)r->width*r->height>SRV_IMAGE_MAX_PIXELS || r->length!=(uint64_t)r->width*r->height*4) return -1;
     j->pixels=mmap(NULL,r->length,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);

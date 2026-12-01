@@ -15,6 +15,7 @@ void tool_status(struct tool *t,const char *text) { snprintf(t->status,sizeof(t-
 void tool_layout(struct tool *t) { tool_settings_layout(t);desk_ui_layout_changed(&t->ui);t->window.dirty=1; }
 void tool_picker_open(struct tool *t,int mode) { (void)t;assert(mode==DESK_PICKER_OPEN); }
 void desk_image_job_init(struct desk_image_job *job) { *job=(struct desk_image_job){0}; }
+void desk_image_job_cancel(struct desk_image_job *job) { job->busy=0; }
 void desk_image_job_close(struct desk_image_job *job) { (void)job; }
 int desk_image_job_poll(struct desk_image_job *job,uint64_t now) { (void)job;(void)now;return 0; }
 int desk_image_job_start_operation(struct desk_image_job *job,const char *path,uint64_t now,
@@ -115,7 +116,7 @@ int main(void) {
     chosen=desk_ui_key(&t.ui,&right);
     assert(chosen.id==SETTINGS_TABS && (chosen.flags&DESK_WIDGET_CHANGED));
     tool_settings_action(&t,chosen);
-    assert(t.settings_page==SETTINGS_WALLPAPER && t.ui.count==2+SETTINGS_WALLPAPER_COUNT);
+    assert(t.settings_page==SETTINGS_WALLPAPER && t.ui.count==2+SETTINGS_WALLPAPER_COUNT+DESK_WALLPAPER_CUSTOM_COUNT);
     const struct desk_rect sand=t.wallpapers[DESK_WALLPAPER_SAND].frame;
     struct desk_widget_event tile={.type=DESK_WIDGET_POINTER,.x=sand.x+16,.y=sand.y+18,.down=1,.pressed=1};
     desk_ui_pointer(&t.ui,tile,0);tile.down=tile.pressed=0;
@@ -149,6 +150,23 @@ int main(void) {
     static uint32_t pixels[280*240];struct desk_canvas c;assert(!desk_canvas_init(&c,pixels,280,240,280));
     struct desk_rect clip={20,70,180,90};desk_clip(&c,clip);tool_settings_draw(&t,&c);assert(!memcmp(&clip,&c.clip,sizeof(clip)));
     for(int y=0;y<240;y++) for(int x=0;x<280;x++) if(x<20 || x>=200 || y<70 || y>=160) assert(!pixels[y*280+x]);
+    assert(!t.wallpaper_remove[0].enabled && !t.wallpaper_remove[0].frame.w);
+    static uint32_t sample=0xff334455;
+    t.wallpaper_images[SETTINGS_WALLPAPER_BUILTINS]=(struct wallpaper_thumbnail){&sample,1,1,{21,300,80}};
+    tool_layout(&t);tool_settings_scroll(&t,10000);
+    struct desk_rect remove=t.wallpaper_remove[0].frame;
+    assert(t.wallpaper_remove[0].enabled && visible(&t,remove.y,remove.h));
+    desk_ui_focus(&t.ui,SETTINGS_WALLPAPER_REMOVE_FIRST);
+    chosen=desk_ui_key(&t.ui,&space);tool_settings_action(&t,chosen);
+    assert(brightness_sent.type==DESK_WALLPAPER_REMOVE && brightness_sent.value==DESK_WALLPAPER_CUSTOM_FIRST);
+    struct desk_wallpaper_file displayed;memcpy(&displayed,brightness_sent.text,sizeof(displayed));
+    assert(displayed.inode==21 && displayed.size==300 && !t.wallpaper_remove[0].enabled);
+    struct desk_packet removal={.serial=brightness_sent.serial,.value=DESK_WALLPAPER_SAVE_FAILED};
+    tool_settings_wallpaper_result(&t,&removal);
+    assert(gallery_has(&t,SETTINGS_WALLPAPER_BUILTINS) && t.wallpaper_remove[0].enabled);
+    removal.serial=0;removal.width=1;removal.value=DESK_WALLPAPER_REMOVED;
+    tool_settings_wallpaper_result(&t,&removal);
+    assert(!gallery_has(&t,SETTINGS_WALLPAPER_BUILTINS) && !t.wallpaper_remove[0].frame.w);
     select_page(&t,SETTINGS_DEVICES);
     tool_settings_scroll(&t,24);assert(t.pointer_speed.enabled && t.checks[7].button.enabled);
     t.pointer_speed.value=5;t.pointer_speed.dragging=1;

@@ -169,6 +169,8 @@ struct client {
     int managed,retiring,cooperative_close;
     int configure,awaiting,closing,close_requested,close_request_pending,preferences_dirty;
     struct desk_packet release,brightness_reply,audio_reply,display_reply;
+    uint64_t wallpaper_reply_serial;
+    unsigned wallpaper_reply_status,wallpaper_invalidated;
     struct desk_packet input[DESK_INPUT_QUEUE];
     unsigned input_head,input_count,input_dropped;
     struct desk_rect resize_origin,resize_restore;
@@ -203,6 +205,15 @@ struct display_runtime {
     unsigned applied_scales,kept_scales,reverted_scales,timed_out_scales;
     int trial,startup,abort,changed,fatal,restore_done,explicit_scale;
 };
+enum wallpaper_removal_phase { WALLPAPER_REMOVAL_IDLE, WALLPAPER_REMOVAL_CHECK, WALLPAPER_REMOVAL_SAVE, WALLPAPER_REMOVAL_DELETE };
+struct wallpaper_removal {
+    struct desk_image_job job;
+    struct desk_wallpaper_file file;
+    uint64_t owner,serial,save_deadline;
+    unsigned id;
+    enum wallpaper_removal_phase phase;
+    int fallback;
+};
 struct session {
     const char *home,*profile_transfer_stop;
     struct srv_profile_session profile;
@@ -219,6 +230,7 @@ struct session {
     struct desktop_scene scene;
     struct desk_image_job wallpaper_job;
     unsigned wallpaper_request;
+    struct wallpaper_removal wallpaper_removal;
     struct desk_damage damage;
     struct desk_rect menu_visible;
     uint64_t menu_owner,menu_window;
@@ -1188,6 +1200,87 @@ static void wallpaper_tick(struct session *s,uint64_t now) {
     desk_damage_add(&s->damage,(struct desk_rect){0,0,s->damage.width,s->damage.height});
     desk_log("deskd: wallpaper loaded id=%u width=%u height=%u\n",id,job->response.width,job->response.height);
 }
+static void wallpaper_removal_finish(struct session *s,unsigned status,int invalidate) {
+    struct wallpaper_removal *r=&s->wallpaper_removal;
+    for(int i=0;i<session_capacity(s);i++) {
+        struct client *c=session_client(s,i);
+        if(!c->pid || c->closing || desktop_window_at(&s->scene,i)->application!=DESK_APP_SETTINGS) continue;
+        if(invalidate) c->wallpaper_invalidated|=1u<<(r->id-DESK_WALLPAPER_CUSTOM_FIRST);
+        if(c->identity==r->owner) {
+            c->wallpaper_reply_serial=r->serial;
+            c->wallpaper_reply_status=status;
+        }
+    }
+    if(status==DESK_WALLPAPER_REMOVED) desk_log("deskd: wallpaper removed id=%u fallback=%u image=%u\n",
+        r->id,s->preferences.value.wallpaper,s->preferences.value.image_wallpaper);
+    r->phase=WALLPAPER_REMOVAL_IDLE;
+}
+static void wallpaper_removal_start(struct session *s,int window,const struct desk_packet *p,uint64_t now) {
+    struct client *c=session_client(s,window);
+    struct wallpaper_removal *r=&s->wallpaper_removal;
+    if(!p->serial || c->wallpaper_reply_serial || !s->scene.apps ||
+       desktop_window_at(&s->scene,window)->application!=DESK_APP_SETTINGS) return;
+    if(r->phase || s->exiting || s->preferences.loading || s->scene.focus!=window || c->close_requested) {
+        if(!r->phase || r->owner!=c->identity) {
+            c->wallpaper_reply_serial=p->serial;c->wallpaper_reply_status=DESK_WALLPAPER_BUSY;
+        }
+        return;
+    }
+    struct desk_wallpaper_file file;memcpy(&file,p->text,sizeof(file));
+    if(desk_image_job_wallpaper_change(&r->job,s->home,now,DESK_IMAGE_CHECK_WALLPAPER,p->value,file)) {
+        c->wallpaper_reply_serial=p->serial;c->wallpaper_reply_status=DESK_WALLPAPER_REMOVE_FAILED;
+        return;
+    }
+    r->owner=c->identity;r->serial=p->serial;r->id=p->value;r->file=file;r->phase=WALLPAPER_REMOVAL_CHECK;
+}
+static void wallpaper_removal_tick(struct session *s,uint64_t now) {
+    struct wallpaper_removal *r=&s->wallpaper_removal;
+    int result=desk_image_job_poll(&r->job,now);
+    if(!r->phase) return;
+    if(r->phase!=WALLPAPER_REMOVAL_SAVE) {
+        if(!result) return;
+        unsigned status=r->job.response.status;
+        if(result<0 || status) {
+            int changed=result>0 && (status==DESK_IMAGE_NOT_FOUND || status==DESK_IMAGE_WALLPAPER_CHANGED);
+            wallpaper_removal_finish(s,changed?DESK_WALLPAPER_CHANGED:DESK_WALLPAPER_REMOVE_FAILED,
+                                     changed || r->phase==WALLPAPER_REMOVAL_DELETE);
+            return;
+        }
+        if(r->phase==WALLPAPER_REMOVAL_DELETE) {
+            wallpaper_removal_finish(s,DESK_WALLPAPER_REMOVED,1);
+            return;
+        }
+        r->fallback=s->preferences.value.image_wallpaper==r->id;
+        /* An inactive image can still be the saved image if the next
+         * selection is in flight. Let that write finish before unlink. */
+        int selection_pending=s->preferences.dirty && (s->preferences.dirty_mask&DESK_PREF_IMAGE_WALLPAPER);
+        if(r->fallback || selection_pending) {
+            if(!s->preferences.writable) { wallpaper_removal_finish(s,DESK_WALLPAPER_SAVE_FAILED,0);return; }
+            if(r->fallback) {
+                struct desk_preferences fallback=s->preferences.value;
+                fallback.image_wallpaper=0;
+                (void)desktop_preferences_set(&s->preferences,&fallback,DESK_PREF_IMAGE_WALLPAPER,now);
+                preferences_changed(s);
+            }
+            r->phase=WALLPAPER_REMOVAL_SAVE;r->save_deadline=now+1000;
+            return;
+        }
+    } else if(!s->preferences.writable || now>=r->save_deadline) {
+        if(r->fallback) {
+            struct desk_preferences restore=s->preferences.value;
+            restore.image_wallpaper=r->id;
+            (void)desktop_preferences_set(&s->preferences,&restore,DESK_PREF_IMAGE_WALLPAPER,now);
+            preferences_changed(s);
+        }
+        wallpaper_removal_finish(s,DESK_WALLPAPER_SAVE_FAILED,0);
+        return;
+    } else if(s->preferences.status!=DESK_PREF_SAVED) return;
+    /* For an active image, the file is still available until the fallback is
+     * durable. Recheck the file identity at unlink to guard against replacement. */
+    if(desk_image_job_wallpaper_change(&r->job,s->home,now,DESK_IMAGE_REMOVE_WALLPAPER,r->id,r->file))
+        wallpaper_removal_finish(s,DESK_WALLPAPER_REMOVE_FAILED,0);
+    else r->phase=WALLPAPER_REMOVAL_DELETE;
+}
 static void global_menu_rebuild(struct session *s) {
     if(!s->scene.apps) return;
     unsigned launching=s->exiting?DESK_MENU_DISABLED:0;
@@ -2101,10 +2194,15 @@ static void incoming(struct session *s,uint64_t pid,struct desk_packet *p) {
         if(p->value) desk_log("deskd: brightness requested=%u result=%d\n",p->value,result);
         return;
     }
+    if(p->type==DESK_WALLPAPER_REMOVE) {
+        wallpaper_removal_start(s,i,p,srv_ticks());return;
+    }
     if(p->type==DESK_PREFERENCES_SET) {
         /* Always answer with authoritative state, including rejected requests. */
         c->preferences_dirty=1;
-        if(s->scene.apps && w->application==DESK_APP_SETTINGS && s->scene.focus==i && !(p->value&DESK_PREF_DISPLAY)) {
+        unsigned blocked=DESK_PREF_DISPLAY;
+        if(s->wallpaper_removal.phase) blocked|=DESK_PREF_WALLPAPER|DESK_PREF_IMAGE_WALLPAPER;
+        if(s->scene.apps && w->application==DESK_APP_SETTINGS && s->scene.focus==i && !(p->value&blocked)) {
             struct desk_preferences value;memcpy(&value,p->text,sizeof(value));
             int changed=desktop_preferences_set(&s->preferences,&value,p->value,srv_ticks());
             if(changed>0) preferences_changed(s);else if(!changed) c->preferences_dirty=1;
@@ -2302,6 +2400,12 @@ static void service(struct session *s) {
             memcpy(p.text,&s->preferences.value,sizeof(s->preferences.value));
             if(!client_send(c,&p)) c->preferences_dirty=0;
         }
+        if((c->wallpaper_reply_serial || c->wallpaper_invalidated) && !c->configure && !c->closing) {
+            struct desk_packet p=desk_packet_new(DESK_WALLPAPER_RESULT);
+            p.serial=c->wallpaper_reply_serial;p.width=c->wallpaper_invalidated;
+            p.value=p.serial?c->wallpaper_reply_status:DESK_WALLPAPER_REMOVED;
+            if(!client_send(c,&p)) c->wallpaper_reply_serial=c->wallpaper_invalidated=0;
+        }
         /* Input throughput must not be limited to the render-loop rate. Keep
          * a per-client budget so one busy window cannot monopolize service. */
         for(unsigned delivered=0;delivered<DESK_INPUT_BATCH && c->input_count && !c->configure && !c->closing;delivered++) {
@@ -2387,7 +2491,7 @@ static void service(struct session *s) {
  * checked atomically by the kernel immediately before blocking. */
 static int session_quiescent(const struct session *s) {
     if(s->exiting || s->damage.count || s->capture.busy || s->capture_pending ||
-       s->preferences.loading || s->preferences.dirty || s->preferences.job.busy ||
+       s->preferences.loading || s->preferences.dirty || s->preferences.job.busy || s->wallpaper_removal.phase ||
        s->pointer_pid || s->pointer_blocked || clipboard.writer) return 0;
     for(int i=0;i<children_capacity(s);i++)if(*session_children(s,i)) {
         if(session_child_reply(s,i)->type)return 0;
@@ -2400,7 +2504,8 @@ static int session_quiescent(const struct session *s) {
         if(c->clipboard.reading || c->clipboard.reply.type ||
            c->configure || c->awaiting || c->closing || c->close_requested ||
            c->preferences_dirty || c->release.type || c->brightness_reply.type ||
-           c->audio_reply.type || c->display_reply.type || c->input_count || c->input_blocked ||
+           c->audio_reply.type || c->display_reply.type || c->wallpaper_reply_serial || c->wallpaper_invalidated ||
+           c->input_count || c->input_blocked ||
            c->control_blocked || c->pointer_cancel_pending || c->notice_ack_pending) return 0;
     }
     return 1;
@@ -2830,6 +2935,7 @@ int main(int argc,char **argv) {
     desk_damage_init(&s.damage,width,height);
     if(apps) {
         desk_image_job_init(&s.wallpaper_job);
+        desk_image_job_init(&s.wallpaper_removal.job);
         const char *machine_path=ehci_cursor_trial?"/work/srvros-work/cursor-trial.conf":
             (battery_guided || hardware_trial || idle_capture || home_apps)?DESKTOP_WORKSPACE_PREFERENCES_PATH:DESKTOP_PREFERENCES_PATH;
         if(profile_home)desktop_preferences_init_profile(&s.preferences,machine_path,portable_path);
@@ -3306,7 +3412,7 @@ int main(int argc,char **argv) {
         if(apps) {
             uint64_t now=srv_ticks();
             if(desktop_preferences_poll(&s.preferences,now)) preferences_changed(&s);
-            wallpaper_tick(&s,now);clock_update(&s,0);notifications_tick(&s);
+            wallpaper_removal_tick(&s,now);wallpaper_tick(&s,now);clock_update(&s,0);notifications_tick(&s);
         }
         if(apps) {
             display_tick(&s);
@@ -3499,7 +3605,7 @@ int main(int argc,char **argv) {
         if(apps && s.exiting) {
             int live=0;for(unsigned n=0;n<LIFE_LAUNCH_SLOTS;n++)live|=life_state(&worker.launch[n].state)!=LIFE_IDLE;
             for(int i=0;i<session_capacity(&s);i++) live|=session_client(&s,i)->pid!=0;
-            if(!live) {
+            if(!live && !s.wallpaper_removal.phase) {
                 if(s.session_child) {
                     int saved=desktop_preferences_finish(&s.preferences,srv_ticks());
                     if(saved<0) {
@@ -4293,13 +4399,15 @@ int main(int argc,char **argv) {
         desktop_preferences_close(&s.preferences);
         desk_capture_job_close(&s.capture);
         desk_image_job_close(&s.wallpaper_job);
+        desk_image_job_close(&s.wallpaper_removal.job);
         wallpaper_clear(&s);
         retire_start=srv_ticks();
-        while(s.wallpaper_job.retiring_pid && (uint64_t)srv_ticks()-retire_start<300) {
+        while((s.wallpaper_job.retiring_pid || s.wallpaper_removal.job.retiring_pid) && (uint64_t)srv_ticks()-retire_start<300) {
             (void)desk_image_job_poll(&s.wallpaper_job,srv_ticks());
-            if(s.wallpaper_job.retiring_pid) srv_sleep_ticks(1);
+            (void)desk_image_job_poll(&s.wallpaper_removal.job,srv_ticks());
+            if(s.wallpaper_job.retiring_pid || s.wallpaper_removal.job.retiring_pid) srv_sleep_ticks(1);
         }
-        if(s.wallpaper_job.retiring_pid) failed=1;
+        if(s.wallpaper_job.retiring_pid || s.wallpaper_removal.job.retiring_pid) failed=1;
     }
     cache_free(&s);life_work(&worker);lifecycle_poll(&s);s.worker=NULL;
     long owner_pid=worker.owner.pid;

@@ -2,7 +2,8 @@
 #include <stdio.h>
 #include "../userspace/lib/src/desk_image_job.c"
 static struct desk_image_job job;
-static unsigned char wire[200000],out[sizeof(struct desk_image_request)];
+static _Alignas(struct desk_image_response) unsigned char wire[200000];
+static unsigned char out[sizeof(struct desk_image_request)];
 static size_t wire_size,position,sent;static int alive,reads,writes,closes,kills,waits,wait_ready,pipe_count,spawn_fail;
 static const char *helper_args="";
 long srv_signal_config(uint64_t signal,uint64_t action) { assert(signal==SIGPIPE && action==SRV_SIGNAL_IGNORE);return 0; }
@@ -41,9 +42,18 @@ int main(void) {
     reset();assert(!desk_image_job_start(&job,"/fat/absent",0));response(DESK_IMAGE_NOT_FOUND,0,0);assert(finish()==1 && job.response.status==DESK_IMAGE_NOT_FOUND && !desk_image_job_take(&job));
     reset();assert(!desk_image_job_start_operation(&job,"/fat/image",0,DESK_IMAGE_IMPORT_WALLPAPER));
     response(0,2,2);((struct desk_image_response *)wire)->wallpaper=DESK_WALLPAPER_CUSTOM_FIRST;
+    ((struct desk_image_response *)wire)->file=(struct desk_wallpaper_file){11,300,20};
     assert(finish()==1 && job.response.wallpaper==DESK_WALLPAPER_CUSTOM_FIRST);
     assert(!memcmp(out,&job.request,sizeof(job.request)) && job.request.operation==DESK_IMAGE_IMPORT_WALLPAPER);
     reset();assert(!desk_image_job_start_operation(&job,"/fat/image",0,DESK_IMAGE_IMPORT_WALLPAPER));
+    response(0,2,2);assert(finish()==-1 && !job.pixels);
+    reset();
+    struct desk_wallpaper_file file={11,300,20};
+    assert(desk_image_job_wallpaper_change(&job,"/fat/home",0,DESK_IMAGE_REMOVE_WALLPAPER,1,file)<0 && !pipe_count);
+    assert(!desk_image_job_wallpaper_change(&job,"/fat/home",0,DESK_IMAGE_REMOVE_WALLPAPER,100,file));
+    response(0,0,0);assert(finish()==1 && !desk_image_job_take(&job));
+    assert(!memcmp(out,&job.request,sizeof(job.request)) && job.request.file.inode==11 && job.request.wallpaper==100);
+    reset();assert(!desk_image_job_wallpaper_change(&job,"/fat/home",0,DESK_IMAGE_CHECK_WALLPAPER,100,file));
     response(0,2,2);assert(finish()==-1 && !job.pixels);
     reset();assert(!desk_image_job_start(&job,"/fat/image",0));response(0,2,2);wire[sizeof(job.response)]^=1;assert(finish()==-1 && !job.pixels && !job.busy && kills==1);
     reset();assert(!desk_image_job_start(&job,"/fat/image",0));response(0,2,2);((struct desk_image_response *)wire)->width=4097;assert(finish()==-1 && !job.pixels);
