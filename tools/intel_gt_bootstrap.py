@@ -352,7 +352,7 @@ def verify_bootstrap_checkpoint(pre,text,*,native=False):
     from intel_ring_entry import verify_entry_checkpoint
     seconds=any(l.startswith('intel-bootstrap-summary: v=4 ') for l in text.splitlines())
     flush=any(l.startswith('intel-bootstrap-summary: v=12 ') for l in text.splitlines())
-    park_mode = next((mode for version, mode in ((13, 'rc6-ggtt'), (14, 'rc6-drain'))
+    park_mode = next((mode for version, mode in ((13, 'rc6-ggtt'), (14, 'rc6-drain'), (15, 'rc6-drain'))
                       if any(l.startswith(f'intel-park: v={version} ') for l in text.splitlines())), '')
     aux=flush or any(l.startswith('intel-bootstrap-summary: v=11 ') for l in text.splitlines())
     primary=aux or any(l.startswith('intel-bootstrap-summary: v=10 ') for l in text.splitlines())

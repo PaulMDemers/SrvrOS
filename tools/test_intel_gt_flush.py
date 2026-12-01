@@ -800,9 +800,16 @@ class FlushAcknowledgements(unittest.TestCase):
         receipt = result['dma']['summary']
         first, second = result['cold']['samples']
         self.assertTrue(result['complete'] and result['dma']['bracketed'])
+        edge = result['edge']
+        self.assertTrue(edge['complete'])
+        self.assertEqual(edge['words'][4], 1)
+        self.assertEqual(edge['words'][6:11], [0x20] * 5)
         self.assertFalse(result['hardware_ownership'] or result['fresh_engine_mask'] or result['fresh_l3'])
         self.assertLessEqual(first['end'], receipt['begin'])
         self.assertLessEqual(receipt['end'], second['begin'])
+        self.assertLess(second['begin'] - result['summary']['poll_origin_us'], 5000)
+        self.assertLess(second['end'], edge['begin'])
+        self.assertLessEqual(edge['end'] - result['cold']['rewake']['ack_c0'], 250)
         self.assertEqual((receipt['writes'], receipt['final']), (1, 0x1203000000000000))
         self.assertEqual(receipt['control0'], receipt['control1'])
         # An inherited disabled blitter leaves the engine at epoch zero.
@@ -819,6 +826,9 @@ class FlushAcknowledgements(unittest.TestCase):
         row = next(row for row in compact.splitlines(keepends=True) if row.startswith(b'intel-park-dma: '))
         with self.assertRaises(ValueError):
             verify_timing_file(compact.replace(row, b''), full)
+        edge_row = next(row for row in compact.splitlines(keepends=True) if row.startswith(b'intel-park-edge: '))
+        with self.assertRaises(ValueError):
+            verify_timing_file(compact.replace(edge_row, b''), full)
         for version, field in ((1, ' check='), (2, ' before_core='), (3, '\n')):
             historical = row.decode().split(field)[0].replace('v=4', f'v={version}') + '\n'
             self.assertTrue(bootstrap_result(text.replace(row.decode(), historical))['flush']['park']['dma']['bracketed'])
@@ -833,6 +843,7 @@ class FlushAcknowledgements(unittest.TestCase):
                 park = fault['flush']['park']
                 dma = park['dma']['summary']
                 self.assertFalse(park['dma']['bracketed'])
+                self.assertFalse(park['edge']['begin'])
                 clean = mode in ('cap', 'before', 'stale')
                 self.assertEqual(dma['writes'], int(not clean))
                 self.assertEqual(dma['retired'], int(clean))

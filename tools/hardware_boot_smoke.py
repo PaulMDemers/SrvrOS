@@ -941,16 +941,18 @@ def main():
                                 if flush:
                                     assert proof['diagnostic_flush'] and not proof['flush']['samples']
                                     park_version = manifest.get('software_park_version')
-                                    if park_version in (10, 11, 12, 13, 14):
+                                    if park_version in (10, 11, 12, 13, 14, 15):
                                         park = proof['flush']['park']
                                         assert park['summary']['v'] == park_version and not park['complete'] and not park['frames']
-                                        if park_version in (13, 14):
+                                        if park_version in (13, 14, 15):
                                             assert not park['upper']['complete'] and not park['upper']['points']
                                             assert not park['upper']['summary']['mapped']
-                                            if park_version == 14:
+                                            if park_version in (14, 15):
                                                 assert not park['dma']['bracketed'] and not park['dma']['summary']['mapped']
                                                 assert park['dma']['summary']['v'] == manifest.get('park_dma_version', 1)
                                                 assert park['dma']['refusal'] is None
+                                            if park_version == 15:
+                                                assert not park['edge']['begin'] and not park['edge']['words']
                                         else:
                                             assert not any(value for key, value in park['rc1e'].items() if key != 'v')
                                     if manifest.get('pipe_writer_version') == 1:

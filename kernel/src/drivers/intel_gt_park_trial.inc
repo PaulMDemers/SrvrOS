@@ -42,6 +42,7 @@ static struct {
         uint32_t core_after, high_again;
     } upper[2];
     uint64_t rewake_us;
+    bool edge_ready;
     uint64_t guard_entry_us, guard_release_us, guard_rewake_us;
     struct {
         uint64_t apply_us, restore_us;
@@ -157,6 +158,7 @@ static bool park_vcs1_trial(void)
 
 static bool park_edge_trial(void)
 {
+    if (park_drain_trial) return true;
 #ifdef SRVROS_INTEL_DISPLAY_HOST_TEST
     return intel_display_test_park_edge_trial();
 #else
@@ -313,7 +315,8 @@ static bool park_interval_guard(struct wake_adapter *a)
     bool rewake = g->idle_rewake.ack_us && !g->idle_rewake.guard_exit_us;
     bool late = gt_bootstrap_native.last - air_park.poll_origin_us >= BDW_TRAFFIC_BLOCK_US;
     if (release || rewake || late) {
-        bool edge_safe = !rewake || late || !park_edge_trial() || park_capture_edge(a);
+        bool edge_safe = !rewake || late || !park_edge_trial() ||
+            (park_drain_trial && !air_park.edge_ready) || park_capture_edge(a);
         if (late) ++air_park.guard_fallback;
 #ifdef SRVROS_INTEL_DISPLAY_HOST_TEST
         intel_display_test_park_census(release ? 1 : rewake ? 2 : 3);
@@ -446,9 +449,14 @@ static bool park_wait_offset(uint64_t offset, uint64_t previous)
 static bool park_observe_cold(void *unused)
 {
     (void)unused;
-    return park_cold_point() && (!park_drain_trial || park_drain_cold()) &&
-           park_wait_offset(PARK_COLD_END_US,air_park.cold[0].end_us) &&
-           park_cold_point();
+    if (!park_cold_point()) return false;
+    /* An admitted drain has already supplied a fresh closing clock. Sample
+     * the preserved translation immediately, then reacquire forcewake for
+     * the early powered observation. Keep the older read-only timer path. */
+    bool admitted = park_drain_trial ? park_drain_cold() :
+        park_wait_offset(PARK_COLD_END_US, air_park.cold[0].end_us);
+    air_park.edge_ready = admitted && park_cold_point();
+    return air_park.edge_ready;
 }
 
 static bool park_store(unsigned i, uint32_t value, uint32_t *readback)
@@ -564,6 +572,7 @@ static bool park_read(void *ctx, uint32_t reg, uint32_t *value)
 static bool park_edge_live(struct wake_adapter *a)
 {
     return park_live_endpoint(a) && park_pci_inhibited(a) && park_panel_bound() &&
+           (!park_drain_trial || (slot_widi_live() && park_upper_matches())) &&
            bootstrap_smi_count(BOOT_SMI_PARK) == bootstrap_smi.first && engine_requesters(a);
 }
 
@@ -832,7 +841,7 @@ static void park_report(void)
                 (uint64_t)f->pipe_frame[0],(uint64_t)f->pipe_frame[1]);
     }
     console_printf("intel-park: v=%u poll_origin_us=%u returned_us=%u prepare_us=%u smi_checks=%u smi_last=%u panel_checks=%u plane=%x surface=%x live=%x attempts=%u returns=%u opened=%u unmapped=%u sampled=%u held=%u reopened=%u returned=%u ctl=%x target=%x set_ctl=%x set_target=%x final_ctl=%x final_target=%x restore_ctl=%x restore_target=%x\n",
-        (uint64_t)(park_drain_trial ? 14 : park_upper_trial ? 13 : park_rc1e_trial() ? 12 : park_edge_trial() ? 9 :
+        (uint64_t)(park_drain_trial ? 15 : park_upper_trial ? 13 : park_rc1e_trial() ? 12 : park_edge_trial() ? 9 :
             park_vcs1_trial() ? 8 : park_cold_trial() ? 7 : 3),
         air_park.poll_origin_us,air_park.returned_us,air_park.prepare_us,(uint64_t)air_park.smi_checks,(uint64_t)air_park.smi_last,
         (uint64_t)air_park.panel_checks,(uint64_t)air_park.plane,(uint64_t)air_park.surface,(uint64_t)air_park.live,

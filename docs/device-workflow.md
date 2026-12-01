@@ -333,6 +333,12 @@ and other fixed status fields still have to match the profiled awake
 state. The receipt keeps the full raw words. The decoder replays
 version 3 using its original exact values.
 
+With park report version 15, the second protected PTE sample follows the
+fresh drain immediately. After forcewake ACK and thread C0, the existing
+13-word, 250 µs engine/L3 observation runs before the closing census.
+The USB receipt preserves both clocks. A single packet supplies no
+requester lease or fresh flush sequence.
+
 The Pipe A writer receipt in `exit.log` qualifies the CPU register mapping
 under the same guard as the five engine ports. The diagnostic makes the
 sole supervisor UC alias writable, pins it across PCI bus-master reopening,

@@ -35,8 +35,8 @@ def dma_core_awake(core, version):
 def verify_timing_file(timing, exit_log):
     rows = [row for row in exit_log.splitlines(keepends=True) if row.startswith(TIMING_PREFIXES)]
     counts = [sum(row.startswith(prefix) for row in rows) for prefix in TIMING_PREFIXES]
-    edge = any(row.startswith(b'intel-park: v=9 ') for row in rows)
-    drain = any(row.startswith(b'intel-park: v=14 ') for row in rows)
+    edge = any(row.startswith((b'intel-park: v=9 ', b'intel-park: v=15 ')) for row in rows)
+    drain = any(row.startswith((b'intel-park: v=14 ', b'intel-park: v=15 ')) for row in rows)
     upper = drain or any(row.startswith(b'intel-park: v=13 ') for row in rows)
     rc1e_prefixes = tuple(prefix.encode() for prefix in RC1E_VERSIONS)
     rc1e = any(row.startswith(rc1e_prefixes) for row in rows)
@@ -172,7 +172,7 @@ def held_frame(w, strict_reset):
             and all(not v & 0xff0000 for v in w[3:7]) and all(v & 0x31 == 0x20 for v in w[7:12])
             and not (w[12] | w[14] | w[16]) & 0x11 and w[13] & 1 and not w[15] & 2)
 
-def cold_park_clocks(lines, origin, wake, samples):
+def cold_park_clocks(lines, origin, wake, samples, drain_edge):
     deadline = origin + 10000
     attempts = []
     for line in lines:
@@ -182,7 +182,8 @@ def cold_park_clocks(lines, origin, wake, samples):
         n, begin, entry, read, end, failure = (t[k] for k in ('n', 'begin', 'entered', 'read', 'end', 'failure'))
         require(n == len(attempts) < 2 and 0 <= failure <= 6 and
                 0 < wake['guard_exit_us'] <= deadline and (not n or attempts[-1]['failure'] == 0))
-        require(not n or begin >= max(attempts[-1]['end'], origin + 5000) or failure == 1)
+        earliest = origin if drain_edge else origin + 5000
+        require(not n or begin >= max(attempts[-1]['end'], earliest) or failure == 1)
         if failure == 1:
             require((begin < wake['guard_exit_us'] or begin >= deadline) and not (entry or read or end))
         else:
@@ -217,7 +218,7 @@ def cold_park_clocks(lines, origin, wake, samples):
     return attempts, rewake
 
 
-def cold_park_result(lines, origin, timed, detailed):
+def cold_park_result(lines, origin, timed, detailed, drain_edge=False):
     samples = []
     for line in lines:
         if line.startswith('intel-park-rc6:'):
@@ -235,7 +236,8 @@ def cold_park_result(lines, origin, timed, detailed):
     if samples:
         require(wake['writes'] >= 1)
     if len(samples) == 2:
-        require(samples[0]['end'] <= samples[1]['begin'] and samples[1]['begin'] >= origin + 5000)
+        require(samples[0]['end'] <= samples[1]['begin'] and
+                (drain_edge or samples[1]['begin'] >= origin + 5000))
     if wake['rewake_us']:
         require(wake['writes'] == 2 and 0 < origin <= wake['rewake_us'])
         if samples:
@@ -257,7 +259,7 @@ def cold_park_result(lines, origin, timed, detailed):
                                         'ack_sampling' if not clear or clear > deadline else
                                         'closing_guard' if closed > deadline else None)
     if detailed:
-        result['sample_clocks'], result['rewake'] = cold_park_clocks(lines, origin, wake, samples)
+        result['sample_clocks'], result['rewake'] = cold_park_clocks(lines, origin, wake, samples, drain_edge)
     return result
 
 
@@ -327,9 +329,10 @@ def park_result(text, cold, change, timing, wake_complete, flush, backing_guard)
     ordered_l3 = headers[0].startswith(RC1E_VERSIONS[2])
     strict_reset = headers[0].startswith(RC1E_VERSIONS[1:])
     rc1e_trial = headers[0].startswith(RC1E_VERSIONS)
-    dma_trial = headers[0].startswith('intel-park: v=14 ')
+    drain_edge = headers[0].startswith('intel-park: v=15 ')
+    dma_trial = drain_edge or headers[0].startswith('intel-park: v=14 ')
     upper_trial = dma_trial or headers[0].startswith('intel-park: v=13 ')
-    edge_trial = headers[0].startswith('intel-park: v=9 ')
+    edge_trial = drain_edge or headers[0].startswith('intel-park: v=9 ')
     vcs1_trial = upper_trial or edge_trial or headers[0].startswith('intel-park: v=8 ')
     scoped = vcs1_trial or headers[0].startswith('intel-park: v=7 ')
     detailed = scoped or headers[0].startswith('intel-park: v=6 ')
@@ -341,7 +344,7 @@ def park_result(text, cold, change, timing, wake_complete, flush, backing_guard)
     stamps = ('returned_us', 'prepare_us', 'smi_checks', 'smi_last', 'panel_checks') if pre_reset else ()
     if spaced:
         stamps = ('poll_origin_us', *stamps)
-    version = 14 if dma_trial else 13 if upper_trial else 12 if ordered_l3 else 11 if strict_reset else 10 if rc1e_trial else 9 if edge_trial else 8 if vcs1_trial else 7 if scoped else 6 if detailed else 5 if timed else 4 if cold_trial else 3 if spaced else 2 if pre_reset else 1
+    version = 15 if drain_edge else 14 if dma_trial else 13 if upper_trial else 12 if ordered_l3 else 11 if strict_reset else 10 if rc1e_trial else 9 if edge_trial else 8 if vcs1_trial else 7 if scoped else 6 if detailed else 5 if timed else 4 if cold_trial else 3 if spaced else 2 if pre_reset else 1
     h = fields(headers[0], 'intel-park:', ('v', *stamps, *panel, *counts, *regs), (*regs, *panel), versions=(version,))
     require(h['returns'] <= h['attempts'] <= 2 and h['unmapped'] <= h['opened'] <= 1 and
             max(h['sampled'], h['reopened'], h['returned']) <= 1 and h['held'] <= 2)
@@ -382,7 +385,7 @@ def park_result(text, cold, change, timing, wake_complete, flush, backing_guard)
     if not rc1e_trial:
         require(not any(line.startswith('intel-park-rc1e:') for line in lines))
     if cold_trial:
-        result['cold'] = cold_park_result(lines, h['poll_origin_us'], timed, detailed)
+        result['cold'] = cold_park_result(lines, h['poll_origin_us'], timed, detailed, drain_edge)
     elif rc1e_trial:
         wake_prefix = 'intel-park-forcewake:'
         wakes = [line for line in lines if line.startswith(wake_prefix)]
@@ -422,6 +425,10 @@ def park_result(text, cold, change, timing, wake_complete, flush, backing_guard)
     require(len(edges) == int(edge_trial))
     if edge_trial:
         result['edge'] = park_edge_result(edges[0], h['poll_origin_us'], result['cold'])
+        if drain_edge and result['edge']['begin']:
+            samples = result['cold']['samples']
+            require(len(samples) == 2 and result['dma']['summary']['complete'] and
+                    result['dma']['summary']['end'] <= samples[1]['begin'] < result['edge']['begin'])
     if pre_reset:
         baseline = flush.get('samples', [])
         stop = flush.get('stop_messages')

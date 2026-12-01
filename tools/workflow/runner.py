@@ -440,6 +440,7 @@ class Runner:
                 manifest['park_upper_version'] = 1
             if trial_profile == GT_PARK_DRAIN:
                 manifest['park_dma_version'] = 4
+                manifest['park_report_version'] = 15
         if trial_profile==FIRMWARE_IMPORT:
             manifest.update(owned_page_slot=12291, owned_page_version=4)
         self.frozen(manifest)
@@ -582,7 +583,7 @@ class Runner:
         if payload.get('peer_dma_boot_version') != manifest.get('peer_dma_boot_version'):
             raise ValueError('Staged pre-driver peer DMA contract differs from frozen manifest')
         park_contract = GT_PARK_PROFILES.get(manifest['profile'])
-        if park_contract and payload.get('software_park_version') != park_contract[0]:
+        if park_contract and payload.get('software_park_version') != manifest.get('park_report_version', park_contract[0]):
             raise ValueError('Staged software park contract differs from frozen manifest')
         if manifest['profile'] == GT_PARK_DRAIN and payload.get('park_dma_version', 1) != manifest['park_dma_version']:
             raise ValueError('Staged remapper receipt differs from frozen manifest')
@@ -621,7 +622,7 @@ class Runner:
                 state['peer_stop_version'] = 1
             if payload.get('gt_arbiter_version') == 1:
                 state['gt_arbiter_version'] = 1
-            if payload.get('software_park_version') in range(1, 15):
+            if payload.get('software_park_version') in range(1, 16):
                 state['software_park_version'] = payload['software_park_version']
             if payload.get('park_timing_file_version') == 1:
                 state['park_timing_file_version'] = 1

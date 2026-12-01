@@ -663,6 +663,16 @@ checkpoint. The powered samples recorded zero fresh engine or L3
 acknowledgements. There were zero GGTT entry writes, and native
 writable scanout and tear-free desktop acceptance remain open.
 
+The next checkpoint starts at `b0257d346` on main `e0f81e3c3`.
+The main profile-package changes, Air6,1 tear-free PR 567 and Pro11,2
+Wi-Fi PR 590 have separate scopes. After the acknowledged drain, take
+the second protected PTE sample immediately and capture the first
+powered GAM, WiDi, engine and L3 packet after verified forcewake.
+Keep the 250 µs packet and 10 ms park limits, original framebuffer
+pin and restoration rules. The packet can expose an acknowledgement
+missed by the later samples. It cannot supply the maintained hold.
+The native profile performs no GGTT entry writes.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep
