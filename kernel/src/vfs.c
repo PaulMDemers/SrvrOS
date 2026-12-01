@@ -108,6 +108,15 @@ static bool starts_with(const char *text, const char *prefix) {
 }
 
 static bool executable_default_path(const char *path) {
+    static const char apps[] = "/fat/apps/";
+    if (starts_with(path, apps)) {
+        const char *name = path + sizeof(apps) - 1;
+        const char *end = name;
+        while (*end && *end != '/') end++;
+        /* Release images have no POSIX mode bits in their exFAT entries.
+         * Apply the bin convention only inside system bundle executable trees. */
+        return end - name > 4 && starts_with(end - 4, ".app/Contents/bin/");
+    }
     return starts_with(path, "/fat/bin/") ||
         streq(path, "/init") ||
         streq(path, "/sh") ||

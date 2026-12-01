@@ -62,6 +62,7 @@ enum desk_application { DESK_APP_FILES=1, DESK_APP_TEXT, DESK_APP_CALCULATOR,
 #define DESK_POINTER_PRESS (1u << 8)
 #define DESK_POINTER_CANCEL (1u << 9)
 #define DESK_POINTER_HOVER (1u << 10)
+#define DESK_LAUNCH_TERMINAL 1u /* LAUNCH and OPEN_REPLY surface tag. */
 struct desk_packet {
     uint32_t version, size, type, reserved;
     uint64_t serial, generation, surface;
@@ -72,7 +73,11 @@ struct desk_packet {
     char text[88];
 };
 _Static_assert(sizeof(struct desk_packet) == 168, "desktop wire layout");
-/* APP_SERVICE.value advertises OPEN_DOCUMENT on a non-dialog Text/Preview window.
+/* LAUNCH.value names a built-in application, or zero for an explicit bundle
+ * directory. The server validates the full bundle path and resolves its ELF.
+ * LAUNCH.surface=DESK_LAUNCH_TERMINAL submits a bundle from a Terminal
+ * descendant. OPEN_REPLY with that tag acknowledges queue admission.
+ * APP_SERVICE.value advertises OPEN_DOCUMENT on a non-dialog Text/Preview window.
  * OPEN_DOCUMENT (server only) is an absolute path assembled with serial=offset,
  * height=bytes, width=final, input_serial=nonzero request identity, maximum160
  * bytes including NUL. One request per service window. REPLY.serial echoes the

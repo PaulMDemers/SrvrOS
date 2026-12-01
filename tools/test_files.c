@@ -11,6 +11,13 @@ void tool_files_info_finish(struct tool *t,int result) { (void)t;(void)result;as
 void tool_files_copy_path(struct tool *t) { (void)t;assert(0); }
 static struct tool t;
 static unsigned started,launched,clipboard_id,cancels;
+static unsigned bundle_launches;
+int desk_app_launch_bundle(struct desk_app *app,const char *path) {
+    assert(app==&t.window && !strcmp(path,"/fat/Sketch.app"));bundle_launches++;return 0;
+}
+int desk_app_open_document(struct desk_app *app,const char *path,int choose_handler) {
+    (void)app;(void)path;(void)choose_handler;assert(0);return -1;
+}
 int desk_app_cancel_close(struct desk_app *app) { (void)app;cancels++;return 0; }
 static int refuse_start;
 static unsigned expected_app=DESK_APP_TEXT;
@@ -60,6 +67,17 @@ static void init(void) {
     desk_text_buffer_init(&t.name_text,t.name_store[0],t.name_store[1],128);desk_edit_init(&t.path,&t.path_text,0);desk_edit_init(&t.name,&t.name_text,0);
     t.window.width=720;t.window.height=480;t.window.focused=1;t.worker_ready=1;
     tool_files_init(&t,"/fat");assert(t.job.busy && t.job.request.operation==DESK_FILE_LIST);listing(0);
+}
+static void bundle_actions(void) {
+    init();
+    t.entries[0]=(struct desk_file_entry){.name="Sketch.app",.inode=72,.directory=1};
+    t.file_count=1;file_rows(&t);
+    assert(!strcmp(t.table_rows[0].cells[1],"App"));
+    bundle_launches=0;choose(72);activate(TOOL_OPEN);
+    assert(bundle_launches==1 && !t.job.busy);
+    activate(TOOL_SHOW_CONTENTS);
+    assert(bundle_launches==1 && t.job.busy && t.job.request.operation==DESK_FILE_LIST &&
+           !strcmp(t.job.request.path,"/fat/Sketch.app"));
 }
 static void finish_status(unsigned status) {
     t.job.busy=0;t.job.response.status=status;tool_files_finish(&t,1);
@@ -257,7 +275,7 @@ int main(int argc,char **argv) {
     recovery_selection(0,DESK_FILE_COPY);recovery_selection(1,DESK_FILE_COPY);
     for(int i=0;i<4;i++)recovery_notice(i);
     recovery_worker();
-    transfer_tests();alias_tests();close_failure_tests();
+    transfer_tests();alias_tests();close_failure_tests();bundle_actions();
     init();
     assert(t.file_count==3 && t.entries[0].directory && !strcmp(t.entries[1].name,"Alpha"));
     assert(!strcmp(t.file_dates[2],"2026-10-18 12:34"));choose(5);activate(TOOL_OPEN);assert(launched==1);

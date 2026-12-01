@@ -1,0 +1,133 @@
+#include <srvros/app_bundle.h>
+#include <srvros/app_store.h>
+#include <srvros/exec_limits.h>
+#include <srvros/profile_session.h>
+#ifndef SRVAPP_HOST
+#include <srvros/desktop.h>
+#include <srvros/sys.h>
+#endif
+
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+
+static void usage(FILE *stream) {
+    fputs("Usage: srvapp inspect ID-or-PATH\n"
+          "       srvapp install PATH\n"
+          "       srvapp open ID-or-PATH\n"
+          "       srvapp run ID-or-PATH [-- ARG ...]\n", stream);
+}
+
+static int open_on_desktop(const char *root) {
+#ifndef SRVAPP_HOST
+    size_t length=strlen(root)+1;
+    for(size_t offset=0;offset<length;) {
+        struct desk_packet p=desk_packet_new(DESK_LAUNCH);
+        size_t n=length-offset;
+        if(n>sizeof(p.text))n=sizeof(p.text);
+        p.surface=DESK_LAUNCH_TERMINAL;p.serial=offset;p.height=n;p.width=offset+n==length;
+        memcpy(p.text,root+offset,n);
+        if(desk_send(0,&p)) {
+            fputs("srvapp: could not send the desktop request\n",stderr);
+            return 1;
+        }
+        offset+=n;
+    }
+    uint64_t start=srv_ticks();
+    while(srv_ticks()-start<300) {
+        struct desk_packet reply;
+        uint64_t source;
+        int received=desk_receive(&source,&reply);
+        if(received<0)break;
+        if(received==1 && reply.type==DESK_OPEN_REPLY && reply.surface==DESK_LAUNCH_TERMINAL) {
+            if(reply.value==DESK_OPEN_OK)return 0;
+            fputs("srvapp: desktop refused the bundle request\n",stderr);
+            return 1;
+        }
+        srv_sleep_ticks(2);
+    }
+    fputs("srvapp: desktop did not acknowledge the request\n",stderr);
+#else
+    (void)root;
+    fputs("srvapp: open requires a SrvrOS Desktop Terminal\n",stderr);
+#endif
+    return 1;
+}
+
+static enum srv_bundle_result load(const char *value, int by_path, const char *home,
+                                   struct srv_bundle *bundle) {
+    if (!by_path) {
+        enum srv_bundle_result result = srv_bundle_find(value, bundle);
+        if (result == SRV_BUNDLE_MISSING && home && strncmp(value, "srvros.", 7))
+            result = srv_bundle_find_profile(home, value, bundle);
+        return result;
+    }
+    char *path = realpath(value, NULL);
+    if (!path) return errno == ENOENT ? SRV_BUNDLE_MISSING : SRV_BUNDLE_IO;
+    enum srv_bundle_result result = srv_bundle_open(path, bundle);
+    free(path);
+    return result;
+}
+
+int main(int argc, char **argv) {
+    if (argc == 2 && (!strcmp(argv[1], "--help") || !strcmp(argv[1], "-h"))) {
+        usage(stdout);
+        return 0;
+    }
+    int inspect = argc == 3 && !strcmp(argv[1], "inspect");
+    int install = argc == 3 && !strcmp(argv[1], "install");
+    int open = argc == 3 && !strcmp(argv[1], "open");
+    int run = argc >= 3 && !strcmp(argv[1], "run") && (argc == 3 || !strcmp(argv[3], "--"));
+    if (!inspect && !install && !open && !run) {
+        usage(stderr);
+        return 2;
+    }
+    struct srv_bundle bundle;
+    struct srv_profile_session profile;
+    const char *home = srv_profile_session_from_env(&profile) && *profile.id ? profile.home : NULL;
+    if (install && !home) {
+        fputs("srvapp: install requires an active persistent profile\n", stderr);
+        return 1;
+    }
+    int by_path = install || strchr(argv[2], '/') ||
+        (srv_bundle_named(argv[2]) && !access(argv[2], F_OK));
+    enum srv_bundle_result result = load(argv[2], by_path, home, &bundle);
+    if (result != SRV_BUNDLE_OK) {
+        fprintf(stderr, "srvapp: %s: %s\n", argv[2], srv_bundle_error(result));
+        return 1;
+    }
+    if (install) {
+        struct srv_bundle version;
+        result = srv_bundle_find(bundle.id, &version);
+        if (result != SRV_BUNDLE_MISSING || !strncmp(bundle.id, "srvros.", 7)) {
+            fprintf(stderr, "srvapp: %s is reserved or is already provided by the system\n", bundle.id);
+            return 1;
+        }
+        result = srv_bundle_install(home, &bundle, &version);
+        if (result != SRV_BUNDLE_OK) {
+            fprintf(stderr, "srvapp: install %s: %s\n", bundle.id, srv_bundle_error(result));
+            return 1;
+        }
+        printf("Installed %s (%s) %s\n", version.name, version.id, version.version);
+        return 0;
+    }
+    if (inspect) {
+        printf("%s (%s) %s\n%s\n", bundle.name, bundle.id, bundle.version, bundle.executable);
+        return 0;
+    }
+    if (open) return open_on_desktop(bundle.root);
+    char *args[SRV_EXEC_ARGS_MAX + 1] = {bundle.executable};
+    if (argc > SRV_EXEC_ARGS_MAX + 3) {
+        fputs("srvapp: too many arguments\n", stderr);
+        return 2;
+    }
+    for (int i = 4; i < argc; i++) args[i - 3] = argv[i];
+    if (setenv(SRV_BUNDLE_ROOT_ENV, bundle.root, 1)) {
+        perror("srvapp: environment");
+        return 1;
+    }
+    execv(bundle.executable, args);
+    perror("srvapp: exec");
+    return 1;
+}

@@ -28,6 +28,7 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
 #include <errno.h>
 #include "../playwav/io_stress_volume.h"
@@ -180,7 +181,8 @@ struct client {
     struct desk_menu_store menus;
     struct desk_clipboard_peer clipboard;
     char launch_path[160];
-    unsigned launch_length,launch_application,service_bits;
+    unsigned launch_length,launch_application,launch_intent,service_bits;
+    uint64_t launch_source;
     uint64_t open_request,open_since;char open_path[160];
     uint64_t notice_last,notice_at,notice_ack_serial;
     unsigned notice_last_result,notice_ack_result;
@@ -222,6 +224,9 @@ struct session {
     void *window_table;size_t window_table_bytes;
     struct desk_menu_item *menu_build;
     struct desk_palette_item *palette_build;
+    struct srv_bundle_catalog bundle_catalog;
+    char document_path[SRV_BUNDLE_PATH];
+    struct document_choices document_options;
     struct child_record **child_records;
     struct child_chunk *child_chunks;
     size_t child_table_bytes;
@@ -560,6 +565,8 @@ static void sound_open(struct session *s,int keyboard);
 static void launcher_catalog(struct session *s);
 static void launcher_open(struct session *s);
 static void launcher_close(struct session *s);
+static void document_poll(struct session *s);
+static void open_builtin_document(struct session *s,unsigned application,const char *path);
 static void calendar_open(struct session *s);
 static void calendar_close(struct session *s);
 static void calendar_today_update(struct session *s,long utc);
@@ -880,11 +887,11 @@ static int profile_transfer_stop_valid(const char *value) {
     for(unsigned i=0;i<sizeof(stops)/sizeof(*stops);i++)if(!strcmp(value,stops[i]))return 1;
     return 0;
 }
-static void spawn_app(struct session *s,int application,const char *path) {
+static int spawn_app_request_with_fallback(struct session *s,int application,const char *path,const char *bundle,
+                                           unsigned document_fallback) {
     s->launch_requests++;
-    if(s->exiting){s->launch_refused++;return;}
-    const struct desk_application_info *info=desk_application_info(application);
-    if(!info) return;
+    if(s->exiting){s->launch_refused++;return -1;}
+    if(!desk_application_info(application) && !*bundle) return -1;
     /* Explicit test-only startup intent uses the ordinary owned-child route.
      * It never changes admission, environment inheritance or other apps. */
     char profile_test[64];
@@ -898,35 +905,43 @@ static void spawn_app(struct session *s,int application,const char *path) {
             for(unsigned n=0;n<LIFE_LAUNCH_SLOTS;n++) {
                 struct life_launch *j=&s->worker->launch[n];
                 if(life_state(&j->state)!=LIFE_IDLE)continue;
-                if(strlen(path?path:"")>=sizeof(j->path) || strlen(s->home?s->home:DESK_RAM_HOME)>=sizeof(j->home))break;
-                j->application=application;j->child_slot=i;j->queued_us=(uint64_t)srv_monotonic_us();j->begin_us=j->end_us=0;
-                strcpy(j->path,path?path:"");strcpy(j->home,s->home?s->home:DESK_RAM_HOME);j->profile=s->profile;
-                s->last_launch_pid=0;life_queue(s->worker,&j->state,LIFE_QUEUED);return;
+                if(strlen(path?path:"")>=sizeof(j->path) || strlen(s->home?s->home:DESK_RAM_HOME)>=sizeof(j->home) ||
+                   strlen(bundle)>=sizeof(j->bundle))break;
+                j->application=application;j->child_slot=i;j->document_fallback=document_fallback;
+                j->queued_us=(uint64_t)srv_monotonic_us();j->begin_us=j->end_us=0;
+                strcpy(j->path,path?path:"");strcpy(j->home,s->home?s->home:DESK_RAM_HOME);
+                strcpy(j->bundle,bundle);j->profile=s->profile;
+                s->last_launch_pid=0;life_queue(s->worker,&j->state,LIFE_QUEUED);return 0;
             }
-            launch_failed(s,application,SRV_ERR_AGAIN);return;
+            launch_failed(s,application,SRV_ERR_AGAIN);return -1;
         }
-        char *argv[]={(char *)info->program,(char *)info->role,(char *)(path?path:""),NULL};
-        struct srv_profile_environment environment;
-        if(!srv_profile_environment_init(&environment,&s->profile,"/fat/bin:/:/fat")) {
-            launch_failed(s,application,SRV_ERR_INVAL);return;
-        }
-        struct srv_exec_request request={.path=argv[0],.argv=argv,.envp=environment.envp,.flags=SRV_EXEC_BACKGROUND,
-            .stdin_fd=-1,.stdout_fd=-1,.stderr_fd=-1};
         uint64_t began=(uint64_t)srv_monotonic_us();
-        long pid=srv_exec(&request);
+        long pid=desktop_launch_application(NULL,&application,path?path:"",bundle,&s->profile);
         s->last_launch_pid=pid>0?(uint64_t)pid:0;
         desk_log("desktop-launch: app=%d pid=%lld exec_us=%llu\n",application,(long long)pid,(unsigned long long)((uint64_t)srv_monotonic_us()-began));
         if(pid>0) { (*session_children(s,i))=pid;(*session_child_apps(s,i))=application;s->scene.notice[0]=0; }
         else { launch_failed(s,application,pid);resource_trace(s,"process-launch"); }
         desk_damage_add(&s->damage,(struct desk_rect){0,s->damage.height-96,s->damage.width,96});
-        return;
+        return pid>0?0:-1;
     }
     resource_trace(s,"launch-capacity");
     launch_failed(s,application,SRV_ERR_NOMEM);
     desk_damage_add(&s->damage,(struct desk_rect){0,s->damage.height-96,s->damage.width,96});
+    return -1;
+}
+static int spawn_app_request(struct session *s,int application,const char *path,const char *bundle) {
+    return spawn_app_request_with_fallback(s,application,path,bundle,0);
+}
+static void spawn_app(struct session *s,int application,const char *path) {
+    spawn_app_request(s,application,path,"");
 }
 static void lifecycle_poll(struct session *s) {
     if(!s->worker)return;
+    if(life_state(&s->worker->catalog.state)==LIFE_DONE) {
+        s->bundle_catalog=s->worker->catalog.result;
+        life_publish(&s->worker->catalog.state,LIFE_IDLE);
+        if(s->scene.launcher_open)launcher_catalog(s);
+    }
     for(unsigned n=0;n<LIFE_MEMORY_SLOTS;n++) {
         struct life_memory *m=&s->worker->memory[n];
         if(life_state(&m->state)==LIFE_RETIRED) {
@@ -946,9 +961,15 @@ static void lifecycle_poll(struct session *s) {
             *session_children(s,j->child_slot)=(uint64_t)j->pid;
             if(s->session_child && s->exiting)*session_child_cooperative(s,j->child_slot)=1;
             *session_child_apps(s,j->child_slot)=j->application;s->last_launch_pid=j->pid;s->scene.notice[0]=0;
+        } else if(j->document_fallback && j->pid==SRV_ERR_INVAL && !s->exiting) {
+            char path[SRV_BUNDLE_PATH];strcpy(path,j->path);
+            unsigned fallback=j->document_fallback;
+            life_publish(&j->state,LIFE_IDLE);
+            open_builtin_document(s,fallback,path);continue;
         } else launch_failed(s,j->application,j->pid);
         life_publish(&j->state,LIFE_IDLE);
     }
+    document_poll(s);
 }
 static int route_document(struct session *s,unsigned application,const char *path) {
     size_t length=strlen(path)+1;
@@ -972,6 +993,16 @@ static int route_document(struct session *s,unsigned application,const char *pat
         return 1;
     }
     return 0;
+}
+static void open_builtin_document(struct session *s,unsigned application,const char *path) {
+    if(application && !route_document(s,application,path))spawn_app(s,application,path);
+}
+static void open_with_handler(struct session *s,const struct document_handler *handler,const char *path,unsigned fallback) {
+    if(!*handler->id)open_builtin_document(s,desk_application_for_path(path),path);
+    else if(handler->application && handler->application!=DESK_APP_SKETCH)
+        open_builtin_document(s,handler->application,path);
+    else spawn_app_request_with_fallback(s,handler->application,path,
+        handler->application==DESK_APP_SKETCH?SRV_BUNDLE_SKETCH:handler->id,fallback);
 }
 static void request_close(struct session *s,int i) {
     if(!s->scene.apps) { close_client(s,i);return; }
@@ -1292,11 +1323,17 @@ static void global_menu_result(struct session *s,struct desk_menu_result result)
 static void launcher_damage(struct session *s) {
     struct desk_rect r=s->scene.launcher.frame;r.w+=5;r.h+=6;desk_damage_add(&s->damage,r);
 }
+#define BUNDLE_LAUNCHER_BASE (UINT64_C(1)<<63)
+static uint64_t bundle_launcher_id(const char *key) {
+    uint64_t hash=UINT64_C(14695981039346656037);
+    for(;*key;key++) hash=(hash^(unsigned char)*key)*UINT64_C(1099511628211);
+    return hash|BUNDLE_LAUNCHER_BASE;
+}
 static void launcher_catalog(struct session *s) {
-    if(s->switching)return; /* Do not reorder the held-key selection under the user. */
-    struct desk_palette_item inline_items[DESKD_WINDOWS+DESK_APP_COUNT]={0};
+    if(s->switching || *s->document_path)return;
+    struct desk_palette_item inline_items[DESKD_WINDOWS+DESK_APP_COUNT+SRV_BUNDLE_PROFILE_MAX]={0};
     struct desk_palette_item *items=s->palette_build?s->palette_build:inline_items;unsigned count=0;
-    memset(items,0,(session_capacity(s)+DESK_APP_COUNT)*sizeof(*items));
+    memset(items,0,(session_capacity(s)+DESK_APP_COUNT+SRV_BUNDLE_PROFILE_MAX)*sizeof(*items));
     int inline_order[DESKD_WINDOWS];int *order=s->scene.order?s->scene.order:inline_order;desktop_stack(&s->scene,order);
     for(int n=session_capacity(s)-1;n>=0;n--) {
         int i=order[n];uint64_t pid=session_client(s,i)->pid;
@@ -1310,27 +1347,48 @@ static void launcher_catalog(struct session *s) {
         if(s->launcher_application && app!=s->launcher_application)continue;
         struct desk_palette_item *item=&items[count++];item->id=app;strcpy(item->label,desk_application_info(app)->title);strcpy(item->detail,"New app");
     }
+    if(!s->launcher_application)for(unsigned i=0;i<s->bundle_catalog.count;i++) {
+        uint64_t id=bundle_launcher_id(s->bundle_catalog.items[i].id);
+        unsigned found=0;
+        for(;found<count;found++)if(items[found].id==id)break;
+        if(found!=count)continue;
+        struct desk_palette_item *item=&items[count++];
+        item->id=id;
+        snprintf(item->label,sizeof(item->label),"%s",s->bundle_catalog.items[i].name);
+        snprintf(item->detail,sizeof(item->detail),"%s",s->bundle_catalog.items[i].id);
+    }
     struct desk_palette *p=&s->scene.launcher;
     if(p->count!=count || memcmp(p->items,items,count*sizeof(*items))) {
         desk_palette_items(p,items,count);if(s->scene.launcher_open) launcher_damage(s);
     }
 }
-static void launcher_open_for(struct session *s,int windows_only) {
+static void launcher_begin(struct session *s) {
     context_close(s);
     if(s->scene.notifications.opened) notifications_close(s);
-    if((s->exiting && !windows_only) || s->scene.launcher_open) return;
-    s->launcher_application=0;
     if(s->scene.calendar_open) calendar_close(s);
     s->overlay_return=s->scene.focus;s->overlay_identity=s->scene.focus>=0?session_client(s,s->scene.focus)->identity:0;s->overlay_down=0;
     desk_menu_cancel(&s->scene.menu);global_menu_damage(s);focus(s,-1);
+}
+static void launcher_configure(struct session *s) {
+    desk_palette_configure(&s->scene.launcher,(struct desk_rect){0,44,s->damage.width,s->damage.height-120});
+    s->scene.launcher_open=1;launcher_damage(s);
+}
+static void launcher_open_for(struct session *s,int windows_only) {
+    if((s->exiting && !windows_only) || s->scene.launcher_open) return;
+    s->launcher_application=0;
+    if(!windows_only && s->worker && *s->profile.id && life_state(&s->worker->catalog.state)==LIFE_IDLE) {
+        s->worker->catalog.profile=s->profile;
+        life_queue(s->worker,&s->worker->catalog.state,LIFE_QUEUED);
+    }
+    launcher_begin(s);
     launcher_catalog(s);struct desk_palette *p=&s->scene.launcher;
     desk_palette_open(p,"Open application or window",p->items,p->count);
-    desk_palette_configure(p,(struct desk_rect){0,44,s->damage.width,s->damage.height-120});
-    s->scene.launcher_open=1;launcher_damage(s);
+    launcher_configure(s);
     if(s->trace) desk_log("deskd: launcher opened items=%u\n",p->count);
 }
 static void launcher_open(struct session *s) {launcher_open_for(s,0);}
 static void dock_windows(struct session *s,unsigned app) {
+    if(*s->document_path)return;
     launcher_open(s);if(!s->scene.launcher_open)return;
     s->launcher_application=app;launcher_catalog(s);
     char title[96];snprintf(title,sizeof(title),"%s windows",desk_application_info(app)->title);
@@ -1340,10 +1398,80 @@ static void dock_windows(struct session *s,unsigned app) {
 }
 static void launcher_close(struct session *s) {
     if(!s->scene.launcher_open) return;
-    launcher_damage(s);desk_palette_focus(&s->scene.launcher,0);s->scene.launcher_open=0;s->switching=0;
+    launcher_damage(s);desk_palette_focus(&s->scene.launcher,0);s->scene.launcher_open=0;s->switching=0;s->document_path[0]=0;
     if(s->overlay_down) s->pointer_blocked=1;
     int i=s->overlay_return;if(!window_lifetime_valid(s,i,s->overlay_identity))i=-1;
     if(i>=0)focus(s,i);else focus_best(s);if(s->trace) ui_puts("deskd: launcher closed\n");
+}
+static void document_notice(struct session *s,const char *text) {
+    snprintf(s->scene.notice,sizeof(s->scene.notice),"%s",text);
+    desk_damage_add(&s->damage,(struct desk_rect){0,s->damage.height-96,s->damage.width,96});
+}
+static void document_show_options(struct session *s,const struct life_document *job) {
+    if(s->scene.launcher_open || s->scene.focus<0 || !job->options.count ||
+       session_client(s,s->scene.focus)->identity!=job->origin || session_client(s,s->scene.focus)->close_requested)return;
+    struct desk_palette_item rows[2*DOCUMENT_HANDLERS+1]={0};
+    const struct document_choices *options=&job->options;
+    char extension[SRV_BUNDLE_EXTENSION];
+    int writable=*s->profile.id && srv_bundle_document_extension(job->path,extension);
+    unsigned count=options->count;
+    for(unsigned i=0;i<options->count;i++) {
+        const struct document_handler *handler=&options->items[i];
+        int duplicate=0;
+        for(unsigned j=0;j<options->count;j++)
+            if(j!=i && !strcasecmp(handler->name,options->items[j].name)) {duplicate=1;break;}
+        rows[i].id=i+1;
+        if(duplicate)snprintf(rows[i].label,sizeof(rows[i].label),"%.48s · %.40s",handler->name,handler->id);
+        else strcpy(rows[i].label,handler->name);
+        int preferred=(int)i==options->preferred || (!i && options->preferred<0);
+        strcpy(rows[i].detail,preferred?"Default":"Open once");
+        if(writable) {
+            rows[count].id=count+1;
+            if(duplicate)snprintf(rows[count].label,sizeof(rows[count].label),"Always use %.40s · %.40s",handler->name,handler->id);
+            else snprintf(rows[count].label,sizeof(rows[count].label),"Always use %s",handler->name);
+            snprintf(rows[count].detail,sizeof(rows[count].detail),".%s",extension);count++;
+        }
+    }
+    if(writable && options->saved) {
+        rows[count].id=count+1;strcpy(rows[count].label,"Use System Default");count++;
+    }
+    char title[96];snprintf(title,sizeof(title),"Open With · %.80s",strrchr(job->path,'/')+1);
+    launcher_begin(s);
+    if(desk_palette_choose(&s->scene.launcher,title,rows,count) &&
+       desk_palette_choose(&s->scene.launcher,"Open With",rows,count)) {focus_best(s);return;}
+    s->document_options=*options;strcpy(s->document_path,job->path);
+    launcher_configure(s);
+    if(options->preferred>=0)desk_list_select(&s->scene.launcher.list,options->preferred);
+    desk_log("deskd: document-choices path=%s candidates=%u default=%s\n",job->path,options->count,
+        options->items[options->preferred<0?0:options->preferred].id);
+}
+static void document_poll(struct session *s) {
+    for(unsigned i=0;i<LIFE_DOCUMENT_SLOTS;i++) {
+        struct life_document *job=&s->worker->document[i];
+        if(life_state(&job->state)!=LIFE_DONE)continue;
+        if(!s->exiting) {
+            if(job->action==DOCUMENT_CHOOSE)document_show_options(s,job);
+            else if(job->action==DOCUMENT_SAVE) {
+                if(job->result) {
+                    desk_log("deskd: document-default id=%s path=%s\n",*job->id?job->id:"system",job->path);
+                    open_with_handler(s,&job->preferred,job->path,desk_application_for_path(job->path));
+                } else document_notice(s,"The default app could not be saved. Try again.");
+            } else open_with_handler(s,&job->preferred,job->path,desk_application_for_path(job->path));
+        }
+        life_publish(&job->state,LIFE_IDLE);
+    }
+}
+static void document_choice(struct session *s,uint64_t id) {
+    char path[SRV_BUNDLE_PATH];strcpy(path,s->document_path);
+    unsigned count=s->document_options.count;
+    launcher_close(s);
+    if(id<=count) {
+        open_with_handler(s,&s->document_options.items[id-1],path,0);return;
+    }
+    if(id>2*count+1)return;
+    const char *key=id==2*count+1?"":s->document_options.items[id-count-1].id;
+    if(!life_document_submit(s->worker,DOCUMENT_SAVE,0,&s->profile,path,key))
+        document_notice(s,"The desktop is busy. Try setting the default again.");
 }
 static void launcher_result(struct session *s,struct desk_palette_result result) {
     struct desk_palette *p=&s->scene.launcher;
@@ -1367,8 +1495,13 @@ static void launcher_result(struct session *s,struct desk_palette_result result)
     if(result.flags&DESK_WIDGET_REDRAW) launcher_damage(s);
     if(result.cancel) { launcher_close(s);return; }
     if(!result.id) return;
+    if(*s->document_path) {document_choice(s,result.id);return;}
     launcher_close(s);
-    if(result.id<=DESK_APP_COUNT) {
+    if(result.id>=BUNDLE_LAUNCHER_BASE) {
+        for(unsigned i=0;i<s->bundle_catalog.count;i++)if(bundle_launcher_id(s->bundle_catalog.items[i].id)==result.id) {
+            spawn_app_request(s,0,"",s->bundle_catalog.items[i].id);break;
+        }
+    } else if(result.id<=DESK_APP_COUNT) {
         if(s->trace) desk_log("deskd: launcher application=%u\n",(unsigned)result.id);
         spawn_app(s,result.id,"");
     } else {
@@ -1744,7 +1877,53 @@ static void close_client(struct session *s,int i) {
         session_client(s,i)->progress=srv_ticks();
     }
 }
+static int launch_segment(struct client *client,uint64_t sender,const struct desk_packet *p) {
+    if(!p->serial) {
+        client->launch_length=0;client->launch_application=p->value;client->launch_intent=(unsigned)p->surface;client->launch_source=sender;
+    }
+    if(client->launch_source!=sender)return -1;
+    if(p->serial!=client->launch_length || !p->height || p->height>sizeof(p->text) ||
+       p->height>sizeof(client->launch_path)-client->launch_length ||
+       p->value!=client->launch_application || p->surface!=client->launch_intent || p->width>1) {
+        client->launch_length=0;return -1;
+    }
+    memcpy(client->launch_path+client->launch_length,p->text,p->height);
+    client->launch_length+=p->height;
+    if(!p->width)return 0;
+    unsigned length=client->launch_length;
+    client->launch_length=0;
+    return client->launch_path[length-1]==0 && strlen(client->launch_path)==length-1?1:-1;
+}
+static struct client *terminal_launch_client(struct session *s,uint64_t pid) {
+    for(unsigned depth=0;pid && depth<8;depth++) {
+        int child=child_index(s,pid);
+        if(child>=0) {
+            if(*session_child_apps(s,child)!=DESK_APP_TERMINAL)return NULL;
+            for(int i=0;i<session_capacity(s);i++) {
+                struct client *client=session_client(s,i);
+                if(client->pid==pid && !client->closing && !client->close_requested)return client;
+            }
+            return NULL;
+        }
+        struct srv_process_info info;
+        if(srv_proc_list(SRV_PROC_LIST_BY_PID|pid,&info)<=0 || info.pid!=pid || !strcmp(info.state,"exited"))
+            return NULL;
+        pid=info.parent_pid;
+    }
+    return NULL;
+}
+static void terminal_launch(struct session *s,uint64_t pid,const struct desk_packet *p) {
+    struct client *client=s->scene.apps && !s->exiting && !p->value?terminal_launch_client(s,pid):NULL;
+    int state=client?launch_segment(client,pid,p):-1;
+    if(!state)return;
+    struct desk_packet reply=desk_packet_new(DESK_OPEN_REPLY);
+    reply.surface=DESK_LAUNCH_TERMINAL;reply.value=DESK_OPEN_INVALID;
+    if(state>0 && client->launch_path[0]=='/' && srv_bundle_named(client->launch_path) &&
+       !spawn_app_request(s,0,"",client->launch_path))reply.value=DESK_OPEN_OK;
+    (void)desk_send(pid,&reply);
+}
 static void incoming(struct session *s,uint64_t pid,struct desk_packet *p) {
+    if(p->type==DESK_LAUNCH && p->surface==DESK_LAUNCH_TERMINAL) {terminal_launch(s,pid,p);return;}
     int child=child_index(s,pid);if(!p->window)return;
     if(s->startup_trace && p->type==DESK_OPEN)desk_log("desktop-open: pid=%llu child=%d window=%llu flags=%u generation=%llu mode=%u at_us=%llu\n",
         (unsigned long long)pid,child,(unsigned long long)p->window,p->value,(unsigned long long)p->generation,
@@ -1907,17 +2086,18 @@ static void incoming(struct session *s,uint64_t pid,struct desk_packet *p) {
         return;
     }
     if(p->type==DESK_LAUNCH && s->scene.apps && !s->exiting) {
-        if(!p->serial) { c->launch_length=0;c->launch_application=p->value; }
-        if(p->serial!=c->launch_length || p->height>sizeof(p->text) || !p->height ||
-           p->height>sizeof(c->launch_path)-c->launch_length || p->value!=c->launch_application || p->width>1) {
-            c->launch_length=0;return;
-        }
-        memcpy(c->launch_path+c->launch_length,p->text,p->height);c->launch_length+=p->height;
-        if(p->width) {
-            if(c->launch_path[c->launch_length-1]==0 && strlen(c->launch_path)==c->launch_length-1) {
-                if(!route_document(s,c->launch_application,c->launch_path))spawn_app(s,c->launch_application,c->launch_path);
-            }
-            c->launch_length=0;
+        if((!p->surface || p->surface==DESK_LAUNCH_DOCUMENT_OPEN || p->surface==DESK_LAUNCH_DOCUMENT_CHOOSE) &&
+           launch_segment(c,pid,p)>0) {
+            if(p->surface) {
+                unsigned app=desktop_window_at(&s->scene,i)->application;
+                if(app!=DESK_APP_FILES || c->parent_window || c->close_requested || p->value || c->launch_path[0]!='/')return;
+                unsigned action=p->surface==DESK_LAUNCH_DOCUMENT_CHOOSE?DOCUMENT_CHOOSE:DOCUMENT_OPEN;
+                if(!life_document_submit(s->worker,action,c->identity,&s->profile,c->launch_path,""))
+                    document_notice(s,"The desktop is busy. Try opening the file again.");
+            } else if(!c->launch_application) {
+                if(c->launch_path[0]=='/' && srv_bundle_named(c->launch_path))
+                    spawn_app_request(s,0,"",c->launch_path);
+            } else open_builtin_document(s,c->launch_application,c->launch_path);
         }
         return;
     }
