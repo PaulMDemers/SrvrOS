@@ -87,6 +87,27 @@ the receipt against the firmware-backed native xHCI fixture, then match
 the hardware receipt to the existing ASUS wireless and bridge captures.
 The attended Help checklist covers HTTP and same-boot reconnect.
 
+Cold RTL8188CU release `b91313d755ccc87e` (source `eaaad3e5b`, session
+`session-000661882471281c-00`) completed two desktop connections and
+disconnects, with HTTP 200 and a body saved for both. Both connection
+summaries record successful gateway ping and DNS, worker shutdown and
+key erasure. All three adapters remained on the hub. The exit snapshot
+and internal journal verified the clean return to Ubuntu, and all 829
+preexisting workspace files were preserved.
+
+The ASUS wireless interface and DHCP server bridge both recorded
+Discover, Offer, Request and ACK for the first connection
+(`0x73728693`) and reconnect (`0x737296b4`), with zero capture drops.
+The bridge recorded each Offer in about 0.3 ms. The reconnect receipt
+matches its router XID, shows USB completion and a radio ACK for
+Discover, and records one accepted Offer and ACK and a 196.2 ms DHCP
+exchange. The rolling log overwrote the first connection's detailed
+DHCP receipt before exit. The router exchange, connection summary and
+HTTP file verify first-connection success. Only the reconnect has an
+exact SrvrOS-to-router XID match. Neither exchange showed a delayed
+Offer in this run. Evidence is archived by release under
+`/var/local/srvros-recovery/macbookpro11-2`.
+
 ### External USB Wi-Fi hub
 
 The attached USB2 topology on this unit is a Genesys Logic `05e3:0608`
