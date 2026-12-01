@@ -97,8 +97,10 @@ class Drain(unittest.TestCase):
                                                 "build/intel-edp-span-drain/vtd.o:",
                                                 "build/tests/intel-gt-range-adapter$(HOST_EXE):",
                                                 "build/tests/intel-gt-primary-adapter$(HOST_EXE) build/tests/intel-gt-aux-adapter$(HOST_EXE) build/tests/intel-gt-flush-adapter$(HOST_EXE):")) for line in references))
+        callers = ('intel_vtd_drain_trial.inc', 'intel_source_engines_trial.inc',
+                   'intel_gt_memory_trial.inc', 'intel_edp_baseline_trial.inc', 'intel_gt_park_drain.inc')
         for path in (ROOT / 'kernel/src').rglob('*'):
-            if path.suffix in ('.c', '.inc') and path.name not in ('intel_vtd_drain_trial.inc', 'intel_source_engines_trial.inc', 'intel_gt_memory_trial.inc', 'intel_edp_baseline_trial.inc'):
+            if path.suffix in ('.c', '.inc') and path.name not in callers:
                 self.assertNotIn('intel_vtd_drain', path.read_text(), str(path))
         plan = subprocess.check_output(['make', '-Bn', '--', 'build/kernel/srvros.elf',
             'build/intel-source-audit/srvros.elf', 'build/intel-edp-baseline/srvros.elf'], cwd=ROOT, text=True, timeout=120)
@@ -107,6 +109,12 @@ class Drain(unittest.TestCase):
                                        cwd=ROOT, text=True, timeout=120)
         self.assertIn(CORE, span)
         self.assertIn('-DSRVROS_INTEL_EDP_SPAN_DRAIN', span)
+        parked = subprocess.check_output(['make', '-Bn', '--', 'build/intel-gt-flush/srvros.elf'],
+                                         cwd=ROOT, text=True, timeout=120)
+        self.assertIn(CORE, parked)
+        self.assertIn('-DSRVROS_INTEL_GT_FLUSH', parked)
+        self.assertIn('#include "intel_gt_park_drain.inc"', (
+            ROOT / 'kernel/src/drivers/intel_gt_park_trial.inc').read_text())
         native = subprocess.check_output(['make', '-Bn', '--', 'build/intel-vtd-drain/srvros.elf'], cwd=ROOT, text=True, timeout=120)
         self.assertIn(CORE, native)
         self.assertIn('-DSRVROS_INTEL_VTD_DRAIN', native)
