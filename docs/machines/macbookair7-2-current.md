@@ -972,6 +972,16 @@ does not supply a complete firmware hold.
 [Intel platform I/O datasheet, pp. 329 and 444–447](https://www.intel.com/content/dam/www/public/us/en/documents/datasheets/core-m-processor-platform-i-o-datasheet.pdf)
 · [Intel SDM, §33.2](https://cdrdv2-public.intel.com/868136/252046-081-sdm-change-document.pdf#page=904)
 
+Release `aa508aa266295ff3` at `89fcc6f61` passed 14 local validation
+jobs and both exact-payload Q35 paths. The VM refused the unsupported
+chipset before device access, then saved verified files and reset
+automatically with a workspace. It halted with no workspace. The collector
+also replayed the previous physical I/O-decode receipt successfully.
+The staged image is qualified for this prerequisite only. Its PCH
+snapshots await native evidence. Ubuntu stayed at 1% with no one-shot
+armed, and the full-surface no-write test still requires a maintained
+firmware and display-proxy hold with independent peer and L3 completion.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep
