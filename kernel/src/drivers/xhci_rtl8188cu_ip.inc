@@ -24,6 +24,7 @@ static struct {
     uint8_t plain[WPA2_CCMP_DATA_MAX],rx[RTL_CU_ETH_MAX];
     unsigned head,queued,posted,completed,received,protected_rx,ignored;
     uint64_t tx_start,deadline;
+    uint32_t discover_xid;
     struct {
         uint64_t started,next,elapsed_us,fingerprint;
         unsigned mpdu,sequence,polls,initial_owner,event,retries,status;
@@ -126,6 +127,19 @@ static bool rtl_cu_ip_send(void *context,const uint8_t *frame,uint16_t size) {
     return queued;
 }
 
+/* The local DHCP sender emits IPv4 without options and puts option 53 first. */
+static uint32_t rtl_cu_discover_xid(const uint8_t *frame,size_t size) {
+    enum { BOOTP = 14+20+8 };
+    if(size<BOOTP+243 || frame[12]!=8 || frame[13] || frame[14]!=0x45 ||
+       frame[23]!=17 || frame[34] || frame[35]!=68 || frame[36] || frame[37]!=67)
+        return 0;
+    const uint8_t *b=frame+BOOTP;
+    if(b[0]!=1 || b[236]!=0x63 || b[237]!=0x82 || b[238]!=0x53 || b[239]!=0x63 ||
+       b[240]!=53 || b[241]!=1 || b[242]!=1)
+        return 0;
+    return (uint32_t)b[4]<<24 | (uint32_t)b[5]<<16 | (uint32_t)b[6]<<8 | b[7];
+}
+
 static bool rtl_cu_ip_tx(struct xhci_device *d) {
     if(rtl_station.pending)return timer_monotonic_us()-rtl_ip.tx_start<RTL_CU_STATION_TX_US;
     if(rtl_ip.completed!=rtl_ip.posted) {
@@ -137,6 +151,8 @@ static bool rtl_cu_ip_tx(struct xhci_device *d) {
     if(!rtl_ip.queued)return true;
     if(!rtl_cu_station_can_post())return false;
     unsigned head=rtl_ip.head;
+    if(rtl_station.desktop && !rtl_ip.posted)
+        rtl_ip.discover_xid=rtl_cu_discover_xid(rtl_ip.queue[head].frame,rtl_ip.queue[head].bytes);
     size_t n=rtl_cu_data_tx(&rtl_station.keys,rtl_station.generation,rtl_ip.queue[head].frame,
         rtl_ip.queue[head].bytes,rtl_cu_station_next_sequence(),rtl_ip.plain,rtl_station.buffer);
     rtl_cu_erase(&rtl_ip.queue[head],sizeof rtl_ip.queue[head]);

@@ -80,6 +80,13 @@ did not retest the RTL8188CU or Edimax connection paths. The paired
 capture and replay are archived by release under
 `/var/local/srvros-recovery/macbookpro11-2`.
 
+The next cold trial uses the RTL8188CU on Demers2.4 with all three
+dongles still on the hub. It adds a desktop receipt for the first
+Discover transaction ID, the receive verdict, and elapsed time. Verify
+the receipt against the firmware-backed native xHCI fixture, then match
+the hardware receipt to the existing ASUS wireless and bridge captures.
+The attended Help checklist covers HTTP and same-boot reconnect.
+
 ### External USB Wi-Fi hub
 
 The attached USB2 topology on this unit is a Genesys Logic `05e3:0608`

@@ -152,6 +152,13 @@ static bool rtl_cu_desktop_connection(struct xhci_device *d,struct xhci_device *
     bool live=joined && rtl_cu_desktop_bootstrap(d);
     event_irq_restore(flags);
     rtl_cu_desktop_gate_end();
+    const struct net_dhcp_observation *dhcp=&rtl_ip.probe.dhcp_observation;
+    if(joined && dhcp->started)
+        console_printf("rtl8188cu-desktop-dhcp: generation=%u xid=%x discover=%u usb=%u radio_ack=%u offers=%u offer=%u requests=%u acks=%u ack=%u end=%u polls=%u elapsed_us=%u\n",
+            rtl_station.generation,(uint64_t)rtl_ip.discover_xid,dhcp->discover_queued,
+            (uint64_t)(rtl_ip.completed>0),(uint64_t)(rtl_ip.first_tx.result==RTL_CU_CCX_ACKED),
+            dhcp->offers,dhcp->accepted_offer,dhcp->request_queued,dhcp->acks,dhcp->accepted_ack,
+            dhcp->end_reason,dhcp->polls,dhcp->elapsed_us);
     /* Validate one gateway echo and DNS response before reporting Connected. */
     bool data=live && rtl_cu_desktop_verify_data();
     bool published=rtl_cu_desktop_publish_result(connect,live);

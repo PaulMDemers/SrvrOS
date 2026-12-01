@@ -813,6 +813,7 @@ static bool rtl_test_desktop_running(void *context) {
   struct srv_net_status_info status;
   assert(resident_thread && net_status_info(&status)==0 && status.dhcp_configured && ap.dhcp==2 &&
          ap.icmp==1 && ap.dns==1 && rtl_station.keys.generation==row.generation);
+  assert(rtl_ip.discover_xid && rtl_ip.discover_xid==ap.dhcp_xid);
   rtl_test_desktop_traffic(row.generation==1?70:2);
   struct srv_wifi_select request=rtl_test_desktop_request(&row,SRV_WIFI_NONE);
   assert(wifi_service_request(SRV_WIFI_DISCONNECT,&request)==SRV_WIFI_OK);
