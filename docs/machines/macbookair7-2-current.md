@@ -182,6 +182,18 @@ checkpoint must take ownership before DMA drivers start, reserve their DMA
 buffers, validate the exact include-all unit and prove drain completion at
 the translation-enable edge without programming the graphics DRHD.
 
+The include-all control sequence now checks the exact inherited identity,
+replaces the disabled root, completes global context and IOTLB invalidations,
+and verifies a fresh translation enable edge. Restoration drains under the
+active root, disables translation, and relatches the original disabled root.
+Host faults across the sequence keep the ownership and table pages retained
+after any possible write. Q35 executes the control sequence and demonstrates
+allowed and denied EDU transfers, then restores the original disabled state.
+The Q35 transport substitutes the Air capability fields, so native identity,
+timing, and the boot-time requester owner remain to be qualified. The next
+checkpoint is a pre-driver requester hold. USB storage must run only through
+its owned DMA buffers or after the original root is safely restored.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep

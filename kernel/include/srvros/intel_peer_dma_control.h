@@ -1,0 +1,65 @@
+#ifndef SRVROS_INTEL_PEER_DMA_CONTROL_H
+#define SRVROS_INTEL_PEER_DMA_CONTROL_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+enum intel_peer_dma_state {
+    INTEL_PEER_DMA_EMPTY,
+    INTEL_PEER_DMA_TRANSITION,
+    INTEL_PEER_DMA_ACTIVE,
+    INTEL_PEER_DMA_RESTORED,
+    INTEL_PEER_DMA_REFUSED,
+    INTEL_PEER_DMA_RETAINED,
+};
+
+enum intel_peer_dma_stage {
+    INTEL_PEER_DMA_ADMIT,
+    INTEL_PEER_DMA_ROOT,
+    INTEL_PEER_DMA_CONTEXT,
+    INTEL_PEER_DMA_IOTLB,
+    INTEL_PEER_DMA_ENABLE,
+    INTEL_PEER_DMA_VERIFY,
+    INTEL_PEER_DMA_DRAIN,
+    INTEL_PEER_DMA_DISABLE,
+};
+
+struct intel_peer_dma_control;
+struct intel_peer_dma_control_io {
+    void *ctx;
+    /* The original owner must validate its registration, DMAR and exclusive
+     * VTDPC0BAR alias, pinned original scanout, and lifetime of the published
+     * DMA tables. With quiescent set it must also hold all covered requesters
+     * stopped. Otherwise only those backed by the admitted tables may run. */
+    bool (*guard)(void *, const struct intel_peer_dma_control *, bool quiescent);
+    bool (*read)(void *, uint32_t offset, uint32_t *value);
+    bool (*write)(void *, uint32_t offset, uint32_t value);
+    uint64_t (*now)(void *);
+};
+
+struct intel_peer_dma_control {
+    const struct intel_peer_dma_control *self;
+    struct intel_peer_dma_control_io io;
+    uint64_t original_root, root;
+    uint64_t deadline, first, last;
+    unsigned writes;
+    enum intel_peer_dma_state state;
+    enum intel_peer_dma_stage stage;
+    bool quiescent;
+};
+
+/* Exact Air include-all DRHD. The caller independently owns and has made
+ * all new table pages visible to this noncoherent remapper before entry.
+ * Zero-init and consume the original object once. Deadlines are absolute.
+ * Retained state keeps device exclusion, registers and table pages owned. */
+bool intel_peer_dma_enable(struct intel_peer_dma_control *, struct intel_peer_dma_control_io,
+                           uint64_t original_root, uint64_t new_root, uint64_t deadline);
+
+/* Recheck the live translation/root state under the same owner's guard. */
+bool intel_peer_dma_active(struct intel_peer_dma_control *, uint64_t deadline);
+
+/* Quiesce covered requesters, drain while translation is active and restore
+ * the previous disabled root. A rollback failure leaves the owner retained. */
+bool intel_peer_dma_restore(struct intel_peer_dma_control *, uint64_t deadline);
+
+#endif

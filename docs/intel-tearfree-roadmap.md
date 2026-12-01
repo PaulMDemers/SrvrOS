@@ -156,6 +156,17 @@ requesters and their table pages under ownership until translation is
 retired. [Broadwell-U datasheet, sections 2.7 and 4.5.3](https://cdrdv2-public.intel.com/330835/5th-gen-core-family-datasheet-vol-2.pdf#page=25)
 · [Intel VT-d specification, sections 6.5.4 and 9.3](https://cdrdv2-public.intel.com/774206/vt-directed-io-spec%20.pdf#page=188)
 
+The include-all control requires translation, queued invalidation and
+interrupt remapping disabled on entry. After setting the root it waits
+for global context and IOTLB invalidations before enabling translation.
+The transition drains earlier untranslated requests already processed by
+that unit. Activation keeps exclusive register and table ownership until
+all covered requesters are quiesced, a fresh drain completes, and the
+original disabled root is restored. The local Q35 fixture exercises the
+same control commands with three PCI DMA endpoints. A physical provider
+still has to establish the boot-time requester hold and make its tables
+visible to the Air's noncoherent walker. [Intel VT-d specification, sections 6.5.4 and 6.6](https://cdrdv2-public.intel.com/774206/vt-directed-io-spec%20.pdf#page=125)
+
 Intel Gen8 CPU snoops into graphics L3 apply to globally coherent memory.
 Sampler L1 and L2 are outside that coherency path. CPU cache maintenance
 and readback can verify the CPU publication step without completing the

@@ -12,6 +12,7 @@ import time
 
 VTD = 0xfed90000
 ROOT = 0x1000000
+ORIGINAL_ROOT = 0x1800000
 PAGE = 4096
 SOURCE = 0x1ff000
 WRITE_ONLY = 0x280000
@@ -56,6 +57,11 @@ class Qtest:
             return int(reply[3:], 16)
         raise RuntimeError(f"qtest {opcode} {args}: {reply}")
 
+    def set_master(self, slot, enabled):
+        self.command("outl", 0xcf8, 0x80000000 | (slot << 11) | 4)
+        self.command("outw", 0xcfc, 6 if enabled else 2)
+        assert bool(self.command("inw", 0xcfc) & 4) == enabled
+
     def edu(self, slot):
         config = 0x80000000 | (slot << 11)
         bar = 0xf0000000 + (slot - 0x14) * 0x100000
@@ -63,8 +69,7 @@ class Qtest:
         assert self.command("inl", 0xcfc) == 0x11e81234
         self.command("outl", 0xcf8, config | 0x10)
         self.command("outl", 0xcfc, bar)
-        self.command("outl", 0xcf8, config | 4)
-        self.command("outw", 0xcfc, 6)
+        self.set_master(slot, True)
         assert self.command("readl", bar) & 0xffff == 0x00ed
         return bar
 
@@ -77,19 +82,60 @@ class Qtest:
         wait_for(lambda: not self.command("readq", edu + 0x98) & 1, "EDU DMA did not complete")
 
 
-def qualify(qtest, image):
-    owner, second, unowned = [qtest.edu(slot) for slot in range(0x14, 0x17)]
+class Controller:
+    def __init__(self, qtest, process):
+        self.qtest = qtest
+        self.process = process
+        ecap = qtest.command("readq", VTD + 0x10)
+        self.iotlb_high = ((ecap >> 8) & 0x3ff) * 16 + 12
+
+    def respond(self, value):
+        self.process.stdin.write(f"{value}\n")
+        self.process.stdin.flush()
+
+    def step(self, action, writes):
+        self.respond(action)
+        # Substitute the Air capability identity in the test transport.
+        # Q35 itself executes and acknowledges all commands and DMA traffic.
+        identity = {0x8: 0x20660462, 0xc: 0x00d2008c, 0x10: 0x00f010da, 0x14: 0}
+        for line in self.process.stdout:
+            operation, *values = line.split()
+            if operation == "done":
+                result, stage, observed = map(int, values)
+                assert result and observed == writes, (action, result, stage, observed)
+                return
+            offset = int(values[0], 16)
+            relative = self.iotlb_high if offset == 0x10c else offset
+            if operation == "read":
+                value = identity[offset] if offset in identity else self.qtest.command("readl", VTD + relative)
+                self.respond(hex(value))
+            elif operation == "write":
+                assert offset in (0x18, 0x20, 0x24, 0x2c, 0x10c)
+                self.qtest.command("writel", VTD + relative, int(values[1], 16))
+                self.respond(1)
+            else:
+                raise RuntimeError(f"Unexpected VT-d controller operation {operation}")
+        raise RuntimeError(f"VT-d controller stopped during {action}")
+
+
+def qualify(qtest, image, process):
+    slots = range(0x14, 0x17)
+    owner, second, unowned = [qtest.edu(slot) for slot in slots]
     qtest.command("writeq", SOURCE, MARKER)
     for edu in (second, unowned):
         qtest.dma(edu, SOURCE)
 
     for offset in range(0, len(image), PAGE):
         qtest.command("write", ROOT + offset, PAGE, "0x" + image[offset:offset + PAGE].hex())
-    qtest.command("writeq", VTD + 0x20, ROOT)
-    qtest.command("writel", VTD + 0x18, 1 << 30)
-    wait_for(lambda: qtest.command("readl", VTD + 0x1c) & (1 << 30), "root table did not latch")
-    qtest.command("writel", VTD + 0x18, 1 << 31)
-    wait_for(lambda: qtest.command("readl", VTD + 0x1c) & (1 << 31), "translation did not enable")
+    for slot in slots:
+        qtest.set_master(slot, False)
+    qtest.command("writeq", VTD + 0x20, ORIGINAL_ROOT)
+    qtest.command("writel", VTD + 0x18, 0x41000000)  # Clone the disabled boot latch state.
+    assert qtest.command("readl", VTD + 0x1c) == 0x41000000
+    controller = Controller(qtest, process)
+    controller.step("enable", 6)
+    for slot in slots:
+        qtest.set_master(slot, True)
 
     qtest.dma(owner, SOURCE)
     qtest.dma(owner, READ_WRITE, write=True)
@@ -107,6 +153,16 @@ def qualify(qtest, image):
     qtest.dma(owner, READ_WRITE, write=True)
     assert qtest.command("readq", READ_WRITE) != DENIED
     assert qtest.command("readl", VTD + 0x34) & 2  # Primary pending fault.
+    controller.step("verify", 6)
+
+    for slot in slots:
+        qtest.set_master(slot, False)
+    controller.step("restore", 13)
+    assert qtest.command("readl", VTD + 0x1c) == 0x41000000
+    assert qtest.command("readq", VTD + 0x20) == ORIGINAL_ROOT
+    qtest.set_master(0x16, True)
+    qtest.dma(unowned, SCANOUT_TAIL, write=True)
+    assert qtest.command("readq", SCANOUT_TAIL) == MARKER
 
 
 def main():
@@ -129,8 +185,14 @@ def main():
                 with socket.socket(socket.AF_UNIX) as channel:
                     channel.settimeout(3)
                     wait_for(lambda: connect(channel, server), "qtest socket unavailable")
-                    with channel.makefile("rwb") as stream:
-                        qualify(Qtest(stream), image)
+                    with channel.makefile("rwb") as stream, subprocess.Popen(
+                        [sys.argv[2], "--qemu-control"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                    ) as controller:
+                        try:
+                            qualify(Qtest(stream), image, controller)
+                        finally:
+                            controller.stdin.close()
+                            assert controller.wait(timeout=3) == 0
             except Exception:
                 log.seek(0)
                 print(log.read(), file=sys.stderr)
@@ -142,7 +204,7 @@ def main():
                 except subprocess.TimeoutExpired:
                     qemu.kill()
                     qemu.wait()
-    print("intel-peer-dma-q35: PASS allowed EDU transfers, refused peer and private backing access")
+    print("intel-peer-dma-q35: PASS activation, confined EDU transfers and disabled-root restoration")
 
 
 if __name__ == "__main__":

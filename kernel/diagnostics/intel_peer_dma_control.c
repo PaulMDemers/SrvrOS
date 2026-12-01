@@ -1,0 +1,201 @@
+#include <srvros/intel_peer_dma_control.h>
+
+#define VER 0x00u
+#define CAP 0x08u
+#define ECAP 0x10u
+#define GCMD 0x18u
+#define GSTS 0x1cu
+#define RTADDR 0x20u
+#define CCMD_HIGH 0x2cu
+#define FSTS 0x34u
+#define PMEN 0x64u
+#define IOTLB_HIGH 0x10cu
+
+#define AIR_CAP 0x00d2008c20660462ull
+#define AIR_ECAP 0x00f010daull
+#define TE (1u << 31)
+#define SRTP (1u << 30)
+#define AIR_DISABLED_STATUS 0x41000000u
+#define PENDING (1u << 31)
+#define CCMD_INVALIDATE 0xa0000000u
+#define CCMD_GLOBAL 0x08000000u
+#define CCMD_GRANULARITY 0x18000000u
+#define IOTLB_DRAIN 0x90030000u
+#define IOTLB_GLOBAL 0x02000000u
+#define IOTLB_GRANULARITY 0x06000000u
+#define POLLS 256u
+
+static bool guard(struct intel_peer_dma_control *owner)
+{
+    if (!owner->io.guard(owner->io.ctx, owner, owner->quiescent)) return false;
+    const uint64_t now = owner->io.now(owner->io.ctx);
+    if (!now || now < owner->last || now > owner->deadline) return false;
+    if (!owner->first) owner->first = now;
+    owner->last = now;
+    return true;
+}
+
+static bool read_word(struct intel_peer_dma_control *owner, uint32_t offset, uint32_t *value)
+{
+    *value = UINT32_MAX;
+    return guard(owner) && owner->io.read(owner->io.ctx, offset, value) && *value != UINT32_MAX;
+}
+
+static bool word_is(struct intel_peer_dma_control *owner, uint32_t offset, uint32_t expected)
+{
+    uint32_t value;
+    return read_word(owner, offset, &value) && value == expected;
+}
+
+static bool pair_is(struct intel_peer_dma_control *owner, uint32_t offset, uint64_t expected)
+{
+    const uint32_t high = expected >> 32;
+    return word_is(owner, offset + 4, high) && word_is(owner, offset, (uint32_t)expected) &&
+        word_is(owner, offset + 4, high);
+}
+
+static bool write_word(struct intel_peer_dma_control *owner, uint32_t offset, uint32_t value)
+{
+    if (!guard(owner) || owner->last <= owner->first) return false;
+    ++owner->writes;
+    return owner->io.write(owner->io.ctx, offset, value);
+}
+
+static bool wait_status(struct intel_peer_dma_control *owner, uint32_t expected, uint32_t moving_bit)
+{
+    for (unsigned poll = 0; poll < POLLS; ++poll) {
+        uint32_t status;
+        if (!read_word(owner, GSTS, &status) || ((status ^ expected) & ~moving_bit)) return false;
+        if (status == expected) return true;
+    }
+    return false;
+}
+
+static bool invalidate(struct intel_peer_dma_control *owner, uint32_t offset, uint32_t request,
+                       uint32_t granularity, uint32_t global, uint32_t status)
+{
+    uint32_t value;
+    if (!word_is(owner, GSTS, status) || !read_word(owner, offset, &value) || (value & PENDING) ||
+        !write_word(owner, offset, request)) return false;
+
+    for (unsigned poll = 0; poll < POLLS; ++poll) {
+        if (!word_is(owner, GSTS, status) || !read_word(owner, offset, &value) ||
+            ((value ^ request) & ~(PENDING | granularity))) return false;
+        if (!(value & PENDING)) return (value & granularity) == global;
+    }
+    return false;
+}
+
+static bool drain(struct intel_peer_dma_control *owner, uint32_t status)
+{
+    return invalidate(owner, IOTLB_HIGH, IOTLB_DRAIN, IOTLB_GRANULARITY, IOTLB_GLOBAL, status);
+}
+
+static bool idle(struct intel_peer_dma_control *owner)
+{
+    uint32_t context, tlb;
+    return read_word(owner, CCMD_HIGH, &context) && !(context & PENDING) &&
+        read_word(owner, IOTLB_HIGH, &tlb) && !(tlb & PENDING);
+}
+
+static bool root_policy(struct intel_peer_dma_control *owner, uint64_t root, uint32_t status)
+{
+    return word_is(owner, GSTS, status) && pair_is(owner, RTADDR, root) && word_is(owner, PMEN, 0) &&
+        idle(owner) && word_is(owner, GSTS, status);
+}
+
+static bool install_root(struct intel_peer_dma_control *owner, uint64_t root)
+{
+    owner->stage = INTEL_PEER_DMA_ROOT;
+    if (!word_is(owner, GSTS, AIR_DISABLED_STATUS) || !write_word(owner, RTADDR, (uint32_t)root) ||
+        !write_word(owner, RTADDR + 4, root >> 32) || !pair_is(owner, RTADDR, root) ||
+        !write_word(owner, GCMD, SRTP) || !wait_status(owner, AIR_DISABLED_STATUS, SRTP)) return false;
+
+    /* The ordered GSTS read follows SRTP, which clears the old RTPS latch on
+     * acceptance. CAP/ECAP on this unit require both global invalidations. */
+    owner->stage = INTEL_PEER_DMA_CONTEXT;
+    if (!invalidate(owner, CCMD_HIGH, CCMD_INVALIDATE, CCMD_GRANULARITY,
+                    CCMD_GLOBAL, AIR_DISABLED_STATUS)) return false;
+    owner->stage = INTEL_PEER_DMA_IOTLB;
+    return drain(owner, AIR_DISABLED_STATUS);
+}
+
+static bool root_address(uint64_t root)
+{
+    return root && root < (1ull << 39) && !(root & 0xfff);
+}
+
+static bool finish(struct intel_peer_dma_control *owner, enum intel_peer_dma_state state)
+{
+    if (guard(owner) && owner->last > owner->first) {
+        owner->state = state;
+        return true;
+    }
+    return false;
+}
+
+bool intel_peer_dma_enable(struct intel_peer_dma_control *owner, struct intel_peer_dma_control_io io,
+                           uint64_t original_root, uint64_t new_root, uint64_t deadline)
+{
+    if (!owner || owner->state != INTEL_PEER_DMA_EMPTY || owner->self || !io.guard || !io.read ||
+        !io.write || !io.now || !root_address(original_root) || !root_address(new_root) ||
+        original_root == new_root || !deadline) return false;
+
+    *owner = (struct intel_peer_dma_control){.self = owner, .io = io, .original_root = original_root,
+        .root = new_root, .deadline = deadline, .state = INTEL_PEER_DMA_TRANSITION,
+        .stage = INTEL_PEER_DMA_ADMIT, .quiescent = true};
+    if (word_is(owner, VER, 0x10) && pair_is(owner, CAP, AIR_CAP) && pair_is(owner, ECAP, AIR_ECAP) &&
+        root_policy(owner, original_root, AIR_DISABLED_STATUS) && word_is(owner, FSTS, 0) &&
+        install_root(owner, new_root)) {
+        owner->stage = INTEL_PEER_DMA_ENABLE;
+        /* The fresh disabled-to-enabled TES acknowledgement includes the
+         * specified drain of earlier AT=00 requests already in this unit. */
+        if (root_policy(owner, new_root, AIR_DISABLED_STATUS) && word_is(owner, FSTS, 0) &&
+            write_word(owner, GCMD, TE) && wait_status(owner, AIR_DISABLED_STATUS | TE, TE)) {
+            owner->stage = INTEL_PEER_DMA_VERIFY;
+            if (root_policy(owner, new_root, AIR_DISABLED_STATUS | TE) && word_is(owner, FSTS, 0) &&
+                finish(owner, INTEL_PEER_DMA_ACTIVE)) return true;
+        }
+    }
+    owner->state = owner->writes ? INTEL_PEER_DMA_RETAINED : INTEL_PEER_DMA_REFUSED;
+    return false;
+}
+
+static bool active_transition(struct intel_peer_dma_control *owner, uint64_t deadline, bool quiescent)
+{
+    if (!owner || owner->self != owner || owner->state != INTEL_PEER_DMA_ACTIVE || !deadline) return false;
+    owner->state = INTEL_PEER_DMA_TRANSITION;
+    owner->stage = INTEL_PEER_DMA_VERIFY;
+    owner->quiescent = quiescent;
+    owner->deadline = deadline;
+    owner->first = 0;
+    if (root_policy(owner, owner->root, AIR_DISABLED_STATUS | TE)) return true;
+    owner->state = INTEL_PEER_DMA_RETAINED;
+    return false;
+}
+
+bool intel_peer_dma_active(struct intel_peer_dma_control *owner, uint64_t deadline)
+{
+    if (!active_transition(owner, deadline, false)) return false;
+    if (finish(owner, INTEL_PEER_DMA_ACTIVE)) return true;
+    owner->state = INTEL_PEER_DMA_RETAINED;
+    return false;
+}
+
+bool intel_peer_dma_restore(struct intel_peer_dma_control *owner, uint64_t deadline)
+{
+    if (!active_transition(owner, deadline, true)) return false;
+    owner->stage = INTEL_PEER_DMA_DRAIN;
+    if (drain(owner, AIR_DISABLED_STATUS | TE)) {
+        owner->stage = INTEL_PEER_DMA_DISABLE;
+        if (root_policy(owner, owner->root, AIR_DISABLED_STATUS | TE) &&
+            write_word(owner, GCMD, 0) && wait_status(owner, AIR_DISABLED_STATUS, TE) &&
+            install_root(owner, owner->original_root)) {
+            owner->stage = INTEL_PEER_DMA_VERIFY;
+            if (root_policy(owner, owner->original_root, AIR_DISABLED_STATUS) &&
+                finish(owner, INTEL_PEER_DMA_RESTORED)) return true;
+        }
+    }
+    owner->state = INTEL_PEER_DMA_RETAINED;
+    return false;
+}
