@@ -2,6 +2,7 @@
 
 #define BUS_MASTER 4u
 #define FIRST_PEER 2u
+#define LPC_INDEX 13u
 
 struct pci_identity {
     uint32_t id;
@@ -32,6 +33,10 @@ _Static_assert(sizeof air / sizeof air[0] == INTEL_AIR7_2_PCI_FUNCTIONS, "comple
 static bool guard(struct intel_peer_pci_hold *hold)
 {
     if (!hold->io.guard(hold->io.context, hold)) return false;
+    if (hold->lpc_checked && (!hold->io.lpc_excluded || !hold->io.lpc_excluded(hold->io.context, hold))) {
+        hold->lpc_exclusion_missing = true;
+        return false;
+    }
     const uint64_t now = hold->io.now(hold->io.context);
     if (!now || now < hold->last || now > hold->deadline) return false;
     if (!hold->begin) hold->begin = now;
@@ -58,7 +63,7 @@ static bool command_is(struct intel_peer_pci_hold *hold, unsigned index, uint16_
 static uint16_t blocked_command(const struct intel_peer_pci_hold *hold, unsigned index)
 {
     uint16_t command = hold->original[index].command;
-    return index < FIRST_PEER ? command : command & ~BUS_MASTER;
+    return index < FIRST_PEER || index == LPC_INDEX ? command : command & ~BUS_MASTER;
 }
 
 static bool verify_all(struct intel_peer_pci_hold *hold, bool blocked)
@@ -82,7 +87,8 @@ bool intel_peer_pci_observe(struct intel_peer_pci_hold *hold, struct intel_peer_
                            unsigned count, uint64_t deadline, uint32_t *bus_masters)
 {
     if (!hold || hold->self || hold->state != INTEL_PEER_PCI_EMPTY || !deadline || !bus_masters ||
-        count != INTEL_AIR7_2_PCI_FUNCTIONS || !io.guard || !io.read || io.command || io.restored || !io.now)
+        count != INTEL_AIR7_2_PCI_FUNCTIONS || !io.guard || !io.read || io.command || io.restored ||
+        !io.now || io.lpc_excluded)
         return false;
     *hold = (struct intel_peer_pci_hold){.self = hold, .io = io, .deadline = deadline,
         .state = INTEL_PEER_PCI_TRANSITION};
@@ -119,6 +125,8 @@ bool intel_peer_pci_acquire(struct intel_peer_pci_hold *hold, struct intel_peer_
     *hold = (struct intel_peer_pci_hold){.self = hold, .io = io, .deadline = deadline,
         .state = INTEL_PEER_PCI_TRANSITION};
     if (!snapshot(hold)) goto fail;
+    hold->lpc_checked = true;
+    if (!guard(hold)) goto fail;
 
     /* Block endpoints before their upstream bridges. */
     for (unsigned index = count; index-- > FIRST_PEER;) {
@@ -167,6 +175,14 @@ bool intel_peer_pci_check(struct intel_peer_pci_hold *hold)
 {
     if (!hold || hold->self != hold || hold->state != INTEL_PEER_PCI_HELD) return false;
     if (verify_all(hold, true)) return true;
+    hold->state = INTEL_PEER_PCI_RETAINED;
+    return false;
+}
+
+bool intel_peer_pci_check_owner(struct intel_peer_pci_hold *hold)
+{
+    if (!hold || hold->self != hold || hold->state != INTEL_PEER_PCI_HELD) return false;
+    if (guard(hold)) return true;
     hold->state = INTEL_PEER_PCI_RETAINED;
     return false;
 }

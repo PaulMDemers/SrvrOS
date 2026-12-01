@@ -11,6 +11,7 @@ ROW = 'intel-peer-boot:'
 XHCI_ROW = 'intel-peer-xhci:'
 INVENTORY_ROW = 'intel-peer-inventory:'
 TABLE_ROW = 'intel-peer-table:'
+PCI_ROW = 'intel-peer-pci:'
 HEX = ('stopped', 'root', 'table', 'before', 'after', 'xhci_cmd', 'xhci_status', 'xhci_legacy')
 KEYS = ('v stage complete retained acquired released pci_state pci_writes stopped remap_state remap_stage '
         'remap_writes proof_checks root table begin end before after xhci_cmd xhci_status xhci_legacy '
@@ -109,6 +110,18 @@ def result(text, *, native=True, preflight=False):
                 or (complete and (step != 5 or not released))):
             raise ValueError('Invalid peer table lifetime')
         report['table_lifetime'] = table
+    pci_rows = [line for line in lines if line.startswith(PCI_ROW)]
+    if len(pci_rows) > 1 or (pci_rows and (preflight or not native or stage < 6 or complete)):
+        raise ValueError('Unexpected peer PCI exclusion receipt')
+    if pci_rows:
+        pci = fields(pci_rows[0], PCI_ROW, ('v', 'requester', 'lpc_exclusion_missing'), ('requester',))
+        if (pci['requester'] != 0xf8 or pci['lpc_exclusion_missing'] != 1
+                or not report['acquired'] or report['stopped'] & (1 << 13)):
+            raise ValueError('Invalid LPC exclusion receipt')
+        if not report['pci_writes'] and (stage != 6 or report['pci_state'] != 4 or report['stopped']
+                or (report['released'] and (not report['before'] or report['before'] != report['after']))):
+            raise ValueError('Invalid LPC exclusion refusal')
+        report['pci_exclusion'] = pci
     marker = 'laptop-capture: completed=' + ('yes' if complete else 'NO')
     if [line for line in lines if line.startswith('laptop-capture: completed=')] != [marker]:
         raise ValueError('Peer control and capture completion differ')
@@ -118,7 +131,7 @@ def result(text, *, native=True, preflight=False):
 
 def checkpoint(pre, terminal, native=False, *, preflight=False):
     checkpoint_prefixes = ('laptop-capture: boot options=', 'intel-display-', 'intel-backing-',
-                           'intel-cache-', ROW + ' v=', XHCI_ROW, INVENTORY_ROW, TABLE_ROW)
+                           'intel-cache-', ROW + ' v=', XHCI_ROW, INVENTORY_ROW, TABLE_ROW, PCI_ROW)
     before = [line for line in pre.splitlines() if line.startswith(checkpoint_prefixes)]
     after = [line for line in terminal.splitlines() if line.startswith(checkpoint_prefixes)]
     commands = [line.split('=', 1)[1] for line in before if line.startswith(checkpoint_prefixes[0])]

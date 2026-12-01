@@ -60,6 +60,26 @@ class PeerBootTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             result(xhci_receipt(**(config | dict(step=3))) + '\n' + terminal)
 
+    def test_fixed_lpc_refusal_keeps_the_display_unchanged_and_is_in_both_snapshots(self):
+        command = ('srvros.storage=ram srvros.workspace-volume=37d8c5d0 srvros.desktop-release=aaaaaaaaaaaaaaaa '
+                   'srvros.capture=intel-display srvros.intel-backing=read-only srvros.intel-cache=read-only '
+                   'srvros.intel-edp-baseline=on srvros.intel-edp-handoff=peer-dma srvros.capture-failure=reboot')
+        lpc = 'intel-peer-pci: v=1 requester=0x00f8 lpc_exclusion_missing=1\n'
+        row = receipt(stage=6, complete=0, pci_state=4, pci_writes=0, stopped=0, remap_state=0, remap_stage=0,
+                      remap_writes=0, proof_checks=0, end=0)
+        pre = lpc + row + '\nlaptop-capture: boot options=' + command + '\n'
+        terminal = pre + 'laptop-capture: completed=NO\n'
+        self.assertTrue(checkpoint(pre, terminal, native=True))
+        report = result(terminal)
+        self.assertFalse(report['diagnostic_complete'])
+        self.assertEqual(report['peer_boot']['pci_exclusion']['requester'], 0xf8)
+        with self.assertRaises(ValueError):
+            checkpoint(pre, terminal.replace(lpc, ''), native=True)
+        for broken in (terminal.replace('0x00f8', '0x00fb'), terminal.replace('pci_state=4', 'pci_state=3'),
+                       terminal.replace('after=0xb583d3ad', 'after=0x123')):
+            with self.assertRaises(ValueError):
+                result(broken)
+
     def test_preflight_requires_exact_recipe_and_all_write_counters_zero(self):
         config = limine_config('a' * 16, EDP_CONFIGS[-1] + 'peer-preflight-laptop-probe-37d8c5d0-auto-return')
         command = next(line.split('cmdline:', 1)[1].strip() for line in config.splitlines() if 'cmdline:' in line)

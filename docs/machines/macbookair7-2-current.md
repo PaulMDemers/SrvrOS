@@ -1,6 +1,6 @@
 # MacBookAir7,2 current status
 
-Updated 2026-11-30 (America/New_York). Reference A1466 with partial desktop/device acceptance.
+Updated 2026-12-01 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
 
 The inherited-framebuffer desktop remains usable, with independent evidence for
@@ -343,6 +343,29 @@ If the PCI hold fails mid-acquisition, recover only when a complete
 readback accounts for each Command word and the untouched VT-d root is
 still verified disabled. Unknown PCI or remapper state remains retained.
 This trial never requests a GGTT store.
+
+Release `050a5e54f50652c5` at `ef7c62a2c` refused during PCI
+acquisition and recovered the original PCI commands before USB startup.
+The stopped mask `0x03ff8000` accounts for 11 successful holds. There
+were 23 PCI command attempts in total, including 11 restorations. The
+inherited root `0x8afa8000` and framebuffer fingerprint
+`0x012970c1aee06011` matched on return. VT-d and GGTT writes were zero.
+Ubuntu returned automatically at 1% and all three files in
+`session-0006618c045f9420-00` passed offline verification.
+
+The hold order and earlier BME mask identify the next enabled device
+after those 11 as the LPC bridge at `00:1f.0` (`8086:9cc3`). Ubuntu
+reads Command `0x0007`, and Intel documents its BME bit as read-only.
+The live DMAR also lists the I/O APIC source ID `f0:1f.0` and the HPET
+source ID `f0:0f.0` on the include-all unit under test. The new guard
+requires separate live LPC exclusion before the first PCI store and
+through restoration. The Air has no such provider, so the boot diagnostic
+refuses early and saves that reason. The peer image, host fault cases,
+receipt parser and Q35 remapper fixture pass. No follow-up boot is armed.
+The next provider needs requester-specific isolation that preserves the
+platform routes, or independent platform ownership and completion evidence
+across the root switch. The GPU-side completion grant remains separate.
+[Intel Broadwell I/O datasheet, section 10.1.3](https://device.report/m/f04de5eab9e303b98414d047210336d368843a8c07025ad7e2207dc14f8e103e.pdf#page=387)
 
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope

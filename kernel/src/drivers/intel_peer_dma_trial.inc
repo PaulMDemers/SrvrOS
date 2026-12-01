@@ -214,7 +214,8 @@ static bool peer_pci_command(void *ctx, uint16_t requester, uint16_t before, uin
     const struct intel_peer_pci_hold *hold = &peer_trial.pci;
     const struct pci_device *pci = pci_device_at(hold->index);
     if (peer_trial.preflight || !peer_pci_guard(ctx, hold) || !pci || requester != hold->original[hold->index].requester ||
-        hold->index < 2 || (before ^ after) != 4 || pci_read_config16(pci, 4) != before) return false;
+        hold->index < 2 || requester == 0x00f8 || (before ^ after) != 4 ||
+        pci_read_config16(pci, 4) != before) return false;
     pci_write_config16(pci, 4, after);
     return pci_read_config16(pci, 4) == after;
 }
@@ -249,7 +250,7 @@ static bool peer_remap_guard(void *ctx, const struct intel_peer_dma_control *rem
 {
     (void)quiescent;
     return ctx == &peer_trial && remap == &peer_trial.remap &&
-        peer_trial.pci.state == INTEL_PEER_PCI_HELD && peer_display_held() &&
+        intel_peer_pci_check_owner(&peer_trial.pci) &&
         pmm_frame_has_tag(peer_trial.table, PMM_FRAME_DMA);
 }
 
@@ -279,8 +280,10 @@ static void peer_exercise(void)
     struct x86_cache_snapshot cache;
     struct edp_adapter *a = &edp_session;
     const struct intel_dma_io reads = {.ctx = &peer_trial, .read = peer_remap_read};
-    const struct intel_peer_pci_io pci = {&peer_trial, peer_pci_guard, peer_pci_sample,
-        peer_pci_command, peer_root_returned, now};
+    /* This boot owner has no separate exclusion for the fixed LPC requester. */
+    const struct intel_peer_pci_io pci = {.context = &peer_trial, .guard = peer_pci_guard,
+        .read = peer_pci_sample, .command = peer_pci_command, .restored = peer_root_returned,
+        .now = now};
     const struct intel_peer_dma_control_io remap = {&peer_trial, peer_remap_guard, peer_remap_read,
         peer_remap_write, now};
     peer_trial.stage = PEER_DISPLAY;
@@ -316,7 +319,8 @@ static void peer_exercise(void)
     peer_trial.stage = PEER_PCI_HOLD;
     if (!intel_peer_pci_acquire(&peer_trial.pci, pci, pci_device_count(), deadline)) {
         (void)intel_peer_pci_recover_acquire(&peer_trial.pci);
-        if (peer_trial.pci.state == INTEL_PEER_PCI_RESTORED && !peer_close_display(a))
+        if ((peer_trial.pci.state == INTEL_PEER_PCI_RESTORED || peer_trial.pci.lpc_exclusion_missing) &&
+            !peer_close_display(a))
             peer_trial.retained = true;
         return;
     }
@@ -374,6 +378,8 @@ int intel_peer_dma_probe_boot(bool preflight)
             (uint64_t)peer_trial.inventory_stable, (uint64_t)peer_trial.preflight_bus_masters);
     console_printf("intel-peer-table: v=1 step=%u page=%x released=%u\n", (uint64_t)peer_trial.table_step,
         peer_trial.table, (uint64_t)peer_trial.table_released);
+    if (peer_trial.pci.lpc_exclusion_missing)
+        console_write("intel-peer-pci: v=1 requester=0x00f8 lpc_exclusion_missing=1\n");
     console_printf("intel-peer-xhci: v=1 step=%u id=%x bar_lo=%x bar_hi=%x pci_command=%x cap=%x hcs=%x hcc=%x ext=%x mtrr=%u pat=%u effective=%u\n",
         (uint64_t)peer_trial.xhci_step, (uint64_t)peer_trial.xhci_id, (uint64_t)peer_trial.xhci_bar_lo,
         (uint64_t)peer_trial.xhci_bar_hi, (uint64_t)peer_trial.xhci_pci_command, (uint64_t)peer_trial.xhci_cap,

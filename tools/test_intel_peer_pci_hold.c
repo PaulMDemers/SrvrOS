@@ -2,7 +2,7 @@
 #include <assert.h>
 #include <stdio.h>
 
-enum { COUNT = INTEL_AIR7_2_PCI_FUNCTIONS, PEERS = COUNT - 2 };
+enum { COUNT = INTEL_AIR7_2_PCI_FUNCTIONS, LPC = 13, PEERS = COUNT - 3 };
 static const struct intel_peer_pci_function captured[COUNT] = {
     {0x16048086, 0x0000, 0x0006, 0}, {0x16268086, 0x0010, 0x0007, 0},
     {0x160c8086, 0x0018, 0x0406, 0}, {0x9cb18086, 0x00a0, 0x0406, 0},
@@ -27,7 +27,7 @@ struct hardware {
     unsigned releases, fail_release;
     uint16_t trace[PEERS * 2];
     uint64_t time;
-    bool allow_restore, frozen, fail_before_write;
+    bool allow_restore, frozen, fail_before_write, lpc_excluded;
 };
 
 static bool guard(void *ctx, const struct intel_peer_pci_hold *hold)
@@ -49,7 +49,7 @@ static bool read(void *ctx, unsigned index, struct intel_peer_pci_function *p)
 static bool command(void *ctx, uint16_t requester, uint16_t before, uint16_t after)
 {
     struct hardware *hw = ctx;
-    assert(hw->writes < PEERS * 2 && (before ^ after) == 4);
+    assert(hw->writes < PEERS * 2 && requester != captured[LPC].requester && (before ^ after) == 4);
     assert(hw->reads >= COUNT);
     for (unsigned index = 2; index < COUNT; ++index) {
         struct intel_peer_pci_function *p = &hw->live[index];
@@ -78,16 +78,23 @@ static uint64_t now(void *ctx)
     return hw->time;
 }
 
+static bool lpc_excluded(void *ctx, const struct intel_peer_pci_hold *hold)
+{
+    struct hardware *hw = ctx;
+    assert(hw->hold == hold);
+    return hw->lpc_excluded;
+}
+
 static void setup(struct hardware *hw, struct intel_peer_pci_hold *hold)
 {
     *hold = (struct intel_peer_pci_hold){0};
-    *hw = (struct hardware){.hold = hold, .time = 10};
+    *hw = (struct hardware){.hold = hold, .time = 10, .lpc_excluded = true};
     for (unsigned index = 0; index < COUNT; ++index) hw->live[index] = captured[index];
 }
 
 static bool acquire(struct hardware *hw, unsigned count, uint64_t end)
 {
-    const struct intel_peer_pci_io io = {hw, guard, read, command, restored, now};
+    const struct intel_peer_pci_io io = {hw, guard, read, command, restored, now, lpc_excluded};
     return intel_peer_pci_acquire(hw->hold, io, count, end);
 }
 
@@ -117,20 +124,36 @@ int main(void)
     assert(!intel_peer_pci_observe(&hold, writing, COUNT, 10000, &bus_masters));
     assert(!hw.reads && !hw.writes);
     setup(&hw, &hold);
+    const struct intel_peer_pci_io no_lpc_owner = {&hw, guard, read, command, restored, now, NULL};
+    assert(!intel_peer_pci_acquire(&hold, no_lpc_owner, COUNT, 10000));
+    assert(hold.state == INTEL_PEER_PCI_REFUSED && hold.lpc_exclusion_missing && !hw.writes);
+    setup(&hw, &hold);
+    hw.live[LPC].command &= ~4u;
+    hw.lpc_excluded = false;
+    assert(!acquire(&hw, COUNT, 10000) && hold.lpc_exclusion_missing && !hw.writes);
+    setup(&hw, &hold);
+    assert(acquire(&hw, COUNT, 10000) && intel_peer_pci_check_owner(&hold));
+    hw.lpc_excluded = false;
+    assert(!intel_peer_pci_check_owner(&hold) && hold.state == INTEL_PEER_PCI_RETAINED);
+    assert(!intel_peer_pci_release(&hold) && hw.writes == PEERS);
+    setup(&hw, &hold);
     assert(acquire(&hw, COUNT, 10000) && hold.state == INTEL_PEER_PCI_HELD && hw.writes == PEERS);
-    assert(hold.stopped == 0x03fffffcu);
+    assert(hold.stopped == (0x03fffffcu & ~(1u << LPC)));
     const unsigned acquire_reads = hw.reads, acquire_guards = hw.guards;
     for (unsigned index = 0; index < COUNT; ++index)
-        assert(hw.live[index].command == (captured[index].command & ~(index >= 2 ? 4u : 0u)));
+        assert(hw.live[index].command == (captured[index].command & ~(index >= 2 && index != LPC ? 4u : 0u)));
     struct intel_peer_pci_hold copy = hold;
     assert(!intel_peer_pci_check(&copy) && !intel_peer_pci_release(&copy));
     assert(intel_peer_pci_check(&hold));
     hw.allow_restore = true;
     assert(intel_peer_pci_release(&hold) && hold.state == INTEL_PEER_PCI_RESTORED);
     const unsigned releases = hw.releases;
-    for (unsigned i = 0; i < PEERS; ++i) {
-        assert(hw.trace[i] == captured[COUNT - i - 1].requester);
-        assert(hw.trace[PEERS + i] == captured[i + 2].requester);
+    unsigned i = 0;
+    for (unsigned index = 2; index < COUNT; ++index) {
+        if (index == LPC) continue;
+        assert(hw.trace[PEERS + i] == captured[index].requester);
+        assert(hw.trace[PEERS - i - 1] == captured[index].requester);
+        ++i;
     }
     for (unsigned index = 0; index < COUNT; ++index)
         assert(hw.live[index].command == captured[index].command);
