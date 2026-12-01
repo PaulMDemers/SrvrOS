@@ -57,11 +57,12 @@ _Static_assert(sizeof(struct desk_display_state)==84,"display state wire layout"
  * Trials are compositor-owned and revert after 15 seconds unless kept. */
 #define DESK_SERVICE_OPEN_DOCUMENT 1u
 enum desk_application { DESK_APP_FILES=1, DESK_APP_TEXT, DESK_APP_CALCULATOR,
-    DESK_APP_SYSTEM, DESK_APP_SETTINGS, DESK_APP_TERMINAL, DESK_APP_PREVIEW, DESK_APP_HELP, DESK_APP_CLOCK, DESK_APP_SKETCH, DESK_APP_NETWORK, DESK_APP_FIND, DESK_APP_PROFILES, DESK_APP_COUNT=13 };
+    DESK_APP_SYSTEM, DESK_APP_SETTINGS, DESK_APP_TERMINAL, DESK_APP_PREVIEW, DESK_APP_HELP, DESK_APP_CLOCK, DESK_APP_SKETCH, DESK_APP_NETWORK, DESK_APP_FIND, DESK_APP_PROFILES, DESK_APP_PACKAGES, DESK_APP_COUNT=14 };
 #define DESK_POINTER_LEFT 1u
 #define DESK_POINTER_PRESS (1u << 8)
 #define DESK_POINTER_CANCEL (1u << 9)
 #define DESK_POINTER_HOVER (1u << 10)
+#define DESK_LAUNCH_TERMINAL 1u /* LAUNCH and OPEN_REPLY surface tag. */
 struct desk_packet {
     uint32_t version, size, type, reserved;
     uint64_t serial, generation, surface;
@@ -72,7 +73,11 @@ struct desk_packet {
     char text[88];
 };
 _Static_assert(sizeof(struct desk_packet) == 168, "desktop wire layout");
-/* APP_SERVICE.value advertises OPEN_DOCUMENT on a non-dialog Text/Preview window.
+/* LAUNCH.value names a built-in application, or zero for an explicit bundle
+ * directory. The server validates the full bundle path and resolves its ELF.
+ * LAUNCH.surface=DESK_LAUNCH_TERMINAL submits a bundle from a Terminal
+ * descendant. OPEN_REPLY with that tag acknowledges queue admission.
+ * APP_SERVICE.value advertises OPEN_DOCUMENT on a non-dialog Text/Preview window.
  * OPEN_DOCUMENT (server only) is an absolute path assembled with serial=offset,
  * height=bytes, width=final, input_serial=nonzero request identity, maximum160
  * bytes including NUL. One request per service window. REPLY.serial echoes the

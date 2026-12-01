@@ -9,6 +9,8 @@ record earlier decisions and may describe superseded behavior.
 - [Current support and limitations](status.md) — implementation versus VM and physical evidence.
 - [Screenshots](screenshots.md) — real guest captures, source identity and reproduction.
 - [Native desktop](native-desktop.md) — apps, keyboard shortcuts, gestures and window limits.
+- [Application bundles](application-bundles.md) — native commands, the bundle format and desktop launch.
+- [Software packages](software-packages.md) — signed archives for commands, libraries, and app bundles.
 - [Architecture](architecture.md) — boot, kernel, desktop, storage and device boundaries.
 - [Roadmap](roadmap.md) — priorities and acceptance criteria.
 - [Release notes](release-notes.md) — milestone summaries, followed by historical entries.

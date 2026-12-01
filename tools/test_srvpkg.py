@@ -1,0 +1,299 @@
+#!/usr/bin/env python3
+"""Host contract checks for SrvrOS packages and signing."""
+
+import copy
+import gzip
+import hashlib
+import io
+import json
+import os
+import resource
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+
+import srvpkg
+
+
+TOOL = Path(__file__).with_name("srvpkg.py")
+
+
+def static_elf():
+    size = 64 + 56 + 1
+    ident = b"\x7fELF\x02\x01\x01" + bytes(9)
+    return (struct.pack("<16sHHIQQQIHHHHHH", ident, 2, 62, 1, 0x400078, 64, 0, 0, 64, 56, 1, 0, 0, 0)
+            + struct.pack("<IIQQQQQQ", 1, 5, 0, 0x400000, 0, size, size, 4096) + b"\xc3")
+
+
+class PackageTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.directory = tempfile.TemporaryDirectory(prefix="srvpkg-tests-")
+        cls.addClassCleanup(cls.directory.cleanup)
+        root = Path(cls.directory.name)
+        cls.signing_key, cls.public_key = root / "private.pem", root / "public.pem"
+        other, cls.untrusted = root / "other.pem", root / "other-public.pem"
+        for private, public in ((cls.signing_key, cls.public_key), (other, cls.untrusted)):
+            subprocess.run(["openssl", "genpkey", "-algorithm", "Ed25519", "-out", private], check=True)
+            subprocess.run(["openssl", "pkey", "-in", private, "-pubout", "-out", public], check=True)
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(prefix="case-", dir=self.directory.name)
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.payload = self.root / "payload"
+        self.output = self.root / "test.srvpkg"
+        self.recipe = self.root / "recipe.json"
+        self.metadata = {
+            "id": "org.example.sketch-tools", "name": "Sketch Tools", "version": "1.2.0", "revision": 1,
+            "platform": "x86_64-srvros", "abi": "srvros-static-1", "scope": "profile", "requires": [],
+            "applications": [{"id": "org.example.sketch", "path": "apps/Sketch.app"}],
+        }
+        self.bundle = self.payload / "apps/Sketch.app/Contents"
+        self.bundle_manifest = self.bundle / "manifest.json"
+        self.bundle_entry = self.bundle / "bin/sketch"
+        self.bundle_entry.parent.mkdir(parents=True)
+        self.bundle_entry.write_bytes(static_elf())
+        self.bundle_entry.chmod(0o755)
+        self.bundle_manifest.write_bytes(srvpkg.json_bytes({
+            "format": 1, "id": "org.example.sketch", "name": "Sketch", "version": "1.0.0", "platform": "x86_64-srvros",
+            "sdk": 1, "entry": "bin/sketch", "documents": ["bmp"],
+        }))
+
+    def cli(self, *args, failure=None):
+        result = subprocess.run([sys.executable, TOOL, *map(os.fspath, args)], capture_output=True, text=True)
+        if failure is None:
+            self.assertEqual(result.returncode, 0, result.stderr)
+        else:
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn(failure, result.stderr)
+        return result.stdout
+
+    def pack(self, path=None, failure=None):
+        self.recipe.write_bytes(srvpkg.json_bytes(self.metadata))
+        self.cli("pack", self.recipe, self.payload, "-o", path or self.output, "--sign-key", self.signing_key, failure=failure)
+
+    def read_package(self):
+        with tarfile.open(self.output) as tar:
+            self.assertEqual(tar.getnames(), ["srvpkg-format", "manifest.json", "signatures.json", "payload.tar.gz"])
+            return json.load(tar.extractfile("manifest.json")), tar.extractfile("payload.tar.gz").read()
+
+    def rewrite(self, manifest, payload, *, raw_manifest=None, invalid_signature=False):
+        data = raw_manifest if raw_manifest is not None else srvpkg.json_bytes(manifest)
+        signatures = srvpkg.sign(data, [self.signing_key], self.root)
+        if invalid_signature:
+            signatures[0]["signature"] = "ff" * 64
+        target = self.root / "modified.srvpkg"
+        with target.open("wb") as stream:
+            srvpkg.write_member(stream, "srvpkg-format", b"1\n")
+            srvpkg.write_member(stream, "manifest.json", data)
+            srvpkg.write_member(stream, "signatures.json", srvpkg.json_bytes(signatures))
+            srvpkg.write_member(stream, "payload.tar.gz", payload)
+            stream.write(bytes(1024))
+        return target
+
+    def set_payload(self, manifest, payload):
+        manifest["payload"].update(size=len(payload), sha256=hashlib.sha256(payload).hexdigest())
+
+    def test_profile_roundtrip_and_reproducibility(self):
+        self.pack()
+        meta = json.loads(self.cli("inspect", self.output))
+        self.assertEqual(meta["format"], 1)
+        self.assertFalse(meta["verified"])
+        self.assertEqual(meta["manifest"]["applications"], self.metadata["applications"])
+        self.assertEqual(len(meta["signing_keys"]), 1)
+        self.cli("verify", self.output, "--trusted-key", self.public_key)
+        initial = self.output.read_bytes()
+        repeat = self.root / "repeat.srvpkg"
+        os.utime(self.bundle_entry, (24000, 24000))
+        self.pack(repeat)
+        self.assertEqual(initial, repeat.read_bytes())
+        self.pack(failure="File exists")
+        self.assertEqual(self.output.read_bytes(), initial)
+        self.cli("verify", self.output, "--trusted-key", self.untrusted, failure="no valid signature")
+
+    def native(self, *args, failure=None, preexec=None):
+        executable = os.environ.get("SRVPKG_NATIVE")
+        if not executable:
+            self.skipTest("native package executable was not built")
+        home = self.root / "home"
+        home.mkdir(exist_ok=True)
+        env = {**os.environ,
+            "HOME": str(home), "SRVROS_DESKTOP_HOME": str(home),
+            "SRVROS_PROFILE_ID": "12345678-1234-4234-8234-123456789abc",
+            "XDG_CONFIG_HOME": str(home / ".config"), "XDG_DATA_HOME": str(home / ".local/share"),
+            "XDG_CACHE_HOME": str(home / ".cache"),
+        }
+        result = subprocess.run([executable, *map(os.fspath, args)], env=env,
+                                capture_output=True, text=True, preexec_fn=preexec)
+        if failure == "interrupted":
+            self.assertLess(result.returncode, 0, result.stderr)
+        elif failure is not None:
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn(failure, result.stderr)
+        else:
+            self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout
+
+    def trust_native(self):
+        key = self.root / "publisher.hex"
+        der = subprocess.check_output(["openssl", "pkey", "-pubin", "-in", self.public_key, "-outform", "DER"])
+        key.write_text(der[-32:].hex() + "\n")
+        self.assertIn(hashlib.sha256(der).hexdigest(), self.native("trust", key, "Test Publisher"))
+
+    def test_native_review_contract_and_interrupted_upgrade(self):
+        self.pack()
+        self.assertIn("unverified", self.native("inspect", self.output))
+        self.native("verify", self.output, failure="trusted publisher")
+        self.trust_native()
+        self.assertIn("Test Publisher", self.native("verify", self.output))
+        manifest, payload = self.read_package()
+        self.native("verify", self.rewrite(manifest, payload, invalid_signature=True), failure="trusted publisher")
+        self.native("verify", self.rewrite(manifest, payload[:-1] + bytes([payload[-1] ^ 1])), failure="hash mismatch")
+        self.assertIn("Package active.", self.native("install", self.output))
+        store = self.root / "home/.local/share/srvros/apps/org.example.sketch"
+        marker = store / "active"
+        active = marker.read_text()
+        self.assertTrue((store / active.strip() / "Contents/bin/sketch").is_file())
+        self.native("install", self.output)
+        self.assertEqual(marker.read_text(), active)
+        self.metadata.update(version="1.2.1")
+        (self.bundle / "resource").write_bytes(b"x" * 65536)
+        upgrade = self.root / "upgrade.srvpkg"
+        self.pack(upgrade)
+
+        def limit_staged_writes():
+            resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+            resource.setrlimit(resource.RLIMIT_FSIZE, (8192, 8192))
+
+        self.native("install", upgrade, failure="interrupted", preexec=limit_staged_writes)
+        self.assertEqual(marker.read_text(), active)
+        self.assertIn("1.2.1-1", self.native("install", upgrade))
+        self.assertNotEqual(marker.read_text(), active)
+        self.native("install", self.output, failure="conflicts")
+        self.native("remove", self.metadata["id"])
+        self.assertFalse(marker.exists())
+        self.assertTrue((store / active.strip()).is_dir())
+
+    def test_native_exact_dependencies_and_ownership(self):
+        self.pack()
+        self.trust_native()
+        required = {key: self.metadata[key] for key in ("id", "version", "revision")}
+        base = copy.deepcopy(self.metadata)
+        new_app = "org.example.tools"
+        self.metadata.update(id="org.example.tools-package",
+                             applications=[{"id": new_app, "path": "apps/Sketch.app"}],
+                             requires=[required])
+        app = json.loads(self.bundle_manifest.read_bytes())
+        self.bundle_manifest.write_bytes(srvpkg.json_bytes({**app, "id": new_app}))
+        dependent = self.root / "dependent.srvpkg"
+        self.pack(dependent)
+        self.native("install", dependent, failure="dependency")
+        self.native("install", self.output)
+        self.native("install", dependent)
+        self.native("remove", required["id"], failure="dependency")
+        self.bundle_manifest.write_bytes(srvpkg.json_bytes(app))
+        self.metadata = {**base, "revision": 2}
+        upgrade = self.root / "revision.srvpkg"
+        self.pack(upgrade)
+        self.native("install", upgrade, failure="dependency")
+        self.metadata["id"] = "org.example.replacement"
+        conflict = self.root / "conflict.srvpkg"
+        self.pack(conflict)
+        self.native("install", conflict, failure="conflicts")
+        self.native("remove", "org.example.tools-package")
+        self.native("install", upgrade)
+        self.native("remove", required["id"])
+
+    def test_system_payload_and_scope_trust(self):
+        self.metadata["scope"] = "system"
+        self.metadata["requires"] = [{"id": "srvros.sdk", "version": "1.0.0", "revision": 2}]
+        for name, data, mode in (("bin/sketch-convert", static_elf(), 0o755), ("lib/libsketch.a", b"!<arch>\n", 0o644),
+                                 ("include/sketch.h", b"int sketch(void);\n", 0o644), ("share/sketch/manual", b"manual\n", 0o644)):
+            path = self.payload / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+            path.chmod(mode)
+        self.pack()
+        manifest, payload = self.read_package()
+        with tarfile.open(fileobj=io.BytesIO(payload), mode="r:gz") as tar:
+            self.assertEqual(tar.getmember("bin/sketch-convert").mode, 0o755)
+            self.assertIn("lib/libsketch.a", tar.getnames())
+            self.assertIn("apps/Sketch.app/Contents/bin/sketch", tar.getnames())
+        self.assertEqual(manifest["requires"], self.metadata["requires"])
+        self.cli("verify", self.output, "--trusted-key", self.public_key, failure="installation scope")
+        self.cli("verify", self.output, "--system-key", self.public_key)
+        self.metadata["scope"] = "profile"
+        self.pack(self.root / "invalid.srvpkg", failure="path outside package scope")
+
+    def test_refuse_invalid_source_and_bundle(self):
+        link = self.bundle / "link"
+        link.symlink_to(self.bundle_manifest)
+        self.pack(failure="source must be a file or directory")
+        link.unlink()
+        self.bundle_entry.chmod(0o644)
+        self.pack(failure="lacks execute permission")
+        self.bundle_entry.chmod(0o755)
+        self.metadata["applications"][0]["id"] = "org.example.other"
+        self.pack(failure="application ID mismatch")
+        self.assertFalse(self.output.exists())
+
+    def test_refuse_changed_manifest_or_signature(self):
+        self.pack()
+        manifest, payload = self.read_package()
+        forged = self.rewrite(manifest, payload, invalid_signature=True)
+        self.cli("verify", forged, "--trusted-key", self.public_key, failure="no valid signature")
+        duplicate = b'{"id":"org.example.other",' + srvpkg.json_bytes(manifest)[1:]
+        forged = self.rewrite(manifest, payload, raw_manifest=duplicate)
+        self.cli("inspect", forged, failure="duplicate JSON key")
+        manifest["files"][-1]["path"] = "apps/Sketch.app/Contents/../escape"
+        forged = self.rewrite(manifest, payload)
+        self.cli("verify", forged, "--trusted-key", self.public_key, failure="invalid payload path")
+
+    def test_refuse_case_collisions_and_nested_apps(self):
+        (self.bundle / "manifest.JSON").write_bytes(self.bundle_manifest.read_bytes())
+        if len(list(self.bundle.glob("manifest.*"))) == 2:
+            self.pack(failure="case-colliding path")
+            (self.bundle / "manifest.JSON").unlink()
+        self.metadata["applications"][0]["path"] = "apps/nested/Sketch.app"
+        self.pack(failure="directly under apps/")
+
+    def test_refuse_corruption_and_extra_members(self):
+        self.pack()
+        original, payload = self.read_package()
+        altered = bytearray(payload)
+        altered[len(altered) // 2] ^= 1
+        forged = self.rewrite(original, altered)
+        self.cli("verify", forged, "--trusted-key", self.public_key, failure="compressed payload hash mismatch")
+        manifest = copy.deepcopy(original)
+        manifest["files"][-1]["sha256"] = "ff" * 32
+        forged = self.rewrite(manifest, payload)
+        self.cli("verify", forged, "--trusted-key", self.public_key, failure="file hash mismatch")
+        concatenated = payload + gzip.compress(b"")
+        manifest = copy.deepcopy(original)
+        self.set_payload(manifest, concatenated)
+        forged = self.rewrite(manifest, concatenated)
+        self.cli("verify", forged, "--trusted-key", self.public_key, failure="gzip")
+        self.output.write_bytes(self.output.read_bytes() + b"x")
+        self.cli("inspect", self.output, failure="trailing data")
+
+    def test_refuse_signed_payload_with_wrong_headers_or_excess_output(self):
+        self.pack()
+        original, payload = self.read_package()
+        unpacked = gzip.decompress(payload)
+        entry = original["files"][0]
+        wrong_mode = srvpkg.archive_header(entry["path"], 0, 0o700, True) + unpacked[512:]
+        for data, reason in ((wrong_mode, "disagrees with signed inventory"), (unpacked + b"x", "signed bounds")):
+            encoded = gzip.compress(data)
+            manifest = copy.deepcopy(original)
+            self.set_payload(manifest, encoded)
+            forged = self.rewrite(manifest, encoded)
+            self.cli("verify", forged, "--trusted-key", self.public_key, failure=reason)
+
+
+if __name__ == "__main__":
+    unittest.main()

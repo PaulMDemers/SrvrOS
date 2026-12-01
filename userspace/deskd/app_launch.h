@@ -1,0 +1,94 @@
+#ifndef DESKD_APP_LAUNCH_H
+#define DESKD_APP_LAUNCH_H
+
+#include <srvros/desktop_apps.h>
+#include <srvros/desk_launch_owner.h>
+#include <srvros/desk_log.h>
+#include <srvros/app_store.h>
+
+#define DOCUMENT_HANDLERS (DESK_APP_COUNT + SRV_BUNDLE_PROFILE_MAX + 2)
+enum document_action { DOCUMENT_OPEN, DOCUMENT_CHOOSE, DOCUMENT_SAVE };
+struct document_handler { unsigned application; char id[SRV_BUNDLE_ID], name[64]; };
+struct document_choices {
+    unsigned count;
+    int preferred, saved;
+    struct document_handler items[DOCUMENT_HANDLERS];
+};
+
+static void builtin_document_handler(struct document_handler *handler, unsigned app) {
+    const struct desk_application_info *info=desk_application_info(app);
+    *handler=(struct document_handler){.application=app};
+    strcpy(handler->id,info->key);strcpy(handler->name,info->title);
+}
+
+static int resolve_document_handler(const struct srv_profile_session *profile,const char *id,
+                                    const char *path,struct document_handler *handler) {
+    unsigned app=desk_application_by_key(id);
+    if(app && app!=DESK_APP_SKETCH) {
+        if(!desk_application_document_rank(app,path))return 0;
+        builtin_document_handler(handler,app);return 1;
+    }
+    struct srv_bundle bundle;
+    enum srv_bundle_result status=app==DESK_APP_SKETCH?srv_bundle_open(SRV_BUNDLE_SKETCH,&bundle):
+        (*profile->id?srv_bundle_find_profile(profile->home,id,&bundle):SRV_BUNDLE_MISSING);
+    if(status!=SRV_BUNDLE_OK || strcmp(id,bundle.id) || !srv_bundle_accepts_document(&bundle,path))return 0;
+    *handler=(struct document_handler){.application=app};
+    strcpy(handler->id,bundle.id);strcpy(handler->name,bundle.name);return 1;
+}
+
+static void document_options(const struct srv_profile_session *profile,const char *path,struct document_choices *options) {
+    *options=(struct document_choices){.preferred=-1};
+    unsigned apps[DESK_APP_COUNT];
+    unsigned count=desk_application_handlers(path,apps,DESK_APP_COUNT);
+    for(unsigned i=0;i<count;i++)builtin_document_handler(&options->items[options->count++],apps[i]);
+    if(resolve_document_handler(profile,"srvros.sketch",path,&options->items[options->count]))options->count++;
+    struct srv_bundle_catalog catalog;
+    if(*profile->id && srv_bundle_catalog_documents(profile->home,path,&catalog)==SRV_BUNDLE_OK) {
+        for(unsigned i=0;i<catalog.count;i++) {
+            struct document_handler *handler=&options->items[options->count++];
+            strcpy(handler->id,catalog.items[i].id);strcpy(handler->name,catalog.items[i].name);
+        }
+    }
+    char id[SRV_BUNDLE_ID];
+    if(*profile->id && srv_bundle_document_default(profile->home,path,id)) {
+        options->saved=1;
+        for(unsigned i=0;i<options->count;i++)if(!strcmp(options->items[i].id,id)) {options->preferred=(int)i;return;}
+        if(resolve_document_handler(profile,id,path,&options->items[options->count]))
+            options->preferred=(int)options->count++;
+    }
+}
+
+/* Opened paths do not grant any built-in identity. Only the released location
+ * and matching manifest can bind the existing Sketch application ID. */
+static long desktop_launch_application(struct desk_launch_owner *owner,int *application,
+                                       const char *path,const char *bundle_path,
+                                       const struct srv_profile_session *profile) {
+    struct srv_bundle bundle;
+    const struct desk_application_info *info=desk_application_info(*application);
+    int explicit_bundle=!!*bundle_path;
+    if(!explicit_bundle && *application==DESK_APP_SKETCH)bundle_path=SRV_BUNDLE_SKETCH;
+    const char *program=info?info->program:NULL,*role=info?info->role:"",*root="";
+    if(*bundle_path) {
+        enum srv_bundle_result result=bundle_path[0]=='/'?srv_bundle_open(bundle_path,&bundle):
+            (*profile->id?srv_bundle_find_profile(profile->home,bundle_path,&bundle):SRV_BUNDLE_INVALID);
+        if(result==SRV_BUNDLE_OK) {
+            int released=!strcmp(bundle.root,SRV_BUNDLE_SKETCH) ||
+                !strcmp(bundle.root,SRV_BUNDLE_SKETCH_CANONICAL);
+            if(released && strcmp(bundle.id,desk_application_info(DESK_APP_SKETCH)->key))
+                return SRV_ERR_INVAL;
+            if(explicit_bundle && *path && !srv_bundle_accepts_document(&bundle,path))return SRV_ERR_INVAL;
+            *application=released?DESK_APP_SKETCH:0;
+            program=bundle.executable;role="";root=bundle.root;
+        } else if(explicit_bundle || result!=SRV_BUNDLE_MISSING) {
+            desk_log("desktop-bundle: refused path=%s reason=%s\n",bundle_path,srv_bundle_error(result));
+            return result==SRV_BUNDLE_IO?SRV_ERR_IO:SRV_ERR_INVAL;
+        }
+    }
+    if(!program)return SRV_ERR_INVAL;
+    long pid=owner && owner->pid?desk_launch_owner_launch_bundle(owner,program,role,path,root,profile):
+        desk_launch_exec(program,role,path,root,profile);
+    if(pid>0 && *root)desk_log("desktop-bundle: launched id=%s root=%s\n",bundle.id,root);
+    return pid;
+}
+
+#endif

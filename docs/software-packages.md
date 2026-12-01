@@ -1,0 +1,191 @@
+# SrvrOS software packages
+
+A `.srvpkg` file distributes prebuilt SrvrOS software. A system package can
+carry commands, libraries, headers, shared data, and `.app` directories in the
+same payload. A profile package carries one app bundle. A package ID controls
+upgrades and removal. A bundle ID controls launch, Search, and Open With.
+[Application bundle format](application-bundles.md)
+
+The host tool packs, inspects, and verifies both scopes. SrvrOS installs
+profile packages from Files and Terminal.
+
+## Format 1
+
+The package is an uncompressed `ustar` archive containing these regular file
+members in this order.
+
+```text
+srvpkg-format
+manifest.json
+signatures.json
+payload.tar.gz
+```
+
+`srvpkg-format` contains the bytes `31 0a` (hex). `manifest.json` is a UTF-8
+JSON object. It contains the source metadata below plus `files` and `payload`,
+which `pack` supplies. JSON objects have unique keys. Format 1 uses integer
+JSON numbers and rejects unknown fields in the package manifest.
+
+```json
+{
+  "id": "org.example.sketch-tools",
+  "name": "Sketch Tools",
+  "version": "1.2.0",
+  "revision": 1,
+  "platform": "x86_64-srvros",
+  "abi": "srvros-static-1",
+  "scope": "system",
+  "requires": [],
+  "applications": [{"id": "srvros.sketch", "path": "apps/Sketch.app"}]
+}
+```
+
+Package IDs and application IDs use up to 63 characters. Each of at least two
+dot-separated labels starts with a lowercase ASCII letter and continues with
+lowercase letters, digits, or hyphens. `srvros.*` is reserved for system
+packages and their apps. The name is 1–96 printable ASCII characters without
+leading or trailing whitespace.
+
+Versions are three decimal integers with up to nine digits each and no leading
+zeroes. Compare the three integers, then the positive packaging revision
+(maximum 2,147,483,647). Each `requires` entry contains an `id`, `version`, and
+`revision` identifying an exact dependency. A manifest carries up to 64 distinct
+dependencies and up to 32 distinct application IDs and paths. An application
+path names one `.app` directory directly under `apps/`. The package verifier
+checks the enclosed bundle and compares its ID with the declaration.
+
+`files` is the complete inventory in ASCII pathname order, with directories
+before their descendants. A directory entry has `path`, `type` (`directory`),
+and `mode` (493, or octal `0755`). A regular file entry has `path`, `type`
+(`file`), `mode` (420 or 493), `size` in bytes, and `sha256` in lowercase hex.
+`payload` holds the compressed member's `size` and `sha256`, plus
+`unpacked_size`, the sum of the regular file sizes.
+
+The payload is one gzip member containing an uncompressed `ustar` archive.
+Headers and file data appear in inventory order. Use regular typeflag `0` and
+directory typeflag `5`. Use `ustar\0` magic and `00` version. Outer members
+use mode `0644`. Both archives use zero numeric user ID, group ID, and time,
+empty owner, group, link, and device fields, and zero-filled unused bytes.
+Numeric fields use leading octal zeroes and end with NUL. The checksum uses
+six octal digits, NUL, and a space. A directory header adds a trailing slash
+to its inventory name. Use the `name` field alone when it fits, or split at
+the first slash that fits the `prefix` and `name` fields. Zero padding aligns
+members to 512-byte blocks. Both archives end with exactly two zero blocks.
+The host packer uses Python's `tarfile.USTAR_FORMAT` for these headers and a
+zero gzip timestamp. [Python tar formats](https://docs.python.org/3/library/tarfile.html)
+
+Payload paths are relative, printable ASCII and representable in `ustar`, with
+at most 255 characters and 16 components. Empty, `.` and `..` components,
+trailing dots and spaces, and the characters `\ : " * ? < > |` are invalid.
+Paths that collide under ASCII case folding are invalid. The transport limit
+is 268 MiB, with a 2 MiB manifest and 4 KiB signature table. A system payload
+can contain 4096 entries and 256 MiB of regular file data. A profile payload
+allows the `apps/` and `.app` directories plus up to 256 bundle entries, eight
+levels of directories below the bundle root, and 32 MiB of regular file data.
+Profile payloads reserve the name `.srvpkg-receipt` for the installed
+receipt. The native profile reader accepts archives up to 36 MiB. Native
+installation allows up to 16 MiB per regular file and checks installed path
+limits. Files review checks available space when the volume reports it.
+
+### Publisher signatures
+
+`signatures.json` is an array of 1–16 records sorted by `key_id`. Each record
+contains `key_id`, the lowercase SHA-256 of the DER-encoded Ed25519
+SubjectPublicKeyInfo, and `signature`, the 64-byte Ed25519 signature as
+lowercase hex. The key signs `SRVPKG-MANIFEST-v1` followed by one NUL byte and
+the exact `manifest.json` bytes. The signed manifest binds the compressed
+payload and every payload file. A verifier requires a valid signature from a
+key authorized for the declared scope and checks the compressed hash before
+decompression. It then checks the inventory and passes the enclosed
+application tree to the shared bundle validator.
+[Ed25519 specification](https://www.rfc-editor.org/rfc/rfc8032.html)
+
+## Host tooling
+
+Use a POSIX development host with Python 3.8 or later and OpenSSL 3 or later.
+Packages containing an app require the host build of the shared app validator.
+The example uses development keys and the system recipe above. Place the
+recipe outside the payload directory.
+
+```sh
+make build/tools/srvapp-host
+openssl genpkey -algorithm ED25519 -out publisher.pem
+openssl pkey -in publisher.pem -pubout -out publisher-public.pem
+python3 tools/srvpkg.py pack recipe.json payload -o sketch-tools.srvpkg --sign-key publisher.pem
+python3 tools/srvpkg.py inspect sketch-tools.srvpkg
+python3 tools/srvpkg.py verify sketch-tools.srvpkg --system-key publisher-public.pem
+make test-srvpkg
+```
+
+Keep signing keys outside source and payload trees. The payload tree may have
+`bin`, `lib`, `include`, `share`, and `apps` directories. Set the host execute
+bit on commands and bundle entry points before packing. The packer publishes a
+new output using a same-filesystem hard link after writing and syncing the
+archive. `inspect` reports unverified metadata without decompressing the
+payload. For verification, `--trusted-key` authorizes profile packages and
+`--system-key` authorizes both scopes for that invocation. The flags accept PEM
+public keys and may be repeated. `--sign-key` may be repeated for multiple PEM
+private keys. [OpenSSL key tool](https://docs.openssl.org/3.0/man1/openssl-pkeyutl/)
+
+## Installing into a profile
+
+Use a persistent SrvrOS profile. Obtain the publisher's public key and verify
+its fingerprint independently before adding it. Convert the publisher's PEM
+public key to the 32-byte lowercase hex format on the development host.
+
+```sh
+openssl pkey -pubin -in publisher-public.pem -outform DER | tail -c 32 | xxd -p -c 32 > publisher.hex
+```
+
+Build the archive with the `profile` scope and a non-reserved package and
+application ID. Copy the key and package to SrvrOS. In Terminal, add the
+trusted publisher and inspect or verify the file.
+
+```sh
+srvpkg trust publisher.hex "Example Publisher"
+srvpkg inspect sketch-tools.srvpkg
+srvpkg verify sketch-tools.srvpkg
+```
+
+In Files, double-click a `.srvpkg` to review the verified publisher, release,
+target profile, payload size, and dependency status. Select **Install** to
+activate the app. Terminal uses the same transaction through
+`srvpkg install sketch-tools.srvpkg`. Use `srvpkg remove org.example.sketch-tools`
+to deactivate the package. Search and Open With resolve the active generation.
+
+Install dependencies as separate local packages before installing a package
+that requires them. All exact dependencies must be active in the same
+profile. A change that would break an active package's dependency is refused.
+Upgrade by installing a higher version or revision of the same package for
+the same app ID. A byte-identical active archive can be installed again
+without switching generations. The installer refuses downgrades, changes to
+an existing release, and taking ownership of an independently installed app.
+
+Trusted keys are stored under `$XDG_CONFIG_HOME/srvros/package-keys`. Package
+ownership, the verified signer and archive digest, and exact dependencies
+are recorded in the app generation. The installer verifies the signed snapshot
+in memory, stages the bundle and receipt, and replaces the profile's active
+record only after staging succeeds. Review checks available space when the
+filesystem reports it. Removal deactivates the app and retains its files for
+running processes. Old and interrupted generations remain on disk pending
+garbage collection. These transactions cover process interruption. Physical
+power-loss recovery still needs qualification.
+
+## System installation and repositories
+
+System package payload roots correspond to `/usr/bin`, `/usr/lib`,
+`/usr/include`, `/usr/share`, and `/usr/apps`. The existing `/bin` alias and
+PATH behavior remain available for installed commands. Libraries can ship as
+static archives with headers. Runtime shared libraries depend on dynamic
+loader support and a qualified ABI. Use a validated generation catalog to
+activate system add-ons after staging, and preserve a prior verified generation
+for recovery. Admin authorization and a publisher key trusted for system
+packages are required. Boot-critical updates belong to the boot-slot flow.
+[Filesystem namespace](filesystem-layout.md#namespace-proof-interface-and-migration-boundary)
+· [System-disk recovery direction](disk-installation.md#upgrade-and-recovery-direction)
+
+A future repository indexes immutable `.srvpkg` files and publishes their
+package metadata, byte sizes, and whole-archive hashes. Use The Update Framework
+for signed repository metadata, key rotation, and freshness. The repository
+client resolves dependencies, then passes the authenticated downloads to the
+same installer used for local files. [The Update Framework](https://theupdateframework.github.io/specification/latest/)

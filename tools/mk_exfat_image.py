@@ -113,9 +113,48 @@ def append_directory_entry(directory, offset, entry_set, label):
     return offset + len(entry_set)
 
 
+def bundle_directory(children, allocate, files, label):
+    """Allocate a deterministic set of regular files and directory entries."""
+    names = set()
+    directory = bytearray()
+    for name, data in sorted(children):
+        if name.upper() in names:
+            raise ValueError(f"case collision in {label}: {name}")
+        names.add(name.upper())
+        if isinstance(data, list):
+            cluster, length = bundle_directory(data, allocate, files, f"{label}/{name}")
+            directory.extend(file_entry(name, cluster, b"", attributes=0x10, data_length=length))
+        else:
+            cluster = allocate(len(data))
+            files.append((cluster, data))
+            directory.extend(file_entry(name, cluster, data))
+    length = ((len(directory) + 32 + CLUSTER_SIZE - 1) // CLUSTER_SIZE) * CLUSTER_SIZE
+    directory.extend(b"\0" * (length - len(directory)))
+    cluster = allocate(length)
+    files.append((cluster, directory))
+    return cluster, length
+
+
+def bundle_files(root):
+    if root.is_symlink() or not root.is_dir():
+        raise ValueError(f"bundle directory required: {root}")
+    children = []
+    for entry in root.iterdir():
+        if entry.is_symlink():
+            raise ValueError(f"links are unsupported in bundles: {entry}")
+        if entry.is_dir():
+            data = bundle_files(entry)
+        elif entry.is_file():
+            data = entry.read_bytes()
+        else:
+            raise ValueError(f"regular bundle file required: {entry}")
+        children.append((entry.name, data))
+    return children
+
+
 def main():
     if len(sys.argv) < 2:
-        print("usage: mk_exfat_image.py output.img [name=app.elf ...]", file=sys.stderr)
+        print("usage: mk_exfat_image.py output.img [--bundle=DIR ...] [name=app.elf ...]", file=sys.stderr)
         return 2
 
     image = bytearray(TOTAL_SECTORS * SECTOR_SIZE)
@@ -148,7 +187,15 @@ def main():
     app_names = []
     app_data = {}
     app_sources = {}
-    for index, arg in enumerate(sys.argv[2:]):
+    bundles = []
+    for arg in sys.argv[2:]:
+        if arg.startswith("--bundle="):
+            bundle = Path(arg.split("=", 1)[1])
+            if len(bundle.name) <= 4 or not bundle.name.endswith(".app"):
+                raise ValueError(f"bundles must have an .app directory name: {bundle}")
+            bundles.append((bundle.name, bundle_files(bundle)))
+            continue
+        index = len(app_names)
         if "=" in arg:
             name, path = arg.split("=", 1)
         else:
@@ -595,6 +642,9 @@ def main():
         else:
             app_clusters[name] = allocate_clusters(len(app_data[name]))
             app_clusters_by_source[source] = app_clusters[name]
+    bundle_payloads = []
+    if bundles:
+        apps_dir_cluster, apps_dir_size = bundle_directory(bundles, allocate_clusters, bundle_payloads, "apps")
     used_clusters = next_cluster - 2
     if used_clusters > CLUSTER_COUNT:
         print(
@@ -645,6 +695,10 @@ def main():
         file_entry("bin", bin_dir_cluster, b"", attributes=0x10, data_length=BIN_DIRECTORY_SIZE),
         "root",
     )
+    if bundles:
+        offset = append_directory_entry(
+            root, offset, file_entry("apps", apps_dir_cluster, b"", attributes=0x10, data_length=apps_dir_size), "root"
+        )
     offset = append_directory_entry(
         root,
         offset,
@@ -703,6 +757,10 @@ def main():
         if nested_name is not None:
             nested_entry_set = file_entry(nested_name, cluster, data)
             bin_offset = append_directory_entry(bin_entries, bin_offset, nested_entry_set, "bin")
+    for cluster, data in bundle_payloads:
+        if data:
+            offset_bytes = cluster_offset(cluster)
+            image[offset_bytes:offset_bytes + len(data)] = data
 
     services_entry_set = file_entry("services", services_dir_cluster, b"", attributes=0x10, data_length=SMALL_DIRECTORY_SIZE)
     etc_offset = append_directory_entry(etc_entries, etc_offset, services_entry_set, "etc")

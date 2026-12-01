@@ -2,7 +2,7 @@
 #define DESKD_LIFECYCLE_WORKER_H
 #include <pthread.h>
 #include <srvros/profile_session.h>
-#include <srvros/desk_launch_owner.h>
+#include "app_launch.h"
 /* The UI owns admission and publication. One persistent worker owns blocking
  * syscalls. Release/acquire transfers each record; no scene pointers cross the
  * boundary. A discarded allocation keeps its budget until unmapping completes. */
@@ -12,6 +12,7 @@
 #define LIFE_LAUNCH_SLOTS 16
 #define LIFE_REAP_SLOTS 16
 #define LIFE_TERMINATE_SLOTS 16
+#define LIFE_DOCUMENT_SLOTS 4
 #define LIFE_LOG_SLOTS 64
 #define LIFE_LOG_BYTES 384
 #define LIFE_IDLE 0
@@ -25,12 +26,26 @@ struct life_memory {
     uint64_t elapsed;
 };
 struct life_launch {
-    unsigned state;
+    unsigned state,document_fallback;
     int application,child_slot;
-    char path[160],home[160];
+    char path[160],home[160],bundle[SRV_BUNDLE_PATH];
     struct srv_profile_session profile;
     long pid;
     uint64_t elapsed,queued_us,begin_us,end_us;
+};
+struct life_catalog {
+    unsigned state;
+    struct srv_profile_session profile;
+    struct srv_bundle_catalog result;
+};
+struct life_document {
+    unsigned state,action;
+    uint64_t origin;
+    char path[SRV_BUNDLE_PATH], id[SRV_BUNDLE_ID];
+    struct srv_profile_session profile;
+    struct document_handler preferred;
+    struct document_choices options;
+    int result;
 };
 struct life_capture { unsigned state;int result;struct desk_capture_job job; };
 struct life_prepare { unsigned state,width,height;int result;char path[DESK_CAPTURE_PATH];struct desk_capture_job job; };
@@ -52,6 +67,8 @@ struct lifecycle_worker {
     struct life_prepare prepare;
     struct life_memory memory[LIFE_MEMORY_SLOTS];
     struct life_launch launch[LIFE_LAUNCH_SLOTS];
+    struct life_catalog catalog;
+    struct life_document document[LIFE_DOCUMENT_SLOTS];
     struct life_reap reap[LIFE_REAP_SLOTS];
     struct life_terminate terminate[LIFE_TERMINATE_SLOTS];
 };
@@ -74,6 +91,34 @@ static void life_wait(unsigned *event) {
 }
 static void life_queue(struct lifecycle_worker *w,unsigned *state,unsigned value) {
     life_publish(state,value);life_notify(&w->work_event);
+}
+static int life_document_submit(struct lifecycle_worker *w,unsigned action,uint64_t origin,
+                               const struct srv_profile_session *profile,const char *path,const char *id) {
+    if(!w || life_state(&w->stop) || strlen(path)>=SRV_BUNDLE_PATH || strlen(id)>=SRV_BUNDLE_ID)return 0;
+    for(unsigned i=0;i<LIFE_DOCUMENT_SLOTS;i++) {
+        struct life_document *job=&w->document[i];
+        if(life_state(&job->state)!=LIFE_IDLE)continue;
+        job->action=action;job->origin=origin;job->profile=*profile;
+        strcpy(job->path,path);strcpy(job->id,id);
+        life_queue(w,&job->state,LIFE_QUEUED);return 1;
+    }
+    return 0;
+}
+
+static void life_document_work(struct life_document *job) {
+    if(job->action==DOCUMENT_CHOOSE) {
+        document_options(&job->profile,job->path,&job->options);return;
+    }
+    job->preferred=(struct document_handler){0};
+    if(job->action==DOCUMENT_SAVE) {
+        job->result=*job->profile.id &&
+            (!*job->id || resolve_document_handler(&job->profile,job->id,job->path,&job->preferred)) &&
+            srv_bundle_set_document_default(job->profile.home,job->path,job->id);
+        return;
+    }
+    char id[SRV_BUNDLE_ID];
+    job->result=*job->profile.id && srv_bundle_document_default(job->profile.home,job->path,id) &&
+        resolve_document_handler(&job->profile,id,job->path,&job->preferred);
 }
 static int life_terminate_pending(struct lifecycle_worker *w,uint64_t pid) {
     for(unsigned n=0;n<LIFE_TERMINATE_SLOTS;n++)
@@ -220,21 +265,23 @@ static void life_work(struct lifecycle_worker *w) {
     for(unsigned n=0;n<LIFE_LAUNCH_SLOTS;n++) {
         struct life_launch *j=&w->launch[n];
         if(life_state(&j->state)!=LIFE_QUEUED)continue;
-        const struct desk_application_info *info=desk_application_info(j->application);
-        char *argv[]={(char *)info->program,(char *)info->role,j->path,NULL};
-        struct srv_profile_environment environment;
-        if(!srv_profile_environment_init(&environment,&j->profile,"/fat/bin:/:/fat")) {
-            j->pid=-1;life_publish(&j->state,LIFE_DONE);continue;
-        }
-        struct srv_exec_request r={.path=argv[0],.argv=argv,.envp=environment.envp,.flags=SRV_EXEC_BACKGROUND,
-            .stdin_fd=-1,.stdout_fd=-1,.stderr_fd=-1};
         j->begin_us=(uint64_t)srv_monotonic_us();
-        j->pid=w->owner.pid?desk_launch_owner_launch(&w->owner,argv[0],argv[1],argv[2],&j->profile):srv_exec(&r);
+        j->pid=desktop_launch_application(&w->owner,&j->application,j->path,j->bundle,&j->profile);
         j->end_us=(uint64_t)srv_monotonic_us();j->elapsed=j->end_us-j->begin_us;
         /* Live UART backpressure must stay off the compositor input loop.
          * Keep ownership until this immutable launch receipt is written. */
         life_launch_log(j->application,j->pid,j->elapsed);
         life_publish(&j->state,LIFE_DONE);
+    }
+    if(life_state(&w->catalog.state)==LIFE_QUEUED) {
+        w->catalog.result=(struct srv_bundle_catalog){0};
+        if(*w->catalog.profile.id) srv_bundle_catalog_profile(w->catalog.profile.home,&w->catalog.result);
+        life_publish(&w->catalog.state,LIFE_DONE);
+    }
+    for(unsigned i=0;i<LIFE_DOCUMENT_SLOTS;i++) {
+        struct life_document *job=&w->document[i];
+        if(life_state(&job->state)!=LIFE_QUEUED)continue;
+        life_document_work(job);life_publish(&job->state,LIFE_DONE);
     }
 }
 static void *life_thread(void *arg) {
