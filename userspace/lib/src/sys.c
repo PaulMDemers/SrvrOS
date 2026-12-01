@@ -309,6 +309,14 @@ long srv_sdxc_control(unsigned operation) {
     return srv_syscall1(SYS_PRO81_SDXC, operation);
 }
 
+long srv_shm_create(uint64_t size) {
+    return srv_syscall2(SYS_SHM, SRV_SHM_CREATE, (long)size);
+}
+
+long srv_shm_export_readonly(int fd) {
+    return srv_syscall2(SYS_SHM, SRV_SHM_EXPORT_READONLY, fd);
+}
+
 long srv_unlink(const char *path) {
     char full[CLI_PATH_MAX];
     return srv_syscall1(SYS_UNLINK, (long)srv_make_path(path, full, sizeof(full)));

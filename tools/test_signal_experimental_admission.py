@@ -35,10 +35,10 @@ fixture = r'''
 struct isr_frame {uint64_t rax,rdi,rsi,rdx,rcx,r8,r9;};
 struct process;
 struct process_credentials {uint32_t uid;};
-/* Model the privileged process for the experimental gate checks. */
+static uint32_t caller_uid;
 static struct process *process_current(void) {return NULL;}
 static struct process_credentials process_get_credentials(const struct process *p) {
-    assert(!p);return (struct process_credentials){.uid=0};
+    assert(!p);return (struct process_credentials){.uid=caller_uid};
 }
 static bool process_fd_is_console(struct process *p,uint64_t fd,bool input) {
     (void)p;(void)fd;(void)input;assert(0);return false;
@@ -74,6 +74,18 @@ fixture += r'''
 fixture += outer_admission
 fixture += r'''
 int main(void) {
+    caller_uid=1000;
+    struct isr_frame isolated={.rax=SYS_SHM,.rdi=SRV_SHM_CREATE,.rsi=4097};
+    syscall_dispatch(&isolated);
+    assert((int64_t)isolated.rax==SRV_ERR_PERM);
+    isolated=(struct isr_frame){.rax=SYS_MMAP,.rcx=SRV_MAP_SHARED,.r8=3};
+    syscall_dispatch(&isolated);
+    assert((int64_t)isolated.rax==SRV_ERR_PERM);
+    assert(!backends && !copies && !handles && !membership && !fd_checks);
+    assert(!irq_saves && !irq_restores && !io_safety && !io_waits && !io_begins && !io_ends);
+    puts("signal-admission: isolated account denied shared memory before effects");
+    caller_uid=0;
+
     const uint64_t calls[]={SYS_SESSION_SCOPE,SYS_FILE_STREAM};
     for(unsigned i=0;i<2;i++) {
         backends=copies=handles=membership=fd_checks=0;
@@ -102,12 +114,18 @@ int main(void) {
     f=(struct isr_frame){.rax=SYS_MOUNT_SNAPSHOT,.rdi=UINT64_MAX};
     syscall_dispatch(&f);
     assert((int64_t)f.rax==SRV_ERR_NOTSUP && !backends && !fd_checks);
+    f=(struct isr_frame){.rax=SYS_SHM,.rdi=SRV_SHM_CREATE,.rsi=4097};
+    syscall_dispatch(&f);
+    assert((int64_t)f.rax==SRV_ERR_NOTSUP && !backends && !fd_checks);
+    f=(struct isr_frame){.rax=SYS_MMAP,.rcx=SRV_MAP_SHARED};
+    syscall_dispatch(&f);
+    assert((int64_t)f.rax==SRV_ERR_NOTSUP && !backends && !fd_checks);
     assert(!irq_saves && !irq_restores && !io_safety && !io_waits && !io_begins && !io_ends);
     f=(struct isr_frame){.rax=SYS_WRITE,.rdi=1};
     assert(signal_experimental_raw_allowed(&f) && fd_checks==1);
     f.rdi=9;assert(!signal_experimental_raw_allowed(&f) && fd_checks==2);
     f.rax=SYS_RANDOM;assert(signal_experimental_raw_allowed(&f));
-    puts("signal-admission: experimental scope/stream/IPv4 TTL/UDP broadcast/mount snapshot denied before effects");
+    puts("signal-admission: experimental scope/stream/IPv4 TTL/UDP broadcast/mount snapshot/shared memory denied before effects");
 #else
     backends=copies=handles=0;irq_saves=irq_restores=io_safety=io_waits=io_begins=io_ends=0;
     io_admit=false;struct isr_frame f={.rax=SYS_FILE_STREAM,.rdi=1};
@@ -142,5 +160,5 @@ for mode in ['normal', 'experimental']:
 (args.output / 'receipt.json').write_text(json.dumps({
     'result': 'passed', 'source_sha256': hashlib.sha256(path.read_bytes()).hexdigest(),
     'fixture_sha256': hashlib.sha256(src.read_bytes()).hexdigest(), 'commands': commands,
-    'scope': 'actual outer admission, raw gate and dispatch prefix; backend stand-ins after prefix; normal semantics require existing fixtures',
+    'scope': 'actual isolated and experimental admission and dispatch prefix; backend stand-ins after prefix; normal semantics require existing fixtures',
 }, indent=2) + '\n')

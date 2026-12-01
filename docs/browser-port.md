@@ -258,10 +258,11 @@ JavaScriptCore proof and the static GLib/GIO prerequisite work through
   read-only descriptor export. It verified live producer writes, protection,
   unmap ordering and reference cleanup. The runtime code remains in its
   owner's [draft #551](https://github.com/PaulMDemers/SrvrOS/pull/551).
-  Its syscall number, 175, now belongs to `SYS_PRO81_LID_TRIAL` on main.
-  Integration requires a free number, reconciliation with the current kernel
-  dispatcher and SDK wrappers, and a fresh matched guest and WPE helper
-  startup check.
+  The draft now uses syscall 177 and retains the hardware calls at 175 and
+  176. Fresh matched guest runs passed both transfers and the memory-lifetime
+  checks. Both real WPE helpers linked against the updated SDK and spawned
+  in that guest profile, then aborted during initialization before any
+  IPC reply. See the [current-main receipt](assets/evidence/shm-runtime/current-main-receipt.json).
 - **Normal no-JIT JSC.** On runtime candidate `eca66311`, the private
   single-CPU diskless guest used the separate thread-context adapter and strict
   entropy with RDRAND. The shell printed `42` and exited zero. The no-root
