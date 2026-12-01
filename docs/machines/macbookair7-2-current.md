@@ -259,6 +259,16 @@ reviewed. Run the existing cache qualification before taking the pin and
 refresh it for the later report. Its native identity, equality, page and
 backing checks still apply at both points.
 
+Release `d2293d0603765ac7` at `fbc3b4cab` qualified the early cache
+context and fingerprinted all 1,484 pinned framebuffer translations.
+It refused during the passive xHCI admission before reading the halted
+state. There were zero PCI, VT-d or GGTT writes and the pin released
+cleanly. Ubuntu returned at 1% and all three USB files in
+`session-0006618aa71167dc-00` verified offline. The next diagnostic,
+based on `fbc3b4cab`, with main `44b416386`, Air6,1 `dfdfd2da4` and
+Pro11,2 `e5e8158b2` reviewed, records the exact xHCI admission boundary.
+It keeps the PCI, MMIO, cache and controller gates unchanged.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep

@@ -7,10 +7,13 @@ from intel_gt_bootstrap import fields
 PROFILE = 'intel-edp-peer-dma-v1'
 VERSION = 1
 ROW = 'intel-peer-boot:'
+XHCI_ROW = 'intel-peer-xhci:'
 HEX = ('stopped', 'root', 'table', 'before', 'after', 'xhci_cmd', 'xhci_status', 'xhci_legacy')
 KEYS = ('v stage complete retained acquired released pci_state pci_writes stopped remap_state remap_stage '
         'remap_writes proof_checks root table begin end before after xhci_cmd xhci_status xhci_legacy '
         'alias_reason ggtt_writes').split()
+XHCI_HEX = ('id', 'bar_lo', 'bar_hi', 'pci_command', 'cap', 'hcs', 'hcc', 'ext')
+XHCI_KEYS = ('v', 'step', *XHCI_HEX, 'mtrr', 'pat', 'effective')
 
 
 def recipe(command):
@@ -54,6 +57,22 @@ def result(text, *, native=True):
         raise ValueError('Peer DMA boot lacks full restoration evidence')
     if not native and (stage != 1 or any(report[k] for k in KEYS if k not in ('v', 'stage'))):
         raise ValueError('Emulation must refuse before pre-driver ownership')
+    xhci_rows = [line for line in lines if line.startswith(XHCI_ROW)]
+    if len(xhci_rows) > 1:
+        raise ValueError('Duplicate xHCI admission receipt')
+    if xhci_rows:
+        xhci = fields(xhci_rows[0], XHCI_ROW, XHCI_KEYS, XHCI_HEX)
+        step = xhci['step']
+        if (step > 7 or (stage < 3 and any(xhci[k] for k in XHCI_KEYS if k != 'v'))
+                or (stage == 3 and not 1 <= step <= 6) or (stage > 3 and step != 7)
+                or any(xhci[k] >= 1 << 32 for k in XHCI_HEX)
+                or xhci['pci_command'] > 0xffff or xhci['ext'] > 0x3fffc
+                or any(xhci[k] > 255 for k in ('mtrr', 'pat', 'effective'))
+                or (step >= 3 and (xhci['id'] != 0x9cb18086 or xhci['bar_lo'] & ~15 != 0xc1600000
+                                   or xhci['bar_hi'] or not xhci['pci_command'] & 2))
+                or (step >= 4 and (xhci['mtrr'] or xhci['effective'] or xhci['pat'] > 7))):
+            raise ValueError('Invalid xHCI admission receipt')
+        report['xhci'] = xhci
     marker = 'laptop-capture: completed=' + ('yes' if complete else 'NO')
     if [line for line in lines if line.startswith('laptop-capture: completed=')] != [marker]:
         raise ValueError('Peer control and capture completion differ')
@@ -63,7 +82,7 @@ def result(text, *, native=True):
 
 def checkpoint(pre, terminal, native=False):
     checkpoint_prefixes = ('laptop-capture: boot options=', 'intel-display-', 'intel-backing-',
-                           'intel-cache-', ROW + ' v=')
+                           'intel-cache-', ROW + ' v=', XHCI_ROW)
     before = [line for line in pre.splitlines() if line.startswith(checkpoint_prefixes)]
     after = [line for line in terminal.splitlines() if line.startswith(checkpoint_prefixes)]
     commands = [line.split('=', 1)[1] for line in before if line.startswith(checkpoint_prefixes[0])]

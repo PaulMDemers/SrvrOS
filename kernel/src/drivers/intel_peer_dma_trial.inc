@@ -12,6 +12,10 @@ enum peer_trial_stage {
     PEER_START = 1, PEER_DISPLAY, PEER_XHCI_IDLE, PEER_REMAP_BASELINE, PEER_ROOT,
     PEER_PCI_HOLD, PEER_TRANSLATION, PEER_RETURN, PEER_FINAL_DISPLAY, PEER_COMPLETE,
 };
+enum peer_xhci_step {
+    PEER_XHCI_IDENTITY = 1, PEER_XHCI_DECODE, PEER_XHCI_ALIAS, PEER_XHCI_CAPS,
+    PEER_XHCI_LEGACY, PEER_XHCI_HALTED, PEER_XHCI_PASSED,
+};
 
 static struct {
     struct intel_alias_ram_catalog ram;
@@ -20,6 +24,9 @@ static struct {
     struct intel_dma_sample original;
     uint64_t start, finish, table, before, after, alias;
     uint32_t xhci_cmd, xhci_status, xhci_legacy, alias_reason;
+    uint32_t xhci_id, xhci_bar_lo, xhci_bar_hi, xhci_pci_command;
+    uint32_t xhci_cap, xhci_hcs, xhci_hcc, xhci_ext;
+    unsigned xhci_step, xhci_mtrr, xhci_pat, xhci_effective;
     unsigned stage, proof_checks;
     bool acquired, mapped, active, retained, released;
 } peer_trial;
@@ -59,9 +66,15 @@ static bool peer_map(uint64_t physical, bool writable, const struct x86_cache_sn
     struct vmm_unmapped_detail detail;
     struct vmm_alias_inventory inventory;
     const struct vmm_physical_span span = {.physical = physical, .pages = 1};
-    unsigned mtrr, pat, effective;
-    if (peer_trial.mapped || !x86_cache_page(cache, physical, 2, &mtrr, &pat, &effective) ||
-        mtrr || effective) return false;
+    unsigned mtrr = 255, pat = 255, effective = 255;
+    if (peer_trial.mapped) return false;
+    const bool cache_valid = x86_cache_page(cache, physical, 2, &mtrr, &pat, &effective);
+    if (physical == PEER_XHCI) {
+        peer_trial.xhci_mtrr = mtrr;
+        peer_trial.xhci_pat = pat;
+        peer_trial.xhci_effective = effective;
+    }
+    if (!cache_valid || mtrr || effective) return false;
     if (!vmm_diagnostic_kernel_physical_unmapped(root, &span, 1, 39, peer_trial.ram.ranges,
                                                   peer_trial.ram.count, &inventory, &detail)) {
         peer_trial.alias_reason = detail.walk.reason;
@@ -82,17 +95,31 @@ static uint32_t peer_word(uint32_t offset)
 
 static bool peer_xhci_idle(const struct x86_cache_snapshot *cache)
 {
+    peer_trial.xhci_step = PEER_XHCI_IDENTITY;
     const struct pci_device *usb = pci_find_by_class(0x0c, 3);
-    if (!usb || usb->bus || usb->device != 20 || usb->function || usb->prog_if != 0x30 ||
-        pci_read_config32(usb, 0) != 0x9cb18086 || (pci_read_config32(usb, 0x10) & ~15u) != PEER_XHCI ||
-        pci_read_config32(usb, 0x14) || !(pci_read_config16(usb, 4) & 2) ||
-        !peer_map(PEER_XHCI, false, cache)) return false;
+    if (!usb || usb->bus || usb->device != 20 || usb->function || usb->prog_if != 0x30) return false;
+    peer_trial.xhci_id = pci_read_config32(usb, 0);
+    if (peer_trial.xhci_id != 0x9cb18086) return false;
+    peer_trial.xhci_step = PEER_XHCI_DECODE;
+    peer_trial.xhci_bar_lo = pci_read_config32(usb, 0x10);
+    peer_trial.xhci_bar_hi = pci_read_config32(usb, 0x14);
+    peer_trial.xhci_pci_command = pci_read_config16(usb, 4);
+    if ((peer_trial.xhci_bar_lo & ~15u) != PEER_XHCI || peer_trial.xhci_bar_hi ||
+        !(peer_trial.xhci_pci_command & 2)) return false;
+    peer_trial.xhci_step = PEER_XHCI_ALIAS;
+    if (!peer_map(PEER_XHCI, false, cache)) return false;
+    peer_trial.xhci_step = PEER_XHCI_CAPS;
     const uint32_t cap = peer_word(0), hcs = peer_word(4), hcc = peer_word(0x10);
+    peer_trial.xhci_cap = cap;
+    peer_trial.xhci_hcs = hcs;
+    peer_trial.xhci_hcc = hcc;
     const unsigned operational = cap & 255u;
     if ((cap >> 16) != 0x100 || (hcs >> 24) != 15 || (hcs & 255u) != 32 ||
         hcc == UINT32_MAX || operational < 0x20 || (operational & 3)) return false;
+    peer_trial.xhci_step = PEER_XHCI_LEGACY;
     unsigned offset = (hcc >> 16) * 4;
     for (unsigned cap_index = 0; offset; ++cap_index) {
+        peer_trial.xhci_ext = offset;
         if (cap_index == 32 || offset < 0x20 || offset > 4092) return false;
         const uint32_t extended = peer_word(offset);
         if (extended == UINT32_MAX) return false;
@@ -103,10 +130,13 @@ static bool peer_xhci_idle(const struct x86_cache_snapshot *cache)
         const unsigned next = (extended >> 8) & 255u;
         offset = next ? offset + 4 * next : 0;
     }
+    peer_trial.xhci_step = PEER_XHCI_HALTED;
     peer_trial.xhci_cmd = peer_word(operational);
     peer_trial.xhci_status = peer_word(operational + 4);
-    return !(peer_trial.xhci_cmd & 3) && (peer_trial.xhci_status & 0x801u) == 1 &&
-        peer_trial.xhci_status != UINT32_MAX && peer_display_held() && peer_retire_alias();
+    if ((peer_trial.xhci_cmd & 3) || (peer_trial.xhci_status & 0x801u) != 1 ||
+        peer_trial.xhci_status == UINT32_MAX || !peer_display_held() || !peer_retire_alias()) return false;
+    peer_trial.xhci_step = PEER_XHCI_PASSED;
+    return true;
 }
 
 static bool peer_prepare_root(const struct x86_cache_snapshot *cache)
@@ -283,6 +313,11 @@ int intel_peer_dma_probe_boot(void)
         peer_trial.retained |= !peer_trial.released;
         if (!peer_trial.retained && (flags & (1ull << 9))) __asm__ volatile("sti" ::: "memory");
     }
+    console_printf("intel-peer-xhci: v=1 step=%u id=%x bar_lo=%x bar_hi=%x pci_command=%x cap=%x hcs=%x hcc=%x ext=%x mtrr=%u pat=%u effective=%u\n",
+        (uint64_t)peer_trial.xhci_step, (uint64_t)peer_trial.xhci_id, (uint64_t)peer_trial.xhci_bar_lo,
+        (uint64_t)peer_trial.xhci_bar_hi, (uint64_t)peer_trial.xhci_pci_command, (uint64_t)peer_trial.xhci_cap,
+        (uint64_t)peer_trial.xhci_hcs, (uint64_t)peer_trial.xhci_hcc, (uint64_t)peer_trial.xhci_ext,
+        (uint64_t)peer_trial.xhci_mtrr, (uint64_t)peer_trial.xhci_pat, (uint64_t)peer_trial.xhci_effective);
     console_printf("intel-peer-boot: v=1 stage=%u complete=%u retained=%u acquired=%u released=%u pci_state=%u pci_writes=%u stopped=%x remap_state=%u remap_stage=%u remap_writes=%u proof_checks=%u root=%x table=%x begin=%u end=%u before=%x after=%x xhci_cmd=%x xhci_status=%x xhci_legacy=%x alias_reason=%u ggtt_writes=0\n",
         (uint64_t)peer_trial.stage, (uint64_t)(peer_trial.stage == PEER_COMPLETE && !peer_trial.retained),
         (uint64_t)peer_trial.retained, (uint64_t)peer_trial.acquired, (uint64_t)peer_trial.released,

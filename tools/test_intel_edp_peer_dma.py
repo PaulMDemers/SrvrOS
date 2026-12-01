@@ -1,7 +1,7 @@
 import unittest
 
 from hardware_boot import EDP_CONFIGS, limine_config
-from intel_edp_peer_dma import HEX, KEYS, ROW, checkpoint, recipe, result
+from intel_edp_peer_dma import HEX, KEYS, ROW, XHCI_HEX, XHCI_KEYS, XHCI_ROW, checkpoint, recipe, result
 
 
 def receipt(**changes):
@@ -12,6 +12,11 @@ def receipt(**changes):
                   after=0xb583d3ad, xhci_status=1, xhci_legacy=1)
     values.update(changes)
     return ROW + ' ' + ' '.join(f'{k}={hex(v) if k in HEX else v}' for k, v in values.items())
+
+
+def xhci_receipt(**changes):
+    values = dict.fromkeys(XHCI_KEYS, 0) | dict(v=1) | changes
+    return XHCI_ROW + ' ' + ' '.join(f'{k}={hex(v) if k in XHCI_HEX else v}' for k, v in values.items())
 
 
 class PeerBootTest(unittest.TestCase):
@@ -37,13 +42,23 @@ class PeerBootTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             recipe(command + ' srvros.intel-edp-cycle=on')
         row = receipt(**(dict.fromkeys(KEYS, 0) | dict(v=1, stage=1)))
-        pre = row + '\nlaptop-capture: boot options=' + command + '\n'
+        xhci = xhci_receipt()
+        pre = xhci + '\n' + row + '\nlaptop-capture: boot options=' + command + '\n'
         terminal = pre + 'laptop-capture: completed=NO\n'
         self.assertTrue(checkpoint(pre, terminal, native=False))
         self.assertFalse(result(terminal, native=False)['diagnostic_complete'])
-        for broken in (terminal.replace('stage=1', 'stage=2'), terminal + row, terminal.replace(row, '')):
+        for broken in (terminal.replace('stage=1', 'stage=2'), terminal + row, terminal.replace(row, ''),
+                       terminal.replace('step=0', 'step=1'), terminal.replace(xhci, ''), terminal + xhci):
             with self.subTest(broken=broken), self.assertRaises(ValueError):
                 checkpoint(pre, broken, native=False)
+
+    def test_native_refusal_preserves_config_before_mmio(self):
+        row = receipt(**(dict.fromkeys(KEYS, 0) | dict(v=1, stage=3, acquired=1, released=1, before=1)))
+        config = dict(step=2, id=0x9cb18086, bar_lo=0xc1600004, pci_command=0x400)
+        terminal = row + '\nlaptop-capture: completed=NO\n'
+        self.assertEqual(result(xhci_receipt(**config) + '\n' + terminal)['peer_boot']['xhci']['pci_command'], 0x400)
+        with self.assertRaises(ValueError):
+            result(xhci_receipt(**(config | dict(step=3))) + '\n' + terminal)
 
 
 if __name__ == '__main__':
