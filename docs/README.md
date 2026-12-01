@@ -15,6 +15,7 @@ record earlier decisions and may describe superseded behavior.
 
 ## Build and contribute
 
+- [Agent entry point](../AGENTS.md) and [companion repository setup](repository-organization.md).
 - [Development setup](development.md) — Linux/MSYS2 tools, build and VM commands.
 - [Apple Silicon macOS](macos-development.md) — ARM64 compiler, x86_64 QEMU and persistent VM disks.
 - [Contributing](../CONTRIBUTING.md) — focused changes, tests and review evidence.

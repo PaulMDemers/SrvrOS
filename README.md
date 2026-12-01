@@ -10,7 +10,8 @@ The native desktop is developed across three pinned repositories:
 
 Use `git submodule update --init --recursive` after updating an existing checkout.
 See [repository integration](docs/repository-organization.md) for ownership,
-branches, coordinated changes and the Silver theme brief.
+branches, coordinated changes and the Silver theme brief. The
+[agent entry point](AGENTS.md) links to setup, tests and repository skills.
 
 **A from-scratch x86_64 operating system, growing into a useful desktop for older Macs.**
 
