@@ -152,6 +152,27 @@ pinned and collect the register state without changing it. A later
 range-specific protection trial also needs aligned reserved RAM and an
 independent posted-write completion proof.
 
+Release `a2425f3d8b7659e9` at `43e1fd1cb` found the include-all unit's
+PMEN and all four protected-memory bounds were zero before the graphics
+reset and before PCI requester reopening. GSTS stayed `0x41000000`.
+Both reads completed, all 1,484 original translations passed the three
+pin checks, and the guest performed zero VT-d and GGTT writes. The GT
+park data still showed no powered requester block and no fresh engine or
+L3 completion. Ubuntu returned at 1%. The four exact files from
+`session-000661887fe71ac8-00` verified offline.
+
+The next local checkpoint starts at `43e1fd1cb`. Main `3ad809b29`,
+Air6,1 `dfdfd2da4` and Pro11,2 `694e9e8f3` were reviewed. Scope is a
+host-tested VT-d table builder for boot-owned peer DMA buffers. Broadwell's
+documented protected-memory mechanism requires matching ranges across its
+remappers. A shared protected range would also apply to GPU memory access.
+Use the separate include-all unit's second-level page tables instead. Give
+each admitted requester only its own DMA pages and keep the complete private
+scanout buffer, original framebuffer, remapping tables and unowned requesters
+outside those mappings. Table construction performs no MMIO and cannot
+activate translation. Any later native handoff needs requester ownership,
+root-table activation and drain qualification, independent of GT completion.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep

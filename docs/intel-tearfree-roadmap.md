@@ -143,6 +143,19 @@ drained, and restoration of the original registers before release.
 The GPU's separate requester and completion checks still gate GGTT
 stores. [Broadwell-U datasheet, sections 4.5.14–4.5.18](https://cdrdv2-public.intel.com/330835/5th-gen-core-family-datasheet-vol-2.pdf#page=201)
 
+Both matching Air samples found PMEN and all bounds at zero. Broadwell
+requires configuring the same protected intervals on every remapping unit
+for this mechanism. Blocking the same backing on the graphics unit would
+also interfere with using it as scanout. The peer-only route uses the
+include-all unit's second-level translations with device-owned DMA pages
+and an unmapped scanout extent. The captured include-all capability
+supports a 48-bit adjusted guest address width. Bound every host physical
+address by the Air's 39-bit limit. Activation must independently commit
+prior AT=00 reads and writes, and later recovery must keep both the
+requesters and their table pages under ownership until translation is
+retired. [Broadwell-U datasheet, sections 2.7 and 4.5.3](https://cdrdv2-public.intel.com/330835/5th-gen-core-family-datasheet-vol-2.pdf#page=25)
+· [Intel VT-d specification, sections 6.5.4 and 9.3](https://cdrdv2-public.intel.com/774206/vt-directed-io-spec%20.pdf#page=188)
+
 Intel Gen8 CPU snoops into graphics L3 apply to globally coherent memory.
 Sampler L1 and L2 are outside that coherency path. CPU cache maintenance
 and readback can verify the CPU publication step without completing the
