@@ -498,6 +498,29 @@ a measurable cold interval while the System Agent window is accessible.
 A cold counter or a powered snapshot alone grants no cache, requester
 or GGTT write authority.
 
+Physical release `124bd9160b8051db` at `75b5ca1f8` read the same upper
+GGTT entry, `0x8c001001`, before and after the graphics drain and at a
+later Pipe A frame with IGD bus mastering still disabled. All three
+brackets read core status `0x40800000`, a clear forcewake request and
+ACK bit, and the same RC6 residency value, `0x17f595`. The graphics
+remapper produced a fresh drain acknowledgement in 1.070 ms while
+Pipe A advanced from frame 734 to 735. The 69.526 ms diagnostic
+restored both owners and the original framebuffer without a GGTT
+write. All three files from `session-0006618e3c0de293-00` matched after
+offline verification. The one-shot cleared and Ubuntu returned at 1%.
+These samples show that the paired remapper drain alone did not put
+the GPU into RC6.
+
+The next checkpoint starts at `75b5ca1f8` on main `949da67a6`.
+Use the previously observed VCS1-only MAX_IDLE adjustment and guarded
+pre-reset software park to check the upper GGTT entry during a
+measured RC6 interval. Add the upper read-only mapping to the
+existing original-framebuffer owner before forcewake is released,
+check it around the cold reads, and retire it with the existing
+park resources. Keep the 10 ms park window. This checks whether a
+parked GPU can coexist with the upper GGTT access needed by the
+driver. It grants no requester exclusion or GGTT write authority.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep
