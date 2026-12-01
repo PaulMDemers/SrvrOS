@@ -16,6 +16,7 @@ enum scenario { NORMAL,DROP_FIRST,LATE_OFFER,ABSENT,ACK_ABSENT,FIRST_REFUSED,
  EXIT_ROLLBACK_ACK,FINAL_CURRENT_ROLLBACK,DROP_FIRST_ACK };
 static enum scenario scenario;
 static uint64_t test_ticks,test_us,first_tick,first_us;
+static unsigned monotonic_step;
 static unsigned discovers,requests,polls,waits,ready_calls,guard_calls,nested_calls;
 static bool up,known,owner,current_tx_completed,offer_delivered,ack_delivered;
 static uint32_t peer_xid;
@@ -24,7 +25,7 @@ static struct net_dhcp_retry_guard guard;
 static const uint8_t station[6]={2,1,2,3,4,5},server_mac[6]={2,9,8,7,6,5};
 static unsigned char caller_token;
 uint64_t timer_ticks(void){return test_ticks;}
-uint64_t timer_monotonic_us(void){return test_us;}
+uint64_t timer_monotonic_us(void){return test_us+=monotonic_step;}
 void *kmalloc(size_t n){return malloc(n);}
 void kfree(void *p){free(p);}
 void console_printf(const char *f,...){(void)f;}
@@ -79,7 +80,8 @@ static bool provider_send(void *context,const uint8_t *p,uint16_t n){
  if(type==1){
   discovers++;if(discovers==1){peer_xid=p32(dhcp+4);first_tick=test_ticks;first_us=test_us;}
   else {assert(discovers==2 && p32(dhcp+4)==peer_xid && !memcmp(dhcp,sent[0]+42,300));
-   assert(test_ticks-first_tick>=100 && test_us-first_us>=1000000 && test_ticks-first_tick<200 && test_us-first_us<2000000);
+   assert(dhcp_bounded || (test_ticks-first_tick>=100 && test_ticks-first_tick<200));
+   assert(test_us-first_us>=1000000 && test_us-first_us<2000000);
    assert(p16(p+18)==(p16(sent[0]+18)+1u)%65536u);}
   if(scenario==FIRST_REFUSED || (scenario==RETRY_REFUSED && discovers==2))return false;
   current_tx_completed=scenario!=TX_UNCERTAIN;
@@ -156,6 +158,7 @@ static bool nested_owned(void *context){
 }
 static void reset(enum scenario mode){
  scenario=mode;test_ticks=100;test_us=1000000;discovers=requests=polls=waits=ready_calls=guard_calls=nested_calls=sent_count=0;
+ monotonic_step=0;
  up=mode!=DOWN_INITIAL;known=owner=true;current_tx_completed=offer_delivered=ack_delivered=false;
  memset(sent,0,sizeof sent);memset(sent_size,0,sizeof sent_size);
  dhcp_retry_active=dhcp_configured=dhcp_in_progress=dhcp_have_offer=dhcp_request_sent=false;

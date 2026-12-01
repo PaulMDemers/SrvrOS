@@ -104,8 +104,9 @@ int main(int argc,char **argv) {
     struct block_device d={.used=true,.name="export",.block_size=512,.block_count=length/512,
         .read=block_read,.write=block_write,.flush=refuse_flush};
     reason="export-clean-admission";
-    /* Match the bootstrap identities present before the guest mounts the volume. */
-    if(!vfs_register_directory("/") || !vfs_register_file("/init",0,NULL,bootstrap_placeholder))goto fail;
+    /* Match the guest bootstrap without occupying a persistent volume inode. */
+    if(!vfs_register_directory("/") ||
+       !vfs_register_boot_file("/init",0,NULL,bootstrap_placeholder,NULL))goto fail;
     if(!exfat_mount_block_device_clean("/fat",&d))goto fail;
     mounted=true;
     struct exfat_check_result check={0};

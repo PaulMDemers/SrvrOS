@@ -402,13 +402,14 @@ static bool wifi_connection5_recipe(const char *cmdline,bool desktop) {
     const bool journal=cmdline_has_token(cmdline,"srvros.startup-journal=1");
     const bool desktop_owner=cmdline_has_token(cmdline,"srvros.wifi-desktop-owner=1");
     const bool desktop_reconnect=cmdline_has_token(cmdline,"srvros.wifi-desktop-reconnect=1");
+    const bool desktop_auto_http=cmdline_has_token(cmdline,"srvros.wifi-desktop-auto-http=1");
     const bool desktop_reattach=cmdline_has_token(cmdline,"srvros.wifi-desktop-reattach=1");
     const bool desktop_replug=cmdline_has_token(cmdline,"srvros.wifi-desktop-replug=1");
     const bool desktop_active_remove=cmdline_has_token(cmdline,"srvros.wifi-desktop-active-remove=1");
     if(desktop){
         if((desktop_active_remove && (desktop_reattach || desktop_reconnect)) ||
            (desktop_replug && !desktop_reattach) || !desktop_owner || reconnect || http || !prime || !survey || !journal ||
-           (desktop_reconnect && desktop_reattach) ||
+           (desktop_reconnect && desktop_reattach) || (desktop_auto_http && !desktop_reconnect) ||
            !cmdline_has_token(cmdline,"srvros.wifi-first-auth5=1") ||
            !cmdline_has_token(cmdline,"srvros.trackpad=gestures") ||
            cmdline_has_token(cmdline,"srvros.startup-diagnostic=1"))return false;
@@ -468,7 +469,8 @@ static bool wifi_connection5_recipe(const char *cmdline,bool desktop) {
             const char *const optional[]={
                 desktop?"srvros.wifi-desktop-owner=1":"srvros.wifi-reconnect5=1",
                 "srvros.wifi-reconnect5-http=1","srvros.wifi-cal5-prime=1",
-                "srvros.wifi-survey5=1","srvros.wifi-first-auth5=1"
+                "srvros.wifi-survey5=1","srvros.wifi-first-auth5=1",
+                desktop?"srvros.wifi-desktop-auto-http=1":"srvros.wifi-reconnect5=1"
             };
             for(size_t i=0;i<sizeof optional/sizeof optional[0];i++) {
                 const char *a=p,*b=optional[i];while(a<end && *b && *a==*b){a++;b++;}
@@ -766,6 +768,7 @@ static bool idle_capture_due(void *arg) { return timer_ticks()>=*(uint64_t *)arg
 struct wifi_desktop_capture {
     int64_t pid;
     bool reconnect,reattach,replug,active_remove,realtek,netgear,netgear_auto,netgear_replug,netgear_replug_check;
+    bool edimax_auto_http;
 };
 static bool wifi_desktop_check_replug(void) {
     int64_t pid=process_spawn_background_elf_args_quiet("/init","--netgear-replug-check");
@@ -774,9 +777,10 @@ static bool wifi_desktop_check_replug(void) {
 }
 static bool wifi_desktop_launch(void *context) {
     struct wifi_desktop_capture *desktop=context;
-    if(desktop->netgear_auto) {
+    if(desktop->netgear_auto || desktop->edimax_auto_http) {
         console_set_framebuffer_muted(false);
-        desktop->pid=process_spawn_background_elf_args_quiet("/init","--netgear-trial");
+        desktop->pid=process_spawn_background_elf_args_quiet("/init",
+            desktop->edimax_auto_http?"--edimax-http-trial":"--netgear-trial");
         return desktop->pid>0;
     }
     desktop->pid=process_spawn_background_elf_args_quiet("/fat/bin/deskd",
@@ -2558,6 +2562,7 @@ void kmain(void) {
         cmdline_has_token(cmdline,"srvros.wifi-desktop-active-remove=1");
     struct wifi_desktop_capture wifi_desktop={
         .reconnect=wifi_desktop_reconnect_trial,.reattach=wifi_desktop_reattach_trial,
+        .edimax_auto_http=wifi_desktop_reconnect_trial && cmdline_has_token(cmdline,"srvros.wifi-desktop-auto-http=1"),
         .replug=wifi_desktop_replug_trial,.active_remove=wifi_desktop_active_remove_trial,.realtek=rtl8188cu_desktop,.netgear=netgear_desktop,.netgear_auto=netgear_auto,.netgear_replug=netgear_replug,.netgear_replug_check=netgear_replug_check};
     if (ehci_s3_wired) {
         desktop_lid.wired = true;

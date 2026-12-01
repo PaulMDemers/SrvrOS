@@ -16,6 +16,7 @@ import profile_stream
 from profile_desktop_smoke import decode_fixture_bundle
 import profile_image
 import test_installation_inspection as fixtures
+from exfat_test_image import ExfatFixture
 from test_installation_inspection import (INSPECT_DRIVER, PROFILE_DRIVER, ROOT,
     add_profile_file, mutate_profile_file, snapshot)
 from test_profile_image import bundle, DATA
@@ -87,6 +88,30 @@ class InstalledExportTests(unittest.TestCase):
         value = self.check(True)
         self.assertEqual(value['profile'], {'id': PROFILE_ID, 'display_name': 'alice'})
         self.assertEqual(value['documents'], [])
+
+    def test_native_export_accepts_guest_inode_two_and_refuses_root_collision(self):
+        self.publish()
+        spec = json.loads((self.stage / 'plan.json').read_bytes())['layout']['exfat']
+        with (self.stage / 'image.img').open('rb') as disk:
+            disk.seek(spec['offset_bytes'])
+            fs = ExfatFixture(disk.read(spec['size_bytes']))
+        rows = [line.split(b'\t') for line in fs.read('.srvros/meta').splitlines()[1:]]
+        fat_root = next(row for row in rows if row[0] == b'/fat')
+        self.assertFalse(any(row[0] != b'/fat' and row[1] == b'2' for row in rows))
+
+        # The current guest gives /init a boot inode, so /fat can use inode 2.
+        original_row = b'\t'.join(fat_root) + b'\n'
+        guest_row = b'\t'.join([fat_root[0], b'2', *fat_root[2:]]) + b'\n'
+        mutate_profile_file(self.stage, '.srvros/meta', lambda data: data.replace(original_row, guest_row, 1))
+        value = self.check(True, documents=['Documents/notes.txt'])
+        self.assertEqual(value, bundle())
+        self.assertEqual(self.payloads, {'Documents/notes.txt': DATA})
+
+        # Inode 1 really is occupied by the host VFS root and must still refuse.
+        collision = b'\t'.join([fat_root[0], b'1', *fat_root[2:]]) + b'\n'
+        mutate_profile_file(self.stage, '.srvros/meta', lambda data: data.replace(guest_row, collision, 1))
+        refusal = self.check(False, output=self.root / 'collision.srvrprofile', documents=['Documents/notes.txt'])
+        self.assertIn('export-clean-admission', refusal['reason'])
 
     def test_tracked_publication_reconciles_without_changing_installation(self):
         import installation_export_publication as publication
