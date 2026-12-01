@@ -391,6 +391,22 @@ disabled remapper, framebuffer translations and fence before releasing
 both allocations. This boot exercises unpublished RAM and performs
 zero PCI, VT-d and GGTT stores.
 
+Physical release `6f0ea55f799ccc01` at `d27587630` completed the
+stage-12 identity preflight. It built nine table pages in the 16-page
+arena at `0x401000`, excluding the private page at `0x411000`. A host
+rebuild at the recorded addresses matched the native cache-flushed
+digest `0xd0a2f8861cd56640`. Both allocations returned to the PMM.
+The peer root stayed disabled at `0x8afa8000`, the PCI inventory was
+stable (`0x03ffbffc`), and the inherited framebuffer and fence matched
+across the pin. PCI, VT-d and GGTT writes were zero. All three files in
+`session-0006618ccb64bbe7-00` verified offline after automatic Ubuntu
+return at 1%, and the one-shot cleared.
+
+The next trial needs to qualify a bounded native enable, drain and
+disabled-root restoration with the PCI requesters left enabled and
+the inherited framebuffer pinned. The independent on-chip GPU
+completion proof is still required before any GGTT write.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep
