@@ -895,6 +895,25 @@ Verify the original I/O BAR and exact PCI Command restoration before
 returning the peer root. The native peer-destination, L3 and remaining
 firmware/display-proxy ownership proofs are independent of this control.
 
+Physical release `b7fa7812d58e2e30` at `92f7dd69f` completed the I/O
+decode trial in 70.116 ms. PCI Command read back `0x900007`,
+`0x900002`, then `0x900007`. The assigned I/O BAR remained `0x3001`
+across 2,056 held checks. The graphics remapper drained in 1.130 ms
+inside the hold, and PCI Command restoration was verified 1.144 ms
+before peer-root restoration began. The interrupt-remapping pointer and
+the original framebuffer fingerprint were unchanged. Pipe A advanced
+from frame 733 to 734 during the hold. The scanout census checked
+65,536 lower GGTT entries and retired all 128 read windows. All 1,536
+guarded translations matched after the drain. GGTT stores stayed at zero.
+
+All three files in USB session `session-00066199a6e3bf6e-00` matched
+their SHA-256 receipts. The offline exFAT check passed and the drive was
+unmounted. The one-shot cleared and Ubuntu returned automatically at
+1%. The exact run closed as `EDP_PEER_GRAPHICS_IO_DECODE_RESTORED`.
+The next native no-write checkpoint still needs to prove that earlier
+peer writes reached their destination and that L3 writeback completed
+while firmware and the display proxy remain excluded.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep
