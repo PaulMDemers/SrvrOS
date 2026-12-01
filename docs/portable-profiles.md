@@ -15,7 +15,8 @@ bytes, or `import` for a direct transfer. The default bundle extension is
 
 ## Using portable data with a local account
 
-The authenticated desktop work starts with an existing destination account.
+This workflow is in draft [SrvrOS #550](https://github.com/PaulMDemers/SrvrOS/pull/550).
+It starts with an existing destination account.
 The destination account store supplies the UID, GID, and private home after
 sign-in. A portable profile's UUID and display name identify the transferred
 data. The v2 manifest also allows portable preferences and selected documents.

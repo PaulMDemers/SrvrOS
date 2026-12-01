@@ -2,27 +2,26 @@
 
 ## Authenticated desktop and portable data
 
-`device/apple-silicon/authenticated-desktop-foundation` starts from main
-`87503968`. The local account verifier now returns the authenticated UID,
+Draft [SrvrOS #550](https://github.com/PaulMDemers/SrvrOS/pull/550) uses
+`device/apple-silicon/authenticated-desktop-foundation`. The local account
+verifier returns the authenticated UID,
 GID, and private home. The account module keeps the password verifier
 private. Console sign-in uses this check and retains its session and retry
 behavior.
 
-The desktop compositor and application launch path still need a scoped
-display and input contract for an unprivileged UID. Keep the sign-in broker
-outside that scope. Before returning to sign-in on logout or crash, retire
-the session and its applications, and release its display and input state.
-The [portable data contract](../portable-profiles.md#using-portable-data-with-a-local-account)
-records how the destination account supplies access and what the first
-integrated migration needs to verify.
+The production desktop supervisor still needs to use the scoped display
+and input grant, launch workers and apps with the authenticated account's
+credentials, and confine GUI messages to that session. The graphical
+Profiles app still needs the
+[account-owned import path](../portable-profiles.md#using-portable-data-with-a-local-account).
 
 Clean source `d6cc9cf8` passed 21 installed console cases on one disposable
 QEMU VM using the stock kernel and a focused image of the console tools.
 The detailed receipt is under `build/review/local-signin/desktop-foundation-fixture-nV7IwV/`
 in `build/review/local-signin/proof-fng0rbh3/receipt.json` (SHA-256
 `41c80c2a4bad453909c290289ee54e9134acbd07bba2b8c1519cd087bc392096`).
-The ordinary image build was blocked by the GNU port typedef conflict
-tracked in [SrvrOS #549](https://github.com/PaulMDemers/SrvrOS/pull/549).
+The GNU port typedef conflict affected that build. Its fix shipped in
+[SrvrOS #549](https://github.com/PaulMDemers/SrvrOS/pull/549) at `d3bb69ec`.
 The native crypto check, 23 streaming-profile checks, and 36 other host
 profile checks passed.
 
@@ -32,8 +31,6 @@ verified UID 1001 exit, UID 1002 crash, and UID 1001 reacquisition. Same-scope
 descendants were denied direct device access. The local receipt under
 `build/review/local-signin/desktop-scope-iqFQQx/` has SHA-256
 `b85677581a3ce7f48bfe9614908ea26a2df333d7595d16fa87f02b649744a0e6`.
-The production desktop supervisor still needs credential-safe worker and
-application launch and session-scoped GUI messaging.
 
 On `e8ef22a2`, another disposable installation qualified account-owned v2
 import through the authenticated console. After a diagnostic process exited
@@ -43,6 +40,17 @@ Existing files survived, and both users were denied cross-user reads, writes,
 and metadata lookups. The local receipt under
 `build/review/local-signin/account-owned-profile-np9Pw8/` has SHA-256
 `1d3581df9ac0e4c7a9130c396e922c6df343939c0fa0306f3a8cd6b47e26c897`.
+
+The closeout candidate `076996c59d0a` includes main `cb6a61b37` and its
+published Ports `ed08ccab`, Apps `f6e893de`, and UI `4c05fc09` pins. The
+standard image build and all 21 installed-console cases passed. Separate
+disposable probes confirmed scoped display retirement and account-owned
+import recovery. The latter used the standard exFAT payload with synthetic
+fixtures and reopened the exact document bytes and cursor preferences under
+both accounts after reboot. The closeout receipts are under
+`build/review/local-signin/closeout-076996c5/` (`desktop-scope` and
+`account-profile`) and `build/review/local-signin/proof-iq713859/`
+(installed console). The stopped-disk hashes matched the receipts.
 
 ## Installed console authentication
 
