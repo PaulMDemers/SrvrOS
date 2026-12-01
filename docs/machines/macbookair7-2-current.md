@@ -1095,6 +1095,14 @@ after the completion receipt or during reopening. All 501 host cases and
 Air still lacks a qualified destination receipt under a sustained native
 hold with fresh L3 completion. Ubuntu stayed at 1% and no boot was armed.
 
+The fresh backing checkpoint starts at `11e936ea0` with main `6ce8d9333`,
+Air6,1 PR 567 and Pro11,2 PR 590 reviewed. Scope is the Air pre-driver
+peer root, a whole-table GGTT census and its exact USB receipt. Reserve
+ordinary RAM separately and inspect the upper Pipe A candidate with
+the peer root denying both graphics BARs and access to the private RAM.
+Keep the inherited surface pinned. This trial can establish the backing
+and layout prerequisite while leaving the occupied mapping unchanged.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep

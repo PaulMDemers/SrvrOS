@@ -2,7 +2,8 @@
 import sys
 
 
-def jobs(dependencies, *, guarded=False, drain=False, alias_flip=False, peer_dma=False, peer_graphics=False):
+def jobs(dependencies, *, guarded=False, drain=False, alias_flip=False, peer_dma=False, peer_graphics=False,
+         fresh_range=False):
     image = ("build/intel-edp-peer-dma/srvros.elf" if peer_dma else
              "build/intel-edp-alias-flip/srvros.elf" if alias_flip else
              "build/intel-edp-span-drain/srvros.elf" if drain else "build/intel-edp-baseline/srvros.elf")
@@ -37,5 +38,8 @@ def jobs(dependencies, *, guarded=False, drain=False, alias_flip=False, peer_dma
                         inputs=dependencies, outputs=[], cache=False, timeout=240),
                    dict(name="edp-peer-receipt", argv=[sys.executable, "-m", "unittest", "-v", "test_intel_edp_peer_dma"],
                         env={"PYTHONPATH": "tools"}, inputs=dependencies, outputs=[], cache=False, timeout=30)] if peer_dma else []
+    survey_checks = [dict(name="edp-whole-ggtt", argv=["make", "test-scanout-transfer"],
+                          inputs=dependencies, outputs=[], cache=False, timeout=180)] if fresh_range else []
     return dict(development=[fixtures, build_cache, cache, build],
-                qualification=[fixtures, build_cache, cache, checks, *guard_checks, *drain_checks, *flip_checks, *peer_checks, build])
+                qualification=[fixtures, build_cache, cache, checks, *guard_checks, *drain_checks, *flip_checks,
+                               *peer_checks, *survey_checks, build])

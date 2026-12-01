@@ -68,6 +68,8 @@ static bool edp_peer_dma_recipe(const char *cmdline, enum intel_peer_dma_boot_mo
         " srvros.intel-edp-handoff=peer-bars-drain srvros.capture-failure=reboot" :
         mode == INTEL_PEER_BOOT_IO_DECODE ?
         " srvros.intel-edp-handoff=peer-io-decode srvros.capture-failure=reboot" :
+        mode == INTEL_PEER_BOOT_FRESH_RANGE ?
+        " srvros.intel-edp-handoff=peer-fresh-range srvros.capture-failure=reboot" :
         " srvros.intel-edp-handoff=peer-dma srvros.capture-failure=reboot";
     return edp_boot_prefix(&cmdline) && edp_boot_literal(&cmdline, suffix) && !*cmdline;
 }
@@ -85,6 +87,7 @@ static bool boot_system_init(const char *cmdline, bool timer_running) {
         edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_DISPLAY_BARS) ||
         edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_BARS_DRAIN) ||
         edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_IO_DECODE) ||
+        edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_FRESH_RANGE) ||
         edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_HOLD)) {
         console_write("init: deferred=edp-peer-dma-preinit; terminal automatic capture, no user services\n");
         return false;

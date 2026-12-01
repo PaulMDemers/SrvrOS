@@ -14,6 +14,7 @@ RC6_PROFILE = 'intel-edp-peer-rc6-v1'
 DISPLAY_BARS_PROFILE = 'intel-edp-peer-display-bars-v1'
 BARS_DRAIN_PROFILE = 'intel-edp-peer-bars-drain-v1'
 IO_DECODE_PROFILE = 'intel-edp-peer-io-decode-v1'
+FRESH_RANGE_PROFILE = 'intel-edp-peer-fresh-range-v1'
 VERSION = 1
 ROW = 'intel-peer-boot:'
 XHCI_ROW = 'intel-peer-xhci:'
@@ -24,6 +25,7 @@ IDENTITY_ROW = 'intel-peer-identity:'
 SWITCH_ROW = 'intel-peer-switch:'
 SCANOUT_ROW = 'intel-peer-scanout:'
 DISPLAY_BARS_ROW = 'intel-peer-display-bars:'
+FRESH_RANGE_ROW = 'intel-peer-fresh-range:'
 GRAPHICS_DRAIN_ROW = 'intel-peer-graphics-drain:'
 GRAPHICS_SCOPE_ROW = 'intel-peer-graphics-scope:'
 JOINED_ROW = 'intel-peer-joined:'
@@ -35,6 +37,8 @@ IDENTITY_COMPLETE = 13
 IDENTITY_ARENA_BYTES = 16 * 4096
 SCANOUT_PAGES = 1484
 APERTURE_PAGES = 65536
+GGTT_PAGES = 1048576
+FRESH_FIRST = 0xffa00000 // 4096
 HEX = ('stopped', 'root', 'table', 'before', 'after', 'xhci_cmd', 'xhci_status', 'xhci_legacy')
 KEYS = ('v stage complete retained acquired released pci_state pci_writes stopped remap_state remap_stage '
         'remap_writes proof_checks root table begin end before after xhci_cmd xhci_status xhci_legacy '
@@ -44,8 +48,9 @@ XHCI_KEYS = ('v', 'step', *XHCI_HEX, 'mtrr', 'pat', 'effective')
 
 
 def recipe(command, *, preflight=False, identity_live=False, scanout=False, graphics=False, rc6=False,
-           display_bars=False, close_io=False):
-    mode = ('peer-io-decode' if close_io else 'peer-bars-drain' if display_bars and graphics else
+           display_bars=False, close_io=False, fresh_range=False):
+    mode = ('peer-fresh-range' if fresh_range else 'peer-io-decode' if close_io else
+            'peer-bars-drain' if display_bars and graphics else
             'peer-display-bars' if display_bars else 'peer-rc6' if rc6 else
             'peer-gfx-drain' if graphics else 'peer-scanout' if scanout else 'peer-identity' if identity_live
             else 'peer-preflight' if preflight else 'peer-dma')
@@ -60,11 +65,13 @@ def recipe(command, *, preflight=False, identity_live=False, scanout=False, grap
 
 
 def result(text, *, native=True, preflight=False, identity_live=False, scanout=False, graphics=False, rc6=False,
-           display_bars=False, close_io=False):
+           display_bars=False, close_io=False, fresh_range=False):
     graphics |= rc6 or close_io
-    display_bars |= close_io
+    display_bars |= close_io or fresh_range
     scanout |= graphics or display_bars
     identity_live |= scanout
+    scan_pages = GGTT_PAGES if fresh_range else APERTURE_PAGES
+    lifetime_us = 2_020_000 if fresh_range else 100_000
     lines = text.splitlines()
     rows = [line for line in lines if line.startswith(ROW + ' v=')]
     if len(rows) != 1:
@@ -111,7 +118,7 @@ def result(text, *, native=True, preflight=False, identity_live=False, scanout=F
     if identity_live and (any(report[k] for k in ('pci_state', 'pci_writes', 'stopped', 'proof_checks', 'table'))
             or (complete and (not native or not report['released'] or report['remap_writes'] != 13
                 or report['remap_state'] != 3 or report['remap_stage'] != 5
-                or not 0 < report['begin'] < report['end'] <= report['begin'] + 100_000
+                or not 0 < report['begin'] < report['end'] <= report['begin'] + lifetime_us
                 or not report['before'] or report['before'] != report['after'] or report['alias_reason']
                 or report['xhci_cmd'] & 3 or report['xhci_status'] & 0x801 != 1
                 or not report['xhci_legacy'] or report['xhci_legacy'] & (1 << 16)
@@ -227,17 +234,37 @@ def result(text, *, native=True, preflight=False, identity_live=False, scanout=F
         delta = (sweep['frame1'] - sweep['frame0']) & 0xffffffff
         if (pages != (SCANOUT_PAGES if report['identity']['private'] else 0)
                 or sweep['reserved'] != bool(pages) or sweep['complete'] > 1
-                or entries > APERTURE_PAGES or retired > maps or maps > APERTURE_PAGES // 512
+                or entries > scan_pages or retired > maps or maps > scan_pages // 512
                 or entries > maps * 512 or sweep['hash'] >= 1 << 64
                 or sweep['frame0'] >= 1 << 32 or sweep['frame1'] >= 1 << 32
                 or (not begun and any(sweep[k] for k in keys if k not in ('v', 'pages', 'reserved')))
                 or (begun and not (report['switch']['step'] >= 3 and report['begin'] <= begun <= ended))
-                or (sweep['complete'] and not (pages and begun < ended <= report['begin'] + 80_000
-                    and entries == APERTURE_PAGES and retired == maps == APERTURE_PAGES // 512
-                    and sweep['hash'] and 1 <= delta <= 6))
+                or (sweep['complete'] and not (pages and begun < ended <= report['begin'] + lifetime_us - 20_000
+                    and entries == scan_pages and retired == maps == scan_pages // 512
+                    and sweep['hash'] and 1 <= delta <= (240 if fresh_range else 6)))
                 or (complete and (not sweep['complete'] or ended >= report['end']))):
             raise ValueError('Invalid scanout coverage under active peer translation')
         report['scanout'] = sweep
+    fresh_rows = [line for line in lines if line.startswith(FRESH_RANGE_ROW)]
+    if len(fresh_rows) != int(fresh_range):
+        raise ValueError('Unexpected or missing fresh-range receipt')
+    if fresh_rows:
+        keys = ('v', 'first', 'matches', 'fallback', 'returned')
+        suffix = ' authority=none'
+        if not fresh_rows[0].endswith(suffix):
+            raise ValueError('Unexpected fresh-range authority')
+        fresh = fields(fresh_rows[0][:-len(suffix)], FRESH_RANGE_ROW, keys, ('fallback',))
+        first, matches, fallback, returned = (fresh[k] for k in keys[1:])
+        if (first not in (0, FRESH_FIRST) or matches > SCANOUT_PAGES or returned > 1
+                or (not first and (matches or fallback or returned))
+                or (first and (not pages or not 4096 < fallback < 1 << 32 or fallback & 4095 != 1))
+                or (first and matches > max(0, entries - FRESH_FIRST))
+                or (sweep['complete'] and matches != SCANOUT_PAGES)
+                or (returned and (retained or not report['released']))
+                or (complete and not returned)
+                or (not native and first)):
+            raise ValueError('Invalid read-only upper GGTT loan')
+        report['fresh_range'] = fresh
     bar_rows = [line for line in lines if line.startswith(DISPLAY_BARS_ROW)]
     if len(bar_rows) != int(display_bars):
         raise ValueError('Unexpected or missing peer graphics BAR receipt')
@@ -353,18 +380,18 @@ def result(text, *, native=True, preflight=False, identity_live=False, scanout=F
 
 
 def checkpoint(pre, terminal, native=False, *, preflight=False, identity_live=False, scanout=False, graphics=False,
-               rc6=False, display_bars=False, close_io=False):
+               rc6=False, display_bars=False, close_io=False, fresh_range=False):
     checkpoint_prefixes = ('laptop-capture: boot options=', 'intel-display-', 'intel-backing-',
                            'intel-cache-', ROW + ' v=', XHCI_ROW, INVENTORY_ROW, TABLE_ROW, PCI_ROW, IDENTITY_ROW,
                            SWITCH_ROW, SCANOUT_ROW, DISPLAY_BARS_ROW, GRAPHICS_DRAIN_ROW, GRAPHICS_SCOPE_ROW,
-                           JOINED_ROW, IO_DECODE_ROW, PCH_SMI_ROW, RC6_ROW)
+                           JOINED_ROW, IO_DECODE_ROW, PCH_SMI_ROW, RC6_ROW, FRESH_RANGE_ROW)
     before = [line for line in pre.splitlines() if line.startswith(checkpoint_prefixes)]
     after = [line for line in terminal.splitlines() if line.startswith(checkpoint_prefixes)]
     commands = [line.split('=', 1)[1] for line in before if line.startswith(checkpoint_prefixes[0])]
     if before != after or len(commands) != 1 or not any(line.startswith(ROW + ' v=') for line in before):
         raise ValueError('Pre-driver peer DMA checkpoint changed')
     mode = dict(preflight=preflight, identity_live=identity_live, scanout=scanout, graphics=graphics, rc6=rc6,
-                display_bars=display_bars, close_io=close_io)
+                display_bars=display_bars, close_io=close_io, fresh_range=fresh_range)
     recipe(commands[0], **mode)
     result(terminal, native=native, **mode)
     return True

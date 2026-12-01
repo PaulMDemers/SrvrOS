@@ -69,6 +69,7 @@ enum intel_peer_dma_boot_mode {
     INTEL_PEER_BOOT_DISPLAY_BARS,
     INTEL_PEER_BOOT_BARS_DRAIN,
     INTEL_PEER_BOOT_IO_DECODE,
+    INTEL_PEER_BOOT_FRESH_RANGE,
 };
 int intel_peer_dma_probe_boot(enum intel_peer_dma_boot_mode);
 #endif

@@ -13,7 +13,8 @@
 #define PEER_IDENTITY_ARENA_PAGES 16u
 #define PEER_DISABLED_GSTS 0x41000000u
 #define PEER_ACTIVE_GSTS 0xc1000000u
-#define PEER_UPPER_PTE (0x800000u + (0xffa00000u / 4096u) * sizeof(uint64_t))
+#define PEER_UPPER_FIRST (0xffa00000u / 4096u)
+#define PEER_UPPER_PTE (0x800000u + PEER_UPPER_FIRST * sizeof(uint64_t))
 #define PEER_PCH_RCBA 0xfed1c000u
 #define PEER_PCH_PMBASE 0x1800u
 #define PEER_PCH_SAMPLE_US 10000u
@@ -53,6 +54,7 @@ static struct {
     struct intel_peer_dma_control remap;
     struct intel_dma_sample original;
     struct edp_dark_census scanout;
+    struct scanout_interval fresh_loan;
     struct peer_pch_sample pch[2];
     uint64_t start, restore_begin, finish, table, before, after, alias;
     uint64_t scanout_limit, scanout_hash;
@@ -67,9 +69,10 @@ static struct {
     unsigned xhci_step, xhci_mtrr, xhci_pat, xhci_effective;
     unsigned stage, proof_checks, table_step;
     unsigned identity_step, identity_used, switch_step, inventory_checks;
+    unsigned fresh_matches;
     bool table_released, identity_released;
     bool acquired, mapped, active, retained, released, preflight, identity_live, inventory_stable, display_bars;
-    bool full_scanout, graphics_drain, cold_observation, close_io;
+    bool full_scanout, graphics_drain, cold_observation, close_io, fresh_range, fresh_returned;
 } peer_trial;
 
 static struct {
@@ -576,11 +579,29 @@ static bool peer_active_root_held(void)
         peer_remap_read(&peer_trial, 0x1c, &status) && status == PEER_ACTIVE_GSTS;
 }
 
+static const struct scanout_space_range peer_fresh_range = {PEER_UPPER_FIRST, BDW_EDP_BACKING_PAGES};
+
+static bool peer_fresh_loan_held(void)
+{
+    return scanout_interval_held(&peer_trial.fresh_loan, result.mmio_base, 0xb0000000u,
+        EDP_CENSUS_END * 4096ull, 0x2200000u, peer_fresh_range);
+}
+
+static bool peer_fresh_close(void)
+{
+    if (!peer_trial.fresh_loan.serial) return true;
+    if (!peer_display_held() || !peer_fresh_loan_held()) return false;
+    scanout_interval_release(&peer_trial.fresh_loan);
+    peer_trial.fresh_returned = !peer_fresh_loan_held();
+    return peer_trial.fresh_returned;
+}
+
 static bool peer_scanout_held(void *context)
 {
     return peer_scanout_clock() && peer_active_root_held() &&
         edp_live_census_owner(context, peer_trial.scanout.command) &&
         (!peer_trial.display_bars || peer_display_bars_match(context)) &&
+        (!peer_trial.fresh_range || peer_fresh_loan_held()) &&
         peer_scanout_clock();
 }
 
@@ -589,6 +610,10 @@ static bool peer_scanout_read(void *context, uint32_t index, uint64_t *pte)
     if (!(index & 31u) && !peer_scanout_clock()) return false;
     if (!edp_lower_census_read(context, &peer_trial.scanout, index, pte)) return false;
     if (index < BDW_EDP_BACKING_PAGES && *pte != backing.pte[0] + index * 4096ull) return false;
+    if (peer_trial.fresh_range && index >= PEER_UPPER_FIRST && index - PEER_UPPER_FIRST < BDW_EDP_BACKING_PAGES) {
+        if (*pte != backing.pte[0]) return false;
+        ++peer_trial.fresh_matches;
+    }
     peer_trial.scanout_hash = (peer_trial.scanout_hash ^ *pte) * 1099511628211ull;
     return true;
 }
@@ -608,15 +633,20 @@ static bool peer_scanout_sweep(struct edp_adapter *a, uint64_t deadline)
     if (!scan->begin || !peer_scanout_held(a) ||
         !edp_read(a, 0x70040, &peer_trial.scanout_frame[0])) return false;
     peer_trial.scanout_hash = 14695981039346656037ull;
-    const bool clear = intel_bdw_ggtt_aperture_clear(EDP_CENSUS_END * 4096ull,
-        peer_trial.identity_private, peer_private_pages(), a, peer_scanout_held, peer_scanout_read);
+    const bool fresh = peer_trial.fresh_range;
+    const unsigned slots = fresh ? EDP_GPU_GGTT_BYTES / sizeof(uint64_t) : EDP_CENSUS_END;
+    const bool clear = fresh ? intel_bdw_ggtt_table_clear(EDP_GPU_GGTT_BYTES, peer_trial.identity_private,
+        peer_private_pages(), a, peer_scanout_held, peer_scanout_read) :
+        intel_bdw_ggtt_aperture_clear(EDP_CENSUS_END * 4096ull, peer_trial.identity_private,
+            peer_private_pages(), a, peer_scanout_held, peer_scanout_read);
     if (!edp_lower_census_retire(a, scan)) return false;
     const uint32_t first = peer_trial.scanout_frame[0];
     uint32_t *last = &peer_trial.scanout_frame[1];
-    scan->complete = clear && scan->entries == EDP_CENSUS_END &&
-        scan->maps == EDP_CENSUS_END / 512 && scan->retired == scan->maps &&
+    scan->complete = clear && scan->entries == slots &&
+        scan->maps == slots / 512 && scan->retired == scan->maps &&
+        (!fresh || peer_trial.fresh_matches == BDW_EDP_BACKING_PAGES) &&
         peer_scanout_held(a) && edp_read(a, 0x70040, last) &&
-        *last - first >= 1 && *last - first <= 6 && peer_scanout_clock() && scan->end > scan->begin;
+        *last - first >= 1 && *last - first <= (fresh ? 240u : 6u) && peer_scanout_clock() && scan->end > scan->begin;
     return scan->complete;
 }
 
@@ -719,9 +749,10 @@ static bool peer_graphics_close(struct edp_adapter *a)
 
 static void peer_switch_identity(struct edp_adapter *a, struct intel_peer_dma_control_io remap)
 {
+    const uint64_t budget = peer_trial.fresh_range ? EDP_LIVE_CENSUS_US + PEER_SCANOUT_RESTORE_US : PEER_DEADLINE_US;
     peer_trial.start = now(NULL);
-    if (!peer_trial.start || peer_trial.start > UINT64_MAX - PEER_DEADLINE_US) return;
-    const uint64_t deadline = peer_trial.start + PEER_DEADLINE_US;
+    if (!peer_trial.start || peer_trial.start > UINT64_MAX - budget) return;
+    const uint64_t deadline = peer_trial.start + budget;
     if (!peer_identity_inventory(deadline) || !peer_identity_irta(&peer_trial.identity_irta[0]) ||
         !peer_identity_memory() || !peer_remap_baseline_unchanged()) return;
     peer_trial.switch_step = 1;
@@ -784,7 +815,11 @@ static bool peer_scanout_prepare(struct edp_adapter *a)
     return edp_live_geometry(a, &geometry) &&
         (!peer_trial.display_bars || peer_display_bars_match(a)) && edp_map_all(a) &&
         (!peer_trial.cold_observation || peer_cold_prepare(a)) &&
-        peer_scanout_front(a);
+        peer_scanout_front(a) && (!peer_trial.fresh_range ||
+        (scanout_interval_protect_boot_framebuffer(result.mmio_base, 0xb0000000u,
+             EDP_CENSUS_END * 4096ull, 0x2200000u) &&
+         scanout_interval_claim_gpu_only(&peer_trial.fresh_loan, result.mmio_base, 0xb0000000u,
+             EDP_CENSUS_END * 4096ull, 0x2200000u, EDP_GPU_GGTT_BYTES, peer_fresh_range)));
 }
 
 static void peer_exercise(void)
@@ -876,8 +911,9 @@ int intel_peer_dma_probe_boot(enum intel_peer_dma_boot_mode mode)
     peer_trial.preflight = preflight;
     peer_trial.cold_observation = mode == INTEL_PEER_BOOT_RC6;
     peer_trial.close_io = mode == INTEL_PEER_BOOT_IO_DECODE;
+    peer_trial.fresh_range = mode == INTEL_PEER_BOOT_FRESH_RANGE;
     const bool bars_drain = mode == INTEL_PEER_BOOT_BARS_DRAIN || peer_trial.close_io;
-    peer_trial.display_bars = mode == INTEL_PEER_BOOT_DISPLAY_BARS || bars_drain;
+    peer_trial.display_bars = mode == INTEL_PEER_BOOT_DISPLAY_BARS || bars_drain || peer_trial.fresh_range;
     peer_trial.graphics_drain = mode == INTEL_PEER_BOOT_GRAPHICS_DRAIN || peer_trial.cold_observation || bars_drain;
     peer_trial.full_scanout = mode == INTEL_PEER_BOOT_SCANOUT || peer_trial.graphics_drain || peer_trial.display_bars;
     peer_trial.identity_live = mode == INTEL_PEER_BOOT_IDENTITY || peer_trial.full_scanout;
@@ -900,6 +936,7 @@ int intel_peer_dma_probe_boot(enum intel_peer_dma_boot_mode mode)
                 peer_trial.table_released = pmm_frame_has_tag(peer_trial.table, PMM_FRAME_FREE);
             }
             peer_trial.released = peer_release_identity() && (!peer_trial.table || peer_trial.table_released) &&
+                peer_fresh_close() &&
                 (!a->pinned || display_access_unpin(&a->lease)) &&
                 display_access_release(&a->lease, true);
         }
@@ -934,6 +971,10 @@ int intel_peer_dma_probe_boot(enum intel_peer_dma_boot_mode mode)
         console_printf("intel-peer-display-bars: v=1 inventories=%u mmio=%x aperture=%x authority=none\n",
             (uint64_t)peer_trial.inventory_checks, peer_trial.inventory_checks ? 0xc0000000ull : 0,
             peer_trial.inventory_checks ? 0xb0000000ull : 0);
+    if (peer_trial.fresh_range)
+        console_printf("intel-peer-fresh-range: v=1 first=%u matches=%u fallback=%x returned=%u authority=none\n",
+            (uint64_t)(peer_trial.fresh_loan.serial ? PEER_UPPER_FIRST : 0), (uint64_t)peer_trial.fresh_matches,
+            peer_trial.fresh_loan.serial ? backing.pte[0] : 0, (uint64_t)peer_trial.fresh_returned);
     if (bars_drain)
         console_printf("intel-peer-joined: v=1 restore_begin=%u\n", peer_trial.restore_begin);
     if (peer_trial.close_io)

@@ -351,6 +351,42 @@ static bool read_aperture_entry(void *ctx, uint32_t index, uint64_t *pte)
     *pte = table[index];
     return true;
 }
+
+struct ggtt_survey_fixture {
+    unsigned reads;
+    bool tail_alias;
+};
+
+static bool ggtt_survey_held(void *ctx)
+{
+    const struct ggtt_survey_fixture *fixture = ctx;
+    return fixture->reads <= 1048576;
+}
+
+static bool ggtt_survey_entry(void *ctx, uint32_t index, uint64_t *pte)
+{
+    struct ggtt_survey_fixture *fixture = ctx;
+    assert(index == fixture->reads++);
+    *pte = fixture->tail_alias && index == 1048575 ? 0x1001001 : 0x8c001001;
+    return true;
+}
+
+static int ggtt_table_survey(const char *mode)
+{
+    struct ggtt_survey_fixture fixture = {0};
+    assert(!intel_bdw_ggtt_table_clear(0x800000 - 8, 0x1000000, 2, &fixture,
+                                      ggtt_survey_held, ggtt_survey_entry));
+    assert(!fixture.reads);
+    assert(intel_bdw_ggtt_table_clear(0x800000, 0x1000000, 2, &fixture,
+                                     ggtt_survey_held, ggtt_survey_entry));
+    assert(fixture.reads == 1048576);
+    fixture = (struct ggtt_survey_fixture){.tail_alias = true};
+    assert(!intel_bdw_ggtt_table_clear(0x800000, 0x1000000, 2, &fixture,
+                                      ggtt_survey_held, ggtt_survey_entry));
+    assert(fixture.reads == 1048576);
+    printf("PASS %s\n", mode);
+    return 0;
+}
 static bool backing(void *ctx,uint64_t pa,uint32_t pages) {
     assert(ctx==&model);
     return pages==model.memory_pages && !(pa&4095) && pa>=0x1000000 && pa<model.physical &&
@@ -1733,6 +1769,7 @@ int main(int argc,char **argv) {
     if(!strncmp(mode,"boot-alias-bind-",16))return test_bdw_boot_alias_bind(mode);
     if(!strncmp(mode,"boot-seed-",10))return test_bdw_boot_seed(mode);
     if(!strncmp(mode,"boot-drain-",11))return test_bdw_boot_drain(mode);
+    if(!strcmp(mode,"ggtt-table-survey"))return ggtt_table_survey(mode);
     setup();
     if (!strncmp(mode,"desktop-flip-",13)) {
         desktop_flip(mode);

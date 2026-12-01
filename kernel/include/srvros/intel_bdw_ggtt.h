@@ -35,6 +35,10 @@ bool intel_bdw_ggtt_plan_gpu_entry(const struct scanout_transfer_manifest *, uin
 bool intel_bdw_ggtt_aperture_clear(uint64_t aperture_bytes, uint64_t physical, uint32_t pages,
                                   void *ctx, bool (*held)(void *),
                                   bool (*read)(void *, uint32_t index, uint64_t *));
+/* Check all entries of the Air's 8 MiB table, including GPU-only addresses. */
+bool intel_bdw_ggtt_table_clear(uint64_t ggtt_bytes, uint64_t physical, uint32_t pages,
+                               void *ctx, bool (*held)(void *),
+                               bool (*read)(void *, uint32_t, uint64_t *));
 
 /* Pure one-page encoding for private, aligned addresses below 4 GiB.
  * It retains the exact original word and rejects the protected fence.

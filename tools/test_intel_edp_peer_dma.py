@@ -1,8 +1,8 @@
 import unittest
 
 from hardware_boot import EDP_CONFIGS, limine_config
-from intel_edp_peer_dma import (BARS_DRAIN_PROFILE, IO_DECODE_PROFILE, HEX, KEYS, ROW, XHCI_HEX, XHCI_KEYS,
-                               XHCI_ROW, checkpoint, recipe, result)
+from intel_edp_peer_dma import (BARS_DRAIN_PROFILE, FRESH_RANGE_PROFILE, IO_DECODE_PROFILE, HEX, KEYS, ROW,
+                               XHCI_HEX, XHCI_KEYS, XHCI_ROW, checkpoint, recipe, result)
 from workflow.runner import PROFILES, trial_parsers
 
 
@@ -50,6 +50,28 @@ def graphics_checkpoint(mode):
 
 
 class PeerBootTest(unittest.TestCase):
+    def test_fresh_range_requires_the_complete_upper_table_and_no_authority(self):
+        command, base, sweep = scanout_checkpoint('peer-fresh-range', 880000)
+        sweep = sweep.replace('end=46400 entries=65536 maps=128 retired=128',
+                              'end=840000 entries=1048576 maps=2048 retired=2048')
+        pre = (base + sweep +
+               'intel-peer-display-bars: v=1 inventories=3 mmio=0xc0000000 aperture=0xb0000000 authority=none\n'
+               'intel-peer-fresh-range: v=1 first=1047040 matches=1484 fallback=0x8c001001 returned=1 authority=none\n')
+        terminal = pre + 'laptop-capture: completed=yes\n'
+        parse_recipe, parse_result, parse_checkpoint = trial_parsers(FRESH_RANGE_PROFILE)
+        self.assertEqual(parse_recipe(command)['volume'], '37d8c5d0')
+        self.assertTrue(parse_checkpoint(pre, terminal, native=True))
+        self.assertFalse(parse_result(terminal)['native_complete'])
+        for old, new in (('entries=1048576', 'entries=65536'), ('retired=2048', 'retired=2047'),
+                         ('first=1047040', 'first=65536'), ('matches=1484', 'matches=1483'),
+                         ('fallback=0x8c001001', 'fallback=0x0'), ('returned=1', 'returned=0'),
+                         ('returned=1 authority=none', 'returned=1 authority=write'),
+                         ('ggtt_writes=0', 'ggtt_writes=1')):
+            with self.subTest(field=old), self.assertRaises(ValueError):
+                parse_result(terminal.replace(old, new))
+        with self.assertRaises(ValueError):
+            parse_checkpoint(pre, terminal.replace('fallback=0x8c001001', 'fallback=0x8c002001'), native=True)
+
     def test_io_decode_trial_requires_io_disabled_during_the_graphics_drain(self):
         command, base, scope, drain = graphics_checkpoint('peer-io-decode')
         drain = drain.replace('held=0x00900003', 'held=0x00900002')

@@ -57,17 +57,14 @@ bool intel_bdw_ggtt_plan_gpu_entry(const struct scanout_transfer_manifest *m,
            plan_entry(m, index, physical, (uint64_t)address_pages * 4096, out);
 }
 
-bool intel_bdw_ggtt_aperture_clear(uint64_t aperture_bytes, uint64_t physical, uint32_t pages,
-                                  void *ctx, bool (*held)(void *),
-                                  bool (*read)(void *, uint32_t, uint64_t *))
+static bool ggtt_clear(uint32_t slots, uint64_t physical, uint32_t pages, void *ctx,
+                       bool (*held)(void *), bool (*read)(void *, uint32_t, uint64_t *))
 {
-    if (!aperture_bytes || aperture_bytes > SCANOUT_SPACE_PAGES * 4096ull ||
-        aperture_bytes % 4096 || !physical || physical % 4096 ||
+    if (!slots || !physical || physical % 4096 ||
         physical >= 0x100000000ull || !pages ||
         (uint64_t)pages * 4096 > 0x100000000ull - physical || !held || !read)
         return false;
 
-    const uint32_t slots = aperture_bytes / 4096;
     const uint64_t end = physical + (uint64_t)pages * 4096;
     for (uint32_t index = 0; index < slots; ++index) {
         if (!(index % (4096 / sizeof(uint64_t))) && !held(ctx)) return false;
@@ -79,6 +76,21 @@ bool intel_bdw_ggtt_aperture_clear(uint64_t aperture_bytes, uint64_t physical, u
         if ((pte & 1) && target >= physical && target < end) return false;
     }
     return held(ctx);
+}
+
+bool intel_bdw_ggtt_aperture_clear(uint64_t aperture_bytes, uint64_t physical, uint32_t pages,
+                                  void *ctx, bool (*held)(void *),
+                                  bool (*read)(void *, uint32_t, uint64_t *))
+{
+    return aperture_bytes <= SCANOUT_SPACE_PAGES * 4096ull && !(aperture_bytes % 4096) &&
+           ggtt_clear(aperture_bytes / 4096, physical, pages, ctx, held, read);
+}
+
+bool intel_bdw_ggtt_table_clear(uint64_t ggtt_bytes, uint64_t physical, uint32_t pages,
+                               void *ctx, bool (*held)(void *),
+                               bool (*read)(void *, uint32_t, uint64_t *))
+{
+    return ggtt_bytes == 0x800000 && ggtt_clear(ggtt_bytes / sizeof(uint64_t), physical, pages, ctx, held, read);
 }
 
 bool intel_bdw_ggtt_page_plan(const struct scanout_transfer_manifest *m,

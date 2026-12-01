@@ -129,6 +129,8 @@ for phase in ("pte-store-", "pte-store-restore-", "unblock-"):
         for bank in range(4):
             MODES.extend((f"{phase}l3-narrow-{slice_id}-{bank}", f"{phase}l3-missing-{slice_id}-{bank}"))
 MODES.append("unblock-engine-reset-reason")
+OWNED_PAGE_MODES += ("ggtt-table-survey",)
+MODES.append("ggtt-table-survey")
 
 class TransferTests(unittest.TestCase):
     def test_actual_core(self):
