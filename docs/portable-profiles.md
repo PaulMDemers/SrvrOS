@@ -49,6 +49,33 @@ transfer and session proofs below retain their historical source attribution.
 | Completed import | Finish the current session and select the profile at next desktop start | Existing chooser supplies ready/recoverable/blocked status |
 | Failure or interruption | Correct inputs, choose a fresh export filename, or resume eligible import recovery | Preserve partial output, existing profiles and ambiguous state |
 
+## Import into a signed-in console account
+
+On an installation prepared for [local console sign-in](disk-installation.md#install-with-console-sign-in),
+sign in to the destination account. Put the v2 bundle at a path that account
+can read. Review the bundle and use the SHA-256 shown in the review to confirm
+the import.
+
+```text
+profile preview BUNDLE
+profile import BUNDLE SHA256
+```
+
+Import uses a fresh `portable-profile` directory inside the account's private
+home. The account supplies the local UID and GID. The bundle supplies the
+profile identity, portable preferences and selected document bytes.
+
+After interruption, `profile check-recovery` inspects the signed-in account's
+pending transfer. Keep the original bundle at the reviewed path and run
+`profile recover` to resume it. The account's existing files remain available
+during the transfer.
+
+[Offline export](disk-installation.md#recoverable-offline-export-publication)
+selects a catalogued profile with a home directly under `/fat/home`. Its v2
+bundles can be the source for this console import. The nested account-owned
+slot has its own recovery path. Authenticated desktop launch and graphical
+Profiles integration are tracked in [SrvrOS #550](https://github.com/PaulMDemers/SrvrOS/pull/550).
+
 ## Initial host fixture milestone — historical record
 
 The following scope and checkpoint describe the initial host-only milestone,

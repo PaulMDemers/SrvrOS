@@ -1,5 +1,21 @@
 # Apple Silicon macOS build host
 
+## Account-owned console profile migration
+
+The `device/apple-silicon/account-owned-console-migration` branch starts from
+main `77893321a`. It extracts the console import and recovery from draft
+[SrvrOS #550](https://github.com/PaulMDemers/SrvrOS/pull/550). The checked
+filesystem operations and the console profile command are in SrvrOS. The
+published Ports, Apps, and UI pins come from the base.
+
+Build the standard image and the `build/userspace/test_local_signin_session.elf`
+diagnostic. Run `tools/local_signin_smoke.py --account-profile-only` with the
+local x86_64 OVMF templates. The fixture uses one disposable installed disk
+and two accounts to verify reviewed input, interrupted copy, recovery,
+ownership and exact bytes after reboot. The [console profile guide](../portable-profiles.md#import-into-a-signed-in-console-account)
+describes the operator workflow. The production desktop supervisor and
+graphical Profiles app remain tracked in #550.
+
 ## Installed console authentication
 
 `device/apple-silicon/installed-console-auth` qualified clean source
