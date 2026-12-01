@@ -1221,10 +1221,16 @@ void kmain(void) {
                 bool checkpoint=started && workspace_log_pause();
                 if(checkpoint)console_write("intel-wake: preflight checkpoint saved\n");
                 else console_write("intel-wake: checkpoint failed; wake refused\n");
-                bool park_upper=cmdline_has_token(cmdline,"srvros.intel-park=rc6-ggtt-v1");
-                if (park_upper && checkpoint)
+                enum intel_gt_park_mode park_mode=INTEL_GT_PARK_DEFAULT;
+                if (cmdline_has_token(cmdline,"srvros.intel-park=rc6-drain-v1"))
+                    park_mode=INTEL_GT_PARK_DRAIN;
+                else if (cmdline_has_token(cmdline,"srvros.intel-park=rc6-ggtt-v1"))
+                    park_mode=INTEL_GT_PARK_UPPER;
+                if (park_mode==INTEL_GT_PARK_DRAIN && checkpoint)
+                    console_write("intel-wake: checking the graphics-remapper drain inside software RC6 park. Original panel stays active. No input or GGTT writes.\n");
+                else if (park_mode==INTEL_GT_PARK_UPPER && checkpoint)
                     console_write("intel-wake: sampling an upper GGTT entry during bounded software park with the original panel active. No GGTT writes.\n");
-                bool wake_ok=checkpoint && intel_gt_wake_probe_report(park_upper);sampled=sampled && wake_ok;
+                bool wake_ok=checkpoint && intel_gt_wake_probe_report(park_mode);sampled=sampled && wake_ok;
             }
             if(cmdline_has_token(cmdline,"srvros.intel-hda=read-only")) {
                 console_write("intel-hda: saving preflight checkpoint; automatic read-only census, no input needed. Photograph any halt.\n");

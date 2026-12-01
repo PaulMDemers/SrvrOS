@@ -54,7 +54,7 @@ static struct {
     bool active, sampled, returned, reopened, upper_mapped, upper_retired;
 } air_park;
 
-static bool park_upper_trial;
+static bool park_upper_trial, park_drain_trial;
 
 static bool park_rc1e_trial(void)
 {
@@ -379,6 +379,8 @@ static bool park_cold_guard(void)
     return park_always_on_raw(&request,&ack) && !(request & 0xffffu) && !ack;
 }
 
+#include "intel_gt_park_drain.inc"
+
 static bool park_cold_point(void)
 {
     if (air_park.cold_attempts >= 2) return false;
@@ -444,7 +446,8 @@ static bool park_wait_offset(uint64_t offset, uint64_t previous)
 static bool park_observe_cold(void *unused)
 {
     (void)unused;
-    return park_cold_point() && park_wait_offset(PARK_COLD_END_US,air_park.cold[0].end_us) &&
+    return park_cold_point() && (!park_drain_trial || park_drain_cold()) &&
+           park_wait_offset(PARK_COLD_END_US,air_park.cold[0].end_us) &&
            park_cold_point();
 }
 
@@ -650,7 +653,8 @@ static bool park_start(struct wake_adapter *a, struct intel_gt_access *g)
     if (air_park.original[0] != PARK_AUTO || air_park.original[1] != PARK_RC6 ||
         gt_flush.raw[0][13] != PARK_AUTO || gt_flush.raw[0][14] != PARK_RC6 ||
         !park_alias(true) || (park_upper_trial && (!park_pci_inhibited(a) ||
-        !park_panel_bound() || !park_upper_alias(true)))) return false;
+        !park_panel_bound() || !park_upper_alias(true))) ||
+        (park_drain_trial && !park_drain_prepare())) return false;
     struct bdw_traffic_sample sample = {.read=park_read,.l3_after_engines=park_rc1e_trial()};
     bool drained = false;
     if (!park_sample(&sample,PARK_OPEN,&drained) || !park_owner(a,g) || !park_vcs1_apply()) return false;
@@ -734,7 +738,8 @@ static bool park_restore(struct wake_adapter *a, struct intel_gt_access *g)
             if (air_park.cpd_after != air_park.cpd_before) air_park.sampled = false;
         }
     }
-    if (!park_vcs1_restore() || (park_upper_trial && (!park_pci_inhibited(a) ||
+    if (!park_vcs1_restore() || (park_drain_trial && !park_drain_retire()) ||
+        (park_upper_trial && (!park_pci_inhibited(a) ||
         !park_panel_bound() || !park_upper_alias(false))) ||
         (air_park.mapped && !park_alias(false))) return false;
     if (!park_owner(a,g)) return false;
@@ -751,6 +756,7 @@ static bool park_before_prepare(struct wake_adapter *a, struct intel_gt_access *
     if (!park_restore(a,g) || air_park.active || !air_park.returned ||
         air_park.attempts != air_park.returns || air_park.mapped != air_park.unmapped ||
         air_park.upper_mapped != air_park.upper_retired ||
+        park_drain.mapped != park_drain.retired ||
         (air_park.attempts && !air_park.reopened)) {
         a->uncertain = true;
         return false;
@@ -762,6 +768,7 @@ static bool park_before_prepare(struct wake_adapter *a, struct intel_gt_access *
 
 static void park_report(void)
 {
+    if (park_drain_trial) park_drain_report();
     if (park_upper_trial) {
         console_printf("intel-park-upper: v=1 mapped=%u retired=%u expected=%x samples=%u\n",
             (uint64_t)air_park.upper_mapped, (uint64_t)air_park.upper_retired, backing.pte[0],
@@ -825,7 +832,7 @@ static void park_report(void)
                 (uint64_t)f->pipe_frame[0],(uint64_t)f->pipe_frame[1]);
     }
     console_printf("intel-park: v=%u poll_origin_us=%u returned_us=%u prepare_us=%u smi_checks=%u smi_last=%u panel_checks=%u plane=%x surface=%x live=%x attempts=%u returns=%u opened=%u unmapped=%u sampled=%u held=%u reopened=%u returned=%u ctl=%x target=%x set_ctl=%x set_target=%x final_ctl=%x final_target=%x restore_ctl=%x restore_target=%x\n",
-        (uint64_t)(park_upper_trial ? 13 : park_rc1e_trial() ? 12 : park_edge_trial() ? 9 :
+        (uint64_t)(park_drain_trial ? 14 : park_upper_trial ? 13 : park_rc1e_trial() ? 12 : park_edge_trial() ? 9 :
             park_vcs1_trial() ? 8 : park_cold_trial() ? 7 : 3),
         air_park.poll_origin_us,air_park.returned_us,air_park.prepare_us,(uint64_t)air_park.smi_checks,(uint64_t)air_park.smi_last,
         (uint64_t)air_park.panel_checks,(uint64_t)air_park.plane,(uint64_t)air_park.surface,(uint64_t)air_park.live,

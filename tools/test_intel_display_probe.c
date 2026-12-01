@@ -1323,9 +1323,9 @@ good=good || !strncmp(engine_mode,"ownership-reenter:",18);
 good=intel_display_test_bootstrap_expected();
 #endif
 #ifdef SRVROS_INTEL_GT_FLUSH
-assert(intel_gt_wake_probe_report(intel_display_test_park_upper_enabled())==good);
+assert(intel_gt_wake_probe_report(intel_display_test_park_mode())==good);
 #else
-assert(intel_gt_wake_probe_report(false)==good);
+assert(intel_gt_wake_probe_report(INTEL_GT_PARK_DEFAULT)==good);
 #endif
 assert(!wake_irq);
 #ifdef SRVROS_INTEL_STARTUP_BUFFERS
@@ -1357,7 +1357,7 @@ if(good){
 #endif
  assert( !wake_ack && (wake_request&0xffff)==0 && display_access_allowed());}}
 #else
- if(wake_mode){assert(!intel_gt_wake_probe_report(false) && !wake_writes && display_access_allowed());}
+ if(wake_mode){assert(!intel_gt_wake_probe_report(INTEL_GT_PARK_DEFAULT) && !wake_writes && display_access_allowed());}
 #endif
  unsigned calls=mmio_reads;intel_display_backing_probe_boot(&frame);assert(calls==mmio_reads);return 0;}
     if(reporting)return 0;

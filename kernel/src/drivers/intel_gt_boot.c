@@ -78,7 +78,8 @@ static bool recipe(const char *p,unsigned mode) {
   if(mode==21 && equal(start,n,"srvros.intel-engines=read-only"))bit=12;
   if(mode==21 && equal(start,n,"srvros.intel-hda-bcs=joint-owner-v1"))bit=15;
 #ifdef SRVROS_INTEL_GT_FLUSH
-  if(bootstrap && equal(start,n,"srvros.intel-park=rc6-ggtt-v1"))bit=15;
+  if(bootstrap && (equal(start,n,"srvros.intel-park=rc6-ggtt-v1") ||
+                   equal(start,n,"srvros.intel-park=rc6-drain-v1")))bit=15;
 #endif
   if(bit==23 || (seen&(1u<<bit)))return false;
   seen|=1u<<bit;

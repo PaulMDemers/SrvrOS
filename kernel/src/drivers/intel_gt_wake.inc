@@ -636,12 +636,13 @@ static bool wake_fw_quiet(const struct intel_fw_result *r) {
 #endif
 static bool wake_terminal_retained;
 bool intel_gt_wake_retained(void) {return wake_terminal_retained;}
-bool intel_gt_wake_probe_report(bool park_upper) {
+bool intel_gt_wake_probe_report(enum intel_gt_park_mode park_mode) {
     static bool once;if(once)return false;once=true;
 #ifdef SRVROS_INTEL_GT_FLUSH
-    park_upper_trial = park_upper;
+    park_upper_trial = park_mode != INTEL_GT_PARK_DEFAULT;
+    park_drain_trial = park_mode == INTEL_GT_PARK_DRAIN;
 #else
-    if (park_upper) return false;
+    if (park_mode != INTEL_GT_PARK_DEFAULT) return false;
 #endif
 #ifdef SRVROS_INTEL_WAKE_TRIAL
     struct intel_gt_boot_facts f={.compiled=true};

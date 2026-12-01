@@ -794,6 +794,39 @@ class FlushAcknowledgements(unittest.TestCase):
                 if mode == 'retire':
                     self.assertEqual(proof['reset']['reset_writes'], 0)
 
+    def test_graphics_remapper_drain_stays_inside_the_cold_samples(self):
+        text = observe('park-cold-vcs1-upper-drain', 1)
+        result = bootstrap_result(text)['flush']['park']
+        receipt = result['dma']['summary']
+        first, second = result['cold']['samples']
+        self.assertTrue(result['complete'] and result['dma']['bracketed'])
+        self.assertFalse(result['hardware_ownership'] or result['fresh_engine_mask'] or result['fresh_l3'])
+        self.assertLessEqual(first['end'], receipt['begin'])
+        self.assertLessEqual(receipt['end'], second['begin'])
+        self.assertEqual((receipt['writes'], receipt['final']), (1, 0x1203000000000000))
+        self.assertEqual(receipt['control0'], receipt['control1'])
+        full = (text + '\nlaptop-capture: boot options=test\nlaptop-capture: completed=yes\n').encode()
+        compact = b''.join(row for row in full.splitlines(keepends=True) if row.startswith(TIMING_PREFIXES))
+        verify_timing_file(compact, full)
+        row = next(row for row in compact.splitlines(keepends=True) if row.startswith(b'intel-park-dma: '))
+        with self.assertRaises(ValueError):
+            verify_timing_file(compact.replace(row, b''), full)
+        for forged in ('final=0x0200000000000000', f"end={second['begin'] + 1}", 'writes=0'):
+            key = forged.split('=')[0]
+            altered = re.sub(rf'\b{key}=\S+', forged, row.decode())
+            with self.subTest(forged=forged), self.assertRaises(ValueError):
+                bootstrap_result(text.replace(row.decode(), altered))
+        for mode in ('cap', 'ack', 'late'):
+            with self.subTest(mode=mode):
+                fault = bootstrap_result(observe('park-cold-vcs1-upper-drain-' + mode, 1))
+                park = fault['flush']['park']
+                dma = park['dma']['summary']
+                self.assertFalse(park['dma']['bracketed'])
+                self.assertEqual(dma['writes'], int(mode != 'cap'))
+                self.assertEqual(dma['retired'], int(mode == 'cap'))
+                if mode != 'cap':
+                    self.assertEqual(fault['reset']['reset_writes'], 0)
+
     def test_immediate_forcewake_packet_cannot_grant_traffic_ownership(self):
         text = observe('park-cold-vcs1-edge')
         park = bootstrap_result(text)['flush']['park']
@@ -1552,6 +1585,23 @@ class FlushAcknowledgements(unittest.TestCase):
                 trial_parsers("intel-gt-aux-v58")[0](cmdline)
         with self.assertRaises(ValueError):
             boot.stage(laptop_probe_volume="12345678", intel_gt_flush=True, intel_gt_aux=True)
+        from workflow.runner import GT_PARK_DRAIN, GT_PARK_UPPER
+        for mode, profile, other in (('rc6-ggtt', GT_PARK_UPPER, GT_PARK_DRAIN),
+                                     ('rc6-drain', GT_PARK_DRAIN, GT_PARK_UPPER)):
+            cfg = f'ram-usb-v1-intel-gt-bootstrap-flush-{mode}-laptop-probe-12345678-auto-return'
+            self.assertIsNotNone(boot.LAPTOP_PROBE_RE.fullmatch(cfg))
+            release = 'd' * 16
+            recipe = next(line.split('cmdline:', 1)[1].strip()
+                          for line in boot.limine_config(release, cfg).splitlines() if 'cmdline:' in line)
+            self.assertEqual(trial_parsers(profile)[0](recipe), dict(release=release, volume='12345678'))
+            with self.assertRaises(ValueError):
+                trial_parsers(other)[0](recipe)
+            for binary, expected in (('flush', 0), ('aux', 1)):
+                self.assertEqual(subprocess.run(
+                    [TESTS / f'intel-gt-{binary}-boot', 'gt-bootstrap', recipe], timeout=5).returncode, expected)
+            duplicate = recipe + f' srvros.intel-park={mode}-v1'
+            self.assertNotEqual(subprocess.run(
+                [TESTS / 'intel-gt-flush-boot', 'gt-bootstrap', duplicate], timeout=5).returncode, 0)
 
     def test_fatal_sanitizers(self):
         cc, flags, sources = recipe(TARGET)

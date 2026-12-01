@@ -541,16 +541,20 @@ The reviewed replay used the existing 96 KiB full-GT limit while
 keeping the frozen source, raw files and receipt checks intact.
 Full-GT profiles now share the same media-read limit.
 
-The next checkpoint starts at `286235886` on main `949da67a6`.
+The next checkpoint starts at `1ce1143e0` on main `949da67a6`.
+Air6,1 `dfdfd2da4` and Pro11,2 `ce752ca97` have separate active scopes.
 Run the already qualified disabled-state graphics-remapper drain
 between the two upper GGTT samples in the guarded software RC6
 interval. Prepare the remapper alias while awake, then verify the
-locked idle policy, original Pipe A pin, clear forcewake and PCI
-bus-master inhibition across the drain. Keep the 10 ms park
-deadline, restore the policy and retire both aliases. This
-will check for a same-boot memory-side acknowledgement while the
-GPU is measurably parked. The native writer still requires separate
-cache completion and continuing requester exclusion.
+locked idle policy on the awake sides. Verify the original Pipe A
+pin, clear forcewake, sampled RC6 state and PCI bus-master inhibition
+throughout the remapper accesses. Keep the 10 ms park deadline,
+restore the policy and retire both aliases. The
+`intel-gt-park-drain-v1` recipe reports the new remapper request
+and readback in the USB timing file. This tests a same-boot
+memory-side acknowledgement while the GPU is measurably parked.
+The native writer still requires separate cache completion and
+continuing requester exclusion.
 
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope

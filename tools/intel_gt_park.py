@@ -16,14 +16,16 @@ TIMING_FILE = 'park-timing.log'
 TIMING_PREFIXES = (b'laptop-capture: boot options=', b'intel-park-forcewake: ', b'intel-park: ',
                    b'intel-park-rc6: ', b'laptop-capture: completed=', b'intel-park-rc6-clock: ',
                    b'intel-park-rewake: ', b'intel-park-guard: ', b'intel-park-vcs1: ', b'intel-park-edge: ',
-                   b'intel-park-rc1e: ', b'intel-park-upper: ', b'intel-park-upper-sample: ')
+                   b'intel-park-rc1e: ', b'intel-park-upper: ', b'intel-park-upper-sample: ',
+                   b'intel-park-dma: ')
 
 
 def verify_timing_file(timing, exit_log):
     rows = [row for row in exit_log.splitlines(keepends=True) if row.startswith(TIMING_PREFIXES)]
     counts = [sum(row.startswith(prefix) for row in rows) for prefix in TIMING_PREFIXES]
     edge = any(row.startswith(b'intel-park: v=9 ') for row in rows)
-    upper = any(row.startswith(b'intel-park: v=13 ') for row in rows)
+    drain = any(row.startswith(b'intel-park: v=14 ') for row in rows)
+    upper = drain or any(row.startswith(b'intel-park: v=13 ') for row in rows)
     rc1e_prefixes = tuple(prefix.encode() for prefix in RC1E_VERSIONS)
     rc1e = any(row.startswith(rc1e_prefixes) for row in rows)
     vcs1 = upper or edge or any(row.startswith(b'intel-park: v=8 ') for row in rows)
@@ -32,7 +34,7 @@ def verify_timing_file(timing, exit_log):
     if (not all(counts[i] == 1 for i in (0, 1, 2, 4)) or counts[3] > 2 or
             counts[5] > (2 if detailed else 0) or counts[6] != int(detailed) or counts[7] != int(scoped) or
             counts[8] != int(vcs1) or counts[9] != int(edge) or counts[10] != int(rc1e) or
-            counts[11] != int(upper) or counts[12] != (counts[3] if upper else 0) or
+            counts[11] != int(upper) or counts[12] != (counts[3] if upper else 0) or counts[13] != int(drain) or
             not 0 < len(timing) <= (3072 if upper else 2304 if edge else 2048) or timing != b''.join(rows)):
         raise ValueError('Park timing file differs from full exit report')
 
@@ -65,6 +67,42 @@ def upper_result(lines, cold, summary, backing_guard):
     return dict(summary=record, points=points, complete=complete,
                 all_samples_rc6=complete and all(
                     (p['core_after'] & 7) == (q['core'] & 7) == 3 for p, q in zip(points, cold['samples'])))
+
+
+def park_dma_result(lines, summary, cold, upper):
+    rows = [line for line in lines if line.startswith('intel-park-dma: ')]
+    require(len(rows) == 1)
+    record = fields(rows[0], 'intel-park-dma:', (
+        'v', 'mapped', 'retired', 'complete', 'reason', 'uncertain', 'begin', 'end', 'reads', 'guards',
+        'polls', 'attempts', 'writes', 'initial', 'final', 'control0', 'control1',
+    ), ('initial', 'final', 'control0', 'control1'))
+    require(0 <= record['retired'] <= record['mapped'] <= 1 and 0 <= record['complete'] <= 1 and
+            0 <= record['writes'] <= record['attempts'] <= 1 and 0 <= record['uncertain'] <= 1 and
+            0 <= record['polls'] <= 256 and
+            (not summary['returned'] or record['mapped'] == record['retired']) and
+            (not record['mapped'] or record['control0'] == 0xc5280000) and
+            (not record['retired'] or not record['uncertain'] and
+             (record['complete'] or not record['writes'])))
+    samples = cold['samples']
+    if record['begin']:
+        require(samples and record['mapped'] and
+                samples[0]['end'] <= record['begin'] < summary['poll_origin_us'] + 10000)
+    if record['complete']:
+        polls = record['polls']
+        require(record['mapped'] and record['begin'] < record['end'] <= summary['poll_origin_us'] + 10000 and
+                not record['reason'] and not record['uncertain'] and
+                record['writes'] == record['attempts'] == 1 and polls and
+                record['reads'] == 43 + 7 * polls and record['guards'] == 45 + 8 * polls and
+                record['initial'] in (0x0200000000000000, 0x1203000000000000) and
+                record['final'] == 0x1203000000000000)
+        if len(samples) == 2:
+            require(record['end'] <= samples[1]['begin'])
+    else:
+        require(not record['end'])
+    restored = bool(record['complete'] and record['retired'] and record['control1'] == record['control0'])
+    require(not summary['sampled'] or record['complete'] and (restored or not summary['returned']))
+    return dict(summary=record, restored=restored,
+                bracketed=bool(restored and upper['all_samples_rc6'] and cold['residency_delta_mod32']))
 
 
 def arbiter(words, opened, strict_reset=False):
@@ -241,7 +279,8 @@ def park_result(text, cold, change, timing, wake_complete, flush, backing_guard)
     ordered_l3 = headers[0].startswith(RC1E_VERSIONS[2])
     strict_reset = headers[0].startswith(RC1E_VERSIONS[1:])
     rc1e_trial = headers[0].startswith(RC1E_VERSIONS)
-    upper_trial = headers[0].startswith('intel-park: v=13 ')
+    dma_trial = headers[0].startswith('intel-park: v=14 ')
+    upper_trial = dma_trial or headers[0].startswith('intel-park: v=13 ')
     edge_trial = headers[0].startswith('intel-park: v=9 ')
     vcs1_trial = upper_trial or edge_trial or headers[0].startswith('intel-park: v=8 ')
     scoped = vcs1_trial or headers[0].startswith('intel-park: v=7 ')
@@ -254,7 +293,7 @@ def park_result(text, cold, change, timing, wake_complete, flush, backing_guard)
     stamps = ('returned_us', 'prepare_us', 'smi_checks', 'smi_last', 'panel_checks') if pre_reset else ()
     if spaced:
         stamps = ('poll_origin_us', *stamps)
-    version = 13 if upper_trial else 12 if ordered_l3 else 11 if strict_reset else 10 if rc1e_trial else 9 if edge_trial else 8 if vcs1_trial else 7 if scoped else 6 if detailed else 5 if timed else 4 if cold_trial else 3 if spaced else 2 if pre_reset else 1
+    version = 14 if dma_trial else 13 if upper_trial else 12 if ordered_l3 else 11 if strict_reset else 10 if rc1e_trial else 9 if edge_trial else 8 if vcs1_trial else 7 if scoped else 6 if detailed else 5 if timed else 4 if cold_trial else 3 if spaced else 2 if pre_reset else 1
     h = fields(headers[0], 'intel-park:', ('v', *stamps, *panel, *counts, *regs), (*regs, *panel), versions=(version,))
     require(h['returns'] <= h['attempts'] <= 2 and h['unmapped'] <= h['opened'] <= 1 and
             max(h['sampled'], h['reopened'], h['returned']) <= 1 and h['held'] <= 2)
@@ -327,6 +366,10 @@ def park_result(text, cold, change, timing, wake_complete, flush, backing_guard)
         result['upper'] = upper_result(lines, result['cold'], h, backing_guard)
     else:
         require(not any(line.startswith(('intel-park-upper: ', 'intel-park-upper-sample: ')) for line in lines))
+    if dma_trial:
+        result['dma'] = park_dma_result(lines, h, result['cold'], result['upper'])
+    else:
+        require(not any(line.startswith('intel-park-dma: ') for line in lines))
     edges = [line for line in lines if line.startswith('intel-park-edge: ')]
     require(len(edges) == int(edge_trial))
     if edge_trial:

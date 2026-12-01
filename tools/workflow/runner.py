@@ -58,8 +58,10 @@ STOLEN_WIRES = {
 STOLEN_PREINIT = set(STOLEN_WIRES) - {'intel-stolen-v47', 'intel-stolen-v48', 'intel-stolen-v49', 'intel-stolen-v50'}
 STOLEN_PROGRESS = set(STOLEN_WIRES) - {'intel-stolen-v47'}
 GT_PARK_UPPER = 'intel-gt-park-upper-v1'
-GT_FLUSH_PROFILES = ('intel-gt-flush-v59', GT_PARK_UPPER)
-GT_DISPLAY_WIRES = {'intel-gt-range-v56': 9, 'intel-gt-primary-v57': 10, 'intel-gt-aux-v58': 11, 'intel-gt-flush-v59': 12, GT_PARK_UPPER: 12}
+GT_PARK_DRAIN = 'intel-gt-park-drain-v1'
+GT_PARK_PROFILES = {GT_PARK_UPPER: (13, 'rc6-ggtt'), GT_PARK_DRAIN: (14, 'rc6-drain')}
+GT_FLUSH_PROFILES = ('intel-gt-flush-v59', *GT_PARK_PROFILES)
+GT_DISPLAY_WIRES = {'intel-gt-range-v56': 9, 'intel-gt-primary-v57': 10, 'intel-gt-aux-v58': 11, 'intel-gt-flush-v59': 12, **dict.fromkeys(GT_PARK_PROFILES, 12)}
 from intel_edp_baseline import PROFILE as EDP_BASELINE, CYCLE_PROFILE as EDP_CYCLE
 from intel_edp_baseline import DARK_WELL_PROFILE as EDP_DARK_WELL, FLR_PREFLIGHT_PROFILE as EDP_FLR
 from intel_edp_baseline import PCI_HOLD_PROFILE as EDP_PCI_HOLD
@@ -86,7 +88,7 @@ from workflow.prepare_gam import PROFILE as PREPARE_GAM
 PROFILES = {PREPARE_GAM:'--intel-engine-prepare', SUBMISSION_GUARD:'--intel-submission-guard', FIRMWARE_IMPORT:'--intel-firmware-import', PRIVATE_RANGE:'--intel-private-range', SCANOUT_APERTURE:'--intel-scanout-range', EDP_BASELINE:'--intel-edp-baseline', EDP_CYCLE:'--intel-edp-cycle', EDP_FLR:'--intel-edp-flr-preflight',
             EDP_DARK_WELL:'--intel-edp-dark-well', EDP_PCI_HOLD:'--intel-edp-pci-hold', EDP_DARK_PWM:'--intel-edp-dark-pwm', EDP_DARK_PPS:'--intel-edp-dark-pps','intel-gt-flush-v59':'--intel-gt-flush','intel-gt-aux-v58':'--intel-gt-aux','intel-gt-primary-v57':'--intel-gt-primary','intel-gt-range-v56':'--intel-gt-range','intel-stolen-v55':'--intel-stolen-capture','intel-stolen-v54':'--intel-stolen-capture','intel-stolen-v53':'--intel-stolen-capture','intel-stolen-v52':'--intel-stolen-capture','intel-stolen-v51':'--intel-stolen-capture','intel-stolen-v50':'--intel-stolen-capture','intel-stolen-v49':'--intel-stolen-capture','intel-stolen-v48':'--intel-stolen-capture','intel-stolen-v47':'--intel-stolen-capture','intel-bcs-context-v46':'--intel-bcs-context','intel-gt-arena-v45':'--intel-gt-arena','intel-gt-memory-v44':'--intel-gt-memory','intel-gt-practical-v43':'--intel-gt-bootstrap-practical','intel-gt-seconds-v42':'--intel-gt-bootstrap-seconds','intel-gt-bootstrap-v41':'--intel-gt-bootstrap','intel-gt-bootstrap-v40':'--intel-gt-bootstrap','intel-gt-bootstrap-v39':'--intel-gt-bootstrap','intel-source-audit-v35': '--intel-source-audit', 'intel-vtd-drain-v36': '--intel-vtd-drain', 'intel-ggtt-invalidate-v36':'--intel-ggtt-invalidate','intel-command-memory-v37':'--intel-command-memory','intel-command-ownership-v38':'--intel-command-ownership'}
 VTD_FIXTURE = 'build/device-fixtures/macbookair7-2-dmar.bin'
-PROFILES[GT_PARK_UPPER] = '--intel-gt-flush=rc6-ggtt'
+PROFILES.update({name: '--intel-gt-flush=' + mode for name, (_, mode) in GT_PARK_PROFILES.items()})
 PROFILES[EDP_SPAN_HANDOFF] = '--intel-edp-span-handoff'
 PROFILES[EDP_SPAN_DRAIN] = '--intel-edp-span-handoff=drain'
 PROFILES[EDP_ALIAS_FLIP] = '--intel-edp-span-handoff=flip'
@@ -143,7 +145,7 @@ def trial_parsers(name):
     if name in GT_DISPLAY_WIRES:
         wire=GT_DISPLAY_WIRES[name]
         from intel_gt_bootstrap import bootstrap_recipe,verify_bootstrap_checkpoint
-        return lambda cmd:bootstrap_recipe(cmd,practical=True,memory=True,range_check=True,primary=wire>=10,aux=wire>=11,flush=wire==12,park_upper=name==GT_PARK_UPPER),lambda text:exact_bootstrap(text,wire),verify_bootstrap_checkpoint
+        return lambda cmd:bootstrap_recipe(cmd,practical=True,memory=True,range_check=True,primary=wire>=10,aux=wire>=11,flush=wire==12,park_mode=GT_PARK_PROFILES.get(name, (0, ''))[1]),lambda text:exact_bootstrap(text,wire),verify_bootstrap_checkpoint
     if name=='intel-bcs-context-v46':
         from intel_gt_bootstrap import bootstrap_recipe,verify_bootstrap_checkpoint
         return lambda cmd:bootstrap_recipe(cmd,practical=True,memory=True,arena=True,context=True),lambda text:exact_bootstrap(text,8),verify_bootstrap_checkpoint
@@ -434,8 +436,10 @@ class Runner:
         if trial_profile in GT_FLUSH_PROFILES:
             from workflow.gt_range import FLUSH_RECEIPTS
             manifest.update(FLUSH_RECEIPTS)
-            if trial_profile == GT_PARK_UPPER:
-                manifest.update(park_upper_version=1)
+            if trial_profile in GT_PARK_PROFILES:
+                manifest['park_upper_version'] = 1
+            if trial_profile == GT_PARK_DRAIN:
+                manifest['park_dma_version'] = 1
         if trial_profile==FIRMWARE_IMPORT:
             manifest.update(owned_page_slot=12291, owned_page_version=4)
         self.frozen(manifest)
@@ -577,8 +581,9 @@ class Runner:
             raise ValueError('Staged alias flip contract differs from frozen manifest')
         if payload.get('peer_dma_boot_version') != manifest.get('peer_dma_boot_version'):
             raise ValueError('Staged pre-driver peer DMA contract differs from frozen manifest')
-        if manifest['profile'] == GT_PARK_UPPER and payload.get('software_park_version') != 13:
-            raise ValueError('Staged upper GGTT park contract differs from frozen manifest')
+        park_contract = GT_PARK_PROFILES.get(manifest['profile'])
+        if park_contract and payload.get('software_park_version') != park_contract[0]:
+            raise ValueError('Staged software park contract differs from frozen manifest')
         recipe = next(line.split('cmdline:', 1)[1].strip() for line in (stage / 'limine.conf').read_text().splitlines() if 'cmdline:' in line)
         recipe_parser, _, _ = trial_parsers(manifest['profile'])
         if recipe_parser(recipe) != dict(release=release, volume=manifest['unit']['volume']):
@@ -614,7 +619,7 @@ class Runner:
                 state['peer_stop_version'] = 1
             if payload.get('gt_arbiter_version') == 1:
                 state['gt_arbiter_version'] = 1
-            if payload.get('software_park_version') in range(1, 14):
+            if payload.get('software_park_version') in range(1, 15):
                 state['software_park_version'] = payload['software_park_version']
             if payload.get('park_timing_file_version') == 1:
                 state['park_timing_file_version'] = 1
@@ -908,6 +913,8 @@ class Runner:
                     raise ValueError('Missing original framebuffer pin evidence for park packets')
                 if manifest.get('park_upper_version'):
                     diagnostic_complete = diagnostic_complete and park.get('upper', {}).get('complete', False)
+                if manifest.get('park_dma_version'):
+                    diagnostic_complete = diagnostic_complete and park.get('dma', {}).get('bracketed', False)
                 diagnostic_complete = (diagnostic_complete and park.get('complete', False) and
                                        park['summary']['v'] == state['software_park_version'])
             if state.get('pipe_writer_version'):

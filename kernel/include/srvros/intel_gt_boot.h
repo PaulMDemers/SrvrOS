@@ -19,7 +19,12 @@ bool intel_gt_boot_blitter_recipe(const char *);
 bool intel_gt_boot_engine_recipe(const char *);
 bool intel_gt_boot_recipe(const char *);
 uint32_t intel_gt_boot_grants(const struct intel_gt_boot_facts *);
-bool intel_gt_wake_probe_report(bool park_upper);
+enum intel_gt_park_mode {
+    INTEL_GT_PARK_DEFAULT,
+    INTEL_GT_PARK_UPPER,
+    INTEL_GT_PARK_DRAIN,
+};
+bool intel_gt_wake_probe_report(enum intel_gt_park_mode park_mode);
 /* Sticky terminal diagnostic state; automatic return must not reset past it. */
 bool intel_gt_wake_retained(void);
 bool intel_gt_boot_hda_shutdown_recipe(const char *);

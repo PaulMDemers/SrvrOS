@@ -49,21 +49,21 @@ def _bootstrap_token(seconds,practical,memory,arena,context,range_check,primary,
     return FLUSH_TOKEN if flush else AUX_TOKEN if aux else PRIMARY_TOKEN if primary else RANGE_TOKEN if range_check else CONTEXT_TOKEN if context else ARENA_TOKEN if arena else MEMORY_TOKEN if memory else PRACTICAL_TOKEN if practical else SECONDS_TOKEN if seconds else TOKEN
 
 
-PARK_UPPER_TOKEN = 'srvros.intel-park=rc6-ggtt-v1'
+PARK_MODES = {mode: f'srvros.intel-park={mode}-v1' for mode in ('rc6-ggtt', 'rc6-drain')}
 
 
-def without_park_upper(cmd):
-    return ' '.join(word for word in cmd.split(' ') if word != PARK_UPPER_TOKEN)
+def without_park_mode(cmd):
+    return ' '.join(word for word in cmd.split(' ') if word not in PARK_MODES.values())
 
 
-def bootstrap_recipe(cmd,*,seconds=False,practical=False,memory=False,arena=False,context=False,range_check=False,primary=False,aux=False,flush=False,park_upper=None):
+def bootstrap_recipe(cmd,*,seconds=False,practical=False,memory=False,arena=False,context=False,range_check=False,primary=False,aux=False,flush=False,park_mode=None):
     token=_bootstrap_token(seconds,practical,memory,arena,context,range_check,primary,aux,flush)
     from intel_ring_entry import entry_recipe
     if not isinstance(cmd,str) or cmd.split().count(token)!=1 or len(cmd)+len(cmd.split())>2048:raise ValueError('Bootstrap exact recipe')
-    upper_count = cmd.split().count(PARK_UPPER_TOKEN)
-    if upper_count > int(flush) or (park_upper is not None and upper_count != int(park_upper)):
-        raise ValueError('Bootstrap upper GGTT park recipe')
-    return entry_recipe(without_park_upper(cmd).replace(token,'srvros.intel-ring=entry-v1'))
+    modes = [mode for word in cmd.split() for mode, value in PARK_MODES.items() if word == value]
+    if len(modes) > int(flush) or (park_mode is not None and modes != ([park_mode] if park_mode else [])):
+        raise ValueError('Bootstrap software park recipe')
+    return entry_recipe(without_park_mode(cmd).replace(token,'srvros.intel-ring=entry-v1'))
 
 
 def historical_view(text,*,seconds=False,practical=False,memory=False,arena=False,context=False,range_check=False,primary=False,aux=False,flush=False):
@@ -89,7 +89,7 @@ def historical_view(text,*,seconds=False,practical=False,memory=False,arena=Fals
         if line.startswith('laptop-capture: boot options='):
             prefix, cmd = line.split('=',1)
             bootstrap_recipe(cmd,seconds=seconds,practical=practical,memory=memory,arena=arena,context=context,range_check=range_check,primary=primary,aux=aux,flush=flush)
-            line=prefix+'='+without_park_upper(cmd).replace(token,'srvros.intel-ring=entry-v1')
+            line=prefix+'='+without_park_mode(cmd).replace(token,'srvros.intel-ring=entry-v1')
         line=line.replace('init: deferred=gt-bootstrap-preinit;','init: deferred=ring-entry-preinit;')
         out.append(line)
     return '\n'.join(out)
@@ -352,7 +352,8 @@ def verify_bootstrap_checkpoint(pre,text,*,native=False):
     from intel_ring_entry import verify_entry_checkpoint
     seconds=any(l.startswith('intel-bootstrap-summary: v=4 ') for l in text.splitlines())
     flush=any(l.startswith('intel-bootstrap-summary: v=12 ') for l in text.splitlines())
-    park_upper=any(l.startswith('intel-park: v=13 ') for l in text.splitlines())
+    park_mode = next((mode for version, mode in ((13, 'rc6-ggtt'), (14, 'rc6-drain'))
+                      if any(l.startswith(f'intel-park: v={version} ') for l in text.splitlines())), '')
     aux=flush or any(l.startswith('intel-bootstrap-summary: v=11 ') for l in text.splitlines())
     primary=aux or any(l.startswith('intel-bootstrap-summary: v=10 ') for l in text.splitlines())
     range_check=primary or any(l.startswith('intel-bootstrap-summary: v=9 ') for l in text.splitlines())
@@ -363,7 +364,7 @@ def verify_bootstrap_checkpoint(pre,text,*,native=False):
     for value in (pre,text):
         boots=re.findall(r'^laptop-capture: boot options=(.*)$',value,re.M)
         if len(boots)!=1:raise ValueError('Bootstrap boot provenance')
-        bootstrap_recipe(boots[0],seconds=seconds,practical=practical,memory=memory,arena=arena,context=context,range_check=range_check,primary=primary,aux=aux,flush=flush,park_upper=park_upper)
+        bootstrap_recipe(boots[0],seconds=seconds,practical=practical,memory=memory,arena=arena,context=context,range_check=range_check,primary=primary,aux=aux,flush=flush,park_mode=park_mode)
         if value.count('init: deferred=gt-bootstrap-preinit;')!=1 or 'init: started pid=' in value:raise ValueError('Bootstrap preinit provenance')
     if any(l.startswith(('intel-bootstrap-','intel-range-','intel-primary-','intel-aux-','intel-flush-','intel-l3-power:','intel-smi-guard:','intel-slot-widi:','intel-widi-','intel-slot-reopened:','intel-slot-queues:','intel-command-slots:','intel-scanout-backing-guard:','intel-boot-page-','intel-driver-range-','intel-boot-surface-','intel-peer-stop:', 'intel-peer-stop-engine:', 'intel-arbiter-done:')) for l in pre.splitlines()):raise ValueError('Bootstrap late prerequisite checkpoint')
     verify_entry_checkpoint(historical_view(pre,seconds=seconds,practical=practical,memory=memory,arena=arena,context=context,range_check=range_check,primary=primary,aux=aux,flush=flush),historical_view(text,seconds=seconds,practical=practical,memory=memory,arena=arena,context=context,range_check=range_check,primary=primary,aux=aux,flush=flush),native=native,seconds=seconds,practical=practical)

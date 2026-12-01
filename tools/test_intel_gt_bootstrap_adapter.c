@@ -4,6 +4,7 @@
 #include <srvros/x86_cache.h>
 #include <srvros/vmm.h>
 #include <srvros/intel_gt_access.h>
+#include <srvros/intel_gt_boot.h>
 static void intel_display_test_bootstrap_boundary(void);
 static bool intel_display_test_bootstrap_cache(struct x86_cache_snapshot *);
 static bool intel_display_test_bootstrap_alias(unsigned,uint64_t,struct vmm_alias_observation *,struct vmm_range_observation *);
@@ -30,12 +31,17 @@ static bool intel_display_test_park_vcs1_trial(void);
 static bool intel_display_test_park_edge_trial(void);
 static bool intel_display_test_park_wake_step(uint32_t);
 static void intel_display_test_park_cold_read(unsigned,uint32_t *,uint32_t *);
-static bool intel_display_test_park_upper_enabled(void);
+static enum intel_gt_park_mode intel_display_test_park_mode(void);
 static bool intel_display_test_park_upper_translation(uint64_t *);
 static bool intel_display_test_park_upper_map(uint64_t);
 static bool intel_display_test_park_upper_alias(struct vmm_alias_observation *);
 static bool intel_display_test_park_upper_unmap(uint64_t *);
 static void intel_display_test_park_upper_read(unsigned,uint32_t *,uint32_t *,uint32_t *,uint32_t *);
+static bool intel_display_test_park_drain_translation(uint64_t *);
+static bool intel_display_test_park_drain_map(uint64_t);
+static bool intel_display_test_park_drain_unmap(uint64_t *);
+static bool intel_display_test_park_drain_read(uint32_t,uint32_t *);
+static enum intel_gt_write intel_display_test_park_drain_write(uint32_t,uint32_t);
 static void intel_display_test_park_census(unsigned);
 static bool test_park_census_drift;
 static unsigned model_engine_ro;
@@ -147,8 +153,57 @@ static unsigned model_park_vcs1_stores;
 static unsigned model_edge_reads;
 static uint32_t park_model[2] = {PARK_AUTO,PARK_RC6};
 static uint64_t model_park_upper_pa;
-static bool intel_display_test_park_upper_enabled(void) {
-    return !strncmp(bootstrap_mode,"park-cold-vcs1-upper",19);
+static uint64_t model_park_drain_pa;
+static unsigned model_park_drain_writes;
+static enum intel_gt_park_mode intel_display_test_park_mode(void) {
+    const char drain[] = "park-cold-vcs1-upper-drain";
+    const char upper[] = "park-cold-vcs1-upper";
+    if (!strncmp(bootstrap_mode, drain, sizeof(drain)-1)) return INTEL_GT_PARK_DRAIN;
+    if (!strncmp(bootstrap_mode, upper, sizeof(upper)-1)) return INTEL_GT_PARK_UPPER;
+    return INTEL_GT_PARK_DEFAULT;
+}
+static bool intel_display_test_park_drain_translation(uint64_t *physical) {
+    if (!model_park_drain_pa) return false;
+    *physical = model_park_drain_pa;
+    return true;
+}
+static bool intel_display_test_park_drain_map(uint64_t physical) {
+    assert(physical == INTEL_VTD_DRAIN_UNIT && !model_park_drain_pa && wake_irq && wake_ack &&
+           gpu_command == 3 && !bcs_stop.writes && !pulses);
+    model_park_drain_pa = physical;
+    return true;
+}
+static bool intel_display_test_park_drain_unmap(uint64_t *physical) {
+    assert(model_park_drain_pa && wake_irq && wake_ack && gpu_command == 3 && !pulses);
+    *physical = model_park_drain_pa;
+    model_park_drain_pa = 0;
+    return true;
+}
+static bool intel_display_test_park_drain_read(uint32_t offset, uint32_t *out) {
+    assert(model_park_drain_pa && !wake_ack && !(wake_request & 0xffffu) && wake_irq &&
+           gpu_command == 3 && air_park.cold_count == 1 && !pulses);
+    switch (offset) {
+        case 0: *out = bf("park-cold-vcs1-upper-drain-cap", 1) ? 0 : 0x10; break;
+        case 8: *out = (uint32_t)INTEL_VTD_DRAIN_CAP; break;
+        case 12: *out = INTEL_VTD_DRAIN_CAP >> 32; break;
+        case 16: *out = (uint32_t)INTEL_VTD_DRAIN_ECAP; break;
+        case 20: *out = INTEL_VTD_DRAIN_ECAP >> 32; break;
+        case 44: *out = 0x08000000; break;
+        case 0x50c:
+            if (model_park_drain_writes && bf("park-cold-vcs1-upper-drain-ack", 1)) return false;
+            *out = model_park_drain_writes ? 0x12030000 : 0x02000000;
+            break;
+        default: *out = 0; break;
+    }
+    return true;
+}
+static enum intel_gt_write intel_display_test_park_drain_write(uint32_t offset, uint32_t value) {
+    assert(offset == 0x50c && value == INTEL_VTD_DRAIN_REQUEST && !model_park_drain_writes &&
+           model_park_drain_pa && wake_irq && !wake_ack && gpu_command == 3 &&
+           air_park.cold_count == 1 && !pulses);
+    ++model_park_drain_writes;
+    if (bf("park-cold-vcs1-upper-drain-late", 1)) ticks += BDW_TRAFFIC_BLOCK_US;
+    return GT_WRITE_DONE;
 }
 static bool intel_display_test_park_upper_translation(uint64_t *physical) {
     if (!model_park_upper_pa) return false;
@@ -398,6 +453,7 @@ static uint32_t intel_display_test_command_aperture_read(unsigned i) {
 static unsigned host_port_pins;
 static const void *host_bcs_writer;
 static const void *host_pipe_writer;
+static const void *host_park_drain_writer;
 static bool model_pipe_writable;
 static bool intel_display_test_pipe_writer_trial(void) {
  return !strncmp(bootstrap_mode,"pipe-writer",11);
@@ -407,6 +463,11 @@ static bool intel_display_test_pipe_writer_blocks_map(uint64_t physical) {
 }
 bool vmm_reserved_guard_pin_writer(const struct vmm_reserved_guard *g,uint64_t root,uint64_t page,uint64_t alias,const void *owner) {
  assert(g==&slot_widi.guard && g->object==g && root==gt_bootstrap_native.root && host_widi_held && wake_irq);
+ if(owner==&park_drain) {
+  assert(page==INTEL_VTD_DRAIN_UNIT && alias==GT_MEMORY_VA && model_park_drain_pa==page &&
+         wake_ack && gpu_command==3 && !host_park_drain_writer && !host_pipe_writer && !host_bcs_writer);
+  host_park_drain_writer=owner;return true;
+ }
  if(owner==&pipe_writer) {
   assert(page==result.mmio_base+PIPE_WRITER_PAGE && alias==WAKE_VA+4096*PIPE_WRITER_SLOT &&
          model_pipe_writable && !host_pipe_writer && !host_bcs_writer && model_engine_ro==31 && gpu_command==3);
@@ -419,6 +480,9 @@ bool vmm_reserved_guard_pin_writer(const struct vmm_reserved_guard *g,uint64_t r
  host_bcs_writer=owner;return true;
 }
 bool vmm_reserved_guard_writer_held(const struct vmm_reserved_guard *g,uint64_t root,uint64_t page,uint64_t alias,const void *owner) {
+ if(owner==&park_drain)
+  return host_park_drain_writer==owner && page==INTEL_VTD_DRAIN_UNIT && alias==GT_MEMORY_VA &&
+         model_park_drain_pa==page && vmm_reserved_guard_io_page_held(g,root,0xb3003000);
  if(owner==&pipe_writer)
   return owner==host_pipe_writer && model_pipe_writable && model_engine_ro==31 &&
          page==result.mmio_base+PIPE_WRITER_PAGE && alias==WAKE_VA+4096*PIPE_WRITER_SLOT &&
@@ -432,6 +496,10 @@ static void intel_display_test_slot_writer_sample(uint32_t *hwsp,uint32_t *mask)
 }
 bool vmm_reserved_guard_unpin_writer(const struct vmm_reserved_guard *g,uint64_t root,uint64_t page,uint64_t alias,const void *owner) {
  assert(vmm_reserved_guard_writer_held(g,root,page,alias,owner));
+ if(owner==&park_drain) {
+  assert(gpu_command==3 && wake_ack);
+  host_park_drain_writer=NULL;return true;
+ }
  if(owner==&pipe_writer) {
   assert(gpu_command==7);
   if(bf("pipe-writer-return",1))return false;
@@ -791,6 +859,7 @@ static bool intel_display_test_bootstrap_expected(void) {
     !strcmp(bootstrap_mode,"park-cold") || !strcmp(bootstrap_mode,"park-cold-cost") ||
     !strcmp(bootstrap_mode,"park-cold-vcs1") || !strcmp(bootstrap_mode,"park-cold-vcs1-edge") ||
     !strcmp(bootstrap_mode,"park-cold-vcs1-upper") || !strcmp(bootstrap_mode,"park-cold-vcs1-upper-wake") ||
+    !strcmp(bootstrap_mode,"park-cold-vcs1-upper-drain") ||
     !strcmp(bootstrap_mode,"flush-quiet") || !strcmp(bootstrap_mode,"flush-stale") ||
     !strcmp(bootstrap_mode,"flush-chatter") || !strcmp(bootstrap_mode,"flush-latched"))return true;
 #endif
@@ -1679,7 +1748,21 @@ int main(int argc,char **argv) {
  if(intel_display_test_pipe_writer_trial()) {
   assert(!host_pipe_writer && !model_pipe_writable && pipe_writer.stage==6);
  }
- if (intel_display_test_park_upper_enabled()) {
+ if (park_drain_trial) {
+  if (!strcmp(bootstrap_mode,"park-cold-vcs1-upper-drain-ack") ||
+      !strcmp(bootstrap_mode,"park-cold-vcs1-upper-drain-late")) {
+   assert(model_park_drain_writes == 1 && !park_drain.drain.complete &&
+          host_park_drain_writer && !air_park.returned && !pulses && intel_gt_wake_retained());
+   return code;
+  }
+  assert(!model_park_drain_pa && !host_park_drain_writer && park_drain.retired && air_park.returned);
+  if (!strcmp(bootstrap_mode,"park-cold-vcs1-upper-drain-cap")) {
+   assert(!model_park_drain_writes && !air_park.sampled && air_park.cold_count == 1);
+   return code;
+  }
+  assert(model_park_drain_writes == 1 && park_drain.drain.complete && air_park.sampled);
+ }
+ if (intel_display_test_park_mode() != INTEL_GT_PARK_DEFAULT) {
   assert(air_park.upper_mapped);
   if (!strcmp(bootstrap_mode,"park-cold-vcs1-upper-retire")) {
    assert(!air_park.upper_retired && model_park_upper_pa && !air_park.returned &&
