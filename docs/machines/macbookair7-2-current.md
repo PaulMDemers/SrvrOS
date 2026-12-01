@@ -474,6 +474,30 @@ separately and report the panel's progress during the hold. This joins
 the memory-side drains. The register and cache evidence for prior
 on-chip work remains a separate prerequisite to any GGTT write.
 
+Physical release `ea69eb6b7a42298e` at `1f134b7c7` completed the
+paired drain in 68.879 ms. The peer root stayed active through the
+45.800 ms lower-aperture census and through the separate graphics
+remapper request. IGD Command changed from `0x00900007` to `0x00900003`
+and back. The graphics unit acknowledged a fresh global read and
+write drain in 1.070 ms, and Pipe A advanced from frame 734 to 735
+with BME clear. All 1,536 borrowed entries matched during return, all
+aperture windows retired, and both owners and the original pinned
+framebuffer verified restoration. The host matched all three files
+in `session-0006618e029819c9-00` and verified offline exFAT, one-shot
+consumption and automatic Ubuntu return at 1%. No GGTT writes
+were issued.
+
+The next checkpoint starts at `1f134b7c7` on main `949da67a6`.
+The independent Air6,1 `dfdfd2da4` and Pro11,2 `0533f713f` scopes
+were reviewed. With both remapper lifetimes and the IGD BME hold in
+force, sample the always-on RC6 status, residency and forcewake before
+and after the graphics drain and at the later Pipe A frame. Bracket a
+read-only upper GGTT entry at each point, with the original framebuffer
+still pinned. This checks whether pre-driver memory ownership can retain
+a measurable cold interval while the System Agent window is accessible.
+A cold counter or a powered snapshot alone grants no cache, requester
+or GGTT write authority.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep
