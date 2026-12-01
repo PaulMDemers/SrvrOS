@@ -1,7 +1,13 @@
 # WebCore dependencies and software-rendering design
 
-November 5, 2026. Status: source/configuration audit and owner design review complete; target
-implementation remains unqualified behind the explicit gates below.
+The November 5, 2026 audit and owner design review are complete. The
+[November 30 closeout](browser-port.md#november-30-browser-closeout) records later
+diagnostic builds and bounded guest results. The hardware-disabled WPE path
+still needs matched helper startup, CPU display selection, dispatcher
+integration and native frame completion. Main includes sequenced-packet
+transport with 4,096 bytes and four FDs per record. The bounded anonymous
+shared-memory runtime is independently qualified on the owner branch in
+[draft #551](https://github.com/PaulMDemers/SrvrOS/pull/551).
 
 November 23 follow-up. The pinned GLib configure now detects the SDK poll
 constants and static GNU libiconv, PCRE2 8-bit, libffi and zlib providers.
@@ -34,7 +40,7 @@ and callbacks, gzip streams and message passthrough.
 The host verified GLib wakeup and timer dispatch.
 See the [GLib prerequisite results](browser-glib-prereq.md).
 
-## Target and evidence boundary
+## Original audit target and evidence boundary
 
 The proposed next visible target is one bundled HTML/CSS page in a SrvrOS
 window, with no-JIT JavaScript changing the DOM after a click, a correct repaint,
@@ -298,7 +304,7 @@ is not a larger desktop admission limit. The SDL adapter is host-only and offers
 no asynchronous frame-release contract. These distinctions were confirmed by
 the UI owner against the pinned source.
 
-## Decision and next bounded work
+## Original audit decision and follow-up
 
 Keep the pinned WPEPlatform/noncomposited-Skia route as the integration target.
 It has an upstream CPU path and a defined view/buffer boundary. Do not substitute
@@ -307,8 +313,7 @@ this milestone. A direct in-process WebCore embedder could reduce IPC/GLib
 dependencies, but would require a new maintained platform, loader and embedding
 API; it is a separate architectural alternative, not the design reviewed here.
 
-The immediate implementation candidate is a **pinned GLib platform-prerequisite
-probe**: audit/pin the exact release and transitive dependencies, test real target
+The audit selected a **pinned GLib platform-prerequisite probe** as its first follow-up: audit/pin the exact release and transitive dependencies, test real target
 links/threads, and establish an admissible main-context wakeup/timer/wait policy.
 Static core/GObject/GIO bring-up is contingent on those results and honest
 unsupported-module behavior. It would not qualify GIO subprocess/FD transfer,
