@@ -310,6 +310,14 @@ classified end of both firmware buffers. A live provider must vouch for who
 can submit work or read through the address. The mapping core revalidates
 the grant and the expected old and new PTEs at each store.
 
+The boot-page MMIO helper refreshes the timed provider proof for the
+same boot owner, original display pin and exact loan before exchanging
+either PTE, issuing invalidation or reading back the posted trigger.
+It consumes the pending operation before calling the provider and checks
+the CPU register mappings again before access. Loss of requester exclusion
+or prior GPU completion at that boundary stops the operation and retains
+the original framebuffer and any uncertain mapping.
+
 Run `make smoke-scanout-owned-page` to exercise the mapping core inside
 SrvrOS under QEMU. The fixture uses slot 12291 and models the device owner,
 page table, active plane and translation invalidation. It covers mapping and

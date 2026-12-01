@@ -115,6 +115,8 @@ struct bdw_boot_page {
 struct vmm_reserved_guard;
 /* The allocator and display pin must still belong to the original operation. */
 bool intel_bdw_boot_page_loan_held(const struct bdw_boot_page *);
+/* Refresh the provider's timed hardware proof inside the native MMIO path. */
+bool intel_bdw_boot_page_access_live(struct bdw_boot_page *);
 /* Native exchange for the currently admitted store. The original CPU root
  * must already pin the sole writable MMIO page to this transaction. */
 enum intel_gt_write intel_bdw_boot_page_store(struct bdw_boot_page *, const struct vmm_reserved_guard *,

@@ -695,6 +695,31 @@ no exclusion or completion proof for a writable scanout grant. The
 next native checkpoint needs an ownership mechanism that remains in
 force through a fresh completion check and rollback.
 
+The boot-time writer checkpoint starts at `0845134cc` on integration
+baseline `e0f81e3c3`. Air6,1 PR 567 and Pro11,2 PR 590 do not overlap.
+Scope is the Broadwell one-page writer, its original display and range
+loan, and the host/Q35 transfer fixtures. Revalidate the timed hardware
+proof inside the MMIO helper before either PTE store, the invalidate
+trigger, and the posting read. Consume each operation before calling the
+provider and recheck the CPU mappings before touching the registers.
+Fault injection removes requester exclusion and GPU completion
+independently after the caller has authorized the operation. Missing
+proof stops access and keeps the original framebuffer and child pinned.
+
+All 476 host transfer cases and 255 Q35 cases passed. All four new
+failures reproduced against the previous MMIO helper and passed with the
+new checks. Both affected translation units passed the freestanding
+2 KiB frame check.
+
+The native boot owner still needs an actual requester hold and
+independent on-chip completion. The dedicated WiDi soft-reset bit is a
+self-clearing pulse. Its reset-flow acknowledgement distinguishes reset
+preparation and deassertion, and supplies no sustained hold. The separate
+WiDi TLB command requires a flushed pipeline and cannot supply that proof.
+The earlier remapper result covers the memory path. A native bind or
+rollback remains gated on the missing device proofs.
+[Broadwell register reference, pp. 609–610, 1334 and 1823](https://cdrdv2-public.intel.com/690789/intel-gfx-prm-osrc-bdw-vol-02c-commandreference-registers.pdf)
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep

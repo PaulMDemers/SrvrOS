@@ -23,7 +23,11 @@ enum intel_gt_write intel_bdw_boot_page_store(struct bdw_boot_page *p, const str
     uint64_t physical = address & ~4095ull;
     if (!vmm_reserved_guard_writer_held(cpu_guard,p->binding.root,physical,alias,p) ||
         !intel_bdw_boot_page_loan_held(p)) return GT_WRITE_NONE;
+    /* Consume the store before calling a provider that could reenter. */
     p->store_pending = false;
+    if (!intel_bdw_boot_page_access_live(p) ||
+        !vmm_reserved_guard_writer_held(cpu_guard,p->binding.root,physical,alias,p))
+        return GT_WRITE_NONE;
     volatile uint64_t *pte = (volatile uint64_t *)(uintptr_t)(alias + (address & 4095));
     return intel_bdw_ggtt_exchange(pte,expected,value);
 }
@@ -44,9 +48,13 @@ static volatile uint32_t *boot_invalidate_register(struct bdw_boot_page *p,
         !intel_bdw_boot_page_loan_held(p))
         return NULL;
 
+    p->invalidate_step = BDW_BOOT_INVALIDATE_IDLE;
+    if (!intel_bdw_boot_page_access_live(p) ||
+        !vmm_reserved_guard_writer_held(cpu_guard,p->binding.root,pte_address & ~4095ull,pte_alias,p) ||
+        !vmm_reserved_guard_writer_held(cpu_guard,p->binding.root,reg_address & ~4095ull,invalidate_alias,p))
+        return NULL;
     const volatile uint64_t *pte = (const volatile uint64_t *)(uintptr_t)(pte_alias + (pte_address & 4095));
     if (*pte != p->store_replacement) return NULL;
-    p->invalidate_step = BDW_BOOT_INVALIDATE_IDLE;
     return (volatile uint32_t *)(uintptr_t)(invalidate_alias + (reg_address & 4095));
 }
 

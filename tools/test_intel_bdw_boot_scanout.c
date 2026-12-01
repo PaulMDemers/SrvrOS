@@ -23,6 +23,7 @@ struct fixture {
     uint64_t clock, cached, original, scratch, inherited, inherited_bytes;
     volatile uint64_t pte;
     uint32_t index;
+    uint32_t lost_right;
     unsigned stores, invalidations, apertures;
     bool seeding, scoped_alias;
 };
@@ -80,6 +81,7 @@ static bool proof(void *context, const struct bdw_boot_page_source *s, struct bd
     struct fixture *f = context;
     assert(s == &source && (s->consumer == &trial || s->consumer == &other) && !display_access_allowed());
     uint32_t rights = BDW_PAGE_REQUIRED;
+    rights &= ~f->lost_right;
     if (f->scoped_alias) {
         if (is(f,"boot-alias-bind-permanent-proof"))
             rights |= BDW_PAGE_ALIAS_RELINQUISHED;
@@ -154,6 +156,10 @@ static enum intel_gt_write exchange(void *context, uint32_t offset, uint64_t exp
     assert(intel_bdw_boot_page_store(p,&boot_page_test_guard,alias+4096,offset,expected,word) == GT_WRITE_NONE);
     assert(*entry == f->pte);
     if (!f->stores && is(f,"boot-page-reissued-before-store")) reissue_loan(p);
+    if (!f->stores && is(f,"boot-page-store-requester-lost"))
+        f->lost_right = BDW_PAGE_REQUESTERS_EXCLUDED;
+    if (f->stores && is(f,"boot-page-rollback-completion-lost"))
+        f->lost_right = BDW_PAGE_PRIOR_ACCESS_RETIRED;
     enum intel_gt_write result = intel_bdw_boot_page_store(p,&boot_page_test_guard,alias,offset,expected,word);
     assert(intel_bdw_boot_page_store(p,&boot_page_test_guard,alias,offset,expected,word) == GT_WRITE_NONE);
     f->pte = *entry;
@@ -173,9 +179,12 @@ static enum intel_gt_write invalidate(void *context)
     *reg = nonzero ? 0x80000000u : 0;
     assert(!intel_bdw_boot_page_post_invalidate(p,&boot_page_test_guard,pte_alias,reg_alias));
     assert(intel_bdw_boot_page_invalidate(p,&boot_page_test_guard,pte_alias,reg_alias+4096) == GT_WRITE_NONE);
+    if (is(f,"boot-page-invalidate-requester-lost"))
+        f->lost_right = BDW_PAGE_REQUESTERS_EXCLUDED;
     enum intel_gt_write issued = intel_bdw_boot_page_invalidate(p,&boot_page_test_guard,pte_alias,reg_alias);
     assert(intel_bdw_boot_page_invalidate(p,&boot_page_test_guard,pte_alias,reg_alias) == GT_WRITE_NONE);
-    assert(*reg == (nonzero ? 0x80000000u : 1u));
+    uint32_t expected = nonzero ? 0x80000000u : (f->lost_right ? 0 : 1);
+    assert(*reg == expected);
     /* The model of the write-only register returns zero on a later load. */
     if (!is(f,"boot-page-invalidate-not-posted")) *reg = 0;
     return is(f,"boot-page-invalidate-uncertain") ? GT_WRITE_UNCERTAIN : issued;
@@ -189,6 +198,8 @@ static bool post_invalidate(void *context)
     uint64_t reg_alias = (uintptr_t)boot_page_invalidate_registers;
     assert(intel_bdw_boot_page_invalidate(p,&boot_page_test_guard,pte_alias,reg_alias) == GT_WRITE_NONE);
     if (!f->invalidations && is(f,"boot-page-reissued-before-post")) reissue_loan(p);
+    if (is(f,"boot-page-post-completion-lost"))
+        f->lost_right = BDW_PAGE_PRIOR_ACCESS_RETIRED;
     if (!intel_bdw_boot_page_post_invalidate(p,&boot_page_test_guard,pte_alias,reg_alias)) return false;
     assert(!intel_bdw_boot_page_post_invalidate(p,&boot_page_test_guard,pte_alias,reg_alias));
     assert(f->stores == f->invalidations + 1);
@@ -262,9 +273,9 @@ int test_bdw_boot_page(const char *mode)
         assert(!ok && trial.state == BDW_PAGE_RETAINED && claimed && source.consumer == &trial);
         assert(!display_access_release(&token,true));
         if (is(&f,"boot-page-writer-pin-lost") || is(&f,"boot-page-baseline-bar2-pin-lost") ||
-            is(&f,"boot-page-reissued-before-store"))
+            is(&f,"boot-page-reissued-before-store") || is(&f,"boot-page-store-requester-lost"))
             assert(!f.stores && !f.invalidations && f.pte == original && f.cached == original);
-        else if (is(&f,"boot-page-rollback-pin-lost"))
+        else if (is(&f,"boot-page-rollback-pin-lost") || is(&f,"boot-page-rollback-completion-lost"))
             assert(f.stores == 1 && f.invalidations == 1 && f.pte == replacement && f.cached == replacement);
         else if (is(&f,"boot-page-forward-bar2-pin-lost"))
             assert(f.stores == 1 && f.invalidations == 1 && trial.apertures == 1 &&
@@ -281,11 +292,11 @@ int test_bdw_boot_page(const char *mode)
             assert(f.stores == 1 && f.pte == replacement && f.cached == original);
             assert(f.invalidations == (unsigned)is(&f,"boot-page-stale-forward"));
             if (is(&f,"boot-page-uncertain-store")) assert(!trial.stores && trial.publication.writes == 1);
-            if (is(&f,"boot-page-invalidate-not-zero"))
+            if (is(&f,"boot-page-invalidate-not-zero") || is(&f,"boot-page-invalidate-requester-lost"))
                 assert(trial.invalidate_write == GT_WRITE_NONE && !trial.invalidation_writes && !trial.invalidations);
             if (is(&f,"boot-page-invalidate-not-posted"))
                 assert(trial.invalidate_write == GT_WRITE_DONE && trial.invalidation_writes == 1 && !trial.invalidations);
-            if (is(&f,"boot-page-reissued-before-post"))
+            if (is(&f,"boot-page-reissued-before-post") || is(&f,"boot-page-post-completion-lost"))
                 assert(trial.invalidation_writes == 1 && !trial.invalidations && f.apertures == 1);
             if (is(&f,"boot-page-invalidate-uncertain"))
                 assert(trial.invalidate_write == GT_WRITE_UNCERTAIN && !trial.invalidation_writes && !trial.invalidations);

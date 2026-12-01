@@ -66,10 +66,14 @@ static bool prove(struct bdw_boot_page *p)
            (proof.programmed & ~8u) == b->surface && proof.live == b->surface;
 }
 
+bool intel_bdw_boot_page_access_live(struct bdw_boot_page *p)
+{
+    return intel_bdw_boot_page_loan_held(p) && prove(p) && intel_bdw_boot_page_loan_held(p);
+}
+
 static bool guard(void *context)
 {
-    struct bdw_boot_page *p = context;
-    return intel_bdw_boot_page_loan_held(p) && prove(p) && intel_bdw_boot_page_loan_held(p);
+    return intel_bdw_boot_page_access_live(context);
 }
 
 static bool readers_retired(void *context, const struct scanout_publication *publication)
