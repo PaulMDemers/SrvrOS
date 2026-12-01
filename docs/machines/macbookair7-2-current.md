@@ -832,6 +832,25 @@ This trial covers untranslated memory requests and the two remappers.
 Earlier peer writes to graphics BARs and on-chip completion still
 require separate proof before a GGTT store.
 
+Physical release `a5e9a187915b9e6d` at `34d0ee81c` completed the joined
+trial in 59.771 ms. Both graphics BARs stayed excluded under the peer
+root while the graphics remapper drained in 1.127 ms. PCI Command
+read back `0x900007`, `0x900003`, then `0x900007`. The graphics hold
+closed 1.160 ms before peer-root restoration began. The trial returned
+both controls and the interrupt-remapping pointer remained unchanged.
+Pipe A advanced from frame 719 to 723 on the original pinned backing,
+including one frame while PCI bus mastering was off. All 65,536 lower
+GGTT entries were checked, all 128 windows retired, and all 1,536
+guarded translations matched after the drain. GGTT writes stayed at zero.
+
+All three files in USB session `session-000661991e7eab3f-00` matched
+the receipt hashes. The offline exFAT check passed and the drive was
+unmounted. The one-shot cleared, Ubuntu returned at 1%, and the exact
+run closed as `EDP_PEER_BARS_AND_GRAPHICS_DRAIN_RESTORED`. The joined
+remapper controls are qualified on this Air. Native posted-write
+completion at a peer destination, on-chip cache retirement and
+firmware/display-proxy exclusion remain open.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep
