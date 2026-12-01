@@ -146,5 +146,56 @@ int main(void) {
     m=(struct model){.length=1,.reply={2}};
     assert(!smc_lid_probe_read(&closed) && !lid_probe);
     assert(!smc_lid_probe_read(&closed) && m.commands==1);
+    devices[0].device_id=0x1626;devices[1].device_id=0x9cc3;
+    /* Discovery is opt-in and shares the serialized worker. */
+    init();count[0]=1;reply(count_info,6);reply(count,1);reply(fan_info,6);reply(fan,2);
+    assert(!smc_probe_request(SMC_PROBE_FAN_TARGET,1));
+    assert(smc_probe_request(SMC_PROBE_ALS,0));
+    assert(!smc_probe_request(SMC_PROBE_KEYBOARD,0));
+    uint8_t als_info[]={10,'{','a','l','v',0x80};
+    uint8_t als_value[]={0,1,2,3,4,5,6,7,8,9};
+    reply(als_info,6);assert(probe.state==SMC_PROBE_PENDING && probe.length==10);
+    reply(als_value,10);assert(probe.state==SMC_PROBE_DONE && !memcmp(probe.value,als_value,10));
+    assert(probe.als_valid && probe.alv0_raw_level==385 && probe.sampled_us==clock_us);
+    uint64_t als_sampled=probe.sampled_us;
+    assert(!smc_probe_request(SMC_PROBE_FAN_TARGET,1));
+    assert(probe.als_valid && probe.alv0_raw_level==385 && probe.sampled_us==als_sampled);
+    assert(smc_probe_request(SMC_PROBE_ALS,0));
+    assert(!probe.als_valid && !probe.sampled_us && !probe.alv0_raw_level);
+    uint8_t als6_info[]={6,'{','a','l','v',0x80};
+    uint8_t als6_value[]={0,1,180,3,4,5};
+    reply(als6_info,6);reply(als6_value,6);
+    assert(probe.state==SMC_PROBE_DONE && probe.als_valid && probe.alv0_raw_level==180 && probe.sampled_us==clock_us);
+    assert(smc_probe_request(SMC_PROBE_KEYBOARD,0));
+    uint8_t kbd_info[]={2,'{','l','k','b',0x40};reply(kbd_info,6);
+    assert(probe.state==SMC_PROBE_DONE && probe.length==2 && m.command==0x13);
+    assert(smc_probe_request(SMC_PROBE_FAN_MODE,0));
+    uint8_t bad_info[]={2,'u','i','1','6',0};reply(bad_info,6);
+    assert(probe.state==SMC_PROBE_REFUSED && snapshot.state==SRV_SMC_ACTIVE);
+    struct smc_probe_result p;smc_probe_status(&p);assert(p.state==SMC_PROBE_REFUSED);
+    assert(smc_probe_request(SMC_PROBE_FAN_TARGET,0));
+    m=(struct model){.status=1};transport.io=(struct smc_io){&m,model_status,model_read,model_command,model_argument};
+    step();smc_probe_status(&p);
+    assert(p.state==SMC_PROBE_FAULT && p.error==SMC_EXTRA_DATA && snapshot.state==SRV_SMC_FAULT && !working && !m.commands);
+    /* A later regular fan failure quarantines and erases a completed ALS. */
+    init();count[0]=1;reply(count_info,6);reply(count,1);reply(fan_info,6);reply(fan,2);
+    assert(smc_probe_request(SMC_PROBE_ALS,0));reply(als6_info,6);reply(als6_value,6);
+    assert(probe.state==SMC_PROBE_DONE && probe.als_valid);
+    m=(struct model){.status=1};transport.phase=SMC_IDLE;
+    transport.io=(struct smc_io){&m,model_status,model_read,model_command,model_argument};
+    step();smc_probe_status(&p);
+    assert(p.kind==SMC_PROBE_ALS && p.state==SMC_PROBE_FAULT && p.error==SMC_EXTRA_DATA);
+    assert(!p.als_valid && !p.alv0_raw_level && !p.sampled_us && !p.length);
+    for(unsigned i=0;i<sizeof(p.metadata);i++)assert(!p.metadata[i]);
+    for(unsigned i=0;i<sizeof(p.value);i++)assert(!p.value[i]);
+    /* A queued probe must retire if the preceding regular read faults. */
+    init();count[0]=1;reply(count_info,6);reply(count,1);reply(fan_info,6);reply(fan,2);
+    m=(struct model){.length=2};transport.io=(struct smc_io){&m,model_status,model_read,model_command,model_argument};
+    assert(smc_transport_begin(&transport,false,"F0Ac",2,clock_us));
+    assert(!smc_transport_poll(&transport,clock_us) && m.commands==1);
+    assert(smc_probe_request(SMC_PROBE_ALS,0));
+    m.status=1;step();smc_probe_status(&p);
+    assert(p.state==SMC_PROBE_FAULT && p.error==SMC_EXTRA_DATA && !working);
+    assert(m.commands==1 && m.args==0 && m.reads==0);
     puts("smc-service: PASS exact-target gate, worker failure, metadata/count checks, cached fan samples, zero RPM and fault invalidation without control writes");
 }

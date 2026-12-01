@@ -9587,6 +9587,7 @@ static void test_repeated_init(void) {
     xhci_poll_worker_started=false; /* Restore only the host model. */
     puts("xhci-init: PASS repeated entry preserves modeled controller/DMA/quarantine/worker state");
 }
+#include "test_xhci_uvc.inc"
 int main(int argc, char **argv) {
     if(argc==3 && !strcmp(argv[1],"--rtl8822bu-firmware")){test_rtl8822bu_firmware(argv[2],NULL,false);return 0;}
     if(argc==4 && !strcmp(argv[1],"--rtl8822bu-phy")){test_rtl8822bu_firmware(argv[2],argv[3],false);return 0;}
@@ -9595,6 +9596,10 @@ int main(int argc, char **argv) {
     if(argc==2 && !strcmp(argv[1],"--rtl8188cu-identity")){test_rtl8188cu_probe();return 0;}
     if(argc==3 && !strcmp(argv[1],"--rtl8188cu-firmware")){test_rtl8188cu_firmware(argv[2]);return 0;}
     if(argc==4 && !strcmp(argv[1],"--rtl8188cu-passive")){test_rtl8188cu_passive(argv[2],argv[3]);return 0;}
+    if(argc==2 && !strcmp(argv[1],"--uvc-adapter")){test_uvc_adapter();return 0;}
+#ifdef SRVROS_UVC_CAPTURE_HOST_TEST
+    if(argc==4 && !strcmp(argv[1],"--uvc-capture")){test_uvc_capture(argv[2],argv[3]);return 0;}
+#endif
     if(argc==2 && !strcmp(argv[1],"--wifi-root-reattach")){test_wifi_root_reattach();return 0;}
     if(argc==2 && !strcmp(argv[1],"--integration-lifecycle")){
         test_repeated_init();test_failed_init_restart();test_terminal_stop();test_slot_retirement();test_wifi_root_reattach();
