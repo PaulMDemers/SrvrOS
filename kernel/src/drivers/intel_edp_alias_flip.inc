@@ -18,7 +18,7 @@ enum alias_flip_check {
     ALIAS_CHECK_WELLS, ALIAS_CHECK_FENCES, ALIAS_CHECK_INTERVAL, ALIAS_CHECK_RAM,
     ALIAS_CHECK_CACHE, ALIAS_CHECK_GUARD, ALIAS_CHECK_MMIO_CACHE, ALIAS_CHECK_MMIO_VA,
     ALIAS_CHECK_MMIO_MAP, ALIAS_CHECK_MMIO_PIN, ALIAS_CHECK_PIPE_PIN, ALIAS_CHECK_VECTOR,
-    ALIAS_CHECK_MMIO_RESOURCE,
+    ALIAS_CHECK_MMIO_RESOURCE, ALIAS_CHECK_PRIVATE_BACKING,
 };
 
 struct alias_flip_round {
@@ -29,17 +29,24 @@ struct alias_flip_round {
     bool passed;
 };
 
+struct alias_flip_lower_pass {
+    struct edp_dark_census walk;
+    uint64_t start, hash;
+};
+
 static struct {
     struct alias_flip_round round[ALIAS_FLIP_ROUNDS];
     struct scanout_interval interval;
     struct vmm_reserved_guard guard;
     struct vmm_unmapped_detail guard_detail;
+    struct alias_flip_lower_pass lower[2];
+    uint64_t private_base;
     uint64_t pipe_alias;
     uint64_t observed;
     uint32_t command;
     unsigned stage, maps, vectors, index, started, completed;
     enum alias_flip_check check;
-    bool acquired, pinned, guarded, writer, loan;
+    bool acquired, pinned, guarded, writer, loan, lower_clear;
 } alias_flip;
 
 static bool alias_flip_owner(struct edp_adapter *a)
@@ -82,6 +89,80 @@ static bool alias_flip_vectors(struct edp_adapter *a, uint64_t *hash)
     }
     ++alias_flip.vectors;
     return edp_fences_preserved(a) && alias_flip_owner(a);
+}
+
+struct alias_flip_lower_io {
+    struct edp_adapter *adapter;
+    struct alias_flip_lower_pass *pass;
+};
+
+static bool alias_flip_lower_held(void *context)
+{
+    struct alias_flip_lower_io *io = context;
+    return alias_flip_owner(io->adapter) &&
+        edp_live_census_owner(io->adapter, alias_flip.command) &&
+        edp_live_census_clock(io->adapter, &io->pass->walk);
+}
+
+static bool alias_flip_lower_read(void *context, uint32_t index, uint64_t *pte)
+{
+    struct alias_flip_lower_io *io = context;
+    struct edp_adapter *a = io->adapter;
+    struct edp_dark_census *walk = &io->pass->walk;
+    const uint32_t offset = 0x800000u + index * sizeof(*pte);
+    if (!(offset & 4095u)) {
+        if (a->backing.mapped) {
+            if (!edp_unmap_backing(a)) return false;
+            ++walk->retired;
+        }
+        if (edp_census_map(a, offset, walk)) return false;
+    }
+    if (!(index & 31u) && !edp_live_census_clock(a, walk)) return false;
+    if (!edp_census_pair(a, offset, pte)) return false;
+    ++walk->entries;
+    io->pass->hash = (io->pass->hash ^ *pte) * 1099511628211ull;
+    return true;
+}
+
+static bool alias_flip_check_private_backing(struct edp_adapter *a, uint64_t expected)
+{
+    /* The allocator changes frame bookkeeping only. Keep the unused RAM
+     * reserved until reboot so the diagnostic never has to poison or reuse it. */
+    if (!edp_live_census_owner(a, alias_flip.command)) return false;
+    const uint64_t physical = pmm_alloc_frames_tagged(BDW_EDP_BACKING_PAGES, PMM_FRAME_DMA);
+    if (!physical) return false;
+    alias_flip.private_base = physical;
+    const uint64_t bytes = BDW_EDP_BACKING_PAGES * 4096ull;
+    if (physical > 0x100000000ull - bytes ||
+        (physical < backing.stolen_end && backing.stolen_base < physical + bytes)) return false;
+
+    /* Both passes share the existing live-table census budget. Each register
+     * page is mapped read-only and retired before the next one is opened. */
+    const uint64_t begin = now(a);
+    if (!begin) return false;
+    for (unsigned i = 0; i < 2; ++i) {
+        struct alias_flip_lower_pass *pass = &alias_flip.lower[i];
+        struct edp_dark_census *walk = &pass->walk;
+        const uint64_t at = now(a);
+        walk->begin = begin;
+        walk->end = at;
+        if (at < begin || (i && at < alias_flip.lower[0].walk.end)) return false;
+        pass->start = at;
+        pass->hash = 14695981039346656037ull;
+        struct alias_flip_lower_io io = {a, pass};
+        bool clear = intel_bdw_ggtt_aperture_clear(ALIAS_FLIP_APERTURE_BYTES, physical,
+                        BDW_EDP_BACKING_PAGES, &io, alias_flip_lower_held, alias_flip_lower_read);
+        if (a->backing.mapped) {
+            if (!edp_unmap_backing(a)) return false;
+            ++walk->retired;
+        }
+        if (!clear || !alias_flip_lower_held(&io) || walk->end <= at) return false;
+        walk->complete = true;
+    }
+    uint64_t original;
+    return alias_flip.lower[0].hash && alias_flip.lower[0].hash == alias_flip.lower[1].hash &&
+        edp_check_backing(a, &original) && original == expected &&
+        alias_flip_owner(a) && edp_live_census_owner(a, alias_flip.command);
 }
 
 static bool alias_flip_snapshot(void *context, struct bdw_edp_baseline_sample *sample)
@@ -234,6 +315,9 @@ static bool alias_flip_prepare(struct edp_adapter *a)
     if (!alias_flip.writer) return false;
     alias_flip.check = ALIAS_CHECK_VECTOR;
     if (!alias_flip_vectors(a, &original)) return false;
+    alias_flip.check = ALIAS_CHECK_PRIVATE_BACKING;
+    alias_flip.lower_clear = alias_flip_check_private_backing(a, original);
+    if (!alias_flip.lower_clear) return false;
     alias_flip.check = ALIAS_CHECK_NONE;
     alias_flip.index = 0;
     return true;
@@ -296,6 +380,20 @@ static void alias_flip_series_report(void)
     }
 }
 
+static void alias_flip_lower_report(void)
+{
+    console_printf("intel-edp-alias-private: v=1 physical=%x pages=%u clear=%u retained_to_reboot=%u pte_writes=0 pixel_writes=0 authority=0\n",
+        alias_flip.private_base, (uint64_t)(alias_flip.private_base ? BDW_EDP_BACKING_PAGES : 0),
+        (uint64_t)alias_flip.lower_clear, (uint64_t)(alias_flip.private_base != 0));
+    for (unsigned i = 0; i < 2; ++i) {
+        const struct alias_flip_lower_pass *p = &alias_flip.lower[i];
+        const struct edp_dark_census *walk = &p->walk;
+        console_printf("intel-edp-alias-lower: v=1 n=%u begin=%u end=%u entries=%u maps=%u retired=%u hash=%x complete=%u\n",
+            (uint64_t)i, p->start, p->start ? walk->end : 0, (uint64_t)walk->entries, (uint64_t)walk->maps,
+            (uint64_t)walk->retired, p->hash, (uint64_t)walk->complete);
+    }
+}
+
 bool intel_edp_alias_flip_probe(bool *retained)
 {
     struct edp_adapter *a = &edp_session;
@@ -333,7 +431,7 @@ bool intel_edp_alias_flip_probe(bool *retained)
     console_printf("intel-edp-alias-admission: v=1 check=%u index=%u observed=%x guard_reason=%u conflict_va=%x conflict_pa=%x conflict_bytes=%u link_reason=%u\n",
         (uint64_t)alias_flip.check, (uint64_t)alias_flip.index, alias_flip.observed, (uint64_t)d->walk.reason,
         d->virtual_base, d->physical, d->bytes, (uint64_t)a->reason);
-    console_printf("intel-edp-alias-flip: v=3 stage=%u trial=%u complete=%u retained=%u vectors=%u pages=%u base=%x first_pte=%x maps=%u forward=%u back=%u start_frame=%u next_frame=%u back_start=%u back_frame=%u start_crc=%x next_crc=%x back_crc=%x restored=%u pte_writes=0 pixel_writes=0 authority=0\n",
+    console_printf("intel-edp-alias-flip: v=4 stage=%u trial=%u complete=%u retained=%u vectors=%u pages=%u base=%x first_pte=%x maps=%u forward=%u back=%u start_frame=%u next_frame=%u back_start=%u back_frame=%u start_crc=%x next_crc=%x back_crc=%x restored=%u pte_writes=0 pixel_writes=0 authority=0\n",
         (uint64_t)alias_flip.stage, (uint64_t)r->stage, (uint64_t)(passed && !*retained), (uint64_t)*retained,
         (uint64_t)alias_flip.vectors, (uint64_t)BDW_EDP_BACKING_PAGES, (uint64_t)ALIAS_FLIP_BASE,
         backing.pte[0], (uint64_t)alias_flip.maps, (uint64_t)r->forward.p.writes, (uint64_t)r->back.p.writes,
@@ -341,5 +439,6 @@ bool intel_edp_alias_flip_probe(bool *retained)
         (uint64_t)r->back.p.after_frame, (uint64_t)r->original.crc[3], (uint64_t)r->candidate.crc[3],
         (uint64_t)r->restored.crc[3], (uint64_t)r->original_restored);
     alias_flip_series_report();
+    alias_flip_lower_report();
     return passed && !*retained;
 }

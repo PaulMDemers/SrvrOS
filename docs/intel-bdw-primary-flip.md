@@ -377,7 +377,7 @@ own original-image restoration. The collector checks all four pairs and
 their order. A failed pair ends the series. Uncertain restoration retains
 the affected owner and mappings. The guest writes no pixels or GGTT entries.
 
-Version 3 uses `0xffa00000` as the alternate surface, near the top of
+Versions 3 and 4 use `0xffa00000` as the alternate surface, near the top of
 the 4 GiB GGTT. The same 1,484 read-only translations fit in the final
 three GTTMMADR pages, each checked against the reserved PCI resource.
 BAR2 is still 256 MiB. This checks whether Pipe A uses the upper address
@@ -387,6 +387,15 @@ version. The desktop fixture separately exercises two modeled writable
 surfaces beyond BAR2, including owner exit, reopening and exact PTE
 restoration. The physical alias test carries no authority to change
 those GGTT entries.
+
+Version 4 first reserves an unused 1,484-page low-memory extent and scans
+all 65,536 BAR2 translations twice while the original Pipe A surface is
+live. Each read-only register window must retire and the two table hashes
+must agree before the flip series runs. The extent remains reserved for
+the one-shot boot, with zero GGTT or candidate pixel writes. The result
+describes the lower translations observed in that
+window. Direct peer DMA, outstanding GPU completion and a writable
+second scanout grant remain separate.
 
 ### Rendered flip using the existing slot 12352 mapping
 

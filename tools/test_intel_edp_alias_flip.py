@@ -1,7 +1,10 @@
 import unittest
 
 import hardware_boot
-from intel_edp_alias_flip import ADMISSION, ADMISSION_FIELDS, FIELDS, ROUND, ROUND_FIELDS, ROW, SERIES, checkpoint, recipe, result
+from intel_edp_alias_flip import (
+    ADMISSION, ADMISSION_FIELDS, FIELDS, LOWER, PRIVATE, ROUND, ROUND_FIELDS,
+    ROW, SERIES, checkpoint, recipe, result,
+)
 
 
 class AliasFlipTests(unittest.TestCase):
@@ -70,6 +73,37 @@ class AliasFlipTests(unittest.TestCase):
             result(original.replace(ROW + '2 ', ROW + '3 '))
         with self.assertRaises(ValueError):
             result(high.replace(ROW + '3 ', ROW + '2 '))
+
+    def test_native_private_backing_census_is_read_only_and_complete(self):
+        high = self.series_receipt().replace(ROW + '2 ', ROW + '4 ').replace('base=0x10000000', 'base=0xffa00000')
+        packet = (
+            PRIVATE + '1 physical=0x2000000 pages=1484 clear=1 retained_to_reboot=1 pte_writes=0 pixel_writes=0 authority=0\n'
+            + LOWER + '1 n=0 begin=10 end=40 entries=65536 maps=128 retired=128 hash=0xab complete=1\n'
+            + LOWER + '1 n=1 begin=41 end=99 entries=65536 maps=128 retired=128 hash=0xab complete=1\n'
+        )
+        self.assertEqual(result(high + packet)['private_backing']['clear'], 1)
+        for before, after in (
+            ('entries=65536', 'entries=65535'), ('retired=128', 'retired=127'),
+            ('hash=0xab', 'hash=0xcd'), ('begin=41', 'begin=39'),
+            ('end=99', 'end=2000099'), ('physical=0x2000000', 'physical=0xfffff000'),
+            ('end=99', 'end=101'), ('physical=0x2000000', 'physical=0x8c001000'),
+            ('pte_writes=0', 'pte_writes=1'), ('retained_to_reboot=1', 'retained_to_reboot=0'),
+        ):
+            with self.subTest(after=after), self.assertRaises(ValueError):
+                result(high + packet.replace(before, after, 1))
+        for receipt in (high, high + packet + packet, high.replace(ROW + '4 ', ROW + '3 ') + packet):
+            with self.assertRaises(ValueError):
+                result(receipt)
+
+    def test_virtual_private_backing_refusal_has_no_reads_or_reservation(self):
+        high = self.receipt(passes=False, base=0xffa00000).replace(ROW + '1 ', ROW + '4 ')
+        high += SERIES + '1 target=4 started=0 completed=0\n'
+        high += PRIVATE + '1 physical=0x0 pages=0 clear=0 retained_to_reboot=0 pte_writes=0 pixel_writes=0 authority=0\n'
+        high += ''.join(LOWER + f'1 n={n} begin=0 end=0 entries=0 maps=0 retired=0 hash=0x0 complete=0\n'
+                        for n in range(2))
+        self.assertFalse(result(high, native=False)['private_backing']['clear'])
+        with self.assertRaises(ValueError):
+            result(high.replace('maps=0 retired=0', 'maps=1 retired=1'), native=False)
 
     def test_staged_recipe_and_virtual_refusal(self):
         release = '1' * 16

@@ -109,6 +109,16 @@ out of the allocator. These cases exercise the modeled hold. The next
 native checkpoint must connect the census to the real read-only GGTT
 window and pin before considering any writable range.
 
+The native BAR2 checkpoint starts at `b030db26c`. Main `d93fcc865`,
+Air6,1 `dfdfd2da4` and Pro11,2 `30614ce55` were reviewed. Scope is the
+existing Broadwell upper-alias flip, its read-only table adapter and
+strict USB receipt. With Pipe A and the original backing pinned, reserve
+one private low-memory extent of 1,484 pages and sweep the real 256 MiB
+aperture twice. Record entry coverage, guard timing, alias retirement and
+matching table fingerprints before the established read-only flip series.
+The private extent is unused and stays reserved until Ubuntu recovery.
+The sweep adds no hardware ownership or store authority.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep
