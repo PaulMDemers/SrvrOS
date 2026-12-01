@@ -82,6 +82,25 @@ and report the two observations without enabling the remapper or claiming
 inbound exclusion. Ubuntu's driver reports `VER=0x10`,
 `CAP=0x00d2008c20660462` and `ECAP=0x00f010da` for this separate unit.
 
+Release `59d0c49b3a7c085d` at `503dbbb65` observed the same version and
+capabilities on the include-all unit in both pinned phases. Its root
+pointer was `0x8afa8000` and GSTS was `0x41000000` at all four
+endpoints, with translation disabled across the sampled boundaries.
+The diagnostics performed no remapper or GGTT stores. All 1,484 original
+translations matched at the three pin boundaries. The GT park check
+again observed an open requester path and zero fresh engine or L3
+acknowledgements. Ubuntu returned automatically at 1% and all four logs
+in USB session `session-00066187847d719c-00` passed offline verification.
+The exact-release Q35 cases and the local flush, memory and invalidation
+checks passed before installation.
+
+The next local checkpoint keeps the second framebuffer above BAR2.
+Review main `d93fcc865` and the independent Air6,1 and Pro11,2 scopes.
+Qualify absence of a lower-aperture alias to the private backing before
+either publishing or recycling it. The include-all snapshot provides
+no peer hold or posted completion. Keep those proofs and the native
+GT and firmware proofs independent of the GGTT address check.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep
