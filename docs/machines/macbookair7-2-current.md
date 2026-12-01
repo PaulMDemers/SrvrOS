@@ -625,6 +625,24 @@ bus-master, forcewake, framebuffer and alias checks. Record the
 transition and verify restoration within the existing deadlines, with
 zero GGTT writes.
 
+Physical release `5682a73699ee454c` at `feee67097` saved
+`session-000661962ddc97c3-00`. One request was issued with core status
+`0x10800303`. The first post-request status read passed with
+`0x40800300`. Six microseconds later the guard refused `0xc0800300`
+before the next register read. Only bit 31 differed, the read-only
+Core Active signal. Both values report the same actual core state and
+power-down state. The trial retained its mappings before an
+acknowledgement could be read, with Pipe A pinned and zero GGTT
+entry writes. The four USB files passed offline verification. The
+one-shot cleared and Ubuntu was subsequently verified at 1%.
+[Broadwell PRM volume 12, pp. 22–24](https://kiwitree.net/~lina/intel-gfx-docs/prm/bdw/intel-gfx-prm-osrc-bdw-vol12-pcie_config_registers_1.pdf#page=26)
+
+For the next checkpoint, allow the documented Core Active, Wakeup
+Request, and requested-state fields to vary after issuance. Keep the
+actual state, normal power-down policy, RFO state, and other checks
+required by the observed awake samples. Retain the original time bound,
+bus-master and forcewake checks, framebuffer pin, and GGTT write gate.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep

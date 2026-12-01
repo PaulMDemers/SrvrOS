@@ -212,8 +212,13 @@ static uint32_t intel_display_test_park_drain_core(void) {
         bf("park-cold-vcs1-upper-drain-before", 1))
         return 0x40800300;
     if (model_park_drain_writes && ++model_park_drain_post_store_checks >= 2) {
-        if (bf("park-cold-vcs1-upper-drain-awake", 1)) return 0x40800300;
+        if (bf("park-cold-vcs1-upper-drain-awake", 1)) {
+            if (model_park_drain_post_store_checks == 2) return 0x40800300;
+            if (model_park_drain_post_store_checks == 3) return 0xc0800300;
+            return 0x80800000;
+        }
         if (bf("park-cold-vcs1-upper-drain-unknown", 1)) return UINT32_MAX;
+        if (bf("park-cold-vcs1-upper-drain-cpd", 1)) return 0xc0800310;
     }
     return 0x10800303;
 }
@@ -1768,6 +1773,7 @@ int main(int argc,char **argv) {
   if (!strcmp(bootstrap_mode,"park-cold-vcs1-upper-drain-ack") ||
       !strcmp(bootstrap_mode,"park-cold-vcs1-upper-drain-late") ||
       !strcmp(bootstrap_mode,"park-cold-vcs1-upper-drain-unknown") ||
+      !strcmp(bootstrap_mode,"park-cold-vcs1-upper-drain-cpd") ||
       !strcmp(bootstrap_mode,"park-cold-vcs1-upper-drain-smi")) {
    assert(model_park_drain_writes == 1 && !park_drain.drain.complete &&
           host_park_drain_writer && !air_park.returned && !pulses && intel_gt_wake_retained());

@@ -439,7 +439,7 @@ class Runner:
             if trial_profile in GT_PARK_PROFILES:
                 manifest['park_upper_version'] = 1
             if trial_profile == GT_PARK_DRAIN:
-                manifest['park_dma_version'] = 3
+                manifest['park_dma_version'] = 4
         if trial_profile==FIRMWARE_IMPORT:
             manifest.update(owned_page_slot=12291, owned_page_version=4)
         self.frozen(manifest)

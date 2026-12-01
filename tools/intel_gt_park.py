@@ -24,6 +24,13 @@ DMA_CHECKS = ('binding', 'entry_clock', 'park_state', 'owner', 'hda_hold', 'writ
               'idle_policy', 'exit_clock', 'initial_ack')
 DMA_PATHS = ('enter', 'guard', 'read', 'write', 'close')
 DMA_AWAKE_CORE = (0x40800300, 0x40800000)
+DMA_CORE_LIVE_BITS = (1 << 31) | (1 << 30) | (0xff << 8)
+
+
+def dma_core_awake(core, version):
+    if version == 3:
+        return core in DMA_AWAKE_CORE
+    return core & ~DMA_CORE_LIVE_BITS == 1 << 23
 
 def verify_timing_file(timing, exit_log):
     rows = [row for row in exit_log.splitlines(keepends=True) if row.startswith(TIMING_PREFIXES)]
@@ -77,9 +84,11 @@ def upper_result(lines, cold, summary, backing_guard):
 def park_dma_result(lines, summary, cold, upper):
     rows = [line for line in lines if line.startswith('intel-park-dma: ')]
     require(len(rows) == 1)
-    version = 3 if rows[0].startswith('intel-park-dma: v=3 ') else 2 if rows[0].startswith('intel-park-dma: v=2 ') else 1
+    match = re.match(r'intel-park-dma: v=([1-4]) ', rows[0])
+    require(match)
+    version = int(match[1])
     refusal_keys = ('check', 'path', 'offset', 'at', 'observed') if version >= 2 else ()
-    core_keys = ('before_core', 'awake_core', 'awake_at', 'after_core') if version == 3 else ()
+    core_keys = ('before_core', 'awake_core', 'awake_at', 'after_core') if version >= 3 else ()
     record = fields(rows[0], 'intel-park-dma:', (
         'v', 'mapped', 'retired', 'complete', 'reason', 'uncertain', 'begin', 'end', 'reads', 'guards',
         'polls', 'attempts', 'writes', 'initial', 'final', 'control0', 'control1', *refusal_keys, *core_keys,
@@ -89,7 +98,7 @@ def park_dma_result(lines, summary, cold, upper):
     if refusal_keys:
         check, path, offset, at, observed = (record[k] for k in refusal_keys)
         if check:
-            require(1 <= check <= (len(DMA_CHECKS) if version == 3 else 16) and
+            require(1 <= check <= (len(DMA_CHECKS) if version >= 3 else 16) and
                     1 <= path <= len(DMA_PATHS) and record['mapped'])
             require(path == 3 and offset % 4 == 0 and offset <= 0x50c or
                     path == 4 and offset == 0x50c or path in (1, 2, 5) and offset == 0)
@@ -131,12 +140,13 @@ def park_dma_result(lines, summary, cold, upper):
                 (not record['writes'] or before and samples and upper['points'] and
                  record['initial'] == 0x0200000000000000 and
                  samples[0]['core'] & 7 == upper['points'][0]['core_after'] & 7 == 3) and
-                (not after or record['writes'] and (after & 7 == 3 or after in DMA_AWAKE_CORE)) and
-                (after not in DMA_AWAKE_CORE or awake_at) and
+                (not after or record['writes'] and (after & 7 == 3 or dma_core_awake(after, version))) and
+                (not dma_core_awake(after, version) or awake_at) and
                 (not record['complete'] or after) and bool(awake_at) == bool(awake))
         if awake_at:
             limit = samples[1]['begin'] if len(samples) == 2 else summary['poll_origin_us'] + 10000
-            require(record['writes'] and after and awake in DMA_AWAKE_CORE and record['begin'] <= awake_at <= limit)
+            require(record['writes'] and after and dma_core_awake(awake, version) and
+                    record['begin'] <= awake_at <= limit)
     bracketed = bool(restored and upper['all_samples_rc6'] and cold['residency_delta_mod32'] and not awake_at)
     return dict(summary=record, refusal=refusal, restored=restored,
                 bracketed=bracketed,

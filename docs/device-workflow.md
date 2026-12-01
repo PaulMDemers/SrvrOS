@@ -327,6 +327,12 @@ restoration still verify. Earlier versions retain their original
 interpretation. This diagnostic supplies no GPU cache or reader
 completion proof.
 
+Version 4 allows Broadwell's live Core Active, Wakeup Request and
+requested-state fields to change while polling. The actual core state
+and other fixed status fields still have to match the profiled awake
+state. The receipt keeps the full raw words. The decoder replays
+version 3 using its original exact values.
+
 The Pipe A writer receipt in `exit.log` qualifies the CPU register mapping
 under the same guard as the five engine ports. The diagnostic makes the
 sole supervisor UC alias writable, pins it across PCI bus-master reopening,

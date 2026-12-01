@@ -2,6 +2,10 @@
  * polled awake under the original holds. The receipt grants no GGTT lease. */
 enum { PARK_DRAIN_CPD = 0xc5280000u };
 #define PARK_DRAIN_FRESH_INITIAL 0x0200000000000000ull
+#define PARK_DRAIN_CORE_ACTIVE (1u << 31)
+#define PARK_DRAIN_WAKE_REQUEST (1u << 30)
+#define PARK_DRAIN_CORE_WISH (0xffu << 8)
+#define PARK_DRAIN_CORE_RFO (1u << 23)
 enum park_drain_check {
     PARK_DMA_BINDING = 1, PARK_DMA_ENTRY_CLOCK, PARK_DMA_PARK, PARK_DMA_OWNER,
     PARK_DMA_HDA, PARK_DMA_WRITER, PARK_DMA_ALIAS, PARK_DMA_UPPER,
@@ -158,9 +162,11 @@ static bool park_drain_live(enum park_drain_path path, uint32_t offset)
     bool issued = p->writes == 1 && !p->uncertain &&
         (p->state == VTD_DRAIN_POLLING || p->state == VTD_DRAIN_VERIFYING ||
          (path == PARK_DMA_CLOSE && p->state == VTD_DRAIN_COMPLETE));
-    /* Only the native observed awake values are admitted after the single
-     * store, with BME and forcewake still clear and the writer still pinned. */
-    bool awake = issued && (core == 0x40800300u || core == 0x40800000u);
+    /* Broadwell PRM volume 12, GT_CORE_STATUS. Ignore the live activity,
+     * wake request and wish fields. The rest must match the observed awake
+     * state: RC0, normal CPD state, outside C3/C6 and with RFO enabled. */
+    const uint32_t live_bits = PARK_DRAIN_CORE_ACTIVE | PARK_DRAIN_WAKE_REQUEST | PARK_DRAIN_CORE_WISH;
+    bool awake = issued && (core & ~live_bits) == PARK_DRAIN_CORE_RFO;
     if ((core & 7u) != 3 && !awake)
         return park_drain_refuse(path, offset, PARK_DMA_RC6, core);
     if (park_drain.policy[0] != PARK_DRAIN_CPD)
@@ -270,7 +276,7 @@ static bool park_drain_cold(void)
 static void park_drain_report(void)
 {
     const struct intel_vtd_drain *r = &park_drain.drain;
-    console_printf("intel-park-dma: v=3 mapped=%u retired=%u complete=%u reason=%u uncertain=%u begin=%u end=%u reads=%u guards=%u polls=%u attempts=%u writes=%u initial=%x final=%x control0=%x control1=%x check=%u path=%u offset=%x at=%u observed=%x before_core=%x awake_core=%x awake_at=%u after_core=%x\n",
+    console_printf("intel-park-dma: v=4 mapped=%u retired=%u complete=%u reason=%u uncertain=%u begin=%u end=%u reads=%u guards=%u polls=%u attempts=%u writes=%u initial=%x final=%x control0=%x control1=%x check=%u path=%u offset=%x at=%u observed=%x before_core=%x awake_core=%x awake_at=%u after_core=%x\n",
         (uint64_t)park_drain.mapped, (uint64_t)park_drain.retired, (uint64_t)r->complete,
         (uint64_t)r->reason, (uint64_t)r->p.uncertain, r->p.begin, r->end,
         (uint64_t)r->p.reads, (uint64_t)r->p.guards, (uint64_t)r->p.polls,
