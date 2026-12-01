@@ -1103,6 +1103,27 @@ the peer root denying both graphics BARs and access to the private RAM.
 Keep the inherited surface pinned. This trial can establish the backing
 and layout prerequisite while leaving the occupied mapping unchanged.
 
+Release `f6134fa730f8bf2f` at `1111c8cc0` completed the native
+fresh-range census in USB session `session-0006619b023e6bdd-00`. The
+active peer root excluded the two graphics BARs and the reserved
+1,484-page private extent at `0x411000` for covered requesters. The
+census checked all 1,048,576 GGTT entries in 731.028 ms and found no
+alias to that backing. All 1,484 entries starting at GPU address
+`0xffa00000` matched the inherited fallback PTE `0x8c001001`.
+
+Pipe A advanced 44 frames with the original backing pinned and its
+digest unchanged. All 2,048 read windows retired, the upper diagnostic
+loan returned, and the peer root and interrupt-remapping state restored.
+The run made zero PCI Command or GGTT stores. All three USB files passed
+SHA-256 verification and the offline exFAT and unmount checks. Ubuntu
+returned at 1%, the one-shot cleared, and recovery `9aa8dbf6fbda8252`
+remained installed.
+
+This closes the no-write layout prerequisite. The upper PTEs still
+point to inherited backing. The first one-page bind and rollback needs
+continuous requester exclusion and independent GPU completion before
+changing any of those entries.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep
