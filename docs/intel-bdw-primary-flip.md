@@ -337,6 +337,13 @@ the callback, including the alternate surface's fetch tail. An absent
 provider refuses before acquisition. A pending peer write or lost hold
 after acquisition keeps the ticket, interval and display pin for recovery.
 These tests expose zero GGTT writer or invalidation callbacks.
+The caller must keep independently identified firmware and display-proxy
+holds for the exact boot binding and borrowed interval. The drain captures
+both generations before checking the pipelines and verifies the same pair
+through peer completion and GPU reopening. A new generation cannot carry
+the earlier acknowledgement or completion forward. A missing provider
+refuses before the drain accesses graphics registers. Loss after request
+acquisition retains the loan and the original display pin.
 
 Run `make smoke-scanout-owned-page` to exercise the mapping core inside
 SrvrOS under QEMU. The fixture uses slot 12291 and models the device owner,

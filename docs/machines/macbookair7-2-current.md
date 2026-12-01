@@ -1008,6 +1008,36 @@ same pinned loan. A replacement hold cannot inherit evidence of engine,
 L3 or peer completion from the previous generation. Keep both outer
 holds through verified graphics reopening.
 
+Read-only Ubuntu checks after the PCH test found
+`IA32_VMX_BASIC=0x00da040000000012`, `IA32_SMM_MONITOR_CTL=0` and
+`IA32_FEATURE_CONTROL=0x5` on all four logical CPUs. The processor
+advertises dual-monitor support. The SMM transfer-monitor valid bit is
+clear, and the feature-control MSR is locked with SENTER disabled. The
+prior native PCH snapshots show the legacy trap still armed. The
+available receipts supply no firmware graphics hold. The review used
+read-only access throughout.
+[Intel SDM, §33.15](https://cdrdv2-public.intel.com/868136/252046-081-sdm-change-document.pdf#page=921)
+
+The display-fuse and codec receipts account for the video and audio
+producers. Their native trial still read `0x1f` from the device-side
+WiDi window after requester reopening, with no fresh engine or L3
+acknowledgement. The firmware and display-proxy generation providers
+cannot be backed by these endpoint observations. The Air needs a
+sustained hardware hold, a fresh after-engine L3 acknowledgement, and
+a separate destination-level witness for prior peer writes in that
+same interval.
+
+The verifier now records separate firmware and display-proxy generations
+for the pinned loan before the drain touches graphics registers. It
+checks both through the five engine acknowledgements, fresh L3
+writeback, peer completion and return. Six regressions reproduced on
+the previous core, covering missing or absent holds, loss during the
+L3 wait, and replacement of either hold after the drain. The updated
+core passed all 496 host cases and 275 Q35 cases, including retention of
+the loan and Pipe A pin on late loss. It also passed the freestanding
+2 KiB stack-frame check. Ubuntu stayed at 1%, with no new one-shot
+or USB session. The verified native PCH session remains the latest run.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep

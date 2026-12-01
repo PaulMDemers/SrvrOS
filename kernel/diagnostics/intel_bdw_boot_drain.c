@@ -39,7 +39,11 @@ static bool authorized(struct bdw_boot_drain *d)
         (d->original_backing && !d->io.surface_owned(d->io.ctx,&d->binding,&d->interval,d->original_backing)))
         return false;
     uint64_t active = d->io.held(d->io.ctx);
-    return active == (d->state == BDW_DRAIN_WAITING ? d->ticket : 0) && interval_held(d);
+    return active == (d->state == BDW_DRAIN_WAITING ? d->ticket : 0) && interval_held(d) &&
+        (!d->firmware_generation ||
+         (d->io.firmware_generation(d->io.ctx,&d->binding,&d->interval) == d->firmware_generation &&
+          d->io.proxy_generation(d->io.ctx,&d->binding,&d->interval) == d->proxy_generation &&
+          interval_held(d)));
 }
 
 static bool sample_guard(struct bdw_boot_drain *d)
@@ -255,7 +259,8 @@ static bool run(struct bdw_boot_drain *d, const struct bdw_boot_page_binding *b,
         (needs_empty ? b->original != 0 : !(b->original & 1u) || b->original == UINT64_MAX) ||
         !io || !io->ctx || !io->parent || !io->now ||
         !io->pause || !io->read || !io->read_pte || !io->select_l3 || !io->request || !io->held || !io->release ||
-        (framebuffer_bytes && !io->alias_owned) || (needs_peer_completion && !io->peer_writes_retired) ||
+        (framebuffer_bytes && !io->alias_owned) ||
+        (needs_peer_completion && (!io->peer_writes_retired || !io->firmware_generation || !io->proxy_generation)) ||
         !scanout_interval_boot_framebuffer_matches(b->mmio, b->aperture, b->aperture_bytes, b->fence_end)) return false;
     d->object = d;
     d->binding = *b;
@@ -282,6 +287,13 @@ static bool run(struct bdw_boot_drain *d, const struct bdw_boot_page_binding *b,
     if (d->interval.lender) {
         d->lender_pages = d->interval.lender->pages;
         d->lender_serial = d->interval.lender->serial;
+    }
+    if (needs_peer_completion) {
+        if (!tick(d)) return finish(d, BDW_DRAIN_REFUSED);
+        d->firmware_generation = d->io.firmware_generation(d->io.ctx,&d->binding,&d->interval);
+        d->proxy_generation = d->io.proxy_generation(d->io.ctx,&d->binding,&d->interval);
+        if (!d->firmware_generation || !d->proxy_generation || !tick(d))
+            return finish(d, BDW_DRAIN_REFUSED);
     }
 
     /* Refuse an undrained peer path before requesting the GPU traffic hold. */
@@ -318,7 +330,7 @@ static bool run(struct bdw_boot_drain *d, const struct bdw_boot_page_binding *b,
          * Verify both full-surface vectors after the provider returns. */
         if (!d->io.peer_writes_retired(d->io.ctx, &d->binding, &d->interval, d->ticket) ||
             !originals_live(d, expected) || !surface_live(d) ||
-            !intel_bdw_traffic_still_blocked(d, sample) || !tick(d) || !authorized(d))
+            !intel_bdw_traffic_still_blocked(d, sample) || !authorized(d) || !tick(d))
             return finish(d, BDW_DRAIN_RETAINED);
         d->peer_completion_seen = true;
     } else if (!tick(d)) return finish(d, BDW_DRAIN_RETAINED);
