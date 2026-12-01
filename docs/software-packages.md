@@ -166,9 +166,38 @@ ownership, the verified signer and archive digest, and exact dependencies
 are recorded in the app generation. The installer verifies the signed snapshot
 in memory, stages the bundle and receipt, and replaces the profile's active
 record only after staging succeeds. Review checks available space when the
-filesystem reports it. Removal deactivates the app and retains its files for
-running processes. Old and interrupted generations remain on disk pending
-garbage collection. These transactions cover process interruption. Physical
+filesystem reports it.
+
+## Managing installed profile packages
+
+```sh
+srvpkg list
+srvpkg rollback org.example.sketch-tools
+srvpkg clean
+```
+
+`list` shows the active signed packages in the current profile, ordered by
+package ID. Each row includes the package release, application ID, and signer
+fingerprint.
+
+`rollback` reactivates the previous retained release of an active package.
+It checks the retained bundle, package receipt, and exact dependencies before
+switching. Rollback swaps the current and previous releases, so repeating it
+reactivates the release you left. Older profile installs with a one-line
+activation record use their newest complete earlier release with a matching
+receipt as the initial rollback target. A normal `install` still checks for
+downgrades. Activation records written by a new install or rollback require
+this runtime or a newer one.
+
+`clean` reclaims superseded package generations and interrupted staging
+directories and pending activation records. It keeps each active release, its
+rollback target, and any generation with a running executable. After
+`srvpkg remove`, the package leaves the inventory and cleanup can reclaim its
+files once its applications exit. Complete bundles installed independently
+with `srvapp` and profile settings and documents are kept.
+
+The install store serializes changes and managed bundle launches through Files,
+Search, and `srvapp`. These transactions cover process interruption. Physical
 power-loss recovery still needs qualification.
 
 ## System installation and repositories

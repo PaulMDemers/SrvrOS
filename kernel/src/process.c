@@ -4886,6 +4886,38 @@ const char *process_name(const struct process *process) {
     return process != NULL ? process->name : "";
 }
 
+/* Normalize namespace aliases and compare on component boundaries. Case
+ * folding conservatively covers exFAT aliases. */
+int64_t process_exec_tree_busy(const char *path) {
+    char root[PROCESS_PATH_MAX], executable[PROCESS_PATH_MAX];
+    if (path[0] != '/' || !path[1]) return SRV_ERR_INVAL;
+    uint64_t irq = process_irq_save();
+    int64_t result = vfs_namespace_system_path(path, root, sizeof(root));
+    if (result >= 0) {
+        size_t length = local_strlen_limit(root, sizeof(root));
+        result = 0;
+        for (unsigned i = 0; i < PROCESS_MAX_PROCESSES; i++) {
+            const struct process *candidate = processes + i;
+            if (!candidate->allocated || candidate->reapable || !candidate->executable_path[0] ||
+                vfs_namespace_system_path(candidate->executable_path, executable, sizeof(executable)) < 0)
+                continue;
+            size_t n = 0;
+            for (; n < length; n++) {
+                unsigned a = root[n], b = executable[n];
+                if (a >= 'A' && a <= 'Z') a += 'a' - 'A';
+                if (b >= 'A' && b <= 'Z') b += 'a' - 'A';
+                if (a != b) break;
+            }
+            if (n == length && executable[n] == '/') {
+                result = 1;
+                break;
+            }
+        }
+    }
+    process_irq_restore(irq);
+    return result;
+}
+
 const char *process_executable_path(const struct process *process) {
     return process != NULL ? process->executable_path : "";
 }

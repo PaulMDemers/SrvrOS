@@ -3158,6 +3158,11 @@ static int64_t syscall_proc_control(uint64_t operation, uint64_t pid, uint64_t v
     case SRV_PROC_SET_FOREGROUND_PGROUP:
         process_set_foreground_group(value);
         return 0;
+    case SRV_PROC_EXEC_TREE_BUSY: {
+        char path[SRV_PATH_MAX];
+        if (!copy_user_string((const char *)(uintptr_t)pid, path, sizeof(path))) return SRV_ERR_FAULT;
+        return process_exec_tree_busy(path);
+    }
     default:
         return -1;
     }
