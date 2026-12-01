@@ -64,7 +64,7 @@ static scheduler_thread_fn resident_thread;
 static scheduler_wait_condition_fn resident_eligible;
 static jmp_buf resident_wait;
 static bool in_resident,resident_parked;
-static bool desktop_wait_service,desktop_timer_running,desktop_replug_wait_service;
+static bool desktop_wait_service,desktop_timer_running,desktop_replug_wait_service,desktop_hub_resolver;
 static void resident_turn(void);
 #ifndef SRVROS_XHCI_HTTP5_HOST_TEST
 bool scheduler_spawn(const char *name,scheduler_thread_fn entry,void *arg){
@@ -307,6 +307,7 @@ static void ap_packet(const uint8_t *p,size_t n){
  }
  if(p[23]==1){uint8_t r[1514];ap.icmp++;if(ap.case_id==18){ap_freeze();return;}ap_ip_header(r,p,1,n-34);memcpy(r+34,p+34,n-34);r[34]=0;if(ap.case_id==12)r[42]^=1;ap_p16(r+36,0);ap_p16(r+36,~ap_sum(r+34,n-34,0));ap_enqueue(r,n);if(ap.case_id==19 && ap.icmp==1)ap_arp_request();return;}
  assert(p[23]==6);ap.tcp++;const uint8_t *t=p+34;unsigned header=(t[12]>>4)*4,size=(unsigned)n-34;assert(header>=20 && header<=size && ap_u16(t+2)==80 && ap_sum(t,size,ap_sum(p+26,8,6+size))==65535);uint32_t seq=ap_u32(t+4);unsigned flags=t[13];
+ bool server_first_fin=http_reconnect_peer || wifi_desktop5.reconnect || desktop_hub_resolver;
  if(flags&2){assert(flags==2);ap.server_seq=9000;ap_tcp_reply(p,0x12,ap.server_seq++,seq+1,NULL,0);}
  else if(size>header){
 #ifdef SRVROS_RTL8188CU_IP_TEST
@@ -336,9 +337,9 @@ static void ap_packet(const uint8_t *p,size_t n){
    ap_http_request_check();
   }else assert(size-header==sizeof stack_request-1 && !memcmp(t+header,stack_request,sizeof stack_request-1));
   uint8_t bytes[sizeof stack_header-1+3072];memcpy(bytes,stack_header,sizeof stack_header-1);for(unsigned i=0;i<3072;i++)bytes[sizeof stack_header-1+i]=(uint8_t)('A'+i%26);
-  for(unsigned at=0;at<sizeof bytes;){unsigned count=(unsigned)sizeof bytes-at;if(count>1100)count=1100;bool last=(http_reconnect_peer || wifi_desktop5.reconnect) && !http_reconnect_peer_no_fin && at+count==sizeof bytes;ap_tcp_reply(p,last?0x19:0x18,ap.server_seq,seq+size-header,bytes+at,count);ap.server_seq+=count+(unsigned)last;at+=count;}
+  for(unsigned at=0;at<sizeof bytes;){unsigned count=(unsigned)sizeof bytes-at;if(count>1100)count=1100;bool last=server_first_fin && !http_reconnect_peer_no_fin && at+count==sizeof bytes;ap_tcp_reply(p,last?0x19:0x18,ap.server_seq,seq+size-header,bytes+at,count);ap.server_seq+=count+(unsigned)last;at+=count;}
  }else if(flags&1){
-  bool sent_fin=http_reconnect_peer || wifi_desktop5.reconnect;
+  bool sent_fin=server_first_fin;
 #ifdef SRVROS_NETGEAR_AUTO_FIXTURE
   sent_fin=sent_fin || netgear_auto_case || bu_test_replug_case;
 #endif
@@ -1061,7 +1062,7 @@ static void desktop_storage_turn(struct xhci_device *disk){
  stream_enqueue(&done,0);
  test_storage_wait_hook=NULL;
 }
-static bool desktop_model_removed,desktop_hub_resolver;
+static bool desktop_model_removed;
 static unsigned desktop_data_windows;
 static uint64_t desktop_first_generation;
 static uint32_t desktop_dhcp_ids[2];
