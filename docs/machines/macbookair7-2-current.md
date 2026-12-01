@@ -739,6 +739,26 @@ The trial supplies no GT or firmware completion proof and keeps the
 native GGTT writer unavailable.
 [Intel VT-d specification, §§3.17 and 6.5.4](https://cdrdv2-public.intel.com/774206/vt-directed-io-spec%20.pdf)
 
+Physical release `237e4e4e389a39f2` at `bb9c2041f` activated the
+guarded root at `0x401000` and restored the inherited disabled root at
+`0x8afa8000` in 50.203 ms. All three inventories agreed on both BARs,
+PCI Command, and the interrupt-remapping pointer. The 45.760 ms lower
+GGTT sweep checked all 65,536 entries and retired all 128 read-only
+windows. Pipe A advanced from frame 729 to 731 on the original pinned
+framebuffer. The original backing and fences matched after restoration.
+The trial issued 13 peer-remapper writes and zero PCI Command or GGTT
+writes. An independent host reconstruction matched all 11 used table
+pages by digest `0xbbd5a42fae22d9e0`. The table arena was released and
+the private scanout span stayed reserved through the trial.
+
+All three files in USB session `session-000661977a3d0e92-00` matched
+their recorded hashes after offline verification. The one-shot cleared
+and Ubuntu recovered at 1%. The native test qualifies guarded root
+activation and restoration with the inherited panel live. It did not
+inject a peer access on the Air. Q35 provides the directed DMA-denial
+evidence. Native requester exclusion for on-chip and firmware clients,
+earlier peer-destination writes, and GPU completion remain open.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep
