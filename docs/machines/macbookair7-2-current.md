@@ -407,6 +407,16 @@ disabled-root restoration with the PCI requesters left enabled and
 the inherited framebuffer pinned. The independent on-chip GPU
 completion proof is still required before any GGTT write.
 
+The active identity trial starts at `4c752b8f2`, with main `949da67a6`,
+Air6,1 `dfdfd2da4` and Pro11,2 `ce752ca9` reviewed. Scope is the
+Air peer VT-d controller, its boot recipe, Q35 fixture and USB receiver.
+Under the original framebuffer pin, retain the published identity table
+and private page, compare every PCI Command word before, during and after
+translation, and verify unchanged interrupt-remapping state. Require a
+fresh active status and drain, restore the original disabled root and
+recheck the backing before releasing storage. Issue zero PCI, GPU and
+GGTT stores. The exact automated trial runs at 1%.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep
