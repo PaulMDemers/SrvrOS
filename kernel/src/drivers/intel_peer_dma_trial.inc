@@ -2,6 +2,7 @@
 #include <srvros/intel_peer_dma_tables.h>
 #include <srvros/intel_peer_pci_hold.h>
 #include <srvros/x86_cache.h>
+#include "../arch/x86_64/io.h"
 
 #define PEER_DMA_VA (EDP_VA + 0x180000)
 #define PEER_VTD 0xfed91000ull
@@ -13,10 +14,19 @@
 #define PEER_DISABLED_GSTS 0x41000000u
 #define PEER_ACTIVE_GSTS 0xc1000000u
 #define PEER_UPPER_PTE (0x800000u + (0xffa00000u / 4096u) * sizeof(uint64_t))
+#define PEER_PCH_RCBA 0xfed1c000u
+#define PEER_PCH_PMBASE 0x1800u
+#define PEER_PCH_SAMPLE_US 10000u
 
 struct peer_cold_sample {
     uint64_t begin, end, pte;
     uint32_t core[2], residency, request[2], ack[2];
+};
+
+struct peer_pch_sample {
+    uint64_t begin, end, trap[4];
+    uint32_t smi_enable, smi_status, trap_status;
+    uint16_t pmcon;
 };
 
 enum peer_trial_stage {
@@ -43,6 +53,7 @@ static struct {
     struct intel_peer_dma_control remap;
     struct intel_dma_sample original;
     struct edp_dark_census scanout;
+    struct peer_pch_sample pch[2];
     uint64_t start, restore_begin, finish, table, before, after, alias;
     uint64_t scanout_limit, scanout_hash;
     uint64_t identity_arena, identity_private, identity_digest;
@@ -135,6 +146,52 @@ static bool peer_map(uint64_t physical, bool writable, const struct x86_cache_sn
 static uint32_t peer_word(uint32_t offset)
 {
     return *(volatile const uint32_t *)(PEER_DMA_VA + offset);
+}
+
+static bool peer_pch_decode(const struct pci_device *pch)
+{
+    return pch && !pch->bus && pch->device == 31 && !pch->function &&
+        pci_read_config32(pch, 0) == 0x9cc38086u && pci_read_config8(pch, 8) == 3 &&
+        pci_read_config32(pch, 0x40) == (PEER_PCH_PMBASE | 1u) &&
+        pci_read_config8(pch, 0x44) == 0x80u &&
+        pci_read_config32(pch, 0xf0) == (PEER_PCH_RCBA | 1u);
+}
+
+static void peer_pch_observe(unsigned phase, const struct x86_cache_snapshot *cache)
+{
+    const struct pci_device *pch = edp_session.backing.common.pch;
+    if (!peer_display_held() || peer_trial.mapped || !peer_pch_decode(pch)) return;
+
+    struct peer_pch_sample sample = {.begin = now(NULL), .pmcon = pci_read_config16(pch, 0xa0)};
+    const uint32_t saved_reason = peer_trial.alias_reason;
+    const uint64_t page = PEER_PCH_RCBA + 0x1000u;
+    bool valid = sample.begin && sample.pmcon != UINT16_MAX && peer_map(page, false, cache);
+    if (valid) {
+        sample.smi_enable = inl(PEER_PCH_PMBASE + 0x30u);
+        sample.smi_status = inl(PEER_PCH_PMBASE + 0x34u);
+        sample.trap_status = peer_word(0xe00);
+        valid = sample.smi_enable != UINT32_MAX && sample.smi_status != UINT32_MAX &&
+            sample.trap_status != UINT32_MAX;
+        for (unsigned i = 0; i < 4 && valid; ++i) {
+            const uint32_t offset = 0xe80u + i * 8u;
+            const uint32_t low = peer_word(offset), high = peer_word(offset + 4u);
+            sample.trap[i] = (uint64_t)high << 32 | low;
+            valid = sample.trap[i] != UINT64_MAX && low == peer_word(offset) && high == peer_word(offset + 4u);
+        }
+        valid = valid && inl(PEER_PCH_PMBASE + 0x30u) == sample.smi_enable &&
+            peer_pch_decode(pch) && pci_read_config16(pch, 0xa0) == sample.pmcon && peer_alias(page, false);
+    }
+    /* This sample uses the scratch alias before admission or after the peer
+     * root has returned. Failure cannot borrow the alias from a live root. */
+    if (!peer_retire_alias()) {
+        peer_trial.retained = true;
+        return;
+    }
+    peer_trial.alias_reason = saved_reason;
+    if (!valid || !peer_display_held()) return;
+    sample.end = now(NULL);
+    if (sample.end > sample.begin && sample.end - sample.begin <= PEER_PCH_SAMPLE_US)
+        peer_trial.pch[phase] = sample;
 }
 
 static bool peer_xhci_idle(const struct x86_cache_snapshot *cache)
@@ -748,6 +805,10 @@ static void peer_exercise(void)
     peer_trial.stage = PEER_XHCI_IDLE;
     if (!peer_xhci_idle(&cache)) return;
     peer_trial.stage = PEER_REMAP_BASELINE;
+    if (peer_trial.close_io) {
+        peer_pch_observe(0, &cache);
+        if (peer_trial.retained) return;
+    }
     if (!dma_table_current() || !dma_resource_at(PEER_VTD) || !peer_map(PEER_VTD, !peer_trial.preflight, &cache) ||
         !intel_dma_read_endpoint(&peer_trial.original, &reads) ||
         peer_trial.original.version != 0x10 || peer_trial.original.cap != 0x00d2008c20660462ull ||
@@ -771,6 +832,9 @@ static void peer_exercise(void)
         if (peer_prepare_identity(&cache) && (!peer_trial.full_scanout || peer_scanout_prepare(a)) &&
             (!peer_trial.graphics_drain || peer_graphics_prepare(a)))
             peer_switch_identity(a, remap);
+        if (peer_trial.close_io && peer_trial.pch[0].end && peer_trial.stage == PEER_IDENTITY_COMPLETE &&
+            !peer_trial.retained)
+            peer_pch_observe(1, &cache);
         return;
     }
     if (!peer_prepare_root(&cache)) return;
@@ -875,6 +939,12 @@ int intel_peer_dma_probe_boot(enum intel_peer_dma_boot_mode mode)
     if (peer_trial.close_io)
         console_printf("intel-peer-io-decode: v=1 iobar=%x held_checks=%u\n",
             (uint64_t)edp_span_drain.iobar, (uint64_t)edp_span_drain.io_held_checks);
+    for (unsigned i = 0; i < 2 && peer_trial.pch[i].end; ++i) {
+        const struct peer_pch_sample *s = &peer_trial.pch[i];
+        console_printf("intel-peer-pch-smi: v=1 phase=%u begin=%u end=%u pmcon=%x enable=%x status=%x trap_status=%x trap0=%x trap1=%x trap2=%x trap3=%x authority=0\n",
+            (uint64_t)i, s->begin, s->end, (uint64_t)s->pmcon, (uint64_t)s->smi_enable,
+            (uint64_t)s->smi_status, (uint64_t)s->trap_status, s->trap[0], s->trap[1], s->trap[2], s->trap[3]);
+    }
     if (peer_trial.graphics_drain) {
         edp_span_drain_report("intel-peer-graphics-drain:");
         console_printf("intel-peer-graphics-scope: v=1 admitted=%u verified=%u guard=%u returned=%u\n",

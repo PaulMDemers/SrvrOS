@@ -110,6 +110,15 @@ samples with I/O decode held off. The profile qualifies this one access
 route. CPU MMIO and on-chip display-proxy exclusion and independent
 peer-destination and L3 completion are still required for the full test.
 
+Current I/O-decode builds also attempt two read-only PCH SMI snapshots
+outside the peer-remapper timing window, with the original framebuffer
+still pinned. The adapter checks the Air's LPC identity, ACPI I/O decode
+and RCBA geometry. The USB receipt records SMI enable, SMI status and all
+four trap registers before the root switch and after restoration. The
+collector checks the timing, fields and identical boot and terminal
+records. Earlier receipts remain readable. The PCH samples report
+interrupt and trap configuration without granting firmware exclusion.
+
 The Air7,2 `intel-firmware-import-v1` profile selects `--intel-firmware-import`.
 It imports both classified firmware buffers as a permanent GPU-address reservation
 and borrows slot 8704 under the existing CPU and display guard. The receipt

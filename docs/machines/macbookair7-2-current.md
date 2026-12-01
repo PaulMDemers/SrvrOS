@@ -961,6 +961,17 @@ and after restoration with Pipe A still pinned. Use read-only access
 and keep the samples outside the remapper timing window. These samples
 can identify which firmware controls need a handoff.
 
+Three fresh read-only Ubuntu samples matched. LPC revision 3 had
+`PMBASE=0x1801`, `RCBA=0xfed1c001`, `GEN_PMCON_1=0x12e4`,
+`SMI_EN=0x33`, `SMI_STS=0x4900` and `TRSR=0`. Global SMI, APMC
+and sleep-triggered SMI were enabled. `IOTR0=0x000000f000fc2001`
+was the only armed trap. The sampling did not clear status or issue a
+trapped cycle. The PCH's global enable controls its own delivery path,
+and the CPU also supports SMI messages through the APIC. This evidence
+does not supply a complete firmware hold.
+[Intel platform I/O datasheet, pp. 329 and 444–447](https://www.intel.com/content/dam/www/public/us/en/documents/datasheets/core-m-processor-platform-i-o-datasheet.pdf)
+· [Intel SDM, §33.2](https://cdrdv2-public.intel.com/868136/252046-081-sdm-change-document.pdf#page=904)
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep

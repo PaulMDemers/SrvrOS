@@ -28,6 +28,7 @@ GRAPHICS_DRAIN_ROW = 'intel-peer-graphics-drain:'
 GRAPHICS_SCOPE_ROW = 'intel-peer-graphics-scope:'
 JOINED_ROW = 'intel-peer-joined:'
 IO_DECODE_ROW = 'intel-peer-io-decode:'
+PCH_SMI_ROW = 'intel-peer-pch-smi:'
 RC6_ROW = 'intel-peer-rc6:'
 IDENTITY_PREFLIGHT = 12
 IDENTITY_COMPLETE = 13
@@ -301,6 +302,27 @@ def result(text, *, native=True, preflight=False, identity_live=False, scanout=F
                 or (complete and (not iobar or not checks))):
             raise ValueError('Incomplete graphics I/O decode hold')
         report['io_decode'] = observed
+    pch_rows = [line for line in lines if line.startswith(PCH_SMI_ROW)]
+    if len(pch_rows) > (2 if native and close_io else 0):
+        raise ValueError('Unexpected PCH SMI samples')
+    if pch_rows:
+        trap_words = ('trap0', 'trap1', 'trap2', 'trap3')
+        control_words = ('pmcon', 'enable', 'status', 'trap_status')
+        words = (*control_words, *trap_words)
+        samples = [fields(line, PCH_SMI_ROW, ('v', 'phase', 'begin', 'end', *words, 'authority'), words)
+                   for line in pch_rows]
+        for phase, sample in enumerate(samples):
+            if (sample['phase'] != phase or not 0 < sample['begin'] < sample['end'] <= sample['begin'] + 10_000
+                    or sample['authority'] or sample['pmcon'] >= 0xffff
+                    or any(sample[key] >= 0xffffffff for key in control_words[1:])
+                    or any(sample[key] == 0xffffffffffffffff for key in trap_words)):
+                raise ValueError('Invalid PCH SMI sample')
+            sample['armed_traps'] = sum((sample[key] & 1) << i for i, key in enumerate(trap_words))
+        if (stage < 4 or (report['begin'] and samples[0]['end'] > report['begin'])
+                or (len(samples) == 2 and (stage != IDENTITY_COMPLETE or report['switch']['step'] != 5
+                                           or not report['end'] or samples[1]['begin'] < report['end']))):
+            raise ValueError('PCH SMI sample escaped the remapper boundaries')
+        report['pch_smi'] = samples
     rc6_rows = [line for line in lines if line.startswith(RC6_ROW)]
     if len(rc6_rows) > (3 if rc6 and native else 0):
         raise ValueError('Unexpected or duplicate RC6 sampling phase')
@@ -335,7 +357,7 @@ def checkpoint(pre, terminal, native=False, *, preflight=False, identity_live=Fa
     checkpoint_prefixes = ('laptop-capture: boot options=', 'intel-display-', 'intel-backing-',
                            'intel-cache-', ROW + ' v=', XHCI_ROW, INVENTORY_ROW, TABLE_ROW, PCI_ROW, IDENTITY_ROW,
                            SWITCH_ROW, SCANOUT_ROW, DISPLAY_BARS_ROW, GRAPHICS_DRAIN_ROW, GRAPHICS_SCOPE_ROW,
-                           JOINED_ROW, IO_DECODE_ROW, RC6_ROW)
+                           JOINED_ROW, IO_DECODE_ROW, PCH_SMI_ROW, RC6_ROW)
     before = [line for line in pre.splitlines() if line.startswith(checkpoint_prefixes)]
     after = [line for line in terminal.splitlines() if line.startswith(checkpoint_prefixes)]
     commands = [line.split('=', 1)[1] for line in before if line.startswith(checkpoint_prefixes[0])]

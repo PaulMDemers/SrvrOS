@@ -76,6 +76,31 @@ class PeerBootTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             recipe(command, graphics=True, display_bars=True)
 
+    def test_pch_smi_samples_bracket_the_restore_without_authority(self):
+        _, base, scope, drain = graphics_checkpoint('peer-io-decode')
+        pre = (base + scope + drain.replace('held=0x00900003', 'held=0x00900002') +
+               'intel-peer-display-bars: v=1 inventories=3 mmio=0xc0000000 aperture=0xb0000000 authority=none\n'
+               'intel-peer-joined: v=1 restore_begin=66000\n'
+               'intel-peer-io-decode: v=1 iobar=0x3001 held_checks=57\n')
+        fields = ('pmcon=0x12e4 enable=0x33 status=0x4900 trap_status=0x0 '
+                  'trap0=0xf000fc2001 trap1=0x0 trap2=0x0 trap3=0x0 authority=0\n')
+        before = 'intel-peer-pch-smi: v=1 phase=0 begin=900 end=950 ' + fields
+        after = 'intel-peer-pch-smi: v=1 phase=1 begin=68100 end=68400 ' + fields
+        pre += before + after
+        terminal = pre + 'laptop-capture: completed=yes\n'
+        _, parse_result, parse_checkpoint = trial_parsers(IO_DECODE_PROFILE)
+        samples = parse_result(terminal)['peer_boot']['pch_smi']
+        self.assertEqual([sample['armed_traps'] for sample in samples], [1, 1])
+        self.assertTrue(parse_checkpoint(pre, terminal, native=True))
+        for altered in (terminal.replace(before, ''), terminal.replace(before, before + before),
+                        terminal.replace('end=950', 'end=1300'), terminal.replace('begin=68100', 'begin=67999'),
+                        terminal.replace('authority=0', 'authority=1'),
+                        terminal.replace('enable=0x33', 'enable=0xffffffff')):
+            with self.subTest(altered=altered), self.assertRaises(ValueError):
+                parse_result(altered)
+        with self.assertRaises(ValueError):
+            parse_checkpoint(pre, terminal.replace('status=0x4900', 'status=0x0'), native=True)
+
     def test_bars_stay_excluded_until_after_graphics_drain_and_pci_restore(self):
         command, base, scope, drain = graphics_checkpoint('peer-bars-drain')
         bars = 'intel-peer-display-bars: v=1 inventories=3 mmio=0xc0000000 aperture=0xb0000000 authority=none\n'
