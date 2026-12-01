@@ -10,6 +10,7 @@ import time
 from displayd_frame_smoke import choose_port, connect_serial, stop_process
 from displayd_resolution_smoke import build_iso
 from desktop_foundation_smoke import QMP
+from virtio_gpu_present_smoke import ppm
 
 
 def main():
@@ -69,45 +70,42 @@ def main():
                     qmp.mouse(0,0,1);qmp.mouse(0,0,0)
                 def shot(name):
                     time.sleep(.5);qmp.call("screendump",{"filename":str(out/f"{name}.ppm")})
+                def select_tab(index):
+                    click(57+16+(560-32)*(2*index+1)//8,132+32)
+                def desktop_pixel(name):
+                    width, _, pixels=ppm(out/f"{name}.ppm")
+                    at=(360*width+1050)*3
+                    return pixels[at:at+3]
                 wait(b"srv> ",100)
                 serial.sendall(b"run /fat/bin/deskd --apps-trace\n")
                 wait(b"desktools: starting role=text");wait(b"deskd: commit")
                 click(790,750);wait(b"desktools: starting role=settings");wait(b"deskd: commit");shot("settings-default")
-                # Scroll one full viewport to the text and clock controls.
-                shortcut("pgdn")
-                click(210,252);wait(b"text=20 offset=0 flags=3 wallpaper=0")
+                select_tab(2)
+                click(233,264);wait(b"text=20 offset=0 flags=3 wallpaper=0")
                 wait(b"status=1 text=20 offset=0 flags=3 wallpaper=0")
-                click(110,374);wait(b"text=20 offset=0 flags=2 wallpaper=0")
-                click(110,410);wait(b"text=20 offset=0 flags=0 wallpaper=0")
-                click(140,488);shortcut("ctrl-a");type_text("-04:00");qmp.key("ret")
+                click(110,383);wait(b"text=20 offset=0 flags=2 wallpaper=0")
+                click(110,419);wait(b"text=20 offset=0 flags=0 wallpaper=0")
+                click(140,496);shortcut("ctrl-a");type_text("-04:00");qmp.key("ret")
                 wait(b"text=20 offset=-240 flags=0 wallpaper=0")
                 wait(b"status=1 text=20 offset=-240 flags=0 wallpaper=0");shot("clock-offset")
-                # Resize shorter, then Page Down scrolls the shared viewport; pick Sand.
-                qmp.mouse(613-pointer[0],688-pointer[1]);pointer[:]=[613,688]
-                qmp.mouse(0,0,1);qmp.mouse(0,-80,1);qmp.mouse(0,0,0);pointer[1]-=80;time.sleep(.5)
-                shortcut("pgdn");shot("settings-scrolled");click(225,223)
+                select_tab(1);shot("wallpaper-gallery-blue")
+                click(328,248)
                 wait(b"text=20 offset=-240 flags=0 wallpaper=1")
-                wait(b"status=1 text=20 offset=-240 flags=0 wallpaper=1");shot("settings-saved")
-                # The middle of the longer settings viewport contains native
-                # trackpad controls. They must save without disturbing clock/color.
-                click(545,328);wait(b"pointer_speed=5 acceleration=1")
-                click(110,376);wait(b"pointer_speed=5 acceleration=0")
+                wait(b"status=1 text=20 offset=-240 flags=0 wallpaper=1");shot("wallpaper-gallery-sand")
+                assert desktop_pixel("wallpaper-gallery-blue")!=desktop_pixel("wallpaper-gallery-sand")
+                select_tab(3)
+                click(545,252);wait(b"pointer_speed=5 acceleration=1")
+                click(110,300);wait(b"pointer_speed=5 acceleration=0")
                 wait(b"status=1 text=20 offset=-240 flags=0 wallpaper=1 pointer_speed=5 acceleration=0")
-                click(110,416);wait(b"pointer_speed=5 acceleration=0 disable_while_typing=1")
+                click(110,340);wait(b"pointer_speed=5 acceleration=0 disable_while_typing=1")
                 wait(b"status=1 text=20 offset=-240 flags=0 wallpaper=1 pointer_speed=5 acceleration=0 disable_while_typing=1")
-                click(110,496);wait(b"disable_while_typing=1 tap_to_click=0 two_finger_tap=1")
+                click(110,420);wait(b"disable_while_typing=1 tap_to_click=0 two_finger_tap=1")
                 wait(b"status=1 text=20 offset=-240 flags=0 wallpaper=1 pointer_speed=5 acceleration=0 disable_while_typing=1 tap_to_click=0 two_finger_tap=1")
-                # The last checkbox straddles the viewport edge; reveal it
-                # with the scrollbar before attempting to activate it. The 14px drag
-                # accounts for the longer content and advances about 63px.
-                qmp.mouse(590-pointer[0],420-pointer[1]);pointer[:]=[590,420]
-                qmp.mouse(0,0,1);qmp.mouse(0,14,1);qmp.mouse(0,0,0);pointer[1]+=14
-                click(110,474);wait(b"disable_while_typing=1 tap_to_click=0 two_finger_tap=0")
+                click(110,460);wait(b"disable_while_typing=1 tap_to_click=0 two_finger_tap=0")
                 wait(b"status=1 text=20 offset=-240 flags=0 wallpaper=1 pointer_speed=5 acceleration=0 disable_while_typing=1 tap_to_click=0 two_finger_tap=0")
                 shot("trackpad-settings")
                 assert b"desktools: brightness percent=-1" in output
-                shortcut("pgdn");shot("brightness-unavailable")
-                click(300,440);time.sleep(.3)
+                click(300,576);time.sleep(.3)
                 assert b"deskd: brightness requested=" not in output
                 shortcut("f10");shortcut("end");shortcut("ret")
                 wait(b"deskd: exited",60);wait(b"srv> ")
@@ -119,25 +117,29 @@ def main():
                 serial.sendall(b"run /fat/bin/deskd --apps-trace\n")
                 wait_all([b"status=1 text=20 offset=-240 flags=0 wallpaper=1 pointer_speed=5 acceleration=0 disable_while_typing=1 tap_to_click=0 two_finger_tap=0", b"deskd: commit"])
                 click(790,750);wait(b"desktools: starting role=settings");shot("settings-restored")
-                shortcut("pgdn")
-                qmp.mouse(613-pointer[0],688-pointer[1]);pointer[:]=[613,688]
-                qmp.mouse(0,0,1);qmp.mouse(0,-80,1);qmp.mouse(0,0,0);pointer[1]-=80;time.sleep(.5)
-                shortcut("pgdn");click(110,416)
+                select_tab(3);click(110,340)
                 wait(b"pointer_speed=5 acceleration=0 disable_while_typing=0")
                 wait(b"status=1 text=20 offset=-240 flags=0 wallpaper=1 pointer_speed=5 acceleration=0 disable_while_typing=0")
-                click(110,496);wait(b"disable_while_typing=0 tap_to_click=1 two_finger_tap=0")
-                qmp.mouse(590-pointer[0],420-pointer[1]);pointer[:]=[590,420]
-                qmp.mouse(0,0,1);qmp.mouse(0,14,1);qmp.mouse(0,0,0);pointer[1]+=14
-                click(110,474);wait(b"disable_while_typing=0 tap_to_click=1 two_finger_tap=1")
+                click(110,420);wait(b"disable_while_typing=0 tap_to_click=1 two_finger_tap=0")
+                click(110,460);wait(b"disable_while_typing=0 tap_to_click=1 two_finger_tap=1")
                 wait(b"status=1 text=20 offset=-240 flags=0 wallpaper=1 pointer_speed=5 acceleration=0 disable_while_typing=0 tap_to_click=1 two_finger_tap=1")
                 shot("tap-settings-restored")
+                select_tab(1);shot("wallpaper-gallery-restored")
+                assert desktop_pixel("wallpaper-gallery-restored")==desktop_pixel("wallpaper-gallery-sand")
+                # Drag outside the bottom-right corner to use the compact gallery.
+                qmp.mouse(620-pointer[0],695-pointer[1]);pointer[:]=[620,695]
+                qmp.mouse(0,0,1);qmp.mouse(-220,-240,1);qmp.mouse(0,0,0);pointer[:]=[400,455]
+                wait(b"frame=56,88,342,365");shot("wallpaper-gallery-compact")
+                shortcut("pgdn");click(120,340)
+                wait(b"status=1 text=20 offset=-240 flags=0 wallpaper=2")
+                shot("wallpaper-gallery-compact-selected")
                 shortcut("f10");shortcut("end");shortcut("ret");wait(b"deskd: exited",60);wait(b"srv> ")
                 if b"failure=1" in output or b"deskd: FAIL" in output or b"exception:" in output:
                     raise RuntimeError("Guest failure; see serial.log")
                 serial.close();qmp.stream.close();qmp.sock.close()
             finally:
                 stop_process(process);(out/"serial.log").write_bytes(output)
-    print(f"desktop-settings: PASS shared controls, clock format/offset, live appearance, verified persistence and fresh-session reload. Evidence: {out}")
+    print(f"desktop-settings: PASS tabs, live wallpaper gallery at normal and compact sizes, clock/trackpad settings and fresh-session persistence. Evidence: {out}")
 
 
 if __name__=="__main__": main()

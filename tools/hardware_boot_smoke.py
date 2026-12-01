@@ -170,17 +170,23 @@ def workspace_preferences(ui, serial, process, logs, restored=False, expanded=Fa
     wait_for(serial, lambda s: "desktools: starting role=settings" in s, process, 30)
     time.sleep(1)
     # Help is slot 0; Settings is slot 1, content origin (57,132).
-    # Shorten its window, then scroll to the trackpad controls.
-    ui.mouse(613-24, 688-56)
-    ui.mouse(0, 0, 1); ui.mouse(0, -80, 1); ui.mouse(0, 0, 0)
-    shortcut("pgdn")
-    pointer=[613,608]
+    pointer=[24,56]
     def click(x,y):
         ui.mouse(x-pointer[0],y-pointer[1]);pointer[:]=[x,y]
         ui.mouse(0,0,1);ui.mouse(0,0,0)
-    if not restored:
-        click(545,430-(94 if expanded else 0))  # Speed 5; the initial default is 3.
-    click(110,478-(94 if expanded else 0))  # First boot disables acceleration; second re-enables it.
+    if "desktools: settings pages=4" in serial.read_text(errors="replace"):
+        click(535,164)  # Devices tab.
+        if not restored:
+            click(545,252)
+        click(110,300)
+    else:
+        ui.mouse(613-24, 688-56)
+        ui.mouse(0, 0, 1); ui.mouse(0, -80, 1); ui.mouse(0, 0, 0)
+        shortcut("pgdn")
+        pointer[:]=[613,608]
+        if not restored:
+            click(545,430-(94 if expanded else 0))
+        click(110,478-(94 if expanded else 0))
     time.sleep(1)
     ui.call("screendump", {"filename": str(logs / ("workspace-settings-restored.ppm" if restored else "workspace-settings-saved.ppm"))})
     before=len(serial.read_text(errors="replace"))
@@ -1085,10 +1091,11 @@ def main():
                                 w = min(logical[0]-16, 1442)
                                 h = min(logical[1]-132, 945)
                                 sx = (logical[0]-w)//2
-                                offset = 2076-(h-45-108)
+                                content, section = (970, 752) if tabbed_settings else (2076, 1774)
+                                offset = max(0, content-(h-45-108))
                                 x = {"scale": 208, "apply": 64, "keep": 64, "revert": 160}[name]
                                 y = 72 if name == "scale" else 112
-                                click(sx+1+x, 52+44+64+1774+y+16-offset)
+                                click(sx+1+x, 52+44+64+section+y+16-offset)
 
                             def scroll_bottom():
                                 for _ in range(5):
@@ -1122,7 +1129,11 @@ def main():
                             text = wait_for(serial,settings_geometry,process,30)
                             settings_pid = int(re.findall(r"deskd: geometry pid=(\d+)",text)[-1])
                             shortcut("meta_l-alt-down")
-                            wait_for(serial,lambda s:f"deskd: zoom pid={settings_pid} maximized=1" in s,process,20)
+                            resized=wait_for(serial,lambda s:f"deskd: zoom pid={settings_pid} maximized=1" in s,process,20)
+                            tabbed_settings="desktools: settings pages=4" in resized
+                            if tabbed_settings:
+                                w=min(logical[0]-16,1442)
+                                click((logical[0]-w)//2+17+(w-34)*7//8,128)
                             select_scale(2,125,"revert")
                             select_scale(2,150,"timeout")
                             select_scale(2,175,"keep")

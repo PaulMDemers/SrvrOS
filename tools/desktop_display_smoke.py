@@ -151,10 +151,8 @@ def main():
                         shortcut('pgdn')
 
                 def cursor_row(content_y):
-                    sx, sy, sw, sh = maximized_frame()
-                    # The cursor controls are visible one page above the bottom at 1440x900.
-                    offset = 2076 - 2*(sh-45-108)
-                    return sx+1, sy+44+64+content_y-offset, sw-2
+                    sx, sy, sw, _ = maximized_frame()
+                    return sx+1, sy+44+64+content_y, sw-2
 
                 def cursor_pixels(name, expected):
                     x, y = 1200, 536
@@ -180,11 +178,11 @@ def main():
 
                 def display_button(which):
                     # Maximized Settings occupies the standard work area. The
-                    # scrollbar is at its end; Settings content height is 2076.
+                    # Devices scrollbar is at its end.
                     sx, sy, _, sh = maximized_frame()
                     content_h = sh - 45
-                    offset = 2076 - (content_h - 108)
-                    local_y = 64 + 1774 + (72 if which in ('mode', 'scale') else 112) - offset + 16
+                    offset = max(0, 970 - (content_h - 108))
+                    local_y = 64 + 752 + (72 if which in ('mode', 'scale') else 112) - offset + 16
                     x = {'mode': 24+55, 'scale': 172+36, 'apply': 24+40,
                          'keep': 24+40, 'revert': 120+40}[which]
                     click(sx + 1 + x, sy + 44 + local_y)
@@ -223,17 +221,17 @@ def main():
                 sx, sy, sw, sh = geometry(settings_pid)
                 click(sx + sw - 56, sy + 20)
                 wait(b'deskd: zoom pid=' + settings_pid + b' maximized=1 ')
-                scroll_bottom()
-                shortcut('pgup')
                 cursor_pixels('cursor-arrow-100', [(0, 0, '252a30'), (8, 18, '252a30')])
-                x, y, width = cursor_row(900+328+16)
+                x, y, width = cursor_row(300+36+16)
                 column = (width-64)//3
                 click(x+34+column, y); wait(b'cursor_icon=1 cursor_scale=100')
                 cursor_pixels('cursor-triangle-100', [(0, 0, '252a30'), (7, 15, '252a30')])
                 click(x+34+2*column, y); wait(b'cursor_icon=2 cursor_scale=100')
-                _, y, _ = cursor_row(900+412+16)
+                _, y, _ = cursor_row(376+36+16)
                 click(x+width-54, y); wait(b'cursor_icon=2 cursor_scale=200')
                 cursor_pixels('cursor-crosshair-200', [(0, 0, 'f0f1f3'), (-14, 0, '252a30'), (0, 14, '252a30')])
+                sx, sy, sw, _ = maximized_frame()
+                click(sx+17+(sw-2-32)*7//8, sy+76)  # Devices tab.
                 scroll_bottom()
                 # Index zero is inherited1440x900, then deduplicated presets
                 # 1024x768,1280x800,1920x1080.

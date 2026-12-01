@@ -1,6 +1,7 @@
 #include "scene.h"
 #include <srvros/desktop_protocol.h>
 #include <srvros/desktop_apps.h>
+#include <srvros/desktop_wallpaper.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -375,10 +376,8 @@ void desktop_draw(struct desk_canvas *c,const struct desktop_scene *s) {
 void desktop_draw_ordered(struct desk_canvas *c,const struct desktop_scene *s,
     const int *order,int occlusion) {
     const struct desk_theme *t=scene_theme(s);
-    static const uint32_t tops[]={0x587fa4,0xc8baa6,0x697887};
-    static const uint32_t bottoms[]={0xa4bfd3,0xeee7db,0xb5c1cc};
-    unsigned wallpaper=s->wallpaper>=0 && s->wallpaper<3?(unsigned)s->wallpaper:0;
-    desk_theme_gradient(c,(struct desk_rect){0,0,c->width,c->height},tops[wallpaper],bottoms[wallpaper]);
+    const struct desk_wallpaper *wallpaper=desk_wallpaper_preset((unsigned)s->wallpaper);
+    desk_theme_gradient(c,(struct desk_rect){0,0,c->width,c->height},wallpaper->top,wallpaper->bottom);
     desk_theme_glass(c,(struct desk_rect){0,0,c->width,44},t->chrome_top,t->chrome_bottom,t->glass_alpha,0);
     desk_fill(c,(struct desk_rect){0,43,c->width,1},t->chrome_border);
     if(s->apps) {
