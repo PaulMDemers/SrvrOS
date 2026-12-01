@@ -643,6 +643,9 @@ def account_profile_case(target, recovery, out, args, data, local_mode, receipt)
     with VM(target, out, 'profile-enroll', args, 'recovery') as vm:
         vm.enroll('alpha', 1001)
         vm.enroll('beta', 1002)
+        legacy = vm.command(f'/fat/bin/profile import {bundle} /fat/home/legacy-shared legacy 2001 2001')
+        if b'profile: imported' not in legacy:
+            raise RuntimeError('ordinary portable profile was not imported for the offline export check')
         vm.command('/fat/bin/cp /fat/bin/local-session /fat/bin/session-stock')
         vm.command('/fat/bin/cp /fat/signin-test/session /fat/bin/local-session')
         vm.command('/fat/bin/chmod 755 /fat/bin/local-session')
@@ -723,7 +726,11 @@ def account_profile_case(target, recovery, out, args, data, local_mode, receipt)
             except StopIteration:
                 continue
             raise RuntimeError(f'{name}: transfer artifacts remain after recovery')
-    receipt['cases'].append({'exact_bytes_permissions_and_account_store_after_reboot': 'PASS'})
+    for document, expected in ACCOUNT_PROFILE_DOCS.items():
+        if fs.read(f'home/legacy-shared/Documents/{document}') != expected:
+            raise RuntimeError('ordinary profile changed during account imports')
+    receipt['cases'].append({'exact_bytes_permissions_and_account_store_after_reboot': 'PASS',
+                             'ordinary_profile_bytes_preserved': 'PASS'})
     receipt['document_sha256'] = {name: sha(value) for name, value in ACCOUNT_PROFILE_DOCS.items()}
 
 
