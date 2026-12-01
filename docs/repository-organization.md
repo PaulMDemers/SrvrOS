@@ -35,11 +35,26 @@ git submodule update --init --recursive
 git submodule status --recursive
 ```
 
-For this migration before it lands on main, clone with
-`--branch overhaul/modular-desktop`. Existing checkouts crossing the extraction
-commit may retain old tracked files or submodule metadata. Save any local work
-first and prefer a fresh recursive checkout for migration. Do not delete dirty
-module directories to suppress checkout warnings.
+Use the recorded gitlinks as the baseline for integration work. A companion
+repository's default branch can differ from the revision SrvrOS consumes.
+Compare `git ls-tree HEAD userspace/widgets userspace/apps ports` with
+`git submodule status` before selecting a different revision. Save local work
+before changing branches or updating submodules.
+
+## Agent entry points
+
+| Checkout | Instructions | Development and validation |
+| --- | --- | --- |
+| SrvrOS | [AGENTS.md](../AGENTS.md) | [Development](development.md), [testing](testing.md) |
+| SrvrUI | [AGENTS.md](../userspace/widgets/AGENTS.md) | [Standalone and SDL3 guide](../userspace/widgets/docs/host-showcase.md), [test provenance](../userspace/widgets/tests/README.md) |
+| SrvrApps | [AGENTS.md](../userspace/apps/AGENTS.md) | [App development](../userspace/apps/docs/development.md) |
+| SrvrPorts | [AGENTS.md](../ports/AGENTS.md) | [Port development](../ports/docs/development.md) |
+
+Each entry point links to its repository skills under `.agents/skills/`.
+SrvrApps and SrvrPorts use SrvrOS build and test tools through the matched
+checkout. SrvrUI also provides standalone CMake and CTest entry points.
+
+## Publish changes across repositories
 
 Submodules are deliberately pinned, usually checked out detached. For app work:
 
