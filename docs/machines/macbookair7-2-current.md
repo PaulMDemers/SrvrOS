@@ -452,6 +452,28 @@ releasing its table pages. Keep the private extent reserved until reboot.
 The census and direct peer translation checks cover the same physical
 extent. The on-chip GPU and platform firmware proofs remain separate.
 
+Physical release `501bd0645a310b0d` at `4c4ab5a7b` checked all
+65,536 aperture entries against the private 1,484-page extent at
+`0x411000` while the peer root was active. The 45.646 ms census retired
+128 read-only windows. Its hash `0xb74a01e9c3f7d325` matched the earlier
+aperture observations, and Pipe A advanced from frame 729 to 732 on
+the original backing. The joined lifetime took 50.081 ms. The original
+root, PCI inventory, interrupt table, framebuffer and fence verified
+on return. There were zero PCI and GGTT writes. All three USB files in
+`session-0006618dc2a30dad-00` matched after offline exFAT verification,
+the one-shot cleared, and Ubuntu returned automatically at 1%.
+
+The next checkpoint starts at `4c4ab5a7b`, with main `949da67a6`
+and the independent Air6,1 `dfdfd2da4` and Pro11,2 `0533f713f`
+scopes reviewed. Join the native graphics-remapper drain to the active
+peer identity root and private-range census under the same framebuffer
+pin. Use the verified PCI bus-master hold and preserve memory decode.
+Keep the peer root active through the drain and IGD command restoration.
+The receiver must distinguish the two remappers, count their requests
+separately and report the panel's progress during the hold. This joins
+the memory-side drains. The register and cache evidence for prior
+on-chip work remains a separate prerequisite to any GGTT write.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep
