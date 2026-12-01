@@ -423,6 +423,12 @@ class InstallTests(unittest.TestCase):
             desktop_owner=True,desktop_reconnect=True,prime=True,survey=True,first_auth=True,journal="desktop")
         with self.assertRaises(ValueError):boot.stage(wifi_desktop_reconnect=True)
 
+    def test_desktop_auto_http_stage_complete_parent(self):
+        self._stage_power5_child(True,True,True,True,True,stream=True,stack=True,cleanup=True,
+            desktop_owner=True,desktop_reconnect=True,desktop_auto_http=True,prime=True,survey=True,
+            first_auth=True,journal="desktop")
+        with self.assertRaises(ValueError):boot.stage(wifi_desktop_auto_http=True)
+
     def test_reconnect5_profile(self):
         version='ram-usb-wifi-fw-v140-laptop-probe-12345678-auto-return'
         base=boot.limine_config('0123456789abcdef',version.replace('v140-','v138-'))
@@ -766,7 +772,7 @@ class InstallTests(unittest.TestCase):
 
     def test_power5_stage_complete_parent(self):self._stage_power5_child(False)
     def test_handoff5_stage_complete_parent(self):self._stage_power5_child(True)
-    def _stage_power5_child(self,handoff,peer=False,tx=False,join=False,eapol=False,wpa=False,data=False,provider=False,reuse=False,nop=False,stream=False,dhcp=False,stack=False,cleanup=False,http=False,reconnect=False,journal=None,http_reconnect=False,prime=False,survey=False,first_auth=False,desktop_owner=False,desktop_reconnect=False):
+    def _stage_power5_child(self,handoff,peer=False,tx=False,join=False,eapol=False,wpa=False,data=False,provider=False,reuse=False,nop=False,stream=False,dhcp=False,stack=False,cleanup=False,http=False,reconnect=False,journal=None,http_reconnect=False,prime=False,survey=False,first_auth=False,desktop_owner=False,desktop_reconnect=False,desktop_auto_http=False):
         flags="mac_startup mcu_probe radio_reset write_probe pair_probe timing_probe mac_basics mac_format bbp_ready bbp_core bbp_front bbp_agc bbp_batch compact agc_more agc_next agc_tail rxc_start rxc_tail txbe_start bbp_table mac_route mac_policy mac_policy_validate mac_protect mac_contention mac_txsw mac_beacon mac_vht mac_buffer mac_fce_observe mac_fce_validate mac_ampdu bbp_after_mac bbp_switch dcoc skey wcid mac_tail mac_fixed efuse_map mac_address mac_address_validate mac_board ant_snapshot ant_init rf_probe rf_table rf_bank5 rf_bank6 rf_vga 5ghz_prereq 5ghz_band 5ghz_channel a20_cycle frontend pa5_cycle bbp5_cycle held_channel trim5_channel dac5 vco5 channel_vco5 cal5 discovery5 power5".split()
         args={'wifi_'+k:True for k in flags}
         if handoff:args['wifi_handoff5']=True
@@ -790,6 +796,7 @@ class InstallTests(unittest.TestCase):
         if first_auth:args['wifi_first_auth5']=True
         if desktop_owner:args['wifi_desktop_owner']=True
         if desktop_reconnect:args['wifi_desktop_reconnect']=True
+        if desktop_auto_http:args['wifi_desktop_auto_http']=True
         if journal:
             import struct
             import startup_journal as j
@@ -813,7 +820,7 @@ class InstallTests(unittest.TestCase):
             release=boot.stage(**args)
             add.assert_called_once()
             manifest=boot.verify(self.stage/release)
-        self.assertEqual(manifest['config_version'],f'ram-usb-wifi-fw-v{152 if desktop_reconnect else 151 if desktop_owner else 149 if first_auth else 148 if survey else 147 if prime else 143 if http_reconnect else 142 if journal=='reconnect' else 141 if journal=='startup' else 140 if reconnect else 139 if http else 138 if cleanup else 137 if stack else 136 if dhcp else 135 if stream else 134 if nop else 133 if reuse else 132 if provider else 131 if data else 130 if wpa else 128 if eapol else 127 if join else 126 if tx else 125 if peer else 124 if handoff else 123}-laptop-probe-12345678-auto-return')
+        self.assertEqual(manifest['config_version'],f'ram-usb-wifi-fw-v{156 if desktop_auto_http else 152 if desktop_reconnect else 151 if desktop_owner else 149 if first_auth else 148 if survey else 147 if prime else 143 if http_reconnect else 142 if journal=='reconnect' else 141 if journal=='startup' else 140 if reconnect else 139 if http else 138 if cleanup else 137 if stack else 136 if dhcp else 135 if stream else 134 if nop else 133 if reuse else 132 if provider else 131 if data else 130 if wpa else 128 if eapol else 127 if join else 126 if tx else 125 if peer else 124 if handoff else 123}-laptop-probe-12345678-auto-return')
         self.assertIn('srvros.wifi-power5=1',(self.stage/release/'limine.conf').read_text())
         if survey:self.assertIn('srvros.wifi-survey5=1',(self.stage/release/'limine.conf').read_text())
         if handoff:self.assertIn('srvros.wifi-handoff5=1',(self.stage/release/'limine.conf').read_text())
