@@ -186,14 +186,18 @@ def exercise_desktop(command, temp, logs, release, log_volume, mode, keyboard_ch
                         click(x+w-56, y+20)
                         resized = wait_for(serial, lambda s: re.search(zoom, s), vm, 15)
                         x, y, w, h = map(int, re.search(zoom, resized).groups())
-                        for _ in range(5):
-                            ui.key("pgdn")
-                        ui.key("pgup")
-                        time.sleep(.5)
-                        offset = 2076-2*(h-45-108)
                         column = (w-2-64)//3
-                        radio_y = y+44+64+900+328+16-offset
-                        scale_y = y+44+64+900+412+16-offset
+                        if "desktools: settings pages=4" in resized:
+                            radio_y = y+44+64+300+36+16
+                            scale_y = y+44+64+376+36+16
+                        else:
+                            for _ in range(5):
+                                ui.key("pgdn")
+                            ui.key("pgup")
+                            time.sleep(.5)
+                            offset = 2076-2*(h-45-108)
+                            radio_y = y+44+64+900+328+16-offset
+                            scale_y = y+44+64+900+412+16-offset
                         click(x+35+column, radio_y)
                         wait_for(serial, lambda s: "cursor_icon=1 cursor_scale=100" in s, vm, 15)
                         click(x+35+2*column, radio_y)

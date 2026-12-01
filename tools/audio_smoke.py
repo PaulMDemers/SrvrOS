@@ -2,10 +2,12 @@
 """Boot the real HDA driver in QEMU and inspect captured PCM (no host speakers)."""
 import argparse
 from array import array
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import tempfile
 import time
@@ -15,9 +17,35 @@ from desktop_foundation_smoke import QMP
 from displayd_frame_smoke import stop_process
 
 
+@contextmanager
+def open_qemu_wave(path):
+    with Path(path).open('rb') as capture:
+        header = bytearray(capture.read(44))
+        # QEMU may leave both WAV sizes at zero on exit. Recover the length
+        # only for its fixed PCM header and preserve the original capture.
+        if (header[:22] != b'RIFF\0\0\0\0WAVEfmt \x10\0\0\0\x01\0' or
+                header[36:44] != b'data\0\0\0\0'):
+            capture.seek(0)
+            with wave.open(capture, 'rb') as wav:
+                yield wav
+            return
+        size = os.fstat(capture.fileno()).st_size - len(header)
+        alignment = struct.unpack_from('<H', header, 32)[0]
+        if not alignment or not 0 < size <= 0xffffffff - 36 or size % alignment:
+            raise wave.Error('QEMU capture does not contain whole PCM frames within RIFF size limits')
+        struct.pack_into('<I', header, 4, size + 36)
+        struct.pack_into('<I', header, 40, size)
+        with tempfile.TemporaryFile() as normalized:
+            normalized.write(header)
+            shutil.copyfileobj(capture, normalized)
+            normalized.seek(0)
+            with wave.open(normalized, 'rb') as wav:
+                yield wav
+
+
 def analyze_tones(path,expected,max_peak=2000):
     segments=[];peak=0;position=0;first=None;last=0;crossings=0;previous=0
-    with wave.open(str(path),'rb') as wav:
+    with open_qemu_wave(path) as wav:
         assert wav.getnchannels()==2 and wav.getsampwidth()==2
         rate=wav.getframerate()
         while True:

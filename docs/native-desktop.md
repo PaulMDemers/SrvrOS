@@ -234,7 +234,7 @@ Home is `/fat/home` normally and `/work/srvros-work` for the prepared USB laptop
 | Calculator | Basic arithmetic, memory, scientific functions, exact programmer arithmetic and offline unit conversion, with editable expressions, keypad, result copying and session history |
 | System | Live process and memory information; supported adapter inventory, active interface, address, link state, speed and duplex; open diagnostics |
 | Network Utility | Background Ping and DNS lookup; Stop; copied reports |
-| Settings | Persisted desktop color, document text size, clock display/UTC offset, trackpad speed and acceleration, and cursor appearance |
+| Settings | Appearance for theme and cursor, Wallpaper for live desktop previews, General for text and clock, and Devices for trackpad, Wi-Fi, brightness, sound, and display |
 | Clock | Countdown and stopwatch; pause/resume, laps and copied times; completion notification |
 | Help | Offline topics, topic search, Back/Forward, keyboard navigation and copied pages |
 
@@ -245,6 +245,10 @@ Copy to and Move to for a selected file. Terminal reserves Control keys for the
 foreground program: Ctrl-C interrupts it, Ctrl-Shift-C/V copy/paste, and
 Shift-PageUp/PageDown scroll. A shell that exits leaves its terminal output
 visible until the window closes.
+
+Choose Blue, Sand, or Slate in the Wallpaper gallery to apply it immediately.
+The gallery marks the active wallpaper and restores the saved choice when you
+return to the desktop.
 
 ## Switching windows and using the keyboard
 

@@ -12,6 +12,7 @@ import time
 from displayd_frame_smoke import choose_port, connect_serial, stop_process
 from displayd_resolution_smoke import build_iso, read_for
 from desktop_foundation_smoke import QMP
+from serial_records import desktop_progress_end
 
 
 def selection_color(path, x, y):
@@ -57,7 +58,7 @@ def main():
                 def wait(marker,timeout=40):
                     nonlocal output,consumed
                     end=time.monotonic()+timeout
-                    while marker not in output[consumed:]:
+                    while (position := desktop_progress_end(output, marker, consumed, app_startup=True)) is None:
                         if marker == b"srv> " and not consumed:
                             qmp.boot_if_menu_stalled(output, time.monotonic() - (end - timeout))
                         if time.monotonic()>end or process.poll() is not None:
@@ -70,7 +71,20 @@ def main():
                             if not chunk: raise RuntimeError("serial disconnected")
                             output+=chunk
                         except socket.timeout: pass
-                    consumed=output.index(marker,consumed)+len(marker)
+                    consumed=position
+                def ready_modal(marker):
+                    nonlocal consumed
+                    start=consumed
+                    wait(marker)
+                    reported=consumed
+                    # Enumeration and conflict replies can arrive before the
+                    # compositor admits and displays the owned modal window.
+                    consumed=start
+                    wait(b"deskd: commit pid="+text_pid+b" generation=1 ")
+                    consumed=max(consumed,reported)
+                def modal_closed():
+                    wait(b"deskd: retired pid="+text_pid)
+                    wait(b"deskd: focused pid="+text_pid+b" window="+text_window+b" ")
                 def shortcut(keys):
                     qmp.call("human-monitor-command",{"command-line":f"sendkey {keys}"});time.sleep(.3)
                 def type_text(text):
@@ -98,14 +112,14 @@ def main():
                 shortcut("ctrl-l");shortcut("ctrl-a");type_text("/fat/desktop-smoke.txt")
                 # Global File menu uses keyboard navigation and app commands.
                 shortcut("f10");shortcut("right");shortcut("down");shortcut("down");shot("file-menu")
-                shortcut("ret");wait(b"picker ready mode=2");shot("save-picker");qmp.key("ret")
+                shortcut("ret");ready_modal(b"picker ready mode=2");shot("save-picker");qmp.key("ret")
                 wait(b"file-result role=text op=2 status=0")
                 shot("text-saved")
-                shortcut("ctrl-o");wait(b"picker ready mode=1");shot("open-picker")
+                shortcut("ctrl-o");ready_modal(b"picker ready mode=1");shot("open-picker")
                 type_text("desktop-smoke");qmp.key("ret");wait(b"file-result role=text op=1 status=0");shortcut("ctrl-end")
                 # Close with unsaved changes, then Escape must preserve the window.
                 type_text(" More.");shortcut("ctrl-w");shot("unsaved-dialog")
-                qmp.key("esc");type_text(" Kept.");shortcut("ctrl-s")
+                qmp.key("esc");modal_closed();type_text(" Kept.");shortcut("ctrl-s")
                 wait(b"file-result role=text op=2 status=0")
                 # Files lists asynchronously; open a saved file using its location field.
                 click(390,750);wait(b"desktools: starting role=files")
@@ -140,8 +154,11 @@ def main():
                 click(790,750);wait(b"desktools: starting role=settings");wait(b"deskd: geometry pid=");wait(b"\n");shot("settings")
                 geometry=re.findall(rb"deskd: geometry pid=(\d+) window=(\d+) frame=(\d+),(\d+),(\d+),(\d+)",output)
                 assert geometry, "Settings geometry missing from trace"
-                _,_,sx,sy,_,_=map(int,geometry[-1])
-                shortcut("pgdn");click(210,232);time.sleep(.3);click(490,750);shot("larger-text")
+                _,_,sx,sy,sw,_=map(int,geometry[-1])
+                client_width=sw-2
+                def settings_tab(index):
+                    click(sx+17+(client_width-32)*(2*index+1)//8,sy+76)
+                settings_tab(2);click(sx+177,sy+176);time.sleep(.3);click(490,750);shot("larger-text")
                 # Select existing Text content: its selection fill is widget-owned,
                 # so a changed pixel proves the already-running client repainted.
                 click(90,225);shortcut("ctrl-a");shot("theme-before")
@@ -149,11 +166,12 @@ def main():
                 assert before==(0xc9,0xe1,0xf6), f"Expected Blue selection, got {before}"
                 click(790,750)
                 # Return to Appearance at the top and choose Teal and Clear.
-                shortcut("pgup")
-                teal_y=sy+44+64+252+16
-                clear_y=sy+44+64+392+16
-                click(sx+45,teal_y);wait(b"theme_accent=2 glass_level=1")
-                click(sx+45,clear_y);wait(b"theme_accent=2 glass_level=2")
+                settings_tab(0)
+                choice_x=sx+45+2*((client_width-64)//3)
+                teal_y=sy+44+64+148+36+16
+                clear_y=sy+44+64+224+36+16
+                click(choice_x,teal_y);wait(b"theme_accent=2 glass_level=1")
+                click(choice_x,clear_y);wait(b"theme_accent=2 glass_level=2")
                 wait(b"status=1 ");shot("theme-settings-saved")
                 click(490,750);shot("theme-existing-window")
                 teal=selection_color(out/"theme-existing-window.ppm",49,64+44+102)
@@ -173,32 +191,33 @@ def main():
                 click(700,86);wait(b"maximized=1");shot("text-zoomed")
                 click(1216,74);wait(b"maximized=0");shot("text-restored")
                 shortcut("ctrl-n");shortcut("ctrl-l");shortcut("ctrl-a");type_text("/fat/desktop-empty.txt")
-                shortcut("ctrl-shift-s");wait(b"picker ready mode=2");qmp.key("ret");wait(b"file-result role=text op=2 status=0")
+                shortcut("ctrl-shift-s");ready_modal(b"picker ready mode=2");qmp.key("ret");wait(b"file-result role=text op=2 status=0")
                 shortcut("ctrl-n");shortcut("ctrl-v");wait(b"clipboard role=2 action=32")
                 shortcut("ctrl-a");shortcut("ctrl-x");wait(b"clipboard role=2 action=16")
                 shortcut("ctrl-z");shot("shared-clipboard")
                 shortcut("ctrl-l");shortcut("ctrl-a");type_text("/fat/desktop-clipboard.txt")
-                shortcut("ctrl-shift-s");wait(b"picker ready mode=2");qmp.key("ret");wait(b"file-result role=text op=2 status=0")
+                shortcut("ctrl-shift-s");ready_modal(b"picker ready mode=2");qmp.key("ret");wait(b"file-result role=text op=2 status=0")
                 # Save As must ask before replacing another file, and Cancel keeps edits.
                 shortcut("ctrl-n");type_text("Original replacement target")
                 shortcut("ctrl-l");shortcut("ctrl-a");type_text("/fat/desktop-replace.txt")
-                shortcut("ctrl-shift-s");wait(b"picker ready mode=2");shortcut("ctrl-a");type_text("desktop-replace.txt");qmp.key("ret")
+                shortcut("ctrl-shift-s");ready_modal(b"picker ready mode=2");shortcut("ctrl-a");type_text("desktop-replace.txt");qmp.key("ret")
                 wait(b"file-result role=text op=2 status=0")
                 shortcut("ctrl-n");type_text("Updated replacement target")
                 shortcut("ctrl-l");shortcut("ctrl-a");type_text("/fat/desktop-replace.txt")
-                shortcut("ctrl-shift-s");wait(b"picker ready mode=2");shortcut("ctrl-a");type_text("desktop-replace.txt");qmp.key("ret")
-                wait(b"file-result role=text op=2 status=2");shot("replace-confirmation");qmp.key("esc")
-                shortcut("ctrl-shift-s");wait(b"picker ready mode=2");qmp.key("ret")
-                wait(b"file-result role=text op=2 status=2");shortcut("shift-tab");qmp.key("ret")
+                shortcut("ctrl-shift-s");ready_modal(b"picker ready mode=2");shortcut("ctrl-a");type_text("desktop-replace.txt");qmp.key("ret")
+                ready_modal(b"file-result role=text op=2 status=2");shot("replace-confirmation");qmp.key("esc");modal_closed()
+                shortcut("ctrl-shift-s");ready_modal(b"picker ready mode=2");qmp.key("ret")
+                ready_modal(b"file-result role=text op=2 status=2");shortcut("shift-tab");qmp.key("ret")
                 wait(b"file-result role=text op=2 status=0");shot("replacement-saved")
                 # Browse inside the Open picker, then cancel without touching the document.
-                shortcut("ctrl-o");wait(b"picker ready mode=1");type_text("GUI folder");qmp.key("ret")
+                shortcut("ctrl-o");ready_modal(b"picker ready mode=1");type_text("GUI folder");qmp.key("ret")
                 wait(b"picker ready mode=1");shot("picker-folder");shortcut("alt-up");wait(b"picker ready mode=1");qmp.key("esc")
+                modal_closed()
                 # Return through the global menu; saved documents close normally.
                 shortcut("f10");shortcut("end");shortcut("ret")
                 wait(b"deskd: exited",60);wait(b"srv> ")
                 serial.sendall(b"cat /fat/home/desktop.conf\n")
-                wait(b"srvros-desktop-v6");wait(b"theme_accent=2\r\nglass_level=2\r\ntheme_style=0");wait(b"srv> ")
+                wait(b"srvros-desktop-v8");wait(b"theme_accent=2\r\nglass_level=2\r\ntheme_style=0");wait(b"srv> ")
                 serial.sendall(b"cat /fat/desktop-smoke.txt\n")
                 wait(b"Hello, SrvrOS!\r\nNative desktop text. More. Kept.")
                 wait(b"srv> ")
