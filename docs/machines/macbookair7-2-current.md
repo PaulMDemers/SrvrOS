@@ -235,6 +235,19 @@ The saved-return case passed on retry. The missing-workspace case now
 checks the peer-specific refusal, zero controller writes in Q35 and the
 halt without an automatic reboot when no USB evidence can be saved.
 
+Release `02b48804bf1760ee` at `54d86016d` observed the Air's original
+framebuffer backing but refused before acquiring the display pin. It
+performed zero PCI, VT-d or GGTT writes in the trial. The three matching
+USB files in `session-00066189240dfec4-00` verified offline, and Ubuntu
+returned automatically at 1%. This is an incomplete diagnostic.
+
+The retry starts at `54d86016d`. Main `cb6a61b37`, Air6,1 `dfdfd2da4`
+and Pro11,2 `e5e8158b2` were reviewed. The dedicated early boot trial ran
+while quiet boot had muted the framebuffer console. Console synchronization
+requires an unmuted framebuffer. Enable the console before showing the trial
+instructions and synchronizing it for the display pin. Keep the existing
+pre-driver requester, remapper and framebuffer checks unchanged.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep
