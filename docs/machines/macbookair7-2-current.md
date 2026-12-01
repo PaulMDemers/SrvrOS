@@ -526,6 +526,32 @@ the samples and verified CPU alias retirement. The existing full-GT
 restoration path runs after the park has returned its resources.
 Requester exclusion and GPU completion require independent proof.
 
+Physical release `63af48ce7237e777` at `286235886` read
+`0x8c001001` through the upper GGTT window at both cold checkpoints.
+Core status was `0x10800303` on both sides of each read, with forcewake
+clear. The RC6 counter advanced by 1,675 ticks. The original Pipe A
+backing stayed pinned, VCS1 MAX_IDLE returned from 10 to 64, and the
+CPU alias and park owner retired in 9.430 ms against the 10 ms window.
+The powered samples saw zero fresh engine and L3 acknowledgements.
+The full-GT restoration completed, GRUB consumed the one-shot and
+Ubuntu returned at 1%. All four files from
+`session-0006618edfc85cd4-00` verified after offline exFAT checks.
+The first collector applied 64 KiB to the 98,257-byte exit log.
+The reviewed replay used the existing 96 KiB full-GT limit while
+keeping the frozen source, raw files and receipt checks intact.
+Full-GT profiles now share the same media-read limit.
+
+The next checkpoint starts at `286235886` on main `949da67a6`.
+Run the already qualified disabled-state graphics-remapper drain
+between the two upper GGTT samples in the guarded software RC6
+interval. Prepare the remapper alias while awake, then verify the
+locked idle policy, original Pipe A pin, clear forcewake and PCI
+bus-master inhibition across the drain. Keep the 10 ms park
+deadline, restore the policy and retire both aliases. This
+will check for a same-boot memory-side acknowledgement while the
+GPU is measurably parked. The native writer still requires separate
+cache completion and continuing requester exclusion.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep

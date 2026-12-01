@@ -85,7 +85,12 @@ def durable_copy(source, destination, *, sparse_initramfs=False):
 
 
 def raw_log_limit(profile):
-    return 98304 if profile in ('intel-command-ownership-v38','intel-gt-bootstrap-v39','intel-gt-bootstrap-v40','intel-gt-bootstrap-v41','intel-gt-seconds-v42','intel-gt-practical-v43','intel-gt-memory-v44','intel-gt-arena-v45','intel-bcs-context-v46','intel-gt-range-v56','intel-gt-primary-v57','intel-gt-aux-v58','intel-gt-flush-v59') else 65536
+    from workflow.runner import GT_DISPLAY_WIRES
+    return 98304 if profile in (
+        'intel-command-ownership-v38', 'intel-gt-bootstrap-v39', 'intel-gt-bootstrap-v40',
+        'intel-gt-bootstrap-v41', 'intel-gt-seconds-v42', 'intel-gt-practical-v43',
+        'intel-gt-memory-v44', 'intel-gt-arena-v45', 'intel-bcs-context-v46', *GT_DISPLAY_WIRES,
+    ) else 65536
 
 
 def gt_exit_transcript(logs):

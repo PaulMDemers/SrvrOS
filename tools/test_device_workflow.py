@@ -341,6 +341,8 @@ class RunnerTests(unittest.TestCase):
         plan=jobs(['Makefile'])
         self.assertEqual(sum(map(len,plan.values())),7)
         self.assertEqual(raw_log_limit('intel-stolen-v55'),65536)
+        from workflow.runner import GT_PARK_UPPER
+        self.assertEqual(raw_log_limit(GT_PARK_UPPER), 98304)
         self.assertIn('intel-stolen-v55',subprocess.check_output([sys.executable,str(Path(__file__).resolve().with_name('device_workflow.py')),'new','--help'],text=True))
         runner=FixtureRunner(self.repo,self.root/'v48-store')
         with self.assertRaises(ValueError):
