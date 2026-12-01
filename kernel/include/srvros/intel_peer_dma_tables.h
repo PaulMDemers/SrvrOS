@@ -45,4 +45,11 @@ size_t intel_peer_dma_build(const struct intel_peer_dma_layout *,
 size_t intel_peer_dma_build_identity(const struct intel_peer_dma_layout *,
                                      uint64_t private_begin, uint64_t private_end);
 
+/* Air7,2 identity root with the captured graphics register/GGTT and
+ * framebuffer BARs omitted as well. The caller must verify that both
+ * hardware resources still match the Air layout. This constrains new
+ * requests through this remapper, independent of any retirement proof. */
+size_t intel_peer_dma_build_display_identity(const struct intel_peer_dma_layout *,
+                                             uint64_t private_begin, uint64_t private_end);
+
 #endif

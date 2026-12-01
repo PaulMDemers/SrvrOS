@@ -81,6 +81,17 @@ The collector reports observed power states and counter progress.
 The endpoint samples supply no continuous park, on-chip cache completion
 or store authority.
 
+The Air7,2 `intel-edp-peer-display-bars-v1` profile uses the same
+boot-time peer root transition and read-only scanout census. It omits
+both captured graphics BARs from the peer identity translations. The
+receipt requires matching PCI BAR geometry before activation, while the
+root is active, and after restoration. The original framebuffer stays
+pinned and there are zero PCI Command, GPU or GGTT writes. The profile
+covers new untranslated requests routed through this remapper. The
+remapper drain does not guarantee completion of earlier peer-destination
+writes. On-chip GPU completion, firmware exclusion and a live writable
+scanout grant remain separate. [Intel VT-d specification, §§3.17 and 6.5.4](https://cdrdv2-public.intel.com/774206/vt-directed-io-spec%20.pdf)
+
 The Air7,2 `intel-firmware-import-v1` profile selects `--intel-firmware-import`.
 It imports both classified firmware buffers as a permanent GPU-address reservation
 and borrows slot 8704 under the existing CPU and display guard. The receipt

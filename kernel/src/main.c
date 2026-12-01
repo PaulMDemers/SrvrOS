@@ -757,8 +757,9 @@ void kmain(void) {
     const bool peer_dma_scanout = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_SCANOUT);
     const bool peer_dma_graphics_drain = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_GRAPHICS_DRAIN);
     const bool peer_dma_rc6 = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_RC6);
+    const bool peer_dma_display_bars = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_DISPLAY_BARS);
     const bool peer_dma_capture = peer_dma_preflight || peer_dma_identity || peer_dma_scanout ||
-        peer_dma_graphics_drain || peer_dma_rc6 ||
+        peer_dma_graphics_drain || peer_dma_rc6 || peer_dma_display_bars ||
         edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_HOLD);
     int peer_dma_result = 0;
     if (peer_dma_capture) {
@@ -768,6 +769,8 @@ void kmain(void) {
             "intel-peer-boot: automatic no-forcewake status and upper GGTT reads under both remappers. No input, volume 1%.\n" :
             peer_dma_graphics_drain ?
             "intel-peer-boot: automatic peer isolation and separate graphics-remapper drain. No input, volume 1%.\n" :
+            peer_dma_display_bars ?
+            "intel-peer-boot: automatic peer remapping with graphics BARs excluded. No GGTT writes. No input, volume 1%.\n" :
             peer_dma_scanout ?
             "intel-peer-boot: automatic private scanout DMA isolation and read-only GGTT census. No input, volume 1%.\n" :
             peer_dma_identity ?
@@ -778,6 +781,7 @@ void kmain(void) {
         console_write("intel-peer-boot: the original panel remains active. If unchanged after 60s, photograph and restart manually.\n");
         peer_dma_result = intel_peer_dma_probe_boot(peer_dma_rc6 ? INTEL_PEER_BOOT_RC6 :
             peer_dma_graphics_drain ? INTEL_PEER_BOOT_GRAPHICS_DRAIN :
+            peer_dma_display_bars ? INTEL_PEER_BOOT_DISPLAY_BARS :
             peer_dma_scanout ? INTEL_PEER_BOOT_SCANOUT :
             peer_dma_identity ? INTEL_PEER_BOOT_IDENTITY :
             peer_dma_preflight ? INTEL_PEER_BOOT_PREFLIGHT : INTEL_PEER_BOOT_HOLD);

@@ -11,6 +11,7 @@ IDENTITY_PROFILE = 'intel-edp-peer-identity-v1'
 SCANOUT_PROFILE = 'intel-edp-peer-scanout-v1'
 GRAPHICS_DRAIN_PROFILE = 'intel-edp-peer-gfx-drain-v1'
 RC6_PROFILE = 'intel-edp-peer-rc6-v1'
+DISPLAY_BARS_PROFILE = 'intel-edp-peer-display-bars-v1'
 VERSION = 1
 ROW = 'intel-peer-boot:'
 XHCI_ROW = 'intel-peer-xhci:'
@@ -20,6 +21,7 @@ PCI_ROW = 'intel-peer-pci:'
 IDENTITY_ROW = 'intel-peer-identity:'
 SWITCH_ROW = 'intel-peer-switch:'
 SCANOUT_ROW = 'intel-peer-scanout:'
+DISPLAY_BARS_ROW = 'intel-peer-display-bars:'
 GRAPHICS_DRAIN_ROW = 'intel-peer-graphics-drain:'
 GRAPHICS_SCOPE_ROW = 'intel-peer-graphics-scope:'
 RC6_ROW = 'intel-peer-rc6:'
@@ -36,8 +38,9 @@ XHCI_HEX = ('id', 'bar_lo', 'bar_hi', 'pci_command', 'cap', 'hcs', 'hcc', 'ext')
 XHCI_KEYS = ('v', 'step', *XHCI_HEX, 'mtrr', 'pat', 'effective')
 
 
-def recipe(command, *, preflight=False, identity_live=False, scanout=False, graphics=False, rc6=False):
-    mode = ('peer-rc6' if rc6 else 'peer-gfx-drain' if graphics else 'peer-scanout' if scanout else 'peer-identity' if identity_live
+def recipe(command, *, preflight=False, identity_live=False, scanout=False, graphics=False, rc6=False, display_bars=False):
+    mode = ('peer-display-bars' if display_bars else 'peer-rc6' if rc6 else
+            'peer-gfx-drain' if graphics else 'peer-scanout' if scanout else 'peer-identity' if identity_live
             else 'peer-preflight' if preflight else 'peer-dma')
     match = re.fullmatch(
         r'srvros.storage=ram srvros.workspace-volume=([0-9a-f]{8}) '
@@ -49,9 +52,10 @@ def recipe(command, *, preflight=False, identity_live=False, scanout=False, grap
     return dict(volume=match[1], release=match[2])
 
 
-def result(text, *, native=True, preflight=False, identity_live=False, scanout=False, graphics=False, rc6=False):
+def result(text, *, native=True, preflight=False, identity_live=False, scanout=False, graphics=False, rc6=False,
+           display_bars=False):
     graphics |= rc6
-    scanout |= graphics
+    scanout |= graphics or display_bars
     identity_live |= scanout
     lines = text.splitlines()
     rows = [line for line in lines if line.startswith(ROW + ' v=')]
@@ -226,6 +230,20 @@ def result(text, *, native=True, preflight=False, identity_live=False, scanout=F
                 or (complete and (not sweep['complete'] or ended >= report['end']))):
             raise ValueError('Invalid scanout coverage under active peer translation')
         report['scanout'] = sweep
+    bar_rows = [line for line in lines if line.startswith(DISPLAY_BARS_ROW)]
+    if len(bar_rows) != int(display_bars):
+        raise ValueError('Unexpected or missing peer graphics BAR receipt')
+    if display_bars:
+        row = bar_rows[0]
+        if not row.endswith(' authority=none'):
+            raise ValueError('Unexpected peer graphics BAR authority')
+        bars = fields(row.removesuffix(' authority=none'), DISPLAY_BARS_ROW,
+                      ('v', 'inventories', 'mmio', 'aperture'), ('mmio', 'aperture'))
+        inventories = report['switch']['inventory']
+        mmio, aperture = (0xc0000000, 0xb0000000) if inventories else (0, 0)
+        if (bars['inventories'], bars['mmio'], bars['aperture']) != (inventories, mmio, aperture):
+            raise ValueError('Graphics BAR observations do not match the remapper lifetime')
+        report['display_bars'] = bars
     graphics_rows = [line for line in lines if line.startswith(GRAPHICS_DRAIN_ROW)]
     scope_rows = [line for line in lines if line.startswith(GRAPHICS_SCOPE_ROW)]
     if len(graphics_rows) != int(graphics) or len(scope_rows) != int(graphics):
@@ -280,16 +298,18 @@ def result(text, *, native=True, preflight=False, identity_live=False, scanout=F
                 retained=retained, peer_boot=report)
 
 
-def checkpoint(pre, terminal, native=False, *, preflight=False, identity_live=False, scanout=False, graphics=False, rc6=False):
+def checkpoint(pre, terminal, native=False, *, preflight=False, identity_live=False, scanout=False, graphics=False,
+               rc6=False, display_bars=False):
     checkpoint_prefixes = ('laptop-capture: boot options=', 'intel-display-', 'intel-backing-',
                            'intel-cache-', ROW + ' v=', XHCI_ROW, INVENTORY_ROW, TABLE_ROW, PCI_ROW, IDENTITY_ROW,
-                           SWITCH_ROW, SCANOUT_ROW, GRAPHICS_DRAIN_ROW, GRAPHICS_SCOPE_ROW, RC6_ROW)
+                           SWITCH_ROW, SCANOUT_ROW, DISPLAY_BARS_ROW, GRAPHICS_DRAIN_ROW, GRAPHICS_SCOPE_ROW, RC6_ROW)
     before = [line for line in pre.splitlines() if line.startswith(checkpoint_prefixes)]
     after = [line for line in terminal.splitlines() if line.startswith(checkpoint_prefixes)]
     commands = [line.split('=', 1)[1] for line in before if line.startswith(checkpoint_prefixes[0])]
     if before != after or len(commands) != 1 or not any(line.startswith(ROW + ' v=') for line in before):
         raise ValueError('Pre-driver peer DMA checkpoint changed')
-    mode = dict(preflight=preflight, identity_live=identity_live, scanout=scanout, graphics=graphics, rc6=rc6)
+    mode = dict(preflight=preflight, identity_live=identity_live, scanout=scanout, graphics=graphics, rc6=rc6,
+                display_bars=display_bars)
     recipe(commands[0], **mode)
     result(terminal, native=native, **mode)
     return True

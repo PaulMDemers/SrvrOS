@@ -1,5 +1,6 @@
 #include <srvros/intel_peer_dma_tables.h>
 #include <assert.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -8,6 +9,8 @@ enum { PAGE = 4096, WORDS = PAGE / sizeof(uint64_t), PAGES = 64 };
 #define PRIVATE_END   UINT64_C(0x201000)
 #define FULL_SCANOUT_END (PRIVATE_BEGIN + 1484 * PAGE)
 #define INTERRUPTS    UINT64_C(0xfee00000)
+#define DISPLAY_BARS_BEGIN UINT64_C(0xb0000000)
+#define DISPLAY_BARS_END   UINT64_C(0xc1000000)
 #define LIMIT         (UINT64_C(1) << 39)
 static _Alignas(PAGE) uint64_t arena[PAGES * WORDS];
 static const struct intel_peer_dma_layout layout = {
@@ -130,12 +133,14 @@ static void test_refusals(size_t used)
     assert(!intel_peer_dma_build(&invalid, spans, SPAN_COUNT));
 }
 
-static size_t test_identity(uint64_t private_end)
+static size_t test_identity(uint64_t private_end, bool display_bars)
 {
     memset(arena, 0xff, sizeof arena);
     struct intel_peer_dma_layout identity = layout;
     if (private_end == FULL_SCANOUT_END) identity.arena_pages = 16;
-    const size_t used = intel_peer_dma_build_identity(&identity, PRIVATE_BEGIN, private_end);
+    const size_t used = display_bars ?
+        intel_peer_dma_build_display_identity(&identity, PRIVATE_BEGIN, private_end) :
+        intel_peer_dma_build_identity(&identity, PRIVATE_BEGIN, private_end);
     assert(used && used < PAGES && arena[used * WORDS] == UINT64_MAX);
     for (unsigned requester = 0; requester <= UINT16_MAX; ++requester) {
         if (requester == 0x0010) {
@@ -146,13 +151,18 @@ static size_t test_identity(uint64_t private_end)
         assert(lookup(requester, layout.scanout_begin, 1, used) == (layout.scanout_begin | 3));
         assert(!lookup(requester, PRIVATE_BEGIN, 1, used));
         assert(!lookup(requester, layout.arena_physical, 1, used));
+        const uint64_t mmio = 0xc0000000, aperture = DISPLAY_BARS_BEGIN;
+        assert(lookup(requester, mmio, 1, used) == (display_bars ? 0 : (mmio | 3)));
+        assert(lookup(requester, aperture, 1, used) == (display_bars ? 0 : (aperture | 3)));
     }
     const uint64_t holes[][2] = {
         {PRIVATE_BEGIN, private_end},
         {layout.arena_physical, layout.arena_physical + identity.arena_pages * PAGE},
         {INTERRUPTS, INTERRUPTS + 0x100000},
+        {DISPLAY_BARS_BEGIN, DISPLAY_BARS_END},
     };
-    for (size_t i = 0; i < sizeof holes / sizeof holes[0]; ++i) {
+    const size_t hole_count = sizeof holes / sizeof holes[0] - !display_bars;
+    for (size_t i = 0; i < hole_count; ++i) {
         const uint64_t begin = holes[i][0], end = holes[i][1];
         for (uint64_t page = begin; page < end; page += PAGE)
             assert(!lookup(0xf0f8, page, 1, used));
@@ -162,6 +172,25 @@ static size_t test_identity(uint64_t private_end)
     assert(lookup(0x00f8, LIMIT - PAGE, 1, used) == ((LIMIT - PAGE) | 3));
     assert(!lookup(0x00f8, LIMIT, 1, used));
     return used;
+}
+
+static void test_display_identity_refusals(size_t used)
+{
+    struct intel_peer_dma_layout bad = layout;
+    bad.arena_physical = 0xc0800000;
+    assert(!intel_peer_dma_build_display_identity(&bad, PRIVATE_BEGIN, PRIVATE_END));
+    bad = layout;
+    bad.scanout_begin = DISPLAY_BARS_END - PAGE;
+    bad.scanout_end = DISPLAY_BARS_END + PAGE;
+    assert(!intel_peer_dma_build_display_identity(&bad, PRIVATE_BEGIN, PRIVATE_END));
+    assert(!intel_peer_dma_build_display_identity(&layout, DISPLAY_BARS_END - PAGE, DISPLAY_BARS_END));
+
+    memset(arena, 0xff, sizeof arena);
+    bad = layout;
+    bad.arena_pages = used - 1;
+    assert(!intel_peer_dma_build_display_identity(&bad, PRIVATE_BEGIN, FULL_SCANOUT_END));
+    for (size_t i = 0; i < bad.arena_pages * WORDS; ++i) assert(arena[i] == 0);
+    assert(arena[bad.arena_pages * WORDS] == UINT64_MAX);
 }
 
 static void test_identity_refusals(size_t used)
@@ -198,11 +227,15 @@ int main(int argc, char **argv)
         return fwrite(arena, PAGE, 1, stdout) == 1 ? 0 : 1;
 
     if (argc == 2 && strcmp(argv[1], "--qemu-identity-image") == 0) {
-        const size_t pages = test_identity(PRIVATE_END);
+        const size_t pages = test_identity(PRIVATE_END, false);
         return fwrite(arena, PAGE, pages, stdout) == pages ? 0 : 1;
     }
     if (argc == 2 && strcmp(argv[1], "--qemu-scanout-image") == 0) {
-        const size_t pages = test_identity(FULL_SCANOUT_END);
+        const size_t pages = test_identity(FULL_SCANOUT_END, false);
+        return fwrite(arena, PAGE, pages, stdout) == pages ? 0 : 1;
+    }
+    if (argc == 2 && strcmp(argv[1], "--qemu-display-identity-image") == 0) {
+        const size_t pages = test_identity(FULL_SCANOUT_END, true);
         return fwrite(arena, PAGE, pages, stdout) == pages ? 0 : 1;
     }
     const size_t pages = test_tables();
@@ -210,7 +243,8 @@ int main(int argc, char **argv)
         return fwrite(arena, PAGE, pages, stdout) == pages ? 0 : 1;
 
     test_refusals(pages);
-    test_identity_refusals(test_identity(PRIVATE_END));
-    assert(test_identity(FULL_SCANOUT_END) <= 16);
+    test_identity_refusals(test_identity(PRIVATE_END, false));
+    assert(test_identity(FULL_SCANOUT_END, false) <= 16);
+    test_display_identity_refusals(test_identity(FULL_SCANOUT_END, true));
     puts("intel-peer-dma-tables: PASS confined and identity roots, permissions, reserved holes and bounds");
 }

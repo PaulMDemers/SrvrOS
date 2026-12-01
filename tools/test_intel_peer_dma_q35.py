@@ -23,6 +23,7 @@ MARKER = 0x837201ec59a655a0
 DENIED = 0x66a91bf113588253
 PRIVATE_END = 0x201000
 PRIVATE_MARKER = 0xe227ac923e905c53
+DISPLAY_BARS = (0xb0000000, 0xbffff000, 0xc0000000, 0xc0800000, 0xc0fff000)
 
 
 def wait_for(condition, description):
@@ -74,6 +75,16 @@ class Qtest:
         self.set_master(slot, True)
         assert self.command("readl", bar) & 0xffff == 0x00ed
         return bar
+
+    def shared_memory_bar(self, slot, address):
+        config = 0x80000000 | (slot << 11)
+        self.command("outl", 0xcf8, config)
+        assert self.command("inl", 0xcfc) == 0x11101af4
+        self.command("outl", 0xcf8, config | 0x18)
+        self.command("outl", 0xcfc, address)
+        self.command("outl", 0xcf8, config | 0x1c)
+        self.command("outl", 0xcfc, 0)
+        self.set_master(slot, False)
 
     def dma(self, edu, address, write=False):
         source, target = (EDU_BUFFER, address) if write else (address, EDU_BUFFER)
@@ -175,13 +186,24 @@ def qualify(qtest, image, process, deny_all):
     assert qtest.command("readq", SCANOUT_TAIL) == MARKER
 
 
-def qualify_identity(qtest, image, process, private_end=PRIVATE_END):
+def qualify_identity(qtest, image, process, private_end=PRIVATE_END, display_bars=False):
     cap = qtest.command("readq", VTD + 8)
     assert cap & (3 << 34) == (3 << 34)
     devices = [qtest.edu(slot) for slot in range(0x14, 0x17)]
     prepare_root(qtest, image)
     witness = 0xc82000
     holes = sorted({SOURCE, (SOURCE + private_end) // 2 & ~(PAGE - 1), private_end - PAGE})
+    if display_bars:
+        # Use RAM-backed PCI BARs as peer destinations at the Air addresses.
+        qtest.shared_memory_bar(0x10, 0xb0000000)
+        qtest.shared_memory_bar(0x11, 0xc0000000)
+        qtest.command("writeq", SOURCE, MARKER)
+        qtest.dma(devices[0], SOURCE)
+        for target in DISPLAY_BARS:
+            qtest.command("writeq", target, DENIED)
+            qtest.dma(devices[0], target, write=True)
+            assert qtest.command("readq", target) == MARKER
+        holes.extend(DISPLAY_BARS)
     for hole in holes:
         qtest.command("writeq", hole, PRIVATE_MARKER)
     qtest.command("writeq", private_end, MARKER)
@@ -224,9 +246,15 @@ def qualify_identity(qtest, image, process, private_end=PRIVATE_END):
         qtest.dma(edu, SOURCE)
         qtest.dma(edu, witness, write=True)
         assert qtest.command("readq", witness) == PRIVATE_MARKER
+    if display_bars:
+        qtest.dma(devices[0], SOURCE)
+        for target in DISPLAY_BARS:
+            qtest.command("writeq", target, DENIED)
+            qtest.dma(devices[0], target, write=True)
+            assert qtest.command("readq", target) == PRIVATE_MARKER
 
 
-def run(image, control, qualify_image):
+def run(image, control, qualify_image, display_bars=False):
     with tempfile.TemporaryDirectory(prefix="sr-vtd-") as tmp:
         path = pathlib.Path(tmp)
         bios = path / "halt.bin"
@@ -234,12 +262,19 @@ def run(image, control, qualify_image):
         # letting firmware touch the test's PCI or remapping registers.
         bios.write_bytes(bytes(65520) + b"\xfa\xf4\xeb\xfd" + bytes(12))
         server = path / "qtest.sock"
+        peers = [
+            "-object", "memory-backend-memfd,id=aperture,size=256M,share=on",
+            "-device", "ivshmem-plain,addr=0x10,memdev=aperture",
+            "-object", "memory-backend-memfd,id=registers,size=16M,share=on",
+            "-device", "ivshmem-plain,addr=0x11,memdev=registers",
+        ] if display_bars else []
         with (path / "qemu.log").open("w+") as log, subprocess.Popen([
             os.environ.get("QEMU", "qemu-system-x86_64"), "-machine", "q35,accel=tcg",
             "-m", "128", "-bios", str(bios), "-nodefaults", "-display", "none",
             "-qtest", f"unix:{server},server=on,wait=off", "-qtest-log", os.devnull,
-            "-device", "intel-iommu,aw-bits=48", "-device", "edu,addr=0x14",
-            "-device", "edu,addr=0x15", "-device", "edu,addr=0x16",
+            "-device", "intel-iommu,aw-bits=48", "-device", "edu,addr=0x14,dma_mask=0xffffffff",
+            "-device", "edu,addr=0x15,dma_mask=0xffffffff", "-device", "edu,addr=0x16,dma_mask=0xffffffff",
+            *peers,
         ], stdout=log, stderr=log) as qemu:
             try:
                 with socket.socket(socket.AF_UNIX) as channel:
@@ -275,7 +310,10 @@ def main():
     )
     for option, qualify_image in fixtures:
         run(subprocess.check_output([sys.argv[1], option]), sys.argv[2], qualify_image)
-    print("intel-peer-dma-q35: PASS confined, deny-all and identity roots, full scanout DMA isolation and restoration")
+    image = subprocess.check_output([sys.argv[1], "--qemu-display-identity-image"])
+    run(image, sys.argv[2], lambda q, data, ctrl: qualify_identity(
+        q, data, ctrl, SOURCE + 1484 * PAGE, display_bars=True), display_bars=True)
+    print("intel-peer-dma-q35: PASS confined, deny-all and identity roots, scanout and graphics BAR denial and restoration")
 
 
 if __name__ == "__main__":

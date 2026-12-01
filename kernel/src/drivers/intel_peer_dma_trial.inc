@@ -57,7 +57,7 @@ static struct {
     unsigned stage, proof_checks, table_step;
     unsigned identity_step, identity_used, switch_step, inventory_checks;
     bool table_released, identity_released;
-    bool acquired, mapped, active, retained, released, preflight, identity_live, inventory_stable;
+    bool acquired, mapped, active, retained, released, preflight, identity_live, inventory_stable, display_bars;
     bool full_scanout, graphics_drain, cold_observation;
 } peer_trial;
 
@@ -269,6 +269,15 @@ static uint64_t peer_identity_flush_digest(uint64_t va, unsigned pages)
     return peer_identity_readback((const volatile uint64_t *)va, pages);
 }
 
+static bool peer_display_bars_match(const struct edp_adapter *a)
+{
+    const struct pci_device *gpu = a->backing.common.gpu;
+    return result.mmio_base == 0xc0000000u &&
+        pci_read_config32(gpu, 0x10) == 0xc0000004u && !pci_read_config32(gpu, 0x14) &&
+        pci_read_config32(gpu, 0x18) == 0xb000000cu && !pci_read_config32(gpu, 0x1c) &&
+        (pci_read_config8(gpu, 0x62) & 31u) == 1;
+}
+
 static bool peer_prepare_identity(const struct x86_cache_snapshot *cache)
 {
     peer_trial.identity_step = PEER_IDENTITY_ADMIT;
@@ -310,7 +319,9 @@ static bool peer_prepare_identity(const struct x86_cache_snapshot *cache)
     if (private_end > 0x100000000ull ||
         (peer_trial.full_scanout && scratch < backing.stolen_end && backing.stolen_base < private_end))
         return false;
-    const unsigned used = intel_peer_dma_build_identity(&layout, scratch, private_end);
+    const unsigned used = peer_trial.display_bars ?
+        intel_peer_dma_build_display_identity(&layout, scratch, private_end) :
+        intel_peer_dma_build_identity(&layout, scratch, private_end);
     peer_trial.identity_used = used;
     if (!used) return false;
     peer_trial.identity_step = PEER_IDENTITY_BUILT;
@@ -448,8 +459,10 @@ static bool peer_identity_inventory(uint64_t deadline)
         .read = peer_pci_sample, .now = now};
     struct intel_peer_pci_function current[INTEL_AIR7_2_PCI_FUNCTIONS];
     uint32_t bus_masters;
-    if (!intel_peer_pci_observe(&peer_trial.pci, observe, pci_device_count(), deadline, &bus_masters, current))
+    if (!intel_peer_pci_observe(&peer_trial.pci, observe, pci_device_count(), deadline, &bus_masters, current) ||
+        (peer_trial.display_bars && !peer_display_bars_match(&edp_session)))
         return false;
+    if (peer_trial.display_bars && now(NULL) >= deadline) return false;
     for (unsigned i = 0; i < INTEL_AIR7_2_PCI_FUNCTIONS; ++i) {
         struct intel_peer_pci_function *original = &peer_trial.inventory[i];
         if (!peer_trial.inventory_checks) *original = current[i];
@@ -510,6 +523,7 @@ static bool peer_scanout_held(void *context)
 {
     return peer_scanout_clock() && peer_active_root_held() &&
         edp_live_census_owner(context, peer_trial.scanout.command) &&
+        (!peer_trial.display_bars || peer_display_bars_match(context)) &&
         peer_scanout_clock();
 }
 
@@ -697,7 +711,8 @@ static bool peer_scanout_prepare(struct edp_adapter *a)
     struct edp_live_census geometry = {0};
     a->platform = true;
     peer_trial.scanout.command = pci_read_config32(a->backing.common.gpu, 4);
-    return edp_live_geometry(a, &geometry) && edp_map_all(a) &&
+    return edp_live_geometry(a, &geometry) &&
+        (!peer_trial.display_bars || peer_display_bars_match(a)) && edp_map_all(a) &&
         (!peer_trial.cold_observation || peer_cold_prepare(a)) &&
         peer_scanout_front(a);
 }
@@ -783,8 +798,9 @@ int intel_peer_dma_probe_boot(enum intel_peer_dma_boot_mode mode)
     const bool preflight = mode == INTEL_PEER_BOOT_PREFLIGHT;
     peer_trial.preflight = preflight;
     peer_trial.cold_observation = mode == INTEL_PEER_BOOT_RC6;
+    peer_trial.display_bars = mode == INTEL_PEER_BOOT_DISPLAY_BARS;
     peer_trial.graphics_drain = mode == INTEL_PEER_BOOT_GRAPHICS_DRAIN || peer_trial.cold_observation;
-    peer_trial.full_scanout = mode == INTEL_PEER_BOOT_SCANOUT || peer_trial.graphics_drain;
+    peer_trial.full_scanout = mode == INTEL_PEER_BOOT_SCANOUT || peer_trial.graphics_drain || peer_trial.display_bars;
     peer_trial.identity_live = mode == INTEL_PEER_BOOT_IDENTITY || peer_trial.full_scanout;
     *a = (struct edp_adapter){.read_only = true};
     if (edp_smi_supported() && trial_adapter(&a->backing) && intel_cache_probe_prepare() && console_sync() &&
@@ -835,6 +851,10 @@ int intel_peer_dma_probe_boot(enum intel_peer_dma_boot_mode mode)
             (uint64_t)(peer_trial.identity_private && peer_frames_tagged(peer_trial.identity_private,
                 peer_private_pages(), PMM_FRAME_DMA)));
     }
+    if (peer_trial.display_bars)
+        console_printf("intel-peer-display-bars: v=1 inventories=%u mmio=%x aperture=%x authority=none\n",
+            (uint64_t)peer_trial.inventory_checks, peer_trial.inventory_checks ? 0xc0000000ull : 0,
+            peer_trial.inventory_checks ? 0xb0000000ull : 0);
     if (peer_trial.graphics_drain) {
         edp_span_drain_report("intel-peer-graphics-drain:");
         console_printf("intel-peer-graphics-scope: v=1 admitted=%u verified=%u guard=%u returned=%u\n",

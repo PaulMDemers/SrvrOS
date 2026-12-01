@@ -720,6 +720,25 @@ The earlier remapper result covers the memory path. A native bind or
 rollback remains gated on the missing device proofs.
 [Broadwell register reference, pp. 609–610, 1334 and 1823](https://cdrdv2-public.intel.com/690789/intel-gfx-prm-osrc-bdw-vol-02c-commandreference-registers.pdf)
 
+The peer graphics BAR checkpoint starts at `5754e117b` on main
+`e0f81e3c3`. Air6,1 PR 567 and Pro11,2 PR 590 have separate scopes.
+The observed 256 MiB aperture starts at `0xb0000000` and the 16 MiB
+register and GGTT window starts at `0xc0000000`. The boot-owned peer
+identity root now omits both ranges as well as the private scanout RAM.
+The opt-in trial uses the original Pipe A pin, checks the exact BARs
+across the remapper lifetime, sweeps the lower GGTT without writes,
+and restores the inherited root before USB starts. Host table walks
+verify the boundaries and Q35 verifies DMA refusal at both real address
+ranges using RAM-backed peer devices, with access restored after the root
+returns. Older boot recipes retain their original identity roots.
+
+This checkpoint is for new peer transactions routed through that remapper.
+Its drain covers prior untranslated memory requests. Intel does not
+guarantee that operation drains old requests to peer destinations.
+The trial supplies no GT or firmware completion proof and keeps the
+native GGTT writer unavailable.
+[Intel VT-d specification, §§3.17 and 6.5.4](https://cdrdv2-public.intel.com/774206/vt-directed-io-spec%20.pdf)
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep

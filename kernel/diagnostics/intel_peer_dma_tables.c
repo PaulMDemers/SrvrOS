@@ -9,6 +9,8 @@
 #define GRAPHICS_REQUESTER 0x0010u
 #define BAR2_BEGIN 0xb0000000ull
 #define BAR2_END   0xc0000000ull
+#define BAR0_BEGIN 0xc0000000ull
+#define BAR0_END   0xc1000000ull
 #define INTERRUPT_BEGIN 0xfee00000ull
 #define INTERRUPT_END   0xfef00000ull
 #define ROOT_PRESENT 1u
@@ -134,13 +136,14 @@ size_t intel_peer_dma_build(const struct intel_peer_dma_layout *layout,
 }
 
 static bool identity_leaves(struct table_builder *builder, uint64_t *table,
-                            uint64_t first, unsigned shift, const struct physical_range holes[3])
+                            uint64_t first, unsigned shift, const struct physical_range *holes,
+                            size_t hole_count)
 {
     const uint64_t bytes = UINT64_C(1) << shift;
     for (unsigned index = 0; index < PAGE_WORDS; ++index) {
         const uint64_t begin = first + index * bytes, end = begin + bytes;
         bool intersects = false, excluded = false;
-        for (unsigned hole = 0; hole < 3; ++hole) {
+        for (size_t hole = 0; hole < hole_count; ++hole) {
             intersects |= overlap(begin, end, holes[hole].begin, holes[hole].end);
             excluded |= begin >= holes[hole].begin && end <= holes[hole].end;
         }
@@ -151,13 +154,13 @@ static bool identity_leaves(struct table_builder *builder, uint64_t *table,
         }
         if (shift == 12) return false;
         uint64_t *next = table_child(builder, &table[index], PAGE_ACCESS);
-        if (!next || !identity_leaves(builder, next, begin, shift - 9, holes)) return false;
+        if (!next || !identity_leaves(builder, next, begin, shift - 9, holes, hole_count)) return false;
     }
     return true;
 }
 
-size_t intel_peer_dma_build_identity(const struct intel_peer_dma_layout *layout,
-                                     uint64_t private_begin, uint64_t private_end)
+static size_t build_identity(const struct intel_peer_dma_layout *layout,
+                             uint64_t private_begin, uint64_t private_end, bool exclude_display_bars)
 {
     if (!layout || !layout->arena || (uintptr_t)layout->arena % PAGE_SIZE ||
         !layout->arena_pages || layout->arena_pages > MAX_TABLE_PAGES ||
@@ -172,11 +175,17 @@ size_t intel_peer_dma_build_identity(const struct intel_peer_dma_layout *layout,
         overlap(layout->arena_physical, arena_end, layout->scanout_begin, layout->scanout_end) ||
         overlap(private_begin, private_end, layout->scanout_begin, layout->scanout_end) ||
         overlap(layout->arena_physical, arena_end, INTERRUPT_BEGIN, INTERRUPT_END) ||
-        overlap(private_begin, private_end, INTERRUPT_BEGIN, INTERRUPT_END)) return 0;
+        overlap(private_begin, private_end, INTERRUPT_BEGIN, INTERRUPT_END) ||
+        (exclude_display_bars &&
+         (overlap(layout->arena_physical, arena_end, BAR0_BEGIN, BAR0_END) ||
+          overlap(private_begin, private_end, BAR0_BEGIN, BAR0_END) ||
+          overlap(layout->scanout_begin, layout->scanout_end, BAR2_BEGIN, BAR0_END)))) return 0;
 
     const struct physical_range holes[] = {
         {layout->arena_physical, arena_end}, {private_begin, private_end}, {INTERRUPT_BEGIN, INTERRUPT_END},
+        {BAR2_BEGIN, BAR0_END},
     };
+    const size_t hole_count = sizeof holes / sizeof holes[0] - !exclude_display_bars;
     struct table_builder builder = {.layout = layout};
     uint64_t root_phys, context_phys, bus_zero_phys, pml4_phys;
     uint64_t *root = new_page(&builder, &root_phys);
@@ -185,7 +194,7 @@ size_t intel_peer_dma_build_identity(const struct intel_peer_dma_layout *layout,
     uint64_t *pml4 = new_page(&builder, &pml4_phys);
     if (!context || !bus_zero || !pml4) goto fail;
     uint64_t *pdpt = table_child(&builder, &pml4[0], PAGE_ACCESS);
-    if (!pdpt || !identity_leaves(&builder, pdpt, 0, 30, holes)) goto fail;
+    if (!pdpt || !identity_leaves(&builder, pdpt, 0, 30, holes, hole_count)) goto fail;
 
     for (unsigned devfn = 0; devfn < 256; ++devfn) {
         context[2 * devfn] = pml4_phys | ROOT_PRESENT;
@@ -203,4 +212,16 @@ size_t intel_peer_dma_build_identity(const struct intel_peer_dma_layout *layout,
 fail:
     clear_words(layout->arena, builder.used * PAGE_WORDS);
     return 0;
+}
+
+size_t intel_peer_dma_build_identity(const struct intel_peer_dma_layout *layout,
+                                     uint64_t private_begin, uint64_t private_end)
+{
+    return build_identity(layout, private_begin, private_end, false);
+}
+
+size_t intel_peer_dma_build_display_identity(const struct intel_peer_dma_layout *layout,
+                                             uint64_t private_begin, uint64_t private_end)
+{
+    return build_identity(layout, private_begin, private_end, true);
 }

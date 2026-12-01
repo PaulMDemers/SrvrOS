@@ -48,6 +48,26 @@ def graphics_checkpoint(mode):
 
 
 class PeerBootTest(unittest.TestCase):
+    def test_display_bars_require_exact_profile_and_three_matching_inventories(self):
+        command, base, sweep = scanout_checkpoint('peer-display-bars', 68000)
+        bars = 'intel-peer-display-bars: v=1 inventories=3 mmio=0xc0000000 aperture=0xb0000000 authority=none\n'
+        preflight = base + sweep + bars
+        terminal = preflight + 'laptop-capture: completed=yes\n'
+        self.assertTrue(checkpoint(preflight, terminal, native=True, display_bars=True))
+        qualified = result(terminal, display_bars=True)
+        self.assertTrue(qualified['diagnostic_complete'])
+        self.assertFalse(qualified['native_complete'])
+        self.assertEqual(qualified['peer_boot']['display_bars']['inventories'], 3)
+        for broken in (bars + bars, '', bars.replace('inventories=3', 'inventories=2'),
+                       bars.replace('mmio=0xc0000000', 'mmio=0xc0800000'),
+                       bars.replace('authority=none', 'authority=granted')):
+            with self.subTest(bars=broken), self.assertRaises(ValueError):
+                result(base + sweep + broken + 'laptop-capture: completed=yes\n', display_bars=True)
+        with self.assertRaises(ValueError):
+            result(terminal, scanout=True)
+        with self.assertRaises(ValueError):
+            recipe(command, scanout=True)
+
     def test_complete_only_with_exact_state_and_no_ggtt_store(self):
         terminal = 'laptop-capture: completed=yes\n'
         record = result(receipt() + '\n' + terminal)
