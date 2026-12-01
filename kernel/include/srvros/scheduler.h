@@ -128,6 +128,11 @@ void scheduler_user_enter(void);
 void scheduler_account_kernel_enter(void);
 void scheduler_account_now(void);
 void scheduler_yield(void);
+/* CPU0 with IRQs masked. The owner must restore its address space before
+ * ending this interval and must use only bounded polling while parked. */
+bool scheduler_s3_park(void);
+bool scheduler_s3_parked(void);
+void scheduler_s3_unpark(void);
 /* CPU0 fatal service boundary, IRQs already masked. Ordinary thread boundary
  * or a terminal IRQ exit hook AFTER EOI, every completion callback and registry
  * bookkeeping have drained. NEVER from a handler or completion callback.

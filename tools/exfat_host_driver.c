@@ -59,7 +59,9 @@ void kfree(void *p) { if(p) { struct allocation *a=(struct allocation *)p-1;live
 uint64_t timer_ticks(void) { return 100; }
 static int64_t mock_realtime=1792326896000000LL;
 int64_t timer_realtime_us(void) { return mock_realtime; }
-void console_write(const char *s) { (void)s; }
+void console_write(const char *s) {
+    if (getenv("SRVROS_EXFAT_DIAGNOSTICS")) fputs(s, stderr);
+}
 void console_printf(const char *fmt, ...) { (void)fmt; }
 uint64_t block_device_size(const struct block_device *d) { return d->block_size*d->block_count; }
 struct block_device *block_parent(struct block_device *d) { return d; }
@@ -356,6 +358,21 @@ int main(int argc, char **argv) {
         struct exfat_fsinfo info;assert(exfat_statfs("/vol",&info));
         printf("bitmap-used=%llu\n",(unsigned long long)(info.blocks-info.blocks_free));
         assert(!writes && !flushes);close(fd);return 0;
+    }
+    if(!strcmp(argv[2],"camera-save")) {
+        assert(argc==4);
+        const size_t capacity=1024*1024;
+        uint8_t *data=malloc(capacity+1);
+        FILE *source=fopen(argv[3],"rb");
+        assert(data && source);
+        size_t length=fread(data,1,capacity+1,source);
+        assert(length && length<=capacity && !ferror(source) && fclose(source)==0);
+        const char *path="/vol/capture.jpg";
+        assert(!vfs_lookup(path) && exfat_write_file(path,data,length));
+        equal(path,data,length);
+        assert(exfat_unmount("/vol") && fsync(fd)==0 && close(fd)==0);
+        printf("exfat camera save: bytes=%zu unmounted=1\n",length);
+        free(data);return 0;
     }
     if(!strcmp(argv[2],"retirement-seed")) {
         uint8_t data[1500];memset(data,'R',sizeof(data));

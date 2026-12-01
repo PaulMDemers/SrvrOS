@@ -2,9 +2,35 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from capture_linux_hardware import capture_device_details, capture_machine_topology
+from capture_linux_hardware import capture_device_details, capture_laptop_state, capture_machine_topology
 
 class DeviceDetailsTest(unittest.TestCase):
+    def test_lower_device_power_and_light_inventory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            values = {
+                "class/power_supply/BAT0/charge_control_end_threshold": "80",
+                "class/power_supply/BAT0/charge_behaviour": "[auto] inhibit-charge",
+                "class/leds/smc::kbd_backlight/brightness": "40",
+                "class/leds/smc::kbd_backlight/max_brightness": "255",
+                "class/leds/input0::capslock/brightness": "1",
+                "bus/platform/devices/applesmc.768/light": "(20,40)",
+            }
+            for name, value in values.items():
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(value)
+            errors = []
+            capture_laptop_state(root, errors, root)
+            state = json.loads((root / "laptop-state.json").read_text())
+            self.assertEqual(errors, [])
+            self.assertEqual(state["power_supply"][0]["properties"], {
+                "charge_control_end_threshold": "80", "charge_behaviour": "[auto] inhibit-charge",
+            })
+            self.assertEqual([item["name"] for item in state["leds"]], ["smc::kbd_backlight"])
+            self.assertEqual(state["leds"][0]["properties"]["brightness"], "40")
+            self.assertEqual(state["ambient_light"], [{"name": "applesmc.768", "value": "(20,40)"}])
+
     def test_read_only_allowlist_and_descriptors(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);sys=root/'sys';proc=root/'proc';out=root/'out';out.mkdir()

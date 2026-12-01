@@ -27,11 +27,16 @@ int wifi_service_select(const struct srv_wifi_select *);
 struct mt76_peer5;
 struct wifi_service_command { uint64_t serial; unsigned operation; };
 uint64_t wifi_service_publish_connection(const struct wifi_service_provider *,const struct mt76_peer5 *);
+/* Fixed-channel WPA2 network discovered and validated by a native owner. */
+uint64_t wifi_service_publish_fixed(const struct wifi_service_provider *,uint64_t generation,
+    unsigned channel,const uint8_t *ssid,unsigned size,unsigned observations);
 int wifi_service_request(unsigned operation,const struct srv_wifi_select *);
 bool wifi_service_take(uint64_t,void *,struct wifi_service_command *);
 bool wifi_service_finish(uint64_t,void *,const struct wifi_service_command *,bool success);
 /* Complete a proven disconnect and retire requests from the previous view. */
 bool wifi_service_rearm_connection(uint64_t,void *,const struct wifi_service_command *,uint64_t next_generation);
+/* Rearm the exact failed Connect only after the provider proves cleanup. */
+bool wifi_service_retry_connection(uint64_t,void *,const struct wifi_service_command *,uint64_t next_generation);
 void wifi_service_seal_connection(uint64_t,void *,bool success);
 struct wifi_service_counts { uint64_t published,reads,selected,stale,refused,removed; };
 /* Anonymous boot-lifetime totals, saturating; same serialized CPU0 contract. */

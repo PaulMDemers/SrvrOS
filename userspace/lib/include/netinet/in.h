@@ -107,13 +107,14 @@ extern "C" {
 #endif
 extern const struct in6_addr in6addr_any;
 extern const struct in6_addr in6addr_loopback;
-#ifdef __cplusplus
-}
-#endif
 
 uint16_t htons(uint16_t value);
 uint16_t ntohs(uint16_t value);
 uint32_t htonl(uint32_t value);
 uint32_t ntohl(uint32_t value);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

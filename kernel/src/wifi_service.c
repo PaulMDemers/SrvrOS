@@ -6,7 +6,7 @@ static struct provider {
     struct mt76_selection snapshot;
     struct mt76_selection_choice choice;
     struct wifi_service_command command;
-    uint64_t commands;
+    uint64_t commands,failed_connect;
     unsigned connection_state;
     bool controlled, processing;
     bool selected;
@@ -23,11 +23,13 @@ static struct provider *find(uint64_t id){
 static void prune(void){
     for(unsigned i=0;i<SRV_WIFI_ADAPTERS;i++)if(providers[i].id && !providers[i].ops.present(providers[i].ops.context)){increment(&counts.removed);scrub(&providers[i],sizeof providers[i]);}
 }
-uint64_t wifi_service_publish_connection(const struct wifi_service_provider *ops,const struct mt76_peer5 *peer){
+uint64_t wifi_service_publish_fixed(const struct wifi_service_provider *ops,uint64_t generation,
+        unsigned channel,const uint8_t *ssid,unsigned size,unsigned observations){
     if(!ops || !ops->context || !ops->label || !*ops->label || !ops->present ||
-       !peer || !peer->complete || !peer->generation || !peer->observations ||
-       peer->peer.channel!=161 || !peer->peer.ssid_size || peer->peer.ssid_size>32 ||
+       !generation || !observations || (!channel || (channel>14 && channel!=161)) || !ssid || !size || size>32 ||
        !ops->present(ops->context))return 0;
+    char name[sizeof ((struct srv_wifi_row *)0)->name];
+    if(!mt76_selection_name(ssid,size,name,sizeof name))return 0;
     prune();
     struct provider *available=NULL;
     for(unsigned i=0;i<SRV_WIFI_ADAPTERS;i++){
@@ -36,10 +38,10 @@ uint64_t wifi_service_publish_connection(const struct wifi_service_provider *ops
     }
     if(!available || serial==UINT64_MAX)return 0;
     struct mt76_scan_row *row=&available->snapshot.row[0];
-    row->advertisement=(struct mt76_discovery_row){.channel=161,.privacy=true,.rsn=true,
-        .ssid_size=peer->peer.ssid_size,.observations=peer->observations};
-    for(unsigned i=0;i<peer->peer.ssid_size;i++)row->advertisement.ssid[i]=peer->peer.ssid[i];
-    available->snapshot.generation=peer->generation;
+    row->advertisement=(struct mt76_discovery_row){.channel=channel,.privacy=true,.rsn=true,
+        .ssid_size=size,.observations=observations};
+    for(unsigned i=0;i<size;i++)row->advertisement.ssid[i]=ssid[i];
+    available->snapshot.generation=generation;
     available->snapshot.count=1;
     available->snapshot.complete=true;
     available->controlled=true;
@@ -47,6 +49,10 @@ uint64_t wifi_service_publish_connection(const struct wifi_service_provider *ops
     available->id=++serial;
     increment(&counts.published);
     return available->id;
+}
+uint64_t wifi_service_publish_connection(const struct wifi_service_provider *ops,const struct mt76_peer5 *peer){
+    if(!peer || !peer->complete || peer->peer.channel!=161)return 0;
+    return wifi_service_publish_fixed(ops,peer->generation,161,peer->peer.ssid,peer->peer.ssid_size,peer->observations);
 }
 uint64_t wifi_service_publish(const struct wifi_service_provider *ops,
     const struct mt76_scan_batch *b,const struct mt76_selection_io *io){
@@ -167,6 +173,7 @@ bool wifi_service_finish(uint64_t id,void *context,const struct wifi_service_com
        p->command.serial!=command->serial || p->command.operation!=command->operation)return false;
     p->selected=success && command->operation==SRV_WIFI_CONNECT;
     p->connection_state=success?(p->selected?SRV_WIFI_CONNECTED:0):SRV_WIFI_FAILED;
+    p->failed_connect=!success && command->operation==SRV_WIFI_CONNECT?command->serial:0;
     p->processing=false;
     p->command=(struct wifi_service_command){0};
     return true;
@@ -182,11 +189,24 @@ bool wifi_service_rearm_connection(uint64_t id,void *context,const struct wifi_s
     p->connection_state=SRV_WIFI_DISCONNECTED;
     return true;
 }
+bool wifi_service_retry_connection(uint64_t id,void *context,const struct wifi_service_command *command,uint64_t next){
+    prune();
+    struct provider *p=find(id);
+    if(!p || !p->controlled || p->ops.context!=context || p->connection_state!=SRV_WIFI_FAILED ||
+       p->processing || p->command.serial || !command || command->operation!=SRV_WIFI_CONNECT ||
+       !command->serial || p->failed_connect!=command->serial || p->snapshot.generation==UINT64_MAX ||
+       next!=p->snapshot.generation+1)return false;
+    p->snapshot.generation=next;
+    p->connection_state=SRV_WIFI_DISCONNECTED;
+    p->failed_connect=0;
+    return true;
+}
 void wifi_service_seal_connection(uint64_t id,void *context,bool success){
     struct provider *p=find(id);
     if(!p || !p->controlled || p->ops.context!=context)return;
     p->selected=false;
     p->connection_state=success?SRV_WIFI_CLOSED:SRV_WIFI_FAILED;
+    p->failed_connect=0;
     p->processing=false;
     p->command=(struct wifi_service_command){0};
 }
