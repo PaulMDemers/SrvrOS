@@ -686,7 +686,7 @@ def pps_result(rows, *, native, display, panel_off):
     return s
 
 
-def graphics_drain_result(d, *, earliest, retained):
+def graphics_drain_result(d, *, earliest, retained, close_io=False):
     if (d["stop"] > 6 or
             d["pci_writes"] > 2 or not 0 <= d["writes"] <= d["attempts"] <= 1 or d["polls"] > 256 or
             any(d[key] > 1 for key in ("complete", "retired", "retained", "uncertain")) or
@@ -705,8 +705,9 @@ def graphics_drain_result(d, *, earliest, retained):
                     d["reads"] != 43 + 7 * d["polls"] or d["guards"] != 45 + 8 * d["polls"]):
         raise ValueError("Invalid graphics remapper completion")
     held = not d["stop"]
+    disabled = 5 if close_io else 4
     if held and (not drained or not d["retired"] or d["retained"] or d["pci_writes"] != 2 or
-                 d["open"] & 0xffff != 7 or d["held"] != (d["open"] & ~4) or d["restored"] != d["open"] or
+                 d["open"] & 0xffff != 7 or d["held"] != (d["open"] & ~disabled) or d["restored"] != d["open"] or
                  not 0 < (d["frame1"] - d["frame0"]) & 0xffffffff <= 6 or
                  not 0 < d["end"] - d["begin"] < 100000):
         raise ValueError("Incomplete PCI hold or display progress")

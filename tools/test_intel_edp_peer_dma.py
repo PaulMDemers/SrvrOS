@@ -1,7 +1,8 @@
 import unittest
 
 from hardware_boot import EDP_CONFIGS, limine_config
-from intel_edp_peer_dma import BARS_DRAIN_PROFILE, HEX, KEYS, ROW, XHCI_HEX, XHCI_KEYS, XHCI_ROW, checkpoint, recipe, result
+from intel_edp_peer_dma import (BARS_DRAIN_PROFILE, IO_DECODE_PROFILE, HEX, KEYS, ROW, XHCI_HEX, XHCI_KEYS,
+                               XHCI_ROW, checkpoint, recipe, result)
 from workflow.runner import PROFILES, trial_parsers
 
 
@@ -49,6 +50,32 @@ def graphics_checkpoint(mode):
 
 
 class PeerBootTest(unittest.TestCase):
+    def test_io_decode_trial_requires_io_disabled_during_the_graphics_drain(self):
+        command, base, scope, drain = graphics_checkpoint('peer-io-decode')
+        drain = drain.replace('held=0x00900003', 'held=0x00900002')
+        pre = (base + scope + drain +
+               'intel-peer-display-bars: v=1 inventories=3 mmio=0xc0000000 aperture=0xb0000000 authority=none\n'
+               'intel-peer-joined: v=1 restore_begin=66000\n'
+               'intel-peer-io-decode: v=1 iobar=0x3001 held_checks=57\n')
+        terminal = pre + 'laptop-capture: completed=yes\n'
+        parse_recipe, parse_result, parse_checkpoint = trial_parsers(IO_DECODE_PROFILE)
+        self.assertEqual(parse_recipe(command)['volume'], '37d8c5d0')
+        self.assertTrue(parse_checkpoint(pre, terminal, native=True))
+        qualified = parse_result(terminal)
+        self.assertTrue(qualified['diagnostic_complete'])
+        self.assertFalse(qualified['native_complete'])
+        self.assertEqual(qualified['peer_boot']['io_decode']['iobar'], 0x3001)
+        for old, new in (('held=0x00900002', 'held=0x00900003'), ('held=0x00900002', 'held=0x00900000'),
+                         ('restored=0x00900007', 'restored=0x00900006'), ('iobar=0x3001', 'iobar=0x0'),
+                         ('iobar=0x3001', 'iobar=0x3002'), ('iobar=0x3001', 'iobar=0x10003001'),
+                         ('held_checks=57', 'held_checks=52')):
+            with self.subTest(field=old, replacement=new), self.assertRaises(ValueError):
+                parse_result(terminal.replace(old, new))
+        with self.assertRaises(ValueError):
+            parse_checkpoint(pre, terminal.replace('iobar=0x3001', 'iobar=0x3041'), native=True)
+        with self.assertRaises(ValueError):
+            recipe(command, graphics=True, display_bars=True)
+
     def test_bars_stay_excluded_until_after_graphics_drain_and_pci_restore(self):
         command, base, scope, drain = graphics_checkpoint('peer-bars-drain')
         bars = 'intel-peer-display-bars: v=1 inventories=3 mmio=0xc0000000 aperture=0xb0000000 authority=none\n'

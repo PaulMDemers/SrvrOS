@@ -1308,8 +1308,9 @@ static struct edp_span_drain {
     const struct scanout_interval *loan;
     bool (*parent_held)(void);
     uint64_t begin, end, frame_deadline;
-    uint32_t command[3], frame[2], asls, swsci;
-    unsigned writes, stop;
+    uint32_t command[3], frame[2], asls, swsci, iobar;
+    uint16_t held_command;
+    unsigned writes, stop, io_held_checks;
     bool alias, writer, retired, retained;
 } edp_span_drain;
 
@@ -1318,12 +1319,15 @@ static bool edp_span_pci_owner(struct edp_span_drain *d, uint16_t command)
     struct edp_adapter *a = d->adapter;
     const struct pci_device *gpu = a->backing.common.gpu;
     const struct scanout_space_range range = {EDP_SCANOUT_FIRST,EDP_SCANOUT_PAGES};
-    return (!d->parent_held || d->parent_held()) &&
+    bool held = (!d->parent_held || d->parent_held()) &&
            !a->map_fault && !trial_mapping_fault && edp_requester_ports_held(a,d->live) &&
            scanout_interval_held(d->loan,result.mmio_base,0xb0000000u,EDP_CENSUS_END * 4096ull,0x2200000u,range) &&
            edp_live_display_owner(a,(d->live->survey.command & 0xffff0000u) | command,command) &&
            !pci_read_config32(gpu,0xa8) && pci_read_config32(gpu,0xfc) == d->asls &&
-           pci_read_config32(gpu,0xe8) == d->swsci && edp_held(a);
+           pci_read_config32(gpu,0xe8) == d->swsci &&
+           (!d->iobar || pci_read_config32(gpu,0x20) == d->iobar) && edp_held(a);
+    if (held && d->iobar && command == d->held_command) ++d->io_held_checks;
+    return held;
 }
 
 static bool edp_span_drain_guard(void *context, const struct intel_vtd_drain_source *source)
@@ -1339,7 +1343,7 @@ static bool edp_span_drain_guard(void *context, const struct intel_vtd_drain_sou
         b->hda_begin != d->begin || b->outer_begin != d->begin || d->writes != 1)
         return false;
     return vmm_reserved_guard_writer_held(&d->live->cpu_guard,b->root,b->unit,BACKING_VA,d) &&
-           edp_span_pci_owner(d,3u);
+           edp_span_pci_owner(d,d->held_command);
 }
 
 static uint64_t edp_span_drain_now(void *context)
@@ -1378,29 +1382,30 @@ static enum intel_gt_write edp_span_drain_write(void *context, uint32_t offset, 
 static bool edp_span_drain_frame(struct edp_span_drain *d)
 {
     struct edp_adapter *a = d->adapter;
-    if (!edp_span_pci_owner(d,3u) || !edp_read(a,0x70040,&d->frame[0])) return false;
+    if (!edp_span_pci_owner(d,d->held_command) || !edp_read(a,0x70040,&d->frame[0])) return false;
     uint64_t previous = d->result.end;
     for (unsigned poll = 0; poll < 262144; ++poll) {
         const uint64_t at = now(&a->backing);
         if (at < previous || at - d->begin >= EDP_SPAN_PCI_LIMIT_US ||
             (d->frame_deadline && at >= d->frame_deadline) ||
-            !edp_span_pci_owner(d,3u) || !edp_read(a,0x70040,&d->frame[1])) return false;
+            !edp_span_pci_owner(d,d->held_command) || !edp_read(a,0x70040,&d->frame[1])) return false;
         if (d->frame[1] != d->frame[0])
-            return d->frame[1] - d->frame[0] <= 6 && edp_span_pci_owner(d,3u);
+            return d->frame[1] - d->frame[0] <= 6 && edp_span_pci_owner(d,d->held_command);
         previous = at;
         edp_span_drain_pause(d);
     }
     return false;
 }
 
-/* Clear only PCI bus mastering, leaving memory decode and Pipe A active.
+/* Inhibit PCI bus mastering and optionally I/O decode, leaving memory
+ * decode and Pipe A active.
  * The drain covers only requests already processed by the IGD remapper.
  * Neither this PCI control nor the software guard grants a firmware or
  * on-chip display proxy hold. No graphics MMIO or translation is written. */
 static bool edp_span_drain_run(struct edp_adapter *a, struct edp_live_census *live,
                                const struct scanout_interval *loan, const struct edp_requester_sample *sample,
                                bool (*parent_held)(void), bool (*observe)(struct edp_adapter *, unsigned),
-                               uint64_t frame_deadline)
+                               uint64_t frame_deadline, bool close_io)
 {
     struct edp_span_drain *d = &edp_span_drain;
     const uint64_t root = a->backing.common.cr3, unit = INTEL_VTD_DRAIN_UNIT;
@@ -1412,6 +1417,7 @@ static bool edp_span_drain_run(struct edp_adapter *a, struct edp_live_census *li
     d->loan = loan;
     d->parent_held = parent_held;
     d->frame_deadline = frame_deadline;
+    d->held_command = close_io ? 2u : 3u;
     d->asls = sample->asls;
     d->swsci = sample->swsci;
     d->stop = 1;
@@ -1425,6 +1431,11 @@ static bool edp_span_drain_run(struct edp_adapter *a, struct edp_live_census *li
     uint64_t flags, existing;
     __asm__ volatile("pushfq; popq %0; cli" : "=r"(flags) :: "memory");
     d->stop = 2;
+    if (close_io) {
+        const uint32_t iobar = pci_read_config32(gpu,0x20);
+        if ((iobar & 0xffff003fu) != 1u || iobar == 1u) goto out;
+        d->iobar = iobar;
+    }
     if (!edp_span_pci_owner(d,7u)) goto out;
     if (vmm_virt_to_phys_in_space(root,BACKING_VA,&existing)) goto retain;
     d->alias = vmm_map_page_in_space(root,BACKING_VA,unit,
@@ -1441,10 +1452,10 @@ static bool edp_span_drain_run(struct edp_adapter *a, struct edp_live_census *li
     d->command[0] = live->survey.command;
     if (!d->begin || (frame_deadline && d->begin >= frame_deadline) ||
         !edp_span_pci_owner(d,7u)) goto retire;
-    pci_write_config16(gpu,4,3u);
+    pci_write_config16(gpu,4,d->held_command);
     ++d->writes;
     d->command[1] = pci_read_config32(gpu,4);
-    if (!edp_span_pci_owner(d,3u)) goto retain;
+    if (!edp_span_pci_owner(d,d->held_command)) goto retain;
 
     d->stop = 4;
     if (observe && !observe(a, 0)) goto reopen;
@@ -1466,7 +1477,7 @@ static bool edp_span_drain_run(struct edp_adapter *a, struct edp_live_census *li
     }
 
 reopen:
-    if (!edp_span_pci_owner(d,3u)) goto retain;
+    if (!edp_span_pci_owner(d,d->held_command)) goto retain;
     pci_write_config16(gpu,4,7u);
     ++d->writes;
     d->command[2] = pci_read_config32(gpu,4);
@@ -1577,7 +1588,7 @@ bool intel_edp_span_handoff_probe(bool *retained, bool drain)
 #ifdef SRVROS_INTEL_EDP_SPAN_DRAIN
     if (drain) {
         stop = 15;
-        if (!edp_span_drain_run(a,&live,&loan,&requesters[1],NULL,NULL,0)) {
+        if (!edp_span_drain_run(a,&live,&loan,&requesters[1],NULL,NULL,0,false)) {
             drain_retained = edp_span_drain.retained;
             goto close;
         }

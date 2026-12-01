@@ -102,6 +102,14 @@ The result qualifies only the joined remapper operations and restoration.
 Posted peer writes to graphics destinations, on-chip GPU completion and
 firmware/display-proxy exclusion still require independent proof.
 
+The `intel-edp-peer-io-decode-v1` profile also closes graphics I/O decode
+in the nested PCI Command hold. It keeps graphics memory decode open,
+requires a stable assigned I/O BAR, and verifies `7 → 2 → 7` plus Pipe A
+frame progress before peer-root restoration. The receipt counts guarded
+samples with I/O decode held off. The profile qualifies this one access
+route. CPU MMIO and on-chip display-proxy exclusion and independent
+peer-destination and L3 completion are still required for the full test.
+
 The Air7,2 `intel-firmware-import-v1` profile selects `--intel-firmware-import`.
 It imports both classified firmware buffers as a permanent GPU-address reservation
 and borrows slot 8704 under the existing CPU and display guard. The receipt

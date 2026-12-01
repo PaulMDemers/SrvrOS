@@ -139,6 +139,33 @@ def prepare_root(qtest, image):
     assert qtest.command("readl", VTD + 0x1c) == 0x41000000
 
 
+def qualify_io_decode(qtest):
+    config = 0x80000000 | (0x12 << 11)
+    mmio, port = 0xf0400000, 0x3000
+    qtest.command("outl", 0xcf8, config | 0x10)
+    qtest.command("outl", 0xcfc, mmio)
+    qtest.command("outl", 0xcf8, config | 0x14)
+    qtest.command("outl", 0xcfc, port | 1)
+    assert qtest.command("inl", 0xcfc) == port | 1
+    qtest.command("outl", 0xcf8, config | 4)
+    qtest.command("outw", 0xcfc, 7)
+    assert qtest.command("inw", 0xcfc) == 7
+    qtest.command("outb", port, 0)
+    assert qtest.command("inb", port + 1) == qtest.command("readb", mmio + 1) == 1
+
+    qtest.command("outw", 0xcfc, 2)
+    assert qtest.command("inw", 0xcfc) == 2
+    assert qtest.command("inb", port + 1) == 0xff
+    qtest.command("outb", port, 0xff)
+    assert qtest.command("readb", mmio + 1) == 1
+
+    qtest.command("outw", 0xcfc, 7)
+    assert qtest.command("inw", 0xcfc) == 7
+    assert qtest.command("inb", port + 1) == 1
+    qtest.command("outl", 0xcf8, config | 0x14)
+    assert qtest.command("inl", 0xcfc) == port | 1
+
+
 def qualify(qtest, image, process, deny_all):
     slots = range(0x14, 0x17)
     owner, second, unowned = [qtest.edu(slot) for slot in slots]
@@ -218,6 +245,8 @@ def qualify_identity(qtest, image, process, private_end=PRIVATE_END, display_bar
     irta = qtest.command("readq", VTD + 0xb8)
     controller.step("identity", 6)
     assert qtest.command("readq", VTD + 0xb8) == irta
+    if display_bars:
+        qualify_io_decode(qtest)
     for edu in devices:
         for neighbor in (SOURCE - PAGE, private_end):
             qtest.command("writeq", neighbor, MARKER)
@@ -267,6 +296,7 @@ def run(image, control, qualify_image, display_bars=False):
             "-device", "ivshmem-plain,addr=0x10,memdev=aperture",
             "-object", "memory-backend-memfd,id=registers,size=16M,share=on",
             "-device", "ivshmem-plain,addr=0x11,memdev=registers",
+            "-device", "pci-testdev,addr=0x12",
         ] if display_bars else []
         with (path / "qemu.log").open("w+") as log, subprocess.Popen([
             os.environ.get("QEMU", "qemu-system-x86_64"), "-machine", "q35,accel=tcg",
@@ -313,7 +343,7 @@ def main():
     image = subprocess.check_output([sys.argv[1], "--qemu-display-identity-image"])
     run(image, sys.argv[2], lambda q, data, ctrl: qualify_identity(
         q, data, ctrl, SOURCE + 1484 * PAGE, display_bars=True), display_bars=True)
-    print("intel-peer-dma-q35: PASS confined, deny-all and identity roots, scanout and graphics BAR denial and restoration")
+    print("intel-peer-dma-q35: PASS confined, deny-all and identity roots, graphics BAR denial, I/O decode and restoration")
 
 
 if __name__ == "__main__":

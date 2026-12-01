@@ -886,6 +886,15 @@ freestanding build passed the 2 KiB frame check. These results qualify
 the verifier under modeled device controls. Ubuntu remains at 1%
 with release `a5e9a187915b9e6d` installed and no new one-shot armed.
 
+The graphics I/O decode checkpoint starts at `df3eed55b` against main
+`e00ee17f4`, with Air6,1 PR 567 and Pro11,2 PR 590 separate. Scope is the
+Air internal display's existing boot remapper diagnostic, PCI Command
+guard and exact receipt. Hold memory decode open and close both I/O
+decode and bus mastering while the original Pipe A backing stays pinned.
+Verify the original I/O BAR and exact PCI Command restoration before
+returning the peer root. The native peer-destination, L3 and remaining
+firmware/display-proxy ownership proofs are independent of this control.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep
