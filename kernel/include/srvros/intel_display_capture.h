@@ -57,4 +57,8 @@ const char *intel_capture_status_name(enum intel_capture_status);
 struct limine_framebuffer;
 void intel_display_probe_boot(struct limine_framebuffer *);
 bool intel_display_probe_report(void);
+#ifdef SRVROS_INTEL_PEER_DMA
+/* Positive completion, zero safe refusal, or negative retained owner. */
+int intel_peer_dma_probe_boot(void);
+#endif
 #endif

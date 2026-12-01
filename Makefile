@@ -6953,6 +6953,18 @@ build/intel-edp-alias-flip/%.o: kernel/diagnostics/%.c $(KERNEL_HEADERS) $(ZIG) 
 	$(CC) $(CFLAGS) -Wframe-larger-than=2048 -c $< -o $@
 build/intel-edp-alias-flip/srvros.elf: build/intel-edp-alias-flip/boot.o build/intel-edp-alias-flip/probe.o build/intel-edp-alias-flip/intel_bdw_primary_flip.o build/intel-edp-alias-flip/intel_bdw_flip_trial.o build/intel-edp-baseline/core.o build/intel-edp-baseline/platform.o build/intel-edp-baseline/recovery.o build/intel-edp-baseline/source.o build/intel-edp-baseline/pci-hold.o build/intel-joint/page.o $(INTEL_EDP_BASELINE_BASE) kernel/linker.ld
 	$(LD) $(LDFLAGS) $(filter-out kernel/linker.ld,$^) -o $@
+INTEL_EDP_PEER_DMA_FLAGS := $(INTEL_EDP_BASELINE_FLAGS) -DSRVROS_INTEL_PEER_DMA
+build/intel-edp-peer-dma/boot.o: kernel/src/main.c kernel/src/boot_system_init.inc $(KERNEL_HEADERS) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INTEL_EDP_PEER_DMA_FLAGS) -c $< -o $@
+build/intel-edp-peer-dma/probe.o: kernel/src/drivers/intel_display_probe.c $(wildcard kernel/src/drivers/*.inc) $(KERNEL_HEADERS) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INTEL_EDP_PEER_DMA_FLAGS) -Wframe-larger-than=2048 -c $< -o $@
+build/intel-edp-peer-dma/%.o: kernel/diagnostics/%.c $(KERNEL_HEADERS) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -Wframe-larger-than=2048 -c $< -o $@
+build/intel-edp-peer-dma/srvros.elf: build/intel-edp-peer-dma/boot.o build/intel-edp-peer-dma/probe.o build/intel-edp-peer-dma/intel_peer_dma_control.o build/intel-edp-peer-dma/intel_peer_dma_tables.o build/intel-edp-peer-dma/intel_peer_pci_hold.o build/intel-edp-baseline/core.o build/intel-edp-baseline/platform.o build/intel-edp-baseline/recovery.o build/intel-edp-baseline/source.o build/intel-edp-baseline/pci-hold.o build/intel-joint/page.o $(INTEL_EDP_BASELINE_BASE) kernel/linker.ld
+	$(LD) $(LDFLAGS) $(filter-out kernel/linker.ld,$^) -o $@
 build/tests/intel-bdw-edp-baseline$(HOST_EXE): tools/test_intel_bdw_edp_baseline.c $(INTEL_EDP_BASELINE_SOURCE) $(INTEL_EDP_PLATFORM_SOURCE) $(KERNEL_HEADERS)
 	@mkdir -p $(dir $@)
 	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -I kernel/include $< $(INTEL_EDP_BASELINE_SOURCE) $(INTEL_EDP_PLATFORM_SOURCE) -o $@

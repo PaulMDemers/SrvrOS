@@ -772,6 +772,9 @@ bool intel_dma_probe_report(void) {
 #ifdef SRVROS_INTEL_EDP_BASELINE
 #include "intel_edp_baseline_trial.inc"
 #endif
+#ifdef SRVROS_INTEL_PEER_DMA
+#include "intel_peer_dma_trial.inc"
+#endif
 
 /* One explicit read-only candidate window. It does not import managed slots. */
 #include <srvros/intel_ggtt_window.h>

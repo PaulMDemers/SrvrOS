@@ -50,10 +50,22 @@ static bool edp_alias_flip_recipe(const char *cmdline) {
         " srvros.intel-edp-handoff=flip srvros.capture-failure=reboot") && !*cmdline;
 }
 #endif
+#ifdef SRVROS_INTEL_PEER_DMA
+static bool edp_peer_dma_recipe(const char *cmdline) {
+    return edp_boot_prefix(&cmdline) && edp_boot_literal(&cmdline,
+        " srvros.intel-edp-handoff=peer-dma srvros.capture-failure=reboot") && !*cmdline;
+}
+#endif
 #endif
 
 static bool boot_system_init(const char *cmdline, bool timer_running) {
 #if defined(SRVROS_INTEL_EDP_BASELINE)
+#ifdef SRVROS_INTEL_PEER_DMA
+    if (edp_peer_dma_recipe(cmdline)) {
+        console_write("init: deferred=edp-peer-dma-preinit; terminal automatic capture, no user services\n");
+        return false;
+    }
+#endif
 #ifdef SRVROS_INTEL_EDP_ALIAS_FLIP
     if (edp_alias_flip_recipe(cmdline)) {
         console_write("init: deferred=edp-alias-flip-preinit; terminal automatic capture, no user services\n");

@@ -2,8 +2,9 @@
 import sys
 
 
-def jobs(dependencies, *, guarded=False, drain=False, alias_flip=False):
-    image = ("build/intel-edp-alias-flip/srvros.elf" if alias_flip else
+def jobs(dependencies, *, guarded=False, drain=False, alias_flip=False, peer_dma=False):
+    image = ("build/intel-edp-peer-dma/srvros.elf" if peer_dma else
+             "build/intel-edp-alias-flip/srvros.elf" if alias_flip else
              "build/intel-edp-span-drain/srvros.elf" if drain else "build/intel-edp-baseline/srvros.elf")
     host = ["build/tests/intel-bdw-edp-baseline", "build/tests/intel-bdw-edp", "build/tests/boot-edp-pci-hold"]
     stage = [image, "build/initramfs.tar", "build/limine-binary/BOOTX64.EFI"]
@@ -29,5 +30,10 @@ def jobs(dependencies, *, guarded=False, drain=False, alias_flip=False):
                    dict(name="edp-alias-receipt", argv=[sys.executable, "-m", "unittest", "-v", "test_intel_edp_alias_flip"],
                         env={"PYTHONPATH": "tools"}, inputs=dependencies,
                         outputs=[], cache=False, timeout=30)] if alias_flip else []
+    peer_checks = [dict(name="edp-peer-q35", argv=["make", "test-intel-peer-pci-hold", "test-intel-peer-dma-control",
+                        "test-intel-peer-dma-tables", "test-intel-peer-dma-q35"],
+                        inputs=dependencies, outputs=[], cache=False, timeout=240),
+                   dict(name="edp-peer-receipt", argv=[sys.executable, "-m", "unittest", "-v", "test_intel_edp_peer_dma"],
+                        env={"PYTHONPATH": "tools"}, inputs=dependencies, outputs=[], cache=False, timeout=30)] if peer_dma else []
     return dict(development=[fixtures, build_cache, cache, build],
-                qualification=[fixtures, build_cache, cache, checks, *guard_checks, *drain_checks, *flip_checks, build])
+                qualification=[fixtures, build_cache, cache, checks, *guard_checks, *drain_checks, *flip_checks, *peer_checks, build])

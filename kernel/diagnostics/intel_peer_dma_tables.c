@@ -93,8 +93,9 @@ size_t intel_peer_dma_build(const struct intel_peer_dma_layout *layout,
 
     const uint64_t arena_end = layout->arena_physical + layout->arena_pages * PAGE_SIZE;
     if (!allowed_physical_range(layout->arena_physical, arena_end) ||
-        !allowed_physical_range(layout->scanout_begin, layout->scanout_end) ||
-        overlap(layout->arena_physical, arena_end, layout->scanout_begin, layout->scanout_end)) return 0;
+        ((span_count || layout->scanout_begin || layout->scanout_end) &&
+         (!allowed_physical_range(layout->scanout_begin, layout->scanout_end) ||
+          overlap(layout->arena_physical, arena_end, layout->scanout_begin, layout->scanout_end)))) return 0;
 
     uint64_t previous_end = 0;
     for (size_t i = 0; i < span_count; ++i) {

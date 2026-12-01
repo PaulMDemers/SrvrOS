@@ -751,6 +751,20 @@ void kmain(void) {
     }
     if(intel_display_capture_requested && cmdline_has_token(cmdline,"srvros.intel-dma=read-only")) intel_dma_probe_boot();
     if(intel_display_capture_requested && cmdline_has_token(cmdline,"srvros.intel-cache=read-only")) intel_cache_probe_boot();
+#ifdef SRVROS_INTEL_PEER_DMA
+    const bool peer_dma_capture = edp_peer_dma_recipe(cmdline);
+    int peer_dma_result = 0;
+    if (peer_dma_capture) {
+        console_write("intel-peer-boot: automatic pre-driver peer DMA isolation and restoration. No input, volume 1%.\n"
+                      "intel-peer-boot: the original panel remains active. If unchanged after 60s, photograph and restart manually.\n");
+        peer_dma_result = intel_peer_dma_probe_boot();
+        if (peer_dma_result < 0) {
+            console_write("intel-peer-boot: HALTED retained state before USB initialization\n");
+            __asm__ volatile("cli" ::: "memory");
+            halt_forever();
+        }
+    }
+#endif
     bool virtio_baseline=cmdline_has_token(cmdline,"srvros.virtio=on");
     if(virtio_baseline) {
         bool input=virtio_input_init();
@@ -1045,6 +1059,12 @@ void kmain(void) {
                     console_write("intel-edp-baseline: checkpoint unavailable; no trial\n");
                     sampled = false;
                 }
+            } else
+#endif
+#ifdef SRVROS_INTEL_PEER_DMA
+            if (peer_dma_capture) {
+                sampled = sampled && cache_ok && peer_dma_result > 0;
+                console_write("intel-peer-boot: regular USB initialization complete; saving capture before return\n");
             } else
 #endif
             if (span_drain || cmdline_has_token(cmdline, "srvros.intel-edp-handoff=one")) {

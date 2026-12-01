@@ -66,11 +66,12 @@ from intel_edp_baseline import DARK_PPS_PROFILE as EDP_DARK_PPS
 from intel_edp_baseline import SPAN_HANDOFF_PROFILE as EDP_SPAN_HANDOFF
 from intel_edp_baseline import SPAN_DRAIN_PROFILE as EDP_SPAN_DRAIN
 from intel_edp_alias_flip import CURRENT_VERSION as ALIAS_FLIP_VERSION, PROFILE as EDP_ALIAS_FLIP
+from intel_edp_peer_dma import VERSION as PEER_DMA_BOOT_VERSION, PROFILE as EDP_PEER_DMA
 
 EDP_SPAN_PROFILES = (EDP_SPAN_HANDOFF, EDP_SPAN_DRAIN)
 
 EDP_PROFILES = (EDP_BASELINE, EDP_CYCLE, EDP_FLR, EDP_DARK_WELL, EDP_PCI_HOLD, EDP_DARK_PWM, EDP_DARK_PPS,
-                EDP_ALIAS_FLIP, *EDP_SPAN_PROFILES)
+                EDP_ALIAS_FLIP, EDP_PEER_DMA, *EDP_SPAN_PROFILES)
 
 from workflow.prepare_gam import PROFILE as PREPARE_GAM
 
@@ -80,9 +81,13 @@ VTD_FIXTURE = 'build/device-fixtures/macbookair7-2-dmar.bin'
 PROFILES[EDP_SPAN_HANDOFF] = '--intel-edp-span-handoff'
 PROFILES[EDP_SPAN_DRAIN] = '--intel-edp-span-handoff=drain'
 PROFILES[EDP_ALIAS_FLIP] = '--intel-edp-span-handoff=flip'
+PROFILES[EDP_PEER_DMA] = '--intel-edp-span-handoff=peer-dma'
 
 
 def trial_parsers(name):
+    if name == EDP_PEER_DMA:
+        from intel_edp_peer_dma import recipe, result, checkpoint
+        return recipe, result, checkpoint
     if name == EDP_ALIAS_FLIP:
         from intel_edp_alias_flip import recipe, result, checkpoint
         return recipe, result, checkpoint
@@ -156,7 +161,7 @@ def profile(repo, name='intel-source-audit-v35'):
     if name in EDP_PROFILES:
         from workflow.edp_baseline import jobs
         return jobs(dependencies, guarded=name in (EDP_BASELINE, EDP_ALIAS_FLIP, *EDP_SPAN_PROFILES),
-                    drain=name == EDP_SPAN_DRAIN, alias_flip=name == EDP_ALIAS_FLIP)
+                    drain=name == EDP_SPAN_DRAIN, alias_flip=name == EDP_ALIAS_FLIP, peer_dma=name == EDP_PEER_DMA)
     if name in STOLEN_WIRES:
         from workflow.stolen_scanout import jobs
         return jobs(dependencies, aperture=(name in (SCANOUT_APERTURE,PRIVATE_RANGE,FIRMWARE_IMPORT,SUBMISSION_GUARD)))
@@ -405,6 +410,8 @@ class Runner:
             manifest['span_handoff_version'] = 3 if trial_profile == EDP_SPAN_DRAIN else 2
         if trial_profile == EDP_ALIAS_FLIP:
             manifest['alias_flip_version'] = ALIAS_FLIP_VERSION
+        if trial_profile == EDP_PEER_DMA:
+            manifest['peer_dma_boot_version'] = PEER_DMA_BOOT_VERSION
         if trial_profile=='intel-gt-flush-v59':
             from workflow.gt_range import FLUSH_RECEIPTS
             manifest.update(FLUSH_RECEIPTS)
@@ -547,6 +554,8 @@ class Runner:
             raise ValueError('Staged span handoff contract differs from frozen manifest')
         if payload.get('alias_flip_version') != manifest.get('alias_flip_version'):
             raise ValueError('Staged alias flip contract differs from frozen manifest')
+        if payload.get('peer_dma_boot_version') != manifest.get('peer_dma_boot_version'):
+            raise ValueError('Staged pre-driver peer DMA contract differs from frozen manifest')
         recipe = next(line.split('cmdline:', 1)[1].strip() for line in (stage / 'limine.conf').read_text().splitlines() if 'cmdline:' in line)
         recipe_parser, _, _ = trial_parsers(manifest['profile'])
         if recipe_parser(recipe) != dict(release=release, volume=manifest['unit']['volume']):
@@ -786,6 +795,8 @@ class Runner:
             native = native_parser(text)
             if manifest.get('alias_flip_version') and native.get('version') != manifest['alias_flip_version']:
                 raise ValueError('Native alias flip differs from frozen receipt version')
+            if manifest.get('peer_dma_boot_version') and native.get('version') != manifest['peer_dma_boot_version']:
+                raise ValueError('Native peer DMA boot differs from frozen receipt version')
             if manifest.get('wire_version') is not None and native.get('version') != manifest['wire_version']:
                 raise ValueError('Native receipt differs from frozen wire version')
             if 'independent_slot' in manifest and native.get('range',{}).get('independent_slot',{}).get('slot') != manifest['independent_slot']:
@@ -1025,6 +1036,7 @@ class Runner:
             display_cycle = report['native'].get('display_cycle')
             result_status = {EDP_BASELINE: 'EDP_PHY_CRC_BASELINE_COMPLETE',
                              EDP_ALIAS_FLIP: 'EDP_ALIAS_FLIP_COMPLETE',
+                             EDP_PEER_DMA: 'EDP_PEER_DMA_BOOT_COMPLETE',
                              EDP_SPAN_HANDOFF: 'EDP_SPAN_SOFTWARE_LOAN_COMPLETE',
                              EDP_SPAN_DRAIN: 'EDP_SPAN_REMAPPER_DRAIN_COMPLETE',
                              EDP_CYCLE: 'EDP_DISPLAY_CYCLE_COMPLETE',
@@ -1054,6 +1066,8 @@ class Runner:
                 record['flr_preflight'] = report['native']['flr_preflight']
             if 'alias_flip_series' in report['native']:
                 record['alias_flip_series'] = report['native']['alias_flip_series']
+            if 'peer_boot' in report['native']:
+                record['peer_boot'] = report['native']['peer_boot']
             if 'dark_well' in report['native']:
                 record['dark_well'] = report['native']['dark_well']
             if 'pci_hold' in report['native']:

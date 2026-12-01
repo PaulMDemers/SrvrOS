@@ -218,6 +218,15 @@ trial can therefore test remapper control before USB starts, then release the
 PCI hold before regular enumeration. It does not need to map USB buffers
 during that trial.
 
+The dedicated peer DMA boot image runs before regular xHCI initialization.
+It checks the original 1,484 translations and fence, reads xHCI firmware
+ownership and halt state, and admits the exact disabled include-all unit.
+The experiment then restores the disabled root, reopens PCI bus mastering
+and rechecks the pinned scanout before regular USB startup. A safe refusal
+is saved as incomplete. An uncertain restoration retains the boot owner
+before USB starts. This diagnostic does not change the GGTT or establish
+device ownership for the later desktop buffers.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep

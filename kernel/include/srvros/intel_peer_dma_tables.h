@@ -25,7 +25,8 @@ struct intel_peer_dma_layout {
 /* Encode unpublished Air7,2 legacy root, context and second-level pages.
  * The caller owns the entire contiguous arena and has verified that it and
  * each span are ordinary reserved RAM. Spans are sorted by physical address
- * and disjoint. An empty list builds a root that admits no requester.
+ * and disjoint. An empty list builds a root that admits no requester and
+ * allows both scanout bounds to be zero.
  * Arena contents and inputs must be separate. Graphics has its
  * own DRHD and is excluded. Return the used page count, with the root at page
  * zero. A failed construction clears all the pages it touched. Once published,

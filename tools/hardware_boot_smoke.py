@@ -710,7 +710,15 @@ def main():
                         assert proof and proof['status']=='identity-refused' and not proof['observation_complete']
                         assert not proof['scanout_ownership'] and not proof['rows']['observe'][0]['maps']
                         (logs/'intel-display-result.json').write_text(json.dumps(proof,indent=2)+"\n")
-                        if manifest["config_version"].startswith(boot.EDP_CONFIGS[-1] + "flip-"):
+                        if manifest["config_version"].startswith(boot.EDP_CONFIGS[-1] + "peer-dma-"):
+                            from intel_edp_peer_dma import checkpoint, result
+                            pre = stored.read(folder+"/session-a.log").decode()
+                            terminal = stored.read(folder+"/exit.log").decode()
+                            assert checkpoint(pre, terminal, native=False)
+                            edp = result(terminal, native=False)
+                            assert edp['version'] == manifest['peer_dma_boot_version']
+                            (logs/'intel-edp-peer-dma-result.json').write_text(json.dumps(edp, indent=2)+"\n")
+                        elif manifest["config_version"].startswith(boot.EDP_CONFIGS[-1] + "flip-"):
                             from intel_edp_alias_flip import checkpoint, result
                             pre = stored.read(folder+"/session-a.log").decode()
                             terminal = stored.read(folder+"/exit.log").decode()
