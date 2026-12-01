@@ -786,6 +786,30 @@ independent completion. There is no write-capable hardware trial at
 this checkpoint.
 [Intel VT-d specification, §6.5.4](https://cdrdv2-public.intel.com/774206/vt-directed-io-spec%20.pdf#page=124)
 
+The boot-hold review at `b712b840d` on main `479aa4c6b` kept the same
+Air7,2 scope in PR 301. Air6,1 PR 567 is a separate Haswell path and
+Pro11,2 PR 590 concerns USB Wi-Fi. The three archived files for
+`session-000661977a3d0e92-00` still match the closed USB receipt.
+
+The Air's include-all remapper reports `CAP=0x00d2008c20660462`, with
+`RWBF=0`. VT-d Write Buffer Flush covers CPU updates to DRAM-resident
+remapping tables on units that require it. It supplies no retirement
+of posted writes to GMADR or GTTMMADR. The peer identity root continues
+to exclude new untranslated requests to those BARs that are routed
+through the include-all unit. [Intel VT-d specification, §§6.5.4 and 6.8](https://cdrdv2-public.intel.com/831418/vt-directed-io-spec.pdf)
+
+Broadwell's `MSG_FIFO_MGSR` acknowledges a power-manager FIFO block and
+self-clears when sampled by the power manager. Its definition supplies
+no software-held exclusion or guarantee of L3 writeback. The GAM
+request-count limits require a minimum of one, so those fields cannot
+close requester admission. `GAMT_DONE` covers translation and FIFO
+state. It provides no independent fence for L3 or prior peer writes.
+The next write-capable checkpoint requires a boot owner that can hold
+firmware and display-proxy requests out while verifying earlier peer
+destination retirement and fresh on-chip completion. Keep Pipe A on the
+inherited mapping throughout. There is no new qualified payload for
+that test. [Broadwell register reference, printed pp. 469, 532 and 966–967](https://cdrdv2-public.intel.com/690789/intel-gfx-prm-osrc-bdw-vol-02c-commandreference-registers.pdf)
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep
