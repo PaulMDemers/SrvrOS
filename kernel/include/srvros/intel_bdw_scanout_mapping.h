@@ -16,6 +16,8 @@ bool intel_bdw_scanout_copy_xrgb8888(const struct scanout_memory_layout *,
 /* Prepare an OS-owned BGRX surface inside an already transferred interval.
  * Publication I/O belongs to that provider and must maintain its guard,
  * cache policy, translation completion and reader retirement on every use.
+ * For a range above BAR2, the allocator's validation must also cover the
+ * absence of lower-aperture aliases to the complete private backing.
  * Use scanout_memory_apply/close for publication and exact restoration.
  * If preparation fails after reserving pages, close the memory normally. */
 bool intel_bdw_scanout_prepare(struct scanout_memory *, const struct scanout_memory_token *,

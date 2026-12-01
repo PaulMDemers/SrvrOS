@@ -340,8 +340,23 @@ static uint64_t allocate(void *ctx,uint32_t pages) {
     assert(ctx==&model && pages==model.memory_pages);model.allocations++;
     uint64_t p=model.physical;model.physical+=(uint64_t)pages*4096;return p;
 }
+static bool aperture_held(void *ctx)
+{
+    assert(ctx == &model);
+    return display_access_held(&exclusion) && (!inherited_plane_entry || panel_preserved());
+}
+static bool read_aperture_entry(void *ctx, uint32_t index, uint64_t *pte)
+{
+    assert(ctx == &model && index < SCANOUT_SPACE_PAGES);
+    *pte = table[index];
+    return true;
+}
 static bool backing(void *ctx,uint64_t pa,uint32_t pages) {
-    assert(ctx==&model);return pages==model.memory_pages && !(pa&4095) && pa>=0x1000000 && pa<model.physical;
+    assert(ctx==&model);
+    return pages==model.memory_pages && !(pa&4095) && pa>=0x1000000 && pa<model.physical &&
+        (manifest.first < manifest.aperture_bytes / 4096 ||
+         intel_bdw_ggtt_aperture_clear(manifest.aperture_bytes, pa, pages, ctx,
+                                      aperture_held, read_aperture_entry));
 }
 static bool release(void *ctx,uint64_t pa,uint32_t pages) {
     assert(backing(ctx,pa,pages));model.releases++;return true;
@@ -646,6 +661,8 @@ static bool readers(void *ctx,const struct scanout_publication *publication) {
         if(release_failure)page_failure=release_failure;
         if(!strcmp(page_failure,"owned-mmio-retire-pte"))table[manifest.first]=a.entries[0];
         if(!strcmp(page_failure,"retirement-block"))block_revoked=true;
+        if(!strcmp(page_failure,"gpu-only-alias-after-restore"))
+            table[SCANOUT_SPACE_PAGES-1] = a.physical | 1;
     }
     return !model.pending && publication->range.first!=model.live_scanout_slot;
 }
@@ -1498,6 +1515,26 @@ static void gpu_only_flip(void)
     mapped_flip(false,false,false,false);
     close_clean();
 }
+
+static void gpu_only_alias(const char *mode)
+{
+    model.memory_pages = GPU_SCANOUT_PAGES;
+    open_gpu_only_range(GPU_SCANOUT_PAGES);
+    const uint32_t last = SCANOUT_SPACE_PAGES - 1;
+    const uint64_t original = table[manifest.first];
+    assert(prepare_memory(&a, &at, 128));
+    if (!strcmp(mode, "gpu-only-alias-before-store")) {
+        /* Last aperture entry aliases the final fetch-tail page. */
+        table[last] = (a.physical + (GPU_SCANOUT_PAGES-1) * 4096ull) | 7 | (1ull << 60);
+        assert(!scanout_memory_apply(&a, &at) && !model.writes);
+    } else {
+        assert(scanout_memory_apply(&a, &at));
+        page_failure = mode;
+        assert(!scanout_memory_close(&a, &at) && model.writes == 2 * GPU_SCANOUT_PAGES);
+    }
+    assert(a.state == MEM_FAULT && !model.releases && table[manifest.first] == original);
+    assert(display_access_held(&exclusion));
+}
 /* An independent address outside the boot fence and both imported images.
  * Only an explicit transfer from the model device owner can change it. */
 static struct bdw_stolen_layout owned_display;
@@ -1715,6 +1752,11 @@ int main(int argc,char **argv) {
     if (!strcmp(mode, "tiled-flip-gpu-only")) {
         gpu_only_flip();
         puts("PASS tiled-flip-gpu-only");
+        return 0;
+    }
+    if (!strncmp(mode, "gpu-only-alias-", 15)) {
+        gpu_only_alias(mode);
+        printf("PASS %s\n", mode);
         return 0;
     }
     if(!strncmp(mode,"driver-transfer-",16)) {

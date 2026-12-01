@@ -117,6 +117,22 @@ independent translation witness because the existing one-page protocol
 checks through BAR2.
 [Air upper alias result](machines/macbookair7-2-current.md#current-air72-work-on-pr-301)
 
+The Air include-all DRHD returned GSTS `0x41000000` on both sides of the
+graphics reset boundary. The translation-enable status bit was clear.
+The nonzero root pointer was therefore no evidence of active remapping
+or isolation. The trial performed no VT-d or GGTT writes. Keep the peer
+DMA decision separate from the GT and cache drain. [Air run record](machines/macbookair7-2-current.md#current-air72-work-on-pr-301)
+· [VT-d status register definition](https://github.com/torvalds/linux/blob/v7.0/drivers/iommu/intel/iommu.h)
+
+The GPU-only backing check now walks all BAR2 translations under a
+provider's table hold. Every present entry is checked against the private
+physical span, including its fetch tail, even if the entry's attributes
+differ. The modeled provider checks this before publishing and again
+before freeing the backing after restoration. The native provider still
+has to establish table exclusion, direct DMA isolation and prior
+translation retirement for that same span.
+[Backing check](../kernel/diagnostics/intel_bdw_ggtt.c)
+
 Intel Gen8 CPU snoops into graphics L3 apply to globally coherent memory.
 Sampler L1 and L2 are outside that coherency path. CPU cache maintenance
 and readback can verify the CPU publication step without completing the

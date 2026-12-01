@@ -101,6 +101,14 @@ either publishing or recycling it. The include-all snapshot provides
 no peer hold or posted completion. Keep those proofs and the native
 GT and firmware proofs independent of the GGTT address check.
 
+The aperture check now covers all 65,536 lower entries, including the
+last aperture entry and any alias of the final private fetch-tail page.
+All 472 host and 251 Q35 cases passed. A lower alias before publishing
+prevents all GGTT writes. An alias after restoration keeps the backing
+out of the allocator. These cases exercise the modeled hold. The next
+native checkpoint must connect the census to the real read-only GGTT
+window and pin before considering any writable range.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep

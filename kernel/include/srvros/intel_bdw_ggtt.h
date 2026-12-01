@@ -27,6 +27,15 @@ bool intel_bdw_ggtt_plan_entry(const struct scanout_transfer_manifest *,
 bool intel_bdw_ggtt_plan_gpu_entry(const struct scanout_transfer_manifest *, uint32_t address_pages,
                                    uint32_t index, uint64_t physical, struct intel_bdw_ggtt_page *);
 
+/* Check every CPU-aperture translation for a possible alias of a private
+ * low-memory span on the 39-bit Broadwell host, including its fetch tail.
+ * The provider keeps the table
+ * read-only and its writers excluded across the sweep. This check does
+ * not drain earlier translations or isolate direct DMA to the backing. */
+bool intel_bdw_ggtt_aperture_clear(uint64_t aperture_bytes, uint64_t physical, uint32_t pages,
+                                  void *ctx, bool (*held)(void *),
+                                  bool (*read)(void *, uint32_t index, uint64_t *));
+
 /* Pure one-page encoding for private, aligned addresses below 4 GiB.
  * It retains the exact original word and rejects the protected fence.
  * The caller still needs live ownership, RAM/cache admission and completion. */

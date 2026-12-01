@@ -57,6 +57,30 @@ bool intel_bdw_ggtt_plan_gpu_entry(const struct scanout_transfer_manifest *m,
            plan_entry(m, index, physical, (uint64_t)address_pages * 4096, out);
 }
 
+bool intel_bdw_ggtt_aperture_clear(uint64_t aperture_bytes, uint64_t physical, uint32_t pages,
+                                  void *ctx, bool (*held)(void *),
+                                  bool (*read)(void *, uint32_t, uint64_t *))
+{
+    if (!aperture_bytes || aperture_bytes > SCANOUT_SPACE_PAGES * 4096ull ||
+        aperture_bytes % 4096 || !physical || physical % 4096 ||
+        physical >= 0x100000000ull || !pages ||
+        (uint64_t)pages * 4096 > 0x100000000ull - physical || !held || !read)
+        return false;
+
+    const uint32_t slots = aperture_bytes / 4096;
+    const uint64_t end = physical + (uint64_t)pages * 4096;
+    for (uint32_t index = 0; index < slots; ++index) {
+        if (!(index % (4096 / sizeof(uint64_t))) && !held(ctx)) return false;
+        uint64_t pte;
+        if (!read(ctx, index, &pte) || pte == UINT64_MAX) return false;
+        /* Air Broadwell host width is 39 bits. Ignore attributes and bits
+         * outside that width when checking for a possible alias. */
+        const uint64_t target = pte & 0x0000007ffffff000ull;
+        if ((pte & 1) && target >= physical && target < end) return false;
+    }
+    return held(ctx);
+}
+
 bool intel_bdw_ggtt_page_plan(const struct scanout_transfer_manifest *m,
                             uint64_t physical,struct intel_bdw_ggtt_page *out) {
     return m && m->pages == 1 && intel_bdw_ggtt_plan_entry(m, m->first, physical, out);
