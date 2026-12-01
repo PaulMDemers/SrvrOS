@@ -378,11 +378,12 @@ void desktop_draw_ordered(struct desk_canvas *c,const struct desktop_scene *s,
     const int *order,int occlusion) {
     const struct desk_theme *t=scene_theme(s);
     struct desk_rect desktop={0,0,c->width,c->height};
-    if(s->wallpaper_pixels) desk_wallpaper_draw(c,desktop,s->wallpaper_pixels,s->wallpaper_width,s->wallpaper_height);
-    else {
+    if(!s->wallpaper_pixels || s->wallpaper_layout==DESK_WALLPAPER_FIT || s->wallpaper_layout==DESK_WALLPAPER_CENTER) {
         const struct desk_wallpaper *wallpaper=desk_wallpaper_preset((unsigned)s->wallpaper);
         desk_theme_gradient(c,desktop,wallpaper->top,wallpaper->bottom);
     }
+    if(s->wallpaper_pixels) desk_wallpaper_draw_layout(c,desktop,s->wallpaper_pixels,s->wallpaper_width,
+        s->wallpaper_height,s->wallpaper_layout,s->wallpaper_output_scale);
     desk_theme_glass(c,(struct desk_rect){0,0,c->width,44},t->chrome_top,t->chrome_bottom,t->glass_alpha,0);
     desk_fill(c,(struct desk_rect){0,43,c->width,1},t->chrome_border);
     if(s->apps) {

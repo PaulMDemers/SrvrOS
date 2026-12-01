@@ -96,7 +96,8 @@ static void preferences(cJSON *j) {
         } else if(!strcmp(key,"image_wallpaper")) {
             unsigned n=number(v,DESK_WALLPAPER_CUSTOM_FIRST+DESK_WALLPAPER_CUSTOM_COUNT-1);
             require(n<=DESK_WALLPAPER_GENERATED_COUNT || desk_wallpaper_is_custom(n),"invalid wallpaper image");
-        } else {
+        } else if(!strcmp(key,"wallpaper_layout")) number(v,DESK_WALLPAPER_LAYOUT_COUNT-1);
+        else {
             require(!strcmp(key,"wallpaper") || !strcmp(key,"theme_accent") ||
                 !strcmp(key,"glass_level") || !strcmp(key,"theme_style"),"unknown portable preference");
             number(v,2);

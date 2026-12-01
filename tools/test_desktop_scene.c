@@ -4,10 +4,56 @@
 #include <string.h>
 #include "../userspace/deskd/scene.h"
 #include <srvros/desktop_protocol.h>
+#include <srvros/desk_wallpaper_draw.h>
 
 enum { W=640,H=480,S=647 };
 static uint32_t full[S*H],tiles[S*H],front[310*260];
 static uint32_t other_front[310*260];
+static void wallpaper_layouts(void) {
+    enum { FRAME_W=8,FRAME_H=6,STRIDE=18 };
+    const struct desk_rect frame={0,0,FRAME_W,FRAME_H};
+    const uint32_t image[]={0xff000001,0xff000002,0xff000003,0xff000004,
+                            0xff000005,0xff000006,0xff000007,0xff000008};
+    const struct { unsigned x,y,expected; } probes[DESK_WALLPAPER_LAYOUT_COUNT][4]={
+        [DESK_WALLPAPER_FILL]={{2,0,2},{5,0,3},{2,5,6},{5,5,7}},
+        [DESK_WALLPAPER_FIT]={{0,0,0},{0,1,1},{7,4,8},{7,5,0}},
+        [DESK_WALLPAPER_STRETCH]={{0,0,1},{7,0,4},{0,5,5},{7,5,8}},
+        [DESK_WALLPAPER_CENTER]={{1,2,0},{2,2,1},{5,3,8},{6,3,0}},
+        [DESK_WALLPAPER_TILE]={{0,0,1},{4,0,1},{0,2,1},{7,5,8}},
+    };
+    const unsigned outputs[]={1,2,DESK_SCALE_125,DESK_SCALE_150,DESK_SCALE_175};
+    for(unsigned i=0;i<sizeof(outputs)/sizeof(*outputs);i++) {
+        unsigned scale=desk_scale_density(outputs[i]);
+        for(unsigned layout=0;layout<DESK_WALLPAPER_LAYOUT_COUNT;layout++) {
+            uint32_t all[STRIDE*FRAME_H*2]={0},partial[STRIDE*FRAME_H*2]={0};
+            struct desk_canvas a,b;
+            assert(!desk_canvas_init_scaled(&a,all,FRAME_W,FRAME_H,STRIDE,scale));
+            assert(!desk_canvas_init_scaled(&b,partial,FRAME_W,FRAME_H,STRIDE,scale));
+            desk_wallpaper_draw_layout(&a,frame,image,4,2,layout,outputs[i]);
+            for(int y=0;y<FRAME_H;y+=2) for(int x=0;x<FRAME_W;x+=3) {
+                desk_clip(&b,(struct desk_rect){x,y,3,2});
+                desk_wallpaper_draw_layout(&b,frame,image,4,2,layout,outputs[i]);
+            }
+            assert(!memcmp(all,partial,sizeof(all)) && a.pixel_writes==b.pixel_writes);
+            for(unsigned y=0;y<FRAME_H*scale;y++) for(unsigned x=FRAME_W*scale;x<STRIDE;x++)
+                assert(!all[y*STRIDE+x]);
+            if(outputs[i]==1) for(unsigned p=0;p<4;p++)
+                assert(all[probes[layout][p].y*STRIDE+probes[layout][p].x]==probes[layout][p].expected);
+            if(outputs[i]==2 && layout==DESK_WALLPAPER_CENTER)
+                assert(!all[5*STRIDE+5] && all[5*STRIDE+6]==1 && all[6*STRIDE+9]==8 && !all[6*STRIDE+10]);
+            if(outputs[i]==DESK_SCALE_150 && layout==DESK_WALLPAPER_TILE)
+                assert(all[4]==4 && all[6]==1 && all[7]==2);
+        }
+    }
+    uint32_t cropped[STRIDE*FRAME_H]={0};struct desk_canvas canvas;
+    assert(!desk_canvas_init(&canvas,cropped,FRAME_W,FRAME_H,STRIDE));
+    desk_wallpaper_draw_layout(&canvas,frame,image,2,4,DESK_WALLPAPER_FIT,1);
+    assert(!cropped[1] && cropped[2]==1 && cropped[5*STRIDE+4]==8 && !cropped[5*STRIDE+5]);
+    memset(cropped,0,sizeof(cropped));
+    desk_wallpaper_draw_layout(&canvas,(struct desk_rect){1,1,2,2},image,4,2,DESK_WALLPAPER_CENTER,1);
+    assert(!cropped[STRIDE] && cropped[STRIDE+1]==2 && cropped[STRIDE+2]==3 && !cropped[STRIDE+3]);
+    puts("desktop-wallpaper-layout: PASS five modes, crop and margins, clipped redraw, density and tile phase");
+}
 static struct desk_rect paint_bounds(struct desk_rect frame) {
     frame.w+=6;frame.h+=8;return frame;
 }
@@ -271,6 +317,7 @@ int main(void) {
     assert(entries[0].frame.x>=8 && entries[DESK_APP_COUNT-1].frame.x+entries[DESK_APP_COUNT-1].frame.w<=632);
     dynamic_damage();
     native_density_scene();
+    wallpaper_layouts();
     puts("desktop-scene: PASS overlap, clipping, dynamic drag/scroll damage, stale-size cache, tiled/full equality, stride guards and bounded placement");
     return 0;
 }

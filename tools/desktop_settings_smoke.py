@@ -80,6 +80,11 @@ def main():
                     time.sleep(.5);qmp.call("screendump",{"filename":str(out/f"{name}.ppm")})
                 def select_tab(index):
                     click(57+16+(560-32)*(2*index+1)//8,132+32)
+                def select_layout(index,x=250,y=220):
+                    click(x,y);shortcut("home")
+                    for _ in range(index): qmp.key("down")
+                    qmp.key("ret")
+                    wait(f"wallpaper_layout={index}\r\n".encode())
                 def desktop_pixel(name):
                     width, _, pixels=ppm(out/f"{name}.ppm")
                     at=(360*width+1050)*3
@@ -171,9 +176,14 @@ def main():
                 shortcut("tab");type_text("Import.png");qmp.key("ret")
                 wait_all([b"wallpaper imported id=100",b"deskd: wallpaper loaded id=100 width=1920 height=1200"],60)
                 shot("wallpaper-imported")
+                for index,name in enumerate(("fit","stretch","center","tile","fill")):
+                    select_layout((index+1)%5);shot(f"wallpaper-layout-{name}")
+                assert desktop_pixel("wallpaper-layout-fill")==desktop_pixel("wallpaper-imported")
+                assert len({desktop_pixel(f"wallpaper-layout-{name}") for name in ("fill","center","tile")})==3
+                select_layout(4)
                 shortcut("f10");shortcut("end");shortcut("ret");wait(b"deskd: exited",60);wait(b"srv> ")
                 serial.sendall(b"cat /fat/home/desktop.conf\n")
-                wait(b"image_wallpaper=100");wait(b"srv> ")
+                wait(b"srvros-desktop-v10");wait(b"image_wallpaper=100\r\nwallpaper_layout=4");wait(b"srv> ")
                 serial.sendall(b"run /fat/bin/rm /fat/wallpaper-input/Import.png\n")
                 wait(b"exited status=0");wait(b"srv> ")
                 pointer[:]=[24,56]
@@ -184,7 +194,7 @@ def main():
                 thumbnail=custom_thumbnail("wallpaper-imported")
                 assert len(set(thumbnail))>1
                 wait_thumbnail("wallpaper-import-restored",thumbnail)
-                assert desktop_pixel("wallpaper-imported")==desktop_pixel("wallpaper-import-restored")
+                assert desktop_pixel("wallpaper-layout-tile")==desktop_pixel("wallpaper-import-restored")
                 files_wallpaper(101)
                 shot("wallpaper-from-files")
                 # A second Settings window can remove an inactive image while
@@ -218,6 +228,7 @@ def main():
                 wait(f"deskd: profile id={profile_id} home={profile}".encode())
                 wait(b"desktools: starting role=text");wait(b"deskd: commit")
                 files_wallpaper(100)
+                select_layout(4,x=274,y=244)
                 shortcut("f10");shortcut("end");shortcut("ret");wait(b"deskd: exited",60);wait(b"srv> ")
                 serial.sendall(start_profile)
                 wait(b"deskd: wallpaper loaded id=100 width=1920 height=1200",60)
@@ -229,6 +240,7 @@ def main():
                 qmp.mouse(620-pointer[0],695-pointer[1]);pointer[:]=[620,695]
                 qmp.mouse(0,0,1);qmp.mouse(-220,-240,1);qmp.mouse(0,0,0);pointer[:]=[400,455]
                 wait(b"frame=56,88,342,365")
+                click(245,220);shot("wallpaper-layout-compact");qmp.key("esc")
                 shortcut("pgdn");shortcut("pgdn");shot("wallpaper-compact-remove")
                 click(125,384);wait(b"deskd: wallpaper removed id=100 fallback=0 image=0",60)
                 shot("wallpaper-active-removed")
@@ -251,8 +263,8 @@ def main():
         assert stored.read("wallpaper-input/Menu sample.png")==menu_sample
         assert "100.image" not in {name for name,_ in stored.entries(stored.read("home/wallpaper-check/.wallpapers"))}
         portable=json.loads(stored.read("home/wallpaper-check/.config/srvros/portable.json"))
-        assert portable["wallpaper"]==0 and not portable.get("image_wallpaper")
-    print(f"desktop-settings: PASS imports, inactive and active removal, saved fallback after restart, profile isolation, and clock/trackpad preferences. Evidence: {out}")
+        assert portable["wallpaper"]==0 and portable["wallpaper_layout"]==4 and not portable.get("image_wallpaper")
+    print(f"desktop-settings: PASS wallpaper layouts and restart persistence, imports and removal, profile isolation, and clock/trackpad preferences. Evidence: {out}")
 
 
 if __name__=="__main__": main()

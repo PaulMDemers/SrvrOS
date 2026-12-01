@@ -12,7 +12,7 @@ struct desk_preferences {
     uint32_t theme_style;
     uint32_t display_scale,display_width,display_height;
     uint32_t cursor_icon,cursor_scale;
-    uint32_t image_wallpaper;
+    uint32_t image_wallpaper,wallpaper_layout;
 };
 enum desk_cursor_icon { DESK_CURSOR_ARROW,DESK_CURSOR_TRIANGLE,DESK_CURSOR_CROSSHAIR,DESK_CURSOR_ICON_COUNT };
 #define DESK_CURSOR_SCALE_MIN 100u
@@ -42,7 +42,8 @@ enum desk_cursor_icon { DESK_CURSOR_ARROW,DESK_CURSOR_TRIANGLE,DESK_CURSOR_CROSS
 #define DESK_PREF_CURSOR_SCALE 65536u
 #define DESK_PREF_CURSOR (DESK_PREF_CURSOR_ICON|DESK_PREF_CURSOR_SCALE)
 #define DESK_PREF_IMAGE_WALLPAPER 131072u
-#define DESK_PREF_ALL 262143u
+#define DESK_PREF_WALLPAPER_LAYOUT 262144u
+#define DESK_PREF_ALL 524287u
 enum desk_preferences_status { DESK_PREF_LOADING, DESK_PREF_SAVED, DESK_PREF_SAVING,
     DESK_PREF_SESSION_ONLY, DESK_PREF_CONFLICT };
 #endif

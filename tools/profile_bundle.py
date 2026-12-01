@@ -31,7 +31,8 @@ PREF_RANGES = {'text_size': (16, 20), 'clock_flags': range(4),
                'wallpaper': range(3), 'theme_accent': range(3),
                'glass_level': range(3), 'theme_style': range(3),
                'cursor_icon': range(3), 'cursor_scale': range(100, 201, 25),
-               'image_wallpaper': tuple(range(4)) + tuple(range(100, 108))}
+               'image_wallpaper': tuple(range(4)) + tuple(range(100, 108)),
+               'wallpaper_layout': range(5)}
 LOCAL_RANGES = {'utc_offset_minutes': range(-720, 841, 15),
                 'pointer_speed': range(1, 6), 'pointer_acceleration': range(2),
                 'disable_while_typing': range(2), 'tap_to_click': range(2),
@@ -125,20 +126,23 @@ def preferences(value):
 
 
 def desktop_projection(data):
-    """Project portable fields from a v7, v8, or v9 desktop settings file."""
+    """Project portable fields from a desktop settings file, versions 7 to 10."""
     require(len(data) <= 512, 'desktop settings exceed limit')
     try:
         lines = data.decode('ascii').splitlines(keepends=True)
     except UnicodeError as error:
         raise ProfileError('invalid desktop settings') from error
-    require(lines and lines[0] in ('srvros-desktop-v7\n', 'srvros-desktop-v8\n', 'srvros-desktop-v9\n'),
-            'only desktop settings v7 through v9 supported')
+    versions = {f'srvros-desktop-v{version}\n': version for version in range(7, 11)}
+    require(lines and lines[0] in versions, 'only desktop settings v7 through v10 supported')
+    version = versions[lines[0]]
     values = {}
     ranges = dict(PREF_RANGES, **LOCAL_RANGES)
-    if lines[0] == 'srvros-desktop-v7\n':
+    if version < 8:
         del ranges['cursor_icon'], ranges['cursor_scale']
-    if lines[0] != 'srvros-desktop-v9\n':
+    if version < 9:
         del ranges['image_wallpaper']
+    if version < 10:
+        del ranges['wallpaper_layout']
     for line in lines[1:]:
         match = re.fullmatch(r'([a-z_]+)=(-?[0-9]{1,4})\n', line)
         require(match is not None, 'invalid desktop settings line')

@@ -257,6 +257,13 @@ Use **Remove** below a custom wallpaper to delete its gallery copy and free
 its slot. If the wallpaper is active, SrvrOS saves the last selected built-in
 gradient before removing the copy. Blue is the default gradient.
 
+Use **Layout** to control how image wallpapers appear. **Fill** covers the
+screen and crops the edges when needed. **Fit** shows the whole image at its
+original proportions. **Stretch** matches the screen width and height.
+**Center** places the image at its original size, and **Tile** repeats it at
+that size. Fit and Center show the selected built-in gradient in any uncovered
+area. SrvrOS saves the layout with the profile. The default is Fill.
+
 The release includes the Blue, Sand, and Slate gradients plus three image
 presets generated with `node cli.js --size 1920x1200 --format png` from
 `geom_gen` revision `4840376`.
