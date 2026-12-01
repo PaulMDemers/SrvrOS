@@ -227,6 +227,11 @@ is saved as incomplete. An uncertain restoration retains the boot owner
 before USB starts. This diagnostic does not change the GGTT or establish
 device ownership for the later desktop buffers.
 
+The first exact Q35 run exercised the safe refusal and saved its exit
+log. It exposed a missing `session-a.log` checkpoint after USB startup.
+The retry writes that checkpoint before the terminal log, so the receiver
+can verify that both files contain the same pre-driver receipt.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep

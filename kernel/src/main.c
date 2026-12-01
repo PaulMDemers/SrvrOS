@@ -1063,8 +1063,9 @@ void kmain(void) {
 #endif
 #ifdef SRVROS_INTEL_PEER_DMA
             if (peer_dma_capture) {
-                sampled = sampled && cache_ok && peer_dma_result > 0;
                 console_write("intel-peer-boot: regular USB initialization complete; saving capture before return\n");
+                bool checkpoint = started && workspace_log_pause();
+                sampled = sampled && checkpoint && cache_ok && peer_dma_result > 0;
             } else
 #endif
             if (span_drain || cmdline_has_token(cmdline, "srvros.intel-edp-handoff=one")) {
