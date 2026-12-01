@@ -683,3 +683,30 @@ stayed at its initial `0x1000`. The existing EFI route supplied no matching
 firmware blitter completion. The original framebuffer, seven command
 translations and 19-page reservation all verified.
 [Physical run](machines/macbookair7-2-current.md#current-air72-work-on-pr-301)
+
+### GOP readback and a fresh marker
+
+The read-only Boot ROM review on the MacBookAir7,2 (`489.0.0.0.0`)
+matched the previously recorded hashes of CoreEG2 and Broadwell EG2.
+CoreEG2 installs its GOP `Blt` entry at image offset `0x5873`. Its
+CPU branch (`0x5a70`) answers `EfiBltVideoToBltBuffer` by copying from
+the framebuffer with EFI `CopyMem`. The other branch calls the
+Broadwell private graphics method at interface offset `0x60`. Its
+callback (`0x33fd`) dispatches between a CPU copy (`0x6033`) and the
+blitter path (`0x62c5`).
+
+The blitter's operation-1 branch (`0x63d5`) clears temporary GGTT
+entries and installs the destination buffer's translations with the
+BAR0 writer before issuing the copy and its marker. The public GOP
+contract specifies the pixel transfer and leaves execution and mapping
+to the firmware. Operation 3 uses a framebuffer destination and still
+relies on firmware being able to submit GPU work. Full controller stop
+clears the inherited translations that Pipe A needs for scanout.
+[UEFI Graphics Output Blt contract](https://uefi.org/specs/UEFI/2.10/12_Protocols_Console_Support.html#efi-graphics-output-protocol-blt)
+· [Air firmware stop review](machines/macbookair7-2-current.md#current-air72-work-on-pr-301)
+
+Keep the EFI marker a read-only observation. The no-GGTT-write native
+test needs a retirement operation outside these GOP paths, or an
+explicit firmware handoff of a command mapping that preserves Pipe A.
+The boot owner still needs to observe earlier peer-destination completion
+and hold firmware and display-proxy traffic out independently.

@@ -810,6 +810,17 @@ destination retirement and fresh on-chip completion. Keep Pipe A on the
 inherited mapping throughout. There is no new qualified payload for
 that test. [Broadwell register reference, printed pp. 469, 532 and 966–967](https://cdrdv2-public.intel.com/690789/intel-gfx-prm-osrc-bdw-vol-02c-commandreference-registers.pdf)
 
+The firmware command-handoff review starts at `52915feb4` against main
+`479aa4c6b`, with Air6,1 PR 567 and Pro11,2 PR 590 still separate. A
+read-only BIOS extraction matched the exact Apple CoreEG2 and Broadwell
+EG2 images from the prior stop review. The active GOP's video readback
+can copy on the CPU. Its accelerated branch first writes temporary
+GGTT entries for the destination pages, so GOP readback cannot qualify
+the no-GGTT-write completion test. No firmware method was invoked, and
+no new one-shot was armed. The first native GGTT write is still gated
+on independent peer and GPU completion and continuing requester exclusion.
+[GOP dispatch and marker review](../intel-bdw-bcs-flush.md#gop-readback-and-a-fresh-marker)
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep
