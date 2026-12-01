@@ -1038,6 +1038,37 @@ the loan and Pipe A pin on late loss. It also passed the freestanding
 2 KiB stack-frame check. Ubuntu stayed at 1%, with no new one-shot
 or USB session. The verified native PCH session remains the latest run.
 
+The native hold review at `c41e88caa` checked main `6ce8d9333` and the
+separate Air6,1 and Pro11,2 device work. Scope is the Air7,2 host-bridge
+and GT completion paths in PR 301. The archived PCH and ordered-hold USB
+files matched their recorded SHA-256 hashes. The PCH run established
+Pipe A frame progress with the original backing pinned while graphics
+I/O decode and bus mastering were off. The ordered-hold run bracketed
+every sample with the original Pipe A pin, with no sustained powered
+block, fresh engine acknowledgements, or fresh L3 acknowledgement.
+
+Read-only Ubuntu PCI configuration confirmed the `8086:1604` host
+bridge, the `8086:1626` graphics function, and MCHBAR enabled at
+`0xfed10000`. The documented graphics alias at GTTMMADR offsets
+`0x10000–0x13fff` routes to MCHBAR and requires graphics memory decode.
+Direct host MCHBAR exposes graphics frequency and power state fields.
+The GAM request (`0x40d0`) and GT-protected L3 acknowledgement
+(`0x8038`, bit 0) are graphics registers outside that alias. The direct
+host window provides no documented way to request the hold or observe
+that acknowledgement with graphics memory decode closed. The available
+Broadwell uncore events count write allocations or outstanding
+requests to the memory controller. A quiet counter supplies no proof
+that an earlier write reached its peer destination.
+[Broadwell-U datasheet, §§2.7 and 4.2.46–49](https://www.intel.com/content/www/us/en/content-details/330835/5th-generation-intel-core-processor-family-volume-2-of-2-datasheet.html)
+[Broadwell register reference, printed p. 859](https://cdrdv2-public.intel.com/690789/intel-gfx-prm-osrc-bdw-vol-02c-commandreference-registers.pdf)
+[Intel Broadwell uncore event definitions](https://perfmon-events.intel.com/platforms/broadwell/uncore-events/uncore/)
+
+The combined no-write trial remains gated on a native hold that keeps
+firmware and display-proxy requests excluded while SrvrOS observes
+both peer-destination completion and a fresh L3 acknowledgement after
+the engine drain. The Air stayed on Ubuntu at 1% with no one-shot
+armed. No new trial or USB session was created.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep
