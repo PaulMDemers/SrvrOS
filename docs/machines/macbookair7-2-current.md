@@ -310,6 +310,16 @@ the mask of peers whose bus-master bit is set using a read-only interface
 and require both passes before closing the preflight. This lets a later
 native run identify the exact functions the hold would change.
 
+Release `8a2838146fee4c71` at `902488be3` matched both native inventory
+passes. Bus mastering was enabled on 23 of the 24 peers covered by the
+proposed hold (mask `0x03ffbffc`). The framebuffer fingerprint and fence
+matched across the read-only trial. PCI, remapper and GGTT writes were
+zero. Ubuntu returned automatically at 1%, and all three files from
+`session-0006618b5dc6eab5-00` verified offline. The run is closed and the
+one-shot is clear. Native table preparation, activation and restoration
+remain unqualified, as do the independent GPU completion and the writable
+second scanout buffer.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep
