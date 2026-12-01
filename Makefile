@@ -2677,11 +2677,13 @@ $(USER_DESKFS): $(ZIG) $(USER_CRT0_OBJ) $(DESKFS_OBJ) $(USER_LIB_OBJ) userspace/
 	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) $(DESKFS_OBJ) $(USER_LIB_OBJ) -o $@
 -include $(DESKTOOLS_OBJ:.o=.d) $(DESKFS_OBJ:.o=.d)
 
+CALCULATOR_SRC := $(addprefix userspace/apps/desktools/,calculator.c calculator_programmer.c calculator_convert.c)
+CALCULATOR_HEADER := userspace/apps/desktools/calculator.h
 test-desktop: build/tests/desk-app-host$(HOST_EXE) build/tests/calculator-host$(HOST_EXE)
 build/tests/desk-app-host$(HOST_EXE): userspace/lib/include/srvros/desk_application.h userspace/lib/include/srvros/desk_connection.h userspace/lib/include/srvros/desk_app.h shared/include/srvros/desktop_protocol.h tools/test_desk_app.c userspace/lib/src/desk_app.c userspace/lib/src/desk_preferences.c userspace/widgets/render/desk_render.c userspace/widgets/render/desk_font.c userspace/widgets/render/desk_font_2x.inc
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -idirafter userspace/lib/include -I shared/include $(filter %.c,$^) -o $@
-build/tests/calculator-host$(HOST_EXE): tools/test_calculator.c userspace/apps/desktools/calculator.c userspace/lib/include/srvros/desk_theme_preferences.h
+build/tests/calculator-host$(HOST_EXE): tools/test_calculator.c $(CALCULATOR_SRC) $(CALCULATOR_HEADER)
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $(filter %.c %.a,$^) -lm -o $@
 
@@ -3002,6 +3004,14 @@ build/tests/tabs-host$(HOST_EXE): tools/test_tabs.c $(HOST_DESK_WIDGETS_A) $(DES
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -idirafter userspace/lib/include -I shared/include -I $(DESK_WIDGETS_INCLUDE) tools/test_tabs.c $(HOST_DESK_WIDGETS_A) userspace/widgets/render/desk_render.c userspace/widgets/render/desk_font.c -o $@
 
+.PHONY: test-posix-math
+test-core: test-posix-math
+test-posix-math: build/tests/posix-math-host$(HOST_EXE)
+	$<
+build/tests/posix-math-host$(HOST_EXE): tools/test_posix_math.c userspace/lib/src/posix_math.c userspace/lib/include/math.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -fno-builtin -idirafter userspace/lib/include $(filter %.c,$^) -o $@
+
 .PHONY: test-number
 test-core: test-number
 test-number: build/tests/number-host$(HOST_EXE)
@@ -3012,11 +3022,12 @@ build/tests/number-host$(HOST_EXE): tools/test_number.c userspace/lib/src/posix_
 
 .PHONY: test-calculator-app
 test-desktop: test-calculator-app
-test-calculator-app: build/tests/calculator-app-host$(HOST_EXE)
-	$<
-build/tests/calculator-app-host$(HOST_EXE): tools/test_calculator_app.c userspace/apps/desktools/calculator_app.c userspace/apps/desktools/calculator.c userspace/apps/desktools/app.h $(HOST_DESK_WIDGETS_A) $(DESK_WIDGETS_HEADERS) userspace/lib/include/srvros/desk_theme_preferences.h
+test-calculator-app: build/tests/calculator-app-host$(HOST_EXE) build/tests/calculator-host$(HOST_EXE)
+	$(word 1,$^)
+	$(word 2,$^)
+build/tests/calculator-app-host$(HOST_EXE): tools/test_calculator_app.c userspace/apps/desktools/calculator_app.c $(CALCULATOR_SRC) $(CALCULATOR_HEADER) userspace/apps/desktools/app.h $(HOST_DESK_WIDGETS_A) $(DESK_WIDGETS_HEADERS) userspace/lib/include/srvros/desk_theme_preferences.h
 	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -idirafter userspace/lib/include -I shared/include -I $(DESK_WIDGETS_INCLUDE) tools/test_calculator_app.c userspace/apps/desktools/calculator.c $(HOST_DESK_WIDGETS_A) userspace/widgets/render/desk_render.c userspace/widgets/render/desk_font.c -lm -o $@
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -idirafter userspace/lib/include -I shared/include -I $(DESK_WIDGETS_INCLUDE) tools/test_calculator_app.c $(CALCULATOR_SRC) $(HOST_DESK_WIDGETS_A) userspace/widgets/render/desk_render.c userspace/widgets/render/desk_font.c -lm -o $@
 
 .PHONY: test-image-view
 test-widgets: test-image-view

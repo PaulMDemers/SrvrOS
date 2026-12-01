@@ -231,7 +231,7 @@ Home is `/fat/home` normally and `/work/srvros-work` for the prepared USB laptop
 | Preview | Open PNG/JPEG/BMP; fit, zoom and pan; open the image in Sketch |
 | Sketch | Pen, Line and Box tools; brush size and RGB color panel; undo/redo; import images and save verified BMP copies |
 | Find Files | Background Name or Contents search under a folder; kind filters for names; bounded text scanning; sortable results; open, reveal in Files, and copy paths |
-| Calculator | Expressions, parentheses, keypad, explicit errors, copied results and calculation history |
+| Calculator | Basic arithmetic, memory, scientific functions, exact programmer arithmetic and offline unit conversion, with editable expressions, keypad, result copying and session history |
 | System | Live process and memory information; supported adapter inventory, active interface, address, link state, speed and duplex; open diagnostics |
 | Network Utility | Background Ping and DNS lookup; Stop; copied reports |
 | Settings | Persisted desktop color, document text size, clock display/UTC offset, trackpad speed and acceleration, and cursor appearance |
