@@ -4,8 +4,9 @@
 #include <stdio.h>
 #define SRVROS_SYSCALL_IO_HOST_TEST
 #include "../kernel/src/arch/x86_64/syscall.c"
-/* This fixture isolates publication/usercopy; real path translation is covered
- * by test-vfs-namespace, test-process-output and sysabi --namespace. */
+/* This fixture isolates publication, permission checks and usercopy.
+ * Path translation is covered by test-vfs-namespace, test-process-output
+ * and sysabi --namespace. */
 int64_t process_resolve_storage_path(const char *path,char *out,uint64_t capacity) {
     if(strlen(path)>=capacity) return SRV_ERR_NAMETOOLONG;
     strcpy(out,path);return 0;
@@ -22,12 +23,38 @@ struct process_file *process_file_at(struct process *p,uint64_t fd) { (void)p;(v
 uint64_t process_fd_generation(struct process *p,uint64_t fd) { (void)p;(void)fd;assert(0);return UINT64_MAX; }
 static struct vfs_node node={.used=true,.path="/fat/source/old",.type=VFS_NODE_FILE,.size=3,.metadata={.inode=71,.mtime=123}};
 static int exists,busy,fail,calls,operation,reads,releases,read_fail,read_mismatch;static const void *invalid;
+static struct process_credentials credentials;
+static unsigned parent_checks;
+static int64_t source_parent_result, destination_parent_result;
+
+struct process *process_current(void) { return (struct process *)(uintptr_t)1; }
+struct process_credentials process_get_credentials(const struct process *process) {
+    assert(process==process_current());
+    return credentials;
+}
+int64_t vfs_check_parent_access(const char *path, uint64_t uid, uint64_t gid, unsigned access) {
+    assert(uid==1001 && gid==1002 && access==3);
+    if(!strcmp(path,"/fat/source/old")) {
+        assert(parent_checks==0);
+        parent_checks++;
+        return source_parent_result;
+    }
+    assert(!strcmp(path,"/fat/target/new") && parent_checks==1);
+    parent_checks++;
+    return destination_parent_result;
+}
 bool vmm_user_range_mapped(uint64_t address,uint64_t length,bool writable) { (void)length;(void)writable;return address && (const void *)address!=invalid; }
 void *kmalloc(size_t n) { return malloc(n); }
 void kfree(void *p) { free(p); }
 const struct vfs_node *vfs_lookup(const char *path) { if(!strcmp(path,"/fat/source/old")) return &node;if(!strcmp(path,"/fat/target/new") && exists) return &node;return NULL; }
 bool process_has_open_vfs_prefix(const char *path) { (void)path;return busy; }
-bool exfat_rename(const char *old,const char *next) { assert(!strcmp(old,"/fat/source/old") && !strcmp(next,"/fat/target/new"));calls++;operation=1;return !fail; }
+bool exfat_rename(const char *old,const char *next) {
+    assert(!strcmp(old,"/fat/source/old") && !strcmp(next,"/fat/target/new"));
+    assert(!credentials.uid || parent_checks==2);
+    calls++;
+    operation=1;
+    return !fail;
+}
 bool exfat_delete_file(const char *path) { assert(!strcmp(path,"/fat/source/old"));calls++;operation=2;return !fail; }
 bool exfat_delete_directory(const char *path) { assert(!strcmp(path,"/fat/source/old"));calls++;operation=4;return !fail; }
 bool exfat_write_file(const char *path,const uint8_t *data,uint64_t length) {
@@ -43,8 +70,53 @@ bool vfs_read_all(const struct vfs_node *n,const uint8_t **data,uint64_t *size) 
 }
 void vfs_release_data(const struct vfs_node *n,const uint8_t *data) { assert(n==&node);if(data) { releases++;free((void *)data); } }
 
+static void test_unprivileged_file_change(struct srv_file_change request) {
+    credentials=(struct process_credentials){.uid=1001,.gid=1002};
+    node.size=request.expected_size;
+    int before_calls=calls, before_reads=reads;
+
+    source_parent_result=SRV_ERR_ACCES;
+    assert(syscall_file_change(&request)==SRV_ERR_ACCES);
+    assert(parent_checks==1 && calls==before_calls);
+    source_parent_result=0;
+    parent_checks=0;
+    destination_parent_result=SRV_ERR_ACCES;
+    assert(syscall_file_change(&request)==SRV_ERR_ACCES);
+    assert(parent_checks==2 && calls==before_calls);
+    destination_parent_result=0;
+    parent_checks=0;
+    assert(syscall_file_change(&request)==0);
+    assert(parent_checks==2 && calls==before_calls+1 && operation==1);
+
+    parent_checks=0;
+    before_calls=calls;
+    request.operation=SRV_FILE_DELETE;
+    assert(syscall_file_change(&request)==SRV_ERR_PERM);
+    request.operation=SRV_FILE_COPY;
+    request.length=3;
+    request.data="abc";
+    assert(syscall_file_change(&request)==SRV_ERR_PERM);
+    request.operation=SRV_FILE_DUPLICATE;
+    request.length=0;
+    request.data=NULL;
+    assert(syscall_file_change(&request)==SRV_ERR_PERM);
+
+    node.type=VFS_NODE_DIRECTORY;
+    request.expected_type=VFS_NODE_DIRECTORY;
+    request.operation=SRV_FILE_RENAME;
+    assert(syscall_file_change(&request)==SRV_ERR_PERM);
+    request.operation=SRV_FILE_DELETE;
+    assert(syscall_file_change(&request)==SRV_ERR_PERM);
+    request.operation=SRV_FILE_COPY;
+    assert(syscall_file_change(&request)==SRV_ERR_PERM);
+    request.operation=SRV_FILE_DUPLICATE;
+    assert(syscall_file_change(&request)==SRV_ERR_PERM);
+    assert(parent_checks==0 && calls==before_calls && reads==before_reads);
+}
+
 int main(void) {
     struct srv_file_change q={.abi_version=SRV_ABI_VERSION,.struct_size=sizeof(q),.operation=SRV_FILE_RENAME,.expected_inode=71,.expected_size=3,.expected_mtime=123,.path="/fat/source/old",.destination="/fat/target/new"};
+    const struct srv_file_change rename=q;
     assert(!syscall_file_change(&q) && calls==1 && operation==1);
     q.expected_inode++;assert(syscall_file_change(&q)==SRV_FILE_CHANGED && calls==1);q.expected_inode--;
     q.expected_size++;assert(syscall_file_change(&q)==SRV_FILE_CHANGED);q.expected_size--;
@@ -71,5 +143,9 @@ int main(void) {
     q.expected_size=SRV_FILE_DUPLICATE_MAX+1;previous=reads;assert(syscall_file_change(&q)==SRV_FILE_LIMIT && reads==previous);
     node.size=q.expected_size=0;assert(!syscall_file_change(&q) && releases==6);
     q.expected_type=VFS_NODE_DIRECTORY;assert(syscall_file_change(&q)==SRV_FILE_LIMIT);
-    puts("file-change: PASS copied ABI, stale identity/size/date/type, destination collision, open-file gate, cross-folder rename/delete/directory/copy, guarded max-size/empty snapshots, cleanup and bounds");
+    assert(parent_checks==0);
+    test_unprivileged_file_change(rename);
+    puts("file-change: PASS copied ABI, stale identity/size/date/type, destination collision, "
+         "open-file gate, cross-folder rename/delete/directory/copy, guarded max-size/empty snapshots, "
+         "cleanup and bounds, and non-root parent checks and operation refusals");
 }
