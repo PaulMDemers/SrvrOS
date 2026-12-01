@@ -643,6 +643,26 @@ actual state, normal power-down policy, RFO state, and other checks
 required by the observed awake samples. Retain the original time bound,
 bus-master and forcewake checks, framebuffer pin, and GGTT write gate.
 
+Physical release `cb5b851fed04893f` at `de328b3a9` saved
+`session-000661969da3465c-00`. The guarded graphics-remapper drain
+issued once in RC6 and completed in 595 µs, with the acknowledgement
+changing from `0x0200000000000000` to `0x1203000000000000`. The core
+briefly reported `0x40800300` and was back at `0x10800303` by the
+closing drain check. All 53 guards and 50 reads completed under the
+same held bus-master, forcewake and original framebuffer checks.
+Both upper PTE samples matched `0x8c001001`, and the park restored the
+original policy, VCS1 limit and CPU aliases. The drain and scheduled
+powered samples fit the 10 ms window. The full park owner returned
+10.230 ms after the window origin, including restoration.
+
+The subsequent full-GT restoration completed under the wider
+diagnostic timing policy. All four USB files passed offline
+verification, the one-shot cleared and Ubuntu returned at 1%.
+This qualifies the memory-side drain and restoration for this
+checkpoint. The powered samples recorded zero fresh engine or L3
+acknowledgements. There were zero GGTT entry writes, and native
+writable scanout and tear-free desktop acceptance remain open.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep
