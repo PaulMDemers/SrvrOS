@@ -115,7 +115,7 @@ static bool park_drain_guard(void *context, const struct intel_vtd_drain_source 
     const struct intel_vtd_drain_binding *b = &source->binding;
     return source->consumer == &park_drain.drain && b->owner == air_park.owner &&
         b->lifetime == &gt_bootstrap_native.borrow && b->root == gt_bootstrap_native.root &&
-        b->epoch == gt_bootstrap_native.epoch && park_drain_live();
+        b->epoch == slot_widi.guard.epoch && park_drain_live();
 }
 
 static bool park_drain_read(void *context, uint32_t offset, uint32_t *out)
@@ -157,10 +157,13 @@ static bool park_drain_cold(void)
 {
     if (!park_drain_live()) return false;
     park_drain.source.object = &park_drain.source;
+    /* The reserved writer's generation identifies this DMA lifetime. The
+     * inherited engine epoch can still be zero and stays checked separately
+     * by bootstrap_owner_binding(). */
     park_drain.source.binding = (struct intel_vtd_drain_binding){
         .owner = air_park.owner, .provider = &park_drain,
         .lifetime = &gt_bootstrap_native.borrow, .root = gt_bootstrap_native.root,
-        .epoch = gt_bootstrap_native.epoch, .sequence = 1,
+        .epoch = slot_widi.guard.epoch, .sequence = 1,
         .hash = INTEL_VTD_DRAIN_HASH, .unit = INTEL_VTD_DRAIN_UNIT,
         .prepare_begin = gt_bootstrap_native.begin, .gt_begin = gt_bootstrap_native.gt_origin,
         .hda_begin = gt_bootstrap_native.hda_origin, .outer_begin = gt_bootstrap_native.outer_origin,

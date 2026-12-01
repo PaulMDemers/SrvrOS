@@ -805,6 +805,14 @@ class FlushAcknowledgements(unittest.TestCase):
         self.assertLessEqual(receipt['end'], second['begin'])
         self.assertEqual((receipt['writes'], receipt['final']), (1, 0x1203000000000000))
         self.assertEqual(receipt['control0'], receipt['control1'])
+        # An inherited disabled blitter leaves the engine at epoch zero.
+        # The remapper still uses the live, nonzero reserved-writer generation.
+        inherited = bootstrap_result(observe('park-cold-vcs1-upper-drain', 1, entry='disabled'))
+        self.assertEqual(inherited['summary']['epoch_before'], 0)
+        self.assertEqual(inherited['summary']['epoch_after'], 1)
+        inherited_park = inherited['flush']['park']
+        self.assertTrue(inherited_park['dma']['bracketed'])
+        self.assertEqual(inherited_park['dma']['summary']['writes'], 1)
         full = (text + '\nlaptop-capture: boot options=test\nlaptop-capture: completed=yes\n').encode()
         compact = b''.join(row for row in full.splitlines(keepends=True) if row.startswith(TIMING_PREFIXES))
         verify_timing_file(compact, full)

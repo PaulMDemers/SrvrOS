@@ -556,6 +556,24 @@ memory-side acknowledgement while the GPU is measurably parked.
 The native writer still requires separate cache completion and
 continuing requester exclusion.
 
+Physical release `1c7d4c1d49cb552a` at `e42389df6` saved
+`session-0006618fc41c36e6-00`. The first cold sample showed core
+status `0x10800303` and inherited GGTT entry `0x8c001001`. The
+graphics-remapper alias opened and retired with policy `0xc5280000`
+unchanged. The drain helper recorded zero attempts, reads and writes.
+Forcewake, VCS1 MAX_IDLE, both aliases and the original Pipe A backing
+returned cleanly. The subsequent full-GT reset and restoration completed
+with zero GGTT writes and no ownership grant. All four USB files
+matched after an offline exFAT check. GRUB consumed the one-shot and
+Ubuntu returned at 1%.
+
+The native blitter was already disabled at entry, so the inherited GT
+epoch was zero. The drain helper requires a nonzero lifetime generation.
+The same disabled-blitter fixture reproduced its refusal before any
+remapper access. Bind the helper to the reserved writer's generation
+and keep the independent inherited engine-epoch check for the park.
+Repeat the RC6/remapper trial with its original 10 ms limit.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep
