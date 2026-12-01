@@ -982,6 +982,24 @@ snapshots await native evidence. Ubuntu stayed at 1% with no one-shot
 armed, and the full-surface no-write test still requires a maintained
 firmware and display-proxy hold with independent peer and L3 completion.
 
+The physical run of `aa508aa266295ff3` saved both PCH snapshots in USB
+session `session-0006619a2ed8ef89-00`. The reads took 722 µs before
+the peer-root switch and 724 µs after verified restoration. Both showed
+`GEN_PMCON_1=0x12e4`, `SMI_EN=0x33`, `SMI_STS=0x100`, `TRSR=0`
+and the same single armed trap, `IOTR0=0x000000f000fc2001`. Global SMI
+delivery and the trap were already enabled before the SrvrOS device
+drivers started. The PCH probe made no register writes.
+
+Pipe A advanced from frame 728 to 732 on the unchanged pinned original
+framebuffer, including a frame while graphics I/O decode and bus
+mastering were held off. PCI Command and both remapper controls
+restored, all 1,536 guarded translations matched, and GGTT writes
+stayed at zero. All three USB logs matched their SHA-256 receipts and
+passed the offline exFAT and unmount checks. Ubuntu returned
+automatically at 1% and the one-shot cleared. This closes the read-only
+PCH checkpoint. Native firmware exclusion, peer-destination completion,
+and L3 writeback remain open.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep
