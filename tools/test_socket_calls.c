@@ -176,7 +176,11 @@ static void replace(void) {
     assert(!__posix_socket_close(POSIX_SOCKET_BASE));
     assert(socket(AF_INET,SOCK_STREAM,0)==POSIX_SOCKET_BASE);
 }
-int __posix_signal_dispatch_pending(void) { signal_dispatches++;errno=EDOM;return 1; }
+int __posix_signal_dispatch_pending(void) {
+    signal_dispatches++;
+    errno=EDOM;
+    return !dns_mode || strcmp(dns_mode,"dns-send-error")!=0;
+}
 int __posix_signal_dispatch_pending_restartable(void) { if(restart) { restart=0;replace(); }return 1; }
 long srv_net_udp_open(void) { return 7; }
 long srv_close(int fd) { if(fd==8)closed_result++;if(fd==9)held_closed++;return 0; }
