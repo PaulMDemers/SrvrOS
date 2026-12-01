@@ -1,9 +1,8 @@
 # SrvrOS no-JIT JavaScriptCore checkpoint
 
-The user resumed a WebCore dependency/configuration and software-backend design
-audit on November 5. See [the audit](browser-webcore-audit.md) for pinned source
-findings, runtime prerequisites and the proposed next slice. It adds no WebCore
-compile/render or production-runtime acceptance.
+For current browser results, see the [November 30 closeout](#november-30-browser-closeout).
+The sections above that closeout record the November 4 experimental
+qualification and the November 5 [WebCore audit](browser-webcore-audit.md).
 
 The bounded experimental target is complete: real threaded signal/register
 contexts, WTF suspension/retirement and memory-footprint checks, all four GC-root
@@ -12,7 +11,7 @@ was WTF opening unavailable `/dev/urandom`; a strict native entropy adapter fixe
 it. Normal public signal dispatch remains disabled. These results apply to the
 reviewed diskless single-CPU Q35 guests, with RDRAND exposed for JSC, and do not
 establish general public ABI, SMP, physical hardware or browser acceptance.
-Latest paired kernel qualification is at `a7f71411` / Ports `af1421b`, with
+The November 4 paired kernel qualification is at `a7f71411` / Ports `af1421b`, with
 all retained SDK/JSC inputs verified byte-identical to the fresh `0a3f5981`
 build. See the [integrated portable evidence](assets/evidence/pr334-integrated-smoke/README.md).
 The [public packet](signal-public-v1.md) and [logical I/O supplement](signal-logical-io-v1.md)
@@ -239,3 +238,46 @@ compiler argv, ISO symlink, missing Pillow) remain failed and separately saved.
 The successful host test uses disposable Python3.14.6/Pillow13.0.0. Portable
 results are in the integrated smoke bundle; final docs/pin changes retain the
 runtime attribution above. No physical or broader browser acceptance is added.
+
+## November 30 browser closeout
+
+Current main at review was `3ad809b2`. It includes the restricted PR334
+JavaScriptCore proof and the static GLib/GIO prerequisite work through
+[PR #547](https://github.com/PaulMDemers/SrvrOS/pull/547). Its Ports gitlink is
+`a7ba7b1d`. The results below are tied to the separately recorded candidates.
+[Qualification receipt](assets/evidence/browser-foundations/receipt.json).
+
+- **WPE 2.54.2 build.** The diagnostic no-JIT, no-Wasm profile compiled all
+  154 WebKitUIProcess objects after the serializer and WPE header ordering
+  fixes and the DRM-disabled build guard. WPEWebProcess and WPENetworkProcess
+  linked as static x86-64 executables against the shared-memory candidate SDK.
+  Both symbol tables retain a `__tls_get_addr` entry with no ELF relocation.
+  Helper startup and an integrated WPE page remain pending.
+- **Anonymous shared memory.** On runtime `f42ec5b5`, a WPE-shaped guest probe
+  twice transferred a 7,360-byte bitmap and a separate 12,293-byte payload with
+  read-only descriptor export. It verified live producer writes, protection,
+  unmap ordering and reference cleanup. The runtime code remains in its
+  owner's [draft #551](https://github.com/PaulMDemers/SrvrOS/pull/551).
+  Its syscall number, 175, now belongs to `SYS_PRO81_LID_TRIAL` on main.
+  Integration requires a free number, reconciliation with the current kernel
+  dispatcher and SDK wrappers, and a fresh matched guest and WPE helper
+  startup check.
+- **Normal no-JIT JSC.** On runtime candidate `eca66311`, the private
+  single-CPU diskless guest used the separate thread-context adapter and strict
+  entropy with RDRAND. The shell printed `42` and exited zero. The no-root
+  control collected the object, and roots in R12, XMM15 and the stack red zone
+  survived collection until the workers retired. This run used UID zero.
+  The [published candidate](https://github.com/PaulMDemers/SrvrOS/tree/eca66311bfca78b1f6a7052a14b10c9f2b129b9a)
+  predates `SYS_PRO81_SDXC`, which now uses its syscall number, 176.
+  Integration requires a free number and fresh matched runtime evidence.
+  Installed-user admission and broader futex and retirement cases remain open.
+- **Library and rendering prerequisites.** Focused guest checks passed for
+  selected C, C++23 and libm APIs, including the private `stdbit.h` and
+  `fenv.h` candidates. Native Skia raster and pixel-copy tests exercised the
+  cooperating peer. Stock Mesa 26.2.3 stopped at its platform requirement
+  for EGL during the SrvrOS softpipe cross-configure. A real CPU frame through
+  WPE and the desktop remains the first-page acceptance gate.
+- **Network and persistence.** The private libsoup request passed on two fresh
+  boots. A repeat in one boot timed out. SQLite commit, rollback and reopen
+  passed on disposable exFAT. HTTPS, WAL and interrupted-write durability
+  remain unqualified.

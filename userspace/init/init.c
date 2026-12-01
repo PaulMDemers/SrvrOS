@@ -1,5 +1,6 @@
 #include <srvros/syscall_numbers.h>
 #include "network_probe.h"
+#include "netgear_trial.h"
 #include <stddef.h>
 #include <stdint.h>
 
@@ -554,6 +555,8 @@ int main(int argc, char **argv) {
     char line[LINE_MAX];
 
     if (argc > 1 && streq(argv[1], "--network-probe")) return argc==2?init_network_probe_main():2;
+    if (argc > 1 && streq(argv[1], "--netgear-trial")) return argc==2?netgear_trial_main():2;
+    if (argc > 1 && streq(argv[1], "--netgear-replug-check")) return argc==2?netgear_replug_check_main():2;
 
     if (argc > 1 && streq(argv[1], "--system")) {
         return system_main();

@@ -36,8 +36,8 @@ git rev-parse HEAD
 git switch -c device/macbookpro11-2/bringup
 ```
 
-Use `macbookair6-1`, `macbookair7-1`, `macbookpro11-2`, `macbookpro11-3`, `macmini7-1`, or
-`macbookair7-2` as the machine slug. Distinguish multiple physical units with a
+Use the slug in the [machine records](machines/README.md), such as
+`macbookpro8-1` for MacBookPro8,1. Distinguish multiple physical units with a
 local label. Do not run concurrent builds/staging from two agents in one checkout:
 `build/hardware-boot/latest`, generated images and many VM logs are shared paths.
 
@@ -162,7 +162,8 @@ USB input and audio identities in the machine record. On Pro11,3, preserve the
 firmware-selected graphics route; do not guess GMUX or discrete-GPU power writes.
 Desktop client surfaces remain bounded to 1440x900 logical pixels. An explicit
 `deskd --scale=2` path and confirmed Settings choices use native-density backing
-and built-in 2× font rasters; the default remains 1×. See [display scale](native-desktop.md#display-scale) for the launch and capture
+and built-in 2× font rasters. The MacBookPro11,2 profile suggests 2× at HiDPI
+resolutions. See [display scale](native-desktop.md#display-scale) for the launch and capture
 contract. QEMU switching and rendering checks do not accept native modesetting or extend
 Retina hardware acceptance. Do not copy the Air's firmware hash, register offsets or codec quirks to
 another model just to make a probe succeed.
@@ -419,6 +420,15 @@ provider and leaves audio/AML/SMC off. Rehearse with `--desktop-check` and the
 actual workspace partition-table type. Startup does not adjust the panel;
 Settings offers 5–100% only when the captured mode and period still match.
 Physical visible adjustment remains a separate acceptance check.
+
+Use `--desktop-volume "$SRVROS_USB_UUID" --desktop-retina` for the Pro's
+attended default-scale trial. It requests the 2880 × 1800 panel mode and
+lets the firmware profile choose the scale. Help opens the full checklist
+without a deadline. SrvrOS > Return to console saves the logs, safely
+unmounts the workspace, and reboots into Ubuntu. The prepared USB workspace
+must stay connected throughout. Rehearse the exact stage with
+`--desktop-check --workspace-table gpt` and also with
+`--desktop-check --retina-missing-workspace`.
 
 The subsequent Pro audio trial adds `--desktop-audio` to that command (v31).
 It retains brightness and scaled display while enabling the exact 8c20/CS4208
@@ -792,7 +802,10 @@ PY
 ```
 
 A mismatch needs a host-specific boot plan; do not silently rewrite the default.
-With reboot authorized, work saved and the flash drive attached:
+For an attended trial, finish the build, VM rehearsal, installation, workspace
+preflight and on-disk run record before checking operator availability. Ask
+whether the operator is at the machine only when arming the reboot is the next
+step. With reboot authorized, work saved and the flash drive attached:
 
 ```sh
 sudo grub-reboot srvros-current
@@ -853,6 +866,57 @@ USB workspace mounted, collect the evidence into a private directory under
 ```sh
 tools/trial collect "$RUN_DIR" --save
 ```
+
+The MacBookPro8,1 EHCI topcase diagnostic uses release-bound files directly
+under `srvros-work`. It saves `ehci-trackpad-<release>-startup.txt` before
+opening Text and attempts `ehci-trackpad-<release>.txt` on exit. Keep the
+flash drive connected. If the pointer fails, press Control+Alt+Escape or
+allow the 90-second deadline to end the trial. On Ubuntu, verify both files
+against the run record and preserve a startup-only result as incomplete
+evidence. Use the final report to verify desktop input and teardown.
+
+The current `--ehci-desktop-trial UUID` opens the trackpad gesture
+checklist in Text. Scroll the page in both directions, drag the title
+bar with one finger, then repeat by pressing with one finger before
+adding a steering finger. Confirm visual scrolling and release behavior.
+The final report records wheel delivery to Text, completed window drags,
+and held primary movement with two contacts.
+
+The MacBookPro8,1 saved-file variant stages with
+`--ehci-desktop-trial UUID --ehci-desktop-file`. It keeps the selected
+workspace mounted while Text edits and reopens `ehci-desktop-<release>.txt`.
+The instructions open in the file. After Ubuntu returns, compare the edited
+document and both reports with the run record, and run the offline allocation
+check. The final report includes the Text write and reopen receipts.
+
+The MacBookPro8,1 built-in speaker variant stages with
+`--ehci-desktop-trial UUID --ehci-desktop-audio`. Text opens the checklist
+automatically. In Settings, scroll to Sound and click Test sound at 25%.
+Listen for a low tone on the left, a middle tone on the right and a high
+tone on both. Return to console from the SrvrOS menu, press
+Control+Alt+Escape, or wait for the 150-second automatic exit. Keep the
+flash drive connected until Ubuntu returns. Compare the startup and final
+reports against the release and run the read-only allocation check.
+Pair the final stream completion and amplifier stop results with the
+operator's observations for each speaker.
+
+The MacBookPro8,1 telemetry variant stages with
+`--ehci-desktop-trial UUID --ehci-desktop-telemetry`. It opens System on
+Sensors, shows a 25-second countdown, saves both flash reports, and
+returns automatically to Ubuntu. Keep the flash drive connected.
+The release-matched reports include boot-CPU and package temperatures,
+fan RPM, sample age and count, and the SMC transaction outcome. Verify
+both providers are fresh at startup and exit, the counts advance, and
+the read-only allocation check passes.
+
+The MacBookPro8,1 charger variant stages with
+`--ehci-desktop-trial UUID --ehci-desktop-battery`. Start with the charger
+connected and keep the flash drive connected throughout. System opens on
+Sensors and prompts when to unplug and reconnect the charger. It requires
+three fresh readings in each phase, saves both reports and returns to
+Ubuntu automatically. Check the release, AC sequence, signed current,
+SMC retirement and read-only allocation result. The percentage comes
+from the SMC gauge on this profile.
 
 Omit `--save` for a JSON report on stdout. The command reads the recorded
 model and volume UUID, checks the marker, excludes pre-existing sessions,
@@ -1132,6 +1196,296 @@ endpoint 0x81/64-byte packets, interval 2. It uses an explicit Wellspring7 Type2
 decoder and feature mode switch, separate from the Air0291 Type3 profile.
 Synthetic protocol/transport tests do not accept physical gestures. Keep the
 last accepted keyboard payload and collect the native session before proceeding.
+
+### MacBookPro8,1 Ethernet trials
+
+The MacBookPro8,1 onboard BCM57765 has a separate unattended
+`tools/hardware_boot.py stage --ehci-ethernet-probe UUID` recipe. Run
+`tools/ehci_trial_smoke.py RELEASE` to verify foreign-platform refusal,
+both reports, and one-shot return before installing. Leave the cable and
+the selected EHCI flash workspace connected during the native trial.
+The probe reports controller and PHY identity, carrier, speed and
+duplex, and saves `ehci-ethernet-RELEASE-startup.txt` and
+`ehci-ethernet-RELEASE.txt` under `srvros-work` before returning to
+Ubuntu.
+
+Use `tools/hardware_boot.py stage --ehci-ethernet-dhcp UUID` for the
+unattended packet trial. The same exact-stage smoke command checks
+foreign-platform refusal, both reports and one-shot return. On the
+MacBook the packet trial verifies an exact MAC loopback frame, disables
+loopback, and runs DHCP on the connected cable. Check TX and RX
+completions, the accepted DHCP Offer and ACK, the configured address
+and router, and verified DMA retirement in the final report. Both
+reports use the same release-specific filenames as the link probe.
+
+For the attended MacBookPro8,1 desktop cable trial, stage
+`hardware_boot.py stage --ehci-desktop-trial UUID --ehci-desktop-ethernet`,
+then run `ehci_trial_smoke.py RELEASE`. Text opens the complete
+checklist. Start with Ethernet and USB connected, unplug only Ethernet
+at the Connected prompt, and reconnect at the Link down prompt. The
+trial verifies a fresh lease and gateway reply at both connected
+checkpoints and confirms deconfiguration when the cable is out.
+Ctrl-Alt-Esc ends the trial early. The startup and final Ethernet
+reports are saved under `srvros-work` before returning to Ubuntu.
+
+To qualify the ordinary wired startup path, add `--ehci-desktop-wired connected`
+for the first boot. Leave Ethernet connected while the desktop acquires a DHCP
+lease and sends sustained gateway echo traffic. Stage a second release with
+`--ehci-desktop-wired disconnected` and start it with Ethernet unplugged, then
+connect at the first prompt and follow the three unplug and reconnect prompts.
+Each connected phase runs for about 20 seconds. Leave Ethernet connected for
+the return to Ubuntu and leave the flash drive attached throughout. Run the
+exact-stage smoke check for each release. On return, verify both flash reports,
+the initial carrier state, gateway replies for each lease, deconfiguration on
+each loss, and safe DMA retirement.
+
+### MacBookPro8,1 internal Wi-Fi topology probe
+
+Use `tools/hardware_boot.py stage --ehci-bcm4331-probe UUID` and run
+`tools/ehci_trial_smoke.py RELEASE` before installing. The exact-stage VM
+checks that other machines refuse PCI access, save both reports, and return
+through GRUB. On the MacBook, keep the Ethernet cable and selected flash
+drive attached. The one-shot probe reads BCM4331 ChipCommon and enumeration
+ROM with temporary PCI access. It fences inherited bus mastering before
+changing the selector and verifies PCI access restoration before rebooting.
+It also samples the clocked PHY and attempts board ROM validation with
+temporary pin selection and verified restoration.
+Check `ehci-wifi4331-RELEASE-startup.txt` and
+`ehci-wifi4331-RELEASE.txt` under `srvros-work`. The topology probe precedes
+firmware startup and requires no network credentials or operator input.
+
+Use `--ehci-bcm4331-firmware UUID` for the isolated D11 bootstrap. It uses
+the matching Ubuntu `ucode29_mimo.fw` and verifies the microcode revision
+and halt with the transmit MAC disabled. The same two reports capture
+firmware startup and retirement. Use the topology recipe for read-only
+MAC register access.
+
+For the receive trial, stage with `--ehci-bcm4331-channel10 UUID` and
+`--bcm4331-radio-profile PATH`. Use the pinned local profile extracted by
+`tools/bcm4331_radio_profile.py` from the MacBook's Ubuntu trace. The stage
+also verifies the Ubuntu HT register tables. Run the exact-stage smoke
+check before installing. The native trial initializes the HT radio and
+uses a bounded DMA64 receive ring. It qualifies `Demers2.4` on channel 10
+by checking the hardware channel, beacon information and frame checksum.
+The final report should show `BEACON_OK`, `receive_retired=1`,
+`bus_master_off=1`, and `dma_pages=0`. Leave Ethernet and the flash drive
+attached. Verify both release-specific Wi-Fi reports on return to Ubuntu.
+
+For Open System authentication and association, extract the local
+radio profile with `tools/bcm4331_radio_profile.py TRACE PROFILE --station`
+and stage with `--ehci-bcm4331-station UUID --bcm4331-radio-profile PROFILE`.
+The final report should show `ASSOCIATED`, status 0 for both exchanges,
+and an acknowledged disassociation. The station profile includes the
+captured transmit gain calibration.
+
+Use `--ehci-bcm4331-dhcp UUID --bcm4331-radio-profile PROFILE
+--bcm4331-station-key PATH` for the WPA2-PSK/CCMP and DHCP trial. The
+private key record contains a derived PMK and fresh entropy. Generate a
+new record for each one-shot with `tools/bcm4331_station_key.py`. Rehearse
+the exact payload in the network-disabled VM, then verify `DHCP_OK`, the
+four-way handshake, the DHCP offer and ACK, and key, provider, RX and TX
+retirement in the final flash report. After Ubuntu returns, archive the
+reports and manifest, restore a credential-free boot entry, and remove
+the private stage and installed payload. Keep credentials off the flash
+workspace and out of evidence archives.
+
+Use `--ehci-bcm4331-reconnect UUID` with the same station radio profile
+and a fresh private key record to qualify two connections in one
+unattended boot. Verify `RECONNECT_OK` and both epochs in the final
+report. Each must show WPA2, a DHCP offer and ACK, five matched probes
+of the Wi-Fi gateway, acknowledged disassociation, cleared IPv4 and
+route state, and key retirement. The second epoch must show a fresh
+authenticator nonce. Verify provider and DMA retirement, collect both
+flash reports, and use the same private-payload cleanup on return.
+
+For the attended Settings trial, stage with
+`--ehci-desktop-trial UUID --ehci-desktop-wifi --bcm4331-radio-profile PROFILE
+--bcm4331-station-key PATH`. Use the qualified station profile and a fresh
+private key record. The boot selects the BCM4331 for the single-adapter
+network stack. Text opens the checklist. In Settings, open Wi-Fi, select
+Demers2.4, connect, disconnect, then select the network and connect again.
+Use Ctrl-Alt-Esc to finish and return to Ubuntu.
+
+Verify the two release-matched `ehci-wifi4331-*` reports on the flash
+drive. The final report must show the three requests from Settings,
+two WPA2 and DHCP lifetimes, gateway replies on both, and safe adapter
+retirement. Archive the reports and manifest, restore the credential-free
+boot entry, and remove the private stage and installed payload.
+
+Add `--ehci-desktop-wifi-loss` to qualify signal restoration. Connect once
+from Settings, let the link settle, turn the selected radio off for about
+15 seconds, then restore it. Keep the same channel and settings during the
+test. The driver records a gap in valid beacons from the associated BSSID
+and checks the gateway five times after that BSSID returns. Leave Settings
+alone during the outage and restoration so the report measures the original
+connection. Both reports use the release-matched Wi-Fi filenames and the
+same private-payload cleanup.
+
+Use `--ehci-desktop-wifi-gap` in place of that flag when the access point
+must stay online. This automatic trial connects after saving the startup
+report, drops received frames at the BCM4331 driver boundary for 15 seconds,
+and resumes traffic on the original association. The report checks that a
+gateway request was transmitted and acknowledged during the gap with no
+delivered reply, followed by five gateway replies after reception resumes.
+Keep the flash drive attached through the on-screen countdown and Ubuntu
+return. This exercise does not qualify association recovery after an access
+point goes offline.
+
+For an attended RF outage without access to the router, use
+`--ehci-desktop-wifi-range`. Start in reliable coverage and wait for the
+desktop to prompt the operator to move. Keep the lid open and the flash
+drive attached. Stay out of range until the return prompt, then go back to
+the starting spot and reconnect Ethernet if unplugged. The final report
+records the associated AP's beacon gap, the WPA2 and DHCP epochs, and
+gateway replies after return. Recovery on the original association and
+recovery through a new association provide different evidence.
+
+Use `--ehci-desktop-wifi-startup` for repeated unattended startup checks.
+The startup report records separate PCI identity, reference clock, kernel
+root, and MMIO window results. After saving it, the desktop automatically
+connects and tests the gateway. It returns to Ubuntu after a successful
+connection or a bounded wait. Verify `STARTUP_OK`, WPA2, a DHCP ACK,
+14 gateway replies, and clean retirement in the final report. Keep the
+reports from each distinct boot, including any failure.
+
+### MacBookPro8,1 lid state trial
+
+Build the current kernel before staging `--ehci-lid-probe UUID`. Rehearse
+the exact stage with `tools/ehci_trial_smoke.py RELEASE`. The VM verifies
+foreign-platform refusal, both report files and the one-shot return.
+For a repeat using the same kernel, add `--ehci-lid-run ID` with a fresh
+16-digit lowercase hexadecimal ID to give both reports new filenames.
+Use the verified Ubuntu recovery and run-record sequence for native use.
+Start with the lid open and the charger and flash drive attached. The
+guest prompts for two five-second close/reopen cycles within 90 seconds and automatically
+returns to Ubuntu. Verify the release-matched `ehci-lidstate-*` startup
+and final reports, the four ordered edges, and clean flash retirement.
+The probe records lid state while the machine remains awake. Suspend to
+RAM requires separate qualification.
+
+For the S3 prerequisites, build the current kernel and run
+`python3 tools/s3_fixture_smoke.py`. The isolated Q35 guest proves a
+firmware S3 wake into the same kernel boot. Stage the awake MacBook
+preflight with `--ehci-s3-preflight UUID` and rehearse it with the same EHCI
+smoke test. The native preflight records the S3 tables, FACS mapping,
+available low wake page, and lid wake GPE. It flushes and retires the
+first EHCI attachment, checks SCI mode entry and rollback with delivery
+masked, then rediscovers the selected workspace. Collect both
+`ehci-lidstate-*` reports and check `before_retired=1 reopened=1`,
+`mode_roundtrip=1`, and the second EHCI attachment. `CAPTURED` records
+the observations and `sleep=0` identifies an awake test.
+
+For the attended native trial, stage `--ehci-s3-lid-sleep UUID`.
+Use a fresh `--ehci-lid-run ID` when repeating the same kernel to keep
+both reports. Follow the exact-stage VM, recovery, and one-shot boot
+sequence. Leave the charger and flash drive attached and follow the
+on-screen timing for closing and reopening the lid. Confirm that the
+final report has `result=PASS`, `sleep=1`, `lid_source=1`,
+`power_wake=0`, clean AML and SCI restoration, and a new EHCI attachment.
+Verify both matching reports, Ubuntu return, and RTC alarm restoration.
+This procedure qualifies the dedicated lid-sleep profile. Desktop
+display, input, and workspace recovery require their own trial.
+
+For the attended MacBook desktop check, stage `--ehci-s3-desktop UUID`
+and run the same exact-stage and Q35 rehearsals. Follow the instructions
+in Text, then check for the same desktop after wake, the keyboard Find
+check, and trackpad movement and clicks. To verify a corrected keystroke,
+type `Ehci` followed by an extra letter, press Backspace, and type
+`-42`. The final report should include `keyboard-checklist=matched`.
+A report with
+`phase=wake-checkpoint` preserves progress after the USB workspace
+remounts, after the display restore, and before the compositor runs
+again. A complete run also has
+`phase=final` and the desktop input verdict. Verify both files and the
+Ubuntu return against the recorded release.
+
+Stage `--ehci-s3-regular UUID` to qualify two lid cycles within the
+regular MacBookPro8,1 desktop session. The test starts with networking
+inactive and saves the same two reports. Verify two wake checkpoints,
+`regular_cycles=2`, and the final desktop verdict. The normal RAM
+desktop with the built-in EHCI topcase polls for lid close. It defers
+sleep for additional DMA owners, including a registered network
+provider, and while workspace files are open or storage cannot retire
+and remount.
+
+Stage `--ehci-s3-wired UUID` for a separate Ethernet resume trial.
+Leave the Ethernet cable attached and follow the waits in Text so
+DHCP and the gateway probe can finish before the next lid close.
+Verify two worker parks, two DMA fences, two wake vectors, and
+gateway replies for wake counters 0, 1 and 2, each with a new lease.
+Check the input verdict, complete flash reports, and Ubuntu return.
+
+The regular MacBookPro8,1 RAM desktop can suspend with the built-in
+BCM4331 as its sole network provider. Stage it with `--pro81-wifi-desktop`,
+the pinned `--bcm4331-radio-profile` and a private `--bcm4331-station-key`
+after building the normal initramfs. Launch `run /fat/bin/deskd` and
+connect from Settings. Wake reconnects only if Wi-Fi was connected
+before sleep. A pending connection change or another active DMA owner
+defers sleep.
+
+Stage `--ehci-s3-wifi UUID` with the same local assets for the
+BCM4331 desktop lid trial. Connect from Settings, return to Text and
+wait for the Wi-Fi banner above the dock before each lid close. Type
+`Ehci-41` in Text's Find field after the first wake and `Ehci-42`
+after the second.
+Verify WPA2 association, DHCP ACK and all gateway replies in epochs
+1, 2 and 3, and the keyboard receipts for wakes 1 and 2. Match both
+lid reports on the flash drive. Archive the manifest and evidence,
+then retire the credential-bearing test payload and restore the
+credential-free recovery entry.
+
+### MacBookPro8,1 SDXC host probe
+
+Stage with `--ehci-sdxc-probe UUID` after building the current kernel.
+Use a fresh `--ehci-sdxc-run ID` to repeat a stage without overwriting
+release-specific reports. Rehearse the exact release with
+`tools/ehci_trial_smoke.py RELEASE`. QEMU must refuse the MacBook-specific
+register access, save two reports, and consume the one-shot selection.
+The native console shows progress and returns to Ubuntu after retiring
+the flash workspace. Verify `ehci-sdxc-pci-*` startup and final reports
+for the same release. `CAPTURED` requires stable host register readback,
+unmodified PCI command bits, and retirement of the temporary mapping.
+The probe reads the card-present line with no controller writes or SD
+card commands. Run it with the slot empty and with a card inserted to
+compare detection before attempting card commands.
+
+Stage `--ehci-sdxc-read UUID` for the separate initialization and block
+comparison with the SD card already inserted. Capture reproducible
+512-byte reads in Ubuntu first. Compare the capacity and SHA-256
+digests for LBAs 0, 1, 2048 and the last LBA with the final flash
+report. `READ_OK` requires four single-block PIO reads and verified
+host retirement with bus mastering disabled. The trial uses 3.3 V
+signaling and does not mount or write to the card.
+
+Stage `--ehci-sdxc-mount UUID` to open the card's sole primary MBR
+partition as a read-only exFAT volume at `/sdxc`. Capture the
+directory tree and eligible file digests in Ubuntu first. Compare
+relative paths, entry types, file sizes and SHA-256 digests with the
+final report. The trial lists up to 128 entries, hashes files up to
+64 KiB within a 256 KiB aggregate budget, and verifies unmount,
+block-device retirement, and a safe return before acceptance.
+
+Stage `--ehci-sdxc-write UUID` for the isolated scratch-file trial.
+Use the card with the prior read-test fixture. The trial requires
+clean writable exFAT and an unused scratch pathname. It creates
+`srvros-sdxc-write-test.bin`, waits for card programming to finish,
+reopens the file after discarding the block cache, and unmounts.
+Compare its size and SHA-256 with a fresh read-only Ubuntu mount,
+verify the previous files and both USB reports, and record the
+native verdict and controller retirement.
+
+Stage `--ehci-sdxc-desktop UUID` for the Files check. Use a card with
+one primary MBR exFAT partition and capture its Ubuntu read-only
+listing. Start with the card seated. In Files, mount it, confirm the
+listing and eject it. Remove it once Files says Safe to remove, wait
+for No SD card, then reinsert, mount and eject it again. Leave it
+seated and exit with Control+Option+Escape. Verify both USB reports
+for `FILES_OK`, matching listings and the ordered eject, removal,
+insertion and remount. The Files mounts are read-only.
+
+Stage `--ehci-sdxc-auto UUID` for two unattended initialization
+traces through the same worker with the card seated. Verify both
+USB reports, command completion, both listings and both ejects.
 
 ### Prompted Ethernet cable checks
 

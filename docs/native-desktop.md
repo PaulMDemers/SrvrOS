@@ -100,15 +100,16 @@ cover both integer scales, cancellation and retained document content.
 
 ## Display scale
 
-Settings → Display selects 1× or 2× scale and, on QEMU's VirtIO GPU, a supported
-resolution. Apply starts a 15-second trial. Keep saves the choice; Revert, timeout,
+Settings → Display offers 1×, 1.25×, 1.5×, 1.75× and 2× and, on QEMU's VirtIO GPU,
+a supported resolution. Apply starts a 15-second trial. Keep saves the choice. Revert, timeout,
 closing Settings or a failed client resize restores the previous display and
 window placement. Settings reports persistence separately, so a session-only
 change is not presented as saved. Confirmed preferences are restored on the next
 desktop launch after the asynchronous preference load completes.
 
-The default is 1× with the inherited boot resolution. An explicit startup override
-remains available:
+The desktop starts at the inherited boot resolution. MacBookPro11,2 firmware
+selects 2× at 2560 × 1600 and larger. The generic default is 1×. For an
+explicit startup override, pass `--scale=1` or `--scale=2`:
 
 ```text
 run /fat/bin/deskd --scale=2
@@ -122,17 +123,19 @@ higher-density raster use integer enlargement. Cache and surface quotas count
 physical bytes, so the same logical window consumes four times the pixel memory
 at 2×. Fenced VirtIO presentation remains active after a successful switch.
 
-A display requires at least 640×480 logical pixels, making 1280×960 the minimum
-physical size for 2×. Fractional scale and automatic DPI inference are not
-implemented. QEMU offers the inherited mode plus bounded presets through
-2880×1800; these are guest-supported modes, not an EDID monitor catalog. Other
-display drivers expose their current resolution and disable resolution changes.
+A display requires at least 640×480 logical pixels. For fractional output,
+the compositor renders with 2× assets and box-filters each damaged region
+to the physical framebuffer. Settings can save a fractional choice using
+the same Keep and Revert workflow. QEMU offers the inherited mode plus bounded
+presets through 2880×1800. Other display drivers expose their current
+resolution and disable resolution changes.
 Scale can still change when the current framebuffer is large enough. See
 [display presentation](display-presentation.md) for the driver recovery contract.
 
-Saved screenshots retain logical dimensions, averaging native 2× pixels so the
-BMP remains within Preview's current 8 MiB file limit. QEMU screendumps preserve
-physical pixels for inspecting font detail. Serial diagnostics record physical
+Saved screenshots use logical dimensions, averaging native 2× pixels. The
+8 MiB BMP limit permits captures at 1.75× and 2× on the 2880×1800 panel.
+QEMU screendumps preserve physical pixels for inspecting font detail.
+Serial diagnostics record physical
 and logical dimensions, scale and confirmed/restored changes. VM evidence does
 not accept modesetting or panel timing on a physical Mac.
 [Acceptance and native-resolution captures](assets/screenshots/hidpi-display-manifest.json)
@@ -231,7 +234,7 @@ Home is `/fat/home` normally and `/work/srvros-work` for the prepared USB laptop
 | Calculator | Expressions, parentheses, keypad, explicit errors, copied results and calculation history |
 | System | Live process and memory information; supported adapter inventory, active interface, address, link state, speed and duplex; open diagnostics |
 | Network Utility | Background Ping and DNS lookup; Stop; copied reports |
-| Settings | Persisted desktop color, document text size, clock display/UTC offset and trackpad speed/acceleration |
+| Settings | Persisted desktop color, document text size, clock display/UTC offset, trackpad speed and acceleration, and cursor appearance |
 | Clock | Countdown and stopwatch; pause/resume, laps and copied times; completion notification |
 | Help | Offline topics, topic search, Back/Forward, keyboard navigation and copied pages |
 
@@ -348,7 +351,12 @@ repeated slashes and `.` collapse, and `..` stops at root. This is lexical path
 normalization, not symbolic-link resolution. Operations target the mounted VFS;
 the desktop does not yet offer a removable-volume manager or automatic mounting.
 
-## Trackpad and saved preferences
+## Pointer and saved preferences
+
+Scroll below the trackpad controls in Settings to choose Arrow, Triangle, or
+Crosshair. The outlined arrow defaults to 100%. Cursor scale runs from 100% to
+200% in 25-point steps and also applies to the arrows shown at window edges.
+Changes appear immediately and save with the desktop preferences.
 
 Settings offers five trackpad speed levels and an acceleration toggle. Slow
 movement retains precision; fast swipes gain more travel. Two-finger scrolling
@@ -369,10 +377,9 @@ The prepared laptop trial saves preferences in
 `/work/srvros-work/desktop.conf` using the existing verified background writer.
 Normal desktop sessions use `/fat/home/desktop.conf`; if `/fat` is RAM-backed,
 those settings last only until reboot. Settings reports save errors and external
-file conflicts. Existing v1 and v2 preference files load with typing suppression
-off and migrate to v3 on the next successful change. v1 also receives default
-speed and acceleration values. Save verification does not
-provide power-loss atomicity.
+file conflicts. Existing v1 through v7 preference files load with defaults for
+fields added in later versions and migrate to v8 on the next successful change.
+Save verification does not provide power-loss atomicity.
 
 ## Deliberate current limits
 
@@ -401,9 +408,12 @@ provide power-loss atomicity.
   lines; combining and double-width glyph semantics remain open.
 - Notification history and calculator/stopwatch history belong to the session.
   Windows and unsaved documents are not restored after reboot.
-- Network Utility uses the existing network stack with boot-selected e1000 or
-  opt-in [USB CDC ECM](usb-network-2026-10-18.md). Other USB Ethernet chipsets,
-  Wi-Fi, live failover and re-enumeration remain open.
+- Network Utility uses the active network provider. On MacBookPro11,2 the
+  opt-in USB Wi-Fi profiles expose Connect and Disconnect in System and open
+  the matching checklist in Help. The [integrated hardware results](machines/macbookpro11-2.md#integrated-three-adapter-regression)
+  distinguish local IP connectivity from DNS and HTTP results. Adapter
+  switching remains deferred. USB CDC ECM is a separate
+  [wired profile](usb-network-2026-10-18.md).
 - Settings has target-specific brightness and initial HDA sound controls; System
   has Devices and Sensors tabs. [Audio](macbook-air-audio-2026-10-18.md) and
   [temperature reporting](macbook-air-sensors-2026-10-18.md) need physical
@@ -545,7 +555,7 @@ after Ubuntu returns. A saved capture is not desktop hardware acceptance.
 
 The v20 interactive laptop profile enables the brightness provider after the
 same exact firmware/resource and PCI checks used by the read-only preflight.
-Startup only reads registers. Settings adds a shared slider below Trackpad with
+Startup only reads registers. Settings adds a shared slider below Cursor Scale with
 a 5–100% range; opening Settings also only queries the provider. Other hardware
 shows unavailable. Changes apply to this session and are not loaded from the
 preferences file or changed automatically at startup.

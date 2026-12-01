@@ -9,6 +9,7 @@
 #include <srvros/pmm.h>
 #include <srvros/process.h>
 #include <srvros/scheduler.h>
+#include <srvros/s3_interrupts.h>
 #include <srvros/syscall_numbers.h>
 #include <srvros/vmm.h>
 
@@ -323,6 +324,7 @@ static void isr_dispatch_inner(struct isr_frame *frame) {
         read_cr3(),
         process_pid(process),
         process_name(process));
+    if (frame->vector == 1) s3_interrupts_log_vector1();
     console_printf("  regs: rax=%x rbx=%x rcx=%x rdx=%x rsi=%x rdi=%x r8=%x r9=%x r10=%x r11=%x r12=%x r13=%x r14=%x r15=%x\n",
         frame->rax,
         frame->rbx,

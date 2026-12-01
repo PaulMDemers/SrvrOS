@@ -1,9 +1,13 @@
 #include <srvros/sync_timing.h>
+#include <srvros/arch.h>
 #include <srvros/syscall.h>
 #include <srvros/capture_write_timing.h>
 #include <srvros/session_scope.h>
 #include <srvros/file_stream_kernel.h>
 #include <srvros/file_verify_kernel.h>
+#include <srvros/mount_snapshot.h>
+#include <srvros/pro81_sdxc.h>
+#include <srvros/sdxc.h>
 #include <srvros/exfat_stream.h>
 #include <srvros/path_limits.h>
 #include <srvros/devices.h>
@@ -24,6 +28,7 @@
 #include <srvros/block.h>
 #include <srvros/console.h>
 #include <srvros/display_present.h>
+#include <srvros/display_profile.h>
 #include <srvros/exfat.h>
 #include <srvros/gui.h>
 #include <srvros/heap.h>
@@ -753,6 +758,10 @@ bool syscall_reserved_append_dispatch(struct isr_frame *frame) {
     process_capture_write_record(CAP_WRITE_HANDLER,handler_at);return false;
 }
 
+bool console_input_signals_enabled(void) {
+    return (console_termios.lflag & SRV_TTY_LFLAG_ISIG)!=0;
+}
+
 static char tty_filter_input(char c) {
     if ((console_termios.iflag & SRV_TTY_IFLAG_ICRNL) != 0 && c == '\r') {
         return '\n';
@@ -1078,6 +1087,16 @@ static struct srv_winsize tty_current_winsize(void) {
 }
 
 static int64_t syscall_ioctl(uint64_t fd, uint64_t request, void *argument) {
+    if (request == SRV_FIONREAD) {
+        uint64_t irq = irq_save();
+        int64_t result = process_file_readable_bytes(process_current(), fd);
+        if (result >= 0) {
+            int32_t count = result > INT32_MAX ? INT32_MAX : (int32_t)result;
+            result = copy_to_user(argument, &count, sizeof(count)) ? 0 : SRV_ERR_FAULT;
+        }
+        irq_restore(irq);
+        return result;
+    }
     if (!syscall_tty_fd_ok(fd)) {
         return -1;
     }
@@ -1159,9 +1178,10 @@ static int64_t syscall_process_credentials(uint64_t operation,uint64_t first,uin
         struct srv_process_credentials out={.uid=credentials.uid,.gid=credentials.gid};
         return copy_to_user((void *)(uintptr_t)first,&out,sizeof(out))?0:SRV_ERR_FAULT;
     }
-    if(operation==SRV_PROCESS_CREDENTIALS_DROP) {
+    if(operation==SRV_PROCESS_CREDENTIALS_DROP || operation==SRV_PROCESS_CREDENTIALS_DROP_TERMINAL) {
         if(first>=UINT32_MAX || second>=UINT32_MAX)return SRV_ERR_INVAL;
-        return process_drop_credentials(first,second);
+        return operation==SRV_PROCESS_CREDENTIALS_DROP ? process_drop_credentials(first,second) :
+            process_drop_credentials_terminal(first,second);
     }
     if(operation!=SRV_PROCESS_CREDENTIALS_CHOWN && operation!=SRV_PROCESS_CREDENTIALS_ACCESS)
         return SRV_ERR_INVAL;
@@ -1585,6 +1605,7 @@ static int64_t syscall_session_scope(uint64_t op,uint64_t token,void *payload) {
     }
     if(payload) return SRV_ERR_INVAL;
     if(op==SRV_SCOPE_REAP_RETIRED) return process_scope_reap(token);
+    if(op==SRV_SCOPE_TERMINATE) return process_scope_terminate(token);
     return process_scope_control(op,token,NULL);
 }
 
@@ -1741,6 +1762,19 @@ static int64_t syscall_statfs(const char *user_path, struct syscall_fsinfo *info
         copy.mountpoint[i] = fsinfo.mountpoint[i];
     }
     return copy_abi_struct_to_user(info, &copy, sizeof(copy), SRV_ABI_VERSION) ? 0 : SRV_ERR_FAULT;
+}
+
+static int64_t syscall_mount_snapshot(struct srv_mount_snapshot *out, uint64_t size) {
+    if (size != sizeof(*out)) return SRV_ERR_INVAL;
+    if (!user_buffer_ok(out, size, true)) return SRV_ERR_FAULT;
+    struct srv_mount_snapshot snapshot = {.version = SRV_MOUNT_SNAPSHOT_VERSION};
+    struct process_credentials credentials = process_get_credentials(process_current());
+    int64_t result = exfat_mount_snapshot(&snapshot, credentials.uid, credentials.gid);
+    if (result < 0) return result;
+    uint64_t irq = irq_save();
+    bool copied = user_buffer_ok(out, size, true) && copy_to_user(out, &snapshot, size);
+    irq_restore(irq);
+    return copied ? 0 : SRV_ERR_FAULT;
 }
 
 static int64_t syscall_chmod(const char *user_path, uint64_t mode) {
@@ -1969,14 +2003,21 @@ static int64_t syscall_dup2(uint64_t old_fd, uint64_t new_fd) {
 }
 
 static int64_t syscall_pipe_flags(int32_t *fds_out,uint64_t flags,bool duplex) {
-    if(flags&~(SRV_FD_NONBLOCK|SRV_FD_CLOEXEC)) return SRV_ERR_INVAL;
+    uint64_t allowed = SRV_FD_NONBLOCK | SRV_FD_CLOEXEC;
+    if (duplex) allowed |= SRV_FD_SEQPACKET;
+    if (flags & ~allowed) return SRV_ERR_INVAL;
     uint64_t fds[2];
     int32_t copy[2];
     uint64_t irq=irq_save();
     if (fds_out == NULL || !user_buffer_ok(fds_out, sizeof(copy), true)) {
         irq_restore(irq);return SRV_ERR_FAULT;
     }
-    int64_t result=duplex?process_file_pipe_pair(process_current(),fds):process_file_pipe(process_current(),fds);
+    struct process *process = process_current();
+    int64_t result;
+    if (flags & SRV_FD_SEQPACKET)
+        result = process_file_seqpacket_pair(process, fds);
+    else
+        result = duplex ? process_file_pipe_pair(process, fds) : process_file_pipe(process, fds);
     if (result < 0) {
         irq_restore(irq);return result;
     }
@@ -2124,11 +2165,16 @@ static int64_t syscall_pipe_message_prepared(uint64_t fd, const struct srv_pipe_
     else if (!pipe_message_copy_from_user(out.iov, out.layout.iov, out.layout.iov_count * sizeof(out.iov[0])))
         return SRV_ERR_FAULT;
     uint64_t length = 0;
+    bool oversized = false;
     for (uint64_t i = 0; i < out.layout.iov_count; i++) {
         uint64_t room = SRV_PIPE_MESSAGE_MAX - length;
+        if (out.iov[i].length > room) oversized = true;
         length += out.iov[i].length < room ? out.iov[i].length : room;
     }
     if (!receiving) {
+        /* Preserve the stream prefix while checking packet size against the
+         * actual endpoint inside the send transaction. */
+        if (oversized) message.flags |= PROCESS_PIPE_MSG_OVERSIZE;
         uint64_t copied = 0;
         for (uint64_t i = 0; i < out.layout.iov_count && copied < length; i++) {
             uint64_t count = out.iov[i].length < length - copied ? out.iov[i].length : length - copied;
@@ -2579,7 +2625,6 @@ static int64_t syscall_gfx_info(struct syscall_gfx_info *info) {
     struct syscall_gfx_info copy = {
         .abi_version = SRV_ABI_VERSION,
         .struct_size = sizeof(copy),
-        .scale_num = 1,
         .scale_den = 1,
     };
 
@@ -2588,6 +2633,7 @@ static int64_t syscall_gfx_info(struct syscall_gfx_info *info) {
     }
     copy.width = display.width;
     copy.height = display.height;
+    copy.scale_num = display_profile_scale(display.width, display.height);
     copy.pitch = display.pitch;
     copy.bpp = display.bpp;
     copy.memory_model = display.memory_model;
@@ -3192,6 +3238,67 @@ static int64_t syscall_net_connect(uint32_t remote_ip, uint16_t remote_port, uin
     }
     if (cache_only) irq_restore(irq);
     return fd;
+}
+
+static int64_t syscall_net_ipv4_ttl(uint64_t op, uint64_t a, uint64_t b, uint64_t c, uint64_t d) {
+    if (op == SRV_NET_TTL_PROBE)
+        return (a || b || c || d) ? SRV_ERR_INVAL : SRV_IPV4_TTL_DEFAULT;
+
+    struct process *process = process_current();
+    if (!process) return SRV_ERR_BADF;
+    if (op == SRV_NET_TTL_GET || op == SRV_NET_TTL_SET) {
+        if (c || d || b > UINT8_MAX || (op == SRV_NET_TTL_GET && b))
+            return SRV_ERR_INVAL;
+        uint64_t irq = irq_save();
+        struct process_file *file = process_file_at(process, a);
+        int64_t result = SRV_ERR_BADF;
+        if (file) {
+            if (file->type == PROCESS_FILE_NET_LISTENER || file->type == PROCESS_FILE_NET_CONNECTION ||
+                file->type == PROCESS_FILE_NET_UDP)
+                result = net_ipv4_ttl(file->handle, op == SRV_NET_TTL_SET, (uint8_t)b);
+            else
+                result = SRV_ERR_NOTSUP;
+        }
+        irq_restore(irq);
+        return result;
+    }
+
+    int64_t handle, fd;
+    if (op == SRV_NET_TTL_LISTEN) {
+        if (!a || a > UINT16_MAX || !b || b > UINT8_MAX || c || d)
+            return SRV_ERR_INVAL;
+        uint64_t irq = irq_save();
+        handle = net_listen_with_ttl((uint16_t)a, (uint8_t)b);
+        fd = handle < 0 ? SRV_ERR_ADDRINUSE :
+            process_handle_alloc(process, PROCESS_FILE_NET_LISTENER, (uint64_t)handle);
+        if (handle >= 0 && fd < 0) net_close((uint64_t)handle);
+        irq_restore(irq);
+        return fd == -1 ? SRV_ERR_MFILE : fd;
+    }
+    if (op != SRV_NET_TTL_CONNECT || !a || a > UINT32_MAX || !b || b > UINT16_MAX ||
+        (c & ~SRV_FD_NONBLOCK) || !d || d > UINT8_MAX)
+        return SRV_ERR_INVAL;
+    handle = net_connect_with_ttl((uint32_t)a, (uint16_t)b, (c & SRV_FD_NONBLOCK) != 0, (uint8_t)d);
+    if (handle < 0) return handle == -1 ? SRV_ERR_IO : handle;
+    fd = process_handle_alloc(process, PROCESS_FILE_NET_CONNECTION, (uint64_t)handle);
+    if (fd < 0) net_close((uint64_t)handle);
+    return fd == -1 ? SRV_ERR_MFILE : fd;
+}
+
+static int64_t syscall_net_udp_broadcast(uint64_t op, uint64_t fd, uint64_t enabled) {
+    if ((op != SRV_NET_BROADCAST_GET && op != SRV_NET_BROADCAST_SET) || enabled > 1 ||
+        (op == SRV_NET_BROADCAST_GET && enabled)) return SRV_ERR_INVAL;
+
+    uint64_t irq = irq_save();
+    struct process_file *file = process_file_at(process_current(), fd);
+    int64_t result = SRV_ERR_BADF;
+    if (file) {
+        result = file->type == PROCESS_FILE_NET_UDP
+            ? net_udp_broadcast(file->handle, op == SRV_NET_BROADCAST_SET, enabled != 0)
+            : SRV_ERR_NOTSUP;
+    }
+    irq_restore(irq);
+    return result;
 }
 
 static int64_t syscall_net_dhcp(void) {
@@ -3974,16 +4081,18 @@ static bool signal_experimental_raw_allowed(const struct isr_frame *frame) {
     /* This exact test image admits local runtime qualification only. Reject
      * every external/namespace socket entry before any backend effect. */
     switch(frame->rax) {
-    case SYS_SESSION_SCOPE:case SYS_FILE_STREAM:case SYS_FILE_VERIFY:return false;
+    case SYS_SESSION_SCOPE:case SYS_FILE_STREAM:case SYS_FILE_VERIFY:case SYS_MOUNT_SNAPSHOT:return false;
     case SYS_NET_LISTEN:case SYS_NET_ACCEPT:case SYS_NET_DHCP:case SYS_NET_STATUS:case SYS_NET_DNS:
     case SYS_NET_CONNECT:case SYS_NET_UDP_OPEN:case SYS_NET_UDP_BIND:case SYS_NET_UDP_SENDTO:
     case SYS_NET_UDP_RECVFROM:case SYS_NET_SOCKNAME:case SYS_NET_PEERNAME:case SYS_NET_SHUTDOWN:
     case SYS_NET_ERROR:case SYS_NET_LIST:case SYS_NET_STATUS_INFO:case SYS_NET_ARP_LIST:case SYS_NET_PING:
+    case SYS_NET_IPV4_TTL:case SYS_NET_UDP_BROADCAST:
     case SYS_NET_PEEK:case SYS_UNIX_BIND:case SYS_UNIX_LISTEN:case SYS_UNIX_CONNECT:case SYS_UNIX_ACCEPT:
     case SYS_UNIX_UNLINK:case SYS_SOCKET_TRY_IO:return false;
     case SYS_PREAD:case SYS_PWRITE:case SYS_PIPE_MESSAGE:
     case SYS_PIPE_SEND_RIGHTS:case SYS_PIPE_RECV_RIGHTS:case SYS_PIPE_PAIR:case SYS_PIPE_PAIR_FLAGS:return false;
     case SYS_READ:case SYS_WRITE:case SYS_VECTOR_IO:return process_signal_experimental_fd_allowed(frame->rdi);
+    case SYS_IOCTL:return frame->rsi != SRV_FIONREAD;
     case SYS_FCNTL:return (frame->rsi==SRV_F_GETFD || frame->rsi==SRV_F_GETFL) &&
         process_signal_experimental_fd_allowed(frame->rdi);
     default:return true;
@@ -4088,6 +4197,12 @@ static void syscall_dispatch_impl(struct isr_frame *frame) {
         return;
     case SYS_NET_CONNECT:
         frame->rax = (uint64_t)syscall_net_connect((uint32_t)frame->rdi, (uint16_t)frame->rsi, frame->rdx);
+        return;
+    case SYS_NET_IPV4_TTL:
+        frame->rax = (uint64_t)syscall_net_ipv4_ttl(frame->rdi, frame->rsi, frame->rdx, frame->rcx, frame->r8);
+        return;
+    case SYS_NET_UDP_BROADCAST:
+        frame->rax = (uint64_t)syscall_net_udp_broadcast(frame->rdi, frame->rsi, frame->rdx);
         return;
     case SYS_NET_DHCP:
         frame->rax = (uint64_t)syscall_net_dhcp();
@@ -4241,6 +4356,17 @@ static void syscall_dispatch_impl(struct isr_frame *frame) {
     case SYS_GUI_REGISTER:
         frame->rax = (uint64_t)syscall_gui_register();
         return;
+    case SYS_PRO81_LID_TRIAL:
+        frame->rax = (uint64_t)(gui_server_is_owner(process_pid(process_current())) &&
+            !scheduler_current_user_thread_context() ? s3_desktop_lid_poll() : -1);
+        return;
+    case SYS_PRO81_SDXC: {
+        uint64_t flags = irq_save();
+        frame->rax = frame->rdi <= SRV_SDXC_EJECT ?
+            (uint64_t)pro81_sdxc_desktop_control(frame->rdi) : (uint64_t)SRV_ERR_INVAL;
+        irq_restore(flags);
+        return;
+    }
     case SYS_SCHED_TRACE:
         frame->rax=(uint64_t)syscall_sched_trace(frame->rdi,(struct srv_sched_trace *)frame->rsi,frame->rdx);
         return;
@@ -4306,6 +4432,9 @@ static void syscall_dispatch_impl(struct isr_frame *frame) {
         return;
     case SYS_STATFS:
         frame->rax = (uint64_t)syscall_statfs((const char *)frame->rdi, (struct syscall_fsinfo *)frame->rsi);
+        return;
+    case SYS_MOUNT_SNAPSHOT:
+        frame->rax = (uint64_t)syscall_mount_snapshot((struct srv_mount_snapshot *)frame->rdi, frame->rsi);
         return;
     case SYS_FS_APPEND:
         frame->rax = (uint64_t)syscall_fs_append((const char *)frame->rdi, (const uint8_t *)frame->rsi, frame->rdx);
@@ -4582,7 +4711,7 @@ static bool namespace_syscall(const struct isr_frame *frame) {
     case SYS_PROCESS_CREDENTIALS: return frame->rdi==SRV_PROCESS_CREDENTIALS_CHOWN ||
         frame->rdi==SRV_PROCESS_CREDENTIALS_ACCESS;
     case SYS_FILE_VERIFY: case SYS_FILE_STREAM: case SYS_OPEN: case SYS_OPEN_MODE: case SYS_LIST:
-    case SYS_FS_WRITE: case SYS_FS_APPEND: case SYS_STAT: case SYS_STATFS:
+    case SYS_FS_WRITE: case SYS_FS_APPEND: case SYS_STAT: case SYS_STATFS: case SYS_MOUNT_SNAPSHOT:
     case SYS_CHMOD: case SYS_UTIME: case SYS_UNLINK: case SYS_MKDIR:
     case SYS_MKDIR_MODE: case SYS_RMDIR: case SYS_RENAME: case SYS_FILE_CHANGE:
     case SYS_PATH_CONTEXT: case SYS_DIRECTORY: return true;
@@ -4606,7 +4735,7 @@ static bool isolated_syscall_allowed(const struct isr_frame *frame) {
     case SYS_OPEN: case SYS_OPEN_MODE: case SYS_CLOSE: case SYS_FSTAT: case SYS_SEEK:
     case SYS_WRITE: case SYS_PREAD: case SYS_PWRITE: case SYS_FTRUNCATE: case SYS_FSYNC:
     case SYS_MKDIR: case SYS_MKDIR_MODE: case SYS_UNLINK: case SYS_RMDIR: case SYS_RENAME:
-    case SYS_FILE_STREAM:
+    case SYS_FILE_STREAM: case SYS_MOUNT_SNAPSHOT:
         return true;
     case SYS_READ:
         return !process_fd_is_console(process_current(),frame->rdi,true);
@@ -4627,7 +4756,8 @@ void syscall_dispatch(struct isr_frame *frame) {
     }
 #ifdef SRVROS_SIGNAL_EXPERIMENTAL_INFO
     /* Unsupported extensions must not wait for namespace I/O ownership. */
-    if(frame->rax==SYS_SESSION_SCOPE || frame->rax==SYS_FILE_STREAM || frame->rax==SYS_FILE_VERIFY) {
+    if(frame->rax==SYS_SESSION_SCOPE || frame->rax==SYS_FILE_STREAM || frame->rax==SYS_FILE_VERIFY ||
+       frame->rax==SYS_MOUNT_SNAPSHOT) {
         frame->rax=(uint64_t)SRV_ERR_NOTSUP;return;
     }
 #endif

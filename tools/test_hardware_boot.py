@@ -6,6 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 import subprocess
+import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -14,6 +15,265 @@ import hardware_boot as boot
 
 
 class InstallTests(unittest.TestCase):
+    def test_realtek_ip_profile_has_distinct_auto_return_recipe(self):
+        release = "0123456789abcdef"
+        version = "ram-usb-rtl8188cu-v5-laptop-probe-12345678-auto-return"
+        ip = boot.limine_config(release, version)
+        wpa = boot.limine_config(release, version.replace("-v5-", "-v4-"))
+        self.assertEqual(ip, wpa.replace("capture=wifi-rtl8188cu-wpa2", "capture=wifi-rtl8188cu-ip"))
+        with self.assertRaisesRegex(ValueError, "private station credential"):
+            boot.stage(rtl8188cu_ip=True)
+
+    def test_realtek_desktop_profile_has_distinct_auto_return_recipe(self):
+        release = "0123456789abcdef"
+        version = "ram-usb-rtl8188cu-v6-laptop-probe-12345678-auto-return"
+        desktop = boot.limine_config(release, version)
+        ip = boot.limine_config(release, version.replace("-v6-", "-v5-"))
+        self.assertEqual(desktop, ip.replace("capture=wifi-rtl8188cu-ip", "capture=wifi-rtl8188cu-desktop"))
+        with self.assertRaisesRegex(ValueError, "private station credential"):
+            boot.stage(rtl8188cu_desktop=True)
+        with self.assertRaisesRegex(ValueError, "IP probe or desktop"):
+            boot.stage(rtl8188cu_ip=True, rtl8188cu_desktop=True, rtl8188cu_wpa2=Path("fixture"))
+
+    def test_rtl8188cu_identity_stage(self):
+        self.verify_usb_wifi_identity_stage("rtl8188cu")
+
+    def test_rtl8822bu_identity_stage(self):
+        self.verify_usb_wifi_identity_stage("rtl8822bu")
+
+    def test_netgear_station_record_is_separate_from_realtek_record(self):
+        import rtl8188cu_credentials as credential
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            record = root / "station"
+            archive = root / "initramfs.tar"
+            station = b"\x02\x01\x02\x03\x04\x05"
+            bssid = b"\x02\x05\x04\x03\x02\x01"
+            record.write_bytes(credential.NETGEAR_MAGIC + station + bssid + bytes(range(32)))
+            record.chmod(0o600)
+            with tarfile.open(archive, "w"):
+                pass
+            with self.assertRaisesRegex(ValueError, "Invalid Realtek station record"):
+                credential.add_to_initramfs(record, archive)
+            credential.add_to_initramfs(record, archive, netgear=True)
+            credential.verify_initramfs(archive, True, netgear=True)
+            credential.verify_initramfs(archive, False)
+            with self.assertRaisesRegex(ValueError, "Unexpected private Realtek credential"):
+                credential.verify_initramfs(archive, False, netgear=True)
+
+    def test_netgear_cutoff_record_round_trips_privately(self):
+        import rtl8188cu_credentials as credential
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            record, archive = root / "station", root / "initramfs.tar"
+            binding = b"\x02\x01\x02\x03\x04\x05\x02\x05\x04\x03\x02\x01"
+            plain = credential.NETGEAR_MAGIC + binding + bytes(32)
+            probe = plain + bytes([credential.NETGEAR_CUTS.index("beacon") + 1])
+            record.write_bytes(probe)
+            record.chmod(0o600)
+            with tarfile.open(archive, "w"):
+                pass
+            credential.add_to_initramfs(record, archive, netgear=True)
+            credential.verify_initramfs(archive, True, netgear=True)
+            with self.assertRaisesRegex(ValueError, "preserve-ip station record"):
+                credential.verify_initramfs(archive, True, netgear=True, preserve_ip=True)
+            with tarfile.open(archive) as bundle:
+                self.assertEqual(bundle.extractfile(credential.NETGEAR_NAME).read(), probe)
+            for invalid in (plain + b"\0", plain + b"\xff", probe + b"\0"):
+                with self.assertRaisesRegex(ValueError, "Invalid Realtek station record"):
+                    credential.validate(invalid, netgear=True)
+            with self.assertRaisesRegex(ValueError, "Invalid Realtek station record"):
+                credential.validate(credential.MAGIC + probe[8:])
+            record.write_bytes(plain + bytes([credential.NETGEAR_CUTS.index("preserve-ip") + 1]))
+            with tarfile.open(archive, "w"):
+                pass
+            credential.add_to_initramfs(record, archive, netgear=True)
+            credential.verify_initramfs(archive, True, netgear=True, preserve_ip=True)
+
+    def test_netgear_desktop_recipe(self):
+        version = "ram-usb-rtl8822bu-v7-laptop-probe-12345678-auto-return"
+        config = boot.limine_config("0123456789abcdef", version)
+        self.assertIn("srvros.capture=wifi-rtl8822bu-desktop srvros.startup-journal=1", config)
+        with self.assertRaisesRegex(ValueError, "requires the private station record"):
+            boot.stage(rtl8822bu_desktop=True)
+
+    def test_netgear_unattended_recipe(self):
+        version = "ram-usb-rtl8822bu-v8-laptop-probe-12345678-auto-return"
+        config = boot.limine_config("0123456789abcdef", version)
+        self.assertIn("srvros.capture=wifi-rtl8822bu-auto srvros.startup-journal=1 "
+                      "srvros.capture-failure=reboot", config)
+        with self.assertRaisesRegex(ValueError, "requires the private station record"):
+            boot.stage(rtl8822bu_auto=True)
+        with self.assertRaisesRegex(ValueError, "Choose one Netgear desktop trial"):
+            boot.stage(rtl8822bu_auto=True, rtl8822bu_desktop=True)
+
+    def test_netgear_hub_reattach_recipe(self):
+        version = "ram-usb-rtl8822bu-v9-laptop-probe-12345678-auto-return"
+        config = boot.limine_config("0123456789abcdef", version)
+        self.assertIn("srvros.capture=wifi-rtl8822bu-replug srvros.startup-journal=1 "
+                      "srvros.capture-failure=reboot", config)
+        with self.assertRaisesRegex(ValueError, "requires the private station record"):
+            boot.stage(rtl8822bu_replug=True)
+        with self.assertRaisesRegex(ValueError, "Choose one Netgear desktop trial"):
+            boot.stage(rtl8822bu_auto=True, rtl8822bu_replug=True)
+
+    def test_netgear_post_reattach_checks_recipe(self):
+        version = "ram-usb-rtl8822bu-v10-laptop-probe-12345678-auto-return"
+        config = boot.limine_config("0123456789abcdef", version)
+        self.assertIn("srvros.capture=wifi-rtl8822bu-replug-check srvros.startup-journal=1 "
+                      "srvros.capture-failure=reboot", config)
+        with self.assertRaisesRegex(ValueError, "requires the private station record"):
+            boot.stage(rtl8822bu_replug_check=True)
+        with self.assertRaisesRegex(ValueError, "Choose one Netgear desktop trial"):
+            boot.stage(rtl8822bu_replug=True, rtl8822bu_replug_check=True)
+
+    def test_netgear_cutoff_decoder_distinguishes_timeout_and_missing_target(self):
+        from rtl8822bu_station_cut import decode
+        sample = ("rtl8822bu-station-cut: phase=beacon ready=1 cr=0x6ff pause=0xff grant=0xdd03 "
+                  "rx_pending=4 ring_index=42 wp=0x3fa40 rp=0x3fa40 usb=0 elapsed_us=250004 "
+                  "cc=0 residue=0 pending=1 drained=0 after_wp=0x3fa40 after_rp=0x3fa40\n")
+        summary = "rtl8822bu-station-cut-result: cut=6 result=station-cut-out\n"
+        stop = ("rtl8822bu-station-cut-stop: owned_before=1 done_after=1 cc=26 residue=80 "
+                "deq=0x6c42a1 trb=0x6c42a0 end=0x6c42b0\n")
+        result = decode(sample + summary + stop, "beacon")
+        self.assertEqual(result["result"], "station-cut-out")
+        self.assertEqual(result["stop"]["residue"], 80)
+        result = decode("rtl8822bu-station-cut-result: cut=6 result=no-target\n", "beacon")
+        self.assertEqual(result["result"], "no-target")
+        self.assertIsNone(result["probe"])
+        with self.assertRaisesRegex(ValueError, "different queue depth or ring index"):
+            decode(sample.replace("rx_pending=4", "rx_pending=3") + summary, "beacon")
+        with self.assertRaisesRegex(ValueError, "wrong cutoff"):
+            decode(sample + summary, "rf-grant")
+
+    def test_netgear_stopped_receive_cursor_uses_the_ring_cycle(self):
+        from rtl8822bu_station_cut import receive_stop_matches
+
+        base = 0x6C6000
+        stop = dict(deq=base + 0x60, oldest=base + 0x60, next=base + 0x60, pending=0, verified=1)
+        wrap = dict(posted=69, completed=69, producer_laps=1, completed_laps=1, stopped=1)
+        self.assertTrue(receive_stop_matches(stop, wrap, base))
+        self.assertFalse(receive_stop_matches(dict(stop, deq=stop["deq"] | 1), wrap, base))
+        self.assertFalse(receive_stop_matches(stop, dict(wrap, completed_laps=0), base))
+        self.assertFalse(receive_stop_matches(dict(stop, pending=1), wrap, base))
+
+        across_link = dict(deq=base + 0x3F1, oldest=base, next=base + 0x40, pending=4, verified=1)
+        first_wrap = dict(posted=67, completed=63, producer_laps=1, completed_laps=1, stopped=1)
+        self.assertTrue(receive_stop_matches(across_link, first_wrap, base))
+        self.assertFalse(receive_stop_matches(dict(across_link, deq=base + 0x3F0), first_wrap, base))
+        second_wrap = dict(wrap, posted=132, completed=132, producer_laps=2, completed_laps=2)
+        self.assertTrue(receive_stop_matches(dict(stop, deq=stop["deq"] | 1), second_wrap, base))
+        self.assertTrue(receive_stop_matches(dict(stop, deq=stop["deq"] | 1), None, base))
+        self.assertFalse(receive_stop_matches(dict(stop, verified=0), wrap, base))
+
+    def test_netgear_h2c_trace_locates_first_change_with_complete_prefix(self):
+        from rtl8822bu_station_cut import H2C_PHASES, H2C_PRESERVE_PHASES, H2C_SPLIT_PHASES, decode_h2c_trace
+
+        def sample(phase, pointer, valid=1):
+            return (f"rtl8822bu-h2c-trace: phase={phase} wp_raw={pointer:#x} rp_raw={pointer:#x} "
+                    f"wp_read=1 rp_read=1 valid={valid} rx_before=4 rx_after=4\n")
+
+        for boundary, expected in enumerate(H2C_PHASES[1:], start=1):
+            log = "".join(sample(phase, 0x3FA40 if index < boundary else 0x3FA00)
+                          for index, phase in enumerate(H2C_PHASES))
+            result = decode_h2c_trace(log)
+            self.assertEqual(result["first_change"], expected)
+            self.assertTrue(result["all_boundaries_saved"])
+        unchanged = "".join(sample(phase, 0x3FA40) for phase in H2C_PHASES)
+        self.assertIsNone(decode_h2c_trace(unchanged)["first_change"])
+        self.assertTrue(decode_h2c_trace(unchanged)["pointers_preserved"])
+        for boundary, expected in enumerate(H2C_SPLIT_PHASES[3:6], start=3):
+            log = "".join(sample(phase, 0x3FA40 if index < boundary else 0x3FA00)
+                          for index, phase in enumerate(H2C_SPLIT_PHASES))
+            result = decode_h2c_trace(log, "dma-bits")
+            self.assertEqual(result["first_change"], expected)
+            self.assertFalse(result["pointers_preserved"])
+        held = "".join(sample(phase, 0x3FA40) for phase in H2C_PRESERVE_PHASES)
+        self.assertTrue(decode_h2c_trace(held, "dma-preserve")["pointers_preserved"])
+        start = sample("startup-drained", 0x8003FA40)
+        after_security = sample("security", 0x3FA00)
+        self.assertIsNone(decode_h2c_trace(start + after_security)["first_change"])
+        self.assertIsNone(decode_h2c_trace(start + sample("rx-only", 0, 0) + after_security)["first_change"])
+        self.assertEqual(decode_h2c_trace(start)["samples"]["startup-drained"]["wp"], 0x3FA40)
+
+    def test_netgear_preserved_association_receipt_keeps_control_and_station_results(self):
+        from rtl8822bu_station_cut import decode
+        sample = ("rtl8822bu-station-cut: phase=preserve-assoc ready=1 cr=0x6bf pause=0xff grant=0xdd03 "
+                  "rx_pending=4 ring_index=42 wp=0x3fa40 rp=0x3fa40 usb=1 elapsed_us=94000 "
+                  "cc=1 residue=0 pending=0 drained=1 after_wp=0x3fa60 after_rp=0x3fa60\n")
+        for outcome in ("ready", "no-target", "station-exchange"):
+            summary = f"rtl8822bu-station-cut-result: cut=13 result={outcome}\n"
+            receipt = decode(sample + summary, "preserve-assoc")
+            self.assertEqual(receipt["control_result"], "station-cut-complete")
+            self.assertEqual(receipt["result"], outcome)
+
+    def test_rtl8822bu_firmware_recipe(self):
+        release = "0123456789abcdef"
+        identity = "ram-usb-rtl8822bu-v1-laptop-probe-12345678-auto-return"
+        firmware = identity.replace("-v1-", "-v2-")
+        self.assertEqual(boot.limine_config(release, firmware), boot.limine_config(release, identity).replace(
+            "srvros.capture=wifi-rtl8822bu ", "srvros.capture=wifi-rtl8822bu-firmware "))
+        board = identity.replace("-v1-", "-v3-")
+        self.assertEqual(boot.limine_config(release, board), boot.limine_config(release, identity).replace(
+            "srvros.capture=wifi-rtl8822bu ", "srvros.capture=wifi-rtl8822bu-board "))
+        phy = identity.replace("-v1-", "-v4-")
+        self.assertEqual(boot.limine_config(release, phy), boot.limine_config(release, identity).replace(
+            "srvros.capture=wifi-rtl8822bu ", "srvros.capture=wifi-rtl8822bu-phy "))
+        passive = identity.replace("-v1-", "-v5-")
+        self.assertEqual(boot.limine_config(release, passive), boot.limine_config(release, identity).replace(
+            "srvros.capture=wifi-rtl8822bu ", "srvros.capture=wifi-rtl8822bu-passive "))
+        station = identity.replace("-v1-", "-v6-")
+        self.assertEqual(boot.limine_config(release, station), boot.limine_config(release, identity).replace(
+            "srvros.capture=wifi-rtl8822bu ", "srvros.capture=wifi-rtl8822bu-wpa2 "))
+        with self.assertRaisesRegex(ValueError, "passive receive profile"):
+            boot.stage(rtl8822bu_wpa2=Path("record"))
+        with self.assertRaisesRegex(ValueError, "pinned PHY profile"):
+            boot.stage(rtl8822bu_passive=True)
+        with self.assertRaisesRegex(ValueError, "pinned firmware and a separate profile"):
+            boot.stage(rtl8822bu_phy=Path("fixture"))
+        with self.assertRaisesRegex(ValueError, "pinned firmware and a separate profile"):
+            boot.stage(rtl8822bu_phy=Path("fixture"), rtl8822bu_firmware=Path("firmware"), rtl8822bu_board=True)
+        with self.assertRaisesRegex(ValueError, "pinned firmware"):
+            boot.stage(rtl8822bu_board=True)
+        with self.assertRaisesRegex(ValueError, "bound startup journal"):
+            boot.stage(rtl8822bu_board=True, rtl8822bu_firmware=Path("fixture"), laptop_probe_volume="12345678")
+        with self.assertRaisesRegex(ValueError, "bound startup journal"):
+            boot.stage(rtl8822bu_firmware=Path("fixture"), laptop_probe_volume="12345678")
+        with self.assertRaisesRegex(ValueError, "Choose one RTL8822BU profile"):
+            boot.stage(rtl8822bu_firmware=Path("fixture"), rtl8822bu_identity=True)
+
+    def verify_usb_wifi_identity_stage(self, chipset):
+        import struct
+        import tarfile
+        import startup_journal as journal
+
+        descriptor = (journal.magic("SRVRSTARTDESC1") +
+                      struct.pack("<QQQQ",100000,2097152,1048576,10485760) +
+                      bytes(range(16)) + bytes(64))
+        path = self.root / "usb-wifi-journal"
+        path.write_bytes(descriptor)
+        for name in ("limine-binary/BOOTX64.EFI","kernel/srvros.elf"):
+            binary = self.root / "build" / name
+            binary.parent.mkdir(parents=True,exist_ok=True)
+            binary.write_bytes(b"fixture")
+        with tarfile.open(self.root / "build/initramfs.tar","w",format=tarfile.USTAR_FORMAT):
+            pass
+        args = {f"{chipset}_identity": True, "laptop_probe_volume": "12345678", "startup_journal": path}
+        with patch.object(boot,"ROOT",self.root), patch.object(
+                boot.subprocess,"check_output",side_effect=["test-revision\n",""]):
+            release = boot.stage(**args)
+            payload = self.stage / release
+            self.assertEqual(boot.verify(payload)["config_version"],
+                             f"ram-usb-{chipset}-v1-laptop-probe-12345678-auto-return")
+            self.assertEqual(journal.verify_initramfs(payload / "initramfs.tar"),descriptor)
+            self.assertIn(f"cmdline: srvros.storage=ram srvros.workspace-volume=12345678 "
+                          f"srvros.desktop-release={release} srvros.capture=wifi-{chipset} "
+                          "srvros.startup-journal=1 srvros.capture-failure=reboot\n",
+                          (payload / "limine.conf").read_text())
+        for invalid in (dict(startup_journal=None),dict(wifi_capture=True),dict(hold_on_failure=True)):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                boot.stage(**dict(args,**invalid))
+
     def test_early5_stage_and_profile(self):
         import struct
         import tarfile
@@ -922,6 +1182,243 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(config.replace(" srvros.wifi-channel-observe=1",""),previous)
         with self.assertRaises(ValueError):boot.stage(wifi_channel_observe=True)
 
+    def test_ehci_split_trial_stages_exact_ram_only_payload(self):
+        for name in ("limine-binary/BOOTX64.EFI", "kernel/srvros.elf"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True)
+            path.write_bytes(b"fixture")
+        with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "check_output",
+                side_effect=["test-revision\n", ""]):
+            release = boot.stage(ehci_split_trial=True)
+        payload = self.stage / release
+        self.assertEqual(boot.verify(payload, release)["config_version"], boot.EHCI_TRIAL_VERSION)
+        config = (payload / "limine.conf").read_text()
+        self.assertEqual(config, (payload / "loader/limine.conf").read_text())
+        self.assertIn(f"cmdline: srvros.storage=ram srvros.ehci=split-trial srvros.ehci-release={release}\n", config)
+        self.assertEqual((payload / "initramfs.tar").read_bytes(), bytes(1024))
+        with self.assertRaises(ValueError):
+            boot.stage(diagnostic=True, ehci_split_trial=True)
+        with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "check_output",
+                side_effect=["test-revision\n", ""]):
+            keyboard = boot.stage(ehci_keyboard_trial=True)
+        keyboard_payload = self.stage / keyboard
+        self.assertNotEqual(release, keyboard)
+        self.assertEqual(boot.verify(keyboard_payload, keyboard)["config_version"], boot.EHCI_KEYBOARD_VERSION)
+        self.assertEqual((keyboard_payload / "initramfs.tar").read_bytes(), bytes(1024))
+        self.assertIn(f"cmdline: srvros.storage=ram srvros.ehci=keyboard-trial srvros.ehci-release={keyboard}\n",
+                      (keyboard_payload / "limine.conf").read_text())
+        with self.assertRaises(ValueError):
+            boot.stage(ehci_split_trial=True, ehci_keyboard_trial=True)
+        with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "check_output",
+                side_effect=["test-revision\n", ""]):
+            trackpad = boot.stage(ehci_trackpad_trial=True)
+        trackpad_payload = self.stage / trackpad
+        self.assertNotIn(trackpad, (release, keyboard))
+        self.assertEqual(boot.verify(trackpad_payload, trackpad)["config_version"], boot.EHCI_TRACKPAD_VERSION)
+        self.assertEqual((trackpad_payload / "initramfs.tar").read_bytes(), bytes(1024))
+        self.assertIn(f"cmdline: srvros.storage=ram srvros.ehci=trackpad-trial srvros.ehci-release={trackpad}\n",
+                      (trackpad_payload / "limine.conf").read_text())
+        with self.assertRaises(ValueError):
+            boot.stage(ehci_keyboard_monitor=True, ehci_trackpad_trial=True)
+
+    def test_ehci_ethernet_probe_binds_release_and_workspace(self):
+        for name in ("limine-binary/BOOTX64.EFI", "kernel/srvros.elf"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True)
+            path.write_bytes(b"fixture")
+        with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "check_output",
+                side_effect=["test-revision\n", ""]):
+            release = boot.stage(ehci_ethernet_volume="0d9b53a0")
+        payload = self.stage / release
+        self.assertEqual(boot.verify(payload, release)["config_version"],
+                         "ram-usb-v1-macbookpro8-1-ehci-ethernet-log-0d9b53a0")
+        self.assertEqual((payload / "initramfs.tar").read_bytes(), bytes(1024))
+        self.assertIn(
+            f"cmdline: srvros.storage=ram srvros.ehci=ethernet-probe srvros.ehci-release={release} "
+            "srvros.ehci-log-volume=0d9b53a0\n", (payload / "limine.conf").read_text())
+        with self.assertRaises(ValueError):
+            boot.stage(ehci_ethernet_volume="invalid")
+        with self.assertRaises(ValueError):
+            boot.stage(ehci_ethernet_volume="0d9b53a0", ehci_split_trial=True)
+        with self.assertRaises(ValueError):
+            boot.stage(ehci_ethernet_dhcp=True)
+        with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "check_output",
+                side_effect=["test-revision\n", ""]):
+            packets = boot.stage(ehci_ethernet_volume="0d9b53a0", ehci_ethernet_dhcp=True)
+        self.assertNotEqual(packets, release)
+        self.assertEqual(boot.verify(self.stage / packets, packets)["config_version"],
+                         "ram-usb-v2-macbookpro8-1-ehci-ethernet-log-0d9b53a0")
+        self.assertIn(f"srvros.ehci=ethernet-dhcp srvros.ehci-release={packets}",
+                      (self.stage / packets / "limine.conf").read_text())
+
+    def test_ehci_sdxc_modes_have_distinct_release_profiles(self):
+        executables = tuple(f"userspace/{Path(member).name}.elf" for member in boot.EHCI_DESKTOP_FILES[:-1])
+        for name in ("limine-binary/BOOTX64.EFI", "kernel/srvros.elf", *executables):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"fixture")
+        with self.assertRaises(ValueError):
+            boot.stage(ehci_sdxc_read=True)
+        with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "check_output",
+                side_effect=["test-revision\n", ""] * 6):
+            probe = boot.stage(ehci_sdxc_volume="0d9b53a0")
+            read = boot.stage(ehci_sdxc_volume="0d9b53a0", ehci_sdxc_read=True, ehci_sdxc_run="0123456789abcdef")
+            mount = boot.stage(ehci_sdxc_volume="0d9b53a0", ehci_sdxc_mount=True)
+            write = boot.stage(ehci_sdxc_volume="0d9b53a0", ehci_sdxc_write=True)
+            desktop = boot.stage(ehci_sdxc_volume="0d9b53a0", ehci_sdxc_desktop=True)
+            automatic = boot.stage(ehci_sdxc_volume="0d9b53a0", ehci_sdxc_auto=True)
+        self.assertEqual(len({probe, read, mount, write, desktop, automatic}), 6)
+        for release, mode in ((probe, "sdxc-probe"), (read, "sdxc-read"), (mount, "sdxc-mount"),
+                              (write, "sdxc-write"), (desktop, "sdxc-desktop"), (automatic, "sdxc-auto")):
+            payload = self.stage / release
+            boot.verify(payload, release)
+            self.assertIn(f"srvros.ehci={mode} srvros.ehci-release={release} srvros.ehci-log-volume=0d9b53a0",
+                          (payload / "limine.conf").read_text())
+
+    def test_ehci_lid_probe_binds_release_and_workspace(self):
+        for name in ("limine-binary/BOOTX64.EFI", "kernel/srvros.elf"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True)
+            path.write_bytes(b"fixture")
+        with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "check_output",
+                side_effect=["test-revision\n", ""]):
+            release = boot.stage(ehci_lid_volume="0d9b53a0")
+        payload = self.stage / release
+        self.assertEqual(boot.verify(payload, release)["config_version"],
+                         boot.EHCI_LID_VERSION + "0d9b53a0")
+        self.assertEqual((payload / "initramfs.tar").read_bytes(), bytes(1024))
+        self.assertIn(
+            f"cmdline: srvros.storage=ram srvros.ehci=lid-probe srvros.ehci-release={release} "
+            "srvros.ehci-log-volume=0d9b53a0\n", (payload / "limine.conf").read_text())
+        with self.assertRaises(ValueError):
+            boot.stage(ehci_lid_volume="invalid")
+        with self.assertRaises(ValueError):
+            boot.stage(ehci_lid_volume="0d9b53a0", ehci_split_trial=True)
+        with self.assertRaises(ValueError):
+            boot.stage(ehci_lid_run="0123456789abcdef")
+        with self.assertRaises(ValueError):
+            boot.stage(ehci_lid_volume="0d9b53a0", ehci_lid_run="invalid")
+        with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "check_output",
+                side_effect=["test-revision\n", ""]):
+            repeated = boot.stage(ehci_lid_volume="0d9b53a0", ehci_lid_run="0123456789abcdef")
+        self.assertNotEqual(repeated, release)
+        self.assertEqual(boot.verify(self.stage / repeated, repeated)["config_version"],
+                         boot.EHCI_LID_VERSION + "0d9b53a0-run-0123456789abcdef")
+        with self.assertRaises(ValueError):
+            boot.stage(ehci_lid_s3=True)
+        with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "check_output",
+                side_effect=["test-revision\n", ""]):
+            preflight = boot.stage(ehci_lid_volume="0d9b53a0", ehci_lid_s3=True)
+        self.assertNotEqual(preflight, release)
+        self.assertEqual(boot.verify(self.stage / preflight, preflight)["config_version"],
+                         boot.EHCI_LID_VERSION + "0d9b53a0-s3")
+        self.assertIn(f"srvros.ehci=s3-preflight srvros.ehci-release={preflight}",
+                      (self.stage / preflight / "limine.conf").read_text())
+        with self.assertRaises(ValueError):
+            boot.stage(ehci_lid_sleep=True)
+        with self.assertRaises(ValueError):
+            boot.stage(ehci_lid_volume="0d9b53a0", ehci_lid_s3=True, ehci_lid_sleep=True)
+        with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "check_output",
+                side_effect=["test-revision\n", ""]):
+            sleep = boot.stage(ehci_lid_volume="0d9b53a0", ehci_lid_sleep=True)
+        self.assertNotIn(sleep, (release, preflight))
+        self.assertEqual(boot.verify(self.stage / sleep, sleep)["config_version"],
+                         boot.EHCI_LID_VERSION + "0d9b53a0-sleep")
+        self.assertIn(f"srvros.ehci=s3-lid-sleep srvros.ehci-release={sleep}",
+                      (self.stage / sleep / "limine.conf").read_text())
+
+    def test_ehci_bcm4331_probe_binds_release_and_workspace(self):
+        for name in ("limine-binary/BOOTX64.EFI", "kernel/srvros.elf"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True)
+            path.write_bytes(b"fixture")
+        with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "check_output",
+                side_effect=["test-revision\n", ""]):
+            release = boot.stage(ehci_bcm4331_volume="0d9b53a0")
+        payload = self.stage / release
+        self.assertEqual(boot.verify(payload, release)["config_version"],
+                         "ram-usb-v1-macbookpro8-1-ehci-wifi4331-log-0d9b53a0")
+        self.assertEqual((payload / "initramfs.tar").read_bytes(), bytes(1024))
+        self.assertIn(f"srvros.ehci=wifi4331-probe srvros.ehci-release={release} srvros.ehci-log-volume=0d9b53a0",
+                      (payload / "limine.conf").read_text())
+        with self.assertRaises(ValueError):
+            boot.stage(ehci_bcm4331_volume="0d9b53a0", ehci_ethernet_volume="0d9b53a0")
+        with self.assertRaises(ValueError):
+            boot.stage(ehci_bcm4331_firmware=True)
+        firmware = self.root / "microcode.fw"
+        firmware.write_bytes(bytes(43224))
+        with patch.object(boot, "BCM4331_UCODE_SOURCE", firmware), self.assertRaisesRegex(ValueError, "microcode differs"):
+            boot.stage(ehci_bcm4331_volume="0d9b53a0", ehci_bcm4331_firmware=True)
+        with patch.object(boot, "BCM4331_UCODE_SOURCE", firmware), patch.object(boot, "BCM4331_UCODE_SHA256", boot.digest(firmware)), \
+                patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "check_output", side_effect=["test-revision\n", ""]):
+            candidate = boot.stage(ehci_bcm4331_volume="0d9b53a0", ehci_bcm4331_firmware=True)
+            self.assertNotEqual(candidate, release)
+            self.assertIn(f"srvros.ehci=wifi4331-firmware srvros.ehci-release={candidate}",
+                          (self.stage / candidate / "limine.conf").read_text())
+            boot.verify(self.stage / candidate, candidate)
+
+    def test_bcm4331_dhcp_private_archive(self):
+        import io
+        import tarfile
+
+        from bcm4331_station_key import ARCHIVE_NAME
+        from wifi_wpa5_credentials import MAGIC
+
+        for name in ("limine-binary/BOOTX64.EFI", "kernel/srvros.elf"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True)
+            path.write_bytes(b"fixture")
+        firmware = self.root / "ucode29.fw"
+        firmware.write_bytes(bytes(43224))
+        profile = self.root / "station.bin"
+        profile.write_bytes(b"station fixture")
+        key = self.root / "station.key"
+        key.write_bytes(MAGIC + b"\x09" + b"Demers2.4".ljust(32, b"\0") + bytes(range(64)))
+        key.chmod(0o600)
+        assets = {"firmware/bcm4331-station.bin": (profile.stat().st_size, boot.digest(profile), None)}
+        with tarfile.open(self.root / "build/initramfs.tar", "w") as image:
+            item = tarfile.TarInfo("./srvros.exfat")
+            item.size = len(b"fixture")
+            image.addfile(item, io.BytesIO(b"fixture"))
+        userspace = self.root / "build/userspace"
+        userspace.mkdir()
+        for member in boot.EHCI_DESKTOP_FILES[:-1]:
+            (userspace / (Path(member).name + ".elf")).write_bytes(b"fixture")
+        with patch.object(boot, "ROOT", self.root), patch.object(boot, "BCM4331_UCODE_SOURCE", firmware), \
+                patch.object(boot, "BCM4331_UCODE_SHA256", boot.digest(firmware)), patch.object(boot, "BCM4331_STATION_ASSETS", assets), \
+                patch.object(boot.subprocess, "check_output", side_effect=["fixture-revision\n", ""] * 4):
+            release = boot.stage(ehci_bcm4331_volume="0d9b53a0", ehci_bcm4331_firmware=True,
+                                 ehci_bcm4331_profile=profile, ehci_bcm4331_station=True, ehci_bcm4331_station_key=key)
+            payload = self.stage / release
+            self.assertIn("srvros.ehci=wifi4331-dhcp", (payload / "limine.conf").read_text())
+            boot.verify(payload, release)
+            with tarfile.open(payload / "initramfs.tar") as archive:
+                self.assertEqual(archive.getmember(ARCHIVE_NAME).mode, 0o600)
+            self.assertEqual((payload / "initramfs.tar").stat().st_mode & 0o777, 0o600)
+            reconnect = boot.stage(ehci_bcm4331_volume="0d9b53a0", ehci_bcm4331_firmware=True,
+                                   ehci_bcm4331_profile=profile, ehci_bcm4331_station=True,
+                                   ehci_bcm4331_station_key=key, ehci_bcm4331_reconnect=True)
+            self.assertNotEqual(reconnect, release)
+            self.assertIn("srvros.ehci=wifi4331-reconnect", (self.stage / reconnect / "limine.conf").read_text())
+            self.assertTrue(boot.verify(self.stage / reconnect, reconnect)["config_version"].startswith(boot.EHCI_BCM4331_RECONNECT))
+            ordinary = boot.stage(pro81_wifi_desktop=True, ehci_bcm4331_profile=profile, ehci_bcm4331_station_key=key)
+            payload = self.stage / ordinary
+            self.assertEqual(boot.verify(payload, ordinary)["config_version"], boot.PRO81_WIFI_DESKTOP_VERSION)
+            self.assertIn("cmdline: srvros.storage=ram srvros.ehci=trackpad\n", (payload / "limine.conf").read_text())
+            with tarfile.open(payload / "initramfs.tar") as archive:
+                self.assertEqual(archive.extractfile("./srvros.exfat").read(), b"fixture")
+                self.assertEqual(archive.getmember(ARCHIVE_NAME).mode, 0o600)
+            self.assertEqual((payload / "initramfs.tar").stat().st_mode & 0o777, 0o600)
+            lid = boot.stage(ehci_lid_volume="0d9b53a0", ehci_lid_wifi=True,
+                             ehci_bcm4331_profile=profile, ehci_bcm4331_station_key=key)
+            payload = self.stage / lid
+            verified = boot.verify(payload, lid)["config_version"]
+            self.assertEqual(verified, boot.EHCI_LID_VERSION + "0d9b53a0-regular-wifi-settings")
+            self.assertIn("srvros.ehci=trackpad srvros.pro81-wifi-resume-check=1", (payload / "limine.conf").read_text())
+            self.assertIn("srvros.ehci=s3-regular-wifi", boot.limine_config(lid, verified.removesuffix("-settings")))
+        with self.assertRaisesRegex(ValueError, "station key requires the station trial"):
+            boot.stage(ehci_bcm4331_station_key=key)
+
     def test_wifi_channel_state_profile(self):
         v="ram-usb-wifi-fw-v75-laptop-probe-0e535900-auto-return"
         config=boot.limine_config("0123456789abcdef",v)
@@ -1017,6 +1514,16 @@ class InstallTests(unittest.TestCase):
             self.assertNotIn("srvros.wifi-",config)
         for options in (dict(mwait_deep_test=True),dict(cpu_load_capture=True,mwait_deep_test=True,mwait_wakeup_test=True),dict(cpu_load_capture=True,wifi_scan_batch=True,wifi_scan_retry=True,mwait_deep_test=True)):
             with self.assertRaises(ValueError):boot.stage(**options)
+
+    def test_netgear_station_refuses_public_esp_before_install(self):
+        self.esp.chmod(0o755)
+        release = "0123456789abcdef"
+        manifest = {"config_version": "ram-usb-rtl8822bu-v6-laptop-probe-12345678-auto-return"}
+        with patch.object(boot, "verify", return_value=manifest), patch.object(boot, "host_uuid") as host:
+            with self.assertRaisesRegex(ValueError, "Netgear WPA2 profile requires a root-only EFI mount"):
+                boot.install(release)
+            host.assert_not_called()
+        self.assertFalse(self.base.exists())
 
     def test_captured_5ghz_adapter_refuses_2ghz_install(self):
         good=self.payload('accepted');boot.install(good)
@@ -1895,6 +2402,40 @@ class InstallTests(unittest.TestCase):
         with self.assertRaises(ValueError): boot.stage(desktop_scale=2)
         with self.assertRaises(ValueError): boot.stage(desktop_scale=3,desktop_volume="37d8c5d0")
 
+    def test_retina_trial_uses_firmware_default(self):
+        version = "ram-usb-v1-retina-desktop-0e535900"
+        release = self.payload("retina", version)
+        path = self.stage / release / "manifest.json"
+        manifest = json.loads(path.read_text()); manifest["config_version"] = version
+        path.write_text(json.dumps(manifest))
+        self.assertEqual(boot.verify(path.parent)["release"], release)
+        cfg = boot.limine_config(release, version)
+        for token in ("resolution: 2880x1800", "srvros.desktop=retina-trial",
+                      "srvros.workspace-volume=0e535900", f"srvros.desktop-release={release}"):
+            self.assertIn(token, cfg)
+        self.assertNotIn("srvros.desktop-scale=", cfg)
+        self.assertNotIn("srvros.retina-screenshot=", cfg)
+        with self.assertRaises(ValueError): boot.stage(desktop_retina=True)
+        for options in ({"desktop_scale": 2}, {"desktop_battery": True}, {"repeat": 2}):
+            with self.assertRaises(ValueError):
+                boot.stage(desktop_retina=True, desktop_volume="0e535900", **options)
+
+    def test_retina_screenshot_recipe(self):
+        version = "ram-usb-v1-retina-shot-desktop-0e535900"
+        release = self.payload("retina", version)
+        path = self.stage / release / "manifest.json"
+        manifest = json.loads(path.read_text())
+        manifest["config_version"] = version
+        path.write_text(json.dumps(manifest))
+        self.assertEqual(boot.verify(path.parent)["config_version"], version)
+        cfg = boot.limine_config(release, version)
+        for token in ("resolution: 2880x1800", "srvros.desktop=retina-trial",
+                      "srvros.retina-screenshot=1", f"srvros.desktop-release={release}"):
+            self.assertIn(token, cfg)
+        with self.assertRaises(ValueError): boot.stage(desktop_retina_screenshot=True)
+        with self.assertRaises(ValueError):
+            boot.stage(desktop_retina=True, desktop_retina_screenshot=True, desktop_volume="0e535900")
+
     def test_scaled_audio_profile(self):
         cfg=boot.limine_config("0123456789abcdef","ram-usb-v31-desktop-37d8c5d0")
         for token in ("srvros.audio=hda","srvros.desktop-scale=2","srvros.laptop-services=brightness","resolution: 2880x1800"):
@@ -1902,6 +2443,21 @@ class InstallTests(unittest.TestCase):
         for token in ("srvros.aml=","srvros.smc=","srvros.usb-network="):
             self.assertNotIn(token,cfg)
         with self.assertRaises(ValueError): boot.stage(desktop_audio=True)
+
+    def test_sound_trial_recipe(self):
+        version = "ram-usb-v1-sound-desktop-0e535900"
+        release = self.payload("sound", version)
+        path = self.stage / release / "manifest.json"
+        manifest = json.loads(path.read_text()); manifest["config_version"] = version
+        path.write_text(json.dumps(manifest))
+        self.assertEqual(boot.verify(path.parent)["config_version"], version)
+        cfg = boot.limine_config(release, version)
+        for token in ("resolution: 2880x1800", "srvros.desktop=retina-trial", "srvros.sound-trial=1",
+                      "srvros.desktop-scale=2", "srvros.audio=hda", "srvros.workspace-volume=0e535900"):
+            self.assertIn(token, cfg)
+        with self.assertRaises(ValueError): boot.stage(desktop_sound_trial=True)
+        with self.assertRaises(ValueError):
+            boot.stage(desktop_sound_trial=True, desktop_retina=True, desktop_volume="0e535900")
 
     def test_scaled_brightness_profile(self):
         cfg=boot.limine_config("0123456789abcdef","ram-usb-v30-desktop-37d8c5d0")
@@ -2528,6 +3084,13 @@ class InstallTests(unittest.TestCase):
         for flag in ("srvros.aml", "srvros.audio", "srvros.laptop-services", "srvros.usb-network"):
             self.assertNotIn(flag,cfg)
         self.assertNotIn("srvros.usb-wifi",boot.limine_config("0123456789abcdef","ram-usb-v19-laptop-probe-37d8c5d0-auto-return"))
+        for filename in ("limine-binary/BOOTX64.EFI","kernel/srvros.elf","initramfs.tar"):
+            path=self.root/"build"/filename
+            path.parent.mkdir(parents=True,exist_ok=True)
+            path.write_bytes(b"fixture")
+        with patch.object(boot,"ROOT",self.root),patch.object(boot.subprocess,"check_output",side_effect=["test-revision\n",""]):
+            release=boot.stage(wifi_capture=True,laptop_probe_volume="37d8c5d0")
+        self.assertEqual(boot.verify(self.stage/release)["config_version"],version)
         with self.assertRaises(ValueError): boot.stage(wifi_capture=True)
         with self.assertRaises(ValueError): boot.stage(wifi_capture=True,hold_on_failure=True,laptop_probe_volume="37d8c5d0")
         with self.assertRaises(ValueError): boot.stage(wifi_capture=True,idle_capture=True,laptop_probe_volume="37d8c5d0")

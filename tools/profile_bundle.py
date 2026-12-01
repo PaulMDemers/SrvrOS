@@ -29,11 +29,12 @@ PREF_PATH = '.config/srvros/portable.json'
 # display, timezone and session settings are deliberately absent.
 PREF_RANGES = {'text_size': (16, 20), 'clock_flags': range(4),
                'wallpaper': range(3), 'theme_accent': range(3),
-               'glass_level': range(3), 'theme_style': range(3)}
+               'glass_level': range(3), 'theme_style': range(3),
+               'cursor_icon': range(3), 'cursor_scale': range(100, 201, 25)}
 LOCAL_RANGES = {'utc_offset_minutes': range(-720, 841, 15),
                 'pointer_speed': range(1, 6), 'pointer_acceleration': range(2),
                 'disable_while_typing': range(2), 'tap_to_click': range(2),
-                'two_finger_tap': range(2), 'display_scale': (1, 2),
+                'two_finger_tap': range(2), 'display_scale': (1, 2, 125, 150, 175),
                 'display_width': range(0, 3841), 'display_height': range(0, 2161)}
 
 
@@ -123,15 +124,18 @@ def preferences(value):
 
 
 def desktop_projection(data):
-    """Explicit v7 legacy Settings adapter; never archive the mixed device file."""
+    """Project portable fields from a v7 or v8 desktop settings file."""
     require(len(data) <= 512, 'desktop settings exceed limit')
     try:
         lines = data.decode('ascii').splitlines(keepends=True)
     except UnicodeError as error:
         raise ProfileError('invalid desktop settings') from error
-    require(lines and lines[0] == 'srvros-desktop-v7\n', 'only desktop settings v7 supported')
+    require(lines and lines[0] in ('srvros-desktop-v7\n', 'srvros-desktop-v8\n'),
+            'only desktop settings v7 and v8 supported')
     values = {}
     ranges = dict(PREF_RANGES, **LOCAL_RANGES)
+    if lines[0] == 'srvros-desktop-v7\n':
+        del ranges['cursor_icon'], ranges['cursor_scale']
     for line in lines[1:]:
         match = re.fullmatch(r'([a-z_]+)=(-?[0-9]{1,4})\n', line)
         require(match is not None, 'invalid desktop settings line')
@@ -142,7 +146,7 @@ def desktop_projection(data):
     require(set(values) == set(ranges), 'incomplete desktop settings')
     width, height = values['display_width'], values['display_height']
     require((width == height == 0) or (width >= 640 and height >= 480), 'invalid display mode')
-    return {key: values[key] for key in PREF_RANGES}
+    return {key: values[key] for key in PREF_RANGES if key in values}
 
 
 def document_path(value):

@@ -1,26 +1,23 @@
 # Roadmap
 
-Updated November 22, 2026. The goal is a pleasant native desktop on the MacBook
+Updated November 30, 2026. The goal is a pleasant native desktop on the MacBook
 Air, with a solid shell and server foundation. The [current status](status.md)
 and [machine records](machines/README.md) separate implementation from physical
 acceptance. The [device parity ledger](device-parity.md) compares the Air with
 ongoing Pro work.
 
-## Current browser work — WebCore audit, November 5, 2026
+## Current browser work
 
-The user explicitly resumed the next browser milestone after the completed
-workspace reset: dependency/configuration audit and software-backend design
-review only. The [WebCore audit](browser-webcore-audit.md) records checksum-pinned
-WPE2.54.2 findings, a proposed CPU SHM frame adapter, runtime gaps and owner review.
-Source inspection confirms a noncomposited Skia raster path; the first mandatory
-WPE target-library lookup is GLib. Current MAP_SHARED/IPC and signal/session
-qualification boundaries prevent claiming that stock WPE can run. A full target
-configure, dependency/engine build and rendered page are not accepted by this
-audit. Runtime and SrvrUI owner reviews are complete with explicit shared-memory, IPC,
-wait and frame-completion implementation gates. No shared implementation or
-production capability change is in scope.
+The [WebCore audit](browser-webcore-audit.md) records the reviewed Skia and SHM
+design. The [qualification record](browser-port.md#november-30-browser-closeout)
+covers the pinned WPE 2.54.2 diagnostic compile and link and the separately
+matched no-JIT JSC guest. The next browser acceptance target is a bundled page
+that repaints and presents in a native SrvrOS window, with the full helper
+lifecycle and frame outcome verified. Integration owns the anonymous-memory
+draft and the normal thread-context candidate. The standalone root-guest proof
+leaves installed-account admission open.
 
-The November 22 [GLib prerequisite probe](browser-glib-prereq.md) verifies
+The [GLib prerequisite probe](browser-glib-prereq.md) verifies
 native wait primitives and the iconv, PCRE2, libffi, zlib and proxy-libintl
 providers in the normal guest. Host GLib dispatches wakes and timers. Target
 GLib configures through its pinned internal `intl` fallback and the SDK's
@@ -28,9 +25,30 @@ GLib configures through its pinned internal `intl` fallback and the SDK's
 GIO's resolver object compiles and the target DNS decoder passes in the
 guest. GLib's file-utilities object compiles with the SDK's `ELOOP`
 declaration. The hostname utility object compiles with the SDK limits
-header, and the native hostname calls passed. Static GLib compilation first
-stops at `NSIG` and `SA_NOCLDSTOP` in `gmain.c`. Integrated main-context
-wait follows. Shared-memory and IPC design remains with its runtime owner.
+header, and the native hostname calls passed. The SDK's `creat()` passed
+on private exFAT and `gstdio.c` compiles. Static GLib, GObject and GModule
+archives build, and two guest runs verified the linked GLib child watch.
+All five XDG MIME objects that include `<fnmatch.h>` compile with the
+guest-verified SDK matcher. The selected individual-file polling fallback
+passed two private exFAT guest checks in a local-file-only GIO link.
+Static GIO now compiles `ginetaddress.c` with guest-verified SDK address
+helpers and numeric IPv4 lookup. Linked guests verified the IPv4 ToS and
+IPv6 traffic-class codecs.
+The linked resolver passed its IPv4 literal checks. Native Unix sequenced
+packet pairs passed guest verification. The SDK now exports `EPROTOTYPE`.
+The SDK exposes the verified Unix listener ceiling through `SOMAXCONN`.
+IPv4 UDP and TCP unicast `IP_TTL` passed guest packet verification.
+The SDK declares `IPV6_UNICAST_HOPS` for GIO. IPv6 transport remains unsupported.
+IPv4 UDP `SO_BROADCAST` passed guest packet verification.
+The SDK declares `IP_MULTICAST_LOOP` for GIO. IPv4 UDP calls for this option
+return `ENOSYS`.
+The SDK also declares `IPV6_MULTICAST_LOOP`. IPv6 sockets return `EAFNOSUPPORT`.
+The SDK declares `IP_MULTICAST_TTL` and `IPV6_MULTICAST_HOPS` for GIO.
+The SDK declares both multicast membership request layouts and join/leave options.
+The pinned GLib build now produces all four target static archives, including
+`libgio-2.0.a`. A linked GioUnix probe passed on SrvrOS with and without
+a mounted exFAT volume. The mounted guest also verified the active
+`/bin`, `/usr`, `/var` and `/home` projections backed by `/fat`.
 
 ## Final integration and workspace reset — November 4, 2026
 

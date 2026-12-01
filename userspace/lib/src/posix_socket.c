@@ -48,6 +48,7 @@ struct posix_socket {
     int so_sndbuf;
     int so_keepalive;
     int tcp_nodelay;
+    int ipv4_ttl_preference; /* Zero means the kernel default. */
     struct linger so_linger;
     uint64_t fd_flags;
     char unix_path[SRV_UNIX_PATH_MAX];
@@ -72,7 +73,8 @@ static uint64_t socket_descriptor_flags[POSIX_SOCKET_MAX];
 static uint64_t socket_generations[POSIX_SOCKET_MAX];
 static struct real_socket_options real_options[REAL_SOCKET_OPTIONS_MAX];
 static struct real_socket_options *real_option_slots[SRV_OPEN_MAX];
-const struct in6_addr in6addr_any = {0};
+const struct in6_addr in6addr_any = IN6ADDR_ANY_INIT;
+const struct in6_addr in6addr_loopback = IN6ADDR_LOOPBACK_INIT;
 
 int __posix_socket_fork_ready(void) {
     for(unsigned i=0;i<POSIX_SOCKET_MAX;i++) if(socket_slots[i]) return 0;
@@ -228,6 +230,61 @@ static int socket_error_for_fd(int fd) {
 
 int __posix_socket_pending_error(int fd) { return socket_error_for_fd(fd); }
 
+/* A missing syscall must never be represented as a successful option. */
+static int ipv4_ttl_result(long result) {
+    if (result >= 0) return (int)result;
+    errno = (result == -1 || result == -ENOSYS || result == SRV_ERR_NOTSUP) ? ENOPROTOOPT : (int)-result;
+    return -1;
+}
+
+static long ipv4_ttl_call(long op, long a, long b, long c, long d) {
+    return srv_syscall5(SYS_NET_IPV4_TTL, op, a, b, c, d);
+}
+
+static int ipv4_ttl_option(int fd, struct posix_socket *socket, int set, int *value) {
+    if (socket && socket->domain != AF_INET) { errno = ENOPROTOOPT; return -1; }
+    if (set && (*value < -1 || *value == 0 || *value > 255)) { errno = EINVAL; return -1; }
+    if (socket && socket->type == SOCK_STREAM && socket->listener_fd < 0) {
+        if (set && socket->connecting) { errno = EALREADY; return -1; }
+        uint64_t identity = __posix_event_capture_identity(fd);
+        int available = ipv4_ttl_result(ipv4_ttl_call(SRV_NET_TTL_PROBE, 0, 0, 0, 0));
+        if (available < 0) return -1;
+        if (!identity || !__posix_event_identity_current(fd, identity)) { errno = EBADF; return -1; }
+        if (socket->listener_fd >= 0 || (set && socket->connecting)) { errno = EALREADY; return -1; }
+        if (set) socket->ipv4_ttl_preference = *value == -1 ? 0 : *value;
+        else *value = socket->ipv4_ttl_preference ? socket->ipv4_ttl_preference : available;
+        return 0;
+    }
+    int native_fd = socket ? socket->listener_fd : fd;
+    long result = set ? ipv4_ttl_call(SRV_NET_TTL_SET, native_fd, *value == -1 ? 0 : *value, 0, 0)
+                      : ipv4_ttl_call(SRV_NET_TTL_GET, native_fd, 0, 0, 0);
+    int result_value = ipv4_ttl_result(result);
+    if (result_value < 0) return -1;
+    if (!set) *value = result_value;
+    return 0;
+}
+
+/* The kernel owns this option on the native UDP endpoint, including aliases. */
+static int udp_broadcast_option(int fd, struct posix_socket *socket, int set, int *value) {
+    if (!socket && fd >= POSIX_SOCKET_BASE) { errno = EBADF; return -1; }
+    if (socket && (socket->domain != AF_INET || socket->type != SOCK_DGRAM)) {
+        errno = ENOPROTOOPT;
+        return -1;
+    }
+    int native_fd = socket ? socket->listener_fd : fd;
+    if (native_fd < 0) { errno = EBADF; return -1; }
+    long result = srv_syscall5(SYS_NET_UDP_BROADCAST,
+        set ? SRV_NET_BROADCAST_SET : SRV_NET_BROADCAST_GET,
+        native_fd, set ? (*value != 0) : 0, 0, 0);
+    if (result < 0) {
+        errno = (result == -1 || result == -ENOSYS || result == SRV_ERR_NOTSUP)
+            ? ENOPROTOOPT : (int)-result;
+        return -1;
+    }
+    if (!set) *value = (int)result;
+    return 0;
+}
+
 static int real_net_fd(int fd) {
     uint32_t ip = 0;
     uint16_t port = 0;
@@ -317,9 +374,9 @@ static long socket_try_operation(int fd, uint64_t operation, void *buffer,
         int error = result == SRV_ERR_PIPE ? EPIPE : result == SRV_ERR_BADF ? EBADF :
             result == SRV_ERR_FAULT ? EFAULT : result == SRV_ERR_INVAL ? EINVAL :
             result == SRV_ERR_NOTSUP ? EOPNOTSUPP : EIO;
-        if (result == SRV_ERR_PIPE) {
+        if (result == SRV_ERR_PIPE || (operation == SRV_SOCKET_UDP_SEND && result == SRV_ERR_ACCES)) {
             (void)__posix_signal_dispatch_pending();
-            errno = EPIPE; /* A handled SIGPIPE must not replace EPIPE with EINTR. */
+            errno = result == SRV_ERR_PIPE ? EPIPE : EACCES;
         } else {
             errno = errno_from_blocking_result(result, error);
         }
@@ -360,7 +417,12 @@ static long udp_send_sys(int fd, uint32_t ip, uint16_t port, const void *buffer,
     }
     long result = srv_net_udp_sendto(fd, ip, port, buffer, length);
     if (result < 0) {
-        errno = errno_from_blocking_result(result, EIO);
+        if (result == SRV_ERR_ACCES) {
+            (void)__posix_signal_dispatch_pending();
+            errno = EACCES;
+        } else {
+            errno = errno_from_blocking_result(result, EIO);
+        }
         return -1;
     }
     return result;
@@ -685,6 +747,15 @@ int socket(int domain, int type, int protocol) {
     return -1;
 }
 
+/* Native packet identity lives on the kernel descriptor, including after dup,
+ * exec and descriptor passing.  Do not cache it in a libc descriptor slot. */
+static int native_seqpacket(int fd) {
+    int saved_errno = errno;
+    long flags = srv_fcntl(fd, SRV_F_GETFL, 0);
+    errno = saved_errno;
+    return flags >= 0 && ((uint64_t)flags & SRV_FD_SEQPACKET) != 0;
+}
+
 int socketpair(int domain, int type, int protocol, int fds[2]) {
     int flags = type & (SOCK_NONBLOCK | SOCK_CLOEXEC);
     int base_type = type & ~(SOCK_NONBLOCK | SOCK_CLOEXEC);
@@ -696,13 +767,18 @@ int socketpair(int domain, int type, int protocol, int fds[2]) {
         errno = EAFNOSUPPORT;
         return -1;
     }
-    if (base_type != SOCK_STREAM || protocol != 0) {
+    if ((base_type != SOCK_STREAM && base_type != SOCK_SEQPACKET) || protocol != 0) {
         errno = EPROTONOSUPPORT;
         return -1;
     }
     uint64_t native_flags=((flags&SOCK_NONBLOCK)?SRV_FD_NONBLOCK:0)|((flags&SOCK_CLOEXEC)?SRV_FD_CLOEXEC:0);
+    if (base_type == SOCK_SEQPACKET) native_flags |= SRV_FD_SEQPACKET;
     long result=srv_pipe_pair_flags(fds,native_flags);
-    if(result<0) { errno=result==-1?EIO:(int)-result;return -1; }
+    if(result<0) {
+        errno = base_type == SOCK_SEQPACKET && (result == SRV_ERR_INVAL || result == -ENOSYS)
+            ? EPROTONOSUPPORT : (result == -1 ? EIO : (int)-result);
+        return -1;
+    }
     return 0;
 }
 
@@ -784,8 +860,18 @@ int listen(int fd, int backlog) {
     if (socket->listener_fd >= 0) {
         return 0;
     }
-    long listener = srv_net_listen(socket->port);
+    if (socket->connecting) { errno = EALREADY; return -1; }
+    uint64_t generation = socket_generations[fd - POSIX_SOCKET_BASE];
+    uint64_t object_generation = socket_object_generations[socket - sockets];
+    socket->connecting = 1;
+    int ttl = socket->ipv4_ttl_preference;
+    long listener = ttl
+        ? ipv4_ttl_call(SRV_NET_TTL_LISTEN, socket->port, ttl, 0, 0)
+        : srv_net_listen(socket->port);
+    if (!socket_connect_completion_current(fd, generation, -1, listener, socket, object_generation)) return -1;
+    socket->connecting = 0;
     if (listener < 0) {
+        if (ttl) return ipv4_ttl_result(listener);
         errno = EADDRINUSE;
         return -1;
     }
@@ -1008,8 +1094,11 @@ int connect(int fd, const struct sockaddr *addr, socklen_t addrlen) {
     uint64_t connect_flags = socket->fd_flags & SRV_FD_NONBLOCK;
     long connection;
     socket->connecting = 1;
+    int ttl_preference = socket->ipv4_ttl_preference;
     for (;;) {
-        connection = srv_net_connect(remote_ip, port, connect_flags);
+        connection = ttl_preference
+            ? ipv4_ttl_call(SRV_NET_TTL_CONNECT, remote_ip, port, connect_flags, ttl_preference)
+            : srv_net_connect(remote_ip, port, connect_flags);
         if (!socket_connect_completion_current(fd, generation, native_fd, connection,
                 socket, object_generation)) return -1;
         int retry = (connect_flags & SRV_FD_NONBLOCK) == 0 && interrupted_restartable(connection);
@@ -1033,7 +1122,9 @@ int connect(int fd, const struct sockaddr *addr, socklen_t addrlen) {
     if (!socket_completion_current(fd, generation, native_fd, connection)) return -1;
     if (connection < 0) {
         (void)__posix_signal_dispatch_pending();
-        errno = errno_from_net_error(-connection);
+        if (ttl_preference && connection == SRV_ERR_MFILE) errno = EMFILE;
+        else if (ttl_preference && (connection == -1 || connection == -ENOSYS)) errno = ENOPROTOOPT;
+        else errno = errno_from_net_error(-connection);
         return -1;
     }
     socket->listener_fd = (int)connection;
@@ -1084,6 +1175,7 @@ int getsockname(int fd, struct sockaddr *addr, socklen_t *addrlen) {
         return fill_sockaddr(ip, port, addr, addrlen);
     }
 
+    if (native_seqpacket(fd)) return fill_sockaddr_un(0, addr, addrlen);
     if (srv_net_sockname(fd, &ip, &port) < 0) {
         errno = EBADF;
         return -1;
@@ -1117,6 +1209,7 @@ int getpeername(int fd, struct sockaddr *addr, socklen_t *addrlen) {
         return fill_sockaddr(ip, port, addr, addrlen);
     }
 
+    if (native_seqpacket(fd)) return fill_sockaddr_un(0, addr, addrlen);
     if (srv_net_peername(fd, &ip, &port) < 0) {
         errno = ENOTCONN;
         return -1;
@@ -1154,6 +1247,7 @@ int shutdown(int fd, int how) {
         }
         return 0;
     }
+    if (native_seqpacket(fd)) { errno = EOPNOTSUPP; return -1; }
     if (srv_net_shutdown(fd, how) < 0) {
         errno = EBADF;
         return -1;
@@ -1177,6 +1271,11 @@ ssize_t send(int fd, const void *buffer, size_t length, int flags) {
             return -1;
         }
         return udp_send_sys(socket->listener_fd, socket->peer_ip, socket->peer_port, buffer, length, flags);
+    }
+    if (!socket && native_seqpacket(fd)) {
+        struct iovec iov = { .iov_base = (void *)buffer, .iov_len = length };
+        struct msghdr message = { .msg_iov = &iov, .msg_iovlen = 1 };
+        return sendmsg(fd, &message, flags);
     }
     int real_fd = socket != 0 ? socket->listener_fd : fd;
     int error = 0;
@@ -1207,6 +1306,11 @@ ssize_t recv(int fd, void *buffer, size_t length, int flags) {
         uint16_t remote_port = 0;
         return udp_recvfrom_sys(fd, buffer, length, &remote_ip, &remote_port,
             (flags & MSG_DONTWAIT) != 0);
+    }
+    if (!socket && native_seqpacket(fd)) {
+        struct iovec iov = { .iov_base = buffer, .iov_len = length };
+        struct msghdr message = { .msg_iov = &iov, .msg_iovlen = 1 };
+        return recvmsg(fd, &message, flags);
     }
     int real_fd = socket != 0 ? socket->listener_fd : fd;
     int error = 0;
@@ -1448,11 +1552,13 @@ ssize_t sendmsg(int fd, const struct msghdr *message, int flags) {
         if (socket_at(rights[i])) { errno = EOPNOTSUPP; return -1; }
     }
     struct posix_socket *socket = socket_at(fd);
+    int seqpacket = !socket && native_seqpacket(fd);
     size_t payload_length = 0;
     if (message_iov_length(message, &payload_length) < 0) return -1;
     if (rights_count && !payload_length) { errno = EINVAL; return -1; }
+    if (seqpacket && message->msg_name != 0) { errno = EOPNOTSUPP; return -1; }
     if ((!socket || (socket->domain == AF_UNIX && socket->type == SOCK_STREAM)) &&
-        message->msg_name == 0 && payload_length) {
+        message->msg_name == 0 && (payload_length || seqpacket)) {
         int native_fd = socket ? socket->listener_fd : fd;
         if (socket && (socket->shutdown_write || native_fd < 0)) {
             errno = socket->shutdown_write ? EPIPE : ENOTCONN;
@@ -1477,7 +1583,7 @@ ssize_t sendmsg(int fd, const struct msghdr *message, int flags) {
             return result < 0 ? message_error(result) : result;
         }
     }
-    if (rights_count) { errno = EOPNOTSUPP; return -1; }
+    if (seqpacket || rights_count) { errno = EOPNOTSUPP; return -1; }
     if (message->msg_name != 0 || (socket != 0 && socket->type == SOCK_DGRAM)) {
         uint8_t *buffer = 0;
         size_t length = 0;
@@ -1576,6 +1682,8 @@ ssize_t recvmsg(int fd, struct msghdr *message, int flags) {
         return -1;
     }
     struct posix_socket *socket = socket_at(fd);
+    int seqpacket = !socket && native_seqpacket(fd);
+    if (seqpacket && message->msg_name != 0) { errno = EOPNOTSUPP; return -1; }
     if (!socket || (socket->domain == AF_UNIX && socket->type == SOCK_STREAM)) {
         int native_fd = socket ? socket->listener_fd : fd;
         if (native_fd < 0) { errno = ENOTCONN; return -1; }
@@ -1603,13 +1711,15 @@ ssize_t recvmsg(int fd, struct msghdr *message, int flags) {
             for (size_t i = 0; i < ancillary.count; i++) rights[i] = ancillary.fds[i];
             message_store_rights(&output, rights, ancillary.count);
             message->msg_controllen = output.msg_controllen;
-            message->msg_flags = (ancillary.flags & SRV_PIPE_MSG_CTRUNC) ? MSG_CTRUNC : 0;
+            message->msg_flags = ((ancillary.flags & SRV_PIPE_MSG_CTRUNC) ? MSG_CTRUNC : 0) |
+                                 ((ancillary.flags & SRV_PIPE_MSG_TRUNC) ? MSG_TRUNC : 0);
             int saved_errno = errno;
             (void)__posix_signal_dispatch_pending();
             errno = saved_errno;
             return result;
         }
     }
+    if (seqpacket) { errno = EOPNOTSUPP; return -1; }
     message->msg_flags = 0;
     message->msg_controllen = 0;
     if (socket != 0 && socket->type == SOCK_DGRAM) {
@@ -1680,6 +1790,18 @@ ssize_t recvmsg(int fd, struct msghdr *message, int flags) {
 
 int setsockopt(int fd, int level, int option_name, const void *option_value, socklen_t option_len) {
     struct posix_socket *socket = socket_at(fd);
+    if (level == SOL_SOCKET && option_name == SO_BROADCAST) {
+        if (!option_value || option_len < sizeof(int)) { errno = EINVAL; return -1; }
+        int value;
+        memcpy(&value, option_value, sizeof(value));
+        return udp_broadcast_option(fd, socket, 1, &value);
+    }
+    if (level == IPPROTO_IP && option_name == IP_TTL) {
+        if (!option_value || option_len < sizeof(int)) { errno = EINVAL; return -1; }
+        int value;
+        memcpy(&value, option_value, sizeof(value));
+        return ipv4_ttl_option(fd, socket, 1, &value);
+    }
     int is_real_net = socket == 0 && real_net_fd(fd);
     struct real_socket_options *real = is_real_net ? real_options_for_fd(fd, 1) : 0;
     if ((socket == 0 && !is_real_net) || option_value == 0) {
@@ -1775,6 +1897,29 @@ int setsockopt(int fd, int level, int option_name, const void *option_value, soc
 
 int getsockopt(int fd, int level, int option_name, void *option_value, socklen_t *option_len) {
     struct posix_socket *socket = socket_at(fd);
+    if (level == SOL_SOCKET && option_name == SO_BROADCAST) {
+        if (!option_value || !option_len || *option_len < sizeof(int)) { errno = EINVAL; return -1; }
+        int value;
+        if (udp_broadcast_option(fd, socket, 0, &value) < 0) return -1;
+        memcpy(option_value, &value, sizeof(value));
+        *option_len = sizeof(value);
+        return 0;
+    }
+    if (level == IPPROTO_IP && option_name == IP_TTL) {
+        if (!option_value || !option_len || *option_len < sizeof(int)) { errno = EINVAL; return -1; }
+        int value;
+        if (ipv4_ttl_option(fd, socket, 0, &value) < 0) return -1;
+        memcpy(option_value, &value, sizeof(value));
+        *option_len = sizeof(value);
+        return 0;
+    }
+    if (!socket && level == SOL_SOCKET && (option_name == SO_TYPE || option_name == SO_ERROR) &&
+        native_seqpacket(fd)) {
+        if (!option_value || !option_len || *option_len < sizeof(int)) { errno = EINVAL; return -1; }
+        *(int *)option_value = option_name == SO_TYPE ? SOCK_SEQPACKET : 0;
+        *option_len = sizeof(int);
+        return 0;
+    }
     int is_real_net = socket == 0 && real_net_fd(fd);
     struct real_socket_options *real = is_real_net ? real_options_for_fd(fd, 1) : 0;
     if ((socket == 0 && !is_real_net) ||
@@ -1896,6 +2041,87 @@ uint32_t htonl(uint32_t value) {
 
 uint32_t ntohl(uint32_t value) {
     return htonl(value);
+}
+
+static int parse_legacy_ipv4_part(const char **text, uint32_t *part) {
+    const char *p = *text;
+    uint32_t base = 10;
+    if (*p == '0') {
+        base = 8;
+        if (p[1] == 'x' || p[1] == 'X') {
+            base = 16;
+            p += 2;
+        }
+    }
+
+    const char *digits = p;
+    uint32_t value = 0;
+    for (;; ++p) {
+        uint32_t digit;
+        if (*p >= '0' && *p <= '9') {
+            digit = (uint32_t)(*p - '0');
+        } else if (*p >= 'a' && *p <= 'f') {
+            digit = (uint32_t)(*p - 'a' + 10);
+        } else if (*p >= 'A' && *p <= 'F') {
+            digit = (uint32_t)(*p - 'A' + 10);
+        } else {
+            break;
+        }
+        if (digit >= base || value > (UINT32_MAX - digit) / base) {
+            return 0;
+        }
+        value = value * base + digit;
+    }
+    if (p == digits) {
+        return 0;
+    }
+    *text = p;
+    *part = value;
+    return 1;
+}
+
+int inet_aton(const char *src, struct in_addr *dst) {
+    if (src == 0) {
+        return 0;
+    }
+
+    const char *p = src;
+    uint32_t prefix = 0;
+    unsigned prefix_parts = 0;
+    uint32_t last;
+    for (;;) {
+        if (!parse_legacy_ipv4_part(&p, &last)) {
+            return 0;
+        }
+        if (*p != '.') {
+            break;
+        }
+        if (prefix_parts == 3 || last > 255) {
+            return 0;
+        }
+        prefix = (prefix << 8) | last;
+        ++prefix_parts;
+        ++p;
+    }
+
+    while (*p == ' ' || (*p >= '\t' && *p <= '\r')) {
+        ++p;
+    }
+    if (*p != '\0') {
+        return 0;
+    }
+
+    if (prefix_parts != 0) {
+        unsigned last_bits = (4 - prefix_parts) * 8;
+        if (last >= (UINT32_C(1) << last_bits)) {
+            return 0;
+        }
+        last |= prefix << last_bits;
+    }
+    if (dst != 0) {
+        dst->s_addr = srv_ip_to_sockaddr(last);
+    }
+    return 1;
 }
 
 static int parse_decimal_octet(const char **text, uint32_t *octet) {
@@ -2383,9 +2609,16 @@ int getaddrinfo(const char *node,
         return EAI_SERVICE;
     }
     *res = 0;
-    if (node == 0 || node[0] == '\0') {
+    int numeric_only = hints != 0 && (hints->ai_flags & AI_NUMERICHOST);
+    /* This resolver constructs only sockaddr_in results. A numeric caller
+     * requesting another family must not get an IPv4 result or trigger DNS. */
+    if (numeric_only && hints->ai_family != AF_UNSPEC && hints->ai_family != AF_INET) {
+        return EAI_FAMILY;
+    }
+    if (node == 0 || (!numeric_only && node[0] == '\0')) {
         address.s_addr = 0;
     } else if (inet_pton(AF_INET, node, &address) != 1) {
+        if (numeric_only) return EAI_NONAME;
         uint32_t resolved = 0;
         if (resolve_dns_udp(node, &resolved) == 0) {
             address.s_addr = resolved;
@@ -2436,6 +2669,8 @@ const char *gai_strerror(int errcode) {
         return "temporary resolver failure";
     case EAI_NONAME:
         return "name not found";
+    case EAI_FAMILY:
+        return "address family not supported";
     case EAI_MEMORY:
         return "out of memory";
     case EAI_SERVICE:

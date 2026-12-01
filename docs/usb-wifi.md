@@ -10,8 +10,14 @@ observations, not accepted2.4GHz RF support. The pending v1072.4GHz diagnostic w
 withdrawn before installation. New installation and runtime gates refuse that
 captured2.4GHz RF recipe. Historical rendering remains for offline regression.
 
-Native evidence accepts the bounded empty-cache desktop,input,unplug retirement
-and automatic return. Latest v121 `285dad07e7a14417`/`128c25b0` accepts15719
+The [MacBookPro11,2 integrated regression](machines/macbookpro11-2.md#integrated-three-adapter-regression)
+tracks the latest Edimax, RTL8188CUS and Netgear A6150 hardware results.
+USB Wi-Fi uses explicit trial profiles on that machine. The
+[desktop Wi-Fi lifecycle](wifi-connection-lifecycle.md) describes provider
+ownership and cleanup.
+
+Native evidence accepts the bounded empty-cache desktop, input, unplug retirement
+and automatic return. The v121 calibration checkpoint `285dad07e7a14417`/`128c25b0` accepts 15,719
 operations: full selected-channel parent plus101 fresh-field/IBI/calibration/
 MAC operations, five exact firmware replies and eight retained receive transfers
 with seven decoded beacon/probe-response observations on the fixed161/20MHz

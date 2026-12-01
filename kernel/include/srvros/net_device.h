@@ -49,6 +49,8 @@ const uint8_t *net_device_mac(void);
  * Invokes no provider callbacks,grants no reference or hardware authority and
  * returns false for unselected,unknown or retiring registrations. */
 bool net_device_selected_is(const struct net_device_ops *identity);
+/* Caller keeps interrupts masked while quiescing the sole provider. */
+bool net_device_sole_selected_idle(const struct net_device_ops *identity);
 bool net_device_send(const uint8_t *frame,uint16_t length);
 uint64_t net_device_poll(uint64_t budget,bool verbose);
 bool net_device_link(struct net_device_link *out);

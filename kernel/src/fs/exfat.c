@@ -4,9 +4,11 @@
 #include <srvros/exfat.h>
 #include <srvros/sync_timing.h>
 #include <srvros/exfat_stream.h>
+#include <srvros/mount_snapshot.h>
 #include <srvros/syscall_numbers.h>
 #include <srvros/heap.h>
 #include <srvros/vfs.h>
+#include <srvros/vfs_namespace.h>
 #include <srvros/scheduler.h>
 #include <srvros/process.h>
 #include <srvros/timer.h>
@@ -190,6 +192,7 @@ struct exfat_mount {
     bool used;
     bool ready;
     bool credential_mount;
+    bool boot_image;
     uint64_t block_claim;
     struct exfat_volume volume;
     struct exfat_file_slot *file_blocks[EXFAT_MAX_FILES/EXFAT_NODE_BLOCK];
@@ -856,11 +859,12 @@ static bool register_file(struct exfat_mount *mount,
         .no_fat_chain = (stream->flags & 0x02) != 0,
     };
 
-    if (!vfs_register_file_with_release(path_slot(mount, index),
-            file_slot(mount, index)->size,
-            file_slot(mount, index),
-            exfat_read_all,
-            exfat_release_data)) {
+    struct exfat_file *file = file_slot(mount, index);
+    const char *path = path_slot(mount, index);
+    bool registered = mount->boot_image
+        ? vfs_register_boot_file(path, file->size, file, exfat_read_all, exfat_release_data)
+        : vfs_register_file_with_release(path, file->size, file, exfat_read_all, exfat_release_data);
+    if (!registered) {
         path_slot(mount,index)[0]=0;
         return false;
     }
@@ -901,7 +905,10 @@ static bool register_directory(struct exfat_mount *mount,
     dir_slot(mount, index)->no_fat_chain = no_fat_chain;
     dir_slot(mount, index)->file_entry_offset = file_entry_offset;
     dir_slot(mount, index)->secondary_count = secondary_count;
-    if(!vfs_register_directory(dir_slot(mount,index)->path)) {
+    const char *registered_path = dir_slot(mount, index)->path;
+    bool registered = mount->boot_image ? vfs_register_boot_directory(registered_path)
+                                        : vfs_register_directory(registered_path);
+    if (!registered) {
         dir_slot(mount,index)->path[0]=0;return false;
     }
     if(index==mount->dir_count) mount->dir_count++;
@@ -910,24 +917,27 @@ static bool register_directory(struct exfat_mount *mount,
 
 /* This driver can mutate only the basic stream + ASCII name entry set.
  * Refuse extensions rather than silently discard their metadata on rename. */
-static bool valid_import_entry_set(const uint8_t *entry, uint64_t available) {
+static const char *import_entry_error(const uint8_t *entry, uint64_t available) {
     uint64_t count = (uint64_t)entry[1] + 1;
-    if (count < 3 || count > EXFAT_MAX_FILE_ENTRIES ||
-        count * EXFAT_ENTRY_SIZE > available ||
-        read_u16(entry + 2) != entry_set_checksum(entry, count)) return false;
+    if (count < 3 || count > EXFAT_MAX_FILE_ENTRIES || count * EXFAT_ENTRY_SIZE > available)
+        return "file entry set size";
+    if (read_u16(entry + 2) != entry_set_checksum(entry, count)) return "file entry set checksum";
     const struct exfat_stream_entry *stream = (const void *)(entry + EXFAT_ENTRY_SIZE);
     uint64_t names = ((uint64_t)stream->name_length + 14) / 15;
-    if (stream->entry_type != EXFAT_ENTRY_STREAM || !stream->name_length ||
-        count != 2 + names || !(stream->flags & 1) ||
-        (!stream->data_length && (stream->first_cluster || (stream->flags & 2)))) return false;
+    if (stream->entry_type != EXFAT_ENTRY_STREAM || !stream->name_length || !(stream->flags & 1))
+        return "file stream header";
+    if (count != 2 + names) return "unsupported file entry set layout";
+    if (!stream->data_length && (stream->first_cluster || (stream->flags & 2)))
+        return "empty stream allocation";
     uint16_t hash = 0;
     for (uint64_t i = 0; i < names; i++) {
         const uint8_t *name = entry + (2 + i) * EXFAT_ENTRY_SIZE;
-        if (name[0] != EXFAT_ENTRY_NAME || (name[1] & 3)) return false;
+        if (name[0] != EXFAT_ENTRY_NAME || (name[1] & 3)) return "file name entry layout";
         for (uint64_t j = 0; j < 15 && i * 15 + j < stream->name_length; j++) {
             uint16_t c = read_u16(name + 2 + j * 2);
             if (c < 0x20 || c >= 0x7f || c == '"' || c == '*' || c == '/' ||
-                c == ':' || c == '<' || c == '>' || c == '?' || c == '\\' || c == '|') return false;
+                c == ':' || c == '<' || c == '>' || c == '?' || c == '\\' || c == '|')
+                return "unsupported file name character";
             uint16_t upper = c >= 'a' && c <= 'z' ? c - ('a' - 'A') : c;
             hash = (uint16_t)(((hash >> 1) | ((hash & 1u) << 15)) + upper);
             hash = (uint16_t)((hash >> 1) | ((hash & 1u) << 15));
@@ -935,8 +945,16 @@ static bool valid_import_entry_set(const uint8_t *entry, uint64_t available) {
     }
     if (read_u16(entry + 2 * EXFAT_ENTRY_SIZE + 2) == '.' &&
         (stream->name_length == 1 || (stream->name_length == 2 &&
-         read_u16(entry + 2 * EXFAT_ENTRY_SIZE + 4) == '.'))) return false;
-    return hash == stream->name_hash;
+         read_u16(entry + 2 * EXFAT_ENTRY_SIZE + 4) == '.'))) return "reserved file name";
+    return hash == stream->name_hash ? NULL : "file name hash";
+}
+
+static void directory_scan_error(const char *reason, uint64_t depth, uint32_t cluster, uint64_t entry_offset) {
+    console_write("exfat: directory scan failed during ");
+    console_write(reason);
+    console_write("\n");
+    console_printf("exfat: directory depth=%u cluster=%u entry_offset=%u\n",
+        depth, (uint64_t)cluster, entry_offset);
 }
 
 static bool scan_directory(const char *path,
@@ -946,6 +964,7 @@ static bool scan_directory(const char *path,
     uint64_t data_length,
     uint64_t depth) {
     if (depth > 8) {
+        directory_scan_error("depth check", depth, first_cluster, 0);
         return false;
     }
 
@@ -957,17 +976,22 @@ static bool scan_directory(const char *path,
     uint32_t chain_anchor = first_cluster;
     uint64_t chain_power = 1, chain_distance = 0;
     bool ok = true;
+    const char *failure = NULL;
+    uint64_t entry_offset = 0;
     uint8_t *cluster_buffer = kmalloc(volume->cluster_size);
 
     if (cluster_buffer == NULL) {
+        directory_scan_error("cluster buffer allocation", depth, cluster, 0);
         return false;
     }
 
     while (cluster >= 2 && cluster < EXFAT_FAT_CHAIN_END && visited++ < volume->cluster_count) {
+        entry_offset = 0;
         uint64_t offset;
         if (!cluster_offset(volume, cluster, &offset)) {
             ok = false;
-            break;
+            failure = "cluster bounds check";
+            goto out;
         }
 
         uint64_t cluster_limit = volume->cluster_size;
@@ -977,17 +1001,20 @@ static bool scan_directory(const char *path,
 
         if (!volume_read(volume, offset, cluster_buffer, cluster_limit)) {
             ok = false;
-            break;
+            failure = "directory cluster read";
+            goto out;
         }
 
-        for (uint64_t entry_offset = 0; entry_offset + EXFAT_ENTRY_SIZE <= cluster_limit; entry_offset += EXFAT_ENTRY_SIZE) {
+        for (; entry_offset + EXFAT_ENTRY_SIZE <= cluster_limit; entry_offset += EXFAT_ENTRY_SIZE) {
             const uint8_t *entry = cluster_buffer + entry_offset;
             if (entry[0] == EXFAT_ENTRY_END) {
                 goto out;
             }
 
             if (entry[0] == EXFAT_ENTRY_BITMAP) {
-                if (depth || volume->bitmap_seen || (entry[1] & 1)) { ok=false;goto out; }
+                if (depth || volume->bitmap_seen || (entry[1] & 1)) {
+                    ok = false; failure = "allocation bitmap entry"; goto out;
+                }
                 volume->bitmap_seen = true;
                 volume->allocation_bitmap_cluster = read_u32(entry + 20);
                 volume->allocation_bitmap_size = read_u64(entry + 24);
@@ -995,7 +1022,7 @@ static bool scan_directory(const char *path,
             }
 
             if (entry[0] == EXFAT_ENTRY_UPCASE) {
-                if (depth || volume->upcase_seen) { ok=false;goto out; }
+                if (depth || volume->upcase_seen) { ok = false; failure = "up-case table entry"; goto out; }
                 volume->upcase_seen = true;
                 volume->upcase_table_checksum = read_u32(entry + 4);
                 volume->upcase_table_cluster = read_u32(entry + 20);
@@ -1007,12 +1034,13 @@ static bool scan_directory(const char *path,
                 /* Unknown active critical entries may own storage or alter
                  * interpretation. Only benign extensions can be skipped. */
                 if ((entry[0] & 0x80) && !(entry[0] & 0x20) &&
-                    (entry[0] != 0x83 || depth)) { ok=false;goto out; }
+                    (entry[0] != 0x83 || depth)) { ok = false; failure = "unsupported critical entry"; goto out; }
                 continue;
             }
 
             const struct exfat_file_entry *file_entry = (const struct exfat_file_entry *)entry;
-            if (!valid_import_entry_set(entry, cluster_limit - entry_offset)) {
+            failure = import_entry_error(entry, cluster_limit - entry_offset);
+            if (failure) {
                 ok = false;
                 goto out;
             }
@@ -1032,20 +1060,22 @@ static bool scan_directory(const char *path,
                         stream->first_cluster >= volume->cluster_count + 2 ||
                         ((stream->flags & 2) && clusters_for_size(volume, stream->data_length) >
                             (uint64_t)volume->cluster_count + 2 - stream->first_cluster)))) {
-                    ok = false; goto out;
+                    ok = false; failure = "stream geometry"; goto out;
                 }
                 uint64_t absolute_file_entry_offset = offset + entry_offset;
                 uint64_t absolute_stream_entry_offset = (const uint8_t *)stream - cluster_buffer + offset;
                 if ((file_entry->file_attributes & EXFAT_ATTR_DIRECTORY) != 0) {
                     char child_path[EXFAT_MAX_PATH];
-                    if(!build_child_path(child_path, sizeof(child_path), path, stream, names, name_entry_count)) { ok=false;goto out; }
+                    if (!build_child_path(child_path, sizeof(child_path), path, stream, names, name_entry_count)) {
+                        ok = false; failure = "directory path"; goto out;
+                    }
                     if (!register_directory(mount,
                         child_path,
                         stream->first_cluster,
                         (stream->flags & 0x02) != 0,
                         stream->data_length,
                         absolute_file_entry_offset,
-                        file_entry->secondary_count)) { ok = false; goto out; }
+                        file_entry->secondary_count)) { ok = false; failure = "directory registration"; goto out; }
                     if (!scan_directory(child_path,
                             mount,
                             stream->first_cluster,
@@ -1063,7 +1093,7 @@ static bool scan_directory(const char *path,
                         names,
                         name_entry_count,
                         absolute_file_entry_offset,
-                        absolute_stream_entry_offset)) { ok = false; goto out; }
+                        absolute_stream_entry_offset)) { ok = false; failure = "file registration"; goto out; }
                 }
             }
 
@@ -1078,13 +1108,14 @@ static bool scan_directory(const char *path,
         if (no_fat_chain) {
             cluster++;
         } else {
-            if (!next_cluster(volume, cluster, &cluster)) { ok = false; goto out; }
+            if (!next_cluster(volume, cluster, &cluster)) { ok = false; failure = "directory FAT read"; goto out; }
             if (cluster >= EXFAT_FAT_CHAIN_END) {
                 ok = data_length == 0; /* Otherwise the declared directory was short. */
+                if (!ok) failure = "short directory chain";
                 goto out;
             }
             if (cluster < 2 || cluster >= volume->cluster_count + 2 ||
-                cluster == chain_anchor) { ok = false; goto out; }
+                cluster == chain_anchor) { ok = false; failure = "invalid directory chain"; goto out; }
             if (++chain_distance == chain_power) {
                 chain_anchor = cluster;
                 chain_power *= 2;
@@ -1093,8 +1124,10 @@ static bool scan_directory(const char *path,
         }
     }
     ok = false; /* Invalid start or exhausted traversal budget is not an EOF. */
+    failure = "directory traversal bounds";
 
 out:
+    if (failure) directory_scan_error(failure, depth, cluster, entry_offset);
     kfree(cluster_buffer);
     return ok;
 }
@@ -1145,10 +1178,25 @@ static bool validate_system_stream(struct exfat_volume *volume, uint32_t cluster
 }
 
 static bool validate_system_streams(struct exfat_volume *volume) {
-    return volume->bitmap_seen && volume->upcase_seen &&
-        volume->allocation_bitmap_size == ((uint64_t)volume->cluster_count+7)/8 &&
-        validate_system_stream(volume,volume->allocation_bitmap_cluster,volume->allocation_bitmap_size,false) &&
-        validate_system_stream(volume,volume->upcase_table_cluster,volume->upcase_table_size,true);
+    if (!volume->bitmap_seen || !volume->upcase_seen) {
+        console_write("exfat: missing allocation bitmap or up-case table entry\n");
+        return false;
+    }
+    /* exFAT 7.1.5 reserves the bits beyond ClusterCount. Validate the
+     * declared stream and use only the bits corresponding to real clusters. */
+    if (volume->allocation_bitmap_size < ((uint64_t)volume->cluster_count + 7) / 8) {
+        console_write("exfat: allocation bitmap is shorter than the cluster count requires\n");
+        return false;
+    }
+    if (!validate_system_stream(volume, volume->allocation_bitmap_cluster, volume->allocation_bitmap_size, false)) {
+        console_write("exfat: allocation bitmap FAT chain failed validation\n");
+        return false;
+    }
+    if (!validate_system_stream(volume, volume->upcase_table_cluster, volume->upcase_table_size, true)) {
+        console_write("exfat: up-case table contents or FAT chain failed validation\n");
+        return false;
+    }
+    return true;
 }
 
 static bool scan_root_directory(struct exfat_mount *mount) {
@@ -1160,9 +1208,13 @@ static bool scan_root_directory(struct exfat_mount *mount) {
         root_path[root_length] = '\0';
     }
 
-    if (!register_directory(mount, root_path, mount->volume.root_directory_cluster, false, 0, 0, 0)) return false;
-    return scan_directory(root_path, mount, mount->volume.root_directory_cluster, false, 0, 0) &&
-        validate_system_streams(&mount->volume);
+    uint32_t root = mount->volume.root_directory_cluster;
+    if (!register_directory(mount, root_path, root, false, 0, 0, 0)) {
+        directory_scan_error("root registration", 0, root, 0);
+        return false;
+    }
+    if (!scan_directory(root_path, mount, root, false, 0, 0)) return false;
+    return validate_system_streams(&mount->volume);
 }
 
 static void remember_mountpoint(struct exfat_mount *mount, const char *mountpoint) {
@@ -3669,7 +3721,7 @@ static bool check_mount(struct exfat_mount *mount, struct exfat_check_result *re
         seen_bytes,
         "/allocation-bitmap",
         volume->allocation_bitmap_cluster,
-        bitmap_bytes);
+        volume->allocation_bitmap_size);
     check_system_cluster_range(result,
         mount,
         bitmap,
@@ -3791,17 +3843,70 @@ void exfat_check_print(const char *mountpoint) {
         ok ? "ok" : "failed");
 }
 
+static bool mount_is_writable(const struct exfat_mount *mount) {
+    struct block_device *device = mount->volume.device;
+    struct block_device *parent = block_parent(device);
+    return device && !mount->volume.write_blocked && block_device_online(device) &&
+           device->write && parent && parent->flush;
+}
+
 bool exfat_is_writable(const char *mountpoint) {
     if (!mountpoint) return false;
     for (uint64_t i = 0; i < EXFAT_MAX_VOLUMES; i++) {
         struct exfat_mount *mount = &mounts[i];
         if (mount->used && streq(mount->mountpoint, mountpoint)) {
-            struct block_device *parent = block_parent(mount->volume.device);
-            return !mount->volume.write_blocked && block_device_online(mount->volume.device) &&
-                mount->volume.device->write && parent && parent->flush;
+            return mount_is_writable(mount);
         }
     }
     return false;
+}
+
+static bool append_mount_snapshot_entry(struct srv_mount_snapshot *snapshot, const char *path,
+    const char *root, const struct exfat_mount *mount, uint32_t flags) {
+    if (snapshot->count >= SRV_MOUNT_SNAPSHOT_MAX) return false;
+    struct srv_mount_entry *entry = &snapshot->entries[snapshot->count];
+    const char *source = "srvros-vfs";
+    entry->filesystem = SRV_MOUNT_VFS;
+    if (mount) {
+        entry->filesystem = SRV_MOUNT_EXFAT;
+        source = mount->volume.device ? mount->volume.device->name : "srvros-image";
+        if (!mount_is_writable(mount)) flags |= SRV_MOUNT_READONLY;
+    }
+    entry->flags = flags;
+    if (!append_path_piece(entry->mount_path, sizeof(entry->mount_path), path) ||
+        !append_path_piece(entry->root_path, sizeof(entry->root_path), root) ||
+        !append_path_piece(entry->source, sizeof(entry->source), source)) return false;
+    snapshot->count++;
+    return true;
+}
+
+int64_t exfat_mount_snapshot(struct srv_mount_snapshot *snapshot, uint64_t uid, uint64_t gid) {
+    struct fs_scope scope;
+    if (!fs_enter(&scope)) return SRV_ERR_AGAIN;
+
+    int64_t result = SRV_ERR_OVERFLOW;
+    if (!append_mount_snapshot_entry(snapshot, "/", "/", NULL, 0)) goto done;
+    for (unsigned i = 0; i < EXFAT_MAX_VOLUMES; i++) {
+        struct exfat_mount *mount = &mounts[i];
+        if (!mount->used || !mount->ready || vfs_check_access(mount->mountpoint, uid, gid, 5u) < 0) continue;
+        if (!append_mount_snapshot_entry(snapshot, mount->mountpoint, "/", mount, 0)) goto done;
+    }
+    for (unsigned i = 0; ; i++) {
+        char path[SRV_PATH_MAX];
+        const struct vfs_node *node;
+        int status = vfs_namespace_system_root(i, path, sizeof(path), &node);
+        if (status < 0) goto done;
+        if (!status) break;
+        const struct exfat_mount *mount = find_mount_for_path(node->path);
+        if (!mount || !mount->ready || vfs_check_access(node->path, uid, gid, 5u) < 0) continue;
+        const char *root = node->path + ascii_length(mount->mountpoint);
+        if (!append_mount_snapshot_entry(snapshot, path, *root ? root : "/", mount,
+                                         SRV_MOUNT_PROJECTION)) goto done;
+    }
+    result = 0;
+done:
+    fs_leave(&scope);
+    return result;
 }
 
 static bool unmount_impl(const char *mountpoint) {
@@ -4420,7 +4525,7 @@ static bool host_inspection_readonly;
 #endif
 
 static bool mount_block_device(const char *mountpoint, struct block_device *device,
-    uint64_t claim, enum exfat_admission admission) {
+    uint64_t claim, enum exfat_admission admission, bool boot_image) {
     bool clean = admission != EXFAT_ADMIT_LEGACY;
     uint64_t size = block_device_size(device);
     if (!valid_mountpoint(mountpoint) || device == NULL || size < sizeof(struct exfat_boot_sector)) {
@@ -4449,6 +4554,7 @@ static bool mount_block_device(const char *mountpoint, struct block_device *devi
     mount->volume = volume;
     mount->volume.device = device;
     mount->block_claim = claim;
+    mount->boot_image = boot_image;
     remember_mountpoint(mount, mountpoint);
 
     if (!scan_root_directory(mount)) {
@@ -4457,9 +4563,8 @@ static bool mount_block_device(const char *mountpoint, struct block_device *devi
         clear_mount(mount);
         return false;
     }
-    uint64_t bitmap_needed = ((uint64_t)mount->volume.cluster_count + 7) / 8;
-    if (mount->volume.allocation_bitmap_size != bitmap_needed ||
-        bitmap_needed > mount->volume.cluster_size) mount->volume.write_blocked = true;
+    if (mount->volume.allocation_bitmap_size > mount->volume.cluster_size)
+        mount->volume.write_blocked = true;
     /* Before sidecar recovery or any user mutation, establish allocation
      * ownership. Unsupported or inconsistent media remains available read-only. */
     if (!mount->volume.write_blocked) {
@@ -4499,22 +4604,27 @@ bool exfat_mount_image(const char *mountpoint,const uint8_t *image,uint64_t size
     bool ok=mount_image_impl(mountpoint,image,size);fs_leave(&scope);return ok;
 }
 static bool mount_claimed_device(const char *mountpoint, struct block_device *device,
-    enum exfat_admission admission) {
+    enum exfat_admission admission, bool boot_image) {
     struct fs_scope scope;if(!fs_enter(&scope))return false;
     uint64_t claim=block_claim_mount(device);
-    bool ok=claim && mount_block_device(mountpoint,device,claim,admission);
+    bool ok=claim && mount_block_device(mountpoint,device,claim,admission,boot_image);
     if(claim && !ok)(void)block_claim_release(claim);
     fs_leave(&scope);return ok;
 }
 bool exfat_mount_block_device(const char *mountpoint, struct block_device *device) {
-    return mount_claimed_device(mountpoint, device, EXFAT_ADMIT_LEGACY);
+    return mount_claimed_device(mountpoint, device, EXFAT_ADMIT_LEGACY, false);
+}
+
+bool exfat_mount_boot_image(const char *mountpoint, struct block_device *device) {
+    return device && !device->write &&
+        mount_claimed_device(mountpoint, device, EXFAT_ADMIT_LEGACY, true);
 }
 bool exfat_mount_block_device_clean(const char *mountpoint, struct block_device *device) {
-    return mount_claimed_device(mountpoint, device, EXFAT_ADMIT_CLEAN);
+    return mount_claimed_device(mountpoint, device, EXFAT_ADMIT_CLEAN, false);
 }
 
 bool exfat_mount_block_device_auth(const char *mountpoint, struct block_device *device) {
-    return mount_claimed_device(mountpoint, device, EXFAT_ADMIT_AUTH);
+    return mount_claimed_device(mountpoint, device, EXFAT_ADMIT_AUTH, false);
 }
 
 #ifdef SRVROS_EXFAT_HOST_TEST

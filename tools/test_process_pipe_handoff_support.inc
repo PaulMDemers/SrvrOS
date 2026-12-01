@@ -197,6 +197,13 @@ uint64_t vfs_count(void) { return 0; }
 const struct vfs_node *vfs_node_at(uint64_t i) { (void)i;return NULL; }
 void vfs_set_retire_callback(vfs_retire_fn callback) { (void)callback; }
 const struct vfs_node *vfs_lookup(const char *path) { return !strcmp(path,"/") || !strcmp(path,"/fat") || !strcmp(path,"/fat/bin") ? &directory : &executable; }
+int64_t vfs_check_access(const char *path,uint64_t uid,uint64_t gid,unsigned access) {
+    (void)path;
+    (void)gid;
+    (void)access;
+    assert(!uid);
+    return 0;
+}
 bool vfs_read_all(const struct vfs_node *node,const uint8_t **data,uint64_t *size) { assert(node==&executable && !handoff_live);elf_reads++;*data=image;*size=sizeof(image);return true; }
 void vfs_release_data(const struct vfs_node *node,const uint8_t *data) { assert(node==&executable && data==image);elf_releases++; }
 void scheduler_set_user_context(void *p,uint64_t cr3,uint64_t tss,uint64_t generation) {

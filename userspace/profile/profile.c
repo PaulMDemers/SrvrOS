@@ -1,3 +1,4 @@
+#include <srvros/desktop_preferences.h>
 /* Portable profiles operate on offline, provisioner-controlled homes. Binding
  * numbers are metadata, never credentials. Recovery resumes a journal-owned new
  * home and never recursively removes data. Guest exFAT flushes are checked, but
@@ -68,7 +69,25 @@ static const char *str(cJSON *v){require(cJSON_IsString(v)&&v->valuestring,"expe
 static unsigned number(cJSON *j,unsigned max){require(cJSON_IsNumber(j)&&j->valuedouble>=0&&j->valuedouble<=max,"integer outside range");unsigned n=(unsigned)j->valuedouble;require(j->valuedouble==n,"expected integer");return n;}
 static void fields(cJSON *j,const char *const *keys,unsigned count){require(cJSON_IsObject(j)&&cJSON_GetArraySize(j)==(int)count,"unexpected JSON fields");for(unsigned i=0;i<count;i++)get(j,keys[i]);}
 static void identity(cJSON *j){const char *keys[]={"id","display_name"};fields(j,keys,2);require(srv_profile_session_id_valid(str(get(j,"id"))),"invalid UUIDv4");const char *s=str(get(j,"display_name"));size_t n=strlen(s);require(n&&n<=64&&s[0]!=' '&&s[n-1]!=' ',"invalid display name");for(size_t i=0;i<n;i++)require(s[i]>=32&&s[i]<=126&&s[i]!='/'&&s[i]!='\\',"invalid display name");}
-static void preferences(cJSON *j){require(cJSON_IsObject(j),"preferences must be object");for(cJSON *v=j->child;v;v=v->next){unsigned max=2;if(!strcmp(v->string,"text_size")){unsigned n=number(v,20);require(n==16||n==20,"invalid text size");continue;}if(!strcmp(v->string,"clock_flags"))max=3;else require(!strcmp(v->string,"wallpaper")||!strcmp(v->string,"theme_accent")||!strcmp(v->string,"glass_level")||!strcmp(v->string,"theme_style"),"unknown portable preference");number(v,max);}}
+static void preferences(cJSON *j) {
+    require(cJSON_IsObject(j),"preferences must be object");
+    for(cJSON *v=j->child;v;v=v->next) {
+        const char *key=v->string;
+        if(!strcmp(key,"text_size")) {
+            unsigned n=number(v,20);
+            require(n==16 || n==20,"invalid text size");
+        } else if(!strcmp(key,"clock_flags")) number(v,3);
+        else if(!strcmp(key,"cursor_icon")) number(v,DESK_CURSOR_ICON_COUNT-1);
+        else if(!strcmp(key,"cursor_scale")) {
+            unsigned n=number(v,DESK_CURSOR_SCALE_MAX);
+            require(n>=DESK_CURSOR_SCALE_MIN && n%DESK_CURSOR_SCALE_STEP==0,"invalid cursor scale");
+        } else {
+            require(!strcmp(key,"wallpaper") || !strcmp(key,"theme_accent") ||
+                !strcmp(key,"glass_level") || !strcmp(key,"theme_style"),"unknown portable preference");
+            number(v,2);
+        }
+    }
+}
 static int alnum_ascii(char c){return(c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9');}
 static char lower_ascii(char c){return c>='A'&&c<='Z'?c+32:c;}
 static void document_path(const char *s){require(strlen(s)<=160&&!strncmp(s,"Documents/",10)&&s[10],"invalid Documents path");const char *p=s;for(;;){const char *end=strchr(p,'/');size_t n=end?(size_t)(end-p):strlen(p);require(n&&n<=64&&alnum_ascii(*p)&&p[n-1]!=' '&&p[n-1]!='.',"invalid document component");for(size_t i=0;i<n;i++)require(alnum_ascii(p[i])||strchr(" _-.",p[i]),"invalid document character");if(!end)break;p=end+1;}}
@@ -272,7 +291,11 @@ static void stream_export(const char *home,const char *output,int count,char **p
     for(int i=0;i<count;i++){unsigned k=b.count++;sources[k].fd=open_document(home,paths[i],&sources[k].initial);b.paths[k]=paths[i];b.sizes[k]=(size_t)sources[k].initial.size;b.total+=b.sizes[k];require(b.total<=PROFILE_STREAM_TOTAL,"aggregate size exceeds limit");require(!profile_stream_hash(sources[k].fd,0,b.sizes[k],b.hashes[k]),"source read failed");stable_document(home,b.paths[k],&sources[k]);cJSON *d=object();addstr(d,"path",paths[i]);addnum(d,"size",(unsigned)b.sizes[k]);addstr(d,"sha256",b.hashes[k]);require(cJSON_AddItemToArray(docs,d),"out of memory");}
     char *metadata=json_text(j),hash[65];stream_export_pass(home,&b,sources,metadata,-1,hash);stream_export_verify(home,&b,sources);
     if(!output){close_sources(sources,b.count);review_output("export",hash,&b,NULL,NULL);return;}
-    if(expected)require(!strcmp(hash,expected),"source changed since review");char absolute[PATH_CAP];absolute_path(absolute,output);parents(absolute);profile_stream_handle fd=profile_stream_open_new(absolute);require(fd>=0,"destination exists or cannot create");
+    if(expected)require(!strcmp(hash,expected),"source changed since review");
+    char absolute[PATH_CAP];
+    absolute_path(absolute,output);parents(absolute);
+    profile_stream_handle fd=profile_stream_open_new(absolute);
+    require(fd>=0,"destination exists or cannot create");
     const char *stop=getenv("SRVROS_PROFILE_STOP_AFTER");
     if(stop&&!strcmp(stop,"export-partial")){unsigned char header[24];struct profile_sha256_ctx ignored;profile_sha256_init(&ignored);stream_export_header(metadata,header);stream_output_bytes(fd,header,24,&ignored);stream_output_bytes(fd,metadata,strlen(metadata),&ignored);require(!profile_stream_sync(fd)&&!profile_stream_close(fd),"export flush failed");close_sources(sources,b.count);char parent[PATH_CAP];strcpy(parent,absolute);*strrchr(parent,'/')=0;flush_dir(*parent?parent:"/");checkpoint("export-partial");}
 #ifdef SRVROS_PROFILE_HOST_TEST
