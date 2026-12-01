@@ -45,6 +45,10 @@ struct intel_peer_pci_hold {
     enum intel_peer_pci_state state;
 };
 
+/* Sample and recheck the exact inventory without a command or restore callback. */
+bool intel_peer_pci_observe(struct intel_peer_pci_hold *, struct intel_peer_pci_io,
+                           unsigned function_count, uint64_t deadline, uint32_t *bus_masters);
+
 /* Clear only bus mastering on the covered Air functions, with the host
  * bridge and IGD left untouched. This stops new PCI memory/I/O requests.
  * Already-issued traffic still needs the independent remapper drain. */

@@ -23,7 +23,7 @@ struct hardware {
     struct intel_peer_pci_function live[COUNT];
     struct intel_peer_pci_hold *hold;
     unsigned reads, guards, writes;
-    unsigned fail_read, fail_guard, fail_write;
+    unsigned fail_read, fail_guard, fail_write, drift_read;
     unsigned releases, fail_release;
     uint16_t trace[PEERS * 2];
     uint64_t time;
@@ -41,6 +41,7 @@ static bool read(void *ctx, unsigned index, struct intel_peer_pci_function *p)
 {
     struct hardware *hw = ctx;
     assert(index < COUNT);
+    if (hw->reads + 1 == hw->drift_read) hw->live[3].command ^= 4;
     *p = hw->live[index];
     return ++hw->reads != hw->fail_read;
 }
@@ -93,6 +94,27 @@ int main(void)
 {
     struct intel_peer_pci_hold hold;
     struct hardware hw;
+    setup(&hw, &hold);
+    const struct intel_peer_pci_io read_only = {.context = &hw, .guard = guard, .read = read, .now = now};
+    uint32_t bus_masters = 0;
+    hw.live[3].command &= ~4u;
+    assert(intel_peer_pci_observe(&hold, read_only, COUNT, 10000, &bus_masters));
+    assert(bus_masters == (0x03fffffcu & ~(1u << 3)) && hw.reads == COUNT * 2 && !hw.writes && !hold.self);
+    for (unsigned read_failure = 1; read_failure <= COUNT * 2; ++read_failure) {
+        setup(&hw, &hold);
+        hw.fail_read = read_failure;
+        assert(!intel_peer_pci_observe(&hold, read_only, COUNT, 10000, &bus_masters));
+        assert(!hw.writes && !hold.self);
+    }
+    setup(&hw, &hold);
+    hw.drift_read = COUNT + 1;
+    assert(!intel_peer_pci_observe(&hold, read_only, COUNT, 10000, &bus_masters));
+    assert(!hw.writes && !hold.self);
+    setup(&hw, &hold);
+    struct intel_peer_pci_io writing = read_only;
+    writing.command = command;
+    assert(!intel_peer_pci_observe(&hold, writing, COUNT, 10000, &bus_masters));
+    assert(!hw.reads && !hw.writes);
     setup(&hw, &hold);
     assert(acquire(&hw, COUNT, 10000) && hold.state == INTEL_PEER_PCI_HELD && hw.writes == PEERS);
     assert(hold.stopped == 0x03fffffcu);

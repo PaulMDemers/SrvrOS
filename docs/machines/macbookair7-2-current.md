@@ -302,6 +302,14 @@ isolates the earlier failure to code after xHCI and remapper baseline
 admission or to an intermittent condition. Root preparation, the PCI hold
 and remapper activation still need independent native evidence.
 
+The next local checkpoint uses `77893321a` as the reviewed main
+baseline, with Air6,1 `dfdfd2da4` and Pro11,2 `e5e8158b2` still
+independent. Under the same original display pin, sample all 26 PCI
+identities and Command words, then read them back in a second pass. Record
+the mask of peers whose bus-master bit is set using a read-only interface
+and require both passes before closing the preflight. This lets a later
+native run identify the exact functions the hold would change.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep

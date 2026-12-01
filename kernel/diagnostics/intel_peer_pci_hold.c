@@ -70,6 +70,33 @@ static bool verify_all(struct intel_peer_pci_hold *hold, bool blocked)
     return guard(hold) && hold->last > hold->begin;
 }
 
+static bool snapshot(struct intel_peer_pci_hold *hold)
+{
+    for (unsigned index = 0; index < INTEL_AIR7_2_PCI_FUNCTIONS; ++index) {
+        if (!sample(hold, index, &hold->original[index])) return false;
+    }
+    return true;
+}
+
+bool intel_peer_pci_observe(struct intel_peer_pci_hold *hold, struct intel_peer_pci_io io,
+                           unsigned count, uint64_t deadline, uint32_t *bus_masters)
+{
+    if (!hold || hold->self || hold->state != INTEL_PEER_PCI_EMPTY || !deadline || !bus_masters ||
+        count != INTEL_AIR7_2_PCI_FUNCTIONS || !io.guard || !io.read || io.command || io.restored || !io.now)
+        return false;
+    *hold = (struct intel_peer_pci_hold){.self = hold, .io = io, .deadline = deadline,
+        .state = INTEL_PEER_PCI_TRANSITION};
+    const bool stable = snapshot(hold) && verify_all(hold, false);
+    if (stable) {
+        *bus_masters = 0;
+        for (unsigned index = FIRST_PEER; index < count; ++index) {
+            if (hold->original[index].command & BUS_MASTER) *bus_masters |= UINT32_C(1) << index;
+        }
+    }
+    *hold = (struct intel_peer_pci_hold){0};
+    return stable;
+}
+
 static bool write_command(struct intel_peer_pci_hold *hold, unsigned index, uint16_t before,
                           uint16_t after, bool release)
 {
@@ -90,9 +117,7 @@ bool intel_peer_pci_acquire(struct intel_peer_pci_hold *hold, struct intel_peer_
         !io.restored || !io.now) return false;
     *hold = (struct intel_peer_pci_hold){.self = hold, .io = io, .deadline = deadline,
         .state = INTEL_PEER_PCI_TRANSITION};
-    for (unsigned index = 0; index < count; ++index) {
-        if (!sample(hold, index, &hold->original[index])) goto fail;
-    }
+    if (!snapshot(hold)) goto fail;
 
     /* Block endpoints before their upstream bridges. */
     for (unsigned index = count; index-- > FIRST_PEER;) {

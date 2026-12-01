@@ -71,6 +71,13 @@ class PeerBootTest(unittest.TestCase):
         xhci = xhci_receipt(step=7, id=0x9cb18086, bar_lo=0xc1600004, pci_command=6)
         terminal = xhci + '\n' + receipt(**records) + '\nlaptop-capture: completed=yes\n'
         self.assertTrue(result(terminal, preflight=True)['diagnostic_complete'])
+        inventory = 'intel-peer-inventory: v=1 stable=1 bus_masters=0x03fffffc\n'
+        report = result(inventory + terminal, preflight=True)['peer_boot']
+        self.assertEqual(report['inventory']['bus_masters'], 0x03fffffc)
+        for invalid in (inventory.replace('stable=1', 'stable=0'), inventory + inventory,
+                        inventory.replace('0x03fffffc', '0x03fffffd')):
+            with self.assertRaises(ValueError):
+                result(invalid + terminal, preflight=True)
         for name in ('pci_writes', 'remap_writes', 'ggtt_writes', 'table'):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 broken = xhci + '\n' + receipt(**(records | {name: 1})) + '\nlaptop-capture: completed=yes\n'

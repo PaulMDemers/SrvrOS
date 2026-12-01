@@ -9,6 +9,7 @@ PREFLIGHT_PROFILE = 'intel-edp-peer-preflight-v1'
 VERSION = 1
 ROW = 'intel-peer-boot:'
 XHCI_ROW = 'intel-peer-xhci:'
+INVENTORY_ROW = 'intel-peer-inventory:'
 HEX = ('stopped', 'root', 'table', 'before', 'after', 'xhci_cmd', 'xhci_status', 'xhci_legacy')
 KEYS = ('v stage complete retained acquired released pci_state pci_writes stopped remap_state remap_stage '
         'remap_writes proof_checks root table begin end before after xhci_cmd xhci_status xhci_legacy '
@@ -84,6 +85,16 @@ def result(text, *, native=True, preflight=False):
                 or (step >= 4 and (xhci['mtrr'] or xhci['effective'] or xhci['pat'] > 7))):
             raise ValueError('Invalid xHCI admission receipt')
         report['xhci'] = xhci
+    inventory_rows = [line for line in lines if line.startswith(INVENTORY_ROW)]
+    if len(inventory_rows) > 1 or (inventory_rows and not preflight):
+        raise ValueError('Unexpected peer inventory receipt')
+    if inventory_rows:
+        inventory = fields(inventory_rows[0], INVENTORY_ROW, ('v', 'stable', 'bus_masters'), ('bus_masters',))
+        if (inventory['stable'] > 1 or inventory['bus_masters'] & ~0x03fffffc
+                or (complete and not inventory['stable']) or (stage < 4 and inventory['stable'])
+                or (not inventory['stable'] and inventory['bus_masters'])):
+            raise ValueError('Invalid read-only peer inventory receipt')
+        report['inventory'] = inventory
     marker = 'laptop-capture: completed=' + ('yes' if complete else 'NO')
     if [line for line in lines if line.startswith('laptop-capture: completed=')] != [marker]:
         raise ValueError('Peer control and capture completion differ')
@@ -93,7 +104,7 @@ def result(text, *, native=True, preflight=False):
 
 def checkpoint(pre, terminal, native=False, *, preflight=False):
     checkpoint_prefixes = ('laptop-capture: boot options=', 'intel-display-', 'intel-backing-',
-                           'intel-cache-', ROW + ' v=', XHCI_ROW)
+                           'intel-cache-', ROW + ' v=', XHCI_ROW, INVENTORY_ROW)
     before = [line for line in pre.splitlines() if line.startswith(checkpoint_prefixes)]
     after = [line for line in terminal.splitlines() if line.startswith(checkpoint_prefixes)]
     commands = [line.split('=', 1)[1] for line in before if line.startswith(checkpoint_prefixes[0])]

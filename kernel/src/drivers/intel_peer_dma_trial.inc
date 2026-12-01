@@ -28,9 +28,10 @@ static struct {
     uint32_t xhci_cmd, xhci_status, xhci_legacy, alias_reason;
     uint32_t xhci_id, xhci_bar_lo, xhci_bar_hi, xhci_pci_command;
     uint32_t xhci_cap, xhci_hcs, xhci_hcc, xhci_ext;
+    uint32_t preflight_bus_masters;
     unsigned xhci_step, xhci_mtrr, xhci_pat, xhci_effective;
     unsigned stage, proof_checks;
-    bool acquired, mapped, active, retained, released, preflight;
+    bool acquired, mapped, active, retained, released, preflight, inventory_stable;
 } peer_trial;
 
 static bool peer_display_held(void)
@@ -278,7 +279,13 @@ static void peer_exercise(void)
         peer_trial.original.before != 0x41000000u || peer_trial.original.after != peer_trial.original.before ||
         !peer_trial.original.root || (peer_trial.original.root & 4095) || peer_trial.original.root >= 0x100000000ull) return;
     if (peer_trial.preflight) {
-        if (peer_close_display(a)) peer_trial.stage = PEER_PREFLIGHT_COMPLETE;
+        const struct intel_peer_pci_io observe = {.context = &peer_trial, .guard = peer_pci_guard,
+            .read = peer_pci_sample, .now = now};
+        const uint64_t start = now(NULL);
+        if (start && start <= UINT64_MAX - PEER_DEADLINE_US)
+            peer_trial.inventory_stable = intel_peer_pci_observe(&peer_trial.pci, observe, pci_device_count(),
+                start + PEER_DEADLINE_US, &peer_trial.preflight_bus_masters);
+        if (peer_trial.inventory_stable && peer_close_display(a)) peer_trial.stage = PEER_PREFLIGHT_COMPLETE;
         return;
     }
     peer_trial.stage = PEER_ROOT;
@@ -333,6 +340,9 @@ int intel_peer_dma_probe_boot(bool preflight)
         if (!peer_trial.retained && (flags & (1ull << 9))) __asm__ volatile("sti" ::: "memory");
     }
     const bool complete = peer_trial.stage == (preflight ? PEER_PREFLIGHT_COMPLETE : PEER_COMPLETE);
+    if (preflight)
+        console_printf("intel-peer-inventory: v=1 stable=%u bus_masters=%x\n",
+            (uint64_t)peer_trial.inventory_stable, (uint64_t)peer_trial.preflight_bus_masters);
     console_printf("intel-peer-xhci: v=1 step=%u id=%x bar_lo=%x bar_hi=%x pci_command=%x cap=%x hcs=%x hcc=%x ext=%x mtrr=%u pat=%u effective=%u\n",
         (uint64_t)peer_trial.xhci_step, (uint64_t)peer_trial.xhci_id, (uint64_t)peer_trial.xhci_bar_lo,
         (uint64_t)peer_trial.xhci_bar_hi, (uint64_t)peer_trial.xhci_pci_command, (uint64_t)peer_trial.xhci_cap,
