@@ -3,6 +3,7 @@
 #include <srvros/net.h>
 #include <srvros/net_device.h>
 #include <srvros/mt76_net5.h>
+#include <srvros/dns_wire.h>
 static void stack_test_progress(void);
 static void stack_test_connection(unsigned);
 struct xhci_device;
@@ -1060,7 +1061,7 @@ static void desktop_storage_turn(struct xhci_device *disk){
  stream_enqueue(&done,0);
  test_storage_wait_hook=NULL;
 }
-static bool desktop_model_removed;
+static bool desktop_model_removed,desktop_hub_resolver;
 static unsigned desktop_data_windows;
 static uint64_t desktop_first_generation;
 static uint32_t desktop_dhcp_ids[2];
@@ -1084,6 +1085,21 @@ static bool desktop_begin(void *context){
  assert(wifi_service_request(SRV_WIFI_CONNECT,&req)==SRV_WIFI_BUSY);
  return true;
 }
+static void desktop_socket_dns(uint64_t udp){
+ const uint8_t query[]={0x73,0x72,1,0,0,1,0,0,0,0,0,0,
+     7,'e','x','a','m','p','l','e',3,'c','o','m',0,0,1,0,1};
+ struct srv_net_status_info status;
+ assert(net_status_info(&status)==0 && status.dns_ip==ap_ip);
+ assert(net_udp_sendto_mode(udp,status.dns_ip,53,query,sizeof query,true)==sizeof query);
+ for(unsigned i=0;i<12;i++)resident_turn();
+ uint8_t reply[512];
+ uint32_t source,resolved=0;
+ uint16_t port;
+ int64_t bytes=net_udp_recvfrom(udp,reply,sizeof reply,&source,&port,true);
+ assert(bytes>0 && source==status.dns_ip && port==53 &&
+        srv_dns_parse_a(reply,(size_t)bytes,0x7372,"example.com",&resolved)==1 && resolved==ap_ip);
+}
+
 static bool desktop_running(void *context){
  assert(context==&ap);
  if(wifi_desktop5.reconnect && wifi_desktop5.connections==1 && !wifi_desktop5.connected &&
@@ -1138,13 +1154,14 @@ static bool desktop_running(void *context){
   assert(!memcmp(reply,payload,sizeof reply) && remote==ap_ip && port==9000);
  }
  assert(test_time-before>15000000 && wifi_stream5.posts[0]>80 && wifi_stream5.record_count==WIFI_STREAM5_RX+WIFI_STREAM5_TX);
+ if(desktop_hub_resolver)desktop_socket_dns((uint64_t)udp);
  assert(!net_close((uint64_t)udp));
- if(wifi_desktop5.reconnect){
+ if(wifi_desktop5.reconnect || desktop_hub_resolver){
   assert(ap.dhcp==2 && ap.dhcp_xid && desktop_data_windows<2);
   desktop_dhcp_ids[desktop_data_windows]=ap.dhcp_xid;
   uint32_t resolved=0;
   desktop_wait_service=true;
-  assert(!net_dns_resolve("example.com",&resolved) && resolved==ap_ip && ap.dns==1);
+  assert(!net_dns_resolve("example.com",&resolved) && resolved==ap_ip && ap.dns==(desktop_hub_resolver?3u:1u));
   desktop_wait_service=false;
   int64_t tcp=net_connect(resolved,80,true);
   assert(tcp>0);
@@ -1468,8 +1485,9 @@ static void desktop_hub_command_model(uint64_t offset,uint32_t value){
  stream_enqueue(&(struct xhci_trb){.parameter_low=(uint32_t)pointer,.parameter_high=pointer>>32,
   .status=1u<<24,.control=XHCI_TRB_TYPE_COMMAND_COMPLETION<<10},0);
 }
-static void desktop_hub_case(void){
+static void desktop_hub_case(bool resolver){
  probe_setup(0);test_io_gate_allowed=true;desktop_timer_running=true;
+ desktop_hub_resolver=resolver;
  struct xhci_device *wifi=wifi_cal5.d,*hub=&xhci.devices[2];
  xhci.port_count=1;
  *(uint32_t *)(registers+xhci.op_base+XHCI_OP_PORTS)=XHCI_PORTSC_CCS|XHCI_PORTSC_PED;
@@ -1482,11 +1500,12 @@ static void desktop_hub_case(void){
  native_boundary_mmio_hook=desktop_hub_command_model;
  assert(xhci_wifi_capture_desktop5(&ap,desktop_begin,desktop_running));
  assert(desktop_hub_padding==12 && !xhci.command_cycle);
- assert(ap.dhcp==2 && ap.icmp==1 && ap.dns==1 && ap.udp==181);
+ assert(ap.dhcp==2 && ap.icmp==1 && ap.dns==(resolver?3u:1u) && ap.udp==181);
  assert(wifi_desktop5.data_verified[0] && wifi_desktop5.disconnect.serial && wifi_stack5.retired);
  assert(xhci_wifi_desktop5_return_safe() && !test_io_active && !xhci.storage_sync_owner);
  assert(wifi_hub_path_present(wifi) && hub->configured && !hub->removed);
  puts("xhci desktop Wi-Fi: PASS routed Edimax session at frontier 51, exact command wrap, DHCP, gateway ping, DNS, UDP, shared storage and orderly retirement");
+ if(resolver)puts("xhci desktop Wi-Fi: PASS delayed socket DNS, kernel DNS and HTTP on the resident hub path");
 }
 #ifndef SRVROS_XHCI_HTTP5_HOST_TEST
 bool survey5_test_RF_parent(bool (*)(void),bool);
@@ -2090,7 +2109,8 @@ int STACK5_TEST_MAIN(int argc,char **argv){
  }
 #endif
  if(argc==2 && !strcmp(argv[1],"--desktop-case")){desktop_case(false);return 0;}
- if(argc==2 && !strcmp(argv[1],"--desktop-hub")){desktop_hub_case();return 0;}
+ if(argc==2 && !strcmp(argv[1],"--desktop-hub")){desktop_hub_case(false);return 0;}
+ if(argc==2 && !strcmp(argv[1],"--desktop-hub-resolver")){desktop_hub_case(true);return 0;}
  if(argc==2 && !strcmp(argv[1],"--desktop-removed")){desktop_case(true);return 0;}
  if(argc==2 && !strcmp(argv[1],"--desktop-reconnect")){desktop_reconnect_case();return 0;}
  if(argc==3 && !strcmp(argv[1],"--desktop-active-remove")){

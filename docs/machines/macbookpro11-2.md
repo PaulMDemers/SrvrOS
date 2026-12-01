@@ -108,6 +108,19 @@ exact SrvrOS-to-router XID match. Neither exchange showed a delayed
 Offer in this run. Evidence is archived by release under
 `/var/local/srvros-recovery/macbookpro11-2`.
 
+### Edimax desktop resolver comparison
+
+Integration baseline `3ad809b29`. The earlier Edimax run completed
+bootstrap DNS in the kernel. The desktop `httpget` later reported
+“name not found” after trying its socket resolver and kernel fallback.
+That message does not tell whether dnsmasq answered or the guest
+accepted a reply. This comparison covers delayed DNS over a socket,
+the kernel lookup and HTTP on the native hub path. The matched SrvrApps
+Help topic saves separate `host` and `httpget` results so a cold
+capture can distinguish the bootstrap lookup, the later kernel
+lookup, and the socket query without replacing the older result.
+All three adapters stay on the hub.
+
 ### External USB Wi-Fi hub
 
 The attached USB2 topology on this unit is a Genesys Logic `05e3:0608`
