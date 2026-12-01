@@ -574,6 +574,20 @@ remapper access. Bind the helper to the reserved writer's generation
 and keep the independent inherited engine-epoch check for the park.
 Repeat the RC6/remapper trial with its original 10 ms limit.
 
+Physical release `4c7ba88b843a8d25` at `11b9fb9ef` saved
+`session-000661902a68f4a6-00`. The first cold sample again matched the
+original Pipe A backing and reported RC6. The remapper completed all
+25 admission reads and issued one drain request. The adapter refused
+the first post-request status read, before any acknowledgement could be
+recorded. The child retained its aliases and stopped before forcewake
+reacquisition or full-GT reset. The capture recorded zero GGTT writes
+and no ownership grant. All four USB files matched after offline exFAT
+verification. The one-shot cleared and Ubuntu was later verified
+running at 1%. Automatic recovery was not observed for this trial.
+The outstanding question is which live check changes after the drain
+store. This receipt establishes neither drain completion nor which
+guard rejected the read.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep
