@@ -41,7 +41,8 @@ static bool read(void *context, uint32_t offset, uint32_t *out)
 static bool write(void *context, uint32_t offset, uint32_t value)
 {
     struct hardware *hw = context;
-    assert(hw->allow && hw->stopped && hw->writes < sizeof hw->trace / sizeof hw->trace[0]);
+    assert(hw->allow && (hw->stopped || hw->owner->identity) &&
+           hw->writes < sizeof hw->trace / sizeof hw->trace[0]);
     hw->trace[hw->writes++] = (struct write){offset, value};
     const bool stuck = hw->writes == hw->stuck_write;
     switch (offset) {
@@ -113,8 +114,7 @@ static void check_trace(struct hardware *hw)
 static bool qemu_guard(void *context, const struct intel_peer_dma_control *owner, bool quiescent)
 {
     (void)context;
-    (void)quiescent;
-    return owner->self == owner;
+    return owner->self == owner && (!owner->identity || !quiescent);
 }
 
 static bool qemu_read(void *context, uint32_t offset, uint32_t *value)
@@ -149,6 +149,8 @@ static int qemu_control(void)
         bool success;
         if (strcmp(action, "enable") == 0)
             success = intel_peer_dma_enable(&owner, io, 0x1800000, 0x1000000, 16000);
+        else if (strcmp(action, "identity") == 0)
+            success = intel_peer_dma_enable_identity(&owner, io, 0x1800000, 0x1000000, 16000);
         else if (strcmp(action, "verify") == 0)
             success = intel_peer_dma_active(&owner, 16000);
         else if (strcmp(action, "restore") == 0)
@@ -179,6 +181,17 @@ int main(int argc, char **argv)
     const unsigned restore_guards = hw.guards - before_restore_guards;
     assert(hw.words[0x1c / 4] == BASE_STATUS && hw.words[0x20 / 4] == original_root);
     assert(!enable(&hw, 16000));
+    check_trace(&hw);
+
+    reset(&hw, &owner);
+    hw.stopped = false;
+    const struct intel_peer_dma_control_io identity_io = {&hw, check, read, write, now};
+    assert(!enable(&hw, 16000) && !owner.writes);
+    reset(&hw, &owner);
+    hw.stopped = false;
+    assert(intel_peer_dma_enable_identity(&owner, identity_io, original_root, new_root, 16000));
+    assert(owner.identity && !owner.quiescent && intel_peer_dma_active(&owner, 16000));
+    assert(intel_peer_dma_restore(&owner, 16000) && !owner.quiescent && owner.writes == 13);
     check_trace(&hw);
 
     for (unsigned i = 1; i <= 13; ++i) {

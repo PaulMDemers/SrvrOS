@@ -136,6 +136,31 @@ class PeerBootTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             checkpoint(pre, terminal.replace('digest=0x1234', 'digest=0x1235'), native=True, preflight=True)
 
+    def test_live_identity_requires_a_fresh_active_root_and_unchanged_interrupt_table(self):
+        config = limine_config('a' * 16, EDP_CONFIGS[-1] + 'peer-identity-laptop-probe-37d8c5d0-auto-return')
+        command = next(line.split('cmdline:', 1)[1].strip() for line in config.splitlines() if 'cmdline:' in line)
+        self.assertEqual(recipe(command, identity_live=True)['release'], 'a' * 16)
+        with self.assertRaises(ValueError):
+            recipe(command)
+        summary = receipt(stage=13, pci_state=0, pci_writes=0, stopped=0, proof_checks=0, table=0)
+        inventory = 'intel-peer-inventory: v=1 stable=1 bus_masters=0x03ffbffc\n'
+        table = 'intel-peer-table: v=1 step=0 page=0x0 released=0\n'
+        identity = 'intel-peer-identity: v=1 step=5 arena=0x401000 private=0x411000 pages=9 digest=0x1234 released=1\n'
+        switch = ('intel-peer-switch: v=1 step=5 inventory=3 active_status=0xc1000000 active_root=0x401000 '
+                  'irta_before=0x123000 irta_active=0x123000 irta_after=0x123000\n')
+        xhci = xhci_receipt(step=7, id=0x9cb18086, bar_lo=0xc1600004, pci_command=6)
+        pre = inventory + table + identity + switch + xhci + '\n' + summary + '\nlaptop-capture: boot options=' + command + '\n'
+        terminal = pre + 'laptop-capture: completed=yes\n'
+        self.assertTrue(checkpoint(pre, terminal, native=True, identity_live=True))
+        self.assertTrue(result(terminal, identity_live=True)['diagnostic_complete'])
+        for original, bad in ((switch, ''), ('active_status=0xc1000000', 'active_status=0x41000000'),
+                              ('active_root=0x401000', 'active_root=0x411000'),
+                              ('irta_after=0x123000', 'irta_after=0x1000'), ('inventory=3', 'inventory=2'),
+                              ('remap_writes=13', 'remap_writes=12'), ('ggtt_writes=0', 'ggtt_writes=1'),
+                              ('pci_writes=0', 'pci_writes=1'), ('remap_state=3', 'remap_state=5')):
+            with self.subTest(field=original), self.assertRaises(ValueError):
+                result(terminal.replace(original, bad), identity_live=True)
+
 
 if __name__ == '__main__':
     unittest.main()

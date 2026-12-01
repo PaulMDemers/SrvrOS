@@ -45,7 +45,7 @@ struct intel_peer_dma_control {
     unsigned writes;
     enum intel_peer_dma_state state;
     enum intel_peer_dma_stage stage;
-    bool quiescent;
+    bool quiescent, identity;
 };
 
 /* Exact Air include-all DRHD. The caller independently owns and has made
@@ -55,11 +55,19 @@ struct intel_peer_dma_control {
 bool intel_peer_dma_enable(struct intel_peer_dma_control *, struct intel_peer_dma_control_io,
                            uint64_t original_root, uint64_t new_root, uint64_t deadline);
 
+/* Run the same root transition without requesting a PCI quiescence lease.
+ * The caller must preserve the identity view for every live peer throughout
+ * the transition except for the exclusively owned ranges it is withholding.
+ * The same guard must cover the root, table lifetime and restoration. */
+bool intel_peer_dma_enable_identity(struct intel_peer_dma_control *, struct intel_peer_dma_control_io,
+                                    uint64_t original_root, uint64_t new_root, uint64_t deadline);
+
 /* Recheck the live translation/root state under the same owner's guard. */
 bool intel_peer_dma_active(struct intel_peer_dma_control *, uint64_t deadline);
 
-/* Quiesce covered requesters, drain while translation is active and restore
- * the previous disabled root. A rollback failure leaves the owner retained. */
+/* Drain while translation is active and restore the previous disabled root.
+ * Confined roots require the requester quiescence lease again. An identity
+ * root requires the same live identity-view guard through restoration. */
 bool intel_peer_dma_restore(struct intel_peer_dma_control *, uint64_t deadline);
 
 #endif

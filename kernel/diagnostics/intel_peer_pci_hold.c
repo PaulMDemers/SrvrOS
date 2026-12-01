@@ -84,7 +84,8 @@ static bool snapshot(struct intel_peer_pci_hold *hold)
 }
 
 bool intel_peer_pci_observe(struct intel_peer_pci_hold *hold, struct intel_peer_pci_io io,
-                           unsigned count, uint64_t deadline, uint32_t *bus_masters)
+                           unsigned count, uint64_t deadline, uint32_t *bus_masters,
+                           struct intel_peer_pci_function *inventory)
 {
     if (!hold || hold->self || hold->state != INTEL_PEER_PCI_EMPTY || !deadline || !bus_masters ||
         count != INTEL_AIR7_2_PCI_FUNCTIONS || !io.guard || !io.read || io.command || io.restored ||
@@ -95,8 +96,10 @@ bool intel_peer_pci_observe(struct intel_peer_pci_hold *hold, struct intel_peer_
     const bool stable = snapshot(hold) && verify_all(hold, false);
     if (stable) {
         *bus_masters = 0;
-        for (unsigned index = FIRST_PEER; index < count; ++index) {
-            if (hold->original[index].command & BUS_MASTER) *bus_masters |= UINT32_C(1) << index;
+        for (unsigned index = 0; index < count; ++index) {
+            if (inventory) inventory[index] = hold->original[index];
+            if (index >= FIRST_PEER && (hold->original[index].command & BUS_MASTER))
+                *bus_masters |= UINT32_C(1) << index;
         }
     }
     *hold = (struct intel_peer_pci_hold){0};

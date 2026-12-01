@@ -59,6 +59,11 @@ void intel_display_probe_boot(struct limine_framebuffer *);
 bool intel_display_probe_report(void);
 #ifdef SRVROS_INTEL_PEER_DMA
 /* Positive completion, zero safe refusal, or negative retained owner. */
-int intel_peer_dma_probe_boot(bool preflight);
+enum intel_peer_dma_boot_mode {
+    INTEL_PEER_BOOT_HOLD,
+    INTEL_PEER_BOOT_PREFLIGHT,
+    INTEL_PEER_BOOT_IDENTITY,
+};
+int intel_peer_dma_probe_boot(enum intel_peer_dma_boot_mode);
 #endif
 #endif

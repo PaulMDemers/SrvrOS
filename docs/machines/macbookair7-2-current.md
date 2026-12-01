@@ -417,6 +417,16 @@ fresh active status and drain, restore the original disabled root and
 recheck the backing before releasing storage. Issue zero PCI, GPU and
 GGTT stores. The exact automated trial runs at 1%.
 
+`intel-edp-peer-identity-v1` uses the qualified identity table layout
+and the same bounded VT-d controller sequence. Its separate recipe
+never opens the PCI Command writer. The expected receipt includes
+three matching PCI inventories, a freshly enabled translation status,
+the same interrupt table pointer in all three samples, 13 remapper
+writes and the original disabled root on return. Uncertain restoration
+retains the table and framebuffer leases before USB startup. The
+host fault cases and Q35 activate, exercise and restore the identity
+root with bus mastering left enabled.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep

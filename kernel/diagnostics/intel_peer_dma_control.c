@@ -134,8 +134,8 @@ static bool finish(struct intel_peer_dma_control *owner, enum intel_peer_dma_sta
     return false;
 }
 
-bool intel_peer_dma_enable(struct intel_peer_dma_control *owner, struct intel_peer_dma_control_io io,
-                           uint64_t original_root, uint64_t new_root, uint64_t deadline)
+static bool enable(struct intel_peer_dma_control *owner, struct intel_peer_dma_control_io io,
+                   uint64_t original_root, uint64_t new_root, uint64_t deadline, bool identity)
 {
     if (!owner || owner->state != INTEL_PEER_DMA_EMPTY || owner->self || !io.guard || !io.read ||
         !io.write || !io.now || !root_address(original_root) || !root_address(new_root) ||
@@ -143,7 +143,7 @@ bool intel_peer_dma_enable(struct intel_peer_dma_control *owner, struct intel_pe
 
     *owner = (struct intel_peer_dma_control){.self = owner, .io = io, .original_root = original_root,
         .root = new_root, .deadline = deadline, .state = INTEL_PEER_DMA_TRANSITION,
-        .stage = INTEL_PEER_DMA_ADMIT, .quiescent = true};
+        .stage = INTEL_PEER_DMA_ADMIT, .quiescent = !identity, .identity = identity};
     if (word_is(owner, VER, 0x10) && pair_is(owner, CAP, AIR_CAP) && pair_is(owner, ECAP, AIR_ECAP) &&
         root_policy(owner, original_root, AIR_DISABLED_STATUS) && word_is(owner, FSTS, 0) &&
         install_root(owner, new_root)) {
@@ -161,12 +161,24 @@ bool intel_peer_dma_enable(struct intel_peer_dma_control *owner, struct intel_pe
     return false;
 }
 
+bool intel_peer_dma_enable(struct intel_peer_dma_control *owner, struct intel_peer_dma_control_io io,
+                           uint64_t original_root, uint64_t new_root, uint64_t deadline)
+{
+    return enable(owner, io, original_root, new_root, deadline, false);
+}
+
+bool intel_peer_dma_enable_identity(struct intel_peer_dma_control *owner, struct intel_peer_dma_control_io io,
+                                    uint64_t original_root, uint64_t new_root, uint64_t deadline)
+{
+    return enable(owner, io, original_root, new_root, deadline, true);
+}
+
 static bool active_transition(struct intel_peer_dma_control *owner, uint64_t deadline, bool quiescent)
 {
     if (!owner || owner->self != owner || owner->state != INTEL_PEER_DMA_ACTIVE || !deadline) return false;
     owner->state = INTEL_PEER_DMA_TRANSITION;
     owner->stage = INTEL_PEER_DMA_VERIFY;
-    owner->quiescent = quiescent;
+    owner->quiescent = quiescent && !owner->identity;
     owner->deadline = deadline;
     owner->first = 0;
     if (root_policy(owner, owner->root, AIR_DISABLED_STATUS | TE)) return true;

@@ -6,6 +6,7 @@ from intel_gt_bootstrap import fields
 
 PROFILE = 'intel-edp-peer-dma-v1'
 PREFLIGHT_PROFILE = 'intel-edp-peer-preflight-v1'
+IDENTITY_PROFILE = 'intel-edp-peer-identity-v1'
 VERSION = 1
 ROW = 'intel-peer-boot:'
 XHCI_ROW = 'intel-peer-xhci:'
@@ -13,7 +14,9 @@ INVENTORY_ROW = 'intel-peer-inventory:'
 TABLE_ROW = 'intel-peer-table:'
 PCI_ROW = 'intel-peer-pci:'
 IDENTITY_ROW = 'intel-peer-identity:'
+SWITCH_ROW = 'intel-peer-switch:'
 IDENTITY_PREFLIGHT = 12
+IDENTITY_COMPLETE = 13
 IDENTITY_ARENA_BYTES = 16 * 4096
 HEX = ('stopped', 'root', 'table', 'before', 'after', 'xhci_cmd', 'xhci_status', 'xhci_legacy')
 KEYS = ('v stage complete retained acquired released pci_state pci_writes stopped remap_state remap_stage '
@@ -23,8 +26,8 @@ XHCI_HEX = ('id', 'bar_lo', 'bar_hi', 'pci_command', 'cap', 'hcs', 'hcc', 'ext')
 XHCI_KEYS = ('v', 'step', *XHCI_HEX, 'mtrr', 'pat', 'effective')
 
 
-def recipe(command, *, preflight=False):
-    mode = 'peer-preflight' if preflight else 'peer-dma'
+def recipe(command, *, preflight=False, identity_live=False):
+    mode = 'peer-identity' if identity_live else 'peer-preflight' if preflight else 'peer-dma'
     match = re.fullmatch(
         r'srvros.storage=ram srvros.workspace-volume=([0-9a-f]{8}) '
         r'srvros.desktop-release=([0-9a-f]{16}) srvros.capture=intel-display '
@@ -35,7 +38,7 @@ def recipe(command, *, preflight=False):
     return dict(volume=match[1], release=match[2])
 
 
-def result(text, *, native=True, preflight=False):
+def result(text, *, native=True, preflight=False, identity_live=False):
     lines = text.splitlines()
     rows = [line for line in lines if line.startswith(ROW + ' v=')]
     if len(rows) != 1:
@@ -44,7 +47,13 @@ def result(text, *, native=True, preflight=False):
     complete, retained = bool(report['complete']), bool(report['retained'])
     stage = report['stage']
     expected_checks = report['stopped'].bit_count()
-    allowed_stages = (1, 2, 3, 4, 11, IDENTITY_PREFLIGHT) if preflight else range(1, 11)
+    if identity_live:
+        allowed_stages, completed_stages = (1, 2, 3, 4, 5, 7, 8, 9, IDENTITY_COMPLETE), (IDENTITY_COMPLETE,)
+    elif preflight:
+        completed_stages = (11, IDENTITY_PREFLIGHT)
+        allowed_stages = (1, 2, 3, 4, *completed_stages)
+    else:
+        allowed_stages, completed_stages = range(1, 11), (10,)
     if (stage not in allowed_stages or report['pci_state'] > 5 or report['remap_state'] > 5
             or report['remap_stage'] > 7 or report['pci_writes'] > 48 or report['remap_writes'] > 13
             or report['proof_checks'] > 26 or report['stopped'] & ~0x03fffffc
@@ -52,7 +61,7 @@ def result(text, *, native=True, preflight=False):
             or report['released'] > report['acquired'] or (retained and report['released'])
             or report['ggtt_writes'] or report['end'] and report['end'] < report['begin']
             or report['pci_writes'] and stage < 6 or report['remap_writes'] and stage < 7
-            or complete != (stage in ((11, IDENTITY_PREFLIGHT) if preflight else (10,)) and not retained)):
+            or complete != (stage in completed_stages and not retained)):
         raise ValueError('Invalid pre-driver peer DMA lifetime')
     if preflight and (any(report[k] for k in ('pci_state', 'pci_writes', 'stopped', 'remap_state', 'remap_stage',
                                               'remap_writes', 'proof_checks', 'table', 'begin', 'end'))
@@ -62,7 +71,8 @@ def result(text, *, native=True, preflight=False):
                                         or report['xhci_cmd'] & 3 or report['xhci_status'] & 0x801 != 1
                                         or not report['xhci_legacy'] or report['xhci_legacy'] & (1 << 16)))):
         raise ValueError('Invalid read-only peer DMA preflight')
-    if complete and not preflight and (not native or not report['released'] or report['remap_writes'] != 13
+    if complete and not preflight and not identity_live and (not native or not report['released']
+                     or report['remap_writes'] != 13
                      or report['pci_state'] != 3 or report['remap_state'] != 3 or report['remap_stage'] != 5
                      or report['pci_writes'] != 2 * expected_checks or report['proof_checks'] != expected_checks + 2
                      or not 0 < report['begin'] < report['end'] <= report['begin'] + 100_000
@@ -72,10 +82,19 @@ def result(text, *, native=True, preflight=False):
                      or not all(0 < report[k] < 1 << 32 and not report[k] & 4095 for k in ('root', 'table'))
                      or report['root'] == report['table']):
         raise ValueError('Peer DMA boot lacks full restoration evidence')
+    if identity_live and (any(report[k] for k in ('pci_state', 'pci_writes', 'stopped', 'proof_checks', 'table'))
+            or (complete and (not native or not report['released'] or report['remap_writes'] != 13
+                or report['remap_state'] != 3 or report['remap_stage'] != 5
+                or not 0 < report['begin'] < report['end'] <= report['begin'] + 100_000
+                or not report['before'] or report['before'] != report['after'] or report['alias_reason']
+                or report['xhci_cmd'] & 3 or report['xhci_status'] & 0x801 != 1
+                or not report['xhci_legacy'] or report['xhci_legacy'] & (1 << 16)
+                or not 0 < report['root'] < 1 << 32 or report['root'] & 4095))):
+        raise ValueError('Identity root switch lacks preservation or full restoration evidence')
     if not native and (stage != 1 or any(report[k] for k in KEYS if k not in ('v', 'stage'))):
         raise ValueError('Emulation must refuse before pre-driver ownership')
     xhci_rows = [line for line in lines if line.startswith(XHCI_ROW)]
-    if len(xhci_rows) > 1 or (preflight and len(xhci_rows) != 1):
+    if len(xhci_rows) > 1 or ((preflight or identity_live) and len(xhci_rows) != 1):
         raise ValueError('Missing or duplicate xHCI admission receipt')
     if xhci_rows:
         xhci = fields(xhci_rows[0], XHCI_ROW, XHCI_KEYS, XHCI_HEX)
@@ -91,7 +110,7 @@ def result(text, *, native=True, preflight=False):
             raise ValueError('Invalid xHCI admission receipt')
         report['xhci'] = xhci
     inventory_rows = [line for line in lines if line.startswith(INVENTORY_ROW)]
-    if len(inventory_rows) > 1 or (inventory_rows and not preflight):
+    if len(inventory_rows) > 1 or (inventory_rows and not (preflight or identity_live)):
         raise ValueError('Unexpected peer inventory receipt')
     if inventory_rows:
         inventory = fields(inventory_rows[0], INVENTORY_ROW, ('v', 'stable', 'bus_masters'), ('bus_masters',))
@@ -110,13 +129,14 @@ def result(text, *, native=True, preflight=False):
                 or (stage < 4 and step) or (not preflight and page != report['table'])
                 or (page and (page >= 1 << 32 or page & 4095 or page == report['root']))
                 or (released and (not page or not report['released']))
-                or (stage == IDENTITY_PREFLIGHT and (step or page or released))
-                or (complete and stage != IDENTITY_PREFLIGHT and (step != 5 or not released))):
+                or ((stage == IDENTITY_PREFLIGHT or identity_live) and (step or page or released))
+                or (complete and stage not in (IDENTITY_PREFLIGHT, IDENTITY_COMPLETE) and (step != 5 or not released))):
             raise ValueError('Invalid peer table lifetime')
         report['table_lifetime'] = table
     identity_rows = [line for line in lines if line.startswith(IDENTITY_ROW)]
-    if (len(identity_rows) > 1 or (identity_rows and (not preflight or stage == 11))
-            or (stage == IDENTITY_PREFLIGHT and (not identity_rows or not inventory_rows or not table_rows))):
+    if (len(identity_rows) > 1 or (identity_rows and (not (preflight or identity_live) or stage == 11))
+            or ((stage == IDENTITY_PREFLIGHT or identity_live)
+                and (not identity_rows or not inventory_rows or not table_rows))):
         raise ValueError('Unexpected or incomplete peer identity root receipt')
     if identity_rows:
         identity = fields(identity_rows[0], IDENTITY_ROW,
@@ -136,7 +156,7 @@ def result(text, *, native=True, preflight=False):
             raise ValueError('Invalid peer identity root lifetime')
         report['identity'] = identity
     pci_rows = [line for line in lines if line.startswith(PCI_ROW)]
-    if len(pci_rows) > 1 or (pci_rows and (preflight or not native or stage < 6 or complete)):
+    if len(pci_rows) > 1 or (pci_rows and (preflight or identity_live or not native or stage < 6 or complete)):
         raise ValueError('Unexpected peer PCI exclusion receipt')
     if pci_rows:
         pci = fields(pci_rows[0], PCI_ROW, ('v', 'requester', 'lpc_exclusion_missing'), ('requester',))
@@ -147,6 +167,25 @@ def result(text, *, native=True, preflight=False):
                 or (report['released'] and (not report['before'] or report['before'] != report['after']))):
             raise ValueError('Invalid LPC exclusion refusal')
         report['pci_exclusion'] = pci
+    switch_rows = [line for line in lines if line.startswith(SWITCH_ROW)]
+    if len(switch_rows) != int(identity_live):
+        raise ValueError('Unexpected or missing identity root switch receipt')
+    if identity_live:
+        words = ('active_status', 'active_root', 'irta_before', 'irta_active', 'irta_after')
+        switch = fields(switch_rows[0], SWITCH_ROW, ('v', 'step', 'inventory', *words), words)
+        step, snapshots = switch['step'], switch['inventory']
+        if (step > 5 or snapshots > 3 or any(switch[k] >= 1 << 64 for k in words)
+                or bool(snapshots) != bool(report['inventory']['stable'])
+                or (stage < 5 and any(switch[k] for k in switch if k != 'v'))
+                or (step and (stage < 7 or not snapshots or report['identity']['step'] != 5))
+                or (step < 2 and (switch['active_root'] or switch['active_status'] or switch['irta_active']))
+                or (step < 4 and switch['irta_after'])
+                or (switch['active_root'] and (switch['active_root'] != report['identity']['arena']
+                                              or switch['active_status'] != 0xc1000000))
+                or (complete and (step != 5 or snapshots != 3 or not switch['active_root']
+                    or switch['irta_before'] != switch['irta_active'] or switch['irta_before'] != switch['irta_after']))):
+            raise ValueError('Invalid identity root transition or changed interrupt-remapping table')
+        report['switch'] = switch
     marker = 'laptop-capture: completed=' + ('yes' if complete else 'NO')
     if [line for line in lines if line.startswith('laptop-capture: completed=')] != [marker]:
         raise ValueError('Peer control and capture completion differ')
@@ -154,14 +193,15 @@ def result(text, *, native=True, preflight=False):
                 retained=retained, peer_boot=report)
 
 
-def checkpoint(pre, terminal, native=False, *, preflight=False):
+def checkpoint(pre, terminal, native=False, *, preflight=False, identity_live=False):
     checkpoint_prefixes = ('laptop-capture: boot options=', 'intel-display-', 'intel-backing-',
-                           'intel-cache-', ROW + ' v=', XHCI_ROW, INVENTORY_ROW, TABLE_ROW, PCI_ROW, IDENTITY_ROW)
+                           'intel-cache-', ROW + ' v=', XHCI_ROW, INVENTORY_ROW, TABLE_ROW, PCI_ROW, IDENTITY_ROW,
+                           SWITCH_ROW)
     before = [line for line in pre.splitlines() if line.startswith(checkpoint_prefixes)]
     after = [line for line in terminal.splitlines() if line.startswith(checkpoint_prefixes)]
     commands = [line.split('=', 1)[1] for line in before if line.startswith(checkpoint_prefixes[0])]
     if before != after or len(commands) != 1 or not any(line.startswith(ROW + ' v=') for line in before):
         raise ValueError('Pre-driver peer DMA checkpoint changed')
-    recipe(commands[0], preflight=preflight)
-    result(terminal, native=native, preflight=preflight)
+    recipe(commands[0], preflight=preflight, identity_live=identity_live)
+    result(terminal, native=native, preflight=preflight, identity_live=identity_live)
     return True

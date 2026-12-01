@@ -106,22 +106,25 @@ int main(void)
     const struct intel_peer_pci_io read_only = {.context = &hw, .guard = guard, .read = read, .now = now};
     uint32_t bus_masters = 0;
     hw.live[3].command &= ~4u;
-    assert(intel_peer_pci_observe(&hold, read_only, COUNT, 10000, &bus_masters));
+    struct intel_peer_pci_function inventory[COUNT] = {0};
+    assert(intel_peer_pci_observe(&hold, read_only, COUNT, 10000, &bus_masters, inventory));
     assert(bus_masters == (0x03fffffcu & ~(1u << 3)) && hw.reads == COUNT * 2 && !hw.writes && !hold.self);
+    for (unsigned index = 0; index < COUNT; ++index)
+        assert(inventory[index].command == hw.live[index].command && inventory[index].requester == hw.live[index].requester);
     for (unsigned read_failure = 1; read_failure <= COUNT * 2; ++read_failure) {
         setup(&hw, &hold);
         hw.fail_read = read_failure;
-        assert(!intel_peer_pci_observe(&hold, read_only, COUNT, 10000, &bus_masters));
+        assert(!intel_peer_pci_observe(&hold, read_only, COUNT, 10000, &bus_masters, NULL));
         assert(!hw.writes && !hold.self);
     }
     setup(&hw, &hold);
     hw.drift_read = COUNT + 1;
-    assert(!intel_peer_pci_observe(&hold, read_only, COUNT, 10000, &bus_masters));
+    assert(!intel_peer_pci_observe(&hold, read_only, COUNT, 10000, &bus_masters, NULL));
     assert(!hw.writes && !hold.self);
     setup(&hw, &hold);
     struct intel_peer_pci_io writing = read_only;
     writing.command = command;
-    assert(!intel_peer_pci_observe(&hold, writing, COUNT, 10000, &bus_masters));
+    assert(!intel_peer_pci_observe(&hold, writing, COUNT, 10000, &bus_masters, NULL));
     assert(!hw.reads && !hw.writes);
     setup(&hw, &hold);
     const struct intel_peer_pci_io no_lpc_owner = {&hw, guard, read, command, restored, now, NULL};

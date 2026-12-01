@@ -752,17 +752,22 @@ void kmain(void) {
     if(intel_display_capture_requested && cmdline_has_token(cmdline,"srvros.intel-dma=read-only")) intel_dma_probe_boot();
     if(intel_display_capture_requested && cmdline_has_token(cmdline,"srvros.intel-cache=read-only")) intel_cache_probe_boot();
 #ifdef SRVROS_INTEL_PEER_DMA
-    const bool peer_dma_preflight = edp_peer_dma_recipe(cmdline, true);
-    const bool peer_dma_capture = peer_dma_preflight || edp_peer_dma_recipe(cmdline, false);
+    const bool peer_dma_preflight = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_PREFLIGHT);
+    const bool peer_dma_identity = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_IDENTITY);
+    const bool peer_dma_capture = peer_dma_preflight || peer_dma_identity ||
+        edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_HOLD);
     int peer_dma_result = 0;
     if (peer_dma_capture) {
         /* Flush console damage before the trial pins out framebuffer writers. */
         boot_set_framebuffer_quiet(false);
-        console_write(peer_dma_preflight ?
+        console_write(peer_dma_identity ?
+            "intel-peer-boot: automatic peer identity-root activation, drain and restoration. No input, volume 1%.\n" :
+            peer_dma_preflight ?
             "intel-peer-boot: automatic unpublished identity-root preflight. No input, volume 1%.\n" :
             "intel-peer-boot: automatic pre-driver peer DMA isolation and restoration. No input, volume 1%.\n");
         console_write("intel-peer-boot: the original panel remains active. If unchanged after 60s, photograph and restart manually.\n");
-        peer_dma_result = intel_peer_dma_probe_boot(peer_dma_preflight);
+        peer_dma_result = intel_peer_dma_probe_boot(peer_dma_identity ? INTEL_PEER_BOOT_IDENTITY :
+            peer_dma_preflight ? INTEL_PEER_BOOT_PREFLIGHT : INTEL_PEER_BOOT_HOLD);
         if (peer_dma_result < 0) {
             console_write("intel-peer-boot: HALTED retained state before USB initialization\n");
             __asm__ volatile("cli" ::: "memory");

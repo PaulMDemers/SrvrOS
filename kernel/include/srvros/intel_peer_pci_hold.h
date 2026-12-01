@@ -51,7 +51,8 @@ struct intel_peer_pci_hold {
 
 /* Sample and recheck the exact inventory without a command or restore callback. */
 bool intel_peer_pci_observe(struct intel_peer_pci_hold *, struct intel_peer_pci_io,
-                           unsigned function_count, uint64_t deadline, uint32_t *bus_masters);
+                           unsigned function_count, uint64_t deadline, uint32_t *bus_masters,
+                           struct intel_peer_pci_function *inventory);
 
 /* Clear bus mastering on the controllable Air peers. Host bridge, IGD and
  * LPC Command are preserved. Require separate LPC exclusion before any

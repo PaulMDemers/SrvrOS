@@ -191,7 +191,9 @@ def qualify_identity(qtest, image, process):
     # Leave Bus Master Enable set throughout both root transitions. Normal
     # device operations are preserved on both sides of the private hole.
     controller = Controller(qtest, process)
-    controller.step("enable", 6)
+    irta = qtest.command("readq", VTD + 0xb8)
+    controller.step("identity", 6)
+    assert qtest.command("readq", VTD + 0xb8) == irta
     for edu in devices:
         for neighbor in (SOURCE - PAGE, PRIVATE_END):
             qtest.command("writeq", neighbor, MARKER)
@@ -215,6 +217,7 @@ def qualify_identity(qtest, image, process):
     controller.step("restore", 13)
     assert qtest.command("readl", VTD + 0x1c) == 0x41000000
     assert qtest.command("readq", VTD + 0x20) == ORIGINAL_ROOT
+    assert qtest.command("readq", VTD + 0xb8) == irta
     for edu in devices:
         qtest.dma(edu, SOURCE)
         qtest.dma(edu, READ_WRITE, write=True)
