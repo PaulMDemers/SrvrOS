@@ -1,11 +1,11 @@
 {
   "artifacts": {
-    "binary": "87b047f823ea56b1444617bc88785d5dff42b05139025e3fcd4125318d07b44a",
-    "diagnostic": "5ae601188d2873224c0d81504e1ec2f305986955ade2d73cc35b414159c225de",
-    "disk": "cfa821842f8c4ec37dcaa058f73251fbd1489e7b4431c5977140bd16ee6bfb9e",
-    "initramfs": "de3beb3292da40d545e420416802effe2f6b76a6a12537ac269f85677029abaf",
-    "kernel": "8f656c007cd01ced3c591a41496d8be41bacfe21db40c052f833b4c3fe630b59",
-    "probe": "ceb53488468ad9b7cc992edf79680808440631eb16189fbb4b2c07fe23885c3e"
+    "binary": "e8efa57232587e5f47cb288f73bffeba263632ea860b033754d03bc0d93b9d91",
+    "diagnostic": "bc406a0958c635ed66db77138059e67f38a37c7bb4c160e45b09a2925bad796b",
+    "disk": "561204beed03d0ca01f0abba716237fd1c664d5b7ba02e91a314ad2d8a9989ca",
+    "initramfs": "0beabe4b3ef83b51f624ffaa8689b849d04ff6b282f0ba6593aeaa3b16bb3635",
+    "kernel": "44361f3dfc5408f9a5bb52cfe1d1058bb4af9900509e8a850d576370a8ffcd28",
+    "probe": "525bba9b68162c2cb72e070b472f6ba2f3fcb881ec2afff74fe5e3a00719085c"
   },
   "bounded_profile": {
     "forced_heap_refusal_status": 4,
@@ -30,17 +30,20 @@
   "fsck": "clean",
   "guest_evidence": {
     "guest-hashes.json": "edb9195458391cb50251306e24dd1a91095f9bd92b56e2af079d0a3067a44685",
-    "receipt.json": "b9d9cb258e867fae93a77559699c3303235a63186547fb48f03c767fdc43222a",
-    "serial.log": "4543e62a0afdab71cdc7a044c03fc0a96a599e359c8f0450d958273b4157b533"
+    "receipt.json": "d1f7397b8dbd63a7c60711d863bd9a31b0a0c345afacd0ed11fa54b5b88fbf7b",
+    "serial.log": "de8112f0079e45c22dcad00a4433276c83be5923d6eb1fd94294ef39371fd6b7"
   },
   "mapped_heap_bytes": 479232,
-  "matched_build_manifest_sha256": "f5739562a8e90f5f4d9654e7e9c320b4f224a77c867530568aedd1822114edfa",
+  "matched_build_manifest_sha256": "5d5471099588ba83bce103928714f81e0ec61c5c379ed6a76e68937e94a5bb32",
   "native_cases": 22,
-  "os_base": "61111819eb4d99bc397b0cdb944bd34bfa9813da",
+  "os_base": "9f61b1ce7c3cad4e4a59e9fd44194d41731e280c",
   "pin_verification": {
-    "deployed_pro_runtime_preserved": true,
-    "log_sha256": "6c0c4c0e58f9810ccaa33f86d6113f815ca3e73f7992c80a94abd5b7485050af",
-    "scope": "Independent local clone initialized the exact OS gitlink without alternates."
+    "deployed_ports_base": "a7ba7b1d76517ba7277887fe75938f10241cd068",
+    "deployed_ports_tree_preserved_outside_sed": true,
+    "durable_ref": "refs/heads/pins/srvros-gnu-sed",
+    "log_sha256": "64faef054d4d5d5ee5586801c1bfe881698993f51694fac1901590934069a35a",
+    "scope": "Independent GitHub clone initialized the exact OS gitlink without alternates from the durable Ports ref.",
+    "sed_only_pr": "https://github.com/PaulMDemers/SrvrPorts/pull/23"
   },
   "pipeline": {
     "exit_status": 0,
@@ -54,30 +57,30 @@
     ],
     "status": "PASS"
   },
-  "ports_pin": "ce67117b06907bbc9191bc2963db5219ec7e5356",
+  "ports_pin": "ed08ccab249188fbb806c19a08dea9929fb848c4",
   "reference_sha256": "aceabe0cfa6cf41fedfa57ee0b25a0fab1fb3abc3be9e4c9308c22bc26cff1c6",
   "refusal_cases": 18,
   "regressions": {
     "cli": {
       "commands": 498,
       "filesystem": "clean",
-      "log_sha256": "2cb2428100666b31ed36369d6684273b7979ef92ff591f92cb42862893c30e2c",
+      "log_sha256": "e4a4cae71dd636cfa6475812881fa0ece4a3299f18aa43d33fb077509350351f",
       "status": "PASS"
     },
     "ports": {
       "filesystem": "clean",
-      "log_sha256": "8867daea2d0052ac928a257e545f811bd9010cef9182e086b1749dd43374fe48",
+      "log_sha256": "d9c03cd65f357386f96202dba6c1203cd3b80c4a69444203f349d07370beb930",
       "status": "PASS"
     }
   },
   "reproducibility": {
-    "build_source": "6357df72e4315411f5b03172711e283675dd59ea",
+    "build_source": "11d31b1d1811bee6ea9f8ee77f8c673b9e467157",
     "clean_builds": 2,
-    "final_readback": "All 120 components matched on the final test source. The only code delta adjusts the stdout-cap test fixture.",
-    "manifest_sha256": "b65076314ac80694a651a534386976bcd4774dae72f58a5a587ed059b05ad118",
+    "final_readback": "Both clean component manifests match and all 120 components were rehashed from the matched build.",
+    "manifest_sha256": "bad6f6d561412134521f543f8dc6a0a9d5a68cf29a54dd2aec89e0e558598455",
     "matching_components": 120
   },
-  "source": "2ff84b231c60776553779305fd55e6b3c9381231",
+  "source": "11d31b1d1811bee6ea9f8ee77f8c673b9e467157",
   "source_archive": {
     "sha256": "b8e72182b2ec96a3574e2998c47b7aaa64cc20ce000d8e9ac313cc07cecf28c7",
     "signature_check": "Detached signature verified with PGPy against the pinned fingerprint. PGPy does not verify revocation.",
@@ -90,8 +93,8 @@
     130
   ],
   "terminal_screenshots": {
-    "01-stdin-interrupt.png": "92fa28a43b5a7bc456b05106f0cc52ce55b56dc8540e3e3e28cf2155626a2ae6",
-    "02-substituting.png": "3c597d3e4bf9838cd51ae7446fc60b579f10c7ab03c8dae502ba760da2b114ce",
-    "03-recovery.png": "1d931ec66e75cfdfe62d70e62eb80d96b0bdedb6072da9fd6ba7cb8014926e1c"
+    "01-stdin-interrupt.png": "a60a445f1eb4fe2f517f69e31f9d68eedfcbcbd1fcdbfc559a38c8602c1701be",
+    "02-substituting.png": "84133290c0780d90d6e5a9204973618508ec4bacae5d2837c24774e555b8f7d4",
+    "03-recovery.png": "6079c779abbb621fad2b4c137422407281a5e95b449686db3280d7bb3f4835eb"
   }
 }
