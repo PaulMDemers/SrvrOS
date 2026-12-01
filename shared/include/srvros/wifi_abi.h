@@ -9,6 +9,7 @@
 #define SRV_WIFI_SELECT 1
 #define SRV_WIFI_CONNECT 2
 #define SRV_WIFI_DISCONNECT 3
+#define SRV_WIFI_ADAPTER_LIST 4
 #define SRV_WIFI_OK 0
 #define SRV_WIFI_INVALID 1
 #define SRV_WIFI_UNAVAILABLE 2
@@ -46,5 +47,16 @@ struct srv_wifi_snapshot {
 struct srv_wifi_select {
     uint64_t version,size,owner,generation;
     uint32_t index,reserved;
+};
+/* One coherent inventory read. A nonzero active_owner reserves the connection
+ * through setup and teardown. It can outlive the row after attachment loss. */
+struct srv_wifi_adapter_list {
+    uint64_t version,size,active_owner;
+    uint32_t count,reserved;
+    struct srv_wifi_adapter_entry {
+        uint64_t owner;
+        uint32_t flags,reserved;
+        char label[32];
+    } adapter[SRV_WIFI_ADAPTERS];
 };
 #endif

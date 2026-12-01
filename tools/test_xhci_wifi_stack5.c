@@ -65,6 +65,8 @@ static scheduler_wait_condition_fn resident_eligible;
 static jmp_buf resident_wait;
 static bool in_resident,resident_parked;
 static bool desktop_wait_service,desktop_timer_running,desktop_replug_wait_service,desktop_hub_resolver;
+static bool desktop_hub_switch,desktop_hub_switched;
+static void desktop_switch_idle_route(void);
 static void resident_turn(void);
 #ifndef SRVROS_XHCI_HTTP5_HOST_TEST
 bool scheduler_spawn(const char *name,scheduler_thread_fn entry,void *arg){
@@ -1112,6 +1114,7 @@ static bool desktop_running(void *context){
   assert(!net_status_info(&status) && !status.dhcp_configured && !status.local_ip);
   resident_turn();
   assert(resident_parked && !resident_eligible(NULL));
+  if(desktop_hub_switch && !desktop_hub_switched)desktop_switch_idle_route();
   struct srv_wifi_select request={SRV_WIFI_VERSION,sizeof request,view.owner,desktop_first_generation,0,0};
   assert(wifi_service_request(SRV_WIFI_CONNECT,&request)==SRV_WIFI_STALE);
   request.generation=view.generation;
@@ -1549,6 +1552,18 @@ static unsigned alternate_sends;
 static bool alternate_send(void *c,const uint8_t *p,uint16_t n){(void)c;(void)p;(void)n;alternate_sends++;assert(0);return false;}
 static uint64_t alternate_poll(void *c,uint64_t n,bool verbose){(void)c;(void)n;(void)verbose;return 0;}
 static bool alternate_link(void *c,struct net_device_link *out){(void)c;*out=(struct net_device_link){.up=true};return true;}
+static bool desktop_switch_owner(void *c,uint64_t epoch){return c==&alternate_sends && epoch==1;}
+static void desktop_switch_idle_route(void){
+ struct net_device_ops alternate={.name="alternate",.context=&alternate_sends,.mac={2,7,1,2,3,4},
+  .send=alternate_send,.poll=alternate_poll,.link=alternate_link};
+ struct net_bounded_probe probe={0};
+ const struct net_bounded_probe_io io={&alternate_sends,desktop_switch_owner,desktop_switch_owner};
+ assert(net_device_register_bounded_wifi(&alternate));
+ assert(net_bounded_probe_init_connection(&probe,&io,&alternate,1,test_time+1000000));
+ assert(net_device_selected_is(&alternate) && !memcmp(net_device_mac(),alternate.mac,6));
+ assert(net_bounded_probe_disconnect(&probe) && net_device_retire(&alternate));
+ desktop_hub_switched=true;
+}
 static void probe_setup(unsigned);
 /* Real original RX leases through slot63; noise is supplied only while
  * preparing earlier slots. No positive boundary test relies on the old
@@ -1854,8 +1869,10 @@ static void connection_dhcp_receipt(unsigned fault){
 int STACK5_TEST_MAIN(int argc,char **argv){
 #ifdef SRVROS_RTL8188CU_IP_TEST
 #if defined(SRVROS_NETGEAR_AUTO_FIXTURE) && defined(__linux__)
- if(argc==4 && (!strcmp(argv[1],"--rtl8822bu-auto") || !strcmp(argv[1],"--rtl8822bu-auto-offline"))){
-  netgear_auto_case=!strcmp(argv[1],"--rtl8822bu-auto")?1:2;
+ if(argc==4 && (!strcmp(argv[1],"--rtl8822bu-auto") || !strcmp(argv[1],"--rtl8822bu-auto-offline") ||
+                !strcmp(argv[1],"--rtl8822bu-auto-switch"))){
+  netgear_auto_case=!strcmp(argv[1],"--rtl8822bu-auto-offline")?2:1;
+  if(!strcmp(argv[1],"--rtl8822bu-auto-switch"))assert(net_bounded_connection_enable_adapter_switching());
   bu_station_ip_fixture=bu_station_desktop_fixture=true;
   bu_station_desktop_diagnostics_offline=netgear_auto_case==2;
   batch_trace=test_io_gate_allowed=desktop_timer_running=desktop_replug_wait_service=true;
@@ -2057,7 +2074,8 @@ int STACK5_TEST_MAIN(int argc,char **argv){
   }
   return 0;
  }
- if(argc==4 && !strcmp(argv[1],"--rtl8188cu-desktop")){
+ if(argc==4 && (!strcmp(argv[1],"--rtl8188cu-desktop") || !strcmp(argv[1],"--rtl8188cu-desktop-switch"))){
+  if(!strcmp(argv[1],"--rtl8188cu-desktop-switch"))assert(net_bounded_connection_enable_adapter_switching());
   rtl_station_ip_fixture=rtl_station_desktop_fixture=true;
   rtl_station_report_fixture=RTL_CU_CCX_ACKED;
   test_io_gate_allowed=true;
@@ -2124,6 +2142,14 @@ int STACK5_TEST_MAIN(int argc,char **argv){
  if(argc==2 && !strcmp(argv[1],"--desktop-hub")){desktop_hub_case(false,false);return 0;}
  if(argc==2 && !strcmp(argv[1],"--desktop-hub-resolver")){desktop_hub_case(true,false);return 0;}
  if(argc==2 && !strcmp(argv[1],"--desktop-hub-reconnect")){desktop_hub_case(false,true);return 0;}
+ if(argc==2 && !strcmp(argv[1],"--desktop-hub-switch")){
+  assert(net_bounded_connection_enable_adapter_switching());
+  desktop_hub_switch=true;
+  desktop_hub_case(false,true);
+  assert(desktop_hub_switched);
+  puts("xhci desktop Wi-Fi: PASS Edimax reconnect and fresh traffic after a different provider owned the route");
+  return 0;
+ }
  if(argc==2 && !strcmp(argv[1],"--desktop-removed")){desktop_case(true);return 0;}
  if(argc==2 && !strcmp(argv[1],"--desktop-reconnect")){desktop_reconnect_case();return 0;}
  if(argc==3 && !strcmp(argv[1],"--desktop-active-remove")){

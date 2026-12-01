@@ -127,7 +127,9 @@ static enum mt76_join5_send wifi_stack5_window(void *c,struct wpa2_ccmp *keys,ui
  bool registered=wifi_stream5_data_owned(c) && (wifi_stream5.connection_mode && wifi_stack5_net.identity?
   wifi_stack5_net.state==MT76_NET5_DOWN && !wifi_stack5_net.attached && !wifi_stack5_net.io.context &&
    !wifi_stack5_net.faults && !wifi_stack5_net.dropped && wifi_handoff5_equal(wifi_stack5_net.ops.mac,peer->peer.station,6):
-  mt76_net5_init(&wifi_stack5_net,peer->peer.station));
+  (wifi_stream5.resident && net_bounded_connection_adapter_switching()?
+   mt76_net5_init_with_registry(&wifi_stack5_net,peer->peer.station,net_device_register_bounded_wifi):
+   mt76_net5_init(&wifi_stack5_net,peer->peer.station)));
  wifi_stack5.base_enqueued=wifi_stack5_net.enqueued;wifi_stack5.base_submitted=wifi_stack5_net.submitted;
  wifi_stack5.base_completed=wifi_stack5_net.completed;wifi_stack5.base_received=wifi_stack5_net.received;
  bool good=wifi_stream5_data_owned(c) && registered && mt76_net5_attach(&wifi_stack5_net,epoch,&io) && mt76_net5_set_ready(&wifi_stack5_net,epoch,wifi_stack5_ready);

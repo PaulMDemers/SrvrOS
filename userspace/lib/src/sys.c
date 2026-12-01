@@ -698,6 +698,10 @@ long srv_wifi_snapshot(uint64_t owner,struct srv_wifi_snapshot *info) {
     if(info){info->version=SRV_WIFI_VERSION;info->size=sizeof *info;}
     return srv_syscall3(SYS_WIFI,SRV_WIFI_SNAPSHOT,(long)owner,(long)info);
 }
+long srv_wifi_adapter_list(struct srv_wifi_adapter_list *list) {
+    if(list){list->version=SRV_WIFI_VERSION;list->size=sizeof *list;}
+    return srv_syscall3(SYS_WIFI,SRV_WIFI_ADAPTER_LIST,0,(long)list);
+}
 long srv_wifi_select(const struct srv_wifi_select *request) {
     return srv_syscall3(SYS_WIFI,SRV_WIFI_SELECT,0,(long)request);
 }

@@ -28,6 +28,9 @@ long srv_wifi_snapshot(uint64_t owner,struct srv_wifi_snapshot *out){
     if(wifi_bad==6 && out->count)out->row[0].channel=197;
     return result;
 }
+long srv_wifi_adapter_list(struct srv_wifi_adapter_list *out) {
+    return wifi_service_adapter_list(out);
+}
 long srv_wifi_select(const struct srv_wifi_select *request){
     wifi_selects++;
     if(wifi_race){struct mt76_scan_batch b=wifi_batch();const struct mt76_selection_io io={&wifi_live[0],wifi_owned};assert(wifi_service_refresh(wifi_owner[0],&b,&io));wifi_race=false;}
@@ -132,6 +135,27 @@ static void test_managed_wifi(bool realtek) {
     assert(wifi_service_finish(owner,&managed,&command,true));
     tool_system_refresh(&t,1);tool_system_layout(&t);
     assert((t.wifi.flags&SRV_WIFI_CONNECTED) && t.buttons[8].enabled);
+    bool alternative=true;
+    const struct wifi_service_provider sibling={&alternative,"Second adapter",wifi_present};
+    uint64_t alternate=wifi_service_publish_fixed(&sibling,1,10,demers24,sizeof demers24-1,2);
+    assert(alternate);
+    t.window.width=280;t.window.height=240;
+    tool_system_refresh(&t,1);
+    assert(t.buttons[6].enabled && t.buttons[6].frame.x+t.buttons[6].frame.w<=280);
+    tool_wifi_action(&t,(struct desk_action){SYSTEM_WIFI_ADAPTER,DESK_WIDGET_ACTIVATED});
+    assert(t.context.opened && !strcmp(t.context.items[0].shortcut,"Connected"));
+    desk_popup_cancel(&t.context);
+    tool_wifi_action(&t,(struct desk_action){SYSTEM_WIFI_ADAPTER_CHOICE+1,DESK_WIDGET_ACTIVATED});
+    assert(t.wifi.owner==alternate && t.wifi_adapters.active_owner==owner);
+    desk_list_select(&t.wifi_table.body,0);
+    tool_wifi_action(&t,(struct desk_action){SYSTEM_WIFI_TABLE,DESK_WIDGET_CHANGED});
+    assert(!t.buttons[7].enabled && !t.buttons[8].enabled);
+    tool_wifi_action(&t,(struct desk_action){SYSTEM_WIFI_ADAPTER,DESK_WIDGET_ACTIVATED});
+    desk_popup_cancel(&t.context);
+    tool_wifi_action(&t,(struct desk_action){SYSTEM_WIFI_ADAPTER_CHOICE,DESK_WIDGET_ACTIVATED});
+    assert(t.wifi.owner==owner && t.buttons[8].enabled);
+    wifi_service_remove(alternate);
+    t.window.width=760;t.window.height=500;
     tool_system_action(&t,(struct desk_action){SYSTEM_WIFI_DISCONNECT,DESK_WIDGET_ACTIVATED});
     assert(t.wifi.flags&SRV_WIFI_DISCONNECTING);
     assert(wifi_service_take(owner,&managed,&command) && command.operation==SRV_WIFI_DISCONNECT);
@@ -241,8 +265,15 @@ int main(void) {
     desk_list_select(&t.wifi_table.body,0);tool_system_action(&t,(struct desk_action){SYSTEM_WIFI_TABLE,DESK_WIDGET_CHANGED});assert(t.buttons[5].enabled);
     tool_system_action(&t,(struct desk_action){SYSTEM_WIFI_SELECT,DESK_WIDGET_ACTIVATED});assert(wifi_selects==1 && t.wifi.selected==0 && strstr(t.wifi_notice,"not available"));
     wifi_render_fixture(&t);
-    tool_system_action(&t,(struct desk_action){SYSTEM_WIFI_ADAPTER,DESK_WIDGET_ACTIVATED});assert(t.wifi.owner==wifi_owner[1] && t.wifi_table.body.selected==-1 && !t.buttons[5].enabled);
-    tool_system_action(&t,(struct desk_action){SYSTEM_WIFI_ADAPTER,DESK_WIDGET_ACTIVATED});assert(t.wifi.owner==wifi_owner[0]);
+    tool_system_action(&t,(struct desk_action){SYSTEM_WIFI_ADAPTER,DESK_WIDGET_ACTIVATED});
+    assert(t.context.opened && t.wifi.owner==wifi_owner[0] && t.wifi_choices[1]==wifi_owner[1]);
+    desk_popup_cancel(&t.context);
+    tool_system_action(&t,(struct desk_action){SYSTEM_WIFI_ADAPTER_CHOICE+1,DESK_WIDGET_ACTIVATED});
+    assert(t.wifi.owner==wifi_owner[1] && t.wifi_table.body.selected==-1 && !t.buttons[5].enabled);
+    tool_system_action(&t,(struct desk_action){SYSTEM_WIFI_ADAPTER,DESK_WIDGET_ACTIVATED});
+    desk_popup_cancel(&t.context);
+    tool_system_action(&t,(struct desk_action){SYSTEM_WIFI_ADAPTER_CHOICE,DESK_WIDGET_ACTIVATED});
+    assert(t.wifi.owner==wifi_owner[0]);
     desk_list_select(&t.wifi_table.body,0);wifi_race=true;
     tool_system_action(&t,(struct desk_action){SYSTEM_WIFI_SELECT,DESK_WIDGET_ACTIVATED});assert(t.wifi_table.body.selected==-1 && strstr(t.wifi_notice,"list changed") && t.wifi.selected==SRV_WIFI_NONE);
     for(wifi_bad=1;wifi_bad<=6;wifi_bad++){tool_system_refresh(&t,1);assert(!t.wifi_valid && !t.wifi.count && !t.buttons[5].enabled);}

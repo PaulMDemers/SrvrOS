@@ -26,3 +26,9 @@ startup scale. Pair checks such as keypresses, pointer alignment and
 audible sound with the operator's observations. If a trial stopped early,
 record the last proved stage, the outstanding checks and the recovery
 evidence in the unit handoff. Preserve diagnostic failures on retries.
+
+For a multi-adapter Wi-Fi trial, match each Connect and Disconnect to its
+attachment and connection generation. A shared SSID, a log that saved cleanly,
+or a successful reboot cannot identify which adapter carried traffic. Use the
+[lifecycle guide](../../../docs/wifi-connection-lifecycle.md#choosing-another-adapter)
+for the ownership and per-leg evidence.

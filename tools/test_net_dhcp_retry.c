@@ -22,7 +22,8 @@ static bool up,known,owner,current_tx_completed,offer_delivered,ack_delivered;
 static uint32_t peer_xid;
 static uint8_t sent[3][1514];static uint16_t sent_size[3];static unsigned sent_count;
 static struct net_dhcp_retry_guard guard;
-static const uint8_t station[6]={2,1,2,3,4,5},server_mac[6]={2,9,8,7,6,5};
+static uint8_t station[6]={2,1,2,3,4,5};
+static const uint8_t server_mac[6]={2,9,8,7,6,5};
 static unsigned char caller_token;
 uint64_t timer_ticks(void){return test_ticks;}
 uint64_t timer_monotonic_us(void){return test_us+=monotonic_step;}

@@ -18,6 +18,7 @@ uint64_t wifi_service_publish(const struct wifi_service_provider *,
 bool wifi_service_refresh(uint64_t,const struct mt76_scan_batch *,const struct mt76_selection_io *);
 void wifi_service_remove(uint64_t);
 int wifi_service_snapshot(uint64_t,struct srv_wifi_snapshot *);
+int wifi_service_adapter_list(struct srv_wifi_adapter_list *);
 /* Trial UI admission only; does not accept discovery or authorize RF work. */
 bool wifi_service_trial_ready(int,const struct srv_wifi_snapshot *,bool allow_empty);
 int wifi_service_select(const struct srv_wifi_select *);
@@ -38,6 +39,9 @@ bool wifi_service_rearm_connection(uint64_t,void *,const struct wifi_service_com
 /* Rearm the exact failed Connect only after the provider proves cleanup. */
 bool wifi_service_retry_connection(uint64_t,void *,const struct wifi_service_command *,uint64_t next_generation);
 void wifi_service_seal_connection(uint64_t,void *,bool success);
+/* May follow inventory removal. Only the retired native owner can release
+ * the reservation after proving that no IP or USB owner remains live. */
+bool wifi_service_release(uint64_t,void *);
 struct wifi_service_counts { uint64_t published,reads,selected,stale,refused,removed; };
 /* Anonymous boot-lifetime totals, saturating; same serialized CPU0 contract. */
 void wifi_service_counts(struct wifi_service_counts *);

@@ -626,6 +626,12 @@ static bool bu_capture(const uint8_t *image,uint64_t size,enum bu_mode mode,
                 up->parked=up->stopped && bu_park(up);
                 *return_safe=radio_parked && rx_retired && up->stopped && !d->ep0_quarantined && !xhci.command_failed &&
                     (!up->power_touched || up->parked);
+#if BU_DESKTOP_SUPPORT
+                if(*return_safe && up->desktop && !bu_desktop.park_for_replug){
+                    (void)wifi_service_release(bu_desktop.owner,&bu_desktop);
+                    bu_desktop.owner=0;
+                }
+#endif
                 if(!failure && !*return_safe)failure="retirement";
                 d->rtl8822bu_firmware_active=false;
             }

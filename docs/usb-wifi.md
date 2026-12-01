@@ -10,8 +10,8 @@ observations, not accepted2.4GHz RF support. The pending v1072.4GHz diagnostic w
 withdrawn before installation. New installation and runtime gates refuse that
 captured2.4GHz RF recipe. Historical rendering remains for offline regression.
 
-The [MacBookPro11,2 integrated regression](machines/macbookpro11-2.md#integrated-three-adapter-regression)
-tracks the latest Edimax, RTL8188CUS and Netgear A6150 hardware results.
+The [MacBookPro11,2 release check](machines/macbookpro11-2.md#usb-wi-fi-release-check)
+records the matching-image hardware results for Edimax, RTL8188CUS and Netgear A6150.
 USB Wi-Fi uses explicit trial profiles on that machine. The
 [desktop Wi-Fi lifecycle](wifi-connection-lifecycle.md) describes provider
 ownership and cleanup.

@@ -1,16 +1,15 @@
 # Desktop Wi-Fi connection lifecycle
 
-This is the proposed contract for the desktop Wi-Fi paths. It starts with
-one active network provider and the existing same-adapter recovery checks.
+This describes the desktop Wi-Fi contract. One provider owns IPv4 at a
+time, including while connecting and during cleanup.
 See the [MacBook Pro trial record](machines/macbookpro11-2.md#netgear-desktop-return-and-lifecycle-audit)
 for the observations that motivate the change.
 
-The [three-adapter regression](machines/macbookpro11-2.md#integrated-three-adapter-regression)
-records two cases where the radio acknowledged Discover and the DHCP loop
-reached its poll ceiling before receiving an Offer. The Request retry policy
-below applies after an Offer has been accepted. A follow-up capture should
-record AP/server visibility and the receive window for the same transaction.
-The Edimax desktop resolver failure is tracked separately from DHCP.
+The [three-adapter release check](machines/macbookpro11-2.md#usb-wi-fi-release-check)
+records WPA2, IP traffic, and clean retirement. Earlier runs exposed a shared
+DHCP poll ceiling and an Edimax desktop hostname resolution failure. The
+[machine record](machines/macbookpro11-2.md#current-handoff) links those failures
+to the elapsed-deadline and fixed-hostname follow-up captures.
 
 ## Identity and state
 
@@ -85,6 +84,67 @@ using the old slot and prove endpoint retirement or Disable Slot before
 releasing DMA references. Deconfigure the old IP state and release its
 provider before selecting another. Keep attachment identity separate from
 the selected default route.
+
+## Choosing another adapter
+
+System > Wi-Fi and Settings > Wi-Fi show the same **Choose adapter** menu when
+multiple Wi-Fi providers have published their discovery results. The menu
+selects what the window displays. Each entry binds to its attachment ID,
+including while a menu stays open across USB removal. Disconnect the current
+adapter and wait for cleanup, then choose the destination adapter, select its
+network and click Connect. Two adapters can advertise the same network name
+and channel. The attachment ID still distinguishes the two Connect requests.
+
+The service reserves the route when it queues Connect and keeps that
+reservation through authentication, DHCP and teardown. An attachment can
+disappear from the menu while its native owner is still retiring. The native
+owner releases the reservation after a proved disconnect, a proved retry
+boundary or verified terminal cleanup. A stale attachment or discovery
+generation cannot acquire the route.
+
+The adapter-switch trial admits only the captured three-device hub topology.
+Native owners prepare in sequence. One resident IPv4 worker is reused across
+connections. Each new connection binds the selected provider's MAC and starts
+with deconfigured IPv4. Each registered provider has its own increasing
+connection epoch. The registry preserves old identities as tombstones.
+Ordinary wired selection remains immutable.
+
+The journaled desktop checklist exercises Edimax → Realtek → Netgear → Edimax
+through two configured access points, with a clean Disconnect and HTTP check
+on each leg. The current Edimax transport supports two lifetimes per trial.
+Netgear keeps four 32 KiB receives queued during its active receive windows.
+Exit collects per-driver results before saving and unmounting the workspace.
+Physical acceptance belongs in the [MacBook Pro record](machines/macbookpro11-2.md#adapter-selection).
+
+Build the matched SrvrOS and SrvrApps revisions first. Run the service, ABI,
+System and IP handoff tests with `make test-wifi-service test-wifi-syscall
+test-system test-net-bounded-probe`. The `xhci-stack5-host` fixture supports
+`--desktop-hub-switch`, `--rtl8188cu-desktop-switch` and
+`--rtl8822bu-auto-switch`. Supply the pinned PHY profile followed by firmware
+for RTL8188CU, and firmware followed by PHY profile for Netgear. These checks cover the native owner code with
+modeled USB and AP traffic. The mixed Edimax case moves the real stack
+through an alternate provider between the two Edimax lifetimes.
+`python3 tools/desktop_system_smoke.py --wifi-adapter-trial` opens the real
+Help and System apps, checks the Wi-Fi page, and verifies an actual window
+resize before exercising the narrow layout.
+
+Stage the combined image with `tools/hardware_boot.py stage`,
+`--laptop-probe-volume`, the bound `--startup-journal`, and
+`--wifi-adapter-switch`. Pass the Edimax firmware directory and PMK,
+the RTL8188CU firmware directory, PHY profile and station record, and the
+Netgear firmware directory, PHY profile and preserve-IP station record,
+in that order. Use the local private staging and root-only EFI workflow.
+One archive binds all three firmware packages, one shared Realtek license,
+the three network credentials and the startup journal. Keep the archived
+logs and payload access restricted.
+
+The exact VM boot uses a disposable GPT workspace and no matching radio.
+It checks that the desktop trial refuses admission and saves its outcome.
+Rehearse with the independent journal present, workspace absent, journal
+refused, and both destinations refused. For the physical return, correlate
+each `wifi-adapter-route` bind and release with the matching driver
+generation and the operator's HTTP and USB workspace results. Record
+unverified or skipped legs separately from persistence and recovery.
 
 ## Qualification order
 

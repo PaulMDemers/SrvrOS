@@ -232,12 +232,13 @@ static bool rtl_cu_ip_drain(struct xhci_device *d,uint64_t deadline) {
 }
 
 static bool rtl_cu_ip_register(struct xhci_device *d) {
-    if(!net_device_registry_empty() || !rtl_cu_station_owned(d))return false;
+    bool shared=rtl_station.desktop && net_bounded_connection_adapter_switching();
+    if((!shared && !net_device_registry_empty()) || !rtl_cu_station_owned(d))return false;
     rtl_ip.ops=(struct net_device_ops){
         .name="rtl8188cu-ccmp",.context=d,.priority=1,.send=rtl_cu_ip_send,.poll=rtl_cu_ip_poll,.link=rtl_cu_ip_link,
     };
     copy_bytes(rtl_ip.ops.mac,rtl_station.peer.station,sizeof rtl_ip.ops.mac);
-    rtl_ip.registered=net_device_register(&rtl_ip.ops);
+    rtl_ip.registered=shared?net_device_register_bounded_wifi(&rtl_ip.ops):net_device_register(&rtl_ip.ops);
     return rtl_ip.registered;
 }
 

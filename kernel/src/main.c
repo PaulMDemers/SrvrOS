@@ -1137,6 +1137,140 @@ static bool journaled_usb_radio_recipe(const char *cmdline,const char *capture) 
     return !*cmdline;
 }
 
+enum wifi_switch_radio { WIFI_SWITCH_EDIMAX,WIFI_SWITCH_REALTEK,WIFI_SWITCH_NETGEAR,WIFI_SWITCH_RADIOS };
+struct wifi_switch_owner {
+    enum wifi_switch_radio radio;
+    const struct initramfs_file *firmware,*profile,*credential;
+    uint64_t owner;
+    volatile bool ready,stop,finished;
+    bool started,passed;
+};
+static struct wifi_switch_owner wifi_switch_owners[WIFI_SWITCH_RADIOS];
+static uint64_t wifi_switch_startup_flags;
+
+static bool wifi_switch_owner_ready(void *context) {
+    struct wifi_switch_owner *owner=context;
+    struct srv_wifi_adapter_list list;
+    uint64_t flags;
+    __asm__ volatile("pushfq; popq %0; cli":"=r"(flags)::"memory");
+    bool listed=wifi_service_adapter_list(&list)==SRV_WIFI_OK;
+    if(flags&512)__asm__ volatile("sti":::"memory");
+    if(!listed)return false;
+    for(unsigned i=0;i<list.count;i++){
+        uint64_t id=list.adapter[i].owner;
+        bool known=false;
+        for(unsigned j=0;j<WIFI_SWITCH_RADIOS;j++)if(wifi_switch_owners[j].owner==id)known=true;
+        if(known)continue;
+        if(owner->owner)return false;
+        owner->owner=id;
+    }
+    owner->ready=owner->owner!=0;
+    console_printf("wifi-adapter-trial: adapter=%u published=%u owner=%u\n",
+        (uint64_t)owner->radio,(uint64_t)owner->ready,owner->owner);
+    return owner->ready && !owner->stop;
+}
+
+static bool wifi_switch_owner_running(void *context) {
+    const struct wifi_switch_owner *owner=context;
+    return !owner->stop;
+}
+
+static void wifi_switch_owner_run(void *context) {
+    struct wifi_switch_owner *owner=context;
+    const struct initramfs_file *firmware=owner->firmware;
+    const struct initramfs_file *profile=owner->profile;
+    const struct initramfs_file *credential=owner->credential;
+    bool safe=false;
+    switch(owner->radio){
+    case WIFI_SWITCH_EDIMAX:
+        owner->passed=xhci_wifi_run_shared_desktop5(firmware->data,firmware->size,
+            owner,wifi_switch_owner_ready,wifi_switch_owner_running);
+        safe=xhci_wifi_desktop5_return_safe();
+        break;
+    case WIFI_SWITCH_REALTEK:
+        owner->passed=xhci_rtl8188cu_run_desktop(firmware->data,firmware->size,profile->data,profile->size,
+            credential->data,credential->size,owner,wifi_switch_owner_ready,wifi_switch_owner_running);
+        safe=xhci_rtl8188cu_desktop_return_safe();
+        break;
+    case WIFI_SWITCH_NETGEAR:
+        owner->passed=xhci_rtl8822bu_run_desktop(firmware->data,firmware->size,profile->data,profile->size,
+            credential->data,credential->size,owner,wifi_switch_owner_ready,wifi_switch_owner_running,false,NULL,&safe);
+        break;
+    default:break;
+    }
+    console_printf("wifi-adapter-trial: adapter=%u passed=%u safe=%u\n",
+        (uint64_t)owner->radio,(uint64_t)owner->passed,(uint64_t)safe);
+    if(!safe){
+        __asm__ volatile("cli":::"memory");
+        console_set_framebuffer_muted(false);
+        console_clear();
+        console_printf("Wi-Fi adapter %u stopped with USB ownership retained.\n",(uint64_t)owner->radio);
+        console_printf("Wi-Fi failure journal saved=%u\n",
+            (uint64_t)startup_journal_checkpoint_held(wifi_switch_startup_flags));
+        console_write("Hold Power OFF, then Power ON for Ubuntu.\n");
+        console_sync();
+        halt_forever();
+    }
+    owner->finished=true;
+}
+
+static void wifi_switch_wait_turn(void) {
+    static struct scheduler_wait_queue wait;
+    uint64_t deadline=timer_ticks()+1;
+    if(!scheduler_wait_timeout(&wait,idle_capture_due,&deadline,deadline))scheduler_yield();
+}
+
+static bool wifi_switch_trial(uint64_t startup_flags) {
+    wifi_switch_startup_flags=startup_flags;
+    struct wifi_switch_owner *owners=wifi_switch_owners;
+    owners[WIFI_SWITCH_EDIMAX]=(struct wifi_switch_owner){.radio=WIFI_SWITCH_EDIMAX,
+        .firmware=initramfs_find("/firmware/mt7610e.bin")};
+    owners[WIFI_SWITCH_REALTEK]=(struct wifi_switch_owner){.radio=WIFI_SWITCH_REALTEK,
+        .firmware=initramfs_find("/firmware/rtl8192cufw_TMSC.bin"),
+        .profile=initramfs_find("/rtl8188cu-passive.bin"),.credential=initramfs_find("/cfg/rtl8188cu-wpa2.bin")};
+    owners[WIFI_SWITCH_NETGEAR]=(struct wifi_switch_owner){.radio=WIFI_SWITCH_NETGEAR,
+        .firmware=initramfs_find("/firmware/rtw8822b_fw.bin"),
+        .profile=initramfs_find("/rtl8822bu-phy.bin"),.credential=initramfs_find("/cfg/rtl8822bu-wpa2.bin")};
+    for(unsigned i=0;i<WIFI_SWITCH_RADIOS;i++)
+        if(!owners[i].firmware || (i!=WIFI_SWITCH_EDIMAX && (!owners[i].profile || !owners[i].credential)))return false;
+    if(!net_bounded_connection_enable_adapter_switching())return false;
+    bool ready=true;
+    for(unsigned i=0;i<WIFI_SWITCH_RADIOS && ready;i++){
+        struct wifi_switch_owner *owner=&owners[i];
+        owner->started=scheduler_spawn("wifi-native",wifi_switch_owner_run,owner);
+        if(owner->started)while(!owner->ready && !owner->finished)wifi_switch_wait_turn();
+        ready=owner->ready && !owner->finished;
+    }
+    console_printf("wifi-adapter-trial: desktop_ready=%u\n",(uint64_t)ready);
+    int64_t pid=ready?process_spawn_background_elf_args_quiet("/fat/bin/deskd","--wifi-adapter-trial"):-1;
+    uint64_t status=0;
+    bool passed=pid>0 && process_wait((uint64_t)pid,&status,false)==pid && !status;
+
+    /* Request teardown only after the desktop has exited. Stop the route
+     * owner first so the other owners can retire under an idle USB gate. */
+    struct srv_wifi_adapter_list list;
+    uint64_t flags;
+    __asm__ volatile("pushfq; popq %0; cli":"=r"(flags)::"memory");
+    (void)wifi_service_adapter_list(&list);
+    if(flags&512)__asm__ volatile("sti":::"memory");
+    for(unsigned i=0;i<WIFI_SWITCH_RADIOS;i++)
+        if(owners[i].started && owners[i].owner && owners[i].owner==list.active_owner){
+            owners[i].stop=true;
+            while(!owners[i].finished)wifi_switch_wait_turn();
+        }
+    for(unsigned i=WIFI_SWITCH_RADIOS;i>0;i--){
+        struct wifi_switch_owner *owner=&owners[i-1];
+        if(owner->started){
+            owner->stop=true;
+            while(!owner->finished)wifi_switch_wait_turn();
+        }
+        passed=passed && owner->passed;
+    }
+    net_bounded_connection_report_adapter_switching();
+    console_printf("wifi-adapter-trial: complete=%u desktop_status=%u\n",(uint64_t)passed,status);
+    return passed;
+}
+
 static bool ehci_trial_release(const char *cmdline, char release[17], const char *mode, char log_volume[9]) {
     const char *prefix[] = { "srvros.storage=ram srvros.ehci=", mode, " srvros.ehci-release=" };
     for (unsigned i = 0; i < sizeof(prefix) / sizeof(prefix[0]); i++) {
@@ -2039,6 +2173,9 @@ void kmain(void) {
     bool startup_diagnostic=cmdline_has_token(cmdline,"srvros.startup-diagnostic=1");
     bool reconnect_journal=cmdline_has_token(cmdline,"srvros.startup-journal=1");
     bool startup_journal_requested=startup_diagnostic || reconnect_journal;
+    const char *wifi_switch_token="srvros.capture=wifi-adapter-switch";
+    bool wifi_switch_capture=cmdline_has_token(cmdline,wifi_switch_token);
+    if(wifi_switch_capture && !journaled_usb_radio_recipe(cmdline,wifi_switch_token))halt_forever();
     const char *netgear_identity_token="srvros.capture=wifi-rtl8822bu";
     const char *netgear_firmware_token="srvros.capture=wifi-rtl8822bu-firmware";
     const char *netgear_board_token="srvros.capture=wifi-rtl8822bu-board";
@@ -2075,7 +2212,7 @@ void kmain(void) {
         netgear_firmware?netgear_firmware_token:netgear_identity_token))halt_forever();
     if(rtl8188cu_capture && !journaled_usb_radio_recipe(cmdline,rtl8188cu_desktop?realtek_desktop_token:rtl8188cu_ip?realtek_ip_token:rtl8188cu_wpa2?realtek_wpa_token:rtl8188cu_passive?realtek_passive_token:
         rtl8188cu_firmware?realtek_firmware_token:realtek_identity_token))halt_forever();
-    bool usb_radio_capture=rtl8188cu_capture || netgear_capture;
+    bool usb_radio_capture=rtl8188cu_capture || netgear_capture || wifi_switch_capture;
     if(startup_journal_requested && (!(usb_radio_capture || wifi_reconnect5_recipe(cmdline) || wifi_early5_recipe(cmdline) ||
                                        wifi_connection5_recipe(cmdline,true)) ||
         (startup_diagnostic && reconnect_journal)))halt_forever();
@@ -2376,19 +2513,19 @@ void kmain(void) {
     }
     xhci_set_storage_writable(cmdline_has_token(cmdline, "srvros.usb-storage=rw"));
     bool gestures=cmdline_has_token(cmdline,"srvros.trackpad=gestures");
-    xhci_set_trackpad_gestures(gestures);
-    xhci_set_trackpad_pointer(netgear_desktop || rtl8188cu_desktop || gestures || cmdline_has_token(cmdline, "srvros.trackpad=pointer"));
+    xhci_set_trackpad_gestures(gestures || wifi_switch_capture);
+    xhci_set_trackpad_pointer(wifi_switch_capture || netgear_desktop || rtl8188cu_desktop || gestures || cmdline_has_token(cmdline, "srvros.trackpad=pointer"));
     xhci_set_trackpad_capture(cmdline_has_token(cmdline, "srvros.trackpad=capture"));
     xhci_set_network_enabled(cmdline_has_token(cmdline,"srvros.usb-network=ecm"));
-    xhci_set_wifi_probe_enabled(cmdline_has_token(cmdline,"srvros.usb-wifi=probe"));
-    xhci_set_wifi_mac_startup(cmdline_has_token(cmdline,"srvros.capture=wifi-firmware") &&
-        cmdline_has_token(cmdline,"srvros.wifi-mac-startup=1"));
-    xhci_set_wifi_firmware_enabled(cmdline_has_token(cmdline,"srvros.capture=wifi-firmware"));
+    xhci_set_wifi_probe_enabled(wifi_switch_capture || cmdline_has_token(cmdline,"srvros.usb-wifi=probe"));
+    xhci_set_wifi_mac_startup(wifi_switch_capture || (cmdline_has_token(cmdline,"srvros.capture=wifi-firmware") &&
+        cmdline_has_token(cmdline,"srvros.wifi-mac-startup=1")));
+    xhci_set_wifi_firmware_enabled(wifi_switch_capture || cmdline_has_token(cmdline,"srvros.capture=wifi-firmware"));
     if (cmdline_has_token(cmdline, "srvros.usb-camera=probe"))
         (void)xhci_uvc_probe_enable();
     xhci_init();
-    bool rtl8188cu_sampled=rtl8188cu_capture && xhci_rtl8188cu_capture_identity();
-    bool netgear_sampled=netgear_capture && xhci_rtl8822bu_capture_identity();
+    bool rtl8188cu_sampled=(rtl8188cu_capture || (wifi_switch_capture && startup_journal_admitted)) && xhci_rtl8188cu_capture_identity();
+    bool netgear_sampled=(netgear_capture || (wifi_switch_capture && startup_journal_admitted)) && xhci_rtl8822bu_capture_identity();
     if(netgear_wpa && !startup_journal_admitted) {
         console_write("rtl8822bu-station-skipped: reason=journal-unavailable\n");
         netgear_sampled=false;
@@ -2516,10 +2653,10 @@ void kmain(void) {
     console_write(vfs_namespace_system_activate()?
         "namespace: /bin /usr /var /home active; /fat /work retained\n":
         "namespace: activation refused; legacy storage paths retained\n");
-    bool ordinary_bcm_wifi = !ehci_trackpad_desktop_trial && (!ehci_s3_regular || wifi_resume_check) &&
+    bool ordinary_bcm_wifi = !wifi_switch_capture && !ehci_trackpad_desktop_trial && (!ehci_s3_regular || wifi_resume_check) &&
         !cmdline_has_token(cmdline,"srvros.capture=wifi-firmware") && bcm4331_desktop_configured();
     bool bcm_wifi_desktop = ehci_s3_wifi || ehci_wifi_desktop || ordinary_bcm_wifi;
-    if (!ehci_ethernet_desktop && !bcm_wifi_desktop && !ehci_s3_regular) e1000_init();
+    if (!wifi_switch_capture && !ehci_ethernet_desktop && !bcm_wifi_desktop && !ehci_s3_regular) e1000_init();
     if(virtio_baseline) {
         virtio_net_init();
         virtio_net_print_status();
@@ -2577,6 +2714,7 @@ void kmain(void) {
     else if(wifi_early5_requested)console_write("wifi-early5-boot: calibration_only=1 net_init_deferred=1 worker_deferred=1\n");
     else if(wifi_reconnect5_requested)console_write("wifi-reconnect5-boot: net_init_deferred=1 worker_deferred=1\n");
     else if(wifi_stack5_trial)console_write("wifi-stack5-boot: net_init_deferred=1 worker_deferred=1\n");
+    else if(wifi_switch_capture)console_write("wifi-adapter-trial: ordinary network worker deferred\n");
     else if(netgear_desktop)console_write("rtl8822bu-desktop-boot: ordinary network worker deferred\n");
     else if(rtl8188cu_ip || rtl8188cu_desktop)console_write("rtl8188cu-ip-boot: private probe; ordinary network worker deferred\n");
     else if(wifi_provider_trial)console_write("wifi-provider5-boot: net_init_deferred=1 worker_deferred=1\n");
@@ -2713,7 +2851,7 @@ void kmain(void) {
     }
 #endif
     bool init_ready = false;
-    int64_t init_pid = process_spawn_background_elf_args_quiet("/init", (http_child_trial || wifi_http5_trial || wifi_http_reconnect5_trial || wifi_desktop_owner_trial || netgear_auto)?"--network-probe":"--system");
+    int64_t init_pid = process_spawn_background_elf_args_quiet("/init", (wifi_switch_capture || http_child_trial || wifi_http5_trial || wifi_http_reconnect5_trial || wifi_desktop_owner_trial || netgear_auto)?"--network-probe":"--system");
     if (init_pid >= 0) {
         (void)process_set_reaper((uint64_t)init_pid);
         console_printf("init: started pid=%u\n", (uint64_t)init_pid);
@@ -3149,7 +3287,12 @@ void kmain(void) {
                 after.switches-before.switches,after.preemptions-before.preemptions,sampled?"yes":"NO");
             thermal_print_status();smc_print_status();audio_print_status();
         }
-        if(rtl8188cu_desktop) {
+        if(wifi_switch_capture){
+            sampled=started && init_ready && timer_running && startup_journal_admitted &&
+                rtl8188cu_sampled && netgear_sampled && xhci_wifi_switch_hub_ready();
+            console_printf("wifi-adapter-trial: admitted=%u\n",(uint64_t)sampled);
+            sampled=sampled && wifi_switch_trial(startup_flags);
+        } else if(rtl8188cu_desktop) {
             sampled=false;
             if(started && init_ready && timer_running && rtl8188cu_sampled) {
                 const struct initramfs_file *image=initramfs_find("/firmware/rtl8192cufw_TMSC.bin");
@@ -3216,7 +3359,7 @@ void kmain(void) {
                 console_sync();halt_forever();
             }
         }
-        bool return_safe=(!netgear_desktop && !wifi_desktop_trial && !cmdline_has_token(cmdline,"srvros.wifi-nop5=1") && !cmdline_has_token(cmdline,"srvros.wifi-stream5=1")) || unmounted || !workspace_active();
+        bool return_safe=(!wifi_switch_capture && !netgear_desktop && !wifi_desktop_trial && !cmdline_has_token(cmdline,"srvros.wifi-nop5=1") && !cmdline_has_token(cmdline,"srvros.wifi-stream5=1")) || unmounted || !workspace_active();
         if(return_safe && (return_on_failure || (saved && (sampled || automatic_load) && unmounted))) {
             console_write("laptop-capture: returning to Ubuntu through normal firmware/GRUB boot\n");
             if(reconnect_journal) {

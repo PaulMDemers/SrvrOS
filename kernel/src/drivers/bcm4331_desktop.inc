@@ -348,6 +348,8 @@ static bool station_desktop(struct bcm4331_station *s, const uint8_t *key) {
         if (!net_device_retire(&provider)) s->provider_pinned = true;
         else if (lid) bcm_desktop.lid_registered = false;
     }
+    if(healthy && !s->fault && !s->provider_pinned)
+        (void)wifi_service_release(bcm_desktop.owner,s);
     if (lid) {
         bcm_desktop.owner = 0;
         bcm_desktop.published = false;

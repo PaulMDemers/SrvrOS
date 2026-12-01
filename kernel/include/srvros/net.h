@@ -256,6 +256,13 @@ bool net_bounded_probe_disconnect(struct net_bounded_probe *probe);
  * failure. The caller must already have drained transport I/O. Hard faults
  * keep the connection fused. This closes only the original software scope. */
 bool net_bounded_connection_abort_bootstrap(struct net_bounded_probe *probe);
+/* Opt in before any network initialization or registration. Desktop adapters
+ * still acquire and release their native owners independently of this route. */
+bool net_bounded_connection_enable_adapter_switching(void);
+bool net_bounded_connection_adapter_switching(void);
+/* Call after all native owners finish so the final snapshot retains the
+ * ordered bind/release receipts even if the rolling log wrapped. */
+void net_bounded_connection_report_adapter_switching(void);
 /* Transfer a DHCP-configured scope to the normal kernel worker. The worker
  * outlives client tasks and parks on stop. Keep the original scope object and
  * device alive until stop succeeds. Stop refuses while TCP/UDP have borrowers;

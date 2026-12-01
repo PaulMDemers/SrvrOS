@@ -282,6 +282,13 @@ static struct {
     uintptr_t scope_identity; /* Scalar comparison only; never dereferenced. */
     bool started,active,disconnecting,failed,resident;
 } bounded_connection;
+static bool bounded_switching;
+static struct {
+    const char *driver;
+    uint64_t epoch;
+    bool release;
+} bounded_route_events[32];
+static uint64_t bounded_route_count;
 static bool probe_worker_table_empty(void);
 static bool probe_worker_guard(void);
 static uint64_t probe_worker_device_poll(uint64_t budget,bool verbose);
@@ -2729,7 +2736,13 @@ bool net_init_bounded_probe(void) {
 }
 
 static bool allocate_normal_worker(bool connection,bool (*io_safe)(void)) {
-    if(normal_worker_allocated)return normal_worker_connection==connection && normal_worker_io_safe==io_safe;
+    if(normal_worker_allocated){
+        if(bounded_switching && connection && normal_worker_connection && !worker_started && io_safe && normal_worker_io_safe){
+            normal_worker_io_safe=io_safe;
+            return true;
+        }
+        return normal_worker_connection==connection && normal_worker_io_safe==io_safe;
+    }
     normal_worker_connection=connection;
     normal_worker_io_safe=io_safe;
     normal_worker_allocated=io_safe?
@@ -3109,6 +3122,40 @@ static bool bounded_connection_adapter(void) {
     for (unsigned i=0;i<6;i++) if (local_mac[i]!=bounded_connection.mac[i]) return false;
     return true;
 }
+bool net_bounded_connection_enable_adapter_switching(void) {
+    uint64_t flags=bounded_connection_lock();
+    bool ok=!initialized && !worker_started && !bounded_connection.started &&
+        !probe_worker.attempted && net_device_registry_empty();
+    if(ok)bounded_switching=true;
+    bounded_connection_unlock(flags);
+    return ok;
+}
+bool net_bounded_connection_adapter_switching(void) {
+    return bounded_switching;
+}
+static void bounded_connection_record_route(bool release,uint64_t epoch) {
+    if(!bounded_switching || bounded_route_count==UINT64_MAX)return;
+    size_t index=bounded_route_count++%(sizeof bounded_route_events/sizeof *bounded_route_events);
+    bounded_route_events[index].driver=net_device_name();
+    bounded_route_events[index].epoch=epoch;
+    bounded_route_events[index].release=release;
+}
+void net_bounded_connection_report_adapter_switching(void) {
+    uint64_t capacity=sizeof bounded_route_events/sizeof *bounded_route_events;
+    uint64_t first=bounded_route_count>capacity?bounded_route_count-capacity:0;
+    console_printf("wifi-adapter-route: total=%u discarded=%u\n",bounded_route_count,first);
+    for(uint64_t seq=first;seq<bounded_route_count;seq++){
+        size_t i=seq%capacity;
+        console_printf("wifi-adapter-route: seq=%u action=%s driver=%s epoch=%u\n",seq+1,
+            bounded_route_events[i].release?"release":"bind",bounded_route_events[i].driver,bounded_route_events[i].epoch);
+    }
+}
+static void bounded_connection_bind(const struct net_device_ops *provider) {
+    bounded_connection.provider=(struct net_device_ops){.context=provider->context,.send=provider->send};
+    bounded_connection.station=local_mac;
+    for(unsigned i=0;i<6;i++)bounded_connection.mac[i]=local_mac[i];
+    bounded_connection.started=true;
+}
 bool net_bounded_probe_init_connection(struct net_bounded_probe *p,const struct net_bounded_probe_io *io,
     const struct net_device_ops *provider,uint64_t epoch,uint64_t deadline_us) {
     if (!p || !io || !io->context || !io->current || !io->retry_ready || !provider || !provider->send || !epoch) return false;
@@ -3116,16 +3163,24 @@ bool net_bounded_probe_init_connection(struct net_bounded_probe *p,const struct 
     for (size_t i=0;i<sizeof *p;i++) if (bytes[i]) return false;
     uint64_t flags=bounded_connection_lock();bool good=false;
     if (bounded_connection.failed || bounded_connection.active || bounded_connection.disconnecting ||
-        epoch<=bounded_connection.epoch ||
+        (!bounded_switching && epoch<=bounded_connection.epoch) ||
         (probe_worker.attempted && !(probe_worker.connection_mode && net_probe_worker_prepared())) ||
         worker_started || !probe_worker_table_empty()) goto done;
-    if (!bounded_connection.started) {
+    if(bounded_switching){
+        if(probe_worker.attempted || bounded_connection.scope_identity || local_ip || dhcp_configured ||
+           (!bounded_connection.started && (initialized || net_probe_quiet)) ||
+           (bounded_connection.started && (!initialized || !net_probe_quiet)) ||
+           !net_device_select_bounded_wifi(provider,epoch))goto done;
+        /* There is no active route, callback or worker at this point. Start
+         * the new probe with its own station MAC and an empty IP configuration. */
+        local_mac=net_device_mac();
+        clear_bytes(local_ip_bytes,sizeof local_ip_bytes);
+        initialized=net_probe_quiet=true;
+        bounded_connection_bind(provider);
+    }else if (!bounded_connection.started) {
         if (initialized || net_probe_quiet || !net_init_bounded_probe()) goto done;
         if (!net_device_selected_is(provider)) goto done;
-        bounded_connection.provider=(struct net_device_ops){.context=provider->context,.send=provider->send};
-        bounded_connection.station=local_mac;
-        for(unsigned i=0;i<6;i++) bounded_connection.mac[i]=local_mac[i];
-        bounded_connection.started=true;
+        bounded_connection_bind(provider);
     }
     if (!initialized || !net_probe_quiet || provider->context!=bounded_connection.provider.context ||
         provider->send!=bounded_connection.provider.send || !net_device_selected_is(provider) ||
@@ -3140,6 +3195,7 @@ bool net_bounded_probe_init_connection(struct net_bounded_probe *p,const struct 
     if (!good || !bounded_connection_adapter() || !probe_worker_table_empty()) {
         p->failed=true;bounded_connection.failed=true;good=false;
     }
+    if(good)bounded_connection_record_route(false,epoch);
  done:
     bounded_connection_unlock(flags);return good;
 }
@@ -3224,6 +3280,7 @@ bool net_managed_worker_resume(const struct net_device_ops *provider) {
 static void bounded_connection_deconfigure(void) {
     deconfigure_ipv4();
     bounded_connection.active=false;bounded_connection.scope_identity=0;bounded_connection.resident=false;
+    bounded_connection_record_route(true,bounded_connection.epoch);
 }
 
 bool net_bounded_connection_start_worker(struct net_bounded_probe *p,bool (*io_safe)(void)) {

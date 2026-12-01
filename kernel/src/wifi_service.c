@@ -12,6 +12,8 @@ static struct provider {
     bool selected;
 } providers[SRV_WIFI_ADAPTERS];
 static uint64_t serial;
+static uint64_t active_owner;
+static void *active_context;
 static struct wifi_service_counts counts;
 static void increment(uint64_t *v){if(*v!=UINT64_MAX)(*v)++;}
 void wifi_service_counts(struct wifi_service_counts *out){if(out)*out=counts;}
@@ -22,6 +24,28 @@ static struct provider *find(uint64_t id){
 }
 static void prune(void){
     for(unsigned i=0;i<SRV_WIFI_ADAPTERS;i++)if(providers[i].id && !providers[i].ops.present(providers[i].ops.context)){increment(&counts.removed);scrub(&providers[i],sizeof providers[i]);}
+}
+static void adapter_label(const struct provider *p,char label[32]){
+    for(unsigned i=0;i<31 && p->ops.label[i];i++){
+        unsigned char c=p->ops.label[i];
+        label[i]=(c>=32 && c<=126)?(char)c:'?';
+    }
+}
+
+int wifi_service_adapter_list(struct srv_wifi_adapter_list *out){
+    if(!out)return SRV_WIFI_INVALID;
+    prune();
+    *out=(struct srv_wifi_adapter_list){.version=SRV_WIFI_VERSION,.size=sizeof *out,.active_owner=active_owner};
+    for(unsigned i=0;i<SRV_WIFI_ADAPTERS;i++){
+        const struct provider *p=&providers[i];
+        if(!p->id)continue;
+        struct srv_wifi_adapter_entry *entry=&out->adapter[out->count++];
+        entry->owner=p->id;
+        entry->flags=(p->snapshot.complete?SRV_WIFI_READY:0)|
+            (p->controlled?SRV_WIFI_CONTROL|p->connection_state:0);
+        adapter_label(p,entry->label);
+    }
+    return SRV_WIFI_OK;
 }
 uint64_t wifi_service_publish_fixed(const struct wifi_service_provider *ops,uint64_t generation,
         unsigned channel,const uint8_t *ssid,unsigned size,unsigned observations){
@@ -89,6 +113,7 @@ int wifi_service_snapshot(uint64_t id,struct srv_wifi_snapshot *out){
         out->adapter_count++;
         if(!p && (!id || providers[i].id==id))p=&providers[i];
     }
+    if(!id && find(active_owner))p=find(active_owner);
     if(!p)return id?SRV_WIFI_STALE:SRV_WIFI_OK;
     out->owner=p->id;out->generation=p->snapshot.generation;
     bool after=false;
@@ -96,9 +121,7 @@ int wifi_service_snapshot(uint64_t id,struct srv_wifi_snapshot *out){
         if(after && providers[i].id){out->next_owner=providers[i].id;break;}
         if(&providers[i]==p)after=true;
     }
-    for(unsigned i=0;i<sizeof out->adapter-1 && p->ops.label[i];i++){
-        unsigned char c=p->ops.label[i];out->adapter[i]=(c>=32 && c<=126)?(char)c:'?';
-    }
+    adapter_label(p,out->adapter);
     if(!p->snapshot.complete)return SRV_WIFI_OK;
     out->flags=SRV_WIFI_READY;out->count=p->snapshot.count;
     if(p->controlled)out->flags|=SRV_WIFI_CONTROL|p->connection_state;
@@ -148,6 +171,9 @@ int wifi_service_request(unsigned operation,const struct srv_wifi_select *r){
     if(p->command.serial)return SRV_WIFI_BUSY;
     if(operation==SRV_WIFI_CONNECT){
         if(r->index!=0 || (p->connection_state && p->connection_state!=SRV_WIFI_DISCONNECTED))return SRV_WIFI_INVALID;
+        if(active_owner)return SRV_WIFI_BUSY;
+        active_owner=p->id;
+        active_context=p->ops.context;
         p->connection_state=SRV_WIFI_CONNECTING;
     }else {
         if(r->index!=SRV_WIFI_NONE || p->connection_state!=SRV_WIFI_CONNECTED)return SRV_WIFI_INVALID;
@@ -176,6 +202,7 @@ bool wifi_service_finish(uint64_t id,void *context,const struct wifi_service_com
     p->failed_connect=!success && command->operation==SRV_WIFI_CONNECT?command->serial:0;
     p->processing=false;
     p->command=(struct wifi_service_command){0};
+    if(success && command->operation==SRV_WIFI_DISCONNECT)(void)wifi_service_release(id,context);
     return true;
 }
 bool wifi_service_rearm_connection(uint64_t id,void *context,const struct wifi_service_command *command,uint64_t next){
@@ -199,6 +226,7 @@ bool wifi_service_retry_connection(uint64_t id,void *context,const struct wifi_s
     p->snapshot.generation=next;
     p->connection_state=SRV_WIFI_DISCONNECTED;
     p->failed_connect=0;
+    (void)wifi_service_release(id,context);
     return true;
 }
 void wifi_service_seal_connection(uint64_t id,void *context,bool success){
@@ -209,6 +237,16 @@ void wifi_service_seal_connection(uint64_t id,void *context,bool success){
     p->failed_connect=0;
     p->processing=false;
     p->command=(struct wifi_service_command){0};
+    if(success)(void)wifi_service_release(id,context);
+}
+
+bool wifi_service_release(uint64_t id,void *context){
+    if(!id || id!=active_owner || context!=active_context)return false;
+    struct provider *p=find(id);
+    if(p && (p->command.serial || p->connection_state==SRV_WIFI_CONNECTED))return false;
+    active_owner=0;
+    active_context=NULL;
+    return true;
 }
 
 /* A completed empty or unselectable list is valid UI data. Keep the older

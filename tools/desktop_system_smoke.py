@@ -16,9 +16,13 @@ from desktop_foundation_smoke import QMP
 
 def main():
     parser=argparse.ArgumentParser()
-    parser.add_argument("--wifi-trial",action="store_true",help="open the Wi-Fi trial checklist automatically before System")
+    wifi = parser.add_mutually_exclusive_group()
+    wifi.add_argument("--wifi-trial",action="store_true",help="open the Wi-Fi discovery checklist before System")
+    wifi.add_argument("--wifi-adapter-trial",action="store_true",help="open the adapter handoff checklist before System")
     parser.add_argument("--network",action="store_true",help="Exercise e1000 DHCP and live address/counter display")
     args=parser.parse_args()
+    wifi_topic = ("wifi-adapter-trial" if args.wifi_adapter_trial else
+                  "wifi-trial" if args.wifi_trial else "")
     root=Path(__file__).resolve().parents[1]
     out=root/("build/review/desktop-system-network" if args.network else "build/review/desktop-system")
     out.mkdir(parents=True,exist_ok=True)
@@ -27,7 +31,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="srvros-system-") as directory:
         tmp=Path(directory)
         shutil.copyfile(root/"build/srvros.exfat",tmp/"disk.exfat")
-        iso=build_iso(str(root),str(tmp),2560 if args.wifi_trial else 1280,1600 if args.wifi_trial else 800,os.environ.copy())
+        iso=build_iso(str(root),str(tmp),2560 if wifi_topic else 1280,1600 if wifi_topic else 800,os.environ.copy())
         command=["qemu-system-x86_64","-M","q35","-m","512M","-cdrom",str(iso),"-boot","d",
             "-drive",f"if=none,id=disk,file={tmp/'disk.exfat'},format=raw",
             "-device","ich9-ahci,id=ahci","-device","ide-hd,drive=disk,bus=ahci.0",
@@ -81,12 +85,12 @@ def main():
                     serial.sendall(b"run /fat/bin/sh\n");wait(b" $ ")
                     serial.sendall(b"dhcp\n");wait(b"dhcp: 10.0.2.15");wait(b" $ ")
                     serial.sendall(b"exit\n");wait(b"srv> ")
-                serial.sendall(b"run /fat/bin/deskd --wifi-trial\n" if args.wifi_trial else b"run /fat/bin/deskd --apps-trace\n")
-                if args.wifi_trial:
-                    wait_all([b"deskhelp: page=wifi-trial",b"deskhelp: starting"]);wait(b"deskd: commit");shot("wifi-checklist")
+                serial.sendall(f"run /fat/bin/deskd --{wifi_topic or 'apps-trace'}\n".encode())
+                if wifi_topic:
+                    wait_all([f"deskhelp: page={wifi_topic}".encode(),b"deskhelp: starting"]);wait(b"deskd: commit");shot("wifi-checklist")
                     if b"display physical=2560x1600 logical=1280x800 scale=2" not in output:raise RuntimeError("Wi-Fi trial did not select automatic2x scale")
                 else:wait(b"desktools: starting role=text");wait(b"deskd: commit")
-                click(640 if args.wifi_trial else 690,750);wait_all([b"desktools: window-request role=system",b"desktools: system-ready"]);wait(b"deskd: commit");shot("system-default")
+                click(640 if wifi_topic else 690,750);wait_all([b"desktools: window-request role=system",b"desktools: system-ready"]);wait(b"deskd: commit");shot("system-default")
                 # Second window content starts at (57,132), 760 by 500.
                 click(720,305);wait(b"system-sort column=4 descending=0")
                 click(720,305);wait(b"system-sort column=4 descending=1")
@@ -112,8 +116,12 @@ def main():
                 shortcut("left");wait(b"system-page=sensors")
                 shortcut("left");wait(b"system-page=devices");shortcut("left");wait(b"system-page=network");shortcut("left");wait(b"system-page=processes")
                 # Resize while paused; rows remain keyboard/scroll accessible.
-                qmp.mouse(813-pointer[0],628-pointer[1]);pointer[:]=[813,628]
+                frames=re.findall(rb"deskd: geometry pid=\d+ window=\d+ frame=(\d+),(\d+),(\d+),(\d+)",output)
+                x,y,w,h=map(int,frames[-1])
+                corner=[x+w+2,y+h+2]
+                qmp.mouse(corner[0]-pointer[0],corner[1]-pointer[1]);pointer[:]=corner
                 qmp.mouse(0,0,1);qmp.mouse(-160,-120,1);qmp.mouse(0,0,0);pointer[0]-=160;pointer[1]-=120;time.sleep(.5)
+                wait(b"deskd: resized")
                 click(170,320);shortcut("end");shot("system-narrow")
                 click(500,163);wait(b"system-paused=0")
                 # Global View menu uses the same pause/refresh commands.

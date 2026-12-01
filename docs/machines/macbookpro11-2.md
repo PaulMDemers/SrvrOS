@@ -10,6 +10,23 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Adapter selection
+
+Base `2a4216d60` includes the Wi-Fi release merges and the subsequent
+app-package integration. The selection work covers the Wi-Fi provider
+service and System and Settings, with a matched SrvrApps revision. The
+three-adapter release check below is the physical baseline. The handoff
+must preserve the single IPv4 worker and prove teardown before another
+adapter can use it. Keep the wired path, hub topology, and Netgear's
+four 32 KiB receive requests within their existing scope.
+
+The initial attended sequence is Edimax on Demers5, Realtek and Netgear
+on Demers2.4, then Edimax again. All three stay on their original hub
+ports. Help includes the Connect, HTTP, Disconnect, USB file and clean
+exit checks. This combined profile is a separate checkpoint from the
+accepted single-adapter boots. See the [desktop Wi-Fi lifecycle
+guide](../wifi-connection-lifecycle.md#choosing-another-adapter).
+
 ### Integrated three-adapter regression
 
 Source `ae07da8e` integrates main `fc8410da9` and uses Apps `15a2dee`,

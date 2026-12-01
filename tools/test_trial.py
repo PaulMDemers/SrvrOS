@@ -30,6 +30,22 @@ def framed(name, body, limit=65536):
 
 
 class TrialTest(unittest.TestCase):
+    def test_wifi_adapter_route_result_checks_identity_and_teardown(self):
+        rows = ["wifi-adapter-route: total=8 discarded=0"]
+        for i, (driver, epoch) in enumerate((("mt76-ccmp", 1), ("rtl8188cu-ccmp", 1),
+                                           ("rtl8822bu-ccmp", 1), ("mt76-ccmp", 2))):
+            rows.extend(f"wifi-adapter-route: seq={2*i+j} action={action} driver={driver} epoch={epoch}"
+                        for j, action in enumerate(("bind", "release"), 1))
+        rows.append("wifi-adapter-trial: complete=1 desktop_status=0")
+        output = ("\n".join(rows) + "\n").encode()
+        self.assertTrue(trial.wifi_adapter_route_result(output)["verified"])
+        for changed in (output.replace(b"discarded=0", b"discarded=1"),
+                        output.replace(b"seq=6 action=release", b"seq=6 action=bind"),
+                        output.replace(b"driver=rtl8822bu-ccmp epoch=1", b"driver=rtl8188cu-ccmp epoch=1"),
+                        output.replace(b"epoch=2", b"epoch=1"),
+                        output.replace(b"complete=1", b"complete=0")):
+            self.assertFalse(trial.wifi_adapter_route_result(changed)["verified"])
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

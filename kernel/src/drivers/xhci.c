@@ -3021,6 +3021,29 @@ bool xhci_rtl8822bu_capture_identity(void) {
     return !failure;
 }
 
+bool xhci_wifi_switch_hub_ready(void) {
+    uint64_t flags=event_irq_save();
+    unsigned seen=0,hub_slot=0;
+    bool valid=true;
+    for(unsigned i=0;i<XHCI_MAX_DEVICES;i++){
+        const struct xhci_device *d=&xhci.devices[i];
+        if(!d->present || d->removed || d->slot_disabled)continue;
+        unsigned port=d->wifi_probe_ok?2:d->rtl8188cu_identified?1:d->rtl8822bu_identified?4:0;
+        if(!port)continue;
+        const struct xhci_device *hub=device_by_slot(d->parent_slot_id);
+        if(!hub || hub->vendor_id!=0x05e3 || hub->product_id!=0x0608 || hub->hub_ports!=4 ||
+           d->hub_port_id!=port || (seen&(1u<<port)) || (hub_slot && hub_slot!=d->parent_slot_id) ||
+           !wifi_hub_path_present(d)){
+            valid=false;
+            break;
+        }
+        hub_slot=d->parent_slot_id;
+        seen|=1u<<port;
+    }
+    event_irq_restore(flags);
+    return valid && seen==((1u<<1)|(1u<<2)|(1u<<4));
+}
+
 #define RTL8188CU_IMAGE_SIZE 16126u
 #define RTL8188CU_HEADER_SIZE 32u
 #define RTL8188CU_PAGE_SIZE 4096u

@@ -23,14 +23,16 @@ def _firmware_members(archive):
     return [member for member in archive.getmembers() if member.name.lstrip("./").split("/")[0] == "firmware"]
 
 
-def add_to_initramfs(directory, archive, *, files=FILES):
+def add_to_initramfs(directory, archive, *, files=FILES, existing=()):
     items = {}
     for name in files:
         with (directory / name).open("rb") as stream:
             items[name] = _checked(name, stream, files)
     with tarfile.open(archive, "a", format=tarfile.USTAR_FORMAT) as bundle:
-        if _firmware_members(bundle):
-            raise ValueError("Initramfs already contains firmware")
+        members = _firmware_members(bundle)
+        if (sorted(m.name for m in members) != sorted("firmware/" + name for name in existing) or
+                set(files).intersection(existing) or any(not m.isfile() for m in members)):
+            raise ValueError("Initramfs already contains unexpected firmware")
         for name, content in items.items():
             info = tarfile.TarInfo("firmware/" + name)
             info.size = len(content)
@@ -38,14 +40,17 @@ def add_to_initramfs(directory, archive, *, files=FILES):
             bundle.addfile(info, io.BytesIO(content))
 
 
-def verify_initramfs(archive, *, files=FILES):
+def verify_initramfs(archive, *, files=FILES, other_firmware=()):
     with tarfile.open(archive, "r:") as bundle:
         members = _firmware_members(bundle)
-        if sorted(m.name for m in members) != sorted("firmware/" + name for name in files):
+        expected = sorted("firmware/" + name for name in (*files, *other_firmware))
+        if sorted(m.name for m in members) != expected or any(not m.isfile() for m in members):
             raise ValueError("Unexpected or duplicate Realtek firmware members")
         for member in members:
             name = member.name.removeprefix("firmware/")
-            if not member.isfile() or member.size != files[name][0]:
+            if name not in files:
+                continue
+            if member.size != files[name][0]:
                 raise ValueError(f"Unexpected Realtek firmware member type or size: {name}")
             with bundle.extractfile(member) as stream:
                 _checked(name, stream, files)
