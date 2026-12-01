@@ -154,7 +154,7 @@ def bundle_files(root):
 
 def main():
     if len(sys.argv) < 2:
-        print("usage: mk_exfat_image.py output.img [--bundle=DIR ...] [name=app.elf ...]", file=sys.stderr)
+        print("usage: mk_exfat_image.py output.img [--wallpapers=DIR] [--bundle=DIR ...] [name=app.elf ...]", file=sys.stderr)
         return 2
 
     image = bytearray(TOTAL_SECTORS * SECTOR_SIZE)
@@ -188,7 +188,11 @@ def main():
     app_data = {}
     app_sources = {}
     bundles = []
+    wallpapers = []
     for arg in sys.argv[2:]:
+        if arg.startswith("--wallpapers="):
+            wallpapers = bundle_files(Path(arg.split("=", 1)[1]))
+            continue
         if arg.startswith("--bundle="):
             bundle = Path(arg.split("=", 1)[1])
             if len(bundle.name) <= 4 or not bundle.name.endswith(".app"):
@@ -643,6 +647,9 @@ def main():
             app_clusters[name] = allocate_clusters(len(app_data[name]))
             app_clusters_by_source[source] = app_clusters[name]
     bundle_payloads = []
+    wallpapers_cluster, wallpapers_size = (0, 0)
+    if wallpapers:
+        wallpapers_cluster, wallpapers_size = bundle_directory(wallpapers, allocate_clusters, bundle_payloads, "wallpapers")
     if bundles:
         apps_dir_cluster, apps_dir_size = bundle_directory(bundles, allocate_clusters, bundle_payloads, "apps")
     used_clusters = next_cluster - 2
@@ -849,6 +856,9 @@ def main():
     share_offset = append_directory_entry(share_entries, share_offset, help_entry_set, "share")
     examples_entry_set = file_entry("examples", examples_dir_cluster, b"", attributes=0x10, data_length=SMALL_DIRECTORY_SIZE)
     share_offset = append_directory_entry(share_entries, share_offset, examples_entry_set, "share")
+    if wallpapers_cluster:
+        entry = file_entry("wallpapers", wallpapers_cluster, b"", attributes=0x10, data_length=wallpapers_size)
+        share_offset = append_directory_entry(share_entries, share_offset, entry, "share")
     help_entries = bytearray(SMALL_DIRECTORY_SIZE)
     help_offset = 0
     for name, cluster, data in help_entries_data:

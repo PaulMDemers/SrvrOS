@@ -14,7 +14,8 @@ int desk_preferences_valid(const struct desk_preferences *p) {
         !(p->clock_flags&~(DESK_CLOCK_24H|DESK_CLOCK_DATE)) && p->wallpaper<DESK_WALLPAPER_COUNT && p->pointer_speed>=1 && p->pointer_speed<=5 && p->pointer_acceleration<=1 && p->disable_while_typing<=1 && p->tap_to_click<=1 && p->two_finger_tap<=1 && p->theme_accent<=2 && p->glass_level<=2 && p->theme_style<=2 && desk_scale_valid(p->display_scale) &&
         ((!p->display_width && !p->display_height) || (p->display_width>=640 && p->display_width<=3840 && p->display_height>=480 && p->display_height<=2160)) &&
         p->cursor_icon<DESK_CURSOR_ICON_COUNT && p->cursor_scale>=DESK_CURSOR_SCALE_MIN && p->cursor_scale<=DESK_CURSOR_SCALE_MAX &&
-        p->cursor_scale%DESK_CURSOR_SCALE_STEP==0;
+        p->cursor_scale%DESK_CURSOR_SCALE_STEP==0 &&
+        (p->image_wallpaper<=DESK_WALLPAPER_GENERATED_COUNT || desk_wallpaper_is_custom(p->image_wallpaper));
 }
 int desk_preferences_merge(struct desk_preferences *d,const struct desk_preferences *s,unsigned mask) {
     if(!d || !s || !mask || (mask&~DESK_PREF_ALL)) return -1;
@@ -24,6 +25,7 @@ int desk_preferences_merge(struct desk_preferences *d,const struct desk_preferen
     if(mask&DESK_PREF_FORMAT) p.clock_flags=(p.clock_flags&~DESK_CLOCK_24H)|(s->clock_flags&DESK_CLOCK_24H);
     if(mask&DESK_PREF_DATE) p.clock_flags=(p.clock_flags&~DESK_CLOCK_DATE)|(s->clock_flags&DESK_CLOCK_DATE);
     if(mask&DESK_PREF_WALLPAPER) p.wallpaper=s->wallpaper;
+    if(mask&DESK_PREF_IMAGE_WALLPAPER) p.image_wallpaper=s->image_wallpaper;
     if(mask&DESK_PREF_POINTER_SPEED) p.pointer_speed=s->pointer_speed;
     if(mask&DESK_PREF_POINTER_ACCELERATION) p.pointer_acceleration=s->pointer_acceleration;
     if(mask&DESK_PREF_DISABLE_WHILE_TYPING) p.disable_while_typing=s->disable_while_typing;
@@ -41,15 +43,21 @@ int desk_preferences_merge(struct desk_preferences *d,const struct desk_preferen
 }
 int desk_preferences_encode(const struct desk_preferences *p,char *out,size_t capacity) {
     if(!desk_preferences_valid(p) || !out || !capacity) return -1;
-    int n=snprintf(out,capacity,"srvros-desktop-v8\ntext_size=%u\nutc_offset_minutes=%d\nclock_flags=%u\nwallpaper=%u\npointer_speed=%u\npointer_acceleration=%u\ndisable_while_typing=%u\ntap_to_click=%u\ntwo_finger_tap=%u\ntheme_accent=%u\nglass_level=%u\ntheme_style=%u\ndisplay_scale=%u\ndisplay_width=%u\ndisplay_height=%u\ncursor_icon=%u\ncursor_scale=%u\n",
-        p->text_size,p->utc_offset_minutes,p->clock_flags,p->wallpaper,p->pointer_speed,p->pointer_acceleration,p->disable_while_typing,p->tap_to_click,p->two_finger_tap,p->theme_accent,p->glass_level,p->theme_style,p->display_scale,p->display_width,p->display_height,p->cursor_icon,p->cursor_scale);
-    return n<0 || (size_t)n>=capacity?-1:n;
+    int n=snprintf(out,capacity,"srvros-desktop-v%u\ntext_size=%u\nutc_offset_minutes=%d\nclock_flags=%u\nwallpaper=%u\npointer_speed=%u\npointer_acceleration=%u\ndisable_while_typing=%u\ntap_to_click=%u\ntwo_finger_tap=%u\ntheme_accent=%u\nglass_level=%u\ntheme_style=%u\ndisplay_scale=%u\ndisplay_width=%u\ndisplay_height=%u\ncursor_icon=%u\ncursor_scale=%u\n",
+        p->image_wallpaper?9u:8u,p->text_size,p->utc_offset_minutes,p->clock_flags,p->wallpaper,p->pointer_speed,p->pointer_acceleration,p->disable_while_typing,p->tap_to_click,p->two_finger_tap,p->theme_accent,p->glass_level,p->theme_style,p->display_scale,p->display_width,p->display_height,p->cursor_icon,p->cursor_scale);
+    if(n<0 || (size_t)n>=capacity) return -1;
+    if(p->image_wallpaper) {
+        int extra=snprintf(out+n,capacity-(size_t)n,"image_wallpaper=%u\n",p->image_wallpaper);
+        if(extra<0 || (size_t)extra>=capacity-(size_t)n) return -1;
+        n+=extra;
+    }
+    return n;
 }
 int desk_preferences_decode(struct desk_preferences *out,const void *data,size_t length) {
     static const char header[]="srvros-desktop-v";
     if(!out || !data || length<sizeof(header)+1 || length>512 || memcmp(data,header,sizeof(header)-1)) return -1;
     const char *text=data;size_t at=sizeof(header)-1;unsigned seen=0;
-    char version=text[at++];if(version<'1' || version>'8' || text[at++]!='\n') return -1;
+    char version=text[at++];if(version<'1' || version>'9' || text[at++]!='\n') return -1;
     struct desk_preferences p=desk_preferences_default();
     while(at<length) {
         size_t begin=at;while(at<length && text[at]!='=') { if(text[at]=='\n' || !text[at]) return -1;at++; }
@@ -78,13 +86,14 @@ int desk_preferences_decode(struct desk_preferences *out,const void *data,size_t
         else if(version>='7' && name==13 && !memcmp(text+begin,"display_scale",13)) { bit=4096;p.display_scale=number; }
         else if(version>='7' && name==13 && !memcmp(text+begin,"display_width",13)) { bit=8192;p.display_width=number; }
         else if(version>='7' && name==14 && !memcmp(text+begin,"display_height",14)) { bit=16384;p.display_height=number; }
-        else if(version=='8' && name==11 && !memcmp(text+begin,"cursor_icon",11)) { bit=32768;p.cursor_icon=number; }
-        else if(version=='8' && name==12 && !memcmp(text+begin,"cursor_scale",12)) { bit=65536;p.cursor_scale=number; }
+        else if(version>='8' && name==11 && !memcmp(text+begin,"cursor_icon",11)) { bit=32768;p.cursor_icon=number; }
+        else if(version>='8' && name==12 && !memcmp(text+begin,"cursor_scale",12)) { bit=65536;p.cursor_scale=number; }
+        else if(version=='9' && name==15 && !memcmp(text+begin,"image_wallpaper",15)) { bit=131072;p.image_wallpaper=number; }
         else return -1;
         if(seen&bit) return -1;
         seen|=bit;
     }
-    static const unsigned required[]={15,63,127,511,2047,4095,32767,131071};
+    static const unsigned required[]={15,63,127,511,2047,4095,32767,131071,262143};
     if(seen!=required[version-'1'] || !desk_preferences_valid(&p)) return -1;
     *out=p;return 0;
 }

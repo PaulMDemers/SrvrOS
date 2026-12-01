@@ -40,6 +40,8 @@ struct desktop_scene {
     char notice[96],clock[64],battery[32];
     int automatic_test;
     int wallpaper;
+    const uint32_t *wallpaper_pixels;
+    unsigned wallpaper_width,wallpaper_height;
     struct desk_theme theme;
     char io_status[160],io_check[160],io_next[160];
 };

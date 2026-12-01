@@ -3,6 +3,7 @@
  * journal-owned new home. Guest exFAT flushes are checked. Recovery assumes
  * a single writer and a filesystem that survives the interruption. */
 #include <srvros/desktop_preferences.h>
+#include <srvros/desktop_wallpaper.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -92,6 +93,9 @@ static void preferences(cJSON *j) {
         else if(!strcmp(key,"cursor_scale")) {
             unsigned n=number(v,DESK_CURSOR_SCALE_MAX);
             require(n>=DESK_CURSOR_SCALE_MIN && n%DESK_CURSOR_SCALE_STEP==0,"invalid cursor scale");
+        } else if(!strcmp(key,"image_wallpaper")) {
+            unsigned n=number(v,DESK_WALLPAPER_CUSTOM_FIRST+DESK_WALLPAPER_CUSTOM_COUNT-1);
+            require(n<=DESK_WALLPAPER_GENERATED_COUNT || desk_wallpaper_is_custom(n),"invalid wallpaper image");
         } else {
             require(!strcmp(key,"wallpaper") || !strcmp(key,"theme_accent") ||
                 !strcmp(key,"glass_level") || !strcmp(key,"theme_style"),"unknown portable preference");
@@ -324,7 +328,11 @@ static void stream_export(const char *home,const char *output,int count,char **p
     home_valid(home);require(count<=MAX_FILES,"too many documents");for(int i=0;i<count;i++){document_path(paths[i]);for(int k=0;k<i;k++)collision(paths[k],paths[i]);}
     char path[PATH_CAP],id[37];path_join(path,home,PENDING);require(!exists(path),"profile import pending; run recover");marker_read(home,id);
     cJSON *who;path_join(path,home,"identity.json");if(exists(path)){who=read_json(path,4096);identity(who);require(!strcmp(str(get(who,"id")),id),"identity metadata does not match marker");}else{who=object();addstr(who,"id",id);addstr(who,"display_name","Portable profile");}
-    path_join(path,home,".config/srvros/portable.json");cJSON *prefs=read_json(path,4096);preferences(prefs);cJSON *j=object();addstr(j,"format",FORMAT);addnum(j,"schema_version",2);attach(j,"profile",who);attach(j,"preferences",prefs);cJSON *docs=cJSON_CreateArray();attach(j,"documents",docs);struct bundle b={0};b.json=j;struct export_source sources[MAX_FILES];
+    path_join(path,home,".config/srvros/portable.json");cJSON *prefs=read_json(path,4096);preferences(prefs);
+    cJSON *wallpaper=cJSON_GetObjectItemCaseSensitive(prefs,"image_wallpaper");
+    if(wallpaper && desk_wallpaper_is_custom((unsigned)wallpaper->valuedouble))
+        cJSON_DeleteItemFromObjectCaseSensitive(prefs,"image_wallpaper");
+    cJSON *j=object();addstr(j,"format",FORMAT);addnum(j,"schema_version",2);attach(j,"profile",who);attach(j,"preferences",prefs);cJSON *docs=cJSON_CreateArray();attach(j,"documents",docs);struct bundle b={0};b.json=j;struct export_source sources[MAX_FILES];
     /* 64 sources plus stdout/stderr and the output fit SRV_OPEN_MAX=67. */
 #ifdef SRVROS_PROFILE_HOST_TEST
     if(count==MAX_FILES)require(!close(0),"cannot release unused input descriptor");

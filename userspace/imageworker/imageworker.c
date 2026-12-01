@@ -1,4 +1,6 @@
 #include "decode.h"
+#include <srvros/desktop_wallpaper.h>
+#include <srvros/desk_paths.h>
 #include <srvros/sys.h>
 #include <stdlib.h>
 #include <string.h>
@@ -21,7 +23,60 @@ static int transfer(int fd,void *data,size_t size,int writing) {
     }
     return 0;
 }
-static unsigned load(const char *path,uint32_t **pixels,uint32_t *width,uint32_t *height) {
+static unsigned import_wallpaper(const char *home,void *data,size_t size,uint32_t *wallpaper) {
+    int root=open(home,O_RDONLY|O_DIRECTORY|O_NOFOLLOW);
+    if(root<0) return DESK_IMAGE_IO;
+    int folder=-1;
+    if(!mkdirat(root,DESK_WALLPAPER_FOLDER,0700) || errno==EEXIST)
+        folder=openat(root,DESK_WALLPAPER_FOLDER,O_RDONLY|O_DIRECTORY|O_NOFOLLOW);
+    close(root);
+    if(folder<0) return DESK_IMAGE_IO;
+    int lock=openat(folder,".import.lock",O_RDWR|O_CREAT|O_NOFOLLOW,0600);
+    unsigned result=DESK_IMAGE_IO;
+    struct flock exclusive={.l_type=F_WRLCK,.l_whence=SEEK_SET};
+    int locked=-1;
+    if(lock>=0) {
+        do { locked=fcntl(lock,F_SETLKW,&exclusive); } while(locked<0 && errno==EINTR);
+    }
+    if(!locked) {
+        result=DESK_IMAGE_GALLERY_FULL;
+        for(unsigned id=DESK_WALLPAPER_CUSTOM_FIRST;desk_wallpaper_is_custom(id);id++) {
+            char name[DESK_WALLPAPER_FILENAME];struct stat st;
+            desk_wallpaper_filename(name,id);
+            if(!fstatat(folder,name,&st,AT_SYMLINK_NOFOLLOW)) continue;
+            result=DESK_IMAGE_IO;
+            if(errno!=ENOENT) break;
+            const char *pending=".pending";
+            if(unlinkat(folder,pending,0) && errno!=ENOENT) break;
+            int fd=openat(folder,pending,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW,0600);
+            if(fd<0) break;
+            int failed=transfer(fd,data,size,1) || fsync(fd);
+            if(close(fd)) failed=1;
+            if(!failed && !renameat(folder,pending,folder,name)) {
+                *wallpaper=id;
+                result=DESK_IMAGE_OK;
+            } else unlinkat(folder,pending,0);
+            break;
+        }
+    }
+    if(lock>=0) close(lock);
+    close(folder);
+    return result;
+}
+
+static void thumbnail(uint32_t *pixels,uint32_t *width,uint32_t *height) {
+    unsigned longest=*width>*height?*width:*height;
+    if(longest<=160) return;
+    unsigned w=(*width*160+longest-1)/longest,h=(*height*160+longest-1)/longest;
+    /* Sampling only moves pixels toward the front of the decode buffer. */
+    for(unsigned y=0;y<h;y++) for(unsigned x=0;x<w;x++)
+        pixels[y*w+x]=pixels[(y*(*height)/h)*(*width)+x*(*width)/w];
+    *width=w;*height=h;
+}
+
+static unsigned load(const char *home,const struct desk_image_request *request,uint32_t **pixels,
+                     struct desk_image_response *response) {
+    const char *path=request->path;
     struct stat st;
     if(stat(path,&st)) return errno==ENOENT?DESK_IMAGE_NOT_FOUND:DESK_IMAGE_IO;
     if(!S_ISREG(st.st_mode) || st.st_size<=0) return DESK_IMAGE_FORMAT;
@@ -33,23 +88,32 @@ static unsigned load(const char *path,uint32_t **pixels,uint32_t *width,uint32_t
     size_t size=(size_t)st.st_size;unsigned char *data=mmap(NULL,size,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
     if(data==MAP_FAILED) { close(fd);return DESK_IMAGE_MEMORY; }
     int failed=transfer(fd,data,size,0);if(close(fd)) failed=1;
-    unsigned result=failed?DESK_IMAGE_IO:image_decode(data,size,pixels,width,height);
+    unsigned result=failed?DESK_IMAGE_IO:image_decode(data,size,pixels,&response->width,&response->height);
     if(result) {
         char message[256];int n=snprintf(message,sizeof(message),"imageworker: status=%u bytes=%zu reason=%s\n",result,size,failed?"read":image_decode_reason());
         if(n>0) srv_write(2,message,(size_t)n<sizeof(message)?(size_t)n:sizeof(message)-1);
     }
-    munmap(data,size);return result;
+    if(!result && request->operation==DESK_IMAGE_IMPORT_WALLPAPER)
+        result=import_wallpaper(home,data,size,&response->wallpaper);
+    munmap(data,size);
+    if(!result && request->operation!=DESK_IMAGE_DECODE)
+        thumbnail(*pixels,&response->width,&response->height);
+    return result;
 }
-int main(void) {
+int main(int argc,char **argv) {
+    const char *home=argc==2?argv[1]:DESK_RAM_HOME;
+    if(argc>2 || !srv_profile_home_valid(home)) return 1;
     srv_signal_config(SIGPIPE,SRV_SIGNAL_IGNORE);
     for(;;) {
         struct desk_image_request q;
         if(transfer(0,&q,sizeof(q),0)) break;
         struct desk_image_response r={.magic=DESK_IMAGE_MAGIC,.id=q.id,.checksum=DESK_IMAGE_HASH_INITIAL};
         uint32_t *pixels=NULL;
-        if(q.magic!=DESK_IMAGE_MAGIC || !q.id || q.path[0]!='/' || !memchr(q.path,0,sizeof(q.path))) r.status=DESK_IMAGE_INVALID;
-        else r.status=load(q.path,&pixels,&r.width,&r.height);
+        if(q.magic!=DESK_IMAGE_MAGIC || !q.id || q.operation>DESK_IMAGE_IMPORT_WALLPAPER ||
+           q.path[0]!='/' || !memchr(q.path,0,sizeof(q.path))) r.status=DESK_IMAGE_INVALID;
+        else r.status=load(home,&q,&pixels,&r);
         if(!r.status) { r.length=r.width*r.height*4;r.checksum=desk_image_hash(r.checksum,pixels,r.length); }
+        else r.width=r.height=r.wallpaper=0;
         int failed=transfer(1,&r,sizeof(r),1) || (r.length && transfer(1,pixels,r.length,1));
         image_decode_free(pixels);if(failed) break;
     }

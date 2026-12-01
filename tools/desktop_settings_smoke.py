@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Exercise native desktop applications and persisted files in a disposable VM."""
+import json
 import os
 from pathlib import Path
-import shutil
 import socket
 import subprocess
 import tempfile
@@ -10,6 +10,8 @@ import time
 from displayd_frame_smoke import choose_port, connect_serial, stop_process
 from displayd_resolution_smoke import build_iso
 from desktop_foundation_smoke import QMP
+from exfat_test_image import ExfatFixture
+from serial_records import desktop_progress_end
 from virtio_gpu_present_smoke import ppm
 
 
@@ -18,10 +20,16 @@ def main():
     out=root/"build/review/desktop-settings"
     out.mkdir(parents=True,exist_ok=True)
     output=b"";consumed=0
+    profile="/fat/home/wallpaper-check"
+    profile_id="b92403bc-b18c-4fc6-ac0f-2317adddf82b"
     port=choose_port(30001,38000)
     with tempfile.TemporaryDirectory(prefix="srvros-settings-") as directory:
         tmp=Path(directory)
-        shutil.copyfile(root/"build/srvros.exfat",tmp/"disk.exfat")
+        sample = (root/"assets/wallpapers/copper-dusk.png").read_bytes()
+        disk = ExfatFixture((root/"build/srvros.exfat").read_bytes())
+        menu_sample = (root/"assets/wallpapers/tideglass.png").read_bytes()
+        disk.add_directory_files("wallpaper-input",{"Import.png":sample,"Menu sample.png":menu_sample})
+        (tmp/"disk.exfat").write_bytes(disk.data)
         iso=build_iso(str(root),str(tmp),1280,800,os.environ.copy())
         command=["qemu-system-x86_64","-M","q35","-m","512M","-cdrom",str(iso),"-boot","d",
             "-drive",f"if=none,id=disk,file={tmp/'disk.exfat'},format=raw",
@@ -36,7 +44,7 @@ def main():
                 def wait(marker,timeout=40):
                     nonlocal output,consumed
                     end=time.monotonic()+timeout
-                    while marker not in output[consumed:]:
+                    while (position := desktop_progress_end(output,marker,consumed,app_startup=True)) is None:
                         if marker == b"srv> " and not consumed:
                             qmp.boot_if_menu_stalled(output, time.monotonic() - (end - timeout))
                         if time.monotonic()>end or process.poll() is not None:
@@ -47,7 +55,7 @@ def main():
                             if not chunk: raise RuntimeError("serial disconnected")
                             output+=chunk
                         except socket.timeout: pass
-                    consumed=output.index(marker,consumed)+len(marker)
+                    consumed=position
                 def wait_all(markers, timeout=40):
                     nonlocal consumed
                     start=consumed;end=start
@@ -76,6 +84,18 @@ def main():
                     width, _, pixels=ppm(out/f"{name}.ppm")
                     at=(360*width+1050)*3
                     return pixels[at:at+3]
+                def custom_thumbnail(name):
+                    width, _, pixels=ppm(out/f"{name}.ppm")
+                    offsets=[(y*width+x)*3 for x,y in ((100,500),(135,525),(170,535))]
+                    return tuple(pixels[at:at+3] for at in offsets)
+                def files_wallpaper(id):
+                    click(390,750);wait(b"file-result role=files op=3 status=0")
+                    shortcut("ctrl-l");type_text("/fat/wallpaper-input");qmp.key("ret")
+                    wait(b"files-location path=/fat/wallpaper-input ")
+                    type_text("Menu sample");shortcut("shift-f10");wait(b"context opened role=1")
+                    qmp.key("s");qmp.key("ret")
+                    wait_all([b"context action=1130 role=1",f"wallpaper imported id={id}".encode(),
+                              f"deskd: wallpaper loaded id={id} width=1920 height=1200".encode()],60)
                 wait(b"srv> ",100)
                 serial.sendall(b"run /fat/bin/deskd --apps-trace\n")
                 wait(b"desktools: starting role=text");wait(b"deskd: commit")
@@ -89,7 +109,7 @@ def main():
                 wait(b"text=20 offset=-240 flags=0 wallpaper=0")
                 wait(b"status=1 text=20 offset=-240 flags=0 wallpaper=0");shot("clock-offset")
                 select_tab(1);shot("wallpaper-gallery-blue")
-                click(328,248)
+                click(328,274)
                 wait(b"text=20 offset=-240 flags=0 wallpaper=1")
                 wait(b"status=1 text=20 offset=-240 flags=0 wallpaper=1");shot("wallpaper-gallery-sand")
                 assert desktop_pixel("wallpaper-gallery-blue")!=desktop_pixel("wallpaper-gallery-sand")
@@ -130,16 +150,78 @@ def main():
                 qmp.mouse(620-pointer[0],695-pointer[1]);pointer[:]=[620,695]
                 qmp.mouse(0,0,1);qmp.mouse(-220,-240,1);qmp.mouse(0,0,0);pointer[:]=[400,455]
                 wait(b"frame=56,88,342,365");shot("wallpaper-gallery-compact")
-                shortcut("pgdn");click(120,340)
-                wait(b"status=1 text=20 offset=-240 flags=0 wallpaper=2")
+                shortcut("pgdn");click(270,340)
+                wait(b"deskd: wallpaper loaded id=3 width=1920 height=1200",60)
                 shot("wallpaper-gallery-compact-selected")
+                shortcut("f10");shortcut("end");shortcut("ret");wait(b"deskd: exited",60);wait(b"srv> ")
+                pointer[:]=[24,56]
+                serial.sendall(b"run /fat/bin/deskd --apps-trace\n")
+                wait(b"deskd: wallpaper loaded id=3 width=1920 height=1200",60)
+                click(790,750);wait(b"desktools: starting role=settings");wait(b"deskd: commit")
+                select_tab(1);click(136,220)
+                wait(b"picker ready mode=1")
+                shortcut("ctrl-l");type_text("/fat/wallpaper-input");qmp.key("ret")
+                wait(b"picker ready mode=1 items=2 path=/fat/wallpaper-input");shot("wallpaper-file-picker")
+                shortcut("tab");type_text("Import.png");qmp.key("ret")
+                wait_all([b"wallpaper imported id=100",b"deskd: wallpaper loaded id=100 width=1920 height=1200"],60)
+                shot("wallpaper-imported")
+                shortcut("f10");shortcut("end");shortcut("ret");wait(b"deskd: exited",60);wait(b"srv> ")
+                serial.sendall(b"cat /fat/home/desktop.conf\n")
+                wait(b"image_wallpaper=100");wait(b"srv> ")
+                serial.sendall(b"run /fat/bin/rm /fat/wallpaper-input/Import.png\n")
+                wait(b"exited status=0");wait(b"srv> ")
+                pointer[:]=[24,56]
+                serial.sendall(b"run /fat/bin/deskd --apps-trace\n")
+                wait(b"deskd: wallpaper loaded id=100 width=1920 height=1200",60)
+                click(790,750);wait(b"desktools: starting role=settings");wait(b"deskd: commit")
+                select_tab(1)
+                thumbnail=custom_thumbnail("wallpaper-imported")
+                assert len(set(thumbnail))>1
+                deadline=time.monotonic()+30
+                while True:
+                    shot("wallpaper-import-restored")
+                    if custom_thumbnail("wallpaper-import-restored")==thumbnail: break
+                    if time.monotonic()>deadline: raise RuntimeError("Custom thumbnail did not reload")
+                assert desktop_pixel("wallpaper-imported")==desktop_pixel("wallpaper-import-restored")
+                files_wallpaper(101)
+                shot("wallpaper-from-files")
+                shortcut("f10");shortcut("end");shortcut("ret");wait(b"deskd: exited",60);wait(b"srv> ")
+
+                for command in (
+                    f"mkdir -p {profile}/Documents",
+                    f"mkdir -p {profile}/.config/srvros",
+                    f"mkdir -p {profile}/.local/share",
+                    f"mkdir -p {profile}/.cache",
+                    f"write {profile}/profile.id srvros-profile-v1",
+                    f"write -a {profile}/profile.id {profile_id}",
+                    f"write {profile}/.config/srvros/portable.json {{}}",
+                ):
+                    serial.sendall(f"run /fat/bin/{command}\n".encode())
+                    wait(b"exited status=0");wait(b"srv> ")
+                pointer[:]=[24,56]
+                start_profile=f"run /fat/bin/deskd --profile={profile} --apps-trace\n".encode()
+                serial.sendall(start_profile)
+                wait(f"deskd: profile id={profile_id} home={profile}".encode())
+                wait(b"desktools: starting role=text");wait(b"deskd: commit")
+                files_wallpaper(100)
+                shortcut("f10");shortcut("end");shortcut("ret");wait(b"deskd: exited",60);wait(b"srv> ")
+                serial.sendall(start_profile)
+                wait(b"deskd: wallpaper loaded id=100 width=1920 height=1200",60)
+                shot("wallpaper-profile-restored")
+                assert desktop_pixel("wallpaper-from-files")==desktop_pixel("wallpaper-profile-restored")
                 shortcut("f10");shortcut("end");shortcut("ret");wait(b"deskd: exited",60);wait(b"srv> ")
                 if b"failure=1" in output or b"deskd: FAIL" in output or b"exception:" in output:
                     raise RuntimeError("Guest failure; see serial.log")
                 serial.close();qmp.stream.close();qmp.sock.close()
             finally:
                 stop_process(process);(out/"serial.log").write_bytes(output)
-    print(f"desktop-settings: PASS tabs, live wallpaper gallery at normal and compact sizes, clock/trackpad settings and fresh-session persistence. Evidence: {out}")
+        stored=ExfatFixture((tmp/"disk.exfat").read_bytes())
+        assert "Import.png" not in {name for name,_ in stored.entries(stored.read("wallpaper-input"))}
+        assert stored.read("home/.wallpapers/100.image")==sample
+        assert stored.read("home/.wallpapers/101.image")==menu_sample
+        assert stored.read("home/wallpaper-check/.wallpapers/100.image")==menu_sample
+        assert json.loads(stored.read("home/wallpaper-check/.config/srvros/portable.json"))["image_wallpaper"]==100
+    print(f"desktop-settings: PASS gallery, file picker and Files imports, named profile isolation, restart after source removal, and clock/trackpad preferences. Evidence: {out}")
 
 
 if __name__=="__main__": main()

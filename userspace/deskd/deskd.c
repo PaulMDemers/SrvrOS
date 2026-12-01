@@ -3,6 +3,8 @@
 #include "battery_trial.h"
 #include <srvros/desk_log.h>
 #include <srvros/desk_paths.h>
+#include <srvros/desk_image_job.h>
+#include <srvros/desktop_wallpaper.h>
 #include <srvros/desktop_apps.h>
 #include "scene.h"
 #include "presentation.h"
@@ -215,6 +217,8 @@ struct session {
     unsigned scale,pointer_buttons;
     struct display_runtime display;
     struct desktop_scene scene;
+    struct desk_image_job wallpaper_job;
+    unsigned wallpaper_request;
     struct desk_damage damage;
     struct desk_rect menu_visible;
     uint64_t menu_owner,menu_window;
@@ -1147,6 +1151,42 @@ static void preferences_changed(struct session *s) {
         s->preferences.value.tap_to_click,s->preferences.value.two_finger_tap,
         s->preferences.value.theme_accent,s->preferences.value.glass_level,s->preferences.value.theme_style,
         s->preferences.value.cursor_icon,s->preferences.value.cursor_scale);
+}
+static void wallpaper_clear(struct session *s) {
+    desk_image_pixels_release((uint32_t *)s->scene.wallpaper_pixels,s->scene.wallpaper_width,s->scene.wallpaper_height);
+    s->scene.wallpaper_pixels=NULL;
+    s->scene.wallpaper_width=s->scene.wallpaper_height=0;
+}
+static void wallpaper_tick(struct session *s,uint64_t now) {
+    unsigned id=s->preferences.value.image_wallpaper;
+    struct desk_image_job *job=&s->wallpaper_job;
+    if(id!=s->wallpaper_request && job->busy) {
+        desk_image_job_cancel(job);
+        s->wallpaper_request=0;
+    }
+    int result=desk_image_job_poll(job,now);
+    if(id!=s->wallpaper_request) {
+        if(job->retiring_pid) return;
+        s->wallpaper_request=id;
+        wallpaper_clear(s);
+        desk_damage_add(&s->damage,(struct desk_rect){0,0,s->damage.width,s->damage.height});
+        if(id) {
+            char path[DESK_IMAGE_PATH];
+            if(desk_wallpaper_image_path(path,sizeof(path),s->home,id) || desk_image_job_start(job,path,now))
+                desk_log("deskd: wallpaper unavailable id=%u\n",id);
+        }
+        return;
+    }
+    if(!result) return;
+    s->scene.wallpaper_pixels=desk_image_job_take(job);
+    if(!s->scene.wallpaper_pixels) {
+        desk_log("deskd: wallpaper unavailable id=%u\n",id);
+        return;
+    }
+    s->scene.wallpaper_width=job->response.width;
+    s->scene.wallpaper_height=job->response.height;
+    desk_damage_add(&s->damage,(struct desk_rect){0,0,s->damage.width,s->damage.height});
+    desk_log("deskd: wallpaper loaded id=%u width=%u height=%u\n",id,job->response.width,job->response.height);
 }
 static void global_menu_rebuild(struct session *s) {
     if(!s->scene.apps) return;
@@ -2789,6 +2829,7 @@ int main(int argc,char **argv) {
     }
     desk_damage_init(&s.damage,width,height);
     if(apps) {
+        desk_image_job_init(&s.wallpaper_job);
         const char *machine_path=ehci_cursor_trial?"/work/srvros-work/cursor-trial.conf":
             (battery_guided || hardware_trial || idle_capture || home_apps)?DESKTOP_WORKSPACE_PREFERENCES_PATH:DESKTOP_PREFERENCES_PATH;
         if(profile_home)desktop_preferences_init_profile(&s.preferences,machine_path,portable_path);
@@ -3262,7 +3303,11 @@ int main(int argc,char **argv) {
             }
         }
         if(apps || coexist || control_capture)battery_update(&s,0);
-        if(apps) { if(desktop_preferences_poll(&s.preferences,srv_ticks())) preferences_changed(&s);clock_update(&s,0);notifications_tick(&s); }
+        if(apps) {
+            uint64_t now=srv_ticks();
+            if(desktop_preferences_poll(&s.preferences,now)) preferences_changed(&s);
+            wallpaper_tick(&s,now);clock_update(&s,0);notifications_tick(&s);
+        }
         if(apps) {
             display_tick(&s);
             if(retina_screenshot && session_output_scale(&s)!=DESK_SCALE_175) {
@@ -4247,6 +4292,14 @@ int main(int argc,char **argv) {
         if(!preferences_retired)failed=1;
         desktop_preferences_close(&s.preferences);
         desk_capture_job_close(&s.capture);
+        desk_image_job_close(&s.wallpaper_job);
+        wallpaper_clear(&s);
+        retire_start=srv_ticks();
+        while(s.wallpaper_job.retiring_pid && (uint64_t)srv_ticks()-retire_start<300) {
+            (void)desk_image_job_poll(&s.wallpaper_job,srv_ticks());
+            if(s.wallpaper_job.retiring_pid) srv_sleep_ticks(1);
+        }
+        if(s.wallpaper_job.retiring_pid) failed=1;
     }
     cache_free(&s);life_work(&worker);lifecycle_poll(&s);s.worker=NULL;
     long owner_pid=worker.owner.pid;

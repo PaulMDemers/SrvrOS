@@ -1,6 +1,8 @@
 #include <srvros/desk_image_job.h>
 #include <srvros/sys.h>
 #include <srvros/desktop.h>
+#include <srvros/desktop_wallpaper.h>
+#include <srvros/desk_paths.h>
 #include <stdlib.h>
 #include <string.h>
 #include <signal.h>
@@ -20,13 +22,27 @@ void desk_image_job_cancel(struct desk_image_job *j) {
     if(j->reader>=0) srv_close(j->reader);
     if(j->writer>=0) srv_close(j->writer);
     j->reader=j->writer=-1;j->busy=j->ready=0;desk_image_pixels_release(j->pixels,j->response.width,j->response.height);j->pixels=NULL;
-    /* This worker never mutates a file, so abandoning an image decode is safe.
-     * Retain its PID until a subsequent nonblocking wait confirms collection. */
+    /* Imports publish by rename. A stopped worker can leave only a private
+     * staging file or a complete image. Retain its PID until reaped. */
     if(j->pid) { srv_kill(j->pid);j->retiring_pid=j->pid;j->pid=0; }
     reap(j);
 }
 void desk_image_job_close(struct desk_image_job *j) { desk_image_job_cancel(j); }
 static int spawn(struct desk_image_job *j) {
+    const char *home=desk_home();
+    if(!*home) return -1;
+    /* Pipe-only helpers start with no environment. Pass the profile path as
+     * one argument using the native spawn parser's double-quote syntax. */
+    char args[2*SRV_PROFILE_SESSION_HOME_MAX+3]="";
+    if(strcmp(home,DESK_RAM_HOME)) {
+        size_t n=0;
+        args[n++]='"';
+        for(;*home;home++) {
+            if(*home=='"') args[n++]='\\';
+            args[n++]=*home;
+        }
+        args[n++]='"';args[n]=0;
+    }
     int input[2],output[2];
     if(srv_signal_config(SIGPIPE,SRV_SIGNAL_IGNORE)!=0 || srv_pipe(input)) return -1;
     if(srv_pipe(output)) { srv_close(input[0]);srv_close(input[1]);return -1; }
@@ -34,24 +50,29 @@ static int spawn(struct desk_image_job *j) {
     if(srv_fcntl(j->reader,SRV_F_SETFL,SRV_FD_NONBLOCK)<0 || srv_fcntl(j->writer,SRV_F_SETFL,SRV_FD_NONBLOCK)<0) {
         srv_close(input[0]);srv_close(output[1]);desk_image_job_cancel(j);return -1;
     }
-    long pid=srv_spawn_bg_args_fds("/fat/bin/imageworker","",input[0],output[1]);
+    long pid=srv_spawn_bg_args_fds("/fat/bin/imageworker",args,input[0],output[1]);
     srv_close(input[0]);srv_close(output[1]);
     if(pid<=0) { desk_image_job_cancel(j);return -1; }
     j->pid=pid;return 0;
 }
 int desk_image_job_start(struct desk_image_job *j,const char *path,uint64_t now) {
+    return desk_image_job_start_operation(j,path,now,DESK_IMAGE_DECODE);
+}
+int desk_image_job_start_operation(struct desk_image_job *j,const char *path,uint64_t now,
+                                  enum desk_image_operation operation) {
     reap(j);
     if(j->busy || j->retiring_pid || !path || path[0]!='/' || strlen(path)>=DESK_IMAGE_PATH) return -1;
     if(!j->pid && spawn(j)) return -1;
     desk_image_pixels_release(j->pixels,j->response.width,j->response.height);j->pixels=NULL;j->ready=0;
     if(!++j->next_id) ++j->next_id;
-    j->request=(struct desk_image_request){.magic=DESK_IMAGE_MAGIC,.id=j->next_id};strcpy(j->request.path,path);
+    j->request=(struct desk_image_request){.magic=DESK_IMAGE_MAGIC,.id=j->next_id,.operation=operation};strcpy(j->request.path,path);
     j->response=(struct desk_image_response){0};j->sent=j->received=0;j->hash=DESK_IMAGE_HASH_INITIAL;j->busy=1;j->started=now;return 0;
 }
 static int header(struct desk_image_job *j) {
     const struct desk_image_response *r=&j->response;
-    if(r->magic!=DESK_IMAGE_MAGIC || r->id!=j->request.id || r->reserved || r->status>DESK_IMAGE_INVALID) return -1;
-    if(r->status) return r->width || r->height || r->length || r->checksum!=DESK_IMAGE_HASH_INITIAL?-1:0;
+    if(r->magic!=DESK_IMAGE_MAGIC || r->id!=j->request.id || r->status>DESK_IMAGE_GALLERY_FULL) return -1;
+    if(r->status) return r->wallpaper || r->width || r->height || r->length || r->checksum!=DESK_IMAGE_HASH_INITIAL?-1:0;
+    if(j->request.operation==DESK_IMAGE_IMPORT_WALLPAPER ? !desk_wallpaper_is_custom(r->wallpaper) : r->wallpaper) return -1;
     if(!r->width || !r->height || r->width>SRV_IMAGE_MAX_DIMENSION || r->height>SRV_IMAGE_MAX_DIMENSION ||
        (uint64_t)r->width*r->height>SRV_IMAGE_MAX_PIXELS || r->length!=(uint64_t)r->width*r->height*4) return -1;
     j->pixels=mmap(NULL,r->length,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);

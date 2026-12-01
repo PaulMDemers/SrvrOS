@@ -246,9 +246,25 @@ foreground program: Ctrl-C interrupts it, Ctrl-Shift-C/V copy/paste, and
 Shift-PageUp/PageDown scroll. A shell that exits leaves its terminal output
 visible until the window closes.
 
-Choose Blue, Sand, or Slate in the Wallpaper gallery to apply it immediately.
-The gallery marks the active wallpaper and restores the saved choice when you
-return to the desktop.
+Use **Settings → Wallpaper → Add image…** to browse for a PNG, JPEG, or BMP.
+You can also select an image in Files and choose **Set as Wallpaper**. SrvrOS
+copies the image into the active profile's gallery and restores the selected
+wallpaper at startup. Moving or deleting the original leaves the imported
+copy available. Each profile can hold eight custom images up to 8 MiB and
+4 million pixels each.
+
+The release includes the Blue, Sand, and Slate gradients plus three image
+presets generated with `node cli.js --size 1920x1200 --format png` from
+`geom_gen` revision `4840376`.
+
+| Preset | `--seed` | `--color` | `--density` | `--relief` | `--direction` | `--contrast` |
+| --- | --- | --- | --- | --- | --- | --- |
+| Tideglass | 17012 | `#507c9b` | 20 | 0.85 | 225 | 1.12 |
+| Copper Dusk | 88527 | `#bd7855` | 22 | 0.92 | 135 | 1.08 |
+| Juniper | 31289 | `#597e72` | 19 | 1.02 | 300 | 1.2 |
+
+Portable profile exports retain the built-in selection and omit custom
+wallpaper copies.
 
 ## Switching windows and using the keyboard
 
