@@ -137,6 +137,16 @@ disconnect, key retirement, workspace save and automatic Ubuntu
 return. Evidence is archived by release under
 `/var/local/srvros-recovery/macbookpro11-2`.
 
+The fixed-hostname follow-up uses the same Edimax hub profile on the
+qualified integration baseline `3ad809b29`. Main `44b416386` was
+reviewed for overlapping changes. The trial adds opt-in userspace
+resolver receipts and a matched Help command. The exact `example.com`
+request records UDP socket setup, each send result, reply acceptance and
+the kernel fallback result in a new workspace file. The ASUS capture
+matches the same DNS question on the Demers5 interface and LAN bridge.
+The ordinary `httpget` path uses the same resolver without tracing.
+Local socket, DNS and native hub tests precede exact-image qualification.
+
 ### External USB Wi-Fi hub
 
 The attached USB2 topology on this unit is a Genesys Logic `05e3:0608`

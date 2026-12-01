@@ -1,6 +1,7 @@
 #include <srvros/dns_wire.h>
 #include <srvros/path_limits.h>
 #include <srvros/io_limits.h>
+#include <srvros/resolver_trace.h>
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -2342,9 +2343,12 @@ static uint32_t resolver_server_ip(void) {
 
 static int dns_exchange(const unsigned char *query, size_t query_size,
     unsigned char *response, size_t response_size,
-    bool (*accept)(const unsigned char *, size_t, void *), void *context) {
+    bool (*accept)(const unsigned char *, size_t, void *), void *context,
+    struct srv_resolver_trace *trace) {
+    if (trace) trace->query_bytes = (unsigned)query_size;
     int fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     if (fd < 0) {
+        if (trace) trace->socket_error = errno;
         return -1;
     }
 
@@ -2353,6 +2357,10 @@ static int dns_exchange(const unsigned char *query, size_t query_size,
     address.sin_family = AF_INET;
     address.sin_port = htons(53);
     address.sin_addr.s_addr = resolver_server_ip();
+    if (trace) {
+        trace->socket_opened = true;
+        trace->server_address = address.sin_addr.s_addr;
+    }
 
     struct pollfd pfd = {
         .fd = fd,
@@ -2360,9 +2368,14 @@ static int dns_exchange(const unsigned char *query, size_t query_size,
     };
     int received = -1;
     int saved_errno;
-    for (int attempt = 0; attempt < 3; attempt++) {
+    for (unsigned attempt = 0; attempt < SRV_RESOLVER_SEND_LIMIT; attempt++) {
         ssize_t sent = sendto(fd, query, query_size, 0,
             (const struct sockaddr *)&address, sizeof(address));
+        if (trace) {
+            trace->send_count++;
+            trace->sends[attempt].result = sent;
+            trace->sends[attempt].error = sent < 0 ? errno : 0;
+        }
         if (sent < 0) goto done;
         if ((size_t)sent != query_size) {
             errno = EIO;
@@ -2401,11 +2414,13 @@ static int dns_exchange(const unsigned char *query, size_t query_size,
                 if (errno == EAGAIN || errno == EWOULDBLOCK) continue;
                 goto done;
             }
+            if (trace) trace->replies++;
             if (message.msg_namelen >= sizeof(source) && source.sin_family == AF_INET &&
                 source.sin_port == address.sin_port && source.sin_addr.s_addr == address.sin_addr.s_addr &&
                 !(message.msg_flags & MSG_TRUNC) &&
                 accept(response, (size_t)count, context)) {
                 received = (int)count;
+                if (trace) trace->reply_accepted = true;
                 goto done;
             }
         }
@@ -2413,6 +2428,7 @@ static int dns_exchange(const unsigned char *query, size_t query_size,
     errno = ETIMEDOUT;
 done:
     saved_errno = errno;
+    if (trace && received < 0) trace->exchange_error = saved_errno;
     close(fd);
     errno = saved_errno;
     return received;
@@ -2429,7 +2445,7 @@ static bool dns_accept_a(const unsigned char *packet, size_t size, void *context
     return dns_parse_response(packet, size, question->id, question->name, question->ip_out) == 0;
 }
 
-static int resolve_dns_udp(const char *name, uint32_t *ip_out) {
+static int resolve_dns_udp(const char *name, uint32_t *ip_out, struct srv_resolver_trace *trace) {
     unsigned char query[512] = {0};
     struct dns_a_question question = {.id = 0x7372, .name = name, .ip_out = ip_out};
     dns_write_be16(query, question.id);
@@ -2444,7 +2460,7 @@ static int resolve_dns_udp(const char *name, uint32_t *ip_out) {
     dns_write_be16(query + offset + 2, 1);
 
     unsigned char response[512];
-    return dns_exchange(query, offset + 4, response, sizeof(response), dns_accept_a, &question) < 0 ? -1 : 0;
+    return dns_exchange(query, offset + 4, response, sizeof(response), dns_accept_a, &question, trace) < 0 ? -1 : 0;
 }
 
 static _Thread_local int resolver_error;
@@ -2567,7 +2583,7 @@ int res_query(const char *name, int klass, int type, unsigned char *answer, int 
     dns_write_be16(query + end_name + 2, question.klass);
 
     unsigned char response[SRV_DNS_PACKET_MAX];
-    int size = dns_exchange(query, end_name + 4, response, sizeof(response), dns_accept_raw, &question);
+    int size = dns_exchange(query, end_name + 4, response, sizeof(response), dns_accept_raw, &question, NULL);
     if (size < 0) {
         resolver_error = TRY_AGAIN;
         return -1;
@@ -2599,10 +2615,11 @@ int res_query(const char *name, int klass, int type, unsigned char *answer, int 
     return size;
 }
 
-int getaddrinfo(const char *node,
+int srv_getaddrinfo_trace(const char *node,
     const char *service,
     const struct addrinfo *hints,
-    struct addrinfo **res) {
+    struct addrinfo **res, struct srv_resolver_trace *trace) {
+    if (trace) *trace = (struct srv_resolver_trace){0};
     uint16_t port = 0;
     struct in_addr address;
     if (res == 0 || !parse_service(service, &port)) {
@@ -2620,10 +2637,14 @@ int getaddrinfo(const char *node,
     } else if (inet_pton(AF_INET, node, &address) != 1) {
         if (numeric_only) return EAI_NONAME;
         uint32_t resolved = 0;
-        if (resolve_dns_udp(node, &resolved) == 0) {
+        if (resolve_dns_udp(node, &resolved, trace) == 0) {
             address.s_addr = resolved;
         } else {
             long result = srv_net_dns(node, &resolved);
+            if (trace) {
+                trace->kernel_attempted = true;
+                trace->kernel_result = result;
+            }
             if (result < 0) {
                 return result == SRV_ERR_AGAIN ? EAI_AGAIN : EAI_NONAME;
             }
@@ -2650,6 +2671,11 @@ int getaddrinfo(const char *node,
     info->ai_addr = (struct sockaddr *)addr;
     *res = info;
     return 0;
+}
+
+int getaddrinfo(const char *node, const char *service,
+    const struct addrinfo *hints, struct addrinfo **res) {
+    return srv_getaddrinfo_trace(node, service, hints, res, NULL);
 }
 
 void freeaddrinfo(struct addrinfo *res) {

@@ -280,6 +280,7 @@ long srv_net_udp_sendto(int fd, uint32_t ip, uint16_t port, const void *buf, siz
             assert(n == query_length && !memcmp(saved_query, buf, n));
         }
         dns_sends++;
+        if (!strcmp(dns_mode, "dns-send-error")) return SRV_ERR_IO;
     }
     return (long)n;
 }
@@ -446,7 +447,22 @@ int main(int argc,char **argv) {
     if (!strncmp(argv[1], "dns-", 4)) {
         dns_mode = argv[1];
         struct addrinfo *info = NULL;
-        int result = getaddrinfo("outer.test", NULL, NULL, &info);
+        struct srv_resolver_trace trace;
+        int result = srv_getaddrinfo_trace("outer.test", NULL, NULL, &info, &trace);
+        assert(trace.socket_opened && !trace.socket_error &&
+               ntohl(trace.server_address)==0x0a000203 && trace.query_bytes==query_length &&
+               trace.send_count==dns_sends && trace.kernel_attempted==(dns_fallback_calls!=0));
+        if (!strcmp(dns_mode, "dns-send-error")) {
+            assert(result==EAI_AGAIN && !info && !dns_polls && trace.send_count==1 &&
+                   trace.sends[0].result==-1 && trace.sends[0].error==EIO &&
+                   trace.exchange_error==EIO && trace.kernel_result==SRV_ERR_AGAIN);
+            puts("socket-calls: dns-send-error PASS");
+            return 0;
+        }
+        for (unsigned i=0;i<trace.send_count;i++)
+            assert(trace.sends[i].result==(long)query_length && !trace.sends[i].error);
+        assert(trace.reply_accepted==(result==0));
+        if (trace.kernel_attempted) assert(trace.kernel_result==SRV_ERR_AGAIN && trace.exchange_error);
         if (!strcmp(dns_mode, "dns-busy") || !strcmp(dns_mode, "dns-flood") ||
             !strcmp(dns_mode, "dns-source-flood")) {
             assert(result == EAI_AGAIN && !info && dns_sends == 3 && fake_ms == 6000);
