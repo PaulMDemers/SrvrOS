@@ -57,7 +57,9 @@ STOLEN_WIRES = {
 }
 STOLEN_PREINIT = set(STOLEN_WIRES) - {'intel-stolen-v47', 'intel-stolen-v48', 'intel-stolen-v49', 'intel-stolen-v50'}
 STOLEN_PROGRESS = set(STOLEN_WIRES) - {'intel-stolen-v47'}
-GT_DISPLAY_WIRES = {'intel-gt-range-v56': 9, 'intel-gt-primary-v57': 10, 'intel-gt-aux-v58': 11, 'intel-gt-flush-v59': 12}
+GT_PARK_UPPER = 'intel-gt-park-upper-v1'
+GT_FLUSH_PROFILES = ('intel-gt-flush-v59', GT_PARK_UPPER)
+GT_DISPLAY_WIRES = {'intel-gt-range-v56': 9, 'intel-gt-primary-v57': 10, 'intel-gt-aux-v58': 11, 'intel-gt-flush-v59': 12, GT_PARK_UPPER: 12}
 from intel_edp_baseline import PROFILE as EDP_BASELINE, CYCLE_PROFILE as EDP_CYCLE
 from intel_edp_baseline import DARK_WELL_PROFILE as EDP_DARK_WELL, FLR_PREFLIGHT_PROFILE as EDP_FLR
 from intel_edp_baseline import PCI_HOLD_PROFILE as EDP_PCI_HOLD
@@ -84,6 +86,7 @@ from workflow.prepare_gam import PROFILE as PREPARE_GAM
 PROFILES = {PREPARE_GAM:'--intel-engine-prepare', SUBMISSION_GUARD:'--intel-submission-guard', FIRMWARE_IMPORT:'--intel-firmware-import', PRIVATE_RANGE:'--intel-private-range', SCANOUT_APERTURE:'--intel-scanout-range', EDP_BASELINE:'--intel-edp-baseline', EDP_CYCLE:'--intel-edp-cycle', EDP_FLR:'--intel-edp-flr-preflight',
             EDP_DARK_WELL:'--intel-edp-dark-well', EDP_PCI_HOLD:'--intel-edp-pci-hold', EDP_DARK_PWM:'--intel-edp-dark-pwm', EDP_DARK_PPS:'--intel-edp-dark-pps','intel-gt-flush-v59':'--intel-gt-flush','intel-gt-aux-v58':'--intel-gt-aux','intel-gt-primary-v57':'--intel-gt-primary','intel-gt-range-v56':'--intel-gt-range','intel-stolen-v55':'--intel-stolen-capture','intel-stolen-v54':'--intel-stolen-capture','intel-stolen-v53':'--intel-stolen-capture','intel-stolen-v52':'--intel-stolen-capture','intel-stolen-v51':'--intel-stolen-capture','intel-stolen-v50':'--intel-stolen-capture','intel-stolen-v49':'--intel-stolen-capture','intel-stolen-v48':'--intel-stolen-capture','intel-stolen-v47':'--intel-stolen-capture','intel-bcs-context-v46':'--intel-bcs-context','intel-gt-arena-v45':'--intel-gt-arena','intel-gt-memory-v44':'--intel-gt-memory','intel-gt-practical-v43':'--intel-gt-bootstrap-practical','intel-gt-seconds-v42':'--intel-gt-bootstrap-seconds','intel-gt-bootstrap-v41':'--intel-gt-bootstrap','intel-gt-bootstrap-v40':'--intel-gt-bootstrap','intel-gt-bootstrap-v39':'--intel-gt-bootstrap','intel-source-audit-v35': '--intel-source-audit', 'intel-vtd-drain-v36': '--intel-vtd-drain', 'intel-ggtt-invalidate-v36':'--intel-ggtt-invalidate','intel-command-memory-v37':'--intel-command-memory','intel-command-ownership-v38':'--intel-command-ownership'}
 VTD_FIXTURE = 'build/device-fixtures/macbookair7-2-dmar.bin'
+PROFILES[GT_PARK_UPPER] = '--intel-gt-flush=rc6-ggtt'
 PROFILES[EDP_SPAN_HANDOFF] = '--intel-edp-span-handoff'
 PROFILES[EDP_SPAN_DRAIN] = '--intel-edp-span-handoff=drain'
 PROFILES[EDP_ALIAS_FLIP] = '--intel-edp-span-handoff=flip'
@@ -140,7 +143,7 @@ def trial_parsers(name):
     if name in GT_DISPLAY_WIRES:
         wire=GT_DISPLAY_WIRES[name]
         from intel_gt_bootstrap import bootstrap_recipe,verify_bootstrap_checkpoint
-        return lambda cmd:bootstrap_recipe(cmd,practical=True,memory=True,range_check=True,primary=wire>=10,aux=wire>=11,flush=wire==12),lambda text:exact_bootstrap(text,wire),verify_bootstrap_checkpoint
+        return lambda cmd:bootstrap_recipe(cmd,practical=True,memory=True,range_check=True,primary=wire>=10,aux=wire>=11,flush=wire==12,park_upper=name==GT_PARK_UPPER),lambda text:exact_bootstrap(text,wire),verify_bootstrap_checkpoint
     if name=='intel-bcs-context-v46':
         from intel_gt_bootstrap import bootstrap_recipe,verify_bootstrap_checkpoint
         return lambda cmd:bootstrap_recipe(cmd,practical=True,memory=True,arena=True,context=True),lambda text:exact_bootstrap(text,8),verify_bootstrap_checkpoint
@@ -388,10 +391,10 @@ class Runner:
             raise ValueError('v39/v40 are historical; use intel-gt-bootstrap-v41 for original GT lease maintenance')
         if trial_profile in ('intel-vtd-drain-v36','intel-ggtt-invalidate-v36','intel-command-memory-v37','intel-command-ownership-v38') and (config['model'] != 'MacBookAir7,2' or not (self.repo / VTD_FIXTURE).is_file()):
             raise ValueError('v36 requires this Air7,2 unit and its captured local DMAR fixture')
-        if trial_profile in ('intel-vtd-drain-v36','intel-ggtt-invalidate-v36','intel-command-memory-v37','intel-command-ownership-v38','intel-gt-range-v56','intel-gt-primary-v57','intel-gt-aux-v58','intel-gt-flush-v59'):
+        if trial_profile in ('intel-vtd-drain-v36','intel-ggtt-invalidate-v36','intel-command-memory-v37','intel-command-ownership-v38',*GT_DISPLAY_WIRES):
             from intel_vtd_native import _table
             _table((self.repo / VTD_FIXTURE).read_bytes())
-        if trial_profile in (*STOLEN_WIRES,'intel-gt-bootstrap-v39','intel-gt-bootstrap-v40','intel-gt-bootstrap-v41','intel-gt-seconds-v42','intel-gt-practical-v43','intel-gt-memory-v44','intel-gt-arena-v45','intel-bcs-context-v46','intel-gt-range-v56','intel-gt-primary-v57','intel-gt-aux-v58','intel-gt-flush-v59') and config['model'] != 'MacBookAir7,2':
+        if trial_profile in (*STOLEN_WIRES,'intel-gt-bootstrap-v39','intel-gt-bootstrap-v40','intel-gt-bootstrap-v41','intel-gt-seconds-v42','intel-gt-practical-v43','intel-gt-memory-v44','intel-gt-arena-v45','intel-bcs-context-v46',*GT_DISPLAY_WIRES) and config['model'] != 'MacBookAir7,2':
             raise ValueError('Full-GT bootstrap requires this independently captured Air7,2 profile')
         if trial_profile in EDP_SPAN_PROFILES and config['model'] != 'MacBookAir7,2':
             raise ValueError('The single-span handoff requires its captured Air7,2 profile')
@@ -428,9 +431,11 @@ class Runner:
             manifest['alias_flip_version'] = ALIAS_FLIP_VERSION
         if trial_profile in EDP_PEER_PROFILES:
             manifest['peer_dma_boot_version'] = PEER_DMA_BOOT_VERSION
-        if trial_profile=='intel-gt-flush-v59':
+        if trial_profile in GT_FLUSH_PROFILES:
             from workflow.gt_range import FLUSH_RECEIPTS
             manifest.update(FLUSH_RECEIPTS)
+            if trial_profile == GT_PARK_UPPER:
+                manifest.update(park_upper_version=1)
         if trial_profile==FIRMWARE_IMPORT:
             manifest.update(owned_page_slot=12291, owned_page_version=4)
         self.frozen(manifest)
@@ -572,6 +577,8 @@ class Runner:
             raise ValueError('Staged alias flip contract differs from frozen manifest')
         if payload.get('peer_dma_boot_version') != manifest.get('peer_dma_boot_version'):
             raise ValueError('Staged pre-driver peer DMA contract differs from frozen manifest')
+        if manifest['profile'] == GT_PARK_UPPER and payload.get('software_park_version') != 13:
+            raise ValueError('Staged upper GGTT park contract differs from frozen manifest')
         recipe = next(line.split('cmdline:', 1)[1].strip() for line in (stage / 'limine.conf').read_text().splitlines() if 'cmdline:' in line)
         recipe_parser, _, _ = trial_parsers(manifest['profile'])
         if recipe_parser(recipe) != dict(release=release, volume=manifest['unit']['volume']):
@@ -607,7 +614,7 @@ class Runner:
                 state['peer_stop_version'] = 1
             if payload.get('gt_arbiter_version') == 1:
                 state['gt_arbiter_version'] = 1
-            if payload.get('software_park_version') in range(1, 13):
+            if payload.get('software_park_version') in range(1, 14):
                 state['software_park_version'] = payload['software_park_version']
             if payload.get('park_timing_file_version') == 1:
                 state['park_timing_file_version'] = 1
@@ -800,7 +807,7 @@ class Runner:
             if state.get('park_timing_file_version')==1:
                 verify_timing_file((logs / TIMING_FILE).read_bytes(), (logs / 'exit.log').read_bytes())
             exit_prefix_bytes = 0
-            if manifest['profile'] == 'intel-gt-flush-v59':
+            if manifest['profile'] in GT_FLUSH_PROFILES:
                 from workflow.media import gt_exit_transcript
                 pre, text, exit_prefix_bytes = gt_exit_transcript(logs)
             else:
@@ -850,7 +857,7 @@ class Runner:
                 if native['span_handoff']['raw']['v'] != manifest['span_handoff_version']:
                     raise ValueError('Native span handoff differs from frozen profile')
             native_complete = bool(native['complete'] and native['native_complete'])
-            diagnostic_complete = bool(((manifest['profile'] in STOLEN_WIRES and native.get('diagnostic_stolen')) or (manifest['profile']=='intel-bcs-context-v46' and native.get('diagnostic_context')) or (manifest['profile']=='intel-gt-arena-v45' and native.get('diagnostic_arena')) or (manifest['profile']=='intel-gt-memory-v44' and native.get('diagnostic_memory')) or (manifest['profile']=='intel-gt-range-v56' and native.get('diagnostic_range')) or (manifest['profile']=='intel-gt-primary-v57' and native.get('diagnostic_primary')) or (manifest['profile']=='intel-gt-aux-v58' and native.get('diagnostic_aux')) or (manifest['profile']=='intel-gt-flush-v59' and native.get('diagnostic_flush')) or (manifest['profile']=='intel-gt-seconds-v42' and native.get('diagnostic_seconds')) or (manifest['profile']=='intel-gt-practical-v43' and native.get('diagnostic_practical'))) and native.get('diagnostic_complete'))
+            diagnostic_complete = bool(((manifest['profile'] in STOLEN_WIRES and native.get('diagnostic_stolen')) or (manifest['profile']=='intel-bcs-context-v46' and native.get('diagnostic_context')) or (manifest['profile']=='intel-gt-arena-v45' and native.get('diagnostic_arena')) or (manifest['profile']=='intel-gt-memory-v44' and native.get('diagnostic_memory')) or (manifest['profile']=='intel-gt-range-v56' and native.get('diagnostic_range')) or (manifest['profile']=='intel-gt-primary-v57' and native.get('diagnostic_primary')) or (manifest['profile']=='intel-gt-aux-v58' and native.get('diagnostic_aux')) or (manifest['profile'] in GT_FLUSH_PROFILES and native.get('diagnostic_flush')) or (manifest['profile']=='intel-gt-seconds-v42' and native.get('diagnostic_seconds')) or (manifest['profile']=='intel-gt-practical-v43' and native.get('diagnostic_practical'))) and native.get('diagnostic_complete'))
             if manifest['profile'] in (*EDP_PROFILES, PREPARE_GAM):
                 diagnostic_complete = native['diagnostic_complete']
             if state.get('efi_eg2_clients'):
@@ -899,6 +906,8 @@ class Runner:
                 if manifest.get('park_pin_version') and park.get('frames') and (
                         park.get('pinned_pipe', {}).get('v') != manifest['park_pin_version']):
                     raise ValueError('Missing original framebuffer pin evidence for park packets')
+                if manifest.get('park_upper_version'):
+                    diagnostic_complete = diagnostic_complete and park.get('upper', {}).get('complete', False)
                 diagnostic_complete = (diagnostic_complete and park.get('complete', False) and
                                        park['summary']['v'] == state['software_park_version'])
             if state.get('pipe_writer_version'):
@@ -989,7 +998,7 @@ class Runner:
             self.finish(directory, state, 'REJECTED', status='reviewed failure; raw evidence retained')
             return
         report = json.loads((directory / 'report.json').read_text())
-        if manifest['profile'] in (PREPARE_GAM,*STOLEN_WIRES,'intel-gt-seconds-v42','intel-gt-practical-v43','intel-gt-memory-v44','intel-gt-arena-v45','intel-bcs-context-v46','intel-gt-range-v56','intel-gt-primary-v57','intel-gt-aux-v58','intel-gt-flush-v59'):
+        if manifest['profile'] in (PREPARE_GAM,*STOLEN_WIRES,'intel-gt-seconds-v42','intel-gt-practical-v43','intel-gt-memory-v44','intel-gt-arena-v45','intel-bcs-context-v46',*GT_DISPLAY_WIRES):
             raise ValueError('Diagnostic profiles cannot grant native ownership; use diagnose')
         if not report.get('native_complete', report.get('native', {}).get('native_complete', False)):
             raise ValueError('Incomplete native chain cannot be accepted')
@@ -1008,7 +1017,7 @@ class Runner:
 
     def diagnose(self,run):
         directory,manifest,state=self.load(run)
-        if state['phase']!='COLLECTED' or manifest['profile'] not in (PREPARE_GAM,*EDP_PROFILES,*STOLEN_WIRES,'intel-gt-seconds-v42','intel-gt-practical-v43','intel-gt-memory-v44','intel-gt-arena-v45','intel-bcs-context-v46','intel-gt-range-v56','intel-gt-primary-v57','intel-gt-aux-v58','intel-gt-flush-v59'):
+        if state['phase']!='COLLECTED' or manifest['profile'] not in (PREPARE_GAM,*EDP_PROFILES,*STOLEN_WIRES,'intel-gt-seconds-v42','intel-gt-practical-v43','intel-gt-memory-v44','intel-gt-arena-v45','intel-bcs-context-v46',*GT_DISPLAY_WIRES):
             raise ValueError('Only collected explicit diagnostics may be diagnosed')
         report=json.loads((directory/'report.json').read_text())
         if not report.get('diagnostic_complete') or report.get('native_acceptance') or report.get('offline_integrity')!='PASS':
@@ -1018,7 +1027,7 @@ class Runner:
             path=logs/name
             if path.stat().st_size!=item['bytes'] or sha(path)!=item['sha256']:raise ValueError('Diagnostic raw changed')
         _,parse,checkpoint=trial_parsers(manifest['profile'])
-        if manifest['profile'] == 'intel-gt-flush-v59':
+        if manifest['profile'] in GT_FLUSH_PROFILES:
             from workflow.media import gt_exit_transcript
             pre, text, exit_prefix_bytes = gt_exit_transcript(logs)
             if (report.get('exit_prefix_bytes', 0) != exit_prefix_bytes or

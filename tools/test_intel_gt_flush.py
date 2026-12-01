@@ -768,6 +768,32 @@ class FlushAcknowledgements(unittest.TestCase):
                 if mode == 'restore':
                     self.assertEqual(result['reset']['reset_writes'], 0)
 
+    def test_upper_ggtt_read_is_guarded_by_park_and_original_pin(self):
+        text = observe('park-cold-vcs1-upper')
+        park = bootstrap_result(text)['flush']['park']
+        upper = park['upper']
+        self.assertTrue(park['complete'] and upper['complete'] and upper['all_samples_rc6'])
+        self.assertTrue(park['pinned_pipe']['all_packets_bracketed'])
+        self.assertFalse(park['hardware_ownership'] or park['fresh_l3'])
+        self.assertEqual([p['pte'] for p in upper['points']], [0x8c001001] * 2)
+        full = (text + '\nlaptop-capture: boot options=test\nlaptop-capture: completed=yes\n').encode()
+        compact = b''.join(row for row in full.splitlines(keepends=True) if row.startswith(TIMING_PREFIXES))
+        verify_timing_file(compact, full)
+        missing = [row for row in compact.splitlines(keepends=True) if row.startswith(b'intel-park-upper-sample: ')][-1]
+        with self.assertRaises(ValueError):
+            verify_timing_file(compact.replace(missing, b''), full)
+        with self.assertRaises(ValueError):
+            bootstrap_result(text.replace(missing.decode(), ''))
+        for mode in ('wake', 'writable', 'drift', 'retire'):
+            with self.subTest(mode=mode):
+                proof = bootstrap_result(observe('park-cold-vcs1-upper-' + mode, 1))
+                evidence = proof['flush']['park']['upper']
+                self.assertFalse(evidence['all_samples_rc6'])
+                self.assertEqual(evidence['complete'], mode == 'wake')
+                self.assertEqual(evidence['summary']['retired'], mode != 'retire')
+                if mode == 'retire':
+                    self.assertEqual(proof['reset']['reset_writes'], 0)
+
     def test_immediate_forcewake_packet_cannot_grant_traffic_ownership(self):
         text = observe('park-cold-vcs1-edge')
         park = bootstrap_result(text)['flush']['park']

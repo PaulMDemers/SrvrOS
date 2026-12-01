@@ -9,6 +9,8 @@ enum { PARK_CTL = 0xa090, PARK_STATE = 0xa094, PARK_CPD = 0xa180,
        PARK_COLD_END_US = 5000, PARK_COLD_FIRST_POLL = 6, PARK_EDGE_US = 250,
        PARK_RC1E_HOLD_US = 250,
        PARK_VCS1 = 3, PARK_MAX_IDLE = 10, PARK_VCS1_INHERITED = 64 };
+#define PARK_UPPER_VA (GT_RANGE_VA + 8 * 4096ull)
+enum { PARK_UPPER_GGTT_ENTRY = 0xffd000 };
 enum park_op { PARK_OPEN, PARK_POLL, PARK_HELD, PARK_REOPEN };
 enum park_rc6_failure {
     PARK_RC6_OK, PARK_RC6_START, PARK_RC6_ENTER, PARK_RC6_BEFORE_READ,
@@ -35,6 +37,10 @@ static struct {
     uint64_t poll_origin_us, returned_us, prepare_us;
     struct bdw_pci_rc6_sample cold[2];
     struct park_rc6_timing cold_timing[2];
+    struct {
+        uint64_t pte;
+        uint32_t core_after, high_again;
+    } upper[2];
     uint64_t rewake_us;
     uint64_t guard_entry_us, guard_release_us, guard_rewake_us;
     struct {
@@ -45,16 +51,85 @@ static struct {
     unsigned smi_checks, panel_checks, guard_live, guard_fallback;
     uint32_t plane, surface, live;
     unsigned frames_used, attempts, returns, held, mapped, unmapped, cold_count, cold_attempts;
-    bool active, sampled, returned, reopened;
+    bool active, sampled, returned, reopened, upper_mapped, upper_retired;
 } air_park;
+
+static bool park_upper_trial;
 
 static bool park_rc1e_trial(void)
 {
 #ifdef SRVROS_INTEL_DISPLAY_HOST_TEST
     return intel_display_test_park_rc1e_trial();
 #else
-    return true;
+    return !park_upper_trial;
 #endif
+}
+
+static bool park_upper_translation(uint64_t *physical)
+{
+#ifdef SRVROS_INTEL_DISPLAY_HOST_TEST
+    return intel_display_test_park_upper_translation(physical);
+#else
+    return vmm_virt_to_phys_in_space(gt_bootstrap_native.root, PARK_UPPER_VA, physical);
+#endif
+}
+
+static bool park_upper_matches(void)
+{
+    uint64_t physical;
+    return air_park.upper_mapped && !air_park.upper_retired &&
+        park_upper_translation(&physical) && physical == result.mmio_base + PARK_UPPER_GGTT_ENTRY;
+}
+
+static bool park_upper_alias(bool create)
+{
+    const uint64_t physical = result.mmio_base + PARK_UPPER_GGTT_ENTRY;
+    const uint64_t root = gt_bootstrap_native.root;
+    if (!park_upper_trial) return true;
+    if (create) {
+        uint64_t actual;
+        unsigned mtrr, pat, effective;
+        if (air_park.upper_mapped || park_upper_translation(&actual) ||
+            backing.ggtt_bytes != 0x800000 || !(backing.pte[0] & 1) ||
+            !backing_range_reserved(physical, 4096) ||
+            !x86_cache_page(&gt_bootstrap_native.cache, physical, 3, &mtrr, &pat, &effective) ||
+            effective) return false;
+#ifdef SRVROS_INTEL_DISPLAY_HOST_TEST
+        (void)root;
+        bool installed = intel_display_test_park_upper_map(physical);
+#else
+        bool installed = vmm_map_page_in_space(root, PARK_UPPER_VA, physical,
+            VMM_PAGE_NO_EXECUTE | VMM_PAGE_CACHE_DISABLE | VMM_PAGE_WRITE_THROUGH);
+#endif
+        if (!installed) {
+            if (park_upper_translation(&actual)) {
+                if (actual == physical) air_park.upper_mapped = true;
+                else air_park.adapter->uncertain = true;
+            }
+            return false;
+        }
+        air_park.upper_mapped = true;
+        struct vmm_alias_observation alias;
+#ifdef SRVROS_INTEL_DISPLAY_HOST_TEST
+        bool checked = intel_display_test_park_upper_alias(&alias);
+#else
+        bool checked = vmm_diagnostic_kernel_alias(root, PARK_UPPER_VA, physical, 1,
+            gt_bootstrap_native.cache.cpu.physical_bits, &alias, NULL);
+#endif
+        return checked && park_upper_matches() && alias.pages == 1 && alias.leaves == 1 &&
+            alias.pat_index == 3 && alias.no_execute == 1 && !alias.writable &&
+            !alias.user && alias.leaf_sizes == 1;
+    }
+    if (!air_park.upper_mapped) return true;
+    uint64_t actual;
+    if (!park_upper_matches()) return false;
+#ifdef SRVROS_INTEL_DISPLAY_HOST_TEST
+    bool retired = intel_display_test_park_upper_unmap(&actual);
+#else
+    bool retired = vmm_unmap_page_in_space(root, PARK_UPPER_VA, &actual);
+#endif
+    air_park.upper_retired = retired && actual == physical && !park_upper_translation(&actual);
+    return air_park.upper_retired;
 }
 
 static uint32_t park_target(void)
@@ -85,7 +160,7 @@ static bool park_edge_trial(void)
 #ifdef SRVROS_INTEL_DISPLAY_HOST_TEST
     return intel_display_test_park_edge_trial();
 #else
-    return !park_rc1e_trial();
+    return !park_upper_trial && !park_rc1e_trial();
 #endif
 }
 
@@ -183,7 +258,7 @@ static bool park_panel(void)
 
 static bool park_traffic_panel(struct park_frame *f)
 {
-    if (!park_rc1e_trial()) return park_panel();
+    if (!park_rc1e_trial() && !park_upper_trial) return park_panel();
     if (f->pipe_samples >= 2 || !slot_widi_live() || !slot_widi.scanout_physical ||
         !scanout_interval_boot_framebuffer_matches(result.mmio_base,window_result.aperture_base,
             window_result.aperture_bytes,window_result.endpoint.fence_end) || !park_panel()) return false;
@@ -294,7 +369,8 @@ static bool park_cold_guard(void)
     const struct intel_gt_access *g = air_park.owner;
     if (!bootstrap_tick() || !wake_guard(a) || !g->pinned || g->state != GT_ACCESS_OPENING ||
         !completion_mapping(a,0) || !completion_mapping(a,1) || !completion_mapping(a,2) ||
-        wake_pages[2] != 0x138000 || !park_panel()) return false;
+        wake_pages[2] != 0x138000 || !park_panel() ||
+        (park_upper_trial && !slot_widi_live())) return false;
     uint32_t request, ack;
     if (!park_pci_inhibited(a) || bootstrap_smi_count(BOOT_SMI_PARK) != bootstrap_smi.first) {
         a->uncertain = true;
@@ -319,25 +395,42 @@ static bool park_cold_point(void)
     if (t->entered < t->begin || t->entered >= deadline) return false;
 
     struct bdw_pci_rc6_sample sample = {.begin_us=t->begin};
+    uint32_t high = 0, low = 0, again = 0, core_after = 0;
+    if (park_upper_trial && !park_upper_matches()) return false;
 #ifdef SRVROS_INTEL_DISPLAY_HOST_TEST
     intel_display_test_park_cold_read(air_park.cold_count,&sample.core_status,&sample.residency);
+    if (park_upper_trial)
+        intel_display_test_park_upper_read(air_park.cold_count, &high, &low, &again, &core_after);
 #else
     sample.core_status = *(volatile const uint32_t *)(WAKE_VA + 8192 + 0x60);
     sample.residency = *(volatile const uint32_t *)(WAKE_VA + 8192 + 0x108);
+    if (park_upper_trial) {
+        const volatile uint32_t *entry = (const volatile uint32_t *)PARK_UPPER_VA;
+        high = entry[1];
+        low = entry[0];
+        again = entry[1];
+        core_after = *(volatile const uint32_t *)(WAKE_VA + 8192 + 0x60);
+    }
 #endif
     t->failure = PARK_RC6_READ;
     t->read = timer_monotonic_us();
     if (sample.core_status == UINT32_MAX || sample.residency == UINT32_MAX || t->read < t->entered) return false;
 
     t->failure = PARK_RC6_CLOSE;
-    if (!park_cold_guard()) return false;
+    if (!park_cold_guard() || (park_upper_trial && !park_upper_matches())) return false;
     t->failure = PARK_RC6_END;
     t->end = timer_monotonic_us();
     if (t->end < t->read || t->end <= t->begin || t->end > deadline) return false;
     sample.end_us = t->end;
+    if (park_upper_trial) {
+        air_park.upper[air_park.cold_count].pte = (uint64_t)high << 32 | low;
+        air_park.upper[air_park.cold_count].core_after = core_after;
+        air_park.upper[air_park.cold_count].high_again = again;
+    }
     air_park.cold[air_park.cold_count++] = sample;
     t->failure = PARK_RC6_OK;
-    return true;
+    return !park_upper_trial || (high == again && core_after != UINT32_MAX &&
+        ((uint64_t)high << 32 | low) == backing.pte[0]);
 }
 
 static bool park_wait_offset(uint64_t offset, uint64_t previous)
@@ -556,7 +649,8 @@ static bool park_start(struct wake_adapter *a, struct intel_gt_access *g)
     air_park.original[1] = park_policy_read(PARK_STATE);
     if (air_park.original[0] != PARK_AUTO || air_park.original[1] != PARK_RC6 ||
         gt_flush.raw[0][13] != PARK_AUTO || gt_flush.raw[0][14] != PARK_RC6 ||
-        !park_alias(true)) return false;
+        !park_alias(true) || (park_upper_trial && (!park_pci_inhibited(a) ||
+        !park_panel_bound() || !park_upper_alias(true)))) return false;
     struct bdw_traffic_sample sample = {.read=park_read,.l3_after_engines=park_rc1e_trial()};
     bool drained = false;
     if (!park_sample(&sample,PARK_OPEN,&drained) || !park_owner(a,g) || !park_vcs1_apply()) return false;
@@ -640,7 +734,9 @@ static bool park_restore(struct wake_adapter *a, struct intel_gt_access *g)
             if (air_park.cpd_after != air_park.cpd_before) air_park.sampled = false;
         }
     }
-    if (!park_vcs1_restore() || (air_park.mapped && !park_alias(false))) return false;
+    if (!park_vcs1_restore() || (park_upper_trial && (!park_pci_inhibited(a) ||
+        !park_panel_bound() || !park_upper_alias(false))) ||
+        (air_park.mapped && !park_alias(false))) return false;
     if (!park_owner(a,g)) return false;
     air_park.active = false;
     air_park.returned = true;
@@ -654,6 +750,7 @@ static bool park_before_prepare(struct wake_adapter *a, struct intel_gt_access *
     (void)park_start(a,g);
     if (!park_restore(a,g) || air_park.active || !air_park.returned ||
         air_park.attempts != air_park.returns || air_park.mapped != air_park.unmapped ||
+        air_park.upper_mapped != air_park.upper_retired ||
         (air_park.attempts && !air_park.reopened)) {
         a->uncertain = true;
         return false;
@@ -665,6 +762,15 @@ static bool park_before_prepare(struct wake_adapter *a, struct intel_gt_access *
 
 static void park_report(void)
 {
+    if (park_upper_trial) {
+        console_printf("intel-park-upper: v=1 mapped=%u retired=%u expected=%x samples=%u\n",
+            (uint64_t)air_park.upper_mapped, (uint64_t)air_park.upper_retired, backing.pte[0],
+            (uint64_t)air_park.cold_count);
+        for (unsigned n = 0; n < air_park.cold_count; ++n)
+            console_printf("intel-park-upper-sample: v=1 n=%u core_after=%x pte=%x high_again=%x\n",
+                (uint64_t)n, (uint64_t)air_park.upper[n].core_after, air_park.upper[n].pte,
+                (uint64_t)air_park.upper[n].high_again);
+    }
     if (park_rc1e_trial()) {
         console_write("intel-park-forcewake: v=2 attempted=0 writes=0 rewake_us=0 write_enter_us=0 store_us=0 write_exit_us=0 ack_clear_us=0 guard_exit_us=0 stop_us=0\n");
         console_printf("intel-park-rc1e: v=1 reads=%u cpd_before=%x cpd_after=%x\n",
@@ -713,13 +819,14 @@ static void park_report(void)
         entry_requester_base64((const uint8_t *)f->raw,4*f->count,encoded);
         console_printf("intel-park-frame: v=1 n=%u op=%u begin=%u end=%u words=%u data=%s\n",
             (uint64_t)i,(uint64_t)f->op,f->begin,f->end,(uint64_t)f->count,encoded);
-        if (park_rc1e_trial())
+        if (park_rc1e_trial() || park_upper_trial)
             console_printf("intel-park-pipe: v=1 n=%u samples=%u physical=%x frame0=%x frame1=%x\n",
                 (uint64_t)i,(uint64_t)f->pipe_samples,slot_widi.scanout_physical,
                 (uint64_t)f->pipe_frame[0],(uint64_t)f->pipe_frame[1]);
     }
     console_printf("intel-park: v=%u poll_origin_us=%u returned_us=%u prepare_us=%u smi_checks=%u smi_last=%u panel_checks=%u plane=%x surface=%x live=%x attempts=%u returns=%u opened=%u unmapped=%u sampled=%u held=%u reopened=%u returned=%u ctl=%x target=%x set_ctl=%x set_target=%x final_ctl=%x final_target=%x restore_ctl=%x restore_target=%x\n",
-        (uint64_t)(park_rc1e_trial() ? 12 : park_edge_trial() ? 9 : park_vcs1_trial() ? 8 : park_cold_trial() ? 7 : 3),
+        (uint64_t)(park_upper_trial ? 13 : park_rc1e_trial() ? 12 : park_edge_trial() ? 9 :
+            park_vcs1_trial() ? 8 : park_cold_trial() ? 7 : 3),
         air_park.poll_origin_us,air_park.returned_us,air_park.prepare_us,(uint64_t)air_park.smi_checks,(uint64_t)air_park.smi_last,
         (uint64_t)air_park.panel_checks,(uint64_t)air_park.plane,(uint64_t)air_park.surface,(uint64_t)air_park.live,
         (uint64_t)air_park.attempts,(uint64_t)air_park.returns,(uint64_t)air_park.mapped,

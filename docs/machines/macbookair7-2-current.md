@@ -519,7 +519,12 @@ existing original-framebuffer owner before forcewake is released,
 check it around the cold reads, and retire it with the existing
 park resources. Keep the 10 ms park window. This checks whether a
 parked GPU can coexist with the upper GGTT access needed by the
-driver. It grants no requester exclusion or GGTT write authority.
+driver. The `intel-gt-park-upper-v1` recipe records two samples of
+the inherited upper alias to the first framebuffer page, with
+core state before and after each read. The USB timing file carries
+the samples and verified CPU alias retirement. The existing full-GT
+restoration path runs after the park has returned its resources.
+Requester exclusion and GPU completion require independent proof.
 
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope

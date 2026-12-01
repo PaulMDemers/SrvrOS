@@ -1322,7 +1322,12 @@ good=good || !strncmp(engine_mode,"ownership-reenter:",18);
 #ifdef SRVROS_INTEL_GT_BOOTSTRAP_NATIVE
 good=intel_display_test_bootstrap_expected();
 #endif
-assert(intel_gt_wake_probe_report()==good);assert(!wake_irq);
+#ifdef SRVROS_INTEL_GT_FLUSH
+assert(intel_gt_wake_probe_report(intel_display_test_park_upper_enabled())==good);
+#else
+assert(intel_gt_wake_probe_report(false)==good);
+#endif
+assert(!wake_irq);
 #ifdef SRVROS_INTEL_STARTUP_BUFFERS
 /* Private unexposed RAM can quarantine after the GPU root retired safely. */
 assert(intel_gt_wake_retained()==(!display_access_allowed() || buffers_native.retained));
@@ -1352,7 +1357,7 @@ if(good){
 #endif
  assert( !wake_ack && (wake_request&0xffff)==0 && display_access_allowed());}}
 #else
- if(wake_mode){assert(!intel_gt_wake_probe_report() && !wake_writes && display_access_allowed());}
+ if(wake_mode){assert(!intel_gt_wake_probe_report(false) && !wake_writes && display_access_allowed());}
 #endif
  unsigned calls=mmio_reads;intel_display_backing_probe_boot(&frame);assert(calls==mmio_reads);return 0;}
     if(reporting)return 0;

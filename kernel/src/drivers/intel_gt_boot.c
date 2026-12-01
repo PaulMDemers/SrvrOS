@@ -77,9 +77,15 @@ static bool recipe(const char *p,unsigned mode) {
  "srvros.intel-ring=entry-v1"))bit=14;
   if(mode==21 && equal(start,n,"srvros.intel-engines=read-only"))bit=12;
   if(mode==21 && equal(start,n,"srvros.intel-hda-bcs=joint-owner-v1"))bit=15;
+#ifdef SRVROS_INTEL_GT_FLUSH
+  if(bootstrap && equal(start,n,"srvros.intel-park=rc6-ggtt-v1"))bit=15;
+#endif
   if(bit==23 || (seen&(1u<<bit)))return false;
   seen|=1u<<bit;
  }
+#ifdef SRVROS_INTEL_GT_FLUSH
+ if(bootstrap)seen&=~(1u<<15);
+#endif
  return seen==(mode==26?0x7fffffu:(mode==34 || mode==33 || mode==32 || mode==31 || mode==30 || mode==29 || mode==28 || mode==27 || mode==23 || mode==24)?0x7fffu:(mode==22 || (mode==25 || mode==26))?0x3fffffu:mode==21?0xffffu:mode==20?0x3fffffu:mode==19?0x1fffffu:mode==18?0xfffffu:mode==17?0x7ffffu:(mode==16 || mode==17 || mode==18 || mode==19 || mode==20)?0x3ffffu:mode==15?0x1ffffu:(mode==11 || mode==13 || mode==14 || mode==15 || (mode==16 || mode==17 || mode==18 || mode==19 || mode==20 || mode==22 || (mode==25 || mode==26)))?0xffffu:(mode==8 || mode==9 || mode==10 || mode==11 || mode==12 || mode==13 || mode==14 || mode==15 || (mode==16 || mode==17 || mode==18 || mode==19 || mode==20 || mode==22 || (mode==25 || mode==26)))?0x7fffu:(mode==2 || mode==6 || mode==7)?0x3fffu:(mode==1 || mode==4 || mode==5)?0x1fffu:0xfffu);
 }
 uint32_t intel_gt_boot_grants(const struct intel_gt_boot_facts *f) {
