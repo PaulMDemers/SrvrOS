@@ -5,6 +5,7 @@
 #include <srvros/desk_launch_owner.h>
 #include <srvros/desk_log.h>
 #include <srvros/app_store.h>
+#include <stdio.h>
 #include <unistd.h>
 
 #define DOCUMENT_HANDLERS (DESK_APP_COUNT + SRV_BUNDLE_PROFILE_MAX + 2)
@@ -59,26 +60,41 @@ static void document_options(const struct srv_profile_session *profile,const cha
     }
 }
 
-/* Opened paths do not grant any built-in identity. Only the released location
- * and matching manifest can bind the existing Sketch application ID. */
+/* Only the released paths and matching manifest IDs bind built-in identities. */
+static unsigned released_bundle_application(const char *path) {
+    static const char mounted[] = SRV_BUNDLE_SYSTEM_ROOT "/";
+    static const char canonical[] = "/usr/apps/";
+    const char *name;
+    if (!strncmp(path, mounted, sizeof(mounted) - 1)) name = path + sizeof(mounted) - 1;
+    else if (!strncmp(path, canonical, sizeof(canonical) - 1)) name = path + sizeof(canonical) - 1;
+    else return 0;
+    for (unsigned id = 1; id <= DESK_APP_COUNT; id++)
+        if (!strcmp(name, desk_application_info(id)->bundle)) return id;
+    return 0;
+}
+
 static long desktop_launch_application_unlocked(struct desk_launch_owner *owner,int *application,
                                        const char *path,const char *bundle_path,
                                        const struct srv_profile_session *profile) {
     struct srv_bundle bundle;
     const struct desk_application_info *info=desk_application_info(*application);
     int explicit_bundle=!!*bundle_path;
-    if(!explicit_bundle && *application==DESK_APP_SKETCH)bundle_path=SRV_BUNDLE_SKETCH;
+    char released_path[SRV_BUNDLE_PATH];
+    if(!explicit_bundle && info) {
+        int n = snprintf(released_path, sizeof(released_path), "%s/%s", SRV_BUNDLE_SYSTEM_ROOT, info->bundle);
+        if(n < 0 || (size_t)n >= sizeof(released_path)) return SRV_ERR_INVAL;
+        bundle_path=released_path;
+    }
     const char *program=info?info->program:NULL,*role=info?info->role:"",*root="";
     if(*bundle_path) {
         enum srv_bundle_result result=bundle_path[0]=='/'?srv_bundle_open(bundle_path,&bundle):
             (*profile->id?srv_bundle_find_profile(profile->home,bundle_path,&bundle):SRV_BUNDLE_INVALID);
         if(result==SRV_BUNDLE_OK) {
-            int released=!strcmp(bundle.root,SRV_BUNDLE_SKETCH) ||
-                !strcmp(bundle.root,SRV_BUNDLE_SKETCH_CANONICAL);
-            if(released && strcmp(bundle.id,desk_application_info(DESK_APP_SKETCH)->key))
+            unsigned released=released_bundle_application(bundle.root);
+            if(released && strcmp(bundle.id,desk_application_info(released)->key))
                 return SRV_ERR_INVAL;
             if(explicit_bundle && *path && !srv_bundle_accepts_document(&bundle,path))return SRV_ERR_INVAL;
-            *application=released?DESK_APP_SKETCH:0;
+            *application=(int)released;
             program=bundle.executable;role="";root=bundle.root;
         } else if(explicit_bundle || result!=SRV_BUNDLE_MISSING) {
             desk_log("desktop-bundle: refused path=%s reason=%s\n",bundle_path,srv_bundle_error(result));

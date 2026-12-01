@@ -25,6 +25,18 @@ enum srv_bundle_result {
     SRV_BUNDLE_OK, SRV_BUNDLE_MISSING, SRV_BUNDLE_INVALID, SRV_BUNDLE_IO, SRV_BUNDLE_DUPLICATE,
 };
 
+/* Bundle entries use argv[1] directly. Legacy desktop commands reserve
+ * argv[1] for their role. Match the entry basename for direct execution too. */
+static inline const char *srv_bundle_entry_name(const char *program) {
+    const char *slash = strrchr(program, '/');
+    return slash ? slash + 1 : program;
+}
+static inline const char *srv_bundle_launch_argument(int argc, char **argv, const char *entry) {
+    if (!argc) return NULL;
+    int index = !strcmp(srv_bundle_entry_name(argv[0]), entry) ? 1 : 2;
+    return argc > index ? argv[index] : NULL;
+}
+
 static inline int srv_bundle_named(const char *name) {
     size_t length = strlen(name);
     return length > 4 && !strcmp(name + length - 4, ".app");

@@ -41,4 +41,14 @@ class SerialRecordsTests(unittest.TestCase):
         with self.assertRaises(ValueError):desktop_progress_end(b'anything',b'')
 
 
+    def test_bundle_progress_allows_app_startup_traces_when_requested(self):
+        marker = b'desktop-bundle: launched id=srvros.text'
+        trace = b'app-timing: pid=43 role=2 stage=main-entry\r\n'
+        raw = marker[:20] + trace + marker[20:]
+        self.assertIsNone(desktop_progress_end(raw, marker))
+        self.assertEqual(desktop_progress_end(raw, marker, app_startup=True), len(raw))
+        self.assertIsNone(desktop_progress_end(raw.replace(b'app-timing:', b'exception:'),
+                                              marker, app_startup=True))
+
+
 if __name__=='__main__': unittest.main()

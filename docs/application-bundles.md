@@ -73,13 +73,23 @@ with a relative resource name such as `welcome.txt`. The environment value
 is a path hint. Application identity and permissions come from the desktop
 and process loader.
 
-The desktop uses the existing process launch owner. The pilot attaches the
-release-managed Sketch bundle to the existing Sketch catalog ID. Search, the
-Dock and Files can resolve the same app. Files opens a bundle directory as an
-application and provides **Show Contents** for browsing. A bundle explicitly
-opened from another path runs as an ordinary desktop process. Only the
-release-managed Sketch bundle receives the existing built-in identity.
-Legacy `/bin/desksketch` remains an independently executable entry point.
+The release image ships all 14 built-in desktop apps under `/usr/apps`.
+Files, Text, Calculator, System, and Settings have separate bundles with
+entries into the shared `desktools` executable. The other bundles are
+Terminal, Preview, Help, Clock, Sketch, Network Utility (`Network.app`),
+Find Files (`Find.app`), Profiles, and Packages.
+
+The desktop binds existing built-in identities through the released paths
+and matching manifest IDs. Search, the Dock, and Files launch the bundles.
+Files provides **Show Contents** for browsing. A relocated copy launches as
+an ordinary desktop process.
+
+Bundle entries receive the initial document or launch argument directly.
+Text handles Open With requests and serves as the default editor for paths
+without another handler. Preview keeps its image associations, and Files
+opens `.srvpkg` archives with the Packages bundle. Legacy commands such as
+`/bin/desktools text [PATH]`, `/bin/desksketch`, and `/bin/srvpkg` are
+available alongside the bundles.
 
 An app should keep mutable settings, data, and cache in its active profile's
 XDG directories, under its ID. The bundle holds code and shipped resources.
@@ -147,5 +157,5 @@ Run `tools/host-env.sh make test-app-bundle test-files test-desk-launch-owner`
 for manifest, installation, Files, and launch transport checks. Build the ISO
 and runtime disk with `tools/host-env.sh make all build/srvros.exfat`, then run
 `tools/host-env.sh python3 tools/desktop_app_bundle_smoke.py` to exercise the
-release bundle, a relocated copy, profile installs and upgrades, and document
-handler selection and default changes in QEMU.
+all released desktop bundles, relocated Sketch and Text copies, Text editing,
+profile installs and upgrades, and document handler selection in QEMU.

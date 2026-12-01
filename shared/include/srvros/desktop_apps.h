@@ -9,23 +9,24 @@
 struct desk_application_info {
     const char *title,*role,*program;unsigned dock;
     const char *key,*extensions;unsigned documents,services;
+    const char *bundle;
 };
 static inline const struct desk_application_info *desk_application_info(unsigned id) {
     static const struct desk_application_info catalog[]={
-        {"Files","files","/fat/bin/desktools",1,"srvros.files","",0,0},
-        {"Text","text","/fat/bin/desktools",2,"srvros.text","",DESK_APPLICATION_DOCUMENT_FALLBACK,DESK_SERVICE_OPEN_DOCUMENT},
-        {"Calculator","calculator","/fat/bin/desktools",3,"srvros.calculator","",0,0},
-        {"System","system","/fat/bin/desktools",4,"srvros.system","",0,0},
-        {"Settings","settings","/fat/bin/desktools",5,"srvros.settings","",0,0},
-        {"Terminal","terminal","/fat/bin/deskterm",6,"srvros.terminal","",0,0},
-        {"Preview","preview","/fat/bin/deskview",0,"srvros.preview","png jpg jpeg bmp",0,DESK_SERVICE_OPEN_DOCUMENT},
-        {"Help","help","/fat/bin/deskhelp",0,"srvros.help","",0,0},
-        {"Clock","clock","/fat/bin/deskclock",0,"srvros.clock","",0,0},
-        {"Sketch","sketch","/fat/bin/desksketch",0,"srvros.sketch","",0,0},
-        {"Network Utility","network","/fat/bin/desknet",0,"srvros.network","",0,0},
-        {"Find Files","find","/fat/bin/deskfind",0,"srvros.find","",0,0},
-        {"Profiles","profiles","/fat/bin/deskprofiles",0,"srvros.profiles","",0,0},
-        {"Packages","review","/fat/bin/srvpkg",0,"srvros.packages","",0,0},
+        {"Files","files","/fat/bin/desktools",1,"srvros.files","",0,0,"Files.app"},
+        {"Text","text","/fat/bin/desktools",2,"srvros.text","",DESK_APPLICATION_DOCUMENT_FALLBACK,DESK_SERVICE_OPEN_DOCUMENT,"Text.app"},
+        {"Calculator","calculator","/fat/bin/desktools",3,"srvros.calculator","",0,0,"Calculator.app"},
+        {"System","system","/fat/bin/desktools",4,"srvros.system","",0,0,"System.app"},
+        {"Settings","settings","/fat/bin/desktools",5,"srvros.settings","",0,0,"Settings.app"},
+        {"Terminal","terminal","/fat/bin/deskterm",6,"srvros.terminal","",0,0,"Terminal.app"},
+        {"Preview","preview","/fat/bin/deskview",0,"srvros.preview","png jpg jpeg bmp",0,DESK_SERVICE_OPEN_DOCUMENT,"Preview.app"},
+        {"Help","help","/fat/bin/deskhelp",0,"srvros.help","",0,0,"Help.app"},
+        {"Clock","clock","/fat/bin/deskclock",0,"srvros.clock","",0,0,"Clock.app"},
+        {"Sketch","sketch","/fat/bin/desksketch",0,"srvros.sketch","",0,0,"Sketch.app"},
+        {"Network Utility","network","/fat/bin/desknet",0,"srvros.network","",0,0,"Network.app"},
+        {"Find Files","find","/fat/bin/deskfind",0,"srvros.find","",0,0,"Find.app"},
+        {"Profiles","profiles","/fat/bin/deskprofiles",0,"srvros.profiles","",0,0,"Profiles.app"},
+        {"Packages","review","/fat/bin/srvpkg",0,"srvros.packages","",0,0,"Packages.app"},
     };
     _Static_assert(sizeof(catalog)/sizeof(*catalog)==DESK_APP_COUNT,"application catalog coverage");
     return id>=1 && id<=DESK_APP_COUNT?&catalog[id-1]:0;
