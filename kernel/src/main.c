@@ -2380,6 +2380,8 @@ void kmain(void) {
     xhci_set_wifi_mac_startup(cmdline_has_token(cmdline,"srvros.capture=wifi-firmware") &&
         cmdline_has_token(cmdline,"srvros.wifi-mac-startup=1"));
     xhci_set_wifi_firmware_enabled(cmdline_has_token(cmdline,"srvros.capture=wifi-firmware"));
+    if (cmdline_has_token(cmdline, "srvros.usb-camera=probe"))
+        (void)xhci_uvc_probe_enable();
     xhci_init();
     bool rtl8188cu_sampled=rtl8188cu_capture && xhci_rtl8188cu_capture_identity();
     bool netgear_sampled=netgear_capture && xhci_rtl8822bu_capture_identity();

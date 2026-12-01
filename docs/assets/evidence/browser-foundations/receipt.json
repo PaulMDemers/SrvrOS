@@ -1,0 +1,149 @@
+{
+  "date": "2026-11-30",
+  "reviewed_main": "3ad809b2982f1f5f5906019b831813addea21698",
+  "root_pins": {
+    "ports": "a7ba7b1d76517ba7277887fe75938f10241cd068",
+    "apps": "f6e893de197f540de04102297bb625bb5387b056",
+    "ui": "4c05fc09ce101ee503b26c2b84580a0916a1bded"
+  },
+  "wpe_source": {
+    "version": "2.54.2",
+    "archive_sha256": "f3284e19e47fcb5ac8c63c2e1c113dbd65b2423eb8a545f5b345707829004f56"
+  },
+  "diagnostic_wpe": {
+    "jit": false,
+    "wasm": false,
+    "runtime": "f42ec5b58332ca462bcb96e261601c1322201582",
+    "sdk_archive_sha256": "8ceb590e36f41310ce133f79fadfea79014b38522ba783d8c1a9812068101132",
+    "ui_compiled_objects": 154,
+    "ui_receipt_sha256": "91544f24b0e1174929e7ce9ccd6e343d39bbe68d514070a4620c6d02ad936e0d",
+    "ui_log_sha256": "d37010c28314ed5a1826d16a8d0ff2cba7c45531f920c2ae79ec9881f1a62f3d",
+    "helper_links": {
+      "WPEWebProcess": {
+        "elf_sha256": "f4d13f2f8ce78ff967afcffc844786c546ff2b4053be1921f89396d3d74feff8",
+        "bytes": 1542032152,
+        "link_log_sha256": "8ecf80526b9b5944ed3f54fafb8c214e3e6a12e0a322602ef8fdadb312150ac5",
+        "strong_undefined_symbol_table_entries": [
+          "__tls_get_addr"
+        ]
+      },
+      "WPENetworkProcess": {
+        "elf_sha256": "bcc166f483217fa751d5cd513e88e5cfc03294ff2e2d25f4938b894bcbe08f50",
+        "bytes": 1542032184,
+        "link_log_sha256": "8d58ec3ee5f853b1b9ef452304975618e61e4355f8765f061d3e1c093e9f6265",
+        "strong_undefined_symbol_table_entries": [
+          "__tls_get_addr"
+        ]
+      }
+    },
+    "helper_guest_launch_qualified": false
+  },
+  "anonymous_memory_draft": {
+    "pr": 551,
+    "runtime": "f42ec5b58332ca462bcb96e261601c1322201582",
+    "draft_head": "4a11730a98e8257e257747d72fd6b4b93d75b853",
+    "bitmap_bytes": 7360,
+    "payload_bytes": 12293,
+    "guest_passes": 2,
+    "receipt_sha256": "2c38e174a19549821cdeaa92519fbbb50c662fc41038a07f4831a42b3f5379c5"
+  },
+  "normal_no_jit_jsc": {
+    "runtime": "eca66311bfca78b1f6a7052a14b10c9f2b129b9a",
+    "profile": "UID zero, normal single-CPU diskless Q35 guest with strict RDRAND entropy",
+    "original_receipt_sha256": "a4b0d8791ea2ac79aba6bbcae113c398b125d823f247a6350962ee4a9aa5b8b2",
+    "serial_sha256": "d7f6bd39b2151d9be06d4b4eda20f5ade4cd5560a3cd8933fcf0e934c433dbf4",
+    "elf_sha256": {
+      "shell": "8a11e53d985a8a6753aeea00c23511ddf9a05448769dbcefc1026d9902b16b65",
+      "gc": "4e968537b5cb9c51790b5d6a1f4eff6e7c228c558340bef39fd9e8d7d2ab520e"
+    },
+    "passing_cases": [
+      "print(42)",
+      "GC no-root control",
+      "GC R12 root",
+      "GC XMM15 root",
+      "GC stack red-zone root"
+    ],
+    "installed_account_qualified": false
+  },
+  "library_probes": {
+    "foundation-native-first": {
+      "receipt_sha256": "4e1e7f6dfaa9e1df35849d3dc3d8a9683983cfd8b1987d7d4efa71fa0d6e6155",
+      "passes": 8
+    },
+    "foundation-native-second": {
+      "receipt_sha256": "f4ce784652d224cffd1c5dc4720f4cef04fd0ca048d9dc3bfb0d4060c71df412",
+      "passes": 6
+    }
+  },
+  "local_http": {
+    "private-http-first": {
+      "receipt_sha256": "d9a15f4f59665d8873e6b1cef299aa904c02226759ad74cd821e234901715563",
+      "result": "failed",
+      "complete_requests": 1
+    },
+    "private-http-clean-boot-1": {
+      "receipt_sha256": "77701c9e9b5270ce861451ee34761b48d1c6fe2d5bab2bf8b3e789388bfe1460",
+      "result": "passed",
+      "complete_requests": 1
+    },
+    "private-http-clean-boot-2": {
+      "receipt_sha256": "b25347c480f13df83b273b93a600a914e82954596fb6365c2b3a923885e01380",
+      "result": "passed",
+      "complete_requests": 1
+    }
+  },
+  "private_exfat_sqlite": {
+    "result": "passed",
+    "receipt_sha256": "dc9c3a4c7466bd6e6ff1307b3b55a3561d822b9c7f6a8a1ac1757375b4055139"
+  },
+  "mesa_stock_cross_configure": {
+    "version": "26.2.3",
+    "driver": "softpipe",
+    "exit": 1,
+    "source_line": 562,
+    "first_error": "Feature egl cannot be enabled: EGL requires DRI, Haiku, Windows or Android",
+    "configure_log_sha256": "90e0e88f5132a322264a81e98d452a178cadb7be9fefb62b18af413f40794367"
+  },
+  "cxx_sdk_linkage": {
+    "against_base": "3ad809b2982f1f5f5906019b831813addea21698",
+    "toolchain": "Zig 0.15.2",
+    "target": "x86_64-freestanding-none",
+    "baseline_unresolved": [
+      "setjmp",
+      "longjmp",
+      "htonl",
+      "ntohl",
+      "htons",
+      "ntohs",
+      "uname",
+      "socketpair"
+    ],
+    "patched_unresolved": [],
+    "native_exit_status": [
+      0,
+      0
+    ],
+    "test_source_sha256": "d5a5c5e74582382ea80dccbe135cdaf853a552f33ffb6564c6c2e8921be3a9f9",
+    "guest_receipt_sha256": "80d58bd8bc72e1f4ad2b7de838c53f14c28f286e6801820583204a9fbc87a609",
+    "exact_input_sha256": {
+      "build/kernel/srvros.elf": "adb87fc133cf9ff25f4b07b8a0e504e08571f00bdb878679ce7fe65e6f83de0f",
+      "build/userspace/init.elf": "af73568c8da6f2f6dac481e67be0ab6e93f4e8330fef9d5da803304faeb96392",
+      "build/browser-closeout/abi.elf": "1fa7ccab531f7f14cd57e05238b5a418da5fa7e5d3fe717c8b95f1e59f6f373c",
+      "build/browser-closeout/abi-probe.cpp": "d5a5c5e74582382ea80dccbe135cdaf853a552f33ffb6564c6c2e8921be3a9f9",
+      "build/sysroot/srvros/lib/libsrvros.a": "7f598f3630d34a538f381f87fccf735353a2d1f11e05917895c1ace67f796d0f",
+      "build/limine-binary/limine": "d85356dcfcf81a42537f2bf450c488de531382eca6125b8c249af98e8ee1b6f0",
+      "build/limine-binary/limine-bios.sys": "13108feb6399758085ec09de073da5fc74d6b3b7d0df4034e307a28ec37b82a2",
+      "build/limine-binary/limine-bios-cd.bin": "18f7823c631e92797e00c320395ed4151e9dcd36ca4c69c51de8da6a473bb3b2",
+      "userspace/lib/include/setjmp.h": "39f7d2f5db28efe2062bed5b09b9d526b1a2ab249f46037caf27c630c17e5025",
+      "userspace/lib/include/netinet/in.h": "40b5c59c25a5f4666cc0a0a056efaf28d7427ec1f7f93ad75d84f3dc1dd5048f",
+      "userspace/lib/include/sys/socket.h": "ec61a74a2342abd1bcdfea427608c9dfa0cf1610b6435fe71b4c49be087876e9",
+      "userspace/lib/include/sys/utsname.h": "5f9c555ffe273fe3f0f1007af0f06be550b342242849ad20e66f2838393c55f3"
+    },
+    "packed_sha256": {
+      "init": "9133ab6ffbffdec5756c0890324d17ed8126e9ebcbc23ff6be432981399fffac",
+      "abi": "df81a46fd234196b8e08537dbd98c7db3c797444e0158839a8cdc5baef817b98"
+    },
+    "iso_sha256": "f71a0d48f1ac2c2199dfe3f2b7f0ec38d20dea6bbce1acacfcc41c37b4ea6b37",
+    "serial_sha256": "efdf0757f8688da259464770393506a0866f2054fc31488e249b2ea79a16301f"
+  }
+}

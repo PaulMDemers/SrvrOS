@@ -1,0 +1,151 @@
+{
+  "status": "pass",
+  "integrated_main": "cb6a61b37ca732b6612e6e5b718d91a0662ea22b",
+  "tested_source": "c5e5d592cfc67e5f5071b558247bac0fafb885c0",
+  "scope": "Default installed boot on disposable EFI images with read-only offline profile export",
+  "prior_qualification_sha256": "9fdeca278e60479bb91285930f8fe638eb786b707c961e2539bc17ad36b9a6a9",
+  "runtime_payload_sha256": {
+    "build/kernel/srvros.elf": "d08838fd45e05220ff673079640128feed5be2cb07b3f061aef5db85789fc14d",
+    "build/initramfs.tar": "f907565666544edbc0f7f1342d2bd03f2475395c5385ac941532714f7e9551d0",
+    "build/srvros.exfat": "561204beed03d0ca01f0abba716237fd1c664d5b7ba02e91a314ad2d8a9989ca"
+  },
+  "matched_submodules": {
+    "ports": "ed08ccab249188fbb806c19a08dea9929fb848c4",
+    "ports/upstream/awk": "5739fd79bcfc75ba7526773d0cf634521f8aca3c",
+    "ports/upstream/cjson": "c859b25da02955fef659d658b8f324b5cde87be3",
+    "ports/upstream/inih": "26254ee9de7681f8825433415443e7116ff24b98",
+    "ports/upstream/libuv": "1cfa32ff59c076ffb6ed735bbc8c18361558661f",
+    "ports/upstream/linenoise": "dc83cc373ac2058030eb3cf5e404959a26fef112",
+    "ports/upstream/lua": "6e22fedb74cf0c9b6656e9fce8b7331db847c605",
+    "ports/upstream/node": "c7d10158bc31036de6783d66beaaaf551e3167aa",
+    "ports/upstream/zlib": "da607da739fa6047df13e66a2af6b8bec7c2a498",
+    "userspace/apps": "f6e893de197f540de04102297bb625bb5387b056",
+    "userspace/widgets": "4c05fc09ce101ee503b26c2b84580a0916a1bded"
+  },
+  "proof_tool_sha256": "932c1dd8550770cbeddf460cc0c5fbc7c02c4b7ead17ab94e0431ddb764c844b",
+  "native_driver_sha256": {
+    "export_driver": "d23ea997c23fee9f22e6e6e4e9dce961742f341b0ea674272b743bd61ffafa4c",
+    "fs_driver": "0a5ed405f434566d0af7cb2d75ae67c12545664144b23440ee1f6b9cfec0269b",
+    "inspect_driver": "a29151313c33f8eec80c54e7ed447a44bbbde4dce10a187fe29ac1ada866db07",
+    "profile_driver": "526bd873d395dc760666c1e0ceef98c8d5912536dcc2f0f80ac92a14c4afbe91"
+  },
+  "host_checks": {
+    "matched_macos_build": "pass",
+    "installation_tests": {
+      "passed": 99,
+      "skipped": 1,
+      "log_sha256": "0d29427038e4cc8e66b4e5b22ec26a0e24b45667673e62bc282ca202bad27080"
+    },
+    "portable_profile_contract": {
+      "passed": 12,
+      "skipped": 0,
+      "log_sha256": "3bc805e82b5af5e80c41ac76b673464a4605f7022dd40855ef1c7931a87200dc"
+    },
+    "installed_root_selector": "pass",
+    "native_clean_admission": "pass"
+  },
+  "used_a": {
+    "preboot_sha256": "c7066dd3947a8f0a25a6bee9df485eefd03d73d386d1267da6c903815990f44f",
+    "stopped_image_sha256": "06c1e30cfbe1cede55186782a91739779cb5799dc18624043e8bb1515d4aa2eb",
+    "profile_baseline_sha256": "f0ed54e07f7b498ca1f12d16a7a69087cfa1207464ac4caf737aac836120ebb0",
+    "seed_document_sha256": "0bb4ea865cafd90717ab7028e7f0ec711e0e270ba27557bb2a3ec9dbd5790e54",
+    "guest_edit_sha256": "7342882b56b104e6243559c7b4c119b846943503b4b035dc53338572ce1e7b48",
+    "source_preserved": true,
+    "inspection_writes": 0,
+    "inspection_flushes": 0
+  },
+  "refusals": [
+    {
+      "case": "wrong-uuid",
+      "namespace_unchanged": true,
+      "reason": "selected profile not admitted",
+      "source_unchanged": true
+    },
+    {
+      "case": "missing-document",
+      "namespace_unchanged": true,
+      "reason": "export driver refused filesystem: installation export refused: export-document\n",
+      "source_unchanged": true
+    },
+    {
+      "case": "existing-output",
+      "namespace_unchanged": true,
+      "reason": "output already exists or invalid",
+      "source_unchanged": true
+    },
+    {
+      "case": "locked-used-image",
+      "namespace_unchanged": true,
+      "reason": "[Errno 35] Resource temporarily unavailable",
+      "source_unchanged": true
+    }
+  ],
+  "export": {
+    "sha256": "a3b84566fb3a9c02ed68b232c4ae29f4b7a5da23317be6a59cc9b15661555f0e",
+    "interrupted_at": "written",
+    "prepared_output_visible": false,
+    "reconciled": "complete",
+    "documents": [
+      {
+        "path": "Documents/migration.txt",
+        "sha256": "7342882b56b104e6243559c7b4c119b846943503b4b035dc53338572ce1e7b48",
+        "size": 24
+      },
+      {
+        "path": "Documents/binary.profile-import.dat",
+        "sha256": "ed231d85a68b071fe94b60a4b2563217dd131410f8c91a828d31a649efd945d8",
+        "size": 20
+      },
+      {
+        "path": "Documents/large.bin",
+        "sha256": "341aacac661ccb210720bedaa9ead5d668fe5ea41a73532fc147c71e34040df1",
+        "size": 16777216
+      }
+    ]
+  },
+  "fresh_b": {
+    "initial_image_sha256": "6a7eea9f448ca8d64d0e0114c511bee0143ed6a6ee063bf4b28553c5c223b7e1",
+    "boot_images": {
+      "b1": "2097de2b2d3840bf69cf37ba8eea8b7716174696ea806eea3fea4c58302ef456",
+      "b2": "51c26331999200ae87a12fd2e7538caf6c32ade2608e97f72e521d0b8b3bfea9"
+    },
+    "distinct_local_binding": {
+      "alias": "recovered_b",
+      "gid": 3051,
+      "home": "/fat/home/recovered_b",
+      "profile_id": "12345678-1234-4234-8234-123456789abc",
+      "uid": 3050
+    },
+    "exact_bytes_and_omissions": true
+  },
+  "snapshot_sha256": {
+    "a-before-export": "f0ed54e07f7b498ca1f12d16a7a69087cfa1207464ac4caf737aac836120ebb0",
+    "a-after-guest": "cee12ca5248639818a6f465c903a268e166475bbf7a83146f79b0f73e2ef670e",
+    "b-preboot": "9f239300eac49089d9b43d2bbd44b5bf0415ccc53b7609544a243f80fe4f7964",
+    "b1": "04df0b0a3155aee42d9ad9c0179ebadc21b41492290f37714dee670bf26b8f03",
+    "b2": "84c50f627384d029bbacc2093b3a8d634157235cdc2d5a26e689a6eee5fc65ee"
+  },
+  "source_receipt_sha256": "fa18ffd11e6ad26b3f05d76243b7f4723a461f3e1a75550e87bb8ce72d41b54c",
+  "byte_audit_sha256": "fcbe38358a33a028d90c06fa5c6afe933b85c8e71db43f0e6c4f122f770fb583",
+  "qemu_version": "QEMU emulator version 11.1.2",
+  "remaining_proof_guests": 0,
+  "proof_reserves": {
+    "evidence_volume": {
+      "min_free": 21255790592,
+      "reserve": 4294967296
+    },
+    "backing_volume": {
+      "min_free": 53852110848,
+      "reserve": 4294967296
+    },
+    "internal_tmp": {
+      "min_free": 4448186368,
+      "reserve": 2147483648
+    }
+  },
+  "limits": [
+    "no physical media or power-loss claim",
+    "one 16 MiB selected document",
+    "source A is a newly provisioned disposable installation"
+  ]
+}

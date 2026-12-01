@@ -152,8 +152,9 @@ marker is synchronous only in the opt-in crash fixture, because queued worker
 logging is destroyed by that intentional exit.
 
 The complete Linux/core suite, native hardware and accessibility conformance
-are not claimed. This is ready for OS integration review, not a new native-device
-release. Source/image manifests and failed-attempt logs remain in local evidence.
+were outside this qualification. The split and Silver theme landed in
+[SrvrOS PR #280](https://github.com/PaulMDemers/SrvrOS/pull/280).
+Source/image manifests and failed-attempt logs remain in local evidence.
 
 Baseline and updated desktop (same 1440×900 empty-document state):
 
