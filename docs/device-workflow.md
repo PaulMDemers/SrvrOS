@@ -51,6 +51,18 @@ remapper drains prior `AT=00` requests that have already reached it. This
 leaves GPU cache and prefetch, firmware, and on-chip display-proxy traffic
 as separate obligations. [Remapper protocol](intel-vtd-drain.md)
 
+The Air7,2 `intel-edp-peer-scanout-v1` profile holds the include-all
+remapper's identity root while it checks all 65,536 lower GGTT entries
+for aliases into a reserved 1,484-page scanout extent. It verifies
+the inherited Pipe A translations, frame progress and the original
+interrupt table. The 100 ms transition budget reserves the final
+20 ms for restoration and its checks. The receipt requires retirement
+of all 128 read-only GGTT windows, restoration of the disabled root
+and zero PCI or GGTT writes. The private extent remains reserved until
+reboot. This checkpoint covers direct peer translation and observation
+of the lower aperture for the same backing. A writable range still
+requires independent on-chip GPU completion and requester exclusion.
+
 The Air7,2 `intel-firmware-import-v1` profile selects `--intel-firmware-import`.
 It imports both classified firmware buffers as a permanent GPU-address reservation
 and borrows slot 8704 under the existing CPU and display guard. The receipt

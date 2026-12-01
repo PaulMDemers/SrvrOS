@@ -116,17 +116,8 @@ static bool alias_flip_lower_read(void *context, uint32_t index, uint64_t *pte)
     struct alias_flip_lower_io *io = context;
     struct edp_adapter *a = io->adapter;
     struct edp_dark_census *walk = &io->pass->walk;
-    const uint32_t offset = 0x800000u + index * sizeof(*pte);
-    if (!(offset & 4095u)) {
-        if (a->backing.mapped) {
-            if (!edp_unmap_backing(a)) return false;
-            ++walk->retired;
-        }
-        if (edp_census_map(a, offset, walk)) return false;
-    }
     if (!(index & 31u) && !edp_live_census_clock(a, walk)) return false;
-    if (!edp_census_pair(a, offset, pte)) return false;
-    ++walk->entries;
+    if (!edp_lower_census_read(a, walk, index, pte)) return false;
     io->pass->hash = (io->pass->hash ^ *pte) * 1099511628211ull;
     return true;
 }
@@ -159,10 +150,7 @@ static bool alias_flip_check_private_backing(struct edp_adapter *a, uint64_t exp
         struct alias_flip_lower_io io = {a, pass};
         bool clear = intel_bdw_ggtt_aperture_clear(ALIAS_FLIP_APERTURE_BYTES, physical,
                         BDW_EDP_BACKING_PAGES, &io, alias_flip_lower_held, alias_flip_lower_read);
-        if (a->backing.mapped) {
-            if (!edp_unmap_backing(a)) return false;
-            ++walk->retired;
-        }
+        if (!edp_lower_census_retire(a, walk)) return false;
         if (!clear || !alias_flip_lower_held(&io) || walk->end <= at) return false;
         walk->complete = true;
     }

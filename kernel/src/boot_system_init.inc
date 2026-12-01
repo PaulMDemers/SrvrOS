@@ -56,6 +56,8 @@ static bool edp_peer_dma_recipe(const char *cmdline, enum intel_peer_dma_boot_mo
         " srvros.intel-edp-handoff=peer-preflight srvros.capture-failure=reboot" :
         mode == INTEL_PEER_BOOT_IDENTITY ?
         " srvros.intel-edp-handoff=peer-identity srvros.capture-failure=reboot" :
+        mode == INTEL_PEER_BOOT_SCANOUT ?
+        " srvros.intel-edp-handoff=peer-scanout srvros.capture-failure=reboot" :
         " srvros.intel-edp-handoff=peer-dma srvros.capture-failure=reboot";
     return edp_boot_prefix(&cmdline) && edp_boot_literal(&cmdline, suffix) && !*cmdline;
 }
@@ -67,6 +69,7 @@ static bool boot_system_init(const char *cmdline, bool timer_running) {
 #ifdef SRVROS_INTEL_PEER_DMA
     if (edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_PREFLIGHT) ||
         edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_IDENTITY) ||
+        edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_SCANOUT) ||
         edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_HOLD)) {
         console_write("init: deferred=edp-peer-dma-preinit; terminal automatic capture, no user services\n");
         return false;

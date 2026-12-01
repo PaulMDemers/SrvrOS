@@ -446,9 +446,11 @@ peer identity root, private backing allocation and read-only BAR2
 translation census. Reserve one complete second-scanout backing,
 including the fetch tail. With the original framebuffer pinned, keep
 the peer root active while checking every lower GGTT entry for an
-alias into that backing. Restore the disabled root before releasing
-the allocation. This tests both inbound paths for the same extent in
-one boot. The on-chip GPU and platform firmware proofs remain separate.
+alias into that backing. Verify all inherited framebuffer entries
+before, during and after the census. Restore the disabled root before
+releasing its table pages. Keep the private extent reserved until reboot.
+The census and direct peer translation checks cover the same physical
+extent. The on-chip GPU and platform firmware proofs remain separate.
 
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope

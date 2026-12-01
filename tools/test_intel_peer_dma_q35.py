@@ -175,18 +175,20 @@ def qualify(qtest, image, process, deny_all):
     assert qtest.command("readq", SCANOUT_TAIL) == MARKER
 
 
-def qualify_identity(qtest, image, process):
+def qualify_identity(qtest, image, process, private_end=PRIVATE_END):
     cap = qtest.command("readq", VTD + 8)
     assert cap & (3 << 34) == (3 << 34)
     devices = [qtest.edu(slot) for slot in range(0x14, 0x17)]
     prepare_root(qtest, image)
-    qtest.command("writeq", SOURCE, PRIVATE_MARKER)
-    qtest.command("writeq", PRIVATE_END - PAGE, PRIVATE_MARKER)
-    qtest.command("writeq", PRIVATE_END, MARKER)
+    witness = 0xc82000
+    holes = sorted({SOURCE, (SOURCE + private_end) // 2 & ~(PAGE - 1), private_end - PAGE})
+    for hole in holes:
+        qtest.command("writeq", hole, PRIVATE_MARKER)
+    qtest.command("writeq", private_end, MARKER)
     for edu in devices:
         qtest.dma(edu, SOURCE)
-        qtest.dma(edu, READ_WRITE, write=True)
-        assert qtest.command("readq", READ_WRITE) == PRIVATE_MARKER
+        qtest.dma(edu, witness, write=True)
+        assert qtest.command("readq", witness) == PRIVATE_MARKER
 
     # Leave Bus Master Enable set throughout both root transitions. Normal
     # device operations are preserved on both sides of the private hole.
@@ -195,21 +197,21 @@ def qualify_identity(qtest, image, process):
     controller.step("identity", 6)
     assert qtest.command("readq", VTD + 0xb8) == irta
     for edu in devices:
-        for neighbor in (SOURCE - PAGE, PRIVATE_END):
+        for neighbor in (SOURCE - PAGE, private_end):
             qtest.command("writeq", neighbor, MARKER)
             qtest.dma(edu, neighbor)
-            qtest.dma(edu, READ_WRITE, write=True)
-            assert qtest.command("readq", READ_WRITE) == MARKER
+            qtest.dma(edu, witness, write=True)
+            assert qtest.command("readq", witness) == MARKER
     assert not qtest.command("readl", VTD + 0x34)
     root_word = qtest.command("readq", ROOT)
     for edu in devices:
-        for hole in (SOURCE, PRIVATE_END - PAGE):
+        for hole in holes:
             qtest.dma(edu, hole, write=True)
             assert qtest.command("readq", hole) == PRIVATE_MARKER
             qtest.dma(edu, hole)
-            qtest.dma(edu, READ_WRITE, write=True)
-            assert qtest.command("readq", READ_WRITE) != PRIVATE_MARKER
-        qtest.dma(edu, PRIVATE_END)
+            qtest.dma(edu, witness, write=True)
+            assert qtest.command("readq", witness) != PRIVATE_MARKER
+        qtest.dma(edu, private_end)
         qtest.dma(edu, ROOT, write=True)
         assert qtest.command("readq", ROOT) == root_word
     assert qtest.command("readl", VTD + 0x34) & 2
@@ -220,8 +222,8 @@ def qualify_identity(qtest, image, process):
     assert qtest.command("readq", VTD + 0xb8) == irta
     for edu in devices:
         qtest.dma(edu, SOURCE)
-        qtest.dma(edu, READ_WRITE, write=True)
-        assert qtest.command("readq", READ_WRITE) == PRIVATE_MARKER
+        qtest.dma(edu, witness, write=True)
+        assert qtest.command("readq", witness) == PRIVATE_MARKER
 
 
 def run(image, control, qualify_image):
@@ -269,10 +271,11 @@ def main():
         ("--qemu-image", lambda q, image, ctrl: qualify(q, image, ctrl, False)),
         ("--qemu-deny-image", lambda q, image, ctrl: qualify(q, image, ctrl, True)),
         ("--qemu-identity-image", qualify_identity),
+        ("--qemu-scanout-image", lambda q, image, ctrl: qualify_identity(q, image, ctrl, SOURCE + 1484 * PAGE)),
     )
     for option, qualify_image in fixtures:
         run(subprocess.check_output([sys.argv[1], option]), sys.argv[2], qualify_image)
-    print("intel-peer-dma-q35: PASS confined, deny-all and identity roots, DMA isolation and restoration")
+    print("intel-peer-dma-q35: PASS confined, deny-all and identity roots, full scanout DMA isolation and restoration")
 
 
 if __name__ == "__main__":

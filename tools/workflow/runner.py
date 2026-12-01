@@ -69,9 +69,10 @@ from intel_edp_alias_flip import CURRENT_VERSION as ALIAS_FLIP_VERSION, PROFILE 
 from intel_edp_peer_dma import VERSION as PEER_DMA_BOOT_VERSION, PROFILE as EDP_PEER_DMA
 from intel_edp_peer_dma import PREFLIGHT_PROFILE as EDP_PEER_PREFLIGHT
 from intel_edp_peer_dma import IDENTITY_PROFILE as EDP_PEER_IDENTITY
+from intel_edp_peer_dma import SCANOUT_PROFILE as EDP_PEER_SCANOUT
 
 EDP_SPAN_PROFILES = (EDP_SPAN_HANDOFF, EDP_SPAN_DRAIN)
-EDP_PEER_PROFILES = (EDP_PEER_DMA, EDP_PEER_PREFLIGHT, EDP_PEER_IDENTITY)
+EDP_PEER_PROFILES = (EDP_PEER_DMA, EDP_PEER_PREFLIGHT, EDP_PEER_IDENTITY, EDP_PEER_SCANOUT)
 
 EDP_PROFILES = (EDP_BASELINE, EDP_CYCLE, EDP_FLR, EDP_DARK_WELL, EDP_PCI_HOLD, EDP_DARK_PWM, EDP_DARK_PPS,
                 EDP_ALIAS_FLIP, *EDP_PEER_PROFILES, *EDP_SPAN_PROFILES)
@@ -87,13 +88,15 @@ PROFILES[EDP_ALIAS_FLIP] = '--intel-edp-span-handoff=flip'
 PROFILES[EDP_PEER_DMA] = '--intel-edp-span-handoff=peer-dma'
 PROFILES[EDP_PEER_PREFLIGHT] = '--intel-edp-span-handoff=peer-preflight'
 PROFILES[EDP_PEER_IDENTITY] = '--intel-edp-span-handoff=peer-identity'
+PROFILES[EDP_PEER_SCANOUT] = '--intel-edp-span-handoff=peer-scanout'
 
 
 def trial_parsers(name):
     if name in EDP_PEER_PROFILES:
         from functools import partial
         from intel_edp_peer_dma import recipe, result, checkpoint
-        return tuple(partial(parser, preflight=name == EDP_PEER_PREFLIGHT, identity_live=name == EDP_PEER_IDENTITY)
+        return tuple(partial(parser, preflight=name == EDP_PEER_PREFLIGHT,
+                             identity_live=name == EDP_PEER_IDENTITY, scanout=name == EDP_PEER_SCANOUT)
                      for parser in (recipe, result, checkpoint))
     if name == EDP_ALIAS_FLIP:
         from intel_edp_alias_flip import recipe, result, checkpoint
@@ -1046,6 +1049,7 @@ class Runner:
                              EDP_PEER_DMA: 'EDP_PEER_DMA_BOOT_COMPLETE',
                              EDP_PEER_PREFLIGHT: 'EDP_PEER_DMA_PREFLIGHT_COMPLETE',
                              EDP_PEER_IDENTITY: 'EDP_PEER_IDENTITY_RESTORED',
+                             EDP_PEER_SCANOUT: 'EDP_PEER_SCANOUT_CENSUS_RESTORED',
                              EDP_SPAN_HANDOFF: 'EDP_SPAN_SOFTWARE_LOAN_COMPLETE',
                              EDP_SPAN_DRAIN: 'EDP_SPAN_REMAPPER_DRAIN_COMPLETE',
                              EDP_CYCLE: 'EDP_DISPLAY_CYCLE_COMPLETE',
@@ -1107,6 +1111,7 @@ class Runner:
                       EDP_PEER_DMA: 'peer remapper activation and original root restoration observed',
                       EDP_PEER_PREFLIGHT: 'read-only xHCI and peer remapper baseline verified',
                       EDP_PEER_IDENTITY: 'peer identity root activated, drained and restored with PCI commands unchanged',
+                      EDP_PEER_SCANOUT: 'private scanout census completed with peer isolation active and restored',
                       EDP_SPAN_HANDOFF: 'one read-only software loan returned; device ownership pending',
                       EDP_SPAN_DRAIN: 'PCI hold and graphics remapper drain observed; device ownership pending',
                       EDP_CYCLE: 'isolated native display cycle observed',

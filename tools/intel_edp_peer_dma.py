@@ -7,6 +7,7 @@ from intel_gt_bootstrap import fields
 PROFILE = 'intel-edp-peer-dma-v1'
 PREFLIGHT_PROFILE = 'intel-edp-peer-preflight-v1'
 IDENTITY_PROFILE = 'intel-edp-peer-identity-v1'
+SCANOUT_PROFILE = 'intel-edp-peer-scanout-v1'
 VERSION = 1
 ROW = 'intel-peer-boot:'
 XHCI_ROW = 'intel-peer-xhci:'
@@ -15,9 +16,12 @@ TABLE_ROW = 'intel-peer-table:'
 PCI_ROW = 'intel-peer-pci:'
 IDENTITY_ROW = 'intel-peer-identity:'
 SWITCH_ROW = 'intel-peer-switch:'
+SCANOUT_ROW = 'intel-peer-scanout:'
 IDENTITY_PREFLIGHT = 12
 IDENTITY_COMPLETE = 13
 IDENTITY_ARENA_BYTES = 16 * 4096
+SCANOUT_PAGES = 1484
+APERTURE_PAGES = 65536
 HEX = ('stopped', 'root', 'table', 'before', 'after', 'xhci_cmd', 'xhci_status', 'xhci_legacy')
 KEYS = ('v stage complete retained acquired released pci_state pci_writes stopped remap_state remap_stage '
         'remap_writes proof_checks root table begin end before after xhci_cmd xhci_status xhci_legacy '
@@ -26,8 +30,9 @@ XHCI_HEX = ('id', 'bar_lo', 'bar_hi', 'pci_command', 'cap', 'hcs', 'hcc', 'ext')
 XHCI_KEYS = ('v', 'step', *XHCI_HEX, 'mtrr', 'pat', 'effective')
 
 
-def recipe(command, *, preflight=False, identity_live=False):
-    mode = 'peer-identity' if identity_live else 'peer-preflight' if preflight else 'peer-dma'
+def recipe(command, *, preflight=False, identity_live=False, scanout=False):
+    mode = ('peer-scanout' if scanout else 'peer-identity' if identity_live
+            else 'peer-preflight' if preflight else 'peer-dma')
     match = re.fullmatch(
         r'srvros.storage=ram srvros.workspace-volume=([0-9a-f]{8}) '
         r'srvros.desktop-release=([0-9a-f]{16}) srvros.capture=intel-display '
@@ -38,7 +43,8 @@ def recipe(command, *, preflight=False, identity_live=False):
     return dict(volume=match[1], release=match[2])
 
 
-def result(text, *, native=True, preflight=False, identity_live=False):
+def result(text, *, native=True, preflight=False, identity_live=False, scanout=False):
+    identity_live |= scanout
     lines = text.splitlines()
     rows = [line for line in lines if line.startswith(ROW + ' v=')]
     if len(rows) != 1:
@@ -144,13 +150,16 @@ def result(text, *, native=True, preflight=False, identity_live=False):
                           ('arena', 'private', 'digest'))
         step, arena, private, pages, digest, released = (
             identity[k] for k in ('step', 'arena', 'private', 'pages', 'digest', 'released'))
+        private_bytes = (SCANOUT_PAGES if scanout else 1) * 4096
         if (step > 5 or pages > 16 or released > 1 or digest >= 1 << 64
                 or (step < 2 and (arena or private)) or (step >= 3 and (not arena or not private))
                 or (stage < 4 and step) or (private and not arena) or (pages > 0) != (step >= 4)
                 or bool(digest) != (step == 5) or (released and (not arena or not report['released']))
                 or (arena and (arena & 4095 or arena + IDENTITY_ARENA_BYTES > 1 << 32))
-                or (private and (private & 4095 or private >= 1 << 32 or private == report['root']
-                                 or arena <= private < arena + IDENTITY_ARENA_BYTES))
+                or (private and (private & 4095 or private + private_bytes > 1 << 32
+                                 or private <= report['root'] < private + private_bytes
+                                 or (arena < private + private_bytes
+                                     and private < arena + IDENTITY_ARENA_BYTES)))
                 or (arena and arena <= report['root'] < arena + IDENTITY_ARENA_BYTES)
                 or (complete and (step != 5 or not released))):
             raise ValueError('Invalid peer identity root lifetime')
@@ -186,6 +195,29 @@ def result(text, *, native=True, preflight=False, identity_live=False):
                     or switch['irta_before'] != switch['irta_active'] or switch['irta_before'] != switch['irta_after']))):
             raise ValueError('Invalid identity root transition or changed interrupt-remapping table')
         report['switch'] = switch
+    scanout_rows = [line for line in lines if line.startswith(SCANOUT_ROW)]
+    if len(scanout_rows) != int(scanout):
+        raise ValueError('Unexpected or missing peer scanout receipt')
+    if scanout:
+        keys = ('v', 'pages', 'complete', 'begin', 'end', 'entries', 'maps', 'retired',
+                'hash', 'frame0', 'frame1', 'reserved')
+        sweep = fields(scanout_rows[0], SCANOUT_ROW, keys, ('hash',))
+        pages, begun, ended = sweep['pages'], sweep['begin'], sweep['end']
+        entries, maps, retired = (sweep[k] for k in ('entries', 'maps', 'retired'))
+        delta = (sweep['frame1'] - sweep['frame0']) & 0xffffffff
+        if (pages != (SCANOUT_PAGES if report['identity']['private'] else 0)
+                or sweep['reserved'] != bool(pages) or sweep['complete'] > 1
+                or entries > APERTURE_PAGES or retired > maps or maps > APERTURE_PAGES // 512
+                or entries > maps * 512 or sweep['hash'] >= 1 << 64
+                or sweep['frame0'] >= 1 << 32 or sweep['frame1'] >= 1 << 32
+                or (not begun and any(sweep[k] for k in keys if k not in ('v', 'pages', 'reserved')))
+                or (begun and not (report['switch']['step'] >= 3 and report['begin'] <= begun <= ended))
+                or (sweep['complete'] and not (pages and begun < ended <= report['begin'] + 80_000
+                    and entries == APERTURE_PAGES and retired == maps == APERTURE_PAGES // 512
+                    and sweep['hash'] and 1 <= delta <= 6))
+                or (complete and (not sweep['complete'] or ended >= report['end']))):
+            raise ValueError('Invalid scanout coverage under active peer translation')
+        report['scanout'] = sweep
     marker = 'laptop-capture: completed=' + ('yes' if complete else 'NO')
     if [line for line in lines if line.startswith('laptop-capture: completed=')] != [marker]:
         raise ValueError('Peer control and capture completion differ')
@@ -193,15 +225,15 @@ def result(text, *, native=True, preflight=False, identity_live=False):
                 retained=retained, peer_boot=report)
 
 
-def checkpoint(pre, terminal, native=False, *, preflight=False, identity_live=False):
+def checkpoint(pre, terminal, native=False, *, preflight=False, identity_live=False, scanout=False):
     checkpoint_prefixes = ('laptop-capture: boot options=', 'intel-display-', 'intel-backing-',
                            'intel-cache-', ROW + ' v=', XHCI_ROW, INVENTORY_ROW, TABLE_ROW, PCI_ROW, IDENTITY_ROW,
-                           SWITCH_ROW)
+                           SWITCH_ROW, SCANOUT_ROW)
     before = [line for line in pre.splitlines() if line.startswith(checkpoint_prefixes)]
     after = [line for line in terminal.splitlines() if line.startswith(checkpoint_prefixes)]
     commands = [line.split('=', 1)[1] for line in before if line.startswith(checkpoint_prefixes[0])]
     if before != after or len(commands) != 1 or not any(line.startswith(ROW + ' v=') for line in before):
         raise ValueError('Pre-driver peer DMA checkpoint changed')
-    recipe(commands[0], preflight=preflight, identity_live=identity_live)
-    result(terminal, native=native, preflight=preflight, identity_live=identity_live)
+    recipe(commands[0], preflight=preflight, identity_live=identity_live, scanout=scanout)
+    result(terminal, native=native, preflight=preflight, identity_live=identity_live, scanout=scanout)
     return True

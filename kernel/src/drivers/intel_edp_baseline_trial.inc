@@ -900,6 +900,27 @@ static bool edp_census_pair(struct edp_adapter *a, uint32_t entry, uint64_t *wor
            (*word || (edp_read_pair(a,entry,&again) && !again));
 }
 
+#if defined(SRVROS_INTEL_EDP_ALIAS_FLIP) || defined(SRVROS_INTEL_PEER_DMA)
+static bool edp_lower_census_retire(struct edp_adapter *a, struct edp_dark_census *walk)
+{
+    if (!a->backing.mapped) return true;
+    if (!edp_unmap_backing(a)) return false;
+    ++walk->retired;
+    return true;
+}
+
+static bool edp_lower_census_read(struct edp_adapter *a, struct edp_dark_census *walk,
+                                  uint32_t index, uint64_t *pte)
+{
+    const uint32_t offset = 0x800000u + index * sizeof(*pte);
+    if (!(offset & 4095u) && (!edp_lower_census_retire(a, walk) || edp_census_map(a, offset, walk)))
+        return false;
+    if (!edp_census_pair(a, offset, pte)) return false;
+    ++walk->entries;
+    return true;
+}
+#endif
+
 /* This diagnostic never maps the aperture or writes a translation. Sample the
  * GGTT only after recovery verified the inherited backing with BME still off. */
 static void edp_dark_census(struct edp_adapter *a)

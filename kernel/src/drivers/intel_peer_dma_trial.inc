@@ -8,6 +8,7 @@
 #define PEER_XHCI 0xc1600000ull
 #define PEER_XHCI_EXT_PAGE 0x8000u
 #define PEER_DEADLINE_US 100000u
+#define PEER_SCANOUT_RESTORE_US 20000u
 #define PEER_IDENTITY_ARENA_PAGES 16u
 #define PEER_DISABLED_GSTS 0x41000000u
 #define PEER_ACTIVE_GSTS 0xc1000000u
@@ -35,7 +36,9 @@ static struct {
     struct intel_peer_pci_function inventory[INTEL_AIR7_2_PCI_FUNCTIONS];
     struct intel_peer_dma_control remap;
     struct intel_dma_sample original;
+    struct edp_dark_census scanout;
     uint64_t start, finish, table, before, after, alias;
+    uint64_t scanout_limit, scanout_hash;
     uint64_t identity_arena, identity_private, identity_digest;
     uint64_t identity_irta[3], identity_active_root;
     uint32_t identity_active_status;
@@ -43,12 +46,19 @@ static struct {
     uint32_t xhci_id, xhci_bar_lo, xhci_bar_hi, xhci_pci_command;
     uint32_t xhci_cap, xhci_hcs, xhci_hcc, xhci_ext;
     uint32_t preflight_bus_masters;
+    uint32_t scanout_frame[2];
     unsigned xhci_step, xhci_mtrr, xhci_pat, xhci_effective;
     unsigned stage, proof_checks, table_step;
     unsigned identity_step, identity_used, switch_step, inventory_checks;
     bool table_released, identity_released;
     bool acquired, mapped, active, retained, released, preflight, identity_live, inventory_stable;
+    bool full_scanout;
 } peer_trial;
+
+static unsigned peer_private_pages(void)
+{
+    return peer_trial.full_scanout ? BDW_EDP_BACKING_PAGES : 1;
+}
 
 static bool peer_display_held(void)
 {
@@ -257,12 +267,14 @@ static bool peer_prepare_identity(const struct x86_cache_snapshot *cache)
     const uint64_t arena = pmm_alloc_frames_tagged(PEER_IDENTITY_ARENA_PAGES, PMM_FRAME_DMA);
     peer_trial.identity_arena = arena;
     if (!arena) return false;
-    const uint64_t scratch = pmm_alloc_frame_tagged(PMM_FRAME_DMA);
+    const unsigned private_pages = peer_private_pages();
+    const uint64_t scratch = pmm_alloc_frames_tagged(private_pages, PMM_FRAME_DMA);
     peer_trial.identity_private = scratch;
     if (!scratch) return false;
     const uint64_t va = (uint64_t)pmm_phys_to_virt(arena);
     const struct vmm_alias_span spans[] = {
-        {va, arena, PEER_IDENTITY_ARENA_PAGES}, {(uint64_t)pmm_phys_to_virt(scratch), scratch, 1},
+        {va, arena, PEER_IDENTITY_ARENA_PAGES},
+        {(uint64_t)pmm_phys_to_virt(scratch), scratch, private_pages},
     };
     peer_trial.identity_step = PEER_IDENTITY_ALIASES;
     struct vmm_alias_inventory inventory;
@@ -279,7 +291,11 @@ static bool peer_prepare_identity(const struct x86_cache_snapshot *cache)
         .arena = (uint64_t *)va, .arena_physical = arena, .arena_pages = PEER_IDENTITY_ARENA_PAGES,
         .scanout_begin = inherited, .scanout_end = inherited + BDW_EDP_BACKING_PAGES * PMM_FRAME_SIZE,
     };
-    const unsigned used = intel_peer_dma_build_identity(&layout, scratch, scratch + PMM_FRAME_SIZE);
+    const uint64_t private_end = scratch + private_pages * (uint64_t)PMM_FRAME_SIZE;
+    if (private_end > 0x100000000ull ||
+        (peer_trial.full_scanout && scratch < backing.stolen_end && backing.stolen_base < private_end))
+        return false;
+    const unsigned used = intel_peer_dma_build_identity(&layout, scratch, private_end);
     peer_trial.identity_used = used;
     if (!used) return false;
     peer_trial.identity_step = PEER_IDENTITY_BUILT;
@@ -297,11 +313,13 @@ static bool peer_release_identity(void)
     const uint64_t arena = peer_trial.identity_arena, scratch = peer_trial.identity_private;
     if (!arena) return !scratch;
     if (!peer_frames_tagged(arena, PEER_IDENTITY_ARENA_PAGES, PMM_FRAME_DMA) ||
-        (scratch && !pmm_frame_has_tag(scratch, PMM_FRAME_DMA))) return false;
-    if (scratch) pmm_free_frame(scratch);
+        (scratch && !peer_frames_tagged(scratch, peer_private_pages(), PMM_FRAME_DMA))) return false;
+    /* The complete scanout extent may have unproven GPU users. Do not
+     * recycle it in this boot, even after the peer remapper is restored. */
+    if (scratch && !peer_trial.full_scanout) pmm_free_frame(scratch);
     pmm_free_frame_range(arena, PEER_IDENTITY_ARENA_PAGES);
     peer_trial.identity_released = peer_frames_tagged(arena, PEER_IDENTITY_ARENA_PAGES, PMM_FRAME_FREE) &&
-        (!scratch || pmm_frame_has_tag(scratch, PMM_FRAME_FREE));
+        (!scratch || peer_trial.full_scanout || pmm_frame_has_tag(scratch, PMM_FRAME_FREE));
     return peer_trial.identity_released;
 }
 
@@ -443,9 +461,71 @@ static bool peer_identity_memory(void)
     const uint64_t arena = peer_trial.identity_arena, scratch = peer_trial.identity_private;
     return peer_display_held() && dma_table_current() &&
         peer_frames_tagged(arena, PEER_IDENTITY_ARENA_PAGES, PMM_FRAME_DMA) &&
-        pmm_frame_has_tag(scratch, PMM_FRAME_DMA) &&
+        peer_frames_tagged(scratch, peer_private_pages(), PMM_FRAME_DMA) &&
         peer_identity_flush_digest((uint64_t)pmm_phys_to_virt(arena), peer_trial.identity_used) ==
             peer_trial.identity_digest;
+}
+
+static bool peer_scanout_clock(void)
+{
+    struct edp_dark_census *scan = &peer_trial.scanout;
+    const uint64_t at = now(NULL);
+    if (at < scan->end || at > peer_trial.scanout_limit) return false;
+    scan->end = at;
+    return true;
+}
+
+static bool peer_scanout_held(void *context)
+{
+    struct edp_adapter *a = context;
+    const uint64_t root = peer_trial.identity_arena;
+    uint64_t irta;
+    uint32_t status, lo, hi, faults;
+    return peer_scanout_clock() && peer_trial.remap.state == INTEL_PEER_DMA_ACTIVE &&
+        peer_display_held() && edp_live_census_owner(a, peer_trial.scanout.command) &&
+        peer_remap_read(&peer_trial, 0x1c, &status) && status == PEER_ACTIVE_GSTS &&
+        peer_remap_read(&peer_trial, 0x20, &lo) && lo == (uint32_t)root &&
+        peer_remap_read(&peer_trial, 0x24, &hi) && hi == (uint32_t)(root >> 32) &&
+        peer_remap_read(&peer_trial, 0x34, &faults) && !faults &&
+        peer_identity_irta(&irta) && irta == peer_trial.identity_irta[0] &&
+        peer_remap_read(&peer_trial, 0x1c, &status) && status == PEER_ACTIVE_GSTS &&
+        peer_scanout_clock();
+}
+
+static bool peer_scanout_read(void *context, uint32_t index, uint64_t *pte)
+{
+    if (!(index & 31u) && !peer_scanout_clock()) return false;
+    if (!edp_lower_census_read(context, &peer_trial.scanout, index, pte)) return false;
+    if (index < BDW_EDP_BACKING_PAGES && *pte != backing.pte[0] + index * 4096ull) return false;
+    peer_trial.scanout_hash = (peer_trial.scanout_hash ^ *pte) * 1099511628211ull;
+    return true;
+}
+
+static bool peer_scanout_front(struct edp_adapter *a)
+{
+    uint64_t hash;
+    return edp_pinned_translations(a, &hash) && hash == peer_trial.before &&
+        edp_live_census_owner(a, peer_trial.scanout.command);
+}
+
+static bool peer_scanout_sweep(struct edp_adapter *a, uint64_t deadline)
+{
+    struct edp_dark_census *scan = &peer_trial.scanout;
+    scan->begin = scan->end = now(NULL);
+    peer_trial.scanout_limit = deadline - PEER_SCANOUT_RESTORE_US;
+    if (!scan->begin || !peer_scanout_held(a) ||
+        !edp_read(a, 0x70040, &peer_trial.scanout_frame[0])) return false;
+    peer_trial.scanout_hash = 14695981039346656037ull;
+    const bool clear = intel_bdw_ggtt_aperture_clear(EDP_CENSUS_END * 4096ull,
+        peer_trial.identity_private, peer_private_pages(), a, peer_scanout_held, peer_scanout_read);
+    if (!edp_lower_census_retire(a, scan)) return false;
+    const uint32_t first = peer_trial.scanout_frame[0];
+    uint32_t *last = &peer_trial.scanout_frame[1];
+    scan->complete = clear && scan->entries == EDP_CENSUS_END &&
+        scan->maps == EDP_CENSUS_END / 512 && scan->retired == scan->maps &&
+        peer_scanout_held(a) && edp_read(a, 0x70040, last) &&
+        *last - first >= 1 && *last - first <= 6 && peer_scanout_clock() && scan->end > scan->begin;
+    return scan->complete;
 }
 
 static void peer_switch_identity(struct edp_adapter *a, struct intel_peer_dma_control_io remap)
@@ -471,13 +551,21 @@ static void peer_switch_identity(struct edp_adapter *a, struct intel_peer_dma_co
         !peer_identity_memory() || !intel_peer_dma_active(&peer_trial.remap, deadline)) return;
     peer_trial.switch_step = 3;
 
+    const bool scanout_ok = !peer_trial.full_scanout || peer_scanout_sweep(a, deadline);
+    uint64_t irta;
+    if (peer_trial.full_scanout &&
+        (a->map_fault || trial_mapping_fault || a->backing.mapped ||
+         !peer_identity_memory() || !peer_remap_sample(peer_trial.identity_arena, PEER_ACTIVE_GSTS, &live) ||
+         !peer_identity_irta(&irta) || irta != peer_trial.identity_irta[0]))
+        return;
     peer_trial.stage = PEER_RETURN;
     if (!intel_peer_dma_restore(&peer_trial.remap, deadline)) return;
     peer_trial.switch_step = 4;
     peer_trial.stage = PEER_FINAL_DISPLAY;
     if (!peer_remap_baseline_unchanged() || !peer_identity_irta(&peer_trial.identity_irta[2]) ||
         peer_trial.identity_irta[2] != peer_trial.identity_irta[0] || !peer_identity_inventory(deadline) ||
-        !peer_identity_memory() || !peer_close_display(a)) {
+        !peer_identity_memory() || (peer_trial.full_scanout && !peer_scanout_front(a)) ||
+        !peer_close_display(a)) {
         peer_trial.retained = true;
         return;
     }
@@ -487,7 +575,16 @@ static void peer_switch_identity(struct edp_adapter *a, struct intel_peer_dma_co
         return;
     }
     peer_trial.switch_step = 5;
-    peer_trial.stage = PEER_IDENTITY_COMPLETE;
+    if (scanout_ok) peer_trial.stage = PEER_IDENTITY_COMPLETE;
+}
+
+static bool peer_scanout_prepare(struct edp_adapter *a)
+{
+    struct edp_live_census geometry = {0};
+    a->platform = true;
+    peer_trial.scanout.command = pci_read_config32(a->backing.common.gpu, 4);
+    return edp_live_geometry(a, &geometry) && edp_map_all(a) &&
+        peer_scanout_front(a);
 }
 
 static void peer_exercise(void)
@@ -528,7 +625,8 @@ static void peer_exercise(void)
     }
     peer_trial.stage = PEER_ROOT;
     if (peer_trial.identity_live) {
-        if (peer_prepare_identity(&cache)) peer_switch_identity(a, remap);
+        if (peer_prepare_identity(&cache) && (!peer_trial.full_scanout || peer_scanout_prepare(a)))
+            peer_switch_identity(a, remap);
         return;
     }
     if (!peer_prepare_root(&cache)) return;
@@ -568,7 +666,8 @@ int intel_peer_dma_probe_boot(enum intel_peer_dma_boot_mode mode)
     peer_trial.stage = PEER_START;
     const bool preflight = mode == INTEL_PEER_BOOT_PREFLIGHT;
     peer_trial.preflight = preflight;
-    peer_trial.identity_live = mode == INTEL_PEER_BOOT_IDENTITY;
+    peer_trial.full_scanout = mode == INTEL_PEER_BOOT_SCANOUT;
+    peer_trial.identity_live = mode == INTEL_PEER_BOOT_IDENTITY || peer_trial.full_scanout;
     *a = (struct edp_adapter){.read_only = true};
     if (edp_smi_supported() && trial_adapter(&a->backing) && intel_cache_probe_prepare() && console_sync() &&
         display_access_acquire(EDP_LEASE, &a->lease)) {
@@ -581,7 +680,7 @@ int intel_peer_dma_probe_boot(enum intel_peer_dma_boot_mode mode)
         peer_trial.retained |= a->map_fault || trial_mapping_fault ||
             (peer_trial.pci.writes && peer_trial.pci.state != INTEL_PEER_PCI_RESTORED) ||
             (peer_trial.remap.writes && peer_trial.remap.state != INTEL_PEER_DMA_RESTORED);
-        if (!peer_trial.retained && peer_retire_alias()) {
+        if (!peer_trial.retained && peer_retire_alias() && edp_unmap_all(a)) {
             if (peer_trial.table && peer_trial.table != peer_trial.original.root &&
                 pmm_frame_has_tag(peer_trial.table, PMM_FRAME_DMA)) {
                 pmm_free_frame(peer_trial.table);
@@ -608,6 +707,16 @@ int intel_peer_dma_probe_boot(enum intel_peer_dma_boot_mode mode)
             (uint64_t)peer_trial.switch_step, (uint64_t)peer_trial.inventory_checks,
             (uint64_t)peer_trial.identity_active_status, peer_trial.identity_active_root,
             peer_trial.identity_irta[0], peer_trial.identity_irta[1], peer_trial.identity_irta[2]);
+    if (peer_trial.full_scanout) {
+        const struct edp_dark_census *scan = &peer_trial.scanout;
+        console_printf("intel-peer-scanout: v=1 pages=%u complete=%u begin=%u end=%u entries=%u maps=%u retired=%u hash=%x frame0=%u frame1=%u reserved=%u\n",
+            (uint64_t)(peer_trial.identity_private ? peer_private_pages() : 0),
+            (uint64_t)scan->complete, scan->begin, scan->end, (uint64_t)scan->entries,
+            (uint64_t)scan->maps, (uint64_t)scan->retired, peer_trial.scanout_hash,
+            (uint64_t)peer_trial.scanout_frame[0], (uint64_t)peer_trial.scanout_frame[1],
+            (uint64_t)(peer_trial.identity_private && peer_frames_tagged(peer_trial.identity_private,
+                peer_private_pages(), PMM_FRAME_DMA)));
+    }
     console_printf("intel-peer-table: v=1 step=%u page=%x released=%u\n", (uint64_t)peer_trial.table_step,
         peer_trial.table, (uint64_t)peer_trial.table_released);
     if (peer_trial.pci.lpc_exclusion_missing)

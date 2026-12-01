@@ -161,6 +161,41 @@ class PeerBootTest(unittest.TestCase):
             with self.subTest(field=original), self.assertRaises(ValueError):
                 result(terminal.replace(original, bad), identity_live=True)
 
+    def test_full_scanout_requires_the_complete_census_inside_the_active_window(self):
+        config = limine_config('a' * 16, EDP_CONFIGS[-1] + 'peer-scanout-laptop-probe-37d8c5d0-auto-return')
+        command = next(line.split('cmdline:', 1)[1].strip() for line in config.splitlines() if 'cmdline:' in line)
+        records = '\n'.join((
+            'intel-peer-inventory: v=1 stable=1 bus_masters=0x03ffbffc',
+            'intel-peer-table: v=1 step=0 page=0x0 released=0',
+            'intel-peer-identity: v=1 step=5 arena=0x401000 private=0x411000 pages=9 digest=0x1234 released=1',
+            'intel-peer-switch: v=1 step=5 inventory=3 active_status=0xc1000000 active_root=0x401000 '
+            'irta_before=0x123000 irta_active=0x123000 irta_after=0x123000',
+            xhci_receipt(step=7, id=0x9cb18086, bar_lo=0xc1600004, pci_command=6),
+            receipt(stage=13, pci_state=0, pci_writes=0, stopped=0, proof_checks=0, table=0, end=49000),
+            'laptop-capture: boot options=' + command,
+        )) + '\n'
+        sweep = ('intel-peer-scanout: v=1 pages=1484 complete=1 begin=1300 end=46400 entries=65536 maps=128 '
+                 'retired=128 hash=0xaaa frame0=4294967295 frame1=2 reserved=1\n')
+        terminal = records + sweep + 'laptop-capture: completed=yes\n'
+        self.assertTrue(checkpoint(records + sweep, terminal, native=True, scanout=True))
+        self.assertEqual(result(terminal, scanout=True)['peer_boot']['scanout']['entries'], 65536)
+        with self.assertRaises(ValueError):
+            recipe(command, identity_live=True)
+        for original, bad in ((sweep, ''), ('pages=1484', 'pages=1356'), ('reserved=1', 'reserved=0'),
+                              ('entries=65536', 'entries=65535'), ('retired=128', 'retired=127'),
+                              ('begin=1300', 'begin=999'), ('end=46400', 'end=49000'),
+                              ('frame1=2', 'frame1=8'), ('private=0x411000', 'private=0x8af00000')):
+            with self.subTest(field=original), self.assertRaises(ValueError):
+                result(terminal.replace(original, bad), scanout=True)
+        with self.assertRaises(ValueError):
+            checkpoint(records + sweep, terminal.replace('hash=0xaaa', 'hash=0xaab'), native=True, scanout=True)
+
+        partial = (terminal.replace('stage=13 complete=1', 'stage=9 complete=0')
+                   .replace('pages=1484 complete=1', 'pages=1484 complete=0')
+                   .replace('entries=65536', 'entries=65535')
+                   .replace('completed=yes', 'completed=NO'))
+        self.assertFalse(result(partial, scanout=True)['diagnostic_complete'])
+
 
 if __name__ == '__main__':
     unittest.main()
