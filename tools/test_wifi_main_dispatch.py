@@ -167,6 +167,16 @@ class MainDispatchTests(unittest.TestCase):
         self.assertEqual(self.dispatch(recipe,parked=False),(False,'none',0))
         self.assertEqual(self.dispatch(self.recipe(149)+' srvros.wifi-desktop-reconnect=1'),(False,'none',0))
 
+    def test_edimax_auto_http_requires_journaled_desktop_reconnect(self):
+        recipe=self.recipe(156)
+        self.assertEqual(self.dispatch(recipe),(True,'xhci_wifi_capture_desktop_reconnect5',1))
+        self.assertEqual(self.library.dispatch_network_probe(),1)
+        self.assertEqual(self.dispatch(recipe,parked=False),(False,'none',0))
+        for token in ('srvros.wifi-desktop-reconnect=1','srvros.startup-journal=1'):
+            self.assertEqual(self.dispatch(recipe.replace(token,'')),(False,'none',0))
+        for version in (149,151,153,154,155):
+            self.assertEqual(self.dispatch(self.recipe(version)+' srvros.wifi-desktop-auto-http=1'),(False,'none',0))
+
     def test_desktop_reattachment_uses_the_single_connection_owner(self):
         recipe=self.recipe(153)
         self.assertEqual(self.dispatch(recipe),(True,'xhci_wifi_capture_desktop_reattach5',1))

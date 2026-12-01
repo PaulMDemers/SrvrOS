@@ -161,6 +161,18 @@ unexplained. The fixed run verified the socket path on hardware, and
 the host fixtures cover the failure and fallback receipts. Evidence is
 archived by release under `/var/local/srvros-recovery/macbookpro11-2`.
 
+### USB Wi-Fi release check
+
+Integrate main `77893321a` and the merged companion revisions before
+building the shared kernel and guest image. The Edimax profile uses a
+journaled automation trial to connect to Demers5 twice, launch ordinary
+`httpget example.com /` with fixed arguments, save each response, and
+verify each disconnect. Hub-routed reconnect checks command-ring space
+before each new stream begins. The RTL8188CU encrypted IP profile and
+Netgear automated desktop profile use the same build for Demers2.4 smoke
+tests. All three adapters stay on the hub. Adapter switching remains
+deferred. Physical results are recorded per profile.
+
 ### External USB Wi-Fi hub
 
 The attached USB2 topology on this unit is a Genesys Logic `05e3:0608`

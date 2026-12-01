@@ -1476,17 +1476,17 @@ static void desktop_case(bool removed){
  assert(!test_io_active && !xhci.storage_sync_owner);
  puts("xhci desktop Wi-Fi: PASS System request lifecycle, paced USB storage and Wi-Fi overlap, traffic beyond diagnostic limits, exact disconnect; modeled hardware and scheduler");
 }
-static unsigned desktop_hub_padding;
+static unsigned desktop_hub_padding,desktop_hub_first;
 static void desktop_hub_command_model(uint64_t offset,uint32_t value){
  if(offset!=xhci.db_base || value)return;
  unsigned index=(unsigned)(xhci.command_enqueue+62)%63;
- assert(index==51+desktop_hub_padding++ && wifi_desktop5.gate && test_io_active);
+ assert(index==desktop_hub_first+desktop_hub_padding++ && wifi_desktop5.gate && test_io_active);
  assert((xhci.command_ring[index].control>>10)==XHCI_TRB_TYPE_NOOP);
  uint64_t pointer=xhci.command_ring_phys+16*index;
  stream_enqueue(&(struct xhci_trb){.parameter_low=(uint32_t)pointer,.parameter_high=pointer>>32,
   .status=1u<<24,.control=XHCI_TRB_TYPE_COMMAND_COMPLETION<<10},0);
 }
-static void desktop_hub_case(bool resolver){
+static void desktop_hub_case(bool resolver,bool reconnect){
  probe_setup(0);test_io_gate_allowed=true;desktop_timer_running=true;
  desktop_hub_resolver=resolver;
  struct xhci_device *wifi=wifi_cal5.d,*hub=&xhci.devices[2];
@@ -1497,8 +1497,19 @@ static void desktop_hub_case(bool resolver){
  wifi->addressed=true;wifi->speed=3;wifi->port_id=1;
  wifi->parent_slot_id=3;wifi->hub_port_id=2;wifi->route_string=2;
  apply_hub_port_status(hub,2,0x503);
- xhci.command_enqueue=51;
+ desktop_hub_first=reconnect?60:51;
+ xhci.command_enqueue=desktop_hub_first;
  native_boundary_mmio_hook=desktop_hub_command_model;
+ if(reconnect){
+  assert(xhci_wifi_capture_desktop_reconnect5(&ap,desktop_begin,desktop_running));
+  assert(desktop_hub_padding==63-desktop_hub_first && !xhci.command_cycle);
+  assert(wifi_desktop5.connections==2 && wifi_desktop5.disconnects==2 && desktop_data_windows==2);
+  assert(desktop_dhcp_ids[0]!=desktop_dhcp_ids[1] && wifi_stack5.retired &&
+         xhci_wifi_desktop5_return_safe() && !test_io_active && !xhci.storage_sync_owner);
+  assert(wifi_hub_path_present(wifi) && hub->configured && !hub->removed);
+  puts("xhci desktop Wi-Fi: PASS routed Edimax at command frontier 60 through two DHCP, DNS and HTTP lifetimes");
+  return;
+ }
  assert(xhci_wifi_capture_desktop5(&ap,desktop_begin,desktop_running));
  assert(desktop_hub_padding==12 && !xhci.command_cycle);
  assert(ap.dhcp==2 && ap.icmp==1 && ap.dns==(resolver?3u:1u) && ap.udp==181);
@@ -2110,8 +2121,9 @@ int STACK5_TEST_MAIN(int argc,char **argv){
  }
 #endif
  if(argc==2 && !strcmp(argv[1],"--desktop-case")){desktop_case(false);return 0;}
- if(argc==2 && !strcmp(argv[1],"--desktop-hub")){desktop_hub_case(false);return 0;}
- if(argc==2 && !strcmp(argv[1],"--desktop-hub-resolver")){desktop_hub_case(true);return 0;}
+ if(argc==2 && !strcmp(argv[1],"--desktop-hub")){desktop_hub_case(false,false);return 0;}
+ if(argc==2 && !strcmp(argv[1],"--desktop-hub-resolver")){desktop_hub_case(true,false);return 0;}
+ if(argc==2 && !strcmp(argv[1],"--desktop-hub-reconnect")){desktop_hub_case(false,true);return 0;}
  if(argc==2 && !strcmp(argv[1],"--desktop-removed")){desktop_case(true);return 0;}
  if(argc==2 && !strcmp(argv[1],"--desktop-reconnect")){desktop_reconnect_case();return 0;}
  if(argc==3 && !strcmp(argv[1],"--desktop-active-remove")){
