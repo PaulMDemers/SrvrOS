@@ -231,6 +231,9 @@ The first exact Q35 run exercised the safe refusal and saved its exit
 log. It exposed a missing `session-a.log` checkpoint after USB startup.
 The retry writes that checkpoint before the terminal log, so the receiver
 can verify that both files contain the same pre-driver receipt.
+The saved-return case passed on retry. The missing-workspace case now
+checks the peer-specific refusal, zero controller writes in Q35 and the
+halt without an automatic reboot when no USB evidence can be saved.
 
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope

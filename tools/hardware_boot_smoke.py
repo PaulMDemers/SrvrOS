@@ -466,7 +466,12 @@ def main():
                             time.sleep(2)
                             assert process.poll() is None and "laptop-capture: returning" not in text
                         assert "laptop-capture: saved=NO unmounted=NO" in text
-                        if manifest["config_version"].startswith(boot.EDP_CONFIGS):
+                        if manifest["config_version"].startswith(boot.EDP_CONFIGS[-1] + "peer-dma-"):
+                            from intel_edp_peer_dma import result
+                            assert "intel-peer-boot: checkpoint unavailable; automatic return withheld" in text
+                            assert not result(text, native=False)['diagnostic_complete']
+                            assert "intel-edp-window:" not in text
+                        elif manifest["config_version"].startswith(boot.EDP_CONFIGS):
                             assert "intel-edp-baseline: checkpoint unavailable; no trial" in text
                             assert "intel-edp-window:" not in text
                         if args.probe_no_framebuffer:

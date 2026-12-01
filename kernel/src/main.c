@@ -1063,8 +1063,9 @@ void kmain(void) {
 #endif
 #ifdef SRVROS_INTEL_PEER_DMA
             if (peer_dma_capture) {
-                console_write("intel-peer-boot: regular USB initialization complete; saving capture before return\n");
                 bool checkpoint = started && workspace_log_pause();
+                console_write(checkpoint ? "intel-peer-boot: pre-driver checkpoint saved\n" :
+                    "intel-peer-boot: checkpoint unavailable; automatic return withheld\n");
                 sampled = sampled && checkpoint && cache_ok && peer_dma_result > 0;
             } else
 #endif
