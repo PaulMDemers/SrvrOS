@@ -21,6 +21,7 @@ from displayd_frame_smoke import choose_port, connect_serial, stop_process
 from exfat_test_image import ExfatFixture
 import installation_image as installation
 import installed_disk_smoke as proof
+import profile_stream
 from pack_runtime_elf import runtime_elf
 from uefi_usb_smoke import default_ovmf_path
 
@@ -46,7 +47,7 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def prepare_stage(stage, mode, root_guid=None, volume=None):
+def prepare_stage(stage, mode, root_guid=None, volume=None, *, compact_esp=True):
     original = installation.identity_config
     original_esp = installation.ESP_MIB
     if mode not in ('local', 'recovery') or (mode == 'recovery') != (root_guid is not None):
@@ -58,8 +59,10 @@ def prepare_stage(stage, mode, root_guid=None, volume=None):
             def recovery_config(_guid, *args, **kwargs):
                 return original(root_guid, auth='recovery')
             installation.identity_config = recovery_config
-        # Preserve the existing fixture-only space budget for both disks.
-        installation.ESP_MIB = 288
+        # Older console fixtures use a compact ESP. The import proof also
+        # exercises offline export, so it keeps the standard layout.
+        if compact_esp:
+            installation.ESP_MIB = 288
         plan = installation.prepare(stage, ROOT / 'build/kernel/srvros.elf',
             ROOT / 'build/limine-binary/BOOTX64.EFI', volume or ROOT / 'build/srvros.exfat',
             ROOT / 'build/userspace/init.elf', identity_bound=True,
@@ -602,14 +605,148 @@ def inspect_and_clear(vm, committed, staged, lock_present, staged_is_database=Tr
     return before[0]
 
 
+ACCOUNT_PROFILE_ID = '12345678-1234-4234-8234-123456789abc'
+ACCOUNT_PROFILE_BUNDLE = '/fat/import-fixture/selected.srvrprofile'
+ACCOUNT_PROFILE_PREFS = {'text_size': 16, 'cursor_icon': 1, 'cursor_scale': 100}
+ACCOUNT_PROFILE_DOCS = {'large.bin': bytes(range(256)) * 257, 'readme.txt': b'imported bytes'}
+
+
+def add_account_profile_bundle(fs):
+    manifest = {
+        'format': 'org.srvros.portable-profile', 'schema_version': 2,
+        'profile': {'id': ACCOUNT_PROFILE_ID, 'display_name': 'Imported sample'},
+        'preferences': ACCOUNT_PROFILE_PREFS,
+        'documents': [{'path': 'Documents/' + name, 'size': len(data), 'sha256': sha(data)}
+                      for name, data in ACCOUNT_PROFILE_DOCS.items()],
+    }
+    metadata = json.dumps(manifest, separators=(',', ':')).encode()
+    bundle = (profile_stream.HEADER.pack(profile_stream.MAGIC, len(metadata), 0)
+              + metadata + b''.join(ACCOUNT_PROFILE_DOCS.values()))
+    fs.add_directory_files('import-fixture', {'selected.srvrprofile': bundle})
+    return sha(bundle)
+
+
+def account_profile_case(target, recovery, out, args, data, local_mode, receipt):
+    bundle = ACCOUNT_PROFILE_BUNDLE
+    approved = receipt['profile_bundle_sha256']
+
+    def check_documents(vm, name, uid):
+        vm.session_command('read portable-profile/Documents/readme.txt', b'Data: imported bytes')
+        length = len(ACCOUNT_PROFILE_DOCS['large.bin'])
+        vm.session_command('stat portable-profile/Documents/large.bin',
+                           f'Owner: {uid}:{uid} mode=0600 size={length}'.encode())
+        peer = 'beta' if name == 'alpha' else 'alpha'
+        foreign = f'/fat/home/local-{peer}/portable-profile/Documents/readme.txt'
+        for operation in ('read', 'write', 'stat'):
+            suffix = ' intrusion' if operation == 'write' else ''
+            vm.session_command(f'{operation} {foreign}{suffix}',
+                               f'Error: {operation}: permission denied.'.encode(), paced=True)
+
+    with VM(target, out, 'profile-enroll', args, 'recovery') as vm:
+        vm.enroll('alpha', 1001)
+        vm.enroll('beta', 1002)
+        legacy = vm.command(f'/fat/bin/profile import {bundle} /fat/home/legacy-shared legacy 2001 2001')
+        if b'profile: imported' not in legacy:
+            raise RuntimeError('ordinary portable profile was not imported for the offline export check')
+        vm.command('/fat/bin/cp /fat/bin/local-session /fat/bin/session-stock')
+        vm.command('/fat/bin/cp /fat/signin-test/session /fat/bin/local-session')
+        vm.command('/fat/bin/chmod 755 /fat/bin/local-session')
+        vm.finish()
+    original_accounts = account_bytes(target)
+    local_mode()
+
+    def interrupt(vm):
+        vm.session_command('write keep.txt retained-alpha', b'Written.')
+        vm.session_command('profile preview ' + bundle, b'"uid":1001', paced=True)
+        vm.session_command('profile import ' + bundle + ' ' + '0' * 64,
+                           b'profile: bundle changed since review', paced=True)
+        vm.session_command('stat portable-profile', b'Error: stat: not found.')
+        vm.session_command('profile test-interrupt ' + bundle + ' ' + approved,
+                           b'Error: profile command failed.', paced=True)
+        vm.session_command('stat portable-profile/.profile-import-pending',
+                           b'Owner: 1001:1001 mode=0600', paced=True)
+
+    with VM(target, out, 'profile-interrupt', args, 'local') as vm:
+        vm.attempt('alpha', PASSWORDS['alpha'], 1001, session=interrupt)
+        vm.finish()
+    fs = ExfatFixture(proof.data_image(target, *data))
+    scratch = fs.read('home/local-alpha/portable-profile/.profile-copy-temp')
+    if scratch != ACCOUNT_PROFILE_DOCS['large.bin'][:profile_stream.BUFFER]:
+        raise RuntimeError('interruption did not retain the exact first copy chunk')
+    del fs
+    receipt['cases'].append({'review_mismatch_and_partial_copy': 'PASS', 'partial_bytes': len(scratch)})
+
+    copy_esp(recovery, target)
+    with VM(target, out, 'profile-restore-stock', args, 'recovery') as vm:
+        vm.command('/fat/bin/cp /fat/bin/session-stock /fat/bin/local-session')
+        vm.command('/fat/bin/chmod 755 /fat/bin/local-session')
+        vm.finish()
+    local_mode()
+
+    def import_beta(vm):
+        vm.session_command('profile check-recovery', b'no pending journal')
+        vm.session_command('write keep.txt retained-beta', b'Written.')
+        vm.session_command('profile preview ' + bundle, b'"uid":1002', paced=True)
+        vm.session_command('profile test-interrupt ' + bundle + ' ' + approved,
+                           b'Usage: profile preview', paced=True)
+        vm.session_command('profile import ' + bundle + ' ' + approved, b'profile: imported', paced=True)
+        check_documents(vm, 'beta', 1002)
+
+    def recover_alpha(vm):
+        vm.session_command('profile check-recovery', b'Imported sample')
+        vm.session_command('profile recover', b'profile: imported')
+        vm.session_command('read keep.txt', b'Data: retained-alpha')
+        check_documents(vm, 'alpha', 1001)
+
+    with VM(target, out, 'profile-recover', args, 'local') as vm:
+        vm.attempt('beta', PASSWORDS['beta'], 1002, session=import_beta, diagnostic=False)
+        vm.attempt('alpha', PASSWORDS['alpha'], 1001, session=recover_alpha, diagnostic=False)
+        vm.finish()
+    receipt['cases'].append({'independent_import_and_recovery': 'PASS'})
+    with VM(target, out, 'profile-reboot', args, 'local') as vm:
+        for name, uid in (('alpha', 1001), ('beta', 1002)):
+            vm.attempt(name, PASSWORDS[name], uid, diagnostic=False,
+                       session=lambda v: check_documents(v, name, uid))
+        vm.finish()
+    if account_bytes(target) != original_accounts:
+        raise RuntimeError('profile transfer changed the account store')
+    fs = ExfatFixture(proof.data_image(target, *data))
+    for name in ('alpha', 'beta'):
+        home = f'home/local-{name}'
+        imported = home + '/portable-profile'
+        for document, expected in ACCOUNT_PROFILE_DOCS.items():
+            if fs.read(f'{imported}/Documents/{document}') != expected:
+                raise RuntimeError(f'{name}: imported bytes differ after reboot')
+        if json.loads(fs.read(imported + '/.config/srvros/portable.json')) != ACCOUNT_PROFILE_PREFS:
+            raise RuntimeError(f'{name}: preferences differ after reboot')
+        if fs.read(home + '/keep.txt') != f'retained-{name}'.encode():
+            raise RuntimeError(f'{name}: original file differs after reboot')
+        for path in (imported + '.profile-import.json', imported + '/.profile-import-pending',
+                     imported + '/.profile-copy-temp'):
+            try:
+                fs.read(path)
+            except StopIteration:
+                continue
+            raise RuntimeError(f'{name}: transfer artifacts remain after recovery')
+    for document, expected in ACCOUNT_PROFILE_DOCS.items():
+        if fs.read(f'home/legacy-shared/Documents/{document}') != expected:
+            raise RuntimeError('ordinary profile changed during account imports')
+    receipt['cases'].append({'exact_bytes_permissions_and_account_store_after_reboot': 'PASS',
+                             'ordinary_profile_bytes_preserved': 'PASS'})
+    receipt['document_sha256'] = {name: sha(value) for name, value in ACCOUNT_PROFILE_DOCS.items()}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--qemu', default='qemu-system-x86_64')
     parser.add_argument('--ovmf', default=default_ovmf_path())
     parser.add_argument('--ovmf-vars', required=True)
     parser.add_argument('--boot-wait', type=int, default=120)
-    parser.add_argument('--interactive-only', action='store_true',
-                        help='run enrollment, interactive boots, reset and enable cases only')
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument('--interactive-only', action='store_true',
+                       help='run enrollment, interactive boots, reset and enable cases only')
+    scope.add_argument('--account-profile-only', action='store_true',
+                       help='run account-owned v2 import and recovery with two users')
     args = parser.parse_args()
     for name in (args.ovmf, args.ovmf_vars):
         if not Path(name).is_file() or ',' in name:
@@ -621,7 +758,7 @@ def main():
     print(f'local-signin: evidence {out}', flush=True)
     receipt = {'status': 'INCOMPLETE', 'build': build, 'cases': [],
                'scope': 'private disposable QEMU image; no physical media',
-               'interactive_only': args.interactive_only,
+               'interactive_only': args.interactive_only, 'account_profile_only': args.account_profile_only,
                'firmware_sha256': installation.digest(Path(args.ovmf)),
                'firmware_vars_sha256': installation.digest(Path(args.ovmf_vars)),
                'qemu_version': subprocess.check_output([args.qemu, '--version'], text=True).splitlines()[0]}
@@ -629,21 +766,30 @@ def main():
     save()
     try:
         fs = ExfatFixture((ROOT / 'build/srvros.exfat').read_bytes())
-        for name in ('local-enroll', 'local-signin', 'local-session'):
+        programs = ('local-enroll', 'local-signin', 'local-session')
+        if args.account_profile_only:
+            programs += ('profile',)
+        for name in programs:
             actual = fs.read('bin/' + name)
             expected = runtime_elf((ROOT / ('build/userspace/' + name + '.elf')).read_bytes())
             if actual != expected: raise RuntimeError('installed executable differs from build: ' + name)
             receipt[name + '_sha256'] = sha(actual)
         diagnostic = runtime_elf((ROOT / 'build/userspace/test_local_signin_session.elf').read_bytes())
         receipt['diagnostic_session_sha256'] = sha(diagnostic)
-        reset_tool = runtime_elf((ROOT / 'build/userspace/test_local_auth_reset.elf').read_bytes())
-        receipt['diagnostic_reset_sha256'] = sha(reset_tool)
-        fs.add_directory_files('signin-test', {'session': diagnostic, 'reset': reset_tool, 'hold': reset_tool})
+        test_tools = {'session': diagnostic}
+        if args.account_profile_only:
+            receipt['profile_bundle_sha256'] = add_account_profile_bundle(fs)
+        else:
+            reset_tool = runtime_elf((ROOT / 'build/userspace/test_local_auth_reset.elf').read_bytes())
+            receipt['diagnostic_reset_sha256'] = sha(reset_tool)
+            test_tools.update(reset=reset_tool, hold=reset_tool)
+        fs.add_directory_files('signin-test', test_tools)
         volume = out / 'fixture.exfat'; volume.write_bytes(fs.data)
-        plan, ready = prepare_stage(out / 'local', 'local', volume=volume)
+        compact_esp = not args.account_profile_only
+        plan, ready = prepare_stage(out / 'local', 'local', volume=volume, compact_esp=compact_esp)
         target = out / 'local/image.img'
         guid = ready['gpt']['exfat_partition_guid']
-        _, recovery = prepare_stage(out / 'recovery', 'recovery', guid)
+        _, recovery = prepare_stage(out / 'recovery', 'recovery', guid, compact_esp=compact_esp)
         recovery_image = out / 'recovery/image.img'
         local_esp = out / 'local-esp.img'
         esp, data = proof.partitions(target)
@@ -664,6 +810,12 @@ def main():
         initial_data_hash = region_hash(target, *data)
         copy_esp(recovery_image, target)
         if region_hash(target, *data) != initial_data_hash: raise RuntimeError('ESP swap changed target data')
+        if args.account_profile_only:
+            account_profile_case(target, recovery_image, out, args, data, local_mode, receipt)
+            receipt.update(status='PASS', final_disk_sha256=installation.digest(target),
+                           limitations=['disposable QEMU only', 'no physical or power-loss qualification'])
+            print(f'local-signin: PASS; evidence {out}', flush=True)
+            return
         # A fresh generated exFAT image has no ownership sidecar. Initialize
         # the installed volume in explicit recovery, without creating accounts,
         # so this case reaches account admission rather than the sidecar gate.
