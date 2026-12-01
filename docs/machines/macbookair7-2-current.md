@@ -173,6 +173,15 @@ outside those mappings. Table construction performs no MMIO and cannot
 activate translation. Any later native handoff needs requester ownership,
 root-table activation and drain qualification, independent of GT completion.
 
+The table builder passed the host checks and a Q35 run with three EDU PCI
+endpoints. Both admitted devices transferred through their own tables. The
+remapper refused cross-device access, writes to read-only pages, an unknown
+requester and accesses to the protected scanout tail and table arena.
+The real Air still runs with inherited translation disabled. The activation
+checkpoint must take ownership before DMA drivers start, reserve their DMA
+buffers, validate the exact include-all unit and prove drain completion at
+the translation-enable edge without programming the graphics DRHD.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep
