@@ -129,6 +129,25 @@ sh tools/macos/build.sh -j2 all build/userspace/gsort-diagnostic.elf \
 TMPDIR=/private/tmp python3 tools/gsort_smoke.py --reference /path/to/native/sort
 ```
 
+## Bounded GNU sed
+
+`gsed` uses GNU sed 4.10 for C-locale editing of a regular file or finite
+stdin. The profile includes addressed print, delete and substitution,
+BRE and `-E`, capture replacements, and script files. It keeps the existing
+`sed` entry point and sends the transformed bytes to stdout. See the
+[port contract](../ports/srvros/sed/PORT.md) for limits and status codes.
+The [qualification receipt](assets/evidence/gnu-sed/receipt.json) records
+exact build, regression and Terminal results.
+
+Build native GNU sed 4.10 as the independent reference, then run the
+matched guest qualification on Apple Silicon.
+
+```sh
+sh tools/macos/build.sh -j2 all build/userspace/gsed-diagnostic.elf \
+  build/userspace/test_gsed_probe.elf
+TMPDIR=/private/tmp python3 tools/gsed_smoke.py --reference /path/to/native/sed
+```
+
 ## Foundation Added
 
 The first compatibility slice now lives under `userspace/lib/include` and
