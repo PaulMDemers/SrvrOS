@@ -96,7 +96,7 @@ host bridge. The IGD Bus Master Enable bit controls the GPU as a requester.
 Clearing it while memory decoding stays enabled does not account for an
 inbound peer write already posted to a linear aperture address. Intel
 excludes DMI and PEG writes to regions covered by a valid X/Y tile fence.
-[Mobile Broadwell datasheet, sections 2.6, 2.12 and 2.15](https://cdrdv2-public.intel.com/332379/mobile-5th-gen-core-family-datasheet-vol-2.pdf#page=39)
+[Broadwell-U datasheet, sections 2.11 and 2.14](https://cdrdv2-public.intel.com/330835/5th-gen-core-family-datasheet-vol-2.pdf#page=35)
 
 On this Air, BAR2 is `[0xb0000000, 0xc0000000)` and the inherited X-tiled
 fence ends at GPU offset `0x02200000`. Slots 12352 and 16385 are beyond that
@@ -132,6 +132,16 @@ before freeing the backing after restoration. The native provider still
 has to establish table exclusion, direct DMA isolation and prior
 translation retirement for that same span.
 [Backing check](../kernel/diagnostics/intel_bdw_ggtt.c)
+
+The include-all unit's protected memory registers apply to DMA routed to
+that unit. With translation disabled, Broadwell specifies blocking
+accesses to an enabled protected region. Its low-memory bounds use
+1 MiB granularity. The read-only checkpoint observes both bounds and
+the enable and status bits under the existing boot pin. A future holder
+needs a fully reserved aligned extent, proof that posted accesses have
+drained, and restoration of the original registers before release.
+The GPU's separate requester and completion checks still gate GGTT
+stores. [Broadwell-U datasheet, sections 4.5.14–4.5.18](https://cdrdv2-public.intel.com/330835/5th-gen-core-family-datasheet-vol-2.pdf#page=201)
 
 Intel Gen8 CPU snoops into graphics L3 apply to globally coherent memory.
 Sampler L1 and L2 are outside that coherency path. CPU cache maintenance

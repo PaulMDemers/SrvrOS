@@ -18,6 +18,11 @@ struct intel_dma_sample {
     uint64_t begin_us, end_us, cap, ecap, root;
     uint32_t version, before, after, reads;
 };
+struct intel_dma_protection_sample {
+    uint64_t high_base, high_limit;
+    uint32_t status_before, status_after, enable_before, enable_after;
+    uint32_t low_base, low_limit, reads;
+};
 struct intel_dma_result {
     uint32_t status, maps, retained;
     struct intel_dma_topology topology;
@@ -36,6 +41,10 @@ struct intel_dma_io {
 };
 /* Read the fixed register packet from an already admitted mapping. */
 bool intel_dma_read_endpoint(struct intel_dma_sample *, const struct intel_dma_io *);
+/* Sample the Broadwell include-all unit with its admitted read-only alias.
+ * The endpoint identifies the observed layout and brackets GSTS. */
+bool intel_dma_read_protection(struct intel_dma_protection_sample *,
+                               const struct intel_dma_sample *, const struct intel_dma_io *);
 bool intel_dma_observe(struct intel_dma_result *, const struct intel_dma_topology *, const struct intel_dma_io *);
 void intel_dma_probe_boot(void);
 bool intel_dma_probe_report(void);

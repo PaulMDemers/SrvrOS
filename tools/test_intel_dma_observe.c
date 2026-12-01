@@ -38,8 +38,51 @@ static void table_test(void) {
     }
     bytes[9]^=1;assert(!intel_dma_table(bytes,136,&t));
 }
+
+static bool read_protection(void *context,uint32_t offset,uint32_t *out)
+{
+    const uint32_t *values=context;
+    static const uint32_t offsets[]={0x1c,0x64,0x68,0x6c,0x74,0x70,0x74,0x7c,0x78,0x7c,0x64,0x1c};
+    assert(reads<12 && offsets[reads]==offset);
+    *out=values[reads++];
+    return reads!=fail_read;
+}
+
+static void protection_test(void)
+{
+    uint32_t values[]={0x41000000,0x80000001,0x1000000,0x1500000,1,0x100000,1,1,0,1,0x80000001,0x41000000};
+    const struct intel_dma_io protection={.ctx=values,.read=read_protection};
+    const struct intel_dma_sample endpoint={.version=0x10,.cap=0x00d2008c20660462ull,.ecap=0x00f010da,
+        .before=0x41000000,.after=0x41000000,.reads=12};
+    struct intel_dma_protection_sample result;
+    reset();
+    assert(intel_dma_read_protection(&result,&endpoint,&protection));
+    assert(result.reads==12 && result.enable_before==0x80000001 && result.low_base==0x1000000 &&
+           result.low_limit==0x1500000 && result.high_base==0x100100000ull && result.high_limit==0x100000000ull);
+    for(unsigned i=1;i<=12;i++) {
+        reset();fail_read=i;
+        assert(!intel_dma_read_protection(&result,&endpoint,&protection) && result.reads==i-1);
+    }
+    for(unsigned i=0;i<12;i++) {
+        uint32_t original=values[i];
+        reset();values[i]=UINT32_MAX;
+        assert(!intel_dma_read_protection(&result,&endpoint,&protection) && result.reads==i);
+        values[i]=original;
+    }
+    static const unsigned edges[]={0,6,9,10,11};
+    for(unsigned i=0;i<sizeof(edges)/sizeof(*edges);i++) {
+        reset();values[edges[i]]^=1;
+        assert(!intel_dma_read_protection(&result,&endpoint,&protection));
+        values[edges[i]]^=1;
+    }
+    struct intel_dma_sample unsupported=endpoint;
+    unsupported.cap^=1ull<<5;
+    reset();
+    assert(!intel_dma_read_protection(&result,&unsupported,&protection) && !reads && !result.reads);
+}
+
 int main(void) {
-    table_test();struct intel_dma_result r;
+    table_test();protection_test();struct intel_dma_result r;
     reset();assert(intel_dma_observe(&r,&topology,&io));assert(r.status==DMA_OBSERVED && maps==2 && unmaps==2 && !mapped && reads==24 && guards==4);
     assert(r.sample[0].reads==12 && r.sample[1].begin_us-r.sample[0].end_us>=20000);
     reset();mode=7;assert(intel_dma_observe(&r,&topology,&io) && r.sample[0].after==0); /* Disabled != DMA authority. */

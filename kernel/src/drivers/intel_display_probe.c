@@ -707,8 +707,9 @@ static bool dma_unmap(void *opaque) {
 }
 static bool dma_read(void *opaque,uint32_t off,uint32_t *v) {
     struct backing_adapter *a=opaque;uint64_t actual;
+    bool protection=a->physical==0xfed91000 && off>=0x64 && off<=0x7c && !(off&3);
     if(!v || !a->mapped || (a->physical!=0xfed90000 && a->physical!=0xfed91000) || vmm_current_address_space()!=a->common.cr3 ||
-       (off!=0 && off!=8 && off!=12 && off!=16 && off!=20 && off!=28 && off!=32 && off!=36) ||
+       (!protection && off!=0 && off!=8 && off!=12 && off!=16 && off!=20 && off!=28 && off!=32 && off!=36) ||
        !vmm_virt_to_phys_in_space(a->common.cr3,BACKING_VA,&actual) || actual!=a->physical)return false;
 #ifdef SRVROS_INTEL_DISPLAY_HOST_TEST
     return intel_display_test_read(0x1000000+(uint32_t)(a->physical-0xfed90000)+off,v);

@@ -25,19 +25,38 @@ bool intel_dma_table(const uint8_t *p,uint32_t n,struct intel_dma_topology *out)
     for(unsigned i=0;i<16;i++)if(b[16+i]!=scopes[i])return false;
     *out=(struct intel_dma_topology){hash,0xfed90000,0xfed91000,INTEL_DMA_RMRR_BEGIN,INTEL_DMA_RMRR_END};return true;
 }
-static bool word(const struct intel_dma_io *io,struct intel_dma_sample *s,uint32_t offset,uint32_t *v) {
-    if(offset!=0 && offset!=8 && offset!=12 && offset!=16 && offset!=20 && offset!=28 && offset!=32 && offset!=36)return false;
-    if(!io->read(io->ctx,offset,v) || *v==UINT32_MAX)return false;
-    s->reads++;return true;
+static bool word(const struct intel_dma_io *io,uint32_t *reads,uint32_t offset,uint32_t *v) {
+    uint32_t observed;
+    if(!io->read(io->ctx,offset,&observed) || observed==UINT32_MAX)return false;
+    *v=observed;
+    ++*reads;return true;
 }
-static bool pair(const struct intel_dma_io *io,struct intel_dma_sample *s,uint32_t off,uint64_t *v) {
+static bool pair(const struct intel_dma_io *io,uint32_t *reads,uint32_t off,uint64_t *v) {
     uint32_t a,b,c;
-    if(!word(io,s,off+4,&a) || !word(io,s,off,&b) || !word(io,s,off+4,&c) || a!=c)return false;
+    if(!word(io,reads,off+4,&a) || !word(io,reads,off,&b) || !word(io,reads,off+4,&c) || a!=c)return false;
     *v=(uint64_t)a<<32|b;return true;
 }
 bool intel_dma_read_endpoint(struct intel_dma_sample *s, const struct intel_dma_io *io) {
-    return word(io,s,28,&s->before) && word(io,s,0,&s->version) && pair(io,s,8,&s->cap) &&
-           pair(io,s,16,&s->ecap) && pair(io,s,32,&s->root) && word(io,s,28,&s->after);
+    return word(io,&s->reads,28,&s->before) && word(io,&s->reads,0,&s->version) && pair(io,&s->reads,8,&s->cap) &&
+           pair(io,&s->reads,16,&s->ecap) && pair(io,&s->reads,32,&s->root) && word(io,&s->reads,28,&s->after);
+}
+
+bool intel_dma_read_protection(struct intel_dma_protection_sample *p,
+                               const struct intel_dma_sample *endpoint, const struct intel_dma_io *io)
+{
+    if (!p) return false;
+    *p = (struct intel_dma_protection_sample){0};
+    /* The captured Air7,2 VTDPC0BAR identity, including PLMR and PHMR. */
+    if (!endpoint || endpoint->version != 0x10 || endpoint->cap != 0x00d2008c20660462ull ||
+        endpoint->ecap != 0x00f010da || endpoint->reads != 12 || endpoint->before != endpoint->after ||
+        !io || !io->read) return false;
+    uint32_t *reads = &p->reads;
+    return word(io,reads,0x1c,&p->status_before) && word(io,reads,0x64,&p->enable_before) &&
+        word(io,reads,0x68,&p->low_base) && word(io,reads,0x6c,&p->low_limit) &&
+        pair(io,reads,0x70,&p->high_base) && pair(io,reads,0x78,&p->high_limit) &&
+        word(io,reads,0x64,&p->enable_after) && word(io,reads,0x1c,&p->status_after) &&
+        p->status_before == endpoint->after && p->status_after == p->status_before &&
+        p->enable_before == p->enable_after;
 }
 bool intel_dma_observe(struct intel_dma_result *r,const struct intel_dma_topology *t,const struct intel_dma_io *io) {
     if(!r)return false;

@@ -131,6 +131,27 @@ writes occurred. The retry reads the closing geometry through the pinned
 Pipe A alias and verifies all original translations and fences through
 their existing read-only register windows.
 
+Release `fcd9efa36e1bb88c` at `f6b02d085` reserved 1,484 pages at
+`0x918000`. Both native BAR2 passes agreed, found no alias to that
+extent and retired all 256 windows in 90.639 ms. The closing front
+and live Pipe A checks passed. All four upper-alias round trips latched
+in one frame per direction and restored the original CRC. The run issued
+zero GGTT or pixel writes and returned automatically to Ubuntu at 1%.
+The three exact logs in `session-000661880c5426b7-00` passed offline
+verification. This qualifies lower-aperture observation and display
+restoration. The private extent still needs direct DMA exclusion and
+the GPU transfer still needs its own completion proof.
+
+The next checkpoint starts at `f6b02d085`. Main `d93fcc865`, Air6,1
+`dfdfd2da4` and Pro11,2 `30614ce55` were reviewed. Scope is the Air
+include-all VT-d protection registers, the existing guarded pre-reopen
+diagnostic and its receipt. Observe the apertures and protection status
+before and after the graphics reset boundary to determine whether the
+peer unit already holds a protected interval. Keep the inherited backing
+pinned and collect the register state without changing it. A later
+range-specific protection trial also needs aligned reserved RAM and an
+independent posted-write completion proof.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep

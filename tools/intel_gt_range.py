@@ -101,6 +101,30 @@ def peer_dma_samples(text):
     return rows
 
 
+def peer_protection_samples(text, peers):
+    prefix = "intel-peer-pmr:"
+    words = "status0 status1 enable0 enable1 low_base low_limit high_base high_limit".split()
+    keys = ["v", "phase", "complete", *words, "reads", "writes"]
+    rows = [fields(line, prefix, keys, words) for line in text.splitlines() if line.startswith(prefix)]
+    if not rows:
+        return []
+    if [row["phase"] for row in rows] != [0, 1] or len(peers) != 2:
+        raise ValueError("Inbound DMA protection sample coverage")
+    for row, peer in zip(rows, peers):
+        if (row["complete"] > 1 or row["writes"] or row["reads"] > 12
+                or any(row[key] > 0xffffffff for key in words[:6])
+                or (not row["reads"] and any(row[key] for key in words))
+                or (row["reads"] and (peer["state"] < 2 or
+                    (peer["ver"], peer["cap"], peer["ecap"], peer["reads"]) !=
+                    (0x10, 0x00d2008c20660462, 0x00f010da, 12)
+                    or peer["before"] != peer["after"]))
+                or (row["complete"] and (peer["state"] != 3 or row["reads"] != 12
+                    or row["status0"] != peer["after"] or row["status1"] != row["status0"]
+                    or row["enable0"] != row["enable1"]))):
+            raise ValueError("Invalid inbound DMA protection sample")
+    return rows
+
+
 def boot_handoff(text, slots, pin=None):
     def rows(prefix, keys, hexkeys=()):
         return [fields(line, prefix, keys.split(), hexkeys) for line in text.splitlines() if line.startswith(prefix)]
@@ -451,4 +475,7 @@ def range_result(text, parent, reset, memory, retire, owner_complete, post):
             if row["state"] == 3 and (row["begin"] < summary[f"begin{n}"] or row["end"] > summary[f"end{n}"]):
                 raise ValueError("Inbound DMA sample outside pinned range phase")
         result["peer_dma"] = peers
+    protection = peer_protection_samples(text, peers)
+    if protection:
+        result["peer_protection"] = protection
     return result

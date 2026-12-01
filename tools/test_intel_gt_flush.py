@@ -854,7 +854,9 @@ class FlushAcknowledgements(unittest.TestCase):
         self.assertEqual(proof["efi_handoff"]["scanout_span"],
                          dict(v=1, first=0x8c001001, pages=1484, checks=3))
         self.assertEqual([row["state"] for row in proof["peer_dma"]], [0, 0])
+        self.assertEqual([row["complete"] for row in proof["peer_protection"]], [0, 0])
         peer_rows = [row for row in text.splitlines() if row.startswith("intel-peer-dma:")]
+        protection_rows = [row for row in text.splitlines() if row.startswith("intel-peer-pmr:")]
         changed_peer = peer_rows[0].replace("writes=0", "writes=1")
         with self.assertRaisesRegex(ValueError, "Invalid inbound DMA sample"):
             bootstrap_result(text.replace(peer_rows[0], changed_peer))
@@ -863,10 +865,27 @@ class FlushAcknowledgements(unittest.TestCase):
                          "ver=0x10 cap=0xd2008c20660462 ecap=0xf010da root=0 before=0 after=0 reads=12 writes=0")
         observed = text.replace(peer_rows[0], observed_peer)
         self.assertEqual(bootstrap_result(observed)["range"]["peer_dma"][0]["state"], 3)
+        observed_pmr = ("intel-peer-pmr: v=1 phase=0 complete=1 status0=0 status1=0 enable0=0x80000001 "
+                        "enable1=0x80000001 low_base=0x1000000 low_limit=0x1500000 "
+                        "high_base=0x100100000 high_limit=0x100000000 reads=12 writes=0")
+        protected = observed.replace(protection_rows[0], observed_pmr)
+        self.assertEqual(bootstrap_result(protected)["range"]["peer_protection"][0]["complete"], 1)
+        for old, new in (("status1=0", "status1=0x80000000"), ("enable1=0x80000001", "enable1=0"),
+                         ("reads=12", "reads=11"), ("writes=0", "writes=1")):
+            with self.subTest(protection=new), self.assertRaisesRegex(ValueError, "Invalid inbound DMA protection"):
+                bootstrap_result(protected.replace(observed_pmr, observed_pmr.replace(old, new)))
+        with self.assertRaisesRegex(ValueError, "Invalid inbound DMA protection"):
+            bootstrap_result(text.replace(protection_rows[0], observed_pmr))
+        with self.assertRaisesRegex(ValueError, "Inbound DMA protection sample coverage"):
+            bootstrap_result(protected.replace(protection_rows[1], ""))
         with self.assertRaisesRegex(ValueError, "Inbound DMA sample outside pinned range phase"):
             bootstrap_result(observed.replace(observed_peer, observed_peer.replace(f"end={end}", f"end={end + 1}")))
-        self.assertNotIn("peer_dma", bootstrap_result(text.replace(peer_rows[0], "")
-                         .replace(peer_rows[1], ""))["range"])
+        old = text
+        for row in (*peer_rows, *protection_rows):
+            old = old.replace(row, "")
+        self.assertNotIn("peer_dma", bootstrap_result(old)["range"])
+        self.assertNotIn("peer_protection", bootstrap_result(observed.replace(protection_rows[0], "")
+                         .replace(protection_rows[1], ""))["range"])
         self.assertIn("intel-efi-scanout-checks: v=1 checks=0", observe("efi-scanout-drift"))
         span = next(line for line in text.splitlines() if line.startswith("intel-efi-scanout:"))
         checks = next(line for line in text.splitlines() if line.startswith("intel-efi-scanout-checks:"))

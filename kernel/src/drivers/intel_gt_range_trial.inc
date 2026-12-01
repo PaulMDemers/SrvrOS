@@ -413,7 +413,9 @@ static bool gt_slot_boundary(unsigned phase) {
 
 #ifdef SRVROS_INTEL_GT_FLUSH
 static struct intel_dma_sample gt_peer_dma[2];
+static struct intel_dma_protection_sample gt_peer_protection[2];
 static unsigned gt_peer_dma_state[2];
+static bool gt_peer_protection_complete[2];
 
 /* The include-all unit serves inbound peers. It is distinct from the IGD
  * unit used by the disabled-state drain. Observe only fixed read-only words. */
@@ -438,13 +440,17 @@ static bool gt_peer_dma_sample(unsigned phase)
     if (!dma_map_page(&a,unit)) return true;
     gt_peer_dma_state[phase]=2;
     s->begin_us=gt_bootstrap_native.last;
-    bool read=intel_dma_read_endpoint(s,&(struct intel_dma_io){.ctx=&a,.read=dma_read});
+    const struct intel_dma_io io={.ctx=&a,.read=dma_read};
+    bool read=intel_dma_read_endpoint(s,&io);
+    bool protection=read && intel_dma_read_protection(&gt_peer_protection[phase],s,&io);
     if (!dma_unmap(&a)) return false;
     if (!gt_range_live(phase) || !slot_widi_live() || !bootstrap_guard() || !bootstrap_tick()) return false;
     s->end_us=gt_bootstrap_native.last;
     if (read && s->version && s->cap && s->ecap && s->before==s->after &&
-        s->end_us>s->begin_us && dma_table_current())
+        s->end_us>s->begin_us && dma_table_current()) {
         gt_peer_dma_state[phase]=3;
+        gt_peer_protection_complete[phase]=protection;
+    }
     return true;
 }
 #endif
@@ -523,6 +529,11 @@ static void gt_range_report(void) {
   console_printf("intel-peer-dma: v=1 phase=%u state=%u unit=%x begin=%u end=%u ver=%x cap=%x ecap=%x root=%x before=%x after=%x reads=%u writes=0\n",
    (uint64_t)i,(uint64_t)gt_peer_dma_state[i],(uint64_t)(gt_peer_dma_state[i]?0xfed91000:0),s->begin_us,s->end_us,
    (uint64_t)s->version,s->cap,s->ecap,s->root,(uint64_t)s->before,(uint64_t)s->after,(uint64_t)s->reads);
+  const struct intel_dma_protection_sample *p=&gt_peer_protection[i];
+  console_printf("intel-peer-pmr: v=1 phase=%u complete=%u status0=%x status1=%x enable0=%x enable1=%x low_base=%x low_limit=%x high_base=%x high_limit=%x reads=%u writes=0\n",
+   (uint64_t)i,(uint64_t)gt_peer_protection_complete[i],(uint64_t)p->status_before,(uint64_t)p->status_after,
+   (uint64_t)p->enable_before,(uint64_t)p->enable_after,(uint64_t)p->low_base,(uint64_t)p->low_limit,
+   p->high_base,p->high_limit,(uint64_t)p->reads);
  }
  console_printf("intel-command-slots: v=2 first=%u pages=%u samples=%u reserved=%u returned=%u ram=%x boot_returned=%u mapped=%u pinned=%u observations=%u retired=%u device_grant=0\n",
   (uint64_t)GT_COMMAND_FIRST,(uint64_t)GT_COMMAND_PAGES,(uint64_t)command_slots.samples,
