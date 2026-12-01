@@ -18,6 +18,9 @@ enum peer_xhci_step {
     PEER_XHCI_IDENTITY = 1, PEER_XHCI_DECODE, PEER_XHCI_ALIAS, PEER_XHCI_CAPS,
     PEER_XHCI_LEGACY, PEER_XHCI_HALTED, PEER_XHCI_PASSED,
 };
+enum peer_table_step {
+    PEER_TABLE_ADMIT = 1, PEER_TABLE_FRAME, PEER_TABLE_ALIAS, PEER_TABLE_ZERO, PEER_TABLE_READY,
+};
 
 static struct {
     struct intel_alias_ram_catalog ram;
@@ -30,7 +33,8 @@ static struct {
     uint32_t xhci_cap, xhci_hcs, xhci_hcc, xhci_ext;
     uint32_t preflight_bus_masters;
     unsigned xhci_step, xhci_mtrr, xhci_pat, xhci_effective;
-    unsigned stage, proof_checks;
+    unsigned stage, proof_checks, table_step;
+    bool table_released;
     bool acquired, mapped, active, retained, released, preflight, inventory_stable;
 } peer_trial;
 
@@ -151,22 +155,28 @@ static bool peer_xhci_idle(const struct x86_cache_snapshot *cache)
 
 static bool peer_prepare_root(const struct x86_cache_snapshot *cache)
 {
+    peer_trial.table_step = PEER_TABLE_ADMIT;
     uint32_t a, b, c, features;
     __asm__ volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(features) : "a"(1), "c"(0));
     const unsigned line = ((b >> 8) & 255u) * 8;
-    if (!(features & (1u << 19)) || line != 64) return false;
+    if (!(features & (1u << 19)) || line != 64 || !peer_display_held() ||
+        !pmm_frame_has_tag(peer_trial.original.root, PMM_FRAME_RESERVED)) return false;
+    peer_trial.table_step = PEER_TABLE_FRAME;
     peer_trial.table = pmm_alloc_frame_tagged(PMM_FRAME_DMA);
     const uint64_t page = peer_trial.table, va = (uint64_t)pmm_phys_to_virt(page);
     const uint64_t root = edp_session.backing.common.cr3;
     struct vmm_alias_observation alias;
     unsigned mtrr, pat, effective;
     if (!page || page == peer_trial.original.root || !intel_scanout_trial_ram(page, 1) ||
-        !vmm_diagnostic_kernel_alias(root, va, page, 1, 39, &alias, NULL) || !alias.writable || alias.user ||
+        !pmm_frame_has_tag(page, PMM_FRAME_DMA)) return false;
+    peer_trial.table_step = PEER_TABLE_ALIAS;
+    if (!vmm_diagnostic_kernel_alias(root, va, page, 1, 39, &alias, NULL) || !alias.writable || alias.user ||
         !x86_cache_page(cache, page, alias.pat_index, &mtrr, &pat, &effective) || effective != 6) return false;
     const struct vmm_alias_span span = {va, page, 1};
     struct vmm_alias_inventory inventory;
     if (!vmm_diagnostic_unique_kernel_aliases(root, &span, 1, 39, peer_trial.ram.ranges,
                                                peer_trial.ram.count, &inventory, NULL)) return false;
+    peer_trial.table_step = PEER_TABLE_ZERO;
     /* The deny-all root contains no requester or ordinary-memory entries. */
     const struct intel_peer_dma_layout tables = {.arena = (uint64_t *)va, .arena_physical = page, .arena_pages = 1};
     if (intel_peer_dma_build(&tables, NULL, 0) != 1) return false;
@@ -174,6 +184,11 @@ static bool peer_prepare_root(const struct x86_cache_snapshot *cache)
     for (unsigned offset = 0; offset < 4096; offset += line)
         __asm__ volatile("clflush (%0)" :: "r"(va + offset) : "memory");
     __asm__ volatile("mfence" ::: "memory");
+    const volatile uint64_t *entry = (const volatile uint64_t *)va;
+    for (unsigned i = 0; i < 4096 / sizeof *entry; ++i)
+        if (entry[i]) return false;
+    if (!peer_display_held() || !pmm_frame_has_tag(peer_trial.original.root, PMM_FRAME_RESERVED)) return false;
+    peer_trial.table_step = PEER_TABLE_READY;
     return true;
 }
 
@@ -285,7 +300,8 @@ static void peer_exercise(void)
         if (start && start <= UINT64_MAX - PEER_DEADLINE_US)
             peer_trial.inventory_stable = intel_peer_pci_observe(&peer_trial.pci, observe, pci_device_count(),
                 start + PEER_DEADLINE_US, &peer_trial.preflight_bus_masters);
-        if (peer_trial.inventory_stable && peer_close_display(a)) peer_trial.stage = PEER_PREFLIGHT_COMPLETE;
+        if (peer_trial.inventory_stable && peer_prepare_root(&cache) && peer_close_display(a))
+            peer_trial.stage = PEER_PREFLIGHT_COMPLETE;
         return;
     }
     peer_trial.stage = PEER_ROOT;
@@ -332,8 +348,13 @@ int intel_peer_dma_probe_boot(bool preflight)
             (peer_trial.pci.writes && peer_trial.pci.state != INTEL_PEER_PCI_RESTORED) ||
             (peer_trial.remap.writes && peer_trial.remap.state != INTEL_PEER_DMA_RESTORED);
         if (!peer_trial.retained && peer_retire_alias()) {
-            if (peer_trial.table) pmm_free_frame(peer_trial.table);
-            peer_trial.released = (!a->pinned || display_access_unpin(&a->lease)) &&
+            if (peer_trial.table && peer_trial.table != peer_trial.original.root &&
+                pmm_frame_has_tag(peer_trial.table, PMM_FRAME_DMA)) {
+                pmm_free_frame(peer_trial.table);
+                peer_trial.table_released = pmm_frame_has_tag(peer_trial.table, PMM_FRAME_FREE);
+            }
+            peer_trial.released = (!peer_trial.table || peer_trial.table_released) &&
+                (!a->pinned || display_access_unpin(&a->lease)) &&
                 display_access_release(&a->lease, true);
         }
         peer_trial.retained |= !peer_trial.released;
@@ -343,6 +364,8 @@ int intel_peer_dma_probe_boot(bool preflight)
     if (preflight)
         console_printf("intel-peer-inventory: v=1 stable=%u bus_masters=%x\n",
             (uint64_t)peer_trial.inventory_stable, (uint64_t)peer_trial.preflight_bus_masters);
+    console_printf("intel-peer-table: v=1 step=%u page=%x released=%u\n", (uint64_t)peer_trial.table_step,
+        peer_trial.table, (uint64_t)peer_trial.table_released);
     console_printf("intel-peer-xhci: v=1 step=%u id=%x bar_lo=%x bar_hi=%x pci_command=%x cap=%x hcs=%x hcc=%x ext=%x mtrr=%u pat=%u effective=%u\n",
         (uint64_t)peer_trial.xhci_step, (uint64_t)peer_trial.xhci_id, (uint64_t)peer_trial.xhci_bar_lo,
         (uint64_t)peer_trial.xhci_bar_hi, (uint64_t)peer_trial.xhci_pci_command, (uint64_t)peer_trial.xhci_cap,
@@ -353,7 +376,7 @@ int intel_peer_dma_probe_boot(bool preflight)
         (uint64_t)peer_trial.retained, (uint64_t)peer_trial.acquired, (uint64_t)peer_trial.released,
         (uint64_t)peer_trial.pci.state, (uint64_t)peer_trial.pci.writes, (uint64_t)peer_trial.pci.stopped,
         (uint64_t)peer_trial.remap.state, (uint64_t)peer_trial.remap.stage, (uint64_t)peer_trial.remap.writes,
-        (uint64_t)peer_trial.proof_checks, peer_trial.original.root, peer_trial.table, peer_trial.start, peer_trial.finish,
+        (uint64_t)peer_trial.proof_checks, peer_trial.original.root, preflight ? 0 : peer_trial.table, peer_trial.start, peer_trial.finish,
         peer_trial.before, peer_trial.after, (uint64_t)peer_trial.xhci_cmd, (uint64_t)peer_trial.xhci_status,
         (uint64_t)peer_trial.xhci_legacy, (uint64_t)peer_trial.alias_reason);
     return peer_trial.retained ? -1 : complete;

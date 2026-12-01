@@ -72,8 +72,14 @@ class PeerBootTest(unittest.TestCase):
         terminal = xhci + '\n' + receipt(**records) + '\nlaptop-capture: completed=yes\n'
         self.assertTrue(result(terminal, preflight=True)['diagnostic_complete'])
         inventory = 'intel-peer-inventory: v=1 stable=1 bus_masters=0x03fffffc\n'
-        report = result(inventory + terminal, preflight=True)['peer_boot']
+        table = 'intel-peer-table: v=1 step=5 page=0x809000 released=1\n'
+        report = result(inventory + table + terminal, preflight=True)['peer_boot']
         self.assertEqual(report['inventory']['bus_masters'], 0x03fffffc)
+        self.assertEqual(report['table_lifetime']['page'], 0x809000)
+        for bad_table in (table.replace('step=5', 'step=4'), table.replace('released=1', 'released=0'),
+                          table.replace('0x809000', '0x8afa8000')):
+            with self.assertRaises(ValueError):
+                result(inventory + bad_table + terminal, preflight=True)
         for invalid in (inventory.replace('stable=1', 'stable=0'), inventory + inventory,
                         inventory.replace('0x03fffffc', '0x03fffffd')):
             with self.assertRaises(ValueError):

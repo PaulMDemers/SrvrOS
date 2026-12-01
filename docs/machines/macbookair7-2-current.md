@@ -320,6 +320,15 @@ one-shot is clear. Native table preparation, activation and restoration
 remain unqualified, as do the independent GPU completion and the writable
 second scanout buffer.
 
+The next native DMA checkpoint starts at `0642151ca`. Main `77893321a`,
+Air6,1 `dfdfd2da4` and Pro11,2 `a28756e4f` were reviewed. Exercise
+the real VT-d root allocator, inherited-root reservation, CPU cache alias
+and deny-all publication while the original scanout stays pinned. Return
+the unpublished root to the allocator and save the evidence before
+retrying the PCI hold and native translation activation. The preflight
+keeps PCI, remapper and GGTT registers read-only. Even a successful peer
+isolation trial cannot supply the separate GPU completion proof.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep
