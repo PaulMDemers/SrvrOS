@@ -23,7 +23,7 @@ DATA = b'\x00\xff\x80data\n'
 def metadata():
     return {'format': p.FORMAT, 'schema_version': 2,
             'profile': {'id': str(uuid.uuid4()), 'display_name': 'Readable Name'},
-            'preferences': {'text_size': 16, 'wallpaper': 1}}
+            'preferences': {'text_size': 16, 'wallpaper': 1, 'wallpaper_layout': 2}}
 
 
 def seed(root, value, alias='alice', uid=1001, gid=1001, extra=None):
@@ -232,6 +232,15 @@ class ProfileBundleTests(unittest.TestCase):
             self.assertEqual(opened.metadata['preferences'], {'text_size': 20, 'clock_flags': 3,
                 'wallpaper': 2, 'theme_accent': 1, 'glass_level': 2, 'theme_style': 1})
         self.assertEqual(Path(self.source['home'], 'desktop.conf').read_text(), contents)
+
+        with_layout = (contents.replace('desktop-v7', 'desktop-v10') +
+                       'cursor_icon=0\ncursor_scale=100\nimage_wallpaper=100\nwallpaper_layout=4\n')
+        Path(self.source['home'], 'desktop.conf').write_text(with_layout)
+        target = self.base / 'wallpaper-layout-projected.srvrprofile'
+        s.export_bundle(self.a, self.value['profile']['id'], [], target, legacy_desktop=True)
+        with s.open_bundle(target, require_canonical=True) as opened:
+            self.assertEqual(opened.metadata['preferences']['wallpaper_layout'], 4)
+            self.assertNotIn('image_wallpaper', opened.metadata['preferences'])
 
     def test_checkpoint_recovery_and_retry(self):
         stream_path = self.base / 'stream.srvrprofile'; self.export(self.a, stream_path)

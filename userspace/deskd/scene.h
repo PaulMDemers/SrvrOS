@@ -41,7 +41,7 @@ struct desktop_scene {
     int automatic_test;
     int wallpaper;
     const uint32_t *wallpaper_pixels;
-    unsigned wallpaper_width,wallpaper_height;
+    unsigned wallpaper_width,wallpaper_height,wallpaper_layout,wallpaper_output_scale;
     struct desk_theme theme;
     char io_status[160],io_check[160],io_next[160];
 };

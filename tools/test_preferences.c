@@ -1,4 +1,5 @@
 #include <assert.h>
+#include <srvros/desktop_wallpaper.h>
 #include <stdio.h>
 #include <string.h>
 #include "../userspace/deskd/preferences.h"
@@ -106,7 +107,8 @@ static void profile_tests(void) {
     char encoded[512];
     const char *invalid[]={"{", "{\"text_size\":true}", "{\"text_size\":16,\"text_size\":20}",
         "{\"pointer_speed\":3}", "{\"wallpaper\":3}", "{\"text_size\":16,}", "{\"text_size\":016}",
-        "{\"cursor_icon\":3}", "{\"cursor_scale\":151}", "{\"image_wallpaper\":108}"};
+        "{\"cursor_icon\":3}", "{\"cursor_scale\":151}", "{\"image_wallpaper\":108}",
+        "{\"wallpaper_layout\":5}", "{\"wallpaper_layout\":1,\"wallpaper_layout\":2}"};
     for(unsigned i=0;i<sizeof(invalid)/sizeof(*invalid);i++) {
         v=desk_preferences_default();struct desk_preferences before=v;
         assert(srv_profile_preferences_decode(&v,invalid[i],strlen(invalid[i]))<0 && !memcmp(&v,&before,sizeof(v)));
@@ -116,9 +118,21 @@ static void profile_tests(void) {
     v.image_wallpaper=100;
     int length=desk_preferences_encode(&v,encoded,sizeof(encoded));
     assert(length>0 && strstr(encoded,"srvros-desktop-v9") && strstr(encoded,"image_wallpaper=100"));
-    assert(!desk_preferences_decode(&disk,encoded,length) && disk.image_wallpaper==100);
+    assert(!desk_preferences_decode(&disk,encoded,length) && disk.image_wallpaper==100 && disk.wallpaper_layout==DESK_WALLPAPER_FILL);
     length=srv_profile_preferences_encode(&v,encoded,sizeof(encoded));
     assert(length>0 && !srv_profile_preferences_decode(&disk,encoded,length) && disk.image_wallpaper==100);
+    for(unsigned layout=DESK_WALLPAPER_FIT;layout<DESK_WALLPAPER_LAYOUT_COUNT;layout++) {
+        v.wallpaper_layout=layout;
+        v.image_wallpaper=layout==DESK_WALLPAPER_CENTER?0:100;
+        length=desk_preferences_encode(&v,encoded,sizeof(encoded));
+        assert(length>0 && strstr(encoded,"srvros-desktop-v10\n"));
+        assert(!desk_preferences_decode(&disk,encoded,length) && disk.wallpaper_layout==layout && disk.image_wallpaper==v.image_wallpaper);
+        assert(desk_preferences_decode(&disk,encoded,length-1)<0);
+        char *field=strstr(encoded,"wallpaper_layout=");assert(field);field[16]='5';
+        assert(desk_preferences_decode(&disk,encoded,length)<0);
+        length=srv_profile_preferences_encode(&v,encoded,sizeof(encoded));
+        assert(length>0 && !srv_profile_preferences_decode(&disk,encoded,length) && disk.wallpaper_layout==layout);
+    }
     disk=desk_preferences_default();
     expected_path=machine;desktop_preferences_init_profile(&s,machine,portable);
     v=desk_preferences_default();v.text_size=16;v.pointer_speed=5;
@@ -134,14 +148,16 @@ static void profile_tests(void) {
     assert(v.pointer_speed==5 && v.text_size==20 && v.wallpaper==1 && !v.image_wallpaper);
     response(DESK_FILE_OK,NULL);desktop_preferences_poll(&s,32);assert(!s.dirty);
     v=s.value;v.wallpaper=0;v.image_wallpaper=0;v.pointer_speed=4;v.cursor_icon=DESK_CURSOR_CROSSHAIR;v.cursor_scale=200;
-    assert(desktop_preferences_set(&s,&v,DESK_PREF_WALLPAPER|DESK_PREF_IMAGE_WALLPAPER|DESK_PREF_POINTER_SPEED|DESK_PREF_CURSOR,40)==1);
+    v.wallpaper_layout=DESK_WALLPAPER_TILE;
+    assert(desktop_preferences_set(&s,&v,DESK_PREF_WALLPAPER|DESK_PREF_IMAGE_WALLPAPER|DESK_PREF_POINTER_SPEED|
+        DESK_PREF_CURSOR|DESK_PREF_WALLPAPER_LAYOUT,40)==1);
     desktop_preferences_poll(&s,70);assert(s.job.busy);
     v=s.value;v.pointer_speed=3;desktop_preferences_set(&s,&v,DESK_PREF_POINTER_SPEED,71);
     response(DESK_FILE_OK,NULL);desktop_preferences_poll(&s,72);assert(s.dirty);
     desktop_preferences_poll(&s,101);assert(s.job.busy);
     expected_path=portable;response(DESK_FILE_OK,NULL);desktop_preferences_poll(&s,102);assert(s.job.busy);
     assert(!srv_profile_preferences_decode(&v,s.job.outgoing,s.job.request.length) && v.wallpaper==0 && !v.image_wallpaper &&
-        v.cursor_icon==DESK_CURSOR_CROSSHAIR && v.cursor_scale==200);
+        v.cursor_icon==DESK_CURSOR_CROSSHAIR && v.cursor_scale==200 && v.wallpaper_layout==DESK_WALLPAPER_TILE);
     response(DESK_FILE_OK,NULL);desktop_preferences_poll(&s,103);assert(!s.dirty && s.status==DESK_PREF_SAVED);
     v=s.value;v.theme_style=2;desktop_preferences_set(&s,&v,DESK_PREF_STYLE,110);
     desktop_preferences_poll(&s,140);assert(s.job.busy);

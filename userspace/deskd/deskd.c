@@ -1150,19 +1150,21 @@ static void preferences_changed(struct session *s) {
         s->scene.cursor_scale=s->preferences.value.cursor_scale;
         cursor_damage(s);
     }
-    if(s->scene.wallpaper!=(int)s->preferences.value.wallpaper) {
+    if(s->scene.wallpaper!=(int)s->preferences.value.wallpaper ||
+       s->scene.wallpaper_layout!=s->preferences.value.wallpaper_layout) {
         s->scene.wallpaper=s->preferences.value.wallpaper;
+        s->scene.wallpaper_layout=s->preferences.value.wallpaper_layout;
         desk_damage_add(&s->damage,(struct desk_rect){0,0,s->damage.width,s->damage.height});
     }
     clock_update(s,1);
     for(int n=0;n<session_capacity(s);n++) if(session_client(s,n)->pid) session_client(s,n)->preferences_dirty=1;
-    if(s->trace) desk_log("deskd: preferences revision=%llu status=%u text=%u offset=%d flags=%u wallpaper=%u pointer_speed=%u acceleration=%u disable_while_typing=%u tap_to_click=%u two_finger_tap=%u theme_accent=%u glass_level=%u theme_style=%u cursor_icon=%u cursor_scale=%u\n",
+    if(s->trace) desk_log("deskd: preferences revision=%llu status=%u text=%u offset=%d flags=%u wallpaper=%u pointer_speed=%u acceleration=%u disable_while_typing=%u tap_to_click=%u two_finger_tap=%u theme_accent=%u glass_level=%u theme_style=%u cursor_icon=%u cursor_scale=%u wallpaper_layout=%u\n",
         (unsigned long long)s->preferences.revision,s->preferences.status,s->preferences.value.text_size,
         s->preferences.value.utc_offset_minutes,s->preferences.value.clock_flags,s->preferences.value.wallpaper,
         s->preferences.value.pointer_speed,s->preferences.value.pointer_acceleration,s->preferences.value.disable_while_typing,
         s->preferences.value.tap_to_click,s->preferences.value.two_finger_tap,
         s->preferences.value.theme_accent,s->preferences.value.glass_level,s->preferences.value.theme_style,
-        s->preferences.value.cursor_icon,s->preferences.value.cursor_scale);
+        s->preferences.value.cursor_icon,s->preferences.value.cursor_scale,s->preferences.value.wallpaper_layout);
 }
 static void wallpaper_clear(struct session *s) {
     desk_image_pixels_release((uint32_t *)s->scene.wallpaper_pixels,s->scene.wallpaper_width,s->scene.wallpaper_height);
@@ -3892,6 +3894,7 @@ int main(int argc,char **argv) {
         int inline_order[DESKD_WINDOWS];int *frame_order=s.scene.order?s.scene.order:inline_order;
         if(s.damage.count) desktop_stack(&s.scene,frame_order);
         unsigned output_scale=session_output_scale(&s);
+        s.scene.wallpaper_output_scale=output_scale;
         struct present_frame frame={&canvas,&s.scene,frame_order,output_scale,info.width,info.height,render,s.display.fractional_band};
         const struct desktop_present_ops present_ops={compose_frame_rect,upload_frame_rect};
         if(render)render_record_mark(render,1,(uint64_t)srv_monotonic_us());
