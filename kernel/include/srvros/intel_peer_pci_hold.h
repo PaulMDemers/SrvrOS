@@ -40,9 +40,10 @@ struct intel_peer_pci_hold {
     struct intel_peer_pci_io io;
     struct intel_peer_pci_function original[INTEL_AIR7_2_PCI_FUNCTIONS];
     uint64_t begin, last, deadline;
-    uint32_t stopped;
+    uint32_t stopped, attempted;
     unsigned writes, index;
     enum intel_peer_pci_state state;
+    bool acquisition_failed;
 };
 
 /* Sample and recheck the exact inventory without a command or restore callback. */
@@ -55,6 +56,9 @@ bool intel_peer_pci_observe(struct intel_peer_pci_hold *, struct intel_peer_pci_
 bool intel_peer_pci_acquire(struct intel_peer_pci_hold *, struct intel_peer_pci_io,
                            unsigned function_count, uint64_t deadline);
 bool intel_peer_pci_check(struct intel_peer_pci_hold *);
+/* Recover a failed acquisition before the remapper has changed. All live
+ * Command words must be accounted for and restored within the original deadline. */
+bool intel_peer_pci_recover_acquire(struct intel_peer_pci_hold *);
 /* The boot owner must independently establish that its include-all remapper
  * has returned to the saved disabled state (or was untouched). */
 bool intel_peer_pci_release(struct intel_peer_pci_hold *);

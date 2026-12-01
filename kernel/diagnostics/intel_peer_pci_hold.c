@@ -104,6 +104,7 @@ static bool write_command(struct intel_peer_pci_hold *hold, unsigned index, uint
     if (before == after) return true;
     if ((release && !hold->io.restored(hold->io.context, hold)) || !guard(hold)) return false;
 
+    if (!release) hold->attempted |= UINT32_C(1) << index;
     ++hold->writes;
     return hold->io.command(hold->io.context, air[index].requester, before, after) &&
         command_is(hold, index, after);
@@ -131,8 +132,35 @@ bool intel_peer_pci_acquire(struct intel_peer_pci_hold *hold, struct intel_peer_
     return true;
 
 fail:
+    hold->acquisition_failed = hold->writes != 0;
     hold->state = hold->writes ? INTEL_PEER_PCI_RETAINED : INTEL_PEER_PCI_REFUSED;
     return false;
+}
+
+bool intel_peer_pci_recover_acquire(struct intel_peer_pci_hold *hold)
+{
+    if (!hold || hold->self != hold || hold->state != INTEL_PEER_PCI_RETAINED || !hold->acquisition_failed)
+        return false;
+    hold->acquisition_failed = false;
+    if (!hold->io.restored(hold->io.context, hold)) return false;
+
+    uint32_t changed = 0;
+    for (unsigned index = 0; index < INTEL_AIR7_2_PCI_FUNCTIONS; ++index) {
+        struct intel_peer_pci_function current;
+        if (!sample(hold, index, &current) || current.header != hold->original[index].header) return false;
+        if (current.command == hold->original[index].command) continue;
+        const uint32_t bit = UINT32_C(1) << index;
+        if (!(hold->attempted & bit) || current.command != blocked_command(hold, index)) return false;
+        changed |= bit;
+    }
+    hold->stopped |= changed;
+    for (unsigned index = FIRST_PEER; index < INTEL_AIR7_2_PCI_FUNCTIONS; ++index) {
+        if ((changed & (UINT32_C(1) << index)) &&
+            !write_command(hold, index, blocked_command(hold, index), hold->original[index].command, true)) return false;
+    }
+    if (!verify_all(hold, false) || !hold->io.restored(hold->io.context, hold)) return false;
+    hold->state = INTEL_PEER_PCI_RESTORED;
+    return true;
 }
 
 bool intel_peer_pci_check(struct intel_peer_pci_hold *hold)

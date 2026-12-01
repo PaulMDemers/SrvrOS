@@ -27,7 +27,7 @@ struct hardware {
     unsigned releases, fail_release;
     uint16_t trace[PEERS * 2];
     uint64_t time;
-    bool allow_restore, frozen;
+    bool allow_restore, frozen, fail_before_write;
 };
 
 static bool guard(void *ctx, const struct intel_peer_pci_hold *hold)
@@ -55,8 +55,9 @@ static bool command(void *ctx, uint16_t requester, uint16_t before, uint16_t aft
         struct intel_peer_pci_function *p = &hw->live[index];
         if (p->requester != requester) continue;
         assert(p->command == before && (!(after & 4) || hw->allow_restore));
-        p->command = after;
         hw->trace[hw->writes++] = requester;
+        if (hw->fail_before_write && hw->writes == hw->fail_write) return false;
+        p->command = after;
         return hw->writes != hw->fail_write;
     }
     assert(false);
@@ -143,6 +144,30 @@ int main(void)
         if (acquired) assert(!intel_peer_pci_release(&hold));
         assert(hold.state == INTEL_PEER_PCI_RETAINED && hw.writes == i);
         assert(!intel_peer_pci_release(&hold));
+    }
+    for (unsigned i = 1; i <= PEERS; ++i) {
+        for (unsigned before_store = 0; before_store <= 1; ++before_store) {
+            setup(&hw, &hold);
+            hw.fail_write = i;
+            hw.fail_before_write = before_store;
+            assert(!acquire(&hw, COUNT, 10000));
+            hw.allow_restore = true;
+            assert(intel_peer_pci_recover_acquire(&hold) && hold.state == INTEL_PEER_PCI_RESTORED);
+            assert(hw.writes == 2 * i - before_store);
+            assert(!intel_peer_pci_recover_acquire(&hold));
+            for (unsigned index = 0; index < COUNT; ++index)
+                assert(hw.live[index].command == captured[index].command);
+        }
+    }
+    for (unsigned condition = 0; condition < 3; ++condition) {
+        setup(&hw, &hold);
+        hw.fail_write = 2;
+        assert(!acquire(&hw, COUNT, 10000));
+        hw.allow_restore = condition != 0;
+        if (condition == 1) hw.live[2].command ^= 4;
+        if (condition == 2) hw.live[COUNT - 1].command ^= 2;
+        assert(!intel_peer_pci_recover_acquire(&hold));
+        assert(hold.state == INTEL_PEER_PCI_RETAINED && hw.writes == 2);
     }
     for (unsigned i = 1; i <= acquire_reads; ++i) {
         setup(&hw, &hold);

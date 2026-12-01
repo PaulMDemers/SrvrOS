@@ -257,12 +257,15 @@ static bool peer_root_returned(void *ctx, const struct intel_peer_pci_hold *hold
 {
     const struct intel_peer_dma_control *remap = &peer_trial.remap;
     struct intel_dma_sample fresh = {0};
+    uint32_t pmen, faults;
     const struct intel_dma_io reads = {.ctx = ctx, .read = peer_remap_read};
     ++peer_trial.proof_checks;
     return peer_pci_guard(ctx, hold) && (remap->state == INTEL_PEER_DMA_RESTORED || !remap->writes) &&
         intel_dma_read_endpoint(&fresh, &reads) && fresh.before == 0x41000000u && fresh.after == fresh.before &&
         fresh.version == peer_trial.original.version && fresh.cap == peer_trial.original.cap &&
-        fresh.ecap == peer_trial.original.ecap && fresh.root == peer_trial.original.root && peer_display_held();
+        fresh.ecap == peer_trial.original.ecap && fresh.root == peer_trial.original.root &&
+        peer_remap_read(ctx, 0x64, &pmen) && !pmen && peer_remap_read(ctx, 0x34, &faults) && !faults &&
+        peer_display_held();
 }
 
 static bool peer_close_display(struct edp_adapter *a)
@@ -311,7 +314,12 @@ static void peer_exercise(void)
     if (!peer_trial.start || peer_trial.start > UINT64_MAX - PEER_DEADLINE_US) return;
     const uint64_t deadline = peer_trial.start + PEER_DEADLINE_US;
     peer_trial.stage = PEER_PCI_HOLD;
-    if (!intel_peer_pci_acquire(&peer_trial.pci, pci, pci_device_count(), deadline)) return;
+    if (!intel_peer_pci_acquire(&peer_trial.pci, pci, pci_device_count(), deadline)) {
+        (void)intel_peer_pci_recover_acquire(&peer_trial.pci);
+        if (peer_trial.pci.state == INTEL_PEER_PCI_RESTORED && !peer_close_display(a))
+            peer_trial.retained = true;
+        return;
+    }
 
     peer_trial.stage = PEER_TRANSLATION;
     peer_trial.active = intel_peer_dma_enable(&peer_trial.remap, remap, peer_trial.original.root,

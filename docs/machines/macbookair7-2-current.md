@@ -329,6 +329,21 @@ retrying the PCI hold and native translation activation. The preflight
 keeps PCI, remapper and GGTT registers read-only. Even a successful peer
 isolation trial cannot supply the separate GPU completion proof.
 
+Release `5c6e140bdf300355` at `e02d9291a` prepared the deny-all root in
+RAM at `0x401000`, read back all zero entries and retired the page. The
+inherited `0x8afa8000` root stayed reserved and unchanged. Both display
+fingerprints matched, the 23-peer inventory was stable, and PCI, VT-d
+and GGTT writes were zero. Ubuntu returned at 1% and all three files in
+`session-0006618bdb4e2a79-00` verified offline.
+
+The next checkpoint uses main `77893321a`, Air6,1 `dfdfd2da4` and
+Pro11,2 `a28756e4f` as reviewed integration references. Retry the
+native activation and restoration only with the original display pinned.
+If the PCI hold fails mid-acquisition, recover only when a complete
+readback accounts for each Command word and the untouched VT-d root is
+still verified disabled. Unknown PCI or remapper state remains retained.
+This trial never requests a GGTT store.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep
