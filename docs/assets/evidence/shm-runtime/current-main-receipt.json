@@ -1,0 +1,174 @@
+{
+  "base": "77893321acfa266491323a88b22a2d8a3753b25f",
+  "built_source": "04a6dabc26bc9831a2c0718c64a541f46c3a6721",
+  "tested_source": "f3b6baae39112d31384a293d11917561d73f2c2f",
+  "syscalls": {
+    "SYS_PRO81_LID_TRIAL": 175,
+    "SYS_PRO81_SDXC": 176,
+    "SYS_SHM": 177
+  },
+  "recursive_companion_pins": {
+    "ports": "ed08ccab249188fbb806c19a08dea9929fb848c4",
+    "ports/upstream/awk": "5739fd79bcfc75ba7526773d0cf634521f8aca3c",
+    "ports/upstream/cjson": "c859b25da02955fef659d658b8f324b5cde87be3",
+    "ports/upstream/inih": "26254ee9de7681f8825433415443e7116ff24b98",
+    "ports/upstream/libuv": "1cfa32ff59c076ffb6ed735bbc8c18361558661f",
+    "ports/upstream/linenoise": "dc83cc373ac2058030eb3cf5e404959a26fef112",
+    "ports/upstream/lua": "6e22fedb74cf0c9b6656e9fce8b7331db847c605",
+    "ports/upstream/node": "c7d10158bc31036de6783d66beaaaf551e3167aa",
+    "ports/upstream/zlib": "da607da739fa6047df13e66a2af6b8bec7c2a498",
+    "userspace/apps": "4a3c8ac4ce101f74edce211d8317738b0df997f3",
+    "userspace/widgets": "4c05fc09ce101ee503b26c2b84580a0916a1bded"
+  },
+  "matched_build": {
+    "status": "passed",
+    "sha256": {
+      "build/kernel/srvros.elf": "9f8d4021c6f2105e22d00237ba9ed972ea3ea4f0233a5dce7b20acaabfaf11e0",
+      "build/userspace/init.elf": "8053e00e0b367040a7faa10f2df2efe76afd83cb43607ef48f49be300714fb00",
+      "build/sysroot/srvros/lib/libsrvros.a": "aae89a050785244a326fc733bb19331cce971cc93991dd0fe7b0f8dcf920bbd3",
+      "build/sysroot/srvros/lib/crt0.o": "bb6878c96f3eb8be3d62efce4d09f0e6591cac0a79a9f2530238e64b6be4a050",
+      "build/sysroot/srvros/lib/app.ld": "a8c188bcebc5cfb28edcc81613a8ec25d0ae3d9ed58881080a4e6805b2cd8912",
+      "build/sysroot/srvros/include/srvros/syscall_numbers.h": "09fdfb27bad326acb1919d6c43cc9005831a7df2ef27f2ed53fd2b2466118f53",
+      "build/limine-binary/limine-bios.sys": "13108feb6399758085ec09de073da5fc74d6b3b7d0df4034e307a28ec37b82a2",
+      "build/limine-binary/limine-bios-cd.bin": "18f7823c631e92797e00c320395ed4151e9dcd36ca4c69c51de8da6a473bb3b2",
+      "build/qualification/matched-build.log": "0fb894f22fd76d732f97749fdde1be353074c93ddb21cd36bffef7298fe041fc"
+    }
+  },
+  "host": {
+    "status": "passed",
+    "process_targets": [
+      "test-process-service",
+      "test-process-private-lifecycle",
+      "test-process-user-frame-copy",
+      "test-syscall-io",
+      "test-pipe-message"
+    ],
+    "admission": [
+      "normal strict",
+      "normal ASan/UBSan",
+      "experimental strict",
+      "experimental ASan/UBSan"
+    ],
+    "tested_boundaries": [
+      "isolated account denial before effects",
+      "experimental denial before effects",
+      "normal regression controls"
+    ],
+    "sha256": {
+      "admission/receipt.json": "74160264edb26d50ba38982c2b6bc4ee98049a8b5e1ea3529668d53e51649dfb",
+      "admission.log": "242c511b12ec077573ad5e57d5f1986b76e3f6828dadc386abb6967c0aa26f35",
+      "process-regressions.log": "1cbb77283bf9c36ad65892c24b533bfa5959d01c609017dba1fb084a8d72fe84",
+      "browser-memory.log": "a3a49f8faf89e501e4921bdeaee911496289dee1230843a21affaefd5498bd9f"
+    }
+  },
+  "shared_memory_guest": {
+    "result": "passed",
+    "profile": "normal SrvrOS Q35 with no attached disk or NIC",
+    "tests": [
+      {
+        "program": "wpe-shared-memory",
+        "attempt": 1,
+        "exit_status": 0,
+        "returned_to_monitor": true
+      },
+      {
+        "program": "wpe-shared-memory",
+        "attempt": 2,
+        "exit_status": 0,
+        "returned_to_monitor": true
+      }
+    ],
+    "guest_stopped": true,
+    "elf_sha256": "545198dd1892d9afe290b36b825ae7a583163096ea0ee8c68b085cf4aabc62ff",
+    "image_sha256": "7e667a53c00b9fbdc0de24f0df467ad831d8d33e326315ce8fe6c00d69f821e5",
+    "iso_readback_sha256": {
+      "initramfs.tar": "ee9d9e23889bd58a31f600c048bfd9bb7c3e0c6a4a6e70dc842ed3b0d119edd2",
+      "srvros.elf": "9f8d4021c6f2105e22d00237ba9ed972ea3ea4f0233a5dce7b20acaabfaf11e0"
+    },
+    "serial_sha256": "c383afc3177065af66f7cb0d321cb2350eb5a0205de2d7c99e33f4c2e96550ec",
+    "raw_receipt_sha256": "4194225c0e8d626536644c20101fc7e4b957aae6d1933dbe7c68e502ce481857"
+  },
+  "wpe": {
+    "qualification": "blocked before IPC readiness",
+    "version": "2.54.2",
+    "profile": "retained static Skia/no-JIT/no-Wasm, diskless single-CPU normal Q35 with RDRAND",
+    "captured_launch": "real posix_spawn with EOF stdin and inherited AF_UNIX SOCK_SEQPACKET; valid pinned WebKit helper arguments",
+    "relink": {
+      "WPEWebProcess": {
+        "status": 0,
+        "elf_sha256": "efddaf7f1d223823f73d4afe26b4bd740839b086465765a10d9689a04f82d16e",
+        "original_link_sha256": "b1d4f470f4ee7e8afce2e6171f2c3d2bc4c647af3e6d82225873e6f632628d5b"
+      },
+      "WPENetworkProcess": {
+        "status": 0,
+        "elf_sha256": "51a619f3190b9776ee439b25e88f64cab0b8121f524d8a53c8b8e2bc1dbdeb5d",
+        "original_link_sha256": "87a2f3a600b1a125345ad8a858166459c5c3d5841e47621969d0975551d8e696"
+      }
+    },
+    "guest": {
+      "cases": [
+        {
+          "helper": "WPEWebProcess",
+          "launcher_exit": 1,
+          "returned_to_monitor": true,
+          "launcher_reports": [
+            "wpe-bootstrap: /wpe-web spawned pid=4 seqpacket=1",
+            "wpe-bootstrap: /wpe-web child-signal=6 ipc-data=0 ipc-eof=1 readiness=unverified"
+          ]
+        },
+        {
+          "helper": "WPENetworkProcess",
+          "launcher_exit": 1,
+          "returned_to_monitor": true,
+          "launcher_reports": [
+            "wpe-bootstrap: /wpe-net spawned pid=6 seqpacket=1",
+            "wpe-bootstrap: /wpe-net child-signal=6 ipc-data=0 ipc-eof=0 readiness=unverified"
+          ]
+        }
+      ],
+      "guest_stopped": true,
+      "iso_sha256": "abbb235d0d8bb6543a66644f31aee0759387336d2e55bacb6b43c8ae272424bb",
+      "packed_sha256": {
+        "init": "9133ab6ffbffdec5756c0890324d17ed8126e9ebcbc23ff6be432981399fffac",
+        "wpe-launcher": "c234e1e2580f7ae47572345c01d38c850370f2865a29af81e2e61c49d0417d04",
+        "wpe-web": "6092cff6a50d81fc6e2bfa57690f598898accae444f8cd5d676728e13752545c",
+        "wpe-net": "5f6dcbefec3393386b9b291b916dabb53b9668dba995933cba344cf722da759e"
+      },
+      "serial_sha256": "29aab8403a74685c30aae23f518cbb8d74099344e25605bfbb8df8dab9ebfa76"
+    },
+    "trace": {
+      "result": "both real helpers received -1 from sigaction(SIGUSR1) during WTF suspend-handler installation and entered the release assertion",
+      "flags": "SA_RESTART | SA_SIGINFO",
+      "register": "EAX=0xffffffff",
+      "matched_execution_addresses": {
+        "WPEWebProcess": {
+          "install_call": "0x18ad5f5",
+          "install_return": "0x18ad5fa",
+          "failed_assertion": "0x18ad607",
+          "sigaction_target": "0x4c0bfb0",
+          "flags_setup": "0x18ad5be"
+        },
+        "WPENetworkProcess": {
+          "install_call": "0x18ad5f5",
+          "install_return": "0x18ad5fa",
+          "failed_assertion": "0x18ad607",
+          "sigaction_target": "0x4c0bfb0",
+          "flags_setup": "0x18ad5be"
+        }
+      },
+      "failed_install_returns": 2,
+      "assertion_entries": 2,
+      "guest_stopped": true
+    },
+    "sha256": {
+      "relink-helpers.py": "aaa2fc1340cc6093f312844309f7d3ea930f4c7bbf30521ec247c7a851803bbd",
+      "relinked-wpe/receipt.json": "672db47cd45c4901ee1d4a8ec08290b3866ce481e5bd117aeef15c386638c4e8",
+      "wpe-launcher.c": "3c7188421fe454f23a47a0ae0eca6c069a844f931abe4b2b2b68276bb4bba50a",
+      "verify-wpe-startup.py": "6dcf00174ea97849341fce1f1a233f375a27e0e1465d34c0b41134f3233c08e2",
+      "guest-wpe-startup-reap/receipt.json": "255ea5d66e4c817b870f3d1060e4b9eafdb8d0e804ef96a656a15e39a9cef444",
+      "run-wpe-signal-trace.py": "f8a765ad928ffb4a85ebbd1387e964ae10f9d8a62e25ab5a6bdfab8ef1af0d2c",
+      "wpe-signal-tcg.log": "873609be8c8fc5e756f60c111a6031670af501f9bb4f8a3bf6dfe3e450dedd9a",
+      "wpe-signal-serial.log": "63d259da9b82f3dcd58affd2c529d8892a482dcf2d4c48b915d9236639b62687"
+    }
+  }
+}

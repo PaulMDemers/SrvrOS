@@ -36,4 +36,21 @@ installed-account and experimental signal profiles do not admit this interface.
 
 The matched build and two normal QEMU runs verified bitmap and payload
 transfer, live updates, permission enforcement and quota recycling.
-See the [shared-memory verification receipt](assets/evidence/shm-runtime/receipt.json).
+See the [original verification receipt](assets/evidence/shm-runtime/receipt.json).
+
+The updated draft uses syscall 177, with 175 and 176 assigned to the
+MacBook Pro lid trial and SDXC controls. Build native callers against the
+matched SDK and kernel. The original draft binaries used syscall 175 and
+must remain paired with their original test kernel.
+
+The [current-main qualification](assets/evidence/shm-runtime/current-main-receipt.json)
+records two fresh Q35 bitmap and payload passes and the host admission and
+lifetime regressions. The real WPEWebProcess and WPENetworkProcess links
+used the same SDK. Both helpers spawned with an inherited
+`SOCK_SEQPACKET` connection and terminated with `SIGABRT` before IPC
+readiness. A trace from the same guest image shows both helpers entering
+WTF's thread initialization and getting `-1` when it tries to install the
+`SIGUSR1` suspend handler with `SA_RESTART | SA_SIGINFO`. The normal SDK
+rejects those flags together. Both processes then enter the release assertion.
+The WPE startup check remains blocked on the separate normal JavaScriptCore
+thread-context work. A real IPC reply is still required to qualify startup.
