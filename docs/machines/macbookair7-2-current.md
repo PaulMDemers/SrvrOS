@@ -953,6 +953,14 @@ powered block and zero fresh engine or L3 acknowledgements. Ubuntu
 stayed at 1%, the one-shot stayed clear, and the I/O-decode USB session
 remains the latest physical result.
 
+The PCH firmware-source checkpoint starts at `929dd12cf` on main
+`8160256cd`. Air6,1 PR 567 and Pro11,2 PR 590 are separate. Scope is the
+Air peer I/O-decode capture and its receipt. Record the actual LPC
+interrupt controls and trap configuration before the peer-root switch
+and after restoration with Pipe A still pinned. Use read-only access
+and keep the samples outside the remapper timing window. These samples
+can identify which firmware controls need a handoff.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep
