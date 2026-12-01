@@ -121,12 +121,16 @@ System and IP handoff tests with `make test-wifi-service test-wifi-syscall
 test-system test-net-bounded-probe`. The `xhci-stack5-host` fixture supports
 `--desktop-hub-switch`, `--rtl8188cu-desktop-switch` and
 `--rtl8822bu-auto-switch`. Supply the pinned PHY profile followed by firmware
-for RTL8188CU, and firmware followed by PHY profile for Netgear. These checks cover the native owner code with
-modeled USB and AP traffic. The mixed Edimax case moves the real stack
-through an alternate provider between the two Edimax lifetimes.
-`python3 tools/desktop_system_smoke.py --wifi-adapter-trial` opens the real
-Help and System apps, checks the Wi-Fi page, and verifies an actual window
-resize before exercising the narrow layout.
+for RTL8188CU, and firmware followed by PHY profile for Netgear. These checks
+cover the native owner code with modeled USB and AP traffic. The mixed Edimax
+case moves the real stack through an alternate provider between the two
+Edimax lifetimes. The guest check opens Help and System, checks the Wi-Fi page,
+and verifies the resize before exercising the narrow layout. Emulated Ethernet
+supports the trailing libc socket probe.
+
+```sh
+python3 tools/desktop_system_smoke.py --wifi-adapter-trial --network
+```
 
 Stage the combined image with `tools/hardware_boot.py stage`,
 `--laptop-probe-volume`, the bound `--startup-journal`, and

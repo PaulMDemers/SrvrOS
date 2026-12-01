@@ -27,6 +27,15 @@ exit checks. This combined profile is a separate checkpoint from the
 accepted single-adapter boots. See the [desktop Wi-Fi lifecycle
 guide](../wifi-connection-lifecycle.md#choosing-another-adapter).
 
+Source `c717b3a5e` with Apps `f30fd928` passed the picker and route
+fixtures, the three native driver fixtures with modeled USB and AP traffic,
+and the guest Help and System smoke, including the resize and socket probe.
+VM release `ca576d04ea2e08a9` used fixture credentials. Its exact GPT
+workspace boot and four journal and recovery cases passed. The installed
+recovery matched its archive, Ubuntu is the default, and the one-shot
+entry is empty. Physical three-adapter qualification awaits an attended
+cold boot with a fresh journal and the local station records.
+
 ### Integrated three-adapter regression
 
 Source `ae07da8e` integrates main `fc8410da9` and uses Apps `15a2dee`,
