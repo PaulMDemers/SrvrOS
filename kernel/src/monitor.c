@@ -3,6 +3,9 @@
 #include <srvros/thermal.h>
 #include <srvros/power.h>
 #include <srvros/smc.h>
+#include <srvros/charger_policy.h>
+#include <srvros/camera_export.h>
+#include <srvros/sdhci_qemu.h>
 #include <srvros/audio_abi.h>
 #include <srvros/arch.h>
 #include <srvros/latency.h>
@@ -108,6 +111,48 @@ static bool starts_with(const char *text, const char *prefix) {
 
 static bool is_space(char c) {
     return c == ' ' || c == '\t';
+}
+
+static bool read_number(const char **argument, unsigned limit, unsigned *number) {
+    const char *scan = *argument;
+    if (*scan < '0' || *scan > '9')
+        return false;
+    unsigned value = 0;
+    do {
+        unsigned digit = (unsigned)(*scan++ - '0');
+        if (value > limit / 10 || (value == limit / 10 && digit > limit % 10))
+            return false;
+        value = value * 10 + digit;
+    } while (*scan >= '0' && *scan <= '9');
+    *argument = scan;
+    *number = value;
+    return true;
+}
+
+static void command_charger_policy(const char *args) {
+    static const char *const reasons[] = {
+        "off", "no-fresh-battery-sample", "ac-absent", "resume-limit",
+        "hold-limit", "between-limits",
+    };
+    if (streq(args, "off")) {
+        charger_policy_live_off();
+    } else if (*args) {
+        unsigned resume, hold;
+        bool valid = read_number(&args, 100, &resume) && is_space(*args);
+        while (is_space(*args))
+            args++;
+        if (!valid || !read_number(&args, 100, &hold) || *args ||
+            !charger_policy_live_configure(resume, hold)) {
+            console_write("usage: charger-policy [off|<resume-percent> <hold-percent>]\n");
+            return;
+        }
+    }
+    struct charger_policy_live live;
+    charger_policy_live_snapshot(&live);
+    console_printf("charger-policy: preview=1 action=%s reason=%s resume=%u hold=%u state=%u epoch=%u generation=%u transitions=%u\n",
+        live.policy.hold ? "inhibit-charge" : "firmware", reasons[live.reason],
+        (uint64_t)live.policy.resume_percent, (uint64_t)live.policy.hold_percent,
+        (uint64_t)live.state,live.epoch,live.generation,live.transitions);
 }
 
 static char *trim(char *line) {
@@ -524,7 +569,7 @@ static void render_stress(void) {
 }
 
 static void print_help(void) {
-    console_write("commands: help clear bootinfo hwdiag dmesg mem memstat ticks renderstat renderbench [serial] renderstress fpustress latency [reset|off] heap workers semaphoretest acpiworktest scitest [arm|status|stop] block mount unmount workspace fsck pci gpu spi spiregs acpiinput xhci xhcireset <slot> <dci> xhciintrcheck <1..255> xhciep0check <1..255> xhciep0 <1..255> xhcislot <1..255> xhcistop xhcireclaim audio [test|stop|speakers|headphones] thermal smc power net ps bg kill echo ls [dir] cat write elf run [args]\n");
+    console_write("commands: help clear bootinfo hwdiag dmesg mem memstat ticks renderstat renderbench [serial] renderstress fpustress latency [reset|off] heap workers semaphoretest acpiworktest scitest [arm|status|stop] block mount unmount workspace fsck pci gpu spi spiregs acpiinput xhci xhcireset <slot> <dci> xhciintrcheck <1..255> xhciep0check <1..255> xhciep0 <1..255> xhcislot <1..255> xhcistop xhcireclaim audio [test|stop|speakers|headphones] thermal smc smc-probe smc-keyboard-trial smc-fan-trial power charger-policy sdhci camera net ps bg kill echo ls [dir] cat write elf run [args]\n");
     console_write("workspace: status | mount <UUID> | shell | sync | unmount\n");
     console_write("desktop battery: ordinary Home session with opt-in battery monitoring; Ctrl+Alt+Esc exits\n");
     console_write("reboot: flush storage and return through the normal boot entry\n");
@@ -1063,6 +1108,150 @@ static void monitor_file_command(const char *command,char *args) {
     monitor_fs_end(scope);
 }
 
+static void command_smc_probe(char *args) {
+    if (!*args) {
+        struct smc_probe_result result;
+        smc_probe_status(&result);
+        console_printf("smc-probe: kind=%u state=%u fan=%u length=%u error=%x",
+            (uint64_t)result.kind, (uint64_t)result.state, (uint64_t)result.fan,
+            (uint64_t)result.length, (uint64_t)result.error);
+        if (result.state == SMC_PROBE_DONE) {
+            console_write(" metadata=");
+            for (unsigned i = 0; i < sizeof(result.metadata); ++i)
+                console_printf(" %x", (uint64_t)result.metadata[i]);
+            if (result.kind == SMC_PROBE_KEYBOARD) {
+                console_write(" evidence=metadata-only");
+            } else {
+                console_write(" data=");
+                for (unsigned i = 0; i < result.length && i < sizeof(result.value); ++i)
+                    console_printf(" %x", (uint64_t)result.value[i]);
+                if (result.kind == SMC_PROBE_ALS && result.als_valid)
+                    console_printf(" alv0_raw_level=%u sampled_us=%u",
+                        (uint64_t)result.alv0_raw_level,result.sampled_us);
+            }
+        }
+        console_write("\n");
+        return;
+    }
+    char *argument = args;
+    while (*argument && !is_space(*argument))
+        argument++;
+    if (*argument)
+        *argument++ = '\0';
+    argument = trim(argument);
+    enum smc_probe_kind kind = 0;
+    if (streq(args, "als")) kind = SMC_PROBE_ALS;
+    else if (streq(args, "keyboard")) kind = SMC_PROBE_KEYBOARD;
+    else if (streq(args, "fan-mode")) kind = SMC_PROBE_FAN_MODE;
+    else if (streq(args, "fan-target")) kind = SMC_PROBE_FAN_TARGET;
+    else if (streq(args, "fan-min")) kind = SMC_PROBE_FAN_MIN;
+    else if (streq(args, "fan-max")) kind = SMC_PROBE_FAN_MAX;
+    unsigned fan = 0;
+    const char *scan = argument;
+    if (!kind || (kind >= SMC_PROBE_FAN_TARGET && !read_number(&scan, 1, &fan)) || *scan) {
+        console_write("usage: smc-probe [als|keyboard|fan-mode|fan-target <0..1>|fan-min <0..1>|fan-max <0..1>]\n");
+        return;
+    }
+    console_write(smc_probe_request(kind, fan) ? "smc-probe: queued\n" : "smc-probe: unavailable or busy\n");
+}
+
+static void command_smc_keyboard_trial(char *args) {
+    if (!*args) {
+        struct smc_keyboard_trial_status status;
+        smc_keyboard_trial_status(&status);
+        console_printf("smc-keyboard-trial: state=%u outcome=%u writes=%u errors=%u restored=%u\n",
+            (uint64_t)status.state,(uint64_t)status.result.outcome,(uint64_t)status.result.writes,
+            (uint64_t)status.result.errors,(uint64_t)status.result.restore_transaction_completed);
+        return;
+    }
+    const char *scan=args;unsigned level;
+    if (!read_number(&scan,255,&level) || *scan) {
+        console_write("usage: smc-keyboard-trial [0..255]\n");return;
+    }
+    console_write(smc_keyboard_trial_request(level) ? "smc-keyboard-trial: queued\n" :
+        "smc-keyboard-trial: unavailable or busy\n");
+}
+
+static void command_smc_fan_trial(char *args) {
+    char *cursor=args,*fan_text=next_token(&cursor);
+    if(!fan_text) {
+        struct smc_fan_trial_status status;smc_fan_trial_status(&status);
+        const struct smc_fan_trial_result *r=&status.result;
+        console_printf("smc-fan-trial: state=%u outcome=%u mode=%u target=%u min=%u max=%u reads=%u writes=%u errors=%u captured=%u restored=%u\n",
+            (uint64_t)status.state,(uint64_t)r->outcome,(uint64_t)r->original_mode,
+            (uint64_t)r->original_target,(uint64_t)r->minimum,(uint64_t)r->maximum,
+            (uint64_t)r->reads,(uint64_t)r->writes,(uint64_t)r->errors,
+            (uint64_t)r->captured,(uint64_t)r->restoration_verified);
+        return;
+    }
+    char *target_text=next_token(&cursor);const char *a=fan_text,*b=target_text;
+    unsigned fan,target;
+    if(!target_text || next_token(&cursor) || !read_number(&a,1,&fan) || *a ||
+       !read_number(&b,65535,&target) || *b) {
+        console_write("usage: smc-fan-trial [<fan> <raw-target>]\n");return;
+    }
+    console_write(smc_fan_trial_request(fan,target)?"smc-fan-trial: queued\n":
+        "smc-fan-trial: unavailable or busy\n");
+}
+
+static bool camera_export_read(void *context,uint8_t *frame,size_t capacity,size_t *length) {
+    (void)context;return xhci_uvc_capture_once(frame,capacity,32,length);
+}
+static bool camera_export_retired(void *context) {
+    (void)context;return xhci_uvc_status()==XHCI_UVC_FINISHED;
+}
+static bool camera_export_write(void *context,const char *path,const uint8_t *frame,size_t length) {
+    (void)context;
+    struct monitor_fs_scope scope=monitor_fs_begin();
+    char storage[SRV_PATH_MAX];
+    bool ok=scope.held && vfs_namespace_system_resolve(path,storage,sizeof(storage)) &&
+        !process_has_open_vfs_prefix(storage) && exfat_write_file(storage,frame,length);
+    monitor_fs_end(scope);return ok;
+}
+static void command_camera(char *args) {
+    static const char *const states[] = {"absent", "ready", "ambiguous", "finished", "held"};
+    enum xhci_uvc_status state = xhci_uvc_status();
+    char *cursor=args;
+    char *action=next_token(&cursor);
+    if (!action) {
+        console_printf("camera: %s\n", states[state]);
+        return;
+    }
+    char *path=next_token(&cursor);
+    if (!streq(action,"capture") || (path && path[0]!='/') || next_token(&cursor)) {
+        console_write("usage: camera [capture [<absolute-path>]]\n");
+        return;
+    }
+    if (state != XHCI_UVC_READY) {
+        console_printf("camera: capture unavailable state=%s\n", states[state]);
+        return;
+    }
+    const size_t capacity = 1024 * 1024;
+    uint8_t *frame = kmalloc(capacity);
+    if (!frame) {
+        console_write("camera: frame buffer unavailable\n");
+        return;
+    }
+    size_t length = 0;
+    if (path) {
+        const struct camera_export_ops ops={camera_export_read,camera_export_retired,camera_export_write};
+        enum camera_export_result result=camera_export_capture(&ops,NULL,path,frame,capacity,&length);
+        if (result==CAMERA_EXPORT_OK)
+            console_printf("camera: saved %s frame_bytes=%u slot_retired=1\n",path,(uint64_t)length);
+        else console_printf("camera: save failed result=%u state=%s\n",
+            (uint64_t)result,states[xhci_uvc_status()]);
+    } else if (xhci_uvc_capture_once(frame, capacity, 32, &length)) {
+        bool markers = length >= 4 && frame[0] == 0xff && frame[1] == 0xd8 &&
+            frame[length - 2] == 0xff && frame[length - 1] == 0xd9;
+        console_printf("camera: frame_bytes=%u jpeg_markers=%u slot_retired=1\n",
+            (uint64_t)length, (uint64_t)markers);
+    } else {
+        console_printf("camera: capture failed state=%s\n", states[xhci_uvc_status()]);
+    }
+    /* The capture adapter DMAs only into its retained controller pages. */
+    kfree(frame);
+}
+
 static void run_command(char *line) {
     char *command = trim(line);
 
@@ -1128,6 +1317,19 @@ static void run_command(char *line) {
     } else if (streq(command, "block")) {
         block_print_status();
         ahci_print_status();
+    } else if (streq(command, "sdhci")) {
+        unsigned lba = 0;
+        const char *scan = args;
+        if (streq(args, "attach"))
+            console_write(sdhci_qemu_attach() ? "sdhci: sd0 read-only ready\n" : "sdhci: attach refused\n");
+        else if (streq(args, "detach"))
+            console_write(sdhci_qemu_detach() ? "sdhci: sd0 offline retired=1\n" : "sdhci: detach refused\n");
+        else if (*scan && (!read_number(&scan, UINT32_MAX, &lba) || *scan))
+            console_write("usage: sdhci [sector|attach|detach]\n");
+        else
+            sdhci_qemu_read(lba);
+    } else if (streq(command, "camera")) {
+        command_camera(args);
     } else if (streq(command, "mount")) {
         command_mount(args);
     } else if (streq(command, "unmount")) {
@@ -1202,10 +1404,18 @@ static void run_command(char *line) {
         xhci_print_status();
     } else if (streq(command, "smc")) {
         smc_print_status();
+    } else if (streq(command, "smc-probe")) {
+        command_smc_probe(args);
+    } else if (streq(command, "smc-keyboard-trial")) {
+        command_smc_keyboard_trial(args);
+    } else if (streq(command, "smc-fan-trial")) {
+        command_smc_fan_trial(args);
     } else if (streq(command, "thermal")) {
         thermal_print_status();
     } else if (streq(command, "power")) {
         power_print_status();
+    } else if (streq(command, "charger-policy")) {
+        command_charger_policy(args);
     } else if (streq(command, "audio")) {
         unsigned op=0,value=0;
         if(streq(args,"test")) op=SRV_AUDIO_TEST;

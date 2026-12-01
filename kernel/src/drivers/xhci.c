@@ -5,6 +5,7 @@
 #include <srvros/net_device.h>
 #include <srvros/net.h>
 #include <srvros/usb_ecm.h>
+#include <srvros/usb_uvc.h>
 #include <srvros/mt76_probe.h>
 #include <srvros/mt76_fence5.h>
 #include <srvros/mt76_bringup.h>
@@ -669,7 +670,7 @@ struct xhci_device {
     uint8_t *bulk_buffer;
     uint8_t bulk_dci, bulk_completion;
     uint32_t bulk_remaining;
-    bool bulk_pending, bulk_done, bulk_failed;
+    bool bulk_pending, bulk_done, bulk_failed, uvc_candidate;
     struct scheduler_wait_queue bulk_wait;
     uint64_t bulk_wait_calls,bulk_wait_us;
     bool bulk_timed;
@@ -3788,6 +3789,10 @@ static void dispatch_transfer_event(const struct xhci_trb *event) {
         return;
     }
     if (device->bulk_pending && dci == device->bulk_dci && pointer == device->bulk_trb) {
+        if(device->uvc_candidate && (event->control & 4)) {
+            device->bulk_failed=true;
+            return;
+        }
         device->bulk_completion = completion;
         device->bulk_remaining = remaining;
         if(device->bulk_timed) {
@@ -4217,6 +4222,8 @@ static bool enumerate_storage(struct xhci_device *d) {
     return true;
 }
 
+#include "xhci_uvc.inc"
+
 /* Read only the first eight descriptor bytes before choosing EP0's packet
  * size. In particular, full-speed Apple 0262 uses eight, not sixty-four.
  * Update the controller's live context before any multi-packet request. */
@@ -4310,6 +4317,7 @@ static bool enumerate_device(struct xhci_device *device) {
     uint16_t total_length=0;
     if(!read_device_descriptors(device,&total_length))return false;
     device->stage = "select-interface";
+    if(xhci_uvc_admit(device,total_length))return true;
     uint8_t configuration = 0;
     if (!parse_hid_input_config(device, total_length, &configuration)) {
         if (parse_storage_config(device, total_length)) return enumerate_storage(device);

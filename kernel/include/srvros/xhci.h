@@ -2,8 +2,17 @@
 #define SRVROS_XHCI_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <srvros/apple_trackpad.h>
+
+/* Enable before xhci_init; single root high-speed UVC1.1 MJPEG bulk camera.
+ * Capture retires the entire camera slot and retains its DMA. HELD means
+ * retirement failed; do not reclaim or assume that DMA stopped. */
+enum xhci_uvc_status { XHCI_UVC_ABSENT, XHCI_UVC_READY, XHCI_UVC_AMBIGUOUS, XHCI_UVC_FINISHED, XHCI_UVC_HELD };
+bool xhci_uvc_probe_enable(void);
+enum xhci_uvc_status xhci_uvc_status(void);
+bool xhci_uvc_capture_once(uint8_t *frame,size_t capacity,unsigned max_payloads,size_t *actual);
 
 struct srv_device_info;
 int64_t xhci_device_snapshot(uint64_t index,struct srv_device_info *out);
