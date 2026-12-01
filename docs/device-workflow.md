@@ -72,6 +72,15 @@ remappers and records the verified return of the guarded firmware span.
 The graphics-unit drain covers earlier untranslated memory requests
 already processed by that unit. GGTT and pixel writes stay disabled.
 
+The `intel-edp-peer-rc6-v1` profile adds three read-only samples within
+that IGD Command hold. It reads the upper GGTT entry before the drain,
+immediately after the drain and after a new Pipe A frame. The samples
+record both sides of each read with the always-on GT status and
+forcewake request and acknowledgement, plus the RC6 residency counter.
+The collector reports observed power states and counter progress.
+The endpoint samples supply no continuous park, on-chip cache completion
+or store authority.
+
 The Air7,2 `intel-firmware-import-v1` profile selects `--intel-firmware-import`.
 It imports both classified firmware buffers as a permanent GPU-address reservation
 and borrows slot 8704 under the existing CPU and display guard. The receipt

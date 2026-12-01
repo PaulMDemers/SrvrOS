@@ -214,6 +214,24 @@ static bool edp_unmap_all(struct edp_adapter *a)
     return true;
 }
 
+static bool edp_install_mmio(struct edp_adapter *a, uint32_t page, bool writable)
+{
+    const unsigned slot = a->mapped;
+    const uint64_t va = EDP_VA + 4096ull * slot;
+    const uint64_t physical = result.mmio_base + page;
+    uint64_t existing;
+    if (slot >= EDP_MMIO_PAGES || !edp_held(a) || !backing_range_reserved(physical, 4096) ||
+        vmm_virt_to_phys_in_space(a->backing.common.cr3, va, &existing)) return false;
+    uint64_t flags = VMM_PAGE_NO_EXECUTE | VMM_PAGE_CACHE_DISABLE;
+    if (writable) flags |= VMM_PAGE_WRITABLE;
+    if (!vmm_map_page_in_space(a->backing.common.cr3, va, physical, flags)) {
+        a->map_fault = vmm_virt_to_phys_in_space(a->backing.common.cr3, va, &existing);
+        return false;
+    }
+    a->mmio_pages[a->mapped++] = page;
+    return true;
+}
+
 static bool edp_map_all(struct edp_adapter *a)
 {
     unsigned pages = a->platform ? sizeof(edp_pages) / sizeof(edp_pages[0]) : EDP_BASELINE_PAGES;
@@ -223,26 +241,14 @@ static bool edp_map_all(struct edp_adapter *a)
     for (unsigned i = 0; i < count; ++i) {
         uint32_t page = i < pages ? edp_pages[i] : edp_reader_pages[i - pages];
         if ((a->read_only || a->alias_flip) && page == 0x65000) continue;
-        unsigned slot = a->mapped;
-        uint64_t va = EDP_VA + 4096ull * slot;
-        uint64_t physical = result.mmio_base + page, existing;
-        if (!edp_held(a) || !backing_range_reserved(physical, 4096) ||
-            !edp_cache_page(a, physical, page) ||
-            vmm_virt_to_phys_in_space(a->backing.common.cr3, va, &existing))
-            return false;
-        uint64_t flags = VMM_PAGE_NO_EXECUTE | VMM_PAGE_CACHE_DISABLE;
-        if (!a->read_only && (page == 0x44000 || page == 0x60000 || (a->platform && !a->alias_flip && page == 0x45000) ||
+        const bool writable = !a->read_only &&
+            (page == 0x44000 || page == 0x60000 || (a->platform && !a->alias_flip && page == 0x45000) ||
             (a->run_cycle && (page == 0x46000 || page == 0x64000 || page == 0x6f000 ||
                               page == 0x70000 || page == 0x7f000 || page == 0xc7000)) ||
             (a->flr && a->flr->exercise_pwm && page == 0xc8000) ||
-            (a->alias_flip && page == 0x70000)))
-            flags |= VMM_PAGE_WRITABLE;
-        if (!vmm_map_page_in_space(a->backing.common.cr3, va, physical, flags)) {
-            a->map_fault = vmm_virt_to_phys_in_space(a->backing.common.cr3, va, &existing);
+            (a->alias_flip && page == 0x70000));
+        if (!edp_cache_page(a, result.mmio_base + page, page) || !edp_install_mmio(a, page, writable))
             return false;
-        }
-        a->mmio_pages[slot] = page;
-        ++a->mapped;
     }
     return true;
 }
@@ -1393,7 +1399,8 @@ static bool edp_span_drain_frame(struct edp_span_drain *d)
  * on-chip display proxy hold. No graphics MMIO or translation is written. */
 static bool edp_span_drain_run(struct edp_adapter *a, struct edp_live_census *live,
                                const struct scanout_interval *loan, const struct edp_requester_sample *sample,
-                               bool (*parent_held)(void), uint64_t frame_deadline)
+                               bool (*parent_held)(void), bool (*observe)(struct edp_adapter *, unsigned),
+                               uint64_t frame_deadline)
 {
     struct edp_span_drain *d = &edp_span_drain;
     const uint64_t root = a->backing.common.cr3, unit = INTEL_VTD_DRAIN_UNIT;
@@ -1440,6 +1447,7 @@ static bool edp_span_drain_run(struct edp_adapter *a, struct edp_live_census *li
     if (!edp_span_pci_owner(d,3u)) goto retain;
 
     d->stop = 4;
+    if (observe && !observe(a, 0)) goto reopen;
     d->source.object = &d->source;
     d->source.binding = (struct intel_vtd_drain_binding){
         .owner = &a->lease, .provider = d, .lifetime = &live->cpu_guard,
@@ -1451,11 +1459,13 @@ static bool edp_span_drain_run(struct edp_adapter *a, struct edp_live_census *li
     const struct intel_vtd_drain_io io = {d, edp_span_drain_guard, edp_span_drain_read,
         edp_span_drain_write, edp_span_drain_now, edp_span_drain_pause};
     if (intel_vtd_drain_run(&d->result,&d->source,io)) {
-        d->stop = edp_span_drain_frame(d) ? 0 : 5;
+        d->stop = (!observe || observe(a, 1)) && edp_span_drain_frame(d) &&
+            (!observe || observe(a, 2)) ? 0 : 5;
     } else if (d->result.p.writes || d->result.p.uncertain) {
         goto retain;
     }
 
+reopen:
     if (!edp_span_pci_owner(d,3u)) goto retain;
     pci_write_config16(gpu,4,7u);
     ++d->writes;
@@ -1567,7 +1577,7 @@ bool intel_edp_span_handoff_probe(bool *retained, bool drain)
 #ifdef SRVROS_INTEL_EDP_SPAN_DRAIN
     if (drain) {
         stop = 15;
-        if (!edp_span_drain_run(a,&live,&loan,&requesters[1],NULL,0)) {
+        if (!edp_span_drain_run(a,&live,&loan,&requesters[1],NULL,NULL,0)) {
             drain_retained = edp_span_drain.retained;
             goto close;
         }

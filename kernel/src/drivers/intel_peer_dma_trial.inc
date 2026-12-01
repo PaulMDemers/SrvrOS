@@ -12,6 +12,12 @@
 #define PEER_IDENTITY_ARENA_PAGES 16u
 #define PEER_DISABLED_GSTS 0x41000000u
 #define PEER_ACTIVE_GSTS 0xc1000000u
+#define PEER_UPPER_PTE (0x800000u + (0xffa00000u / 4096u) * sizeof(uint64_t))
+
+struct peer_cold_sample {
+    uint64_t begin, end, pte;
+    uint32_t core[2], residency, request[2], ack[2];
+};
 
 enum peer_trial_stage {
     PEER_START = 1, PEER_DISPLAY, PEER_XHCI_IDLE, PEER_REMAP_BASELINE, PEER_ROOT,
@@ -52,14 +58,15 @@ static struct {
     unsigned identity_step, identity_used, switch_step, inventory_checks;
     bool table_released, identity_released;
     bool acquired, mapped, active, retained, released, preflight, identity_live, inventory_stable;
-    bool full_scanout, graphics_drain;
+    bool full_scanout, graphics_drain, cold_observation;
 } peer_trial;
 
 static struct {
     struct edp_live_census live;
     struct edp_requester_sample requester;
     struct scanout_interval loan;
-    unsigned admitted, verified;
+    struct peer_cold_sample cold[3];
+    unsigned admitted, verified, cold_samples;
     bool claimed, returned;
 } peer_graphics;
 
@@ -544,6 +551,52 @@ static bool peer_scanout_sweep(struct edp_adapter *a, uint64_t deadline)
 
 static const struct scanout_space_range peer_graphics_range = {EDP_SCANOUT_FIRST, EDP_SCANOUT_PAGES};
 
+static bool peer_cold_prepare(struct edp_adapter *a)
+{
+    const uint32_t pages[] = {0xa000, 0x138000, PEER_UPPER_PTE & ~4095u};
+    const uint64_t root = a->backing.common.cr3;
+    struct x86_cache_snapshot cache;
+    unsigned mtrr, pat, effective;
+    if (!intel_cache_probe_context(&cache)) return false;
+    for (unsigned i = 0; i < sizeof(pages) / sizeof(pages[0]); ++i) {
+        const uint64_t pa = result.mmio_base + pages[i];
+        const uint64_t va = EDP_VA + 4096ull * a->mapped;
+        const struct vmm_alias_span span = {va, pa, 1};
+        if ((i < 2 && !intel_cache_probe_wake_uc_page(pa, pages[i])) ||
+            !x86_cache_page(&cache, pa, 2, &mtrr, &pat, &effective) || mtrr || effective ||
+            !edp_install_mmio(a, pages[i], false) ||
+            !vmm_diagnostic_readonly_register_aliases(root, &span, 1, 39,
+                peer_trial.ram.ranges, peer_trial.ram.count))
+            return false;
+    }
+    return true;
+}
+
+static bool peer_cold_observe(struct edp_adapter *a, unsigned phase)
+{
+    if (phase >= 3 || phase != peer_graphics.cold_samples || !edp_span_pci_owner(&edp_span_drain, 3))
+        return false;
+    struct peer_cold_sample sample = {.begin = now(NULL)};
+    uint32_t high, low, again;
+    if (!sample.begin || !edp_read(a, INTEL_GT_REQUEST, &sample.request[0]) ||
+        !edp_read(a, INTEL_GT_ACK, &sample.ack[0]) || !edp_read(a, 0x138060, &sample.core[0]) ||
+        !edp_read(a, 0x138108, &sample.residency) ||
+        !edp_read(a, PEER_UPPER_PTE + 4, &high) || !edp_read(a, PEER_UPPER_PTE, &low) ||
+        !edp_read(a, PEER_UPPER_PTE + 4, &again) || high != again ||
+        !edp_read(a, 0x138060, &sample.core[1]) || !edp_read(a, INTEL_GT_REQUEST, &sample.request[1]) ||
+        !edp_read(a, INTEL_GT_ACK, &sample.ack[1]) || !edp_span_pci_owner(&edp_span_drain, 3))
+        return false;
+    sample.pte = (uint64_t)high << 32 | low;
+    sample.end = now(NULL);
+    if (sample.end <= sample.begin || sample.end >= peer_trial.remap.deadline ||
+        sample.request[0] == UINT32_MAX || sample.request[1] == UINT32_MAX ||
+        sample.ack[0] == UINT32_MAX || sample.ack[1] == UINT32_MAX || sample.core[0] == UINT32_MAX ||
+        sample.core[1] == UINT32_MAX || sample.residency == UINT32_MAX || sample.pte != backing.pte[0])
+        return false;
+    peer_graphics.cold[peer_graphics.cold_samples++] = sample;
+    return true;
+}
+
 static bool peer_graphics_prepare(struct edp_adapter *a)
 {
     struct edp_live_census *live = &peer_graphics.live;
@@ -568,7 +621,8 @@ static bool peer_graphics_run(struct edp_adapter *a, uint64_t deadline)
 {
     struct edp_live_census *live = &peer_graphics.live;
     if (!edp_span_drain_run(a, live, &peer_graphics.loan, &peer_graphics.requester,
-                           peer_active_root_held, deadline - PEER_SCANOUT_RESTORE_US))
+                           peer_active_root_held, peer_trial.cold_observation ? peer_cold_observe : NULL,
+                           deadline - PEER_SCANOUT_RESTORE_US))
         return false;
     return peer_active_root_held() && edp_span_reread(a, live, &peer_graphics.verified) &&
         peer_graphics.verified == EDP_SCANOUT_PAGES && peer_active_root_held();
@@ -644,6 +698,7 @@ static bool peer_scanout_prepare(struct edp_adapter *a)
     a->platform = true;
     peer_trial.scanout.command = pci_read_config32(a->backing.common.gpu, 4);
     return edp_live_geometry(a, &geometry) && edp_map_all(a) &&
+        (!peer_trial.cold_observation || peer_cold_prepare(a)) &&
         peer_scanout_front(a);
 }
 
@@ -727,7 +782,8 @@ int intel_peer_dma_probe_boot(enum intel_peer_dma_boot_mode mode)
     peer_trial.stage = PEER_START;
     const bool preflight = mode == INTEL_PEER_BOOT_PREFLIGHT;
     peer_trial.preflight = preflight;
-    peer_trial.graphics_drain = mode == INTEL_PEER_BOOT_GRAPHICS_DRAIN;
+    peer_trial.cold_observation = mode == INTEL_PEER_BOOT_RC6;
+    peer_trial.graphics_drain = mode == INTEL_PEER_BOOT_GRAPHICS_DRAIN || peer_trial.cold_observation;
     peer_trial.full_scanout = mode == INTEL_PEER_BOOT_SCANOUT || peer_trial.graphics_drain;
     peer_trial.identity_live = mode == INTEL_PEER_BOOT_IDENTITY || peer_trial.full_scanout;
     *a = (struct edp_adapter){.read_only = true};
@@ -784,6 +840,15 @@ int intel_peer_dma_probe_boot(enum intel_peer_dma_boot_mode mode)
         console_printf("intel-peer-graphics-scope: v=1 admitted=%u verified=%u guard=%u returned=%u\n",
             (uint64_t)peer_graphics.admitted, (uint64_t)peer_graphics.verified,
             (uint64_t)peer_graphics.live.guard_stage, (uint64_t)peer_graphics.returned);
+    }
+    if (peer_trial.cold_observation) {
+        for (unsigned i = 0; i < peer_graphics.cold_samples; ++i) {
+            const struct peer_cold_sample *s = &peer_graphics.cold[i];
+            console_printf("intel-peer-rc6: v=1 phase=%u begin=%u end=%u core0=%x core1=%x residency=%x request0=%x ack0=%x request1=%x ack1=%x pte=%x\n",
+                (uint64_t)i, s->begin, s->end, (uint64_t)s->core[0], (uint64_t)s->core[1],
+                (uint64_t)s->residency, (uint64_t)s->request[0], (uint64_t)s->ack[0],
+                (uint64_t)s->request[1], (uint64_t)s->ack[1], s->pte);
+        }
     }
     console_printf("intel-peer-table: v=1 step=%u page=%x released=%u\n", (uint64_t)peer_trial.table_step,
         peer_trial.table, (uint64_t)peer_trial.table_released);

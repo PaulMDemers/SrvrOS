@@ -37,6 +37,16 @@ def scanout_checkpoint(mode, end):
     return command, records, sweep
 
 
+def graphics_checkpoint(mode):
+    command, records, sweep = scanout_checkpoint(mode, 68000)
+    scope = 'intel-peer-graphics-scope: v=1 admitted=1536 verified=1536 guard=3 returned=1\n'
+    drain = ('intel-peer-graphics-drain: v=1 stop=0 begin=47500 end=65000 open=0x00900007 held=0x00900003 '
+             'restored=0x00900007 pci_writes=2 frame0=41 frame1=42 vtd_begin=48000 vtd_end=49000 '
+             'initial=0x0200000000000000 final=0x1203000000000000 polls=1 reads=50 guards=53 '
+             'attempts=1 writes=1 uncertain=0 reason=0 complete=1 retired=1 retained=0\n')
+    return command, records + sweep, scope, drain
+
+
 class PeerBootTest(unittest.TestCase):
     def test_complete_only_with_exact_state_and_no_ggtt_store(self):
         terminal = 'laptop-capture: completed=yes\n'
@@ -202,13 +212,8 @@ class PeerBootTest(unittest.TestCase):
         self.assertFalse(result(partial, scanout=True)['diagnostic_complete'])
 
     def test_joined_drain_requires_one_graphics_request_and_both_verified_returns(self):
-        command, records, sweep = scanout_checkpoint('peer-gfx-drain', 68000)
-        scope = 'intel-peer-graphics-scope: v=1 admitted=1536 verified=1536 guard=3 returned=1\n'
-        drain = ('intel-peer-graphics-drain: v=1 stop=0 begin=47500 end=65000 open=0x00900007 held=0x00900003 '
-                 'restored=0x00900007 pci_writes=2 frame0=41 frame1=42 vtd_begin=48000 vtd_end=49000 '
-                 'initial=0x0200000000000000 final=0x1203000000000000 polls=1 reads=50 guards=53 '
-                 'attempts=1 writes=1 uncertain=0 reason=0 complete=1 retired=1 retained=0\n')
-        pre = records + sweep + scope + drain
+        command, records, scope, drain = graphics_checkpoint('peer-gfx-drain')
+        pre = records + scope + drain
         terminal = pre + 'laptop-capture: completed=yes\n'
         self.assertTrue(checkpoint(pre, terminal, native=True, graphics=True))
         self.assertTrue(result(terminal, graphics=True)['peer_boot']['graphics_drain']['remapper_drained'])
@@ -223,6 +228,33 @@ class PeerBootTest(unittest.TestCase):
                 result(terminal.replace(old, new), graphics=True)
         with self.assertRaises(ValueError):
             checkpoint(pre, terminal.replace('frame1=42', 'frame1=43'), native=True, graphics=True)
+
+    def test_cold_and_awake_samples_are_bound_to_the_drain_and_upper_pte(self):
+        command, records, scope, drain = graphics_checkpoint('peer-rc6')
+        samples = ''.join(
+            f'intel-peer-rc6: v=1 phase={phase} begin={begin} end={begin + 10} '
+            f'core0=0x10800303 core1=0x10800303 residency={ticks:#x} '
+            'request0=0x10000 ack0=0x0 request1=0x10000 ack1=0x0 pte=0x8c001001\n'
+            for phase, (begin, ticks) in enumerate(((47700, 100), (49100, 1100), (64000, 11100)))
+        )
+        pre = records + scope + drain + samples
+        terminal = pre + 'laptop-capture: completed=yes\n'
+        self.assertTrue(checkpoint(pre, terminal, native=True, rc6=True))
+        cold = result(terminal, rc6=True)['peer_boot']['rc6_observation']
+        self.assertTrue(cold['all_samples_rc6'])
+        self.assertEqual(cold['residency_ticks_delta'], 11000)
+        for word, changed in (('core1=0x10800303', 'core1=0x10800300'), ('ack1=0x0', 'ack1=0x1')):
+            awake = result(terminal.replace(word, changed, 1), rc6=True)['peer_boot']['rc6_observation']
+            self.assertFalse(awake['all_samples_rc6'])
+        for word, changed in ((samples, ''), ('phase=2', 'phase=1'), ('end=47710', 'end=48001'),
+                              ('begin=49100', 'begin=48999'), ('end=64010', 'end=65001'),
+                              ('pte=0x8c001001', 'pte=0x8c002001')):
+            with self.subTest(field=word), self.assertRaises(ValueError):
+                result(terminal.replace(word, changed, 1), rc6=True)
+        with self.assertRaises(ValueError):
+            recipe(command, graphics=True)
+        with self.assertRaises(ValueError):
+            checkpoint(pre, terminal.replace('core1=0x10800303', 'core1=0x10800300', 1), native=True, rc6=True)
 
 
 if __name__ == '__main__':
