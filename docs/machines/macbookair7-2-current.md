@@ -595,6 +595,27 @@ including its caller, register offset, clock and available sample. Save
 that receipt to USB, preserve the existing 10 ms window and retention
 rules, and keep the original framebuffer pinned with zero GGTT writes.
 
+Physical release `d28e635149c76bc0` at `8a63b929f` saved
+`session-00066195c0aed3d4-00`. The first cold sample read core status
+`0x10800303` with the original Pipe A PTE `0x8c001001`. After the
+single remapper drain request, the adapter rejected the first status
+read at offset `0x1c` because the core status had changed to
+`0x40800300`, outside RC6. The refusal was 312 µs after drain admission
+and about 3.25 ms into the 10 ms park window. The earlier checks on
+that read passed, including the original pipe, inhibited GPU bus
+mastering, unchanged boot-CPU SMI count and clear forcewake.
+No completion register value was captured. The diagnostic retained
+its mappings and recorded zero GGTT writes. All four USB files
+verified after offline exFAT checks. The one-shot cleared and Ubuntu
+was subsequently verified at 1%.
+
+Treat pre-issue RC6 residency and remapper completion as separate
+observations. Any follow-up that polls while the core is awake needs
+its own maintained requester exclusion, existing alias and panel pin
+checks, a fresh remapper acknowledgement, and verified restoration.
+GPU cache and reader completion remain separate requirements before a
+GGTT write.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep

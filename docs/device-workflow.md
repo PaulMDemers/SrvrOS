@@ -314,6 +314,13 @@ observed. A safe return with open clients is a completed diagnostic and
 a failed drain test. The profile writes the existing park controls and
 restores them. It performs zero GGTT entry writes.
 
+The Air's RC6 remapper profile saves `intel-park-dma` in both
+`exit.log` and `park-timing.log`. Version 2 records the first adapter
+refusal with the check, operation, register offset, timestamp and
+available observed value. The staged release binds that receipt
+version, and the collector still supports historical version 1 runs.
+An attempted request or a refusal supplies no drain acknowledgement.
+
 The Pipe A writer receipt in `exit.log` qualifies the CPU register mapping
 under the same guard as the five engine ports. The diagnostic makes the
 sole supervisor UC alias writable, pins it across PCI bus-master reopening,
