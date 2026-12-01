@@ -269,6 +269,18 @@ based on `fbc3b4cab`, with main `44b416386`, Air6,1 `dfdfd2da4` and
 Pro11,2 `e5e8158b2` reviewed, records the exact xHCI admission boundary.
 It keeps the PCI, MMIO, cache and controller gates unchanged.
 
+Release `13b312f207d13779` at `88351948f` confirmed xHCI PCI command
+`0x0006`, the `0xc1600000` BAR and effective UC for its first page. The
+controller advertises its extended capabilities at BAR offset `0x8000`,
+outside the first page. The run refused before reading those capabilities
+and before any PCI, VT-d or GGTT writes. Ubuntu returned at 1% and all
+three files in `session-0006618aca88911e-00` verified offline. Starting
+from `88351948f`, with main `44b416386`, Air6,1 `dfdfd2da4` and Pro11,2
+`e5e8158b2` reviewed, map the observed capability page read-only in a
+separate lifetime, then remap the first page for the final halted-state
+check. Preserve the original display pin and the BIOS-ownership refusal.
+[xHCI specification, section 7](https://www.intel.com/content/dam/www/public/us/en/documents/technical-specifications/extensible-host-controler-interface-usb-xhci.pdf#page=517)
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep

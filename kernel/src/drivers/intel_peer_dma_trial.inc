@@ -6,6 +6,7 @@
 #define PEER_DMA_VA (EDP_VA + 0x180000)
 #define PEER_VTD 0xfed91000ull
 #define PEER_XHCI 0xc1600000ull
+#define PEER_XHCI_EXT_PAGE 0x8000u
 #define PEER_DEADLINE_US 100000u
 
 enum peer_trial_stage {
@@ -104,7 +105,7 @@ static bool peer_xhci_idle(const struct x86_cache_snapshot *cache)
     peer_trial.xhci_bar_lo = pci_read_config32(usb, 0x10);
     peer_trial.xhci_bar_hi = pci_read_config32(usb, 0x14);
     peer_trial.xhci_pci_command = pci_read_config16(usb, 4);
-    if ((peer_trial.xhci_bar_lo & ~15u) != PEER_XHCI || peer_trial.xhci_bar_hi ||
+    if (peer_trial.xhci_bar_lo != (PEER_XHCI | 4u) || peer_trial.xhci_bar_hi ||
         !(peer_trial.xhci_pci_command & 2)) return false;
     peer_trial.xhci_step = PEER_XHCI_ALIAS;
     if (!peer_map(PEER_XHCI, false, cache)) return false;
@@ -118,10 +119,15 @@ static bool peer_xhci_idle(const struct x86_cache_snapshot *cache)
         hcc == UINT32_MAX || operational < 0x20 || (operational & 3)) return false;
     peer_trial.xhci_step = PEER_XHCI_LEGACY;
     unsigned offset = (hcc >> 16) * 4;
+    peer_trial.xhci_ext = offset;
+    /* This controller's exact capability page is separate from the base
+     * registers. Keep one bounded, read-only alias at a time. */
+    if (offset != PEER_XHCI_EXT_PAGE || !peer_display_held() || !peer_retire_alias() ||
+        !peer_map(PEER_XHCI + PEER_XHCI_EXT_PAGE, false, cache)) return false;
     for (unsigned cap_index = 0; offset; ++cap_index) {
         peer_trial.xhci_ext = offset;
-        if (cap_index == 32 || offset < 0x20 || offset > 4092) return false;
-        const uint32_t extended = peer_word(offset);
+        if (cap_index == 32 || offset < PEER_XHCI_EXT_PAGE || offset - PEER_XHCI_EXT_PAGE > 4092) return false;
+        const uint32_t extended = peer_word(offset - PEER_XHCI_EXT_PAGE);
         if (extended == UINT32_MAX) return false;
         if ((extended & 255u) == 1) {
             peer_trial.xhci_legacy = extended;
@@ -130,6 +136,8 @@ static bool peer_xhci_idle(const struct x86_cache_snapshot *cache)
         const unsigned next = (extended >> 8) & 255u;
         offset = next ? offset + 4 * next : 0;
     }
+    if (!peer_trial.xhci_legacy || !peer_display_held() || !peer_retire_alias() ||
+        !peer_map(PEER_XHCI, false, cache)) return false;
     peer_trial.xhci_step = PEER_XHCI_HALTED;
     peer_trial.xhci_cmd = peer_word(operational);
     peer_trial.xhci_status = peer_word(operational + 4);
