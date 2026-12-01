@@ -15,6 +15,9 @@ SPAN_HANDOFF_PROFILE = "intel-edp-span-handoff-v1"
 SPAN_DRAIN_PROFILE = "intel-edp-span-drain-v1"
 PREFIX = "ram-usb-v1-intel-edp-baseline-"
 SUMMARY = "intel-edp-baseline"
+GRAPHICS_DRAIN_SCHEMA = ("v stop begin end open held restored pci_writes frame0 frame1 vtd_begin vtd_end "
+                         "initial final polls reads guards attempts writes uncertain reason complete retired retained")
+GRAPHICS_DRAIN_HEX = ("open", "held", "restored", "initial", "final")
 SCHEMAS = {
     SUMMARY: "v complete same changed retained pte_writes reset",
     "intel-edp-window": "v sample status reason events writes restored retained hash port buf tp pll cdclk",
@@ -51,8 +54,7 @@ SCHEMAS = {
                               "gpu_writes candidate_writes authority"),
     "intel-edp-span-requester": ("v phase begin end asls swsci unit dmar reserved_base reserved_end "
                                 "version cap ecap root gsts reads"),
-    "intel-edp-span-drain": ("v stop begin end open held restored pci_writes frame0 frame1 vtd_begin vtd_end "
-                            "initial final polls reads guards attempts writes uncertain reason complete retired retained"),
+    "intel-edp-span-drain": GRAPHICS_DRAIN_SCHEMA,
     "intel-edp-reader-sample": "v n begin end fences blockers vga fbc fbc_status ddi psr psr_status trans",
     "intel-edp-reader-pipe": "v n pipe primary cursor sprite left live_left",
     "intel-edp-reopen": "v seq check at ok read got want",
@@ -684,16 +686,12 @@ def pps_result(rows, *, native, display, panel_off):
     return s
 
 
-def span_drain_result(d, s, requesters):
-    if s["stop"] not in (0, 12, 15, 16):
-        if any(value for key, value in d.items() if key != "v"):
-            raise ValueError("Unexpected eDP span drain activity")
-        return dict(raw=d, pci_hold_completed=False, remapper_drained=False)
-    if (len(requesters) != 2 or d["stop"] > 6 or bool(d["stop"]) != (s["stop"] == 15) or
+def graphics_drain_result(d, *, earliest, retained):
+    if (d["stop"] > 6 or
             d["pci_writes"] > 2 or not 0 <= d["writes"] <= d["attempts"] <= 1 or d["polls"] > 256 or
             any(d[key] > 1 for key in ("complete", "retired", "retained", "uncertain")) or
             any(d[key] >= 1 << 32 for key in ("open", "held", "restored", "frame0", "frame1")) or
-            d["retained"] > s["retained"] or d["retained"] and d["retired"] or
+            d["retained"] > retained or d["retained"] and d["retired"] or
             d["pci_writes"] == 1 and not d["retained"] or
             d["pci_writes"] < 2 and d["restored"] or d["pci_writes"] < 1 and d["held"] or
             d["attempts"] and not d["pci_writes"] or
@@ -701,18 +699,31 @@ def span_drain_result(d, s, requesters):
             d["complete"] and (d["reason"] or d["uncertain"] or d["writes"] != 1)):
         raise ValueError("Invalid eDP span drain coverage")
     drained = bool(d["complete"])
-    if drained and (not requesters[1]["end"] <= d["begin"] <= d["vtd_begin"] < d["vtd_end"] <= d["end"] or
+    if drained and (not earliest <= d["begin"] <= d["vtd_begin"] < d["vtd_end"] <= d["end"] or
                     d["initial"] not in (0x0200000000000000, 0x1203000000000000) or
                     d["final"] != 0x1203000000000000 or not d["polls"] or
                     d["reads"] != 43 + 7 * d["polls"] or d["guards"] != 45 + 8 * d["polls"]):
         raise ValueError("Invalid graphics remapper completion")
     held = not d["stop"]
     if held and (not drained or not d["retired"] or d["retained"] or d["pci_writes"] != 2 or
-                 d["open"] != s["command"] or d["held"] != (d["open"] & ~4) or d["restored"] != d["open"] or
+                 d["open"] & 0xffff != 7 or d["held"] != (d["open"] & ~4) or d["restored"] != d["open"] or
                  not 0 < (d["frame1"] - d["frame0"]) & 0xffffffff <= 6 or
-                 not 0 < d["end"] - d["begin"] < 100000 or (not s["stop"] and d["end"] >= s["end"])):
+                 not 0 < d["end"] - d["begin"] < 100000):
         raise ValueError("Incomplete PCI hold or display progress")
     return dict(raw=d, pci_hold_completed=held, remapper_drained=drained)
+
+
+def span_drain_result(d, s, requesters):
+    if s["stop"] not in (0, 12, 15, 16):
+        if any(value for key, value in d.items() if key != "v"):
+            raise ValueError("Unexpected eDP span drain activity")
+        return dict(raw=d, pci_hold_completed=False, remapper_drained=False)
+    if len(requesters) != 2 or bool(d["stop"]) != (s["stop"] == 15):
+        raise ValueError("Invalid eDP span drain coverage")
+    drain = graphics_drain_result(d, earliest=requesters[1]["end"], retained=s["retained"])
+    if drain["pci_hold_completed"] and (d["open"] != s["command"] or (not s["stop"] and d["end"] >= s["end"])):
+        raise ValueError("Invalid original PCI command or span drain timing")
+    return drain
 
 
 def span_handoff_result(text, rows, *, native, drain=False):

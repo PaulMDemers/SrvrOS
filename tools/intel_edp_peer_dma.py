@@ -1,6 +1,7 @@
 """Exact receipt for the Air's pre-driver peer remapping trial."""
 import re
 
+from intel_edp_baseline import GRAPHICS_DRAIN_HEX, GRAPHICS_DRAIN_SCHEMA, graphics_drain_result
 from intel_gt_bootstrap import fields
 
 
@@ -8,6 +9,7 @@ PROFILE = 'intel-edp-peer-dma-v1'
 PREFLIGHT_PROFILE = 'intel-edp-peer-preflight-v1'
 IDENTITY_PROFILE = 'intel-edp-peer-identity-v1'
 SCANOUT_PROFILE = 'intel-edp-peer-scanout-v1'
+GRAPHICS_DRAIN_PROFILE = 'intel-edp-peer-gfx-drain-v1'
 VERSION = 1
 ROW = 'intel-peer-boot:'
 XHCI_ROW = 'intel-peer-xhci:'
@@ -17,6 +19,8 @@ PCI_ROW = 'intel-peer-pci:'
 IDENTITY_ROW = 'intel-peer-identity:'
 SWITCH_ROW = 'intel-peer-switch:'
 SCANOUT_ROW = 'intel-peer-scanout:'
+GRAPHICS_DRAIN_ROW = 'intel-peer-graphics-drain:'
+GRAPHICS_SCOPE_ROW = 'intel-peer-graphics-scope:'
 IDENTITY_PREFLIGHT = 12
 IDENTITY_COMPLETE = 13
 IDENTITY_ARENA_BYTES = 16 * 4096
@@ -30,8 +34,8 @@ XHCI_HEX = ('id', 'bar_lo', 'bar_hi', 'pci_command', 'cap', 'hcs', 'hcc', 'ext')
 XHCI_KEYS = ('v', 'step', *XHCI_HEX, 'mtrr', 'pat', 'effective')
 
 
-def recipe(command, *, preflight=False, identity_live=False, scanout=False):
-    mode = ('peer-scanout' if scanout else 'peer-identity' if identity_live
+def recipe(command, *, preflight=False, identity_live=False, scanout=False, graphics=False):
+    mode = ('peer-gfx-drain' if graphics else 'peer-scanout' if scanout else 'peer-identity' if identity_live
             else 'peer-preflight' if preflight else 'peer-dma')
     match = re.fullmatch(
         r'srvros.storage=ram srvros.workspace-volume=([0-9a-f]{8}) '
@@ -43,7 +47,8 @@ def recipe(command, *, preflight=False, identity_live=False, scanout=False):
     return dict(volume=match[1], release=match[2])
 
 
-def result(text, *, native=True, preflight=False, identity_live=False, scanout=False):
+def result(text, *, native=True, preflight=False, identity_live=False, scanout=False, graphics=False):
+    scanout |= graphics
     identity_live |= scanout
     lines = text.splitlines()
     rows = [line for line in lines if line.startswith(ROW + ' v=')]
@@ -218,6 +223,31 @@ def result(text, *, native=True, preflight=False, identity_live=False, scanout=F
                 or (complete and (not sweep['complete'] or ended >= report['end']))):
             raise ValueError('Invalid scanout coverage under active peer translation')
         report['scanout'] = sweep
+    graphics_rows = [line for line in lines if line.startswith(GRAPHICS_DRAIN_ROW)]
+    scope_rows = [line for line in lines if line.startswith(GRAPHICS_SCOPE_ROW)]
+    if len(graphics_rows) != int(graphics) or len(scope_rows) != int(graphics):
+        raise ValueError('Unexpected or missing joined graphics remapper receipts')
+    if graphics:
+        scope = fields(scope_rows[0], GRAPHICS_SCOPE_ROW, ('v', 'admitted', 'verified', 'guard', 'returned'))
+        drain = fields(graphics_rows[0], GRAPHICS_DRAIN_ROW, GRAPHICS_DRAIN_SCHEMA.split(), GRAPHICS_DRAIN_HEX)
+        started = any(drain[k] for k in drain if k != 'v')
+        if (scope['guard'] > 3 or scope['returned'] > 1
+                or scope['admitted'] > 1536 or scope['verified'] > scope['admitted']
+                or (not native and any(scope[k] for k in scope if k != 'v'))
+                or (scope['admitted'] and not scope['guard'])
+                or (scope['returned'] and not report['released'])
+                or (scope['verified'] and not started)
+                or (started and (not sweep['complete'] or scope['admitted'] != 1536))
+                or (drain['begin'] and not sweep['end'] <= drain['begin'] <= drain['end'])
+                or (report['end'] and drain['end'] >= report['end'])):
+            raise ValueError('Invalid graphics drain outside the active peer lifetime')
+        proof = (graphics_drain_result(drain, earliest=sweep['end'], retained=retained) if started else
+                 dict(raw=drain, pci_hold_completed=False, remapper_drained=False))
+        if complete and (not proof['pci_hold_completed'] or scope['verified'] != 1536
+                         or scope['guard'] != 3 or not scope['returned']):
+            raise ValueError('Incomplete graphics drain or scope return')
+        report['graphics_drain'] = proof
+        report['graphics_scope'] = scope
     marker = 'laptop-capture: completed=' + ('yes' if complete else 'NO')
     if [line for line in lines if line.startswith('laptop-capture: completed=')] != [marker]:
         raise ValueError('Peer control and capture completion differ')
@@ -225,15 +255,16 @@ def result(text, *, native=True, preflight=False, identity_live=False, scanout=F
                 retained=retained, peer_boot=report)
 
 
-def checkpoint(pre, terminal, native=False, *, preflight=False, identity_live=False, scanout=False):
+def checkpoint(pre, terminal, native=False, *, preflight=False, identity_live=False, scanout=False, graphics=False):
     checkpoint_prefixes = ('laptop-capture: boot options=', 'intel-display-', 'intel-backing-',
                            'intel-cache-', ROW + ' v=', XHCI_ROW, INVENTORY_ROW, TABLE_ROW, PCI_ROW, IDENTITY_ROW,
-                           SWITCH_ROW, SCANOUT_ROW)
+                           SWITCH_ROW, SCANOUT_ROW, GRAPHICS_DRAIN_ROW, GRAPHICS_SCOPE_ROW)
     before = [line for line in pre.splitlines() if line.startswith(checkpoint_prefixes)]
     after = [line for line in terminal.splitlines() if line.startswith(checkpoint_prefixes)]
     commands = [line.split('=', 1)[1] for line in before if line.startswith(checkpoint_prefixes[0])]
     if before != after or len(commands) != 1 or not any(line.startswith(ROW + ' v=') for line in before):
         raise ValueError('Pre-driver peer DMA checkpoint changed')
-    recipe(commands[0], preflight=preflight, identity_live=identity_live, scanout=scanout)
-    result(terminal, native=native, preflight=preflight, identity_live=identity_live, scanout=scanout)
+    mode = dict(preflight=preflight, identity_live=identity_live, scanout=scanout, graphics=graphics)
+    recipe(commands[0], **mode)
+    result(terminal, native=native, **mode)
     return True

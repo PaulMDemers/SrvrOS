@@ -6963,7 +6963,7 @@ build/intel-edp-peer-dma/probe.o: kernel/src/drivers/intel_display_probe.c $(wil
 build/intel-edp-peer-dma/%.o: kernel/diagnostics/%.c $(KERNEL_HEADERS) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -Wframe-larger-than=2048 -c $< -o $@
-build/intel-edp-peer-dma/srvros.elf: build/intel-edp-peer-dma/boot.o build/intel-edp-peer-dma/probe.o build/intel-edp-peer-dma/intel_peer_dma_control.o build/intel-edp-peer-dma/intel_peer_dma_tables.o build/intel-edp-peer-dma/intel_peer_pci_hold.o build/intel-edp-baseline/core.o build/intel-edp-baseline/platform.o build/intel-edp-baseline/recovery.o build/intel-edp-baseline/source.o build/intel-edp-baseline/pci-hold.o build/intel-joint/page.o $(INTEL_EDP_BASELINE_BASE) kernel/linker.ld
+build/intel-edp-peer-dma/srvros.elf: build/intel-edp-peer-dma/boot.o build/intel-edp-peer-dma/probe.o build/intel-edp-peer-dma/intel_peer_dma_control.o build/intel-edp-peer-dma/intel_peer_dma_tables.o build/intel-edp-peer-dma/intel_peer_pci_hold.o build/intel-edp-peer-dma/intel_vtd_drain.o build/intel-edp-baseline/core.o build/intel-edp-baseline/platform.o build/intel-edp-baseline/recovery.o build/intel-edp-baseline/source.o build/intel-edp-baseline/pci-hold.o build/intel-joint/page.o $(INTEL_EDP_BASELINE_BASE) kernel/linker.ld
 	$(LD) $(LDFLAGS) $(filter-out kernel/linker.ld,$^) -o $@
 build/tests/intel-bdw-edp-baseline$(HOST_EXE): tools/test_intel_bdw_edp_baseline.c $(INTEL_EDP_BASELINE_SOURCE) $(INTEL_EDP_PLATFORM_SOURCE) $(KERNEL_HEADERS)
 	@mkdir -p $(dir $@)

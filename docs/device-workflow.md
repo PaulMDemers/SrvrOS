@@ -63,6 +63,15 @@ reboot. This checkpoint covers direct peer translation and observation
 of the lower aperture for the same backing. A writable range still
 requires independent on-chip GPU completion and requester exclusion.
 
+The opt-in `intel-edp-peer-gfx-drain-v1` profile adds a separate
+graphics-unit drain after that census, with the peer root still active.
+It temporarily inhibits IGD bus mastering while leaving memory decode
+and Pipe A live. It verifies a new primary frame and restores IGD's PCI
+Command before retiring the peer root. The USB receipt separates the two
+remappers and records the verified return of the guarded firmware span.
+The graphics-unit drain covers earlier untranslated memory requests
+already processed by that unit. GGTT and pixel writes stay disabled.
+
 The Air7,2 `intel-firmware-import-v1` profile selects `--intel-firmware-import`.
 It imports both classified firmware buffers as a permanent GPU-address reservation
 and borrows slot 8704 under the existing CPU and display guard. The receipt

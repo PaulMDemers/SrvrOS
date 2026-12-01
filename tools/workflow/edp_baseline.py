@@ -2,7 +2,7 @@
 import sys
 
 
-def jobs(dependencies, *, guarded=False, drain=False, alias_flip=False, peer_dma=False):
+def jobs(dependencies, *, guarded=False, drain=False, alias_flip=False, peer_dma=False, peer_graphics=False):
     image = ("build/intel-edp-peer-dma/srvros.elf" if peer_dma else
              "build/intel-edp-alias-flip/srvros.elf" if alias_flip else
              "build/intel-edp-span-drain/srvros.elf" if drain else "build/intel-edp-baseline/srvros.elf")
@@ -24,7 +24,7 @@ def jobs(dependencies, *, guarded=False, drain=False, alias_flip=False, peer_dma
     guard_checks = [dict(name="edp-aperture-guard", argv=["make", "test-vmm-reserved-guard"],
                          inputs=dependencies, outputs=[], cache=False, timeout=180)] if guarded else []
     drain_checks = [dict(name="edp-remapper-drain", argv=["make", "test-intel-vtd-drain", "test-boot-edp-span-drain"],
-                         inputs=dependencies, outputs=[], cache=False, timeout=180)] if drain else []
+                         inputs=dependencies, outputs=[], cache=False, timeout=180)] if drain or peer_graphics else []
     flip_checks = [dict(name="edp-alias-flip", argv=["make", "test-intel-bdw-primary-flip", "test-boot-edp-alias-flip"],
                         inputs=dependencies, outputs=[], cache=False, timeout=240),
                    dict(name="edp-alias-receipt", argv=[sys.executable, "-m", "unittest", "-v", "test_intel_edp_alias_flip"],

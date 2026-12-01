@@ -19,6 +19,24 @@ def xhci_receipt(**changes):
     return XHCI_ROW + ' ' + ' '.join(f'{k}={hex(v) if k in XHCI_HEX else v}' for k, v in values.items())
 
 
+def scanout_checkpoint(mode, end):
+    config = limine_config('a' * 16, EDP_CONFIGS[-1] + mode + '-laptop-probe-37d8c5d0-auto-return')
+    command = next(line.split('cmdline:', 1)[1].strip() for line in config.splitlines() if 'cmdline:' in line)
+    records = '\n'.join((
+        'intel-peer-inventory: v=1 stable=1 bus_masters=0x03ffbffc',
+        'intel-peer-table: v=1 step=0 page=0x0 released=0',
+        'intel-peer-identity: v=1 step=5 arena=0x401000 private=0x411000 pages=9 digest=0x1234 released=1',
+        'intel-peer-switch: v=1 step=5 inventory=3 active_status=0xc1000000 active_root=0x401000 '
+        'irta_before=0x123000 irta_active=0x123000 irta_after=0x123000',
+        xhci_receipt(step=7, id=0x9cb18086, bar_lo=0xc1600004, pci_command=6),
+        receipt(stage=13, pci_state=0, pci_writes=0, stopped=0, proof_checks=0, table=0, end=end),
+        'laptop-capture: boot options=' + command,
+    )) + '\n'
+    sweep = ('intel-peer-scanout: v=1 pages=1484 complete=1 begin=1300 end=46400 entries=65536 maps=128 '
+             'retired=128 hash=0xaaa frame0=4294967295 frame1=2 reserved=1\n')
+    return command, records, sweep
+
+
 class PeerBootTest(unittest.TestCase):
     def test_complete_only_with_exact_state_and_no_ggtt_store(self):
         terminal = 'laptop-capture: completed=yes\n'
@@ -162,20 +180,7 @@ class PeerBootTest(unittest.TestCase):
                 result(terminal.replace(original, bad), identity_live=True)
 
     def test_full_scanout_requires_the_complete_census_inside_the_active_window(self):
-        config = limine_config('a' * 16, EDP_CONFIGS[-1] + 'peer-scanout-laptop-probe-37d8c5d0-auto-return')
-        command = next(line.split('cmdline:', 1)[1].strip() for line in config.splitlines() if 'cmdline:' in line)
-        records = '\n'.join((
-            'intel-peer-inventory: v=1 stable=1 bus_masters=0x03ffbffc',
-            'intel-peer-table: v=1 step=0 page=0x0 released=0',
-            'intel-peer-identity: v=1 step=5 arena=0x401000 private=0x411000 pages=9 digest=0x1234 released=1',
-            'intel-peer-switch: v=1 step=5 inventory=3 active_status=0xc1000000 active_root=0x401000 '
-            'irta_before=0x123000 irta_active=0x123000 irta_after=0x123000',
-            xhci_receipt(step=7, id=0x9cb18086, bar_lo=0xc1600004, pci_command=6),
-            receipt(stage=13, pci_state=0, pci_writes=0, stopped=0, proof_checks=0, table=0, end=49000),
-            'laptop-capture: boot options=' + command,
-        )) + '\n'
-        sweep = ('intel-peer-scanout: v=1 pages=1484 complete=1 begin=1300 end=46400 entries=65536 maps=128 '
-                 'retired=128 hash=0xaaa frame0=4294967295 frame1=2 reserved=1\n')
+        command, records, sweep = scanout_checkpoint('peer-scanout', 49000)
         terminal = records + sweep + 'laptop-capture: completed=yes\n'
         self.assertTrue(checkpoint(records + sweep, terminal, native=True, scanout=True))
         self.assertEqual(result(terminal, scanout=True)['peer_boot']['scanout']['entries'], 65536)
@@ -195,6 +200,29 @@ class PeerBootTest(unittest.TestCase):
                    .replace('entries=65536', 'entries=65535')
                    .replace('completed=yes', 'completed=NO'))
         self.assertFalse(result(partial, scanout=True)['diagnostic_complete'])
+
+    def test_joined_drain_requires_one_graphics_request_and_both_verified_returns(self):
+        command, records, sweep = scanout_checkpoint('peer-gfx-drain', 68000)
+        scope = 'intel-peer-graphics-scope: v=1 admitted=1536 verified=1536 guard=3 returned=1\n'
+        drain = ('intel-peer-graphics-drain: v=1 stop=0 begin=47500 end=65000 open=0x00900007 held=0x00900003 '
+                 'restored=0x00900007 pci_writes=2 frame0=41 frame1=42 vtd_begin=48000 vtd_end=49000 '
+                 'initial=0x0200000000000000 final=0x1203000000000000 polls=1 reads=50 guards=53 '
+                 'attempts=1 writes=1 uncertain=0 reason=0 complete=1 retired=1 retained=0\n')
+        pre = records + sweep + scope + drain
+        terminal = pre + 'laptop-capture: completed=yes\n'
+        self.assertTrue(checkpoint(pre, terminal, native=True, graphics=True))
+        self.assertTrue(result(terminal, graphics=True)['peer_boot']['graphics_drain']['remapper_drained'])
+        with self.assertRaises(ValueError):
+            recipe(command, scanout=True)
+        for old, new in ((scope, ''), (drain, ''), ('admitted=1536', 'admitted=1535'),
+                         ('verified=1536', 'verified=1535'), ('guard=3', 'guard=2'),
+                         ('begin=47500', 'begin=46300'), ('end=65000', 'end=68100'),
+                         ('held=0x00900003', 'held=0x00900001'), ('restored=0x00900007', 'restored=0x00900003'),
+                         ('final=0x1203000000000000', 'final=0x9003000000000000'), ('guards=53', 'guards=52')):
+            with self.subTest(field=old), self.assertRaises(ValueError):
+                result(terminal.replace(old, new), graphics=True)
+        with self.assertRaises(ValueError):
+            checkpoint(pre, terminal.replace('frame1=42', 'frame1=43'), native=True, graphics=True)
 
 
 if __name__ == '__main__':
