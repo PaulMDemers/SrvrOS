@@ -673,6 +673,28 @@ pin and restoration rules. The packet can expose an acknowledgement
 missed by the later samples. It cannot supply the maintained hold.
 The native profile performs no GGTT entry writes.
 
+Physical release `b7438d9c103f7237` at `84157fbf9` saved
+`session-000661971060af70-00`. The guarded graphics-remapper drain
+completed in 594 µs with one request and a fresh acknowledgement. The
+second RC6 sample began 3 µs after the drain returned. Both original
+framebuffer PTE samples matched `0x8c001001`, and Pipe A kept scanning
+the inherited physical backing at `0x8c001000`. The 13-word powered
+packet took 50 µs and began 34 µs after verified forcewake and RC0,
+246 µs after the drain returned. GAM read `0xff/0x7f`, WiDi read
+`0x1f` at both reads, and all five engine ACK bits and the L3 ACK bit
+were clear. Later polls also recorded zero fresh engine or L3
+acknowledgements and no powered requester block.
+
+The park restored the original policy and returned 10.227 ms after the
+window origin, including restoration. The full-GT diagnostic finished
+with zero GGTT entry writes. All four USB files matched their saved
+hashes, offline integrity and unmount passed, the one-shot cleared, and
+Ubuntu recovered at 1%. The run is closed as a wider-policy diagnostic.
+The memory-side drain is repeatable. The first powered packet supplies
+no exclusion or completion proof for a writable scanout grant. The
+next native checkpoint needs an ownership mechanism that remains in
+force through a fresh completion check and rollback.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep
