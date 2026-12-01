@@ -67,11 +67,13 @@ from intel_edp_baseline import SPAN_HANDOFF_PROFILE as EDP_SPAN_HANDOFF
 from intel_edp_baseline import SPAN_DRAIN_PROFILE as EDP_SPAN_DRAIN
 from intel_edp_alias_flip import CURRENT_VERSION as ALIAS_FLIP_VERSION, PROFILE as EDP_ALIAS_FLIP
 from intel_edp_peer_dma import VERSION as PEER_DMA_BOOT_VERSION, PROFILE as EDP_PEER_DMA
+from intel_edp_peer_dma import PREFLIGHT_PROFILE as EDP_PEER_PREFLIGHT
 
 EDP_SPAN_PROFILES = (EDP_SPAN_HANDOFF, EDP_SPAN_DRAIN)
+EDP_PEER_PROFILES = (EDP_PEER_DMA, EDP_PEER_PREFLIGHT)
 
 EDP_PROFILES = (EDP_BASELINE, EDP_CYCLE, EDP_FLR, EDP_DARK_WELL, EDP_PCI_HOLD, EDP_DARK_PWM, EDP_DARK_PPS,
-                EDP_ALIAS_FLIP, EDP_PEER_DMA, *EDP_SPAN_PROFILES)
+                EDP_ALIAS_FLIP, *EDP_PEER_PROFILES, *EDP_SPAN_PROFILES)
 
 from workflow.prepare_gam import PROFILE as PREPARE_GAM
 
@@ -82,12 +84,14 @@ PROFILES[EDP_SPAN_HANDOFF] = '--intel-edp-span-handoff'
 PROFILES[EDP_SPAN_DRAIN] = '--intel-edp-span-handoff=drain'
 PROFILES[EDP_ALIAS_FLIP] = '--intel-edp-span-handoff=flip'
 PROFILES[EDP_PEER_DMA] = '--intel-edp-span-handoff=peer-dma'
+PROFILES[EDP_PEER_PREFLIGHT] = '--intel-edp-span-handoff=peer-preflight'
 
 
 def trial_parsers(name):
-    if name == EDP_PEER_DMA:
+    if name in EDP_PEER_PROFILES:
+        from functools import partial
         from intel_edp_peer_dma import recipe, result, checkpoint
-        return recipe, result, checkpoint
+        return tuple(partial(parser, preflight=name == EDP_PEER_PREFLIGHT) for parser in (recipe, result, checkpoint))
     if name == EDP_ALIAS_FLIP:
         from intel_edp_alias_flip import recipe, result, checkpoint
         return recipe, result, checkpoint
@@ -161,7 +165,7 @@ def profile(repo, name='intel-source-audit-v35'):
     if name in EDP_PROFILES:
         from workflow.edp_baseline import jobs
         return jobs(dependencies, guarded=name in (EDP_BASELINE, EDP_ALIAS_FLIP, *EDP_SPAN_PROFILES),
-                    drain=name == EDP_SPAN_DRAIN, alias_flip=name == EDP_ALIAS_FLIP, peer_dma=name == EDP_PEER_DMA)
+                    drain=name == EDP_SPAN_DRAIN, alias_flip=name == EDP_ALIAS_FLIP, peer_dma=name in EDP_PEER_PROFILES)
     if name in STOLEN_WIRES:
         from workflow.stolen_scanout import jobs
         return jobs(dependencies, aperture=(name in (SCANOUT_APERTURE,PRIVATE_RANGE,FIRMWARE_IMPORT,SUBMISSION_GUARD)))
@@ -410,7 +414,7 @@ class Runner:
             manifest['span_handoff_version'] = 3 if trial_profile == EDP_SPAN_DRAIN else 2
         if trial_profile == EDP_ALIAS_FLIP:
             manifest['alias_flip_version'] = ALIAS_FLIP_VERSION
-        if trial_profile == EDP_PEER_DMA:
+        if trial_profile in EDP_PEER_PROFILES:
             manifest['peer_dma_boot_version'] = PEER_DMA_BOOT_VERSION
         if trial_profile=='intel-gt-flush-v59':
             from workflow.gt_range import FLUSH_RECEIPTS
@@ -1037,6 +1041,7 @@ class Runner:
             result_status = {EDP_BASELINE: 'EDP_PHY_CRC_BASELINE_COMPLETE',
                              EDP_ALIAS_FLIP: 'EDP_ALIAS_FLIP_COMPLETE',
                              EDP_PEER_DMA: 'EDP_PEER_DMA_BOOT_COMPLETE',
+                             EDP_PEER_PREFLIGHT: 'EDP_PEER_DMA_PREFLIGHT_COMPLETE',
                              EDP_SPAN_HANDOFF: 'EDP_SPAN_SOFTWARE_LOAN_COMPLETE',
                              EDP_SPAN_DRAIN: 'EDP_SPAN_REMAPPER_DRAIN_COMPLETE',
                              EDP_CYCLE: 'EDP_DISPLAY_CYCLE_COMPLETE',

@@ -60,6 +60,24 @@ class PeerBootTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             result(xhci_receipt(**(config | dict(step=3))) + '\n' + terminal)
 
+    def test_preflight_requires_exact_recipe_and_all_write_counters_zero(self):
+        config = limine_config('a' * 16, EDP_CONFIGS[-1] + 'peer-preflight-laptop-probe-37d8c5d0-auto-return')
+        command = next(line.split('cmdline:', 1)[1].strip() for line in config.splitlines() if 'cmdline:' in line)
+        self.assertEqual(recipe(command, preflight=True)['release'], 'a' * 16)
+        with self.assertRaises(ValueError):
+            recipe(command)
+        records = dict.fromkeys(KEYS, 0) | dict(v=1, stage=11, complete=1, acquired=1, released=1,
+                                               before=1, after=1, root=0x8afa8000, xhci_status=1, xhci_legacy=1)
+        xhci = xhci_receipt(step=7, id=0x9cb18086, bar_lo=0xc1600004, pci_command=6)
+        terminal = xhci + '\n' + receipt(**records) + '\nlaptop-capture: completed=yes\n'
+        self.assertTrue(result(terminal, preflight=True)['diagnostic_complete'])
+        for name in ('pci_writes', 'remap_writes', 'ggtt_writes', 'table'):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                broken = xhci + '\n' + receipt(**(records | {name: 1})) + '\nlaptop-capture: completed=yes\n'
+                result(broken, preflight=True)
+        with self.assertRaises(ValueError):
+            result(terminal, preflight=False)
+
 
 if __name__ == '__main__':
     unittest.main()

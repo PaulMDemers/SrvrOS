@@ -5,6 +5,7 @@ from intel_gt_bootstrap import fields
 
 
 PROFILE = 'intel-edp-peer-dma-v1'
+PREFLIGHT_PROFILE = 'intel-edp-peer-preflight-v1'
 VERSION = 1
 ROW = 'intel-peer-boot:'
 XHCI_ROW = 'intel-peer-xhci:'
@@ -16,18 +17,19 @@ XHCI_HEX = ('id', 'bar_lo', 'bar_hi', 'pci_command', 'cap', 'hcs', 'hcc', 'ext')
 XHCI_KEYS = ('v', 'step', *XHCI_HEX, 'mtrr', 'pat', 'effective')
 
 
-def recipe(command):
+def recipe(command, *, preflight=False):
+    mode = 'peer-preflight' if preflight else 'peer-dma'
     match = re.fullmatch(
         r'srvros.storage=ram srvros.workspace-volume=([0-9a-f]{8}) '
         r'srvros.desktop-release=([0-9a-f]{16}) srvros.capture=intel-display '
         r'srvros.intel-backing=read-only srvros.intel-cache=read-only '
-        r'srvros.intel-edp-baseline=on srvros.intel-edp-handoff=peer-dma srvros.capture-failure=reboot', command)
+        rf'srvros.intel-edp-baseline=on srvros.intel-edp-handoff={mode} srvros.capture-failure=reboot', command)
     if not match:
         raise ValueError('Invalid pre-driver peer DMA recipe')
     return dict(volume=match[1], release=match[2])
 
 
-def result(text, *, native=True):
+def result(text, *, native=True, preflight=False):
     lines = text.splitlines()
     rows = [line for line in lines if line.startswith(ROW + ' v=')]
     if len(rows) != 1:
@@ -36,16 +38,25 @@ def result(text, *, native=True):
     complete, retained = bool(report['complete']), bool(report['retained'])
     stage = report['stage']
     expected_checks = report['stopped'].bit_count()
-    if (stage not in range(1, 11) or report['pci_state'] > 5 or report['remap_state'] > 5
+    allowed_stages = (1, 2, 3, 4, 11) if preflight else range(1, 11)
+    if (stage not in allowed_stages or report['pci_state'] > 5 or report['remap_state'] > 5
             or report['remap_stage'] > 7 or report['pci_writes'] > 48 or report['remap_writes'] > 13
             or report['proof_checks'] > 26 or report['stopped'] & ~0x03fffffc
             or any(report[k] > 1 for k in ('complete', 'retained', 'acquired', 'released'))
             or report['released'] > report['acquired'] or (retained and report['released'])
             or report['ggtt_writes'] or report['end'] and report['end'] < report['begin']
             or report['pci_writes'] and stage < 6 or report['remap_writes'] and stage < 7
-            or complete != (stage == 10 and not retained)):
+            or complete != (stage == (11 if preflight else 10) and not retained)):
         raise ValueError('Invalid pre-driver peer DMA lifetime')
-    if complete and (not native or not report['released'] or report['remap_writes'] != 13
+    if preflight and (any(report[k] for k in ('pci_state', 'pci_writes', 'stopped', 'remap_state', 'remap_stage',
+                                              'remap_writes', 'proof_checks', 'table', 'begin', 'end'))
+                      or (complete and (not native or not report['released'] or report['alias_reason']
+                                        or not 0 < report['root'] < 1 << 32 or report['root'] & 4095
+                                        or not report['before'] or report['before'] != report['after']
+                                        or report['xhci_cmd'] & 3 or report['xhci_status'] & 0x801 != 1
+                                        or not report['xhci_legacy'] or report['xhci_legacy'] & (1 << 16)))):
+        raise ValueError('Invalid read-only peer DMA preflight')
+    if complete and not preflight and (not native or not report['released'] or report['remap_writes'] != 13
                      or report['pci_state'] != 3 or report['remap_state'] != 3 or report['remap_stage'] != 5
                      or report['pci_writes'] != 2 * expected_checks or report['proof_checks'] != expected_checks + 2
                      or not 0 < report['begin'] < report['end'] <= report['begin'] + 100_000
@@ -58,8 +69,8 @@ def result(text, *, native=True):
     if not native and (stage != 1 or any(report[k] for k in KEYS if k not in ('v', 'stage'))):
         raise ValueError('Emulation must refuse before pre-driver ownership')
     xhci_rows = [line for line in lines if line.startswith(XHCI_ROW)]
-    if len(xhci_rows) > 1:
-        raise ValueError('Duplicate xHCI admission receipt')
+    if len(xhci_rows) > 1 or (preflight and len(xhci_rows) != 1):
+        raise ValueError('Missing or duplicate xHCI admission receipt')
     if xhci_rows:
         xhci = fields(xhci_rows[0], XHCI_ROW, XHCI_KEYS, XHCI_HEX)
         step = xhci['step']
@@ -80,7 +91,7 @@ def result(text, *, native=True):
                 retained=retained, peer_boot=report)
 
 
-def checkpoint(pre, terminal, native=False):
+def checkpoint(pre, terminal, native=False, *, preflight=False):
     checkpoint_prefixes = ('laptop-capture: boot options=', 'intel-display-', 'intel-backing-',
                            'intel-cache-', ROW + ' v=', XHCI_ROW)
     before = [line for line in pre.splitlines() if line.startswith(checkpoint_prefixes)]
@@ -88,6 +99,6 @@ def checkpoint(pre, terminal, native=False):
     commands = [line.split('=', 1)[1] for line in before if line.startswith(checkpoint_prefixes[0])]
     if before != after or len(commands) != 1 or not any(line.startswith(ROW + ' v=') for line in before):
         raise ValueError('Pre-driver peer DMA checkpoint changed')
-    recipe(commands[0])
-    result(terminal, native=native)
+    recipe(commands[0], preflight=preflight)
+    result(terminal, native=native, preflight=preflight)
     return True

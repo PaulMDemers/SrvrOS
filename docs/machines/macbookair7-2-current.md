@@ -281,6 +281,16 @@ separate lifetime, then remap the first page for the final halted-state
 check. Preserve the original display pin and the BIOS-ownership refusal.
 [xHCI specification, section 7](https://www.intel.com/content/dam/www/public/us/en/documents/technical-specifications/extensible-host-controler-interface-usb-xhci.pdf#page=517)
 
+Release `ae045110505b5aaa` at `0f7a27a7b` displayed the pre-driver trial
+banner and did not return automatically. After recovery, Ubuntu was at
+1% and the offline USB check passed with no new session. The boot was
+rejected. The last check reached and any PCI or remapper writes remain
+unknown. The next checkpoint starts from `0f7a27a7b` with main
+`44b416386`, Air6,1 `dfdfd2da4` and Pro11,2 `e5e8158b2` reviewed. It
+separates observation from activation. Save the xHCI result, remapper
+baseline and both pinned-framebuffer checks without executing PCI,
+remapper or GGTT writes in the preflight.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep

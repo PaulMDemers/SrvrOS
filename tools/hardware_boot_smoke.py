@@ -290,6 +290,8 @@ def main():
     audio_listen=bool(probe and manifest["config_version"].startswith("ram-usb-v1-audio-listen-"))
     idle_capture=bool(probe and manifest["config_version"].startswith("ram-usb-v23-"))
     intel_display_capture=bool(probe and intel_probe_profile(manifest["config_version"]))
+    peer_preflight=manifest["config_version"].startswith(boot.EDP_CONFIGS[-1] + "peer-preflight-")
+    peer_trial=peer_preflight or manifest["config_version"].startswith(boot.EDP_CONFIGS[-1] + "peer-dma-")
     if args.probe_no_framebuffer and not intel_display_capture:
         parser.error("--probe-no-framebuffer requires an Intel display capture stage")
     posix_capture=bool(probe and manifest["config_version"].startswith("ram-usb-v1-posix-"))
@@ -466,10 +468,10 @@ def main():
                             time.sleep(2)
                             assert process.poll() is None and "laptop-capture: returning" not in text
                         assert "laptop-capture: saved=NO unmounted=NO" in text
-                        if manifest["config_version"].startswith(boot.EDP_CONFIGS[-1] + "peer-dma-"):
+                        if peer_trial:
                             from intel_edp_peer_dma import result
                             assert "intel-peer-boot: checkpoint unavailable; automatic return withheld" in text
-                            assert not result(text, native=False)['diagnostic_complete']
+                            assert not result(text, native=False, preflight=peer_preflight)['diagnostic_complete']
                             assert "intel-edp-window:" not in text
                         elif manifest["config_version"].startswith(boot.EDP_CONFIGS):
                             assert "intel-edp-baseline: checkpoint unavailable; no trial" in text
@@ -715,12 +717,12 @@ def main():
                         assert proof and proof['status']=='identity-refused' and not proof['observation_complete']
                         assert not proof['scanout_ownership'] and not proof['rows']['observe'][0]['maps']
                         (logs/'intel-display-result.json').write_text(json.dumps(proof,indent=2)+"\n")
-                        if manifest["config_version"].startswith(boot.EDP_CONFIGS[-1] + "peer-dma-"):
+                        if peer_trial:
                             from intel_edp_peer_dma import checkpoint, result
                             pre = stored.read(folder+"/session-a.log").decode()
                             terminal = stored.read(folder+"/exit.log").decode()
-                            assert checkpoint(pre, terminal, native=False)
-                            edp = result(terminal, native=False)
+                            assert checkpoint(pre, terminal, native=False, preflight=peer_preflight)
+                            edp = result(terminal, native=False, preflight=peer_preflight)
                             assert edp['version'] == manifest['peer_dma_boot_version']
                             (logs/'intel-edp-peer-dma-result.json').write_text(json.dumps(edp, indent=2)+"\n")
                         elif manifest["config_version"].startswith(boot.EDP_CONFIGS[-1] + "flip-"):
