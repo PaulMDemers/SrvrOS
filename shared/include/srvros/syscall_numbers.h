@@ -341,6 +341,8 @@ struct srv_termios {
 #define SRV_PROC_SET_SESSION 4
 #define SRV_PROC_GET_FOREGROUND_PGROUP 5
 #define SRV_PROC_SET_FOREGROUND_PGROUP 6
+/* Read-only probe. Argument 2 points to an absolute directory pathname. */
+#define SRV_PROC_EXEC_TREE_BUSY 7
 
 struct srv_winsize {
     uint16_t row;

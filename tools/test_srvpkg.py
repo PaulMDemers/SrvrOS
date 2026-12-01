@@ -8,6 +8,7 @@ import io
 import json
 import os
 import resource
+import shutil
 from pathlib import Path
 import struct
 import subprocess
@@ -179,6 +180,80 @@ class PackageTest(unittest.TestCase):
         self.assertFalse(marker.exists())
         self.assertTrue((store / active.strip()).is_dir())
 
+    def test_native_inventory_rollback_and_cleanup(self):
+        self.assertIn("No installed profile packages", self.native("list"))
+        self.trust_native()
+        package = self.metadata["id"]
+        app = self.metadata["applications"][0]["id"]
+        store = self.root / "home/.local/share/srvros/apps" / app
+        marker = store / "active"
+        generations = []
+        for revision in (1, 2, 3):
+            self.metadata["revision"] = revision
+            archive = self.root / f"release-{revision}.srvpkg"
+            self.pack(archive)
+            self.native("install", archive)
+            generations.append(store / marker.read_text().splitlines()[0])
+            self.assertIn(f"{package}\t1.2.0-{revision}\t{app}\t", self.native("list"))
+            if revision == 1:
+                self.native("rollback", package, failure="No rollback release")
+        active, previous = generations[-1], generations[-2]
+        self.assertIn("1.2.0-2", self.native("rollback", package))
+        self.assertEqual(marker.read_text().splitlines(), [previous.name, active.name])
+        self.assertIn("1.2.0-3", self.native("rollback", package))
+        self.assertEqual(marker.read_text().splitlines(), [active.name, previous.name])
+
+        abandoned = store / "p-1-1.app"
+        abandoned.mkdir()
+        (abandoned / "incomplete").write_text("unfinished")
+        (store / ".active-p-1-1.app").write_text("p-1-1.app\n")
+        outside = self.root / "outside"
+        outside.mkdir()
+        (outside / "data").write_text("profile data")
+        (abandoned / "outside").symlink_to(outside, target_is_directory=True)
+        raw_store = store.parent / "org.example.raw"
+        raw = raw_store / "g-1-1.app"
+        raw_contents = raw / "Contents"
+        raw_contents.mkdir(parents=True)
+        raw_manifest = json.loads(self.bundle_manifest.read_bytes())
+        raw_manifest["id"] = "org.example.raw"
+        (raw_contents / "manifest.json").write_bytes(srvpkg.json_bytes(raw_manifest))
+        (raw_contents / "bin").mkdir()
+        (raw_contents / "bin/sketch").write_bytes(static_elf())
+        self.assertIn("Removed 2 generation(s) and 1 pending marker(s)", self.native("clean"))
+        self.assertTrue(active.is_dir() and previous.is_dir() and raw.is_dir())
+        self.assertFalse(abandoned.exists() or generations[0].exists())
+        self.assertEqual((outside / "data").read_text(), "profile data")
+        self.native("remove", package)
+        self.assertIn("No installed profile packages", self.native("list"))
+        self.assertIn("Removed 2 generation(s)", self.native("clean"))
+        self.assertIn("Removed 0 generation(s)", self.native("clean"))
+        self.assertFalse(store.exists())
+
+    def test_native_legacy_receipts_support_rollback(self):
+        self.trust_native()
+        package = self.metadata["id"]
+        store = self.root / "home/.local/share/srvros/apps/org.example.sketch"
+        marker = store / "active"
+        for revision in (1, 2):
+            self.metadata["revision"] = revision
+            archive = self.root / f"release-{revision}.srvpkg"
+            self.pack(archive)
+            self.native("install", archive)
+            current = marker.read_text().splitlines()[0]
+            legacy = f"g-{revision:x}-1.app"
+            (store / current).rename(store / legacy)
+            marker.write_text(legacy + "\n")
+        pending = store / ".active-g-30-1.app"
+        pending.write_text("g-30-1.app\n")
+        shutil.copytree(store / "g-1-1.app", store / "g-30-1.app")
+        self.assertIn("Removed 1 generation(s) and 1 pending marker(s)", self.native("clean"))
+        self.assertEqual(marker.read_text(), "g-2-1.app\n")
+        self.assertTrue((store / "g-1-1.app").is_dir())
+        self.assertFalse(pending.exists() or (store / "g-30-1.app").exists())
+        self.assertIn("1.2.0-1", self.native("rollback", package))
+        self.assertEqual(marker.read_text().splitlines(), ["g-1-1.app", "g-2-1.app"])
+
     def test_native_exact_dependencies_and_ownership(self):
         self.pack()
         self.trust_native()
@@ -207,6 +282,17 @@ class PackageTest(unittest.TestCase):
         self.native("install", conflict, failure="conflicts")
         self.native("remove", "org.example.tools-package")
         self.native("install", upgrade)
+        self.bundle_manifest.write_bytes(srvpkg.json_bytes({**app, "id": new_app}))
+        self.metadata.update(id="org.example.tools-package",
+                             applications=[{"id": new_app, "path": "apps/Sketch.app"}],
+                             requires=[{**required, "revision": 2}])
+        dependent_upgrade = self.root / "dependent-upgrade.srvpkg"
+        self.pack(dependent_upgrade)
+        self.native("install", dependent_upgrade)
+        self.native("rollback", required["id"], failure="dependency")
+        self.assertIn(f'{required["id"]}\t1.2.0-2\t', self.native("list"))
+        self.native("remove", "org.example.tools-package")
+        self.native("rollback", required["id"])
         self.native("remove", required["id"])
 
     def test_system_payload_and_scope_trust(self):

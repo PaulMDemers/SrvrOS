@@ -30,7 +30,7 @@ def drawing_bitmap():
             struct.pack("<IiiHHIIiiII", 40, 2, 2, 1, 24, 0, len(pixels), 0, 0, 0, 0) + pixels)
 
 
-def package_fixture(root, scratch):
+def package_fixture(root, scratch, sleep_image):
     package_id = "org.example.sketch-package"
     bundle_id = "org.example.packaged-sketch"
     payload = scratch / "payload"
@@ -68,6 +68,27 @@ def package_fixture(root, scratch):
         subprocess.run([sys.executable, root / "tools/srvpkg.py", "pack", recipe, payload,
                         "-o", archive, "--sign-key", key], check=True, capture_output=True)
         files[filename] = archive.read_bytes()
+    live_package, live_app = "org.example.sleep-package", "org.example.package-sleep"
+    live_payload = scratch / "live-payload"
+    live_bundle = live_payload / "apps/Sleep.app/Contents"
+    live_bin = live_bundle / "bin/sleep"
+    live_bin.parent.mkdir(parents=True)
+    live_bin.write_bytes(sleep_image)
+    live_bin.chmod(0o755)
+    for version in (1, 2, 3):
+        release = f"{version}.0.0"
+        (live_bundle / "manifest.json").write_text(json.dumps(manifest | {
+            "id": live_app, "name": "Package Sleep", "version": release, "entry": "bin/sleep",
+        }))
+        recipe.write_text(json.dumps(metadata | {
+            "id": live_package, "name": "Package Sleep", "version": release,
+            "applications": [{"id": live_app, "path": "apps/Sleep.app"}],
+        }))
+        archive = scratch / f"retain-{version}.srvpkg"
+        subprocess.run([sys.executable, root / "tools/srvpkg.py", "pack", recipe, live_payload,
+                        "-o", archive, "--sign-key", key], check=True, capture_output=True)
+        files[archive.name] = archive.read_bytes()
+
     store = f"{PROFILE}/.local/share/srvros/apps/{bundle_id}"
     files["upgrade.sh"] = f"""export PATH=/fat/bin:/bin
 export HOME={PROFILE}
@@ -98,9 +119,32 @@ status=$?
 test "$status" -eq 137 || exit 1
 echo package-stage-interrupted
 srvapp inspect {bundle_id} || exit 1
+srvpkg list || exit 1
+srvpkg rollback {package_id} || exit 1
+srvapp inspect {bundle_id} || exit 1
+srvpkg rollback {package_id} || exit 1
+srvpkg clean || exit 1
 srvpkg remove {package_id} || exit 1
 if srvapp inspect {bundle_id}; then exit 1; fi
+srvpkg clean || exit 1
 echo package-removal-verified
+
+srvpkg install /fat/package-test/retain-1.srvpkg || exit 1
+old_entry=$(srvapp inspect {live_app} | tail -n 1)
+srvapp run {live_app} -- 120 &
+old_pid=$!
+sleep 1
+srvpkg install /fat/package-test/retain-2.srvpkg || exit 1
+srvpkg install /fat/package-test/retain-3.srvpkg || exit 1
+srvpkg clean || exit 1
+test -f "$old_entry" || exit 1
+kill -9 "$old_pid" || exit 1
+wait $old_pid
+status=$?
+test "$status" -eq 137 || exit 1
+srvpkg clean || exit 1
+if test -f "$old_entry"; then exit 1; fi
+echo package-live-cleanup-verified
 """.encode()
     return files
 
@@ -143,7 +187,7 @@ srvpkg trust /fat/package-test/publisher.hex "Smoke Publisher" || exit 1
 srvpkg verify /fat/package-test/install.srvpkg || exit 1
 """.encode(),
     })
-    image.add_directory_files("package-test", package_fixture(root, disk.parent))
+    image.add_directory_files("package-test", package_fixture(root, disk.parent, image.read("bin/sleep")))
     disk.write_bytes(image.data)
 
 
@@ -391,7 +435,15 @@ def main():
                 wait(b"srvpkg: Package conflicts")
                 wait(b" status 137", b"package-stage-interrupted", timeout=90)
                 wait(b"Packaged Sketch (org.example.packaged-sketch) 2.0.0")
-                wait(b"package-removal-verified", b"srv> ")
+                wait(b"org.example.sketch-package\t2.0.0-1")
+                wait(b"Activated org.example.sketch-package 1.0.0-1")
+                wait(b"Packaged Sketch (org.example.packaged-sketch) 1.0.0")
+                wait(b"Activated org.example.sketch-package 2.0.0-1")
+                wait(b"Removed 1 generation(s) and 0 pending marker(s). Kept 0 in use.")
+                wait(b"Removed 2 generation(s) and 0 pending marker(s). Kept 0 in use.")
+                wait(b"package-removal-verified")
+                wait(b"Removed 0 generation(s) and 0 pending marker(s). Kept 1 in use.", timeout=75)
+                wait(b" status 137", b"package-live-cleanup-verified", b"srv> ", timeout=75)
                 serial.sendall(b"cat /fat/home/bundle.log\n")
                 wait(b"bundle-args", b"srv> ")
                 serial.sendall(b"cat /fat/home/legacy.log\n")
@@ -405,7 +457,7 @@ def main():
                 qmp.sock.close()
             finally:
                 stop_process(process)
-    print(f"desktop-app-bundle: PASS launch, relocation, profile upgrades, Open With, document defaults, and signed package review, upgrades, interruption and removal. Evidence: {evidence}")
+    print(f"desktop-app-bundle: PASS launch, relocation, profile upgrades, Open With, document defaults, and signed package installation, inventory, rollback, interruption, removal and cleanup. Evidence: {evidence}")
 
 
 if __name__ == "__main__":

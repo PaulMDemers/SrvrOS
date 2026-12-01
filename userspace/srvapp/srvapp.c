@@ -57,16 +57,10 @@ static int open_on_desktop(const char *root) {
 
 static enum srv_bundle_result load(const char *value, int by_path, const char *home,
                                    struct srv_bundle *bundle) {
-    if (!by_path) {
-        enum srv_bundle_result result = srv_bundle_find(value, bundle);
-        if (result == SRV_BUNDLE_MISSING && home && strncmp(value, "srvros.", 7))
-            result = srv_bundle_find_profile(home, value, bundle);
-        return result;
-    }
-    char *path = realpath(value, NULL);
-    if (!path) return errno == ENOENT ? SRV_BUNDLE_MISSING : SRV_BUNDLE_IO;
-    enum srv_bundle_result result = srv_bundle_open(path, bundle);
-    free(path);
+    if (by_path) return srv_bundle_open(value, bundle);
+    enum srv_bundle_result result = srv_bundle_find(value, bundle);
+    if (result == SRV_BUNDLE_MISSING && home && strncmp(value, "srvros.", 7))
+        result = srv_bundle_find_profile(home, value, bundle);
     return result;
 }
 
@@ -92,7 +86,17 @@ int main(int argc, char **argv) {
     }
     int by_path = install || strchr(argv[2], '/') ||
         (srv_bundle_named(argv[2]) && !access(argv[2], F_OK));
-    enum srv_bundle_result result = load(argv[2], by_path, home, &bundle);
+    char *resolved = by_path ? realpath(argv[2], NULL) : NULL;
+    enum srv_bundle_result result = SRV_BUNDLE_OK;
+    if (by_path && !resolved) result = errno == ENOENT ? SRV_BUNDLE_MISSING : SRV_BUNDLE_IO;
+    const char *selector = by_path ? resolved : argv[2];
+    int lock = SRV_BUNDLE_NO_LOCK;
+    if (result == SRV_BUNDLE_OK && (run || open)) {
+        lock = srv_bundle_launch_lock(home, selector);
+        if (lock == SRV_BUNDLE_LOCK_ERROR) result = SRV_BUNDLE_IO;
+    }
+    if (result == SRV_BUNDLE_OK) result = load(selector, by_path, home, &bundle);
+    free(resolved);
     if (result != SRV_BUNDLE_OK) {
         fprintf(stderr, "srvapp: %s: %s\n", argv[2], srv_bundle_error(result));
         return 1;
@@ -116,7 +120,11 @@ int main(int argc, char **argv) {
         printf("%s (%s) %s\n%s\n", bundle.name, bundle.id, bundle.version, bundle.executable);
         return 0;
     }
-    if (open) return open_on_desktop(bundle.root);
+    if (open) {
+        int rc = open_on_desktop(bundle.root);
+        if (lock >= 0) close(lock);
+        return rc;
+    }
     char *args[SRV_EXEC_ARGS_MAX + 1] = {bundle.executable};
     if (argc > SRV_EXEC_ARGS_MAX + 3) {
         fputs("srvapp: too many arguments\n", stderr);

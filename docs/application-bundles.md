@@ -93,8 +93,10 @@ and executable, sets execute permission, and publishes a synced regular-file
 `active` record. The desktop refreshes the active profile's catalogue when
 search opens. Each launch resolves the current generation by ID. Existing
 versions remain on disk so live processes retain their resources. An interrupted copy stays
-inactive. Physical power-loss recovery and automatic cleanup of old or
-incomplete generations remain open.
+inactive. For signed packages, `srvpkg clean` reclaims abandoned and superseded
+generations after checking for running executables. The active and rollback
+generations are kept. Physical power-loss recovery remains open.
+[Software packages](software-packages.md#managing-installed-profile-packages)
 
 Installation allows at most 256 entries, eight levels of subdirectories, and
 32 MiB of file payload. The launcher lists up to 16 installed apps from the

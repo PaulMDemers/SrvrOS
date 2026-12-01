@@ -5,6 +5,7 @@
 #include <srvros/desk_launch_owner.h>
 #include <srvros/desk_log.h>
 #include <srvros/app_store.h>
+#include <unistd.h>
 
 #define DOCUMENT_HANDLERS (DESK_APP_COUNT + SRV_BUNDLE_PROFILE_MAX + 2)
 enum document_action { DOCUMENT_OPEN, DOCUMENT_CHOOSE, DOCUMENT_SAVE };
@@ -60,7 +61,7 @@ static void document_options(const struct srv_profile_session *profile,const cha
 
 /* Opened paths do not grant any built-in identity. Only the released location
  * and matching manifest can bind the existing Sketch application ID. */
-static long desktop_launch_application(struct desk_launch_owner *owner,int *application,
+static long desktop_launch_application_unlocked(struct desk_launch_owner *owner,int *application,
                                        const char *path,const char *bundle_path,
                                        const struct srv_profile_session *profile) {
     struct srv_bundle bundle;
@@ -88,6 +89,16 @@ static long desktop_launch_application(struct desk_launch_owner *owner,int *appl
     long pid=owner && owner->pid?desk_launch_owner_launch_bundle(owner,program,role,path,root,profile):
         desk_launch_exec(program,role,path,root,profile);
     if(pid>0 && *root)desk_log("desktop-bundle: launched id=%s root=%s\n",bundle.id,root);
+    return pid;
+}
+
+static long desktop_launch_application(struct desk_launch_owner *owner,int *application,
+                                       const char *path,const char *bundle_path,
+                                       const struct srv_profile_session *profile) {
+    int lock = *profile->id ? srv_bundle_launch_lock(profile->home, bundle_path) : SRV_BUNDLE_NO_LOCK;
+    if (lock == SRV_BUNDLE_LOCK_ERROR) return SRV_ERR_IO;
+    long pid = desktop_launch_application_unlocked(owner, application, path, bundle_path, profile);
+    if (lock >= 0) close(lock);
     return pid;
 }
 

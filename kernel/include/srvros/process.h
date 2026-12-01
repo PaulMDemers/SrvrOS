@@ -245,6 +245,7 @@ uint64_t process_pid(const struct process *process);
 uint64_t process_parent_pid(const struct process *process);
 const char *process_name(const struct process *process);
 const char *process_executable_path(const struct process *process);
+int64_t process_exec_tree_busy(const char *path);
 bool process_current_quiet(void);
 bool process_set_stdout_redirect(struct process *process, const char *path, bool append);
 int64_t process_stdin_read(struct process *process, uint8_t *buffer, uint64_t length);
