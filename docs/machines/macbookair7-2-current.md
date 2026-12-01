@@ -291,6 +291,17 @@ separates observation from activation. Save the xHCI result, remapper
 baseline and both pinned-framebuffer checks without executing PCI,
 remapper or GGTT writes in the preflight.
 
+Release `779f6b05820be1d7` at `9c5a9e28c` completed the native
+read-only preflight. xHCI had released firmware ownership and was halted
+(`USBCMD=0x8`, `USBSTS=0x19`, `USBLEGSUP=0x801`). The include-all
+remapper's disabled root was `0x8afa8000`. The original 1,484
+translations and fences matched across the pin. PCI, remapper and GGTT
+writes remained zero. Ubuntu returned automatically at 1%, and all three
+files in `session-0006618b37ed96af-00` passed offline verification. This
+isolates the earlier failure to code after xHCI and remapper baseline
+admission or to an intermittent condition. Root preparation, the PCI hold
+and remapper activation still need independent native evidence.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep

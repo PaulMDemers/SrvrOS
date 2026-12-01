@@ -1100,6 +1100,8 @@ class Runner:
             atomic(directory/'report.json', report)
             status = {EDP_BASELINE: 'inherited PHY/backing/CRC baseline observed',
                       EDP_ALIAS_FLIP: 'native Pipe A alias latch and rollback observed',
+                      EDP_PEER_DMA: 'peer remapper activation and original root restoration observed',
+                      EDP_PEER_PREFLIGHT: 'read-only xHCI and peer remapper baseline verified',
                       EDP_SPAN_HANDOFF: 'one read-only software loan returned; device ownership pending',
                       EDP_SPAN_DRAIN: 'PCI hold and graphics remapper drain observed; device ownership pending',
                       EDP_CYCLE: 'isolated native display cycle observed',
