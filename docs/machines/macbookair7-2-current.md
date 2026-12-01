@@ -616,6 +616,15 @@ checks, a fresh remapper acknowledgement, and verified restoration.
 GPU cache and reader completion remain separate requirements before a
 GGTT write.
 
+The next Air7,2 checkpoint starts at `fe00179af`. Main `2a4216d60`
+adds app bundles and does not change the remapper path. Air6,1
+PR 567 is separate. Require an RC6 sample immediately before the single
+drain request and a different initial acknowledgement value. During
+polling, admit the Air's observed awake core status under the same
+bus-master, forcewake, framebuffer and alias checks. Record the
+transition and verify restoration within the existing deadlines, with
+zero GGTT writes.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep

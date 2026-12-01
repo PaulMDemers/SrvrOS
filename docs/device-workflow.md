@@ -319,7 +319,13 @@ The Air's RC6 remapper profile saves `intel-park-dma` in both
 refusal with the check, operation, register offset, timestamp and
 available observed value. The staged release binds that receipt
 version, and the collector still supports historical version 1 runs.
-An attempted request or a refusal supplies no drain acknowledgement.
+Version 3 requires RC6 and a different initial acknowledgement before
+the single store. It records the pre-issue core status and, if observed,
+the first awake status and time. It can report a fresh remapper
+acknowledgement after wake when the original holds, exact readback and
+restoration still verify. Earlier versions retain their original
+interpretation. This diagnostic supplies no GPU cache or reader
+completion proof.
 
 The Pipe A writer receipt in `exit.log` qualifies the CPU register mapping
 under the same guard as the five engine ports. The diagnostic makes the

@@ -819,31 +819,52 @@ class FlushAcknowledgements(unittest.TestCase):
         row = next(row for row in compact.splitlines(keepends=True) if row.startswith(b'intel-park-dma: '))
         with self.assertRaises(ValueError):
             verify_timing_file(compact.replace(row, b''), full)
-        historical = row.decode().split(' check=')[0].replace('v=2', 'v=1') + '\n'
-        self.assertTrue(bootstrap_result(text.replace(row.decode(), historical))['flush']['park']['dma']['bracketed'])
+        for version, field in ((1, ' check='), (2, ' before_core=')):
+            historical = row.decode().split(field)[0].replace('v=3', f'v={version}') + '\n'
+            self.assertTrue(bootstrap_result(text.replace(row.decode(), historical))['flush']['park']['dma']['bracketed'])
         for forged in ('final=0x0200000000000000', f"end={second['begin'] + 1}", 'writes=0'):
             key = forged.split('=')[0]
             altered = re.sub(rf'\b{key}=\S+', forged, row.decode())
             with self.subTest(forged=forged), self.assertRaises(ValueError):
                 bootstrap_result(text.replace(row.decode(), altered))
-        for mode in ('cap', 'ack', 'late', 'rc6'):
+        for mode in ('cap', 'ack', 'late', 'before', 'stale', 'unknown', 'smi'):
             with self.subTest(mode=mode):
                 fault = bootstrap_result(observe('park-cold-vcs1-upper-drain-' + mode, 1))
                 park = fault['flush']['park']
                 dma = park['dma']['summary']
                 self.assertFalse(park['dma']['bracketed'])
-                self.assertEqual(dma['writes'], int(mode != 'cap'))
-                self.assertEqual(dma['retired'], int(mode == 'cap'))
-                if mode != 'cap':
+                clean = mode in ('cap', 'before', 'stale')
+                self.assertEqual(dma['writes'], int(not clean))
+                self.assertEqual(dma['retired'], int(clean))
+                if not clean:
                     self.assertEqual(fault['reset']['reset_writes'], 0)
                 refusal = park['dma']['refusal']
-                if mode == 'rc6':
+                if mode == 'unknown':
                     self.assertEqual((dma['reads'], dma['guards'], dma['polls']), (25, 28, 0))
                     self.assertEqual((refusal['check'], refusal['path'], refusal['offset'], refusal['observed']),
-                                     ('rc6', 'read', 0x1c, 0x40800000))
+                                     ('rc6', 'read', 0x1c, 0xffffffff))
                     self.assertGreater(refusal['at'], dma['begin'])
+                elif mode in ('before', 'stale', 'smi'):
+                    check, path = {'before': ('rc6', 'write'), 'stale': ('initial_ack', 'write'),
+                                   'smi': ('smi', 'guard')}[mode]
+                    self.assertEqual((refusal['check'], refusal['path']), (check, path))
                 else:
                     self.assertIsNone(refusal)
+
+        awake_text = observe('park-cold-vcs1-upper-drain-awake', 1, entry='disabled')
+        park = bootstrap_result(awake_text)['flush']['park']
+        awake = park['dma']['summary']
+        self.assertTrue(park['complete'] and park['dma']['acknowledged_under_hold'])
+        self.assertFalse(park['dma']['bracketed'] or park['upper']['all_samples_rc6'])
+        self.assertFalse(park['hardware_ownership'] or park['fresh_engine_mask'] or park['fresh_l3'])
+        self.assertEqual((awake['before_core'], awake['awake_core'], awake['after_core']),
+                         (0x10800303, 0x40800300, 0x40800300))
+        self.assertLess(awake['begin'], awake['awake_at'])
+        self.assertLess(awake['awake_at'], awake['end'])
+        for forged in ('before_core=0x40800300', 'awake_at=0', 'initial=0x1203000000000000'):
+            with self.subTest(forged=forged), self.assertRaises(ValueError):
+                key = forged.split('=')[0]
+                bootstrap_result(re.sub(rf'\b{key}=\S+', forged, awake_text, count=1))
 
     def test_immediate_forcewake_packet_cannot_grant_traffic_ownership(self):
         text = observe('park-cold-vcs1-edge')

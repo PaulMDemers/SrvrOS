@@ -439,7 +439,7 @@ class Runner:
             if trial_profile in GT_PARK_PROFILES:
                 manifest['park_upper_version'] = 1
             if trial_profile == GT_PARK_DRAIN:
-                manifest['park_dma_version'] = 2
+                manifest['park_dma_version'] = 3
         if trial_profile==FIRMWARE_IMPORT:
             manifest.update(owned_page_slot=12291, owned_page_version=4)
         self.frozen(manifest)
@@ -919,7 +919,7 @@ class Runner:
                     dma = park.get('dma', {})
                     if dma.get('summary', {}).get('v') != manifest['park_dma_version']:
                         raise ValueError('Native remapper receipt differs from frozen manifest')
-                    diagnostic_complete = diagnostic_complete and dma.get('bracketed', False)
+                    diagnostic_complete = diagnostic_complete and dma.get('acknowledged_under_hold', False)
                 diagnostic_complete = (diagnostic_complete and park.get('complete', False) and
                                        park['summary']['v'] == state['software_park_version'])
             if state.get('pipe_writer_version'):

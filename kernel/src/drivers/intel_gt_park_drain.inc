@@ -1,11 +1,12 @@
-/* Disabled graphics-remapper drain inside the original owner's cold window.
- * The remapper receipt covers memory-side requests. It grants no GGTT lease. */
+/* Start the disabled graphics-remapper drain in RC6. Its status can be
+ * polled awake under the original holds. The receipt grants no GGTT lease. */
 enum { PARK_DRAIN_CPD = 0xc5280000u };
+#define PARK_DRAIN_FRESH_INITIAL 0x0200000000000000ull
 enum park_drain_check {
     PARK_DMA_BINDING = 1, PARK_DMA_ENTRY_CLOCK, PARK_DMA_PARK, PARK_DMA_OWNER,
     PARK_DMA_HDA, PARK_DMA_WRITER, PARK_DMA_ALIAS, PARK_DMA_UPPER,
     PARK_DMA_WAKE_ALIAS, PARK_DMA_PIPE, PARK_DMA_PCI, PARK_DMA_SMI,
-    PARK_DMA_FORCEWAKE, PARK_DMA_RC6, PARK_DMA_POLICY, PARK_DMA_EXIT_CLOCK,
+    PARK_DMA_FORCEWAKE, PARK_DMA_RC6, PARK_DMA_POLICY, PARK_DMA_EXIT_CLOCK, PARK_DMA_INITIAL,
 };
 enum park_drain_path {
     PARK_DMA_ENTER = 1, PARK_DMA_GUARD, PARK_DMA_READ, PARK_DMA_WRITE, PARK_DMA_CLOSE,
@@ -14,6 +15,8 @@ static struct {
     struct intel_vtd_drain_source source;
     struct intel_vtd_drain drain;
     uint32_t policy[2];
+    uint32_t core_before, core_awake, core_after;
+    uint64_t awake_at;
     struct {
         enum park_drain_check check;
         enum park_drain_path path;
@@ -151,11 +154,28 @@ static bool park_drain_live(enum park_drain_path path, uint32_t offset)
 #else
     uint32_t core = *(volatile const uint32_t *)(WAKE_VA + 8192 + 0x60);
 #endif
-    if ((core & 7u) != 3)
+    const struct intel_vtd_drain_progress *p = &park_drain.drain.p;
+    bool issued = p->writes == 1 && !p->uncertain &&
+        (p->state == VTD_DRAIN_POLLING || p->state == VTD_DRAIN_VERIFYING ||
+         (path == PARK_DMA_CLOSE && p->state == VTD_DRAIN_COMPLETE));
+    /* Only the native observed awake values are admitted after the single
+     * store, with BME and forcewake still clear and the writer still pinned. */
+    bool awake = issued && (core == 0x40800300u || core == 0x40800000u);
+    if ((core & 7u) != 3 && !awake)
         return park_drain_refuse(path, offset, PARK_DMA_RC6, core);
     if (park_drain.policy[0] != PARK_DRAIN_CPD)
         return park_drain_refuse(path, offset, PARK_DMA_POLICY, park_drain.policy[0]);
-    return park_drain_now(&park_drain) || park_drain_refuse(path, offset, PARK_DMA_EXIT_CLOCK, 0);
+    uint64_t at = park_drain_now(&park_drain);
+    if (!at) return park_drain_refuse(path, offset, PARK_DMA_EXIT_CLOCK, 0);
+    if (path == PARK_DMA_WRITE) park_drain.core_before = core;
+    if (issued) {
+        park_drain.core_after = core;
+        if (awake && !park_drain.awake_at) {
+            park_drain.awake_at = at;
+            park_drain.core_awake = core;
+        }
+    }
+    return true;
 }
 
 static bool park_drain_bound(void *context, const struct intel_vtd_drain_source *source,
@@ -195,7 +215,13 @@ static enum intel_gt_write park_drain_write(void *context, uint32_t offset, uint
     const struct intel_vtd_drain *drain = &park_drain.drain;
     if (offset != 0x50cu || value != INTEL_VTD_DRAIN_REQUEST ||
         drain->p.state != VTD_DRAIN_REQUESTING || drain->p.attempts != 1 ||
-        drain->p.writes || !park_drain_bound(context, &park_drain.source, PARK_DMA_WRITE, offset))
+        drain->p.writes)
+        return GT_WRITE_NONE;
+    if (drain->p.initial != PARK_DRAIN_FRESH_INITIAL) {
+        park_drain_refuse(PARK_DMA_WRITE, offset, PARK_DMA_INITIAL, drain->p.initial);
+        return GT_WRITE_NONE;
+    }
+    if (!park_drain_bound(context, &park_drain.source, PARK_DMA_WRITE, offset))
         return GT_WRITE_NONE;
 #ifdef SRVROS_INTEL_DISPLAY_HOST_TEST
     return intel_display_test_park_drain_write(offset, value);
@@ -214,6 +240,8 @@ static void park_drain_pause(void *context)
 
 static bool park_drain_cold(void)
 {
+    if ((air_park.cold[0].core_status & 7u) != 3 || (air_park.upper[0].core_after & 7u) != 3)
+        return park_drain_refuse(PARK_DMA_ENTER, 0, PARK_DMA_RC6, air_park.upper[0].core_after);
     if (!park_drain_live(PARK_DMA_ENTER, 0)) return false;
     park_drain.source.object = &park_drain.source;
     /* The reserved writer's generation identifies this DMA lifetime. The
@@ -242,12 +270,13 @@ static bool park_drain_cold(void)
 static void park_drain_report(void)
 {
     const struct intel_vtd_drain *r = &park_drain.drain;
-    console_printf("intel-park-dma: v=2 mapped=%u retired=%u complete=%u reason=%u uncertain=%u begin=%u end=%u reads=%u guards=%u polls=%u attempts=%u writes=%u initial=%x final=%x control0=%x control1=%x check=%u path=%u offset=%x at=%u observed=%x\n",
+    console_printf("intel-park-dma: v=3 mapped=%u retired=%u complete=%u reason=%u uncertain=%u begin=%u end=%u reads=%u guards=%u polls=%u attempts=%u writes=%u initial=%x final=%x control0=%x control1=%x check=%u path=%u offset=%x at=%u observed=%x before_core=%x awake_core=%x awake_at=%u after_core=%x\n",
         (uint64_t)park_drain.mapped, (uint64_t)park_drain.retired, (uint64_t)r->complete,
         (uint64_t)r->reason, (uint64_t)r->p.uncertain, r->p.begin, r->end,
         (uint64_t)r->p.reads, (uint64_t)r->p.guards, (uint64_t)r->p.polls,
         (uint64_t)r->p.attempts, (uint64_t)r->p.writes, r->p.initial, r->p.final,
         (uint64_t)park_drain.policy[0], (uint64_t)park_drain.policy[1], (uint64_t)park_drain.refusal.check,
         (uint64_t)park_drain.refusal.path, (uint64_t)park_drain.refusal.offset, park_drain.refusal.at,
-        park_drain.refusal.observed);
+        park_drain.refusal.observed, (uint64_t)park_drain.core_before, (uint64_t)park_drain.core_awake,
+        park_drain.awake_at, (uint64_t)park_drain.core_after);
 }

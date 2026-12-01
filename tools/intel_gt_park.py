@@ -21,8 +21,9 @@ TIMING_PREFIXES = (b'laptop-capture: boot options=', b'intel-park-forcewake: ', 
 
 DMA_CHECKS = ('binding', 'entry_clock', 'park_state', 'owner', 'hda_hold', 'writer_pin', 'remapper_alias',
               'upper_alias', 'wake_aliases', 'pipe_a', 'pci_bus_master', 'smi', 'forcewake', 'rc6',
-              'idle_policy', 'exit_clock')
+              'idle_policy', 'exit_clock', 'initial_ack')
 DMA_PATHS = ('enter', 'guard', 'read', 'write', 'close')
+DMA_AWAKE_CORE = (0x40800300, 0x40800000)
 
 def verify_timing_file(timing, exit_log):
     rows = [row for row in exit_log.splitlines(keepends=True) if row.startswith(TIMING_PREFIXES)]
@@ -76,17 +77,20 @@ def upper_result(lines, cold, summary, backing_guard):
 def park_dma_result(lines, summary, cold, upper):
     rows = [line for line in lines if line.startswith('intel-park-dma: ')]
     require(len(rows) == 1)
-    traced = rows[0].startswith('intel-park-dma: v=2 ')
-    refusal_keys = ('check', 'path', 'offset', 'at', 'observed') if traced else ()
+    version = 3 if rows[0].startswith('intel-park-dma: v=3 ') else 2 if rows[0].startswith('intel-park-dma: v=2 ') else 1
+    refusal_keys = ('check', 'path', 'offset', 'at', 'observed') if version >= 2 else ()
+    core_keys = ('before_core', 'awake_core', 'awake_at', 'after_core') if version == 3 else ()
     record = fields(rows[0], 'intel-park-dma:', (
         'v', 'mapped', 'retired', 'complete', 'reason', 'uncertain', 'begin', 'end', 'reads', 'guards',
-        'polls', 'attempts', 'writes', 'initial', 'final', 'control0', 'control1', *refusal_keys,
-    ), ('initial', 'final', 'control0', 'control1', 'offset', 'observed'), versions=(2,) if traced else (1,))
+        'polls', 'attempts', 'writes', 'initial', 'final', 'control0', 'control1', *refusal_keys, *core_keys,
+    ), ('initial', 'final', 'control0', 'control1', 'offset', 'observed',
+        'before_core', 'awake_core', 'after_core'), versions=(version,))
     refusal = None
-    if traced:
+    if refusal_keys:
         check, path, offset, at, observed = (record[k] for k in refusal_keys)
         if check:
-            require(1 <= check <= len(DMA_CHECKS) and 1 <= path <= len(DMA_PATHS) and record['mapped'])
+            require(1 <= check <= (len(DMA_CHECKS) if version == 3 else 16) and
+                    1 <= path <= len(DMA_PATHS) and record['mapped'])
             require(path == 3 and offset % 4 == 0 and offset <= 0x50c or
                     path == 4 and offset == 0x50c or path in (1, 2, 5) and offset == 0)
             require(not summary['sampled'] and (not record['complete'] or path == 5))
@@ -119,8 +123,24 @@ def park_dma_result(lines, summary, cold, upper):
         require(not record['end'])
     restored = bool(record['complete'] and record['retired'] and record['control1'] == record['control0'])
     require(not summary['sampled'] or record['complete'] and (restored or not summary['returned']))
+    awake_at = record.get('awake_at', 0)
+    if core_keys:
+        before, awake, after = (record[k] for k in ('before_core', 'awake_core', 'after_core'))
+        require(max(before, awake, after) <= 0xffffffff and
+                (not before or record['attempts'] and before & 7 == 3) and
+                (not record['writes'] or before and samples and upper['points'] and
+                 record['initial'] == 0x0200000000000000 and
+                 samples[0]['core'] & 7 == upper['points'][0]['core_after'] & 7 == 3) and
+                (not after or record['writes'] and (after & 7 == 3 or after in DMA_AWAKE_CORE)) and
+                (after not in DMA_AWAKE_CORE or awake_at) and
+                (not record['complete'] or after) and bool(awake_at) == bool(awake))
+        if awake_at:
+            limit = samples[1]['begin'] if len(samples) == 2 else summary['poll_origin_us'] + 10000
+            require(record['writes'] and after and awake in DMA_AWAKE_CORE and record['begin'] <= awake_at <= limit)
+    bracketed = bool(restored and upper['all_samples_rc6'] and cold['residency_delta_mod32'] and not awake_at)
     return dict(summary=record, refusal=refusal, restored=restored,
-                bracketed=bool(restored and upper['all_samples_rc6'] and cold['residency_delta_mod32']))
+                bracketed=bracketed,
+                acknowledged_under_hold=bool(restored and upper['complete']) if core_keys else bracketed)
 
 
 def arbiter(words, opened, strict_reset=False):

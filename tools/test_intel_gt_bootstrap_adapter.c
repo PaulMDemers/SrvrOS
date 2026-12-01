@@ -192,7 +192,8 @@ static bool intel_display_test_park_drain_read(uint32_t offset, uint32_t *out) {
         case 44: *out = 0x08000000; break;
         case 0x50c:
             if (model_park_drain_writes && bf("park-cold-vcs1-upper-drain-ack", 1)) return false;
-            *out = model_park_drain_writes ? 0x12030000 : 0x02000000;
+            *out = model_park_drain_writes || bf("park-cold-vcs1-upper-drain-stale", 1) ?
+                0x12030000 : 0x02000000;
             break;
         default: *out = 0; break;
     }
@@ -207,8 +208,13 @@ static enum intel_gt_write intel_display_test_park_drain_write(uint32_t offset, 
     return GT_WRITE_DONE;
 }
 static uint32_t intel_display_test_park_drain_core(void) {
-    if (model_park_drain_writes && ++model_park_drain_post_store_checks == 2 &&
-        bf("park-cold-vcs1-upper-drain-rc6", 1)) return 0x40800000;
+    if (!model_park_drain_writes && park_drain.drain.p.attempts &&
+        bf("park-cold-vcs1-upper-drain-before", 1))
+        return 0x40800300;
+    if (model_park_drain_writes && ++model_park_drain_post_store_checks >= 2) {
+        if (bf("park-cold-vcs1-upper-drain-awake", 1)) return 0x40800300;
+        if (bf("park-cold-vcs1-upper-drain-unknown", 1)) return UINT32_MAX;
+    }
     return 0x10800303;
 }
 static bool intel_display_test_park_upper_translation(uint64_t *physical) {
@@ -242,7 +248,8 @@ static void intel_display_test_park_upper_read(unsigned n,uint32_t *high,uint32_
     *high = (uint32_t)(backing.pte[0] >> 32);
     *low = (uint32_t)backing.pte[0];
     *again = *high ^ (uint32_t)bf("park-cold-vcs1-upper-drift",1);
-    *after = bf("park-cold-vcs1-upper-wake",n+1) ? 0u : 3u;
+    *after = n && !strcmp(bootstrap_mode, "park-cold-vcs1-upper-drain-awake") ? 0x40800300u :
+        bf("park-cold-vcs1-upper-wake",n+1) ? 0u : 3u;
 }
 static bool intel_display_test_park_rc1e_trial(void) {
     return !strncmp(bootstrap_mode,"park-rc1e",9);
@@ -273,7 +280,7 @@ static void intel_display_test_park_cold_read(unsigned n,uint32_t *core,uint32_t
     assert(n<2 && !wake_ack && !(wake_request&0xffff) && wake_irq && gpu_command==3 &&
            !pulses && !bcs_stop.writes && park_model[0]==PARK_RC6 && !display_access_allowed());
     if (intel_display_test_park_vcs1_trial()) assert(model_park_vcs1 == PARK_MAX_IDLE);
-    *core=3;
+    *core = n && !strcmp(bootstrap_mode, "park-cold-vcs1-upper-drain-awake") ? 0x40800300u : 3u;
     *residency=!strcmp(bootstrap_mode,"park-cold-float") && n ? UINT32_MAX : 0xffffff00u+4000u*n;
 }
 static void intel_display_test_park_store(unsigned reg,uint32_t value) {
@@ -663,7 +670,9 @@ static uint32_t intel_display_test_bootstrap_smi_count(unsigned point) {
  if(point==BOOT_SMI_PARK)
   return bootstrap_smi.first + (bf("park-smi",air_park.smi_checks) ||
    (!strcmp(bootstrap_mode,"park-cold-vcs1-edge-smi") && model_edge_reads) ||
-   (!strcmp(bootstrap_mode,"park-cold-window-smi") && air_park.cold_attempts==2));
+   (!strcmp(bootstrap_mode,"park-cold-window-smi") && air_park.cold_attempts==2) ||
+   (model_park_drain_writes && park_drain.drain.p.state==VTD_DRAIN_POLLING &&
+    bf("park-cold-vcs1-upper-drain-smi", 1)));
  assert(point>=BOOT_SMI_START && point<=BOOT_SMI_END);
  unsigned sample=bootstrap_smi.reads+1;
  if(!strcmp(bootstrap_mode,"smi-wrap"))return bf("smi-wrap",sample)?0:UINT32_MAX;
@@ -866,6 +875,7 @@ static bool intel_display_test_bootstrap_expected(void) {
     !strcmp(bootstrap_mode,"park-cold-vcs1") || !strcmp(bootstrap_mode,"park-cold-vcs1-edge") ||
     !strcmp(bootstrap_mode,"park-cold-vcs1-upper") || !strcmp(bootstrap_mode,"park-cold-vcs1-upper-wake") ||
     !strcmp(bootstrap_mode,"park-cold-vcs1-upper-drain") ||
+    !strcmp(bootstrap_mode,"park-cold-vcs1-upper-drain-awake") ||
     !strcmp(bootstrap_mode,"flush-quiet") || !strcmp(bootstrap_mode,"flush-stale") ||
     !strcmp(bootstrap_mode,"flush-chatter") || !strcmp(bootstrap_mode,"flush-latched"))return true;
 #endif
@@ -1757,13 +1767,16 @@ int main(int argc,char **argv) {
  if (park_drain_trial) {
   if (!strcmp(bootstrap_mode,"park-cold-vcs1-upper-drain-ack") ||
       !strcmp(bootstrap_mode,"park-cold-vcs1-upper-drain-late") ||
-      !strcmp(bootstrap_mode,"park-cold-vcs1-upper-drain-rc6")) {
+      !strcmp(bootstrap_mode,"park-cold-vcs1-upper-drain-unknown") ||
+      !strcmp(bootstrap_mode,"park-cold-vcs1-upper-drain-smi")) {
    assert(model_park_drain_writes == 1 && !park_drain.drain.complete &&
           host_park_drain_writer && !air_park.returned && !pulses && intel_gt_wake_retained());
    return code;
   }
   assert(!model_park_drain_pa && !host_park_drain_writer && park_drain.retired && air_park.returned);
-  if (!strcmp(bootstrap_mode,"park-cold-vcs1-upper-drain-cap")) {
+  if (!strcmp(bootstrap_mode,"park-cold-vcs1-upper-drain-cap") ||
+      !strcmp(bootstrap_mode,"park-cold-vcs1-upper-drain-before") ||
+      !strcmp(bootstrap_mode,"park-cold-vcs1-upper-drain-stale")) {
    assert(!model_park_drain_writes && !air_park.sampled && air_park.cold_count == 1);
    return code;
   }
