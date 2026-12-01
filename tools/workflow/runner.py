@@ -439,7 +439,7 @@ class Runner:
             if trial_profile in GT_PARK_PROFILES:
                 manifest['park_upper_version'] = 1
             if trial_profile == GT_PARK_DRAIN:
-                manifest['park_dma_version'] = 1
+                manifest['park_dma_version'] = 2
         if trial_profile==FIRMWARE_IMPORT:
             manifest.update(owned_page_slot=12291, owned_page_version=4)
         self.frozen(manifest)
@@ -584,6 +584,8 @@ class Runner:
         park_contract = GT_PARK_PROFILES.get(manifest['profile'])
         if park_contract and payload.get('software_park_version') != park_contract[0]:
             raise ValueError('Staged software park contract differs from frozen manifest')
+        if manifest['profile'] == GT_PARK_DRAIN and payload.get('park_dma_version', 1) != manifest['park_dma_version']:
+            raise ValueError('Staged remapper receipt differs from frozen manifest')
         recipe = next(line.split('cmdline:', 1)[1].strip() for line in (stage / 'limine.conf').read_text().splitlines() if 'cmdline:' in line)
         recipe_parser, _, _ = trial_parsers(manifest['profile'])
         if recipe_parser(recipe) != dict(release=release, volume=manifest['unit']['volume']):
@@ -914,7 +916,10 @@ class Runner:
                 if manifest.get('park_upper_version'):
                     diagnostic_complete = diagnostic_complete and park.get('upper', {}).get('complete', False)
                 if manifest.get('park_dma_version'):
-                    diagnostic_complete = diagnostic_complete and park.get('dma', {}).get('bracketed', False)
+                    dma = park.get('dma', {})
+                    if dma.get('summary', {}).get('v') != manifest['park_dma_version']:
+                        raise ValueError('Native remapper receipt differs from frozen manifest')
+                    diagnostic_complete = diagnostic_complete and dma.get('bracketed', False)
                 diagnostic_complete = (diagnostic_complete and park.get('complete', False) and
                                        park['summary']['v'] == state['software_park_version'])
             if state.get('pipe_writer_version'):

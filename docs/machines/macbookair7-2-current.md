@@ -588,6 +588,13 @@ The outstanding question is which live check changes after the drain
 store. This receipt establishes neither drain completion nor which
 guard rejected the read.
 
+The next checkpoint starts at `4a25fe80b` on main `949da67a6`.
+Air6,1 PR 567 and the Pro11,2 network work have separate scopes.
+Record the first failed check in the parked graphics-remapper adapter,
+including its caller, register offset, clock and available sample. Save
+that receipt to USB, preserve the existing 10 ms window and retention
+rules, and keep the original framebuffer pinned with zero GGTT writes.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep

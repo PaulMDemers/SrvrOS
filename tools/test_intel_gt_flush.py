@@ -819,12 +819,14 @@ class FlushAcknowledgements(unittest.TestCase):
         row = next(row for row in compact.splitlines(keepends=True) if row.startswith(b'intel-park-dma: '))
         with self.assertRaises(ValueError):
             verify_timing_file(compact.replace(row, b''), full)
+        historical = row.decode().split(' check=')[0].replace('v=2', 'v=1') + '\n'
+        self.assertTrue(bootstrap_result(text.replace(row.decode(), historical))['flush']['park']['dma']['bracketed'])
         for forged in ('final=0x0200000000000000', f"end={second['begin'] + 1}", 'writes=0'):
             key = forged.split('=')[0]
             altered = re.sub(rf'\b{key}=\S+', forged, row.decode())
             with self.subTest(forged=forged), self.assertRaises(ValueError):
                 bootstrap_result(text.replace(row.decode(), altered))
-        for mode in ('cap', 'ack', 'late'):
+        for mode in ('cap', 'ack', 'late', 'rc6'):
             with self.subTest(mode=mode):
                 fault = bootstrap_result(observe('park-cold-vcs1-upper-drain-' + mode, 1))
                 park = fault['flush']['park']
@@ -834,6 +836,14 @@ class FlushAcknowledgements(unittest.TestCase):
                 self.assertEqual(dma['retired'], int(mode == 'cap'))
                 if mode != 'cap':
                     self.assertEqual(fault['reset']['reset_writes'], 0)
+                refusal = park['dma']['refusal']
+                if mode == 'rc6':
+                    self.assertEqual((dma['reads'], dma['guards'], dma['polls']), (25, 28, 0))
+                    self.assertEqual((refusal['check'], refusal['path'], refusal['offset'], refusal['observed']),
+                                     ('rc6', 'read', 0x1c, 0x40800000))
+                    self.assertGreater(refusal['at'], dma['begin'])
+                else:
+                    self.assertIsNone(refusal)
 
     def test_immediate_forcewake_packet_cannot_grant_traffic_ownership(self):
         text = observe('park-cold-vcs1-edge')

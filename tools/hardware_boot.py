@@ -835,6 +835,8 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
             manifest["idle_policy_version"] = 1
             manifest["software_park_version"] = {"rc6-ggtt": 13, "rc6-drain": 14}.get(intel_gt_flush, 12)
             manifest["park_timing_file_version"] = 1
+            if intel_gt_flush == "rc6-drain":
+                manifest["park_dma_version"] = 2
             manifest["pipe_writer_version"] = 1
             manifest["scanout_backing_guard_version"] = 2
             manifest["boot_surface_owner_version"] = 2

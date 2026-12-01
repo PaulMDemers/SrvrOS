@@ -19,6 +19,10 @@ TIMING_PREFIXES = (b'laptop-capture: boot options=', b'intel-park-forcewake: ', 
                    b'intel-park-rc1e: ', b'intel-park-upper: ', b'intel-park-upper-sample: ',
                    b'intel-park-dma: ')
 
+DMA_CHECKS = ('binding', 'entry_clock', 'park_state', 'owner', 'hda_hold', 'writer_pin', 'remapper_alias',
+              'upper_alias', 'wake_aliases', 'pipe_a', 'pci_bus_master', 'smi', 'forcewake', 'rc6',
+              'idle_policy', 'exit_clock')
+DMA_PATHS = ('enter', 'guard', 'read', 'write', 'close')
 
 def verify_timing_file(timing, exit_log):
     rows = [row for row in exit_log.splitlines(keepends=True) if row.startswith(TIMING_PREFIXES)]
@@ -72,10 +76,24 @@ def upper_result(lines, cold, summary, backing_guard):
 def park_dma_result(lines, summary, cold, upper):
     rows = [line for line in lines if line.startswith('intel-park-dma: ')]
     require(len(rows) == 1)
+    traced = rows[0].startswith('intel-park-dma: v=2 ')
+    refusal_keys = ('check', 'path', 'offset', 'at', 'observed') if traced else ()
     record = fields(rows[0], 'intel-park-dma:', (
         'v', 'mapped', 'retired', 'complete', 'reason', 'uncertain', 'begin', 'end', 'reads', 'guards',
-        'polls', 'attempts', 'writes', 'initial', 'final', 'control0', 'control1',
-    ), ('initial', 'final', 'control0', 'control1'))
+        'polls', 'attempts', 'writes', 'initial', 'final', 'control0', 'control1', *refusal_keys,
+    ), ('initial', 'final', 'control0', 'control1', 'offset', 'observed'), versions=(2,) if traced else (1,))
+    refusal = None
+    if traced:
+        check, path, offset, at, observed = (record[k] for k in refusal_keys)
+        if check:
+            require(1 <= check <= len(DMA_CHECKS) and 1 <= path <= len(DMA_PATHS) and record['mapped'])
+            require(path == 3 and offset % 4 == 0 and offset <= 0x50c or
+                    path == 4 and offset == 0x50c or path in (1, 2, 5) and offset == 0)
+            require(not summary['sampled'] and (not record['complete'] or path == 5))
+            refusal = dict(check=DMA_CHECKS[check-1], path=DMA_PATHS[path-1],
+                           offset=offset, at=at, observed=observed)
+        else:
+            require(not (path or offset or at or observed))
     require(0 <= record['retired'] <= record['mapped'] <= 1 and 0 <= record['complete'] <= 1 and
             0 <= record['writes'] <= record['attempts'] <= 1 and 0 <= record['uncertain'] <= 1 and
             0 <= record['polls'] <= 256 and
@@ -101,7 +119,7 @@ def park_dma_result(lines, summary, cold, upper):
         require(not record['end'])
     restored = bool(record['complete'] and record['retired'] and record['control1'] == record['control0'])
     require(not summary['sampled'] or record['complete'] and (restored or not summary['returned']))
-    return dict(summary=record, restored=restored,
+    return dict(summary=record, refusal=refusal, restored=restored,
                 bracketed=bool(restored and upper['all_samples_rc6'] and cold['residency_delta_mod32']))
 
 

@@ -42,6 +42,7 @@ static bool intel_display_test_park_drain_map(uint64_t);
 static bool intel_display_test_park_drain_unmap(uint64_t *);
 static bool intel_display_test_park_drain_read(uint32_t,uint32_t *);
 static enum intel_gt_write intel_display_test_park_drain_write(uint32_t,uint32_t);
+static uint32_t intel_display_test_park_drain_core(void);
 static void intel_display_test_park_census(unsigned);
 static bool test_park_census_drift;
 static unsigned model_engine_ro;
@@ -154,7 +155,7 @@ static unsigned model_edge_reads;
 static uint32_t park_model[2] = {PARK_AUTO,PARK_RC6};
 static uint64_t model_park_upper_pa;
 static uint64_t model_park_drain_pa;
-static unsigned model_park_drain_writes;
+static unsigned model_park_drain_writes, model_park_drain_post_store_checks;
 static enum intel_gt_park_mode intel_display_test_park_mode(void) {
     const char drain[] = "park-cold-vcs1-upper-drain";
     const char upper[] = "park-cold-vcs1-upper";
@@ -204,6 +205,11 @@ static enum intel_gt_write intel_display_test_park_drain_write(uint32_t offset, 
     ++model_park_drain_writes;
     if (bf("park-cold-vcs1-upper-drain-late", 1)) ticks += BDW_TRAFFIC_BLOCK_US;
     return GT_WRITE_DONE;
+}
+static uint32_t intel_display_test_park_drain_core(void) {
+    if (model_park_drain_writes && ++model_park_drain_post_store_checks == 2 &&
+        bf("park-cold-vcs1-upper-drain-rc6", 1)) return 0x40800000;
+    return 0x10800303;
 }
 static bool intel_display_test_park_upper_translation(uint64_t *physical) {
     if (!model_park_upper_pa) return false;
@@ -1750,7 +1756,8 @@ int main(int argc,char **argv) {
  }
  if (park_drain_trial) {
   if (!strcmp(bootstrap_mode,"park-cold-vcs1-upper-drain-ack") ||
-      !strcmp(bootstrap_mode,"park-cold-vcs1-upper-drain-late")) {
+      !strcmp(bootstrap_mode,"park-cold-vcs1-upper-drain-late") ||
+      !strcmp(bootstrap_mode,"park-cold-vcs1-upper-drain-rc6")) {
    assert(model_park_drain_writes == 1 && !park_drain.drain.complete &&
           host_park_drain_writer && !air_park.returned && !pulses && intel_gt_wake_retained());
    return code;

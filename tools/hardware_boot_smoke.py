@@ -949,6 +949,8 @@ def main():
                                             assert not park['upper']['summary']['mapped']
                                             if park_version == 14:
                                                 assert not park['dma']['bracketed'] and not park['dma']['summary']['mapped']
+                                                assert park['dma']['summary']['v'] == manifest.get('park_dma_version', 1)
+                                                assert park['dma']['refusal'] is None
                                         else:
                                             assert not any(value for key, value in park['rc1e'].items() if key != 'v')
                                     if manifest.get('pipe_writer_version') == 1:

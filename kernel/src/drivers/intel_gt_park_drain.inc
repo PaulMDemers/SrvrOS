@@ -1,10 +1,25 @@
 /* Disabled graphics-remapper drain inside the original owner's cold window.
  * The remapper receipt covers memory-side requests. It grants no GGTT lease. */
 enum { PARK_DRAIN_CPD = 0xc5280000u };
+enum park_drain_check {
+    PARK_DMA_BINDING = 1, PARK_DMA_ENTRY_CLOCK, PARK_DMA_PARK, PARK_DMA_OWNER,
+    PARK_DMA_HDA, PARK_DMA_WRITER, PARK_DMA_ALIAS, PARK_DMA_UPPER,
+    PARK_DMA_WAKE_ALIAS, PARK_DMA_PIPE, PARK_DMA_PCI, PARK_DMA_SMI,
+    PARK_DMA_FORCEWAKE, PARK_DMA_RC6, PARK_DMA_POLICY, PARK_DMA_EXIT_CLOCK,
+};
+enum park_drain_path {
+    PARK_DMA_ENTER = 1, PARK_DMA_GUARD, PARK_DMA_READ, PARK_DMA_WRITE, PARK_DMA_CLOSE,
+};
 static struct {
     struct intel_vtd_drain_source source;
     struct intel_vtd_drain drain;
     uint32_t policy[2];
+    struct {
+        enum park_drain_check check;
+        enum park_drain_path path;
+        uint32_t offset;
+        uint64_t at, observed;
+    } refusal;
     bool mapped, retired, writer;
 } park_drain;
 
@@ -81,47 +96,90 @@ static uint64_t park_drain_now(void *context)
         at - air_park.poll_origin_us < BDW_TRAFFIC_BLOCK_US ? at : 0;
 }
 
-static bool park_drain_live(void)
+static bool park_drain_refuse(enum park_drain_path path, uint32_t offset,
+                             enum park_drain_check check, uint64_t observed)
+{
+    if (!park_drain.refusal.check) {
+        park_drain.refusal.check = check;
+        park_drain.refusal.path = path;
+        park_drain.refusal.offset = offset;
+        park_drain.refusal.at = timer_monotonic_us();
+        park_drain.refusal.observed = observed;
+    }
+    return false;
+}
+
+static bool park_drain_live(enum park_drain_path path, uint32_t offset)
 {
     const uint64_t root = gt_bootstrap_native.root, page = INTEL_VTD_DRAIN_UNIT;
     const struct intel_gt_access *g = air_park.owner;
     struct wake_adapter *a = air_park.adapter;
-    uint32_t request, ack;
-    uint64_t actual;
-    if (!park_drain_now(&park_drain) || !air_park.active || !g || g->state != GT_ACCESS_OPENING ||
-        g->idle_writes != 1 || air_park.cold_count != 1 || !wake_irq_off() ||
-        !bootstrap_owner_binding() || !bootstrap_borrow_bound() || gt_bootstrap_native.epoch_calls ||
-        gt_bootstrap_native.issued || bcs_stop.writes || !intel_hda_gpu_live(&joint.scope) ||
-        !park_drain.mapped || park_drain.retired || !park_drain.writer ||
-        !vmm_reserved_guard_writer_held(&slot_widi.guard, root, page, GT_MEMORY_VA, &park_drain) ||
-        !park_drain_translation(&actual) || actual != page || !park_upper_matches() ||
-        !completion_mapping(a,0) || !completion_mapping(a,1) || !completion_mapping(a,2) ||
-        !park_panel_bound() || !park_pci_inhibited(a) ||
-        !bootstrap_smi.reads || bootstrap_smi.fault ||
-        bootstrap_smi_count(BOOT_SMI_PARK) != bootstrap_smi.first ||
-        !park_always_on_raw(&request, &ack) || (request & 0xffffu) || ack)
-        return false;
+    uint32_t request = 0, ack = 0;
+    uint64_t actual = 0;
+    if (!park_drain_now(&park_drain))
+        return park_drain_refuse(path, offset, PARK_DMA_ENTRY_CLOCK, 0);
+    if (!air_park.active || !g || g->state != GT_ACCESS_OPENING ||
+        g->idle_writes != 1 || air_park.cold_count != 1 || !wake_irq_off())
+        return park_drain_refuse(path, offset, PARK_DMA_PARK, g ? g->state : 0);
+    if (!bootstrap_owner_binding() || !bootstrap_borrow_bound() || gt_bootstrap_native.epoch_calls ||
+        gt_bootstrap_native.issued || bcs_stop.writes)
+        return park_drain_refuse(path, offset, PARK_DMA_OWNER, 0);
+    if (!intel_hda_gpu_live(&joint.scope))
+        return park_drain_refuse(path, offset, PARK_DMA_HDA, 0);
+    if (!park_drain.mapped || park_drain.retired || !park_drain.writer ||
+        !vmm_reserved_guard_writer_held(&slot_widi.guard, root, page, GT_MEMORY_VA, &park_drain))
+        return park_drain_refuse(path, offset, PARK_DMA_WRITER, 0);
+    if (!park_drain_translation(&actual) || actual != page)
+        return park_drain_refuse(path, offset, PARK_DMA_ALIAS, actual);
+    if (!park_upper_matches())
+        return park_drain_refuse(path, offset, PARK_DMA_UPPER, 0);
+    if (!completion_mapping(a,0) || !completion_mapping(a,1) || !completion_mapping(a,2))
+        return park_drain_refuse(path, offset, PARK_DMA_WAKE_ALIAS, 0);
+    if (!park_panel_bound())
+        return park_drain_refuse(path, offset, PARK_DMA_PIPE, air_park.plane);
+    if (!park_pci_inhibited(a))
+        return park_drain_refuse(path, offset, PARK_DMA_PCI, 0);
+    if (!bootstrap_smi.reads || bootstrap_smi.fault)
+        return park_drain_refuse(path, offset, PARK_DMA_SMI, bootstrap_smi.fault);
+    uint32_t smi = bootstrap_smi_count(BOOT_SMI_PARK);
+    if (smi != bootstrap_smi.first)
+        return park_drain_refuse(path, offset, PARK_DMA_SMI, smi);
+    if (!park_always_on_raw(&request, &ack) || (request & 0xffffu) || ack)
+        return park_drain_refuse(path, offset, PARK_DMA_FORCEWAKE, (uint64_t)request << 32 | ack);
 #ifdef SRVROS_INTEL_DISPLAY_HOST_TEST
-    uint32_t core = 3;
+    uint32_t core = intel_display_test_park_drain_core();
 #else
     uint32_t core = *(volatile const uint32_t *)(WAKE_VA + 8192 + 0x60);
 #endif
-    return (core & 7u) == 3 && park_drain.policy[0] == PARK_DRAIN_CPD && park_drain_now(&park_drain);
+    if ((core & 7u) != 3)
+        return park_drain_refuse(path, offset, PARK_DMA_RC6, core);
+    if (park_drain.policy[0] != PARK_DRAIN_CPD)
+        return park_drain_refuse(path, offset, PARK_DMA_POLICY, park_drain.policy[0]);
+    return park_drain_now(&park_drain) || park_drain_refuse(path, offset, PARK_DMA_EXIT_CLOCK, 0);
+}
+
+static bool park_drain_bound(void *context, const struct intel_vtd_drain_source *source,
+                             enum park_drain_path path, uint32_t offset)
+{
+    if (context != &park_drain || source != &park_drain.source)
+        return park_drain_refuse(path, offset, PARK_DMA_BINDING, 0);
+    const struct intel_vtd_drain_binding *b = &source->binding;
+    if (source->consumer == &park_drain.drain && b->owner == air_park.owner &&
+        b->lifetime == &gt_bootstrap_native.borrow && b->root == gt_bootstrap_native.root &&
+        b->epoch == slot_widi.guard.epoch)
+        return park_drain_live(path, offset);
+    return park_drain_refuse(path, offset, PARK_DMA_BINDING, 0);
 }
 
 static bool park_drain_guard(void *context, const struct intel_vtd_drain_source *source)
 {
-    if (context != &park_drain || source != &park_drain.source) return false;
-    const struct intel_vtd_drain_binding *b = &source->binding;
-    return source->consumer == &park_drain.drain && b->owner == air_park.owner &&
-        b->lifetime == &gt_bootstrap_native.borrow && b->root == gt_bootstrap_native.root &&
-        b->epoch == slot_widi.guard.epoch && park_drain_live();
+    return park_drain_bound(context, source, PARK_DMA_GUARD, 0);
 }
 
 static bool park_drain_read(void *context, uint32_t offset, uint32_t *out)
 {
     if (!out || (offset & 3u) || offset > 0x50cu ||
-        !park_drain_guard(context, &park_drain.source)) return false;
+        !park_drain_bound(context, &park_drain.source, PARK_DMA_READ, offset)) return false;
 #ifdef SRVROS_INTEL_DISPLAY_HOST_TEST
     return intel_display_test_park_drain_read(offset, out);
 #else
@@ -137,7 +195,8 @@ static enum intel_gt_write park_drain_write(void *context, uint32_t offset, uint
     const struct intel_vtd_drain *drain = &park_drain.drain;
     if (offset != 0x50cu || value != INTEL_VTD_DRAIN_REQUEST ||
         drain->p.state != VTD_DRAIN_REQUESTING || drain->p.attempts != 1 ||
-        drain->p.writes || !park_drain_guard(context, &park_drain.source)) return GT_WRITE_NONE;
+        drain->p.writes || !park_drain_bound(context, &park_drain.source, PARK_DMA_WRITE, offset))
+        return GT_WRITE_NONE;
 #ifdef SRVROS_INTEL_DISPLAY_HOST_TEST
     return intel_display_test_park_drain_write(offset, value);
 #else
@@ -155,7 +214,7 @@ static void park_drain_pause(void *context)
 
 static bool park_drain_cold(void)
 {
-    if (!park_drain_live()) return false;
+    if (!park_drain_live(PARK_DMA_ENTER, 0)) return false;
     park_drain.source.object = &park_drain.source;
     /* The reserved writer's generation identifies this DMA lifetime. The
      * inherited engine epoch can still be zero and stays checked separately
@@ -177,16 +236,18 @@ static bool park_drain_cold(void)
         if (drain->p.writes || drain->p.uncertain) air_park.adapter->uncertain = true;
         return false;
     }
-    return park_drain_live();
+    return park_drain_live(PARK_DMA_CLOSE, 0);
 }
 
 static void park_drain_report(void)
 {
     const struct intel_vtd_drain *r = &park_drain.drain;
-    console_printf("intel-park-dma: v=1 mapped=%u retired=%u complete=%u reason=%u uncertain=%u begin=%u end=%u reads=%u guards=%u polls=%u attempts=%u writes=%u initial=%x final=%x control0=%x control1=%x\n",
+    console_printf("intel-park-dma: v=2 mapped=%u retired=%u complete=%u reason=%u uncertain=%u begin=%u end=%u reads=%u guards=%u polls=%u attempts=%u writes=%u initial=%x final=%x control0=%x control1=%x check=%u path=%u offset=%x at=%u observed=%x\n",
         (uint64_t)park_drain.mapped, (uint64_t)park_drain.retired, (uint64_t)r->complete,
         (uint64_t)r->reason, (uint64_t)r->p.uncertain, r->p.begin, r->end,
         (uint64_t)r->p.reads, (uint64_t)r->p.guards, (uint64_t)r->p.polls,
         (uint64_t)r->p.attempts, (uint64_t)r->p.writes, r->p.initial, r->p.final,
-        (uint64_t)park_drain.policy[0], (uint64_t)park_drain.policy[1]);
+        (uint64_t)park_drain.policy[0], (uint64_t)park_drain.policy[1], (uint64_t)park_drain.refusal.check,
+        (uint64_t)park_drain.refusal.path, (uint64_t)park_drain.refusal.offset, park_drain.refusal.at,
+        park_drain.refusal.observed);
 }
