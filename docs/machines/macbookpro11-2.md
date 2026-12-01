@@ -121,6 +121,22 @@ capture can distinguish the bootstrap lookup, the later kernel
 lookup, and the socket query without replacing the older result.
 All three adapters stay on the hub.
 
+Cold Edimax release `3fe93d4d21d57b7c` (source `e5e8158b2`, session
+`session-00066188b6b53707-00`) passed DHCP, gateway ping, bootstrap
+DNS, and the later Terminal `host example.com` lookup. The ASUS
+Demers5 interface and LAN bridge both captured the two kernel-port
+queries and successful replies with two A records each. The desktop
+`httpget` still exited with “name not found.” The captures covered the
+guest session without drops and showed no socket DNS query for
+`example.com` and no TCP connection attempt during that session.
+The DNS filter was limited to that exact name, and the saved failure
+does not include the argument `httpget` received. The next comparison
+needs fixed command arguments and DNS sends/results recorded before
+the socket and kernel paths reach the driver. This run confirmed safe
+disconnect, key retirement, workspace save and automatic Ubuntu
+return. Evidence is archived by release under
+`/var/local/srvros-recovery/macbookpro11-2`.
+
 ### External USB Wi-Fi hub
 
 The attached USB2 topology on this unit is a Genesys Logic `05e3:0608`
