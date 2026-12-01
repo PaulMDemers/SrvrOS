@@ -200,6 +200,16 @@ images on internal APFS. It held at least 6.6 GiB free against a 4 GiB
 evidence reserve and a 2 GiB host temporary-storage reserve. All owned guests
 exited and the prior evidence receipts retained their hashes.
 
+The [November 30 integration refresh](../assets/evidence/offline-used-profile-v2-export/closeout-2026-11-30.json)
+qualified source `c5e5d592c` on main `cb6a61b37` with the current filesystem
+and profile code and companion pins. The matched build, 99 installation tests, 12
+portable-profile tests, root selector, and native exFAT admission passed.
+The optional exhaustive I/O fault matrix was skipped. The default installed
+boot proof again verified stopped A's sealed image and baseline, four
+read-only refusals, reconciliation of a private export, and exact restoration
+of the three selected documents across both fresh-B boots. The separate disposable
+APFS volume held its disk reserves.
+
 ## Local console sign-in
 
 `device/apple-silicon/local-console-signin` starts from `b95bc096`, the
