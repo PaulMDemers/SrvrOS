@@ -74,6 +74,8 @@ int main(int argc, char **argv) {
     struct srv_profile_session profile;
     const char *home = srv_profile_session_from_env(&profile) && profile.id[0] ? profile.home : NULL;
 #ifndef SRVPKG_HOST
+    if (argc > 0 && !strcmp(srv_bundle_entry_name(argv[0]), "packages"))
+        return package_review(argc > 1 ? argv[1] : NULL, home);
     if ((argc == 2 || argc == 3) && !strcmp(argv[1], "review")) return package_review(argv[2], home);
 #endif
     int inspect = argc == 3 && !strcmp(argv[1], "inspect");

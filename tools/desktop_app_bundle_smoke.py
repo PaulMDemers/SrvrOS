@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import socket
 import struct
@@ -15,12 +16,13 @@ from desktop_foundation_smoke import QMP
 from displayd_frame_smoke import choose_port, connect_serial, stop_process
 from displayd_resolution_smoke import build_iso
 from exfat_test_image import ExfatFixture
-from serial_records import desktop_progress_end
+from serial_records import APP_STARTUP_TRACE, desktop_progress_end
 
 
 PROFILE = "/fat/home/bundle-test"
 PROFILE_ID = "12345678-1234-4234-8234-123456789abc"
 DOCUMENT = b"/fat/bundle-test/Drawing.BMP"
+TEXT_SAMPLE = b"Bundle document"
 
 
 def drawing_bitmap():
@@ -54,14 +56,15 @@ def package_fixture(root, scratch, sleep_image):
                 ("interrupt.srvpkg", "3.0.0"))
     for filename, version in releases:
         if version == "3.0.0":
-            # The first file appears before the large resource directory is
-            # staged. Splitting the data respects the guest's per-file limit.
+            # The first file appears before the resource directory is staged.
+            # Use many separate writes so the watcher can interrupt staging
+            # even when enumerating a larger release image.
             (bundle / "Contents/z-stage-witness").write_bytes(b"staging\n")
             resources = bundle / "Contents/zz-assets"
             resources.mkdir()
-            for part in range(24):
-                with (resources / f"part-{part:02d}").open("wb") as resource:
-                    resource.truncate(1280 << 10)
+            for part in range(240):
+                with (resources / f"part-{part:03d}").open("wb") as resource:
+                    resource.truncate(128 << 10)
         manifest_path.write_text(json.dumps(manifest | {"version": version}))
         recipe.write_text(json.dumps(metadata | {"version": version}))
         archive = scratch / filename
@@ -106,8 +109,7 @@ installer=$!
 caught=no
 attempt=0
 while test "$attempt" -lt 160; do
-    if find {store} -name z-stage-witness | grep -q z-stage-witness; then
-        kill -9 "$installer" || exit 1
+    if find {store} -name z-stage-witness | sh -c 'read witness && kill -9 "$1"' watcher "$installer"; then
         caught=yes
         break
     fi
@@ -159,6 +161,7 @@ def prepare_disk(root, disk):
         "profile.id": f"srvros-profile-v1\n{PROFILE_ID}\n".encode(),
         "portable.json": b"{}\n",
         "Drawing.BMP": drawing_bitmap(),
+        "PlainNote": TEXT_SAMPLE,
         "first.json": first,
         "second.json": json.dumps(manifest).encode(),
         "console.json": json.dumps(manifest | {"id": "org.example.console", "entry": "bin/echo"}).encode(),
@@ -167,6 +170,8 @@ mkdir -p {PROFILE}/Documents {PROFILE}/.config/srvros {PROFILE}/.local/share {PR
 cp /fat/bundle-test/profile.id {PROFILE}/profile.id || exit 1
 cp /fat/bundle-test/portable.json {PROFILE}/.config/srvros/portable.json || exit 1
 cp -R /fat/apps/Sketch.app /fat/home/User.app || exit 1
+cp -R /fat/apps/Text.app /fat/home/TextCopy.app || exit 1
+chmod 755 /fat/home/TextCopy.app/Contents/bin/text || exit 1
 mkdir -p /fat/home/Console.app/Contents/bin || exit 1
 cp /fat/bundle-test/console.json /fat/home/Console.app/Contents/manifest.json || exit 1
 cp /fat/bin/echo /fat/home/Console.app/Contents/bin/echo || exit 1
@@ -223,7 +228,7 @@ def main():
                     nonlocal consumed
                     started = time.monotonic()
                     while True:
-                        positions = [desktop_progress_end(output, marker, consumed) for marker in markers]
+                        positions = [desktop_progress_end(output, marker, consumed, app_startup=True) for marker in markers]
                         if all(position is not None for position in positions):
                             consumed = max(positions)
                             return
@@ -268,6 +273,10 @@ def main():
                 wait(b"srv> ")
                 serial.sendall(b"run /fat/bin/srvapp inspect srvros.sketch\n")
                 wait(b"/fat/apps/Sketch.app/Contents/bin/sketch", b"srv> ")
+                serial.sendall(b"run /fat/bin/srvapp inspect /usr/apps/Text.app\n")
+                wait(b"Text (srvros.text) 1.0.0", b"/usr/apps/Text.app/Contents/bin/text", b"srv> ")
+                serial.sendall(b"run /fat/bin/srvapp inspect srvros.text\n")
+                wait(b"/fat/apps/Text.app/Contents/bin/text", b"srv> ")
                 serial.sendall(b"run /fat/bin/cp -R /fat/apps/Sketch.app /fat/home/Relocated.app\n")
                 wait(b"exited status=0", timeout=75)
                 wait(b"srv> ")
@@ -282,11 +291,43 @@ def main():
                 wait(b"Installed Sketch (org.example.sketch) 2.0.0", b"srvpkg: No valid signature")
                 wait(b"Trusted Smoke Publisher", b"Signature, payload and application verified.", b"srv> ")
                 serial.sendall(f"run /fat/bin/deskd --profile={PROFILE} --apps-trace\n".encode())
+                # The root field identifies a validated system bundle; the
+                # launch record separately confirms its desktop application ID.
                 wait(f"deskd: profile id={PROFILE_ID} home={PROFILE}".encode(),
-                     b"desktools: starting role=text", b"deskd: commit")
+                     b"root=/fat/apps/Text.app",
+                     b"desktop-launch: app=2", b"desktools: starting role=text", b"deskd: commit")
+                def check_bundled_app(title, application, name):
+                    start = len(output)
+                    search(title + " new app")
+                    launch = f"desktop-launch: app={application} pid=".encode()
+                    wait(f"root=/fat/apps/{name}.app".encode(),
+                         launch, b"async=yes")
+                    launch_records = re.sub(APP_STARTUP_TRACE, b"", output[start:])
+                    pid = re.search(re.escape(launch) + rb"([0-9]+) ", launch_records)[1]
+                    wait(b"deskd: opened pid=" + pid)
+                    shortcut("meta_l-w")
+                    wait(b"deskd: retired pid=" + pid)
+
+                for app in (
+                    ("Calculator", 3, "Calculator"),
+                    ("System", 4, "System"),
+                    ("Settings", 5, "Settings"),
+                    ("Help", 8, "Help"),
+                    ("Clock", 9, "Clock"),
+                    ("Network Utility", 11, "Network"),
+                    ("Find Files", 12, "Find"),
+                    ("Profiles", 13, "Profiles"),
+                ):
+                    check_bundled_app(*app)
+
+                search("Text new app")
+                wait(b"root=/fat/apps/Text.app",
+                     b"desktop-launch: app=2", b"desktools: starting role=text", b"deskd: commit")
+                shortcut("ctrl-q")
+                wait(b"desktools: exited role=text failure=0")
 
                 search("Sketch new app")
-                wait(b"desktop-bundle: launched id=srvros.sketch root=/fat/apps/Sketch.app",
+                wait(b"root=/fat/apps/Sketch.app",
                      b"desksketch: loaded bundle welcome resource", b"deskd: commit")
                 shot("sketch")
                 # Six built-ins are pinned. The running Sketch occupies the
@@ -300,7 +341,8 @@ def main():
                 wait(b"desksketch: exited failure=0")
 
                 search("Files new app")
-                wait(b"desktools: starting role=files", b"file-result role=files op=3 status=0")
+                wait(b"root=/fat/apps/Files.app",
+                     b"desktools: starting role=files", b"file-result role=files op=3 status=0")
                 shortcut("ctrl-l")
                 type_text("/usr/apps")
                 qmp.key("ret")
@@ -308,22 +350,36 @@ def main():
                 shot("files")
                 type_text("Sketch")
                 qmp.key("ret")
-                wait(b"desktop-bundle: launched id=srvros.sketch root=/usr/apps/Sketch.app",
+                wait(b"root=/usr/apps/Sketch.app",
                      b"desksketch: loaded bundle welcome resource", b"deskd: commit")
                 shortcut("ctrl-w")
                 wait(b"desksketch: exited failure=0")
+                type_text("Text")
+                qmp.key("ret")
+                wait(b"root=/usr/apps/Text.app",
+                     b"desktop-launch: app=2", b"desktools: starting role=text", b"deskd: commit")
+                shot("text-bundle")
+                shortcut("ctrl-q")
+                wait(b"desktools: exited role=text failure=0")
 
                 search("Terminal new app")
-                wait(b"deskterm: starting", b"deskd: commit")
+                wait(b"root=/fat/apps/Terminal.app",
+                     b"deskterm: starting", b"deskd: commit")
                 type_text("cd /fat/home")
                 qmp.key("ret")
                 type_text("srvapp open ./Relocated.app")
                 qmp.key("ret")
-                wait(b"desktop-bundle: launched id=srvros.sketch root=/fat/home/Relocated.app",
+                wait(b"id=srvros.sketch root=/fat/home/Relocated.app",
                      b"desksketch: loaded bundle welcome resource", b"deskd: opened pid=")
                 shot("relocated")
                 shortcut("ctrl-w")
                 wait(b"desksketch: exited failure=0", b"deskd: retired pid=")
+                type_text("srvapp open ./TextCopy.app")
+                qmp.key("ret")
+                wait(b"id=srvros.text root=/fat/home/TextCopy.app",
+                     b"desktop-launch: app=0", b"desktools: starting role=text", b"deskd: commit")
+                shortcut("ctrl-q")
+                wait(b"desktools: exited role=text failure=0")
                 type_text("srvapp run ./Console.app -- bundle-args > bundle.log")
                 qmp.key("ret")
                 wait(b"/fat/home/Console.app/Contents/bin/echo entry=")
@@ -337,7 +393,7 @@ def main():
                 wait(b"deskterm: exited failure=0")
 
                 search("Installed Sketch")
-                wait(f"desktop-bundle: launched id=org.example.sketch root={PROFILE}/".encode(),
+                wait(f"id=org.example.sketch root={PROFILE}/".encode(),
                      b"desksketch: loaded bundle welcome resource", b"deskd: commit")
                 shot("installed")
                 shortcut("ctrl-w")
@@ -359,19 +415,20 @@ def main():
 
                 def expect_document(app):
                     if app == b"desksketch":
-                        wait(b"desktop-bundle: launched id=org.example.sketch root=",
+                        wait(b"id=org.example.sketch root=",
                              app + b": loaded path=" + DOCUMENT, b"deskd: commit")
                     else:
-                        wait(app + b": loaded path=" + DOCUMENT, b"deskd: commit")
+                        wait(b"root=/fat/apps/Preview.app",
+                             app + b": loaded path=" + DOCUMENT, b"deskd: commit")
                     shortcut("ctrl-w")
                     wait(app + b": exited failure=0")
 
                 choose_document(b"srvros.preview")
                 shot("open-with")
-                launches = output.count(b"desktop-bundle: launched id=org.example.sketch")
+                launches = output.count(f"id=org.example.sketch root={PROFILE}/".encode())
                 shortcut("esc")
                 wait(b"deskd: launcher closed")
-                if output.count(b"desktop-bundle: launched id=org.example.sketch") != launches:
+                if output.count(f"id=org.example.sketch root={PROFILE}/".encode()) != launches:
                     raise RuntimeError("Cancel unexpectedly opened the selected document")
 
                 choose_document(b"srvros.preview")
@@ -406,7 +463,8 @@ def main():
                 for button in (1, 0, 1, 0):
                     qmp.call("human-monitor-command", {"command-line": f"mouse_button {button}"})
                     time.sleep(.09)
-                wait(b"srvpkg: review ready", b"deskd: commit")
+                wait(b"root=/fat/apps/Packages.app",
+                     b"srvpkg: review ready", b"deskd: commit")
                 shot("package-review")
                 shortcut("esc")
                 wait(b"deskd: retired pid=")
@@ -419,10 +477,33 @@ def main():
                 shortcut("esc")
                 wait(b"deskd: retired pid=")
                 search("Packaged Sketch")
-                wait(b"desktop-bundle: launched id=org.example.packaged-sketch root=",
+                wait(b"id=org.example.packaged-sketch root=",
                      b"desksketch: loaded bundle welcome resource", b"deskd: commit")
                 shortcut("ctrl-w")
                 wait(b"desksketch: exited failure=0")
+
+                # Close the resident editor so opening a document must start
+                # the bundle with an initial argument, rather than route IPC.
+                search("Text window")
+                wait(b"deskd: launcher window=")
+                shortcut("ctrl-q")
+                wait(b"desktools: exited role=text failure=0")
+                search("Files window")
+                wait(b"deskd: launcher window=")
+                shortcut("ctrl-l")
+                type_text("/fat/bundle-test")
+                qmp.key("ret")
+                wait(b"files-location path=/fat/bundle-test")
+                type_text("PlainNote")
+                qmp.key("ret")
+                wait(b"root=/fat/apps/Text.app",
+                     b"file-result role=text op=1 status=0 bytes=" + str(len(TEXT_SAMPLE)).encode())
+                shortcut("ctrl-end")
+                type_text(" saved")
+                shortcut("ctrl-s")
+                wait(b"file-result role=text op=2 status=0")
+                shortcut("ctrl-q")
+                wait(b"desktools: exited role=text failure=0")
 
                 shortcut("f10")
                 shortcut("end")
@@ -448,6 +529,8 @@ def main():
                 wait(b"bundle-args", b"srv> ")
                 serial.sendall(b"cat /fat/home/legacy.log\n")
                 wait(b"legacy-path", b"srv> ")
+                serial.sendall(b"cat /fat/bundle-test/PlainNote\n")
+                wait(TEXT_SAMPLE + b" saved", b"srv> ")
                 serial.sendall(b"run /bin/desksketch\n")
                 wait(b"/bin/desksketch entry=", b"srv> ")
                 if b"failure=1" in output or b"exception:" in output:
@@ -457,7 +540,7 @@ def main():
                 qmp.sock.close()
             finally:
                 stop_process(process)
-    print(f"desktop-app-bundle: PASS launch, relocation, profile upgrades, Open With, document defaults, and signed package installation, inventory, rollback, interruption, removal and cleanup. Evidence: {evidence}")
+    print(f"desktop-app-bundle: PASS all built-in bundle launches, Sketch and Text relocation, Text document editing, profile upgrades, Open With, document defaults, and signed package installation, inventory, rollback, interruption, removal and cleanup. Evidence: {evidence}")
 
 
 if __name__ == "__main__":
