@@ -38,7 +38,7 @@ struct bdw_boot_drain_io {
      * in this exact loan. This check is read-only and survives ticket return. */
     bool (*surface_owned)(void *, const struct bdw_boot_page_binding *,
                            const struct scanout_interval *, uint64_t original_backing);
-    /* Inherited no-write trial: independently verify earlier posted peer
+    /* Inherited alias and full-surface no-write trials: verify earlier posted peer
      * writes have completed at their destinations and future peer traffic
      * remains excluded under this exact loan and live traffic ticket. */
     bool (*peer_writes_retired)(void *, const struct bdw_boot_page_binding *,
@@ -79,8 +79,8 @@ bool intel_bdw_boot_drain_run_inherited(struct bdw_boot_drain *, const struct bd
 bool intel_bdw_boot_drain_run_occupied(struct bdw_boot_drain *, const struct bdw_boot_page_binding *,
                                       const struct scanout_interval *firmware_range, const struct bdw_boot_drain_io *);
 /* Qualify the full existing Air 6 MiB alternate including its fetch tail.
- * No PTE or pixel writer. Success returns the traffic ticket and is evidence
- * of a completed trial. A later writable transfer needs its own live proof. */
+ * Require peer completion for the full loan under the active traffic ticket.
+ * No PTE or pixel writer. A later writable transfer needs its own live proof. */
 bool intel_bdw_boot_drain_run_surface(struct bdw_boot_drain *, const struct bdw_boot_page_binding *,
                                      const struct scanout_interval *firmware_range, uint64_t original_backing,
                                      const struct bdw_boot_drain_io *);

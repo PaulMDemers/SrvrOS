@@ -132,7 +132,7 @@ static bool wait_for_drain(struct bdw_boot_drain *d)
         d->l3_ack = traffic.l3_ack;
         if (drained)
             return intel_bdw_traffic_still_blocked(d, sample) && check_l3_policy(d, &traffic) &&
-                   originals_live(d,d->binding.original) && surface_live(d) &&
+                   originals_live(d,d->binding.original) &&
                    intel_bdw_traffic_still_blocked(d, sample) &&
                    d->last > d->requested_at;
         d->io.pause(d->io.ctx);
@@ -249,12 +249,13 @@ static bool run(struct bdw_boot_drain *d, const struct bdw_boot_page_binding *b,
                 uint64_t original_backing)
 {
     bool needs_empty = driver_range && !framebuffer_bytes;
+    bool needs_peer_completion = !bind && (framebuffer_bytes || original_backing);
     if (!d || d->object || !b || !b->driver || !b->epoch || !b->root || (b->root & 4095u) ||
         !(b->plane & (1u << 31)) || (b->plane & (1u << 9)) || (b->surface & 4095u) || b->surface >= b->fence_end ||
         (needs_empty ? b->original != 0 : !(b->original & 1u) || b->original == UINT64_MAX) ||
         !io || !io->ctx || !io->parent || !io->now ||
         !io->pause || !io->read || !io->read_pte || !io->select_l3 || !io->request || !io->held || !io->release ||
-        (framebuffer_bytes && !io->alias_owned) ||
+        (framebuffer_bytes && !io->alias_owned) || (needs_peer_completion && !io->peer_writes_retired) ||
         !scanout_interval_boot_framebuffer_matches(b->mmio, b->aperture, b->aperture_bytes, b->fence_end)) return false;
     d->object = d;
     d->binding = *b;
@@ -311,11 +312,13 @@ static bool run(struct bdw_boot_drain *d, const struct bdw_boot_page_binding *b,
         if (bind->seed.state == BDW_PAGE_SEEDED) expected = bind->seed.entry.replacement;
         if (!originals_live(d,expected) || !held_for_page(bind)) return finish(d, BDW_DRAIN_RETAINED);
     }
-    if (!bind && driver_range && framebuffer_bytes) {
+    if (needs_peer_completion) {
         /* Observe the separate peer completion while the acknowledged GPU
-         * block and the pinned interval still belong to this boot owner. */
+         * block and the pinned interval still belong to this boot owner.
+         * Verify both full-surface vectors after the provider returns. */
         if (!d->io.peer_writes_retired(d->io.ctx, &d->binding, &d->interval, d->ticket) ||
-            !originals_live(d, expected) || !intel_bdw_traffic_still_blocked(d, sample) || !tick(d) || !authorized(d))
+            !originals_live(d, expected) || !surface_live(d) ||
+            !intel_bdw_traffic_still_blocked(d, sample) || !tick(d) || !authorized(d))
             return finish(d, BDW_DRAIN_RETAINED);
         d->peer_completion_seen = true;
     } else if (!tick(d)) return finish(d, BDW_DRAIN_RETAINED);
@@ -349,7 +352,7 @@ bool intel_bdw_boot_drain_run_inherited(struct bdw_boot_drain *d, const struct b
                                        uint64_t framebuffer_first, uint64_t framebuffer_bytes,
                                        const struct bdw_boot_drain_io *io)
 {
-    return driver_range && io && io->peer_writes_retired && inherited_pte(b,framebuffer_first,framebuffer_bytes) &&
+    return driver_range && inherited_pte(b,framebuffer_first,framebuffer_bytes) &&
            run(d,b,driver_range,framebuffer_bytes,io,NULL,NULL,0);
 }
 

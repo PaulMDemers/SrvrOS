@@ -923,6 +923,36 @@ and before returning the requester hold. Keep both translation vectors
 and the original Pipe A pin under the same owner. A native test needs
 live hardware providers for all of these checks.
 
+The Broadwell DMI VC0 status bit reports flow-control negotiation.
+Graphics PCI Advanced Features status reports outstanding non-posted
+requests. Neither supplies destination completion for earlier posted
+writes, and DMI reads through GMADR return unsupported. Three read-only
+Ubuntu samples of the Air's LPC `GEN_PMCON_1` read `0x12e4`, with
+`SMI_LOCK` clear. The earlier PCH capture showed an enabled I/O trap,
+and Intel requires SMI to stay enabled while a trap is armed. The lock
+sample establishes no firmware exclusion. The review changed no chipset
+or GPU controls.
+[Broadwell configuration and memory datasheet](https://www.intel.com/content/www/us/en/content-details/330835/5th-generation-intel-core-processor-family-volume-2-of-2-datasheet.html)
+· [Intel platform I/O datasheet, pp. 166 and 431](https://www.intel.com/content/dam/www/public/us/en/documents/datasheets/core-m-processor-platform-i-o-datasheet.pdf)
+
+The full-surface verifier now checks independent peer completion for
+the exact loan after all five engines and fresh L3 acknowledge, then
+rechecks the pinned original and alternate translation vectors before
+returning the requester hold. The five new regression cases covered a
+missing provider, pending peer writes, returning firmware, a reopened
+display proxy and a changed alternate fetch-tail PTE. All reproduced
+against the old path. The corrected path passed all 490 host and 269 Q35
+cases with zero GGTT writes in the no-write tests. Twelve focused cases
+also passed fatal ASan/UBSan, and the freestanding object met the 2 KiB
+stack-frame limit.
+
+The Air has no qualified provider for posted peer destination
+completion or fresh L3 writeback under continuous firmware and
+display-proxy exclusion. The earlier native park receipt observed no
+powered block and zero fresh engine or L3 acknowledgements. Ubuntu
+stayed at 1%, the one-shot stayed clear, and the I/O-decode USB session
+remains the latest physical result.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep

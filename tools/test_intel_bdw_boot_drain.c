@@ -149,7 +149,8 @@ static bool read_register(void *opaque, uint32_t reg, uint32_t *word)
     case 0x8014:
         if ((f->invalidation_writes == 1 && is(f,"inherited-forward-invalidate-lost")) ||
             (f->invalidation_writes == 2 && is(f,"inherited-rollback-invalidate-lost")) ||
-            (f->peer_checks && is(f,"inherited-drain-peer-proxy-reopened"))) {
+            (f->peer_checks && (is(f,"inherited-drain-peer-proxy-reopened") ||
+                                is(f,"surface-peer-proxy-reopened")))) {
             *word = 0x1f;
             break;
         }
@@ -248,7 +249,8 @@ static bool read_pte(void *opaque, uint32_t index, uint64_t *word)
                     assert(scanout_interval_borrow(loan,&f->range,mmio,aperture,bytes,fence,extent));
                     assert(loan->serial != f->drain->loan_serial);
                 }
-                if ((phase == 0 && is(f,"surface-admit-tail")) ||
+                if ((f->peer_checks && is(f,"surface-peer-tail-moved")) ||
+                    (phase == 0 && is(f,"surface-admit-tail")) ||
                     (phase == 1 && is(f,"surface-held-tail")) ||
                     (phase == 2 && is(f,"surface-return-tail"))) *word = 0;
             }
@@ -338,6 +340,11 @@ static bool no_write_peer_completion(void *opaque, const struct bdw_boot_page_bi
     assert(loan == &f->drain->interval && loan->serial == f->drain->loan_serial && loan->lender == &f->range);
     assert(ticket == TICKET && ticket == f->active && !f->releases && !f->peer_checks++);
     assert(f->drain->engine_acks == 31 && f->drain->l3_ack && f->drain->l3_policy_checks == 2);
+    if (f->surface) {
+        assert(loan->pages.first == BDW_EXISTING_SLOT && loan->pages.pages == BDW_EXISTING_PAGES);
+        if (is(f,"surface-peer-firmware-returned")) f->parent_lost = true;
+        return !is(f,"surface-peer-pending");
+    }
     if (is(f,"inherited-drain-peer-expired")) f->now = f->drain->begin + BDW_TRAFFIC_BLOCK_US;
     if (is(f,"inherited-drain-peer-firmware-returned")) f->parent_lost = true;
     return !is(f,"inherited-drain-peer-pending");
@@ -399,16 +406,22 @@ static int surface_case(const char *mode, struct fixture *f)
     const struct bdw_boot_page_binding binding = {.driver=f,.epoch=3,.root=0x4000,.mmio=mmio,
         .aperture=aperture,.aperture_bytes=bytes,.fence_end=fence,.display=token,.index=target.first,
         .plane=0xd8000400,.original=BDW_EXISTING_PHYSICAL | 1};
+    bool missing_peer = is(f,"surface-missing-peer");
     const struct bdw_boot_drain_io io = {f,parent,clock_now,pause_poll,read_register,read_pte,
-        select_l3,request,held,release,NULL,surface_owned,NULL};
+        select_l3,request,held,release,NULL,surface_owned,missing_peer ? NULL : no_write_peer_completion};
     bool pass = is(f,"surface-roundtrip");
+    bool peer_fault = !strncmp(f->mode,"surface-peer-",13);
     bool return_fault = is(f,"surface-return-tail") || is(f,"surface-reopen-owner-lost");
-    bool retain = return_fault || is(f,"surface-held-tail") || is(f,"surface-front-tail") ||
+    bool retain = return_fault || peer_fault || is(f,"surface-held-tail") || is(f,"surface-front-tail") ||
                   is(f,"surface-owner-lost") || is(f,"surface-no-l3") || is(f,"surface-held-clock") ||
                   is(f,"surface-replaced-loan");
     assert(intel_bdw_boot_drain_run_surface(&trial,&binding,&f->range,first_framebuffer,&io) == pass);
-    assert(trial.state == (pass ? BDW_DRAIN_RETURNED : retain ? BDW_DRAIN_RETAINED : BDW_DRAIN_REFUSED));
+    assert(trial.state == (pass ? BDW_DRAIN_RETURNED : retain ? BDW_DRAIN_RETAINED :
+                           missing_peer ? BDW_DRAIN_NEW : BDW_DRAIN_REFUSED));
     assert(f->requests == (unsigned)(pass || retain) && f->releases == (unsigned)(pass || return_fault));
+    assert(trial.peer_completion_seen == (pass || return_fault));
+    if (pass || peer_fault) assert(f->peer_checks == 1);
+    if (missing_peer) assert(!f->peer_checks && f->selector == original_selector);
     assert(!f->stores && !f->invalidates && f->selector == original_selector);
     assert(scanout_interval_held(&f->range,mmio,aperture,bytes,fence,reserved));
     assert(scanout_interval_held(&trial.interval,mmio,aperture,bytes,fence,target) == retain);

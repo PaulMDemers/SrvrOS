@@ -327,14 +327,16 @@ checks. A failure after the GPU hold was acquired retains the original
 pin and the uncertain device state. A memory-drain receipt cannot satisfy
 the peer check. [Intel VT-d specification, §6.5.4](https://cdrdv2-public.intel.com/774206/vt-directed-io-spec%20.pdf#page=124)
 
-The inherited-alias no-write test requires its own peer completion
-callback. It passes the exact boot binding, pinned interval and active
-traffic ticket after the five engines and fresh L3 acknowledgement have
-qualified. The test then rechecks the original PTE, live plane, GPU block,
-owner and deadline before giving up the ticket. An absent provider refuses
-before acquisition. A pending peer write or a lost hold after acquisition
-keeps the ticket, interval and display pin for recovery. The test exposes
-zero GGTT writer or invalidation callbacks.
+The inherited-alias and full-surface no-write tests require a peer
+completion callback. Each passes the exact boot binding, pinned interval
+and active traffic ticket after the five engines and fresh L3
+acknowledgement have qualified. Before giving up the ticket, the test
+rechecks the original PTE, live plane, GPU block, owner and deadline. The
+full-surface test also rechecks both complete translation vectors after
+the callback, including the alternate surface's fetch tail. An absent
+provider refuses before acquisition. A pending peer write or lost hold
+after acquisition keeps the ticket, interval and display pin for recovery.
+These tests expose zero GGTT writer or invalidation callbacks.
 
 Run `make smoke-scanout-owned-page` to exercise the mapping core inside
 SrvrOS under QEMU. The fixture uses slot 12291 and models the device owner,
