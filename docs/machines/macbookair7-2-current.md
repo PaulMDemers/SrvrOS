@@ -194,6 +194,17 @@ timing, and the boot-time requester owner remain to be qualified. The next
 checkpoint is a pre-driver requester hold. USB storage must run only through
 its owned DMA buffers or after the original root is safely restored.
 
+The PCI hold checkpoint starts at `df5bf1e0c`. Main `9f61b1ce7`, Air6,1
+`dfdfd2da4` and Pro11,2 `e5e8158b2` were reviewed. Scope is the Air's
+pre-driver PCI requester inventory and a reversible Command-register
+hold. The matching USB boot enumerated 26 functions and Ubuntu identifies
+their addresses and devices. Require the full capture before writes,
+leave the host bridge and graphics command unchanged, and verify every
+covered function after clearing bus mastering. Restore the original
+commands only after the include-all owner proves that it restored the
+disabled root. The PCI hold prevents new ordinary requests under the boot
+owner. The remapper supplies the memory drain separately.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep
