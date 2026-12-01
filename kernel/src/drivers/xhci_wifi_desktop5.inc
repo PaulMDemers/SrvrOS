@@ -225,9 +225,18 @@ static bool wifi_desktop5_command_runway(unsigned reserve){
  return xhci.command_enqueue<=63-reserve;
 }
 
+static bool wifi_desktop5_hub_runway(void){
+ unsigned reserve=wifi_stream5_command_reserve(),before=(unsigned)xhci.command_enqueue;
+ bool ready=wifi_desktop5_command_runway(reserve);
+ console_printf("wifi-desktop-hub5-command: reserve=%u before=%u after=%u ready=%u\n",
+  (uint64_t)reserve,(uint64_t)before,xhci.command_enqueue,(uint64_t)ready);
+ return ready;
+}
+
 static bool wifi_desktop5_window(void){
  if(!wifi_stream5_parent())return false;
- if(wifi_desktop5.reconnect && (xhci.command_enqueue>63-2*WIFI_STREAM5_SESSION_COMMANDS ||
+ if(wifi_desktop5.reconnect &&
+    ((!wifi_cal5.d->parent_slot_id && xhci.command_enqueue>63-2*WIFI_STREAM5_SESSION_COMMANDS) ||
     wifi_join5.peer.generation==UINT64_MAX)){
   console_write("wifi-desktop-reconnect5-admission: resources unavailable for two connections\n");
   return true;
@@ -250,16 +259,9 @@ static bool wifi_desktop5_window(void){
     if(wifi_radio5_bank && !wifi_desktop5_command_runway(WIFI_STREAM5_SESSION_COMMANDS))return false;
     return wifi_desktop5_retire_connection();
    }
-   if(!wifi_desktop5.reconnect){
-    if(wifi_desktop5_hub_trial()){
-     unsigned reserve=wifi_stream5_command_reserve(),before=(unsigned)xhci.command_enqueue;
-     bool ready=wifi_desktop5_command_runway(reserve);
-     console_printf("wifi-desktop-hub5-command: reserve=%u before=%u after=%u ready=%u\n",
-      (uint64_t)reserve,(uint64_t)before,xhci.command_enqueue,(uint64_t)ready);
-     if(!ready)return false;
-    }
-    return wifi_stream5_inspect();
-   }
+   if((wifi_desktop5_hub_trial() || (wifi_desktop5.reconnect && wifi_desktop5.device->parent_slot_id)) &&
+      !wifi_desktop5_hub_runway())return false;
+   if(!wifi_desktop5.reconnect)return wifi_stream5_inspect();
    if(wifi_desktop5.connections && !wifi_desktop5_next())return false;
    if(!wifi_desktop5_retire_connection())return false;
    if(wifi_desktop5.connections==2 || !wifi_desktop5.disconnect.serial ||

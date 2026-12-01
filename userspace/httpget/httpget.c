@@ -1,13 +1,30 @@
 #include "wifi_exact.h"
+#include <arpa/inet.h>
 #include <errno.h>
 #include <netdb.h>
 #include <stdio.h>
 #include <string.h>
+#include <srvros/resolver_trace.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
 static void usage(void) {
     puts("usage: httpget host [path [port]]");
+    puts("       httpget --resolver-trial");
+}
+
+static void print_resolver_trace(const struct srv_resolver_trace *trace, int result) {
+    char server[INET_ADDRSTRLEN];
+    const char *address = inet_ntop(AF_INET, &trace->server_address, server, sizeof(server));
+    printf("httpget-resolver: host=example.com server=%s query_bytes=%u opened=%d socket_errno=%d\n",
+        address ? address : "unknown", trace->query_bytes, trace->socket_opened, trace->socket_error);
+    for (unsigned i = 0; i < trace->send_count; i++) {
+        printf("httpget-resolver-send: attempt=%u bytes=%ld errno=%d\n",
+            i + 1, trace->sends[i].result, trace->sends[i].error);
+    }
+    printf("httpget-resolver-result: replies=%u accepted=%d exchange_errno=%d kernel_attempted=%d kernel_result=%ld gai=%d\n",
+        trace->replies, trace->reply_accepted, trace->exchange_error, trace->kernel_attempted, trace->kernel_result, result);
+    fflush(stdout);
 }
 
 static int write_all(int fd, const char *buffer, size_t length) {
@@ -52,7 +69,9 @@ int main(int argc, char **argv) {
         usage();
         return 2;
     }
-    host = argv[1];
+    bool resolver_trial = !strcmp(argv[1], "--resolver-trial");
+    if (resolver_trial && argc != 2) { usage(); return 2; }
+    host = resolver_trial ? "example.com" : argv[1];
     path = argc >= 3 ? argv[2] : "/";
     if (path[0] == '\0') {
         path = "/";
@@ -72,7 +91,13 @@ int main(int argc, char **argv) {
     hints.ai_family = AF_INET;
     hints.ai_socktype = SOCK_STREAM;
     hints.ai_protocol = IPPROTO_TCP;
-    gai = getaddrinfo(host, port, &hints, &info);
+    if (resolver_trial) {
+        struct srv_resolver_trace trace;
+        gai = srv_getaddrinfo_trace(host, port, &hints, &info, &trace);
+        print_resolver_trace(&trace, gai);
+    } else {
+        gai = getaddrinfo(host, port, &hints, &info);
+    }
     if (gai != 0) {
         printf("httpget: resolve failed: %s\n", gai_strerror(gai));
         return 1;

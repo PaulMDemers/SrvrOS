@@ -55,9 +55,13 @@ and normal transfer identity. Stop further sends after a matching ACK, a NAK,
 timeout or loss of the owning attachment. A radio ACK is transport evidence.
 The DHCP server's ACK authorizes installing the lease.
 
-The Netgear desktop path is the first implementation of this policy. Its
-DHCP window is two seconds, with one Request eligible after 250 ms and an
-independent 120,000-poll safety ceiling. The driver proves successful USB
+The shared bounded DHCP loop measures its two-second window with the
+monotonic clock, including while the native USB path masks timer interrupts.
+It permits up to 64 polls per elapsed millisecond within the enclosing
+probe's work budget and bounds clock checks if time stops advancing.
+One Discover retry can use the same transaction ID after one second.
+
+The Netgear desktop path permits one Request retry after 250 ms. The driver proves successful USB
 completion of the original Request. An ACK that arrives after retry queue
 admission can still cancel the queued frame before its USB submission. The
 attempt log records queue admission separately from the retry's USB and

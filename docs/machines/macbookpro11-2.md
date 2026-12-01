@@ -1,9 +1,9 @@
 # MacBookPro11,2 / A1398
 
-Updated 2026-11-30. **Native desktop, input, brightness, speaker audio, CPU
+Updated 2026-12-01. **Native desktop, input, brightness, speaker audio, CPU
 and two-fan telemetry, and USB Ethernet are accepted on this unit. The
-Retina desktop selects 2× at 2880 × 1800. USB Wi-Fi has release-specific
-physical passes and open repeatability failures on the integrated candidate.**
+Retina desktop selects 2× at 2880 × 1800. Edimax, Realtek and Netgear USB
+Wi-Fi passed their release checks through the same hub.**
 
 The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
@@ -38,10 +38,155 @@ passes below remain the references for Edimax replug and active removal,
 Realtek cold HTTP and two desktop cycles, and Netgear HTTP after reinsert.
 
 Integrate the code and evidence with the Realtek recipes opt-in. Pause
-physical testing and keep adapter switching deferred. The follow-up for
-Demers2.4 is to correlate the over-the-air Discover, AP/server Offer and
-SrvrOS receive window in the same attempt. For Demers5, trace desktop
+physical testing and keep adapter switching deferred. The following
+Demers2.4 trial correlates Discover and Offer on the AP's wireless
+interface, the server bridge and SrvrOS. For Demers5, trace desktop
 hostname resolution separately from the driver's successful DNS probe.
+
+### DHCP deadline follow-up
+
+Base `d93fcc865`. Scope is the shared bounded DHCP loop in `kernel/src/net.c`
+and its host and xHCI fixtures. Preserve existing ownership, cancellation
+and cleanup guards while qualifying a complete elapsed receive window.
+After local native-path and exact-image checks, correlate one cold Netgear
+Demers2.4 Discover and any Offer across the ASUS wireless and DHCP-server
+interfaces and the saved SrvrOS receipts. Keep all three dongles on the
+hub. Adapter switching remains deferred.
+
+The shared loop now uses its two-second monotonic deadline even when the
+native USB owner masks timer interrupts. It limits work per millisecond,
+detects a stalled clock, and permits the existing one-second Discover
+retry when the interrupt-driven tick is stationary. Packet admission
+checks the same deadline before accepting an Offer or ACK.
+
+Cold Netgear release `2582413b20d6c785` (source `2c16029d`, session
+`session-000661869d13acfc-00`) passed two automatic Connect/Disconnect
+cycles with all three adapters still on the hub. Both cycles completed
+WPA2, DHCP, gateway ping, DNS, HTTP 200 and verified disconnect. The native
+receive path kept four 32 KiB requests queued and retired cleanly. The
+workspace exit log and internal journal were saved, the workspace
+unmounted, and Ubuntu came back with all 827 preexisting files intact.
+
+The first Discover had a successful USB completion and radio ACK. The
+ASUS Demers2.4 interface (`eth6`) and server-facing bridge (`br0`) both
+captured Discover, Offer, Request and ACK for XID `0x73728693` without
+capture drops. The Offer came from the router address served by local
+`dnsmasq`, 0.34 ms after Discover on `br0`, and appeared 0.88 ms after
+Discover on `eth6`. SrvrOS accepted the Offer and ACK and acquired the
+lease in 140.2 ms. The second lease took 153.9 ms. Neither cycle needed
+a retry, so the late-Offer and timeout checks remain fixture coverage, and
+the previous hardware runs' missing Offers remain unexplained. This run
+did not retest the RTL8188CU or Edimax connection paths. The paired
+capture and replay are archived by release under
+`/var/local/srvros-recovery/macbookpro11-2`.
+
+The next cold trial uses the RTL8188CU on Demers2.4 with all three
+dongles still on the hub. It adds a desktop receipt for the first
+Discover transaction ID, the receive verdict, and elapsed time. Verify
+the receipt against the firmware-backed native xHCI fixture, then match
+the hardware receipt to the existing ASUS wireless and bridge captures.
+The attended Help checklist covers HTTP and same-boot reconnect.
+
+Cold RTL8188CU release `b91313d755ccc87e` (source `eaaad3e5b`, session
+`session-000661882471281c-00`) completed two desktop connections and
+disconnects, with HTTP 200 and a body saved for both. Both connection
+summaries record successful gateway ping and DNS, worker shutdown and
+key erasure. All three adapters remained on the hub. The exit snapshot
+and internal journal verified the clean return to Ubuntu, and all 829
+preexisting workspace files were preserved.
+
+The ASUS wireless interface and DHCP server bridge both recorded
+Discover, Offer, Request and ACK for the first connection
+(`0x73728693`) and reconnect (`0x737296b4`), with zero capture drops.
+The bridge recorded each Offer in about 0.3 ms. The reconnect receipt
+matches its router XID, shows USB completion and a radio ACK for
+Discover, and records one accepted Offer and ACK and a 196.2 ms DHCP
+exchange. The rolling log overwrote the first connection's detailed
+DHCP receipt before exit. The router exchange, connection summary and
+HTTP file verify first-connection success. Only the reconnect has an
+exact SrvrOS-to-router XID match. Neither exchange showed a delayed
+Offer in this run. Evidence is archived by release under
+`/var/local/srvros-recovery/macbookpro11-2`.
+
+### Edimax desktop resolver comparison
+
+Integration baseline `3ad809b29`. The earlier Edimax run completed
+bootstrap DNS in the kernel. The desktop `httpget` later reported
+“name not found” after trying its socket resolver and kernel fallback.
+That message does not tell whether dnsmasq answered or the guest
+accepted a reply. This comparison covers delayed DNS over a socket,
+the kernel lookup and HTTP on the native hub path. The matched SrvrApps
+Help topic saves separate `host` and `httpget` results so a cold
+capture can distinguish the bootstrap lookup, the later kernel
+lookup, and the socket query without replacing the older result.
+All three adapters stay on the hub.
+
+Cold Edimax release `3fe93d4d21d57b7c` (source `e5e8158b2`, session
+`session-00066188b6b53707-00`) passed DHCP, gateway ping, bootstrap
+DNS, and the later Terminal `host example.com` lookup. The ASUS
+Demers5 interface and LAN bridge both captured the two kernel-port
+queries and successful replies with two A records each. The desktop
+`httpget` still exited with “name not found.” The captures covered the
+guest session without drops and showed no socket DNS query for
+`example.com` and no TCP connection attempt during that session.
+The DNS filter was limited to that exact name, and the saved failure
+does not include the argument `httpget` received. The next comparison
+needs fixed command arguments and DNS sends/results recorded before
+the socket and kernel paths reach the driver. This run confirmed safe
+disconnect, key retirement, workspace save and automatic Ubuntu
+return. Evidence is archived by release under
+`/var/local/srvros-recovery/macbookpro11-2`.
+
+The fixed-hostname follow-up uses the same Edimax hub profile on the
+qualified integration baseline `3ad809b29`. Main `44b416386` was
+reviewed for overlapping changes. The trial adds opt-in userspace
+resolver receipts and a matched Help command. The exact `example.com`
+request records UDP socket setup, each send result, reply acceptance and
+the kernel fallback result in a new workspace file. The ASUS capture
+matches the same DNS question on the Demers5 interface and LAN bridge.
+The ordinary `httpget` path uses the same resolver without tracing.
+Local socket, DNS and native hub tests precede exact-image qualification.
+
+The fixed-hostname cold run passed on release `3d61bd4b5e455502`
+(source `a28756e4`, session `session-0006618b516238b6-00`). Ordinary
+bootstrap DHCP, gateway ping and DNS passed. The fixed `httpget` sent
+one 29-byte DNS query, accepted its first reply and completed HTTP 200
+with a saved response body. It needed no kernel fallback. The ASUS
+wireless and bridge captures both recorded DNS ID `0x7372` from port
+`49152`, a successful answer with two A records, then the TCP handshake.
+The capture had zero drops. Disconnect, retirement, workspace save and
+unmount, and return to Ubuntu passed with all 840 preexisting workspace
+files preserved. The earlier manually entered command's failure remains
+unexplained. The fixed run verified the socket path on hardware, and
+the host fixtures cover the failure and fallback receipts. Evidence is
+archived by release under `/var/local/srvros-recovery/macbookpro11-2`.
+
+### USB Wi-Fi release check
+
+Native source `0533f713` integrated main `77893321a` and used the same
+kernel and guest image for all three profiles. The Edimax profile uses a
+journaled automation trial to connect to Demers5 twice, launch ordinary
+`httpget example.com /` with fixed arguments, save each response, and
+verify each disconnect. Hub-routed reconnect checks command-ring space
+before each new stream begins. The RTL8188CU encrypted IP profile and
+Netgear automated desktop profile use the same build for Demers2.4 smoke
+tests. All three adapters stayed on the hub. Adapter switching remains
+deferred.
+
+| Adapter | Release and native session | Verified result |
+| --- | --- | --- |
+| Edimax MT7610U, Demers5 | `88fc14da16f5efde`, `session-0006618c1f144a7d-00` | Two fresh connections passed DHCP and gateway ping. Ordinary `httpget` saved HTTP 200 with a body on each. Both ASUS captures confirmed socket DNS and the TCP handshake twice with zero drops. Both disconnects and provider retirement passed. |
+| Realtek RTL8188CU, Demers2.4 | `1695271524b1b900`, `session-0006618c71ceffcd-00` | The encrypted IP smoke passed WPA2, DHCP in 165 ms, DNS, and HTTP 200. Leave, key erasure and transport retirement passed. |
+| Netgear RTL8822BU, Demers2.4 | `daa308a066f4b7b4`, `session-0006618cec8ab50a-00` | Two desktop cycles passed WPA2, DHCP, gateway ping, DNS, and HTTP 200. Four 32 KiB receives were kept queued. Both disconnects and native retirement passed. |
+
+Each profile passed the exact GPT workspace boot and four journal
+scenarios in the VM before installation. All three physical runs saved
+the exit snapshot and startup journal, unmounted the workspace and
+returned to Ubuntu with their preexisting files preserved. The final run
+preserved 849 workspace files. The payloads and return evidence are
+archived by release under `/var/local/srvros-recovery/macbookpro11-2`.
+The merged SrvrApps pin `67fe3e91` has the same tree as the physically
+tested Apps revision `54f00607`.
 
 ### External USB Wi-Fi hub
 
