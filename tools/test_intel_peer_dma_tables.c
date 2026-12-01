@@ -4,6 +4,10 @@
 #include <string.h>
 
 enum { PAGE = 4096, WORDS = PAGE / sizeof(uint64_t), PAGES = 64 };
+#define PRIVATE_BEGIN UINT64_C(0x1ff000)
+#define PRIVATE_END   UINT64_C(0x201000)
+#define INTERRUPTS    UINT64_C(0xfee00000)
+#define LIMIT         (UINT64_C(1) << 39)
 static _Alignas(PAGE) uint64_t arena[PAGES * WORDS];
 static const struct intel_peer_dma_layout layout = {
     .arena = arena,
@@ -44,10 +48,15 @@ static uint64_t lookup(unsigned requester, uint64_t address, unsigned domain, si
     }
     assert(table[entry + 1] == ((domain << 8) | 2));
     table = follow(table[entry], pages, 1);
-    const unsigned index[] = {address >> 39, (address >> 30) & 511, (address >> 21) & 511};
-    for (size_t i = 0; i < sizeof index / sizeof index[0]; ++i) {
-        const uint64_t entry = table[index[i]];
+    for (unsigned shift = 39; shift >= 21; shift -= 9) {
+        const uint64_t entry = table[(address >> shift) & 511];
         if (!entry) return 0;
+        if (entry & 128) {
+            assert(shift < 39 && (entry & 4095) == (128 | 3));
+            const uint64_t offset = (UINT64_C(1) << shift) - 1;
+            assert((entry & offset) == (128 | 3));
+            return (entry & ~offset) | (address & offset) | 3;
+        }
         table = follow(entry, pages, 3);
     }
     return table[(address >> 12) & 511];
@@ -120,6 +129,61 @@ static void test_refusals(size_t used)
     assert(!intel_peer_dma_build(&invalid, spans, SPAN_COUNT));
 }
 
+static size_t test_identity(void)
+{
+    memset(arena, 0xff, sizeof arena);
+    const size_t used = intel_peer_dma_build_identity(&layout, PRIVATE_BEGIN, PRIVATE_END);
+    assert(used && used < PAGES && arena[used * WORDS] == UINT64_MAX);
+    for (unsigned requester = 0; requester <= UINT16_MAX; ++requester) {
+        if (requester == 0x0010) {
+            assert(!lookup(requester, 0, 0, used));
+            continue;
+        }
+        assert(lookup(requester, 0, 1, used) == 3);
+        assert(lookup(requester, layout.scanout_begin, 1, used) == (layout.scanout_begin | 3));
+        assert(!lookup(requester, PRIVATE_BEGIN, 1, used));
+        assert(!lookup(requester, layout.arena_physical, 1, used));
+    }
+    const uint64_t holes[][2] = {
+        {PRIVATE_BEGIN, PRIVATE_END},
+        {layout.arena_physical, layout.arena_physical + PAGES * PAGE},
+        {INTERRUPTS, INTERRUPTS + 0x100000},
+    };
+    for (size_t i = 0; i < sizeof holes / sizeof holes[0]; ++i) {
+        const uint64_t begin = holes[i][0], end = holes[i][1];
+        for (uint64_t page = begin; page < end; page += PAGE)
+            assert(!lookup(0xf0f8, page, 1, used));
+        assert(lookup(0xf0f8, begin - PAGE, 1, used) == ((begin - PAGE) | 3));
+        assert(lookup(0xf078, end, 1, used) == (end | 3));
+    }
+    assert(lookup(0x00f8, LIMIT - PAGE, 1, used) == ((LIMIT - PAGE) | 3));
+    assert(!lookup(0x00f8, LIMIT, 1, used));
+    return used;
+}
+
+static void test_identity_refusals(size_t used)
+{
+    struct intel_peer_dma_layout small = layout;
+    const uint64_t refused[] = {
+        0, PRIVATE_BEGIN + 1, layout.arena_physical, layout.scanout_begin,
+        0x8b800000, 0xb0000000, INTERRUPTS, LIMIT,
+    };
+    for (size_t i = 0; i < sizeof refused / sizeof refused[0]; ++i)
+        assert(!intel_peer_dma_build_identity(&layout, refused[i], refused[i] + PAGE));
+    for (size_t capacity = 1; capacity < used; ++capacity) {
+        memset(arena, 0xff, sizeof arena);
+        small.arena_pages = capacity;
+        assert(!intel_peer_dma_build_identity(&small, PRIVATE_BEGIN, PRIVATE_END));
+        for (size_t i = 0; i < capacity * WORDS; ++i) assert(arena[i] == 0);
+        assert(arena[capacity * WORDS] == UINT64_MAX);
+    }
+
+    assert(intel_peer_dma_build_identity(&layout, 0x3ffff000, 0x40001000));
+    assert(!lookup(0x00f8, 0x3ffff000, 1, PAGES));
+    assert(!lookup(0x00f8, 0x40000000, 1, PAGES));
+    assert(lookup(0x00f8, 0x40001000, 1, PAGES) == 0x40001003);
+}
+
 int main(int argc, char **argv)
 {
     memset(arena, 0xff, sizeof arena);
@@ -130,10 +194,15 @@ int main(int argc, char **argv)
     if (argc == 2 && strcmp(argv[1], "--qemu-deny-image") == 0)
         return fwrite(arena, PAGE, 1, stdout) == 1 ? 0 : 1;
 
+    if (argc == 2 && strcmp(argv[1], "--qemu-identity-image") == 0) {
+        const size_t pages = test_identity();
+        return fwrite(arena, PAGE, pages, stdout) == pages ? 0 : 1;
+    }
     const size_t pages = test_tables();
     if (argc == 2 && strcmp(argv[1], "--qemu-image") == 0)
         return fwrite(arena, PAGE, pages, stdout) == pages ? 0 : 1;
 
     test_refusals(pages);
-    puts("intel-peer-dma-tables: PASS requester domains, leaf permissions and reserved holes, arena exhaustion and physical bounds");
+    test_identity_refusals(test_identity());
+    puts("intel-peer-dma-tables: PASS confined and identity roots, permissions, reserved holes and bounds");
 }

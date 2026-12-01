@@ -12,6 +12,9 @@ XHCI_ROW = 'intel-peer-xhci:'
 INVENTORY_ROW = 'intel-peer-inventory:'
 TABLE_ROW = 'intel-peer-table:'
 PCI_ROW = 'intel-peer-pci:'
+IDENTITY_ROW = 'intel-peer-identity:'
+IDENTITY_PREFLIGHT = 12
+IDENTITY_ARENA_BYTES = 16 * 4096
 HEX = ('stopped', 'root', 'table', 'before', 'after', 'xhci_cmd', 'xhci_status', 'xhci_legacy')
 KEYS = ('v stage complete retained acquired released pci_state pci_writes stopped remap_state remap_stage '
         'remap_writes proof_checks root table begin end before after xhci_cmd xhci_status xhci_legacy '
@@ -41,7 +44,7 @@ def result(text, *, native=True, preflight=False):
     complete, retained = bool(report['complete']), bool(report['retained'])
     stage = report['stage']
     expected_checks = report['stopped'].bit_count()
-    allowed_stages = (1, 2, 3, 4, 11) if preflight else range(1, 11)
+    allowed_stages = (1, 2, 3, 4, 11, IDENTITY_PREFLIGHT) if preflight else range(1, 11)
     if (stage not in allowed_stages or report['pci_state'] > 5 or report['remap_state'] > 5
             or report['remap_stage'] > 7 or report['pci_writes'] > 48 or report['remap_writes'] > 13
             or report['proof_checks'] > 26 or report['stopped'] & ~0x03fffffc
@@ -49,7 +52,7 @@ def result(text, *, native=True, preflight=False):
             or report['released'] > report['acquired'] or (retained and report['released'])
             or report['ggtt_writes'] or report['end'] and report['end'] < report['begin']
             or report['pci_writes'] and stage < 6 or report['remap_writes'] and stage < 7
-            or complete != (stage == (11 if preflight else 10) and not retained)):
+            or complete != (stage in ((11, IDENTITY_PREFLIGHT) if preflight else (10,)) and not retained)):
         raise ValueError('Invalid pre-driver peer DMA lifetime')
     if preflight and (any(report[k] for k in ('pci_state', 'pci_writes', 'stopped', 'remap_state', 'remap_stage',
                                               'remap_writes', 'proof_checks', 'table', 'begin', 'end'))
@@ -107,9 +110,31 @@ def result(text, *, native=True, preflight=False):
                 or (stage < 4 and step) or (not preflight and page != report['table'])
                 or (page and (page >= 1 << 32 or page & 4095 or page == report['root']))
                 or (released and (not page or not report['released']))
-                or (complete and (step != 5 or not released))):
+                or (stage == IDENTITY_PREFLIGHT and (step or page or released))
+                or (complete and stage != IDENTITY_PREFLIGHT and (step != 5 or not released))):
             raise ValueError('Invalid peer table lifetime')
         report['table_lifetime'] = table
+    identity_rows = [line for line in lines if line.startswith(IDENTITY_ROW)]
+    if (len(identity_rows) > 1 or (identity_rows and (not preflight or stage == 11))
+            or (stage == IDENTITY_PREFLIGHT and (not identity_rows or not inventory_rows or not table_rows))):
+        raise ValueError('Unexpected or incomplete peer identity root receipt')
+    if identity_rows:
+        identity = fields(identity_rows[0], IDENTITY_ROW,
+                          ('v', 'step', 'arena', 'private', 'pages', 'digest', 'released'),
+                          ('arena', 'private', 'digest'))
+        step, arena, private, pages, digest, released = (
+            identity[k] for k in ('step', 'arena', 'private', 'pages', 'digest', 'released'))
+        if (step > 5 or pages > 16 or released > 1 or digest >= 1 << 64
+                or (step < 2 and (arena or private)) or (step >= 3 and (not arena or not private))
+                or (stage < 4 and step) or (private and not arena) or (pages > 0) != (step >= 4)
+                or bool(digest) != (step == 5) or (released and (not arena or not report['released']))
+                or (arena and (arena & 4095 or arena + IDENTITY_ARENA_BYTES > 1 << 32))
+                or (private and (private & 4095 or private >= 1 << 32 or private == report['root']
+                                 or arena <= private < arena + IDENTITY_ARENA_BYTES))
+                or (arena and arena <= report['root'] < arena + IDENTITY_ARENA_BYTES)
+                or (complete and (step != 5 or not released))):
+            raise ValueError('Invalid peer identity root lifetime')
+        report['identity'] = identity
     pci_rows = [line for line in lines if line.startswith(PCI_ROW)]
     if len(pci_rows) > 1 or (pci_rows and (preflight or not native or stage < 6 or complete)):
         raise ValueError('Unexpected peer PCI exclusion receipt')
@@ -131,7 +156,7 @@ def result(text, *, native=True, preflight=False):
 
 def checkpoint(pre, terminal, native=False, *, preflight=False):
     checkpoint_prefixes = ('laptop-capture: boot options=', 'intel-display-', 'intel-backing-',
-                           'intel-cache-', ROW + ' v=', XHCI_ROW, INVENTORY_ROW, TABLE_ROW, PCI_ROW)
+                           'intel-cache-', ROW + ' v=', XHCI_ROW, INVENTORY_ROW, TABLE_ROW, PCI_ROW, IDENTITY_ROW)
     before = [line for line in pre.splitlines() if line.startswith(checkpoint_prefixes)]
     after = [line for line in terminal.splitlines() if line.startswith(checkpoint_prefixes)]
     commands = [line.split('=', 1)[1] for line in before if line.startswith(checkpoint_prefixes[0])]

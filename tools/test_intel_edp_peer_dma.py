@@ -111,6 +111,31 @@ class PeerBootTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             result(terminal, preflight=False)
 
+    def test_identity_preflight_requires_distinct_ram_and_a_retired_unpublished_root(self):
+        config = limine_config('a' * 16, EDP_CONFIGS[-1] + 'peer-preflight-laptop-probe-37d8c5d0-auto-return')
+        command = next(line.split('cmdline:', 1)[1].strip() for line in config.splitlines() if 'cmdline:' in line)
+        summary = receipt(**(dict.fromkeys(KEYS, 0) | dict(v=1, stage=12, complete=1, acquired=1, released=1,
+                           before=1, after=1, root=0x8afa8000, xhci_status=1, xhci_legacy=1)))
+        inventory = 'intel-peer-inventory: v=1 stable=1 bus_masters=0x03ffbffc\n'
+        table = 'intel-peer-table: v=1 step=0 page=0x0 released=0\n'
+        identity = 'intel-peer-identity: v=1 step=5 arena=0x401000 private=0x411000 pages=9 digest=0x1234 released=1\n'
+        xhci = xhci_receipt(step=7, id=0x9cb18086, bar_lo=0xc1600004, pci_command=6)
+        pre = inventory + table + identity + xhci + '\n' + summary + '\nlaptop-capture: boot options=' + command + '\n'
+        terminal = pre + 'laptop-capture: completed=yes\n'
+        self.assertTrue(checkpoint(pre, terminal, native=True, preflight=True))
+        self.assertEqual(result(terminal, preflight=True)['peer_boot']['identity']['pages'], 9)
+        for line in (identity, inventory, table):
+            with self.assertRaises(ValueError):
+                result(terminal.replace(line, ''), preflight=True)
+        for original, bad in (('private=0x411000', 'private=0x410000'),
+                              ('private=0x411000', 'private=0x8afa8000'),
+                              ('pages=9', 'pages=17'), ('digest=0x1234', 'digest=0x0'),
+                              ('stage=12', 'stage=11'), ('pci_writes=0', 'pci_writes=1')):
+            with self.subTest(field=original), self.assertRaises(ValueError):
+                result(terminal.replace(original, bad), preflight=True)
+        with self.assertRaises(ValueError):
+            checkpoint(pre, terminal.replace('digest=0x1234', 'digest=0x1235'), native=True, preflight=True)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -9,8 +9,11 @@
 #define GRAPHICS_REQUESTER 0x0010u
 #define BAR2_BEGIN 0xb0000000ull
 #define BAR2_END   0xc0000000ull
+#define INTERRUPT_BEGIN 0xfee00000ull
+#define INTERRUPT_END   0xfef00000ull
 #define ROOT_PRESENT 1u
 #define PAGE_ACCESS (INTEL_PEER_DMA_READ | INTEL_PEER_DMA_WRITE)
+#define LARGE_PAGE (1u << 7)
 #define CONTEXT_AW_48 2u
 #define CONTEXT_DOMAIN_SHIFT 8u
 
@@ -18,6 +21,10 @@ struct table_builder {
     const struct intel_peer_dma_layout *layout;
     size_t used;
     unsigned domains;
+};
+
+struct physical_range {
+    uint64_t begin, end;
 };
 
 static bool overlap(uint64_t begin, uint64_t end, uint64_t other_begin, uint64_t other_end)
@@ -124,4 +131,76 @@ size_t intel_peer_dma_build(const struct intel_peer_dma_layout *layout,
         return 0;
     }
     return builder.used;
+}
+
+static bool identity_leaves(struct table_builder *builder, uint64_t *table,
+                            uint64_t first, unsigned shift, const struct physical_range holes[3])
+{
+    const uint64_t bytes = UINT64_C(1) << shift;
+    for (unsigned index = 0; index < PAGE_WORDS; ++index) {
+        const uint64_t begin = first + index * bytes, end = begin + bytes;
+        bool intersects = false, excluded = false;
+        for (unsigned hole = 0; hole < 3; ++hole) {
+            intersects |= overlap(begin, end, holes[hole].begin, holes[hole].end);
+            excluded |= begin >= holes[hole].begin && end <= holes[hole].end;
+        }
+        if (excluded) continue;
+        if (!intersects) {
+            table[index] = begin | PAGE_ACCESS | (shift > 12 ? LARGE_PAGE : 0u);
+            continue;
+        }
+        if (shift == 12) return false;
+        uint64_t *next = table_child(builder, &table[index], PAGE_ACCESS);
+        if (!next || !identity_leaves(builder, next, begin, shift - 9, holes)) return false;
+    }
+    return true;
+}
+
+size_t intel_peer_dma_build_identity(const struct intel_peer_dma_layout *layout,
+                                     uint64_t private_begin, uint64_t private_end)
+{
+    if (!layout || !layout->arena || (uintptr_t)layout->arena % PAGE_SIZE ||
+        !layout->arena_pages || layout->arena_pages > MAX_TABLE_PAGES ||
+        layout->arena_physical >= ADDRESS_LIMIT) return 0;
+
+    const uint64_t arena_end = layout->arena_physical + layout->arena_pages * PAGE_SIZE;
+    if (!allowed_physical_range(layout->arena_physical, arena_end) ||
+        !allowed_physical_range(private_begin, private_end) ||
+        !layout->scanout_begin || layout->scanout_begin >= layout->scanout_end ||
+        layout->scanout_end > ADDRESS_LIMIT || (layout->scanout_begin | layout->scanout_end) % PAGE_SIZE ||
+        overlap(layout->arena_physical, arena_end, private_begin, private_end) ||
+        overlap(layout->arena_physical, arena_end, layout->scanout_begin, layout->scanout_end) ||
+        overlap(private_begin, private_end, layout->scanout_begin, layout->scanout_end) ||
+        overlap(layout->arena_physical, arena_end, INTERRUPT_BEGIN, INTERRUPT_END) ||
+        overlap(private_begin, private_end, INTERRUPT_BEGIN, INTERRUPT_END)) return 0;
+
+    const struct physical_range holes[] = {
+        {layout->arena_physical, arena_end}, {private_begin, private_end}, {INTERRUPT_BEGIN, INTERRUPT_END},
+    };
+    struct table_builder builder = {.layout = layout};
+    uint64_t root_phys, context_phys, bus_zero_phys, pml4_phys;
+    uint64_t *root = new_page(&builder, &root_phys);
+    uint64_t *context = new_page(&builder, &context_phys);
+    uint64_t *bus_zero = new_page(&builder, &bus_zero_phys);
+    uint64_t *pml4 = new_page(&builder, &pml4_phys);
+    if (!context || !bus_zero || !pml4) goto fail;
+    uint64_t *pdpt = table_child(&builder, &pml4[0], PAGE_ACCESS);
+    if (!pdpt || !identity_leaves(&builder, pdpt, 0, 30, holes)) goto fail;
+
+    for (unsigned devfn = 0; devfn < 256; ++devfn) {
+        context[2 * devfn] = pml4_phys | ROOT_PRESENT;
+        context[2 * devfn + 1] = (1u << CONTEXT_DOMAIN_SHIFT) | CONTEXT_AW_48;
+        if (devfn != GRAPHICS_REQUESTER) {
+            bus_zero[2 * devfn] = context[2 * devfn];
+            bus_zero[2 * devfn + 1] = context[2 * devfn + 1];
+        }
+    }
+    root[0] = bus_zero_phys | ROOT_PRESENT;
+    for (unsigned bus = 1; bus < 256; ++bus)
+        root[2 * bus] = context_phys | ROOT_PRESENT;
+    return builder.used;
+
+fail:
+    clear_words(layout->arena, builder.used * PAGE_WORDS);
+    return 0;
 }

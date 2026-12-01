@@ -21,6 +21,8 @@ SCANOUT_TAIL = 0x45cb000
 EDU_BUFFER = 0x40000
 MARKER = 0x837201ec59a655a0
 DENIED = 0x66a91bf113588253
+PRIVATE_END = 0x201000
+PRIVATE_MARKER = 0xe227ac923e905c53
 
 
 def wait_for(condition, description):
@@ -118,20 +120,23 @@ class Controller:
         raise RuntimeError(f"VT-d controller stopped during {action}")
 
 
+def prepare_root(qtest, image):
+    for offset in range(0, len(image), PAGE):
+        qtest.command("write", ROOT + offset, PAGE, "0x" + image[offset:offset + PAGE].hex())
+    qtest.command("writeq", VTD + 0x20, ORIGINAL_ROOT)
+    qtest.command("writel", VTD + 0x18, 0x41000000)  # Clone the disabled boot latch state.
+    assert qtest.command("readl", VTD + 0x1c) == 0x41000000
+
+
 def qualify(qtest, image, process, deny_all):
     slots = range(0x14, 0x17)
     owner, second, unowned = [qtest.edu(slot) for slot in slots]
     qtest.command("writeq", SOURCE, MARKER)
     for edu in (owner, second, unowned):
         qtest.dma(edu, SOURCE)
-
-    for offset in range(0, len(image), PAGE):
-        qtest.command("write", ROOT + offset, PAGE, "0x" + image[offset:offset + PAGE].hex())
     for slot in slots:
         qtest.set_master(slot, False)
-    qtest.command("writeq", VTD + 0x20, ORIGINAL_ROOT)
-    qtest.command("writel", VTD + 0x18, 0x41000000)  # Clone the disabled boot latch state.
-    assert qtest.command("readl", VTD + 0x1c) == 0x41000000
+    prepare_root(qtest, image)
     controller = Controller(qtest, process)
     controller.step("enable", 6)
     for slot in slots:
@@ -170,7 +175,53 @@ def qualify(qtest, image, process, deny_all):
     assert qtest.command("readq", SCANOUT_TAIL) == MARKER
 
 
-def run(image, control, deny_all):
+def qualify_identity(qtest, image, process):
+    cap = qtest.command("readq", VTD + 8)
+    assert cap & (3 << 34) == (3 << 34)
+    devices = [qtest.edu(slot) for slot in range(0x14, 0x17)]
+    prepare_root(qtest, image)
+    qtest.command("writeq", SOURCE, PRIVATE_MARKER)
+    qtest.command("writeq", PRIVATE_END - PAGE, PRIVATE_MARKER)
+    qtest.command("writeq", PRIVATE_END, MARKER)
+    for edu in devices:
+        qtest.dma(edu, SOURCE)
+        qtest.dma(edu, READ_WRITE, write=True)
+        assert qtest.command("readq", READ_WRITE) == PRIVATE_MARKER
+
+    # Leave Bus Master Enable set throughout both root transitions. Normal
+    # device operations are preserved on both sides of the private hole.
+    controller = Controller(qtest, process)
+    controller.step("enable", 6)
+    for edu in devices:
+        for neighbor in (SOURCE - PAGE, PRIVATE_END):
+            qtest.command("writeq", neighbor, MARKER)
+            qtest.dma(edu, neighbor)
+            qtest.dma(edu, READ_WRITE, write=True)
+            assert qtest.command("readq", READ_WRITE) == MARKER
+    assert not qtest.command("readl", VTD + 0x34)
+    root_word = qtest.command("readq", ROOT)
+    for edu in devices:
+        for hole in (SOURCE, PRIVATE_END - PAGE):
+            qtest.dma(edu, hole, write=True)
+            assert qtest.command("readq", hole) == PRIVATE_MARKER
+            qtest.dma(edu, hole)
+            qtest.dma(edu, READ_WRITE, write=True)
+            assert qtest.command("readq", READ_WRITE) != PRIVATE_MARKER
+        qtest.dma(edu, PRIVATE_END)
+        qtest.dma(edu, ROOT, write=True)
+        assert qtest.command("readq", ROOT) == root_word
+    assert qtest.command("readl", VTD + 0x34) & 2
+    controller.step("verify", 6)
+    controller.step("restore", 13)
+    assert qtest.command("readl", VTD + 0x1c) == 0x41000000
+    assert qtest.command("readq", VTD + 0x20) == ORIGINAL_ROOT
+    for edu in devices:
+        qtest.dma(edu, SOURCE)
+        qtest.dma(edu, READ_WRITE, write=True)
+        assert qtest.command("readq", READ_WRITE) == PRIVATE_MARKER
+
+
+def run(image, control, qualify_image):
     with tempfile.TemporaryDirectory(prefix="sr-vtd-") as tmp:
         path = pathlib.Path(tmp)
         bios = path / "halt.bin"
@@ -193,7 +244,7 @@ def run(image, control, deny_all):
                         [control, "--qemu-control"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
                     ) as controller:
                         try:
-                            qualify(Qtest(stream), image, controller, deny_all)
+                            qualify_image(Qtest(stream), image, controller)
                         finally:
                             controller.stdin.close()
                             assert controller.wait(timeout=3) == 0
@@ -211,9 +262,14 @@ def run(image, control, deny_all):
 
 
 def main():
-    for option, deny_all in (("--qemu-image", False), ("--qemu-deny-image", True)):
-        run(subprocess.check_output([sys.argv[1], option]), sys.argv[2], deny_all)
-    print("intel-peer-dma-q35: PASS confined and deny-all roots, DMA checks and disabled-root restoration")
+    fixtures = (
+        ("--qemu-image", lambda q, image, ctrl: qualify(q, image, ctrl, False)),
+        ("--qemu-deny-image", lambda q, image, ctrl: qualify(q, image, ctrl, True)),
+        ("--qemu-identity-image", qualify_identity),
+    )
+    for option, qualify_image in fixtures:
+        run(subprocess.check_output([sys.argv[1], option]), sys.argv[2], qualify_image)
+    print("intel-peer-dma-q35: PASS confined, deny-all and identity roots, DMA isolation and restoration")
 
 
 if __name__ == "__main__":

@@ -367,6 +367,30 @@ platform routes, or independent platform ownership and completion evidence
 across the root switch. The GPU-side completion grant remains separate.
 [Intel Broadwell I/O datasheet, section 10.1.3](https://device.report/m/f04de5eab9e303b98414d047210336d368843a8c07025ad7e2207dc14f8e103e.pdf#page=387)
 
+The next checkpoint starts at `e68a8c2e3`, with main `0fedcb3d6`,
+Air6,1 `dfdfd2da4` and Pro11,2 `0533f713f` reviewed. Scope is the
+peer VT-d table builder and Q35 fixture. Give each peer requester a
+translated identity view with the new private span and table arena
+absent. Keep interrupt remapping and the graphics unit out of the
+transition. The Air firmware lists I/O APIC and HPET scopes, so the
+model must preserve the peer memory view while those platform IDs
+remain represented. Exercise the root switch while Q35 endpoints
+retain their Bus Master Enable bits. Native activation still requires
+same-boot backing, requester, and restoration evidence.
+[Intel VT-d 4.1, sections 3.15–3.17 and 11.4.4.1](https://cdrdv2-public.intel.com/774206/vt-directed-io-spec%20.pdf)
+
+The host tests cover all 65,536 source IDs and the private, interrupt
+and table boundaries. The Q35 fixture keeps three bus-mastering
+endpoints enabled across activation and restoration. Each can access
+ordinary RAM with translation active, loses read and write access to
+the two private pages, and regains access after the disabled root
+returns. The Air preflight reserves a 16-page table arena and one
+private page, verifies their write-back CPU aliases and compares the
+table digest before and after cache-line flush. It checks the unchanged
+disabled remapper, framebuffer translations and fence before releasing
+both allocations. This boot exercises unpublished RAM and performs
+zero PCI, VT-d and GGTT stores.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep

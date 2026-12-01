@@ -34,4 +34,15 @@ struct intel_peer_dma_layout {
 size_t intel_peer_dma_build(const struct intel_peer_dma_layout *,
                             const struct intel_peer_dma_span *, size_t span_count);
 
+/* Build an unpublished legacy root for the Air's include-all unit. Every
+ * requester except the separately routed graphics function sees identity
+ * translation below the platform's 39-bit address limit. The interrupt
+ * destination range, the complete arena and the private RAM span are absent.
+ * The inherited scanout span must be disjoint from the arena and private RAM.
+ * Requires a four-level walk and 2 MiB/1 GiB leaves. As with the confined
+ * builder, only the caller's exclusively owned RAM is written. A successful
+ * encoding does not establish that a live root transition is safe. */
+size_t intel_peer_dma_build_identity(const struct intel_peer_dma_layout *,
+                                     uint64_t private_begin, uint64_t private_end);
+
 #endif
