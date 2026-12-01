@@ -1,18 +1,20 @@
 # Current status
 
-Updated 2026-11-23. SrvrOS is an experimental x86_64 desktop OS with a shell and
+Updated 2026-11-30. SrvrOS is an experimental x86_64 desktop OS with a shell and
 server capabilities. This page describes the current source baseline.
 Check the source commit of an image before assuming it contains a change;
 there is no supported stable binary release yet.
 
-## Current browser audit
+## Current browser status
 
-The user resumed browser work after the completed closeout. The source-backed
-[WebCore dependency and software-backend audit](browser-webcore-audit.md) is
-complete with runtime and SrvrUI owner review. A CPU/SHM rendering path exists
-in the pinned source; missing GLib dependencies, shared-memory/IPC, combined
-wait policy and frame completion/cancellation remain explicit implementation
-gates. No full target configure, engine build or rendered page is claimed.
+The [WebCore audit](browser-webcore-audit.md) records the reviewed CPU rendering
+design. The [current qualification](browser-port.md#november-30-browser-closeout)
+records diagnostic WPE UI-process compilation, two linked helper executables,
+and a separate normal SrvrOS no-JIT JavaScriptCore guest pass. The anonymous
+memory runtime remains in [draft #551](https://github.com/PaulMDemers/SrvrOS/pull/551).
+A single matched WPE build that starts its helpers and presents a page in the
+native desktop is still pending.
+
 The GLib 2.90.1 cross-configure computes the SrvrOS poll constants,
 configures bundled GVDB, and detects GNU libiconv 1.19, PCRE2 10.49,
 libffi 3.8.0 and zlib 1.4. It configures the internal proxy-libintl 0.5

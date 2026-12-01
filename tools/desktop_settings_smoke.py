@@ -112,7 +112,7 @@ def main():
                 shortcut("f10");shortcut("end");shortcut("ret")
                 wait(b"deskd: exited",60);wait(b"srv> ")
                 serial.sendall(b"cat /fat/home/desktop.conf\n")
-                wait(b"srvros-desktop-v6\r\ntext_size=20\r\nutc_offset_minutes=-240\r\nclock_flags=0\r\nwallpaper=1\r\npointer_speed=5\r\npointer_acceleration=0\r\ndisable_while_typing=1\r\ntap_to_click=0\r\ntwo_finger_tap=0\r\ntheme_accent=0\r\nglass_level=1\r\ntheme_style=0")
+                wait(b"srvros-desktop-v8\r\ntext_size=20\r\nutc_offset_minutes=-240\r\nclock_flags=0\r\nwallpaper=1\r\npointer_speed=5\r\npointer_acceleration=0\r\ndisable_while_typing=1\r\ntap_to_click=0\r\ntwo_finger_tap=0\r\ntheme_accent=0\r\nglass_level=1\r\ntheme_style=0\r\ndisplay_scale=1\r\ndisplay_width=0\r\ndisplay_height=0\r\ncursor_icon=0\r\ncursor_scale=100")
                 wait(b"srv> ")
                 # A fresh desktop process reloads disk, not inherited process state.
                 pointer[:]=[24,56]

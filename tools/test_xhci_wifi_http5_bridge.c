@@ -1,6 +1,7 @@
 /* Actual native bridge source; HOST process/provider/key-erasure model only.
  * Each reset models a distinct boot. No real USB/key/ELF/runtime acceptance. */
 #define SRVROS_XHCI_HTTP5_HOST_TEST 1
+#include <srvros/dhcp_radio5.h>
 #include <srvros/http_network_probe.h>
 #include <srvros/mt76_stack5_probe.h>
 #include <assert.h>
@@ -16,6 +17,7 @@ static struct {uint64_t start,services,tx_token,terminal_epoch,terminal_ticket,t
 static struct mt76_net5 wifi_stack5_net;
 static bool wifi_http_reconnect5_reserved;
 static struct {uint64_t epoch,posts[2];unsigned phase,fault_phase;struct {uint64_t ticket;} loan;
+ struct dhcp_radio5 data_radio;
  bool attempted,stack_mode,failed,pending[2],ready_rx,cached_present;} wifi_stream5;
 static struct {unsigned round;} wifi_fence5_native;
 static struct {bool command_pending;} xhci;
@@ -57,6 +59,9 @@ void console_write(const char *s){assert(irq_flags==512 && strstr(s,"key/provide
 bool console_sync(void){assert(irq_flags==512);syncs++;return true;}
 void console_clear(void){assert(irq_flags==512);clears++;panel_start=held_length;}
 void console_set_framebuffer_muted(bool muted){assert(irq_flags==512 && !muted);}
+static void wifi_stream5_data_radio_record_emit(const struct dhcp_radio5 *record,bool held_record) {
+ assert(record!=&wifi_stream5.data_radio && held_record && irq_flags==512);
+}
 #include "../kernel/src/drivers/xhci_wifi_http5.inc"
 static void mutate_live_state(void){
  wifi_http5_probe.result.phase=HTTP_NET_DONE;wifi_http5_probe.result.reason=HTTP_NET_OK;

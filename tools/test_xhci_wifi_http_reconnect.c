@@ -600,12 +600,12 @@ int main(int argc,char **argv){
   assert(wifi_stream5_slots[0].exchange.keys_erased && wifi_stream5_slots[0].exchange.leave_sent && !wifi_stream5_slots[0].exchange.handshake.keys_may_live);
   assert(wifi_stream5_slots[0].retired && wifi_stream5_slots[0].connection_closed && wifi_stream5_slots[0].restored && wifi_stack5.detached && wifi_stack5_net.state==MT76_NET5_DOWN);
   assert(wifi_http_reconnect5.failure_closed && wifi_http_reconnect5.parent_complete==(trial_case!=17));
-  assert(wifi_reconnect5_closed_state(&wifi_stream5,wifi_stream5.epoch,&wifi_stream5.dma,true));
+  assert(wifi_reconnect5_closed_state(&wifi_stream5,wifi_stream5.epoch,&wifi_stream5.dma,true,false));
   assert(!wifi_reconnect5_closed(&wifi_stream5,wifi_stream5.epoch,&wifi_stream5.dma));
-  wifi_stream5.events_empty=false;assert(!wifi_reconnect5_closed_state(&wifi_stream5,wifi_stream5.epoch,&wifi_stream5.dma,true));wifi_stream5.events_empty=true;
-  wifi_stack5_net.callbacks=1;assert(!wifi_reconnect5_closed_state(&wifi_stream5,wifi_stream5.epoch,&wifi_stream5.dma,true));wifi_stack5_net.callbacks=0;
+  wifi_stream5.events_empty=false;assert(!wifi_reconnect5_closed_state(&wifi_stream5,wifi_stream5.epoch,&wifi_stream5.dma,true,false));wifi_stream5.events_empty=true;
+  wifi_stack5_net.callbacks=1;assert(!wifi_reconnect5_closed_state(&wifi_stream5,wifi_stream5.epoch,&wifi_stream5.dma,true,false));wifi_stack5_net.callbacks=0;
   /* Every relaxation is scoped to the same failed, detached lifetime. */
-#define REFUSES(field,value) do{__typeof__(field) saved=(field);(field)=(value);assert(!wifi_reconnect5_closed_state(&wifi_stream5,wifi_stream5.epoch,&wifi_stream5.dma,true));(field)=saved;}while(0)
+#define REFUSES(field,value) do{__typeof__(field) saved=(field);(field)=(value);assert(!wifi_reconnect5_closed_state(&wifi_stream5,wifi_stream5.epoch,&wifi_stream5.dma,true,false));(field)=saved;}while(0)
   REFUSES(wifi_stack5.terminal_epoch,wifi_stream5.epoch+1);
   REFUSES(wifi_stack5.detached,false);REFUSES(wifi_stack5.terminal_handoff,false);
   REFUSES(wifi_stream5.exchange.keys_erased,false);REFUSES(wifi_stream5.exchange.unsafe,true);

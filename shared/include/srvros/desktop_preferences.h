@@ -11,7 +11,12 @@ struct desk_preferences {
     uint32_t theme_accent,glass_level;
     uint32_t theme_style;
     uint32_t display_scale,display_width,display_height;
+    uint32_t cursor_icon,cursor_scale;
 };
+enum desk_cursor_icon { DESK_CURSOR_ARROW,DESK_CURSOR_TRIANGLE,DESK_CURSOR_CROSSHAIR,DESK_CURSOR_ICON_COUNT };
+#define DESK_CURSOR_SCALE_MIN 100u
+#define DESK_CURSOR_SCALE_MAX 200u
+#define DESK_CURSOR_SCALE_STEP 25u
 #define DESK_CLOCK_24H 1u
 #define DESK_CLOCK_DATE 2u
 #define DESK_PREF_TEXT 1u
@@ -32,7 +37,10 @@ struct desk_preferences {
 #define DESK_PREF_DISPLAY_SCALE 8192u
 #define DESK_PREF_DISPLAY_MODE 16384u
 #define DESK_PREF_DISPLAY (DESK_PREF_DISPLAY_SCALE|DESK_PREF_DISPLAY_MODE)
-#define DESK_PREF_ALL 32767u
+#define DESK_PREF_CURSOR_ICON 32768u
+#define DESK_PREF_CURSOR_SCALE 65536u
+#define DESK_PREF_CURSOR (DESK_PREF_CURSOR_ICON|DESK_PREF_CURSOR_SCALE)
+#define DESK_PREF_ALL 131071u
 enum desk_preferences_status { DESK_PREF_LOADING, DESK_PREF_SAVED, DESK_PREF_SAVING,
     DESK_PREF_SESSION_ONLY, DESK_PREF_CONFLICT };
 #endif

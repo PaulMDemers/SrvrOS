@@ -2,8 +2,17 @@
 #define SRVROS_XHCI_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <srvros/apple_trackpad.h>
+
+/* Enable before xhci_init; single root high-speed UVC1.1 MJPEG bulk camera.
+ * Capture retires the entire camera slot and retains its DMA. HELD means
+ * retirement failed; do not reclaim or assume that DMA stopped. */
+enum xhci_uvc_status { XHCI_UVC_ABSENT, XHCI_UVC_READY, XHCI_UVC_AMBIGUOUS, XHCI_UVC_FINISHED, XHCI_UVC_HELD };
+bool xhci_uvc_probe_enable(void);
+enum xhci_uvc_status xhci_uvc_status(void);
+bool xhci_uvc_capture_once(uint8_t *frame,size_t capacity,unsigned max_payloads,size_t *actual);
 
 struct srv_device_info;
 int64_t xhci_device_snapshot(uint64_t index,struct srv_device_info *out);
@@ -28,6 +37,29 @@ void xhci_trackpad_snapshot(struct xhci_trackpad_capture *out);
 void xhci_trackpad_reset_capture(void);
 
 bool xhci_wifi_identity_ready(void);
+bool xhci_rtl8188cu_capture_identity(void);
+bool xhci_rtl8822bu_capture_identity(void);
+bool xhci_rtl8822bu_capture_firmware(const uint8_t *image,uint64_t size,bool *return_safe);
+bool xhci_rtl8822bu_capture_board(const uint8_t *image,uint64_t size,bool *return_safe);
+bool xhci_rtl8822bu_capture_phy(const uint8_t *image,uint64_t size,const uint8_t *phy,uint64_t phy_size,bool *return_safe);
+bool xhci_rtl8822bu_capture_passive(const uint8_t *image,uint64_t size,const uint8_t *phy,uint64_t phy_size,bool *return_safe);
+bool xhci_rtl8822bu_capture_wpa2(const uint8_t *image,uint64_t size,const uint8_t *phy,uint64_t phy_size,
+                                const uint8_t *record,uint64_t record_size,bool *return_safe);
+bool xhci_rtl8822bu_run_desktop(const uint8_t *image,uint64_t size,const uint8_t *phy,uint64_t phy_size,
+    const uint8_t *record,uint64_t record_size,void *context,bool (*begin)(void *),bool (*running)(void *),
+    bool replug,bool (*check_replug)(void),bool *return_safe);
+bool xhci_rtl8188cu_capture_firmware(const uint8_t *image,uint64_t size);
+bool xhci_rtl8188cu_capture_passive(const uint8_t *image,uint64_t image_size,
+                                    const uint8_t *profile,uint64_t profile_size);
+bool xhci_rtl8188cu_capture_ip(const uint8_t *image,uint64_t image_size,
+    const uint8_t *profile,uint64_t profile_size,const uint8_t *credential,uint64_t credential_size);
+bool xhci_rtl8188cu_run_desktop(const uint8_t *image,uint64_t image_size,
+    const uint8_t *profile,uint64_t profile_size,const uint8_t *credential,uint64_t credential_size,
+    void *context,bool (*begin)(void *),bool (*running)(void *));
+bool xhci_rtl8188cu_desktop_return_safe(void);
+bool xhci_rtl8188cu_capture_wpa2(const uint8_t *image,uint64_t image_size,
+                                const uint8_t *profile,uint64_t profile_size,
+                                const uint8_t *credential,uint64_t credential_size);
 /* Call only in the explicit capture after logging and timer initialization. */
 bool xhci_wifi_capture_calibration(void);
 void xhci_set_wifi_probe_enabled(bool enabled);
@@ -158,6 +190,7 @@ bool xhci_wifi_capture_desktop_replug5(void *context,bool (*begin)(void *),bool 
                                       bool (*checkpoint)(void));
 bool xhci_wifi_capture_desktop_active_remove5(void *context,bool (*begin)(void *),bool (*running)(void *));
 bool xhci_wifi_desktop5_return_safe(void);
+void xhci_wifi_desktop5_print_hold(void);
 /* Explicit v137 production DHCP/DNS/64 exact ICMP workload and saved receipts. */
 bool xhci_wifi_capture_stack5_probe(void);
 /* Explicit two fresh native connection lifetimes under one adapter parent. */

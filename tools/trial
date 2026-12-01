@@ -294,6 +294,11 @@ def collect(run_dir, archive):
     report["snapshots"] = snapshot_fingerprints(data)
     report["observed_receipts"] = observed_receipts(run.get("expected_receipts", []), data)
     report["exit_snapshot"] = exit_snapshot(data)
+    if b"srvros.capture=wifi-rtl8822bu-desktop" in data["boot.log"].split():
+        from rtl8822bu_station_cut import desktop_receive_retirement
+        report["netgear_receive_retirement"] = (desktop_receive_retirement(data)
+            if report["exit_snapshot"].startswith("verified") else
+            {"verified": False, "reason": "unverified_exit_snapshot"})
     footer = snapshot_footer(data.get("exit.log", b""), "exit.log")
     if footer:
         _, end, limit = footer
