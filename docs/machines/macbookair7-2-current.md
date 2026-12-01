@@ -821,6 +821,17 @@ no new one-shot was armed. The first native GGTT write is still gated
 on independent peer and GPU completion and continuing requester exclusion.
 [GOP dispatch and marker review](../intel-bdw-bcs-flush.md#gop-readback-and-a-fresh-marker)
 
+The joined remapper checkpoint starts at `dc3efce7c` against main
+`479aa4c6b`. Air6,1 PR 567 and Pro11,2 PR 590 have separate scopes.
+The opt-in Air7,2 trial keeps both graphics BARs excluded by the
+include-all remapper through graphics PCI bus-master inhibition,
+the separate graphics remapper drain and PCI Command restoration.
+Keep the original framebuffer pinned and record when peer-root
+restoration starts so the collector can verify the nested lifetimes.
+This trial covers untranslated memory requests and the two remappers.
+Earlier peer writes to graphics BARs and on-chip completion still
+require separate proof before a GGTT store.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep

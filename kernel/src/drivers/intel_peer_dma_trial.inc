@@ -43,7 +43,7 @@ static struct {
     struct intel_peer_dma_control remap;
     struct intel_dma_sample original;
     struct edp_dark_census scanout;
-    uint64_t start, finish, table, before, after, alias;
+    uint64_t start, restore_begin, finish, table, before, after, alias;
     uint64_t scanout_limit, scanout_hash;
     uint64_t identity_arena, identity_private, identity_digest;
     uint64_t identity_irta[3], identity_active_root;
@@ -631,15 +631,20 @@ static bool peer_graphics_prepare(struct edp_adapter *a)
         edp_requester_sample(a, live, &peer_graphics.requester, &failure);
 }
 
+static bool peer_graphics_root_held(void)
+{
+    return (!peer_trial.display_bars || peer_display_bars_match(&edp_session)) && peer_active_root_held();
+}
+
 static bool peer_graphics_run(struct edp_adapter *a, uint64_t deadline)
 {
     struct edp_live_census *live = &peer_graphics.live;
     if (!edp_span_drain_run(a, live, &peer_graphics.loan, &peer_graphics.requester,
-                           peer_active_root_held, peer_trial.cold_observation ? peer_cold_observe : NULL,
+                           peer_graphics_root_held, peer_trial.cold_observation ? peer_cold_observe : NULL,
                            deadline - PEER_SCANOUT_RESTORE_US))
         return false;
-    return peer_active_root_held() && edp_span_reread(a, live, &peer_graphics.verified) &&
-        peer_graphics.verified == EDP_SCANOUT_PAGES && peer_active_root_held();
+    return peer_graphics_root_held() && edp_span_reread(a, live, &peer_graphics.verified) &&
+        peer_graphics.verified == EDP_SCANOUT_PAGES && peer_graphics_root_held();
 }
 
 static bool peer_graphics_close(struct edp_adapter *a)
@@ -687,6 +692,13 @@ static void peer_switch_identity(struct edp_adapter *a, struct intel_peer_dma_co
          !peer_identity_irta(&irta) || irta != peer_trial.identity_irta[0]))
         return;
     peer_trial.stage = PEER_RETURN;
+    if (peer_trial.display_bars && peer_trial.graphics_drain) {
+        if (!peer_graphics_root_held()) return;
+        const uint64_t at = now(NULL);
+        if (at <= peer_trial.start || at < edp_span_drain.end || at < peer_trial.scanout.end || at >= deadline)
+            return;
+        peer_trial.restore_begin = at;
+    }
     if (!intel_peer_dma_restore(&peer_trial.remap, deadline)) return;
     peer_trial.switch_step = 4;
     peer_trial.stage = PEER_FINAL_DISPLAY;
@@ -798,8 +810,9 @@ int intel_peer_dma_probe_boot(enum intel_peer_dma_boot_mode mode)
     const bool preflight = mode == INTEL_PEER_BOOT_PREFLIGHT;
     peer_trial.preflight = preflight;
     peer_trial.cold_observation = mode == INTEL_PEER_BOOT_RC6;
-    peer_trial.display_bars = mode == INTEL_PEER_BOOT_DISPLAY_BARS;
-    peer_trial.graphics_drain = mode == INTEL_PEER_BOOT_GRAPHICS_DRAIN || peer_trial.cold_observation;
+    const bool bars_drain = mode == INTEL_PEER_BOOT_BARS_DRAIN;
+    peer_trial.display_bars = mode == INTEL_PEER_BOOT_DISPLAY_BARS || bars_drain;
+    peer_trial.graphics_drain = mode == INTEL_PEER_BOOT_GRAPHICS_DRAIN || peer_trial.cold_observation || bars_drain;
     peer_trial.full_scanout = mode == INTEL_PEER_BOOT_SCANOUT || peer_trial.graphics_drain || peer_trial.display_bars;
     peer_trial.identity_live = mode == INTEL_PEER_BOOT_IDENTITY || peer_trial.full_scanout;
     *a = (struct edp_adapter){.read_only = true};
@@ -855,6 +868,8 @@ int intel_peer_dma_probe_boot(enum intel_peer_dma_boot_mode mode)
         console_printf("intel-peer-display-bars: v=1 inventories=%u mmio=%x aperture=%x authority=none\n",
             (uint64_t)peer_trial.inventory_checks, peer_trial.inventory_checks ? 0xc0000000ull : 0,
             peer_trial.inventory_checks ? 0xb0000000ull : 0);
+    if (bars_drain)
+        console_printf("intel-peer-joined: v=1 restore_begin=%u\n", peer_trial.restore_begin);
     if (peer_trial.graphics_drain) {
         edp_span_drain_report("intel-peer-graphics-drain:");
         console_printf("intel-peer-graphics-scope: v=1 admitted=%u verified=%u guard=%u returned=%u\n",

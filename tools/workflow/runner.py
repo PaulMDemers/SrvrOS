@@ -77,10 +77,11 @@ from intel_edp_peer_dma import SCANOUT_PROFILE as EDP_PEER_SCANOUT
 from intel_edp_peer_dma import GRAPHICS_DRAIN_PROFILE as EDP_PEER_GRAPHICS
 from intel_edp_peer_dma import RC6_PROFILE as EDP_PEER_RC6
 from intel_edp_peer_dma import DISPLAY_BARS_PROFILE as EDP_PEER_DISPLAY_BARS
+from intel_edp_peer_dma import BARS_DRAIN_PROFILE as EDP_PEER_BARS_DRAIN
 
 EDP_SPAN_PROFILES = (EDP_SPAN_HANDOFF, EDP_SPAN_DRAIN)
 EDP_PEER_PROFILES = (EDP_PEER_DMA, EDP_PEER_PREFLIGHT, EDP_PEER_IDENTITY, EDP_PEER_SCANOUT, EDP_PEER_GRAPHICS,
-                     EDP_PEER_RC6, EDP_PEER_DISPLAY_BARS)
+                     EDP_PEER_RC6, EDP_PEER_DISPLAY_BARS, EDP_PEER_BARS_DRAIN)
 
 EDP_PROFILES = (EDP_BASELINE, EDP_CYCLE, EDP_FLR, EDP_DARK_WELL, EDP_PCI_HOLD, EDP_DARK_PWM, EDP_DARK_PPS,
                 EDP_ALIAS_FLIP, *EDP_PEER_PROFILES, *EDP_SPAN_PROFILES)
@@ -101,6 +102,7 @@ PROFILES[EDP_PEER_SCANOUT] = '--intel-edp-span-handoff=peer-scanout'
 PROFILES[EDP_PEER_GRAPHICS] = '--intel-edp-span-handoff=peer-gfx-drain'
 PROFILES[EDP_PEER_RC6] = '--intel-edp-span-handoff=peer-rc6'
 PROFILES[EDP_PEER_DISPLAY_BARS] = '--intel-edp-span-handoff=peer-display-bars'
+PROFILES[EDP_PEER_BARS_DRAIN] = '--intel-edp-span-handoff=peer-bars-drain'
 
 
 def trial_parsers(name):
@@ -109,8 +111,8 @@ def trial_parsers(name):
         from intel_edp_peer_dma import recipe, result, checkpoint
         return tuple(partial(parser, preflight=name == EDP_PEER_PREFLIGHT,
                              identity_live=name == EDP_PEER_IDENTITY, scanout=name == EDP_PEER_SCANOUT,
-                             graphics=name == EDP_PEER_GRAPHICS, rc6=name == EDP_PEER_RC6,
-                             display_bars=name == EDP_PEER_DISPLAY_BARS)
+                             graphics=name in (EDP_PEER_GRAPHICS, EDP_PEER_BARS_DRAIN), rc6=name == EDP_PEER_RC6,
+                             display_bars=name in (EDP_PEER_DISPLAY_BARS, EDP_PEER_BARS_DRAIN))
                      for parser in (recipe, result, checkpoint))
     if name == EDP_ALIAS_FLIP:
         from intel_edp_alias_flip import recipe, result, checkpoint
@@ -184,9 +186,10 @@ def profile(repo, name='intel-source-audit-v35'):
         return jobs(dependencies)
     if name in EDP_PROFILES:
         from workflow.edp_baseline import jobs
-        return jobs(dependencies, guarded=name in (EDP_BASELINE, EDP_ALIAS_FLIP, EDP_PEER_GRAPHICS, EDP_PEER_RC6, *EDP_SPAN_PROFILES),
+        peer_graphics = name in (EDP_PEER_GRAPHICS, EDP_PEER_RC6, EDP_PEER_BARS_DRAIN)
+        return jobs(dependencies, guarded=peer_graphics or name in (EDP_BASELINE, EDP_ALIAS_FLIP, *EDP_SPAN_PROFILES),
                     drain=name == EDP_SPAN_DRAIN, alias_flip=name == EDP_ALIAS_FLIP, peer_dma=name in EDP_PEER_PROFILES,
-                    peer_graphics=name in (EDP_PEER_GRAPHICS, EDP_PEER_RC6))
+                    peer_graphics=peer_graphics)
     if name in STOLEN_WIRES:
         from workflow.stolen_scanout import jobs
         return jobs(dependencies, aperture=(name in (SCANOUT_APERTURE,PRIVATE_RANGE,FIRMWARE_IMPORT,SUBMISSION_GUARD)))
@@ -1085,6 +1088,7 @@ class Runner:
                              EDP_PEER_GRAPHICS: 'EDP_PEER_AND_GRAPHICS_DRAINS_RESTORED',
                              EDP_PEER_RC6: 'EDP_PEER_RC6_AND_UPPER_GGTT_OBSERVED',
                              EDP_PEER_DISPLAY_BARS: 'EDP_PEER_DISPLAY_BARS_ROOT_RESTORED',
+                             EDP_PEER_BARS_DRAIN: 'EDP_PEER_BARS_AND_GRAPHICS_DRAIN_RESTORED',
                              EDP_SPAN_HANDOFF: 'EDP_SPAN_SOFTWARE_LOAN_COMPLETE',
                              EDP_SPAN_DRAIN: 'EDP_SPAN_REMAPPER_DRAIN_COMPLETE',
                              EDP_CYCLE: 'EDP_DISPLAY_CYCLE_COMPLETE',
@@ -1150,6 +1154,7 @@ class Runner:
                       EDP_PEER_GRAPHICS: 'graphics remapper drained under the live peer root and both controls restored',
                       EDP_PEER_RC6: 'RC6 and upper GGTT sampled within the graphics drain and restored peer lifetime',
                       EDP_PEER_DISPLAY_BARS: 'peer root with graphics BARs omitted activated and restored',
+                      EDP_PEER_BARS_DRAIN: 'graphics remapper drained while both BARs were excluded by the peer root',
                       EDP_SPAN_HANDOFF: 'one read-only software loan returned; device ownership pending',
                       EDP_SPAN_DRAIN: 'PCI hold and graphics remapper drain observed; device ownership pending',
                       EDP_CYCLE: 'isolated native display cycle observed',

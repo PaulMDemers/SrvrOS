@@ -293,9 +293,10 @@ def main():
     peer_preflight=manifest["config_version"].startswith(boot.EDP_CONFIGS[-1] + "peer-preflight-")
     peer_identity=manifest["config_version"].startswith(boot.EDP_CONFIGS[-1] + "peer-identity-")
     peer_scanout=manifest["config_version"].startswith(boot.EDP_CONFIGS[-1] + "peer-scanout-")
-    peer_graphics=manifest["config_version"].startswith(boot.EDP_CONFIGS[-1] + "peer-gfx-drain-")
+    peer_bars_drain=manifest["config_version"].startswith(boot.EDP_CONFIGS[-1] + "peer-bars-drain-")
+    peer_graphics=peer_bars_drain or manifest["config_version"].startswith(boot.EDP_CONFIGS[-1] + "peer-gfx-drain-")
     peer_rc6=manifest["config_version"].startswith(boot.EDP_CONFIGS[-1] + "peer-rc6-")
-    peer_display_bars=manifest["config_version"].startswith(boot.EDP_CONFIGS[-1] + "peer-display-bars-")
+    peer_display_bars=peer_bars_drain or manifest["config_version"].startswith(boot.EDP_CONFIGS[-1] + "peer-display-bars-")
     peer_modes = dict(preflight=peer_preflight, identity_live=peer_identity, scanout=peer_scanout,
                       graphics=peer_graphics, rc6=peer_rc6, display_bars=peer_display_bars)
     peer_trial = any(peer_modes.values()) or manifest["config_version"].startswith(boot.EDP_CONFIGS[-1] + "peer-dma-")

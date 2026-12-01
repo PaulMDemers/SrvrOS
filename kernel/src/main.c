@@ -758,14 +758,17 @@ void kmain(void) {
     const bool peer_dma_graphics_drain = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_GRAPHICS_DRAIN);
     const bool peer_dma_rc6 = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_RC6);
     const bool peer_dma_display_bars = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_DISPLAY_BARS);
+    const bool peer_dma_bars_drain = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_BARS_DRAIN);
     const bool peer_dma_capture = peer_dma_preflight || peer_dma_identity || peer_dma_scanout ||
-        peer_dma_graphics_drain || peer_dma_rc6 || peer_dma_display_bars ||
+        peer_dma_graphics_drain || peer_dma_rc6 || peer_dma_display_bars || peer_dma_bars_drain ||
         edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_HOLD);
     int peer_dma_result = 0;
     if (peer_dma_capture) {
         /* Flush console damage before the trial pins out framebuffer writers. */
         boot_set_framebuffer_quiet(false);
-        console_write(peer_dma_rc6 ?
+        console_write(peer_dma_bars_drain ?
+            "intel-peer-boot: automatic graphics remapper drain with both graphics BARs excluded. No GGTT writes. No input, volume 1%.\n" :
+            peer_dma_rc6 ?
             "intel-peer-boot: automatic no-forcewake status and upper GGTT reads under both remappers. No input, volume 1%.\n" :
             peer_dma_graphics_drain ?
             "intel-peer-boot: automatic peer isolation and separate graphics-remapper drain. No input, volume 1%.\n" :
@@ -779,7 +782,8 @@ void kmain(void) {
             "intel-peer-boot: automatic unpublished identity-root preflight. No input, volume 1%.\n" :
             "intel-peer-boot: automatic pre-driver peer DMA isolation and restoration. No input, volume 1%.\n");
         console_write("intel-peer-boot: the original panel remains active. If unchanged after 60s, photograph and restart manually.\n");
-        peer_dma_result = intel_peer_dma_probe_boot(peer_dma_rc6 ? INTEL_PEER_BOOT_RC6 :
+        peer_dma_result = intel_peer_dma_probe_boot(peer_dma_bars_drain ? INTEL_PEER_BOOT_BARS_DRAIN :
+            peer_dma_rc6 ? INTEL_PEER_BOOT_RC6 :
             peer_dma_graphics_drain ? INTEL_PEER_BOOT_GRAPHICS_DRAIN :
             peer_dma_display_bars ? INTEL_PEER_BOOT_DISPLAY_BARS :
             peer_dma_scanout ? INTEL_PEER_BOOT_SCANOUT :

@@ -67,6 +67,7 @@ enum intel_peer_dma_boot_mode {
     INTEL_PEER_BOOT_GRAPHICS_DRAIN,
     INTEL_PEER_BOOT_RC6,
     INTEL_PEER_BOOT_DISPLAY_BARS,
+    INTEL_PEER_BOOT_BARS_DRAIN,
 };
 int intel_peer_dma_probe_boot(enum intel_peer_dma_boot_mode);
 #endif

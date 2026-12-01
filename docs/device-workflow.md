@@ -92,6 +92,16 @@ remapper drain does not guarantee completion of earlier peer-destination
 writes. On-chip GPU completion, firmware exclusion and a live writable
 scanout grant remain separate. [Intel VT-d specification, §§3.17 and 6.5.4](https://cdrdv2-public.intel.com/774206/vt-directed-io-spec%20.pdf)
 
+The `intel-edp-peer-bars-drain-v1` profile keeps that BAR-excluding root
+active while the separate graphics remapper drains already processed
+untranslated memory traffic. The nested PCI hold checks the same BAR
+geometry during the graphics drain and PCI Command restoration. The
+receipt places the start of peer-root restoration after the graphics
+hold closes, with the original framebuffer pinned and zero GGTT writes.
+The result qualifies only the joined remapper operations and restoration.
+Posted peer writes to graphics destinations, on-chip GPU completion and
+firmware/display-proxy exclusion still require independent proof.
+
 The Air7,2 `intel-firmware-import-v1` profile selects `--intel-firmware-import`.
 It imports both classified firmware buffers as a permanent GPU-address reservation
 and borrows slot 8704 under the existing CPU and display guard. The receipt

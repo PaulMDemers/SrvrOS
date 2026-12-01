@@ -1,7 +1,8 @@
 import unittest
 
 from hardware_boot import EDP_CONFIGS, limine_config
-from intel_edp_peer_dma import HEX, KEYS, ROW, XHCI_HEX, XHCI_KEYS, XHCI_ROW, checkpoint, recipe, result
+from intel_edp_peer_dma import BARS_DRAIN_PROFILE, HEX, KEYS, ROW, XHCI_HEX, XHCI_KEYS, XHCI_ROW, checkpoint, recipe, result
+from workflow.runner import PROFILES, trial_parsers
 
 
 def receipt(**changes):
@@ -48,6 +49,32 @@ def graphics_checkpoint(mode):
 
 
 class PeerBootTest(unittest.TestCase):
+    def test_bars_stay_excluded_until_after_graphics_drain_and_pci_restore(self):
+        command, base, scope, drain = graphics_checkpoint('peer-bars-drain')
+        bars = 'intel-peer-display-bars: v=1 inventories=3 mmio=0xc0000000 aperture=0xb0000000 authority=none\n'
+        joined = 'intel-peer-joined: v=1 restore_begin=66000\n'
+        pre = base + bars + scope + drain + joined
+        terminal = pre + 'laptop-capture: completed=yes\n'
+        parse_recipe, parse_result, parse_checkpoint = trial_parsers(BARS_DRAIN_PROFILE)
+        self.assertEqual(PROFILES[BARS_DRAIN_PROFILE], '--intel-edp-span-handoff=peer-bars-drain')
+        self.assertEqual(parse_recipe(command)['volume'], '37d8c5d0')
+        self.assertTrue(parse_checkpoint(pre, terminal, native=True))
+        qualified = parse_result(terminal)
+        self.assertTrue(qualified['diagnostic_complete'])
+        self.assertFalse(qualified['native_complete'])
+        self.assertEqual(qualified['peer_boot']['joined_restore']['restore_begin'], 66000)
+        for old, new in ((bars, ''), (joined, ''), (drain, ''), (joined, joined * 2),
+                         ('restore_begin=66000', 'restore_begin=0'),
+                         ('restore_begin=66000', 'restore_begin=64000'),
+                         ('restore_begin=66000', 'restore_begin=68000')):
+            with self.subTest(field=old, replacement=new), self.assertRaises(ValueError):
+                parse_result(terminal.replace(old, new))
+        with self.assertRaises(ValueError):
+            parse_checkpoint(pre, terminal.replace('restore_begin=66000', 'restore_begin=67000'), native=True)
+        for legacy in ({'display_bars': True}, {'graphics': True}):
+            with self.subTest(legacy=legacy), self.assertRaises(ValueError):
+                recipe(command, **legacy)
+
     def test_display_bars_require_exact_profile_and_three_matching_inventories(self):
         command, base, sweep = scanout_checkpoint('peer-display-bars', 68000)
         bars = 'intel-peer-display-bars: v=1 inventories=3 mmio=0xc0000000 aperture=0xb0000000 authority=none\n'

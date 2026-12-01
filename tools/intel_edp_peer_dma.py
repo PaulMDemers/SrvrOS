@@ -12,6 +12,7 @@ SCANOUT_PROFILE = 'intel-edp-peer-scanout-v1'
 GRAPHICS_DRAIN_PROFILE = 'intel-edp-peer-gfx-drain-v1'
 RC6_PROFILE = 'intel-edp-peer-rc6-v1'
 DISPLAY_BARS_PROFILE = 'intel-edp-peer-display-bars-v1'
+BARS_DRAIN_PROFILE = 'intel-edp-peer-bars-drain-v1'
 VERSION = 1
 ROW = 'intel-peer-boot:'
 XHCI_ROW = 'intel-peer-xhci:'
@@ -24,6 +25,7 @@ SCANOUT_ROW = 'intel-peer-scanout:'
 DISPLAY_BARS_ROW = 'intel-peer-display-bars:'
 GRAPHICS_DRAIN_ROW = 'intel-peer-graphics-drain:'
 GRAPHICS_SCOPE_ROW = 'intel-peer-graphics-scope:'
+JOINED_ROW = 'intel-peer-joined:'
 RC6_ROW = 'intel-peer-rc6:'
 IDENTITY_PREFLIGHT = 12
 IDENTITY_COMPLETE = 13
@@ -39,7 +41,7 @@ XHCI_KEYS = ('v', 'step', *XHCI_HEX, 'mtrr', 'pat', 'effective')
 
 
 def recipe(command, *, preflight=False, identity_live=False, scanout=False, graphics=False, rc6=False, display_bars=False):
-    mode = ('peer-display-bars' if display_bars else 'peer-rc6' if rc6 else
+    mode = ('peer-bars-drain' if display_bars and graphics else 'peer-display-bars' if display_bars else 'peer-rc6' if rc6 else
             'peer-gfx-drain' if graphics else 'peer-scanout' if scanout else 'peer-identity' if identity_live
             else 'peer-preflight' if preflight else 'peer-dma')
     match = re.fullmatch(
@@ -269,6 +271,19 @@ def result(text, *, native=True, preflight=False, identity_live=False, scanout=F
             raise ValueError('Incomplete graphics drain or scope return')
         report['graphics_drain'] = proof
         report['graphics_scope'] = scope
+    joined = [line for line in lines if line.startswith(JOINED_ROW)]
+    if len(joined) != int(display_bars and graphics):
+        raise ValueError('Unexpected or missing joined restoration boundary')
+    if joined:
+        restore = fields(joined[0], JOINED_ROW, ('v', 'restore_begin'))
+        at = restore['restore_begin']
+        if ((report['switch']['step'] >= 4 and not at)
+                or (at and not (stage >= 8 and report['switch']['step'] >= 3
+                                and report['begin'] < at <= report['begin'] + 100_000
+                                and max(sweep['end'], drain['end']) <= at))
+                or (report['end'] and at >= report['end'])):
+            raise ValueError('Graphics drain must close before peer root restoration')
+        report['joined_restore'] = restore
     rc6_rows = [line for line in lines if line.startswith(RC6_ROW)]
     if len(rc6_rows) > (3 if rc6 and native else 0):
         raise ValueError('Unexpected or duplicate RC6 sampling phase')
@@ -302,7 +317,8 @@ def checkpoint(pre, terminal, native=False, *, preflight=False, identity_live=Fa
                rc6=False, display_bars=False):
     checkpoint_prefixes = ('laptop-capture: boot options=', 'intel-display-', 'intel-backing-',
                            'intel-cache-', ROW + ' v=', XHCI_ROW, INVENTORY_ROW, TABLE_ROW, PCI_ROW, IDENTITY_ROW,
-                           SWITCH_ROW, SCANOUT_ROW, DISPLAY_BARS_ROW, GRAPHICS_DRAIN_ROW, GRAPHICS_SCOPE_ROW, RC6_ROW)
+                           SWITCH_ROW, SCANOUT_ROW, DISPLAY_BARS_ROW, GRAPHICS_DRAIN_ROW, GRAPHICS_SCOPE_ROW,
+                           JOINED_ROW, RC6_ROW)
     before = [line for line in pre.splitlines() if line.startswith(checkpoint_prefixes)]
     after = [line for line in terminal.splitlines() if line.startswith(checkpoint_prefixes)]
     commands = [line.split('=', 1)[1] for line in before if line.startswith(checkpoint_prefixes[0])]
