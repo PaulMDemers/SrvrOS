@@ -47,7 +47,7 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def prepare_stage(stage, mode, root_guid=None, volume=None):
+def prepare_stage(stage, mode, root_guid=None, volume=None, *, compact_esp=True):
     original = installation.identity_config
     original_esp = installation.ESP_MIB
     if mode not in ('local', 'recovery') or (mode == 'recovery') != (root_guid is not None):
@@ -59,8 +59,10 @@ def prepare_stage(stage, mode, root_guid=None, volume=None):
             def recovery_config(_guid, *args, **kwargs):
                 return original(root_guid, auth='recovery')
             installation.identity_config = recovery_config
-        # Preserve the existing fixture-only space budget for both disks.
-        installation.ESP_MIB = 288
+        # Older console fixtures use a compact ESP. The import proof also
+        # exercises offline export, so it keeps the standard layout.
+        if compact_esp:
+            installation.ESP_MIB = 288
         plan = installation.prepare(stage, ROOT / 'build/kernel/srvros.elf',
             ROOT / 'build/limine-binary/BOOTX64.EFI', volume or ROOT / 'build/srvros.exfat',
             ROOT / 'build/userspace/init.elf', identity_bound=True,
@@ -783,10 +785,11 @@ def main():
             test_tools.update(reset=reset_tool, hold=reset_tool)
         fs.add_directory_files('signin-test', test_tools)
         volume = out / 'fixture.exfat'; volume.write_bytes(fs.data)
-        plan, ready = prepare_stage(out / 'local', 'local', volume=volume)
+        compact_esp = not args.account_profile_only
+        plan, ready = prepare_stage(out / 'local', 'local', volume=volume, compact_esp=compact_esp)
         target = out / 'local/image.img'
         guid = ready['gpt']['exfat_partition_guid']
-        _, recovery = prepare_stage(out / 'recovery', 'recovery', guid)
+        _, recovery = prepare_stage(out / 'recovery', 'recovery', guid, compact_esp=compact_esp)
         recovery_image = out / 'recovery/image.img'
         local_esp = out / 'local-esp.img'
         esp, data = proof.partitions(target)
