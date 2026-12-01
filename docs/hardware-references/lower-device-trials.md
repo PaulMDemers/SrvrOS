@@ -1,9 +1,9 @@
 # SD, camera and laptop control trials
 
-The Apple Silicon integration branch builds from `d93fcc865` and covers
+The Apple Silicon integration branch incorporates `25297f843` and covers
 the Q35 SDHC monitor path, root xHCI UVC, the serialized SMC worker and the
 cached charger preview. It consumes a SrvrPorts battery runtime update based
-on the existing `64921e84` pin. The independent Pro8,1 SDXC/Files path shipped
+on the current `9a4f98d3` ports documentation pin. The independent Pro8,1 SDXC/Files path shipped
 in PR #552. PR #574 owns Pro8,1 EHCI camera topology. PR #577 supplies the
 current shared xHCI baseline. Physical acceptance remains in each unit record.
 
