@@ -248,6 +248,17 @@ requires an unmuted framebuffer. Enable the console before showing the trial
 instructions and synchronizing it for the display pin. Keep the existing
 pre-driver requester, remapper and framebuffer checks unchanged.
 
+Release `1cdceb2cf9278d0f` at `1ad049060` acquired and released the
+display pin. It reached the backing check and refused before xHCI or any
+PCI, VT-d or GGTT writes. All three USB files from
+`session-00066189576f3274-00` verified offline after automatic Ubuntu
+return at 1%. The early GGTT tail map needs PAT/MTRR validation that was
+only performed by the later USB report. The retry starts at `1ad049060`
+with main `44b416386`, Air6,1 `dfdfd2da4` and Pro11,2 `e5e8158b2`
+reviewed. Run the existing cache qualification before taking the pin and
+refresh it for the later report. Its native identity, equality, page and
+backing checks still apply at both points.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep

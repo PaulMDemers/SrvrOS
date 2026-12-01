@@ -264,7 +264,7 @@ int intel_peer_dma_probe_boot(void)
     if (peer_trial.stage) return -1;
     peer_trial.stage = PEER_START;
     *a = (struct edp_adapter){.read_only = true};
-    if (edp_smi_supported() && trial_adapter(&a->backing) && console_sync() &&
+    if (edp_smi_supported() && trial_adapter(&a->backing) && intel_cache_probe_prepare() && console_sync() &&
         display_access_acquire(EDP_LEASE, &a->lease)) {
         uint64_t flags;
         __asm__ volatile("pushfq; popq %0; cli" : "=r"(flags) :: "memory");

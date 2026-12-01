@@ -30,7 +30,9 @@ def jobs(dependencies, *, guarded=False, drain=False, alias_flip=False, peer_dma
                    dict(name="edp-alias-receipt", argv=[sys.executable, "-m", "unittest", "-v", "test_intel_edp_alias_flip"],
                         env={"PYTHONPATH": "tools"}, inputs=dependencies,
                         outputs=[], cache=False, timeout=30)] if alias_flip else []
-    peer_checks = [dict(name="edp-peer-q35", argv=["make", "test-intel-peer-pci-hold", "test-intel-peer-dma-control",
+    peer_checks = [dict(name="edp-peer-cache", argv=[cache_binary, "edp-early"], inputs=[cache_binary],
+                        outputs=[], cache=False, timeout=30),
+                   dict(name="edp-peer-q35", argv=["make", "test-intel-peer-pci-hold", "test-intel-peer-dma-control",
                         "test-intel-peer-dma-tables", "test-intel-peer-dma-q35"],
                         inputs=dependencies, outputs=[], cache=False, timeout=240),
                    dict(name="edp-peer-receipt", argv=[sys.executable, "-m", "unittest", "-v", "test_intel_edp_peer_dma"],

@@ -50,6 +50,22 @@ int main(int argc,char **argv) {
         for(unsigned i=0;i<5;i++)if(!strcmp(argv[1],names[i]))scenario=i;
     }
     gt_mtrr_uc=argc>1 && (!strcmp(argv[1],"fresh-uc") || !strcmp(argv[1],"wake-uc") || !strcmp(argv[1],"engine-uc") || !strcmp(argv[1],"reader-uc") || !strcmp(argv[1],"reset-uc") || !strcmp(argv[1],"completion-uc") || !strcmp(argv[1],"hda-uc") || !strcmp(argv[1],"edp-uc"));
+    if(argc>1 && !strcmp(argv[1],"edp-early")) {
+        assert(!intel_cache_probe_prepare() && reads==0);
+        gt_mtrr_uc=true;
+        intel_cache_probe_boot();
+        assert(!intel_cache_probe_edp_uc_page(0xc0802000,0x802000,0xc0000000));
+        scenario=4;
+        assert(!intel_cache_probe_prepare());
+        scenario=0;
+        assert(intel_cache_probe_prepare());
+        assert(intel_cache_probe_edp_uc_page(0xc0802000,0x802000,0xc0000000));
+        scenario=3;
+        assert(!intel_cache_probe_report());
+        assert(!intel_cache_probe_edp_uc_page(0xc0802000,0x802000,0xc0000000));
+        puts("cache-edp-early: PASS early preparation and late invalidation");
+        return 0;
+    }
     intel_cache_probe_boot();intel_cache_probe_boot();
     assert(!intel_cache_probe_uc_page(0xc0811000));
     bool ok=intel_cache_probe_report();assert(ok==(scenario==0));

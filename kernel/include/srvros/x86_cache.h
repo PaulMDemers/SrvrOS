@@ -36,6 +36,8 @@ bool x86_cache_range(const struct x86_cache_snapshot *,uint64_t physical,uint32_
                     unsigned pat_index,unsigned *mtrr_type,unsigned *pat_type,
                     unsigned *effective_type,unsigned *checks);
 void intel_cache_probe_boot(void);
+/* Qualify the boot sample against live cache and backing without emitting a report. */
+bool intel_cache_probe_prepare(void);
 bool intel_cache_probe_report(void);
 /* Fresh recheck against completed native observation; not mapping authority. */
 bool intel_cache_probe_uc_page(uint64_t physical);

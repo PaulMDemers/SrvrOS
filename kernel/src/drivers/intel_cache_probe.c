@@ -4,6 +4,16 @@
 #include <srvros/console.h>
 static struct x86_cache_snapshot sample[2];
 static bool attempted,report_ok;
+static const unsigned audit_indices[]={0,2,3};
+struct cache_audit_page {
+    unsigned mtrr, pat, effective;
+    bool ok;
+};
+struct cache_audit {
+    uint64_t pages[3];
+    struct cache_audit_page page[2][3][3];
+    bool native, equal, complete, queries, preserved;
+};
 #ifdef SRVROS_CACHE_PROBE_HOST_TEST
 bool cache_test_cpu(void *,struct x86_cache_cpu *);
 bool cache_test_msr(void *,uint32_t,uint64_t *);
@@ -37,15 +47,36 @@ void intel_cache_probe_boot(void) {
     console_write("intel-cache: beginning bounded read-only CPU0 PAT/MTRR audit; no GPU authority\n");
     if(timer_reference_ready())(void)x86_cache_snapshot(&sample[0],&io);
 }
+static bool cache_audit_sample(struct cache_audit *audit) {
+    report_ok=false;
+    if(!attempted)return false;
+    sample[1]=(struct x86_cache_snapshot){0};
+    if(timer_reference_ready())(void)x86_cache_snapshot(&sample[1],&io);
+    audit->native=intel_scanout_trial_cache_pages(audit->pages) &&
+        sample[0].cpu.signature==0x306d4 && sample[0].cpu.physical_bits==39;
+    audit->equal=x86_cache_equal(&sample[0],&sample[1]);
+    audit->complete=audit->equal && sample[1].begin_us>=sample[0].end_us;
+    audit->queries=audit->native;
+    if(audit->native)for(unsigned n=0;n<2;n++)for(unsigned page=0;page<3;page++)for(unsigned j=0;j<3;j++) {
+        struct cache_audit_page *p=&audit->page[n][page][j];
+        *p=(struct cache_audit_page){.mtrr=255,.pat=255,.effective=255};
+        p->ok=x86_cache_page(&sample[n],audit->pages[page],audit_indices[j],&p->mtrr,&p->pat,&p->effective);
+        audit->queries=audit->queries && p->ok;
+    }
+    audit->preserved=audit->native && intel_scanout_trial_revalidate();
+    report_ok=audit->complete && audit->queries && audit->preserved;
+    return report_ok;
+}
+
+bool intel_cache_probe_prepare(void) {
+    struct cache_audit audit={0};
+    return cache_audit_sample(&audit);
+}
+
 bool intel_cache_probe_report(void) {
     if(!attempted)return true;
-    if(timer_reference_ready())(void)x86_cache_snapshot(&sample[1],&io);
-    uint64_t pages[3]={0};bool native=intel_scanout_trial_cache_pages(pages);
-    native=native && sample[0].cpu.signature==0x306d4 && sample[0].cpu.physical_bits==39;
-    bool equal=x86_cache_equal(&sample[0],&sample[1]);
-    bool complete=equal && sample[1].begin_us>=sample[0].end_us;
-    bool queries=true;
-    const unsigned indices[]={0,2,3};
+    struct cache_audit audit={0};
+    const bool ok=cache_audit_sample(&audit);
     for(unsigned n=0;n<2;n++) {
         const struct x86_cache_snapshot *s=&sample[n];
         console_printf("intel-cache-sample: v=1 sample=%u status=%u begin_us=%u end_us=%u reads=%u count=%u fixed=%u signature=%x features=%x bits=%u cr0=%x pat=%x cap=%x def=%x vendor0=%x vendor1=%x vendor2=%x\n",
@@ -56,17 +87,17 @@ bool intel_cache_probe_report(void) {
             console_printf("intel-cache-variable: v=1 sample=%u index=%u base=%x mask=%x\n",(uint64_t)n,(uint64_t)i,s->base[i],s->mask[i]);
         for(unsigned i=0;i<s->fixed_count && i<X86_CACHE_FIXED;i++)
             console_printf("intel-cache-fixed: v=1 sample=%u index=%u raw=%x\n",(uint64_t)n,(uint64_t)i,s->fixed[i]);
-        if(native)for(unsigned page=0;page<3;page++)for(unsigned j=0;j<3;j++) {
-            unsigned m=255,p=255,e=255;bool ok=x86_cache_page(s,pages[page],indices[j],&m,&p,&e);queries=queries && ok;
+        if(audit.native)for(unsigned page=0;page<3;page++)for(unsigned j=0;j<3;j++) {
+            const struct cache_audit_page *p=&audit.page[n][page][j];
             console_printf("intel-cache-page: v=1 sample=%u page=%u physical=%x pat_index=%u ok=%u mtrr=%u pat=%u effective=%u\n",
-                (uint64_t)n,(uint64_t)page,pages[page],(uint64_t)indices[j],(uint64_t)ok,(uint64_t)m,(uint64_t)p,(uint64_t)e);
+                (uint64_t)n,(uint64_t)page,audit.pages[page],(uint64_t)audit_indices[j],(uint64_t)p->ok,
+                (uint64_t)p->mtrr,(uint64_t)p->pat,(uint64_t)p->effective);
         }
     }
-    bool preserved=native && intel_scanout_trial_revalidate();
     console_printf("intel-cache-summary: v=1 cpu_complete=%u native_pages=%u preserved=%u equal=%u queries=%u writes=0 candidate_mappings=0 authority=none\n",
-        (uint64_t)complete,(uint64_t)(native?3:0),(uint64_t)preserved,(uint64_t)equal,(uint64_t)(native && queries));
-    report_ok=complete && native && queries && preserved;
-    return report_ok;
+        (uint64_t)audit.complete,(uint64_t)(audit.native?3:0),(uint64_t)audit.preserved,
+        (uint64_t)audit.equal,(uint64_t)audit.queries);
+    return ok;
 }
 
 bool intel_cache_probe_uc_page(uint64_t physical) {
