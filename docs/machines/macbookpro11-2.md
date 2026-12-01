@@ -1,9 +1,9 @@
 # MacBookPro11,2 / A1398
 
-Updated 2026-11-30. **Native desktop, input, brightness, speaker audio, CPU
+Updated 2026-12-01. **Native desktop, input, brightness, speaker audio, CPU
 and two-fan telemetry, and USB Ethernet are accepted on this unit. The
-Retina desktop selects 2× at 2880 × 1800. USB Wi-Fi has release-specific
-physical passes and open repeatability failures on the integrated candidate.**
+Retina desktop selects 2× at 2880 × 1800. Edimax, Realtek and Netgear USB
+Wi-Fi passed their release checks through the same hub.**
 
 The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
@@ -163,15 +163,30 @@ archived by release under `/var/local/srvros-recovery/macbookpro11-2`.
 
 ### USB Wi-Fi release check
 
-Integrate main `77893321a` and the merged companion revisions before
-building the shared kernel and guest image. The Edimax profile uses a
+Native source `0533f713` integrated main `77893321a` and used the same
+kernel and guest image for all three profiles. The Edimax profile uses a
 journaled automation trial to connect to Demers5 twice, launch ordinary
 `httpget example.com /` with fixed arguments, save each response, and
 verify each disconnect. Hub-routed reconnect checks command-ring space
 before each new stream begins. The RTL8188CU encrypted IP profile and
 Netgear automated desktop profile use the same build for Demers2.4 smoke
-tests. All three adapters stay on the hub. Adapter switching remains
-deferred. Physical results are recorded per profile.
+tests. All three adapters stayed on the hub. Adapter switching remains
+deferred.
+
+| Adapter | Release and native session | Verified result |
+| --- | --- | --- |
+| Edimax MT7610U, Demers5 | `88fc14da16f5efde`, `session-0006618c1f144a7d-00` | Two fresh connections passed DHCP and gateway ping. Ordinary `httpget` saved HTTP 200 with a body on each. Both ASUS captures confirmed socket DNS and the TCP handshake twice with zero drops. Both disconnects and provider retirement passed. |
+| Realtek RTL8188CU, Demers2.4 | `1695271524b1b900`, `session-0006618c71ceffcd-00` | The encrypted IP smoke passed WPA2, DHCP in 165 ms, DNS, and HTTP 200. Leave, key erasure and transport retirement passed. |
+| Netgear RTL8822BU, Demers2.4 | `daa308a066f4b7b4`, `session-0006618cec8ab50a-00` | Two desktop cycles passed WPA2, DHCP, gateway ping, DNS, and HTTP 200. Four 32 KiB receives were kept queued. Both disconnects and native retirement passed. |
+
+Each profile passed the exact GPT workspace boot and four journal
+scenarios in the VM before installation. All three physical runs saved
+the exit snapshot and startup journal, unmounted the workspace and
+returned to Ubuntu with their preexisting files preserved. The final run
+preserved 849 workspace files. The payloads and return evidence are
+archived by release under `/var/local/srvros-recovery/macbookpro11-2`.
+The merged SrvrApps pin `67fe3e91` has the same tree as the physically
+tested Apps revision `54f00607`.
 
 ### External USB Wi-Fi hub
 
