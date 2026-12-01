@@ -11,9 +11,11 @@ struct desk_image_job {
     uint32_t *pixels;
 };
 /* Initialize without spawning. Each request snapshots its path, and launches a
- * read-only worker lazily. Poll drains at most 64 KiB per turn. */
+ * worker lazily. Poll drains at most 64 KiB per turn. */
 void desk_image_job_init(struct desk_image_job *job);
 int desk_image_job_start(struct desk_image_job *job,const char *path,uint64_t now);
+int desk_image_job_start_operation(struct desk_image_job *job,const char *path,uint64_t now,
+                                  enum desk_image_operation operation);
 /* 1 complete (inspect response.status), 0 idle/pending, -1 transport/timeout.
  * Keep polling while idle to reap a worker canceled in an earlier turn. */
 int desk_image_job_poll(struct desk_image_job *job,uint64_t now);

@@ -13,6 +13,16 @@ int desk_app_preferences(struct desk_app *app,const struct desk_preferences *p,u
 }
 void tool_status(struct tool *t,const char *text) { snprintf(t->status,sizeof(t->status),"%s",text);t->window.dirty=1; }
 void tool_layout(struct tool *t) { tool_settings_layout(t);desk_ui_layout_changed(&t->ui);t->window.dirty=1; }
+void tool_picker_open(struct tool *t,int mode) { (void)t;assert(mode==DESK_PICKER_OPEN); }
+void desk_image_job_init(struct desk_image_job *job) { *job=(struct desk_image_job){0}; }
+void desk_image_job_close(struct desk_image_job *job) { (void)job; }
+int desk_image_job_poll(struct desk_image_job *job,uint64_t now) { (void)job;(void)now;return 0; }
+int desk_image_job_start_operation(struct desk_image_job *job,const char *path,uint64_t now,
+                                   enum desk_image_operation operation) {
+    (void)job;(void)path;(void)now;(void)operation;return -1;
+}
+uint32_t *desk_image_job_take(struct desk_image_job *job) { (void)job;return NULL; }
+void desk_image_pixels_release(uint32_t *pixels,uint32_t width,uint32_t height) { (void)pixels;(void)width;(void)height; }
 static unsigned launches;
 void tool_launch(struct tool *t,int application,const char *path) {
     (void)t;assert(application==DESK_APP_SETTINGS && !strcmp(path,"--wifi"));launches++;
@@ -105,14 +115,14 @@ int main(void) {
     chosen=desk_ui_key(&t.ui,&right);
     assert(chosen.id==SETTINGS_TABS && (chosen.flags&DESK_WIDGET_CHANGED));
     tool_settings_action(&t,chosen);
-    assert(t.settings_page==SETTINGS_WALLPAPER && t.ui.count==1+DESK_WALLPAPER_COUNT);
+    assert(t.settings_page==SETTINGS_WALLPAPER && t.ui.count==2+SETTINGS_WALLPAPER_COUNT);
     const struct desk_rect sand=t.wallpapers[DESK_WALLPAPER_SAND].frame;
     struct desk_widget_event tile={.type=DESK_WIDGET_POINTER,.x=sand.x+16,.y=sand.y+18,.down=1,.pressed=1};
     desk_ui_pointer(&t.ui,tile,0);tile.down=tile.pressed=0;
     chosen=desk_ui_pointer(&t.ui,tile,0);
     assert(chosen.id==SETTINGS_WALLPAPER_FIRST+DESK_WALLPAPER_SAND && (chosen.flags&DESK_WIDGET_ACTIVATED));
     tool_settings_action(&t,chosen);
-    assert(mask==DESK_PREF_WALLPAPER && requested.wallpaper==DESK_WALLPAPER_SAND);
+    assert(mask==(DESK_PREF_WALLPAPER|DESK_PREF_IMAGE_WALLPAPER) && requested.wallpaper==DESK_WALLPAPER_SAND);
     memset(top_pixels,0,sizeof(top_pixels));
     tool_settings_draw(&t,&top_canvas);
     assert(top_pixels[(sand.y+6)*280+sand.x+7]==desk_wallpaper_preset(DESK_WALLPAPER_SAND)->top);
@@ -121,11 +131,15 @@ int main(void) {
     struct desk_widget_event e={.type=DESK_WIDGET_POINTER,.x=thumb.x+2,.y=thumb.y+2,.down=1,.pressed=1};
     assert(tool_settings_pointer(&t,e) && t.settings_capture && t.settings_scroll.dragging);
     tool_settings_pointer(&t,(struct desk_widget_event){.type=DESK_WIDGET_CANCEL});assert(!t.settings_capture && !t.settings_scroll.dragging);
-    tool_settings_scroll(&t,1000);
+    tool_settings_scroll(&t,wallpaper_card_height(&t)+WALLPAPER_GAP);
     assert(t.wallpapers[DESK_WALLPAPER_SLATE].enabled);
     desk_ui_focus(&t.ui,SETTINGS_WALLPAPER_FIRST+DESK_WALLPAPER_SLATE);
     chosen=desk_ui_key(&t.ui,&space);tool_settings_action(&t,chosen);
     assert(requested.wallpaper==DESK_WALLPAPER_SLATE);
+    tool_settings_action(&t,(struct desk_action){SETTINGS_WALLPAPER_FIRST+DESK_WALLPAPER_COUNT,DESK_WIDGET_ACTIVATED});
+    assert(mask==DESK_PREF_IMAGE_WALLPAPER && requested.image_wallpaper==1);
+    tool_settings_action(&t,(struct desk_action){SETTINGS_WALLPAPER_FIRST+DESK_WALLPAPER_SLATE,DESK_WIDGET_ACTIVATED});
+    assert(requested.wallpaper==DESK_WALLPAPER_SLATE && !requested.image_wallpaper);
     int gallery_offset=t.settings_scroll.offset;
     select_page(&t,SETTINGS_APPEARANCE);
     assert(t.settings_scroll.offset==0);

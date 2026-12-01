@@ -101,18 +101,25 @@ static void model(void) {
 }
 static void profile_tests(void) {
     const char *machine="/machine",*portable="/portable";
-    const char json[]="{\"text_size\":20,\"wallpaper\":2,\"cursor_icon\":1,\"cursor_scale\":175}";
+    const char json[]="{\"text_size\":20,\"wallpaper\":2,\"cursor_icon\":1,\"cursor_scale\":175,\"image_wallpaper\":100}";
     struct desktop_preferences_store s;struct desk_preferences disk=desk_preferences_default(),v;
     char encoded[512];
     const char *invalid[]={"{", "{\"text_size\":true}", "{\"text_size\":16,\"text_size\":20}",
         "{\"pointer_speed\":3}", "{\"wallpaper\":3}", "{\"text_size\":16,}", "{\"text_size\":016}",
-        "{\"cursor_icon\":3}", "{\"cursor_scale\":151}"};
+        "{\"cursor_icon\":3}", "{\"cursor_scale\":151}", "{\"image_wallpaper\":108}"};
     for(unsigned i=0;i<sizeof(invalid)/sizeof(*invalid);i++) {
         v=desk_preferences_default();struct desk_preferences before=v;
         assert(srv_profile_preferences_decode(&v,invalid[i],strlen(invalid[i]))<0 && !memcmp(&v,&before,sizeof(v)));
     }
     assert(!srv_profile_preferences_decode(&v,json,strlen(json)) && v.text_size==20 && v.wallpaper==2);
     assert(srv_profile_preferences_encode(&v,encoded,sizeof(encoded))>0 && !strstr(encoded,"pointer"));
+    v.image_wallpaper=100;
+    int length=desk_preferences_encode(&v,encoded,sizeof(encoded));
+    assert(length>0 && strstr(encoded,"srvros-desktop-v9") && strstr(encoded,"image_wallpaper=100"));
+    assert(!desk_preferences_decode(&disk,encoded,length) && disk.image_wallpaper==100);
+    length=srv_profile_preferences_encode(&v,encoded,sizeof(encoded));
+    assert(length>0 && !srv_profile_preferences_decode(&disk,encoded,length) && disk.image_wallpaper==100);
+    disk=desk_preferences_default();
     expected_path=machine;desktop_preferences_init_profile(&s,machine,portable);
     v=desk_preferences_default();v.text_size=16;v.pointer_speed=5;
     assert(desktop_preferences_set(&s,&v,DESK_PREF_POINTER_SPEED,1)==1);
@@ -120,20 +127,20 @@ static void profile_tests(void) {
     assert(desk_preferences_encode(&disk,encoded,sizeof(encoded))>0);
     expected_path=portable;response(DESK_FILE_OK,encoded);assert(desktop_preferences_poll(&s,2)==1 && s.loading && s.job.busy);
     response(DESK_FILE_OK,json);assert(desktop_preferences_poll(&s,3)==1 && !s.loading);
-    assert(s.value.pointer_speed==5 && s.value.text_size==20 && s.value.wallpaper==2 &&
+    assert(s.value.pointer_speed==5 && s.value.text_size==20 && s.value.wallpaper==2 && s.value.image_wallpaper==100 &&
         s.value.cursor_icon==DESK_CURSOR_TRIANGLE && s.value.cursor_scale==175);
     expected_path=machine;desktop_preferences_poll(&s,31);assert(s.job.busy);
     assert(!desk_preferences_decode(&v,s.job.outgoing,s.job.request.length));
-    assert(v.pointer_speed==5 && v.text_size==20 && v.wallpaper==1);
+    assert(v.pointer_speed==5 && v.text_size==20 && v.wallpaper==1 && !v.image_wallpaper);
     response(DESK_FILE_OK,NULL);desktop_preferences_poll(&s,32);assert(!s.dirty);
-    v=s.value;v.wallpaper=0;v.pointer_speed=4;v.cursor_icon=DESK_CURSOR_CROSSHAIR;v.cursor_scale=200;
-    assert(desktop_preferences_set(&s,&v,DESK_PREF_WALLPAPER|DESK_PREF_POINTER_SPEED|DESK_PREF_CURSOR,40)==1);
+    v=s.value;v.wallpaper=0;v.image_wallpaper=0;v.pointer_speed=4;v.cursor_icon=DESK_CURSOR_CROSSHAIR;v.cursor_scale=200;
+    assert(desktop_preferences_set(&s,&v,DESK_PREF_WALLPAPER|DESK_PREF_IMAGE_WALLPAPER|DESK_PREF_POINTER_SPEED|DESK_PREF_CURSOR,40)==1);
     desktop_preferences_poll(&s,70);assert(s.job.busy);
     v=s.value;v.pointer_speed=3;desktop_preferences_set(&s,&v,DESK_PREF_POINTER_SPEED,71);
     response(DESK_FILE_OK,NULL);desktop_preferences_poll(&s,72);assert(s.dirty);
     desktop_preferences_poll(&s,101);assert(s.job.busy);
     expected_path=portable;response(DESK_FILE_OK,NULL);desktop_preferences_poll(&s,102);assert(s.job.busy);
-    assert(!srv_profile_preferences_decode(&v,s.job.outgoing,s.job.request.length) && v.wallpaper==0 &&
+    assert(!srv_profile_preferences_decode(&v,s.job.outgoing,s.job.request.length) && v.wallpaper==0 && !v.image_wallpaper &&
         v.cursor_icon==DESK_CURSOR_CROSSHAIR && v.cursor_scale==200);
     response(DESK_FILE_OK,NULL);desktop_preferences_poll(&s,103);assert(!s.dirty && s.status==DESK_PREF_SAVED);
     v=s.value;v.theme_style=2;desktop_preferences_set(&s,&v,DESK_PREF_STYLE,110);

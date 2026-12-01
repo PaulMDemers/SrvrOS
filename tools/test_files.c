@@ -6,6 +6,8 @@ void tool_text_search_close(struct tool *t) { (void)t;assert(0); }
 void tool_text_request(struct tool *t,int pending) { (void)t;(void)pending;assert(0); }
 void tool_text_save_path(struct tool *t,const char *path) { (void)t;(void)path;assert(0); }
 void tool_text_open_path(struct tool *t,const char *path) { (void)t;(void)path;assert(0); }
+void tool_settings_import_wallpaper(struct tool *t,const char *path) { (void)t;(void)path;assert(0); }
+int desk_file_job_init(struct desk_file_job *job) { (void)job;assert(0);return -1; }
 void tool_files_info_open(struct tool *t) { (void)t;assert(0); }
 void tool_files_info_finish(struct tool *t,int result) { (void)t;(void)result;assert(0); }
 void tool_files_copy_path(struct tool *t) { (void)t;assert(0); }
@@ -88,6 +90,16 @@ static void package_actions(void) {
     assert(launched==1 && !t.job.busy);
     activate(TOOL_LIST);
     assert(launched==2 && !t.job.busy);
+}
+static void wallpaper_actions(void) {
+    init();choose(5);
+    assert(!tool_files_wallpaper_enabled(&t));
+    activate(TOOL_SET_WALLPAPER);assert(!launched);
+    t.entries[0]=(struct desk_file_entry){.name="My photo.PNG",.inode=72};
+    t.file_count=1;file_rows(&t);choose(72);
+    assert(tool_files_wallpaper_enabled(&t));
+    expected_app=DESK_APP_SETTINGS;expected_path="/fat/My photo.PNG";
+    activate(TOOL_SET_WALLPAPER);assert(launched==1);
 }
 static void finish_status(unsigned status) {
     t.job.busy=0;t.job.response.status=status;tool_files_finish(&t,1);
@@ -285,7 +297,7 @@ int main(int argc,char **argv) {
     recovery_selection(0,DESK_FILE_COPY);recovery_selection(1,DESK_FILE_COPY);
     for(int i=0;i<4;i++)recovery_notice(i);
     recovery_worker();
-    transfer_tests();alias_tests();close_failure_tests();bundle_actions();package_actions();
+    transfer_tests();alias_tests();close_failure_tests();bundle_actions();package_actions();wallpaper_actions();
     init();
     assert(t.file_count==3 && t.entries[0].directory && !strcmp(t.entries[1].name,"Alpha"));
     assert(!strcmp(t.file_dates[2],"2026-10-18 12:34"));choose(5);activate(TOOL_OPEN);assert(launched==1);
