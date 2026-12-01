@@ -212,6 +212,11 @@ single-entry identity substitution and every injected write failure. Native
 integration needs a pre-driver display pin and a live ownership check for
 the xHCI controller before changing its Command register. The previous USB
 receipt reported xHCI ownership only after the regular driver had claimed it.
+The deny-all root also passed Q35 activation and restoration. All three EDU
+endpoints were rejected until the disabled root returned. The first native
+trial can therefore test remapper control before USB starts, then release the
+PCI hold before regular enumeration. It does not need to map USB buffers
+during that trial.
 
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope

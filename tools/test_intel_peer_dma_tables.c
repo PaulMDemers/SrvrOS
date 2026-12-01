@@ -122,6 +122,14 @@ static void test_refusals(size_t used)
 
 int main(int argc, char **argv)
 {
+    memset(arena, 0xff, sizeof arena);
+    assert(!intel_peer_dma_build(&layout, NULL, 1));
+    assert(intel_peer_dma_build(&layout, NULL, 0) == 1);
+    for (size_t i = 0; i < WORDS; ++i) assert(arena[i] == 0);
+    assert(arena[WORDS] == UINT64_MAX);
+    if (argc == 2 && strcmp(argv[1], "--qemu-deny-image") == 0)
+        return fwrite(arena, PAGE, 1, stdout) == 1 ? 0 : 1;
+
     const size_t pages = test_tables();
     if (argc == 2 && strcmp(argv[1], "--qemu-image") == 0)
         return fwrite(arena, PAGE, pages, stdout) == pages ? 0 : 1;

@@ -118,11 +118,11 @@ class Controller:
         raise RuntimeError(f"VT-d controller stopped during {action}")
 
 
-def qualify(qtest, image, process):
+def qualify(qtest, image, process, deny_all):
     slots = range(0x14, 0x17)
     owner, second, unowned = [qtest.edu(slot) for slot in slots]
     qtest.command("writeq", SOURCE, MARKER)
-    for edu in (second, unowned):
+    for edu in (owner, second, unowned):
         qtest.dma(edu, SOURCE)
 
     for offset in range(0, len(image), PAGE):
@@ -137,21 +137,26 @@ def qualify(qtest, image, process):
     for slot in slots:
         qtest.set_master(slot, True)
 
-    qtest.dma(owner, SOURCE)
-    qtest.dma(owner, READ_WRITE, write=True)
-    assert qtest.command("readq", READ_WRITE) == MARKER
-    qtest.dma(second, WRITE_ONLY, write=True)
-    assert qtest.command("readq", WRITE_ONLY) == MARKER
+    denied = [(owner, SOURCE), (owner, WRITE_ONLY), (second, READ_WRITE),
+              (unowned, READ_WRITE), (owner, SCANOUT_TAIL), (owner, ROOT + len(image))]
+    if deny_all:
+        denied.extend(((owner, READ_WRITE), (second, WRITE_ONLY)))
+    else:
+        qtest.dma(owner, SOURCE)
+        qtest.dma(owner, READ_WRITE, write=True)
+        assert qtest.command("readq", READ_WRITE) == MARKER
+        qtest.dma(second, WRITE_ONLY, write=True)
+        assert qtest.command("readq", WRITE_ONLY) == MARKER
 
-    for edu, target in ((owner, SOURCE), (owner, WRITE_ONLY), (second, READ_WRITE),
-                        (unowned, READ_WRITE), (owner, SCANOUT_TAIL), (owner, ROOT + len(image))):
+    for edu, target in denied:
         qtest.command("writeq", target, DENIED)
         qtest.dma(edu, target, write=True)
         assert qtest.command("readq", target) == DENIED
 
-    qtest.dma(owner, SCANOUT_TAIL)
-    qtest.dma(owner, READ_WRITE, write=True)
-    assert qtest.command("readq", READ_WRITE) != DENIED
+    if not deny_all:
+        qtest.dma(owner, SCANOUT_TAIL)
+        qtest.dma(owner, READ_WRITE, write=True)
+        assert qtest.command("readq", READ_WRITE) != DENIED
     assert qtest.command("readl", VTD + 0x34) & 2  # Primary pending fault.
     controller.step("verify", 6)
 
@@ -165,8 +170,7 @@ def qualify(qtest, image, process):
     assert qtest.command("readq", SCANOUT_TAIL) == MARKER
 
 
-def main():
-    image = subprocess.check_output([sys.argv[1], "--qemu-image"])
+def run(image, control, deny_all):
     with tempfile.TemporaryDirectory(prefix="sr-vtd-") as tmp:
         path = pathlib.Path(tmp)
         bios = path / "halt.bin"
@@ -186,10 +190,10 @@ def main():
                     channel.settimeout(3)
                     wait_for(lambda: connect(channel, server), "qtest socket unavailable")
                     with channel.makefile("rwb") as stream, subprocess.Popen(
-                        [sys.argv[2], "--qemu-control"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                        [control, "--qemu-control"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
                     ) as controller:
                         try:
-                            qualify(Qtest(stream), image, controller)
+                            qualify(Qtest(stream), image, controller, deny_all)
                         finally:
                             controller.stdin.close()
                             assert controller.wait(timeout=3) == 0
@@ -204,7 +208,12 @@ def main():
                 except subprocess.TimeoutExpired:
                     qemu.kill()
                     qemu.wait()
-    print("intel-peer-dma-q35: PASS activation, confined EDU transfers and disabled-root restoration")
+
+
+def main():
+    for option, deny_all in (("--qemu-image", False), ("--qemu-deny-image", True)):
+        run(subprocess.check_output([sys.argv[1], option]), sys.argv[2], deny_all)
+    print("intel-peer-dma-q35: PASS confined and deny-all roots, DMA checks and disabled-root restoration")
 
 
 if __name__ == "__main__":

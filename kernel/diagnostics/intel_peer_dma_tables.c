@@ -89,7 +89,7 @@ size_t intel_peer_dma_build(const struct intel_peer_dma_layout *layout,
 {
     if (!layout || !layout->arena || (uintptr_t)layout->arena % PAGE_SIZE ||
         !layout->arena_pages || layout->arena_pages > MAX_TABLE_PAGES ||
-        layout->arena_physical >= ADDRESS_LIMIT || !spans || !span_count) return 0;
+        layout->arena_physical >= ADDRESS_LIMIT || (!spans && span_count)) return 0;
 
     const uint64_t arena_end = layout->arena_physical + layout->arena_pages * PAGE_SIZE;
     if (!allowed_physical_range(layout->arena_physical, arena_end) ||
