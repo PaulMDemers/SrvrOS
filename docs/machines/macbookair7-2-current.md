@@ -1209,6 +1209,27 @@ new one-shot armed or USB session generated.
 · [Intel VT-d specification, §6.5.4](https://cdrdv2-public.intel.com/774206/vt-directed-io-spec%20.pdf#page=125)
 · [UEFI 2.10, §14.2.15](https://uefi.org/specs/UEFI/2.10/14_Protocols_PCI_Bus_Support.html#efi-pci-root-bridge-io-protocol-flush)
 
+The boot-owned reset admission checkpoint starts at `6fc36e9e1`
+against main `9e5071e63`. Air6,1 PR 567 and Pro11,2 PR 590 remain
+separate. The upper-range session still matches the 26-function profile,
+with the `8086:9cb1` xHCI function halted and bus mastering enabled.
+Read-only Ubuntu inventory confirms `00:1c.4` and `07:00.0` as the
+Thunderbolt root port and NHI. Their clear Transactions Pending fields
+and xHCI's halt establish controller state. No reviewed interface
+establishes destination completion for earlier posted DMI VC0 writes
+to GMADR. Reads through that route are unsupported. This leaves at
+least the aperture path uncovered, so the continuous inherited
+handoff test is blocked.
+[Broadwell-U datasheet, §2.14](https://cdrdv2-public.intel.com/330835/5th-gen-core-family-datasheet-vol-2.pdf#page=35)
+· [xHCI specification, §5.4.1](https://www.intel.com/content/dam/www/public/us/en/documents/technical-specifications/extensible-host-controler-interface-usb-xhci.pdf#page=393)
+
+Scope shifts to the existing brief-blank display takeover, its Broadwell
+PCI reset admission and host/Q35 fixtures. Require independent peer
+destination completion under the original request and a subsequent fresh
+L3 acknowledgement before closing PCI decode. Keep the original backing
+pinned. Native testing still requires a working requester hold and a
+destination receipt, plus qualified panel and range recovery.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep
