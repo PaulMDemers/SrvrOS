@@ -15,6 +15,7 @@ DISPLAY_BARS_PROFILE = 'intel-edp-peer-display-bars-v1'
 BARS_DRAIN_PROFILE = 'intel-edp-peer-bars-drain-v1'
 IO_DECODE_PROFILE = 'intel-edp-peer-io-decode-v1'
 FRESH_RANGE_PROFILE = 'intel-edp-peer-fresh-range-v1'
+UPPER_DRAIN_PROFILE = 'intel-edp-peer-upper-drain-v1'
 VERSION = 1
 ROW = 'intel-peer-boot:'
 XHCI_ROW = 'intel-peer-xhci:'
@@ -48,8 +49,9 @@ XHCI_KEYS = ('v', 'step', *XHCI_HEX, 'mtrr', 'pat', 'effective')
 
 
 def recipe(command, *, preflight=False, identity_live=False, scanout=False, graphics=False, rc6=False,
-           display_bars=False, close_io=False, fresh_range=False):
-    mode = ('peer-fresh-range' if fresh_range else 'peer-io-decode' if close_io else
+           display_bars=False, close_io=False, fresh_range=False, upper_drain=False):
+    mode = ('peer-upper-drain' if upper_drain else 'peer-fresh-range' if fresh_range else
+            'peer-io-decode' if close_io else
             'peer-bars-drain' if display_bars and graphics else
             'peer-display-bars' if display_bars else 'peer-rc6' if rc6 else
             'peer-gfx-drain' if graphics else 'peer-scanout' if scanout else 'peer-identity' if identity_live
@@ -65,13 +67,17 @@ def recipe(command, *, preflight=False, identity_live=False, scanout=False, grap
 
 
 def result(text, *, native=True, preflight=False, identity_live=False, scanout=False, graphics=False, rc6=False,
-           display_bars=False, close_io=False, fresh_range=False):
+           display_bars=False, close_io=False, fresh_range=False, upper_drain=False):
+    fresh_range |= upper_drain
+    rc6 |= upper_drain
+    close_io |= upper_drain
     graphics |= rc6 or close_io
     display_bars |= close_io or fresh_range
     scanout |= graphics or display_bars
     identity_live |= scanout
     scan_pages = GGTT_PAGES if fresh_range else APERTURE_PAGES
-    lifetime_us = 2_020_000 if fresh_range else 100_000
+    census_us = 2_000_000 if fresh_range else 80_000
+    lifetime_us = census_us + 20_000 + (100_000 if upper_drain else 0)
     lines = text.splitlines()
     rows = [line for line in lines if line.startswith(ROW + ' v=')]
     if len(rows) != 1:
@@ -239,7 +245,7 @@ def result(text, *, native=True, preflight=False, identity_live=False, scanout=F
                 or sweep['frame0'] >= 1 << 32 or sweep['frame1'] >= 1 << 32
                 or (not begun and any(sweep[k] for k in keys if k not in ('v', 'pages', 'reserved')))
                 or (begun and not (report['switch']['step'] >= 3 and report['begin'] <= begun <= ended))
-                or (sweep['complete'] and not (pages and begun < ended <= report['begin'] + lifetime_us - 20_000
+                or (sweep['complete'] and not (pages and begun < ended <= report['begin'] + census_us
                     and entries == scan_pages and retired == maps == scan_pages // 512
                     and sweep['hash'] and 1 <= delta <= (240 if fresh_range else 6)))
                 or (complete and (not sweep['complete'] or ended >= report['end']))):
@@ -312,7 +318,7 @@ def result(text, *, native=True, preflight=False, identity_live=False, scanout=F
         at = restore['restore_begin']
         if ((report['switch']['step'] >= 4 and not at)
                 or (at and not (stage >= 8 and report['switch']['step'] >= 3
-                                and report['begin'] < at <= report['begin'] + 100_000
+                                and report['begin'] < at <= report['begin'] + lifetime_us
                                 and max(sweep['end'], drain['end']) <= at))
                 or (report['end'] and at >= report['end'])):
             raise ValueError('Graphics drain must close before peer root restoration')
@@ -362,6 +368,7 @@ def result(text, *, native=True, preflight=False, identity_live=False, scanout=F
             start, end = intervals[phase]
             if (point['phase'] != phase or not 0 < start <= point['begin'] < point['end'] <= end
                     or not 0x8b800001 <= point['pte'] < 0x90000000 or point['pte'] & 4095 != 1
+                    or (upper_drain and point['pte'] != fresh['fallback'])
                     or any(point[k] >= 0xffffffff for k in words if k != 'pte')
                     or (phase and (points[phase - 1]['end'] > point['begin'] or point['pte'] != points[0]['pte']))):
                 raise ValueError('RC6 sample escaped the admitted graphics hold')
@@ -380,7 +387,7 @@ def result(text, *, native=True, preflight=False, identity_live=False, scanout=F
 
 
 def checkpoint(pre, terminal, native=False, *, preflight=False, identity_live=False, scanout=False, graphics=False,
-               rc6=False, display_bars=False, close_io=False, fresh_range=False):
+               rc6=False, display_bars=False, close_io=False, fresh_range=False, upper_drain=False):
     checkpoint_prefixes = ('laptop-capture: boot options=', 'intel-display-', 'intel-backing-',
                            'intel-cache-', ROW + ' v=', XHCI_ROW, INVENTORY_ROW, TABLE_ROW, PCI_ROW, IDENTITY_ROW,
                            SWITCH_ROW, SCANOUT_ROW, DISPLAY_BARS_ROW, GRAPHICS_DRAIN_ROW, GRAPHICS_SCOPE_ROW,
@@ -391,7 +398,7 @@ def checkpoint(pre, terminal, native=False, *, preflight=False, identity_live=Fa
     if before != after or len(commands) != 1 or not any(line.startswith(ROW + ' v=') for line in before):
         raise ValueError('Pre-driver peer DMA checkpoint changed')
     mode = dict(preflight=preflight, identity_live=identity_live, scanout=scanout, graphics=graphics, rc6=rc6,
-                display_bars=display_bars, close_io=close_io, fresh_range=fresh_range)
+                display_bars=display_bars, close_io=close_io, fresh_range=fresh_range, upper_drain=upper_drain)
     recipe(commands[0], **mode)
     result(terminal, native=native, **mode)
     return True

@@ -72,7 +72,7 @@ static struct {
     unsigned fresh_matches;
     bool table_released, identity_released;
     bool acquired, mapped, active, retained, released, preflight, identity_live, inventory_stable, display_bars;
-    bool full_scanout, graphics_drain, cold_observation, close_io, fresh_range, fresh_returned;
+    bool full_scanout, graphics_drain, cold_observation, close_io, fresh_range, fresh_returned, upper_drain;
 } peer_trial;
 
 static struct {
@@ -629,7 +629,8 @@ static bool peer_scanout_sweep(struct edp_adapter *a, uint64_t deadline)
 {
     struct edp_dark_census *scan = &peer_trial.scanout;
     scan->begin = scan->end = now(NULL);
-    peer_trial.scanout_limit = deadline - PEER_SCANOUT_RESTORE_US;
+    peer_trial.scanout_limit = deadline - PEER_SCANOUT_RESTORE_US -
+        (peer_trial.upper_drain ? EDP_SPAN_PCI_LIMIT_US : 0);
     if (!scan->begin || !peer_scanout_held(a) ||
         !edp_read(a, 0x70040, &peer_trial.scanout_frame[0])) return false;
     peer_trial.scanout_hash = 14695981039346656037ull;
@@ -675,7 +676,8 @@ static bool peer_cold_prepare(struct edp_adapter *a)
 
 static bool peer_cold_observe(struct edp_adapter *a, unsigned phase)
 {
-    if (phase >= 3 || phase != peer_graphics.cold_samples || !edp_span_pci_owner(&edp_span_drain, 3))
+    const uint16_t held = edp_span_drain.held_command;
+    if (phase >= 3 || phase != peer_graphics.cold_samples || !edp_span_pci_owner(&edp_span_drain, held))
         return false;
     struct peer_cold_sample sample = {.begin = now(NULL)};
     uint32_t high, low, again;
@@ -685,7 +687,7 @@ static bool peer_cold_observe(struct edp_adapter *a, unsigned phase)
         !edp_read(a, PEER_UPPER_PTE + 4, &high) || !edp_read(a, PEER_UPPER_PTE, &low) ||
         !edp_read(a, PEER_UPPER_PTE + 4, &again) || high != again ||
         !edp_read(a, 0x138060, &sample.core[1]) || !edp_read(a, INTEL_GT_REQUEST, &sample.request[1]) ||
-        !edp_read(a, INTEL_GT_ACK, &sample.ack[1]) || !edp_span_pci_owner(&edp_span_drain, 3))
+        !edp_read(a, INTEL_GT_ACK, &sample.ack[1]) || !edp_span_pci_owner(&edp_span_drain, held))
         return false;
     sample.pte = (uint64_t)high << 32 | low;
     sample.end = now(NULL);
@@ -720,12 +722,16 @@ static bool peer_graphics_prepare(struct edp_adapter *a)
 
 static bool peer_graphics_root_held(void)
 {
-    return (!peer_trial.display_bars || peer_display_bars_match(&edp_session)) && peer_active_root_held();
+    return (!peer_trial.display_bars || peer_display_bars_match(&edp_session)) &&
+        (!peer_trial.upper_drain || peer_fresh_loan_held()) && peer_active_root_held();
 }
 
 static bool peer_graphics_run(struct edp_adapter *a, uint64_t deadline)
 {
     struct edp_live_census *live = &peer_graphics.live;
+    /* The full census uses its own temporary alias for the upper PTE page.
+     * Open the held-sample aliases only after that walk has retired them. */
+    if (peer_trial.upper_drain && (!peer_graphics_root_held() || !peer_cold_prepare(a))) return false;
     if (!edp_span_drain_run(a, live, &peer_graphics.loan, &peer_graphics.requester,
                            peer_graphics_root_held, peer_trial.cold_observation ? peer_cold_observe : NULL,
                            deadline - PEER_SCANOUT_RESTORE_US, peer_trial.close_io))
@@ -749,7 +755,9 @@ static bool peer_graphics_close(struct edp_adapter *a)
 
 static void peer_switch_identity(struct edp_adapter *a, struct intel_peer_dma_control_io remap)
 {
-    const uint64_t budget = peer_trial.fresh_range ? EDP_LIVE_CENSUS_US + PEER_SCANOUT_RESTORE_US : PEER_DEADLINE_US;
+    const uint64_t budget = peer_trial.fresh_range ?
+        EDP_LIVE_CENSUS_US + PEER_SCANOUT_RESTORE_US + (peer_trial.upper_drain ? EDP_SPAN_PCI_LIMIT_US : 0) :
+        PEER_DEADLINE_US;
     peer_trial.start = now(NULL);
     if (!peer_trial.start || peer_trial.start > UINT64_MAX - budget) return;
     const uint64_t deadline = peer_trial.start + budget;
@@ -814,7 +822,7 @@ static bool peer_scanout_prepare(struct edp_adapter *a)
     peer_trial.scanout.command = pci_read_config32(a->backing.common.gpu, 4);
     return edp_live_geometry(a, &geometry) &&
         (!peer_trial.display_bars || peer_display_bars_match(a)) && edp_map_all(a) &&
-        (!peer_trial.cold_observation || peer_cold_prepare(a)) &&
+        (!peer_trial.cold_observation || peer_trial.upper_drain || peer_cold_prepare(a)) &&
         peer_scanout_front(a) && (!peer_trial.fresh_range ||
         (scanout_interval_protect_boot_framebuffer(result.mmio_base, 0xb0000000u,
              EDP_CENSUS_END * 4096ull, 0x2200000u) &&
@@ -909,9 +917,10 @@ int intel_peer_dma_probe_boot(enum intel_peer_dma_boot_mode mode)
     peer_trial.stage = PEER_START;
     const bool preflight = mode == INTEL_PEER_BOOT_PREFLIGHT;
     peer_trial.preflight = preflight;
-    peer_trial.cold_observation = mode == INTEL_PEER_BOOT_RC6;
-    peer_trial.close_io = mode == INTEL_PEER_BOOT_IO_DECODE;
-    peer_trial.fresh_range = mode == INTEL_PEER_BOOT_FRESH_RANGE;
+    peer_trial.upper_drain = mode == INTEL_PEER_BOOT_UPPER_DRAIN;
+    peer_trial.cold_observation = mode == INTEL_PEER_BOOT_RC6 || peer_trial.upper_drain;
+    peer_trial.close_io = mode == INTEL_PEER_BOOT_IO_DECODE || peer_trial.upper_drain;
+    peer_trial.fresh_range = mode == INTEL_PEER_BOOT_FRESH_RANGE || peer_trial.upper_drain;
     const bool bars_drain = mode == INTEL_PEER_BOOT_BARS_DRAIN || peer_trial.close_io;
     peer_trial.display_bars = mode == INTEL_PEER_BOOT_DISPLAY_BARS || bars_drain || peer_trial.fresh_range;
     peer_trial.graphics_drain = mode == INTEL_PEER_BOOT_GRAPHICS_DRAIN || peer_trial.cold_observation || bars_drain;

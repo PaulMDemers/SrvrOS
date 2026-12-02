@@ -2,7 +2,7 @@ import unittest
 
 from hardware_boot import EDP_CONFIGS, limine_config
 from intel_edp_peer_dma import (BARS_DRAIN_PROFILE, FRESH_RANGE_PROFILE, IO_DECODE_PROFILE, HEX, KEYS, ROW,
-                               XHCI_HEX, XHCI_KEYS, XHCI_ROW, checkpoint, recipe, result)
+                               UPPER_DRAIN_PROFILE, XHCI_HEX, XHCI_KEYS, XHCI_ROW, checkpoint, recipe, result)
 from workflow.runner import PROFILES, trial_parsers
 
 
@@ -50,6 +50,39 @@ def graphics_checkpoint(mode):
 
 
 class PeerBootTest(unittest.TestCase):
+    def test_upper_drain_joins_three_pte_samples_to_the_census_and_restore(self):
+        command, base, scope, drain = graphics_checkpoint('peer-upper-drain')
+        for old, new in (('end=68000', 'end=868000'), ('end=46400', 'end=846400'),
+                         ('entries=65536 maps=128 retired=128', 'entries=1048576 maps=2048 retired=2048')):
+            base = base.replace(old, new)
+        for old, new in (('47500', '847500'), ('65000', '865000'), ('48000', '848000'),
+                         ('49000', '849000'), ('held=0x00900003', 'held=0x00900002')):
+            drain = drain.replace(old, new)
+        samples = ''.join(
+            f'intel-peer-rc6: v=1 phase={phase} begin={begin} end={begin + 10} '
+            'core0=0x10800303 core1=0x10800303 residency=0x10 '
+            'request0=0x10000 ack0=0x0 request1=0x10000 ack1=0x0 pte=0x8c001001\n'
+            for phase, begin in enumerate((847700, 849100, 864000))
+        )
+        pre = (base + scope + drain + samples +
+               'intel-peer-display-bars: v=1 inventories=3 mmio=0xc0000000 aperture=0xb0000000 authority=none\n'
+               'intel-peer-fresh-range: v=1 first=1047040 matches=1484 fallback=0x8c001001 returned=1 authority=none\n'
+               'intel-peer-joined: v=1 restore_begin=866000\n'
+               'intel-peer-io-decode: v=1 iobar=0x3001 held_checks=57\n')
+        terminal = pre + 'laptop-capture: completed=yes\n'
+        parse_recipe, parse_result, parse_checkpoint = trial_parsers(UPPER_DRAIN_PROFILE)
+        self.assertEqual(parse_recipe(command)['volume'], '37d8c5d0')
+        self.assertTrue(parse_checkpoint(pre, terminal, native=True))
+        report = parse_result(terminal)
+        self.assertTrue(report['peer_boot']['graphics_drain']['remapper_drained'])
+        self.assertFalse(report['native_complete'])
+        for old, new in (('fallback=0x8c001001', 'fallback=0x8c002001'), (samples, ''),
+                         ('begin=849100', 'begin=848999'), ('end=864010', 'end=865001'),
+                         ('restore_begin=866000', 'restore_begin=864999'),
+                         ('held=0x00900002', 'held=0x00900003')):
+            with self.subTest(field=old), self.assertRaises(ValueError):
+                parse_result(terminal.replace(old, new))
+
     def test_fresh_range_requires_the_complete_upper_table_and_no_authority(self):
         command, base, sweep = scanout_checkpoint('peer-fresh-range', 880000)
         sweep = sweep.replace('end=46400 entries=65536 maps=128 retired=128',

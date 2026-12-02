@@ -1145,6 +1145,15 @@ The Air still needs the native hold, independent GPU completion and an
 admitted translated reader for this operation. The no-write census is
 the latest hardware evidence. No new boot was armed.
 
+The joined upper-range remapper checkpoint starts at `98ef8f425` on
+main `9e5071e63`. The Air6,1 and Pro11,2 device work remains separate.
+Scope is the Air pre-driver peer root, the upper GGTT reservation and
+the guarded graphics-remapper diagnostic. Keep Pipe A pinned and the
+same peer root active while independently bracketing the graphics
+remapper drain with upper-slot and GT power observations. Completion of
+this checkpoint covers that remapper and layout. Native on-chip
+completion and write authority remain separate.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep
