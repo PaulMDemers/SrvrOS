@@ -121,7 +121,9 @@ bool intel_bdw_boot_bind_relinquished(struct bdw_boot_bind *, const struct bdw_b
 /* Temporarily replace an inherited alias in a driver-owned, display-disjoint
  * interval. The provider independently proves the exact first framebuffer
  * page and keeps it pinned. Restore the inherited word before reopening any
- * reader. A clean return leaves the boot driver's reservation registered. */
+ * reader. A GPU-only loan additionally requires a translated GPU observer
+ * and all three outer holds through reopening. A clean return leaves the
+ * boot driver's reservation registered. */
 bool intel_bdw_boot_bind_inherited(struct bdw_boot_bind *, const struct bdw_boot_page_binding *,
                                    struct scanout_interval *driver_range,
                                    uint64_t framebuffer_first, uint64_t framebuffer_bytes,

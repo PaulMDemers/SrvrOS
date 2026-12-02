@@ -5,6 +5,8 @@
 #include <srvros/intel_bdw_ggtt.h>
 #include <srvros/scanout_publish.h>
 
+#define BDW_BOOT_GGTT_ENTRIES 1048576u
+
 /* Proof is for one disjoint GGTT page, in the boot driver's reset epoch.
  * The original framebuffer stays pinned. Other display planes, cursor and
  * proxy must be unable to fetch from this page. PRI_SURF alone cannot prove it. */
@@ -82,6 +84,10 @@ struct bdw_boot_page_io {
      * read-only check. A VT-d memory-drain acknowledgement is insufficient. */
     bool (*peer_writes_retired)(void *, const struct bdw_boot_page_source *,
                                 const struct scanout_interval *loan);
+    /* Observe first and last QWORD through the live GPU-only translation
+     * using an independently admitted reader. PTE or physical RAM readback
+     * does not establish the device's active translation. */
+    bool (*read_gpu)(void *, uint64_t graphics_address, uint64_t words[2]);
 };
 
 enum bdw_boot_page_state {

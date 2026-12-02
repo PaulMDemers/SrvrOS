@@ -259,7 +259,7 @@ int test_bdw_boot_page(const char *mode)
         .index=index,.plane=0xd8000400,.original=original,.backing=replacement-1,
         .marker={0x9a8b7c6d5e4f3210ULL,0xfedcba9876543210ULL}}};
     const struct bdw_boot_page_io io = {&f,proof,clock_now,read_pte,exchange,invalidate,post_invalidate,
-                                         read_aperture,peer_writes_retired};
+                                         read_aperture,peer_writes_retired,NULL};
     f.peer_pending = is(&f,"boot-page-no-peer-drain");
 
     struct scanout_interval conflict = {0};
@@ -356,7 +356,7 @@ int test_bdw_boot_range(const char *mode)
     if (is(&f,"boot-range-unmapped")) source.binding.original = f.original = f.pte = f.cached = 0;
     if (is(&f,"boot-range-foreign-original")) source.binding.original = original;
     const struct bdw_boot_page_io io = {&f,proof,clock_now,read_pte,exchange,invalidate,post_invalidate,
-                                         read_aperture,peer_writes_retired};
+                                         read_aperture,peer_writes_retired,NULL};
     bool ok = intel_bdw_boot_page_run(&trial,&source,&io);
     bool retained = is(&f,"boot-range-stale-rollback") || is(&f,"boot-range-scratch-drift") ||
                     is(&f,"boot-range-front-drift");
@@ -406,7 +406,7 @@ int test_bdw_boot_alias_bind(const char *mode)
         .marker={0x9a8b7c6d5e4f3210ULL,0xfedcba9876543210ULL}},.driver_range=&driver_range,
         .inherited_backing=inherited,.inherited_bytes=bytes};
     const struct bdw_boot_page_io io = {&f,proof,clock_now,read_pte,exchange,invalidate,post_invalidate,
-                                         read_aperture,peer_writes_retired};
+                                         read_aperture,peer_writes_retired,NULL};
     const bool overlap = is(&f,"boot-alias-bind-overlap-tail");
     const bool missing_extent = is(&f,"boot-alias-bind-no-extent");
     if (overlap) source.binding.backing = inherited + bytes - 4096;
@@ -468,7 +468,7 @@ int test_bdw_boot_seed(const char *mode)
     }
     const uint64_t entry = f.pte;
     const struct bdw_boot_page_io io = {&f,proof,clock_now,read_pte,exchange,invalidate,post_invalidate,
-                                         read_aperture,peer_writes_retired};
+                                         read_aperture,peer_writes_retired,NULL};
     if (alias) assert(!intel_bdw_boot_page_seed(&other,&source,&io) && !source.consumed && !f.stores);
     bool ok = alias ? intel_bdw_boot_page_seed_alias(&trial,&source,&io) : intel_bdw_boot_page_seed(&trial,&source,&io);
     if (partial) assert(!trial.object && !source.consumed && f.clock == 100);

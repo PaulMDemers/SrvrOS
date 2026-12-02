@@ -1124,6 +1124,27 @@ point to inherited backing. The first one-page bind and rollback needs
 continuous requester exclusion and independent GPU completion before
 changing any of those entries.
 
+The upper one-page transaction starts at `6e75de1a7` on main
+`6ce8d9333` with Air6,1 PR 567 and Pro11,2 PR 590 still separate.
+Scope is the Broadwell inherited one-page drain, bind and Q35 fixtures.
+Use a GPU-only driver loan for a temporary bind and require an independent
+translated read through the upper address. Keep firmware, display-proxy
+and peer exclusion live through rollback and reopening.
+
+The shared one-page transaction now accepts a GPU-only driver loan
+bounded by the full Air GGTT. The observer checks the original, scratch
+and restored contents through the live GPU address. The BAR2 reader
+refuses GPU-only addresses. Both PTE stores and invalidations stay under
+the original ticket and the independent requester holds. Nine new cases
+passed on the host and in Q35, including stale translation in either
+direction, pending peer writes, missing L3 completion, and loss of peer
+exclusion during the bind or reopening. The complete suites passed
+511 host and 290 Q35 cases.
+
+The Air still needs the native hold, independent GPU completion and an
+admitted translated reader for this operation. The no-write census is
+the latest hardware evidence. No new boot was armed.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep

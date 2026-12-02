@@ -11,7 +11,7 @@ static const uint64_t fence = 0x02200000, original = 0x8f005001;
 static const uint64_t first_framebuffer = 0x8c001000;
 static const uint64_t framebuffer_bytes = 0x600000;
 static const uint32_t original_selector = 0x47001122;
-enum { SLOT = 12292, DRIVER_SLOT = 16385, TICKET = 127 };
+enum { SLOT = 12292, DRIVER_SLOT = 16385, UPPER_SLOT = 0xffa00000u / 4096, TICKET = 127 };
 static struct bdw_boot_drain trial;
 static struct bdw_boot_bind bind;
 enum { SCRATCH = 0x2100000, PRIVATE = 0x2200000 };
@@ -24,12 +24,12 @@ struct fixture {
     unsigned index, requests, releases, waits, return_waits;
     unsigned stores, invalidation_writes, invalidates;
     unsigned final_guard_reads, final_guard_owners;
-    unsigned peer_checks;
+    unsigned peer_checks, gpu_reads;
     uint32_t selector;
     unsigned banks[2], surface_passes[3];
     struct scanout_interval range;
     struct bdw_boot_drain *drain;
-    bool binding, occupied, inherited, no_store, permanent, surface;
+    bool binding, occupied, inherited, no_store, permanent, surface, upper;
     bool parent_lost, expire_before_store, expire_before_invalidate;
     bool expire_before_request, expire_before_release;
 };
@@ -57,7 +57,7 @@ static bool parent(void *opaque, const struct bdw_boot_page_binding *b)
     const struct scanout_space_range page = {f->index, 1};
     assert(!scanout_interval_claim(&conflict, mmio, aperture, bytes, fence,
                                     page));
-    if (f->index == DRIVER_SLOT) {
+    if (f->index == DRIVER_SLOT || f->upper) {
         assert(f->drain->interval.lender == &f->range);
         scanout_interval_release(&f->range);
         assert(scanout_interval_held(&f->range,mmio,aperture,bytes,fence,f->range.pages));
@@ -81,8 +81,8 @@ static bool alias_owned(void *opaque, const struct bdw_boot_page_binding *bindin
     struct fixture *f = opaque;
     assert(f->inherited && permanent == f->permanent && binding->driver == f &&
            binding->epoch == 3 && binding->root == 0x4000 &&
-           binding->index == DRIVER_SLOT && binding->original == (first_framebuffer | 1) &&
-           range == &f->range && extent == framebuffer_bytes &&
+           binding->index == (f->upper ? UPPER_SLOT : DRIVER_SLOT) && binding->original == (first_framebuffer | 1) &&
+           range == &f->range && extent == (f->upper ? BDW_EDP_BACKING_PAGES * 4096ull : framebuffer_bytes) &&
            !display_access_release(&binding->display,true));
     return !is(f,"relinquished-no-yield") && !is(f,"inherited-no-alias-hold") &&
            !(f->active && is(f,"inherited-drain-alias-lost")) &&
@@ -163,7 +163,8 @@ static bool read_register(void *opaque, uint32_t reg, uint32_t *word)
                 (is(f,"inherited-l3-after-engine") && f->waits == 3) ||
                 (f->waits == 1 && !is(f,"no-l3") && !is(f,"driver-bind-no-l3") && !is(f,"widi-open") &&
                  !is(f,"occupied-no-l3") && !is(f,"occupied-widi") && !is(f,"inherited-no-l3") &&
-                 !is(f,"inherited-drain-no-l3") && !is(f,"relinquished-no-l3") && !is(f,"surface-no-l3")));
+                 !is(f,"inherited-drain-no-l3") && !is(f,"relinquished-no-l3") && !is(f,"surface-no-l3") &&
+                 !is(f,"upper-no-l3")));
         break;
     case 0x8000: case 0x8004: case 0x8008: case 0x800c: case 0x8010:
         *word = closed ? (reg == 0x8010 && (is(f,"inherited-no-engine") ||
@@ -299,7 +300,8 @@ static bool proof(void *opaque, const struct bdw_boot_page_source *source, struc
         .driver_range=f->occupied && !f->inherited ? NULL : &f->range,.scratch=f->occupied ? 0 : SCRATCH,
         .firmware_range=f->occupied && !f->inherited ? &f->range : NULL,
         .inherited_backing=alias_seed || inherited_alias ? first_framebuffer : 0,
-        .inherited_bytes=alias_seed || inherited_alias ? framebuffer_bytes : 0,
+        .inherited_bytes=f->upper ? BDW_EDP_BACKING_PAGES * 4096ull :
+            alias_seed || inherited_alias ? framebuffer_bytes : 0,
         .epoch=3,.root=0x4000,.at=f->now,.index=f->index,.rights=BDW_PAGE_REQUIRED,.plane=0xd8000400};
     if (alias_seed) out->rights |= BDW_PAGE_ALIAS_RELINQUISHED;
     if (inherited_alias) out->rights |= BDW_PAGE_ALIAS_RANGE_EXCLUSIVE;
@@ -326,7 +328,7 @@ static bool peer_writes_retired(void *opaque, const struct bdw_boot_page_source 
            display_access_pinned(&source->binding.display));
     if (!f->active) {
         assert(f->drain->state == BDW_DRAIN_ADMITTING);
-        return !is(f,"inherited-peer-write-pending");
+        return !is(f,"inherited-peer-write-pending") && !is(f,"upper-peer-pending");
     }
     assert(f->active == TICKET && f->drain->engine_acks == 31 && f->drain->l3_ack);
     return !is(f,"inherited-peer-proof-lost");
@@ -386,7 +388,9 @@ static uint64_t peer_generation(void *opaque, const struct bdw_boot_page_binding
     if (is(f,"surface-hold-no-peer") ||
         (is(f,"surface-hold-peer-lost-during-l3") && f->active && f->waits)) return 0;
     if ((is(f,"surface-hold-peer-replaced") && f->surface_passes[1]) ||
-        (is(f,"surface-hold-peer-replaced-on-return") && f->releases)) return 31;
+        (is(f,"surface-hold-peer-replaced-on-return") && f->releases) ||
+        (is(f,"upper-peer-replaced") && f->gpu_reads == 2) ||
+        (is(f,"upper-peer-replaced-on-return") && f->releases)) return 31;
     return 30;
 }
 
@@ -416,7 +420,8 @@ static bool post_invalidate(void *opaque)
     struct fixture *f = opaque;
     assert(f->active == TICKET && ++f->invalidates == f->stores && f->invalidates == f->invalidation_writes);
     if (!(f->stores == 3 && is(f,"driver-bind-stale")) &&
-        !(f->stores == 2 && (is(f,"occupied-stale") || is(f,"inherited-stale"))))
+        !(f->stores == 1 && is(f,"upper-stale-forward")) &&
+        !(f->stores == 2 && (is(f,"occupied-stale") || is(f,"inherited-stale") || is(f,"upper-stale-rollback"))))
         f->translation = f->pte;
     return true;
 }
@@ -424,11 +429,65 @@ static bool post_invalidate(void *opaque)
 static bool aperture_read(void *opaque, uint64_t address, uint64_t words[2])
 {
     struct fixture *f = opaque;
-    assert(f->active == TICKET && address == aperture + 4096ull * f->index);
+    assert(!f->upper && f->active == TICKET && address == aperture + 4096ull * f->index);
     bool baseline = f->translation == (f->occupied ? f->drain->binding.original : SCRATCH | 1);
     words[0] = baseline ? 7 : private_marker[0];
     words[1] = baseline ? 8 : private_marker[1];
     return true;
+}
+
+static bool gpu_read(void *opaque, uint64_t address, uint64_t words[2])
+{
+    struct fixture *f = opaque;
+    assert(f->upper && address == 0xffa00000u && f->active == TICKET && bind.page.aperture_pending &&
+           intel_bdw_boot_page_loan_held(&bind.page) && f->invalidates == f->stores);
+    assert(f->gpu_reads++ == f->stores);
+    bool original_visible = f->translation == f->drain->binding.original;
+    words[0] = original_visible ? 7 : private_marker[0];
+    words[1] = original_visible ? 8 : private_marker[1];
+    return true;
+}
+
+static int upper_case(const char *mode, struct fixture *f)
+{
+    f->upper = f->binding = f->occupied = f->inherited = true;
+    f->drain = &bind.hold;
+    f->index = UPPER_SLOT;
+    f->pte = f->translation = first_framebuffer | 1;
+    struct display_access_token token;
+    assert(display_access_acquire(123, &token));
+    assert(scanout_interval_protect_boot_framebuffer(mmio,aperture,bytes,fence));
+    const struct scanout_space_range range = {UPPER_SLOT,BDW_EDP_BACKING_PAGES}, one = {UPPER_SLOT,1};
+    assert(scanout_interval_claim_driver_gpu_only(&f->range,f,mmio,aperture,bytes,fence,0x800000,range));
+    const struct bdw_boot_page_binding binding = {.driver=f,.epoch=3,.root=0x4000,.mmio=mmio,
+        .aperture=aperture,.aperture_bytes=bytes,.fence_end=fence,.display=token,.index=UPPER_SLOT,
+        .plane=0xd8000400,.original=f->pte,.backing=PRIVATE,.marker={9,10}};
+    bool missing_read = is(f,"upper-missing-gpu-reader"), missing_hold = is(f,"upper-missing-peer-hold");
+    const struct bdw_boot_page_io page = {f,proof,clock_now,page_pte,exchange,invalidate,post_invalidate,
+        missing_read ? aperture_read : NULL,peer_writes_retired,missing_read ? NULL : gpu_read};
+    const struct bdw_boot_drain_io io = {f,parent,clock_now,pause_poll,read_register,read_pte,select_l3,
+        request,held,release,alias_owned,NULL,NULL,firmware_generation,proxy_generation,
+        missing_hold ? NULL : peer_generation};
+    bool pass = is(f,"upper-roundtrip"), return_lost = is(f,"upper-peer-replaced-on-return");
+    bool peer_pending = is(f,"upper-peer-pending"), declined = missing_read || missing_hold;
+    bool retain = !pass && !declined && !peer_pending;
+    bool forward_fault = is(f,"upper-peer-replaced") || is(f,"upper-stale-forward");
+    bool restored_pte = pass || return_lost || is(f,"upper-stale-rollback");
+    assert(intel_bdw_boot_bind_inherited(&bind,&binding,&f->range,first_framebuffer,
+                                        BDW_EDP_BACKING_PAGES * 4096ull,&io,&page) == pass);
+    assert(bind.hold.state == (pass ? BDW_DRAIN_RETURNED : retain ? BDW_DRAIN_RETAINED :
+                               declined ? BDW_DRAIN_NEW : BDW_DRAIN_REFUSED));
+    assert(f->requests == (unsigned)(pass || retain) && f->releases == (unsigned)(pass || return_lost));
+    assert(f->stores == (restored_pte ? 2u : (unsigned)forward_fault));
+    assert(f->invalidates == f->stores && f->gpu_reads == (f->stores ? f->stores + 1 : 0));
+    assert(f->pte == (forward_fault ? PRIVATE | 1 : binding.original));
+    bool private_visible = is(f,"upper-stale-rollback") || is(f,"upper-peer-replaced");
+    assert(f->translation == (private_visible ? PRIVATE | 1 : binding.original));
+    assert(scanout_interval_held(&bind.hold.interval,mmio,aperture,bytes,fence,one) == retain);
+    assert(scanout_interval_held(&f->range,mmio,aperture,bytes,fence,range));
+    assert(display_access_release(&token,true) == !retain);
+    printf("PASS %s\n",mode);
+    return 0;
 }
 
 static int surface_case(const char *mode, struct fixture *f)
@@ -493,6 +552,7 @@ int test_bdw_boot_drain(const char *mode)
     f.expire_before_invalidate = is(&f,"inherited-invalidate-clock-expired");
     f.expire_before_request = is(&f,"request-clock-expired");
     f.expire_before_release = is(&f,"release-clock-expired");
+    if (!strncmp(f.mode,"upper-",6)) return upper_case(mode,&f);
     if (!strncmp(f.mode,"surface-",8)) return surface_case(mode,&f);
     f.permanent = !strncmp(f.mode,"relinquished-",13);
     f.inherited = f.permanent || !strncmp(f.mode,"inherited-",10);
@@ -588,7 +648,7 @@ int test_bdw_boot_drain(const char *mode)
     }
     if (f.binding) {
         const struct bdw_boot_page_io page = {&f,proof,clock_now,page_pte,exchange,invalidate,post_invalidate,
-                                               aperture_read,peer_writes_retired};
+                                               aperture_read,peer_writes_retired,NULL};
         if (partial) {
             ok = f.permanent ?
                  intel_bdw_boot_bind_relinquished(&bind,&binding,&f.range,first_framebuffer,framebuffer_bytes,

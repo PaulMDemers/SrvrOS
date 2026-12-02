@@ -12,6 +12,9 @@ static bool interval_held(const struct bdw_boot_drain *d)
     return d->object == d && display_access_pinned(&b->display) &&
            d->interval.serial == d->loan_serial && d->interval.lender == lender && !d->interval.firmware &&
            d->interval.driver == (d->driver_range ? b->driver : NULL) &&
+           (b->index < b->aperture_bytes / 4096 ||
+            (d->driver_range && d->driver_range->address_pages == BDW_BOOT_GGTT_ENTRIES &&
+             d->interval.address_pages == BDW_BOOT_GGTT_ENTRIES)) &&
            scanout_interval_held(&d->interval, b->mmio, b->aperture, b->aperture_bytes,
                                  b->fence_end, d->target_pages) &&
            (!lender || (lender->serial == d->lender_serial && !lender->lender &&
@@ -228,6 +231,12 @@ static bool page_aperture(void *context, uint64_t address, uint64_t words[2])
     return b->page_io.read_aperture(b->page_io.ctx,address,words);
 }
 
+static bool page_gpu(void *context, uint64_t address, uint64_t words[2])
+{
+    struct bdw_boot_bind *b = context;
+    return page_write_ready(b) && b->page_io.read_gpu(b->page_io.ctx,address,words) && page_write_ready(b);
+}
+
 static bool page_peers_retired(void *context, const struct bdw_boot_page_source *source,
                               const struct scanout_interval *loan)
 {
@@ -239,7 +248,7 @@ static bool bind_pages(struct bdw_boot_bind *b)
 {
     const struct bdw_boot_page_io io = {
         b,page_proof,page_now,page_pte,page_exchange,page_invalidate,page_post_invalidate,page_aperture,
-        page_peers_retired,
+        page_peers_retired,b->page_io.read_gpu ? page_gpu : NULL,
     };
     const struct scanout_interval *loan = &b->hold.interval;
     bool needs_seed = b->hold.driver_range && !b->private_source.inherited_backing;
@@ -255,14 +264,17 @@ static bool run(struct bdw_boot_drain *d, const struct bdw_boot_page_binding *b,
 {
     bool needs_empty = driver_range && !framebuffer_bytes;
     bool needs_peer_completion = !bind && (framebuffer_bytes || original_backing);
+    bool upper = b && b->index >= b->aperture_bytes / 4096;
+    bool track_holds = needs_peer_completion || upper;
     if (!d || d->object || !b || !b->driver || !b->epoch || !b->root || (b->root & 4095u) ||
         !(b->plane & (1u << 31)) || (b->plane & (1u << 9)) || (b->surface & 4095u) || b->surface >= b->fence_end ||
         (needs_empty ? b->original != 0 : !(b->original & 1u) || b->original == UINT64_MAX) ||
         !io || !io->ctx || !io->parent || !io->now ||
         !io->pause || !io->read || !io->read_pte || !io->select_l3 || !io->request || !io->held || !io->release ||
         (framebuffer_bytes && !io->alias_owned) ||
-        (needs_peer_completion && (!io->peer_writes_retired || !io->firmware_generation ||
-                                   !io->proxy_generation || !io->peer_generation)) ||
+        (upper && (!driver_range || !framebuffer_bytes || driver_range->address_pages != BDW_BOOT_GGTT_ENTRIES)) ||
+        (needs_peer_completion && !io->peer_writes_retired) ||
+        (track_holds && (!io->firmware_generation || !io->proxy_generation || !io->peer_generation)) ||
         !scanout_interval_boot_framebuffer_matches(b->mmio, b->aperture, b->aperture_bytes, b->fence_end)) return false;
     d->object = d;
     d->binding = *b;
@@ -290,7 +302,7 @@ static bool run(struct bdw_boot_drain *d, const struct bdw_boot_page_binding *b,
         d->lender_pages = d->interval.lender->pages;
         d->lender_serial = d->interval.lender->serial;
     }
-    if (needs_peer_completion) {
+    if (track_holds) {
         if (!tick(d)) return finish(d, BDW_DRAIN_REFUSED);
         d->firmware_generation = d->io.firmware_generation(d->io.ctx,&d->binding,&d->interval);
         d->proxy_generation = d->io.proxy_generation(d->io.ctx,&d->binding,&d->interval);
@@ -396,6 +408,7 @@ static bool bind_scratch(struct bdw_boot_bind *t, const struct bdw_boot_page_bin
                           const struct bdw_boot_drain_io *io, const struct bdw_boot_page_io *page_io)
 {
     if (!t || t->hold.object || t->seed.object || t->page.object || !b || !range ||
+        b->index >= b->aperture_bytes / 4096 ||
         range->sealed || range->pages.first != b->index || range->pages.pages != 1 ||
         !intel_dma_ordinary_low_page(b->backing) || !intel_dma_ordinary_low_page(private_frame) ||
         private_frame == b->backing ||
@@ -452,7 +465,8 @@ static bool bind_occupied(struct bdw_boot_bind *t, const struct bdw_boot_page_bi
          !io || !io->alias_owned)) ||
         b->marker[0] == b->marker[1] || !page_io || !page_io->ctx || !page_io->prove ||
         !page_io->read_pte || !page_io->exchange || !page_io->invalidate || !page_io->post_invalidate ||
-        !page_io->read_aperture || !page_io->peer_writes_retired)
+        !page_io->peer_writes_retired ||
+        (b->index >= b->aperture_bytes / 4096 ? !page_io->read_gpu : !page_io->read_aperture))
         return false;
     t->page_io = *page_io;
     t->private_source = (struct bdw_boot_page_source){.object=&t->private_source,.binding=*b,

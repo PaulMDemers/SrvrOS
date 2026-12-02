@@ -84,7 +84,7 @@ bool intel_bdw_boot_page_read_aperture(struct bdw_boot_page *p, const struct vmm
 {
     if (!p || p->object != p || p->state != BDW_PAGE_RUNNING || !p->aperture_pending ||
         !p->source || p->source->consumer != p || !display_access_pinned(&p->binding.display) ||
-        !words || !alias || (alias & 4095) ||
+        !words || !alias || (alias & 4095) || p->entry.gpu_address >= p->binding.aperture_bytes ||
         physical != p->binding.aperture + p->entry.gpu_address ||
         !vmm_reserved_guard_readonly_alias_held(cpu_guard,p->binding.root,physical,alias) ||
         !intel_bdw_boot_page_loan_held(p)) return false;

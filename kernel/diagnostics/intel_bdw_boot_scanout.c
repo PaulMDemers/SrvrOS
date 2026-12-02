@@ -31,6 +31,9 @@ bool intel_bdw_boot_page_loan_held(const struct bdw_boot_page *p)
     const struct scanout_interval *lender = p->driver_range ? p->driver_range : p->firmware_range;
     const void *driver = p->driver_range ? b->driver : NULL;
     return loan->serial == p->loan_serial && loan->lender == lender && loan->driver == driver && !loan->firmware &&
+           (p->entry.gpu_address < b->aperture_bytes ||
+            (p->driver_range && loan->address_pages == BDW_BOOT_GGTT_ENTRIES &&
+             p->driver_range->address_pages == BDW_BOOT_GGTT_ENTRIES)) &&
            (!lender || (lender->serial == p->lender_serial && !lender->lender && lender->driver == driver &&
              lender->firmware == (lender == p->firmware_range) && scanout_interval_held(lender,b->mmio,b->aperture,
                  b->aperture_bytes,b->fence_end,p->lender_pages))) &&
@@ -119,11 +122,13 @@ static bool write_pte(void *context, uint32_t index, uint64_t word)
     return guard(p);
 }
 
-static bool aperture(struct bdw_boot_page *p, uint64_t words[2])
+static bool read_translated(struct bdw_boot_page *p, uint64_t words[2])
 {
     if (p->aperture_pending || !guard(p)) return false;
     p->aperture_pending = true;
-    bool sampled = p->io.read_aperture(p->io.ctx,p->binding.aperture + p->entry.gpu_address,words);
+    const uint64_t address = p->entry.gpu_address;
+    bool sampled = address >= p->binding.aperture_bytes ? p->io.read_gpu(p->io.ctx,address,words) :
+        p->io.read_aperture(p->io.ctx,p->binding.aperture + address,words);
     p->aperture_pending = false;
     if (!sampled) return false;
     ++p->apertures;
@@ -162,7 +167,7 @@ static bool invalidate(void *context)
      * report success or retire the restored range. */
     uint64_t words[2];
     const uint64_t *expected = p->stores == 1 ? p->binding.marker : p->baseline;
-    return aperture(p,words) && pair_equal(words,expected);
+    return read_translated(p,words) && pair_equal(words,expected);
 }
 
 static bool retained(struct bdw_boot_page *p)
@@ -183,7 +188,7 @@ static bool begin_page(struct bdw_boot_page *p, struct bdw_boot_page_source *sou
 {
     if (!p || p->object || !source || source->object != source || source->consumer || source->consumed || !io ||
         !io->ctx || !io->prove || !io->now || !io->read_pte || !io->exchange || !io->invalidate ||
-        !io->post_invalidate || !io->read_aperture || !io->peer_writes_retired) return false;
+        !io->post_invalidate || !io->peer_writes_retired) return false;
     const struct bdw_boot_page_binding *b = &source->binding;
     if (!b->driver || !b->epoch || !b->root || (b->root & 4095) || b->aperture_bytes != 4096ull * SCANOUT_SPACE_PAGES ||
         !b->aperture || (b->aperture & (b->aperture_bytes - 1)) || b->aperture > UINT64_MAX - b->aperture_bytes ||
@@ -193,6 +198,10 @@ static bool begin_page(struct bdw_boot_page *p, struct bdw_boot_page_source *sou
         !scanout_interval_boot_framebuffer_matches(b->mmio,b->aperture,b->aperture_bytes,b->fence_end)) return false;
     const struct scanout_interval *owner = source->driver_range;
     const struct scanout_interval *firmware = source->firmware_range;
+    bool gpu_only = b->index >= b->aperture_bytes / 4096;
+    if (gpu_only ? operation != BOOT_PAGE_BIND_ALIAS || !owner || !loan || !io->read_gpu ||
+                   owner->address_pages != BDW_BOOT_GGTT_ENTRIES || loan->address_pages != BDW_BOOT_GGTT_ENTRIES :
+                   !io->read_aperture) return false;
     uint64_t scratch = source->scratch, inherited = source->inherited_backing;
     uint64_t inherited_bytes = source->inherited_bytes;
     uint64_t original_frame = scratch ? scratch : inherited;
@@ -223,7 +232,9 @@ static bool begin_page(struct bdw_boot_page *p, struct bdw_boot_page_source *sou
     struct scanout_transfer_manifest m = {.first=b->index,.pages=1,.original=&b->original,
         .aperture_bytes=b->aperture_bytes,.fence_end=b->fence_end};
     struct intel_bdw_ggtt_page entry;
-    if (!intel_bdw_ggtt_page_plan(&m,b->backing,&entry) || entry.original == entry.replacement) return false;
+    bool planned = gpu_only ? intel_bdw_ggtt_plan_gpu_entry(&m,owner->address_pages,b->index,b->backing,&entry) :
+        intel_bdw_ggtt_page_plan(&m,b->backing,&entry);
+    if (!planned || entry.original == entry.replacement) return false;
 
     p->object = p;
     p->source = source;
@@ -293,12 +304,15 @@ static bool run_page(struct bdw_boot_page *p, struct bdw_boot_page_source *sourc
     struct scanout_publish_pool publications = {0};
     struct scanout_publish_token publication;
     struct scanout_publish_io writer = {p,guard,read_pte,write_pte,invalidate,readers_retired,page_clock};
-    if (!scanout_space_open_transferred(&p->space,&spaces,b->display.owner,SCANOUT_SPACE_PAGES,
-                                       managed,protected,&b->original) ||
+    bool space_open = p->entry.gpu_address >= b->aperture_bytes ?
+        scanout_space_open_gpu_transferred(&p->space,&spaces,b->display.owner,managed,&b->original) :
+        scanout_space_open_transferred(&p->space,&spaces,b->display.owner,SCANOUT_SPACE_PAGES,
+                                       managed,protected,&b->original);
+    if (!space_open ||
         !scanout_space_reserve(&p->space,b->display.owner,p->space.epoch,1,1,&p->range) ||
         !scanout_publish_prepare(&p->publication,&publications,b->display.owner,&p->space,&p->range,
                                  &p->entry.replacement,1,&writer,&publication) ||
-        !aperture(p,p->baseline) || pair_equal(p->baseline,b->marker) ||
+        !read_translated(p,p->baseline) || pair_equal(p->baseline,b->marker) ||
         !scanout_publish_apply(&p->publication,&publication) || !scanout_publish_restore(&p->publication,&publication) ||
         !scanout_space_release(&p->space,&p->range) || !scanout_space_close(&p->space,b->display.owner,p->space.epoch))
         return retained(p);
@@ -319,7 +333,7 @@ static bool seed_page(struct bdw_boot_page *p, struct bdw_boot_page_source *sour
     if (p->seed_write != GT_WRITE_DONE) return retained(p);
     ++p->stores;
     if (!invalidate_translation(p)) return retained(p);
-    if (!aperture(p,words) || !pair_equal(words,b->marker) ||
+    if (!read_translated(p,words) || !pair_equal(words,b->marker) ||
         !read_pte(p,b->index,&pte) || pte != p->entry.replacement ||
         !scanout_interval_confirm_driver_seed(loan ? loan : &p->interval,source->driver_range,b->driver))
         return retained(p);
