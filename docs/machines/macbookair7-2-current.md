@@ -21,6 +21,42 @@ can use existing translations. Any first pixel write still depends on
 firmware and display-proxy exclusion, prior access retirement and fresh
 GPU completion for those pages.
 
+Reverified the 10 USB file hashes from releases `aa2c4bed41ec15f4`,
+`00942eabeda08e29` and `cfc24dd087361ee3`. The latter's full-table digest
+`0xc9a9606e1812d325` matches the reconstruction from the Apple EG2 initial
+fill. The reconstructed 1,484-page candidate spans GPU offsets
+`[0x01080000, 0x0164c000)` and physical addresses
+`[0x8d081000, 0x8d64d000)`. It includes 1,356 image and padding pages and
+128 fetch-tail pages. The interval fits the inherited fence, starts at
+both a tile-row and a 256 KiB boundary, and is disjoint from the original
+backing. The digest corroborates the layout. The new reader counts exact
+candidate PTEs and outside physical aliases directly during the existing
+full-table walk under the peer remapper and original display pin. It
+checks all 32 fences around the observation and records zero authority.
+
+The Broadwell-U system-agent datasheet supports DMI writes to linear
+GMADR and lists writes to X- or Y-fenced GMADR as unsupported. Its DMI
+VC0 main-DRAM decode excludes stolen ranges. Use those facts to narrow
+the route review to this candidate. Qualify the hardware disposition of
+earlier requests separately. The graphics PRM describes the fence as
+CPU tiling metadata. Prove the firmware and display-proxy exclusions and
+fresh engine/L3 completion independently for the lifetime of the
+candidate. CPU-owned X-tiled staging and a Pipe A vblank flip can then
+keep the current PTEs, fence and original backing intact. Verify the
+actual live surface and CRC, rollback to the original, and reader
+retirement before reusing either buffer.
+[Broadwell-U system-agent datasheet, §§2.11–2.14](https://cdrdv2-public.intel.com/330835/5th-gen-core-family-datasheet-vol-2.pdf)
+· [Broadwell graphics PRM, fence registers](https://cdrdv2-public.intel.com/690789/intel-gfx-prm-osrc-bdw-vol-02c-commandreference-registers.pdf)
+
+Source `c7aeeea9d` builds the capped native diagnostic. The GGTT and
+peer-control host tests, 16 peer receipt tests and Q35 peer-remapper
+fixture pass. Exact release `035bdb5b3d22f203` passed the Q35
+save-and-return and missing-workspace rehearsals. Q35 reports no native
+range authority. The source and VM qualification are recorded for a
+future trial with a live completion provider. The last physical run
+remains `cfc24dd087361ee3`. Ubuntu is at 1%, recovery
+`9aa8dbf6fbda8252` is installed, and the one-shot is clear.
+
 The boot framebuffer identity checkpoint starts at `2d65a987d` on main
 `fc8410da9`. Air6,1 `dfdfd2da4` and Pro11,2 `9cba70db8` were reviewed.
 Scope is the same-boot EFI helper, Broadwell import and Q35 transport.
