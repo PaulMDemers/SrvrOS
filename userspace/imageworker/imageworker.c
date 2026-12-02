@@ -1,4 +1,5 @@
 #include "decode.h"
+#include "daylight_blend.h"
 #include <srvros/desktop_wallpaper.h>
 #include <srvros/desk_paths.h>
 #include <srvros/sys.h>
@@ -132,23 +133,80 @@ static unsigned load(const char *home,const struct desk_image_request *request,u
     }
     return result;
 }
+struct daylight_cache {
+    unsigned style;
+    struct { unsigned frame;uint32_t *pixels; } entries[2];
+};
+static void daylight_purge(struct daylight_cache *cache,const struct desk_daylight_mix *mix) {
+    for(unsigned i=0;i<2;i++) {
+        if(mix && cache->style==mix->style && (cache->entries[i].frame==mix->first || cache->entries[i].frame==mix->second)) continue;
+        image_decode_free(cache->entries[i].pixels);cache->entries[i].pixels=NULL;
+    }
+    cache->style=mix?mix->style:0;
+}
+static unsigned daylight_get(struct daylight_cache *cache,unsigned frame,uint32_t **pixels) {
+    unsigned slot=2;
+    for(unsigned i=0;i<2;i++) {
+        if(cache->entries[i].pixels && cache->entries[i].frame==frame) {
+            *pixels=cache->entries[i].pixels;return DESK_IMAGE_OK;
+        }
+        if(!cache->entries[i].pixels) slot=i;
+    }
+    struct desk_image_request request={.operation=DESK_IMAGE_DECODE};
+    if(slot==2 || desk_daylight_path(request.path,sizeof(request.path),cache->style,frame)) return DESK_IMAGE_INVALID;
+    struct desk_image_response decoded={0};
+    uint32_t *frame_pixels=NULL;
+    unsigned status=load(NULL,&request,&frame_pixels,&decoded);
+    if(!status && (decoded.width!=DESK_DAYLIGHT_WIDTH || decoded.height!=DESK_DAYLIGHT_HEIGHT)) status=DESK_IMAGE_FORMAT;
+    if(status) { image_decode_free(frame_pixels);return status; }
+    cache->entries[slot].frame=frame;cache->entries[slot].pixels=frame_pixels;
+    *pixels=frame_pixels;return DESK_IMAGE_OK;
+}
+static unsigned daylight_render(struct daylight_cache *cache,const struct desk_daylight_mix *mix,
+    uint32_t **pixels,struct desk_image_response *response,int *mapped) {
+    if(!desk_daylight_mix_valid(mix)) return DESK_IMAGE_INVALID;
+    daylight_purge(cache,mix);
+    uint32_t *first,*second;
+    unsigned status=daylight_get(cache,mix->first,&first);
+    if(status) return status;
+    if(!mix->weight) *pixels=first;
+    else {
+        status=daylight_get(cache,mix->second,&second);
+        if(status) return status;
+        size_t count=(size_t)DESK_DAYLIGHT_WIDTH*DESK_DAYLIGHT_HEIGHT;
+        uint32_t *out=mmap(NULL,count*sizeof(*out),PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
+        if(out==MAP_FAILED) return DESK_IMAGE_MEMORY;
+        daylight_blend(out,first,second,count,mix->weight);
+        *pixels=out;*mapped=1;
+    }
+    response->width=DESK_DAYLIGHT_WIDTH;response->height=DESK_DAYLIGHT_HEIGHT;
+    return DESK_IMAGE_OK;
+}
 int main(int argc,char **argv) {
     const char *home=argc==2?argv[1]:DESK_RAM_HOME;
     if(argc>2 || !srv_profile_home_valid(home)) return 1;
     srv_signal_config(SIGPIPE,SRV_SIGNAL_IGNORE);
+    struct daylight_cache daylight={0};
     for(;;) {
         struct desk_image_request q;
         if(transfer(0,&q,sizeof(q),0)) break;
         struct desk_image_response r={.magic=DESK_IMAGE_MAGIC,.id=q.id,.checksum=DESK_IMAGE_HASH_INITIAL};
-        uint32_t *pixels=NULL;
-        if(q.magic!=DESK_IMAGE_MAGIC || !q.id || q.operation>DESK_IMAGE_REMOVE_WALLPAPER ||
+        uint32_t *pixels=NULL;int mapped=0;
+        if(q.magic!=DESK_IMAGE_MAGIC || !q.id || q.operation>DESK_IMAGE_DAYLIGHT ||
            q.path[0]!='/' || !memchr(q.path,0,sizeof(q.path))) r.status=DESK_IMAGE_INVALID;
-        else if(q.operation>=DESK_IMAGE_CHECK_WALLPAPER) r.status=change_wallpaper(&q);
-        else r.status=load(home,&q,&pixels,&r);
+        else if(q.operation==DESK_IMAGE_DAYLIGHT) r.status=daylight_render(&daylight,&q.daylight,&pixels,&r,&mapped);
+        else {
+            daylight_purge(&daylight,NULL);
+            if(q.operation==DESK_IMAGE_CHECK_WALLPAPER || q.operation==DESK_IMAGE_REMOVE_WALLPAPER) r.status=change_wallpaper(&q);
+            else r.status=load(home,&q,&pixels,&r);
+        }
         if(!r.status && pixels) { r.length=r.width*r.height*4;r.checksum=desk_image_hash(r.checksum,pixels,r.length); }
         else r.width=r.height=r.wallpaper=0;
         int failed=transfer(1,&r,sizeof(r),1) || (r.length && transfer(1,pixels,r.length,1));
-        image_decode_free(pixels);if(failed) break;
+        if(mapped) munmap(pixels,r.length);
+        else if(q.operation!=DESK_IMAGE_DAYLIGHT) image_decode_free(pixels);
+        if(failed) break;
     }
+    daylight_purge(&daylight,NULL);
     return 0;
 }

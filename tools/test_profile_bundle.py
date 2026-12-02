@@ -242,6 +242,18 @@ class ProfileBundleTests(unittest.TestCase):
             self.assertEqual(opened.metadata['preferences']['wallpaper_layout'], 4)
             self.assertNotIn('image_wallpaper', opened.metadata['preferences'])
 
+    def test_slideshow_export_removes_custom_slots(self):
+        config = Path(self.source['home'], p.PREF_PATH)
+        for mask, expected_mode in ((9, 0), (11, 1)):
+            with self.subTest(mask=mask):
+                config.write_text(json.dumps({'wallpaper_mode': 1, 'slideshow_mask': mask,
+                                              'slideshow_minutes': 15}))
+                target = self.base / f'slideshow-{mask}.srvrprofile'
+                self.export(self.a, target, ())
+                with s.open_bundle(target, require_canonical=True) as opened:
+                    self.assertEqual(opened.metadata['preferences'], {'wallpaper_mode': expected_mode,
+                                     'slideshow_mask': mask & 7, 'slideshow_minutes': 15})
+
     def test_checkpoint_recovery_and_retry(self):
         stream_path = self.base / 'stream.srvrprofile'; self.export(self.a, stream_path)
         for fail_at in ('stage', 'metadata', 'document:' + DOC, 'before-publish', 'after-publish'):

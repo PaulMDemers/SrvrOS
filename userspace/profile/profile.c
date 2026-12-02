@@ -83,6 +83,7 @@ static void fields(cJSON *j,const char *const *keys,unsigned count){require(cJSO
 static void identity(cJSON *j){const char *keys[]={"id","display_name"};fields(j,keys,2);require(srv_profile_session_id_valid(str(get(j,"id"))),"invalid UUIDv4");const char *s=str(get(j,"display_name"));size_t n=strlen(s);require(n&&n<=64&&s[0]!=' '&&s[n-1]!=' ',"invalid display name");for(size_t i=0;i<n;i++)require(s[i]>=32&&s[i]<=126&&s[i]!='/'&&s[i]!='\\',"invalid display name");}
 static void preferences(cJSON *j) {
     require(cJSON_IsObject(j),"preferences must be object");
+    unsigned mode=DESK_WALLPAPER_PICTURE,slideshow=0,daylight=0;
     for(cJSON *v=j->child;v;v=v->next) {
         const char *key=v->string;
         if(!strcmp(key,"text_size")) {
@@ -97,12 +98,18 @@ static void preferences(cJSON *j) {
             unsigned n=number(v,DESK_WALLPAPER_CUSTOM_FIRST+DESK_WALLPAPER_CUSTOM_COUNT-1);
             require(n<=DESK_WALLPAPER_GENERATED_COUNT || desk_wallpaper_is_custom(n),"invalid wallpaper image");
         } else if(!strcmp(key,"wallpaper_layout")) number(v,DESK_WALLPAPER_LAYOUT_COUNT-1);
+        else if(!strcmp(key,"wallpaper_mode")) mode=number(v,DESK_WALLPAPER_MODE_COUNT-1);
+        else if(!strcmp(key,"slideshow_mask")) slideshow=number(v,DESK_WALLPAPER_IMAGE_MASK);
+        else if(!strcmp(key,"slideshow_minutes")) require(desk_wallpaper_interval_valid(number(v,1440)),"invalid slideshow interval");
+        else if(!strcmp(key,"daylight_wallpaper")) daylight=number(v,DESK_WALLPAPER_GENERATED_COUNT);
         else {
             require(!strcmp(key,"wallpaper") || !strcmp(key,"theme_accent") ||
                 !strcmp(key,"glass_level") || !strcmp(key,"theme_style"),"unknown portable preference");
             number(v,2);
         }
     }
+    require(mode!=DESK_WALLPAPER_SLIDESHOW || desk_wallpaper_slideshow_ready(slideshow),"slideshow requires two images");
+    require(mode!=DESK_WALLPAPER_DAYLIGHT || daylight,"Daylight requires a design");
 }
 static int alnum_ascii(char c){return(c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9');}
 static char lower_ascii(char c){return c>='A'&&c<='Z'?c+32:c;}
@@ -333,6 +340,14 @@ static void stream_export(const char *home,const char *output,int count,char **p
     cJSON *wallpaper=cJSON_GetObjectItemCaseSensitive(prefs,"image_wallpaper");
     if(wallpaper && desk_wallpaper_is_custom((unsigned)wallpaper->valuedouble))
         cJSON_DeleteItemFromObjectCaseSensitive(prefs,"image_wallpaper");
+    cJSON *mask=cJSON_GetObjectItemCaseSensitive(prefs,"slideshow_mask");
+    if(mask) {
+        unsigned builtin=(unsigned)mask->valuedouble & DESK_WALLPAPER_BUILTIN_MASK;
+        cJSON_SetNumberValue(mask,builtin);
+        cJSON *mode=cJSON_GetObjectItemCaseSensitive(prefs,"wallpaper_mode");
+        if(mode && mode->valueint==DESK_WALLPAPER_SLIDESHOW && !desk_wallpaper_slideshow_ready(builtin))
+            cJSON_SetNumberValue(mode,DESK_WALLPAPER_PICTURE);
+    }
     cJSON *j=object();addstr(j,"format",FORMAT);addnum(j,"schema_version",2);attach(j,"profile",who);attach(j,"preferences",prefs);cJSON *docs=cJSON_CreateArray();attach(j,"documents",docs);struct bundle b={0};b.json=j;struct export_source sources[MAX_FILES];
     /* 64 sources plus stdout/stderr and the output fit SRV_OPEN_MAX=67. */
 #ifdef SRVROS_PROFILE_HOST_TEST

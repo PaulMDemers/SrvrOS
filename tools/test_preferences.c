@@ -108,7 +108,9 @@ static void profile_tests(void) {
     const char *invalid[]={"{", "{\"text_size\":true}", "{\"text_size\":16,\"text_size\":20}",
         "{\"pointer_speed\":3}", "{\"wallpaper\":3}", "{\"text_size\":16,}", "{\"text_size\":016}",
         "{\"cursor_icon\":3}", "{\"cursor_scale\":151}", "{\"image_wallpaper\":108}",
-        "{\"wallpaper_layout\":5}", "{\"wallpaper_layout\":1,\"wallpaper_layout\":2}"};
+        "{\"wallpaper_layout\":5}", "{\"wallpaper_layout\":1,\"wallpaper_layout\":2}",
+        "{\"wallpaper_mode\":1,\"slideshow_mask\":1}","{\"slideshow_minutes\":2}","{\"slideshow_mask\":2048}",
+        "{\"wallpaper_mode\":2}","{\"daylight_wallpaper\":4}"};
     for(unsigned i=0;i<sizeof(invalid)/sizeof(*invalid);i++) {
         v=desk_preferences_default();struct desk_preferences before=v;
         assert(srv_profile_preferences_decode(&v,invalid[i],strlen(invalid[i]))<0 && !memcmp(&v,&before,sizeof(v)));
@@ -133,6 +135,23 @@ static void profile_tests(void) {
         length=srv_profile_preferences_encode(&v,encoded,sizeof(encoded));
         assert(length>0 && !srv_profile_preferences_decode(&disk,encoded,length) && disk.wallpaper_layout==layout);
     }
+    assert(disk.wallpaper_mode==DESK_WALLPAPER_PICTURE && disk.slideshow_minutes==30 && !disk.slideshow_mask);
+    v.wallpaper_mode=DESK_WALLPAPER_SLIDESHOW;v.slideshow_minutes=5;
+    v.slideshow_mask=desk_wallpaper_image_bit(2)|desk_wallpaper_image_bit(107);
+    assert(desk_wallpaper_slideshow_next(v.slideshow_mask,0)==2);
+    assert(desk_wallpaper_slideshow_next(v.slideshow_mask,2)==107);
+    assert(desk_wallpaper_slideshow_next(v.slideshow_mask,107)==2);
+    length=desk_preferences_encode(&v,encoded,sizeof(encoded));
+    assert(length>0 && strstr(encoded,"srvros-desktop-v11\n"));
+    assert(!desk_preferences_decode(&disk,encoded,length) && !memcmp(&disk,&v,sizeof(v)));
+    length=srv_profile_preferences_encode(&v,encoded,sizeof(encoded));
+    assert(length>0 && !srv_profile_preferences_decode(&disk,encoded,length) && !memcmp(&disk,&v,sizeof(v)));
+    v.wallpaper_mode=DESK_WALLPAPER_DAYLIGHT;v.daylight_wallpaper=3;
+    length=desk_preferences_encode(&v,encoded,sizeof(encoded));
+    assert(length>0 && strstr(encoded,"srvros-desktop-v12\n"));
+    assert(!desk_preferences_decode(&disk,encoded,length) && !memcmp(&disk,&v,sizeof(v)));
+    length=srv_profile_preferences_encode(&v,encoded,sizeof(encoded));
+    assert(length>0 && !srv_profile_preferences_decode(&disk,encoded,length) && !memcmp(&disk,&v,sizeof(v)));
     disk=desk_preferences_default();
     expected_path=machine;desktop_preferences_init_profile(&s,machine,portable);
     v=desk_preferences_default();v.text_size=16;v.pointer_speed=5;

@@ -7,7 +7,14 @@
 enum desk_wallpaper_id { DESK_WALLPAPER_BLUE, DESK_WALLPAPER_SAND, DESK_WALLPAPER_SLATE, DESK_WALLPAPER_COUNT };
 enum desk_wallpaper_layout { DESK_WALLPAPER_FILL, DESK_WALLPAPER_FIT, DESK_WALLPAPER_STRETCH,
     DESK_WALLPAPER_CENTER, DESK_WALLPAPER_TILE, DESK_WALLPAPER_LAYOUT_COUNT };
+enum desk_wallpaper_mode { DESK_WALLPAPER_PICTURE, DESK_WALLPAPER_SLIDESHOW, DESK_WALLPAPER_DAYLIGHT,
+    DESK_WALLPAPER_MODE_COUNT };
 enum { DESK_WALLPAPER_GENERATED_COUNT = 3, DESK_WALLPAPER_CUSTOM_FIRST = 100, DESK_WALLPAPER_CUSTOM_COUNT = 8 };
+enum { DESK_WALLPAPER_IMAGE_COUNT = DESK_WALLPAPER_GENERATED_COUNT + DESK_WALLPAPER_CUSTOM_COUNT,
+       DESK_WALLPAPER_BUILTIN_MASK = (1u << DESK_WALLPAPER_GENERATED_COUNT) - 1,
+       DESK_WALLPAPER_IMAGE_MASK = (1u << DESK_WALLPAPER_IMAGE_COUNT) - 1,
+       DESK_WALLPAPER_SLIDESHOW_DEFAULT = 30, DESK_WALLPAPER_INTERVAL_COUNT = 7 };
+static const uint16_t desk_wallpaper_intervals[DESK_WALLPAPER_INTERVAL_COUNT] = {1,5,15,30,60,360,1440};
 #define DESK_WALLPAPER_SYSTEM "/fat/share/wallpapers"
 #define DESK_WALLPAPER_FOLDER ".wallpapers"
 #define DESK_WALLPAPER_FILENAME 24
@@ -23,6 +30,32 @@ static inline const struct desk_wallpaper_image *desk_wallpaper_generated(unsign
 
 static inline int desk_wallpaper_is_custom(unsigned id) {
     return id >= DESK_WALLPAPER_CUSTOM_FIRST && id < DESK_WALLPAPER_CUSTOM_FIRST + DESK_WALLPAPER_CUSTOM_COUNT;
+}
+
+static inline unsigned desk_wallpaper_image_id(unsigned index) {
+    return index < DESK_WALLPAPER_GENERATED_COUNT ? index + 1 :
+        DESK_WALLPAPER_CUSTOM_FIRST + index - DESK_WALLPAPER_GENERATED_COUNT;
+}
+
+static inline unsigned desk_wallpaper_image_bit(unsigned id) {
+    if(id && id <= DESK_WALLPAPER_GENERATED_COUNT) return 1u << (id - 1);
+    if(desk_wallpaper_is_custom(id)) return 1u << (id - DESK_WALLPAPER_CUSTOM_FIRST + DESK_WALLPAPER_GENERATED_COUNT);
+    return 0;
+}
+
+static inline int desk_wallpaper_slideshow_ready(unsigned mask) { return (mask & (mask - 1)) != 0; }
+
+static inline int desk_wallpaper_interval_valid(unsigned minutes) {
+    for(unsigned i=0;i<DESK_WALLPAPER_INTERVAL_COUNT;i++) if(minutes==desk_wallpaper_intervals[i]) return 1;
+    return 0;
+}
+
+/* Advance after the previous image in gallery order, wrapping once. */
+static inline unsigned desk_wallpaper_slideshow_next(unsigned mask,unsigned previous) {
+    unsigned bit=desk_wallpaper_image_bit(previous),after=bit?(mask & ~(bit | (bit - 1))):mask;
+    if(!after) after=mask;
+    for(unsigned i=0;i<DESK_WALLPAPER_IMAGE_COUNT;i++) if(after & (1u << i)) return desk_wallpaper_image_id(i);
+    return 0;
 }
 
 static inline void desk_wallpaper_filename(char name[DESK_WALLPAPER_FILENAME], unsigned id) {

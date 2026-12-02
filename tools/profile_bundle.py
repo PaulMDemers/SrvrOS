@@ -32,7 +32,9 @@ PREF_RANGES = {'text_size': (16, 20), 'clock_flags': range(4),
                'glass_level': range(3), 'theme_style': range(3),
                'cursor_icon': range(3), 'cursor_scale': range(100, 201, 25),
                'image_wallpaper': tuple(range(4)) + tuple(range(100, 108)),
-               'wallpaper_layout': range(5)}
+               'wallpaper_layout': range(5), 'wallpaper_mode': range(3),
+               'slideshow_mask': range(2048), 'slideshow_minutes': (1, 5, 15, 30, 60, 360, 1440),
+               'daylight_wallpaper': range(4)}
 LOCAL_RANGES = {'utc_offset_minutes': range(-720, 841, 15),
                 'pointer_speed': range(1, 6), 'pointer_acceleration': range(2),
                 'disable_while_typing': range(2), 'tap_to_click': range(2),
@@ -122,18 +124,33 @@ def preferences(value):
     for key, number in value.items():
         require(key in PREF_RANGES and type(number) is int and number in PREF_RANGES[key],
                 'unsupported portable preference key or value')
+    require(value.get('wallpaper_mode') != 1 or value.get('slideshow_mask', 0).bit_count() >= 2,
+            'slideshow requires two images')
+    require(value.get('wallpaper_mode') != 2 or value.get('daylight_wallpaper', 0) != 0,
+            'Daylight requires a design')
     return value
 
 
+def export_preferences(value):
+    portable = dict(preferences(value))
+    if portable.get('image_wallpaper', 0) >= 100:
+        del portable['image_wallpaper']
+    if 'slideshow_mask' in portable:
+        portable['slideshow_mask'] &= 7
+        if portable.get('wallpaper_mode') == 1 and portable['slideshow_mask'].bit_count() < 2:
+            portable['wallpaper_mode'] = 0
+    return portable
+
+
 def desktop_projection(data):
-    """Project portable fields from a desktop settings file, versions 7 to 10."""
+    """Project portable fields from a desktop settings file, versions 7 to 12."""
     require(len(data) <= 512, 'desktop settings exceed limit')
     try:
         lines = data.decode('ascii').splitlines(keepends=True)
     except UnicodeError as error:
         raise ProfileError('invalid desktop settings') from error
-    versions = {f'srvros-desktop-v{version}\n': version for version in range(7, 11)}
-    require(lines and lines[0] in versions, 'only desktop settings v7 through v10 supported')
+    versions = {f'srvros-desktop-v{version}\n': version for version in range(7, 13)}
+    require(lines and lines[0] in versions, 'only desktop settings v7 through v12 supported')
     version = versions[lines[0]]
     values = {}
     ranges = dict(PREF_RANGES, **LOCAL_RANGES)
@@ -143,6 +160,10 @@ def desktop_projection(data):
         del ranges['image_wallpaper']
     if version < 10:
         del ranges['wallpaper_layout']
+    if version < 11:
+        del ranges['wallpaper_mode'], ranges['slideshow_mask'], ranges['slideshow_minutes']
+    if version < 12:
+        del ranges['daylight_wallpaper']
     for line in lines[1:]:
         match = re.fullmatch(r'([a-z_]+)=(-?[0-9]{1,4})\n', line)
         require(match is not None, 'invalid desktop settings line')
@@ -153,9 +174,7 @@ def desktop_projection(data):
     require(set(values) == set(ranges), 'incomplete desktop settings')
     width, height = values['display_width'], values['display_height']
     require((width == height == 0) or (width >= 640 and height >= 480), 'invalid display mode')
-    if values.get('image_wallpaper', 0) >= 100:
-        del values['image_wallpaper']
-    return {key: values[key] for key in PREF_RANGES if key in values}
+    return export_preferences({key: values[key] for key in PREF_RANGES if key in values})
 
 
 def document_path(value):

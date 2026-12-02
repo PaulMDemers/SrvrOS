@@ -195,7 +195,8 @@ def export_bundle(root, identifier, documents, output, legacy_desktop=False):
         who = p.identity(p.decode_json(p.read_regular(directory / 'identity.json', 4096)))
         require(who['id'] == identifier, 'stored profile identity mismatch')
         home = directory / 'home'
-        prefs = (p.desktop_projection(p.read_regular(home / 'desktop.conf', 512)) if legacy_desktop else p.preferences(p.decode_json(p.read_regular(home / p.PREF_PATH, 4096))))
+        prefs = (p.desktop_projection(p.read_regular(home / 'desktop.conf', 512)) if legacy_desktop
+                 else p.export_preferences(p.decode_json(p.read_regular(home / p.PREF_PATH, 4096))))
         entries, sources = [], []
         for path in documents:
             p.document_path(path)

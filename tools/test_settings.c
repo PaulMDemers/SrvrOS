@@ -116,7 +116,7 @@ int main(void) {
     chosen=desk_ui_key(&t.ui,&right);
     assert(chosen.id==SETTINGS_TABS && (chosen.flags&DESK_WIDGET_CHANGED));
     tool_settings_action(&t,chosen);
-    assert(t.settings_page==SETTINGS_WALLPAPER && t.ui.count==3+SETTINGS_WALLPAPER_COUNT+DESK_WALLPAPER_CUSTOM_COUNT);
+    assert(t.settings_page==SETTINGS_WALLPAPER && t.ui.count==6+SETTINGS_WALLPAPER_COUNT+DESK_WALLPAPER_CUSTOM_COUNT);
     assert(!strcmp(t.wallpaper_layout_label,"Fill…"));
     desk_ui_focus(&t.ui,SETTINGS_WALLPAPER_LAYOUT);
     chosen=desk_ui_key(&t.ui,&space);tool_settings_action(&t,chosen);
@@ -133,6 +133,7 @@ int main(void) {
     memcpy(p.text,&restored_layout,sizeof(restored_layout));tool_settings_receive(&t,&p);
     assert(!strcmp(t.wallpaper_layout_label,"Stretch…"));
     assert(desk_text_width(&desk_font_16,t.wallpaper_layout_label)<t.wallpaper_layout_picker.frame.w-12);
+    tool_settings_scroll(&t,40);
     const struct desk_rect sand=t.wallpapers[DESK_WALLPAPER_SAND].frame;
     struct desk_widget_event tile={.type=DESK_WIDGET_POINTER,.x=sand.x+16,.y=sand.y+18,.down=1,.pressed=1};
     desk_ui_pointer(&t.ui,tile,0);tile.down=tile.pressed=0;
@@ -183,6 +184,31 @@ int main(void) {
     removal.serial=0;removal.width=1;removal.value=DESK_WALLPAPER_REMOVED;
     tool_settings_wallpaper_result(&t,&removal);
     assert(!gallery_has(&t,SETTINGS_WALLPAPER_BUILTINS) && !t.wallpaper_remove[0].frame.w);
+    t.window.width=560;t.window.height=440;tool_layout(&t);tool_settings_scroll(&t,-10000);
+    tool_settings_action(&t,(struct desk_action){SETTINGS_WALLPAPER_MODE,DESK_WIDGET_ACTIVATED});
+    assert(t.context.opened && t.context.count==DESK_WALLPAPER_MODE_COUNT);
+    tool_settings_action(&t,(struct desk_action){SETTINGS_WALLPAPER_MODE_FIRST+DESK_WALLPAPER_SLIDESHOW,DESK_WIDGET_ACTIVATED});
+    assert(t.wallpaper_editor==DESK_WALLPAPER_SLIDESHOW && !t.slideshow_toggle.enabled);
+    for(unsigned i=0;i<2;i++)
+        tool_settings_action(&t,(struct desk_action){SETTINGS_WALLPAPER_FIRST+DESK_WALLPAPER_COUNT+i,DESK_WIDGET_ACTIVATED});
+    assert(t.preferences.slideshow_mask==3 && t.slideshow_toggle.enabled);
+    tool_settings_action(&t,(struct desk_action){SETTINGS_SLIDESHOW_INTERVAL_FIRST,DESK_WIDGET_ACTIVATED});
+    tool_settings_action(&t,(struct desk_action){SETTINGS_SLIDESHOW_TOGGLE,DESK_WIDGET_ACTIVATED});
+    assert(mask==DESK_PREF_WALLPAPER_CYCLE && requested.slideshow_minutes==1 && requested.wallpaper_mode==DESK_WALLPAPER_SLIDESHOW);
+    tool_settings_action(&t,(struct desk_action){SETTINGS_WALLPAPER_FIRST+DESK_WALLPAPER_COUNT,DESK_WIDGET_ACTIVATED});
+    assert(requested.wallpaper_mode==DESK_WALLPAPER_PICTURE && requested.image_wallpaper==2 && requested.slideshow_mask==2);
+    t.window.width=342;t.window.height=363;t.body_size=20;tool_layout(&t);
+    assert(desk_text_width(&desk_font_20,t.wallpaper_mode_label)+8<=t.wallpaper_mode_picker.frame.w);
+    assert(desk_text_width(&desk_font_20,t.wallpaper_layout_label)+8<=t.wallpaper_layout_picker.frame.w);
+    assert(desk_text_width(&desk_font_20,t.slideshow_interval_label)+8<=t.slideshow_interval.frame.w);
+    assert(desk_text_width(&desk_font_20,t.slideshow_toggle_label)+8<=t.slideshow_toggle.frame.w);
+    t.window.width=560;t.window.height=440;t.body_size=t.preferences.text_size;tool_layout(&t);
+    tool_settings_action(&t,(struct desk_action){SETTINGS_WALLPAPER_MODE_FIRST+DESK_WALLPAPER_DAYLIGHT,DESK_WIDGET_ACTIVATED});
+    assert(t.wallpaper_editor==DESK_WALLPAPER_DAYLIGHT && requested.daylight_wallpaper==1);
+    assert(!t.wallpaper_add.enabled && !t.wallpapers[DESK_WALLPAPER_BLUE].enabled);
+    tool_settings_action(&t,(struct desk_action){SETTINGS_WALLPAPER_FIRST+DESK_WALLPAPER_COUNT+2,DESK_WIDGET_ACTIVATED});
+    assert(requested.wallpaper_mode==DESK_WALLPAPER_DAYLIGHT && requested.daylight_wallpaper==3 && requested.slideshow_mask==2);
+    t.window.width=280;t.window.height=240;tool_layout(&t);
     select_page(&t,SETTINGS_DEVICES);
     tool_settings_scroll(&t,24);assert(t.pointer_speed.enabled && t.checks[7].button.enabled);
     t.pointer_speed.value=5;t.pointer_speed.dragging=1;

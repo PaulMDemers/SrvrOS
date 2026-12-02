@@ -212,8 +212,11 @@ struct wallpaper_removal {
     uint64_t owner,serial,save_deadline;
     unsigned id;
     enum wallpaper_removal_phase phase;
-    int fallback;
+    unsigned changed_preferences;
+    struct desk_preferences previous_preferences;
 };
+struct wallpaper_target { unsigned image;struct desk_daylight_mix daylight; };
+enum wallpaper_daylight_fallback { DAYLIGHT_RENDER,DAYLIGHT_STATIC_FALLBACK,DAYLIGHT_GRADIENT_FALLBACK };
 struct session {
     const char *home,*profile_transfer_stop;
     struct srv_profile_session profile;
@@ -229,7 +232,15 @@ struct session {
     struct display_runtime display;
     struct desktop_scene scene;
     struct desk_image_job wallpaper_job;
-    unsigned wallpaper_request;
+    struct wallpaper_target wallpaper_request,wallpaper_shown;
+    int wallpaper_request_valid;
+    uint64_t slideshow_due;
+    unsigned slideshow_mask,slideshow_minutes,slideshow_cursor,slideshow_target,slideshow_failed;
+    struct desk_daylight_mix daylight;
+    uint64_t daylight_clock_tick;
+    unsigned daylight_style;
+    int daylight_offset;
+    enum wallpaper_daylight_fallback daylight_fallback;
     struct wallpaper_removal wallpaper_removal;
     struct desk_damage damage;
     struct desk_rect menu_visible;
@@ -263,6 +274,7 @@ struct session {
     uint64_t launch_notice_serial,launch_notice_at,last_launch_pid;
     struct desktop_preferences_store preferences;
     uint64_t clock_tick,exit_wait,exit_started_us,launch_requests,launch_started,launch_refused,last_exec_us;
+    int64_t wall_clock_us;
     unsigned sound_last_volume;
     int trace,pointer_blocked,overlay_return,overlay_down;
     unsigned launcher_application;
@@ -1110,7 +1122,7 @@ static void clock_update(struct session *s,int force) {
     s->clock_tick=now;
     struct desk_preferences p=s->preferences.value;
     if(s->damage.width<1000) p.clock_flags&=~DESK_CLOCK_DATE;
-    long us=srv_realtime_us();char clock[64]="Clock unavailable";
+    long us=srv_realtime_us();s->wall_clock_us=us;char clock[64]="Clock unavailable";
     desk_clock_format(clock,sizeof(clock),us<0?-1:us/1000000,&p);
     calendar_today_update(s,us<0?-1:us/1000000);
     if(strcmp(clock,s->scene.clock)) {
@@ -1170,37 +1182,101 @@ static void wallpaper_clear(struct session *s) {
     desk_image_pixels_release((uint32_t *)s->scene.wallpaper_pixels,s->scene.wallpaper_width,s->scene.wallpaper_height);
     s->scene.wallpaper_pixels=NULL;
     s->scene.wallpaper_width=s->scene.wallpaper_height=0;
+    s->wallpaper_shown=(struct wallpaper_target){0};
 }
-static void wallpaper_tick(struct session *s,uint64_t now) {
-    unsigned id=s->preferences.value.image_wallpaper;
+static void wallpaper_damage(struct session *s) {
+    desk_damage_add(&s->damage,(struct desk_rect){0,0,s->damage.width,s->damage.height});
+}
+/* Return 1 when the target is displayed, 0 while loading, or -1 on failure. */
+static int wallpaper_decode(struct session *s,struct wallpaper_target target,uint64_t now,int keep) {
     struct desk_image_job *job=&s->wallpaper_job;
-    if(id!=s->wallpaper_request && job->busy) {
+    int changed=!s->wallpaper_request_valid || memcmp(&target,&s->wallpaper_request,sizeof(target));
+    if(changed && job->busy) {
         desk_image_job_cancel(job);
-        s->wallpaper_request=0;
+        s->wallpaper_request_valid=0;
     }
     int result=desk_image_job_poll(job,now);
-    if(id!=s->wallpaper_request) {
-        if(job->retiring_pid) return;
-        s->wallpaper_request=id;
-        wallpaper_clear(s);
-        desk_damage_add(&s->damage,(struct desk_rect){0,0,s->damage.width,s->damage.height});
-        if(id) {
-            char path[DESK_IMAGE_PATH];
-            if(desk_wallpaper_image_path(path,sizeof(path),s->home,id) || desk_image_job_start(job,path,now))
-                desk_log("deskd: wallpaper unavailable id=%u\n",id);
+    if(changed) {
+        if(job->retiring_pid) return 0;
+        s->wallpaper_request=target;s->wallpaper_request_valid=1;
+        if((!keep || (!target.image && !target.daylight.style)) && s->scene.wallpaper_pixels &&
+           memcmp(&target,&s->wallpaper_shown,sizeof(target))) {
+            wallpaper_clear(s);
+            wallpaper_damage(s);
         }
-        return;
+        if(!memcmp(&target,&s->wallpaper_shown,sizeof(target))) return 1;
+        if(target.daylight.style) return desk_image_job_daylight(job,&target.daylight,now)?-1:0;
+        char path[DESK_IMAGE_PATH];
+        if(!desk_wallpaper_image_path(path,sizeof(path),s->home,target.image) && !desk_image_job_start(job,path,now)) return 0;
+        desk_log("deskd: wallpaper unavailable id=%u\n",target.image);
+        return -1;
     }
-    if(!result) return;
-    s->scene.wallpaper_pixels=desk_image_job_take(job);
-    if(!s->scene.wallpaper_pixels) {
-        desk_log("deskd: wallpaper unavailable id=%u\n",id);
-        return;
+    if(!result) return job->busy?0:memcmp(&target,&s->wallpaper_shown,sizeof(target))?-1:1;
+    uint32_t *pixels=desk_image_job_take(job);
+    if(!pixels) {
+        if(target.image) desk_log("deskd: wallpaper unavailable id=%u\n",target.image);
+        return -1;
     }
+    wallpaper_clear(s);
+    s->wallpaper_shown=target;
+    s->scene.wallpaper_pixels=pixels;
     s->scene.wallpaper_width=job->response.width;
     s->scene.wallpaper_height=job->response.height;
-    desk_damage_add(&s->damage,(struct desk_rect){0,0,s->damage.width,s->damage.height});
-    desk_log("deskd: wallpaper loaded id=%u width=%u height=%u\n",id,job->response.width,job->response.height);
+    wallpaper_damage(s);
+    if(target.image) desk_log("deskd: wallpaper loaded id=%u width=%u height=%u\n",target.image,job->response.width,job->response.height);
+    else if(s->trace) desk_log("deskd: daylight style=%u first=%u second=%u weight=%u elapsed_ticks=%llu\n",
+        target.daylight.style,target.daylight.first,target.daylight.second,target.daylight.weight,
+        (unsigned long long)(now-job->started));
+    return 1;
+}
+static void wallpaper_daylight_tick(struct session *s,const struct desk_preferences *prefs,uint64_t now) {
+    unsigned style=prefs->daylight_wallpaper;
+    if(style!=s->daylight_style || s->daylight_clock_tick!=s->clock_tick || s->daylight_offset!=prefs->utc_offset_minutes) {
+        struct desk_daylight_mix mix=desk_daylight_at(style,s->wall_clock_us,prefs->utc_offset_minutes);
+        if(style!=s->daylight_style || memcmp(&mix,&s->daylight,sizeof(mix))) s->daylight_fallback=DAYLIGHT_RENDER;
+        s->daylight=mix;s->daylight_style=style;s->daylight_clock_tick=s->clock_tick;s->daylight_offset=prefs->utc_offset_minutes;
+    }
+    if(s->daylight_fallback==DAYLIGHT_GRADIENT_FALLBACK) {
+        (void)wallpaper_decode(s,(struct wallpaper_target){0},now,1);
+    } else if(!s->daylight.style || s->daylight_fallback==DAYLIGHT_STATIC_FALLBACK) {
+        if(wallpaper_decode(s,(struct wallpaper_target){.image=style},now,1)<0)
+            s->daylight_fallback=DAYLIGHT_GRADIENT_FALLBACK;
+    } else if(wallpaper_decode(s,(struct wallpaper_target){.daylight=s->daylight},now,1)<0) {
+        s->daylight_fallback=DAYLIGHT_STATIC_FALLBACK;
+        desk_log("deskd: daylight unavailable style=%u\n",style);
+    }
+}
+static void wallpaper_tick(struct session *s,uint64_t now) {
+    if(s->preferences.loading) return;
+    const struct desk_preferences *prefs=&s->preferences.value;
+    unsigned mask=prefs->wallpaper_mode==DESK_WALLPAPER_SLIDESHOW?prefs->slideshow_mask:0;
+    if(mask!=s->slideshow_mask || prefs->slideshow_minutes!=s->slideshow_minutes) {
+        s->slideshow_mask=mask;s->slideshow_minutes=prefs->slideshow_minutes;
+        s->slideshow_due=now;s->slideshow_failed=s->slideshow_cursor=s->slideshow_target=0;
+    }
+    if(prefs->wallpaper_mode==DESK_WALLPAPER_DAYLIGHT) { wallpaper_daylight_tick(s,prefs,now);return; }
+    if(s->daylight_style) {
+        s->daylight_style=0;
+        if(s->wallpaper_job.request.operation==DESK_IMAGE_DAYLIGHT) {
+            desk_image_job_cancel(&s->wallpaper_job);
+            s->wallpaper_request_valid=0;
+        }
+    }
+    if(!mask) { (void)wallpaper_decode(s,(struct wallpaper_target){.image=prefs->image_wallpaper},now,0);return; }
+    if(now<s->slideshow_due) return;
+    if(!s->slideshow_target)
+        s->slideshow_target=desk_wallpaper_slideshow_next(mask & ~s->slideshow_failed,s->slideshow_cursor);
+    unsigned target=s->slideshow_target;
+    int result=wallpaper_decode(s,(struct wallpaper_target){.image=target},now,1);
+    if(!result) return;
+    s->slideshow_cursor=target;s->slideshow_target=0;
+    if(result<0 && target) {
+        s->slideshow_failed|=desk_wallpaper_image_bit(target);
+        return;
+    }
+    s->slideshow_failed=0;
+    s->slideshow_due=now+(uint64_t)s->slideshow_minutes*6000;
+    if(s->trace) desk_log("deskd: slideshow image=%u minutes=%u\n",target,s->slideshow_minutes);
 }
 static void wallpaper_removal_finish(struct session *s,unsigned status,int invalidate) {
     struct wallpaper_removal *r=&s->wallpaper_removal;
@@ -1252,26 +1328,35 @@ static void wallpaper_removal_tick(struct session *s,uint64_t now) {
             wallpaper_removal_finish(s,DESK_WALLPAPER_REMOVED,1);
             return;
         }
-        r->fallback=s->preferences.value.image_wallpaper==r->id;
+        struct desk_preferences fallback=s->preferences.value;
+        r->previous_preferences=fallback;r->changed_preferences=0;
+        if(fallback.image_wallpaper==r->id) {
+            fallback.image_wallpaper=0;r->changed_preferences|=DESK_PREF_IMAGE_WALLPAPER;
+        }
+        unsigned bit=desk_wallpaper_image_bit(r->id);
+        if(fallback.slideshow_mask & bit) {
+            fallback.slideshow_mask &= ~bit;r->changed_preferences|=DESK_PREF_WALLPAPER_CYCLE;
+            if(fallback.wallpaper_mode==DESK_WALLPAPER_SLIDESHOW && !desk_wallpaper_slideshow_ready(fallback.slideshow_mask)) {
+                fallback.wallpaper_mode=DESK_WALLPAPER_PICTURE;
+                fallback.image_wallpaper=desk_wallpaper_slideshow_next(fallback.slideshow_mask,0);
+                r->changed_preferences|=DESK_PREF_IMAGE_WALLPAPER;
+            }
+        }
         /* An inactive image can still be the saved image if the next
          * selection is in flight. Let that write finish before unlink. */
-        int selection_pending=s->preferences.dirty && (s->preferences.dirty_mask&DESK_PREF_IMAGE_WALLPAPER);
-        if(r->fallback || selection_pending) {
+        int selection_pending=s->preferences.dirty && (s->preferences.dirty_mask&(DESK_PREF_IMAGE_WALLPAPER|DESK_PREF_WALLPAPER_CYCLE));
+        if(r->changed_preferences || selection_pending) {
             if(!s->preferences.writable) { wallpaper_removal_finish(s,DESK_WALLPAPER_SAVE_FAILED,0);return; }
-            if(r->fallback) {
-                struct desk_preferences fallback=s->preferences.value;
-                fallback.image_wallpaper=0;
-                (void)desktop_preferences_set(&s->preferences,&fallback,DESK_PREF_IMAGE_WALLPAPER,now);
+            if(r->changed_preferences) {
+                (void)desktop_preferences_set(&s->preferences,&fallback,r->changed_preferences,now);
                 preferences_changed(s);
             }
             r->phase=WALLPAPER_REMOVAL_SAVE;r->save_deadline=now+1000;
             return;
         }
     } else if(!s->preferences.writable || now>=r->save_deadline) {
-        if(r->fallback) {
-            struct desk_preferences restore=s->preferences.value;
-            restore.image_wallpaper=r->id;
-            (void)desktop_preferences_set(&s->preferences,&restore,DESK_PREF_IMAGE_WALLPAPER,now);
+        if(r->changed_preferences) {
+            (void)desktop_preferences_set(&s->preferences,&r->previous_preferences,r->changed_preferences,now);
             preferences_changed(s);
         }
         wallpaper_removal_finish(s,DESK_WALLPAPER_SAVE_FAILED,0);
@@ -2203,7 +2288,7 @@ static void incoming(struct session *s,uint64_t pid,struct desk_packet *p) {
         /* Always answer with authoritative state, including rejected requests. */
         c->preferences_dirty=1;
         unsigned blocked=DESK_PREF_DISPLAY;
-        if(s->wallpaper_removal.phase) blocked|=DESK_PREF_WALLPAPER|DESK_PREF_IMAGE_WALLPAPER;
+        if(s->wallpaper_removal.phase) blocked|=DESK_PREF_WALLPAPER|DESK_PREF_IMAGE_WALLPAPER|DESK_PREF_WALLPAPER_CYCLE;
         if(s->scene.apps && w->application==DESK_APP_SETTINGS && s->scene.focus==i && !(p->value&blocked)) {
             struct desk_preferences value;memcpy(&value,p->text,sizeof(value));
             int changed=desktop_preferences_set(&s->preferences,&value,p->value,srv_ticks());
@@ -3414,7 +3499,7 @@ int main(int argc,char **argv) {
         if(apps) {
             uint64_t now=srv_ticks();
             if(desktop_preferences_poll(&s.preferences,now)) preferences_changed(&s);
-            wallpaper_removal_tick(&s,now);wallpaper_tick(&s,now);clock_update(&s,0);notifications_tick(&s);
+            wallpaper_removal_tick(&s,now);clock_update(&s,0);wallpaper_tick(&s,now);notifications_tick(&s);
         }
         if(apps) {
             display_tick(&s);
@@ -4240,7 +4325,8 @@ int main(int argc,char **argv) {
             quit || painted || buttons || drag>=0 || resize>=0 || pending_key || !session_quiescent(&s);
         if(!sleep) {
             if(wait)wait->gui_begin=(uint64_t)srv_monotonic_us();
-            int result=gui_server_wait(10);
+            /* Drain the worker's bounded pixel chunks promptly during a swap. */
+            int result=gui_server_wait(s.wallpaper_job.busy?1:10);
             if(wait) {wait->gui_end=(uint64_t)srv_monotonic_us();wait->gui_result=result;}
             sleep=result<0;
         }

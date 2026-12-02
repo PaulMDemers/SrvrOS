@@ -1,0 +1,20 @@
+{
+  "width": 1920,
+  "height": 1200,
+  "styles": [
+    {"id": 1, "name": "Tideglass", "seed": "17012", "color": "#507c9b", "density": 20, "relief": 0.85, "direction": 225, "contrast": 1.12},
+    {"id": 2, "name": "Copper Dusk", "seed": "88527", "color": "#bd7855", "density": 22, "relief": 0.92, "direction": 135, "contrast": 1.08},
+    {"id": 3, "name": "Juniper", "seed": "31289", "color": "#597e72", "density": 19, "relief": 1.02, "direction": 300, "contrast": 1.2}
+  ],
+  "frames": [
+    {"name": "night", "direction_offset": 78, "elevation": 24, "exposure": 0.88, "warmth": -0.25, "contrast_scale": 0.40},
+    {"name": "dawn", "direction_offset": -70, "elevation": 12, "exposure": 0.95, "warmth": 0.60, "contrast_scale": 0.57},
+    {"name": "morning", "direction_offset": -39, "elevation": 35, "exposure": 0.98, "warmth": 0.26, "contrast_scale": 0.70},
+    {"name": "noon", "direction_offset": 0, "elevation": 65, "exposure": 1.0, "warmth": 0.03, "contrast_scale": 0.70},
+    {"name": "afternoon", "direction_offset": 34, "elevation": 44, "exposure": 0.98, "warmth": 0.12, "contrast_scale": 0.68},
+    {"name": "golden_hour", "direction_offset": 58, "elevation": 28, "exposure": 0.96, "warmth": 0.40, "contrast_scale": 0.62},
+    {"name": "dusk", "direction_offset": 76, "elevation": 12, "exposure": 0.93, "warmth": 0.75, "contrast_scale": 0.53},
+    {"name": "twilight", "direction_offset": 85, "elevation": 21, "exposure": 0.90, "warmth": -0.12, "contrast_scale": 0.45}
+  ],
+  "schedule": [[0, "night"], [270, "night"], [360, "dawn"], [480, "morning"], [720, "noon"], [900, "afternoon"], [1020, "golden_hour"], [1080, "dusk"], [1200, "twilight"], [1320, "night"], [1440, "night"]]
+}
