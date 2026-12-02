@@ -1154,6 +1154,31 @@ remapper drain with upper-slot and GT power observations. Completion of
 this checkpoint covers that remapper and layout. Native on-chip
 completion and write authority remain separate.
 
+Release `cfc24dd087361ee3` at `d4d003874` completed the joined
+checkpoint in `session-0006619c4a2d9f76-00`. Under the same peer root,
+the census checked all 1,048,576 GGTT entries and retired all 2,048 UC
+read windows. All 1,484 entries from GPU address `0xffa00000` matched
+fallback PTE `0x8c001001`. Pipe A advanced 44 frames during the census
+and one more during the graphics PCI hold, with the original backing
+pinned and its preservation digest unchanged.
+
+Graphics PCI Command changed from `0x0007` to `0x0002` and back,
+keeping memory decode enabled. The graphics remapper acknowledged the
+drain in 1.132 ms. Three ordered GT and upper-PTE samples bracketed the
+acknowledgement and PCI reopening. All three returned the same PTE,
+clear forcewake ACKs and unchanged RC6 residency. The graphics controls
+and peer root restored in order, interrupt-remapping state and sampled
+PCH SMI/trap registers matched, and the private backing reservation
+returned. The trial performed zero GGTT stores.
+
+All three USB logs matched their SHA-256 records. Offline exFAT and
+unmount checks passed. Ubuntu returned automatically at 1%, the one-shot
+cleared, and recovery `9aa8dbf6fbda8252` remained installed. A writable
+bind still requires a live native hold covering firmware and the
+display proxy, independent completion of outstanding peer writes and
+on-chip GPU work including engine and L3 completion, and an independent
+translated read through the upper address to verify bind and rollback.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep
