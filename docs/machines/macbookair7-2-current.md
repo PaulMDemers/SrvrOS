@@ -12,12 +12,40 @@ tear-free scanout is still pending.
 
 The earlier-owner checkpoint starts at `456107905` on main `9e5071e63`.
 Air6,1 PR 567 and Pro11,2 PR 590 remain separate. Scope is the dedicated
-Limine handoff request and an EFI-to-kernel Q35 fixture. Preserve the
-same enabled peer DMA remapper and root across the loader transition.
-Use a separate fixture build and check actual blocked DMA after kernel
-entry. This qualifies a transport prerequisite. The Air still needs
-the native peer-write and fresh engine/L3 completion sources and the
-original Pipe A pin.
+Limine handoff request, the fenced no-write drain and the EFI-to-kernel
+and transfer Q35 fixtures. Preserve the same enabled peer DMA remapper
+and root across the loader transition. Use a separate fixture build and
+check actual blocked DMA after kernel entry. This qualifies a transport
+prerequisite. The Air still needs the native peer-write and fresh
+engine/L3 completion sources and the original Pipe A pin.
+
+The pinned Limine bootloader defaults to disabling VT-d at protocol
+base revision 6. The opt-in `Keep IOMMU` request is compiled into the
+test ELF so it is present before Limine enters the kernel. The Q35 EFI
+fixture reserved its root, context and data pages before chainloading
+the pinned `BOOTX64.EFI`. An actual PCI test endpoint could write the
+reserved page after the default loader disabled translation. With the
+request, the same root kept translation enabled and blocked the DMA
+on both sides of entry. The trace recorded the root installation and
+translation enable before Limine, with no later disable or root reload.
+[Pinned Limine protocol](https://github.com/Limine-Bootloader/limine-protocol/blob/3a0526b700e356f0eac1b71a77697b3fd1c707a3/PROTOCOL.md#x86-64-keep-iommu-feature)
+
+The fenced drain now requires the earlier owner's exact peer unit,
+root and requester generation. It rechecks the enabled root and live
+holds before sampling, accepting the peer-destination receipt, accepting
+the subsequent L3 edge and returning. The transfer fixture uses modeled
+Air completion and requester providers. Native EFI has yet to establish
+this owner or supply the independent peer-destination and engine/L3
+receipts. The existing native recipes do not opt into the loader request.
+
+Source `0a72d944f` passed both loader-policy boots with the pinned Limine
+binary. Source `f2bd04bf7` passed all 528 host transfer cases, 15 fenced
+Q35 cases and the freestanding 2 KiB stack-frame check. The new cases
+exercise a missing root reader, the wrong remapper, inactive translation,
+a stale generation, replacement after the peer receipt and loss during
+return. The no-write fixture keeps the original Pipe A pin when the
+hold is lost after the request. Ubuntu is at 1% with the one-shot clear.
+There is no new native USB session.
 
 The fenced boot-handoff checkpoint starts at `35b4efe7e` on main
 `9e5071e63`. Air6,1 PR 567 and Pro11,2 PR 590 remain separate. Scope is
