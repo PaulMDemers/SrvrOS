@@ -19,6 +19,37 @@ preserving the separately routed GPU. Prove the tables in the disposable
 loader fixture. Native activation and any reboot depend on the Air's
 live requester and completion evidence.
 
+Source `a87a6692e` builds `AIRPEER.EFI`. Before publishing an EFI NVS
+preparation record, it checks the Air DMAR fingerprint, the disabled
+legacy peer-remapper state and the active EG2 GOP branch on both sides of
+table construction. It checks the Pipe A geometry, backing and inherited
+translations across the same interval. The root omits both graphics BARs,
+the full graphics RMRR, the table arena and the handoff page. The GPU
+continues to use its separate remapper. The preparation records the old
+root and interrupt-table pointer and leaves the native registers in place.
+
+The host encoder/control/PCI hold tests and both Q35 loader boots
+passed. The guest found the EFI record through Limine in reserved NVS
+and independently matched the full 64 KiB table digest `a9918b1565b778be`
+at root `0x0ffee000`. The Q35 test endpoint could DMA immediately above
+the graphics RMRR but could not touch the handoff page, original backing,
+or the start and fetch tail of the candidate. With `Keep IOMMU`, the
+same protections held after kernel entry and the trace showed no
+translation disable or root reload. The default control disabled
+translation and allowed the writes. The native helper refused the
+foreign Q35 configuration. The fixture activated the EFI-built tables
+on the emulated device.
+
+The Air's last verified USB session remains
+`session-0006619c4a2d9f76-00`. It kept Pipe A pinned, recorded a 1,132 us
+graphics-remapper drain and zero GGTT writes, and returned automatically
+to Ubuntu at 1%. Intel's VT-d write drain covers system memory and gives
+no guarantee that writes to peer destinations have retired. The native
+handoff still needs a destination-level completion witness, a continuous
+firmware and display-proxy hold, and fresh completion from all five
+engines and L3 under that hold. There is no new hardware result or armed
+one-shot. [Intel VT-d specification, §6.5.4](https://cdrdv2-public.intel.com/774206/vt-directed-io-spec%20.pdf#page=124)
+
 The earlier-owner checkpoint starts at `456107905` on main `9e5071e63`.
 Air6,1 PR 567 and Pro11,2 PR 590 remain separate. Scope is the dedicated
 Limine handoff request, the fenced no-write drain and the EFI-to-kernel
