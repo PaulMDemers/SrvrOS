@@ -10,6 +10,15 @@ tear-free scanout is still pending.
 
 ## Current Air7,2 work on PR 301
 
+The active-root handoff starts at `2bcb45752` against main `9e5071e63`.
+Air6,1 PR 567 and Pro11,2 PR 590 remain separate. Scope is the EFI peer
+root receipt, the existing peer-remapper controller and its Q35 loader
+fixture. Carry the exact prepared root and its original disabled state
+into the kernel, and make kernel admission depend on the live remapper
+and the reserved table contents. Keep the original Pipe A backing
+pinned. Check that a missing, replaced or retired root cannot grant
+ownership or completion of any GPU operation.
+
 The EFI peer-root preparation checkpoint starts at `670bfa996` on main
 `9e5071e63`. Air6,1 PR 567 and Pro11,2 PR 590 remain separate. Scope is
 the Air EFI preflight, the shared VT-d table encoder and its Q35 loader
