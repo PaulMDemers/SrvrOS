@@ -5,12 +5,25 @@
 #include <srvros/intel_dma_observe.h>
 #include <stddef.h>
 
+/* A failed in-fence observation keeps its pin and denies a second attempt.
+ * Its descriptor never enters the scanout interval registry. */
+static const struct bdw_boot_drain *fenced_observer;
+
 static bool interval_held(const struct bdw_boot_drain *d)
 {
     const struct bdw_boot_page_binding *b = &d->binding;
+    if (d->object != d || !display_access_pinned(&b->display)) return false;
+    if (d->fenced) {
+        const struct scanout_interval *i = &d->interval;
+        return fenced_observer == d && !i->serial && !i->driver && !i->lender && !i->firmware &&
+            i->mmio == b->mmio && i->aperture == b->aperture && i->aperture_bytes == b->aperture_bytes &&
+            i->fence_end == b->fence_end && i->address_pages == b->aperture_bytes / 4096 &&
+            i->pages.first == BDW_EDP_FENCED_SLOT && i->pages.pages == BDW_EDP_BACKING_PAGES &&
+            i->pages.first == d->target_pages.first && i->pages.pages == d->target_pages.pages &&
+            scanout_interval_boot_framebuffer_matches(b->mmio, b->aperture, b->aperture_bytes, b->fence_end);
+    }
     const struct scanout_interval *lender = d->driver_range ? d->driver_range : d->firmware_range;
-    return d->object == d && display_access_pinned(&b->display) &&
-           d->interval.serial == d->loan_serial && d->interval.lender == lender && !d->interval.firmware &&
+    return d->interval.serial == d->loan_serial && d->interval.lender == lender && !d->interval.firmware &&
            d->interval.driver == (d->driver_range ? b->driver : NULL) &&
            (b->index < b->aperture_bytes / 4096 ||
             (d->driver_range && d->driver_range->address_pages == BDW_BOOT_GGTT_ENTRIES &&
@@ -93,12 +106,25 @@ static bool surface_geometry(struct bdw_boot_drain *d)
            sample(d, 0x701a4, &tile) && !tile;
 }
 
+static bool surface_fence(struct bdw_boot_drain *d)
+{
+    if (!d->fenced) return true;
+    for (unsigned i = 0; i < 32; ++i) {
+        uint32_t low, high;
+        const uint32_t reg = 0x100000 + 8 * i;
+        if (!sample(d, reg, &low) || !sample(d, reg + 4, &high) ||
+            low != (i ? 0u : 1u) || high != (i ? 0u : 0x021ff02fu)) return false;
+    }
+    return true;
+}
+
 static bool surface_live(struct bdw_boot_drain *d)
 {
     if (!d->original_backing) return true;
-    return surface_geometry(d) && surface_vector(d, 0, BDW_EDP_BACKING_PAGES, d->original_backing) &&
-           surface_vector(d, d->target_pages.first, d->target_pages.pages, BDW_EXISTING_PHYSICAL) &&
-           surface_geometry(d) && originals_live(d, d->binding.original);
+    return surface_geometry(d) && surface_fence(d) &&
+           surface_vector(d, 0, BDW_EDP_BACKING_PAGES, d->original_backing) &&
+           surface_vector(d, d->target_pages.first, d->target_pages.pages, d->binding.original & ~4095ull) &&
+           surface_fence(d) && surface_geometry(d) && originals_live(d, d->binding.original);
 }
 
 static bool select_bank(void *ctx, uint32_t from, uint32_t to)
@@ -174,8 +200,10 @@ static bool wait_for_return(struct bdw_boot_drain *d, uint64_t expected)
 static bool finish(struct bdw_boot_drain *d, unsigned state)
 {
     if (state != BDW_DRAIN_RETAINED) {
-        if ((d->loan_serial && !interval_held(d)) || !display_access_unpin(&d->binding.display))
+        if (((d->loan_serial || d->fenced) && !interval_held(d)) || !display_access_unpin(&d->binding.display))
             state = BDW_DRAIN_RETAINED;
+        else if (d->fenced)
+            fenced_observer = NULL;
         else if (d->loan_serial)
             scanout_interval_release(&d->interval);
     }
@@ -273,9 +301,10 @@ static bool run(struct bdw_boot_drain *d, const struct bdw_boot_page_binding *b,
 {
     bool needs_empty = driver_range && !framebuffer_bytes;
     bool needs_peer_completion = !bind && (framebuffer_bytes || original_backing);
+    bool fenced = original_backing && !firmware_range;
     bool upper = b && b->index >= b->aperture_bytes / 4096;
     bool track_holds = needs_peer_completion || upper;
-    if (!d || d->object || !b || !b->driver || !b->epoch || !b->root || (b->root & 4095u) ||
+    if (!d || d->object || !b || (fenced && fenced_observer) || !b->driver || !b->epoch || !b->root || (b->root & 4095u) ||
         !(b->plane & (1u << 31)) || (b->plane & (1u << 9)) || (b->surface & 4095u) || b->surface >= b->fence_end ||
         (needs_empty ? b->original != 0 : !(b->original & 1u) || b->original == UINT64_MAX) ||
         !io || !io->ctx || !io->parent || !io->now ||
@@ -293,13 +322,22 @@ static bool run(struct bdw_boot_drain *d, const struct bdw_boot_page_binding *b,
         d->state = BDW_DRAIN_REFUSED;
         return false;
     }
-    const struct scanout_space_range target = {b->index, original_backing ? BDW_EXISTING_PAGES : 1};
-    bool claimed = driver_range ?
-        scanout_interval_borrow_driver(&d->interval,driver_range,b->driver,target) :
-        firmware_range ? scanout_interval_borrow(&d->interval,firmware_range,b->mmio,b->aperture,
-                                                 b->aperture_bytes,b->fence_end,target) :
-        scanout_interval_claim(&d->interval,b->mmio,b->aperture,b->aperture_bytes,b->fence_end,target);
-    if (!claimed) return finish(d, BDW_DRAIN_REFUSED);
+    const struct scanout_space_range target = {b->index,
+        fenced ? BDW_EDP_BACKING_PAGES : original_backing ? BDW_EXISTING_PAGES : 1};
+    if (fenced) {
+        d->interval = (struct scanout_interval){.mmio=b->mmio,.aperture=b->aperture,
+            .aperture_bytes=b->aperture_bytes,.fence_end=b->fence_end,.pages=target,
+            .address_pages=b->aperture_bytes / 4096};
+        fenced_observer = d;
+        d->fenced = true;
+    } else {
+        bool claimed = driver_range ?
+            scanout_interval_borrow_driver(&d->interval,driver_range,b->driver,target) :
+            firmware_range ? scanout_interval_borrow(&d->interval,firmware_range,b->mmio,b->aperture,
+                                                     b->aperture_bytes,b->fence_end,target) :
+            scanout_interval_claim(&d->interval,b->mmio,b->aperture,b->aperture_bytes,b->fence_end,target);
+        if (!claimed) return finish(d, BDW_DRAIN_REFUSED);
+    }
     d->target_pages = target;
     d->loan_serial = d->interval.serial;
     d->driver_range = driver_range;
@@ -406,6 +444,16 @@ bool intel_bdw_boot_drain_run_surface(struct bdw_boot_drain *d, const struct bdw
            original_backing && !(original_backing & 4095) &&
            original_backing <= BDW_EXISTING_PHYSICAL - BDW_EDP_BACKING_PAGES * 4096ull &&
            run(d,b,NULL,0,io,NULL,firmware_range,original_backing);
+}
+
+bool intel_bdw_boot_drain_run_fenced(struct bdw_boot_drain *d, const struct bdw_boot_page_binding *b,
+                                    uint64_t original_backing, const struct bdw_boot_drain_io *io)
+{
+    return b && io && io->surface_owned && b->index == BDW_EDP_FENCED_SLOT &&
+           b->plane == 0xd8000400 && !b->surface && b->mmio == 0xc0000000 &&
+           b->aperture == 0xb0000000 && b->aperture_bytes == 0x10000000 && b->fence_end == BDW_EDP_FENCE_END &&
+           original_backing == 0x8c001000ull && b->original == ((original_backing + BDW_EDP_FENCED_BASE) | 1) &&
+           run(d,b,NULL,0,io,NULL,NULL,original_backing);
 }
 
 static bool bind_scratch(struct bdw_boot_bind *t, const struct bdw_boot_page_binding *b,

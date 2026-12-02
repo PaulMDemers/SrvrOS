@@ -84,6 +84,10 @@ OWNED_PAGE_MODES += tuple(f"boot-drain-{mode}" for mode in (
     "upper-no-l3", "upper-stale-forward", "upper-stale-rollback", "upper-peer-replaced",
     "upper-peer-replaced-on-return",
 ))
+OWNED_PAGE_MODES += tuple(f"boot-drain-fenced-surface-{mode}" for mode in (
+    "roundtrip", "missing-peer", "peer-pending", "peer-l3-too-early", "peer-l3-after-retirement",
+    "hold-peer-lost-during-l3", "held-tail", "return-tail", "fence-drift",
+))
 OWNED_PAGE_MODES += tuple(f"boot-range-{mode}" for mode in (
     "roundtrip", "copy", "foreign-driver", "outside", "firmware", "no-scratch", "unmapped",
     "foreign-original", "no-prior", "foreign-proof", "front-drift", "scratch-drift", "stale-rollback",

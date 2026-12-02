@@ -29,7 +29,7 @@ struct fixture {
     unsigned banks[2], surface_passes[3];
     struct scanout_interval range;
     struct bdw_boot_drain *drain;
-    bool binding, occupied, inherited, no_store, permanent, surface, upper;
+    bool binding, occupied, inherited, no_store, permanent, surface, upper, fenced;
     bool parent_lost, expire_before_store, expire_before_invalidate;
     bool expire_before_request, expire_before_release;
 };
@@ -105,8 +105,11 @@ static bool surface_owned(void *opaque, const struct bdw_boot_page_binding *b,
 {
     struct fixture *f = opaque;
     assert(f->surface && b->driver == f && backing == first_framebuffer);
-    assert(loan->lender == &f->range && loan->pages.first == BDW_EXISTING_SLOT &&
-           loan->pages.pages == BDW_EXISTING_PAGES && !display_access_release(&b->display,true));
+    assert(loan->lender == (f->fenced ? NULL : &f->range) && loan->pages.first == f->index &&
+           loan->pages.pages == (f->fenced ? BDW_EDP_BACKING_PAGES : BDW_EXISTING_PAGES) &&
+           !display_access_release(&b->display,true));
+    if (f->fenced)
+        assert(!loan->serial && !scanout_interval_held(loan,mmio,aperture,bytes,fence,loan->pages));
     return !is(f,"surface-no-owner") &&
            !(f->active && is(f,"surface-owner-lost")) &&
            !(f->releases && is(f,"surface-reopen-owner-lost"));
@@ -125,6 +128,11 @@ static bool read_register(void *opaque, uint32_t reg, uint32_t *word)
     struct fixture *f = opaque;
     bool closed = f->active || (f->releases && (is(f, "stuck-return") ||
                                                ((is(f, "delayed-return") || is(f, "separate-windows")) && !f->return_waits)));
+    if (f->fenced && reg >= 0x100000 && reg < 0x100100) {
+        *word = reg == 0x100000 ? 1 : reg == 0x100004 ? 0x021ff02f : 0;
+        if (reg == 0x1000f8 && f->active && is(f,"surface-fence-drift")) *word = 1;
+        return true;
+    }
     switch (reg) {
     case 0x9120: *word = 3u << 25; break;
     case 0x138064:
@@ -239,9 +247,11 @@ static bool read_pte(void *opaque, uint32_t index, uint64_t *word)
             if (phase == 1 && index == BDW_EDP_BACKING_PAGES - 1 && is(f,"surface-front-tail"))
                 *word = 0;
         } else {
-            assert(index >= BDW_EXISTING_SLOT && index < BDW_EXISTING_SLOT + BDW_EXISTING_PAGES);
-            *word = (BDW_EXISTING_PHYSICAL + 4096ull * (index - BDW_EXISTING_SLOT)) | 1;
-            if (index == BDW_EXISTING_SLOT + BDW_EXISTING_PAGES - 1) {
+            unsigned pages = f->fenced ? BDW_EDP_BACKING_PAGES : BDW_EXISTING_PAGES;
+            uint64_t physical = f->fenced ? first_framebuffer + BDW_EDP_FENCED_BASE : BDW_EXISTING_PHYSICAL;
+            assert(index >= f->index && index < f->index + pages);
+            *word = (physical + 4096ull * (index - f->index)) | 1;
+            if (index == f->index + pages - 1) {
                 ++f->surface_passes[phase];
                 if (phase == 1 && is(f,"surface-held-clock")) f->now += BDW_TRAFFIC_BLOCK_US;
                 if (phase == 1 && is(f,"surface-replaced-loan")) {
@@ -340,11 +350,13 @@ static bool no_write_peer_completion(void *opaque, const struct bdw_boot_page_bi
 {
     struct fixture *f = opaque;
     assert(b == &f->drain->binding && b->driver == f && b->index == f->index && display_access_pinned(&b->display));
-    assert(loan == &f->drain->interval && loan->serial == f->drain->loan_serial && loan->lender == &f->range);
+    assert(loan == &f->drain->interval && loan->serial == f->drain->loan_serial &&
+           loan->lender == (f->fenced ? NULL : &f->range));
     assert(ticket == TICKET && ticket == f->active && !f->releases && !f->peer_checks++);
     assert(f->drain->engine_acks == 31 && !f->drain->l3_ack && f->drain->l3_policy_checks == 1);
     if (f->surface) {
-        assert(loan->pages.first == BDW_EXISTING_SLOT && loan->pages.pages == BDW_EXISTING_PAGES);
+        assert(loan->pages.first == f->index && loan->pages.pages ==
+               (f->fenced ? BDW_EDP_BACKING_PAGES : BDW_EXISTING_PAGES));
         if (is(f,"surface-peer-firmware-returned")) f->parent_lost = true;
         /* An L3 pulse occurred before the last peer write reached the destination. */
         if (is(f,"surface-peer-l3-too-early") || is(f,"surface-peer-l3-after-retirement"))
@@ -361,7 +373,8 @@ static void check_outer_hold_binding(const struct fixture *f, const struct bdw_b
 {
     assert(binding == &f->drain->binding && binding->driver == f && binding->root == 0x4000 &&
            binding->epoch == 3 && display_access_pinned(&binding->display));
-    assert(loan == &f->drain->interval && loan->serial == f->drain->loan_serial && loan->lender == &f->range);
+    assert(loan == &f->drain->interval && loan->serial == f->drain->loan_serial &&
+           loan->lender == (f->fenced ? NULL : &f->range));
 }
 
 static uint64_t firmware_generation(void *opaque, const struct bdw_boot_page_binding *binding,
@@ -497,18 +510,19 @@ static int upper_case(const char *mode, struct fixture *f)
 static int surface_case(const char *mode, struct fixture *f)
 {
     f->surface = f->no_store = true;
-    f->index = BDW_EXISTING_SLOT;
+    f->index = f->fenced ? BDW_EDP_FENCED_SLOT : BDW_EXISTING_SLOT;
     f->drain = &trial;
     struct display_access_token token;
     assert(display_access_acquire(123, &token));
     assert(scanout_interval_protect_boot_framebuffer(mmio,aperture,bytes,fence));
-    const struct scanout_space_range target = {BDW_EXISTING_SLOT, BDW_EXISTING_PAGES};
+    const struct scanout_space_range target = {f->index, f->fenced ? BDW_EDP_BACKING_PAGES : BDW_EXISTING_PAGES};
     struct scanout_space_range reserved = target;
     if (is(f,"surface-short-loan")) --reserved.pages;
-    assert(scanout_interval_import_firmware(&f->range,mmio,aperture,bytes,fence,reserved));
+    assert(scanout_interval_import_firmware(&f->range,mmio,aperture,bytes,fence,reserved) == !f->fenced);
+    uint64_t physical = f->fenced ? first_framebuffer + BDW_EDP_FENCED_BASE : BDW_EXISTING_PHYSICAL;
     const struct bdw_boot_page_binding binding = {.driver=f,.epoch=3,.root=0x4000,.mmio=mmio,
         .aperture=aperture,.aperture_bytes=bytes,.fence_end=fence,.display=token,.index=target.first,
-        .plane=0xd8000400,.original=BDW_EXISTING_PHYSICAL | 1};
+        .plane=0xd8000400,.original=physical | 1};
     bool missing_peer = is(f,"surface-missing-peer");
     bool missing_proxy = is(f,"surface-hold-missing-proxy");
     bool missing_peer_hold = is(f,"surface-hold-missing-peer");
@@ -520,12 +534,15 @@ static int surface_case(const char *mode, struct fixture *f)
     bool peer_fault = !pass && !strncmp(f->mode,"surface-peer-",13);
     bool return_fault = is(f,"surface-return-tail") || is(f,"surface-reopen-owner-lost") ||
                         is(f,"surface-hold-proxy-replaced-on-return") || is(f,"surface-hold-peer-replaced-on-return");
-    bool retain = return_fault || peer_fault || is(f,"surface-held-tail") || is(f,"surface-front-tail") ||
+    bool retain = return_fault || peer_fault || is(f,"surface-fence-drift") ||
+                  is(f,"surface-held-tail") || is(f,"surface-front-tail") ||
                   is(f,"surface-owner-lost") || is(f,"surface-no-l3") || is(f,"surface-held-clock") ||
                   is(f,"surface-replaced-loan") || is(f,"surface-hold-firmware-lost-during-l3") ||
                   is(f,"surface-hold-firmware-replaced") || is(f,"surface-hold-peer-lost-during-l3") ||
                   is(f,"surface-hold-peer-replaced");
-    assert(intel_bdw_boot_drain_run_surface(&trial,&binding,&f->range,first_framebuffer,&io) == pass);
+    bool completed = f->fenced ? intel_bdw_boot_drain_run_fenced(&trial,&binding,first_framebuffer,&io) :
+                                 intel_bdw_boot_drain_run_surface(&trial,&binding,&f->range,first_framebuffer,&io);
+    assert(completed == pass);
     assert(trial.state == (pass ? BDW_DRAIN_RETURNED : retain ? BDW_DRAIN_RETAINED :
                            missing_peer || missing_proxy || missing_peer_hold ? BDW_DRAIN_NEW : BDW_DRAIN_REFUSED));
     assert(f->requests == (unsigned)(pass || retain) && f->releases == (unsigned)(pass || return_fault));
@@ -541,8 +558,12 @@ static int surface_case(const char *mode, struct fixture *f)
     if (missing_peer || missing_peer_hold || is(f,"surface-hold-no-peer"))
         assert(!f->peer_checks && !f->surface_passes[0] && !trial.l3_selector_writes);
     assert(!f->stores && !f->invalidates && f->selector == original_selector);
-    assert(scanout_interval_held(&f->range,mmio,aperture,bytes,fence,reserved));
-    assert(scanout_interval_held(&trial.interval,mmio,aperture,bytes,fence,target) == retain);
+    assert(scanout_interval_held(&f->range,mmio,aperture,bytes,fence,reserved) == !f->fenced);
+    assert(scanout_interval_held(&trial.interval,mmio,aperture,bytes,fence,target) == (retain && !f->fenced));
+    if (f->fenced && retain) {
+        static struct bdw_boot_drain retry;
+        assert(!intel_bdw_boot_drain_run_fenced(&retry,&binding,first_framebuffer,&io) && !retry.object);
+    }
     assert(display_access_release(&token,true) == !retain);
     if (pass) {
         assert(trial.engine_acks == 31 && trial.l3_ack && trial.l3_policy_checks == 2);
@@ -556,6 +577,8 @@ static int surface_case(const char *mode, struct fixture *f)
 int test_bdw_boot_drain(const char *mode)
 {
     struct fixture f = {.mode=mode + strlen("boot-drain-"), .now=100,.selector=original_selector};
+    f.fenced = !strncmp(f.mode,"fenced-",7);
+    if (f.fenced) f.mode += 7;
     f.expire_before_store = is(&f,"inherited-store-clock-expired");
     f.expire_before_invalidate = is(&f,"inherited-invalidate-clock-expired");
     f.expire_before_request = is(&f,"request-clock-expired");

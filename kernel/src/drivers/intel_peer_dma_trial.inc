@@ -15,16 +15,13 @@
 #define PEER_ACTIVE_GSTS 0xc1000000u
 #define PEER_UPPER_FIRST (0xffa00000u / 4096u)
 #define PEER_UPPER_PTE (0x800000u + PEER_UPPER_FIRST * sizeof(uint64_t))
-#define PEER_TILED_BASE 0x01080000u
-#define PEER_TILED_FIRST (PEER_TILED_BASE / 4096u)
-#define PEER_FENCE_END 0x02200000u
 #define PEER_PCH_RCBA 0xfed1c000u
 #define PEER_PCH_PMBASE 0x1800u
 #define PEER_PCH_SAMPLE_US 10000u
 
-_Static_assert(PEER_TILED_BASE % (6144u * 8u) == 0 && PEER_TILED_BASE % 0x40000u == 0 &&
-    PEER_TILED_FIRST >= BDW_EDP_BACKING_PAGES &&
-    PEER_TILED_BASE + BDW_EDP_BACKING_PAGES * 4096u <= PEER_FENCE_END,
+_Static_assert(BDW_EDP_FENCED_BASE % (6144u * 8u) == 0 && BDW_EDP_FENCED_BASE % 0x40000u == 0 &&
+    BDW_EDP_FENCED_SLOT >= BDW_EDP_BACKING_PAGES &&
+    BDW_EDP_FENCED_BASE + BDW_EDP_BACKING_PAGES * 4096u <= BDW_EDP_FENCE_END,
     "The X-tiled alternate starts at a tile row and fits the inherited fence with its fetch tail");
 
 struct peer_cold_sample {
@@ -654,8 +651,8 @@ static bool peer_scanout_sweep(struct edp_adapter *a, uint64_t deadline)
     const bool fresh = peer_trial.fresh_range;
     if (fresh && peer_tiled_fence_preserved(a) && peer_scanout_held(a)) {
         peer_trial.tiled = (struct intel_bdw_ggtt_span){
-            .physical = (backing.pte[0] & ~4095ull) + PEER_TILED_BASE,
-            .first = PEER_TILED_FIRST, .pages = BDW_EDP_BACKING_PAGES,
+            .physical = (backing.pte[0] & ~4095ull) + BDW_EDP_FENCED_BASE,
+            .first = BDW_EDP_FENCED_SLOT, .pages = BDW_EDP_BACKING_PAGES,
         };
     }
     if (a->map_fault || a->backing.mapped) return false;

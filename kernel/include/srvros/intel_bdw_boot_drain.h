@@ -35,7 +35,9 @@ struct bdw_boot_drain_io {
                         const struct scanout_interval *, uint64_t framebuffer_bytes, bool permanent);
     /* Verify the original backing and its entire fetch tail are independently
      * pinned, and firmware and display proxies cannot touch the full candidate
-     * in this exact loan. This check is read-only and survives ticket return. */
+     * in this exact interval. This check is read-only and survives ticket return.
+     * For a fenced observation the interval has no registry serial or lender.
+     * Maintain exclusion of table and fence writers since the full alias walk. */
     bool (*surface_owned)(void *, const struct bdw_boot_page_binding *,
                            const struct scanout_interval *, uint64_t original_backing);
     /* Inherited alias and full-surface no-write trials: verify earlier posted peer
@@ -64,7 +66,7 @@ struct bdw_boot_drain {
     uint64_t firmware_generation, proxy_generation, peer_generation;
     uint64_t begin, last, requested_at, release_begin, ticket, framebuffer_bytes, original_backing;
     uint32_t engine_acks;
-    bool l3_ack, l3_selector_retained, permanent_alias, peer_completion_seen;
+    bool l3_ack, l3_selector_retained, permanent_alias, peer_completion_seen, fenced;
     unsigned state, polls, return_polls, l3_policy_checks, l3_selector_writes;
 };
 
@@ -93,6 +95,12 @@ bool intel_bdw_boot_drain_run_occupied(struct bdw_boot_drain *, const struct bdw
 bool intel_bdw_boot_drain_run_surface(struct bdw_boot_drain *, const struct bdw_boot_page_binding *,
                                      const struct scanout_interval *firmware_range, uint64_t original_backing,
                                      const struct bdw_boot_drain_io *);
+/* Observe the separate X-tiled Air buffer inside the protected boot fence.
+ * The interval reports exact bounds to the providers but is never a lease.
+ * The caller independently proves the absence of outside aliases and supplies
+ * real peer completion and all three continuous requester holds. */
+bool intel_bdw_boot_drain_run_fenced(struct bdw_boot_drain *, const struct bdw_boot_page_binding *,
+                                    uint64_t original_backing, const struct bdw_boot_drain_io *);
 
 struct bdw_boot_bind {
     struct bdw_boot_drain hold;
