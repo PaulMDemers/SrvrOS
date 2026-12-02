@@ -4,6 +4,15 @@
 __attribute__((used, section(".limine_requests")))
 volatile uint64_t limine_base_revision[] = LIMINE_BASE_REVISION(6);
 
+#ifdef SRVROS_AIR_KEEP_BOOT_IOMMU
+/* This request takes effect before the kernel can inspect its command line.
+ * Only a boot image with a prearranged DMA owner may opt in. */
+__attribute__((used, section(".limine_requests")))
+volatile struct limine_x86_64_keep_iommu_request air_keep_boot_iommu = {
+    .id = LIMINE_X86_64_KEEP_IOMMU_REQUEST_ID, .revision = 0
+};
+#endif
+
 __attribute__((used, section(".limine_requests")))
 volatile struct limine_bootloader_info_request bootloader_info_request = {
     .id = LIMINE_BOOTLOADER_INFO_REQUEST_ID,

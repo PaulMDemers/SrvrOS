@@ -1,0 +1,68 @@
+// Disposable Q35 predecessor of Limine. The host fixture programs VT-d while
+// this image is waiting. EFI and the kernel never access Intel GPU registers.
+const std = @import("std");
+const efi = std.os.uefi;
+
+fn debug(bytes: []const u8) void {
+    for (bytes) |value| asm volatile ("outb %[value], %[port]"
+        :
+        : [value] "{al}" (value),
+          [port] "{dx}" (@as(u16, 0xe9)),
+    );
+}
+
+fn loaderPath(volume: *const efi.protocol.DevicePath, storage: *[512]u8) !*const efi.protocol.DevicePath {
+    const child = std.unicode.utf8ToUtf16LeStringLiteral("\\EFI\\srvros\\0000000000000001\\loader\\BOOTX64.EFI");
+    const file_size = 4 + 2 * (child.len + 1);
+    const source: [*]const u8 = @ptrCast(volume);
+    var offset: usize = 0;
+    while (offset + 4 <= storage.len - file_size) {
+        const node = source + offset;
+        const size = std.mem.readInt(u16, node[2..4], .little);
+        if (size < 4 or offset + size > storage.len - file_size) break;
+        if (node[0] == 0x7f) {
+            if (node[1] != 0xff or size != 4) break;
+            @memcpy(storage[0..offset], source[0..offset]);
+            const file = storage[offset..][0..file_size];
+            file[0..2].* = .{ 4, 4 }; // Media, file path.
+            std.mem.writeInt(u16, file[2..4], file_size, .little);
+            @memcpy(file[4..][0 .. child.len * 2], std.mem.sliceAsBytes(child[0..child.len]));
+            file[file_size - 2 ..][0..2].* = .{ 0, 0 };
+            storage[offset + file_size ..][0..4].* = .{ 0x7f, 0xff, 4, 0 };
+            return @ptrCast(storage);
+        }
+        offset += size;
+    }
+    return error.BadDevicePath;
+}
+
+fn chainload() !efi.Status {
+    const bs = efi.system_table.boot_services orelse return error.NoBootServices;
+    const image = (try bs.openProtocol(efi.protocol.LoadedImage, efi.handle, .{ .get_protocol = .{} })) orelse return error.NoImage;
+    const device = image.device_handle orelse return error.NoDevice;
+    const volume = (try bs.openProtocol(efi.protocol.DevicePath, device, .{ .get_protocol = .{} })) orelse return error.NoDevicePath;
+    var storage: [512]u8 align(8) = undefined;
+    const path = try loaderPath(volume, &storage);
+    const child = try bs.loadImage(false, efi.handle, .{ .device_path = path });
+
+    // Root, context and data page. Limine must leave their backing reserved.
+    const max: [*]align(4096) efi.Page = @ptrFromInt(0x0ffff000);
+    const pages = try bs.allocatePages(.{ .max_address = max }, .acpi_memory_nvs, 3);
+    for (pages) |*page| @memset(page, 0);
+    var line: [80]u8 = undefined;
+    debug(try std.fmt.bufPrint(&line, "srvr-iommu-efi root={x}\n", .{@intFromPtr(pages.ptr)}));
+    const gate: *volatile const u8 = &pages[2][8];
+    while (gate.* == 0) asm volatile ("pause");
+    if (gate.* != 1) return error.BadGate;
+    const result = try bs.startImage(child);
+    return result.code;
+}
+
+pub fn main() efi.Status {
+    debug("srvr-iommu-efi entered\n");
+    return chainload() catch |err| {
+        debug(@errorName(err));
+        debug("\n");
+        return .aborted;
+    };
+}

@@ -7623,3 +7623,17 @@ build/intel-gt-flush/AIRBOOT.EFI: boot/air-handoff/main.zig kernel/include/srvro
 build/tests/air-efi-vector.efi: tools/fixtures/air-efi/vector.zig boot/air-handoff/main.zig kernel/include/srvros/air_gpu_boot.h $(ZIG)
 	@mkdir -p $(@D)
 	$(ZIG) build-exe -target x86_64-uefi -O ReleaseSmall --dep handoff -Mroot=$< -Ikernel/include -Mhandoff=boot/air-handoff/main.zig -femit-bin=$@
+
+AIR_LOADER_IOMMU_TEST := build/tests/air-loader-iommu
+$(AIR_LOADER_IOMMU_TEST)/preloader.efi: tools/fixtures/air-efi/iommu_loader.zig $(ZIG)
+	@mkdir -p $(@D)
+	$(ZIG) build-exe -target x86_64-uefi -O ReleaseSmall -Mroot=$< -femit-bin=$@
+$(AIR_LOADER_IOMMU_TEST)/keep.elf: AIR_IOMMU_TEST_FLAG := -DSRVROS_AIR_KEEP_BOOT_IOMMU
+$(AIR_LOADER_IOMMU_TEST)/keep.elf $(AIR_LOADER_IOMMU_TEST)/default.elf: tools/fixtures/air-efi/iommu_kernel.c kernel/src/limine_requests.c kernel/linker.ld $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(CC) $(filter-out -MMD -MP,$(CFLAGS)) $(AIR_IOMMU_TEST_FLAG) -c $< -o $@.o
+	$(CC) $(filter-out -MMD -MP,$(CFLAGS)) $(AIR_IOMMU_TEST_FLAG) -c kernel/src/limine_requests.c -o $@.requests.o
+	$(LD) $(LDFLAGS) $@.o $@.requests.o -o $@
+.PHONY: smoke-air-loader-iommu
+smoke-air-loader-iommu: $(AIR_LOADER_IOMMU_TEST)/preloader.efi $(AIR_LOADER_IOMMU_TEST)/keep.elf $(AIR_LOADER_IOMMU_TEST)/default.elf $(LIMINE_DIR)/BOOTX64.EFI
+	$(PYTHON) tools/air_loader_iommu_smoke.py --qemu $(QEMU) $(AIR_LOADER_IOMMU_TEST) $(LIMINE_DIR)/BOOTX64.EFI
