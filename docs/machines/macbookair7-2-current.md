@@ -16,9 +16,37 @@ the boot no-write drain, the protected scanout range and their host/Q35
 fixtures. Allow the exact 1,484-page fenced candidate to participate in
 the drain without importing a firmware loan or opening pixel or GGTT
 write authority. Keep Pipe A pinned. Carry the candidate, firmware,
-display-proxy and peer holds through the peer-destination receipt, the
-subsequent fresh engine/L3 completion and the verified return. Native
-qualification depends on live completion and requester providers.
+display-proxy and peer holds through the five fresh engine replies,
+peer-destination receipt, subsequent fresh L3 completion and verified
+return. Native qualification depends on live completion and requester
+providers.
+
+The no-write transaction samples both complete PTE vectors and all 32
+fences at admission, after the same-hold completion sequence and after
+reopening. It keeps the candidate outside the writable interval registry.
+After the hardware request, an uncertain completion or a changed fence
+or fetch-tail entry retains the display pin and prevents another fenced
+trial. The candidate's full-table alias audit and exclusion of table and
+fence writers are provider prerequisites for this transaction.
+
+On the stock Air boot path, GRUB starts the EFI helper before it chainloads
+Limine. The helper returns before `ExitBootServices`. EFI PCI reads can
+observe the present route, and the existing marker can observe a firmware
+blitter completion if firmware issues one. UEFI can still dispatch exit
+notifications later. There is no verified peer-destination or fresh
+five-engine/L3 receipt for this boundary. A native implementation needs a
+cooperating earlier owner that can preserve the active scanout and pass a
+live exclusion and completion receipt through the loader transition.
+[UEFI boot services and exit notifications](https://uefi.org/specs/UEFI/2.10/07_Services_Boot_Services.html)
+
+Source `f62f9849f` passed all 522 host and 301 Q35 transfer cases,
+including nine new fenced cases. The same-hold drain also passed the
+freestanding 2 KiB stack-frame check. The fixtures model completion
+providers. They exercise the abort and return paths with zero pixel or
+GGTT writes, including pending peer traffic, an early L3 edge and drift
+in an active fence or fetch-tail entry. The Air remains in Ubuntu at 1%
+with the one-shot clear. The last physical USB session remains
+`session-0006619c4a2d9f76-00`.
 
 The fenced second-buffer checkpoint starts at `2d272f16b`. Main
 `9e5071e63`, Air6,1 PR 567 and Pro11,2 PR 590 were reviewed. Scope is the
