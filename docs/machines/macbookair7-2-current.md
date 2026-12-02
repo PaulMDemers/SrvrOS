@@ -10,6 +10,17 @@ tear-free scanout is still pending.
 
 ## Current Air7,2 work on PR 301
 
+The fenced second-buffer checkpoint starts at `2d272f16b`. Main
+`9e5071e63`, Air6,1 PR 567 and Pro11,2 PR 590 were reviewed. Scope is the
+Broadwell read-only GGTT audit and its peer-DMA receipt on the Air branch.
+Audit the already mapped, tile-row-aligned interval at GPU offset
+`0x01080000` while keeping the original Pipe A framebuffer pinned. Check
+the entire candidate including the fetch tail and check all other GGTT
+entries for aliases. Keep the inherited fence protected. The later flip
+can use existing translations. Any first pixel write still depends on
+firmware and display-proxy exclusion, prior access retirement and fresh
+GPU completion for those pages.
+
 The boot framebuffer identity checkpoint starts at `2d65a987d` on main
 `fc8410da9`. Air6,1 `dfdfd2da4` and Pro11,2 `9cba70db8` were reviewed.
 Scope is the same-boot EFI helper, Broadwell import and Q35 transport.
