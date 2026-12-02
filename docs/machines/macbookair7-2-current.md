@@ -1271,6 +1271,37 @@ also pass. The probes make zero GGTT writes. The physical requester hold
 and peer-completion prerequisites remain open. Ubuntu stays at 1%, with
 the existing USB evidence and recovery release and no reboot armed.
 
+The interrupt-ordering review starts at `2c82dbee7` on main `9e5071e63`.
+It uses read-only PCI and DMAR evidence on this Air, with the inherited
+upper-range session as the SrvrOS reference. Air6,1 PR 567 and Pro11,2
+PR 590 remain separate. The include-all remapper at `0xfed91000`
+reports `CAP=0x00d2008c20660462` and `ECAP=0x0000000000f010da`.
+Interrupt remapping is available and active in xAPIC mode on Ubuntu.
+The distinct VT-d interrupt-posting and device-TLB capability bits are
+clear. The interrupt-posting mechanism in VT-d §5.2.4 is unavailable on
+this unit.
+
+The integrated xHCI has MSI and exposes no PCIe Device Control capability.
+The Thunderbolt NHI and AHCI SSD have Relaxed Ordering Enable set in this
+Ubuntu snapshot, and the Thunderbolt root port, camera and wireless
+endpoint have it clear. That observation establishes current configuration
+only. An ordinary interrupt would need a freshly identified terminal
+operation for every relevant source and documented ordering to the
+graphics destination for the earlier requests. The observed settings and
+the controller interfaces reviewed leave those receipts unverified.
+[Intel VT-d specification, §5.2.4](https://cdrdv2-public.intel.com/774206/vt-directed-io-spec%20.pdf)
+· [PCI Express Base Specification, §6.1.4](https://www.pedestrian.com.cn/_downloads/d2f2495e73c44b8c3a8dfd4c399f50f0/PCIE_V4.0.pdf#page=498)
+
+Broadwell's GT write-watermark timeout governs when the write pipe issues
+queued requests. The GPM L3 message at `0x8038` reports completion of the
+separate cache block and flush, and GPM can clear the bit when it samples
+it. The read-only Air trace still supplies no held, fresh L3
+acknowledgement. The same-hold checkpoint therefore remains blocked on a
+destination receipt and a live GPM requester hold or a firmware handoff
+that can establish both guarantees. No chipset or GPU control was written,
+and no new SrvrOS boot or USB session was created.
+[Broadwell register reference, `WR_WATERMARK` and `MSG_L3_LPFC`](https://cdrdv2-public.intel.com/690789/intel-gfx-prm-osrc-bdw-vol-02c-commandreference-registers.pdf)
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep
