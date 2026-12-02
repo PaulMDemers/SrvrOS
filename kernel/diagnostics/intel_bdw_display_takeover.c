@@ -1,12 +1,14 @@
 #include <srvros/intel_bdw_display_takeover.h>
 #include <srvros/intel_dma_observe.h>
 
+#define BDW_TAKEOVER_GGTT_BYTES (BDW_BOOT_GGTT_ENTRIES * sizeof(uint64_t))
+
 struct takeover_attempt {
     struct bdw_display_takeover *result;
     const struct bdw_display_takeover_io *io;
     struct display_access_token display;
-    bool probe;
-    uint32_t offset, index;
+    bool probe, gpu_only;
+    uint32_t offset, index, address_pages;
     uint64_t original, parent_serial, loan_serial, root, epoch;
     uint64_t framebuffer, framebuffer_bytes;
     const void *driver, *backing;
@@ -24,10 +26,11 @@ static bool reservation_held(const struct takeover_attempt *a)
     const struct scanout_interval *parent = &t->driver_range, *loan = &t->recovery_loan;
     const struct scanout_space_range slot = {a->index,1};
     return a->parent_serial && parent->serial == a->parent_serial && parent->driver == a->driver &&
+        parent->address_pages == a->address_pages &&
         !parent->lender && !parent->firmware &&
         scanout_interval_held(parent,b->mmio,b->aperture,b->aperture_bytes,b->fence_end,slot) &&
         (!a->loan_serial || (loan->serial == a->loan_serial && loan->lender == parent &&
-          loan->driver == a->driver && !loan->firmware &&
+          loan->driver == a->driver && loan->address_pages == a->address_pages && !loan->firmware &&
           scanout_interval_held(loan,b->mmio,b->aperture,b->aperture_bytes,b->fence_end,slot)));
 }
 
@@ -55,6 +58,8 @@ static bool probe_scope(struct takeover_attempt *a, const struct bdw_edp_source_
 {
     struct bdw_display_takeover *t = a->result;
     if (!range_owned(a,image) ||
+        (a->gpu_only && (a->io->ggtt_bytes(a->io->display.context,image,&t->reset) != BDW_TAKEOVER_GGTT_BYTES ||
+                        !range_owned(a,image))) ||
         !a->io->observe_scope(a->io->display.context,image,&t->reset,&t->seed_source,&t->recovery_loan,restored))
         return false;
     t->probe[restored].scoped = true;
@@ -93,6 +98,10 @@ static bool reserve_range(struct takeover_attempt *a, const struct bdw_edp_sourc
         b->display.owner != a->display.owner || b->display.epoch != a->display.epoch || b->surface ||
         (b->original && b->original != (image->backing_physical | 1)))
         return false;
+    const bool gpu_only = b->index >= b->aperture_bytes / 4096;
+    if (gpu_only && (!a->probe || b->index >= BDW_BOOT_GGTT_ENTRIES || !a->io->ggtt_bytes ||
+                     a->io->ggtt_bytes(d->context,image,&t->reset) != BDW_TAKEOVER_GGTT_BYTES ||
+                     !display_access_held(&a->display) || !d->held(d->context,image))) return false;
     if (!a->probe && (b->backing != grant.scratch || !intel_dma_ordinary_low_page(grant.scratch) ||
         !intel_dma_ordinary_low_page(grant.private_backing) || grant.private_backing == grant.scratch ||
         overlaps_backing(image,grant.scratch) || overlaps_backing(image,grant.private_backing) ||
@@ -105,10 +114,16 @@ static bool reserve_range(struct takeover_attempt *a, const struct bdw_edp_sourc
     struct scanout_transfer_manifest manifest = {.first=b->index,.pages=1,.original=&b->original,
         .aperture_bytes=b->aperture_bytes,.fence_end=b->fence_end};
     struct intel_bdw_ggtt_page page;
-    if ((!a->probe && !intel_bdw_ggtt_page_plan(&manifest,grant.scratch,&page)) ||
-        !scanout_interval_claim_driver(parent,b->driver,b->mmio,b->aperture,b->aperture_bytes,b->fence_end,slot)) return false;
+    if (!a->probe && !intel_bdw_ggtt_page_plan(&manifest,grant.scratch,&page)) return false;
+    bool claimed = gpu_only ?
+        scanout_interval_claim_driver_gpu_only(parent,b->driver,b->mmio,b->aperture,b->aperture_bytes,
+                                               b->fence_end,BDW_TAKEOVER_GGTT_BYTES,slot) :
+        scanout_interval_claim_driver(parent,b->driver,b->mmio,b->aperture,b->aperture_bytes,b->fence_end,slot);
+    if (!claimed) return false;
 
     a->parent_serial = parent->serial;
+    a->address_pages = parent->address_pages;
+    a->gpu_only = gpu_only;
     a->index = b->index;
     a->driver = b->driver;
     t->seed_source = (struct bdw_boot_page_source){.binding=*b,.driver_range=parent,.scratch=grant.scratch};
@@ -118,7 +133,7 @@ static bool reserve_range(struct takeover_attempt *a, const struct bdw_edp_sourc
         t->seed_source.inherited_backing = image->backing_physical;
         t->seed_source.inherited_bytes = image->mapped_bytes;
     }
-    /* The aperture-limited claim above bounds the Gen8 index in either path. */
+    /* The parent reservation bounds the Gen8 index in either path. */
     a->offset = a->probe ? 0x800000u + 8u * b->index : page.mmio_offset;
     a->original = b->original;
     a->loan_serial = t->recovery_loan.serial;

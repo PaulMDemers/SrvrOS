@@ -811,8 +811,11 @@ live provider checks while the panel is dark. After both CRC windows, the
 interrupt mask and the backlight recover, it checks the same loan, reset
 epoch and inherited framebuffer extent and rereads the original word under
 the same proof. Either a vacant entry or an exact first-framebuffer alias
-can be observed under this loan. The probe uses only the page clock and PTE
-reader, so it needs no replacement RAM or page-writing callbacks.
+can be observed under this loan. Above the CPU aperture, the probe requires
+a live 8 MiB GGTT and an index within its 1,048,576 entries. It rechecks the
+size on both sides of each PTE read while the same loan is held. The upper
+loan is read-only and returns after the panel's original CRC checks. The
+probe needs no replacement RAM or page-writing callbacks.
 A confirmed result returns the loan. A clean refusal before the first
 accepted scope allows the original panel to recover. Loss of identity or
 proof after acceptance, a changed PTE, or incomplete panel recovery keeps

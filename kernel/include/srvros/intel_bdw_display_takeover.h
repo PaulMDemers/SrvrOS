@@ -37,6 +37,9 @@ struct bdw_display_takeover_io {
      * The probe uses the binding only and needs no replacement frames. */
     bool (*range)(void *, const struct bdw_edp_source_image *, const struct bdw_flr_report *,
                   struct bdw_display_takeover_grant *);
+    /* Read the live GGTT size for an above-aperture probe while the same
+     * reset owner is active. Return bytes, or zero if it cannot be verified. */
+    uint64_t (*ggtt_bytes)(void *, const struct bdw_edp_source_image *, const struct bdw_flr_report *);
     /* Read-only check of live prior-access retirement and exclusive requester,
      * firmware and display-proxy scope for this exact reset and loan. The
      * original framebuffer and fetch tail stay pinned. Both entries require
@@ -76,8 +79,8 @@ bool intel_bdw_display_takeover(struct bdw_display_takeover *, const struct disp
                                 const struct bdw_edp_source_image *, const struct bdw_edp_baseline_report *);
 
 /* Exercise the same reset, range loan and panel recovery. Verify the exact
- * baseline PTE while dark and after reset-specific display recovery. This
- * entry needs only the page clock and read callback. A successful probe
+ * baseline PTE while dark and after reset-specific display recovery. An
+ * above-aperture probe also checks the live GGTT size. A successful probe
  * returns its range loan and display pin without publishing scratch. */
 bool intel_bdw_display_takeover_probe(struct bdw_display_takeover *, const struct display_access_token *,
                                       const struct bdw_display_takeover_io *,

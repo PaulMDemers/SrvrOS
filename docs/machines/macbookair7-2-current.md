@@ -1,6 +1,6 @@
 # MacBookAir7,2 current status
 
-Updated 2026-12-01 (America/New_York). Reference A1466 with partial desktop/device acceptance.
+Updated 2026-12-02 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
 
 The inherited-framebuffer desktop remains usable, with independent evidence for
@@ -1254,6 +1254,22 @@ Probe the already exercised `0xffa00000` Pipe A address with a live
 matching GGTT capacity and the original backing pinned. The native
 requester hold, peer destination receipt and reset proof still gate
 admission to this read-only loan.
+
+The Air's read-only Ubuntu configuration sample matched host bridge
+`8086:1604`, `GGC=0x02c1` and both saved graphics BARs. The closed
+upper-range boot receipt records an 8 MiB GGTT. The takeover probe now
+checks that live size before reserving the upper entry and brackets
+the dark and restored PTE reads with the same size and owner checks.
+It returns a matching inherited PTE without using a CPU aperture alias.
+An absent or undersized GGTT refuses before the first PTE read. A size
+change after panel recovery keeps the loan and framebuffer pinned.
+
+The previous probe refused `0xffa00000` in the fixture. All 57 takeover
+cases now pass on the host and in Q35, including six upper-range cases.
+The full 24,671-case host eDP suite and the freestanding 2 KiB frame check
+also pass. The probes make zero GGTT writes. The physical requester hold
+and peer-completion prerequisites remain open. Ubuntu stays at 1%, with
+the existing USB evidence and recovery release and no reboot armed.
 
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
