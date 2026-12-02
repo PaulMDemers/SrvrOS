@@ -1,4 +1,5 @@
 #include <srvros/intel_dma_observe.h>
+#include <srvros/air_gpu_boot.h>
 #include <srvros/intel_peer_dma_tables.h>
 
 #define PAGE_SIZE 4096u
@@ -159,8 +160,10 @@ static bool identity_leaves(struct table_builder *builder, uint64_t *table,
     return true;
 }
 
+enum identity_policy {IDENTITY_PLAIN, IDENTITY_DISPLAY_BARS, IDENTITY_AIR_BOOT};
+
 static size_t build_identity(const struct intel_peer_dma_layout *layout,
-                             uint64_t private_begin, uint64_t private_end, bool exclude_display_bars)
+                             uint64_t private_begin, uint64_t private_end, enum identity_policy policy)
 {
     if (!layout || !layout->arena || (uintptr_t)layout->arena % PAGE_SIZE ||
         !layout->arena_pages || layout->arena_pages > MAX_TABLE_PAGES ||
@@ -176,16 +179,16 @@ static size_t build_identity(const struct intel_peer_dma_layout *layout,
         overlap(private_begin, private_end, layout->scanout_begin, layout->scanout_end) ||
         overlap(layout->arena_physical, arena_end, INTERRUPT_BEGIN, INTERRUPT_END) ||
         overlap(private_begin, private_end, INTERRUPT_BEGIN, INTERRUPT_END) ||
-        (exclude_display_bars &&
+        (policy != IDENTITY_PLAIN &&
          (overlap(layout->arena_physical, arena_end, BAR0_BEGIN, BAR0_END) ||
           overlap(private_begin, private_end, BAR0_BEGIN, BAR0_END) ||
           overlap(layout->scanout_begin, layout->scanout_end, BAR2_BEGIN, BAR0_END)))) return 0;
 
     const struct physical_range holes[] = {
         {layout->arena_physical, arena_end}, {private_begin, private_end}, {INTERRUPT_BEGIN, INTERRUPT_END},
-        {BAR2_BEGIN, BAR0_END},
+        {BAR2_BEGIN, BAR0_END}, {INTEL_DMA_RMRR_BEGIN, INTEL_DMA_RMRR_END},
     };
-    const size_t hole_count = sizeof holes / sizeof holes[0] - !exclude_display_bars;
+    const size_t hole_count = 3 + (size_t)policy;
     struct table_builder builder = {.layout = layout};
     uint64_t root_phys, context_phys, bus_zero_phys, pml4_phys;
     uint64_t *root = new_page(&builder, &root_phys);
@@ -217,11 +220,20 @@ fail:
 size_t intel_peer_dma_build_identity(const struct intel_peer_dma_layout *layout,
                                      uint64_t private_begin, uint64_t private_end)
 {
-    return build_identity(layout, private_begin, private_end, false);
+    return build_identity(layout, private_begin, private_end, IDENTITY_PLAIN);
 }
 
 size_t intel_peer_dma_build_display_identity(const struct intel_peer_dma_layout *layout,
                                              uint64_t private_begin, uint64_t private_end)
 {
-    return build_identity(layout, private_begin, private_end, true);
+    return build_identity(layout, private_begin, private_end, IDENTITY_DISPLAY_BARS);
+}
+
+size_t intel_peer_dma_build_air_boot_identity(const struct intel_peer_dma_layout *layout,
+                                              uint64_t private_begin, uint64_t private_end)
+{
+    if (!layout || layout->scanout_begin != 0x8c001000ull ||
+        layout->scanout_end != layout->scanout_begin + AIR_BOOT_SCANOUT_PAGES * PAGE_SIZE)
+        return 0;
+    return build_identity(layout, private_begin, private_end, IDENTITY_AIR_BOOT);
 }

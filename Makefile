@@ -4788,7 +4788,7 @@ build/tests/intel-dma$(HOST_EXE): tools/test_intel_dma_observe.c kernel/src/driv
 test-core: test-intel-peer-dma-tables test-intel-peer-dma-control test-intel-peer-pci-hold
 test-intel-peer-dma-tables: build/tests/intel-peer-dma-tables$(HOST_EXE)
 	$<
-build/tests/intel-peer-dma-tables$(HOST_EXE): tools/test_intel_peer_dma_tables.c kernel/diagnostics/intel_peer_dma_tables.c kernel/include/srvros/intel_peer_dma_tables.h kernel/include/srvros/intel_dma_observe.h
+build/tests/intel-peer-dma-tables$(HOST_EXE): tools/test_intel_peer_dma_tables.c kernel/diagnostics/intel_peer_dma_tables.c kernel/include/srvros/intel_peer_dma_tables.h kernel/include/srvros/intel_dma_observe.h kernel/include/srvros/air_gpu_boot.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -I kernel/include $(filter %.c,$^) -o $@
 test-intel-peer-dma-control: build/tests/intel-peer-dma-control$(HOST_EXE)
@@ -7615,25 +7615,33 @@ smoke-intel-bdw-blitter: $(SCANOUT_GUEST_DIR)/blitter $(KERNEL) $(USER_INIT) $(L
 $(LIMINE_DIR)/BOOTX64.EFI: | $(LIMINE_DIR)/.ready
 	@test -f $@
 
-build/intel-gt-flush/AIRBOOT.EFI: boot/air-handoff/main.zig kernel/include/srvros/air_gpu_boot.h $(ZIG)
+AIR_EFI_PEER_SOURCES := boot/air-handoff/peer_root.zig kernel/include/srvros/air_efi_peer.h
+build/intel-gt-flush/AIRBOOT.EFI: boot/air-handoff/main.zig $(AIR_EFI_PEER_SOURCES) kernel/include/srvros/air_gpu_boot.h $(ZIG)
 	@mkdir -p $(@D)
 	$(ZIG) build-exe -target x86_64-uefi -O ReleaseSmall -Ikernel/include -Mroot=$< -femit-bin=$@
 
 # Q35-only transport fixture. Never packaged in a native release.
-build/tests/air-efi-vector.efi: tools/fixtures/air-efi/vector.zig boot/air-handoff/main.zig kernel/include/srvros/air_gpu_boot.h $(ZIG)
+build/tests/air-efi-vector.efi: tools/fixtures/air-efi/vector.zig boot/air-handoff/main.zig $(AIR_EFI_PEER_SOURCES) kernel/include/srvros/air_gpu_boot.h $(ZIG)
 	@mkdir -p $(@D)
 	$(ZIG) build-exe -target x86_64-uefi -O ReleaseSmall --dep handoff -Mroot=$< -Ikernel/include -Mhandoff=boot/air-handoff/main.zig -femit-bin=$@
 
 AIR_LOADER_IOMMU_TEST := build/tests/air-loader-iommu
-$(AIR_LOADER_IOMMU_TEST)/preloader.efi: tools/fixtures/air-efi/iommu_loader.zig $(ZIG)
+AIR_EFI_PEER_TABLES := build/tests/air-peer-tables.obj
+$(AIR_EFI_PEER_TABLES): kernel/diagnostics/intel_peer_dma_tables.c kernel/include/srvros/intel_peer_dma_tables.h kernel/include/srvros/intel_dma_observe.h kernel/include/srvros/air_gpu_boot.h $(ZIG)
 	@mkdir -p $(@D)
-	$(ZIG) build-exe -target x86_64-uefi -O ReleaseSmall -Mroot=$< -femit-bin=$@
+	$(CC) -target x86_64-windows-gnu -ffreestanding -fno-stack-protector -O2 -Werror -I kernel/include -c $< -o $@
+$(AIR_LOADER_IOMMU_TEST)/preloader.efi: tools/fixtures/air-efi/iommu_loader.zig $(AIR_EFI_PEER_SOURCES) $(AIR_EFI_PEER_TABLES) $(ZIG)
+	@mkdir -p $(@D)
+	$(ZIG) build-exe -target x86_64-uefi -O ReleaseSmall $(AIR_EFI_PEER_TABLES) --dep peer_root -Mroot=$< -I kernel/include -Mpeer_root=boot/air-handoff/peer_root.zig -femit-bin=$@
+build/intel-air-peer-preflight/AIRPEER.EFI: boot/air-handoff/peer_preflight.zig boot/air-handoff/main.zig $(AIR_EFI_PEER_SOURCES) $(AIR_EFI_PEER_TABLES) $(ZIG)
+	@mkdir -p $(@D)
+	$(ZIG) build-exe -target x86_64-uefi -O ReleaseSmall $(AIR_EFI_PEER_TABLES) -I kernel/include -Mroot=$< -femit-bin=$@
 $(AIR_LOADER_IOMMU_TEST)/keep.elf: AIR_IOMMU_TEST_FLAG := -DSRVROS_AIR_KEEP_BOOT_IOMMU
-$(AIR_LOADER_IOMMU_TEST)/keep.elf $(AIR_LOADER_IOMMU_TEST)/default.elf: tools/fixtures/air-efi/iommu_kernel.c kernel/src/limine_requests.c kernel/linker.ld $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
+$(AIR_LOADER_IOMMU_TEST)/keep.elf $(AIR_LOADER_IOMMU_TEST)/default.elf: tools/fixtures/air-efi/iommu_kernel.c kernel/include/srvros/air_efi_peer.h kernel/src/limine_requests.c kernel/linker.ld $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(CC) $(filter-out -MMD -MP,$(CFLAGS)) $(AIR_IOMMU_TEST_FLAG) -c $< -o $@.o
 	$(CC) $(filter-out -MMD -MP,$(CFLAGS)) $(AIR_IOMMU_TEST_FLAG) -c kernel/src/limine_requests.c -o $@.requests.o
 	$(LD) $(LDFLAGS) $@.o $@.requests.o -o $@
 .PHONY: smoke-air-loader-iommu
-smoke-air-loader-iommu: $(AIR_LOADER_IOMMU_TEST)/preloader.efi $(AIR_LOADER_IOMMU_TEST)/keep.elf $(AIR_LOADER_IOMMU_TEST)/default.elf $(LIMINE_DIR)/BOOTX64.EFI
-	$(PYTHON) tools/air_loader_iommu_smoke.py --qemu $(QEMU) $(AIR_LOADER_IOMMU_TEST) $(LIMINE_DIR)/BOOTX64.EFI
+smoke-air-loader-iommu: $(AIR_LOADER_IOMMU_TEST)/preloader.efi $(AIR_LOADER_IOMMU_TEST)/keep.elf $(AIR_LOADER_IOMMU_TEST)/default.elf $(LIMINE_DIR)/BOOTX64.EFI build/intel-air-peer-preflight/AIRPEER.EFI
+	$(PYTHON) tools/air_loader_iommu_smoke.py --qemu $(QEMU) $(AIR_LOADER_IOMMU_TEST) $(LIMINE_DIR)/BOOTX64.EFI build/intel-air-peer-preflight/AIRPEER.EFI

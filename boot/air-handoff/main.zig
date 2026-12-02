@@ -721,6 +721,60 @@ pub fn run(comptime captureRecord: anytype) Status {
     mark(trace, .entered, 0);
     return publish(bs, trace, captureRecord);
 }
+
+const PeerDisplay = struct {
+    branch: u64,
+    gop: Handle,
+    child: Handle,
+    routes: u64,
+};
+
+fn peerCapture(bs: *Services, r: *Record) !PeerDisplay {
+    var clients: ?Eg2Clients = null;
+    try capture(bs, r, &clients);
+    const selected = clients orelse return error.MissingDisplayBranch;
+    if (r.state != wire.AIR_BOOT_CAPTURED or r.step != 6 or selected.branch == 0 or r.mmio != 0xc0000000 or
+        r.aperture != 0xb0000000 or r.driver_opens != 1 or r.firmware_files != 1 or
+        !std.mem.eql(u8, &r.driver_file_ids[0], std.mem.asBytes(&broadwell_eg2))) return error.ForeignDisplay;
+    return .{
+        .branch = selected.branch,
+        .gop = selected.selected_gop orelse return error.MissingDisplayBranch,
+        .child = selected.selected_child orelse return error.MissingDisplayBranch,
+        .routes = std.hash.Fnv1a_64.hash(selected.paths orelse return error.MissingDisplayBranch),
+    };
+}
+
+fn preparePeerRoot(bs: *Services) !void {
+    const peer = @import("peer_root.zig");
+    var before = std.mem.zeroes(Record);
+    const branch = try peerCapture(bs, &before);
+    try peer.verifyTopology(bs);
+    const previous = try peer.inspectPeer(bs);
+    const root = try peer.prepare(bs, before.scanout.first_pte & ~@as(u64, 4095));
+    errdefer bs.freePages(root.pages) catch {};
+    var after = std.mem.zeroes(Record);
+    if (!std.meta.eql(branch, try peerCapture(bs, &after)) or !std.meta.eql(before.scanout, after.scanout) or
+        !std.meta.eql(before.layout, after.layout) or !std.mem.eql(u64, &before.entries, &after.entries) or
+        before.plane != after.plane or before.surface != after.surface or before.framebuffer != after.framebuffer or
+        before.framebuffer_bytes != after.framebuffer_bytes)
+        return error.ChangedDisplay;
+    try peer.verifyTopology(bs);
+    const root_start = @intFromPtr(root.pages.ptr);
+    const root_end = root_start + root.pages.len * @sizeOf(efi.Page);
+    if (!std.meta.eql(previous, try peer.inspectPeer(bs)) or
+        (previous.root >= root_start and previous.root < root_end))
+        return error.ChangedPeerOwner;
+    try root.publish(bs, previous);
+}
+
+pub fn runPeerPreflight() Status {
+    const bs = efi.system_table.boot_services orelse return .unsupported;
+    // The temporary owner supplies only an unpublished root. EFI and this
+    // record cannot grant device completion or permission to change scanout.
+    preparePeerRoot(bs) catch return .unsupported;
+    return .success;
+}
+
 pub fn main() Status {
     return run(capture);
 }

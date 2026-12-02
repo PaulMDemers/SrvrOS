@@ -1,0 +1,214 @@
+const std = @import("std");
+const efi = std.os.uefi;
+const c = @cImport({
+    @cInclude("srvros/air_efi_peer.h");
+    @cInclude("srvros/air_gpu_boot.h");
+    @cInclude("srvros/intel_dma_observe.h");
+    @cInclude("srvros/intel_peer_dma_tables.h");
+});
+
+pub const arena_pages = c.AIR_EFI_PEER_TABLE_PAGES;
+const page_bytes = 4096;
+pub const scratch_offset = 128;
+const Services = efi.tables.BootServices;
+const Descriptor = efi.tables.MemoryDescriptor;
+const config_guid: efi.Guid align(8) = .{
+    .time_low = @truncate(c.AIR_EFI_PEER_GUID_LOW),
+    .time_mid = @truncate(c.AIR_EFI_PEER_GUID_LOW >> 32),
+    .time_high_and_version = @truncate(c.AIR_EFI_PEER_GUID_LOW >> 48),
+    .clock_seq_high_and_reserved = @truncate(c.AIR_EFI_PEER_GUID_HIGH),
+    .clock_seq_low = @truncate(c.AIR_EFI_PEER_GUID_HIGH >> 8),
+    .node = std.mem.toBytes(c.AIR_EFI_PEER_GUID_HIGH)[2..8].*,
+};
+const Receipt = c.struct_air_efi_peer_prepared;
+const PeerState = c.struct_air_efi_peer_incumbent;
+const RootBridge = extern struct {
+    parent: efi.Handle,
+    poll: [2]usize,
+    mem_read: *const fn (*RootBridge, u32, u64, usize, *u32) callconv(efi.cc) efi.Status,
+    mem_write: usize,
+    io_and_pci: [4]usize,
+    dma: [5]usize,
+    attributes_and_configuration: [3]usize,
+    segment: u32,
+
+    pub const guid: efi.Guid align(8) = .{
+        .time_low = 0x2f707ebb,
+        .time_mid = 0x4a1a,
+        .time_high_and_version = 0x11d4,
+        .clock_seq_high_and_reserved = 0x9a,
+        .clock_seq_low = 0x38,
+        .node = .{ 0x00, 0x90, 0x27, 0x3f, 0xc1, 0x4d },
+    };
+
+    fn word(self: *RootBridge, offset: u64) !u32 {
+        var value: u32 = undefined;
+        if (self.mem_read(self, 2, c.INTEL_DMA_AIR_PEER_UNIT + offset, 1, &value) != .success or value == 0xffffffff)
+            return error.PeerMmioRead;
+        return value;
+    }
+
+    fn pair(self: *RootBridge, offset: u64) !u64 {
+        const high = try self.word(offset + 4);
+        const low = try self.word(offset);
+        if (high != try self.word(offset + 4)) return error.PeerMmioChanged;
+        return (@as(u64, high) << 32) | low;
+    }
+};
+pub const Prepared = struct {
+    pages: []align(page_bytes) efi.Page,
+
+    pub fn publish(self: Prepared, bs: *Services, state: ?PeerState) !void {
+        const st = efi.system_table;
+        if (st.number_of_table_entries > 1024) return error.BadConfigDirectory;
+        for (st.configuration_table[0..st.number_of_table_entries]) |entry|
+            if (config_guid.eql(entry.vendor_guid)) return error.DuplicatePeerRoot;
+        if (state) |previous| {
+            const receipt: *Receipt = @ptrCast(&self.pages[arena_pages]);
+            receipt.previous = previous;
+        }
+        try bs.installConfigurationTable(&config_guid, &self.pages[arena_pages]);
+    }
+};
+
+fn checksum(bytes: []const u8) bool {
+    var sum: u8 = 0;
+    for (bytes) |byte| sum +%= byte;
+    return sum == 0;
+}
+
+fn acpiSpan(map: efi.tables.MemoryMapSlice, address: u64, bytes: usize) ![]const u8 {
+    if (address < page_bytes or address >= 1 << 32 or bytes > (1 << 32) - address) return error.BadAcpiAddress;
+    var found = false;
+    var regions = map.iterator();
+    while (regions.next()) |region| {
+        const start = region.physical_start;
+        if (region.number_of_pages > (std.math.maxInt(u64) - start) / page_bytes) return error.BadMemoryMap;
+        const end = start + region.number_of_pages * page_bytes;
+        if (address >= end or address + bytes <= start) continue;
+        if (found or address < start or address + bytes > end or
+            (region.type != .acpi_reclaim_memory and region.type != .acpi_memory_nvs)) return error.BadAcpiAddress;
+        found = true;
+    }
+    if (!found) return error.BadAcpiAddress;
+    const pointer: [*]const u8 = @ptrFromInt(address);
+    return pointer[0..bytes];
+}
+
+pub fn verifyTopology(bs: *Services) !void {
+    const st = efi.system_table;
+    if (st.number_of_table_entries > 1024) return error.BadConfigDirectory;
+    var rsdp_address: u64 = 0;
+    for (st.configuration_table[0..st.number_of_table_entries]) |entry| {
+        if (!efi.tables.ConfigurationTable.acpi_20_table_guid.eql(entry.vendor_guid)) continue;
+        if (rsdp_address != 0) return error.DuplicateAcpi;
+        rsdp_address = @intFromPtr(entry.vendor_table);
+    }
+    const info = try bs.getMemoryMapInfo();
+    if (info.len > 4096 or info.descriptor_size < @sizeOf(Descriptor) or info.descriptor_size > 256 or
+        info.descriptor_size % @alignOf(Descriptor) != 0) return error.BadMemoryMap;
+    const scratch = try bs.allocatePool(.loader_data, (info.len + 8) * info.descriptor_size);
+    defer bs.freePool(scratch.ptr) catch {};
+    const map = try bs.getMemoryMap(scratch);
+    if (map.info.descriptor_size != info.descriptor_size) return error.BadMemoryMap;
+    const rsdp = try acpiSpan(map, rsdp_address, 36);
+    if (!std.mem.eql(u8, rsdp[0..8], "RSD PTR ") or rsdp[15] < 2 or
+        std.mem.readInt(u32, rsdp[20..24], .little) != 36 or !checksum(rsdp[0..20]) or !checksum(rsdp))
+        return error.BadRsdp;
+    const xsdt_address = std.mem.readInt(u64, rsdp[24..32], .little);
+    const header = try acpiSpan(map, xsdt_address, 36);
+    const length = std.mem.readInt(u32, header[4..8], .little);
+    if (!std.mem.eql(u8, header[0..4], "XSDT") or length < 36 or length > 4096 or (length - 36) % 8 != 0)
+        return error.BadXsdt;
+    const xsdt = try acpiSpan(map, xsdt_address, length);
+    if (!checksum(xsdt)) return error.BadXsdt;
+    var matched = false;
+    var offset: usize = 36;
+    while (offset < xsdt.len) : (offset += 8) {
+        const address = std.mem.readInt(u64, xsdt[offset..][0..8], .little);
+        const name = try acpiSpan(map, address, 8);
+        if (!std.mem.eql(u8, name[0..4], "DMAR")) continue;
+        if (matched or std.mem.readInt(u32, name[4..8], .little) != c.INTEL_DMA_TABLE_BYTES) return error.ForeignDmar;
+        const dmar = try acpiSpan(map, address, c.INTEL_DMA_TABLE_BYTES);
+        var hash: u64 = 14695981039346656037;
+        for (dmar) |byte| hash = (hash ^ byte) *% 1099511628211;
+        if (hash != c.INTEL_DMA_DMAR_HASH or !checksum(dmar)) return error.ForeignDmar;
+        matched = true;
+    }
+    if (!matched) return error.MissingDmar;
+}
+
+pub fn inspectPeer(bs: *Services) !PeerState {
+    const handles = (try bs.locateHandleBuffer(.{ .by_protocol = &RootBridge.guid })) orelse return error.NoRootBridge;
+    defer bs.freePool(@ptrCast(handles.ptr)) catch {};
+    var bridge: ?*RootBridge = null;
+    for (handles) |handle| {
+        const candidate = (try bs.openProtocol(RootBridge, handle, .{ .get_protocol = .{} })) orelse continue;
+        if (candidate.segment != 0) continue;
+        if (bridge != null) return error.DuplicateRootBridge;
+        bridge = candidate;
+    }
+    const pci = bridge orelse return error.NoRootBridge;
+    // This preflight is for the same disabled legacy root policy used by
+    // the kernel owner. An already active or changed owner is left in place.
+    const disabled = 0x41000000;
+    if (try pci.word(0x1c) != disabled or try pci.word(0) != 0x10 or
+        try pci.pair(8) != 0x00d2008c20660462 or try pci.pair(16) != 0x00f010da or
+        try pci.word(0x34) != 0 or try pci.word(0x64) != 0)
+        return error.ForeignPeerState;
+    const root = try pci.pair(0x20);
+    const irta = try pci.pair(0xb8);
+    if (!c.intel_dma_ordinary_low_page(root) or try pci.word(0x1c) != disabled)
+        return error.ForeignPeerState;
+    return .{ .unit = c.INTEL_DMA_AIR_PEER_UNIT, .root = root, .irta = irta };
+}
+
+fn tableDigest(bytes: usize, words: [*]const volatile u64) u64 {
+    var digest: u64 = 14695981039346656037;
+    for (0..bytes / 8) |index| digest = (digest ^ words[index]) *% 1099511628211;
+    return digest;
+}
+
+pub fn prepare(bs: *Services, original_backing: u64) !Prepared {
+    if (original_backing != 0x8c001000) return error.ForeignScanout;
+    const features = asm volatile ("cpuid"
+        : [features] "={edx}" (-> u32),
+        : [leaf] "{eax}" (@as(u32, 1)),
+        : .{ .eax = true, .ebx = true, .ecx = true });
+    const cache = asm volatile ("cpuid"
+        : [cache] "={ebx}" (-> u32),
+        : [leaf] "{eax}" (@as(u32, 1)),
+        : .{ .eax = true, .ecx = true, .edx = true });
+    if (features & (1 << 19) == 0 or (cache >> 8) & 0xff != 8) return error.MissingCacheFlush;
+    const max: [*]align(page_bytes) efi.Page = @ptrFromInt(c.AIR_EFI_PEER_TABLE_LIMIT - page_bytes);
+    const pages = try bs.allocatePages(.{ .max_address = max }, .acpi_memory_nvs, arena_pages + 1);
+    errdefer bs.freePages(pages) catch {};
+    const root = @intFromPtr(pages.ptr);
+    for (pages) |*page| @memset(page, 0);
+    const layout = c.struct_intel_peer_dma_layout{
+        .arena = @ptrCast(pages.ptr),
+        .arena_physical = root,
+        .arena_pages = arena_pages,
+        .scanout_begin = original_backing,
+        .scanout_end = original_backing + c.AIR_BOOT_SCANOUT_PAGES * page_bytes,
+    };
+    const reserved = root + arena_pages * page_bytes;
+    const used = c.intel_peer_dma_build_air_boot_identity(&layout, reserved, reserved + page_bytes);
+    if (used == 0 or used > arena_pages) return error.BadPeerRoot;
+    const words: [*]const volatile u64 = @ptrCast(pages.ptr);
+    const bytes = arena_pages * page_bytes;
+    const digest = tableDigest(bytes, words);
+    asm volatile ("mfence" ::: .{ .memory = true });
+    var offset: usize = 0;
+    while (offset < bytes) : (offset += 64) {
+        asm volatile ("clflush (%[line])"
+            :
+            : [line] "r" (root + offset),
+            : .{ .memory = true });
+    }
+    asm volatile ("mfence" ::: .{ .memory = true });
+    if (digest == 0 or tableDigest(bytes, words) != digest) return error.ChangedPeerRoot;
+    const receipt: *Receipt = @ptrCast(&pages[arena_pages]);
+    receipt.* = .{ .tag = c.AIR_EFI_PEER_PREPARED_TAG[0..8].*, .root = root, .digest = digest, .original_backing = original_backing, .used = @intCast(used), .reserved = arena_pages + 1, .previous = std.mem.zeroes(PeerState) };
+    return .{ .pages = pages };
+}

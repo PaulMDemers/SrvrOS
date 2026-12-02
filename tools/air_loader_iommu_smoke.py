@@ -6,6 +6,7 @@ import json
 import re
 import shutil
 import socket
+import struct
 import subprocess
 import tempfile
 from pathlib import Path
@@ -19,18 +20,23 @@ RELEASE = '0000000000000001'
 EDU_SLOT = 0x14
 ENABLE = 1 << 31
 SET_ROOT = 1 << 30
+ARENA_PAGES = 16
+SCRATCH_OFFSET = 128
+GRAPHICS_BACKING = (0x8c001000, 0x8d081000, 0x8d64c000)
+AFTER_GRAPHICS = 0x90000000
 
 
-def fixture_disk(directory, binaries, loader, mode):
+def fixture_disk(directory, binaries, loader, preflight, mode):
     payload = directory / 'payload'
     (payload / 'loader').mkdir(parents=True)
     shutil.copyfile(loader, payload / 'loader/BOOTX64.EFI')
+    shutil.copyfile(preflight, payload / 'loader/AIRPEER.EFI')
     shutil.copyfile(binaries / f'{mode}.elf', payload / 'srvros.elf')
     (payload / 'limine.conf').write_text(
-        f'timeout: 0\n/VT-d handoff fixture\n    protocol: limine\n'
+        f'timeout: 0\nserial: yes\nverbose: yes\n/VT-d handoff fixture\n    protocol: limine\n'
         f'    path: boot():/EFI/srvros/{RELEASE}/srvros.elf\n')
     shutil.copyfile(payload / 'limine.conf', payload / 'loader/limine.conf')
-    files = ('loader/BOOTX64.EFI', 'loader/limine.conf', 'limine.conf', 'srvros.elf')
+    files = ('loader/BOOTX64.EFI', 'loader/AIRPEER.EFI', 'loader/limine.conf', 'limine.conf', 'srvros.elf')
     (payload / 'manifest.json').write_text(json.dumps({'sha256': dict.fromkeys(files)}))
     disk = directory / 'esp.img'
     make_disk(disk, binaries / 'preloader.efi', payload, RELEASE)
@@ -39,21 +45,30 @@ def fixture_disk(directory, binaries, loader, mode):
 
 def enable_root(qtest, root):
     assert not qtest.command('readl', VTD + 0x1c) & ENABLE
-    assert qtest.command('readq', VTD + 0x10) & (1 << 6), 'Q35 lacks pass-through context support'
-    # Keep the EFI SATA boot path available. Block the test endpoint by
-    # leaving its context absent. The EFI fixture allocated and zeroed both
-    # table pages as NVS before giving QTest their physical address.
-    context = root + PAGE
-    qtest.command('writeq', root, context | 1)
-    for devfn in range(256):
-        if devfn != EDU_SLOT * 8:
-            qtest.command('writeq', context + 16 * devfn, 9)  # Present, TT pass-through.
-            qtest.command('writeq', context + 16 * devfn + 8, 2)  # 48-bit address width.
+    # The EFI image built the actual identity tables. QTest supplies only
+    # the emulated activation and independently checks the published bytes.
     qtest.command('writeq', VTD + 0x20, root)
     qtest.command('writel', VTD + 0x18, SET_ROOT)
     assert qtest.command('readl', VTD + 0x1c) & SET_ROOT
     qtest.command('writel', VTD + 0x18, ENABLE)
     assert qtest.command('readl', VTD + 0x1c) & ENABLE
+
+
+def verify_root(qtest, root):
+    receipt = root + ARENA_PAGES * PAGE
+    assert qtest.command('readq', receipt) == int.from_bytes(b'AIRPRP01', 'little')
+    assert qtest.command('readq', receipt + 8) == root
+    assert qtest.command('readq', receipt + 24) == GRAPHICS_BACKING[0]
+    assert 0 < qtest.command('readl', receipt + 32) <= ARENA_PAGES
+    assert qtest.command('readl', receipt + 36) == ARENA_PAGES + 1
+    assert all(qtest.command('readq', receipt + offset) == 0 for offset in (40, 48, 56))
+    digest = 14695981039346656037
+    for offset in range(0, ARENA_PAGES * PAGE, PAGE):
+        data = qtest.command('read', root + offset, PAGE).to_bytes(PAGE, 'big')
+        for (word,) in struct.iter_unpack('<Q', data):
+            digest = ((digest ^ word) * 1099511628211) & ((1 << 64) - 1)
+    assert qtest.command('readq', receipt + 16) == digest
+    return digest
 
 
 def check_dma(qtest, edu, data, blocked):
@@ -66,14 +81,16 @@ def check_dma(qtest, edu, data, blocked):
 
 def boot(directory, args, mode):
     directory.mkdir()
-    disk = fixture_disk(directory, args.binaries, args.loader, mode)
+    disk = fixture_disk(directory, args.binaries, args.loader, args.preflight, mode)
     debug, trace, channel = (directory / name for name in ('debug', 'trace', 'qtest.sock'))
     events = directory / 'events'
     events.write_text('vtd_reg_write_gcmd\nvtd_reg_dmar_root\n')
-    command = [args.qemu, '-machine', 'q35', '-m', '512',
+    # Q35 moves RAM above 4 GiB once it reaches the 2.75 GiB split.
+    # Keep the Air backing addresses in emulated low RAM.
+    command = [args.qemu, '-machine', 'q35', '-m', '2560M',
                '-drive', f'if=pflash,format=raw,readonly=on,file={args.ovmf}',
                '-display', 'none', '-serial', f'file:{directory / "serial"}', '-monitor', 'none', '-nic', 'none', '-no-reboot',
-               '-device', 'intel-iommu,intremap=off,pt=on', '-device', f'edu,addr={EDU_SLOT:#x}',
+               '-device', 'intel-iommu,intremap=off', '-device', f'edu,addr={EDU_SLOT:#x},dma_mask=0xffffffff',
                '-drive', f'format=raw,file={disk}',
                '-debugcon', f'file:{debug}', '-qtest', f'unix:{channel},server=on,wait=off', '-qtest-log', '/dev/null',
                '-trace', f'events={events},file={trace}']
@@ -82,25 +99,34 @@ def boot(directory, args, mode):
         with subprocess.Popen(command, stdout=log, stderr=log) as process:
             try:
                 output = wait_for_output(debug, lambda s: 'srvr-iommu-efi root=' in s and s.endswith('\n'), process, 35)
+                assert 'srvr-iommu-efi native refused foreign hardware\n' in output
                 match = re.search(r'^srvr-iommu-efi root=([0-9a-f]+)$', output, re.MULTILINE)
                 assert match, output
                 root = int(match[1], 16)
-                assert root % PAGE == 0 and 0x100000 <= root <= 0x10000000 - 3 * PAGE
+                assert root % PAGE == 0 and 0x100000 <= root <= 0x10000000 - (ARENA_PAGES + 1) * PAGE
                 wait_for(lambda: connect(sock, channel), 'QTest could not connect')
                 sock.settimeout(5)
-                data = root + 2 * PAGE
+                data = root + ARENA_PAGES * PAGE + SCRATCH_OFFSET
                 with sock.makefile('rwb', buffering=0) as stream:
                     qtest = Qtest(stream)
                     edu = qtest.edu(EDU_SLOT)
+                    digest = verify_root(qtest, root)
                     enable_root(qtest, root)
-                    check_dma(qtest, edu, data, True)
+                    for target in (data, *GRAPHICS_BACKING):
+                        check_dma(qtest, edu, target, True)
+                    check_dma(qtest, edu, AFTER_GRAPHICS, False)
                     qtest.command('writeb', data + 8, 1)
-                    wait_for_output(debug, lambda s: 'srvr-iommu-kernel ' in s and s.endswith('\n'), process, 35)
-                    assert f'srvr-iommu-kernel keep={int(keep)}\n' in debug.read_text()
+                    guest = wait_for_output(debug, lambda s: f'srvr-iommu-kernel keep={int(keep)}\n' in s or
+                                            'srvr-iommu-kernel unsupported\n' in s, process, 35)
+                    assert f'srvr-iommu-kernel prepared root={root:016x} digest={digest:016x}\n' in guest, guest
+                    assert f'srvr-iommu-kernel keep={int(keep)}' in guest, guest
                     assert bool(qtest.command('readl', VTD + 0x1c) & ENABLE) == keep
                     if keep:
                         assert qtest.command('readq', VTD + 0x20) == root
-                    check_dma(qtest, edu, data, keep)
+                    assert verify_root(qtest, root) == digest
+                    for target in (data, *GRAPHICS_BACKING):
+                        check_dma(qtest, edu, target, keep)
+                    check_dma(qtest, edu, AFTER_GRAPHICS, False)
             finally:
                 if process.poll() is None:
                     process.terminate()
@@ -124,6 +150,7 @@ def main():
     parser.add_argument('--output-dir', type=Path)
     parser.add_argument('binaries', type=Path)
     parser.add_argument('loader', type=Path)
+    parser.add_argument('preflight', type=Path)
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix='air-iommu-') as temporary:
         directory = args.output_dir or Path(temporary)

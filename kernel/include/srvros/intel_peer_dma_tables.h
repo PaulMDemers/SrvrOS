@@ -52,4 +52,10 @@ size_t intel_peer_dma_build_identity(const struct intel_peer_dma_layout *,
 size_t intel_peer_dma_build_display_identity(const struct intel_peer_dma_layout *,
                                              uint64_t private_begin, uint64_t private_end);
 
+/* EFI owner preparation for the exact Air7,2 pinned Pipe A image. Also
+ * omit the entire graphics RMRR from the peer root, so both scanout buffers
+ * and the graphics table backing are unreachable by new peer requests. */
+size_t intel_peer_dma_build_air_boot_identity(const struct intel_peer_dma_layout *,
+                                              uint64_t private_begin, uint64_t private_end);
+
 #endif
