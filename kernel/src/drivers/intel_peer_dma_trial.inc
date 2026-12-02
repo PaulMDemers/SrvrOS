@@ -5,7 +5,7 @@
 #include "../arch/x86_64/io.h"
 
 #define PEER_DMA_VA (EDP_VA + 0x180000)
-#define PEER_VTD 0xfed91000ull
+#define PEER_VTD INTEL_DMA_AIR_PEER_UNIT
 #define PEER_XHCI 0xc1600000ull
 #define PEER_XHCI_EXT_PAGE 0x8000u
 #define PEER_DEADLINE_US 100000u

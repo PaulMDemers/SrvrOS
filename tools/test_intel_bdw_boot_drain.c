@@ -411,6 +411,16 @@ static uint64_t peer_generation(void *opaque, const struct bdw_boot_page_binding
     return 30;
 }
 
+static uint64_t peer_root(void *opaque, uint64_t unit, const struct bdw_boot_page_binding *binding,
+                          const struct scanout_interval *loan)
+{
+    const struct fixture *f = opaque;
+    assert(f->fenced && unit == 0xfed91000);
+    check_outer_hold_binding(f,binding,loan);
+    if (is(f,"surface-root-before-request") || (f->releases && is(f,"surface-root-after-return"))) return 0;
+    return f->peer_checks && is(f,"surface-peer-root-replaced") ? 0x612000 : 0x610000;
+}
+
 static enum intel_gt_write exchange(void *opaque, uint32_t offset, uint64_t before, uint64_t after)
 {
     struct fixture *f = opaque;
@@ -484,7 +494,7 @@ static int upper_case(const char *mode, struct fixture *f)
         missing_read ? aperture_read : NULL,peer_writes_retired,missing_read ? NULL : gpu_read};
     const struct bdw_boot_drain_io io = {f,parent,clock_now,pause_poll,read_register,read_pte,select_l3,
         request,held,release,alias_owned,NULL,NULL,firmware_generation,proxy_generation,
-        missing_hold ? NULL : peer_generation};
+        missing_hold ? NULL : peer_generation,NULL};
     bool pass = is(f,"upper-roundtrip"), return_lost = is(f,"upper-peer-replaced-on-return");
     bool peer_pending = is(f,"upper-peer-pending"), declined = missing_read || missing_hold;
     bool retain = !pass && !declined && !peer_pending;
@@ -526,13 +536,18 @@ static int surface_case(const char *mode, struct fixture *f)
     bool missing_peer = is(f,"surface-missing-peer");
     bool missing_proxy = is(f,"surface-hold-missing-proxy");
     bool missing_peer_hold = is(f,"surface-hold-missing-peer");
+    bool missing_root = is(f,"surface-root-missing"), wrong_unit = is(f,"surface-root-wrong-unit");
+    const struct bdw_boot_peer_handoff peer = {.unit=wrong_unit ? 0xfed90000 : 0xfed91000,
+        .root=0x610000,.generation=is(f,"surface-root-old-generation") ? 29 : 30};
     const struct bdw_boot_drain_io io = {f,parent,clock_now,pause_poll,read_register,read_pte,
         select_l3,request,held,release,NULL,surface_owned,missing_peer ? NULL : no_write_peer_completion,
-        firmware_generation,missing_proxy ? NULL : proxy_generation,missing_peer_hold ? NULL : peer_generation};
+        firmware_generation,missing_proxy ? NULL : proxy_generation,missing_peer_hold ? NULL : peer_generation,
+        missing_root ? NULL : peer_root};
     bool later_l3 = is(f,"surface-peer-l3-after-retirement");
     bool pass = is(f,"surface-roundtrip") || later_l3;
     bool peer_fault = !pass && !strncmp(f->mode,"surface-peer-",13);
     bool return_fault = is(f,"surface-return-tail") || is(f,"surface-reopen-owner-lost") ||
+                        is(f,"surface-root-after-return") ||
                         is(f,"surface-hold-proxy-replaced-on-return") || is(f,"surface-hold-peer-replaced-on-return");
     bool retain = return_fault || peer_fault || is(f,"surface-fence-drift") ||
                   is(f,"surface-held-tail") || is(f,"surface-front-tail") ||
@@ -540,11 +555,12 @@ static int surface_case(const char *mode, struct fixture *f)
                   is(f,"surface-replaced-loan") || is(f,"surface-hold-firmware-lost-during-l3") ||
                   is(f,"surface-hold-firmware-replaced") || is(f,"surface-hold-peer-lost-during-l3") ||
                   is(f,"surface-hold-peer-replaced");
-    bool completed = f->fenced ? intel_bdw_boot_drain_run_fenced(&trial,&binding,first_framebuffer,&io) :
+    bool completed = f->fenced ? intel_bdw_boot_drain_run_fenced(&trial,&binding,first_framebuffer,&peer,&io) :
                                  intel_bdw_boot_drain_run_surface(&trial,&binding,&f->range,first_framebuffer,&io);
     assert(completed == pass);
     assert(trial.state == (pass ? BDW_DRAIN_RETURNED : retain ? BDW_DRAIN_RETAINED :
-                           missing_peer || missing_proxy || missing_peer_hold ? BDW_DRAIN_NEW : BDW_DRAIN_REFUSED));
+                           missing_peer || missing_proxy || missing_peer_hold || missing_root || wrong_unit ?
+                           BDW_DRAIN_NEW : BDW_DRAIN_REFUSED));
     assert(f->requests == (unsigned)(pass || retain) && f->releases == (unsigned)(pass || return_fault));
     assert(trial.peer_completion_seen == (pass || return_fault));
     if (is(f,"surface-peer-l3-too-early")) assert(!trial.l3_ack);
@@ -562,7 +578,7 @@ static int surface_case(const char *mode, struct fixture *f)
     assert(scanout_interval_held(&trial.interval,mmio,aperture,bytes,fence,target) == (retain && !f->fenced));
     if (f->fenced && retain) {
         static struct bdw_boot_drain retry;
-        assert(!intel_bdw_boot_drain_run_fenced(&retry,&binding,first_framebuffer,&io) && !retry.object);
+        assert(!intel_bdw_boot_drain_run_fenced(&retry,&binding,first_framebuffer,&peer,&io) && !retry.object);
     }
     assert(display_access_release(&token,true) == !retain);
     if (pass) {
@@ -621,7 +637,7 @@ int test_bdw_boot_drain(const char *mode)
     const struct bdw_boot_drain_io io = {&f, parent, clock_now, pause_poll, read_register, read_pte,
                                         select_l3, request, held, release, missing_hold ? NULL : alias_owned, NULL,
                                         missing_peer ? NULL : no_write_peer_completion, firmware_generation,
-                                        proxy_generation, peer_generation};
+                                        proxy_generation, peer_generation, NULL};
     bool ok;
     if (f.no_store && f.inherited) {
         bool fresh_after_prefetch = is(&f,"inherited-drain-l3-after-prefetch");

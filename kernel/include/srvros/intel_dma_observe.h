@@ -7,6 +7,7 @@
 /* Air7,2 segment 0 graphics RMRR from the exact DMAR above. */
 #define INTEL_DMA_RMRR_BEGIN 0x8b800000ull
 #define INTEL_DMA_RMRR_END 0x90000000ull
+#define INTEL_DMA_AIR_PEER_UNIT 0xfed91000ull
 static inline bool intel_dma_ordinary_low_page(uint64_t physical)
 {
     return physical && !(physical & 4095u) && physical < 0x100000000ull &&

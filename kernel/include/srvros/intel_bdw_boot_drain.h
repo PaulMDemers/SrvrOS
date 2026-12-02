@@ -53,6 +53,17 @@ struct bdw_boot_drain_io {
     uint64_t (*firmware_generation)(void *, const struct bdw_boot_page_binding *, const struct scanout_interval *);
     uint64_t (*proxy_generation)(void *, const struct bdw_boot_page_binding *, const struct scanout_interval *);
     uint64_t (*peer_generation)(void *, const struct bdw_boot_page_binding *, const struct scanout_interval *);
+    /* Read the currently enabled peer VT-d root with translation status
+     * bracketed. Return zero if the early root or its tables have lost
+     * protection. This is independent of the peer-write completion receipt. */
+    uint64_t (*peer_root)(void *, uint64_t unit, const struct bdw_boot_page_binding *, const struct scanout_interval *);
+};
+
+/* Supplied by the earlier owner with a verified Limine Keep IOMMU response
+ * and a live handoff for the platform's peer unit. A root match by itself
+ * does not authenticate a hardware hold or retire any traffic. */
+struct bdw_boot_peer_handoff {
+    uint64_t unit, root, generation;
 };
 
 struct bdw_boot_drain {
@@ -63,7 +74,7 @@ struct bdw_boot_drain {
     const struct scanout_interval *driver_range, *firmware_range;
     struct scanout_space_range target_pages, lender_pages;
     uint64_t loan_serial, lender_serial;
-    uint64_t firmware_generation, proxy_generation, peer_generation;
+    uint64_t firmware_generation, proxy_generation, peer_generation, peer_root;
     uint64_t begin, last, requested_at, release_begin, ticket, framebuffer_bytes, original_backing;
     uint32_t engine_acks;
     bool l3_ack, l3_selector_retained, permanent_alias, peer_completion_seen, fenced;
@@ -100,7 +111,8 @@ bool intel_bdw_boot_drain_run_surface(struct bdw_boot_drain *, const struct bdw_
  * The caller independently proves the absence of outside aliases and supplies
  * real peer completion and all three continuous requester holds. */
 bool intel_bdw_boot_drain_run_fenced(struct bdw_boot_drain *, const struct bdw_boot_page_binding *,
-                                    uint64_t original_backing, const struct bdw_boot_drain_io *);
+                                    uint64_t original_backing, const struct bdw_boot_peer_handoff *,
+                                    const struct bdw_boot_drain_io *);
 
 struct bdw_boot_bind {
     struct bdw_boot_drain hold;
