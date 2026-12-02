@@ -348,7 +348,10 @@ def main():
         cfg = temp / "grub.cfg"
         cfg.write_text("serial --unit=0 --speed=115200\nterminal_output console serial\n"
                        "echo SRVROS_GRUB_CHAINLOAD_TEST\nset default=srvros-current\n" +
-                       boot.grub_config("5352-5652", release, handoff_releases=(release,) if boot.AIR_HANDOFF in manifest["sha256"] else (), trace_releases=(release,) if progress else ()))
+                       boot.grub_config("5352-5652", release,
+                           handoff_releases=(release,) if boot.AIR_HANDOFF in manifest["sha256"] else (),
+                           trace_releases=(release,) if progress else (),
+                           air_peer_releases=(release,) if boot.AIR_PEER in manifest["sha256"] else ()))
         subprocess.run(["grub-script-check", str(cfg)], check=True)
         loader = temp / "BOOTX64.EFI"
         ubuntu_grub = None
@@ -483,7 +486,10 @@ def main():
                         if peer_trial:
                             from intel_edp_peer_dma import result
                             assert "intel-peer-boot: checkpoint unavailable; automatic return withheld" in text
-                            assert not result(text, native=False, **peer_modes)['diagnostic_complete']
+                            peer_result = result(text, native=False, **peer_modes)
+                            assert not peer_result['diagnostic_complete']
+                            if boot.AIR_PEER in manifest['sha256']:
+                                assert peer_result['peer_boot']['efi_preparation'] == dict(v=1, root=0, digest=0, matched=0, authority=0)
                             assert "intel-edp-window:" not in text
                         elif manifest["config_version"].startswith(boot.EDP_CONFIGS):
                             assert "intel-edp-baseline: checkpoint unavailable; no trial" in text
@@ -736,6 +742,8 @@ def main():
                             assert checkpoint(pre, terminal, native=False, **peer_modes)
                             edp = result(terminal, native=False, **peer_modes)
                             assert edp['version'] == manifest['peer_dma_boot_version']
+                            if boot.AIR_PEER in manifest['sha256']:
+                                assert edp['peer_boot']['efi_preparation'] == dict(v=1, root=0, digest=0, matched=0, authority=0)
                             (logs/'intel-edp-peer-dma-result.json').write_text(json.dumps(edp, indent=2)+"\n")
                         elif manifest["config_version"].startswith(boot.EDP_CONFIGS[-1] + "flip-"):
                             from intel_edp_alias_flip import checkpoint, result

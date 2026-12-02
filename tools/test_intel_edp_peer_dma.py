@@ -320,6 +320,15 @@ class PeerBootTest(unittest.TestCase):
         terminal = pre + 'laptop-capture: completed=yes\n'
         self.assertTrue(checkpoint(pre, terminal, native=True, preflight=True))
         self.assertEqual(result(terminal, preflight=True)['peer_boot']['identity']['pages'], 9)
+        efi = 'intel-peer-efi-preparation: v=1 root=0xffee000 digest=0x4321 matched=1 authority=0\n'
+        self.assertTrue(checkpoint(pre + efi, terminal + efi, native=True, preflight=True))
+        self.assertEqual(result(terminal + efi, preflight=True)['peer_boot']['efi_preparation']['matched'], 1)
+        for bad in (efi.replace('authority=0', 'authority=1'), efi.replace('0xffee000', '0x8afa8000'),
+                    efi.replace('digest=0x4321', 'digest=0x0'), efi + efi):
+            with self.assertRaises(ValueError):
+                result(terminal + bad, preflight=True)
+        with self.assertRaises(ValueError):
+            checkpoint(pre + efi, terminal, native=True, preflight=True)
         for line in (identity, inventory, table):
             with self.assertRaises(ValueError):
                 result(terminal.replace(line, ''), preflight=True)

@@ -6966,7 +6966,10 @@ build/intel-edp-peer-dma/probe.o: kernel/src/drivers/intel_display_probe.c $(wil
 build/intel-edp-peer-dma/%.o: kernel/diagnostics/%.c $(KERNEL_HEADERS) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -Wframe-larger-than=2048 -c $< -o $@
-build/intel-edp-peer-dma/srvros.elf: build/intel-edp-peer-dma/boot.o build/intel-edp-peer-dma/probe.o build/intel-edp-peer-dma/intel_peer_dma_control.o build/intel-edp-peer-dma/intel_peer_dma_tables.o build/intel-edp-peer-dma/intel_peer_pci_hold.o build/intel-edp-peer-dma/intel_vtd_drain.o build/intel-edp-baseline/core.o build/intel-edp-baseline/platform.o build/intel-edp-baseline/recovery.o build/intel-edp-baseline/source.o build/intel-edp-baseline/pci-hold.o build/intel-joint/page.o $(INTEL_EDP_BASELINE_BASE) kernel/linker.ld
+build/intel-edp-peer-dma/requests.o: kernel/src/limine_requests.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INTEL_EDP_PEER_DMA_FLAGS) -c $< -o $@
+build/intel-edp-peer-dma/srvros.elf: build/intel-edp-peer-dma/boot.o build/intel-edp-peer-dma/probe.o build/intel-edp-peer-dma/air_efi_peer.o build/intel-edp-peer-dma/requests.o build/intel-edp-peer-dma/intel_peer_dma_control.o build/intel-edp-peer-dma/intel_peer_dma_tables.o build/intel-edp-peer-dma/intel_peer_pci_hold.o build/intel-edp-peer-dma/intel_vtd_drain.o build/intel-edp-baseline/core.o build/intel-edp-baseline/platform.o build/intel-edp-baseline/recovery.o build/intel-edp-baseline/source.o build/intel-edp-baseline/pci-hold.o build/intel-joint/page.o $(filter-out build/kernel/src/limine_requests.c.o,$(INTEL_EDP_BASELINE_BASE)) kernel/linker.ld | build/intel-air-peer-preflight/AIRPEER.EFI
 	$(LD) $(LDFLAGS) $(filter-out kernel/linker.ld,$^) -o $@
 build/tests/intel-bdw-edp-baseline$(HOST_EXE): tools/test_intel_bdw_edp_baseline.c $(INTEL_EDP_BASELINE_SOURCE) $(INTEL_EDP_PLATFORM_SOURCE) $(KERNEL_HEADERS)
 	@mkdir -p $(dir $@)
@@ -7637,11 +7640,14 @@ build/intel-air-peer-preflight/AIRPEER.EFI: boot/air-handoff/peer_preflight.zig 
 	@mkdir -p $(@D)
 	$(ZIG) build-exe -target x86_64-uefi -O ReleaseSmall $(AIR_EFI_PEER_TABLES) -I kernel/include -Mroot=$< -femit-bin=$@
 $(AIR_LOADER_IOMMU_TEST)/keep.elf: AIR_IOMMU_TEST_FLAG := -DSRVROS_AIR_KEEP_BOOT_IOMMU
-$(AIR_LOADER_IOMMU_TEST)/keep.elf $(AIR_LOADER_IOMMU_TEST)/default.elf: tools/fixtures/air-efi/iommu_kernel.c kernel/include/srvros/air_efi_peer.h kernel/src/limine_requests.c kernel/linker.ld $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
+$(AIR_LOADER_IOMMU_TEST)/peer.o: kernel/diagnostics/air_efi_peer.c kernel/include/srvros/air_efi_peer.h kernel/include/srvros/intel_dma_observe.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(CC) $(filter-out -MMD -MP,$(CFLAGS)) -c $< -o $@
+$(AIR_LOADER_IOMMU_TEST)/keep.elf $(AIR_LOADER_IOMMU_TEST)/default.elf: tools/fixtures/air-efi/iommu_kernel.c kernel/include/srvros/air_efi_peer.h kernel/src/limine_requests.c kernel/linker.ld $(AIR_LOADER_IOMMU_TEST)/peer.o $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(CC) $(filter-out -MMD -MP,$(CFLAGS)) $(AIR_IOMMU_TEST_FLAG) -c $< -o $@.o
 	$(CC) $(filter-out -MMD -MP,$(CFLAGS)) $(AIR_IOMMU_TEST_FLAG) -c kernel/src/limine_requests.c -o $@.requests.o
-	$(LD) $(LDFLAGS) $@.o $@.requests.o -o $@
+	$(LD) $(LDFLAGS) $@.o $@.requests.o $(AIR_LOADER_IOMMU_TEST)/peer.o -o $@
 .PHONY: smoke-air-loader-iommu
-smoke-air-loader-iommu: $(AIR_LOADER_IOMMU_TEST)/preloader.efi $(AIR_LOADER_IOMMU_TEST)/keep.elf $(AIR_LOADER_IOMMU_TEST)/default.elf $(LIMINE_DIR)/BOOTX64.EFI build/intel-air-peer-preflight/AIRPEER.EFI
-	$(PYTHON) tools/air_loader_iommu_smoke.py --qemu $(QEMU) $(AIR_LOADER_IOMMU_TEST) $(LIMINE_DIR)/BOOTX64.EFI build/intel-air-peer-preflight/AIRPEER.EFI
+smoke-air-loader-iommu: $(AIR_LOADER_IOMMU_TEST)/preloader.efi $(AIR_LOADER_IOMMU_TEST)/keep.elf $(AIR_LOADER_IOMMU_TEST)/default.elf $(LIMINE_DIR)/BOOTX64.EFI build/intel-air-peer-preflight/AIRPEER.EFI build/tests/intel-peer-dma-control$(HOST_EXE)
+	$(PYTHON) tools/air_loader_iommu_smoke.py --qemu $(QEMU) $(AIR_LOADER_IOMMU_TEST) $(LIMINE_DIR)/BOOTX64.EFI build/intel-air-peer-preflight/AIRPEER.EFI build/tests/intel-peer-dma-control$(HOST_EXE)

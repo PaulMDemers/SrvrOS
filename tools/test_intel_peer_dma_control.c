@@ -111,6 +111,43 @@ static void check_trace(struct hardware *hw)
     }
 }
 
+static void test_boot_handoff(void)
+{
+    const uint64_t irta = 0x8afa9007;
+    struct intel_peer_dma_control early, kernel;
+    struct hardware hw;
+    const struct intel_peer_dma_control_io io = {&hw, check, read, write, now};
+    const unsigned changes[] = {0, 8, 12, 16, 20, 0x1c, 0x20, 0x24, 0x2c, 0x34, 0x64, 0xb8, 0xbc, 0x10c};
+    for (unsigned i = 0; i <= sizeof changes / sizeof changes[0]; ++i) {
+        reset(&hw, &early);
+        hw.stopped = false;
+        hw.words[0xb8 / 4] = irta;
+        assert(intel_peer_dma_enable_identity(&early, io, original_root, new_root, 16000));
+        hw.owner = &kernel;
+        kernel = (struct intel_peer_dma_control){0};
+        if (i) hw.words[changes[i - 1] / 4] ^= te;
+        assert(intel_peer_dma_adopt_identity(&kernel, io, original_root, irta, new_root, 16000) == !i);
+        assert(hw.writes == 6 && !kernel.writes);
+        if (i) {
+            assert(kernel.state == INTEL_PEER_DMA_RETAINED && !intel_peer_dma_restore(&kernel, 16000));
+            continue;
+        }
+        assert(kernel.state == INTEL_PEER_DMA_ACTIVE && intel_peer_dma_active(&kernel, 16000));
+        assert(intel_peer_dma_restore(&kernel, 16000) && kernel.state == INTEL_PEER_DMA_RESTORED && kernel.writes == 7);
+        assert(hw.words[0xb8 / 4] == irta);
+        check_trace(&hw);
+    }
+
+    reset(&hw, &early);
+    hw.words[0xb8 / 4] = irta;
+    assert(intel_peer_dma_enable_identity(&early, io, original_root, new_root, 16000));
+    hw.owner = &kernel;
+    kernel = (struct intel_peer_dma_control){0};
+    assert(intel_peer_dma_adopt_identity(&kernel, io, original_root, irta, new_root, 16000));
+    hw.words[0xb8 / 4] ^= 1;
+    assert(!intel_peer_dma_restore(&kernel, 16000) && kernel.state == INTEL_PEER_DMA_RETAINED && hw.writes == 6);
+}
+
 static bool qemu_guard(void *context, const struct intel_peer_dma_control *owner, bool quiescent)
 {
     (void)context;
@@ -144,13 +181,23 @@ static int qemu_control(void)
     uint64_t ticks = 0;
     struct intel_peer_dma_control owner = {0};
     const struct intel_peer_dma_control_io io = {&ticks, qemu_guard, qemu_read, qemu_write, qemu_now};
-    char action[12];
-    while (scanf("%11s", action) == 1) {
+    char action[16];
+    while (scanf("%15s", action) == 1) {
         bool success;
         if (strcmp(action, "enable") == 0)
             success = intel_peer_dma_enable(&owner, io, 0x1800000, 0x1000000, 16000);
         else if (strcmp(action, "identity") == 0)
             success = intel_peer_dma_enable_identity(&owner, io, 0x1800000, 0x1000000, 16000);
+        else if (strcmp(action, "early-identity") == 0 || strcmp(action, "boot-adopt") == 0) {
+            uint64_t original, root, irta;
+            if (scanf("%" SCNx64 " %" SCNx64 " %" SCNx64, &original, &root, &irta) != 3) return 1;
+            if (strcmp(action, "early-identity") == 0)
+                success = intel_peer_dma_enable_identity(&owner, io, original, root, 16000);
+            else {
+                owner = (struct intel_peer_dma_control){0};
+                success = intel_peer_dma_adopt_identity(&owner, io, original, irta, root, 16000);
+            }
+        }
         else if (strcmp(action, "verify") == 0)
             success = intel_peer_dma_active(&owner, 16000);
         else if (strcmp(action, "restore") == 0)
@@ -260,5 +307,6 @@ int main(int argc, char **argv)
     assert(enable(&hw, 16000));
     hw.words[0x24 / 4] ^= 1;
     assert(!intel_peer_dma_active(&owner, 16000) && owner.state == INTEL_PEER_DMA_RETAINED && hw.writes == 6);
+    test_boot_handoff();
     puts("intel-peer-dma-control: PASS exact policy, ordered activation/restore, transport and stale-state refusals");
 }

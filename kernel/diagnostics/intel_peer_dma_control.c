@@ -9,6 +9,7 @@
 #define CCMD_HIGH 0x2cu
 #define FSTS 0x34u
 #define PMEN 0x64u
+#define IRTA 0xb8u
 #define IOTLB_HIGH 0x10cu
 
 #define AIR_CAP 0x00d2008c20660462ull
@@ -101,6 +102,7 @@ static bool idle(struct intel_peer_dma_control *owner)
 static bool root_policy(struct intel_peer_dma_control *owner, uint64_t root, uint32_t status)
 {
     return word_is(owner, GSTS, status) && pair_is(owner, RTADDR, root) && word_is(owner, PMEN, 0) &&
+        (!owner->boot_handoff || pair_is(owner, IRTA, owner->original_irta)) &&
         idle(owner) && word_is(owner, GSTS, status);
 }
 
@@ -171,6 +173,25 @@ bool intel_peer_dma_enable_identity(struct intel_peer_dma_control *owner, struct
                                     uint64_t original_root, uint64_t new_root, uint64_t deadline)
 {
     return enable(owner, io, original_root, new_root, deadline, true);
+}
+
+bool intel_peer_dma_adopt_identity(struct intel_peer_dma_control *owner, struct intel_peer_dma_control_io io,
+                                   uint64_t original_root, uint64_t original_irta, uint64_t live_root,
+                                   uint64_t deadline)
+{
+    if (!owner || owner->state != INTEL_PEER_DMA_EMPTY || owner->self || !io.guard || !io.read ||
+        !io.write || !io.now || !root_address(original_root) || !root_address(live_root) ||
+        original_root == live_root || !deadline) return false;
+
+    *owner = (struct intel_peer_dma_control){.self = owner, .io = io, .original_root = original_root,
+        .root = live_root, .original_irta = original_irta, .deadline = deadline,
+        .state = INTEL_PEER_DMA_TRANSITION, .stage = INTEL_PEER_DMA_ADMIT,
+        .identity = true, .boot_handoff = true};
+    if (word_is(owner, VER, 0x10) && pair_is(owner, CAP, AIR_CAP) && pair_is(owner, ECAP, AIR_ECAP) &&
+        word_is(owner, FSTS, 0) && root_policy(owner, live_root, AIR_DISABLED_STATUS | TE) &&
+        finish(owner, INTEL_PEER_DMA_ACTIVE)) return true;
+    owner->state = INTEL_PEER_DMA_RETAINED;
+    return false;
 }
 
 static bool active_transition(struct intel_peer_dma_control *owner, uint64_t deadline, bool quiescent)

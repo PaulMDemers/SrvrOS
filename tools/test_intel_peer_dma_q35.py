@@ -106,7 +106,7 @@ class Controller:
         self.process.stdin.write(f"{value}\n")
         self.process.stdin.flush()
 
-    def step(self, action, writes):
+    def step(self, action, writes, success=True):
         self.respond(action)
         # Substitute the Air capability identity in the test transport.
         # Q35 itself executes and acknowledges all commands and DMA traffic.
@@ -115,7 +115,7 @@ class Controller:
             operation, *values = line.split()
             if operation == "done":
                 result, stage, observed = map(int, values)
-                assert result and observed == writes, (action, result, stage, observed)
+                assert bool(result) == success and observed == writes, (action, result, stage, observed)
                 return
             offset = int(values[0], 16)
             relative = self.iotlb_high if offset == 0x10c else offset

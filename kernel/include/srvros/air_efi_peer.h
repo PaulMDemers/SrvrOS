@@ -23,4 +23,12 @@ struct air_efi_peer_prepared {
 
 _Static_assert(sizeof(struct air_efi_peer_prepared) == 64, "Air EFI peer record layout");
 
+struct limine_memmap_response;
+
+/* Limine base revision 6. Returns the prepared record in reserved NVS
+ * after validating the configuration entry and complete table arena.
+ * The result describes bytes across boot. It grants no live authority. */
+const struct air_efi_peer_prepared *air_efi_peer_find(const void *system_table, uint64_t direct_map,
+                                                      const struct limine_memmap_response *);
+
 #endif

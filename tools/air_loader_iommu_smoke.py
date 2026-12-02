@@ -9,10 +9,11 @@ import socket
 import struct
 import subprocess
 import tempfile
+from contextlib import nullcontext
 from pathlib import Path
 
 from hardware_boot_smoke import make_disk, wait_for as wait_for_output
-from test_intel_peer_dma_q35 import DENIED, MARKER, PAGE, VTD, Qtest, connect, wait_for
+from test_intel_peer_dma_q35 import Controller, DENIED, MARKER, ORIGINAL_ROOT, PAGE, VTD, Qtest, connect, wait_for
 from uefi_usb_smoke import default_ovmf_path
 
 
@@ -20,6 +21,7 @@ RELEASE = '0000000000000001'
 EDU_SLOT = 0x14
 ENABLE = 1 << 31
 SET_ROOT = 1 << 30
+DISABLED = 0x41000000
 ARENA_PAGES = 16
 SCRATCH_OFFSET = 128
 GRAPHICS_BACKING = (0x8c001000, 0x8d081000, 0x8d64c000)
@@ -79,9 +81,20 @@ def check_dma(qtest, edu, data, blocked):
     assert qtest.command('readq', data) == (DENIED if blocked else MARKER)
 
 
+def early_identity(qtest, controller, root):
+    assert not qtest.command('readl', VTD + 0x1c) & ENABLE
+    qtest.command('writeq', VTD + 0x20, ORIGINAL_ROOT)
+    qtest.command('writel', VTD + 0x18, DISABLED)
+    irta = qtest.command('readq', VTD + 0xb8)
+    controller.step(f'early-identity {ORIGINAL_ROOT:x} {root:x} {irta:x}', 6)
+    return irta
+
+
 def boot(directory, args, mode):
     directory.mkdir()
-    disk = fixture_disk(directory, args.binaries, args.loader, args.preflight, mode)
+    keep = mode != 'default'
+    owner = mode == 'owner'
+    disk = fixture_disk(directory, args.binaries, args.loader, args.preflight, 'keep' if keep else 'default')
     debug, trace, channel = (directory / name for name in ('debug', 'trace', 'qtest.sock'))
     events = directory / 'events'
     events.write_text('vtd_reg_write_gcmd\nvtd_reg_dmar_root\n')
@@ -94,8 +107,9 @@ def boot(directory, args, mode):
                '-drive', f'format=raw,file={disk}',
                '-debugcon', f'file:{debug}', '-qtest', f'unix:{channel},server=on,wait=off', '-qtest-log', '/dev/null',
                '-trace', f'events={events},file={trace}']
-    keep = mode == 'keep'
-    with (directory / 'qemu.log').open('w') as log, socket.socket(socket.AF_UNIX) as sock:
+    control = subprocess.Popen([args.control, '--qemu-control'], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                               text=True) if owner else nullcontext()
+    with control as endpoint, (directory / 'qemu.log').open('w') as log, socket.socket(socket.AF_UNIX) as sock:
         with subprocess.Popen(command, stdout=log, stderr=log) as process:
             try:
                 output = wait_for_output(debug, lambda s: 'srvr-iommu-efi root=' in s and s.endswith('\n'), process, 35)
@@ -111,9 +125,13 @@ def boot(directory, args, mode):
                     qtest = Qtest(stream)
                     edu = qtest.edu(EDU_SLOT)
                     digest = verify_root(qtest, root)
-                    enable_root(qtest, root)
-                    for target in (data, *GRAPHICS_BACKING):
-                        check_dma(qtest, edu, target, True)
+                    if owner:
+                        controller = Controller(qtest, endpoint)
+                        irta = early_identity(qtest, controller, root)
+                    else:
+                        enable_root(qtest, root)
+                        for target in (data, *GRAPHICS_BACKING):
+                            check_dma(qtest, edu, target, True)
                     check_dma(qtest, edu, AFTER_GRAPHICS, False)
                     qtest.command('writeb', data + 8, 1)
                     guest = wait_for_output(debug, lambda s: f'srvr-iommu-kernel keep={int(keep)}\n' in s or
@@ -124,16 +142,34 @@ def boot(directory, args, mode):
                     if keep:
                         assert qtest.command('readq', VTD + 0x20) == root
                     assert verify_root(qtest, root) == digest
+                    if owner:
+                        controller.step(f'boot-adopt {ORIGINAL_ROOT:x} {root + PAGE:x} {irta:x}', 0, success=False)
+                        controller.step(f'boot-adopt {ORIGINAL_ROOT:x} {root:x} {irta:x}', 0)
+                        controller.step('verify', 0)
                     for target in (data, *GRAPHICS_BACKING):
                         check_dma(qtest, edu, target, keep)
                     check_dma(qtest, edu, AFTER_GRAPHICS, False)
+                    if owner:
+                        controller.step('restore', 7)
+                        assert qtest.command('readl', VTD + 0x1c) == DISABLED
+                        assert qtest.command('readq', VTD + 0x20) == ORIGINAL_ROOT
+                        assert qtest.command('readq', VTD + 0xb8) == irta
+                        check_dma(qtest, edu, data, False)
             finally:
                 if process.poll() is None:
                     process.terminate()
                     process.wait(timeout=10)
+                if owner:
+                    endpoint.stdin.close()
+                    assert endpoint.wait(timeout=10) == 0
     events = trace.read_text()
     writes = re.findall(r'vtd_reg_write_gcmd status 0x[0-9a-f]+ value 0x([0-9a-f]+)', events)
     values = [int(value, 16) for value in writes]
+    if owner:
+        assert values == [DISABLED, SET_ROOT, ENABLE, 0, SET_ROOT], events
+        assert events.count(f'vtd_reg_dmar_root addr {root:#x} ') == 1, events
+        print('owner: adopted the retained root without stores and restored the exact predecessor')
+        return
     assert values[:2] == [SET_ROOT, ENABLE], events
     if keep:
         assert values == [SET_ROOT, ENABLE] and events.count('vtd_reg_dmar_root') == 1, events
@@ -151,11 +187,12 @@ def main():
     parser.add_argument('binaries', type=Path)
     parser.add_argument('loader', type=Path)
     parser.add_argument('preflight', type=Path)
+    parser.add_argument('control', type=Path)
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix='air-iommu-') as temporary:
         directory = args.output_dir or Path(temporary)
         directory.mkdir(parents=True, exist_ok=True)
-        for mode in ('default', 'keep'):
+        for mode in ('default', 'keep', 'owner'):
             boot(directory / mode, args, mode)
     print('air-loader-iommu-smoke: PASS (Q35 transport; zero native GPU authority)')
 

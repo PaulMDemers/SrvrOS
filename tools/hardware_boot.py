@@ -24,6 +24,7 @@ GRUB_CFG = Path("/boot/grub/grub.cfg")
 MARKER = "# Managed by SrvrOS tools/hardware_boot.py"
 FILES = ("loader/BOOTX64.EFI", "srvros.elf", "initramfs.tar", "limine.conf", "loader/limine.conf")
 AIR_HANDOFF = "loader/AIRBOOT.EFI"
+AIR_PEER = "loader/AIRPEER.EFI"
 CONFIG_VERSION = "ram-usb-v4-console"
 DIAGNOSTIC_VERSION = "ram-usb-v4-diagnostic"
 CONFIG_VERSIONS = ("ram-usb-v2", "ram-usb-v3-inputdiag", CONFIG_VERSION, DIAGNOSTIC_VERSION)
@@ -398,6 +399,11 @@ def verify(directory, expected_release=None):
         if not manifest.get("config_version", "").startswith("ram-usb-v1-intel-gt-bootstrap-flush-") or manifest.get("source_bound") is not True:
             raise ValueError("Unexpected EFI handoff helper")
         files = (*FILES, AIR_HANDOFF)
+    if AIR_PEER in manifest["sha256"]:
+        if (not manifest.get("config_version", "").startswith(EDP_CONFIGS[-1] + "peer-preflight-")
+                or manifest.get("source_bound") is not True):
+            raise ValueError("Unexpected EFI peer-root preparation helper")
+        files = (*files, AIR_PEER)
     expected = {*files, "loader", "manifest.json"}
     entries = [*directory.iterdir(), *loader.iterdir()]
     if {p.relative_to(directory).as_posix() for p in entries} != expected:
@@ -786,6 +792,8 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
     }
     if intel_gt_flush:
         sources[AIR_HANDOFF] = ROOT / "build/intel-gt-flush/AIRBOOT.EFI"
+    if intel_edp_span_handoff == "peer-preflight":
+        sources[AIR_PEER] = ROOT / "build/intel-air-peer-preflight/AIRPEER.EFI"
     STAGE.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="stage-", dir=STAGE) as tmp:
         target = Path(tmp)
@@ -856,7 +864,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
     return release
 
 
-def grub_config(uuid, current, previous=None, *, handoff_releases=(), trace_releases=()):
+def grub_config(uuid, current, previous=None, *, handoff_releases=(), trace_releases=(), air_peer_releases=()):
     if not re.fullmatch(r"[0-9A-Fa-f-]+", uuid):
         raise ValueError("Unexpected EFI filesystem UUID")
     lines = ["set timeout_style=menu", "set timeout=5"]
@@ -872,6 +880,9 @@ def grub_config(uuid, current, previous=None, *, handoff_releases=(), trace_rele
         lines += [f"menuentry 'SrvrOS ({role}, RAM filesystem) - {release}' --id srvros-{role} {{",
                   "    insmod part_gpt", "    insmod fat", "    insmod chain",
                   f"    search --no-floppy --fs-uuid --set=root {uuid}"]
+        if release in air_peer_releases:
+            lines += ["    echo 'SrvrOS: preparing the read-only EFI peer-root checkpoint'",
+                      f"    if chainloader /EFI/srvros/{release}/{AIR_PEER}; then", "        boot", "    fi"]
         if release in handoff_releases:
             lines.append("    echo 'SrvrOS: reading the EFI display handoff'")
             chain = f"chainloader /EFI/srvros/{release}/{AIR_HANDOFF}"
@@ -957,17 +968,23 @@ def install(release=None, keep_previous=False):
         if not previous or previous == release:
             raise ValueError("No distinct previous release to preserve")
     handoff_releases = {release} if AIR_HANDOFF in manifest["sha256"] else set()
+    air_peer_releases = {release} if AIR_PEER in manifest["sha256"] else set()
     trace_releases = {release} if manifest.get("efi_trace_version") == 1 else set()
     if release in trace_releases:
         air_efi_trace.check_reseed(BASE)
-    if previous and AIR_HANDOFF in verify(BASE / previous)["sha256"]:
-        handoff_releases.add(previous)
+    if previous:
+        previous_files = verify(BASE / previous)["sha256"]
+        if AIR_HANDOFF in previous_files:
+            handoff_releases.add(previous)
+        if AIR_PEER in previous_files:
+            air_peer_releases.add(previous)
     # Refuse before any installation mutations if the recorded release that
     # would be retired is no longer a verified payload. Recheck before deletion.
     obsolete = old.get("previous")
     if obsolete and obsolete not in (release, previous):
         verify(BASE / obsolete)
-    config = grub_config(uuid, release, previous, handoff_releases=handoff_releases, trace_releases=trace_releases)
+    config = grub_config(uuid, release, previous, handoff_releases=handoff_releases,
+                         trace_releases=trace_releases, air_peer_releases=air_peer_releases)
     subprocess.run(["grub-script-check"], input=config, text=True, check=True)
     destination = BASE / release
     needed = sum((source / name).stat().st_size for name in (*manifest["sha256"], "manifest.json"))

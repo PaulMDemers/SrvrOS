@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import sys
 
-from hardware_boot import EDP_CONFIGS, verify, RELEASE_RE
+from hardware_boot import AIR_PEER, EDP_CONFIGS, verify, RELEASE_RE
 from hardware_test import check_ubuntu_default
 from intel_source_audit import audit_recipe, native_audit_result, verify_audit_checkpoint
 import air_efi_trace
@@ -653,13 +653,15 @@ class Runner:
                 state['idle_policy_version'] = 1
             if payload.get('cold_rc6_version') in (1, 2, 3):
                 state['cold_rc6_version'] = payload['cold_rc6_version']
+        if AIR_PEER in payload['sha256']:
+            state['air_peer_preparation'] = True
         state.update(release=release, stage=str(stage), manifest_digest=sha(stage / 'manifest.json'), recipe=recipe,
                      payload_bank=str(bank))
 
     def vm(self, directory, state):
         staged_manifest = json.loads((Path(state['stage']) / 'manifest.json').read_text())
         display_args = ['--probe-no-framebuffer'] if staged_manifest['config_version'].startswith(EDP_CONFIGS) else []
-        if 'loader/AIRBOOT.EFI' in staged_manifest['sha256']:
+        if 'loader/AIRBOOT.EFI' in staged_manifest['sha256'] or AIR_PEER in staged_manifest['sha256']:
             display_args += ['--ubuntu-efi', '/boot/efi/EFI/ubuntu']
         cases = [('save-return', []), ('missing-workspace', ['--probe-missing-workspace'])]
         if staged_manifest.get('efi_config_handoff') == 1:
@@ -885,6 +887,9 @@ class Runner:
             diagnostic_complete = bool(((manifest['profile'] in STOLEN_WIRES and native.get('diagnostic_stolen')) or (manifest['profile']=='intel-bcs-context-v46' and native.get('diagnostic_context')) or (manifest['profile']=='intel-gt-arena-v45' and native.get('diagnostic_arena')) or (manifest['profile']=='intel-gt-memory-v44' and native.get('diagnostic_memory')) or (manifest['profile']=='intel-gt-range-v56' and native.get('diagnostic_range')) or (manifest['profile']=='intel-gt-primary-v57' and native.get('diagnostic_primary')) or (manifest['profile']=='intel-gt-aux-v58' and native.get('diagnostic_aux')) or (manifest['profile'] in GT_FLUSH_PROFILES and native.get('diagnostic_flush')) or (manifest['profile']=='intel-gt-seconds-v42' and native.get('diagnostic_seconds')) or (manifest['profile']=='intel-gt-practical-v43' and native.get('diagnostic_practical'))) and native.get('diagnostic_complete'))
             if manifest['profile'] in (*EDP_PROFILES, PREPARE_GAM):
                 diagnostic_complete = native['diagnostic_complete']
+            if state.get('air_peer_preparation'):
+                preparation = native.get('peer_boot', {}).get('efi_preparation', {})
+                diagnostic_complete = diagnostic_complete and preparation.get('matched') == 1
             if state.get('efi_eg2_clients'):
                 eg2 = trace.get('eg2_clients', {}) if state.get('efi_trace_nonce') else {}
                 diagnostic_complete = diagnostic_complete and eg2.get('state') == 'observed'

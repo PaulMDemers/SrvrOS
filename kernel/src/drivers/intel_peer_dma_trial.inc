@@ -1,3 +1,4 @@
+#include <srvros/air_efi_peer.h>
 #include <srvros/intel_peer_dma_control.h>
 #include <srvros/intel_peer_dma_tables.h>
 #include <srvros/intel_peer_pci_hold.h>
@@ -18,6 +19,9 @@
 #define PEER_PCH_RCBA 0xfed1c000u
 #define PEER_PCH_PMBASE 0x1800u
 #define PEER_PCH_SAMPLE_US 10000u
+
+extern volatile struct limine_efi_system_table_request air_peer_efi_request;
+extern volatile struct limine_hhdm_request hhdm_request;
 
 _Static_assert(BDW_EDP_FENCED_BASE % (6144u * 8u) == 0 && BDW_EDP_FENCED_BASE % 0x40000u == 0 &&
     BDW_EDP_FENCED_SLOT >= BDW_EDP_BACKING_PAGES &&
@@ -66,6 +70,7 @@ static struct {
     uint64_t scanout_limit, scanout_hash;
     uint64_t identity_arena, identity_private, identity_digest;
     uint64_t identity_irta[3], identity_active_root;
+    uint64_t efi_root, efi_digest;
     uint32_t identity_active_status;
     uint32_t xhci_cmd, xhci_status, xhci_legacy, alias_reason;
     uint32_t xhci_id, xhci_bar_lo, xhci_bar_hi, xhci_pci_command;
@@ -76,6 +81,7 @@ static struct {
     unsigned stage, proof_checks, table_step;
     unsigned identity_step, identity_used, switch_step, inventory_checks;
     unsigned fresh_matches;
+    bool efi_prepared;
     bool table_released, identity_released, tiled_verified;
     bool acquired, mapped, active, retained, released, preflight, identity_live, inventory_stable, display_bars;
     bool full_scanout, graphics_drain, cold_observation, close_io, fresh_range, fresh_returned, upper_drain;
@@ -446,7 +452,7 @@ static bool peer_pci_command(void *ctx, uint16_t requester, uint16_t before, uin
 
 static bool peer_remap_read(void *ctx, uint32_t offset, uint32_t *value)
 {
-    const bool irta = peer_trial.identity_live && (offset == 0xb8 || offset == 0xbc);
+    const bool irta = (peer_trial.identity_live || peer_trial.preflight) && (offset == 0xb8 || offset == 0xbc);
     if (ctx != &peer_trial || !peer_alias(PEER_VTD, !peer_trial.preflight) ||
         (!irta && offset != 0 && offset != 8 && offset != 12 && offset != 16 && offset != 20 &&
          offset != 28 && offset != 32 && offset != 36 && offset != 0x2c && offset != 0x34 &&
@@ -548,6 +554,23 @@ static bool peer_identity_irta(uint64_t *value)
         !peer_remap_read(&peer_trial, 0xbc, &repeat) || hi != repeat) return false;
     *value = (uint64_t)hi << 32 | lo;
     return true;
+}
+
+static void peer_match_efi_preparation(void)
+{
+    const struct limine_efi_system_table_response *system = air_peer_efi_request.response;
+    const struct limine_hhdm_response *direct = hhdm_request.response;
+    if (!system || system->revision || !direct) return;
+    const struct air_efi_peer_prepared *record = air_efi_peer_find(system->address, direct->offset, memmap_request.response);
+    if (!record) return;
+    peer_trial.efi_root = record->root;
+    peer_trial.efi_digest = record->digest;
+    uint64_t irta;
+    peer_trial.efi_prepared = record->previous.unit == PEER_VTD && record->previous.root == peer_trial.original.root &&
+        record->original_backing == (backing.pte[0] & ~UINT64_C(4095)) &&
+        peer_frames_tagged(record->root, record->reserved, PMM_FRAME_RESERVED) &&
+        peer_identity_irta(&irta) && record->previous.irta == irta &&
+        peer_remap_baseline_unchanged() && peer_display_held();
 }
 
 static bool peer_identity_memory(void)
@@ -885,6 +908,7 @@ static void peer_exercise(void)
         peer_trial.original.before != PEER_DISABLED_GSTS || peer_trial.original.after != peer_trial.original.before ||
         !peer_trial.original.root || (peer_trial.original.root & 4095) || peer_trial.original.root >= 0x100000000ull) return;
     if (peer_trial.preflight) {
+        peer_match_efi_preparation();
         const struct intel_peer_pci_io observe = {.context = &peer_trial, .guard = peer_pci_guard,
             .read = peer_pci_sample, .now = now};
         const uint64_t start = now(NULL);
@@ -987,6 +1011,9 @@ int intel_peer_dma_probe_boot(enum intel_peer_dma_boot_mode mode)
             (uint64_t)peer_trial.identity_step, peer_trial.identity_arena, peer_trial.identity_private,
             (uint64_t)peer_trial.identity_used, peer_trial.identity_digest, (uint64_t)peer_trial.identity_released);
     }
+    if (preflight)
+        console_printf("intel-peer-efi-preparation: v=1 root=%x digest=%x matched=%u authority=0\n",
+            peer_trial.efi_root, peer_trial.efi_digest, (uint64_t)peer_trial.efi_prepared);
     if (peer_trial.identity_live)
         console_printf("intel-peer-switch: v=1 step=%u inventory=%u active_status=%x active_root=%x irta_before=%x irta_active=%x irta_after=%x\n",
             (uint64_t)peer_trial.switch_step, (uint64_t)peer_trial.inventory_checks,

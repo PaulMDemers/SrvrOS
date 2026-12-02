@@ -40,12 +40,12 @@ struct intel_peer_dma_control_io {
 struct intel_peer_dma_control {
     const struct intel_peer_dma_control *self;
     struct intel_peer_dma_control_io io;
-    uint64_t original_root, root;
+    uint64_t original_root, root, original_irta;
     uint64_t deadline, first, last;
     unsigned writes;
     enum intel_peer_dma_state state;
     enum intel_peer_dma_stage stage;
-    bool quiescent, identity;
+    bool quiescent, identity, boot_handoff;
 };
 
 /* Exact Air include-all DRHD. The caller independently owns and has made
@@ -61,6 +61,15 @@ bool intel_peer_dma_enable(struct intel_peer_dma_control *, struct intel_peer_dm
  * The same guard must cover the root, table lifetime and restoration. */
 bool intel_peer_dma_enable_identity(struct intel_peer_dma_control *, struct intel_peer_dma_control_io,
                                     uint64_t original_root, uint64_t new_root, uint64_t deadline);
+
+/* Take over an identity root that the earlier boot owner already enabled.
+ * The caller must verify the same-boot record, marked NVS, immutable table
+ * contents and exclusive writer handoff before granting the guard. The
+ * previous root and IRTA must stay reserved. This does no MMIO stores and
+ * cannot establish retirement at a peer destination or on the GPU. */
+bool intel_peer_dma_adopt_identity(struct intel_peer_dma_control *, struct intel_peer_dma_control_io,
+                                   uint64_t original_root, uint64_t original_irta, uint64_t live_root,
+                                   uint64_t deadline);
 
 /* Recheck the live translation/root state under the same owner's guard. */
 bool intel_peer_dma_active(struct intel_peer_dma_control *, uint64_t deadline);

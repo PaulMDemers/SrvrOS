@@ -13,6 +13,14 @@ volatile struct limine_x86_64_keep_iommu_request air_keep_boot_iommu = {
 };
 #endif
 
+#ifdef SRVROS_INTEL_PEER_DMA
+__attribute__((used, section(".limine_requests")))
+volatile struct limine_efi_system_table_request air_peer_efi_request = {
+    .id = LIMINE_EFI_SYSTEM_TABLE_REQUEST_ID,
+    .revision = 0
+};
+#endif
+
 __attribute__((used, section(".limine_requests")))
 volatile struct limine_bootloader_info_request bootloader_info_request = {
     .id = LIMINE_BOOTLOADER_INFO_REQUEST_ID,
