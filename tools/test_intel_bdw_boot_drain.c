@@ -159,6 +159,7 @@ static bool read_register(void *opaque, uint32_t reg, uint32_t *word)
         break;
     case 0x8038:
         *word = closed && f->active && (is(f,"stale-l3") ||
+                (is(f,"surface-peer-l3-after-retirement") && f->waits == 3) ||
                 (is(f,"inherited-drain-l3-after-prefetch") && f->waits == 3) ||
                 (is(f,"inherited-l3-after-engine") && f->waits == 3) ||
                 (f->waits == 1 && !is(f,"no-l3") && !is(f,"driver-bind-no-l3") && !is(f,"widi-open") &&
@@ -341,10 +342,13 @@ static bool no_write_peer_completion(void *opaque, const struct bdw_boot_page_bi
     assert(b == &f->drain->binding && b->driver == f && b->index == f->index && display_access_pinned(&b->display));
     assert(loan == &f->drain->interval && loan->serial == f->drain->loan_serial && loan->lender == &f->range);
     assert(ticket == TICKET && ticket == f->active && !f->releases && !f->peer_checks++);
-    assert(f->drain->engine_acks == 31 && f->drain->l3_ack && f->drain->l3_policy_checks == 2);
+    assert(f->drain->engine_acks == 31 && !f->drain->l3_ack && f->drain->l3_policy_checks == 1);
     if (f->surface) {
         assert(loan->pages.first == BDW_EXISTING_SLOT && loan->pages.pages == BDW_EXISTING_PAGES);
         if (is(f,"surface-peer-firmware-returned")) f->parent_lost = true;
+        /* An L3 pulse occurred before the last peer write reached the destination. */
+        if (is(f,"surface-peer-l3-too-early") || is(f,"surface-peer-l3-after-retirement"))
+            f->waits = 1;
         return !is(f,"surface-peer-pending");
     }
     if (is(f,"inherited-drain-peer-expired")) f->now = f->drain->begin + BDW_TRAFFIC_BLOCK_US;
@@ -511,8 +515,9 @@ static int surface_case(const char *mode, struct fixture *f)
     const struct bdw_boot_drain_io io = {f,parent,clock_now,pause_poll,read_register,read_pte,
         select_l3,request,held,release,NULL,surface_owned,missing_peer ? NULL : no_write_peer_completion,
         firmware_generation,missing_proxy ? NULL : proxy_generation,missing_peer_hold ? NULL : peer_generation};
-    bool pass = is(f,"surface-roundtrip");
-    bool peer_fault = !strncmp(f->mode,"surface-peer-",13);
+    bool later_l3 = is(f,"surface-peer-l3-after-retirement");
+    bool pass = is(f,"surface-roundtrip") || later_l3;
+    bool peer_fault = !pass && !strncmp(f->mode,"surface-peer-",13);
     bool return_fault = is(f,"surface-return-tail") || is(f,"surface-reopen-owner-lost") ||
                         is(f,"surface-hold-proxy-replaced-on-return") || is(f,"surface-hold-peer-replaced-on-return");
     bool retain = return_fault || peer_fault || is(f,"surface-held-tail") || is(f,"surface-front-tail") ||
@@ -525,10 +530,13 @@ static int surface_case(const char *mode, struct fixture *f)
                            missing_peer || missing_proxy || missing_peer_hold ? BDW_DRAIN_NEW : BDW_DRAIN_REFUSED));
     assert(f->requests == (unsigned)(pass || retain) && f->releases == (unsigned)(pass || return_fault));
     assert(trial.peer_completion_seen == (pass || return_fault));
+    if (is(f,"surface-peer-l3-too-early")) assert(!trial.l3_ack);
+    if (later_l3) assert(f->waits == 3);
     if (pass || peer_fault) assert(f->peer_checks == 1);
     if (is(f,"surface-hold-firmware-lost-during-l3") || is(f,"surface-hold-peer-lost-during-l3"))
-        assert(!f->peer_checks && !trial.l3_ack);
-    if (is(f,"surface-hold-firmware-replaced") || is(f,"surface-hold-peer-replaced"))
+        assert(f->peer_checks == 1 && !trial.l3_ack);
+    if (is(f,"surface-hold-firmware-replaced")) assert(f->peer_checks == 1 && !trial.l3_ack);
+    if (is(f,"surface-hold-peer-replaced"))
         assert(f->peer_checks == 1 && trial.l3_ack);
     if (missing_peer || missing_peer_hold || is(f,"surface-hold-no-peer"))
         assert(!f->peer_checks && !f->surface_passes[0] && !trial.l3_selector_writes);
@@ -604,6 +612,11 @@ int test_bdw_boot_drain(const char *mode)
         bool reopen_lost = is(&f,"inherited-drain-reopen-loss");
         bool never_started = wrong_backing || missing_hold || missing_peer;
         bool peer_failed = !strncmp(f.mode,"inherited-drain-peer-",21);
+        bool peer_checked = passed || reopen_lost || peer_failed ||
+            is(&f,"inherited-drain-no-l3") || is(&f,"inherited-drain-late-reset") ||
+            is(&f,"inherited-drain-late-media-reset-ack") || is(&f,"inherited-drain-l3-narrow-held") ||
+            is(&f,"inherited-drain-l3-slice-off") || steering_lost ||
+            is(&f,"inherited-drain-l3-before-prefetch") || is(&f,"inherited-drain-l3-before-gam-idle");
         bool retained = !passed && !never_started && !air_capture && !no_provider && !open_narrow;
         uint64_t first = first_framebuffer + (wrong_backing ? 4096 : 0);
         assert(intel_bdw_boot_drain_run_inherited(&trial,&binding,&f.range,first,framebuffer_bytes,&io) == passed);
@@ -611,7 +624,7 @@ int test_bdw_boot_drain(const char *mode)
                                retained ? BDW_DRAIN_RETAINED : BDW_DRAIN_REFUSED));
         assert(f.requests == (unsigned)(!never_started && !air_capture && !open_narrow && !unposted) &&
                f.releases == (unsigned)(passed || reopen_lost));
-        assert(f.peer_checks == (unsigned)(passed || reopen_lost || peer_failed));
+        assert(f.peer_checks == (unsigned)peer_checked);
         assert(trial.peer_completion_seen == (passed || reopen_lost));
         assert(!f.stores && !f.invalidates && f.pte == binding.original && f.translation == binding.original);
         assert(scanout_interval_held(&trial.interval,mmio,aperture,bytes,fence,f.range.pages) == retained);
@@ -623,7 +636,7 @@ int test_bdw_boot_drain(const char *mode)
         assert(trial.l3_selector_retained == (unposted || steering_lost));
         assert((f.selector == original_selector) == !steering_lost);
         if (passed) assert(trial.l3_policy_checks == 2 && f.banks[0] == 255 && f.banks[1] == 255);
-        if (fresh_after_prefetch) assert(trial.polls == 4 && trial.engine_acks == 31 && trial.l3_ack);
+        if (fresh_after_prefetch) assert(trial.polls == 5 && trial.engine_acks == 31 && trial.l3_ack);
         if (is(&f,"inherited-drain-l3-before-prefetch") || is(&f,"inherited-drain-l3-before-gam-idle"))
             assert(trial.engine_acks == 31 && !trial.l3_ack && trial.l3_policy_checks == 1);
         if (open_narrow) assert(!trial.l3_policy_checks && f.banks[0] == 63);

@@ -75,6 +75,7 @@ OWNED_PAGE_MODES += tuple(f"boot-drain-{mode}" for mode in (
     "surface-front-tail", "surface-return-tail", "surface-reopen-owner-lost", "surface-held-clock",
     "surface-replaced-loan", "surface-missing-peer", "surface-peer-pending", "surface-peer-firmware-returned",
     "surface-peer-proxy-reopened", "surface-peer-tail-moved",
+    "surface-peer-l3-too-early", "surface-peer-l3-after-retirement",
     "surface-hold-missing-proxy", "surface-hold-no-firmware", "surface-hold-no-proxy",
     "surface-hold-firmware-lost-during-l3", "surface-hold-firmware-replaced", "surface-hold-proxy-replaced-on-return",
     "surface-hold-missing-peer", "surface-hold-no-peer", "surface-hold-peer-lost-during-l3",

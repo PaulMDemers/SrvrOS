@@ -710,3 +710,6 @@ test needs a retirement operation outside these GOP paths, or an
 explicit firmware handoff of a command mapping that preserves Pipe A.
 The boot owner still needs to observe earlier peer-destination completion
 and hold firmware and display-proxy traffic out independently.
+The no-write verifier takes the peer receipt under the live traffic ticket.
+Afterward it requires a new quiet L3-low sample and a rising acknowledgement,
+with the same requester holds and original framebuffer pin still valid.

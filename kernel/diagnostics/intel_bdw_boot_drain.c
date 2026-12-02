@@ -129,7 +129,7 @@ static bool check_l3_policy(struct bdw_boot_drain *d, struct bdw_traffic_sample 
     return true;
 }
 
-static bool wait_for_drain(struct bdw_boot_drain *d)
+static bool wait_for_drain(struct bdw_boot_drain *d, bool peer_pending)
 {
     struct bdw_traffic_sample traffic = {.ctx=d, .read=sample, .l3_after_engines=true};
     for (unsigned n = 0; n < GT_ACCESS_POLL_CAP; ++n) {
@@ -138,6 +138,15 @@ static bool wait_for_drain(struct bdw_boot_drain *d)
         if (!intel_bdw_traffic_poll(&traffic, &drained)) return false;
         d->engine_acks = traffic.engine_ack;
         d->l3_ack = traffic.l3_ack;
+        if (peer_pending && traffic.l3_closed_low) {
+            if (!d->io.peer_writes_retired(d->io.ctx, &d->binding, &d->interval, d->ticket) ||
+                !sample_guard(d)) return false;
+            /* Posted writes may have reached the target during the check.
+             * Arm the L3 edge only after another quiet low packet. */
+            peer_pending = false;
+            traffic.l3_closed_low = false;
+            continue;
+        }
         if (drained)
             return intel_bdw_traffic_still_blocked(d, sample) && check_l3_policy(d, &traffic) &&
                    originals_live(d,d->binding.original) &&
@@ -333,18 +342,15 @@ static bool run(struct bdw_boot_drain *d, const struct bdw_boot_page_binding *b,
         return finish(d, BDW_DRAIN_REFUSED);
     if (result != GT_WRITE_DONE || !d->ticket) return finish(d, BDW_DRAIN_RETAINED);
     d->state = BDW_DRAIN_WAITING;
-    if (!wait_for_drain(d)) return finish(d, BDW_DRAIN_RETAINED);
+    if (!wait_for_drain(d, needs_peer_completion)) return finish(d, BDW_DRAIN_RETAINED);
     if (bind) {
         if (!bind_pages(bind)) return finish(d, BDW_DRAIN_RETAINED);
         if (bind->seed.state == BDW_PAGE_SEEDED) expected = bind->seed.entry.replacement;
         if (!originals_live(d,expected) || !held_for_page(bind)) return finish(d, BDW_DRAIN_RETAINED);
     }
     if (needs_peer_completion) {
-        /* Observe the separate peer completion while the acknowledged GPU
-         * block and the pinned interval still belong to this boot owner.
-         * Verify both full-surface vectors after the provider returns. */
-        if (!d->io.peer_writes_retired(d->io.ctx, &d->binding, &d->interval, d->ticket) ||
-            !originals_live(d, expected) || !surface_live(d) ||
+        /* Verify both vectors and the same live holds after L3 completes. */
+        if (!originals_live(d, expected) || !surface_live(d) ||
             !intel_bdw_traffic_still_blocked(d, sample) || !authorized(d) || !tick(d))
             return finish(d, BDW_DRAIN_RETAINED);
         d->peer_completion_seen = true;

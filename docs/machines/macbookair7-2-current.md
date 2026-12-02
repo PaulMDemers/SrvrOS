@@ -1187,6 +1187,28 @@ destination receipt. Preserve the original deadline and all requester
 checks. The physical test still depends on providers for the native hold
 and the peer destination receipt.
 
+The verifier now takes the peer-destination receipt after a quiet packet
+with all five engines acknowledged and WiDi closed. It then requires a
+new quiet L3-low packet and a subsequent rising acknowledgement under the
+same ticket and requester generations. An earlier L3 pulse alone keeps
+the loan and Pipe A pin held. A later ordered pulse permits the no-write
+return. The original 10 ms deadline is unchanged. All 513 host cases,
+292 Q35 cases and 16 peer receipt parser cases passed, along with the
+freestanding 2 KiB frame check.
+
+The Air still needs two native providers. The first must keep the GPM
+request and WiDi exclusion live while engine and L3 acknowledgements
+remain readable. The measured `MISC_CTRL0=0xc5280000` locks CPD GO
+messaging off and the L3 message acknowledgement is GT-controlled. The
+second must witness prior writes reaching the graphics BAR destination.
+Intel's VT-d drain and UEFI's PCI Flush describe completion to system
+memory. The verified upper-range run supplies that narrower remapper
+evidence. Ubuntu remains at 1% with the recovery image installed and no
+new one-shot armed or USB session generated.
+[Broadwell register reference, pp. 587–592, 607 and 859](https://cdrdv2-public.intel.com/690789/intel-gfx-prm-osrc-bdw-vol-02c-commandreference-registers.pdf)
+· [Intel VT-d specification, §6.5.4](https://cdrdv2-public.intel.com/774206/vt-directed-io-spec%20.pdf#page=125)
+· [UEFI 2.10, §14.2.15](https://uefi.org/specs/UEFI/2.10/14_Protocols_PCI_Bus_Support.html#efi-pci-root-bridge-io-protocol-flush)
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep

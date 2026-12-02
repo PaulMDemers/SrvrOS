@@ -40,7 +40,8 @@ struct bdw_boot_drain_io {
                            const struct scanout_interval *, uint64_t original_backing);
     /* Inherited alias and full-surface no-write trials: verify earlier posted peer
      * writes have completed at their destinations and future peer traffic
-     * remains excluded under this exact loan and live traffic ticket. */
+     * remains excluded under this exact loan and live traffic ticket. The
+     * drain must observe a fresh L3 writeback after this receipt. */
     bool (*peer_writes_retired)(void *, const struct bdw_boot_page_binding *,
                                  const struct scanout_interval *, uint64_t ticket);
     /* Inherited and full-surface no-write trials require live firmware,
