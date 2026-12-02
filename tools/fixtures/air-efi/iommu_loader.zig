@@ -39,6 +39,8 @@ fn loaderPath(volume: *const efi.protocol.DevicePath, storage: *[512]u8, child: 
 
 fn chainload() !efi.Status {
     const bs = efi.system_table.boot_services orelse return error.NoBootServices;
+    if (try peer.hostBridgeId(bs) != 0x29c08086) return error.WrongRootBridge;
+    debug("srvr-iommu-efi segment zero root bridge verified\n");
     const image = (try bs.openProtocol(efi.protocol.LoadedImage, efi.handle, .{ .get_protocol = .{} })) orelse return error.NoImage;
     const device = image.device_handle orelse return error.NoDevice;
     const volume = (try bs.openProtocol(efi.protocol.DevicePath, device, .{ .get_protocol = .{} })) orelse return error.NoDevicePath;

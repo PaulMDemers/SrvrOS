@@ -22,12 +22,16 @@ const config_guid: efi.Guid align(8) = .{
 };
 const Receipt = c.struct_air_efi_peer_prepared;
 const PeerState = c.struct_air_efi_peer_incumbent;
+const BridgeRead = *const fn (*RootBridge, u32, u64, usize, *u32) callconv(efi.cc) efi.Status;
 const RootBridge = extern struct {
     parent: efi.Handle,
     poll: [2]usize,
-    mem_read: *const fn (*RootBridge, u32, u64, usize, *u32) callconv(efi.cc) efi.Status,
+    mem_read: BridgeRead,
     mem_write: usize,
-    io_and_pci: [4]usize,
+    io: [2]usize,
+    pci_read: BridgeRead,
+    pci_write: usize,
+    copy_mem: usize,
     dma: [5]usize,
     attributes_and_configuration: [3]usize,
     segment: u32,
@@ -55,6 +59,10 @@ const RootBridge = extern struct {
         return (@as(u64, high) << 32) | low;
     }
 };
+
+comptime {
+    if (@offsetOf(RootBridge, "segment") != 0x90) @compileError("Unexpected x64 EFI PCI Root Bridge I/O layout");
+}
 pub const Prepared = struct {
     pages: []align(page_bytes) efi.Page,
 
@@ -138,7 +146,7 @@ pub fn verifyTopology(bs: *Services) !void {
     if (!matched) return error.MissingDmar;
 }
 
-pub fn inspectPeer(bs: *Services) !PeerState {
+fn rootBridge(bs: *Services) !*RootBridge {
     const handles = (try bs.locateHandleBuffer(.{ .by_protocol = &RootBridge.guid })) orelse return error.NoRootBridge;
     defer bs.freePool(@ptrCast(handles.ptr)) catch {};
     var bridge: ?*RootBridge = null;
@@ -148,7 +156,19 @@ pub fn inspectPeer(bs: *Services) !PeerState {
         if (bridge != null) return error.DuplicateRootBridge;
         bridge = candidate;
     }
-    const pci = bridge orelse return error.NoRootBridge;
+    return bridge orelse error.NoRootBridge;
+}
+
+pub fn hostBridgeId(bs: *Services) !u32 {
+    const bridge = try rootBridge(bs);
+    var value: u32 = undefined;
+    if (bridge.pci_read(bridge, 2, 0, 1, &value) != .success or value == 0xffffffff)
+        return error.PeerPciRead;
+    return value;
+}
+
+pub fn inspectPeer(bs: *Services) !PeerState {
+    const pci = try rootBridge(bs);
     // This preflight is for the same disabled legacy root policy used by
     // the kernel owner. An already active or changed owner is left in place.
     const disabled = 0x41000000;

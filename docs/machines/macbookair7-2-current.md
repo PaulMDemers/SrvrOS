@@ -19,6 +19,26 @@ and the reserved table contents. Keep the original Pipe A backing
 pinned. Check that a missing, replaced or retired root cannot grant
 ownership or completion of any GPU operation.
 
+Source `5bfdf0813` passed the Q35 activation, wrong-root refusal,
+read-only adoption and predecessor restoration. Native read-only release
+`d93ba7b3666deafa` matched USB session `session-000661adfe7c733c-00`.
+All three log hashes, offline exFAT and unmount verified. The one-shot
+was consumed and Ubuntu returned at 1%. The kernel preflight kept the
+original Pipe A backing digest `012970c1aee06011` and observed disabled
+peer root `0x8afa8000`. PCI, peer-remapper and GGTT store counts were
+zero. The pre-driver and terminal EFI rows agreed on `matched=0` with
+no root or digest. The run closed as incomplete. The firmware root,
+IRTA match and live requester and GPU completion remain unverified.
+
+Review found that the EFI PCI Root Bridge I/O declaration omitted
+`CopyMem` ahead of `SegmentNumber`. This made the segment check read the
+preceding firmware function pointer. The corrected declaration checks
+the x64 member offset. All three Q35 boots passed after the fixture began
+using OVMF's real protocol to select segment zero and read the host bridge
+PCI ID. The Air needs
+the same read-only checkpoint to establish whether any earlier or later
+firmware admission check still refuses. [EDK II PCI Root Bridge protocol](https://github.com/tianocore/edk2/blob/master/MdePkg/Include/Protocol/PciRootBridgeIo.h)
+
 The EFI peer-root preparation checkpoint starts at `670bfa996` on main
 `9e5071e63`. Air6,1 PR 567 and Pro11,2 PR 590 remain separate. Scope is
 the Air EFI preflight, the shared VT-d table encoder and its Q35 loader

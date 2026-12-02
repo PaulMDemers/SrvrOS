@@ -113,6 +113,7 @@ def boot(directory, args, mode):
         with subprocess.Popen(command, stdout=log, stderr=log) as process:
             try:
                 output = wait_for_output(debug, lambda s: 'srvr-iommu-efi root=' in s and s.endswith('\n'), process, 35)
+                assert 'srvr-iommu-efi segment zero root bridge verified\n' in output
                 assert 'srvr-iommu-efi native refused foreign hardware\n' in output
                 match = re.search(r'^srvr-iommu-efi root=([0-9a-f]+)$', output, re.MULTILINE)
                 assert match, output
