@@ -664,6 +664,8 @@ class Runner:
         if 'loader/AIRBOOT.EFI' in staged_manifest['sha256'] or AIR_PEER in staged_manifest['sha256']:
             display_args += ['--ubuntu-efi', '/boot/efi/EFI/ubuntu']
         cases = [('save-return', []), ('missing-workspace', ['--probe-missing-workspace'])]
+        if state.get('air_peer_preparation') and state.get('efi_trace_version') == 1:
+            cases.append(('missing-peer-helper', ['--probe-missing-workspace', '--efi-probe-fault', 'missing-helper']))
         if staged_manifest.get('efi_config_handoff') == 1:
             for fault in ('missing-acpi', 'missing-acpi-vector'):
                 cases.append((fault, ['--probe-missing-workspace', '--efi-probe-fault', fault]))
@@ -743,7 +745,8 @@ class Runner:
                     self.guard(manifest, state, installed=True, armed=True)
                     self.media(directory, manifest)  # fresh offline checks and file/session baseline
                     if state.get('efi_trace_version') == 1:
-                        trace = air_efi_trace.read(Path('/boot/efi/EFI/srvros'), state['release'])
+                        trace = air_efi_trace.read(Path('/boot/efi/EFI/srvros'), state['release'],
+                                                   peer=state.get('air_peer_preparation', False))
                         if trace['probe'] or trace['grub'] != 'prepared':
                             raise ValueError('EFI progress seed already used')
                         state['efi_trace_nonce'] = trace['nonce']
@@ -782,7 +785,8 @@ class Runner:
                         blob = (base/name).read_bytes()
                         atomic(directory/name, blob)
                         blobs.append(blob)
-                    trace = air_efi_trace.decode(*blobs, state['release'], state['efi_trace_nonce'])
+                    trace = air_efi_trace.decode(*blobs, state['release'], state['efi_trace_nonce'],
+                                                 peer=state.get('air_peer_preparation', False))
                 except (OSError, ValueError) as error:
                     trace = dict(error=str(error), release=state['release'])
                 atomic(directory/'efi-returned.json', trace)
@@ -805,7 +809,8 @@ class Runner:
             logs = directory / 'returned' / ('raw-' + session)
             if state.get('efi_trace_nonce'):
                 lines = (logs/'boot.log').read_text().splitlines()
-                checkpoints = [line for line in lines if line.startswith('intel-efi-import: ')]
+                summary = 'intel-peer-efi-preparation: ' if state.get('air_peer_preparation') else 'intel-efi-import: '
+                checkpoints = [line for line in lines if line.startswith(summary)]
                 trace['session'] = session
                 trace['kernel_import'] = checkpoints[0] if len(checkpoints) == 1 else 'unavailable'
                 transport = [line for line in lines if line.startswith('intel-efi-transport: ')]
@@ -890,6 +895,9 @@ class Runner:
             if state.get('air_peer_preparation'):
                 preparation = native.get('peer_boot', {}).get('efi_preparation', {})
                 diagnostic_complete = diagnostic_complete and preparation.get('matched') == 1
+                if state.get('efi_trace_nonce'):
+                    diagnostic_complete = (diagnostic_complete and trace.get('grub') == 'returned' and
+                                           trace.get('probe') == dict(entered=True, stage='publish', outcome='ok'))
             if state.get('efi_eg2_clients'):
                 eg2 = trace.get('eg2_clients', {}) if state.get('efi_trace_nonce') else {}
                 diagnostic_complete = diagnostic_complete and eg2.get('state') == 'observed'

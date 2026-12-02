@@ -77,7 +77,7 @@ def make_disk(path, loader, source, release, extra_files=None, *, ubuntu_grub=No
     payload = fat.add_dir(srvros, release)
     loader_dir = fat.add_dir(payload, "loader")
     for name in json.loads((source / "manifest.json").read_text())["sha256"]:
-        if efi_fault == "missing-helper" and name == boot.AIR_HANDOFF:
+        if efi_fault == "missing-helper" and name in (boot.AIR_HANDOFF, boot.AIR_PEER):
             continue
         parent = loader_dir if name.startswith("loader/") else payload
         data = (source / name).read_bytes()
@@ -1529,12 +1529,17 @@ def main():
                 if progress and sys.exc_info()[0] is None:
                     blobs = [subprocess.check_output(["mtype", "-i", f"{disk}@@1048576", f"::/EFI/srvros/{name}"])
                              for name in (air_efi_trace.GRUB, air_efi_trace.PROBE)]
-                    expected = air_efi_trace.decode(progress[air_efi_trace.GRUB], progress[air_efi_trace.PROBE], release)
-                    trace = air_efi_trace.decode(*blobs, release, expected["nonce"])
+                    peer = boot.AIR_PEER in manifest["sha256"]
+                    expected = air_efi_trace.decode(progress[air_efi_trace.GRUB], progress[air_efi_trace.PROBE],
+                                                    release, peer=peer)
+                    trace = air_efi_trace.decode(*blobs, release, expected["nonce"], peer=peer)
                     (logs/"efi-progress.json").write_text(json.dumps(trace, indent=2)+"\n")
                     grub_state, checkpoints, kernel = "returned", dict.fromkeys(air_efi_trace.STAGES, 0), "ready"
                     if args.efi_probe_fault == "missing-helper":
                         grub_state, checkpoints, kernel = "load-failed", {}, "absent"
+                    elif peer:
+                        grub_state = "start-failed"
+                        checkpoints = dict(entered=True, stage="display", outcome="MissingDisplayBranch")
                     elif args.efi_probe_fault in ("missing-acpi", "missing-acpi-vector") and manifest.get("efi_config_handoff")==1:
                         checkpoints["locate"] = 0x800000000000000e
                         output = serial.read_text(errors="replace")
@@ -1608,7 +1613,9 @@ def main():
                                 raise ValueError("Missing same-branch EFI blitter marker fixture")
                     if trace["grub"] != grub_state or trace["probe"] != checkpoints:
                         raise ValueError("Unexpected EFI progress on OVMF: " + str(trace))
-                    if f"intel-efi-import: status={kernel} " not in serial.read_text(errors="replace"):
+                    marker = (r"^intel-peer-efi-preparation: v=1 root=0x0+ digest=0x0+ matched=0 authority=0\s*$"
+                              if peer else rf"^intel-efi-import: status={kernel} ")
+                    if not re.search(marker, serial.read_text(errors="replace"), re.M):
                         raise ValueError("Missing kernel import checkpoint")
             if args.audio_check:
                 import wave

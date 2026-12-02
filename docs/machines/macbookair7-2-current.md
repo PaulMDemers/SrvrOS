@@ -35,9 +35,23 @@ Review found that the EFI PCI Root Bridge I/O declaration omitted
 preceding firmware function pointer. The corrected declaration checks
 the x64 member offset. All three Q35 boots passed after the fixture began
 using OVMF's real protocol to select segment zero and read the host bridge
-PCI ID. The Air needs
-the same read-only checkpoint to establish whether any earlier or later
-firmware admission check still refuses. [EDK II PCI Root Bridge protocol](https://github.com/tianocore/edk2/blob/master/MdePkg/Include/Protocol/PciRootBridgeIo.h)
+PCI ID. [EDK II PCI Root Bridge protocol](https://github.com/tianocore/edk2/blob/master/MdePkg/Include/Protocol/PciRootBridgeIo.h)
+
+Corrected native release `cf38a825aa0894e6` at source `e3457a314`
+matched USB session `session-000661aeaffc6ff6-00`. All three hashes and
+the offline exFAT check passed, the USB was unmounted, the one-shot was
+consumed, and Ubuntu returned at 1%. Stage 12 preserved Pipe A backing
+digest `012970c1aee06011` and the disabled peer root `0x8afa8000`, with
+zero PCI, remapper and GGTT stores. The EFI rows still agree on
+`matched=0` with no root or digest, so the EFI table and the incumbent
+IRTA comparison remain unverified. The run closed as incomplete.
+
+The next preflight saves the release-bound GRUB load status and the
+EFI helper's entry and final outcome on the ESP. A refusal records the
+first failed EFI stage, and successful publication can be compared
+with the kernel's USB import row. The helper writes its receipt around
+the sampling interval and preserves the existing admission checks.
+This instrumentation supplies no requester hold or GPU completion.
 
 The EFI peer-root preparation checkpoint starts at `670bfa996` on main
 `9e5071e63`. Air6,1 PR 567 and Pro11,2 PR 590 remain separate. Scope is

@@ -1,5 +1,6 @@
 import unittest
 
+import air_efi_trace as trace
 from hardware_boot import EDP_CONFIGS, limine_config
 from intel_edp_peer_dma import (BARS_DRAIN_PROFILE, FRESH_RANGE_PROFILE, IO_DECODE_PROFILE, HEX, KEYS, ROW,
                                UPPER_DRAIN_PROFILE, XHCI_HEX, XHCI_KEYS, XHCI_ROW, checkpoint, recipe, result)
@@ -50,6 +51,24 @@ def graphics_checkpoint(mode):
 
 
 class PeerBootTest(unittest.TestCase):
+    def test_efi_trace_distinguishes_refusal_from_publication(self):
+        release = '0123456789abcdef'
+        seed = trace.seed(release)
+        env = seed[trace.GRUB]
+        probe = bytearray(seed[trace.PROBE])
+        self.assertEqual(trace.decode(env, probe, release, peer=True)['probe'], {})
+        probe[64:128] = b'entered ok\n'.ljust(64, b'\0')
+        self.assertEqual(trace.decode(env, probe, release, peer=True)['probe'], dict(entered=True))
+        for stage, outcome in (('incumbent', 'NoRootBridge'), ('publish', 'ok')):
+            probe[128:192] = f'{stage} {outcome}\n'.encode().ljust(64, b'\0')
+            self.assertEqual(trace.decode(env, probe, release, peer=True)['probe'],
+                             dict(entered=True, stage=stage, outcome=outcome))
+        with self.assertRaisesRegex(ValueError, 'identity'):
+            trace.decode(env, probe, release, 'different-boot', peer=True)
+        probe[64:128] = bytes(64)
+        with self.assertRaisesRegex(ValueError, 'outcome'):
+            trace.decode(env, probe, release, peer=True)
+
     def test_upper_drain_joins_three_pte_samples_to_the_census_and_restore(self):
         command, base, scope, drain = graphics_checkpoint('peer-upper-drain')
         for old, new in (('end=68000', 'end=868000'), ('end=46400', 'end=846400'),

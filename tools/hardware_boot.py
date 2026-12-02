@@ -824,6 +824,8 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
             manifest["alias_flip_version"] = ALIAS_FLIP_VERSION
         if intel_edp_span_handoff in PEER_EDP_MODES:
             manifest["peer_dma_boot_version"] = PEER_DMA_BOOT_VERSION
+        if intel_edp_span_handoff == "peer-preflight":
+            manifest["efi_trace_version"] = 1
         if intel_gt_flush:
             manifest["efi_trace_version"] = 1
             manifest["efi_config_handoff"] = 1
@@ -881,11 +883,15 @@ def grub_config(uuid, current, previous=None, *, handoff_releases=(), trace_rele
                   "    insmod part_gpt", "    insmod fat", "    insmod chain",
                   f"    search --no-floppy --fs-uuid --set=root {uuid}"]
         if release in air_peer_releases:
-            lines += ["    echo 'SrvrOS: preparing the read-only EFI peer-root checkpoint'",
-                      f"    if chainloader /EFI/srvros/{release}/{AIR_PEER}; then", "        boot", "    fi"]
-        if release in handoff_releases:
+            lines.append("    echo 'SrvrOS: preparing the read-only EFI peer-root checkpoint'")
+            helper = AIR_PEER
+        elif release in handoff_releases:
             lines.append("    echo 'SrvrOS: reading the EFI display handoff'")
-            chain = f"chainloader /EFI/srvros/{release}/{AIR_HANDOFF}"
+            helper = AIR_HANDOFF
+        else:
+            helper = None
+        if helper:
+            chain = f"chainloader /EFI/srvros/{release}/{helper}"
             if release in trace_releases:
                 trace = "/EFI/srvros/" + air_efi_trace.GRUB
                 lines += ["    insmod loadenv", "    unset air_release",

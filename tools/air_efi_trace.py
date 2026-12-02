@@ -19,7 +19,9 @@ def seed(release):
     return {GRUB: env.encode().ljust(1024, b'#'), PROBE: header.ljust(512, b'\0')}
 
 
-def decode(env, probe, release, nonce=None):
+def decode(env, probe, release, nonce=None, *, peer=False):
+    if peer:
+        return _decode_progress(env, probe, release, nonce, peer=True)
     result = _decode_progress(env, probe[:512], release, nonce)
     if len(probe) > 512:
         clients = result.get('eg2_clients', {})
@@ -140,7 +142,7 @@ def verify_branch(routes, raw, log):
     return expected
 
 
-def _decode_progress(env, probe, release, nonce):
+def _decode_progress(env, probe, release, nonce, *, peer=False):
     header = re.match(rb'SRVR-AIR-EFI-V1 ([0-9a-f]{16}) ([0-9a-f]{16})\n', probe)
     if len(probe) != 512 or not header or any(probe[header.end():64]):
         raise ValueError('Invalid EFI progress file')
@@ -154,6 +156,17 @@ def _decode_progress(env, probe, release, nonce):
     state = fields.get('air_state')
     if state not in ('prepared','selected','loaded','load-failed','returned','start-failed'):
         raise ValueError('Unknown GRUB progress')
+    if peer:
+        entry, terminal = probe[64:128], probe[128:192]
+        if any(probe[192:]) or (any(entry) and entry != b'entered ok\n'.ljust(64, b'\0')):
+            raise ValueError('Invalid EFI peer entry')
+        progress = {'entered': True} if any(entry) else {}
+        if any(terminal):
+            row = re.fullmatch(rb'(display|topology|incumbent|tables|recheck|publish) ([A-Za-z][A-Za-z0-9]*)\n\x00*', terminal)
+            if not progress or not row or (row[2] == b'ok' and row[1] != b'publish'):
+                raise ValueError('Invalid EFI peer outcome')
+            progress.update(stage=row[1].decode(), outcome=row[2].decode())
+        return dict(release=tag, nonce=token, grub=state, probe=progress)
     progress = {}
     for i, stage in enumerate(STAGES, 1):
         block = probe[i*64:(i+1)*64]
@@ -202,8 +215,8 @@ def _decode_progress(env, probe, release, nonce):
     return result
 
 
-def read(base, release, nonce=None):
-    return decode((base / GRUB).read_bytes(), (base / PROBE).read_bytes(), release, nonce)
+def read(base, release, nonce=None, *, peer=False):
+    return decode((base / GRUB).read_bytes(), (base / PROBE).read_bytes(), release, nonce, peer=peer)
 
 
 def check_reseed(base):

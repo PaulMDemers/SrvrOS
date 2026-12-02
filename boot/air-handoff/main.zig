@@ -612,6 +612,16 @@ fn openTrace(bs: *Services) !*File {
     return file;
 }
 const Phase = enum(u8) { entered = 1, capture, locate, allocate, install };
+const PeerPhase = enum { entered, display, topology, incumbent, tables, recheck, publish };
+
+fn markPeer(file: ?*File, phase: PeerPhase, outcome: []const u8) void {
+    const f = file orelse return;
+    var block = [_]u8{0} ** 64;
+    _ = std.fmt.bufPrint(&block, "{s} {s}\n", .{ @tagName(phase), outcome }) catch return;
+    f.setPosition(if (phase == .entered) 64 else 128) catch return;
+    if ((f.write(&block) catch return) == block.len) f.flush() catch {};
+}
+
 fn mark(file: ?*File, phase: Phase, value: u64) void {
     const f = file orelse return;
     var block = [_]u8{0} ** 64;
@@ -744,14 +754,18 @@ fn peerCapture(bs: *Services, r: *Record) !PeerDisplay {
     };
 }
 
-fn preparePeerRoot(bs: *Services) !void {
+fn preparePeerRoot(bs: *Services, phase: *PeerPhase) !void {
     const peer = @import("peer_root.zig");
     var before = std.mem.zeroes(Record);
     const branch = try peerCapture(bs, &before);
+    phase.* = .topology;
     try peer.verifyTopology(bs);
+    phase.* = .incumbent;
     const previous = try peer.inspectPeer(bs);
+    phase.* = .tables;
     const root = try peer.prepare(bs, before.scanout.first_pte & ~@as(u64, 4095));
     errdefer bs.freePages(root.pages) catch {};
+    phase.* = .recheck;
     var after = std.mem.zeroes(Record);
     if (!std.meta.eql(branch, try peerCapture(bs, &after)) or !std.meta.eql(before.scanout, after.scanout) or
         !std.meta.eql(before.layout, after.layout) or !std.mem.eql(u64, &before.entries, &after.entries) or
@@ -764,14 +778,24 @@ fn preparePeerRoot(bs: *Services) !void {
     if (!std.meta.eql(previous, try peer.inspectPeer(bs)) or
         (previous.root >= root_start and previous.root < root_end))
         return error.ChangedPeerOwner;
+    phase.* = .publish;
     try root.publish(bs, previous);
 }
 
 pub fn runPeerPreflight() Status {
     const bs = efi.system_table.boot_services orelse return .unsupported;
+    const trace = openTrace(bs) catch null;
+    defer if (trace) |file| file.close() catch {};
+    markPeer(trace, .entered, "ok");
     // The temporary owner supplies only an unpublished root. EFI and this
     // record cannot grant device completion or permission to change scanout.
-    preparePeerRoot(bs) catch return .unsupported;
+    // Keep ESP writes outside the display and remapper sampling interval.
+    var phase: PeerPhase = .display;
+    preparePeerRoot(bs, &phase) catch |err| {
+        markPeer(trace, phase, @errorName(err));
+        return .unsupported;
+    };
+    markPeer(trace, .publish, "ok");
     return .success;
 }
 
