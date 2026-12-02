@@ -10,6 +10,15 @@ tear-free scanout is still pending.
 
 ## Current Air7,2 work on PR 301
 
+The EFI peer-root preparation checkpoint starts at `670bfa996` on main
+`9e5071e63`. Air6,1 PR 567 and Pro11,2 PR 590 remain separate. Scope is
+the Air EFI preflight, the shared VT-d table encoder and its Q35 loader
+fixture. Prepare an unpublished EFI-reserved root that excludes the two
+graphics BARs and the full graphics RMRR from ordinary peer DMA while
+preserving the separately routed GPU. Prove the tables in the disposable
+loader fixture. Native activation and any reboot depend on the Air's
+live requester and completion evidence.
+
 The earlier-owner checkpoint starts at `456107905` on main `9e5071e63`.
 Air6,1 PR 567 and Pro11,2 PR 590 remain separate. Scope is the dedicated
 Limine handoff request, the fenced no-write drain and the EFI-to-kernel
