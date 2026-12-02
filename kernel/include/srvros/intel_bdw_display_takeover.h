@@ -23,6 +23,8 @@ struct bdw_display_takeover_io {
     /* Prepare the existing reset provider. Read-only, including refusal. */
     bool (*prepare_reset)(void *, const struct bdw_edp_source_image *, const struct bdw_flr_report *,
                           struct bdw_display_takeover_reset *);
+    /* Register before blanking. The reset uses this with its own I/O context. */
+    bdw_flr_peer_completion_fn peer_writes_retired;
     /* Reestablish clock, well, PPS and PWM under the original dark owner. */
     bool (*recover)(void *, const struct bdw_edp_source_image *, const struct bdw_flr_report *);
     /* Grant one exclusive candidate while dark, for this exact completed reset,

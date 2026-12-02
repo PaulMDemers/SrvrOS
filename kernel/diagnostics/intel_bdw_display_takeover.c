@@ -48,7 +48,7 @@ static bool range_owned(const struct takeover_attempt *a, const struct bdw_edp_s
                                     t->seed.state == BDW_PAGE_SEEDED)) &&
         a->loan_serial && reservation_held(a) &&
         t->reset.stage == BDW_FLR_COMPLETE && t->reset.reset_issued && !t->reset.retained &&
-        t->reset.engine_acks == 31 && t->reset.l3_ack && t->reset.traffic_blocked;
+        t->reset.engine_acks == 31 && t->reset.peer_completion && t->reset.l3_ack && t->reset.traffic_blocked;
 }
 
 static bool probe_scope(struct takeover_attempt *a, const struct bdw_edp_source_image *image, bool restored)
@@ -145,6 +145,7 @@ static enum bdw_edp_dark_result take_while_dark(void *opaque, const struct bdw_e
     if (!display_access_held(&a->display) || !d->held(d->context,image)) return BDW_EDP_DARK_REFUSED;
     if (!prepared) return BDW_EDP_DARK_UNCHANGED;
     const struct bdw_flr_pci_image pci = reset.pci;
+    reset.io.peer_writes_retired = a->io->peer_writes_retired;
     if (!intel_bdw_flr(&reset.io,&pci,reset.drain,&t->reset)) {
         const struct bdw_flr_report *r = &t->reset;
         return r->retained || r->block_issued || r->reset_issued || r->stores ?
@@ -180,7 +181,8 @@ static bool run_takeover(struct bdw_display_takeover *t, const struct display_ac
 {
     if (!t || t->object || !image || !image->backing_physical || (image->backing_physical & 4095) ||
         image->mapped_bytes > UINT64_MAX - image->backing_physical ||
-        !io || !io->prepare_reset || !io->recover || !io->range || !io->display.held || !io->observe_scope ||
+        !io || !io->prepare_reset || !io->peer_writes_retired || !io->recover || !io->range ||
+        !io->display.held || !io->observe_scope ||
         !io->page.ctx || !io->page.now || !io->page.read_pte ||
         (!probe && (!io->page.prove || !io->page.exchange || !io->page.invalidate ||
                     !io->page.post_invalidate || !io->page.read_aperture || !io->page.peer_writes_retired)) ||

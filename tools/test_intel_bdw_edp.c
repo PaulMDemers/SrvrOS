@@ -89,6 +89,7 @@ enum flr_admission_fault {
     GT_FOREIGN_FLR_AFTER_BLOCK, GT_OWNER_NOT_REGISTERED, GT_OWNER_REPLACED, GT_OWNER_LOST_AT_DRAIN, GT_REOPEN_AT_CONFIG, GT_PROGRESSIVE_BLOCK,
     GT_L3_BEFORE_ENGINES,
     DRAIN_IO_REPLACED, DRAIN_SEQUENCE_CHANGED, DRAIN_COMPLETION_LOST, DRAIN_RESULT_OWNER_CHANGED,
+    GT_L3_BEFORE_PEER, PEER_DESTINATION_PENDING, PEER_HOLD_LOST,
 };
 
 #define TEST_REFERENCE_CRC 0x5d3928e4u
@@ -124,7 +125,7 @@ struct source_fixture {
     struct intel_vtd_drain drain;
     struct intel_vtd_drain_source drain_source;
     unsigned drain_stores, drain_reads_after_store;
-    unsigned block_calls, decode_closes, media_reads, l3_reads, gam_reads;
+    unsigned block_calls, decode_closes, media_reads, l3_reads, gam_reads, peer_checks;
     unsigned l3_selector, l3_banks[2], l3_fault_bank;
     enum l3_policy_fault l3_fault;
     bool l3_fault_held;
@@ -942,7 +943,8 @@ static bool flr_gt_read(void *context, uint32_t offset, uint32_t *word)
         break;
     case 0x8038:
         if (block) {
-            unsigned pulse = s->flr_fault == GT_L3_BEFORE_ENGINES ? 2 : 4;
+            unsigned pulse = s->flr_fault == GT_L3_BEFORE_ENGINES ? 2 :
+                s->flr_fault == GT_L3_BEFORE_PEER ? 4 : 5;
             *word = ++s->l3_reads == pulse && s->flr_fault != GT_NO_L3;
         } else {
             *word = s->flr_fault == GT_STALE_L3;
@@ -983,6 +985,17 @@ static bool flr_block_held(void *context, const struct bdw_flr_report *request)
     struct source_fixture *s = context;
     return flr_held(s) && request == s->block_owner && s->block_epoch == s->image.epoch &&
            request == s->flr_drain.attempt && !s->lost_block_owner;
+}
+
+static bool flr_peer_completion(void *context, const struct bdw_flr_pci_image *image,
+                                const struct bdw_flr_drain *child)
+{
+    struct source_fixture *s = context;
+    assert(flr_block_held(s, s->active_flr) && flr_admitted(s, image, child));
+    assert(!s->peer_checks++ && !s->decode_closes && !s->drain_stores && !s->flr_writes);
+    assert(s->active_flr->engine_acks == 31 && !s->active_flr->l3_ack);
+    if (s->flr_fault == PEER_HOLD_LOST) s->lost_block_owner = true;
+    return s->flr_fault != PEER_DESTINATION_PENDING;
 }
 
 static enum intel_gt_write flr_gt_block(void *context, const struct bdw_flr_report *request)
@@ -1089,7 +1102,8 @@ static enum intel_gt_write flr_write(void *context, uint8_t offset, unsigned byt
 {
     struct source_fixture *s = context;
     if (offset == 4 && word == 0x400) {
-        assert(s->active_flr->traffic_blocked && s->active_flr->engine_acks == 31u &&
+        assert(s->peer_checks == 1 && s->active_flr->peer_completion &&
+               s->active_flr->traffic_blocked && s->active_flr->engine_acks == 31u &&
                s->active_flr->l3_ack && s->block_calls == 1 && s->media_reads == 4);
         assert(s->active_flr->l3_policy_checks == 2 && !s->active_flr->l3_selector_retained &&
                s->l3_selector == 0x10000000 && s->l3_banks[0] == 0xff && s->l3_banks[1] == 0xff);
@@ -1205,7 +1219,7 @@ static void setup_reset(struct source_fixture *s, const struct bdw_edp_source_im
         s->flr_config[4 + i] = pci.bar[i];
     const struct bdw_flr_io io = {
         s, flr_held, flr_admitted, flr_read, flr_write, source_now, source_delay, flr_gt_read, flr_gt_block, flr_block_held,
-        flr_select_l3,
+        flr_select_l3, flr_peer_completion,
     };
     /* The fixture registers the child to the same display epoch and requester
      * before handing off. The actual remapper core issues and polls its store. */
@@ -1554,11 +1568,18 @@ static int test_takeover(const char *mode)
     if (takeover_is(&f,"takeover-traffic-open")) f.display.flr_fault = GT_AIR_MEDIA_TRACE;
     bool early_l3 = takeover_is(&f,"takeover-l3-before-engines");
     if (early_l3) f.display.flr_fault = GT_L3_BEFORE_ENGINES;
+    bool early_peer_l3 = takeover_is(&f,"takeover-l3-before-peer");
+    if (early_peer_l3) f.display.flr_fault = GT_L3_BEFORE_PEER;
+    bool peer_pending = takeover_is(&f,"takeover-peer-pending");
+    if (peer_pending) f.display.flr_fault = PEER_DESTINATION_PENDING;
+    bool peer_hold_lost = takeover_is(&f,"takeover-peer-hold-lost");
+    if (peer_hold_lost) f.display.flr_fault = PEER_HOLD_LOST;
+    bool peer_missing = takeover_is(&f,"takeover-peer-provider-missing");
     if (takeover_is(&f,"takeover-drain-io")) f.display.flr_fault = DRAIN_IO_REPLACED;
     if (takeover_is(&f,"takeover-drain-sequence")) f.display.flr_fault = DRAIN_SEQUENCE_CHANGED;
     if (takeover_is(&f,"takeover-drain-completion")) f.display.flr_fault = DRAIN_COMPLETION_LOST;
     if (takeover_is(&f,"takeover-drain-result-owner")) f.display.flr_fault = DRAIN_RESULT_OWNER_CHANGED;
-    bool drain_fault = f.display.flr_fault >= DRAIN_IO_REPLACED;
+    bool drain_fault = f.display.flr_fault >= DRAIN_IO_REPLACED && f.display.flr_fault <= DRAIN_RESULT_OWNER_CHANGED;
     if (takeover_is(&f,"takeover-bad-crc") || takeover_is(&f,"takeover-probe-bad-crc"))
         f.display.fault = SOURCE_SECOND_CRC_WRONG;
     bool l3_before = takeover_is(&f,"takeover-l3-before"), l3_held = takeover_is(&f,"takeover-l3-held");
@@ -1573,14 +1594,25 @@ static int test_takeover(const char *mode)
     if (takeover_alias_seed(&f) || probe_alias) f.pte = f.translation = f.display.image.backing_physical | 1;
     f.display.panel.aux_setup = 0x24030152u;
     struct bdw_display_takeover_io io = {.display=source_io(&f.display),.prepare_reset=takeover_reset,
+        .peer_writes_retired=peer_missing ? NULL : flr_peer_completion,
         .recover=takeover_recover,.range=takeover_range,.observe_scope=takeover_probe_scope,
-        .page={&f,takeover_prove,takeover_now,takeover_read,takeover_exchange,takeover_invalidate,
-               takeover_post_invalidate,takeover_aperture_read,takeover_peers_retired}};
+        .page={.ctx=&f,.prove=takeover_prove,.now=takeover_now,.read_pte=takeover_read,
+               .exchange=takeover_exchange,.invalidate=takeover_invalidate,
+               .post_invalidate=takeover_post_invalidate,.read_aperture=takeover_aperture_read,
+               .peer_writes_retired=takeover_peers_retired}};
     io.display.read = takeover_read_display;
     assert(display_access_acquire(42,&f.lease));
     assert(scanout_interval_protect_boot_framebuffer(takeover_mmio,takeover_aperture,takeover_bytes,takeover_fence));
     assert(scanout_interval_import_firmware(&f.occupied,takeover_mmio,takeover_aperture,takeover_bytes,takeover_fence,
                                             (struct scanout_space_range){12292,1}));
+    if (peer_missing) {
+        assert(!intel_bdw_display_takeover_probe(&takeover,&f.lease,&io,&f.display.image,&reference));
+        assert(!takeover.object && !f.display.dark && f.display.panel.backlight && !f.display.step);
+        assert(!f.display.block_calls && !f.display.decode_closes && !f.display.flr_writes && !f.stores);
+        assert(display_access_release(&f.lease,true));
+        printf("PASS %s\n",mode);
+        return 0;
+    }
     if (probe) {
         io.page = (struct bdw_boot_page_io){.ctx=&f,.now=takeover_now,.read_pte=takeover_read};
         bool passed = takeover_is(&f,"takeover-probe-roundtrip") || probe_alias;
@@ -1621,7 +1653,8 @@ static int test_takeover(const char *mode)
                          takeover_is(&f,"takeover-late-framebuffer-alias") || takeover_is(&f,"takeover-dark-read-error");
     bool loan_retained = stale || after_seed || proxy_after_seed || firmware_after_rollback ||
                          lost_owner || failed_sample || takeover_is(&f,"takeover-bad-crc");
-    bool retained = loan_retained || drain_fault || l3_held || l3_selector || early_l3 ||
+    bool peer_fault = early_peer_l3 || peer_pending || peer_hold_lost;
+    bool retained = loan_retained || drain_fault || l3_held || l3_selector || early_l3 || peer_fault ||
                     takeover_is(&f,"takeover-traffic-open");
     assert(ok == (takeover_is(&f,"takeover-roundtrip") || takeover_is(&f,"takeover-range-protected") ||
                   takeover_is(&f,"takeover-alias-seed")));
@@ -1640,10 +1673,11 @@ static int test_takeover(const char *mode)
     assert(scanout_interval_held(&f.occupied,takeover_mmio,takeover_aperture,takeover_bytes,takeover_fence,f.occupied.pages));
     assert(takeover.reset.reset_issued == (!takeover_is(&f,"takeover-reset-declined") &&
                                          !takeover_is(&f,"takeover-traffic-open") && !drain_fault &&
-                                         !l3_before && !l3_held && !l3_selector && !early_l3));
-    if (early_l3) {
+                                         !l3_before && !l3_held && !l3_selector && !early_l3 && !peer_fault));
+    if (early_l3 || peer_fault) {
         assert(takeover.reset.block_issued && takeover.reset.engine_acks == 31u &&
                !takeover.reset.l3_ack && !takeover.reset.traffic_blocked && takeover.reset.retained);
+        assert(f.display.peer_checks == 1 && takeover.reset.peer_completion == (early_l3 || early_peer_l3));
         assert(!f.display.decode_closes && !f.display.flr_writes && !f.display.drain_stores && !f.grants);
     }
     if (drain_fault) {
@@ -1740,7 +1774,7 @@ static unsigned test_cycle(void)
     f = (struct source_fixture){.exercise_flr = true};
     assert(run_cycle(&f, &r) && r.stage == BDW_EDP_CYCLE_COMPLETE && !r.retained);
     assert(f.flr.reset_issued && f.flr.ready_polls == 3 && f.flr_writes == 5);
-    assert(f.flr.block_issued && f.flr.traffic_blocked && f.flr.l3_ack && f.flr.traffic_polls == 4);
+    assert(f.flr.block_issued && f.flr.peer_completion && f.flr.traffic_blocked && f.flr.l3_ack && f.flr.traffic_polls == 5);
     assert(f.flr.stores == 6 && f.media_reads == 4 && f.decode_closes == 1);
     assert(f.flr.stage == BDW_FLR_COMPLETE && !f.flr.retained);
     assert(f.reopen.phase == BDW_EDP_REOPEN_READY && f.reopen.writes == 3 && !f.reopen.retained);
@@ -1841,7 +1875,7 @@ static unsigned test_cycle(void)
     }
     /* Stale PM reset ACKs can remain after GAM's reset reasons clear.
      * Check the open sample, the end of the fresh pulse, and the hold. */
-    const unsigned reset_samples[] = {0, 3, 4};
+    const unsigned reset_samples[] = {0, 3, 4, 5};
     const unsigned reset_bits[] = {2, 4, 5, 6, 7, 8, 10, 11};
     for (unsigned i = 0; i < sizeof(reset_samples)/sizeof(reset_samples[0]); ++i) {
         unsigned sample = reset_samples[i];
@@ -1859,7 +1893,7 @@ static unsigned test_cycle(void)
         ++traffic_cases;
     }
     f = (struct source_fixture){.exercise_flr = true, .flr_fault = GT_PROGRESSIVE_BLOCK};
-    assert(run_cycle(&f, &r) && f.flr.block_issued && f.flr.traffic_polls == 4);
+    assert(run_cycle(&f, &r) && f.flr.block_issued && f.flr.traffic_polls == 5);
     assert(f.flr.l3_ack && f.flr.traffic_blocked && f.flr.reset_issued && f.drain_stores == 1);
     return writes + 49 + traffic_cases;
 }

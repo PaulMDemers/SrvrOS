@@ -771,12 +771,16 @@ the inherited translations, so the takeover still needs an explicit range
 handoff or a driver-owned range initialized after a qualified reset.
 
 The joined takeover holds the original display exclusion from before
-shutdown through the first GGTT round trip. After Pipe A and the panel
-are dark, it runs the existing PCI AF reset and remapper drain under the
-same owner. It requires the fresh engine and L3 acknowledgements before
-reset. If reset is declined before any possible store, the same cycle
-rebuilds the original panel path and reports refusal. A potentially
-issued request or reset with uncertain completion retains ownership.
+shutdown through the first GGTT round trip. Admission requires a peer
+destination completion provider before blanking the panel. Once the panel
+is dark, the PCI AF reset path checks all five engines and takes the peer
+receipt for the saved graphics BARs under the active requester hold. It
+then requires a new quiet L3-low sample and a fresh rising acknowledgement
+before closing decode. The same owner holds exclusion through the graphics
+remapper drain, reset and decode reopening. If reset is declined before
+any possible store, the same cycle rebuilds the original panel path and
+reports refusal. A potentially issued request or reset with uncertain
+completion retains ownership.
 
 After reset and powered-resource recovery, the same boot driver can
 grant one candidate under the original CPU root and a new ownership

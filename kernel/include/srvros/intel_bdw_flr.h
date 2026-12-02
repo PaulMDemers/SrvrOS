@@ -18,7 +18,7 @@ struct bdw_flr_report {
     uint64_t elapsed_us;
     unsigned traffic_polls, l3_policy_checks, l3_selector_writes;
     uint32_t engine_acks;
-    bool block_issued, l3_ack, traffic_blocked, reset_issued, l3_selector_retained, retained;
+    bool block_issued, peer_completion, l3_ack, traffic_blocked, reset_issued, l3_selector_retained, retained;
 };
 
 /* These are the original one-use objects registered to the held requester.
@@ -35,6 +35,11 @@ struct bdw_flr_drain {
      * retaining the parent requester hold and the original source identity. */
     bool (*retire_alias)(void *, const struct intel_vtd_drain_source *, const struct intel_vtd_drain *);
 };
+
+/* Verify prior posted writes to the exact saved graphics BARs reached
+ * their destinations while the original requester hold is active. */
+typedef bool (*bdw_flr_peer_completion_fn)(void *, const struct bdw_flr_pci_image *,
+                                          const struct bdw_flr_drain *);
 
 struct bdw_flr_io {
     void *context;
@@ -65,11 +70,13 @@ struct bdw_flr_io {
     /* Under the same powered owner, compare and change only the MCR
      * slice/bank selector at 0xfdc. The core verifies posted readback. */
     enum intel_gt_write (*select_l3)(void *, uint32_t expected, uint32_t target);
+    bdw_flr_peer_completion_fn peer_writes_retired;
 };
 
 /* Start with Command 0x403, MSI disabled and the display dark. Observe the
- * fresh GT flush/block transaction with full L3 policy before and after,
- * then close IO/MEM for config-only reset.
+ * fresh GT flush/block transaction with full L3 policy before and after.
+ * Require independent peer completion before arming the L3 edge, then close
+ * IO/MEM for config-only reset.
  * Run a fresh graphics DRHD drain under the original hold before AFCTL.
  * Reopen the exact original memory BARs with bus mastering and interrupts
  * disabled. The caller still owns clocks, backing and display recovery.

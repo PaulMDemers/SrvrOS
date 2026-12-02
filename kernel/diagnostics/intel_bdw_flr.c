@@ -170,6 +170,13 @@ static bool block_traffic(struct attempt *a)
         a->report->engine_acks = sample.engine_ack;
         a->report->l3_ack = sample.l3_ack;
         if (!sampled) return false;
+        if (!a->report->peer_completion && sample.l3_closed_low) {
+            if (!a->io->peer_writes_retired(a->io->context, a->image, a->drain) || !check(a)) return false;
+            a->report->peer_completion = true;
+            /* Start a new low-to-high observation after peer completion. */
+            sample.l3_closed_low = false;
+            continue;
+        }
         if (drained) {
             if (!profile(a, PCI_INTX_DISABLE | PCI_MEMORY | PCI_IO) || !l3_policy(a,&sample) ||
                 !intel_bdw_traffic_still_blocked(a,held_gt_word)) return false;
@@ -231,6 +238,7 @@ bool intel_bdw_flr(const struct bdw_flr_io *io, const struct bdw_flr_pci_image *
     if (!io || !image || !drain->source || !drain->result || !drain->retire_alias ||
         !io->held || !io->admitted || !io->read || !io->write ||
         !io->now || !io->delay || !io->gt_read || !io->block || !io->block_held || !io->select_l3 ||
+        !io->peer_writes_retired ||
         (image->bar[0] & 0xffffffu) != 4 ||
         (image->bar[2] & 0xfffffffu) != 12 || image->subsystem != 0x011b106bu ||
         !image->bar[0] || !image->bar[2] || image->bar[1] || image->bar[3] ||

@@ -1230,6 +1230,23 @@ L3 acknowledgement before closing PCI decode. Keep the original backing
 pinned. Native testing still requires a working requester hold and a
 destination receipt, plus qualified panel and range recovery.
 
+The boot-owned takeover now refuses before blanking when the peer
+completion provider is missing. Once the native-style block is active
+in the fixture, the PCI reset core requires the receipt for both saved
+graphics BARs, rechecks the hold, and arms L3 only from a new quiet low
+sample. Pending peer writes, loss of the owner during the receipt, or an
+L3 pulse before the receipt can qualify keep the backing pinned and
+prevent PCI decode closure, remapper stores, AFCTL and GGTT writes.
+The early-pulse case reached reset on the previous core. The new gate
+passed 24,671 host eDP checks, all 51 takeover cases on the host and in
+Q35, the 16 peer parser cases and the freestanding 2 KiB frame check.
+
+This qualifies the reset admission sequence with modeled providers.
+The Air still needs a native hold and independent completion for the
+uncovered graphics aperture path before a new payload can be armed.
+Ubuntu stayed at 1% with the recovery image installed. The one-shot
+remains clear and the verified upper-range USB session remains current.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep
