@@ -1247,6 +1247,14 @@ uncovered graphics aperture path before a new payload can be armed.
 Ubuntu stayed at 1% with the recovery image installed. The one-shot
 remains clear and the verified upper-range USB session remains current.
 
+The upper takeover probe starts at `84bf0973a` on main `9e5071e63`.
+Air6,1 PR 567 and Pro11,2 PR 590 remain separate. Scope is the existing
+no-PTE-write takeover, its post-reset reservation and host/Q35 fixtures.
+Probe the already exercised `0xffa00000` Pipe A address with a live
+matching GGTT capacity and the original backing pinned. The native
+requester hold, peer destination receipt and reset proof still gate
+admission to this read-only loan.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep
