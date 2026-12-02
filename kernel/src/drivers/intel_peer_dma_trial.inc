@@ -15,9 +15,17 @@
 #define PEER_ACTIVE_GSTS 0xc1000000u
 #define PEER_UPPER_FIRST (0xffa00000u / 4096u)
 #define PEER_UPPER_PTE (0x800000u + PEER_UPPER_FIRST * sizeof(uint64_t))
+#define PEER_TILED_BASE 0x01080000u
+#define PEER_TILED_FIRST (PEER_TILED_BASE / 4096u)
+#define PEER_FENCE_END 0x02200000u
 #define PEER_PCH_RCBA 0xfed1c000u
 #define PEER_PCH_PMBASE 0x1800u
 #define PEER_PCH_SAMPLE_US 10000u
+
+_Static_assert(PEER_TILED_BASE % (6144u * 8u) == 0 && PEER_TILED_BASE % 0x40000u == 0 &&
+    PEER_TILED_FIRST >= BDW_EDP_BACKING_PAGES &&
+    PEER_TILED_BASE + BDW_EDP_BACKING_PAGES * 4096u <= PEER_FENCE_END,
+    "The X-tiled alternate starts at a tile row and fits the inherited fence with its fetch tail");
 
 struct peer_cold_sample {
     uint64_t begin, end, pte;
@@ -54,6 +62,7 @@ static struct {
     struct intel_peer_dma_control remap;
     struct intel_dma_sample original;
     struct edp_dark_census scanout;
+    struct intel_bdw_ggtt_span tiled;
     struct scanout_interval fresh_loan;
     struct peer_pch_sample pch[2];
     uint64_t start, restore_begin, finish, table, before, after, alias;
@@ -70,7 +79,7 @@ static struct {
     unsigned stage, proof_checks, table_step;
     unsigned identity_step, identity_used, switch_step, inventory_checks;
     unsigned fresh_matches;
-    bool table_released, identity_released;
+    bool table_released, identity_released, tiled_verified;
     bool acquired, mapped, active, retained, released, preflight, identity_live, inventory_stable, display_bars;
     bool full_scanout, graphics_drain, cold_observation, close_io, fresh_range, fresh_returned, upper_drain;
 } peer_trial;
@@ -615,6 +624,7 @@ static bool peer_scanout_read(void *context, uint32_t index, uint64_t *pte)
         ++peer_trial.fresh_matches;
     }
     peer_trial.scanout_hash = (peer_trial.scanout_hash ^ *pte) * 1099511628211ull;
+    if (peer_trial.tiled.pages) intel_bdw_ggtt_observe_span(&peer_trial.tiled, index, *pte);
     return true;
 }
 
@@ -623,6 +633,13 @@ static bool peer_scanout_front(struct edp_adapter *a)
     uint64_t hash;
     return edp_pinned_translations(a, &hash) && hash == peer_trial.before &&
         edp_live_census_owner(a, peer_trial.scanout.command);
+}
+
+static bool peer_tiled_fence_preserved(struct edp_adapter *a)
+{
+    for (unsigned i = 1; i < INTEL_BACKING_FENCES; ++i)
+        if (backing.sample[1].fence[i] & 1) return false;
+    return edp_fences_preserved(a);
 }
 
 static bool peer_scanout_sweep(struct edp_adapter *a, uint64_t deadline)
@@ -635,6 +652,13 @@ static bool peer_scanout_sweep(struct edp_adapter *a, uint64_t deadline)
         !edp_read(a, 0x70040, &peer_trial.scanout_frame[0])) return false;
     peer_trial.scanout_hash = 14695981039346656037ull;
     const bool fresh = peer_trial.fresh_range;
+    if (fresh && peer_tiled_fence_preserved(a) && peer_scanout_held(a)) {
+        peer_trial.tiled = (struct intel_bdw_ggtt_span){
+            .physical = (backing.pte[0] & ~4095ull) + PEER_TILED_BASE,
+            .first = PEER_TILED_FIRST, .pages = BDW_EDP_BACKING_PAGES,
+        };
+    }
+    if (a->map_fault || a->backing.mapped) return false;
     const unsigned slots = fresh ? EDP_GPU_GGTT_BYTES / sizeof(uint64_t) : EDP_CENSUS_END;
     const bool clear = fresh ? intel_bdw_ggtt_table_clear(EDP_GPU_GGTT_BYTES, peer_trial.identity_private,
         peer_private_pages(), a, peer_scanout_held, peer_scanout_read) :
@@ -648,6 +672,11 @@ static bool peer_scanout_sweep(struct edp_adapter *a, uint64_t deadline)
         (!fresh || peer_trial.fresh_matches == BDW_EDP_BACKING_PAGES) &&
         peer_scanout_held(a) && edp_read(a, 0x70040, last) &&
         *last - first >= 1 && *last - first <= (fresh ? 240u : 6u) && peer_scanout_clock() && scan->end > scan->begin;
+    if (scan->complete && peer_trial.tiled.pages) {
+        const bool preserved = peer_scanout_front(a);
+        scan->complete = !a->map_fault && !a->backing.mapped && peer_scanout_held(a);
+        peer_trial.tiled_verified = preserved && scan->complete;
+    }
     return scan->complete;
 }
 
@@ -984,6 +1013,13 @@ int intel_peer_dma_probe_boot(enum intel_peer_dma_boot_mode mode)
         console_printf("intel-peer-fresh-range: v=1 first=%u matches=%u fallback=%x returned=%u authority=none\n",
             (uint64_t)(peer_trial.fresh_loan.serial ? PEER_UPPER_FIRST : 0), (uint64_t)peer_trial.fresh_matches,
             peer_trial.fresh_loan.serial ? backing.pte[0] : 0, (uint64_t)peer_trial.fresh_returned);
+    if (peer_trial.fresh_range) {
+        const struct intel_bdw_ggtt_span *tiled = &peer_trial.tiled;
+        console_printf("intel-peer-tiled-range: v=1 first=%u pages=%u physical=%x matches=%u aliases=%u verified=%u authority=none\n",
+            (uint64_t)tiled->first, (uint64_t)tiled->pages, tiled->physical,
+            (uint64_t)tiled->matches, (uint64_t)tiled->aliases,
+            (uint64_t)(peer_trial.scanout.complete && peer_trial.tiled_verified));
+    }
     if (bars_drain)
         console_printf("intel-peer-joined: v=1 restore_begin=%u\n", peer_trial.restore_begin);
     if (peer_trial.close_io)

@@ -27,6 +27,7 @@ SWITCH_ROW = 'intel-peer-switch:'
 SCANOUT_ROW = 'intel-peer-scanout:'
 DISPLAY_BARS_ROW = 'intel-peer-display-bars:'
 FRESH_RANGE_ROW = 'intel-peer-fresh-range:'
+TILED_RANGE_ROW = 'intel-peer-tiled-range:'
 GRAPHICS_DRAIN_ROW = 'intel-peer-graphics-drain:'
 GRAPHICS_SCOPE_ROW = 'intel-peer-graphics-scope:'
 JOINED_ROW = 'intel-peer-joined:'
@@ -40,6 +41,7 @@ SCANOUT_PAGES = 1484
 APERTURE_PAGES = 65536
 GGTT_PAGES = 1048576
 FRESH_FIRST = 0xffa00000 // 4096
+TILED_FIRST = 0x01080000 // 4096
 HEX = ('stopped', 'root', 'table', 'before', 'after', 'xhci_cmd', 'xhci_status', 'xhci_legacy')
 KEYS = ('v stage complete retained acquired released pci_state pci_writes stopped remap_state remap_stage '
         'remap_writes proof_checks root table begin end before after xhci_cmd xhci_status xhci_legacy '
@@ -271,6 +273,25 @@ def result(text, *, native=True, preflight=False, identity_live=False, scanout=F
                 or (not native and first)):
             raise ValueError('Invalid read-only upper GGTT loan')
         report['fresh_range'] = fresh
+    tiled_rows = [line for line in lines if line.startswith(TILED_RANGE_ROW)]
+    if len(tiled_rows) > 1 or tiled_rows and not fresh_range:
+        raise ValueError('Unexpected fenced scanout receipt')
+    if tiled_rows:
+        suffix = ' authority=none'
+        if not tiled_rows[0].endswith(suffix):
+            raise ValueError('Unexpected fenced scanout authority')
+        keys = ('v', 'first', 'pages', 'physical', 'matches', 'aliases', 'verified')
+        tiled = fields(tiled_rows[0].removesuffix(suffix), TILED_RANGE_ROW, keys, ('physical',))
+        first, count, physical, matches, aliases, verified = (tiled[k] for k in keys[1:])
+        inside = max(0, min(entries - TILED_FIRST, SCANOUT_PAGES))
+        if (verified > 1 or (not first and any((count, physical, matches, aliases, verified)))
+                or (first and (first != TILED_FIRST or count != SCANOUT_PAGES or not sweep['begin']
+                    or not fresh['first'] or physical != (fresh['fallback'] & ~4095) + first * 4096
+                    or physical + count * 4096 > 1 << 32
+                    or matches > inside or aliases > entries - inside))
+                or (verified and not sweep['complete']) or (not native and first)):
+            raise ValueError('Invalid fenced scanout observation')
+        report['tiled_range'] = dict(tiled, unique=bool(verified and matches == count and not aliases))
     bar_rows = [line for line in lines if line.startswith(DISPLAY_BARS_ROW)]
     if len(bar_rows) != int(display_bars):
         raise ValueError('Unexpected or missing peer graphics BAR receipt')
@@ -391,7 +412,7 @@ def checkpoint(pre, terminal, native=False, *, preflight=False, identity_live=Fa
     checkpoint_prefixes = ('laptop-capture: boot options=', 'intel-display-', 'intel-backing-',
                            'intel-cache-', ROW + ' v=', XHCI_ROW, INVENTORY_ROW, TABLE_ROW, PCI_ROW, IDENTITY_ROW,
                            SWITCH_ROW, SCANOUT_ROW, DISPLAY_BARS_ROW, GRAPHICS_DRAIN_ROW, GRAPHICS_SCOPE_ROW,
-                           JOINED_ROW, IO_DECODE_ROW, PCH_SMI_ROW, RC6_ROW, FRESH_RANGE_ROW)
+                           JOINED_ROW, IO_DECODE_ROW, PCH_SMI_ROW, RC6_ROW, FRESH_RANGE_ROW, TILED_RANGE_ROW)
     before = [line for line in pre.splitlines() if line.startswith(checkpoint_prefixes)]
     after = [line for line in terminal.splitlines() if line.startswith(checkpoint_prefixes)]
     commands = [line.split('=', 1)[1] for line in before if line.startswith(checkpoint_prefixes[0])]

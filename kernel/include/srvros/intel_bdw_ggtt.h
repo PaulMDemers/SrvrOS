@@ -18,6 +18,16 @@ struct intel_bdw_ggtt_page {
  uint32_t index,mmio_offset;
 };
 
+struct intel_bdw_ggtt_span {
+    uint64_t physical;
+    uint32_t first, pages, matches, aliases;
+};
+
+/* Count exact present entries inside a known span and physical aliases
+ * elsewhere in a caller's table walk. This observes PTEs, not cached
+ * translations, in-flight memory traffic, or write authority. */
+void intel_bdw_ggtt_observe_span(struct intel_bdw_ggtt_span *, uint32_t index, uint64_t pte);
+
 /* Plan one absolute GGTT index in the full captured interval. Check the
  * entire interval against the aperture and inherited fence before indexing. */
 bool intel_bdw_ggtt_plan_entry(const struct scanout_transfer_manifest *,

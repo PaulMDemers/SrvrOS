@@ -4,6 +4,22 @@ const uint32_t intel_bdw_submission_ports[BDW_SUBMISSION_PORT_COUNT]={
  0x2000,0x12000,0x1c000,0x1a000,0x22000,0x14000,0x6e000,0x65000
 };
 
+/* The Air's Broadwell host addresses 39 bits. PTE attributes and ignored
+ * high bits do not distinguish physical aliases. */
+#define BDW_PTE_ADDRESS_MASK 0x0000007ffffff000ull
+
+void intel_bdw_ggtt_observe_span(struct intel_bdw_ggtt_span *span, uint32_t index, uint64_t pte)
+{
+    const uint32_t offset = index - span->first;
+    if (offset < span->pages) {
+        span->matches += pte == ((span->physical + (uint64_t)offset * 4096) | 1);
+        return;
+    }
+    const uint64_t target = pte & BDW_PTE_ADDRESS_MASK;
+    if ((pte & 1) && target - span->physical < (uint64_t)span->pages * 4096)
+        ++span->aliases;
+}
+
 /* Broadwell PRM Vol5 pp7,44-45; Linux v6.12 gen8_ggtt_pte_encode.
  * GTTMMADR+8MiB is the modification aperture. Gen8 entries are 64 bits.
  * This deliberately supports only a present entry with a low 32-bit address. */
@@ -72,7 +88,7 @@ static bool ggtt_clear(uint32_t slots, uint64_t physical, uint32_t pages, void *
         if (!read(ctx, index, &pte) || pte == UINT64_MAX) return false;
         /* Air Broadwell host width is 39 bits. Ignore attributes and bits
          * outside that width when checking for a possible alias. */
-        const uint64_t target = pte & 0x0000007ffffff000ull;
+        const uint64_t target = pte & BDW_PTE_ADDRESS_MASK;
         if ((pte & 1) && target >= physical && target < end) return false;
     }
     return held(ctx);

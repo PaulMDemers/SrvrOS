@@ -83,6 +83,20 @@ class PeerBootTest(unittest.TestCase):
             with self.subTest(field=old), self.assertRaises(ValueError):
                 parse_result(terminal.replace(old, new))
 
+        tiled = ('intel-peer-tiled-range: v=1 first=4224 pages=1484 physical=0x8d081000 '
+                 'matches=1484 aliases=0 verified=1 authority=none\n')
+        self.assertTrue(parse_checkpoint(pre + tiled, pre + tiled + 'laptop-capture: completed=yes\n', native=True))
+        self.assertTrue(parse_result(terminal + tiled)['peer_boot']['tiled_range']['unique'])
+        for old, new in (('aliases=0', 'aliases=1'), ('matches=1484', 'matches=1483'), ('verified=1', 'verified=0')):
+            with self.subTest(field=old):
+                self.assertFalse(parse_result(terminal + tiled.replace(old, new))['peer_boot']['tiled_range']['unique'])
+        for old, new in (('physical=0x8d081000', 'physical=0x8d082000'), ('authority=none', 'authority=write'),
+                         ('first=4224', 'first=4225'), ('aliases=0', 'aliases=1048576')):
+            with self.subTest(field=old), self.assertRaises(ValueError):
+                parse_result(terminal + tiled.replace(old, new))
+        with self.assertRaises(ValueError):
+            parse_checkpoint(pre, terminal + tiled, native=True)
+
     def test_fresh_range_requires_the_complete_upper_table_and_no_authority(self):
         command, base, sweep = scanout_checkpoint('peer-fresh-range', 880000)
         sweep = sweep.replace('end=46400 entries=65536 maps=128 retired=128',

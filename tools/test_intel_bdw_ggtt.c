@@ -39,8 +39,35 @@ static void full_interval(void)
     assert(!intel_bdw_ggtt_plan_entry(&m, UINT32_MAX, 4096, &entry));
 }
 
+static void observe_fenced_span(void)
+{
+    const uint32_t first = 4224, pages = 1484;
+    const uint64_t physical = 0x8d081000;
+    struct intel_bdw_ggtt_span span = {.physical = physical, .first = first, .pages = pages};
+    for (uint32_t i = 0; i < 1048576; ++i) {
+        const uint64_t pte = i < 16383 ? 0x8c001001ull + (uint64_t)i * 4096 : 0x8c001001;
+        intel_bdw_ggtt_observe_span(&span, i, pte);
+    }
+    assert(span.matches == pages && !span.aliases);
+
+    span.matches = 0;
+    const uint64_t tail = physical + (uint64_t)(pages - 1) * 4096;
+    intel_bdw_ggtt_observe_span(&span, first + pages - 1, tail + 3);
+    intel_bdw_ggtt_observe_span(&span, first + pages - 1, tail);
+    intel_bdw_ggtt_observe_span(&span, first - 1, physical - 4096 + 1);
+    intel_bdw_ggtt_observe_span(&span, first - 1, physical + 1ull * pages * 4096 + 1);
+    intel_bdw_ggtt_observe_span(&span, 1048575, tail);
+    assert(!span.matches && !span.aliases);
+
+    intel_bdw_ggtt_observe_span(&span, first + pages - 1, tail + 1);
+    intel_bdw_ggtt_observe_span(&span, first - 1, physical + 1);
+    intel_bdw_ggtt_observe_span(&span, 1048575, (1ull << 48) | tail | 3);
+    assert(span.matches == 1 && span.aliases == 2);
+}
+
 int main(void) {
  full_interval();
+ observe_fenced_span();
  uint64_t original=0x123456788e201001ull;
  struct scanout_transfer_manifest manifest={
   .aperture_bytes=0x10000000,.fence_end=0x2200000,
