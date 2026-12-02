@@ -264,6 +264,11 @@ original proportions. **Stretch** matches the screen width and height.
 that size. Fit and Center show the selected built-in gradient in any uncovered
 area. SrvrOS saves the layout with the profile. The default is Fill.
 
+Use **Mode → Slideshow** to choose at least two images and an interval, then
+select **Start slideshow**. Use **Mode → Daylight** to choose a design whose
+lighting follows the desktop clock. SrvrOS saves the mode, slideshow choices,
+and Daylight design with the profile. See [Slideshow and Daylight wallpapers](wallpaper-modes.md).
+
 The release includes the Blue, Sand, and Slate gradients plus three image
 presets generated with `node cli.js --size 1920x1200 --format png` from
 `geom_gen` revision `4840376`.
@@ -274,8 +279,8 @@ presets generated with `node cli.js --size 1920x1200 --format png` from
 | Copper Dusk | 88527 | `#bd7855` | 22 | 0.92 | 135 | 1.08 |
 | Juniper | 31289 | `#597e72` | 19 | 1.02 | 300 | 1.2 |
 
-Portable profile exports retain the built-in selection and omit custom
-wallpaper copies.
+Portable profile exports retain the built-in selection and Daylight design.
+They omit custom wallpaper copies and their slideshow entries.
 
 ## Switching windows and using the keyboard
 

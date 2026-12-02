@@ -39,6 +39,39 @@ static void remove_fixture(void) {
     snprintf(lock,sizeof(lock),"%s/%s/.import.lock",home,DESK_WALLPAPER_FOLDER);
     assert(!unlink(lock) && !rmdir(folder) && !rmdir(home));
 }
+static void daylight_fixture(void) {
+    const int64_t minute_us=60000000;
+    struct desk_daylight_mix night=desk_daylight_at(2,minute_us,-15);
+    struct desk_daylight_mix dawn=desk_daylight_at(2,375*minute_us,0);
+    struct desk_daylight_mix dusk=desk_daylight_at(2,1095*minute_us,0);
+    assert(night.style==2 && !night.first && !night.second && !night.weight);
+    assert(dawn.first==1 && dawn.second==2 && dawn.weight==32);
+    assert(dusk.first==6 && dusk.second==7 && dusk.weight==32);
+    struct desk_daylight_mix early=desk_daylight_at(2,379*minute_us,0);
+    assert(!memcmp(&early,&dawn,sizeof(dawn)) && !desk_daylight_at(2,-1,0).style);
+    assert(!desk_daylight_at(4,0,0).style);
+    uint32_t black=0xff000000,white=0xffffffff,middle;
+    daylight_blend(&middle,&black,&white,1,DESK_DAYLIGHT_WEIGHT/2);
+    assert(middle==0xffbcbcbc);
+    daylight_blend(&middle,&white,&white,1,DESK_DAYLIGHT_WEIGHT/9);
+    assert(middle==white);
+
+    struct daylight_cache cache={.style=2};
+    struct desk_image_response response;
+    for(unsigned i=0;i<2;i++) {
+        const char *name=i?"assets/wallpapers/daylight/2-2.png":"assets/wallpapers/daylight/2-1.png";
+        cache.entries[i].frame=i+1;
+        assert(load_fixture(name,DESK_IMAGE_DECODE,&cache.entries[i].pixels,&response)==DESK_IMAGE_OK);
+        assert(response.width==DESK_DAYLIGHT_WIDTH && response.height==DESK_DAYLIGHT_HEIGHT);
+    }
+    uint32_t *blend=NULL;int mapped=0;
+    assert(daylight_render(&cache,&dawn,&blend,&response,&mapped)==DESK_IMAGE_OK && mapped && blend);
+    assert(response.width==DESK_DAYLIGHT_WIDTH && response.height==DESK_DAYLIGHT_HEIGHT);
+    assert(blend[0]!=cache.entries[0].pixels[0] && blend[0]!=cache.entries[1].pixels[0]);
+    assert(!munmap(blend,(size_t)response.width*response.height*sizeof(*blend)));
+    daylight_purge(&cache,NULL);
+    assert(!cache.entries[0].pixels && !cache.entries[1].pixels);
+}
 int main(void) {
     const char *paths[]={"tools/fixtures/images/pattern.png","tools/fixtures/images/pattern.jpg","tools/fixtures/images/pattern.bmp","tools/fixtures/images/large.png"};
     struct desk_image_response response;
@@ -55,5 +88,6 @@ int main(void) {
     assert(load_fixture(path,DESK_IMAGE_DECODE,&p,&response)==DESK_IMAGE_LIMIT);unlink(path);
     assert(!p && !response.width && !response.height && reads>100);
     remove_fixture();
-    puts("image-worker: PASS image decoding, thumbnail generation, checked custom copy removal and stale selection rejection");
+    daylight_fixture();
+    puts("image-worker: PASS decode, thumbnails, removal, Daylight schedule, cached frames and linear-light blending");
 }

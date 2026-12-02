@@ -18,6 +18,7 @@ int desk_image_job_start_operation(struct desk_image_job *job,const char *path,u
                                   enum desk_image_operation operation);
 int desk_image_job_wallpaper_change(struct desk_image_job *job,const char *home,uint64_t now,
     enum desk_image_operation operation,unsigned wallpaper,struct desk_wallpaper_file file);
+int desk_image_job_daylight(struct desk_image_job *job,const struct desk_daylight_mix *mix,uint64_t now);
 /* 1 complete (inspect response.status), 0 idle/pending, -1 transport/timeout.
  * Keep polling while idle to reap a worker canceled in an earlier turn. */
 int desk_image_job_poll(struct desk_image_job *job,uint64_t now);

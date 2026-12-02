@@ -76,14 +76,23 @@ int desk_image_job_wallpaper_change(struct desk_image_job *j,const char *home,ui
     j->request.wallpaper=wallpaper;j->request.file=file;
     return 0;
 }
+int desk_image_job_daylight(struct desk_image_job *j,const struct desk_daylight_mix *mix,uint64_t now) {
+    if(!desk_daylight_mix_valid(mix) || desk_image_job_start_operation(j,DESK_WALLPAPER_SYSTEM,now,DESK_IMAGE_DAYLIGHT)) return -1;
+    j->request.daylight=*mix;
+    return 0;
+}
 static int header(struct desk_image_job *j) {
     const struct desk_image_response *r=&j->response;
     if(r->magic!=DESK_IMAGE_MAGIC || r->id!=j->request.id || r->status>DESK_IMAGE_WALLPAPER_CHANGED) return -1;
-    if(r->status || j->request.operation>=DESK_IMAGE_CHECK_WALLPAPER)
+    unsigned operation=j->request.operation;
+    if(r->status || operation==DESK_IMAGE_CHECK_WALLPAPER || operation==DESK_IMAGE_REMOVE_WALLPAPER)
         return r->wallpaper || r->width || r->height || r->length || r->file.inode || r->file.size ||
             r->file.modified || r->checksum!=DESK_IMAGE_HASH_INITIAL?-1:0;
     if(j->request.operation==DESK_IMAGE_IMPORT_WALLPAPER ? !desk_wallpaper_is_custom(r->wallpaper) : r->wallpaper) return -1;
-    if(j->request.operation!=DESK_IMAGE_DECODE && (!r->file.inode || !r->file.size || r->file.size>SRV_IMAGE_MAX_FILE)) return -1;
+    if((operation==DESK_IMAGE_THUMBNAIL || operation==DESK_IMAGE_IMPORT_WALLPAPER) &&
+       (!r->file.inode || !r->file.size || r->file.size>SRV_IMAGE_MAX_FILE)) return -1;
+    if(operation==DESK_IMAGE_DAYLIGHT && (r->width!=DESK_DAYLIGHT_WIDTH || r->height!=DESK_DAYLIGHT_HEIGHT ||
+       r->file.inode || r->file.size || r->file.modified)) return -1;
     if(!r->width || !r->height || r->width>SRV_IMAGE_MAX_DIMENSION || r->height>SRV_IMAGE_MAX_DIMENSION ||
        (uint64_t)r->width*r->height>SRV_IMAGE_MAX_PIXELS || r->length!=(uint64_t)r->width*r->height*4) return -1;
     j->pixels=mmap(NULL,r->length,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);

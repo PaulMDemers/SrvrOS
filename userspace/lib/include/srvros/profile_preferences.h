@@ -1,10 +1,11 @@
 #ifndef SRVROS_PROFILE_PREFERENCES_H
 #define SRVROS_PROFILE_PREFERENCES_H
 #include <srvros/desk_preferences.h>
+#include <srvros/desktop_wallpaper.h>
 #include <stdio.h>
 #include <string.h>
 
-#define SRV_PROFILE_PREF_MASK (DESK_PREF_TEXT|DESK_PREF_FORMAT|DESK_PREF_DATE|DESK_PREF_WALLPAPER|DESK_PREF_ACCENT|DESK_PREF_GLASS|DESK_PREF_STYLE|DESK_PREF_CURSOR|DESK_PREF_IMAGE_WALLPAPER|DESK_PREF_WALLPAPER_LAYOUT)
+#define SRV_PROFILE_PREF_MASK (DESK_PREF_TEXT|DESK_PREF_FORMAT|DESK_PREF_DATE|DESK_PREF_WALLPAPER|DESK_PREF_ACCENT|DESK_PREF_GLASS|DESK_PREF_STYLE|DESK_PREF_CURSOR|DESK_PREF_IMAGE_WALLPAPER|DESK_PREF_WALLPAPER_LAYOUT|DESK_PREF_WALLPAPER_CYCLE)
 #define SRV_PROFILE_LOCAL_MASK (DESK_PREF_ALL & ~SRV_PROFILE_PREF_MASK)
 
 /* Strict flat JSON object of portable integer fields. Missing keys use
@@ -29,6 +30,9 @@ static inline int srv_profile_preferences_decode(struct desk_preferences *out,co
         else PROFILE_KEY("theme_accent",8);else PROFILE_KEY("glass_level",16);else PROFILE_KEY("theme_style",32);
         else PROFILE_KEY("cursor_icon",64);else PROFILE_KEY("cursor_scale",128);
         else PROFILE_KEY("image_wallpaper",256);else PROFILE_KEY("wallpaper_layout",512);
+        else PROFILE_KEY("wallpaper_mode",1024);else PROFILE_KEY("slideshow_mask",2048);
+        else PROFILE_KEY("slideshow_minutes",4096);
+        else PROFILE_KEY("daylight_wallpaper",8192);
 #undef PROFILE_KEY
         if(!bit || (seen&bit)) return -1;seen|=bit;
         PROFILE_WS();if(i==length || s[i++]!=':') return -1;PROFILE_WS();
@@ -38,7 +42,9 @@ static inline int srv_profile_preferences_decode(struct desk_preferences *out,co
         switch(bit) {case 1:v.text_size=n;break;case 2:v.clock_flags=n;break;case 4:v.wallpaper=n;break;
             case 8:v.theme_accent=n;break;case 16:v.glass_level=n;break;case 32:v.theme_style=n;break;
             case 64:v.cursor_icon=n;break;case 128:v.cursor_scale=n;break;case 256:v.image_wallpaper=n;break;
-            case 512:v.wallpaper_layout=n;break;}
+            case 512:v.wallpaper_layout=n;break;case 1024:v.wallpaper_mode=n;break;
+            case 2048:v.slideshow_mask=n;break;case 4096:v.slideshow_minutes=n;break;
+            case 8192:v.daylight_wallpaper=n;break;}
         PROFILE_WS();if(i==length) return -1;
         if(s[i]=='}') { i++;break; }
         if(s[i++]!=',') return -1;PROFILE_WS();
@@ -57,8 +63,23 @@ static inline int srv_profile_preferences_encode(const struct desk_preferences *
         if(image<0 || (size_t)image>=capacity-(size_t)n) return -1;
         n+=image;
     }
-    int tail=p->wallpaper_layout?snprintf(out+n,capacity-(size_t)n,",\"wallpaper_layout\":%u}\n",p->wallpaper_layout):
-        snprintf(out+n,capacity-(size_t)n,"}\n");
+    if(p->wallpaper_layout) {
+        int layout=snprintf(out+n,capacity-(size_t)n,",\"wallpaper_layout\":%u",p->wallpaper_layout);
+        if(layout<0 || (size_t)layout>=capacity-(size_t)n) return -1;
+        n+=layout;
+    }
+    if(p->wallpaper_mode || p->slideshow_mask || p->slideshow_minutes!=DESK_WALLPAPER_SLIDESHOW_DEFAULT) {
+        int cycle=snprintf(out+n,capacity-(size_t)n,",\"wallpaper_mode\":%u,\"slideshow_mask\":%u,\"slideshow_minutes\":%u",
+            p->wallpaper_mode,p->slideshow_mask,p->slideshow_minutes);
+        if(cycle<0 || (size_t)cycle>=capacity-(size_t)n) return -1;
+        n+=cycle;
+    }
+    if(p->daylight_wallpaper) {
+        int daylight=snprintf(out+n,capacity-(size_t)n,",\"daylight_wallpaper\":%u",p->daylight_wallpaper);
+        if(daylight<0 || (size_t)daylight>=capacity-(size_t)n) return -1;
+        n+=daylight;
+    }
+    int tail=snprintf(out+n,capacity-(size_t)n,"}\n");
     return tail<0 || (size_t)tail>=capacity-(size_t)n?-1:n+tail;
 }
 #endif
