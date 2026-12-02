@@ -1179,6 +1179,14 @@ display proxy, independent completion of outstanding peer writes and
 on-chip GPU work including engine and L3 completion, and an independent
 translated read through the upper address to verify bind and rollback.
 
+The same-hold completion checkpoint starts at `e4396fbe7` on main
+`9e5071e63`. Air6,1 PR 567 and Pro11,2 PR 590 remain separate. Scope is
+the Broadwell no-write drain verifier and its host and Q35 fixtures.
+Keep Pipe A pinned and require a fresh L3 acknowledgement after the peer
+destination receipt. Preserve the original deadline and all requester
+checks. The physical test still depends on providers for the native hold
+and the peer destination receipt.
+
 The repeated native Pipe A flip checkpoint starts at `61d4f6e98`. Main
 `fc8410da9` and the separate Air6,1 branch `dfdfd2da4` were reviewed. Scope
 is the existing aliased-scanout diagnostic and its boot/USB collector. Keep
