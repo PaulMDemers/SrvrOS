@@ -10,6 +10,16 @@ tear-free scanout is still pending.
 
 ## Current Air7,2 work on PR 301
 
+The fenced boot-handoff checkpoint starts at `35b4efe7e` on main
+`9e5071e63`. Air6,1 PR 567 and Pro11,2 PR 590 remain separate. Scope is
+the boot no-write drain, the protected scanout range and their host/Q35
+fixtures. Allow the exact 1,484-page fenced candidate to participate in
+the drain without importing a firmware loan or opening pixel or GGTT
+write authority. Keep Pipe A pinned. Carry the candidate, firmware,
+display-proxy and peer holds through the peer-destination receipt, the
+subsequent fresh engine/L3 completion and the verified return. Native
+qualification depends on live completion and requester providers.
+
 The fenced second-buffer checkpoint starts at `2d272f16b`. Main
 `9e5071e63`, Air6,1 PR 567 and Pro11,2 PR 590 were reviewed. Scope is the
 Broadwell read-only GGTT audit and its peer-DMA receipt on the Air branch.
