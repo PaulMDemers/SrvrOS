@@ -10,6 +10,15 @@ tear-free scanout is still pending.
 
 ## Current Air7,2 work on PR 301
 
+The earlier-owner checkpoint starts at `456107905` on main `9e5071e63`.
+Air6,1 PR 567 and Pro11,2 PR 590 remain separate. Scope is the dedicated
+Limine handoff request and an EFI-to-kernel Q35 fixture. Preserve the
+same enabled peer DMA remapper and root across the loader transition.
+Use a separate fixture build and check actual blocked DMA after kernel
+entry. This qualifies a transport prerequisite. The Air still needs
+the native peer-write and fresh engine/L3 completion sources and the
+original Pipe A pin.
+
 The fenced boot-handoff checkpoint starts at `35b4efe7e` on main
 `9e5071e63`. Air6,1 PR 567 and Pro11,2 PR 590 remain separate. Scope is
 the boot no-write drain, the protected scanout range and their host/Q35
