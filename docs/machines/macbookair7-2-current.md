@@ -83,6 +83,25 @@ incumbent pages outside the candidate arena, and checks the root and
 IRTA again in the kernel's disabled state. This stage grants no live
 requester or GPU completion authority.
 
+Release `070a67fdfff77dc0` at source `e552b8dd7` matched session
+`session-000661afe6c3f9cb-00`. EFI published root `0x0ffee000` and the
+kernel independently matched the complete table digest
+`a9918b1565b778be`. The EFI bookends agreed on every sampled register.
+Across Limine, GSTS changed from `0xc3000000` to `0x41000000`; the
+incumbent root `0x8afa8000` and IRTA `0x8afa7007` stayed unchanged.
+Pipe A retained digest `012970c1aee06011`. All three USB hashes, exFAT,
+unmount, consumed one-shot and Ubuntu return at 1% verified. SrvrOS
+issued zero PCI, VT-d and GGTT stores. This closes read-only preparation.
+
+The next checkpoint on PR 301 audits the current firmware peer root
+before Limine. Scope is the guarded EFI table reader and its host and
+Q35 checks. The audit records which requester contexts exist and
+whether their translations can target the display resources. This
+evidence is needed before choosing a replacement that preserves boot
+DMA. It leaves the running root, interrupt table and Pipe A in place.
+The inspected main tip `f1cdf2ee5` adds desktop changes under PR 598.
+This checkpoint stays on the device branch's validated boot baseline.
+
 The EFI peer-root preparation checkpoint starts at `670bfa996` on main
 `9e5071e63`. Air6,1 PR 567 and Pro11,2 PR 590 remain separate. Scope is
 the Air EFI preflight, the shared VT-d table encoder and its Q35 loader
