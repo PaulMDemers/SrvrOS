@@ -6,7 +6,7 @@ void tool_text_search_close(struct tool *t) { (void)t;assert(0); }
 void tool_text_request(struct tool *t,int pending) { (void)t;(void)pending;assert(0); }
 void tool_text_save_path(struct tool *t,const char *path) { (void)t;(void)path;assert(0); }
 void tool_text_open_path(struct tool *t,const char *path) { (void)t;(void)path;assert(0); }
-void tool_settings_import_wallpaper(struct tool *t,const char *path) { (void)t;(void)path;assert(0); }
+void tool_settings_import_wallpaper(struct tool *t,const char *path,int apply) { (void)t;(void)path;(void)apply;assert(0); }
 int desk_file_job_init(struct desk_file_job *job) { (void)job;assert(0);return -1; }
 void tool_files_info_open(struct tool *t) { (void)t;assert(0); }
 void tool_files_info_finish(struct tool *t,int result) { (void)t;(void)result;assert(0); }

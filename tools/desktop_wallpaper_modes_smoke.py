@@ -218,6 +218,8 @@ def main():
                     wait(b'deskd: daylight style=2 first=0 second=0 ', 70)
                     night = shot('daylight-night')
                     assert len({noon, dawn, dusk, night}) == 4
+                    assert all(red > blue for red, _, blue in noon), 'Copper Dusk noon lost its warm palette'
+                    assert all(blue > red for red, _, blue in night), 'Copper Dusk night lost its cool palette'
                     print('desktop-daylight: noon, dawn, dusk and night verified', flush=True)
 
                     wallpaper_tab()
@@ -238,7 +240,7 @@ def main():
                     wait(b'exited status=0')
                     wait(b'srv> ')
                     start_desktop()
-                    wait(b'deskd: daylight unavailable style=2', 70)
+                    wait(b'daylight unavailable style=2', 70)
                     wait(b'deskd: wallpaper loaded id=2', 70)
                     assert shot('daylight-fallback') != night
                     stop_desktop()
