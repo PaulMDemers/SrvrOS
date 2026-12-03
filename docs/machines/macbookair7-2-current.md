@@ -370,6 +370,28 @@ protection or boundary drift. The walker retains the 128-page cap.
 The device branch retains baseline `885d97537`. Reviewed main tip
 `d2a9f5cd6` adds desktop lock-screen behavior, outside this EFI scope.
 
+Source `23affc33b` / release `40255328ca8b91b4` passed the descriptor,
+page-budget, Q35 and exact-image recovery checks. The native run again
+stopped at `0x763d1000`. Both snapshots saw the covering Boot Services
+Data descriptor at `[0x763c2000, 0x763e8000)`, with attributes `0xf`.
+That larger descriptor contains the full prior interval
+`[0x763c3000, 0x763d9000)`. The exact-boundary admission refused the
+page. Both snapshots agreed on 44 pages, nine translated contexts,
+digest `0x2588c0c78b4df75a` and a writable IGD mapping to the reserved
+graphics backing. They observed zero passthrough and device-TLB
+contexts and no graphics BAR write targets in the audited portion.
+The budget was sufficient for that portion. The result establishes
+descriptor boundary drift across boots and leaves the census incomplete.
+
+The raw EFI nonce and helper result matched the kernel receipt. Pipe A
+stayed on the original `0x8c001000` backing, the root and IRTA matched,
+and there were zero PCI, VT-d or GGTT stores. All three USB files in
+`session-000661c111d54dd3-00` matched their SHA-256 records. Offline
+exFAT and unmount passed. The one-shot was consumed and Ubuntu returned
+automatically at 1%. The partial run is closed with its evidence intact.
+The native requester hold, peer-write retirement and fresh engine/L3
+completion under that hold remain open.
+
 The EFI peer-root preparation checkpoint starts at `670bfa996` on main
 `9e5071e63`. Air6,1 PR 567 and Pro11,2 PR 590 remain separate. Scope is
 the Air EFI preflight, the shared VT-d table encoder and its Q35 loader
