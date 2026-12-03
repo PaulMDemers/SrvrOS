@@ -33,6 +33,8 @@ static int check_display(const char *mode) {
     CHECK(gfx_console_mute(1) == SRV_ERR_PERM);
     CHECK(gui_register_server() == 0 && gfx_console_mute(1) == 0);
     CHECK(gfx_console_mute(0) == SRV_ERR_PERM);
+    CHECK(srv_session_scope(SRV_SCOPE_DESKTOP_PARK,0,NULL) == SRV_ERR_PERM);
+    CHECK(srv_session_scope(SRV_SCOPE_DESKTOP_RESUME,1,NULL) == SRV_ERR_PERM);
     struct srv_termios attributes;
     CHECK(srv_tty_getattr(0,&attributes) == SRV_ERR_NOTTY);
     CHECK(srv_proc_group(0,(uint64_t)getpid(),1) == SRV_ERR_PERM);

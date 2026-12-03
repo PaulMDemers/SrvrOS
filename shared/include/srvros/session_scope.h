@@ -4,7 +4,7 @@
 #include <stdint.h>
 
 /* SYS_SESSION_SCOPE(operation, token, payload): all payloads use version 1.
- * CREATE writes a uint64_t token to payload; EXEC takes struct srv_scope_exec;
+ * CREATE and CREATE_DESKTOP write a uint64_t token; EXEC takes struct srv_scope_exec;
  * STATUS takes struct srv_scope_status; other operations require null payload.
  * EXEC returns the detached root PID; REAP_RETIRED returns one if it reaps an orphan or
  * zero if none is claimable. Other successful operations return zero.
@@ -24,6 +24,16 @@
 #define SRV_SCOPE_RELEASE 6u
 #define SRV_SCOPE_TERMINATE 7u
 #define SRV_SCOPE_EXEC_DISPLAY 8u
+#define SRV_SCOPE_CREATE_DESKTOP 9u
+/* Only the compositor can park itself or query its foreground state and
+ * sibling count. These take a zero token. Only the privileged broker can
+ * query or resume a parked compositor by its owned scope token. */
+#define SRV_SCOPE_DESKTOP_PARK 10u
+#define SRV_SCOPE_DESKTOP_FOREGROUND 11u
+#define SRV_SCOPE_DESKTOP_PARKED 12u
+#define SRV_SCOPE_DESKTOP_RESUME 13u
+#define SRV_SCOPE_DESKTOP_OTHERS 14u
+#define SRV_SCOPE_DESKTOP_LIMIT 2u
 
 struct srv_exec_request;
 struct srv_scope_exec {

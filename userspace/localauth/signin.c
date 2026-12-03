@@ -284,30 +284,119 @@ static bool manage_desktop_users(void) {
     return child>0 && wait_for_child(child,&status) && status==0 && gfx_console_muted()==0;
 }
 
+struct signed_desktop {
+    uint64_t scope;
+    long child;
+    struct local_session_identity account;
+};
+
+static bool close_desktop(struct signed_desktop *desktop,bool waited,uint64_t status) {
+    if(!retire_session(desktop->scope,desktop->child,waited))return false;
+    desk_log("desktop-auth: released scope=%llu status=%llu\n",
+        (unsigned long long)desktop->scope,(unsigned long long)status);
+    local_auth_wipe(desktop,sizeof(*desktop));
+    return true;
+}
+
+static bool poll_desktop(struct signed_desktop *desktop,uint64_t *status,bool *ended) {
+    *ended=false;
+    long waited=srv_wait(desktop->child,status,SRV_WAIT_NOHANG);
+    if(!waited || waited==SRV_ERR_INTR)return true;
+    if(waited!=desktop->child)return false;
+    *ended=true;
+    return close_desktop(desktop,true,*status);
+}
+
+static bool reap_parked_desktops(struct signed_desktop *desktops,int foreground) {
+    for(unsigned i=0;i<SRV_SCOPE_DESKTOP_LIMIT;i++)if((int)i!=foreground && desktops[i].scope) {
+        uint64_t status;bool ended;
+        if(!poll_desktop(&desktops[i],&status,&ended))return false;
+    }
+    return true;
+}
+
+static bool close_disabled_desktops(struct signed_desktop *desktops) {
+    struct local_account_summary accounts[LOCAL_AUTH_ACCOUNT_LIMIT];
+    int count=local_account_list(accounts,LOCAL_AUTH_ACCOUNT_LIMIT);
+    if(count<0)return false;
+    for(unsigned i=0;i<SRV_SCOPE_DESKTOP_LIMIT;i++)if(desktops[i].scope) {
+        const struct local_session_identity *account=&desktops[i].account;
+        bool enabled=false;
+        for(int n=0;n<count;n++)if(accounts[n].uid==account->uid && accounts[n].gid==account->gid) {
+            enabled=accounts[n].enabled;break;
+        }
+        if(!enabled && !close_desktop(&desktops[i],false,1))return false;
+    }
+    return true;
+}
+
 static int desktop_signin(void) {
+    struct signed_desktop desktops[SRV_SCOPE_DESKTOP_LIMIT]={0};
+    int foreground=-1;
     const char *message = NULL;
     for (;;) {
-        struct local_session_identity account = {0};
-        if (!prompt_account(message, &account)) return 1;
-        message = "Desktop session unavailable.";
-        if (!admissible_session(&account, DESKTOP_PATH)) continue;
-        uint64_t scope = 0, status = 1;
-        if (srv_session_scope(SRV_SCOPE_CREATE, 0, &scope)) return 1;
-        long child = launch_desktop(scope, &account);
-        local_auth_wipe(&account, sizeof(account));
-        if (child > 0)
-            desk_log("desktop-auth: started scope=%llu pid=%ld\n", (unsigned long long)scope, child);
-        bool waited = child > 0 && wait_for_child(child, &status);
-        if (!retire_session(scope, child, waited) || gfx_console_muted() != 0) return 1;
-        desk_log("desktop-auth: released scope=%llu status=%llu\n",
-                 (unsigned long long)scope, (unsigned long long)status);
-        if (waited && status == DESKTOP_SESSION_SHUTDOWN) return SRV_LOCAL_AUTH_SHUTDOWN;
-        if (waited && status == DESKTOP_SESSION_CONSOLE) message = NULL;
-        if (waited && status == DESKTOP_SESSION_USERS) {
-            bool managed=manage_desktop_users();
+        if(!reap_parked_desktops(desktops,foreground))return 1;
+        if(foreground>=0) {
+            struct signed_desktop *desktop=&desktops[foreground];
+            uint64_t status;bool ended;
+            if(!poll_desktop(desktop,&status,&ended))return 1;
+            if(!ended) {
+                long parked=srv_session_scope(SRV_SCOPE_DESKTOP_PARKED,desktop->scope,NULL);
+                if(parked<0)return 1;
+                if(!parked) {srv_sleep_ticks(10);continue;}
+                if(gfx_console_muted()!=0)return 1;
+                desk_log("desktop-auth: parked scope=%llu pid=%ld\n",(unsigned long long)desktop->scope,desktop->child);
+                foreground=-1;message="Sign in to switch or return.";
+                continue;
+            }
             if(gfx_console_muted()!=0)return 1;
-            message=managed?NULL:"Local account management unavailable.";
+            foreground=-1;message=status==DESKTOP_SESSION_CONSOLE?NULL:"Desktop session unavailable.";
+            if(status==DESKTOP_SESSION_SHUTDOWN) {
+                bool open=false;
+                for(unsigned i=0;i<SRV_SCOPE_DESKTOP_LIMIT;i++)open|=desktops[i].scope!=0;
+                if(!open)return SRV_LOCAL_AUTH_SHUTDOWN;
+                message="Sign out the other user before shutting down.";
+            } else if(status==DESKTOP_SESSION_USERS) {
+                bool managed=manage_desktop_users();
+                if(gfx_console_muted()!=0 || !close_disabled_desktops(desktops))return 1;
+                message=managed?NULL:"Local account management unavailable.";
+            }
         }
+
+        struct local_session_identity account={0};
+        if(!prompt_account(message,&account) || !reap_parked_desktops(desktops,-1))return 1;
+        message="Desktop session unavailable.";
+        if(!admissible_session(&account,DESKTOP_PATH))continue;
+        int free_slot=-1;
+        for(unsigned i=0;i<SRV_SCOPE_DESKTOP_LIMIT;i++) {
+            struct signed_desktop *desktop=&desktops[i];
+            if(desktop->scope && desktop->account.uid==account.uid) {
+                if(desktop->account.gid!=account.gid || strcmp(desktop->account.home,account.home)) {
+                    if(!close_desktop(desktop,false,1))return 1;
+                } else {
+                    if(!srv_session_scope(SRV_SCOPE_DESKTOP_RESUME,desktop->scope,NULL)) {
+                        foreground=(int)i;
+                        desk_log("desktop-auth: resumed scope=%llu pid=%ld\n",(unsigned long long)desktop->scope,desktop->child);
+                    } else message="Could not resume that desktop. Sign in again.";
+                    free_slot=-1;
+                    break;
+                }
+            }
+            if(!desktop->scope && free_slot<0)free_slot=(int)i;
+            if(i+1==SRV_SCOPE_DESKTOP_LIMIT && free_slot<0)message="Two desktops are open. Sign out one user first.";
+        }
+        if(foreground<0 && free_slot>=0) {
+            struct signed_desktop *desktop=&desktops[free_slot];
+            if(srv_session_scope(SRV_SCOPE_CREATE_DESKTOP,0,&desktop->scope))return 1;
+            desktop->child=launch_desktop(desktop->scope,&account);
+            if(desktop->child<=0) {
+                if(!close_desktop(desktop,false,1))return 1;
+            } else {
+                desktop->account=account;foreground=free_slot;
+                desk_log("desktop-auth: started scope=%llu pid=%ld\n",(unsigned long long)desktop->scope,desktop->child);
+            }
+        }
+        local_auth_wipe(&account,sizeof(account));
     }
 }
 

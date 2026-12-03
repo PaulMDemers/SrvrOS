@@ -199,6 +199,13 @@ Enter the account name and password at the graphical sign-in screen. Use
 can request that you save or discard work. The next sign-in screen appears
 after the previous session and its processes have been retired.
 
+Use **SrvrOS → Switch User…** or **Cmd–Shift–L** to return to sign-in with
+the current desktop still open. Authenticate as another local user or sign in
+again to return to the same windows, unsaved work, and Terminal jobs. SrvrOS
+keeps up to two desktops open at a time. Use **Sign Out** in each desktop to
+close it before shutting down. The display and input follow only the foreground
+desktop, while each desktop keeps its own app messages and clipboard.
+
 The desktop and its applications run with the enrolled UID and GID. Each
 account starts in its own `/fat/home/local-NAME`, with desktop preferences in
 that home's `desktop.conf`. Terminal opens a private pseudo-terminal in that
@@ -212,7 +219,7 @@ the administrator sign-in screen. An authenticated administrator can add,
 disable, re-enable or reset local accounts. **Done** or **Esc** from the account
 list returns to normal sign-in. The administration screen also closes after five
 minutes. Account administration keeps home directories in place, including
-those of disabled accounts.
+those of disabled accounts. Disabling a user also ends their parked desktop.
 
 The [Profiles app](portable-profiles.md#import-into-a-signed-in-desktop-account)
 can import selected documents and settings into the account.

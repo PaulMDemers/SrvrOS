@@ -268,6 +268,7 @@ struct session {
     unsigned child_cooperative_close[DESKD_WINDOWS];
     struct desk_packet child_reply[DESKD_WINDOWS];
     int child_apps[DESKD_WINDOWS],exiting,ram_text,session_child,end_action,end_committed,poweroff_available,account_session;
+    int parked,park_requested;
     uint64_t battery_tick,battery_reads,battery_first,battery_last;
     struct srv_battery_status battery_status;
     int battery_result;
@@ -1062,7 +1063,7 @@ static void cycle_windows(struct session *s,int reverse,unsigned application) {
 static void cycle_focus(struct session *s,int reverse) {cycle_windows(s,reverse,0);}
 enum global_action { GLOBAL_ABOUT=65536,GLOBAL_SETTINGS,GLOBAL_TEXT,GLOBAL_TERMINAL,GLOBAL_EXIT,
     GLOBAL_MINIMIZE,GLOBAL_ZOOM,GLOBAL_NEXT,GLOBAL_LAUNCHER,GLOBAL_CALENDAR,GLOBAL_HELP,GLOBAL_NOTIFICATIONS,GLOBAL_FILES,GLOBAL_SYSTEM,GLOBAL_CAPTURE,GLOBAL_FIND,GLOBAL_TILE_LEFT,GLOBAL_TILE_RIGHT,GLOBAL_CENTER,GLOBAL_PREVIOUS,GLOBAL_SAME_APP,GLOBAL_CLOSE,GLOBAL_PROFILES,GLOBAL_SWITCH_PROFILE,GLOBAL_CANCEL_END,
-    GLOBAL_SOUND,GLOBAL_SOUND_LEVEL,GLOBAL_SOUND_SPEAKERS,GLOBAL_SOUND_HEADPHONES,GLOBAL_SOUND_DOWN,GLOBAL_SOUND_UP,GLOBAL_SOUND_MUTE,GLOBAL_SHUTDOWN,GLOBAL_MANAGE_USERS,GLOBAL_WINDOW=65792 };
+    GLOBAL_SOUND,GLOBAL_SOUND_LEVEL,GLOBAL_SOUND_SPEAKERS,GLOBAL_SOUND_HEADPHONES,GLOBAL_SOUND_DOWN,GLOBAL_SOUND_UP,GLOBAL_SOUND_MUTE,GLOBAL_SHUTDOWN,GLOBAL_MANAGE_USERS,GLOBAL_SWITCH_USER,GLOBAL_WINDOW=65792 };
 static unsigned arrange_shortcut(const struct srv_key_event *key) {
     if(!(key->flags&SRV_KEY_DOWN_EVENT) || (key->flags&SRV_KEY_REPEAT) ||
        !(key->modifiers&SRV_KEY_META) || !(key->modifiers&SRV_KEY_ALT) || (key->modifiers&(SRV_KEY_CTRL|SRV_KEY_SHIFT))) return 0;
@@ -1378,6 +1379,9 @@ static const char *session_action_name(int action) {
     default:return "console";
     }
 }
+static bool session_can_poweroff(const struct session *s) {
+    return s->poweroff_available && (!s->account_session || srv_session_scope(SRV_SCOPE_DESKTOP_OTHERS,0,NULL)==0);
+}
 static void global_menu_rebuild(struct session *s) {
     if(!s->scene.apps) return;
     unsigned launching=s->exiting?DESK_MENU_DISABLED:0;
@@ -1392,7 +1396,8 @@ static void global_menu_rebuild(struct session *s) {
         {GLOBAL_SOUND,launching,"Sound controls…",""},
         {GLOBAL_CAPTURE,launching | (s->capture.busy || s->capture_pending?DESK_MENU_DISABLED:0),"Save screenshot","Cmd-Shift-3"},
         {0,DESK_MENU_SEPARATOR,"",""},
-        {GLOBAL_SHUTDOWN,!s->poweroff_available || s->exiting?DESK_MENU_DISABLED:0,"Shut Down",""},
+        {GLOBAL_SWITCH_USER,launching,"Switch User…","Cmd-Shift-L"},
+        {GLOBAL_SHUTDOWN,!session_can_poweroff(s) || s->exiting?DESK_MENU_DISABLED:0,"Shut Down",""},
         {GLOBAL_SWITCH_PROFILE,!s->session_child || s->exiting?DESK_MENU_DISABLED:0,"Switch Profile…",""},
         {GLOBAL_CANCEL_END,!s->session_child || !s->exiting?DESK_MENU_DISABLED:0,"Cancel ending session",""},
         {GLOBAL_EXIT,s->session_child && s->exiting?DESK_MENU_DISABLED:0,"Return to console",""}
@@ -1405,6 +1410,7 @@ static void global_menu_rebuild(struct session *s) {
         unsigned id=system_items[n].id;
         if(id==GLOBAL_SOUND && !s->scene.sound_visible)continue;
         if(s->account_session && id==GLOBAL_SWITCH_PROFILE)continue;
+        if(!s->account_session && id==GLOBAL_SWITCH_USER)continue;
         items[count]=system_items[n];
         if(s->account_session && id==GLOBAL_EXIT)strcpy(items[count].label,"Sign Out");
         count++;
@@ -1517,14 +1523,20 @@ static void global_menu_action(struct session *s,uint32_t id) {
     else if(id==GLOBAL_SETTINGS) spawn_app(s,DESK_APP_SETTINGS,"");
     else if(id==GLOBAL_TEXT) spawn_app(s,DESK_APP_TEXT,"");
     else if(id==GLOBAL_TERMINAL) spawn_app(s,DESK_APP_TERMINAL,"");
+    else if(id==GLOBAL_SWITCH_USER && s->account_session && !s->exiting && !s->parked) {
+        if(s->display.trial) {
+            strcpy(s->scene.notice,"Finish the display preview before switching users.");
+            desk_damage_add(&s->damage,(struct desk_rect){0,0,s->damage.width,s->damage.height});
+        } else s->park_requested=1;
+    }
     else if(id==GLOBAL_CANCEL_END && s->session_child && s->exiting) {
         session_end_cancel(s,"user",0);
     }
     else if((id==GLOBAL_EXIT && (!s->session_child || !s->exiting)) ||
             (s->session_child && !s->exiting &&
              ((id==GLOBAL_SWITCH_PROFILE && !s->account_session) ||
-              (id==GLOBAL_MANAGE_USERS && s->account_session) ||
-              (id==GLOBAL_SHUTDOWN && s->poweroff_available)))) {
+              (id==GLOBAL_MANAGE_USERS && s->account_session && !s->parked && !s->park_requested) ||
+              (id==GLOBAL_SHUTDOWN && session_can_poweroff(s))))) {
         if(s->session_child && s->worker)for(unsigned n=0;n<LIFE_TERMINATE_SLOTS;n++)
             if(life_state(&s->worker->terminate[n].state)!=LIFE_IDLE) {
                 strcpy(s->scene.notice,"An earlier app recovery is finishing. Try ending the session after it completes.");
@@ -3238,8 +3250,22 @@ int main(int argc,char **argv) {
     struct desktop_input_timing timing={0};
     uint64_t key_pid=0,key_since=0,key_serial=0;
     uint8_t buttons=0;
+    bool resume_frame=false;
     if(!failed) ui_puts("deskd: ready; independent clients, sealed surfaces\n");
     while (!quit) {
+        if(s.parked) {
+            long foreground=srv_session_scope(SRV_SCOPE_DESKTOP_FOREGROUND,0,NULL);
+            if(foreground<0) {failed=1;break;}
+            if(foreground) {
+                if(gfx_console_mute(1)!=0 || ((info.flags&GFX_FLAG_FENCED_PRESENT) && gfx_present_begin()!=0)) {
+                    failed=1;break;
+                }
+                present_lease=fenced_present=(info.flags&GFX_FLAG_FENCED_PRESENT)!=0;
+                s.parked=0;pointer_preferences(&s);global_menu_rebuild(&s);
+                desk_damage_add(&s.damage,(struct desk_rect){0,0,canvas.width,canvas.height});
+                resume_frame=true;
+            }
+        }
         uint64_t loop_now=(uint64_t)srv_monotonic_us();
         if((ehci_wifi_range || ehci_wifi_startup) && !s.exiting && loop_now>=wifi_range_next) {
             wifi_range_next=loop_now+250000u;
@@ -3564,7 +3590,7 @@ int main(int argc,char **argv) {
             if(desktop_preferences_poll(&s.preferences,now)) preferences_changed(&s);
             wallpaper_removal_tick(&s,now);clock_update(&s,0);wallpaper_tick(&s,now);notifications_tick(&s);
         }
-        if(apps) {
+        if(apps && !s.parked) {
             display_tick(&s);
             if(retina_screenshot && session_output_scale(&s)!=DESK_SCALE_175) {
                 if(info.width!=2880 || info.height!=1800 ||
@@ -3651,11 +3677,16 @@ int main(int argc,char **argv) {
             pending_key=0;
             if (io_trial_active(&s.io)) s.io.keys++;
         }
-        for(int n=0;(apps || coexist_text) && n<32;n++) {
+        for(int n=0;(apps || coexist_text) && !s.parked && !s.park_requested && n<32;n++) {
             struct srv_key_event key;int read=gui_keyboard_read(&key);
             if(read<=0) break;
             if((battery_work || (audio_io_attended && audio_io_pid)) && (key.flags&SRV_KEY_DOWN_EVENT) && !(key.flags&SRV_KEY_REPEAT))work_keys++;
             s.modifiers=key.flags&SRV_KEY_CANCEL?0:key.modifiers;
+            if(s.account_session && (key.flags&SRV_KEY_DOWN_EVENT) && !(key.flags&SRV_KEY_REPEAT) &&
+                (key.modifiers&SRV_KEY_META) && (key.modifiers&SRV_KEY_SHIFT) &&
+                !(key.modifiers&(SRV_KEY_CTRL|SRV_KEY_ALT)) && key.usage==0x0f) { /* HID L */
+                global_menu_action(&s,GLOBAL_SWITCH_USER);continue;
+            }
             if((key.flags&SRV_KEY_DOWN_EVENT) && (key.modifiers&SRV_KEY_CTRL) &&
                 (key.modifiers&SRV_KEY_ALT) && key.usage==SRV_KEY_ESCAPE) {
                 if(ehci_topcase_trial) desk_log("ehci-desktop-ui: keyboard-exit=1\n");
@@ -3790,7 +3821,7 @@ int main(int argc,char **argv) {
         uint64_t poll_time=poll_clock>0?(uint64_t)poll_clock:0;
         if(hardware_trial) desktop_timing_poll(&timing,poll_time);
         struct mouse_event e;
-        for (int n=0;n<32 && mouse_scan(&e)>0;n++) {
+        for (int n=0;n<32 && !s.parked && !s.park_requested && mouse_scan(&e)>0;n++) {
             if(drag<0 && s.scene.snap_preview)snap_preview(&s,0,(struct desk_rect){0});
             int previous_x=s.scene.cursor_x, previous_y=s.scene.cursor_y;
             int x=(int)mouse_position_axis(previous_x,e.dx,e.flags,canvas.width);
@@ -4026,6 +4057,29 @@ int main(int argc,char **argv) {
                 desk_damage_add(&s.damage,(struct desk_rect){0,canvas.height-36,canvas.width,36});
             }
         }
+        if(s.park_requested) {
+            s.park_requested=0;drag=resize=-1;buttons=s.pointer_buttons=0;s.modifiers=0;
+            context_close(&s);desk_menu_cancel(&s.scene.menu);cancel_input(&s,0);
+            if(s.scene.launcher_open)launcher_close(&s);
+            if(s.scene.calendar_open)calendar_close(&s);
+            if(s.scene.notifications.opened)notifications_close(&s);
+            if(s.scene.focus>=0) {
+                struct srv_key_event key={.abi_version=SRV_KEY_EVENT_VERSION,.struct_size=sizeof(key),.flags=SRV_KEY_CANCEL};
+                struct desk_packet p=desk_packet_new(DESK_KEY);memcpy(p.text,&key,sizeof(key));queue_input(&s,s.scene.focus,p);
+            }
+            if(present_lease && gfx_present_end()!=0) {failed=1;break;}
+            if(srv_session_scope(SRV_SCOPE_DESKTOP_PARK,0,NULL)==0) {
+                s.parked=1;present_lease=fenced_present=0;
+                desk_log("deskd: desktop parked pid=%ld\n",(long)getpid());
+            } else {
+                if(present_lease && gfx_present_begin()!=0) {failed=1;break;}
+                strcpy(s.scene.notice,"Could not switch users. This desktop is still open.");
+                desk_damage_add(&s.damage,(struct desk_rect){0,0,canvas.width,canvas.height});
+            }
+        }
+        /* Clients and workers continue updating the private scene. The next
+         * foreground turn paints it in full, without uploading while parked. */
+        if(s.parked)s.damage.count=0;
         loop_trace_stamp(&loop_trace,LOOP_RENDER);
         struct loop_render_record *render=loop_trace.active?&loop_trace.current.render:NULL;
         int render_scheduler=0;
@@ -4061,6 +4115,10 @@ int main(int argc,char **argv) {
         io_trial_loop_end(&s.io,render_start>0?(uint64_t)render_start:0);
         int painted=s.damage.count!=0;
         if (painted) frames++;
+        if(painted && resume_frame && !failed) {
+            desk_log("deskd: desktop resumed pid=%ld\n",(long)getpid());
+            resume_frame=false;
+        }
         bool lid_trial_due=ehci_lid_trial && (!ehci_lid_resumed || regular_lid_trial) && s.scene.focus>=0;
         if ((ordinary_lid_poll || lid_trial_due) && !failed && !quit && !s.exiting &&
             frames && loop_now >= ehci_lid_next) {

@@ -35,8 +35,17 @@ struct process *process_current(void) { return (struct process *)1; }
 uint64_t process_pid(const struct process *p) { return (uintptr_t)p; }
 static bool display_member;
 bool gui_scoped_member(uint64_t pid) { return display_member && (pid==1 || pid==2); }
+bool gui_scoped_peer(uint64_t pid,uint64_t peer) {return gui_scoped_member(pid) && gui_scoped_member(peer);}
 bool process_scope_display_allowed(const struct process *p) { return display_member && p==process_current(); }
 bool gui_server_is_owner(uint64_t pid) { return display_member && pid==1; }
+bool console_framebuffer_muted(void) {return false;}
+bool console_framebuffer_muted_by(uint64_t pid) {(void)pid;return false;}
+bool console_claim_scoped_framebuffer(uint64_t pid) {(void)pid;return false;}
+void console_release_framebuffer_mute_owner(uint64_t pid) {(void)pid;assert(false);}
+bool display_present_can_write(uint64_t pid) {(void)pid;return true;}
+int64_t gui_desktop_park(uint64_t pid,uint64_t scope) {(void)pid;(void)scope;return SRV_ERR_PERM;}
+bool gui_desktop_parked(uint64_t scope) {(void)scope;return false;}
+int64_t gui_desktop_resume(uint64_t scope) {(void)scope;return SRV_ERR_PERM;}
 struct process_credentials process_get_credentials(const struct process *p) {
     assert(p==process_current());
     return credentials;
@@ -176,6 +185,9 @@ int64_t process_scope_terminate(uint64_t token) {
     return scope_revoked?0:SRV_ERR_BUSY;
 }
 int64_t process_scope_create(uint64_t *out) {scope_live=true;scope_revoked=false;*out=scope_next++;return 0;}
+int64_t process_scope_create_desktop(uint64_t *out) {(void)out;return SRV_ERR_PERM;}
+bool process_scope_desktop_owned(uint64_t token) {(void)token;return false;}
+uint64_t process_scope_desktop_current(const struct process *p,unsigned *others) {(void)p;(void)others;return 0;}
 int64_t process_scope_reserve(uint64_t token,bool display) {
     (void)display;
     if(!scope_live || token!=scope_next-1)return SRV_ERR_INVAL;
@@ -388,6 +400,13 @@ static void scoped_desktop_admission(void) {
     frame.rax=SYS_POWEROFF;frame.rdi=SRV_POWEROFF_QUERY;
     assert(isolated_syscall_allowed(&frame));
     frame.rdi=SRV_POWEROFF_REQUEST;
+    assert(!isolated_syscall_allowed(&frame));
+    frame.rax=SYS_SESSION_SCOPE;frame.rdi=SRV_SCOPE_DESKTOP_PARK;
+    assert(isolated_syscall_allowed(&frame));
+    assert(syscall_session_scope(SRV_SCOPE_DESKTOP_PARK,0,NULL)==SRV_ERR_PERM);
+    frame.rdi=SRV_SCOPE_DESKTOP_RESUME;
+    assert(!isolated_syscall_allowed(&frame));
+    frame.rdi=SRV_SCOPE_DESKTOP_FOREGROUND;frame.rsi=7;
     assert(!isolated_syscall_allowed(&frame));
     display_member=false;
 }

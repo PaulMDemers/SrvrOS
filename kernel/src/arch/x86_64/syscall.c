@@ -1603,10 +1603,42 @@ static bool scope_publish(void *destination,const void *source,uint64_t size) {
     irq_restore(flags);return ok;
 }
 
+static int64_t syscall_desktop_scope(uint64_t op,uint64_t token) {
+    uint64_t flags=irq_save();int64_t result=SRV_ERR_PERM;
+    if(op==SRV_SCOPE_DESKTOP_PARKED || op==SRV_SCOPE_DESKTOP_RESUME) {
+        if(process_scope_desktop_owned(token)) {
+            if(op==SRV_SCOPE_DESKTOP_PARKED)result=gui_desktop_parked(token);
+            else if(!console_framebuffer_muted() && display_present_can_write(0)) {
+                result=gui_desktop_resume(token);
+                if(result>0) {
+                    uint64_t pid=(uint64_t)result;
+                    if(console_claim_scoped_framebuffer(pid))result=0;
+                    else {(void)gui_desktop_park(pid,token);result=SRV_ERR_BUSY;}
+                }
+            }
+            else result=SRV_ERR_BUSY;
+        }
+    } else if(!token) {
+        struct process *process=process_current();unsigned others=0;
+        uint64_t scope=process_scope_desktop_current(process,&others),pid=process_pid(process);
+        if(scope) {
+            bool foreground=gui_server_is_owner(pid);
+            if(op==SRV_SCOPE_DESKTOP_FOREGROUND)result=foreground;
+            else if(op==SRV_SCOPE_DESKTOP_OTHERS)result=others;
+            else if(foreground && console_framebuffer_muted_by(pid) && display_present_can_write(0)) {
+                result=gui_desktop_park(pid,scope);
+                if(!result)console_release_framebuffer_mute_owner(pid);
+            } else result=SRV_ERR_BUSY;
+        }
+    }
+    irq_restore(flags);return result;
+}
+
 static int64_t syscall_session_scope(uint64_t op,uint64_t token,void *payload) {
-    if(op==SRV_SCOPE_CREATE) {
+    if(op==SRV_SCOPE_CREATE || op==SRV_SCOPE_CREATE_DESKTOP) {
         uint64_t created=0;if(token || !payload) return SRV_ERR_INVAL;
-        int64_t result=process_scope_create(&created);if(result) return result;
+        int64_t result=op==SRV_SCOPE_CREATE?process_scope_create(&created):process_scope_create_desktop(&created);
+        if(result)return result;
         if(!scope_publish(payload,&created,sizeof(created))) {
             (void)process_scope_control(SRV_SCOPE_REVOKE,created,NULL);
             (void)process_scope_control(SRV_SCOPE_RELEASE,created,NULL);
@@ -1631,6 +1663,7 @@ static int64_t syscall_session_scope(uint64_t op,uint64_t token,void *payload) {
         return scope_publish(payload,&status,sizeof(status))?0:SRV_ERR_FAULT;
     }
     if(payload) return SRV_ERR_INVAL;
+    if(op>=SRV_SCOPE_DESKTOP_PARK && op<=SRV_SCOPE_DESKTOP_OTHERS)return syscall_desktop_scope(op,token);
     if(op==SRV_SCOPE_REAP_RETIRED) return process_scope_reap(token);
     if(op==SRV_SCOPE_TERMINATE) return process_scope_terminate(token);
     return process_scope_control(op,token,NULL);
@@ -4805,17 +4838,19 @@ static bool isolated_syscall_allowed(const struct isr_frame *frame) {
     }
     case SYS_PROC_LIST:
         return (frame->rdi&SRV_PROC_LIST_BY_PID) &&
-            gui_scoped_member(process_pid(process_current())) &&
-            gui_scoped_member(frame->rdi&~SRV_PROC_LIST_BY_PID);
+            gui_scoped_peer(process_pid(process_current()),frame->rdi&~SRV_PROC_LIST_BY_PID);
     case SYS_PROC_EXIT_STATUS:
-        return gui_scoped_member(process_pid(process_current())) && gui_scoped_member(frame->rdi);
+        return gui_scoped_peer(process_pid(process_current()),frame->rdi);
     case SYS_KILL:
-        return gui_scoped_member(process_pid(process_current())) &&
-            ((int64_t)frame->rdi<=0 || gui_scoped_member(frame->rdi));
+        return (int64_t)frame->rdi<=0 ? gui_scoped_member(process_pid(process_current())) :
+            gui_scoped_peer(process_pid(process_current()),frame->rdi);
     case SYS_PROC_CONTROL:
         return gui_scoped_member(process_pid(process_current())) &&
             (frame->rdi==SRV_PROC_GET_PGROUP || frame->rdi==SRV_PROC_GET_SESSION) &&
-            (!frame->rsi || gui_scoped_member(frame->rsi));
+            (!frame->rsi || gui_scoped_peer(process_pid(process_current()),frame->rsi));
+    case SYS_SESSION_SCOPE:
+        return !frame->rsi && !frame->rdx && (frame->rdi==SRV_SCOPE_DESKTOP_PARK ||
+            frame->rdi==SRV_SCOPE_DESKTOP_FOREGROUND || frame->rdi==SRV_SCOPE_DESKTOP_OTHERS);
     case SYS_GUI_SEND: case SYS_GUI_RECV: case SYS_GUI_WAIT: case SYS_GUI_WAIT_IO:
     case SYS_GUI_CANCEL_WAIT: case SYS_GUI_SERVER_WAIT:
     case SYS_GUI_SURFACE_CREATE: case SYS_GUI_SURFACE_DESTROY:
