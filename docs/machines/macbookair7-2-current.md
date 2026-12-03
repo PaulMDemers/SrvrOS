@@ -128,6 +128,26 @@ descriptor. The reader still refuses to dereference the page outside
 the recorded reserved window. The result will show whether the EFI
 map supplies a basis for a separately bounded context-table read.
 
+Release `cd4a8b6d52df0e47` at source `925d25bac` matched session
+`session-000661b117ce673d-00`. Both EFI samples placed the refused
+page `0x7877f000` in `EfiBootServicesData` (type 4), covering
+`[0x78704000, 0x78883000)` with attributes `0xf`. The helper
+recorded the descriptor without reading the page. The descriptor
+identifies firmware boot-services data and supplies no table ownership
+or lifetime guarantee for SrvrOS. Requester classification remains
+incomplete. [UEFI memory types and map ownership](https://uefi.org/specs/UEFI/2.10/07_Services_Boot_Services.html#efi-boot-services-getmemorymap)
+
+The raw EFI nonce, GRUB return and helper publication matched the
+run. Both EFI register samples kept root `0x8afa8000` and IRTA
+`0x8afa7007`. The kernel retained the same root and IRTA and verified
+prepared-table digest `a9918b1565b778be`. Pipe A retained its original
+backing digest `012970c1aee06011`. SrvrOS issued zero PCI, VT-d and
+GGTT stores. All three USB hashes, offline exFAT and unmount verified.
+The one-shot was consumed and Ubuntu returned automatically at 1%.
+The descriptor checkpoint is verified and the table audit closed as
+incomplete. Native requester exclusion and GPU completion under the
+same hold remain prerequisites for GGTT writes.
+
 The EFI peer-root preparation checkpoint starts at `670bfa996` on main
 `9e5071e63`. Air6,1 PR 567 and Pro11,2 PR 590 remain separate. Scope is
 the Air EFI preflight, the shared VT-d table encoder and its Q35 loader
