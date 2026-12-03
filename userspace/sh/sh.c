@@ -2553,25 +2553,11 @@ static uint64_t wait_shell_job(struct shell_job *job, int foreground) {
 }
 
 static int find_process_by_pid(uint64_t pid, struct srv_process_info *out) {
-    uint64_t index = 0;
     struct srv_process_info info;
-    if (pid == 0) {
-        return 0;
-    }
-    for (;;) {
-        long next = srv_proc_list(index, &info);
-        if (next <= 0) {
-            break;
-        }
-        if (info.pid == pid) {
-            if (out != 0) {
-                *out = info;
-            }
-            return 1;
-        }
-        index = (uint64_t)next;
-    }
-    return 0;
+    if(!pid || (pid&SRV_PROC_LIST_BY_PID) || srv_proc_list(SRV_PROC_LIST_BY_PID|pid,&info)<=0 ||
+       info.pid!=pid)return 0;
+    if(out)*out=info;
+    return 1;
 }
 
 static void print_wait_result(const char *prefix, long waited, uint64_t status) {
@@ -5557,9 +5543,14 @@ static void echo_text(const char *text, const char *redirect_path, int append) {
     }
     buffer[out++] = '\n';
     if (redirect_path != 0 && redirect_path[0] != '\0') {
-        long result = append ?
-            srv_fs_append(redirect_path, buffer, out) :
-            srv_fs_write(redirect_path, buffer, out);
+        long result;
+        if(append && geteuid()!=0) {
+            int fd=open_redirection_output(redirect_path,1,"append");
+            result=fd<0?-1:srv_write(fd,buffer,out);
+            if(fd>=0 && srv_close(fd)<0)result=-1;
+        } else {
+            result=append?srv_fs_append(redirect_path,buffer,out):srv_fs_write(redirect_path,buffer,out);
+        }
         if (result < 0) {
             cli_puts("echo: redirect failed\n");
         }

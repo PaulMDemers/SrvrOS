@@ -1403,7 +1403,7 @@ static void global_menu_rebuild(struct session *s) {
     for(unsigned n=0;n<sizeof(system_items)/sizeof(*system_items);n++) {
         unsigned id=system_items[n].id;
         if(id==GLOBAL_SOUND && !s->scene.sound_visible)continue;
-        if(s->account_session && (id==GLOBAL_PROFILES || id==GLOBAL_SWITCH_PROFILE))continue;
+        if(s->account_session && id==GLOBAL_SWITCH_PROFILE)continue;
         items[count]=system_items[n];
         if(s->account_session && id==GLOBAL_EXIT)strcpy(items[count].label,"Sign Out");
         count++;
@@ -3079,6 +3079,8 @@ int main(int argc,char **argv) {
             machine_path=account_preferences;
         }
         if(profile_home)desktop_preferences_init_profile(&s.preferences,machine_path,portable_path);
+        else if(account_home && desktop_account_portable_path(portable_path,sizeof(portable_path),account_home))
+            desktop_preferences_init_account_profile(&s.preferences,machine_path,portable_path);
         else desktop_preferences_init_path(&s.preferences,machine_path);
         preferences_changed(&s);
     }

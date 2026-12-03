@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """Exercise graphical local accounts on one generated installed QEMU disk."""
 import argparse
+import hashlib
+import json
 import os
 from pathlib import Path
 import re
 import shutil
+import struct
 import tempfile
 import time
 
@@ -16,10 +19,22 @@ from local_signin_smoke import (PASSWORDS, ROOT, SECRETS, VM, WRONG, copy_esp, p
 from pack_runtime_elf import runtime_elf
 from uefi_usb_smoke import default_ovmf_path
 
+TERMINAL_PROBE = b'''id -u > term-uid.txt
+id -g > term-gid.txt
+pwd > term-home.txt
+echo scoped | cat > term-pipe.txt
+local-enroll --desktop
+echo $? > term-enroll.txt
+sleep 120 &
+echo $! > term-job.txt
+'''
+
 
 def type_text(vm, text):
+    shifted = {'>': 'dot', '|': 'backslash', '&': '7', '$': '4', '?': 'slash', '!': '1', '_': 'minus'}
+    plain = {' ': 'spc', '/': 'slash', '.': 'dot', '-': 'minus', '=': 'equal'}
     for char in text:
-        vm.qmp.key({' ': 'spc', '/': 'slash', '.': 'dot', '-': 'minus'}.get(char, char))
+        vm.qmp.key(shifted.get(char, plain.get(char, char.lower())), shift=char in shifted or char.isupper())
 
 
 def shortcut(vm, keys):
@@ -27,15 +42,23 @@ def shortcut(vm, keys):
     time.sleep(.25)
 
 
-def click(vm, x, y):
+def move_pointer(vm, x, y):
     vm.qmp.call('input-send-event', {'events': [
         {'type': 'abs', 'data': {'axis': 'x', 'value': qmp_axis(x, 1280)}},
         {'type': 'abs', 'data': {'axis': 'y', 'value': qmp_axis(y, 800)}}]})
     time.sleep(.2)
+
+
+def pointer_button(vm, down):
+    vm.qmp.call('input-send-event', {'events': [
+        {'type': 'btn', 'data': {'button': 'left', 'down': down}}]})
+    time.sleep(.2)
+
+
+def click(vm, x, y):
+    move_pointer(vm, x, y)
     for down in (True, False):
-        vm.qmp.call('input-send-event', {'events': [
-            {'type': 'btn', 'data': {'button': 'left', 'down': down}}]})
-        time.sleep(.2)
+        pointer_button(vm, down)
 
 
 def enter_account(vm, name, uid, reject=False):
@@ -55,13 +78,157 @@ def enter_account(vm, name, uid, reject=False):
     vm.qmp.call('screendump', {'filename': str(vm.out / f'{vm.label}-{name}.ppm')})
 
 
-def sign_out(vm):
+def sign_out(vm, terminal=None):
     start = vm.cursor
     for key in ('f10', 'end', 'ret'):
         shortcut(vm, key)
+    if terminal:
+        vm.wait(f'deskd: close-request pid={terminal} '.encode())
+        time.sleep(.4)
+        shortcut(vm, 'tab')
+        shortcut(vm, 'ret')
+        vm.wait(b'deskterm: shell retired')
     vm.wait(b'desktop-auth: prompt', 40)
     if not re.search(rb'desktop-auth: released scope=\d+ status=43\b', vm.output[start:]):
         raise RuntimeError('sign-out did not retire an empty session before showing the prompt')
+
+
+def terminal_session(vm):
+    open_terminal(vm)
+    launches = re.findall(rb'desktop-launch: app=6 pid=(\d+) ', vm.output)
+    if not launches:
+        raise RuntimeError('Terminal app PID was not reported')
+    time.sleep(.4)
+    type_text(vm, 'sh /fat/desktop-signin-test/terminal-check.sh')
+    shortcut(vm, 'ret')
+    vm.wait(b'/fat/bin/sh entry=', 25)
+    time.sleep(7)
+    return int(launches[-1])
+
+
+def open_terminal(vm):
+    shortcut(vm, 'meta_l-spc')
+    type_text(vm, 'Terminal')
+    shortcut(vm, 'ret')
+    vm.wait(b'deskterm: ready shell=', 30)
+
+
+def profile_fixture():
+    documents = {'keep.txt': b'selected from profile\n', 'skip.bin': bytes(range(256)) * 600}
+    data = {'format': 'org.srvros.portable-profile', 'schema_version': 2,
+        'profile': {'id': '12345678-1234-4234-8234-123456789abc', 'display_name': 'Account fixture'},
+        'preferences': {'theme_style': 2},
+        'documents': [{'path': 'Documents/' + name, 'size': len(content),
+                       'sha256': hashlib.sha256(content).hexdigest()} for name, content in documents.items()]}
+    manifest = json.dumps(data, separators=(',', ':')).encode()
+    payload = b'SRVROS-PROFILE2\n' + struct.pack('<II', len(manifest), 0) + manifest + b''.join(documents.values())
+    return payload, documents
+
+
+def open_profiles(vm):
+    start = vm.cursor
+    shortcut(vm, 'meta_l-spc')
+    type_text(vm, 'Profiles')
+    shortcut(vm, 'ret')
+    vm.wait(b'profile-ui: started pid=')
+    vm.wait(b'\n')
+    pid = re.findall(rb'profile-ui: started pid=(\d+)', vm.output)[-1]
+    geometry = b'deskd: geometry pid=' + pid + b' '
+    commit = b'deskd: commit pid=' + pid + b' '
+    result = vm.wait_events((geometry, commit), start, 25)
+    match = re.findall(re.escape(geometry) + rb'window=\d+ frame=(\d+),(\d+),(\d+),(\d+)', result)[-1]
+    x, y, width, height = map(int, match)
+    time.sleep(.4)
+    return x + 1, y + 44, width - 2, height - 45, pid
+
+
+def click_client(vm, frame, x, y):
+    click(vm, frame[0] + x, frame[1] + y)
+
+
+def shrink_profiles(vm, frame):
+    x, y, width, height, pid = frame
+    move_pointer(vm, x + width + 3, y + height + 3)
+    pointer_button(vm, True)
+    move_pointer(vm, x + 490, y + 326)
+    pointer_button(vm, False)
+    while True:
+        vm.wait(b'deskd: commit pid=' + pid + b' ', 15)
+        line = vm.wait(b'\n')
+        match = re.search(rb'size=(\d+)x(\d+)', line)
+        if match:
+            width, height = map(int, match.groups())
+            if width < 510 and height < 360:
+                return x, y, width, height, pid
+
+
+def import_selection(vm):
+    frame = open_profiles(vm)
+    width, height = frame[2:4]
+    click_client(vm, frame, 60, 64)
+    vm.wait(b'profile-ui: state=picker operation=import result=ready')
+    shortcut(vm, 'ctrl-l')
+    type_text(vm, '/fat/desktop-signin-test')
+    shortcut(vm, 'ret')
+    vm.wait(b'profile-ui: state=picker operation=import result=ready')
+    shortcut(vm, 'tab')
+    type_text(vm, 'profile.srvrprofile')
+    shortcut(vm, 'ret')
+    vm.wait(b'profile-ui: state=picker operation=import result=selected')
+    click_client(vm, frame, width - 60, height - 54)
+    vm.wait(b'profile-ui: state=selecting operation=import result=ready', 25)
+    click_client(vm, frame, 70, 107)
+    shortcut(vm, 'down')
+    click_client(vm, frame, 70, 70)
+    click_client(vm, frame, width - 60, height - 54)
+    vm.wait(b'profile-ui: state=reviewing operation=import result=ready')
+    click_client(vm, frame, width - 60, height - 54)
+    vm.wait(b'profile-ui: state=complete operation=import result=success')
+    shortcut(vm, 'ctrl-w')
+    vm.wait(b'profile-ui: exited pid=')
+
+
+def interrupted_selection(vm, payload):
+    open_terminal(vm)
+    time.sleep(.4)
+    selection = '00000000000000002'
+    digest = hashlib.sha256(payload).hexdigest()
+    reviewed = hashlib.sha256(('srvros-account-selection-v1\n' + digest + selection).encode()).hexdigest()
+    type_text(vm, 'env SRVROS_PROFILE_STOP_AFTER=copy-partial /fat/bin/profile account-import-selection '
+                  f'/fat/desktop-signin-test/profile.srvrprofile {selection} {reviewed}')
+    shortcut(vm, 'ret')
+    type_text(vm, 'echo $? > profile-interrupted.txt')
+    shortcut(vm, 'ret')
+    type_text(vm, 'exit')
+    shortcut(vm, 'ret')
+    vm.wait(b'deskterm: shell exited status=0')
+    shortcut(vm, 'ctrl-shift-w')
+    vm.wait(b'deskterm: exited failure=0')
+
+    frame = shrink_profiles(vm, open_profiles(vm))
+    width, height = frame[2:4]
+    click_client(vm, frame, width * 3 // 4, 25)
+    click_client(vm, frame, width - 60, height - 54)
+    vm.wait(b'profile-ui: state=reviewing operation=recover result=ready')
+    click_client(vm, frame, width - 60, height - 54)
+    vm.wait(b'profile-ui: state=complete operation=recover result=success')
+    shortcut(vm, 'ctrl-w')
+    vm.wait(b'profile-ui: exited pid=')
+
+
+def graphical_enroll(vm, name, uid):
+    vm.send(b'run /fat/bin/local-enroll --desktop')
+    vm.wait(b'desktop-enroll: prompt')
+    vm.qmp.key('esc')
+    vm.wait(b'desktop-enroll: canceled')
+    vm.wait(b'\nsrv> ')
+    vm.send(b'run /fat/bin/local-enroll --desktop')
+    vm.wait(b'desktop-enroll: prompt')
+    for text in (name, str(uid), str(uid), PASSWORDS[name].decode(), PASSWORDS[name].decode()):
+        type_text(vm, text)
+        vm.qmp.key('ret')
+    vm.wait(b'desktop-enroll: account added')
+    vm.wait(b'\nsrv> ')
 
 
 def save_document(vm, name):
@@ -71,10 +238,11 @@ def save_document(vm, name):
     shortcut(vm, 'tab')
     type_text(vm, name)
     shortcut(vm, 'ctrl-s')
-    vm.wait(b'desktools: picker ready mode=2 items=')
-    if (' path=' + folder).encode() not in vm.output[vm.cursor - 80:]:
-        vm.wait((' path=' + folder).encode())
-    vm.qmp.key('ret')
+    vm.wait(b'desktools: picker mode=2 opened')
+    pid = re.findall(rb'desktop-launch: app=2 pid=(\d+) ', vm.output)[-1]
+    vm.wait_events((b'desktools: picker ready mode=2 items=', (' path=' + folder).encode(),
+                    b'deskd: commit pid=' + pid + b' generation=1 '), vm.cursor, 25)
+    shortcut(vm, 'ret')
     vm.wait(b'file-result role=text op=2 status=0')
 
 
@@ -98,6 +266,7 @@ def main():
     parser.add_argument('--ovmf', default=default_ovmf_path())
     parser.add_argument('--ovmf-vars', required=True)
     parser.add_argument('--boot-wait', type=int, default=120)
+    parser.add_argument('--profiles', action='store_true', help='exercise selected profile import and recovery')
     args = parser.parse_args()
     for name in (args.ovmf, args.ovmf_vars):
         if not Path(name).is_file() or ',' in name:
@@ -119,7 +288,11 @@ def main():
         if fs.read('bin/' + name) != runtime_elf((ROOT / f'build/userspace/{name}.elf').read_bytes()):
             raise RuntimeError(f'installed {name} differs from the build')
     probe = runtime_elf((ROOT / 'build/userspace/test_desktop_scope.elf').read_bytes())
-    fs.add_directory_files('desktop-signin-test', {'probe': probe})
+    fixtures = {'probe': probe, 'terminal-check.sh': TERMINAL_PROBE}
+    if args.profiles:
+        payload, documents = profile_fixture()
+        fixtures['profile.srvrprofile'] = payload
+    fs.add_directory_files('desktop-signin-test', fixtures)
     volume = out / 'fixture.exfat'
     volume.write_bytes(fs.data)
     del fs
@@ -135,7 +308,7 @@ def main():
     copy_esp(recovery, target)
     with VM(target, out, 'enroll', args, 'recovery') as vm:
         vm.enroll('alpha', 1001)
-        vm.enroll('beta', 1002)
+        graphical_enroll(vm, 'beta', 1002)
         vm.command('/fat/bin/chmod 755 /fat/desktop-signin-test/probe')
         vm.command('/fat/desktop-signin-test/probe')
         if b'desktop-scope: PASS' not in vm.output:
@@ -152,10 +325,14 @@ def main():
         enter_account(vm, 'alpha', 1001, reject=True)
         save_document(vm, 'alpha')
         set_appearance(vm)
-        sign_out(vm)
-        passed('password rejection, account-owned text, saved appearance, graphical sign-out')
+        if args.profiles:
+            import_selection(vm)
+        sign_out(vm, terminal_session(vm))
+        passed('password rejection, account-owned text, saved appearance, Terminal retirement and graphical sign-out')
         enter_account(vm, 'beta', 1002)
         save_document(vm, 'beta')
+        if args.profiles:
+            interrupted_selection(vm, payload)
         sign_out(vm)
         vm.finish()
     fs = ExfatFixture(data_image(target, *data))
@@ -164,18 +341,46 @@ def main():
             raise RuntimeError(f'persistent text differs for {name}')
     if b'theme_style=1\n' not in fs.read('home/local-alpha/desktop.conf'):
         raise RuntimeError('alpha appearance was not written to the private home')
+    terminal_expected = {'uid': b'1001', 'gid': b'1001', 'home': b'/fat/home/local-alpha',
+                         'pipe': b'scoped', 'enroll': b'1'}
+    for key, value in terminal_expected.items():
+        if fs.read(f'home/local-alpha/term-{key}.txt').strip() != value:
+            raise RuntimeError(f'private Terminal result differs for {key}')
+    if not fs.read('home/local-alpha/term-job.txt').strip().isdigit():
+        raise RuntimeError('Terminal did not start a background shell job')
     try:
         fs.read('home/local-beta/desktop.conf')
     except StopIteration:
         pass
     else:
         raise RuntimeError('alpha appearance leaked into beta settings')
+    if args.profiles:
+        for name, keep, skip, settings in (
+            ('alpha', 'keep.txt', 'skip.bin', {'theme_style': 2}),
+            ('beta', 'skip.bin', 'keep.txt', {}),
+        ):
+            home = f'home/local-{name}'
+            profile = home + '/portable-profile'
+            if fs.read(f'{profile}/Documents/{keep}') != documents[keep]:
+                raise RuntimeError(f'{name} imported unexpected document bytes')
+            if json.loads(fs.read(f'{profile}/.config/srvros/portable.json')) != settings:
+                raise RuntimeError(f'{name} imported unexpected profile settings')
+            for path in (f'{profile}/Documents/{skip}', f'{home}/portable-profile.profile-import.json'):
+                try:
+                    fs.read(path)
+                except StopIteration:
+                    continue
+                raise RuntimeError(f'unexpected skipped file or completed journal at {path}')
+        if fs.read('home/local-beta/profile-interrupted.txt').strip() != b'86':
+            raise RuntimeError('the second account did not reach the scheduled interruption')
+        passed('graphical selection and resumable import preserve per-account files and settings')
     del fs
     passed('two private homes and independent settings persisted across reboot')
     with VM(target, out, 'restart', args, 'desktop') as vm:
         enter_account(vm, 'alpha', 1001)
-        if b'theme_accent=0 glass_level=1 theme_style=1' not in vm.output:
-            vm.wait(b'theme_accent=0 glass_level=1 theme_style=1')
+        expected_style = b'theme_accent=0 glass_level=1 theme_style=' + (b'2' if args.profiles else b'1')
+        if expected_style not in vm.output:
+            vm.wait(expected_style)
         for key in ('f10', 'end', 'up', 'ret'):
             shortcut(vm, key)
         vm.wait(b' status=44', 40)

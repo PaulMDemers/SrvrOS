@@ -17,6 +17,29 @@ void desktop_preferences_init_profile(struct desktop_preferences_store *s,const 
     s->portable_path=portable_path;s->machine_value=desk_preferences_default();
     if(s->initialized) s->profile_phase=1;
 }
+void desktop_preferences_init_account_profile(struct desktop_preferences_store *s,const char *machine_path,const char *portable_path) {
+    desktop_preferences_init_profile(s,machine_path,portable_path);
+    s->account_portable=1;
+}
+
+/* The portable decoder has already validated this flat object, so quoted
+ * strings here are field names. Keep original account values for omitted keys. */
+static unsigned account_portable_mask(const void *data,size_t length) {
+    static const struct { const char *key;unsigned mask; } keys[]={
+        {"\"text_size\"",DESK_PREF_TEXT},{"\"clock_flags\"",DESK_PREF_FORMAT|DESK_PREF_DATE},
+        {"\"wallpaper\"",DESK_PREF_WALLPAPER},{"\"theme_accent\"",DESK_PREF_ACCENT},
+        {"\"glass_level\"",DESK_PREF_GLASS},{"\"theme_style\"",DESK_PREF_STYLE},
+        {"\"cursor_icon\"",DESK_PREF_CURSOR},{"\"cursor_scale\"",DESK_PREF_CURSOR},
+        {"\"image_wallpaper\"",DESK_PREF_IMAGE_WALLPAPER},{"\"wallpaper_layout\"",DESK_PREF_WALLPAPER_LAYOUT},
+        {"\"wallpaper_mode\"",DESK_PREF_WALLPAPER_CYCLE},{"\"slideshow_mask\"",DESK_PREF_WALLPAPER_CYCLE},
+        {"\"slideshow_minutes\"",DESK_PREF_WALLPAPER_CYCLE},{"\"daylight_wallpaper\"",DESK_PREF_WALLPAPER_CYCLE},
+    };
+    char object[4097];unsigned mask=0;
+    if(length>=sizeof(object))return 0;
+    memcpy(object,data,length);object[length]=0;
+    for(unsigned i=0;i<sizeof(keys)/sizeof(*keys);i++)if(strstr(object,keys[i].key))mask|=keys[i].mask;
+    return mask;
+}
 /* Determine differences by the existing merge semantics, including individual
  * clock bits. This avoids losing edits made during an asynchronous write. */
 static unsigned profile_differences(const struct desk_preferences *a,const struct desk_preferences *b,unsigned mask) {
@@ -44,7 +67,7 @@ static int profile_poll(struct desktop_preferences_store *s,uint64_t now) {
                 return profile_fail(s,0);
             s->machine_value=machine;s->existing=s->job.response.status==DESK_FILE_OK;s->disk_crc=s->job.response.crc;
             struct desk_preferences old=s->value;
-            unsigned mask=SRV_PROFILE_LOCAL_MASK & ~s->dirty_mask;
+            unsigned mask=(s->account_portable?DESK_PREF_ALL:SRV_PROFILE_LOCAL_MASK) & ~s->dirty_mask;
             if(mask && desk_preferences_merge(&s->value,&machine,mask)) return profile_fail(s,0);
             if(memcmp(&old,&s->value,sizeof(old))) s->revision++;
             s->profile_phase=2;
@@ -57,7 +80,8 @@ static int profile_poll(struct desktop_preferences_store *s,uint64_t now) {
                 srv_profile_preferences_decode(&portable,s->job.incoming,s->job.response.length)) return profile_fail(s,0);
             s->portable_existing=1;s->portable_crc=s->job.response.crc;
             struct desk_preferences old=s->value;
-            unsigned mask=SRV_PROFILE_PREF_MASK & ~s->dirty_mask;
+            unsigned supplied=s->account_portable?account_portable_mask(s->job.incoming,s->job.response.length):SRV_PROFILE_PREF_MASK;
+            unsigned mask=supplied & ~s->dirty_mask;
             if(mask && desk_preferences_merge(&s->value,&portable,mask)) return profile_fail(s,0);
             if(memcmp(&old,&s->value,sizeof(old))) s->revision++;
             s->loading=0;s->writable=1;s->profile_phase=3;

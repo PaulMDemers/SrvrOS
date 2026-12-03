@@ -7,12 +7,9 @@
 #include <unistd.h>
 #include <sys/stat.h>
 
-static int parse_id(const char *s,uint32_t *out) {
-    uint64_t n=0;
-    if(!s || !*s || (*s=='0' && s[1]))return -1;
-    while(*s){if(*s<'0' || *s>'9')return -1;n=n*10+(unsigned)(*s++-'0');if(n>=UINT32_MAX)return -1;}
-    if(!n)return -1;*out=(uint32_t)n;return 0;
-}
+#ifndef LOCAL_AUTH_ACCOUNT_VM_TEST
+int local_desktop_enroll(void);
+#endif
 #ifdef LOCAL_AUTH_ACCOUNT_VM_TEST
 static enum local_auth_account_phase interrupt_phase;
 static bool interrupt_enabled,hold_before_rename;
@@ -27,6 +24,9 @@ void local_auth_account_checkpoint(enum local_auth_account_phase phase) {
 #endif
 int main(int argc,char **argv) {
     if(geteuid()!=0){fprintf(stderr,"local-enroll: administrator required\n");return 1;}
+#ifndef LOCAL_AUTH_ACCOUNT_VM_TEST
+    if(argc==2 && !strcmp(argv[1],"--desktop"))return local_desktop_enroll();
+#endif
 #ifdef LOCAL_AUTH_ACCOUNT_VM_TEST
     if(argc==1 && !strcmp(argv[0],"/fat/signin-test/hold")) {
         hold_before_rename=true;
@@ -55,9 +55,9 @@ int main(int argc,char **argv) {
     }
 #endif
     bool valid_add=argc==5 && !strcmp(argv[1],"add") &&
-        parse_id(argv[3],&uid)==0 && parse_id(argv[4],&gid)==0;
+        local_account_parse_id(argv[3],&uid)==0 && local_account_parse_id(argv[4],&gid)==0;
     if(!valid_action && !valid_add) {
-        fprintf(stderr,"usage: local-enroll add NAME UID GID | disable NAME | enable NAME | reset-password NAME | recover-store [--clear-pending]\n");return 1;
+        fprintf(stderr,"usage: local-enroll --desktop | add NAME UID GID | disable NAME | enable NAME | reset-password NAME | recover-store [--clear-pending]\n");return 1;
     }
     if(enable) {
         mode_t old=umask(0);

@@ -154,6 +154,39 @@ int main(void){char b[5];struct profile_stream_info i;profile_stream_handle h;
             self.run_cli('check-recover',home);self.run_cli('recover',home)
             self.assertEqual((home/'Documents/data.bin').read_bytes(),self.data)
 
+    @unittest.skipIf(os.getuid() == 0, 'requires ordinary host credentials')
+    def test_account_selection_is_reviewed_and_recovered(self):
+        home = self.root / 'local-selected'
+        home.mkdir(0o700)
+        os.chown(home, -1, os.getgid())
+        skipped = b'not selected'
+        self.manifest['documents'].append({'path':'Documents/skip.txt',
+            'size':len(skipped),'sha256':hashlib.sha256(skipped).hexdigest()})
+        self.write_bundle()
+        with self.source.open('ab') as output:
+            output.write(skipped)
+        original = json.loads(self.run_cli('preview-account-import', self.source, home=home).stdout)
+        selection = '00000000000000001'
+        preview = json.loads(self.run_cli('preview-account-selection', self.source,
+            selection, original['sha256'], home=home).stdout)
+        self.assertEqual(preview['documents'], [{'path':'Documents/data.bin','size':len(self.data)}])
+        self.assertEqual(preview['preferences'], {})
+        self.assertNotEqual(original['sha256'], preview['sha256'])
+        self.run_cli('account-import-selection', self.source, '10000000000000001',
+                     preview['sha256'], code=1, home=home)
+        self.run_cli('preview-account-selection', self.source, '00000000000000004',
+                     original['sha256'], code=1, home=home)
+        self.assertEqual(list(home.iterdir()), [])
+        self.run_cli('account-import-selection', self.source, selection, preview['sha256'],
+                     code=86, stop='copy-partial', home=home)
+        self.run_cli('check-account-recover', home=home)
+        self.run_cli('account-recover', home=home)
+        destination = home / 'portable-profile'
+        self.assertEqual((destination / 'Documents/data.bin').read_bytes(), self.data)
+        self.assertFalse((destination / 'Documents/skip.txt').exists())
+        self.assertEqual(json.loads((destination / '.config/srvros/portable.json').read_text()), {})
+        self.assertFalse((home / 'portable-profile.profile-import.json').exists())
+
     def test_small_export_uses_v2(self):
         self.data=b'hello';self.manifest['documents'][0].update(size=5,sha256=hashlib.sha256(self.data).hexdigest());self.write_bundle()
         home=self.root/'a'/'small';self.run_cli('import',self.source,home,'small',1001,2001)

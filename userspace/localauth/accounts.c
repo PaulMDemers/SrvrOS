@@ -23,6 +23,12 @@ struct local_account {
     uint8_t salt[16], verifier[32];
 };
 struct database { struct local_account accounts[MAX_ACCOUNTS]; size_t count; };
+int local_account_parse_id(const char *s,uint32_t *out) {
+    uint64_t n=0;
+    if(!s || !*s || (*s=='0' && s[1]))return -1;
+    while(*s){if(*s<'0' || *s>'9')return -1;n=n*10+(unsigned)(*s++-'0');if(n>=UINT32_MAX)return -1;}
+    if(!n)return -1;*out=(uint32_t)n;return 0;
+}
 static bool valid_name(const char *s) {
     if (!s || !*s) return false;
     size_t n=0;
@@ -64,13 +70,6 @@ static void hex_encode(const uint8_t *in,size_t n,char *out) {
     for(size_t i=0;i<n;i++){out[i*2]=hex[in[i]>>4];out[i*2+1]=hex[in[i]&15];}
     out[n*2]=0;
 }
-static bool number(const char *s,uint32_t *out) {
-    uint64_t n=0;
-    if(!*s || (*s=='0' && s[1]))return false;
-    while(*s) { if(*s<'0' || *s>'9')return false; n=n*10+(unsigned)(*s++-'0'); if(n>=UINT32_MAX)return false; }
-    if(!n)return false;
-    *out=(uint32_t)n;return true;
-}
 static int parse(struct database *db,char *data,size_t size) {
     size_t h=sizeof(HEADER)-1;
     if(size<h || memcmp(data,HEADER,h))return -1;
@@ -87,7 +86,7 @@ static int parse(struct database *db,char *data,size_t size) {
         data[at++]=0;
         struct local_account *a=&db->accounts[db->count];
         memset(a,0,sizeof(*a));
-        if(!valid_name(fields[0]) || !number(fields[1],&a->uid) || !number(fields[2],&a->gid) ||
+        if(!valid_name(fields[0]) || local_account_parse_id(fields[1],&a->uid) || local_account_parse_id(fields[2],&a->gid) ||
            (strcmp(fields[3],"0") && strcmp(fields[3],"1")) || strlen(fields[4])!=32 || strlen(fields[5])!=64 ||
            !hex_decode(fields[4],16,a->salt) || !hex_decode(fields[5],32,a->verifier))return -1;
         strcpy(a->name,fields[0]);a->enabled=fields[3][0]=='1';

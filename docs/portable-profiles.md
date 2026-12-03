@@ -80,11 +80,25 @@ during the transfer.
 
 [Offline export](disk-installation.md#recoverable-offline-export-publication)
 selects a catalogued profile with a home directly under `/fat/home`. Its v2
-bundles can be the source for this console import. The nested account-owned
-slot has its own recovery path. The [authenticated desktop](disk-installation.md#install-with-desktop-sign-in)
-opens the private account home and stores its settings there. Graphical
-transfer and applying the contents of the nested portable-profile slot
-remain separate work.
+bundles can be the source for this console import. The same account-owned
+slot is available in the signed-in desktop.
+
+## Import into a signed-in desktop account
+
+In the [authenticated desktop](disk-installation.md#install-with-desktop-sign-in),
+open **Profiles** from the SrvrOS menu. Choose a bundle and select **Inspect
+bundle**. Choose the documents to include and whether to bring over portable
+settings. Review the selected names, sizes and settings before selecting
+**Import**. The review binds that selection to the original bundle bytes.
+
+Imported documents appear in `portable-profile/Documents` inside the account's
+home. Imported settings take effect on the next sign-in. The account keeps
+its ordinary home files and local settings. Custom wallpaper images are
+stored separately from portable settings and do not travel with the bundle.
+
+After an interruption, leave the original bundle at the reviewed path.
+In **Profiles → Recover**, select **Check recovery**, then **Resume**.
+Recovery uses the recorded selection and the same original bundle.
 
 ## Initial host fixture milestone — historical record
 

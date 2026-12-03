@@ -1042,8 +1042,9 @@ static int64_t syscall_vector_io(uint64_t fd,const struct srv_iovec *iov,uint64_
 
 static bool syscall_tty_fd_ok(uint64_t fd) {
     struct process *process=process_current();
-    return process_tty_model(process,fd) || process_fd_is_console(process,fd,true) ||
-        process_fd_is_console(process,fd,false);
+    return process_tty_model(process,fd) ||
+        (!process_get_credentials(process).uid && (process_fd_is_console(process,fd,true) ||
+         process_fd_is_console(process,fd,false)));
 }
 
 static int64_t syscall_tty_getattr(uint64_t fd, struct srv_termios *termios) {
@@ -1505,13 +1506,14 @@ static int64_t syscall_exec(const struct syscall_exec_request *user_request,uint
     struct process *caller=process_current();
     bool isolated=process_get_credentials(caller).uid!=0;
     if(isolated) {
+        const uint64_t terminal_flags=SRV_EXEC_BACKGROUND|SRV_EXEC_INHERIT_FILES|
+            SRV_EXEC_SET_SIGNAL_DEFAULT|SRV_EXEC_SET_SIGNAL_MASK;
         if(request.flags==SRV_EXEC_REPLACE) {
             if(process_scope_display_allowed(caller) || request.stdin_fd!=-1 ||
                request.stdout_fd!=-1 || request.stderr_fd!=-1 || request.process_group ||
                request.foreground || request.file_action_count) return SRV_ERR_PERM;
         } else if(scope_token || !gui_scoped_member(process_pid(caller)) ||
-                  request.flags!=SRV_EXEC_BACKGROUND || request.foreground ||
-                  (request.process_group && request.process_group!=UINT64_MAX)) return SRV_ERR_PERM;
+                  (request.flags&~terminal_flags)) return SRV_ERR_PERM;
     }
     if(scope_token && (!(request.flags&SRV_EXEC_BACKGROUND) || (request.flags&SRV_EXEC_REPLACE))) return SRV_ERR_INVAL;
     if(request.flags&~(SRV_EXEC_BACKGROUND|SRV_EXEC_REPLACE|SRV_EXEC_SET_SIGNAL_DEFAULT|SRV_EXEC_SET_SIGNAL_MASK|SRV_EXEC_INHERIT_FILES)) return SRV_ERR_INVAL;
@@ -3160,6 +3162,12 @@ static int64_t syscall_signal_consume(uint64_t mask, uint64_t *signal_out) {
 }
 
 static int64_t syscall_proc_group(uint64_t pid, uint64_t group, uint64_t foreground) {
+    struct process *caller=process_current();
+    if(process_get_credentials(caller).uid) {
+        if(foreground!=1 || (pid && (pid!=group || process_group(pid)!=group)))return SRV_ERR_PERM;
+        if(!group)group=process_group(0);
+        return process_tty_set_group(caller,0,group)?0:SRV_ERR_PERM;
+    }
     if (pid != 0 && !process_set_group(pid, group)) {
         return -1;
     }
@@ -4786,8 +4794,15 @@ static bool isolated_syscall_allowed(const struct isr_frame *frame) {
         return (frame->rdi&SRV_PROC_LIST_BY_PID) &&
             gui_scoped_member(process_pid(process_current())) &&
             gui_scoped_member(frame->rdi&~SRV_PROC_LIST_BY_PID);
-    case SYS_PROC_EXIT_STATUS: case SYS_KILL:
+    case SYS_PROC_EXIT_STATUS:
         return gui_scoped_member(process_pid(process_current())) && gui_scoped_member(frame->rdi);
+    case SYS_KILL:
+        return gui_scoped_member(process_pid(process_current())) &&
+            ((int64_t)frame->rdi<=0 || gui_scoped_member(frame->rdi));
+    case SYS_PROC_CONTROL:
+        return gui_scoped_member(process_pid(process_current())) &&
+            (frame->rdi==SRV_PROC_GET_PGROUP || frame->rdi==SRV_PROC_GET_SESSION) &&
+            (!frame->rsi || gui_scoped_member(frame->rsi));
     case SYS_GUI_SEND: case SYS_GUI_RECV: case SYS_GUI_WAIT: case SYS_GUI_WAIT_IO:
     case SYS_GUI_CANCEL_WAIT: case SYS_GUI_SERVER_WAIT:
     case SYS_GUI_SURFACE_CREATE: case SYS_GUI_SURFACE_DESTROY:
@@ -4799,6 +4814,8 @@ static bool isolated_syscall_allowed(const struct isr_frame *frame) {
     case SYS_PIPE_MESSAGE: case SYS_PIPE_SEND_RIGHTS: case SYS_PIPE_RECV_RIGHTS:
     case SYS_POLL: case SYS_DUP: case SYS_DUP2: case SYS_DUP3:
     case SYS_SPAWN_BG_ARGS_FDS: case SYS_FS_WRITE:
+    case SYS_PTY_CREATE: case SYS_TTY_GETATTR: case SYS_TTY_SETATTR: case SYS_IOCTL:
+    case SYS_PROC_GROUP:
         return gui_scoped_member(process_pid(process_current()));
     case SYS_PROCESS_CREDENTIALS:
     case SYS_EXIT: case SYS_FORK: case SYS_EXEC:

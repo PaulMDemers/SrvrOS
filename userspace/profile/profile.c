@@ -13,6 +13,7 @@
 #include <unistd.h>
 #include <sys/stat.h>
 #include <dirent.h>
+#include <stdbool.h>
 #ifdef SRVROS_PROFILE_HOST_TEST
 #include <signal.h>
 #endif
@@ -28,6 +29,7 @@
 #define MAX_FILES 64
 #define PATH_CAP 256
 #define FORMAT "org.srvros.portable-profile"
+#define ACCOUNT_SELECTION_FORMAT "srvros-account-selection-v1"
 #define PENDING ".profile-import-pending"
 #define SCRATCH ".profile-copy-temp"
 static void fail(const char *why){fprintf(stderr,"profile: %s\n",why);exit(1);}
@@ -183,7 +185,14 @@ static unsigned binding_number(const char *s){require(s&&*s,"missing binding num
 static void binding_valid(cJSON *j){const char *keys[]={"alias","uid","gid"};fields(j,keys,3);const char *s=str(get(j,"alias"));size_t n=strlen(s);require(n&&n<=32&&s[0]>='a'&&s[0]<='z',"invalid local alias");for(size_t i=0;i<n;i++)require((s[i]>='a'&&s[i]<='z')||(s[i]>='0'&&s[i]<='9')||s[i]=='_'||s[i]=='-',"invalid local alias");unsigned uid=number(get(j,"uid"),binding_limit()),gid=number(get(j,"gid"),binding_limit());require(uid&&gid,"invalid local binding");if(account_import.uid)require(uid==account_import.uid&&gid==account_import.gid&&!strcmp(s,account_import.alias),"profile binding does not match the current account");}
 static void marker_read(const char *home,char id[37]){char path[PATH_CAP];path_join(path,home,"profile.id");size_t n;unsigned char *p=read_file(path,80,&n);require(n==55&&!memcmp(p,"srvros-profile-v1\n",18)&&p[54]=='\n',"invalid profile marker");memcpy(id,p+18,36);id[36]=0;free(p);require(srv_profile_session_id_valid(id),"invalid marker UUID");}
 static struct dirent *read_entry(DIR *dir){errno=0;struct dirent *entry=readdir(dir);require(entry!=NULL||errno==0,"directory enumeration failed");return entry;}
-static void journal_fields(cJSON *j){const char *keys[]={"format","home","bundle","sha256","binding","profile_id"};fields(j,keys,6);const char *format=str(get(j,"format"));require((!strcmp(format,"srvros-profile-create-v1")||!strcmp(format,"srvros-profile-import-v2"))&&srv_profile_session_id_valid(str(get(j,"profile_id"))),"invalid journal schema");binding_valid(get(j,"binding"));}
+static void journal_fields(cJSON *j){
+    const char *keys[]={"format","home","bundle","sha256","binding","profile_id","selection"};
+    const char *format=str(get(j,"format"));bool selected=!strcmp(format,ACCOUNT_SELECTION_FORMAT);
+    fields(j,keys,selected?7:6);
+    require((selected || !strcmp(format,"srvros-profile-create-v1") || !strcmp(format,"srvros-profile-import-v2")) &&
+        srv_profile_session_id_valid(str(get(j,"profile_id"))),"invalid journal schema");
+    binding_valid(get(j,"binding"));
+}
 static void binding_collisions(const char *home,const char *id,cJSON *binding){char parent[PATH_CAP];strcpy(parent,home);char *leaf=strrchr(parent,'/');*leaf=0;const char *slot=strrchr(home,'/')+1;DIR *dir=opendir(parent);require(dir!=NULL,"cannot inspect destination bindings");struct dirent *e;while((e=read_entry(dir))){if(!strcmp(e->d_name,".")||!strcmp(e->d_name,".."))continue;size_t n=strlen(slot);if(strlen(e->d_name)==n){int same=1;for(size_t i=0;i<n;i++)if(lower_ascii(e->d_name[i])!=lower_ascii(slot[i]))same=0;require(!same||!strcmp(e->d_name,slot),"destination slot case collision");}if(account_import.uid)continue;char other[PATH_CAP],path[PATH_CAP];path_join(other,parent,e->d_name);if(!strcmp(other,home))continue;struct stat st;require(!lstat(other,&st),"cannot inspect sibling");if(!S_ISDIR(st.st_mode)){size_t len=strlen(e->d_name);static const char suffix[]=".profile-import.json";if(len>sizeof(suffix)-1&&!strcmp(e->d_name+len-(sizeof(suffix)-1),suffix)){char own[PATH_CAP];snprintf(own,sizeof(own),"%s.profile-import.json",home);if(strcmp(other,own)){cJSON *pending=read_json(other,4096);journal_fields(pending);cJSON *old=get(pending,"binding");require(strcmp(str(get(pending,"profile_id")),id)!=0,"profile UUID reserved by pending import");require(strcmp(str(get(old,"alias")),str(get(binding,"alias")))!=0,"alias reserved by pending import");require(number(get(old,"uid"),2147483647)!=number(get(binding,"uid"),2147483647),"UID reserved by pending import");cJSON_Delete(pending);}}continue;}
         path_join(path,other,"profile.id");if(exists(path)){char old[37];marker_read(other,old);require(strcmp(old,id)!=0,"profile UUID already exists");}
         path_join(path,other,"profile-local.json");if(exists(path)){cJSON *old=read_json(path,4096);binding_valid(old);require(strcmp(str(get(old,"alias")),str(get(binding,"alias")))!=0,"local alias already exists");require(number(get(old,"uid"),2147483647)!=number(get(binding,"uid"),2147483647),"local UID already exists");cJSON_Delete(old);}
@@ -265,15 +274,64 @@ static void transaction_paths(struct transaction *t,const char *home){home_valid
 static void create_defaults(cJSON *prefs){const char *keys[]={"text_size","clock_flags","wallpaper","theme_accent","glass_level","theme_style"};unsigned values[]={16,3,0,0,1,0};fields(prefs,keys,6);for(unsigned i=0;i<6;i++)require(number(get(prefs,keys[i]),20)==values[i],"invalid creation defaults");}
 static cJSON *create_bundle(const char *id,const char *name){cJSON *j=object(),*who=object(),*prefs=object();addstr(j,"format",FORMAT);addnum(j,"schema_version",2);addstr(who,"id",id);addstr(who,"display_name",name);attach(j,"profile",who);addnum(prefs,"text_size",16);addnum(prefs,"clock_flags",3);addnum(prefs,"wallpaper",0);addnum(prefs,"theme_accent",0);addnum(prefs,"glass_level",1);addnum(prefs,"theme_style",0);attach(j,"preferences",prefs);attach(j,"documents",cJSON_CreateArray());return j;}
 static struct bundle validate_creation(cJSON *j,const char *expected){struct bundle b={0};b.json=j;const char *keys[]={"format","schema_version","profile","preferences","documents"};fields(j,keys,5);require(!strcmp(str(get(j,"format")),FORMAT)&&number(get(j,"schema_version"),2)==2,"invalid creation schema");identity(get(j,"profile"));preferences(get(j,"preferences"));require(cJSON_IsArray(get(j,"documents"))&&cJSON_GetArraySize(get(j,"documents"))==0,"creation bundle must be empty");create_defaults(get(j,"preferences"));char *text=json_text(j),hash[65];profile_sha256(text,strlen(text),hash);free(text);require(!strcmp(hash,expected),"creation bundle hash mismatch");return b;}
-static void import_profile(const char *bundle_path,const char *home,const char *alias,const char *uid,const char *gid,const char *expected){
-    struct transaction t={0};transaction_paths(&t,home);char source[PATH_CAP];absolute_path(source,bundle_path);t.bundle=stream_open(source,expected);const char *source_hash=t.bundle.source_hash;t.binding=object();addstr(t.binding,"alias",alias);addnum(t.binding,"uid",binding_number(uid));addnum(t.binding,"gid",binding_number(gid));binding_valid(t.binding);
+/* The bitmap indexes the verified manifest in its original order. Record the
+ * selection alongside the complete source digest so recovery copies the same bytes. */
+static void select_account_items(struct bundle *bundle,const char *selection,char reviewed[65]){
+    require(account_import.uid && strlen(selection)==17 && (selection[0]=='0' || selection[0]=='1'),
+        "invalid account selection");
+    uint64_t selected=0;
+    for(unsigned i=1;i<17;i++) {
+        char c=selection[i];
+        require((c>='0'&&c<='9') || (c>='a'&&c<='f'),"invalid document bitmap");
+        selected=(selected<<4)|(unsigned)(c<='9'?c-'0':c-'a'+10);
+    }
+    unsigned count=bundle->count;
+    require(count==64 || !(selected>>count),"selection references an unknown document");
+    bool settings=selection[0]=='1';
+    require(selected || (settings && cJSON_GetArraySize(get(bundle->json,"preferences"))),
+        "choose at least one document or preference");
+    if(!settings)require(cJSON_ReplaceItemInObjectCaseSensitive(bundle->json,"preferences",object()),
+        "cannot omit portable preferences");
+    else {
+        cJSON *preferences=get(bundle->json,"preferences");
+        cJSON *image=cJSON_GetObjectItemCaseSensitive(preferences,"image_wallpaper");
+        if(image && desk_wallpaper_is_custom((unsigned)image->valuedouble))
+            cJSON_DeleteItemFromObjectCaseSensitive(preferences,"image_wallpaper");
+    }
+    bundle->count=0;bundle->total=0;
+    for(unsigned i=0;i<count;i++)if(selected&(UINT64_C(1)<<i)) {
+        unsigned to=bundle->count++;
+        bundle->paths[to]=bundle->paths[i];
+        bundle->sizes[to]=bundle->sizes[i];
+        bundle->offsets[to]=bundle->offsets[i];
+        if(to!=i)memcpy(bundle->hashes[to],bundle->hashes[i],sizeof(bundle->hashes[to]));
+        bundle->total+=bundle->sizes[to];
+    }
+    if(reviewed) {
+        struct profile_sha256_ctx hash;
+        static const char domain[]=ACCOUNT_SELECTION_FORMAT "\n";
+        profile_sha256_init(&hash);
+        profile_sha256_update(&hash,domain,sizeof(domain)-1);
+        profile_sha256_update(&hash,bundle->source_hash,64);
+        profile_sha256_update(&hash,selection,17);
+        profile_sha256_final(&hash,reviewed);
+    }
+}
+static void import_profile(const char *bundle_path,const char *home,const char *alias,const char *uid,const char *gid,const char *expected,const char *selection){
+    struct transaction t={0};transaction_paths(&t,home);char source[PATH_CAP];absolute_path(source,bundle_path);
+    t.bundle=stream_open(source,selection?NULL:expected);const char *source_hash=t.bundle.source_hash;
+    if(selection){char reviewed[65];select_account_items(&t.bundle,selection,reviewed);require(!strcmp(reviewed,expected),"bundle or selection changed since review");}
+    t.binding=object();addstr(t.binding,"alias",alias);addnum(t.binding,"uid",binding_number(uid));addnum(t.binding,"gid",binding_number(gid));binding_valid(t.binding);
     require(!exists(home)&&!exists(t.journal),"destination or pending journal exists; use recover");binding_collisions(home,str(get(get(t.bundle.json,"profile"),"id")),t.binding);
-    cJSON *journal=object();addstr(journal,"format","srvros-profile-import-v2");addstr(journal,"home",home);addstr(journal,"profile_id",str(get(get(t.bundle.json,"profile"),"id")));addstr(journal,"bundle",source);addstr(journal,"sha256",source_hash);attach(journal,"binding",cJSON_Duplicate(t.binding,1));manifest(&t,journal);char *text=json_text(journal);require(strlen(text)<=4096,"journal too large");write_new(t.journal,text,strlen(text));flush_dir(t.parent);checkpoint("journal");run_transaction(&t,0);
+    cJSON *journal=object();addstr(journal,"format",selection?ACCOUNT_SELECTION_FORMAT:"srvros-profile-import-v2");addstr(journal,"home",home);addstr(journal,"profile_id",str(get(get(t.bundle.json,"profile"),"id")));addstr(journal,"bundle",source);addstr(journal,"sha256",source_hash);attach(journal,"binding",cJSON_Duplicate(t.binding,1));
+    if(selection)addstr(journal,"selection",selection);
+    manifest(&t,journal);char *text=json_text(journal);require(strlen(text)<=4096,"journal too large");write_new(t.journal,text,strlen(text));flush_dir(t.parent);checkpoint("journal");run_transaction(&t,0);
 }
 static void recover_profile(const char *home,int check_only){
     struct transaction t={0};transaction_paths(&t,home);require(exists(t.journal),"no pending journal; existing profile left unchanged");cJSON *j=read_json(t.journal,4096);journal_fields(j);require(!strcmp(str(get(j,"home")),home),"invalid journal identity or destination");
     if(!strcmp(str(get(j,"format")),"srvros-profile-create-v1")){t.bundle=validate_creation(get(j,"bundle"),str(get(j,"sha256")));}
-    else{const char *source=str(get(j,"bundle"));require(source[0]=='/'&&srv_profile_home_valid(source)&&strlen(source)<160,"invalid journal bundle path");t.bundle=stream_open(source,str(get(j,"sha256")));}
+    else{const char *source=str(get(j,"bundle"));require(source[0]=='/'&&srv_profile_home_valid(source)&&strlen(source)<160,"invalid journal bundle path");t.bundle=stream_open(source,str(get(j,"sha256")));
+        if(!strcmp(str(get(j,"format")),ACCOUNT_SELECTION_FORMAT))select_account_items(&t.bundle,str(get(j,"selection")),NULL);}
     require(!strcmp(str(get(j,"profile_id")),str(get(get(t.bundle.json,"profile"),"id"))),"journal profile ID mismatch");t.binding=get(j,"binding");binding_valid(t.binding);manifest(&t,j);
     /* Even a blocked transaction can identify an ambiguous duplicate. The
      * exit status, never this validated identity frame, establishes eligibility. */
@@ -372,11 +430,13 @@ static void stream_export(const char *home,const char *output,int count,char **p
 #endif
     verify_stream_file(absolute,output_size,hash,&created);close_sources(sources,b.count);char parent[PATH_CAP];strcpy(parent,absolute);*strrchr(parent,'/')=0;flush_dir(*parent?parent:"/");flush_all();puts("profile: exported");
 }
-static void preview_import(const char *source,const char *home,const char *alias){
-    struct transaction t={0};transaction_paths(&t,home);char absolute[PATH_CAP];absolute_path(absolute,source);t.bundle=stream_open(absolute,NULL);const char *hash=t.bundle.source_hash;require(!exists(home)&&!exists(t.journal),"destination or pending journal exists; use recover");
+static void preview_import(const char *source,const char *home,const char *alias,const char *selection,const char *expected){
+    struct transaction t={0};transaction_paths(&t,home);char absolute[PATH_CAP],reviewed[65];absolute_path(absolute,source);t.bundle=stream_open(absolute,expected);const char *hash=t.bundle.source_hash;
+    if(selection){select_account_items(&t.bundle,selection,reviewed);hash=reviewed;}
+    require(!exists(home)&&!exists(t.journal),"destination or pending journal exists; use recover");
     unsigned uid=account_import.uid,gid=account_import.gid;if(!uid)reserve_numbers(home,&uid,&gid,0);t.binding=object();addstr(t.binding,"alias",alias);addnum(t.binding,"uid",uid);addnum(t.binding,"gid",gid);binding_valid(t.binding);binding_collisions(home,str(get(get(t.bundle.json,"profile"),"id")),t.binding);manifest(&t,object());review_output("import",hash,&t.bundle,home,t.binding);
 }
-static void reviewed_import(const char *source,const char *home,const char *alias,const char *uid,const char *gid,const char *hash){unsigned u,g;home_valid(home);reserve_numbers(home,&u,&g,binding_number(uid));import_profile(source,home,alias,uid,gid,hash);}
+static void reviewed_import(const char *source,const char *home,const char *alias,const char *uid,const char *gid,const char *hash){unsigned u,g;home_valid(home);reserve_numbers(home,&u,&g,binding_number(uid));import_profile(source,home,alias,uid,gid,hash,NULL);}
 
 static void new_uuid(char out[37]){unsigned char bytes[16];long n;
 #ifdef SRVROS_PROFILE_HOST_TEST
@@ -395,27 +455,31 @@ static void activate_profile(const char *home){home_valid(home);char path[PATH_C
 static void memory_at_exit(void){profile_memory_report("exit");}
 int main(int argc,char **argv){
     profile_memory_init();atexit(memory_at_exit);
-    if(argc==3&&!strcmp(argv[1],"preview-account-import")) {
+    if((argc==3&&!strcmp(argv[1],"preview-account-import")) ||
+       (argc==5&&!strcmp(argv[1],"preview-account-selection"))) {
         init_account_import();
-        preview_import(argv[2],account_import.destination,account_import.alias);
-    } else if(argc==4&&!strcmp(argv[1],"account-import-reviewed")) {
+        preview_import(argv[2],account_import.destination,account_import.alias,
+            argc==5?argv[3]:NULL,argc==5?argv[4]:NULL);
+    } else if((argc==4&&!strcmp(argv[1],"account-import-reviewed")) ||
+              (argc==5&&!strcmp(argv[1],"account-import-selection"))) {
         init_account_import();
         char uid[16],gid[16];
         snprintf(uid,sizeof(uid),"%u",account_import.uid);
         snprintf(gid,sizeof(gid),"%u",account_import.gid);
-        import_profile(argv[2],account_import.destination,account_import.alias,uid,gid,argv[3]);
+        import_profile(argv[2],account_import.destination,account_import.alias,uid,gid,argv[argc-1],
+            argc==5?argv[3]:NULL);
     } else if(argc==2&&(!strcmp(argv[1],"account-recover") || !strcmp(argv[1],"check-account-recover"))) {
         init_account_import();
         recover_profile(account_import.destination,!strcmp(argv[1],"check-account-recover"));
     } else if(argc>=4&&!strcmp(argv[1],"export"))stream_export(argv[2],argv[3],argc-4,argv+4,NULL);
     else if(argc>=3&&!strcmp(argv[1],"preview-export"))stream_export(argv[2],NULL,argc-3,argv+3,NULL);
     else if(argc>=5&&!strcmp(argv[1],"export-reviewed"))stream_export(argv[2],argv[3],argc-5,argv+5,argv[4]);
-    else if(argc==5&&!strcmp(argv[1],"preview-import"))preview_import(argv[2],argv[3],argv[4]);
+    else if(argc==5&&!strcmp(argv[1],"preview-import"))preview_import(argv[2],argv[3],argv[4],NULL,NULL);
     else if(argc==8&&!strcmp(argv[1],"import-reviewed"))reviewed_import(argv[2],argv[3],argv[4],argv[5],argv[6],argv[7]);
     else if(argc==5&&!strcmp(argv[1],"preview-create"))preview_create(argv[2],argv[3],argv[4]);
     else if(argc==9&&!strcmp(argv[1],"create-reviewed"))reviewed_create(argv[2],argv[3],argv[4],argv[5],argv[6],argv[7],argv[8]);
     else if(argc==3&&!strcmp(argv[1],"inspect"))inspect_profile(argv[2]);
-    else if(argc==7&&!strcmp(argv[1],"import"))import_profile(argv[2],argv[3],argv[4],argv[5],argv[6],NULL);
+    else if(argc==7&&!strcmp(argv[1],"import"))import_profile(argv[2],argv[3],argv[4],argv[5],argv[6],NULL,NULL);
     else if(argc==3&&!strcmp(argv[1],"recover"))recover_profile(argv[2],0);
     else if(argc==3&&!strcmp(argv[1],"check-recover"))recover_profile(argv[2],1);
     else if(argc==3&&!strcmp(argv[1],"activate"))activate_profile(argv[2]);

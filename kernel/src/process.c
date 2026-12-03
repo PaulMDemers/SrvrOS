@@ -2805,6 +2805,19 @@ int64_t process_spawn_elf_args_redirect(const char *path,
 static struct process_pipe *pipe_at(uint64_t);
 static bool process_private_spawn_stdio(struct process *,struct process *,int64_t,int64_t,int64_t);
 static bool process_private_spawn_cleanup(struct process *);
+
+static bool private_terminal_peer(const struct process *caller,const struct process *peer,uint64_t tty) {
+    return caller->lifetime && peer->allocated && peer->lifetime==caller->lifetime &&
+        peer->credentials.uid==caller->credentials.uid && peer->credentials.gid==caller->credentials.gid &&
+        peer->controlling_tty==tty;
+}
+
+static bool private_terminal_group(const struct process *caller,uint64_t tty,uint64_t group) {
+    for(unsigned i=0;i<PROCESS_MAX_PROCESSES;i++)
+        if(private_terminal_peer(caller,&processes[i],tty) && processes[i].process_group==group)return true;
+    return false;
+}
+
 static int64_t process_spawn_exec_source(uint64_t scope_token,const char *path,
     uint64_t argc,
     const char *const *argv,
@@ -2851,6 +2864,15 @@ static int64_t process_spawn_exec_source(uint64_t scope_token,const char *path,
     } else if(!error && (!(view?process_private_spawn_stdio(child,parent,stdin_fd,stdout_fd,stderr_fd):
         process_configure_stdio_fds(child,parent,stdin_fd,stdout_fd,stderr_fd)) ||
         !process_apply_spawn_file_actions(child,parent,file_actions,file_action_count))) error=SRV_ERR_BADF;
+    struct process_file *terminal_input=process_file_at(child,0);
+    if(!error && terminal_input && terminal_input->type==PROCESS_FILE_PTY_SLAVE)
+        child->controlling_tty=terminal_input->handle;
+    struct pty_model *terminal=pty_state(child->controlling_tty);
+    bool join_group=process_group && process_group!=UINT64_MAX;
+    bool terminal_attributes=(signal_flags&(SRV_EXEC_INHERIT_FILES|SRV_EXEC_SET_SIGNAL_DEFAULT|SRV_EXEC_SET_SIGNAL_MASK))!=0;
+    if(!error && parent->credentials.uid && (!detached || foreground || join_group || terminal_attributes) &&
+       (!terminal || (join_group && !private_terminal_group(parent,child->controlling_tty,process_group))))
+        error=SRV_ERR_PERM;
     if(error) {
         cleanup_process_address_space(child);
         if(view)(void)process_private_spawn_cleanup(child);else (void)cleanup_process_files(child);
@@ -2858,9 +2880,6 @@ static int64_t process_spawn_exec_source(uint64_t scope_token,const char *path,
         return error;
     }
 
-    struct process_file *terminal_input=process_file_at(child,0);
-    if(terminal_input && terminal_input->type==PROCESS_FILE_PTY_SLAVE)
-        child->controlling_tty=terminal_input->handle;
     if (process_group == UINT64_MAX) {
         child->process_group = child->pid;
     } else if (process_group != 0) {
@@ -2873,7 +2892,6 @@ static int64_t process_spawn_exec_source(uint64_t scope_token,const char *path,
         child->main_signal_mask = signal_mask;
     }
     if (foreground && child->process_group != 0) {
-        struct pty_model *terminal=pty_state(child->controlling_tty);
         if(terminal) terminal->foreground_group=child->process_group;
         else if(!child->controlling_tty) foreground_process_group = child->process_group;
     }
@@ -3747,6 +3765,9 @@ bool process_signal_target(int64_t pid, uint64_t signal) {
     if (pid > 0) {
         return process_signal_pid((uint64_t)pid, signal);
     }
+    struct process *caller=process_current();
+    bool restricted=caller && caller->credentials.uid;
+    if(restricted && (pid==-1 || !pty_state(caller->controlling_tty)))return false;
 
     uint64_t target_group = 0;
     if (pid == 0) {
@@ -3764,6 +3785,7 @@ bool process_signal_target(int64_t pid, uint64_t signal) {
         if (!candidate->allocated) {
             continue;
         }
+        if(restricted && !private_terminal_peer(caller,candidate,caller->controlling_tty))continue;
         if (pid == -1) {
             if (!candidate->active && !candidate->reapable) {
                 continue;
