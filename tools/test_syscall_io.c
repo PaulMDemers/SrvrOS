@@ -418,6 +418,12 @@ static void scoped_desktop_admission(void) {
     display_member=false;
     frame.rax=SYS_PRO81_LID_STATE;
     assert(!isolated_syscall_allowed(&frame));
+    frame.rax=SYS_RANDOM;frame.rsi=16;frame.rdx=0;
+    assert(isolated_syscall_allowed(&frame));
+    frame.rsi=17;
+    assert(!isolated_syscall_allowed(&frame));
+    frame.rsi=16;frame.rdx=SRV_RANDOM_REQUIRE_ENTROPY;
+    assert(!isolated_syscall_allowed(&frame));
 }
 
 int main(void) {

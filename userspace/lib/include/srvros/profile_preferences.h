@@ -8,6 +8,25 @@
 #define SRV_PROFILE_PREF_MASK (DESK_PREF_TEXT|DESK_PREF_FORMAT|DESK_PREF_DATE|DESK_PREF_WALLPAPER|DESK_PREF_ACCENT|DESK_PREF_GLASS|DESK_PREF_STYLE|DESK_PREF_CURSOR|DESK_PREF_IMAGE_WALLPAPER|DESK_PREF_WALLPAPER_LAYOUT|DESK_PREF_WALLPAPER_CYCLE)
 #define SRV_PROFILE_LOCAL_MASK (DESK_PREF_ALL & ~SRV_PROFILE_PREF_MASK)
 
+/* Call after decoding the flat object. An omitted field leaves the account's
+ * existing value in place when applying an imported settings projection. */
+static inline unsigned srv_profile_preferences_supplied(const void *data,size_t length) {
+    static const struct { const char *key;unsigned mask; } keys[]={
+        {"\"text_size\"",DESK_PREF_TEXT},{"\"clock_flags\"",DESK_PREF_FORMAT|DESK_PREF_DATE},
+        {"\"wallpaper\"",DESK_PREF_WALLPAPER},{"\"theme_accent\"",DESK_PREF_ACCENT},
+        {"\"glass_level\"",DESK_PREF_GLASS},{"\"theme_style\"",DESK_PREF_STYLE},
+        {"\"cursor_icon\"",DESK_PREF_CURSOR},{"\"cursor_scale\"",DESK_PREF_CURSOR},
+        {"\"image_wallpaper\"",DESK_PREF_IMAGE_WALLPAPER},{"\"wallpaper_layout\"",DESK_PREF_WALLPAPER_LAYOUT},
+        {"\"wallpaper_mode\"",DESK_PREF_WALLPAPER_CYCLE},{"\"slideshow_mask\"",DESK_PREF_WALLPAPER_CYCLE},
+        {"\"slideshow_minutes\"",DESK_PREF_WALLPAPER_CYCLE},{"\"daylight_wallpaper\"",DESK_PREF_WALLPAPER_CYCLE},
+    };
+    char object[4097];unsigned mask=0;
+    if(length>=sizeof(object))return 0;
+    memcpy(object,data,length);object[length]=0;
+    for(unsigned i=0;i<sizeof(keys)/sizeof(*keys);i++)if(strstr(object,keys[i].key))mask|=keys[i].mask;
+    return mask;
+}
+
 /* Strict flat JSON object of portable integer fields. Missing keys use
  * defaults. Decode is transactional and never modifies the destination on error. */
 static inline int srv_profile_preferences_decode(struct desk_preferences *out,const void *bytes,size_t length) {

@@ -19,6 +19,7 @@
 #endif
 #include <srvros/profile_session.h>
 #include <srvros/profile_limits.h>
+#include <srvros/profile_preferences.h>
 #ifndef SRVROS_PROFILE_HOST_TEST
 #include <srvros/sys.h>
 #endif
@@ -145,7 +146,7 @@ static void addnum(cJSON *j,const char *key,unsigned n){require(cJSON_AddNumberT
 static void attach(cJSON *j,const char *key,cJSON *v){require(v&&cJSON_AddItemToObject(j,key,v),"out of memory");}
 static cJSON *read_json(const char *path,size_t limit){size_t n;unsigned char *p=read_file(path,limit,&n);cJSON *j=parse(p,n);free(p);return j;}
 static void absolute_path(char out[PATH_CAP],const char *input){if(input[0]=='/'){require(strlen(input)<160,"absolute path too long");strcpy(out,input);}else{char cwd[PATH_CAP];require(getcwd(cwd,sizeof(cwd))!=NULL,"cannot resolve current directory");path_join(out,cwd,input);}require(srv_profile_home_valid(out),"path must be canonical absolute ASCII");}
-static void init_account_import(void) {
+static const char *init_account_profile(void) {
     const char *home=getenv("HOME");
     require(srv_profile_home_valid(home) && strlen(home)<=95,"invalid account home");
 #ifndef SRVROS_PROFILE_HOST_TEST
@@ -173,6 +174,7 @@ static void init_account_import(void) {
     strcpy(account_import.alias,alias);
     account_import.uid=uid;
     account_import.gid=gid;
+    return home;
 }
 static void home_valid(const char *home){require(srv_profile_home_valid(home)&&strlen(home)<=95,"invalid profile home");
     if(account_import.uid)require(!strcmp(home,account_import.destination),"profile does not belong to the current account");
@@ -367,7 +369,7 @@ static void review_output(const char *operation,const char *hash,struct bundle *
     if(home){cJSON *dest=object();addstr(dest,"home",home);addstr(dest,"alias",str(get(binding,"alias")));addnum(dest,"uid",number(get(binding,"uid"),binding_limit()));addnum(dest,"gid",number(get(binding,"gid"),binding_limit()));attach(out,"destination",dest);}puts(json_text(out));
 }
 static profile_stream_handle open_document(const char *home,const char *path,struct profile_stream_info *st){char full[PATH_CAP];path_join(full,home,path);parents(full);profile_stream_handle fd=profile_stream_open_read(full);require(fd>=0&&!profile_stream_stat(fd,st)&&stream_info_regular(st)&&st->size<=PROFILE_STREAM_FILE,"invalid document stream");return fd;}
-struct export_source {profile_stream_handle fd;struct profile_stream_info initial;};
+struct export_source {const char *path;profile_stream_handle fd;struct profile_stream_info initial;};
 static void stable_document(const char *home,const char *path,const struct export_source *source){
     struct profile_stream_info current;struct stat named;char full[PATH_CAP];path_join(full,home,path);
     require(!profile_stream_stat(source->fd,&current)&&!lstat(full,&named)&&stream_info_regular(&current)&&S_ISREG(named.st_mode)&&named.st_nlink==1&&
@@ -384,17 +386,109 @@ static void stream_export_header(const char *metadata,unsigned char header[24]){
 static void stream_export_pass(const char *home,struct bundle *b,struct export_source *sources,const char *metadata,profile_stream_handle out,char result[65]){
     unsigned char header[24];stream_export_header(metadata,header);
     struct profile_sha256_ctx whole;profile_sha256_init(&whole);stream_output_bytes(out,header,24,&whole);stream_output_bytes(out,metadata,strlen(metadata),&whole);
-    for(unsigned i=0;i<b->count;i++){char hash[65];stable_document(home,b->paths[i],&sources[i]);require(!profile_stream_append(sources[i].fd,0,b->sizes[i],out,hash,&whole)&&!strcmp(hash,b->hashes[i]),"source changed since review");stable_document(home,b->paths[i],&sources[i]);}
+    for(unsigned i=0;i<b->count;i++){char hash[65];stable_document(home,sources[i].path,&sources[i]);require(!profile_stream_append(sources[i].fd,0,b->sizes[i],out,hash,&whole)&&!strcmp(hash,b->hashes[i]),"source changed since review");stable_document(home,sources[i].path,&sources[i]);}
     profile_sha256_final(&whole,result);
 }
 static void stream_export_verify(const char *home,struct bundle *b,struct export_source *sources){
-    for(unsigned i=0;i<b->count;i++){char hash[65];stable_document(home,b->paths[i],&sources[i]);require(!profile_stream_hash(sources[i].fd,0,b->sizes[i],hash)&&!strcmp(hash,b->hashes[i]),"source changed during export");stable_document(home,b->paths[i],&sources[i]);}
+    for(unsigned i=0;i<b->count;i++){char hash[65];stable_document(home,sources[i].path,&sources[i]);require(!profile_stream_hash(sources[i].fd,0,b->sizes[i],hash)&&!strcmp(hash,b->hashes[i]),"source changed during export");stable_document(home,sources[i].path,&sources[i]);}
 }
-static void stream_export(const char *home,const char *output,int count,char **paths,const char *expected){
-    home_valid(home);require(count<=MAX_FILES,"too many documents");for(int i=0;i<count;i++){document_path(paths[i]);for(int k=0;k<i;k++)collision(paths[k],paths[i]);}
-    char path[PATH_CAP],id[37];path_join(path,home,PENDING);require(!exists(path),"profile import pending; run recover");marker_read(home,id);
-    cJSON *who;path_join(path,home,"identity.json");if(exists(path)){who=read_json(path,4096);identity(who);require(!strcmp(str(get(who,"id")),id),"identity metadata does not match marker");}else{who=object();addstr(who,"id",id);addstr(who,"display_name","Portable profile");}
-    path_join(path,home,".config/srvros/portable.json");cJSON *prefs=read_json(path,4096);preferences(prefs);
+static void new_uuid(char out[37]);
+static cJSON *export_identity(const char *home) {
+    char path[PATH_CAP],id[37];
+    path_join(path,home,PENDING);
+    require(!exists(path),"profile import pending; run recover");
+    marker_read(home,id);
+    path_join(path,home,"identity.json");
+    if(exists(path)) {
+        cJSON *who=read_json(path,4096);
+        identity(who);
+        require(!strcmp(str(get(who,"id")),id),"identity metadata does not match marker");
+        return who;
+    }
+    cJSON *who=object();addstr(who,"id",id);addstr(who,"display_name","Portable profile");
+    return who;
+}
+static bool account_export_has_import(void) {
+    char path[PATH_CAP];
+    path_join(path,account_import.destination,PENDING);
+    if(exists(path))return false;
+    int n=snprintf(path,sizeof(path),"%s.profile-import.json",account_import.destination);
+    require(n>0 && n<160,"journal path too long");
+    if(exists(path))return false;
+    path_join(path,account_import.destination,"profile.id");
+    return exists(path);
+}
+static cJSON *account_export_preferences(const char *home,bool imported) {
+    struct desk_preferences saved=desk_preferences_default();
+    char path[PATH_CAP];
+    path_join(path,home,"desktop.conf");
+    if(exists(path)) {
+        size_t length;unsigned char *data=read_file(path,512,&length);
+        require(!desk_preferences_decode(&saved,data,length),"invalid saved desktop settings");
+        free(data);
+    }
+    if(imported) {
+        path_join(path,account_import.destination,".config/srvros/portable.json");
+        size_t length;unsigned char *data=read_file(path,4096,&length);
+        struct desk_preferences overlay;
+        require(!srv_profile_preferences_decode(&overlay,data,length),"invalid imported desktop settings");
+        unsigned supplied=srv_profile_preferences_supplied(data,length);
+        require(!supplied || !desk_preferences_merge(&saved,&overlay,supplied),"cannot combine saved desktop settings");
+        free(data);
+    }
+    if(desk_wallpaper_is_custom(saved.image_wallpaper))saved.image_wallpaper=0;
+    saved.slideshow_mask &= DESK_WALLPAPER_BUILTIN_MASK;
+    if(saved.wallpaper_mode==DESK_WALLPAPER_SLIDESHOW && !desk_wallpaper_slideshow_ready(saved.slideshow_mask))
+        saved.wallpaper_mode=DESK_WALLPAPER_PICTURE;
+    char json[512];
+    int length=srv_profile_preferences_encode(&saved,json,sizeof(json));
+    require(length>0,"cannot export saved desktop settings");
+    cJSON *prefs=parse((unsigned char *)json,(size_t)length);
+    /* A backup includes defaults, since omitted keys preserve the recipient's values. */
+    if(!cJSON_GetObjectItemCaseSensitive(prefs,"image_wallpaper"))addnum(prefs,"image_wallpaper",saved.image_wallpaper);
+    if(!cJSON_GetObjectItemCaseSensitive(prefs,"wallpaper_layout"))addnum(prefs,"wallpaper_layout",saved.wallpaper_layout);
+    if(!cJSON_GetObjectItemCaseSensitive(prefs,"wallpaper_mode"))addnum(prefs,"wallpaper_mode",saved.wallpaper_mode);
+    if(!cJSON_GetObjectItemCaseSensitive(prefs,"slideshow_mask"))addnum(prefs,"slideshow_mask",saved.slideshow_mask);
+    if(!cJSON_GetObjectItemCaseSensitive(prefs,"slideshow_minutes"))addnum(prefs,"slideshow_minutes",saved.slideshow_minutes);
+    if(!cJSON_GetObjectItemCaseSensitive(prefs,"daylight_wallpaper"))addnum(prefs,"daylight_wallpaper",saved.daylight_wallpaper);
+    return prefs;
+}
+static void stream_export(const char *home,const char *output,int count,char **paths,const char *expected,const char *reviewed_id){
+    bool signed_in=account_import.uid!=0;
+    if(!signed_in)home_valid(home);
+    bool imported=signed_in && account_export_has_import();
+    struct bundle b={0};
+    require(count<=MAX_FILES,"too many documents");
+    for(int i=0;i<count;i++){
+        static const char imported_prefix[]="portable-profile/";
+        const char *path=paths[i];
+        if(signed_in && !strncmp(path,imported_prefix,sizeof(imported_prefix)-1)) {
+            require(imported,"imported documents require a completed profile");
+            path+=sizeof(imported_prefix)-1;
+        }
+        document_path(path);
+        for(int k=0;k<i;k++)collision(b.paths[k],path);
+        b.paths[i]=path;
+    }
+    cJSON *who,*prefs;
+    if(signed_in) {
+        if(imported)who=export_identity(account_import.destination);
+        else {
+            char id[37];
+            if(reviewed_id) {
+                require(srv_profile_session_id_valid(reviewed_id),"invalid reviewed profile identity");
+                strcpy(id,reviewed_id);
+            } else new_uuid(id);
+            who=object();addstr(who,"id",id);addstr(who,"display_name",account_import.alias);
+        }
+        if(reviewed_id)require(!strcmp(str(get(who,"id")),reviewed_id),"profile identity changed since review");
+        prefs=account_export_preferences(home,imported);
+    } else {
+        char path[PATH_CAP];
+        who=export_identity(home);
+        path_join(path,home,".config/srvros/portable.json");prefs=read_json(path,4096);
+    }
+    preferences(prefs);
     cJSON *wallpaper=cJSON_GetObjectItemCaseSensitive(prefs,"image_wallpaper");
     if(wallpaper && desk_wallpaper_is_custom((unsigned)wallpaper->valuedouble))
         cJSON_DeleteItemFromObjectCaseSensitive(prefs,"image_wallpaper");
@@ -406,12 +500,12 @@ static void stream_export(const char *home,const char *output,int count,char **p
         if(mode && mode->valueint==DESK_WALLPAPER_SLIDESHOW && !desk_wallpaper_slideshow_ready(builtin))
             cJSON_SetNumberValue(mode,DESK_WALLPAPER_PICTURE);
     }
-    cJSON *j=object();addstr(j,"format",FORMAT);addnum(j,"schema_version",2);attach(j,"profile",who);attach(j,"preferences",prefs);cJSON *docs=cJSON_CreateArray();attach(j,"documents",docs);struct bundle b={0};b.json=j;struct export_source sources[MAX_FILES];
+    cJSON *j=object();addstr(j,"format",FORMAT);addnum(j,"schema_version",2);attach(j,"profile",who);attach(j,"preferences",prefs);cJSON *docs=cJSON_CreateArray();attach(j,"documents",docs);b.json=j;struct export_source sources[MAX_FILES];
     /* 64 sources plus stdout/stderr and the output fit SRV_OPEN_MAX=67. */
 #ifdef SRVROS_PROFILE_HOST_TEST
     if(count==MAX_FILES)require(!close(0),"cannot release unused input descriptor");
 #endif
-    for(int i=0;i<count;i++){unsigned k=b.count++;sources[k].fd=open_document(home,paths[i],&sources[k].initial);b.paths[k]=paths[i];b.sizes[k]=(size_t)sources[k].initial.size;b.total+=b.sizes[k];require(b.total<=PROFILE_STREAM_TOTAL,"aggregate size exceeds limit");require(!profile_stream_hash(sources[k].fd,0,b.sizes[k],b.hashes[k]),"source read failed");stable_document(home,b.paths[k],&sources[k]);cJSON *d=object();addstr(d,"path",paths[i]);addnum(d,"size",(unsigned)b.sizes[k]);addstr(d,"sha256",b.hashes[k]);require(cJSON_AddItemToArray(docs,d),"out of memory");}
+    for(int i=0;i<count;i++){unsigned k=b.count++;sources[k].path=paths[i];sources[k].fd=open_document(home,paths[i],&sources[k].initial);b.sizes[k]=(size_t)sources[k].initial.size;b.total+=b.sizes[k];require(b.total<=PROFILE_STREAM_TOTAL,"aggregate size exceeds limit");require(!profile_stream_hash(sources[k].fd,0,b.sizes[k],b.hashes[k]),"source read failed");stable_document(home,sources[k].path,&sources[k]);cJSON *d=object();addstr(d,"path",b.paths[k]);addnum(d,"size",(unsigned)b.sizes[k]);addstr(d,"sha256",b.hashes[k]);require(cJSON_AddItemToArray(docs,d),"out of memory");}
     char *metadata=json_text(j),hash[65];stream_export_pass(home,&b,sources,metadata,-1,hash);stream_export_verify(home,&b,sources);
     if(!output){close_sources(sources,b.count);review_output("export",hash,&b,NULL,NULL);return;}
     if(expected)require(!strcmp(hash,expected),"source changed since review");
@@ -457,23 +551,29 @@ int main(int argc,char **argv){
     profile_memory_init();atexit(memory_at_exit);
     if((argc==3&&!strcmp(argv[1],"preview-account-import")) ||
        (argc==5&&!strcmp(argv[1],"preview-account-selection"))) {
-        init_account_import();
+        init_account_profile();
         preview_import(argv[2],account_import.destination,account_import.alias,
             argc==5?argv[3]:NULL,argc==5?argv[4]:NULL);
     } else if((argc==4&&!strcmp(argv[1],"account-import-reviewed")) ||
               (argc==5&&!strcmp(argv[1],"account-import-selection"))) {
-        init_account_import();
+        init_account_profile();
         char uid[16],gid[16];
         snprintf(uid,sizeof(uid),"%u",account_import.uid);
         snprintf(gid,sizeof(gid),"%u",account_import.gid);
         import_profile(argv[2],account_import.destination,account_import.alias,uid,gid,argv[argc-1],
             argc==5?argv[3]:NULL);
     } else if(argc==2&&(!strcmp(argv[1],"account-recover") || !strcmp(argv[1],"check-account-recover"))) {
-        init_account_import();
+        init_account_profile();
         recover_profile(account_import.destination,!strcmp(argv[1],"check-account-recover"));
-    } else if(argc>=4&&!strcmp(argv[1],"export"))stream_export(argv[2],argv[3],argc-4,argv+4,NULL);
-    else if(argc>=3&&!strcmp(argv[1],"preview-export"))stream_export(argv[2],NULL,argc-3,argv+3,NULL);
-    else if(argc>=5&&!strcmp(argv[1],"export-reviewed"))stream_export(argv[2],argv[3],argc-5,argv+5,argv[4]);
+    } else if(argc>=2&&!strcmp(argv[1],"preview-account-export")) {
+        const char *home=init_account_profile();
+        stream_export(home,NULL,argc-2,argv+2,NULL,NULL);
+    } else if(argc>=5&&!strcmp(argv[1],"account-export-reviewed")) {
+        const char *home=init_account_profile();
+        stream_export(home,argv[2],argc-5,argv+5,argv[4],argv[3]);
+    } else if(argc>=4&&!strcmp(argv[1],"export"))stream_export(argv[2],argv[3],argc-4,argv+4,NULL,NULL);
+    else if(argc>=3&&!strcmp(argv[1],"preview-export"))stream_export(argv[2],NULL,argc-3,argv+3,NULL,NULL);
+    else if(argc>=5&&!strcmp(argv[1],"export-reviewed"))stream_export(argv[2],argv[3],argc-5,argv+5,argv[4],NULL);
     else if(argc==5&&!strcmp(argv[1],"preview-import"))preview_import(argv[2],argv[3],argv[4],NULL,NULL);
     else if(argc==8&&!strcmp(argv[1],"import-reviewed"))reviewed_import(argv[2],argv[3],argv[4],argv[5],argv[6],argv[7]);
     else if(argc==5&&!strcmp(argv[1],"preview-create"))preview_create(argv[2],argv[3],argv[4]);
@@ -483,6 +583,6 @@ int main(int argc,char **argv){
     else if(argc==3&&!strcmp(argv[1],"recover"))recover_profile(argv[2],0);
     else if(argc==3&&!strcmp(argv[1],"check-recover"))recover_profile(argv[2],1);
     else if(argc==3&&!strcmp(argv[1],"activate"))activate_profile(argv[2]);
-    else fail("usage: profile export HOME OUTPUT [Documents/FILE ...] | inspect BUNDLE | import BUNDLE HOME ALIAS UID GID | recover HOME | activate HOME | preview-account-import BUNDLE | account-import-reviewed BUNDLE HASH | account-recover | check-account-recover");
+    else fail("usage: profile export HOME OUTPUT [Documents/FILE ...] | inspect BUNDLE | import BUNDLE HOME ALIAS UID GID | recover HOME | activate HOME | preview-account-import BUNDLE | account-import-reviewed BUNDLE HASH | account-recover | check-account-recover | preview-account-export [DOCUMENT ...] | account-export-reviewed OUTPUT UUID SHA256 [DOCUMENT ...]");
     return 0;
 }
