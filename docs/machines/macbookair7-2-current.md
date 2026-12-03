@@ -268,9 +268,28 @@ The exact candidate `77b4e3d93f7eea56` at source `d1d773f91` is
 locally qualified. Host, sanitizer, Q35 DMA and Q35 Limine transport
 checks passed. The exact stage passed saved-log automatic return,
 missing-workspace handling and the missing-helper case. The frozen
-stage and bank agree. The Air remains in Ubuntu at 1% with recovery
-`9aa8dbf6fbda8252` verified and the one-shot clear. Native register
-samples and the native traffic hold are still pending.
+stage and bank agree.
+
+The native run returned automatically to Ubuntu at 1% and consumed the
+one-shot. Recovery release `9aa8dbf6fbda8252` verified. All three USB
+files in `session-000661be0ab84668-00` matched their SHA-256 records.
+Offline exFAT and unmount checks passed. The raw EFI nonce matched, GRUB
+returned from the helper, and the kernel verified the unpublished root
+digest `0xa9918b1565b778be`.
+
+Both graphics samples were complete. EFI and the kernel each observed
+IGD PCI Command `0x0007`, render forcewake request `0x00010000` and ACK
+`0x00000000`. Pipe A stayed on the pinned `0x8c001000` backing. The
+preservation digest matched at release. The incumbent VT-d root
+`0x8afa8000` and IRTA `0x8afa7007` matched across the loader, while
+GSTS changed from `0xc3000000` in EFI to `0x41000000` in the kernel.
+Stage 12 completed with zero SrvrOS PCI, VT-d or GGTT stores and retired
+the private identity allocation.
+
+The graphics observation is verified. The combined run record closed as
+incomplete because both incumbent table walks refused the first context
+page at `0x7877f000` in EFI Boot Services Data. The native traffic hold,
+peer-write retirement and fresh engine and L3 completion remain open.
 
 The EFI peer-root preparation checkpoint starts at `670bfa996` on main
 `9e5071e63`. Air6,1 PR 567 and Pro11,2 PR 590 remain separate. Scope is
