@@ -53,6 +53,18 @@ with the kernel's USB import row. The helper writes its receipt around
 the sampling interval and preserves the existing admission checks.
 This instrumentation supplies no requester hold or GPU completion.
 
+Instrumented release `64808e842966cd83` at source `191856d38` matched
+USB session `session-000661af612170aa-00`. GRUB loaded the helper, which
+completed display and DMAR validation and refused the firmware-time peer
+remapper as `ForeignPeerState`. The kernel saw no prepared root. It
+completed its separate stage 12 with the original Pipe A backing digest
+`012970c1aee06011` and disabled peer root `0x8afa8000`. The EFI nonce,
+all three USB hashes, offline exFAT, unmount and the consumed one-shot
+verified. Ubuntu returned at 1%. PCI, peer-remapper and GGTT stores were
+zero. The run closed as incomplete. The next check records the peer
+remapper registers before Limine so we can identify which requirement
+refused and compare it with the kernel's post-Limine view.
+
 The EFI peer-root preparation checkpoint starts at `670bfa996` on main
 `9e5071e63`. Air6,1 PR 567 and Pro11,2 PR 590 remain separate. Scope is
 the Air EFI preflight, the shared VT-d table encoder and its Q35 loader
