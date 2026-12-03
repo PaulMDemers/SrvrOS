@@ -828,6 +828,10 @@ def main():
         # the installed volume in explicit recovery, without creating accounts,
         # so this case reaches account admission rather than the sidecar gate.
         with VM(target, out, 'initial-recovery', args, 'recovery') as vm:
+            # This VM has no NIC. Stop svscan's dependency-wait log writes on
+            # subsequent recovery boots so disk snapshots can measure the
+            # account inspection itself, including its physical write count.
+            vm.command('/fat/bin/mv /fat/etc/services/webd.svc /fat/etc/services/webd.disabled')
             vm.finish()
         initial_fs = ExfatFixture(proof.data_image(target, *data))
         if not initial_fs.read('.srvros/meta').startswith(b'SRVROSMETA1\n'):

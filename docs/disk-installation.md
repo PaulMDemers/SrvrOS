@@ -181,7 +181,12 @@ python3 tools/installation_image.py apply DESKTOP-STAGE
 ```
 
 Enroll each account through the explicit recovery entry before using the
-normal installed boot. The normal entry uses `srvros.auth=desktop` and
+normal installed boot. From the administrator recovery monitor, run
+`run /fat/bin/local-enroll --desktop` to enter a username, unique UID and GID,
+and a password confirmation in the graphical enrollment form. **Add Account**
+commits the account and returns to recovery. **Esc** cancels enrollment.
+
+The normal entry uses `srvros.auth=desktop` and
 requires a trusted account store and a framebuffer of at least 640 × 480.
 Enter the account name and password at the graphical sign-in screen. Use
 **SrvrOS → Sign Out** before handing the desktop to another user. Open apps
@@ -190,10 +195,11 @@ after the previous session and its processes have been retired.
 
 The desktop and its applications run with the enrolled UID and GID. Each
 account starts in its own `/fat/home/local-NAME`, with desktop preferences in
-that home's `desktop.conf`. Use the [profile import workflow](portable-profiles.md#import-into-a-signed-in-console-account)
-from console sign-in for portable-profile transfers. The graphical account
-desktop opens the account home and saves preferences there independently of
-any imported portable-profile slot.
+that home's `desktop.conf`. Terminal opens a private pseudo-terminal in that
+home with the same credentials. Closing Terminal sends hangup, and sign-out
+retires any remaining jobs before showing the next sign-in screen.
+The [Profiles app](portable-profiles.md#import-into-a-signed-in-desktop-account)
+can import selected documents and settings into the account.
 
 To verify the installed workflow on a disposable QEMU disk, record a matched
 build, build the display scope probe, and run the smoke test with your OVMF
@@ -202,7 +208,7 @@ firmware paths.
 ```sh
 make all build/userspace/test_desktop_scope.elf
 python3 tools/macos/build_manifest.py
-python3 tools/desktop_signin_smoke.py --ovmf OVMF_CODE --ovmf-vars OVMF_VARS
+python3 tools/desktop_signin_smoke.py --profiles --ovmf OVMF_CODE --ovmf-vars OVMF_VARS
 ```
 
 ## Restore a streaming-v2 bundle into a fresh image

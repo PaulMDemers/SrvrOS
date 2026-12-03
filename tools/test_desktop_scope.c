@@ -33,6 +33,9 @@ static int check_display(const char *mode) {
     CHECK(gfx_console_mute(1) == SRV_ERR_PERM);
     CHECK(gui_register_server() == 0 && gfx_console_mute(1) == 0);
     CHECK(gfx_console_mute(0) == SRV_ERR_PERM);
+    struct srv_termios attributes;
+    CHECK(srv_tty_getattr(0,&attributes) == SRV_ERR_NOTTY);
+    CHECK(srv_proc_group(0,(uint64_t)getpid(),1) == SRV_ERR_PERM);
     const char *peer = second ? "/fat/home/local-alpha/scope-probe" : "/fat/home/local-beta/scope-probe";
     CHECK(srv_fs_replace(peer, "denied", 6) == SRV_ERR_ACCES);
     CHECK(gui_keyboard_mode(1) == 0 && gui_keyboard_mode(0) == SRV_ERR_PERM);

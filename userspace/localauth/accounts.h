@@ -11,6 +11,7 @@ struct local_session_identity {
     char home[LOCAL_AUTH_HOME_MAX + 1];
     uint32_t uid, gid;
 };
+int local_account_parse_id(const char *text, uint32_t *id);
 /* Read-only committed-store validation; does not resolve pending markers. */
 int local_account_validate_store(void);
 /* Privileged callers supply NULL for rejected input. Identity is cleared on failure. */

@@ -1,9 +1,13 @@
 #include <srvros/cli.h>
+#include <grp.h>
+#include <pwd.h>
+#include <unistd.h>
 
 int main(int argc, char **argv) {
     int print_uid = 0;
     int print_gid = 0;
     int print_name = 0;
+    const char *user = NULL;
 
     for (int i = 1; i < argc; i++) {
         const char *arg = argv[i];
@@ -24,17 +28,33 @@ int main(int argc, char **argv) {
                     return 2;
                 }
             }
-        }
+        } else if (!user) user = arg;
+        else return 2;
     }
 
+    uid_t uid=geteuid();
+    gid_t gid=getegid();
+    if(user) {
+        const struct passwd *account=getpwnam(user);
+        if(!account) { cli_puts("id: unknown account\n");return 1; }
+        uid=account->pw_uid;gid=account->pw_gid;
+    }
+    const struct passwd *account=getpwuid(uid);
+    const struct group *group=getgrgid(gid);
     if (print_uid || print_gid) {
-        if (print_name) {
-            cli_puts("root\n");
-        } else {
-            cli_puts("0\n");
-        }
+        const char *name=print_uid?(account?account->pw_name:NULL):(group?group->gr_name:NULL);
+        if(print_name && !name) { cli_puts("id: account or group name unavailable\n");return 1; }
+        if(print_name)cli_puts(name);
+        else cli_putn(print_uid?uid:gid);
+        cli_puts("\n");
         return 0;
     }
-    cli_puts("uid=0(root) gid=0(root) groups=0(root)\n");
+    cli_puts("uid=");cli_putn(uid);
+    if(account) { cli_puts("(");cli_puts(account->pw_name);cli_puts(")"); }
+    cli_puts(" gid=");cli_putn(gid);
+    if(group) { cli_puts("(");cli_puts(group->gr_name);cli_puts(")"); }
+    cli_puts(" groups=");cli_putn(gid);
+    if(group) { cli_puts("(");cli_puts(group->gr_name);cli_puts(")"); }
+    cli_puts("\n");
     return 0;
 }
