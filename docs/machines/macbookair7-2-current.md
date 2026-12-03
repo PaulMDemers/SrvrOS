@@ -221,6 +221,33 @@ does not establish its lifetime. The published prepared root remains
 an inactive diagnostic result.
 Ubuntu remains at 1% with no one-shot armed.
 
+The stock firmware handoff review starts at `ce5c551e7`. The
+inspected main tip `885d97537` adds account settings. This review
+traces the Air's late firmware writers without invoking their
+interfaces. The CoreEG2 and Broadwell EG2 images read from the Air's
+read-only BIOS device matched the earlier image hashes.
+
+A conditional Apple boot path installs and immediately uninstalls
+protocol `0dfd015e-a1bb-4e63-8372-89bd526de956` with no interface.
+Broadwell EG2's notification updates a flag that controls its later
+panel AUX callback. A separate Intel platform driver consumes the
+same notification. Its path can set PCI Command bits 1 and 2
+(`0x06`) and write the graphics forcewake request. The Air's
+checksummed MCFG maps that command access to the integrated GPU
+at `00:02.0`. The platform driver also registers a separate
+`ExitBootServices` callback with a conditional forcewake write.
+The trace shows where firmware can change those controls and does
+not establish that either callback ran on a recorded native boot.
+[UEFI boot services and exit notifications](https://github.com/UEFI/UEFI-Specification-Release/blob/main/source/07_Services_Boot_Services.rst)
+· [Broadwell-U graphics PCI Command](https://www.mouser.com/pdfdocs/5th-gen-core-family-datasheet-vol-2.pdf#page=73)
+
+A hold started in the EFI helper must account for those writers
+through successful `ExitBootServices`. A later acquisition can
+observe the post-exit state and still needs independent coverage of
+SMM, display-proxy and peer requesters, peer-destination completion
+and fresh engine/L3 completion. The Apple notification supplies no
+ownership receipt. No native test was armed.
+
 The EFI peer-root preparation checkpoint starts at `670bfa996` on main
 `9e5071e63`. Air6,1 PR 567 and Pro11,2 PR 590 remain separate. Scope is
 the Air EFI preflight, the shared VT-d table encoder and its Q35 loader
