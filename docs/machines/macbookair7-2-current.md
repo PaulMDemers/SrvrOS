@@ -264,6 +264,14 @@ collector at main baseline `885d97537`. Hardware ownership still requires
 independent requester exclusion, peer-destination completion and fresh
 engine and L3 completion under one continuous hold before GGTT stores.
 
+The exact candidate `77b4e3d93f7eea56` at source `d1d773f91` is
+locally qualified. Host, sanitizer, Q35 DMA and Q35 Limine transport
+checks passed. The exact stage passed saved-log automatic return,
+missing-workspace handling and the missing-helper case. The frozen
+stage and bank agree. The Air remains in Ubuntu at 1% with recovery
+`9aa8dbf6fbda8252` verified and the one-shot clear. Native register
+samples and the native traffic hold are still pending.
+
 The EFI peer-root preparation checkpoint starts at `670bfa996` on main
 `9e5071e63`. Air6,1 PR 567 and Pro11,2 PR 590 remain separate. Scope is
 the Air EFI preflight, the shared VT-d table encoder and its Q35 loader
