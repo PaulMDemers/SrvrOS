@@ -383,6 +383,10 @@ long srv_session_scope(unsigned operation,uint64_t token,void *payload) {
     return srv_syscall3(SYS_SESSION_SCOPE,operation,(long)token,(long)payload);
 }
 
+long srv_poweroff(unsigned operation) {
+    return srv_syscall1(SYS_POWEROFF, operation);
+}
+
 long srv_exec(const struct srv_exec_request *request) {
     if (request == 0 || request->path == 0) {
         return srv_syscall1(SYS_EXEC, (long)request);

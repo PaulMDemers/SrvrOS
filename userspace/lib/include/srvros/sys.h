@@ -25,6 +25,7 @@ long srv_battery_status(struct srv_battery_status *out);
 long srv_file_verify(const struct srv_file_verify_request *request);
 long srv_file_stream(const struct srv_file_stream_request *request);
 long srv_session_scope(unsigned operation,uint64_t token,void *payload);
+long srv_poweroff(unsigned operation);
 
 #define SRV_STDIN 0
 #define SRV_STDOUT 1

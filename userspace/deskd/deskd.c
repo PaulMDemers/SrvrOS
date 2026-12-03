@@ -265,7 +265,7 @@ struct session {
     unsigned child_mode[DESKD_WINDOWS],child_reply_blocked[DESKD_WINDOWS];
     unsigned child_cooperative_close[DESKD_WINDOWS];
     struct desk_packet child_reply[DESKD_WINDOWS];
-    int child_apps[DESKD_WINDOWS],exiting,ram_text,session_child,end_action,end_committed;
+    int child_apps[DESKD_WINDOWS],exiting,ram_text,session_child,end_action,end_committed,poweroff_available;
     uint64_t battery_tick,battery_reads,battery_first,battery_last;
     struct srv_battery_status battery_status;
     int battery_result;
@@ -1060,7 +1060,7 @@ static void cycle_windows(struct session *s,int reverse,unsigned application) {
 static void cycle_focus(struct session *s,int reverse) {cycle_windows(s,reverse,0);}
 enum global_action { GLOBAL_ABOUT=65536,GLOBAL_SETTINGS,GLOBAL_TEXT,GLOBAL_TERMINAL,GLOBAL_EXIT,
     GLOBAL_MINIMIZE,GLOBAL_ZOOM,GLOBAL_NEXT,GLOBAL_LAUNCHER,GLOBAL_CALENDAR,GLOBAL_HELP,GLOBAL_NOTIFICATIONS,GLOBAL_FILES,GLOBAL_SYSTEM,GLOBAL_CAPTURE,GLOBAL_FIND,GLOBAL_TILE_LEFT,GLOBAL_TILE_RIGHT,GLOBAL_CENTER,GLOBAL_PREVIOUS,GLOBAL_SAME_APP,GLOBAL_CLOSE,GLOBAL_PROFILES,GLOBAL_SWITCH_PROFILE,GLOBAL_CANCEL_END,
-    GLOBAL_SOUND,GLOBAL_SOUND_LEVEL,GLOBAL_SOUND_SPEAKERS,GLOBAL_SOUND_HEADPHONES,GLOBAL_SOUND_DOWN,GLOBAL_SOUND_UP,GLOBAL_SOUND_MUTE,GLOBAL_WINDOW=65792 };
+    GLOBAL_SOUND,GLOBAL_SOUND_LEVEL,GLOBAL_SOUND_SPEAKERS,GLOBAL_SOUND_HEADPHONES,GLOBAL_SOUND_DOWN,GLOBAL_SOUND_UP,GLOBAL_SOUND_MUTE,GLOBAL_SHUTDOWN,GLOBAL_WINDOW=65792 };
 static unsigned arrange_shortcut(const struct srv_key_event *key) {
     if(!(key->flags&SRV_KEY_DOWN_EVENT) || (key->flags&SRV_KEY_REPEAT) ||
        !(key->modifiers&SRV_KEY_META) || !(key->modifiers&SRV_KEY_ALT) || (key->modifiers&(SRV_KEY_CTRL|SRV_KEY_SHIFT))) return 0;
@@ -1368,6 +1368,13 @@ static void wallpaper_removal_tick(struct session *s,uint64_t now) {
         wallpaper_removal_finish(s,DESK_WALLPAPER_REMOVE_FAILED,0);
     else r->phase=WALLPAPER_REMOVAL_DELETE;
 }
+static const char *session_action_name(int action) {
+    switch(action) {
+    case DESKTOP_SESSION_SWITCH:return "switch";
+    case DESKTOP_SESSION_SHUTDOWN:return "shutdown";
+    default:return "console";
+    }
+}
 static void global_menu_rebuild(struct session *s) {
     if(!s->scene.apps) return;
     unsigned launching=s->exiting?DESK_MENU_DISABLED:0;
@@ -1382,9 +1389,10 @@ static void global_menu_rebuild(struct session *s) {
         {GLOBAL_SOUND,launching,"Sound controls…",""},
         {GLOBAL_CAPTURE,launching | (s->capture.busy || s->capture_pending?DESK_MENU_DISABLED:0),"Save screenshot","Cmd-Shift-3"},
         {0,DESK_MENU_SEPARATOR,"",""},
+        {GLOBAL_SHUTDOWN,!s->poweroff_available || s->exiting?DESK_MENU_DISABLED:0,"Shut Down",""},
         {GLOBAL_SWITCH_PROFILE,!s->session_child || s->exiting?DESK_MENU_DISABLED:0,"Switch Profile…",""},
         {GLOBAL_CANCEL_END,!s->session_child || !s->exiting?DESK_MENU_DISABLED:0,"Cancel ending session",""},
-        {GLOBAL_EXIT,0,"Return to console",""}
+        {GLOBAL_EXIT,s->session_child && s->exiting?DESK_MENU_DISABLED:0,"Return to console",""}
     };
     struct desk_menu_item inline_items[DESK_MENU_ITEMS]={0};
     struct desk_menu_item *items=s->menu_build?s->menu_build:inline_items;
@@ -1503,7 +1511,9 @@ static void global_menu_action(struct session *s,uint32_t id) {
     else if(id==GLOBAL_CANCEL_END && s->session_child && s->exiting) {
         session_end_cancel(s,"user",0);
     }
-    else if(id==GLOBAL_EXIT || (id==GLOBAL_SWITCH_PROFILE && s->session_child && !s->exiting)) {
+    else if((id==GLOBAL_EXIT && (!s->session_child || !s->exiting)) ||
+            (s->session_child && !s->exiting &&
+             (id==GLOBAL_SWITCH_PROFILE || (id==GLOBAL_SHUTDOWN && s->poweroff_available)))) {
         if(s->session_child && s->worker)for(unsigned n=0;n<LIFE_TERMINATE_SLOTS;n++)
             if(life_state(&s->worker->terminate[n].state)!=LIFE_IDLE) {
                 strcpy(s->scene.notice,"An earlier app recovery is finishing. Try ending the session after it completes.");
@@ -1514,12 +1524,14 @@ static void global_menu_action(struct session *s,uint32_t id) {
          * independent roots cancels or recreates the very decision we await. */
         if(!s->exiting)s->exit_started_us=(uint64_t)srv_monotonic_us();
         s->exiting=1;s->exit_wait=0;
-        s->end_action=id==GLOBAL_SWITCH_PROFILE?DESKTOP_SESSION_SWITCH:DESKTOP_SESSION_CONSOLE;
+        s->end_action=id==GLOBAL_SWITCH_PROFILE?DESKTOP_SESSION_SWITCH:
+            id==GLOBAL_SHUTDOWN?DESKTOP_SESSION_SHUTDOWN:DESKTOP_SESSION_CONSOLE;
         if(s->session_child) {
             for(int i=0;i<children_capacity(s);i++)*session_child_cooperative(s,i)=1;
             for(int i=0;i<session_capacity(s);i++)if(session_client(s,i)->pid)session_client(s,i)->cooperative_close=1;
-            strcpy(s->scene.notice,"Ending session. Save or discard open work, or cancel to stay.");
-            desk_log("session-ui: phase=closing action=%s\n",id==GLOBAL_SWITCH_PROFILE?"switch":"console");
+            strcpy(s->scene.notice,id==GLOBAL_SHUTDOWN?"Shutting down. Save or discard open work, or cancel to stay.":
+                "Ending session. Save or discard open work, or cancel to stay.");
+            desk_log("session-ui: phase=closing action=%s\n",session_action_name(s->end_action));
             desk_damage_add(&s->damage,(struct desk_rect){0,0,s->damage.width,s->damage.height});
             global_menu_rebuild(s);
         }
@@ -3030,6 +3042,7 @@ int main(int argc,char **argv) {
         preferences_changed(&s);
     }
     battery_update(&s,1);
+    s.poweroff_available=session_child && srv_poweroff(SRV_POWEROFF_QUERY)==0;
     global_menu_rebuild(&s);
     desk_damage_add(&s.damage,(struct desk_rect){0,0,width,height});
     static struct lifecycle_worker worker;
@@ -3706,7 +3719,7 @@ int main(int argc,char **argv) {
                            !s.pending_opens && capture_owner_state(&capture_worker)==CAPTURE_OWNER_IDLE &&
                            life_state(&worker.prepare.state)==LIFE_IDLE && life_state(&worker.capture.state)==LIFE_IDLE) {
                             s.end_committed=1;
-                            desk_log("session-ui: phase=committed action=%s\n",s.end_action==DESKTOP_SESSION_SWITCH?"switch":"console");
+                            desk_log("session-ui: phase=committed action=%s\n",session_action_name(s.end_action));
                             quit=1;break;
                         }
                         const char *notice=children?"Waiting for apps to finish. You can cancel ending the session.":

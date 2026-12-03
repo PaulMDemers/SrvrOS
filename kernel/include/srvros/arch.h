@@ -6,6 +6,8 @@
 struct limine_memmap_response;
 
 bool arch_reboot(void);
+bool arch_poweroff_available(void);
+void arch_poweroff(void);
 /* Unattended recovery: ACPI reset, then architectural triple-fault fallback.
  * No filesystem cleanup; caller must checkpoint before hazardous work. */
 void arch_reboot_unattended(void) __attribute__((noreturn));

@@ -6,6 +6,7 @@
 #include <srvros/file_stream_kernel.h>
 #include <srvros/file_verify_kernel.h>
 #include <srvros/mount_snapshot.h>
+#include <srvros/monitor.h>
 #include <srvros/pro81_sdxc.h>
 #include <srvros/sdxc.h>
 #include <srvros/exfat_stream.h>
@@ -4095,7 +4096,7 @@ static bool signal_experimental_raw_allowed(const struct isr_frame *frame) {
     /* This exact test image admits local runtime qualification only. Reject
      * every external/namespace socket entry before any backend effect. */
     switch(frame->rax) {
-    case SYS_SESSION_SCOPE:case SYS_FILE_STREAM:case SYS_FILE_VERIFY:case SYS_MOUNT_SNAPSHOT:return false;
+    case SYS_SESSION_SCOPE:case SYS_FILE_STREAM:case SYS_FILE_VERIFY:case SYS_MOUNT_SNAPSHOT:case SYS_POWEROFF:return false;
     case SYS_NET_LISTEN:case SYS_NET_ACCEPT:case SYS_NET_DHCP:case SYS_NET_STATUS:case SYS_NET_DNS:
     case SYS_NET_CONNECT:case SYS_NET_UDP_OPEN:case SYS_NET_UDP_BIND:case SYS_NET_UDP_SENDTO:
     case SYS_NET_UDP_RECVFROM:case SYS_NET_SOCKNAME:case SYS_NET_PEERNAME:case SYS_NET_SHUTDOWN:
@@ -4670,6 +4671,9 @@ static void syscall_dispatch_impl(struct isr_frame *frame) {
         return;
     case SYS_SYNC:
         frame->rax = (uint64_t)syscall_sync();
+        return;
+    case SYS_POWEROFF:
+        frame->rax = (uint64_t)monitor_poweroff_control(frame->rdi);
         return;
     case SYS_SIGNAL_CONFIG:
         frame->rax = (uint64_t)syscall_signal_config(frame->rdi, frame->rsi);

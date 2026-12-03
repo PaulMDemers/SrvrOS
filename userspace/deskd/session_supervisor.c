@@ -104,6 +104,11 @@ int desktop_session_supervise(int argc,char **argv) {
             choosing=1;continue;
         }
         if(status==DESKTOP_SESSION_CONSOLE) return 0;
+        if(status==DESKTOP_SESSION_SHUTDOWN) {
+            result=srv_poweroff(SRV_POWEROFF_REQUEST);
+            if(result)desk_log("session: poweroff request failed result=%ld\n",result);
+            return result!=0;
+        }
         desk_log("session: desktop exited unexpectedly status=%llu\n",(unsigned long long)status);
         return 1;
     }
