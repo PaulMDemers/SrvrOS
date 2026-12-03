@@ -251,6 +251,7 @@ struct process {
     struct srv_rlimit fsize_limit;
     uint64_t creation_mask;
     struct process_credentials credentials;
+    struct srv_process_local_name local_name;
     char cwd[PROCESS_PATH_MAX];
     char cwd_storage[PROCESS_PATH_MAX];
     uint64_t process_group;
@@ -1562,7 +1563,8 @@ static struct process *alloc_process_lifetime(const char *path,bool detached,uin
     process->active=true;process->detached=detached;process->pid=pid;
     process->lifetime=token;process->display_scope_root=display_root;
     process->parent_pid=process_pid(parent);
-    if(parent) { process->credentials=parent->credentials;process->creation_mask=parent->creation_mask;process->fsize_limit=parent->fsize_limit;process->signal_ignore_mask=parent->signal_ignore_mask;
+    if(parent) { process->credentials=parent->credentials;process->local_name=parent->local_name;
+        process->creation_mask=parent->creation_mask;process->fsize_limit=parent->fsize_limit;process->signal_ignore_mask=parent->signal_ignore_mask;
         copy_process_path(process->cwd,sizeof(process->cwd),parent->cwd);
         copy_process_path(process->cwd_storage,sizeof(process->cwd_storage),parent->cwd_storage); }
     process->usr1_action.mode=(process->signal_ignore_mask&(1ull<<SRV_SIGNAL_USR1)) ?
@@ -4348,10 +4350,15 @@ struct process *process_current(void) {
 }
 
 struct process_credentials process_get_credentials(const struct process *process) {
-    return process ? process->credentials : (struct process_credentials){0,0};
+    return process ? process->credentials : (struct process_credentials){0};
 }
 
-static int64_t process_drop_credentials_impl(uint64_t uid, uint64_t gid,bool terminal_drop) {
+const struct srv_process_local_name *process_get_local_name(const struct process *process) {
+    return process && process->local_name.name[0] ? &process->local_name : NULL;
+}
+
+static int64_t process_drop_credentials_impl(uint64_t uid, uint64_t gid,bool terminal_drop,
+    const struct srv_process_local_name *name) {
     uint64_t irq=process_irq_save();
     struct process *p=process_current();
     int64_t result=SRV_ERR_PERM;
@@ -4392,17 +4399,28 @@ static int64_t process_drop_credentials_impl(uint64_t uid, uint64_t gid,bool ter
 #if !defined(SRVROS_PROCESS_HOST_TEST) || defined(SRVROS_STREAM_PROCESS_HOST_TEST)
     if(file_stream_owned(p->stream_instance)) goto done;
 #endif
-    p->credentials=(struct process_credentials){uid,gid};
+    p->credentials=(struct process_credentials){.uid=uid,.gid=gid};
+    if(name) p->local_name=*name;
     result=0;
 done:
     process_irq_restore(irq);
     return result;
 }
 int64_t process_drop_credentials(uint64_t uid,uint64_t gid) {
-    return process_drop_credentials_impl(uid,gid,false);
+    return process_drop_credentials_impl(uid,gid,false,NULL);
 }
 int64_t process_drop_credentials_terminal(uint64_t uid,uint64_t gid) {
-    return process_drop_credentials_impl(uid,gid,true);
+    return process_drop_credentials_impl(uid,gid,true,NULL);
+}
+int64_t process_drop_credentials_local(uint64_t uid,uint64_t gid,bool terminal,
+    const struct srv_process_local_name *name) {
+    if(!name || name->name[0]<'a' || name->name[0]>'z') return SRV_ERR_INVAL;
+    for(unsigned i=1;i<sizeof(name->name);i++) {
+        char c=name->name[i];
+        if(!c) return process_drop_credentials_impl(uid,gid,terminal,name);
+        if((c<'a' || c>'z') && (c<'0' || c>'9') && c!='-' && c!='_') return SRV_ERR_INVAL;
+    }
+    return SRV_ERR_INVAL;
 }
 
 static struct process_user_thread *process_find_user_thread(struct process *process, uint64_t tid) {

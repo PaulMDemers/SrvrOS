@@ -217,6 +217,7 @@ static bool delay_failure(unsigned failures) {
 }
 
 bool local_desktop_prompt(const char *status, struct local_session_identity *identity);
+int local_desktop_manage_users(void);
 
 static bool transfer_identity(int fd, struct local_session_identity *identity, bool send) {
     char *bytes = (char *)identity;
@@ -276,6 +277,13 @@ static long launch_desktop(uint64_t scope, struct local_session_identity *accoun
     return srv_session_scope(SRV_SCOPE_EXEC_DISPLAY, scope, &scoped);
 }
 
+static bool manage_desktop_users(void) {
+    pid_t child=fork();
+    if(!child)_exit(local_desktop_manage_users());
+    uint64_t status=1;
+    return child>0 && wait_for_child(child,&status) && status==0 && gfx_console_muted()==0;
+}
+
 static int desktop_signin(void) {
     const char *message = NULL;
     for (;;) {
@@ -295,6 +303,11 @@ static int desktop_signin(void) {
                  (unsigned long long)scope, (unsigned long long)status);
         if (waited && status == DESKTOP_SESSION_SHUTDOWN) return SRV_LOCAL_AUTH_SHUTDOWN;
         if (waited && status == DESKTOP_SESSION_CONSOLE) message = NULL;
+        if (waited && status == DESKTOP_SESSION_USERS) {
+            bool managed=manage_desktop_users();
+            if(gfx_console_muted()!=0)return 1;
+            message=managed?NULL:"Local account management unavailable.";
+        }
     }
 }
 

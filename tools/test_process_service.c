@@ -701,8 +701,14 @@ static void terminal_credential_drop_contract(void) {
     drop_terminal.foreground_group=42;assert(process_drop_credentials_terminal(1001,1001)==SRV_ERR_BUSY);drop_terminal.foreground_group=43;
     child->pending_signals=1;assert(process_drop_credentials_terminal(1001,1001)==SRV_ERR_BUSY);child->pending_signals=0;
     assert(!child->credentials.uid && !child->credentials.gid);
-    assert(process_drop_credentials_terminal(1001,1001)==0);
+    const struct srv_process_local_name invalid={.name="../alpha"},alpha={.name="alpha"},beta={.name="beta"};
+    assert(process_drop_credentials_local(1001,1001,true,&invalid)==SRV_ERR_INVAL);
+    assert(!process_get_local_name(child));
+    assert(process_drop_credentials_local(1001,1001,true,&alpha)==0);
     assert(child->credentials.uid==1001 && child->credentials.gid==1001);
+    assert(!strcmp(process_get_local_name(child)->name,"alpha"));
+    assert(process_drop_credentials_local(1002,1002,true,&beta)==SRV_ERR_PERM);
+    assert(!strcmp(process_get_local_name(child)->name,"alpha"));
     assert(process_drop_credentials_terminal(1002,1002)==SRV_ERR_PERM);
     current=NULL;memset(processes,0,sizeof(processes));memset(process_lifetimes,0,sizeof(process_lifetimes));
     puts("terminal-credentials: PASS scope, PTY, descriptors and shared refusal guards");

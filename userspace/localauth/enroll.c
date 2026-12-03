@@ -26,6 +26,13 @@ int main(int argc,char **argv) {
     if(geteuid()!=0){fprintf(stderr,"local-enroll: administrator required\n");return 1;}
 #ifndef LOCAL_AUTH_ACCOUNT_VM_TEST
     if(argc==2 && !strcmp(argv[1],"--desktop"))return local_desktop_enroll();
+    if(argc==3 && (!strcmp(argv[1],"grant-admin") || !strcmp(argv[1],"revoke-admin"))) {
+        mode_t old=umask(0);
+        int result=local_account_set_administrator(argv[2],!strcmp(argv[1],"grant-admin"));
+        umask(old);
+        if(result<0)fprintf(stderr,"local-enroll: administrator role change failed\n");
+        return result<0;
+    }
 #endif
 #ifdef LOCAL_AUTH_ACCOUNT_VM_TEST
     if(argc==1 && !strcmp(argv[0],"/fat/signin-test/hold")) {
@@ -57,7 +64,7 @@ int main(int argc,char **argv) {
     bool valid_add=argc==5 && !strcmp(argv[1],"add") &&
         local_account_parse_id(argv[3],&uid)==0 && local_account_parse_id(argv[4],&gid)==0;
     if(!valid_action && !valid_add) {
-        fprintf(stderr,"usage: local-enroll --desktop | add NAME UID GID | disable NAME | enable NAME | reset-password NAME | recover-store [--clear-pending]\n");return 1;
+        fprintf(stderr,"usage: local-enroll --desktop | add NAME UID GID | disable NAME | enable NAME | reset-password NAME | grant-admin NAME | revoke-admin NAME | recover-store [--clear-pending]\n");return 1;
     }
     if(enable) {
         mode_t old=umask(0);

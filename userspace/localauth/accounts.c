@@ -13,16 +13,16 @@
 #define AUTH_DB AUTH_DIR "/accounts"
 #define AUTH_LOCK AUTH_DIR "/enroll.lock"
 #define AUTH_TEMP AUTH_DIR "/accounts.tmp"
-#define MAX_ACCOUNTS 64
 #define DB_SIZE 16384
 #define HEADER "SRVROS-LOCAL-AUTH-1\n"
+enum { ACCOUNT_ENABLED = 1, ACCOUNT_ADMINISTRATOR = 2 };
 struct local_account {
     char name[LOCAL_AUTH_NAME_MAX + 1], home[LOCAL_AUTH_HOME_MAX + 1];
     uint32_t uid, gid;
-    bool enabled;
+    bool enabled, administrator;
     uint8_t salt[16], verifier[32];
 };
-struct database { struct local_account accounts[MAX_ACCOUNTS]; size_t count; };
+struct database { struct local_account accounts[LOCAL_AUTH_ACCOUNT_LIMIT]; size_t count; };
 int local_account_parse_id(const char *s,uint32_t *out) {
     uint64_t n=0;
     if(!s || !*s || (*s=='0' && s[1]))return -1;
@@ -75,7 +75,7 @@ static int parse(struct database *db,char *data,size_t size) {
     if(size<h || memcmp(data,HEADER,h))return -1;
     size_t at=h;db->count=0;
     while(at<size) {
-        if(db->count==MAX_ACCOUNTS)return -1;
+        if(db->count==LOCAL_AUTH_ACCOUNT_LIMIT)return -1;
         char *fields[6];unsigned count=0;fields[count++]=data+at;
         while(at<size && data[at]!='\n') {
             if(!data[at] || data[at]=='\r')return -1;
@@ -87,9 +87,12 @@ static int parse(struct database *db,char *data,size_t size) {
         struct local_account *a=&db->accounts[db->count];
         memset(a,0,sizeof(*a));
         if(!valid_name(fields[0]) || local_account_parse_id(fields[1],&a->uid) || local_account_parse_id(fields[2],&a->gid) ||
-           (strcmp(fields[3],"0") && strcmp(fields[3],"1")) || strlen(fields[4])!=32 || strlen(fields[5])!=64 ||
+           !fields[3][0] || fields[3][1] || fields[3][0]<'0' || fields[3][0]>'3' ||
+           strlen(fields[4])!=32 || strlen(fields[5])!=64 ||
            !hex_decode(fields[4],16,a->salt) || !hex_decode(fields[5],32,a->verifier))return -1;
-        strcpy(a->name,fields[0]);a->enabled=fields[3][0]=='1';
+        unsigned flags=(unsigned)(fields[3][0]-'0');
+        strcpy(a->name,fields[0]);a->enabled=(flags&ACCOUNT_ENABLED)!=0;
+        a->administrator=(flags&ACCOUNT_ADMINISTRATOR)!=0;
         if(snprintf(a->home,sizeof(a->home),"/fat/home/local-%s",a->name)>=(int)sizeof(a->home))return -1;
         for(size_t i=0;i<db->count;i++) if(!strcmp(db->accounts[i].name,a->name) || db->accounts[i].uid==a->uid || db->accounts[i].gid==a->gid)return -1;
         db->count++;
@@ -127,6 +130,22 @@ static bool no_pending_change(void) {
     if(lstat(AUTH_TEMP,&st)==0 || errno!=ENOENT)return false;
     return true;
 }
+int local_account_list(struct local_account_summary *accounts,size_t capacity) {
+    if(!accounts || !no_pending_change())return -1;
+    struct database db;
+    int result=-1;
+    if(load(&db,false)==0 && db.count<=capacity && no_pending_change()) {
+        for(size_t i=0;i<db.count;i++) {
+            const struct local_account *account=&db.accounts[i];
+            accounts[i]=(struct local_account_summary){.uid=account->uid,.gid=account->gid,
+                .enabled=account->enabled,.administrator=account->administrator};
+            strcpy(accounts[i].name,account->name);
+        }
+        result=(int)db.count;
+    }
+    local_auth_wipe(&db,sizeof(db));
+    return result;
+}
 static bool lookup_account(const char *name, struct local_account *out) {
     if (!valid_name(name) || !trusted_parent("/fat") || !trusted_parent("/fat/etc") ||
         !safe_stat(AUTH_DIR, true, 0700) || !no_pending_change()) return false;
@@ -163,6 +182,7 @@ bool local_account_authenticate(const char *name, const char *password, size_t l
         strcpy(identity->home, account.home);
         identity->uid = account.uid;
         identity->gid = account.gid;
+        identity->administrator = account.administrator;
     }
     local_auth_wipe(derived, sizeof(derived));
     local_auth_wipe(&account, sizeof(account));
@@ -181,7 +201,8 @@ static int save(const struct database *db,bool test_checkpoints) {
     for(size_t i=0;ok && i<db->count;i++) {
         char salt[33],verifier[65],line[192];const struct local_account *a=&db->accounts[i];
         hex_encode(a->salt,16,salt);hex_encode(a->verifier,32,verifier);
-        int n=snprintf(line,sizeof(line),"%s %u %u %u %s %s\n",a->name,a->uid,a->gid,a->enabled?1u:0u,salt,verifier);
+        unsigned flags=(a->enabled?ACCOUNT_ENABLED:0)|(a->administrator?ACCOUNT_ADMINISTRATOR:0);
+        int n=snprintf(line,sizeof(line),"%s %u %u %u %s %s\n",a->name,a->uid,a->gid,flags,salt,verifier);
         ok=n>0 && (size_t)n<sizeof(line) && write_all(fd,line,(size_t)n)==0;
     }
     if(ok && fsync(fd)<0)ok=false;
@@ -269,7 +290,7 @@ int local_account_add(const char *name,uint32_t uid,uint32_t gid,const char *pas
     if(length<LOCAL_AUTH_PASSWORD_MIN || length>LOCAL_AUTH_PASSWORD_MAX)return -1;
     int lock=begin();if(lock<0)return -1;
     struct database db;int result=-1;
-    if(load(&db,true)<0 || db.count==MAX_ACCOUNTS)goto done;
+    if(load(&db,true)<0 || db.count==LOCAL_AUTH_ACCOUNT_LIMIT)goto done;
     for(size_t i=0;i<db.count;i++)if(!strcmp(db.accounts[i].name,name) || db.accounts[i].uid==uid || db.accounts[i].gid==gid)goto done;
     struct local_account *a=&db.accounts[db.count];memset(a,0,sizeof(*a));strcpy(a->name,name);
     a->uid=uid;a->gid=gid;a->enabled=true;
@@ -322,6 +343,23 @@ int local_account_enable(const char *name) {
         if(strcmp(account->name,name))continue;
         if(account->enabled) {result=0;goto done;}
         account->enabled=true;
+        return finish_account_update(&db,lock);
+    }
+done:
+    local_auth_wipe(&db,sizeof(db));
+    return end(lock,result);
+}
+
+int local_account_set_administrator(const char *name,bool administrator) {
+    if(!valid_name(name))return -1;
+    int lock=begin();if(lock<0)return -1;
+    struct database db;int result=-1;
+    if(load(&db,false)<0)goto done;
+    for(size_t i=0;i<db.count;i++) {
+        struct local_account *account=&db.accounts[i];
+        if(strcmp(account->name,name))continue;
+        if(account->administrator==administrator) {result=0;goto done;}
+        account->administrator=administrator;
         return finish_account_update(&db,lock);
     }
 done:

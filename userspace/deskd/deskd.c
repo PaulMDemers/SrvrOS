@@ -1062,7 +1062,7 @@ static void cycle_windows(struct session *s,int reverse,unsigned application) {
 static void cycle_focus(struct session *s,int reverse) {cycle_windows(s,reverse,0);}
 enum global_action { GLOBAL_ABOUT=65536,GLOBAL_SETTINGS,GLOBAL_TEXT,GLOBAL_TERMINAL,GLOBAL_EXIT,
     GLOBAL_MINIMIZE,GLOBAL_ZOOM,GLOBAL_NEXT,GLOBAL_LAUNCHER,GLOBAL_CALENDAR,GLOBAL_HELP,GLOBAL_NOTIFICATIONS,GLOBAL_FILES,GLOBAL_SYSTEM,GLOBAL_CAPTURE,GLOBAL_FIND,GLOBAL_TILE_LEFT,GLOBAL_TILE_RIGHT,GLOBAL_CENTER,GLOBAL_PREVIOUS,GLOBAL_SAME_APP,GLOBAL_CLOSE,GLOBAL_PROFILES,GLOBAL_SWITCH_PROFILE,GLOBAL_CANCEL_END,
-    GLOBAL_SOUND,GLOBAL_SOUND_LEVEL,GLOBAL_SOUND_SPEAKERS,GLOBAL_SOUND_HEADPHONES,GLOBAL_SOUND_DOWN,GLOBAL_SOUND_UP,GLOBAL_SOUND_MUTE,GLOBAL_SHUTDOWN,GLOBAL_WINDOW=65792 };
+    GLOBAL_SOUND,GLOBAL_SOUND_LEVEL,GLOBAL_SOUND_SPEAKERS,GLOBAL_SOUND_HEADPHONES,GLOBAL_SOUND_DOWN,GLOBAL_SOUND_UP,GLOBAL_SOUND_MUTE,GLOBAL_SHUTDOWN,GLOBAL_MANAGE_USERS,GLOBAL_WINDOW=65792 };
 static unsigned arrange_shortcut(const struct srv_key_event *key) {
     if(!(key->flags&SRV_KEY_DOWN_EVENT) || (key->flags&SRV_KEY_REPEAT) ||
        !(key->modifiers&SRV_KEY_META) || !(key->modifiers&SRV_KEY_ALT) || (key->modifiers&(SRV_KEY_CTRL|SRV_KEY_SHIFT))) return 0;
@@ -1374,6 +1374,7 @@ static const char *session_action_name(int action) {
     switch(action) {
     case DESKTOP_SESSION_SWITCH:return "switch";
     case DESKTOP_SESSION_SHUTDOWN:return "shutdown";
+    case DESKTOP_SESSION_USERS:return "users";
     default:return "console";
     }
 }
@@ -1522,6 +1523,7 @@ static void global_menu_action(struct session *s,uint32_t id) {
     else if((id==GLOBAL_EXIT && (!s->session_child || !s->exiting)) ||
             (s->session_child && !s->exiting &&
              ((id==GLOBAL_SWITCH_PROFILE && !s->account_session) ||
+              (id==GLOBAL_MANAGE_USERS && s->account_session) ||
               (id==GLOBAL_SHUTDOWN && s->poweroff_available)))) {
         if(s->session_child && s->worker)for(unsigned n=0;n<LIFE_TERMINATE_SLOTS;n++)
             if(life_state(&s->worker->terminate[n].state)!=LIFE_IDLE) {
@@ -1534,7 +1536,8 @@ static void global_menu_action(struct session *s,uint32_t id) {
         if(!s->exiting)s->exit_started_us=(uint64_t)srv_monotonic_us();
         s->exiting=1;s->exit_wait=0;
         s->end_action=id==GLOBAL_SWITCH_PROFILE?DESKTOP_SESSION_SWITCH:
-            id==GLOBAL_SHUTDOWN?DESKTOP_SESSION_SHUTDOWN:DESKTOP_SESSION_CONSOLE;
+            id==GLOBAL_SHUTDOWN?DESKTOP_SESSION_SHUTDOWN:
+            id==GLOBAL_MANAGE_USERS?DESKTOP_SESSION_USERS:DESKTOP_SESSION_CONSOLE;
         if(s->session_child) {
             for(int i=0;i<children_capacity(s);i++)*session_child_cooperative(s,i)=1;
             for(int i=0;i<session_capacity(s);i++)if(session_client(s,i)->pid)session_client(s,i)->cooperative_close=1;
@@ -2343,6 +2346,9 @@ static void incoming(struct session *s,uint64_t pid,struct desk_packet *p) {
             } else if(!c->launch_application) {
                 if(c->launch_path[0]=='/' && srv_bundle_named(c->launch_path))
                     spawn_app_request(s,0,"",c->launch_path);
+            } else if(c->launch_application==DESK_APP_SETTINGS && !strcmp(c->launch_path,"--manage-users")) {
+                if(s->account_session && w->application==DESK_APP_SETTINGS && s->scene.focus==i &&
+                    !c->parent_window && !c->close_requested)global_menu_action(s,GLOBAL_MANAGE_USERS);
             } else open_builtin_document(s,c->launch_application,c->launch_path);
         }
         return;
@@ -2852,7 +2858,8 @@ int main(int argc,char **argv) {
         unsigned long uid=strtoul(argv[4],&uid_end,10),gid=strtoul(argv[5],&gid_end,10);
         if(!uid || !gid || *uid_end || *gid_end || uid>=UINT32_MAX || gid>=UINT32_MAX ||
            !srv_profile_account_home_valid(argv[6]) ||
-           srv_syscall3(SYS_PROCESS_CREDENTIALS,SRV_PROCESS_CREDENTIALS_DROP,uid,gid) ||
+           srv_syscall4(SYS_PROCESS_CREDENTIALS,SRV_PROCESS_CREDENTIALS_DROP_LOCAL,uid,gid,
+               (long)(argv[6]+sizeof(SRV_LOCAL_ACCOUNT_HOME_PREFIX)-1)) ||
            chdir(argv[6])) return 1;
         umask(0077);
         account_home=argv[6];
