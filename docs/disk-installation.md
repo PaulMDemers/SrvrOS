@@ -185,6 +185,12 @@ normal installed boot. From the administrator recovery monitor, run
 `run /fat/bin/local-enroll --desktop` to enter a username, unique UID and GID,
 and a password confirmation in the graphical enrollment form. **Add Account**
 commits the account and returns to recovery. **Esc** cancels enrollment.
+From the recovery monitor, run `run /fat/bin/local-enroll grant-admin NAME`
+to let an enrolled account administer local users. Use `revoke-admin NAME`
+with the same command to withdraw that role. Existing accounts are standard
+until an administrator in recovery explicitly grants the role.
+Revoke granted roles before booting an older SrvrOS image whose account reader
+predates administrator roles.
 
 The normal entry uses `srvros.auth=desktop` and
 requires a trusted account store and a framebuffer of at least 640 × 480.
@@ -198,6 +204,16 @@ account starts in its own `/fat/home/local-NAME`, with desktop preferences in
 that home's `desktop.conf`. Terminal opens a private pseudo-terminal in that
 home with the same credentials. Closing Terminal sends hangup, and sign-out
 retires any remaining jobs before showing the next sign-in screen.
+The Terminal's `whoami` reads the name associated with the signed-in credentials.
+
+Open **Settings → Users** to view the signed-in account. **Sign Out to Manage…**
+ends the desktop session through its normal save and close flow and opens
+the administrator sign-in screen. An authenticated administrator can add,
+disable, re-enable or reset local accounts. **Done** or **Esc** from the account
+list returns to normal sign-in. The administration screen also closes after five
+minutes. Account administration keeps home directories in place, including
+those of disabled accounts.
+
 The [Profiles app](portable-profiles.md#import-into-a-signed-in-desktop-account)
 can import selected documents and settings into the account.
 

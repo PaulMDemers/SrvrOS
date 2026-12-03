@@ -19,7 +19,7 @@
 #define FILE_MAXIMUM 4096
 
 static bool valid_home(const char *home) {
-    static const char prefix[]="/fat/home/local-";
+    static const char prefix[]=SRV_LOCAL_ACCOUNT_HOME_PREFIX;
     if(!home || strncmp(home,prefix,sizeof(prefix)-1)) return false;
     const char *name=home+sizeof(prefix)-1;
     if(!*name || *name<'a' || *name>'z') return false;
@@ -46,7 +46,8 @@ static int enter_session(int argc,char **argv,const char *home) {
     char home_env[sizeof("HOME=/fat/home/local-")+31];
     int n=snprintf(home_env,sizeof(home_env),"HOME=%s",home);
     if(n<0 || (size_t)n>=sizeof(home_env)) return 126;
-    if(srv_syscall3(SYS_PROCESS_CREDENTIALS,SRV_PROCESS_CREDENTIALS_DROP_TERMINAL,uid,gid)<0 || chdir(home)<0) return 126;
+    if(srv_syscall4(SYS_PROCESS_CREDENTIALS,SRV_PROCESS_CREDENTIALS_DROP_TERMINAL_LOCAL,uid,gid,
+        (long)(home+sizeof(SRV_LOCAL_ACCOUNT_HOME_PREFIX)-1))<0 || chdir(home)<0) return 126;
     char *args[]={SESSION_PATH,NULL};char *environment[]={home_env,NULL};
     execve(SESSION_PATH,args,environment);return 127;
 }

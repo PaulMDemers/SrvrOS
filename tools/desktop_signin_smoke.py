@@ -28,6 +28,8 @@ echo $? > term-enroll.txt
 sleep 120 &
 echo $! > term-job.txt
 '''
+NEW_BETA_PASSWORD = b'fixture-managed-beta-pass-61'
+NEW_ACCOUNT_PASSWORD = b'fixture-managed-gamma-pass-62'
 
 
 def type_text(vm, text):
@@ -61,15 +63,15 @@ def click(vm, x, y):
         pointer_button(vm, down)
 
 
-def enter_account(vm, name, uid, reject=False):
+def enter_account(vm, name, uid, reject=False, password=None):
     type_text(vm, name)
     vm.qmp.key('tab')
     if reject:
-        type_text(vm, WRONG.decode())
+        type_text(vm, (reject if isinstance(reject, bytes) else WRONG).decode())
         vm.qmp.key('ret')
         vm.wait(b'desktop-auth: rejected')
         time.sleep(1.2)
-    type_text(vm, PASSWORDS[name].decode())
+    type_text(vm, (password or PASSWORDS[name]).decode())
     start = vm.cursor
     vm.qmp.key('ret')
     vm.wait_events((b'desktop-auth: started scope=',
@@ -102,7 +104,7 @@ def terminal_session(vm):
     type_text(vm, 'sh /fat/desktop-signin-test/terminal-check.sh')
     shortcut(vm, 'ret')
     vm.wait(b'/fat/bin/sh entry=', 25)
-    time.sleep(7)
+    vm.wait(b'/fat/bin/true entry=', 40)
     return int(launches[-1])
 
 
@@ -146,11 +148,11 @@ def click_client(vm, frame, x, y):
     click(vm, frame[0] + x, frame[1] + y)
 
 
-def shrink_profiles(vm, frame):
+def shrink_window(vm, frame, target_width, target_height):
     x, y, width, height, pid = frame
     move_pointer(vm, x + width + 3, y + height + 3)
     pointer_button(vm, True)
-    move_pointer(vm, x + 490, y + 326)
+    move_pointer(vm, x + target_width, y + target_height)
     pointer_button(vm, False)
     while True:
         vm.wait(b'deskd: commit pid=' + pid + b' ', 15)
@@ -158,7 +160,7 @@ def shrink_profiles(vm, frame):
         match = re.search(rb'size=(\d+)x(\d+)', line)
         if match:
             width, height = map(int, match.groups())
-            if width < 510 and height < 360:
+            if width < target_width + 20 and height < target_height + 20:
                 return x, y, width, height, pid
 
 
@@ -205,7 +207,7 @@ def interrupted_selection(vm, payload):
     shortcut(vm, 'ctrl-shift-w')
     vm.wait(b'deskterm: exited failure=0')
 
-    frame = shrink_profiles(vm, open_profiles(vm))
+    frame = shrink_window(vm, open_profiles(vm), 490, 326)
     width, height = frame[2:4]
     click_client(vm, frame, width * 3 // 4, 25)
     click_client(vm, frame, width - 60, height - 54)
@@ -260,6 +262,76 @@ def set_appearance(vm):
             break
 
 
+def manage_users(vm):
+    vm.extra_redactions.extend((NEW_BETA_PASSWORD, NEW_ACCOUNT_PASSWORD))
+    start = vm.cursor
+    click(vm, 790, 750)
+    vm.wait(b'desktools: window-request role=settings pid=')
+    pid = vm.wait(b' at_us=').split()[0]
+    geometry = b'deskd: geometry pid=' + pid + b' '
+    result = vm.wait_events((geometry, b'deskd: commit pid=' + pid + b' '), start, 25)
+    frame_match = re.findall(re.escape(geometry) + rb'window=\d+ frame=(\d+),(\d+),(\d+),(\d+)', result)[-1]
+    x, y, width, height = map(int, frame_match)
+    frame = x + 1, y + 44, width - 2, height - 45, pid
+    click_client(vm, frame, frame[2] * 9 // 10, 32)
+    vm.qmp.call('screendump', {'filename': str(vm.out / 'users-settings.ppm')})
+    frame = shrink_window(vm, frame, 283, 243)
+    vm.qmp.call('screendump', {'filename': str(vm.out / 'users-settings-compact.ppm')})
+    click_client(vm, frame, 93, 160)
+    vm.wait(b'desktop-users: form=1', 40)
+    if not re.search(rb'desktop-auth: released scope=\d+ status=45\b', vm.output[start:]):
+        raise RuntimeError('administrator prompt appeared before the user session retired')
+
+    type_text(vm, 'beta')
+    shortcut(vm, 'tab')
+    type_text(vm, PASSWORDS['beta'].decode())
+    shortcut(vm, 'ret')
+    vm.wait(b'desktop-users: administrator rejected')
+    time.sleep(1.2)
+    shortcut(vm, 'shift-tab')
+    for _ in 'beta':
+        vm.qmp.key('backspace')
+    type_text(vm, 'alpha')
+    shortcut(vm, 'tab')
+    type_text(vm, PASSWORDS['alpha'].decode())
+    shortcut(vm, 'ret')
+    vm.wait(b'desktop-users: account list')
+    vm.qmp.call('screendump', {'filename': str(vm.out / 'users-administrator.ppm')})
+
+    for x, form in ((648, 4), (751, 5)):
+        shortcut(vm, 'down')
+        click(vm, x, 536)
+        vm.wait(f'desktop-users: form={form}'.encode())
+        shortcut(vm, 'ret')
+        vm.wait(f'desktop-users: account change saved form={form}'.encode())
+        vm.wait(b'desktop-users: account list')
+
+    shortcut(vm, 'down')
+    click(vm, 528, 536)
+    vm.wait(b'desktop-users: form=3')
+    for _ in range(2):
+        type_text(vm, NEW_BETA_PASSWORD.decode())
+        shortcut(vm, 'ret')
+    vm.wait(b'desktop-users: account change saved form=3')
+    vm.wait(b'desktop-users: account list')
+
+    click(vm, 414, 536)
+    vm.wait(b'desktop-enroll: prompt')
+    for value in ('gamma', '1003', '1003', NEW_ACCOUNT_PASSWORD.decode(), NEW_ACCOUNT_PASSWORD.decode()):
+        type_text(vm, value)
+        shortcut(vm, 'ret')
+    vm.wait(b'desktop-users: account change saved form=2')
+    vm.wait(b'desktop-users: account list')
+    shortcut(vm, 'esc')
+    vm.wait(b'desktop-auth: prompt')
+    enter_account(vm, 'beta', 1002, reject=PASSWORDS['beta'], password=NEW_BETA_PASSWORD)
+    sign_out(vm)
+    enter_account(vm, 'gamma', 1003, password=NEW_ACCOUNT_PASSWORD)
+    sign_out(vm)
+    if any(secret in vm.output for secret in (NEW_BETA_PASSWORD, NEW_ACCOUNT_PASSWORD)):
+        raise RuntimeError('administrator workflow echoed a password to serial')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--qemu', default='qemu-system-x86_64')
@@ -267,6 +339,7 @@ def main():
     parser.add_argument('--ovmf-vars', required=True)
     parser.add_argument('--boot-wait', type=int, default=120)
     parser.add_argument('--profiles', action='store_true', help='exercise selected profile import and recovery')
+    parser.add_argument('--users', action='store_true', help='exercise the Settings local account management workflow')
     args = parser.parse_args()
     for name in (args.ovmf, args.ovmf_vars):
         if not Path(name).is_file() or ',' in name:
@@ -289,6 +362,11 @@ def main():
             raise RuntimeError(f'installed {name} differs from the build')
     probe = runtime_elf((ROOT / 'build/userspace/test_desktop_scope.elf').read_bytes())
     fixtures = {'probe': probe, 'terminal-check.sh': TERMINAL_PROBE}
+    if args.users:
+        fixtures['terminal-check.sh'] += (b'export HOME=/fat/home/local-beta\nexport LOGNAME=beta\n'
+                                         b'whoami > /fat/home/local-alpha/term-name.txt\n'
+                                         b'local-enroll grant-admin beta\necho $? > term-admin.txt\n')
+    fixtures['terminal-check.sh'] += b'/fat/bin/true\n'
     if args.profiles:
         payload, documents = profile_fixture()
         fixtures['profile.srvrprofile'] = payload
@@ -309,6 +387,8 @@ def main():
     with VM(target, out, 'enroll', args, 'recovery') as vm:
         vm.enroll('alpha', 1001)
         graphical_enroll(vm, 'beta', 1002)
+        if args.users:
+            vm.command('/fat/bin/local-enroll grant-admin alpha')
         vm.command('/fat/bin/chmod 755 /fat/desktop-signin-test/probe')
         vm.command('/fat/desktop-signin-test/probe')
         if b'desktop-scope: PASS' not in vm.output:
@@ -333,7 +413,10 @@ def main():
         save_document(vm, 'beta')
         if args.profiles:
             interrupted_selection(vm, payload)
-        sign_out(vm)
+        if args.users:
+            manage_users(vm)
+        else:
+            sign_out(vm)
         vm.finish()
     fs = ExfatFixture(data_image(target, *data))
     for name in ('alpha', 'beta'):
@@ -343,6 +426,15 @@ def main():
         raise RuntimeError('alpha appearance was not written to the private home')
     terminal_expected = {'uid': b'1001', 'gid': b'1001', 'home': b'/fat/home/local-alpha',
                          'pipe': b'scoped', 'enroll': b'1'}
+    if args.users:
+        terminal_expected['name'] = b'alpha'
+        terminal_expected['admin'] = b'1'
+        rows = [line.split() for line in fs.read('etc/local-auth/accounts').splitlines()[1:]]
+        if {row[0]: (row[1], row[3]) for row in rows} != {
+            b'alpha': (b'1001', b'3'), b'beta': (b'1002', b'1'), b'gamma': (b'1003', b'1'),
+        }:
+            raise RuntimeError('account changes did not persist in the expected roles and states')
+        passed('Settings Users, administrator role gate, disable and re-enable, reset, and add')
     for key, value in terminal_expected.items():
         if fs.read(f'home/local-alpha/term-{key}.txt').strip() != value:
             raise RuntimeError(f'private Terminal result differs for {key}')

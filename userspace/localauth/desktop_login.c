@@ -2,6 +2,7 @@
 #include "crypto.h"
 
 #include <srvros/desk_log.h>
+#include <srvros/desk_ui.h>
 #include <srvros/desk_widgets.h>
 #include <srvros/desktop.h>
 #include <srvros/gfx.h>
@@ -9,11 +10,20 @@
 #include <srvros/mouse.h>
 #include <srvros/mouse_position.h>
 #include <srvros/sys.h>
+#include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
 enum form_action { FORM_WAIT, FORM_SUBMIT, FORM_CANCEL };
+enum form_kind { FORM_LOGIN, FORM_ADMIN, FORM_ADD, FORM_RESET, FORM_DISABLE, FORM_ENABLE };
+
+struct login_display {
+    struct desk_canvas canvas;
+    uint32_t *pixels;
+    uint64_t administrator_deadline;
+    bool fenced;
+};
 
 struct auth_field {
     const char *label;
@@ -34,8 +44,17 @@ struct auth_form {
     unsigned failures;
     long retry_at;
     const char *status;
-    bool enroll;
+    enum form_kind kind;
+    const char *target;
 };
+
+static const char *const titles[]={"Sign in to SrvrOS","Administrator sign-in","Add a local account",
+    "Reset account password","Disable account","Re-enable account"};
+static const char *const submit_labels[]={"Sign In","Authenticate","Add Account","Reset Password","Disable","Re-enable"};
+
+static bool login_form(const struct auth_form *form) {
+    return form->kind==FORM_LOGIN || form->kind==FORM_ADMIN;
+}
 
 static void draw_field(struct auth_form *form, unsigned index) {
     const struct auth_field *field = &form->fields[index];
@@ -54,25 +73,36 @@ static void draw_field(struct auth_form *form, unsigned index) {
     desk_text(&form->canvas, &desk_font_16, rect.x + 9, rect.y + 7, value, theme->text);
 }
 
+static void draw_backdrop(struct desk_canvas *canvas, struct desk_rect panel) {
+    struct desk_rect screen = {0, 0, canvas->width, canvas->height};
+    desk_clip(canvas, screen);
+    desk_theme_gradient(canvas, screen, 0x325478, 0x89a7be);
+    desk_theme_panel(canvas, panel, &desk_theme_quiet, 0, 0);
+}
+
+static void draw_pointer(struct desk_canvas *canvas,int x,int y) {
+    desk_fill(canvas, (struct desk_rect){x - 1, y - 5, 3, 11}, 0x18212d);
+    desk_fill(canvas, (struct desk_rect){x - 5, y - 1, 11, 3}, 0x18212d);
+    desk_fill(canvas, (struct desk_rect){x, y - 4, 1, 9}, 0xffffff);
+    desk_fill(canvas, (struct desk_rect){x - 4, y, 9, 1}, 0xffffff);
+}
+
 static void draw_form(struct auth_form *form) {
     struct desk_canvas *canvas = &form->canvas;
     struct desk_rect panel = form->panel;
     const struct desk_theme *theme = &desk_theme_quiet;
-    struct desk_rect screen = {0, 0, canvas->width, canvas->height};
-    desk_clip(canvas, screen);
-    desk_theme_gradient(canvas, screen, 0x325478, 0x89a7be);
-    desk_theme_panel(canvas, panel, theme, 0, 0);
+    draw_backdrop(canvas,panel);
     desk_text(canvas, &desk_font_20, panel.x + 24, panel.y + 20,
-              form->enroll ? "Add a local account" : "Sign in to SrvrOS", theme->text);
+              titles[form->kind], theme->text);
+    if(form->target)
+        desk_label_ellipsis(canvas,(struct desk_rect){panel.x+24,panel.y+46,panel.w-48,22},
+            &desk_font_16,form->target,theme->text);
     for (unsigned i = 0; i < form->count; i++) draw_field(form, i);
-    desk_button_draw(canvas, &form->button, form->enroll ? "Add Account" : "Sign In", theme);
+    desk_button_draw(canvas, &form->button, submit_labels[form->kind], theme);
     if (form->status)
         desk_label_ellipsis(canvas, (struct desk_rect){panel.x + 24, panel.y + panel.h - 35, panel.w - 48, 24},
                             &desk_font_16, form->status, theme->text);
-    desk_fill(canvas, (struct desk_rect){form->x - 1, form->y - 5, 3, 11}, 0x18212d);
-    desk_fill(canvas, (struct desk_rect){form->x - 5, form->y - 1, 11, 3}, 0x18212d);
-    desk_fill(canvas, (struct desk_rect){form->x, form->y - 4, 1, 9}, 0xffffff);
-    desk_fill(canvas, (struct desk_rect){form->x - 4, form->y, 9, 1}, 0xffffff);
+    draw_pointer(canvas,form->x,form->y);
 }
 
 static void set_focus(struct auth_form *form, unsigned focus) {
@@ -101,7 +131,7 @@ static enum form_action form_key(struct auth_form *form, const struct srv_key_ev
         unsigned step = key->modifiers & SRV_KEY_SHIFT ? form->count : 1;
         set_focus(form, (form->focus + step) % (form->count + 1));
     } else if (key->usage == SRV_KEY_ESCAPE) {
-        if (form->enroll) return FORM_CANCEL;
+        if (form->kind!=FORM_LOGIN) return FORM_CANCEL;
         clear_secrets(form);
         set_focus(form, 0);
     } else if (key->usage == SRV_KEY_ENTER && !(key->flags & SRV_KEY_REPEAT)) {
@@ -137,24 +167,28 @@ static bool form_mouse(struct auth_form *form, const struct mouse_event *event) 
 }
 
 static void layout_form(struct auth_form *form) {
-    bool enroll = form->enroll;
-    int width = enroll ? 496 : 400, height = enroll ? 422 : 296;
+    bool enroll = form->kind==FORM_ADD;
+    bool confirm=form->kind==FORM_DISABLE || form->kind==FORM_ENABLE;
+    int width = enroll ? 496 : form->kind==FORM_LOGIN ? 400 : 440;
+    int height = enroll ? 422 : confirm ? 176 : 296;
     struct desk_rect panel = {(form->canvas.width - width) / 2, (form->canvas.height - height) / 2, width, height};
     form->panel = panel;
-    form->count = enroll ? 5 : 2;
-    form->secret_start = enroll ? 3 : 1;
+    form->count = enroll ? 5 : confirm ? 0 : 2;
+    form->secret_start = enroll ? 3 : login_form(form) ? 1 : 0;
     const char *const enrollment[] = {"Username", "User ID (UID)", "Group ID (GID)", "Password", "Confirm password"};
     for (unsigned i = 0; i < form->count; i++) {
         bool secret = i >= form->secret_start;
         form->fields[i] = (struct auth_field){
             .rect = {panel.x + 24, panel.y + (enroll ? 74 + 56 * (int)i : 84 + 72 * (int)i), width - 48, 32},
-            .label = enroll ? enrollment[i] : enrollment[secret ? 3 : 0],
+            .label = enroll ? enrollment[i] : form->kind==FORM_RESET ? enrollment[3+i] : enrollment[secret ? 3 : 0],
             .limit = secret ? LOCAL_AUTH_PASSWORD_MAX : i ? 10 : LOCAL_AUTH_NAME_MAX,
             .secret = secret
         };
     }
-    form->submit = (struct desk_rect){panel.x + 24, panel.y + (enroll ? 349 : 208), 128, 34};
+    int button_width=form->kind==FORM_LOGIN || enroll ? 128 : 158;
+    form->submit = (struct desk_rect){panel.x + 24, panel.y + (enroll ? 349 : confirm ? 88 : 208), button_width, 34};
     desk_button_configure(&form->button, form->submit, 1);
+    set_focus(form,0);
 }
 
 static bool submit_enrollment(struct auth_form *form) {
@@ -181,22 +215,64 @@ static bool submit_enrollment(struct auth_form *form) {
     return false;
 }
 
-/* Process teardown releases display ownership and input after the form exits. */
-static enum form_action run_form(struct auth_form *form, struct local_session_identity *identity) {
+static bool submit_change(struct auth_form *form) {
+    if(form->kind==FORM_ADD)return submit_enrollment(form);
+    if(form->kind==FORM_RESET && (form->fields[0].length<LOCAL_AUTH_PASSWORD_MIN ||
+        form->fields[0].length>LOCAL_AUTH_PASSWORD_MAX || strcmp(form->fields[0].value,form->fields[1].value))) {
+        form->status="Use 15–128 characters and enter the same password twice.";
+        set_focus(form,0);
+        return false;
+    }
+    mode_t previous=umask(0);
+    int result=form->kind==FORM_RESET ? local_account_reset_password(form->target,form->fields[0].value) :
+        form->kind==FORM_DISABLE ? local_account_disable(form->target) : local_account_enable(form->target);
+    umask(previous);
+    if(result==0)return true;
+    form->status="Could not save the account change.";
+    return false;
+}
+
+static bool display_open(struct login_display *display) {
     struct gfx_info info = {0};
     if (gfx_info(&info) || info.width < 640 || info.height < 480 ||
-        info.width > 3840 || info.height > 2160) return FORM_WAIT;
-    uint32_t *pixels = desk_pixels_alloc(info.width, info.height);
-    bool fenced = info.flags & GFX_FLAG_FENCED_PRESENT;
-    if (!pixels || desk_canvas_init_scaled(&form->canvas, pixels, info.width, info.height, info.width, 1) ||
+        info.width > 3840 || info.height > 2160) return false;
+    display->pixels=desk_pixels_alloc(info.width,info.height);
+    display->fenced=(info.flags&GFX_FLAG_FENCED_PRESENT)!=0;
+    if(!display->pixels)return false;
+    if (desk_canvas_init_scaled(&display->canvas,display->pixels,info.width,info.height,info.width,1) ||
         gui_register_server() || gfx_console_mute(1) || gui_keyboard_mode(1) ||
-        (fenced && gfx_present_begin())) return FORM_WAIT;
-    form->x = info.width / 2;
-    form->y = info.height / 2;
+        (display->fenced && gfx_present_begin())) {
+        desk_pixels_free(display->pixels,info.width,info.height);
+        return false;
+    }
+    return true;
+}
+
+/* Process teardown releases display ownership and input. */
+static void display_close(struct login_display *display) {
+    if(display->fenced) (void)gfx_present_end();
+    desk_pixels_free(display->pixels,display->canvas.width,display->canvas.height);
+}
+
+static bool display_present(const struct login_display *display) {
+    int width=display->canvas.width,height=display->canvas.height;
+    return !blitrect(0,0,width,height,display->pixels,width) && (!display->fenced || !gfx_present());
+}
+
+static bool administrator_expired(const struct login_display *display) {
+    return display->administrator_deadline && (uint64_t)srv_monotonic_us()>=display->administrator_deadline;
+}
+
+static enum form_action run_form(struct login_display *display,struct auth_form *form,
+    struct local_session_identity *identity) {
+    form->canvas=display->canvas;
+    form->x = form->canvas.width / 2;
+    form->y = form->canvas.height / 2;
     layout_form(form);
     bool dirty = true, announced = false;
     enum form_action result = FORM_WAIT;
     for (;;) {
+        if(administrator_expired(display))break;
         if (form->retry_at && srv_monotonic_us() >= form->retry_at) {
             form->retry_at = 0;
             desk_button_configure(&form->button, form->submit, 1);
@@ -219,29 +295,34 @@ static enum form_action run_form(struct auth_form *form, struct local_session_id
         }
         if (action == FORM_SUBMIT && !form->retry_at) {
             const struct auth_field *password = &form->fields[form->secret_start];
-            bool accepted = form->enroll ? submit_enrollment(form) :
-                local_account_authenticate(form->fields[0].value, password->value, password->length, identity);
+            bool accepted = login_form(form) ?
+                local_account_authenticate(form->fields[0].value,password->value,password->length,identity) : submit_change(form);
+            if(accepted && form->kind==FORM_ADMIN && !identity->administrator) {
+                local_auth_wipe(identity,sizeof(*identity));
+                accepted=false;
+            }
             clear_secrets(form);
             if (accepted) {
                 result = FORM_SUBMIT;
                 break;
             }
-            if (!form->enroll) {
+            if (login_form(form)) {
                 if (form->failures < 3) form->failures++;
                 form->retry_at = srv_monotonic_us() + (1000000L << (form->failures - 1));
-                form->status = "Sign-in failed.";
+                form->status = form->kind==FORM_ADMIN ? "Administrator authentication failed." : "Sign-in failed.";
                 desk_button_configure(&form->button, form->submit, 0);
                 set_focus(form, form->secret_start);
-                desk_log("desktop-auth: rejected\n");
+                desk_log(form->kind==FORM_ADMIN?"desktop-users: administrator rejected\n":"desktop-auth: rejected\n");
             }
         }
         if (dirty) {
             draw_form(form);
-            if (blitrect(0, 0, info.width, info.height, pixels, info.width) ||
-                (fenced && gfx_present())) break;
+            if (!display_present(display)) break;
             dirty = false;
             if (!announced) {
-                desk_log(form->enroll ? "desktop-enroll: prompt\n" : "desktop-auth: prompt\n");
+                if(form->kind==FORM_LOGIN) desk_log("desktop-auth: prompt\n");
+                else if(form->kind==FORM_ADD) desk_log("desktop-enroll: prompt\n");
+                else desk_log("desktop-users: form=%u\n",(unsigned)form->kind);
                 announced = true;
             }
         }
@@ -252,15 +333,147 @@ static enum form_action run_form(struct auth_form *form, struct local_session_id
 }
 
 bool local_desktop_prompt(const char *status, struct local_session_identity *identity) {
+    struct login_display display={0};
+    if(!display_open(&display))return false;
     struct auth_form form = {.status = status};
-    return run_form(&form, identity) == FORM_SUBMIT;
+    bool authenticated=run_form(&display,&form,identity)==FORM_SUBMIT;
+    display_close(&display);
+    return authenticated;
 }
 
 int local_desktop_enroll(void) {
     if (geteuid() != 0) return 1;
-    struct auth_form form = {.enroll = true, .status = "Use a unique name, UID and GID. Esc returns to recovery."};
-    enum form_action result = run_form(&form, NULL);
+    struct login_display display={0};
+    if(!display_open(&display))return 1;
+    struct auth_form form = {.kind = FORM_ADD, .status = "Use a unique name, UID and GID. Esc returns to recovery."};
+    enum form_action result = run_form(&display,&form,NULL);
+    display_close(&display);
     if (result == FORM_SUBMIT) desk_log("desktop-enroll: account added\n");
     if (result == FORM_CANCEL) desk_log("desktop-enroll: canceled\n");
     return result == FORM_WAIT;
+}
+
+enum users_action { USERS_LIST=1, USERS_ADD, USERS_RESET, USERS_DISABLE, USERS_ENABLE, USERS_DONE };
+
+struct users_page {
+    struct local_account_summary accounts[LOCAL_AUTH_ACCOUNT_LIMIT];
+    struct desk_list_item items[LOCAL_AUTH_ACCOUNT_LIMIT];
+    struct desk_ui ui;
+    struct desk_list list;
+    struct desk_button buttons[5];
+    struct desk_rect panel;
+    uint32_t administrator;
+};
+
+static void users_buttons(struct users_page *page) {
+    int selected=page->list.selected;
+    const struct local_account_summary *account=selected>=0 ? &page->accounts[selected] : NULL;
+    bool enabled[]={true,account!=NULL,account && account->enabled && account->uid!=page->administrator,
+        account && !account->enabled,true};
+    const int widths[]={113,137,79,104,66};
+    int x=page->panel.x+24;
+    for(unsigned i=0;i<5;i++) {
+        desk_button_configure(&page->buttons[i],(struct desk_rect){x,page->panel.y+322,widths[i],34},enabled[i]);
+        x+=widths[i]+8;
+    }
+    desk_ui_layout_changed(&page->ui);
+}
+
+static bool users_page_init(struct users_page *page,const struct login_display *display) {
+    int count=local_account_list(page->accounts,LOCAL_AUTH_ACCOUNT_LIMIT);
+    if(count<0)return false;
+    page->panel=(struct desk_rect){(display->canvas.width-600)/2,(display->canvas.height-406)/2,600,406};
+    for(int i=0;i<count;i++) {
+        const struct local_account_summary *account=&page->accounts[i];
+        const char *detail=account->administrator ?
+            (account->enabled?"Administrator":"Administrator · Disabled") : (account->enabled?"Standard":"Disabled");
+        page->items[i]=(struct desk_list_item){.label=account->name,.detail=detail,.id=account->uid};
+    }
+    desk_ui_init(&page->ui);
+    desk_list_init(&page->list);
+    desk_list_set_items(&page->list,page->items,count);
+    desk_list_configure(&page->list,(struct desk_rect){page->panel.x+24,page->panel.y+62,552,244},count>0);
+    if(count)desk_list_select(&page->list,0);
+    desk_ui_add(&page->ui,USERS_LIST,DESK_CONTROL_LIST,&page->list,NULL);
+    const char *labels[]={"Add Account","Reset Password","Disable","Re-enable","Done"};
+    for(unsigned i=0;i<5;i++)
+        desk_ui_add(&page->ui,USERS_ADD+i,DESK_CONTROL_BUTTON,&page->buttons[i],labels[i]);
+    users_buttons(page);
+    desk_ui_focus(&page->ui,count ? USERS_LIST : USERS_DONE);
+    return true;
+}
+
+static enum users_action run_users_page(struct login_display *display,struct users_page *page,const char *status) {
+    if(!users_page_init(page,display))return USERS_DONE;
+    int x=display->canvas.width/2,y=display->canvas.height/2,buttons=0;
+    bool dirty=true,announced=false;
+    for(;;) {
+        if(administrator_expired(display))return USERS_DONE;
+        struct desk_action action={0};
+        struct srv_key_event key;
+        struct mouse_event mouse;
+        int selected=page->list.selected;
+        for(unsigned n=0;n<16 && !(action.flags&DESK_WIDGET_ACTIVATED) && gui_keyboard_read(&key)>0;n++) {
+            if((key.flags&SRV_KEY_DOWN_EVENT) && key.usage==SRV_KEY_ESCAPE)return USERS_DONE;
+            action=desk_ui_key(&page->ui,&key);
+            dirty=true;
+        }
+        for(unsigned n=0;n<32 && !(action.flags&DESK_WIDGET_ACTIVATED) && mouse_scan(&mouse)>0;n++) {
+            x=(int)mouse_position_axis(x,mouse.dx,mouse.flags,display->canvas.width);
+            y=(int)mouse_position_axis(y,mouse.dy,mouse.flags,display->canvas.height);
+            bool cancel=(mouse.flags&MOUSE_CANCEL)!=0,down=(mouse.buttons&MOUSE_LEFT)!=0;
+            action=desk_ui_pointer(&page->ui,(struct desk_widget_event){.type=cancel?DESK_WIDGET_CANCEL:DESK_WIDGET_POINTER,
+                .x=x,.y=y,.down=down,.pressed=down && !buttons},(uint64_t)srv_monotonic_us());
+            buttons=!cancel && down;
+            if(!buttons && mouse.wheel_y)desk_ui_scroll(&page->ui,x,y,0,mouse.wheel_y);
+            dirty=true;
+        }
+        if(selected!=page->list.selected)users_buttons(page);
+        if((action.flags&DESK_WIDGET_ACTIVATED) && action.id>=USERS_ADD && action.id<=USERS_DONE &&
+            page->buttons[action.id-USERS_ADD].enabled)return (enum users_action)action.id;
+        if(dirty) {
+            struct desk_canvas *canvas=&display->canvas;
+            const struct desk_theme *theme=&desk_theme_quiet;
+            draw_backdrop(canvas,page->panel);
+            desk_text(canvas,&desk_font_20,page->panel.x+24,page->panel.y+22,"Local accounts",theme->text);
+            desk_ui_draw(canvas,&page->ui,theme);
+            if(status)desk_label_ellipsis(canvas,(struct desk_rect){page->panel.x+24,page->panel.y+367,552,24},
+                &desk_font_16,status,theme->text);
+            draw_pointer(canvas,x,y);
+            if(!display_present(display))return USERS_DONE;
+            if(!announced)desk_log("desktop-users: account list\n");
+            dirty=false;announced=true;
+        }
+        if(gui_server_wait(10)<0)return USERS_DONE;
+    }
+}
+
+int local_desktop_manage_users(void) {
+    if(geteuid()!=0)return 1;
+    struct login_display display={0};
+    if(!display_open(&display))return 1;
+    struct auth_form authentication={.kind=FORM_ADMIN,.status="Authenticate to manage accounts. Esc returns to sign-in."};
+    struct local_session_identity identity;
+    if(run_form(&display,&authentication,&identity)==FORM_SUBMIT) {
+        display.administrator_deadline=(uint64_t)srv_monotonic_us()+300000000;
+        const char *status=NULL;
+        for(;;) {
+            struct users_page page={.administrator=identity.uid};
+            enum users_action action=run_users_page(&display,&page,status);
+            if(action==USERS_DONE)break;
+            static const enum form_kind actions[]={FORM_ADD,FORM_RESET,FORM_DISABLE,FORM_ENABLE};
+            struct auth_form form={.kind=actions[action-USERS_ADD],.status="Esc returns to the account list."};
+            if(action!=USERS_ADD) {
+                if(page.list.selected<0)continue;
+                form.target=page.accounts[page.list.selected].name;
+            }
+            enum form_action result=run_form(&display,&form,NULL);
+            status=result==FORM_SUBMIT?"Account change saved.":NULL;
+            if(result==FORM_SUBMIT)desk_log("desktop-users: account change saved form=%u\n",(unsigned)form.kind);
+            if(result==FORM_WAIT)break;
+        }
+    }
+    local_auth_wipe(&identity,sizeof(identity));
+    display_close(&display);
+    return 0;
 }

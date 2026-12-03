@@ -6,6 +6,7 @@
 #include <stdint.h>
 
 #include <srvros/fpu.h>
+#include <srvros/process_credentials.h>
 #include <srvros/syscall_numbers.h>
 #include <srvros/vfs.h>
 
@@ -56,8 +57,11 @@ struct process_spawn_file_action {
 struct process;
 struct process_credentials { uint64_t uid, gid; };
 struct process_credentials process_get_credentials(const struct process *process);
+const struct srv_process_local_name *process_get_local_name(const struct process *process);
 int64_t process_drop_credentials(uint64_t uid, uint64_t gid);
 int64_t process_drop_credentials_terminal(uint64_t uid, uint64_t gid);
+int64_t process_drop_credentials_local(uint64_t uid, uint64_t gid, bool terminal,
+    const struct srv_process_local_name *name);
 struct isr_frame;
 int64_t process_fork(const struct isr_frame *frame);
 struct scheduler_wait_queue;

@@ -1180,6 +1180,19 @@ static int64_t syscall_process_credentials(uint64_t operation,uint64_t first,uin
         struct srv_process_credentials out={.uid=credentials.uid,.gid=credentials.gid};
         return copy_to_user((void *)(uintptr_t)first,&out,sizeof(out))?0:SRV_ERR_FAULT;
     }
+    if(operation==SRV_PROCESS_CREDENTIALS_LOCAL_NAME) {
+        const struct srv_process_local_name *name=process_get_local_name(process_current());
+        if(!name)return SRV_ERR_NOENT;
+        return copy_to_user((void *)(uintptr_t)first,name,sizeof(*name))?0:SRV_ERR_FAULT;
+    }
+    if(operation==SRV_PROCESS_CREDENTIALS_DROP_LOCAL || operation==SRV_PROCESS_CREDENTIALS_DROP_TERMINAL_LOCAL) {
+        if(credentials.uid)return SRV_ERR_PERM;
+        if(first>=UINT32_MAX || second>=UINT32_MAX)return SRV_ERR_INVAL;
+        struct srv_process_local_name name={0};
+        int64_t error=copy_exec_string((const char *)(uintptr_t)third,name.name,sizeof(name.name),SRV_ERR_NAMETOOLONG);
+        if(error)return error;
+        return process_drop_credentials_local(first,second,operation==SRV_PROCESS_CREDENTIALS_DROP_TERMINAL_LOCAL,&name);
+    }
     if(operation==SRV_PROCESS_CREDENTIALS_DROP || operation==SRV_PROCESS_CREDENTIALS_DROP_TERMINAL) {
         if(first>=UINT32_MAX || second>=UINT32_MAX)return SRV_ERR_INVAL;
         return operation==SRV_PROCESS_CREDENTIALS_DROP ? process_drop_credentials(first,second) :
