@@ -106,6 +106,22 @@ and Pipe A in place.
 The inspected main tip `f1cdf2ee5` adds desktop changes under PR 598.
 This checkpoint stays on the device branch's validated boot baseline.
 
+Release `a3ad8dad6ed5d75d` at source `17370c1d1` matched session
+`session-000661b029766695-00`. Both EFI table snapshots read the
+incumbent root and stopped before reading its first context page,
+`0x7877f000`, outside the recorded reserved window. Ubuntu's boot map
+classifies that address as System RAM. The audit did not reach any
+requester contexts. Passthrough, device-TLB access and translated
+writes to graphics resources remain unknown. The EFI register samples
+matched, the root and IRTA stayed at `0x8afa8000` and `0x8afa7007`,
+and the kernel matched the full prepared-table digest
+`a9918b1565b778be`. Pipe A kept digest `012970c1aee06011` with zero
+SrvrOS PCI, VT-d and GGTT stores. The release-bound EFI nonce, three
+USB hashes, offline exFAT and unmount verified. The one-shot was
+consumed and Ubuntu returned automatically at 1%. The audit closed
+as incomplete. The next read-only change records the refused
+address's same-boot EFI memory descriptor without reading the page.
+
 The EFI peer-root preparation checkpoint starts at `670bfa996` on main
 `9e5071e63`. Air6,1 PR 567 and Pro11,2 PR 590 remain separate. Scope is
 the Air EFI preflight, the shared VT-d table encoder and its Q35 loader
