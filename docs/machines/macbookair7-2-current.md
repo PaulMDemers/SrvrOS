@@ -148,6 +148,34 @@ The descriptor checkpoint is verified and the table audit closed as
 incomplete. Native requester exclusion and GPU completion under the
 same hold remain prerequisites for GGTT writes.
 
+The same-hold qualification review starts at `b97cc0429` on the
+device branch. Main `7941dccd4` adds desktop sign-in. Air6,1 PR 567
+and Pro11,2 PR 590 remain separate. This review covers the Air's
+native admission and its fenced drain verifier.
+
+Reverified all ten saved log hashes from the ordered requester,
+graphics I/O decode and EFI descriptor trials. The ordered trial
+kept Pipe A pinned and returned with `held=0` and no fresh engine
+or L3 acknowledgements. The I/O-decode trial excluded traffic on
+its covered paths and preserved frame progress. The descriptor trial
+identified the EFI memory type of the first context page before the
+firmware audit stopped. These observations came from separate boots.
+The fenced verifier's only callers are test fixtures. The Air still
+needs live firmware, display-proxy and peer exclusion, a posted-write
+completion witness at the peer destination, five fresh engine replies
+and a subsequent fresh L3 acknowledgement before returning that same
+hold. The active firmware VT-d root also cannot be replaced with a
+restrictive root in place. Intel requires identical remapping results
+when changing the root pointer with translation enabled.
+[Intel VT-d specification, §§6.5.4 and 6.6](https://kib.kiev.ua/x86docs/Intel/VT-d/D51397-011.pdf#page=122)
+
+All 528 host and 307 Q35 scanout cases passed, including refusals for
+pending peer writes, replaced holds and an L3 pulse before peer
+retirement. These are verifier tests with modeled device controls.
+No native payload qualifies for the combined test. Ubuntu remains at
+1%, with no one-shot armed. The latest verified USB session remains
+`session-000661b117ce673d-00`.
+
 The EFI peer-root preparation checkpoint starts at `670bfa996` on main
 `9e5071e63`. Air6,1 PR 567 and Pro11,2 PR 590 remain separate. Scope is
 the Air EFI preflight, the shared VT-d table encoder and its Q35 loader
