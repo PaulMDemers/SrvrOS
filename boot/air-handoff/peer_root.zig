@@ -276,6 +276,7 @@ pub const AuditSample = struct {
 const boot_table_regions = [_]struct { begin: u64, end: u64 }{
     .{ .begin = 0x78704000, .end = 0x78883000 },
     .{ .begin = 0x763ef000, .end = 0x78559000 },
+    .{ .begin = 0x763c3000, .end = 0x763d9000 },
 };
 
 const FirmwarePages = struct {
@@ -346,28 +347,24 @@ pub fn auditIncumbent(bs: *Services, previous: PeerState) AuditSample {
 test "admit only the observed Air table descriptors and exclude the interrupt table" {
     const context = boot_table_regions[0];
     const translation = boot_table_regions[1];
-    var descriptors = [_]Descriptor{
-        .{
+    const additional = boot_table_regions[2];
+    var descriptors: [boot_table_regions.len + 1]Descriptor = undefined;
+    for (boot_table_regions, descriptors[0..boot_table_regions.len]) |window, *descriptor| {
+        descriptor.* = .{
             .type = .boot_services_data,
-            .physical_start = context.begin,
+            .physical_start = window.begin,
             .virtual_start = 0,
-            .number_of_pages = (context.end - context.begin) / page_bytes,
+            .number_of_pages = (window.end - window.begin) / page_bytes,
             .attribute = @bitCast(@as(u64, 0xf)),
-        },
-        .{
-            .type = .boot_services_data,
-            .physical_start = translation.begin,
-            .virtual_start = 0,
-            .number_of_pages = (translation.end - translation.begin) / page_bytes,
-            .attribute = @bitCast(@as(u64, 0xf)),
-        },
-        .{
-            .type = .reserved_memory_type,
-            .physical_start = audit.region_begin,
-            .virtual_start = 0,
-            .number_of_pages = 1,
-            .attribute = @bitCast(@as(u64, 1 << 13)),
-        },
+        };
+    }
+    const interrupt = &descriptors[boot_table_regions.len];
+    interrupt.* = .{
+        .type = .reserved_memory_type,
+        .physical_start = audit.region_begin,
+        .virtual_start = 0,
+        .number_of_pages = 1,
+        .attribute = @bitCast(@as(u64, 1 << 13)),
     };
     var pages: FirmwarePages = .{ .map = .{
         .info = .{ .key = @enumFromInt(0), .descriptor_size = @sizeOf(Descriptor), .descriptor_version = 1, .len = descriptors.len },
@@ -381,6 +378,15 @@ test "admit only the observed Air table descriptors and exclude the interrupt ta
     try std.testing.expectEqual(@as(u64, 0xf), ram.attributes);
     try std.testing.expect(pages.page(0x7877f000) != null);
     try std.testing.expect(pages.page(0x773a6000) != null);
+    try std.testing.expect(pages.page(0x763d1000) != null);
+    try std.testing.expect(pages.page(additional.begin - page_bytes) == null);
+    try std.testing.expect(pages.page(additional.end) == null);
+    descriptors[2].type = .conventional_memory;
+    try std.testing.expect(pages.page(0x763d1000) == null);
+    descriptors[2].type = .boot_services_data;
+    descriptors[2].attribute = @bitCast(@as(u64, 0xf | (1 << 13)));
+    try std.testing.expect(pages.page(0x763d1000) == null);
+    descriptors[2].attribute = @bitCast(@as(u64, 0xf));
     descriptors[1].number_of_pages -= 1;
     try std.testing.expect(pages.page(0x773a6000) == null);
     descriptors[1].number_of_pages += 1;
@@ -394,7 +400,7 @@ test "admit only the observed Air table descriptors and exclude the interrupt ta
     descriptors[0].attribute = @bitCast(@as(u64, 0xf));
     try std.testing.expect(pages.page(audit.region_begin) == null);
     try std.testing.expectEqual(descriptor_missing, pages.descriptor(context.end).kind);
-    descriptors[2].physical_start = 0x7877f000;
+    interrupt.physical_start = 0x7877f000;
     try std.testing.expectEqual(descriptor_ambiguous, pages.descriptor(0x7877f000).kind);
 }
 

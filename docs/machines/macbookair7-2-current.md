@@ -361,6 +361,15 @@ automatically at 1%. The run closed with the partial audit preserved.
 The native requester hold, prior peer-write retirement and fresh engine
 and L3 completion under that hold remain open.
 
+The next Air-only preflight adds the observed `[0x763c3000, 0x763d9000)`
+descriptor containing `0x763d1000`. The firmware reader still requires
+Boot Services Data with attributes `0xf` and the matched incumbent root
+and IRTA. The host fixture covers the original context and translation
+regions, the newly observed page, and refusal on descriptor type,
+protection or boundary drift. The walker retains the 128-page cap.
+The device branch retains baseline `885d97537`. Reviewed main tip
+`d2a9f5cd6` adds desktop lock-screen behavior, outside this EFI scope.
+
 The EFI peer-root preparation checkpoint starts at `670bfa996` on main
 `9e5071e63`. Air6,1 PR 567 and Pro11,2 PR 590 remain separate. Scope is
 the Air EFI preflight, the shared VT-d table encoder and its Q35 loader
