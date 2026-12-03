@@ -229,8 +229,9 @@ list returns to normal sign-in. The administration screen also closes after five
 minutes. Account administration keeps home directories in place, including
 those of disabled accounts. Disabling a user also ends their parked desktop.
 
-The [Profiles app](portable-profiles.md#import-into-a-signed-in-desktop-account)
-can import selected documents and settings into the account.
+The Profiles app can [export saved settings and selected documents](portable-profiles.md#export-from-a-signed-in-account)
+and [import a portable bundle](portable-profiles.md#import-into-a-signed-in-desktop-account)
+into the account.
 
 To verify the installed workflow on a disposable QEMU disk, record a matched
 build, build the display scope probe, and run the smoke test with your OVMF

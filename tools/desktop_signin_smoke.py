@@ -2,6 +2,7 @@
 """Exercise graphical local accounts on one generated installed QEMU disk."""
 import argparse
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -17,6 +18,7 @@ from installed_disk_smoke import data_image, partitions, verified_build
 from local_signin_smoke import (PASSWORDS, ROOT, SECRETS, VM, WRONG, copy_esp, prepare_stage,
                                 save_json)
 from pack_runtime_elf import runtime_elf
+from profile_stream import open_bundle
 from uefi_usb_smoke import default_ovmf_path
 
 TERMINAL_PROBE = b'''id -u > term-uid.txt
@@ -30,6 +32,7 @@ echo $! > term-job.txt
 '''
 NEW_BETA_PASSWORD = b'fixture-managed-beta-pass-61'
 NEW_ACCOUNT_PASSWORD = b'fixture-managed-gamma-pass-62'
+EXPORT_DOCUMENT = b'selected account backup\n'
 
 
 def type_text(vm, text):
@@ -165,30 +168,70 @@ def shrink_window(vm, frame, target_width, target_height):
                 return x, y, width, height, pid
 
 
-def import_selection(vm):
+def choose_profile_file(vm, frame, button, operation, directory, name, *, save=False):
+    click_client(vm, frame, *button)
+    marker = b'profile-ui: state=picker operation=' + operation.encode()
+    vm.wait(marker + b' result=ready')
+    shortcut(vm, 'ctrl-l')
+    type_text(vm, directory)
+    shortcut(vm, 'ret')
+    vm.wait(marker + b' result=ready')
+    shortcut(vm, 'ctrl-a' if save else 'tab')
+    type_text(vm, name)
+    shortcut(vm, 'ret')
+    vm.wait(marker + b' result=selected')
+
+
+def import_selection(vm, directory='/fat/desktop-signin-test', name='profile.srvrprofile', *, subset=True):
     frame = open_profiles(vm)
     width, height = frame[2:4]
-    click_client(vm, frame, 60, 64)
-    vm.wait(b'profile-ui: state=picker operation=import result=ready')
-    shortcut(vm, 'ctrl-l')
-    type_text(vm, '/fat/desktop-signin-test')
-    shortcut(vm, 'ret')
-    vm.wait(b'profile-ui: state=picker operation=import result=ready')
-    shortcut(vm, 'tab')
-    type_text(vm, 'profile.srvrprofile')
-    shortcut(vm, 'ret')
-    vm.wait(b'profile-ui: state=picker operation=import result=selected')
+    choose_profile_file(vm, frame, (60, 64), 'import', directory, name)
     click_client(vm, frame, width - 60, height - 54)
     vm.wait(b'profile-ui: state=selecting operation=import result=ready', 25)
-    click_client(vm, frame, 70, 107)
-    shortcut(vm, 'down')
-    click_client(vm, frame, 70, 70)
+    if subset:
+        click_client(vm, frame, 70, 107)
+        shortcut(vm, 'down')
+        click_client(vm, frame, 70, 70)
     click_client(vm, frame, width - 60, height - 54)
     vm.wait(b'profile-ui: state=reviewing operation=import result=ready')
     click_client(vm, frame, width - 60, height - 54)
     vm.wait(b'profile-ui: state=complete operation=import result=success')
     shortcut(vm, 'ctrl-w')
     vm.wait(b'profile-ui: exited pid=')
+
+
+def export_account_profile(vm, *, round_trip):
+    home = '/fat/home/local-alpha'
+    enter_account(vm, 'alpha', 1001)
+    open_terminal(vm)
+    type_text(vm, 'sh /fat/desktop-signin-test/export-check.sh')
+    shortcut(vm, 'ret')
+    vm.wait(b'/fat/bin/true entry=', 30)
+    type_text(vm, 'exit')
+    shortcut(vm, 'ret')
+    vm.wait(b'deskterm: shell exited status=0')
+    shortcut(vm, 'ctrl-shift-w')
+    vm.wait(b'deskterm: exited failure=0')
+
+    frame = open_profiles(vm)
+    click_client(vm, frame, frame[2] // 2, 25)
+    choose_profile_file(vm, frame, (45, 105), 'export', home + '/Documents', 'selected.txt')
+    choose_profile_file(vm, frame, (60, 64), 'export', home, 'Backup.srvrprofile', save=True)
+    # Switching to Import and back must preserve the export selection.
+    click_client(vm, frame, frame[2] // 6, 25)
+    click_client(vm, frame, frame[2] // 2, 25)
+    frame = shrink_window(vm, frame, 490, 326)
+    width, height = frame[2:4]
+    click_client(vm, frame, width - 60, height - 54)
+    vm.wait(b'profile-ui: state=reviewing operation=export result=ready', 40)
+    vm.qmp.call('screendump', {'filename': str(vm.out / 'account-export-review.ppm')})
+    click_client(vm, frame, width - 60, height - 54)
+    vm.wait(b'profile-ui: state=complete operation=export result=success', 40)
+    shortcut(vm, 'ctrl-w')
+    vm.wait(b'profile-ui: exited pid=')
+    if round_trip:
+        import_selection(vm, home, 'Backup.srvrprofile', subset=False)
+    sign_out(vm)
 
 
 def interrupted_selection(vm, payload):
@@ -440,6 +483,7 @@ def main():
     parser.add_argument('--ovmf-vars', required=True)
     parser.add_argument('--boot-wait', type=int, default=120)
     parser.add_argument('--profiles', action='store_true', help='exercise selected profile import and recovery')
+    parser.add_argument('--profile-export', action='store_true', help='exercise the signed-in profile backup workflow')
     parser.add_argument('--users', action='store_true', help='exercise the Settings local account management workflow')
     parser.add_argument('--switch-user', action='store_true', help='exercise two live desktop sessions and draft restoration')
     parser.add_argument('--lock-screen', action='store_true', help='exercise manual and five-minute idle locking')
@@ -460,7 +504,7 @@ def main():
 
     save_json(out / 'receipt.json', receipt)
     fs = ExfatFixture((ROOT / 'build/srvros.exfat').read_bytes())
-    for name in ('local-enroll', 'local-signin', 'deskd'):
+    for name in ('local-enroll', 'local-signin', 'deskd', 'deskprofiles', 'profile'):
         if fs.read('bin/' + name) != runtime_elf((ROOT / f'build/userspace/{name}.elf').read_bytes()):
             raise RuntimeError(f'installed {name} differs from the build')
     probe = runtime_elf((ROOT / 'build/userspace/test_desktop_scope.elf').read_bytes())
@@ -473,6 +517,13 @@ def main():
     if args.profiles:
         payload, documents = profile_fixture()
         fixtures['profile.srvrprofile'] = payload
+    if args.profile_export:
+        fixtures['export-check.sh'] = (b'mkdir Documents\necho selected account backup > Documents/selected.txt\n'
+            b'echo excluded document > Documents/skipped.txt\n'
+            b'HOME=/fat/home/local-alpha /fat/bin/profile preview-account-export\n'
+            b'echo $? > own-export-status.txt\n'
+            b'HOME=/fat/home/local-beta /fat/bin/profile preview-account-export\n'
+            b'echo $? > foreign-export-status.txt\n/fat/bin/true\n')
     if args.switch_user:
         fixtures['switch-check.sh'] = b'sleep 30\necho still-running > switch-job.txt\n/fat/bin/true\n'
     fs.add_directory_files('desktop-signin-test', fixtures)
@@ -573,6 +624,37 @@ def main():
         passed('graphical selection and resumable import preserve per-account files and settings')
     del fs
     passed('two private homes and independent settings persisted across reboot')
+    if args.profile_export:
+        with VM(target, out, 'profile-export', args, 'desktop') as vm:
+            export_account_profile(vm, round_trip=not args.profiles)
+            vm.finish()
+        fs = ExfatFixture(data_image(target, *data))
+        home = 'home/local-alpha'
+        artifact = out / 'account-export.srvrprofile'
+        artifact.write_bytes(fs.read(home + '/Backup.srvrprofile'))
+        if fs.read(home + '/own-export-status.txt').strip() != b'0':
+            raise RuntimeError('settings-only export review failed in the signed-in home')
+        if fs.read(home + '/foreign-export-status.txt').strip() != b'1':
+            raise RuntimeError('profile export accepted a different account home')
+        with open_bundle(artifact) as bundle:
+            entries = bundle.metadata['documents']
+            if [entry['path'] for entry in entries] != ['Documents/selected.txt']:
+                raise RuntimeError('account backup included unexpected documents')
+            actual = io.BytesIO()
+            bundle.copy_document(entries[0], actual)
+            if actual.getvalue() != EXPORT_DOCUMENT:
+                raise RuntimeError('account backup contains unexpected document bytes')
+            settings = bundle.metadata['preferences']
+            if settings['theme_style'] != (2 if args.profiles else 1) or 'display_scale' in settings:
+                raise RuntimeError('account backup did not project the saved portable settings')
+        if not args.profiles:
+            profile = home + '/portable-profile'
+            if fs.read(profile + '/Documents/selected.txt') != EXPORT_DOCUMENT or \
+               json.loads(fs.read(profile + '/.config/srvros/portable.json')) != settings:
+                raise RuntimeError('account backup did not round-trip through graphical import')
+            passed('account backup restored its selected file and saved settings through graphical import')
+        del fs
+        passed('signed-in graphical export binds saved settings and selected documents and refuses foreign homes')
     if args.switch_user:
         with VM(target, out, 'switch-user', args, 'desktop') as vm:
             if args.users:

@@ -100,6 +100,33 @@ After an interruption, leave the original bundle at the reviewed path.
 In **Profiles → Recover**, select **Check recovery**, then **Resume**.
 Recovery uses the recorded selection and the same original bundle.
 
+## Export from a signed-in account
+
+Open **Profiles → Export**. Use **Add** to pick individual files in
+`Documents` or in a completed import’s `portable-profile/Documents` folder.
+Use **Destination** to choose a new `.srvrprofile` file in a folder you can
+write to. **Review** shows the saved portable settings, selected document
+names and sizes, and destination. Choose **Export** to write the bundle.
+With no documents selected, the bundle backs up settings alone. Review
+again if the source settings or documents change.
+
+The bundle carries saved portable settings such as theme, cursor, clock,
+text size, and built-in wallpaper choices. Custom wallpaper images,
+machine-specific settings, and sign-in credentials stay on the source
+system. An earlier completed import supplies the profile identity when
+exported again. A fresh account gets a portable identity at review.
+If an export is interrupted, choose a fresh destination filename to retry.
+
+From a signed-in shell, run the preview and use its profile ID and SHA-256
+to confirm the same selection.
+
+```text
+/fat/bin/profile preview-account-export Documents/notes.txt
+/fat/bin/profile account-export-reviewed Backup.srvrprofile PROFILE_ID SHA256 Documents/notes.txt
+```
+
+Use **Profiles → Import** on the destination to restore the bundle.
+
 ## Initial host fixture milestone — historical record
 
 The following scope and checkpoint describe the initial host-only milestone,

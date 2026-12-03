@@ -146,6 +146,52 @@ int main(void){char b[5];struct profile_stream_info i;profile_stream_handle h;
         self.assertFalse((home / 'portable-profile.profile-import.json').exists())
         self.run_cli('account-import-reviewed', self.source, review['sha256'], code=1, home=home)
 
+    @unittest.skipIf(os.getuid() == 0, 'requires ordinary host credentials')
+    def test_account_export_round_trip(self):
+        home = self.root / 'local-alice'
+        home.mkdir(0o700)
+        (home / 'Documents').mkdir()
+        document = home / 'Documents/selected.txt'
+        document.write_bytes(b'selected document')
+        (home / 'Documents/skipped.txt').write_bytes(b'not selected')
+        (home / 'desktop.conf').write_text(
+            'srvros-desktop-v1\ntext_size=20\nutc_offset_minutes=60\nclock_flags=1\nwallpaper=2\n')
+        output = home / 'Backup.srvrprofile'
+        args = ('Documents/selected.txt',)
+        preview = json.loads(self.run_cli('preview-account-export', *args, home=home).stdout)
+        self.assertEqual(preview['profile']['display_name'], 'alice')
+        self.assertEqual(preview['documents'], [{'path': args[0], 'size': len(document.read_bytes())}])
+        self.assertEqual(preview['preferences']['text_size'], 20)
+        self.assertEqual(preview['preferences']['wallpaper_layout'], 0)
+        self.assertNotIn('utc_offset_minutes', preview['preferences'])
+        settings_only = json.loads(self.run_cli('preview-account-export', home=home).stdout)
+        self.assertEqual(settings_only['documents'], [])
+        self.assertEqual(settings_only['preferences'], preview['preferences'])
+        self.run_cli('preview-account-export', 'desktop.conf', code=1, home=home)
+        self.run_cli('preview-account-export', 'Documents/../desktop.conf', code=1, home=home)
+
+        reviewed = ('account-export-reviewed', output, preview['profile']['id'], preview['sha256'], *args)
+        document.write_bytes(b'changed since review')
+        self.run_cli(*reviewed, code=1, home=home)
+        self.assertFalse(output.exists())
+        document.write_bytes(b'selected document')
+        self.run_cli(*reviewed, home=home)
+        self.assertEqual(output.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(hashlib.sha256(output.read_bytes()).hexdigest(), preview['sha256'])
+        self.run_cli(*reviewed, code=1, home=home)
+        self.assertEqual(hashlib.sha256(output.read_bytes()).hexdigest(), preview['sha256'])
+
+        imported = json.loads(self.run_cli('preview-account-import', output, home=home).stdout)
+        self.run_cli('account-import-reviewed', output, imported['sha256'], home=home)
+        destination = home / 'portable-profile'
+        self.assertEqual((destination / args[0]).read_bytes(), document.read_bytes())
+        self.assertEqual(list((destination / 'Documents').iterdir()), [destination / args[0]])
+        self.assertEqual(json.loads((destination / '.config/srvros/portable.json').read_text()),
+                         preview['preferences'])
+        self.run_cli('preview-account-export', *args, 'portable-profile/' + args[0], code=1, home=home)
+        replay = json.loads(self.run_cli('preview-account-export', 'portable-profile/' + args[0], home=home).stdout)
+        self.assertEqual(replay['sha256'], preview['sha256'])
+
     def test_all_recovery_checkpoints(self):
         for i,phase in enumerate(('journal','directories','document','identity','commit-ready','published')):
             self.manifest['profile']['id']=f'12345678-1234-4234-8234-{i:012x}';self.write_bundle()

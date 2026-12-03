@@ -1,4 +1,4 @@
-/* Exercise the actual Profiles review parser; only its two widget seams are
+/* Exercise the actual Profiles review parser; its widget seams are
  * adapted. Rendering and interaction are qualified separately in guest VMs. */
 #include <assert.h>
 #include <stdio.h>
@@ -7,6 +7,10 @@
 #include "../userspace/apps/deskprofiles/deskprofiles.c"
 #undef main
 uint64_t desk_tabs_selected(const struct desk_tabs *tabs) { return (uint64_t)tabs->selected; }
+int desk_list_set_items(struct desk_list *list,const struct desk_list_item *items,int count) {
+    list->items=items;list->count=count;list->selected=-1;
+    return 0;
+}
 int desk_document_set(struct desk_document *doc,const struct desk_document_block *blocks,unsigned count) {
     size_t total=0;if(count>DESK_DOCUMENT_BLOCKS)return -1;
     for(unsigned i=0;i<count;i++){size_t n=strlen(blocks[i].text);if(n>=DESK_DOCUMENT_BLOCK_BYTES)return -1;total+=n;}

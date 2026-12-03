@@ -187,6 +187,8 @@ static struct srv_termios console_termios = {
 static struct srv_winsize console_winsize;
 static bool console_winsize_set;
 static uint64_t random_state;
+static uint64_t isolated_random_state;
+#define ISOLATED_RANDOM_MAX 16u
 
 static uint64_t irq_save(void) {
 #if defined(SRVROS_SYSCALL_COPY_HOST_TEST)
@@ -349,26 +351,28 @@ static uint64_t splitmix64_next(uint64_t *state) {
     return z ^ (z >> 31);
 }
 
-static uint64_t random_u64(void) {
+static uint64_t random_u64(bool isolated) {
     uint64_t hardware;
     uint64_t flags = irq_save();
     /* Nonblocking: the VM entropy worker replenishes a private pool. Existing
-     * hardware/software fallback semantics are retained when it is empty. */
-    if (virtio_rng_take_u64(&hardware)) {
+     * privileged callers retain access to it. Isolated callers use a separate
+     * fallback state and cannot consume the pool through best-effort reads. */
+    if (!isolated && virtio_rng_take_u64(&hardware)) {
         irq_restore(flags);
         return hardware;
     }
-    if (random_state == 0) {
-        random_state = rdtsc() ^
+    uint64_t *state=isolated?&isolated_random_state:&random_state;
+    if (*state == 0) {
+        *state = rdtsc() ^
             (timer_ticks() << 32) ^
             (process_pid(process_current()) << 16) ^
-            (uint64_t)(uintptr_t)&random_state ^
+            (isolated?(uint64_t)timer_realtime_us():(uint64_t)(uintptr_t)&random_state) ^
             0xa5a55a5ac3c33c3cull;
     }
-    random_state ^= rdtsc() + (timer_ticks() << 7) + process_pid(process_current());
-    uint64_t value = splitmix64_next(&random_state);
+    *state ^= rdtsc() + (timer_ticks() << 7) + process_pid(process_current());
+    uint64_t value = splitmix64_next(state);
     if (rdrand64(&hardware)) {
-        random_state ^= hardware;
+        *state ^= hardware;
         value ^= hardware;
     }
     irq_restore(flags);
@@ -422,17 +426,19 @@ static int64_t syscall_random(void *buffer, uint64_t length, uint64_t flags) {
         }
         return (int64_t)copied;
     }
+    bool isolated=process_get_credentials(process_current()).uid!=0;
     while (copied < length) {
-        for (uint64_t offset = 0; offset < sizeof(chunk); offset += sizeof(uint64_t)) {
-            uint64_t value = random_u64();
-            uint64_t remaining = sizeof(chunk) - offset;
-            uint64_t count = remaining < sizeof(value) ? remaining : sizeof(value);
-            for (uint64_t i = 0; i < count; i++) {
+        uint64_t remaining = length - copied;
+        uint64_t count = remaining < sizeof(chunk) ? remaining : sizeof(chunk);
+        uint64_t generated=isolated?count:sizeof(chunk);
+        for (uint64_t offset = 0; offset < generated; offset += sizeof(uint64_t)) {
+            uint64_t value = random_u64(isolated);
+            uint64_t available = generated - offset;
+            uint64_t bytes = available < sizeof(value) ? available : sizeof(value);
+            for (uint64_t i = 0; i < bytes; i++) {
                 chunk[offset + i] = (uint8_t)(value >> (i * 8));
             }
         }
-        uint64_t remaining = length - copied;
-        uint64_t count = remaining < sizeof(chunk) ? remaining : sizeof(chunk);
         if (!copy_to_user((uint8_t *)buffer + copied, chunk, count)) {
             return -1;
         }
@@ -4859,6 +4865,10 @@ static bool isolated_syscall_allowed(const struct isr_frame *frame) {
     case SYS_PRO81_LID_STATE:
         return process_scope_display_allowed(process_current()) &&
             gui_server_is_owner(process_pid(process_current()));
+    case SYS_RANDOM:
+        /* Portable profile UUIDs are public identifiers and need only a short
+         * best-effort read. Keep the privileged entropy interface restricted. */
+        return frame->rsi<=ISOLATED_RANDOM_MAX && !frame->rdx;
     case SYS_GUI_SEND: case SYS_GUI_RECV: case SYS_GUI_WAIT: case SYS_GUI_WAIT_IO:
     case SYS_GUI_CANCEL_WAIT: case SYS_GUI_SERVER_WAIT:
     case SYS_GUI_SURFACE_CREATE: case SYS_GUI_SURFACE_DESTROY:
