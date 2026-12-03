@@ -26,6 +26,7 @@
 #include <srvros/keyboard.h>
 #include <srvros/lpss_spi.h>
 #include <srvros/monitor.h>
+#include <srvros/syscall_numbers.h>
 #include <srvros/desktop_session.h>
 #include <srvros/net.h>
 #include <srvros/pci.h>
@@ -58,6 +59,18 @@
 
 static char monitor_history[MONITOR_HISTORY_MAX][LINE_MAX];
 static uint64_t monitor_history_count;
+static bool poweroff_pending;
+static bool monitor_running;
+
+int64_t monitor_poweroff_control(uint64_t operation) {
+    if (operation != SRV_POWEROFF_QUERY && operation != SRV_POWEROFF_REQUEST) return SRV_ERR_INVAL;
+    if (!arch_poweroff_available()) return SRV_ERR_NOTSUP;
+    if (operation == SRV_POWEROFF_QUERY) return 0;
+    if (!__atomic_load_n(&monitor_running, __ATOMIC_ACQUIRE) ||
+        __atomic_exchange_n(&poweroff_pending, true, __ATOMIC_ACQ_REL)) return SRV_ERR_BUSY;
+    keyboard_wake_waiters();
+    return 0;
+}
 
 static bool streq(const char *a, const char *b) {
     while (*a != '\0' && *b != '\0') {
@@ -240,13 +253,18 @@ static bool read_scan_timeout(char *out) {
     return false;
 }
 
-static char read_pending_or_keyboard(int *pending) {
+static int monitor_input_interrupt(void *context) {
+    (void)context;
+    return __atomic_load_n(&poweroff_pending, __ATOMIC_ACQUIRE) ? -1 : 0;
+}
+
+static bool read_pending_or_keyboard(int *pending, char *out) {
     if (*pending >= 0) {
-        char c = (char)*pending;
+        *out = (char)*pending;
         *pending = -1;
-        return c;
+        return true;
     }
-    return keyboard_read_char();
+    return keyboard_read_char_checked(out, true, monitor_input_interrupt, NULL) > 0;
 }
 
 static bool read_pending_or_scan(int *pending, char *out) {
@@ -405,7 +423,11 @@ static void read_line(const char *prompt, char *line, size_t capacity) {
     draft[0] = '\0';
 
     for (;;) {
-        char c = read_pending_or_keyboard(&pending);
+        char c;
+        if (!read_pending_or_keyboard(&pending, &c)) {
+            line[0] = '\0';
+            return;
+        }
 
         if (c == '\n') {
             console_putc('\n');
@@ -573,6 +595,7 @@ static void print_help(void) {
     console_write("workspace: status | mount <UUID> | shell | sync | unmount\n");
     console_write("desktop battery: ordinary Home session with opt-in battery monitoring; Ctrl+Alt+Esc exits\n");
     console_write("reboot: flush storage and return through the normal boot entry\n");
+    console_write("poweroff: flush storage and turn off the machine\n");
 }
 
 static void command_pci(void);
@@ -1252,6 +1275,28 @@ static void command_camera(char *args) {
     kfree(frame);
 }
 
+static bool prepare_power_transition(const char *action) {
+    if (workspace_active() && !workspace_unmount()) {
+        console_printf("%s: workspace could not be unmounted\n", action);
+        return false;
+    }
+    if (process_file_sync_all() < 0 || !block_flush_all()) {
+        console_printf("%s: storage flush failed\n", action);
+        return false;
+    }
+    return ehci_desktop_trackpad_stop() && ehci_monitor_stop();
+}
+
+static void poweroff(void) {
+    if (!arch_poweroff_available()) {
+        console_write("poweroff: ACPI S5 is unavailable\n");
+        return;
+    }
+    if (!prepare_power_transition("poweroff")) return;
+    if (xhci_is_present() && !xhci_stop()) console_write("poweroff: xHCI retirement unverified\n");
+    else arch_poweroff();
+}
+
 static void run_command(char *line) {
     char *command = trim(line);
 
@@ -1339,14 +1384,10 @@ static void run_command(char *line) {
     } else if (streq(command, "desktop")) {
         if(args && streq(args,"battery"))desktop_battery_session_run();
         else console_write("usage: desktop battery (requires mounted Home and battery runtime kernel)\n");
+    } else if (streq(command, "poweroff")) {
+        poweroff();
     } else if (streq(command, "reboot")) {
-        if (workspace_active() && !workspace_unmount()) {
-            console_write("reboot: workspace could not be unmounted\n");
-        } else if (process_file_sync_all() < 0 || !block_flush_all()) {
-            console_write("reboot: storage flush failed\n");
-        } else if (ehci_desktop_trackpad_stop() && ehci_monitor_stop()) {
-            arch_reboot();
-        }
+        if (prepare_power_transition("reboot")) arch_reboot();
     } else if (streq(command, "fsck")) {
         exfat_check_print(args);
     } else if (streq(command, "pci")) {
@@ -1449,10 +1490,15 @@ static void run_command(char *line) {
 void monitor_run(void) {
     char line[LINE_MAX];
 
+    __atomic_store_n(&monitor_running, true, __ATOMIC_RELEASE);
     console_write("\nsrvros monitor ready. Type 'help'.\n");
     for (;;) {
         console_write("srv> ");
         read_line("srv> ", line, sizeof(line));
-        run_command(line);
+        if (__atomic_load_n(&poweroff_pending, __ATOMIC_ACQUIRE)) {
+            console_putc('\n');
+            poweroff();
+            __atomic_store_n(&poweroff_pending, false, __ATOMIC_RELEASE);
+        } else run_command(line);
     }
 }

@@ -21,11 +21,12 @@ saved gradient. Portable exports keep built-in slideshow entries and the interva
 ## Daylight
 
 Tideglass, Copper Dusk, and Juniper each have a pre-rendered 1920×1200 sequence.
-The generator keeps each preset's seed, geometry, and base palette while varying
-light direction, elevation, warmth, and ambient light. Eight authored phases
-cover the full day, with dawn around 06:00, highest light at noon, and dusk
-around 18:00. The profile saves the selected design. Timing follows the desktop
-clock and its fixed UTC offset.
+The generator keeps each preset's seed and geometry while varying the palette and
+light direction, elevation, warmth, and intensity. Eight authored phases cover
+the full day. Each design moves from a cool night palette through dawn and its
+familiar midday colors, then through golden hour and a cooler twilight. The
+profile saves the selected design. Timing follows the desktop clock and its
+fixed UTC offset.
 
 The desktop service derives the current phase from local time, including after
 startup, a pause, or an offset change. The image worker blends the two nearest
@@ -35,8 +36,8 @@ skip redundant renders. A matching static image provides a fallback if the clock
 or an asset is unavailable. A manifest records the frame schedule separately
 from the clock policy so future seasonal timing can reuse the same artwork.
 
-The 24 PNGs total about 9.5 MiB in `assets/wallpapers/daylight`. The generation
-recipe lives in `tools/daylight_wallpapers.json`. To reproduce the frames, use
+The 24 PNGs live in `assets/wallpapers/daylight`. The generation recipe lives in
+`tools/daylight_wallpapers.json`. To reproduce the frames, use
 `geom_gen` revision `6bf17111d6f148618ea913bb080cc228f4c2a3da` and run
 `python3 tools/generate_daylight_wallpapers.py ../geom_gen` from the SrvrOS root.
 Use `python3 tools/generate_daylight_wallpapers.py --check` to verify that the

@@ -2,9 +2,27 @@
   "width": 1920,
   "height": 1200,
   "styles": [
-    {"id": 1, "name": "Tideglass", "seed": "17012", "color": "#507c9b", "density": 20, "relief": 0.85, "direction": 225, "contrast": 1.12},
-    {"id": 2, "name": "Copper Dusk", "seed": "88527", "color": "#bd7855", "density": 22, "relief": 0.92, "direction": 135, "contrast": 1.08},
-    {"id": 3, "name": "Juniper", "seed": "31289", "color": "#597e72", "density": 19, "relief": 1.02, "direction": 300, "contrast": 1.2}
+    {
+      "id": 1, "name": "Tideglass", "seed": "17012", "density": 20, "relief": 0.85, "direction": 225, "contrast": 1.12,
+      "palette": {
+        "night": "#344a71", "dawn": "#817b9e", "morning": "#698da8", "noon": "#507c9b",
+        "afternoon": "#5f93a0", "golden_hour": "#8d9b98", "dusk": "#7f6e95", "twilight": "#4f527c"
+      }
+    },
+    {
+      "id": 2, "name": "Copper Dusk", "seed": "88527", "density": 22, "relief": 0.92, "direction": 135, "contrast": 1.08,
+      "palette": {
+        "night": "#5e4d73", "dawn": "#c78189", "morning": "#d0936c", "noon": "#bd7855",
+        "afternoon": "#cb8858", "golden_hour": "#da9857", "dusk": "#b36a80", "twilight": "#845d85"
+      }
+    },
+    {
+      "id": 3, "name": "Juniper", "seed": "31289", "density": 19, "relief": 1.02, "direction": 300, "contrast": 1.2,
+      "palette": {
+        "night": "#344f55", "dawn": "#8f8f7e", "morning": "#749583", "noon": "#597e72",
+        "afternoon": "#699875", "golden_hour": "#91a36b", "dusk": "#877b87", "twilight": "#4f6474"
+      }
+    }
   ],
   "frames": [
     {"name": "night", "direction_offset": 78, "elevation": 24, "exposure": 0.88, "warmth": -0.25, "contrast_scale": 0.40},

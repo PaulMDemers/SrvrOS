@@ -731,13 +731,18 @@ static void supervised_shutdown_policy(void) {
     struct session s={.session_child=1,.scene={.focus=-1,.apps=1},.children={42},.child_apps={DESK_APP_TEXT}};
     memset(&clipboard,0,sizeof(clipboard));alive=1;reaped=0;queue_full=0;send_allow=-1;sends=0;
     desk_damage_init(&s.damage,1280,800);desk_menu_init(&s.scene.menu);desk_palette_init(&s.scene.launcher);
+    global_menu_action(&s,GLOBAL_SHUTDOWN);assert(!s.exiting);
     global_menu_action(&s,GLOBAL_SWITCH_PROFILE);assert(s.exiting && s.end_action==DESKTOP_SESSION_SWITCH);
+    s.poweroff_available=1;global_menu_action(&s,GLOBAL_SHUTDOWN);
+    assert(s.end_action==DESKTOP_SESSION_SWITCH); /* an in-flight action is not replaced */
     waited_status=137;service(&s);assert(s.exiting && s.children[0]==42); /* no wait result yet */
     alive=0;service(&s);
     assert(!s.exiting && !s.end_action && !s.children[0] && s.child_errors==1 && strstr(s.scene.notice,"an app failed"));
     global_menu_action(&s,GLOBAL_SWITCH_PROFILE);assert(s.exiting); /* acknowledged prior failure is not sticky */
     s.children[0]=42;waited_status=0;service(&s);assert(s.exiting && !s.children[0]);
     s.exiting=0;s.children[0]=42;waited_status=17;service(&s);assert(!s.exiting && !s.children[0]);
+    global_menu_action(&s,GLOBAL_SHUTDOWN);assert(s.exiting && s.end_action==DESKTOP_SESSION_SHUTDOWN);
+    global_menu_action(&s,GLOBAL_CANCEL_END);assert(!s.exiting && !s.end_action);
     global_menu_action(&s,GLOBAL_SWITCH_PROFILE);assert(s.exiting); /* historical command/app errors do not poison retry */
     s.children[0]=42;s.child_apps[0]=0;service(&s);assert(s.exiting); /* not a registered GUI app */
     s.session_child=0;s.children[0]=42;s.child_apps[0]=DESK_APP_TEXT;service(&s);assert(s.exiting); /* legacy diagnostic policy */
@@ -1698,7 +1703,7 @@ int main(int argc,char **argv) {
     memcpy(p.text,&menu[0],sizeof(menu[0]));incoming(&s,42,&p);assert(!s.clients[0].menus.revision);
     p.generation=1;p.value=1;memcpy(p.text,&menu[1],sizeof(menu[1]));incoming(&s,42,&p);
     assert(s.clients[0].menus.revision==19 && s.scene.menu.groups==4);
-    unsigned system_actions[]={GLOBAL_ABOUT,GLOBAL_SETTINGS,GLOBAL_PROFILES,GLOBAL_LAUNCHER,GLOBAL_FIND,GLOBAL_CALENDAR,GLOBAL_TEXT,GLOBAL_TERMINAL,GLOBAL_HELP,GLOBAL_NOTIFICATIONS,GLOBAL_CAPTURE,GLOBAL_EXIT};
+    unsigned system_actions[]={GLOBAL_ABOUT,GLOBAL_SETTINGS,GLOBAL_PROFILES,GLOBAL_LAUNCHER,GLOBAL_FIND,GLOBAL_CALENDAR,GLOBAL_TEXT,GLOBAL_TERMINAL,GLOBAL_HELP,GLOBAL_NOTIFICATIONS,GLOBAL_CAPTURE,GLOBAL_SHUTDOWN,GLOBAL_EXIT};
     for(unsigned i=0;i<sizeof(system_actions)/sizeof(*system_actions);i++) {
         unsigned found=0;for(unsigned j=0;j<s.scene.menu.count;j++) found+=s.scene.menu.items[j].id==system_actions[i];assert(found==1);
     }
@@ -1711,7 +1716,7 @@ int main(int argc,char **argv) {
         else { item->id=i;snprintf(item->label,sizeof(item->label),"Action %u",i); }
     }
     for(unsigned i=0;i<DESKD_WINDOWS;i++) { s.clients[i].pid=42+i;s.clients[i].identity=i+1;s.clients[i].parent_window=0;s.scene.windows[i].visible=1; }
-    global_menu_rebuild(&s);assert(s.scene.menu.count==60+DESKD_WINDOWS && s.scene.menu.groups==7 && desk_menu_valid(s.scene.menu.items,s.scene.menu.count));
+    global_menu_rebuild(&s);assert(s.scene.menu.count==61+DESKD_WINDOWS && s.scene.menu.groups==7 && desk_menu_valid(s.scene.menu.items,s.scene.menu.count));
     for(unsigned i=0;i<DESKD_WINDOWS;i++) { unsigned found=0;for(unsigned j=0;j<s.scene.menu.count;j++) found+=s.scene.menu.items[j].id==GLOBAL_WINDOW+s.clients[i].identity;assert(found==1); }
     s.clients[0].menus=saved_menus;for(unsigned i=1;i<DESKD_WINDOWS;i++) s.clients[i].pid=0;global_menu_rebuild(&s);
     global_menu_action(&s,GLOBAL_FIND);assert(!strcmp(executed_path,"/fat/bin/deskfind") && !strcmp(executed_role,"find"));

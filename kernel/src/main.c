@@ -703,9 +703,10 @@ static void partition_name(char *out, uint64_t out_size, const char *base, uint6
     out[pos] = '\0';
 }
 
-static void mount_exfat_volume(bool diagnostic_ram) {
-    struct block_device *disk = diagnostic_ram ? NULL : block_find("ahci0");
-    if (!disk && !diagnostic_ram) disk=block_find("virtio0");
+static void mount_exfat_volume(bool diagnostic_ram, bool live_ram) {
+    bool copy_ram = diagnostic_ram || live_ram;
+    struct block_device *disk = copy_ram ? NULL : block_find("ahci0");
+    if (!disk && !copy_ram) disk=block_find("virtio0");
     if (disk != NULL && exfat_mount_block_device("/fat", disk)) {
         return;
     }
@@ -738,17 +739,25 @@ static void mount_exfat_volume(bool diagnostic_ram) {
     }
 
     console_printf("exfat: fallback image size=%u bytes\n", size);
-    struct block_device *device = diagnostic_ram
-        ? block_register_ram_copy("posix-scratch", data, size)
-        : block_register_memory("initramfs-exfat", data, size, 512);
-    if(diagnostic_ram) console_printf("posix-capture: scratch_copy=%s bytes=%u volatile=yes\n",device?"ready":"FAILED",size);
+    if (copy_ram) {
+        struct block_device *ram = block_register_ram_copy(diagnostic_ram ? "posix-scratch" : "live-ram", data, size);
+        if (diagnostic_ram) {
+            console_printf("posix-capture: scratch_copy=%s bytes=%u volatile=yes\n", ram ? "ready" : "FAILED", size);
+            if (!ram || !exfat_mount_block_device("/fat", ram)) console_write("exfat: fallback block mount failed\n");
+            return;
+        }
+        if (ram && exfat_mount_block_device_clean("/fat", ram)) {
+            console_write("storage: writable RAM system volume; changes are volatile\n");
+            return;
+        }
+        console_write("storage: writable RAM copy unavailable; using read-only boot image\n");
+    }
+    struct block_device *device = block_register_memory("initramfs-exfat", data, size, 512);
     if (device == NULL) {
         console_write("exfat: fallback block registration failed\n");
         return;
     }
-    bool mounted = diagnostic_ram ? exfat_mount_block_device("/fat", device)
-                                  : exfat_mount_boot_image("/fat", device);
-    if (!mounted) {
+    if (!exfat_mount_boot_image("/fat", device)) {
         console_write("exfat: fallback block mount failed\n");
     }
 }
@@ -2509,9 +2518,11 @@ void kmain(void) {
             "No fallback volume or repair was selected.\n");
         halt_forever();
     }
-    if (installed == INSTALLED_ROOT_LEGACY)
-        mount_exfat_volume(cmdline_has_token(cmdline,"srvros.capture=posix") &&
-            cmdline_has_token(cmdline,"srvros.storage=ram"));
+    if (installed == INSTALLED_ROOT_LEGACY) {
+        bool ram_boot = cmdline_has_token(cmdline,"srvros.storage=ram");
+        mount_exfat_volume(ram_boot && cmdline_has_token(cmdline,"srvros.capture=posix"),
+            ram_boot && cmdline_has_token(cmdline,"srvros.ram-writable=on"));
+    }
     persist_bootlog();
     console_write(vfs_namespace_system_activate()?
         "namespace: /bin /usr /var /home active; /fat /work retained\n":

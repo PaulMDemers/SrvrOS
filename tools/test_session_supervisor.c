@@ -7,8 +7,9 @@
 
 enum { SWITCH_TWICE, NOTSUP_FIRST, WAIT_ERROR, QUERY_ERROR, UNKNOWN_EXIT,
        CREATE_ERROR, CREATE_ZERO, EXEC_ERROR, REVOKE_ERROR, REAP_ERROR,
-       NOT_REVOKED, RELEASE_ERROR, ZERO_EXIT, NOTSUP_LATER, CONSOLE_ERROR };
-static int scenario,creates,execs,waits,revokes,reaps,queries,releases,sleeps,unmutes;
+       NOT_REVOKED, RELEASE_ERROR, ZERO_EXIT, NOTSUP_LATER, CONSOLE_ERROR,
+       SHUTDOWN, SHUTDOWN_ERROR };
+static int scenario,creates,execs,waits,revokes,reaps,queries,releases,sleeps,unmutes,poweroffs;
 static int has(char *const *items,const char *s) {
     for(int i=0;items[i];i++)if(!strcmp(items[i],s))return 1;
     return 0;
@@ -17,13 +18,19 @@ int fake_chdir(const char *p) {assert(!strcmp(p,"/"));return 0;}
 int gfx_console_mute(int muted) {assert(!muted);unmutes++;return 0;}
 int gfx_console_muted(void) {return scenario==CONSOLE_ERROR?1:0;}
 void srv_puts(const char *s) {(void)s;}
+long srv_poweroff(unsigned op) {
+    assert(op==SRV_POWEROFF_REQUEST && releases==1 && queries==1);
+    poweroffs++;
+    return scenario==SHUTDOWN_ERROR?SRV_ERR_BUSY:0;
+}
 long srv_sleep_ticks(uint64_t ticks) {assert(ticks==1);sleeps++;return 0;}
 long srv_wait(uint64_t pid,uint64_t *status,uint64_t flags) {
     assert(pid==(uint64_t)(100+execs));assert(flags==SRV_WAIT_NOHANG);waits++;
     if(scenario==WAIT_ERROR)return -5;
     if(scenario==SWITCH_TWICE && execs==1 && waits==1)return SRV_ERR_INTR;
     *status=(scenario==SWITCH_TWICE && execs<3) || (scenario==NOTSUP_LATER && execs==1)?DESKTOP_SESSION_SWITCH:
-            scenario==UNKNOWN_EXIT?77:scenario==ZERO_EXIT?0:DESKTOP_SESSION_CONSOLE;
+            scenario==UNKNOWN_EXIT?77:scenario==ZERO_EXIT?0:
+            scenario==SHUTDOWN || scenario==SHUTDOWN_ERROR?DESKTOP_SESSION_SHUTDOWN:DESKTOP_SESSION_CONSOLE;
     return (long)pid;
 }
 long srv_session_scope(unsigned op,uint64_t token,void *payload) {
@@ -63,9 +70,11 @@ long srv_session_scope(unsigned op,uint64_t token,void *payload) {
 }
 int main(void) {
     char *args[]={"deskd","--profile=/fat/old","--profile-transfer-stop=checkpoint","--scale=2","--trace","--apps-trace",NULL};
-    for(scenario=SWITCH_TWICE;scenario<=CONSOLE_ERROR;scenario++) {
-        creates=execs=waits=revokes=reaps=queries=releases=sleeps=unmutes=0;
+    for(scenario=SWITCH_TWICE;scenario<=SHUTDOWN_ERROR;scenario++) {
+        creates=execs=waits=revokes=reaps=queries=releases=sleeps=unmutes=poweroffs=0;
         int result=desktop_session_supervise(6,args);
+        if(scenario==SHUTDOWN || scenario==SHUTDOWN_ERROR) {assert(poweroffs==1 && result==(scenario==SHUTDOWN_ERROR));continue;}
+        assert(!poweroffs);
         if(scenario==SWITCH_TWICE) {assert(result==0 && execs==3 && releases==3 && queries==4 && sleeps>=2 && unmutes==3);continue;}
         if(scenario==NOTSUP_FIRST) {assert(result==DESKTOP_SESSION_NOTSUP && !execs);continue;}
         assert(result==1);
