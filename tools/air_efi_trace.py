@@ -160,7 +160,7 @@ def _decode_progress(env, probe, release, nonce, *, peer=False):
         raise ValueError('Unknown GRUB progress')
     if peer:
         entry, terminal = probe[64:128], probe[128:192]
-        if any(probe[320:]) or (any(entry) and entry != b'entered ok\n'.ljust(64, b'\0')):
+        if any(probe[448:]) or (any(entry) and entry != b'entered ok\n'.ljust(64, b'\0')):
             raise ValueError('Invalid EFI peer entry')
         progress = {'entered': True} if any(entry) else {}
         if any(terminal):
@@ -181,6 +181,13 @@ def _decode_progress(env, probe, release, nonce, *, peer=False):
             samples[name] = dict(zip(PEER_REGISTERS, registers[:count]))
         if samples:
             result['peer_registers'] = samples
+        audits = {}
+        for name, offset in (('initial', 320), ('closing', 384)):
+            block = probe[offset:offset+64]
+            if any(block):
+                audits[name] = _decode_peer_audit(block, samples.get('initial', {}).get('root'))
+        if audits:
+            result['peer_audit'] = audits
         return result
     progress = {}
     for i, stage in enumerate(STAGES, 1):
@@ -232,6 +239,23 @@ def _decode_progress(env, probe, release, nonce, *, peer=False):
 
 def read(base, release, nonce=None, *, peer=False):
     return decode((base / GRUB).read_bytes(), (base / PROBE).read_bytes(), release, nonce, peer=peer)
+
+
+def _decode_peer_audit(block, incumbent):
+    (magic, state, pages, contexts, translated, passthrough, device_tlb, targets,
+     digest, root, stopped_page, writer, bypass) = struct.unpack('<4s7I3Q2I', block)
+    states = {1: 'unavailable', 2: 'complete', 3: 'outside', 4: 'format'}
+    if (magic != b'PVA1' or state not in states or not incumbent or root != incumbent
+            or not 0 <= pages <= 56 or contexts > 65536 or translated + passthrough != contexts
+            or device_tlb > translated or targets > 7 or max(writer, bypass) > 65536
+            or bool(writer) != bool(targets) or bool(bypass) != bool(passthrough)
+            or (state == 2 and (not pages or stopped_page))
+            or (state == 1 and (pages or contexts or stopped_page))):
+        raise ValueError('Invalid EFI peer table audit')
+    return dict(state=states[state], pages=pages, contexts=contexts, translated=translated,
+                passthrough=passthrough, device_tlb=device_tlb, targets=targets, digest=digest,
+                root=root, stopped_page=stopped_page, first_writer=writer-1 if writer else None,
+                first_passthrough=bypass-1 if bypass else None)
 
 
 def check_reseed(base):

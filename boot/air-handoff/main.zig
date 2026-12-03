@@ -617,13 +617,14 @@ const peer_root = @import("peer_root.zig");
 const PeerSamples = struct {
     initial: peer_root.RegisterSample = .{},
     closing: peer_root.RegisterSample = .{},
+    initial_audit: ?peer_root.audit.Summary = null,
+    closing_audit: ?peer_root.audit.Summary = null,
 };
 
-fn markPeerSample(file: ?*File, offset: u64, sample: *const peer_root.RegisterSample) void {
+fn markPeerBlock(file: ?*File, offset: u64, block: []const u8) void {
     const f = file orelse return;
-    if (sample.count == 0) return;
     f.setPosition(offset) catch return;
-    if ((f.write(std.mem.asBytes(sample)) catch return) == @sizeOf(peer_root.RegisterSample)) f.flush() catch {};
+    if ((f.write(block) catch return) == block.len) f.flush() catch {};
 }
 
 fn markPeer(file: ?*File, phase: PeerPhase, outcome: []const u8) void {
@@ -773,6 +774,7 @@ fn preparePeerRoot(bs: *Services, phase: *PeerPhase, samples: *PeerSamples) !voi
     try peer_root.verifyTopology(bs);
     phase.* = .incumbent;
     const previous = try peer_root.inspectPeer(bs, &samples.initial);
+    samples.initial_audit = peer_root.auditIncumbent(bs, previous);
     phase.* = .tables;
     const root = try peer_root.prepare(bs, before.scanout.first_pte & ~@as(u64, 4095), previous);
     errdefer bs.freePages(root.pages) catch {};
@@ -784,6 +786,7 @@ fn preparePeerRoot(bs: *Services, phase: *PeerPhase, samples: *PeerSamples) !voi
         before.framebuffer_bytes != after.framebuffer_bytes)
         return error.ChangedDisplay;
     try peer_root.verifyTopology(bs);
+    samples.closing_audit = peer_root.auditIncumbent(bs, previous);
     if (!std.meta.eql(previous, try peer_root.inspectPeer(bs, &samples.closing)))
         return error.ChangedPeerOwner;
     phase.* = .publish;
@@ -801,8 +804,10 @@ pub fn runPeerPreflight() Status {
     var phase: PeerPhase = .display;
     var samples: PeerSamples = .{};
     const failure: ?anyerror = if (preparePeerRoot(bs, &phase, &samples)) |_| null else |err| err;
-    markPeerSample(trace, 192, &samples.initial);
-    markPeerSample(trace, 256, &samples.closing);
+    if (samples.initial.count != 0) markPeerBlock(trace, 192, std.mem.asBytes(&samples.initial));
+    if (samples.closing.count != 0) markPeerBlock(trace, 256, std.mem.asBytes(&samples.closing));
+    if (samples.initial_audit) |*audit| markPeerBlock(trace, 320, std.mem.asBytes(audit));
+    if (samples.closing_audit) |*audit| markPeerBlock(trace, 384, std.mem.asBytes(audit));
     if (failure) |err| {
         markPeer(trace, phase, @errorName(err));
         return .unsupported;

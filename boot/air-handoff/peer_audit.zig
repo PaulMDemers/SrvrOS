@@ -1,0 +1,194 @@
+const std = @import("std");
+
+pub const region_begin = 0x8afa7000;
+pub const region_end = 0x8afdf000;
+const page_bytes = 4096;
+const address_bits: u64 = 0x000ffffffffff000;
+const physical_limit = 1 << 39;
+pub const Page = [512]u64;
+const State = enum(u32) { unavailable = 1, complete, outside, format };
+
+pub const Summary = extern struct {
+    magic: [4]u8 = "PVA1".*,
+    state: State = .unavailable,
+    pages: u32 = 0,
+    contexts: u32 = 0,
+    translated: u32 = 0,
+    passthrough: u32 = 0,
+    device_tlb: u32 = 0,
+    targets: u32 = 0,
+    digest: u64 = 14695981039346656037,
+    root: u64 = 0,
+    stopped_page: u64 = 0,
+    first_writer: u32 = 0,
+    first_passthrough: u32 = 0,
+};
+
+comptime {
+    if (@sizeOf(Summary) != 64) @compileError("Unexpected EFI peer audit layout");
+}
+
+pub fn scan(reader: anytype, root: u64, agaw: u5) Summary {
+    var walker: Walker(@TypeOf(reader)) = .{ .reader = reader, .agaw = agaw, .summary = .{ .root = root } };
+    walker.readRoot(root) catch |err| {
+        walker.summary.state = switch (err) {
+            error.Outside => .outside,
+            error.Format => .format,
+        };
+        return walker.summary;
+    };
+    walker.summary.state = .complete;
+    return walker.summary;
+}
+
+fn Walker(comptime Reader: type) type {
+    return struct {
+        const Self = @This();
+        const Error = error{ Outside, Format };
+        const Slot = struct { role: u8 = 0, walked: bool = false, writable: bool = false };
+
+        reader: Reader,
+        agaw: u5,
+        summary: Summary,
+        slots: [(region_end - region_begin) / page_bytes]Slot = @splat(.{}),
+
+        fn mix(self: *Self, word: u64) void {
+            self.summary.digest = (self.summary.digest ^ word) *% 1099511628211;
+        }
+
+        fn slotAt(self: *Self, address: u64) Error!*Slot {
+            self.summary.stopped_page = address;
+            if (address < region_begin or address >= region_end or address % page_bytes != 0)
+                return error.Outside;
+            return &self.slots[(address - region_begin) / page_bytes];
+        }
+
+        fn page(self: *Self, address: u64, role: u8) Error!*const volatile Page {
+            const slot = try self.slotAt(address);
+            if (slot.role != 0 and slot.role != role) return error.Format;
+            const words = self.reader.page(address) orelse return error.Outside;
+            if (slot.role == 0) {
+                slot.role = role;
+                self.summary.pages += 1;
+                self.mix(address);
+                for (0..words.len) |i| self.mix(words[i]);
+            }
+            return words;
+        }
+
+        fn readRoot(self: *Self, address: u64) Error!void {
+            const words = try self.page(address, 5);
+            for (0..256) |bus| {
+                const low = words[bus * 2];
+                if (low & 1 == 0) continue;
+                self.summary.stopped_page = address;
+                if (low & ~(address_bits | 1) != 0 or words[bus * 2 + 1] != 0)
+                    return error.Format;
+                try self.readContext(low & address_bits, @intCast(bus));
+            }
+            self.summary.stopped_page = 0;
+        }
+
+        fn readContext(self: *Self, address: u64, bus: u8) Error!void {
+            const words = try self.page(address, 6);
+            for (0..256) |devfn| {
+                const low = words[devfn * 2];
+                if (low & 1 == 0) continue;
+                const high = words[devfn * 2 + 1];
+                const aw = high & 7;
+                const kind = (low >> 2) & 3;
+                self.summary.stopped_page = address;
+                if (low & ~(address_bits | 15) != 0 or high & ~@as(u64, 0x00ffff07) != 0 or
+                    aw < 1 or aw > 2 or kind == 3) return error.Format;
+                if (self.agaw & (@as(u5, 1) << @as(u3, @intCast(aw))) == 0) return error.Format;
+                const requester = (@as(u32, bus) << 8) + @as(u32, @intCast(devfn)) + 1;
+                self.summary.contexts += 1;
+                if (kind == 2) {
+                    self.summary.passthrough += 1;
+                    if (self.summary.first_passthrough == 0) self.summary.first_passthrough = requester;
+                    continue;
+                }
+                self.summary.translated += 1;
+                self.summary.device_tlb += @intFromBool(kind == 1);
+                try self.readTranslation(low & address_bits, @intCast(aw + 2), true, requester);
+            }
+        }
+
+        fn readTranslation(self: *Self, address: u64, level: u8, writable: bool, requester: u32) Error!void {
+            const slot = try self.slotAt(address);
+            if (slot.walked and slot.role == level and (slot.writable or !writable)) return;
+            const words = try self.page(address, level);
+            slot.walked = true;
+            slot.writable = writable;
+            for (0..words.len) |i| {
+                const word = words[i];
+                if (word & 3 == 0) continue;
+                const physical = word & address_bits;
+                const large = level > 1 and word & (1 << 7) != 0;
+                const writes = writable and word & 2 != 0;
+                self.summary.stopped_page = address;
+                if (physical >= physical_limit or (large and level != 2 and level != 3))
+                    return error.Format;
+                if (level == 1 or large) {
+                    const bytes = @as(u64, 1) << @intCast(12 + 9 * (level - 1));
+                    if (physical % bytes != 0) return error.Format;
+                    if (writes) self.noteTarget(physical, physical + bytes, requester);
+                } else {
+                    try self.readTranslation(physical, level - 1, writes, requester);
+                }
+            }
+        }
+
+        fn noteTarget(self: *Self, start: u64, end: u64, requester: u32) void {
+            // GMADR, GTTMMADR and the complete reserved graphics backing interval.
+            const hit = @as(u32, @intFromBool(start < 0xc0000000 and 0xb0000000 < end)) |
+                (@as(u32, @intFromBool(start < 0xc1000000 and 0xc0000000 < end)) << 1) |
+                (@as(u32, @intFromBool(start < 0x90000000 and 0x8b800000 < end)) << 2);
+            self.summary.targets |= hit;
+            if (hit != 0 and self.summary.first_writer == 0) self.summary.first_writer = requester;
+        }
+    };
+}
+
+test "legacy tables honor the complete write path and identify passthrough" {
+    const Fixture = struct {
+        pages: [5]Page = @splat(@splat(0)),
+
+        pub fn page(self: *@This(), address: u64) ?*const volatile Page {
+            const index = (address - region_begin) / page_bytes;
+            return if (index < self.pages.len) &self.pages[index] else null;
+        }
+    };
+    var f: Fixture = .{};
+    f.pages[0][0] = (region_begin + page_bytes) | 1;
+    f.pages[1][2 * 0xa0] = (region_begin + 2 * page_bytes) | 1;
+    f.pages[1][2 * 0xa0 + 1] = 1;
+    f.pages[1][2 * 0xfa] = 9;
+    f.pages[1][2 * 0xfa + 1] = 1;
+    f.pages[2][0] = (region_begin + 3 * page_bytes) | 3;
+    f.pages[3][0] = 0xb0000083;
+    f.pages[3][1] = (region_begin + 4 * page_bytes) | 1;
+    f.pages[4][0] = 0x8c001003;
+    const read_only = scan(&f, region_begin, 1 << 1);
+    try std.testing.expectEqual(State.complete, read_only.state);
+    try std.testing.expectEqual(@as(u32, 5), read_only.pages);
+    try std.testing.expectEqual(@as(u32, 2), read_only.contexts);
+    try std.testing.expectEqual(@as(u32, 1), read_only.translated);
+    try std.testing.expectEqual(@as(u32, 1), read_only.passthrough);
+    try std.testing.expectEqual(@as(u32, 0xa1), read_only.first_writer);
+    try std.testing.expectEqual(@as(u32, 0xfb), read_only.first_passthrough);
+    try std.testing.expectEqual(@as(u32, 1), read_only.targets);
+    f.pages[3][2] = (region_begin + 4 * page_bytes) | 3;
+    const alias = scan(&f, region_begin, 1 << 1);
+    try std.testing.expectEqual(State.complete, alias.state);
+    try std.testing.expectEqual(@as(u32, 5), alias.targets);
+    try std.testing.expect(read_only.digest != alias.digest);
+    try std.testing.expectEqual(alias, scan(&f, region_begin, 1 << 1));
+    try std.testing.expectEqual(State.format, scan(&f, region_begin, 1 << 2).state);
+    f.pages[3][2] = region_end | 3;
+    const outside = scan(&f, region_begin, 1 << 1);
+    try std.testing.expectEqual(State.outside, outside.state);
+    try std.testing.expectEqual(@as(u64, region_end), outside.stopped_page);
+    f.pages[3][2] = region_begin | 3;
+    try std.testing.expectEqual(State.format, scan(&f, region_begin, 1 << 1).state);
+}

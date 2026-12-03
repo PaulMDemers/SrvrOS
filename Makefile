@@ -7618,7 +7618,7 @@ smoke-intel-bdw-blitter: $(SCANOUT_GUEST_DIR)/blitter $(KERNEL) $(USER_INIT) $(L
 $(LIMINE_DIR)/BOOTX64.EFI: | $(LIMINE_DIR)/.ready
 	@test -f $@
 
-AIR_EFI_PEER_SOURCES := boot/air-handoff/peer_root.zig kernel/include/srvros/air_efi_peer.h kernel/include/srvros/intel_dma_observe.h
+AIR_EFI_PEER_SOURCES := boot/air-handoff/peer_root.zig boot/air-handoff/peer_audit.zig kernel/include/srvros/air_efi_peer.h kernel/include/srvros/intel_dma_observe.h
 build/intel-gt-flush/AIRBOOT.EFI: boot/air-handoff/main.zig $(AIR_EFI_PEER_SOURCES) kernel/include/srvros/air_gpu_boot.h $(ZIG)
 	@mkdir -p $(@D)
 	$(ZIG) build-exe -target x86_64-uefi -O ReleaseSmall -Ikernel/include -Mroot=$< -femit-bin=$@

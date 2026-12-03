@@ -88,6 +88,24 @@ class PeerBootTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'register sample'):
             trace.decode(seed[trace.GRUB], probe, release, peer=True)
 
+    def test_efi_table_audit_is_bound_to_the_sampled_incumbent(self):
+        release = '0123456789abcdef'
+        seed = trace.seed(release)
+        probe = bytearray(seed[trace.PROBE])
+        probe[64:128] = b'entered ok\n'.ljust(64, b'\0')
+        probe[128:192] = b'publish ok\n'.ljust(64, b'\0')
+        root = 0x8afa8000
+        probe[192:256] = struct.pack('<4sIIIQQIIQQII', b'PVT1', 9, 0xc3000000, 0x10,
+                                    0x00d2008c20660462, 0x00f010da, 0, 0, root, 0x8afa7007, 0xc3000000, 0)
+        wire = '<4s7I3Q2I'
+        probe[320:384] = struct.pack(wire, b'PVA1', 2, 5, 2, 1, 1, 0, 5, 0x1234, root, 0, 0xa1, 0xfb)
+        result = trace.decode(seed[trace.GRUB], probe, release, peer=True)['peer_audit']['initial']
+        self.assertEqual((result['state'], result['targets'], result['first_writer'], result['first_passthrough']),
+                         ('complete', 5, 0xa0, 0xfa))
+        probe[320:384] = struct.pack(wire, b'PVA1', 2, 5, 2, 1, 1, 0, 5, 0x1234, 0x8afa9000, 0, 0xa1, 0xfb)
+        with self.assertRaisesRegex(ValueError, 'table audit'):
+            trace.decode(seed[trace.GRUB], probe, release, peer=True)
+
     def test_upper_drain_joins_three_pte_samples_to_the_census_and_restore(self):
         command, base, scope, drain = graphics_checkpoint('peer-upper-drain')
         for old, new in (('end=68000', 'end=868000'), ('end=46400', 'end=846400'),

@@ -95,10 +95,14 @@ issued zero PCI, VT-d and GGTT stores. This closes read-only preparation.
 
 The next checkpoint on PR 301 audits the current firmware peer root
 before Limine. Scope is the guarded EFI table reader and its host and
-Q35 checks. The audit records which requester contexts exist and
-whether their translations can target the display resources. This
-evidence is needed before choosing a replacement that preserves boot
-DMA. It leaves the running root, interrupt table and Pipe A in place.
+Q35 checks. The EFI reader follows legacy root, context and
+second-level tables inside the Air's observed reserved RAM and checks
+the EFI memory descriptor before reading each page. It separately
+counts passthrough and device-TLB contexts and reports effective
+translated writes to GMADR, GTTMMADR and the graphics RMRR. Both
+observations must agree. An unexpected pointer or format returns the
+first refused page. The audit leaves the running root, interrupt table
+and Pipe A in place.
 The inspected main tip `f1cdf2ee5` adds desktop changes under PR 598.
 This checkpoint stays on the device branch's validated boot baseline.
 

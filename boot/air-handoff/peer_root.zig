@@ -1,5 +1,6 @@
 const std = @import("std");
 const efi = std.os.uefi;
+pub const audit = @import("peer_audit.zig");
 const c = @cImport({
     @cInclude("srvros/air_efi_peer.h");
     @cInclude("srvros/air_gpu_boot.h");
@@ -12,6 +13,7 @@ const page_bytes = 4096;
 pub const scratch_offset = 128;
 const Services = efi.tables.BootServices;
 const Descriptor = efi.tables.MemoryDescriptor;
+const air_peer_cap = 0x00d2008c20660462;
 const config_guid: efi.Guid align(8) = .{
     .time_low = @truncate(c.AIR_EFI_PEER_GUID_LOW),
     .time_mid = @truncate(c.AIR_EFI_PEER_GUID_LOW >> 32),
@@ -199,10 +201,46 @@ pub fn inspectPeer(bs: *Services, sample: *RegisterSample) !PeerState {
     const previous: PeerState = .{ .unit = c.INTEL_DMA_AIR_PEER_UNIT, .status = sample.status,
         .root = sample.root, .irta = sample.irta };
     if (!c.air_efi_peer_incumbent_valid(&previous) or sample.version != 0x10 or
-        sample.cap != 0x00d2008c20660462 or sample.ecap != 0x00f010da or
+        sample.cap != air_peer_cap or sample.ecap != 0x00f010da or
         sample.faults != 0 or sample.pmen != 0 or sample.closing_status != previous.status)
         return error.ForeignPeerState;
     return previous;
+}
+
+const FirmwarePages = struct {
+    map: efi.tables.MemoryMapSlice,
+
+    pub fn page(self: FirmwarePages, address: u64) ?*const volatile audit.Page {
+        var found = false;
+        var regions = self.map.iterator();
+        while (regions.next()) |region| {
+            const start = region.physical_start;
+            if (region.number_of_pages > (std.math.maxInt(u64) - start) / page_bytes) return null;
+            const end = start + region.number_of_pages * page_bytes;
+            if (address >= end or address + page_bytes <= start) continue;
+            // scan() limits every address to the Air's recorded firmware RAM range.
+            // Require the current EFI map to keep each page reserved and readable.
+            if (found or address < start or address + page_bytes > end or region.attribute.rp or
+                (region.type != .reserved_memory_type and region.type != .runtime_services_data and
+                 region.type != .acpi_memory_nvs)) return null;
+            found = true;
+        }
+        return if (found) @ptrFromInt(address) else null;
+    }
+};
+
+pub fn auditIncumbent(bs: *Services, previous: PeerState) audit.Summary {
+    const unavailable: audit.Summary = .{ .root = previous.root };
+    if (previous.status != c.AIR_EFI_PEER_FIRMWARE_GSTS) return unavailable;
+    const info = bs.getMemoryMapInfo() catch return unavailable;
+    if (info.len > 4096 or info.descriptor_size < @sizeOf(Descriptor) or info.descriptor_size > 256 or
+        info.descriptor_size % @alignOf(Descriptor) != 0) return unavailable;
+    const scratch = bs.allocatePool(.loader_data, (info.len + 8) * info.descriptor_size) catch return unavailable;
+    defer bs.freePool(scratch.ptr) catch {};
+    const map = bs.getMemoryMap(scratch) catch return unavailable;
+    if (map.info.descriptor_size != info.descriptor_size) return unavailable;
+    const agaw: u5 = @truncate(@as(u64, air_peer_cap) >> 8);
+    return audit.scan(FirmwarePages{ .map = map }, previous.root, agaw);
 }
 
 fn tableDigest(bytes: usize, words: [*]const volatile u64) u64 {

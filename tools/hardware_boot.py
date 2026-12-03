@@ -827,6 +827,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
         if intel_edp_span_handoff == "peer-preflight":
             manifest["efi_trace_version"] = 1
             manifest["air_peer_transition_version"] = 1
+            manifest["air_peer_audit_version"] = 1
         if intel_gt_flush:
             manifest["efi_trace_version"] = 1
             manifest["efi_config_handoff"] = 1
