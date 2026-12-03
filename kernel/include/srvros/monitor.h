@@ -4,6 +4,7 @@
 
 void monitor_run(void);
 void monitor_run_a1466_capture(void);
+void monitor_poweroff(void);
 int64_t monitor_poweroff_control(uint64_t operation);
 
 #endif

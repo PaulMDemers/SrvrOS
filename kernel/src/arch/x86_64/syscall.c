@@ -1423,7 +1423,8 @@ static int64_t syscall_spawn_bg_args_fds(const char *user_path,
         return -1;
     }
 
-    if(process_try_spawn_private_helper(path,args,stdin_fd,stdout_fd,&result))return result;
+    if(!process_get_credentials(process_current()).uid &&
+       process_try_spawn_private_helper(path,args,stdin_fd,stdout_fd,&result))return result;
     scheduler_io_set_user_safe(false);scheduler_io_wait();
     if(process_should_exit_current())return SRV_ERR_INTR;
     flags = irq_save();
@@ -1501,10 +1502,17 @@ static int64_t syscall_exec(const struct syscall_exec_request *user_request,uint
     int64_t result;
 
     if(!copy_from_user(&request,user_request,sizeof(request))) return SRV_ERR_FAULT;
-    if(process_get_credentials(process_current()).uid &&
-        (request.flags!=SRV_EXEC_REPLACE || request.stdin_fd!=-1 || request.stdout_fd!=-1 ||
-         request.stderr_fd!=-1 || request.process_group || request.foreground || request.file_action_count))
-        return SRV_ERR_PERM;
+    struct process *caller=process_current();
+    bool isolated=process_get_credentials(caller).uid!=0;
+    if(isolated) {
+        if(request.flags==SRV_EXEC_REPLACE) {
+            if(process_scope_display_allowed(caller) || request.stdin_fd!=-1 ||
+               request.stdout_fd!=-1 || request.stderr_fd!=-1 || request.process_group ||
+               request.foreground || request.file_action_count) return SRV_ERR_PERM;
+        } else if(scope_token || !gui_scoped_member(process_pid(caller)) ||
+                  request.flags!=SRV_EXEC_BACKGROUND || request.foreground ||
+                  (request.process_group && request.process_group!=UINT64_MAX)) return SRV_ERR_PERM;
+    }
     if(scope_token && (!(request.flags&SRV_EXEC_BACKGROUND) || (request.flags&SRV_EXEC_REPLACE))) return SRV_ERR_INVAL;
     if(request.flags&~(SRV_EXEC_BACKGROUND|SRV_EXEC_REPLACE|SRV_EXEC_SET_SIGNAL_DEFAULT|SRV_EXEC_SET_SIGNAL_MASK|SRV_EXEC_INHERIT_FILES)) return SRV_ERR_INVAL;
     if((request.flags&SRV_EXEC_REPLACE) && (request.file_action_count || (request.flags&SRV_EXEC_INHERIT_FILES))) return SRV_ERR_INVAL;
@@ -1516,6 +1524,9 @@ static int64_t syscall_exec(const struct syscall_exec_request *user_request,uint
     if(request.file_action_count>SRV_SPAWN_FILE_ACTION_MAX) return SRV_ERR_INVAL;
     if(request.file_action_count && !copy_from_user(file_actions,request.file_actions,
         request.file_action_count*sizeof(file_actions[0]))) return SRV_ERR_FAULT;
+    if(isolated)for(uint64_t i=0;i<request.file_action_count;i++)
+        if(file_actions[i].type!=SRV_SPAWN_FILE_ACTION_DUP2 &&
+           file_actions[i].type!=SRV_SPAWN_FILE_ACTION_CLOSE) return SRV_ERR_PERM;
     for(uint64_t i=0;i<request.file_action_count;i++) if(file_actions[i].type==SRV_SPAWN_FILE_ACTION_OPEN) {
         error=copy_exec_string(file_actions[i].path,action_paths[i],sizeof(action_paths[i]),SRV_ERR_NAMETOOLONG);
         if(error) return error;
@@ -1530,7 +1541,7 @@ static int64_t syscall_exec(const struct syscall_exec_request *user_request,uint
     uint64_t request_mask=(scope_token?1ull:0)|(request.flags!=SRV_EXEC_BACKGROUND?2ull:0)|
         ((request.stdin_fd!=-1 || request.stdout_fd!=-1 || request.stderr_fd!=-1)?4ull:0)|
         (request.process_group?8ull:0)|(request.foreground?16ull:0)|(request.file_action_count?32ull:0);
-    if(!request_mask) {
+    if(!isolated && !request_mask) {
         if(process_try_spawn_private(path,argc,argv,envc,envp,&result))return result;
     } else scheduler_launch_trace_exec(LAUNCH_TRACE_REQUEST,request_mask,0,0,0);
     scheduler_io_set_user_safe(false);scheduler_io_wait();
@@ -1588,11 +1599,11 @@ static int64_t syscall_session_scope(uint64_t op,uint64_t token,void *payload) {
         }
         return 0;
     }
-    if(op==SRV_SCOPE_EXEC) {
+    if(op==SRV_SCOPE_EXEC || op==SRV_SCOPE_EXEC_DISPLAY) {
         struct srv_scope_exec request;
         if(!payload || !copy_from_user(&request,payload,sizeof(request))) return SRV_ERR_FAULT;
         if(request.version!=SRV_SCOPE_VERSION || request.size!=sizeof(request) || request.reserved) return SRV_ERR_INVAL;
-        int64_t result=process_scope_reserve(token);if(result) return result;
+        int64_t result=process_scope_reserve(token,op==SRV_SCOPE_EXEC_DISPLAY);if(result) return result;
         result=syscall_exec((const struct syscall_exec_request *)request.request,token);
         process_scope_cancel_reservation(token);return result;
     }
@@ -1612,30 +1623,35 @@ static int64_t syscall_session_scope(uint64_t op,uint64_t token,void *payload) {
 
 static int64_t syscall_fs_write(const char *user_path, const uint8_t *buffer, uint64_t length) {
     char path[MAX_PATH_LENGTH];
-    uint8_t *copy;
-    int64_t result;
     if(length > MAX_SYSCALL_COPY) return SRV_ERR_FBIG;
     int64_t error=copy_storage_path(user_path,path,sizeof(path),false);
     if(error) return error;
+    struct process_credentials credentials=process_get_credentials(process_current());
+    if(credentials.uid) {
+        error=vfs_lookup(path) ? vfs_check_access(path,credentials.uid,credentials.gid,2) :
+            vfs_check_parent_access(path,credentials.uid,credentials.gid,3);
+        if(error<0)return error;
+    }
 
     /* Native whole-file publication must not invalidate a live POSIX content
      * object. Callers can close their handles or use descriptor writes. */
     if(process_has_open_vfs_prefix(path)) return SRV_ERR_AGAIN;
     /* A zero-byte replacement is still one directory publication. Do not open
      * O_TRUNC first: the old contents survive until exFAT publishes this data. */
-    if (length == 0) return exfat_write_file(path, NULL, 0) ? 0 : -1;
-    copy = kmalloc(length);
-    if (copy == NULL) {
-        return -1;
+    uint8_t *copy=NULL;
+    if(length) {
+        copy=kmalloc(length);
+        if(!copy)return -1;
+        if(!copy_from_user(copy,buffer,length)) {
+            kfree(copy);
+            return -1;
+        }
     }
-    if (!copy_from_user(copy, buffer, length)) {
-        kfree(copy);
-        return -1;
-    }
-
-    result = exfat_write_file(path, copy, length) ? (int64_t)length : -1;
-    kfree(copy);
-    return result;
+    bool written=credentials.uid ?
+        exfat_write_file_owned(path,copy,length,process_creation_mode(0666),credentials.uid,credentials.gid) :
+        exfat_write_file(path,copy,length);
+    if(copy)kfree(copy);
+    return written?(int64_t)length:-1;
 }
 
 static int64_t syscall_fs_append(const char *user_path, const uint8_t *buffer, uint64_t length) {
@@ -2687,7 +2703,10 @@ static int64_t syscall_gfx_mode_set(uint64_t index) {
 
 static bool gfx_write_allowed(void) {
     struct process *p = process_current();
-    return display_present_can_write(p ? process_pid(p) : 0);
+    uint64_t pid=p?process_pid(p):0;
+    if(process_get_credentials(p).uid && (!process_scope_display_allowed(p) ||
+        !gui_server_is_owner(pid) || !console_framebuffer_muted_by(pid))) return false;
+    return display_present_can_write(pid);
 }
 static int64_t syscall_gfx_present(unsigned operation) {
     struct process *p = process_current();
@@ -2822,7 +2841,15 @@ static int64_t syscall_gfx_console_mute(uint64_t muted) {
     if (process == NULL) {
         return -1;
     }
-    console_set_framebuffer_muted_owner(process_pid(process), muted != 0);
+    uint64_t pid=process_pid(process);
+    if(process_get_credentials(process).uid) {
+        uint64_t flags=irq_save();
+        bool changed=muted==1 && process_scope_display_allowed(process) && gui_server_is_owner(pid) &&
+            console_claim_scoped_framebuffer(pid);
+        irq_restore(flags);
+        return changed?0:SRV_ERR_PERM;
+    }
+    console_set_framebuffer_muted_owner(pid, muted != 0);
     return 0;
 }
 
@@ -3023,7 +3050,7 @@ static int64_t syscall_mouse_scan(struct syscall_mouse_event *event) {
 }
 
 static int64_t syscall_gui_register(void) {
-    return gui_register_server();
+    return gui_register_server(process_get_credentials(process_current()).uid!=0);
 }
 
 static int64_t syscall_gui_send(const struct gui_message *message) {
@@ -4742,10 +4769,41 @@ static bool namespace_syscall(const struct isr_frame *frame) {
  * narrower than the privileged launch, file and device interfaces. */
 static bool isolated_syscall_allowed(const struct isr_frame *frame) {
     switch(frame->rax) {
+    case SYS_GUI_REGISTER: case SYS_GFX_INFO:
+        return process_scope_display_allowed(process_current());
+    case SYS_POWEROFF:
+        return frame->rdi==SRV_POWEROFF_QUERY && process_scope_display_allowed(process_current());
+    case SYS_GUI_KEYBOARD_MODE:
+        if(frame->rdi!=1) return false;
+        /* fall through */
+    case SYS_GUI_KEYBOARD_READ: case SYS_MOUSE_SCAN: case SYS_GFX_CONSOLE_MUTE:
+    case SYS_GFX_PRESENT_BEGIN: case SYS_GFX_PRESENT: case SYS_GFX_PRESENT_END:
+    case SYS_GFX_BLIT_RECT: case SYS_GFX_BLIT_SCALED_RECT: {
+        struct process *process=process_current();
+        return process_scope_display_allowed(process) && gui_server_is_owner(process_pid(process));
+    }
+    case SYS_PROC_LIST:
+        return (frame->rdi&SRV_PROC_LIST_BY_PID) &&
+            gui_scoped_member(process_pid(process_current())) &&
+            gui_scoped_member(frame->rdi&~SRV_PROC_LIST_BY_PID);
+    case SYS_PROC_EXIT_STATUS: case SYS_KILL:
+        return gui_scoped_member(process_pid(process_current())) && gui_scoped_member(frame->rdi);
+    case SYS_GUI_SEND: case SYS_GUI_RECV: case SYS_GUI_WAIT: case SYS_GUI_WAIT_IO:
+    case SYS_GUI_CANCEL_WAIT: case SYS_GUI_SERVER_WAIT:
+    case SYS_GUI_SURFACE_CREATE: case SYS_GUI_SURFACE_DESTROY:
+    case SYS_GUI_SURFACE_BLIT: case SYS_GUI_SURFACE_COPY:
+    case SYS_THREAD_CREATE: case SYS_THREAD_EXIT: case SYS_THREAD_JOIN:
+    case SYS_THREAD_DETACH: case SYS_THREAD_STATUS: case SYS_THREAD_SIGNAL:
+    case SYS_SIGNAL_CONFIG: case SYS_SIGNAL_POLL:
+    case SYS_PIPE: case SYS_PIPE2: case SYS_PIPE_PAIR: case SYS_PIPE_PAIR_FLAGS:
+    case SYS_PIPE_MESSAGE: case SYS_PIPE_SEND_RIGHTS: case SYS_PIPE_RECV_RIGHTS:
+    case SYS_POLL: case SYS_DUP: case SYS_DUP2: case SYS_DUP3:
+    case SYS_SPAWN_BG_ARGS_FDS: case SYS_FS_WRITE:
+        return gui_scoped_member(process_pid(process_current()));
     case SYS_PROCESS_CREDENTIALS:
     case SYS_EXIT: case SYS_FORK: case SYS_EXEC:
     case SYS_GETPID: case SYS_GETPPID: case SYS_EXEPATH:
-    case SYS_YIELD: case SYS_SLEEP_TICKS: case SYS_REALTIME_US: case SYS_MONOTONIC_US:
+    case SYS_YIELD: case SYS_TICKS: case SYS_SLEEP_TICKS: case SYS_REALTIME_US: case SYS_MONOTONIC_US:
     case SYS_SBRK: case SYS_MUNMAP: case SYS_MPROTECT:
     case SYS_THREAD_SELF: case SYS_FUTEX_WAIT: case SYS_FUTEX_WAKE:
     case SYS_SIGNAL_PENDING: case SYS_SIGNAL_CONSUME: case SYS_SIGNAL_MASK:
@@ -4756,13 +4814,17 @@ static bool isolated_syscall_allowed(const struct isr_frame *frame) {
     case SYS_FILE_STREAM: case SYS_MOUNT_SNAPSHOT: case SYS_FILE_CHANGE:
         return true;
     case SYS_DIRECTORY:
-        return frame->rdi==SRV_DIRECTORY_READ;
+        return frame->rdi==SRV_DIRECTORY_READ ||
+            ((frame->rdi==SRV_DIRECTORY_READ_INFO || frame->rdi==SRV_DIRECTORY_PATH) &&
+             gui_scoped_member(process_pid(process_current())));
     case SYS_FCNTL:
-        return frame->rsi==SRV_F_GETFL;
+        return frame->rsi==SRV_F_GETFL ||
+            ((frame->rsi==SRV_F_SETFL || frame->rsi==SRV_F_SETFD || frame->rsi==SRV_F_GETFD) &&
+             gui_scoped_member(process_pid(process_current())));
     case SYS_READ:
         return !process_fd_is_console(process_current(),frame->rdi,true);
     case SYS_WAIT:
-        return (frame->rdx&SRV_WAIT_POSIX)!=0;
+        return (frame->rdx&SRV_WAIT_POSIX)!=0 || gui_scoped_member(process_pid(process_current()));
     case SYS_MMAP:
         return (frame->rcx&(SRV_MAP_ANONYMOUS|SRV_MAP_PRIVATE|SRV_MAP_SHARED))==
             (SRV_MAP_ANONYMOUS|SRV_MAP_PRIVATE) && frame->r8==UINT64_MAX;

@@ -4213,13 +4213,14 @@ $(USER_SCOPEPROBE): $(ZIG) $(USER_CRT0_OBJ) $(SCOPEPROBE_OBJ) $(USER_LIB_OBJ) us
 -include $(SCOPEPROBE_OBJ:.o=.d)
 
 LOCAL_AUTH_OBJ := $(addprefix build/userspace/localauth/,accounts.c.o console.c.o crypto.c.o vendor/monocypher.c.o)
-LOCAL_AUTH_SIGNIN := build/userspace/localauth/signin.c.o
+LOCAL_AUTH_SIGNIN := build/userspace/localauth/signin.c.o build/userspace/localauth/desktop_login.c.o
 LOCAL_AUTH_ENROLL := build/userspace/localauth/enroll.c.o
 LOCAL_AUTH_SESSION := build/userspace/localauth/session.c.o
 LOCAL_AUTH_RESET_TEST_OBJ := $(addprefix build/userspace/localauth/,accounts-reset-test.o enroll-reset-test.o)
 
-$(USER_LOCAL_SIGNIN): $(LOCAL_AUTH_SIGNIN) $(LOCAL_AUTH_OBJ) $(USER_CRT0_OBJ) $(USER_LIB_OBJ) $(ZIG) userspace/app.ld
-	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) $(LOCAL_AUTH_SIGNIN) $(LOCAL_AUTH_OBJ) $(USER_LIB_OBJ) -o $@
+build/userspace/localauth/desktop_login.c.o: USER_CFLAGS += -I $(DESK_WIDGETS_INCLUDE)
+$(USER_LOCAL_SIGNIN): $(LOCAL_AUTH_SIGNIN) $(LOCAL_AUTH_OBJ) $(DESK_WIDGETS_A) $(USER_CRT0_OBJ) $(USER_LIB_OBJ) $(ZIG) userspace/app.ld
+	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) $(LOCAL_AUTH_SIGNIN) $(LOCAL_AUTH_OBJ) $(DESK_WIDGETS_A) $(USER_LIB_OBJ) -o $@
 
 $(USER_LOCAL_ENROLL): $(LOCAL_AUTH_ENROLL) $(LOCAL_AUTH_OBJ) $(USER_CRT0_OBJ) $(USER_LIB_OBJ) $(ZIG) userspace/app.ld
 	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) $(LOCAL_AUTH_ENROLL) $(LOCAL_AUTH_OBJ) $(USER_LIB_OBJ) -o $@
@@ -5825,6 +5826,11 @@ build/userspace/test_local_isolation.elf: tools/test_local_isolation.c $(USER_CR
 	mkdir -p $(@D)
 	$(CC) $(USER_CFLAGS) -c $< -o build/userspace/test_local_isolation.o
 	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) build/userspace/test_local_isolation.o $(USER_LIB_OBJ) -o $@
+
+build/userspace/test_desktop_scope.elf: tools/test_desktop_scope.c $(USER_CRT0_OBJ) $(USER_LIB_OBJ) $(ZIG) userspace/app.ld
+	mkdir -p $(@D)
+	$(CC) $(USER_CFLAGS) -c $< -o build/userspace/test_desktop_scope.o
+	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) build/userspace/test_desktop_scope.o $(USER_LIB_OBJ) -o $@
 
 # Diagnostic helper injected only into disposable less-test images.
 build/userspace/test_less_probe.elf: tools/test_less_probe.c userspace/widgets/src/terminal.c $(USER_CRT0_OBJ) $(USER_LIB_OBJ) $(ZIG) userspace/app.ld

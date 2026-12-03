@@ -1,6 +1,7 @@
 #include <srvros/desktop_file.h>
 #include <srvros/sys.h>
 #include <dirent.h>
+#include <stdbool.h>
 #include <string.h>
 #include <stdio.h>
 #include <signal.h>
@@ -51,6 +52,11 @@ static unsigned file_checksum(const char *path,uint64_t *length,uint32_t *checks
     if(close(fd)) result=DESK_FILE_IO;
     if(!result) { *length=total;*checksum=~crc; }return result;
 }
+static bool storage_change_committed(void) {
+    /* exFAT commits each successful mutation to its volume. Only a privileged
+     * worker can request the existing additional system-wide flush. */
+    return geteuid()!=0 || srv_sync()==0;
+}
 static unsigned change_file(const struct desk_file_request *q) {
     struct desk_file_change change;memcpy(&change,input,sizeof(change));
     if(!change.inode || change.directory>1 || change.reserved || !memchr(change.destination,0,sizeof(change.destination)) ||
@@ -71,7 +77,7 @@ static unsigned change_file(const struct desk_file_request *q) {
     if(result==SRV_FILE_BUSY) return DESK_FILE_BUSY;
     if(result==SRV_FILE_LIMIT) return DESK_FILE_TOO_LARGE;
     if(result==SRV_FILE_INVALID) return DESK_FILE_INVALID;
-    if(result || srv_sync()) return DESK_FILE_IO;
+    if(result || !storage_change_committed()) return DESK_FILE_IO;
     struct stat st;
     if(q->operation==DESK_FILE_DELETE) return stat(q->path,&st)<0 && errno==ENOENT?DESK_FILE_OK:DESK_FILE_IO;
     if(stat(change.destination,&st) || (uint64_t)st.st_size!=change.size || !!S_ISDIR(st.st_mode)!=!!change.directory) return DESK_FILE_IO;
@@ -99,7 +105,7 @@ static void perform(const struct desk_file_request *q,struct desk_file_response 
                 r->status=DESK_FILE_CHANGED;
         }
         if(!r->status) {
-            if(srv_fs_replace(q->path,input,q->length)!=(long)q->length || srv_sync()!=0) r->status=DESK_FILE_IO;
+            if(srv_fs_replace(q->path,input,q->length)!=(long)q->length || !storage_change_committed()) r->status=DESK_FILE_IO;
             else {
                 uint32_t bytes=0;
                 if(read_file(q->path,output,&bytes)!=DESK_FILE_OK || bytes!=q->length || memcmp(output,input,bytes)) r->status=DESK_FILE_IO;
@@ -107,7 +113,7 @@ static void perform(const struct desk_file_request *q,struct desk_file_response 
         }
     } else if(q->operation==DESK_FILE_MKDIR) {
         if(mkdir(q->path,0755)) r->status=DESK_FILE_IO;
-        else if(srv_sync()!=0) r->status=DESK_FILE_IO;
+        else if(!storage_change_committed()) r->status=DESK_FILE_IO;
     } else if(q->operation==DESK_FILE_LIST) {
         /* OPEN_MODE resolves every component and publishes the directory fd
          * under one filesystem admission. POSIX open would first run a

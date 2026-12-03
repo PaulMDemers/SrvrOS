@@ -81,8 +81,10 @@ during the transfer.
 [Offline export](disk-installation.md#recoverable-offline-export-publication)
 selects a catalogued profile with a home directly under `/fat/home`. Its v2
 bundles can be the source for this console import. The nested account-owned
-slot has its own recovery path. Authenticated desktop launch and graphical
-Profiles integration are tracked in [SrvrOS #550](https://github.com/PaulMDemers/SrvrOS/pull/550).
+slot has its own recovery path. The [authenticated desktop](disk-installation.md#install-with-desktop-sign-in)
+opens the private account home and stores its settings there. Graphical
+transfer and applying the contents of the nested portable-profile slot
+remain separate work.
 
 ## Initial host fixture milestone — historical record
 

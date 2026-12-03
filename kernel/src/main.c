@@ -60,6 +60,7 @@
 #include <srvros/keyboard.h>
 #include <srvros/lpss_spi.h>
 #include <srvros/monitor.h>
+#include <srvros/local_auth.h>
 #include <srvros/mouse.h>
 #include <srvros/net.h>
 #include <srvros/pci.h>
@@ -218,7 +219,8 @@ static bool cmdline_has_token(const char *cmdline, const char *token) {
     return false;
 }
 
-enum local_auth_boot { LOCAL_AUTH_DEFAULT, LOCAL_AUTH_SIGNIN, LOCAL_AUTH_RECOVERY, LOCAL_AUTH_INVALID };
+enum local_auth_boot { LOCAL_AUTH_DEFAULT, LOCAL_AUTH_SIGNIN, LOCAL_AUTH_DESKTOP,
+    LOCAL_AUTH_RECOVERY, LOCAL_AUTH_INVALID };
 
 static enum local_auth_boot local_auth_boot_mode(const char *cmdline) {
     static const char key[] = "srvros.auth=";
@@ -236,6 +238,7 @@ static enum local_auth_boot local_auth_boot_mode(const char *cmdline) {
     }
     if (!seen) return LOCAL_AUTH_DEFAULT;
     if (cmdline_has_token(cmdline, "srvros.auth=local")) return LOCAL_AUTH_SIGNIN;
+    if (cmdline_has_token(cmdline, "srvros.auth=desktop")) return LOCAL_AUTH_DESKTOP;
     if (cmdline_has_token(cmdline, "srvros.auth=recovery")) return LOCAL_AUTH_RECOVERY;
     return LOCAL_AUTH_INVALID;
 }
@@ -2483,6 +2486,7 @@ void kmain(void) {
     struct block_device *installed_volume = NULL;
     const char *installed_reason = NULL;
     enum local_auth_boot auth_mode = local_auth_boot_mode(cmdline);
+    bool authenticated_boot = auth_mode == LOCAL_AUTH_SIGNIN || auth_mode == LOCAL_AUTH_DESKTOP;
     if (auth_mode == LOCAL_AUTH_INVALID) {
         boot_set_framebuffer_quiet(false);
         console_write("local-auth: invalid boot option. Restart in explicit recovery mode.\n");
@@ -2492,7 +2496,7 @@ void kmain(void) {
     enum installed_root_result installed = installed_root_select(cmdline,
         &installed_volume, &installed_reason);
     if (installed == INSTALLED_ROOT_SELECTED) {
-        bool mounted = auth_mode == LOCAL_AUTH_SIGNIN
+        bool mounted = authenticated_boot
             ? exfat_mount_block_device_auth("/fat", installed_volume)
             : exfat_mount_block_device_clean("/fat", installed_volume);
         if (!mounted) {
@@ -2682,12 +2686,19 @@ void kmain(void) {
     if (ehci_trackpad_desktop_trial)
         ehci_desktop_trial(trial_release, ehci_log_volume, ehci_trackpad_ready, timer_running,
             ehci_desktop_trace, ehci_desktop_gestures);
-    if (auth_mode == LOCAL_AUTH_SIGNIN) {
+    if (authenticated_boot) {
         boot_set_framebuffer_quiet(false);
         console_clear();
         if (installed == INSTALLED_ROOT_SELECTED && timer_running && trusted_local_signin()) {
-            console_write("local-auth: console sign-in\n");
-            (void)process_run_elf("/fat/bin/local-signin");
+            if (auth_mode == LOCAL_AUTH_DESKTOP) {
+                console_write("local-auth: desktop sign-in\n");
+                unsigned status;
+                (void)process_run_elf_args_status("/fat/bin/local-signin", "--desktop", &status);
+                if (status == SRV_LOCAL_AUTH_SHUTDOWN) monitor_poweroff();
+            } else {
+                console_write("local-auth: console sign-in\n");
+                (void)process_run_elf("/fat/bin/local-signin");
+            }
         }
         console_write("local-auth: sign-in unavailable. Restart in explicit recovery mode.\n");
         console_sync();

@@ -1287,7 +1287,7 @@ static bool prepare_power_transition(const char *action) {
     return ehci_desktop_trackpad_stop() && ehci_monitor_stop();
 }
 
-static void poweroff(void) {
+void monitor_poweroff(void) {
     if (!arch_poweroff_available()) {
         console_write("poweroff: ACPI S5 is unavailable\n");
         return;
@@ -1385,7 +1385,7 @@ static void run_command(char *line) {
         if(args && streq(args,"battery"))desktop_battery_session_run();
         else console_write("usage: desktop battery (requires mounted Home and battery runtime kernel)\n");
     } else if (streq(command, "poweroff")) {
-        poweroff();
+        monitor_poweroff();
     } else if (streq(command, "reboot")) {
         if (prepare_power_transition("reboot")) arch_reboot();
     } else if (streq(command, "fsck")) {
@@ -1497,7 +1497,7 @@ void monitor_run(void) {
         read_line("srv> ", line, sizeof(line));
         if (__atomic_load_n(&poweroff_pending, __ATOMIC_ACQUIRE)) {
             console_putc('\n');
-            poweroff();
+            monitor_poweroff();
             __atomic_store_n(&poweroff_pending, false, __ATOMIC_RELEASE);
         } else run_command(line);
     }

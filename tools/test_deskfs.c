@@ -5,6 +5,8 @@
 #include <stdarg.h>
 #include <unistd.h>
 static unsigned legacy_directory_opens,native_directory_opens;
+static uid_t worker_uid;
+static uid_t worker_geteuid(void) { return worker_uid; }
 static int fail_directory_open;
 static int worker_posix_open(const char *path,int flags,...) {
     mode_t mode=0;
@@ -13,10 +15,12 @@ static int worker_posix_open(const char *path,int flags,...) {
     return open(path,flags,mode);
 }
 #define open worker_posix_open
+#define geteuid worker_geteuid
 #define main deskfs_guest_main
 #include "../userspace/deskfs/deskfs.c"
 #undef main
 #undef open
+#undef geteuid
 long srv_open_mode(const char *path,uint64_t flags) {
     /* The real worker must enter the atomic resolver/open contract directly;
      * a separate libc path resolver can lose the next quiescent storage turn. */
@@ -90,7 +94,10 @@ int main(void) {
     q.operation=DESK_FILE_WRITE;q.expected_crc=r.crc;q.length=0;perform(&q,&r);
     assert(!r.status && writes==3);q.operation=DESK_FILE_READ;perform(&q,&r);assert(!r.status && !r.length);
     q.operation=DESK_FILE_WRITE;q.expected_crc=0;q.length=5;write_failure=1;perform(&q,&r);assert(r.status==DESK_FILE_IO);
-    write_failure=0;sync_failure=1;perform(&q,&r);assert(r.status==DESK_FILE_IO);sync_failure=0;
+    write_failure=0;sync_failure=1;perform(&q,&r);assert(r.status==DESK_FILE_IO);
+    worker_uid=1001;q.expected_crc=desk_file_crc(input,q.length);
+    perform(&q,&r);assert(!r.status);
+    worker_uid=0;sync_failure=0;
     q.operation=DESK_FILE_MKDIR;snprintf(q.path,sizeof(q.path),"%s/folder",dir);perform(&q,&r);assert(!r.status);
     q.operation=DESK_FILE_LIST;strcpy(q.path,dir);perform(&q,&r);
     assert(!r.status && r.count==2 && r.length==2*sizeof(struct desk_file_entry) && !r.truncated);

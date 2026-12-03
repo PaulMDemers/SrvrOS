@@ -131,20 +131,24 @@ def validate_identity_uuid(partition_guid):
 
 def identity_config(partition_guid, *, auth=None):
     validate_identity_uuid(partition_guid)
-    if auth not in (None, 'local', 'recovery'):
-        raise ValueError('invalid console authentication mode')
+    if auth not in (None, 'local', 'desktop', 'recovery'):
+        raise ValueError('invalid local authentication mode')
     auth_arg = '' if auth is None else f' srvros.auth={auth}'
     return CONFIG.replace(b"    cmdline: srvros.virtio=on\n",
         f"    cmdline: srvros.virtio=on srvros.root={partition_guid} srvros.root-format=exfat-v1 srvros.root-role=system{auth_arg}\n".encode('ascii'))
 
 
 def validate_identity_plan(plan):
-    """Validate shared root-selection and console mode fields, without I/O."""
+    """Validate root-selection and authentication mode fields, without I/O."""
     if 'console_auth' in plan and plan['console_auth'] is not True:
         raise ValueError('invalid console authentication flag')
+    if 'desktop_auth' in plan and plan['desktop_auth'] is not True:
+        raise ValueError('invalid desktop authentication flag')
+    if 'console_auth' in plan and 'desktop_auth' in plan:
+        raise ValueError('conflicting authentication flags')
     selection = plan.get('selection')
     if selection is None:
-        if any(k in plan for k in ('gpt', 'config', 'console_auth')):
+        if any(k in plan for k in ('gpt', 'config', 'console_auth', 'desktop_auth')):
             raise ValueError('unexpected root selection fields')
         return None
     if selection != {'mode': 'identity-bound', 'format': 'exfat-v1', 'role': 'system'}:
@@ -157,8 +161,8 @@ def validate_identity_plan(plan):
         validate_identity_uuid(value)
     if len(set(identifiers)) != 3 or gpt['exfat_partition_name'] != 'srvros-system-v1':
         raise ValueError('invalid identity-bound plan')
-    config = (identity_config(identifiers[2], auth='local') if plan.get('console_auth') is True
-              else identity_config(identifiers[2]))
+    auth = 'desktop' if plan.get('desktop_auth') else 'local' if plan.get('console_auth') else None
+    config = identity_config(identifiers[2], auth=auth)
     if plan['config'] != config.decode('ascii'):
         raise ValueError('invalid identity-bound plan')
     return selection
@@ -183,12 +187,14 @@ def load_profile(record, home, alias, uid, gid):
         return bundle.metadata, profile_metadata(bundle, home, alias, uid, gid)
 
 
-def prepare(staging_dir, kernel, bootx64, exfat, init, *, identity_bound=False, console_auth=False,
+def prepare(staging_dir, kernel, bootx64, exfat, init, *, identity_bound=False, console_auth=False, desktop_auth=False,
             profile_bundle=None, profile_home=None, profile_alias=None, profile_uid=None,
             profile_gid=None, profile_driver=None, profile_expected_id=None):
     target = checked_path(staging_dir)
-    if type(console_auth) is not bool or (console_auth and not identity_bound):
-        raise ValueError('console authentication requires identity-bound mode')
+    if type(console_auth) is not bool or type(desktop_auth) is not bool or (console_auth and desktop_auth):
+        raise ValueError('choose a single local authentication mode')
+    if (console_auth or desktop_auth) and not identity_bound:
+        raise ValueError('local authentication requires identity-bound mode')
     options = (profile_bundle, profile_home, profile_alias, profile_uid, profile_gid, profile_driver)
     if any(value is not None for value in options) and (not identity_bound or any(value is None for value in options)):
         raise ValueError('profile requires identity-bound mode and all profile options')
@@ -234,8 +240,10 @@ def prepare(staging_dir, kernel, bootx64, exfat, init, *, identity_bound=False, 
         plan['gpt'] = gpt
         if console_auth:
             plan['console_auth'] = True
-        plan['config'] = (identity_config(gpt['exfat_partition_guid'], auth='local') if console_auth
-                          else identity_config(gpt['exfat_partition_guid'])).decode('ascii')
+        if desktop_auth:
+            plan['desktop_auth'] = True
+        auth = 'desktop' if desktop_auth else 'local' if console_auth else None
+        plan['config'] = identity_config(gpt['exfat_partition_guid'], auth=auth).decode('ascii')
     write_json(target / 'plan.json', plan)
     with open(target / 'plan.sha256', 'x') as f:
         f.write(digest(target / 'plan.json') + '\n')
@@ -693,7 +701,9 @@ def main():
     for name in ('kernel', 'bootx64', 'exfat', 'init'):
         prep.add_argument('--' + name, required=True)
     prep.add_argument('--identity-bound', action='store_true')
-    prep.add_argument('--console-auth', action='store_true')
+    auth = prep.add_mutually_exclusive_group()
+    auth.add_argument('--console-auth', action='store_true')
+    auth.add_argument('--desktop-auth', action='store_true')
     sub.add_parser('console-recovery-config').add_argument('root_guid')
     for name in ('bundle', 'home', 'alias', 'driver', 'expected-id'):
         prep.add_argument('--profile-' + name)
@@ -735,7 +745,8 @@ def main():
             return
         if args.action == 'prepare':
             result = prepare(args.staging_dir, args.kernel, args.bootx64, args.exfat, args.init,
-                identity_bound=args.identity_bound, console_auth=args.console_auth, profile_bundle=args.profile_bundle,
+                identity_bound=args.identity_bound, console_auth=args.console_auth, desktop_auth=args.desktop_auth,
+                profile_bundle=args.profile_bundle,
                 profile_home=args.profile_home, profile_alias=args.profile_alias, profile_uid=args.profile_uid,
                 profile_gid=args.profile_gid, profile_driver=args.profile_driver,
                 profile_expected_id=args.profile_expected_id)
