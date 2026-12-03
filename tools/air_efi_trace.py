@@ -251,17 +251,26 @@ def _decode_peer_audit(block, incumbent):
     (magic, state, pages, contexts, translated, passthrough, device_tlb, targets,
      digest, root, stopped_page, writer, bypass) = struct.unpack('<4s7I3Q2I', block)
     states = {1: 'unavailable', 2: 'complete', 3: 'outside', 4: 'format'}
-    if (magic != b'PVA1' or state not in states or not incumbent or root != incumbent
-            or not 0 <= pages <= 56 or contexts > 65536 or translated + passthrough != contexts
+    limit = 56
+    if magic == b'PVA2':
+        states.update({5: 'budget', 6: 'changed'})
+        limit = 128
+    if (magic not in (b'PVA1', b'PVA2') or state not in states or not incumbent or root != incumbent
+            or pages > limit or contexts > 65536 or translated + passthrough != contexts
             or device_tlb > translated or targets > 7 or max(writer, bypass) > 65536
             or bool(writer) != bool(targets) or bool(bypass) != bool(passthrough)
             or (state == 2 and (not pages or stopped_page))
-            or (state == 1 and (pages or contexts or stopped_page))):
+            or (state == 1 and (pages or contexts or stopped_page))
+            or (state == 5 and (pages != limit or not stopped_page or stopped_page & 4095))
+            or (state == 6 and (not pages or not stopped_page or stopped_page & 4095))):
         raise ValueError('Invalid EFI peer table audit')
-    return dict(state=states[state], pages=pages, contexts=contexts, translated=translated,
-                passthrough=passthrough, device_tlb=device_tlb, targets=targets, digest=digest,
-                root=root, stopped_page=stopped_page, first_writer=writer-1 if writer else None,
-                first_passthrough=bypass-1 if bypass else None)
+    result = dict(state=states[state], pages=pages, contexts=contexts, translated=translated,
+                  passthrough=passthrough, device_tlb=device_tlb, targets=targets, digest=digest,
+                  root=root, stopped_page=stopped_page, first_writer=writer-1 if writer else None,
+                  first_passthrough=bypass-1 if bypass else None)
+    if magic == b'PVA2':
+        result['version'] = 2
+    return result
 
 
 def _decode_peer_descriptor(block, page):

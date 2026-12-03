@@ -291,6 +291,24 @@ incomplete because both incumbent table walks refused the first context
 page at `0x7877f000` in EFI Boot Services Data. The native traffic hold,
 peer-write retirement and fresh engine and L3 completion remain open.
 
+The Air-only follow-up at main baseline `885d97537` extends the EFI
+helper and trace collector. It admits the observed `0x78704000` to
+`0x78883000` Boot Services Data descriptor only for the matched incumbent
+root and IRTA and with the original descriptor attributes. The walk
+follows validated table pointers within the two known windows, excludes
+the interrupt table and snapshots at most 128 pages per pass. It rereads
+every captured page before recording a complete pass. The collector
+requires matching opening and closing results from the new receipt
+format and preserves the first page that is outside the scope, unstable,
+or beyond the budget.
+
+The copies are temporary EFI loader memory and are freed before the
+helper returns. The original Pipe A backing and read-only kernel checks
+remain part of the same boot. Boot Services Data may be reclaimed after
+`ExitBootServices`. This audit describes the firmware's translations
+while boot services are active. It supplies no continuing requester hold
+or completion authority. [UEFI boot services specification](https://uefi.org/specs/UEFI/2.10_A/07_Services_Boot_Services.html)
+
 The EFI peer-root preparation checkpoint starts at `670bfa996` on main
 `9e5071e63`. Air6,1 PR 567 and Pro11,2 PR 590 remain separate. Scope is
 the Air EFI preflight, the shared VT-d table encoder and its Q35 loader

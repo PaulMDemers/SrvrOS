@@ -657,8 +657,8 @@ class Runner:
             state['air_peer_preparation'] = True
             if payload.get('air_peer_transition_version') == 1:
                 state['air_peer_transition_version'] = 1
-            if payload.get('air_peer_audit_version') == 1:
-                state['air_peer_audit_version'] = 1
+            if payload.get('air_peer_audit_version') in (1, 2):
+                state['air_peer_audit_version'] = payload['air_peer_audit_version']
             if payload.get('air_peer_graphics_transition_version') == 1:
                 state['air_peer_graphics_transition_version'] = 1
         state.update(release=release, stage=str(stage), manifest_digest=sha(stage / 'manifest.json'), recipe=recipe,
@@ -912,10 +912,11 @@ class Runner:
                         sample.get('status') == transition['efi_status'] and
                         sample.get('root') == native['peer_boot']['root'] and
                         sample.get('irta') == transition['efi_irta'])
-                if diagnostic_complete and state.get('air_peer_audit_version') == 1:
+                if diagnostic_complete and state.get('air_peer_audit_version') in (1, 2):
                     audits = trace.get('peer_audit', {})
                     initial = audits.get('initial', {})
-                    diagnostic_complete = (initial.get('state') == 'complete' and initial == audits.get('closing'))
+                    diagnostic_complete = (initial.get('state') == 'complete' and initial == audits.get('closing') and
+                                           initial.get('version', 1) == state['air_peer_audit_version'])
                 if state.get('air_peer_graphics_transition_version') == 1:
                     graphics = native.get('peer_boot', {}).get('efi_graphics', {})
                     diagnostic_complete = (diagnostic_complete and graphics.get('samples') == 3 and

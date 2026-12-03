@@ -781,6 +781,9 @@ fn preparePeerRoot(bs: *Services, phase: *PeerPhase, samples: *PeerSamples) !voi
     phase.* = .incumbent;
     const previous = try peer_root.inspectPeer(bs, &samples.initial);
     samples.initial_audit = peer_root.auditIncumbent(bs, previous);
+    var after_audit: peer_root.RegisterSample = .{};
+    if (!std.meta.eql(previous, try peer_root.inspectPeer(bs, &after_audit)))
+        return error.ChangedPeerOwner;
     phase.* = .tables;
     const root = try peer_root.prepare(bs, before.scanout.first_pte & ~@as(u64, 4095), previous);
     errdefer bs.freePages(root.pages) catch {};

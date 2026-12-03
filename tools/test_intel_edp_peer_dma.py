@@ -102,6 +102,15 @@ class PeerBootTest(unittest.TestCase):
         result = trace.decode(seed[trace.GRUB], probe, release, peer=True)['peer_audit']['initial']
         self.assertEqual((result['state'], result['targets'], result['first_writer'], result['first_passthrough']),
                          ('complete', 5, 0xa0, 0xfa))
+        for kind, count, status in ((5, 128, 'budget'), (6, 5, 'changed')):
+            probe[320:384] = struct.pack(wire, b'PVA2', kind, count, 2, 1, 1, 0, 5, 0x1234,
+                                        root, 0x7877f000, 0xa1, 0xfb)
+            result = trace.decode(seed[trace.GRUB], probe, release, peer=True)['peer_audit']['initial']
+            self.assertEqual((result['version'], result['state'], result['stopped_page']),
+                             (2, status, 0x7877f000))
+            probe[320:324] = b'PVA1'
+            with self.assertRaisesRegex(ValueError, 'table audit'):
+                trace.decode(seed[trace.GRUB], probe, release, peer=True)
         probe[320:384] = struct.pack(wire, b'PVA1', 2, 5, 2, 1, 1, 0, 5, 0x1234, 0x8afa9000, 0, 0xa1, 0xfb)
         with self.assertRaisesRegex(ValueError, 'table audit'):
             trace.decode(seed[trace.GRUB], probe, release, peer=True)

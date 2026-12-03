@@ -2,14 +2,17 @@ const std = @import("std");
 
 pub const region_begin = 0x8afa7000;
 pub const region_end = 0x8afdf000;
+pub const context_begin = 0x78704000;
+pub const context_end = 0x78883000;
+pub const max_pages = 128;
 const page_bytes = 4096;
 const address_bits: u64 = 0x000ffffffffff000;
 const physical_limit = 1 << 39;
 pub const Page = [512]u64;
-const State = enum(u32) { unavailable = 1, complete, outside, format };
+const State = enum(u32) { unavailable = 1, complete, outside, format, budget, changed };
 
 pub const Summary = extern struct {
-    magic: [4]u8 = "PVA1".*,
+    magic: [4]u8 = "PVA2".*,
     state: State = .unavailable,
     pages: u32 = 0,
     contexts: u32 = 0,
@@ -28,15 +31,31 @@ comptime {
     if (@sizeOf(Summary) != 64) @compileError("Unexpected EFI peer audit layout");
 }
 
-pub fn scan(reader: anytype, root: u64, agaw: u5) Summary {
-    var walker: Walker(@TypeOf(reader)) = .{ .reader = reader, .agaw = agaw, .summary = .{ .root = root } };
+pub fn scan(reader: anytype, root: u64, agaw: u5, copies: *[max_pages]Page) Summary {
+    var walker: Walker(@TypeOf(reader)) = .{
+        .reader = reader, .agaw = agaw, .copies = copies, .summary = .{ .root = root },
+    };
     walker.readRoot(root) catch |err| {
         walker.summary.state = switch (err) {
             error.Outside => .outside,
             error.Format => .format,
+            error.Budget => .budget,
         };
         return walker.summary;
     };
+    for (walker.sources[0..walker.summary.pages], copies[0..walker.summary.pages]) |address, *copy| {
+        const words = reader.page(address) orelse {
+            walker.summary.state = .outside;
+            walker.summary.stopped_page = address;
+            return walker.summary;
+        };
+        for (copy, 0..) |word, index| {
+            if (word == words[index]) continue;
+            walker.summary.state = .changed;
+            walker.summary.stopped_page = address;
+            return walker.summary;
+        }
+    }
     walker.summary.state = .complete;
     return walker.summary;
 }
@@ -44,13 +63,16 @@ pub fn scan(reader: anytype, root: u64, agaw: u5) Summary {
 fn Walker(comptime Reader: type) type {
     return struct {
         const Self = @This();
-        const Error = error{ Outside, Format };
-        const Slot = struct { role: u8 = 0, walked: bool = false, writable: bool = false };
+        const Error = error{ Outside, Format, Budget };
+        const Slot = struct { copy: u8 = 0, role: u8 = 0, walked: bool = false, writable: bool = false };
 
         reader: Reader,
         agaw: u5,
+        copies: *[max_pages]Page,
         summary: Summary,
+        sources: [max_pages]u64 = undefined,
         slots: [(region_end - region_begin) / page_bytes]Slot = @splat(.{}),
+        contexts: [(context_end - context_begin) / page_bytes]Slot = @splat(.{}),
 
         fn mix(self: *Self, word: u64) void {
             self.summary.digest = (self.summary.digest ^ word) *% 1099511628211;
@@ -58,22 +80,34 @@ fn Walker(comptime Reader: type) type {
 
         fn slotAt(self: *Self, address: u64) Error!*Slot {
             self.summary.stopped_page = address;
-            if (address < region_begin or address >= region_end or address % page_bytes != 0)
-                return error.Outside;
-            return &self.slots[(address - region_begin) / page_bytes];
+            if (address % page_bytes != 0) return error.Outside;
+            if (address >= region_begin and address < region_end)
+                return &self.slots[(address - region_begin) / page_bytes];
+            if (address >= context_begin and address < context_end)
+                return &self.contexts[(address - context_begin) / page_bytes];
+            return error.Outside;
         }
 
-        fn page(self: *Self, address: u64, role: u8) Error!*const volatile Page {
+        fn page(self: *Self, address: u64, role: u8) Error!*const Page {
             const slot = try self.slotAt(address);
-            if (slot.role != 0 and slot.role != role) return error.Format;
-            const words = self.reader.page(address) orelse return error.Outside;
-            if (slot.role == 0) {
-                slot.role = role;
-                self.summary.pages += 1;
-                self.mix(address);
-                for (0..words.len) |i| self.mix(words[i]);
+            if (slot.copy != 0) {
+                if (slot.role != role) return error.Format;
+                return &self.copies[slot.copy - 1];
             }
-            return words;
+            const index = self.summary.pages;
+            if (index == max_pages) return error.Budget;
+            const words = self.reader.page(address) orelse return error.Outside;
+            self.sources[index] = address;
+            const copy = &self.copies[index];
+            self.mix(address);
+            for (copy, 0..) |*word, i| {
+                word.* = words[i];
+                self.mix(word.*);
+            }
+            slot.copy = @intCast(index + 1);
+            slot.role = role;
+            self.summary.pages += 1;
+            return copy;
         }
 
         fn readRoot(self: *Self, address: u64) Error!void {
@@ -151,16 +185,25 @@ fn Walker(comptime Reader: type) type {
 }
 
 test "legacy tables honor the complete write path and identify passthrough" {
+    const context = 0x7877f000;
     const Fixture = struct {
         pages: [5]Page = @splat(@splat(0)),
+        change_context_on_recheck: bool = false,
+        context_reads: u8 = 0,
 
         pub fn page(self: *@This(), address: u64) ?*const volatile Page {
+            if (address == context) {
+                self.context_reads += 1;
+                if (self.change_context_on_recheck and self.context_reads == 2) self.pages[1][50] = 1;
+                return &self.pages[1];
+            }
             const index = (address - region_begin) / page_bytes;
             return if (index < self.pages.len) &self.pages[index] else null;
         }
     };
     var f: Fixture = .{};
-    f.pages[0][0] = (region_begin + page_bytes) | 1;
+    var copies: [max_pages]Page = undefined;
+    f.pages[0][0] = context | 1;
     f.pages[1][2 * 0xa0] = (region_begin + 2 * page_bytes) | 1;
     f.pages[1][2 * 0xa0 + 1] = 1;
     f.pages[1][2 * 0xfa] = 9;
@@ -169,7 +212,7 @@ test "legacy tables honor the complete write path and identify passthrough" {
     f.pages[3][0] = 0xb0000083;
     f.pages[3][1] = (region_begin + 4 * page_bytes) | 1;
     f.pages[4][0] = 0x8c001003;
-    const read_only = scan(&f, region_begin, 1 << 1);
+    const read_only = scan(&f, region_begin, 1 << 1, &copies);
     try std.testing.expectEqual(State.complete, read_only.state);
     try std.testing.expectEqual(@as(u32, 5), read_only.pages);
     try std.testing.expectEqual(@as(u32, 2), read_only.contexts);
@@ -179,16 +222,22 @@ test "legacy tables honor the complete write path and identify passthrough" {
     try std.testing.expectEqual(@as(u32, 0xfb), read_only.first_passthrough);
     try std.testing.expectEqual(@as(u32, 1), read_only.targets);
     f.pages[3][2] = (region_begin + 4 * page_bytes) | 3;
-    const alias = scan(&f, region_begin, 1 << 1);
+    const alias = scan(&f, region_begin, 1 << 1, &copies);
     try std.testing.expectEqual(State.complete, alias.state);
     try std.testing.expectEqual(@as(u32, 5), alias.targets);
     try std.testing.expect(read_only.digest != alias.digest);
-    try std.testing.expectEqual(alias, scan(&f, region_begin, 1 << 1));
-    try std.testing.expectEqual(State.format, scan(&f, region_begin, 1 << 2).state);
+    try std.testing.expectEqual(alias, scan(&f, region_begin, 1 << 1, &copies));
+    try std.testing.expectEqual(State.format, scan(&f, region_begin, 1 << 2, &copies).state);
     f.pages[3][2] = region_end | 3;
-    const outside = scan(&f, region_begin, 1 << 1);
+    const outside = scan(&f, region_begin, 1 << 1, &copies);
     try std.testing.expectEqual(State.outside, outside.state);
     try std.testing.expectEqual(@as(u64, region_end), outside.stopped_page);
     f.pages[3][2] = region_begin | 3;
-    try std.testing.expectEqual(State.format, scan(&f, region_begin, 1 << 1).state);
+    try std.testing.expectEqual(State.format, scan(&f, region_begin, 1 << 1, &copies).state);
+    f.pages[3][2] = 0;
+    f.change_context_on_recheck = true;
+    f.context_reads = 0;
+    const changed = scan(&f, region_begin, 1 << 1, &copies);
+    try std.testing.expectEqual(State.changed, changed.state);
+    try std.testing.expectEqual(@as(u64, context), changed.stopped_page);
 }

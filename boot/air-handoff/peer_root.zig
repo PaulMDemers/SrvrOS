@@ -275,6 +275,7 @@ pub const AuditSample = struct {
 
 const FirmwarePages = struct {
     map: efi.tables.MemoryMapSlice,
+    incumbent: PeerState,
 
     fn descriptor(self: FirmwarePages, address: u64) DescriptorReceipt {
         const ambiguous: DescriptorReceipt = .{ .kind = descriptor_ambiguous };
@@ -296,9 +297,18 @@ const FirmwarePages = struct {
     }
 
     pub fn page(self: FirmwarePages, address: u64) ?*const volatile audit.Page {
-        // The walker bounds addresses to the observed reserved window. A memory
-        // descriptor for another page is diagnostic evidence only.
+        if (address == self.incumbent.irta & ~@as(u64, page_bytes - 1)) return null;
         const region = self.descriptor(address);
+        if (address >= audit.context_begin and address < audit.context_end) {
+            // This window belongs to the exact Air incumbent. Copies made
+            // while firmware owns the memory are discarded before returning.
+            if (self.incumbent.root != 0x8afa8000 or self.incumbent.irta != 0x8afa7007 or
+                region.kind != @intFromEnum(efi.tables.MemoryType.boot_services_data) or
+                region.begin != audit.context_begin or region.end != audit.context_end or region.attributes != 0xf)
+                return null;
+            return @ptrFromInt(address);
+        }
+        if (address < audit.region_begin or address >= audit.region_end) return null;
         const attributes: efi.tables.MemoryDescriptorAttribute = @bitCast(region.attributes);
         if (attributes.rp or (region.kind != @intFromEnum(efi.tables.MemoryType.reserved_memory_type) and
             region.kind != @intFromEnum(efi.tables.MemoryType.runtime_services_data) and
@@ -310,6 +320,8 @@ const FirmwarePages = struct {
 pub fn auditIncumbent(bs: *Services, previous: PeerState) AuditSample {
     const unavailable: AuditSample = .{ .summary = .{ .root = previous.root } };
     if (previous.status != c.AIR_EFI_PEER_FIRMWARE_GSTS) return unavailable;
+    const copies = bs.allocatePages(.any, .loader_data, audit.max_pages) catch return unavailable;
+    defer bs.freePages(copies) catch {};
     const info = bs.getMemoryMapInfo() catch return unavailable;
     if (info.len > 4096 or info.descriptor_size < @sizeOf(Descriptor) or info.descriptor_size > 256 or
         info.descriptor_size % @alignOf(Descriptor) != 0) return unavailable;
@@ -318,22 +330,22 @@ pub fn auditIncumbent(bs: *Services, previous: PeerState) AuditSample {
     const map = bs.getMemoryMap(scratch) catch return unavailable;
     if (map.info.descriptor_size != info.descriptor_size) return unavailable;
     const agaw: u5 = @truncate(@as(u64, air_peer_cap) >> 8);
-    const pages: FirmwarePages = .{ .map = map };
-    const summary = audit.scan(pages, previous.root, agaw);
+    const pages: FirmwarePages = .{ .map = map, .incumbent = previous };
+    const summary = audit.scan(pages, previous.root, agaw, @ptrCast(copies.ptr));
     return .{
         .summary = summary,
         .descriptor = if (summary.state == .outside) pages.descriptor(summary.stopped_page) else null,
     };
 }
 
-test "describe a refused RAM page without allowing the walker to read it" {
+test "admit only the observed Air context descriptor and exclude the interrupt table" {
     var descriptors = [_]Descriptor{
         .{
             .type = .boot_services_data,
-            .physical_start = 0x7877e000,
+            .physical_start = audit.context_begin,
             .virtual_start = 0,
-            .number_of_pages = 2,
-            .attribute = @bitCast(@as(u64, 8)),
+            .number_of_pages = (audit.context_end - audit.context_begin) / page_bytes,
+            .attribute = @bitCast(@as(u64, 0xf)),
         },
         .{
             .type = .reserved_memory_type,
@@ -343,18 +355,25 @@ test "describe a refused RAM page without allowing the walker to read it" {
             .attribute = @bitCast(@as(u64, 1 << 13)),
         },
     };
-    const pages: FirmwarePages = .{ .map = .{
+    var pages: FirmwarePages = .{ .map = .{
         .info = .{ .key = @enumFromInt(0), .descriptor_size = @sizeOf(Descriptor), .descriptor_version = 1, .len = descriptors.len },
         .ptr = @ptrCast(&descriptors),
-    } };
+    }, .incumbent = .{ .unit = c.INTEL_DMA_AIR_PEER_UNIT, .status = c.AIR_EFI_PEER_FIRMWARE_GSTS,
+        .root = 0x8afa8000, .irta = 0x8afa7007 } };
     const ram = pages.descriptor(0x7877f000);
     try std.testing.expectEqual(@intFromEnum(efi.tables.MemoryType.boot_services_data), ram.kind);
-    try std.testing.expectEqual(@as(u64, 0x7877e000), ram.begin);
-    try std.testing.expectEqual(@as(u64, 0x78780000), ram.end);
-    try std.testing.expectEqual(@as(u64, 8), ram.attributes);
+    try std.testing.expectEqual(@as(u64, audit.context_begin), ram.begin);
+    try std.testing.expectEqual(@as(u64, audit.context_end), ram.end);
+    try std.testing.expectEqual(@as(u64, 0xf), ram.attributes);
+    try std.testing.expect(pages.page(0x7877f000) != null);
+    pages.incumbent.root += page_bytes;
     try std.testing.expect(pages.page(0x7877f000) == null);
+    pages.incumbent.root -= page_bytes;
+    descriptors[0].attribute = @bitCast(@as(u64, 8));
+    try std.testing.expect(pages.page(0x7877f000) == null);
+    descriptors[0].attribute = @bitCast(@as(u64, 0xf));
     try std.testing.expect(pages.page(audit.region_begin) == null);
-    try std.testing.expectEqual(descriptor_missing, pages.descriptor(0x78780000).kind);
+    try std.testing.expectEqual(descriptor_missing, pages.descriptor(audit.context_end).kind);
     descriptors[1].physical_start = 0x7877f000;
     try std.testing.expectEqual(descriptor_ambiguous, pages.descriptor(0x7877f000).kind);
 }
