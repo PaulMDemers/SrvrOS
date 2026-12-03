@@ -309,6 +309,27 @@ remain part of the same boot. Boot Services Data may be reclaimed after
 while boot services are active. It supplies no continuing requester hold
 or completion authority. [UEFI boot services specification](https://uefi.org/specs/UEFI/2.10_A/07_Services_Boot_Services.html)
 
+Source `808aeadd1` / release `0dcd613c3fc6034d` passed the host,
+sanitizer, Q35 and exact-image recovery checks. On the Air, both
+version 2 snapshots advanced past `0x7877f000` and agreed on 41
+pages, nine translated contexts and digest `0x1912dff8fd589319`.
+The partial walk found a writable mapping into the reserved graphics
+backing from requester `00:02.0` (IGD). It observed no passthrough
+or device-TLB contexts within the portion it walked. Both snapshots
+stopped at `0x773a6000` in a second EFI Boot Services Data descriptor
+spanning `[0x763ef000, 0x78559000)` with attributes `0xf`.
+The rest of the firmware requester census remains incomplete.
+
+The EFI nonce, root publication and kernel receipt matched. Pipe A
+stayed on backing `0x8c001000`, the incumbent root and IRTA agreed,
+and the preflight recorded zero PCI, VT-d and GGTT stores. All three
+USB files from `session-000661be8a3aa127-00` matched their recorded
+hashes, offline exFAT and unmount checks passed, and the one-shot
+returned automatically to Ubuntu at 1%. The run closed with the
+verified partial audit preserved. Independent live requester
+exclusion, peer-write retirement and fresh engine/L3 completion under
+the same hold remain prerequisites for any GGTT write.
+
 The EFI peer-root preparation checkpoint starts at `670bfa996` on main
 `9e5071e63`. Air6,1 PR 567 and Pro11,2 PR 590 remain separate. Scope is
 the Air EFI preflight, the shared VT-d table encoder and its Q35 loader
