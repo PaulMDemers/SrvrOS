@@ -422,6 +422,14 @@ space and retrying on Ubuntu. The closed audit describes the firmware
 translations. Native requester exclusion, prior peer-write retirement
 and fresh engine/L3 completion under one hold still gate GGTT writes.
 
+The requester attribution checkpoint starts at `5dc56fac1`. The Air
+EFI table walk and its trace reader will report each translated requester
+that can write to the graphics BARs or reserved graphics backing. They
+must attribute shared translations to each requester while respecting
+read-only parent edges, the fixed EFI read windows and 128-page cap.
+Main `0c666bc0d` adds account profile exports. Air6,1 PR 567 and
+Pro11,2 PR 590 have separate device scopes.
+
 The EFI peer-root preparation checkpoint starts at `670bfa996` on main
 `9e5071e63`. Air6,1 PR 567 and Pro11,2 PR 590 remain separate. Scope is
 the Air EFI preflight, the shared VT-d table encoder and its Q35 loader

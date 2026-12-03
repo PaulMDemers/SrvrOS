@@ -1,5 +1,7 @@
 import struct
+import tempfile
 import unittest
+from pathlib import Path
 
 import air_efi_trace as trace
 from hardware_boot import EDP_CONFIGS, limine_config
@@ -138,6 +140,37 @@ class PeerBootTest(unittest.TestCase):
             trace.decode(seed[trace.GRUB], probe, release, peer=True)
         probe[384:448] = bytes(64)
         with self.assertRaisesRegex(ValueError, 'no refused table page'):
+            trace.decode(seed[trace.GRUB], probe, release, peer=True)
+
+    def test_efi_writer_attribution_matches_each_audit(self):
+        release = '0123456789abcdef'
+        seed = trace.seed(release)
+        probe = bytearray(seed[trace.PROBE] + bytes(2 * trace.PEER_WRITERS.size))
+        probe[64:128] = b'entered ok\n'.ljust(64, b'\0')
+        root = 0x8afa8000
+        probe[192:256] = struct.pack('<4sIIIQQIIQQII', b'PVT1', 9, 0xc3000000, 0x10,
+                                    0x00d2008c20660462, 0x00f010da, 0, 0, root, 0x8afa7007, 0xc3000000, 0)
+        sample = struct.pack('<4s7I3Q2I', b'PVA3', 2, 7, 3, 3, 0, 0, 7, 0x1234, root, 0, 0xa1, 0)
+        probe[320:384] = probe[384:448] = sample
+        entries = (0x500a0, 0x500a1, 0x200a2) + (0,) * (trace.PEER_WRITER_LIMIT - 3)
+        extension = trace.PEER_WRITERS.pack(b'PVW1', 3, 0x1234, *entries)
+        probe[512:] = extension * 2
+        audits = trace.decode(seed[trace.GRUB], probe, release, peer=True)['peer_audit']
+        self.assertEqual(audits['initial'], audits['closing'])
+        self.assertEqual(audits['initial']['writers'], [dict(requester=0xa0, targets=5),
+                         dict(requester=0xa1, targets=5), dict(requester=0xa2, targets=2)])
+        with tempfile.TemporaryDirectory() as directory:
+            for name, data in ((trace.GRUB, seed[trace.GRUB]), (trace.PROBE, probe)):
+                (Path(directory) / name).write_bytes(data)
+            trace.check_reseed(Path(directory))
+        with self.assertRaisesRegex(ValueError, 'Missing EFI peer writer'):
+            trace.decode(seed[trace.GRUB], probe[:512], release, peer=True)
+        last = 512 + trace.PEER_WRITERS.size
+        probe[last:] = trace.PEER_WRITERS.pack(b'PVW1', 3, 0x1235, *entries)
+        with self.assertRaisesRegex(ValueError, 'Invalid EFI peer writer'):
+            trace.decode(seed[trace.GRUB], probe, release, peer=True)
+        probe[last:] = trace.PEER_WRITERS.pack(b'PVW1', 3, 0x1234, entries[0], entries[0], *entries[2:])
+        with self.assertRaisesRegex(ValueError, 'Inconsistent EFI peer writer'):
             trace.decode(seed[trace.GRUB], probe, release, peer=True)
 
     def test_upper_drain_joins_three_pte_samples_to_the_census_and_restore(self):

@@ -3,6 +3,8 @@ import re
 import secrets
 import struct
 import zlib
+from functools import reduce
+from operator import or_
 
 GRUB = 'AIRBOOT.ENV'
 PROBE = 'AIRBOOT.LOG'
@@ -10,6 +12,8 @@ HEADER = b'SRVR-AIR-EFI-V1 '
 STAGES = ('entered', 'capture', 'locate', 'allocate', 'install')
 PEER_REGISTERS = ('status', 'version', 'cap', 'ecap', 'faults', 'pmen',
                   'root', 'irta', 'closing_status')
+PEER_WRITER_LIMIT = 128
+PEER_WRITERS = struct.Struct(f'<4sIQ{PEER_WRITER_LIMIT}I')
 
 
 def seed(release):
@@ -23,7 +27,21 @@ def seed(release):
 
 def decode(env, probe, release, nonce=None, *, peer=False):
     if peer:
-        return _decode_progress(env, probe, release, nonce, peer=True)
+        if len(probe) not in (512, 512 + 2 * PEER_WRITERS.size):
+            raise ValueError('Invalid EFI peer writer trace size')
+        result = _decode_progress(env, probe[:512], release, nonce, peer=True)
+        audits = result.get('peer_audit', {})
+        if len(probe) > 512 and all(sample.get('version') != 3 for sample in audits.values()):
+            raise ValueError('Unexpected EFI peer writer trace')
+        for index, name in enumerate(('initial', 'closing')):
+            offset = 512 + index * PEER_WRITERS.size
+            block = probe[offset:offset + PEER_WRITERS.size]
+            sample = audits.get(name, {})
+            if sample.get('version') == 3:
+                sample['writers'] = _decode_peer_writers(block, sample)
+            elif any(block):
+                raise ValueError('Unexpected EFI peer writer receipt')
+        return result
     result = _decode_progress(env, probe[:512], release, nonce)
     if len(probe) > 512:
         clients = result.get('eg2_clients', {})
@@ -252,25 +270,45 @@ def _decode_peer_audit(block, incumbent):
      digest, root, stopped_page, writer, bypass) = struct.unpack('<4s7I3Q2I', block)
     states = {1: 'unavailable', 2: 'complete', 3: 'outside', 4: 'format'}
     limit = 56
-    if magic == b'PVA2':
+    if magic in (b'PVA2', b'PVA3'):
         states.update({5: 'budget', 6: 'changed'})
         limit = 128
-    if (magic not in (b'PVA1', b'PVA2') or state not in states or not incumbent or root != incumbent
+    if magic == b'PVA3':
+        states[7] = 'writer-budget'
+    if (magic not in (b'PVA1', b'PVA2', b'PVA3') or state not in states or not incumbent or root != incumbent
             or pages > limit or contexts > 65536 or translated + passthrough != contexts
             or device_tlb > translated or targets > 7 or max(writer, bypass) > 65536
             or bool(writer) != bool(targets) or bool(bypass) != bool(passthrough)
             or (state == 2 and (not pages or stopped_page))
             or (state == 1 and (pages or contexts or stopped_page))
             or (state == 5 and (pages != limit or not stopped_page or stopped_page & 4095))
-            or (state == 6 and (not pages or not stopped_page or stopped_page & 4095))):
+            or (state in (6, 7) and (not pages or not stopped_page or stopped_page & 4095))):
         raise ValueError('Invalid EFI peer table audit')
     result = dict(state=states[state], pages=pages, contexts=contexts, translated=translated,
                   passthrough=passthrough, device_tlb=device_tlb, targets=targets, digest=digest,
                   root=root, stopped_page=stopped_page, first_writer=writer-1 if writer else None,
                   first_passthrough=bypass-1 if bypass else None)
-    if magic == b'PVA2':
-        result['version'] = 2
+    if magic != b'PVA1':
+        result['version'] = int(magic[-1:])
     return result
+
+
+def _decode_peer_writers(block, sample):
+    if len(block) != PEER_WRITERS.size:
+        raise ValueError('Missing EFI peer writer receipt')
+    magic, count, digest, *entries = PEER_WRITERS.unpack(block)
+    if (magic != b'PVW1' or digest != sample['digest'] or count > min(PEER_WRITER_LIMIT, sample['translated'])
+            or any(entries[count:]) or (sample['state'] == 'writer-budget' and
+                                        (count != PEER_WRITER_LIMIT or sample['translated'] <= count))):
+        raise ValueError('Invalid EFI peer writer receipt')
+    rows = [dict(requester=value & 0xffff, targets=value >> 16) for value in entries[:count]]
+    ids = [row['requester'] for row in rows]
+    masks = [row['targets'] for row in rows]
+    if (ids != sorted(set(ids)) or any(not 1 <= mask <= 7 for mask in masks)
+            or reduce(or_, masks, 0) != sample['targets']
+            or (ids[0] if ids else None) != sample['first_writer']):
+        raise ValueError('Inconsistent EFI peer writer attribution')
+    return rows
 
 
 def _decode_peer_descriptor(block, page):
@@ -287,7 +325,7 @@ def _decode_peer_descriptor(block, page):
 
 
 def check_reseed(base):
-    """Recognize installer seeds and the extended GOP receipt written during boot."""
+    """Recognize installer seeds and extended EFI receipts written during boot."""
     env = None
     for name, prefix, minimum, maximum in (
             (GRUB, b'# GRUB Environment Block\nair_release=', 1024, 1024),
@@ -307,5 +345,5 @@ def check_reseed(base):
         elif len(data) > minimum:
             tag = re.match(HEADER + rb'([0-9a-f]{16}) ', data)
             if not tag or env is None:
-                raise ValueError('Missing EFI identity for extended GOP receipt')
-            decode(env, data, tag[1].decode('ascii'))
+                raise ValueError('Missing EFI identity for extended receipt')
+            decode(env, data, tag[1].decode('ascii'), peer=data[512:516] != b'GOP1')

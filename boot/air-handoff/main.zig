@@ -629,7 +629,7 @@ fn markPeerBlock(file: ?*File, offset: u64, block: []const u8) void {
 
 fn markPeerAudit(file: ?*File, summary_offset: u64, descriptor_offset: u64, sample: ?peer_root.AuditSample) void {
     const observed = sample orelse return;
-    markPeerBlock(file, summary_offset, std.mem.asBytes(&observed.summary));
+    markPeerBlock(file, summary_offset, std.mem.asBytes(&observed.result.summary));
     if (observed.descriptor) |*descriptor| markPeerBlock(file, descriptor_offset, std.mem.asBytes(descriptor));
 }
 
@@ -818,6 +818,13 @@ pub fn runPeerPreflight() Status {
     if (samples.closing.count != 0) markPeerBlock(trace, 256, std.mem.asBytes(&samples.closing));
     markPeerAudit(trace, 320, 448, samples.initial_audit);
     markPeerAudit(trace, 384, 480, samples.closing_audit);
+    if (samples.initial_audit != null or samples.closing_audit != null) {
+        const writers = [2]peer_root.audit.Writers{
+            if (samples.initial_audit) |sample| sample.result.writers else std.mem.zeroes(peer_root.audit.Writers),
+            if (samples.closing_audit) |sample| sample.result.writers else std.mem.zeroes(peer_root.audit.Writers),
+        };
+        markPeerBlock(trace, 512, std.mem.asBytes(&writers));
+    }
     if (failure) |err| {
         markPeer(trace, phase, @errorName(err));
         return .unsupported;

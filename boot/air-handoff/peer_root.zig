@@ -269,7 +269,7 @@ comptime {
 }
 
 pub const AuditSample = struct {
-    summary: audit.Summary,
+    result: audit.Result,
     descriptor: ?DescriptorReceipt = null,
 };
 
@@ -324,7 +324,7 @@ const FirmwarePages = struct {
 };
 
 pub fn auditIncumbent(bs: *Services, previous: PeerState) AuditSample {
-    const unavailable: AuditSample = .{ .summary = .{ .root = previous.root } };
+    const unavailable: AuditSample = .{ .result = .{ .summary = .{ .root = previous.root } } };
     if (previous.status != c.AIR_EFI_PEER_FIRMWARE_GSTS) return unavailable;
     const copies = bs.allocatePages(.any, .loader_data, audit.max_pages) catch return unavailable;
     defer bs.freePages(copies) catch {};
@@ -337,9 +337,10 @@ pub fn auditIncumbent(bs: *Services, previous: PeerState) AuditSample {
     if (map.info.descriptor_size != info.descriptor_size) return unavailable;
     const agaw: u5 = @truncate(@as(u64, air_peer_cap) >> 8);
     const pages: FirmwarePages = .{ .map = map, .incumbent = previous };
-    const summary = audit.scan(pages, previous.root, agaw, @ptrCast(copies.ptr));
+    const result = audit.scan(pages, previous.root, agaw, @ptrCast(copies.ptr));
+    const summary = result.summary;
     return .{
-        .summary = summary,
+        .result = result,
         .descriptor = if (summary.state == .outside) pages.descriptor(summary.stopped_page) else null,
     };
 }
