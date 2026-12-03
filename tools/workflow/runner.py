@@ -655,6 +655,8 @@ class Runner:
                 state['cold_rc6_version'] = payload['cold_rc6_version']
         if AIR_PEER in payload['sha256']:
             state['air_peer_preparation'] = True
+            if payload.get('air_peer_transition_version') == 1:
+                state['air_peer_transition_version'] = 1
         state.update(release=release, stage=str(stage), manifest_digest=sha(stage / 'manifest.json'), recipe=recipe,
                      payload_bank=str(bank))
 
@@ -898,6 +900,14 @@ class Runner:
                 if state.get('efi_trace_nonce'):
                     diagnostic_complete = (diagnostic_complete and trace.get('grub') == 'returned' and
                                            trace.get('probe') == dict(entered=True, stage='publish', outcome='ok'))
+                if diagnostic_complete and state.get('air_peer_transition_version') == 1:
+                    samples = trace.get('peer_registers', {})
+                    sample = samples.get('initial', {})
+                    transition = native['peer_boot'].get('efi_transition', {})
+                    diagnostic_complete = bool(transition and sample == samples.get('closing') and
+                        sample.get('status') == transition['efi_status'] and
+                        sample.get('root') == native['peer_boot']['root'] and
+                        sample.get('irta') == transition['efi_irta'])
             if state.get('efi_eg2_clients'):
                 eg2 = trace.get('eg2_clients', {}) if state.get('efi_trace_nonce') else {}
                 diagnostic_complete = diagnostic_complete and eg2.get('state') == 'observed'

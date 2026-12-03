@@ -63,8 +63,13 @@ fn chainload() !efi.Status {
     }
     // Prepare the same Air table policy in EFI. QTest activates this root
     // only on the disposable emulated remapper.
-    const prepared = try peer.prepare(bs, 0x8c001000);
-    try prepared.publish(bs, null);
+    const prepared = try peer.prepare(bs, 0x8c001000, .{
+        .unit = 0xfed91000,
+        .status = 0xc3000000,
+        .root = 0x8afa8000,
+        .irta = 0x8afa7007,
+    });
+    try prepared.publish(bs);
     debug(try std.fmt.bufPrint(&line, "srvr-iommu-efi root={x}\n", .{@intFromPtr(prepared.pages.ptr)}));
     const gate: *const volatile u8 = &prepared.pages[peer.arena_pages][peer.scratch_offset + 8];
     while (gate.* == 0) asm volatile ("pause");

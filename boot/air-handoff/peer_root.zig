@@ -66,15 +66,11 @@ comptime {
 pub const Prepared = struct {
     pages: []align(page_bytes) efi.Page,
 
-    pub fn publish(self: Prepared, bs: *Services, state: ?PeerState) !void {
+    pub fn publish(self: Prepared, bs: *Services) !void {
         const st = efi.system_table;
         if (st.number_of_table_entries > 1024) return error.BadConfigDirectory;
         for (st.configuration_table[0..st.number_of_table_entries]) |entry|
             if (config_guid.eql(entry.vendor_guid)) return error.DuplicatePeerRoot;
-        if (state) |previous| {
-            const receipt: *Receipt = @ptrCast(&self.pages[arena_pages]);
-            receipt.previous = previous;
-        }
         try bs.installConfigurationTable(&config_guid, &self.pages[arena_pages]);
     }
 };
@@ -198,15 +194,15 @@ pub fn inspectPeer(bs: *Services, sample: *RegisterSample) !PeerState {
         field.* = if (@TypeOf(field.*) == u32) try pci.word(reg[1]) else try pci.pair(reg[1]);
         sample.count += 1;
     }
-    // This preflight is for the same disabled legacy root policy used by
-    // the kernel owner. An already active or changed owner is left in place.
-    const disabled = 0x41000000;
-    if (sample.status != disabled or sample.version != 0x10 or
+    // Accept the observed firmware state for table construction only.
+    // Limine and the kernel's independent disabled-state check are unchanged.
+    const previous: PeerState = .{ .unit = c.INTEL_DMA_AIR_PEER_UNIT, .status = sample.status,
+        .root = sample.root, .irta = sample.irta };
+    if (!c.air_efi_peer_incumbent_valid(&previous) or sample.version != 0x10 or
         sample.cap != 0x00d2008c20660462 or sample.ecap != 0x00f010da or
-        sample.faults != 0 or sample.pmen != 0 or
-        !c.intel_dma_ordinary_low_page(sample.root) or sample.closing_status != disabled)
+        sample.faults != 0 or sample.pmen != 0 or sample.closing_status != previous.status)
         return error.ForeignPeerState;
-    return .{ .unit = c.INTEL_DMA_AIR_PEER_UNIT, .root = sample.root, .irta = sample.irta };
+    return previous;
 }
 
 fn tableDigest(bytes: usize, words: [*]const volatile u64) u64 {
@@ -215,8 +211,9 @@ fn tableDigest(bytes: usize, words: [*]const volatile u64) u64 {
     return digest;
 }
 
-pub fn prepare(bs: *Services, original_backing: u64) !Prepared {
+pub fn prepare(bs: *Services, original_backing: u64, incumbent: PeerState) !Prepared {
     if (original_backing != 0x8c001000) return error.ForeignScanout;
+    if (!c.air_efi_peer_incumbent_valid(&incumbent)) return error.ForeignPeerState;
     const features = asm volatile ("cpuid"
         : [features] "={edx}" (-> u32),
         : [leaf] "{eax}" (@as(u32, 1)),
@@ -230,6 +227,11 @@ pub fn prepare(bs: *Services, original_backing: u64) !Prepared {
     const pages = try bs.allocatePages(.{ .max_address = max }, .acpi_memory_nvs, arena_pages + 1);
     errdefer bs.freePages(pages) catch {};
     const root = @intFromPtr(pages.ptr);
+    const bytes_reserved = pages.len * page_bytes;
+    if (root > c.AIR_EFI_PEER_TABLE_LIMIT - bytes_reserved) return error.BadPeerRoot;
+    const irta_page = incumbent.irta & ~@as(u64, page_bytes - 1);
+    if ((incumbent.root >= root and incumbent.root - root < bytes_reserved) or
+        (irta_page >= root and irta_page - root < bytes_reserved)) return error.IncumbentOverlap;
     for (pages) |*page| @memset(page, 0);
     const layout = c.struct_intel_peer_dma_layout{
         .arena = @ptrCast(pages.ptr),
@@ -255,6 +257,6 @@ pub fn prepare(bs: *Services, original_backing: u64) !Prepared {
     asm volatile ("mfence" ::: .{ .memory = true });
     if (digest == 0 or tableDigest(bytes, words) != digest) return error.ChangedPeerRoot;
     const receipt: *Receipt = @ptrCast(&pages[arena_pages]);
-    receipt.* = .{ .tag = c.AIR_EFI_PEER_PREPARED_TAG[0..8].*, .root = root, .digest = digest, .original_backing = original_backing, .used = @intCast(used), .reserved = arena_pages + 1, .previous = std.mem.zeroes(PeerState) };
+    receipt.* = .{ .tag = c.AIR_EFI_PEER_PREPARED_TAG[0..8].*, .root = root, .digest = digest, .original_backing = original_backing, .used = @intCast(used), .reserved = arena_pages + 1, .previous = incumbent };
     return .{ .pages = pages };
 }

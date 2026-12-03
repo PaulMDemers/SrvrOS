@@ -12,7 +12,7 @@
 #define PEER_DEADLINE_US 100000u
 #define PEER_SCANOUT_RESTORE_US 20000u
 #define PEER_IDENTITY_ARENA_PAGES 16u
-#define PEER_DISABLED_GSTS 0x41000000u
+#define PEER_DISABLED_GSTS AIR_EFI_PEER_DISABLED_GSTS
 #define PEER_ACTIVE_GSTS 0xc1000000u
 #define PEER_UPPER_FIRST (0xffa00000u / 4096u)
 #define PEER_UPPER_PTE (0x800000u + PEER_UPPER_FIRST * sizeof(uint64_t))
@@ -71,6 +71,8 @@ static struct {
     uint64_t identity_arena, identity_private, identity_digest;
     uint64_t identity_irta[3], identity_active_root;
     uint64_t efi_root, efi_digest;
+    uint64_t efi_previous_irta, efi_kernel_irta;
+    uint32_t efi_previous_status;
     uint32_t identity_active_status;
     uint32_t xhci_cmd, xhci_status, xhci_legacy, alias_reason;
     uint32_t xhci_id, xhci_bar_lo, xhci_bar_hi, xhci_pci_command;
@@ -565,11 +567,13 @@ static void peer_match_efi_preparation(void)
     if (!record) return;
     peer_trial.efi_root = record->root;
     peer_trial.efi_digest = record->digest;
-    uint64_t irta;
-    peer_trial.efi_prepared = record->previous.unit == PEER_VTD && record->previous.root == peer_trial.original.root &&
+    peer_trial.efi_previous_status = record->previous.status;
+    peer_trial.efi_previous_irta = record->previous.irta;
+    peer_trial.efi_prepared = peer_identity_irta(&peer_trial.efi_kernel_irta) &&
+        air_efi_peer_matches_disabled(&record->previous, peer_trial.original.before, peer_trial.original.root,
+                                      peer_trial.efi_kernel_irta) &&
         record->original_backing == (backing.pte[0] & ~UINT64_C(4095)) &&
         peer_frames_tagged(record->root, record->reserved, PMM_FRAME_RESERVED) &&
-        peer_identity_irta(&irta) && record->previous.irta == irta &&
         peer_remap_baseline_unchanged() && peer_display_held();
 }
 
@@ -1014,6 +1018,10 @@ int intel_peer_dma_probe_boot(enum intel_peer_dma_boot_mode mode)
     if (preflight)
         console_printf("intel-peer-efi-preparation: v=1 root=%x digest=%x matched=%u authority=0\n",
             peer_trial.efi_root, peer_trial.efi_digest, (uint64_t)peer_trial.efi_prepared);
+    if (preflight && peer_trial.efi_root)
+        console_printf("intel-peer-efi-transition: v=1 efi_status=%x kernel_status=%x efi_irta=%x kernel_irta=%x\n",
+            (uint64_t)peer_trial.efi_previous_status, (uint64_t)peer_trial.original.before,
+            peer_trial.efi_previous_irta, peer_trial.efi_kernel_irta);
     if (peer_trial.identity_live)
         console_printf("intel-peer-switch: v=1 step=%u inventory=%u active_status=%x active_root=%x irta_before=%x irta_active=%x irta_after=%x\n",
             (uint64_t)peer_trial.switch_step, (uint64_t)peer_trial.inventory_checks,

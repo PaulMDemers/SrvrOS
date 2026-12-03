@@ -24,6 +24,7 @@ TABLE_ROW = 'intel-peer-table:'
 PCI_ROW = 'intel-peer-pci:'
 IDENTITY_ROW = 'intel-peer-identity:'
 EFI_PREPARATION_ROW = 'intel-peer-efi-preparation:'
+EFI_TRANSITION_ROW = 'intel-peer-efi-transition:'
 SWITCH_ROW = 'intel-peer-switch:'
 SCANOUT_ROW = 'intel-peer-scanout:'
 DISPLAY_BARS_ROW = 'intel-peer-display-bars:'
@@ -124,6 +125,17 @@ def result(text, *, native=True, preflight=False, identity_live=False, scanout=F
                 or efi['matched'] and (not native or not efi['root'] or report['root'] == efi['root'])):
             raise ValueError('Invalid EFI peer-root preparation evidence')
         report['efi_preparation'] = efi
+    transition_rows = [line for line in lines if line.startswith(EFI_TRANSITION_ROW)]
+    if transition_rows:
+        preparation = report.get('efi_preparation', {})
+        if not preflight or not preparation.get('root') or len(transition_rows) != 1:
+            raise ValueError('Unexpected or duplicate EFI peer-remapper transition')
+        registers = ('efi_status', 'kernel_status', 'efi_irta', 'kernel_irta')
+        transition = fields(transition_rows[0], EFI_TRANSITION_ROW, ('v', *registers), registers, versions=(1,))
+        if (transition['efi_status'] not in (0x41000000, 0xc3000000) or transition['kernel_status'] != 0x41000000
+                or (preparation['matched'] and transition['efi_irta'] != transition['kernel_irta'])):
+            raise ValueError('Invalid EFI peer-remapper transition')
+        report['efi_transition'] = transition
     if complete and not preflight and not identity_live and (not native or not report['released']
                      or report['remap_writes'] != 13
                      or report['pci_state'] != 3 or report['remap_state'] != 3 or report['remap_stage'] != 5
@@ -422,7 +434,8 @@ def result(text, *, native=True, preflight=False, identity_live=False, scanout=F
 def checkpoint(pre, terminal, native=False, *, preflight=False, identity_live=False, scanout=False, graphics=False,
                rc6=False, display_bars=False, close_io=False, fresh_range=False, upper_drain=False):
     checkpoint_prefixes = ('laptop-capture: boot options=', 'intel-display-', 'intel-backing-',
-                           'intel-cache-', ROW + ' v=', XHCI_ROW, INVENTORY_ROW, TABLE_ROW, PCI_ROW, IDENTITY_ROW, EFI_PREPARATION_ROW,
+                           'intel-cache-', ROW + ' v=', XHCI_ROW, INVENTORY_ROW, TABLE_ROW, PCI_ROW, IDENTITY_ROW,
+                           EFI_PREPARATION_ROW, EFI_TRANSITION_ROW,
                            SWITCH_ROW, SCANOUT_ROW, DISPLAY_BARS_ROW, GRAPHICS_DRAIN_ROW, GRAPHICS_SCOPE_ROW,
                            JOINED_ROW, IO_DECODE_ROW, PCH_SMI_ROW, RC6_ROW, FRESH_RANGE_ROW, TILED_RANGE_ROW)
     before = [line for line in pre.splitlines() if line.startswith(checkpoint_prefixes)]

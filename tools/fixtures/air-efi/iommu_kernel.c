@@ -41,7 +41,11 @@ static void hex(uint64_t value)
 void kmain(void)
 {
     const struct air_efi_peer_prepared *prepared = LIMINE_BASE_REVISION_SUPPORTED(limine_base_revision) ? read_prepared() : 0;
-    if (!prepared || prepared->previous.unit)
+    if (!prepared || prepared->previous.status != AIR_EFI_PEER_FIRMWARE_GSTS ||
+        !air_efi_peer_matches_disabled(&prepared->previous, AIR_EFI_PEER_DISABLED_GSTS, 0x8afa8000, 0x8afa7007) ||
+        air_efi_peer_matches_disabled(&prepared->previous, AIR_EFI_PEER_FIRMWARE_GSTS, 0x8afa8000, 0x8afa7007) ||
+        air_efi_peer_matches_disabled(&prepared->previous, AIR_EFI_PEER_DISABLED_GSTS, 0x8afa9000, 0x8afa7007) ||
+        air_efi_peer_matches_disabled(&prepared->previous, AIR_EFI_PEER_DISABLED_GSTS, 0x8afa8000, 0x8afa6007))
         report("srvr-iommu-kernel unsupported\n");
     else {
         report("srvr-iommu-kernel prepared root=");

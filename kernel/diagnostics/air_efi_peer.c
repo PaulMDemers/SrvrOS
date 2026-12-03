@@ -43,10 +43,8 @@ static const struct air_efi_peer_prepared *checked(const uint64_t *words, uint64
     const uint64_t irta = record->previous.irta & ~((uint64_t)PAGE_BYTES - 1);
     if (record->root != root || !record->digest || record->original_backing != 0x8c001000 ||
         !record->used || record->used > AIR_EFI_PEER_TABLE_PAGES || record->reserved != AIR_EFI_PEER_TABLE_PAGES + 1 ||
-        (record->previous.unit && (record->previous.unit != INTEL_DMA_AIR_PEER_UNIT ||
-            !intel_dma_ordinary_low_page(record->previous.root) || within_prepared(record->previous.root, root) ||
-            (irta && (!intel_dma_ordinary_low_page(irta) || within_prepared(irta, root))))) ||
-        (!record->previous.unit && (record->previous.root || record->previous.irta))) return 0;
+        !air_efi_peer_incumbent_valid(&record->previous) ||
+        within_prepared(record->previous.root, root) || within_prepared(irta, root)) return 0;
     uint64_t digest = 14695981039346656037ull;
     const volatile uint64_t *observed = words;
     for (uint64_t word = 0; word < TABLE_BYTES / sizeof(*words); ++word)

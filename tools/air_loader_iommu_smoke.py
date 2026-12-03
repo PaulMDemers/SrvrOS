@@ -58,12 +58,15 @@ def enable_root(qtest, root):
 
 def verify_root(qtest, root):
     receipt = root + ARENA_PAGES * PAGE
-    assert qtest.command('readq', receipt) == int.from_bytes(b'AIRPRP01', 'little')
+    assert qtest.command('readq', receipt) == int.from_bytes(b'AIRPRP02', 'little')
     assert qtest.command('readq', receipt + 8) == root
     assert qtest.command('readq', receipt + 24) == GRAPHICS_BACKING[0]
     assert 0 < qtest.command('readl', receipt + 32) <= ARENA_PAGES
     assert qtest.command('readl', receipt + 36) == ARENA_PAGES + 1
-    assert all(qtest.command('readq', receipt + offset) == 0 for offset in (40, 48, 56))
+    assert qtest.command('readl', receipt + 40) == 0xfed91000
+    assert qtest.command('readl', receipt + 44) == 0xc3000000
+    assert qtest.command('readq', receipt + 48) == 0x8afa8000
+    assert qtest.command('readq', receipt + 56) == 0x8afa7007
     digest = 14695981039346656037
     for offset in range(0, ARENA_PAGES * PAGE, PAGE):
         data = qtest.command('read', root + offset, PAGE).to_bytes(PAGE, 'big')

@@ -2,16 +2,36 @@
 #define SRVROS_AIR_EFI_PEER_H
 
 #include <stdint.h>
+#include <srvros/intel_dma_observe.h>
 
 #define AIR_EFI_PEER_GUID_LOW 0x4f3b82df4047fba3ull
 #define AIR_EFI_PEER_GUID_HIGH 0x1186613c5635f19cull
-#define AIR_EFI_PEER_PREPARED_TAG "AIRPRP01"
+#define AIR_EFI_PEER_PREPARED_TAG "AIRPRP02"
 #define AIR_EFI_PEER_TABLE_PAGES 16u
 #define AIR_EFI_PEER_TABLE_LIMIT 0x10000000u
+#define AIR_EFI_PEER_DISABLED_GSTS 0x41000000u
+#define AIR_EFI_PEER_FIRMWARE_GSTS 0xc3000000u
 
 struct air_efi_peer_incumbent {
-    uint64_t unit, root, irta;
+    uint32_t unit, status;
+    uint64_t root, irta;
 };
+
+static inline bool air_efi_peer_incumbent_valid(const struct air_efi_peer_incumbent *prior)
+{
+    const uint64_t irta_page = prior->irta & ~UINT64_C(4095);
+    return prior->unit == INTEL_DMA_AIR_PEER_UNIT && intel_dma_ordinary_low_page(prior->root) &&
+           (!irta_page || (intel_dma_ordinary_low_page(irta_page) && irta_page != prior->root)) &&
+           (prior->status == AIR_EFI_PEER_DISABLED_GSTS ||
+            (prior->status == AIR_EFI_PEER_FIRMWARE_GSTS && irta_page && (prior->irta & 4095u) == 7));
+}
+
+static inline bool air_efi_peer_matches_disabled(const struct air_efi_peer_incumbent *prior,
+                                                 uint32_t status, uint64_t root, uint64_t irta)
+{
+    return air_efi_peer_incumbent_valid(prior) && status == AIR_EFI_PEER_DISABLED_GSTS &&
+           prior->root == root && prior->irta == irta;
+}
 
 /* Prepared EFI NVS, with no live DMA owner or completion authority. */
 struct air_efi_peer_prepared {

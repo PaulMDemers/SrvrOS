@@ -361,6 +361,15 @@ class PeerBootTest(unittest.TestCase):
         efi = 'intel-peer-efi-preparation: v=1 root=0xffee000 digest=0x4321 matched=1 authority=0\n'
         self.assertTrue(checkpoint(pre + efi, terminal + efi, native=True, preflight=True))
         self.assertEqual(result(terminal + efi, preflight=True)['peer_boot']['efi_preparation']['matched'], 1)
+        transition = ('intel-peer-efi-transition: v=1 efi_status=0xc3000000 kernel_status=0x41000000 '
+                      'efi_irta=0x8afa7007 kernel_irta=0x8afa7007\n')
+        self.assertTrue(checkpoint(pre + efi + transition, terminal + efi + transition,
+                                   native=True, preflight=True))
+        for bad in (transition.replace('efi_status=0xc3000000', 'efi_status=0xc1000000'),
+                    transition.replace('kernel_status=0x41000000', 'kernel_status=0xc3000000'),
+                    transition.replace('kernel_irta=0x8afa7007', 'kernel_irta=0x8afa6007')):
+            with self.assertRaisesRegex(ValueError, 'transition'):
+                result(terminal + efi + bad, preflight=True)
         for bad in (efi.replace('authority=0', 'authority=1'), efi.replace('0xffee000', '0x8afa8000'),
                     efi.replace('digest=0x4321', 'digest=0x0'), efi + efi):
             with self.assertRaises(ValueError):

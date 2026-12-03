@@ -774,7 +774,7 @@ fn preparePeerRoot(bs: *Services, phase: *PeerPhase, samples: *PeerSamples) !voi
     phase.* = .incumbent;
     const previous = try peer_root.inspectPeer(bs, &samples.initial);
     phase.* = .tables;
-    const root = try peer_root.prepare(bs, before.scanout.first_pte & ~@as(u64, 4095));
+    const root = try peer_root.prepare(bs, before.scanout.first_pte & ~@as(u64, 4095), previous);
     errdefer bs.freePages(root.pages) catch {};
     phase.* = .recheck;
     var after = std.mem.zeroes(Record);
@@ -784,13 +784,10 @@ fn preparePeerRoot(bs: *Services, phase: *PeerPhase, samples: *PeerSamples) !voi
         before.framebuffer_bytes != after.framebuffer_bytes)
         return error.ChangedDisplay;
     try peer_root.verifyTopology(bs);
-    const root_start = @intFromPtr(root.pages.ptr);
-    const root_end = root_start + root.pages.len * @sizeOf(efi.Page);
-    if (!std.meta.eql(previous, try peer_root.inspectPeer(bs, &samples.closing)) or
-        (previous.root >= root_start and previous.root < root_end))
+    if (!std.meta.eql(previous, try peer_root.inspectPeer(bs, &samples.closing)))
         return error.ChangedPeerOwner;
     phase.* = .publish;
-    try root.publish(bs, previous);
+    try root.publish(bs);
 }
 
 pub fn runPeerPreflight() Status {

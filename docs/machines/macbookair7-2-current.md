@@ -65,6 +65,24 @@ zero. The run closed as incomplete. The next check records the peer
 remapper registers before Limine so we can identify which requirement
 refused and compare it with the kernel's post-Limine view.
 
+Release `590d6ac904661467` at source `89aa8e841` matched session
+`session-000661afad3eddac-00`. Both bookend reads reported firmware
+GSTS `0xc3000000` with DMA translation and interrupt remapping enabled.
+The other gates agreed with the Air profile. The incumbent root was
+`0x8afa8000` and IRTA was `0x8afa7007`. The kernel passed stage 12 with
+its disabled GSTS `0x41000000` and the same root. That run did not
+record post-Limine IRTA. The EFI nonce, USB hashes, offline exFAT and
+unmount verified, the one-shot was consumed, and Ubuntu returned at 1%.
+Pipe A kept backing digest `012970c1aee06011` and SrvrOS issued zero
+PCI, remapper and GGTT stores. The prepared-root checkpoint remained
+incomplete. [Intel VT-d GSTS](https://cdrdv2-public.intel.com/831418/vt-directed-io-spec.pdf#page=258) · [Pinned Limine protocol](https://github.com/Limine-Bootloader/limine-protocol/blob/3a0526b700e356f0eac1b71a77697b3fd1c707a3/PROTOCOL.md)
+
+The next image admits the observed active EFI state for preparation of
+unpublished tables. It brackets the firmware snapshot, keeps both
+incumbent pages outside the candidate arena, and checks the root and
+IRTA again in the kernel's disabled state. This stage grants no live
+requester or GPU completion authority.
+
 The EFI peer-root preparation checkpoint starts at `670bfa996` on main
 `9e5071e63`. Air6,1 PR 567 and Pro11,2 PR 590 remain separate. Scope is
 the Air EFI preflight, the shared VT-d table encoder and its Q35 loader
