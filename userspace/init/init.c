@@ -513,7 +513,7 @@ static void run_command(char *line) {
     } else if (starts_with(command, "run ")) {
         command_run(trim(command + 4));
     } else if (streq(command, "notes")) {
-        command_run("/fat/bin-cat");
+        command_run("/fat/bin/cat");
     } else if (streq(command, "exit")) {
         syscall1(SYS_EXIT, 0);
     } else {

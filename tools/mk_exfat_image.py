@@ -186,7 +186,6 @@ def main():
                      "paint"]
     app_names = []
     app_data = {}
-    app_sources = {}
     bundles = []
     wallpapers = []
     for arg in sys.argv[2:]:
@@ -211,7 +210,6 @@ def main():
             print(f"invalid app name: {name}", file=sys.stderr)
             return 2
         app_names.append(name)
-        app_sources[name] = path
         with open(path, "rb") as app:
             try:
                 app_data[name] = runtime_elf(app.read())
@@ -594,7 +592,7 @@ def main():
         b"});\n"
         b"server.listen(8080, '0.0.0.0', () => console.log('NODEHTTP-LISTEN 8080'));\n"
     )
-    files.append(("bin-node-http-demo.js", allocate_clusters(len(node_http_demo)), node_http_demo))
+    bin_files = [("node-http-demo.js", allocate_clusters(len(node_http_demo)), node_http_demo)]
 
     bin_dir_cluster = allocate_clusters(BIN_DIRECTORY_SIZE)
     etc_dir_cluster = allocate_clusters(SMALL_DIRECTORY_SIZE)
@@ -635,17 +633,10 @@ def main():
     example_entries_data = []
     for name, data in example_files:
         example_entries_data.append((name, allocate_clusters(len(data)), data))
-    app_clusters = {}
-    app_clusters_by_source = {}
     for name in app_names:
-        source = app_sources[name]
-        if not app_data[name]:
-            app_clusters[name] = 0
-        elif source in app_clusters_by_source:
-            app_clusters[name] = app_clusters_by_source[source]
-        else:
-            app_clusters[name] = allocate_clusters(len(app_data[name]))
-            app_clusters_by_source[source] = app_clusters[name]
+        data = app_data[name]
+        if data:
+            bin_files.append((name, allocate_clusters(len(data)), data))
     bundle_payloads = []
     wallpapers_cluster, wallpapers_size = (0, 0)
     if wallpapers:
@@ -674,10 +665,6 @@ def main():
 
     upcase = ascii_upcase_table()
     image[cluster_offset(3):cluster_offset(3) + len(upcase)] = upcase
-
-    for name in app_names:
-        if app_data[name]:
-            files.append(("bin-" + name, app_clusters[name], app_data[name]))
 
     root = bytearray(ROOT_DIRECTORY_SIZE)
     offset = 0
@@ -750,20 +737,17 @@ def main():
     )
 
     for name, cluster, data in files:
-        entry_set = file_entry(name, cluster, data)
-        offset = append_directory_entry(root, offset, entry_set, "root")
+        offset = append_directory_entry(root, offset, file_entry(name, cluster, data), "root")
         for i in range(0, len(data), CLUSTER_SIZE):
             chunk_cluster = cluster + (i // CLUSTER_SIZE)
             file_data = bytearray(CLUSTER_SIZE)
             file_data[:min(CLUSTER_SIZE, len(data) - i)] = data[i:i + CLUSTER_SIZE]
             image[cluster_offset(chunk_cluster):cluster_offset(chunk_cluster) + CLUSTER_SIZE] = file_data
 
-        nested_name = None
-        if name.startswith("bin-"):
-            nested_name = name[4:]
-        if nested_name is not None:
-            nested_entry_set = file_entry(nested_name, cluster, data)
-            bin_offset = append_directory_entry(bin_entries, bin_offset, nested_entry_set, "bin")
+    for name, cluster, data in bin_files:
+        bin_offset = append_directory_entry(bin_entries, bin_offset, file_entry(name, cluster, data), "bin")
+        start = cluster_offset(cluster)
+        image[start:start + len(data)] = data
     for cluster, data in bundle_payloads:
         if data:
             offset_bytes = cluster_offset(cluster)
