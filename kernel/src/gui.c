@@ -34,7 +34,7 @@ static uint64_t queue_bytes;
 static uint64_t server_pid;
 static uint64_t server_scope;
 static bool scoped_server;
-struct gui_route { uint64_t pid,scope; };
+struct gui_route { uint64_t pid,scope;unsigned park_reason; };
 static struct gui_route parked_desktops[SRV_SCOPE_DESKTOP_LIMIT];
 bool gui_server_is_owner(uint64_t pid) { return pid && server_pid == pid; }
 static uint64_t next_surface_id = 1;
@@ -96,7 +96,7 @@ static struct gui_route route_for(uint64_t pid) {
     for(unsigned i=0;i<SRV_SCOPE_DESKTOP_LIMIT && !scoped;i++)scoped=parked_desktops[i].scope!=0;
     if(!scoped)return (struct gui_route){.pid=server_pid};
     uint64_t scope=process_lifetime_of(pid);
-    if(scope && scope==server_scope)return (struct gui_route){server_pid,scope};
+    if(scope && scope==server_scope)return (struct gui_route){.pid=server_pid,.scope=scope};
     const struct gui_route *parked=parked_route(scope);
     if(parked)return *parked;
     return (struct gui_route){.pid=scoped_server?0:server_pid};
@@ -114,11 +114,12 @@ bool gui_scoped_peer(uint64_t pid,uint64_t peer) {
 static void set_foreground(struct gui_route route) {
     server_pid=route.pid;server_scope=route.scope;scoped_server=route.scope!=0;
 }
-int64_t gui_desktop_park(uint64_t pid,uint64_t scope) {
+int64_t gui_desktop_park(uint64_t pid,uint64_t scope,unsigned reason) {
+    if(reason!=SRV_DESKTOP_PARK_SWITCH && reason!=SRV_DESKTOP_PARK_LOCK)return -1;
     uint64_t flags=irq_save();int64_t result=-1;
     if(scope && server_pid==pid && server_scope==scope && !parked_route(scope)) {
         for(unsigned i=0;i<SRV_SCOPE_DESKTOP_LIMIT;i++)if(!parked_desktops[i].pid) {
-            parked_desktops[i]=(struct gui_route){pid,scope};
+            parked_desktops[i]=(struct gui_route){pid,scope,reason};
             set_foreground((struct gui_route){0});
             keyboard_set_event_mode(false);mouse_discard_pending();mouse_trackpad_settings(3,0);
             process_file_poll_wake();result=0;break;
@@ -126,9 +127,10 @@ int64_t gui_desktop_park(uint64_t pid,uint64_t scope) {
     }
     irq_restore(flags);return result;
 }
-bool gui_desktop_parked(uint64_t scope) {
-    uint64_t flags=irq_save();bool parked=parked_route(scope)!=NULL;
-    irq_restore(flags);return parked;
+unsigned gui_desktop_parked(uint64_t scope) {
+    uint64_t flags=irq_save();const struct gui_route *parked=parked_route(scope);
+    unsigned reason=parked?parked->park_reason:0;
+    irq_restore(flags);return reason;
 }
 int64_t gui_desktop_resume(uint64_t scope) {
     uint64_t flags=irq_save();int64_t result=-1;
@@ -260,7 +262,7 @@ int64_t gui_register_server(bool scoped) {
         keyboard_set_event_mode(true);
         mouse_discard_pending();
     }
-    set_foreground((struct gui_route){pid,scope});result=0;
+    set_foreground((struct gui_route){.pid=pid,.scope=scope});result=0;
 done:
     irq_restore(flags);queue_storage_free(candidate);return result;
 }

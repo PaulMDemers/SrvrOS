@@ -1419,6 +1419,7 @@ static struct {
     uint64_t firmware_pci_count;
     bool firmware_bus_master[PCI_MAX_DEVICES];
 } desktop_lid;
+static bool desktop_lid_sensor_ready;
 
 void gdt_resume_tss(void);
 
@@ -1506,6 +1507,16 @@ static void desktop_lid_resume_network(const struct pci_device *network, bool wo
         if (woke) pro81_network_s3_trace("after-routing");
         bcm4331_desktop_s3_resume(woke, routed);
     } else (void)bcm57765_wired_s3_resume(woke);
+}
+
+int pro81_desktop_lid_state(void) {
+    if(!desktop_lid_sensor_ready)return -1;
+    uint64_t flags;
+    __asm__ volatile ("pushfq; popq %0; cli" : "=r"(flags) : : "memory");
+    uint8_t closed=0;
+    bool sampled=smc_lid_probe_read(&closed);
+    if(flags & (1ull << 9))__asm__ volatile ("sti" : : : "memory");
+    return sampled ? closed!=0 : -1;
 }
 
 int s3_desktop_lid_poll(void) {
@@ -2691,6 +2702,13 @@ void kmain(void) {
         console_clear();
         if (installed == INSTALLED_ROOT_SELECTED && timer_running && trusted_local_signin()) {
             if (auth_mode == LOCAL_AUTH_DESKTOP) {
+                /* Installed storage has no S3 path. Arm only the read-only lid sensor. */
+                if(display_profile_is_pro81()) {
+                    __asm__ volatile ("cli" : : : "memory");
+                    desktop_lid_sensor_ready=smc_lid_probe_start();
+                    __asm__ volatile ("sti" : : : "memory");
+                    console_printf("pro81-desktop-lid: lock sensor=%u\n",(uint64_t)desktop_lid_sensor_ready);
+                }
                 console_write("local-auth: desktop sign-in\n");
                 unsigned status;
                 (void)process_run_elf_args_status("/fat/bin/local-signin", "--desktop", &status);

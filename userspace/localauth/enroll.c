@@ -7,9 +7,7 @@
 #include <unistd.h>
 #include <sys/stat.h>
 
-#ifndef LOCAL_AUTH_ACCOUNT_VM_TEST
-int local_desktop_enroll(void);
-#endif
+#include "desktop_login.h"
 #ifdef LOCAL_AUTH_ACCOUNT_VM_TEST
 static enum local_auth_account_phase interrupt_phase;
 static bool interrupt_enabled,hold_before_rename;

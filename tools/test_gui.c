@@ -407,7 +407,8 @@ int main(void) {
     int64_t alpha_surface=gui_surface_create(2,1,1,DESK_SURFACE_STREAM);
     assert(alpha_surface>0);
     surface_for_id(alpha_surface)->sealed=true;
-    assert(gui_desktop_park(1,7)==0 && gui_desktop_parked(7) && !keyboard_events);
+    assert(gui_desktop_park(1,7,0)==-1);
+    assert(gui_desktop_park(1,7,SRV_DESKTOP_PARK_LOCK)==0 && gui_desktop_parked(7)==SRV_DESKTOP_PARK_LOCK && !keyboard_events);
     assert(gui_register_server(true)==-1); /* A parked compositor cannot claim the seat. */
     current_pid=3;assert(gui_register_server(false)==0);
     assert(gui_desktop_resume(7)==-1 && gui_surface_copy(3,alpha_surface,0,0,1,1,pixels,1)==-1);
@@ -419,7 +420,7 @@ int main(void) {
     assert(gui_surface_copy(21,alpha_surface,0,0,1,1,pixels,1)==-1);
     assert(!gui_scoped_peer(1,22) && gui_scoped_peer(21,22));
     assert(gui_send(&(struct gui_message){.type=1,.target_pid=2})==-1);
-    assert(gui_desktop_park(21,8)==0 && gui_desktop_parked(8));
+    assert(gui_desktop_park(21,8,SRV_DESKTOP_PARK_SWITCH)==0 && gui_desktop_parked(8)==SRV_DESKTOP_PARK_SWITCH);
     assert(gui_desktop_resume(7)==1 && !gui_desktop_parked(7) && keyboard_events);
     current_pid=1;assert(gui_server_is_owner(1) && gui_surface_copy(1,alpha_surface,0,0,1,1,pixels,1)==0);
     gui_process_cleanup(21);gui_process_cleanup(22);second_desktop=false;

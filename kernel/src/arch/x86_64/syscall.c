@@ -1609,11 +1609,12 @@ static int64_t syscall_desktop_scope(uint64_t op,uint64_t token) {
         if(process_scope_desktop_owned(token)) {
             if(op==SRV_SCOPE_DESKTOP_PARKED)result=gui_desktop_parked(token);
             else if(!console_framebuffer_muted() && display_present_can_write(0)) {
+                unsigned reason=gui_desktop_parked(token);
                 result=gui_desktop_resume(token);
                 if(result>0) {
                     uint64_t pid=(uint64_t)result;
                     if(console_claim_scoped_framebuffer(pid))result=0;
-                    else {(void)gui_desktop_park(pid,token);result=SRV_ERR_BUSY;}
+                    else {(void)gui_desktop_park(pid,token,reason);result=SRV_ERR_BUSY;}
                 }
             }
             else result=SRV_ERR_BUSY;
@@ -1626,7 +1627,7 @@ static int64_t syscall_desktop_scope(uint64_t op,uint64_t token) {
             if(op==SRV_SCOPE_DESKTOP_FOREGROUND)result=foreground;
             else if(op==SRV_SCOPE_DESKTOP_OTHERS)result=others;
             else if(foreground && console_framebuffer_muted_by(pid) && display_present_can_write(0)) {
-                result=gui_desktop_park(pid,scope);
+                result=gui_desktop_park(pid,scope,op==SRV_SCOPE_DESKTOP_LOCK?SRV_DESKTOP_PARK_LOCK:SRV_DESKTOP_PARK_SWITCH);
                 if(!result)console_release_framebuffer_mute_owner(pid);
             } else result=SRV_ERR_BUSY;
         }
@@ -1663,7 +1664,7 @@ static int64_t syscall_session_scope(uint64_t op,uint64_t token,void *payload) {
         return scope_publish(payload,&status,sizeof(status))?0:SRV_ERR_FAULT;
     }
     if(payload) return SRV_ERR_INVAL;
-    if(op>=SRV_SCOPE_DESKTOP_PARK && op<=SRV_SCOPE_DESKTOP_OTHERS)return syscall_desktop_scope(op,token);
+    if(op>=SRV_SCOPE_DESKTOP_PARK && op<=SRV_SCOPE_DESKTOP_LOCK)return syscall_desktop_scope(op,token);
     if(op==SRV_SCOPE_REAP_RETIRED) return process_scope_reap(token);
     if(op==SRV_SCOPE_TERMINATE) return process_scope_terminate(token);
     return process_scope_control(op,token,NULL);
@@ -4456,6 +4457,10 @@ static void syscall_dispatch_impl(struct isr_frame *frame) {
         frame->rax = (uint64_t)(gui_server_is_owner(process_pid(process_current())) &&
             !scheduler_current_user_thread_context() ? s3_desktop_lid_poll() : -1);
         return;
+    case SYS_PRO81_LID_STATE:
+        frame->rax=(uint64_t)(gui_server_is_owner(process_pid(process_current())) &&
+            !scheduler_current_user_thread_context()?pro81_desktop_lid_state():-1);
+        return;
     case SYS_PRO81_SDXC: {
         uint64_t flags = irq_save();
         frame->rax = frame->rdi <= SRV_SDXC_EJECT ?
@@ -4849,8 +4854,11 @@ static bool isolated_syscall_allowed(const struct isr_frame *frame) {
             (frame->rdi==SRV_PROC_GET_PGROUP || frame->rdi==SRV_PROC_GET_SESSION) &&
             (!frame->rsi || gui_scoped_peer(process_pid(process_current()),frame->rsi));
     case SYS_SESSION_SCOPE:
-        return !frame->rsi && !frame->rdx && (frame->rdi==SRV_SCOPE_DESKTOP_PARK ||
+        return !frame->rsi && !frame->rdx && (frame->rdi==SRV_SCOPE_DESKTOP_PARK || frame->rdi==SRV_SCOPE_DESKTOP_LOCK ||
             frame->rdi==SRV_SCOPE_DESKTOP_FOREGROUND || frame->rdi==SRV_SCOPE_DESKTOP_OTHERS);
+    case SYS_PRO81_LID_STATE:
+        return process_scope_display_allowed(process_current()) &&
+            gui_server_is_owner(process_pid(process_current()));
     case SYS_GUI_SEND: case SYS_GUI_RECV: case SYS_GUI_WAIT: case SYS_GUI_WAIT_IO:
     case SYS_GUI_CANCEL_WAIT: case SYS_GUI_SERVER_WAIT:
     case SYS_GUI_SURFACE_CREATE: case SYS_GUI_SURFACE_DESTROY:

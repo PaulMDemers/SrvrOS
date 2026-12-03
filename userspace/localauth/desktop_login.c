@@ -1,5 +1,6 @@
 #include "accounts.h"
 #include "crypto.h"
+#include "desktop_login.h"
 
 #include <srvros/desk_log.h>
 #include <srvros/desk_ui.h>
@@ -15,8 +16,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-enum form_action { FORM_WAIT, FORM_SUBMIT, FORM_CANCEL };
-enum form_kind { FORM_LOGIN, FORM_ADMIN, FORM_ADD, FORM_RESET, FORM_DISABLE, FORM_ENABLE };
+enum form_action { FORM_WAIT, FORM_SUBMIT, FORM_CANCEL, FORM_SWITCH };
+enum form_kind { FORM_LOGIN, FORM_ADMIN, FORM_ADD, FORM_RESET, FORM_DISABLE, FORM_ENABLE, FORM_LOCK };
 
 struct login_display {
     struct desk_canvas canvas;
@@ -36,9 +37,9 @@ struct auth_field {
 
 struct auth_form {
     struct desk_canvas canvas;
-    struct desk_rect panel, submit;
+    struct desk_rect panel, submit, switch_frame;
     struct auth_field fields[5];
-    struct desk_button button;
+    struct desk_button button, switch_user;
     unsigned count, focus, secret_start;
     int x, y, buttons;
     unsigned failures;
@@ -49,11 +50,11 @@ struct auth_form {
 };
 
 static const char *const titles[]={"Sign in to SrvrOS","Administrator sign-in","Add a local account",
-    "Reset account password","Disable account","Re-enable account"};
-static const char *const submit_labels[]={"Sign In","Authenticate","Add Account","Reset Password","Disable","Re-enable"};
+    "Reset account password","Disable account","Re-enable account","Desktop locked"};
+static const char *const submit_labels[]={"Sign In","Authenticate","Add Account","Reset Password","Disable","Re-enable","Unlock"};
 
 static bool login_form(const struct auth_form *form) {
-    return form->kind==FORM_LOGIN || form->kind==FORM_ADMIN;
+    return form->kind==FORM_LOGIN || form->kind==FORM_ADMIN || form->kind==FORM_LOCK;
 }
 
 static void draw_field(struct auth_form *form, unsigned index) {
@@ -99,6 +100,7 @@ static void draw_form(struct auth_form *form) {
             &desk_font_16,form->target,theme->text);
     for (unsigned i = 0; i < form->count; i++) draw_field(form, i);
     desk_button_draw(canvas, &form->button, submit_labels[form->kind], theme);
+    if(form->kind==FORM_LOCK)desk_button_draw(canvas,&form->switch_user,"Switch User…",theme);
     if (form->status)
         desk_label_ellipsis(canvas, (struct desk_rect){panel.x + 24, panel.y + panel.h - 35, panel.w - 48, 24},
                             &desk_font_16, form->status, theme->text);
@@ -109,6 +111,9 @@ static void set_focus(struct auth_form *form, unsigned focus) {
     form->focus = focus;
     desk_button_event(&form->button, (struct desk_widget_event){
         .type = focus == form->count ? DESK_WIDGET_FOCUS_IN : DESK_WIDGET_FOCUS_OUT
+    });
+    if(form->kind==FORM_LOCK)desk_button_event(&form->switch_user,(struct desk_widget_event){
+        .type=focus==form->count+1?DESK_WIDGET_FOCUS_IN:DESK_WIDGET_FOCUS_OUT
     });
 }
 
@@ -128,17 +133,20 @@ static enum form_action form_key(struct auth_form *form, const struct srv_key_ev
     }
     if (!(key->flags & SRV_KEY_DOWN_EVENT)) return FORM_WAIT;
     if (key->usage == SRV_KEY_TAB) {
-        unsigned step = key->modifiers & SRV_KEY_SHIFT ? form->count : 1;
-        set_focus(form, (form->focus + step) % (form->count + 1));
+        unsigned slots=form->count+1+(form->kind==FORM_LOCK);
+        unsigned step = key->modifiers & SRV_KEY_SHIFT ? slots-1 : 1;
+        set_focus(form, (form->focus + step) % slots);
     } else if (key->usage == SRV_KEY_ESCAPE) {
-        if (form->kind!=FORM_LOGIN) return FORM_CANCEL;
+        if (form->kind!=FORM_LOGIN && form->kind!=FORM_LOCK) return FORM_CANCEL;
         clear_secrets(form);
         set_focus(form, 0);
     } else if (key->usage == SRV_KEY_ENTER && !(key->flags & SRV_KEY_REPEAT)) {
+        if(form->kind==FORM_LOCK && form->focus==form->count+1)return FORM_SWITCH;
         if (form->focus + 1 >= form->count) return FORM_SUBMIT;
         set_focus(form, form->focus + 1);
-    } else if (form->focus == form->count) {
-        if (key->usage == SRV_KEY_SPACE && !(key->flags & SRV_KEY_REPEAT)) return FORM_SUBMIT;
+    } else if (form->focus >= form->count) {
+        if (key->usage == SRV_KEY_SPACE && !(key->flags & SRV_KEY_REPEAT))
+            return form->focus==form->count?FORM_SUBMIT:FORM_SWITCH;
     } else {
         struct auth_field *field = &form->fields[form->focus];
         if (key->usage == SRV_KEY_BACKSPACE && field->length) field->value[--field->length] = 0;
@@ -149,7 +157,7 @@ static enum form_action form_key(struct auth_form *form, const struct srv_key_ev
     return FORM_WAIT;
 }
 
-static bool form_mouse(struct auth_form *form, const struct mouse_event *event) {
+static enum form_action form_mouse(struct auth_form *form, const struct mouse_event *event) {
     form->x = (int)mouse_position_axis(form->x, event->dx, event->flags, form->canvas.width);
     form->y = (int)mouse_position_axis(form->y, event->dy, event->flags, form->canvas.height);
     bool canceled = event->flags & MOUSE_CANCEL;
@@ -162,32 +170,41 @@ static bool form_mouse(struct auth_form *form, const struct mouse_event *event) 
         for (unsigned i = 0; i < form->count; i++)
             if (desk_widget_contains(form->fields[i].rect, form->x, form->y)) set_focus(form, i);
         if (desk_widget_contains(form->submit, form->x, form->y)) set_focus(form, form->count);
+        if(form->kind==FORM_LOCK && desk_widget_contains(form->switch_frame,form->x,form->y))
+            set_focus(form,form->count+1);
     }
-    return desk_button_event(&form->button, pointer) & DESK_WIDGET_ACTIVATED;
+    if(form->kind==FORM_LOCK && (desk_button_event(&form->switch_user,pointer)&DESK_WIDGET_ACTIVATED))
+        return FORM_SWITCH;
+    return (desk_button_event(&form->button,pointer)&DESK_WIDGET_ACTIVATED)?FORM_SUBMIT:FORM_WAIT;
 }
 
 static void layout_form(struct auth_form *form) {
     bool enroll = form->kind==FORM_ADD;
     bool confirm=form->kind==FORM_DISABLE || form->kind==FORM_ENABLE;
+    bool locked=form->kind==FORM_LOCK;
     int width = enroll ? 496 : form->kind==FORM_LOGIN ? 400 : 440;
-    int height = enroll ? 422 : confirm ? 176 : 296;
+    int height = enroll ? 422 : confirm ? 176 : locked ? 244 : 296;
     struct desk_rect panel = {(form->canvas.width - width) / 2, (form->canvas.height - height) / 2, width, height};
     form->panel = panel;
-    form->count = enroll ? 5 : confirm ? 0 : 2;
-    form->secret_start = enroll ? 3 : login_form(form) ? 1 : 0;
+    form->count = enroll ? 5 : confirm ? 0 : locked ? 1 : 2;
+    form->secret_start = enroll ? 3 : login_form(form) && !locked ? 1 : 0;
     const char *const enrollment[] = {"Username", "User ID (UID)", "Group ID (GID)", "Password", "Confirm password"};
     for (unsigned i = 0; i < form->count; i++) {
         bool secret = i >= form->secret_start;
         form->fields[i] = (struct auth_field){
-            .rect = {panel.x + 24, panel.y + (enroll ? 74 + 56 * (int)i : 84 + 72 * (int)i), width - 48, 32},
+            .rect = {panel.x + 24, panel.y + (enroll ? 74 + 56 * (int)i : locked ? 104 : 84 + 72 * (int)i), width - 48, 32},
             .label = enroll ? enrollment[i] : form->kind==FORM_RESET ? enrollment[3+i] : enrollment[secret ? 3 : 0],
             .limit = secret ? LOCAL_AUTH_PASSWORD_MAX : i ? 10 : LOCAL_AUTH_NAME_MAX,
             .secret = secret
         };
     }
     int button_width=form->kind==FORM_LOGIN || enroll ? 128 : 158;
-    form->submit = (struct desk_rect){panel.x + 24, panel.y + (enroll ? 349 : confirm ? 88 : 208), button_width, 34};
+    form->submit = (struct desk_rect){panel.x + 24, panel.y + (enroll ? 349 : confirm ? 88 : locked ? 158 : 208), button_width, 34};
     desk_button_configure(&form->button, form->submit, 1);
+    if(locked) {
+        form->switch_frame=(struct desk_rect){panel.x+194,form->submit.y,158,34};
+        desk_button_configure(&form->switch_user,form->switch_frame,1);
+    }
     set_focus(form,0);
 }
 
@@ -287,16 +304,17 @@ static enum form_action run_form(struct login_display *display,struct auth_form 
         struct mouse_event mouse;
         for (unsigned n = 0; action == FORM_WAIT && n < 32 && mouse_scan(&mouse) > 0; n++) {
             dirty = true;
-            if (form_mouse(form, &mouse)) action = FORM_SUBMIT;
+            action=form_mouse(form,&mouse);
         }
-        if (action == FORM_CANCEL) {
-            result = FORM_CANCEL;
+        if (action == FORM_CANCEL || action == FORM_SWITCH) {
+            result=action;
             break;
         }
         if (action == FORM_SUBMIT && !form->retry_at) {
             const struct auth_field *password = &form->fields[form->secret_start];
+            const char *name=form->kind==FORM_LOCK?form->target:form->fields[0].value;
             bool accepted = login_form(form) ?
-                local_account_authenticate(form->fields[0].value,password->value,password->length,identity) : submit_change(form);
+                local_account_authenticate(name,password->value,password->length,identity) : submit_change(form);
             if(accepted && form->kind==FORM_ADMIN && !identity->administrator) {
                 local_auth_wipe(identity,sizeof(*identity));
                 accepted=false;
@@ -309,10 +327,12 @@ static enum form_action run_form(struct login_display *display,struct auth_form 
             if (login_form(form)) {
                 if (form->failures < 3) form->failures++;
                 form->retry_at = srv_monotonic_us() + (1000000L << (form->failures - 1));
-                form->status = form->kind==FORM_ADMIN ? "Administrator authentication failed." : "Sign-in failed.";
+                form->status=form->kind==FORM_LOCK?"Unlock failed.":
+                    form->kind==FORM_ADMIN?"Administrator authentication failed.":"Sign-in failed.";
                 desk_button_configure(&form->button, form->submit, 0);
                 set_focus(form, form->secret_start);
-                desk_log(form->kind==FORM_ADMIN?"desktop-users: administrator rejected\n":"desktop-auth: rejected\n");
+                desk_log(form->kind==FORM_LOCK?"desktop-lock: rejected\n":
+                    form->kind==FORM_ADMIN?"desktop-users: administrator rejected\n":"desktop-auth: rejected\n");
             }
         }
         if (dirty) {
@@ -321,6 +341,7 @@ static enum form_action run_form(struct login_display *display,struct auth_form 
             dirty = false;
             if (!announced) {
                 if(form->kind==FORM_LOGIN) desk_log("desktop-auth: prompt\n");
+                else if(form->kind==FORM_LOCK) desk_log("desktop-lock: prompt\n");
                 else if(form->kind==FORM_ADD) desk_log("desktop-enroll: prompt\n");
                 else desk_log("desktop-users: form=%u\n",(unsigned)form->kind);
                 announced = true;
@@ -332,13 +353,15 @@ static enum form_action run_form(struct login_display *display,struct auth_form 
     return result;
 }
 
-bool local_desktop_prompt(const char *status, struct local_session_identity *identity) {
+enum local_desktop_prompt_result local_desktop_prompt(const char *status,const char *locked_name,
+    struct local_session_identity *identity) {
     struct login_display display={0};
-    if(!display_open(&display))return false;
-    struct auth_form form = {.status = status};
-    bool authenticated=run_form(&display,&form,identity)==FORM_SUBMIT;
+    if(!display_open(&display))return LOCAL_PROMPT_FAILED;
+    struct auth_form form={.status=status,.target=locked_name,.kind=locked_name?FORM_LOCK:FORM_LOGIN};
+    enum form_action action=run_form(&display,&form,identity);
     display_close(&display);
-    return authenticated;
+    if(action==FORM_SUBMIT)return LOCAL_PROMPT_AUTHENTICATED;
+    return action==FORM_SWITCH?LOCAL_PROMPT_SWITCH:LOCAL_PROMPT_FAILED;
 }
 
 int local_desktop_enroll(void) {

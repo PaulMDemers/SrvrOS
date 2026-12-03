@@ -178,6 +178,7 @@
 #define SYS_PRO81_LID_TRIAL 175 /* Compositor lid poll. 0 idle, 1 resumed, 2 deferred, negative unavailable. */
 #define SYS_PRO81_SDXC 176 /* Operation argument; returns the SD slot state. */
 #define SYS_POWEROFF 177
+#define SYS_PRO81_LID_STATE 178 /* Signed-in desktop owner. 0 open, 1 closed, negative unavailable. */
 #define SRV_POWEROFF_QUERY 0
 #define SRV_POWEROFF_REQUEST 1
 
