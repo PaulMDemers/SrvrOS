@@ -392,6 +392,16 @@ automatically at 1%. The partial run is closed with its evidence intact.
 The native requester hold, peer-write retirement and fresh engine/L3
 completion under that hold remain open.
 
+The boundary-drift follow-up lets the current EFI descriptor cover any
+whole page within the three already verified Boot Services Data
+windows. The fixed windows still bound every read. The code requires
+unique descriptor coverage, the original descriptor type and attributes,
+and the matched incumbent root and IRTA. It keeps the 128-page cap.
+The host fixture uses the observed expansion, checks refusal on both
+newly covered edges and tests that a shorter descriptor can admit only
+pages it still covers. Scope is the Air-only EFI audit on the existing
+device baseline. Main `d2a9f5cd6` was reviewed for overlap.
+
 The EFI peer-root preparation checkpoint starts at `670bfa996` on main
 `9e5071e63`. Air6,1 PR 567 and Pro11,2 PR 590 remain separate. Scope is
 the Air EFI preflight, the shared VT-d table encoder and its Q35 loader

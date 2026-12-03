@@ -306,12 +306,12 @@ const FirmwarePages = struct {
         if (address == self.incumbent.irta & ~@as(u64, page_bytes - 1)) return null;
         const region = self.descriptor(address);
         if (region.kind == @intFromEnum(efi.tables.MemoryType.boot_services_data)) {
-            // These windows belong to the exact Air incumbent. Copies made
-            // while firmware owns the memory are discarded before returning.
+            // The current descriptor must cover the page, and the fixed
+            // window limits what can be read when EFI moves its boundaries.
             if (self.incumbent.root != 0x8afa8000 or self.incumbent.irta != 0x8afa7007 or
                 region.attributes != 0xf) return null;
             for (boot_table_regions) |window|
-                if (region.begin == window.begin and region.end == window.end) return @ptrFromInt(address);
+                if (address >= window.begin and address <= window.end - page_bytes) return @ptrFromInt(address);
             return null;
         }
         if (address < audit.region_begin or address >= audit.region_end) return null;
@@ -381,6 +381,11 @@ test "admit only the observed Air table descriptors and exclude the interrupt ta
     try std.testing.expect(pages.page(0x763d1000) != null);
     try std.testing.expect(pages.page(additional.begin - page_bytes) == null);
     try std.testing.expect(pages.page(additional.end) == null);
+    descriptors[2].physical_start = 0x763c2000;
+    descriptors[2].number_of_pages = (0x763e8000 - 0x763c2000) / page_bytes;
+    try std.testing.expect(pages.page(0x763d1000) != null);
+    try std.testing.expect(pages.page(additional.begin - page_bytes) == null);
+    try std.testing.expect(pages.page(additional.end) == null);
     descriptors[2].type = .conventional_memory;
     try std.testing.expect(pages.page(0x763d1000) == null);
     descriptors[2].type = .boot_services_data;
@@ -388,7 +393,8 @@ test "admit only the observed Air table descriptors and exclude the interrupt ta
     try std.testing.expect(pages.page(0x763d1000) == null);
     descriptors[2].attribute = @bitCast(@as(u64, 0xf));
     descriptors[1].number_of_pages -= 1;
-    try std.testing.expect(pages.page(0x773a6000) == null);
+    try std.testing.expect(pages.page(0x773a6000) != null);
+    try std.testing.expect(pages.page(translation.end - page_bytes) == null);
     descriptors[1].number_of_pages += 1;
     try std.testing.expect(pages.page(translation.end) == null);
     pages.incumbent.root += page_bytes;
@@ -402,6 +408,7 @@ test "admit only the observed Air table descriptors and exclude the interrupt ta
     try std.testing.expectEqual(descriptor_missing, pages.descriptor(context.end).kind);
     interrupt.physical_start = 0x7877f000;
     try std.testing.expectEqual(descriptor_ambiguous, pages.descriptor(0x7877f000).kind);
+    try std.testing.expect(pages.page(0x7877f000) == null);
 }
 
 fn tableDigest(bytes: usize, words: [*]const volatile u64) u64 {
