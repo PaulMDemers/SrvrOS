@@ -258,6 +258,7 @@ struct process {
     uint64_t lifetime; /* Immutable across exec, job control and orphaning. */
     bool display_scope_root;
     uint64_t owned_user_scope;
+    unsigned owned_desktops;
     bool private_retiring,private_build,private_prepared;
     uint64_t session_id;
     uint64_t controlling_tty;
@@ -384,7 +385,7 @@ struct process_pipe_handoff_record {
 };
 struct process_lifetime {
     uint64_t token, members, peak;
-    bool revoked, root_reserved, user, reservation, display_reservation;
+    bool revoked, root_reserved, user, reservation, display_reservation, desktop;
     struct process *owner;
     uint64_t nonzero_exits, first_exit_status;
     struct process_pipe_handoff_record handoff;
@@ -1383,17 +1384,29 @@ static struct process_lifetime *user_scope_owned(uint64_t token) {
     struct process *owner=process_current();
     struct process_lifetime *life=lifetime_find(token);
     return owner && owner->allocated && owner->active && !owner->exiting && !owner->killed &&
-        owner->owned_user_scope==token && life && life->user && life->owner==owner ? life : NULL;
+        life && life->user && life->owner==owner &&
+        (life->desktop ? !owner->credentials.uid : owner->owned_user_scope==token) ? life : NULL;
+}
+static void terminate_scope_members(uint64_t token) {
+    for(unsigned i=0;i<PROCESS_MAX_PROCESSES;i++) {
+        struct process *p=&processes[i];
+        if(!p->allocated || !p->active || p->lifetime!=token) continue;
+        if(!p->killed) {p->killed=true;p->kill_signal=SRV_SIGNAL_KILL;}
+        process_wake_for_signal(p);
+    }
 }
 static void user_scope_detach(struct process *owner) {
+    if(!owner || (!owner->owned_user_scope && !owner->owned_desktops))return;
     uint64_t flags=process_irq_save();
-    struct process_lifetime *life=owner?lifetime_find(owner->owned_user_scope):NULL;
-    if(life && life->user && life->owner==owner) {
+    for(unsigned i=0;i<PROCESS_MAX_PROCESSES;i++) {
+        struct process_lifetime *life=&process_lifetimes[i];
+        if(!life->user || life->owner!=owner)continue;
         life->revoked=true;life->owner=NULL;
         if(life->reservation) {life->reservation=false;life->members--;}
+        if(life->desktop && life->members)terminate_scope_members(life->token);
         if(!life->members) *life=(struct process_lifetime){0};
     }
-    if(owner) owner->owned_user_scope=0;
+    owner->owned_user_scope=0;owner->owned_desktops=0;
     process_irq_restore(flags);
 }
 static void user_scope_member_done(struct process_lifetime *life,uint64_t status,bool retired) {
@@ -1406,12 +1419,13 @@ static void user_scope_member_done(struct process_lifetime *life,uint64_t status
     if(life->user && !life->owner && life->revoked && !life->members)
         *life=(struct process_lifetime){0};
 }
-int64_t process_scope_create(uint64_t *out) {
+static int64_t user_scope_create(uint64_t *out,bool desktop) {
     uint64_t flags=process_irq_save();struct process *owner=process_current();
     int64_t result=SRV_ERR_AGAIN;
     if(!out || !owner || !owner->allocated || !owner->active || owner->exiting || owner->killed) result=SRV_ERR_INVAL;
     else if(owner->lifetime) result=SRV_ERR_NOTSUP;
-    else if(owner->owned_user_scope) result=SRV_ERR_BUSY;
+    else if(desktop && owner->credentials.uid) result=SRV_ERR_PERM;
+    else if(owner->owned_user_scope || (desktop?owner->owned_desktops>=SRV_SCOPE_DESKTOP_LIMIT:owner->owned_desktops!=0)) result=SRV_ERR_BUSY;
     else {
         for(unsigned i=0;i<PROCESS_MAX_PROCESSES;i++) {
             struct process_lifetime *life=&process_lifetimes[i];
@@ -1419,16 +1433,21 @@ int64_t process_scope_create(uint64_t *out) {
         }
         for(unsigned i=0;next_lifetime && i<PROCESS_MAX_PROCESSES;i++) if(!process_lifetimes[i].token) {
             uint64_t token=next_lifetime++;
-            process_lifetimes[i]=(struct process_lifetime){.token=token,.user=true,.owner=owner};
-            owner->owned_user_scope=token;*out=token;result=0;break;
+            process_lifetimes[i]=(struct process_lifetime){.token=token,.user=true,.owner=owner,.desktop=desktop};
+            if(desktop)owner->owned_desktops++;
+            else owner->owned_user_scope=token;
+            *out=token;result=0;break;
         }
     }
 done: process_irq_restore(flags);return result;
 }
+int64_t process_scope_create(uint64_t *out) { return user_scope_create(out,false); }
+int64_t process_scope_create_desktop(uint64_t *out) { return user_scope_create(out,true); }
+
 int64_t process_scope_reserve(uint64_t token,bool display) {
     uint64_t flags=process_irq_save();struct process_lifetime *life=user_scope_owned(token);
     int64_t result=!life?SRV_ERR_INVAL:(life->revoked || life->root_reserved?SRV_ERR_BUSY:0);
-    if(!result && display && life->owner->credentials.uid)result=SRV_ERR_PERM;
+    if(!result && ((display && life->owner->credentials.uid) || (life->desktop && !display)))result=SRV_ERR_PERM;
     if(!result) {
         life->root_reserved=true;life->reservation=true;life->display_reservation=display;
         life->members++;life->peak=life->members;
@@ -1443,8 +1462,23 @@ bool process_scope_display_allowed(const struct process *p) {
     bool allowed=p->allocated && p->active && !p->exiting && !p->killed &&
         life && life->user && !life->revoked && owner && owner->allocated && owner->active &&
         !owner->exiting && !owner->killed && !owner->credentials.uid &&
-        owner->owned_user_scope==life->token && p->parent_pid==owner->pid;
+        (life->desktop || owner->owned_user_scope==life->token) && p->parent_pid==owner->pid;
     process_irq_restore(flags);return allowed;
+}
+bool process_scope_desktop_owned(uint64_t token) {
+    uint64_t flags=process_irq_save();struct process_lifetime *life=user_scope_owned(token);
+    bool owned=life && life->desktop && !life->revoked;
+    process_irq_restore(flags);return owned;
+}
+uint64_t process_scope_desktop_current(const struct process *process,unsigned *others) {
+    if(!process)return 0;
+    uint64_t flags=process_irq_save();uint64_t token=0;
+    struct process_lifetime *life=lifetime_find(process->lifetime);
+    if(life && life->desktop && process_scope_display_allowed(process)) {
+        token=life->token;
+        if(others)*others=life->owner->owned_desktops-1;
+    }
+    process_irq_restore(flags);return token;
 }
 void process_scope_cancel_reservation(uint64_t token) {
     uint64_t flags=process_irq_save();struct process_lifetime *life=lifetime_find(token);
@@ -1460,7 +1494,11 @@ int64_t process_scope_control(unsigned op,uint64_t token,struct srv_scope_status
     else if(op==SRV_SCOPE_STATUS && out) *out=(struct srv_scope_status){.version=SRV_SCOPE_VERSION,.size=sizeof(*out),.revoked=life->revoked,.members=life->members,.nonzero_exits=life->nonzero_exits,.first_exit_status=life->first_exit_status};
     else if(op==SRV_SCOPE_RELEASE) {
         if(!life->revoked || life->members) result=SRV_ERR_BUSY;
-        else {process_current()->owned_user_scope=0;*life=(struct process_lifetime){0};}
+        else {
+            if(life->desktop)process_current()->owned_desktops--;
+            else process_current()->owned_user_scope=0;
+            *life=(struct process_lifetime){0};
+        }
     } else result=SRV_ERR_INVAL;
     process_irq_restore(flags);return result;
 }
@@ -1476,12 +1514,7 @@ int64_t process_scope_terminate(uint64_t token) {
     if(!life) goto done;
     if(owner->credentials.uid) {result=SRV_ERR_PERM;goto done;}
     if(!life->revoked) {result=SRV_ERR_BUSY;goto done;}
-    for(unsigned i=0;i<PROCESS_MAX_PROCESSES;i++) {
-        struct process *p=&processes[i];
-        if(!p->allocated || !p->active || p->lifetime!=token) continue;
-        if(!p->killed) {p->killed=true;p->kill_signal=SRV_SIGNAL_KILL;}
-        process_wake_for_signal(p);
-    }
+    terminate_scope_members(token);
     result=0;
 done:
     process_irq_restore(flags);return result;
@@ -4367,7 +4400,7 @@ static int64_t process_drop_credentials_impl(uint64_t uid, uint64_t gid,bool ter
     /* The designated reaper must retain its privilege while it owns orphan
      * collection; an irreversible drop must not retain that authority. */
     if(p->pid==system_reaper_pid || process_current_user_thread() ||
-       process_signal_records_active(p) || p->owned_user_scope ||
+       process_signal_records_active(p) || p->owned_user_scope || p->owned_desktops ||
        p->pending_signals || p->main_pending_signals) goto done;
     for(unsigned i=0;i<PROCESS_MAX_USER_THREADS;i++) if(p->user_threads[i].used) goto done;
     for(unsigned i=0;i<PROCESS_MAX_MMAP_REGIONS;i++)

@@ -680,6 +680,34 @@ static void reaper_credential_drop_contract(void) {
     puts("reaper-credentials: PASS drop refusal preserves reaper and ordinary child may drop");
 }
 
+static void desktop_scope_contract(void) {
+    struct process *owner=&processes[0],*first=&processes[1],*second=&processes[2];
+    *owner=(struct process){.allocated=true,.active=true,.pid=41};
+    current=owner;
+    uint64_t one=0,two=0,extra=0;
+    assert(!process_scope_create_desktop(&one) && !process_scope_create_desktop(&two) && one!=two);
+    assert(process_scope_create_desktop(&extra)==SRV_ERR_BUSY);
+    assert(process_scope_create(&extra)==SRV_ERR_BUSY);
+    assert(process_scope_reserve(one,false)==SRV_ERR_PERM);
+    assert(!process_scope_reserve(one,true) && !process_scope_reserve(two,true));
+    process_scope_cancel_reservation(one);process_scope_cancel_reservation(two);
+    *first=(struct process){.allocated=true,.active=true,.pid=42,.parent_pid=41,.lifetime=one,
+        .display_scope_root=true,.credentials={1001,1001}};
+    *second=(struct process){.allocated=true,.active=true,.pid=43,.parent_pid=41,.lifetime=two,
+        .display_scope_root=true,.credentials={1002,1002}};
+    lifetime_find(one)->members=1;lifetime_find(two)->members=1;
+    unsigned others=0;
+    assert(process_scope_desktop_owned(one) && process_scope_desktop_owned(two));
+    assert(process_scope_desktop_current(first,&others)==one && others==1);
+    assert(process_scope_desktop_current(second,&others)==two && others==1);
+    current=first;assert(!process_scope_desktop_owned(two) && process_scope_create_desktop(&extra)==SRV_ERR_NOTSUP);
+    current=owner;termination_check=true;user_scope_detach(owner);termination_check=false;
+    assert(!owner->owned_desktops && first->killed && second->killed);
+    assert(!process_scope_desktop_current(first,NULL) && !process_scope_desktop_owned(two));
+    current=NULL;memset(processes,0,sizeof(processes));memset(process_lifetimes,0,sizeof(process_lifetimes));
+    puts("desktop-scopes: PASS bounded broker ownership and revocation on broker exit");
+}
+
 static void terminal_credential_drop_contract(void) {
     struct process *owner=&processes[0],*child=&processes[1];
     *owner=(struct process){.allocated=true,.active=true,.pid=42,.owned_user_scope=7};
@@ -717,6 +745,7 @@ static void terminal_credential_drop_contract(void) {
 int main(void) {
     scope_terminate_contract();
     reaper_credential_drop_contract();
+    desktop_scope_contract();
     terminal_credential_drop_contract();
     image_init_contract();
     free_range_contract();

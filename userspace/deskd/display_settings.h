@@ -162,6 +162,7 @@ static void display_received(struct session *s,int i,const struct desk_packet *p
     unsigned result=DESK_DISPLAY_OK;
     if(!p->serial || c->closing || !d->canvas || !d->info)return;
     if(p->value==DESK_DISPLAY_QUERY) {display_reply(s,i,p->serial,result);return;}
+    if(s->parked || s->park_requested) {display_reply(s,i,p->serial,DESK_DISPLAY_BUSY);return;}
     if(!s->scene.apps || desktop_window_at(&s->scene,i)->application!=DESK_APP_SETTINGS || s->scene.focus!=i || s->exiting)result=DESK_DISPLAY_INVALID;
     else if(p->value==DESK_DISPLAY_APPLY) {
         if(d->trial || !display_ready(s) || s->preferences.loading)result=DESK_DISPLAY_BUSY;

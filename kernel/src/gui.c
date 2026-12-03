@@ -10,6 +10,7 @@
 #include <srvros/service_window.h>
 #include <srvros/process.h>
 #include <srvros/desktop_protocol.h>
+#include <srvros/session_scope.h>
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -31,7 +32,10 @@ struct gui_queue {
 static struct gui_queue *queues;
 static uint64_t queue_bytes;
 static uint64_t server_pid;
+static uint64_t server_scope;
 static bool scoped_server;
+struct gui_route { uint64_t pid,scope; };
+static struct gui_route parked_desktops[SRV_SCOPE_DESKTOP_LIMIT];
 bool gui_server_is_owner(uint64_t pid) { return pid && server_pid == pid; }
 static uint64_t next_surface_id = 1;
 
@@ -80,12 +84,60 @@ static struct gui_queue *queue_for_pid(uint64_t pid) {
     return NULL;
 }
 
+/* Routing stays attached to the session while physical devices follow the
+ * foreground server. All route lookups and transfers hold the GUI IRQ gate. */
+static struct gui_route *parked_route(uint64_t scope) {
+    if(scope)for(unsigned i=0;i<SRV_SCOPE_DESKTOP_LIMIT;i++)
+        if(parked_desktops[i].scope==scope)return &parked_desktops[i];
+    return NULL;
+}
+static struct gui_route route_for(uint64_t pid) {
+    bool scoped=server_scope!=0;
+    for(unsigned i=0;i<SRV_SCOPE_DESKTOP_LIMIT && !scoped;i++)scoped=parked_desktops[i].scope!=0;
+    if(!scoped)return (struct gui_route){.pid=server_pid};
+    uint64_t scope=process_lifetime_of(pid);
+    if(scope && scope==server_scope)return (struct gui_route){server_pid,scope};
+    const struct gui_route *parked=parked_route(scope);
+    if(parked)return *parked;
+    return (struct gui_route){.pid=scoped_server?0:server_pid};
+}
 bool gui_scoped_member(uint64_t pid) {
-    uint64_t flags=irq_save();
-    uint64_t scope=scoped_server?process_lifetime_of(server_pid):0;
-    bool member=scope && process_lifetime_of(pid)==scope;
-    irq_restore(flags);
-    return member;
+    uint64_t flags=irq_save();bool member=route_for(pid).scope!=0;
+    irq_restore(flags);return member;
+}
+bool gui_scoped_peer(uint64_t pid,uint64_t peer) {
+    uint64_t flags=irq_save();struct gui_route route=route_for(pid);
+    bool same=route.scope && process_lifetime_of(peer)==route.scope;
+    irq_restore(flags);return same;
+}
+
+static void set_foreground(struct gui_route route) {
+    server_pid=route.pid;server_scope=route.scope;scoped_server=route.scope!=0;
+}
+int64_t gui_desktop_park(uint64_t pid,uint64_t scope) {
+    uint64_t flags=irq_save();int64_t result=-1;
+    if(scope && server_pid==pid && server_scope==scope && !parked_route(scope)) {
+        for(unsigned i=0;i<SRV_SCOPE_DESKTOP_LIMIT;i++)if(!parked_desktops[i].pid) {
+            parked_desktops[i]=(struct gui_route){pid,scope};
+            set_foreground((struct gui_route){0});
+            keyboard_set_event_mode(false);mouse_discard_pending();mouse_trackpad_settings(3,0);
+            process_file_poll_wake();result=0;break;
+        }
+    }
+    irq_restore(flags);return result;
+}
+bool gui_desktop_parked(uint64_t scope) {
+    uint64_t flags=irq_save();bool parked=parked_route(scope)!=NULL;
+    irq_restore(flags);return parked;
+}
+int64_t gui_desktop_resume(uint64_t scope) {
+    uint64_t flags=irq_save();int64_t result=-1;
+    struct gui_route *parked=parked_route(scope);
+    if(!server_pid && parked) {
+        set_foreground(*parked);*parked=(struct gui_route){0};
+        keyboard_set_event_mode(true);mouse_discard_pending();process_file_poll_wake();result=(int64_t)server_pid;
+    }
+    irq_restore(flags);return result;
 }
 static void queue_storage_free(struct gui_queue *queue) {
     if(!queue)return;
@@ -116,8 +168,7 @@ static int64_t push_message(struct gui_queue *queue,const struct gui_message *me
 
 static bool surface_access_allowed(const struct gui_surface *surface, uint64_t pid) {
     return surface != NULL && surface->used &&
-        (surface->owner_pid == pid || (gui_server_is_owner(pid) &&
-         (!scoped_server || gui_scoped_member(surface->owner_pid))));
+        (surface->owner_pid == pid || (route_for(pid).pid==pid && route_for(surface->owner_pid).pid==pid));
 }
 
 static struct gui_surface *surface_for_id(uint64_t surface_id) {
@@ -200,7 +251,8 @@ int64_t gui_register_server(bool scoped) {
         irq_restore(flags);candidate=queue_prepare(pid);flags=irq_save();
         if(!candidate || epoch!=gui_retirement_epoch || server_pid!=original_server)goto done;
     }
-    if(scoped && !process_scope_display_allowed(process))goto done;
+    uint64_t scope=scoped?process_lifetime_of(pid):0;
+    if(scoped && (!scope || parked_route(scope) || !process_scope_display_allowed(process)))goto done;
     if(!queue_for_pid(pid)) {
         candidate->next=queues;queues=candidate;candidate=NULL;
     }
@@ -208,7 +260,7 @@ int64_t gui_register_server(bool scoped) {
         keyboard_set_event_mode(true);
         mouse_discard_pending();
     }
-    server_pid=pid;scoped_server=scoped;result=0;
+    set_foreground((struct gui_route){pid,scope});result=0;
 done:
     irq_restore(flags);queue_storage_free(candidate);return result;
 }
@@ -223,14 +275,15 @@ int64_t gui_send(const struct gui_message *message) {
 
     struct gui_queue *candidate=NULL;
     bool prepared=false;
-    uint64_t epoch=0,original_server=0;
+    uint64_t epoch=0,original_server=0,original_target=0;
     uint64_t source_pid=process_pid(process);
 retry:
     flags = irq_save();
-    if(prepared && (epoch!=gui_retirement_epoch || original_server!=server_pid))goto rejected;
-    uint64_t target_pid = source_pid == server_pid ? message->target_pid : server_pid;
-    if(!target_pid || (scoped_server &&
-        (!gui_scoped_member(source_pid) || !gui_scoped_member(target_pid))))goto rejected;
+    struct gui_route route=route_for(source_pid);
+    bool from_server=source_pid==route.pid;
+    uint64_t target_pid=from_server?message->target_pid:route.pid;
+    if(prepared && (epoch!=gui_retirement_epoch || original_server!=route.pid || original_target!=target_pid))goto rejected;
+    if(!target_pid || route_for(target_pid).pid!=route.pid)goto rejected;
 
     struct gui_surface *transition = NULL;
     struct desk_packet packet = {0};
@@ -240,7 +293,6 @@ retry:
         if (packet.version != DESK_PROTOCOL_VERSION || packet.size != sizeof(packet) ||
             packet.reserved || packet.reserved2 || !packet.window || packet.type < DESK_OPEN || packet.type > DESK_WALLPAPER_RESULT)
             goto rejected;
-        bool from_server = source_pid == server_pid;
         if ((!from_server && packet.type != DESK_APP_SERVICE && packet.type != DESK_OPEN_DOCUMENT_REPLY && packet.type != DESK_OPEN && packet.type != DESK_COMMIT && packet.type != DESK_CLOSE &&
              packet.type != DESK_RESIZE_REFUSED && packet.type != DESK_CANCEL_CLOSE && packet.type != DESK_TITLE && packet.type != DESK_LAUNCH && packet.type != DESK_PREFERENCES_SET && packet.type != DESK_CLIPBOARD_SET && packet.type != DESK_CLIPBOARD_GET && packet.type != DESK_MENU_SET && packet.type != DESK_NOTIFY && packet.type != DESK_BRIGHTNESS && packet.type != DESK_AUDIO && packet.type != DESK_DISPLAY && packet.type != DESK_WALLPAPER_REMOVE) ||
             (from_server && (packet.type == DESK_APP_SERVICE || packet.type == DESK_OPEN_DOCUMENT_REPLY || packet.type == DESK_RESIZE_REFUSED || packet.type == DESK_OPEN || packet.type == DESK_COMMIT ||
@@ -264,7 +316,7 @@ retry:
 
     struct gui_queue *queue=queue_for_pid(target_pid);
     if(!queue && !prepared) {
-        epoch=gui_retirement_epoch;original_server=server_pid;
+        epoch=gui_retirement_epoch;original_server=route.pid;original_target=target_pid;
         irq_restore(flags);candidate=queue_prepare(target_pid);
         if(!candidate)return -1;
         prepared=true;goto retry;
@@ -318,9 +370,9 @@ int64_t gui_server_ready(void) {
     if(!process) return -1;
     uint64_t flags=irq_save(),pid=process_pid(process);
     int64_t result=-1;
-    if(server_pid && pid==server_pid) {
+    if(route_for(pid).pid==pid) {
         struct gui_queue *queue=queue_for_pid(pid);
-        result=(queue && queue->count) || keyboard_events_pending() || mouse_pending();
+        result=(queue && queue->count) || (server_pid==pid && (keyboard_events_pending() || mouse_pending()));
     }
     irq_restore(flags);return result;
 }
@@ -330,7 +382,7 @@ int64_t gui_client_ready(uint64_t expected_server) {
     if(!process || !expected_server) return -1;
     uint64_t flags=irq_save(),pid=process_pid(process);
     int64_t result=-1;
-    if(server_pid==expected_server && pid!=server_pid) {
+    if(route_for(pid).pid==expected_server && pid!=expected_server) {
         struct gui_queue *queue=queue_for_pid(pid);
         result=queue && queue->count?1:0;
     }
@@ -343,7 +395,7 @@ uint32_t gui_client_wait_state(uint64_t server,uint64_t expected_epoch,uint64_t 
     uint64_t flags=irq_save(),pid=process_pid(process);
     struct gui_queue *queue=queue_for_pid(pid);
     uint32_t result=SRV_GUI_DISCONNECTED;
-    if(server_pid==server && pid!=server_pid && queue) {
+    if(route_for(pid).pid==server && pid!=server && queue) {
         *observed_epoch=queue->cancel_epoch;
         result=queue->count?SRV_GUI_READY:0;
         if(queue->cancel_epoch!=expected_epoch || queue->cancel_epoch==INT64_MAX)result|=SRV_GUI_CANCELED;
@@ -354,7 +406,8 @@ int64_t gui_cancel_wait(void) {
     struct process *process=process_current();if(!process)return -1;
     uint64_t flags=irq_save(),pid=process_pid(process);
     struct gui_queue *queue=queue_for_pid(pid);int64_t result=-1;
-    if(server_pid && pid!=server_pid && queue) {
+    uint64_t server=route_for(pid).pid;
+    if(server && pid!=server && queue) {
         if(queue->cancel_epoch<INT64_MAX)queue->cancel_epoch++;
         result=queue->cancel_epoch;process_file_poll_wake();
     }
@@ -487,14 +540,20 @@ void gui_process_cleanup(uint64_t pid) {
         }
         queue_link=&(*queue_link)->next;
     }
+    struct gui_route *parked=NULL;
+    for(unsigned i=0;i<SRV_SCOPE_DESKTOP_LIMIT;i++)
+        if(pid && parked_desktops[i].pid==pid)parked=&parked_desktops[i];
+    if(server_pid==pid || parked) {
+        /* A login screen retiring must never unseal another desktop's frame. */
+        for(struct gui_surface *s=surfaces;s;s=s->next)
+            if(route_for(s->owner_pid).pid==pid)s->sealed=false;
+    }
+    if(parked)*parked=(struct gui_route){0};
     if (server_pid == pid) {
         keyboard_set_event_mode(false);
         if(scoped_server) mouse_discard_pending();
         mouse_trackpad_settings(3,0);
-        server_pid = 0;
-        scoped_server = false;
-        /* The server queue is gone; outstanding owners may reclaim buffers. */
-        for(struct gui_surface *s=surfaces;s;s=s->next)s->sealed=false;
+        set_foreground((struct gui_route){0});
     }
     struct gui_surface **link=&surfaces;
     while(*link) {

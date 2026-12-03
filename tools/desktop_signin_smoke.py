@@ -74,10 +74,11 @@ def enter_account(vm, name, uid, reject=False, password=None):
     type_text(vm, (password or PASSWORDS[name]).decode())
     start = vm.cursor
     vm.qmp.key('ret')
-    vm.wait_events((b'desktop-auth: started scope=',
+    login = vm.wait_events((b'desktop-auth: started scope=',
         f'deskd: account uid={uid} gid={uid} home=/fat/home/local-{name}'.encode(),
         b'deskd: commit'), start, 40)
     vm.qmp.call('screendump', {'filename': str(vm.out / f'{vm.label}-{name}.ppm')})
+    return tuple(map(int, re.findall(rb'desktop-auth: started scope=(\d+) pid=(\d+)', login)[-1]))
 
 
 def sign_out(vm, terminal=None):
@@ -233,19 +234,82 @@ def graphical_enroll(vm, name, uid):
     vm.wait(b'\nsrv> ')
 
 
+def save_open_text(vm, folder, pid=None):
+    shortcut(vm, 'ctrl-s')
+    vm.wait(b'desktools: picker mode=2 opened')
+    if pid is None:
+        pid = re.findall(rb'desktop-launch: app=2 pid=(\d+) ', vm.output)[-1]
+    vm.wait_events((b'desktools: picker ready mode=2 items=', (' path=' + folder).encode(),
+                    b'deskd: commit pid=' + pid + b' generation=1 '), vm.cursor, 25)
+    shortcut(vm, 'ret')
+    vm.wait(b'file-result role=text op=2 status=0')
+
+
 def save_document(vm, name):
     folder = '/fat/home/local-' + name
     shortcut(vm, 'ctrl-l'); shortcut(vm, 'ctrl-a')
     type_text(vm, folder + '/note.txt')
     shortcut(vm, 'tab')
     type_text(vm, name)
-    shortcut(vm, 'ctrl-s')
-    vm.wait(b'desktools: picker mode=2 opened')
-    pid = re.findall(rb'desktop-launch: app=2 pid=(\d+) ', vm.output)[-1]
-    vm.wait_events((b'desktools: picker ready mode=2 items=', (' path=' + folder).encode(),
-                    b'deskd: commit pid=' + pid + b' generation=1 '), vm.cursor, 25)
+    save_open_text(vm, folder)
+
+
+def open_switch_draft(vm, name):
+    start = vm.cursor
+    shortcut(vm, 'meta_l-spc')
+    type_text(vm, 'Text new app')
     shortcut(vm, 'ret')
-    vm.wait(b'file-result role=text op=2 status=0')
+    vm.wait(b'desktop-launch: app=2 pid=')
+    pid = vm.wait(b' exec_us=').split()[0]
+    vm.wait_events((b'deskd: commit pid=' + pid + b' ',), start, 30)
+    shortcut(vm, 'ctrl-l')
+    shortcut(vm, 'ctrl-a')
+    type_text(vm, f'/fat/home/local-{name}/switch-draft.txt')
+    shortcut(vm, 'tab')
+    type_text(vm, f'{name}-open-draft')
+    return pid
+
+
+def park_desktop(vm, session, *, menu=False):
+    for key in (('f10', 'end', 'up', 'up', 'ret') if menu else ('meta_l-shift-l',)):
+        shortcut(vm, key)
+    vm.wait(f'desktop-auth: parked scope={session[0]} pid={session[1]}'.encode(), 35)
+    vm.wait(b'desktop-auth: prompt', 25)
+
+
+def resume_desktop(vm, name, session, password):
+    start = vm.cursor
+    type_text(vm, name)
+    shortcut(vm, 'tab')
+    type_text(vm, password.decode())
+    shortcut(vm, 'ret')
+    vm.wait_events((f'desktop-auth: resumed scope={session[0]} pid={session[1]}'.encode(),
+                    f'deskd: desktop resumed pid={session[1]}'.encode()), start, 35)
+    vm.qmp.call('screendump', {'filename': str(vm.out / f'switch-resumed-{name}.ppm')})
+
+
+def switch_user_cycle(vm, beta_password):
+    alpha = enter_account(vm, 'alpha', 1001)
+    open_terminal(vm)
+    terminal = int(re.findall(rb'desktop-launch: app=6 pid=(\d+) ',vm.output)[-1])
+    type_text(vm, 'sh /fat/desktop-signin-test/switch-check.sh')
+    shortcut(vm, 'ret')
+    vm.wait(b'/fat/bin/sleep entry=', 30)
+    alpha_text = open_switch_draft(vm, 'alpha')
+    park_desktop(vm, alpha, menu=True)
+
+    beta = enter_account(vm, 'beta', 1002, reject=True, password=beta_password)
+    vm.wait(b'/fat/bin/true entry=', 55)  # The first account is still parked.
+    beta_text = open_switch_draft(vm, 'beta')
+    park_desktop(vm, beta)
+    resume_desktop(vm, 'alpha', alpha, PASSWORDS['alpha'])
+    save_open_text(vm, '/fat/home/local-alpha', alpha_text)
+    park_desktop(vm, alpha)
+    resume_desktop(vm, 'beta', beta, beta_password)
+    save_open_text(vm, '/fat/home/local-beta', beta_text)
+    sign_out(vm)
+    resume_desktop(vm, 'alpha', alpha, PASSWORDS['alpha'])
+    sign_out(vm, terminal)
 
 
 def set_appearance(vm):
@@ -340,6 +404,7 @@ def main():
     parser.add_argument('--boot-wait', type=int, default=120)
     parser.add_argument('--profiles', action='store_true', help='exercise selected profile import and recovery')
     parser.add_argument('--users', action='store_true', help='exercise the Settings local account management workflow')
+    parser.add_argument('--switch-user', action='store_true', help='exercise two live desktop sessions and draft restoration')
     args = parser.parse_args()
     for name in (args.ovmf, args.ovmf_vars):
         if not Path(name).is_file() or ',' in name:
@@ -370,6 +435,8 @@ def main():
     if args.profiles:
         payload, documents = profile_fixture()
         fixtures['profile.srvrprofile'] = payload
+    if args.switch_user:
+        fixtures['switch-check.sh'] = b'sleep 30\necho still-running > switch-job.txt\n/fat/bin/true\n'
     fs.add_directory_files('desktop-signin-test', fixtures)
     volume = out / 'fixture.exfat'
     volume.write_bytes(fs.data)
@@ -468,6 +535,20 @@ def main():
         passed('graphical selection and resumable import preserve per-account files and settings')
     del fs
     passed('two private homes and independent settings persisted across reboot')
+    if args.switch_user:
+        with VM(target, out, 'switch-user', args, 'desktop') as vm:
+            if args.users:
+                vm.extra_redactions.append(NEW_BETA_PASSWORD)
+            switch_user_cycle(vm, NEW_BETA_PASSWORD if args.users else PASSWORDS['beta'])
+            vm.finish()
+        fs = ExfatFixture(data_image(target, *data))
+        for name in ('alpha', 'beta'):
+            if fs.read(f'home/local-{name}/switch-draft.txt') != f'{name}-open-draft'.encode():
+                raise RuntimeError(f'the {name} draft did not survive switching')
+        if fs.read('home/local-alpha/switch-job.txt').strip() != b'still-running':
+            raise RuntimeError('the first account background job did not finish while parked')
+        del fs
+        passed('two live desktops retain unsaved drafts and a parked Terminal job keeps running')
     with VM(target, out, 'restart', args, 'desktop') as vm:
         enter_account(vm, 'alpha', 1001)
         expected_style = b'theme_accent=0 glass_level=1 theme_style=' + (b'2' if args.profiles else b'1')

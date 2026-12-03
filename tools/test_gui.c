@@ -21,7 +21,7 @@ void process_file_poll_wake(void) { poll_wakes++; }
 int audio_request(unsigned op,unsigned value) { return op==1 && value==0?0:-1; }
 int backlight_percent(unsigned value) { brightness_calls++;return value?(int)value:14; }
 static uint64_t current_pid=1;
-static bool keyboard_events,keys_pending,pointer_pending,display_scope;
+static bool keyboard_events,keys_pending,pointer_pending,display_scope,second_desktop;
 bool keyboard_events_pending(void) { return keys_pending; }
 bool mouse_pending(void) { return pointer_pending; }
 void mouse_discard_pending(void) { pointer_pending=false; }
@@ -31,8 +31,13 @@ void keyboard_set_event_mode(bool enabled) { keyboard_events=enabled; }
 bool keyboard_read_event(struct srv_key_event *event) { (void)event; return keyboard_events; }
 struct process *process_current(void) { return (struct process *)(uintptr_t)current_pid; }
 uint64_t process_pid(const struct process *p) { return (uintptr_t)p; }
-bool process_scope_display_allowed(const struct process *p) { return display_scope && process_pid(p)==1; }
-uint64_t process_lifetime_of(uint64_t pid) { return display_scope && (pid==1 || pid==2)?7:0; }
+bool process_scope_display_allowed(const struct process *p) {
+    return (display_scope && process_pid(p)==1) || (second_desktop && process_pid(p)==21);
+}
+uint64_t process_lifetime_of(uint64_t pid) {
+    if(display_scope && (pid==1 || pid==2))return 7;
+    return second_desktop && (pid==21 || pid==22)?8:0;
+}
 static unsigned heap_calls,heap_live,heap_fail_at,retire_at;
 static uint64_t retire_pid;
 static void (*allocation_hook)(void);
@@ -399,6 +404,27 @@ int main(void) {
     assert(gui_send(&(struct gui_message){.type=1,.target_pid=3})==-1);
     assert(gui_surface_copy(1,foreign_surface,0,0,1,1,pixels,1)==-1);
     gui_process_cleanup(3);
+    int64_t alpha_surface=gui_surface_create(2,1,1,DESK_SURFACE_STREAM);
+    assert(alpha_surface>0);
+    surface_for_id(alpha_surface)->sealed=true;
+    assert(gui_desktop_park(1,7)==0 && gui_desktop_parked(7) && !keyboard_events);
+    assert(gui_register_server(true)==-1); /* A parked compositor cannot claim the seat. */
+    current_pid=3;assert(gui_register_server(false)==0);
+    assert(gui_desktop_resume(7)==-1 && gui_surface_copy(3,alpha_surface,0,0,1,1,pixels,1)==-1);
+    current_pid=2;assert(gui_scoped_member(2) && !gui_scoped_peer(2,3) && gui_client_ready(1)==0);
+    assert(gui_send(&(struct gui_message){.type=GUI_MSG_CREATE_WINDOW})==0);
+    current_pid=1;assert(gui_server_ready()==1 && gui_recv(&message)==1 && message.source_pid==2);
+    gui_process_cleanup(3);assert(surface_for_id(alpha_surface)->sealed);
+    second_desktop=true;current_pid=21;assert(gui_register_server(true)==0);
+    assert(gui_surface_copy(21,alpha_surface,0,0,1,1,pixels,1)==-1);
+    assert(!gui_scoped_peer(1,22) && gui_scoped_peer(21,22));
+    assert(gui_send(&(struct gui_message){.type=1,.target_pid=2})==-1);
+    assert(gui_desktop_park(21,8)==0 && gui_desktop_parked(8));
+    assert(gui_desktop_resume(7)==1 && !gui_desktop_parked(7) && keyboard_events);
+    current_pid=1;assert(gui_server_is_owner(1) && gui_surface_copy(1,alpha_surface,0,0,1,1,pixels,1)==0);
+    gui_process_cleanup(21);gui_process_cleanup(22);second_desktop=false;
+    assert(!gui_desktop_parked(8) && gui_server_is_owner(1));
+    gui_process_cleanup(2);
     pointer_pending=true;display_scope=false;
     gui_process_cleanup(1);
     assert(!server_pid && !scoped_server && !keyboard_events && !pointer_pending);
