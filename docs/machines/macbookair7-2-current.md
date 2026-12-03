@@ -176,6 +176,29 @@ No native payload qualifies for the combined test. Ubuntu remains at
 1%, with no one-shot armed. The latest verified USB session remains
 `session-000661b117ce673d-00`.
 
+The closing check review starts at `bb0435766` on the device branch.
+The inspected main tip, `b1058450e`, adds Terminal and local profiles.
+It updates the Air's full-surface no-write verifier and fixtures.
+The old verifier credited completion and called release after its
+last provider callback, even when the hold's original deadline
+expired or its ticket changed during that callback. Both faults
+reproduced in the fenced Pipe A fixture. The verifier now rereads
+the ticket and samples the deadline before crediting completion.
+On either fault, it keeps the original framebuffer and range pinned,
+with zero GGTT stores. The change does not extend the hold deadline.
+All 530 host cases and 309 Q35 cases passed, including both closing
+faults. The freestanding core passed the 2 KiB frame-size check.
+
+An ordered PCIe read completion can flush a requester's prior posted
+writes only with the applicable destination and traffic-class ordering.
+The Air has no qualified requester-side operation covering both
+graphics apertures and all prior writers. Broadwell's unsupported DMI
+GMADR reads and VT-d's system-memory drain leave peer-destination
+completion open. There is still no native provider that carries the
+required requester exclusion through fresh engine and L3 completion.
+[PCI Express Base Specification, §2.2.5](https://courses.cs.washington.edu/courses/cse548/26au/readings/PCI%20Express%20Base%20Specification%20Revision%206.0.pdf#page=152)
+· [Broadwell-U datasheet, §2.13](https://www.mouser.com/pdfdocs/5th-gen-core-family-datasheet-vol-2.pdf#page=34)
+
 The EFI peer-root preparation checkpoint starts at `670bfa996` on main
 `9e5071e63`. Air6,1 PR 567 and Pro11,2 PR 590 remain separate. Scope is
 the Air EFI preflight, the shared VT-d table encoder and its Q35 loader

@@ -87,6 +87,7 @@ OWNED_PAGE_MODES += tuple(f"boot-drain-{mode}" for mode in (
 OWNED_PAGE_MODES += tuple(f"boot-drain-fenced-surface-{mode}" for mode in (
     "roundtrip", "missing-peer", "peer-pending", "peer-l3-too-early", "peer-l3-after-retirement",
     "hold-peer-lost-during-l3", "held-tail", "return-tail", "fence-drift",
+    "final-clock-expired", "final-ticket-replaced",
     "root-missing", "root-wrong-unit", "root-before-request", "root-old-generation", "peer-root-replaced", "root-after-return",
 ))
 OWNED_PAGE_MODES += tuple(f"boot-range-{mode}" for mode in (

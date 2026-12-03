@@ -93,8 +93,10 @@ static bool alias_owned(void *opaque, const struct bdw_boot_page_binding *bindin
 static uint64_t held(void *opaque)
 {
     struct fixture *f = opaque;
-    if (f->final_guard_owners && !--f->final_guard_owners)
+    if (f->final_guard_owners && !--f->final_guard_owners) {
+        if (is(f,"surface-final-ticket-replaced")) return f->active++;
         f->now = f->drain->begin + BDW_TRAFFIC_BLOCK_US + 1;
+    }
     return f->active && (is(f,"lost-ticket") || (is(f,"driver-bind-lost") && f->stores == 2) ||
                          ((is(f,"occupied-lost") || is(f,"inherited-lost")) && f->stores == 1)) ?
            f->active + 1 : f->active;
@@ -190,6 +192,12 @@ static bool read_register(void *opaque, uint32_t reg, uint32_t *word)
             f->final_guard_owners = 2;
         if (f->expire_before_release && f->active && f->drain->l3_policy_checks == 2 && ++f->final_guard_reads == 2)
             f->final_guard_owners = 2;
+        /* Two guard checks after the last register and two at the final
+         * proof boundary. Fail while the fourth one is still returning. */
+        if (f->surface_passes[1] && f->active &&
+            (is(f,"surface-final-clock-expired") || is(f,"surface-final-ticket-replaced")) &&
+            ++f->final_guard_reads == 2)
+            f->final_guard_owners = 4;
         if (f->active && is(f,"inherited-drain-render-reset-ack"))
             *word = 1u << 5;
         if (f->active && f->drain->l3_ack && is(f,"inherited-drain-late-media-reset-ack"))
@@ -549,7 +557,8 @@ static int surface_case(const char *mode, struct fixture *f)
     bool return_fault = is(f,"surface-return-tail") || is(f,"surface-reopen-owner-lost") ||
                         is(f,"surface-root-after-return") ||
                         is(f,"surface-hold-proxy-replaced-on-return") || is(f,"surface-hold-peer-replaced-on-return");
-    bool retain = return_fault || peer_fault || is(f,"surface-fence-drift") ||
+    bool final_fault = is(f,"surface-final-clock-expired") || is(f,"surface-final-ticket-replaced");
+    bool retain = return_fault || peer_fault || final_fault || is(f,"surface-fence-drift") ||
                   is(f,"surface-held-tail") || is(f,"surface-front-tail") ||
                   is(f,"surface-owner-lost") || is(f,"surface-no-l3") || is(f,"surface-held-clock") ||
                   is(f,"surface-replaced-loan") || is(f,"surface-hold-firmware-lost-during-l3") ||
@@ -566,6 +575,11 @@ static int surface_case(const char *mode, struct fixture *f)
     if (is(f,"surface-peer-l3-too-early")) assert(!trial.l3_ack);
     if (later_l3) assert(f->waits == 3);
     if (pass || peer_fault) assert(f->peer_checks == 1);
+    if (final_fault) {
+        assert(f->final_guard_reads == 2 && !f->final_guard_owners);
+        assert(f->peer_checks == 1 && trial.engine_acks == 31 && trial.l3_ack);
+        assert(f->active && !f->releases && !trial.peer_completion_seen);
+    }
     if (is(f,"surface-hold-firmware-lost-during-l3") || is(f,"surface-hold-peer-lost-during-l3"))
         assert(f->peer_checks == 1 && !trial.l3_ack);
     if (is(f,"surface-hold-firmware-replaced")) assert(f->peer_checks == 1 && !trial.l3_ack);

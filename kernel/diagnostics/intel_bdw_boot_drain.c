@@ -393,9 +393,12 @@ static bool run(struct bdw_boot_drain *d, const struct bdw_boot_page_binding *b,
         if (!originals_live(d,expected) || !held_for_page(bind)) return finish(d, BDW_DRAIN_RETAINED);
     }
     if (needs_peer_completion) {
-        /* Verify both vectors and the same live holds after L3 completes. */
+        /* Verify both vectors and the same live holds after L3 completes.
+         * Recheck the ticket and clock after the final provider callbacks
+         * before crediting completion or releasing the hardware hold. */
         if (!originals_live(d, expected) || !surface_live(d) ||
-            !intel_bdw_traffic_still_blocked(d, sample) || !sample_guard(d))
+            !intel_bdw_traffic_still_blocked(d, sample) || !sample_guard(d) ||
+            d->io.held(d->io.ctx) != d->ticket || !tick(d))
             return finish(d, BDW_DRAIN_RETAINED);
         d->peer_completion_seen = true;
     } else if (!tick(d)) return finish(d, BDW_DRAIN_RETAINED);
