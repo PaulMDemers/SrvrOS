@@ -32,6 +32,11 @@ bool process_file_nonblocking(struct process *p,uint64_t fd) { struct process_fi
 bool scheduler_io_busy(void) { return busy; }
 void scheduler_io_set_user_safe(bool value) { user_safe=value; }
 struct process *process_current(void) { return (struct process *)1; }
+uint64_t process_pid(const struct process *p) { return (uintptr_t)p; }
+static bool display_member;
+bool gui_scoped_member(uint64_t pid) { return display_member && (pid==1 || pid==2); }
+bool process_scope_display_allowed(const struct process *p) { return display_member && p==process_current(); }
+bool gui_server_is_owner(uint64_t pid) { return display_member && pid==1; }
 struct process_credentials process_get_credentials(const struct process *p) {
     assert(p==process_current());
     return credentials;
@@ -171,7 +176,11 @@ int64_t process_scope_terminate(uint64_t token) {
     return scope_revoked?0:SRV_ERR_BUSY;
 }
 int64_t process_scope_create(uint64_t *out) {scope_live=true;scope_revoked=false;*out=scope_next++;return 0;}
-int64_t process_scope_reserve(uint64_t token) {if(!scope_live || token!=scope_next-1)return SRV_ERR_INVAL;scope_pending=true;return 0;}
+int64_t process_scope_reserve(uint64_t token,bool display) {
+    (void)display;
+    if(!scope_live || token!=scope_next-1)return SRV_ERR_INVAL;
+    scope_pending=true;return 0;
+}
 void process_scope_cancel_reservation(uint64_t token) {(void)token;scope_pending=false;}
 int64_t process_scope_control(unsigned op,uint64_t token,struct srv_scope_status *out) {
     if(!scope_live || token!=scope_next-1)return SRV_ERR_INVAL;
@@ -363,12 +372,33 @@ static void directory_admission_regression(void) {
     busy=false;user_safe=false;
 }
 
+static void scoped_desktop_admission(void) {
+    struct isr_frame frame={.rax=SYS_DIRECTORY,.rdi=SRV_DIRECTORY_READ_INFO};
+    assert(!isolated_syscall_allowed(&frame));
+    display_member=true;
+    assert(isolated_syscall_allowed(&frame));
+    frame.rdi=SRV_DIRECTORY_PATH;
+    assert(isolated_syscall_allowed(&frame));
+    frame.rdi=SRV_DIRECTORY_CHDIR;
+    assert(!isolated_syscall_allowed(&frame));
+    frame.rax=SYS_KILL;frame.rdi=2;
+    assert(isolated_syscall_allowed(&frame));
+    frame.rdi=3;
+    assert(!isolated_syscall_allowed(&frame));
+    frame.rax=SYS_POWEROFF;frame.rdi=SRV_POWEROFF_QUERY;
+    assert(isolated_syscall_allowed(&frame));
+    frame.rdi=SRV_POWEROFF_REQUEST;
+    assert(!isolated_syscall_allowed(&frame));
+    display_member=false;
+}
+
 int main(void) {
     uint64_t saved_console_flags=console_termios.lflag;
     console_termios.lflag|=SRV_TTY_LFLAG_ISIG;assert(console_input_signals_enabled());
     console_termios.lflag&=~SRV_TTY_LFLAG_ISIG;assert(!console_input_signals_enabled());
     console_termios.lflag=saved_console_flags;
     directory_admission_regression();
+    scoped_desktop_admission();
     test_network_snapshot();
     /* Existing independent fixtures start their own gate counters. */
     close_waits=gate_samples=0;

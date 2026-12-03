@@ -263,6 +263,21 @@ class InstallationImageTests(unittest.TestCase):
         self.assertTrue(plan['console_auth'])
         self.assertIn('srvros.auth=local',plan['config'])
 
+    def test_desktop_auth_plan_and_validation(self):
+        sources = (self.target, self.kernel, self.boot, self.exfat, self.init)
+        with self.assertRaises(ValueError):
+            image.prepare(*sources, desktop_auth=True)
+        with self.assertRaises(ValueError):
+            image.prepare(*sources, identity_bound=True, console_auth=True, desktop_auth=True)
+        plan = image.prepare(*sources, identity_bound=True, desktop_auth=True)
+        self.assertIs(plan['desktop_auth'], True)
+        self.assertIn('srvros.auth=desktop', plan['config'])
+        self.assertEqual(image.validate_plan(self.target)[0], plan)
+        for change in ({'desktop_auth': False}, {'console_auth': True}, {'selection': None},
+                       {'config': plan['config'].replace('auth=desktop', 'auth=local')}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                image.validate_identity_plan(dict(plan, **change))
+
     def test_recovery_config_cli_canonical_and_read_only(self):
         guid = str(uuid.uuid4())
         expected = image.identity_config(guid, auth='recovery')

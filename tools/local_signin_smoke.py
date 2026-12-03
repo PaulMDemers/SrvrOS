@@ -50,7 +50,7 @@ def sha(data):
 def prepare_stage(stage, mode, root_guid=None, volume=None, *, compact_esp=True):
     original = installation.identity_config
     original_esp = installation.ESP_MIB
-    if mode not in ('local', 'recovery') or (mode == 'recovery') != (root_guid is not None):
+    if mode not in ('local', 'desktop', 'recovery') or (mode == 'recovery') != (root_guid is not None):
         raise ValueError('invalid fixture boot mode')
     try:
         # Only the separately generated recovery template overrides the GUID:
@@ -66,13 +66,15 @@ def prepare_stage(stage, mode, root_guid=None, volume=None, *, compact_esp=True)
         plan = installation.prepare(stage, ROOT / 'build/kernel/srvros.elf',
             ROOT / 'build/limine-binary/BOOTX64.EFI', volume or ROOT / 'build/srvros.exfat',
             ROOT / 'build/userspace/init.elf', identity_bound=True,
-            console_auth=(mode == 'local'))
+            console_auth=(mode == 'local'), desktop_auth=(mode == 'desktop'))
         ready = installation.apply(stage)
     finally:
         installation.identity_config = original
         installation.ESP_MIB = original_esp
     if (plan.get('console_auth') is True) != (mode == 'local'):
         raise RuntimeError('installer plan does not contain the requested console-auth choice')
+    if (plan.get('desktop_auth') is True) != (mode == 'desktop'):
+        raise RuntimeError('installer plan does not contain the requested desktop-auth choice')
     target_guid = root_guid or ready['gpt']['exfat_partition_guid']
     expected = original(target_guid, auth=mode)
     if plan.get('config', '').encode('ascii') != expected:
@@ -273,13 +275,15 @@ class VM:
                '-device', 'virtio-keyboard-pci,disable-legacy=on',
                '-serial', f'tcp:127.0.0.1:{port},server=on,wait=off',
                '-qmp', f'unix:{qmp_path},server=on,wait=off', '-display', 'none', '-monitor', 'none', '-no-reboot']
+        if self.mode == 'desktop':
+            cmd.extend(('-device', 'virtio-tablet-pci,disable-legacy=on'))
         save_json(self.out / ('command-' + self.label + '.json'), cmd)
         self.log = (self.out / ('qemu-' + self.label + '.log')).open('wb')
         try:
             self.proc = subprocess.Popen(cmd, stdout=self.log, stderr=self.log)
             self.serial = connect_serial(port, 20); self.serial.settimeout(.2)
             self.qmp = QMP(qmp_path)
-            prompt = {'recovery': b'srv> ', 'local': b'Login: ',
+            prompt = {'recovery': b'srv> ', 'local': b'Login: ', 'desktop': b'desktop-auth: prompt',
                       'blocked': b'local-auth: sign-in unavailable. Restart in explicit recovery mode.',
                       'store-blocked': b'local-auth: sign-in unavailable. Restart in explicit recovery mode.',
                       'root-recovery': b'No fallback volume or repair was selected.'}
@@ -296,6 +300,10 @@ class VM:
             if self.mode == 'local':
                 if b'local-auth: console sign-in' not in self.output or b'srv> ' in self.output:
                     raise RuntimeError('local mode did not start restricted sign-in')
+            if self.mode == 'desktop':
+                if (b'local-auth: desktop sign-in' not in self.output or
+                    any(marker in self.output for marker in (b'srv> ', b'Login: ', b'init: readiness='))):
+                    raise RuntimeError('desktop mode did not start restricted graphical sign-in')
             if self.mode == 'root-recovery':
                 if any(marker in self.output for marker in (b'Login: ', b'srv> ', b'bootlog: persisted',
                        b'installed-root: selected', b'init: readiness=', b'local-auth: console sign-in')):

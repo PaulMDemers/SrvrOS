@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 bool gui_server_is_owner(uint64_t pid);
+bool gui_scoped_member(uint64_t pid);
 #include <srvros/key_event.h>
 #include <srvros/gui_wait.h>
 #include <srvros/pointer_config.h>
@@ -50,7 +51,7 @@ struct gui_message {
     char text[GUI_TEXT_MAX];
 };
 
-int64_t gui_register_server(void);
+int64_t gui_register_server(bool scoped);
 int64_t gui_audio_request(uint64_t operation,uint64_t value);
 int64_t gui_brightness(uint64_t percent); /* 0 query; 5..100 set; server only. */
 int64_t gui_pointer_config(uint64_t speed,uint64_t options);

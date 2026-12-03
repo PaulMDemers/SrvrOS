@@ -166,6 +166,45 @@ requires administrator control of the EFI configuration and recovery media.
 See the [account-store recovery procedure](machines/apple-silicon-build-host.md#console-account-store-recovery)
 for pending account-update markers.
 
+## Install with desktop sign-in
+
+Use `--desktop-auth` to bring up graphical local sign-in on a writable,
+identity-bound installation. This uses the same account store, enrollment
+commands, and recovery boot as console sign-in.
+
+```sh
+python3 tools/installation_image.py prepare DESKTOP-STAGE \
+  --kernel build/kernel/srvros.elf --bootx64 build/limine-binary/BOOTX64.EFI \
+  --init build/userspace/init.elf --exfat build/srvros.exfat \
+  --identity-bound --desktop-auth
+python3 tools/installation_image.py apply DESKTOP-STAGE
+```
+
+Enroll each account through the explicit recovery entry before using the
+normal installed boot. The normal entry uses `srvros.auth=desktop` and
+requires a trusted account store and a framebuffer of at least 640 × 480.
+Enter the account name and password at the graphical sign-in screen. Use
+**SrvrOS → Sign Out** before handing the desktop to another user. Open apps
+can request that you save or discard work. The next sign-in screen appears
+after the previous session and its processes have been retired.
+
+The desktop and its applications run with the enrolled UID and GID. Each
+account starts in its own `/fat/home/local-NAME`, with desktop preferences in
+that home's `desktop.conf`. Use the [profile import workflow](portable-profiles.md#import-into-a-signed-in-console-account)
+from console sign-in for portable-profile transfers. The graphical account
+desktop opens the account home and saves preferences there independently of
+any imported portable-profile slot.
+
+To verify the installed workflow on a disposable QEMU disk, record a matched
+build, build the display scope probe, and run the smoke test with your OVMF
+firmware paths.
+
+```sh
+make all build/userspace/test_desktop_scope.elf
+python3 tools/macos/build_manifest.py
+python3 tools/desktop_signin_smoke.py --ovmf OVMF_CODE --ovmf-vars OVMF_VARS
+```
+
 ## Restore a streaming-v2 bundle into a fresh image
 
 Use `installation_image.py prepare` and `apply` to restore a selected portable

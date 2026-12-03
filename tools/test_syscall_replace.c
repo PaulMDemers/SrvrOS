@@ -25,6 +25,24 @@ uint64_t process_fd_generation(struct process *p,uint64_t fd) { (void)p;(void)fd
 static int allocation_failure,write_failure,calls,allocations,frees;
 static const void *invalid;
 static bool open_path;
+static bool existing, denied;
+static struct process_credentials credentials;
+struct process *process_current(void) { return NULL; }
+struct process_credentials process_get_credentials(const struct process *p) { (void)p;return credentials; }
+const struct vfs_node *vfs_lookup(const char *path) {
+    static const struct vfs_node node;
+    assert(!strcmp(path,"/fat/test"));
+    return existing?&node:NULL;
+}
+int64_t vfs_check_access(const char *path,uint64_t uid,uint64_t gid,unsigned access) {
+    assert(existing && !strcmp(path,"/fat/test") && uid==1001 && gid==1002 && access==2);
+    return denied?SRV_ERR_ACCES:0;
+}
+int64_t vfs_check_parent_access(const char *path,uint64_t uid,uint64_t gid,unsigned access) {
+    assert(!existing && !strcmp(path,"/fat/test") && uid==1001 && gid==1002 && access==3);
+    return denied?SRV_ERR_ACCES:0;
+}
+uint64_t process_creation_mode(uint64_t mode) { assert(mode==0666);return 0600; }
 bool process_has_open_vfs_prefix(const char *path) { assert(!strcmp(path,"/fat/test"));return open_path; }
 static unsigned char saved[32];static size_t saved_length;
 bool vmm_user_range_mapped(uint64_t address,uint64_t length,bool writable) {
@@ -37,6 +55,11 @@ bool exfat_write_file(const char *path,const uint8_t *data,uint64_t length) {
     if(write_failure) return false;
     if(length) memcpy(saved,data,length);
     saved_length=length;return true;
+}
+bool exfat_write_file_owned(const char *path,const uint8_t *data,uint64_t length,
+                            uint64_t mode,uint64_t uid,uint64_t gid) {
+    assert(mode==0600 && uid==1001 && gid==1002);
+    return exfat_write_file(path,data,length);
 }
 static void vectors(void) {
     char storage[SRV_EXEC_BYTES_MAX];const char *values[MAX_EXEC_ARGS];
@@ -70,6 +93,15 @@ int main(void) {
     char long_path[MAX_PATH_LENGTH];memset(long_path,'a',sizeof(long_path));assert(syscall_fs_write(long_path,content,4)<0 && calls==1);
     write_failure=1;assert(syscall_fs_write(path,content,2)<0 && saved_length==4);write_failure=0;
     assert(syscall_fs_write(path,NULL,0)==0 && saved_length==0 && calls==3);
+    credentials=(struct process_credentials){.uid=1001,.gid=1002};
+    denied=true;
+    assert(syscall_fs_write(path,content,4)==SRV_ERR_ACCES && calls==3);
+    existing=true;
+    assert(syscall_fs_write(path,content,4)==SRV_ERR_ACCES && calls==3);
+    denied=false;
+    assert(syscall_fs_write(path,content,4)==4 && calls==4);
+    existing=false;
+    assert(syscall_fs_write(path,NULL,0)==0 && calls==5);
     assert(allocations==frees);
     puts("syscall-replace: PASS single publication, live-open refusal, copied snapshot, empty file, invalid/oversize buffer, allocation and filesystem failures");
 }

@@ -27,11 +27,13 @@
 #include <srvros/mouse.h>
 #include <srvros/mouse_position.h>
 #include <srvros/sys.h>
+#include <srvros/process_credentials.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
 #include <time.h>
+#include <unistd.h>
 #include <errno.h>
 #include "../playwav/io_stress_volume.h"
 #include <sys/mman.h>
@@ -265,7 +267,7 @@ struct session {
     unsigned child_mode[DESKD_WINDOWS],child_reply_blocked[DESKD_WINDOWS];
     unsigned child_cooperative_close[DESKD_WINDOWS];
     struct desk_packet child_reply[DESKD_WINDOWS];
-    int child_apps[DESKD_WINDOWS],exiting,ram_text,session_child,end_action,end_committed,poweroff_available;
+    int child_apps[DESKD_WINDOWS],exiting,ram_text,session_child,end_action,end_committed,poweroff_available,account_session;
     uint64_t battery_tick,battery_reads,battery_first,battery_last;
     struct srv_battery_status battery_status;
     int battery_result;
@@ -1398,8 +1400,14 @@ static void global_menu_rebuild(struct session *s) {
     struct desk_menu_item *items=s->menu_build?s->menu_build:inline_items;
     memset(items,0,(s->menu_build?session_capacity(s)+DESK_MENU_ITEMS:DESK_MENU_ITEMS)*sizeof(*items));
     unsigned count=0;
-    for(unsigned n=0;n<sizeof(system_items)/sizeof(*system_items);n++)
-        if(system_items[n].id!=GLOBAL_SOUND || s->scene.sound_visible)items[count++]=system_items[n];
+    for(unsigned n=0;n<sizeof(system_items)/sizeof(*system_items);n++) {
+        unsigned id=system_items[n].id;
+        if(id==GLOBAL_SOUND && !s->scene.sound_visible)continue;
+        if(s->account_session && (id==GLOBAL_PROFILES || id==GLOBAL_SWITCH_PROFILE))continue;
+        items[count]=system_items[n];
+        if(s->account_session && id==GLOBAL_EXIT)strcpy(items[count].label,"Sign Out");
+        count++;
+    }
     if(s->scene.focus>=0) {
         struct desk_menu_store *m=&session_client(s,s->scene.focus)->menus;
         memcpy(items+count,m->items,m->count*sizeof(items[0]));count+=m->count;
@@ -1513,7 +1521,8 @@ static void global_menu_action(struct session *s,uint32_t id) {
     }
     else if((id==GLOBAL_EXIT && (!s->session_child || !s->exiting)) ||
             (s->session_child && !s->exiting &&
-             (id==GLOBAL_SWITCH_PROFILE || (id==GLOBAL_SHUTDOWN && s->poweroff_available)))) {
+             ((id==GLOBAL_SWITCH_PROFILE && !s->account_session) ||
+              (id==GLOBAL_SHUTDOWN && s->poweroff_available)))) {
         if(s->session_child && s->worker)for(unsigned n=0;n<LIFE_TERMINATE_SLOTS;n++)
             if(life_state(&s->worker->terminate[n].state)!=LIFE_IDLE) {
                 strcpy(s->scene.notice,"An earlier app recovery is finishing. Try ending the session after it completes.");
@@ -2533,11 +2542,21 @@ static void service(struct session *s) {
      * quiescent storage gap even after an app has finished. */
     if(s->worker && !life_state(&s->worker->stop)) {
         uint64_t index=0;
-        for(unsigned inspected=0;inspected<512;inspected++) {
-            struct srv_process_info info;long next=srv_proc_list(index,&info);
-            if(next<=0 || (uint64_t)next<=index)break;
-            index=(uint64_t)next;
-            if(strcmp(info.state,"exited") || child_index(s,info.pid)<0)continue;
+        int limit=s->account_session?children_capacity(s):512;
+        for(int inspected=0;inspected<limit;inspected++) {
+            struct srv_process_info info;
+            if(s->account_session) {
+                /* Signed-in sessions can inspect their own recorded children. */
+                uint64_t pid=*session_children(s,inspected);
+                if(!pid || life_reap_pending(s->worker,pid) ||
+                   srv_proc_list(SRV_PROC_LIST_BY_PID|pid,&info)<=0 || info.pid!=pid)continue;
+            } else {
+                long next=srv_proc_list(index,&info);
+                if(next<=0 || (uint64_t)next<=index)break;
+                index=(uint64_t)next;
+                if(child_index(s,info.pid)<0)continue;
+            }
+            if(strcmp(info.state,"exited"))continue;
             if(s->current_lifetime.pid==info.pid && !s->current_lifetime.exit_seen_us)
                 s->current_lifetime.exit_seen_us=(uint64_t)srv_monotonic_us();
             (void)life_reap_submit(s->worker,info.pid);
@@ -2826,6 +2845,19 @@ static void timing_print(const char *name,const struct perf_sample *p) {
         (unsigned long long)p->max,(unsigned long long)perf_percentile(p,95),(unsigned long long)perf_percentile(p,99));
 }
 int main(int argc,char **argv) {
+    const char *account_home=NULL;
+    if(argc==7 && !strcmp(argv[1],DESKTOP_SESSION_CHILD_ARG) && !strcmp(argv[2],"--apps-trace") &&
+       !strcmp(argv[3],"--local-account")) {
+        char *uid_end,*gid_end;
+        unsigned long uid=strtoul(argv[4],&uid_end,10),gid=strtoul(argv[5],&gid_end,10);
+        if(!uid || !gid || *uid_end || *gid_end || uid>=UINT32_MAX || gid>=UINT32_MAX ||
+           !srv_profile_account_home_valid(argv[6]) ||
+           srv_syscall3(SYS_PROCESS_CREDENTIALS,SRV_PROCESS_CREDENTIALS_DROP,uid,gid) ||
+           chdir(argv[6])) return 1;
+        umask(0077);
+        account_home=argv[6];
+        argc=3;argv[3]=NULL;
+    }
     int session_child=0,supervised_desktop=1;
     for(int i=1;i<argc;i++)if(!strcmp(argv[i],DESKTOP_SESSION_CHILD_ARG)) {
         if(session_child){srv_puts("deskd: duplicate session child marker\n");return 1;}
@@ -2902,7 +2934,7 @@ int main(int argc,char **argv) {
     struct gfx_info info={0};
     if (gfx_info(&info)!=0 || info.width<640 || info.height<480 || info.width>3840 || info.height>2160) return 1;
     if (!explicit_scale && info.scale_num==2 && info.scale_den==1 && info.width>=1280 && info.height>=960) scale=2;
-    if(ordinary_desktop && !profile_home) {
+    if(ordinary_desktop && !profile_home && !account_home) {
         struct desktop_profile_request request={.root="/fat/home",.remember_path="/fat/home/.desktop-profile",.scale=scale,.force=choose_profile,.create_stop=profile_transfer_stop};
         struct desktop_profile_result choice;
         int result=desktop_profile_choose(&request,&choice);
@@ -3001,6 +3033,10 @@ int main(int argc,char **argv) {
     if (gfx_console_mute(1)!=0) return 1;
     struct session s={.session_child=session_child,.dynamic=1,.refuse_dialogs=dialog_refusal,.registry_budget=argc==2 && !strcmp(argv[1],"--registry-pressure-test")?1:DESK_REGISTRY_BYTES,.ram_text=coexist_text || control_capture,.home=(battery_guided || hardware_trial || idle_capture || home_apps)?DESK_WORKSPACE_HOME:DESK_RAM_HOME,.scene={.focus=-1,.cursor_x=24,.cursor_y=56,.automatic_test=capacity_capture},
         .trace=ehci_trial || retina_trial || wifi_trial || pointer_trace || apps_trace || audio_io_attended || dialog_refusal || capacity_capture || pool_wait || multiwindow || battery_guided || coexist || idle_capture || lifecycle || (argc==2 && !strcmp(argv[1],"--registry-pressure-test"))};
+    if(account_home) {
+        s.home=account_home;s.account_session=1;
+        desk_log("deskd: account uid=%u gid=%u home=%s\n",(unsigned)getuid(),(unsigned)getgid(),account_home);
+    }
     if(profile_home) {
         s.profile=selected_profile;s.home=s.profile.home;
         desk_log("deskd: profile id=%s home=%s credentials=unchanged\n",s.profile.id,s.home);
@@ -3032,11 +3068,16 @@ int main(int argc,char **argv) {
         desk_log("deskd: tap/typing options=14\n");
     }
     desk_damage_init(&s.damage,width,height);
+    char account_preferences[160];
     if(apps) {
         desk_image_job_init(&s.wallpaper_job);
         desk_image_job_init(&s.wallpaper_removal.job);
         const char *machine_path=ehci_cursor_trial?"/work/srvros-work/cursor-trial.conf":
             (battery_guided || hardware_trial || idle_capture || home_apps)?DESKTOP_WORKSPACE_PREFERENCES_PATH:DESKTOP_PREFERENCES_PATH;
+        if(account_home) {
+            snprintf(account_preferences,sizeof(account_preferences),"%s/desktop.conf",account_home);
+            machine_path=account_preferences;
+        }
         if(profile_home)desktop_preferences_init_profile(&s.preferences,machine_path,portable_path);
         else desktop_preferences_init_path(&s.preferences,machine_path);
         preferences_changed(&s);
