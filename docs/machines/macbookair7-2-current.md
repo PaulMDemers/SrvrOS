@@ -330,6 +330,17 @@ verified partial audit preserved. Independent live requester
 exclusion, peer-write retirement and fresh engine/L3 completion under
 the same hold remain prerequisites for any GGTT write.
 
+The next Air-only audit adds the observed `[0x763ef000, 0x78559000)`
+Boot Services Data descriptor to the EFI reader's exact allowlist.
+Admission still requires the original root, IRTA and descriptor attributes.
+The walker follows table pointers from the incumbent root and tracks only
+the pages it has copied, so the wider descriptor consumes no extra stack
+space and the limit stays at 128 pages per snapshot. The fixtures check
+the prior refusal at `0x773a6000`, reject descriptor drift, and prove the
+next page is never read when the budget is exhausted. The device branch
+retains its `885d97537` baseline. The reviewed main tip `7421ab71d`
+changes desktop account switching and does not touch this audit.
+
 The EFI peer-root preparation checkpoint starts at `670bfa996` on main
 `9e5071e63`. Air6,1 PR 567 and Pro11,2 PR 590 remain separate. Scope is
 the Air EFI preflight, the shared VT-d table encoder and its Q35 loader

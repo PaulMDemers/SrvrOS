@@ -273,6 +273,11 @@ pub const AuditSample = struct {
     descriptor: ?DescriptorReceipt = null,
 };
 
+const boot_table_regions = [_]struct { begin: u64, end: u64 }{
+    .{ .begin = 0x78704000, .end = 0x78883000 },
+    .{ .begin = 0x763ef000, .end = 0x78559000 },
+};
+
 const FirmwarePages = struct {
     map: efi.tables.MemoryMapSlice,
     incumbent: PeerState,
@@ -299,14 +304,14 @@ const FirmwarePages = struct {
     pub fn page(self: FirmwarePages, address: u64) ?*const volatile audit.Page {
         if (address == self.incumbent.irta & ~@as(u64, page_bytes - 1)) return null;
         const region = self.descriptor(address);
-        if (address >= audit.context_begin and address < audit.context_end) {
-            // This window belongs to the exact Air incumbent. Copies made
+        if (region.kind == @intFromEnum(efi.tables.MemoryType.boot_services_data)) {
+            // These windows belong to the exact Air incumbent. Copies made
             // while firmware owns the memory are discarded before returning.
             if (self.incumbent.root != 0x8afa8000 or self.incumbent.irta != 0x8afa7007 or
-                region.kind != @intFromEnum(efi.tables.MemoryType.boot_services_data) or
-                region.begin != audit.context_begin or region.end != audit.context_end or region.attributes != 0xf)
-                return null;
-            return @ptrFromInt(address);
+                region.attributes != 0xf) return null;
+            for (boot_table_regions) |window|
+                if (region.begin == window.begin and region.end == window.end) return @ptrFromInt(address);
+            return null;
         }
         if (address < audit.region_begin or address >= audit.region_end) return null;
         const attributes: efi.tables.MemoryDescriptorAttribute = @bitCast(region.attributes);
@@ -338,13 +343,22 @@ pub fn auditIncumbent(bs: *Services, previous: PeerState) AuditSample {
     };
 }
 
-test "admit only the observed Air context descriptor and exclude the interrupt table" {
+test "admit only the observed Air table descriptors and exclude the interrupt table" {
+    const context = boot_table_regions[0];
+    const translation = boot_table_regions[1];
     var descriptors = [_]Descriptor{
         .{
             .type = .boot_services_data,
-            .physical_start = audit.context_begin,
+            .physical_start = context.begin,
             .virtual_start = 0,
-            .number_of_pages = (audit.context_end - audit.context_begin) / page_bytes,
+            .number_of_pages = (context.end - context.begin) / page_bytes,
+            .attribute = @bitCast(@as(u64, 0xf)),
+        },
+        .{
+            .type = .boot_services_data,
+            .physical_start = translation.begin,
+            .virtual_start = 0,
+            .number_of_pages = (translation.end - translation.begin) / page_bytes,
             .attribute = @bitCast(@as(u64, 0xf)),
         },
         .{
@@ -362,19 +376,25 @@ test "admit only the observed Air context descriptor and exclude the interrupt t
         .root = 0x8afa8000, .irta = 0x8afa7007 } };
     const ram = pages.descriptor(0x7877f000);
     try std.testing.expectEqual(@intFromEnum(efi.tables.MemoryType.boot_services_data), ram.kind);
-    try std.testing.expectEqual(@as(u64, audit.context_begin), ram.begin);
-    try std.testing.expectEqual(@as(u64, audit.context_end), ram.end);
+    try std.testing.expectEqual(context.begin, ram.begin);
+    try std.testing.expectEqual(context.end, ram.end);
     try std.testing.expectEqual(@as(u64, 0xf), ram.attributes);
     try std.testing.expect(pages.page(0x7877f000) != null);
+    try std.testing.expect(pages.page(0x773a6000) != null);
+    descriptors[1].number_of_pages -= 1;
+    try std.testing.expect(pages.page(0x773a6000) == null);
+    descriptors[1].number_of_pages += 1;
+    try std.testing.expect(pages.page(translation.end) == null);
     pages.incumbent.root += page_bytes;
     try std.testing.expect(pages.page(0x7877f000) == null);
+    try std.testing.expect(pages.page(0x773a6000) == null);
     pages.incumbent.root -= page_bytes;
     descriptors[0].attribute = @bitCast(@as(u64, 8));
     try std.testing.expect(pages.page(0x7877f000) == null);
     descriptors[0].attribute = @bitCast(@as(u64, 0xf));
     try std.testing.expect(pages.page(audit.region_begin) == null);
-    try std.testing.expectEqual(descriptor_missing, pages.descriptor(audit.context_end).kind);
-    descriptors[1].physical_start = 0x7877f000;
+    try std.testing.expectEqual(descriptor_missing, pages.descriptor(context.end).kind);
+    descriptors[2].physical_start = 0x7877f000;
     try std.testing.expectEqual(descriptor_ambiguous, pages.descriptor(0x7877f000).kind);
 }
 
