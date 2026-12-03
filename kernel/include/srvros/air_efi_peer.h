@@ -7,6 +7,7 @@
 #define AIR_EFI_PEER_GUID_LOW 0x4f3b82df4047fba3ull
 #define AIR_EFI_PEER_GUID_HIGH 0x1186613c5635f19cull
 #define AIR_EFI_PEER_PREPARED_TAG "AIRPRP02"
+#define AIR_EFI_PEER_GRAPHICS_TAG "AIRGFX01"
 #define AIR_EFI_PEER_TABLE_PAGES 16u
 #define AIR_EFI_PEER_TABLE_LIMIT 0x10000000u
 #define AIR_EFI_PEER_DISABLED_GSTS 0x41000000u
@@ -42,6 +43,19 @@ struct air_efi_peer_prepared {
 };
 
 _Static_assert(sizeof(struct air_efi_peer_prepared) == 64, "Air EFI peer record layout");
+
+/* Optional observation immediately after the prepared record in the same NVS page. */
+struct air_efi_peer_graphics {
+    uint8_t tag[8];
+    uint32_t command, request, ack, mmio;
+};
+
+_Static_assert(sizeof(struct air_efi_peer_graphics) == 24, "Air EFI graphics observation layout");
+_Static_assert(sizeof(struct air_efi_peer_prepared) + sizeof(struct air_efi_peer_graphics) <= 128,
+               "Air EFI observation must precede loader scratch");
+
+/* Call only with a record returned by air_efi_peer_find. */
+const struct air_efi_peer_graphics *air_efi_peer_graphics_find(const struct air_efi_peer_prepared *);
 
 struct limine_memmap_response;
 

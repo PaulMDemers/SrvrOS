@@ -41,7 +41,9 @@ static void hex(uint64_t value)
 void kmain(void)
 {
     const struct air_efi_peer_prepared *prepared = LIMINE_BASE_REVISION_SUPPORTED(limine_base_revision) ? read_prepared() : 0;
+    const struct air_efi_peer_graphics *graphics = air_efi_peer_graphics_find(prepared);
     if (!prepared || prepared->previous.status != AIR_EFI_PEER_FIRMWARE_GSTS ||
+        !graphics || graphics->command != 7 || graphics->request != 0x10000 || graphics->ack || graphics->mmio != 1 ||
         !air_efi_peer_matches_disabled(&prepared->previous, AIR_EFI_PEER_DISABLED_GSTS, 0x8afa8000, 0x8afa7007) ||
         air_efi_peer_matches_disabled(&prepared->previous, AIR_EFI_PEER_FIRMWARE_GSTS, 0x8afa8000, 0x8afa7007) ||
         air_efi_peer_matches_disabled(&prepared->previous, AIR_EFI_PEER_DISABLED_GSTS, 0x8afa9000, 0x8afa7007) ||

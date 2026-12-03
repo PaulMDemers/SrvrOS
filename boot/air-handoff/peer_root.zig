@@ -5,6 +5,7 @@ const c = @cImport({
     @cInclude("srvros/air_efi_peer.h");
     @cInclude("srvros/air_gpu_boot.h");
     @cInclude("srvros/intel_dma_observe.h");
+    @cInclude("srvros/intel_gt_access.h");
     @cInclude("srvros/intel_peer_dma_tables.h");
 });
 
@@ -23,6 +24,7 @@ const config_guid: efi.Guid align(8) = .{
     .node = std.mem.toBytes(c.AIR_EFI_PEER_GUID_HIGH)[2..8].*,
 };
 const Receipt = c.struct_air_efi_peer_prepared;
+pub const GraphicsSample = c.struct_air_efi_peer_graphics;
 const PeerState = c.struct_air_efi_peer_incumbent;
 const BridgeRead = *const fn (*RootBridge, u32, u64, usize, *u32) callconv(efi.cc) efi.Status;
 const RootBridge = extern struct {
@@ -48,9 +50,20 @@ const RootBridge = extern struct {
     };
 
     fn word(self: *RootBridge, offset: u64) !u32 {
+        return self.memWord(c.INTEL_DMA_AIR_PEER_UNIT + offset);
+    }
+
+    fn memWord(self: *RootBridge, address: u64) !u32 {
         var value: u32 = undefined;
-        if (self.mem_read(self, 2, c.INTEL_DMA_AIR_PEER_UNIT + offset, 1, &value) != .success or value == 0xffffffff)
+        if (self.mem_read(self, 2, address, 1, &value) != .success or value == 0xffffffff)
             return error.PeerMmioRead;
+        return value;
+    }
+
+    fn pciWord(self: *RootBridge, address: u64) !u32 {
+        var value: u32 = undefined;
+        if (self.pci_read(self, 2, address, 1, &value) != .success or value == 0xffffffff)
+            return error.PeerPciRead;
         return value;
     }
 
@@ -67,6 +80,12 @@ comptime {
 }
 pub const Prepared = struct {
     pages: []align(page_bytes) efi.Page,
+
+    pub fn recordGraphics(self: Prepared, sample: GraphicsSample) void {
+        const target: *GraphicsSample = @ptrCast(@alignCast(&self.pages[arena_pages][@sizeOf(Receipt)]));
+        target.* = sample;
+        target.tag = c.AIR_EFI_PEER_GRAPHICS_TAG[0..8].*;
+    }
 
     pub fn publish(self: Prepared, bs: *Services) !void {
         const st = efi.system_table;
@@ -159,10 +178,38 @@ fn rootBridge(bs: *Services) !*RootBridge {
 
 pub fn hostBridgeId(bs: *Services) !u32 {
     const bridge = try rootBridge(bs);
-    var value: u32 = undefined;
-    if (bridge.pci_read(bridge, 2, 0, 1, &value) != .success or value == 0xffffffff)
-        return error.PeerPciRead;
-    return value;
+    return bridge.pciWord(0);
+}
+
+fn graphicsCommand(bridge: *RootBridge) !u32 {
+    const igd = 0x20000; // EFI PCI address encoding for 00:02.0.
+    if (try bridge.pciWord(igd) != 0x16268086 or try bridge.pciWord(igd + 0x2c) != 0x011b106b or
+        try bridge.pciWord(igd + 0x10) != 0xc0000004 or try bridge.pciWord(igd + 0x14) != 0)
+        return error.ForeignGraphicsDevice;
+    const command = (try bridge.pciWord(igd + 4)) & 0xffff;
+    if (command == 0xffff) return error.PeerPciRead;
+    return command;
+}
+
+pub fn sampleGraphics(bs: *Services) !GraphicsSample {
+    const bridge = try rootBridge(bs);
+    const command = try graphicsCommand(bridge);
+    var sample = std.mem.zeroes(GraphicsSample);
+    sample.command = command;
+    if (command & 2 != 0) {
+        const request = bridge.memWord(0xc0000000 + c.INTEL_GT_REQUEST) catch null;
+        const ack = bridge.memWord(0xc0000000 + c.INTEL_GT_ACK) catch null;
+        if (request != null and ack != null and
+            request == (bridge.memWord(0xc0000000 + c.INTEL_GT_REQUEST) catch null) and
+            ack == (bridge.memWord(0xc0000000 + c.INTEL_GT_ACK) catch null))
+        {
+            sample.request = request.?;
+            sample.ack = ack.?;
+            sample.mmio = 1;
+        }
+    }
+    if (command != try graphicsCommand(bridge)) return error.ChangedGraphicsCommand;
+    return sample;
 }
 
 // Fixed little-endian ESP record. The count distinguishes unread registers from zero.

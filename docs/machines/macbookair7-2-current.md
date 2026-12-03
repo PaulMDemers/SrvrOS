@@ -248,6 +248,22 @@ SMM, display-proxy and peer requesters, peer-destination completion
 and fresh engine/L3 completion. The Apple notification supplies no
 ownership receipt. No native test was armed.
 
+The next Air-only preflight samples IGD PCI Command and render forcewake
+request and acknowledgement in the EFI helper and again at the pre-driver
+kernel checkpoint. It joins the observations to the same boot's original
+Pipe A backing and incumbent VT-d root and IRTA. The EFI helper publishes the
+optional observation in the existing reserved NVS page. The kernel samples
+through read-only uncached aliases under the framebuffer pin. Missing or
+unstable reads remain distinguishable from zero register values. The USB
+collector checks agreement between the pre-driver and final logs.
+
+This checkpoint measures what arrives at the kernel across Limine and
+`ExitBootServices` without attributing changes to a particular callback.
+Scope is the Air EFI helper, pre-driver display diagnostic and its
+collector at main baseline `885d97537`. Hardware ownership still requires
+independent requester exclusion, peer-destination completion and fresh
+engine and L3 completion under one continuous hold before GGTT stores.
+
 The EFI peer-root preparation checkpoint starts at `670bfa996` on main
 `9e5071e63`. Air6,1 PR 567 and Pro11,2 PR 590 remain separate. Scope is
 the Air EFI preflight, the shared VT-d table encoder and its Q35 loader

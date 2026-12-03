@@ -25,6 +25,7 @@ PCI_ROW = 'intel-peer-pci:'
 IDENTITY_ROW = 'intel-peer-identity:'
 EFI_PREPARATION_ROW = 'intel-peer-efi-preparation:'
 EFI_TRANSITION_ROW = 'intel-peer-efi-transition:'
+EFI_GRAPHICS_ROW = 'intel-peer-efi-graphics:'
 SWITCH_ROW = 'intel-peer-switch:'
 SCANOUT_ROW = 'intel-peer-scanout:'
 DISPLAY_BARS_ROW = 'intel-peer-display-bars:'
@@ -136,6 +137,26 @@ def result(text, *, native=True, preflight=False, identity_live=False, scanout=F
                 or (preparation['matched'] and transition['efi_irta'] != transition['kernel_irta'])):
             raise ValueError('Invalid EFI peer-remapper transition')
         report['efi_transition'] = transition
+    graphics_rows = [line for line in lines if line.startswith(EFI_GRAPHICS_ROW)]
+    if graphics_rows:
+        if not preflight or len(graphics_rows) != 1:
+            raise ValueError('Unexpected or duplicate EFI graphics transition')
+        registers = tuple(f'{side}_{reg}' for side in ('efi', 'kernel') for reg in ('command', 'request', 'ack'))
+        evidence = fields(graphics_rows[0], EFI_GRAPHICS_ROW,
+                          ('v', 'samples', 'backing', *registers, 'efi_mmio', 'kernel_mmio', 'authority'),
+                          ('backing', *registers), versions=(1,))
+        matched = report.get('efi_preparation', {}).get('matched', 0)
+        if (evidence['authority'] or evidence['samples'] > 3
+                or evidence['backing'] != (0x8c001000 if matched else 0)
+                or evidence['samples'] and (not native or not matched or 'efi_transition' not in report)):
+            raise ValueError('Invalid EFI graphics transition evidence')
+        for bit, side in ((1, 'efi'), (2, 'kernel')):
+            command, request, ack, mmio = (evidence[f'{side}_{key}'] for key in ('command', 'request', 'ack', 'mmio'))
+            if (command >= 0xffff or request >= 0xffffffff or ack >= 0xffffffff or mmio > 1
+                    or mmio and not command & 2 or not mmio and (request or ack)
+                    or not evidence['samples'] & bit and (command or mmio)):
+                raise ValueError('Invalid EFI graphics register sample')
+        report['efi_graphics'] = evidence
     if complete and not preflight and not identity_live and (not native or not report['released']
                      or report['remap_writes'] != 13
                      or report['pci_state'] != 3 or report['remap_state'] != 3 or report['remap_stage'] != 5
@@ -435,7 +456,7 @@ def checkpoint(pre, terminal, native=False, *, preflight=False, identity_live=Fa
                rc6=False, display_bars=False, close_io=False, fresh_range=False, upper_drain=False):
     checkpoint_prefixes = ('laptop-capture: boot options=', 'intel-display-', 'intel-backing-',
                            'intel-cache-', ROW + ' v=', XHCI_ROW, INVENTORY_ROW, TABLE_ROW, PCI_ROW, IDENTITY_ROW,
-                           EFI_PREPARATION_ROW, EFI_TRANSITION_ROW,
+                           EFI_PREPARATION_ROW, EFI_TRANSITION_ROW, EFI_GRAPHICS_ROW,
                            SWITCH_ROW, SCANOUT_ROW, DISPLAY_BARS_ROW, GRAPHICS_DRAIN_ROW, GRAPHICS_SCOPE_ROW,
                            JOINED_ROW, IO_DECODE_ROW, PCH_SMI_ROW, RC6_ROW, FRESH_RANGE_ROW, TILED_RANGE_ROW)
     before = [line for line in pre.splitlines() if line.startswith(checkpoint_prefixes)]

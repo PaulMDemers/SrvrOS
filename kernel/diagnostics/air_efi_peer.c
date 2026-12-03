@@ -35,6 +35,18 @@ static bool within_prepared(uint64_t address, uint64_t root)
     return address >= root && address - root < RESERVATION_BYTES;
 }
 
+const struct air_efi_peer_graphics *air_efi_peer_graphics_find(const struct air_efi_peer_prepared *record)
+{
+    if (!record) return 0;
+    const struct air_efi_peer_graphics *sample = (const void *)(record + 1);
+    for (unsigned byte = 0; byte < sizeof(sample->tag); ++byte)
+        if (sample->tag[byte] != AIR_EFI_PEER_GRAPHICS_TAG[byte]) return 0;
+    if (sample->command >= UINT16_MAX || sample->mmio > 1 ||
+        (sample->mmio && (!(sample->command & 2) || sample->request == UINT32_MAX || sample->ack == UINT32_MAX)) ||
+        (!sample->mmio && (sample->request || sample->ack))) return 0;
+    return sample;
+}
+
 static const struct air_efi_peer_prepared *checked(const uint64_t *words, uint64_t root)
 {
     const struct air_efi_peer_prepared *record = (const void *)(words + TABLE_BYTES / sizeof(*words));

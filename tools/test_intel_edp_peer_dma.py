@@ -408,6 +408,26 @@ class PeerBootTest(unittest.TestCase):
                       'efi_irta=0x8afa7007 kernel_irta=0x8afa7007\n')
         self.assertTrue(checkpoint(pre + efi + transition, terminal + efi + transition,
                                    native=True, preflight=True))
+        graphics = ('intel-peer-efi-graphics: v=1 samples=3 backing=0x8c001000 efi_command=0x7 '
+                    'efi_request=0x10000 efi_ack=0x1 efi_mmio=1 kernel_command=0x3 '
+                    'kernel_request=0x10000 kernel_ack=0x0 kernel_mmio=1 authority=0\n')
+        comparison = efi + transition + graphics
+        self.assertTrue(checkpoint(pre + comparison, terminal + comparison, native=True, preflight=True))
+        evidence = result(terminal + comparison, preflight=True)['peer_boot']['efi_graphics']
+        self.assertEqual((evidence['efi_command'], evidence['kernel_command'], evidence['kernel_ack']), (7, 3, 0))
+        unavailable = graphics.replace('kernel_mmio=1', 'kernel_mmio=0').replace('kernel_request=0x10000',
+                                                                                'kernel_request=0x0')
+        self.assertEqual(result(terminal + efi + transition + unavailable,
+                                preflight=True)['peer_boot']['efi_graphics']['kernel_mmio'], 0)
+        for bad_graphics in (graphics + graphics, graphics.replace('samples=3', 'samples=1'),
+                             graphics.replace('backing=0x8c001000', 'backing=0x8c002000'),
+                             graphics.replace('authority=0', 'authority=1'),
+                             graphics.replace('kernel_ack=0x0', 'kernel_ack=0xffffffff'),
+                             graphics.replace('kernel_command=0x3', 'kernel_command=0x1')):
+            with self.assertRaisesRegex(ValueError, 'graphics'):
+                result(terminal + efi + transition + bad_graphics, preflight=True)
+        with self.assertRaises(ValueError):
+            checkpoint(pre + comparison, terminal + efi + transition + unavailable, native=True, preflight=True)
         for bad in (transition.replace('efi_status=0xc3000000', 'efi_status=0xc1000000'),
                     transition.replace('kernel_status=0x41000000', 'kernel_status=0xc3000000'),
                     transition.replace('kernel_irta=0x8afa7007', 'kernel_irta=0x8afa6007')):

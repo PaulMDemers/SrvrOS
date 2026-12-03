@@ -66,12 +66,14 @@ static struct {
     struct intel_bdw_ggtt_span tiled;
     struct scanout_interval fresh_loan;
     struct peer_pch_sample pch[2];
+    struct air_efi_peer_graphics efi_graphics, kernel_graphics;
     uint64_t start, restore_begin, finish, table, before, after, alias;
     uint64_t scanout_limit, scanout_hash;
     uint64_t identity_arena, identity_private, identity_digest;
     uint64_t identity_irta[3], identity_active_root;
     uint64_t efi_root, efi_digest;
     uint64_t efi_previous_irta, efi_kernel_irta;
+    uint64_t efi_graphics_backing;
     uint32_t efi_previous_status;
     uint32_t identity_active_status;
     uint32_t xhci_cmd, xhci_status, xhci_legacy, alias_reason;
@@ -83,6 +85,7 @@ static struct {
     unsigned stage, proof_checks, table_step;
     unsigned identity_step, identity_used, switch_step, inventory_checks;
     unsigned fresh_matches;
+    unsigned graphics_samples;
     bool efi_prepared;
     bool table_released, identity_released, tiled_verified;
     bool acquired, mapped, active, retained, released, preflight, identity_live, inventory_stable, display_bars;
@@ -558,7 +561,37 @@ static bool peer_identity_irta(uint64_t *value)
     return true;
 }
 
-static void peer_match_efi_preparation(void)
+static bool peer_sample_kernel_graphics(struct edp_adapter *a, struct air_efi_peer_graphics *sample)
+{
+    const struct pci_device *gpu = a->backing.common.gpu;
+    if (!peer_display_held() || !peer_display_bars_match(a)) return false;
+    const uint16_t command = pci_read_config16(gpu, 4);
+    if (command == UINT16_MAX) return false;
+    sample->command = command;
+    if (command & 2) {
+        const unsigned regs[] = {INTEL_GT_REQUEST, INTEL_GT_ACK};
+        for (unsigned i = 0; i < sizeof(regs) / sizeof(regs[0]); ++i) {
+            const uint32_t page = regs[i] & ~4095u;
+            const uint64_t phys = result.mmio_base + page;
+            const struct vmm_alias_span span = {EDP_VA + 4096ull * a->mapped, phys, 1};
+            if (!intel_cache_probe_wake_uc_page(phys, page) || !edp_install_mmio(a, page, false) ||
+                !vmm_diagnostic_readonly_register_aliases(a->backing.common.cr3, &span, 1, 39,
+                    peer_trial.ram.ranges, peer_trial.ram.count))
+                return false;
+        }
+        uint32_t request, ack, request_again, ack_again;
+        if (edp_read(a, INTEL_GT_REQUEST, &request) && edp_read(a, INTEL_GT_ACK, &ack) &&
+            edp_read(a, INTEL_GT_REQUEST, &request_again) && edp_read(a, INTEL_GT_ACK, &ack_again) &&
+            request == request_again && ack == ack_again && request != UINT32_MAX && ack != UINT32_MAX) {
+            sample->request = request;
+            sample->ack = ack;
+            sample->mmio = 1;
+        }
+    }
+    return pci_read_config16(gpu, 4) == command && peer_display_bars_match(a) && peer_display_held();
+}
+
+static void peer_match_efi_preparation(struct edp_adapter *a)
 {
     const struct limine_efi_system_table_response *system = air_peer_efi_request.response;
     const struct limine_hhdm_response *direct = hhdm_request.response;
@@ -575,6 +608,18 @@ static void peer_match_efi_preparation(void)
         record->original_backing == (backing.pte[0] & ~UINT64_C(4095)) &&
         peer_frames_tagged(record->root, record->reserved, PMM_FRAME_RESERVED) &&
         peer_remap_baseline_unchanged() && peer_display_held();
+    if (!peer_trial.efi_prepared) return;
+    peer_trial.efi_graphics_backing = record->original_backing;
+    const struct air_efi_peer_graphics *sample = air_efi_peer_graphics_find(record);
+    if (sample) {
+        peer_trial.efi_graphics = *sample;
+        peer_trial.graphics_samples |= 1;
+    }
+    struct air_efi_peer_graphics kernel = {0};
+    if (peer_sample_kernel_graphics(a, &kernel)) {
+        peer_trial.kernel_graphics = kernel;
+        peer_trial.graphics_samples |= 2;
+    }
 }
 
 static bool peer_identity_memory(void)
@@ -912,7 +957,7 @@ static void peer_exercise(void)
         peer_trial.original.before != PEER_DISABLED_GSTS || peer_trial.original.after != peer_trial.original.before ||
         !peer_trial.original.root || (peer_trial.original.root & 4095) || peer_trial.original.root >= 0x100000000ull) return;
     if (peer_trial.preflight) {
-        peer_match_efi_preparation();
+        peer_match_efi_preparation(a);
         const struct intel_peer_pci_io observe = {.context = &peer_trial, .guard = peer_pci_guard,
             .read = peer_pci_sample, .now = now};
         const uint64_t start = now(NULL);
@@ -1022,6 +1067,13 @@ int intel_peer_dma_probe_boot(enum intel_peer_dma_boot_mode mode)
         console_printf("intel-peer-efi-transition: v=1 efi_status=%x kernel_status=%x efi_irta=%x kernel_irta=%x\n",
             (uint64_t)peer_trial.efi_previous_status, (uint64_t)peer_trial.original.before,
             peer_trial.efi_previous_irta, peer_trial.efi_kernel_irta);
+    if (preflight) {
+        const struct air_efi_peer_graphics *efi = &peer_trial.efi_graphics, *kernel = &peer_trial.kernel_graphics;
+        console_printf("intel-peer-efi-graphics: v=1 samples=%u backing=%x efi_command=%x efi_request=%x efi_ack=%x efi_mmio=%u kernel_command=%x kernel_request=%x kernel_ack=%x kernel_mmio=%u authority=0\n",
+            (uint64_t)peer_trial.graphics_samples, peer_trial.efi_graphics_backing,
+            (uint64_t)efi->command, (uint64_t)efi->request, (uint64_t)efi->ack, (uint64_t)efi->mmio,
+            (uint64_t)kernel->command, (uint64_t)kernel->request, (uint64_t)kernel->ack, (uint64_t)kernel->mmio);
+    }
     if (peer_trial.identity_live)
         console_printf("intel-peer-switch: v=1 step=%u inventory=%u active_status=%x active_root=%x irta_before=%x irta_active=%x irta_after=%x\n",
             (uint64_t)peer_trial.switch_step, (uint64_t)peer_trial.inventory_checks,

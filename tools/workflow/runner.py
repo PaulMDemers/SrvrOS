@@ -659,6 +659,8 @@ class Runner:
                 state['air_peer_transition_version'] = 1
             if payload.get('air_peer_audit_version') == 1:
                 state['air_peer_audit_version'] = 1
+            if payload.get('air_peer_graphics_transition_version') == 1:
+                state['air_peer_graphics_transition_version'] = 1
         state.update(release=release, stage=str(stage), manifest_digest=sha(stage / 'manifest.json'), recipe=recipe,
                      payload_bank=str(bank))
 
@@ -914,6 +916,10 @@ class Runner:
                     audits = trace.get('peer_audit', {})
                     initial = audits.get('initial', {})
                     diagnostic_complete = (initial.get('state') == 'complete' and initial == audits.get('closing'))
+                if state.get('air_peer_graphics_transition_version') == 1:
+                    graphics = native.get('peer_boot', {}).get('efi_graphics', {})
+                    diagnostic_complete = (diagnostic_complete and graphics.get('samples') == 3 and
+                                           graphics.get('efi_mmio') == graphics.get('kernel_mmio') == 1)
             if state.get('efi_eg2_clients'):
                 eg2 = trace.get('eg2_clients', {}) if state.get('efi_trace_nonce') else {}
                 diagnostic_complete = diagnostic_complete and eg2.get('state') == 'observed'

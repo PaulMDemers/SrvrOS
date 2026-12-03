@@ -795,6 +795,7 @@ fn preparePeerRoot(bs: *Services, phase: *PeerPhase, samples: *PeerSamples) !voi
     samples.closing_audit = peer_root.auditIncumbent(bs, previous);
     if (!std.meta.eql(previous, try peer_root.inspectPeer(bs, &samples.closing)))
         return error.ChangedPeerOwner;
+    if (peer_root.sampleGraphics(bs) catch null) |sample| root.recordGraphics(sample);
     phase.* = .publish;
     try root.publish(bs);
 }

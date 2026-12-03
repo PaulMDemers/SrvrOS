@@ -69,6 +69,7 @@ fn chainload() !efi.Status {
         .root = 0x8afa8000,
         .irta = 0x8afa7007,
     });
+    prepared.recordGraphics(.{ .tag = undefined, .command = 7, .request = 0x10000, .ack = 0, .mmio = 1 });
     try prepared.publish(bs);
     debug(try std.fmt.bufPrint(&line, "srvr-iommu-efi root={x}\n", .{@intFromPtr(prepared.pages.ptr)}));
     const gate: *const volatile u8 = &prepared.pages[peer.arena_pages][peer.scratch_offset + 8];
