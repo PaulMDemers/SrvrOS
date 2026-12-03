@@ -341,6 +341,26 @@ next page is never read when the budget is exhausted. The device branch
 retains its `885d97537` baseline. The reviewed main tip `7421ab71d`
 changes desktop account switching and does not touch this audit.
 
+Source `cd1c6dac0` / release `f5ed4df806d76bc6` passed the descriptor,
+page-budget, Q35 and exact-image recovery checks. Both native snapshots
+advanced through `0x773a6000` to 44 pages and nine translated contexts
+with digest `0x320098daad37375a`. They again found a writable IGD
+mapping into reserved graphics backing. Neither observed passthrough,
+device-TLB contexts or writes to either graphics BAR in the audited
+portion. Both stopped at `0x763d1000` within the separate
+`[0x763c3000, 0x763d9000)` Boot Services Data descriptor with
+attributes `0xf`. The 128-page budget was sufficient for the observed
+portion, and the full census remains incomplete.
+
+The nonce and EFI publication matched the kernel receipt. The original
+Pipe A backing, incumbent root and IRTA agreed, and the audit recorded
+zero PCI, VT-d or GGTT stores. All three USB files in
+`session-000661c0524eddca-00` matched their hashes. Offline exFAT and
+unmount verified, the one-shot was consumed, and Ubuntu returned
+automatically at 1%. The run closed with the partial audit preserved.
+The native requester hold, prior peer-write retirement and fresh engine
+and L3 completion under that hold remain open.
+
 The EFI peer-root preparation checkpoint starts at `670bfa996` on main
 `9e5071e63`. Air6,1 PR 567 and Pro11,2 PR 590 remain separate. Scope is
 the Air EFI preflight, the shared VT-d table encoder and its Q35 loader
