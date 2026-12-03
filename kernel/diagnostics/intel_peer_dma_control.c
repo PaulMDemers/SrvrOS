@@ -99,11 +99,19 @@ static bool idle(struct intel_peer_dma_control *owner)
         read_word(owner, IOTLB_HIGH, &tlb) && !(tlb & PENDING);
 }
 
+static bool pointers_are(struct intel_peer_dma_control *owner, uint64_t root)
+{
+    return pair_is(owner, RTADDR, root) &&
+        (!owner->boot_handoff || pair_is(owner, IRTA, owner->original_irta));
+}
+
 static bool root_policy(struct intel_peer_dma_control *owner, uint64_t root, uint32_t status)
 {
-    return word_is(owner, GSTS, status) && pair_is(owner, RTADDR, root) && word_is(owner, PMEN, 0) &&
-        (!owner->boot_handoff || pair_is(owner, IRTA, owner->original_irta)) &&
-        idle(owner) && word_is(owner, GSTS, status);
+    /* Unchanged translation status alone cannot confirm the same root or
+     * interrupt table across the invalidation-state reads. */
+    return word_is(owner, GSTS, status) && pointers_are(owner, root) &&
+        word_is(owner, PMEN, 0) && idle(owner) && pointers_are(owner, root) &&
+        word_is(owner, GSTS, status);
 }
 
 static bool install_root(struct intel_peer_dma_control *owner, uint64_t root)

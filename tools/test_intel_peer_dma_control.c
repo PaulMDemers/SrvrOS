@@ -19,6 +19,7 @@ struct hardware {
     struct write trace[13];
     unsigned writes, reads, guards;
     unsigned fail_read, fail_write, fail_guard, stuck_write, wrong_granularity;
+    uint32_t change_after_read, changed_register;
     uint64_t time;
     bool allow, stopped, freeze;
 };
@@ -35,6 +36,10 @@ static bool read(void *context, uint32_t offset, uint32_t *out)
     struct hardware *hw = context;
     assert(offset % 4 == 0 && offset < sizeof hw->words);
     *out = hw->words[offset / 4];
+    if (hw->changed_register && offset == hw->change_after_read) {
+        hw->words[hw->changed_register / 4] ^= 0x1000;
+        hw->changed_register = 0;
+    }
     return ++hw->reads != hw->fail_read;
 }
 
@@ -146,6 +151,35 @@ static void test_boot_handoff(void)
     assert(intel_peer_dma_adopt_identity(&kernel, io, original_root, irta, new_root, 16000));
     hw.words[0xb8 / 4] ^= 1;
     assert(!intel_peer_dma_restore(&kernel, 16000) && kernel.state == INTEL_PEER_DMA_RETAINED && hw.writes == 6);
+}
+
+static void test_live_pointer_changes(void)
+{
+    const uint64_t irta = 0x8afa9007;
+    struct intel_peer_dma_control early, kernel;
+    struct hardware hw;
+    const struct intel_peer_dma_control_io io = {&hw, check, read, write, now};
+    const uint32_t pointers[] = {0x20, 0xb8};
+    for (unsigned i = 0; i < sizeof pointers / sizeof pointers[0]; ++i) {
+        for (unsigned restore = 0; restore < 2; ++restore) {
+            reset(&hw, &early);
+            hw.words[0xb8 / 4] = irta;
+            assert(intel_peer_dma_enable_identity(&early, io, original_root, new_root, 16000));
+            hw.owner = &kernel;
+            kernel = (struct intel_peer_dma_control){0};
+            assert(intel_peer_dma_adopt_identity(&kernel, io, original_root, irta, new_root, 16000));
+
+            /* Both pointers were sampled before the invalidation status. Keep
+             * GSTS unchanged while replacing one during that status read. */
+            hw.change_after_read = 0x10c;
+            hw.changed_register = pointers[i];
+            bool complete = restore ? intel_peer_dma_restore(&kernel, 16000) :
+                                      intel_peer_dma_active(&kernel, 16000);
+            assert(!complete && kernel.state == INTEL_PEER_DMA_RETAINED);
+            assert(hw.words[0x1c / 4] == (BASE_STATUS | te));
+            assert(!hw.changed_register && hw.writes == 6 && kernel.writes == 0);
+        }
+    }
 }
 
 static bool qemu_guard(void *context, const struct intel_peer_dma_control *owner, bool quiescent)
@@ -308,5 +342,6 @@ int main(int argc, char **argv)
     hw.words[0x24 / 4] ^= 1;
     assert(!intel_peer_dma_active(&owner, 16000) && owner.state == INTEL_PEER_DMA_RETAINED && hw.writes == 6);
     test_boot_handoff();
+    test_live_pointer_changes();
     puts("intel-peer-dma-control: PASS exact policy, ordered activation/restore, transport and stale-state refusals");
 }

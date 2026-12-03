@@ -199,6 +199,28 @@ required requester exclusion through fresh engine and L3 completion.
 [PCI Express Base Specification, §2.2.5](https://courses.cs.washington.edu/courses/cse548/26au/readings/PCI%20Express%20Base%20Specification%20Revision%206.0.pdf#page=152)
 · [Broadwell-U datasheet, §2.13](https://www.mouser.com/pdfdocs/5th-gen-core-family-datasheet-vol-2.pdf#page=34)
 
+The peer-remapper verification follow-up starts at `fe4a04548`
+with main `b1058450e` reviewed. It covers the controller used by
+the Air's no-GGTT-write diagnostic and the earlier-owner Q35 fixture.
+A register sample could accept unchanged translation status after
+the peer root or the inherited interrupt-table pointer had changed
+during the invalidation-state read. The controller now checks the
+pointers both before and after that read. The boot-handoff fixture
+injects each change during active verification and again at restore
+admission. Each refusal retains the owner and issues no further
+remapper stores. The hold deadline has the same bound.
+The host remapper and PCI hold tests, directed Q35 DMA and all three
+Q35 loader boots passed. The Air diagnostic built.
+
+The native evidence still supplies no peer-destination completion
+or combined firmware, display-proxy, engine and L3 hold. Keeping
+the Apple root enabled across the loader would also require
+protecting its complete table tree through that transition. The
+first context page is in boot-services data and the current audit
+does not establish its lifetime. The published prepared root remains
+an inactive diagnostic result.
+Ubuntu remains at 1% with no one-shot armed.
+
 The EFI peer-root preparation checkpoint starts at `670bfa996` on main
 `9e5071e63`. Air6,1 PR 567 and Pro11,2 PR 590 remain separate. Scope is
 the Air EFI preflight, the shared VT-d table encoder and its Q35 loader
