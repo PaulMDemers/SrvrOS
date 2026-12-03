@@ -206,6 +206,14 @@ keeps up to two desktops open at a time. Use **Sign Out** in each desktop to
 close it before shutting down. The display and input follow only the foreground
 desktop, while each desktop keeps its own app messages and clipboard.
 
+Use **SrvrOS → Lock Screen** or **Ctrl–Cmd–Q** to lock the current desktop.
+It also locks after five minutes without keyboard or pointer activity. Windows
+and background jobs keep running. Enter the locked account's password to return,
+or choose **Switch User…** to sign in to another account. On MacBookPro8,1, a
+detected lid closure also locks the desktop and reopening the lid leaves it
+locked. The installed system stays awake because its storage lacks S3 suspend
+and resume support.
+
 The desktop and its applications run with the enrolled UID and GID. Each
 account starts in its own `/fat/home/local-NAME`, with desktop preferences in
 that home's `desktop.conf`. Terminal opens a private pseudo-terminal in that
@@ -231,7 +239,8 @@ firmware paths.
 ```sh
 make all build/userspace/test_desktop_scope.elf
 python3 tools/macos/build_manifest.py
-python3 tools/desktop_signin_smoke.py --profiles --ovmf OVMF_CODE --ovmf-vars OVMF_VARS
+python3 tools/desktop_signin_smoke.py --profiles --users --switch-user --lock-screen \
+  --ovmf OVMF_CODE --ovmf-vars OVMF_VARS
 ```
 
 ## Restore a streaming-v2 bundle into a fresh image

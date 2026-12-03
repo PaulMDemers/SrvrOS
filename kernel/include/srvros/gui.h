@@ -6,8 +6,8 @@
 bool gui_server_is_owner(uint64_t pid);
 bool gui_scoped_member(uint64_t pid);
 bool gui_scoped_peer(uint64_t pid,uint64_t peer);
-int64_t gui_desktop_park(uint64_t pid,uint64_t scope);
-bool gui_desktop_parked(uint64_t scope);
+int64_t gui_desktop_park(uint64_t pid,uint64_t scope,unsigned reason);
+unsigned gui_desktop_parked(uint64_t scope);
 /* Return the restored compositor PID, or a negative error. */
 int64_t gui_desktop_resume(uint64_t scope);
 #include <srvros/key_event.h>

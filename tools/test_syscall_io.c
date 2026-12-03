@@ -43,8 +43,8 @@ bool console_framebuffer_muted_by(uint64_t pid) {(void)pid;return false;}
 bool console_claim_scoped_framebuffer(uint64_t pid) {(void)pid;return false;}
 void console_release_framebuffer_mute_owner(uint64_t pid) {(void)pid;assert(false);}
 bool display_present_can_write(uint64_t pid) {(void)pid;return true;}
-int64_t gui_desktop_park(uint64_t pid,uint64_t scope) {(void)pid;(void)scope;return SRV_ERR_PERM;}
-bool gui_desktop_parked(uint64_t scope) {(void)scope;return false;}
+int64_t gui_desktop_park(uint64_t pid,uint64_t scope,unsigned reason) {(void)pid;(void)scope;(void)reason;return SRV_ERR_PERM;}
+unsigned gui_desktop_parked(uint64_t scope) {(void)scope;return 0;}
 int64_t gui_desktop_resume(uint64_t scope) {(void)scope;return SRV_ERR_PERM;}
 struct process_credentials process_get_credentials(const struct process *p) {
     assert(p==process_current());
@@ -404,11 +404,20 @@ static void scoped_desktop_admission(void) {
     frame.rax=SYS_SESSION_SCOPE;frame.rdi=SRV_SCOPE_DESKTOP_PARK;
     assert(isolated_syscall_allowed(&frame));
     assert(syscall_session_scope(SRV_SCOPE_DESKTOP_PARK,0,NULL)==SRV_ERR_PERM);
+    frame.rdi=SRV_SCOPE_DESKTOP_LOCK;
+    assert(isolated_syscall_allowed(&frame));
+    assert(syscall_session_scope(SRV_SCOPE_DESKTOP_LOCK,0,NULL)==SRV_ERR_PERM);
     frame.rdi=SRV_SCOPE_DESKTOP_RESUME;
     assert(!isolated_syscall_allowed(&frame));
     frame.rdi=SRV_SCOPE_DESKTOP_FOREGROUND;frame.rsi=7;
     assert(!isolated_syscall_allowed(&frame));
+    frame.rax=SYS_PRO81_LID_STATE;
+    assert(isolated_syscall_allowed(&frame));
+    frame.rax=SYS_PRO81_LID_TRIAL;
+    assert(!isolated_syscall_allowed(&frame));
     display_member=false;
+    frame.rax=SYS_PRO81_LID_STATE;
+    assert(!isolated_syscall_allowed(&frame));
 }
 
 int main(void) {

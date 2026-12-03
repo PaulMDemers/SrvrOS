@@ -1,6 +1,7 @@
 #include "accounts.h"
 #include "console.h"
 #include "crypto.h"
+#include "desktop_login.h"
 #include "../deskd/session_supervisor.h"
 
 #include <errno.h>
@@ -9,6 +10,7 @@
 #include <srvros/desk_log.h>
 #include <srvros/gfx.h>
 #include <srvros/local_auth.h>
+#include <srvros/process_credentials.h>
 #include <srvros/sys.h>
 #include <stdio.h>
 #include <string.h>
@@ -216,9 +218,6 @@ static bool delay_failure(unsigned failures) {
     return true;
 }
 
-bool local_desktop_prompt(const char *status, struct local_session_identity *identity);
-int local_desktop_manage_users(void);
-
 static bool transfer_identity(int fd, struct local_session_identity *identity, bool send) {
     char *bytes = (char *)identity;
     for (size_t offset = 0; offset < sizeof(*identity);) {
@@ -240,24 +239,28 @@ static bool wait_for_child(long child, uint64_t *status) {
     return waited == child;
 }
 
-static bool prompt_account(const char *message, struct local_session_identity *identity) {
+static enum local_desktop_prompt_result prompt_account(const char *message,const char *locked_name,
+    struct local_session_identity *identity) {
     int channel[2];
-    if (srv_pipe(channel)) return false;
+    if(srv_pipe(channel))return LOCAL_PROMPT_FAILED;
     pid_t child = fork();
     if (!child) {
         srv_close(channel[0]);
-        bool received = local_desktop_prompt(message, identity)
-            && transfer_identity(channel[1], identity, true);
+        enum local_desktop_prompt_result result=local_desktop_prompt(message,locked_name,identity);
+        if(result==LOCAL_PROMPT_AUTHENTICATED && !transfer_identity(channel[1],identity,true))result=LOCAL_PROMPT_FAILED;
         local_auth_wipe(identity, sizeof(*identity));
         srv_close(channel[1]);
-        _exit(received ? 0 : 1);
+        _exit(result);
     }
     bool closed_write = srv_close(channel[1]) == 0;
     bool received = child > 0 && closed_write && transfer_identity(channel[0], identity, false);
     bool closed_read = srv_close(channel[0]) == 0;
     uint64_t status = 1;
     bool waited = child > 0 && wait_for_child(child, &status);
-    return closed_read && received && waited && status == 0 && gfx_console_muted() == 0;
+    if(!closed_read || !closed_write || !waited || gfx_console_muted()!=0)return LOCAL_PROMPT_FAILED;
+    if(status==LOCAL_PROMPT_AUTHENTICATED && received)return LOCAL_PROMPT_AUTHENTICATED;
+    if(locked_name && status==LOCAL_PROMPT_SWITCH && !received)return LOCAL_PROMPT_SWITCH;
+    return LOCAL_PROMPT_FAILED;
 }
 
 static long launch_desktop(uint64_t scope, struct local_session_identity *account) {
@@ -330,9 +333,19 @@ static bool close_disabled_desktops(struct signed_desktop *desktops) {
     return true;
 }
 
+static bool same_desktop_account(const struct local_session_identity *old,const struct local_session_identity *account) {
+    return old->uid==account->uid && old->gid==account->gid && !strcmp(old->home,account->home);
+}
+
+static bool resume_desktop(const struct signed_desktop *desktop) {
+    if(srv_session_scope(SRV_SCOPE_DESKTOP_RESUME,desktop->scope,NULL))return false;
+    desk_log("desktop-auth: resumed scope=%llu pid=%ld\n",(unsigned long long)desktop->scope,desktop->child);
+    return true;
+}
+
 static int desktop_signin(void) {
     struct signed_desktop desktops[SRV_SCOPE_DESKTOP_LIMIT]={0};
-    int foreground=-1;
+    int foreground=-1,locked=-1;
     const char *message = NULL;
     for (;;) {
         if(!reap_parked_desktops(desktops,foreground))return 1;
@@ -346,7 +359,9 @@ static int desktop_signin(void) {
                 if(!parked) {srv_sleep_ticks(10);continue;}
                 if(gfx_console_muted()!=0)return 1;
                 desk_log("desktop-auth: parked scope=%llu pid=%ld\n",(unsigned long long)desktop->scope,desktop->child);
+                locked=parked==SRV_DESKTOP_PARK_LOCK?foreground:-1;
                 foreground=-1;message="Sign in to switch or return.";
+                if(locked>=0)message=NULL;
                 continue;
             }
             if(gfx_console_muted()!=0)return 1;
@@ -363,21 +378,35 @@ static int desktop_signin(void) {
             }
         }
 
+        if(locked>=0 && !desktops[locked].scope)locked=-1;
+        const char *locked_name=locked<0?NULL:desktops[locked].account.home+sizeof(SRV_LOCAL_ACCOUNT_HOME_PREFIX)-1;
         struct local_session_identity account={0};
-        if(!prompt_account(message,&account) || !reap_parked_desktops(desktops,-1))return 1;
+        enum local_desktop_prompt_result result=prompt_account(message,locked_name,&account);
+        if(result==LOCAL_PROMPT_FAILED || !reap_parked_desktops(desktops,-1))return 1;
+        if(result==LOCAL_PROMPT_SWITCH) {
+            locked=-1;message="Sign in to switch or return.";continue;
+        }
+        if(locked>=0) {
+            struct signed_desktop *desktop=&desktops[locked];
+            message="Locked desktop unavailable.";
+            if(desktop->scope && same_desktop_account(&desktop->account,&account) &&
+                admissible_session(&account,DESKTOP_PATH) && resume_desktop(desktop)) {
+                foreground=locked;locked=-1;message=NULL;
+            }
+            local_auth_wipe(&account,sizeof(account));
+            continue;
+        }
         message="Desktop session unavailable.";
         if(!admissible_session(&account,DESKTOP_PATH))continue;
         int free_slot=-1;
         for(unsigned i=0;i<SRV_SCOPE_DESKTOP_LIMIT;i++) {
             struct signed_desktop *desktop=&desktops[i];
             if(desktop->scope && desktop->account.uid==account.uid) {
-                if(desktop->account.gid!=account.gid || strcmp(desktop->account.home,account.home)) {
+                if(!same_desktop_account(&desktop->account,&account)) {
                     if(!close_desktop(desktop,false,1))return 1;
                 } else {
-                    if(!srv_session_scope(SRV_SCOPE_DESKTOP_RESUME,desktop->scope,NULL)) {
-                        foreground=(int)i;
-                        desk_log("desktop-auth: resumed scope=%llu pid=%ld\n",(unsigned long long)desktop->scope,desktop->child);
-                    } else message="Could not resume that desktop. Sign in again.";
+                    if(resume_desktop(desktop))foreground=(int)i;
+                    else message="Could not resume that desktop. Sign in again.";
                     free_slot=-1;
                     break;
                 }

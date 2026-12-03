@@ -254,7 +254,7 @@ def save_document(vm, name):
     save_open_text(vm, folder)
 
 
-def open_switch_draft(vm, name):
+def open_switch_draft(vm, name, stem='switch'):
     start = vm.cursor
     shortcut(vm, 'meta_l-spc')
     type_text(vm, 'Text new app')
@@ -264,7 +264,7 @@ def open_switch_draft(vm, name):
     vm.wait_events((b'deskd: commit pid=' + pid + b' ',), start, 30)
     shortcut(vm, 'ctrl-l')
     shortcut(vm, 'ctrl-a')
-    type_text(vm, f'/fat/home/local-{name}/switch-draft.txt')
+    type_text(vm, f'/fat/home/local-{name}/{stem}-draft.txt')
     shortcut(vm, 'tab')
     type_text(vm, f'{name}-open-draft')
     return pid
@@ -310,6 +310,43 @@ def switch_user_cycle(vm, beta_password):
     sign_out(vm)
     resume_desktop(vm, 'alpha', alpha, PASSWORDS['alpha'])
     sign_out(vm, terminal)
+
+
+def lock_screen_cycle(vm, beta_password):
+    alpha = enter_account(vm, 'alpha', 1001)
+    text_pid = open_switch_draft(vm, 'alpha', 'lock')
+    menu = ('f10', 'end', 'up', 'up', 'up', 'ret')
+    for keys in (menu, ('ctrl-meta_l-q',)):
+        for key in keys:
+            shortcut(vm, key)
+        vm.wait(f'desktop-auth: parked scope={alpha[0]} pid={alpha[1]}'.encode(), 35)
+        vm.wait(b'desktop-lock: prompt', 25)
+        if keys == menu:
+            vm.qmp.call('screendump', {'filename': str(vm.out / 'lock-screen.ppm')})
+            type_text(vm, beta_password.decode())
+            shortcut(vm, 'ret')
+            vm.wait(b'desktop-lock: rejected')
+            shortcut(vm, 'esc')
+            time.sleep(1.2)
+        start = vm.cursor
+        type_text(vm, PASSWORDS['alpha'].decode())
+        shortcut(vm, 'ret')
+        resumed = vm.wait_events((f'desktop-auth: resumed scope={alpha[0]} pid={alpha[1]}'.encode(),
+                                  f'deskd: desktop resumed pid={alpha[1]}'.encode()), start, 35)
+        if b'desktop-auth: started scope=' in resumed:
+            raise RuntimeError('unlock started a replacement desktop')
+
+    vm.wait(b'desktop-lock: idle timeout', 450)
+    vm.wait(f'desktop-auth: parked scope={alpha[0]} pid={alpha[1]}'.encode(), 35)
+    vm.wait(b'desktop-lock: prompt', 25)
+    shortcut(vm, 'shift-tab')
+    shortcut(vm, 'ret')
+    vm.wait(b'desktop-auth: prompt', 25)
+    enter_account(vm, 'beta', 1002, password=beta_password)
+    sign_out(vm)
+    resume_desktop(vm, 'alpha', alpha, PASSWORDS['alpha'])
+    save_open_text(vm, '/fat/home/local-alpha', text_pid)
+    sign_out(vm)
 
 
 def set_appearance(vm):
@@ -405,6 +442,7 @@ def main():
     parser.add_argument('--profiles', action='store_true', help='exercise selected profile import and recovery')
     parser.add_argument('--users', action='store_true', help='exercise the Settings local account management workflow')
     parser.add_argument('--switch-user', action='store_true', help='exercise two live desktop sessions and draft restoration')
+    parser.add_argument('--lock-screen', action='store_true', help='exercise manual and five-minute idle locking')
     args = parser.parse_args()
     for name in (args.ovmf, args.ovmf_vars):
         if not Path(name).is_file() or ',' in name:
@@ -549,6 +587,17 @@ def main():
             raise RuntimeError('the first account background job did not finish while parked')
         del fs
         passed('two live desktops retain unsaved drafts and a parked Terminal job keeps running')
+    if args.lock_screen:
+        with VM(target, out, 'lock-screen', args, 'desktop') as vm:
+            if args.users:
+                vm.extra_redactions.append(NEW_BETA_PASSWORD)
+            lock_screen_cycle(vm, NEW_BETA_PASSWORD if args.users else PASSWORDS['beta'])
+            vm.finish()
+        fs = ExfatFixture(data_image(target, *data))
+        if fs.read('home/local-alpha/lock-draft.txt') != b'alpha-open-draft':
+            raise RuntimeError('the unsaved draft did not survive manual lock, idle lock and user switching')
+        del fs
+        passed('manual and idle locks preserve the desktop, reject another account password and support switching')
     with VM(target, out, 'restart', args, 'desktop') as vm:
         enter_account(vm, 'alpha', 1001)
         expected_style = b'theme_accent=0 glass_level=1 theme_style=' + (b'2' if args.profiles else b'1')
