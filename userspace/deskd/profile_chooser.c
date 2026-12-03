@@ -10,6 +10,7 @@
 #include <srvros/gui.h>
 #include <srvros/mouse.h>
 #include <srvros/mouse_position.h>
+#include <srvros/sys.h>
 #include <pthread.h>
 #include <cJSON.h>
 #include <stdio.h>
@@ -34,7 +35,7 @@ struct chooser {
     struct chooser_job job;
     struct desk_canvas canvas;
     struct desk_rect panel, list;
-    struct desk_button primary, back, stay, create;
+    struct desk_button primary, back, stay, create, open_default;
     struct desk_rect name_field, alias_field;
     struct desk_edit name_edit, alias_edit;
     struct desk_text_buffer name_text, alias_text;
@@ -42,7 +43,7 @@ struct chooser {
     int mode; /* 0 catalog, 1 form, 2 review */
     char name[65], alias[33], home[96], uid[16], gid[16], uuid[37], hash[65];
     unsigned selected, first, visible;
-    int focus, cursor_x, cursor_y, buttons, return_pending, save_failed;
+    int focus, cursor_x, cursor_y, buttons, return_pending, default_pending, save_failed, ram_backed, read_only;
     char status[160];
 };
 
@@ -246,14 +247,17 @@ static void configure(struct chooser *ui) {
     int name_focus=editable && ui->focus==0,alias_focus=editable && ui->focus==2;
     if(ui->name_edit.focused!=name_focus)desk_edit_event(&ui->name_edit,(struct desk_widget_event){.type=name_focus?DESK_WIDGET_FOCUS_IN:DESK_WIDGET_FOCUS_OUT});
     if(ui->alias_edit.focused!=alias_focus)desk_edit_event(&ui->alias_edit,(struct desk_widget_event){.type=alias_focus?DESK_WIDGET_FOCUS_IN:DESK_WIDGET_FOCUS_OUT});
-    int enabled=!ui->job.active && (ui->mode || selected_state(ui)!=PROFILE_BLOCKED);
+    int state=selected_state(ui);
+    int enabled=!ui->job.active && (ui->mode || state==PROFILE_READY || (state==PROFILE_RECOVERABLE && !ui->read_only));
     desk_button_configure(&ui->primary,(struct desk_rect){p.x+20,p.y+p.h-50,184,34},enabled);
-    desk_button_configure(&ui->create,(struct desk_rect){p.x+216,p.y+p.h-50,152,34},!ui->job.active && !ui->save_failed);
+    desk_button_configure(&ui->create,(struct desk_rect){p.x+216,p.y+p.h-50,152,34},!ui->job.active && !ui->save_failed && !ui->read_only);
     desk_button_configure(&ui->stay,(struct desk_rect){p.x+216,p.y+p.h-50,108,34},ui->save_failed && !ui->job.active);
     desk_button_configure(&ui->back,(struct desk_rect){p.x+p.w-172,p.y+p.h-50,152,34},1);
+    desk_button_configure(&ui->open_default,(struct desk_rect){p.x+p.w-224,p.y+14,204,34},!ui->mode && !ui->job.active && !ui->return_pending);
     button_focus(&ui->create,ui->focus==3);
     button_focus(&ui->primary,ui->focus==1);button_focus(&ui->stay,ui->focus==2 && ui->save_failed);
     button_focus(&ui->back,ui->focus==(ui->mode?3:ui->save_failed?3:2));
+    button_focus(&ui->open_default,ui->focus==4);
     keep_visible(ui);
 }
 /* Two lines, UTF-8 aware: shared text metrics and clipping bound all long
@@ -310,10 +314,15 @@ static void draw(struct chooser *ui) {
         goto cursor;
     }
     desk_text(c,&desk_font_20,p.x+20,p.y+16,"Choose your desktop",t->text);
+    desk_button_draw(c,&ui->open_default,"Open default desktop",t);
     desk_label_ellipsis(c,(struct desk_rect){p.x+20,p.y+46,p.w-40,22},&desk_font_16,
+        ui->read_only?"Profile changes are unavailable on this read-only volume.":
+        ui->ram_backed?"Profiles and files here reset when this RAM boot ends.":
         "Open a profile to use its documents and preferences.",t->muted);
     desk_theme_field_draw(c,ui->list,t,ui->focus==0);
-    if(!ui->catalog.count)wrapped(c,desk_widget_inset(ui->list,12),"No profiles are available. Create a profile to get started.",t->muted);
+    if(!ui->catalog.count)wrapped(c,desk_widget_inset(ui->list,12),ui->read_only?
+        "No profiles are available. You can open the default desktop.":
+        "No profiles are available. Create a profile to get started.",t->muted);
     for(unsigned row=0;row<ui->visible && row+ui->first<ui->catalog.count;row++) {
         unsigned i=row+ui->first;const struct profile_entry *e=&ui->catalog.entries[i];
         struct desk_rect r={ui->list.x+2,ui->list.y+(int)row*52+2,ui->list.w-12,50};
@@ -354,13 +363,19 @@ static void activate(struct chooser *ui,const struct desktop_profile_request *re
         if(start_create_work(ui,request,ui->mode==1?CHOOSER_PREVIEW:CHOOSER_CREATE))snprintf(ui->status,sizeof(ui->status),"The operation could not start. Please try again.");
         return;
     }
-    if(!ui->save_failed && ui->focus==3) {ui->mode=1;ui->focus=0;ui->status[0]=0;return;}
+    if(!ui->save_failed && ui->focus==3) {
+        if(!ui->job.active && !ui->read_only) {ui->mode=1;ui->focus=0;ui->status[0]=0;}
+        return;
+    }
+    if(ui->focus==4) {if(!ui->job.active && !ui->return_pending)ui->default_pending=1;return;}
     if(ui->focus==(ui->save_failed?3:2)) {back_to_console(ui);return;}
     if(ui->save_failed && ui->focus==2) {ui->save_failed=0;ui->focus=0;return;}
-    if(ui->job.active || selected_state(ui)==PROFILE_BLOCKED)return;
+    int state=selected_state(ui);
+    if(ui->job.active || state==PROFILE_BLOCKED || (state==PROFILE_RECOVERABLE && ui->read_only))return;
     const struct profile_entry *e=&ui->catalog.entries[ui->selected];
     desk_log("profile-chooser: selected index=%u name=%s home=%s\n",ui->selected,e->name,e->home);
-    int kind=ui->save_failed?CHOOSER_OPEN_ONCE:selected_state(ui)==PROFILE_RECOVERABLE?CHOOSER_RECOVER:CHOOSER_OPEN;
+    int kind=state==PROFILE_RECOVERABLE?CHOOSER_RECOVER:
+        ui->save_failed || ui->read_only?CHOOSER_OPEN_ONCE:CHOOSER_OPEN;
     if(start_work(ui,request,kind))snprintf(ui->status,sizeof(ui->status),"The operation could not start. Please try again or return to the console.");
 }
 
@@ -385,9 +400,17 @@ int desktop_profile_choose(const struct desktop_profile_request *request,struct 
         saved=-1;snprintf(reason,sizeof(reason),"The remembered profile is no longer ready. Choose a profile to continue.");
     }
     if(!request->force && !ui.catalog.count && !ui.catalog.error && !ui.catalog.truncated && !saved)return DESKTOP_PROFILE_LEGACY;
+    struct srv_mount_snapshot mounts;
+    if(!srv_get_mount_snapshot(&mounts))for(unsigned i=0;i<mounts.count;i++) {
+        const struct srv_mount_entry *entry=&mounts.entries[i];
+        if(strcmp(entry->mount_path,"/fat"))continue;
+        ui.read_only=(entry->flags&SRV_MOUNT_READONLY)!=0;
+        ui.ram_backed=!strcmp(entry->source,"initramfs-exfat") || !strcmp(entry->source,"live-ram");
+        break;
+    }
     if(saved==1)ui.selected=remembered;
     snprintf(ui.status,sizeof(ui.status),"%s",saved<0?reason:ui.catalog.message[0]?ui.catalog.message:
-        "Your selection will be remembered when you open the desktop.");
+        ui.catalog.count && !ui.read_only && !ui.ram_backed?"Your selection will be remembered when you open the desktop.":"");
     struct gfx_info info={0};unsigned scale=request->scale;
     if(gfx_info(&info) || info.width<640*scale || info.height<480*scale || info.width>3840 || info.height>2160) {
         snprintf(result->error,sizeof(result->error),"The profile chooser needs a display of at least 640 × 480 logical pixels.");return DESKTOP_PROFILE_ERROR;
@@ -456,6 +479,7 @@ int desktop_profile_choose(const struct desktop_profile_request *request,struct 
             }
         }
         if(ui.return_pending && !ui.job.active) {answer=DESKTOP_PROFILE_CONSOLE;desk_log("profile-chooser: backconsole\n");break;}
+        if(ui.default_pending) {answer=DESKTOP_PROFILE_LEGACY;desk_log("profile-chooser: opened default desktop ram=%d\n",ui.ram_backed);break;}
         configure(&ui);
         for(unsigned n=0;n<16;n++) {
             struct srv_key_event key;int read=gui_keyboard_read(&key);
@@ -471,7 +495,12 @@ int desktop_profile_choose(const struct desktop_profile_request *request,struct 
                     if(pos==4)pos=0;
                     ui.focus=order[(pos+(key.modifiers&SRV_KEY_SHIFT?3:1))%4];
                 } else if(ui.mode==2)ui.focus=ui.focus==1?3:1;
-                else {int count=4;ui.focus=(ui.focus+(key.modifiers&SRV_KEY_SHIFT?count-1:1))%count;}
+                else {
+                    static const int order[]={0,1,2,4,3};unsigned pos=0;
+                    while(pos<4 && order[pos]!=ui.focus)pos++;
+                    unsigned count=ui.read_only?4:5;
+                    ui.focus=order[(pos+(key.modifiers&SRV_KEY_SHIFT?count-1:1))%count];
+                }
             } else if(ui.mode==1 && !ui.job.active && (ui.focus==0 || ui.focus==2) && key.usage!=SRV_KEY_ENTER) {
                 desk_edit_key(ui.focus==0?&ui.name_edit:&ui.alias_edit,&key);
             } else if(!ui.mode && key.usage==SRV_KEY_UP && ui.selected)select_row(&ui,ui.selected-1);
@@ -504,6 +533,7 @@ int desktop_profile_choose(const struct desktop_profile_request *request,struct 
                 desk_edit_event(&ui.name_edit,pointer);desk_edit_event(&ui.alias_edit,pointer);
             }
             if(!ui.mode && !ui.save_failed && (desk_button_event(&ui.create,pointer)&DESK_WIDGET_ACTIVATED)) {ui.focus=3;activate(&ui,request);}
+            if(!ui.mode && (desk_button_event(&ui.open_default,pointer)&DESK_WIDGET_ACTIVATED)) {ui.focus=4;activate(&ui,request);}
             if(desk_button_event(&ui.primary,pointer)&DESK_WIDGET_ACTIVATED) {ui.focus=1;activate(&ui,request);}
             if(ui.save_failed && (desk_button_event(&ui.stay,pointer)&DESK_WIDGET_ACTIVATED)) {ui.focus=2;activate(&ui,request);}
             if(desk_button_event(&ui.back,pointer)&DESK_WIDGET_ACTIVATED) {if(ui.mode) {ui.focus=3;activate(&ui,request);}else back_to_console(&ui);}

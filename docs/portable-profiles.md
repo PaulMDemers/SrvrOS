@@ -1,5 +1,13 @@
 # Portable profiles: migration and desktop integration
 
+Choose **SrvrOS → Switch Profile…** to close the current session and open the
+profile chooser. **Open default desktop** opens the shared desktop for this
+session and keeps the remembered profile for future startup. A live desktop
+boot with `srvros.storage=ram srvros.ram-writable=on` keeps profile changes in
+memory until shutdown or restart. The chooser disables creation and recovery
+on a read-only volume. Use a writable installed system for persistent local
+profiles.
+
 Portable bundles use the [streaming v2 format](portable-profile-streaming.md)
 for every selection, including small files and empty bundles. The limits are
 16 MiB per document, 64 MiB combined, and 64 selected files. A bundle carries
