@@ -402,6 +402,26 @@ newly covered edges and tests that a shorter descriptor can admit only
 pages it still covers. Scope is the Air-only EFI audit on the existing
 device baseline. Main `d2a9f5cd6` was reviewed for overlap.
 
+The Air reran the read-only audit on source `2ce88cb30` / release
+`a75007c7f2460ab5`. Both version 2 snapshots completed past the previous
+refusal at `0x763d1000`, with 87 distinct table pages under the 128-page
+cap and matching digest `0x30ba2a05a89cff28`. They saw 48 translated
+contexts, zero passthrough or device-TLB contexts, and writable mappings
+to reserved graphics memory. The first writer was IGD (`00:02.0`).
+Neither graphics BAR appeared as a writable target.
+
+The EFI nonce, GRUB return, helper publication and kernel receipt
+matched. Pipe A stayed pinned to `0x8c001000`, the EFI and kernel graphics
+samples agreed, and the incumbent root `0x8afa8000` and IRTA `0x8afa7007`
+matched. The receipts recorded zero PCI, VT-d and GGTT stores. All three
+USB hashes matched for `session-000661c1c31911b5-00`, offline exFAT and
+clean unmount passed, and the consumed one-shot returned to Ubuntu at
+1% automatically. The startup collector ran out of Ubuntu disk space
+after copying the raw evidence. Collection succeeded after reclaiming
+space and retrying on Ubuntu. The closed audit describes the firmware
+translations. Native requester exclusion, prior peer-write retirement
+and fresh engine/L3 completion under one hold still gate GGTT writes.
+
 The EFI peer-root preparation checkpoint starts at `670bfa996` on main
 `9e5071e63`. Air6,1 PR 567 and Pro11,2 PR 590 remain separate. Scope is
 the Air EFI preflight, the shared VT-d table encoder and its Q35 loader
