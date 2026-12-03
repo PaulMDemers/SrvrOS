@@ -8,6 +8,8 @@ GRUB = 'AIRBOOT.ENV'
 PROBE = 'AIRBOOT.LOG'
 HEADER = b'SRVR-AIR-EFI-V1 '
 STAGES = ('entered', 'capture', 'locate', 'allocate', 'install')
+PEER_REGISTERS = ('status', 'version', 'cap', 'ecap', 'faults', 'pmen',
+                  'root', 'irta', 'closing_status')
 
 
 def seed(release):
@@ -158,7 +160,7 @@ def _decode_progress(env, probe, release, nonce, *, peer=False):
         raise ValueError('Unknown GRUB progress')
     if peer:
         entry, terminal = probe[64:128], probe[128:192]
-        if any(probe[192:]) or (any(entry) and entry != b'entered ok\n'.ljust(64, b'\0')):
+        if any(probe[320:]) or (any(entry) and entry != b'entered ok\n'.ljust(64, b'\0')):
             raise ValueError('Invalid EFI peer entry')
         progress = {'entered': True} if any(entry) else {}
         if any(terminal):
@@ -166,7 +168,20 @@ def _decode_progress(env, probe, release, nonce, *, peer=False):
             if not progress or not row or (row[2] == b'ok' and row[1] != b'publish'):
                 raise ValueError('Invalid EFI peer outcome')
             progress.update(stage=row[1].decode(), outcome=row[2].decode())
-        return dict(release=tag, nonce=token, grub=state, probe=progress)
+        result = dict(release=tag, nonce=token, grub=state, probe=progress)
+        samples = {}
+        for name, offset in (('initial', 192), ('closing', 256)):
+            block = probe[offset:offset+64]
+            if not any(block):
+                continue
+            magic, count, *registers, reserved = struct.unpack('<4sIIIQQIIQQII', block)
+            if (not progress or magic != b'PVT1' or reserved or not 1 <= count <= len(PEER_REGISTERS)
+                    or any(registers[count:])):
+                raise ValueError('Invalid EFI peer register sample')
+            samples[name] = dict(zip(PEER_REGISTERS, registers[:count]))
+        if samples:
+            result['peer_registers'] = samples
+        return result
     progress = {}
     for i, stage in enumerate(STAGES, 1):
         block = probe[i*64:(i+1)*64]

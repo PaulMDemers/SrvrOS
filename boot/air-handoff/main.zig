@@ -613,6 +613,18 @@ fn openTrace(bs: *Services) !*File {
 }
 const Phase = enum(u8) { entered = 1, capture, locate, allocate, install };
 const PeerPhase = enum { entered, display, topology, incumbent, tables, recheck, publish };
+const peer_root = @import("peer_root.zig");
+const PeerSamples = struct {
+    initial: peer_root.RegisterSample = .{},
+    closing: peer_root.RegisterSample = .{},
+};
+
+fn markPeerSample(file: ?*File, offset: u64, sample: *const peer_root.RegisterSample) void {
+    const f = file orelse return;
+    if (sample.count == 0) return;
+    f.setPosition(offset) catch return;
+    if ((f.write(std.mem.asBytes(sample)) catch return) == @sizeOf(peer_root.RegisterSample)) f.flush() catch {};
+}
 
 fn markPeer(file: ?*File, phase: PeerPhase, outcome: []const u8) void {
     const f = file orelse return;
@@ -754,16 +766,15 @@ fn peerCapture(bs: *Services, r: *Record) !PeerDisplay {
     };
 }
 
-fn preparePeerRoot(bs: *Services, phase: *PeerPhase) !void {
-    const peer = @import("peer_root.zig");
+fn preparePeerRoot(bs: *Services, phase: *PeerPhase, samples: *PeerSamples) !void {
     var before = std.mem.zeroes(Record);
     const branch = try peerCapture(bs, &before);
     phase.* = .topology;
-    try peer.verifyTopology(bs);
+    try peer_root.verifyTopology(bs);
     phase.* = .incumbent;
-    const previous = try peer.inspectPeer(bs);
+    const previous = try peer_root.inspectPeer(bs, &samples.initial);
     phase.* = .tables;
-    const root = try peer.prepare(bs, before.scanout.first_pte & ~@as(u64, 4095));
+    const root = try peer_root.prepare(bs, before.scanout.first_pte & ~@as(u64, 4095));
     errdefer bs.freePages(root.pages) catch {};
     phase.* = .recheck;
     var after = std.mem.zeroes(Record);
@@ -772,10 +783,10 @@ fn preparePeerRoot(bs: *Services, phase: *PeerPhase) !void {
         before.plane != after.plane or before.surface != after.surface or before.framebuffer != after.framebuffer or
         before.framebuffer_bytes != after.framebuffer_bytes)
         return error.ChangedDisplay;
-    try peer.verifyTopology(bs);
+    try peer_root.verifyTopology(bs);
     const root_start = @intFromPtr(root.pages.ptr);
     const root_end = root_start + root.pages.len * @sizeOf(efi.Page);
-    if (!std.meta.eql(previous, try peer.inspectPeer(bs)) or
+    if (!std.meta.eql(previous, try peer_root.inspectPeer(bs, &samples.closing)) or
         (previous.root >= root_start and previous.root < root_end))
         return error.ChangedPeerOwner;
     phase.* = .publish;
@@ -791,10 +802,14 @@ pub fn runPeerPreflight() Status {
     // record cannot grant device completion or permission to change scanout.
     // Keep ESP writes outside the display and remapper sampling interval.
     var phase: PeerPhase = .display;
-    preparePeerRoot(bs, &phase) catch |err| {
+    var samples: PeerSamples = .{};
+    const failure: ?anyerror = if (preparePeerRoot(bs, &phase, &samples)) |_| null else |err| err;
+    markPeerSample(trace, 192, &samples.initial);
+    markPeerSample(trace, 256, &samples.closing);
+    if (failure) |err| {
         markPeer(trace, phase, @errorName(err));
         return .unsupported;
-    };
+    }
     markPeer(trace, .publish, "ok");
     return .success;
 }

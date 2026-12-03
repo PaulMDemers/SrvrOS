@@ -167,20 +167,46 @@ pub fn hostBridgeId(bs: *Services) !u32 {
     return value;
 }
 
-pub fn inspectPeer(bs: *Services) !PeerState {
+// Fixed little-endian ESP record. The count distinguishes unread registers from zero.
+pub const RegisterSample = extern struct {
+    magic: [4]u8 = "PVT1".*,
+    count: u32 = 0,
+    status: u32 = 0,
+    version: u32 = 0,
+    cap: u64 = 0,
+    ecap: u64 = 0,
+    faults: u32 = 0,
+    pmen: u32 = 0,
+    root: u64 = 0,
+    irta: u64 = 0,
+    closing_status: u32 = 0,
+    reserved: u32 = 0,
+};
+
+comptime {
+    if (@sizeOf(RegisterSample) != 64) @compileError("Unexpected EFI peer register record layout");
+}
+
+pub fn inspectPeer(bs: *Services, sample: *RegisterSample) !PeerState {
     const pci = try rootBridge(bs);
+    inline for (.{
+        .{ "status", 0x1c }, .{ "version", 0 }, .{ "cap", 8 },
+        .{ "ecap", 16 }, .{ "faults", 0x34 }, .{ "pmen", 0x64 },
+        .{ "root", 0x20 }, .{ "irta", 0xb8 }, .{ "closing_status", 0x1c },
+    }) |reg| {
+        const field = &@field(sample, reg[0]);
+        field.* = if (@TypeOf(field.*) == u32) try pci.word(reg[1]) else try pci.pair(reg[1]);
+        sample.count += 1;
+    }
     // This preflight is for the same disabled legacy root policy used by
     // the kernel owner. An already active or changed owner is left in place.
     const disabled = 0x41000000;
-    if (try pci.word(0x1c) != disabled or try pci.word(0) != 0x10 or
-        try pci.pair(8) != 0x00d2008c20660462 or try pci.pair(16) != 0x00f010da or
-        try pci.word(0x34) != 0 or try pci.word(0x64) != 0)
+    if (sample.status != disabled or sample.version != 0x10 or
+        sample.cap != 0x00d2008c20660462 or sample.ecap != 0x00f010da or
+        sample.faults != 0 or sample.pmen != 0 or
+        !c.intel_dma_ordinary_low_page(sample.root) or sample.closing_status != disabled)
         return error.ForeignPeerState;
-    const root = try pci.pair(0x20);
-    const irta = try pci.pair(0xb8);
-    if (!c.intel_dma_ordinary_low_page(root) or try pci.word(0x1c) != disabled)
-        return error.ForeignPeerState;
-    return .{ .unit = c.INTEL_DMA_AIR_PEER_UNIT, .root = root, .irta = irta };
+    return .{ .unit = c.INTEL_DMA_AIR_PEER_UNIT, .root = sample.root, .irta = sample.irta };
 }
 
 fn tableDigest(bytes: usize, words: [*]const volatile u64) u64 {

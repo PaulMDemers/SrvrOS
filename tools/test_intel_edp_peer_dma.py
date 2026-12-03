@@ -1,3 +1,4 @@
+import struct
 import unittest
 
 import air_efi_trace as trace
@@ -68,6 +69,24 @@ class PeerBootTest(unittest.TestCase):
         probe[64:128] = bytes(64)
         with self.assertRaisesRegex(ValueError, 'outcome'):
             trace.decode(env, probe, release, peer=True)
+
+    def test_efi_register_trace_keeps_read_zeros_and_omits_unread_fields(self):
+        release = '0123456789abcdef'
+        seed = trace.seed(release)
+        probe = bytearray(seed[trace.PROBE])
+        probe[64:128] = b'entered ok\n'.ljust(64, b'\0')
+        probe[128:192] = b'incumbent PeerMmioRead\n'.ljust(64, b'\0')
+        wire = '<4sIIIQQIIQQII'
+        regs = (0xc1000000, 0x10, 0x00d2008c20660462, 0x00f010da, 0, 0,
+                0x8afa8000, 0x8afe8000, 0xc1000000)
+        for count in (5, 9):
+            values = regs[:count] + (0,) * (9 - count)
+            probe[192:256] = struct.pack(wire, b'PVT1', count, *values, 0)
+            parsed = trace.decode(seed[trace.GRUB], probe, release, peer=True)['peer_registers']
+            self.assertEqual(parsed, dict(initial=dict(zip(trace.PEER_REGISTERS, regs[:count]))))
+        probe[192:256] = struct.pack(wire, b'PVT1', 1, *regs, 0)
+        with self.assertRaisesRegex(ValueError, 'register sample'):
+            trace.decode(seed[trace.GRUB], probe, release, peer=True)
 
     def test_upper_drain_joins_three_pte_samples_to_the_census_and_restore(self):
         command, base, scope, drain = graphics_checkpoint('peer-upper-drain')
