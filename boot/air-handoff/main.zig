@@ -617,14 +617,20 @@ const peer_root = @import("peer_root.zig");
 const PeerSamples = struct {
     initial: peer_root.RegisterSample = .{},
     closing: peer_root.RegisterSample = .{},
-    initial_audit: ?peer_root.audit.Summary = null,
-    closing_audit: ?peer_root.audit.Summary = null,
+    initial_audit: ?peer_root.AuditSample = null,
+    closing_audit: ?peer_root.AuditSample = null,
 };
 
 fn markPeerBlock(file: ?*File, offset: u64, block: []const u8) void {
     const f = file orelse return;
     f.setPosition(offset) catch return;
     if ((f.write(block) catch return) == block.len) f.flush() catch {};
+}
+
+fn markPeerAudit(file: ?*File, summary_offset: u64, descriptor_offset: u64, sample: ?peer_root.AuditSample) void {
+    const observed = sample orelse return;
+    markPeerBlock(file, summary_offset, std.mem.asBytes(&observed.summary));
+    if (observed.descriptor) |*descriptor| markPeerBlock(file, descriptor_offset, std.mem.asBytes(descriptor));
 }
 
 fn markPeer(file: ?*File, phase: PeerPhase, outcome: []const u8) void {
@@ -806,8 +812,8 @@ pub fn runPeerPreflight() Status {
     const failure: ?anyerror = if (preparePeerRoot(bs, &phase, &samples)) |_| null else |err| err;
     if (samples.initial.count != 0) markPeerBlock(trace, 192, std.mem.asBytes(&samples.initial));
     if (samples.closing.count != 0) markPeerBlock(trace, 256, std.mem.asBytes(&samples.closing));
-    if (samples.initial_audit) |*audit| markPeerBlock(trace, 320, std.mem.asBytes(audit));
-    if (samples.closing_audit) |*audit| markPeerBlock(trace, 384, std.mem.asBytes(audit));
+    markPeerAudit(trace, 320, 448, samples.initial_audit);
+    markPeerAudit(trace, 384, 480, samples.closing_audit);
     if (failure) |err| {
         markPeer(trace, phase, @errorName(err));
         return .unsupported;

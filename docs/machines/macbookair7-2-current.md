@@ -119,8 +119,14 @@ and the kernel matched the full prepared-table digest
 SrvrOS PCI, VT-d and GGTT stores. The release-bound EFI nonce, three
 USB hashes, offline exFAT and unmount verified. The one-shot was
 consumed and Ubuntu returned automatically at 1%. The audit closed
-as incomplete. The next read-only change records the refused
-address's same-boot EFI memory descriptor without reading the page.
+as incomplete.
+
+The successor records the EFI memory descriptor that covers each
+refused page in the before and after snapshots, including the type,
+extent and attributes. It distinguishes a missing or ambiguous
+descriptor. The reader still refuses to dereference the page outside
+the recorded reserved window. The result will show whether the EFI
+map supplies a basis for a separately bounded context-table read.
 
 The EFI peer-root preparation checkpoint starts at `670bfa996` on main
 `9e5071e63`. Air6,1 PR 567 and Pro11,2 PR 590 remain separate. Scope is

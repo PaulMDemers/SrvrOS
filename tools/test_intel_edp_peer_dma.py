@@ -106,6 +106,31 @@ class PeerBootTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'table audit'):
             trace.decode(seed[trace.GRUB], probe, release, peer=True)
 
+    def test_efi_refused_page_descriptor_must_match_its_own_sample(self):
+        release = '0123456789abcdef'
+        seed = trace.seed(release)
+        probe = bytearray(seed[trace.PROBE])
+        probe[64:128] = b'entered ok\n'.ljust(64, b'\0')
+        root = 0x8afa8000
+        stopped = 0x7877f000
+        probe[192:256] = struct.pack('<4sIIIQQIIQQII', b'PVT1', 9, 0xc3000000, 0x10,
+                                    0x00d2008c20660462, 0x00f010da, 0, 0, root, 0x8afa7007, 0xc3000000, 0)
+        sample = struct.pack('<4s7I3Q2I', b'PVA1', 3, 1, 0, 0, 0, 0, 0, 0x1234, root, stopped, 0, 0)
+        probe[320:384] = probe[384:448] = sample
+        wire = '<4sI3Q'
+        probe[448:480] = struct.pack(wire, b'PVD1', 4, stopped - 4096, stopped + 4096, 8)
+        probe[480:512] = struct.pack(wire, b'PVD1', 0xffffffff, 0, 0, 0)
+        audits = trace.decode(seed[trace.GRUB], probe, release, peer=True)['peer_audit']
+        self.assertEqual(audits['initial']['descriptor'], dict(state='observed', type=4,
+                         begin=stopped - 4096, end=stopped + 4096, attributes=8))
+        self.assertEqual(audits['closing']['descriptor'], dict(state='missing'))
+        probe[480:512] = struct.pack(wire, b'PVD1', 4, stopped + 4096, stopped + 8192, 8)
+        with self.assertRaisesRegex(ValueError, 'does not cover'):
+            trace.decode(seed[trace.GRUB], probe, release, peer=True)
+        probe[384:448] = bytes(64)
+        with self.assertRaisesRegex(ValueError, 'no refused table page'):
+            trace.decode(seed[trace.GRUB], probe, release, peer=True)
+
     def test_upper_drain_joins_three_pte_samples_to_the_census_and_restore(self):
         command, base, scope, drain = graphics_checkpoint('peer-upper-drain')
         for old, new in (('end=68000', 'end=868000'), ('end=46400', 'end=846400'),

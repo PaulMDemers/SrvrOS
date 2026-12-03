@@ -207,30 +207,61 @@ pub fn inspectPeer(bs: *Services, sample: *RegisterSample) !PeerState {
     return previous;
 }
 
+const descriptor_missing = std.math.maxInt(u32);
+const descriptor_ambiguous = descriptor_missing - 1;
+const DescriptorReceipt = extern struct {
+    magic: [4]u8 = "PVD1".*,
+    kind: u32,
+    begin: u64 = 0,
+    end: u64 = 0,
+    attributes: u64 = 0,
+};
+
+comptime {
+    if (@sizeOf(DescriptorReceipt) != 32) @compileError("Unexpected EFI descriptor receipt layout");
+}
+
+pub const AuditSample = struct {
+    summary: audit.Summary,
+    descriptor: ?DescriptorReceipt = null,
+};
+
 const FirmwarePages = struct {
     map: efi.tables.MemoryMapSlice,
 
-    pub fn page(self: FirmwarePages, address: u64) ?*const volatile audit.Page {
-        var found = false;
+    fn descriptor(self: FirmwarePages, address: u64) DescriptorReceipt {
+        const ambiguous: DescriptorReceipt = .{ .kind = descriptor_ambiguous };
+        var found: DescriptorReceipt = .{ .kind = descriptor_missing };
+        if (address % page_bytes != 0 or address > std.math.maxInt(u64) - page_bytes) return ambiguous;
+        const page_end = address + page_bytes;
         var regions = self.map.iterator();
         while (regions.next()) |region| {
             const start = region.physical_start;
-            if (region.number_of_pages > (std.math.maxInt(u64) - start) / page_bytes) return null;
+            if (region.number_of_pages > (std.math.maxInt(u64) - start) / page_bytes) return ambiguous;
             const end = start + region.number_of_pages * page_bytes;
-            if (address >= end or address + page_bytes <= start) continue;
-            // scan() limits every address to the Air's recorded firmware RAM range.
-            // Require the current EFI map to keep each page reserved and readable.
-            if (found or address < start or address + page_bytes > end or region.attribute.rp or
-                (region.type != .reserved_memory_type and region.type != .runtime_services_data and
-                 region.type != .acpi_memory_nvs)) return null;
-            found = true;
+            if (address >= end or page_end <= start) continue;
+            const kind = @intFromEnum(region.type);
+            if (found.kind != descriptor_missing or address < start or page_end > end or
+                start % page_bytes != 0 or kind >= descriptor_ambiguous) return ambiguous;
+            found = .{ .kind = kind, .begin = start, .end = end, .attributes = @bitCast(region.attribute) };
         }
-        return if (found) @ptrFromInt(address) else null;
+        return found;
+    }
+
+    pub fn page(self: FirmwarePages, address: u64) ?*const volatile audit.Page {
+        // The walker bounds addresses to the observed reserved window. A memory
+        // descriptor for another page is diagnostic evidence only.
+        const region = self.descriptor(address);
+        const attributes: efi.tables.MemoryDescriptorAttribute = @bitCast(region.attributes);
+        if (attributes.rp or (region.kind != @intFromEnum(efi.tables.MemoryType.reserved_memory_type) and
+            region.kind != @intFromEnum(efi.tables.MemoryType.runtime_services_data) and
+            region.kind != @intFromEnum(efi.tables.MemoryType.acpi_memory_nvs))) return null;
+        return @ptrFromInt(address);
     }
 };
 
-pub fn auditIncumbent(bs: *Services, previous: PeerState) audit.Summary {
-    const unavailable: audit.Summary = .{ .root = previous.root };
+pub fn auditIncumbent(bs: *Services, previous: PeerState) AuditSample {
+    const unavailable: AuditSample = .{ .summary = .{ .root = previous.root } };
     if (previous.status != c.AIR_EFI_PEER_FIRMWARE_GSTS) return unavailable;
     const info = bs.getMemoryMapInfo() catch return unavailable;
     if (info.len > 4096 or info.descriptor_size < @sizeOf(Descriptor) or info.descriptor_size > 256 or
@@ -240,7 +271,45 @@ pub fn auditIncumbent(bs: *Services, previous: PeerState) audit.Summary {
     const map = bs.getMemoryMap(scratch) catch return unavailable;
     if (map.info.descriptor_size != info.descriptor_size) return unavailable;
     const agaw: u5 = @truncate(@as(u64, air_peer_cap) >> 8);
-    return audit.scan(FirmwarePages{ .map = map }, previous.root, agaw);
+    const pages: FirmwarePages = .{ .map = map };
+    const summary = audit.scan(pages, previous.root, agaw);
+    return .{
+        .summary = summary,
+        .descriptor = if (summary.state == .outside) pages.descriptor(summary.stopped_page) else null,
+    };
+}
+
+test "describe a refused RAM page without allowing the walker to read it" {
+    var descriptors = [_]Descriptor{
+        .{
+            .type = .boot_services_data,
+            .physical_start = 0x7877e000,
+            .virtual_start = 0,
+            .number_of_pages = 2,
+            .attribute = @bitCast(@as(u64, 8)),
+        },
+        .{
+            .type = .reserved_memory_type,
+            .physical_start = audit.region_begin,
+            .virtual_start = 0,
+            .number_of_pages = 1,
+            .attribute = @bitCast(@as(u64, 1 << 13)),
+        },
+    };
+    const pages: FirmwarePages = .{ .map = .{
+        .info = .{ .key = @enumFromInt(0), .descriptor_size = @sizeOf(Descriptor), .descriptor_version = 1, .len = descriptors.len },
+        .ptr = @ptrCast(&descriptors),
+    } };
+    const ram = pages.descriptor(0x7877f000);
+    try std.testing.expectEqual(@intFromEnum(efi.tables.MemoryType.boot_services_data), ram.kind);
+    try std.testing.expectEqual(@as(u64, 0x7877e000), ram.begin);
+    try std.testing.expectEqual(@as(u64, 0x78780000), ram.end);
+    try std.testing.expectEqual(@as(u64, 8), ram.attributes);
+    try std.testing.expect(pages.page(0x7877f000) == null);
+    try std.testing.expect(pages.page(audit.region_begin) == null);
+    try std.testing.expectEqual(descriptor_missing, pages.descriptor(0x78780000).kind);
+    descriptors[1].physical_start = 0x7877f000;
+    try std.testing.expectEqual(descriptor_ambiguous, pages.descriptor(0x7877f000).kind);
 }
 
 fn tableDigest(bytes: usize, words: [*]const volatile u64) u64 {

@@ -160,7 +160,7 @@ def _decode_progress(env, probe, release, nonce, *, peer=False):
         raise ValueError('Unknown GRUB progress')
     if peer:
         entry, terminal = probe[64:128], probe[128:192]
-        if any(probe[448:]) or (any(entry) and entry != b'entered ok\n'.ljust(64, b'\0')):
+        if any(entry) and entry != b'entered ok\n'.ljust(64, b'\0'):
             raise ValueError('Invalid EFI peer entry')
         progress = {'entered': True} if any(entry) else {}
         if any(terminal):
@@ -182,10 +182,16 @@ def _decode_progress(env, probe, release, nonce, *, peer=False):
         if samples:
             result['peer_registers'] = samples
         audits = {}
-        for name, offset in (('initial', 320), ('closing', 384)):
+        for name, offset, descriptor_offset in (('initial', 320, 448), ('closing', 384, 480)):
             block = probe[offset:offset+64]
+            descriptor = probe[descriptor_offset:descriptor_offset+32]
             if any(block):
                 audits[name] = _decode_peer_audit(block, samples.get('initial', {}).get('root'))
+            if any(descriptor):
+                sample = audits.get(name)
+                if sample is None or sample['state'] != 'outside':
+                    raise ValueError('EFI peer descriptor has no refused table page')
+                sample['descriptor'] = _decode_peer_descriptor(descriptor, sample['stopped_page'])
         if audits:
             result['peer_audit'] = audits
         return result
@@ -256,6 +262,19 @@ def _decode_peer_audit(block, incumbent):
                 passthrough=passthrough, device_tlb=device_tlb, targets=targets, digest=digest,
                 root=root, stopped_page=stopped_page, first_writer=writer-1 if writer else None,
                 first_passthrough=bypass-1 if bypass else None)
+
+
+def _decode_peer_descriptor(block, page):
+    magic, kind, begin, end, attributes = struct.unpack('<4sI3Q', block)
+    if magic != b'PVD1':
+        raise ValueError('Invalid EFI peer descriptor')
+    if kind in (0xffffffff, 0xfffffffe):
+        if begin or end or attributes:
+            raise ValueError('Invalid EFI peer descriptor refusal')
+        return dict(state='missing' if kind == 0xffffffff else 'ambiguous')
+    if page & 4095 or begin & 4095 or end & 4095 or not begin <= page < page + 4096 <= end:
+        raise ValueError('EFI peer descriptor does not cover the refused page')
+    return dict(state='observed', type=kind, begin=begin, end=end, attributes=attributes)
 
 
 def check_reseed(base):
