@@ -43,6 +43,7 @@ void kmain(void)
     const struct air_efi_peer_prepared *prepared = LIMINE_BASE_REVISION_SUPPORTED(limine_base_revision) ? read_prepared() : 0;
     const struct air_efi_peer_graphics *graphics = air_efi_peer_graphics_find(prepared);
     struct air_efi_peer_lifetime_report lifetime;
+    struct air_efi_peer_clone clone;
     if (!prepared || prepared->previous.status != AIR_EFI_PEER_FIRMWARE_GSTS ||
         !graphics || graphics->command != 7 || graphics->request != 0x10000 || graphics->ack || graphics->mmio != 1 ||
         !air_efi_peer_matches_disabled(&prepared->previous, AIR_EFI_PEER_DISABLED_GSTS, 0x8afa8000, 0x8afa7007) ||
@@ -50,9 +51,22 @@ void kmain(void)
         air_efi_peer_matches_disabled(&prepared->previous, AIR_EFI_PEER_DISABLED_GSTS, 0x8afa9000, 0x8afa7007) ||
         air_efi_peer_matches_disabled(&prepared->previous, AIR_EFI_PEER_DISABLED_GSTS, 0x8afa8000, 0x8afa6007) ||
         !air_efi_peer_lifetime_find(prepared, memmap_request.response, &lifetime) ||
-        lifetime.arenas_reserved != 3 || lifetime.irta_type != LIMINE_MEMMAP_ACPI_NVS || lifetime.efi.writable != 3)
+        lifetime.arenas_reserved != 3 || lifetime.irta_type != LIMINE_MEMMAP_ACPI_NVS ||
+        !air_efi_peer_clone_find(prepared, hhdm_request.response->offset, memmap_request.response, &lifetime, &clone))
         report("srvr-iommu-kernel unsupported\n");
     else {
+        volatile uint64_t *last = (void *)(uintptr_t)(clone.root + hhdm_request.response->offset +
+                                                       AIR_EFI_PEER_CLONE_PAGES * 4096 - sizeof(uint64_t));
+        const uint64_t saved = *last;
+        *last ^= 1;
+        const bool refused = !air_efi_peer_clone_find(prepared, hhdm_request.response->offset,
+                                                      memmap_request.response, &lifetime, &clone);
+        *last = saved;
+        if (!refused) {
+            report("srvr-iommu-kernel unsupported\n");
+            for (;;) __asm__ volatile("cli; hlt");
+        }
+        report("srvr-iommu-kernel unpublished clone digest verified\n");
         report("srvr-iommu-kernel table lifetime reservation verified\n");
         report("srvr-iommu-kernel prepared root=");
         hex(prepared->root);

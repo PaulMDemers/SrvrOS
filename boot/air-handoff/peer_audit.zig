@@ -45,6 +45,12 @@ pub const Result = struct {
 };
 
 pub const SlotContext = [8][2]u64;
+pub const CloneCheck = struct {
+    pages: u32,
+    digest: u64,
+    scratch: Region,
+    interrupt: Region,
+};
 
 comptime {
     if (@sizeOf(Summary) != 64) @compileError("Unexpected EFI peer audit layout");
@@ -69,7 +75,7 @@ pub fn scanRanges(reader: anytype, root: u64, agaw: u5, copies: *[max_pages]Page
 /// The caller supplies disjoint, private scratch storage and owns both CPU mappings.
 /// The observation only covers write paths translated by the sampled root.
 pub fn cloneTree(reader: anytype, root: u64, agaw: u5, copies: *[max_pages]Page,
-    physical: u64, target: []Page) !usize
+    physical: u64, target: []Page, check: ?CloneCheck) !usize
 {
     if (target.len == 0 or target.len > max_pages or physical == 0 or physical % page_bytes != 0 or
         physical > physical_limit - target.len * page_bytes) return error.BadArena;
@@ -77,12 +83,19 @@ pub fn cloneTree(reader: anytype, root: u64, agaw: u5, copies: *[max_pages]Page,
     var walker: Walker(@TypeOf(reader)) = .{
         .reader = reader, .agaw = agaw, .copies = copies, .summary = .{ .root = root }, .regions = .{ arena, null, null },
     };
+    if (check) |expected| {
+        walker.regions[1] = expected.scratch;
+        walker.regions[2] = expected.interrupt;
+    }
     walker.capture();
     const count = walker.summary.pages;
     if (walker.summary.state != .complete or walker.summary.passthrough != 0 or walker.summary.device_tlb != 0)
         return error.UnverifiedTree;
     if (count > target.len) return error.BadArena;
     if (walker.writable != 0) return error.WritableArena;
+    if (check) |expected| {
+        if (count != expected.pages or walker.summary.digest != expected.digest) return error.ChangedTree;
+    }
     for (walker.sources[0..count]) |address| {
         if (address >= arena.begin and address < arena.end) return error.BadArena;
     }
@@ -438,7 +451,14 @@ test "clone only table links and refuse a DMA-writable copy" {
     old.tables[4][0] = base | 3;
 
     // The parent only permits reads to the arena through this leaf.
-    const count = try cloneTree(&old, region_begin, 1 << 1, &scratch, base, &target);
+    const summary = scan(&old, region_begin, 1 << 1, &scratch).summary;
+    const check: CloneCheck = .{
+        .pages = summary.pages,
+        .digest = summary.digest,
+        .scratch = .{ .begin = 0x62000000, .end = 0x62001000 },
+        .interrupt = .{ .begin = 0x63000000, .end = 0x63001000 },
+    };
+    const count = try cloneTree(&old, region_begin, 1 << 1, &scratch, base, &target, check);
     try std.testing.expectEqual(@as(usize, 5), count);
     try std.testing.expectEqual((base + page_bytes) | 1, target[0][0]);
     try std.testing.expectEqual(target[0][0], target[0][2]);
@@ -458,12 +478,19 @@ test "clone only table links and refuse a DMA-writable copy" {
     try std.testing.expectEqual(State.complete, observation.audit.summary.state);
     try std.testing.expectEqual(@as(u8, 3), observation.writable);
     try std.testing.expectEqual(@as(u32, 0), observation.audit.summary.targets);
-    try std.testing.expectError(error.WritableArena, cloneTree(&old, region_begin, 1 << 1, &scratch, base, &target));
+    try std.testing.expectError(error.WritableArena, cloneTree(&old, region_begin, 1 << 1, &scratch, base, &target, check));
     old.tables[3][0] &= ~@as(u64, 2);
     old.tables[3][1] = base | 0x83;
-    try std.testing.expectError(error.WritableArena, cloneTree(&old, region_begin, 1 << 1, &scratch, base, &target));
+    try std.testing.expectError(error.WritableArena, cloneTree(&old, region_begin, 1 << 1, &scratch, base, &target, check));
+    const saved = target;
+    old.tables[3][1] = check.interrupt.begin | 0x83;
+    try std.testing.expectError(error.WritableArena, cloneTree(&old, region_begin, 1 << 1, &scratch, base, &target, check));
+    old.tables[3][1] = check.scratch.begin | 0x83;
+    try std.testing.expectError(error.WritableArena, cloneTree(&old, region_begin, 1 << 1, &scratch, base, &target, check));
     old.tables[3][1] = 0;
-    try std.testing.expectError(error.BadArena, cloneTree(&old, region_begin, 1 << 1, &scratch, region_begin, &target));
+    try std.testing.expectError(error.ChangedTree, cloneTree(&old, region_begin, 1 << 1, &scratch, base, &target, check));
+    try std.testing.expectEqual(saved, target);
+    try std.testing.expectError(error.BadArena, cloneTree(&old, region_begin, 1 << 1, &scratch, region_begin, &target, null));
     old.tables[1][0] = 9;
-    try std.testing.expectError(error.UnverifiedTree, cloneTree(&old, region_begin, 1 << 1, &scratch, base, &target));
+    try std.testing.expectError(error.UnverifiedTree, cloneTree(&old, region_begin, 1 << 1, &scratch, base, &target, null));
 }

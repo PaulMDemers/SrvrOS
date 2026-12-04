@@ -196,6 +196,13 @@ class PeerBootTest(unittest.TestCase):
         samples = trace.decode(seed[trace.GRUB], probe, release, peer=True)['peer_lifetime']
         self.assertEqual(samples['initial'], samples['closing'])
         self.assertEqual((samples['initial']['writable'], samples['initial']['pages']), (3, 7))
+        clone = trace.PEER_CLONE.pack(b'AIRCLN01', 0x30000000, 0x4567, 0x1234, 7, 0)
+        with self.assertRaisesRegex(ValueError, 'Invalid EFI unpublished clone receipt'):
+            trace.decode(seed[trace.GRUB], probe + clone, release, peer=True)
+        struct.pack_into('<I', probe, trace.PEER_LIFETIME_OFFSET + 60, 0)
+        struct.pack_into('<I', probe, trace.PEER_LIFETIME_OFFSET + trace.PEER_LIFETIME.size + 60, 0)
+        self.assertEqual(trace.decode(seed[trace.GRUB], probe + clone, release, peer=True)['peer_clone'],
+                         dict(root=0x30000000, digest=0x4567, source_digest=0x1234, pages=7))
         struct.pack_into('<Q', probe, trace.PEER_LIFETIME_OFFSET + 16, 0x30001000)
         with self.assertRaisesRegex(ValueError, 'Invalid EFI table lifetime ranges'):
             trace.decode(seed[trace.GRUB], probe, release, peer=True)

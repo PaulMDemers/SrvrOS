@@ -68,6 +68,7 @@ static struct {
     struct peer_pch_sample pch[2];
     struct air_efi_peer_graphics efi_graphics, kernel_graphics;
     struct air_efi_peer_lifetime_report lifetime;
+    struct air_efi_peer_clone clone;
     uint64_t start, restore_begin, finish, table, before, after, alias;
     uint64_t scanout_limit, scanout_hash;
     uint64_t identity_arena, identity_private, identity_digest;
@@ -87,7 +88,7 @@ static struct {
     unsigned identity_step, identity_used, switch_step, inventory_checks;
     unsigned fresh_matches;
     unsigned graphics_samples;
-    bool efi_prepared, efi_lifetime;
+    bool efi_prepared, efi_lifetime, efi_clone;
     bool table_released, identity_released, tiled_verified;
     bool acquired, mapped, active, retained, released, preflight, identity_live, inventory_stable, display_bars;
     bool full_scanout, graphics_drain, cold_observation, close_io, fresh_range, fresh_returned, upper_drain;
@@ -611,6 +612,9 @@ static void peer_match_efi_preparation(struct edp_adapter *a)
         peer_remap_baseline_unchanged() && peer_display_held();
     if (!peer_trial.efi_prepared) return;
     peer_trial.efi_lifetime = air_efi_peer_lifetime_find(record, memmap_request.response, &peer_trial.lifetime);
+    if (peer_trial.efi_lifetime)
+        peer_trial.efi_clone = air_efi_peer_clone_find(record, direct->offset, memmap_request.response,
+                                                      &peer_trial.lifetime, &peer_trial.clone);
     peer_trial.efi_graphics_backing = record->original_backing;
     const struct air_efi_peer_graphics *sample = air_efi_peer_graphics_find(record);
     if (sample) {
@@ -1075,6 +1079,11 @@ int intel_peer_dma_probe_boot(enum intel_peer_dma_boot_mode mode)
             life->efi.arena[0], life->efi.arena[1], (uint64_t)life->efi.writable, (uint64_t)life->arenas_reserved,
             (uint64_t)life->efi.audit_pages, life->efi.audit_digest, life->efi.irta_begin, life->efi.irta_end,
             life->efi.irta_attributes, (uint64_t)life->efi.irta_type, life->irta_type);
+    }
+    if (preflight && peer_trial.efi_clone) {
+        const struct air_efi_peer_clone *clone = &peer_trial.clone;
+        console_printf("intel-peer-efi-clone: v=1 root=%x digest=%x source_digest=%x pages=%u authority=0\n",
+            clone->root, clone->digest, clone->source_digest, (uint64_t)clone->pages);
     }
     if (preflight) {
         const struct air_efi_peer_graphics *efi = &peer_trial.efi_graphics, *kernel = &peer_trial.kernel_graphics;

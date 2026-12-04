@@ -10,6 +10,8 @@
 #define AIR_EFI_PEER_GRAPHICS_TAG "AIRGFX01"
 #define AIR_EFI_PEER_LIFETIME_TAG "AIRLIF01"
 #define AIR_EFI_PEER_LIFETIME_OFFSET 256u
+#define AIR_EFI_PEER_CLONE_TAG "AIRCLN01"
+#define AIR_EFI_PEER_CLONE_OFFSET 384u
 #define AIR_EFI_PEER_CLONE_PAGES 128u
 #define AIR_EFI_PEER_TABLE_PAGES 16u
 #define AIR_EFI_PEER_TABLE_LIMIT 0x10000000u
@@ -79,6 +81,21 @@ struct air_efi_peer_lifetime_report {
 
 bool air_efi_peer_lifetime_find(const struct air_efi_peer_prepared *, const struct limine_memmap_response *,
                                 struct air_efi_peer_lifetime_report *);
+
+/* An unpublished copy. The loader never uses this receipt to program VT-d. */
+struct air_efi_peer_clone {
+    uint8_t tag[8];
+    uint64_t root, digest, source_digest;
+    uint32_t pages, padding;
+};
+
+_Static_assert(sizeof(struct air_efi_peer_clone) == 40, "Air EFI peer clone layout");
+_Static_assert(AIR_EFI_PEER_LIFETIME_OFFSET + sizeof(struct air_efi_peer_lifetime) <= AIR_EFI_PEER_CLONE_OFFSET &&
+               AIR_EFI_PEER_CLONE_OFFSET + sizeof(struct air_efi_peer_clone) <= 4096, "Air EFI receipt offsets");
+
+bool air_efi_peer_clone_find(const struct air_efi_peer_prepared *, uint64_t direct_map,
+                            const struct limine_memmap_response *, const struct air_efi_peer_lifetime_report *,
+                            struct air_efi_peer_clone *);
 
 /* Limine base revision 6. Returns the prepared record in reserved NVS
  * after validating the configuration entry and complete table arena.

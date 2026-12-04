@@ -26,6 +26,7 @@ const config_guid: efi.Guid align(8) = .{
 const Receipt = c.struct_air_efi_peer_prepared;
 pub const GraphicsSample = c.struct_air_efi_peer_graphics;
 pub const Lifetime = c.struct_air_efi_peer_lifetime;
+pub const Clone = c.struct_air_efi_peer_clone;
 pub const Arenas = [2]?[]align(page_bytes) efi.Page;
 const PeerState = c.struct_air_efi_peer_incumbent;
 const BridgeRead = *const fn (*RootBridge, u32, u64, usize, *u32) callconv(efi.cc) efi.Status;
@@ -102,6 +103,11 @@ pub const Prepared = struct {
         const target: *Lifetime = @ptrCast(@alignCast(&self.pages[arena_pages][c.AIR_EFI_PEER_LIFETIME_OFFSET]));
         target.* = sample;
         target.tag = c.AIR_EFI_PEER_LIFETIME_TAG[0..8].*;
+    }
+
+    pub fn recordClone(self: Prepared, sample: Clone) void {
+        const target: *Clone = @ptrCast(@alignCast(&self.pages[arena_pages][c.AIR_EFI_PEER_CLONE_OFFSET]));
+        target.* = sample;
     }
 
     pub fn publish(self: Prepared, bs: *Services) !void {
@@ -315,6 +321,13 @@ pub const RouteSample = extern struct {
     graphics_slot: audit.SlotContext = @splat(@splat(0)),
 };
 
+pub fn sameDisabledGraphicsRoute(before: ?RouteSample, after: ?RouteSample) bool {
+    const first = before orelse return false;
+    const last = after orelse return false;
+    return first.state == .disabled and first.graphics_root == 0 and
+        first.pci_ok == 0xff and first.peer_context_valid == 1 and std.meta.eql(first, last);
+}
+
 comptime {
     if (@sizeOf(RouteSample) != 352) @compileError("Unexpected EFI peer routing layout");
 }
@@ -430,10 +443,14 @@ const FirmwarePages = struct {
     incumbent: PeerState,
 
     fn descriptor(self: FirmwarePages, address: u64) DescriptorReceipt {
+        return self.descriptorSpan(address, page_bytes);
+    }
+
+    fn descriptorSpan(self: FirmwarePages, address: u64, bytes: usize) DescriptorReceipt {
         const ambiguous: DescriptorReceipt = .{ .kind = descriptor_ambiguous };
         var found: DescriptorReceipt = .{ .kind = descriptor_missing };
-        if (address % page_bytes != 0 or address > std.math.maxInt(u64) - page_bytes) return ambiguous;
-        const page_end = address + page_bytes;
+        if (address % page_bytes != 0 or address > std.math.maxInt(u64) - bytes) return ambiguous;
+        const page_end = address + bytes;
         var regions = self.map.iterator();
         while (regions.next()) |region| {
             const start = region.physical_start;
@@ -596,6 +613,83 @@ fn tableDigest(bytes: usize, words: [*]const volatile u64) u64 {
     return digest;
 }
 
+fn flushedDigest(base: u64, bytes: usize) !u64 {
+    const words: [*]const volatile u64 = @ptrFromInt(base);
+    const digest = tableDigest(bytes, words);
+    asm volatile ("mfence" ::: .{ .memory = true });
+    var offset: usize = 0;
+    while (offset < bytes) : (offset += 64) {
+        asm volatile ("clflush (%[line])"
+            :
+            : [line] "r" (base + offset),
+            : .{ .memory = true });
+    }
+    asm volatile ("mfence" ::: .{ .memory = true });
+    if (digest == 0 or tableDigest(bytes, words) != digest) return error.ChangedPeerRoot;
+    return digest;
+}
+
+pub fn sealClone(target: []align(page_bytes) efi.Page, count: usize, source_digest: u64) !Clone {
+    if (target.len != audit.max_pages or count == 0 or count > target.len or source_digest == 0)
+        return error.BadClone;
+    for (target[count..]) |*page| @memset(page, 0);
+    const base = @intFromPtr(target.ptr);
+    return .{
+        .tag = c.AIR_EFI_PEER_CLONE_TAG[0..8].*,
+        .root = base, .digest = try flushedDigest(base, target.len * page_bytes),
+        .source_digest = source_digest, .pages = @intCast(count), .padding = 0,
+    };
+}
+
+/// Clone the same admitted snapshot into the reserved low arena. The caller
+/// has run prepare(), which checks CPU cache-flush support.
+pub fn prepareClone(bs: *Services, incumbent: PeerState, arenas: Arenas, sample: Lifetime) !Clone {
+    const target = arenas[0] orelse return error.NoCloneArena;
+    const scratch = arenas[1] orelse return error.NoCloneScratch;
+    const base = @intFromPtr(target.ptr);
+    const scratch_base = @intFromPtr(scratch.ptr);
+    const bytes = audit.max_pages * page_bytes;
+    const irta_page = incumbent.irta & ~@as(u64, page_bytes - 1);
+    if (incumbent.status != c.AIR_EFI_PEER_FIRMWARE_GSTS or sample.writable != 0 or
+        sample.arena[0] != base or sample.arena[1] != scratch_base or
+        sample.audit_digest == 0 or sample.audit_pages == 0 or sample.audit_pages > audit.max_pages or
+        target.len != audit.max_pages or scratch.len != audit.max_pages or
+        base > 0x40000000 - bytes or scratch_base > 0x80000000 - bytes or
+        (base < scratch_base + bytes and scratch_base < base + bytes))
+        return error.UnverifiedCloneStorage;
+
+    const info = try bs.getMemoryMapInfo();
+    if (info.len > 4096 or info.descriptor_size < @sizeOf(Descriptor) or info.descriptor_size > 256 or
+        info.descriptor_size % @alignOf(Descriptor) != 0) return error.BadMemoryMap;
+    const memory = try bs.allocatePool(.loader_data, (info.len + 8) * info.descriptor_size);
+    defer bs.freePool(memory.ptr) catch {};
+    const map = try bs.getMemoryMap(memory);
+    if (map.info.descriptor_size != info.descriptor_size) return error.BadMemoryMap;
+    const pages: FirmwarePages = .{ .map = map, .incumbent = incumbent };
+    for (sample.arena) |address| {
+        const descriptor = pages.descriptorSpan(address, bytes);
+        const attributes: efi.tables.MemoryDescriptorAttribute = @bitCast(descriptor.attributes);
+        if (descriptor.kind != @intFromEnum(efi.tables.MemoryType.acpi_memory_nvs) or
+            attributes.rp or attributes.wp or attributes.ro) return error.UnverifiedCloneStorage;
+    }
+    const irta = pages.descriptor(irta_page);
+    if (irta.kind != @intFromEnum(efi.tables.MemoryType.reserved_memory_type) or
+        irta.kind != sample.irta_type or irta.begin != sample.irta_begin or irta.end != sample.irta_end or
+        irta.attributes != sample.irta_attributes) return error.ChangedCloneIrta;
+
+    // FirmwarePages excludes both NVS arenas from the incumbent source windows.
+    defer for (scratch) |*page| @memset(page, 0);
+    const agaw: u5 = @truncate(@as(u64, air_peer_cap) >> 8);
+    const output: [*]audit.Page = @ptrCast(target.ptr);
+    const count = try audit.cloneTree(pages, incumbent.root, agaw, @ptrCast(scratch.ptr), base, output[0..target.len], .{
+        .pages = sample.audit_pages,
+        .digest = sample.audit_digest,
+        .scratch = .{ .begin = scratch_base, .end = scratch_base + bytes },
+        .interrupt = .{ .begin = irta_page, .end = irta_page + page_bytes },
+    });
+    return sealClone(target, count, sample.audit_digest);
+}
+
 pub fn prepare(bs: *Services, original_backing: u64, incumbent: PeerState) !Prepared {
     if (original_backing != 0x8c001000) return error.ForeignScanout;
     if (!c.air_efi_peer_incumbent_valid(&incumbent)) return error.ForeignPeerState;
@@ -628,19 +722,7 @@ pub fn prepare(bs: *Services, original_backing: u64, incumbent: PeerState) !Prep
     const reserved = root + arena_pages * page_bytes;
     const used = c.intel_peer_dma_build_air_boot_identity(&layout, reserved, reserved + page_bytes);
     if (used == 0 or used > arena_pages) return error.BadPeerRoot;
-    const words: [*]const volatile u64 = @ptrCast(pages.ptr);
-    const bytes = arena_pages * page_bytes;
-    const digest = tableDigest(bytes, words);
-    asm volatile ("mfence" ::: .{ .memory = true });
-    var offset: usize = 0;
-    while (offset < bytes) : (offset += 64) {
-        asm volatile ("clflush (%[line])"
-            :
-            : [line] "r" (root + offset),
-            : .{ .memory = true });
-    }
-    asm volatile ("mfence" ::: .{ .memory = true });
-    if (digest == 0 or tableDigest(bytes, words) != digest) return error.ChangedPeerRoot;
+    const digest = try flushedDigest(root, arena_pages * page_bytes);
     const receipt: *Receipt = @ptrCast(&pages[arena_pages]);
     receipt.* = .{ .tag = c.AIR_EFI_PEER_PREPARED_TAG[0..8].*, .root = root, .digest = digest, .original_backing = original_backing, .used = @intCast(used), .reserved = arena_pages + 1, .previous = incumbent };
     return .{ .pages = pages };

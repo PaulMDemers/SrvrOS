@@ -663,6 +663,8 @@ class Runner:
                 state['air_peer_route_version'] = 1
             if payload.get('air_peer_lifetime_version') == 1:
                 state['air_peer_lifetime_version'] = 1
+            if payload.get('air_peer_clone_version') == 1:
+                state['air_peer_clone_version'] = 1
             if payload.get('air_peer_graphics_transition_version') == 1:
                 state['air_peer_graphics_transition_version'] = 1
         state.update(release=release, stage=str(stage), manifest_digest=sha(stage / 'manifest.json'), recipe=recipe,
@@ -934,6 +936,11 @@ class Runner:
                     imported = native['peer_boot'].get('efi_lifetime', {})
                     diagnostic_complete = bool(initial and initial == samples.get('closing') and
                                                all(imported.get(key) == value for key, value in initial.items()))
+                if diagnostic_complete and state.get('air_peer_clone_version') == 1:
+                    clone = trace.get('peer_clone', {})
+                    imported = native['peer_boot'].get('efi_clone', {})
+                    diagnostic_complete = bool(clone and imported.get('v') == 1 and imported.get('authority') == 0 and
+                                               all(imported.get(key) == value for key, value in clone.items()))
                 if state.get('air_peer_graphics_transition_version') == 1:
                     graphics = native.get('peer_boot', {}).get('efi_graphics', {})
                     diagnostic_complete = (diagnostic_complete and graphics.get('samples') == 3 and

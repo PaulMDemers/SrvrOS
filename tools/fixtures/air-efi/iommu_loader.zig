@@ -91,7 +91,7 @@ fn chainload() !efi.Status {
     const reader: PreparedPages = .{ .base = original };
     const clone: [*]peer.audit.Page = @ptrCast(alternate.ptr);
     const used = try peer.audit.cloneTree(reader, original, 1 << 2, @ptrCast(scratch.ptr), clone_base,
-        clone[0..alternate.len]);
+        clone[0..alternate.len], null);
     try bs.freePages(scratch);
     const arenas = peer.reserveArenas(bs);
     _ = try bs.allocatePages(.{ .address = @ptrFromInt(0x8afa7000) }, .acpi_memory_nvs, 1);
@@ -101,9 +101,12 @@ fn chainload() !efi.Status {
     lifetime.irta_end = 0x8afa8000;
     lifetime.irta_type = @intFromEnum(efi.tables.MemoryType.acpi_memory_nvs);
     lifetime.audit_digest = 1;
-    lifetime.audit_pages = @intCast(used);
-    lifetime.writable = 3;
+    // Test the production NVS receipt with an independent, unpublished empty root.
+    const receipt_arena = arenas[0].?;
+    @memset(&receipt_arena[0], 0);
+    lifetime.audit_pages = 1;
     prepared.recordLifetime(lifetime);
+    prepared.recordClone(try peer.sealClone(receipt_arena, 1, lifetime.audit_digest));
     debug(try std.fmt.bufPrint(&line, "srvr-iommu-efi clone={x} pages={d}\n", .{ clone_base, used }));
     debug(try std.fmt.bufPrint(&line, "srvr-iommu-efi root={x}\n", .{@intFromPtr(prepared.pages.ptr)}));
     const gate: *const volatile u8 = &prepared.pages[peer.arena_pages][peer.scratch_offset + 8];

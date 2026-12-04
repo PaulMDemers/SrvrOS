@@ -103,6 +103,35 @@ bool air_efi_peer_lifetime_find(const struct air_efi_peer_prepared *record,
     return true;
 }
 
+/* The boot path may call this before SSE is enabled. */
+__attribute__((target("no-sse,no-sse2")))
+bool air_efi_peer_clone_find(const struct air_efi_peer_prepared *record, uint64_t direct,
+                            const struct limine_memmap_response *map,
+                            const struct air_efi_peer_lifetime_report *life,
+                            struct air_efi_peer_clone *out)
+{
+    if (!record || !direct || !map || !life || !out || life->arenas_reserved != 3 ||
+        life->efi.writable ||
+        !((life->efi.irta_type == 0 && life->irta_type == LIMINE_MEMMAP_RESERVED) ||
+          (life->efi.irta_type == 10 && life->irta_type == LIMINE_MEMMAP_ACPI_NVS)))
+        return false;
+    const volatile uint8_t *source = (const volatile uint8_t *)record + AIR_EFI_PEER_CLONE_OFFSET;
+    uint8_t *destination = (void *)out;
+    for (unsigned i = 0; i < sizeof(*out); ++i) destination[i] = source[i];
+    for (unsigned i = 0; i < sizeof(out->tag); ++i)
+        if (out->tag[i] != AIR_EFI_PEER_CLONE_TAG[i]) return false;
+    if (out->root != life->efi.arena[0] || out->source_digest != life->efi.audit_digest ||
+        out->pages != life->efi.audit_pages || !out->digest || out->padding) return false;
+
+    const uint64_t bytes = AIR_EFI_PEER_CLONE_PAGES * PAGE_BYTES;
+    const volatile uint64_t *words = mapped(map, direct, out->root, bytes, LIMINE_MEMMAP_ACPI_NVS);
+    if (!words) return false;
+    uint64_t digest = 14695981039346656037ull;
+    for (unsigned i = 0; i < bytes / sizeof(*words); ++i)
+        digest = (digest ^ words[i]) * 1099511628211ull;
+    return digest == out->digest;
+}
+
 static const struct air_efi_peer_prepared *checked(const uint64_t *words, uint64_t root)
 {
     const struct air_efi_peer_prepared *record = (const void *)(words + TABLE_BYTES / sizeof(*words));

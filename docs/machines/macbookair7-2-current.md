@@ -548,6 +548,13 @@ are candidates for a native clone. Live requester exclusion, prior
 peer-write retirement and fresh engine/L3 completion still require
 separate evidence under one continuous hold before any GGTT write.
 
+The native equivalent-clone checkpoint starts at `be7b4114e`, with main
+`0c666bc0d` reviewed. Scope is the Air EFI table walker, the Limine
+receipt and the Q35 loader fixture. Prepare an equivalent unpublished
+clone in the verified low arena using the high arena for scratch and
+check its byte digest after the handoff. Keep Pipe A pinned. Activation
+and any GGTT writes require a separate live ownership checkpoint.
+
 The EFI peer-root preparation checkpoint starts at `670bfa996` on main
 `9e5071e63`. Air6,1 PR 567 and Pro11,2 PR 590 remain separate. Scope is
 the Air EFI preflight, the shared VT-d table encoder and its Q35 loader

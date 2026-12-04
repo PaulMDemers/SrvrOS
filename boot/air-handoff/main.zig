@@ -612,13 +612,14 @@ fn openTrace(bs: *Services) !*File {
     return file;
 }
 const Phase = enum(u8) { entered = 1, capture, locate, allocate, install };
-const PeerPhase = enum { entered, display, topology, incumbent, tables, recheck, publish };
+const PeerPhase = enum { entered, display, topology, incumbent, tables, recheck, clone, publish };
 const peer_root = @import("peer_root.zig");
 const PeerSamples = struct {
     initial: peer_root.RegisterSample = .{},
     closing: peer_root.RegisterSample = .{},
     initial_audit: ?peer_root.AuditSample = null,
     closing_audit: ?peer_root.AuditSample = null,
+    clone: ?peer_root.Clone = null,
 };
 
 fn markPeerBlock(file: ?*File, offset: u64, block: []const u8) void {
@@ -792,24 +793,40 @@ fn preparePeerRoot(bs: *Services, phase: *PeerPhase, samples: *PeerSamples) !voi
     const root = try peer_root.prepare(bs, before.scanout.first_pte & ~@as(u64, 4095), previous);
     errdefer bs.freePages(root.pages) catch {};
     phase.* = .recheck;
+    try peer_root.verifyTopology(bs);
+    const closing = peer_root.auditIncumbent(bs, previous, arenas);
+    samples.closing_audit = closing;
+    if (!std.meta.eql(previous, try peer_root.inspectPeer(bs, &samples.closing)))
+        return error.ChangedPeerOwner;
+    const initial = samples.initial_audit.?;
+    var cloned: ?peer_root.Clone = null;
+    if (initial.lifetime) |first| {
+        if (closing.lifetime) |last| {
+            if (std.meta.eql(first, last)) {
+                root.recordLifetime(last);
+                if (last.writable == 0 and last.arena[0] != 0 and last.arena[1] != 0 and
+                    peer_root.sameDisabledGraphicsRoute(initial.routes, closing.routes))
+                {
+                    phase.* = .clone;
+                    cloned = try peer_root.prepareClone(bs, previous, arenas, last);
+                    root.recordClone(cloned.?);
+                }
+            }
+        }
+    }
+    phase.* = .recheck;
     var after = std.mem.zeroes(Record);
     if (!std.meta.eql(branch, try peerCapture(bs, &after)) or !std.meta.eql(before.scanout, after.scanout) or
         !std.meta.eql(before.layout, after.layout) or !std.mem.eql(u64, &before.entries, &after.entries) or
         before.plane != after.plane or before.surface != after.surface or before.framebuffer != after.framebuffer or
         before.framebuffer_bytes != after.framebuffer_bytes)
         return error.ChangedDisplay;
-    try peer_root.verifyTopology(bs);
-    samples.closing_audit = peer_root.auditIncumbent(bs, previous, arenas);
+    if (peer_root.sampleGraphics(bs) catch null) |sample| root.recordGraphics(sample);
     if (!std.meta.eql(previous, try peer_root.inspectPeer(bs, &samples.closing)))
         return error.ChangedPeerOwner;
-    if (peer_root.sampleGraphics(bs) catch null) |sample| root.recordGraphics(sample);
-    if (samples.initial_audit.?.lifetime) |initial| {
-        if (samples.closing_audit.?.lifetime) |closing| {
-            if (std.meta.eql(initial, closing)) root.recordLifetime(closing);
-        }
-    }
     phase.* = .publish;
     try root.publish(bs);
+    samples.clone = cloned;
 }
 
 pub fn runPeerPreflight() Status {
@@ -852,6 +869,9 @@ pub fn runPeerPreflight() Status {
         if (!std.mem.allEqual(u8, std.mem.asBytes(&lifetime_blocks), 0))
             markPeerBlock(trace, 512 + @sizeOf(@TypeOf(writers)) + @sizeOf(@TypeOf(route_blocks)),
                 std.mem.asBytes(&lifetime_blocks));
+        if (samples.clone) |*clone|
+            markPeerBlock(trace, 512 + @sizeOf(@TypeOf(writers)) + @sizeOf(@TypeOf(route_blocks)) +
+                @sizeOf(@TypeOf(lifetime_blocks)), std.mem.asBytes(clone));
     }
     if (failure) |err| {
         markPeer(trace, phase, @errorName(err));

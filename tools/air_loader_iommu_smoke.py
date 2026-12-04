@@ -176,6 +176,7 @@ def boot(directory, args, mode):
                                             'srvr-iommu-kernel unsupported\n' in s, process, 35)
                     assert f'srvr-iommu-kernel prepared root={root:016x} digest={digest:016x}\n' in guest, guest
                     assert 'srvr-iommu-kernel table lifetime reservation verified\n' in guest, guest
+                    assert 'srvr-iommu-kernel unpublished clone digest verified\n' in guest, guest
                     assert f'srvr-iommu-kernel keep={int(keep)}' in guest, guest
                     assert bool(qtest.command('readl', VTD + 0x1c) & ENABLE) == keep
                     if keep:

@@ -18,6 +18,8 @@ PEER_ROUTES = struct.Struct('<4s3I2Q4I2Q8I32Q')
 PEER_ROUTE_OFFSET = 512 + 2 * PEER_WRITERS.size
 PEER_LIFETIME = struct.Struct('<8s6Q3I4x')
 PEER_LIFETIME_OFFSET = PEER_ROUTE_OFFSET + 2 * PEER_ROUTES.size
+PEER_CLONE = struct.Struct('<8s3Q2I')
+PEER_CLONE_OFFSET = PEER_LIFETIME_OFFSET + 2 * PEER_LIFETIME.size
 AIR_DMAR_HASH = 0x722775ad66626863
 
 
@@ -32,7 +34,8 @@ def seed(release):
 
 def decode(env, probe, release, nonce=None, *, peer=False):
     if peer:
-        if len(probe) not in (512, PEER_ROUTE_OFFSET, PEER_LIFETIME_OFFSET, PEER_LIFETIME_OFFSET + 2 * PEER_LIFETIME.size):
+        if len(probe) not in (512, PEER_ROUTE_OFFSET, PEER_LIFETIME_OFFSET, PEER_CLONE_OFFSET,
+                              PEER_CLONE_OFFSET + PEER_CLONE.size):
             raise ValueError('Invalid EFI peer writer trace size')
         result = _decode_progress(env, probe[:512], release, nonce, peer=True)
         audits = result.get('peer_audit', {})
@@ -67,6 +70,19 @@ def decode(env, probe, release, nonce=None, *, peer=False):
             if not lifetime:
                 raise ValueError('Missing EFI table lifetime receipt')
             result['peer_lifetime'] = lifetime
+        if len(probe) > PEER_CLONE_OFFSET:
+            magic, root, digest, source_digest, pages, padding = PEER_CLONE.unpack_from(probe, PEER_CLONE_OFFSET)
+            initial = lifetime.get('initial', {})
+            route = routes.get('initial', {})
+            if (magic != b'AIRCLN01' or padding or not digest or not root
+                    or initial != lifetime.get('closing') or initial.get('writable') != 0
+                    or initial.get('efi_type') != 0 or not initial.get('high')
+                    or route != routes.get('closing') or route.get('state') != 'disabled'
+                    or route.get('graphics_root') != 0 or route.get('peer_context') is None
+                    or None in route['pci_ids']
+                    or (root, source_digest, pages) != (initial['low'], initial['digest'], initial['pages'])):
+                raise ValueError('Invalid EFI unpublished clone receipt')
+            result['peer_clone'] = dict(root=root, digest=digest, source_digest=source_digest, pages=pages)
         return result
     result = _decode_progress(env, probe[:512], release, nonce)
     if len(probe) > 512:
@@ -208,7 +224,7 @@ def _decode_progress(env, probe, release, nonce, *, peer=False):
             raise ValueError('Invalid EFI peer entry')
         progress = {'entered': True} if any(entry) else {}
         if any(terminal):
-            row = re.fullmatch(rb'(display|topology|incumbent|tables|recheck|publish) ([A-Za-z][A-Za-z0-9]*)\n\x00*', terminal)
+            row = re.fullmatch(rb'(display|topology|incumbent|tables|recheck|clone|publish) ([A-Za-z][A-Za-z0-9]*)\n\x00*', terminal)
             if not progress or not row or (row[2] == b'ok' and row[1] != b'publish'):
                 raise ValueError('Invalid EFI peer outcome')
             progress.update(stage=row[1].decode(), outcome=row[2].decode())
