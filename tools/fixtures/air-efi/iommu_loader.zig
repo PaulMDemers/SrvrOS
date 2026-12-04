@@ -3,6 +3,17 @@
 const std = @import("std");
 const efi = std.os.uefi;
 const peer = @import("peer_root");
+const clone_base = 0x8e000000;
+
+const PreparedPages = struct {
+    base: u64,
+
+    pub fn page(self: PreparedPages, address: u64) ?*const volatile peer.audit.Page {
+        if (address < self.base or address - self.base >= peer.arena_pages * 4096 or address % 4096 != 0)
+            return null;
+        return @ptrFromInt(address);
+    }
+};
 
 fn debug(bytes: []const u8) void {
     for (bytes) |value| asm volatile ("outb %[value], %[port]"
@@ -71,6 +82,18 @@ fn chainload() !efi.Status {
     });
     prepared.recordGraphics(.{ .tag = undefined, .command = 7, .request = 0x10000, .ack = 0, .mmio = 1 });
     try prepared.publish(bs);
+    // The alternate arena is RAM in Q35 and is already excluded by the emulated remapper's table.
+    // This address is part of reserved graphics backing on the physical Air.
+    const alternate = try bs.allocatePages(.{ .address = @ptrFromInt(clone_base) }, .acpi_memory_nvs, peer.arena_pages);
+    const scratch = try bs.allocatePages(.any, .loader_data, peer.audit.max_pages);
+    errdefer bs.freePages(scratch) catch {};
+    const original = @intFromPtr(prepared.pages.ptr);
+    const reader: PreparedPages = .{ .base = original };
+    const clone: [*]peer.audit.Page = @ptrCast(alternate.ptr);
+    const used = try peer.audit.cloneTree(reader, original, 1 << 2, @ptrCast(scratch.ptr), clone_base,
+        clone[0..alternate.len]);
+    try bs.freePages(scratch);
+    debug(try std.fmt.bufPrint(&line, "srvr-iommu-efi clone={x} pages={d}\n", .{ clone_base, used }));
     debug(try std.fmt.bufPrint(&line, "srvr-iommu-efi root={x}\n", .{@intFromPtr(prepared.pages.ptr)}));
     const gate: *const volatile u8 = &prepared.pages[peer.arena_pages][peer.scratch_offset + 8];
     while (gate.* == 0) asm volatile ("pause");

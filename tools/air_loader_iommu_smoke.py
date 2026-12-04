@@ -26,6 +26,7 @@ ARENA_PAGES = 16
 SCRATCH_OFFSET = 128
 GRAPHICS_BACKING = (0x8c001000, 0x8d081000, 0x8d64c000)
 AFTER_GRAPHICS = 0x90000000
+CLONE_ROOT = 0x8e000000
 
 
 def fixture_disk(directory, binaries, loader, preflight, mode):
@@ -56,6 +57,22 @@ def enable_root(qtest, root):
     assert qtest.command('readl', VTD + 0x1c) & ENABLE
 
 
+def replace_equivalent_root(qtest, root):
+    active = ENABLE | SET_ROOT
+    ecap = qtest.command('readq', VTD + 0x10)
+    iotlb_high = VTD + ((ecap >> 8) & 0x3ff) * 16 + 12
+    assert qtest.command('readl', VTD + 0x1c) == active
+    qtest.command('writeq', VTD + 0x20, root)
+    qtest.command('writel', VTD + 0x18, active)
+    assert qtest.command('readl', VTD + 0x1c) == active
+    qtest.command('writel', VTD + 0x2c, 0xa0000000)
+    assert qtest.command('readl', VTD + 0x2c) & 0x98000000 == 0x08000000
+    qtest.command('writel', iotlb_high, 0x90030000)
+    assert qtest.command('readl', iotlb_high) & 0x86000000 == 0x02000000
+    assert qtest.command('readq', VTD + 0x20) == root
+    assert qtest.command('readl', VTD + 0x1c) == active
+
+
 def verify_root(qtest, root):
     receipt = root + ARENA_PAGES * PAGE
     assert qtest.command('readq', receipt) == int.from_bytes(b'AIRPRP02', 'little')
@@ -67,12 +84,17 @@ def verify_root(qtest, root):
     assert qtest.command('readl', receipt + 44) == 0xc3000000
     assert qtest.command('readq', receipt + 48) == 0x8afa8000
     assert qtest.command('readq', receipt + 56) == 0x8afa7007
+    digest = table_digest(qtest, root, ARENA_PAGES)
+    assert qtest.command('readq', receipt + 16) == digest
+    return digest
+
+
+def table_digest(qtest, root, pages):
     digest = 14695981039346656037
-    for offset in range(0, ARENA_PAGES * PAGE, PAGE):
+    for offset in range(0, pages * PAGE, PAGE):
         data = qtest.command('read', root + offset, PAGE).to_bytes(PAGE, 'big')
         for (word,) in struct.iter_unpack('<Q', data):
             digest = ((digest ^ word) * 1099511628211) & ((1 << 64) - 1)
-    assert qtest.command('readq', receipt + 16) == digest
     return digest
 
 
@@ -97,6 +119,7 @@ def boot(directory, args, mode):
     directory.mkdir()
     keep = mode != 'default'
     owner = mode == 'owner'
+    replace = mode == 'clone'
     disk = fixture_disk(directory, args.binaries, args.loader, args.preflight, 'keep' if keep else 'default')
     debug, trace, channel = (directory / name for name in ('debug', 'trace', 'qtest.sock'))
     events = directory / 'events'
@@ -118,6 +141,8 @@ def boot(directory, args, mode):
                 output = wait_for_output(debug, lambda s: 'srvr-iommu-efi root=' in s and s.endswith('\n'), process, 35)
                 assert 'srvr-iommu-efi segment zero root bridge verified\n' in output
                 assert 'srvr-iommu-efi native refused foreign hardware\n' in output
+                clone = re.search(r'^srvr-iommu-efi clone=8e000000 pages=(\d+)$', output, re.MULTILINE)
+                assert clone and 0 < int(clone[1]) <= ARENA_PAGES, output
                 match = re.search(r'^srvr-iommu-efi root=([0-9a-f]+)$', output, re.MULTILINE)
                 assert match, output
                 root = int(match[1], 16)
@@ -137,6 +162,15 @@ def boot(directory, args, mode):
                         for target in (data, *GRAPHICS_BACKING):
                             check_dma(qtest, edu, target, True)
                     check_dma(qtest, edu, AFTER_GRAPHICS, False)
+                    if replace:
+                        clone_pages = int(clone[1])
+                        clone_digest = table_digest(qtest, CLONE_ROOT, clone_pages)
+                        replace_equivalent_root(qtest, CLONE_ROOT)
+                        for target in (data, *GRAPHICS_BACKING):
+                            check_dma(qtest, edu, target, True)
+                        check_dma(qtest, edu, AFTER_GRAPHICS, False)
+                        qtest.dma(edu, CLONE_ROOT, write=True)
+                        assert table_digest(qtest, CLONE_ROOT, clone_pages) == clone_digest
                     qtest.command('writeb', data + 8, 1)
                     guest = wait_for_output(debug, lambda s: f'srvr-iommu-kernel keep={int(keep)}\n' in s or
                                             'srvr-iommu-kernel unsupported\n' in s, process, 35)
@@ -144,7 +178,9 @@ def boot(directory, args, mode):
                     assert f'srvr-iommu-kernel keep={int(keep)}' in guest, guest
                     assert bool(qtest.command('readl', VTD + 0x1c) & ENABLE) == keep
                     if keep:
-                        assert qtest.command('readq', VTD + 0x20) == root
+                        assert qtest.command('readq', VTD + 0x20) == (CLONE_ROOT if replace else root)
+                    if replace:
+                        assert table_digest(qtest, CLONE_ROOT, clone_pages) == clone_digest
                     assert verify_root(qtest, root) == digest
                     if owner:
                         controller.step(f'boot-adopt {ORIGINAL_ROOT:x} {root + PAGE:x} {irta:x}', 0, success=False)
@@ -153,6 +189,14 @@ def boot(directory, args, mode):
                     for target in (data, *GRAPHICS_BACKING):
                         check_dma(qtest, edu, target, keep)
                     check_dma(qtest, edu, AFTER_GRAPHICS, False)
+                    if replace:
+                        qtest.dma(edu, CLONE_ROOT, write=True)
+                        assert table_digest(qtest, CLONE_ROOT, clone_pages) == clone_digest
+                        replace_equivalent_root(qtest, root)
+                        for target in (data, *GRAPHICS_BACKING):
+                            check_dma(qtest, edu, target, True)
+                        check_dma(qtest, edu, AFTER_GRAPHICS, False)
+                        assert verify_root(qtest, root) == digest
                     if owner:
                         controller.step('restore', 7)
                         assert qtest.command('readl', VTD + 0x1c) == DISABLED
@@ -175,6 +219,12 @@ def boot(directory, args, mode):
         print('owner: adopted the retained root without stores and restored the exact predecessor')
         return
     assert values[:2] == [SET_ROOT, ENABLE], events
+    if replace:
+        assert values == [SET_ROOT, ENABLE, SET_ROOT | ENABLE, SET_ROOT | ENABLE], events
+        assert events.count(f'vtd_reg_dmar_root addr {CLONE_ROOT:#x} ') == 1, events
+        assert events.count(f'vtd_reg_dmar_root addr {root:#x} ') == 2, events
+        print('clone: active replacement and restoration kept the same DMA policy across Limine')
+        return
     if keep:
         assert values == [SET_ROOT, ENABLE] and events.count('vtd_reg_dmar_root') == 1, events
     else:
@@ -196,7 +246,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='air-iommu-') as temporary:
         directory = args.output_dir or Path(temporary)
         directory.mkdir(parents=True, exist_ok=True)
-        for mode in ('default', 'keep', 'owner'):
+        for mode in ('default', 'keep', 'owner', 'clone'):
             boot(directory / mode, args, mode)
     print('air-loader-iommu-smoke: PASS (Q35 transport; zero native GPU authority)')
 

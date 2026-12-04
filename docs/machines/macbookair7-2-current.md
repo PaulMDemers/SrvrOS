@@ -486,6 +486,37 @@ and the consumed one-shot returned automatically to Ubuntu at 1%.
 Live requester exclusion, prior peer-write retirement and fresh
 engine/L3 completion still require evidence under one continuous hold.
 
+The peer-table lifetime checkpoint starts at `384450fca`, with main
+`0c666bc0d` reviewed. Scope is the Air EFI table walker and the disposable
+Q35 loader fixture. Verify that the incumbent legacy translation tree
+can be copied into protected pages with identical leaf mappings, domains
+and permissions. Keep the same audit bounds and refuse a destination
+arena with a writable DMA alias. This qualifies one prerequisite for
+preserving active translation across the loader. Native ownership still
+requires the interrupt table lifetime and a safe firmware handoff.
+
+The copier rewrites parent links into reserved memory and preserves
+leaves, domains, permissions and shared subtrees. It refuses an unstable
+walk, passthrough or device-TLB contexts, source overlap and writable
+DMA aliases to the clone arena. All five Zig cases and 21 collector
+tests passed. After exercising the endpoint's DMA on the original root,
+Q35 switched to the equivalent root with translation enabled, invalidated
+the context cache and IOTLB, booted Limine, and restored the exact
+original root. The endpoint kept its permitted DMA and could not change
+the clone or the protected framebuffer addresses. The existing three
+loader controls passed alongside the new case. Intel requires identical
+remapping results during an active root replacement. [Intel VT-d
+specification, §6.6](https://kib.kiev.ua/x86docs/Intel/VT-d/D51397-011.pdf#page=123)
+
+Ubuntu's map on this Air marks `[0x8afa7000, 0x8afdf000)` reserved,
+including the prior EFI interrupt table and root. The observed
+second-level root at `0x7877e000` falls in System RAM. The runtime
+handoff must independently verify the interrupt-page reservation and
+identify a native clone arena excluded from incumbent writes. The Q35
+arena is emulator-only. The native drain still needs sustained firmware
+and display-proxy exclusion and independent peer-write and engine/L3
+completion. The Air is on Ubuntu at 1% with its one-shot clear.
+
 The EFI peer-root preparation checkpoint starts at `670bfa996` on main
 `9e5071e63`. Air6,1 PR 567 and Pro11,2 PR 590 remain separate. Scope is
 the Air EFI preflight, the shared VT-d table encoder and its Q35 loader
