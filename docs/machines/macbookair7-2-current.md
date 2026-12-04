@@ -430,6 +430,29 @@ read-only parent edges, the fixed EFI read windows and 128-page cap.
 Main `0c666bc0d` adds account profile exports. Air6,1 PR 567 and
 Pro11,2 PR 590 have separate device scopes.
 
+Source `1c0d719b4` / release `b8e0e9488518b6cc` passed exact-stage
+save/return and refusal checks, the host and Q35 drain fixtures,
+and the Q35 test that retains peer DMA denial across Limine.
+The native version 3 EFI snapshots agreed on 87 distinct pages out of
+128, 48 translated contexts, zero passthrough and device-TLB contexts,
+and digest `0x56b93e940f3a044a`. The eight writable requester IDs in the
+audited root were `0x0010` through `0x0017`, the function numbers for
+PCI `00:02.0` through `00:02.7`. Each had target mask `4` for reserved
+graphics backing. Neither graphics BAR appeared as a writable target.
+Ubuntu's PCI inventories matched before and after the boot and enumerated
+only IGD at `00:02.0` within that device slot. The other seven IDs need
+native routing evidence to determine whether they can issue traffic.
+
+The EFI nonce, GRUB return, helper publication and kernel receipt
+matched. Pipe A stayed pinned to `0x8c001000`, and the graphics samples,
+incumbent root `0x8afa8000` and IRTA `0x8afa7007` matched. The trial
+recorded zero PCI, VT-d and GGTT stores. All three USB hashes matched
+for `session-000661c3aa2c1776-00`. Offline exFAT and clean unmount passed,
+the one-shot was consumed, and Ubuntu returned automatically at 1%.
+The result is an EFI translation census. Native requester exclusion,
+prior peer-write retirement and fresh engine/L3 completion under one
+hold still gate GGTT writes.
+
 The EFI peer-root preparation checkpoint starts at `670bfa996` on main
 `9e5071e63`. Air6,1 PR 567 and Pro11,2 PR 590 remain separate. Scope is
 the Air EFI preflight, the shared VT-d table encoder and its Q35 loader
