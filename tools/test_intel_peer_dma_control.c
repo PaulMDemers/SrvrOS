@@ -8,6 +8,9 @@ static const uint64_t original_root = 0x8afa8000;
 static const uint64_t new_root = 0x231004000ull;
 enum { BASE_STATUS = 0x41000000 };
 static const uint32_t te = 0x80000000;
+static const uint32_t firmware_status = 0xc3000000;
+static const uint32_t relocate_command = 0xc2000000;
+static const uint64_t firmware_irta = 0x8afa7007;
 
 struct write {
     uint32_t offset, value;
@@ -46,7 +49,7 @@ static bool read(void *context, uint32_t offset, uint32_t *out)
 static bool write(void *context, uint32_t offset, uint32_t value)
 {
     struct hardware *hw = context;
-    assert(hw->allow && (hw->stopped || hw->owner->identity) &&
+    assert(hw->allow && (hw->stopped || hw->owner->identity || hw->owner->equivalent) &&
            hw->writes < sizeof hw->trace / sizeof hw->trace[0]);
     hw->trace[hw->writes++] = (struct write){offset, value};
     const bool stuck = hw->writes == hw->stuck_write;
@@ -56,7 +59,10 @@ static bool write(void *context, uint32_t offset, uint32_t value)
         hw->words[offset / 4] = value;
         break;
     case 0x18:
-        if (!stuck) hw->words[0x1c / 4] = BASE_STATUS | (value & te);
+        if (hw->owner->equivalent) {
+            assert(value == relocate_command);
+            hw->words[0x1c / 4] = stuck ? firmware_status & ~0x40000000u : firmware_status;
+        } else if (!stuck) hw->words[0x1c / 4] = BASE_STATUS | (value & te);
         else if (value == 0x40000000) hw->words[0x1c / 4] &= ~0x40000000u;
         break;
     case 0x2c:
@@ -182,6 +188,66 @@ static void test_live_pointer_changes(void)
     }
 }
 
+static void setup_relocation(struct hardware *hw, struct intel_peer_dma_control *owner)
+{
+    reset(hw, owner);
+    hw->stopped = false;
+    hw->words[0x1c / 4] = firmware_status;
+    hw->words[0xb8 / 4] = firmware_irta;
+}
+
+static void test_relocation(void)
+{
+    struct intel_peer_dma_control owner;
+    struct hardware hw;
+    const struct intel_peer_dma_control_io io = {&hw, check, read, write, now};
+    const struct write expected[] = {
+        {0x20, (uint32_t)new_root}, {0x24, new_root >> 32}, {0x18, relocate_command},
+        {0x2c, 0xa0000000}, {0x10c, 0x90030000},
+        {0x20, original_root}, {0x24, 0}, {0x18, relocate_command},
+        {0x2c, 0xa0000000}, {0x10c, 0x90030000},
+    };
+    setup_relocation(&hw, &owner);
+    assert(!intel_peer_dma_relocate(&owner, io, original_root, original_root | 7, new_root, 16000));
+    assert(!intel_peer_dma_relocate(&owner, io, original_root, firmware_irta & ~UINT64_C(7), new_root, 16000));
+    assert(intel_peer_dma_relocate(&owner, io, original_root, firmware_irta, new_root, 16000));
+    assert(owner.equivalent && !owner.identity && !owner.quiescent && owner.writes == 5);
+    assert(intel_peer_dma_active(&owner, 16000));
+    assert(intel_peer_dma_restore(&owner, 16000) && owner.state == INTEL_PEER_DMA_RESTORED);
+    assert(hw.writes == sizeof expected / sizeof expected[0]);
+    for (unsigned i = 0; i < hw.writes; ++i) {
+        assert(hw.trace[i].offset == expected[i].offset && hw.trace[i].value == expected[i].value);
+    }
+    assert(hw.words[0x1c / 4] == firmware_status && hw.words[0xb8 / 4] == firmware_irta);
+
+    for (unsigned i = 1; i <= 10; ++i) {
+        setup_relocation(&hw, &owner);
+        hw.fail_write = i;
+        bool active = intel_peer_dma_relocate(&owner, io, original_root, firmware_irta, new_root, 16000);
+        assert(active == (i > 5));
+        if (active) assert(!intel_peer_dma_restore(&owner, 16000));
+        assert(owner.state == INTEL_PEER_DMA_RETAINED && hw.writes == i);
+        assert(!intel_peer_dma_restore(&owner, 16000) && hw.writes == i);
+    }
+    for (unsigned i = 3; i <= 5; ++i) {
+        setup_relocation(&hw, &owner);
+        hw.stuck_write = i;
+        assert(!intel_peer_dma_relocate(&owner, io, original_root, firmware_irta, new_root, 16000));
+        assert(owner.state == INTEL_PEER_DMA_RETAINED && hw.writes == i);
+    }
+
+    setup_relocation(&hw, &owner);
+    hw.words[0x1c / 4] &= ~0x02000000u;
+    assert(!intel_peer_dma_relocate(&owner, io, original_root, firmware_irta, new_root, 16000));
+    assert(owner.state == INTEL_PEER_DMA_REFUSED && !hw.writes);
+    setup_relocation(&hw, &owner);
+    assert(intel_peer_dma_relocate(&owner, io, original_root, firmware_irta, new_root, 16000));
+    hw.change_after_read = 0x10c;
+    hw.changed_register = 0xb8;
+    assert(!intel_peer_dma_restore(&owner, 16000));
+    assert(owner.state == INTEL_PEER_DMA_RETAINED && hw.writes == 5);
+}
+
 static bool qemu_guard(void *context, const struct intel_peer_dma_control *owner, bool quiescent)
 {
     (void)context;
@@ -222,11 +288,14 @@ static int qemu_control(void)
             success = intel_peer_dma_enable(&owner, io, 0x1800000, 0x1000000, 16000);
         else if (strcmp(action, "identity") == 0)
             success = intel_peer_dma_enable_identity(&owner, io, 0x1800000, 0x1000000, 16000);
-        else if (strcmp(action, "early-identity") == 0 || strcmp(action, "boot-adopt") == 0) {
+        else if (strcmp(action, "early-identity") == 0 || strcmp(action, "boot-adopt") == 0 ||
+                 strcmp(action, "relocate") == 0) {
             uint64_t original, root, irta;
             if (scanf("%" SCNx64 " %" SCNx64 " %" SCNx64, &original, &root, &irta) != 3) return 1;
             if (strcmp(action, "early-identity") == 0)
                 success = intel_peer_dma_enable_identity(&owner, io, original, root, 16000);
+            else if (strcmp(action, "relocate") == 0)
+                success = intel_peer_dma_relocate(&owner, io, original, irta, root, 16000);
             else {
                 owner = (struct intel_peer_dma_control){0};
                 success = intel_peer_dma_adopt_identity(&owner, io, original, irta, root, 16000);
@@ -343,5 +412,6 @@ int main(int argc, char **argv)
     assert(!intel_peer_dma_active(&owner, 16000) && owner.state == INTEL_PEER_DMA_RETAINED && hw.writes == 6);
     test_boot_handoff();
     test_live_pointer_changes();
+    test_relocation();
     puts("intel-peer-dma-control: PASS exact policy, ordered activation/restore, transport and stale-state refusals");
 }

@@ -16,7 +16,9 @@
 #define AIR_ECAP 0x00f010daull
 #define TE (1u << 31)
 #define SRTP (1u << 30)
+#define IRE (1u << 25)
 #define AIR_DISABLED_STATUS 0x41000000u
+#define AIR_FIRMWARE_STATUS 0xc3000000u
 #define PENDING (1u << 31)
 #define CCMD_INVALIDATE 0xa0000000u
 #define CCMD_GLOBAL 0x08000000u
@@ -102,7 +104,7 @@ static bool idle(struct intel_peer_dma_control *owner)
 static bool pointers_are(struct intel_peer_dma_control *owner, uint64_t root)
 {
     return pair_is(owner, RTADDR, root) &&
-        (!owner->boot_handoff || pair_is(owner, IRTA, owner->original_irta));
+        (!(owner->boot_handoff || owner->equivalent) || pair_is(owner, IRTA, owner->original_irta));
 }
 
 static bool root_policy(struct intel_peer_dma_control *owner, uint64_t root, uint32_t status)
@@ -114,20 +116,25 @@ static bool root_policy(struct intel_peer_dma_control *owner, uint64_t root, uin
         word_is(owner, GSTS, status);
 }
 
-static bool install_root(struct intel_peer_dma_control *owner, uint64_t root)
+static bool install_root(struct intel_peer_dma_control *owner, uint64_t root, uint32_t status)
 {
+    /* Only persistent enable bits are copied from GSTS into GCMD. RTPS
+     * and IRTPS are acknowledgements, not persistent command bits. */
+    const uint32_t command = SRTP | (status & (TE | IRE));
     owner->stage = INTEL_PEER_DMA_ROOT;
-    if (!word_is(owner, GSTS, AIR_DISABLED_STATUS) || !write_word(owner, RTADDR, (uint32_t)root) ||
+    if (!word_is(owner, GSTS, status) || !write_word(owner, RTADDR, (uint32_t)root) ||
         !write_word(owner, RTADDR + 4, root >> 32) || !pair_is(owner, RTADDR, root) ||
-        !write_word(owner, GCMD, SRTP) || !wait_status(owner, AIR_DISABLED_STATUS, SRTP)) return false;
+        (owner->equivalent && !pair_is(owner, IRTA, owner->original_irta)) ||
+        !write_word(owner, GCMD, command) || !wait_status(owner, status, SRTP) ||
+        (owner->equivalent && !pointers_are(owner, root))) return false;
 
     /* The ordered GSTS read follows SRTP, which clears the old RTPS latch on
      * acceptance. CAP/ECAP on this unit require both global invalidations. */
     owner->stage = INTEL_PEER_DMA_CONTEXT;
     if (!invalidate(owner, CCMD_HIGH, CCMD_INVALIDATE, CCMD_GRANULARITY,
-                    CCMD_GLOBAL, AIR_DISABLED_STATUS)) return false;
+                    CCMD_GLOBAL, status) || (owner->equivalent && !pointers_are(owner, root))) return false;
     owner->stage = INTEL_PEER_DMA_IOTLB;
-    return drain(owner, AIR_DISABLED_STATUS);
+    return drain(owner, status);
 }
 
 static bool root_address(uint64_t root)
@@ -156,7 +163,7 @@ static bool enable(struct intel_peer_dma_control *owner, struct intel_peer_dma_c
         .stage = INTEL_PEER_DMA_ADMIT, .quiescent = !identity, .identity = identity};
     if (word_is(owner, VER, 0x10) && pair_is(owner, CAP, AIR_CAP) && pair_is(owner, ECAP, AIR_ECAP) &&
         root_policy(owner, original_root, AIR_DISABLED_STATUS) && word_is(owner, FSTS, 0) &&
-        install_root(owner, new_root)) {
+        install_root(owner, new_root, AIR_DISABLED_STATUS)) {
         owner->stage = INTEL_PEER_DMA_ENABLE;
         /* The fresh disabled-to-enabled TES acknowledgement includes the
          * specified drain of earlier AT=00 requests already in this unit. */
@@ -202,15 +209,40 @@ bool intel_peer_dma_adopt_identity(struct intel_peer_dma_control *owner, struct 
     return false;
 }
 
+bool intel_peer_dma_relocate(struct intel_peer_dma_control *owner, struct intel_peer_dma_control_io io,
+                             uint64_t original_root, uint64_t original_irta, uint64_t clone_root,
+                             uint64_t deadline)
+{
+    const uint64_t irta_page = original_irta & ~UINT64_C(4095);
+    if (!owner || owner->state != INTEL_PEER_DMA_EMPTY || owner->self || !io.guard || !io.read ||
+        !io.write || !io.now || !root_address(original_root) || !root_address(clone_root) ||
+        !root_address(irta_page) || (original_irta & 4095) != 7 || original_root == clone_root ||
+        irta_page == original_root || irta_page == clone_root || !deadline) return false;
+
+    *owner = (struct intel_peer_dma_control){.self = owner, .io = io, .original_root = original_root,
+        .root = clone_root, .original_irta = original_irta, .deadline = deadline,
+        .state = INTEL_PEER_DMA_TRANSITION, .stage = INTEL_PEER_DMA_ADMIT, .equivalent = true};
+    if (word_is(owner, VER, 0x10) && pair_is(owner, CAP, AIR_CAP) && pair_is(owner, ECAP, AIR_ECAP) &&
+        root_policy(owner, original_root, AIR_FIRMWARE_STATUS) && word_is(owner, FSTS, 0) &&
+        install_root(owner, clone_root, AIR_FIRMWARE_STATUS)) {
+        owner->stage = INTEL_PEER_DMA_VERIFY;
+        if (root_policy(owner, clone_root, AIR_FIRMWARE_STATUS) && word_is(owner, FSTS, 0) &&
+            finish(owner, INTEL_PEER_DMA_ACTIVE)) return true;
+    }
+    owner->state = owner->writes ? INTEL_PEER_DMA_RETAINED : INTEL_PEER_DMA_REFUSED;
+    return false;
+}
+
 static bool active_transition(struct intel_peer_dma_control *owner, uint64_t deadline, bool quiescent)
 {
     if (!owner || owner->self != owner || owner->state != INTEL_PEER_DMA_ACTIVE || !deadline) return false;
     owner->state = INTEL_PEER_DMA_TRANSITION;
     owner->stage = INTEL_PEER_DMA_VERIFY;
-    owner->quiescent = quiescent && !owner->identity;
+    owner->quiescent = quiescent && !owner->identity && !owner->equivalent;
     owner->deadline = deadline;
     owner->first = 0;
-    if (root_policy(owner, owner->root, AIR_DISABLED_STATUS | TE)) return true;
+    const uint32_t status = owner->equivalent ? AIR_FIRMWARE_STATUS : AIR_DISABLED_STATUS | TE;
+    if (root_policy(owner, owner->root, status)) return true;
     owner->state = INTEL_PEER_DMA_RETAINED;
     return false;
 }
@@ -226,12 +258,21 @@ bool intel_peer_dma_active(struct intel_peer_dma_control *owner, uint64_t deadli
 bool intel_peer_dma_restore(struct intel_peer_dma_control *owner, uint64_t deadline)
 {
     if (!active_transition(owner, deadline, true)) return false;
+    if (owner->equivalent) {
+        if (install_root(owner, owner->original_root, AIR_FIRMWARE_STATUS)) {
+            owner->stage = INTEL_PEER_DMA_VERIFY;
+            if (root_policy(owner, owner->original_root, AIR_FIRMWARE_STATUS) &&
+                finish(owner, INTEL_PEER_DMA_RESTORED)) return true;
+        }
+        owner->state = INTEL_PEER_DMA_RETAINED;
+        return false;
+    }
     owner->stage = INTEL_PEER_DMA_DRAIN;
     if (drain(owner, AIR_DISABLED_STATUS | TE)) {
         owner->stage = INTEL_PEER_DMA_DISABLE;
         if (root_policy(owner, owner->root, AIR_DISABLED_STATUS | TE) &&
             write_word(owner, GCMD, 0) && wait_status(owner, AIR_DISABLED_STATUS, TE) &&
-            install_root(owner, owner->original_root)) {
+            install_root(owner, owner->original_root, AIR_DISABLED_STATUS)) {
             owner->stage = INTEL_PEER_DMA_VERIFY;
             if (root_policy(owner, owner->original_root, AIR_DISABLED_STATUS) &&
                 finish(owner, INTEL_PEER_DMA_RESTORED)) return true;

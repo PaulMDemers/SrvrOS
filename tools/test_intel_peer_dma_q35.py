@@ -111,16 +111,18 @@ class Controller:
         # Substitute the Air capability identity in the test transport.
         # Q35 itself executes and acknowledges all commands and DMA traffic.
         identity = {0x8: 0x20660462, 0xc: 0x00d2008c, 0x10: 0x00f010da, 0x14: 0}
+        reads = {}
         for line in self.process.stdout:
             operation, *values = line.split()
             if operation == "done":
                 result, stage, observed = map(int, values)
-                assert bool(result) == success and observed == writes, (action, result, stage, observed)
+                assert bool(result) == success and observed == writes, (action, result, stage, observed, reads)
                 return
             offset = int(values[0], 16)
             relative = self.iotlb_high if offset == 0x10c else offset
             if operation == "read":
                 value = identity[offset] if offset in identity else self.qtest.command("readl", VTD + relative)
+                reads[hex(offset)] = hex(value)
                 self.respond(hex(value))
             elif operation == "write":
                 assert offset in (0x18, 0x20, 0x24, 0x2c, 0x10c)

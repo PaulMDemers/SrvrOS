@@ -30,7 +30,9 @@ struct intel_peer_dma_control_io {
     /* The original owner must validate its registration, DMAR and exclusive
      * VTDPC0BAR alias, pinned original scanout, and lifetime of the published
      * DMA tables. With quiescent set it must also hold all covered requesters
-     * stopped. Otherwise only those backed by the admitted tables may run. */
+     * stopped. Otherwise only those backed by the admitted tables may run.
+     * For relocation the same guard must cover the exact equivalent pair,
+     * both reservations, and the incumbent interrupt table throughout. */
     bool (*guard)(void *, const struct intel_peer_dma_control *, bool quiescent);
     bool (*read)(void *, uint32_t offset, uint32_t *value);
     bool (*write)(void *, uint32_t offset, uint32_t value);
@@ -45,7 +47,7 @@ struct intel_peer_dma_control {
     unsigned writes;
     enum intel_peer_dma_state state;
     enum intel_peer_dma_stage stage;
-    bool quiescent, identity, boot_handoff;
+    bool quiescent, identity, boot_handoff, equivalent;
 };
 
 /* Exact Air include-all DRHD. The caller independently owns and has made
@@ -71,12 +73,22 @@ bool intel_peer_dma_adopt_identity(struct intel_peer_dma_control *, struct intel
                                    uint64_t original_root, uint64_t original_irta, uint64_t live_root,
                                    uint64_t deadline);
 
+/* Replace an enabled Air firmware root with a verified equivalent copy.
+ * Keep both translation and interrupt remapping enabled. The caller
+ * verifies equivalent mappings and table visibility under the guard.
+ * This transition does not close requesters or retire peer-destination
+ * writes. Retain both sets of tables on an uncertain transition. */
+bool intel_peer_dma_relocate(struct intel_peer_dma_control *, struct intel_peer_dma_control_io,
+                             uint64_t original_root, uint64_t original_irta, uint64_t clone_root,
+                             uint64_t deadline);
+
 /* Recheck the live translation/root state under the same owner's guard. */
 bool intel_peer_dma_active(struct intel_peer_dma_control *, uint64_t deadline);
 
-/* Drain while translation is active and restore the previous disabled root.
+/* Drain while translation is active and restore the previous root.
  * Confined roots require the requester quiescence lease again. An identity
- * root requires the same live identity-view guard through restoration. */
+ * root requires the same live identity-view guard through restoration.
+ * Equivalent roots restore the predecessor with translation still enabled. */
 bool intel_peer_dma_restore(struct intel_peer_dma_control *, uint64_t deadline);
 
 #endif

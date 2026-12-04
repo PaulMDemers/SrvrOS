@@ -580,6 +580,40 @@ Ubuntu returned automatically at 1%. Live requester exclusion,
 peer-destination retirement and fresh engine/L3 completion under one
 continuous hold remain open.
 
+The live root relocation checkpoint starts at `8c2c6f01f`, with main
+`0c666bc0d` reviewed. Air6,1 PR 567 and Pro11,2 PR 590 have separate
+scopes. Move the previously emulated root replacement into the guarded
+VT-d controller. Exercise equivalent-root activation and restoration
+with translation and interrupt remapping enabled, keeping the same
+interrupt table. Scope is the controller and the host and Q35 loader
+fixtures. In-flight peer-destination writes, firmware and display-proxy
+exclusion, and fresh engine/L3 completion are separate admission checks.
+The combined native test requires all of them under the Pipe A pin.
+
+The guarded controller now relocates an equivalent legacy root with
+both translation and interrupt remapping enabled. It checks the root
+and IRTA through context-cache and IOTLB invalidation, and restores
+the predecessor without toggling either enable bit. An uncertain
+transition retains both table sets under the owner. The Q35 fixture
+ran this controller across Limine, verified the interrupt-table digest
+and demonstrated permitted DMA alongside denied writes to both
+graphics BARs and the reserved backing. All four Q35 loader modes
+passed, along with the DMA suite, controller ASan/UBSan, 530 host
+scanout cases, 17 fenced-drain Q35 cases and 21 peer receipt tests.
+The Air peer diagnostic image built. [Intel VT-d specification, §6.6](https://cdrdv2-public.intel.com/831418/vt-directed-io-spec.pdf#page=138)
+
+The equivalent root preserves the incumbent access policy. The
+combined native test still needs a requester hold that covers both
+graphics destinations and firmware/display-proxy traffic, independent
+destination retirement for earlier peer writes, and fresh five-engine
+and L3 completion under that hold. VT-d draining covers memory requests.
+The Q35 relocation kept both table sets reserved. On the Air, restoring
+the incumbent after Limine also depends on preserving its boot-services
+table pages for the entire hold. The installed and banked current and
+recovery payloads matched, the one-shot was clear, and Ubuntu stayed at
+1%. No new USB session was generated.
+[Intel VT-d specification, §6.5.4](https://cdrdv2-public.intel.com/831418/vt-directed-io-spec.pdf#page=136)
+
 The EFI peer-root preparation checkpoint starts at `670bfa996` on main
 `9e5071e63`. Air6,1 PR 567 and Pro11,2 PR 590 remain separate. Scope is
 the Air EFI preflight, the shared VT-d table encoder and its Q35 loader
