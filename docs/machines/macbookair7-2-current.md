@@ -555,6 +555,31 @@ clone in the verified low arena using the high arena for scratch and
 check its byte digest after the handoff. Keep Pipe A pinned. Activation
 and any GGTT writes require a separate live ownership checkpoint.
 
+Source `99ca87830`, release `f131dc3255a3002e`, passed the Q35
+loader, digest-tamper refusal and exact save-and-return qualification.
+The native run produced a clone but closed as incomplete. The helper
+sampled the incumbent registers twice into the closing record and
+reported 18 register reads for a nine-register vector. The collector
+correctly rejected the malformed count. The EFI sampler now clears
+the output record at entry, including when a subsequent read fails.
+This correction has not run on hardware.
+
+Forensic review preserved the raw EFI files and all three original USB
+logs. After correcting only the count in a temporary memory copy, the
+EFI and kernel agreed on the 87-page clone at `0x3ff7f000`, with
+whole-arena digest `0x4d70ffbaeae4e372` and matched source digest
+`0x9b308c21db8a5f28`. Both arenas remained ACPI NVS and showed no
+writable aliases in the observed firmware tree. EFI and Limine
+classified IRTA page `0x8afa7000` as reserved. The nonce, both audits
+and requester-route observations, original Pipe A at `0x8c001000`,
+incumbent root `0x8afa8000`, and IRTA `0x8afa7007` agreed. The
+clone stayed unpublished and the run recorded zero PCI, VT-d and GGTT
+stores. USB session `session-000661c8035d2ca9-00` passed all three
+hash checks, offline exFAT and unmount. The one-shot was consumed and
+Ubuntu returned automatically at 1%. Live requester exclusion,
+peer-destination retirement and fresh engine/L3 completion under one
+continuous hold remain open.
+
 The EFI peer-root preparation checkpoint starts at `670bfa996` on main
 `9e5071e63`. Air6,1 PR 567 and Pro11,2 PR 590 remain separate. Scope is
 the Air EFI preflight, the shared VT-d table encoder and its Q35 loader

@@ -256,6 +256,7 @@ comptime {
 }
 
 pub fn inspectPeer(bs: *Services, sample: *RegisterSample) !PeerState {
+    sample.* = .{};
     const pci = try rootBridge(bs);
     inline for (.{
         .{ "status", 0x1c }, .{ "version", 0 }, .{ "cap", 8 },
