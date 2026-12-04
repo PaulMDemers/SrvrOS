@@ -14,6 +14,9 @@ PEER_REGISTERS = ('status', 'version', 'cap', 'ecap', 'faults', 'pmen',
                   'root', 'irta', 'closing_status')
 PEER_WRITER_LIMIT = 128
 PEER_WRITERS = struct.Struct(f'<4sIQ{PEER_WRITER_LIMIT}I')
+PEER_ROUTES = struct.Struct('<4s3I2Q4I2Q8I32Q')
+PEER_ROUTE_OFFSET = 512 + 2 * PEER_WRITERS.size
+AIR_DMAR_HASH = 0x722775ad66626863
 
 
 def seed(release):
@@ -27,7 +30,7 @@ def seed(release):
 
 def decode(env, probe, release, nonce=None, *, peer=False):
     if peer:
-        if len(probe) not in (512, 512 + 2 * PEER_WRITERS.size):
+        if len(probe) not in (512, PEER_ROUTE_OFFSET, PEER_ROUTE_OFFSET + 2 * PEER_ROUTES.size):
             raise ValueError('Invalid EFI peer writer trace size')
         result = _decode_progress(env, probe[:512], release, nonce, peer=True)
         audits = result.get('peer_audit', {})
@@ -41,6 +44,16 @@ def decode(env, probe, release, nonce=None, *, peer=False):
                 sample['writers'] = _decode_peer_writers(block, sample)
             elif any(block):
                 raise ValueError('Unexpected EFI peer writer receipt')
+        if len(probe) > PEER_ROUTE_OFFSET:
+            routes = {}
+            for index, name in enumerate(('initial', 'closing')):
+                offset = PEER_ROUTE_OFFSET + index * PEER_ROUTES.size
+                block = probe[offset:offset + PEER_ROUTES.size]
+                if any(block):
+                    routes[name] = _decode_peer_routes(block, audits.get(name, {}))
+            if not routes:
+                raise ValueError('Missing EFI requester routing receipt')
+            result['peer_routes'] = routes
         return result
     result = _decode_progress(env, probe[:512], release, nonce)
     if len(probe) > 512:
@@ -309,6 +322,34 @@ def _decode_peer_writers(block, sample):
             or (ids[0] if ids else None) != sample['first_writer']):
         raise ValueError('Inconsistent EFI peer writer attribution')
     return rows
+
+
+def _decode_peer_routes(block, audit):
+    (magic, state, pci_ok, pages, dmar, digest, version, before, after,
+     peer_valid, root, context, *words) = PEER_ROUTES.unpack(block)
+    states = {1: 'unavailable', 2: 'disabled', 3: 'format', 4: 'root-refused',
+              5: 'absent-bus', 6: 'context-refused', 7: 'observed', 8: 'changed', 9: 'budget'}
+    required_pages = {1: 0, 2: 0, 4: 0, 5: 1, 6: 1, 7: 2}
+    active = before & 0x80000000
+    ids, peer, graphics = words[:8], words[8:24], words[24:40]
+    if (magic != b'PVR1' or audit.get('version') != 3 or digest != audit.get('digest') or dmar != AIR_DMAR_HASH
+            or state not in states or pci_ok > 0xff or peer_valid > 1 or pages > 2 or audit['pages'] + pages > 128
+            or (state in required_pages and pages != required_pages[state])
+            or any(value for i, value in enumerate(ids) if not pci_ok & (1 << i))
+            or (not peer_valid and any(peer)) or (pages < 2 and any(graphics))
+            or (state not in (1, 8) and before != after)
+            or (state == 2 and (active or context or version != 0x10))
+            or (state in (4, 5, 6, 7, 9) and (not active or version != 0x10 or not root or root & 4095))
+            or (state in (6, 7) and (not context or context & 4095 or context == root))
+            or (state == 9 and audit['pages'] + pages != 128)):
+        raise ValueError('Invalid EFI requester routing receipt')
+    return dict(state=states[state], dmar_hash=dmar, audit_digest=digest, extra_pages=pages,
+                graphics_unit=0xfed90000, graphics_scope=0x0010, peer_unit=0xfed91000, peer_include_all=True,
+                graphics_version=version, graphics_before=before, graphics_after=after, graphics_root=root,
+                graphics_context=context,
+                pci_ids=[value if pci_ok & (1 << i) else None for i, value in enumerate(ids)],
+                peer_context=[peer[i:i+2] for i in range(0, 16, 2)] if peer_valid else None,
+                graphics_slot=[graphics[i:i+2] for i in range(0, 16, 2)] if pages == 2 else None)
 
 
 def _decode_peer_descriptor(block, page):

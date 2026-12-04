@@ -659,6 +659,8 @@ class Runner:
                 state['air_peer_transition_version'] = 1
             if payload.get('air_peer_audit_version') in (1, 2, 3):
                 state['air_peer_audit_version'] = payload['air_peer_audit_version']
+            if payload.get('air_peer_route_version') == 1:
+                state['air_peer_route_version'] = 1
             if payload.get('air_peer_graphics_transition_version') == 1:
                 state['air_peer_graphics_transition_version'] = 1
         state.update(release=release, stage=str(stage), manifest_digest=sha(stage / 'manifest.json'), recipe=recipe,
@@ -917,6 +919,13 @@ class Runner:
                     initial = audits.get('initial', {})
                     diagnostic_complete = (initial.get('state') == 'complete' and initial == audits.get('closing') and
                                            initial.get('version', 1) == state['air_peer_audit_version'])
+                if diagnostic_complete and state.get('air_peer_route_version') == 1:
+                    routes = trace.get('peer_routes', {})
+                    initial = routes.get('initial', {})
+                    diagnostic_complete = (initial == routes.get('closing') and
+                                           initial.get('state') in ('disabled', 'absent-bus', 'observed') and
+                                           initial.get('peer_context') is not None and
+                                           initial['pci_ids'][0] == 0x16268086 and None not in initial['pci_ids'])
                 if state.get('air_peer_graphics_transition_version') == 1:
                     graphics = native.get('peer_boot', {}).get('efi_graphics', {})
                     diagnostic_complete = (diagnostic_complete and graphics.get('samples') == 3 and

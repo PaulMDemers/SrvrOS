@@ -61,16 +61,25 @@ const RootBridge = extern struct {
     }
 
     fn pciWord(self: *RootBridge, address: u64) !u32 {
+        const value = try self.pciWordRaw(address);
+        if (value == 0xffffffff) return error.PeerPciRead;
+        return value;
+    }
+
+    fn pciWordRaw(self: *RootBridge, address: u64) !u32 {
         var value: u32 = undefined;
-        if (self.pci_read(self, 2, address, 1, &value) != .success or value == 0xffffffff)
-            return error.PeerPciRead;
+        if (self.pci_read(self, 2, address, 1, &value) != .success) return error.PeerPciRead;
         return value;
     }
 
     fn pair(self: *RootBridge, offset: u64) !u64 {
-        const high = try self.word(offset + 4);
-        const low = try self.word(offset);
-        if (high != try self.word(offset + 4)) return error.PeerMmioChanged;
+        return self.memPair(c.INTEL_DMA_AIR_PEER_UNIT + offset);
+    }
+
+    fn memPair(self: *RootBridge, address: u64) !u64 {
+        const high = try self.memWord(address + 4);
+        const low = try self.memWord(address);
+        if (high != try self.memWord(address + 4)) return error.PeerMmioChanged;
         return (@as(u64, high) << 32) | low;
     }
 };
@@ -271,7 +280,135 @@ comptime {
 pub const AuditSample = struct {
     result: audit.Result,
     descriptor: ?DescriptorReceipt = null,
+    routes: ?RouteSample = null,
 };
+
+const graphics_unit = 0xfed90000;
+const RouteState = enum(u32) {
+    unavailable = 1, disabled, format, root_refused, absent_bus, context_refused, observed, changed, budget,
+};
+
+pub const RouteSample = extern struct {
+    magic: [4]u8 = "PVR1".*,
+    state: RouteState = .unavailable,
+    pci_ok: u32 = 0,
+    table_pages: u32 = 0,
+    dmar_hash: u64 = c.INTEL_DMA_DMAR_HASH,
+    audit_digest: u64,
+    graphics_version: u32 = 0,
+    graphics_before: u32 = 0,
+    graphics_after: u32 = 0,
+    peer_context_valid: u32 = 0,
+    graphics_root: u64 = 0,
+    graphics_context: u64 = 0,
+    pci_ids: [8]u32 = @splat(0),
+    peer_context: audit.SlotContext = @splat(@splat(0)),
+    graphics_slot: audit.SlotContext = @splat(@splat(0)),
+};
+
+comptime {
+    if (@sizeOf(RouteSample) != 352) @compileError("Unexpected EFI peer routing layout");
+}
+
+fn readGraphicsContext(sample: *RouteSample, pages: anytype, used_pages: u32) RouteState {
+    if (sample.graphics_version != 0x10) return .format;
+    if (sample.graphics_before & (1 << 31) == 0) return .disabled;
+    const root = sample.graphics_root;
+    if (sample.graphics_before & (1 << 30) == 0 or root == 0 or root & 4095 != 0 or root >= 1 << 39)
+        return .format;
+    if (used_pages >= audit.max_pages) return .budget;
+    const table = pages.page(root) orelse return .root_refused;
+    sample.table_pages += 1;
+    const bus_zero = table[0];
+    const high = table[1];
+    if (high != 0 or bus_zero & ~@as(u64, 0x000ffffffffff001) != 0) return .format;
+    if (bus_zero & 1 == 0)
+        return if (bus_zero == table[0] and high == table[1]) .absent_bus else .changed;
+    const context = bus_zero & 0x000ffffffffff000;
+    sample.graphics_context = context;
+    if (context == 0 or context == root or context >= 1 << 39) return .format;
+    if (used_pages + sample.table_pages >= audit.max_pages) return .budget;
+    const entries = pages.page(context) orelse return .context_refused;
+    sample.table_pages += 1;
+    for (&sample.graphics_slot, 0..) |*entry, function| {
+        const offset = 0x20 + function * 2;
+        entry.* = .{ entries[offset], entries[offset + 1] };
+    }
+    for (sample.graphics_slot, 0..) |entry, function| {
+        const offset = 0x20 + function * 2;
+        if (entry[0] != entries[offset] or entry[1] != entries[offset + 1]) return .changed;
+    }
+    return if (bus_zero == table[0] and high == table[1]) .observed else .changed;
+}
+
+fn readRoutes(bs: *Services, pages: FirmwarePages, result: *const audit.Result) RouteSample {
+    var sample: RouteSample = .{ .audit_digest = result.summary.digest };
+    if (result.slot_context) |context| {
+        sample.peer_context_valid = 1;
+        sample.peer_context = context;
+    }
+    const bridge = rootBridge(bs) catch return sample;
+    for (&sample.pci_ids, 0..) |*id, function| {
+        id.* = bridge.pciWordRaw(0x20000 | (@as(u64, function) << 8)) catch continue;
+        sample.pci_ok |= @as(u32, 1) << @intCast(function);
+    }
+    sample.graphics_before = bridge.memWord(graphics_unit + 0x1c) catch return sample;
+    sample.graphics_version = bridge.memWord(graphics_unit) catch return sample;
+    sample.graphics_root = bridge.memPair(graphics_unit + 0x20) catch return sample;
+    sample.state = readGraphicsContext(&sample, pages, result.summary.pages);
+    const end_root = bridge.memPair(graphics_unit + 0x20) catch {
+        sample.state = .changed;
+        return sample;
+    };
+    sample.graphics_after = bridge.memWord(graphics_unit + 0x1c) catch {
+        sample.state = .changed;
+        return sample;
+    };
+    if (sample.graphics_before != sample.graphics_after or sample.graphics_root != end_root)
+        sample.state = .changed;
+    return sample;
+}
+
+test "graphics context stays in the admitted table pages and budget" {
+    const root: u64 = 0x8afa8000;
+    const context: u64 = 0x7877f000;
+    const Fixture = struct {
+        root_page: audit.Page = @splat(0),
+        context_page: audit.Page = @splat(0),
+        reads: usize = 0,
+
+        fn page(self: *@This(), address: u64) ?*const volatile audit.Page {
+            self.reads += 1;
+            return switch (address) {
+                root => &self.root_page,
+                context => &self.context_page,
+                else => null,
+            };
+        }
+    };
+    var fixture: Fixture = .{};
+    fixture.root_page[0] = context | 1;
+    fixture.context_page[0x20] = 0x773a6001;
+    fixture.context_page[0x21] = 1;
+    const sample: RouteSample = .{ .audit_digest = 1, .graphics_version = 0x10, .graphics_root = root };
+    var route = sample;
+    try std.testing.expectEqual(RouteState.disabled, readGraphicsContext(&route, &fixture, 127));
+    try std.testing.expectEqual(@as(usize, 0), fixture.reads);
+    route.graphics_before = 0xc0000000;
+    try std.testing.expectEqual(RouteState.budget, readGraphicsContext(&route, &fixture, 127));
+    try std.testing.expectEqual(@as(usize, 1), fixture.reads);
+    try std.testing.expectEqual(@as(u32, 1), route.table_pages);
+    route.table_pages = 0;
+    try std.testing.expectEqual(RouteState.observed, readGraphicsContext(&route, &fixture, 126));
+    try std.testing.expectEqual(@as(u32, 2), route.table_pages);
+    try std.testing.expectEqual(@as(u64, context), route.graphics_context);
+    try std.testing.expectEqual([2]u64{ 0x773a6001, 1 }, route.graphics_slot[0]);
+    route = sample;
+    route.graphics_before = 0xc0000000;
+    fixture.root_page[0] = 0x12345001;
+    try std.testing.expectEqual(RouteState.context_refused, readGraphicsContext(&route, &fixture, 126));
+    try std.testing.expectEqual(@as(u64, 0x12345000), route.graphics_context);
+}
 
 const boot_table_regions = [_]struct { begin: u64, end: u64 }{
     .{ .begin = 0x78704000, .end = 0x78883000 },
@@ -342,6 +479,7 @@ pub fn auditIncumbent(bs: *Services, previous: PeerState) AuditSample {
     return .{
         .result = result,
         .descriptor = if (summary.state == .outside) pages.descriptor(summary.stopped_page) else null,
+        .routes = readRoutes(bs, pages, &result),
     };
 }
 

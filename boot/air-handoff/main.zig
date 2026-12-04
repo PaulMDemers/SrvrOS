@@ -824,6 +824,15 @@ pub fn runPeerPreflight() Status {
             if (samples.closing_audit) |sample| sample.result.writers else std.mem.zeroes(peer_root.audit.Writers),
         };
         markPeerBlock(trace, 512, std.mem.asBytes(&writers));
+        var routes: [2][@sizeOf(peer_root.RouteSample)]u8 = @splat(@splat(0));
+        if (samples.initial_audit) |sample| {
+            if (sample.routes) |route| routes[0] = std.mem.toBytes(route);
+        }
+        if (samples.closing_audit) |sample| {
+            if (sample.routes) |route| routes[1] = std.mem.toBytes(route);
+        }
+        if (!std.mem.allEqual(u8, std.mem.asBytes(&routes), 0))
+            markPeerBlock(trace, 512 + @sizeOf(@TypeOf(writers)), std.mem.asBytes(&routes));
     }
     if (failure) |err| {
         markPeer(trace, phase, @errorName(err));

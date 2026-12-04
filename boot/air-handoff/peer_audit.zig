@@ -38,7 +38,10 @@ pub const Writers = extern struct {
 pub const Result = struct {
     summary: Summary,
     writers: Writers = .{},
+    slot_context: ?SlotContext = null,
 };
+
+pub const SlotContext = [8][2]u64;
 
 comptime {
     if (@sizeOf(Summary) != 64) @compileError("Unexpected EFI peer audit layout");
@@ -86,12 +89,13 @@ fn Walker(comptime Reader: type) type {
         copies: *[max_pages]Page,
         summary: Summary,
         writers: Writers = .{},
+        slot_context: ?SlotContext = null,
         sources: [max_pages]u64 = undefined,
         slots: [max_pages]Slot = undefined,
 
         fn result(self: *Self) Result {
             self.writers.digest = self.summary.digest;
-            return .{ .summary = self.summary, .writers = self.writers };
+            return .{ .summary = self.summary, .writers = self.writers, .slot_context = self.slot_context };
         }
 
         fn mix(self: *Self, word: u64) void {
@@ -136,6 +140,7 @@ fn Walker(comptime Reader: type) type {
 
         fn readContext(self: *Self, address: u64, bus: u8) Error!void {
             const words = &self.copies[try self.page(address, 6)];
+            if (bus == 0) self.slot_context = @bitCast(words[0x20..0x30].*);
             for (0..256) |devfn| {
                 const low = words[devfn * 2];
                 if (low & 1 == 0) continue;
@@ -297,6 +302,10 @@ test "legacy tables honor the complete write path and identify passthrough" {
     try std.testing.expectEqualSlices(u32, &.{ 0x500a0, 0x500a1, 0x200a2 }, shared.writers.entries[0..3]);
     try std.testing.expectEqual(@as(usize, 2), f.translation_reads);
     try std.testing.expectEqual(shared.summary.digest, shared.writers.digest);
+    f.pages[1][0x20] = f.pages[1][2 * 0xa0];
+    f.pages[1][0x21] = 1;
+    const routed = scan(&f, region_begin, 1 << 1, &copies);
+    try std.testing.expectEqual([2]u64{ f.pages[1][0x20], 1 }, routed.slot_context.?[0]);
 
     for (0..max_writers + 1) |rid| {
         f.pages[1][rid * 2] = f.pages[1][2 * 0xa0];

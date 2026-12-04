@@ -172,6 +172,22 @@ class PeerBootTest(unittest.TestCase):
         probe[last:] = trace.PEER_WRITERS.pack(b'PVW1', 3, 0x1234, entries[0], entries[0], *entries[2:])
         with self.assertRaisesRegex(ValueError, 'Inconsistent EFI peer writer'):
             trace.decode(seed[trace.GRUB], probe, release, peer=True)
+        probe[last:] = extension
+        pci_ids = (0x16268086,) + (0xffffffff,) * 7
+        context = (0x773a6001, 1) * 8
+        route = trace.PEER_ROUTES.pack(b'PVR1', 2, 0xff, 0, trace.AIR_DMAR_HASH, 0x1234,
+                                       0x10, 0, 0, 1, 0, 0, *pci_ids, *context, *([0] * 16))
+        probe.extend(route * 2)
+        parsed = trace.decode(seed[trace.GRUB], probe, release, peer=True)['peer_routes']
+        self.assertEqual(parsed['initial'], parsed['closing'])
+        self.assertEqual(parsed['initial']['pci_ids'], list(pci_ids))
+        self.assertEqual(parsed['initial']['peer_context'], [[0x773a6001, 1]] * 8)
+        self.assertEqual(parsed['initial']['graphics_scope'], 0x10)
+        self.assertEqual(parsed['initial']['state'], 'disabled')
+        self.assertIsNone(parsed['initial']['graphics_slot'])
+        struct.pack_into('<Q', probe, trace.PEER_ROUTE_OFFSET + 24, 0x1235)
+        with self.assertRaisesRegex(ValueError, 'Invalid EFI requester routing'):
+            trace.decode(seed[trace.GRUB], probe, release, peer=True)
 
     def test_upper_drain_joins_three_pte_samples_to_the_census_and_restore(self):
         command, base, scope, drain = graphics_checkpoint('peer-upper-drain')

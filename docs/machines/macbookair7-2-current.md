@@ -453,6 +453,12 @@ The result is an EFI translation census. Native requester exclusion,
 prior peer-write retirement and fresh engine/L3 completion under one
 hold still gate GGTT writes.
 
+The routing checkpoint starts at `db2965b04`, with main `0c666bc0d`
+reviewed. It joins the eight PCI function reads and both VT-d units to
+the same two EFI audit snapshots. Scope is the Air EFI helper and trace
+collector. Keep the original Pipe A pin, fixed read windows and aggregate
+128-page cap. Unresolved requester routing carries no exclusion evidence.
+
 The EFI peer-root preparation checkpoint starts at `670bfa996` on main
 `9e5071e63`. Air6,1 PR 567 and Pro11,2 PR 590 remain separate. Scope is
 the Air EFI preflight, the shared VT-d table encoder and its Q35 loader
