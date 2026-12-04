@@ -459,6 +459,33 @@ the same two EFI audit snapshots. Scope is the Air EFI helper and trace
 collector. Keep the original Pipe A pin, fixed read windows and aggregate
 128-page cap. Unresolved requester routing carries no exclusion evidence.
 
+Source `6713a9175` / release `cbd70a5554d05a00` passed the bounded
+graphics-context fixtures, exact-image Q35 recovery checks and Q35
+loader hold check. Both native EFI routing samples matched. The pinned
+DMAR describes `00:02.0` explicitly on the graphics unit `0xfed90000`
+and the separate include-all unit at `0xfed91000`. EFI successfully read
+all eight PCI IDs, returning `0x16268086` for `00:02.0` and `0xffffffff`
+for `00:02.1`–`00:02.7`. Ubuntu's PCI inventory agreed before and after
+the boot. Graphics VT-d reported version `0x10`, GSTS `0` and root `0`,
+so the helper needed no graphics context table reads.
+
+On the active include-all unit, all eight legacy context pairs were
+`(0x7877e001, 0x202)`. They name the same second-level translation
+root `0x7877e000` and domain `2`. The walk used 87 of 128 permitted
+pages and matched digest `0x0af6a9ba0dd0a44a`, with 48 translated
+contexts, zero passthrough and device-TLB contexts, and all eight IDs
+mapped writable to reserved graphics backing. Only function 0 had a
+PCI identity. Internal requester aliases and live traffic for the
+other IDs remain unresolved and stay in scope for requester exclusion.
+
+The nonce and GRUB/helper/kernel receipts matched. Pipe A stayed on
+`0x8c001000`, with unchanged backing, include-all root and IRTA. The
+run recorded zero PCI, VT-d or GGTT stores. All three hashes matched
+for `session-000661c55a3f5e01-00`, offline exFAT and unmount passed,
+and the consumed one-shot returned automatically to Ubuntu at 1%.
+Live requester exclusion, prior peer-write retirement and fresh
+engine/L3 completion still require evidence under one continuous hold.
+
 The EFI peer-root preparation checkpoint starts at `670bfa996` on main
 `9e5071e63`. Air6,1 PR 567 and Pro11,2 PR 590 remain separate. Scope is
 the Air EFI preflight, the shared VT-d table encoder and its Q35 loader
