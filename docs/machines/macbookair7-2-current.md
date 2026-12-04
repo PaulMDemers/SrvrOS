@@ -526,6 +526,28 @@ verify the page types in Limine's memory map. The profile keeps Pipe A
 pinned and observes the active EFI incumbent without changing its root
 or accessing the contents of the interrupt table.
 
+Source `22646adf7`, release `e05d540e69f30525`, completed on the Air.
+Both EFI samples agreed on all 87 source pages under the 128-page cap,
+48 translated contexts, zero passthrough or device-TLB contexts and
+source digest `0x26bf9113ea4f144a`. The writable mask was zero for the
+lower clone candidate `[0x3ff7f000, 0x3ffff000)`, the upper candidate
+`[0x73c31000, 0x73cb1000)` and the incumbent interrupt-table page at
+`0x8afa7000`. The matching kernel receipt set reservation mask `0x3`:
+Limine classified both complete 128-page arenas as ACPI NVS. EFI marked
+`[0x8afa7000, 0x8afdf000)` reserved (type 0, attributes `0xf`), and Limine
+also marked the interrupt-table page reserved (type 1). The interrupt
+table contents were outside the scope of the read-only check.
+
+The EFI nonce and GRUB/helper/kernel receipts matched. Pipe A stayed on
+`0x8c001000`. The incumbent root `0x8afa8000` and IRTA `0x8afa7007`
+matched across the handoff. The run recorded zero SrvrOS PCI, VT-d or
+GGTT stores. All three USB hashes matched for
+`session-000661c7757d8f75-00`, offline exFAT and unmount passed, and the
+consumed one-shot returned automatically to Ubuntu at 1%. The arenas
+are candidates for a native clone. Live requester exclusion, prior
+peer-write retirement and fresh engine/L3 completion still require
+separate evidence under one continuous hold before any GGTT write.
+
 The EFI peer-root preparation checkpoint starts at `670bfa996` on main
 `9e5071e63`. Air6,1 PR 567 and Pro11,2 PR 590 remain separate. Scope is
 the Air EFI preflight, the shared VT-d table encoder and its Q35 loader
