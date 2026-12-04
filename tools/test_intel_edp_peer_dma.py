@@ -188,6 +188,17 @@ class PeerBootTest(unittest.TestCase):
         struct.pack_into('<Q', probe, trace.PEER_ROUTE_OFFSET + 24, 0x1235)
         with self.assertRaisesRegex(ValueError, 'Invalid EFI requester routing'):
             trace.decode(seed[trace.GRUB], probe, release, peer=True)
+        struct.pack_into('<Q', probe, trace.PEER_ROUTE_OFFSET + 24, 0x1234)
+        probe[256:320] = probe[192:256]
+        lifetime = trace.PEER_LIFETIME.pack(b'AIRLIF01', 0x30000000, 0x70000000, 0x8afa7000,
+                                            0x8afa8000, 0xf, 0x1234, 0, 3, 7)
+        probe.extend(lifetime * 2)
+        samples = trace.decode(seed[trace.GRUB], probe, release, peer=True)['peer_lifetime']
+        self.assertEqual(samples['initial'], samples['closing'])
+        self.assertEqual((samples['initial']['writable'], samples['initial']['pages']), (3, 7))
+        struct.pack_into('<Q', probe, trace.PEER_LIFETIME_OFFSET + 16, 0x30001000)
+        with self.assertRaisesRegex(ValueError, 'Invalid EFI table lifetime ranges'):
+            trace.decode(seed[trace.GRUB], probe, release, peer=True)
 
     def test_upper_drain_joins_three_pte_samples_to_the_census_and_restore(self):
         command, base, scope, drain = graphics_checkpoint('peer-upper-drain')
@@ -473,6 +484,17 @@ class PeerBootTest(unittest.TestCase):
         self.assertTrue(checkpoint(pre + comparison, terminal + comparison, native=True, preflight=True))
         evidence = result(terminal + comparison, preflight=True)['peer_boot']['efi_graphics']
         self.assertEqual((evidence['efi_command'], evidence['kernel_command'], evidence['kernel_ack']), (7, 3, 0))
+        lifetime = ('intel-peer-efi-lifetime: v=1 low=0x3f800000 high=0x7f800000 writable=3 reserved=3 '
+                    'pages=87 digest=0x1234 irta_begin=0x8afa7000 irta_end=0x8afdf000 irta_attrs=0xf '
+                    'efi_type=0 limine_type=0x1\n')
+        self.assertTrue(checkpoint(pre + comparison + lifetime, terminal + comparison + lifetime,
+                                   native=True, preflight=True))
+        evidence = result(terminal + comparison + lifetime, preflight=True)['peer_boot']['efi_lifetime']
+        self.assertEqual((evidence['writable'], evidence['reserved'], evidence['limine_type']), (3, 3, 1))
+        with self.assertRaisesRegex(ValueError, 'checkpoint changed'):
+            checkpoint(pre + comparison + lifetime, terminal + comparison, native=True, preflight=True)
+        with self.assertRaisesRegex(ValueError, 'reservation'):
+            result(terminal + comparison + lifetime.replace('reserved=3', 'reserved=7'), preflight=True)
         unavailable = graphics.replace('kernel_mmio=1', 'kernel_mmio=0').replace('kernel_request=0x10000',
                                                                                 'kernel_request=0x0')
         self.assertEqual(result(terminal + efi + transition + unavailable,

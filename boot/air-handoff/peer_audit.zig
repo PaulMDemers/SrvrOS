@@ -8,7 +8,9 @@ const page_bytes = 4096;
 const address_bits: u64 = 0x000ffffffffff000;
 const physical_limit = 1 << 39;
 const digest_basis = 14695981039346656037;
-const clone_alias: u8 = 1 << 3;
+const graphics_mask: u8 = 7;
+pub const Region = struct { begin: u64, end: u64 };
+pub const Observation = struct { audit: Result, writable: u8 };
 pub const Page = [512]u64;
 const State = enum(u32) { unavailable = 1, complete, outside, format, budget, changed, writer_budget };
 
@@ -50,14 +52,18 @@ comptime {
 }
 
 pub fn scan(reader: anytype, root: u64, agaw: u5, copies: *[max_pages]Page) Result {
-    var walker: Walker(@TypeOf(reader)) = .{
-        .reader = reader, .agaw = agaw, .copies = copies, .summary = .{ .root = root },
-    };
-    walker.capture();
-    return walker.result();
+    return scanRanges(reader, root, agaw, copies, @splat(null)).audit;
 }
 
-const Region = struct { begin: u64, end: u64 };
+pub fn scanRanges(reader: anytype, root: u64, agaw: u5, copies: *[max_pages]Page,
+    regions: [3]?Region) Observation
+{
+    var walker: Walker(@TypeOf(reader)) = .{
+        .reader = reader, .agaw = agaw, .copies = copies, .summary = .{ .root = root }, .regions = regions,
+    };
+    walker.capture();
+    return .{ .audit = walker.result(), .writable = walker.writable };
+}
 
 /// Prepare an equivalent legacy tree in a caller-owned, unpublished arena.
 /// The caller supplies disjoint, private scratch storage and owns both CPU mappings.
@@ -69,14 +75,14 @@ pub fn cloneTree(reader: anytype, root: u64, agaw: u5, copies: *[max_pages]Page,
         physical > physical_limit - target.len * page_bytes) return error.BadArena;
     const arena: Region = .{ .begin = physical, .end = physical + target.len * page_bytes };
     var walker: Walker(@TypeOf(reader)) = .{
-        .reader = reader, .agaw = agaw, .copies = copies, .summary = .{ .root = root }, .clone_arena = arena,
+        .reader = reader, .agaw = agaw, .copies = copies, .summary = .{ .root = root }, .regions = .{ arena, null, null },
     };
     walker.capture();
     const count = walker.summary.pages;
     if (walker.summary.state != .complete or walker.summary.passthrough != 0 or walker.summary.device_tlb != 0)
         return error.UnverifiedTree;
     if (count > target.len) return error.BadArena;
-    if (walker.clone_writable) return error.WritableArena;
+    if (walker.writable != 0) return error.WritableArena;
     for (walker.sources[0..count]) |address| {
         if (address >= arena.begin and address < arena.end) return error.BadArena;
     }
@@ -113,8 +119,8 @@ fn Walker(comptime Reader: type) type {
         slot_context: ?SlotContext = null,
         sources: [max_pages]u64 = undefined,
         slots: [max_pages]Slot = undefined,
-        clone_arena: ?Region = null,
-        clone_writable: bool = false,
+        regions: [3]?Region = @splat(null),
+        writable: u8 = 0,
 
         fn capture(self: *Self) void {
             self.readRoot(self.summary.root) catch |err| {
@@ -211,8 +217,8 @@ fn Walker(comptime Reader: type) type {
                 self.summary.device_tlb += @intFromBool(kind == 1);
                 var targets: u8 = 0;
                 const walk = self.readTranslation(low & address_bits, @intCast(aw + 2), true, &targets);
-                if (targets & clone_alias != 0) self.clone_writable = true;
-                targets &= ~clone_alias;
+                self.writable |= targets >> 3;
+                targets &= graphics_mask;
                 if (targets != 0) {
                     if (self.writers.count == max_writers) {
                         try walk;
@@ -256,8 +262,11 @@ fn Walker(comptime Reader: type) type {
                     if (writes) {
                         const end = physical + bytes;
                         found |= targetMask(physical, end);
-                        if (self.clone_arena) |arena| {
-                            if (physical < arena.end and arena.begin < end) found |= clone_alias;
+                        for (self.regions, 0..) |region, region_index| {
+                            if (region) |range| {
+                                if (physical < range.end and range.begin < end)
+                                    found |= @as(u8, 1) << @intCast(3 + region_index);
+                            }
                         }
                     }
                 } else {
@@ -441,6 +450,14 @@ test "clone only table links and refuse a DMA-writable copy" {
     try std.testing.expectEqual(old.tables[4], target[4]);
 
     old.tables[3][0] |= 2;
+    const observation = scanRanges(&old, region_begin, 1 << 1, &scratch, .{
+        .{ .begin = base, .end = base + page_bytes },
+        .{ .begin = 0x61000000, .end = 0x61001000 },
+        .{ .begin = 0x61000000 - page_bytes, .end = 0x61000000 },
+    });
+    try std.testing.expectEqual(State.complete, observation.audit.summary.state);
+    try std.testing.expectEqual(@as(u8, 3), observation.writable);
+    try std.testing.expectEqual(@as(u32, 0), observation.audit.summary.targets);
     try std.testing.expectError(error.WritableArena, cloneTree(&old, region_begin, 1 << 1, &scratch, base, &target));
     old.tables[3][0] &= ~@as(u64, 2);
     old.tables[3][1] = base | 0x83;

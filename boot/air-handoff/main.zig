@@ -778,9 +778,13 @@ fn preparePeerRoot(bs: *Services, phase: *PeerPhase, samples: *PeerSamples) !voi
     const branch = try peerCapture(bs, &before);
     phase.* = .topology;
     try peer_root.verifyTopology(bs);
+    const arenas = peer_root.reserveArenas(bs);
+    errdefer for (arenas) |arena| {
+        if (arena) |pages| bs.freePages(pages) catch {};
+    };
     phase.* = .incumbent;
     const previous = try peer_root.inspectPeer(bs, &samples.initial);
-    samples.initial_audit = peer_root.auditIncumbent(bs, previous);
+    samples.initial_audit = peer_root.auditIncumbent(bs, previous, arenas);
     var after_audit: peer_root.RegisterSample = .{};
     if (!std.meta.eql(previous, try peer_root.inspectPeer(bs, &after_audit)))
         return error.ChangedPeerOwner;
@@ -795,10 +799,15 @@ fn preparePeerRoot(bs: *Services, phase: *PeerPhase, samples: *PeerSamples) !voi
         before.framebuffer_bytes != after.framebuffer_bytes)
         return error.ChangedDisplay;
     try peer_root.verifyTopology(bs);
-    samples.closing_audit = peer_root.auditIncumbent(bs, previous);
+    samples.closing_audit = peer_root.auditIncumbent(bs, previous, arenas);
     if (!std.meta.eql(previous, try peer_root.inspectPeer(bs, &samples.closing)))
         return error.ChangedPeerOwner;
     if (peer_root.sampleGraphics(bs) catch null) |sample| root.recordGraphics(sample);
+    if (samples.initial_audit.?.lifetime) |initial| {
+        if (samples.closing_audit.?.lifetime) |closing| {
+            if (std.meta.eql(initial, closing)) root.recordLifetime(closing);
+        }
+    }
     phase.* = .publish;
     try root.publish(bs);
 }
@@ -833,6 +842,16 @@ pub fn runPeerPreflight() Status {
         }
         if (!std.mem.allEqual(u8, std.mem.asBytes(&route_blocks), 0))
             markPeerBlock(trace, 512 + @sizeOf(@TypeOf(writers)), std.mem.asBytes(&route_blocks));
+        var lifetime_blocks: [2][@sizeOf(peer_root.Lifetime)]u8 = @splat(@splat(0));
+        if (samples.initial_audit) |sample| {
+            if (sample.lifetime) |lifetime| lifetime_blocks[0] = std.mem.toBytes(lifetime);
+        }
+        if (samples.closing_audit) |sample| {
+            if (sample.lifetime) |lifetime| lifetime_blocks[1] = std.mem.toBytes(lifetime);
+        }
+        if (!std.mem.allEqual(u8, std.mem.asBytes(&lifetime_blocks), 0))
+            markPeerBlock(trace, 512 + @sizeOf(@TypeOf(writers)) + @sizeOf(@TypeOf(route_blocks)),
+                std.mem.asBytes(&lifetime_blocks));
     }
     if (failure) |err| {
         markPeer(trace, phase, @errorName(err));

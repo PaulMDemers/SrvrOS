@@ -8,6 +8,9 @@
 #define AIR_EFI_PEER_GUID_HIGH 0x1186613c5635f19cull
 #define AIR_EFI_PEER_PREPARED_TAG "AIRPRP02"
 #define AIR_EFI_PEER_GRAPHICS_TAG "AIRGFX01"
+#define AIR_EFI_PEER_LIFETIME_TAG "AIRLIF01"
+#define AIR_EFI_PEER_LIFETIME_OFFSET 256u
+#define AIR_EFI_PEER_CLONE_PAGES 128u
 #define AIR_EFI_PEER_TABLE_PAGES 16u
 #define AIR_EFI_PEER_TABLE_LIMIT 0x10000000u
 #define AIR_EFI_PEER_DISABLED_GSTS 0x41000000u
@@ -57,7 +60,25 @@ _Static_assert(sizeof(struct air_efi_peer_prepared) + sizeof(struct air_efi_peer
 /* Call only with a record returned by air_efi_peer_find. */
 const struct air_efi_peer_graphics *air_efi_peer_graphics_find(const struct air_efi_peer_prepared *);
 
+/* Optional read-only feasibility evidence. Writable bits correspond to the
+ * two empty candidate arenas and then the incumbent interrupt table. */
+struct air_efi_peer_lifetime {
+    uint8_t tag[8];
+    uint64_t arena[2], irta_begin, irta_end, irta_attributes, audit_digest;
+    uint32_t irta_type, writable, audit_pages, padding;
+};
+
+_Static_assert(sizeof(struct air_efi_peer_lifetime) == 72, "Air EFI peer lifetime layout");
+
 struct limine_memmap_response;
+struct air_efi_peer_lifetime_report {
+    struct air_efi_peer_lifetime efi;
+    uint64_t irta_type;
+    uint32_t arenas_reserved;
+};
+
+bool air_efi_peer_lifetime_find(const struct air_efi_peer_prepared *, const struct limine_memmap_response *,
+                                struct air_efi_peer_lifetime_report *);
 
 /* Limine base revision 6. Returns the prepared record in reserved NVS
  * after validating the configuration entry and complete table arena.

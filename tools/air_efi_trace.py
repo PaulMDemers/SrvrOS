@@ -16,6 +16,8 @@ PEER_WRITER_LIMIT = 128
 PEER_WRITERS = struct.Struct(f'<4sIQ{PEER_WRITER_LIMIT}I')
 PEER_ROUTES = struct.Struct('<4s3I2Q4I2Q8I32Q')
 PEER_ROUTE_OFFSET = 512 + 2 * PEER_WRITERS.size
+PEER_LIFETIME = struct.Struct('<8s6Q3I4x')
+PEER_LIFETIME_OFFSET = PEER_ROUTE_OFFSET + 2 * PEER_ROUTES.size
 AIR_DMAR_HASH = 0x722775ad66626863
 
 
@@ -30,7 +32,7 @@ def seed(release):
 
 def decode(env, probe, release, nonce=None, *, peer=False):
     if peer:
-        if len(probe) not in (512, PEER_ROUTE_OFFSET, PEER_ROUTE_OFFSET + 2 * PEER_ROUTES.size):
+        if len(probe) not in (512, PEER_ROUTE_OFFSET, PEER_LIFETIME_OFFSET, PEER_LIFETIME_OFFSET + 2 * PEER_LIFETIME.size):
             raise ValueError('Invalid EFI peer writer trace size')
         result = _decode_progress(env, probe[:512], release, nonce, peer=True)
         audits = result.get('peer_audit', {})
@@ -54,6 +56,17 @@ def decode(env, probe, release, nonce=None, *, peer=False):
             if not routes:
                 raise ValueError('Missing EFI requester routing receipt')
             result['peer_routes'] = routes
+        if len(probe) > PEER_LIFETIME_OFFSET:
+            lifetime = {}
+            for index, name in enumerate(('initial', 'closing')):
+                offset = PEER_LIFETIME_OFFSET + index * PEER_LIFETIME.size
+                block = probe[offset:offset + PEER_LIFETIME.size]
+                if any(block):
+                    regs = result.get('peer_registers', {}).get(name, {})
+                    lifetime[name] = _decode_peer_lifetime(block, audits.get(name, {}), regs.get('irta', 0))
+            if not lifetime:
+                raise ValueError('Missing EFI table lifetime receipt')
+            result['peer_lifetime'] = lifetime
         return result
     result = _decode_progress(env, probe[:512], release, nonce)
     if len(probe) > 512:
@@ -363,6 +376,33 @@ def _decode_peer_descriptor(block, page):
     if page & 4095 or begin & 4095 or end & 4095 or not begin <= page < page + 4096 <= end:
         raise ValueError('EFI peer descriptor does not cover the refused page')
     return dict(state='observed', type=kind, begin=begin, end=end, attributes=attributes)
+
+
+def _decode_peer_lifetime(block, audit, irta):
+    magic, low, high, begin, end, attrs, digest, kind, writable, pages = PEER_LIFETIME.unpack(block)
+    sample = dict(low=low, high=high, writable=writable, pages=pages, digest=digest,
+                  irta_begin=begin, irta_end=end, irta_attrs=attrs, efi_type=kind)
+    if (magic != b'AIRLIF01' or any(block[-4:]) or audit.get('state') != 'complete'
+            or audit.get('version') != 3 or audit.get('passthrough') or audit.get('device_tlb')
+            or (digest, pages) != (audit['digest'], audit['pages'])):
+        raise ValueError('Invalid EFI table lifetime receipt')
+    validate_peer_lifetime(sample, irta)
+    return sample
+
+
+def validate_peer_lifetime(sample, irta):
+    low, high, writable, pages, digest, begin, end, attrs, kind = (
+        sample[key] for key in ('low', 'high', 'writable', 'pages', 'digest', 'irta_begin', 'irta_end', 'irta_attrs', 'efi_type'))
+    size = 128 * 4096
+    page = irta & ~4095
+    present = bool(low) | (bool(high) << 1)
+    if (not page or irta & 4095 != 7 or not 0 < pages <= 128 or not digest
+            or writable & ~(present | 4) or (low | high) & 4095 or low > 0x40000000 - size
+            or high > 0x80000000 - size or (low and high and low < high + size and high < low + size)
+            or kind > 0xffffffff or (kind >= 0xfffffffe and (begin or end or attrs))
+            or (kind < 0xfffffffe and ((begin | end) & 4095 or not begin <= page < page + 4096 <= end))):
+        raise ValueError('Invalid EFI table lifetime ranges')
+    return present
 
 
 def check_reseed(base):

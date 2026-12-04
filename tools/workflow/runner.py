@@ -661,6 +661,8 @@ class Runner:
                 state['air_peer_audit_version'] = payload['air_peer_audit_version']
             if payload.get('air_peer_route_version') == 1:
                 state['air_peer_route_version'] = 1
+            if payload.get('air_peer_lifetime_version') == 1:
+                state['air_peer_lifetime_version'] = 1
             if payload.get('air_peer_graphics_transition_version') == 1:
                 state['air_peer_graphics_transition_version'] = 1
         state.update(release=release, stage=str(stage), manifest_digest=sha(stage / 'manifest.json'), recipe=recipe,
@@ -926,6 +928,12 @@ class Runner:
                                            initial.get('state') in ('disabled', 'absent-bus', 'observed') and
                                            initial.get('peer_context') is not None and
                                            initial['pci_ids'][0] == 0x16268086 and None not in initial['pci_ids'])
+                if diagnostic_complete and state.get('air_peer_lifetime_version') == 1:
+                    samples = trace.get('peer_lifetime', {})
+                    initial = samples.get('initial', {})
+                    imported = native['peer_boot'].get('efi_lifetime', {})
+                    diagnostic_complete = bool(initial and initial == samples.get('closing') and
+                                               all(imported.get(key) == value for key, value in initial.items()))
                 if state.get('air_peer_graphics_transition_version') == 1:
                     graphics = native.get('peer_boot', {}).get('efi_graphics', {})
                     diagnostic_complete = (diagnostic_complete and graphics.get('samples') == 3 and

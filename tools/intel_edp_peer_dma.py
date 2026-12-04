@@ -1,6 +1,7 @@
 """Exact receipt for the Air's pre-driver peer remapping trial."""
 import re
 
+from air_efi_trace import validate_peer_lifetime
 from intel_edp_baseline import GRAPHICS_DRAIN_HEX, GRAPHICS_DRAIN_SCHEMA, graphics_drain_result
 from intel_gt_bootstrap import fields
 
@@ -26,6 +27,7 @@ IDENTITY_ROW = 'intel-peer-identity:'
 EFI_PREPARATION_ROW = 'intel-peer-efi-preparation:'
 EFI_TRANSITION_ROW = 'intel-peer-efi-transition:'
 EFI_GRAPHICS_ROW = 'intel-peer-efi-graphics:'
+EFI_LIFETIME_ROW = 'intel-peer-efi-lifetime:'
 SWITCH_ROW = 'intel-peer-switch:'
 SCANOUT_ROW = 'intel-peer-scanout:'
 DISPLAY_BARS_ROW = 'intel-peer-display-bars:'
@@ -157,6 +159,19 @@ def result(text, *, native=True, preflight=False, identity_live=False, scanout=F
                     or not evidence['samples'] & bit and (command or mmio)):
                 raise ValueError('Invalid EFI graphics register sample')
         report['efi_graphics'] = evidence
+    lifetime_rows = [line for line in lines if line.startswith(EFI_LIFETIME_ROW)]
+    if lifetime_rows:
+        transition = report.get('efi_transition', {})
+        if not preflight or not native or not report.get('efi_preparation', {}).get('matched') or len(lifetime_rows) != 1:
+            raise ValueError('Unexpected or duplicate EFI table lifetime receipt')
+        evidence = fields(lifetime_rows[0], EFI_LIFETIME_ROW,
+                          ('v', 'low', 'high', 'writable', 'reserved', 'pages', 'digest',
+                           'irta_begin', 'irta_end', 'irta_attrs', 'efi_type', 'limine_type'),
+                          ('low', 'high', 'digest', 'irta_begin', 'irta_end', 'irta_attrs', 'limine_type'), versions=(1,))
+        present = validate_peer_lifetime(evidence, transition.get('kernel_irta', 0))
+        if evidence['reserved'] & ~present or evidence['limine_type'] not in (*range(9), (1 << 64) - 1):
+            raise ValueError('Invalid EFI table reservation evidence')
+        report['efi_lifetime'] = evidence
     if complete and not preflight and not identity_live and (not native or not report['released']
                      or report['remap_writes'] != 13
                      or report['pci_state'] != 3 or report['remap_state'] != 3 or report['remap_stage'] != 5
@@ -456,7 +471,7 @@ def checkpoint(pre, terminal, native=False, *, preflight=False, identity_live=Fa
                rc6=False, display_bars=False, close_io=False, fresh_range=False, upper_drain=False):
     checkpoint_prefixes = ('laptop-capture: boot options=', 'intel-display-', 'intel-backing-',
                            'intel-cache-', ROW + ' v=', XHCI_ROW, INVENTORY_ROW, TABLE_ROW, PCI_ROW, IDENTITY_ROW,
-                           EFI_PREPARATION_ROW, EFI_TRANSITION_ROW, EFI_GRAPHICS_ROW,
+                           EFI_PREPARATION_ROW, EFI_TRANSITION_ROW, EFI_GRAPHICS_ROW, EFI_LIFETIME_ROW,
                            SWITCH_ROW, SCANOUT_ROW, DISPLAY_BARS_ROW, GRAPHICS_DRAIN_ROW, GRAPHICS_SCOPE_ROW,
                            JOINED_ROW, IO_DECODE_ROW, PCH_SMI_ROW, RC6_ROW, FRESH_RANGE_ROW, TILED_RANGE_ROW)
     before = [line for line in pre.splitlines() if line.startswith(checkpoint_prefixes)]

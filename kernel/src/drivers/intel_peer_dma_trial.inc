@@ -67,6 +67,7 @@ static struct {
     struct scanout_interval fresh_loan;
     struct peer_pch_sample pch[2];
     struct air_efi_peer_graphics efi_graphics, kernel_graphics;
+    struct air_efi_peer_lifetime_report lifetime;
     uint64_t start, restore_begin, finish, table, before, after, alias;
     uint64_t scanout_limit, scanout_hash;
     uint64_t identity_arena, identity_private, identity_digest;
@@ -86,7 +87,7 @@ static struct {
     unsigned identity_step, identity_used, switch_step, inventory_checks;
     unsigned fresh_matches;
     unsigned graphics_samples;
-    bool efi_prepared;
+    bool efi_prepared, efi_lifetime;
     bool table_released, identity_released, tiled_verified;
     bool acquired, mapped, active, retained, released, preflight, identity_live, inventory_stable, display_bars;
     bool full_scanout, graphics_drain, cold_observation, close_io, fresh_range, fresh_returned, upper_drain;
@@ -609,6 +610,7 @@ static void peer_match_efi_preparation(struct edp_adapter *a)
         peer_frames_tagged(record->root, record->reserved, PMM_FRAME_RESERVED) &&
         peer_remap_baseline_unchanged() && peer_display_held();
     if (!peer_trial.efi_prepared) return;
+    peer_trial.efi_lifetime = air_efi_peer_lifetime_find(record, memmap_request.response, &peer_trial.lifetime);
     peer_trial.efi_graphics_backing = record->original_backing;
     const struct air_efi_peer_graphics *sample = air_efi_peer_graphics_find(record);
     if (sample) {
@@ -1067,6 +1069,13 @@ int intel_peer_dma_probe_boot(enum intel_peer_dma_boot_mode mode)
         console_printf("intel-peer-efi-transition: v=1 efi_status=%x kernel_status=%x efi_irta=%x kernel_irta=%x\n",
             (uint64_t)peer_trial.efi_previous_status, (uint64_t)peer_trial.original.before,
             peer_trial.efi_previous_irta, peer_trial.efi_kernel_irta);
+    if (preflight && peer_trial.efi_lifetime) {
+        const struct air_efi_peer_lifetime_report *life = &peer_trial.lifetime;
+        console_printf("intel-peer-efi-lifetime: v=1 low=%x high=%x writable=%u reserved=%u pages=%u digest=%x irta_begin=%x irta_end=%x irta_attrs=%x efi_type=%u limine_type=%x\n",
+            life->efi.arena[0], life->efi.arena[1], (uint64_t)life->efi.writable, (uint64_t)life->arenas_reserved,
+            (uint64_t)life->efi.audit_pages, life->efi.audit_digest, life->efi.irta_begin, life->efi.irta_end,
+            life->efi.irta_attributes, (uint64_t)life->efi.irta_type, life->irta_type);
+    }
     if (preflight) {
         const struct air_efi_peer_graphics *efi = &peer_trial.efi_graphics, *kernel = &peer_trial.kernel_graphics;
         console_printf("intel-peer-efi-graphics: v=1 samples=%u backing=%x efi_command=%x efi_request=%x efi_ack=%x efi_mmio=%u kernel_command=%x kernel_request=%x kernel_ack=%x kernel_mmio=%u authority=0\n",

@@ -517,6 +517,15 @@ arena is emulator-only. The native drain still needs sustained firmware
 and display-proxy exclusion and independent peer-write and engine/L3
 completion. The Air is on Ubuntu at 1% with its one-shot clear.
 
+The native table-lifetime feasibility checkpoint starts at `db62694a7`
+with main `0c666bc0d` reviewed. Reserve two empty 128-page EFI ACPI NVS
+arenas below 1 GiB and 2 GiB. Use the existing two incumbent table walks
+to check writable mappings to both arenas and the interrupt table page.
+Carry matching evidence through the existing EFI preparation record and
+verify the page types in Limine's memory map. The profile keeps Pipe A
+pinned and observes the active EFI incumbent without changing its root
+or accessing the contents of the interrupt table.
+
 The EFI peer-root preparation checkpoint starts at `670bfa996` on main
 `9e5071e63`. Air6,1 PR 567 and Pro11,2 PR 590 remain separate. Scope is
 the Air EFI preflight, the shared VT-d table encoder and its Q35 loader

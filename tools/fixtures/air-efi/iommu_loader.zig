@@ -93,6 +93,17 @@ fn chainload() !efi.Status {
     const used = try peer.audit.cloneTree(reader, original, 1 << 2, @ptrCast(scratch.ptr), clone_base,
         clone[0..alternate.len]);
     try bs.freePages(scratch);
+    const arenas = peer.reserveArenas(bs);
+    _ = try bs.allocatePages(.{ .address = @ptrFromInt(0x8afa7000) }, .acpi_memory_nvs, 1);
+    var lifetime = std.mem.zeroes(peer.Lifetime);
+    for (arenas, 0..) |arena, index| lifetime.arena[index] = @intFromPtr((arena orelse return error.NoTestArena).ptr);
+    lifetime.irta_begin = 0x8afa7000;
+    lifetime.irta_end = 0x8afa8000;
+    lifetime.irta_type = @intFromEnum(efi.tables.MemoryType.acpi_memory_nvs);
+    lifetime.audit_digest = 1;
+    lifetime.audit_pages = @intCast(used);
+    lifetime.writable = 3;
+    prepared.recordLifetime(lifetime);
     debug(try std.fmt.bufPrint(&line, "srvr-iommu-efi clone={x} pages={d}\n", .{ clone_base, used }));
     debug(try std.fmt.bufPrint(&line, "srvr-iommu-efi root={x}\n", .{@intFromPtr(prepared.pages.ptr)}));
     const gate: *const volatile u8 = &prepared.pages[peer.arena_pages][peer.scratch_offset + 8];

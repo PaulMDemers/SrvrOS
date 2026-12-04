@@ -25,6 +25,8 @@ const config_guid: efi.Guid align(8) = .{
 };
 const Receipt = c.struct_air_efi_peer_prepared;
 pub const GraphicsSample = c.struct_air_efi_peer_graphics;
+pub const Lifetime = c.struct_air_efi_peer_lifetime;
+pub const Arenas = [2]?[]align(page_bytes) efi.Page;
 const PeerState = c.struct_air_efi_peer_incumbent;
 const BridgeRead = *const fn (*RootBridge, u32, u64, usize, *u32) callconv(efi.cc) efi.Status;
 const RootBridge = extern struct {
@@ -94,6 +96,12 @@ pub const Prepared = struct {
         const target: *GraphicsSample = @ptrCast(@alignCast(&self.pages[arena_pages][@sizeOf(Receipt)]));
         target.* = sample;
         target.tag = c.AIR_EFI_PEER_GRAPHICS_TAG[0..8].*;
+    }
+
+    pub fn recordLifetime(self: Prepared, sample: Lifetime) void {
+        const target: *Lifetime = @ptrCast(@alignCast(&self.pages[arena_pages][c.AIR_EFI_PEER_LIFETIME_OFFSET]));
+        target.* = sample;
+        target.tag = c.AIR_EFI_PEER_LIFETIME_TAG[0..8].*;
     }
 
     pub fn publish(self: Prepared, bs: *Services) !void {
@@ -281,6 +289,7 @@ pub const AuditSample = struct {
     result: audit.Result,
     descriptor: ?DescriptorReceipt = null,
     routes: ?RouteSample = null,
+    lifetime: ?Lifetime = null,
 };
 
 const graphics_unit = 0xfed90000;
@@ -460,7 +469,17 @@ const FirmwarePages = struct {
     }
 };
 
-pub fn auditIncumbent(bs: *Services, previous: PeerState) AuditSample {
+pub fn reserveArenas(bs: *Services) Arenas {
+    var result: Arenas = @splat(null);
+    const ceilings = [_]usize{ 0x40000000, 0x80000000 };
+    for (&result, ceilings) |*arena, ceiling| {
+        const max: [*]align(page_bytes) efi.Page = @ptrFromInt(ceiling - page_bytes);
+        arena.* = bs.allocatePages(.{ .max_address = max }, .acpi_memory_nvs, c.AIR_EFI_PEER_CLONE_PAGES) catch null;
+    }
+    return result;
+}
+
+pub fn auditIncumbent(bs: *Services, previous: PeerState, arenas: Arenas) AuditSample {
     const unavailable: AuditSample = .{ .result = .{ .summary = .{ .root = previous.root } } };
     if (previous.status != c.AIR_EFI_PEER_FIRMWARE_GSTS) return unavailable;
     const copies = bs.allocatePages(.any, .loader_data, audit.max_pages) catch return unavailable;
@@ -474,12 +493,33 @@ pub fn auditIncumbent(bs: *Services, previous: PeerState) AuditSample {
     if (map.info.descriptor_size != info.descriptor_size) return unavailable;
     const agaw: u5 = @truncate(@as(u64, air_peer_cap) >> 8);
     const pages: FirmwarePages = .{ .map = map, .incumbent = previous };
-    const result = audit.scan(pages, previous.root, agaw, @ptrCast(copies.ptr));
+    var lifetime = std.mem.zeroes(Lifetime);
+    lifetime.tag = c.AIR_EFI_PEER_LIFETIME_TAG[0..8].*;
+    var regions: [3]?audit.Region = @splat(null);
+    for (arenas, 0..) |optional, index| {
+        const arena = optional orelse continue;
+        const base = @intFromPtr(arena.ptr);
+        regions[index] = .{ .begin = base, .end = base + arena.len * page_bytes };
+        lifetime.arena[index] = base;
+    }
+    const irta_page = previous.irta & ~@as(u64, page_bytes - 1);
+    const irta = pages.descriptor(irta_page);
+    regions[2] = .{ .begin = irta_page, .end = irta_page + page_bytes };
+    lifetime.irta_type = irta.kind;
+    lifetime.irta_begin = irta.begin;
+    lifetime.irta_end = irta.end;
+    lifetime.irta_attributes = irta.attributes;
+    const observation = audit.scanRanges(pages, previous.root, agaw, @ptrCast(copies.ptr), regions);
+    const result = observation.audit;
     const summary = result.summary;
+    lifetime.audit_digest = summary.digest;
+    lifetime.audit_pages = summary.pages;
+    lifetime.writable = observation.writable;
     return .{
         .result = result,
         .descriptor = if (summary.state == .outside) pages.descriptor(summary.stopped_page) else null,
         .routes = readRoutes(bs, pages, &result),
+        .lifetime = if (summary.state == .complete and summary.passthrough == 0 and summary.device_tlb == 0) lifetime else null,
     };
 }
 
