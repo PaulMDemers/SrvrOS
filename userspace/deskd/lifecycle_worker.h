@@ -111,13 +111,13 @@ static void life_document_work(struct life_document *job) {
     }
     job->preferred=(struct document_handler){0};
     if(job->action==DOCUMENT_SAVE) {
-        job->result=*job->profile.id &&
+        job->result=srv_profile_has_store(&job->profile) &&
             (!*job->id || resolve_document_handler(&job->profile,job->id,job->path,&job->preferred)) &&
             srv_bundle_set_document_default(job->profile.home,job->path,job->id);
         return;
     }
     char id[SRV_BUNDLE_ID];
-    job->result=*job->profile.id && srv_bundle_document_default(job->profile.home,job->path,id) &&
+    job->result=srv_profile_has_store(&job->profile) && srv_bundle_document_default(job->profile.home,job->path,id) &&
         resolve_document_handler(&job->profile,id,job->path,&job->preferred);
 }
 static int life_terminate_pending(struct lifecycle_worker *w,uint64_t pid) {
@@ -275,7 +275,7 @@ static void life_work(struct lifecycle_worker *w) {
     }
     if(life_state(&w->catalog.state)==LIFE_QUEUED) {
         w->catalog.result=(struct srv_bundle_catalog){0};
-        if(*w->catalog.profile.id) srv_bundle_catalog_profile(w->catalog.profile.home,&w->catalog.result);
+        if(srv_profile_has_store(&w->catalog.profile)) srv_bundle_catalog_profile(w->catalog.profile.home,&w->catalog.result);
         life_publish(&w->catalog.state,LIFE_DONE);
     }
     for(unsigned i=0;i<LIFE_DOCUMENT_SLOTS;i++) {

@@ -1,3 +1,4 @@
+#include <srvros/account_store_session.h>
 #include "package.h"
 
 #include <srvros/profile_session.h>
@@ -72,7 +73,7 @@ static int list_installed(const char *home) {
 int main(int argc, char **argv) {
     if (argc == 2 && (!strcmp(argv[1], "--help") || !strcmp(argv[1], "-h"))) return usage(0);
     struct srv_profile_session profile;
-    const char *home = srv_profile_session_from_env(&profile) && profile.id[0] ? profile.home : NULL;
+    const char *home = srv_profile_session_from_env(&profile) && srv_profile_has_store(&profile) ? profile.home : NULL;
 #ifndef SRVPKG_HOST
     if (argc > 0 && !strcmp(srv_bundle_entry_name(argv[0]), "packages"))
         return package_review(argc > 1 ? argv[1] : NULL, home);
@@ -94,7 +95,7 @@ int main(int argc, char **argv) {
         const char *error = srv_package_store_error(srv_package_rollback(home, argv[2], &release));
         if (error) return fail(error);
         printf("Activated %s %s-%u in profile %s.\n",
-            release.id, release.version, release.revision, profile.id);
+            release.id, release.version, release.revision, profile.id[0] ? profile.id : profile.home);
         return 0;
     }
     if (clean) {
@@ -108,13 +109,13 @@ int main(int argc, char **argv) {
         char fingerprint[65];
         const char *error = package_trust(home, argv[2], argv[3], fingerprint);
         if (error) return fail(error);
-        printf("Trusted %s (%s) for profile %s.\n", argv[3], fingerprint, profile.id);
+        printf("Trusted %s (%s) for profile %s.\n", argv[3], fingerprint, profile.id[0] ? profile.id : profile.home);
         return 0;
     }
     if (remove) {
         const char *error = srv_package_store_error(srv_package_remove(home, argv[2]));
         if (error) return fail(error);
-        printf("Removed %s from profile %s.\n", argv[2], profile.id);
+        printf("Removed %s from profile %s.\n", argv[2], profile.id[0] ? profile.id : profile.home);
         return 0;
     }
     struct package *pkg = calloc(1, sizeof(*pkg));

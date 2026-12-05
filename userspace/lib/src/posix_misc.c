@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include <srvros/sys.h>
 #include <sys/random.h>
+#include <srvros/random.h>
 #include <string.h>
 #include <sys/utsname.h>
 #include <sys/stat.h>
@@ -166,9 +167,9 @@ ssize_t getrandom(void *buffer, size_t length, unsigned int flags) {
         errno = EINVAL;
         return -1;
     }
-    long result = srv_random(buffer, length, 0);
+    long result = srv_random(buffer, length, (flags & GRND_RANDOM) ? SRV_RANDOM_REQUIRE_ENTROPY : 0);
     if (result < 0) {
-        errno = EIO;
+        errno = result == SRV_RANDOM_UNAVAILABLE ? EAGAIN : EIO;
         return -1;
     }
     return (ssize_t)result;

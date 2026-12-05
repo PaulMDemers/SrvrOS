@@ -1,7 +1,7 @@
 #include <srvros/app_bundle.h>
 #include <srvros/app_store.h>
 #include <srvros/exec_limits.h>
-#include <srvros/profile_session.h>
+#include <srvros/account_store_session.h>
 #ifndef SRVAPP_HOST
 #include <srvros/desktop.h>
 #include <srvros/sys.h>
@@ -79,7 +79,7 @@ int main(int argc, char **argv) {
     }
     struct srv_bundle bundle;
     struct srv_profile_session profile;
-    const char *home = srv_profile_session_from_env(&profile) && *profile.id ? profile.home : NULL;
+    const char *home = srv_profile_session_from_env(&profile) && srv_profile_has_store(&profile) ? profile.home : NULL;
     if (install && !home) {
         fputs("srvapp: install requires an active persistent profile\n", stderr);
         return 1;

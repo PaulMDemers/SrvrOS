@@ -119,6 +119,11 @@ static inline int srv_profile_environment_init(struct srv_profile_environment *e
     if (!srv_profile_environment_add(env, "PATH", path) ||
         !srv_profile_environment_add(env, "HOME", checked.home) ||
         !srv_profile_environment_add(env, "SRVROS_DESKTOP_HOME", checked.home)) return 0;
+    if (!checked.id[0] && srv_profile_account_home_valid(checked.home)) {
+        strcpy(derived,checked.home);
+        strcat(derived,"/tmp");
+        if(!srv_profile_environment_add(env,"TMPDIR",derived))return 0;
+    }
     if (checked.id[0] && !srv_profile_environment_add(env, "SRVROS_PROFILE_ID", checked.id)) return 0;
     if (!srv_profile_path(derived, sizeof(derived), checked.home, SRV_PROFILE_CONFIG) || !srv_profile_environment_add(env, "XDG_CONFIG_HOME", derived) ||
         !srv_profile_path(derived, sizeof(derived), checked.home, SRV_PROFILE_DATA) || !srv_profile_environment_add(env, "XDG_DATA_HOME", derived) ||

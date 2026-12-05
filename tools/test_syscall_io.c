@@ -407,7 +407,13 @@ static void scoped_desktop_admission(void) {
     frame.rdi=SRV_SCOPE_DESKTOP_LOCK;
     assert(isolated_syscall_allowed(&frame));
     assert(syscall_session_scope(SRV_SCOPE_DESKTOP_LOCK,0,NULL)==SRV_ERR_PERM);
-    frame.rdi=SRV_SCOPE_DESKTOP_RESUME;
+    frame.rdi=SRV_SCOPE_DESKTOP_MANAGE;
+    assert(isolated_syscall_allowed(&frame));
+    frame.rdi=SRV_SCOPE_DESKTOP_PASSWORD;
+    assert(isolated_syscall_allowed(&frame));
+    frame.rdi=SRV_PROC_EXEC_TREE_BUSY;frame.rax=SYS_PROC_CONTROL;
+    assert(isolated_syscall_allowed(&frame));
+    frame.rax=SYS_SESSION_SCOPE;frame.rdi=SRV_SCOPE_DESKTOP_RESUME;
     assert(!isolated_syscall_allowed(&frame));
     frame.rdi=SRV_SCOPE_DESKTOP_FOREGROUND;frame.rsi=7;
     assert(!isolated_syscall_allowed(&frame));
@@ -423,6 +429,10 @@ static void scoped_desktop_admission(void) {
     frame.rsi=17;
     assert(!isolated_syscall_allowed(&frame));
     frame.rsi=16;frame.rdx=SRV_RANDOM_REQUIRE_ENTROPY;
+    assert(!isolated_syscall_allowed(&frame));
+    frame.rax=SYS_FCNTL;frame.rsi=SRV_F_SETLK;
+    assert(isolated_syscall_allowed(&frame));
+    frame.rsi=SRV_F_SETLKW;
     assert(!isolated_syscall_allowed(&frame));
 }
 

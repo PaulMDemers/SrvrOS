@@ -963,11 +963,6 @@ static bool scan_directory(const char *path,
     bool no_fat_chain,
     uint64_t data_length,
     uint64_t depth) {
-    if (depth > 8) {
-        directory_scan_error("depth check", depth, first_cluster, 0);
-        return false;
-    }
-
     struct exfat_volume *volume = &mount->volume;
     uint32_t cluster = first_cluster;
     uint64_t visited = 0;
@@ -1069,6 +1064,11 @@ static bool scan_directory(const char *path,
                     if (!build_child_path(child_path, sizeof(child_path), path, stream, names, name_entry_count)) {
                         ok = false; failure = "directory path"; goto out;
                     }
+                    for (uint64_t i = 0; i < mount->dir_count; ++i) {
+                        if (dir_slot(mount, i)->first_cluster == stream->first_cluster) {
+                            ok = false; failure = "repeated directory cluster"; goto out;
+                        }
+                    }
                     if (!register_directory(mount,
                         child_path,
                         stream->first_cluster,
@@ -1076,15 +1076,6 @@ static bool scan_directory(const char *path,
                         stream->data_length,
                         absolute_file_entry_offset,
                         file_entry->secondary_count)) { ok = false; failure = "directory registration"; goto out; }
-                    if (!scan_directory(child_path,
-                            mount,
-                            stream->first_cluster,
-                            (stream->flags & 0x02) != 0,
-                            stream->data_length,
-                            depth + 1)) {
-                        ok = false;
-                        goto out;
-                    }
                 } else {
                     if (!register_file(mount,
                         path,
@@ -1213,7 +1204,18 @@ static bool scan_root_directory(struct exfat_mount *mount) {
         directory_scan_error("root registration", 0, root, 0);
         return false;
     }
-    if (!scan_directory(root_path, mount, root, false, 0, 0)) return false;
+    /* The mount's bounded directory table doubles as the traversal queue.
+     * A package tree inside an account home can exceed eight components. */
+    uint64_t depth = 0, next_level = 1;
+    for (uint64_t i = 0; i < mount->dir_count; ++i) {
+        if (i == next_level) {
+            ++depth;
+            next_level = mount->dir_count;
+        }
+        const struct exfat_directory *dir = dir_slot(mount, i);
+        if (!scan_directory(dir->path, mount, dir->first_cluster, dir->no_fat_chain,
+                            dir->data_length, depth)) return false;
+    }
     return validate_system_streams(&mount->volume);
 }
 

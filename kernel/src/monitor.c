@@ -1287,6 +1287,10 @@ static bool prepare_power_transition(const char *action) {
     return ehci_desktop_trackpad_stop() && ehci_monitor_stop();
 }
 
+void monitor_restart(void) {
+    if (prepare_power_transition("reboot")) arch_reboot();
+}
+
 void monitor_poweroff(void) {
     if (!arch_poweroff_available()) {
         console_write("poweroff: ACPI S5 is unavailable\n");
@@ -1387,7 +1391,7 @@ static void run_command(char *line) {
     } else if (streq(command, "poweroff")) {
         monitor_poweroff();
     } else if (streq(command, "reboot")) {
-        if (prepare_power_transition("reboot")) arch_reboot();
+        monitor_restart();
     } else if (streq(command, "fsck")) {
         exfat_check_print(args);
     } else if (streq(command, "pci")) {

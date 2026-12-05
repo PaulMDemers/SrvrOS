@@ -1,3 +1,4 @@
+#define _XOPEN_SOURCE 700
 #include "../userspace/apps/desktools/files_app.c"
 #include "../userspace/apps/desktools/picker.c"
 #include <assert.h>

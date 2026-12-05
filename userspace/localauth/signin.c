@@ -239,14 +239,14 @@ static bool wait_for_child(long child, uint64_t *status) {
     return waited == child;
 }
 
-static enum local_desktop_prompt_result prompt_account(const char *message,const char *locked_name,
+static enum local_desktop_prompt_result prompt_account(const char *message,const char *locked_name,bool can_return,
     struct local_session_identity *identity) {
     int channel[2];
     if(srv_pipe(channel))return LOCAL_PROMPT_FAILED;
     pid_t child = fork();
     if (!child) {
         srv_close(channel[0]);
-        enum local_desktop_prompt_result result=local_desktop_prompt(message,locked_name,identity);
+        enum local_desktop_prompt_result result=local_desktop_prompt(message,locked_name,can_return,identity);
         if(result==LOCAL_PROMPT_AUTHENTICATED && !transfer_identity(channel[1],identity,true))result=LOCAL_PROMPT_FAILED;
         local_auth_wipe(identity, sizeof(*identity));
         srv_close(channel[1]);
@@ -259,11 +259,26 @@ static enum local_desktop_prompt_result prompt_account(const char *message,const
     bool waited = child > 0 && wait_for_child(child, &status);
     if(!closed_read || !closed_write || !waited || gfx_console_muted()!=0)return LOCAL_PROMPT_FAILED;
     if(status==LOCAL_PROMPT_AUTHENTICATED && received)return LOCAL_PROMPT_AUTHENTICATED;
+    if(can_return && status==LOCAL_PROMPT_RETURN && !received)return LOCAL_PROMPT_RETURN;
     if(locked_name && status==LOCAL_PROMPT_SWITCH && !received)return LOCAL_PROMPT_SWITCH;
     return LOCAL_PROMPT_FAILED;
 }
 
+/* Users publish explicitly by copying into their own directory and granting
+ * read access to the copy. The shared parent stays under system ownership. */
+static void provision_public_folder(const struct local_session_identity *account) {
+    const char *base="/fat/shared";
+    char folder[128];
+    mode_t old=umask(0);
+    if((!mkdir(base,0755) || errno==EEXIST) && trusted_directory(base)) {
+        snprintf(folder,sizeof(folder),"%s/%s",base,account->home+sizeof(SRV_LOCAL_ACCOUNT_HOME_PREFIX)-1);
+        if(mkdir(folder,0755)==0 && chown(folder,account->uid,account->gid)<0)(void)rmdir(folder);
+    }
+    umask(old);
+}
+
 static long launch_desktop(uint64_t scope, struct local_session_identity *account) {
+    provision_public_folder(account);
     char uid[21], gid[21];
     snprintf(uid, sizeof(uid), "%" PRIu32, account->uid);
     snprintf(gid, sizeof(gid), "%" PRIu32, account->gid);
@@ -280,9 +295,9 @@ static long launch_desktop(uint64_t scope, struct local_session_identity *accoun
     return srv_session_scope(SRV_SCOPE_EXEC_DISPLAY, scope, &scoped);
 }
 
-static bool manage_desktop_users(void) {
+static bool manage_desktop_users(const char *password_owner) {
     pid_t child=fork();
-    if(!child)_exit(local_desktop_manage_users());
+    if(!child)_exit(password_owner?local_desktop_change_password(password_owner):local_desktop_manage_users());
     uint64_t status=1;
     return child>0 && wait_for_child(child,&status) && status==0 && gfx_console_muted()==0;
 }
@@ -345,7 +360,8 @@ static bool resume_desktop(const struct signed_desktop *desktop) {
 
 static int desktop_signin(void) {
     struct signed_desktop desktops[SRV_SCOPE_DESKTOP_LIMIT]={0};
-    int foreground=-1,locked=-1;
+    int foreground=-1,locked=-1,previous=-1;
+    char open_sessions[128];
     const char *message = NULL;
     for (;;) {
         if(!reap_parked_desktops(desktops,foreground))return 1;
@@ -359,29 +375,42 @@ static int desktop_signin(void) {
                 if(!parked) {srv_sleep_ticks(10);continue;}
                 if(gfx_console_muted()!=0)return 1;
                 desk_log("desktop-auth: parked scope=%llu pid=%ld\n",(unsigned long long)desktop->scope,desktop->child);
-                locked=parked==SRV_DESKTOP_PARK_LOCK?foreground:-1;
+                previous=foreground;
+                locked=parked==SRV_DESKTOP_PARK_SWITCH?-1:foreground;
+                if(parked==SRV_DESKTOP_PARK_MANAGE || parked==SRV_DESKTOP_PARK_PASSWORD) {
+                    const char *owner=desktop->account.home+sizeof(SRV_LOCAL_ACCOUNT_HOME_PREFIX)-1;
+                    if(!manage_desktop_users(parked==SRV_DESKTOP_PARK_PASSWORD?owner:NULL) ||
+                       !close_disabled_desktops(desktops))return 1;
+                }
                 foreground=-1;message="Sign in to switch or return.";
                 if(locked>=0)message=NULL;
                 continue;
             }
             if(gfx_console_muted()!=0)return 1;
             foreground=-1;message=status==DESKTOP_SESSION_CONSOLE?NULL:"Desktop session unavailable.";
-            if(status==DESKTOP_SESSION_SHUTDOWN) {
+            if(status==DESKTOP_SESSION_SHUTDOWN || status==DESKTOP_SESSION_RESTART) {
                 bool open=false;
                 for(unsigned i=0;i<SRV_SCOPE_DESKTOP_LIMIT;i++)open|=desktops[i].scope!=0;
-                if(!open)return SRV_LOCAL_AUTH_SHUTDOWN;
+                if(!open)return status==DESKTOP_SESSION_RESTART?SRV_LOCAL_AUTH_RESTART:SRV_LOCAL_AUTH_SHUTDOWN;
                 message="Sign out the other user before shutting down.";
-            } else if(status==DESKTOP_SESSION_USERS) {
-                bool managed=manage_desktop_users();
-                if(gfx_console_muted()!=0 || !close_disabled_desktops(desktops))return 1;
-                message=managed?NULL:"Local account management unavailable.";
+
             }
         }
 
         if(locked>=0 && !desktops[locked].scope)locked=-1;
         const char *locked_name=locked<0?NULL:desktops[locked].account.home+sizeof(SRV_LOCAL_ACCOUNT_HOME_PREFIX)-1;
         struct local_session_identity account={0};
-        enum local_desktop_prompt_result result=prompt_account(message,locked_name,&account);
+        bool can_return=locked<0 && previous>=0 && desktops[previous].scope;
+        if(can_return && (!message || !strcmp(message,"Sign in to switch or return."))) {
+            const char *names[SRV_SCOPE_DESKTOP_LIMIT];unsigned count=0;
+            for(unsigned i=0;i<SRV_SCOPE_DESKTOP_LIMIT;i++)if(desktops[i].scope)
+                names[count++]=desktops[i].account.home+sizeof(SRV_LOCAL_ACCOUNT_HOME_PREFIX)-1;
+            snprintf(open_sessions,sizeof(open_sessions),"Open: %s%s%s. Esc to return.",names[0],
+                count>1?", ":"",count>1?names[1]:"");
+            message=open_sessions;
+        }
+        enum local_desktop_prompt_result result=prompt_account(message,locked_name,can_return,&account);
+        if(result==LOCAL_PROMPT_RETURN) {locked=previous;message=NULL;continue;}
         if(result==LOCAL_PROMPT_FAILED || !reap_parked_desktops(desktops,-1))return 1;
         if(result==LOCAL_PROMPT_SWITCH) {
             locked=-1;message="Sign in to switch or return.";continue;
@@ -430,7 +459,7 @@ static int desktop_signin(void) {
 }
 
 int main(int argc, char **argv) {
-    if (geteuid() != 0 || local_account_validate_store() < 0) return 1;
+    if (geteuid() != 0 || local_account_validate_store() < 0 || local_account_start_attempts()<0) return 1;
     /* Physical Ctrl-C can arrive while the console is cooked between prompts
      * or during retry delay. The private session restores default handling. */
     if (signal(SIGINT, SIG_IGN) == SIG_ERR) return 1;

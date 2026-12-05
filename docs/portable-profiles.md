@@ -127,6 +127,40 @@ to confirm the same selection.
 
 Use **Profiles → Import** on the destination to restore the bundle.
 
+## Restore into an existing account profile
+
+Open **Profiles → Import**, inspect the bundle, and select the documents
+and settings to restore. When the account already has a completed
+`portable-profile`, the review shows the current and incoming values for
+settings that will change and the destination names for selected documents.
+Choose **Restore** to apply the review to the existing profile.
+
+An incoming document with an occupied name gets a free name such as
+`notes - restored 1.txt`. The original stays in place. When an existing file
+blocks a folder in the bundle, the incoming copy goes to the top of the
+profile's `Documents` folder with a restored-copy name. Settings take effect
+at the next sign-in.
+
+Use **Profiles → Recover → Roll Back…** to review and undo the latest restore.
+Rollback reinstates the previous portable settings and archives unchanged
+copies added by that restore. Edited copies stay in `Documents`. The archived
+copies and the settings that rollback replaced are stored in the account's
+private `portable-profile.restore` history directory. The account and profile
+identities stay in place. Empty folders created during a restore can remain
+after rollback.
+
+If restore or rollback stops partway through, open **Profiles → Recover**,
+choose **Check recovery**, and select **Resume**. Once a restore has staged
+its files and published its journal, it can finish from the private staged
+copies even if the original bundle has been removed.
+
+In a signed-in Terminal, `profile account-history` lists restore generations.
+After checking a rolled-back archive in Files and saving any copies you want,
+`profile account-discard-history GENERATION` discards that specific archive.
+The same command can clean an abandoned staging directory. Active rollback
+and pending recovery generations are protected.
+
+
 ## Initial host fixture milestone — historical record
 
 The following scope and checkpoint describe the initial host-only milestone,

@@ -1573,6 +1573,10 @@ static struct process *alloc_process_lifetime(const char *path,bool detached,uin
     if (token && (!life || (life->revoked && !(root_token && life->reservation)) || (root_token && life->root_reserved && !life->reservation))) {
         process_irq_restore(flags);return NULL;
     }
+    /* Reserve slots for the other desktop and the privileged sign-in broker. */
+    if(life && life->desktop && life->members>=(PROCESS_MAX_PROCESSES-8)/SRV_SCOPE_DESKTOP_LIMIT) {
+        process_irq_restore(flags);return NULL;
+    }
     bool display_root=false;
     for(uint64_t i=0;i<PROCESS_MAX_PROCESSES;i++) {
         if(!processes[i].allocated && !process_slots_busy[i]) {
@@ -5002,6 +5006,7 @@ int64_t process_exec_tree_busy(const char *path) {
         for (unsigned i = 0; i < PROCESS_MAX_PROCESSES; i++) {
             const struct process *candidate = processes + i;
             if (!candidate->allocated || candidate->reapable || !candidate->executable_path[0] ||
+                (process_get_credentials(process_current()).uid && candidate->lifetime!=process_current()->lifetime) ||
                 vfs_namespace_system_path(candidate->executable_path, executable, sizeof(executable)) < 0)
                 continue;
             size_t n = 0;
@@ -8717,6 +8722,12 @@ int64_t process_file_stat(struct process *process,
 int64_t process_file_chmod(struct process *process,uint64_t fd,uint64_t mode) {
     struct process_file_content *content=NULL;
     if(!file_content_for_fd(process_file_at(process,fd),&content)) return SRV_ERR_BADF;
+    if(process->credentials.uid) {
+        struct vfs_metadata metadata=content->orphan_metadata;
+        if(!content->unlinked && !vfs_stat(content->path,&metadata,NULL,NULL))return SRV_ERR_NOENT;
+        if(metadata.uid!=process->credentials.uid)return SRV_ERR_PERM;
+        mode&=0777;
+    }
     if(content->writeback.active)return SRV_ERR_BUSY;
     content_revoke_append(content);
     if(content->unlinked) { content->orphan_metadata.mode=VFS_MODE_IFREG|(mode&07777);return 0; }

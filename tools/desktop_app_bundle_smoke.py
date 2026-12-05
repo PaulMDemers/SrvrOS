@@ -32,7 +32,7 @@ def drawing_bitmap():
             struct.pack("<IiiHHIIiiII", 40, 2, 2, 1, 24, 0, len(pixels), 0, 0, 0, 0) + pixels)
 
 
-def package_fixture(root, scratch, sleep_image):
+def package_fixture(root, scratch, sleep_image, *, first_two=False):
     package_id = "org.example.sketch-package"
     bundle_id = "org.example.packaged-sketch"
     payload = scratch / "payload"
@@ -55,6 +55,8 @@ def package_fixture(root, scratch, sleep_image):
     releases = (("install.srvpkg", "1.0.0"), ("upgrade.srvpkg", "2.0.0"),
                 ("interrupt.srvpkg", "3.0.0"))
     for filename, version in releases:
+        if first_two and version == "3.0.0":
+            return files
         if version == "3.0.0":
             # The first file appears before the resource directory is staged.
             # Use many separate writes so the watcher can interrupt staging

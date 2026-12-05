@@ -12,6 +12,7 @@ import struct
 import tempfile
 import time
 
+from desktop_app_bundle_smoke import package_fixture
 from desktop_theme_profiles_smoke import qmp_axis
 from exfat_test_image import ExfatFixture
 from installed_disk_smoke import data_image, partitions, verified_build
@@ -31,6 +32,7 @@ sleep 120 &
 echo $! > term-job.txt
 '''
 NEW_BETA_PASSWORD = b'fixture-managed-beta-pass-61'
+SELF_PASSWORD = b'fixture-self-service-beta-73'
 NEW_ACCOUNT_PASSWORD = b'fixture-managed-gamma-pass-62'
 EXPORT_DOCUMENT = b'selected account backup\n'
 
@@ -77,8 +79,9 @@ def enter_account(vm, name, uid, reject=False, password=None):
     type_text(vm, (password or PASSWORDS[name]).decode())
     start = vm.cursor
     vm.qmp.key('ret')
-    login = vm.wait_events((b'desktop-auth: started scope=',
-        f'deskd: account uid={uid} gid={uid} home=/fat/home/local-{name}'.encode(),
+    # Broker and desktop diagnostics can interleave on the guest serial port.
+    login = vm.wait_events((b'desktop-auth: started scope=', f'deskd: account uid={uid}'.encode(),
+        f'gid={uid}'.encode(), f'home=/fat/home/local-{name}'.encode(),
         b'deskd: commit'), start, 40)
     vm.qmp.call('screendump', {'filename': str(vm.out / f'{vm.label}-{name}.ppm')})
     return tuple(map(int, re.findall(rb'desktop-auth: started scope=(\d+) pid=(\d+)', login)[-1]))
@@ -108,7 +111,7 @@ def terminal_session(vm):
     type_text(vm, 'sh /fat/desktop-signin-test/terminal-check.sh')
     shortcut(vm, 'ret')
     vm.wait(b'/fat/bin/sh entry=', 25)
-    vm.wait(b'/fat/bin/true entry=', 40)
+    vm.wait(b'/fat/bin/true entry=', 120)
     return int(launches[-1])
 
 
@@ -119,11 +122,12 @@ def open_terminal(vm):
     vm.wait(b'deskterm: ready shell=', 30)
 
 
-def profile_fixture():
-    documents = {'keep.txt': b'selected from profile\n', 'skip.bin': bytes(range(256)) * 600}
+def profile_fixture(documents=None, theme=2):
+    if documents is None:
+        documents = {'keep.txt': b'selected from profile\n', 'skip.bin': bytes(range(256)) * 600}
     data = {'format': 'org.srvros.portable-profile', 'schema_version': 2,
         'profile': {'id': '12345678-1234-4234-8234-123456789abc', 'display_name': 'Account fixture'},
-        'preferences': {'theme_style': 2},
+        'preferences': {'theme_style': theme},
         'documents': [{'path': 'Documents/' + name, 'size': len(content),
                        'sha256': hashlib.sha256(content).hexdigest()} for name, content in documents.items()]}
     manifest = json.dumps(data, separators=(',', ':')).encode()
@@ -182,8 +186,11 @@ def choose_profile_file(vm, frame, button, operation, directory, name, *, save=F
     vm.wait(marker + b' result=selected')
 
 
-def import_selection(vm, directory='/fat/desktop-signin-test', name='profile.srvrprofile', *, subset=True):
+def import_selection(vm, directory='/fat/desktop-signin-test', name='profile.srvrprofile', *, subset=True,
+                     restore=False):
     frame = open_profiles(vm)
+    if restore:
+        frame = shrink_window(vm, frame, 490, 326)
     width, height = frame[2:4]
     choose_profile_file(vm, frame, (60, 64), 'import', directory, name)
     click_client(vm, frame, width - 60, height - 54)
@@ -194,8 +201,25 @@ def import_selection(vm, directory='/fat/desktop-signin-test', name='profile.srv
         click_client(vm, frame, 70, 70)
     click_client(vm, frame, width - 60, height - 54)
     vm.wait(b'profile-ui: state=reviewing operation=import result=ready')
+    if restore:
+        time.sleep(.4)
+        vm.qmp.call('screendump', {'filename': str(vm.out / 'account-restore-review.ppm')})
     click_client(vm, frame, width - 60, height - 54)
     vm.wait(b'profile-ui: state=complete operation=import result=success')
+    shortcut(vm, 'ctrl-w')
+    vm.wait(b'profile-ui: exited pid=')
+
+
+def rollback_account_profile(vm):
+    frame = open_profiles(vm)
+    width, height = frame[2:4]
+    click_client(vm, frame, width * 5 // 6, 25)
+    click_client(vm, frame, 70, 130)
+    vm.wait(b'profile-ui: state=reviewing operation=rollback result=ready', 35)
+    time.sleep(.4)
+    vm.qmp.call('screendump', {'filename': str(vm.out / 'account-rollback-review.ppm')})
+    click_client(vm, frame, width - 60, height - 54)
+    vm.wait(b'profile-ui: state=complete operation=rollback result=success', 40)
     shortcut(vm, 'ctrl-w')
     vm.wait(b'profile-ui: exited pid=')
 
@@ -331,7 +355,7 @@ def resume_desktop(vm, name, session, password):
     vm.qmp.call('screendump', {'filename': str(vm.out / f'switch-resumed-{name}.ppm')})
 
 
-def switch_user_cycle(vm, beta_password):
+def switch_user_cycle(vm, beta_password, full_seat=False):
     alpha = enter_account(vm, 'alpha', 1001)
     open_terminal(vm)
     terminal = int(re.findall(rb'desktop-launch: app=6 pid=(\d+) ',vm.output)[-1])
@@ -345,6 +369,22 @@ def switch_user_cycle(vm, beta_password):
     vm.wait(b'/fat/bin/true entry=', 55)  # The first account is still parked.
     beta_text = open_switch_draft(vm, 'beta')
     park_desktop(vm, beta)
+    if full_seat:
+        start=vm.cursor
+        type_text(vm, 'gamma')
+        shortcut(vm, 'tab')
+        type_text(vm, NEW_ACCOUNT_PASSWORD.decode())
+        shortcut(vm, 'ret')
+        vm.wait(b'desktop-auth: prompt')
+        if b'desktop-auth: started scope=' in vm.output[start:] or b'desktop-auth: released scope=' in vm.output[start:]:
+            raise RuntimeError('third account displaced a running desktop')
+        shortcut(vm, 'esc')
+        vm.wait(b'desktop-lock: prompt')
+        # Returning to the previous account always requires its credential.
+        type_text(vm, beta_password.decode())
+        shortcut(vm, 'ret')
+        vm.wait(f'deskd: desktop resumed pid={beta[1]}'.encode())
+        park_desktop(vm, beta)
     resume_desktop(vm, 'alpha', alpha, PASSWORDS['alpha'])
     save_open_text(vm, '/fat/home/local-alpha', alpha_text)
     park_desktop(vm, alpha)
@@ -379,7 +419,10 @@ def lock_screen_cycle(vm, beta_password):
         if b'desktop-auth: started scope=' in resumed:
             raise RuntimeError('unlock started a replacement desktop')
 
-    vm.wait(b'desktop-lock: idle timeout', 450)
+    idle_start = time.monotonic()
+    vm.wait(b'desktop-lock: idle timeout', 140)
+    if time.monotonic() - idle_start < 45:
+        raise RuntimeError('desktop locked before the selected one-minute idle interval')
     vm.wait(f'desktop-auth: parked scope={alpha[0]} pid={alpha[1]}'.encode(), 35)
     vm.wait(b'desktop-lock: prompt', 25)
     shortcut(vm, 'shift-tab')
@@ -392,7 +435,7 @@ def lock_screen_cycle(vm, beta_password):
     sign_out(vm)
 
 
-def set_appearance(vm):
+def set_appearance(vm, short_idle=False):
     click(vm, 790, 750)
     vm.wait(b'desktools: starting role=settings')
     vm.wait(b'deskd: geometry pid='); vm.wait(b'\n')
@@ -404,10 +447,15 @@ def set_appearance(vm):
         result = vm.wait(b'\n', 5)
         if b' status=1 ' in result and b' theme_style=1 ' in result:
             break
+    if short_idle:
+        click(vm, x + 1 + (width - 2) * 9 // 10, y + 44 + 32)
+        for _ in range(3):  # 5 → 15 → 30 → 1 minute
+            click(vm, x + 91, y + 44 + 249)
+            time.sleep(.3)
 
 
 def manage_users(vm):
-    vm.extra_redactions.extend((NEW_BETA_PASSWORD, NEW_ACCOUNT_PASSWORD))
+    vm.extra_redactions.extend((NEW_BETA_PASSWORD, NEW_ACCOUNT_PASSWORD, SELF_PASSWORD))
     start = vm.cursor
     click(vm, 790, 750)
     vm.wait(b'desktools: window-request role=settings pid=')
@@ -419,16 +467,30 @@ def manage_users(vm):
     frame = x + 1, y + 44, width - 2, height - 45, pid
     click_client(vm, frame, frame[2] * 9 // 10, 32)
     vm.qmp.call('screendump', {'filename': str(vm.out / 'users-settings.ppm')})
+    click_client(vm, frame, 90, 249)  # Beta chooses 15 minutes.
+    click_client(vm, frame, 90, 205)
+    vm.wait(b'desktop-users: form=7')
+    type_text(vm, PASSWORDS['beta'].decode())
+    shortcut(vm, 'ret')
+    vm.wait(b'desktop-users: form=3')
+    for _ in range(2):
+        type_text(vm, SELF_PASSWORD.decode())
+        shortcut(vm, 'ret')
+    vm.wait(b'desktop-users: password changed')
+    vm.wait(b'desktop-lock: prompt')
+    type_text(vm, SELF_PASSWORD.decode())
+    shortcut(vm, 'ret')
+    vm.wait(b'deskd: desktop resumed pid=')
     frame = shrink_window(vm, frame, 283, 243)
     vm.qmp.call('screendump', {'filename': str(vm.out / 'users-settings-compact.ppm')})
     click_client(vm, frame, 93, 160)
     vm.wait(b'desktop-users: form=1', 40)
-    if not re.search(rb'desktop-auth: released scope=\d+ status=45\b', vm.output[start:]):
-        raise RuntimeError('administrator prompt appeared before the user session retired')
+    if b'desktop-auth: parked scope=' not in vm.output[start:] or b'desktop-auth: released scope=' in vm.output[start:]:
+        raise RuntimeError('administrator prompt did not preserve the desktop')
 
     type_text(vm, 'beta')
     shortcut(vm, 'tab')
-    type_text(vm, PASSWORDS['beta'].decode())
+    type_text(vm, SELF_PASSWORD.decode())
     shortcut(vm, 'ret')
     vm.wait(b'desktop-users: administrator rejected')
     time.sleep(1.2)
@@ -459,16 +521,32 @@ def manage_users(vm):
     vm.wait(b'desktop-users: account change saved form=3')
     vm.wait(b'desktop-users: account list')
 
-    click(vm, 414, 536)
-    vm.wait(b'desktop-enroll: prompt')
-    for value in ('gamma', '1003', '1003', NEW_ACCOUNT_PASSWORD.decode(), NEW_ACCOUNT_PASSWORD.decode()):
-        type_text(vm, value)
+    for name in ('gamma', 'delta'):
+        click(vm, 414, 536)
+        vm.wait(b'desktop-enroll: prompt')
+        for value in (name, '', '', NEW_ACCOUNT_PASSWORD.decode(), NEW_ACCOUNT_PASSWORD.decode()):
+            type_text(vm, value)
+            shortcut(vm, 'ret')
+        vm.wait(b'desktop-users: account change saved form=2')
+        vm.wait(b'desktop-users: account list')
+    # Promote, demote, disable and archive the fourth account.
+    for x, y, form in ((420, 490, 8), (560, 490, 9), (648, 536, 4), (705, 490, 10)):
+        for _ in range(3):
+            shortcut(vm, 'down')
+        click(vm, x, y)
+        vm.wait(f'desktop-users: form={form}'.encode())
         shortcut(vm, 'ret')
-    vm.wait(b'desktop-users: account change saved form=2')
-    vm.wait(b'desktop-users: account list')
+        vm.wait(f'desktop-users: account change saved form={form}'.encode())
+        vm.wait(b'desktop-users: account list')
     shortcut(vm, 'esc')
-    vm.wait(b'desktop-auth: prompt')
-    enter_account(vm, 'beta', 1002, reject=PASSWORDS['beta'], password=NEW_BETA_PASSWORD)
+    vm.wait(b'desktop-lock: prompt')
+    type_text(vm, PASSWORDS['beta'].decode())
+    shortcut(vm, 'ret')
+    vm.wait(b'desktop-lock: rejected')
+    time.sleep(1.2)
+    type_text(vm, NEW_BETA_PASSWORD.decode())
+    shortcut(vm, 'ret')
+    vm.wait(b'deskd: desktop resumed pid=')
     sign_out(vm)
     enter_account(vm, 'gamma', 1003, password=NEW_ACCOUNT_PASSWORD)
     sign_out(vm)
@@ -478,16 +556,21 @@ def manage_users(vm):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--accel', choices=('tcg','kvm'), default='tcg')
     parser.add_argument('--qemu', default='qemu-system-x86_64')
     parser.add_argument('--ovmf', default=default_ovmf_path())
     parser.add_argument('--ovmf-vars', required=True)
     parser.add_argument('--boot-wait', type=int, default=120)
+    parser.add_argument('--installation-salts', action='store_true', help='use installer-provisioned salts without a guest entropy device')
     parser.add_argument('--profiles', action='store_true', help='exercise selected profile import and recovery')
     parser.add_argument('--profile-export', action='store_true', help='exercise the signed-in profile backup workflow')
+    parser.add_argument('--profile-restore', action='store_true', help='exercise restoring and rolling back an existing profile')
     parser.add_argument('--users', action='store_true', help='exercise the Settings local account management workflow')
     parser.add_argument('--switch-user', action='store_true', help='exercise two live desktop sessions and draft restoration')
     parser.add_argument('--lock-screen', action='store_true', help='exercise manual and five-minute idle locking')
     args = parser.parse_args()
+    if args.profile_restore:
+        args.profiles = True
     for name in (args.ovmf, args.ovmf_vars):
         if not Path(name).is_file() or ',' in name:
             parser.error('firmware templates must be regular files without commas')
@@ -510,6 +593,10 @@ def main():
     probe = runtime_elf((ROOT / 'build/userspace/test_desktop_scope.elf').read_bytes())
     fixtures = {'probe': probe, 'terminal-check.sh': TERMINAL_PROBE}
     if args.users:
+        fs.add_directory_files('package-test', package_fixture(ROOT, out, b'', first_two=True))
+        fixtures['terminal-check.sh'] += (b'srvpkg trust /fat/package-test/publisher.hex Trial && '
+            b'srvpkg install /fat/package-test/install.srvpkg && srvpkg install /fat/package-test/upgrade.srvpkg && '
+            b'srvpkg rollback org.example.sketch-package && srvpkg clean && srvpkg list > term-packages.txt\n')
         fixtures['terminal-check.sh'] += (b'export HOME=/fat/home/local-beta\nexport LOGNAME=beta\n'
                                          b'whoami > /fat/home/local-alpha/term-name.txt\n'
                                          b'local-enroll grant-admin beta\necho $? > term-admin.txt\n')
@@ -517,6 +604,9 @@ def main():
     if args.profiles:
         payload, documents = profile_fixture()
         fixtures['profile.srvrprofile'] = payload
+    if args.profile_restore:
+        restored_documents = {'keep.txt': b'incoming version\n', 'additional.txt': b'additional copy\n'}
+        fixtures['restore.srvrprofile'], _ = profile_fixture(restored_documents, theme=1)
     if args.profile_export:
         fixtures['export-check.sh'] = (b'mkdir Documents\necho selected account backup > Documents/selected.txt\n'
             b'echo excluded document > Documents/skipped.txt\n'
@@ -526,6 +616,8 @@ def main():
             b'echo $? > foreign-export-status.txt\n/fat/bin/true\n')
     if args.switch_user:
         fixtures['switch-check.sh'] = b'sleep 30\necho still-running > switch-job.txt\n/fat/bin/true\n'
+    if args.installation_salts:
+        fs.add_directory_files('credential-salts',{f'salt-{i}':os.urandom(16) for i in range(64)})
     fs.add_directory_files('desktop-signin-test', fixtures)
     volume = out / 'fixture.exfat'
     volume.write_bytes(fs.data)
@@ -560,7 +652,7 @@ def main():
         vm.qmp.call('screendump', {'filename': str(out / 'sign-in.ppm')})
         enter_account(vm, 'alpha', 1001, reject=True)
         save_document(vm, 'alpha')
-        set_appearance(vm)
+        set_appearance(vm, short_idle=args.lock_screen)
         if args.profiles:
             import_selection(vm)
         sign_out(vm, terminal_session(vm))
@@ -580,17 +672,25 @@ def main():
             raise RuntimeError(f'persistent text differs for {name}')
     if b'theme_style=1\n' not in fs.read('home/local-alpha/desktop.conf'):
         raise RuntimeError('alpha appearance was not written to the private home')
+    if args.lock_screen and fs.read('home/local-alpha/idle-lock') != b'1\n':
+        raise RuntimeError('alpha one-minute lock setting was not saved')
     terminal_expected = {'uid': b'1001', 'gid': b'1001', 'home': b'/fat/home/local-alpha',
                          'pipe': b'scoped', 'enroll': b'1'}
     if args.users:
+        if b'org.example.sketch-package\t1.0.0-1' not in fs.read('home/local-alpha/term-packages.txt'):
+            raise RuntimeError('signed-in package lifecycle failed')
         terminal_expected['name'] = b'alpha'
         terminal_expected['admin'] = b'1'
         rows = [line.split() for line in fs.read('etc/local-auth/accounts').splitlines()[1:]]
         if {row[0]: (row[1], row[3]) for row in rows} != {
             b'alpha': (b'1001', b'3'), b'beta': (b'1002', b'1'), b'gamma': (b'1003', b'1'),
+            b'delta': (b'1004', b'4'),
         }:
             raise RuntimeError('account changes did not persist in the expected roles and states')
-        passed('Settings Users, administrator role gate, disable and re-enable, reset, and add')
+        if fs.read('home/local-beta/idle-lock') != b'15\n':
+            raise RuntimeError('the account idle lock preference was not saved')
+        passed('account package inventory after upgrade, rollback and cleanup')
+        passed('Settings Users, private idle timeout, password change and reset, role changes and account archive')
     for key, value in terminal_expected.items():
         if fs.read(f'home/local-alpha/term-{key}.txt').strip() != value:
             raise RuntimeError(f'private Terminal result differs for {key}')
@@ -624,6 +724,47 @@ def main():
         passed('graphical selection and resumable import preserve per-account files and settings')
     del fs
     passed('two private homes and independent settings persisted across reboot')
+    if args.profile_restore:
+        with VM(target, out, 'profile-restore', args, 'desktop') as vm:
+            enter_account(vm, 'alpha', 1001)
+            import_selection(vm, name='restore.srvrprofile', subset=False, restore=True)
+            sign_out(vm)
+            vm.finish()
+        home = 'home/local-alpha'
+        profile = home + '/portable-profile'
+        history = profile + '.restore/00000001'
+        prefs = profile + '/.config/srvros/portable.json'
+        fs = ExfatFixture(data_image(target, *data))
+        if (fs.read(profile + '/Documents/keep.txt') != documents['keep.txt'] or
+            fs.read(profile + '/Documents/keep - restored 1.txt') != restored_documents['keep.txt'] or
+            fs.read(profile + '/Documents/additional.txt') != restored_documents['additional.txt'] or
+            json.loads(fs.read(prefs)) != {'theme_style': 1} or
+            json.loads(fs.read(history + '/before.json')) != {'theme_style': 2}):
+            raise RuntimeError('restore did not preserve both copies and the previous settings')
+        del fs
+        passed('graphical restore copies selected files, keeps both on collision, and retains prior settings')
+        with VM(target, out, 'profile-rollback', args, 'desktop') as vm:
+            enter_account(vm, 'alpha', 1001)
+            expected_style = b'theme_accent=0 glass_level=1 theme_style=1'
+            if expected_style not in vm.output:
+                vm.wait(expected_style)
+            rollback_account_profile(vm)
+            sign_out(vm)
+            vm.finish()
+        fs = ExfatFixture(data_image(target, *data))
+        if (fs.read(profile + '/Documents/keep.txt') != documents['keep.txt'] or
+            json.loads(fs.read(prefs)) != {'theme_style': 2} or
+            fs.read(history + '/doc-00') != restored_documents['keep.txt'] or
+            fs.read(history + '/doc-01') != restored_documents['additional.txt']):
+            raise RuntimeError('rollback did not restore the previous version and retain incoming copies')
+        for name in ('keep - restored 1.txt', 'additional.txt'):
+            try:
+                fs.read(profile + '/Documents/' + name)
+            except StopIteration:
+                continue
+            raise RuntimeError('rolled-back copy is still in the active Documents folder')
+        del fs
+        passed('graphical rollback restores the prior settings and archives the added document copies')
     if args.profile_export:
         with VM(target, out, 'profile-export', args, 'desktop') as vm:
             export_account_profile(vm, round_trip=not args.profiles)
@@ -659,7 +800,7 @@ def main():
         with VM(target, out, 'switch-user', args, 'desktop') as vm:
             if args.users:
                 vm.extra_redactions.append(NEW_BETA_PASSWORD)
-            switch_user_cycle(vm, NEW_BETA_PASSWORD if args.users else PASSWORDS['beta'])
+            switch_user_cycle(vm, NEW_BETA_PASSWORD if args.users else PASSWORDS['beta'], args.users)
             vm.finish()
         fs = ExfatFixture(data_image(target, *data))
         for name in ('alpha', 'beta'):
@@ -693,6 +834,21 @@ def main():
         if vm.proc.returncode or any(marker in vm.output for marker in (b'srv> ', *SECRETS)):
             raise RuntimeError('graphical shutdown did not exit cleanly')
     passed('fresh boot loads private settings and supports graphical shutdown')
+    if args.users:
+        with VM(target, out, 'graphical-restart', args, 'desktop') as vm:
+            enter_account(vm, 'alpha', 1001)
+            for key in ('f10', 'end', 'up', 'up', 'up', 'up', 'ret'):
+                shortcut(vm, key)
+            vm.wait(b' status=46', 40)
+            vm.proc.wait(timeout=30)
+            if vm.proc.returncode:
+                raise RuntimeError('graphical restart did not reset the guest')
+        copy_esp(recovery, target)
+        with VM(target, out, 'account-recovery', args, 'recovery') as vm:
+            for action in ('disable alpha', 'revoke-admin alpha', 'enable delta'):
+                vm.command_refused('/fat/bin/local-enroll ' + action)
+            vm.finish()
+        passed('graphical restart, last administrator protection and archived account refusal')
     receipt['status'] = 'PASS'
     save_json(out / 'receipt.json', receipt)
     print('desktop-signin: PASS', flush=True)

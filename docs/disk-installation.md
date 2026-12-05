@@ -207,7 +207,7 @@ close it before shutting down. The display and input follow only the foreground
 desktop, while each desktop keeps its own app messages and clipboard.
 
 Use **SrvrOS → Lock Screen** or **Ctrl–Cmd–Q** to lock the current desktop.
-It also locks after five minutes without keyboard or pointer activity. Windows
+Settings → Users sets the idle lock to 1, 5, 15, or 30 minutes. The default is five minutes. Windows
 and background jobs keep running. Enter the locked account's password to return,
 or choose **Switch User…** to sign in to another account. On MacBookPro8,1, a
 detected lid closure also locks the desktop and reopening the lid leaves it
@@ -221,13 +221,32 @@ home with the same credentials. Closing Terminal sends hangup, and sign-out
 retires any remaining jobs before showing the next sign-in screen.
 The Terminal's `whoami` reads the name associated with the signed-in credentials.
 
-Open **Settings → Users** to view the signed-in account. **Sign Out to Manage…**
-ends the desktop session through its normal save and close flow and opens
-the administrator sign-in screen. An authenticated administrator can add,
-disable, re-enable or reset local accounts. **Done** or **Esc** from the account
-list returns to normal sign-in. The administration screen also closes after five
-minutes. Account administration keeps home directories in place, including
-those of disabled accounts. Disabling a user also ends their parked desktop.
+Open **Settings → Users → Change Password** to verify the current password and
+choose a new one. **Manage Accounts** parks the desktop and opens a trusted
+administrator prompt. Completing or canceling either action locks the initiating
+desktop. Unlock to return to the same applications. A reset takes effect at the
+next authentication, including unlock. Disabling an account ends its parked
+desktop when the administrator returns from management.
+
+Administrators can add accounts with automatic numeric IDs, reset passwords,
+change roles, and disable or re-enable accounts. Archive a disabled account to
+retain its home for recovery and permanently retire its login and IDs. Enrollment
+allows 64 account records including archived accounts. The last enabled
+administrator is protected. In explicit recovery on a fresh volume,
+`local-enroll first-owner NAME` creates the first administrator and assigns IDs.
+Existing stores continue to admit their original credentials and acquire the
+versioned Argon2id header on the next account change. After interrupted creation,
+`local-enroll clear-empty-orphan NAME` removes an empty, unregistered home.
+Use `recover-store` first to inspect any pending account transaction.
+
+Each signed-in account owns its app installations, publisher trust, Open With
+defaults, preferences and documents. The public directory `/fat/shared/NAME`
+supports publishing a copy with read permission. A recovery administrator can
+inspect bounded authentication and account-change records in
+`/fat/etc/local-auth/events` and `events.previous`. Records contain timestamps,
+actions and numeric IDs. Login names are fixed for the life of an account.
+To migrate a legacy profile, export selected documents and preferences with
+Profiles, sign in to the destination account and review the import.
 
 The Profiles app can [export saved settings and selected documents](portable-profiles.md#export-from-a-signed-in-account)
 and [import a portable bundle](portable-profiles.md#import-into-a-signed-in-desktop-account)
