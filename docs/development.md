@@ -15,15 +15,30 @@ commits in the Makefile. The Linux build compiles Limine's host utility with
 
 ## Ubuntu / Debian
 
+For a fresh clone, initialize SrvrPorts first, fetch its large Node submodule
+shallowly, then initialize the remaining pinned dependencies:
+
+```sh
+git clone --no-recurse-submodules https://github.com/PaulMDemers/SrvrOS.git
+cd SrvrOS
+git submodule update --init -- ports
+git -C ports submodule update --init --depth 1 -- upstream/node
+git submodule update --init --recursive
+```
+
+This makes the pinned Node source available to port tools without fetching its
+full history; other submodules retain their full histories.
+
 ```sh
 sudo apt-get update
 sudo apt-get install -y --no-install-recommends build-essential bison git python3 python3-pil xorriso qemu-system-x86 qemu-system-gui ovmf acpica-tools
-# From the repository root:
-git submodule update --init --recursive
 make check-host
 make -j2 all usb-image
 make smoke
 ```
+
+For an existing checkout, run `git submodule update --init --recursive` from
+the repository root before building.
 
 `-j2` is suitable for this dual-core MacBook Air. `make run` opens QEMU;
 `make run-ahci-net` attaches the generated exFAT disk and forwards host port

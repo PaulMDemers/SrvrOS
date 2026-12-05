@@ -2,7 +2,10 @@
 
 For software work, start with [development setup](docs/development.md),
 [testing](docs/testing.md) and [repository organization](docs/repository-organization.md).
-Initialize the matched submodules with `git submodule update --init --recursive`.
+For a fresh clone, follow the disk-efficient sequence in the development guide:
+initialize `ports`, fetch `ports/upstream/node` with `--depth 1`, then initialize
+the remaining matched submodules recursively. For an existing checkout, use
+`git submodule update --init --recursive`.
 Read the companion repository's `AGENTS.md` when working under `userspace/apps`,
 `userspace/widgets` or `ports`.
 

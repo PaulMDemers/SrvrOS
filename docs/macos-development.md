@@ -13,8 +13,11 @@ its shell PATH setup, then run:
 
 ```sh
 brew install qemu xorriso gnu-tar make python
-git clone --recurse-submodules https://github.com/PaulMDemers/SrvrOS.git
+git clone --no-recurse-submodules https://github.com/PaulMDemers/SrvrOS.git
 cd SrvrOS
+git submodule update --init -- ports
+git -C ports submodule update --init --depth 1 -- upstream/node
+git submodule update --init --recursive
 sh tools/macos/build.sh check-host
 sh tools/macos/build.sh -j2 all
 python3 tools/macos/run.py
@@ -24,6 +27,8 @@ python3 tools/macos/run.py --display-device std --devices legacy
 
 Use Homebrew Python 3.12 or newer. For an existing checkout, initialize the pinned
 dependencies with `git submodule update --init --recursive`, without `--remote`.
+The fresh-clone sequence fetches the pinned Node source shallowly for port tools;
+all other submodules retain their full histories.
 Internet is needed for the initial tools. The wrapper discovers the Homebrew
 prefix, selects GNU Make 4 and GNU tar, and locates QEMU's x86_64 EFI firmware.
 Apple's bundled Make 3.81 can select a kernel compile rule for userspace and fail

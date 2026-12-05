@@ -29,11 +29,16 @@ remain tied to the OS SDK; none is independently bootable.
 ## Clone, update and develop
 
 ```sh
-git clone --recurse-submodules https://github.com/PaulMDemers/SrvrOS.git
+git clone --no-recurse-submodules https://github.com/PaulMDemers/SrvrOS.git
 cd SrvrOS
+git submodule update --init -- ports
+git -C ports submodule update --init --depth 1 -- upstream/node
 git submodule update --init --recursive
 git submodule status --recursive
 ```
+
+The pinned Node source is available to port tools at shallow depth; all other
+submodules keep their recorded revisions and full histories.
 
 Use the recorded gitlinks as the baseline for integration work. A companion
 repository's default branch can differ from the revision SrvrOS consumes.

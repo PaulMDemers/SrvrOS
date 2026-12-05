@@ -67,12 +67,18 @@ sudo apt-get update
 sudo apt-get install -y --no-install-recommends \
   build-essential bison git python3 python3-pil xorriso \
   qemu-system-x86 qemu-system-gui ovmf acpica-tools
-git clone --recurse-submodules https://github.com/PaulMDemers/SrvrOS.git
+git clone --no-recurse-submodules https://github.com/PaulMDemers/SrvrOS.git
 cd SrvrOS
+git submodule update --init -- ports
+git -C ports submodule update --init --depth 1 -- upstream/node
+git submodule update --init --recursive
 make check-host
 make -j2 all
 make run
 ```
+
+The shallow pinned Node source is available to port tools; the other submodules
+retain their recorded revisions and full histories.
 
 The build fetches pinned Limine components and a checksum-verified Zig 0.15.2
 compiler. Internet is needed for the first build. At the guest's `srv>` prompt:
