@@ -2916,3 +2916,31 @@ The local host checkpoint, exact VM evidence and first console return are in
 `build/review/`. Keyboard reports and trackpad input follow the native
 enumeration checkpoint. Keep the verified console payload available for
 recovery and retain the existing xHCI regression coverage.
+
+## Local account USB trial preparation
+
+The trial targets the separate EHCI controller used for the flash workspace.
+Linux reports 090c:1000 for the 4 GB spare, with high-speed bulk endpoints
+0x81 and 0x02, each using 512-byte packets. For this trial put that drive in
+the port normally occupied by the 13fe:6700 flash workspace. Disconnect the
+workspace drive first. The trial kernel checks the controller, hub route,
+device descriptors and GPT system partition identity before enabling writes.
+The Mac skips AHCI discovery in this mode. Ubuntu stays on the internal drive.
+
+Build the matched kernel, applications, exFAT and display-scope probe. Record
+their provenance, then run the preparer against a new directory on the host.
+
+```sh
+python3 tools/multiuser_trial.py build/review/macbook-account-trial \
+  --ovmf /usr/share/OVMF/OVMF_CODE_4M.fd --ovmf-vars /usr/share/OVMF/OVMF_VARS_4M.fd
+```
+
+The preparer creates a distinct disk identity, an owner credential and 64
+single-use password salts from the host OS. Enrollment and reset consume a
+salt from the reserve when the native entropy device is unavailable. Build
+a fresh image for each installation. After recovering or cloning an older
+snapshot, replenish the reserve with fresh host-generated salts before adding
+or resetting credentials. Exhaustion refuses new credential writes.
+The owner password is in the preparer's private output directory. The image
+has its own sign-in entry. An attended checklist opens in Text on owner login.
+Trackpad, selected USB writes, lid locking and power-off require native evidence.

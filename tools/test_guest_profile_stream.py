@@ -147,6 +147,83 @@ int main(void){char b[5];struct profile_stream_info i;profile_stream_handle h;
         self.run_cli('account-import-reviewed', self.source, review['sha256'], code=1, home=home)
 
     @unittest.skipIf(os.getuid() == 0, 'requires ordinary host credentials')
+    def test_account_restore_and_rollback(self):
+        import fcntl
+
+        home = self.root / 'local-restore'
+        home.mkdir(0o700)
+        catalog = lambda bundle: json.loads(self.run_cli('preview-account-import', bundle, home=home).stdout)
+        initial = catalog(self.source)
+        self.run_cli('account-import-reviewed', self.source, initial['sha256'], home=home)
+        profile = home / 'portable-profile'
+        documents = profile / 'Documents'
+        settings = profile / '.config/srvros/portable.json'
+        before = settings.read_bytes()
+        (documents / 'data - restored 1.bin').write_text('older copy')
+        (documents / 'blocked').write_text('existing file, not a directory')
+
+        incoming = {'Documents/DATA.bin': b'new data', 'Documents/other.txt': b'other document',
+                    'Documents/blocked/nested.txt': b'new nested file'}
+        manifest = {**self.manifest, 'preferences': {'text_size': 20},
+                    'documents': [{'path': name, 'size': len(data),
+                                   'sha256': hashlib.sha256(data).hexdigest()}
+                                  for name, data in incoming.items()]}
+        metadata = json.dumps(manifest, separators=(',', ':')).encode()
+        backup = self.root / 'new.srvrprofile'
+        backup.write_bytes(MAGIC + struct.pack('<II', len(metadata), 0) + metadata + b''.join(incoming.values()))
+        selection = '10000000000000007'
+        source = catalog(backup)
+        self.assertTrue(source['restore'])
+        preview = json.loads(self.run_cli('preview-account-selection', backup, selection,
+                                         source['sha256'], home=home).stdout)
+        self.assertEqual(preview['previous_preferences'], {'text_size': 16})
+        self.assertEqual(preview['preferences'], {'text_size': 20})
+        self.assertEqual([(d['path'], d.get('kept_both', False)) for d in preview['documents']], [
+            ('Documents/DATA - restored 2.bin', True), ('Documents/other.txt', False),
+            ('Documents/nested - restored 1.txt', True)])
+        confirm = ('account-import-selection', backup, selection, preview['sha256'])
+        stale = documents / 'data - restored 2.bin'
+        stale.write_text('created after review')
+        self.run_cli(*confirm, code=1, home=home)
+        self.assertEqual(settings.read_bytes(), before)
+        stale.unlink()
+        with (home / 'portable-profile.restore/lock').open('r+') as lock:
+            fcntl.lockf(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.run_cli(*confirm, code=1, home=home)
+            self.assertEqual(settings.read_bytes(), before)
+        self.run_cli(*confirm, code=86, stop='restore-settings-saved', home=home)
+        backup.unlink()
+        self.run_cli('check-account-recover', home=home)
+        self.run_cli('account-recover', home=home)
+        self.assertEqual(json.loads(settings.read_bytes()), {'text_size': 20})
+        self.assertEqual((documents / 'data.bin').read_bytes(), self.data)
+        self.assertEqual((documents / 'DATA - restored 2.bin').read_bytes(), incoming['Documents/DATA.bin'])
+        self.assertEqual((documents / 'nested - restored 1.txt').read_bytes(), incoming['Documents/blocked/nested.txt'])
+        self.assertEqual((documents / 'blocked').read_text(), 'existing file, not a directory')
+        self.run_cli('account-discard-history', '00000001', code=1, home=home)
+        edited = documents / 'other.txt'
+        edited.write_text('edited after restore')
+        rollback = json.loads(self.run_cli('preview-account-rollback', home=home).stdout)
+        self.assertEqual(rollback['previous_preferences'], {'text_size': 20})
+        self.assertEqual(rollback['preferences'], {'text_size': 16})
+        self.assertEqual([doc['archive'] for doc in rollback['documents']], [True, False, True])
+        self.run_cli('account-rollback-reviewed', rollback['sha256'], code=86,
+                     stop='rollback-document', home=home)
+        self.run_cli('account-recover', home=home)
+        self.assertEqual(settings.read_bytes(), before)
+        self.assertEqual(edited.read_text(), 'edited after restore')
+        self.assertFalse((documents / 'DATA - restored 2.bin').exists())
+        self.assertFalse((documents / 'nested - restored 1.txt').exists())
+        history = home / 'portable-profile.restore/00000001'
+        self.assertEqual((history / 'doc-00').read_bytes(), incoming['Documents/DATA.bin'])
+        self.assertEqual((history / 'undo-settings.json').read_text(), '{"text_size":20}')
+        self.assertTrue((history / 'rolled-back').is_dir())
+        self.assertIn(b'rolled back', self.run_cli('account-history', home=home).stdout)
+        self.run_cli('account-discard-history', '00000001', home=home)
+        self.assertFalse(history.exists())
+        self.assertEqual(edited.read_text(), 'edited after restore')
+
+    @unittest.skipIf(os.getuid() == 0, 'requires ordinary host credentials')
     def test_account_export_round_trip(self):
         home = self.root / 'local-alice'
         home.mkdir(0o700)

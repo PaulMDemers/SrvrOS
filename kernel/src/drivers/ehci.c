@@ -691,6 +691,8 @@ static bool retire_control_path(const struct pci_device *device, volatile uint32
         (!periodic || op[EHCI_PERIODICLISTBASE] == 0);
 }
 
+static bool installed_flash_scan;
+
 static void track_trial_device(void *context, const struct ehci_control_target *target,
     uint16_t vendor, uint16_t product, uint8_t parent, uint8_t port,
     const uint8_t *configuration, uint16_t length) {
@@ -706,7 +708,8 @@ static void track_trial_device(void *context, const struct ehci_control_target *
         if (captured_keyboard_interface(configuration, length)) report->keyboard_target = *target;
         if (captured_trackpad_interfaces(configuration, length)) report->trackpad_target = *target;
     }
-    if (path->trial_slot == 1 && vendor == 0x13fe && product == 0x6700 &&
+    if (path->trial_slot == 1 && ((vendor == 0x13fe && product == 0x6700) ||
+        (installed_flash_scan && vendor == 0x090c && product == 0x1000)) &&
         !target->tt_hub && target->packet_size == 64) {
         report->flash_address = target->address;
         if (captured_flash_interface(configuration, length)) report->flash_target = *target;
@@ -1234,7 +1237,7 @@ bool ehci_desktop_trackpad_save(const char *release, const char *volume) {
     return save_trackpad_log(vmm_kernel_address_space(), release, volume, false);
 }
 
-bool ehci_desktop_workspace_start(const char *volume) {
+static bool attach_desktop_flash(const char *volume) {
     uint64_t root = vmm_kernel_address_space();
     if (!timer_reference_ready() || !desktop_ehci_root(root) || workspace_active() ||
         desktop_workspace.device || desktop_workspace.unsafe) return false;
@@ -1252,16 +1255,28 @@ bool ehci_desktop_workspace_start(const char *volume) {
         }
         desktop_workspace.storage = &desktop_workspace_storage[desktop_workspace_attachments++];
         if (!usb_storage_attach(desktop_workspace.storage, &desktop_workspace.flash, flash_bulk, false) ||
-            !workspace_mount(volume)) return false;
+            (volume && !workspace_mount(volume))) return false;
+        if(!volume)return true;
         console_printf("ehci-desktop-workspace: backend=ehci mounted=1 attachment=%u\n",
             (uint64_t)desktop_workspace_attachments);
         return true;
     }
     /* A machine without the captured controller can use the existing USB
      * workspace provider. Admission still checks the selected UUID and marker. */
-    if (!workspace_mount(volume)) return false;
+    if (!volume || !workspace_mount(volume)) return false;
     console_write("ehci-desktop-workspace: backend=usb mounted=1\n");
     return true;
+}
+
+bool ehci_desktop_workspace_start(const char *volume) {
+    return volume && attach_desktop_flash(volume);
+}
+
+struct block_device *ehci_installed_flash_attach(void) {
+    installed_flash_scan = true;
+    bool attached = attach_desktop_flash(NULL);
+    installed_flash_scan = false;
+    return attached ? desktop_workspace.storage->block : NULL;
 }
 
 bool ehci_desktop_workspace_resume_possible(void) {

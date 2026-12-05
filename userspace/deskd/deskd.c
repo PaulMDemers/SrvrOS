@@ -39,7 +39,7 @@
 #include <sys/mman.h>
 #include <srvros/calendar.h>
 
-#define DESKTOP_AUTO_LOCK_US UINT64_C(300000000)
+#include <srvros/account_lock.h>
 
 struct present_frame {
     struct desk_canvas *canvas;
@@ -271,6 +271,7 @@ struct session {
     struct desk_packet child_reply[DESKD_WINDOWS];
     int child_apps[DESKD_WINDOWS],exiting,ram_text,session_child,end_action,end_committed,poweroff_available,account_session;
     int parked,park_requested;
+    unsigned idle_lock_minutes;
     uint64_t battery_tick,battery_reads,battery_first,battery_last;
     struct srv_battery_status battery_status;
     int battery_result;
@@ -1065,7 +1066,7 @@ static void cycle_windows(struct session *s,int reverse,unsigned application) {
 static void cycle_focus(struct session *s,int reverse) {cycle_windows(s,reverse,0);}
 enum global_action { GLOBAL_ABOUT=65536,GLOBAL_SETTINGS,GLOBAL_TEXT,GLOBAL_TERMINAL,GLOBAL_EXIT,
     GLOBAL_MINIMIZE,GLOBAL_ZOOM,GLOBAL_NEXT,GLOBAL_LAUNCHER,GLOBAL_CALENDAR,GLOBAL_HELP,GLOBAL_NOTIFICATIONS,GLOBAL_FILES,GLOBAL_SYSTEM,GLOBAL_CAPTURE,GLOBAL_FIND,GLOBAL_TILE_LEFT,GLOBAL_TILE_RIGHT,GLOBAL_CENTER,GLOBAL_PREVIOUS,GLOBAL_SAME_APP,GLOBAL_CLOSE,GLOBAL_PROFILES,GLOBAL_SWITCH_PROFILE,GLOBAL_CANCEL_END,
-    GLOBAL_SOUND,GLOBAL_SOUND_LEVEL,GLOBAL_SOUND_SPEAKERS,GLOBAL_SOUND_HEADPHONES,GLOBAL_SOUND_DOWN,GLOBAL_SOUND_UP,GLOBAL_SOUND_MUTE,GLOBAL_SHUTDOWN,GLOBAL_MANAGE_USERS,GLOBAL_SWITCH_USER,GLOBAL_LOCK_SCREEN,GLOBAL_WINDOW=65792 };
+    GLOBAL_SOUND,GLOBAL_SOUND_LEVEL,GLOBAL_SOUND_SPEAKERS,GLOBAL_SOUND_HEADPHONES,GLOBAL_SOUND_DOWN,GLOBAL_SOUND_UP,GLOBAL_SOUND_MUTE,GLOBAL_SHUTDOWN,GLOBAL_RESTART,GLOBAL_MANAGE_USERS,GLOBAL_CHANGE_PASSWORD,GLOBAL_SWITCH_USER,GLOBAL_LOCK_SCREEN,GLOBAL_WINDOW=65792 };
 static unsigned arrange_shortcut(const struct srv_key_event *key) {
     if(!(key->flags&SRV_KEY_DOWN_EVENT) || (key->flags&SRV_KEY_REPEAT) ||
        !(key->modifiers&SRV_KEY_META) || !(key->modifiers&SRV_KEY_ALT) || (key->modifiers&(SRV_KEY_CTRL|SRV_KEY_SHIFT))) return 0;
@@ -1377,7 +1378,7 @@ static const char *session_action_name(int action) {
     switch(action) {
     case DESKTOP_SESSION_SWITCH:return "switch";
     case DESKTOP_SESSION_SHUTDOWN:return "shutdown";
-    case DESKTOP_SESSION_USERS:return "users";
+    case DESKTOP_SESSION_RESTART:return "restart";
     default:return "console";
     }
 }
@@ -1398,6 +1399,7 @@ static void global_menu_rebuild(struct session *s) {
         {GLOBAL_SOUND,launching,"Sound controls…",""},
         {GLOBAL_CAPTURE,launching | (s->capture.busy || s->capture_pending?DESK_MENU_DISABLED:0),"Save screenshot","Cmd-Shift-3"},
         {0,DESK_MENU_SEPARATOR,"",""},
+        {GLOBAL_RESTART,launching,"Restart…",""},
         {GLOBAL_LOCK_SCREEN,launching,"Lock Screen","Ctrl-Cmd-Q"},
         {GLOBAL_SWITCH_USER,launching,"Switch User…","Cmd-Shift-L"},
         {GLOBAL_SHUTDOWN,!session_can_poweroff(s) || s->exiting?DESK_MENU_DISABLED:0,"Shut Down",""},
@@ -1411,10 +1413,16 @@ static void global_menu_rebuild(struct session *s) {
     unsigned count=0;
     for(unsigned n=0;n<sizeof(system_items)/sizeof(*system_items);n++) {
         unsigned id=system_items[n].id;
+        if(id==GLOBAL_RESTART && !s->account_session)continue;
         if(id==GLOBAL_SOUND && !s->scene.sound_visible)continue;
         if(s->account_session && id==GLOBAL_SWITCH_PROFILE)continue;
         if(!s->account_session && (id==GLOBAL_SWITCH_USER || id==GLOBAL_LOCK_SCREEN))continue;
         items[count]=system_items[n];
+        if(s->account_session && (id==GLOBAL_RESTART || id==GLOBAL_SHUTDOWN) &&
+            srv_session_scope(SRV_SCOPE_DESKTOP_OTHERS,0,NULL)>0) {
+            items[count].flags|=DESK_MENU_DISABLED;
+            strcpy(items[count].label,id==GLOBAL_RESTART?"Restart (another user is signed in)":"Shut Down (another user is signed in)");
+        }
         if(s->account_session && id==GLOBAL_EXIT)strcpy(items[count].label,"Sign Out");
         count++;
     }
@@ -1526,6 +1534,8 @@ static void global_menu_action(struct session *s,uint32_t id) {
     else if(id==GLOBAL_SETTINGS) spawn_app(s,DESK_APP_SETTINGS,"");
     else if(id==GLOBAL_TEXT) spawn_app(s,DESK_APP_TEXT,"");
     else if(id==GLOBAL_TERMINAL) spawn_app(s,DESK_APP_TERMINAL,"");
+    else if((id==GLOBAL_MANAGE_USERS || id==GLOBAL_CHANGE_PASSWORD) && s->account_session && !s->exiting && !s->parked && !s->park_requested)
+        s->park_requested=id==GLOBAL_MANAGE_USERS?SRV_SCOPE_DESKTOP_MANAGE:SRV_SCOPE_DESKTOP_PASSWORD;
     else if((id==GLOBAL_SWITCH_USER || id==GLOBAL_LOCK_SCREEN) && s->account_session && !s->exiting && !s->parked) {
         if(id==GLOBAL_SWITCH_USER && s->display.trial) {
             strcpy(s->scene.notice,"Finish the display preview before switching users.");
@@ -1538,7 +1548,8 @@ static void global_menu_action(struct session *s,uint32_t id) {
     else if((id==GLOBAL_EXIT && (!s->session_child || !s->exiting)) ||
             (s->session_child && !s->exiting &&
              ((id==GLOBAL_SWITCH_PROFILE && !s->account_session) ||
-              (id==GLOBAL_MANAGE_USERS && s->account_session && !s->parked && !s->park_requested) ||
+
+              (id==GLOBAL_RESTART && s->account_session && srv_session_scope(SRV_SCOPE_DESKTOP_OTHERS,0,NULL)==0) ||
               (id==GLOBAL_SHUTDOWN && session_can_poweroff(s))))) {
         if(s->session_child && s->worker)for(unsigned n=0;n<LIFE_TERMINATE_SLOTS;n++)
             if(life_state(&s->worker->terminate[n].state)!=LIFE_IDLE) {
@@ -1552,7 +1563,7 @@ static void global_menu_action(struct session *s,uint32_t id) {
         s->exiting=1;s->exit_wait=0;
         s->end_action=id==GLOBAL_SWITCH_PROFILE?DESKTOP_SESSION_SWITCH:
             id==GLOBAL_SHUTDOWN?DESKTOP_SESSION_SHUTDOWN:
-            id==GLOBAL_MANAGE_USERS?DESKTOP_SESSION_USERS:DESKTOP_SESSION_CONSOLE;
+            id==GLOBAL_RESTART?DESKTOP_SESSION_RESTART:DESKTOP_SESSION_CONSOLE;
         if(s->session_child) {
             for(int i=0;i<children_capacity(s);i++)*session_child_cooperative(s,i)=1;
             for(int i=0;i<session_capacity(s);i++)if(session_client(s,i)->pid)session_client(s,i)->cooperative_close=1;
@@ -1635,7 +1646,7 @@ static void launcher_configure(struct session *s) {
 static void launcher_open_for(struct session *s,int windows_only) {
     if((s->exiting && !windows_only) || s->scene.launcher_open) return;
     s->launcher_application=0;
-    if(!windows_only && s->worker && *s->profile.id && life_state(&s->worker->catalog.state)==LIFE_IDLE) {
+    if(!windows_only && s->worker && srv_profile_has_store(&s->profile) && life_state(&s->worker->catalog.state)==LIFE_IDLE) {
         s->worker->catalog.profile=s->profile;
         life_queue(s->worker,&s->worker->catalog.state,LIFE_QUEUED);
     }
@@ -1672,7 +1683,7 @@ static void document_show_options(struct session *s,const struct life_document *
     struct desk_palette_item rows[2*DOCUMENT_HANDLERS+1]={0};
     const struct document_choices *options=&job->options;
     char extension[SRV_BUNDLE_EXTENSION];
-    int writable=*s->profile.id && srv_bundle_document_extension(job->path,extension);
+    int writable=srv_profile_has_store(&s->profile) && srv_bundle_document_extension(job->path,extension);
     unsigned count=options->count;
     for(unsigned i=0;i<options->count;i++) {
         const struct document_handler *handler=&options->items[i];
@@ -2361,9 +2372,11 @@ static void incoming(struct session *s,uint64_t pid,struct desk_packet *p) {
             } else if(!c->launch_application) {
                 if(c->launch_path[0]=='/' && srv_bundle_named(c->launch_path))
                     spawn_app_request(s,0,"",c->launch_path);
-            } else if(c->launch_application==DESK_APP_SETTINGS && !strcmp(c->launch_path,"--manage-users")) {
+            } else if(c->launch_application==DESK_APP_SETTINGS && !strcmp(c->launch_path,"--reload-idle-lock")) {
+                if(s->account_session && w->application==DESK_APP_SETTINGS)s->idle_lock_minutes=srv_account_lock_minutes(s->home);
+            } else if(c->launch_application==DESK_APP_SETTINGS && (!strcmp(c->launch_path,"--manage-users") || !strcmp(c->launch_path,"--change-password"))) {
                 if(s->account_session && w->application==DESK_APP_SETTINGS && s->scene.focus==i &&
-                    !c->parent_window && !c->close_requested)global_menu_action(s,GLOBAL_MANAGE_USERS);
+                    !c->parent_window && !c->close_requested)global_menu_action(s,!strcmp(c->launch_path,"--manage-users")?GLOBAL_MANAGE_USERS:GLOBAL_CHANGE_PASSWORD);
             } else open_builtin_document(s,c->launch_application,c->launch_path);
         }
         return;
@@ -2878,6 +2891,12 @@ int main(int argc,char **argv) {
            chdir(argv[6])) return 1;
         umask(0077);
         account_home=argv[6];
+        /* The account owns this work. Existing homes acquire these directories
+         * on their next graphical login after an upgrade. */
+        static const char *const directories[]={"Documents",".cache",".config",".local",".local/share","tmp"};
+        for(unsigned i=0;i<sizeof(directories)/sizeof(directories[0]);i++) {
+            if(mkdir(directories[i],0700)<0 && errno!=EEXIST)return 1;
+        }
         argc=3;argv[3]=NULL;
     }
     int session_child=0,supervised_desktop=1;
@@ -3118,7 +3137,9 @@ int main(int argc,char **argv) {
         ui_logger=NULL;(void)life_stop(&worker);(void)desk_launch_owner_finish(&worker.owner);gfx_console_mute(0);return 1;
     }
     s.capture_owner=&capture_worker;
-    if(control_capture)spawn_app(&s,DESK_APP_SYSTEM,control_manual?"--battery-controls":"--battery-control-capture");
+    if(s.account_session && !strcmp(s.home,"/fat/home/local-owner") && !access("/fat/account-trial/Checklist.txt",R_OK))
+        spawn_app(&s,DESK_APP_TEXT,"/fat/account-trial/Checklist.txt");
+    else if(control_capture)spawn_app(&s,DESK_APP_SYSTEM,control_manual?"--battery-controls":"--battery-control-capture");
     else if(coexist_text) spawn_capture_text(&s,control_files_cancel?4:control_files?3:coexist_workspace?2:coexist_files);
     else if(wifi_managed_trial) spawn_app(&s,DESK_APP_HELP,wifi_netgear_replug_check?"wifi-netgear-replug-check":wifi_netgear_replug_trial?"wifi-netgear-replug-trial":wifi_netgear_trial?"wifi-netgear-trial":wifi_realtek_trial?"wifi-realtek-trial":wifi_active_remove_trial?"wifi-active-remove-trial":wifi_replug_trial?"wifi-replug-trial":wifi_reattach_trial?"wifi-reattach-trial":wifi_reconnect_trial?"wifi-reconnect-trial":"wifi-managed-trial");
     else if(wifi_trial) spawn_app(&s,DESK_APP_HELP,"wifi-trial");
@@ -3252,6 +3273,7 @@ int main(int argc,char **argv) {
     }
     struct desktop_input_timing timing={0};
     uint64_t key_pid=0,key_since=0,key_serial=0;
+    s.idle_lock_minutes=s.account_session?srv_account_lock_minutes(s.home):5;
     uint64_t last_activity=(uint64_t)srv_monotonic_us();
     uint8_t buttons=0;
     bool resume_frame=false;
@@ -4079,7 +4101,7 @@ int main(int argc,char **argv) {
             }
         }
         if(s.account_session && !s.exiting && !s.parked && !s.park_requested &&
-           loop_now>=last_activity && loop_now-last_activity>=DESKTOP_AUTO_LOCK_US) {
+           loop_now>=last_activity && loop_now-last_activity>=(uint64_t)s.idle_lock_minutes*60000000) {
             desk_log("desktop-lock: idle timeout\n");
             s.park_requested=SRV_SCOPE_DESKTOP_LOCK;
         }

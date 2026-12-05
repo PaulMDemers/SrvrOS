@@ -42,6 +42,7 @@ int main(int argc,char **argv) {
     if(argc>=2 && !strcmp(argv[1],"recover-store") &&
        (argc==2 || (argc==3 && !strcmp(argv[2],"--clear-pending"))))
         return local_account_recover_store(argc==3)<0 ? 1 : 0;
+    if(argc==3 && !strcmp(argv[1],"clear-empty-orphan"))return local_account_clear_orphan(argv[2])<0;
     if(argc==3 && !strcmp(argv[1],"disable")) {
         if(local_account_disable(argv[2])==0)return 0;
         fprintf(stderr,"local-enroll: disable failed\n");return 1;
@@ -61,8 +62,9 @@ int main(int argc,char **argv) {
 #endif
     bool valid_add=argc==5 && !strcmp(argv[1],"add") &&
         local_account_parse_id(argv[3],&uid)==0 && local_account_parse_id(argv[4],&gid)==0;
-    if(!valid_action && !valid_add) {
-        fprintf(stderr,"usage: local-enroll --desktop | add NAME UID GID | disable NAME | enable NAME | reset-password NAME | grant-admin NAME | revoke-admin NAME | recover-store [--clear-pending]\n");return 1;
+    bool owner=argc==3 && !strcmp(argv[1],"first-owner");
+    if(!valid_action && !valid_add && !owner) {
+        fprintf(stderr,"usage: local-enroll --desktop | first-owner NAME | add NAME UID GID | disable NAME | enable NAME | reset-password NAME | grant-admin NAME | revoke-admin NAME | clear-empty-orphan NAME | recover-store [--clear-pending]\n");return 1;
     }
     if(enable) {
         mode_t old=umask(0);
@@ -82,7 +84,7 @@ int main(int argc,char **argv) {
     int result=-1;
     if(ok) {
         mode_t old=umask(0);
-        result=reset?local_account_reset_password(argv[2],first):local_account_add(argv[2],uid,gid,first);
+        result=reset?local_account_reset_password(argv[2],first):owner?local_account_add_owner(argv[2],first):local_account_add(argv[2],uid,gid,first);
         umask(old);
     }
     local_auth_wipe(first,sizeof(first));local_auth_wipe(second,sizeof(second));

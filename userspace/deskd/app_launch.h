@@ -1,6 +1,7 @@
 #ifndef DESKD_APP_LAUNCH_H
 #define DESKD_APP_LAUNCH_H
 
+#include <srvros/account_store_session.h>
 #include <srvros/desktop_apps.h>
 #include <srvros/desk_launch_owner.h>
 #include <srvros/desk_log.h>
@@ -32,7 +33,7 @@ static int resolve_document_handler(const struct srv_profile_session *profile,co
     }
     struct srv_bundle bundle;
     enum srv_bundle_result status=app==DESK_APP_SKETCH?srv_bundle_open(SRV_BUNDLE_SKETCH,&bundle):
-        (*profile->id?srv_bundle_find_profile(profile->home,id,&bundle):SRV_BUNDLE_MISSING);
+        (srv_profile_has_store(profile)?srv_bundle_find_profile(profile->home,id,&bundle):SRV_BUNDLE_MISSING);
     if(status!=SRV_BUNDLE_OK || strcmp(id,bundle.id) || !srv_bundle_accepts_document(&bundle,path))return 0;
     *handler=(struct document_handler){.application=app};
     strcpy(handler->id,bundle.id);strcpy(handler->name,bundle.name);return 1;
@@ -45,14 +46,14 @@ static void document_options(const struct srv_profile_session *profile,const cha
     for(unsigned i=0;i<count;i++)builtin_document_handler(&options->items[options->count++],apps[i]);
     if(resolve_document_handler(profile,"srvros.sketch",path,&options->items[options->count]))options->count++;
     struct srv_bundle_catalog catalog;
-    if(*profile->id && srv_bundle_catalog_documents(profile->home,path,&catalog)==SRV_BUNDLE_OK) {
+    if(srv_profile_has_store(profile) && srv_bundle_catalog_documents(profile->home,path,&catalog)==SRV_BUNDLE_OK) {
         for(unsigned i=0;i<catalog.count;i++) {
             struct document_handler *handler=&options->items[options->count++];
             strcpy(handler->id,catalog.items[i].id);strcpy(handler->name,catalog.items[i].name);
         }
     }
     char id[SRV_BUNDLE_ID];
-    if(*profile->id && srv_bundle_document_default(profile->home,path,id)) {
+    if(srv_profile_has_store(profile) && srv_bundle_document_default(profile->home,path,id)) {
         options->saved=1;
         for(unsigned i=0;i<options->count;i++)if(!strcmp(options->items[i].id,id)) {options->preferred=(int)i;return;}
         if(resolve_document_handler(profile,id,path,&options->items[options->count]))
@@ -88,7 +89,7 @@ static long desktop_launch_application_unlocked(struct desk_launch_owner *owner,
     const char *program=info?info->program:NULL,*role=info?info->role:"",*root="";
     if(*bundle_path) {
         enum srv_bundle_result result=bundle_path[0]=='/'?srv_bundle_open(bundle_path,&bundle):
-            (*profile->id?srv_bundle_find_profile(profile->home,bundle_path,&bundle):SRV_BUNDLE_INVALID);
+            (srv_profile_has_store(profile)?srv_bundle_find_profile(profile->home,bundle_path,&bundle):SRV_BUNDLE_INVALID);
         if(result==SRV_BUNDLE_OK) {
             unsigned released=released_bundle_application(bundle.root);
             if(released && strcmp(bundle.id,desk_application_info(released)->key))
@@ -111,7 +112,7 @@ static long desktop_launch_application_unlocked(struct desk_launch_owner *owner,
 static long desktop_launch_application(struct desk_launch_owner *owner,int *application,
                                        const char *path,const char *bundle_path,
                                        const struct srv_profile_session *profile) {
-    int lock = *profile->id ? srv_bundle_launch_lock(profile->home, bundle_path) : SRV_BUNDLE_NO_LOCK;
+    int lock = srv_profile_has_store(profile) ? srv_bundle_launch_lock(profile->home, bundle_path) : SRV_BUNDLE_NO_LOCK;
     if (lock == SRV_BUNDLE_LOCK_ERROR) return SRV_ERR_IO;
     long pid = desktop_launch_application_unlocked(owner, application, path, bundle_path, profile);
     if (lock >= 0) close(lock);

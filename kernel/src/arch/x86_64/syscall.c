@@ -1633,7 +1633,11 @@ static int64_t syscall_desktop_scope(uint64_t op,uint64_t token) {
             if(op==SRV_SCOPE_DESKTOP_FOREGROUND)result=foreground;
             else if(op==SRV_SCOPE_DESKTOP_OTHERS)result=others;
             else if(foreground && console_framebuffer_muted_by(pid) && display_present_can_write(0)) {
-                result=gui_desktop_park(pid,scope,op==SRV_SCOPE_DESKTOP_LOCK?SRV_DESKTOP_PARK_LOCK:SRV_DESKTOP_PARK_SWITCH);
+                unsigned reason=SRV_DESKTOP_PARK_SWITCH;
+                if(op==SRV_SCOPE_DESKTOP_LOCK)reason=SRV_DESKTOP_PARK_LOCK;
+                if(op==SRV_SCOPE_DESKTOP_MANAGE)reason=SRV_DESKTOP_PARK_MANAGE;
+                if(op==SRV_SCOPE_DESKTOP_PASSWORD)reason=SRV_DESKTOP_PARK_PASSWORD;
+                result=gui_desktop_park(pid,scope,reason);
                 if(!result)console_release_framebuffer_mute_owner(pid);
             } else result=SRV_ERR_BUSY;
         }
@@ -1670,7 +1674,7 @@ static int64_t syscall_session_scope(uint64_t op,uint64_t token,void *payload) {
         return scope_publish(payload,&status,sizeof(status))?0:SRV_ERR_FAULT;
     }
     if(payload) return SRV_ERR_INVAL;
-    if(op>=SRV_SCOPE_DESKTOP_PARK && op<=SRV_SCOPE_DESKTOP_LOCK)return syscall_desktop_scope(op,token);
+    if(op>=SRV_SCOPE_DESKTOP_PARK && op<=SRV_SCOPE_DESKTOP_PASSWORD)return syscall_desktop_scope(op,token);
     if(op==SRV_SCOPE_REAP_RETIRED) return process_scope_reap(token);
     if(op==SRV_SCOPE_TERMINATE) return process_scope_terminate(token);
     return process_scope_control(op,token,NULL);
@@ -1813,6 +1817,11 @@ static int64_t syscall_statfs(const char *user_path, struct syscall_fsinfo *info
     if(!info) return SRV_ERR_FAULT;
     int64_t error=copy_storage_path(user_path,path,sizeof(path),false);
     if(error) return error;
+    struct process_credentials credentials=process_get_credentials(process_current());
+    if(credentials.uid) {
+        error=vfs_check_access(path,credentials.uid,credentials.gid,0);
+        if(error<0)return error;
+    }
     if(!vfs_lookup(path)) return SRV_ERR_NOENT;
 
     if (!exfat_statfs(path, &fsinfo)) {
@@ -2625,6 +2634,14 @@ static int64_t syscall_fcntl(uint64_t fd, uint64_t command, uint64_t arg) {
         struct srv_flock lock;
         if (!copy_from_user(&lock, (const void *)arg, sizeof(lock))) {
             return -1;
+        }
+        if (process_get_credentials(process_current()).uid &&
+            lock.type != SRV_F_WRLCK && lock.type != SRV_F_UNLCK) {
+            /* Account package readers share their own writable store lock.
+             * Do not let a reader hold a lock on another account's publication. */
+            int64_t flags = process_file_get_flags(process_current(), fd);
+            if (lock.type != SRV_F_RDLCK || flags < 0 || !(flags & SRV_FD_WRITE) ||
+                !gui_scoped_member(process_pid(process_current()))) return SRV_ERR_PERM;
         }
         return process_file_set_lock(process_current(), fd, &lock, command == SRV_F_SETLKW);
     }
@@ -4856,11 +4873,13 @@ static bool isolated_syscall_allowed(const struct isr_frame *frame) {
         return (int64_t)frame->rdi<=0 ? gui_scoped_member(process_pid(process_current())) :
             gui_scoped_peer(process_pid(process_current()),frame->rdi);
     case SYS_PROC_CONTROL:
+        if(frame->rdi==SRV_PROC_EXEC_TREE_BUSY)return gui_scoped_member(process_pid(process_current()));
         return gui_scoped_member(process_pid(process_current())) &&
             (frame->rdi==SRV_PROC_GET_PGROUP || frame->rdi==SRV_PROC_GET_SESSION) &&
             (!frame->rsi || gui_scoped_peer(process_pid(process_current()),frame->rsi));
     case SYS_SESSION_SCOPE:
         return !frame->rsi && !frame->rdx && (frame->rdi==SRV_SCOPE_DESKTOP_PARK || frame->rdi==SRV_SCOPE_DESKTOP_LOCK ||
+            frame->rdi==SRV_SCOPE_DESKTOP_MANAGE || frame->rdi==SRV_SCOPE_DESKTOP_PASSWORD ||
             frame->rdi==SRV_SCOPE_DESKTOP_FOREGROUND || frame->rdi==SRV_SCOPE_DESKTOP_OTHERS);
     case SYS_PRO81_LID_STATE:
         return process_scope_display_allowed(process_current()) &&
@@ -4890,7 +4909,7 @@ static bool isolated_syscall_allowed(const struct isr_frame *frame) {
     case SYS_SBRK: case SYS_MUNMAP: case SYS_MPROTECT:
     case SYS_THREAD_SELF: case SYS_FUTEX_WAIT: case SYS_FUTEX_WAKE:
     case SYS_SIGNAL_PENDING: case SYS_SIGNAL_CONSUME: case SYS_SIGNAL_MASK:
-    case SYS_PATH_CONTEXT: case SYS_STAT: case SYS_UMASK: case SYS_CHMOD:
+    case SYS_PATH_CONTEXT: case SYS_STAT: case SYS_STATFS: case SYS_UMASK: case SYS_CHMOD: case SYS_FCHMOD:
     case SYS_OPEN: case SYS_OPEN_MODE: case SYS_CLOSE: case SYS_FSTAT: case SYS_SEEK:
     case SYS_WRITE: case SYS_PREAD: case SYS_PWRITE: case SYS_FTRUNCATE: case SYS_FSYNC:
     case SYS_MKDIR: case SYS_MKDIR_MODE: case SYS_UNLINK: case SYS_RMDIR: case SYS_RENAME:
@@ -4901,7 +4920,8 @@ static bool isolated_syscall_allowed(const struct isr_frame *frame) {
             ((frame->rdi==SRV_DIRECTORY_READ_INFO || frame->rdi==SRV_DIRECTORY_PATH) &&
              gui_scoped_member(process_pid(process_current())));
     case SYS_FCNTL:
-        return frame->rsi==SRV_F_GETFL ||
+        return frame->rsi==SRV_F_GETFL || frame->rsi==SRV_F_SETLK ||
+            (frame->rsi==SRV_F_SETLKW && gui_scoped_member(process_pid(process_current()))) ||
             ((frame->rsi==SRV_F_SETFL || frame->rsi==SRV_F_SETFD || frame->rsi==SRV_F_GETFD) &&
              gui_scoped_member(process_pid(process_current())));
     case SYS_READ:

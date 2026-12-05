@@ -1,0 +1,33 @@
+SrvrOS local accounts hardware trial
+
+Sign in as owner using the password supplied with this image. In Settings,
+open Users and change the password. Unlock with the new password. Leave
+Text open with an unsaved draft for the following checks.
+
+1. In Manage Accounts, authenticate as owner. Add two standard accounts.
+   Leave both numeric IDs blank. Try changing a role, disabling a standard
+   user, and enabling it again. Return to the original desktop and draft.
+
+2. Give the owner and the first standard user different wallpapers and
+   idle lock times. Use Switch User to move between them. The draft and a
+   running Terminal job should survive. Try signing in as the third user
+   while both desktops are open. Use Esc to return to the owner lock.
+
+3. Lock manually and by closing the lid. Try the other account's password.
+   Unlock using the correct one. Let the short idle timeout expire. Check
+   that the machine remains awake while the installed volume is mounted.
+
+4. Save a file in Documents. Verify another user's private home denies
+   access in Files and Terminal. To publish a file, copy it under
+   /fat/shared/YOUR-LOGIN and grant read access to the published copy.
+
+5. Use Profiles to export selected documents and settings. Sign in as
+   the other user and import the bundle. Modify a document and restore
+   the bundle again. Review the changes and keep both copies. Roll back
+   and check both the original content and the retained version.
+
+6. Sign out each user, then shut down. Boot the USB again. Check the
+   changed password, disabled accounts, theme, wallpaper, exported bundle
+   and documents. Record unexpected behavior and the step number.
+
+To return to Ubuntu, shut down, remove the trial USB, and power on.

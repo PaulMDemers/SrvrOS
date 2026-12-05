@@ -115,7 +115,7 @@ static void set_foreground(struct gui_route route) {
     server_pid=route.pid;server_scope=route.scope;scoped_server=route.scope!=0;
 }
 int64_t gui_desktop_park(uint64_t pid,uint64_t scope,unsigned reason) {
-    if(reason!=SRV_DESKTOP_PARK_SWITCH && reason!=SRV_DESKTOP_PARK_LOCK)return -1;
+    if(reason<SRV_DESKTOP_PARK_SWITCH || reason>SRV_DESKTOP_PARK_PASSWORD)return -1;
     uint64_t flags=irq_save();int64_t result=-1;
     if(scope && server_pid==pid && server_scope==scope && !parked_route(scope)) {
         for(unsigned i=0;i<SRV_SCOPE_DESKTOP_LIMIT;i++)if(!parked_desktops[i].pid) {

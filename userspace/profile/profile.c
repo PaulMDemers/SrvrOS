@@ -363,10 +363,13 @@ static void reserve_numbers(const char *home,unsigned *uid,unsigned *gid,unsigne
         if(binding){unsigned u=number(get(binding,"uid"),2147483647),g=number(get(binding,"gid"),2147483647);if(u>=1000&&u<66536)used_uid[u-1000]=1;if(g>=1000&&g<66536)used_gid[g-1000]=1;require(!requested_uid||u!=requested_uid,"local UID already reserved");cJSON_Delete(holder);}
     }require(!closedir(dir),"cannot close directory");unsigned u=0,g=0;while(u<65536&&used_uid[u])u++;while(g<65536&&used_gid[g])g++;require(u<65536&&g<65536,"no available local binding");*uid=u+1000;*gid=g+1000;free(used_uid);free(used_gid);
 }
-static void review_output(const char *operation,const char *hash,struct bundle *b,const char *home,cJSON *binding){
+static cJSON *review_data(const char *operation,const char *hash,struct bundle *b,const char *home,cJSON *binding){
     cJSON *out=object();addstr(out,"format","srvros-profile-review-v1");addstr(out,"operation",operation);addstr(out,"sha256",hash);attach(out,"profile",cJSON_Duplicate(get(b->json,"profile"),1));attach(out,"preferences",cJSON_Duplicate(get(b->json,"preferences"),1));addnum(out,"bytes",(unsigned)b->total);cJSON *docs=cJSON_CreateArray();attach(out,"documents",docs);
     for(unsigned i=0;i<b->count;i++){cJSON *d=object();addstr(d,"path",b->paths[i]);addnum(d,"size",(unsigned)b->sizes[i]);require(cJSON_AddItemToArray(docs,d),"out of memory");}
-    if(home){cJSON *dest=object();addstr(dest,"home",home);addstr(dest,"alias",str(get(binding,"alias")));addnum(dest,"uid",number(get(binding,"uid"),binding_limit()));addnum(dest,"gid",number(get(binding,"gid"),binding_limit()));attach(out,"destination",dest);}puts(json_text(out));
+    if(home){cJSON *dest=object();addstr(dest,"home",home);addstr(dest,"alias",str(get(binding,"alias")));addnum(dest,"uid",number(get(binding,"uid"),binding_limit()));addnum(dest,"gid",number(get(binding,"gid"),binding_limit()));attach(out,"destination",dest);}return out;
+}
+static void review_output(const char *operation,const char *hash,struct bundle *b,const char *home,cJSON *binding) {
+    puts(json_text(review_data(operation,hash,b,home,binding)));
 }
 static profile_stream_handle open_document(const char *home,const char *path,struct profile_stream_info *st){char full[PATH_CAP];path_join(full,home,path);parents(full);profile_stream_handle fd=profile_stream_open_read(full);require(fd>=0&&!profile_stream_stat(fd,st)&&stream_info_regular(st)&&st->size<=PROFILE_STREAM_FILE,"invalid document stream");return fd;}
 struct export_source {const char *path;profile_stream_handle fd;struct profile_stream_info initial;};
@@ -418,7 +421,7 @@ static bool account_export_has_import(void) {
     path_join(path,account_import.destination,"profile.id");
     return exists(path);
 }
-static cJSON *account_export_preferences(const char *home,bool imported) {
+static struct desk_preferences account_saved_preferences(const char *home,const void *overlay_bytes,size_t overlay_length) {
     struct desk_preferences saved=desk_preferences_default();
     char path[PATH_CAP];
     path_join(path,home,"desktop.conf");
@@ -427,19 +430,15 @@ static cJSON *account_export_preferences(const char *home,bool imported) {
         require(!desk_preferences_decode(&saved,data,length),"invalid saved desktop settings");
         free(data);
     }
-    if(imported) {
-        path_join(path,account_import.destination,".config/srvros/portable.json");
-        size_t length;unsigned char *data=read_file(path,4096,&length);
+    if(overlay_bytes) {
         struct desk_preferences overlay;
-        require(!srv_profile_preferences_decode(&overlay,data,length),"invalid imported desktop settings");
-        unsigned supplied=srv_profile_preferences_supplied(data,length);
+        require(!srv_profile_preferences_decode(&overlay,overlay_bytes,overlay_length),"invalid imported desktop settings");
+        unsigned supplied=srv_profile_preferences_supplied(overlay_bytes,overlay_length);
         require(!supplied || !desk_preferences_merge(&saved,&overlay,supplied),"cannot combine saved desktop settings");
-        free(data);
     }
-    if(desk_wallpaper_is_custom(saved.image_wallpaper))saved.image_wallpaper=0;
-    saved.slideshow_mask &= DESK_WALLPAPER_BUILTIN_MASK;
-    if(saved.wallpaper_mode==DESK_WALLPAPER_SLIDESHOW && !desk_wallpaper_slideshow_ready(saved.slideshow_mask))
-        saved.wallpaper_mode=DESK_WALLPAPER_PICTURE;
+    return saved;
+}
+static cJSON *complete_preferences(struct desk_preferences saved) {
     char json[512];
     int length=srv_profile_preferences_encode(&saved,json,sizeof(json));
     require(length>0,"cannot export saved desktop settings");
@@ -452,6 +451,20 @@ static cJSON *account_export_preferences(const char *home,bool imported) {
     if(!cJSON_GetObjectItemCaseSensitive(prefs,"slideshow_minutes"))addnum(prefs,"slideshow_minutes",saved.slideshow_minutes);
     if(!cJSON_GetObjectItemCaseSensitive(prefs,"daylight_wallpaper"))addnum(prefs,"daylight_wallpaper",saved.daylight_wallpaper);
     return prefs;
+}
+static cJSON *account_export_preferences(const char *home,bool imported) {
+    unsigned char *data=NULL;size_t length=0;
+    if(imported) {
+        char path[PATH_CAP];path_join(path,account_import.destination,".config/srvros/portable.json");
+        data=read_file(path,4096,&length);
+    }
+    struct desk_preferences saved=account_saved_preferences(home,data,length);
+    free(data);
+    if(desk_wallpaper_is_custom(saved.image_wallpaper))saved.image_wallpaper=0;
+    saved.slideshow_mask &= DESK_WALLPAPER_BUILTIN_MASK;
+    if(saved.wallpaper_mode==DESK_WALLPAPER_SLIDESHOW && !desk_wallpaper_slideshow_ready(saved.slideshow_mask))
+        saved.wallpaper_mode=DESK_WALLPAPER_PICTURE;
+    return complete_preferences(saved);
 }
 static void stream_export(const char *home,const char *output,int count,char **paths,const char *expected,const char *reviewed_id){
     bool signed_in=account_import.uid!=0;
@@ -524,8 +537,19 @@ static void stream_export(const char *home,const char *output,int count,char **p
 #endif
     verify_stream_file(absolute,output_size,hash,&created);close_sources(sources,b.count);char parent[PATH_CAP];strcpy(parent,absolute);*strrchr(parent,'/')=0;flush_dir(*parent?parent:"/");flush_all();puts("profile: exported");
 }
+#include "restore.inc"
+
 static void preview_import(const char *source,const char *home,const char *alias,const char *selection,const char *expected){
     struct transaction t={0};transaction_paths(&t,home);char absolute[PATH_CAP],reviewed[65];absolute_path(absolute,source);t.bundle=stream_open(absolute,expected);const char *hash=t.bundle.source_hash;
+    if(account_import.uid && account_export_has_import()) {
+        if(selection)review_restore(&t.bundle,selection,NULL);
+        else {
+            cJSON *out=review_data("import",hash,&t.bundle,home,restore_binding());
+            require(cJSON_AddBoolToObject(out,"restore",1)!=NULL,"out of memory");
+            puts(json_text(out));
+        }
+        return;
+    }
     if(selection){select_account_items(&t.bundle,selection,reviewed);hash=reviewed;}
     require(!exists(home)&&!exists(t.journal),"destination or pending journal exists; use recover");
     unsigned uid=account_import.uid,gid=account_import.gid;if(!uid)reserve_numbers(home,&uid,&gid,0);t.binding=object();addstr(t.binding,"alias",alias);addnum(t.binding,"uid",uid);addnum(t.binding,"gid",gid);binding_valid(t.binding);binding_collisions(home,str(get(get(t.bundle.json,"profile"),"id")),t.binding);manifest(&t,object());review_output("import",hash,&t.bundle,home,t.binding);
@@ -560,11 +584,24 @@ int main(int argc,char **argv){
         char uid[16],gid[16];
         snprintf(uid,sizeof(uid),"%u",account_import.uid);
         snprintf(gid,sizeof(gid),"%u",account_import.gid);
-        import_profile(argv[2],account_import.destination,account_import.alias,uid,gid,argv[argc-1],
+        if(argc==5 && account_export_has_import()) {
+            char source[PATH_CAP];absolute_path(source,argv[2]);
+            struct bundle bundle=stream_open(source,NULL);
+            review_restore(&bundle,argv[3],argv[4]);
+        } else import_profile(argv[2],account_import.destination,account_import.alias,uid,gid,argv[argc-1],
             argc==5?argv[3]:NULL);
     } else if(argc==2&&(!strcmp(argv[1],"account-recover") || !strcmp(argv[1],"check-account-recover"))) {
         init_account_profile();
-        recover_profile(account_import.destination,!strcmp(argv[1],"check-account-recover"));
+        bool check=!strcmp(argv[1],"check-account-recover");
+        if(!recover_restore(check))recover_profile(account_import.destination,check);
+    } else if((argc==2&&!strcmp(argv[1],"preview-account-rollback")) ||
+              (argc==3&&!strcmp(argv[1],"account-rollback-reviewed"))) {
+        init_account_profile();
+        review_rollback(argc==3?argv[2]:NULL);
+    } else if((argc==2&&!strcmp(argv[1],"account-history")) ||
+              (argc==3&&!strcmp(argv[1],"account-discard-history"))) {
+        init_account_profile();
+        account_history(argc==3?argv[2]:NULL);
     } else if(argc>=2&&!strcmp(argv[1],"preview-account-export")) {
         const char *home=init_account_profile();
         stream_export(home,NULL,argc-2,argv+2,NULL,NULL);

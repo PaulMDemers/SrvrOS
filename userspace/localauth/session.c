@@ -116,20 +116,26 @@ static void command_stat(const char *path) {
 }
 static void command_profile(char *line, const char *home) {
     static char path[]="/fat/bin/profile";
-    char *arguments[5]={path,NULL,NULL,NULL,NULL};
+    char *arguments[36]={path};
     unsigned count=0;
 #ifdef LOCAL_AUTH_VM_TEST
     bool interrupt_copy=false;
 #endif
     while(*line) {
         if(*line==' ') {line++;continue;}
-        if(count==3) {count=0;break;}
+        if(count+2>=sizeof(arguments)/sizeof(arguments[0])) {count=0;break;}
         arguments[++count]=line;
         while(*line && *line!=' ') line++;
         if(*line) *line++=0;
     }
     if(count==2 && !strcmp(arguments[1],"preview")) arguments[1]="preview-account-import";
     else if(count==3 && !strcmp(arguments[1],"import")) arguments[1]="account-import-reviewed";
+    else if(count==4 && !strcmp(arguments[1],"review-restore")) arguments[1]="preview-account-selection";
+    else if(count==4 && !strcmp(arguments[1],"restore")) arguments[1]="account-import-selection";
+    else if(count==1 && !strcmp(arguments[1],"review-rollback")) arguments[1]="preview-account-rollback";
+    else if(count==2 && !strcmp(arguments[1],"rollback")) arguments[1]="account-rollback-reviewed";
+    else if(count>=1 && !strcmp(arguments[1],"review-export")) arguments[1]="preview-account-export";
+    else if(count>=4 && !strcmp(arguments[1],"export")) arguments[1]="account-export-reviewed";
     else if(count==1 && !strcmp(arguments[1],"recover")) arguments[1]="account-recover";
     else if(count==1 && !strcmp(arguments[1],"check-recovery")) arguments[1]="check-account-recover";
 #ifdef LOCAL_AUTH_VM_TEST
@@ -138,7 +144,7 @@ static void command_profile(char *line, const char *home) {
         interrupt_copy=true;
     }
 #endif
-    else {puts("Usage: profile preview BUNDLE | import BUNDLE SHA256 | recover | check-recovery");return;}
+    else {puts("Usage: profile preview BUNDLE | import BUNDLE SHA256 | review-restore BUNDLE SELECTION SOURCE-SHA256 | restore BUNDLE SELECTION SHA256 | review-rollback | rollback SHA256 | review-export [DOCS] | export OUTPUT UUID SHA256 [DOCS] | recover | check-recovery");return;}
 
     char home_env[sizeof("HOME=/fat/home/local-")+31];
     int n=snprintf(home_env,sizeof(home_env),"HOME=%s",home);

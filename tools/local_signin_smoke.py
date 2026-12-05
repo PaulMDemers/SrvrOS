@@ -122,7 +122,7 @@ def account_bytes(disk):
 
 def account_rows(raw):
     lines = raw.splitlines()
-    if not lines or lines[0] != b'SRVROS-LOCAL-AUTH-1':
+    if not lines or lines[0] not in (b'SRVROS-LOCAL-AUTH-1', b'SRVROS-LOCAL-AUTH-2 argon2id-v19 m=32768 t=3 p=1'):
         raise RuntimeError('unexpected committed accounts format')
     rows = {}
     for line in lines[1:]:
@@ -264,7 +264,7 @@ class VM:
         port = choose_port(30001, 38000)
         variables = self.out / ('firmware-' + self.label + '.fd')
         shutil.copyfile(self.args.ovmf_vars, variables)
-        cmd = [self.args.qemu, '-machine', 'q35,i8042=off', '-accel', 'tcg', '-m', '1024M',
+        cmd = [self.args.qemu, '-machine', 'q35,i8042=off', '-accel', getattr(self.args, 'accel', 'tcg'), '-m', '1024M',
                '-smp', '1', '-nic', 'none', '-drive', f'if=pflash,format=raw,readonly=on,file={self.args.ovmf}',
                '-drive', f'if=pflash,format=raw,file={variables}', '-device', 'ich9-ahci,id=ahci',
                '-drive', f'if=none,id=installed,format=raw,file={self.disk}',
@@ -275,6 +275,10 @@ class VM:
                '-device', 'virtio-keyboard-pci,disable-legacy=on',
                '-serial', f'tcp:127.0.0.1:{port},server=on,wait=off',
                '-qmp', f'unix:{qmp_path},server=on,wait=off', '-display', 'none', '-monitor', 'none', '-no-reboot']
+        if getattr(self.args, 'installation_salts', False):
+            idx=cmd.index('-object')
+            del cmd[idx:idx+4]
+            cmd.extend(['-cpu', 'qemu64,-rdrand'])
         if self.mode == 'desktop':
             cmd.extend(('-device', 'virtio-tablet-pci,disable-legacy=on'))
         save_json(self.out / ('command-' + self.label + '.json'), cmd)

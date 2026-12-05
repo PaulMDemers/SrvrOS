@@ -47,6 +47,7 @@
 #include <srvros/halt.h>
 #include <srvros/initramfs.h>
 #include <srvros/installed_root.h>
+#include <srvros/usb_storage.h>
 #include <srvros/intel_gfx.h>
 #include <srvros/virtio_gpu_probe.h>
 #include <srvros/virtio_input.h>
@@ -2242,6 +2243,8 @@ void kmain(void) {
 #endif
     }
     pci_init();
+    bool trial_flash=display_profile_is_pro81() && cmdline_has_token(cmdline,"srvros.ehci-root=trial");
+    if(trial_flash)ehci_desktop_input=true;
     bool regular_lid_profile = display_profile_is_pro81() &&
         cmdline_has_token(cmdline, "srvros.storage=ram") &&
         ((ehci_s3_regular && !wifi_resume_check) || (ehci_regular_input && cmdline_tokens_unique(cmdline) &&
@@ -2485,7 +2488,9 @@ void kmain(void) {
         air61_ssd_trial(cmdline, true);
         halt_forever();
     }
-    if (cmdline_has_token(cmdline, "srvros.storage=ram")) {
+    if (trial_flash) {
+        console_write("storage: EHCI system disk trial; AHCI disabled\n");
+    } else if (cmdline_has_token(cmdline, "srvros.storage=ram")) {
         console_write("storage: RAM-only mode; AHCI disabled\n");
     } else {
         ahci_init();
@@ -2504,8 +2509,23 @@ void kmain(void) {
         console_sync();
         halt_forever();
     }
+    struct block_device *trial_disk = NULL;
+    if (trial_flash) {
+        if (auth_mode == LOCAL_AUTH_DESKTOP && cmdline_tokens_unique(cmdline))
+            trial_disk = ehci_installed_flash_attach();
+        if (!trial_disk) {
+            boot_set_framebuffer_quiet(false);
+            console_write("installed-root: trial flash unavailable. Check USB port and reboot.\n");
+            halt_forever();
+        }
+    }
     enum installed_root_result installed = installed_root_select(cmdline,
         &installed_volume, &installed_reason);
+    if(trial_flash && (installed!=INSTALLED_ROOT_SELECTED || block_parent(installed_volume)!=trial_disk ||
+        !usb_storage_enable_volume_writes(installed_volume))) {
+        installed=INSTALLED_ROOT_INVALID;
+        installed_reason="trial-flash-selection";
+    }
     if (installed == INSTALLED_ROOT_SELECTED) {
         bool mounted = authenticated_boot
             ? exfat_mount_block_device_auth("/fat", installed_volume)
@@ -2710,8 +2730,19 @@ void kmain(void) {
                     console_printf("pro81-desktop-lid: lock sensor=%u\n",(uint64_t)desktop_lid_sensor_ready);
                 }
                 console_write("local-auth: desktop sign-in\n");
-                unsigned status;
+                /* The broker requests power transitions with nonzero exit codes.
+                 * The runner returns false for those codes and sets status to 1 on launch failure. */
+                unsigned status = 1;
                 (void)process_run_elf_args_status("/fat/bin/local-signin", "--desktop", &status);
+                if (trial_flash && (status == SRV_LOCAL_AUTH_SHUTDOWN || status == SRV_LOCAL_AUTH_RESTART)) {
+                    if (process_file_sync_all() < 0 || !block_flush_all() || !exfat_unmount("/fat") ||
+                        !usb_storage_disable_volume_writes(installed_volume) || !ehci_desktop_workspace_stop()) {
+                        boot_set_framebuffer_quiet(false);
+                        console_write("installed-root: USB shutdown incomplete. Power transition stopped.\n");
+                        halt_forever();
+                    }
+                }
+                if (status == SRV_LOCAL_AUTH_RESTART) monitor_restart();
                 if (status == SRV_LOCAL_AUTH_SHUTDOWN) monitor_poweroff();
             } else {
                 console_write("local-auth: console sign-in\n");

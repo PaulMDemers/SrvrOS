@@ -26,6 +26,8 @@ bool ehci_desktop_trackpad_gestures_verified(void);
 bool ehci_desktop_trackpad_save(const char *release, const char *volume);
 void ehci_desktop_trackpad_print_trace(const char *phase);
 bool ehci_desktop_trackpad_checkpoint(const char *release, const char *volume);
+struct block_device;
+struct block_device *ehci_installed_flash_attach(void);
 bool ehci_desktop_workspace_start(const char *volume);
 bool ehci_desktop_workspace_resume_possible(void);
 bool ehci_desktop_workspace_report(const char *release, bool startup);
