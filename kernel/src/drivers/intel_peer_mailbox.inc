@@ -51,7 +51,7 @@ static bool peer_mailbox_close(void)
 static void peer_mailbox_report(void)
 {
     const struct edp_requester_sample *s = &peer_graphics.requester;
-    console_printf("intel-peer-mailbox: v=1 nvs=%u pages=%u checks=%u asls=%x swsci=%x stable=%u authority=none\n",
+    console_printf("intel-peer-mailbox: v=2 nvs=%u pages=%u checks=%u asls=%x swsci=%x stable=%u authority=none\n",
         (uint64_t)peer_mailbox.nvs, peer_graphics.guard_epoch ? (uint64_t)AIR_OPREGION_PAGES : 0ull,
         (uint64_t)peer_mailbox.checks, (uint64_t)s->asls, (uint64_t)s->swsci, (uint64_t)peer_mailbox.stable);
 }

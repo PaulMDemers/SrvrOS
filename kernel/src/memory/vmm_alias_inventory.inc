@@ -28,10 +28,10 @@ static bool alias_inventory_ram(const struct vmm_alias_ram *ram,unsigned count,u
  for(unsigned i=0;i<count;i++)if(pa>=ram[i].base && pa+bytes<=ram[i].base+ram[i].length)return true;
  return false;
 }
-enum alias_target { ALIAS_PRIVATE, ALIAS_ABSENT, ALIAS_REGISTER, ALIAS_REGISTER_RO };
+enum alias_target { ALIAS_PRIVATE, ALIAS_ABSENT, ALIAS_REGISTER, ALIAS_REGISTER_RO, ALIAS_PAGE_CENSUS };
 static bool alias_inventory_walk(uint64_t root,const struct vmm_alias_span *spans,unsigned count,unsigned bits,
  const struct vmm_alias_ram *ram,unsigned ram_count,struct vmm_alias_inventory *out,struct vmm_alias_detail *d,enum alias_target target,struct vmm_unmapped_detail *conflict) {
- bool absent=target==ALIAS_ABSENT;
+ bool absent=target==ALIAS_ABSENT || target==ALIAS_PAGE_CENSUS;
  struct vmm_alias_inventory result={0};struct vmm_alias_span expected[VMM_ALIAS_SPANS];
  bool found=false;struct vmm_unmapped_detail first={0};
  if(d)*d=(struct vmm_alias_detail){0};
@@ -71,8 +71,8 @@ static bool alias_inventory_walk(uint64_t root,const struct vmm_alias_span *span
  bool nx=(cd&(1u<<20)) && (efer&(1ull<<11)),page1g=cd&(1u<<26);
  const uint64_t refused=(1ull<<12)|(1ull<<17)|(1ull<<22)|(1ull<<24);
  if(!(mode&(1ull<<5)) || (mode&refused))return alias_inventory_fail(d,VMM_ALIAS_MODE,0);
- struct alias_frame {const volatile uint64_t *table;uint64_t physical,prefix;unsigned index;} stack[4];
- stack[0]=(struct alias_frame){kernel_pml4,root,0,0};unsigned depth=0;result.tables=1;
+ struct alias_frame {const volatile uint64_t *table;uint64_t physical,prefix,parent;unsigned index;} stack[4];
+ stack[0]=(struct alias_frame){kernel_pml4,root,0,0,0};unsigned depth=0;result.tables=1;
  for(;;) {
   struct alias_frame *f=&stack[depth];unsigned level=depth+1;
   if(f->index==512){if(!depth)break;--depth;continue;}
@@ -91,7 +91,7 @@ static bool alias_inventory_walk(uint64_t root,const struct vmm_alias_span *span
    if(result.tables==VMM_ALIAS_TABLE_LIMIT)return alias_inventory_fail(d,VMM_ALIAS_LIMIT,level+1);
    const uint64_t *table=entry_table(entry);
    if(!table || !is_canonical((uint64_t)table))return alias_inventory_fail(d,VMM_ALIAS_TABLE,level+1);
-   ++result.tables;++depth;stack[depth]=(struct alias_frame){table,physical,prefix,0};continue;
+   ++result.tables;++depth;stack[depth]=(struct alias_frame){table,physical,prefix,entry,0};continue;
   }
   if(level==2 && !page1g)return alias_inventory_fail(d,VMM_ALIAS_RESERVED,level);
   uint64_t size=level==2?0x40000000ull:level==3?0x200000ull:4096;
@@ -105,7 +105,17 @@ static bool alias_inventory_walk(uint64_t root,const struct vmm_alias_span *span
    uint64_t end=physical+size,qend=q->physical+(uint64_t)q->pages*4096;if(end>qend)end=qend;
    if(lo>=end)continue;
    if(absent) {
+    if(target==ALIAS_PAGE_CENSUS && result.matches[0]++)continue;
     first=(struct vmm_unmapped_detail){.prefix=result,.virtual_base=va,.physical=physical,.bytes=size,.entry=entry,.span=i};
+    uint64_t common=entry,combined=entry;
+    for(unsigned j=1;j<=depth;j++) {
+     common&=stack[j].parent;
+     combined|=stack[j].parent;
+    }
+    first.writable=!!(common&VMM_PAGE_WRITABLE);
+    first.user=!!(common&VMM_PAGE_USER);
+    first.no_execute=!!(combined&VMM_PAGE_NO_EXECUTE);
+    if(target==ALIAS_PAGE_CENSUS) {first.walk.level=level;continue;}
     first.walk.level=level;found=true;goto finish;
    }
    /* Each device register must have the requested write permission on a supervisor-only, NX
@@ -134,6 +144,7 @@ finish:
 #endif
  /* No pointer conversion/callback follows these terminal context reads. */
  if((final_flags&512) || read_cr3()!=root)return alias_inventory_fail(d,VMM_ALIAS_ROOT,3);
+ if(target==ALIAS_PAGE_CENSUS)*conflict=first;
  if(found) {
   if(conflict)*conflict=first;
   return alias_inventory_fail(d,VMM_ALIAS_PRESENT,first.walk.level);
@@ -163,4 +174,14 @@ bool vmm_diagnostic_kernel_physical_unmapped(uint64_t root,const struct vmm_phys
  bool ok=alias_inventory_walk(root,query,count,bits,ram,ram_count,out,&detail,ALIAS_ABSENT,d);
  if(d)d->walk=detail;
  return ok;
+}
+
+bool vmm_diagnostic_page_aliases(uint64_t root,uint64_t physical,unsigned bits,
+ const struct vmm_alias_ram *ram,unsigned ram_count,unsigned *matches,struct vmm_unmapped_detail *first) {
+ const struct vmm_alias_span page={.physical=physical,.pages=1};
+ struct vmm_alias_inventory inventory;
+ if(!matches || !first || !alias_inventory_walk(root,&page,1,bits,ram,ram_count,&inventory,NULL,
+                                               ALIAS_PAGE_CENSUS,first))return false;
+ *matches=inventory.matches[0];
+ return true;
 }

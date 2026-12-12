@@ -36,6 +36,29 @@ int main(void) {
  assert(!unique_alias_regression());
  for(unsigned i=0;i<260;i++){t[i]=aligned_alloc(4096,4096);assert(t[i]);}
  unmapped_layout();assert(absent());assert(result.tables==9 && result.entries==4608);
+ /* Count all aliases without relaxing the first-conflict admission rule. */
+ unsigned hits=99;
+ struct vmm_unmapped_detail leaf={0};
+#define CENSUS() vmm_diagnostic_page_aliases(root,pa,52,&ram[1],1,&hits,&leaf)
+ assert(CENSUS() && !hits && !leaf.entry);
+ t[3][0]=pa|7;
+ t[0][256]=(uint64_t)t[1]|VMM_PAGE_NO_EXECUTE|1;
+ t[3][1]=pa|3;
+ assert(CENSUS() && hits==2 && leaf.virtual_base==va && leaf.walk.level==4);
+ assert(!leaf.writable && !leaf.user && leaf.no_execute && leaf.entry==(pa|7));
+ assert(!absent() && absent_detail.walk.reason==VMM_ALIAS_PRESENT && !absent_detail.writable &&
+        !absent_detail.user && absent_detail.no_execute);
+ unmapped_layout();t[2][0]=pa|0x1083;
+ assert(CENSUS() && hits==1 && leaf.writable && !leaf.no_execute && leaf.bytes==0x200000);
+ unmapped_layout();t[1][0]=0x80000000ull|0x1087;t[0][256]|=4;
+ assert(CENSUS() && hits==1 && leaf.user && leaf.physical==0x80000000 && leaf.bytes==0x40000000);
+ for(unsigned mode=1;mode<=2;mode++) {
+  unmapped_layout();t[3][0]=pa|3;terminal_drift=mode;hits=99;leaf.entry=42;
+  assert(!CENSUS() && hits==99 && leaf.entry==42);
+ }
+ unmapped_layout();t[3][0]=pa|3;t[0][511]=pa|3;
+ assert(!CENSUS() && hits==99 && leaf.entry==42);
+#undef CENSUS
  /* Every candidate page can have a hidden mapping, including the last leaf. */
  for(unsigned i=0;i<3072;i++) {
   unmapped_layout();unsigned n=i/512,index=i%512;

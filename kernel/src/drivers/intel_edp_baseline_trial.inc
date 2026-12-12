@@ -1024,6 +1024,10 @@ static bool edp_live_census_clock(struct edp_adapter *a, struct edp_dark_census 
     return at - c->begin < EDP_LIVE_CENSUS_US;
 }
 
+#ifdef SRVROS_INTEL_PEER_DMA
+static struct vmm_unmapped_detail peer_guard_conflict;
+#endif
+
 static bool edp_live_guard_step(struct edp_adapter *a, struct edp_live_census *live)
 {
     struct vmm_alias_inventory inventory;
@@ -1077,6 +1081,10 @@ static bool edp_live_guard_step(struct edp_adapter *a, struct edp_live_census *l
         ok = vmm_reserved_guard_close(&live->cpu_guard,&inventory,&detail);
     }
     if (flags & (1ull << 9)) __asm__ volatile("sti" ::: "memory");
+#ifdef SRVROS_INTEL_PEER_DMA
+    if (!ok && live->guard_mailbox && !live->guard_stage && detail.walk.reason == VMM_ALIAS_PRESENT)
+        peer_guard_conflict = detail;
+#endif
     if (ok) live->guard_tables[live->guard_stage++] = inventory.tables;
     else live->guard_reason = detail.walk.reason ? detail.walk.reason : VMM_ALIAS_GUARD;
     return ok;

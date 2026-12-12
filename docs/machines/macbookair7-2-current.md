@@ -1,12 +1,37 @@
 # MacBookAir7,2 current status
 
-Updated 2026-12-11 (America/New_York). Reference A1466 with partial desktop/device acceptance.
+Updated 2026-12-12 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
 
 The inherited-framebuffer desktop remains usable, with independent evidence for
 keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
+
+## December 12 mailbox mapping diagnosis pending native test
+
+PR 301 at `ad398dc4a` with integration main `2ebfba776`. The same
+`peer-mailbox` recipe now emits mailbox receipt version 2. A stage 5
+CPU guard refusal for an existing mapping must include seven
+`intel-peer-alias` rows. Slot 0 preserves the actual first leaf from
+guard admission, including its virtual and physical bases, level, size,
+raw entry and effective R/W, user and NX bits across all ancestors.
+
+Slots 1–3 count mappings of each OpRegion page and report the first
+leaf for each. Slots 4–6 repeat the scans after the temporary MMIO
+aliases have retired, still under the display pin. Only page tables
+are read. An interrupted scan is invalid even if no leaf was recorded.
+The decoder checks leaf geometry and permissions, derives the PAT
+index and compares against the logged direct-map offset. A direct-map
+address alone does not identify who installed a translation. Counts
+above one require further investigation of the additional aliases.
+
+The original guard remains mandatory. A completed mapping diagnosis
+on refusal leaves the ownership trial incomplete. It cannot reenter
+the switch path. If admission succeeds, the existing reversible
+mailbox trial runs. No GGTT writes or plane changes are enabled.
+The VMM host fixtures covered 4 KiB, 2 MiB and 1 GiB leaves, duplicate
+aliases, ancestor restrictions and interrupted scans.
 
 ## December 11 firmware mailbox trial stopped at CPU guard admission
 

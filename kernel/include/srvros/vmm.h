@@ -102,7 +102,13 @@ struct vmm_unmapped_detail {
  struct vmm_alias_inventory prefix;
  uint64_t virtual_base,physical,bytes,entry;
  uint32_t span;
+ uint32_t writable,user,no_execute; /* Effective path, before CR0.WP and other CPU policy. */
 };
+/* Count every translation of one physical page. Return the first leaf and
+ * its hierarchy permissions only after a complete, context-checked walk.
+ * The target may be reserved. No target load or ownership implication. */
+bool vmm_diagnostic_page_aliases(uint64_t root,uint64_t physical,unsigned bits,
+ const struct vmm_alias_ram *ram,unsigned ram_count,unsigned *matches,struct vmm_unmapped_detail *first);
 bool vmm_diagnostic_kernel_physical_unmapped(uint64_t root,
  const struct vmm_physical_span *,unsigned count,unsigned physical_bits,
  const struct vmm_alias_ram *,unsigned ram_count,

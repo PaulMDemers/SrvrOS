@@ -545,6 +545,7 @@ static bool peer_close_display(struct edp_adapter *a)
 
 #include "intel_peer_proxy.inc"
 #include "intel_peer_mailbox.inc"
+#include "intel_peer_conflict.inc"
 
 static bool peer_identity_inventory(uint64_t deadline)
 {
@@ -850,7 +851,11 @@ static bool peer_graphics_prepare(struct edp_adapter *a)
         peer_mailbox.nvs = peer_mailbox_nvs();
         if (!peer_mailbox_route()) return false;
     }
-    if (!peer_proxy_observe(a, 0) || !edp_live_guard_step(a, live)) return false;
+    if (!peer_proxy_observe(a, 0)) return false;
+    if (!edp_live_guard_step(a, live)) {
+        peer_conflict_scan(a, 0);
+        return false;
+    }
     if (live->guard_alternate) peer_graphics.guard_epoch = live->cpu_guard.epoch;
     return edp_span_reread(a, live, &peer_graphics.admitted) &&
         peer_graphics.admitted == EDP_SCANOUT_PAGES &&
@@ -1096,6 +1101,7 @@ int intel_peer_dma_probe_boot(enum intel_peer_dma_boot_mode mode)
             (peer_trial.pci.writes && peer_trial.pci.state != INTEL_PEER_PCI_RESTORED) ||
             (peer_trial.remap.writes && peer_trial.remap.state != INTEL_PEER_DMA_RESTORED);
         if (!peer_trial.retained && peer_graphics_close(a) && peer_retire_alias() && edp_unmap_all(a)) {
+            if (peer_conflict[0].valid) peer_conflict_scan(a, 1);
             if (peer_trial.table && peer_trial.table != peer_trial.original.root &&
                 pmm_frame_has_tag(peer_trial.table, PMM_FRAME_DMA)) {
                 pmm_free_frame(peer_trial.table);
@@ -1174,7 +1180,10 @@ int intel_peer_dma_probe_boot(enum intel_peer_dma_boot_mode mode)
             (uint64_t)tiled->matches, (uint64_t)tiled->aliases,
             (uint64_t)(peer_trial.scanout.complete && peer_trial.tiled_verified));
     }
-    if (peer_graphics.live.guard_mailbox) peer_mailbox_report();
+    if (peer_graphics.live.guard_mailbox) {
+        peer_mailbox_report();
+        peer_conflict_report();
+    }
     if (peer_graphics.live.guard_proxy) peer_proxy_report();
     if (peer_graphics.live.guard_alternate)
         console_printf("intel-peer-surface: v=1 epoch=%u aperture=%x physical=%x pages=%u pins=%u routes=%u strap=%x blockers=%u fault=%u authority=none\n",

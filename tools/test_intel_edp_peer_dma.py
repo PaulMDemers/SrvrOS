@@ -238,6 +238,31 @@ class PeerBootTest(unittest.TestCase):
         row = 'intel-peer-fenced: v=1 root=0x401000 passes=3 entries=4452 authority=none\n'
         return command, pre, row, samples
 
+    def test_mailbox_alias_observations(self):
+        from intel_edp_peer_dma import alias_diagnosis
+        offsets = ['hhdm offset: 0xffff800000000000']
+        rows = [f'intel-peer-alias: v=1 slot={i} valid=1 hits={int(i != 0)} level=3 '
+                'va=0xffff80008ac00000 pa=0x8ac00000 bytes=2097152 entry=0x8ac01083 '
+                'rw=0 user=0 nx=1 authority=none' for i in range(7)]
+        report = alias_diagnosis(rows, offsets)
+        self.assertTrue(report['scans_complete'] and report['same_first_leaves'] and report['overlaps_mailbox'])
+        self.assertEqual(report['before'][2]['page_va'], 0xffff80008ad05000)
+        self.assertEqual(report['after'][0]['pat_index'], 4)
+        self.assertTrue(report['refusal']['direct_map'])
+        for old, new in (('slot=1','slot=0'), ('valid=1','valid=0'), ('hits=1','hits=0'),
+                         ('level=3','level=2'), ('bytes=2097152','bytes=4096'), ('user=0','user=1'),
+                         ('0x8ac01083','0x8ac01003'), ('authority=none','authority=write'),
+                         ('0xffff80008ac00000','0x80008ac00000'), ('8ac0','8ae0')):
+            with self.subTest(field=old), self.assertRaises(ValueError):
+                alias_diagnosis(rows[:1] + [rows[1].replace(old, new)] + rows[2:], offsets)
+        with self.assertRaises(ValueError):
+            alias_diagnosis(rows[:-1], offsets)
+        changed = rows[:6] + [rows[6].replace('hits=1','hits=2')]
+        self.assertFalse(alias_diagnosis(changed, offsets)['same_first_leaves'])
+        rows[6] = ('intel-peer-alias: v=1 slot=6 valid=0 hits=0 level=0 va=0 pa=0 bytes=0 entry=0 '
+                   'rw=0 user=0 nx=0 authority=none')
+        self.assertFalse(alias_diagnosis(rows, offsets)['scans_complete'])
+
     def test_mailbox_exclusion(self):
         from intel_edp_peer_dma import MAILBOX_PROFILE
         command, pre, fenced, _ = self.fenced_fixture('peer-mailbox')

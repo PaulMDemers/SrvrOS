@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <srvros/intel_peer_dma_tables.h>
 #include <stdbool.h>
+#include <srvros/vmm.h>
 
 #define LIMINE_MEMMAP_ACPI_NVS 3
 #define PEER_PCH_PMBASE 0x1800
@@ -14,10 +15,15 @@ struct peer_pch_sample {
     uint64_t end, trap[4];
     unsigned pmcon, smi_enable, smi_status, trap_status;
 };
-static struct { struct peer_pch_sample pch[2]; } peer_trial;
+static struct {
+    struct peer_pch_sample pch[2];
+    unsigned stage, switch_step;
+    struct { unsigned writes; } pci, remap;
+    struct { struct vmm_alias_ram ranges[1]; unsigned count; } ram;
+} peer_trial;
 struct edp_requester_sample { unsigned asls, swsci; };
 static struct {
-    struct { bool guard_mailbox; } live;
+    struct { bool guard_mailbox; unsigned guard_stage; } live;
     struct edp_requester_sample requester;
     uint64_t guard_epoch;
 } peer_graphics;
@@ -37,6 +43,45 @@ static unsigned pci_read_config32(const struct pci_device *d, unsigned offset)
 }
 static bool edp_held(void *p) { return p == &edp_session && fault != 6; }
 #include "../kernel/src/drivers/intel_peer_mailbox.inc"
+
+#define PEER_ROOT 5
+struct edp_adapter { struct { struct { uint64_t cr3; } common; } backing; };
+static struct vmm_unmapped_detail peer_guard_conflict;
+static unsigned scans;
+static bool peer_display_held(void) { return fault != 7; }
+bool vmm_diagnostic_page_aliases(uint64_t root, uint64_t physical, unsigned bits,
+    const struct vmm_alias_ram *ram, unsigned count, unsigned *matches, struct vmm_unmapped_detail *leaf)
+{
+    assert(root == 4096 && bits == 39 && ram == peer_trial.ram.ranges && count == 1);
+    assert(physical == 0x8ad03000 + (scans % 3) * 4096);
+    ++scans;
+    *matches = 1;
+    leaf->physical = physical;
+    return scans != 5;
+}
+#include "../kernel/src/drivers/intel_peer_conflict.inc"
+
+static void conflict_test(void)
+{
+    struct edp_adapter a = {.backing.common.cr3=4096};
+    peer_trial.ram.count = 1;
+    peer_trial.stage = PEER_ROOT;
+    peer_conflict_scan(&a, 0);
+    peer_guard_conflict.walk.reason = VMM_ALIAS_PRESENT;
+    peer_guard_conflict.physical = 0x8ad04000;
+    peer_trial.remap.writes = 1;
+    peer_conflict_scan(&a, 0);
+    assert(!scans && !peer_conflict[0].valid);
+    peer_trial.remap.writes = 0;
+    peer_conflict_scan(&a, 0);
+    assert(scans == 3 && peer_conflict[0].leaf.physical == 0x8ad04000);
+    for(unsigned i=1; i<=3; ++i) assert(peer_conflict[i].valid && peer_conflict[i].hits == 1);
+    peer_conflict_scan(&a, 1);
+    assert(scans == 5 && peer_conflict[4].valid && !peer_conflict[5].valid && !peer_conflict[6].valid);
+    assert(!peer_conflict[5].hits && !peer_conflict[5].leaf.physical);
+    peer_conflict_report();
+    puts("PASS admission conflict retained, three pages scanned, incomplete second scan marked");
+}
 
 int main(void)
 {
@@ -76,5 +121,6 @@ int main(void)
     ++peer_trial.pch[1].smi_status;
     assert(!peer_mailbox_close());
     peer_mailbox_report();
+    conflict_test();
     puts("PASS OpRegion bounds, firmware route changes, SMI and trap drift");
 }

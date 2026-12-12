@@ -17,6 +17,7 @@ BARS_DRAIN_PROFILE = 'intel-edp-peer-bars-drain-v1'
 IO_DECODE_PROFILE = 'intel-edp-peer-io-decode-v1'
 MAILBOX_PROFILE = 'intel-edp-peer-mailbox-v1'
 MAILBOX_ROW = 'intel-peer-mailbox:'
+ALIAS_ROW = 'intel-peer-alias:'
 PROXY_PROFILE = 'intel-edp-peer-proxy-v1'
 PROXY_ROW = 'intel-peer-proxy:'
 SURFACE_PROFILE = 'intel-edp-peer-surface-v1'
@@ -65,6 +66,53 @@ KEYS = ('v stage complete retained acquired released pci_state pci_writes stoppe
         'alias_reason ggtt_writes').split()
 XHCI_HEX = ('id', 'bar_lo', 'bar_hi', 'pci_command', 'cap', 'hcs', 'hcc', 'ext')
 XHCI_KEYS = ('v', 'step', *XHCI_HEX, 'mtrr', 'pat', 'effective')
+
+
+def alias_diagnosis(rows, lines):
+    """Decode a refusal and two independent scans, without crediting ownership."""
+    offsets = [line for line in lines if line.startswith('hhdm offset:')]
+    if len(rows) != 7 or len(offsets) != 1 or not re.fullmatch(r'hhdm offset: 0x[0-9a-f]{16}', offsets[0]):
+        raise ValueError('Missing CPU mapping observations or direct-map offset')
+    offset = int(offsets[0].split()[-1], 16)
+    if offset < 0xffff800000000000 or offset & 4095:
+        raise ValueError('Invalid direct-map offset')
+    keys = ('v', 'slot', 'valid', 'hits', 'level', 'va', 'pa', 'bytes', 'entry', 'rw', 'user', 'nx')
+    suffix = ' authority=none'
+    observations = []
+    for i, line in enumerate(rows):
+        if not line.endswith(suffix):
+            raise ValueError('Unexpected CPU alias authority')
+        row = fields(line.removesuffix(suffix), ALIAS_ROW, keys, ('va', 'pa', 'entry'))
+        observations.append(row)
+        slot, valid, hits, level, va, pa, size, entry, rw, user, nx = (row[k] for k in keys[1:])
+        if (slot != i or valid > 1 or hits > 256 * 512 or (not i and (not valid or hits))
+                or (i and not valid and hits) or (i not in (0, 1, 4) and valid and not observations[i-1]['valid'])):
+            raise ValueError('Invalid CPU mapping scan order or count')
+        if i and not hits:
+            if any(row[k] for k in keys[4:]):
+                raise ValueError('Unexpected leaf for empty or interrupted scan')
+            continue
+        if (level not in (2, 3, 4) or size != 1 << (12 + 9 * (4-level)) or (va | pa) & (size-1)
+                or (1 << 47) <= va < 0xffff800000000000 or pa + size > 1 << 39
+                or entry & ~((1 << 63) | ((1 << 39)-1)) or not entry & 1
+                or (level < 4 and not entry & 128) or (entry & ((1 << 39)-1) & ~(size-1)) != pa
+                or entry & (size-1) & ~0x1fff or max(rw, user, nx) > 1
+                or (rw and not entry & 2) or (user and not entry & 4) or (entry >> 63 and not nx)):
+            raise ValueError('Invalid CPU leaf geometry or effective permission')
+        row['pat_index'] = ((entry >> 3) & 3) | (((entry >> (7 if level == 4 else 12)) & 1) << 2)
+        row['direct_map'] = va == offset + pa
+        if i:
+            page = 0x8ad03000 + ((i-1) % 3) * 4096
+            if not pa <= page < pa + size:
+                raise ValueError('CPU leaf does not cover the requested mailbox page')
+            row['page_va'] = va + page - pa
+    first, before, after = observations[0], observations[1:4], observations[4:]
+    complete = all(row['valid'] for row in observations)
+    return dict(refusal=first, before=before, after=after, scans_complete=complete,
+                overlaps_mailbox=first['pa'] < 0x8ad06000 and first['pa'] + first['bytes'] > 0x8ad03000,
+                same_first_leaves=complete and all(
+                    all(a[k] == b[k] for k in ('hits', 'va', 'pa', 'bytes', 'rw', 'user', 'nx'))
+                    and not (a['entry'] ^ b['entry']) & ~0x60 for a, b in zip(before, after)))
 
 
 def fenced_identity(arena, private, *, proxy=False, mailbox=False):
@@ -623,7 +671,7 @@ def result(text, *, native=True, preflight=False, identity_live=False, scanout=F
         if not mailbox_rows[0].endswith(suffix):
             raise ValueError('Unexpected firmware authority')
         keys = ('v', 'nvs', 'pages', 'checks', 'asls', 'swsci', 'stable')
-        box = fields(mailbox_rows[0].removesuffix(suffix), MAILBOX_ROW, keys, ('asls', 'swsci'))
+        box = fields(mailbox_rows[0].removesuffix(suffix), MAILBOX_ROW, keys, ('asls', 'swsci'), versions=(1, 2))
         nvs, pages, checks, asls, swsci, stable = (box[k] for k in keys[1:])
         if (nvs > 1 or pages != (3 if epoch else 0) or checks >= 1 << 32
                 or (checks and (not nvs or not pch_rows)) or (pages and not checks)
@@ -636,6 +684,16 @@ def result(text, *, native=True, preflight=False, identity_live=False, scanout=F
                 or (not native and any(box[k] for k in keys[1:]))):
             raise ValueError('Invalid firmware mailbox guard or changed routing')
         report['mailbox'] = box
+    alias_rows = [line for line in lines if line.startswith(ALIAS_ROW)]
+    expected = mailbox and box['v'] == 2 and fault == 12 and not epoch and stage == 5
+    if bool(alias_rows) != expected:
+        raise ValueError('Missing or unexpected CPU mapping diagnosis')
+    if expected:
+        if (not native or complete or retained or not report['released'] or report['switch']['step']
+                or report['pci_writes'] or report['remap_writes'] or drain['pci_writes']
+                or not nvs or checks != 1 or data['samples'] != 1 or data['checks'] != 2):
+            raise ValueError('CPU conflict outside the pre-switch refusal path')
+        report['alias_diagnosis'] = alias_diagnosis(alias_rows, lines)
     marker = 'laptop-capture: completed=' + ('yes' if complete else 'NO')
     if [line for line in lines if line.startswith('laptop-capture: completed=')] != [marker]:
         raise ValueError('Peer control and capture completion differ')
@@ -649,7 +707,9 @@ def checkpoint(pre, terminal, native=False, *, preflight=False, identity_live=Fa
                            'intel-cache-', ROW + ' v=', XHCI_ROW, INVENTORY_ROW, TABLE_ROW, PCI_ROW, IDENTITY_ROW,
                            EFI_PREPARATION_ROW, EFI_TRANSITION_ROW, EFI_GRAPHICS_ROW, EFI_LIFETIME_ROW, EFI_CLONE_ROW,
                            SWITCH_ROW, SCANOUT_ROW, DISPLAY_BARS_ROW, GRAPHICS_DRAIN_ROW, GRAPHICS_SCOPE_ROW,
-                           JOINED_ROW, IO_DECODE_ROW, PCH_SMI_ROW, RC6_ROW, FRESH_RANGE_ROW, TILED_RANGE_ROW, FRAME_ROW, FENCED_ROW, SURFACE_ROW, PROXY_ROW, MAILBOX_ROW)
+                           JOINED_ROW, IO_DECODE_ROW, PCH_SMI_ROW, RC6_ROW, FRESH_RANGE_ROW, TILED_RANGE_ROW, FRAME_ROW, FENCED_ROW, SURFACE_ROW, PROXY_ROW, MAILBOX_ROW, ALIAS_ROW)
+    if mailbox:
+        checkpoint_prefixes += ('hhdm offset:',)
     before = [line for line in pre.splitlines() if line.startswith(checkpoint_prefixes)]
     after = [line for line in terminal.splitlines() if line.startswith(checkpoint_prefixes)]
     commands = [line.split('=', 1)[1] for line in before if line.startswith(checkpoint_prefixes[0])]
