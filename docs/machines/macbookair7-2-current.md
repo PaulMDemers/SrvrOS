@@ -8,22 +8,18 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
-## December 12 early boot frame owner pending native test
+## December 12 early boot frame owner passed on the Air
 
-Air7,2 PR 301 at `de261b249`, integration base `2ebfba776`. PR 567
-and PR 590 cover separate machines. Bind the boot display lease, CPU
-guard, upper range, private RAM, active peer root and both completed
-memory drains under the same graphics PCI hold. Run the renderer and
-mapping rehearsal before PCI restoration. Keep the full GT reset,
-hardware GGTT stores, engine submission and plane switches disabled.
-
-The opt-in `peer-owner` diagnostic reserves the last 5 ms of the 100 ms
-PCI budget for restoration. Expect phase 5 after a verified private draw,
-flush, simulated bind and rollback, followed by the independent RAM and
-GGTT checks. Phase 6 records a refused attempt. Phase 0 means the owner
-was never entered. All three grant zero hardware write authority.
-Host tests cover binding drift, reentry, timeout, clock reversal and
-each child failure. Native timing and restoration still need verification.
+Release `ddbef46c95af1674` at `8a6dc8ec1`, session
+`session-0006627451097843-00`. Stage 13 replay passed. Both memory
+drains completed before the owner entered. Phase 5 returned after 667
+checks in 48,273 µs. The CPU copied, flushed and verified 1,484 pages
+in 41,002 µs. All 1,484 simulated mappings rolled back before PCI
+restoration. The full PCI hold took 67,448 µs of the 100,000 µs budget.
+The independent RAM check matched digest `f71421456a483ba5` across
+all pages. The CPU split, peer root and PCI command were restored
+and the driver released its resources. No hardware GGTT stores, engine
+submission, reset or plane switch occurred.
 
 Outstanding work includes firmware and internal requester exclusion,
 retirement of writes targeting GPU registers, engine and cache retirement,
