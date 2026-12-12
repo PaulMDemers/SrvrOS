@@ -58,6 +58,17 @@ bool intel_bdw_private_frame(struct bdw_private_result *out, uint32_t *stage,
         out->flushed += count;
     }
 
+    return intel_bdw_private_verify(out, destination, bytes, ctx, held);
+}
+
+bool intel_bdw_private_verify(struct bdw_private_result *out, const void *destination,
+    uint64_t bytes, void *ctx, bool (*held)(void *))
+{
+    const uintptr_t dst = (uintptr_t)destination, report = (uintptr_t)out;
+    if (!out || !held || !destination || dst % PAGE || bytes != BDW_PRIVATE_PAGES * PAGE ||
+        dst > UINTPTR_MAX - bytes || report > UINTPTR_MAX - sizeof(*out) ||
+        (report < dst + bytes && dst < report + sizeof(*out)) ||
+        out->verified || out->digest) return false;
     /* Decode in physical page order independently of the row-copy loops.
      * Verify all padding, including the entire 128-page fetch tail. */
     const volatile uint32_t *words = destination;

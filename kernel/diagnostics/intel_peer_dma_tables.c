@@ -268,3 +268,75 @@ size_t intel_peer_dma_build_air_mailbox_identity(const struct intel_peer_dma_lay
         return 0;
     return build_identity(layout, private_begin, private_end, IDENTITY_AIR_MAILBOX);
 }
+
+/* Validate the actual tree, including unused entries. Never follow an
+ * unchecked physical link. Child pages are allocated in depth-first order. */
+struct air_walk {
+    const volatile uint64_t *arena;
+    uint64_t base, image;
+    size_t next, used;
+};
+
+static bool air_level(struct air_walk *w, uint64_t start, unsigned shift)
+{
+    if (w->next >= w->used) return false;
+    const volatile uint64_t *page = w->arena + w->next++ * PAGE_WORDS;
+    const struct physical_range deny[] = {
+        {w->base, w->base + 16 * PAGE_SIZE},
+        {w->image, w->image + AIR_BOOT_SCANOUT_PAGES * PAGE_SIZE},
+        {0x8ad03000, 0x8ad06000}, {0x8b800000, 0x90000000},
+        {0xb0000000, 0xc1000000}, {0xc1610000, 0xc1614000},
+        {0xfed1d000, 0xfed1e000}, {0xfed90000, 0xfed92000},
+        {0xfee00000, 0xfef00000},
+    };
+    if (shift == 30) {
+        for (size_t j = 2; j < sizeof deny / sizeof deny[0]; ++j)
+            for (unsigned k = 0; k < 2; ++k)
+                if (overlap(deny[k].begin, deny[k].end, deny[j].begin, deny[j].end)) return false;
+    }
+    const uint64_t step = UINT64_C(1) << shift;
+    for (unsigned i = 0; i < PAGE_WORDS; ++i) {
+        const uint64_t first = start + i * step, last = first + step;
+        bool blocked = false, split = false;
+        for (size_t j = 0; j < sizeof deny / sizeof deny[0]; ++j) {
+            if (last <= deny[j].begin || first >= deny[j].end) continue;
+            if (first >= deny[j].begin && last <= deny[j].end) blocked = true;
+            else split = true;
+        }
+        const uint64_t entry = page[i];
+        if (blocked) {
+            if (entry) return false;
+        } else if (split) {
+            if (shift == 12 || entry != (w->base + w->next * PAGE_SIZE + 3) ||
+                !air_level(w, first, shift - 9)) return false;
+        } else if (entry != (first | (shift == 12 ? 3u : 0x83u))) return false;
+    }
+    return true;
+}
+
+bool intel_peer_dma_check_air_mailbox(const uint64_t *arena, uint64_t physical,
+                                     size_t used, uint64_t private_begin)
+{
+    const uint64_t end = physical + 16 * PAGE_SIZE;
+    const uint64_t image_end = private_begin + AIR_BOOT_SCANOUT_PAGES * PAGE_SIZE;
+    if (!arena || (uintptr_t)arena % PAGE_SIZE || used < 5 || used >= 16 ||
+        (uintptr_t)arena > UINTPTR_MAX - 16 * PAGE_SIZE ||
+        end > UINT64_C(0x100000000) || image_end > UINT64_C(0x100000000) ||
+        !allowed_physical_range(physical, end) || !allowed_physical_range(private_begin, image_end) ||
+        overlap(physical, end, private_begin, image_end)) return false;
+    struct air_walk w = {arena, physical, private_begin, 4, used};
+    const volatile uint64_t *root = w.arena, *other = root + PAGE_WORDS;
+    const volatile uint64_t *zero = other + PAGE_WORDS, *top = zero + PAGE_WORDS;
+    const uint64_t context = physical + 3 * PAGE_SIZE + 1;
+    for (unsigned i = 0; i < 256; ++i) {
+        unsigned k = 2 * i;
+        if (root[k] != physical + (i ? 1 : 2) * PAGE_SIZE + 1 || root[k+1] ||
+            other[k] != context || other[k+1] != 0x102 ||
+            zero[k] != (i == 0x10 ? 0 : context) || zero[k+1] != (i == 0x10 ? 0 : 0x102))
+            return false;
+    }
+    if (top[0] != physical + 4 * PAGE_SIZE + 3) return false;
+    for (unsigned i = 1; i < PAGE_WORDS; ++i)
+        if (top[i]) return false;
+    return air_level(&w, 0, 30) && w.next == used;
+}

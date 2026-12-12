@@ -8,6 +8,36 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
+## December 12 CPU-rendered private image qualification pending native test
+
+Air7,2 PR 301 at `9d3e720e1`, integration base `2ebfba776`. Air6,1
+PR 567 and Pro11,2 PR 590 remain independent. Audit the encoded Air
+mailbox VT-d tree and test an independent X-tiled RAM image across
+both system-memory drains and the closing GGTT scan. Keep the upper
+reservation, peer root and CPU guard in place. No plane, pixel aperture
+or GGTT stores. This work depends on the existing private image codec,
+peer DMA harness and recovery path.
+
+Use `intel-edp-peer-shadow-v1` only for the Air. Check all root and
+context entries, the single high-level pointer and every reachable
+translation word against the Air identity policy. Require canonical
+child addresses, exact page permissions and no alternate mappings.
+The last arena page stays available for the CPU split. Recheck the
+tree before enabling translation, then four times under the live root
+around the first and second image observations. Render once after the
+first GGTT scan. After PCI command restoration and the second GGTT scan,
+decode every word again including the 128-page fetch tail without
+repairing the image. Require both digests `0xf71421456a483ba5` before
+accepting the diagnostic. Preserve the two-second census limit.
+
+For CPU rendering, reserve space above BAR2 to avoid a linear aperture
+route to the new image. This allows deferring blitter submission and
+accelerated rendering. It still requires exclusive GGTT control,
+retirement of prior register/table writes, firmware and internal GPU
+exclusion, engine and cache completion and a translated access witness
+before publishing a new backing. Matching snapshots cannot grant those
+rights. The private allocation stays reserved until reset.
+
 ## December 12 GPU destination layout passed on the Air
 
 Release `e37712f31540d80e` at `066066821`, session

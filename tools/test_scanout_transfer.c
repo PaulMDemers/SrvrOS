@@ -1842,6 +1842,23 @@ static int private_test(const char *mode)
     if (ok) {
         assert(private_report.digest == UINT64_C(0xf71421456a483ba5));
         assert(private_report.verified == BDW_PRIVATE_PAGES);
+        struct bdw_private_result check = {0};
+        assert(intel_bdw_private_verify(&check, private_image, sizeof private_image, &private_report, private_held));
+        assert(check.digest == private_report.digest && check.verified == BDW_PRIVATE_PAGES);
+        assert(!intel_bdw_private_verify(&check, private_image, sizeof private_image, &private_report, private_held));
+        const unsigned locations[][2] = {{0,8},{11,32},{1483,1023}};
+        for (unsigned i = 0; i < 3; ++i) {
+            unsigned page = locations[i][0], word = locations[i][1];
+            private_image[page][word] ^= 1;
+            check = (struct bdw_private_result){0};
+            assert(!intel_bdw_private_verify(&check, private_image, sizeof private_image, &private_report, private_held));
+            assert(check.verified == page && !check.digest);
+            private_image[page][word] ^= 1;
+        }
+        check = (struct bdw_private_result){0};
+        private_case = "refused";
+        assert(!intel_bdw_private_verify(&check, private_image, sizeof private_image, &private_report, private_held));
+        private_case = "good";
         assert(!intel_bdw_private_frame(&private_report, src, private_image, sizeof(private_image),
                                         &private_report, private_held, private_flush));
     } else assert(!private_report.digest);

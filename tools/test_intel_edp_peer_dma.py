@@ -386,6 +386,26 @@ class PeerBootTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             check(pre,layout.replace('865990','865991'),native=True)
 
+        from intel_edp_peer_dma import SHADOW_PROFILE
+        parse, decode, check = trial_parsers(SHADOW_PROFILE)
+        frame = ('intel-peer-frame: v=1 physical=0x411000 begin=760000 end=846400 copied=1484 '
+                 'flushed=1484 verified=1484 digest=0xf71421456a483ba5 complete=1 authority=none\n')
+        shadow = ('intel-peer-shadow: v=1 trees=4 begin=865991 end=865999 verified=1484 '
+                  'digest=0xf71421456a483ba5 authority=none\n')
+        final = layout.replace('peer-route srvros.', 'peer-shadow srvros.').replace(row,row+shadow+frame)
+        pre = final.split('laptop-capture: completed=')[0]
+        self.assertTrue(check(pre,final,native=True))
+        self.assertFalse(decode(final)['native_complete'])
+        for old, new in [('trees=4','trees=3'), ('865991','865989'), ('865999','866001'),
+                         ('1484','1483'), ('3ba5','3ba4'), ('authority=none','authority=write'),
+                         (shadow,''), (shadow,shadow*2)]:
+            with self.subTest(field=old), self.assertRaises(ValueError):
+                decode(final.replace(shadow,shadow.replace(old,new)))
+        with self.assertRaises(ValueError):
+            check(pre,final.replace('865991','865992'),native=True)
+        with self.assertRaises(ValueError):
+            decode(final.replace(frame,''))
+
     def test_display_audio_exclusion(self):
         from intel_edp_peer_dma import PROXY_PROFILE
         command, pre, fenced, _ = self.fenced_fixture('peer-proxy')

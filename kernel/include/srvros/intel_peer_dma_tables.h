@@ -1,6 +1,7 @@
 #ifndef SRVROS_INTEL_PEER_DMA_TABLES_H
 #define SRVROS_INTEL_PEER_DMA_TABLES_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -65,4 +66,8 @@ size_t intel_peer_dma_build_air_mailbox_identity(const struct intel_peer_dma_lay
                                                  uint64_t private_begin, uint64_t private_end);
 size_t intel_peer_dma_build_air_proxy_identity(const struct intel_peer_dma_layout *,
                                                uint64_t private_begin, uint64_t private_end);
+/* Independently decode the complete 16-page Air mailbox arena. The caller
+ * supplies stable, cache-synchronized memory. No hardware completion implied. */
+bool intel_peer_dma_check_air_mailbox(const uint64_t *arena, uint64_t physical,
+                                     size_t used, uint64_t private_begin);
 #endif

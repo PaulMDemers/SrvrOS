@@ -18,4 +18,7 @@ struct bdw_private_result {
 bool intel_bdw_private_frame(struct bdw_private_result *, uint32_t *stage,
     void *destination, uint64_t bytes, void *ctx, bool (*held)(void *),
     bool (*flush)(void *, void *, uint32_t));
+/* Decode an existing image without drawing, flushing or repairing it. */
+bool intel_bdw_private_verify(struct bdw_private_result *, const void *image,
+    uint64_t bytes, void *ctx, bool (*held)(void *));
 #endif

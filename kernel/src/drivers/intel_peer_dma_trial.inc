@@ -67,7 +67,10 @@ static struct {
     struct intel_bdw_ggtt_span tiled;
     struct bdw_private_result frame;
     uint64_t frame_begin, frame_end;
-    bool private_frame, frame_verified, fenced_drain;
+    bool private_frame, frame_verified, fenced_drain, shadow;
+    unsigned tree_checks;
+    uint64_t verify_begin, verify_end;
+    struct bdw_private_result recheck;
     struct scanout_interval fresh_loan;
     struct peer_pch_sample pch[2];
     struct air_efi_peer_graphics efi_graphics, kernel_graphics;
@@ -420,7 +423,8 @@ static bool peer_prepare_identity(const struct x86_cache_snapshot *cache)
         intel_peer_dma_build_display_identity(&layout, scratch, private_end) :
         intel_peer_dma_build_identity(&layout, scratch, private_end);
     peer_trial.identity_used = used;
-    if (!used) return false;
+    if (!used || (peer_trial.shadow &&
+        !intel_peer_dma_check_air_mailbox(layout.arena, arena, used, scratch))) return false;
     peer_trial.identity_step = PEER_IDENTITY_BUILT;
     const volatile uint64_t *table = (const volatile uint64_t *)va;
     const uint64_t digest = peer_identity_readback(table, used);
@@ -951,6 +955,9 @@ static void peer_switch_identity(struct edp_adapter *a, struct intel_peer_dma_co
     const uint64_t deadline = peer_trial.start + budget;
     if (!peer_identity_inventory(deadline) || !peer_identity_irta(&peer_trial.identity_irta[0]) ||
         !peer_identity_memory() || !peer_remap_baseline_unchanged()) return;
+    if (peer_trial.shadow && !intel_peer_dma_check_air_mailbox(
+            pmm_phys_to_virt(peer_trial.identity_arena), peer_trial.identity_arena,
+            peer_trial.identity_used, peer_trial.identity_private)) return;
     peer_trial.switch_step = 1;
 
     peer_trial.stage = PEER_TRANSLATION;
@@ -968,8 +975,11 @@ static void peer_switch_identity(struct edp_adapter *a, struct intel_peer_dma_co
     peer_trial.switch_step = 3;
 
     const bool scanout_ok = !peer_trial.full_scanout || (peer_scanout_sweep(a, deadline) &&
-        (!peer_trial.private_frame || peer_frame_run(a)));
-    const bool graphics_ok = !peer_trial.graphics_drain || (scanout_ok && peer_graphics_run(a, deadline));
+        (!peer_trial.shadow || peer_shadow_tree(a, 0)) &&
+        (!peer_trial.private_frame || peer_frame_run(a)) &&
+        (!peer_trial.shadow || peer_shadow_tree(a, 1)));
+    const bool graphics_ok = !peer_trial.graphics_drain || (scanout_ok && peer_graphics_run(a, deadline) &&
+        (!peer_trial.shadow || peer_shadow_verify(a)));
     uint64_t irta;
     if (peer_trial.full_scanout &&
         (a->map_fault || trial_mapping_fault || a->backing.mapped || edp_span_drain.retained ||
@@ -1125,7 +1135,8 @@ int intel_peer_dma_probe_boot(enum intel_peer_dma_boot_mode mode)
     if (peer_trial.stage) return -1;
     peer_trial.stage = PEER_START;
     const bool preflight = mode == INTEL_PEER_BOOT_PREFLIGHT;
-    peer_route.selected = mode == INTEL_PEER_BOOT_ROUTE;
+    peer_trial.shadow = mode == INTEL_PEER_BOOT_SHADOW;
+    peer_route.selected = mode == INTEL_PEER_BOOT_ROUTE || peer_trial.shadow;
     peer_memory.selected = mode == INTEL_PEER_BOOT_RETIRE || peer_route.selected;
     peer_split.isolate = mode == INTEL_PEER_BOOT_ISOLATE || peer_memory.selected;
     peer_split.selected = mode == INTEL_PEER_BOOT_SPLIT;
@@ -1137,7 +1148,7 @@ int intel_peer_dma_probe_boot(enum intel_peer_dma_boot_mode mode)
     peer_trial.upper_drain = mode == INTEL_PEER_BOOT_UPPER_DRAIN || peer_trial.fenced_drain;
     peer_trial.cold_observation = mode == INTEL_PEER_BOOT_RC6 || peer_trial.upper_drain;
     peer_trial.close_io = mode == INTEL_PEER_BOOT_IO_DECODE || peer_trial.upper_drain;
-    peer_trial.private_frame = mode == INTEL_PEER_BOOT_FRAME;
+    peer_trial.private_frame = mode == INTEL_PEER_BOOT_FRAME || peer_trial.shadow;
     peer_trial.fresh_range = mode == INTEL_PEER_BOOT_FRESH_RANGE || peer_trial.upper_drain || peer_trial.private_frame;
     const bool bars_drain = mode == INTEL_PEER_BOOT_BARS_DRAIN || peer_trial.close_io;
     peer_trial.display_bars = mode == INTEL_PEER_BOOT_DISPLAY_BARS || bars_drain || peer_trial.fresh_range;
@@ -1239,6 +1250,10 @@ int intel_peer_dma_probe_boot(enum intel_peer_dma_boot_mode mode)
     }
     if (peer_graphics.live.guard_mailbox) {
         if (peer_route.selected) peer_route_report();
+        if (peer_trial.shadow)
+            console_printf("intel-peer-shadow: v=1 trees=%u begin=%u end=%u verified=%u digest=%x authority=none\n",
+                (uint64_t)peer_trial.tree_checks, peer_trial.verify_begin, peer_trial.verify_end,
+                (uint64_t)peer_trial.recheck.verified, peer_trial.recheck.digest);
         if (peer_memory.selected) peer_memory_report();
         if (peer_split.isolate) peer_isolate_report();
         peer_mailbox_report();

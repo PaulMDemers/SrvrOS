@@ -306,7 +306,31 @@ int main(int argc, char **argv)
     assert(test_identity(FULL_SCANOUT_END, false) <= 16);
     test_display_identity_refusals(test_identity(FULL_SCANOUT_END, true));
     test_air_boot_identity(FULL_SCANOUT_END, true, false);
-    test_air_boot_identity(FULL_SCANOUT_END, true, true);
+    const size_t used = test_air_boot_identity(FULL_SCANOUT_END, true, true);
+    const uint64_t base = layout.arena_physical;
+    assert(intel_peer_dma_check_air_mailbox(arena, base, used, PRIVATE_BEGIN));
+    assert(!intel_peer_dma_check_air_mailbox(arena, base, used - 1, PRIVATE_BEGIN));
+    assert(!intel_peer_dma_check_air_mailbox(arena, base, used + 1, PRIVATE_BEGIN));
+    assert(!intel_peer_dma_check_air_mailbox(arena, base, used, PRIVATE_BEGIN + PAGE));
+    assert(!intel_peer_dma_check_air_mailbox(arena, base, used, base));
+    assert(!intel_peer_dma_check_air_mailbox(arena, base + PAGE, used, PRIVATE_BEGIN));
+    assert(!intel_peer_dma_check_air_mailbox(arena + 1, base, used, PRIVATE_BEGIN));
+    for (size_t i = 0; i < used * WORDS; ++i) {
+        const uint64_t saved = arena[i];
+        arena[i] ^= 1;
+        assert(!intel_peer_dma_check_air_mailbox(arena, base, used, PRIVATE_BEGIN));
+        arena[i] = PRIVATE_BEGIN | 3;
+        assert(!intel_peer_dma_check_air_mailbox(arena, base, used, PRIVATE_BEGIN));
+        arena[i] = saved;
+    }
+    printf("Air mailbox tree: %zu corruptions rejected\n", 2 * used * WORDS);
+    struct intel_peer_dma_layout native = layout;
+    native.arena_physical = 0x401000;
+    native.arena_pages = 16;
+    native.scanout_begin = 0x8c001000;
+    native.scanout_end = 0x8c5cd000;
+    assert(intel_peer_dma_build_air_mailbox_identity(&native, 0x411000, 0x9dd000) == 14);
+    assert(intel_peer_dma_check_air_mailbox(arena, 0x401000, 14, 0x411000));
     test_air_boot_identity(PRIVATE_END, false, false);
     test_air_boot_identity(FULL_SCANOUT_END, false, false);
     puts("intel-peer-dma-tables: PASS confined and identity roots, permissions, reserved holes and bounds");
