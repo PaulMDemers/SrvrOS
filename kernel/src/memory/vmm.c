@@ -407,6 +407,9 @@ bool vmm_diagnostic_contiguous_kernel_range(uint64_t root,uint64_t va,uint64_t p
 /* CPU0 mutation barrier: an interrupted writer prevents guard admission even
  * before its first PTE store. Atomics cover interrupt/preemption nesting; this
  * is not an AP/SMP ownership protocol. Guard transitions require IRQ exclusion. */
+#ifdef SRVROS_AIR_SPLIT
+static bool split_busy;
+#endif
 static uint32_t reserved_mutations;
 #define VMM_GUARD_RAM_SPANS 4u
 static struct {
@@ -431,6 +434,9 @@ static bool reserved_aperture_contains(uint64_t physical) {
         (physical>=extra.physical && physical-extra.physical<4096ull*extra.pages);
 }
 static bool reserved_mutation_enter(enum reserved_mutation kind,uint64_t root,uint64_t va,uint64_t physical,uint64_t flags) {
+#ifdef SRVROS_AIR_SPLIT
+ if(split_busy)return false;
+#endif
  uint32_t old=__atomic_load_n(&reserved_mutations,__ATOMIC_SEQ_CST);
  do {if(old==UINT32_MAX)return false;}
  while(!__atomic_compare_exchange_n(&reserved_mutations,&old,old+1,false,__ATOMIC_SEQ_CST,__ATOMIC_SEQ_CST));
@@ -473,6 +479,9 @@ static void reserved_mutation_leave(void) {
 #define SRVROS_VMM_RESERVED_GUARD_FILE "vmm_reserved_guard.inc"
 #endif
 #include SRVROS_VMM_RESERVED_GUARD_FILE
+#ifdef SRVROS_AIR_SPLIT
+#include "vmm_air_split.inc"
+#endif
 #endif
 
 

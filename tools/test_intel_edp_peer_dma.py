@@ -238,6 +238,35 @@ class PeerBootTest(unittest.TestCase):
         row = 'intel-peer-fenced: v=1 root=0x401000 passes=3 entries=4452 authority=none\n'
         return command, pre, row, samples
 
+    def test_cpu_only_split(self):
+        from intel_edp_peer_dma import SPLIT_PROFILE, fenced_identity
+        parse, decode, check = trial_parsers(SPLIT_PROFILE)
+        command = self.fenced_fixture('peer-split')[0]
+        self.assertEqual(parse(command)['volume'], '37d8c5d0')
+        pages, digest = fenced_identity(0x401000, 0x411000, mailbox=True)
+        row = ('intel-peer-split: v=1 done=1 retained=0 step=7 table=0x410000 original=0x8ac000a3 '
+               'restored=0x8ac000a3 invlpg=1030 neighbors=509 absent=2 returned=512 guard=3 epoch=1 '
+               'reason=0 nvs=1 routes=5 stable=1 wireless=2 before=0x101 after=0x101 arena=0x401000 '
+               f'private=0x411000 pages={pages} digest={digest:#x} released=1 pci=0 remap=0 switch=0 '
+               'ggtt=0 authority=none\n')
+        pre = 'laptop-capture: boot options=' + command + '\n' + row
+        end = pre + 'laptop-capture: completed=yes\n'
+        self.assertTrue(check(pre, end, native=True))
+        self.assertFalse(decode(end)['native_complete'])
+        self.assertTrue(decode(end.replace('restored=0x8ac000a3','restored=0x8ac000e3'))['diagnostic_complete'])
+        for old,new in (('table=0x410000','table=0x40e000'), ('original=0x8ac000a3','original=0x8ac00083'),
+                        ('restored=0x8ac000a3','restored=0x8ac010a3'), ('neighbors=509','neighbors=508'),
+                        ('returned=512','returned=511'), ('absent=2','absent=1'), ('invlpg=1030','invlpg=6'),
+                        ('epoch=1','epoch=0'), ('guard=3','guard=1'), ('after=0x101','after=0x100'),
+                        ('routes=5','routes=4'), ('remap=0','remap=1'), ('ggtt=0','ggtt=1'),
+                        ('retained=0','retained=1'), ('authority=none','authority=write'), (row,row*2)):
+            with self.subTest(field=old), self.assertRaises(ValueError):
+                decode(end.replace(old,new))
+        with self.assertRaises(ValueError):
+            check(pre.replace('epoch=1','epoch=2'), end, native=True)
+        with self.assertRaises(ValueError):
+            decode(end,native=False)
+
     def test_mailbox_alias_observations(self):
         from intel_edp_peer_dma import alias_diagnosis
         offsets = ['hhdm offset: 0xffff800000000000']

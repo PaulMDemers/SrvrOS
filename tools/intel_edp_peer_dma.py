@@ -15,6 +15,8 @@ RC6_PROFILE = 'intel-edp-peer-rc6-v1'
 DISPLAY_BARS_PROFILE = 'intel-edp-peer-display-bars-v1'
 BARS_DRAIN_PROFILE = 'intel-edp-peer-bars-drain-v1'
 IO_DECODE_PROFILE = 'intel-edp-peer-io-decode-v1'
+SPLIT_PROFILE = 'intel-edp-peer-split-v1'
+SPLIT_ROW = 'intel-peer-split:'
 MAILBOX_PROFILE = 'intel-edp-peer-mailbox-v1'
 MAILBOX_ROW = 'intel-peer-mailbox:'
 ALIAS_ROW = 'intel-peer-alias:'
@@ -160,8 +162,8 @@ def fenced_identity(arena, private, *, proxy=False, mailbox=False):
 
 
 def recipe(command, *, preflight=False, identity_live=False, scanout=False, graphics=False, rc6=False,
-           display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False, mailbox=False):
-    mode = ('peer-mailbox' if mailbox else 'peer-proxy' if proxy else 'peer-surface' if surface else 'peer-fenced-drain' if fenced_drain else 'peer-frame' if private_frame else 'peer-upper-drain' if upper_drain else 'peer-fresh-range' if fresh_range else
+           display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False, mailbox=False, split=False):
+    mode = ('peer-split' if split else 'peer-mailbox' if mailbox else 'peer-proxy' if proxy else 'peer-surface' if surface else 'peer-fenced-drain' if fenced_drain else 'peer-frame' if private_frame else 'peer-upper-drain' if upper_drain else 'peer-fresh-range' if fresh_range else
             'peer-io-decode' if close_io else
             'peer-bars-drain' if display_bars and graphics else
             'peer-display-bars' if display_bars else 'peer-rc6' if rc6 else
@@ -177,8 +179,49 @@ def recipe(command, *, preflight=False, identity_live=False, scanout=False, grap
     return dict(volume=match[1], release=match[2])
 
 
+def split_result(text, native):
+    lines = text.splitlines()
+    rows = [line for line in lines if line.startswith(SPLIT_ROW)]
+    suffix = ' authority=none'
+    if len(rows) != 1 or not rows[0].endswith(suffix) or any(
+            line.startswith('intel-peer-') and not line.startswith((SPLIT_ROW, 'intel-peer-boot: '))
+            or line.startswith(ROW + ' v=') for line in lines):
+        raise ValueError('Missing, mixed or duplicate CPU split receipt')
+    keys = ('v done retained step table original restored invlpg neighbors absent returned guard epoch '
+            'reason nvs routes stable wireless before after arena private pages digest released pci remap switch ggtt').split()
+    r = fields(rows[0].removesuffix(suffix), SPLIT_ROW, keys,
+               ('table', 'original', 'restored', 'before', 'after', 'arena', 'private', 'digest'))
+    done, step = r['done'], r['step']
+    if (done > 1 or r['retained'] or step not in (0, 1, 2, 7)
+            or any(r[k] for k in ('pci', 'remap', 'switch', 'ggtt'))
+            or max(r[k] for k in ('stable', 'nvs', 'released')) > 1
+            or r['wireless'] > 2 or r['guard'] not in (0, 3)
+            or bool(r['guard']) != bool(r['epoch']) or r['pages'] > 16
+            or (not native and any(r[k] for k in keys[1:]))
+            or (not step and (r['table'] or r['original']))
+            or (step and (r['table'] != r['arena'] + 15 * 4096 or not r['released'] or not r['nvs']
+                           or r['pages'] >= 16 or not r['routes'] or not r['wireless']
+                           or fenced_identity(r['arena'], r['private'], mailbox=True) != (r['pages'], r['digest'])))
+            or (step != 7 and any(r[k] for k in ('guard', 'invlpg', 'neighbors', 'absent', 'returned', 'restored', 'done')))
+            or (step == 7 and (r['original'] != 0x8ac000a3 or r['restored'] not in (0x8ac000a3, 0x8ac000e3)
+                               or r['invlpg'] != 1030 or r['neighbors'] != 509 or r['returned'] != 512
+                               or r['absent'] != 2))
+            or (done and (r['guard'] != 3 or r['reason'] or not r['stable'] or r['routes'] != 5
+                          or r['wireless'] != 2 or not r['before'] or r['before'] != r['after']))):
+        raise ValueError('Invalid CPU split lifetime or restoration')
+    marker = 'laptop-capture: completed=' + ('yes' if done else 'NO')
+    if [line for line in lines if line.startswith('laptop-capture: completed=')] != [marker]:
+        raise ValueError('Split and capture completion differ')
+    return dict(version=VERSION, complete=bool(done), diagnostic_complete=bool(done), native_complete=False,
+                retained=False, peer_boot=dict(split=r))
+
+
 def result(text, *, native=True, preflight=False, identity_live=False, scanout=False, graphics=False, rc6=False,
-           display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False, mailbox=False):
+           display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False, mailbox=False, split=False):
+    if split:
+        return split_result(text, native)
+    if any(line.startswith(SPLIT_ROW) for line in text.splitlines()):
+        raise ValueError('Unexpected CPU split evidence')
     proxy |= mailbox
     surface |= proxy
     fenced_drain |= surface
@@ -702,22 +745,22 @@ def result(text, *, native=True, preflight=False, identity_live=False, scanout=F
 
 
 def checkpoint(pre, terminal, native=False, *, preflight=False, identity_live=False, scanout=False, graphics=False,
-               rc6=False, display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False, mailbox=False):
+               rc6=False, display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False, mailbox=False, split=False):
     checkpoint_prefixes = ('laptop-capture: boot options=', 'intel-display-', 'intel-backing-',
                            'intel-cache-', ROW + ' v=', XHCI_ROW, INVENTORY_ROW, TABLE_ROW, PCI_ROW, IDENTITY_ROW,
                            EFI_PREPARATION_ROW, EFI_TRANSITION_ROW, EFI_GRAPHICS_ROW, EFI_LIFETIME_ROW, EFI_CLONE_ROW,
                            SWITCH_ROW, SCANOUT_ROW, DISPLAY_BARS_ROW, GRAPHICS_DRAIN_ROW, GRAPHICS_SCOPE_ROW,
-                           JOINED_ROW, IO_DECODE_ROW, PCH_SMI_ROW, RC6_ROW, FRESH_RANGE_ROW, TILED_RANGE_ROW, FRAME_ROW, FENCED_ROW, SURFACE_ROW, PROXY_ROW, MAILBOX_ROW, ALIAS_ROW)
+                           JOINED_ROW, IO_DECODE_ROW, PCH_SMI_ROW, RC6_ROW, FRESH_RANGE_ROW, TILED_RANGE_ROW, FRAME_ROW, FENCED_ROW, SURFACE_ROW, PROXY_ROW, MAILBOX_ROW, ALIAS_ROW, SPLIT_ROW)
     if mailbox:
         checkpoint_prefixes += ('hhdm offset:',)
     before = [line for line in pre.splitlines() if line.startswith(checkpoint_prefixes)]
     after = [line for line in terminal.splitlines() if line.startswith(checkpoint_prefixes)]
     commands = [line.split('=', 1)[1] for line in before if line.startswith(checkpoint_prefixes[0])]
-    if before != after or len(commands) != 1 or not any(line.startswith(ROW + ' v=') for line in before):
+    if before != after or len(commands) != 1 or not any(line.startswith((SPLIT_ROW if split else ROW) + ' v=') for line in before):
         raise ValueError('Pre-driver peer DMA checkpoint changed')
     mode = dict(preflight=preflight, identity_live=identity_live, scanout=scanout, graphics=graphics, rc6=rc6,
                 display_bars=display_bars, close_io=close_io, fresh_range=fresh_range, upper_drain=upper_drain, private_frame=private_frame,
-                fenced_drain=fenced_drain, surface=surface, proxy=proxy, mailbox=mailbox)
+                fenced_drain=fenced_drain, surface=surface, proxy=proxy, mailbox=mailbox, split=split)
     recipe(commands[0], **mode)
     result(terminal, native=native, **mode)
     return True

@@ -8,6 +8,40 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
+## December 12 reversible CPU split pending native test
+
+PR 301 at `98f75fd2b`, integration main `2ebfba776`. Only the
+`intel-edp-peer-split-v1` profile enters this trial. It prepares the
+mailbox peer tables but never activates them. Its peer remapper alias
+is read-only. The CPU uses the unused final page of the verified
+16-page arena for the temporary page table. All public VMM mutations
+are refused while the split is in progress.
+
+Admission requires the exact `0x8ac000a3` direct-map entry, one
+translation of each mailbox page, CPU0 with interrupts masked, sole
+kernel root, the reserved NVS range and the earlier display checks.
+Both page-size changes preserve the translations across the change.
+Only at 4 KiB granularity are indices 259–261 removed and reinstated.
+The code invalidates all 512 addresses after each page-size change,
+plus the three affected pages after each change in presence. See
+[Intel SDM 3A §4.10.4.2](https://www.intel.la/content/dam/www/public/us/en/documents/manuals/64-ia-32-architectures-software-developer-vol-3a-part-1-manual.pdf#page=147).
+
+Require two whole-root absence checks around the full reserved guard,
+509 preserved neighbors, guard stage 3 and 512 restored translations.
+Restoration carries any neighbor dirty bit into the original leaf.
+A refused guard must still roll back. An uncertain live table or guard
+must retain its storage and halt before USB initialization. Require
+unchanged display digest, firmware routing, both wireless observations
+and zero PCI command, remapper or GGTT writes.
+
+Run `make test-air-mailbox-split` and `bash tools/test_air_split_guest.sh`.
+On the Air also use `bash tools/test_air_split_guest.sh --kvm`.
+The disposable Q35 RAM fixture warmed all 512 translations, observed
+exactly three nonpresent faults and checked every page on rollback
+and success under TCG and KVM. The native code never probes mailbox
+contents. Neither CPU test supplies SMM or device exclusion, posted
+write retirement, fresh engine/L3 completion or scanout authority.
+
 ## December 12 direct-map conflict confirmed on the Air
 
 Release `4c1a9b5a68d64eb6` at `77646c7f0`, session

@@ -6985,7 +6985,10 @@ build/intel-edp-peer-dma/%.o: kernel/diagnostics/%.c $(KERNEL_HEADERS) $(ZIG) $(
 build/intel-edp-peer-dma/requests.o: kernel/src/limine_requests.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(INTEL_EDP_PEER_DMA_FLAGS) -c $< -o $@
-build/intel-edp-peer-dma/srvros.elf: build/intel-edp-peer-dma/intel_bdw_private_frame.o build/intel-edp-peer-dma/intel_bdw_scanout_mapping.o build/intel-edp-peer-dma/boot.o build/intel-edp-peer-dma/probe.o build/intel-edp-peer-dma/air_efi_peer.o build/intel-edp-peer-dma/requests.o build/intel-edp-peer-dma/intel_peer_dma_control.o build/intel-edp-peer-dma/intel_peer_dma_tables.o build/intel-edp-peer-dma/intel_peer_pci_hold.o build/intel-edp-peer-dma/intel_vtd_drain.o build/intel-edp-baseline/core.o build/intel-edp-baseline/platform.o build/intel-edp-baseline/recovery.o build/intel-edp-baseline/source.o build/intel-edp-baseline/pci-hold.o build/intel-joint/page.o $(filter-out build/kernel/src/limine_requests.c.o,$(INTEL_EDP_BASELINE_BASE)) kernel/linker.ld | build/intel-air-peer-preflight/AIRPEER.EFI
+build/intel-edp-peer-dma/vmm.o: kernel/src/memory/vmm.c $(wildcard kernel/src/memory/vmm*.inc) $(KERNEL_HEADERS) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AIR_SPLIT -c $< -o $@
+build/intel-edp-peer-dma/srvros.elf: build/intel-edp-peer-dma/intel_bdw_private_frame.o build/intel-edp-peer-dma/intel_bdw_scanout_mapping.o build/intel-edp-peer-dma/boot.o build/intel-edp-peer-dma/probe.o build/intel-edp-peer-dma/air_efi_peer.o build/intel-edp-peer-dma/requests.o build/intel-edp-peer-dma/intel_peer_dma_control.o build/intel-edp-peer-dma/intel_peer_dma_tables.o build/intel-edp-peer-dma/intel_peer_pci_hold.o build/intel-edp-peer-dma/intel_vtd_drain.o build/intel-edp-baseline/core.o build/intel-edp-baseline/platform.o build/intel-edp-baseline/recovery.o build/intel-edp-baseline/source.o build/intel-edp-baseline/pci-hold.o build/intel-joint/page.o build/intel-edp-peer-dma/vmm.o $(filter-out build/kernel/src/limine_requests.c.o build/kernel/src/memory/vmm.c.o,$(INTEL_EDP_BASELINE_BASE)) kernel/linker.ld | build/intel-air-peer-preflight/AIRPEER.EFI
 	$(LD) $(LDFLAGS) $(filter-out kernel/linker.ld,$^) -o $@
 build/tests/intel-bdw-edp-baseline$(HOST_EXE): tools/test_intel_bdw_edp_baseline.c $(INTEL_EDP_BASELINE_SOURCE) $(INTEL_EDP_PLATFORM_SOURCE) $(KERNEL_HEADERS)
 	@mkdir -p $(dir $@)
@@ -7531,6 +7534,13 @@ build/tests/intel-bdw-stolen-borrow$(HOST_EXE): tools/test_intel_bdw_stolen_borr
 test-intel-bdw-stolen-borrow: build/tests/intel-bdw-stolen-borrow$(HOST_EXE)
 	PYTHONPATH=tools $(PYTHON) -m unittest -v test_intel_bdw_stolen_borrow
 test-core: test-intel-bdw-stolen-borrow
+
+.PHONY: test-air-mailbox-split
+test-air-mailbox-split: build/tests/air-mailbox-split$(HOST_EXE)
+	$<
+build/tests/air-mailbox-split$(HOST_EXE): tools/test_air_mailbox_split.c tools/test_vmm_alias_inventory.c tools/test_vmm_user_range.c kernel/src/memory/vmm.c $(wildcard kernel/src/memory/vmm*.inc) $(KERNEL_HEADERS)
+	@mkdir -p $(dir $@)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
 
 .PHONY: test-vmm-physical-unmapped
 test-core: test-vmm-physical-unmapped

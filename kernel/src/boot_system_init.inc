@@ -68,6 +68,8 @@ static bool edp_peer_dma_recipe(const char *cmdline, enum intel_peer_dma_boot_mo
         " srvros.intel-edp-handoff=peer-bars-drain srvros.capture-failure=reboot" :
         mode == INTEL_PEER_BOOT_IO_DECODE ?
         " srvros.intel-edp-handoff=peer-io-decode srvros.capture-failure=reboot" :
+        mode == INTEL_PEER_BOOT_SPLIT ?
+        " srvros.intel-edp-handoff=peer-split srvros.capture-failure=reboot" :
         mode == INTEL_PEER_BOOT_MAILBOX ?
         " srvros.intel-edp-handoff=peer-mailbox srvros.capture-failure=reboot" :
         mode == INTEL_PEER_BOOT_PROXY ?
@@ -99,6 +101,7 @@ static bool boot_system_init(const char *cmdline, bool timer_running) {
         edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_DISPLAY_BARS) ||
         edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_BARS_DRAIN) ||
         edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_IO_DECODE) ||
+        edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_SPLIT) ||
         edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_MAILBOX) ||
         edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_PROXY) ||
         edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_SURFACE) ||
