@@ -8,7 +8,16 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
-## December 12 GPU destination layout pending native test
+## December 12 GPU destination layout passed on the Air
+
+Release `e37712f31540d80e` at `066066821`, session
+`session-00066269b7869ff8-00`. Stage 13 replay passed. Both full
+GGTT scans matched the expected layout and digest, with zero mismatches
+and six successful host decode samples. The second pass retired all
+2,041 temporary mappings and reused seven pinned pages. The GPU command,
+peer root, CPU mapping and display digest returned to baseline. No loans
+were retained. Posted write completion, engine retirement and L3 flush
+remain unproven.
 
 PR 301, main `2ebfba776`. The Air-only `intel-edp-peer-route-v1`
 profile checks all 1,048,576 GGTT words twice under one CPU guard and
