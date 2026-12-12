@@ -8,7 +8,19 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
-## December 12 CPU graphics register exclusion pending native test
+## December 12 CPU graphics register exclusion passed on the Air
+
+Release `1134b16437e81475` at `da147a852`, session
+`session-0006626a5497ed6f-00`. Stage 13 replay passed. Both CPU walks
+found only the expected read-only BAR0 mappings (17 opening, 29 closing)
+and no direct mapping of the physical GGTT. All three ordered upper
+entry checks passed. Pipe A advanced from frame 622 to 721. Both full
+GGTT scans matched, all 1,484 simulated replacements were reversed,
+and the closing RAM image matched all 1,484 pages in 7,509 µs.
+CPU mapping, PCI command, peer root and display digest returned to
+baseline. No hardware GGTT stores or plane changes occurred. Peer
+posted writes, firmware and internal requester exclusion, engine
+completion and L3 writeback remain unverified.
 
 Air7,2 PR 301 at `8b9b10642`, integration base `2ebfba776`. PR 567
 (Air6,1) and PR 590 (Pro11,2) remain separate. Check the full graphics
