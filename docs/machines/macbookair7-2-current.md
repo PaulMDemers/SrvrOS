@@ -8,7 +8,23 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
-## December 12 mailbox mapping diagnosis pending native test
+## December 12 direct-map conflict confirmed on the Air
+
+Release `4c1a9b5a68d64eb6` at `77646c7f0`, session
+`session-00066268c5b6eaeb-00`. The stage 5 admission failure and
+all six follow-up scans identified the same level 3 entry
+`0x8ac000a3`. The writable supervisor mapping has NX clear and
+PAT index 0. Its 2 MiB physical interval is `[0x8ac00000,0x8ae00000)`
+at direct-map offset `0xffff800000000000`. Each page in
+`[0x8ad03000,0x8ad06000)` had exactly one translation both before
+and after the temporary MMIO mappings retired.
+
+The mapping diagnosis is complete. Ownership remains blocked by
+`VMM_ALIAS_PRESENT`. The peer root never switched, no PCI command,
+remapper or GGTT writes occurred, and the display lease was released.
+Before changing this mapping, verify a reversible split in host tests
+that preserves the other 509 pages, cache attributes, translation
+invalidation and restoration. Keep the admission check mandatory.
 
 PR 301 at `ad398dc4a` with integration main `2ebfba776`. The same
 `peer-mailbox` recipe now emits mailbox receipt version 2. A stage 5
