@@ -8,7 +8,24 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
-## December 12 graphics and peer drain monitoring pending native test
+## December 12 DMA monitor refused before rendering on the Air
+
+Release `6248c923b3630e06` at `5669237ff`, session
+`session-00066274c99148c0-00`. Both drains completed. Two remapper
+rounds passed, including the round on entry to draw. After four good
+monitor samples, fault 16 stopped stage 9 before the first frame copy.
+The three earlier samples agree on core `0x40800000`, residency
+`0x17d5c4`, request `0x10000` and zero ACK. The failing sample was
+not recorded. Fault 16 combines read failures, forcewake request or
+ACK drift, core or residency changes and the final boot CPU SMI check.
+Capture the first failing operation and observed value before retrying
+with the same limits. No closing destination pairs were tested.
+
+The PCI command returned to `0x00900007` after 30,702 µs. The CPU
+mapping and peer root were restored, the display digest matched and
+the owner released its resources. No hardware GGTT stores occurred.
+The archived logs passed integrity and checkpoint validation. Replay
+correctly reports an incomplete trial.
 
 Air7,2 PR 301, base `210b48979`, integration `2ebfba776`. PRs 567 and
 590 remain separate. Extend the opt-in early boot frame owner with
