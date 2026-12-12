@@ -8,6 +8,34 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
+## December 12 upper framebuffer mapping plan pending native test
+
+PR 301 at `98d9b233b`, integration base `2ebfba776`. Air6,1 PR 567
+and Pro11,2 PR 590 are separate. Check Management Engine and CPU
+remap boundaries inside the active Air7,2 shadow trial and rehearse
+the full GPU-only mapping and rollback in ordinary RAM. This uses the
+existing GGTT encoder, CPU image verifier and peer DMA checks.
+
+The opt-in `intel-edp-peer-plan-v1` diagnostic captures all 1,484
+original words from the first scan at GPU offset `0xffa00000`. After
+the second full scan it encodes the verified RAM image, compares every
+entry in a separate simulation vector, and restores that vector in
+reverse order. Replay recomputes the expected replacement digest from
+the same session's private address. No hardware PTE or plane stores.
+The simulated vector is disposable even if the trial stops early.
+
+Require the [Air ME memory layout](../intel-bdw-primary-range.md#management-engine-memory-decode-on-air72)
+with ME enable and lock, locked remap base and limit, and low private
+RAM below graphics stolen memory. Sample once before drawing, three
+times during the PCI hold, and around the rehearsal and final readback.
+The [Intel system agent datasheet, sections 2.14, 3.1.19–20 and 3.1.30–31](https://www.mouser.com/pdfdocs/5th-gen-core-family-datasheet-vol-2.pdf)
+describes VCm bypass and register locks. Matching constraints only
+address this dedicated ME path. SMM, earlier posted transactions,
+internal GPU work and L3 retirement remain independent gates. The
+upper range has no direct BAR2 address. Its inherited words still
+alias the first framebuffer page, so keep the original display pinned.
+Run `make test-intel-peer-dma-tables` for corruption and hold-loss tests.
+
 ## December 12 CPU-rendered private image passed on the Air
 
 Release `24e29af85bfd88f9` at `01fb08225`, session

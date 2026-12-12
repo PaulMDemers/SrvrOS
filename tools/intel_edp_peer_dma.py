@@ -15,6 +15,8 @@ RC6_PROFILE = 'intel-edp-peer-rc6-v1'
 DISPLAY_BARS_PROFILE = 'intel-edp-peer-display-bars-v1'
 BARS_DRAIN_PROFILE = 'intel-edp-peer-bars-drain-v1'
 IO_DECODE_PROFILE = 'intel-edp-peer-io-decode-v1'
+PLAN_PROFILE = 'intel-edp-peer-plan-v1'
+PLAN_ROW = 'intel-peer-plan:'
 SHADOW_PROFILE = 'intel-edp-peer-shadow-v1'
 SHADOW_ROW = 'intel-peer-shadow:'
 ROUTE_PROFILE = 'intel-edp-peer-route-v1'
@@ -170,8 +172,8 @@ def fenced_identity(arena, private, *, proxy=False, mailbox=False):
 
 
 def recipe(command, *, preflight=False, identity_live=False, scanout=False, graphics=False, rc6=False,
-           display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False, mailbox=False, split=False, isolate=False, retire=False, route=False, shadow=False):
-    mode = ('peer-shadow' if shadow else 'peer-route' if route else 'peer-retire' if retire else 'peer-isolate' if isolate else 'peer-split' if split else 'peer-mailbox' if mailbox else 'peer-proxy' if proxy else 'peer-surface' if surface else 'peer-fenced-drain' if fenced_drain else 'peer-frame' if private_frame else 'peer-upper-drain' if upper_drain else 'peer-fresh-range' if fresh_range else
+           display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False, mailbox=False, split=False, isolate=False, retire=False, route=False, shadow=False, plan=False):
+    mode = ('peer-plan' if plan else 'peer-shadow' if shadow else 'peer-route' if route else 'peer-retire' if retire else 'peer-isolate' if isolate else 'peer-split' if split else 'peer-mailbox' if mailbox else 'peer-proxy' if proxy else 'peer-surface' if surface else 'peer-fenced-drain' if fenced_drain else 'peer-frame' if private_frame else 'peer-upper-drain' if upper_drain else 'peer-fresh-range' if fresh_range else
             'peer-io-decode' if close_io else
             'peer-bars-drain' if display_bars and graphics else
             'peer-display-bars' if display_bars else 'peer-rc6' if rc6 else
@@ -225,11 +227,12 @@ def split_result(text, native):
 
 
 def result(text, *, native=True, preflight=False, identity_live=False, scanout=False, graphics=False, rc6=False,
-           display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False, mailbox=False, split=False, isolate=False, retire=False, route=False, shadow=False):
+           display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False, mailbox=False, split=False, isolate=False, retire=False, route=False, shadow=False, plan=False):
     if split:
         return split_result(text, native)
     if any(line.startswith(SPLIT_ROW) for line in text.splitlines()):
         raise ValueError('Unexpected CPU split evidence')
+    shadow |= plan
     route |= shadow
     private_frame |= shadow
     retire |= route
@@ -840,6 +843,35 @@ def result(text, *, native=True, preflight=False, identity_live=False, scanout=F
                 or (not native and any(check[k] for k in keys[1:]))):
             raise ValueError('Invalid private image recheck or DMA tree lifetime')
         report['shadow'] = check
+    plans = [line for line in lines if line.startswith(PLAN_ROW)]
+    if len(plans) != int(plan):
+        raise ValueError('Missing or unexpected upper mapping plan')
+    if plan:
+        if not plans[0].endswith(suffix):
+            raise ValueError('Unexpected upper mapping authority')
+        keys = 'v samples fault base mask remap limit image planned restored hash stores'.split()
+        trial = fields(plans[0].removesuffix(suffix), PLAN_ROW, keys, (*keys[3:8], 'hash'))
+        samples, fault, address, count, restored, digest = (trial[k] for k in
+            ('samples', 'fault', 'image', 'planned', 'restored', 'hash'))
+        bounds = tuple(trial[k] for k in keys[3:7])
+        expected = 14695981039346656037
+        for i in range(SCANOUT_PAGES):
+            expected = ((expected ^ (address + i*4096 + 1)) * 1099511628211) & ((1 << 64) - 1)
+        if (trial['stores'] or samples > 6 or (fault and (fault != samples+1 or fault > 6))
+                or (not fault and bounds != ((0x1ff000000, 0x7fff000c00, 0x1ff000001, 0x26ef00001)
+                                              if samples else (0, 0, 0, 0)))
+                or ((samples or fault) and not sweep['complete']) or (trees and not samples)
+                or (samples >= 2 and trees < 2) or (samples >= 5 and not layout['complete'])
+                or (address and (samples < 5 or address != image['physical']
+                                 or address + SCANOUT_PAGES*4096 > 0x8b800000))
+                or (not address and (count or restored or digest))
+                or not restored <= count <= SCANOUT_PAGES or (restored and count != SCANOUT_PAGES)
+                or (digest and (digest != expected or restored != SCANOUT_PAGES))
+                or (trees >= 3 and not digest) or (samples == 6 and trees != 4)
+                or (complete and (samples != 6 or fault or digest != expected))
+                or (not native and any(trial[k] for k in keys[1:]))):
+            raise ValueError('Invalid Air memory decode or upper mapping rehearsal')
+        report['mapping_plan'] = trial
     alias_rows = [line for line in lines if line.startswith(ALIAS_ROW)]
     expected = mailbox and box['v'] == 2 and fault == 12 and not epoch and stage == 5
     if bool(alias_rows) != expected:
@@ -858,13 +890,13 @@ def result(text, *, native=True, preflight=False, identity_live=False, scanout=F
 
 
 def checkpoint(pre, terminal, native=False, *, preflight=False, identity_live=False, scanout=False, graphics=False,
-               rc6=False, display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False, mailbox=False, split=False, isolate=False, retire=False, route=False, shadow=False):
+               rc6=False, display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False, mailbox=False, split=False, isolate=False, retire=False, route=False, shadow=False, plan=False):
     checkpoint_prefixes = ('laptop-capture: boot options=', 'intel-display-', 'intel-backing-',
                            'intel-cache-', ROW + ' v=', XHCI_ROW, INVENTORY_ROW, TABLE_ROW, PCI_ROW, IDENTITY_ROW,
                            EFI_PREPARATION_ROW, EFI_TRANSITION_ROW, EFI_GRAPHICS_ROW, EFI_LIFETIME_ROW, EFI_CLONE_ROW,
                            SWITCH_ROW, SCANOUT_ROW, DISPLAY_BARS_ROW, GRAPHICS_DRAIN_ROW, GRAPHICS_SCOPE_ROW,
-                           JOINED_ROW, IO_DECODE_ROW, PCH_SMI_ROW, RC6_ROW, FRESH_RANGE_ROW, TILED_RANGE_ROW, FRAME_ROW, FENCED_ROW, SURFACE_ROW, PROXY_ROW, MAILBOX_ROW, ALIAS_ROW, SPLIT_ROW, ISOLATE_ROW, MEMORY_ROW, ROUTE_ROW, SHADOW_ROW)
-    if mailbox or isolate or retire or route or shadow:
+                           JOINED_ROW, IO_DECODE_ROW, PCH_SMI_ROW, RC6_ROW, FRESH_RANGE_ROW, TILED_RANGE_ROW, FRAME_ROW, FENCED_ROW, SURFACE_ROW, PROXY_ROW, MAILBOX_ROW, ALIAS_ROW, SPLIT_ROW, ISOLATE_ROW, MEMORY_ROW, ROUTE_ROW, SHADOW_ROW, PLAN_ROW)
+    if mailbox or isolate or retire or route or shadow or plan:
         checkpoint_prefixes += ('hhdm offset:',)
     before = [line for line in pre.splitlines() if line.startswith(checkpoint_prefixes)]
     after = [line for line in terminal.splitlines() if line.startswith(checkpoint_prefixes)]
@@ -873,7 +905,7 @@ def checkpoint(pre, terminal, native=False, *, preflight=False, identity_live=Fa
         raise ValueError('Pre-driver peer DMA checkpoint changed')
     mode = dict(preflight=preflight, identity_live=identity_live, scanout=scanout, graphics=graphics, rc6=rc6,
                 display_bars=display_bars, close_io=close_io, fresh_range=fresh_range, upper_drain=upper_drain, private_frame=private_frame,
-                fenced_drain=fenced_drain, surface=surface, proxy=proxy, mailbox=mailbox, split=split, isolate=isolate, retire=retire, route=route, shadow=shadow)
+                fenced_drain=fenced_drain, surface=surface, proxy=proxy, mailbox=mailbox, split=split, isolate=isolate, retire=retire, route=route, shadow=shadow, plan=plan)
     recipe(commands[0], **mode)
     result(terminal, native=native, **mode)
     return True

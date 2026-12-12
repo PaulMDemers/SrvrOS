@@ -406,6 +406,27 @@ class PeerBootTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             decode(final.replace(frame,''))
 
+        from intel_edp_peer_dma import PLAN_PROFILE
+        parse, decode, check = trial_parsers(PLAN_PROFILE)
+        plan = ('intel-peer-plan: v=1 samples=6 fault=0 base=0x1ff000000 mask=0x7fff000c00 '
+                'remap=0x1ff000001 limit=0x26ef00001 image=0x411000 planned=1484 restored=1484 '
+                'hash=0x587901ced03ce401 stores=0 authority=none\n')
+        full = final.replace('peer-shadow srvros.', 'peer-plan srvros.').replace(shadow,shadow+plan)
+        pre = full.split('laptop-capture: completed=')[0]
+        self.assertTrue(check(pre, full, native=True))
+        self.assertFalse(decode(full)['native_complete'])
+        for old, new in [('samples=6','samples=5'), ('fault=0','fault=1'), ('c00 ','800 '),
+                         ('0x1ff000000','0x2ff000000'), ('0x1ff000001','0x1ff000000'),
+                         ('0x26ef00001','0x26ef00000'), ('411000','412000'), ('e401','e400'),
+                         ('planned=1484','planned=1483'), ('restored=1484','restored=1483'),
+                         ('stores=0','stores=1'), ('authority=none','authority=write'),
+                         (plan,''), (plan,plan*2)]:
+            bad = full.replace(plan, plan.replace(old,new))
+            with self.subTest(field=old), self.assertRaises(ValueError):
+                decode(bad)
+            with self.assertRaises(ValueError):
+                check(pre,bad,native=True)
+
     def test_display_audio_exclusion(self):
         from intel_edp_peer_dma import PROXY_PROFILE
         command, pre, fenced, _ = self.fenced_fixture('peer-proxy')
