@@ -8,7 +8,22 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
-## December 11 private framebuffer trial scope
+## December 11 private framebuffer verified in RAM
+
+Release `b5b8ba3b8e78f4d0` on `b2373bb4d` completed stage 13 in
+`session-0006626717880b26-00`. Both snapshots agree. The private image
+at `0x411000` passed copy, flush and readback across all 1,484 pages
+in 29,200 µs including the closing checks. The word digest matched.
+The full peer interval lasted 777,961 µs. All 2,048 table mappings
+retired, the original peer root returned, and the Pipe A digest stayed
+`0x012970c1aee06011` with zero GGTT and PCI command writes.
+
+The separate fenced range at GPU offset `0x01080000` matched 1,484
+pages starting at physical `0x8d081000` with zero observed GGTT aliases.
+This observation does not establish ownership of those pages. The image
+verified in this trial stayed in ordinary RAM and was never scanned out.
+
+### Trial scope
 
 PR 301 at `035929fc1`, integration main `2ebfba776`. PRs 567 and 590
 remain separate. Add an opt-in private image test to the Air7,2 peer
@@ -29,7 +44,7 @@ machine before logging. Keep the RAM reserved until reset.
 
 A pass gives no authority to replace a GPU mapping. Firmware and display
 proxy exclusion, retirement of prior writes and fresh engine and L3
-completion under the same hold remain open. Native result pending.
+completion under the same hold remain open.
 
 ## December 11 native EFI audit and clone verified
 
