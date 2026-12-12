@@ -57,8 +57,8 @@ class ReservedGuard(unittest.TestCase):
                 with self.subTest(control=name):
                     original=(ROOT/path).read_text()
                     self.assertIn(old,original)
-                    # Keep native relative includes intact for actual VMM variants.
-                    with tempfile.NamedTemporaryFile(mode='w',dir=ROOT/'kernel/src/memory',suffix='.c',prefix='.guard-control-') as src:
+                    # Preserve relative includes without exposing temporary variants to KERNEL_C.
+                    with tempfile.NamedTemporaryFile(mode='w',dir=ROOT/'kernel/src/memory',suffix='.fixture',prefix='.guard-control-') as src:
                         src.write(original.replace(old,new));src.flush()
                         macro='SRVROS_VMM_SOURCE_FILE' if path==vmm else 'SRVROS_VMM_RESERVED_GUARD_FILE'
                         binary=Path(d)/name
