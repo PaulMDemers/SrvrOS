@@ -8,6 +8,29 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
+## December 12 CPU graphics register exclusion pending native test
+
+Air7,2 PR 301 at `8b9b10642`, integration base `2ebfba776`. PR 567
+(Air6,1) and PR 590 (Pro11,2) remain separate. Check the full graphics
+BAR0 and physical table backing under the Air CPU split and peer root.
+Use the existing alias inventory, mapping rehearsal and private frame
+checks. Keep GPU writes disabled.
+
+Profile `intel-edp-peer-bar-v1` requires CR0.WP and interrupts masked.
+At both ends of the mapping trial, walk the CPU root for every page
+of the 16 MiB BAR and the physical 8 MiB table at `0x8b800000`. Require
+the physical backing absent and BAR0 absent except the exact 17 opening
+or 29 closing supervisor-only, NX, read-only UC aliases. The active
+split restricts temporary graphics mappings to read-only scratch and
+sampling pages. Check the CPU guard epoch and peer root throughout.
+
+Order CPU stores before the two Pipe A frame reads and before reads
+of the first and last upper GGTT words at each of the three PCI hold
+samples. These reads concern the issuing CPU only. They provide no
+peer destination, SMM, engine, or L3 retirement proof. See the
+[device I/O ordering reference](https://docs.kernel.org/driver-api/device-io.html).
+Run `make test-air-mailbox-split` for the full alias fault matrix.
+
 ## December 12 upper framebuffer mapping rehearsal passed on the Air
 
 Release `902c0f65f6e736fa` at `7e1398fdb`, session

@@ -297,6 +297,7 @@ def main():
     peer_close_io=manifest["config_version"].startswith(boot.EDP_CONFIGS[-1] + "peer-io-decode-")
     peer_frame=manifest["config_version"].startswith(boot.EDP_CONFIGS[-1] + "peer-frame-")
     peer_fresh_range=manifest["config_version"].startswith(boot.EDP_CONFIGS[-1] + "peer-fresh-range-")
+    peer_bar=manifest["config_version"].startswith(boot.EDP_CONFIGS[-1] + "peer-bar-")
     peer_plan=manifest["config_version"].startswith(boot.EDP_CONFIGS[-1] + "peer-plan-")
     peer_shadow=manifest["config_version"].startswith(boot.EDP_CONFIGS[-1] + "peer-shadow-")
     peer_route=manifest["config_version"].startswith(boot.EDP_CONFIGS[-1] + "peer-route-")
@@ -314,7 +315,7 @@ def main():
     peer_modes = dict(preflight=peer_preflight, identity_live=peer_identity, scanout=peer_scanout,
                       graphics=peer_graphics, rc6=peer_rc6, display_bars=peer_display_bars, close_io=peer_close_io,
                       fresh_range=peer_fresh_range, upper_drain=peer_upper_drain, private_frame=peer_frame,
-                      fenced_drain=peer_fenced, surface=peer_surface, proxy=peer_proxy, mailbox=peer_mailbox, split=peer_split, isolate=peer_isolate, retire=peer_retire, route=peer_route, shadow=peer_shadow, plan=peer_plan)
+                      fenced_drain=peer_fenced, surface=peer_surface, proxy=peer_proxy, mailbox=peer_mailbox, split=peer_split, isolate=peer_isolate, retire=peer_retire, route=peer_route, shadow=peer_shadow, plan=peer_plan, bar=peer_bar)
     peer_trial = any(peer_modes.values()) or manifest["config_version"].startswith(boot.EDP_CONFIGS[-1] + "peer-dma-")
     if args.probe_no_framebuffer and not intel_display_capture:
         parser.error("--probe-no-framebuffer requires an Intel display capture stage")

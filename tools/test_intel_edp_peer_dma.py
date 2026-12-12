@@ -427,6 +427,24 @@ class PeerBootTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check(pre,bad,native=True)
 
+        from intel_edp_peer_dma import BAR_PROFILE
+        parse, decode, check = trial_parsers(BAR_PROFILE)
+        bar = ('intel-peer-bar: v=1 passes=2 reads=3 fault=0 page=0x0 frame0=4294967294 '
+               'frame1=87 peer=0 engines=0 l3=0 authority=none\n')
+        packet = full.replace('peer-plan srvros.', 'peer-bar srvros.').replace(plan,plan+bar)
+        pre = packet.split('laptop-capture: completed=')[0]
+        self.assertTrue(check(pre,packet,native=True))
+        self.assertFalse(decode(packet)['native_complete'])
+        for old,new in [('passes=2','passes=1'), ('reads=3','reads=2'), ('fault=0','fault=1'),
+                        ('page=0x0','page=0xc0000'), ('4294967294','4294967290'), ('87','40'),
+                        ('peer=0','peer=1'), ('engines=0','engines=1'), ('l3=0','l3=1'),
+                        ('authority=none','authority=write'), (bar,''), (bar,bar*2)]:
+            bad = packet.replace(bar,bar.replace(old,new))
+            with self.subTest(field=old), self.assertRaises(ValueError):
+                decode(bad)
+            with self.assertRaises(ValueError):
+                check(pre,bad,native=True)
+
     def test_display_audio_exclusion(self):
         from intel_edp_peer_dma import PROXY_PROFILE
         command, pre, fenced, _ = self.fenced_fixture('peer-proxy')

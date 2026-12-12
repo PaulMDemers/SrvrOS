@@ -763,6 +763,20 @@ static bool peer_tiled_fence_preserved(struct edp_adapter *a)
     return edp_fences_preserved(a);
 }
 
+static bool peer_upper_held(struct edp_adapter *, uint16_t);
+static void peer_bar_fence(void)
+{
+    __asm__ volatile("mfence" ::: "memory");
+}
+
+static bool peer_bar_protected(void)
+{
+    uint64_t cr0, flags;
+    __asm__ volatile("mov %%cr0,%0; pushfq; popq %1" : "=r"(cr0), "=r"(flags) :: "memory");
+    return (cr0 & (1ull << 16)) && !(flags & 512);
+}
+#include "intel_peer_bar.inc"
+
 static bool peer_scanout_sweep(struct edp_adapter *a, uint64_t deadline)
 {
     struct edp_dark_census *scan = &peer_trial.scanout;
@@ -770,6 +784,7 @@ static bool peer_scanout_sweep(struct edp_adapter *a, uint64_t deadline)
     peer_trial.scanout_limit = deadline - PEER_SCANOUT_RESTORE_US -
         (peer_trial.upper_drain ? EDP_SPAN_PCI_LIMIT_US : 0);
     if (!scan->begin || !peer_scanout_held(a) || (peer_route.selected && !peer_route_decode(a)) ||
+        (peer_bar.selected && !peer_bar_check(a, 0)) ||
         !edp_read(a, 0x70040, &peer_trial.scanout_frame[0])) return false;
     peer_trial.scanout_hash = 14695981039346656037ull;
     const bool fresh = peer_trial.fresh_range;
@@ -853,6 +868,7 @@ static bool peer_cold_observe(struct edp_adapter *a, unsigned phase)
     if (!sample.begin || (peer_plan.selected && !peer_plan_sample(phase + 1)) ||
         (peer_route.selected && !peer_route_decode(a)) || !peer_surface_readers(a, held) ||
         (peer_trial.fenced_drain && !peer_fenced_sample(a, held)) ||
+        (peer_bar.selected && !peer_bar_post(a, held, phase)) ||
         (peer_memory.selected && !peer_upper_sample(a, held, phase)) || !peer_surface_readers(a, held) ||
         !edp_read(a, INTEL_GT_REQUEST, &sample.request[0]) ||
         !edp_read(a, INTEL_GT_ACK, &sample.ack[0]) || !edp_read(a, 0x138060, &sample.core[0]) ||
@@ -990,7 +1006,8 @@ static void peer_switch_identity(struct edp_adapter *a, struct intel_peer_dma_co
         (!peer_plan.selected || (peer_plan_sample(4) && peer_plan_run(a, peer_trial.identity_private,
             peer_shadow_held))) &&
         (!peer_trial.shadow || peer_shadow_verify(a)) &&
-        (!peer_plan.selected || (peer_plan_sample(5) && peer_shadow_held(a))));
+        (!peer_plan.selected || (peer_plan_sample(5) && peer_shadow_held(a))) &&
+        (!peer_bar.selected || (peer_bar.reads == 3 && peer_bar_check(a, 1))));
     uint64_t irta;
     if (peer_trial.full_scanout &&
         (a->map_fault || trial_mapping_fault || a->backing.mapped || edp_span_drain.retained ||
@@ -1146,7 +1163,8 @@ int intel_peer_dma_probe_boot(enum intel_peer_dma_boot_mode mode)
     if (peer_trial.stage) return -1;
     peer_trial.stage = PEER_START;
     const bool preflight = mode == INTEL_PEER_BOOT_PREFLIGHT;
-    peer_plan.selected = mode == INTEL_PEER_BOOT_PLAN;
+    peer_bar.selected = mode == INTEL_PEER_BOOT_BAR;
+    peer_plan.selected = mode == INTEL_PEER_BOOT_PLAN || peer_bar.selected;
     peer_trial.shadow = mode == INTEL_PEER_BOOT_SHADOW || peer_plan.selected;
     peer_route.selected = mode == INTEL_PEER_BOOT_ROUTE || peer_trial.shadow;
     peer_memory.selected = mode == INTEL_PEER_BOOT_RETIRE || peer_route.selected;
@@ -1263,6 +1281,7 @@ int intel_peer_dma_probe_boot(enum intel_peer_dma_boot_mode mode)
     if (peer_graphics.live.guard_mailbox) {
         if (peer_route.selected) peer_route_report();
         if (peer_plan.selected) peer_plan_report();
+        if (peer_bar.selected) peer_bar_report();
         if (peer_trial.shadow)
             console_printf("intel-peer-shadow: v=1 trees=%u begin=%u end=%u verified=%u digest=%x authority=none\n",
                 (uint64_t)peer_trial.tree_checks, peer_trial.verify_begin, peer_trial.verify_end,

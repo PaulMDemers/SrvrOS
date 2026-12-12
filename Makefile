@@ -7552,9 +7552,14 @@ test-intel-bdw-stolen-borrow: build/tests/intel-bdw-stolen-borrow$(HOST_EXE)
 test-core: test-intel-bdw-stolen-borrow
 
 .PHONY: test-air-mailbox-split
-test-air-mailbox-split: build/tests/air-mailbox-split$(HOST_EXE)
+test-air-mailbox-split: build/tests/air-mailbox-split$(HOST_EXE) build/tests/intel-peer-bar$(HOST_EXE)
 	$<
+	build/tests/intel-peer-bar$(HOST_EXE)
 build/tests/air-mailbox-split$(HOST_EXE): tools/test_air_mailbox_split.c tools/test_vmm_alias_inventory.c tools/test_vmm_user_range.c kernel/src/memory/vmm.c $(wildcard kernel/src/memory/vmm*.inc) $(KERNEL_HEADERS)
+	@mkdir -p $(dir $@)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
+
+build/tests/intel-peer-bar$(HOST_EXE): tools/test_intel_peer_bar.c kernel/src/drivers/intel_peer_bar.inc tools/test_vmm_alias_inventory.c tools/test_vmm_user_range.c kernel/src/memory/vmm.c $(wildcard kernel/src/memory/vmm*.inc) $(KERNEL_HEADERS)
 	@mkdir -p $(dir $@)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
 
