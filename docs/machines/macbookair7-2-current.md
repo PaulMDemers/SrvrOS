@@ -8,6 +8,25 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
+## December 12 inherited framebuffer calibration ready for qualification
+
+Air7,2 PR 301 base `f166087f4`, main `2ebfba776`. The opt-in peer-color
+profile runs the existing ordering probe, then calibrates Pipe A on
+the original framebuffer after PCI restoration and a saved checkpoint.
+Scope is the Air boot recipe, display capture and receipt validation.
+The calibration writes only the original visible pixels. It preserves
+the padding and the alternate, with no GGTT or plane changes. The
+pre-driver probe still performs the existing read-only alternate checks.
+
+Five four-frame windows must agree on the route and backing, with
+fresh frames across each transition. The original screen must return
+twice and the two `0x00306090` samples must agree. Keep the second
+buffer disabled until the independent ownership checks pass. Replay
+the terminal log with `intel_edp_peer_dma.result(..., color=True)` after
+checking its pre-driver checkpoint. Host coverage includes a failed
+capture with clean restoration and a retained control failure that
+prohibits further writes. No physical calibration result yet.
+
 ## December 12 fenced rendered frame passed on host and Q35
 
 Air7,2 PR 301 base `bbd6932bf`, main `2ebfba776`. The

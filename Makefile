@@ -7021,6 +7021,14 @@ build/intel-edp-peer-dma/srvros.elf: build/intel-edp-peer-dma/intel_bdw_private_
 build/tests/intel-bdw-edp-baseline$(HOST_EXE): tools/test_intel_bdw_edp_baseline.c $(INTEL_EDP_BASELINE_SOURCE) $(INTEL_EDP_PLATFORM_SOURCE) $(KERNEL_HEADERS)
 	@mkdir -p $(dir $@)
 	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -I kernel/include $< $(INTEL_EDP_BASELINE_SOURCE) $(INTEL_EDP_PLATFORM_SOURCE) -o $@
+build/tests/intel-peer-color$(HOST_EXE): tools/test_intel_peer_color.c kernel/src/display_access.c kernel/diagnostics/intel_bdw_edp_baseline.c kernel/src/drivers/intel_peer_color.inc $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -Ikernel/include $(filter %.c,$^) -o $@
+.PHONY: test-intel-peer-color
+test-intel-peer-color: build/tests/intel-peer-color$(HOST_EXE)
+	@set -e; for mode in ok pitch foreign refused retained drift restore stale; do $< $$mode; echo "PASS color $$mode"; done
+test-core: test-intel-peer-color
+
 .PHONY: test-intel-bdw-edp-baseline
 test-intel-bdw-edp-baseline: build/tests/intel-bdw-edp-baseline$(HOST_EXE)
 	$<

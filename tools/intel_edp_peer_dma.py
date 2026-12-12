@@ -15,6 +15,9 @@ RC6_PROFILE = 'intel-edp-peer-rc6-v1'
 DISPLAY_BARS_PROFILE = 'intel-edp-peer-display-bars-v1'
 BARS_DRAIN_PROFILE = 'intel-edp-peer-bars-drain-v1'
 IO_DECODE_PROFILE = 'intel-edp-peer-io-decode-v1'
+COLOR_PROFILE = 'intel-edp-peer-color-v1'
+COLOR_ROW = 'intel-peer-color:'
+COLOR_WINDOW = 'intel-peer-color-window:'
 ORDER_PROFILE = 'intel-edp-peer-order-v1'
 ORDER_ROW = 'intel-peer-order:'
 MASK_PROFILE = 'intel-edp-peer-mask-v1'
@@ -186,8 +189,8 @@ def fenced_identity(arena, private, *, proxy=False, mailbox=False):
 
 
 def recipe(command, *, preflight=False, identity_live=False, scanout=False, graphics=False, rc6=False,
-           display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False, mailbox=False, split=False, isolate=False, retire=False, route=False, shadow=False, plan=False, bar=False, owner=False, watch=False, trace=False, signals=False, mask=False, order=False):
-    mode = ('peer-order' if order else 'peer-mask' if mask else 'peer-signals' if signals else 'peer-trace' if trace else 'peer-watch' if watch else 'peer-owner' if owner else 'peer-bar' if bar else 'peer-plan' if plan else 'peer-shadow' if shadow else 'peer-route' if route else 'peer-retire' if retire else 'peer-isolate' if isolate else 'peer-split' if split else 'peer-mailbox' if mailbox else 'peer-proxy' if proxy else 'peer-surface' if surface else 'peer-fenced-drain' if fenced_drain else 'peer-frame' if private_frame else 'peer-upper-drain' if upper_drain else 'peer-fresh-range' if fresh_range else
+           display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False, mailbox=False, split=False, isolate=False, retire=False, route=False, shadow=False, plan=False, bar=False, owner=False, watch=False, trace=False, signals=False, mask=False, order=False, color=False):
+    mode = ('peer-color' if color else 'peer-order' if order else 'peer-mask' if mask else 'peer-signals' if signals else 'peer-trace' if trace else 'peer-watch' if watch else 'peer-owner' if owner else 'peer-bar' if bar else 'peer-plan' if plan else 'peer-shadow' if shadow else 'peer-route' if route else 'peer-retire' if retire else 'peer-isolate' if isolate else 'peer-split' if split else 'peer-mailbox' if mailbox else 'peer-proxy' if proxy else 'peer-surface' if surface else 'peer-fenced-drain' if fenced_drain else 'peer-frame' if private_frame else 'peer-upper-drain' if upper_drain else 'peer-fresh-range' if fresh_range else
             'peer-io-decode' if close_io else
             'peer-bars-drain' if display_bars and graphics else
             'peer-display-bars' if display_bars else 'peer-rc6' if rc6 else
@@ -271,12 +274,47 @@ def first_failure(line, monitor, lease, points, proxy, drain, *, mask=False):
     return dict(row, operation=name, reason='mismatch' if row['valid'] else 'read unavailable')
 
 
+def color_result(lines, enabled):
+    rows = [line for line in lines if line.startswith((COLOR_ROW, COLOR_WINDOW))]
+    if not enabled:
+        if rows:
+            raise ValueError('Unexpected inherited framebuffer capture')
+        return None
+    if not rows or not rows[-1].startswith(COLOR_ROW):
+        raise ValueError('Missing color summary')
+    summary = fields(rows[-1], COLOR_ROW,
+                     'v windows rgb complete retained alternate_writes ggtt_writes'.split(), ('rgb',))
+    count = summary['windows']
+    if (count > 5 or len(rows) != count + 1 or summary['rgb'] != 0x306090
+            or summary['alternate_writes'] or summary['ggtt_writes'] or summary['retained'] > 1
+            or summary['complete'] != int(count == 5 and not summary['retained'])):
+        raise ValueError('Invalid color capture lifetime')
+    windows = []
+    for i, line in enumerate(rows[:-1]):
+        w = fields(line, COLOR_WINDOW, 'v index first last crc2 crc3 backing'.split(),
+                   ('crc2', 'crc3', 'backing'))
+        if (w['index'] != i or not w['backing'] or max(w['first'], w['last']) >= 1 << 32
+                or not 3 <= (w['last'] - w['first']) % (1 << 32) <= 6
+                or not 0 < w['crc2'] == w['crc3'] < 0xffffffff
+                or (i and (w['backing'] != windows[0]['backing'] or
+                           not 0 < (w['first'] - windows[-1]['last']) % (1 << 32) < 1 << 31))
+                or (i == 1 and w['crc3'] == windows[0]['crc3'])
+                or (i >= 2 and w['crc3'] != windows[i % 2]['crc3'])):
+            raise ValueError('Unstable Pipe A color calibration')
+        windows.append(w)
+    summary['samples'] = windows
+    if summary['complete']:
+        summary['reference_crc'] = windows[1]['crc3']
+    return summary
+
+
 def result(text, *, native=True, preflight=False, identity_live=False, scanout=False, graphics=False, rc6=False,
-           display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False, mailbox=False, split=False, isolate=False, retire=False, route=False, shadow=False, plan=False, bar=False, owner=False, watch=False, trace=False, signals=False, mask=False, order=False):
+           display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False, mailbox=False, split=False, isolate=False, retire=False, route=False, shadow=False, plan=False, bar=False, owner=False, watch=False, trace=False, signals=False, mask=False, order=False, color=False):
     if split:
         return split_result(text, native)
     if any(line.startswith(SPLIT_ROW) for line in text.splitlines()):
         raise ValueError('Unexpected CPU split evidence')
+    order |= color
     mask |= order
     signals |= mask
     trace |= signals
@@ -1078,6 +1116,11 @@ def result(text, *, native=True, preflight=False, identity_live=False, scanout=F
                 or not nvs or checks != 1 or data['samples'] != 1 or data['checks'] != 2):
             raise ValueError('CPU conflict outside the pre-switch refusal path')
         report['alias_diagnosis'] = alias_diagnosis(alias_rows, lines)
+    calibration = color_result(lines, color and complete)
+    if calibration is not None:
+        report['color'] = calibration
+        complete = bool(calibration['complete'])
+        retained |= bool(calibration['retained'])
     marker = 'laptop-capture: completed=' + ('yes' if complete else 'NO')
     if [line for line in lines if line.startswith('laptop-capture: completed=')] != [marker]:
         raise ValueError('Peer control and capture completion differ')
@@ -1086,14 +1129,16 @@ def result(text, *, native=True, preflight=False, identity_live=False, scanout=F
 
 
 def checkpoint(pre, terminal, native=False, *, preflight=False, identity_live=False, scanout=False, graphics=False,
-               rc6=False, display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False, mailbox=False, split=False, isolate=False, retire=False, route=False, shadow=False, plan=False, bar=False, owner=False, watch=False, trace=False, signals=False, mask=False, order=False):
+               rc6=False, display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False, mailbox=False, split=False, isolate=False, retire=False, route=False, shadow=False, plan=False, bar=False, owner=False, watch=False, trace=False, signals=False, mask=False, order=False, color=False):
     checkpoint_prefixes = ('laptop-capture: boot options=', 'intel-display-', 'intel-backing-',
                            'intel-cache-', ROW + ' v=', XHCI_ROW, INVENTORY_ROW, TABLE_ROW, PCI_ROW, IDENTITY_ROW,
                            EFI_PREPARATION_ROW, EFI_TRANSITION_ROW, EFI_GRAPHICS_ROW, EFI_LIFETIME_ROW, EFI_CLONE_ROW,
                            SWITCH_ROW, SCANOUT_ROW, DISPLAY_BARS_ROW, GRAPHICS_DRAIN_ROW, GRAPHICS_SCOPE_ROW,
                            JOINED_ROW, IO_DECODE_ROW, PCH_SMI_ROW, RC6_ROW, FRESH_RANGE_ROW, TILED_RANGE_ROW, FRAME_ROW, FENCED_ROW, SURFACE_ROW, PROXY_ROW, MAILBOX_ROW, ALIAS_ROW, SPLIT_ROW, ISOLATE_ROW, MEMORY_ROW, ROUTE_ROW, SHADOW_ROW, PLAN_ROW, BAR_ROW, OWNER_ROW, WATCH_ROW, TRACE_ROW, SIGNALS_ROW, MASK_ROW, ORDER_ROW)
-    if mailbox or isolate or retire or route or shadow or plan or bar or owner or watch or trace or signals or mask or order:
+    if mailbox or isolate or retire or route or shadow or plan or bar or owner or watch or trace or signals or mask or order or color:
         checkpoint_prefixes += ('hhdm offset:',)
+    if color and any(line.startswith((COLOR_ROW, COLOR_WINDOW)) for line in pre.splitlines()):
+        raise ValueError('Color measurement preceded the saved checkpoint')
     before = [line for line in pre.splitlines() if line.startswith(checkpoint_prefixes)]
     after = [line for line in terminal.splitlines() if line.startswith(checkpoint_prefixes)]
     commands = [line.split('=', 1)[1] for line in before if line.startswith(checkpoint_prefixes[0])]
@@ -1101,7 +1146,7 @@ def checkpoint(pre, terminal, native=False, *, preflight=False, identity_live=Fa
         raise ValueError('Pre-driver peer DMA checkpoint changed')
     mode = dict(preflight=preflight, identity_live=identity_live, scanout=scanout, graphics=graphics, rc6=rc6,
                 display_bars=display_bars, close_io=close_io, fresh_range=fresh_range, upper_drain=upper_drain, private_frame=private_frame,
-                fenced_drain=fenced_drain, surface=surface, proxy=proxy, mailbox=mailbox, split=split, isolate=isolate, retire=retire, route=route, shadow=shadow, plan=plan, bar=bar, owner=owner, watch=watch, trace=trace, signals=signals, mask=mask, order=order)
+                fenced_drain=fenced_drain, surface=surface, proxy=proxy, mailbox=mailbox, split=split, isolate=isolate, retire=retire, route=route, shadow=shadow, plan=plan, bar=bar, owner=owner, watch=watch, trace=trace, signals=signals, mask=mask, order=order, color=color)
     recipe(commands[0], **mode)
     result(terminal, native=native, **mode)
     return True

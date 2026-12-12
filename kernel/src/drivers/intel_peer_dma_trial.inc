@@ -1173,7 +1173,7 @@ int intel_peer_dma_probe_boot(enum intel_peer_dma_boot_mode mode)
     if (peer_trial.stage) return -1;
     peer_trial.stage = PEER_START;
     const bool preflight = mode == INTEL_PEER_BOOT_PREFLIGHT;
-    peer_order.selected = mode == INTEL_PEER_BOOT_ORDER;
+    peer_order.selected = mode == INTEL_PEER_BOOT_ORDER || mode == INTEL_PEER_BOOT_COLOR;
     peer_mask.selected = mode == INTEL_PEER_BOOT_MASK || peer_order.selected;
     peer_signals.selected = mode == INTEL_PEER_BOOT_SIGNALS || peer_mask.selected;
     peer_trace_selected = mode == INTEL_PEER_BOOT_TRACE || peer_signals.selected;
@@ -1373,3 +1373,5 @@ int intel_peer_dma_probe_boot(enum intel_peer_dma_boot_mode mode)
         (uint64_t)peer_trial.xhci_legacy, (uint64_t)peer_trial.alias_reason);
     return peer_trial.retained ? -1 : complete;
 }
+
+#include "intel_peer_color.inc"

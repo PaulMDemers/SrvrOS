@@ -19,8 +19,9 @@ static bool edp_span_pci_owner(struct drain *d, uint16_t command)
     return ++fixture.holds != fixture.lose;
 }
 
-static bool edp_read(struct edp_adapter *a, uint32_t reg, uint32_t *out)
+static bool edp_read(void *context, uint32_t reg, uint32_t *out)
 {
+    struct edp_adapter *a = context;
     unsigned pos = a->reads++, pair = pos / 3;
     unsigned high = pos % 3 != 1;
     bool tile = pair >= 32 && pair < 1516;
