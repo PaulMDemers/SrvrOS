@@ -8,6 +8,32 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
+## December 11 native EFI audit and clone verified
+
+Release `f2428840e707fd10` on `9f8865fd3` matched the pre-boot nonce
+and USB session `session-00066266d4e8083e-00`. The two EFI samples
+agreed across all 87 pages and 48 translated contexts. Both passed
+`0x763b8000`. Neither passthrough nor device-TLB contexts were present.
+The kernel matched the source digest `0xbbce203ba8645935` and the
+unpublished clone at `0x3ff7f000` with digest `0xb974daa081e72a4f`.
+Both arenas remained reserved with no observed writable alias in the
+audited tree. The incumbent root and IRTA remained `0x8afa8000` and
+`0x8afa7007`. Pipe A backing digest `012970c1aee06011` stayed unchanged.
+PCI, VT-d and GGTT write counters were zero.
+
+The include-all table still maps requester IDs 0x10–0x17 writable to
+reserved graphics backing. Only 00:02.0 returned a PCI identity. The
+graphics remapper was disabled. These mappings alone cannot establish
+which requesters issued traffic. A live exclusion of peer, firmware and
+display-proxy access, retirement of earlier writes and fresh five-engine
+and L3 completion under the same hold remain prerequisites for a bind.
+
+All three USB logs and both EFI records were archived and hash checked.
+The earlier logs matched their archive. Ubuntu returned, the USB was
+unmounted, and offline exFAT, allocation, headroom and writable checks
+passed. Ubuntu remained default with console recovery `ae7b5048c0683033`.
+This accepts the read-only handoff only. No scanout flip was attempted.
+
 ## December 11 native return and EFI audit follow-up
 
 The console baseline `ae7b5048c0683033` passed the attended display,
@@ -23,7 +49,7 @@ zero PCI, remapper and GGTT writes. The combined audit is incomplete.
 Both EFI walks stopped after 44 pages at `0x763b8000`, inside the same
 Boot Services Data descriptor `[0x763a9000, 0x763ce000)` with attributes
 `0xf`. No lifetime or clone record was published. The five raw files
-were archived and hash checked. Offline media checks remain pending.
+were archived and hash checked. Offline media checks passed before the retry.
 
 Scope on PR 301 is the Air-only EFI table reader and its host fixture.
 Recognize the observed descriptor only at the matched root and IRTA,
@@ -33,7 +59,7 @@ no authority to switch roots, change translations or flip the panel.
 The fixture reproduced the refusal on the original reader. The revised
 reader passed the descriptor replay, type and attribute refusal, boundary
 and identity checks, all five Zig cases, 21 peer parser cases and four
-Q35 loader modes. A native repeat is required for the table walk.
+Q35 loader modes. The native repeat is recorded above.
 
 ## December 11 restart on PR 301
 
