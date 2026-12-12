@@ -8,6 +8,22 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
+## December 12 paired system memory drains and closing checks passed on the Air
+
+Release `95839c4fe71000a0` at `f5402df46`, session
+`session-0006626988b0a5e1-00`. Replay verified stage 13. Both drains
+completed inside the same 12,922 µs PCI hold. The peer drain took
+80 µs with 37 checks. The graphics drain started 4 µs later and took
+1,920 µs. Each range matched all 4,452 comparisons across three passes.
+Both display audio observations completed. PCH samples matched and the
+mailbox route was stable across 278 checks. The GPU command, peer root,
+CPU mapping and display digest returned to baseline. No loans were
+retained and no GGTT entries were written.
+
+This qualifies the paired system memory diagnostic. Earlier posted
+writes to GPU destinations, continuous firmware and internal requester
+exclusion, engine and L3 completion and page flipping remain unverified.
+
 ## December 12 paired drains observed, closing proxy observation incomplete
 
 Release `3c9bf77c6fb9e223` at `12ec61c5c`, session
