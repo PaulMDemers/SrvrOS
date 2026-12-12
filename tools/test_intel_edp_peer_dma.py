@@ -471,6 +471,25 @@ class PeerBootTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             decode(owned.replace('864710','865001'))
 
+        from intel_edp_peer_dma import WATCH_PROFILE
+        parse, decode, check = trial_parsers(WATCH_PROFILE)
+        monitor = ('intel-peer-watch: v=1 checks=703 rounds=17 context=0x28000000 phases=15 '
+                   'pairs=1484 fault=0 begin=864021 end=864850 destination=0 engines=0 l3=0 authority=none\n')
+        watched = owned.replace('peer-owner srvros.', 'peer-watch srvros.').replace(lease,lease+monitor)
+        watched = watched.replace('0x10800303','0x40800000')
+        pre = watched.split('laptop-capture: completed=')[0]
+        self.assertTrue(check(pre,watched,native=True))
+        for old,new in [('checks=703','checks=702'),('rounds=17','rounds=10'),('phases=15','phases=7'),
+                        ('0x28000000','0xa0000000'),('pairs=1484','pairs=1483'),('fault=0','fault=2'),
+                        ('864021','864031'),('864850','864800'),('864850','864901'),
+                        ('destination=0','destination=1'),('engines=0','engines=1'),('l3=0','l3=1'),
+                        (monitor,''),(monitor,monitor*2)]:
+            bad = watched.replace(monitor,monitor.replace(old,new))
+            with self.subTest(field=old), self.assertRaises(ValueError):
+                decode(bad)
+        with self.assertRaises(ValueError):
+            check(pre,watched.replace('rounds=17','rounds=16'),native=True)
+
     def test_display_audio_exclusion(self):
         from intel_edp_peer_dma import PROXY_PROFILE
         command, pre, fenced, _ = self.fenced_fixture('peer-proxy')

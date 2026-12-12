@@ -1,3 +1,5 @@
+#include "intel_peer_watch.inc"
+
 /* This runs synchronously in the last PCI-held observation. Nothing here
  * can restore PCI, change a GPU translation or hand out a hardware writer. */
 static bool peer_owner_sample(void *ctx, struct bdw_frame_binding *out)
@@ -21,7 +23,8 @@ static bool peer_owner_sample(void *ctx, struct bdw_frame_binding *out)
         g->p.final != 0x1203000000000000ull || g->p.begin < peer_memory.end ||
         g->end <= g->p.begin || g->end > peer_graphics.cold[1].begin ||
         !edp_span_drain_guard(d,&d->source) || !peer_upper_held(a,2) ||
-        !peer_frames_tagged(peer_trial.identity_private,BDW_PRIVATE_PAGES,PMM_FRAME_DMA))
+        !peer_frames_tagged(peer_trial.identity_private,BDW_PRIVATE_PAGES,PMM_FRAME_DMA) ||
+        !peer_watch_live(a))
         return false;
     /* Reserve five milliseconds of the existing hold for PCI restoration. */
     uint64_t limit = d->begin + EDP_SPAN_PCI_LIMIT_US - 5000;
@@ -49,7 +52,7 @@ static bool peer_owner_boundary(struct bdw_frame_owner *o)
         peer_identity_alias(&cache,&span) &&
         vmm_diagnostic_unique_kernel_aliases(o->binding.cpu_root,&span,1,39,
             peer_trial.ram.ranges,peer_trial.ram.count,&inv,NULL) &&
-        bdw_frame_held(o,o->phase);
+        peer_watch_close(o) && bdw_frame_held(o,o->phase);
 }
 
 static bool peer_owner_drawing(void *ctx)

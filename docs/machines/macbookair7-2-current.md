@@ -8,6 +8,25 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
+## December 12 graphics and peer drain monitoring pending native test
+
+Air7,2 PR 301, base `210b48979`, integration `2ebfba776`. PRs 567 and
+590 remain separate. Extend the opt-in early boot frame owner with
+live checks of both remappers, boot CPU SMI count and GT wake state.
+Recheck both destinations before restoring PCI. Keep all hardware
+translation, engine and plane writes disabled.
+
+The `peer-watch` profile checks the graphics remapper between two
+checks of the active peer root and invalidation results on phase entry,
+every 64 samples and after the closing sweep. Each owner sample requires
+the Air's prior core status, residency, forcewake and SMI count. Before
+PCI restoration, reread the 1,484 upper and 1,484 tiled entries and the
+fences. Keep the original 95 ms work deadline within the 100 ms hold.
+Host fault injection covered 1,957 live checks and 2,968 mapping reads.
+This detects drift at the observations. In-flight peer writes to GPU
+destinations, intervening firmware activity and engine or L3 completion
+remain outside this evidence. No authority to change the GGTT follows.
+
 ## December 12 early boot frame owner passed on the Air
 
 Release `ddbef46c95af1674` at `8a6dc8ec1`, session

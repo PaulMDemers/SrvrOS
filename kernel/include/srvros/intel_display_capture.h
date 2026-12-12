@@ -84,6 +84,7 @@ enum intel_peer_dma_boot_mode {
     INTEL_PEER_BOOT_PLAN,
     INTEL_PEER_BOOT_BAR,
     INTEL_PEER_BOOT_OWNER,
+    INTEL_PEER_BOOT_WATCH,
 };
 int intel_peer_dma_probe_boot(enum intel_peer_dma_boot_mode);
 #endif
