@@ -254,6 +254,33 @@ class PeerBootTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             parse_checkpoint(pre, terminal + tiled, native=True)
 
+    def test_private_frame_binds_image_to_the_protected_sweep(self):
+        command, base, sweep = scanout_checkpoint('peer-frame', 880000)
+        sweep = sweep.replace('end=46400 entries=65536 maps=128 retired=128',
+                              'end=840000 entries=1048576 maps=2048 retired=2048')
+        pre = (base + sweep +
+               'intel-peer-display-bars: v=1 inventories=3 mmio=0xc0000000 aperture=0xb0000000 authority=none\n'
+               'intel-peer-fresh-range: v=1 first=1047040 matches=1484 fallback=0x8c001001 returned=1 authority=none\n')
+        from intel_edp_peer_dma import FRAME_PROFILE
+        row = ('intel-peer-frame: v=1 physical=0x411000 begin=760000 end=840000 copied=1484 '
+               'flushed=1484 verified=1484 digest=0xf71421456a483ba5 complete=1 authority=none\n')
+        terminal = pre + row + 'laptop-capture: completed=yes\n'
+        parse_recipe, parse_result, parse_checkpoint = trial_parsers(FRAME_PROFILE)
+        self.assertEqual(parse_recipe(command)['volume'], '37d8c5d0')
+        self.assertTrue(parse_checkpoint(pre + row, terminal, native=True))
+        self.assertTrue(parse_result(terminal)['peer_boot']['private_frame']['complete'])
+        for field in ('physical', 'begin', 'end', 'copied', 'flushed', 'verified', 'digest', 'complete', 'authority'):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                token = next(t for t in row.split() if t.startswith(field + '='))
+                parse_result(terminal.replace(row, row.replace(token, field + '=0')))
+        for bad in ('', row * 2, row.replace('840000', '839999'), row.replace('760000', '840000')):
+            with self.assertRaises(ValueError):
+                parse_result(terminal.replace(row, bad))
+        with self.assertRaises(ValueError):
+            parse_checkpoint(pre, terminal, native=True)
+        with self.assertRaises(ValueError):
+            parse_result(terminal, native=False)
+
     def test_fresh_range_requires_the_complete_upper_table_and_no_authority(self):
         command, base, sweep = scanout_checkpoint('peer-fresh-range', 880000)
         sweep = sweep.replace('end=46400 entries=65536 maps=128 retired=128',

@@ -1,0 +1,51 @@
+/* CPU-only frame. Never map it through a GPU PTE. Even a successful
+ * test leaves the full allocation reserved until the guest resets. */
+_Static_assert(BDW_PRIVATE_PAGES == BDW_EDP_BACKING_PAGES, "Air scanout extent");
+static uint32_t peer_frame_stage[BDW_PRIVATE_PIXELS];
+
+static bool peer_frame_held(void *context)
+{
+    return peer_trial.private_frame && peer_trial.scanout.complete &&
+        peer_trial.switch_step == 3 && peer_trial.identity_active_root == peer_trial.identity_arena &&
+        peer_trial.fresh_matches == BDW_PRIVATE_PAGES && peer_scanout_held(context) &&
+        peer_frames_tagged(peer_trial.identity_private, BDW_PRIVATE_PAGES, PMM_FRAME_DMA);
+}
+
+static bool peer_frame_flush(void *context, void *address, uint32_t bytes)
+{
+    uintptr_t base = (uintptr_t)pmm_phys_to_virt(peer_trial.identity_private);
+    if (!bytes || bytes > 65536 || bytes % 4096 ||
+        (uintptr_t)address != base + peer_trial.frame.flushed * 4096ull ||
+        bytes / 4096 + peer_trial.frame.flushed > BDW_PRIVATE_PAGES) return false;
+    __asm__ volatile("mfence" ::: "memory");
+    for (unsigned i = 0; i < bytes; i += 64)
+        __asm__ volatile("clflush (%0)" :: "r"((uint8_t *)address + i) : "memory");
+    __asm__ volatile("mfence" ::: "memory");
+    return peer_frame_held(context);
+}
+
+static bool peer_frame_boundary(struct edp_adapter *a, const struct vmm_alias_span *span)
+{
+    struct x86_cache_snapshot cache;
+    struct vmm_alias_inventory inventory;
+    return peer_frame_held(a) && peer_identity_memory() && peer_scanout_front(a) &&
+        edp_fences_preserved(a) && intel_cache_probe_context(&cache) &&
+        peer_identity_alias(&cache, span) &&
+        vmm_diagnostic_unique_kernel_aliases(a->backing.common.cr3, span, 1, 39,
+            peer_trial.ram.ranges, peer_trial.ram.count, &inventory, NULL) &&
+        peer_frame_held(a);
+}
+
+static bool peer_frame_run(struct edp_adapter *a)
+{
+    void *image = pmm_phys_to_virt(peer_trial.identity_private);
+    const struct vmm_alias_span span = {(uint64_t)image, peer_trial.identity_private, BDW_PRIVATE_PAGES};
+    if (!peer_frame_boundary(a, &span)) return false;
+    peer_trial.frame_begin = peer_trial.scanout.end;
+    if (!intel_bdw_private_frame(&peer_trial.frame, peer_frame_stage, image,
+            BDW_PRIVATE_PAGES * 4096ull, a, peer_frame_held, peer_frame_flush) ||
+        !peer_frame_boundary(a, &span)) return false;
+    peer_trial.frame_end = peer_trial.scanout.end;
+    peer_trial.frame_verified = peer_trial.frame_end > peer_trial.frame_begin;
+    return peer_trial.frame_verified;
+}

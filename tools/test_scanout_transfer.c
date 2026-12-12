@@ -1,3 +1,4 @@
+#include <srvros/intel_bdw_private_frame.h>
 #include <srvros/scanout_transfer.h>
 #include <srvros/intel_bdw_bcs_port.h>
 #include <srvros/scanout_memory.h>
@@ -1800,8 +1801,63 @@ int test_bdw_boot_alias_bind(const char *mode);
 int test_bdw_boot_seed(const char *mode);
 int test_bdw_boot_drain(const char *mode);
 
+static _Alignas(4096) uint32_t private_image[BDW_PRIVATE_PAGES][1024];
+static struct bdw_private_result private_report;
+static const char *private_case;
+
+static bool private_held(void *ctx)
+{
+    assert(ctx == &private_report);
+    if (!strcmp(private_case, "lost")) return private_report.copied < 16;
+    if (!strcmp(private_case, "late")) return private_report.verified < BDW_PRIVATE_PAGES;
+    return strcmp(private_case, "refused") != 0;
+}
+
+static bool private_flush(void *ctx, void *address, uint32_t bytes)
+{
+    assert(ctx == &private_report && private_report.copied == BDW_PRIVATE_PAGES);
+    assert(address == private_image[private_report.flushed]);
+    assert(bytes && bytes <= 65536 && !(bytes % 4096));
+    if (private_report.flushed == 0) {
+        if (!strcmp(private_case,"pixel")) private_image[0][8] ^= 1;
+        if (!strcmp(private_case,"padding")) private_image[11][32] ^= 1;
+        if (!strcmp(private_case,"tail")) private_image[1483][1023] ^= 1;
+    }
+    return strcmp(private_case, "flush") != 0;
+}
+
+static int private_test(const char *mode)
+{
+    private_case = mode + strlen("private-frame-");
+    memset(private_image, 0xa5, sizeof(private_image));
+    uint32_t *src = &staging[0][0];
+    assert(sizeof(staging) >= BDW_PRIVATE_PIXELS * 4);
+    assert(!intel_bdw_private_frame(&private_report, src, private_image, sizeof(private_image)-4096,
+                                    &private_report, private_held, private_flush));
+    assert(!intel_bdw_private_frame(&private_report, &private_image[0][0], private_image, sizeof(private_image),
+                                    &private_report, private_held, private_flush));
+    bool ok = intel_bdw_private_frame(&private_report, src, private_image, sizeof(private_image),
+                                       &private_report, private_held, private_flush);
+    assert(ok == !strcmp(private_case,"good"));
+    if (ok) {
+        assert(private_report.digest == UINT64_C(0xf71421456a483ba5));
+        assert(private_report.verified == BDW_PRIVATE_PAGES);
+        assert(!intel_bdw_private_frame(&private_report, src, private_image, sizeof(private_image),
+                                        &private_report, private_held, private_flush));
+    } else assert(!private_report.digest);
+    if (!strcmp(private_case,"lost"))
+        assert(private_report.copied == 16 && private_image[16][0] == 0xa5a5a5a5);
+    if (!strcmp(private_case,"refused")) assert(!private_report.copied && private_image[0][0] == 0xa5a5a5a5);
+    if (!strcmp(private_case,"flush")) assert(!private_report.flushed && !private_report.verified);
+    if (!strcmp(private_case,"tail")) assert(private_report.verified == 1483);
+    if (!strcmp(private_case,"late")) assert(private_report.verified == 1484);
+    printf("PASS %s\n",mode);
+    return 0;
+}
+
 int main(int argc,char **argv) {
     assert(argc==2);const char *mode=argv[1];
+    if (!strncmp(mode,"private-frame-",14)) return private_test(mode);
     if(!strncmp(mode,"boot-page-",10))return test_bdw_boot_page(mode);
     if(!strncmp(mode,"boot-range-",11))return test_bdw_boot_range(mode);
     if(!strncmp(mode,"boot-alias-bind-",16))return test_bdw_boot_alias_bind(mode);

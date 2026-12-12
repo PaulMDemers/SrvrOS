@@ -15,6 +15,7 @@ RC6_PROFILE = 'intel-edp-peer-rc6-v1'
 DISPLAY_BARS_PROFILE = 'intel-edp-peer-display-bars-v1'
 BARS_DRAIN_PROFILE = 'intel-edp-peer-bars-drain-v1'
 IO_DECODE_PROFILE = 'intel-edp-peer-io-decode-v1'
+FRAME_PROFILE = 'intel-edp-peer-frame-v1'
 FRESH_RANGE_PROFILE = 'intel-edp-peer-fresh-range-v1'
 UPPER_DRAIN_PROFILE = 'intel-edp-peer-upper-drain-v1'
 VERSION = 1
@@ -32,6 +33,8 @@ EFI_CLONE_ROW = 'intel-peer-efi-clone:'
 SWITCH_ROW = 'intel-peer-switch:'
 SCANOUT_ROW = 'intel-peer-scanout:'
 DISPLAY_BARS_ROW = 'intel-peer-display-bars:'
+FRAME_ROW = 'intel-peer-frame:'
+FRAME_DIGEST = 0xf71421456a483ba5
 FRESH_RANGE_ROW = 'intel-peer-fresh-range:'
 TILED_RANGE_ROW = 'intel-peer-tiled-range:'
 GRAPHICS_DRAIN_ROW = 'intel-peer-graphics-drain:'
@@ -57,8 +60,8 @@ XHCI_KEYS = ('v', 'step', *XHCI_HEX, 'mtrr', 'pat', 'effective')
 
 
 def recipe(command, *, preflight=False, identity_live=False, scanout=False, graphics=False, rc6=False,
-           display_bars=False, close_io=False, fresh_range=False, upper_drain=False):
-    mode = ('peer-upper-drain' if upper_drain else 'peer-fresh-range' if fresh_range else
+           display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False):
+    mode = ('peer-frame' if private_frame else 'peer-upper-drain' if upper_drain else 'peer-fresh-range' if fresh_range else
             'peer-io-decode' if close_io else
             'peer-bars-drain' if display_bars and graphics else
             'peer-display-bars' if display_bars else 'peer-rc6' if rc6 else
@@ -75,8 +78,8 @@ def recipe(command, *, preflight=False, identity_live=False, scanout=False, grap
 
 
 def result(text, *, native=True, preflight=False, identity_live=False, scanout=False, graphics=False, rc6=False,
-           display_bars=False, close_io=False, fresh_range=False, upper_drain=False):
-    fresh_range |= upper_drain
+           display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False):
+    fresh_range |= upper_drain or private_frame
     rc6 |= upper_drain
     close_io |= upper_drain
     graphics |= rc6 or close_io
@@ -366,6 +369,27 @@ def result(text, *, native=True, preflight=False, identity_live=False, scanout=F
                 or (verified and not sweep['complete']) or (not native and first)):
             raise ValueError('Invalid fenced scanout observation')
         report['tiled_range'] = dict(tiled, unique=bool(verified and matches == count and not aliases))
+    frame_rows = [line for line in lines if line.startswith(FRAME_ROW)]
+    if len(frame_rows) != int(private_frame):
+        raise ValueError('Unexpected or missing private framebuffer receipt')
+    if private_frame:
+        suffix = ' authority=none'
+        if not frame_rows[0].endswith(suffix):
+            raise ValueError('Unexpected GPU authority for private framebuffer')
+        keys = ('v', 'physical', 'begin', 'end', 'copied', 'flushed', 'verified', 'digest', 'complete')
+        image = fields(frame_rows[0].removesuffix(suffix), FRAME_ROW, keys, ('physical', 'digest'))
+        start, finish, copied, flushed, verified, digest, ready = (image[k] for k in keys[2:])
+        if (image['physical'] != report['identity']['private'] or ready > 1
+                or not verified <= flushed <= copied <= SCANOUT_PAGES
+                or (flushed and copied != SCANOUT_PAGES) or (verified and flushed != SCANOUT_PAGES)
+                or (digest and (digest != FRAME_DIGEST or verified != SCANOUT_PAGES))
+                or (not start and any((finish, copied, flushed, verified, digest, ready)))
+                or (start and (not native or not sweep['complete'] or not begun <= start <= ended))
+                or (finish and not start <= finish <= ended)
+                or (ready and (digest != FRAME_DIGEST or not start < finish == ended))
+                or (complete and not ready)):
+            raise ValueError('Invalid private X-tiled image or isolation interval')
+        report['private_frame'] = image
     bar_rows = [line for line in lines if line.startswith(DISPLAY_BARS_ROW)]
     if len(bar_rows) != int(display_bars):
         raise ValueError('Unexpected or missing peer graphics BAR receipt')
@@ -482,19 +506,19 @@ def result(text, *, native=True, preflight=False, identity_live=False, scanout=F
 
 
 def checkpoint(pre, terminal, native=False, *, preflight=False, identity_live=False, scanout=False, graphics=False,
-               rc6=False, display_bars=False, close_io=False, fresh_range=False, upper_drain=False):
+               rc6=False, display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False):
     checkpoint_prefixes = ('laptop-capture: boot options=', 'intel-display-', 'intel-backing-',
                            'intel-cache-', ROW + ' v=', XHCI_ROW, INVENTORY_ROW, TABLE_ROW, PCI_ROW, IDENTITY_ROW,
                            EFI_PREPARATION_ROW, EFI_TRANSITION_ROW, EFI_GRAPHICS_ROW, EFI_LIFETIME_ROW, EFI_CLONE_ROW,
                            SWITCH_ROW, SCANOUT_ROW, DISPLAY_BARS_ROW, GRAPHICS_DRAIN_ROW, GRAPHICS_SCOPE_ROW,
-                           JOINED_ROW, IO_DECODE_ROW, PCH_SMI_ROW, RC6_ROW, FRESH_RANGE_ROW, TILED_RANGE_ROW)
+                           JOINED_ROW, IO_DECODE_ROW, PCH_SMI_ROW, RC6_ROW, FRESH_RANGE_ROW, TILED_RANGE_ROW, FRAME_ROW)
     before = [line for line in pre.splitlines() if line.startswith(checkpoint_prefixes)]
     after = [line for line in terminal.splitlines() if line.startswith(checkpoint_prefixes)]
     commands = [line.split('=', 1)[1] for line in before if line.startswith(checkpoint_prefixes[0])]
     if before != after or len(commands) != 1 or not any(line.startswith(ROW + ' v=') for line in before):
         raise ValueError('Pre-driver peer DMA checkpoint changed')
     mode = dict(preflight=preflight, identity_live=identity_live, scanout=scanout, graphics=graphics, rc6=rc6,
-                display_bars=display_bars, close_io=close_io, fresh_range=fresh_range, upper_drain=upper_drain)
+                display_bars=display_bars, close_io=close_io, fresh_range=fresh_range, upper_drain=upper_drain, private_frame=private_frame)
     recipe(commands[0], **mode)
     result(terminal, native=native, **mode)
     return True

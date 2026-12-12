@@ -5723,7 +5723,7 @@ SCANOUT_TRANSFER_HOST_SOURCES := $(PRIMARY_FLIP_HOST_SOURCES) kernel/diagnostics
 SCANOUT_TRANSFER_HOST_SOURCES += kernel/diagnostics/intel_bdw_boot_scanout.c tools/test_intel_bdw_boot_scanout.c
 SCANOUT_TRANSFER_HOST_SOURCES += kernel/diagnostics/intel_bdw_boot_drain.c tools/test_intel_bdw_boot_drain.c
 SCANOUT_TRANSFER_HOST_SOURCES += kernel/diagnostics/intel_bdw_existing_flip.c
-SCANOUT_TRANSFER_HOST_SOURCES += kernel/diagnostics/intel_bdw_present.c kernel/src/scanout_lifetime.c
+SCANOUT_TRANSFER_HOST_SOURCES += kernel/diagnostics/intel_bdw_private_frame.c kernel/diagnostics/intel_bdw_present.c kernel/src/scanout_lifetime.c
 SCANOUT_TRANSFER_HOST_SOURCES += kernel/diagnostics/intel_bdw_present_backend.c kernel/src/display_present.c
 build/tests/scanout-transfer$(HOST_EXE): tools/test_scanout_transfer.c $(SCANOUT_TRANSFER_HOST_SOURCES) $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
@@ -6969,7 +6969,7 @@ build/intel-edp-peer-dma/%.o: kernel/diagnostics/%.c $(KERNEL_HEADERS) $(ZIG) $(
 build/intel-edp-peer-dma/requests.o: kernel/src/limine_requests.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(INTEL_EDP_PEER_DMA_FLAGS) -c $< -o $@
-build/intel-edp-peer-dma/srvros.elf: build/intel-edp-peer-dma/boot.o build/intel-edp-peer-dma/probe.o build/intel-edp-peer-dma/air_efi_peer.o build/intel-edp-peer-dma/requests.o build/intel-edp-peer-dma/intel_peer_dma_control.o build/intel-edp-peer-dma/intel_peer_dma_tables.o build/intel-edp-peer-dma/intel_peer_pci_hold.o build/intel-edp-peer-dma/intel_vtd_drain.o build/intel-edp-baseline/core.o build/intel-edp-baseline/platform.o build/intel-edp-baseline/recovery.o build/intel-edp-baseline/source.o build/intel-edp-baseline/pci-hold.o build/intel-joint/page.o $(filter-out build/kernel/src/limine_requests.c.o,$(INTEL_EDP_BASELINE_BASE)) kernel/linker.ld | build/intel-air-peer-preflight/AIRPEER.EFI
+build/intel-edp-peer-dma/srvros.elf: build/intel-edp-peer-dma/intel_bdw_private_frame.o build/intel-edp-peer-dma/intel_bdw_scanout_mapping.o build/intel-edp-peer-dma/boot.o build/intel-edp-peer-dma/probe.o build/intel-edp-peer-dma/air_efi_peer.o build/intel-edp-peer-dma/requests.o build/intel-edp-peer-dma/intel_peer_dma_control.o build/intel-edp-peer-dma/intel_peer_dma_tables.o build/intel-edp-peer-dma/intel_peer_pci_hold.o build/intel-edp-peer-dma/intel_vtd_drain.o build/intel-edp-baseline/core.o build/intel-edp-baseline/platform.o build/intel-edp-baseline/recovery.o build/intel-edp-baseline/source.o build/intel-edp-baseline/pci-hold.o build/intel-joint/page.o $(filter-out build/kernel/src/limine_requests.c.o,$(INTEL_EDP_BASELINE_BASE)) kernel/linker.ld | build/intel-air-peer-preflight/AIRPEER.EFI
 	$(LD) $(LDFLAGS) $(filter-out kernel/linker.ld,$^) -o $@
 build/tests/intel-bdw-edp-baseline$(HOST_EXE): tools/test_intel_bdw_edp_baseline.c $(INTEL_EDP_BASELINE_SOURCE) $(INTEL_EDP_PLATFORM_SOURCE) $(KERNEL_HEADERS)
 	@mkdir -p $(dir $@)

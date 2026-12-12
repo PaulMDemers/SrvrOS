@@ -8,6 +8,29 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
+## December 11 private framebuffer trial scope
+
+PR 301 at `035929fc1`, integration main `2ebfba776`. PRs 567 and 590
+remain separate. Add an opt-in private image test to the Air7,2 peer
+remapper diagnostic, with shared X-tile conversion, receipt validation
+and host/guest fixtures. Require the full GGTT census and original
+Pipe A pin before CPU stores to reserved ordinary RAM. Do not change
+any GGTT entries or the active plane. This tests the second image and
+peer isolation before a separate GPU mapping and retirement trial.
+
+Use `--intel-edp-span-handoff=peer-frame` only for this diagnostic.
+It temporarily switches the live peer VT-d root. Require all 1,048,576
+GGTT entries checked and all 1,484 candidate slots still pointing at
+the inherited fallback. The image uses 1440×900 XRGB pixels, a 6144-byte
+tiled pitch and 128 zeroed fetch-tail pages. Expect 1,484 pages copied,
+flushed and verified, word digest `0xf71421456a483ba5`, and the original
+root and panel verified before USB. An uncertain restore can halt the
+machine before logging. Keep the RAM reserved until reset.
+
+A pass gives no authority to replace a GPU mapping. Firmware and display
+proxy exclusion, retirement of prior writes and fresh engine and L3
+completion under the same hold remain open. Native result pending.
+
 ## December 11 native EFI audit and clone verified
 
 Release `f2428840e707fd10` on `9f8865fd3` matched the pre-boot nonce

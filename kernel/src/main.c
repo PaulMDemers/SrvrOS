@@ -760,17 +760,20 @@ void kmain(void) {
     const bool peer_dma_display_bars = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_DISPLAY_BARS);
     const bool peer_dma_bars_drain = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_BARS_DRAIN);
     const bool peer_dma_io_decode = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_IO_DECODE);
+    const bool peer_dma_frame = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_FRAME);
     const bool peer_dma_fresh_range = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_FRESH_RANGE);
     const bool peer_dma_upper_drain = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_UPPER_DRAIN);
     const bool peer_dma_capture = peer_dma_preflight || peer_dma_identity || peer_dma_scanout ||
         peer_dma_graphics_drain || peer_dma_rc6 || peer_dma_display_bars || peer_dma_bars_drain || peer_dma_io_decode ||
-        peer_dma_fresh_range || peer_dma_upper_drain || edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_HOLD);
+        peer_dma_frame || peer_dma_fresh_range || peer_dma_upper_drain || edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_HOLD);
     int peer_dma_result = 0;
     if (peer_dma_capture) {
         /* Flush console damage before the trial pins out framebuffer writers. */
         boot_set_framebuffer_quiet(false);
         console_write(peer_dma_upper_drain ?
             "intel-peer-boot: automatic full GGTT census and upper slot samples across graphics-remapper drain. No GGTT writes. No input, volume 1%.\n" :
+            peer_dma_frame ?
+            "intel-peer-boot: private framebuffer copy and readback with peer remapping. No panel or GGTT writes. No input.\n" :
             peer_dma_fresh_range ?
             "intel-peer-boot: automatic full GGTT census with private RAM and peer isolation. No GGTT writes. No input, volume 1%.\n" :
             peer_dma_io_decode ?
@@ -792,6 +795,7 @@ void kmain(void) {
             "intel-peer-boot: automatic pre-driver peer DMA isolation and restoration. No input, volume 1%.\n");
         console_write("intel-peer-boot: the original panel remains active. If unchanged after 60s, photograph and restart manually.\n");
         peer_dma_result = intel_peer_dma_probe_boot(peer_dma_upper_drain ? INTEL_PEER_BOOT_UPPER_DRAIN :
+            peer_dma_frame ? INTEL_PEER_BOOT_FRAME :
             peer_dma_fresh_range ? INTEL_PEER_BOOT_FRESH_RANGE :
             peer_dma_io_decode ? INTEL_PEER_BOOT_IO_DECODE :
             peer_dma_bars_drain ? INTEL_PEER_BOOT_BARS_DRAIN :

@@ -1,3 +1,4 @@
+#include <srvros/intel_bdw_private_frame.h>
 #include <srvros/air_efi_peer.h>
 #include <srvros/intel_peer_dma_control.h>
 #include <srvros/intel_peer_dma_tables.h>
@@ -64,6 +65,9 @@ static struct {
     struct intel_dma_sample original;
     struct edp_dark_census scanout;
     struct intel_bdw_ggtt_span tiled;
+    struct bdw_private_result frame;
+    uint64_t frame_begin, frame_end;
+    bool private_frame, frame_verified;
     struct scanout_interval fresh_loan;
     struct peer_pch_sample pch[2];
     struct air_efi_peer_graphics efi_graphics, kernel_graphics;
@@ -857,6 +861,8 @@ static bool peer_graphics_close(struct edp_adapter *a)
     return peer_graphics.returned;
 }
 
+#include "intel_peer_frame.inc"
+
 static void peer_switch_identity(struct edp_adapter *a, struct intel_peer_dma_control_io remap)
 {
     const uint64_t budget = peer_trial.fresh_range ?
@@ -883,7 +889,8 @@ static void peer_switch_identity(struct edp_adapter *a, struct intel_peer_dma_co
         !peer_identity_memory() || !intel_peer_dma_active(&peer_trial.remap, deadline)) return;
     peer_trial.switch_step = 3;
 
-    const bool scanout_ok = !peer_trial.full_scanout || peer_scanout_sweep(a, deadline);
+    const bool scanout_ok = !peer_trial.full_scanout || (peer_scanout_sweep(a, deadline) &&
+        (!peer_trial.private_frame || peer_frame_run(a)));
     const bool graphics_ok = !peer_trial.graphics_drain || (scanout_ok && peer_graphics_run(a, deadline));
     uint64_t irta;
     if (peer_trial.full_scanout &&
@@ -1025,7 +1032,8 @@ int intel_peer_dma_probe_boot(enum intel_peer_dma_boot_mode mode)
     peer_trial.upper_drain = mode == INTEL_PEER_BOOT_UPPER_DRAIN;
     peer_trial.cold_observation = mode == INTEL_PEER_BOOT_RC6 || peer_trial.upper_drain;
     peer_trial.close_io = mode == INTEL_PEER_BOOT_IO_DECODE || peer_trial.upper_drain;
-    peer_trial.fresh_range = mode == INTEL_PEER_BOOT_FRESH_RANGE || peer_trial.upper_drain;
+    peer_trial.private_frame = mode == INTEL_PEER_BOOT_FRAME;
+    peer_trial.fresh_range = mode == INTEL_PEER_BOOT_FRESH_RANGE || peer_trial.upper_drain || peer_trial.private_frame;
     const bool bars_drain = mode == INTEL_PEER_BOOT_BARS_DRAIN || peer_trial.close_io;
     peer_trial.display_bars = mode == INTEL_PEER_BOOT_DISPLAY_BARS || bars_drain || peer_trial.fresh_range;
     peer_trial.graphics_drain = mode == INTEL_PEER_BOOT_GRAPHICS_DRAIN || peer_trial.cold_observation || bars_drain;
@@ -1122,6 +1130,11 @@ int intel_peer_dma_probe_boot(enum intel_peer_dma_boot_mode mode)
             (uint64_t)tiled->matches, (uint64_t)tiled->aliases,
             (uint64_t)(peer_trial.scanout.complete && peer_trial.tiled_verified));
     }
+    if (peer_trial.private_frame)
+        console_printf("intel-peer-frame: v=1 physical=%x begin=%u end=%u copied=%u flushed=%u verified=%u digest=%x complete=%u authority=none\n",
+            peer_trial.identity_private, peer_trial.frame_begin, peer_trial.frame_end,
+            (uint64_t)peer_trial.frame.copied, (uint64_t)peer_trial.frame.flushed,
+            (uint64_t)peer_trial.frame.verified, peer_trial.frame.digest, (uint64_t)peer_trial.frame_verified);
     if (bars_drain)
         console_printf("intel-peer-joined: v=1 restore_begin=%u\n", peer_trial.restore_begin);
     if (peer_trial.close_io)
