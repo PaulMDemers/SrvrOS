@@ -47,8 +47,8 @@ static bool held(void *ctx) {
             reserved_mutation_leave();
         }
         const uint64_t samples[]={0xc000a000,0xc0138000,0xc0ffd000,0xc0808000,0xc0809000,
-                                 0xc080a000,0xc080b000,0xc0100000,0xc0071000,0xc0072000};
-        for(unsigned i=0;i<10;++i) {
+                                 0xc080a000,0xc080b000,0xc0100000,0xc0071000,0xc0072000,0xc0ffe000,0xc0fff000};
+        for(unsigned i=0;i<12;++i) {
             if(!reserved_mutation_enter(RESERVED_MAP,kernel_cr3,AIR_SPLIT_EDP+(17+i)*4096,samples[i],ro))finish(49);
             reserved_mutation_leave();
         }

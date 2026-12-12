@@ -342,6 +342,29 @@ class PeerBootTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check(before,altered,native=True)
 
+        from intel_edp_peer_dma import RETIRE_PROFILE
+        parse, decode, check = trial_parsers(RETIRE_PROFILE)
+        self.assertEqual(parse(cmd.replace('peer-isolate','peer-retire'))['volume'], '37d8c5d0')
+        memory = ('intel-peer-memory: v=1 complete=1 begin=847720 end=847910 ack=0x12030000 checks=45 '
+                  'pins=3 passes=3 matches=4452 destination=0 engines=0 l3=0 authority=none\n')
+        text = combined.replace('peer-isolate srvros.', 'peer-retire srvros.').replace(
+            'remap_writes=13','remap_writes=14').replace(joint,memory+joint)
+        first = text.split('laptop-capture: completed=')[0]
+        self.assertTrue(check(first,text,native=True))
+        self.assertFalse(decode(text)['native_complete'])
+        for old,new in [('complete=1','complete=0'),('847720','847700'),('847910','848001'),
+                        ('0x12030000','0x12010000'),('checks=45','checks=0'),('pins=3','pins=2'),
+                        ('checks=45','checks=35'),('checks=45','checks=38'),('checks=45','checks=549'),
+                        ('matches=4452','matches=4451'),('passes=3','passes=2'),('l3=0','l3=1'),
+                        ('destination=0','destination=1'),('engines=0','engines=1'),
+                        ('authority=none','authority=write'),(memory,''),(memory,memory*2)]:
+            with self.subTest(field=old), self.assertRaises(ValueError):
+                decode(text.replace(memory,memory.replace(old,new)))
+        with self.assertRaises(ValueError):
+            check(first,text.replace('checks=45 ','checks=46 '),native=True)
+        with self.assertRaises(ValueError):
+            decode(text.replace('remap_writes=14','remap_writes=13'))
+
     def test_display_audio_exclusion(self):
         from intel_edp_peer_dma import PROXY_PROFILE
         command, pre, fenced, _ = self.fenced_fixture('peer-proxy')

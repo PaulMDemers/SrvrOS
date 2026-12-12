@@ -29,10 +29,11 @@ static bool split_access(enum reserved_mutation kind, uint64_t root, uint64_t va
         pa == 0xc0045000 || pa == 0xc0060000 || pa == 0xc0070000;
     static const uint64_t sample[] = {
         0xc000a000, 0xc0138000, 0xc0ffd000, 0xc0808000, 0xc0809000,
-        0xc080a000, 0xc080b000, 0xc0100000, 0xc0071000, 0xc0072000
+        0xc080a000, 0xc080b000, 0xc0100000, 0xc0071000, 0xc0072000,
+        0xc0ffe000, 0xc0fff000
     };
     uint64_t slot = (va - AIR_SPLIT_EDP) / 4096;
-    return slot >= 17 && slot < 27 && pa == sample[slot-17];
+    return slot >= 17 && slot < 29 && pa == sample[slot-17];
 }
 
 struct air_split_state {

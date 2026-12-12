@@ -110,6 +110,13 @@ static struct {
     bool claimed, returned;
 } peer_graphics;
 
+static struct {
+    bool selected, monitoring, complete;
+    unsigned pins, passes, matches, checks;
+    uint32_t ack;
+    uint64_t begin, end;
+} peer_memory;
+
 static unsigned peer_private_pages(void)
 {
     return peer_trial.full_scanout ? BDW_EDP_BACKING_PAGES : 1;
@@ -502,6 +509,16 @@ static bool peer_remap_guard(void *ctx, const struct intel_peer_dma_control *rem
 {
     if (ctx != &peer_trial || remap != &peer_trial.remap || remap->identity != peer_trial.identity_live)
         return false;
+    if (peer_memory.monitoring) {
+        const uint64_t at = now(NULL);
+        if (peer_trial.switch_step != 3 || peer_graphics.live.guard_stage != 1 ||
+            peer_graphics.live.cpu_guard.epoch != peer_graphics.guard_epoch ||
+            !edp_span_drain.writer || !edp_span_drain.alias ||
+            at < peer_memory.begin || at - edp_span_drain.begin >= EDP_SPAN_PCI_LIMIT_US ||
+            at >= edp_span_drain.frame_deadline ||
+            pci_read_config16(edp_session.backing.common.gpu,4) != 2) return false;
+        ++peer_memory.checks;
+    }
     if (remap->identity)
         return !quiescent && peer_trial.switch_step && peer_display_held() &&
             peer_trial.identity_step == PEER_IDENTITY_READBACK &&
@@ -777,8 +794,9 @@ static const struct scanout_space_range peer_graphics_range = {EDP_SCANOUT_FIRST
 static bool peer_cold_prepare(struct edp_adapter *a)
 {
     const uint32_t pages[] = {0xa000, 0x138000, PEER_UPPER_PTE & ~4095u,
-        0x808000, 0x809000, 0x80a000, 0x80b000, 0x100000, 0x71000, 0x72000};
-    const unsigned count = peer_graphics.live.guard_alternate ? sizeof(pages) / sizeof(pages[0]) :
+        0x808000, 0x809000, 0x80a000, 0x80b000, 0x100000, 0x71000, 0x72000, 0xffe000, 0xfff000};
+    const unsigned count = peer_memory.selected ? sizeof(pages) / sizeof(pages[0]) :
+        peer_graphics.live.guard_alternate ? 10 :
         peer_trial.fenced_drain ? 8 : 3;
     const uint64_t root = a->backing.common.cr3;
     struct x86_cache_snapshot cache;
@@ -798,12 +816,17 @@ static bool peer_cold_prepare(struct edp_adapter *a)
             if (!vmm_reserved_guard_hold_readonly_registers(&peer_graphics.live.cpu_guard,root,&span,1))
                 return false;
             ++peer_graphics.pinned_ptes;
+        } else if (peer_memory.selected && pages[i] >= 0xffd000) {
+            if (!vmm_reserved_guard_hold_readonly_registers(&peer_graphics.live.cpu_guard,root,&span,1))
+                return false;
+            ++peer_memory.pins;
         }
     }
     return true;
 }
 
 #include "intel_peer_surface.inc"
+#include "intel_peer_memory.inc"
 
 static bool peer_cold_observe(struct edp_adapter *a, unsigned phase)
 {
@@ -813,7 +836,8 @@ static bool peer_cold_observe(struct edp_adapter *a, unsigned phase)
     struct peer_cold_sample sample = {.begin = now(NULL)};
     uint32_t high, low, again;
     if (!sample.begin || !peer_surface_readers(a, held) ||
-        (peer_trial.fenced_drain && !peer_fenced_sample(a, held)) || !peer_surface_readers(a, held) ||
+        (peer_trial.fenced_drain && !peer_fenced_sample(a, held)) ||
+        (peer_memory.selected && !peer_upper_sample(a, held, phase)) || !peer_surface_readers(a, held) ||
         !edp_read(a, INTEL_GT_REQUEST, &sample.request[0]) ||
         !edp_read(a, INTEL_GT_ACK, &sample.ack[0]) || !edp_read(a, 0x138060, &sample.core[0]) ||
         !edp_read(a, 0x138108, &sample.residency) ||
@@ -830,7 +854,7 @@ static bool peer_cold_observe(struct edp_adapter *a, unsigned phase)
         sample.core[1] == UINT32_MAX || sample.residency == UINT32_MAX || sample.pte != backing.pte[0])
         return false;
     peer_graphics.cold[peer_graphics.cold_samples++] = sample;
-    return true;
+    return !peer_memory.selected || phase || peer_memory_drain(a, held);
 }
 
 #include "intel_peer_split.inc"
@@ -1093,7 +1117,8 @@ int intel_peer_dma_probe_boot(enum intel_peer_dma_boot_mode mode)
     if (peer_trial.stage) return -1;
     peer_trial.stage = PEER_START;
     const bool preflight = mode == INTEL_PEER_BOOT_PREFLIGHT;
-    peer_split.isolate = mode == INTEL_PEER_BOOT_ISOLATE;
+    peer_memory.selected = mode == INTEL_PEER_BOOT_RETIRE;
+    peer_split.isolate = mode == INTEL_PEER_BOOT_ISOLATE || peer_memory.selected;
     peer_split.selected = mode == INTEL_PEER_BOOT_SPLIT;
     peer_trial.preflight = preflight || peer_split.selected;
     peer_graphics.live.guard_mailbox = mode == INTEL_PEER_BOOT_MAILBOX || peer_split.selected || peer_split.isolate;
@@ -1204,6 +1229,7 @@ int intel_peer_dma_probe_boot(enum intel_peer_dma_boot_mode mode)
             (uint64_t)(peer_trial.scanout.complete && peer_trial.tiled_verified));
     }
     if (peer_graphics.live.guard_mailbox) {
+        if (peer_memory.selected) peer_memory_report();
         if (peer_split.isolate) peer_isolate_report();
         peer_mailbox_report();
         peer_conflict_report();

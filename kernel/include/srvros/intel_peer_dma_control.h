@@ -85,6 +85,10 @@ bool intel_peer_dma_relocate(struct intel_peer_dma_control *, struct intel_peer_
 /* Recheck the live translation/root state under the same owner's guard. */
 bool intel_peer_dma_active(struct intel_peer_dma_control *, uint64_t deadline);
 
+/* Single extra global read/write drain on a freshly enabled Air identity
+ * root. System memory only. No peer-destination or GT completion credit. */
+bool intel_peer_dma_drain_memory(struct intel_peer_dma_control *, uint64_t irta);
+
 /* Drain while translation is active and restore the previous root.
  * Confined roots require the requester quiescence lease again. An identity
  * root requires the same live identity-view guard through restoration.

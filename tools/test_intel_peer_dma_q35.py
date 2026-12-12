@@ -276,6 +276,11 @@ def qualify_identity(qtest, image, process, private_end=PRIVATE_END, display_bar
             qtest.dma(edu, witness, write=True)
             assert qtest.command("readq", witness) == MARKER
     assert not qtest.command("readl", VTD + 0x34)
+    if mailbox:
+        controller.step("memory", 7)
+        assert qtest.command("readq", VTD + 0x20) == ROOT
+        assert qtest.command("readq", VTD + 0xb8) == irta
+        assert not qtest.command("readl", VTD + 0x34)
     root_word = qtest.command("readq", ROOT)
     for edu in devices:
         for hole in holes:
@@ -288,8 +293,8 @@ def qualify_identity(qtest, image, process, private_end=PRIVATE_END, display_bar
         qtest.dma(edu, ROOT, write=True)
         assert qtest.command("readq", ROOT) == root_word
     assert qtest.command("readl", VTD + 0x34) & 2
-    controller.step("verify", 6)
-    controller.step("restore", 13)
+    controller.step("verify", 7 if mailbox else 6)
+    controller.step("restore", 14 if mailbox else 13)
     assert qtest.command("readl", VTD + 0x1c) == 0x41000000
     assert qtest.command("readq", VTD + 0x20) == ORIGINAL_ROOT
     assert qtest.command("readq", VTD + 0xb8) == irta

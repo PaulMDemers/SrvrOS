@@ -8,6 +8,41 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
+## December 12 paired system memory drains pending native test
+
+PR 301, integration main `2ebfba776`. The Air-only
+`intel-edp-peer-retire-v1` diagnostic extends the joint isolation
+trial. The previous peer drain on release occurred after the GPU PCI
+command was restored. This profile adds one global IOTLB read/write
+drain on the active peer unit while the GPU command is 2. It must
+follow sample 0 and precede the graphics remapper drain. The separate
+release drain stays mandatory. Expect 14 peer writes, a fresh global
+acknowledgement with high word `0x12030000`, stable translation and
+interrupt table pointers, no faults and no deadline extension.
+
+Both drains must occur inside one PCI hold under the same CPU guard.
+Pin all three read-only upper GGTT pages in addition to the four
+alternate pages. Compare every one of the 1,484 upper candidate
+translations to the inherited fallback before the drains, after both
+drains and after frame progress. Require 4,452 matches on each range.
+No write to a GPU translation, plane or candidate pixel is permitted.
+Retain on uncertain DMA return. A halt may precede USB logging.
+
+The coverage boundary is [Intel VT-d §6.5, draining of requests](https://cdrdv2-public.intel.com/831418/vt-directed-io-spec.pdf#page=136).
+This establishes evidence for system memory only. The three comparisons
+can detect drift. They cannot prove that every posted write to a GPU
+destination arrived. Broadwell permits DMI GMADR writes in a path
+that lacks GMADR reads ([processor datasheet §2.13](https://www.mouser.com/pdfdocs/5th-gen-core-family-datasheet-vol-2.pdf#page=35)).
+Require a separate ordering guarantee for each covered writer and
+destination before crediting peer retirement. Firmware and internal
+requester exclusion, fresh engine completions and a subsequent L3
+acknowledgement remain open. Replay rejects any such credit here.
+
+Use `make test-intel-peer-dma-control test-intel-peer-dma-tables`,
+`make test-intel-peer-dma-q35`, and the CPU split tests below.
+The Q35 test substitutes Air capability values while executing the
+additional command against the emulated IOMMU.
+
 ## December 12 joint peer DMA exclusion passed on the Air
 
 Release `9dba1974cc698542` from `4fc0fcc78`, session

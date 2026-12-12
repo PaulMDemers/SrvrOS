@@ -15,6 +15,8 @@ RC6_PROFILE = 'intel-edp-peer-rc6-v1'
 DISPLAY_BARS_PROFILE = 'intel-edp-peer-display-bars-v1'
 BARS_DRAIN_PROFILE = 'intel-edp-peer-bars-drain-v1'
 IO_DECODE_PROFILE = 'intel-edp-peer-io-decode-v1'
+RETIRE_PROFILE = 'intel-edp-peer-retire-v1'
+MEMORY_ROW = 'intel-peer-memory:'
 ISOLATE_PROFILE = 'intel-edp-peer-isolate-v1'
 ISOLATE_ROW = 'intel-peer-isolate:'
 SPLIT_PROFILE = 'intel-edp-peer-split-v1'
@@ -164,8 +166,8 @@ def fenced_identity(arena, private, *, proxy=False, mailbox=False):
 
 
 def recipe(command, *, preflight=False, identity_live=False, scanout=False, graphics=False, rc6=False,
-           display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False, mailbox=False, split=False, isolate=False):
-    mode = ('peer-isolate' if isolate else 'peer-split' if split else 'peer-mailbox' if mailbox else 'peer-proxy' if proxy else 'peer-surface' if surface else 'peer-fenced-drain' if fenced_drain else 'peer-frame' if private_frame else 'peer-upper-drain' if upper_drain else 'peer-fresh-range' if fresh_range else
+           display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False, mailbox=False, split=False, isolate=False, retire=False):
+    mode = ('peer-retire' if retire else 'peer-isolate' if isolate else 'peer-split' if split else 'peer-mailbox' if mailbox else 'peer-proxy' if proxy else 'peer-surface' if surface else 'peer-fenced-drain' if fenced_drain else 'peer-frame' if private_frame else 'peer-upper-drain' if upper_drain else 'peer-fresh-range' if fresh_range else
             'peer-io-decode' if close_io else
             'peer-bars-drain' if display_bars and graphics else
             'peer-display-bars' if display_bars else 'peer-rc6' if rc6 else
@@ -219,11 +221,12 @@ def split_result(text, native):
 
 
 def result(text, *, native=True, preflight=False, identity_live=False, scanout=False, graphics=False, rc6=False,
-           display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False, mailbox=False, split=False, isolate=False):
+           display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False, mailbox=False, split=False, isolate=False, retire=False):
     if split:
         return split_result(text, native)
     if any(line.startswith(SPLIT_ROW) for line in text.splitlines()):
         raise ValueError('Unexpected CPU split evidence')
+    isolate |= retire
     mailbox |= isolate
     proxy |= mailbox
     surface |= proxy
@@ -255,7 +258,7 @@ def result(text, *, native=True, preflight=False, identity_live=False, scanout=F
     else:
         allowed_stages, completed_stages = range(1, 11), (10,)
     if (stage not in allowed_stages or report['pci_state'] > 5 or report['remap_state'] > 5
-            or report['remap_stage'] > 7 or report['pci_writes'] > 48 or report['remap_writes'] > 13
+            or report['remap_stage'] > 7 or report['pci_writes'] > 48 or report['remap_writes'] > (14 if retire else 13)
             or report['proof_checks'] > 26 or report['stopped'] & ~0x03fffffc
             or any(report[k] > 1 for k in ('complete', 'retained', 'acquired', 'released'))
             or report['released'] > report['acquired'] or (retained and report['released'])
@@ -351,7 +354,7 @@ def result(text, *, native=True, preflight=False, identity_live=False, scanout=F
                      or report['root'] == report['table']):
         raise ValueError('Peer DMA boot lacks full restoration evidence')
     if identity_live and (any(report[k] for k in ('pci_state', 'pci_writes', 'stopped', 'proof_checks', 'table'))
-            or (complete and (not native or not report['released'] or report['remap_writes'] != 13
+            or (complete and (not native or not report['released'] or report['remap_writes'] != (14 if retire else 13)
                 or report['remap_state'] != 3 or report['remap_stage'] != 5
                 or not 0 < report['begin'] < report['end'] <= report['begin'] + lifetime_us
                 or not report['before'] or report['before'] != report['after'] or report['alias_reason']
@@ -754,6 +757,34 @@ def result(text, *, native=True, preflight=False, identity_live=False, scanout=F
                 or (complete and not r['passed'])):
             raise ValueError('Invalid CPU split around peer DMA lifetime')
         report['isolation'] = r
+    memory = [line for line in lines if line.startswith(MEMORY_ROW)]
+    if len(memory) != int(retire):
+        raise ValueError('Missing or unexpected system memory drain receipt')
+    if retire:
+        if not memory[0].endswith(suffix):
+            raise ValueError('Unexpected memory drain authority')
+        keys = 'v complete begin end ack checks pins passes matches destination engines l3'.split()
+        mem = fields(memory[0].removesuffix(suffix), MEMORY_ROW, keys, ('ack',))
+        done, begin, end, ack, checks, upper, passes, matches = (mem[k] for k in keys[1:9])
+        # Two 11-read root policies, two three-read IRTA checks, two fault
+        # reads, three command accesses, final readback and closing guard.
+        # Each of 1..256 polls adds GSTS and IOTLB reads.
+        valid_checks = 37 <= checks <= 547 and checks % 2 == 1
+        if (any(mem[k] for k in keys[9:]) or done > 1 or upper > 3 or passes > 3
+                or matches != passes * SCANOUT_PAGES or not len(points) <= passes <= len(points)+1
+                or (not native and any(mem[k] for k in keys[1:]))
+                or (upper and (not epoch or not sweep['complete']))
+                or (passes and (upper != 3 or not drain['pci_writes']))
+                or (not begin and (end or ack or checks or done))
+                or (begin and (not points or not points[0]['end'] <= begin < drain['end']))
+                or (done and (not begin < end <= drain['end'] or ack != 0x12030000
+                              or not valid_checks or report['remap_writes'] != 14))
+                or (drain['vtd_begin'] and (not done or end > drain['vtd_begin']))
+                or (complete and (not done or passes != 3 or not drain['complete']
+                                  or not points[0]['end'] <= begin < end <= drain['vtd_begin']
+                                  < drain['vtd_end'] <= points[1]['begin']))):
+            raise ValueError('Invalid memory drain ordering, scope or upper GGTT observation')
+        report['system_memory'] = mem
     alias_rows = [line for line in lines if line.startswith(ALIAS_ROW)]
     expected = mailbox and box['v'] == 2 and fault == 12 and not epoch and stage == 5
     if bool(alias_rows) != expected:
@@ -772,13 +803,13 @@ def result(text, *, native=True, preflight=False, identity_live=False, scanout=F
 
 
 def checkpoint(pre, terminal, native=False, *, preflight=False, identity_live=False, scanout=False, graphics=False,
-               rc6=False, display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False, mailbox=False, split=False, isolate=False):
+               rc6=False, display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False, mailbox=False, split=False, isolate=False, retire=False):
     checkpoint_prefixes = ('laptop-capture: boot options=', 'intel-display-', 'intel-backing-',
                            'intel-cache-', ROW + ' v=', XHCI_ROW, INVENTORY_ROW, TABLE_ROW, PCI_ROW, IDENTITY_ROW,
                            EFI_PREPARATION_ROW, EFI_TRANSITION_ROW, EFI_GRAPHICS_ROW, EFI_LIFETIME_ROW, EFI_CLONE_ROW,
                            SWITCH_ROW, SCANOUT_ROW, DISPLAY_BARS_ROW, GRAPHICS_DRAIN_ROW, GRAPHICS_SCOPE_ROW,
-                           JOINED_ROW, IO_DECODE_ROW, PCH_SMI_ROW, RC6_ROW, FRESH_RANGE_ROW, TILED_RANGE_ROW, FRAME_ROW, FENCED_ROW, SURFACE_ROW, PROXY_ROW, MAILBOX_ROW, ALIAS_ROW, SPLIT_ROW, ISOLATE_ROW)
-    if mailbox or isolate:
+                           JOINED_ROW, IO_DECODE_ROW, PCH_SMI_ROW, RC6_ROW, FRESH_RANGE_ROW, TILED_RANGE_ROW, FRAME_ROW, FENCED_ROW, SURFACE_ROW, PROXY_ROW, MAILBOX_ROW, ALIAS_ROW, SPLIT_ROW, ISOLATE_ROW, MEMORY_ROW)
+    if mailbox or isolate or retire:
         checkpoint_prefixes += ('hhdm offset:',)
     before = [line for line in pre.splitlines() if line.startswith(checkpoint_prefixes)]
     after = [line for line in terminal.splitlines() if line.startswith(checkpoint_prefixes)]
@@ -787,7 +818,7 @@ def checkpoint(pre, terminal, native=False, *, preflight=False, identity_live=Fa
         raise ValueError('Pre-driver peer DMA checkpoint changed')
     mode = dict(preflight=preflight, identity_live=identity_live, scanout=scanout, graphics=graphics, rc6=rc6,
                 display_bars=display_bars, close_io=close_io, fresh_range=fresh_range, upper_drain=upper_drain, private_frame=private_frame,
-                fenced_drain=fenced_drain, surface=surface, proxy=proxy, mailbox=mailbox, split=split, isolate=isolate)
+                fenced_drain=fenced_drain, surface=surface, proxy=proxy, mailbox=mailbox, split=split, isolate=isolate, retire=retire)
     recipe(commands[0], **mode)
     result(terminal, native=native, **mode)
     return True

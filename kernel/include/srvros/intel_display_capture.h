@@ -78,6 +78,7 @@ enum intel_peer_dma_boot_mode {
     INTEL_PEER_BOOT_MAILBOX,
     INTEL_PEER_BOOT_SPLIT,
     INTEL_PEER_BOOT_ISOLATE,
+    INTEL_PEER_BOOT_RETIRE,
 };
 int intel_peer_dma_probe_boot(enum intel_peer_dma_boot_mode);
 #endif

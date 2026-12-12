@@ -4786,13 +4786,17 @@ build/tests/intel-dma$(HOST_EXE): tools/test_intel_dma_observe.c kernel/src/driv
 
 .PHONY: test-intel-peer-dma-tables test-intel-peer-dma-control test-intel-peer-dma-q35 test-intel-peer-pci-hold
 test-core: test-intel-peer-dma-tables test-intel-peer-dma-control test-intel-peer-pci-hold
-test-intel-peer-dma-tables: build/tests/intel-peer-dma-tables$(HOST_EXE) build/tests/intel-peer-fenced$(HOST_EXE) build/tests/intel-peer-surface$(HOST_EXE) build/tests/intel-peer-proxy$(HOST_EXE) build/tests/intel-peer-mailbox$(HOST_EXE) build/tests/intel-peer-isolate$(HOST_EXE)
+test-intel-peer-dma-tables: build/tests/intel-peer-dma-tables$(HOST_EXE) build/tests/intel-peer-fenced$(HOST_EXE) build/tests/intel-peer-surface$(HOST_EXE) build/tests/intel-peer-proxy$(HOST_EXE) build/tests/intel-peer-mailbox$(HOST_EXE) build/tests/intel-peer-isolate$(HOST_EXE) build/tests/intel-peer-memory$(HOST_EXE)
 	$<
 	build/tests/intel-peer-fenced$(HOST_EXE)
 	build/tests/intel-peer-surface$(HOST_EXE)
 	build/tests/intel-peer-proxy$(HOST_EXE)
 	build/tests/intel-peer-mailbox$(HOST_EXE)
 	build/tests/intel-peer-isolate$(HOST_EXE)
+	build/tests/intel-peer-memory$(HOST_EXE)
+build/tests/intel-peer-memory$(HOST_EXE): tools/test_intel_peer_memory.c kernel/src/drivers/intel_peer_memory.inc $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -I kernel/include $< -o $@
 build/tests/intel-peer-isolate$(HOST_EXE): tools/test_intel_peer_isolate.c kernel/src/drivers/intel_peer_isolate.inc $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -I kernel/include $< -o $@
