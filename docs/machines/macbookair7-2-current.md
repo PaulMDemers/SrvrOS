@@ -8,7 +8,17 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
-## December 12 CPU-rendered private image qualification pending native test
+## December 12 CPU-rendered private image passed on the Air
+
+Release `24e29af85bfd88f9` at `01fb08225`, session
+`session-00066269f5d0e87d-00`. Stage 13 replay passed. The first copy,
+flush and readback took 45,945 µs. After both system-memory drains
+and the closing GGTT scan, the 7,737 µs recheck matched all 1,484 pages
+at `0x411000` without redrawing. Both digests were `0xf71421456a483ba5`.
+All four active DMA tree checks passed and both 1,048,576-entry GGTT
+scans matched. The CPU mapping, peer root, PCI command and display
+digest returned to baseline. The private image remained reserved in
+RAM through reset. No display switch or GPU write grant was tested.
 
 Air7,2 PR 301 at `9d3e720e1`, integration base `2ebfba776`. Air6,1
 PR 567 and Pro11,2 PR 590 remain independent. Audit the encoded Air
