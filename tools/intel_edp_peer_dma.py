@@ -15,6 +15,8 @@ RC6_PROFILE = 'intel-edp-peer-rc6-v1'
 DISPLAY_BARS_PROFILE = 'intel-edp-peer-display-bars-v1'
 BARS_DRAIN_PROFILE = 'intel-edp-peer-bars-drain-v1'
 IO_DECODE_PROFILE = 'intel-edp-peer-io-decode-v1'
+ISOLATE_PROFILE = 'intel-edp-peer-isolate-v1'
+ISOLATE_ROW = 'intel-peer-isolate:'
 SPLIT_PROFILE = 'intel-edp-peer-split-v1'
 SPLIT_ROW = 'intel-peer-split:'
 MAILBOX_PROFILE = 'intel-edp-peer-mailbox-v1'
@@ -162,8 +164,8 @@ def fenced_identity(arena, private, *, proxy=False, mailbox=False):
 
 
 def recipe(command, *, preflight=False, identity_live=False, scanout=False, graphics=False, rc6=False,
-           display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False, mailbox=False, split=False):
-    mode = ('peer-split' if split else 'peer-mailbox' if mailbox else 'peer-proxy' if proxy else 'peer-surface' if surface else 'peer-fenced-drain' if fenced_drain else 'peer-frame' if private_frame else 'peer-upper-drain' if upper_drain else 'peer-fresh-range' if fresh_range else
+           display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False, mailbox=False, split=False, isolate=False):
+    mode = ('peer-isolate' if isolate else 'peer-split' if split else 'peer-mailbox' if mailbox else 'peer-proxy' if proxy else 'peer-surface' if surface else 'peer-fenced-drain' if fenced_drain else 'peer-frame' if private_frame else 'peer-upper-drain' if upper_drain else 'peer-fresh-range' if fresh_range else
             'peer-io-decode' if close_io else
             'peer-bars-drain' if display_bars and graphics else
             'peer-display-bars' if display_bars else 'peer-rc6' if rc6 else
@@ -217,11 +219,12 @@ def split_result(text, native):
 
 
 def result(text, *, native=True, preflight=False, identity_live=False, scanout=False, graphics=False, rc6=False,
-           display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False, mailbox=False, split=False):
+           display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False, mailbox=False, split=False, isolate=False):
     if split:
         return split_result(text, native)
     if any(line.startswith(SPLIT_ROW) for line in text.splitlines()):
         raise ValueError('Unexpected CPU split evidence')
+    mailbox |= isolate
     proxy |= mailbox
     surface |= proxy
     fenced_drain |= surface
@@ -727,6 +730,30 @@ def result(text, *, native=True, preflight=False, identity_live=False, scanout=F
                 or (not native and any(box[k] for k in keys[1:]))):
             raise ValueError('Invalid firmware mailbox guard or changed routing')
         report['mailbox'] = box
+    isolation = [line for line in lines if line.startswith(ISOLATE_ROW)]
+    if len(isolation) != int(isolate):
+        raise ValueError('Missing or unexpected joint DMA and CPU isolation receipt')
+    if isolate:
+        if not isolation[0].endswith(suffix) or box['v'] != 2:
+            raise ValueError('Invalid isolation authority or mailbox version')
+        keys = 'v passed step table original restored invlpg neighbors absent returned guard epoch'.split()
+        r = fields(isolation[0].removesuffix(suffix), ISOLATE_ROW, keys, ('table','original','restored'))
+        step = r['step']
+        if (retained or r['passed'] > 1 or step not in (0, 1, 2, 7)
+                or (not native and any(r[k] for k in keys[1:]))
+                or (not step and (r['table'] or r['original']))
+                or (step and (identity['step'] != 5 or identity['pages'] >= 16 or not identity['released']
+                              or not nvs or not count or r['table'] != identity['arena'] + 15*4096))
+                or r['guard'] != scope['guard'] or r['epoch'] != epoch or r['guard'] not in (0, 3)
+                or (step != 7 and any(r[k] for k in ('passed','guard','restored','invlpg','neighbors','absent','returned')))
+                or (step == 7 and (r['original'] != 0x8ac000a3 or r['restored'] not in (0x8ac000a3, 0x8ac000e3)
+                                   or r['invlpg'] != 1030 or r['neighbors'] != 509 or r['absent'] != 2 or r['returned'] != 512))
+                or (switch['step'] and (step != 7 or not epoch or not scope['returned']))
+                or (r['passed'] and (switch['step'] != 5 or scope['verified'] != 1536
+                                     or not report['graphics_drain']['remapper_drained']))
+                or (complete and not r['passed'])):
+            raise ValueError('Invalid CPU split around peer DMA lifetime')
+        report['isolation'] = r
     alias_rows = [line for line in lines if line.startswith(ALIAS_ROW)]
     expected = mailbox and box['v'] == 2 and fault == 12 and not epoch and stage == 5
     if bool(alias_rows) != expected:
@@ -745,13 +772,13 @@ def result(text, *, native=True, preflight=False, identity_live=False, scanout=F
 
 
 def checkpoint(pre, terminal, native=False, *, preflight=False, identity_live=False, scanout=False, graphics=False,
-               rc6=False, display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False, mailbox=False, split=False):
+               rc6=False, display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False, mailbox=False, split=False, isolate=False):
     checkpoint_prefixes = ('laptop-capture: boot options=', 'intel-display-', 'intel-backing-',
                            'intel-cache-', ROW + ' v=', XHCI_ROW, INVENTORY_ROW, TABLE_ROW, PCI_ROW, IDENTITY_ROW,
                            EFI_PREPARATION_ROW, EFI_TRANSITION_ROW, EFI_GRAPHICS_ROW, EFI_LIFETIME_ROW, EFI_CLONE_ROW,
                            SWITCH_ROW, SCANOUT_ROW, DISPLAY_BARS_ROW, GRAPHICS_DRAIN_ROW, GRAPHICS_SCOPE_ROW,
-                           JOINED_ROW, IO_DECODE_ROW, PCH_SMI_ROW, RC6_ROW, FRESH_RANGE_ROW, TILED_RANGE_ROW, FRAME_ROW, FENCED_ROW, SURFACE_ROW, PROXY_ROW, MAILBOX_ROW, ALIAS_ROW, SPLIT_ROW)
-    if mailbox:
+                           JOINED_ROW, IO_DECODE_ROW, PCH_SMI_ROW, RC6_ROW, FRESH_RANGE_ROW, TILED_RANGE_ROW, FRAME_ROW, FENCED_ROW, SURFACE_ROW, PROXY_ROW, MAILBOX_ROW, ALIAS_ROW, SPLIT_ROW, ISOLATE_ROW)
+    if mailbox or isolate:
         checkpoint_prefixes += ('hhdm offset:',)
     before = [line for line in pre.splitlines() if line.startswith(checkpoint_prefixes)]
     after = [line for line in terminal.splitlines() if line.startswith(checkpoint_prefixes)]
@@ -760,7 +787,7 @@ def checkpoint(pre, terminal, native=False, *, preflight=False, identity_live=Fa
         raise ValueError('Pre-driver peer DMA checkpoint changed')
     mode = dict(preflight=preflight, identity_live=identity_live, scanout=scanout, graphics=graphics, rc6=rc6,
                 display_bars=display_bars, close_io=close_io, fresh_range=fresh_range, upper_drain=upper_drain, private_frame=private_frame,
-                fenced_drain=fenced_drain, surface=surface, proxy=proxy, mailbox=mailbox, split=split)
+                fenced_drain=fenced_drain, surface=surface, proxy=proxy, mailbox=mailbox, split=split, isolate=isolate)
     recipe(commands[0], **mode)
     result(terminal, native=native, **mode)
     return True

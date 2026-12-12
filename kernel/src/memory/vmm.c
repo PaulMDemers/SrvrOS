@@ -408,7 +408,8 @@ bool vmm_diagnostic_contiguous_kernel_range(uint64_t root,uint64_t va,uint64_t p
  * before its first PTE store. Atomics cover interrupt/preemption nesting; this
  * is not an AP/SMP ownership protocol. Guard transitions require IRQ exclusion. */
 #ifdef SRVROS_AIR_SPLIT
-static bool split_busy;
+static bool split_busy, split_drain;
+static bool split_access(enum reserved_mutation, uint64_t, uint64_t, uint64_t, uint64_t);
 #endif
 static uint32_t reserved_mutations;
 #define VMM_GUARD_RAM_SPANS 4u
@@ -435,7 +436,7 @@ static bool reserved_aperture_contains(uint64_t physical) {
 }
 static bool reserved_mutation_enter(enum reserved_mutation kind,uint64_t root,uint64_t va,uint64_t physical,uint64_t flags) {
 #ifdef SRVROS_AIR_SPLIT
- if(split_busy)return false;
+ if(split_busy && !split_access(kind,root,va,physical,flags))return false;
 #endif
  uint32_t old=__atomic_load_n(&reserved_mutations,__ATOMIC_SEQ_CST);
  do {if(old==UINT32_MAX)return false;}

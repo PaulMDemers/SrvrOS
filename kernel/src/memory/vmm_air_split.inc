@@ -11,6 +11,30 @@
 #define AIR_LEAF (AIR_LARGE_PA | 0xa3ull)
 _Static_assert(AIR_FIRST == 259 && AIR_OPREGION_PAGES == 3, "Air firmware page range");
 
+/* A live drain needs scratch aliases while the large leaf is split.
+ * Narrow the normal reserved guard rules. No page-table or RAM alias,
+ * no permission changes, no mapping of the peer unit (already pinned). */
+static bool split_access(enum reserved_mutation kind, uint64_t root, uint64_t va,
+                         uint64_t pa, uint64_t flags)
+{
+    if (!split_drain || !reserved_guard.owner || !root || root != reserved_guard.root ||
+        (va & 4095) || (pa & 4095)) return false;
+    const uint64_t ro = VMM_PAGE_NO_EXECUTE | VMM_PAGE_CACHE_DISABLE;
+    bool scratch = va == AIR_SPLIT_BACKING;
+    if (kind == RESERVED_REMOVE) return scratch || va == AIR_SPLIT_PEER;
+    if (kind != RESERVED_MAP) return false;
+    if (scratch && pa == 0xfed90000) return flags == ro || flags == (ro | VMM_PAGE_WRITABLE);
+    if (flags != ro) return false;
+    if (scratch) return (pa >= 0xc0800000 && pa < 0xc1000000) || pa == 0xc0100000 ||
+        pa == 0xc0045000 || pa == 0xc0060000 || pa == 0xc0070000;
+    static const uint64_t sample[] = {
+        0xc000a000, 0xc0138000, 0xc0ffd000, 0xc0808000, 0xc0809000,
+        0xc080a000, 0xc080b000, 0xc0100000, 0xc0071000, 0xc0072000
+    };
+    uint64_t slot = (va - AIR_SPLIT_EDP) / 4096;
+    return slot >= 17 && slot < 27 && pa == sample[slot-17];
+}
+
 struct air_split_state {
     uint64_t root, table, cr4, efer;
     uint64_t *directory, *pt;
@@ -103,7 +127,7 @@ static bool split_absent(const struct air_split_state *s)
 }
 
 bool air_mailbox_split(struct air_split_report *r, uint64_t root, uint64_t table,
-                       const struct vmm_alias_ram *ram, unsigned count,
+                       const struct vmm_alias_ram *ram, unsigned count, bool drain,
                        bool (*exercise)(void *), void *context)
 {
     if (!r || r->step || r->retained || !exercise || !ram || !count || count > VMM_ALIAS_RAM_LIMIT ||
@@ -149,9 +173,11 @@ bool air_mailbox_split(struct air_split_report *r, uint64_t root, uint64_t table
     r->neighbors = 512-AIR_OPREGION_PAGES;
     if (split_absent(&s)) {
         ++r->absent;
+        split_drain = drain;
         ok = exercise(context);
+        split_drain = false;
     }
-    if (reserved_guard.owner || !split_verify(&s,true,&dirty) || !split_absent(&s)) return false;
+    if (reserved_guard.owner || reserved_mutations || !split_verify(&s,true,&dirty) || !split_absent(&s)) return false;
     ++r->absent;
     r->step = 5;
     for (unsigned i=AIR_FIRST;i<AIR_FIRST+AIR_OPREGION_PAGES;++i) {

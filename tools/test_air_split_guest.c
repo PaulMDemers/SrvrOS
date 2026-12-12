@@ -27,6 +27,32 @@ static bool held(void *ctx) {
     struct vmm_unmapped_detail d;
     const struct vmm_physical_span span={AIR_OPREGION_START,3};
     if(!vmm_reserved_guard_begin(&g,kernel_cr3,&span,1,39,&ram,1,&inv,&d))finish(44);
+    const uint64_t ro=VMM_PAGE_NO_EXECUTE|VMM_PAGE_CACHE_DISABLE;
+    const uint64_t rw=ro|VMM_PAGE_WRITABLE;
+    const uint64_t va=AIR_SPLIT_BACKING;
+    if(reserved_mutation_enter(RESERVED_MAP,kernel_cr3,va,AIR_OPREGION_START,ro) ||
+       reserved_mutation_enter(RESERVED_MAP,kernel_cr3,va,0xc0800000,rw) ||
+       reserved_mutation_enter(RESERVED_MAP,kernel_cr3,va,0xfed91000,rw) ||
+       reserved_mutation_enter(RESERVED_MAP,kernel_cr3,AIR_SPLIT_EDP+17*4096,0xc0138000,ro) ||
+       reserved_mutation_enter(RESERVED_REMOVE,kernel_cr3,AIR_LARGE_VA,0,0) ||
+       reserved_mutation_enter(RESERVED_PROTECT,kernel_cr3,va,0,rw))finish(46);
+    if(reserved_mutation_enter(RESERVED_MAP,kernel_cr3,va,0xfed90000,rw)!=(ctx!=NULL))finish(47);
+    if(ctx) {
+        reserved_mutation_leave();
+        const uint64_t reads[]={0xc0045000,0xc0060000,0xc0070000,0xc0100000,0xc0800000,0xc0fff000,0xfed90000};
+        for(unsigned i=0;i<sizeof reads/sizeof *reads;++i) {
+            if(!reserved_mutation_enter(RESERVED_MAP,kernel_cr3,va,reads[i],ro))finish(48);
+            reserved_mutation_leave();
+            if(!reserved_mutation_enter(RESERVED_REMOVE,kernel_cr3,va,0,0))finish(48);
+            reserved_mutation_leave();
+        }
+        const uint64_t samples[]={0xc000a000,0xc0138000,0xc0ffd000,0xc0808000,0xc0809000,
+                                 0xc080a000,0xc080b000,0xc0100000,0xc0071000,0xc0072000};
+        for(unsigned i=0;i<10;++i) {
+            if(!reserved_mutation_enter(RESERVED_MAP,kernel_cr3,AIR_SPLIT_EDP+(17+i)*4096,samples[i],ro))finish(49);
+            reserved_mutation_leave();
+        }
+    }
     observe(true);
     if(!vmm_reserved_guard_check(&g,&inv,&d) || !vmm_reserved_guard_close(&g,&inv,&d))finish(45);
     return ctx!=NULL;
@@ -37,7 +63,7 @@ void guest(void) {
     for(unsigned i=0;i<2;i++) {
         struct air_split_report r={0};
         observe(false);
-        bool ok=air_mailbox_split(&r,kernel_cr3,(uint64_t)temp,&ram,1,held,i?&r:NULL);
+        bool ok=air_mailbox_split(&r,kernel_cr3,(uint64_t)temp,&ram,1,i!=0,held,i?&r:NULL);
         if(ok!=!!i || r.step!=7 || r.retained || r.invalidations!=1030)finish(10+r.step);
         observe(false);
     }

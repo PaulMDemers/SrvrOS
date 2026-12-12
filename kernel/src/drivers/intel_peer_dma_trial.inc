@@ -848,13 +848,19 @@ static bool peer_graphics_prepare(struct edp_adapter *a)
         !scanout_interval_claim(&peer_graphics.loan, mmio, aperture, bytes, fence, peer_graphics_range))
         return false;
     peer_graphics.claimed = true;
-    unsigned failure;
     if (live->guard_mailbox) {
         peer_mailbox.nvs = peer_mailbox_nvs();
         if (!peer_mailbox_route()) return false;
     }
     if (!peer_proxy_observe(a, 0)) return false;
     if (peer_split.selected) return peer_split_run(a);
+    return true;
+}
+
+static bool peer_graphics_admit(struct edp_adapter *a)
+{
+    struct edp_live_census *live = &peer_graphics.live;
+    unsigned failure;
     if (!edp_live_guard_step(a, live)) {
         peer_conflict_scan(a, 0);
         return false;
@@ -966,6 +972,8 @@ static void peer_switch_identity(struct edp_adapter *a, struct intel_peer_dma_co
     if (scanout_ok && graphics_ok) peer_trial.stage = PEER_IDENTITY_COMPLETE;
 }
 
+#include "intel_peer_isolate.inc"
+
 static bool peer_scanout_prepare(struct edp_adapter *a)
 {
     struct edp_live_census geometry = {0};
@@ -1032,8 +1040,10 @@ static void peer_exercise(void)
     }
     if (peer_trial.identity_live) {
         if (peer_prepare_identity(&cache) && (!peer_trial.full_scanout || peer_scanout_prepare(a)) &&
-            (!peer_trial.graphics_drain || peer_graphics_prepare(a)))
-            peer_switch_identity(a, remap);
+            (!peer_trial.graphics_drain || peer_graphics_prepare(a))) {
+            if (peer_split.isolate) peer_isolate_run(a, remap);
+            else if (!peer_trial.graphics_drain || peer_graphics_admit(a)) peer_switch_identity(a, remap);
+        }
         if (peer_graphics.live.guard_proxy && peer_trial.stage == PEER_IDENTITY_COMPLETE && !peer_trial.retained) {
             if (!peer_graphics_close(a)) { peer_trial.retained = true; return; }
             if (!peer_proxy_observe(a, 1)) { peer_trial.stage = PEER_FINAL_DISPLAY; return; }
@@ -1083,9 +1093,10 @@ int intel_peer_dma_probe_boot(enum intel_peer_dma_boot_mode mode)
     if (peer_trial.stage) return -1;
     peer_trial.stage = PEER_START;
     const bool preflight = mode == INTEL_PEER_BOOT_PREFLIGHT;
+    peer_split.isolate = mode == INTEL_PEER_BOOT_ISOLATE;
     peer_split.selected = mode == INTEL_PEER_BOOT_SPLIT;
     peer_trial.preflight = preflight || peer_split.selected;
-    peer_graphics.live.guard_mailbox = mode == INTEL_PEER_BOOT_MAILBOX || peer_split.selected;
+    peer_graphics.live.guard_mailbox = mode == INTEL_PEER_BOOT_MAILBOX || peer_split.selected || peer_split.isolate;
     peer_graphics.live.guard_proxy = mode == INTEL_PEER_BOOT_PROXY || peer_graphics.live.guard_mailbox;
     peer_graphics.live.guard_alternate = mode == INTEL_PEER_BOOT_SURFACE || peer_graphics.live.guard_proxy;
     peer_trial.fenced_drain = mode == INTEL_PEER_BOOT_FENCED_DRAIN || peer_graphics.live.guard_alternate;
@@ -1193,6 +1204,7 @@ int intel_peer_dma_probe_boot(enum intel_peer_dma_boot_mode mode)
             (uint64_t)(peer_trial.scanout.complete && peer_trial.tiled_verified));
     }
     if (peer_graphics.live.guard_mailbox) {
+        if (peer_split.isolate) peer_isolate_report();
         peer_mailbox_report();
         peer_conflict_report();
     }

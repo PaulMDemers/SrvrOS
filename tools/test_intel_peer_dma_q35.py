@@ -226,6 +226,16 @@ def qualify_identity(qtest, image, process, private_end=PRIVATE_END, display_bar
     prepare_root(qtest, image)
     witness = 0xc82000
     holes = sorted({SOURCE, (SOURCE + private_end) // 2 & ~(PAGE - 1), private_end - PAGE})
+    # The final arena page becomes a live CPU page table during the Air
+    # drain. Prove access on both sides and denial for all three peers.
+    split_pt = ROOT + 15 * PAGE
+    if mailbox:
+        assert len(image) <= 15 * PAGE
+        holes.append(split_pt)
+        qtest.command("writeq", split_pt, MARKER)
+        qtest.dma(devices[0], split_pt)
+        qtest.dma(devices[0], witness, write=True)
+        assert qtest.command("readq", witness) == MARKER
     if display_bars:
         # Use RAM-backed PCI BARs as peer destinations at the Air addresses.
         qtest.shared_memory_bar(0x10, 0xb0000000)
@@ -287,6 +297,10 @@ def qualify_identity(qtest, image, process, private_end=PRIVATE_END, display_bar
         qtest.dma(edu, SOURCE)
         qtest.dma(edu, witness, write=True)
         assert qtest.command("readq", witness) == PRIVATE_MARKER
+    if mailbox:
+        qtest.command("writeq", split_pt, DENIED)
+        qtest.dma(devices[0], split_pt, write=True)
+        assert qtest.command("readq", split_pt) == PRIVATE_MARKER
     if display_bars:
         qtest.dma(devices[0], SOURCE)
         for target in DISPLAY_BARS + (RMRR if fenced else ()) + (HDA if proxy else ()) + (MAILBOX if mailbox else ()):

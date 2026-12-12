@@ -77,6 +77,7 @@ enum intel_peer_dma_boot_mode {
     INTEL_PEER_BOOT_PROXY,
     INTEL_PEER_BOOT_MAILBOX,
     INTEL_PEER_BOOT_SPLIT,
+    INTEL_PEER_BOOT_ISOLATE,
 };
 int intel_peer_dma_probe_boot(enum intel_peer_dma_boot_mode);
 #endif

@@ -3,7 +3,7 @@
 #include <srvros/air_mailbox_split.h>
 static struct {
     struct air_split_report report;
-    bool selected, passed;
+    bool selected, isolate, passed;
 } peer_split;
 
 static bool peer_split_guard(void *context)
@@ -27,7 +27,7 @@ static bool peer_split_run(struct edp_adapter *a)
         return false;
     uint64_t table = peer_trial.identity_arena + (PEER_IDENTITY_ARENA_PAGES-1)*4096ull;
     bool ok = air_mailbox_split(&peer_split.report,a->backing.common.cr3,table,
-        peer_trial.ram.ranges,peer_trial.ram.count,peer_split_guard,a);
+        peer_trial.ram.ranges,peer_trial.ram.count,false,peer_split_guard,a);
     peer_trial.retained |= peer_split.report.retained;
     return ok && peer_identity_memory() && peer_remap_baseline_unchanged();
 }

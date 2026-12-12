@@ -319,6 +319,29 @@ class PeerBootTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             result(self.fenced_fixture('peer-proxy')[1] + end)
 
+        from intel_edp_peer_dma import ISOLATE_PROFILE
+        parse, decode, check = trial_parsers(ISOLATE_PROFILE)
+        cmd = command.replace('peer-mailbox','peer-isolate')
+        self.assertEqual(parse(cmd)['volume'], '37d8c5d0')
+        with self.assertRaises(ValueError):
+            parse(command)
+        joint = ('intel-peer-isolate: v=1 passed=1 step=7 table=0x410000 original=0x8ac000a3 '
+                 'restored=0x8ac000a3 invlpg=1030 neighbors=509 absent=2 returned=512 guard=3 epoch=2 authority=none\n')
+        combined = pre.replace(command,cmd) + end.replace(row, row.replace('v=1','v=2') + joint)
+        before = combined.split('laptop-capture: completed=')[0]
+        self.assertTrue(check(before, combined, native=True))
+        with self.assertRaises(ValueError):
+            result(combined)
+        for old,new in [('passed=1','passed=0'),('step=7','step=2'),('0x410000','0x40f000'),
+                        ('restored=0x8ac000a3','restored=0x8ac000a1'),('1030','1029'),('509','508'),
+                        ('absent=2','absent=1'),('512','511'),('guard=3','guard=2'),('epoch=2','epoch=3'),
+                        ('authority=none','authority=write'),(joint,''),(joint,joint*2)]:
+            altered = combined.replace(joint,joint.replace(old,new))
+            with self.subTest(field=old), self.assertRaises(ValueError):
+                decode(altered)
+            with self.assertRaises(ValueError):
+                check(before,altered,native=True)
+
     def test_display_audio_exclusion(self):
         from intel_edp_peer_dma import PROXY_PROFILE
         command, pre, fenced, _ = self.fenced_fixture('peer-proxy')

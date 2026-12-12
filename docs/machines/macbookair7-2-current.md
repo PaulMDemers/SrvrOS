@@ -8,7 +8,39 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
-## December 12 reversible CPU split pending native test
+## December 12 joint peer DMA exclusion pending native test
+
+PR 301, integration main `2ebfba776`. On this Air only,
+`intel-edp-peer-isolate-v1` nests the existing peer root switch,
+full GGTT census and graphics drain inside the reversible CPU split.
+Require matching mailbox, display audio, alternate surface and routing
+receipts, three PCI inventories, both DMA units restored, the same
+guard epoch through close and the full split restoration record.
+The temporary page table occupies the last of 16 peer-denied arena
+pages. It must lie beyond the independently reconstructed DMA tables.
+
+During the callback only, an active guard can admit the graphics
+remapper scratch page, read-only backing checks and ten fixed
+read-only sample slots. The peer remapper alias may only be retired.
+Existing guard checks still apply. A failed return with unknown
+DMA state keeps the guard and table live and halts before USB.
+The CPU-only split profile continues to block all public mutations.
+
+Run the split guest and host tests below and `make test-intel-peer-dma-q35`.
+The latter checks the temporary table address with three emulated peers.
+The exclusion is limited to the live peer root. It does not cover earlier
+posted writes to GPU destinations, continuous SMM or internal GPU access,
+or fresh engine and L3 completion. No GGTT writes, private pixel writes
+or plane switch. The existing firmware framebuffer remains active.
+
+## December 12 reversible CPU split passed on the Air
+
+Release `211c87db7e13d12e` from `14715b96c`, session
+`session-000662690af9ab26-00`. Guard epoch 1 reached stage 3.
+Both absence checks passed, 509 neighbors survived and all 512
+translations returned after 1,030 invalidations. The restored entry
+matched `0x8ac000a3`. Both display digests matched and the arena was
+released. No PCI command, remapper or GGTT writes occurred.
 
 PR 301 at `98f75fd2b`, integration main `2ebfba776`. Only the
 `intel-edp-peer-split-v1` profile enters this trial. It prepares the

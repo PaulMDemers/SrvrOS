@@ -66,7 +66,7 @@ int main(void)
     for(unsigned i=0;i<260;i++){t[i]=aligned_alloc(4096,4096);assert(t[i]);}
     for(faults=0;faults<=14;faults++) {
         prepare();
-        bool ok=air_mailbox_split(&report,root,(uint64_t)t[9],&ram[1],1,exercise,&report);
+        bool ok=air_mailbox_split(&report,root,(uint64_t)t[9],&ram[1],1,false,exercise,&report);
         assert(ok==(faults==0 || faults==5));
         if(!faults || faults==4 || faults==5) {
             assert(calls==1 && !report.retained && !split_busy && report.returned==512 && flushes==1030);
