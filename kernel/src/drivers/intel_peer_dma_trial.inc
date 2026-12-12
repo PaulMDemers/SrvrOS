@@ -863,6 +863,8 @@ static bool peer_owner_selected;
 static struct bdw_frame_owner peer_owner;
 static bool peer_owner_run(struct edp_adapter *);
 
+#include "intel_peer_order.inc"
+
 static bool peer_cold_observe(struct edp_adapter *a, unsigned phase)
 {
     const uint16_t held = edp_span_drain.held_command;
@@ -891,7 +893,8 @@ static bool peer_cold_observe(struct edp_adapter *a, unsigned phase)
         sample.core[1] == UINT32_MAX || sample.residency == UINT32_MAX || sample.pte != backing.pte[0])
         return false;
     peer_graphics.cold[peer_graphics.cold_samples++] = sample;
-    if (phase == 2 && peer_owner_selected) return peer_owner_run(a);
+    if (!phase && !peer_order_sample(0, held)) return false;
+    if (phase == 2 && peer_owner_selected) return peer_owner_run(a) && peer_order_sample(1, held);
     return !peer_memory.selected || phase || peer_memory_drain(a, held);
 }
 
@@ -1170,7 +1173,8 @@ int intel_peer_dma_probe_boot(enum intel_peer_dma_boot_mode mode)
     if (peer_trial.stage) return -1;
     peer_trial.stage = PEER_START;
     const bool preflight = mode == INTEL_PEER_BOOT_PREFLIGHT;
-    peer_mask.selected = mode == INTEL_PEER_BOOT_MASK;
+    peer_order.selected = mode == INTEL_PEER_BOOT_ORDER;
+    peer_mask.selected = mode == INTEL_PEER_BOOT_MASK || peer_order.selected;
     peer_signals.selected = mode == INTEL_PEER_BOOT_SIGNALS || peer_mask.selected;
     peer_trace_selected = mode == INTEL_PEER_BOOT_TRACE || peer_signals.selected;
     peer_watch.selected = mode == INTEL_PEER_BOOT_WATCH || peer_trace_selected;
@@ -1295,6 +1299,7 @@ int intel_peer_dma_probe_boot(enum intel_peer_dma_boot_mode mode)
         if (peer_plan.selected) peer_plan_report();
         if (peer_bar.selected) peer_bar_report();
         if (peer_owner_selected) peer_owner_report();
+        peer_order_report();
             if (peer_watch.selected) peer_watch_report();
         if (peer_trial.shadow)
             console_printf("intel-peer-shadow: v=1 trees=%u begin=%u end=%u verified=%u digest=%x authority=none\n",

@@ -533,6 +533,22 @@ class PeerBootTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 decode(packet.replace(masks,bad))
 
+        from intel_edp_peer_dma import ORDER_PROFILE
+        parse, decode, check = trial_parsers(ORDER_PROFILE)
+        order = ('intel-peer-order: v=1 rounds=2 fault=0 before=847715 after=864950 relaxed=0x100 '
+                 'no_snoop=0x20000 ido=0x0 pending=0x10000 destination=0 engines=0 authority=none\n')
+        ordered = packet.replace('peer-mask srvros.', 'peer-order srvros.').replace(masks, order+masks)
+        self.assertTrue(check(ordered.split('laptop-capture: completed=')[0],ordered,native=True))
+        result = decode(ordered)
+        self.assertEqual(result['peer_boot']['ordering']['integrated_masters'], 0xa0fc)
+        self.assertFalse(result['native_complete'])
+        for bad in ('', order*2, order.replace('847715','847721'), order.replace('864950','864899'),
+                    order.replace('ido=0x0','ido=0x4'), order.replace('fault=0','fault=1'),
+                    order.replace('engines=0','engines=1'), order.replace('destination=0','destination=1'),
+                    order.replace('rounds=2','rounds=1'), order.replace('authority=none','authority=yes')):
+            with self.assertRaises(ValueError):
+                decode(ordered.replace(order,bad))
+
     def test_first_monitor_failure(self):
         from intel_edp_peer_dma import first_failure
         def parse(line, mask=False):

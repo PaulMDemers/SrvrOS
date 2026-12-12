@@ -4786,7 +4786,7 @@ build/tests/intel-dma$(HOST_EXE): tools/test_intel_dma_observe.c kernel/src/driv
 
 .PHONY: test-intel-peer-dma-tables test-intel-peer-dma-control test-intel-peer-dma-q35 test-intel-peer-pci-hold
 test-core: test-intel-peer-dma-tables test-intel-peer-dma-control test-intel-peer-pci-hold
-test-intel-peer-dma-tables: build/tests/intel-peer-dma-tables$(HOST_EXE) build/tests/intel-peer-fenced$(HOST_EXE) build/tests/intel-peer-surface$(HOST_EXE) build/tests/intel-peer-proxy$(HOST_EXE) build/tests/intel-peer-mailbox$(HOST_EXE) build/tests/intel-peer-isolate$(HOST_EXE) build/tests/intel-peer-memory$(HOST_EXE) build/tests/intel-peer-route$(HOST_EXE) build/tests/intel-peer-plan$(HOST_EXE) build/tests/intel-bdw-frame-owner$(HOST_EXE) build/tests/intel-peer-watch$(HOST_EXE)
+test-intel-peer-dma-tables: build/tests/intel-peer-dma-tables$(HOST_EXE) build/tests/intel-peer-fenced$(HOST_EXE) build/tests/intel-peer-surface$(HOST_EXE) build/tests/intel-peer-proxy$(HOST_EXE) build/tests/intel-peer-mailbox$(HOST_EXE) build/tests/intel-peer-isolate$(HOST_EXE) build/tests/intel-peer-memory$(HOST_EXE) build/tests/intel-peer-route$(HOST_EXE) build/tests/intel-peer-plan$(HOST_EXE) build/tests/intel-bdw-frame-owner$(HOST_EXE) build/tests/intel-peer-watch$(HOST_EXE) build/tests/intel-peer-order$(HOST_EXE)
 	$<
 	build/tests/intel-peer-fenced$(HOST_EXE)
 	build/tests/intel-peer-surface$(HOST_EXE)
@@ -4798,6 +4798,10 @@ test-intel-peer-dma-tables: build/tests/intel-peer-dma-tables$(HOST_EXE) build/t
 	build/tests/intel-peer-plan$(HOST_EXE)
 	build/tests/intel-bdw-frame-owner$(HOST_EXE)
 	build/tests/intel-peer-watch$(HOST_EXE)
+	build/tests/intel-peer-order$(HOST_EXE)
+build/tests/intel-peer-order$(HOST_EXE): tools/test_intel_peer_order.c kernel/src/drivers/intel_peer_order.inc kernel/include/srvros/intel_peer_pci_hold.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -I kernel/include $< -o $@
 build/tests/intel-peer-watch$(HOST_EXE): tools/test_intel_peer_watch.c kernel/src/drivers/intel_peer_watch.inc kernel/include/srvros/intel_bdw_frame_owner.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -I kernel/include $< -o $@

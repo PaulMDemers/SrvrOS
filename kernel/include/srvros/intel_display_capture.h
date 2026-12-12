@@ -88,6 +88,7 @@ enum intel_peer_dma_boot_mode {
     INTEL_PEER_BOOT_TRACE,
     INTEL_PEER_BOOT_SIGNALS,
     INTEL_PEER_BOOT_MASK,
+    INTEL_PEER_BOOT_ORDER,
 };
 int intel_peer_dma_probe_boot(enum intel_peer_dma_boot_mode);
 #endif

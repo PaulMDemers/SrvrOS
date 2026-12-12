@@ -8,6 +8,25 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
+## December 12 PCIe ordering inventory pending native test
+
+Air7,2 PR 301 at `47823f9fb`, main `2ebfba776`. PRs 567 and 590 remain separate.
+The opt-in `peer-order` diagnostic rechecks all 26 functions under
+graphics command 2, before the memory drains and after private rollback.
+Both samples must fit the existing hold with 5 ms reserved for restoration.
+Bit positions follow `intel_peer_pci_hold.c`. Indices 8–12 and 16–25
+cover five root ports and the downstream devices including bridges.
+The remaining peer masters need independent chipset evidence.
+
+Check Device Control and ID-based ordering enables for drift. Report
+Relaxed Ordering, No Snoop, request IDO and the union of Transactions
+Pending observations. Fault 1 indicates timing or sequence, 2+i indicates
+inventory, 32+i indicates PCIe capabilities or changed controls.
+Transactions Pending describes non-posted traffic. Even identical clear
+samples cannot establish continuous exclusion or posted write completion.
+No GPU page table or plane writes. The previous forcewake session replays
+unchanged.
+
 ## December 12 peer completion and engine hold audit
 
 Air7,2 PR 301 at `4d04ec2d2`, main `2ebfba776`. PRs 567 and 590
