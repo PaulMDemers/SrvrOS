@@ -8,7 +8,19 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
-## December 11 display audio exclusion pending native test
+## December 11 display audio exclusion diagnostic passed on the Air
+
+Release `57463dbc51c70def` from `ee75df7e2` reached stage 13 in
+`session-00066267eb7d0a57-00`. The 12-page peer root matched the
+reconstructed HDA exclusion policy. All 454 endpoint checks passed.
+Both samples matched with video function zero, codec `0x80862808`,
+audio control `0x540`, well `0x40000000` and SMI count 12.
+
+The guard covered 1,484 alternate pages. Three translation passes
+matched and six display samples found no blockers. The graphics
+remapper drain took 1,207 µs within an 8,677 µs PCI interval.
+The PCI command and original peer root were restored, all loans
+returned and the CPU guard closed without a fault.
 
 The opt-in `intel-edp-peer-proxy-v1` profile extends the surface
 trial with CPU and peer exclusions for all four pages of display HDA
