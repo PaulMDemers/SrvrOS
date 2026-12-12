@@ -15,6 +15,8 @@ RC6_PROFILE = 'intel-edp-peer-rc6-v1'
 DISPLAY_BARS_PROFILE = 'intel-edp-peer-display-bars-v1'
 BARS_DRAIN_PROFILE = 'intel-edp-peer-bars-drain-v1'
 IO_DECODE_PROFILE = 'intel-edp-peer-io-decode-v1'
+TRACE_PROFILE = 'intel-edp-peer-trace-v1'
+TRACE_ROW = 'intel-peer-trace:'
 WATCH_PROFILE = 'intel-edp-peer-watch-v1'
 WATCH_ROW = 'intel-peer-watch:'
 OWNER_PROFILE = 'intel-edp-peer-owner-v1'
@@ -178,8 +180,8 @@ def fenced_identity(arena, private, *, proxy=False, mailbox=False):
 
 
 def recipe(command, *, preflight=False, identity_live=False, scanout=False, graphics=False, rc6=False,
-           display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False, mailbox=False, split=False, isolate=False, retire=False, route=False, shadow=False, plan=False, bar=False, owner=False, watch=False):
-    mode = ('peer-watch' if watch else 'peer-owner' if owner else 'peer-bar' if bar else 'peer-plan' if plan else 'peer-shadow' if shadow else 'peer-route' if route else 'peer-retire' if retire else 'peer-isolate' if isolate else 'peer-split' if split else 'peer-mailbox' if mailbox else 'peer-proxy' if proxy else 'peer-surface' if surface else 'peer-fenced-drain' if fenced_drain else 'peer-frame' if private_frame else 'peer-upper-drain' if upper_drain else 'peer-fresh-range' if fresh_range else
+           display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False, mailbox=False, split=False, isolate=False, retire=False, route=False, shadow=False, plan=False, bar=False, owner=False, watch=False, trace=False):
+    mode = ('peer-trace' if trace else 'peer-watch' if watch else 'peer-owner' if owner else 'peer-bar' if bar else 'peer-plan' if plan else 'peer-shadow' if shadow else 'peer-route' if route else 'peer-retire' if retire else 'peer-isolate' if isolate else 'peer-split' if split else 'peer-mailbox' if mailbox else 'peer-proxy' if proxy else 'peer-surface' if surface else 'peer-fenced-drain' if fenced_drain else 'peer-frame' if private_frame else 'peer-upper-drain' if upper_drain else 'peer-fresh-range' if fresh_range else
             'peer-io-decode' if close_io else
             'peer-bars-drain' if display_bars and graphics else
             'peer-display-bars' if display_bars else 'peer-rc6' if rc6 else
@@ -232,12 +234,43 @@ def split_result(text, native):
                 retained=False, peer_boot=dict(split=r))
 
 
+def first_failure(line, monitor, lease, points, proxy, drain):
+    suffix = ' authority=none'
+    if not line.endswith(suffix):
+        raise ValueError('Unexpected monitor trace authority')
+    keys = 'v phase sample step reg valid expected observed at'.split()
+    row = fields(line.removesuffix(suffix), TRACE_ROW, keys, ('reg','expected','observed'))
+    if monitor['fault'] != 16:
+        if any(row[k] for k in keys[1:]):
+            raise ValueError('Spurious monitor trace')
+        return row
+    if len(points) != 3 or not 1 <= row['step'] <= 5:
+        raise ValueError('Missing failing monitor operation')
+    name, reg, expected = (
+        ('forcewake request', 0xa188, 0x10000),
+        ('forcewake acknowledgement', 0x130044, 0),
+        ('GT core status', 0x138060, points[2]['core1']),
+        ('RC6 residency', 0x138108, points[2]['residency']),
+        ('boot CPU SMI count', 0x34, proxy['smi']),
+    )[row['step']-1]
+    if (lease['phase'] != 6 or row['phase'] != lease['failed']
+            or row['sample'] != monitor['checks']+1 or not monitor['rounds']
+            or not lease['begin'] <= monitor['begin'] <= row['at'] <= drain['end']
+            or row['reg'] != reg or row['expected'] != expected
+            or row['valid'] > 1 or row['observed'] >= 1 << 32
+            or (row['valid'] and row['observed'] == expected)
+            or (not row['valid'] and (row['observed'] or row['step'] == 5))):
+        raise ValueError('Inconsistent first monitor failure')
+    return dict(row, operation=name, reason='mismatch' if row['valid'] else 'read unavailable')
+
+
 def result(text, *, native=True, preflight=False, identity_live=False, scanout=False, graphics=False, rc6=False,
-           display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False, mailbox=False, split=False, isolate=False, retire=False, route=False, shadow=False, plan=False, bar=False, owner=False, watch=False):
+           display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False, mailbox=False, split=False, isolate=False, retire=False, route=False, shadow=False, plan=False, bar=False, owner=False, watch=False, trace=False):
     if split:
         return split_result(text, native)
     if any(line.startswith(SPLIT_ROW) for line in text.splitlines()):
         raise ValueError('Unexpected CPU split evidence')
+    watch |= trace
     owner |= watch
     bar |= owner
     plan |= bar
@@ -962,6 +995,11 @@ def result(text, *, native=True, preflight=False, identity_live=False, scanout=F
                                            for i in range(2))))):
             raise ValueError('Invalid DMA monitor or closing destination checks')
         report['monitor'] = monitor
+    traces = [line for line in lines if line.startswith(TRACE_ROW)]
+    if len(traces) != int(trace):
+        raise ValueError('Missing or unexpected first failure trace')
+    if trace:
+        report['trace'] = first_failure(traces[0], monitor, lease, points, report['proxy'], drain)
     alias_rows = [line for line in lines if line.startswith(ALIAS_ROW)]
     expected = mailbox and box['v'] == 2 and fault == 12 and not epoch and stage == 5
     if bool(alias_rows) != expected:
@@ -980,13 +1018,13 @@ def result(text, *, native=True, preflight=False, identity_live=False, scanout=F
 
 
 def checkpoint(pre, terminal, native=False, *, preflight=False, identity_live=False, scanout=False, graphics=False,
-               rc6=False, display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False, mailbox=False, split=False, isolate=False, retire=False, route=False, shadow=False, plan=False, bar=False, owner=False, watch=False):
+               rc6=False, display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False, mailbox=False, split=False, isolate=False, retire=False, route=False, shadow=False, plan=False, bar=False, owner=False, watch=False, trace=False):
     checkpoint_prefixes = ('laptop-capture: boot options=', 'intel-display-', 'intel-backing-',
                            'intel-cache-', ROW + ' v=', XHCI_ROW, INVENTORY_ROW, TABLE_ROW, PCI_ROW, IDENTITY_ROW,
                            EFI_PREPARATION_ROW, EFI_TRANSITION_ROW, EFI_GRAPHICS_ROW, EFI_LIFETIME_ROW, EFI_CLONE_ROW,
                            SWITCH_ROW, SCANOUT_ROW, DISPLAY_BARS_ROW, GRAPHICS_DRAIN_ROW, GRAPHICS_SCOPE_ROW,
-                           JOINED_ROW, IO_DECODE_ROW, PCH_SMI_ROW, RC6_ROW, FRESH_RANGE_ROW, TILED_RANGE_ROW, FRAME_ROW, FENCED_ROW, SURFACE_ROW, PROXY_ROW, MAILBOX_ROW, ALIAS_ROW, SPLIT_ROW, ISOLATE_ROW, MEMORY_ROW, ROUTE_ROW, SHADOW_ROW, PLAN_ROW, BAR_ROW, OWNER_ROW, WATCH_ROW)
-    if mailbox or isolate or retire or route or shadow or plan or bar or owner or watch:
+                           JOINED_ROW, IO_DECODE_ROW, PCH_SMI_ROW, RC6_ROW, FRESH_RANGE_ROW, TILED_RANGE_ROW, FRAME_ROW, FENCED_ROW, SURFACE_ROW, PROXY_ROW, MAILBOX_ROW, ALIAS_ROW, SPLIT_ROW, ISOLATE_ROW, MEMORY_ROW, ROUTE_ROW, SHADOW_ROW, PLAN_ROW, BAR_ROW, OWNER_ROW, WATCH_ROW, TRACE_ROW)
+    if mailbox or isolate or retire or route or shadow or plan or bar or owner or watch or trace:
         checkpoint_prefixes += ('hhdm offset:',)
     before = [line for line in pre.splitlines() if line.startswith(checkpoint_prefixes)]
     after = [line for line in terminal.splitlines() if line.startswith(checkpoint_prefixes)]
@@ -995,7 +1033,7 @@ def checkpoint(pre, terminal, native=False, *, preflight=False, identity_live=Fa
         raise ValueError('Pre-driver peer DMA checkpoint changed')
     mode = dict(preflight=preflight, identity_live=identity_live, scanout=scanout, graphics=graphics, rc6=rc6,
                 display_bars=display_bars, close_io=close_io, fresh_range=fresh_range, upper_drain=upper_drain, private_frame=private_frame,
-                fenced_drain=fenced_drain, surface=surface, proxy=proxy, mailbox=mailbox, split=split, isolate=isolate, retire=retire, route=route, shadow=shadow, plan=plan, bar=bar, owner=owner, watch=watch)
+                fenced_drain=fenced_drain, surface=surface, proxy=proxy, mailbox=mailbox, split=split, isolate=isolate, retire=retire, route=route, shadow=shadow, plan=plan, bar=bar, owner=owner, watch=watch, trace=trace)
     recipe(commands[0], **mode)
     result(terminal, native=native, **mode)
     return True

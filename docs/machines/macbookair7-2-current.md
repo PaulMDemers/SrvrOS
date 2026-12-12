@@ -8,6 +8,13 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
+## December 12 first failure capture pending native test
+
+Air7,2 PR 301 at `a82220c75`, integration `2ebfba776`. PRs 567 and 590
+remain separate. Instrument the existing DMA monitor and its receipt
+without relaxing any refusal, changing the PCI budget or enabling GPU
+writes. Capture the original failing read without polling it again.
+
 ## December 12 DMA monitor refused before rendering on the Air
 
 Release `6248c923b3630e06` at `5669237ff`, session

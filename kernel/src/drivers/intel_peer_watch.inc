@@ -36,6 +36,35 @@ static bool peer_watch_units(void)
     return true;
 }
 
+/* Preserve the first failure before unwinding the PCI hold. An unavailable
+ * MMIO read has no value. Never retry the access for logging. */
+static bool peer_trace_selected;
+static struct {
+    unsigned phase, sample, step, valid;
+    uint32_t reg, expected, observed;
+    uint64_t at;
+} peer_trace;
+
+static bool peer_watch_compare(struct edp_adapter *a, unsigned step, uint32_t reg, uint32_t expected)
+{
+    uint32_t value = 0;
+    bool valid = true;
+    if (step == 5) value = edp_smi();
+    else valid = edp_read(a,reg,&value);
+    if (valid && value == expected) return true;
+    if (peer_trace_selected && !peer_trace.step) {
+        peer_trace.phase = peer_owner.phase;
+        peer_trace.sample = peer_watch.checks + 1;
+        peer_trace.step = step;
+        peer_trace.reg = reg;
+        peer_trace.valid = valid;
+        peer_trace.expected = expected;
+        peer_trace.observed = valid ? value : 0;
+        peer_trace.at = now(NULL);
+    }
+    return false;
+}
+
 static bool peer_watch_live(struct edp_adapter *a)
 {
     if (!peer_watch.selected) return true;
@@ -43,7 +72,6 @@ static bool peer_watch_live(struct edp_adapter *a)
     peer_watch.fault = 1;
     const unsigned phase = peer_owner.phase;
     const struct peer_cold_sample *cold = &peer_graphics.cold[2];
-    uint32_t req, ack, core, ticks;
     if (phase < BDW_FRAME_ADMIT || phase > BDW_FRAME_CLOSE ||
         a->smi != peer_proxy.smi || edp_smi() != a->smi ||
         cold->core[0] != 0x40800000 || cold->core[1] != cold->core[0] ||
@@ -54,11 +82,11 @@ static bool peer_watch_live(struct edp_adapter *a)
     if (!(peer_watch.phases & bit) || !(peer_watch.checks % 64) || peer_watch.end)
         if (!peer_watch_units()) return false;
     peer_watch.fault = 16;
-    if (!edp_read(a,INTEL_GT_REQUEST,&req) || req != 0x10000 ||
-        !edp_read(a,INTEL_GT_ACK,&ack) || ack ||
-        !edp_read(a,0x138060,&core) || core != cold->core[1] ||
-        !edp_read(a,0x138108,&ticks) || ticks != cold->residency ||
-        edp_smi() != a->smi) return false;
+    if (!peer_watch_compare(a,1,INTEL_GT_REQUEST,0x10000) ||
+        !peer_watch_compare(a,2,INTEL_GT_ACK,0) ||
+        !peer_watch_compare(a,3,0x138060,cold->core[1]) ||
+        !peer_watch_compare(a,4,0x138108,cold->residency) ||
+        !peer_watch_compare(a,5,0x34,a->smi)) return false;
     ++peer_watch.checks;
     peer_watch.phases |= bit;
     peer_watch.fault = 0;
@@ -89,6 +117,11 @@ static bool peer_watch_close(struct bdw_frame_owner *o)
 
 static void peer_watch_report(void)
 {
+    if (peer_trace_selected)
+        console_printf("intel-peer-trace: v=1 phase=%u sample=%u step=%u reg=%x valid=%u expected=%x observed=%x at=%u authority=none\n",
+            (uint64_t)peer_trace.phase,(uint64_t)peer_trace.sample,(uint64_t)peer_trace.step,
+            (uint64_t)peer_trace.reg,(uint64_t)peer_trace.valid,(uint64_t)peer_trace.expected,
+            (uint64_t)peer_trace.observed,peer_trace.at);
     console_printf("intel-peer-watch: v=1 checks=%u rounds=%u context=%x phases=%u pairs=%u fault=%u begin=%u end=%u destination=0 engines=0 l3=0 authority=none\n",
         (uint64_t)peer_watch.checks,(uint64_t)peer_watch.rounds,(uint64_t)peer_watch.context,(uint64_t)peer_watch.phases,
         (uint64_t)peer_watch.pairs,(uint64_t)peer_watch.fault,peer_watch.begin,peer_watch.end);

@@ -79,6 +79,7 @@ from intel_edp_peer_dma import RC6_PROFILE as EDP_PEER_RC6
 from intel_edp_peer_dma import DISPLAY_BARS_PROFILE as EDP_PEER_DISPLAY_BARS
 from intel_edp_peer_dma import BARS_DRAIN_PROFILE as EDP_PEER_BARS_DRAIN
 from intel_edp_peer_dma import IO_DECODE_PROFILE as EDP_PEER_IO_DECODE
+from intel_edp_peer_dma import TRACE_PROFILE as EDP_PEER_TRACE
 from intel_edp_peer_dma import WATCH_PROFILE as EDP_PEER_WATCH
 from intel_edp_peer_dma import OWNER_PROFILE as EDP_PEER_OWNER
 from intel_edp_peer_dma import BAR_PROFILE as EDP_PEER_BAR
@@ -99,7 +100,7 @@ from intel_edp_peer_dma import UPPER_DRAIN_PROFILE as EDP_PEER_UPPER_DRAIN
 EDP_SPAN_PROFILES = (EDP_SPAN_HANDOFF, EDP_SPAN_DRAIN)
 EDP_PEER_PROFILES = (EDP_PEER_DMA, EDP_PEER_PREFLIGHT, EDP_PEER_IDENTITY, EDP_PEER_SCANOUT, EDP_PEER_GRAPHICS,
                      EDP_PEER_RC6, EDP_PEER_DISPLAY_BARS, EDP_PEER_BARS_DRAIN, EDP_PEER_IO_DECODE,
-                     EDP_PEER_FRESH_RANGE, EDP_PEER_FRAME, EDP_PEER_WATCH, EDP_PEER_OWNER, EDP_PEER_BAR, EDP_PEER_PLAN, EDP_PEER_SHADOW, EDP_PEER_ROUTE, EDP_PEER_RETIRE, EDP_PEER_ISOLATE, EDP_PEER_SPLIT, EDP_PEER_MAILBOX, EDP_PEER_PROXY, EDP_PEER_SURFACE, EDP_PEER_FENCED, EDP_PEER_UPPER_DRAIN)
+                     EDP_PEER_FRESH_RANGE, EDP_PEER_FRAME, EDP_PEER_TRACE, EDP_PEER_WATCH, EDP_PEER_OWNER, EDP_PEER_BAR, EDP_PEER_PLAN, EDP_PEER_SHADOW, EDP_PEER_ROUTE, EDP_PEER_RETIRE, EDP_PEER_ISOLATE, EDP_PEER_SPLIT, EDP_PEER_MAILBOX, EDP_PEER_PROXY, EDP_PEER_SURFACE, EDP_PEER_FENCED, EDP_PEER_UPPER_DRAIN)
 
 EDP_PROFILES = (EDP_BASELINE, EDP_CYCLE, EDP_FLR, EDP_DARK_WELL, EDP_PCI_HOLD, EDP_DARK_PWM, EDP_DARK_PPS,
                 EDP_ALIAS_FLIP, *EDP_PEER_PROFILES, *EDP_SPAN_PROFILES)
@@ -122,6 +123,7 @@ PROFILES[EDP_PEER_RC6] = '--intel-edp-span-handoff=peer-rc6'
 PROFILES[EDP_PEER_DISPLAY_BARS] = '--intel-edp-span-handoff=peer-display-bars'
 PROFILES[EDP_PEER_BARS_DRAIN] = '--intel-edp-span-handoff=peer-bars-drain'
 PROFILES[EDP_PEER_IO_DECODE] = '--intel-edp-span-handoff=peer-io-decode'
+PROFILES[EDP_PEER_TRACE] = '--intel-edp-span-handoff=peer-trace'
 PROFILES[EDP_PEER_WATCH] = '--intel-edp-span-handoff=peer-watch'
 PROFILES[EDP_PEER_OWNER] = '--intel-edp-span-handoff=peer-owner'
 PROFILES[EDP_PEER_BAR] = '--intel-edp-span-handoff=peer-bar'
@@ -151,7 +153,7 @@ def trial_parsers(name):
                              close_io=name == EDP_PEER_IO_DECODE, fresh_range=name == EDP_PEER_FRESH_RANGE,
                              upper_drain=name == EDP_PEER_UPPER_DRAIN, private_frame=name == EDP_PEER_FRAME,
                              fenced_drain=name == EDP_PEER_FENCED, surface=name == EDP_PEER_SURFACE, proxy=name == EDP_PEER_PROXY,
-                             mailbox=name == EDP_PEER_MAILBOX, split=name == EDP_PEER_SPLIT, isolate=name == EDP_PEER_ISOLATE, retire=name == EDP_PEER_RETIRE, route=name == EDP_PEER_ROUTE, shadow=name == EDP_PEER_SHADOW, plan=name == EDP_PEER_PLAN, bar=name == EDP_PEER_BAR, owner=name == EDP_PEER_OWNER, watch=name == EDP_PEER_WATCH)
+                             mailbox=name == EDP_PEER_MAILBOX, split=name == EDP_PEER_SPLIT, isolate=name == EDP_PEER_ISOLATE, retire=name == EDP_PEER_RETIRE, route=name == EDP_PEER_ROUTE, shadow=name == EDP_PEER_SHADOW, plan=name == EDP_PEER_PLAN, bar=name == EDP_PEER_BAR, owner=name == EDP_PEER_OWNER, watch=name == EDP_PEER_WATCH, trace=name == EDP_PEER_TRACE)
                      for parser in (recipe, result, checkpoint))
     if name == EDP_ALIAS_FLIP:
         from intel_edp_alias_flip import recipe, result, checkpoint
@@ -226,10 +228,10 @@ def profile(repo, name='intel-source-audit-v35'):
     if name in EDP_PROFILES:
         from workflow.edp_baseline import jobs
         peer_graphics = name in (EDP_PEER_GRAPHICS, EDP_PEER_RC6, EDP_PEER_BARS_DRAIN, EDP_PEER_IO_DECODE,
-                                 EDP_PEER_WATCH, EDP_PEER_OWNER, EDP_PEER_BAR, EDP_PEER_PLAN, EDP_PEER_SHADOW, EDP_PEER_ROUTE, EDP_PEER_RETIRE, EDP_PEER_ISOLATE, EDP_PEER_SPLIT, EDP_PEER_MAILBOX, EDP_PEER_PROXY, EDP_PEER_SURFACE, EDP_PEER_FENCED, EDP_PEER_UPPER_DRAIN)
+                                 EDP_PEER_TRACE, EDP_PEER_WATCH, EDP_PEER_OWNER, EDP_PEER_BAR, EDP_PEER_PLAN, EDP_PEER_SHADOW, EDP_PEER_ROUTE, EDP_PEER_RETIRE, EDP_PEER_ISOLATE, EDP_PEER_SPLIT, EDP_PEER_MAILBOX, EDP_PEER_PROXY, EDP_PEER_SURFACE, EDP_PEER_FENCED, EDP_PEER_UPPER_DRAIN)
         return jobs(dependencies, guarded=peer_graphics or name in (EDP_BASELINE, EDP_ALIAS_FLIP, *EDP_SPAN_PROFILES),
                     drain=name == EDP_SPAN_DRAIN, alias_flip=name == EDP_ALIAS_FLIP, peer_dma=name in EDP_PEER_PROFILES,
-                    peer_graphics=peer_graphics, fresh_range=name in (EDP_PEER_FRESH_RANGE, EDP_PEER_FRAME, EDP_PEER_WATCH, EDP_PEER_OWNER, EDP_PEER_BAR, EDP_PEER_PLAN, EDP_PEER_SHADOW, EDP_PEER_ROUTE, EDP_PEER_RETIRE, EDP_PEER_ISOLATE, EDP_PEER_SPLIT, EDP_PEER_MAILBOX, EDP_PEER_PROXY, EDP_PEER_SURFACE, EDP_PEER_FENCED, EDP_PEER_UPPER_DRAIN))
+                    peer_graphics=peer_graphics, fresh_range=name in (EDP_PEER_FRESH_RANGE, EDP_PEER_FRAME, EDP_PEER_TRACE, EDP_PEER_WATCH, EDP_PEER_OWNER, EDP_PEER_BAR, EDP_PEER_PLAN, EDP_PEER_SHADOW, EDP_PEER_ROUTE, EDP_PEER_RETIRE, EDP_PEER_ISOLATE, EDP_PEER_SPLIT, EDP_PEER_MAILBOX, EDP_PEER_PROXY, EDP_PEER_SURFACE, EDP_PEER_FENCED, EDP_PEER_UPPER_DRAIN))
     if name in STOLEN_WIRES:
         from workflow.stolen_scanout import jobs
         return jobs(dependencies, aperture=(name in (SCANOUT_APERTURE,PRIVATE_RANGE,FIRMWARE_IMPORT,SUBMISSION_GUARD)))
@@ -1190,6 +1192,7 @@ class Runner:
                              EDP_PEER_DISPLAY_BARS: 'EDP_PEER_DISPLAY_BARS_ROOT_RESTORED',
                              EDP_PEER_BARS_DRAIN: 'EDP_PEER_BARS_AND_GRAPHICS_DRAIN_RESTORED',
                              EDP_PEER_IO_DECODE: 'EDP_PEER_GRAPHICS_IO_DECODE_RESTORED',
+                             EDP_PEER_TRACE: 'EDP_PEER_TRACE_GUARD_RESTORED',
                              EDP_PEER_WATCH: 'EDP_PEER_WATCH_GUARD_RESTORED',
                              EDP_PEER_OWNER: 'EDP_PEER_OWNER_GUARD_RESTORED',
                              EDP_PEER_BAR: 'EDP_PEER_BAR_GUARD_RESTORED',
@@ -1273,6 +1276,7 @@ class Runner:
                       EDP_PEER_DISPLAY_BARS: 'peer root with graphics BARs omitted activated and restored',
                       EDP_PEER_BARS_DRAIN: 'graphics remapper drained while both BARs were excluded by the peer root',
                       EDP_PEER_IO_DECODE: 'graphics I/O decode and bus mastering held off during remapper drain and restored',
+                      EDP_PEER_TRACE: 'both DMA completions rechecked, GPU publication disabled',
                       EDP_PEER_WATCH: 'both DMA completions rechecked, GPU publication disabled',
                       EDP_PEER_OWNER: 'boot frame owner returned, GPU publication disabled',
                       EDP_PEER_BAR: 'CPU register aliases verified, GPU completion pending',

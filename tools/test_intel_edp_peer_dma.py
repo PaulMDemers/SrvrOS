@@ -490,6 +490,41 @@ class PeerBootTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             check(pre,watched.replace('rounds=17','rounds=16'),native=True)
 
+        from intel_edp_peer_dma import TRACE_PROFILE
+        parse, decode, check = trial_parsers(TRACE_PROFILE)
+        empty = ('intel-peer-trace: v=1 phase=0 sample=0 step=0 reg=0x0 valid=0 '
+                 'expected=0x0 observed=0x0 at=0 authority=none\n')
+        traced = watched.replace('peer-watch srvros.', 'peer-trace srvros.').replace(monitor, empty+monitor)
+        self.assertTrue(check(traced.split('laptop-capture: completed=')[0], traced, native=True))
+        for bad in ('', empty*2, empty.replace('sample=0','sample=1')):
+            with self.assertRaises(ValueError):
+                decode(traced.replace(empty,bad))
+
+    def test_first_monitor_failure(self):
+        from intel_edp_peer_dma import first_failure
+        def parse(line):
+            return first_failure(line, dict(fault=16, checks=4, rounds=2, begin=941152),
+                                 dict(phase=6, failed=2, begin=941100),
+                                 [{},{},dict(core1=0x40800000, residency=0x17d5c4)],
+                                 dict(smi=12), dict(end=944217))
+        for i,(reg,value) in enumerate(((0xa188,0x10000),(0x130044,0),(0x138060,0x40800000),
+                                        (0x138108,0x17d5c4),(0x34,12)),1):
+            line = (f'intel-peer-trace: v=1 phase=2 sample=5 step={i} reg={reg:#x} valid=1 '
+                    f'expected={value:#x} observed={value+1:#x} at=943000 authority=none')
+            self.assertEqual(parse(line)['reason'],'mismatch')
+            missing = line.replace('valid=1','valid=0').replace(f'observed={value+1:#x}','observed=0x0')
+            if i == 5:
+                with self.assertRaises(ValueError):
+                    parse(missing)
+            else:
+                self.assertEqual(parse(missing)['reason'],'read unavailable')
+            for old,new in [('sample=5','sample=4'),('phase=2','phase=1'),('valid=1','valid=0'),
+                            ('943000','944218'),('943000','941151'),(f'reg={reg:#x}','reg=0x0'),
+                            (f'expected={value:#x}','expected=0x77'),
+                            (f'observed={value+1:#x}',f'observed={value:#x}')]:
+                with self.subTest(step=i,field=old), self.assertRaises(ValueError):
+                    parse(line.replace(old,new))
+
     def test_display_audio_exclusion(self):
         from intel_edp_peer_dma import PROXY_PROFILE
         command, pre, fenced, _ = self.fenced_fixture('peer-proxy')

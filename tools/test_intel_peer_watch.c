@@ -15,6 +15,7 @@ struct peer_cold_sample { unsigned core[2],request[2],ack[2],residency; };
 static struct { struct peer_cold_sample cold[3]; } peer_graphics;
 static unsigned peer_trial, edp_span_drain, calls, fail, words, bad_word;
 static uint64_t clock_us;
+static bool unavailable;
 static bool good(void) { return ++calls != fail; }
 static unsigned edp_smi(void) { return good() ? 12 : 13; }
 static uint64_t now(void *ctx) { (void)ctx; return ++clock_us; }
@@ -36,6 +37,7 @@ static bool edp_span_drain_read(void *ctx, unsigned offset, uint32_t *out)
 }
 static bool edp_read(struct edp_adapter *a, unsigned offset, uint32_t *out)
 {
+    if (unavailable) return false;
     assert(a == &adapter);
     *out = offset == 1 ? 0x10000 : offset == 2 ? 0 : offset == 0x138060 ? 0x40800000 : 17;
     if (!good()) *out ^= 1;
@@ -64,6 +66,8 @@ static bool work(struct bdw_frame_owner *o)
 }
 static void run(unsigned fault, unsigned word)
 {
+    peer_trace_selected = true;
+    memset(&peer_trace,0,sizeof(peer_trace));
     memset(&peer_owner,0,sizeof(peer_owner));
     memset(&peer_watch,0,sizeof(peer_watch));
     peer_watch.selected = true;
@@ -79,7 +83,14 @@ static void run(unsigned fault, unsigned word)
         assert(peer_watch.pairs == 1484 && peer_watch.end > peer_owner.planned);
     } else {
         assert(peer_watch.fault && peer_owner.phase == BDW_FRAME_REFUSED);
-        assert(!peer_watch_live(&adapter));
+        assert((peer_watch.fault == 16) == (peer_trace.step != 0));
+        if (peer_trace.step) {
+            assert(peer_trace.valid && peer_trace.expected != peer_trace.observed);
+            assert(peer_trace.phase == peer_owner.failed && peer_trace.sample == peer_watch.checks+1);
+            assert(peer_trace.at == clock_us && peer_trace.step <= 5);
+        }
+        unsigned previous = calls;
+        assert(!peer_watch_live(&adapter) && calls == previous);
         if (word) assert(words == word && peer_watch.pairs == (word-1)/2);
     }
 }
@@ -92,5 +103,23 @@ int main(void)
     unsigned count = calls;
     for (unsigned n=1; n<=count; ++n) run(n,0);
     for (unsigned n=1; n<=2968; ++n) run(0,n);
+    const unsigned regs[] = {INTEL_GT_REQUEST,INTEL_GT_ACK,0x138060,0x138108,0x34};
+    const unsigned expected[] = {0x10000,0,0x40800000,17,12};
+    for (unsigned i=0; i<5; ++i) {
+        for (unsigned missed=0; missed<=(i!=4); ++missed) {
+            memset(&peer_trace,0,sizeof(peer_trace));
+            peer_owner.phase = BDW_FRAME_DRAW;
+            peer_watch.checks = 4;
+            unavailable = missed;
+            fail = calls+1;
+            assert(!peer_watch_compare(&adapter,i+1,regs[i],expected[i]));
+            assert(peer_trace.sample == 5 && peer_trace.phase == BDW_FRAME_DRAW);
+            assert(peer_trace.step == i+1 && peer_trace.reg == regs[i]);
+            assert(peer_trace.valid == !missed && peer_trace.expected == expected[i]);
+            assert(peer_trace.observed == (missed ? 0 : (expected[i]^1)));
+            assert(!peer_watch_compare(&adapter,1,INTEL_GT_REQUEST,0x3333));
+            assert(peer_trace.step == i+1 && peer_trace.expected == expected[i]);
+        }
+    }
     printf("PASS Air DMA and wake monitor, %u live faults, 2968 destination faults\n",count);
 }
