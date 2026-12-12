@@ -8,6 +8,26 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
+## December 12 fenced framebuffer reservation
+
+Air7,2 PR 301 base `f21ce28ac`, main `2ebfba776`. Scope covers scanout
+space, Broadwell fenced drain and flip, and the Air peer guard. Serialize
+access to the protected boot fence across PCI restoration and retain the
+reservation on uncertain exit. Hardware writes depend on independent
+device exclusion, prior write completion and reader retirement.
+
+The driver now rejects overlapping fenced operations, stale releases
+and re-entry after a retained failure. The Air route path rechecks CPU
+exclusions and display readers around its second full GGTT walk under
+restored PCI command 7. The peer kernel built and 575 host and 354 Q35
+cases passed, along with the color, peer DMA table, control and PCI hold
+tests. These changes have no physical acceptance yet.
+
+In the last physical session the order and watch records still reported
+`destination=0 engines=0`, with `l3=0` in watch. The protected CPU
+aperture denies even the renderer. No native exclusive writer or reader
+retirement proof exists. No new image was installed or booted.
+
 ## December 12 inherited framebuffer calibration passed on the Air
 
 Release `b37de9a703964631` from `27497fc7b`, session

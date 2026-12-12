@@ -62,6 +62,30 @@ bool scanout_interval_boot_framebuffer_matches(uint64_t mmio, uint64_t aperture,
            bytes == boot_framebuffer.aperture_bytes && fence_end == boot_framebuffer.fence_end;
 }
 
+static const void *boot_owner;
+static uint64_t boot_generation;
+
+uint64_t scanout_boot_gate_enter(const void *owner, uint64_t mmio, uint64_t aperture,
+                                 uint64_t bytes, uint64_t fence_end)
+{
+    if (!owner || boot_owner || boot_generation == UINT64_MAX ||
+        !scanout_interval_boot_framebuffer_matches(mmio, aperture, bytes, fence_end)) return 0;
+    boot_owner = owner;
+    return ++boot_generation;
+}
+
+bool scanout_boot_gate_held(const void *owner, uint64_t serial)
+{
+    return owner && owner == boot_owner && serial == boot_generation;
+}
+
+bool scanout_boot_gate_leave(const void *owner, uint64_t serial)
+{
+    if (!scanout_boot_gate_held(owner, serial)) return false;
+    boot_owner = NULL;
+    return true;
+}
+
 bool scanout_interval_protect_boot_framebuffer(uint64_t mmio, uint64_t aperture,
                                               uint64_t bytes, uint64_t fence_end) {
     if (boot_framebuffer.mmio)

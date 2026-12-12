@@ -74,6 +74,7 @@ struct bdw_boot_drain {
     const struct scanout_interval *driver_range, *firmware_range;
     struct scanout_space_range target_pages, lender_pages;
     uint64_t loan_serial, lender_serial;
+    uint64_t boot_gate;
     uint64_t firmware_generation, proxy_generation, peer_generation, peer_root;
     uint64_t begin, last, requested_at, release_begin, ticket, framebuffer_bytes, original_backing;
     uint32_t engine_acks;

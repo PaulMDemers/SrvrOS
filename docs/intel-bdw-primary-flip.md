@@ -452,6 +452,17 @@ uses the mapped alternate at GPU offset `0x01080000`, CPU aperture
 fence protected. Only its owner can supply this operation. There is no
 allocator grant, GGTT store or translation invalidation.
 
+The fenced drain, rendered flip and native Air peer trial share a
+CPU0-serialized reservation on the registered boot fence. Each operation
+owns a distinct generation. A retained operation blocks all three paths.
+In the Air trial the reservation spans CPU guard admission, both PCI
+command changes and peer root restoration. The route probe checks the
+alternate aperture exclusion, submission ports, four pinned PTE pages
+and display readers before and after the second full GGTT walk with PCI
+command 7. The trial cannot call a nested writer under this reservation.
+An eventual native flip needs its own hardware ownership callbacks
+under the same reservation, with no gap between exclusion and painting.
+
 The driver pins the display and checks both 1,484-entry translation
 vectors, including the 128-page fetch tails. It checks all 32 fence
 descriptors around each walk using the native peer probe's register

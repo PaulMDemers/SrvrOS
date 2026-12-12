@@ -117,11 +117,9 @@ retain:
 
 /* The boot fence is intentionally outside the allocatable space. Do not
  * manufacture a transfer or relax the generic range checks to use it. */
-static const struct bdw_fenced_flip *fenced_active;
-
 static bool fenced_held(const struct bdw_fenced_flip *r, const struct bdw_fenced_flip_io *io)
 {
-    return fenced_active == r && display_access_pinned(&r->display) && r->generation &&
+    return scanout_boot_gate_held(r, r->boot_gate) && display_access_pinned(&r->display) && r->generation &&
         io->generation(io->pixels.ctx, &r->display) == r->generation &&
         display_access_pinned(&r->display) &&
         scanout_interval_boot_framebuffer_matches(0xc0000000, 0xb0000000, 0x10000000, BDW_EDP_FENCE_END);
@@ -181,7 +179,7 @@ bool intel_bdw_fenced_flip_run(struct bdw_fenced_flip *r, const struct display_a
     const struct bdw_fenced_flip_io *io, const struct bdw_flip_trial_io *flip,
     uint32_t expected_crc, uint32_t *backup, uint32_t bytes)
 {
-    if (!r || r->stage || fenced_active || !display || !io || !io->generation || !io->read_register || !flip ||
+    if (!r || r->stage || !display || !io || !io->generation || !io->read_register || !flip ||
         !flip->crc.held || !flip->crc.snapshot || !flip->crc.read || !flip->crc.write ||
         !flip->crc.delay || !flip->crc.now || flip->plane.now != flip->crc.now ||
         !flip->plane.read || !flip->plane.write || !flip->plane.ownership || !flip->admit ||
@@ -191,10 +189,15 @@ bool intel_bdw_fenced_flip_run(struct bdw_fenced_flip *r, const struct display_a
         !backup || ((uintptr_t)backup & 3) || bytes != BDW_FENCED_IMAGE_BYTES ||
         overlaps(backup, bytes, r, sizeof(*r)) || overlaps(backup, bytes, display, sizeof(*display)) ||
         overlaps(backup, bytes, io, sizeof(*io)) || overlaps(backup, bytes, flip, sizeof(*flip)) ||
-        !scanout_interval_boot_framebuffer_matches(0xc0000000, 0xb0000000, 0x10000000, BDW_EDP_FENCE_END) ||
-        !display_access_pin(display)) return false;
+        r->boot_gate) return false;
 
-    fenced_active = r;
+    uint64_t gate = scanout_boot_gate_enter(r, 0xc0000000, 0xb0000000, 0x10000000, BDW_EDP_FENCE_END);
+    if (!gate) return false;
+    if (!display_access_pin(display)) {
+        scanout_boot_gate_leave(r, gate);
+        return false;
+    }
+    r->boot_gate = gate;
     r->display = *display;
     r->stage = BDW_EXISTING_VALIDATE;
     r->generation = io->generation(io->pixels.ctx, &r->display);
@@ -219,7 +222,7 @@ bool intel_bdw_fenced_flip_run(struct bdw_fenced_flip *r, const struct display_a
     r->stage = BDW_EXISTING_DONE;
 close:
     if ((r->generation && !fenced_held(r, io)) || !display_access_unpin(&r->display)) goto retain;
-    fenced_active = 0;
+    if (!scanout_boot_gate_leave(r, r->boot_gate)) goto retain;
     return passed;
 retain:
     r->retained = true;

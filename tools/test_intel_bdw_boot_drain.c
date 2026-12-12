@@ -595,6 +595,11 @@ static int surface_case(const char *mode, struct fixture *f)
                   is(f,"surface-replaced-loan") || is(f,"surface-hold-firmware-lost-during-l3") ||
                   is(f,"surface-hold-firmware-replaced") || is(f,"surface-hold-peer-lost-during-l3") ||
                   is(f,"surface-hold-peer-replaced");
+    if (f->fenced) {
+        uint64_t gate = scanout_boot_gate_enter(f,mmio,aperture,bytes,fence);
+        assert(gate && !intel_bdw_boot_drain_run_fenced(&trial,&binding,first_framebuffer,&peer,&io));
+        assert(!trial.object && !f->requests && scanout_boot_gate_leave(f,gate));
+    }
     bool completed = f->fenced ? intel_bdw_boot_drain_run_fenced(&trial,&binding,first_framebuffer,&peer,&io) :
                                  intel_bdw_boot_drain_run_surface(&trial,&binding,&f->range,first_framebuffer,&io);
     assert(completed == pass);
@@ -624,6 +629,12 @@ static int surface_case(const char *mode, struct fixture *f)
     assert(!f->stores && !f->invalidates && f->selector == original_selector);
     assert(scanout_interval_held(&f->range,mmio,aperture,bytes,fence,reserved) == !f->fenced);
     assert(scanout_interval_held(&trial.interval,mmio,aperture,bytes,fence,target) == (retain && !f->fenced));
+    if (f->fenced) {
+        assert(scanout_boot_gate_held(&trial,trial.boot_gate) == retain);
+        uint64_t gate = scanout_boot_gate_enter(f,mmio,aperture,bytes,fence);
+        assert(!!gate == !retain);
+        if (gate) assert(scanout_boot_gate_leave(f,gate));
+    }
     if (f->fenced && retain) {
         static struct bdw_boot_drain retry;
         assert(!intel_bdw_boot_drain_run_fenced(&retry,&binding,first_framebuffer,&peer,&io) && !retry.object);

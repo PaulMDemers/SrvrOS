@@ -109,7 +109,7 @@ static struct {
     unsigned admitted, verified, cold_samples;
     unsigned pinned_ptes, routes, blockers;
     uint32_t strap;
-    uint64_t guard_epoch;
+    uint64_t guard_epoch, boot_gate;
     bool claimed, returned;
 } peer_graphics;
 
@@ -689,7 +689,8 @@ static bool peer_active_root_held(void)
     const uint64_t at = now(NULL);
     uint64_t irta;
     uint32_t status, lo, hi, faults;
-    return peer_trial.remap.state == INTEL_PEER_DMA_ACTIVE &&
+    return (!peer_trial.fenced_drain || scanout_boot_gate_held(&peer_graphics, peer_graphics.boot_gate)) &&
+        peer_trial.remap.state == INTEL_PEER_DMA_ACTIVE &&
         at >= peer_trial.remap.last && at <= peer_trial.remap.deadline && peer_display_held() &&
         peer_remap_read(&peer_trial, 0x1c, &status) && status == PEER_ACTIVE_GSTS &&
         peer_remap_read(&peer_trial, 0x20, &lo) && lo == (uint32_t)root &&
@@ -855,6 +856,7 @@ static bool peer_cold_prepare(struct edp_adapter *a)
     return true;
 }
 
+static bool peer_reopened_owner(struct edp_adapter *a);
 #include "intel_peer_surface.inc"
 #include "intel_peer_memory.inc"
 #include <srvros/intel_bdw_frame_owner.h>
@@ -928,6 +930,12 @@ static bool peer_graphics_admit(struct edp_adapter *a)
 {
     struct edp_live_census *live = &peer_graphics.live;
     unsigned failure;
+    if (peer_trial.fenced_drain) {
+        if (peer_graphics.boot_gate) return false;
+        peer_graphics.boot_gate = scanout_boot_gate_enter(&peer_graphics, result.mmio_base,
+            0xb0000000, EDP_CENSUS_END * 4096ull, BDW_EDP_FENCE_END);
+        if (!peer_graphics.boot_gate) return false;
+    }
     if (!edp_live_guard_step(a, live)) {
         peer_conflict_scan(a, 0);
         return false;
@@ -946,6 +954,13 @@ static bool peer_graphics_root_held(void)
         (!peer_trial.upper_drain || peer_fresh_loan_held()) && peer_active_root_held();
 }
 
+static bool peer_reopened_owner(struct edp_adapter *a)
+{
+    return peer_trial.scanout.command == 7 && peer_graphics_root_held() &&
+        edp_live_census_owner(a, 7) && edp_requester_ports_held(a, &peer_graphics.live) &&
+        now(NULL) < peer_trial.scanout_limit;
+}
+
 static bool peer_graphics_run(struct edp_adapter *a, uint64_t deadline)
 {
     struct edp_live_census *live = &peer_graphics.live;
@@ -959,19 +974,25 @@ static bool peer_graphics_run(struct edp_adapter *a, uint64_t deadline)
         return false;
     return peer_graphics_root_held() && edp_span_reread(a, live, &peer_graphics.verified) &&
         peer_graphics.verified == EDP_SCANOUT_PAGES && peer_graphics_root_held() &&
-        (!peer_route.selected || peer_route_close(a));
+        (!peer_route.selected || (peer_surface_reopened(a) && peer_route_close(a) &&
+                                  peer_surface_reopened(a)));
 }
 
 static bool peer_graphics_close(struct edp_adapter *a)
 {
     struct edp_live_census *live = &peer_graphics.live;
     if (!peer_graphics.claimed || peer_graphics.returned) return true;
-    if (!peer_display_held() || a->backing.mapped || edp_span_drain.retained ||
+    if ((peer_graphics.boot_gate && !scanout_boot_gate_held(&peer_graphics, peer_graphics.boot_gate)) ||
+        !peer_display_held() || a->backing.mapped || edp_span_drain.retained ||
         (live->guard_stage == 1 && !edp_live_guard_step(a, live)) ||
         (live->guard_stage == 2 && !edp_live_guard_step(a, live))) return false;
     scanout_interval_release(&peer_graphics.loan);
     peer_graphics.returned = !scanout_interval_held(&peer_graphics.loan, result.mmio_base, 0xb0000000u,
         EDP_CENSUS_END * 4096ull, 0x2200000u, peer_graphics_range);
+    if (peer_graphics.returned && peer_graphics.boot_gate) {
+        if (!scanout_boot_gate_leave(&peer_graphics, peer_graphics.boot_gate)) return false;
+        peer_graphics.boot_gate = 0;
+    }
     return peer_graphics.returned;
 }
 

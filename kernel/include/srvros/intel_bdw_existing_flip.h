@@ -66,7 +66,7 @@ struct bdw_fenced_flip_io {
 struct bdw_fenced_flip {
     struct bdw_flip_trial flip;
     struct display_access_token display;
-    uint64_t generation;
+    uint64_t generation, boot_gate;
     volatile uint32_t *alias;
     enum bdw_existing_flip_stage stage;
     bool painted, restored, retained;

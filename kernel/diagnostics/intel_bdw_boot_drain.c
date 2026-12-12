@@ -7,15 +7,13 @@
 
 /* A failed in-fence observation keeps its pin and denies a second attempt.
  * Its descriptor never enters the scanout interval registry. */
-static const struct bdw_boot_drain *fenced_observer;
-
 static bool interval_held(const struct bdw_boot_drain *d)
 {
     const struct bdw_boot_page_binding *b = &d->binding;
     if (d->object != d || !display_access_pinned(&b->display)) return false;
     if (d->fenced) {
         const struct scanout_interval *i = &d->interval;
-        return fenced_observer == d && !i->serial && !i->driver && !i->lender && !i->firmware &&
+        return scanout_boot_gate_held(d, d->boot_gate) && !i->serial && !i->driver && !i->lender && !i->firmware &&
             i->mmio == b->mmio && i->aperture == b->aperture && i->aperture_bytes == b->aperture_bytes &&
             i->fence_end == b->fence_end && i->address_pages == b->aperture_bytes / 4096 &&
             i->pages.first == BDW_EDP_FENCED_SLOT && i->pages.pages == BDW_EDP_BACKING_PAGES &&
@@ -204,8 +202,9 @@ static bool finish(struct bdw_boot_drain *d, unsigned state)
     if (state != BDW_DRAIN_RETAINED) {
         if (((d->loan_serial || d->fenced) && !interval_held(d)) || !display_access_unpin(&d->binding.display))
             state = BDW_DRAIN_RETAINED;
-        else if (d->fenced)
-            fenced_observer = NULL;
+        else if (d->fenced) {
+            if (!scanout_boot_gate_leave(d, d->boot_gate)) state = BDW_DRAIN_RETAINED;
+        }
         else if (d->loan_serial)
             scanout_interval_release(&d->interval);
     }
@@ -316,7 +315,7 @@ static bool run(struct bdw_boot_drain *d, const struct bdw_boot_page_binding *b,
     const bool fenced = peer != NULL;
     const uint64_t early_peer_generation = fenced ? peer->generation : 0;
     bool upper = b && b->index >= b->aperture_bytes / 4096;
-    if (!d || d->object || !b || (fenced && fenced_observer) || !b->driver || !b->epoch || !b->root || (b->root & 4095u) ||
+    if (!d || d->object || !b || !b->driver || !b->epoch || !b->root || (b->root & 4095u) ||
         !(b->plane & (1u << 31)) || (b->plane & (1u << 9)) || (b->surface & 4095u) || b->surface >= b->fence_end ||
         (needs_empty ? b->original != 0 : !(b->original & 1u) || b->original == UINT64_MAX) ||
         !io || !io->ctx || !io->parent || !io->now ||
@@ -328,11 +327,16 @@ static bool run(struct bdw_boot_drain *d, const struct bdw_boot_page_binding *b,
         (fenced && (!io->peer_root || peer->unit != INTEL_DMA_AIR_PEER_UNIT ||
                     !intel_dma_ordinary_low_page(peer->root) || !early_peer_generation)) ||
         !scanout_interval_boot_framebuffer_matches(b->mmio, b->aperture, b->aperture_bytes, b->fence_end)) return false;
+    if (fenced) {
+        d->boot_gate = scanout_boot_gate_enter(d, b->mmio, b->aperture, b->aperture_bytes, b->fence_end);
+        if (!d->boot_gate) return false;
+    }
     d->object = d;
     d->binding = *b;
     d->io = *io;
     d->state = BDW_DRAIN_ADMITTING;
     if (!display_access_pin(&b->display)) {
+        if (fenced) scanout_boot_gate_leave(d, d->boot_gate);
         d->state = BDW_DRAIN_REFUSED;
         return false;
     }
@@ -342,7 +346,6 @@ static bool run(struct bdw_boot_drain *d, const struct bdw_boot_page_binding *b,
         d->interval = (struct scanout_interval){.mmio=b->mmio,.aperture=b->aperture,
             .aperture_bytes=b->aperture_bytes,.fence_end=b->fence_end,.pages=target,
             .address_pages=b->aperture_bytes / 4096};
-        fenced_observer = d;
         d->fenced = true;
         d->peer_root = peer->root;
     } else {

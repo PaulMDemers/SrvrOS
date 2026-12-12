@@ -39,6 +39,13 @@ bool scanout_interval_protect_boot_framebuffer(uint64_t mmio, uint64_t aperture,
                                               uint64_t aperture_bytes, uint64_t fence_end);
 bool scanout_interval_boot_framebuffer_matches(uint64_t mmio, uint64_t aperture,
                                               uint64_t aperture_bytes, uint64_t fence_end);
+/* CPU0 only. Serialize cooperating boot-fence operations, including
+ * read-only drains. No allocator, mapping or device ownership is granted.
+ * A retained operation must keep its owner alive and leave the gate held. */
+uint64_t scanout_boot_gate_enter(const void *owner, uint64_t mmio, uint64_t aperture,
+                                 uint64_t bytes, uint64_t fence_end);
+bool scanout_boot_gate_held(const void *owner, uint64_t serial);
+bool scanout_boot_gate_leave(const void *owner, uint64_t serial);
 bool scanout_interval_claim(struct scanout_interval *, uint64_t mmio, uint64_t aperture,
                             uint64_t aperture_bytes, uint64_t fence_end, struct scanout_space_range);
 /* Reserve a GPU-only command range using the verified GGTT table size. */

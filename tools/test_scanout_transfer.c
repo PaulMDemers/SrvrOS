@@ -1068,6 +1068,9 @@ static uint64_t fenced_generation(void *ctx, const struct display_access_token *
 {
     assert(ctx && display->owner == exclusion.owner && display->epoch == exclusion.epoch);
     assert(display_access_pinned(display) && !display_access_release(display, true));
+    assert(scanout_boot_gate_held(&fenced, fenced.boot_gate));
+    assert(!scanout_boot_gate_enter(ctx, manifest.mmio, manifest.aperture,
+                                    manifest.aperture_bytes, manifest.fence_end));
     if (existing_is("no-grant")) return 0;
     if (existing_is("owner-after-map") && existing_cpu) return 8;
     if (existing_is("owner-after-visible") && model.fail) return 8;
@@ -1148,6 +1151,17 @@ static bool run_fenced(const struct bdw_flip_trial_io *flip)
     uint32_t expected = existing_crc(true);
     assert(!intel_bdw_fenced_flip_run(&fenced, &exclusion, &io, &ops, expected,
                                       existing_backup, BDW_FENCED_IMAGE_BYTES - 4096));
+    assert(!scanout_boot_gate_enter(&ops, manifest.mmio, manifest.aperture,
+                                    manifest.aperture_bytes, manifest.fence_end + 4096));
+    uint64_t old = scanout_boot_gate_enter(&ops, manifest.mmio, manifest.aperture,
+                                           manifest.aperture_bytes, manifest.fence_end);
+    assert(old && !scanout_boot_gate_leave(&fenced, old) && scanout_boot_gate_leave(&ops, old));
+    uint64_t gate = scanout_boot_gate_enter(&ops, manifest.mmio, manifest.aperture,
+                                            manifest.aperture_bytes, manifest.fence_end);
+    assert(gate > old && !scanout_boot_gate_leave(&ops, old));
+    assert(!intel_bdw_fenced_flip_run(&fenced, &exclusion, &io, &ops, expected,
+                                       existing_backup, BDW_FENCED_IMAGE_BYTES));
+    assert(!fenced.stage && !existing_maps && scanout_boot_gate_leave(&ops, gate));
     bool ok = intel_bdw_fenced_flip_run(&fenced, &exclusion, &io, &ops, expected,
                                         existing_backup, BDW_FENCED_IMAGE_BYTES);
     assert(!intel_bdw_fenced_flip_run(&fenced, &exclusion, &io, &ops, expected,
@@ -1174,6 +1188,7 @@ static void fenced_flip(const char *mode)
     bool refused = existing_is("no-grant") || existing_is("prior-reader-pending");
     bool clean = ok || existing_is("stale-image") || existing_is("wrong-mapping");
     assert(fenced.retained == !(refused || clean));
+    assert(scanout_boot_gate_held(&fenced, fenced.boot_gate) == fenced.retained);
     if (refused || existing_is("front-tail")) assert(!existing_maps && !fenced.painted);
     if (existing_is("no-grant")) assert(!existing_pte_reads && !existing_drains);
     if (clean) {

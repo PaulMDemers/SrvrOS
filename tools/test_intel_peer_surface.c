@@ -45,6 +45,8 @@ static bool edp_reader_registers(struct edp_adapter *a, struct bdw_edp_readers *
     *out = packet;
     return a != NULL;
 }
+static unsigned reopen_checks, lose_owner;
+static bool peer_reopened_owner(struct edp_adapter *a) { return a && ++reopen_checks != lose_owner; }
 #include "../kernel/src/drivers/intel_peer_surface.inc"
 
 int main(void)
@@ -79,7 +81,19 @@ int main(void)
     fail_pin = peer_graphics.routes = 0;
     for (unsigned i = 0; i < 6; ++i) assert(peer_surface_readers(&a, 2));
     assert(!peer_surface_readers(&a, 2));
+    assert(peer_surface_reopened(&a));
+    lose_owner = reopen_checks + 2;
+    assert(!peer_surface_reopened(&a));
+    drift = true;
+    assert(!peer_surface_reopened(&a));
+    drift = false;
+    peer_graphics.live.cpu_guard.epoch = 5;
+    packet.pipe[2][2] = 1;
+    assert(!peer_surface_reopened(&a));
+    packet.pipe[2][2] = 0;
+    assert(peer_surface_reopened(&a));
     peer_graphics.routes = 1;
+    assert(!peer_surface_reopened(&a));
     fuse ^= 1;
     assert(!peer_surface_readers(&a, 2) && peer_graphics.blockers == 32);
     fuse ^= 1;
