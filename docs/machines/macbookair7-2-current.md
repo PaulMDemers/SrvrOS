@@ -8,7 +8,24 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
-## December 12 first failure capture pending native test
+## December 12 fault 16 isolated to GT core status on the Air
+
+Release `05849c8701a36675` at `53483f218`. Both independent three-log
+sessions passed hash and checkpoint validation and stopped at stage 9.
+Both captured a valid step 3 read of `0x138060` against `0x40800000`.
+
+| Session | Phase | Sample | Observed | XOR with expected |
+| --- | --- | ---: | --- | --- |
+| `session-00066274f43ea49e-00` | Draw | 86 | `0xc0800000` | `0x80000000` |
+| `session-0006627522ea250e-00` | Admission | 3 | `0x80800000` | `0xc0000000` |
+
+Forcewake request and ACK matched before each failure. The comparison
+stopped before the subsequent residency and final SMI checks. Both
+memory drains completed. Neither run copied frame pages or wrote GGTT
+entries. The PCI command, CPU mapping, peer root and display digest
+returned to baseline and both owners released. Keep the full comparison
+until the meaning of bits 31 and 30 is established for this hardware.
+The earlier uninstrumented refusal cannot be attributed conclusively.
 
 Air7,2 PR 301 at `a82220c75`, integration `2ebfba776`. PRs 567 and 590
 remain separate. Instrument the existing DMA monitor and its receipt
