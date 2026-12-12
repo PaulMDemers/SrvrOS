@@ -8,7 +8,24 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
-## December 12 forcewake request monitoring pending native test
+## December 12 forcewake request monitoring passed on the Air
+
+Release `e188dc55e6177d56` at `adb511ed1`, session
+`session-00066276d745eb2d-00`. Stage 13 replay passed. All four phases
+completed with 694 monitor samples and 17 remapper checks. All request
+words were `0x10000` with zero ACK, so the previous zero-mask entry
+case remains host-tested only. GT status showed Wakeup Request alone
+686 times, Core Active alone once and both seven times.
+
+The CPU copied, flushed and verified 1,484 pages in 46,879 µs. All
+1,484 simulated mappings were reversed and 1,484 destination pairs
+rechecked. Both full GGTT scans matched and the closing frame digest
+was `f71421456a483ba5`. The owner returned 7,722 µs before its deadline.
+The PCI hold took 88,249 µs of 100,000 µs. PCI command, CPU mapping,
+peer root and display digest returned to baseline. No GGTT stores or
+plane changes occurred. Peer writes to GPU destinations, firmware and
+internal requester exclusion, engine retirement and L3 completion
+remain unverified.
 
 Air7,2 PR 301 at `85b20f1d0`, main `2ebfba776`. PRs 567 and 590
 remain separate. The opt-in `peer-mask` profile checks both entry
