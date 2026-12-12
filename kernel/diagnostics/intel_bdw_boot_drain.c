@@ -69,13 +69,17 @@ static bool sample_guard(struct bdw_boot_drain *d)
     return tick(d) && authorized(d) && tick(d) && authorized(d);
 }
 
-static bool sample(void *ctx, uint32_t reg, uint32_t *word)
+static bool guarded_read(struct bdw_boot_drain *d, uint32_t reg, uint32_t *word)
 {
-    struct bdw_boot_drain *d = ctx;
     /* This lifetime issues no reset. A foreign reset may produce the same
      * engine acknowledgements or leave the WiDi reply temporarily closed. */
-    return sample_guard(d) && d->io.read(d->io.ctx, reg, word) && *word != UINT32_MAX &&
+    return d->io.read(d->io.ctx, reg, word) && *word != UINT32_MAX &&
            (reg != 0x40d0 || !(*word & 0xff00u)) && sample_guard(d);
+}
+
+static bool sample(void *ctx, uint32_t reg, uint32_t *word)
+{
+    return sample_guard(ctx) && guarded_read(ctx, reg, word);
 }
 
 static bool originals_live(struct bdw_boot_drain *d, uint64_t expected)
@@ -172,7 +176,7 @@ static bool wait_for_drain(struct bdw_boot_drain *d, bool peer_pending)
             continue;
         }
         if (drained)
-            return intel_bdw_traffic_still_blocked(d, sample) && check_l3_policy(d, &traffic) &&
+            return !peer_pending && intel_bdw_traffic_still_blocked(d, sample) && check_l3_policy(d, &traffic) &&
                    originals_live(d,d->binding.original) &&
                    intel_bdw_traffic_still_blocked(d, sample) &&
                    d->last > d->requested_at;
@@ -209,12 +213,20 @@ static bool finish(struct bdw_boot_drain *d, unsigned state)
     return state == BDW_DRAIN_RETURNED;
 }
 
+/* Only for consecutive reads within one still-blocked packet. The
+ * opening guard or previous read already completed a double check.
+ * Refresh the clock and ownership once more before each access. */
+static bool packet_read(void *ctx, uint32_t reg, uint32_t *word)
+{
+    return tick(ctx) && authorized(ctx) && guarded_read(ctx, reg, word);
+}
+
 static bool held_for_page(struct bdw_boot_bind *b)
 {
     struct bdw_boot_drain *d = &b->hold;
     return d->state == BDW_DRAIN_WAITING && d->engine_acks == 31u && d->l3_ack &&
            d->l3_policy_checks == 2 && !d->l3_selector_retained &&
-           intel_bdw_traffic_still_blocked(d,sample);
+           sample_guard(d) && intel_bdw_traffic_still_blocked(d,packet_read);
 }
 
 static bool page_proof(void *context, const struct bdw_boot_page_source *source, struct bdw_boot_page_proof *proof)
@@ -298,11 +310,12 @@ static bool run(struct bdw_boot_drain *d, const struct bdw_boot_page_binding *b,
                 uint64_t original_backing, const struct bdw_boot_peer_handoff *peer)
 {
     bool needs_empty = driver_range && !framebuffer_bytes;
-    bool needs_peer_completion = !bind && (framebuffer_bytes || original_backing);
+    /* The page provider's admission and per-access checks cannot order an
+     * earlier peer write ahead of this ticket's L3 flush. */
+    bool needs_peer_completion = bind || framebuffer_bytes || original_backing;
     const bool fenced = peer != NULL;
     const uint64_t early_peer_generation = fenced ? peer->generation : 0;
     bool upper = b && b->index >= b->aperture_bytes / 4096;
-    bool track_holds = needs_peer_completion || upper;
     if (!d || d->object || !b || (fenced && fenced_observer) || !b->driver || !b->epoch || !b->root || (b->root & 4095u) ||
         !(b->plane & (1u << 31)) || (b->plane & (1u << 9)) || (b->surface & 4095u) || b->surface >= b->fence_end ||
         (needs_empty ? b->original != 0 : !(b->original & 1u) || b->original == UINT64_MAX) ||
@@ -310,8 +323,8 @@ static bool run(struct bdw_boot_drain *d, const struct bdw_boot_page_binding *b,
         !io->pause || !io->read || !io->read_pte || !io->select_l3 || !io->request || !io->held || !io->release ||
         (framebuffer_bytes && !io->alias_owned) ||
         (upper && (!driver_range || !framebuffer_bytes || driver_range->address_pages != BDW_BOOT_GGTT_ENTRIES)) ||
-        (needs_peer_completion && !io->peer_writes_retired) ||
-        (track_holds && (!io->firmware_generation || !io->proxy_generation || !io->peer_generation)) ||
+        (needs_peer_completion && (!io->peer_writes_retired || !io->firmware_generation ||
+                                   !io->proxy_generation || !io->peer_generation)) ||
         (fenced && (!io->peer_root || peer->unit != INTEL_DMA_AIR_PEER_UNIT ||
                     !intel_dma_ordinary_low_page(peer->root) || !early_peer_generation)) ||
         !scanout_interval_boot_framebuffer_matches(b->mmio, b->aperture, b->aperture_bytes, b->fence_end)) return false;
@@ -351,7 +364,7 @@ static bool run(struct bdw_boot_drain *d, const struct bdw_boot_page_binding *b,
         d->lender_pages = d->interval.lender->pages;
         d->lender_serial = d->interval.lender->serial;
     }
-    if (track_holds) {
+    if (needs_peer_completion) {
         if (!tick(d)) return finish(d, BDW_DRAIN_REFUSED);
         d->firmware_generation = d->io.firmware_generation(d->io.ctx,&d->binding,&d->interval);
         d->proxy_generation = d->io.proxy_generation(d->io.ctx,&d->binding,&d->interval);
@@ -375,7 +388,7 @@ static bool run(struct bdw_boot_drain *d, const struct bdw_boot_page_binding *b,
     if (!surface_live(d) || !check_l3_policy(d, &traffic) ||
         !originals_live(d, expected) || !intel_bdw_traffic_open(&traffic))
         return finish(d, d->l3_selector_retained ? BDW_DRAIN_RETAINED : BDW_DRAIN_REFUSED);
-    if (!(fenced ? sample_guard(d) : tick(d))) return finish(d, BDW_DRAIN_REFUSED);
+    if (!(needs_peer_completion ? sample_guard(d) : tick(d))) return finish(d, BDW_DRAIN_REFUSED);
     d->requested_at = d->last;
     enum intel_gt_write result = d->io.request(d->io.ctx, &d->ticket);
     if (result == GT_WRITE_NONE && !d->ticket && originals_live(d,expected) &&
@@ -387,15 +400,16 @@ static bool run(struct bdw_boot_drain *d, const struct bdw_boot_page_binding *b,
     if (bind) {
         if (!bind_pages(bind)) return finish(d, BDW_DRAIN_RETAINED);
         if (bind->seed.state == BDW_PAGE_SEEDED) expected = bind->seed.entry.replacement;
-        if (!originals_live(d,expected) || !held_for_page(bind)) return finish(d, BDW_DRAIN_RETAINED);
     }
     if (needs_peer_completion) {
-        /* Verify both vectors and the same live holds after L3 completes.
+        /* Verify the final mapping (including a newly seeded scratch PTE)
+         * or both surface vectors under the same hold after L3 completes.
          * Recheck the ticket and clock after the final provider callbacks
          * before crediting completion or releasing the hardware hold. */
         if (!originals_live(d, expected) || !surface_live(d) ||
-            !intel_bdw_traffic_still_blocked(d, sample) || !sample_guard(d) ||
-            d->io.held(d->io.ctx) != d->ticket || !tick(d))
+            !(bind ? held_for_page(bind) : intel_bdw_traffic_still_blocked(d, sample)) ||
+            !sample_guard(d) ||
+            !tick(d) || !authorized(d))
             return finish(d, BDW_DRAIN_RETAINED);
         d->peer_completion_seen = true;
     } else if (!tick(d)) return finish(d, BDW_DRAIN_RETAINED);

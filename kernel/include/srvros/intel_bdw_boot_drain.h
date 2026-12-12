@@ -40,13 +40,13 @@ struct bdw_boot_drain_io {
      * Maintain exclusion of table and fence writers since the full alias walk. */
     bool (*surface_owned)(void *, const struct bdw_boot_page_binding *,
                            const struct scanout_interval *, uint64_t original_backing);
-    /* Inherited alias and full-surface no-write trials: verify earlier posted peer
-     * writes have completed at their destinations and future peer traffic
+    /* All binds and inherited or full-surface observations require proof
+     * that earlier posted peer writes reached their destinations and future traffic
      * remains excluded under this exact loan and live traffic ticket. The
      * drain must observe a fresh L3 writeback after this receipt. */
     bool (*peer_writes_retired)(void *, const struct bdw_boot_page_binding *,
                                  const struct scanout_interval *, uint64_t ticket);
-    /* Inherited and full-surface no-write trials require live firmware,
+    /* The same operations require live firmware,
      * display-proxy and peer exclusion for this exact binding and loan. Return zero if a hold is
      * absent or unverified. Each owner issues a new, never-reused
      * generation on acquisition and holds it across GPU reopening. */

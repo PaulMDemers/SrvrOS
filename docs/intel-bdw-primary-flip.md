@@ -338,23 +338,24 @@ checks. A failure after the GPU hold was acquired retains the original
 pin and the uncertain device state. A memory-drain receipt cannot satisfy
 the peer check. [Intel VT-d specification, §6.5.4](https://cdrdv2-public.intel.com/774206/vt-directed-io-spec%20.pdf#page=124)
 
-The inherited-alias and full-surface no-write tests require a peer
-completion callback. Each passes the exact boot binding, pinned interval
-and active traffic ticket after the five engines and fresh L3
-acknowledgement have qualified. Before giving up the ticket, the test
-rechecks the original PTE, live plane, GPU block, owner and deadline. The
-full-surface test also rechecks both complete translation vectors after
-the callback, including the alternate surface's fetch tail. An absent
-provider refuses before acquisition. A pending peer write or lost hold
-after acquisition keeps the ticket, interval and display pin for recovery.
-These tests expose zero GGTT writer or invalidation callbacks.
-The caller must keep independently identified firmware and display-proxy
-holds for the exact boot binding and borrowed interval. The drain captures
-both generations before checking the pipelines and verifies the same pair
-through peer completion and GPU reopening. A new generation cannot carry
-the earlier acknowledgement or completion forward. A missing provider
-refuses before the drain accesses graphics registers. Loss after request
-acquisition retains the loan and the original display pin.
+Every boot bind and both inherited-alias and full-surface observations
+require a separate peer completion callback under the live traffic ticket.
+After all five engines acknowledge closure and L3 reads low, the drain
+passes the exact binding, pinned interval and ticket to the provider.
+Completion discards that first low sample. The drain must observe a new
+low-to-high L3 acknowledgement while the upstream paths remain closed.
+Only then may a bind seed or exchange a PTE. The no-write observations
+expose no GGTT writer or invalidation callbacks.
+
+The drain captures firmware, display-proxy and peer exclusion generations
+before checking the pipelines. A missing provider refuses admission.
+The same generations must remain live through rollback and GPU reopening.
+Before releasing the ticket, the drain verifies the expected final PTE
+(including a permanent scratch seed), live plane and GPU block. The
+full-surface observation rechecks both translation vectors, including
+the alternate surface's fetch tail. The drain revalidates ownership after
+the final clock read. Pending writes or lost exclusion while blocked
+retain the ticket, interval and display pin for recovery.
 
 Run `make smoke-scanout-owned-page` to exercise the mapping core inside
 SrvrOS under QEMU. The fixture uses slot 12291 and models the device owner,

@@ -8,6 +8,21 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
+## December 12 boot bind ordering passed on host and Q35
+
+Air7,2 PR 301 base `4bbc97d49`, main `2ebfba776`. PRs 567 and 590 remain separate.
+Every Broadwell boot bind now checks peer destination completion under
+the live engine ticket before accepting a fresh L3 writeback. Firmware,
+proxy and peer generations must remain unchanged through rollback and
+reopening. A regression test reproduced release after peer replacement
+during the last clock read. The drain now rechecks ownership before release.
+
+All 560 host scanout cases and 339 Q35 owned-page cases passed. Local
+logs are in `evidence/bind` in the workspace. No installation or reboot
+was scheduled. The last native return remains the PCIe inventory below.
+Hardware publication stays disabled pending native proof of peer write
+completion and continuous engine exclusion.
+
 ## December 12 PCIe ordering inventory passed on the Air
 
 Release `79eb23976533d1ba` from `f9bd5fab5`, session

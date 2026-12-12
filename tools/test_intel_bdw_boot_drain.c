@@ -23,8 +23,8 @@ struct fixture {
     uint64_t pte, translation;
     unsigned index, requests, releases, waits, return_waits;
     unsigned stores, invalidation_writes, invalidates;
-    unsigned final_guard_reads, final_guard_owners;
-    unsigned peer_checks, gpu_reads;
+    unsigned final_guard_reads, final_guard_owners, final_guard_clocks;
+    unsigned peer_checks, gpu_reads, store_clocks;
     uint32_t selector;
     unsigned banks[2], surface_passes[3];
     struct scanout_interval range;
@@ -42,6 +42,10 @@ static bool is(const struct fixture *f, const char *mode)
 static uint64_t clock_now(void *opaque)
 {
     struct fixture *f = opaque;
+    if (f->final_guard_reads == 2 && is(f,"surface-final-peer-at-clock"))
+        ++f->final_guard_clocks;
+    if (bind.page.store_pending && is(f,"inherited-owner-at-clock") && ++f->store_clocks == 3)
+        f->parent_lost = true;
     if (f->active && is(f, "driver-frozen")) return f->drain->requested_at;
     if (f->active && is(f,"driver-range-drift")) f->range.pages.first = DRIVER_SLOT + 1;
     if (f->active && is(f, "expired")) f->now += BDW_TRAFFIC_BLOCK_US;
@@ -128,6 +132,7 @@ static void pause_poll(void *opaque)
 static bool read_register(void *opaque, uint32_t reg, uint32_t *word)
 {
     struct fixture *f = opaque;
+    assert(!is(f,"inherited-owner-at-clock") || !f->parent_lost);
     bool closed = f->active || (f->releases && (is(f, "stuck-return") ||
                                                ((is(f, "delayed-return") || is(f, "separate-windows")) && !f->return_waits)));
     if (f->fenced && reg >= 0x100000 && reg < 0x100100) {
@@ -170,7 +175,7 @@ static bool read_register(void *opaque, uint32_t reg, uint32_t *word)
     case 0x8038:
         *word = closed && f->active && (is(f,"stale-l3") ||
                 ((is(f,"surface-peer-l3-after-retirement") || is(f,"surface-peer-media-restart") ||
-                  is(f,"surface-peer-gam-restart")) && f->waits == 3) ||
+                  is(f,"surface-peer-gam-restart") || is(f,"upper-fresh-l3")) && f->waits == 3) ||
                 (is(f,"inherited-drain-l3-after-prefetch") && f->waits == 3) ||
                 (is(f,"inherited-l3-after-engine") && f->waits == 3) ||
                 (f->waits == 1 && !is(f,"no-l3") && !is(f,"driver-bind-no-l3") && !is(f,"widi-open") &&
@@ -193,6 +198,8 @@ static bool read_register(void *opaque, uint32_t reg, uint32_t *word)
             f->final_guard_owners = 2;
         if (f->expire_before_release && f->active && f->drain->l3_policy_checks == 2 && ++f->final_guard_reads == 2)
             f->final_guard_owners = 2;
+        if (f->surface_passes[1] && f->active && is(f,"surface-final-peer-at-clock"))
+            ++f->final_guard_reads;
         /* Two guard checks after the last register and two at the final
          * proof boundary. Fail while the fourth one is still returning. */
         if (f->surface_passes[1] && f->active &&
@@ -206,7 +213,7 @@ static bool read_register(void *opaque, uint32_t reg, uint32_t *word)
         break;
     case 0x8040:
         *word = !(closed && f->waits == 1 && (is(f,"inherited-drain-l3-before-gam-idle") ||
-            (f->peer_checks && is(f,"surface-peer-gam-restart"))));
+            (f->peer_checks && (is(f,"surface-peer-gam-restart") || is(f,"upper-gam-restart")))));
         break;
     case 0x12870: case 0x12878: case 0x1c870: case 0x1c878:
         *word = closed && !f->waits && reg == 0x1c878 &&
@@ -305,6 +312,7 @@ static enum intel_gt_write release(void *opaque, uint64_t ticket)
 {
     struct fixture *f = opaque;
     assert(ticket == TICKET && ticket == f->active && !f->releases++);
+    if (f->binding) assert(f->peer_checks == 1 && f->drain->peer_completion_seen);
     if (f->surface) assert(f->surface_passes[0] == 1 && f->surface_passes[1] == 1);
     if (f->no_store) assert(f->stores == 0 && f->invalidates == 0);
     else if (f->occupied) assert(f->stores == 2 && f->invalidates == 2 && f->translation == f->drain->binding.original);
@@ -317,6 +325,7 @@ static bool proof(void *opaque, const struct bdw_boot_page_source *source, struc
 {
     struct fixture *f = opaque;
     assert(f->active == TICKET && f->drain->engine_acks == 31u && f->drain->l3_ack);
+    assert(f->peer_checks == 1);
     bool alias_seed = f->permanent && source == &bind.scratch_source;
     bool inherited_alias = f->inherited && !f->permanent;
     *out = (struct bdw_boot_page_proof){.source=source,.driver=f,
@@ -357,8 +366,8 @@ static bool peer_writes_retired(void *opaque, const struct bdw_boot_page_source 
     return !is(f,"inherited-peer-proof-lost");
 }
 
-static bool no_write_peer_completion(void *opaque, const struct bdw_boot_page_binding *b,
-                                     const struct scanout_interval *loan, uint64_t ticket)
+static bool ticket_peer_completion(void *opaque, const struct bdw_boot_page_binding *b,
+                                   const struct scanout_interval *loan, uint64_t ticket)
 {
     struct fixture *f = opaque;
     assert(b == &f->drain->binding && b->driver == f && b->index == f->index && display_access_pinned(&b->display));
@@ -366,6 +375,13 @@ static bool no_write_peer_completion(void *opaque, const struct bdw_boot_page_bi
            loan->lender == (f->fenced ? NULL : &f->range));
     assert(ticket == TICKET && ticket == f->active && !f->releases && !f->peer_checks++);
     assert(f->drain->engine_acks == 31 && !f->drain->l3_ack && f->drain->l3_policy_checks == 1);
+    if (f->binding) {
+        assert(!f->stores && !f->invalidates && !bind.page.object && !bind.seed.object);
+        if (is(f,"upper-early-l3") || is(f,"upper-fresh-l3")) f->waits = 1;
+        return !is(f,"upper-late-pending") && !is(f,"inherited-late-pending") &&
+               !is(f,"occupied-late-pending") && !is(f,"relinquished-late-pending") &&
+               !is(f,"driver-bind-late-pending");
+    }
     if (f->surface) {
         assert(loan->pages.first == f->index && loan->pages.pages ==
                (f->fenced ? BDW_EDP_BACKING_PAGES : BDW_EXISTING_PAGES));
@@ -398,7 +414,7 @@ static uint64_t firmware_generation(void *opaque, const struct bdw_boot_page_bin
     if (is(f,"surface-hold-no-firmware") ||
         (is(f,"surface-hold-firmware-lost-during-l3") && f->active && f->waits))
         return 0;
-    return is(f,"surface-hold-firmware-replaced") && f->peer_checks ? 11 : 10;
+    return (is(f,"surface-hold-firmware-replaced") || is(f,"upper-owner-changed")) && f->peer_checks ? 11 : 10;
 }
 
 static uint64_t proxy_generation(void *opaque, const struct bdw_boot_page_binding *binding,
@@ -417,6 +433,8 @@ static uint64_t peer_generation(void *opaque, const struct bdw_boot_page_binding
     check_outer_hold_binding(f,binding,loan);
     if (is(f,"surface-hold-no-peer") ||
         (is(f,"surface-hold-peer-lost-during-l3") && f->active && f->waits)) return 0;
+    /* Two checks after the last read, two at the proof boundary, then the release clock. */
+    if (f->final_guard_clocks >= 5) return 31;
     if ((is(f,"surface-hold-peer-replaced") && f->surface_passes[1]) ||
         (is(f,"surface-hold-peer-replaced-on-return") && f->releases) ||
         (is(f,"upper-peer-replaced") && f->gpu_reads == 2) ||
@@ -506,10 +524,11 @@ static int upper_case(const char *mode, struct fixture *f)
     const struct bdw_boot_page_io page = {f,proof,clock_now,page_pte,exchange,invalidate,post_invalidate,
         missing_read ? aperture_read : NULL,peer_writes_retired,missing_read ? NULL : gpu_read};
     const struct bdw_boot_drain_io io = {f,parent,clock_now,pause_poll,read_register,read_pte,select_l3,
-        request,held,release,alias_owned,NULL,NULL,firmware_generation,proxy_generation,
+        request,held,release,alias_owned,NULL,
+        is(f,"upper-missing-completion") ? NULL : ticket_peer_completion,firmware_generation,proxy_generation,
         missing_hold ? NULL : peer_generation,NULL};
-    bool pass = is(f,"upper-roundtrip"), return_lost = is(f,"upper-peer-replaced-on-return");
-    bool peer_pending = is(f,"upper-peer-pending"), declined = missing_read || missing_hold;
+    bool pass = is(f,"upper-roundtrip") || is(f,"upper-fresh-l3"), return_lost = is(f,"upper-peer-replaced-on-return");
+    bool peer_pending = is(f,"upper-peer-pending"), declined = missing_read || missing_hold || is(f,"upper-missing-completion");
     bool retain = !pass && !declined && !peer_pending;
     bool forward_fault = is(f,"upper-peer-replaced") || is(f,"upper-stale-forward");
     bool restored_pte = pass || return_lost || is(f,"upper-stale-rollback");
@@ -518,6 +537,13 @@ static int upper_case(const char *mode, struct fixture *f)
     assert(bind.hold.state == (pass ? BDW_DRAIN_RETURNED : retain ? BDW_DRAIN_RETAINED :
                                declined ? BDW_DRAIN_NEW : BDW_DRAIN_REFUSED));
     assert(f->requests == (unsigned)(pass || retain) && f->releases == (unsigned)(pass || return_lost));
+    assert(f->peer_checks == f->requests);
+    if (is(f,"upper-fresh-l3")) assert(f->waits == 3);
+    if (is(f,"upper-early-l3") || is(f,"upper-gam-restart") || is(f,"upper-late-pending") ||
+        is(f,"upper-owner-changed")) {
+        assert(!bind.page.object && !bind.hold.l3_ack && !bind.hold.peer_completion_seen);
+        assert(f->active == TICKET && !f->releases);
+    }
     assert(f->stores == (restored_pte ? 2u : (unsigned)forward_fault));
     assert(f->invalidates == f->stores && f->gpu_reads == (f->stores ? f->stores + 1 : 0));
     assert(f->pte == (forward_fault ? PRIVATE | 1 : binding.original));
@@ -553,7 +579,7 @@ static int surface_case(const char *mode, struct fixture *f)
     const struct bdw_boot_peer_handoff peer = {.unit=wrong_unit ? 0xfed90000 : 0xfed91000,
         .root=0x610000,.generation=is(f,"surface-root-old-generation") ? 29 : 30};
     const struct bdw_boot_drain_io io = {f,parent,clock_now,pause_poll,read_register,read_pte,
-        select_l3,request,held,release,NULL,surface_owned,missing_peer ? NULL : no_write_peer_completion,
+        select_l3,request,held,release,NULL,surface_owned,missing_peer ? NULL : ticket_peer_completion,
         firmware_generation,missing_proxy ? NULL : proxy_generation,missing_peer_hold ? NULL : peer_generation,
         missing_root ? NULL : peer_root};
     bool later_l3 = is(f,"surface-peer-l3-after-retirement");
@@ -562,7 +588,7 @@ static int surface_case(const char *mode, struct fixture *f)
     bool return_fault = is(f,"surface-return-tail") || is(f,"surface-reopen-owner-lost") ||
                         is(f,"surface-root-after-return") ||
                         is(f,"surface-hold-proxy-replaced-on-return") || is(f,"surface-hold-peer-replaced-on-return");
-    bool final_fault = is(f,"surface-final-clock-expired") || is(f,"surface-final-ticket-replaced");
+    bool final_fault = is(f,"surface-final-peer-at-clock") || is(f,"surface-final-clock-expired") || is(f,"surface-final-ticket-replaced");
     bool retain = return_fault || peer_fault || final_fault || is(f,"surface-fence-drift") ||
                   is(f,"surface-held-tail") || is(f,"surface-front-tail") ||
                   is(f,"surface-owner-lost") || is(f,"surface-no-l3") || is(f,"surface-held-clock") ||
@@ -583,6 +609,7 @@ static int surface_case(const char *mode, struct fixture *f)
     if (later_l3) assert(f->waits == 3);
     if (pass || peer_fault) assert(f->peer_checks == 1);
     if (final_fault) {
+        if (is(f,"surface-final-peer-at-clock")) assert(f->final_guard_clocks == 5);
         assert(f->final_guard_reads == 2 && !f->final_guard_owners);
         assert(f->peer_checks == 1 && trial.engine_acks == 31 && trial.l3_ack);
         assert(f->active && !f->releases && !trial.peer_completion_seen);
@@ -657,7 +684,7 @@ int test_bdw_boot_drain(const char *mode)
     bool missing_peer = is(&f,"inherited-drain-missing-peer");
     const struct bdw_boot_drain_io io = {&f, parent, clock_now, pause_poll, read_register, read_pte,
                                         select_l3, request, held, release, missing_hold ? NULL : alias_owned, NULL,
-                                        missing_peer ? NULL : no_write_peer_completion, firmware_generation,
+                                        missing_peer ? NULL : ticket_peer_completion, firmware_generation,
                                         proxy_generation, peer_generation, NULL};
     bool ok;
     if (f.no_store && f.inherited) {
@@ -738,7 +765,7 @@ int test_bdw_boot_drain(const char *mode)
         if (f.permanent) {
             bool passed = is(&f,"relinquished-roundtrip"), reopened_lost = is(&f,"relinquished-reopen-loss");
             bool refused = is(&f,"relinquished-air") || is(&f,"relinquished-no-yield");
-            bool lost = is(&f,"relinquished-yield-lost"), missing_l3 = is(&f,"relinquished-no-l3");
+            bool lost = is(&f,"relinquished-yield-lost"), missing_l3 = is(&f,"relinquished-no-l3") || is(&f,"relinquished-late-pending");
             uint64_t new_pte = passed || reopened_lost || lost ? SCRATCH | 1 : binding.original;
             ok = intel_bdw_boot_bind_relinquished(&bind,&binding,&f.range,first_framebuffer,framebuffer_bytes,
                                                    PRIVATE,private_marker,&io,&page);
@@ -784,6 +811,10 @@ int test_bdw_boot_drain(const char *mode)
             bool changed = lost || forward_lost || f.expire_before_invalidate;
             assert(f.stores == (passed || stale || rollback_lost ? 2u : (unsigned)changed));
             assert(f.pte == (changed ? PRIVATE | 1 : binding.original));
+            if (is(&f,"inherited-owner-at-clock")) {
+                assert(f.parent_lost && f.store_clocks == 3 && f.active == TICKET);
+                assert(!f.stores && !f.invalidation_writes && !f.releases);
+            }
             if (f.expire_before_store || f.expire_before_invalidate) {
                 assert(f.final_guard_reads == 2 && !f.final_guard_owners);
                 assert(f.active == TICKET && !f.invalidation_writes && !f.invalidates);
@@ -799,7 +830,7 @@ int test_bdw_boot_drain(const char *mode)
             if (is(&f,"inherited-l3-before-engine"))
                 assert(bind.hold.engine_acks == 31 && !bind.hold.l3_ack && !bind.page.object);
             if (is(&f,"inherited-l3-after-engine"))
-                assert(bind.hold.polls == 4 && bind.hold.l3_ack);
+                assert(bind.hold.polls == 5 && bind.hold.l3_ack);
             if (peer_pending)
                 assert(!bind.hold.engine_acks && !bind.hold.l3_ack && !bind.page.object && !f.invalidates);
             if (is(&f,"inherited-peer-proof-lost"))
@@ -830,7 +861,7 @@ int test_bdw_boot_drain(const char *mode)
         }
         ok = intel_bdw_boot_bind(&bind,&binding,&f.range,PRIVATE,private_marker,&io,&page);
         assert(!intel_bdw_boot_bind(&bind,&binding,&f.range,PRIVATE,private_marker,&io,&page));
-        bool missing_l3 = is(&f,"driver-bind-no-l3");
+        bool missing_l3 = is(&f,"driver-bind-no-l3") || is(&f,"driver-bind-late-pending");
         assert(f.range.sealed == !missing_l3 && f.requests == 1);
         bool passed = is(&f,"driver-bind-roundtrip");
         assert(ok == passed && display_access_release(&token,true) == passed);

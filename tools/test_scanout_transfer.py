@@ -85,13 +85,15 @@ OWNED_PAGE_MODES += tuple(f"boot-drain-{mode}" for mode in (
     "surface-hold-peer-replaced", "surface-hold-peer-replaced-on-return",
     "upper-roundtrip", "upper-missing-gpu-reader", "upper-missing-peer-hold", "upper-peer-pending",
     "upper-no-l3", "upper-stale-forward", "upper-stale-rollback", "upper-peer-replaced",
-    "upper-peer-replaced-on-return",
+    "upper-peer-replaced-on-return", "upper-missing-completion", "upper-owner-changed",
+    "upper-early-l3", "upper-fresh-l3", "upper-gam-restart", "upper-late-pending",
+    "inherited-owner-at-clock", "inherited-late-pending", "occupied-late-pending", "relinquished-late-pending", "driver-bind-late-pending",
 ))
 OWNED_PAGE_MODES += tuple(f"boot-drain-fenced-surface-{mode}" for mode in (
     "roundtrip", "missing-peer", "peer-pending", "peer-l3-too-early", "peer-l3-after-retirement",
     "peer-media-restart", "peer-gam-restart",
     "hold-peer-lost-during-l3", "held-tail", "return-tail", "fence-drift",
-    "final-clock-expired", "final-ticket-replaced",
+    "final-clock-expired", "final-ticket-replaced", "final-peer-at-clock",
     "root-missing", "root-wrong-unit", "root-before-request", "root-old-generation", "peer-root-replaced", "root-after-return",
 ))
 OWNED_PAGE_MODES += tuple(f"boot-range-{mode}" for mode in (
