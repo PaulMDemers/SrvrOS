@@ -80,7 +80,7 @@ struct edp_live_census {
         unsigned blockers;
     } readers[2];
     unsigned reader_samples;
-    bool single_span;
+    bool single_span, guard_alternate;
 };
 
 enum edp_census_stop {
@@ -133,7 +133,7 @@ struct edp_adapter {
     struct edp_cycle_observation *cycle;
     struct edp_flr_preflight *flr;
 #ifdef SRVROS_INTEL_PEER_DMA
-    uint32_t mmio_pages[EDP_MMIO_PAGES + 5]; /* Four alternate GGTT pages and the fence bank. */
+    uint32_t mmio_pages[EDP_MMIO_PAGES + 7]; /* Alternate GGTT, fences and Pipe B/C. */
 #else
     uint32_t mmio_pages[EDP_MMIO_PAGES];
 #endif
@@ -1042,9 +1042,20 @@ static bool edp_live_guard_step(struct edp_adapter *a, struct edp_live_census *l
             uint64_t ports[BDW_SUBMISSION_PORT_COUNT];
             for (unsigned i = 0; i < BDW_SUBMISSION_PORT_COUNT; ++i)
                 ports[i] = result.mmio_base + intel_bdw_submission_ports[i];
-            ok = vmm_reserved_guard_begin_aperture_ports(&live->cpu_guard,a->backing.common.cr3,spans,2,
-                  cache.cpu.physical_bits,ram.ranges,ram.count,aperture,ports,BDW_SUBMISSION_PORT_COUNT,
-                  &inventory,&detail);
+            if (live->guard_alternate) {
+                const struct vmm_physical_span guarded[] = {spans[0], spans[1],
+                    {spans[1].physical + BDW_EDP_FENCED_BASE, BDW_EDP_BACKING_PAGES}};
+                const struct vmm_physical_span alternate = {0xb0000000ull + BDW_EDP_FENCED_BASE,
+                                                             BDW_EDP_BACKING_PAGES};
+                ok = live->first_pte == 0x8c001001ull &&
+                    vmm_reserved_guard_begin_dual_aperture_ports(&live->cpu_guard,a->backing.common.cr3,
+                        guarded,3,cache.cpu.physical_bits,ram.ranges,ram.count,aperture,alternate,
+                        ports,BDW_SUBMISSION_PORT_COUNT,&inventory,&detail);
+            } else {
+                ok = vmm_reserved_guard_begin_aperture_ports(&live->cpu_guard,a->backing.common.cr3,spans,2,
+                      cache.cpu.physical_bits,ram.ranges,ram.count,aperture,ports,BDW_SUBMISSION_PORT_COUNT,
+                      &inventory,&detail);
+            }
         } else {
             ok = vmm_reserved_guard_begin_aperture(&live->cpu_guard,a->backing.common.cr3,spans,2,
                   cache.cpu.physical_bits,ram.ranges,ram.count,aperture,&inventory,&detail);
@@ -1070,10 +1081,21 @@ static bool edp_live_reader_wells(struct edp_adapter *a)
     return true;
 }
 
-static bool edp_live_readers(struct edp_adapter *a, struct edp_live_census *live)
+static bool edp_reader_registers(struct edp_adapter *a, struct bdw_edp_readers *out)
 {
     static const uint32_t pipe_regs[] = {0x180, 0x080, 0x280, 0x1b0, 0x1bc};
     static const uint32_t aux_regs[] = {0x41000, 0x43208, 0x43214, 0x6f400, 0x6f800, 0x6f840, 0x7f008};
+    for (unsigned p = 0; p < 3; ++p)
+        for (unsigned i = 0; i < 5; ++i)
+            if (!edp_read(a,0x70000 + p*4096 + pipe_regs[i],&out->pipe[p][i]) ||
+                out->pipe[p][i] == UINT32_MAX) return false;
+    for (unsigned i = 0; i < 7; ++i)
+        if (!edp_read(a,aux_regs[i],&out->aux[i]) || out->aux[i] == UINT32_MAX) return false;
+    return true;
+}
+
+static bool edp_live_readers(struct edp_adapter *a, struct edp_live_census *live)
+{
     const unsigned n = live->reader_samples;
     if (n >= 2 || live->guard_stage != 1) return false;
     struct edp_dark_census *c = &live->survey;
@@ -1081,12 +1103,7 @@ static bool edp_live_readers(struct edp_adapter *a, struct edp_live_census *live
     if (!edp_live_census_clock(a,c) || !edp_live_census_owner(a,c->command) ||
         !edp_live_reader_wells(a)) return false;
     live->readers[n].begin = c->end;
-    for (unsigned p = 0; p < 3; ++p)
-        for (unsigned i = 0; i < 5; ++i)
-            if (!edp_read(a,0x70000 + p*4096 + pipe_regs[i],&out->pipe[p][i]) ||
-                out->pipe[p][i] == UINT32_MAX) return false;
-    for (unsigned i = 0; i < 7; ++i)
-        if (!edp_read(a,aux_regs[i],&out->aux[i]) || out->aux[i] == UINT32_MAX) return false;
+    if (!edp_reader_registers(a, out)) return false;
     if (!edp_fences_preserved(a) || !edp_live_reader_wells(a) || !edp_live_census_owner(a,c->command) ||
         !edp_live_census_clock(a,c) || c->end <= live->readers[n].begin) return false;
 
@@ -1247,6 +1264,10 @@ static bool edp_requester_ports_held(struct edp_adapter *a, struct edp_live_cens
     uint64_t flags;
     __asm__ volatile("pushfq; popq %0; cli" : "=r"(flags) :: "memory");
     bool held = vmm_reserved_guard_excludes_io_page(&live->cpu_guard,a->backing.common.cr3,live->aperture);
+    if (held && live->guard_alternate) {
+        const struct vmm_physical_span alternate = {0xb0000000ull + BDW_EDP_FENCED_BASE, BDW_EDP_BACKING_PAGES};
+        held = vmm_reserved_guard_aperture_held(&live->cpu_guard,a->backing.common.cr3,alternate);
+    }
     for (unsigned i = 0; held && i < BDW_SUBMISSION_PORT_COUNT; ++i)
         held = vmm_reserved_guard_excludes_io_page(&live->cpu_guard,a->backing.common.cr3,
                                                    result.mmio_base + intel_bdw_submission_ports[i]);

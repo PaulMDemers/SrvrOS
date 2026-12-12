@@ -15,6 +15,8 @@ RC6_PROFILE = 'intel-edp-peer-rc6-v1'
 DISPLAY_BARS_PROFILE = 'intel-edp-peer-display-bars-v1'
 BARS_DRAIN_PROFILE = 'intel-edp-peer-bars-drain-v1'
 IO_DECODE_PROFILE = 'intel-edp-peer-io-decode-v1'
+SURFACE_PROFILE = 'intel-edp-peer-surface-v1'
+SURFACE_ROW = 'intel-peer-surface:'
 FENCED_PROFILE = 'intel-edp-peer-fenced-drain-v1'
 FENCED_ROW = 'intel-peer-fenced:'
 FRAME_PROFILE = 'intel-edp-peer-frame-v1'
@@ -102,8 +104,8 @@ def fenced_identity(arena, private):
 
 
 def recipe(command, *, preflight=False, identity_live=False, scanout=False, graphics=False, rc6=False,
-           display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False):
-    mode = ('peer-fenced-drain' if fenced_drain else 'peer-frame' if private_frame else 'peer-upper-drain' if upper_drain else 'peer-fresh-range' if fresh_range else
+           display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False):
+    mode = ('peer-surface' if surface else 'peer-fenced-drain' if fenced_drain else 'peer-frame' if private_frame else 'peer-upper-drain' if upper_drain else 'peer-fresh-range' if fresh_range else
             'peer-io-decode' if close_io else
             'peer-bars-drain' if display_bars and graphics else
             'peer-display-bars' if display_bars else 'peer-rc6' if rc6 else
@@ -120,7 +122,8 @@ def recipe(command, *, preflight=False, identity_live=False, scanout=False, grap
 
 
 def result(text, *, native=True, preflight=False, identity_live=False, scanout=False, graphics=False, rc6=False,
-           display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False):
+           display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False):
+    fenced_drain |= surface
     upper_drain |= fenced_drain
     fresh_range |= upper_drain or private_frame
     rc6 |= upper_drain
@@ -560,6 +563,29 @@ def result(text, *, native=True, preflight=False, identity_live=False, scanout=F
                 or (complete and not report['graphics_drain']['remapper_drained'])):
             raise ValueError('Unverified alternate translations across graphics drain')
         report['fenced'] = proof
+    surface_rows = [line for line in lines if line.startswith(SURFACE_ROW)]
+    if len(surface_rows) != int(surface):
+        raise ValueError('Missing or unexpected alternate CPU guard receipt')
+    if surface:
+        suffix = ' authority=none'
+        if not surface_rows[0].endswith(suffix):
+            raise ValueError('Unexpected surface authority')
+        keys = ('v', 'epoch', 'aperture', 'physical', 'pages', 'pins', 'routes', 'strap', 'blockers', 'fault')
+        obs = fields(surface_rows[0].removesuffix(suffix), SURFACE_ROW, keys, ('aperture', 'physical', 'strap'))
+        epoch, aperture, physical, pages, pins, routes, strap, blockers, fault = (obs[k] for k in keys[1:])
+        expected = (0xb1080000, 0x8d081000, SCANOUT_PAGES) if epoch else (0, 0, 0)
+        if (epoch >= 1 << 64 or bool(epoch) != bool(scope['guard'])
+                or (aperture, physical, pages) != expected or pins > 4 or routes > 6
+                or (pins and (not epoch or not sweep['complete'])) or (started and pins != 4)
+                or (routes and (not started or not report['tiled_range']['unique'] or not drain['pci_writes']))
+                or not 2 * len(points) <= routes <= 2 * len(points) + 2
+                or strap >= 1 << 32 or blockers > 63 or fault >= 1 << 32
+                or (not routes and (strap or blockers))
+                or (routes and not blockers and (strap & 0xc4100000) != 0x100000)
+                or (complete and (routes != 6 or blockers or fault or physical != tiled['physical']))
+                or (not native and any(obs[k] for k in keys[1:]))):
+            raise ValueError('Invalid alternate CPU guard or display reader observation')
+        report['surface'] = obs
     marker = 'laptop-capture: completed=' + ('yes' if complete else 'NO')
     if [line for line in lines if line.startswith('laptop-capture: completed=')] != [marker]:
         raise ValueError('Peer control and capture completion differ')
@@ -568,12 +594,12 @@ def result(text, *, native=True, preflight=False, identity_live=False, scanout=F
 
 
 def checkpoint(pre, terminal, native=False, *, preflight=False, identity_live=False, scanout=False, graphics=False,
-               rc6=False, display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False):
+               rc6=False, display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False):
     checkpoint_prefixes = ('laptop-capture: boot options=', 'intel-display-', 'intel-backing-',
                            'intel-cache-', ROW + ' v=', XHCI_ROW, INVENTORY_ROW, TABLE_ROW, PCI_ROW, IDENTITY_ROW,
                            EFI_PREPARATION_ROW, EFI_TRANSITION_ROW, EFI_GRAPHICS_ROW, EFI_LIFETIME_ROW, EFI_CLONE_ROW,
                            SWITCH_ROW, SCANOUT_ROW, DISPLAY_BARS_ROW, GRAPHICS_DRAIN_ROW, GRAPHICS_SCOPE_ROW,
-                           JOINED_ROW, IO_DECODE_ROW, PCH_SMI_ROW, RC6_ROW, FRESH_RANGE_ROW, TILED_RANGE_ROW, FRAME_ROW, FENCED_ROW)
+                           JOINED_ROW, IO_DECODE_ROW, PCH_SMI_ROW, RC6_ROW, FRESH_RANGE_ROW, TILED_RANGE_ROW, FRAME_ROW, FENCED_ROW, SURFACE_ROW)
     before = [line for line in pre.splitlines() if line.startswith(checkpoint_prefixes)]
     after = [line for line in terminal.splitlines() if line.startswith(checkpoint_prefixes)]
     commands = [line.split('=', 1)[1] for line in before if line.startswith(checkpoint_prefixes[0])]
@@ -581,7 +607,7 @@ def checkpoint(pre, terminal, native=False, *, preflight=False, identity_live=Fa
         raise ValueError('Pre-driver peer DMA checkpoint changed')
     mode = dict(preflight=preflight, identity_live=identity_live, scanout=scanout, graphics=graphics, rc6=rc6,
                 display_bars=display_bars, close_io=close_io, fresh_range=fresh_range, upper_drain=upper_drain, private_frame=private_frame,
-                fenced_drain=fenced_drain)
+                fenced_drain=fenced_drain, surface=surface)
     recipe(commands[0], **mode)
     result(terminal, native=native, **mode)
     return True

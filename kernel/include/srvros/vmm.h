@@ -161,6 +161,12 @@ bool vmm_reserved_guard_begin_aperture_ports(struct vmm_reserved_guard *,uint64_
  const struct vmm_physical_span *,unsigned count,unsigned bits,const struct vmm_alias_ram *,unsigned ram_count,
  struct vmm_physical_span aperture,const uint64_t *ports,unsigned port_count,
  struct vmm_alias_inventory *,struct vmm_unmapped_detail *);
+/* One epoch for two disjoint multi-page apertures, up to four reserved
+ * backing spans and additional excluded ports. No single-page IO loan. */
+bool vmm_reserved_guard_begin_dual_aperture_ports(struct vmm_reserved_guard *g,uint64_t root,
+ const struct vmm_physical_span *spans,unsigned count,unsigned bits,const struct vmm_alias_ram *ram,unsigned ram_count,
+ struct vmm_physical_span aperture,struct vmm_physical_span extra,const uint64_t *ports,unsigned port_count,
+ struct vmm_alias_inventory *out,struct vmm_unmapped_detail *d);
 bool vmm_reserved_guard_begin_submission_window(struct vmm_reserved_guard *,uint64_t root,
  const struct vmm_physical_span *,unsigned count,unsigned bits,const struct vmm_alias_ram *,unsigned ram_count,
  uint64_t aperture,uint64_t backing,uint64_t reg,const uint64_t *ports,unsigned port_count,

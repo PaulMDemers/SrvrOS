@@ -74,6 +74,40 @@ static void refused_map(unsigned route,uint64_t physical,uint64_t flags) {
  for(unsigned i=0;i<9;i++)assert(!memcmp(saved[i],t[i],4096));
  ++checks;
 }
+static void dual_aperture(void) {
+ const struct vmm_physical_span a={0xb3040000,1536}, b={0xb1080000,1484};
+ const uint64_t end=b.physical+4096ull*b.pages;
+ uint64_t ports[]={0xc0002000,0xc0065000};
+ struct vmm_physical_span spans[]={{pa,1024},{pa+1024*4096ull,1024},{pa+2048*4096ull,1024}};
+ setup();
+#define DUAL(x,y) vmm_reserved_guard_begin_dual_aperture_ports(&guard,root,spans,3,52,&ram[1],1,x,y,ports,2,&result,&why)
+ struct vmm_physical_span overlap={end-4096,2};
+ assert(!DUAL(overlap,b) && !DUAL(b,overlap) && !DUAL(b,b));
+ ports[1]=end-4096;
+ assert(!DUAL(a,b));
+ ports[1]=0xc0065000;
+ t[3][7]=(end-4096)|3;
+ assert(!DUAL(a,b) && why.walk.reason==VMM_ALIAS_PRESENT && why.physical==end-4096);
+ setup();
+ assert(DUAL(a,b));
+ assert(vmm_reserved_guard_aperture_held(&guard,root,a) && vmm_reserved_guard_aperture_held(&guard,root,b));
+ assert(!vmm_reserved_guard_aperture_held(&guard,root,overlap));
+ for(unsigned route=0;route<3;route++) {
+  refused_map(route,a.physical,3);
+  refused_map(route,b.physical,3);
+  refused_map(route,end-4096,3);
+  refused_map(route,ports[1],3);
+  refused_map(route,pa+3071*4096ull,3);
+ }
+ assert(vmm_reserved_guard_check(&guard,&result,&why));
+ assert(vmm_reserved_guard_close(&guard,&result,&why));
+ setup();
+ assert(DUAL(a,b));
+ t[3][7]=(end-4096)|3;
+ assert(!vmm_reserved_guard_close(&guard,&result,&why) && why.physical==end-4096);
+ reset_fault();
+#undef DUAL
+}
 static void submission_window(void) {
  const uint64_t aperture=0xb2200000,backing=0x8b811000,reg=0xc0811000;
  uint64_t original[]={0xc0002000,0xc0012000,0xc001c000,0xc001a000,0xc0022000,0xc0014000,0xc006e000,0xc0065000,0xb2201000,0xb2202000,0xb2203000,0xb2204000};
@@ -536,6 +570,7 @@ int main(int argc,char **argv) {
   if(corrupt){assert(why.walk.reason==VMM_ALIAS_PRESENT);reset_fault();}
   else assert(vmm_map_page_in_space(root,va+4096,aperture,3));
  }
+ dual_aperture();
  submission_window();
  command_aperture();
  scanout_aperture();

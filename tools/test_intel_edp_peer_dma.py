@@ -228,14 +228,44 @@ class PeerBootTest(unittest.TestCase):
                'intel-peer-io-decode: v=1 iobar=0x3001 held_checks=57\n')
         return command, pre, samples
 
-    def test_fenced_drain_binds_three_vectors_to_the_restrictive_root(self):
-        from intel_edp_peer_dma import FENCED_PROFILE, fenced_identity
-        command, pre, samples = self.upper_fixture('peer-fenced-drain')
+    def fenced_fixture(self, mode):
+        from intel_edp_peer_dma import fenced_identity
+        command, pre, samples = self.upper_fixture(mode)
         pages, digest = fenced_identity(0x401000, 0x411000)
         pre = pre.replace('pages=9 digest=0x1234', f'pages={pages} digest={digest:#x}')
         pre += ('intel-peer-tiled-range: v=1 first=4224 pages=1484 physical=0x8d081000 '
                 'matches=1484 aliases=0 verified=1 authority=none\n')
         row = 'intel-peer-fenced: v=1 root=0x401000 passes=3 entries=4452 authority=none\n'
+        return command, pre, row, samples
+
+    def test_surface_guard_matches_candidate_and_brackets_every_pass(self):
+        from intel_edp_peer_dma import SURFACE_PROFILE
+        command, pre, fenced, _ = self.fenced_fixture('peer-surface')
+        pre += fenced
+        row = ('intel-peer-surface: v=1 epoch=2 aperture=0xb1080000 physical=0x8d081000 pages=1484 '
+               'pins=4 routes=6 strap=0x20100042 blockers=0 fault=0 authority=none\n')
+        terminal = pre + row + 'laptop-capture: completed=yes\n'
+        recipe, result, checkpoint = trial_parsers(SURFACE_PROFILE)
+        self.assertEqual(recipe(command)['volume'], '37d8c5d0')
+        self.assertTrue(checkpoint(pre + row, terminal, native=True))
+        self.assertFalse(result(terminal)['native_complete'])
+        for old, new in (('epoch=2', 'epoch=0'), ('0xb1080000', '0xb3040000'),
+                         ('0x8d081000','0x8d082000'), ('pages=1484','pages=1356'),
+                         ('pins=4','pins=3'), ('routes=6','routes=5'), ('0x20100042','0x20000042'),
+                         ('0x20100042','0x24100042'), ('blockers=0','blockers=1'),
+                         ('fault=0','fault=1'), ('authority=none','authority=write')):
+            with self.subTest(field=old), self.assertRaises(ValueError):
+                result(terminal.replace(row, row.replace(old, new)))
+        for replacement in ('',row * 2):
+            with self.assertRaises(ValueError):
+                result(terminal.replace(row, replacement))
+        with self.assertRaises(ValueError):
+            checkpoint(pre, terminal, native=True)
+
+    def test_fenced_drain_binds_three_vectors_to_the_restrictive_root(self):
+        from intel_edp_peer_dma import FENCED_PROFILE
+        command, pre, row, samples = self.fenced_fixture('peer-fenced-drain')
+        digest = int(pre.split('digest=')[1].split()[0], 16)
         terminal = pre + row + 'laptop-capture: completed=yes\n'
         recipe, result, checkpoint = trial_parsers(FENCED_PROFILE)
         self.assertEqual(recipe(command)['volume'], '37d8c5d0')

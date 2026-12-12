@@ -104,6 +104,9 @@ static struct {
     struct scanout_interval loan;
     struct peer_cold_sample cold[3];
     unsigned admitted, verified, cold_samples;
+    unsigned pinned_ptes, routes, blockers;
+    uint32_t strap;
+    uint64_t guard_epoch;
     bool claimed, returned;
 } peer_graphics;
 
@@ -768,8 +771,9 @@ static const struct scanout_space_range peer_graphics_range = {EDP_SCANOUT_FIRST
 static bool peer_cold_prepare(struct edp_adapter *a)
 {
     const uint32_t pages[] = {0xa000, 0x138000, PEER_UPPER_PTE & ~4095u,
-        0x808000, 0x809000, 0x80a000, 0x80b000, 0x100000};
-    const unsigned count = peer_trial.fenced_drain ? sizeof(pages) / sizeof(pages[0]) : 3;
+        0x808000, 0x809000, 0x80a000, 0x80b000, 0x100000, 0x71000, 0x72000};
+    const unsigned count = peer_graphics.live.guard_alternate ? sizeof(pages) / sizeof(pages[0]) :
+        peer_trial.fenced_drain ? 8 : 3;
     const uint64_t root = a->backing.common.cr3;
     struct x86_cache_snapshot cache;
     unsigned mtrr, pat, effective;
@@ -784,9 +788,16 @@ static bool peer_cold_prepare(struct edp_adapter *a)
             !vmm_diagnostic_readonly_register_aliases(root, &span, 1, 39,
                 peer_trial.ram.ranges, peer_trial.ram.count))
             return false;
+        if (peer_graphics.live.guard_alternate && pages[i] >= 0x808000 && pages[i] <= 0x80b000) {
+            if (!vmm_reserved_guard_hold_readonly_registers(&peer_graphics.live.cpu_guard,root,&span,1))
+                return false;
+            ++peer_graphics.pinned_ptes;
+        }
     }
     return true;
 }
+
+#include "intel_peer_surface.inc"
 
 static bool peer_cold_observe(struct edp_adapter *a, unsigned phase)
 {
@@ -795,7 +806,8 @@ static bool peer_cold_observe(struct edp_adapter *a, unsigned phase)
         return false;
     struct peer_cold_sample sample = {.begin = now(NULL)};
     uint32_t high, low, again;
-    if (!sample.begin || (peer_trial.fenced_drain && !peer_fenced_sample(a, held)) ||
+    if (!sample.begin || !peer_surface_readers(a, held) ||
+        (peer_trial.fenced_drain && !peer_fenced_sample(a, held)) || !peer_surface_readers(a, held) ||
         !edp_read(a, INTEL_GT_REQUEST, &sample.request[0]) ||
         !edp_read(a, INTEL_GT_ACK, &sample.ack[0]) || !edp_read(a, 0x138060, &sample.core[0]) ||
         !edp_read(a, 0x138108, &sample.residency) ||
@@ -829,8 +841,9 @@ static bool peer_graphics_prepare(struct edp_adapter *a)
         return false;
     peer_graphics.claimed = true;
     unsigned failure;
-    return edp_live_guard_step(a, live) &&
-        edp_span_reread(a, live, &peer_graphics.admitted) &&
+    if (!edp_live_guard_step(a, live)) return false;
+    if (live->guard_alternate) peer_graphics.guard_epoch = live->cpu_guard.epoch;
+    return edp_span_reread(a, live, &peer_graphics.admitted) &&
         peer_graphics.admitted == EDP_SCANOUT_PAGES &&
         edp_requester_sample(a, live, &peer_graphics.requester, &failure);
 }
@@ -1037,7 +1050,8 @@ int intel_peer_dma_probe_boot(enum intel_peer_dma_boot_mode mode)
     peer_trial.stage = PEER_START;
     const bool preflight = mode == INTEL_PEER_BOOT_PREFLIGHT;
     peer_trial.preflight = preflight;
-    peer_trial.fenced_drain = mode == INTEL_PEER_BOOT_FENCED_DRAIN;
+    peer_graphics.live.guard_alternate = mode == INTEL_PEER_BOOT_SURFACE;
+    peer_trial.fenced_drain = mode == INTEL_PEER_BOOT_FENCED_DRAIN || peer_graphics.live.guard_alternate;
     peer_trial.upper_drain = mode == INTEL_PEER_BOOT_UPPER_DRAIN || peer_trial.fenced_drain;
     peer_trial.cold_observation = mode == INTEL_PEER_BOOT_RC6 || peer_trial.upper_drain;
     peer_trial.close_io = mode == INTEL_PEER_BOOT_IO_DECODE || peer_trial.upper_drain;
@@ -1139,6 +1153,14 @@ int intel_peer_dma_probe_boot(enum intel_peer_dma_boot_mode mode)
             (uint64_t)tiled->matches, (uint64_t)tiled->aliases,
             (uint64_t)(peer_trial.scanout.complete && peer_trial.tiled_verified));
     }
+    if (peer_graphics.live.guard_alternate)
+        console_printf("intel-peer-surface: v=1 epoch=%u aperture=%x physical=%x pages=%u pins=%u routes=%u strap=%x blockers=%u fault=%u authority=none\n",
+            peer_graphics.guard_epoch, peer_graphics.guard_epoch ? 0xb1080000ull : 0ull,
+            peer_graphics.guard_epoch ? 0x8d081000ull : 0ull,
+            (uint64_t)(peer_graphics.guard_epoch ? BDW_EDP_BACKING_PAGES : 0),
+            (uint64_t)peer_graphics.pinned_ptes, (uint64_t)peer_graphics.routes,
+            (uint64_t)peer_graphics.strap, (uint64_t)peer_graphics.blockers,
+            (uint64_t)peer_graphics.live.guard_reason);
     if (peer_trial.fenced_drain)
         console_printf("intel-peer-fenced: v=1 root=%x passes=%u entries=%u authority=none\n",
             peer_trial.identity_active_root, (uint64_t)peer_graphics.cold_samples,

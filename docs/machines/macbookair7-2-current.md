@@ -8,6 +8,18 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
+## December 11 alternate surface CPU and display reader scope
+
+Air7,2 PR 301 at `a55401cda`, main `2ebfba776`. PRs 567 and 590
+remain separate. Extend the reserved-memory guard and the opt-in peer
+diagnostic. The previous CPU guard covered the original physical span,
+the linear test span at GPU offset `0x03040000` and eight submission
+pages. Its three fenced PTE observations did not guard the alternate
+physical span or its CPU aperture. Add both under that same guard,
+pin the four PTE register pages read-only, and sample hardware readers
+around each pass. No changes to the active surface or its translations.
+No GPU write grant follows from CPU exclusion or sampled readers.
+
 ## December 11 native fenced translation checks passed
 
 Air7,2 release `873dd9169f3f6db5` on `586ceeda7` completed stage 13 in
