@@ -474,6 +474,11 @@ const FirmwarePages = struct {
             // window limits what can be read when EFI moves its boundaries.
             if (self.incumbent.root != 0x8afa8000 or self.incumbent.irta != 0x8afa7007 or
                 region.attributes != 0xf) return null;
+            // Both Air samples found a table below the third window.
+            // Require the exact observed descriptor for the extra pages.
+            // descriptorSpan already checked unique full-page containment.
+            if (region.begin == 0x763a9000 and region.end == 0x763ce000)
+                return @ptrFromInt(address);
             for (boot_table_regions) |window|
                 if (address >= window.begin and address <= window.end - page_bytes) return @ptrFromInt(address);
             return null;
@@ -578,6 +583,33 @@ test "admit only the observed Air table descriptors and exclude the interrupt ta
     try std.testing.expect(pages.page(0x763d1000) != null);
     try std.testing.expect(pages.page(additional.begin - page_bytes) == null);
     try std.testing.expect(pages.page(additional.end) == null);
+    // Replay both EFI samples from release cb7dc61be4b41557.
+    descriptors[2].physical_start = 0x763a9000;
+    descriptors[2].number_of_pages = 37;
+    try std.testing.expect(pages.page(0x763b8000) != null);
+    try std.testing.expect(pages.page(0x763a9000) != null);
+    try std.testing.expect(pages.page(0x763a8000) == null);
+    try std.testing.expect(pages.page(0x763cd000) != null);
+    try std.testing.expect(pages.page(0x763ce000) == null);
+    try std.testing.expect(pages.page(0x763b8001) == null);
+    descriptors[2].number_of_pages += 1;
+    try std.testing.expect(pages.page(0x763b8000) == null);
+    descriptors[2].number_of_pages -= 1;
+    descriptors[2].physical_start += page_bytes;
+    try std.testing.expect(pages.page(0x763b8000) == null);
+    descriptors[2].physical_start -= page_bytes;
+    pages.incumbent.irta += page_bytes;
+    try std.testing.expect(pages.page(0x763b8000) == null);
+    pages.incumbent.irta -= page_bytes;
+    pages.incumbent.root += page_bytes;
+    try std.testing.expect(pages.page(0x763b8000) == null);
+    pages.incumbent.root -= page_bytes;
+    descriptors[2].attribute = @bitCast(@as(u64, 8));
+    try std.testing.expect(pages.page(0x763b8000) == null);
+    descriptors[2].attribute = @bitCast(@as(u64, 0xf));
+    descriptors[2].type = .conventional_memory;
+    try std.testing.expect(pages.page(0x763b8000) == null);
+    descriptors[2].type = .boot_services_data;
     descriptors[2].physical_start = 0x763c2000;
     descriptors[2].number_of_pages = (0x763e8000 - 0x763c2000) / page_bytes;
     try std.testing.expect(pages.page(0x763d1000) != null);

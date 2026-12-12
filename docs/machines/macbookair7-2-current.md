@@ -8,6 +8,33 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
+## December 11 native return and EFI audit follow-up
+
+The console baseline `ae7b5048c0683033` passed the attended display,
+keyboard, workspace write, sync, unmount and Ubuntu return checks.
+The test file matched on Ubuntu. The console remains the previous
+GRUB entry and has an independently verified copy outside the build.
+
+Air7,2 release `cb7dc61be4b41557` on `6926b3c3d` matched USB session
+`session-0006626699c92dda-00` and the pre-boot EFI nonce. Both EFI
+register samples matched the kernel's incumbent root and interrupt
+table. The kernel reached stage 12 with unchanged Pipe A backing and
+zero PCI, remapper and GGTT writes. The combined audit is incomplete.
+Both EFI walks stopped after 44 pages at `0x763b8000`, inside the same
+Boot Services Data descriptor `[0x763a9000, 0x763ce000)` with attributes
+`0xf`. No lifetime or clone record was published. The five raw files
+were archived and hash checked. Offline media checks remain pending.
+
+Scope on PR 301 is the Air-only EFI table reader and its host fixture.
+Recognize the observed descriptor only at the matched root and IRTA,
+retain the 128-page ceiling and validate both boundaries. This supplies
+no authority to switch roots, change translations or flip the panel.
+
+The fixture reproduced the refusal on the original reader. The revised
+reader passed the descriptor replay, type and attribute refusal, boundary
+and identity checks, all five Zig cases, 21 peer parser cases and four
+Q35 loader modes. A native repeat is required for the table walk.
+
 ## December 11 restart on PR 301
 
 Local base `5ccabb821`, main `2ebfba776`. Audit the Broadwell primary
