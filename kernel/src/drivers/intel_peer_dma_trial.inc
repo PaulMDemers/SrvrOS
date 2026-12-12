@@ -795,6 +795,8 @@ static bool peer_cold_prepare(struct edp_adapter *a)
 {
     const uint32_t pages[] = {0xa000, 0x138000, PEER_UPPER_PTE & ~4095u,
         0x808000, 0x809000, 0x80a000, 0x80b000, 0x100000, 0x71000, 0x72000, 0xffe000, 0xfff000};
+    _Static_assert(17 + sizeof(pages)/sizeof(pages[0]) + 2 <=
+        sizeof(a->mmio_pages)/sizeof(a->mmio_pages[0]), "Air closing proxy capacity");
     const unsigned count = peer_memory.selected ? sizeof(pages) / sizeof(pages[0]) :
         peer_graphics.live.guard_alternate ? 10 :
         peer_trial.fenced_drain ? 8 : 3;
@@ -872,6 +874,8 @@ static bool peer_graphics_prepare(struct edp_adapter *a)
         !scanout_interval_claim(&peer_graphics.loan, mmio, aperture, bytes, fence, peer_graphics_range))
         return false;
     peer_graphics.claimed = true;
+    if (peer_memory.selected && a->mapped + 12 + 2 > sizeof(a->mmio_pages)/sizeof(a->mmio_pages[0]))
+        return false;
     if (live->guard_mailbox) {
         peer_mailbox.nvs = peer_mailbox_nvs();
         if (!peer_mailbox_route()) return false;

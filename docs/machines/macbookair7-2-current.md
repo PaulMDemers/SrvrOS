@@ -8,7 +8,28 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
-## December 12 paired system memory drains pending native test
+## December 12 paired drains observed, closing proxy observation incomplete
+
+Release `3c9bf77c6fb9e223` at `12ec61c5c`, session
+`session-0006626973b550ab-00`. The peer memory drain completed in
+80 µs with 37 checks. The graphics drain followed four microseconds
+later and took 1,922 µs. Both occurred in the same 18,650 µs PCI
+hold. All 4,452 upper and 4,452 alternate comparisons matched.
+The original PCI command, peer root, CPU mapping and display digest
+returned. All loans were released and no GGTT writes occurred.
+
+Stage 9 is incomplete. Only one proxy sample and one PCH sample
+were recorded. The final mailbox stability check was never reached.
+The 17 permanent trial mappings and 12 drain mappings occupied
+all 29 slots before the final two temporary display audio mappings.
+The first additional mapping was therefore guaranteed to fail.
+This result cannot establish a firmware change or GPU completion.
+
+The retry reserves 31 slots, checks capacity before switching and
+keeps both closing mappings subject to the original admission rules.
+The proxy fixture reproduces refusal at 29 and 30 slots and checks
+successful observation and retirement at 31. Require stage 13,
+both samples and stable routing in a new native session.
 
 PR 301, integration main `2ebfba776`. The Air-only
 `intel-edp-peer-retire-v1` diagnostic extends the joint isolation
