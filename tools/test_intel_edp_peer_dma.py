@@ -515,13 +515,36 @@ class PeerBootTest(unittest.TestCase):
             with self.subTest(bit=bit), self.assertRaises(ValueError):
                 decode(live.replace('core1=0x80800000',f'core1={0x80800000 ^ (1 << bit):#x}'))
 
+        from intel_edp_peer_dma import MASK_PROFILE
+        cleared = live.replace('request0=0x10000','request0=0x0').replace('request1=0x10000','request1=0x0')
+        with self.assertRaises(ValueError):
+            decode(cleared)
+        parse, decode, check = trial_parsers(MASK_PROFILE)
+        masks = 'intel-peer-mask: v=1 zero=702 nonzero=1 seen=0x1 authority=none\n'
+        packet = cleared.replace('peer-signals srvros.', 'peer-mask srvros.').replace(row,masks+row)
+        self.assertTrue(check(packet.split('laptop-capture: completed=')[0],packet,native=True))
+        decode(packet.replace('request1=0x0','request1=0xffff0000'))
+        for field in ('request0','request1','ack0','ack1'):
+            for bit in range(16 if field.startswith('request') else 32):
+                with self.subTest(field=field,bit=bit), self.assertRaises(ValueError):
+                    decode(packet.replace(f'{field}=0x0',f'{field}={1<<bit:#x}'))
+        for bad in ('', masks*2, masks.replace('zero=702','zero=701'),
+                    masks.replace('seen=0x1','seen=0x0'), masks.replace('seen=0x1','seen=0x10000')):
+            with self.assertRaises(ValueError):
+                decode(packet.replace(masks,bad))
+
     def test_first_monitor_failure(self):
         from intel_edp_peer_dma import first_failure
-        def parse(line):
+        def parse(line, mask=False):
             return first_failure(line, dict(fault=16, checks=4, rounds=2, begin=941152),
                                  dict(phase=6, failed=2, begin=941100),
                                  [{},{},dict(core1=0x40800000, residency=0x17d5c4)],
-                                 dict(smi=12), dict(end=944217))
+                                 dict(smi=12), dict(end=944217), mask=mask)
+        active = ('intel-peer-trace: v=1 phase=2 sample=5 step=1 reg=0xa188 valid=1 '
+                  'expected=0x0 observed=0x10001 at=943000 authority=none')
+        self.assertEqual(parse(active,True)['observed'],0x10001)
+        with self.assertRaises(ValueError):
+            parse(active.replace('0x10001','0x10000'),True)
         for i,(reg,value) in enumerate(((0xa188,0x10000),(0x130044,0),(0x138060,0x40800000),
                                         (0x138108,0x17d5c4),(0x34,12)),1):
             line = (f'intel-peer-trace: v=1 phase=2 sample=5 step={i} reg={reg:#x} valid=1 '

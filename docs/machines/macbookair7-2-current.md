@@ -8,6 +8,17 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
+## December 12 forcewake request monitoring pending native test
+
+Air7,2 PR 301 at `85b20f1d0`, main `2ebfba776`. PRs 567 and 590
+remain separate. The opt-in `peer-mask` profile checks both entry
+samples and every monitored read for zero requests in bits 15–0
+of `0xa188`. It records zero and nonzero write masks separately and
+reports their bitwise union. Require all 32 ACK bits clear and preserve
+the prior core, residency, SMI, DMA, PCI and destination checks.
+Older diagnostics retain exact request-word comparisons. No forcewake,
+GGTT or plane writes are added. This remains a private RAM trial.
+
 ## December 12 GT signal trial refused at forcewake admission
 
 Release `88bbe99d9af9fe7f` at `851fd55d5`, session

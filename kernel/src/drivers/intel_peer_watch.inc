@@ -45,6 +45,18 @@ static struct {
     uint32_t counts[4];
 } peer_signals;
 
+/* Broadwell PRM vol. 2c p. 493. Only the low half of FORCE_WAKE
+ * contains requests. Never apply the write mask to the ACK register. */
+static struct {
+    bool selected;
+    unsigned zero, nonzero, seen;
+} peer_mask;
+
+static bool peer_request_clear(uint32_t value)
+{
+    return peer_mask.selected ? !(value & 0xffffu) : value == 0x10000u;
+}
+
 static bool peer_core_admitted(uint32_t value)
 {
     return peer_signals.selected ? (value & PEER_CORE_STABLE) == 0x00800000u :
@@ -66,7 +78,15 @@ static bool peer_watch_compare(struct edp_adapter *a, unsigned step, uint32_t re
     bool valid = true;
     if (step == 5) value = edp_smi();
     else valid = edp_read(a,reg,&value);
-    if (valid && peer_signals.selected && step == 3) {
+    if (valid && peer_mask.selected && step == 1) {
+        if (reg == INTEL_GT_REQUEST && peer_request_clear(value)) {
+            unsigned mask = value >> 16;
+            peer_mask.seen |= mask;
+            if (mask) ++peer_mask.nonzero;
+            else ++peer_mask.zero;
+            return true;
+        }
+    } else if (valid && peer_signals.selected && step == 3) {
         if (reg == 0x138060 && peer_core_admitted(expected) && peer_core_admitted(value)) {
             ++peer_signals.counts[value >> 30];
             return true;
@@ -95,14 +115,14 @@ static bool peer_watch_live(struct edp_adapter *a)
     if (phase < BDW_FRAME_ADMIT || phase > BDW_FRAME_CLOSE ||
         a->smi != peer_proxy.smi || edp_smi() != a->smi ||
         !peer_core_admitted(cold->core[0]) || !peer_core_admitted(cold->core[1]) ||
-        cold->request[0] != 0x10000 || cold->request[1] != 0x10000 ||
+        !peer_request_clear(cold->request[0]) || !peer_request_clear(cold->request[1]) ||
         cold->ack[0] || cold->ack[1]) return false;
     const unsigned bit = 1u << (phase-1);
     if (!peer_watch.checks) peer_watch.begin = now(NULL);
     if (!(peer_watch.phases & bit) || !(peer_watch.checks % 64) || peer_watch.end)
         if (!peer_watch_units()) return false;
     peer_watch.fault = 16;
-    if (!peer_watch_compare(a,1,INTEL_GT_REQUEST,0x10000) ||
+    if (!peer_watch_compare(a,1,INTEL_GT_REQUEST,peer_mask.selected ? 0 : 0x10000) ||
         !peer_watch_compare(a,2,INTEL_GT_ACK,0) ||
         !peer_watch_compare(a,3,0x138060,cold->core[1]) ||
         !peer_watch_compare(a,4,0x138108,cold->residency) ||
@@ -137,6 +157,9 @@ static bool peer_watch_close(struct bdw_frame_owner *o)
 
 static void peer_watch_report(void)
 {
+    if (peer_mask.selected)
+        console_printf("intel-peer-mask: v=1 zero=%u nonzero=%u seen=%x authority=none\n",
+            (uint64_t)peer_mask.zero,(uint64_t)peer_mask.nonzero,(uint64_t)peer_mask.seen);
     if (peer_signals.selected)
         console_printf("intel-peer-signals: v=1 neither=%u wake=%u active=%u both=%u engines=0 destination=0 authority=none\n",
             (uint64_t)peer_signals.counts[0],(uint64_t)peer_signals.counts[1],

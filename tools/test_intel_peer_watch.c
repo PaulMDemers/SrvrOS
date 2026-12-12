@@ -16,6 +16,8 @@ static struct { struct peer_cold_sample cold[3]; } peer_graphics;
 static unsigned peer_trial, edp_span_drain, calls, fail, words, bad_word;
 static uint64_t clock_us;
 static bool unavailable, vary;
+static uint32_t request = 0x10000, ack;
+static bool flip_mask;
 static uint32_t core = 0x40800000;
 static bool good(void) { return ++calls != fail; }
 static unsigned edp_smi(void) { return good() ? 12 : 13; }
@@ -40,7 +42,8 @@ static bool edp_read(struct edp_adapter *a, unsigned offset, uint32_t *out)
 {
     if (unavailable) return false;
     assert(a == &adapter);
-    *out = offset == 1 ? 0x10000 : offset == 2 ? 0 : offset == 0x138060 ? core : 17;
+    *out = offset == 1 ? request : offset == 2 ? ack : offset == 0x138060 ? core : 17;
+    if (flip_mask && offset == INTEL_GT_REQUEST) request ^= 0x10000;
     if (vary && offset == 0x138060) core += 1u << 30;
     if (!good()) *out ^= 1;
     return true;
@@ -159,6 +162,36 @@ int main(void)
     assert(total == peer_watch.checks);
     for (unsigned n=1; n<=count; ++n) run(n,0);
     for (unsigned n=1; n<=2968; ++n) run(0,n);
+    assert(!peer_request_clear(0) && peer_request_clear(0x10000));
+    peer_mask.selected = true;
+    fail = 0;
+    for (unsigned m=0; m<65536; ++m) {
+        request = m << 16;
+        assert(peer_request_clear(request));
+        assert(peer_watch_compare(&adapter,1,INTEL_GT_REQUEST,0));
+        for (unsigned i=0; i<16; ++i)
+            assert(!peer_request_clear(request | (1u << i)));
+    }
+    assert(peer_mask.zero == 1 && peer_mask.nonzero == 65535 && peer_mask.seen == 0xffff);
+    for (unsigned i=0; i<32; ++i) {
+        ack = 1u << i;
+        assert(!peer_watch_compare(&adapter,2,INTEL_GT_ACK,0));
+        if (i >= 16) continue;
+        memset(&peer_trace,0,sizeof(peer_trace));
+        request = 0xffff0000u | (1u << i);
+        assert(!peer_watch_compare(&adapter,1,INTEL_GT_REQUEST,0));
+        assert(peer_trace.valid && peer_trace.observed == request && !peer_trace.expected);
+    }
+    request = ack = 0;
+    peer_graphics.cold[2].request[0] = peer_graphics.cold[2].request[1] = 0;
+    peer_mask.zero = peer_mask.nonzero = peer_mask.seen = 0;
+    flip_mask = true;
+    run(0,0);
+    assert(peer_mask.zero && peer_mask.nonzero && peer_mask.seen == 1);
+    assert(peer_mask.zero + peer_mask.nonzero == peer_watch.checks);
+    for (unsigned n=1; n<=count; ++n) run(n,0);
+    for (unsigned n=1; n<=2968; ++n) run(0,n);
+    puts("PASS all forcewake masks, active requests, full ACK and changing write masks");
     puts("PASS GT signal combinations, 120 core faults and moving signals throughout rollback");
     printf("PASS Air DMA and wake monitor, %u live faults, 2968 destination faults\n",count);
 }
