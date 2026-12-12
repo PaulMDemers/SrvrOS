@@ -15,6 +15,8 @@ RC6_PROFILE = 'intel-edp-peer-rc6-v1'
 DISPLAY_BARS_PROFILE = 'intel-edp-peer-display-bars-v1'
 BARS_DRAIN_PROFILE = 'intel-edp-peer-bars-drain-v1'
 IO_DECODE_PROFILE = 'intel-edp-peer-io-decode-v1'
+PROXY_PROFILE = 'intel-edp-peer-proxy-v1'
+PROXY_ROW = 'intel-peer-proxy:'
 SURFACE_PROFILE = 'intel-edp-peer-surface-v1'
 SURFACE_ROW = 'intel-peer-surface:'
 FENCED_PROFILE = 'intel-edp-peer-fenced-drain-v1'
@@ -63,9 +65,11 @@ XHCI_HEX = ('id', 'bar_lo', 'bar_hi', 'pci_command', 'cap', 'hcs', 'hcc', 'ext')
 XHCI_KEYS = ('v', 'step', *XHCI_HEX, 'mtrr', 'pat', 'effective')
 
 
-def fenced_identity(arena, private):
+def fenced_identity(arena, private, *, proxy=False):
     """Reconstruct the Air-only VT-d table from its two RAM addresses."""
     holes = [(0x8b800000, 0x90000000), (0xb0000000, 0xc1000000), (0xfee00000, 0xfef00000)]
+    if proxy:
+        holes.append((0xc1610000, 0xc1614000))
     for start, size in ((arena, IDENTITY_ARENA_BYTES), (private, SCANOUT_PAGES * 4096)):
         if not start or start & 4095 or start + size > 1 << 32 or any(
                 start < hi and lo < start + size for lo, hi in holes):
@@ -104,8 +108,8 @@ def fenced_identity(arena, private):
 
 
 def recipe(command, *, preflight=False, identity_live=False, scanout=False, graphics=False, rc6=False,
-           display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False):
-    mode = ('peer-surface' if surface else 'peer-fenced-drain' if fenced_drain else 'peer-frame' if private_frame else 'peer-upper-drain' if upper_drain else 'peer-fresh-range' if fresh_range else
+           display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False):
+    mode = ('peer-proxy' if proxy else 'peer-surface' if surface else 'peer-fenced-drain' if fenced_drain else 'peer-frame' if private_frame else 'peer-upper-drain' if upper_drain else 'peer-fresh-range' if fresh_range else
             'peer-io-decode' if close_io else
             'peer-bars-drain' if display_bars and graphics else
             'peer-display-bars' if display_bars else 'peer-rc6' if rc6 else
@@ -122,7 +126,8 @@ def recipe(command, *, preflight=False, identity_live=False, scanout=False, grap
 
 
 def result(text, *, native=True, preflight=False, identity_live=False, scanout=False, graphics=False, rc6=False,
-           display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False):
+           display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False):
+    surface |= proxy
     fenced_drain |= surface
     upper_drain |= fenced_drain
     fresh_range |= upper_drain or private_frame
@@ -553,7 +558,7 @@ def result(text, *, native=True, preflight=False, identity_live=False, scanout=F
             raise ValueError('Invalid fenced observation')
         proof = fields(fenced_rows[0].removesuffix(suffix), FENCED_ROW,
                        ('v', 'root', 'passes', 'entries'), ('root',))
-        if (identity['step'] == 5 and fenced_identity(identity['arena'], identity['private'])
+        if (identity['step'] == 5 and fenced_identity(identity['arena'], identity['private'], proxy=proxy)
                 != (identity['pages'], identity['digest'])):
             raise ValueError('Peer tables differ from the RMRR exclusion policy')
         if (proof['root'] != switch['active_root'] or proof['passes'] != len(points)
@@ -586,6 +591,26 @@ def result(text, *, native=True, preflight=False, identity_live=False, scanout=F
                 or (not native and any(obs[k] for k in keys[1:]))):
             raise ValueError('Invalid alternate CPU guard or display reader observation')
         report['surface'] = obs
+    proxy_rows = [line for line in lines if line.startswith(PROXY_ROW)]
+    if len(proxy_rows) != int(proxy):
+        raise ValueError('Missing or unexpected display audio receipt')
+    if proxy:
+        if not proxy_rows[0].endswith(suffix):
+            raise ValueError('Unexpected proxy authority')
+        keys = ('v', 'samples', 'checks', 'command', 'strap', 'video', 'codec', 'audio', 'well', 'smi')
+        data = fields(proxy_rows[0].removesuffix(suffix), PROXY_ROW, keys, keys[3:9])
+        count, checks, cmd, fuse, video, codec, audio, well, smi = (data[k] for k in keys[1:])
+        if (count > 2 or checks >= 1 << 32 or checks < 2 * count or cmd >= 65536
+                or (cmd & 7) != (6 if checks else 0) or smi >= 1 << 64
+                or max(fuse, video, codec, audio, well) >= 1 << 32
+                or (not count and (epoch or fuse or video or codec or audio or well or smi))
+                or (count and ((fuse & 0xc4100000) != 0x100000 or video >> 31 or codec != 0x80862808
+                               or audio & (1 << 30) or well == 0xffffffff or not well & (1 << 30)))
+                or (complete and (count != 2 or checks < 7 or strap != fuse))
+                or (count == 2 and not complete)
+                or (not native and any(data[k] for k in keys[1:]))):
+            raise ValueError('Invalid display audio exclusion or wireless observation')
+        report['proxy'] = data
     marker = 'laptop-capture: completed=' + ('yes' if complete else 'NO')
     if [line for line in lines if line.startswith('laptop-capture: completed=')] != [marker]:
         raise ValueError('Peer control and capture completion differ')
@@ -594,12 +619,12 @@ def result(text, *, native=True, preflight=False, identity_live=False, scanout=F
 
 
 def checkpoint(pre, terminal, native=False, *, preflight=False, identity_live=False, scanout=False, graphics=False,
-               rc6=False, display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False):
+               rc6=False, display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False):
     checkpoint_prefixes = ('laptop-capture: boot options=', 'intel-display-', 'intel-backing-',
                            'intel-cache-', ROW + ' v=', XHCI_ROW, INVENTORY_ROW, TABLE_ROW, PCI_ROW, IDENTITY_ROW,
                            EFI_PREPARATION_ROW, EFI_TRANSITION_ROW, EFI_GRAPHICS_ROW, EFI_LIFETIME_ROW, EFI_CLONE_ROW,
                            SWITCH_ROW, SCANOUT_ROW, DISPLAY_BARS_ROW, GRAPHICS_DRAIN_ROW, GRAPHICS_SCOPE_ROW,
-                           JOINED_ROW, IO_DECODE_ROW, PCH_SMI_ROW, RC6_ROW, FRESH_RANGE_ROW, TILED_RANGE_ROW, FRAME_ROW, FENCED_ROW, SURFACE_ROW)
+                           JOINED_ROW, IO_DECODE_ROW, PCH_SMI_ROW, RC6_ROW, FRESH_RANGE_ROW, TILED_RANGE_ROW, FRAME_ROW, FENCED_ROW, SURFACE_ROW, PROXY_ROW)
     before = [line for line in pre.splitlines() if line.startswith(checkpoint_prefixes)]
     after = [line for line in terminal.splitlines() if line.startswith(checkpoint_prefixes)]
     commands = [line.split('=', 1)[1] for line in before if line.startswith(checkpoint_prefixes[0])]
@@ -607,7 +632,7 @@ def checkpoint(pre, terminal, native=False, *, preflight=False, identity_live=Fa
         raise ValueError('Pre-driver peer DMA checkpoint changed')
     mode = dict(preflight=preflight, identity_live=identity_live, scanout=scanout, graphics=graphics, rc6=rc6,
                 display_bars=display_bars, close_io=close_io, fresh_range=fresh_range, upper_drain=upper_drain, private_frame=private_frame,
-                fenced_drain=fenced_drain, surface=surface)
+                fenced_drain=fenced_drain, surface=surface, proxy=proxy)
     recipe(commands[0], **mode)
     result(terminal, native=native, **mode)
     return True

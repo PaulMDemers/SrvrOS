@@ -1,3 +1,4 @@
+#include <srvros/intel_display_hda.h>
 #include <srvros/intel_dma_observe.h>
 #include <srvros/air_gpu_boot.h>
 #include <srvros/intel_peer_dma_tables.h>
@@ -160,7 +161,7 @@ static bool identity_leaves(struct table_builder *builder, uint64_t *table,
     return true;
 }
 
-enum identity_policy {IDENTITY_PLAIN, IDENTITY_DISPLAY_BARS, IDENTITY_AIR_BOOT};
+enum identity_policy {IDENTITY_PLAIN, IDENTITY_DISPLAY_BARS, IDENTITY_AIR_BOOT, IDENTITY_AIR_PROXY};
 
 static size_t build_identity(const struct intel_peer_dma_layout *layout,
                              uint64_t private_begin, uint64_t private_end, enum identity_policy policy)
@@ -184,9 +185,13 @@ static size_t build_identity(const struct intel_peer_dma_layout *layout,
           overlap(private_begin, private_end, BAR0_BEGIN, BAR0_END) ||
           overlap(layout->scanout_begin, layout->scanout_end, BAR2_BEGIN, BAR0_END)))) return 0;
 
+    if (policy == IDENTITY_AIR_PROXY &&
+        (overlap(layout->arena_physical, arena_end, INTEL_HDA_BASE, INTEL_HDA_BASE + 0x4000) ||
+         overlap(private_begin, private_end, INTEL_HDA_BASE, INTEL_HDA_BASE + 0x4000))) return 0;
     const struct physical_range holes[] = {
         {layout->arena_physical, arena_end}, {private_begin, private_end}, {INTERRUPT_BEGIN, INTERRUPT_END},
         {BAR2_BEGIN, BAR0_END}, {INTEL_DMA_RMRR_BEGIN, INTEL_DMA_RMRR_END},
+        {INTEL_HDA_BASE, INTEL_HDA_BASE + 0x4000},
     };
     const size_t hole_count = 3 + (size_t)policy;
     struct table_builder builder = {.layout = layout};
@@ -236,4 +241,13 @@ size_t intel_peer_dma_build_air_boot_identity(const struct intel_peer_dma_layout
         layout->scanout_end != layout->scanout_begin + AIR_BOOT_SCANOUT_PAGES * PAGE_SIZE)
         return 0;
     return build_identity(layout, private_begin, private_end, IDENTITY_AIR_BOOT);
+}
+
+size_t intel_peer_dma_build_air_proxy_identity(const struct intel_peer_dma_layout *layout,
+                                              uint64_t private_begin, uint64_t private_end)
+{
+    if (!layout || private_end - private_begin != AIR_BOOT_SCANOUT_PAGES * PAGE_SIZE || layout->scanout_begin != 0x8c001000ull ||
+        layout->scanout_end != layout->scanout_begin + AIR_BOOT_SCANOUT_PAGES * PAGE_SIZE)
+        return 0;
+    return build_identity(layout, private_begin, private_end, IDENTITY_AIR_PROXY);
 }

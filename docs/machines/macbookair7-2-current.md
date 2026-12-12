@@ -8,6 +8,28 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
+## December 11 display audio exclusion pending native test
+
+The opt-in `intel-edp-peer-proxy-v1` profile extends the surface
+trial with CPU and peer exclusions for all four pages of display HDA
+at `0xc1610000`. It checks 00:03.0 identity, BARs and command during
+the three inventories and on graphics root checks. The controller
+remains enabled. The CPU guard now uses all twelve port slots.
+
+The two short-lived read-only GPU aliases must retire before guard
+entry. After restoration and guard close the second observation must
+match the first, including the video fuse and function, powered audio
+well, codec identity, wireless audio control and CPU SMI count.
+Acceptance requires both observations, all surface checks and a
+reconstructed peer root digest that includes the HDA hole. Q35 tested
+denied DMA reads and writes with three requesters and reachable
+neighbors. Host tests cover mapping conflicts, observation failures
+and endpoint drift.
+
+A matching sample pair cannot rule out intervening activity. Firmware
+and internal requester exclusion, earlier posted write retirement and
+fresh engine and L3 completion remain open. No GGTT or scanout changes.
+
 ## December 11 alternate surface CPU guard verified
 
 Release `38b47fcc7787941c` on `9ff6c6c18` reached stage 13 in

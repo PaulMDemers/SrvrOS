@@ -79,6 +79,7 @@ from intel_edp_peer_dma import RC6_PROFILE as EDP_PEER_RC6
 from intel_edp_peer_dma import DISPLAY_BARS_PROFILE as EDP_PEER_DISPLAY_BARS
 from intel_edp_peer_dma import BARS_DRAIN_PROFILE as EDP_PEER_BARS_DRAIN
 from intel_edp_peer_dma import IO_DECODE_PROFILE as EDP_PEER_IO_DECODE
+from intel_edp_peer_dma import PROXY_PROFILE as EDP_PEER_PROXY
 from intel_edp_peer_dma import SURFACE_PROFILE as EDP_PEER_SURFACE
 from intel_edp_peer_dma import FENCED_PROFILE as EDP_PEER_FENCED
 from intel_edp_peer_dma import FRAME_PROFILE as EDP_PEER_FRAME
@@ -88,7 +89,7 @@ from intel_edp_peer_dma import UPPER_DRAIN_PROFILE as EDP_PEER_UPPER_DRAIN
 EDP_SPAN_PROFILES = (EDP_SPAN_HANDOFF, EDP_SPAN_DRAIN)
 EDP_PEER_PROFILES = (EDP_PEER_DMA, EDP_PEER_PREFLIGHT, EDP_PEER_IDENTITY, EDP_PEER_SCANOUT, EDP_PEER_GRAPHICS,
                      EDP_PEER_RC6, EDP_PEER_DISPLAY_BARS, EDP_PEER_BARS_DRAIN, EDP_PEER_IO_DECODE,
-                     EDP_PEER_FRESH_RANGE, EDP_PEER_FRAME, EDP_PEER_SURFACE, EDP_PEER_FENCED, EDP_PEER_UPPER_DRAIN)
+                     EDP_PEER_FRESH_RANGE, EDP_PEER_FRAME, EDP_PEER_PROXY, EDP_PEER_SURFACE, EDP_PEER_FENCED, EDP_PEER_UPPER_DRAIN)
 
 EDP_PROFILES = (EDP_BASELINE, EDP_CYCLE, EDP_FLR, EDP_DARK_WELL, EDP_PCI_HOLD, EDP_DARK_PWM, EDP_DARK_PPS,
                 EDP_ALIAS_FLIP, *EDP_PEER_PROFILES, *EDP_SPAN_PROFILES)
@@ -111,6 +112,7 @@ PROFILES[EDP_PEER_RC6] = '--intel-edp-span-handoff=peer-rc6'
 PROFILES[EDP_PEER_DISPLAY_BARS] = '--intel-edp-span-handoff=peer-display-bars'
 PROFILES[EDP_PEER_BARS_DRAIN] = '--intel-edp-span-handoff=peer-bars-drain'
 PROFILES[EDP_PEER_IO_DECODE] = '--intel-edp-span-handoff=peer-io-decode'
+PROFILES[EDP_PEER_PROXY] = '--intel-edp-span-handoff=peer-proxy'
 PROFILES[EDP_PEER_SURFACE] = '--intel-edp-span-handoff=peer-surface'
 PROFILES[EDP_PEER_FENCED] = '--intel-edp-span-handoff=peer-fenced-drain'
 PROFILES[EDP_PEER_FRAME] = '--intel-edp-span-handoff=peer-frame'
@@ -128,7 +130,7 @@ def trial_parsers(name):
                              display_bars=name in (EDP_PEER_DISPLAY_BARS, EDP_PEER_BARS_DRAIN),
                              close_io=name == EDP_PEER_IO_DECODE, fresh_range=name == EDP_PEER_FRESH_RANGE,
                              upper_drain=name == EDP_PEER_UPPER_DRAIN, private_frame=name == EDP_PEER_FRAME,
-                             fenced_drain=name == EDP_PEER_FENCED, surface=name == EDP_PEER_SURFACE)
+                             fenced_drain=name == EDP_PEER_FENCED, surface=name == EDP_PEER_SURFACE, proxy=name == EDP_PEER_PROXY)
                      for parser in (recipe, result, checkpoint))
     if name == EDP_ALIAS_FLIP:
         from intel_edp_alias_flip import recipe, result, checkpoint
@@ -203,10 +205,10 @@ def profile(repo, name='intel-source-audit-v35'):
     if name in EDP_PROFILES:
         from workflow.edp_baseline import jobs
         peer_graphics = name in (EDP_PEER_GRAPHICS, EDP_PEER_RC6, EDP_PEER_BARS_DRAIN, EDP_PEER_IO_DECODE,
-                                 EDP_PEER_SURFACE, EDP_PEER_FENCED, EDP_PEER_UPPER_DRAIN)
+                                 EDP_PEER_PROXY, EDP_PEER_SURFACE, EDP_PEER_FENCED, EDP_PEER_UPPER_DRAIN)
         return jobs(dependencies, guarded=peer_graphics or name in (EDP_BASELINE, EDP_ALIAS_FLIP, *EDP_SPAN_PROFILES),
                     drain=name == EDP_SPAN_DRAIN, alias_flip=name == EDP_ALIAS_FLIP, peer_dma=name in EDP_PEER_PROFILES,
-                    peer_graphics=peer_graphics, fresh_range=name in (EDP_PEER_FRESH_RANGE, EDP_PEER_FRAME, EDP_PEER_SURFACE, EDP_PEER_FENCED, EDP_PEER_UPPER_DRAIN))
+                    peer_graphics=peer_graphics, fresh_range=name in (EDP_PEER_FRESH_RANGE, EDP_PEER_FRAME, EDP_PEER_PROXY, EDP_PEER_SURFACE, EDP_PEER_FENCED, EDP_PEER_UPPER_DRAIN))
     if name in STOLEN_WIRES:
         from workflow.stolen_scanout import jobs
         return jobs(dependencies, aperture=(name in (SCANOUT_APERTURE,PRIVATE_RANGE,FIRMWARE_IMPORT,SUBMISSION_GUARD)))
@@ -1167,6 +1169,7 @@ class Runner:
                              EDP_PEER_DISPLAY_BARS: 'EDP_PEER_DISPLAY_BARS_ROOT_RESTORED',
                              EDP_PEER_BARS_DRAIN: 'EDP_PEER_BARS_AND_GRAPHICS_DRAIN_RESTORED',
                              EDP_PEER_IO_DECODE: 'EDP_PEER_GRAPHICS_IO_DECODE_RESTORED',
+                             EDP_PEER_PROXY: 'EDP_PEER_PROXY_GUARD_RESTORED',
                              EDP_PEER_SURFACE: 'EDP_PEER_SURFACE_GUARD_RESTORED',
                              EDP_PEER_FENCED: 'EDP_PEER_FENCED_DRAIN_RESTORED',
                              EDP_PEER_FRAME: 'EDP_PEER_PRIVATE_FRAME_VERIFIED',
@@ -1239,6 +1242,7 @@ class Runner:
                       EDP_PEER_DISPLAY_BARS: 'peer root with graphics BARs omitted activated and restored',
                       EDP_PEER_BARS_DRAIN: 'graphics remapper drained while both BARs were excluded by the peer root',
                       EDP_PEER_IO_DECODE: 'graphics I/O decode and bus mastering held off during remapper drain and restored',
+                      EDP_PEER_PROXY: 'display audio pages guarded and wireless controls sampled before and after the drain',
                       EDP_PEER_SURFACE: 'alternate CPU ranges guarded and display readers sampled across the drain',
                       EDP_PEER_FENCED: 'fenced translations checked across graphics drain with peer RMRR excluded',
                       EDP_PEER_FRAME: 'private X-tiled image verified in RAM and peer root restored',

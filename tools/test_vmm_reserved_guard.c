@@ -77,10 +77,17 @@ static void refused_map(unsigned route,uint64_t physical,uint64_t flags) {
 static void dual_aperture(void) {
  const struct vmm_physical_span a={0xb3040000,1536}, b={0xb1080000,1484};
  const uint64_t end=b.physical+4096ull*b.pages;
- uint64_t ports[]={0xc0002000,0xc0065000};
+ uint64_t ports[]={0xc0002000,0xc0065000,0xc006e000,0xc0003000,0xc0004000,0xc0005000,
+                   0xc0006000,0xc0007000,0xc1610000,0xc1611000,0xc1612000,0xc1613000};
  struct vmm_physical_span spans[]={{pa,1024},{pa+1024*4096ull,1024},{pa+2048*4096ull,1024}};
  setup();
-#define DUAL(x,y) vmm_reserved_guard_begin_dual_aperture_ports(&guard,root,spans,3,52,&ram[1],1,x,y,ports,2,&result,&why)
+#define DUAL(x,y) vmm_reserved_guard_begin_dual_aperture_ports(&guard,root,spans,3,52,&ram[1],1,x,y,ports,12,&result,&why)
+ ports[11]=ports[8];
+ assert(!DUAL(a,b));
+ ports[11]=0xc1613000;
+ t[3][7]=ports[11]|3;
+ assert(!DUAL(a,b) && why.physical==ports[11]);
+ setup();
  struct vmm_physical_span overlap={end-4096,2};
  assert(!DUAL(overlap,b) && !DUAL(b,overlap) && !DUAL(b,b));
  ports[1]=end-4096;
@@ -97,6 +104,10 @@ static void dual_aperture(void) {
   refused_map(route,b.physical,3);
   refused_map(route,end-4096,3);
   refused_map(route,ports[1],3);
+  for(unsigned i=8;i<12;i++) {
+   assert(vmm_reserved_guard_excludes_io_page(&guard,root,ports[i]));
+   refused_map(route,ports[i],3);
+  }
   refused_map(route,pa+3071*4096ull,3);
  }
  assert(vmm_reserved_guard_check(&guard,&result,&why));

@@ -231,12 +231,31 @@ class PeerBootTest(unittest.TestCase):
     def fenced_fixture(self, mode):
         from intel_edp_peer_dma import fenced_identity
         command, pre, samples = self.upper_fixture(mode)
-        pages, digest = fenced_identity(0x401000, 0x411000)
+        pages, digest = fenced_identity(0x401000, 0x411000, proxy=mode == 'peer-proxy')
         pre = pre.replace('pages=9 digest=0x1234', f'pages={pages} digest={digest:#x}')
         pre += ('intel-peer-tiled-range: v=1 first=4224 pages=1484 physical=0x8d081000 '
                 'matches=1484 aliases=0 verified=1 authority=none\n')
         row = 'intel-peer-fenced: v=1 root=0x401000 passes=3 entries=4452 authority=none\n'
         return command, pre, row, samples
+
+    def test_display_audio_exclusion(self):
+        from intel_edp_peer_dma import PROXY_PROFILE
+        command, pre, fenced, _ = self.fenced_fixture('peer-proxy')
+        row = ('intel-peer-proxy: v=1 samples=2 checks=12 command=0x6 strap=0x20100042 video=0x0 '
+               'codec=0x80862808 audio=0x0 well=0x40000000 smi=7 authority=none\n')
+        end = (fenced + row + 'intel-peer-surface: v=1 epoch=2 aperture=0xb1080000 physical=0x8d081000 pages=1484 '
+               'pins=4 routes=6 strap=0x20100042 blockers=0 fault=0 authority=none\nlaptop-capture: completed=yes\n')
+        recipe, result, checkpoint = trial_parsers(PROXY_PROFILE)
+        self.assertEqual(recipe(command)['volume'], '37d8c5d0')
+        self.assertTrue(checkpoint(pre + end.split('laptop-capture:')[0], pre + end, native=True))
+        for old, new in (('samples=2','samples=1'), ('checks=12','checks=6'), ('command=0x6','command=0x2'),
+                         ('video=0x0','video=0x80000000'), ('audio=0x0','audio=0x40000000'),
+                         ('0x80862808','0x0'), ('0x20100042','0x20100040'), ('well=0x40000000','well=0x0'),
+                         ('authority=none','authority=write'), (row,''), (row,row*2)):
+            with self.subTest(field=old), self.assertRaises(ValueError):
+                result(pre + end.replace(row, row.replace(old,new)))
+        with self.assertRaises(ValueError):
+            result(self.fenced_fixture('peer-surface')[1] + end)
 
     def test_surface_guard_matches_candidate_and_brackets_every_pass(self):
         from intel_edp_peer_dma import SURFACE_PROFILE

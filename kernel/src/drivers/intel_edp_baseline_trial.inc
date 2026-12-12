@@ -1,3 +1,4 @@
+#include <srvros/intel_display_hda.h>
 #include <srvros/intel_bdw_edp_baseline.h>
 #include <srvros/intel_bdw_edp_platform.h>
 #include <srvros/intel_bdw_pci_hold.h>
@@ -80,7 +81,7 @@ struct edp_live_census {
         unsigned blockers;
     } readers[2];
     unsigned reader_samples;
-    bool single_span, guard_alternate;
+    bool single_span, guard_alternate, guard_proxy;
 };
 
 enum edp_census_stop {
@@ -201,9 +202,9 @@ static bool edp_held(void *context)
            edp_smi() == a->smi;
 }
 
-static bool edp_unmap_all(struct edp_adapter *a)
+static bool edp_unmap_to(struct edp_adapter *a, unsigned saved)
 {
-    while (a->mapped) {
+    while (a->mapped > saved) {
         unsigned i = a->mapped - 1;
         uint64_t phys;
         uint64_t va = EDP_VA + 4096ull * i;
@@ -215,7 +216,12 @@ static bool edp_unmap_all(struct edp_adapter *a)
             return false;
         --a->mapped;
     }
-    return true;
+    return a->mapped == saved;
+}
+
+static bool edp_unmap_all(struct edp_adapter *a)
+{
+    return edp_unmap_to(a, 0);
 }
 
 static bool edp_install_mmio(struct edp_adapter *a, uint32_t page, bool writable)
@@ -1039,10 +1045,13 @@ static bool edp_live_guard_step(struct edp_adapter *a, struct edp_live_census *l
         };
         const struct vmm_physical_span aperture = {live->aperture,(live->single_span ? 1 : 2) * EDP_SCANOUT_PAGES};
         if (live->single_span) {
-            uint64_t ports[BDW_SUBMISSION_PORT_COUNT];
+            uint64_t ports[BDW_SUBMISSION_PORT_COUNT + 4];
             for (unsigned i = 0; i < BDW_SUBMISSION_PORT_COUNT; ++i)
                 ports[i] = result.mmio_base + intel_bdw_submission_ports[i];
             if (live->guard_alternate) {
+                unsigned count = BDW_SUBMISSION_PORT_COUNT;
+                if (live->guard_proxy)
+                    for (unsigned i = 0; i < 4; ++i) ports[count++] = INTEL_HDA_BASE + 4096u * i;
                 const struct vmm_physical_span guarded[] = {spans[0], spans[1],
                     {spans[1].physical + BDW_EDP_FENCED_BASE, BDW_EDP_BACKING_PAGES}};
                 const struct vmm_physical_span alternate = {0xb0000000ull + BDW_EDP_FENCED_BASE,
@@ -1050,7 +1059,7 @@ static bool edp_live_guard_step(struct edp_adapter *a, struct edp_live_census *l
                 ok = live->first_pte == 0x8c001001ull &&
                     vmm_reserved_guard_begin_dual_aperture_ports(&live->cpu_guard,a->backing.common.cr3,
                         guarded,3,cache.cpu.physical_bits,ram.ranges,ram.count,aperture,alternate,
-                        ports,BDW_SUBMISSION_PORT_COUNT,&inventory,&detail);
+                        ports,count,&inventory,&detail);
             } else {
                 ok = vmm_reserved_guard_begin_aperture_ports(&live->cpu_guard,a->backing.common.cr3,spans,2,
                       cache.cpu.physical_bits,ram.ranges,ram.count,aperture,ports,BDW_SUBMISSION_PORT_COUNT,
@@ -1268,6 +1277,9 @@ static bool edp_requester_ports_held(struct edp_adapter *a, struct edp_live_cens
         const struct vmm_physical_span alternate = {0xb0000000ull + BDW_EDP_FENCED_BASE, BDW_EDP_BACKING_PAGES};
         held = vmm_reserved_guard_aperture_held(&live->cpu_guard,a->backing.common.cr3,alternate);
     }
+    for (unsigned i = 0; held && live->guard_proxy && i < 4; ++i)
+        held = vmm_reserved_guard_excludes_io_page(&live->cpu_guard,a->backing.common.cr3,
+                                                   INTEL_HDA_BASE + 4096u * i);
     for (unsigned i = 0; held && i < BDW_SUBMISSION_PORT_COUNT; ++i)
         held = vmm_reserved_guard_excludes_io_page(&live->cpu_guard,a->backing.common.cr3,
                                                    result.mmio_base + intel_bdw_submission_ports[i]);

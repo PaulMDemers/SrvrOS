@@ -58,4 +58,6 @@ size_t intel_peer_dma_build_display_identity(const struct intel_peer_dma_layout 
 size_t intel_peer_dma_build_air_boot_identity(const struct intel_peer_dma_layout *,
                                               uint64_t private_begin, uint64_t private_end);
 
+size_t intel_peer_dma_build_air_proxy_identity(const struct intel_peer_dma_layout *,
+                                               uint64_t private_begin, uint64_t private_end);
 #endif
