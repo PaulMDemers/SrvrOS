@@ -8,7 +8,24 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
-## December 12 GT activity and wake request monitoring pending native test
+## December 12 GT signal trial refused at forcewake admission
+
+Release `88bbe99d9af9fe7f` at `851fd55d5`, session
+`session-00066276958960a4-00`. Hashes and checkpoint verified. Replay
+reports stage 9, monitor fault 1 during admission, zero signal counts.
+Before the drains the core read `0x10800303` and request `0x10000`.
+Both subsequent pairs read core `0x40800000` and request zero, with
+zero ACKs. The last pair fails the exact request comparison. The monitor
+never reached the live checks that previously recorded fault 16.
+
+[Broadwell PRM vol. 2c, p. 493](https://cdrdv2-public.intel.com/690789/intel-gfx-prm-osrc-bdw-vol-02c-commandreference-registers.pdf#page=535)
+places bit 16 in the write mask. Both words have all request bits
+clear. Distinguish mask readback from request state at entry, during
+the draw and in replay. Keep ACK and requester checks strict.
+
+Both memory drains completed. PCI command, CPU mapping, peer root
+and display digest returned to baseline. No copied frame pages or
+hardware GGTT stores. Closing destination verification remains pending.
 
 Air7,2 PR 301 at `8a2b0733e`, main `2ebfba776`. PRs 567 and 590
 remain separate. The opt-in `peer-signals` diagnostic uses the existing
