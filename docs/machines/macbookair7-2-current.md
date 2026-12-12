@@ -8,7 +8,23 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
-## December 12 inherited framebuffer calibration ready for qualification
+## December 12 inherited framebuffer calibration passed on the Air
+
+Release `b37de9a703964631` from `27497fc7b`, session
+`00066278373d64f1-00`, returned to Ubuntu after stage 13 and full
+release. The USB marker matched the installed manifest. The checkpoint
+and terminal log agreed. Recovery was unchanged, Ubuntu remains the
+default and no one-shot is pending. This calibration release is installed.
+
+Pipe A reported **`0xe880eed0`** for BGRX pixel `0x00306090` twice
+on the inherited 1440 × 900, 6144-byte pitch display. Original CRC
+`0x4c5c597d` returned after each fill. All five four-frame captures
+(frames 1010–1037) matched backing hash `0x012970c1aee06011` before
+and after the PCI hold. The checker verifies this against the boot
+receipt. Keep this reference scoped to this Air and pipeline settings.
+The original image CRC is session-specific. No alternate pixels or
+GGTT entries were written. Continuous ownership and reader retirement
+for the fenced alternate remain open.
 
 Air7,2 PR 301 base `f166087f4`, main `2ebfba776`. The opt-in peer-color
 profile runs the existing ordering probe, then calibrates Pipe A on
@@ -25,7 +41,7 @@ buffer disabled until the independent ownership checks pass. Replay
 the terminal log with `intel_edp_peer_dma.result(..., color=True)` after
 checking its pre-driver checkpoint. Host coverage includes a failed
 capture with clean restoration and a retained control failure that
-prohibits further writes. No physical calibration result yet.
+prohibits further writes.
 
 ## December 12 fenced rendered frame passed on host and Q35
 
@@ -48,9 +64,8 @@ The last native result is still the PCIe inventory below.
 The next hardware step requires a boot owner that keeps the tile fence,
 both buffers, prior write completion and requester exclusion valid after
 PCI reopening. Three four-frame CRC captures exceed the existing 100 ms
-PCI limit at 60 Hz. Keep that limit. Calibrate the solid color on a known
-owned framebuffer with the same Pipe A settings before using its CRC
-for the alternate. The fixture's software CRC is unsuitable for hardware.
+PCI limit at 60 Hz. Keep that limit. The subsequent calibration above supplies a reference
+for the same Pipe A settings. The fixture's software CRC is unsuitable for hardware.
 
 ## December 12 boot bind ordering passed on host and Q35
 

@@ -471,9 +471,12 @@ retirement the CPU restores and verifies the saved bytes. Uncertain
 ownership, latch or restoration keeps the display pinned for recovery.
 
 The host and Q35 fixtures model the panel and supply their own CRC.
-A physical run needs an independently qualified Pipe A CRC for the
-pattern, a CPU mapping with the correct cache and tiling policy and a
-live owner covering firmware, proxy, engine and peer traffic. The
+The [Air calibration](machines/macbookair7-2-current.md#december-12-inherited-framebuffer-calibration-passed-on-the-air)
+measured Pipe A CRC `0xe880eed0` for the solid pattern twice on the
+original surface. Reuse this reference only under the same plane,
+mode, pixel format and CRC tap. A physical flip still needs a CPU
+mapping with the correct cache and tiling policy and a live owner
+covering firmware, proxy, engine and peer traffic. The
 read-only peer probe supplies fence observations only. Its 100 ms PCI
 hold cannot cover three four-frame CRC captures at 60 Hz. Establish a
 display lifetime that survives PCI reopening before enabling the writer.

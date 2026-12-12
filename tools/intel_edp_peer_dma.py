@@ -1118,6 +1118,8 @@ def result(text, *, native=True, preflight=False, identity_live=False, scanout=F
         report['alias_diagnosis'] = alias_diagnosis(alias_rows, lines)
     calibration = color_result(lines, color and complete)
     if calibration is not None:
+        if any(w['backing'] != report['after'] for w in calibration['samples']):
+            raise ValueError('Calibration backing differs from the restored boot framebuffer')
         report['color'] = calibration
         complete = bool(calibration['complete'])
         retained |= bool(calibration['retained'])

@@ -553,12 +553,13 @@ class PeerBootTest(unittest.TestCase):
         parse, decode, check = trial_parsers(COLOR_PROFILE)
         before = ordered.replace('peer-order srvros.', 'peer-color srvros.').split('laptop-capture: completed=')[0]
         windows = ''.join(f'intel-peer-color-window: v=1 index={i} first={10*i} last={10*i+3} '
-                          f'crc2=0x{1+i%2} crc3=0x{1+i%2} backing=0x123\n' for i in range(5))
+                          f'crc2=0x{1+i%2} crc3=0x{1+i%2} backing=0xb583d3ad\n' for i in range(5))
         summary = 'intel-peer-color: v=1 windows=5 rgb=0x306090 complete=1 retained=0 alternate_writes=0 ggtt_writes=0\n'
         terminal = before + windows + summary + 'laptop-capture: completed=yes\n'
         self.assertTrue(check(before, terminal, native=True))
         self.assertEqual(decode(terminal)['peer_boot']['color']['reference_crc'], 2)
         for bad in ('', windows * 2, windows.replace('first=10', 'first=3'),
+                    windows.replace('backing=0xb583d3ad', 'backing=0x123'),
                     windows.replace('crc2=0x2', 'crc2=0x1'), windows.replace('0x2', '0x1'),
                     windows.replace('first=40 last=43 crc2=0x1 crc3=0x1', 'first=40 last=43 crc2=0x3 crc3=0x3')):
             with self.assertRaises(ValueError):
