@@ -8,6 +8,31 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
+## December 12 fenced rendered frame passed on host and Q35
+
+Air7,2 PR 301 base `bbd6932bf`, main `2ebfba776`. The
+[fenced flip](../intel-bdw-primary-flip.md#rendered-flip-inside-the-air-boot-fence)
+uses GPU offset `0x01080000` and preserves the firmware mappings. The
+model saves, paints and restores 1,356 image pages. Both 1,484-entry
+vectors and all 32 fences are checked. The CPU never maps the extra
+128 display translations. The native alias diagnostic and modeled
+paths now keep the display pinned on early primary-plane failure,
+including loss of ownership before a surface write.
+
+The 575 host scanout cases and 354 Q35 cases include 15 fenced flip
+scenarios. Primary-plane and eDP baseline tests passed. The native
+peer and alias images built. The fenced writer was compiled separately
+and remains disconnected from physical boot. Logs are in the workspace
+under `evidence/fenced-flip`. No installation or reboot was scheduled.
+The last native result is still the PCIe inventory below.
+
+The next hardware step requires a boot owner that keeps the tile fence,
+both buffers, prior write completion and requester exclusion valid after
+PCI reopening. Three four-frame CRC captures exceed the existing 100 ms
+PCI limit at 60 Hz. Keep that limit. Calibrate the solid color on a known
+owned framebuffer with the same Pipe A settings before using its CRC
+for the alternate. The fixture's software CRC is unsuitable for hardware.
+
 ## December 12 boot bind ordering passed on host and Q35
 
 Air7,2 PR 301 base `4bbc97d49`, main `2ebfba776`. PRs 567 and 590 remain separate.

@@ -19,7 +19,7 @@ static bool fresh_capture(const struct intel_bdw_primary_flip *leg,
 
 static bool run_trial(struct bdw_flip_trial *r, const struct bdw_flip_trial_io *io,
                       uint32_t expected_candidate_crc, const struct scanout_space_token *candidate,
-                      bool distinct)
+                      bool distinct, const void *fenced_mapping)
 {
     if (!r || r->stage != BDW_TRIAL_EMPTY || !io || !io->admit || !io->plane.ctx ||
         io->plane.ctx != io->crc.context || io->plane.now != io->crc.now ||
@@ -37,6 +37,10 @@ static bool run_trial(struct bdw_flip_trial *r, const struct bdw_flip_trial_io *
     if (candidate && (!source || source->binding.to_mapping != candidate ||
         source->binding.to_gpu != (uint64_t)candidate->first * 4096 ||
         source->binding.mapped_bytes != (uint64_t)candidate->pages * 4096))
+        return false;
+    if (fenced_mapping && (!source || source->binding.from_gpu ||
+        source->binding.to_mapping != fenced_mapping || source->binding.to_gpu != BDW_EDP_FENCED_BASE ||
+        source->binding.mapped_bytes != BDW_FENCED_BYTES))
         return false;
     if (!intel_bdw_primary_flip_begin(&r->forward, source, io->plane) ||
         !await_latch(&r->forward, io))
@@ -70,18 +74,24 @@ static bool run_trial(struct bdw_flip_trial *r, const struct bdw_flip_trial_io *
 bool intel_bdw_flip_trial(struct bdw_flip_trial *r, const struct bdw_flip_trial_io *io,
                           uint32_t expected_candidate_crc)
 {
-    return run_trial(r, io, expected_candidate_crc, 0, false);
+    return run_trial(r, io, expected_candidate_crc, 0, false, 0);
 }
 
 bool intel_bdw_alias_flip_trial(struct bdw_flip_trial *r, const struct bdw_flip_trial_io *io)
 {
-    return run_trial(r, io, 0, 0, true);
+    return run_trial(r, io, 0, 0, true, 0);
 }
 
 bool intel_bdw_leased_flip_trial(struct bdw_flip_trial *r, const struct bdw_flip_trial_io *io,
                                uint32_t crc, const struct scanout_space_token *candidate)
 {
-    return candidate && run_trial(r, io, crc, candidate, false);
+    return candidate && run_trial(r, io, crc, candidate, false, 0);
+}
+
+bool intel_bdw_fenced_flip_trial(struct bdw_flip_trial *r, const struct bdw_flip_trial_io *io,
+                               uint32_t crc, const void *mapping)
+{
+    return mapping && run_trial(r, io, crc, 0, false, mapping);
 }
 
 bool intel_bdw_mapped_flip_trial(struct bdw_flip_trial *r, const struct bdw_flip_trial_io *io,
@@ -100,8 +110,9 @@ bool intel_bdw_mapped_flip_trial(struct bdw_flip_trial *r, const struct bdw_flip
 
     struct scanout_publication *publication = &memory->publication;
     bool passed = intel_bdw_leased_flip_trial(r, io, expected_candidate_crc, &publication->range);
+    if (intel_bdw_flip_trial_retained(r)) return false;
     if (r->forward.p.attempts &&
-        (!r->original_restored || !io->crc.held(io->crc.context) ||
+        (!io->crc.held(io->crc.context) ||
          !retired(io->plane.ctx, &publication->range, &r->back) || !io->crc.held(io->crc.context)))
         return false;
     if (!scanout_publish_unpin_reader(publication, &r->reader)) return false;

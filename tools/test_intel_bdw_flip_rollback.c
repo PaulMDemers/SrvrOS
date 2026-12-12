@@ -356,7 +356,7 @@ bool test_flip_on_published_surface(struct scanout_memory *memory, const struct 
     return passed;
 }
 
-bool test_flip_on_existing_surface(struct bdw_flip_trial *record, const struct scanout_space_token *range,
+bool test_flip_on_existing_surface(struct bdw_flip_trial *record, const void *range,
     uint32_t first, uint32_t pages, bool uncertain, bool wrong_geometry,
     bool (*mapping_held)(void), uint32_t (*scan_crc)(uint32_t),
     bool (*run)(const struct bdw_flip_trial_io *))

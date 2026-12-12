@@ -426,8 +426,7 @@ bool intel_edp_alias_flip_probe(bool *retained)
                 r = &alias_flip.round[alias_flip.started - 1].report;
             }
         }
-        *retained = (r->forward.p.attempts && !r->original_restored) || r->original.retained ||
-                    r->candidate.retained || r->restored.retained || !alias_flip_cleanup(a);
+        *retained = intel_bdw_flip_trial_retained(r) || !alias_flip_cleanup(a);
         if (flags & (1ull << 9)) __asm__ volatile("sti" ::: "memory");
     }
     const bool passed = alias_flip.completed == ALIAS_FLIP_ROUNDS;

@@ -19,6 +19,24 @@
 #define BDW_EDP_FENCED_BASE 0x01080000u
 #define BDW_EDP_FENCED_SLOT (BDW_EDP_FENCED_BASE / 4096u)
 #define BDW_EDP_FENCE_END 0x02200000u
+#define BDW_FENCED_PHYSICAL 0x8d081000ull
+#define BDW_FENCED_BYTES (BDW_EDP_BACKING_PAGES * 4096u)
+#define BDW_AIR_TILE_FENCE UINT64_C(0x021ff02f00000001)
+
+/* Under the caller's fence writer exclusion, verify all 32 hardware
+ * descriptors. A matching snapshot alone confers no access rights. */
+static inline bool bdw_air_fences_match(void *ctx, bool (*read)(void *, uint32_t, uint32_t *))
+{
+    for (unsigned i = 0; i < 32; ++i) {
+        uint32_t hi, lo, again;
+        uint32_t offset = 0x100000u + i * 8u;
+        uint64_t expected = i ? 0 : BDW_AIR_TILE_FENCE;
+        if (!read(ctx, offset + 4, &hi) || !read(ctx, offset, &lo) ||
+            !read(ctx, offset + 4, &again) || hi != again ||
+            (((uint64_t)hi << 32) | lo) != expected) return false;
+    }
+    return true;
+}
 
 enum bdw_edp_baseline_status {
     BDW_EDP_BASELINE_REFUSED, BDW_EDP_BASELINE_OK, BDW_EDP_BASELINE_INCOMPLETE,

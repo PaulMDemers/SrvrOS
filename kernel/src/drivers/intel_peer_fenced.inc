@@ -16,14 +16,12 @@ static bool peer_fenced_geometry(struct edp_adapter *a)
 {
     const struct intel_bdw_ggtt_span *t = &peer_trial.tiled;
     if (!peer_trial.tiled_verified || t->first != BDW_EDP_FENCED_SLOT ||
-        t->physical != 0x8d081000ull || t->pages != BDW_EDP_BACKING_PAGES ||
+        t->physical != BDW_FENCED_PHYSICAL || t->pages != BDW_EDP_BACKING_PAGES ||
         t->matches != t->pages || t->aliases || backing.pte[0] != 0x8c001001ull) return false;
-    for (unsigned i = 0; i < INTEL_BACKING_FENCES; ++i) {
-        uint64_t expected = i ? 0 : UINT64_C(0x021ff02f00000001);
-        if (backing.sample[1].fence[i] != expected ||
-            !peer_pair_matches(a, 0x100000u + i * 8u, expected)) return false;
-    }
-    return true;
+    _Static_assert(INTEL_BACKING_FENCES == 32, "Air fence count");
+    for (unsigned i = 0; i < INTEL_BACKING_FENCES; ++i)
+        if (backing.sample[1].fence[i] != (i ? 0 : BDW_AIR_TILE_FENCE)) return false;
+    return bdw_air_fences_match(a, edp_read);
 }
 
 static bool peer_fenced_held(uint16_t held)

@@ -944,7 +944,7 @@ static bool display_mapping_held(void)
 bool test_flip_on_published_surface(struct scanout_memory *,const struct scanout_memory_token *,bool,bool,bool (*)(void),
                                     uint32_t (*)(uint32_t),uint32_t,uint64_t);
 
-bool test_flip_on_existing_surface(struct bdw_flip_trial *, const struct scanout_space_token *,
+bool test_flip_on_existing_surface(struct bdw_flip_trial *, const void *,
     uint32_t, uint32_t, bool, bool, bool (*)(void), uint32_t (*)(uint32_t), bool (*)(const struct bdw_flip_trial_io *));
 
 static struct bdw_existing_flip existing;
@@ -1046,6 +1046,157 @@ static bool run_existing(const struct bdw_flip_trial_io *flip)
                                        existing_backup, sizeof(existing_backup));
 }
 
+static void init_existing_pixels(void)
+{
+    for (unsigned i = 0; i < 256; ++i) {
+        uint32_t crc = i;
+        for (unsigned bit = 0; bit < 8; ++bit) crc = (crc >> 1) ^ ((crc & 1) ? 0xedb88320u : 0);
+        crc_table[i] = crc;
+    }
+    for (unsigned i = 0; i < sizeof(existing_pixels) / 4; ++i) existing_pixels[i] = i ^ 0xabcdefu;
+    existing_display_crc = existing_crc(false);
+}
+
+static struct bdw_fenced_flip fenced;
+
+static bool fenced_panel_held(void)
+{
+    return !existing_cpu && display_access_pinned(&exclusion) && !model.fail;
+}
+
+static uint64_t fenced_generation(void *ctx, const struct display_access_token *display)
+{
+    assert(ctx && display->owner == exclusion.owner && display->epoch == exclusion.epoch);
+    assert(display_access_pinned(display) && !display_access_release(display, true));
+    if (existing_is("no-grant")) return 0;
+    if (existing_is("owner-after-map") && existing_cpu) return 8;
+    if (existing_is("owner-after-visible") && model.fail) return 8;
+    return 7;
+}
+
+static bool fenced_register(void *ctx, uint32_t reg, uint32_t *value)
+{
+    assert(ctx && reg >= 0x100000 && reg < 0x100100 && !(reg & 3));
+    *value = reg == 0x100000 ? 1 : reg == 0x100004 ? 0x021ff02fu : 0;
+    if (existing_is("fence-drift") && existing_cpu && reg == 0x1000f8) *value = 1;
+    return true;
+}
+
+static bool fenced_pte(void *ctx, uint32_t index, uint64_t *value)
+{
+    assert(ctx && (index < BDW_EDP_BACKING_PAGES ||
+        (index >= BDW_EDP_FENCED_SLOT && index - BDW_EDP_FENCED_SLOT < BDW_EDP_BACKING_PAGES)));
+    ++existing_pte_reads;
+    *value = table[index];
+    return true;
+}
+
+static volatile uint32_t *fenced_map(void *ctx, uint64_t bar, uint64_t physical, uint32_t bytes)
+{
+    assert(ctx && bar == 0xb1080000 && physical == 0x8d081000 && bytes == 1356 * 4096);
+    assert(fenced_panel_held() && existing_drains == existing_maps + 1);
+    ++existing_maps;
+    existing_cpu = true;
+    if (existing_is("map-tail-drift")) table[BDW_EDP_FENCED_SLOT + BDW_EDP_BACKING_PAGES - 1] ^= 4096;
+    return existing_pixels;
+}
+
+static bool fenced_unmap(void *ctx, volatile uint32_t *address, uint32_t bytes)
+{
+    assert(ctx && address == existing_pixels && bytes == BDW_FENCED_IMAGE_BYTES && existing_cpu);
+    ++existing_unmaps;
+    existing_cpu = false;
+    return true;
+}
+
+static bool fenced_visible(void *ctx, bool restoring)
+{
+    if (existing_is("owner-after-visible")) model.fail = true;
+    for (unsigned i = BDW_FENCED_IMAGE_BYTES / 4; i < BDW_FENCED_BYTES / 4; ++i)
+        assert(existing_pixels[i] == (i ^ 0xabcdefu));
+    if (existing_is("bad-padding")) existing_pixels[BDW_FENCED_IMAGE_BYTES / 4 - 1] ^= 1;
+    return existing_visible(ctx, restoring);
+}
+
+static bool fenced_retired(void *ctx)
+{
+    assert(ctx && fenced_panel_held() && (!fenced.flip.forward.p.attempts || fenced.flip.original_restored));
+    if (++existing_drains == 1) return !existing_is("prior-reader-pending");
+    return !existing_is("reader-pending");
+}
+
+static uint32_t fenced_scan(uint32_t base)
+{
+    assert(fenced_panel_held() && (!base || base == BDW_EDP_FENCED_BASE));
+    return base ? existing_display_crc : 0x12344321u;
+}
+
+static bool refuse_plane(void *ctx, const struct bdw_flip_source *source, struct bdw_flip_proof *proof)
+{
+    assert(ctx && source && proof && source->consumer == &fenced.flip.forward);
+    return false;
+}
+
+static bool run_fenced(const struct bdw_flip_trial_io *flip)
+{
+    const struct bdw_fenced_flip_io io = {
+        {flip->plane.ctx, fenced_pte, fenced_map, fenced_unmap, fenced_visible, fenced_retired},
+        fenced_register, fenced_generation
+    };
+    struct bdw_flip_trial_io ops = *flip;
+    if (existing_is("pre-arm-loss")) ops.plane.ownership = refuse_plane;
+    uint32_t expected = existing_crc(true);
+    assert(!intel_bdw_fenced_flip_run(&fenced, &exclusion, &io, &ops, expected,
+                                      existing_backup, BDW_FENCED_IMAGE_BYTES - 4096));
+    bool ok = intel_bdw_fenced_flip_run(&fenced, &exclusion, &io, &ops, expected,
+                                        existing_backup, BDW_FENCED_IMAGE_BYTES);
+    assert(!intel_bdw_fenced_flip_run(&fenced, &exclusion, &io, &ops, expected,
+                                       existing_backup, BDW_FENCED_IMAGE_BYTES));
+    return ok;
+}
+
+static void fenced_flip(const char *mode)
+{
+    existing_mode = mode;
+    assert(scanout_interval_protect_boot_framebuffer(manifest.mmio, manifest.aperture,
+        manifest.aperture_bytes, manifest.fence_end));
+    for (unsigned i = 0; i < BDW_EDP_BACKING_PAGES; ++i) {
+        table[i] = 0x8c001001ull + 4096ull * i;
+        table[BDW_EDP_FENCED_SLOT + i] = 0x8d081001ull + 4096ull * i;
+    }
+    if (existing_is("front-tail")) table[BDW_EDP_BACKING_PAGES - 1] ^= 4096;
+    init_existing_pixels();
+    bool ok = test_flip_on_existing_surface(&fenced.flip, existing_is("wrong-mapping") ?
+        (const void *)&existing : &fenced, BDW_EDP_FENCED_SLOT, BDW_EDP_BACKING_PAGES,
+        existing_is("uncertain-return"), false, fenced_panel_held, fenced_scan, run_fenced);
+    assert(ok == existing_is("roundtrip"));
+    assert(!model.writes && !model.flushes);
+    bool refused = existing_is("no-grant") || existing_is("prior-reader-pending");
+    bool clean = ok || existing_is("stale-image") || existing_is("wrong-mapping");
+    assert(fenced.retained == !(refused || clean));
+    if (refused || existing_is("front-tail")) assert(!existing_maps && !fenced.painted);
+    if (existing_is("no-grant")) assert(!existing_pte_reads && !existing_drains);
+    if (clean) {
+        assert(fenced.restored && fenced.stage == BDW_EXISTING_DONE && !existing_cpu);
+        assert(existing_drains == 2 && existing_maps == 2 && existing_unmaps == 2);
+        assert(fenced.flip.original_restored == !existing_is("wrong-mapping"));
+        assert(fenced.flip.candidate_matched == ok);
+    }
+    if (existing_is("owner-after-map") || existing_is("map-tail-drift") || existing_is("fence-drift"))
+        assert(existing_cpu && !fenced.painted && !existing_unmaps);
+    if (!fenced.painted || clean)
+        for (unsigned i = 0; i < BDW_FENCED_IMAGE_BYTES / 4; ++i) assert(existing_pixels[i] == (i ^ 0xabcdefu));
+    if (existing_is("owner-after-visible") || existing_is("bad-padding"))
+        assert(fenced.painted && !existing_unmaps && !fenced.flip.forward.p.attempts);
+    if (existing_is("pre-arm-loss"))
+        assert(fenced.flip.forward.retained && !fenced.flip.forward.p.attempts &&
+               existing_maps == 1 && existing_drains == 1 && !fenced.restored);
+    if (existing_is("reader-pending")) assert(existing_maps == 1 && fenced.flip.original_restored);
+    if (existing_is("uncertain-return")) assert(existing_maps == 1 && fenced.flip.back.retained);
+    if (existing_is("restore-invisible")) assert(existing_maps == 2 && existing_unmaps == 1);
+    assert(display_access_release(&exclusion, true) == !fenced.retained);
+}
+
 static void existing_flip(const char *mode)
 {
     existing_mode = mode;
@@ -1063,13 +1214,7 @@ static void existing_flip(const char *mode)
         opened();
     }
     if (existing_is("changed-tail")) table[manifest.first + manifest.pages - 1] ^= 4096;
-    for (unsigned i = 0; i < 256; ++i) {
-        uint32_t crc = i;
-        for (unsigned bit = 0; bit < 8; ++bit) crc = (crc >> 1) ^ ((crc & 1) ? 0xedb88320u : 0);
-        crc_table[i] = crc;
-    }
-    for (unsigned i = 0; i < sizeof(existing_pixels) / 4; ++i) existing_pixels[i] = i ^ 0xabcdefu;
-    existing_display_crc = existing_crc(false);
+    init_existing_pixels();
     bool pass = test_flip_on_existing_surface(&existing.flip, &existing.range, BDW_EXISTING_SLOT,
         BDW_EXISTING_PAGES, existing_is("uncertain-return"), existing_is("wrong-mode"), existing_held, existing_scan, run_existing);
     assert(pass == existing_is("roundtrip"));
@@ -1890,6 +2035,11 @@ int main(int argc,char **argv) {
     if (!strncmp(mode,"runtime-flip-",13)) {
         runtime_flip(mode);
         printf("PASS %s\n",mode);
+        return 0;
+    }
+    if (!strncmp(mode, "fenced-flip-", 12)) {
+        fenced_flip(mode + 12);
+        printf("PASS %s\n", mode);
         return 0;
     }
     if (!strncmp(mode, "existing-flip-", 14)) {

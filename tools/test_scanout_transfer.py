@@ -26,6 +26,11 @@ OWNED_PAGE_MODES += ("desktop-flip-wrong-alias", "desktop-flip-alias-lost", "des
 OWNED_PAGE_MODES += ("desktop-flip-reacquire", "desktop-flip-retained", "desktop-flip-gpu-only")
 OWNED_PAGE_MODES += ("driver-transfer-roundtrip", "driver-transfer-provider-refused", "driver-transfer-unverified",
                      "driver-transfer-seed-scope-lost", "driver-transfer-loan-replaced")
+OWNED_PAGE_MODES += tuple(f"fenced-flip-{mode}" for mode in (
+    "roundtrip", "no-grant", "prior-reader-pending", "front-tail", "owner-after-map",
+    "map-tail-drift", "fence-drift", "owner-after-visible", "bad-padding", "pre-arm-loss", "wrong-mapping", "stale-image",
+    "reader-pending", "uncertain-return", "restore-invisible",
+))
 OWNED_PAGE_MODES += tuple(f"existing-flip-{mode}" for mode in (
     "roundtrip", "no-grant", "changed-tail", "wrong-mode", "cpu-refused", "forward-refused", "stale-image", "uncertain-return",
     "prior-reader-pending", "prior-retirement-drift", "reader-pending", "lost-owner", "restore-invisible",

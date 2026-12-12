@@ -444,6 +444,40 @@ describes the lower translations observed in that
 window. Direct peer DMA, outstanding GPU completion and a writable
 second scanout grant remain separate.
 
+### Rendered flip inside the Air boot fence
+
+The [fenced transaction](../kernel/diagnostics/intel_bdw_existing_flip.c)
+uses the mapped alternate at GPU offset `0x01080000`, CPU aperture
+`0xb1080000`, physical backing `0x8d081000`. It leaves the full boot
+fence protected. Only its owner can supply this operation. There is no
+allocator grant, GGTT store or translation invalidation.
+
+The driver pins the display and checks both 1,484-entry translation
+vectors, including the 128-page fetch tails. It checks all 32 fence
+descriptors around each walk using the native peer probe's register
+sequence. It requires a continuous hardware ownership generation and
+retirement of prior readers before opening a CPU alias. The CPU saves
+the 1,356 image pages, fills 904 padded rows with `0x00306090`, requests
+device visibility and checks every word. It closes the alias before arming
+Pipe A. Only the display needs the additional 128 translations. The CPU
+mapping stops after the last complete tile row so the aperture cannot
+detile a partial row into pages beyond the checked interval.
+
+Forward admission must identify the same transaction, original GPU
+offset zero, alternate address and full extent. The trial compares the
+settled panel CRC against an independently supplied value. A stale image
+fails even if the CPU readback matched. After verified return and reader
+retirement the CPU restores and verifies the saved bytes. Uncertain
+ownership, latch or restoration keeps the display pinned for recovery.
+
+The host and Q35 fixtures model the panel and supply their own CRC.
+A physical run needs an independently qualified Pipe A CRC for the
+pattern, a CPU mapping with the correct cache and tiling policy and a
+live owner covering firmware, proxy, engine and peer traffic. The
+read-only peer probe supplies fence observations only. Its 100 ms PCI
+hold cannot cover three four-frame CRC captures at 60 Hz. Establish a
+display lifetime that survives PCI reopening before enabling the writer.
+
 ### Rendered flip using the existing slot 12352 mapping
 
 The rendered-frame transaction uses the existing span at GPU address

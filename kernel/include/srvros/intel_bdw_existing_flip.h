@@ -46,4 +46,37 @@ bool intel_bdw_existing_flip_run(struct bdw_existing_flip *, struct scanout_tran
     const struct scanout_transfer_token *, const struct bdw_existing_flip_io *,
     const struct bdw_flip_trial_io *, uint32_t expected_crc, uint32_t *backup, uint32_t bytes);
 
+/* Only whole X tile rows may be touched via the detiling aperture.
+ * The final 128 PTEs are needed by display, not part of the CPU alias. */
+#define BDW_FENCED_IMAGE_BYTES (6144u * 904u)
+
+/* The original boot owner holds the entire fence. This is never an
+ * allocator lease. The provider must continuously exclude firmware,
+ * peer writes, engines, proxies and competing aliases for both vectors,
+ * including prior writeback and the exact fence configuration. Return
+ * a nonzero, never reused generation while that ownership remains live.
+ * Plane/CRC callbacks must enforce the same lifetime on every access.
+ * The CPU alias presents only 904 rows of 6144 bytes. */
+struct bdw_fenced_flip_io {
+    struct bdw_existing_flip_io pixels;
+    bool (*read_register)(void *, uint32_t offset, uint32_t *value);
+    uint64_t (*generation)(void *, const struct display_access_token *);
+};
+
+struct bdw_fenced_flip {
+    struct bdw_flip_trial flip;
+    struct display_access_token display;
+    uint64_t generation;
+    volatile uint32_t *alias;
+    enum bdw_existing_flip_stage stage;
+    bool painted, restored, retained;
+};
+
+/* CPU0 serialized. Forward to_mapping must be the report address.
+ * Supply exclusive backup storage and a zeroed, stable report. Keep
+ * both and the provider pinned on retained failure. */
+bool intel_bdw_fenced_flip_run(struct bdw_fenced_flip *, const struct display_access_token *,
+    const struct bdw_fenced_flip_io *, const struct bdw_flip_trial_io *,
+    uint32_t expected_crc, uint32_t *backup, uint32_t bytes);
+
 #endif

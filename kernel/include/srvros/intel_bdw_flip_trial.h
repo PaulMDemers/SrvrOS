@@ -17,6 +17,15 @@ struct bdw_flip_trial {
     bool candidate_matched, original_restored, candidate_retired;
 };
 
+/* A started leg can lose ownership during its first observation, even
+ * before any SURF write is attempted. Keep that lifetime pinned. */
+static inline bool intel_bdw_flip_trial_retained(const struct bdw_flip_trial *r)
+{
+    return r->forward.retained || r->back.retained ||
+        (r->forward.p.attempts && !r->original_restored) ||
+        r->original.retained || r->candidate.retained || r->restored.retained;
+}
+
 struct bdw_flip_trial_io {
     struct bdw_flip_io plane;
     struct bdw_edp_baseline_io crc;
@@ -36,6 +45,10 @@ bool intel_bdw_alias_flip_trial(struct bdw_flip_trial *, const struct bdw_flip_t
  * The caller must hold that lease, its backing and all display readers. */
 bool intel_bdw_leased_flip_trial(struct bdw_flip_trial *, const struct bdw_flip_trial_io *,
                                uint32_t expected_candidate_crc, const struct scanout_space_token *);
+/* Boot fence owner only. Match the original plane at zero and the exact
+ * alternate mapping including the fetch tail before posting the flip. */
+bool intel_bdw_fenced_flip_trial(struct bdw_flip_trial *, const struct bdw_flip_trial_io *,
+                                 uint32_t expected_candidate_crc, const void *mapping);
 /* Forward admission supplies &memory->publication.range and its exact extent.
  * After verifying rollback, the provider must independently prove that Pipe A
  * and any associated prefetch can no longer read that candidate. This callback
