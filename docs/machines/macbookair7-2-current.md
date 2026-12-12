@@ -8,7 +8,23 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
-## December 12 joint peer DMA exclusion pending native test
+## December 12 joint peer DMA exclusion passed on the Air
+
+Release `9dba1974cc698542` from `4fc0fcc78`, session
+`session-000662693ed688ed-00`. Native replay matched the checkpoint
+and exit at stage 13. The 14-page peer root at `0x401000` matched
+digest `0x4b2805f5c2132adc`. All three PCI inventories matched.
+The full 1,048,576-entry GGTT scan found no alternate surface aliases.
+All 1,484 fenced translations matched on each of three passes.
+
+The graphics VT-d drain completed in 1,931 µs within a 9,074 µs
+PCI interval. Command `0x900007` returned after the hold at `0x900002`.
+The peer root returned to `0x8afa8000`. The mailbox route passed
+264 checks. Guard epoch 1 closed at stage 3, both absence scans passed
+and all 512 CPU translations returned under entry `0x8ac000a3`.
+The display digest matched, all loans returned and GGTT writes were zero.
+This validates the bounded diagnostic only. Full ownership and tear-free
+presentation remain open.
 
 PR 301, integration main `2ebfba776`. On this Air only,
 `intel-edp-peer-isolate-v1` nests the existing peer root switch,
