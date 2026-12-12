@@ -8,7 +8,19 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
-## December 12 upper framebuffer mapping plan pending native test
+## December 12 upper framebuffer mapping rehearsal passed on the Air
+
+Release `902c0f65f6e736fa` at `7e1398fdb`, session
+`session-0006626a2e248b8a-00`. Stage 13 replay passed. All six ME
+and CPU remap samples matched the locked layout. All four active
+DMA tree checks passed. Both full GGTT scans matched. The RAM rehearsal
+encoded and reversed all 1,484 entries for the image at `0x411000`
+with replacement digest `0x587901ced03ce401`. The closing readback
+matched all 1,484 pages in 7,515 µs. CPU mapping, graphics command,
+peer root and display digest returned to baseline. No hardware GGTT
+stores or display switches occurred. Posted write completion, continuous
+firmware and internal GPU exclusion, and engine and L3 completion remain
+open.
 
 PR 301 at `98d9b233b`, integration base `2ebfba776`. Air6,1 PR 567
 and Pro11,2 PR 590 are separate. Check Management Engine and CPU
