@@ -193,13 +193,16 @@ static void test_display_identity_refusals(size_t used)
     assert(arena[bad.arena_pages * WORDS] == UINT64_MAX);
 }
 
-static size_t test_air_boot_identity(uint64_t private_end, bool proxy)
+static size_t test_air_boot_identity(uint64_t private_end, bool proxy, bool mailbox)
 {
     struct intel_peer_dma_layout air = layout;
     air.arena_pages = 16;
     air.scanout_begin = 0x8c001000;
     air.scanout_end = 0x8c5cd000;
-    const size_t used = (proxy ? intel_peer_dma_build_air_proxy_identity : intel_peer_dma_build_air_boot_identity)(&air, PRIVATE_BEGIN, private_end);
+    size_t (*build)(const struct intel_peer_dma_layout *, uint64_t, uint64_t) =
+        mailbox ? intel_peer_dma_build_air_mailbox_identity :
+        proxy ? intel_peer_dma_build_air_proxy_identity : intel_peer_dma_build_air_boot_identity;
+    const size_t used = build(&air, PRIVATE_BEGIN, private_end);
     assert(used && used <= air.arena_pages);
     const uint64_t holes[][2] = {{0x8b800000, 0x90000000}, {DISPLAY_BARS_BEGIN, DISPLAY_BARS_END}};
     for (size_t i = 0; i < sizeof holes / sizeof holes[0]; ++i) {
@@ -221,8 +224,19 @@ static size_t test_air_boot_identity(uint64_t private_end, bool proxy)
         assert(lookup(0x00a0, 0xc1614000, 1, used) == 0xc1614003);
         assert(!intel_peer_dma_build_air_proxy_identity(&air, 0xc1610000, 0xc1610000 + private_end - PRIVATE_BEGIN));
     }
+    if (mailbox) {
+        const uint64_t ranges[][2] = {{0x8ad03000,0x8ad06000},{0xfed1d000,0xfed1e000},{0xfed90000,0xfed92000}};
+        for (unsigned i = 0; i < 3; ++i) {
+            uint64_t first = ranges[i][0], end = ranges[i][1];
+            for (uint64_t page = first; page < end; page += PAGE)
+                assert(!lookup(0x00a0, page, 1, used));
+            assert(lookup(0x00a0, first - PAGE, 1, used) == ((first - PAGE) | 3));
+            assert(lookup(0x00a0, end, 1, used) == (end | 3));
+            assert(!build(&air, first, first + private_end - PRIVATE_BEGIN));
+        }
+    }
     air.scanout_end -= PAGE;
-    assert(!(proxy ? intel_peer_dma_build_air_proxy_identity : intel_peer_dma_build_air_boot_identity)(&air, PRIVATE_BEGIN, private_end));
+    assert(!build(&air, PRIVATE_BEGIN, private_end));
     return used;
 }
 
@@ -267,12 +281,16 @@ int main(int argc, char **argv)
         const size_t pages = test_identity(FULL_SCANOUT_END, false);
         return fwrite(arena, PAGE, pages, stdout) == pages ? 0 : 1;
     }
+    if (argc == 2 && strcmp(argv[1], "--qemu-mailbox-identity-image") == 0) {
+        const size_t pages = test_air_boot_identity(FULL_SCANOUT_END, true, true);
+        return fwrite(arena, PAGE, pages, stdout) == pages ? 0 : 1;
+    }
     if (argc == 2 && strcmp(argv[1], "--qemu-proxy-identity-image") == 0) {
-        const size_t pages = test_air_boot_identity(FULL_SCANOUT_END, true);
+        const size_t pages = test_air_boot_identity(FULL_SCANOUT_END, true, false);
         return fwrite(arena, PAGE, pages, stdout) == pages ? 0 : 1;
     }
     if (argc == 2 && strcmp(argv[1], "--qemu-fenced-identity-image") == 0) {
-        const size_t pages = test_air_boot_identity(FULL_SCANOUT_END, false);
+        const size_t pages = test_air_boot_identity(FULL_SCANOUT_END, false, false);
         return fwrite(arena, PAGE, pages, stdout) == pages ? 0 : 1;
     }
     if (argc == 2 && strcmp(argv[1], "--qemu-display-identity-image") == 0) {
@@ -287,8 +305,9 @@ int main(int argc, char **argv)
     test_identity_refusals(test_identity(PRIVATE_END, false));
     assert(test_identity(FULL_SCANOUT_END, false) <= 16);
     test_display_identity_refusals(test_identity(FULL_SCANOUT_END, true));
-    test_air_boot_identity(FULL_SCANOUT_END, true);
-    test_air_boot_identity(PRIVATE_END, false);
-    test_air_boot_identity(FULL_SCANOUT_END, false);
+    test_air_boot_identity(FULL_SCANOUT_END, true, false);
+    test_air_boot_identity(FULL_SCANOUT_END, true, true);
+    test_air_boot_identity(PRIVATE_END, false, false);
+    test_air_boot_identity(FULL_SCANOUT_END, false, false);
     puts("intel-peer-dma-tables: PASS confined and identity roots, permissions, reserved holes and bounds");
 }

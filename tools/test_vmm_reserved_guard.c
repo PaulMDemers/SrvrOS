@@ -37,6 +37,7 @@ static void vmm_reserved_switch_hook(void) {
  assert(d.walk.reason==VMM_ALIAS_BUSY && !other.object && reserved_mutations);++checks;
 }
 bool pmm_frame_has_tag(uint64_t physical,enum pmm_frame_tag tag) {
+ if(physical>=0x8ad03000 && physical<0x8ad06000) { assert(tag==PMM_FRAME_RESERVED); return true; }
  if(physical==0x8b811000) {
   assert(tag==PMM_FRAME_RESERVED);
   return bad_tag!=UINT32_MAX;
@@ -79,9 +80,12 @@ static void dual_aperture(void) {
  const uint64_t end=b.physical+4096ull*b.pages;
  uint64_t ports[]={0xc0002000,0xc0065000,0xc006e000,0xc0003000,0xc0004000,0xc0005000,
                    0xc0006000,0xc0007000,0xc1610000,0xc1611000,0xc1612000,0xc1613000};
- struct vmm_physical_span spans[]={{pa,1024},{pa+1024*4096ull,1024},{pa+2048*4096ull,1024}};
+ struct vmm_physical_span spans[]={{pa,1024},{pa+1024*4096ull,1024},{pa+2048*4096ull,1024},{0x8ad03000,3}};
  setup();
-#define DUAL(x,y) vmm_reserved_guard_begin_dual_aperture_ports(&guard,root,spans,3,52,&ram[1],1,x,y,ports,12,&result,&why)
+#define DUAL(x,y) vmm_reserved_guard_begin_dual_aperture_ports(&guard,root,spans,4,52,&ram[1],1,x,y,ports,12,&result,&why)
+ t[3][7]=0x8ad05003;
+ assert(!DUAL(a,b) && why.physical==0x8ad05000);
+ setup();
  ports[11]=ports[8];
  assert(!DUAL(a,b));
  ports[11]=0xc1613000;
@@ -100,6 +104,7 @@ static void dual_aperture(void) {
  assert(vmm_reserved_guard_aperture_held(&guard,root,a) && vmm_reserved_guard_aperture_held(&guard,root,b));
  assert(!vmm_reserved_guard_aperture_held(&guard,root,overlap));
  for(unsigned route=0;route<3;route++) {
+  for(unsigned i=0;i<3;i++)refused_map(route,0x8ad03000+4096*i,3);
   refused_map(route,a.physical,3);
   refused_map(route,b.physical,3);
   refused_map(route,end-4096,3);

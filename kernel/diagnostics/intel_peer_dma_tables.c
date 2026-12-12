@@ -161,7 +161,7 @@ static bool identity_leaves(struct table_builder *builder, uint64_t *table,
     return true;
 }
 
-enum identity_policy {IDENTITY_PLAIN, IDENTITY_DISPLAY_BARS, IDENTITY_AIR_BOOT, IDENTITY_AIR_PROXY};
+enum identity_policy {IDENTITY_PLAIN, IDENTITY_DISPLAY_BARS, IDENTITY_AIR_BOOT, IDENTITY_AIR_PROXY, IDENTITY_AIR_MAILBOX};
 
 static size_t build_identity(const struct intel_peer_dma_layout *layout,
                              uint64_t private_begin, uint64_t private_end, enum identity_policy policy)
@@ -185,15 +185,23 @@ static size_t build_identity(const struct intel_peer_dma_layout *layout,
           overlap(private_begin, private_end, BAR0_BEGIN, BAR0_END) ||
           overlap(layout->scanout_begin, layout->scanout_end, BAR2_BEGIN, BAR0_END)))) return 0;
 
-    if (policy == IDENTITY_AIR_PROXY &&
+    if (policy >= IDENTITY_AIR_PROXY &&
         (overlap(layout->arena_physical, arena_end, INTEL_HDA_BASE, INTEL_HDA_BASE + 0x4000) ||
          overlap(private_begin, private_end, INTEL_HDA_BASE, INTEL_HDA_BASE + 0x4000))) return 0;
     const struct physical_range holes[] = {
         {layout->arena_physical, arena_end}, {private_begin, private_end}, {INTERRUPT_BEGIN, INTERRUPT_END},
         {BAR2_BEGIN, BAR0_END}, {INTEL_DMA_RMRR_BEGIN, INTEL_DMA_RMRR_END},
         {INTEL_HDA_BASE, INTEL_HDA_BASE + 0x4000},
+        {AIR_OPREGION_START, AIR_OPREGION_START + AIR_OPREGION_PAGES * PAGE_SIZE},
+        {0xfed1d000, 0xfed1e000}, /* PCH trap configuration */
+        {0xfed90000, 0xfed92000}, /* Graphics and peer VT-d register pages */
     };
-    const size_t hole_count = 3 + (size_t)policy;
+    const size_t hole_count = policy == IDENTITY_AIR_MAILBOX ?
+        sizeof holes / sizeof holes[0] : 3 + (size_t)policy;
+    if (policy == IDENTITY_AIR_MAILBOX)
+        for (size_t i = 6; i < hole_count; ++i)
+            if (overlap(layout->arena_physical, arena_end, holes[i].begin, holes[i].end) ||
+                overlap(private_begin, private_end, holes[i].begin, holes[i].end)) return 0;
     struct table_builder builder = {.layout = layout};
     uint64_t root_phys, context_phys, bus_zero_phys, pml4_phys;
     uint64_t *root = new_page(&builder, &root_phys);
@@ -250,4 +258,13 @@ size_t intel_peer_dma_build_air_proxy_identity(const struct intel_peer_dma_layou
         layout->scanout_end != layout->scanout_begin + AIR_BOOT_SCANOUT_PAGES * PAGE_SIZE)
         return 0;
     return build_identity(layout, private_begin, private_end, IDENTITY_AIR_PROXY);
+}
+
+size_t intel_peer_dma_build_air_mailbox_identity(const struct intel_peer_dma_layout *layout,
+                                              uint64_t private_begin, uint64_t private_end)
+{
+    if (!layout || private_end - private_begin != AIR_BOOT_SCANOUT_PAGES * PAGE_SIZE || layout->scanout_begin != 0x8c001000ull ||
+        layout->scanout_end != layout->scanout_begin + AIR_BOOT_SCANOUT_PAGES * PAGE_SIZE)
+        return 0;
+    return build_identity(layout, private_begin, private_end, IDENTITY_AIR_MAILBOX);
 }

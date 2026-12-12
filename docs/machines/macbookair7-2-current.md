@@ -8,6 +8,28 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
+## December 11 firmware mailbox exclusion pending native test
+
+PR 301 on `dfe1b513e`, integration main `2ebfba776`. The opt-in
+`intel-edp-peer-mailbox-v1` trial preserves the display audio profile
+and adds a fourth reserved CPU span. The unaligned 8 KiB graphics
+OpRegion at `0x8ad03190` must occupy three pages in one ACPI NVS
+resource. The guard rejects even a read alias. The peer root also
+excludes those three pages, the PCH trap page and both VT-d units.
+
+Require ASLS and SWSCI to match the reference values throughout the
+inventory and graphics root checks. Also check PCH routing, PMCON,
+SMI enable and CPU SMI count. Require matching PCH status and trap
+samples before and after the trial. No mailbox access, SMI masking,
+GGTT store or plane switch. An uncertain restoration can halt before
+USB logging. The sample checks do not exclude SMM or internal device
+traffic, retire earlier peer writes or establish fresh GT completion.
+
+Q35 exercised DMA reads and writes to all three OpRegion pages and
+checked reachable neighbors. Host tests checked the trap and remapper
+holes without writing those registers. Require a reconstructed table
+digest on replay and the full proxy and surface evidence.
+
 ## December 11 display audio exclusion diagnostic passed on the Air
 
 Release `57463dbc51c70def` from `ee75df7e2` reached stage 13 in

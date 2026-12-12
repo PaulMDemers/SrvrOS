@@ -25,6 +25,7 @@ DENIED = 0x66a91bf113588253
 PRIVATE_END = 0x201000
 PRIVATE_MARKER = 0xe227ac923e905c53
 RMRR = (0x8b800000, 0x8c001000, 0x8d081000, 0x8d64c000, 0x8ffff000)
+MAILBOX = (0x8ad03000, 0x8ad04000, 0x8ad05000)
 HDA = tuple(range(0xc1610000, 0xc1614000, PAGE))
 DISPLAY_BARS = (0xb0000000, 0xbffff000, 0xc0000000, 0xc0800000, 0xc0fff000)
 
@@ -218,7 +219,7 @@ def qualify(qtest, image, process, deny_all):
     assert qtest.command("readq", SCANOUT_TAIL) == MARKER
 
 
-def qualify_identity(qtest, image, process, private_end=PRIVATE_END, display_bars=False, fenced=False, proxy=False):
+def qualify_identity(qtest, image, process, private_end=PRIVATE_END, display_bars=False, fenced=False, proxy=False, mailbox=False):
     cap = qtest.command("readq", VTD + 8)
     assert cap & (3 << 34) == (3 << 34)
     devices = [qtest.edu(slot) for slot in range(0x14, 0x17)]
@@ -231,13 +232,15 @@ def qualify_identity(qtest, image, process, private_end=PRIVATE_END, display_bar
         qtest.shared_memory_bar(0x11, 0xc0000000)
         qtest.command("writeq", SOURCE, MARKER)
         qtest.dma(devices[0], SOURCE)
-        for target in DISPLAY_BARS + (RMRR if fenced else ()) + (HDA if proxy else ()):
+        for target in DISPLAY_BARS + (RMRR if fenced else ()) + (HDA if proxy else ()) + (MAILBOX if mailbox else ()):
             qtest.command("writeq", target, DENIED)
             qtest.dma(devices[0], target, write=True)
             assert qtest.command("readq", target) == MARKER
         holes.extend(DISPLAY_BARS)
         if proxy:
             holes.extend(HDA)
+        if mailbox:
+            holes.extend(MAILBOX)
         if fenced:
             holes.extend(RMRR)
     for hole in holes:
@@ -257,7 +260,7 @@ def qualify_identity(qtest, image, process, private_end=PRIVATE_END, display_bar
     if display_bars:
         qualify_io_decode(qtest)
     for edu in devices:
-        for neighbor in (SOURCE - PAGE, private_end) + ((0x8b7ff000, 0x90000000) if fenced else ()) + ((0xc160f000, 0xc1614000) if proxy else ()):
+        for neighbor in (SOURCE - PAGE, private_end) + ((0x8b7ff000, 0x90000000) if fenced else ()) + ((0xc160f000, 0xc1614000) if proxy else ()) + ((0x8ad02000, 0x8ad06000) if mailbox else ()):
             qtest.command("writeq", neighbor, MARKER)
             qtest.dma(edu, neighbor)
             qtest.dma(edu, witness, write=True)
@@ -286,13 +289,13 @@ def qualify_identity(qtest, image, process, private_end=PRIVATE_END, display_bar
         assert qtest.command("readq", witness) == PRIVATE_MARKER
     if display_bars:
         qtest.dma(devices[0], SOURCE)
-        for target in DISPLAY_BARS + (RMRR if fenced else ()) + (HDA if proxy else ()):
+        for target in DISPLAY_BARS + (RMRR if fenced else ()) + (HDA if proxy else ()) + (MAILBOX if mailbox else ()):
             qtest.command("writeq", target, DENIED)
             qtest.dma(devices[0], target, write=True)
             assert qtest.command("readq", target) == PRIVATE_MARKER
 
 
-def run(image, control, qualify_image, display_bars=False, fenced=False, proxy=False):
+def run(image, control, qualify_image, display_bars=False, fenced=False, proxy=False, mailbox=False):
     with tempfile.TemporaryDirectory(prefix="sr-vtd-") as tmp:
         path = pathlib.Path(tmp)
         bios = path / "halt.bin"
@@ -367,7 +370,14 @@ def main():
     assert fenced_identity(ROOT, SOURCE, proxy=True) == (len(image) // PAGE, digest)
     run(image, sys.argv[2], lambda q, data, ctrl: qualify_identity(
         q, data, ctrl, SOURCE + 1484 * PAGE, display_bars=True, fenced=True, proxy=True), display_bars=True, fenced=True, proxy=True)
-    print("intel-peer-dma-q35: PASS display HDA, fenced scanout RMRR, confined, deny-all and identity roots, graphics BAR denial, I/O decode and restoration")
+    image = subprocess.check_output([sys.argv[1], "--qemu-mailbox-identity-image"])
+    digest = 14695981039346656037
+    for word, in struct.iter_unpack('<Q', image):
+        digest = ((digest ^ word) * 1099511628211) & 0xffffffffffffffff
+    assert fenced_identity(ROOT, SOURCE, proxy=True, mailbox=True) == (len(image) // PAGE, digest)
+    run(image, sys.argv[2], lambda q, data, ctrl: qualify_identity(
+        q, data, ctrl, SOURCE + 1484 * PAGE, display_bars=True, fenced=True, proxy=True, mailbox=True), display_bars=True, fenced=True, proxy=True, mailbox=True)
+    print("intel-peer-dma-q35: PASS OpRegion, display HDA, fenced scanout RMRR, confined, deny-all and identity roots, graphics BAR denial, I/O decode and restoration")
 
 
 if __name__ == "__main__":

@@ -15,6 +15,8 @@ RC6_PROFILE = 'intel-edp-peer-rc6-v1'
 DISPLAY_BARS_PROFILE = 'intel-edp-peer-display-bars-v1'
 BARS_DRAIN_PROFILE = 'intel-edp-peer-bars-drain-v1'
 IO_DECODE_PROFILE = 'intel-edp-peer-io-decode-v1'
+MAILBOX_PROFILE = 'intel-edp-peer-mailbox-v1'
+MAILBOX_ROW = 'intel-peer-mailbox:'
 PROXY_PROFILE = 'intel-edp-peer-proxy-v1'
 PROXY_ROW = 'intel-peer-proxy:'
 SURFACE_PROFILE = 'intel-edp-peer-surface-v1'
@@ -65,10 +67,12 @@ XHCI_HEX = ('id', 'bar_lo', 'bar_hi', 'pci_command', 'cap', 'hcs', 'hcc', 'ext')
 XHCI_KEYS = ('v', 'step', *XHCI_HEX, 'mtrr', 'pat', 'effective')
 
 
-def fenced_identity(arena, private, *, proxy=False):
+def fenced_identity(arena, private, *, proxy=False, mailbox=False):
     """Reconstruct the Air-only VT-d table from its two RAM addresses."""
     holes = [(0x8b800000, 0x90000000), (0xb0000000, 0xc1000000), (0xfee00000, 0xfef00000)]
-    if proxy:
+    if mailbox:
+        holes.extend([(0x8ad03000, 0x8ad06000), (0xfed1d000, 0xfed1e000), (0xfed90000, 0xfed92000)])
+    if proxy or mailbox:
         holes.append((0xc1610000, 0xc1614000))
     for start, size in ((arena, IDENTITY_ARENA_BYTES), (private, SCANOUT_PAGES * 4096)):
         if not start or start & 4095 or start + size > 1 << 32 or any(
@@ -108,8 +112,8 @@ def fenced_identity(arena, private, *, proxy=False):
 
 
 def recipe(command, *, preflight=False, identity_live=False, scanout=False, graphics=False, rc6=False,
-           display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False):
-    mode = ('peer-proxy' if proxy else 'peer-surface' if surface else 'peer-fenced-drain' if fenced_drain else 'peer-frame' if private_frame else 'peer-upper-drain' if upper_drain else 'peer-fresh-range' if fresh_range else
+           display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False, mailbox=False):
+    mode = ('peer-mailbox' if mailbox else 'peer-proxy' if proxy else 'peer-surface' if surface else 'peer-fenced-drain' if fenced_drain else 'peer-frame' if private_frame else 'peer-upper-drain' if upper_drain else 'peer-fresh-range' if fresh_range else
             'peer-io-decode' if close_io else
             'peer-bars-drain' if display_bars and graphics else
             'peer-display-bars' if display_bars else 'peer-rc6' if rc6 else
@@ -126,7 +130,8 @@ def recipe(command, *, preflight=False, identity_live=False, scanout=False, grap
 
 
 def result(text, *, native=True, preflight=False, identity_live=False, scanout=False, graphics=False, rc6=False,
-           display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False):
+           display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False, mailbox=False):
+    proxy |= mailbox
     surface |= proxy
     fenced_drain |= surface
     upper_drain |= fenced_drain
@@ -522,7 +527,7 @@ def result(text, *, native=True, preflight=False, identity_live=False, scanout=F
                 raise ValueError('Invalid PCH SMI sample')
             sample['armed_traps'] = sum((sample[key] & 1) << i for i, key in enumerate(trap_words))
         if (stage < 4 or (report['begin'] and samples[0]['end'] > report['begin'])
-                or (len(samples) == 2 and (stage != IDENTITY_COMPLETE or report['switch']['step'] != 5
+                or (len(samples) == 2 and ((stage != IDENTITY_COMPLETE and not (mailbox and stage == 9)) or report['switch']['step'] != 5
                                            or not report['end'] or samples[1]['begin'] < report['end']))):
             raise ValueError('PCH SMI sample escaped the remapper boundaries')
         report['pch_smi'] = samples
@@ -558,7 +563,7 @@ def result(text, *, native=True, preflight=False, identity_live=False, scanout=F
             raise ValueError('Invalid fenced observation')
         proof = fields(fenced_rows[0].removesuffix(suffix), FENCED_ROW,
                        ('v', 'root', 'passes', 'entries'), ('root',))
-        if (identity['step'] == 5 and fenced_identity(identity['arena'], identity['private'], proxy=proxy)
+        if (identity['step'] == 5 and fenced_identity(identity['arena'], identity['private'], proxy=proxy, mailbox=mailbox)
                 != (identity['pages'], identity['digest'])):
             raise ValueError('Peer tables differ from the RMRR exclusion policy')
         if (proof['root'] != switch['active_root'] or proof['passes'] != len(points)
@@ -607,10 +612,30 @@ def result(text, *, native=True, preflight=False, identity_live=False, scanout=F
                 or (count and ((fuse & 0xc4100000) != 0x100000 or video >> 31 or codec != 0x80862808
                                or audio & (1 << 30) or well == 0xffffffff or not well & (1 << 30)))
                 or (complete and (count != 2 or checks < 7 or strap != fuse))
-                or (count == 2 and not complete)
+                or (count == 2 and not complete and not (mailbox and stage == 9))
                 or (not native and any(data[k] for k in keys[1:]))):
             raise ValueError('Invalid display audio exclusion or wireless observation')
         report['proxy'] = data
+    mailbox_rows = [line for line in lines if line.startswith(MAILBOX_ROW)]
+    if len(mailbox_rows) != int(mailbox):
+        raise ValueError('Missing or unexpected firmware mailbox receipt')
+    if mailbox:
+        if not mailbox_rows[0].endswith(suffix):
+            raise ValueError('Unexpected firmware authority')
+        keys = ('v', 'nvs', 'pages', 'checks', 'asls', 'swsci', 'stable')
+        box = fields(mailbox_rows[0].removesuffix(suffix), MAILBOX_ROW, keys, ('asls', 'swsci'))
+        nvs, pages, checks, asls, swsci, stable = (box[k] for k in keys[1:])
+        if (nvs > 1 or pages != (3 if epoch else 0) or checks >= 1 << 32
+                or (checks and (not nvs or not pch_rows)) or (pages and not checks)
+                or max(asls, swsci) >= 1 << 32 or (not pages and (asls or swsci))
+                or (report['switch']['step'] and (not pages or (asls, swsci) != (0x8ad03190, 0x8000)))
+                or stable != int(complete)
+                or (complete and (checks < 7 or checks + 1 != data['checks'] or len(pch_rows) != 2
+                                  or any(report['pch_smi'][0][k] != report['pch_smi'][1][k]
+                                         for k in (*control_words, *trap_words))))
+                or (not native and any(box[k] for k in keys[1:]))):
+            raise ValueError('Invalid firmware mailbox guard or changed routing')
+        report['mailbox'] = box
     marker = 'laptop-capture: completed=' + ('yes' if complete else 'NO')
     if [line for line in lines if line.startswith('laptop-capture: completed=')] != [marker]:
         raise ValueError('Peer control and capture completion differ')
@@ -619,12 +644,12 @@ def result(text, *, native=True, preflight=False, identity_live=False, scanout=F
 
 
 def checkpoint(pre, terminal, native=False, *, preflight=False, identity_live=False, scanout=False, graphics=False,
-               rc6=False, display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False):
+               rc6=False, display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False, mailbox=False):
     checkpoint_prefixes = ('laptop-capture: boot options=', 'intel-display-', 'intel-backing-',
                            'intel-cache-', ROW + ' v=', XHCI_ROW, INVENTORY_ROW, TABLE_ROW, PCI_ROW, IDENTITY_ROW,
                            EFI_PREPARATION_ROW, EFI_TRANSITION_ROW, EFI_GRAPHICS_ROW, EFI_LIFETIME_ROW, EFI_CLONE_ROW,
                            SWITCH_ROW, SCANOUT_ROW, DISPLAY_BARS_ROW, GRAPHICS_DRAIN_ROW, GRAPHICS_SCOPE_ROW,
-                           JOINED_ROW, IO_DECODE_ROW, PCH_SMI_ROW, RC6_ROW, FRESH_RANGE_ROW, TILED_RANGE_ROW, FRAME_ROW, FENCED_ROW, SURFACE_ROW, PROXY_ROW)
+                           JOINED_ROW, IO_DECODE_ROW, PCH_SMI_ROW, RC6_ROW, FRESH_RANGE_ROW, TILED_RANGE_ROW, FRAME_ROW, FENCED_ROW, SURFACE_ROW, PROXY_ROW, MAILBOX_ROW)
     before = [line for line in pre.splitlines() if line.startswith(checkpoint_prefixes)]
     after = [line for line in terminal.splitlines() if line.startswith(checkpoint_prefixes)]
     commands = [line.split('=', 1)[1] for line in before if line.startswith(checkpoint_prefixes[0])]
@@ -632,7 +657,7 @@ def checkpoint(pre, terminal, native=False, *, preflight=False, identity_live=Fa
         raise ValueError('Pre-driver peer DMA checkpoint changed')
     mode = dict(preflight=preflight, identity_live=identity_live, scanout=scanout, graphics=graphics, rc6=rc6,
                 display_bars=display_bars, close_io=close_io, fresh_range=fresh_range, upper_drain=upper_drain, private_frame=private_frame,
-                fenced_drain=fenced_drain, surface=surface, proxy=proxy)
+                fenced_drain=fenced_drain, surface=surface, proxy=proxy, mailbox=mailbox)
     recipe(commands[0], **mode)
     result(terminal, native=native, **mode)
     return True

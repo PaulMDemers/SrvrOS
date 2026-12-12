@@ -231,12 +231,39 @@ class PeerBootTest(unittest.TestCase):
     def fenced_fixture(self, mode):
         from intel_edp_peer_dma import fenced_identity
         command, pre, samples = self.upper_fixture(mode)
-        pages, digest = fenced_identity(0x401000, 0x411000, proxy=mode == 'peer-proxy')
+        pages, digest = fenced_identity(0x401000, 0x411000, proxy=mode == 'peer-proxy', mailbox=mode == 'peer-mailbox')
         pre = pre.replace('pages=9 digest=0x1234', f'pages={pages} digest={digest:#x}')
         pre += ('intel-peer-tiled-range: v=1 first=4224 pages=1484 physical=0x8d081000 '
                 'matches=1484 aliases=0 verified=1 authority=none\n')
         row = 'intel-peer-fenced: v=1 root=0x401000 passes=3 entries=4452 authority=none\n'
         return command, pre, row, samples
+
+    def test_mailbox_exclusion(self):
+        from intel_edp_peer_dma import MAILBOX_PROFILE
+        command, pre, fenced, _ = self.fenced_fixture('peer-mailbox')
+        row = ('intel-peer-mailbox: v=1 nvs=1 pages=3 checks=11 asls=0x8ad03190 swsci=0x8000 '
+               'stable=1 authority=none\n')
+        pch = ('pmcon=0x12e4 enable=0x33 status=0x100 trap_status=0x0 '
+               'trap0=0xf000fc2001 trap1=0x0 trap2=0x0 trap3=0x0 authority=0\n')
+        after = 'intel-peer-pch-smi: v=1 phase=1 begin=868100 end=868400 ' + pch
+        end = (fenced + row + 'intel-peer-proxy: v=1 samples=2 checks=12 command=0x6 strap=0x20100042 video=0x0 '
+               'codec=0x80862808 audio=0x0 well=0x40000000 smi=7 authority=none\n'
+               'intel-peer-surface: v=1 epoch=2 aperture=0xb1080000 physical=0x8d081000 pages=1484 '
+               'pins=4 routes=6 strap=0x20100042 blockers=0 fault=0 authority=none\n'
+               'intel-peer-pch-smi: v=1 phase=0 begin=900 end=950 ' + pch + after + 'laptop-capture: completed=yes\n')
+        recipe, result, checkpoint = trial_parsers(MAILBOX_PROFILE)
+        self.assertEqual(recipe(command)['volume'], '37d8c5d0')
+        self.assertTrue(checkpoint(pre + end.split('laptop-capture:')[0], pre + end, native=True))
+        for old, new in (('nvs=1','nvs=0'), ('checks=11','checks=10'), ('pages=3','pages=2'),
+                         ('0x8ad03190','0x8ad03194'), ('0x8000','0x8001'), ('stable=1','stable=0'),
+                         ('authority=none','authority=write'), (row,''), (row,row*2)):
+            with self.subTest(field=old), self.assertRaises(ValueError):
+                result(pre + end.replace(row, row.replace(old,new)))
+        for drift in ('', after.replace('0x33','0x31'), after.replace('0xf000fc2001','0x0')):
+            with self.assertRaises(ValueError):
+                result(pre + end.replace(after, drift))
+        with self.assertRaises(ValueError):
+            result(self.fenced_fixture('peer-proxy')[1] + end)
 
     def test_display_audio_exclusion(self):
         from intel_edp_peer_dma import PROXY_PROFILE

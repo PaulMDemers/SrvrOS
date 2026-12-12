@@ -1,4 +1,5 @@
 #include <srvros/intel_display_hda.h>
+#include <srvros/intel_peer_dma_tables.h>
 #include <srvros/intel_bdw_edp_baseline.h>
 #include <srvros/intel_bdw_edp_platform.h>
 #include <srvros/intel_bdw_pci_hold.h>
@@ -81,7 +82,7 @@ struct edp_live_census {
         unsigned blockers;
     } readers[2];
     unsigned reader_samples;
-    bool single_span, guard_alternate, guard_proxy;
+    bool single_span, guard_alternate, guard_proxy, guard_mailbox;
 };
 
 enum edp_census_stop {
@@ -1053,12 +1054,13 @@ static bool edp_live_guard_step(struct edp_adapter *a, struct edp_live_census *l
                 if (live->guard_proxy)
                     for (unsigned i = 0; i < 4; ++i) ports[count++] = INTEL_HDA_BASE + 4096u * i;
                 const struct vmm_physical_span guarded[] = {spans[0], spans[1],
-                    {spans[1].physical + BDW_EDP_FENCED_BASE, BDW_EDP_BACKING_PAGES}};
+                    {spans[1].physical + BDW_EDP_FENCED_BASE, BDW_EDP_BACKING_PAGES},
+                    {AIR_OPREGION_START, AIR_OPREGION_PAGES}};
                 const struct vmm_physical_span alternate = {0xb0000000ull + BDW_EDP_FENCED_BASE,
                                                              BDW_EDP_BACKING_PAGES};
                 ok = live->first_pte == 0x8c001001ull &&
                     vmm_reserved_guard_begin_dual_aperture_ports(&live->cpu_guard,a->backing.common.cr3,
-                        guarded,3,cache.cpu.physical_bits,ram.ranges,ram.count,aperture,alternate,
+                        guarded,live->guard_mailbox ? 4 : 3,cache.cpu.physical_bits,ram.ranges,ram.count,aperture,alternate,
                         ports,count,&inventory,&detail);
             } else {
                 ok = vmm_reserved_guard_begin_aperture_ports(&live->cpu_guard,a->backing.common.cr3,spans,2,

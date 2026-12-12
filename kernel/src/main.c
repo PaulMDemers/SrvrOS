@@ -762,18 +762,21 @@ void kmain(void) {
     const bool peer_dma_io_decode = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_IO_DECODE);
     const bool peer_dma_frame = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_FRAME);
     const bool peer_dma_fresh_range = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_FRESH_RANGE);
+    const bool peer_dma_mailbox = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_MAILBOX);
     const bool peer_dma_proxy = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_PROXY);
     const bool peer_dma_surface = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_SURFACE);
     const bool peer_dma_fenced = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_FENCED_DRAIN);
     const bool peer_dma_upper_drain = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_UPPER_DRAIN);
     const bool peer_dma_capture = peer_dma_preflight || peer_dma_identity || peer_dma_scanout ||
         peer_dma_graphics_drain || peer_dma_rc6 || peer_dma_display_bars || peer_dma_bars_drain || peer_dma_io_decode ||
-        peer_dma_proxy || peer_dma_surface || peer_dma_fenced || peer_dma_frame || peer_dma_fresh_range || peer_dma_upper_drain || edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_HOLD);
+        peer_dma_mailbox || peer_dma_proxy || peer_dma_surface || peer_dma_fenced || peer_dma_frame || peer_dma_fresh_range || peer_dma_upper_drain || edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_HOLD);
     int peer_dma_result = 0;
     if (peer_dma_capture) {
         /* Flush console damage before the trial pins out framebuffer writers. */
         boot_set_framebuffer_quiet(false);
-        console_write(peer_dma_proxy ?
+        console_write(peer_dma_mailbox ?
+            "intel-peer-boot: guarding firmware mailbox pages and checking routing across the graphics drain. No input.\n" :
+            peer_dma_proxy ?
             "intel-peer-boot: protecting display audio and sampling wireless controls across the graphics drain. No input.\n" :
             peer_dma_surface ?
             "intel-peer-boot: guarding both CPU ranges and checking display readers across the graphics drain. No input.\n" :
@@ -803,7 +806,8 @@ void kmain(void) {
             "intel-peer-boot: automatic unpublished identity-root preflight. No input, volume 1%.\n" :
             "intel-peer-boot: automatic pre-driver peer DMA isolation and restoration. No input, volume 1%.\n");
         console_write("intel-peer-boot: the original panel remains active. If unchanged after 60s, photograph and restart manually.\n");
-        peer_dma_result = intel_peer_dma_probe_boot(peer_dma_proxy ? INTEL_PEER_BOOT_PROXY :
+        peer_dma_result = intel_peer_dma_probe_boot(peer_dma_mailbox ? INTEL_PEER_BOOT_MAILBOX :
+            peer_dma_proxy ? INTEL_PEER_BOOT_PROXY :
             peer_dma_surface ? INTEL_PEER_BOOT_SURFACE :
             peer_dma_fenced ? INTEL_PEER_BOOT_FENCED_DRAIN :
             peer_dma_upper_drain ? INTEL_PEER_BOOT_UPPER_DRAIN :
