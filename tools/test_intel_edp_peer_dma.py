@@ -445,6 +445,32 @@ class PeerBootTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check(pre,bad,native=True)
 
+        from intel_edp_peer_dma import OWNER_PROFILE
+        parse, decode, check = trial_parsers(OWNER_PROFILE)
+        lease = ('intel-peer-owner: v=1 phase=5 failed=0 checks=702 begin=864020 planned=864800 '
+                 'end=864900 limit=942500 display=1 guard=2 cpu=0x1000 dma=0x401000 upper=2 lower=3 '
+                 'image=0x411000 peer_end=847910 graphics_end=849000 hardware=0 authority=none\n')
+        held_frame = frame.replace('760000','864030').replace('846400','864710')
+        owned = packet.replace('peer-bar srvros.', 'peer-owner srvros.').replace(frame,lease+held_frame)
+        pre = owned.split('laptop-capture: completed=')[0]
+        self.assertTrue(check(pre,owned,native=True))
+        self.assertFalse(decode(owned)['native_complete'])
+        for old,new in [('phase=5','phase=6'), ('checks=702','checks=0'), ('failed=0','failed=1'),
+                        ('864020','864009'), ('864800','864700'), ('864900','865001'), ('942500','942501'),
+                        ('display=1','display=0'), ('guard=2','guard=3'), ('0x1000','0x1001'),
+                        ('0x401000','0x402000'), ('lower=3','lower=2'), ('0x411000','0x412000'),
+                        ('847910','847909'), ('849000','849001'), ('hardware=0','hardware=1'),
+                        ('authority=none','authority=write'), (lease,''), (lease,lease*2)]:
+            bad = owned.replace(lease,lease.replace(old,new))
+            with self.subTest(field=old), self.assertRaises(ValueError):
+                decode(bad)
+            with self.assertRaises(ValueError):
+                check(pre,bad,native=True)
+        with self.assertRaises(ValueError):
+            decode(owned.replace(held_frame,frame))
+        with self.assertRaises(ValueError):
+            decode(owned.replace('864710','865001'))
+
     def test_display_audio_exclusion(self):
         from intel_edp_peer_dma import PROXY_PROFILE
         command, pre, fenced, _ = self.fenced_fixture('peer-proxy')

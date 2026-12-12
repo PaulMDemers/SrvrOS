@@ -8,6 +8,27 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
+## December 12 early boot frame owner pending native test
+
+Air7,2 PR 301 at `de261b249`, integration base `2ebfba776`. PR 567
+and PR 590 cover separate machines. Bind the boot display lease, CPU
+guard, upper range, private RAM, active peer root and both completed
+memory drains under the same graphics PCI hold. Run the renderer and
+mapping rehearsal before PCI restoration. Keep the full GT reset,
+hardware GGTT stores, engine submission and plane switches disabled.
+
+The opt-in `peer-owner` diagnostic reserves the last 5 ms of the 100 ms
+PCI budget for restoration. Expect phase 5 after a verified private draw,
+flush, simulated bind and rollback, followed by the independent RAM and
+GGTT checks. Phase 6 records a refused attempt. Phase 0 means the owner
+was never entered. All three grant zero hardware write authority.
+Host tests cover binding drift, reentry, timeout, clock reversal and
+each child failure. Native timing and restoration still need verification.
+
+Outstanding work includes firmware and internal requester exclusion,
+retirement of writes targeting GPU registers, engine and cache retirement,
+and an independent check of translated access before scanout.
+
 ## December 12 CPU graphics register exclusion passed on the Air
 
 Release `1134b16437e81475` at `da147a852`, session

@@ -25,7 +25,7 @@ static bool peer_frame_held(void *context)
         peer_frames_tagged(peer_trial.identity_private, BDW_PRIVATE_PAGES, PMM_FRAME_DMA);
 }
 
-static bool peer_frame_flush(void *context, void *address, uint32_t bytes)
+static bool peer_frame_flush_range(void *address, uint32_t bytes)
 {
     uintptr_t base = (uintptr_t)pmm_phys_to_virt(peer_trial.identity_private);
     if (!bytes || bytes > 65536 || bytes % 4096 ||
@@ -35,7 +35,12 @@ static bool peer_frame_flush(void *context, void *address, uint32_t bytes)
     for (unsigned i = 0; i < bytes; i += 64)
         __asm__ volatile("clflush (%0)" :: "r"((uint8_t *)address + i) : "memory");
     __asm__ volatile("mfence" ::: "memory");
-    return peer_frame_held(context);
+    return true;
+}
+
+static bool peer_frame_flush(void *context, void *address, uint32_t bytes)
+{
+    return peer_frame_flush_range(address,bytes) && peer_frame_held(context);
 }
 
 static bool peer_frame_boundary(struct edp_adapter *a, const struct vmm_alias_span *span)

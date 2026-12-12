@@ -762,6 +762,7 @@ void kmain(void) {
     const bool peer_dma_io_decode = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_IO_DECODE);
     const bool peer_dma_frame = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_FRAME);
     const bool peer_dma_fresh_range = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_FRESH_RANGE);
+    const bool peer_dma_owner = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_OWNER);
     const bool peer_dma_bar = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_BAR);
     const bool peer_dma_plan = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_PLAN);
     const bool peer_dma_shadow = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_SHADOW);
@@ -776,12 +777,14 @@ void kmain(void) {
     const bool peer_dma_upper_drain = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_UPPER_DRAIN);
     const bool peer_dma_capture = peer_dma_preflight || peer_dma_identity || peer_dma_scanout ||
         peer_dma_graphics_drain || peer_dma_rc6 || peer_dma_display_bars || peer_dma_bars_drain || peer_dma_io_decode ||
-        peer_dma_bar || peer_dma_plan || peer_dma_shadow || peer_dma_route || peer_dma_retire || peer_dma_isolate || peer_dma_split || peer_dma_mailbox || peer_dma_proxy || peer_dma_surface || peer_dma_fenced || peer_dma_frame || peer_dma_fresh_range || peer_dma_upper_drain || edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_HOLD);
+        peer_dma_owner || peer_dma_bar || peer_dma_plan || peer_dma_shadow || peer_dma_route || peer_dma_retire || peer_dma_isolate || peer_dma_split || peer_dma_mailbox || peer_dma_proxy || peer_dma_surface || peer_dma_fenced || peer_dma_frame || peer_dma_fresh_range || peer_dma_upper_drain || edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_HOLD);
     int peer_dma_result = 0;
     if (peer_dma_capture) {
         /* Flush console damage before the trial pins out framebuffer writers. */
         boot_set_framebuffer_quiet(false);
-        console_write(peer_dma_bar ?
+        console_write(peer_dma_owner ?
+            "intel-peer-boot: rendering a private frame under the boot GPU owner. No panel change. No input.\n" :
+            peer_dma_bar ?
             "intel-peer-boot: checking CPU write exclusion across all graphics register and GGTT pages. No panel change. No input.\n" :
             peer_dma_plan ?
             "intel-peer-boot: checking locked memory routes and rehearsing GPU mappings in RAM. No panel change. No input.\n" :
@@ -827,7 +830,8 @@ void kmain(void) {
             "intel-peer-boot: automatic unpublished identity-root preflight. No input, volume 1%.\n" :
             "intel-peer-boot: automatic pre-driver peer DMA isolation and restoration. No input, volume 1%.\n");
         console_write("intel-peer-boot: the original panel remains active. If unchanged after 60s, photograph and restart manually.\n");
-        peer_dma_result = intel_peer_dma_probe_boot(peer_dma_bar ? INTEL_PEER_BOOT_BAR :
+        peer_dma_result = intel_peer_dma_probe_boot(peer_dma_owner ? INTEL_PEER_BOOT_OWNER :
+            peer_dma_bar ? INTEL_PEER_BOOT_BAR :
             peer_dma_plan ? INTEL_PEER_BOOT_PLAN :
             peer_dma_shadow ? INTEL_PEER_BOOT_SHADOW :
             peer_dma_route ? INTEL_PEER_BOOT_ROUTE :

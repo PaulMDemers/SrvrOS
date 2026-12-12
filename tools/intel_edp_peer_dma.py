@@ -15,6 +15,8 @@ RC6_PROFILE = 'intel-edp-peer-rc6-v1'
 DISPLAY_BARS_PROFILE = 'intel-edp-peer-display-bars-v1'
 BARS_DRAIN_PROFILE = 'intel-edp-peer-bars-drain-v1'
 IO_DECODE_PROFILE = 'intel-edp-peer-io-decode-v1'
+OWNER_PROFILE = 'intel-edp-peer-owner-v1'
+OWNER_ROW = 'intel-peer-owner:'
 BAR_PROFILE = 'intel-edp-peer-bar-v1'
 BAR_ROW = 'intel-peer-bar:'
 PLAN_PROFILE = 'intel-edp-peer-plan-v1'
@@ -174,8 +176,8 @@ def fenced_identity(arena, private, *, proxy=False, mailbox=False):
 
 
 def recipe(command, *, preflight=False, identity_live=False, scanout=False, graphics=False, rc6=False,
-           display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False, mailbox=False, split=False, isolate=False, retire=False, route=False, shadow=False, plan=False, bar=False):
-    mode = ('peer-bar' if bar else 'peer-plan' if plan else 'peer-shadow' if shadow else 'peer-route' if route else 'peer-retire' if retire else 'peer-isolate' if isolate else 'peer-split' if split else 'peer-mailbox' if mailbox else 'peer-proxy' if proxy else 'peer-surface' if surface else 'peer-fenced-drain' if fenced_drain else 'peer-frame' if private_frame else 'peer-upper-drain' if upper_drain else 'peer-fresh-range' if fresh_range else
+           display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False, mailbox=False, split=False, isolate=False, retire=False, route=False, shadow=False, plan=False, bar=False, owner=False):
+    mode = ('peer-owner' if owner else 'peer-bar' if bar else 'peer-plan' if plan else 'peer-shadow' if shadow else 'peer-route' if route else 'peer-retire' if retire else 'peer-isolate' if isolate else 'peer-split' if split else 'peer-mailbox' if mailbox else 'peer-proxy' if proxy else 'peer-surface' if surface else 'peer-fenced-drain' if fenced_drain else 'peer-frame' if private_frame else 'peer-upper-drain' if upper_drain else 'peer-fresh-range' if fresh_range else
             'peer-io-decode' if close_io else
             'peer-bars-drain' if display_bars and graphics else
             'peer-display-bars' if display_bars else 'peer-rc6' if rc6 else
@@ -229,11 +231,12 @@ def split_result(text, native):
 
 
 def result(text, *, native=True, preflight=False, identity_live=False, scanout=False, graphics=False, rc6=False,
-           display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False, mailbox=False, split=False, isolate=False, retire=False, route=False, shadow=False, plan=False, bar=False):
+           display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False, mailbox=False, split=False, isolate=False, retire=False, route=False, shadow=False, plan=False, bar=False, owner=False):
     if split:
         return split_result(text, native)
     if any(line.startswith(SPLIT_ROW) for line in text.splitlines()):
         raise ValueError('Unexpected CPU split evidence')
+    bar |= owner
     plan |= bar
     shadow |= plan
     route |= shadow
@@ -550,9 +553,9 @@ def result(text, *, native=True, preflight=False, identity_live=False, scanout=F
                 or (flushed and copied != SCANOUT_PAGES) or (verified and flushed != SCANOUT_PAGES)
                 or (digest and (digest != FRAME_DIGEST or verified != SCANOUT_PAGES))
                 or (not start and any((finish, copied, flushed, verified, digest, ready)))
-                or (start and (not native or not sweep['complete'] or not begun <= start <= ended))
-                or (finish and not start <= finish <= ended)
-                or (ready and (digest != FRAME_DIGEST or not start < finish == ended))
+                or (start and (not native or not sweep['complete'] or (start < ended if owner else not begun <= start <= ended)))
+                or (finish and (finish < start or (not owner and finish > ended)))
+                or (ready and (digest != FRAME_DIGEST or finish <= start or (not owner and finish != ended)))
                 or (complete and not ready)):
             raise ValueError('Invalid private X-tiled image or isolation interval')
         report['private_frame'] = image
@@ -835,7 +838,7 @@ def result(text, *, native=True, preflight=False, identity_live=False, scanout=F
         check = fields(shadows[0].removesuffix(suffix), SHADOW_ROW, keys, ('digest',))
         trees, start, finish, verified, digest = (check[k] for k in keys[1:])
         if (trees > 4 or verified > SCANOUT_PAGES or (trees and not sweep['complete'])
-                or (image['begin'] and not trees) or (trees >= 2 and not image['complete'])
+                or (image['begin'] and not trees) or (trees >= (3 if owner else 2) and not image['complete'])
                 or (drain['begin'] and trees < 2) or (trees >= 3 and not layout['complete'])
                 or (not start and (verified or digest or finish))
                 or (start and (trees < 3 or not layout['end'] <= start < report['begin'] + census_us))
@@ -864,7 +867,7 @@ def result(text, *, native=True, preflight=False, identity_live=False, scanout=F
                 or (not fault and bounds != ((0x1ff000000, 0x7fff000c00, 0x1ff000001, 0x26ef00001)
                                               if samples else (0, 0, 0, 0)))
                 or ((samples or fault) and not sweep['complete']) or (trees and not samples)
-                or (samples >= 2 and trees < 2) or (samples >= 5 and not layout['complete'])
+                or (samples >= 2 and trees < 2) or (samples >= 5 and not owner and not layout['complete'])
                 or (address and (samples < 5 or address != image['physical']
                                  or address + SCANOUT_PAGES*4096 > 0x8b800000))
                 or (not address and (count or restored or digest))
@@ -900,6 +903,37 @@ def result(text, *, native=True, preflight=False, identity_live=False, scanout=F
                 or (complete and audits != 2) or (not native and any(window[k] for k in keys[1:]))):
             raise ValueError('Invalid CPU register exclusion or read ordering')
         report['cpu_bar'] = window
+    owners = [line for line in lines if line.startswith(OWNER_ROW)]
+    if len(owners) != int(owner):
+        raise ValueError('Missing or unexpected boot frame owner')
+    if owner:
+        if not owners[0].endswith(suffix):
+            raise ValueError('Unexpected boot frame authority')
+        keys = ('v phase failed checks begin planned end limit display guard cpu dma upper lower '
+                'image peer_end graphics_end hardware').split()
+        lease = fields(owners[0].removesuffix(suffix), OWNER_ROW, keys, ('cpu','dma','image'))
+        phase, failed, checks, begin, planned, end, limit = (lease[k] for k in keys[1:8])
+        if (lease['hardware'] or phase not in (0,5,6) or checks >= 1 << 32
+                or (not phase and (any(lease[k] for k in keys[1:]) or image['begin'] or trial['image']))
+                or (phase and (not native or len(points) != 3 or not mem['complete']
+                               or not points[2]['end'] <= begin <= drain['end']))
+                or (phase == 6 and (not 1 <= failed <= 4 or end))
+                or (phase == 5 and (failed or checks < 8 or not image['complete'] or not trial['hash']
+                                    or not begin <= image['begin'] < image['end'] <= planned <= end
+                                    or not end < limit or end > drain['end']))
+                or (phase and (phase == 5 or checks) and (
+                    not lease['display'] or lease['guard'] != epoch or not lease['upper']
+                    or not lease['lower'] or lease['upper'] == lease['lower']
+                    or not 0 < lease['cpu'] < 1 << 39 or lease['cpu'] % 4096
+                    or lease['dma'] != switch['active_root'] or lease['image'] != identity['private']
+                    or lease['peer_end'] != mem['end'] or lease['graphics_end'] != drain['vtd_end']
+                    or limit != min(drain['begin']+95000, report['begin']+census_us)))
+                or (image['begin'] and not begin <= image['begin'] < min(limit,drain['end']))
+                or (image['end'] and (image['end'] >= limit or image['end'] > drain['end']))
+                or (planned and not image['end'] <= planned < limit)
+                or (complete and phase != 5)):
+            raise ValueError('Invalid boot frame ownership or PCI hold lifetime')
+        report['boot_owner'] = lease
     alias_rows = [line for line in lines if line.startswith(ALIAS_ROW)]
     expected = mailbox and box['v'] == 2 and fault == 12 and not epoch and stage == 5
     if bool(alias_rows) != expected:
@@ -918,13 +952,13 @@ def result(text, *, native=True, preflight=False, identity_live=False, scanout=F
 
 
 def checkpoint(pre, terminal, native=False, *, preflight=False, identity_live=False, scanout=False, graphics=False,
-               rc6=False, display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False, mailbox=False, split=False, isolate=False, retire=False, route=False, shadow=False, plan=False, bar=False):
+               rc6=False, display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False, mailbox=False, split=False, isolate=False, retire=False, route=False, shadow=False, plan=False, bar=False, owner=False):
     checkpoint_prefixes = ('laptop-capture: boot options=', 'intel-display-', 'intel-backing-',
                            'intel-cache-', ROW + ' v=', XHCI_ROW, INVENTORY_ROW, TABLE_ROW, PCI_ROW, IDENTITY_ROW,
                            EFI_PREPARATION_ROW, EFI_TRANSITION_ROW, EFI_GRAPHICS_ROW, EFI_LIFETIME_ROW, EFI_CLONE_ROW,
                            SWITCH_ROW, SCANOUT_ROW, DISPLAY_BARS_ROW, GRAPHICS_DRAIN_ROW, GRAPHICS_SCOPE_ROW,
-                           JOINED_ROW, IO_DECODE_ROW, PCH_SMI_ROW, RC6_ROW, FRESH_RANGE_ROW, TILED_RANGE_ROW, FRAME_ROW, FENCED_ROW, SURFACE_ROW, PROXY_ROW, MAILBOX_ROW, ALIAS_ROW, SPLIT_ROW, ISOLATE_ROW, MEMORY_ROW, ROUTE_ROW, SHADOW_ROW, PLAN_ROW, BAR_ROW)
-    if mailbox or isolate or retire or route or shadow or plan or bar:
+                           JOINED_ROW, IO_DECODE_ROW, PCH_SMI_ROW, RC6_ROW, FRESH_RANGE_ROW, TILED_RANGE_ROW, FRAME_ROW, FENCED_ROW, SURFACE_ROW, PROXY_ROW, MAILBOX_ROW, ALIAS_ROW, SPLIT_ROW, ISOLATE_ROW, MEMORY_ROW, ROUTE_ROW, SHADOW_ROW, PLAN_ROW, BAR_ROW, OWNER_ROW)
+    if mailbox or isolate or retire or route or shadow or plan or bar or owner:
         checkpoint_prefixes += ('hhdm offset:',)
     before = [line for line in pre.splitlines() if line.startswith(checkpoint_prefixes)]
     after = [line for line in terminal.splitlines() if line.startswith(checkpoint_prefixes)]
@@ -933,7 +967,7 @@ def checkpoint(pre, terminal, native=False, *, preflight=False, identity_live=Fa
         raise ValueError('Pre-driver peer DMA checkpoint changed')
     mode = dict(preflight=preflight, identity_live=identity_live, scanout=scanout, graphics=graphics, rc6=rc6,
                 display_bars=display_bars, close_io=close_io, fresh_range=fresh_range, upper_drain=upper_drain, private_frame=private_frame,
-                fenced_drain=fenced_drain, surface=surface, proxy=proxy, mailbox=mailbox, split=split, isolate=isolate, retire=retire, route=route, shadow=shadow, plan=plan, bar=bar)
+                fenced_drain=fenced_drain, surface=surface, proxy=proxy, mailbox=mailbox, split=split, isolate=isolate, retire=retire, route=route, shadow=shadow, plan=plan, bar=bar, owner=owner)
     recipe(commands[0], **mode)
     result(terminal, native=native, **mode)
     return True
