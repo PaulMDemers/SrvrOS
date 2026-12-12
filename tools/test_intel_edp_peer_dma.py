@@ -500,6 +500,21 @@ class PeerBootTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 decode(traced.replace(empty,bad))
 
+        from intel_edp_peer_dma import SIGNALS_PROFILE
+        parse, decode, check = trial_parsers(SIGNALS_PROFILE)
+        row = ('intel-peer-signals: v=1 neither=3 wake=400 active=200 both=100 '
+               'engines=0 destination=0 authority=none\n')
+        live = traced.replace('peer-trace srvros.', 'peer-signals srvros.').replace(empty,row+empty)
+        live = live.replace('core0=0x40800000 core1=0x40800000','core0=0xc0800000 core1=0x80800000')
+        self.assertTrue(check(live.split('laptop-capture: completed=')[0],live,native=True))
+        for bad in ('', row*2, row.replace('wake=400','wake=399'), row.replace('active=200','active=201'),
+                    row.replace('engines=0','engines=1'), row.replace('destination=0','destination=1')):
+            with self.assertRaises(ValueError):
+                decode(live.replace(row,bad))
+        for bit in range(30):
+            with self.subTest(bit=bit), self.assertRaises(ValueError):
+                decode(live.replace('core1=0x80800000',f'core1={0x80800000 ^ (1 << bit):#x}'))
+
     def test_first_monitor_failure(self):
         from intel_edp_peer_dma import first_failure
         def parse(line):

@@ -15,6 +15,8 @@ RC6_PROFILE = 'intel-edp-peer-rc6-v1'
 DISPLAY_BARS_PROFILE = 'intel-edp-peer-display-bars-v1'
 BARS_DRAIN_PROFILE = 'intel-edp-peer-bars-drain-v1'
 IO_DECODE_PROFILE = 'intel-edp-peer-io-decode-v1'
+SIGNALS_PROFILE = 'intel-edp-peer-signals-v1'
+SIGNALS_ROW = 'intel-peer-signals:'
 TRACE_PROFILE = 'intel-edp-peer-trace-v1'
 TRACE_ROW = 'intel-peer-trace:'
 WATCH_PROFILE = 'intel-edp-peer-watch-v1'
@@ -180,8 +182,8 @@ def fenced_identity(arena, private, *, proxy=False, mailbox=False):
 
 
 def recipe(command, *, preflight=False, identity_live=False, scanout=False, graphics=False, rc6=False,
-           display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False, mailbox=False, split=False, isolate=False, retire=False, route=False, shadow=False, plan=False, bar=False, owner=False, watch=False, trace=False):
-    mode = ('peer-trace' if trace else 'peer-watch' if watch else 'peer-owner' if owner else 'peer-bar' if bar else 'peer-plan' if plan else 'peer-shadow' if shadow else 'peer-route' if route else 'peer-retire' if retire else 'peer-isolate' if isolate else 'peer-split' if split else 'peer-mailbox' if mailbox else 'peer-proxy' if proxy else 'peer-surface' if surface else 'peer-fenced-drain' if fenced_drain else 'peer-frame' if private_frame else 'peer-upper-drain' if upper_drain else 'peer-fresh-range' if fresh_range else
+           display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False, mailbox=False, split=False, isolate=False, retire=False, route=False, shadow=False, plan=False, bar=False, owner=False, watch=False, trace=False, signals=False):
+    mode = ('peer-signals' if signals else 'peer-trace' if trace else 'peer-watch' if watch else 'peer-owner' if owner else 'peer-bar' if bar else 'peer-plan' if plan else 'peer-shadow' if shadow else 'peer-route' if route else 'peer-retire' if retire else 'peer-isolate' if isolate else 'peer-split' if split else 'peer-mailbox' if mailbox else 'peer-proxy' if proxy else 'peer-surface' if surface else 'peer-fenced-drain' if fenced_drain else 'peer-frame' if private_frame else 'peer-upper-drain' if upper_drain else 'peer-fresh-range' if fresh_range else
             'peer-io-decode' if close_io else
             'peer-bars-drain' if display_bars and graphics else
             'peer-display-bars' if display_bars else 'peer-rc6' if rc6 else
@@ -265,11 +267,12 @@ def first_failure(line, monitor, lease, points, proxy, drain):
 
 
 def result(text, *, native=True, preflight=False, identity_live=False, scanout=False, graphics=False, rc6=False,
-           display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False, mailbox=False, split=False, isolate=False, retire=False, route=False, shadow=False, plan=False, bar=False, owner=False, watch=False, trace=False):
+           display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False, mailbox=False, split=False, isolate=False, retire=False, route=False, shadow=False, plan=False, bar=False, owner=False, watch=False, trace=False, signals=False):
     if split:
         return split_result(text, native)
     if any(line.startswith(SPLIT_ROW) for line in text.splitlines()):
         raise ValueError('Unexpected CPU split evidence')
+    trace |= signals
     watch |= trace
     owner |= watch
     bar |= owner
@@ -990,7 +993,7 @@ def result(text, *, native=True, preflight=False, identity_live=False, scanout=F
                 or (phase == 5 and (failure or samples != checks+1 or phases != 15
                                     or not opened <= image['begin'] or not closed or closed > end
                                     or rounds < (samples+63)//64 + 2
-                                    or points[2]['core0'] != 0x40800000 or points[2]['core1'] != 0x40800000
+                                    or (not signals and any(points[2][k] != 0x40800000 for k in ('core0','core1')))
                                     or any(points[2][f'request{i}'] != 0x10000 or points[2][f'ack{i}']
                                            for i in range(2))))):
             raise ValueError('Invalid DMA monitor or closing destination checks')
@@ -1000,6 +1003,24 @@ def result(text, *, native=True, preflight=False, identity_live=False, scanout=F
         raise ValueError('Missing or unexpected first failure trace')
     if trace:
         report['trace'] = first_failure(traces[0], monitor, lease, points, report['proxy'], drain)
+    activity = [line for line in lines if line.startswith(SIGNALS_ROW)]
+    if len(activity) != int(signals):
+        raise ValueError('Missing or unexpected GT signals')
+    if signals:
+        if not activity[0].endswith(suffix):
+            raise ValueError('Unexpected GT signal authority')
+        keys = 'v neither wake active both engines destination'.split()
+        counts = fields(activity[0].removesuffix(suffix), SIGNALS_ROW, keys)
+        failure_row = report['trace']
+        # A failed residency or SMI check follows an accepted core read.
+        accepted = samples + int(failure_row['step'] > 3)
+        if (sum(counts[k] for k in keys[1:5]) != accepted or counts['engines'] or counts['destination']
+                or ((samples or rounds) and (len(points) != 3 or any(
+                    points[2][k] & 0x3fffffff != 0x00800000 for k in ('core0','core1'))))
+                or (failure_row['step'] == 3 and failure_row['valid']
+                    and failure_row['observed'] & 0x3fffffff == 0x00800000)):
+            raise ValueError('Inconsistent GT core status or signal counts')
+        report['signals'] = counts
     alias_rows = [line for line in lines if line.startswith(ALIAS_ROW)]
     expected = mailbox and box['v'] == 2 and fault == 12 and not epoch and stage == 5
     if bool(alias_rows) != expected:
@@ -1018,13 +1039,13 @@ def result(text, *, native=True, preflight=False, identity_live=False, scanout=F
 
 
 def checkpoint(pre, terminal, native=False, *, preflight=False, identity_live=False, scanout=False, graphics=False,
-               rc6=False, display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False, mailbox=False, split=False, isolate=False, retire=False, route=False, shadow=False, plan=False, bar=False, owner=False, watch=False, trace=False):
+               rc6=False, display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False, mailbox=False, split=False, isolate=False, retire=False, route=False, shadow=False, plan=False, bar=False, owner=False, watch=False, trace=False, signals=False):
     checkpoint_prefixes = ('laptop-capture: boot options=', 'intel-display-', 'intel-backing-',
                            'intel-cache-', ROW + ' v=', XHCI_ROW, INVENTORY_ROW, TABLE_ROW, PCI_ROW, IDENTITY_ROW,
                            EFI_PREPARATION_ROW, EFI_TRANSITION_ROW, EFI_GRAPHICS_ROW, EFI_LIFETIME_ROW, EFI_CLONE_ROW,
                            SWITCH_ROW, SCANOUT_ROW, DISPLAY_BARS_ROW, GRAPHICS_DRAIN_ROW, GRAPHICS_SCOPE_ROW,
-                           JOINED_ROW, IO_DECODE_ROW, PCH_SMI_ROW, RC6_ROW, FRESH_RANGE_ROW, TILED_RANGE_ROW, FRAME_ROW, FENCED_ROW, SURFACE_ROW, PROXY_ROW, MAILBOX_ROW, ALIAS_ROW, SPLIT_ROW, ISOLATE_ROW, MEMORY_ROW, ROUTE_ROW, SHADOW_ROW, PLAN_ROW, BAR_ROW, OWNER_ROW, WATCH_ROW, TRACE_ROW)
-    if mailbox or isolate or retire or route or shadow or plan or bar or owner or watch or trace:
+                           JOINED_ROW, IO_DECODE_ROW, PCH_SMI_ROW, RC6_ROW, FRESH_RANGE_ROW, TILED_RANGE_ROW, FRAME_ROW, FENCED_ROW, SURFACE_ROW, PROXY_ROW, MAILBOX_ROW, ALIAS_ROW, SPLIT_ROW, ISOLATE_ROW, MEMORY_ROW, ROUTE_ROW, SHADOW_ROW, PLAN_ROW, BAR_ROW, OWNER_ROW, WATCH_ROW, TRACE_ROW, SIGNALS_ROW)
+    if mailbox or isolate or retire or route or shadow or plan or bar or owner or watch or trace or signals:
         checkpoint_prefixes += ('hhdm offset:',)
     before = [line for line in pre.splitlines() if line.startswith(checkpoint_prefixes)]
     after = [line for line in terminal.splitlines() if line.startswith(checkpoint_prefixes)]
@@ -1033,7 +1054,7 @@ def checkpoint(pre, terminal, native=False, *, preflight=False, identity_live=Fa
         raise ValueError('Pre-driver peer DMA checkpoint changed')
     mode = dict(preflight=preflight, identity_live=identity_live, scanout=scanout, graphics=graphics, rc6=rc6,
                 display_bars=display_bars, close_io=close_io, fresh_range=fresh_range, upper_drain=upper_drain, private_frame=private_frame,
-                fenced_drain=fenced_drain, surface=surface, proxy=proxy, mailbox=mailbox, split=split, isolate=isolate, retire=retire, route=route, shadow=shadow, plan=plan, bar=bar, owner=owner, watch=watch, trace=trace)
+                fenced_drain=fenced_drain, surface=surface, proxy=proxy, mailbox=mailbox, split=split, isolate=isolate, retire=retire, route=route, shadow=shadow, plan=plan, bar=bar, owner=owner, watch=watch, trace=trace, signals=signals)
     recipe(commands[0], **mode)
     result(terminal, native=native, **mode)
     return True

@@ -8,6 +8,24 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
+## December 12 GT activity and wake request monitoring pending native test
+
+Air7,2 PR 301 at `8a2b0733e`, main `2ebfba776`. PRs 567 and 590
+remain separate. The opt-in `peer-signals` diagnostic uses the existing
+private frame owner, live remapper checks and rollback with zero hardware
+GGTT or plane writes. Leave the older trace profile strict.
+
+[The Broadwell PRM, volume 12, printed pp. 22–24](https://cdrdv2-public.intel.com/690865/intel-gfx-prm-osrc-bdw-vol-12-pcie-config-registers.pdf#page=26)
+defines `0x138060` bit 31 as Core Active and bit 30 as Wakeup Request.
+The latter can reflect an event or a PCODE request. Neither field is
+the core C-state (2–0) or power-down state (6–4). All three observed
+words retain `0x00800000` in the low 30 bits, including RFO enabled.
+Count the four signal combinations during the owner interval. Require
+that exact low word on both entry samples and each monitored read.
+Preserve forcewake, residency, SMI, destination and timing checks.
+Activity is relevant to GPU access. No combination proves engine idle,
+write retirement, firmware exclusion or permission to publish a mapping.
+
 ## December 12 fault 16 isolated to GT core status on the Air
 
 Release `05849c8701a36675` at `53483f218`. Both independent three-log

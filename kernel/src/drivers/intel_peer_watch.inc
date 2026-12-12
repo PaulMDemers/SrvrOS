@@ -36,6 +36,21 @@ static bool peer_watch_units(void)
     return true;
 }
 
+/* Broadwell PRM vol. 12 pp. 22-24. Core Active and Wakeup Request
+ * are live signals. Only the RAM rehearsal may tolerate their movement.
+ * Count accepted core reads, including one preceding a later refusal. */
+#define PEER_CORE_STABLE 0x3fffffffu
+static struct {
+    bool selected;
+    uint32_t counts[4];
+} peer_signals;
+
+static bool peer_core_admitted(uint32_t value)
+{
+    return peer_signals.selected ? (value & PEER_CORE_STABLE) == 0x00800000u :
+        value == 0x40800000u;
+}
+
 /* Preserve the first failure before unwinding the PCI hold. An unavailable
  * MMIO read has no value. Never retry the access for logging. */
 static bool peer_trace_selected;
@@ -51,7 +66,12 @@ static bool peer_watch_compare(struct edp_adapter *a, unsigned step, uint32_t re
     bool valid = true;
     if (step == 5) value = edp_smi();
     else valid = edp_read(a,reg,&value);
-    if (valid && value == expected) return true;
+    if (valid && peer_signals.selected && step == 3) {
+        if (reg == 0x138060 && peer_core_admitted(expected) && peer_core_admitted(value)) {
+            ++peer_signals.counts[value >> 30];
+            return true;
+        }
+    } else if (valid && value == expected) return true;
     if (peer_trace_selected && !peer_trace.step) {
         peer_trace.phase = peer_owner.phase;
         peer_trace.sample = peer_watch.checks + 1;
@@ -74,7 +94,7 @@ static bool peer_watch_live(struct edp_adapter *a)
     const struct peer_cold_sample *cold = &peer_graphics.cold[2];
     if (phase < BDW_FRAME_ADMIT || phase > BDW_FRAME_CLOSE ||
         a->smi != peer_proxy.smi || edp_smi() != a->smi ||
-        cold->core[0] != 0x40800000 || cold->core[1] != cold->core[0] ||
+        !peer_core_admitted(cold->core[0]) || !peer_core_admitted(cold->core[1]) ||
         cold->request[0] != 0x10000 || cold->request[1] != 0x10000 ||
         cold->ack[0] || cold->ack[1]) return false;
     const unsigned bit = 1u << (phase-1);
@@ -117,6 +137,10 @@ static bool peer_watch_close(struct bdw_frame_owner *o)
 
 static void peer_watch_report(void)
 {
+    if (peer_signals.selected)
+        console_printf("intel-peer-signals: v=1 neither=%u wake=%u active=%u both=%u engines=0 destination=0 authority=none\n",
+            (uint64_t)peer_signals.counts[0],(uint64_t)peer_signals.counts[1],
+            (uint64_t)peer_signals.counts[2],(uint64_t)peer_signals.counts[3]);
     if (peer_trace_selected)
         console_printf("intel-peer-trace: v=1 phase=%u sample=%u step=%u reg=%x valid=%u expected=%x observed=%x at=%u authority=none\n",
             (uint64_t)peer_trace.phase,(uint64_t)peer_trace.sample,(uint64_t)peer_trace.step,

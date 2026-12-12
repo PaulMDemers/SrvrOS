@@ -15,7 +15,8 @@ struct peer_cold_sample { unsigned core[2],request[2],ack[2],residency; };
 static struct { struct peer_cold_sample cold[3]; } peer_graphics;
 static unsigned peer_trial, edp_span_drain, calls, fail, words, bad_word;
 static uint64_t clock_us;
-static bool unavailable;
+static bool unavailable, vary;
+static uint32_t core = 0x40800000;
 static bool good(void) { return ++calls != fail; }
 static unsigned edp_smi(void) { return good() ? 12 : 13; }
 static uint64_t now(void *ctx) { (void)ctx; return ++clock_us; }
@@ -39,7 +40,8 @@ static bool edp_read(struct edp_adapter *a, unsigned offset, uint32_t *out)
 {
     if (unavailable) return false;
     assert(a == &adapter);
-    *out = offset == 1 ? 0x10000 : offset == 2 ? 0 : offset == 0x138060 ? 0x40800000 : 17;
+    *out = offset == 1 ? 0x10000 : offset == 2 ? 0 : offset == 0x138060 ? core : 17;
+    if (vary && offset == 0x138060) core += 1u << 30;
     if (!good()) *out ^= 1;
     return true;
 }
@@ -121,5 +123,42 @@ int main(void)
             assert(peer_trace.step == i+1 && peer_trace.expected == expected[i]);
         }
     }
+    unavailable = false;
+    fail = 0;
+    for (unsigned i=0; i<4; ++i) {
+        core = 0x00800000u | (i << 30);
+        assert(peer_core_admitted(core) == (i == 1));
+        assert(peer_watch_compare(&adapter,3,0x138060,0x40800000) == (i == 1));
+    }
+    peer_signals.selected = true;
+    for (unsigned i=0; i<4; ++i) {
+        const uint32_t good_word = 0x00800000u | (i << 30);
+        core = good_word;
+        assert(peer_core_admitted(core));
+        assert(peer_watch_compare(&adapter,3,0x138060,0x40800000));
+        for (unsigned bit=0; bit<30; ++bit) {
+            core = good_word ^ (1u << bit);
+            memset(&peer_trace,0,sizeof(peer_trace));
+            assert(!peer_core_admitted(core));
+            assert(!peer_watch_compare(&adapter,3,0x138060,0x40800000));
+            assert(peer_trace.valid && peer_trace.observed == core && peer_trace.step == 3);
+        }
+        assert(peer_signals.counts[i] == 1);
+    }
+    memset(peer_signals.counts,0,sizeof(peer_signals.counts));
+    peer_graphics.cold[2].core[0] = 0xc0800000;
+    peer_graphics.cold[2].core[1] = 0x80800000;
+    core = 0x40800000;
+    vary = true;
+    run(0,0);
+    unsigned total = 0;
+    for (unsigned i=0; i<4; ++i) {
+        assert(peer_signals.counts[i]);
+        total += peer_signals.counts[i];
+    }
+    assert(total == peer_watch.checks);
+    for (unsigned n=1; n<=count; ++n) run(n,0);
+    for (unsigned n=1; n<=2968; ++n) run(0,n);
+    puts("PASS GT signal combinations, 120 core faults and moving signals throughout rollback");
     printf("PASS Air DMA and wake monitor, %u live faults, 2968 destination faults\n",count);
 }
