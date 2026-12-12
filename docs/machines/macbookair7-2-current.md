@@ -8,7 +8,31 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
-## December 11 fenced range drain scope
+## December 11 native fenced translation checks passed
+
+Air7,2 release `873dd9169f3f6db5` on `586ceeda7` completed stage 13 in
+`session-000662675c9d7de1-00`. The 11-page peer root at `0x401000`
+matched the independent reconstruction (digest `0xa2a85e4dfb6284e4`).
+It excluded the graphics RMRR, both graphics BARs, private RAM and
+the table arena from new requests through that remapper.
+
+The full 1,048,576-entry GGTT digest matched the previous trial.
+All 1,484 alternate entries matched physical base `0x8d081000` with
+zero outside aliases. The three additional reads of the full vector
+and fence checks passed before and after the graphics VT-d drain and
+after a frame advance. The drain took 1,136 µs in a 20,126 µs PCI
+window. Graphics Command returned from 0x0002 to 0x0007, the peer root
+returned to `0x8afa8000`, and Pipe A retained digest `0x012970c1aee06011`.
+There were zero GGTT stores. The original surface stayed active.
+
+All three GT samples reported `0x40800000` on both core reads and no
+RC6 residency change. They do not demonstrate a parked GPU. Matching
+PCH samples do not exclude firmware writers. Before modifying the
+alternate surface, establish continuous firmware and display proxy
+exclusion, prior peer write retirement, and fresh responses from all
+five engines followed by L3 completion during the same hold.
+
+### Fenced range drain scope
 
 PR 301 at `8a534dc0d`, main `2ebfba776`. Air6,1 and Pro11,2 remain separate.
 For `peer-fenced-drain` only, use the Air peer root that omits the
