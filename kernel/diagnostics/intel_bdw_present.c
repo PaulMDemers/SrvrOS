@@ -164,8 +164,12 @@ enum bdw_flip_status intel_bdw_present_poll(struct intel_bdw_present *present)
         present->pending.object!=lifetime || present->pending.epoch!=lifetime->epoch ||
         present->pending.serial!=lifetime->request_serial || present->pending.target!=lifetime->target ||
         present->pending.mode!=SCANOUT_HARDWARE) goto fault;
-    enum bdw_flip_status status=present->flip.p.state==BDW_FLIP_LATCHED ? BDW_FLIP_DONE :
-        intel_bdw_primary_flip_poll(&present->flip);
+    enum bdw_flip_status status=BDW_FLIP_DONE;
+    if (present->flip.p.state==BDW_FLIP_LATCHED) {
+        if (!intel_bdw_primary_flip_recheck(&present->flip)) goto fault;
+    } else {
+        status=intel_bdw_primary_flip_poll(&present->flip);
+    }
     if (status!=BDW_FLIP_DONE && status!=BDW_FLIP_WAIT) goto fault;
     if (status==BDW_FLIP_WAIT) {
         present->busy=false;
@@ -178,6 +182,11 @@ enum bdw_flip_status intel_bdw_present_poll(struct intel_bdw_present *present)
         return BDW_FLIP_WAIT;
     }
     if (!held(present) || !scanout_tick(lifetime,lifetime->epoch,io->now(io->ctx)) ||
+        !buffers_intact(present)) goto fault;
+    /* The retirement callback can span a plane change. Keep both reader
+     * pins until fresh programmed and live samples agree on the target. */
+    if (!intel_bdw_primary_flip_recheck(&present->flip) ||
+        !scanout_tick(lifetime,lifetime->epoch,io->now(io->ctx)) ||
         !buffers_intact(present)) goto fault;
     unsigned from=lifetime->front;
     if (from) {

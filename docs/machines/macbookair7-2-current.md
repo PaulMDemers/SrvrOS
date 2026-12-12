@@ -1,12 +1,46 @@
 # MacBookAir7,2 current status
 
-Updated 2026-12-02 (America/New_York). Reference A1466 with partial desktop/device acceptance.
+Updated 2026-12-11 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
 
 The inherited-framebuffer desktop remains usable, with independent evidence for
 keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
+
+## December 11 restart on PR 301
+
+Local base `5ccabb821`, main `2ebfba776`. Audit the Broadwell primary
+flip, presenter and scanout transfer tests at the handoff from a latched
+surface to reader retirement. Reproduce a changed live or queued surface
+and verify both buffers remain pinned. This depends on the existing
+exclusive provider contract. Air6,1 PR 567 and Pro11,2 PR 590 are separate.
+This Ubuntu installation has an active 1440×900 eDP panel, Intel
+`8086:1626` with subsystem `106b:011b`, and a newly connected exFAT
+volume. No earlier session was present on that volume. The EFI partition
+has Ubuntu and fallback loaders only. Historical SrvrOS boot and recovery
+state does not apply here.
+
+At the branch tip, only the host and Q35 fixtures call
+`intel_bdw_present_attach`. The ordinary boot retains the inherited
+framebuffer. The native alias trial exercises a change of GPU address
+over the same backing. Neither that result nor the equivalent VT-d root
+test provides two independently writable images. Do not promote these
+to a native provider. The next hardware gate remains a held exclusion
+of peer, firmware and display-proxy writers, retirement of earlier
+writes and fresh engine/L3 completion before changing translations.
+The [presentation contract](../intel-bdw-primary-flip.md#fixed-mode-presentation-lifetime)
+describes the CPU alias and retirement requirements after ownership.
+
+The old presenter accepted a requeued original surface while waiting
+for retirement. The new cases cover a requeue, a live reversal, a change
+inside the retirement callback, a wrong CPU alias, loss after 64 KiB and
+failed visibility. All 536 host transfer modes and 315 guest modes passed,
+along with private staging, primary flip controls and sanitizers, 100,000
+lifetime interleavings, Q35 DMA and all four loader modes. The four changed
+C files compiled with the freestanding 2 KiB frame check. The workspace
+console release passed Ubuntu EFI chainload, RAM root and USB input in
+QEMU. No native driver was enabled or booted.
 
 ## Current Air7,2 work on PR 301
 

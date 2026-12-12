@@ -13,6 +13,12 @@ bool intel_bdw_scanout_copy_xrgb8888(const struct scanout_memory_layout *,
     void *destination, uint64_t destination_bytes, const void *pixels,
     uint64_t pixel_bytes, uint32_t pixel_pitch);
 
+/* Service and revalidate the alias after each 64 KiB of stores, including
+ * the tail. False leaves the partial image unpublished. */
+bool intel_bdw_scanout_copy_checked(const struct scanout_memory_layout *,
+    void *destination, uint64_t destination_bytes, const void *pixels,
+    uint64_t pixel_bytes, uint32_t pixel_pitch, bool (*checkpoint)(void *), void *ctx);
+
 /* Prepare an OS-owned BGRX surface inside an already transferred interval.
  * Publication I/O belongs to that provider and must maintain its guard,
  * cache policy, translation completion and reader retirement on every use.

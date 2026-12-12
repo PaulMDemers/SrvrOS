@@ -40,8 +40,9 @@ struct bdw_flip_io {
  /* Independently maintain source/epoch/resources, both full mapping/backing
   * leases and visibility, fixed enabled route, no stereo/async/competing
   * poster and all auxiliary readers (including firmware/FBC/PSR). Before
-  * each actual access, revalidate after the last clock. State is ARMING or
-  * PENDING; pending ownership must allow the requested plane to latch. */
+  * each actual access, revalidate after the last clock. State is ARMING,
+  * PENDING or LATCHED during reader retirement. Pending ownership must
+  * allow the requested plane to latch. */
  bool (*ownership)(void *,const struct bdw_flip_source *,struct bdw_flip_proof *);
  bool (*read)(void *,uint32_t offset,uint32_t *);
  enum intel_gt_write (*write)(void *,uint32_t offset,uint32_t);
@@ -75,6 +76,9 @@ struct intel_bdw_primary_flip {
  * No native caller or image is enabled by this trusted-provider core. */
 bool intel_bdw_primary_flip_begin(struct intel_bdw_primary_flip *,struct bdw_flip_source *,struct bdw_flip_io);
 enum bdw_flip_status intel_bdw_primary_flip_poll(struct intel_bdw_primary_flip *);
+/* Reconfirm the latched target under the original deadline without arming
+ * a store. The caller bounds retirement attempts and checks readers separately. */
+bool intel_bdw_primary_flip_recheck(struct intel_bdw_primary_flip *);
 /* Arm a single return to the original scanout after a confirmed forward latch.
  * The provider registers a fresh source for the reverse mapping pair under the
  * uninterrupted original lease. Poll the return just like the forward flip.

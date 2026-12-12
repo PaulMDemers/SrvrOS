@@ -43,7 +43,7 @@ static bool progress_same(const struct bdw_flip_progress *a,const struct bdw_fli
 }
 static bool live(const struct intel_bdw_primary_flip *r) {
  return r->object==r && !r->rollback && r->busy && !r->retained && !r->reason && !r->end && !r->clock_at && !r->clock_previous &&
- (r->p.state==BDW_FLIP_ARMING || r->p.state==BDW_FLIP_PENDING) && valid(r->source) &&
+ (r->p.state==BDW_FLIP_ARMING || r->p.state==BDW_FLIP_PENDING || r->p.state==BDW_FLIP_LATCHED) && valid(r->source) &&
  r->source->consumer==r && binding_same(&r->binding,&r->source->binding) && io_same(&r->io,&r->original_io);
 }
 struct saved {
@@ -179,6 +179,28 @@ enum bdw_flip_status intel_bdw_primary_flip_poll(struct intel_bdw_primary_flip *
  } else if(r->p.polls==BDW_FLIP_POLLS){struct saved s=capture(r);fail(r,&s,BDW_FLIP_LIMIT);}
 done:
  r->busy=false;return r->retained?BDW_FLIP_FAILED:r->p.state==BDW_FLIP_LATCHED?BDW_FLIP_DONE:BDW_FLIP_WAIT;
+}
+
+bool intel_bdw_primary_flip_recheck(struct intel_bdw_primary_flip *r)
+{
+    if (!r || r->object!=r || r->busy || r->rollback || r->retained ||
+        r->p.state!=BDW_FLIP_LATCHED || !r->end || r->end!=r->p.last)
+        return false;
+
+    uint32_t previous=r->p.after_frame;
+    uint32_t target=(uint32_t)r->binding.to_gpu;
+    r->busy=true;
+    r->end=0;
+    bool ok=observation(r) && ownership(r);
+    if (ok && (r->p.live[0]!=target || r->p.live[1]!=target ||
+               (uint32_t)(r->p.before_frame-previous)>8 ||
+               (uint32_t)(r->p.after_frame-r->p.frame)>8)) {
+        struct saved s=capture(r);
+        ok=fail(r,&s,BDW_FLIP_LAYOUT);
+    }
+    if (ok) r->end=r->p.last;
+    r->busy=false;
+    return ok;
 }
 
 bool intel_bdw_primary_flip_rollback(struct intel_bdw_primary_flip *forward,

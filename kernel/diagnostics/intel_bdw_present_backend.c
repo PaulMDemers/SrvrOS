@@ -1,3 +1,4 @@
+#include <srvros/intel_bdw_scanout_mapping.h>
 #include <srvros/intel_bdw_present_backend.h>
 #include <srvros/display_access.h>
 
@@ -83,14 +84,40 @@ static bool end(void)
     return true;
 }
 
+struct staging_image {
+    const void *pixels;
+    uint64_t bytes;
+    uint32_t pitch;
+};
+
+static bool alias_held(const struct intel_bdw_cpu_alias *alias)
+{
+    return display_access_pinned(&display.exclusion) &&
+        display.provider.held(display.provider.io.flip.ctx,alias) &&
+        display_access_pinned(&display.exclusion);
+}
+
+static bool copy_checkpoint(void *ctx)
+{
+    if (display.checkpoint) display.checkpoint(display.checkpoint_context);
+    return alias_held(ctx);
+}
+
 static bool publish(void *ctx,uint64_t physical,uint64_t bytes)
 {
-    struct intel_bdw_frame *frame=ctx;
+    const struct staging_image *frame=ctx;
     unsigned index=display.controller.lifetime.copy-1;
-    frame->layout=&display.provider.config.buffers[index].object->layout;
-    return display_access_pinned(&display.exclusion) &&
-        display.provider.publish_pixels(display.provider.io.flip.ctx,physical,bytes,frame) &&
-        display_access_pinned(&display.exclusion);
+    if (index>=2 || !display_access_pinned(&display.exclusion)) return false;
+    const struct scanout_memory *memory=display.provider.config.buffers[index].object;
+    void *device=display.provider.io.flip.ctx;
+    struct intel_bdw_cpu_alias alias={0};
+    if (memory->physical!=physical || (uint64_t)memory->backing_pages*4096!=bytes ||
+        !display.provider.acquire(device,physical,bytes,&alias) ||
+        !alias.address || alias.physical!=physical || alias.bytes!=bytes || !alias_held(&alias))
+        return false;
+    return intel_bdw_scanout_copy_checked(&memory->layout,alias.address,bytes,
+        frame->pixels,frame->bytes,frame->pitch,copy_checkpoint,&alias) &&
+        display.provider.finish(device,&alias) && display_access_pinned(&display.exclusion);
 }
 
 static bool frame(const void *pixels,uint64_t pitch)
@@ -99,9 +126,8 @@ static bool frame(const void *pixels,uint64_t pitch)
     const struct scanout_profile *profile=&display.provider.config.profile;
     uint64_t row_bytes=(uint64_t)profile->width*4;
     if (pixels && pitch>=row_bytes && pitch<=UINT32_MAX && display_access_pinned(&display.exclusion)) {
-        struct intel_bdw_frame image={.pixels=pixels,.pitch=(uint32_t)pitch,
-            .bytes=pitch*(profile->height-1)+row_bytes,
-            .checkpoint=display.checkpoint,.checkpoint_context=display.checkpoint_context};
+        struct staging_image image={.pixels=pixels,.pitch=(uint32_t)pitch,
+            .bytes=pitch*(profile->height-1)+row_bytes};
         if (intel_bdw_present_copy(&display.controller,publish,&image) &&
             intel_bdw_present_submit(&display.controller) && settle()) return true;
     }
@@ -124,7 +150,8 @@ bool intel_bdw_present_attach(struct limine_framebuffer *framebuffer,const struc
     const struct intel_bdw_present_provider *provider)
 {
     if (display.attaching || display.prepared || !display_access_pinned(exclusion) || !provider ||
-        !provider->inherited_aperture || !provider->publish_pixels || !provider->wait_step) return false;
+        !provider->inherited_aperture || !(provider->config.route.control & (1u<<10)) ||
+        !provider->acquire || !provider->held || !provider->finish || !provider->wait_step) return false;
     display.attaching=true;
     display.provider=*provider;
     display.exclusion=*exclusion;

@@ -11,6 +11,14 @@ bool intel_bdw_scanout_copy_xrgb8888(const struct scanout_memory_layout *layout,
     void *destination, uint64_t destination_bytes, const void *pixels,
     uint64_t pixel_bytes, uint32_t pixel_pitch)
 {
+    return intel_bdw_scanout_copy_checked(layout, destination, destination_bytes,
+        pixels, pixel_bytes, pixel_pitch, 0, 0);
+}
+
+bool intel_bdw_scanout_copy_checked(const struct scanout_memory_layout *layout,
+    void *destination, uint64_t destination_bytes, const void *pixels,
+    uint64_t pixel_bytes, uint32_t pixel_pitch, bool (*checkpoint)(void *), void *ctx)
+{
     struct scanout_memory_layout checked;
     if (!layout || layout->tiled != 1 || !destination || !pixels ||
         !scanout_memory_layout(layout->width, layout->height, layout->pitch, true, &checked) ||
@@ -28,6 +36,7 @@ bool intel_bdw_scanout_copy_xrgb8888(const struct scanout_memory_layout *layout,
         (source_address < target_address + full_bytes && target_address < source_address + needed))
         return false;
 
+    unsigned pages = 0;
     unsigned char *target = destination;
     const unsigned char *source = pixels;
     for (uint32_t band = 0; band < checked.rows; band += BDW_X_TILE_ROWS) {
@@ -41,10 +50,15 @@ bool intel_bdw_scanout_copy_xrgb8888(const struct scanout_memory_layout *layout,
                 __builtin_memset(target + copied, 0, BDW_X_TILE_ROW_BYTES - copied);
                 target += BDW_X_TILE_ROW_BYTES;
             }
+            if (++pages % 16 == 0 && checkpoint && !checkpoint(ctx)) return false;
         }
     }
-    __builtin_memset(target, 0, BDW_SCANOUT_TAIL_PAGES * 4096u);
-    return true;
+    for (unsigned i = 0; i < BDW_SCANOUT_TAIL_PAGES; ++i) {
+        __builtin_memset(target, 0, 4096);
+        target += 4096;
+        if (++pages % 16 == 0 && checkpoint && !checkpoint(ctx)) return false;
+    }
+    return !checkpoint || pages % 16 == 0 || checkpoint(ctx);
 }
 
 static bool page_store_active(const struct scanout_memory *m, const struct scanout_memory_token *token,

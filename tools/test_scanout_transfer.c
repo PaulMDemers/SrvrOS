@@ -1223,7 +1223,7 @@ static struct {
     uint64_t last_sequence;
     uint32_t frame, queued, live;
     unsigned arms, copies, old_read_checks;
-    bool retired, uncertain, desktop;
+    bool retired, uncertain, desktop, revert_on_retirement;
     bool lose_lease, quarantine_on_check, lose_lease_at_clock, quarantine_on_clock;
 } runtime;
 static uint32_t runtime_second[1484][1024];
@@ -1295,6 +1295,7 @@ static bool runtime_retirement(void *ctx,const struct intel_bdw_primary_flip *fl
         assert((first?image[0][0]:runtime_second[0][0])==runtime.copies);
     }
     ++runtime.old_read_checks;
+    if (runtime.revert_on_retirement) runtime.live=(uint32_t)flip->binding.from_gpu;
     if (runtime.retired && runtime.lose_lease) runtime.quarantine_on_check=true;
     if (runtime.retired && runtime.lose_lease_at_clock) runtime.quarantine_on_clock=true;
     return runtime.retired;
@@ -1399,6 +1400,18 @@ static void runtime_flip(const char *mode) {
         }
         runtime.retired=true;
         if (step==1) {
+            runtime.revert_on_retirement=!strcmp(mode,"runtime-flip-retirement-revert");
+            bool requeued=!strcmp(mode,"runtime-flip-requeued");
+            bool reverted=!strcmp(mode,"runtime-flip-reverted");
+            if (requeued) runtime.queued=a.range.first*4096u;
+            if (reverted) runtime.live=a.range.first*4096u;
+            if (requeued || reverted || runtime.revert_on_retirement) {
+                assert(intel_bdw_present_poll(session)==BDW_FLIP_FAILED);
+                assert(session->lifetime.state==SCANOUT_FAULT && session->flip.retained);
+                assert(a.publication.readers && b.publication.readers && runtime.arms==2);
+                assert(!model.releases && !display_access_allowed());
+                return;
+            }
             runtime.lose_lease=!strcmp(mode,"runtime-flip-lease-lost");
             runtime.lose_lease_at_clock=!strcmp(mode,"runtime-flip-lease-lost-at-clock");
         }
@@ -1459,17 +1472,28 @@ void console_set_graphics_framebuffer(struct limine_framebuffer *framebuffer) {
     assert(false);
 }
 
-static bool desktop_publish(void *ctx,uint64_t physical,uint64_t bytes,const struct intel_bdw_frame *frame) {
+static unsigned alias_checks;
+static bool wrong_alias, lose_alias, fail_finish;
+static bool desktop_acquire(void *ctx,uint64_t physical,uint64_t bytes,struct intel_bdw_cpu_alias *alias) {
     assert(ctx==&runtime && desktop_root==11 && desktop_service && !desktop_irqs);
-    assert(frame->pixels!=&inherited_pixel && frame->checkpoint);
     struct scanout_memory *memory=physical==a.physical?&a:&b;
-    assert(memory->physical==physical && frame->layout==&memory->layout && !memory->publication.readers);
+    assert(memory->physical==physical && bytes==sizeof(image) && !memory->publication.readers);
     assert(model.checked_publication==&memory->publication);
-    assert(*(const uint32_t *)frame->pixels==++runtime.copies);
-    frame->checkpoint(frame->checkpoint_context);
-    assert(desktop_root==11 && !desktop_irqs);
-    return intel_bdw_scanout_copy_xrgb8888(frame->layout,memory==&a?image:runtime_second,bytes,
-        frame->pixels,frame->bytes,frame->pitch);
+    alias_checks=0;
+    *alias=(struct intel_bdw_cpu_alias){memory==&a?image:runtime_second,physical,bytes};
+    if (wrong_alias) alias->physical=b.physical;
+    return true;
+}
+static bool desktop_held(void *ctx,const struct intel_bdw_cpu_alias *alias) {
+    assert(ctx==&runtime && desktop_root==11 && !desktop_irqs && desktop_service);
+    assert(alias->address==(alias->physical==a.physical?image:runtime_second));
+    ++alias_checks;
+    return !lose_alias || alias_checks<2;
+}
+static bool desktop_finish(void *ctx,const struct intel_bdw_cpu_alias *alias) {
+    assert(ctx==&runtime && alias_checks==1+(GPU_SCANOUT_PAGES+15)/16);
+    assert(*(const uint32_t *)alias->address==++runtime.copies);
+    return !fail_finish;
 }
 static bool desktop_wait(void *ctx) {
     assert(ctx==&runtime && desktop_root==11 && desktop_service && !desktop_irqs);
@@ -1484,7 +1508,8 @@ static void desktop_flip(const char *mode) {
     runtime.desktop=true;
     runtime.uncertain=!strcmp(mode,"desktop-flip-retained");
     bool gpu_only=!strcmp(mode,"desktop-flip-gpu-only");
-    struct intel_bdw_present_provider provider={runtime_buffers(gpu_only),runtime_io(),0xb0000000,desktop_publish,desktop_wait};
+    struct intel_bdw_present_provider provider={runtime_buffers(gpu_only),runtime_io(),0xb0000000,
+        desktop_acquire,desktop_held,desktop_finish,desktop_wait};
     struct limine_framebuffer framebuffer={.address=&inherited_pixel,.width=1440,.height=900,.pitch=6144,
         .bpp=32,.memory_model=LIMINE_FRAMEBUFFER_RGB,.red_mask_size=8,.red_mask_shift=16,
         .green_mask_size=8,.green_mask_shift=8,.blue_mask_size=8};
@@ -1509,6 +1534,19 @@ static void desktop_flip(const char *mode) {
     struct limine_framebuffer *stage=display_present_owned_staging(91);
     assert(stage && stage->address!=framebuffer.address);
     *(uint32_t *)stage->address=1;
+    wrong_alias=!strcmp(mode,"desktop-flip-wrong-alias");
+    lose_alias=!strcmp(mode,"desktop-flip-alias-lost");
+    fail_finish=!strcmp(mode,"desktop-flip-no-visibility");
+    if (wrong_alias || lose_alias || fail_finish) {
+        image[16][0]=0x123456;
+        assert(!display_present_frame(91) && !display_present_available());
+        assert(!runtime.arms && !runtime.live && !model.releases && !desktop_frees);
+        assert(a.state==MEM_FAULT && !display_access_allowed());
+        if (wrong_alias) assert(!alias_checks && !runtime.copies);
+        if (lose_alias) assert(alias_checks==2 && image[0][0]==1 && image[16][0]==0x123456);
+        if (fail_finish) assert(runtime.copies==1);
+        return;
+    }
     assert(display_present_frame(91) && runtime.live==a.range.first*4096u);
     *(uint32_t *)stage->address=2;
     if (runtime.uncertain) {

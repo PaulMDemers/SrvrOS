@@ -181,7 +181,11 @@ buffer through the shared scanout lifetime and uses the mapped CPU update.
 Submission registers the new buffer's reader before arming the surface.
 Each poll checks the live latch. Once it has latched, the controller waits
 for the provider's separate retirement of the old reader before allowing
-another copy. A timeout or uncertain store retains both reader pins.
+another copy. Every delayed retirement poll checks the plane again. A
+successful retirement callback also needs a final sample of geometry,
+programmed address, both live reads and frame order under the original
+100 ms deadline. If the old surface is queued or live again, the controller
+keeps both pins. A timeout or uncertain store also retains both pins.
 Closing stops new copies, finishes an in-flight request, then submits the
 same vblank sequence to return to the inherited surface. The owner releases
 the private mappings after that return and retirement are confirmed.
@@ -195,7 +199,14 @@ visibility, and display readers before it can back the desktop.
 The fixed-mode backend registers through `display_present_prepare_owned`.
 It checks the inherited CPU aperture address and live mapped-buffer owner
 at registration. Each desktop session uses private CPU staging and retains
-the inherited image until the first flip. Polling checkpoints the normal
+the inherited image until the first flip. The backend acquires a writable
+alias of the exact inactive allocation and converts XRGB8888 staging into
+unswizzled X tiles. It checks the lease at each service checkpoint, after
+at most 64 KiB of stores, including row padding and all 128 fetch-tail
+pages. The provider must finish cache publication and retire the writable
+alias before the surface can be armed. A partial copy remains quarantined.
+
+Polling checkpoints the normal
 display service window and uses bounded waits. A clean process exit restores
 the inherited image and retires its private readers. Another process can
 reacquire the same two mappings with a later flip sequence. An uncertain

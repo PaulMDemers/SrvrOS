@@ -4,13 +4,9 @@
 #include <srvros/intel_bdw_present.h>
 #include <srvros/display_present.h>
 
-struct intel_bdw_frame {
-    const struct scanout_memory_layout *layout;
-    const void *pixels;
-    uint64_t bytes;
-    uint32_t pitch;
-    void (*checkpoint)(void *);
-    void *checkpoint_context;
+struct intel_bdw_cpu_alias {
+    void *address;
+    uint64_t physical, bytes;
 };
 
 struct intel_bdw_present_provider {
@@ -19,10 +15,13 @@ struct intel_bdw_present_provider {
     /* The CPU-visible inherited aperture address, independent of the real
      * physical backing described by the scanout profile. */
     uint64_t inherited_aperture;
-    /* Publish the whole frame through the exact pinned CPU alias, make it
-     * visible to the display and retire the writable alias. Use the supplied
-     * checkpoint for bounded chunks when service can run safely. */
-    bool (*publish_pixels)(void *,uint64_t physical,uint64_t bytes,const struct intel_bdw_frame *);
+    /* The provider owns an unswizzled X-tiled CPU mapping of exactly the
+     * inactive allocation. Revalidate its identity, write lease and cache
+     * policy across service windows. Finish makes all stores visible and
+     * retires the alias. On any failure retain it for owner recovery. */
+    bool (*acquire)(void *, uint64_t physical, uint64_t bytes, struct intel_bdw_cpu_alias *);
+    bool (*held)(void *, const struct intel_bdw_cpu_alias *);
+    bool (*finish)(void *, const struct intel_bdw_cpu_alias *);
     /* One short, bounded wait for display progress between observations. */
     bool (*wait_step)(void *);
 };
