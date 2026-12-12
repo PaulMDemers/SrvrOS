@@ -67,7 +67,7 @@ static struct {
     struct intel_bdw_ggtt_span tiled;
     struct bdw_private_result frame;
     uint64_t frame_begin, frame_end;
-    bool private_frame, frame_verified;
+    bool private_frame, frame_verified, fenced_drain;
     struct scanout_interval fresh_loan;
     struct peer_pch_sample pch[2];
     struct air_efi_peer_graphics efi_graphics, kernel_graphics;
@@ -402,7 +402,9 @@ static bool peer_prepare_identity(const struct x86_cache_snapshot *cache)
     if (private_end > 0x100000000ull ||
         (peer_trial.full_scanout && scratch < backing.stolen_end && backing.stolen_base < private_end))
         return false;
-    const unsigned used = peer_trial.display_bars ?
+    const unsigned used = peer_trial.fenced_drain ?
+        intel_peer_dma_build_air_boot_identity(&layout, scratch, private_end) :
+        peer_trial.display_bars ?
         intel_peer_dma_build_display_identity(&layout, scratch, private_end) :
         intel_peer_dma_build_identity(&layout, scratch, private_end);
     peer_trial.identity_used = used;
@@ -761,14 +763,18 @@ static bool peer_scanout_sweep(struct edp_adapter *a, uint64_t deadline)
 
 static const struct scanout_space_range peer_graphics_range = {EDP_SCANOUT_FIRST, EDP_SCANOUT_PAGES};
 
+#include "intel_peer_fenced.inc"
+
 static bool peer_cold_prepare(struct edp_adapter *a)
 {
-    const uint32_t pages[] = {0xa000, 0x138000, PEER_UPPER_PTE & ~4095u};
+    const uint32_t pages[] = {0xa000, 0x138000, PEER_UPPER_PTE & ~4095u,
+        0x808000, 0x809000, 0x80a000, 0x80b000, 0x100000};
+    const unsigned count = peer_trial.fenced_drain ? sizeof(pages) / sizeof(pages[0]) : 3;
     const uint64_t root = a->backing.common.cr3;
     struct x86_cache_snapshot cache;
     unsigned mtrr, pat, effective;
     if (!intel_cache_probe_context(&cache)) return false;
-    for (unsigned i = 0; i < sizeof(pages) / sizeof(pages[0]); ++i) {
+    for (unsigned i = 0; i < count; ++i) {
         const uint64_t pa = result.mmio_base + pages[i];
         const uint64_t va = EDP_VA + 4096ull * a->mapped;
         const struct vmm_alias_span span = {va, pa, 1};
@@ -789,7 +795,8 @@ static bool peer_cold_observe(struct edp_adapter *a, unsigned phase)
         return false;
     struct peer_cold_sample sample = {.begin = now(NULL)};
     uint32_t high, low, again;
-    if (!sample.begin || !edp_read(a, INTEL_GT_REQUEST, &sample.request[0]) ||
+    if (!sample.begin || (peer_trial.fenced_drain && !peer_fenced_sample(a, held)) ||
+        !edp_read(a, INTEL_GT_REQUEST, &sample.request[0]) ||
         !edp_read(a, INTEL_GT_ACK, &sample.ack[0]) || !edp_read(a, 0x138060, &sample.core[0]) ||
         !edp_read(a, 0x138108, &sample.residency) ||
         !edp_read(a, PEER_UPPER_PTE + 4, &high) || !edp_read(a, PEER_UPPER_PTE, &low) ||
@@ -840,6 +847,7 @@ static bool peer_graphics_run(struct edp_adapter *a, uint64_t deadline)
     /* The full census uses its own temporary alias for the upper PTE page.
      * Open the held-sample aliases only after that walk has retired them. */
     if (peer_trial.upper_drain && (!peer_graphics_root_held() || !peer_cold_prepare(a))) return false;
+    if (peer_trial.fenced_drain && (!peer_fenced_geometry(a) || !peer_graphics_root_held())) return false;
     if (!edp_span_drain_run(a, live, &peer_graphics.loan, &peer_graphics.requester,
                            peer_graphics_root_held, peer_trial.cold_observation ? peer_cold_observe : NULL,
                            deadline - PEER_SCANOUT_RESTORE_US, peer_trial.close_io))
@@ -1029,7 +1037,8 @@ int intel_peer_dma_probe_boot(enum intel_peer_dma_boot_mode mode)
     peer_trial.stage = PEER_START;
     const bool preflight = mode == INTEL_PEER_BOOT_PREFLIGHT;
     peer_trial.preflight = preflight;
-    peer_trial.upper_drain = mode == INTEL_PEER_BOOT_UPPER_DRAIN;
+    peer_trial.fenced_drain = mode == INTEL_PEER_BOOT_FENCED_DRAIN;
+    peer_trial.upper_drain = mode == INTEL_PEER_BOOT_UPPER_DRAIN || peer_trial.fenced_drain;
     peer_trial.cold_observation = mode == INTEL_PEER_BOOT_RC6 || peer_trial.upper_drain;
     peer_trial.close_io = mode == INTEL_PEER_BOOT_IO_DECODE || peer_trial.upper_drain;
     peer_trial.private_frame = mode == INTEL_PEER_BOOT_FRAME;
@@ -1130,6 +1139,10 @@ int intel_peer_dma_probe_boot(enum intel_peer_dma_boot_mode mode)
             (uint64_t)tiled->matches, (uint64_t)tiled->aliases,
             (uint64_t)(peer_trial.scanout.complete && peer_trial.tiled_verified));
     }
+    if (peer_trial.fenced_drain)
+        console_printf("intel-peer-fenced: v=1 root=%x passes=%u entries=%u authority=none\n",
+            peer_trial.identity_active_root, (uint64_t)peer_graphics.cold_samples,
+            (uint64_t)peer_graphics.cold_samples * BDW_EDP_BACKING_PAGES);
     if (peer_trial.private_frame)
         console_printf("intel-peer-frame: v=1 physical=%x begin=%u end=%u copied=%u flushed=%u verified=%u digest=%x complete=%u authority=none\n",
             peer_trial.identity_private, peer_trial.frame_begin, peer_trial.frame_end,

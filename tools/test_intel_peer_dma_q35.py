@@ -4,6 +4,7 @@
 import os
 import pathlib
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -23,6 +24,7 @@ MARKER = 0x837201ec59a655a0
 DENIED = 0x66a91bf113588253
 PRIVATE_END = 0x201000
 PRIVATE_MARKER = 0xe227ac923e905c53
+RMRR = (0x8b800000, 0x8c001000, 0x8d081000, 0x8d64c000, 0x8ffff000)
 DISPLAY_BARS = (0xb0000000, 0xbffff000, 0xc0000000, 0xc0800000, 0xc0fff000)
 
 
@@ -215,7 +217,7 @@ def qualify(qtest, image, process, deny_all):
     assert qtest.command("readq", SCANOUT_TAIL) == MARKER
 
 
-def qualify_identity(qtest, image, process, private_end=PRIVATE_END, display_bars=False):
+def qualify_identity(qtest, image, process, private_end=PRIVATE_END, display_bars=False, fenced=False):
     cap = qtest.command("readq", VTD + 8)
     assert cap & (3 << 34) == (3 << 34)
     devices = [qtest.edu(slot) for slot in range(0x14, 0x17)]
@@ -228,11 +230,13 @@ def qualify_identity(qtest, image, process, private_end=PRIVATE_END, display_bar
         qtest.shared_memory_bar(0x11, 0xc0000000)
         qtest.command("writeq", SOURCE, MARKER)
         qtest.dma(devices[0], SOURCE)
-        for target in DISPLAY_BARS:
+        for target in DISPLAY_BARS + (RMRR if fenced else ()):
             qtest.command("writeq", target, DENIED)
             qtest.dma(devices[0], target, write=True)
             assert qtest.command("readq", target) == MARKER
         holes.extend(DISPLAY_BARS)
+        if fenced:
+            holes.extend(RMRR)
     for hole in holes:
         qtest.command("writeq", hole, PRIVATE_MARKER)
     qtest.command("writeq", private_end, MARKER)
@@ -250,7 +254,7 @@ def qualify_identity(qtest, image, process, private_end=PRIVATE_END, display_bar
     if display_bars:
         qualify_io_decode(qtest)
     for edu in devices:
-        for neighbor in (SOURCE - PAGE, private_end):
+        for neighbor in (SOURCE - PAGE, private_end) + ((0x8b7ff000, 0x90000000) if fenced else ()):
             qtest.command("writeq", neighbor, MARKER)
             qtest.dma(edu, neighbor)
             qtest.dma(edu, witness, write=True)
@@ -279,13 +283,13 @@ def qualify_identity(qtest, image, process, private_end=PRIVATE_END, display_bar
         assert qtest.command("readq", witness) == PRIVATE_MARKER
     if display_bars:
         qtest.dma(devices[0], SOURCE)
-        for target in DISPLAY_BARS:
+        for target in DISPLAY_BARS + (RMRR if fenced else ()):
             qtest.command("writeq", target, DENIED)
             qtest.dma(devices[0], target, write=True)
             assert qtest.command("readq", target) == PRIVATE_MARKER
 
 
-def run(image, control, qualify_image, display_bars=False):
+def run(image, control, qualify_image, display_bars=False, fenced=False):
     with tempfile.TemporaryDirectory(prefix="sr-vtd-") as tmp:
         path = pathlib.Path(tmp)
         bios = path / "halt.bin"
@@ -302,7 +306,7 @@ def run(image, control, qualify_image, display_bars=False):
         ] if display_bars else []
         with (path / "qemu.log").open("w+") as log, subprocess.Popen([
             os.environ.get("QEMU", "qemu-system-x86_64"), "-machine", "q35,accel=tcg",
-            "-m", "128", "-bios", str(bios), "-nodefaults", "-display", "none",
+            "-m", "2432" if fenced else "128", "-bios", str(bios), "-nodefaults", "-display", "none",
             "-qtest", f"unix:{server},server=on,wait=off", "-qtest-log", os.devnull,
             "-device", "intel-iommu,aw-bits=48", "-device", "edu,addr=0x14,dma_mask=0xffffffff",
             "-device", "edu,addr=0x15,dma_mask=0xffffffff", "-device", "edu,addr=0x16,dma_mask=0xffffffff",
@@ -345,7 +349,15 @@ def main():
     image = subprocess.check_output([sys.argv[1], "--qemu-display-identity-image"])
     run(image, sys.argv[2], lambda q, data, ctrl: qualify_identity(
         q, data, ctrl, SOURCE + 1484 * PAGE, display_bars=True), display_bars=True)
-    print("intel-peer-dma-q35: PASS confined, deny-all and identity roots, graphics BAR denial, I/O decode and restoration")
+    from intel_edp_peer_dma import fenced_identity
+    image = subprocess.check_output([sys.argv[1], "--qemu-fenced-identity-image"])
+    digest = 14695981039346656037
+    for word, in struct.iter_unpack('<Q', image):
+        digest = ((digest ^ word) * 1099511628211) & 0xffffffffffffffff
+    assert fenced_identity(ROOT, SOURCE) == (len(image) // PAGE, digest)
+    run(image, sys.argv[2], lambda q, data, ctrl: qualify_identity(
+        q, data, ctrl, SOURCE + 1484 * PAGE, display_bars=True, fenced=True), display_bars=True, fenced=True)
+    print("intel-peer-dma-q35: PASS fenced scanout RMRR, confined, deny-all and identity roots, graphics BAR denial, I/O decode and restoration")
 
 
 if __name__ == "__main__":

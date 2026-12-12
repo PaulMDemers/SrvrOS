@@ -8,6 +8,17 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
+## December 11 fenced range drain scope
+
+PR 301 at `8a534dc0d`, main `2ebfba776`. Air6,1 and Pro11,2 remain separate.
+For `peer-fenced-drain` only, use the Air peer root that omits the
+graphics RMRR as well as both BARs, the table arena and private RAM.
+Check the full existing alternate PTE vector around the graphics
+remapper drain under the original display pin. Keep PCI memory decode
+active and restore both controllers. No pixel, fence, plane or GGTT
+writes. This narrows peer access during the test only. It supplies no
+firmware or proxy exclusion and no retirement of earlier peer writes.
+
 ## December 11 private framebuffer verified in RAM
 
 Release `b5b8ba3b8e78f4d0` on `b2373bb4d` completed stage 13 in

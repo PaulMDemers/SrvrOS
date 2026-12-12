@@ -132,7 +132,11 @@ struct edp_adapter {
     struct bdw_edp_baseline_report *crc;
     struct edp_cycle_observation *cycle;
     struct edp_flr_preflight *flr;
+#ifdef SRVROS_INTEL_PEER_DMA
+    uint32_t mmio_pages[EDP_MMIO_PAGES + 5]; /* Four alternate GGTT pages and the fence bank. */
+#else
     uint32_t mmio_pages[EDP_MMIO_PAGES];
+#endif
     unsigned mapped, smi, reason;
     bool pinned, map_fault, platform, well_requested, run_cycle, sample_readers;
     bool decode_closed, pci_backing_check, read_only, alias_flip;
@@ -220,7 +224,7 @@ static bool edp_install_mmio(struct edp_adapter *a, uint32_t page, bool writable
     const uint64_t va = EDP_VA + 4096ull * slot;
     const uint64_t physical = result.mmio_base + page;
     uint64_t existing;
-    if (slot >= EDP_MMIO_PAGES || !edp_held(a) || !backing_range_reserved(physical, 4096) ||
+    if (slot >= sizeof(a->mmio_pages) / sizeof(a->mmio_pages[0]) || !edp_held(a) || !backing_range_reserved(physical, 4096) ||
         vmm_virt_to_phys_in_space(a->backing.common.cr3, va, &existing)) return false;
     uint64_t flags = VMM_PAGE_NO_EXECUTE | VMM_PAGE_CACHE_DISABLE;
     if (writable) flags |= VMM_PAGE_WRITABLE;

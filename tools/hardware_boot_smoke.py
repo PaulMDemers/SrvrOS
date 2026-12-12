@@ -297,13 +297,15 @@ def main():
     peer_close_io=manifest["config_version"].startswith(boot.EDP_CONFIGS[-1] + "peer-io-decode-")
     peer_frame=manifest["config_version"].startswith(boot.EDP_CONFIGS[-1] + "peer-frame-")
     peer_fresh_range=manifest["config_version"].startswith(boot.EDP_CONFIGS[-1] + "peer-fresh-range-")
+    peer_fenced=manifest["config_version"].startswith(boot.EDP_CONFIGS[-1] + "peer-fenced-drain-")
     peer_upper_drain=manifest["config_version"].startswith(boot.EDP_CONFIGS[-1] + "peer-upper-drain-")
     peer_graphics=peer_bars_drain or manifest["config_version"].startswith(boot.EDP_CONFIGS[-1] + "peer-gfx-drain-")
     peer_rc6=manifest["config_version"].startswith(boot.EDP_CONFIGS[-1] + "peer-rc6-")
     peer_display_bars=peer_bars_drain or manifest["config_version"].startswith(boot.EDP_CONFIGS[-1] + "peer-display-bars-")
     peer_modes = dict(preflight=peer_preflight, identity_live=peer_identity, scanout=peer_scanout,
                       graphics=peer_graphics, rc6=peer_rc6, display_bars=peer_display_bars, close_io=peer_close_io,
-                      fresh_range=peer_fresh_range, upper_drain=peer_upper_drain, private_frame=peer_frame)
+                      fresh_range=peer_fresh_range, upper_drain=peer_upper_drain, private_frame=peer_frame,
+                      fenced_drain=peer_fenced)
     peer_trial = any(peer_modes.values()) or manifest["config_version"].startswith(boot.EDP_CONFIGS[-1] + "peer-dma-")
     if args.probe_no_framebuffer and not intel_display_capture:
         parser.error("--probe-no-framebuffer requires an Intel display capture stage")

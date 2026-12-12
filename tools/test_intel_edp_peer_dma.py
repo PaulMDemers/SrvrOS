@@ -207,8 +207,8 @@ class PeerBootTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Invalid EFI table lifetime ranges'):
             trace.decode(seed[trace.GRUB], probe, release, peer=True)
 
-    def test_upper_drain_joins_three_pte_samples_to_the_census_and_restore(self):
-        command, base, scope, drain = graphics_checkpoint('peer-upper-drain')
+    def upper_fixture(self, mode):
+        command, base, scope, drain = graphics_checkpoint(mode)
         for old, new in (('end=68000', 'end=868000'), ('end=46400', 'end=846400'),
                          ('entries=65536 maps=128 retired=128', 'entries=1048576 maps=2048 retired=2048')):
             base = base.replace(old, new)
@@ -226,6 +226,33 @@ class PeerBootTest(unittest.TestCase):
                'intel-peer-fresh-range: v=1 first=1047040 matches=1484 fallback=0x8c001001 returned=1 authority=none\n'
                'intel-peer-joined: v=1 restore_begin=866000\n'
                'intel-peer-io-decode: v=1 iobar=0x3001 held_checks=57\n')
+        return command, pre, samples
+
+    def test_fenced_drain_binds_three_vectors_to_the_restrictive_root(self):
+        from intel_edp_peer_dma import FENCED_PROFILE, fenced_identity
+        command, pre, samples = self.upper_fixture('peer-fenced-drain')
+        pages, digest = fenced_identity(0x401000, 0x411000)
+        pre = pre.replace('pages=9 digest=0x1234', f'pages={pages} digest={digest:#x}')
+        pre += ('intel-peer-tiled-range: v=1 first=4224 pages=1484 physical=0x8d081000 '
+                'matches=1484 aliases=0 verified=1 authority=none\n')
+        row = 'intel-peer-fenced: v=1 root=0x401000 passes=3 entries=4452 authority=none\n'
+        terminal = pre + row + 'laptop-capture: completed=yes\n'
+        recipe, result, checkpoint = trial_parsers(FENCED_PROFILE)
+        self.assertEqual(recipe(command)['volume'], '37d8c5d0')
+        self.assertTrue(checkpoint(pre + row, terminal, native=True))
+        self.assertFalse(result(terminal)['native_complete'])
+        for old, new in ((row, ''), (row, row * 2), (row, row.replace('none', 'write')),
+                         ('passes=3', 'passes=2'), ('entries=4452', 'entries=4451'),
+                         ('aliases=0', 'aliases=1'), ('verified=1', 'verified=0'),
+                         ('root=0x401000 passes', 'root=0x411000 passes'), (samples, ''),
+                         (f'digest={digest:#x}', 'digest=0xbbd5a42fae22d9e0')):
+            with self.subTest(field=old), self.assertRaises(ValueError):
+                result(terminal.replace(old, new))
+        with self.assertRaises(ValueError):
+            checkpoint(pre, terminal, native=True)
+
+    def test_upper_drain_joins_three_pte_samples_to_the_census_and_restore(self):
+        command, pre, samples = self.upper_fixture('peer-upper-drain')
         terminal = pre + 'laptop-capture: completed=yes\n'
         parse_recipe, parse_result, parse_checkpoint = trial_parsers(UPPER_DRAIN_PROFILE)
         self.assertEqual(parse_recipe(command)['volume'], '37d8c5d0')
