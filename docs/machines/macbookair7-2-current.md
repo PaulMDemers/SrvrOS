@@ -8,6 +8,34 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
+## December 12 GPU destination layout pending native test
+
+PR 301, main `2ebfba776`. The Air-only `intel-edp-peer-route-v1`
+profile checks all 1,048,576 GGTT words twice under one CPU guard and
+peer root. The first pass precedes the graphics command hold. The
+second follows command restoration and precedes peer restoration.
+Each word must match the EG2 layout. Slots 0 through 16382 map
+consecutive pages from `0x8c001000` with flags 1. The suffix repeats
+`0x8c001001`. Both hashes must be `0xc9a9606e1812d325`. A nonzero
+mismatch field identifies the first differing slot plus one.
+
+Require the host stolen-memory boundaries and graphics BARs before
+the initial scan, at all three held samples, and around the second
+scan. Keep the existing fence, DMA, firmware and display requirements.
+Recheck every entry for private RAM overlap. The second scan borrows
+2,041 scratch mappings and reads seven existing pinned pages without
+adding aliases. Preserve the original deadlines and restoration reserve.
+Test with `make test-intel-peer-dma-tables` and the paired drain suite.
+
+This checks for other GGTT routes to the fenced candidate and for
+unexpected mappings of the private frame. Cached translations and
+transactions in flight are outside the observation. DMI VC0 can
+carry GMADR writes but provides no matching GMADR read operation
+([Broadwell system agent datasheet, p. 35](https://www.mouser.com/pdfdocs/5th-gen-core-family-datasheet-vol-2.pdf#page=35)).
+CPU reads of GGTT words cannot certify arrival of another requester's
+posted writes. The peer retirement gate remains closed. No GGTT,
+candidate pixel or plane writes are authorized by this profile.
+
 ## December 12 paired system memory drains and closing checks passed on the Air
 
 Release `95839c4fe71000a0` at `f5402df46`, session

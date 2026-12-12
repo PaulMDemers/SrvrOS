@@ -15,6 +15,8 @@ RC6_PROFILE = 'intel-edp-peer-rc6-v1'
 DISPLAY_BARS_PROFILE = 'intel-edp-peer-display-bars-v1'
 BARS_DRAIN_PROFILE = 'intel-edp-peer-bars-drain-v1'
 IO_DECODE_PROFILE = 'intel-edp-peer-io-decode-v1'
+ROUTE_PROFILE = 'intel-edp-peer-route-v1'
+ROUTE_ROW = 'intel-peer-route:'
 RETIRE_PROFILE = 'intel-edp-peer-retire-v1'
 MEMORY_ROW = 'intel-peer-memory:'
 ISOLATE_PROFILE = 'intel-edp-peer-isolate-v1'
@@ -166,8 +168,8 @@ def fenced_identity(arena, private, *, proxy=False, mailbox=False):
 
 
 def recipe(command, *, preflight=False, identity_live=False, scanout=False, graphics=False, rc6=False,
-           display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False, mailbox=False, split=False, isolate=False, retire=False):
-    mode = ('peer-retire' if retire else 'peer-isolate' if isolate else 'peer-split' if split else 'peer-mailbox' if mailbox else 'peer-proxy' if proxy else 'peer-surface' if surface else 'peer-fenced-drain' if fenced_drain else 'peer-frame' if private_frame else 'peer-upper-drain' if upper_drain else 'peer-fresh-range' if fresh_range else
+           display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False, mailbox=False, split=False, isolate=False, retire=False, route=False):
+    mode = ('peer-route' if route else 'peer-retire' if retire else 'peer-isolate' if isolate else 'peer-split' if split else 'peer-mailbox' if mailbox else 'peer-proxy' if proxy else 'peer-surface' if surface else 'peer-fenced-drain' if fenced_drain else 'peer-frame' if private_frame else 'peer-upper-drain' if upper_drain else 'peer-fresh-range' if fresh_range else
             'peer-io-decode' if close_io else
             'peer-bars-drain' if display_bars and graphics else
             'peer-display-bars' if display_bars else 'peer-rc6' if rc6 else
@@ -221,11 +223,12 @@ def split_result(text, native):
 
 
 def result(text, *, native=True, preflight=False, identity_live=False, scanout=False, graphics=False, rc6=False,
-           display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False, mailbox=False, split=False, isolate=False, retire=False):
+           display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False, mailbox=False, split=False, isolate=False, retire=False, route=False):
     if split:
         return split_result(text, native)
     if any(line.startswith(SPLIT_ROW) for line in text.splitlines()):
         raise ValueError('Unexpected CPU split evidence')
+    retire |= route
     isolate |= retire
     mailbox |= isolate
     proxy |= mailbox
@@ -785,6 +788,33 @@ def result(text, *, native=True, preflight=False, identity_live=False, scanout=F
                                   < drain['vtd_end'] <= points[1]['begin']))):
             raise ValueError('Invalid memory drain ordering, scope or upper GGTT observation')
         report['system_memory'] = mem
+    routes = [line for line in lines if line.startswith(ROUTE_ROW)]
+    if len(routes) != int(route):
+        raise ValueError('Missing or unexpected destination route receipt')
+    if route:
+        if not routes[0].endswith(suffix):
+            raise ValueError('Unexpected destination route authority')
+        keys = 'v complete samples first second begin end maps retired pinned hash phase mismatch actual posted'.split()
+        layout = fields(routes[0].removesuffix(suffix), ROUTE_ROW, keys, ('hash', 'actual'))
+        done, samples, first, second, begin, end, maps, retired, pinned, digest, phase, bad, actual, posted = (
+            layout[k] for k in keys[1:])
+        expected = 0x8c001001 + ((bad-1)*4096 if 0 < bad <= 16383 else 0)
+        if (posted or done > 1 or samples > 6 or phase > 1 or bad > scan_pages
+                or max(digest,actual) >= 1 << 64 or max(first,second) > scan_pages
+                or first > sweep['entries'] or (first and not samples)
+                or (not bad and (phase or actual))
+                or (bad and (bad != (second if phase else first)+1 or actual == expected))
+                or (sweep['complete'] and (first != scan_pages or sweep['hash'] != 0xc9a9606e1812d325))
+                or (not begin and (second or end or maps or retired or pinned or digest or phase or done))
+                or (begin and (not mem['complete'] or not drain['complete'] or samples < 5
+                               or not drain['end'] <= begin <= end <= restore['restore_begin']
+                               or first != scan_pages or maps != retired or maps > 2041 or pinned > 7
+                               or second > 512*(maps+pinned)))
+                or (done and (bad or samples != 6 or second != scan_pages or maps != 2041 or pinned != 7
+                              or digest != sweep['hash'] or not begin < end < report['begin'] + census_us))
+                or (complete and not done) or (not native and any(layout[k] for k in keys[1:]))):
+            raise ValueError('Invalid GGTT destination layout or lifetime')
+        report['destination_layout'] = layout
     alias_rows = [line for line in lines if line.startswith(ALIAS_ROW)]
     expected = mailbox and box['v'] == 2 and fault == 12 and not epoch and stage == 5
     if bool(alias_rows) != expected:
@@ -803,13 +833,13 @@ def result(text, *, native=True, preflight=False, identity_live=False, scanout=F
 
 
 def checkpoint(pre, terminal, native=False, *, preflight=False, identity_live=False, scanout=False, graphics=False,
-               rc6=False, display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False, mailbox=False, split=False, isolate=False, retire=False):
+               rc6=False, display_bars=False, close_io=False, fresh_range=False, upper_drain=False, private_frame=False, fenced_drain=False, surface=False, proxy=False, mailbox=False, split=False, isolate=False, retire=False, route=False):
     checkpoint_prefixes = ('laptop-capture: boot options=', 'intel-display-', 'intel-backing-',
                            'intel-cache-', ROW + ' v=', XHCI_ROW, INVENTORY_ROW, TABLE_ROW, PCI_ROW, IDENTITY_ROW,
                            EFI_PREPARATION_ROW, EFI_TRANSITION_ROW, EFI_GRAPHICS_ROW, EFI_LIFETIME_ROW, EFI_CLONE_ROW,
                            SWITCH_ROW, SCANOUT_ROW, DISPLAY_BARS_ROW, GRAPHICS_DRAIN_ROW, GRAPHICS_SCOPE_ROW,
-                           JOINED_ROW, IO_DECODE_ROW, PCH_SMI_ROW, RC6_ROW, FRESH_RANGE_ROW, TILED_RANGE_ROW, FRAME_ROW, FENCED_ROW, SURFACE_ROW, PROXY_ROW, MAILBOX_ROW, ALIAS_ROW, SPLIT_ROW, ISOLATE_ROW, MEMORY_ROW)
-    if mailbox or isolate or retire:
+                           JOINED_ROW, IO_DECODE_ROW, PCH_SMI_ROW, RC6_ROW, FRESH_RANGE_ROW, TILED_RANGE_ROW, FRAME_ROW, FENCED_ROW, SURFACE_ROW, PROXY_ROW, MAILBOX_ROW, ALIAS_ROW, SPLIT_ROW, ISOLATE_ROW, MEMORY_ROW, ROUTE_ROW)
+    if mailbox or isolate or retire or route:
         checkpoint_prefixes += ('hhdm offset:',)
     before = [line for line in pre.splitlines() if line.startswith(checkpoint_prefixes)]
     after = [line for line in terminal.splitlines() if line.startswith(checkpoint_prefixes)]
@@ -818,7 +848,7 @@ def checkpoint(pre, terminal, native=False, *, preflight=False, identity_live=Fa
         raise ValueError('Pre-driver peer DMA checkpoint changed')
     mode = dict(preflight=preflight, identity_live=identity_live, scanout=scanout, graphics=graphics, rc6=rc6,
                 display_bars=display_bars, close_io=close_io, fresh_range=fresh_range, upper_drain=upper_drain, private_frame=private_frame,
-                fenced_drain=fenced_drain, surface=surface, proxy=proxy, mailbox=mailbox, split=split, isolate=isolate, retire=retire)
+                fenced_drain=fenced_drain, surface=surface, proxy=proxy, mailbox=mailbox, split=split, isolate=isolate, retire=retire, route=route)
     recipe(commands[0], **mode)
     result(terminal, native=native, **mode)
     return True

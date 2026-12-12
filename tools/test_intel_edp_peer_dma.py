@@ -365,6 +365,27 @@ class PeerBootTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             decode(text.replace('remap_writes=14','remap_writes=13'))
 
+        from intel_edp_peer_dma import ROUTE_PROFILE
+        parse, decode, check = trial_parsers(ROUTE_PROFILE)
+        self.assertEqual(parse(cmd.replace('peer-isolate','peer-route'))['volume'], '37d8c5d0')
+        row = ('intel-peer-route: v=1 complete=1 samples=6 first=1048576 second=1048576 '
+               'begin=865010 end=865990 maps=2041 retired=2041 pinned=7 hash=0xc9a9606e1812d325 '
+               'phase=0 mismatch=0 actual=0x0 posted=0 authority=none\n')
+        layout = text.replace('peer-retire srvros.', 'peer-route srvros.').replace(
+            'hash=0xaaa ', 'hash=0xc9a9606e1812d325 ').replace(memory,row+memory)
+        pre = layout.split('laptop-capture: completed=')[0]
+        self.assertTrue(check(pre,layout,native=True))
+        self.assertFalse(decode(layout)['native_complete'])
+        for old,new in [('complete=1','complete=0'),('samples=6','samples=5'),('865010','864999'),
+                        ('865990','866001'),('1048576','1048575'),('maps=2041','maps=2040'),
+                        ('retired=2041','retired=2040'),('pinned=7','pinned=6'),('d325','d326'),
+                        ('mismatch=0','mismatch=1'),('posted=0','posted=1'),('phase=0','phase=1'),
+                        ('authority=none','authority=write'),(row,''),(row,row*2)]:
+            with self.subTest(field=old), self.assertRaises(ValueError):
+                decode(layout.replace(row,row.replace(old,new)))
+        with self.assertRaises(ValueError):
+            check(pre,layout.replace('865990','865991'),native=True)
+
     def test_display_audio_exclusion(self):
         from intel_edp_peer_dma import PROXY_PROFILE
         command, pre, fenced, _ = self.fenced_fixture('peer-proxy')
