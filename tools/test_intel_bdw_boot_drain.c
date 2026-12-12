@@ -169,7 +169,8 @@ static bool read_register(void *opaque, uint32_t reg, uint32_t *word)
         break;
     case 0x8038:
         *word = closed && f->active && (is(f,"stale-l3") ||
-                (is(f,"surface-peer-l3-after-retirement") && f->waits == 3) ||
+                ((is(f,"surface-peer-l3-after-retirement") || is(f,"surface-peer-media-restart") ||
+                  is(f,"surface-peer-gam-restart")) && f->waits == 3) ||
                 (is(f,"inherited-drain-l3-after-prefetch") && f->waits == 3) ||
                 (is(f,"inherited-l3-after-engine") && f->waits == 3) ||
                 (f->waits == 1 && !is(f,"no-l3") && !is(f,"driver-bind-no-l3") && !is(f,"widi-open") &&
@@ -204,12 +205,15 @@ static bool read_register(void *opaque, uint32_t reg, uint32_t *word)
             *word = 1u << 11;
         break;
     case 0x8040:
-        *word = !(closed && f->waits == 1 && is(f,"inherited-drain-l3-before-gam-idle"));
+        *word = !(closed && f->waits == 1 && (is(f,"inherited-drain-l3-before-gam-idle") ||
+            (f->peer_checks && is(f,"surface-peer-gam-restart"))));
         break;
     case 0x12870: case 0x12878: case 0x1c870: case 0x1c878:
         *word = closed && !f->waits && reg == 0x1c878 &&
             (is(f,"inherited-drain-l3-before-prefetch") || is(f,"inherited-drain-l3-after-prefetch")) ?
             1u << 16 : 0;
+        if (closed && f->peer_checks && f->waits == 1 && reg == 0x12870 && is(f,"surface-peer-media-restart"))
+            *word |= 1u << 16;
         break;
     case 0x70180:
         if (is(f,"reissued-before-request")) {
@@ -367,7 +371,8 @@ static bool no_write_peer_completion(void *opaque, const struct bdw_boot_page_bi
                (f->fenced ? BDW_EDP_BACKING_PAGES : BDW_EXISTING_PAGES));
         if (is(f,"surface-peer-firmware-returned")) f->parent_lost = true;
         /* An L3 pulse occurred before the last peer write reached the destination. */
-        if (is(f,"surface-peer-l3-too-early") || is(f,"surface-peer-l3-after-retirement"))
+        if (is(f,"surface-peer-l3-too-early") || is(f,"surface-peer-l3-after-retirement") ||
+            is(f,"surface-peer-media-restart") || is(f,"surface-peer-gam-restart"))
             f->waits = 1;
         return !is(f,"surface-peer-pending");
     }
@@ -573,6 +578,8 @@ static int surface_case(const char *mode, struct fixture *f)
     assert(f->requests == (unsigned)(pass || retain) && f->releases == (unsigned)(pass || return_fault));
     assert(trial.peer_completion_seen == (pass || return_fault));
     if (is(f,"surface-peer-l3-too-early")) assert(!trial.l3_ack);
+    if (is(f,"surface-peer-media-restart") || is(f,"surface-peer-gam-restart"))
+        assert(f->waits == 1 && !trial.l3_ack && f->active && !f->releases);
     if (later_l3) assert(f->waits == 3);
     if (pass || peer_fault) assert(f->peer_checks == 1);
     if (final_fault) {

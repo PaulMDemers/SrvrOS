@@ -78,6 +78,7 @@ OWNED_PAGE_MODES += tuple(f"boot-drain-{mode}" for mode in (
     "surface-replaced-loan", "surface-missing-peer", "surface-peer-pending", "surface-peer-firmware-returned",
     "surface-peer-proxy-reopened", "surface-peer-tail-moved",
     "surface-peer-l3-too-early", "surface-peer-l3-after-retirement",
+    "surface-peer-media-restart", "surface-peer-gam-restart",
     "surface-hold-missing-proxy", "surface-hold-no-firmware", "surface-hold-no-proxy",
     "surface-hold-firmware-lost-during-l3", "surface-hold-firmware-replaced", "surface-hold-proxy-replaced-on-return",
     "surface-hold-missing-peer", "surface-hold-no-peer", "surface-hold-peer-lost-during-l3",
@@ -88,6 +89,7 @@ OWNED_PAGE_MODES += tuple(f"boot-drain-{mode}" for mode in (
 ))
 OWNED_PAGE_MODES += tuple(f"boot-drain-fenced-surface-{mode}" for mode in (
     "roundtrip", "missing-peer", "peer-pending", "peer-l3-too-early", "peer-l3-after-retirement",
+    "peer-media-restart", "peer-gam-restart",
     "hold-peer-lost-during-l3", "held-tail", "return-tail", "fence-drift",
     "final-clock-expired", "final-ticket-replaced",
     "root-missing", "root-wrong-unit", "root-before-request", "root-old-generation", "peer-root-replaced", "root-after-return",

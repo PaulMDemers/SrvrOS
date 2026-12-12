@@ -126,6 +126,8 @@ struct source_fixture {
     struct intel_vtd_drain_source drain_source;
     unsigned drain_stores, drain_reads_after_store;
     unsigned block_calls, decode_closes, media_reads, l3_reads, gam_reads, peer_checks;
+    unsigned restart_register;
+    bool restarted;
     unsigned l3_selector, l3_banks[2], l3_fault_bank;
     enum l3_policy_fault l3_fault;
     bool l3_fault_held;
@@ -943,7 +945,7 @@ static bool flr_gt_read(void *context, uint32_t offset, uint32_t *word)
         break;
     case 0x8038:
         if (block) {
-            unsigned pulse = s->flr_fault == GT_L3_BEFORE_ENGINES ? 2 :
+            unsigned pulse = s->restart_register ? 7 : s->flr_fault == GT_L3_BEFORE_ENGINES ? 2 :
                 s->flr_fault == GT_L3_BEFORE_PEER ? 4 : 5;
             *word = ++s->l3_reads == pulse && s->flr_fault != GT_NO_L3;
         } else {
@@ -963,6 +965,10 @@ static bool flr_gt_read(void *context, uint32_t offset, uint32_t *word)
         if (s->flr_fault == GT_MEDIA_BUSY && offset == s->gt_fault_offset) *word |= 1u << 16;
         break;
     default: assert(false); return false;
+    }
+    if (block && s->peer_checks && !s->restarted && s->restart_register == offset && offset) {
+        s->restarted = true;
+        *word = offset == 0x8040 ? 0 : (*word | (1u << 16));
     }
     if (block && s->flr_fault == GT_FLOAT) *word = UINT32_MAX;
     return true;
@@ -1891,7 +1897,13 @@ static unsigned test_cycle(void)
     assert(f.drain.complete && !f.drain_alias_retired && f.flr.retained && !f.panel.backlight);
     const uint32_t engines[] = {0x8000, 0x8004, 0x8008, 0x800c, 0x8010};
     const uint32_t queues[] = {0x12870, 0x12878, 0x1c870, 0x1c878};
-    unsigned traffic_cases = 0;
+    for (unsigned i = 0; i < 5; ++i) {
+        f = (struct source_fixture){.exercise_flr=true, .restart_register=i < 4 ? queues[i] : 0x8040};
+        assert(!run_cycle(&f, &r) && r.retained && f.flr.retained && f.restarted);
+        assert(f.peer_checks == 1 && !f.flr.l3_ack && !f.flr.traffic_blocked);
+        assert(!f.decode_closes && !f.drain_stores && !f.flr.reset_issued && !f.flr_writes);
+    }
+    unsigned traffic_cases = 5; /* Post-completion restart cases above. */
     for (unsigned fault = GT_STALE_L3; fault <= GT_BLOCK_REFUSED; ++fault) {
         bool engine = fault >= GT_ENGINE_OPEN && fault <= GT_ENGINE_UNFLUSHED;
         unsigned count = engine ? 5 : fault == GT_MEDIA_BUSY ? 4 : 1;

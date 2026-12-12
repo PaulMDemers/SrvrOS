@@ -167,11 +167,8 @@ static bool wait_for_drain(struct bdw_boot_drain *d, bool peer_pending)
         d->l3_ack = traffic.l3_ack;
         if (peer_pending && traffic.l3_closed_low) {
             if (!d->io.peer_writes_retired(d->io.ctx, &d->binding, &d->interval, d->ticket) ||
-                !sample_guard(d)) return false;
-            /* Posted writes may have reached the target during the check.
-             * Arm the L3 edge only after another quiet low packet. */
+                !sample_guard(d) || !intel_bdw_traffic_peer_completed(&traffic)) return false;
             peer_pending = false;
-            traffic.l3_closed_low = false;
             continue;
         }
         if (drained)

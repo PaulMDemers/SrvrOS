@@ -8,6 +8,23 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
+## December 12 peer completion and engine hold audit
+
+Air7,2 PR 301 at `4d04ec2d2`, main `2ebfba776`. PRs 567 and 590
+remain separate. The boot drain and reset fixtures reproduced acceptance
+after media queues or the arbiter became busy following the peer
+completion check. A later L3 pulse could hide the interruption.
+The shared guard now requires all five engine replies, closed WiDi,
+the same closed arbiter and idle queues through a fresh L3 edge.
+Renewed activity invalidates the attempt while retaining the hold.
+
+Host testing passed 548 transfer cases and 24,676 display recovery
+cases, including restarts on four queues and the arbiter. Q35 passed
+327 owned-page cases and the display takeover suite. These are modeled
+providers. The Air still needs a live destination completion provider
+and continuous engine exclusion. No native reset or GGTT write was
+authorized or attempted.
+
 ## December 12 forcewake request monitoring passed on the Air
 
 Release `e188dc55e6177d56` at `adb511ed1`, session

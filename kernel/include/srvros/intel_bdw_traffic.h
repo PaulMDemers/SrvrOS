@@ -16,7 +16,7 @@ struct bdw_traffic_sample {
     void *ctx;
     bool (*read)(void *,uint32_t,uint32_t *);
     uint32_t request_closed, response_closed, engine_ack, engine_go_closed, engine_blocked;
-    bool l3_closed_low, l3_high, l3_ack, l3_after_engines;
+    bool l3_closed_low, l3_high, l3_ack, l3_after_engines, peer_completed;
 };
 
 static inline bool bdw_traffic_gam(struct bdw_traffic_sample *a, uint32_t allowed, bool *matches)
@@ -182,6 +182,21 @@ static inline bool bdw_traffic_idle(struct bdw_traffic_sample *s, bool *idle)
     return true;
 }
 
+/* For boot and reset only. A provider has just confirmed destination
+ * completion under this exact engine hold. Demand a new L3 edge without
+ * carrying the receipt across any observed return of upstream traffic. */
+static inline bool intel_bdw_traffic_peer_completed(struct bdw_traffic_sample *s)
+{
+    if (!s->l3_after_engines || s->peer_completed || !s->l3_closed_low ||
+        s->l3_high || s->l3_ack || s->engine_ack != 31u ||
+        s->engine_blocked != 63u || s->engine_go_closed != 63u ||
+        s->request_closed != BDW_GAM_CLIENTS || s->response_closed != BDW_GAM_CLIENTS)
+        return false;
+    s->peer_completed = true;
+    s->l3_closed_low = false;
+    return true;
+}
+
 static inline bool bdw_traffic_poll(struct bdw_traffic_sample *s, bool *drained, bool require_idle_edge)
 {
     bool arbiter, pipelines, closing, idle_before = !require_idle_edge, idle_after = !require_idle_edge;
@@ -211,7 +226,7 @@ static inline bool bdw_traffic_poll(struct bdw_traffic_sample *s, bool *drained,
         else if (s->l3_closed_low && !s->l3_high) s->l3_ack = true;
     } else if (require_idle_edge) {
         /* A queue or engine draining after the pulse cannot authenticate it. */
-        if (s->l3_ack) return false;
+        if (s->peer_completed || s->l3_ack) return false;
         s->l3_closed_low = false;
     }
     s->l3_high = high;

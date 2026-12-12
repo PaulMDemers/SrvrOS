@@ -171,10 +171,9 @@ static bool block_traffic(struct attempt *a)
         a->report->l3_ack = sample.l3_ack;
         if (!sampled) return false;
         if (!a->report->peer_completion && sample.l3_closed_low) {
-            if (!a->io->peer_writes_retired(a->io->context, a->image, a->drain) || !check(a)) return false;
+            if (!a->io->peer_writes_retired(a->io->context, a->image, a->drain) ||
+                !check(a) || !intel_bdw_traffic_peer_completed(&sample)) return false;
             a->report->peer_completion = true;
-            /* Start a new low-to-high observation after peer completion. */
-            sample.l3_closed_low = false;
             continue;
         }
         if (drained) {
