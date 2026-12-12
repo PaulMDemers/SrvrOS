@@ -8,7 +8,26 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
-## December 11 alternate surface CPU and display reader scope
+## December 11 alternate surface CPU guard verified
+
+Release `38b47fcc7787941c` on `9ff6c6c18` reached stage 13 in
+`session-000662678ba4dc55-00`. Guard epoch 1 covered all 1,484 pages
+at physical `0x8d081000` and CPU aperture `0xb1080000`. Four GGTT
+register pages stayed pinned read-only. All three translation passes
+matched. The six display samples surrounding those passes found zero
+blockers and a stable wireless-video fuse value of `0x20100042`.
+
+The graphics VT-d drain took 1,137 µs during a 12,371 µs PCI interval.
+The original PCI command and peer root returned, and the display,
+GGTT and peer-table digests matched the preceding trial. The guard
+closed without a fault. There were no GGTT stores or plane switches.
+
+The CPU exclusion lasted for this diagnostic only. No RC6 residency
+advance was observed. Sampled readers cannot establish continuous
+firmware or display-proxy exclusion. Prior posted writes and fresh
+five-engine and subsequent L3 completion remain unverified.
+
+### Alternate surface CPU and display reader scope
 
 Air7,2 PR 301 at `a55401cda`, main `2ebfba776`. PRs 567 and 590
 remain separate. Extend the reserved-memory guard and the opt-in peer
