@@ -8,7 +8,21 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
-## December 11 firmware mailbox exclusion pending native test
+## December 11 firmware mailbox trial stopped at CPU guard admission
+
+Release `0eab623b22da6101` on `acf8dd8bb`, session
+`session-000662688dbe9103-00`, stopped at stage 5. The NVS resource
+and first routing check passed. The 14-page peer table matched the
+expected digest `0x4b2805f5c2132adc` and was released without activation.
+The CPU guard reported `VMM_ALIAS_PRESENT` (12) before issuing an epoch.
+There were zero PCI command, remapper or GGTT writes. No graphics
+drain took place. The display lease and interval were released.
+
+The new OpRegion span is a suspect. The receipt records only the
+reason, so it cannot identify the conflicting page or mapping rights.
+Preserve the refusal and capture the VMM conflict detail (physical
+and virtual leaf, size, level and entry flags) before considering any
+mapping change. Do not repeat this release to determine the address.
 
 PR 301 on `dfe1b513e`, integration main `2ebfba776`. The opt-in
 `intel-edp-peer-mailbox-v1` trial preserves the display audio profile
