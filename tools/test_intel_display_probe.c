@@ -1123,7 +1123,9 @@ int main(int argc,char **argv) {
     static char completion_recipe[1200];snprintf(completion_recipe,sizeof(completion_recipe),"%s srvros.intel-completion=read-only",engine_recipe);wake_cmd.cmdline=completion_recipe;
 #ifdef SRVROS_INTEL_RING_TRANSITION
     static char ring_recipe[1400];
-#ifdef SRVROS_INTEL_VTD_DRAIN
+#ifdef SRVROS_INTEL_DUAL_DRAIN
+    snprintf(ring_recipe,sizeof ring_recipe,"%s srvros.intel-ring=dual-drain-v1",completion_recipe);
+#elif defined(SRVROS_INTEL_VTD_DRAIN)
     snprintf(ring_recipe,sizeof ring_recipe,"%s srvros.intel-ring=vtd-drain-v1",completion_recipe);
 #elif defined(SRVROS_INTEL_SOURCE_AUDIT)
     snprintf(ring_recipe,sizeof ring_recipe,"%s srvros.intel-ring=source-audit-v1",completion_recipe);

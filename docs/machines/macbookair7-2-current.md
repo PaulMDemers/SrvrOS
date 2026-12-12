@@ -8,6 +8,27 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
+## December 12 dual VT-d drain under engine preparation
+
+Air7,2 PR 301 base `9a50bf1a3`, main `2ebfba776`. Scope is a separate
+native build extending the five-engine graphics drain with the Air peer
+unit and the boot fence reservation. Keep the original v36 image and
+the peer identity trials separate. No GGTT or plane store. Hardware
+publication still depends on destination, cache and reader retirement.
+
+The [dual drain](../intel-vtd-drain.md#air-dual-drain-under-the-five-engine-hold)
+kernel built. The host fixture used the captured Air DMAR for 158
+cases across both entry routes, including loss at each peer read,
+engine restart, stuck invalidation and late record changes. Both
+boot recipe checks, peer control, the 20,154-case VT-d core matrix,
+sanitizers and selected v36 timing and compatibility tests passed.
+
+No physical run. This build holds engine reset preparation and
+serializes the two memory drains. The peer remapper remains disabled
+and new peer requests can arrive. No guarantee covers earlier posted
+GPU BAR writes, on-chip writeback or retirement of display readers.
+Keep the calibrated image installed and the alternate writer disabled.
+
 ## December 12 fenced framebuffer reservation
 
 Air7,2 PR 301 base `f21ce28ac`, main `2ebfba776`. Scope covers scanout

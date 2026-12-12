@@ -127,8 +127,14 @@ static uint64_t vtd_now(void *ctx) {
  if(failed){vtd_native.cost.failed=at;vtd_native.cost.previous=previous;vtd_native.cost.stage=failed;return 0;}
  return at;
 }
+#ifdef SRVROS_INTEL_DUAL_DRAIN
+#include "intel_dual_drain.inc"
+#endif
 static bool vtd_guard_checks(void *ctx,const struct intel_vtd_drain_source *s,bool hardware) {
  const struct intel_source_engines *p=&source_engines_native.result;
+#ifdef SRVROS_INTEL_DUAL_DRAIN
+ if(!dual.retired || dual.mapped || !scanout_boot_gate_held(&dual,dual.gate))return false;
+#endif
  if(ctx!=&vtd_native || s!=&vtd_native.source || vtd_native.registered_child!=s || s->consumer!=&vtd_native.core ||
   !(hardware?vtd_parent():vtd_clock_identity()) || !vtd_registration() || !vtd_alias() || !vtd_policy())return false;
  const struct intel_vtd_drain_binding *b=&s->binding;
@@ -157,6 +163,9 @@ static bool vtd_load(void *ctx,uint32_t off,uint32_t *out) {
 }
 static enum intel_gt_write vtd_store(void *ctx,uint32_t off,uint32_t value) {
  const struct intel_vtd_drain *r=&vtd_native.core;
+#ifdef SRVROS_INTEL_DUAL_DRAIN
+ if(!dual_engines())return GT_WRITE_NONE;
+#endif
  if(off!=0x50c || value!=INTEL_VTD_DRAIN_REQUEST || r->object!=r || !r->busy || r->reason || r->retained || r->complete ||
   r->p.state!=VTD_DRAIN_REQUESTING || r->p.attempts!=1 || r->p.writes || r->p.uncertain ||
   !vtd_guard_checks(ctx,&vtd_native.source,false) || !vtd_now(ctx) || !vtd_alias() || !vtd_registration() || !vtd_parent())return GT_WRITE_NONE;
@@ -172,6 +181,9 @@ static bool vtd_run(void) {
  if(vtd_native.object)return false;
  vtd_native.object=&vtd_native;vtd_native.parent=p;vtd_native.root=nonzero_native.a->fw.gt.a.common.cr3;
  if(!vtd_parent())return vtd_fail(1);
+#ifdef SRVROS_INTEL_DUAL_DRAIN
+ if(!dual_peer_run())return vtd_fail(128);
+#endif
  vtd_native.begin=vtd_now(&vtd_native);
  if(!vtd_native.begin || !vtd_policy() || !vtd_parent() || vmm_virt_to_phys_in_space(vtd_native.root,VTD_NATIVE_VA,&physical))return vtd_fail(2);
  if(!vmm_map_page_in_space(vtd_native.root,VTD_NATIVE_VA,INTEL_VTD_DRAIN_UNIT,VMM_PAGE_NO_EXECUTE|VMM_PAGE_CACHE_DISABLE|VMM_PAGE_WRITABLE)) {
@@ -185,6 +197,9 @@ static bool vtd_run(void) {
   .prepare_begin=p->origin,.gt_begin=p->parent_begin,.hda_begin=joint.scope.hda.begin_us,.outer_begin=joint.scope.outer_origin_us,.vendor=0x8086,.device=0x1626};
  vtd_native.registered_child=s;
  if(!intel_vtd_drain_run(&vtd_native.core,s,(struct intel_vtd_drain_io){&vtd_native,vtd_guard,vtd_load,vtd_store,vtd_now,vtd_pause}))return vtd_fail(8);
+#ifdef SRVROS_INTEL_DUAL_DRAIN
+ if(dual.end>vtd_native.begin || !dual_engines() || dual.checks!=5)return vtd_fail(256);
+#endif
  if(!vtd_guard(&vtd_native,s) || !vtd_now(&vtd_native) || !vtd_alias() || !vtd_registration() || !vtd_parent() ||
   !vmm_unmap_page_in_space(vtd_native.root,VTD_NATIVE_VA,&physical) || physical!=INTEL_VTD_DRAIN_UNIT)return vtd_fail(16);
  vtd_native.mapped=false;++vtd_native.retired;
@@ -239,6 +254,11 @@ static bool vtd_returned(void) {
  vtd_native.begin<=r->p.begin && r->p.begin<r->end && r->end<=vtd_native.end && vtd_native.end<=p->child_end;
 }
 static void vtd_report(void) {
+#ifdef SRVROS_INTEL_DUAL_DRAIN
+ console_printf("intel-dual-drain: v=1 gate=%u checks=%u peer=%u writes=%u begin=%u end=%u mapped=%u retired=%u released=%u destination=0 l3=0 authority=none\n",
+   dual.gate,(uint64_t)dual.checks,(uint64_t)dual.peer.state,(uint64_t)dual.peer.writes,
+   dual.begin,dual.end,(uint64_t)dual.mapped,(uint64_t)dual.retired,(uint64_t)dual.released);
+#endif
  const struct intel_vtd_drain *r=&vtd_native.core;const struct intel_vtd_drain_binding *b=&r->binding;
  const struct vmm_alias_observation *a=&vtd_native.alias;
  const uint64_t words[]={r->p.state,r->reason,vtd_native.reason,b->epoch,source_engines_native.result.kind,source_engines_native.result.post_mode,

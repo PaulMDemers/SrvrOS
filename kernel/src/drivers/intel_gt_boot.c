@@ -44,7 +44,11 @@ static bool recipe(const char *p,unsigned mode) {
   if(mode==22 && equal(start,n,"srvros.intel-admission=disabled-bcs-v1"))bit=21;
   if((mode==25 || mode==26) && equal(start,n,"srvros.intel-ring=reset-v1"))bit=21;
   if(mode==23 && equal(start,n,"srvros.intel-ring=handoff-v1"))bit=14;
+#ifdef SRVROS_INTEL_DUAL_DRAIN
+  if(mode==34 && equal(start,n,drain?"srvros.intel-ring=dual-drain-v1":"srvros.intel-ring=source-audit-v1"))bit=14;
+#else
   if(mode==34 && equal(start,n,drain?"srvros.intel-ring=vtd-drain-v1":"srvros.intel-ring=source-audit-v1"))bit=14;
+#endif
   if(mode==33 && equal(start,n,"srvros.intel-ring=source-engines-v1"))bit=14;
   if(mode==32 && equal(start,n,"srvros.intel-ring=source-requester-v1"))bit=14;
   if(mode==31 && equal(start,n,"srvros.intel-ring=startup-transfer-v1"))bit=14;

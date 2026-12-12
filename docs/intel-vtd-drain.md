@@ -8,6 +8,43 @@ One bounded kind2 native lifetime is now accepted; see the
 desktop, old read-only DMA observer and v35 receipts remain independent, with
 all255 GPU hardware obligations still open.
 
+## Air dual drain under the five-engine hold
+
+The separate `build/intel-dual-drain/srvros.elf` target recognizes
+`srvros.intel-ring=dual-drain-v1` in place of the original v36 ring
+option. The normal desktop and v36 image cannot select this operation.
+This is a build and host-test target. It has no physical acceptance,
+release installer profile or matching hardware receipt collector.
+
+The [native adapter](../kernel/src/drivers/intel_dual_drain.inc) takes
+the boot fence reservation before changing graphics PCI command from
+7 to 3. The source driver prepares all five engines under its existing
+GT and audio owner. It checks all five reset-ready replies and the
+reset register at entry and around each of two global DR/DW requests.
+
+1. Validate the Air DMAR, cache type, peer unit at `0xfed91000`,
+   disabled translation state, root and interrupt table. Issue only
+   the IOTLB high-word command at offset `0x10c`. Check global
+   acknowledgement, faults and unchanged context, then unmap.
+2. Reuse the vacant scratch address for the original graphics unit
+   at `0xfed90000`. Require the original v36 drain at offset `0x50c`
+   and retire the mapping. Neither command changes the remapping root.
+3. Cancel engine preparations in reverse order. Verify both drain
+   records at PCI restoration and hold the software reservation until
+   the source requester has returned. A missing acknowledgement or
+   ambiguous command prevents a successful return.
+
+The existing preparation budget covers both commands. The peer root
+stays disabled, so other masters can issue new requests. Intel limits
+the completion guarantee to eligible untranslated memory requests
+already at the respective unit. See [VT-d section 6.5.4](https://cdrdv2-public.intel.com/774206/vt-directed-io-spec%20.pdf#page=124).
+Reset readiness supplies no GPU cache writeback or display retirement
+guarantee. The adapter has no path to paint or flip a framebuffer.
+
+Run `make test-intel-dual-drain` with `SRVROS_VTD_DMAR` pointing to
+the Air's local DMAR capture to exercise both native source routes.
+The boot recipe tests also run without the private capture.
+
 ## Why this mechanism
 
 The accepted read-only observation, runtime `d5ad0c54`, release

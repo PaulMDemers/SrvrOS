@@ -95,13 +95,18 @@ class Drain(unittest.TestCase):
         self.assertTrue(all(any(x in line for x in ('build/tests/intel-vtd-drain', 'build/tests/intel-vtd-native', 'build/tests/intel-ggtt-native', 'build/tests/intel-command-native', 'build/tests/intel-command-ownership','build/tests/intel-gt-memory-adapter','build/tests/intel-gt-arena-adapter','build/tests/intel-bcs-context-adapter', 'build/intel-vtd-drain/drain.o', 'build/intel-gt-memory/','build/intel-gt-arena/vtd.o:','build/intel-bcs-context/vtd.o:', '$(HOST_CC)'))
                             or line.startswith(("BDW_EDP_HOST_SOURCES := ", "BDW_EDP_RECOVERY_SOURCES := ",
                                                 "build/intel-edp-span-drain/vtd.o:",
+                                            "build/tests/intel-dual-drain$(HOST_EXE):",
                                                 "build/tests/intel-gt-range-adapter$(HOST_EXE):",
                                                 "build/tests/intel-gt-primary-adapter$(HOST_EXE) build/tests/intel-gt-aux-adapter$(HOST_EXE) build/tests/intel-gt-flush-adapter$(HOST_EXE):")) for line in references))
         callers = ('intel_vtd_drain_trial.inc', 'intel_source_engines_trial.inc',
                    'intel_gt_memory_trial.inc', 'intel_edp_baseline_trial.inc', 'intel_gt_park_drain.inc')
         for path in (ROOT / 'kernel/src').rglob('*'):
             if path.suffix in ('.c', '.inc') and path.name not in callers:
-                self.assertNotIn('intel_vtd_drain', path.read_text(), str(path))
+                source = path.read_text()
+                if path.name == 'intel_peer_owner.inc':
+                    # This observer checks the enclosing eDP drain result. No issuing calls.
+                    source = source.replace('const struct intel_vtd_drain *g = &d->result;', '', 1)
+                self.assertNotIn('intel_vtd_drain', source, str(path))
         plan = subprocess.check_output(['make', '-Bn', '--', 'build/kernel/srvros.elf',
             'build/intel-source-audit/srvros.elf', 'build/intel-edp-baseline/srvros.elf'], cwd=ROOT, text=True, timeout=120)
         self.assertNotIn(CORE, plan)
@@ -118,6 +123,12 @@ class Drain(unittest.TestCase):
         native = subprocess.check_output(['make', '-Bn', '--', 'build/intel-vtd-drain/srvros.elf'], cwd=ROOT, text=True, timeout=120)
         self.assertIn(CORE, native)
         self.assertIn('-DSRVROS_INTEL_VTD_DRAIN', native)
+        dual = subprocess.check_output(['make','-Bn','--','build/intel-dual-drain/srvros.elf'],
+                                       cwd=ROOT, text=True, timeout=120)
+        self.assertIn(CORE, dual)
+        self.assertIn('kernel/diagnostics/intel_peer_dma_control.c', dual)
+        self.assertIn('-DSRVROS_INTEL_DUAL_DRAIN', dual)
+        self.assertNotIn('-DSRVROS_INTEL_DUAL_DRAIN', native + plan + span + parked)
         combined = subprocess.check_output(['make','-Bn','--','build/intel-ggtt-native/srvros.elf'], cwd=ROOT,text=True,timeout=120)
         self.assertIn(CORE,combined)
         self.assertIn('build/intel-ggtt-native/invalidate.o',combined)

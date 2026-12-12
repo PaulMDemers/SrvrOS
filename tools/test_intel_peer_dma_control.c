@@ -350,9 +350,43 @@ static void test_memory_drain(void)
     printf("PASS live memory drain and %u refusal paths\n",7+reads+guards);
 }
 
+static void test_disabled_drain(void)
+{
+    struct hardware hw;
+    struct intel_peer_dma_control owner;
+    const struct intel_peer_dma_control_io io = {&hw, check, read, write, now};
+    reset(&hw, &owner);
+    hw.words[0xb8/4] = firmware_irta;
+    assert(intel_peer_dma_drain_disabled(&owner, io, 16000));
+    assert(owner.state == INTEL_PEER_DMA_MEMORY_DRAINED && hw.writes == 1 &&
+           hw.trace[0].offset == 0x10c && owner.original_root == original_root &&
+           owner.original_irta == firmware_irta && !owner.quiescent);
+    const unsigned guards = hw.guards;
+    assert(!intel_peer_dma_drain_disabled(&owner, io, 16000));
+    assert(!intel_peer_dma_restore(&owner, 16000) && !intel_peer_dma_active(&owner, 16000));
+    assert(hw.guards == guards && hw.writes == 1);
+    for (unsigned i = 1; i <= guards; ++i) {
+        reset(&hw, &owner);
+        hw.words[0xb8/4] = firmware_irta;
+        hw.fail_guard = i;
+        assert(!intel_peer_dma_drain_disabled(&owner, io, 16000));
+        assert(hw.guards == i && hw.writes <= 1);
+        assert(owner.state == (hw.writes ? INTEL_PEER_DMA_RETAINED : INTEL_PEER_DMA_REFUSED));
+    }
+    const unsigned changed[] = {0, 8, 12, 16, 20, 28, 32, 36, 44, 52, 0x64, 0xb8, 0xbc, 0x10c};
+    for (unsigned i = 0; i < sizeof changed / sizeof changed[0]; ++i) {
+        reset(&hw, &owner);
+        hw.words[0xb8/4] = firmware_irta;
+        hw.words[changed[i]/4] ^= changed[i] == 32 || changed[i] == 0xb8 ? 1u : te;
+        assert(!intel_peer_dma_drain_disabled(&owner, io, 16000));
+        assert(!hw.writes && owner.state == INTEL_PEER_DMA_REFUSED);
+    }
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 2 && strcmp(argv[1], "--qemu-control") == 0) return qemu_control();
+    test_disabled_drain();
     test_memory_drain();
 
     struct intel_peer_dma_control owner;

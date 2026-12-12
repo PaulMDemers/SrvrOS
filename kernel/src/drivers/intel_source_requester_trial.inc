@@ -63,6 +63,9 @@ static bool source_requester_pending(void *ctx,uint32_t out[2],unsigned *count) 
  if(out[0]!=r->words[1][1] || !source_requester_read(p,0xa8,&out[1]))return false;
  ++*count;return true;
 }
+#ifdef SRVROS_INTEL_DUAL_DRAIN
+static bool dual_pci_ready(bool restoring);
+#endif
 static enum intel_gt_write source_requester_command(void *ctx,uint16_t value) {
  struct nonzero_adapter *p=ctx;struct intel_source_requester *r=&source_requester_native.result;
  unsigned n=source_requester_native.issued;
@@ -93,6 +96,9 @@ static enum intel_gt_write source_requester_command(void *ctx,uint16_t value) {
     || (n && !source_audit_returned())
 #ifdef SRVROS_INTEL_VTD_DRAIN
     || (n && !vtd_returned())
+#ifdef SRVROS_INTEL_DUAL_DRAIN
+    || !dual_pci_ready(n!=0)
+#endif
 #ifdef SRVROS_INTEL_GGTT_NATIVE
     || (n && !ggtt_returned())
 #ifdef SRVROS_INTEL_COMMAND_MEMORY
@@ -133,9 +139,24 @@ static bool source_requester_child(void *ctx,struct intel_source_requester *r) {
 #endif
 }
 static bool source_requester_run(struct nonzero_adapter *p) {
+#ifdef SRVROS_INTEL_DUAL_DRAIN
+ const struct scanout_handoff_snapshot *s=&p->source_input;
+ if(dual.gate || s->mmio!=0xc0000000 || s->aperture!=0xb0000000 ||
+    s->aperture_bytes!=0x10000000 || s->fence_end!=0x2200000 ||
+    !scanout_interval_protect_boot_framebuffer(s->mmio,s->aperture,s->aperture_bytes,s->fence_end))return false;
+ dual.gate=scanout_boot_gate_enter(&dual,s->mmio,s->aperture,s->aperture_bytes,s->fence_end);
+ if(!dual.gate)return false;
+#endif
  bool ok=intel_source_requester_run(&source_requester_native.result,&source_transfer_native,
   (struct intel_source_requester_io){p,source_requester_guard,source_requester_sample,source_requester_command,
    source_requester_pending,source_requester_now,nonzero_pause},source_requester_child,p);
+#ifdef SRVROS_INTEL_DUAL_DRAIN
+ if(ok) {
+  dual.released=dual_pci_ready(true) && vtd_native.complete && !vtd_native.retained &&
+      scanout_boot_gate_leave(&dual,dual.gate);
+  ok=dual.released;
+ }
+#endif
  if(!ok){source_requester_native.uncertain=true;p->failed=true;p->a->uncertain=true;}
  return ok;
 }

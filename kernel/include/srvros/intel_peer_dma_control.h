@@ -11,6 +11,7 @@ enum intel_peer_dma_state {
     INTEL_PEER_DMA_RESTORED,
     INTEL_PEER_DMA_REFUSED,
     INTEL_PEER_DMA_RETAINED,
+    INTEL_PEER_DMA_MEMORY_DRAINED,
 };
 
 enum intel_peer_dma_stage {
@@ -49,6 +50,13 @@ struct intel_peer_dma_control {
     enum intel_peer_dma_stage stage;
     bool quiescent, identity, boot_handoff, equivalent;
 };
+
+/* One global DR/DW request with the Air peer remapper still disabled.
+ * No table replacement, requester exclusion or peer BAR completion.
+ * The caller owns the register page and holds the originating engine
+ * preparation throughout. An uncertain store consumes the object. */
+bool intel_peer_dma_drain_disabled(struct intel_peer_dma_control *, struct intel_peer_dma_control_io,
+                                   uint64_t deadline);
 
 /* Exact Air include-all DRHD. The caller independently owns and has made
  * all new table pages visible to this noncoherent remapper before entry.

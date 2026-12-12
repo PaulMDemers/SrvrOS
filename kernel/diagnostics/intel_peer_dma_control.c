@@ -1,4 +1,5 @@
 #include <srvros/intel_peer_dma_control.h>
+#include <srvros/intel_dma_observe.h>
 
 #define VER 0x00u
 #define CAP 0x08u
@@ -148,6 +149,37 @@ static bool finish(struct intel_peer_dma_control *owner, enum intel_peer_dma_sta
         owner->state = state;
         return true;
     }
+    return false;
+}
+
+static bool disabled_context(struct intel_peer_dma_control *o)
+{
+    return word_is(o, VER, 0x10) && pair_is(o, CAP, AIR_CAP) && pair_is(o, ECAP, AIR_ECAP) &&
+        pair_is(o, IRTA, o->original_irta) && root_policy(o, o->original_root, AIR_DISABLED_STATUS) &&
+        pair_is(o, IRTA, o->original_irta) && word_is(o, FSTS, 0);
+}
+
+bool intel_peer_dma_drain_disabled(struct intel_peer_dma_control *o, struct intel_peer_dma_control_io io,
+                                   uint64_t deadline)
+{
+    if (!o || o->self || o->state != INTEL_PEER_DMA_EMPTY || !deadline ||
+        !io.guard || !io.read || !io.write || !io.now) return false;
+    *o = (struct intel_peer_dma_control){.self=o, .io=io, .deadline=deadline,
+        .state=INTEL_PEER_DMA_TRANSITION, .stage=INTEL_PEER_DMA_ADMIT};
+    uint32_t root, irta;
+    if (!word_is(o, GSTS, AIR_DISABLED_STATUS) || !read_word(o, RTADDR, &root) ||
+        !read_word(o, IRTA, &irta) || !intel_dma_ordinary_low_page(root) ||
+        (irta & 4095) != 7 || !intel_dma_ordinary_low_page(irta & ~4095u) ||
+        root == (irta & ~4095u)) goto fail;
+    o->original_root = root;
+    o->original_irta = irta;
+    if (!disabled_context(o)) goto fail;
+    o->stage = INTEL_PEER_DMA_DRAIN;
+    if (drain(o, AIR_DISABLED_STATUS) && o->writes == 1 && disabled_context(o) &&
+        word_is(o, IOTLB_HIGH, 0x12030000u) && word_is(o, GSTS, AIR_DISABLED_STATUS) &&
+        finish(o, INTEL_PEER_DMA_MEMORY_DRAINED)) return true;
+fail:
+    o->state = o->writes ? INTEL_PEER_DMA_RETAINED : INTEL_PEER_DMA_REFUSED;
     return false;
 }
 

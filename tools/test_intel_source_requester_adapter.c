@@ -121,6 +121,9 @@ static bool intel_display_test_source_requester_read(unsigned offset,uint32_t *o
  return true;
 }
 static enum intel_gt_write intel_display_test_source_requester_command16(uint16_t value) {
+#ifdef SRVROS_INTEL_DUAL_DRAIN
+ assert(scanout_boot_gate_held(&dual,dual.gate));
+#endif
  unsigned n=source_requester_native.issued+1;
  assert((n==1 && requester_command==7 && value==3) || (n==2 && requester_command==3 && value==7));
  if(jf("requester-none",n))return GT_WRITE_NONE;

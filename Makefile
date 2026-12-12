@@ -4837,7 +4837,7 @@ build/tests/intel-peer-dma-tables$(HOST_EXE): tools/test_intel_peer_dma_tables.c
 	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -I kernel/include $(filter %.c,$^) -o $@
 test-intel-peer-dma-control: build/tests/intel-peer-dma-control$(HOST_EXE)
 	$<
-build/tests/intel-peer-dma-control$(HOST_EXE): tools/test_intel_peer_dma_control.c kernel/diagnostics/intel_peer_dma_control.c kernel/include/srvros/intel_peer_dma_control.h
+build/tests/intel-peer-dma-control$(HOST_EXE): tools/test_intel_peer_dma_control.c kernel/diagnostics/intel_peer_dma_control.c kernel/include/srvros/intel_peer_dma_control.h kernel/include/srvros/intel_dma_observe.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -I kernel/include $(filter %.c,$^) -o $@
 test-intel-peer-dma-q35: build/tests/intel-peer-dma-tables$(HOST_EXE) build/tests/intel-peer-dma-control$(HOST_EXE)
@@ -6797,7 +6797,29 @@ test-intel-vtd-native: build/tests/intel-vtd-native$(HOST_EXE) build/tests/boot-
 	build/tests/boot-vtd-drain$(HOST_EXE)
 test-core: test-intel-vtd-native
 
-build/tests/intel-vtd-native$(HOST_EXE): tools/test_intel_source_audit_adapter.c tools/fixture_server.h
+# Independent Air engine-held dual DRHD image. Never replace the single-unit recipe.
+INTEL_DUAL_FLAGS := $(INTEL_VTD_DRAIN_FLAGS) -DSRVROS_INTEL_DUAL_DRAIN
+build/intel-dual-drain/probe.o: kernel/src/drivers/intel_display_probe.c $(wildcard kernel/src/drivers/*.inc) $(ZIG) $(KERNEL_HEADERS)
+build/intel-dual-drain/boot.o: kernel/src/drivers/intel_gt_boot.c $(ZIG) $(KERNEL_HEADERS)
+build/intel-dual-drain/control.o: kernel/diagnostics/intel_peer_dma_control.c $(ZIG) $(KERNEL_HEADERS)
+build/intel-dual-drain/probe.o build/intel-dual-drain/boot.o build/intel-dual-drain/control.o:
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INTEL_DUAL_FLAGS) -Wframe-larger-than=2048 -c $< -o $@
+build/intel-dual-drain/srvros.elf: build/intel-dual-drain/boot.o build/intel-dual-drain/control.o build/intel-vtd-drain/drain.o build/intel-vtd-drain/engines.o build/intel-vtd-drain/requester.o build/kernel/src/drivers/intel_pci_requester.c.o build/intel-vtd-drain/transfer.o build/intel-vtd-drain/buffers.o build/intel-joint/page.o build/intel-vtd-drain/main.o build/intel-dual-drain/probe.o build/intel-vtd-drain/requests.o build/intel-vtd-drain/reset.o build/intel-vtd-drain/source.o build/intel-ring-transition/transition.o build/intel-joint/joint.o $(filter-out build/kernel/src/main.c.o build/kernel/src/drivers/intel_gt_boot.c.o,$(INTEL_WAKE_BASE)) kernel/linker.ld
+	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
+build/tests/intel-dual-drain$(HOST_EXE): tools/test_intel_dual_drain.c kernel/diagnostics/intel_peer_dma_control.c tools/test_intel_vtd_native.c kernel/src/x86_cache.c tools/test_intel_startup_transfer_adapter.c tools/test_intel_nonzero_source_adapter.c tools/test_intel_nonzero_reset_adapter.c tools/test_intel_ring_transition_adapter.c tools/test_intel_display_probe.c kernel/src/drivers/intel_display_probe.c $(wildcard kernel/src/drivers/*.inc) $(INTEL_RING_TRANSITION_HOST_SOURCES) $(INTEL_STARTUP_TRANSFER_HOST_EXTRA) kernel/diagnostics/intel_source_requester.c kernel/diagnostics/intel_source_engines.c kernel/src/drivers/intel_pci_requester.c kernel/diagnostics/intel_nonzero_reset.c kernel/diagnostics/intel_nonzero_source.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready kernel/diagnostics/intel_vtd_drain.c
+	@mkdir -p $(@D)
+	$(HOST_CC) $(INTEL_DUAL_FLAGS) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/src/x86_cache.c $(INTEL_RING_TRANSITION_HOST_SOURCES) $(INTEL_STARTUP_TRANSFER_HOST_EXTRA) kernel/diagnostics/intel_source_requester.c kernel/diagnostics/intel_source_engines.c kernel/src/drivers/intel_pci_requester.c kernel/diagnostics/intel_nonzero_reset.c kernel/diagnostics/intel_nonzero_source.c kernel/diagnostics/intel_vtd_drain.c kernel/diagnostics/intel_peer_dma_control.c -o $@
+
+build/tests/intel-vtd-native$(HOST_EXE) build/tests/intel-dual-drain$(HOST_EXE): tools/test_intel_source_audit_adapter.c tools/fixture_server.h
+.PHONY: test-intel-dual-drain
+build/tests/boot-dual-drain$(HOST_EXE): tools/test_boot_vtd_drain.c tools/test_boot_system_init.c kernel/src/boot_system_init.inc kernel/src/drivers/intel_gt_boot.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) $(INTEL_DUAL_FLAGS) -std=c11 -O2 -Wall -Wextra -Werror -Ikernel/include $< kernel/src/drivers/intel_gt_boot.c -o $@
+test-intel-dual-drain: build/tests/intel-dual-drain$(HOST_EXE) build/tests/boot-dual-drain$(HOST_EXE)
+	build/tests/boot-dual-drain$(HOST_EXE)
+	PYTHONPATH=tools $(PYTHON) -m unittest -v test_intel_dual_drain
+test-core: test-intel-dual-drain
 
 build/intel-vtd-drain/engines.o: kernel/diagnostics/intel_source_engines.c $(ZIG) $(KERNEL_HEADERS)
 	@mkdir -p $(@D)

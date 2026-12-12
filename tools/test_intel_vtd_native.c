@@ -60,7 +60,11 @@ static bool intel_display_test_vtd_cache(struct x86_cache_snapshot *out) {
  return !jf("vtd-cache",vd_caches);
 }
 static bool intel_display_test_vtd_alias(uint64_t root,uint64_t va,uint64_t pa,struct vmm_alias_observation *out) {
- assert(root==0x1000 && va==VTD_NATIVE_VA && pa==INTEL_VTD_DRAIN_UNIT && wake_irq);
+ uint64_t expected=INTEL_VTD_DRAIN_UNIT;
+#ifdef SRVROS_INTEL_DUAL_DRAIN
+ if(dual.mapped)expected=INTEL_DMA_AIR_PEER_UNIT;
+#endif
+ assert(root==0x1000 && va==VTD_NATIVE_VA && pa==expected && wake_irq);
  ++vd_aliases;*out=(struct vmm_alias_observation){.pages=1,.leaves=1,.pat_index=2,.writable=1,.no_execute=1,.leaf_sizes=1};
  if(jf("vtd-alias-readonly",vd_aliases))out->writable=0;
  if(jf("vtd-alias-user",vd_aliases))out->user=1;
@@ -99,6 +103,9 @@ static void intel_display_test_vtd_after(void) {
 }
 static void intel_display_test_vtd_return(void) {
  static unsigned calls;if(++calls!=1)return;
+#ifdef SRVROS_INTEL_DUAL_DRAIN
+ if(strstr(engine_mode,"late-peer"))dual.peer.writes++;
+#endif
  struct intel_vtd_drain *r=&vtd_native.core;
  for(unsigned i=1;i<=40;i++)if(jf("vtd-final",i))switch(i) {
  case 1:r->complete=false;break;case 2:r->retained=true;break;case 3:r->reason=1;break;
@@ -123,7 +130,11 @@ static int vtd_case(int argc,char **argv) {
  int code=audit_case_main(argc,argv);
  if(vd_broken)assert(vd_reads==vd_boundary_reads && vd_writes==vd_boundary_writes && vd_maps==vd_boundary_maps && vd_unmaps==vd_boundary_unmaps && (!vd_boundary_registered || vtd_native.registered_child==&vtd_native.source));
  if(bad_table)assert(vtd_native.retained && !vtd_native.complete && !vd_maps && !vd_writes);
- if(vtd_native.complete && source_requester_native.result.complete)assert(vtd_returned() && vd_maps==1 && vd_unmaps==1 && vd_writes==1 && !pa[INTEL_CAPTURE_PAGES+16]);
+ unsigned units=1;
+#ifdef SRVROS_INTEL_DUAL_DRAIN
+ units=2;
+#endif
+ if(vtd_native.complete && source_requester_native.result.complete)assert(vtd_returned() && vd_maps==units && vd_unmaps==units && vd_writes==1 && !pa[INTEL_CAPTURE_PAGES+16]);
  printf("vtd-native-fixture: boundaries=%u reads=%u writes=%u maps=%u unmaps=%u caches=%u aliases=%u complete=%u retained=%u write_boundary=%u\n",
   vd_boundaries,vd_reads,vd_writes,vd_maps,vd_unmaps,vd_caches,vd_aliases,vtd_returned(),vtd_native.retained,vd_write_boundary);
  return code;
