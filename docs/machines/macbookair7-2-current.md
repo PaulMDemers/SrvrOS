@@ -8,7 +8,22 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
-## December 12 PCIe ordering inventory pending native test
+## December 12 PCIe ordering inventory passed on the Air
+
+Release `79eb23976533d1ba` from `f9bd5fab5`, session
+`000662779d176e8f-00`, reached stage 13 and released all holds.
+The automatic one-shot returned to Ubuntu. The USB marker matched
+the manifest and both native checkpoints agreed. PCI command returned
+from 2 to 7 after 78.761 ms. All 1,484 page pairs passed under 694
+monitor checks. The backing hashes matched with zero GGTT writes.
+
+Both PCIe samples agreed. All ten downstream functions had Relaxed
+Ordering and No Snoop enabled (mask `0x03ff0000`), all five root ports
+had both clear, and neither sample saw request IDO or Transactions
+Pending. Eight integrated masters remained outside the PCIe mask
+(`0xa0fc`). Enabled attributes do not show which requests used them.
+The next design must cover previously posted writes from these sources
+and establish continuous engine exclusion before publishing mappings.
 
 Air7,2 PR 301 at `47823f9fb`, main `2ebfba776`. PRs 567 and 590 remain separate.
 The opt-in `peer-order` diagnostic rechecks all 26 functions under
