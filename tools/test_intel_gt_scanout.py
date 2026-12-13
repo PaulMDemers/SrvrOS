@@ -12,10 +12,12 @@ def run(name="pass", index=0, *args):
     return result.stdout
 
 
-disabled = run("pass", 0, "disabled")
-assert "intel-native-scanout: stage=9" in disabled and "forward=3 back=3 frames=24" in disabled
-for sample in (0, 1):
-    assert f"intel-completion-context: v=2 s={sample} d=512,24704,10240,512,0,0" in disabled
+for fixture, geometry in (("disabled", "0,0"), ("air-enabled", "65990656,61441")):
+    air = run("pass", 0, fixture)
+    assert "intel-native-scanout: stage=9" in air and "forward=3 back=3 frames=24" in air
+    for sample in (0, 1):
+        assert f"intel-completion-context: v=2 s={sample} d=512,24704,10240,512,0,0" in air
+        assert f"intel-completion-row: v=2 s={sample} e=4 d=0,0,{geometry},1,0,0,0" in air
 
 log = run()
 assert "digest=0xf71421456a483ba5 stores=2968 invalidations=2 forward=3 back=3 frames=24" in log

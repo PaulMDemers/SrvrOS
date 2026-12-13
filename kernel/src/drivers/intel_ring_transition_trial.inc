@@ -26,8 +26,11 @@ static bool ring_read(void *ctx,uint32_t out[INTEL_BCS_WORDS]) {
  out[7]=*(volatile const uint32_t *)(WAKE_VA+7*4096+0x29c);return true;
 #endif
 }
+#ifdef SRVROS_INTEL_GT_RING_CHECK
+static bool entry_store_allowed(void);
+#endif
 static enum intel_gt_write ring_write(void *ctx,uint32_t value) {
-#ifdef SRVROS_INTEL_GT_ENTRY_CHECK
+#if defined(SRVROS_INTEL_GT_ENTRY_CHECK) && !defined(SRVROS_INTEL_GT_RING_CHECK)
  /* Defense in depth. Ring registers also have read-only CPU mappings. */
  return GT_WRITE_NONE;
 #endif
@@ -42,6 +45,9 @@ static enum intel_gt_write ring_write(void *ctx,uint32_t value) {
  /* Recheck identity after the host fault seam and immediately before the final
   * clock. No callback, parser, or ownership construction follows that clock. */
  if(!ring_guard(e) || r->parent!=g || r->source!=e->c || !intel_ring_transition_store_ready(r))return GT_WRITE_NONE;
+#ifdef SRVROS_INTEL_GT_RING_CHECK
+ if(!entry_store_allowed())return GT_WRITE_NONE;
+#endif
  e->store_checks=1;r->store_previous=r->bcs.last_us;r->store_at=now(e->a);uint64_t at=r->store_at;
  if(!at || at<r->last || at<r->bcs.last_us || at<r->bcs.begin_us || at-r->bcs.begin_us>100000 ||
     at<r->source_end || at-r->source_end>100000 || at<r->begin || at-r->begin>150000 ||

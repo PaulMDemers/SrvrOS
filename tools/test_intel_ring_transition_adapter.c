@@ -24,7 +24,7 @@ static unsigned ring_core_clocks;
 static bool ring_return_faulted;
 static uint32_t ring_ctl=0xf001;
 #if defined(SRVROS_INTEL_RING_ENTRY) || defined(SRVROS_INTEL_RING_RESET)
-static bool ring_fixture_disabled;
+static bool ring_fixture_disabled,ring_fixture_air;
 #endif
 static unsigned ring_writes,ring_reads,ring_census_reads,ring_reader_calls,ring_clocks,ring_store_clock_fault;
 
@@ -173,8 +173,8 @@ static bool intel_display_test_ring_census(unsigned e,unsigned i,uint32_t *out) 
 }
 static bool intel_display_test_ring_context(unsigned i,uint32_t *out) {
  #if defined(SRVROS_INTEL_RING_ENTRY) || defined(SRVROS_INTEL_RING_RESET)
- if(ring_fixture_disabled && i==1)*out=24704;
- if(ring_fixture_disabled && i==2)*out=10240;
+ if((ring_fixture_disabled || ring_fixture_air) && i==1)*out=24704;
+ if((ring_fixture_disabled || ring_fixture_air) && i==2)*out=10240;
 #endif
  (void)i;++ring_census_reads;
  if(jf("ring-census-read",ring_census_reads))return false;

@@ -381,8 +381,11 @@ static bool wake_map_admitted(struct wake_adapter *a,unsigned i) {
     }
     if(!backing_range_reserved(physical,4096))return false;
     uint64_t flags=VMM_PAGE_NO_EXECUTE|VMM_PAGE_CACHE_DISABLE|(i?0:VMM_PAGE_WRITABLE);
-    /* Only the request page is writable for the wake census. */
-#ifndef SRVROS_INTEL_GT_WAKE_ONLY
+    /* The state-aware profile adds just the blitter control page.
+     * The wake and disabled-only checks retain a single writable alias. */
+#ifdef SRVROS_INTEL_GT_RING_CHECK
+    if(i==7)flags|=VMM_PAGE_WRITABLE;
+#elif !defined(SRVROS_INTEL_GT_WAKE_ONLY)
 #if defined(SRVROS_INTEL_BLITTER_TRIAL) || defined(SRVROS_INTEL_RESET_READY_TRIAL) || defined(SRVROS_INTEL_BCS_RESET_TRIAL) || defined(SRVROS_INTEL_RING_TRANSITION)
     if(i==7)flags|=VMM_PAGE_WRITABLE;
 #endif
@@ -865,7 +868,9 @@ bool intel_gt_wake_probe_report(enum intel_gt_park_mode park_mode) {
 #endif
     bool acquired=false,before=false,after=false,released=false,opened=false,checked=false,closed=false,fw_after=false;
     uint32_t grants=0;uint64_t begin=0,end=0;
-#ifdef SRVROS_INTEL_GT_WAKE_ONLY
+#ifdef SRVROS_INTEL_GT_RING_CHECK
+    console_write("intel-ring-check: pause display audio, verify idle engines, disable only an empty enabled blitter, inspect GGTT. No reset or flip.\n");
+#elif defined(SRVROS_INTEL_GT_WAKE_ONLY)
     console_write("intel-wake-check: temporary display audio exclusion and forcewake for two engine samples\n");
 #elif defined(SRVROS_INTEL_GT_BOOTSTRAP_NATIVE)
 #if defined(SRVROS_INTEL_GT_PRACTICAL)

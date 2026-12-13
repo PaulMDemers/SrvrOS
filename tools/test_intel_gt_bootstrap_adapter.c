@@ -1036,6 +1036,9 @@ static void intel_display_test_bootstrap_smi_cpuid(uint32_t leaf,uint32_t *a,uin
  }
 }
 static uint32_t intel_display_test_bootstrap_smi_count(unsigned point) {
+#ifdef SRVROS_INTEL_GT_RING_CHECK
+ if(point==BOOT_SMI_START && !strcmp(bootstrap_mode,"ring-smi"))return air_boot.seed_smi+1;
+#endif
  assert(wake_irq && !display_access_allowed());
 #ifdef SRVROS_INTEL_GT_PAGE
  if(render_smi)return bootstrap_smi.first+1;
@@ -1123,7 +1126,9 @@ static bool intel_display_test_bootstrap_alias(unsigned i,uint64_t physical,stru
  if(gt_bootstrap_native.root!=0x1000)return false;
  if(!vmm_virt_to_phys_in_space(0x1000,WAKE_VA+4096*i,&actual) || actual!=physical || bf("walk",balias))return false;
  bool writable=i==0 || (i>=3 && i<=7) || i==9 || i==14;
-#ifdef SRVROS_INTEL_GT_ENTRY_CHECK
+#ifdef SRVROS_INTEL_GT_RING_CHECK
+ writable=i==0 || i==7;
+#elif defined(SRVROS_INTEL_GT_ENTRY_CHECK)
  writable=i==0;
 #endif
 #if defined(SRVROS_INTEL_BCS_CONTEXT) || defined(SRVROS_INTEL_GT_FLUSH)
@@ -1243,6 +1248,13 @@ static bool intel_display_test_bootstrap_display(unsigned p,unsigned i,uint32_t 
 static bool intel_display_test_bootstrap_expected(void) {
 #ifdef SRVROS_INTEL_GT_WAKE_ONLY
 #ifdef SRVROS_INTEL_GT_ENTRY_CHECK
+#ifdef SRVROS_INTEL_GT_RING_CHECK
+ if(!strncmp(bootstrap_mode,"ring-",5)) {
+  engine_mode=bootstrap_mode;
+  return !strcmp(bootstrap_mode,"ring-zero") || !strcmp(bootstrap_mode,"ring-busy:1") ||
+         !strcmp(bootstrap_mode,"ring-store-none") || !strcmp(bootstrap_mode,"ring-smi");
+ }
+#endif
  if(!strcmp(bootstrap_mode,"display-change"))return true;
  if(!strncmp(bootstrap_mode,"range-",6))
   return strcmp(bootstrap_mode,"range-map-retained") && strcmp(bootstrap_mode,"range-unmap") &&
@@ -2272,7 +2284,10 @@ int main(int argc,char **argv) {
 #endif
  if(argc>1)bootstrap_mode=argv[1];
  if(argc>2)fault_at=(unsigned)atoi(argv[2]);
- if(argc>3){assert(!strcmp(argv[3],"disabled"));ring_fixture_disabled=true;ring_ctl=0;}
+ if(argc>3) {
+  if(!strcmp(argv[3],"air-enabled"))ring_fixture_air=true;
+  else {assert(!strcmp(argv[3],"disabled"));ring_fixture_disabled=true;ring_ctl=0;}
+ }
  preserve_fences=!strcmp(bootstrap_mode,"preserved");
 #ifdef SRVROS_INTEL_GT_FLUSH
  if(!strcmp(bootstrap_mode,"efi-scanout-drift"))test_efi_scanout_delta=4096;
@@ -2281,16 +2296,36 @@ int main(int argc,char **argv) {
  int code=original_display_fixture_main(2,args);
 #ifdef SRVROS_INTEL_GT_ENTRY_CHECK
  wake_census_report();
- assert(!ring_writes && !bcommands && !bwrites && !pulses && !model_arms && !native.stores &&
+#ifdef SRVROS_INTEL_GT_RING_CHECK
+ assert(ring_writes<=1 && (!ring_writes || ring_ctl==INTEL_BCS_DISABLED));
+#else
+ assert(!ring_writes);
+#endif
+ assert(!bcommands && !bwrites && !pulses && !model_arms && !native.stores &&
         !native.stage && !air_idle.attempted && gpu_command==7 && !gt_bootstrap_native.reset.object);
  if(!strcmp(bootstrap_mode,"pass")) {
   assert(wake_census.complete && wake_census.restored && wake_census.engines.reads==92);
   assert(wake_writes==3 && !intel_gt_wake_retained() && display_access_allowed());
-  if(ring_fixture_disabled) {
-   assert(entry_check.complete && entry_check.returned && entry_check.verified==3312 &&
-          gt_range.maps==18 && gt_range.retired==18 && gt_range.reads==9936 && !range_pa);
-  } else assert(!entry_check.complete && !ring_native.result.object && !gt_bootstrap_native.object);
+#ifdef SRVROS_INTEL_GT_RING_CHECK
+  assert(ring_writes==!ring_fixture_disabled && ring_native.result.epoch_after==ring_writes);
+#else
+  if(!ring_fixture_disabled) {
+   assert(!entry_check.complete && !ring_native.result.object && !gt_bootstrap_native.object);
+   return code;
+  }
+#endif
+  assert(entry_check.complete && entry_check.returned && entry_check.verified==3312 &&
+         gt_range.maps==18 && gt_range.retired==18 && gt_range.reads==9936 && !range_pa);
  } else {
+#ifdef SRVROS_INTEL_GT_RING_CHECK
+  if(!strncmp(bootstrap_mode,"ring-",5)) {
+   assert(!entry_check.complete && !gt_bootstrap_native.object && !gt_range.maps);
+   if(!strcmp(bootstrap_mode,"ring-smi"))assert(!ring_native.store_checks && !ring_writes);
+   if(!strcmp(bootstrap_mode,"ring-store-uncertain"))assert(ring_writes==1 && ring_native.result.uncertain);
+   assert(intel_gt_wake_retained()==!intel_display_test_bootstrap_expected());
+   return code;
+  }
+#endif
   assert(hit && !entry_check.complete);
   assert(intel_gt_wake_retained()==!intel_display_test_bootstrap_expected());
   if(!intel_gt_wake_retained())assert(entry_check.returned && !range_pa && wake_census.restored);

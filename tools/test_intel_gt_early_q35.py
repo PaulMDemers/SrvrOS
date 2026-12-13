@@ -40,6 +40,11 @@ if sys.argv[1:] == ["--handoff"] or sys.argv[1:2] == ["--host-handoff"]:
         "srvros.intel-wake=trial", "srvros.intel-wake=disabled")
 
 
+if sys.argv[1:] == ["--ring-check"]:
+    KERNEL = "intel-gt-ring-check"
+    RECIPE = RECIPE.replace("gt-bootstrap-early-v1", "gt-bootstrap-ring-check-v1")
+
+
 if sys.argv[1:] == ["--entry-check"]:
     KERNEL = "intel-gt-entry-check"
     RECIPE = RECIPE.replace("gt-bootstrap-early-v1", "gt-bootstrap-entry-check-v1")
@@ -90,7 +95,8 @@ def run(root, recipe, expected, helper=True, stage=None):
     if observe:
         symbols = subprocess.check_output(["nm", (stage or BUILD / KERNEL) / "srvros.elf"], text=True)
         assert "intel_observation_report" in symbols
-        entry = "gt-bootstrap-entry-check-v1" in recipe
+        ring = "gt-bootstrap-ring-check-v1" in recipe
+        entry = ring or "gt-bootstrap-entry-check-v1" in recipe
         wake = entry or "gt-bootstrap-wake-check-v1" in recipe
         assert ("intel_ring_entry_run" in symbols) == entry
         assert ("intel_gt_wake_probe_report" in symbols) == wake
@@ -149,6 +155,7 @@ def run(root, recipe, expected, helper=True, stage=None):
                 assert log.count(OBSERVER) == 2 and "wake=0 reset=0 flip=0" in log
                 assert "intel-native-return:" not in log
                 assert log.count("intel-entry-check: stage=0") == (2 if entry else 0)
+                assert log.count("intel-ring-check: attempts=0 writes=0") == (2 if ring else 0)
                 if wake:
                     assert log.count("intel-wake-check: grants=0 maps=0 retired=0") == 2
                     assert "intel-wake-census-row:" not in log
@@ -194,10 +201,10 @@ if __name__ == "__main__":
             raise ValueError("Invalid release")
         stage = boot.STAGE / RELEASE
         manifest = boot.verify(stage, RELEASE)
-        if not manifest["config_version"].startswith((boot.AIR_SCANOUT, boot.AIR_OBSERVER, boot.AIR_ENTRY_CHECK, boot.AIR_WAKE_CHECK)):
+        if not manifest["config_version"].startswith((boot.AIR_SCANOUT, boot.AIR_OBSERVER, boot.AIR_RING_CHECK, boot.AIR_ENTRY_CHECK, boot.AIR_WAKE_CHECK)):
             raise ValueError("Expected a scanout or handoff observation release")
         RECIPE = (stage / "limine.conf").read_text().split("cmdline: ", 1)[1].splitlines()[0]
-        observer = manifest["config_version"].startswith((boot.AIR_OBSERVER, boot.AIR_ENTRY_CHECK, boot.AIR_WAKE_CHECK))
+        observer = manifest["config_version"].startswith((boot.AIR_OBSERVER, boot.AIR_RING_CHECK, boot.AIR_ENTRY_CHECK, boot.AIR_WAKE_CHECK))
         for handoff in (True, False):
             with tempfile.TemporaryDirectory(prefix="scanout-stage-") as tmp:
                 run(Path(tmp), RECIPE, OBSERVER if observer else HALT,
@@ -218,10 +225,13 @@ if __name__ == "__main__":
             subprocess.run([sys.argv[2], RECIPE, str(fault)], check=True)
         print("PASS early boot sequence and 16 refusals")
         sys.exit(0)
-    verdict = OBSERVER if KERNEL in ("intel-gt-handoff", "intel-gt-wake-check", "intel-gt-entry-check") else HALT
-    if KERNEL in ("intel-gt-wake-check", "intel-gt-entry-check"):
+    verdict = OBSERVER if KERNEL in ("intel-gt-handoff", "intel-gt-wake-check", "intel-gt-entry-check", "intel-gt-ring-check") else HALT
+    if KERNEL in ("intel-gt-wake-check", "intel-gt-entry-check", "intel-gt-ring-check"):
         with tempfile.TemporaryDirectory(prefix="early-air-") as tmp:
             run(Path(tmp), RECIPE.replace(KERNEL.removeprefix("intel-gt-") + "-v1", "scanout-v1"), "intel-early: refused boot profile")
+    if KERNEL == "intel-gt-ring-check":
+        with tempfile.TemporaryDirectory(prefix="early-air-") as tmp:
+            run(Path(tmp), RECIPE.replace("ring-check-v1", "entry-check-v1"), "intel-early: refused boot profile")
     for args, expected in ((RECIPE, verdict),
                           (RECIPE + " srvros.intel-park=rc6-drain-v1", "intel-early: refused boot profile")):
         with tempfile.TemporaryDirectory(prefix="early-air-") as tmp:

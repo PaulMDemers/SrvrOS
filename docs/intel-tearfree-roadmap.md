@@ -102,6 +102,42 @@ A clean refusal can save its stage. Lost ownership or an unretired mapping
 can halt before USB. Q35 exercises the missing seed and profile refusals.
 The full flip must repeat all of its live checks on the next boot.
 
+## Check either captured blitter state on Air7,2
+
+Release `bb1c545b07cb56d0` stopped at stage 1. On this boot only the
+empty blitter was enabled. The preceding boot had zero ring geometry.
+Use the separate ring check to handle either starting state. The old
+entry check remains disabled-only and cannot authorize the new recipe.
+
+```sh
+make test-intel-gt-ring-check
+make test-intel-gt-scanout
+make test-intel-gt-ring-check-q35
+python3 tools/hardware_boot.py stage --intel-gt-ring-check --laptop-probe-volume "$VOLUME"
+python3 tools/test_intel_gt_early_q35.py --release "$RELEASE"
+```
+
+This kernel adds write access to the blitter register page. It uses
+the [same ring transition](../kernel/diagnostics/intel_ring_transition.c)
+as native scanout and checks the EFI CPU and SMI count immediately before
+the store clock. It permits at most one control store. There is no command
+submission or re-enable. The ring stays disabled until reboot. The GT
+reset, translation writer and display flip paths remain unavailable.
+
+| Initial samples | Required `intel-ring-check` result |
+| --- | --- |
+| All rings disabled and zero geometry | Kind 2, zero attempts and writes, epoch 0 unchanged |
+| Only the empty blitter enabled | Kind 1, one attempt and write, epoch 0 to 1, START stays `0x03eef000`, CTL changes from `0xf001` to `0xf000` |
+
+Compare both `intel-wake-census` samples with both `intel-ring-census`
+samples. Require the same 92 words apart from the permitted enable bit,
+the returned ring owner, both reader snapshots and the complete stage 4
+GGTT and display checks above. Require the restored audio and wake owners,
+a matching EFI trace, a completed USB session and the `before-reset` stop.
+A refused or uncertain transition cannot start the GGTT check. Unknown
+store completion or a lost postcondition can halt before USB logging.
+A successful check still grants no authority across boots.
+
 ## Post-EFI display-only flip on Air7,2
 
 The opt-in [scanout kernel](../kernel/src/drivers/intel_gt_native_flip.inc)

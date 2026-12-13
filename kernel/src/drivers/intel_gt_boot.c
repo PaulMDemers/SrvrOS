@@ -61,7 +61,9 @@ static bool recipe(const char *p,unsigned mode) {
   if(mode==28 && equal(start,n,"srvros.intel-ring=nonzero-source-v1"))bit=14;
   if(mode==27 && equal(start,n,"srvros.intel-ring=nonzero-reset-v1"))bit=14;
   if(mode==24 && equal(start,n,bootstrap?
-#if defined(SRVROS_INTEL_GT_ENTRY_CHECK)
+#if defined(SRVROS_INTEL_GT_RING_CHECK)
+ "srvros.intel-ring=gt-bootstrap-ring-check-v1":
+#elif defined(SRVROS_INTEL_GT_ENTRY_CHECK)
  "srvros.intel-ring=gt-bootstrap-entry-check-v1":
 #elif defined(SRVROS_INTEL_GT_WAKE_ONLY)
  "srvros.intel-ring=gt-bootstrap-wake-check-v1":

@@ -8,6 +8,24 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
+## December 13 enabled blitter at entry
+
+Air release `bb1c545b07cb56d0`, source `e3c201f3d`, session
+`0006627f1c5291b3-00` cleanly refused the disabled-only check at stage 1.
+Both samples showed the empty blitter enabled at START `0x03eef000`,
+CTL `0xf001`. All other engines were disabled and the two context
+vectors were identical to the preceding boot. Wake and audio returned.
+The driver made no ring write and sampled no prospective GGTT slots.
+
+PR 301, main `a6557c7d3`. PRs 567, 574 and 590 remain separate.
+The [ring check](../intel-tearfree-roadmap.md#check-either-captured-blitter-state-on-air72)
+uses the original ring transition before the two read-only mapping scans.
+The dedicated adapter and the full scanout model matched every one of
+the 92 initial words on both boots. Both models preserved every word
+apart from clearing the enable bit on the enabled branch. These post-state
+results are simulated. Physical verification of the new profile remains
+pending. The disabled-only image and recovery path remain separate.
+
 ## December 13 physical forcewake confirmed
 
 PR 301 base `2df3e1bdf`, main `a6557c7d3`. PRs 567, 574 and 590
@@ -18,7 +36,7 @@ both logs. All 92 engine and context reads match the disabled ring
 model. Two matching samples show no enabled ring, pending request,
 flip wait or TLB request. This does not establish cache writeback.
 
-The next [entry check](../intel-tearfree-roadmap.md#check-the-disabled-ring-and-ggtt-before-reset-on-air72)
+The disabled-only [entry check](../intel-tearfree-roadmap.md#check-the-disabled-ring-and-ggtt-before-reset-on-air72)
 shares disabled ring admission, the original PCI and display checks and
 the read-only GGTT sampler with scanout. The Air adapter passed both ring
 states, two passes over 1,656 entries, and refusal and retention cases.

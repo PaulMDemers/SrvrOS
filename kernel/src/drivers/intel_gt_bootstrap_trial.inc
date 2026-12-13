@@ -310,7 +310,9 @@ static bool bootstrap_guard(void) {
 #endif
   ++gt_bootstrap_native.alias_checks;
   bool writable=i==0;
-#ifndef SRVROS_INTEL_GT_ENTRY_CHECK
+#ifdef SRVROS_INTEL_GT_RING_CHECK
+  writable=writable || i==7;
+#elif !defined(SRVROS_INTEL_GT_ENTRY_CHECK)
   writable=writable || (i>=3 && i<=7) || i==9 || i==14;
 #endif
 #if defined(SRVROS_INTEL_BCS_CONTEXT) || defined(SRVROS_INTEL_GT_FLUSH)

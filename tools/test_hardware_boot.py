@@ -22,6 +22,9 @@ class InstallTests(unittest.TestCase):
     def test_entry_check_stage(self):
         self.check_census_stage("entry-check", 2)
 
+    def test_ring_check_stage(self):
+        self.check_census_stage("ring-check", 3)
+
     def check_census_stage(self, profile, version):
         for name in ("limine-binary/BOOTX64.EFI", "intel-gt-early/AIRBOOT.EFI",
                      f"intel-gt-{profile}/srvros.elf", "intel-gt-scanout/initramfs.tar"):
@@ -41,7 +44,7 @@ class InstallTests(unittest.TestCase):
         self.assertIn(f"srvros.intel-ring=gt-bootstrap-{profile}-v1", recipe)
         self.assertIn("srvros.intel-wake=trial", recipe)
         self.assertEqual(manifest["wake_census_version"], version)
-        manifest["wake_census_version"] = 3 - version
+        manifest["wake_census_version"] = 2 if version == 3 else 3 - version
         (stage / "manifest.json").write_text(json.dumps(manifest))
         with self.assertRaisesRegex(ValueError, "Mismatched wake census"):
             boot.verify(stage)
