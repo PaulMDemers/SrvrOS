@@ -1126,10 +1126,11 @@ void intel_observation_report(const char *stop)
         (uint64_t)entry_check.slot,entry_check.expected,entry_check.actual,
         (uint64_t)gt_bootstrap_native.reset.reset_completed,(uint64_t)native_plane_stores,(uint64_t)native.measured);
     if (native.stage==9) {
-        console_printf("intel-present-readers: primary=%u reads=%u retired=%u aux=%u stable=%u blockers=%u traffic=%u\n",
+        console_printf("intel-present-readers: primary=%u reads=%u retired=%u aux=%u stable=%u blockers=%u traffic=%u pinned=%u traffic_reads=%u traffic_maps=%u traffic_retired=%u\n",
             (uint64_t)gt_primary.complete,(uint64_t)gt_primary.access.reads,(uint64_t)gt_primary.access.retired,
             (uint64_t)gt_aux.access.reads,(uint64_t)gt_aux_stable(),(uint64_t)(gt_aux.blockers[0]|gt_aux.blockers[1]),
-            (uint64_t)gt_flush.samples);
+            (uint64_t)gt_flush.samples,(uint64_t)gt_flush.pinned_reads,(uint64_t)gt_flush.access.reads,
+            (uint64_t)gt_flush.access.maps,(uint64_t)gt_flush.access.retired);
         intel_native_scanout_receipt();
     }
 #else

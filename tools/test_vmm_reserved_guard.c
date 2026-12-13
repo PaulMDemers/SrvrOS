@@ -536,6 +536,28 @@ static void readonly_registers(void) {
  }
 }
 
+/* Reproduce the fourth Air traffic sample with the real VMM mutator.
+ * The temporary UC mapping is legal only before the engine pages are held. */
+static void pinned_video_ports(void) {
+ setup();
+ const uint64_t flags=VMM_PAGE_CACHE_DISABLE|VMM_PAGE_NO_EXECUTE;
+ const uint64_t scratch=va+8*4096;
+ const struct vmm_alias_span video[]={{va+4*4096,0xc0012000,1},{va+6*4096,0xc001c000,1}};
+ assert(vmm_reserved_guard_begin_io_page(&guard,root,pair,2,52,&ram[1],1,0xb3003000,&result,&why));
+ for(unsigned i=0;i<2;i++) {
+  assert(vmm_map_page_in_space(root,video[i].virtual_base,video[i].physical,flags));
+  assert(vmm_map_page_in_space(root,scratch,video[i].physical,flags|VMM_PAGE_WRITE_THROUGH));
+  assert(vmm_unmap_page_in_space(root,scratch,NULL));
+ }
+ assert(vmm_reserved_guard_hold_readonly_registers(&guard,root,video,2));
+ for(unsigned i=0;i<2;i++) {
+  assert(!vmm_map_page_in_space(root,scratch,video[i].physical,flags|VMM_PAGE_WRITE_THROUGH));
+  assert(vmm_reserved_guard_readonly_alias_held(&guard,root,video[i].physical,video[i].virtual_base));
+  assert(!vmm_reserved_guard_readonly_alias_held(&guard,root,video[i].physical,scratch));
+ }
+ assert(vmm_reserved_guard_close(&guard,&result,&why));
+}
+
 int main(int argc,char **argv) {
  (void)argv;
  assert(!guard_alias_regression());
@@ -543,6 +565,7 @@ int main(int argc,char **argv) {
  command_writer();
  scanout_writer_window();
  readonly_registers();
+ pinned_video_ports();
  second_scanout_aperture();
  setup();assert(begin(&guard) && tags==3072 && result.tables==9 && result.entries==4608);
  if(argc>1){vmm_switch_address_space(root+4096);return 0;}

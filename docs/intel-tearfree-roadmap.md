@@ -207,7 +207,7 @@ stop the next update before it reaches the panel.
 | 82 | Classify the plane geometry, readers and translation extent |
 | 83 | Check physical backing, translation tail and candidate separation |
 | 84 | Match the EFI scanout base and page count |
-| 85 | Sample final GPU traffic inside the original 10 ms window |
+| 85 | Sample final GPU traffic, reading the video engines through their pinned register pages |
 | 86 | Require stable inactive auxiliary readers and reserve image pages |
 | 87 | Draw the private image and flush its CPU cache lines |
 | 88 | Recheck image ownership and DMA tables |
@@ -227,6 +227,15 @@ the timed controller transitions. The controller checks the pinned
 writer, ownership, interrupt state, SMI count and deadline per access.
 It audits GPU mappings and cache configuration at entry, before each
 store and on successful exit. Each timed group retains its 10 ms limit.
+
+At 85 the two video engines already have unique read-only mappings.
+The final traffic check uses wake slots 4 and 6 for the reference and
+prefetch counters at offsets `0x870` and `0x878`. The driver verifies
+the exact pinned mapping before and after each read. All four reads
+remain inside the same 10 ms sample and a nonzero outstanding request
+still stops the trial. The version 10 traffic summary records four
+pinned reads among 100 reads and 26 retired temporary mappings. Earlier
+diagnostic profiles without pinned video pages use 28 temporary mappings.
 
 The line stays fixed across both reset pulses. Step 90 is the last
 update before sampling the original CRC. Both readings of the original

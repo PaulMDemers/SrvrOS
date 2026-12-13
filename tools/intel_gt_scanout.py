@@ -44,9 +44,14 @@ def receipt(log, release, volume, version=1, peer_steps=False, *, progress_updat
     updates = progress_updates or (39 if peer_steps else 31)
     if version == 3 and fields("intel-progress") != {"step": 90, "updates": updates}:
         raise ValueError("Missing or incomplete progress record")
-    if progress_updates is not None and fields("intel-present-readers") != {
-            "primary": 1, "reads": 112, "retired": 10, "aux": 14, "stable": 1, "blockers": 0, "traffic": 4}:
-        raise ValueError("Incomplete display reader checks")
+    if progress_updates is not None:
+        readers = fields("intel-present-readers")
+        expected = dict(primary=1, reads=112, retired=10, aux=14, stable=1, blockers=0, traffic=4)
+        # The original 50-update stage predates the pinned video path.
+        if "pinned" in readers:
+            expected.update(pinned=4, traffic_reads=100, traffic_maps=26, traffic_retired=26)
+        if readers != expected:
+            raise ValueError("Incomplete display reader checks")
     if not (0 < crc["original"] < 0xffffffff and 0 < crc["alternate"] < 0xffffffff
             and crc["original"] == crc["return"] != crc["alternate"]
             and scanout["stage"] == 9 and scanout["restored"] == 1

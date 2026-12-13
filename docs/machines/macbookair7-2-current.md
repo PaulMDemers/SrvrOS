@@ -8,6 +8,35 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
+## December 13 scanout v3 reached the fourth traffic sample
+
+PR 301 base `2f5dc1709`, main `a6557c7d3`. PRs 567, 574 and 590
+remain separate. Release `1e11836ecc217666` held at 85, Checking GPU
+traffic. The preceding geometry, backing and EFI comparison completed.
+The separate auxiliary stability check and independent image are still
+unconfirmed. The release, recovery `ae7b5048c0683033`, EFI trace nonce,
+USB marker and 28 existing sessions verified. No new session. Ubuntu
+returned as default and current with the one-shot cleared.
+
+Scope is the post-reset video-engine register read path, the host
+adapter's mapping rules and traffic accounting. Keep the VMM mutation
+barrier intact. Check the held aliases and downstream mapping lifetimes
+before a new attended run.
+
+The fourth [traffic check](../intel-tearfree-roadmap.md#post-efi-display-only-flip-on-air72)
+tried to map the VCS0 and VCS1 register pages a second time after the
+device drain pinned their read-only wake aliases. With the real VMM rule
+added to the host adapter, the old driver refused `0xc0012000` after 84
+reads and 23 retired mappings. This reproduces the stop in the model.
+The panel alone cannot identify the failed operation on the Air.
+
+The driver now uses the exact two pinned addresses for reads 85–88.
+The real VMM fixture allowed temporary aliases before pinning and refused
+both after pinning. On the updated model both initial blitter states
+completed a flip and return. Losing either pin, a bad read, a busy
+counter or a missed deadline stopped before drawing. The physical
+checkpoint remains a successful saved receipt or the last panel label.
+
 ## December 13 scanout v3 reached post-reset display checks
 
 PR 301 base `5e12c2ef2`, main `a6557c7d3`. PRs 567, 574 and 590 are

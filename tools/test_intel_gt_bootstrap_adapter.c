@@ -158,6 +158,9 @@ static void test_queue_handoff_word(unsigned, unsigned, uint32_t *);
 #include "test_intel_ring_transition_adapter.c"
 static const char *bootstrap_mode="pass";
 static unsigned boundaries,bcache,balias,breads,bwrites,bcommands,bpci,pulses,restore_step,bdisplay;
+#ifdef SRVROS_INTEL_GT_FLUSH
+static unsigned host_port_pins;
+#endif
 static unsigned fault_at,first_native_pci,receipt_calls,cost_calls;
 static bool hit,preserve_fences;
 static unsigned fault_writes,fault_commands;
@@ -711,6 +714,8 @@ static bool intel_display_test_page_pci(unsigned i,struct intel_peer_pci_functio
  return !bf("page-peer-read",++calls);
 }
 static bool page_ro, page_pair;
+static struct vmm_alias_span model_engine_pins[INTEL_ENGINE_COUNT];
+static unsigned video_alias_checks,video_reads;
 static bool intel_display_test_page_alias(unsigned i,uint64_t va,uint64_t pa,bool open) {
  assert(i<3 && va==GT_PAGE_VA+i*4096 && pa==gt_page_pa[i] && !page_pair && wake_irq);
  assert(gpu_command==(i?3u:7u) && host_widi_held==(i || open));
@@ -721,6 +726,11 @@ static bool intel_display_test_page_alias(unsigned i,uint64_t va,uint64_t pa,boo
 }
 bool vmm_reserved_guard_readonly_alias_held(const struct vmm_reserved_guard *g,uint64_t root,
  uint64_t page,uint64_t alias) {
+ for(unsigned i=0;i<host_port_pins;i++)if(page==model_engine_pins[i].physical) {
+  assert((i==1 || i==3) && gt_flush.samples==3 && !gt_flush.access.mapped && gpu_command==3);
+  return model_engine_ro==31 && host_port_pins==5 && alias==model_engine_pins[i].virtual_base &&
+         vmm_reserved_guard_io_page_held(g,root,0xb3003000) && !bf("flush-pin",++video_alias_checks);
+ }
  if(page==GT_RENDER_BAR)return render_leaf && page_ro && alias==GT_RENDER_VA &&
     vmm_reserved_guard_io_page_held(g,root,0xb3003000);
  return page_ro && (page_maps&1) && page==0xb4001000ull && alias==GT_PAGE_VA &&
@@ -771,7 +781,6 @@ static uint32_t intel_display_test_command_aperture_read(unsigned i) {
  assert(i<GT_COMMAND_PAGES && host_aperture[i] && slot_widi_live() && gpu_command==7);
  return 0xabcdef00u+i+(command_aperture.samples && bf("command-aperture-drift",i+1));
 }
-static unsigned host_port_pins;
 static const void *host_bcs_writer;
 static const void *host_pipe_writer;
 static const void *host_park_drain_writer;
@@ -951,6 +960,9 @@ bool vmm_reserved_guard_hold_readonly_registers(const struct vmm_reserved_guard 
          spans[i].virtual_base==WAKE_VA+4096*(3+e) && spans[i].physical==result.mmio_base+wake_pages[3+e]);
  }
  if(bf("slot-foreign",1+host_port_pins))return false;
+#ifdef SRVROS_INTEL_GT_PAGE
+ for(unsigned i=0;i<count;i++)model_engine_pins[host_port_pins+i]=spans[i];
+#endif
  host_port_pins+=count;return true;
 }
 bool vmm_reserved_guard_begin_io_page_and_aperture(struct vmm_reserved_guard *g,uint64_t root,
@@ -1638,6 +1650,15 @@ static bool intel_display_test_range_alias(struct vmm_alias_observation *out) {
  return true;
 }
 static bool intel_display_test_range_map(uint64_t physical) {
+#ifdef SRVROS_INTEL_GT_PAGE
+ /* Mirror the kernel VMM's refusal of any second alias, including UC/RO. */
+ if(host_widi_held)for(unsigned i=0;i<host_port_pins;i++)
+  if(model_engine_pins[i].physical==physical) {
+   fprintf(stderr,"duplicate pinned engine page %#llx at traffic sample %u, read %u\n",
+           (unsigned long long)physical,gt_flush.samples+1,flush_reads+1);
+   return false;
+  }
+#endif
 #ifdef SRVROS_INTEL_GT_FLUSH
  if(boot_surface_scan.reading) {
   assert(boot_surface_scan_live() && !range_pa && host_widi_held &&
@@ -2048,11 +2069,22 @@ static bool intel_display_test_primary_read(uint32_t offset,uint32_t *out) {
   else *out=closed?0x20:0x10;
   return true;
  }
- if(flush_page(range_pa)) {
+ bool pinned_video=false;
+#ifdef SRVROS_INTEL_GT_PAGE
+ if(!range_pa && gt_flush.samples==3 &&
+    (offset==0x12870 || offset==0x12878 || offset==0x1c870 || offset==0x1c878)) {
+  assert(host_widi_held && host_port_pins==5 && model_engine_ro==31 &&
+         video_alias_checks==2*video_reads+1 && gt_flush.pinned_reads==video_reads);
+  pinned_video=true;
+  ++video_reads;
+ }
+#endif
+ if(pinned_video || flush_page(range_pa)) {
   static const uint32_t expected[]={0x40d0,0x8028,0x8000,0x8004,0x8010,0x8008,0x800c,0x8038,0x8040,
     0x12870,0x12878,0x1c870,0x1c878,0xa090,0xa094,0xa0b8,0x8038,0x8028,0x8000,0x8004,0x8010,0x8008,0x800c,0x8040,0x40d0};
   unsigned i=flush_reads%(sizeof(expected)/sizeof(expected[0])), n=gt_flush.samples;
-  assert(gt_flush_live() && offset==expected[i] && range_pa==0xc0000000ull+(offset&~4095u) && gpu_command==3);
+  assert(gt_flush_live() && offset==expected[i] && gpu_command==3);
+  assert(pinned_video || range_pa==0xc0000000ull+(offset&~4095u));
   assert((n==0 && bwrites==0 && !pulses) || (n==1 && bwrites==5 && !pulses) ||
          (n==2 && pulses==2 && !gt_bootstrap_native.post_bound) ||
          (n==3 && pulses==2 && gt_memory.d.state==2 && gt_primary.complete));
@@ -2430,6 +2462,8 @@ int main(int argc,char **argv) {
 #ifdef SRVROS_INTEL_GT_SCANOUT
 #ifdef SRVROS_INTEL_GT_PRESENT
  assert(!air_idle.attempted && !model_idle_stores);
+ if(native.stage==9)assert(video_reads==4 && video_alias_checks==8 && flush_reads==100 &&
+                          flush_maps==26 && flush_aliases==26 && flush_unmaps==26);
  if(!strcmp(bootstrap_mode,"peer-cost"))assert(peer_audits>=17);
  if(!strcmp(bootstrap_mode,"peer-late") || !strcmp(bootstrap_mode,"peer-smi")) {
   assert(hit && present_step==57 && dma_writes==fault_at && !seed_dma.released &&
@@ -2459,7 +2493,9 @@ int main(int argc,char **argv) {
   }
  }
  if(!strncmp(bootstrap_mode,"primary-",8) || !strncmp(bootstrap_mode,"aux-",4) ||
-    !strcmp(bootstrap_mode,"flush-busy") || !strcmp(bootstrap_mode,"flush-window")) {
+    !strncmp(bootstrap_mode,"flush-",6)) {
+  if(!strcmp(bootstrap_mode,"flush-pin"))
+   assert(video_alias_checks==fault_at && video_reads==fault_at/2 && flush_maps==23 && !range_pa);
   assert((hit || gt_aux.blockers[0] || gt_aux.blockers[1] || !gt_aux_stable()) && entry_check.complete &&
          pulses==2 && gpu_command==3 && !native.stage && !model_arms && !native.stores &&
          !seed_dma.released && intel_gt_wake_retained() && !display_access_allowed());
@@ -2732,7 +2768,14 @@ int main(int argc,char **argv) {
   assert(gt_primary.begin[1]<=gt_aux.begin[1] && gt_aux.end[1]<=gt_primary.end[1]);
 #endif
 #ifdef SRVROS_INTEL_GT_FLUSH
-  assert(gt_flush.samples==4 && flush_reads==100 && flush_maps==28 && flush_aliases==28 && flush_unmaps==28);
+#ifdef SRVROS_INTEL_GT_PAGE
+  assert(video_reads==4 && video_alias_checks==8 && gt_flush.pinned_reads==4);
+  const unsigned expected_maps=26;
+#else
+  const unsigned expected_maps=28;
+#endif
+  assert(gt_flush.samples==4 && flush_reads==100 && flush_maps==expected_maps &&
+         flush_aliases==expected_maps && flush_unmaps==expected_maps);
   assert(!gt_flush.access.mapped && gt_flush.end[0]<gt_flush.begin[1] && gt_flush.end[1]<=r->begin);
   assert(r->end<gt_flush.begin[2] && gt_flush.end[2]<=gt_memory.d.begin &&
          gt_primary.end[1]<gt_flush.begin[3] && gt_flush.end[3]<gt_bootstrap_native.guard_begin);

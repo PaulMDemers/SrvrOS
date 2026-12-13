@@ -606,6 +606,9 @@ static struct {
     uint32_t arbiter[2][2][2];
     uint64_t begin[GT_FLUSH_SAMPLES], end[GT_FLUSH_SAMPLES];
     unsigned samples;
+#ifdef SRVROS_INTEL_GT_PAGE
+    unsigned pinned_reads;
+#endif
 } gt_flush;
 
 static bool gt_flush_offset_allowed(uint32_t offset) {
@@ -751,6 +754,36 @@ static bool gt_prepare_messages(unsigned stage) {
     return true;
 }
 
+#ifdef SRVROS_INTEL_GT_PAGE
+/* After device drain the VMM forbids a second mapping of each engine
+ * page. The final vector must use the exact read-only wake aliases held
+ * by the reset owner. Never fall back to the temporary range window. */
+static bool gt_video_port_live(unsigned slot) {
+    return gt_flush.samples == 3 && gt_device.stage == DEVICE_MEMORY_DONE &&
+        !gt_flush.access.mapped && gt_device_sealed() && gt_flush_live() &&
+        completion_mapping(gt_bootstrap_native.a, slot) &&
+        vmm_reserved_guard_readonly_alias_held(&slot_widi.guard, gt_bootstrap_native.root,
+            result.mmio_base + wake_pages[slot], WAKE_VA + slot * 4096);
+}
+
+static bool gt_video_requests(unsigned first, unsigned end) {
+    if ((first != 9 && first != 11) || end != first + 2 ||
+        gt_flush.pinned_reads != first - 9 || !bootstrap_guard()) return false;
+    const unsigned slot = first == 9 ? 4 : 6;
+    for (unsigned i = first; i < end; ++i) {
+        uint32_t offset = gt_flush_registers[i];
+        if ((offset & ~4095u) != wake_pages[slot] ||
+            (offset & 4095u) != (i == first ? 0x870u : 0x878u) ||
+            !gt_video_port_live(slot) ||
+            !gt_flush_alias_read(slot, offset, &gt_flush.raw[3][i]) ||
+            !gt_video_port_live(slot)) return false;
+        ++gt_flush.access.reads;
+        ++gt_flush.pinned_reads;
+    }
+    return bootstrap_guard();
+}
+#endif
+
 static bool gt_flush_sample(unsigned n) {
     if (n >= GT_FLUSH_SAMPLES || n != gt_flush.samples || !gt_flush_live() || !bootstrap_tick())
         return false;
@@ -763,20 +796,29 @@ static bool gt_flush_sample(unsigned n) {
     if (!slot_widi_sample(n) || !gt_flush_alias_read(9, 0x9120, &slice[0]) ||
         !gt_flush_alias_read(2, 0x138064, &slice[1])) return false;
     if (n == 1 && ((slice[1] & 7u) != 3 || !gt_bank_capture())) return false;
-    /* One guarded alias per MMIO page, inside the same observation window. */
+    /* Keep register order and the original deadline across both access paths. */
     static const unsigned group_ends[] = { 1, 9, 11, 13, 16, 24, GT_FLUSH_WORDS };
     const unsigned pages = sizeof(group_ends) / sizeof(group_ends[0]);
-    unsigned start = 0;
+    unsigned start = 0, expected_maps = pages * (n + 1);
     for (unsigned group = 0; group < pages; ++group) {
         unsigned end = group_ends[group];
+#ifdef SRVROS_INTEL_GT_PAGE
+        if (n == 3 && (start == 9 || start == 11)) {
+            if (!gt_video_requests(start, end)) return false;
+            --expected_maps;
+        } else
+#endif
         if (!gt_held_read_alias(access, gt_flush_registers + start, gt_flush.raw[n] + start,
-                                end - start, gt_flush_live, gt_flush_offset_allowed) ||
-            gt_bootstrap_native.last <= gt_flush.begin[n] ||
+                                end - start, gt_flush_live, gt_flush_offset_allowed)) return false;
+        if (gt_bootstrap_native.last <= gt_flush.begin[n] ||
             gt_bootstrap_native.last - gt_flush.begin[n] > BDW_BOOT_PHASE_US)
             return false;
         start = end;
     }
-    if (access->mapped || access->maps != pages * (n + 1) || access->retired != access->maps ||
+#ifdef SRVROS_INTEL_GT_PAGE
+    if (gt_flush.pinned_reads != (n == 3 ? 4u : 0u)) return false;
+#endif
+    if (access->mapped || access->maps != expected_maps || access->retired != access->maps ||
         access->reads != GT_FLUSH_WORDS * (n + 1))
         return false;
     if (!gt_flush_alias_read(2, 0x138064, &slice[2]) ||
@@ -1275,7 +1317,12 @@ static void gt_flush_report(void) {
         (uint64_t)gt_reopened.raw[2],(uint64_t)gt_reopened.access.reads,(uint64_t)gt_reopened.access.maps,
         (uint64_t)gt_reopened.access.retired,gt_reopened.access.mapped);
     gt_bank_report();
+#ifdef SRVROS_INTEL_GT_PAGE
+    console_printf("intel-flush-summary: v=10 pinned=%u samples=%u reads=%u maps=%u retired=%u live=%x authority=none\n",
+        (uint64_t)gt_flush.pinned_reads,
+#else
     console_printf("intel-flush-summary: v=9 samples=%u reads=%u maps=%u retired=%u live=%x authority=none\n",
+#endif
         (uint64_t)gt_flush.samples, (uint64_t)gt_flush.access.reads, (uint64_t)gt_flush.access.maps,
         (uint64_t)gt_flush.access.retired, gt_flush.access.mapped);
     for (unsigned n = 1; n <= 2 && n < gt_flush.samples; ++n) {

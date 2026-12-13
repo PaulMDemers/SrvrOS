@@ -41,7 +41,7 @@ def arbiter_result(text, samples, version):
     if not rows:
         return None
     phases = list(range(1, min(len(samples), 3)))
-    if version != 9 or len(rows) != len(phases):
+    if version not in (9, 10) or len(rows) != len(phases):
         raise ValueError('GT arbiter observation coverage')
     names = ('gam_before', 'gamt_before', 'gam_after', 'gamt_after')
     result = []
@@ -380,7 +380,7 @@ def boot_page_preflight_result(text, parent, reset, range_proof, primary, aux, f
         if driver_rows or traffic_rows or close_rows or reopen_rows or reader_rows or command_rows:
             raise ValueError('Driver range preflight lacks the boot-page record')
         return None
-    if flush['summary']['v'] != 9 or range_proof['summary']['v'] != 8:
+    if flush['summary']['v'] not in (9, 10) or range_proof['summary']['v'] != 8:
         raise ValueError('Boot page preflight lacks the current GT flush baseline')
     suffix = ' authority=none'
     if not rows[0].endswith(suffix):
@@ -699,12 +699,56 @@ def prepare_messages(text, baseline, following):
     return rows
 
 
+def _check_flush_counts(summary, slots, width, offsets, media):
+    pages = len(offsets) - 1
+    count, reads, maps, retired, live = (summary[key] for key in ("samples", "reads", "maps", "retired", "live"))
+    completed_maps = count * pages
+    if summary["v"] == 10 and count >= 3:
+        # The final packet uses five temporary maps. Reads 9..12 (zero
+        # based) follow retirement of the second and precede map three.
+        offsets = (0, 1, 13, 16, 24, width)
+        if count == slots:
+            completed_maps -= 2
+    max_maps = completed_maps + (len(offsets) - 1 if count < slots else 0)
+    if (count > slots or not count * width <= reads <= min(slots, count + 1) * width
+            or not completed_maps <= retired <= maps <= max_maps
+            or (maps != retired and not live)
+            or (live and count == slots) or reads > maps * width):
+        raise ValueError("GT flush accounting")
+
+    if media:
+        # Each later alias requires every read on the preceding pages.
+        extra_maps = maps - completed_maps
+        extra_reads = reads - count * width
+        if (maps - retired > 1 or
+                not offsets[max(0, extra_maps - 1)] <= extra_reads <= offsets[extra_maps]):
+            raise ValueError("GT media page accounting")
+
+
+def flush_summary(line):
+    if not line.endswith(" authority=none"):
+        raise ValueError("GT flush summary authority")
+    keys = ("v", "samples", "reads", "maps", "retired", "live")
+    pinned = line.startswith("intel-flush-summary: v=10 ")
+    summary = fields(line.removesuffix(" authority=none"), "intel-flush-summary:",
+                     keys + (("pinned",) if pinned else ()), ("live",),
+                     versions=(10,) if pinned else tuple(range(1, 10)))
+    if pinned:
+        # Only reads 85 through 88 use the pinned VCS ports. The first
+        # two temporary aliases must retire before either port is read.
+        reads = summary["reads"]
+        if (summary["pinned"] != min(4, max(0, reads - 84)) or
+                (reads > 84 and summary["retired"] < 23)):
+            raise ValueError("GT video port accounting")
+        _check_flush_counts(summary, 4, 25, (0, 1, 9, 11, 13, 16, 24, 25), True)
+    return summary
+
+
 def flush_result(text, parent, reset, translation, primary, retire, memory, widi=None):
     rows = [line for line in text.splitlines() if line.startswith("intel-flush-")]
     if not rows or not rows[0].endswith(" authority=none"):
         raise ValueError("GT flush receipt coverage or authority")
-    summary = fields(rows[0].removesuffix(" authority=none"), "intel-flush-summary:",
-                     ("v", "samples", "reads", "maps", "retired", "live"), ("live",), versions=(1, 2, 3, 4, 5, 6, 7, 8, 9))
+    summary = flush_summary(rows[0])
     smi_rows = [line for line in text.splitlines() if line.startswith(SMI_PREFIX)]
     bank = bank_result(text, summary["v"], summary["samples"], reset["begin"])
     smi = smi_guard_result(smi_rows, summary["v"], parent, memory, retire,
@@ -729,23 +773,11 @@ def flush_result(text, parent, reset, translation, primary, retire, memory, widi
     offsets = (0, 8, 10, 12, 13, width) if power else (0, 8, 10, width) if media else (0, width)
     if traced:
         offsets = (0, 1, 9, 11, 13, 16, 24, width)
-    pages = len(offsets) - 1
-    count, reads, maps, retired, live = (summary[key] for key in ("samples", "reads", "maps", "retired", "live"))
+    count = summary["samples"]
     if widi is not None and not count <= len(widi) <= min(slots, count + 1):
         raise ValueError("WiDi sample count outside engine observation")
-    if (count > slots or not count * width <= reads <= min(slots, count + 1) * width
-            or not count * pages <= retired <= maps <= min(slots, count + 1) * pages
-            or (maps != retired and not live)
-            or (live and count == slots) or reads > maps * width):
-        raise ValueError("GT flush accounting")
-
-    if media:
-        # Each later alias requires every read on the preceding pages.
-        extra_maps = maps - count * pages
-        extra_reads = reads - count * width
-        if (maps - retired > 1 or
-                not offsets[max(0, extra_maps - 1)] <= extra_reads <= offsets[extra_maps]):
-            raise ValueError("GT media page accounting")
+    if summary["v"] != 10:
+        _check_flush_counts(summary, slots, width, offsets, media)
     sample_version = 5 if traced else 4 if power else 3 if media else 2 if gam else 1
     samples = [fields(row, "intel-flush-sample:", ("v", "n", "begin", "end", *words), words,
                       versions=(sample_version,))
@@ -825,7 +857,7 @@ def flush_result(text, parent, reset, translation, primary, retire, memory, widi
     idle_rows = [line for line in text.splitlines() if line.startswith('intel-idle-policy:')]
     if idle_rows:
         phases = list(range(0, count, 2))
-        if summary['v'] != 9 or len(idle_rows) != len(phases):
+        if summary['v'] not in (9, 10) or len(idle_rows) != len(phases):
             raise ValueError('Idle policy phase coverage')
         names = ('wake_rate', 'evaluation', 'hysteresis', 'sleep', *ENGINES)
         result['idle_policy'] = []

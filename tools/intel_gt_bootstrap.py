@@ -315,7 +315,7 @@ def bootstrap_result(text,*,native=False):
         if pipe_writer is not None:
             flush_proof['pipe_writer'] = pipe_writer
         if stop:
-            if flush_proof['summary']['v'] != 9:
+            if flush_proof['summary']['v'] not in (9, 10):
                 raise ValueError('Blitter stop lacks a compatible baseline')
             if stop['verified'] and (not flush_proof.get('stop_messages') or
                                      len(flush_proof.get('prepare_messages', [])) != 5):

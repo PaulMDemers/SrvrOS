@@ -3,6 +3,7 @@ import subprocess
 import sys
 
 from intel_gt_scanout import receipt
+from intel_gt_flush import flush_summary
 
 
 def run(name="pass", index=0, *args):
@@ -43,6 +44,8 @@ for was, now in (("completed=yes", "completed=NO"), ("stores=2968", "stores=2967
                  ("measured=1", "measured=0"), ("stop=restored", "stop=crc-refused"),
                  ("step=90", "step=89"), ("updates=50", "updates=31"), ("updates=50", "updates=39"),
                  ("stable=1 blockers=0", "stable=0 blockers=0"), ("traffic=4", "traffic=3"),
+                 ("traffic=4 pinned=4", "traffic=4 pinned=3"), ("traffic_maps=26", "traffic_maps=28"),
+                 ("traffic_retired=26", "traffic_retired=25"), ("traffic_reads=100", "traffic_reads=99"),
                  ("verified=3312", "verified=3311"), ("disables=1", "disables=0"),
                  ("epoch=2 surface=", "epoch=1 surface="), ("scanout-v3", "scanout-v1"),
                  ("scanout-v3", "scanout-v3 srvros.intel-ring=gt-bootstrap-scanout-v1"),
@@ -89,6 +92,33 @@ for fault, index, step in (
     assert "intel-present:" not in halted and "intel-native-return:" not in halted
     if fault == "aux-drift":
         assert "retired=8 live=0 stable=0 inactive=0" in halted
+
+def traffic(log):
+    row = next(line for line in log.splitlines() if line.startswith("intel-flush-summary:"))
+    return flush_summary(row)
+
+
+assert "traffic=4 pinned=4 traffic_reads=100 traffic_maps=26 traffic_retired=26" in log
+assert traffic(log) == dict(v=10, samples=4, reads=100, pinned=4, maps=26, retired=26, live=0)
+for old, new in (("pinned=4", "pinned=3"), ("reads=100", "reads=99"),
+                 ("maps=26 retired=26", "maps=28 retired=28"), ("retired=26", "retired=25")):
+    try:
+        traffic(log.replace(old, new))
+    except ValueError:
+        continue
+    raise AssertionError(old)
+
+for mode, positions in (("flush-pin", range(1, 9)), ("flush-busy", range(13, 17)),
+                        ("flush-read", range(85, 89)), ("flush-float", range(85, 89)),
+                        ("flush-window", range(85, 89))):
+    for pos in positions:
+        halted = run(mode, pos, "air-enabled")
+        assert "progress-fixture step=85 updates=45 commands=1 pulses=2 arms=0" in halted
+        assert "intel-native-return:" not in halted and "intel-present:" not in halted
+        counts = traffic(halted)
+        assert counts["maps"] == counts["retired"] and not counts["live"]
+        if mode == "flush-pin":
+            assert counts["maps"] == 23 and counts["reads"] == 84 + (pos - 1) // 2
 
 for cost in (40, 60):
     delayed = run("peer-cost", cost, "air-enabled")
