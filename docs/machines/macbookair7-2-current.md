@@ -8,6 +8,32 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
+## December 13 physical blitter disable and mapping scans passed
+
+PR 301 base `4566e82c0`, main `a6557c7d3`. PRs 567, 574 and 590 remain
+separate. Air release `4937c3ffd2f86a0b`, session `0006627f82e70807-00`,
+disabled the empty blitter with one control write. START stayed
+`0x03eef000`, CTL changed from `0xf001` to `0xf000` and the epoch
+advanced once. All other engine and context words matched in both logs.
+The driver compared 1,656 entries twice in 24,680 microseconds including
+the PCI and display checks, retired 18 GGTT aliases and 15 wake aliases,
+restored audio and stopped before reset. The one-shot cleared.
+
+Scope is one full display-only trial with the live pre-reset vector,
+the existing reset and peer isolation, independent drawing, two surface
+latches and verified restoration. Preserve the recovery entry and
+record clean refusals. Keep the separate power experiment out of this
+boot. The earlier black screen remains unexplained.
+
+The v2 model passed both blitter entry states and the full display round
+trip. It rejected drift at slot 67531 before reset and retained ownership
+on a failed unmap. A late mismatch exposed a report buffer sized for 132
+entries. Preflight now discards the 1,656-entry temporary sample on every
+exit and the encoder checks its bound. Both image comparison failures
+restored the mappings and DMA state and failed the receipt check. Hardware
+acceptance still requires the matching session and return to Ubuntu.
+See the [trial and receipt procedure](../intel-tearfree-roadmap.md#post-efi-display-only-flip-on-air72).
+
 ## December 13 enabled blitter at entry
 
 Air release `bb1c545b07cb56d0`, source `e3c201f3d`, session
@@ -23,8 +49,7 @@ uses the original ring transition before the two read-only mapping scans.
 The dedicated adapter and the full scanout model matched every one of
 the 92 initial words on both boots. Both models preserved every word
 apart from clearing the enable bit on the enabled branch. These post-state
-results are simulated. Physical verification of the new profile remains
-pending. The disabled-only image and recovery path remain separate.
+results are simulated. The physical result above supersedes this checkpoint. The disabled-only image and recovery path remain separate.
 
 ## December 13 physical forcewake confirmed
 
@@ -41,7 +66,7 @@ shares disabled ring admission, the original PCI and display checks and
 the read-only GGTT sampler with scanout. The Air adapter passed both ring
 states, two passes over 1,656 entries, and refusal and retention cases.
 The full model also completed a flip and restore with the captured disabled
-engine state. Physical entry, reset and flip remain unverified.
+engine state. This check alone did not exercise reset or presentation.
 
 ## December 13 physical handoff confirmed
 

@@ -1,4 +1,4 @@
-/* Boot-local observation. No result can be consumed by a reset or slot owner. */
+/* Live preflight only. Never import an observation from another boot. */
 static struct {
  unsigned stage,passes,verified,slot;
  uint64_t expected,actual;
@@ -42,7 +42,7 @@ static bool entry_vector(void) {
  return true;
 }
 
-#ifdef SRVROS_INTEL_GT_RING_CHECK
+#if defined(SRVROS_INTEL_GT_RING_CHECK) || defined(SRVROS_INTEL_GT_PRESENT)
 /* The transition core independently checks all 92 source words, two live
  * blitter samples, the reader snapshot, epoch and original owner at store. */
 static bool entry_store_allowed(void) {
@@ -62,6 +62,37 @@ static bool entry_transition_ok(const struct intel_ring_transition *r,
   r->post.complete && !r->post.enabled && r->post.engine_epoch==g->engine_epoch;
 }
 
+#ifdef SRVROS_INTEL_GT_PRESENT
+/* No reset, slot reservation, or PCI change yet. Reuse the live GT
+ * borrow and original clocks. Nothing here replaces the owner checks
+ * at reset or the final compare immediately before publication. */
+static bool present_admit(struct wake_adapter *a,struct intel_gt_access *g) {
+ const struct intel_ring_transition *r=&ring_native.result;
+ if(!entry_transition_ok(r,g,r->kind==IRT_KIND_ENABLED))return bootstrap_fail(128);
+ entry_check.stage=2;
+ bool ok=entry_vector() && entry_vector() && bootstrap_guard() && engine_guard(a);
+ /* Discard the preflight vector before the reset owner takes its independent samples. */
+ __builtin_memset(gt_range.words[0],0,sizeof(gt_range.words[0]));
+ gt_range.count[0]=0;
+ if(a->uncertain || gt_bootstrap_native.failed || trial_mapping_fault ||
+    gt_range.mapped || gt_range.maps!=gt_range.retired || !bootstrap_parent() ||
+    !wake_irq_off() || !bootstrap_smi_check(BOOT_SMI_TRANSLATION) || !bootstrap_tick())
+  return bootstrap_fail(128);
+ if(!ok) {
+  /* A mismatching, fully unmapped vector can be reported after a clean
+   * return. Never take this exit after the first ownership mutation. */
+  if(gt_bootstrap_native.command_writes || gt_bootstrap_native.reset.object ||
+     gt_bootstrap_native.native_writes || gt_slot_reserved || slot_widi.acquired ||
+     !intel_gt_access_return(&gt_bootstrap_native.borrow) || g->borrows || g->dependents ||
+     gt_bootstrap_native.borrow.active || !bootstrap_tick())return bootstrap_fail(128);
+  entry_check.returned=true;
+  return false;
+ }
+ entry_check.complete=true;
+ entry_check.stage=3;
+ return true;
+}
+#else
 static void entry_check_run(struct wake_adapter *a,struct intel_gt_access *g,
                             const struct intel_completion_result *c) {
  const struct intel_ring_transition *r=&ring_native.result;
@@ -118,3 +149,4 @@ static void entry_check_report(void) {
   console_printf("intel-entry-mismatch: slot=%u expected=%x actual=%x\n",
     (uint64_t)entry_check.slot,entry_check.expected,entry_check.actual);
 }
+#endif

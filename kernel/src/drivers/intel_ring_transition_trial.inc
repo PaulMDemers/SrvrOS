@@ -26,7 +26,7 @@ static bool ring_read(void *ctx,uint32_t out[INTEL_BCS_WORDS]) {
  out[7]=*(volatile const uint32_t *)(WAKE_VA+7*4096+0x29c);return true;
 #endif
 }
-#ifdef SRVROS_INTEL_GT_RING_CHECK
+#if defined(SRVROS_INTEL_GT_RING_CHECK) || defined(SRVROS_INTEL_GT_PRESENT)
 static bool entry_store_allowed(void);
 #endif
 static enum intel_gt_write ring_write(void *ctx,uint32_t value) {
@@ -45,7 +45,7 @@ static enum intel_gt_write ring_write(void *ctx,uint32_t value) {
  /* Recheck identity after the host fault seam and immediately before the final
   * clock. No callback, parser, or ownership construction follows that clock. */
  if(!ring_guard(e) || r->parent!=g || r->source!=e->c || !intel_ring_transition_store_ready(r))return GT_WRITE_NONE;
-#ifdef SRVROS_INTEL_GT_RING_CHECK
+#if defined(SRVROS_INTEL_GT_RING_CHECK) || defined(SRVROS_INTEL_GT_PRESENT)
  if(!entry_store_allowed())return GT_WRITE_NONE;
 #endif
  e->store_checks=1;r->store_previous=r->bcs.last_us;r->store_at=now(e->a);uint64_t at=r->store_at;

@@ -70,7 +70,7 @@ static bool recipe(const char *p,unsigned mode) {
 #elif defined(SRVROS_INTEL_GT_HANDOFF_ONLY)
  "srvros.intel-ring=gt-bootstrap-handoff-v1":
 #elif defined(SRVROS_INTEL_GT_SCANOUT)
- "srvros.intel-ring=gt-bootstrap-scanout-v1":
+ "srvros.intel-ring=gt-bootstrap-scanout-v2":
 #elif defined(SRVROS_INTEL_GT_EARLY)
  "srvros.intel-ring=gt-bootstrap-early-v1":
 #elif defined(SRVROS_INTEL_GT_SEED_DMA)

@@ -725,12 +725,15 @@ static bool bootstrap_enter(struct wake_adapter *a,struct intel_gt_access *g) {
  if((gt_bootstrap_native.pci[0][1]&65535)!=7 || !bootstrap_pci(0) || !bootstrap_display(0))return false;
  return true;
 }
-#ifdef SRVROS_INTEL_GT_ENTRY_CHECK
+#if defined(SRVROS_INTEL_GT_ENTRY_CHECK) || defined(SRVROS_INTEL_GT_PRESENT)
 #include "intel_gt_entry_check.inc"
 #endif
 static void bootstrap_run(struct wake_adapter *a,struct intel_gt_access *g) {
  if(gt_bootstrap_native.object)return;
  if(!bootstrap_enter(a,g))goto fail;
+#ifdef SRVROS_INTEL_GT_PRESENT
+ if(!present_admit(a,g))return;
+#endif
 #ifdef SRVROS_INTEL_GT_RANGE
  if(!gt_range_capture(0))goto fail;
 #endif

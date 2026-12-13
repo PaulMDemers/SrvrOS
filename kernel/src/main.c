@@ -708,12 +708,12 @@ void kmain(void) {
         console_write("intel-early: halted before console or device drivers, no retry\n");
         halt_forever();
     }
-#ifndef SRVROS_INTEL_GT_HANDOFF_ONLY
+#if !defined(SRVROS_INTEL_GT_HANDOFF_ONLY) && !defined(SRVROS_INTEL_GT_PRESENT)
     console_write("intel-early: returned before device startup, submitted=0 firmware_grant=0\n");
 #endif
     console_init(framebuffer_request.response->framebuffers[0]);
     boot_set_framebuffer_quiet(!boot_verbose);
-#ifdef SRVROS_INTEL_GT_HANDOFF_ONLY
+#if defined(SRVROS_INTEL_GT_HANDOFF_ONLY) || defined(SRVROS_INTEL_GT_PRESENT)
     boot_set_framebuffer_quiet(false);
     intel_observation_report(early_stop);
     boot_status("srvros: GPU observation ended, starting USB logging\n");
@@ -1182,11 +1182,8 @@ void kmain(void) {
         xhci_print_input_summary();
     }
     if(automatic_audio_listen || intel_display_capture_requested || automatic_probe || automatic_idle || automatic_aml || automatic_desktop_idle || automatic_battery || automatic_load || automatic_storage_wait || automatic_storage_only || automatic_posix || automatic_ap || automatic_hsw || automatic_hfw) {
-#ifdef SRVROS_INTEL_GT_HANDOFF_ONLY
+#if defined(SRVROS_INTEL_GT_HANDOFF_ONLY) || defined(SRVROS_INTEL_GT_PRESENT)
         intel_observation_report(early_stop);
-#elif defined(SRVROS_INTEL_GT_SCANOUT)
-        extern void intel_native_scanout_receipt(void);
-        if (early_returned) intel_native_scanout_receipt();
 #endif
         console_printf("laptop-capture: boot options=%s\n",cmdline);
         bool started=workspace_active() && workspace_log_start();

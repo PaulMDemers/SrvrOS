@@ -1193,7 +1193,7 @@ int main(int argc,char **argv) {
 #elif defined(SRVROS_INTEL_GT_WAKE_ONLY)
     snprintf(ring_recipe,sizeof ring_recipe,"%s srvros.intel-ring=gt-bootstrap-wake-check-v1",completion_recipe);
 #elif defined(SRVROS_INTEL_GT_SCANOUT)
-    snprintf(ring_recipe,sizeof ring_recipe,"%s srvros.intel-ring=gt-bootstrap-scanout-v1",completion_recipe);
+    snprintf(ring_recipe,sizeof ring_recipe,"%s srvros.intel-ring=gt-bootstrap-scanout-v2",completion_recipe);
 #elif defined(SRVROS_INTEL_GT_EARLY)
     snprintf(ring_recipe,sizeof ring_recipe,"%s srvros.intel-ring=gt-bootstrap-early-v1",completion_recipe);
 #elif defined(SRVROS_INTEL_GT_SEED_DMA)
@@ -1378,7 +1378,11 @@ good=good || !strncmp(engine_mode,"ownership-reenter:",18);
 #ifdef SRVROS_INTEL_GT_BOOTSTRAP_NATIVE
 good=intel_display_test_bootstrap_expected();
 #endif
-#ifdef SRVROS_INTEL_GT_FLUSH
+#ifdef SRVROS_INTEL_GT_PRESENT
+const char *stop=intel_observation_finish();
+if(stop)intel_observation_report(stop);
+assert((stop && (!strcmp(stop,"restored") || !strcmp(stop,"crc-refused")))==good);
+#elif defined(SRVROS_INTEL_GT_FLUSH)
 assert(intel_gt_wake_probe_report(intel_display_test_park_mode())==good);
 #else
 assert(intel_gt_wake_probe_report(INTEL_GT_PARK_DEFAULT)==good);
@@ -1406,7 +1410,7 @@ shutdown_check_lifetime();
  }
 #endif
 if(good){
-#if defined(SRVROS_INTEL_GT_FLUSH) && !defined(SRVROS_INTEL_GT_WAKE_ONLY)
+#if defined(SRVROS_INTEL_GT_FLUSH) && !defined(SRVROS_INTEL_GT_WAKE_ONLY) && !defined(SRVROS_INTEL_GT_PRESENT)
  assert(wake_writes==6);
 #else
  assert(wake_writes==3);

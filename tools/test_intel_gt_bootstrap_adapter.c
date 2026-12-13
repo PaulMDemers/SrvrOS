@@ -169,6 +169,11 @@ static unsigned phase_points[BDW_BOOT_FAULT+1];
 static unsigned memory_writes,memory_unmaps,memory_fault_writes,memory_fault_unmaps,memory_fault_reads,memory_late_boundaries,memory_reads;
 static bool memory_fault_returned;
 #endif
+#ifdef SRVROS_INTEL_GT_PRESENT
+static bool model_crc_refusal(void) {
+ return !strcmp(bootstrap_mode,"device-scanout-unchanged") || !strcmp(bootstrap_mode,"device-scanout-return");
+}
+#endif
 static bool bf(const char *mode,unsigned n) {
  bool yes=!strcmp(mode,bootstrap_mode) && n==fault_at;if(yes && !hit){hit=true;fault_writes=bwrites;fault_commands=bcommands;
 #ifdef SRVROS_INTEL_GT_MEMORY_PREPARE
@@ -582,6 +587,14 @@ static bool intel_display_test_device_read(uint32_t off,uint32_t *out) {
  return !bf("device-read",++device_reads);
 }
 #ifdef SRVROS_INTEL_GT_SEED_DMA
+static bool model_dma_write_allowed(bool restoring) {
+#ifdef SRVROS_INTEL_GT_PRESENT
+ if(restoring && model_crc_refusal() && native.restored && !native.measured)return true;
+#else
+ (void)restoring;
+#endif
+ return !hit;
+}
 static _Alignas(4096) uint64_t dma_arena[SEED_ALLOCATION_PAGES*512];
 static uint32_t dma_root=0x8afa8000;
 static bool dma_enabled;
@@ -621,7 +634,7 @@ static uint32_t intel_display_test_downstream_read(unsigned i,unsigned reg) {
  }
 }
 static bool intel_display_test_downstream_write(unsigned i,uint16_t v) {
- assert(!hit && device_writer && dma_enabled && dma_root==0x410000 && wake_irq);
+ assert(model_dma_write_allowed(dn_writes>=10) && device_writer && dma_enabled && dma_root==0x410000 && wake_irq);
  bool restore=dn_writes>=10;
  assert(dma_writes==(restore?9u:7u) && gpu_command==(restore?7u:3u));
  assert(i==(restore?16+dn_writes-10:25-dn_writes) && !!(dn_mask&(1u<<i))==restore);
@@ -656,7 +669,7 @@ static bool intel_display_test_dma_read(uint32_t off,uint32_t *v) {
  return true;
 }
 static bool intel_display_test_dma_write(unsigned n,uint32_t off,uint32_t value) {
- assert(!hit && device_alias && device_writer && n==dma_writes+1 && device_issued);
+ assert(model_dma_write_allowed(n>=10) && device_alias && device_writer && n==dma_writes+1 && device_issued);
  assert(gpu_command==(n>=10?7u:3u) && dma_enabled==(n>=7 && n<=11));
  ++dma_writes;
  switch(off) {
@@ -1025,6 +1038,11 @@ static void intel_display_test_backing_access(void) {
  if(slot_backing.checks && bf("backing-content",slot_backing.checks))test_backing_page[511]^=1;
 }
 static void intel_display_test_bootstrap_smi_cpuid(uint32_t leaf,uint32_t *a,uint32_t *b,uint32_t *c,uint32_t *d) {
+#ifdef SRVROS_INTEL_GT_PRESENT
+ if(!wake_irq) {
+  assert(display_access_allowed() && !wake_writes);
+ } else
+#endif
  assert(wake_irq && !display_access_allowed());
  if(!leaf) {
   *a=bf("smi-no-leaf",1)?0:1;*b=bf("smi-vendor",1)?0:0x756e6547;
@@ -1038,6 +1056,12 @@ static void intel_display_test_bootstrap_smi_cpuid(uint32_t leaf,uint32_t *a,uin
 static uint32_t intel_display_test_bootstrap_smi_count(unsigned point) {
 #ifdef SRVROS_INTEL_GT_RING_CHECK
  if(point==BOOT_SMI_START && !strcmp(bootstrap_mode,"ring-smi"))return air_boot.seed_smi+1;
+#endif
+#ifdef SRVROS_INTEL_GT_PRESENT
+ if(!wake_irq) {
+  assert(display_access_allowed() && !wake_writes);
+  assert(point==BOOT_SMI_START);return air_boot.seed_smi;
+ } else
 #endif
  assert(wake_irq && !display_access_allowed());
 #ifdef SRVROS_INTEL_GT_PAGE
@@ -1246,6 +1270,9 @@ static bool intel_display_test_bootstrap_display(unsigned p,unsigned i,uint32_t 
  return !bf("display-read",bdisplay);
 }
 static bool intel_display_test_bootstrap_expected(void) {
+#ifdef SRVROS_INTEL_GT_PRESENT
+ if(model_crc_refusal())return true;
+#endif
 #ifdef SRVROS_INTEL_GT_WAKE_ONLY
 #ifdef SRVROS_INTEL_GT_ENTRY_CHECK
 #ifdef SRVROS_INTEL_GT_RING_CHECK
@@ -1682,7 +1709,7 @@ static bool intel_display_test_range_map(uint64_t physical) {
  assert(bootstrap_parent() && !range_pa && wake_irq && (physical==0xc0802000 || physical==0xc0811000
 #ifdef SRVROS_INTEL_GT_FLUSH
   || physical==0xc0818000
-#ifdef SRVROS_INTEL_GT_ENTRY_CHECK
+#if defined(SRVROS_INTEL_GT_ENTRY_CHECK) || defined(SRVROS_INTEL_GT_PRESENT)
   || physical==0xc0816000 || physical==0xc0820000 || (physical>=0xc0880000 && physical<=0xc0883000)
 #endif
 #endif
@@ -1699,7 +1726,7 @@ static bool intel_display_test_range_read(uint32_t offset,uint32_t *out) {
  assert((slot>=1356 && slot<1484) || slot==8704
 #ifdef SRVROS_INTEL_GT_FLUSH
   || (slot>=GT_SECOND_SLOT-1 && slot<=GT_SECOND_SLOT+1)
-#ifdef SRVROS_INTEL_GT_ENTRY_CHECK
+#if defined(SRVROS_INTEL_GT_ENTRY_CHECK) || defined(SRVROS_INTEL_GT_PRESENT)
   || (slot>=GT_COMMAND_FIRST && slot<GT_COMMAND_FIRST+GT_COMMAND_PAGES)
   || (slot>=BOOT_GPU_COMMAND_FIRST && slot<BOOT_GPU_COMMAND_FIRST+BOOT_RENDER_COUNT)
   || slot==BOOT_DRIVER_SLOT || (slot>=NATIVE_FIRST && slot<NATIVE_FIRST+BDW_PRIVATE_PAGES)
@@ -1717,7 +1744,7 @@ static bool intel_display_test_range_read(uint32_t offset,uint32_t *out) {
   if(gt_range.completed)bf("primary-physical-overlap",1);
  }
 #endif
-#ifdef SRVROS_INTEL_GT_ENTRY_CHECK
+#if defined(SRVROS_INTEL_GT_ENTRY_CHECK) || defined(SRVROS_INTEL_GT_PRESENT)
  if(slot>=BOOT_DRIVER_SLOT)value=NATIVE_DUMMY;
 #endif
  if(bf("range-drift",range_reads))value^=0x1000;
@@ -2356,6 +2383,24 @@ int main(int argc,char **argv) {
   return code;
  }
 #ifdef SRVROS_INTEL_GT_SCANOUT
+#ifdef SRVROS_INTEL_GT_PRESENT
+ assert(!air_idle.attempted && !model_idle_stores);
+ if(!strncmp(bootstrap_mode,"range-",6)) {
+  assert(hit && !entry_check.complete && !gt_slot_reserved && !bcommands && !pulses && !native.stores);
+  assert(intel_gt_wake_retained()==!entry_check.returned);
+  if(entry_check.returned){assert(!range_pa);assert(display_access_allowed());assert(!wake_ack);}
+
+  return code;
+ }
+ assert(entry_check.complete && entry_check.verified==3312 && entry_check.passes==2);
+ if(model_crc_refusal()) {
+  assert(hit && native.restored && !native.measured && native.stage==9 && !native.maps &&
+         !native.published && native.stores==2968 && !model_live && !model_pending &&
+         intel_early_seed_returned() && !intel_gt_wake_retained() && display_access_allowed());
+
+  return code;
+ }
+#endif
  if(!strncmp(bootstrap_mode,"device-scanout-",15)) {
   assert(hit && !gt_bootstrap_native.returned && !seed_dma.released &&
          intel_gt_wake_retained() && !display_access_allowed() && dma_enabled && native.range.serial &&
@@ -2363,7 +2408,12 @@ int main(int argc,char **argv) {
   printf("scanout retained arms=%u stores=%u\n",model_arms,native.stores);
   return code;
  }
+#ifdef SRVROS_INTEL_GT_PRESENT
+ assert(native.measured);
+
+#else
  intel_native_scanout_receipt();
+#endif
  assert(native.stage==9 && native.restored && !native.maps && !native.published &&
         native_frames==24 && model_arms==2 && !model_live && !model_pending);
 #else
@@ -2562,8 +2612,13 @@ int main(int argc,char **argv) {
 #endif
 #ifdef SRVROS_INTEL_GT_FLUSH
   assert(slot_backing.checks==3 && slot_backing.freed && !test_backing_allocated && !intel_bdw_bcs_port_held(&slot_backing));
+#ifdef SRVROS_INTEL_GT_PRESENT
+  assert(independent_returned && gt_range.completed==2 && gt_range.maps==24 && gt_range.retired==24 && !gt_range.mapped && !range_pa);
+  assert(gt_range.reads==10728 && range_reads==10728 && range_maps==24 && range_unmaps==24);
+#else
   assert(independent_returned && gt_range.completed==2 && gt_range.maps==6 && gt_range.retired==6 && !gt_range.mapped && !range_pa);
   assert(gt_range.reads==792 && range_reads==792 && range_maps==6 && range_unmaps==6);
+#endif
 #else
   assert(gt_range.completed==2 && gt_range.maps==4 && gt_range.retired==4 && !gt_range.mapped && !range_pa);
   assert(gt_range.reads==774 && range_reads==774 && range_maps==4 && range_unmaps==4);

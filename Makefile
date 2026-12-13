@@ -7429,7 +7429,7 @@ build/intel-gt-seed/srvros.elf: build/intel-edp-peer-dma/intel_bdw_rcs_seed.o bu
 # Post-EFI boot CPU takeover before framebuffer attachment and device startup.
 INTEL_GT_EARLY_FLAGS := $(INTEL_GT_SEED_FLAGS) -DSRVROS_INTEL_GT_EARLY
 # Post-EFI display-only takeover. Reuse the normal early handoff, with a distinct kernel recipe.
-INTEL_GT_SCANOUT_FLAGS := $(filter-out -DSRVROS_INTEL_GT_PRACTICAL,$(INTEL_GT_EARLY_FLAGS)) -DSRVROS_INTEL_GT_SECONDS -DSRVROS_INTEL_GT_SCANOUT
+INTEL_GT_SCANOUT_FLAGS := $(filter-out -DSRVROS_INTEL_GT_PRACTICAL,$(INTEL_GT_EARLY_FLAGS)) -DSRVROS_INTEL_GT_SECONDS -DSRVROS_INTEL_GT_SCANOUT -DSRVROS_INTEL_GT_PRESENT
 INTEL_SCANOUT_SOURCES := $(INTEL_EDP_BASELINE_SOURCE) kernel/src/scanout_memory.c kernel/diagnostics/intel_bdw_primary_flip.c kernel/diagnostics/intel_bdw_private_frame.c kernel/diagnostics/intel_bdw_scanout_mapping.c
 build/intel-gt-scanout/main.o: kernel/src/main.c kernel/src/boot_system_init.inc kernel/src/drivers/intel_gt_early.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
@@ -7443,7 +7443,7 @@ build/intel-gt-scanout/probe.o: kernel/src/drivers/intel_display_probe.c $(wildc
 build/intel-gt-scanout/boot.o: kernel/src/drivers/intel_gt_boot.c $(ZIG) $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(INTEL_GT_SCANOUT_FLAGS) -Wframe-larger-than=2048 -c $< -o $@
-INTEL_GT_HANDOFF_FLAGS := $(INTEL_GT_SCANOUT_FLAGS) -DSRVROS_INTEL_GT_HANDOFF_ONLY
+INTEL_GT_HANDOFF_FLAGS := $(filter-out -DSRVROS_INTEL_GT_PRESENT,$(INTEL_GT_SCANOUT_FLAGS)) -DSRVROS_INTEL_GT_HANDOFF_ONLY
 INTEL_GT_CENSUS_FLAGS := $(INTEL_GT_HANDOFF_FLAGS) -DSRVROS_INTEL_GT_WAKE_ONLY
 build/intel-gt-handoff/%.o: private OBSERVATION_FLAGS := $(INTEL_GT_HANDOFF_FLAGS)
 INTEL_GT_ENTRY_CHECK_FLAGS := $(INTEL_GT_CENSUS_FLAGS) -DSRVROS_INTEL_GT_ENTRY_CHECK

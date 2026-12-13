@@ -12,8 +12,9 @@ def run(name="pass", index=0, *args):
     return result.stdout
 
 
+fixtures = {}
 for fixture, geometry in (("disabled", "0,0"), ("air-enabled", "65990656,61441")):
-    air = run("pass", 0, fixture)
+    fixtures[fixture] = air = run("pass", 0, fixture)
     assert "intel-native-scanout: stage=9" in air and "forward=3 back=3 frames=24" in air
     for sample in (0, 1):
         assert f"intel-completion-context: v=2 s={sample} d=512,24704,10240,512,0,0" in air
@@ -26,18 +27,45 @@ assert "intel-native-scanout: stage=9" in log and "checks=12 writes=16 state=3 r
 assert "intel-bootstrap-summary: v=12 state=2 reason=0 complete=1" in log
 
 release = "0123456789abcdef"
-session = log + (f"laptop-capture: boot options=srvros.desktop-release={release} "
-                 "srvros.workspace-volume=37d8c5d0 srvros.intel-ring=gt-bootstrap-scanout-v1\n"
-                 "laptop-capture: completed=yes\n")
-assert receipt(session, release, "37d8c5d0")["alternate"] == 0xbbcc
+capture = (f"laptop-capture: boot options=srvros.desktop-release={release} "
+           "srvros.workspace-volume=37d8c5d0 srvros.intel-ring=gt-bootstrap-scanout-v2\n"
+           "laptop-capture: completed=yes\n")
+session = log + capture
+assert receipt(session.replace("scanout-v2", "scanout-v1"), release, "37d8c5d0")["alternate"] == 0xbbcc
+for air in fixtures.values():
+    assert receipt(air + capture, release, "37d8c5d0", 2)["alternate"] == 0xbbcc
+assert receipt(session.replace("transport=acpi", "transport=uefi"), release, "37d8c5d0", 2)["alternate"] == 0xbbcc
 for was, now in (("completed=yes", "completed=NO"), ("stores=2968", "stores=2967"),
                  ("0xbbcc", "0xaabb"), ("dma_restored=1", "dma_restored=0"),
+                 ("measured=1", "measured=0"), ("stop=restored", "stop=crc-refused"),
+                 ("verified=3312", "verified=3311"), ("disables=1", "disables=0"),
+                 ("epoch=2 surface=", "epoch=1 surface="), ("scanout-v2", "scanout-v1"),
+                 ("scanout-v2", "scanout-v2 srvros.intel-ring=gt-bootstrap-scanout-v1"),
                  ("desktop-release=" + release, "desktop-release=0000000000000000")):
     try:
-        receipt(session.replace(was, now), release, "37d8c5d0")
+        receipt(session.replace(was, now), release, "37d8c5d0", 2)
     except ValueError:
         continue
     raise AssertionError(was)
+
+for mode in ("unchanged", "return"):
+    refused = run("device-scanout-" + mode, 1)
+    assert "intel-present: stop=crc-refused" in refused and "flip=2 measured=0" in refused
+    assert "intel-native-return:" in refused and "dma_restored=1 smi_fault=0" in refused
+    try:
+        receipt(refused + capture, release, "37d8c5d0", 2)
+    except ValueError:
+        continue
+    raise AssertionError(mode)
+
+drift = run("range-drift", 9935)
+assert "intel-present: stop=mapping-refused" in drift and "verified=3311 slot=67531" in drift
+assert "expected=0x8c001001 actual=0x8c000001 reset=0 flip=0 measured=0" in drift
+retained = run("range-unmap", 18)
+assert "intel-present:" not in retained
+for refused in (drift, retained):
+    assert "intel-native-return:" not in refused and "intel-present: stop=restored" not in refused
+    assert "intel-range-vector: v=1 sample=0 count=0 " in refused
 
 cases = {
     "map": [(0, 0)] * 6,
@@ -48,8 +76,6 @@ cases = {
     "stride": [(0, 0), (1, 1484)],
     "post": [(1, 1484), (2, 1484)],
     "latch": [(1, 1484), (2, 1484)],
-    "unchanged": [(2, 2968)],
-    "return": [(2, 2968)],
     "mutate": [(2, 1484)],
 }
 for mode, stops in cases.items():

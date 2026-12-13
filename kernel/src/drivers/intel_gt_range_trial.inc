@@ -12,7 +12,7 @@
 #endif
 #define GT_RANGE_FIRST 1356u
 #define GT_RANGE_CANDIDATE 8704u
-#ifdef SRVROS_INTEL_GT_ENTRY_CHECK
+#if defined(SRVROS_INTEL_GT_ENTRY_CHECK) || defined(SRVROS_INTEL_GT_PRESENT)
 #include <srvros/intel_bdw_blitter.h>
 #include <srvros/intel_bdw_render.h>
 /* Keep the original range and the prospective scanout vector separate
@@ -597,6 +597,8 @@ static void gt_range_report(void) {
 #endif
  static char encoded[(GT_RANGE_WORDS*8+2)/3*4+1];
  for(unsigned sample=0;sample<2;sample++) {
+  /* The larger preflight vector is never a reset sample. */
+  if(gt_range.count[sample]>GT_RANGE_WORDS)continue;
   entry_requester_base64((const uint8_t *)gt_range.words[sample],gt_range.count[sample]*8,encoded);
   console_printf("intel-range-vector: v=1 sample=%u count=%u data=%s\n",
    (uint64_t)sample,(uint64_t)gt_range.count[sample],encoded);

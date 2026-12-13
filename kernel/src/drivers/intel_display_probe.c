@@ -1083,14 +1083,26 @@ bool intel_early_seed_imported(void)
         air_boot_reserved() && air_boot_pristine() && air_boot_display(result.mmio_base,air_boot.aperture);
 }
 
-#ifdef SRVROS_INTEL_GT_HANDOFF_ONLY
+#if defined(SRVROS_INTEL_GT_HANDOFF_ONLY) || defined(SRVROS_INTEL_GT_PRESENT)
+bool intel_early_seed_returned(void);
+void intel_native_scanout_receipt(void);
 /* Sample once before releasing the boot CPU. Replay only cached metadata
  * after USB startup, when the console history can already have wrapped. */
 const char *intel_observation_finish(void)
 {
     if (!bootstrap_smi_supported()) return "cpu";
     if (bootstrap_smi_count(BOOT_SMI_START)!=air_boot.seed_smi) return "smi-changed";
-#ifdef SRVROS_INTEL_GT_ENTRY_CHECK
+#ifdef SRVROS_INTEL_GT_PRESENT
+    if (!intel_gt_wake_probe_report(INTEL_GT_PARK_DEFAULT)) {
+        if (intel_gt_wake_retained() || gt_bootstrap_native.failed ||
+            gt_bootstrap_native.borrow.active || gt_range.mapped || gt_range.maps!=gt_range.retired ||
+            gt_bootstrap_native.command_writes || gt_bootstrap_native.reset.object ||
+            (gt_bootstrap_native.object && !entry_check.returned)) return NULL;
+        return entry_check.returned ? "mapping-refused" : "ring-refused";
+    }
+    if (!intel_early_seed_returned()) return NULL;
+    return native.measured ? "restored" : "crc-refused";
+#elif defined(SRVROS_INTEL_GT_ENTRY_CHECK)
     if (!intel_gt_wake_probe_report(INTEL_GT_PARK_DEFAULT)) return "wake-refused";
     return entry_check.complete ? "before-reset" : "entry-refused";
 #elif defined(SRVROS_INTEL_GT_WAKE_ONLY)
@@ -1106,6 +1118,14 @@ bool intel_observation_clean(void)
 }
 void intel_observation_report(const char *stop)
 {
+#ifdef SRVROS_INTEL_GT_PRESENT
+    console_printf("intel-present: stop=%s import=%s transport=%s entry=%u ring=%u disables=%u passes=%u verified=%u slot=%u expected=%x actual=%x reset=%u flip=%u measured=%u\n",
+        stop,air_import_status,air_transport,(uint64_t)entry_check.stage,(uint64_t)ring_native.result.kind,
+        (uint64_t)ring_native.result.bcs.writes,(uint64_t)entry_check.passes,(uint64_t)entry_check.verified,
+        (uint64_t)entry_check.slot,entry_check.expected,entry_check.actual,
+        (uint64_t)gt_bootstrap_native.reset.reset_completed,(uint64_t)native_plane_stores,(uint64_t)native.measured);
+    if (native.stage==9) intel_native_scanout_receipt();
+#else
     unsigned writes=0;
 #ifdef SRVROS_INTEL_GT_WAKE_ONLY
     writes=wake_census.writes;
@@ -1114,6 +1134,7 @@ void intel_observation_report(const char *stop)
     console_printf("intel-handoff-check: stop=%s import=%s transport=%s display=%s backing=%u window=%u wake=%u reset=0 flip=0\n",
         stop,air_import_status,air_transport,intel_capture_status_name(result.status),
         (uint64_t)backing.status,(uint64_t)window_result.status,(uint64_t)writes);
+#endif
 }
 #endif
 
@@ -1123,7 +1144,7 @@ bool intel_early_seed_returned(void)
     if (native.stage!=9 || !native.restored || native.maps || native.published ||
         native.stores!=2*BDW_PRIVATE_PAGES || native.invalidations!=2 || native_plane_stores!=2 ||
         native.flip[0].p.state!=BDW_FLIP_LATCHED || native.flip[1].p.state!=BDW_FLIP_LATCHED ||
-        native.crc[0].crc[3]!=native.crc[2].crc[3] || native.crc[0].crc[3]==native.crc[1].crc[3])
+        !native.crc[0].restored || !native.crc[1].restored || !native.crc[2].restored)
         return false;
 #endif
     return fresh.checks==4 && fresh.scrubbed && downstream.returned && !downstream.held && downstream.writes==20 &&

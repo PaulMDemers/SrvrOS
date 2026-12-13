@@ -158,6 +158,14 @@ violations of this assumption. It cannot exclude SMM or prove historical
 BAR delivery or coherent GT writeback. This path grants no execution
 rights for inherited command buffers.
 
+The Air passed the physical ring check in release `4937c3ffd2f86a0b`.
+It disabled an empty blitter once and checked all 1,656 entries twice.
+The `gt-bootstrap-scanout-v2` recipe repeats those checks in the same
+wake session as reset. A disabled blitter takes zero writes. The reset
+owner takes fresh samples after preflight. No prior log authorizes a
+store. This trial omits the separate post-reset MAX_IDLE experiment.
+The black screen on the first scanout build remains unexplained.
+
 1. The allocator obtains a contiguous low-RAM extent with 20 table pages
    and 1,484 separate scanout pages. The peer root excludes the entire
    allocation. An independent page-table walk checks the exclusion.
@@ -193,6 +201,14 @@ make test-intel-gt-scanout-q35
 python3 tools/hardware_boot.py stage --intel-gt-scanout --laptop-probe-volume "$VOLUME"
 python3 tools/test_intel_gt_early_q35.py --release "$RELEASE"
 ```
+
+The EFI trace records the handoff even if a later halt prevents USB
+startup. A clean refusal saves an `intel-present` record. For example,
+`stop=mapping-refused` identifies a failed preflight and includes the
+first mismatching entry when available. `stop=crc-refused` means the
+addresses, translation entries and device state were returned but the
+image comparison failed. Only `stop=restored` with a matching v2 receipt
+qualifies. A retained lease still prevents starting USB.
 
 This profile leaves the default stage pointer alone. Both exact-release
 Q35 boots must refuse before reset. The [model](../tools/intel_gt_scanout_model.inc)

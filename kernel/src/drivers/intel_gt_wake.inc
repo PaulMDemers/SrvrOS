@@ -640,6 +640,11 @@ static bool wake_fw_quiet(const struct intel_fw_result *r) {
     return true;
 }
 #endif
+#ifdef SRVROS_INTEL_GT_PRESENT
+#define SKIP_IDLE_TRIAL 1
+#else
+#define SKIP_IDLE_TRIAL WAKE_CENSUS_ONLY
+#endif
 #ifdef SRVROS_INTEL_GT_WAKE_ONLY
 /* Use the scanout admission and audio lease through the first census.
  * All stored fields are values. No live hardware is read during replay. */
@@ -885,7 +890,9 @@ bool intel_gt_wake_probe_report(enum intel_gt_park_mode park_mode) {
 #endif
 #ifdef SRVROS_INTEL_GT_FLUSH
     console_write("intel-power: pre-reset software render-idle request before blitter stop. Checking GAM, five engines, WiDi and L3 under forcewake. Original panel active.\n");
+#ifndef SRVROS_INTEL_GT_PRESENT
     console_write("intel-power: saving all five post-reset MAX_IDLE values, setting each to 10 and checking readback. No input.\nintel-power: measuring RC6 for 100ms on the active panel, then restoring each engine and sampling again.\n");
+#endif
     console_write("intel-wake: pre-reset RC1e software target, 10ms deadline. Forcewake held, original panel active. No input.\n");
     console_write("intel-slot: holding five submission pages read-only across PCI reopening. Original panel active, volume 1%, no input.\n");
     console_write("intel-flush: holding WiDi programming pages through GT reset and PCI reopening. Checking the blitter register mapping, original display and slot 12291. No input needed.\n");
@@ -994,6 +1001,10 @@ bool intel_gt_wake_probe_report(enum intel_gt_park_mode park_mode) {
                 if(checked && completion.complete && grants==GT_ACCESS_REQUIRED && f.recipe)
                     entry_check_run(&a,&owner,&completion);
 #endif
+#ifdef SRVROS_INTEL_GT_PRESENT
+                if(checked && completion.complete && grants==GT_ACCESS_REQUIRED && f.recipe)
+                    entry_check.stage=1;
+#endif
                 if(!WAKE_CENSUS_ONLY && completion.complete)(void)ring_run(&a,&owner,&completion,grants==7 && f.recipe);
 #ifdef SRVROS_INTEL_GT_BOOTSTRAP_NATIVE
                 if(!WAKE_CENSUS_ONLY && ring_native.result.complete && !a.uncertain)bootstrap_run(&a,&owner);
@@ -1063,7 +1074,7 @@ bool intel_gt_wake_probe_report(enum intel_gt_park_mode park_mode) {
 #endif
 #ifdef SRVROS_INTEL_GT_FLUSH
                 if (checked && !a.uncertain)
-                    closed = WAKE_CENSUS_ONLY ? intel_gt_access_close(&owner) : air_idle_trial(&a,&owner,grants);
+                    closed = SKIP_IDLE_TRIAL ? intel_gt_access_close(&owner) : air_idle_trial(&a,&owner,grants);
 #else
                 if(checked && !a.uncertain)closed=intel_gt_access_close(&owner);
 #endif
@@ -1089,7 +1100,7 @@ bool intel_gt_wake_probe_report(enum intel_gt_park_mode park_mode) {
 #endif
 #ifdef SRVROS_INTEL_GT_FLUSH
         /* The GT and HDA closing clocks above precede this independent read-only interval. */
-        if (!WAKE_CENSUS_ONLY && clean && closed && after && air_rc6_count == 6 && air_idle.restore_end && joint.scope.state == IHG_CLOSED &&
+        if (!SKIP_IDLE_TRIAL && clean && closed && after && air_rc6_count == 6 && air_idle.restore_end && joint.scope.state == IHG_CLOSED &&
             !joint.scope.reason && joint.scope.hda.complete) {
             air_rc6_after_audio(&a, flags);
             clean = clean && !a.uncertain;
@@ -1145,9 +1156,15 @@ bool intel_gt_wake_probe_report(enum intel_gt_park_mode park_mode) {
     complete=complete && gt_bootstrap_native.complete && !gt_bootstrap_native.failed && !gt_bootstrap_native.borrow.active;
 #endif
 #ifdef SRVROS_INTEL_GT_FLUSH
+#ifdef SRVROS_INTEL_GT_PRESENT
+    complete = complete && air_rc6_count==2 && !air_idle.attempted && owner.writes==3 &&
+        owner.write_attempts==3 && air_park.sampled && air_park.returned &&
+        air_park.at_return[0]==PARK_RC6 && air_park.at_return[1]==park_target();
+#else
     complete = complete && air_rc6_count == 9 && air_idle.verified == 31 &&
         air_idle.persisted == 31 && air_idle.returned == 31 && air_idle.restore_end && air_park.sampled &&
         air_park.returned && air_park.at_return[0] == PARK_RC6 && air_park.at_return[1] == park_target();
+#endif
 #endif
     unsigned engine_reads=0;
 #ifdef SRVROS_INTEL_ENGINE_TRIAL

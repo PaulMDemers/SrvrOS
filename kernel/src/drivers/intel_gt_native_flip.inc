@@ -25,7 +25,7 @@ static struct {
     unsigned tap;
     uint64_t serial,physical,epoch,begin;
     unsigned maps,stage,stores,invalidations,leg;
-    bool published,restored;
+    bool published,restored,measured;
 } native;
 static uint32_t native_linear[BDW_PRIVATE_PIXELS];
 static const struct scanout_space_range native_pages={NATIVE_FIRST,BDW_PRIVATE_PAGES};
@@ -327,10 +327,14 @@ static bool native_present(void)
         &native,native_owner) || native.after.digest!=native.image.digest || !native_held()) return false;
     native_frames=native_load(0x70040)-start;
     native_duration=gt_bootstrap_native.last-native.begin;
+    if (!native.crc[1].restored || !native.crc[2].restored) return false;
     native.restored=true;
     native.stage=8;
-    return sampled && returned && native.crc[0].crc[3]!=native.crc[1].crc[3] &&
+    /* A bad image comparison is a failed presentation. Finish returning
+     * the verified original mappings, DMA root and device leases first. */
+    native.measured=sampled && returned && native.crc[0].crc[3]!=native.crc[1].crc[3] &&
         native.crc[0].crc[3]==native.crc[2].crc[3];
+    return true;
 }
 
 static bool native_release(void)

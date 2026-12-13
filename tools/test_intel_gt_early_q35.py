@@ -29,9 +29,10 @@ RECIPE = ("srvros.storage=ram srvros.workspace-volume=37d8c5d0 "
 KERNEL = "intel-gt-early"
 if sys.argv[1:] == ["--scanout"]:
     KERNEL = "intel-gt-scanout"
-    RECIPE = RECIPE.replace("gt-bootstrap-early-v1", "gt-bootstrap-scanout-v1")
+    RECIPE = RECIPE.replace("gt-bootstrap-early-v1", "gt-bootstrap-scanout-v2")
 
 
+PRESENT = "intel-present: stop=efi-seed"
 OBSERVER = "intel-handoff-check: stop=efi-seed"
 HALT = "intel-early: halted before console or device drivers"
 if sys.argv[1:] == ["--handoff"] or sys.argv[1:2] == ["--host-handoff"]:
@@ -74,7 +75,7 @@ def workspace(root, recipe):
         stream.write(fixture.data)
 
 
-def verify_saved(root):
+def verify_saved(root, expected):
     volume = root / "volume.exfat"
     with (root / "stick.img").open("rb") as stream:
         stream.seek(2048*512)
@@ -85,11 +86,13 @@ def verify_saved(root):
     sessions = [n for n, _ in fixture.entries(fixture.read(base)) if n.startswith("session-")]
     assert len(sessions) == 1, sessions
     saved = fixture.read(f"{base}/{sessions[0]}/boot.log")
-    assert OBSERVER.encode() in saved and b"wake=0 reset=0 flip=0" in saved and RELEASE.encode() in saved
+    assert expected.encode() in saved and RELEASE.encode() in saved
+    assert (b"reset=0 flip=0 measured=0" if expected == PRESENT else b"wake=0 reset=0 flip=0") in saved
 
 
 def run(root, recipe, expected, helper=True, stage=None):
-    observe = expected == OBSERVER
+    present = expected == PRESENT
+    observe = present or expected == OBSERVER
     progress = trace.seed(RELEASE) if observe else {}
     extra = []
     if observe:
@@ -98,10 +101,13 @@ def run(root, recipe, expected, helper=True, stage=None):
         ring = "gt-bootstrap-ring-check-v1" in recipe
         entry = ring or "gt-bootstrap-entry-check-v1" in recipe
         wake = entry or "gt-bootstrap-wake-check-v1" in recipe
-        assert ("intel_ring_entry_run" in symbols) == entry
-        assert ("intel_gt_wake_probe_report" in symbols) == wake
-        assert not any(name in symbols for name in ("intel_native_scanout",
-            "intel_ring_transition_run", "intel_bdw_gt_bootstrap_run", "intel_bdw_primary_flip"))
+        assert ("intel_ring_entry_run" in symbols) == (present or entry)
+        assert ("intel_gt_wake_probe_report" in symbols) == (present or wake)
+        assert "intel_ring_transition_run" not in symbols
+        for name in ("intel_bdw_gt_bootstrap_run", "intel_bdw_primary_flip_begin"):
+            assert (name in symbols) == present
+        if not present:
+            assert "intel_native_scanout" not in symbols
         if helper:
             workspace(root, recipe)
             extra = ["-device", "qemu-xhci,id=xhci", "-drive",
@@ -152,7 +158,8 @@ def run(root, recipe, expected, helper=True, stage=None):
             log = serial.read_text(errors="replace")
             assert expected in log and terminal in log and "intel-bootstrap-reset:" not in log, log[-1500:]
             if observe:
-                assert log.count(OBSERVER) == 2 and "wake=0 reset=0 flip=0" in log
+                assert log.count(expected) == 2
+                assert ("reset=0 flip=0 measured=0" if present else "wake=0 reset=0 flip=0") in log
                 assert "intel-native-return:" not in log
                 assert log.count("intel-entry-check: stage=0") == (2 if entry else 0)
                 assert log.count("intel-ring-check: attempts=0 writes=0") == (2 if ring else 0)
@@ -185,7 +192,7 @@ def run(root, recipe, expected, helper=True, stage=None):
         if helper:
             assert result["grub"] == "loaded" and result["probe"] == dict(
                 entered=10, locate=0, allocate=0, capture=0, install=0), result
-            verify_saved(root)
+            verify_saved(root, expected)
         else:
             assert result["grub"] == "load-failed" and not result["probe"], result
         if stage:
@@ -201,13 +208,14 @@ if __name__ == "__main__":
             raise ValueError("Invalid release")
         stage = boot.STAGE / RELEASE
         manifest = boot.verify(stage, RELEASE)
-        if not manifest["config_version"].startswith((boot.AIR_SCANOUT, boot.AIR_OBSERVER, boot.AIR_RING_CHECK, boot.AIR_ENTRY_CHECK, boot.AIR_WAKE_CHECK)):
+        if not manifest["config_version"].startswith((boot.AIR_SCANOUT, boot.AIR_PRESENT, boot.AIR_OBSERVER, boot.AIR_RING_CHECK, boot.AIR_ENTRY_CHECK, boot.AIR_WAKE_CHECK)):
             raise ValueError("Expected a scanout or handoff observation release")
         RECIPE = (stage / "limine.conf").read_text().split("cmdline: ", 1)[1].splitlines()[0]
+        present = manifest["config_version"].startswith(boot.AIR_PRESENT)
         observer = manifest["config_version"].startswith((boot.AIR_OBSERVER, boot.AIR_RING_CHECK, boot.AIR_ENTRY_CHECK, boot.AIR_WAKE_CHECK))
         for handoff in (True, False):
             with tempfile.TemporaryDirectory(prefix="scanout-stage-") as tmp:
-                run(Path(tmp), RECIPE, OBSERVER if observer else HALT,
+                run(Path(tmp), RECIPE, PRESENT if present else OBSERVER if observer else HALT,
                     helper=handoff, stage=stage)
         assert boot.verify(stage, RELEASE) == manifest
         (BUILD / "review" / RELEASE / ("observer.json" if observer else "scanout.json")).write_text(json.dumps(dict(
@@ -226,6 +234,11 @@ if __name__ == "__main__":
         print("PASS early boot sequence and 16 refusals")
         sys.exit(0)
     verdict = OBSERVER if KERNEL in ("intel-gt-handoff", "intel-gt-wake-check", "intel-gt-entry-check", "intel-gt-ring-check") else HALT
+    if KERNEL == "intel-gt-scanout":
+        verdict = PRESENT
+        for stale in ("scanout-v1", "ring-check-v1"):
+            with tempfile.TemporaryDirectory(prefix="early-air-") as tmp:
+                run(Path(tmp), RECIPE.replace("scanout-v2", stale), "intel-early: refused boot profile")
     if KERNEL in ("intel-gt-wake-check", "intel-gt-entry-check", "intel-gt-ring-check"):
         with tempfile.TemporaryDirectory(prefix="early-air-") as tmp:
             run(Path(tmp), RECIPE.replace(KERNEL.removeprefix("intel-gt-") + "-v1", "scanout-v1"), "intel-early: refused boot profile")

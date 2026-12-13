@@ -34,7 +34,7 @@ static bool early_select(const char *cmdline)
     return true;
 }
 
-#ifdef SRVROS_INTEL_GT_HANDOFF_ONLY
+#if defined(SRVROS_INTEL_GT_HANDOFF_ONLY) || defined(SRVROS_INTEL_GT_PRESENT)
 extern const char *intel_observation_finish(void);
 extern bool intel_observation_clean(void);
 extern void intel_observation_report(const char *);
@@ -62,9 +62,9 @@ static bool early_takeover(void)
     struct limine_framebuffer *fb=framebuffer_request.response->framebuffers[0];
     pci_init();
     intel_display_probe_boot(fb);
-#ifdef SRVROS_INTEL_GT_HANDOFF_ONLY
-    /* These observation images stop before ring control. A refusal may be logged
-     * only after all transient mappings and display tokens are gone. */
+#if defined(SRVROS_INTEL_GT_HANDOFF_ONLY) || defined(SRVROS_INTEL_GT_PRESENT)
+    /* Save a refusal only after all transient mappings and display tokens
+     * are gone. The presentation profile additionally verifies handback. */
     early_stop=early_observe(fb);
     if (!early_serial() || !intel_observation_clean() ||
         !display_access_release(&early_cpu,true)) return false;
@@ -77,6 +77,7 @@ static bool early_takeover(void)
             if (!early_serial() || !intel_observation_clean() || !display_access_allowed() ||
                 !display_present_handoff_idle()) return false;
             early_stop=intel_observation_finish();
+            if (!early_stop) return false;
         }
     }
     if (!early_serial() || !intel_observation_clean() || !display_access_allowed() ||

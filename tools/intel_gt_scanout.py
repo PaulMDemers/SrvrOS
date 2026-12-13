@@ -4,28 +4,41 @@ from pathlib import Path
 import re
 
 
-def receipt(log, release, volume):
-    def fields(tag):
+def receipt(log, release, volume, version=1):
+    def fields(tag, strings=()):
         rows = [line for line in log.splitlines() if line.startswith(tag + ": ")]
         if not rows or len(set(rows)) != 1:
             raise ValueError("Missing or conflicting " + tag)
         pairs = [part.split("=", 1) for part in rows[-1].split()[1:]]
-        values = {k: int(v, 0) for k, v in pairs}
+        values = {k: v if k in strings else int(v, 0) for k, v in pairs}
         if len(values) != len(pairs):
             raise ValueError("Duplicate field in " + tag)
         return values
 
     options = [line.split("=", 1)[1].split() for line in log.splitlines()
                if line.startswith("laptop-capture: boot options=")]
+    def unique_option(key, value):
+        return [part for part in options[0] if part.startswith(key + "=")] == [key + "=" + value]
+
     if (len(options) != 1 or not re.fullmatch("[0-9a-f]{16}", release)
-            or "srvros.desktop-release=" + release not in options[0]
-            or "srvros.workspace-volume=" + volume not in options[0]
-            or "srvros.intel-ring=gt-bootstrap-scanout-v1" not in options[0]
+            or version not in (1, 2) or not unique_option("srvros.desktop-release", release)
+            or not unique_option("srvros.workspace-volume", volume)
+            or not unique_option("srvros.intel-ring", f"gt-bootstrap-scanout-v{version}")
             or log.splitlines().count("laptop-capture: completed=yes") != 1):
         raise ValueError("Wrong or incomplete boot session")
     crc = fields("intel-native-crc")
     scanout = fields("intel-native-scanout")
     result = fields("intel-native-return")
+    if version == 2:
+        state = fields("intel-present", ("stop", "import", "transport"))
+        if not (state["stop"] == "restored" and state["import"] == "ready"
+                and state["transport"] in ("acpi", "uefi") and state["entry"] == 3
+                and (state["ring"], state["disables"]) in ((1, 1), (2, 0))
+                and result["epoch"] == 1 + state["disables"]
+                and state["passes"] == state["reset"] == state["flip"] == 2
+                and state["verified"] == 3312 and state["measured"] == 1
+                and state["slot"] == state["expected"] == state["actual"] == 0):
+            raise ValueError("Incomplete live preflight or presentation")
     if not (0 < crc["original"] < 0xffffffff and 0 < crc["alternate"] < 0xffffffff
             and crc["original"] == crc["return"] != crc["alternate"]
             and scanout["stage"] == 9 and scanout["restored"] == 1
@@ -49,8 +62,8 @@ if __name__ == "__main__":
         parser.error("Invalid release")
     manifest = boot.verify(boot.STAGE / args.release, args.release)
     version = manifest["config_version"]
-    if not version.startswith(boot.AIR_SCANOUT):
+    if not version.startswith((boot.AIR_SCANOUT, boot.AIR_PRESENT)):
         parser.error("Expected a scanout stage")
     volume = boot.LAPTOP_PROBE_RE.fullmatch(version)[1]
     print("Saved scanout receipt matches", args.release,
-          receipt(args.exit_log.read_text(errors="replace"), args.release, volume))
+          receipt(args.exit_log.read_text(errors="replace"), args.release, volume, manifest["native_scanout_version"]))
