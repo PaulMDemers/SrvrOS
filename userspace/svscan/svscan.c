@@ -33,6 +33,7 @@ struct service_state {
     uint64_t start_count;
     int backoff_logged;
     int unhealthy_logged;
+    int dependency_logged;
 };
 
 static struct service_state states[MAX_SERVICES];
@@ -127,22 +128,6 @@ static char *trim(char *text) {
     return text;
 }
 
-static int immediate_child(const char *path, const char *directory, const char **name_out) {
-    size_t dir_length = cli_strlen(directory);
-    const char *name;
-    if (!cli_starts_with(path, directory) || path[dir_length] != '/' || path[dir_length + 1] == '\0') {
-        return 0;
-    }
-    name = path + dir_length + 1;
-    for (const char *cursor = name; *cursor != '\0'; cursor++) {
-        if (*cursor == '/') {
-            return 0;
-        }
-    }
-    *name_out = name;
-    return 1;
-}
-
 static uint64_t parse_u64(const char *text) {
     uint64_t value = 0;
     while (*text == ' ' || *text == '\t') {
@@ -157,13 +142,8 @@ static uint64_t parse_u64(const char *text) {
     return value;
 }
 
-static int service_name_from_path(char *out, size_t capacity, const char *path) {
-    const char *name;
-    size_t length;
-    if (!immediate_child(path, SERVICE_DIR, &name)) {
-        return 0;
-    }
-    length = cli_strlen(name);
+static int service_name(char *out, size_t capacity, const char *name) {
+    size_t length = cli_strlen(name);
     if (length <= 4 ||
         name[length - 4] != '.' ||
         name[length - 3] != 's' ||
@@ -531,74 +511,89 @@ static void start_service(const struct service_config *config, struct service_st
         state != 0 ? state->start_count : 1);
 }
 
-static void scan_once(void) {
-    uint64_t size = 0;
-    char path[MAX_PATH];
+static void supervise(const char *file) {
     char name[MAX_NAME];
     struct service_config config;
     struct srv_process_info info;
 
-    for (uint64_t index = 0;; index++) {
-        long next = srv_list(index, path, sizeof(path), &size);
-        if (next <= 0) {
-            break;
-        }
-        if (!service_name_from_path(name, sizeof(name), path) || !load_config(&config, name)) {
-            continue;
-        }
-        struct service_state *state = state_for(config.name);
-        int reaped = reap_exited(config.process_name);
-        rotate_log_if_needed(&config);
-        if (!config.enabled) {
-            stop_running_service(&config, "disabled stop");
-            continue;
-        }
-        if (find_process(config.process_name, &info, 0)) {
-            uint64_t now = (uint64_t)srv_ticks();
-            if (state != 0 &&
-                now - state->last_start_tick >= SCAN_INTERVAL_TICKS &&
-                !service_health_ok(&config, &info)) {
-                if (!state->unhealthy_logged) {
-                    log_service_line(config.name, "health failed");
-                    state->unhealthy_logged = 1;
-                }
-                stop_running_service(&config, "health stop");
-            } else if (state != 0) {
-                state->unhealthy_logged = 0;
-            }
-            continue;
-        }
-        int first_start = state == 0 || !state->started_once;
-        int restart_always = cli_streq(config.restart, "always");
-        if (!first_start && !restart_always) {
-            continue;
-        }
-        if (!service_dependency_ready(&config)) {
-            log_service_line(config.name, "waiting dependency");
-            continue;
-        }
-        uint64_t now = (uint64_t)srv_ticks();
-        if (!first_start && state != 0 && now - state->last_start_tick < RESTART_BACKOFF_TICKS) {
-            state->backoff_until_tick = state->last_start_tick + RESTART_BACKOFF_TICKS;
-            if (!state->backoff_logged) {
-                log_service_line(config.name, "backoff");
-                state->backoff_logged = 1;
-            }
-            continue;
-        }
-        if (state != 0 && state->backoff_until_tick != 0 && now >= state->backoff_until_tick) {
-            state->backoff_until_tick = 0;
-            state->backoff_logged = 0;
-        }
-        if (first_start) {
-            log_service_line(config.name, "startup");
-        } else if (reaped > 0) {
-            log_service_line(config.name, "restarting exited");
-        } else {
-            log_service_line(config.name, "restarting missing");
-        }
-        start_service(&config, state);
+    if (!service_name(name, sizeof(name), file) || !load_config(&config, name)) {
+        return;
     }
+    struct service_state *state = state_for(config.name);
+    int reaped = reap_exited(config.process_name);
+    rotate_log_if_needed(&config);
+    if (!config.enabled) {
+        if (state) state->dependency_logged = 0;
+        stop_running_service(&config, "disabled stop");
+        return;
+    }
+    if (find_process(config.process_name, &info, 0)) {
+        if (state) state->dependency_logged = 0;
+        uint64_t now = (uint64_t)srv_ticks();
+        if (state != 0 &&
+            now - state->last_start_tick >= SCAN_INTERVAL_TICKS &&
+            !service_health_ok(&config, &info)) {
+            if (!state->unhealthy_logged) {
+                log_service_line(config.name, "health failed");
+                state->unhealthy_logged = 1;
+            }
+            stop_running_service(&config, "health stop");
+        } else if (state != 0) {
+            state->unhealthy_logged = 0;
+        }
+        return;
+    }
+    int first_start = state == 0 || !state->started_once;
+    int restart_always = cli_streq(config.restart, "always");
+    if (!first_start && !restart_always) {
+        return;
+    }
+    if (!service_dependency_ready(&config)) {
+        if (!state || !state->dependency_logged) log_service_line(config.name, "waiting dependency");
+        if (state) state->dependency_logged = 1;
+        return;
+    }
+    if (state) state->dependency_logged = 0;
+    uint64_t now = (uint64_t)srv_ticks();
+    if (!first_start && state != 0 && now - state->last_start_tick < RESTART_BACKOFF_TICKS) {
+        state->backoff_until_tick = state->last_start_tick + RESTART_BACKOFF_TICKS;
+        if (!state->backoff_logged) {
+            log_service_line(config.name, "backoff");
+            state->backoff_logged = 1;
+        }
+        return;
+    }
+    if (state != 0 && state->backoff_until_tick != 0 && now >= state->backoff_until_tick) {
+        state->backoff_until_tick = 0;
+        state->backoff_logged = 0;
+    }
+    if (first_start) {
+        log_service_line(config.name, "startup");
+    } else if (reaped > 0) {
+        log_service_line(config.name, "restarting exited");
+    } else {
+        log_service_line(config.name, "restarting missing");
+    }
+    start_service(&config, state);
+}
+
+/* A scan runs twice a second. Walk only /fat/etc/services, so its cost
+ * does not grow with installed apps, workspace files or log history.
+ * Reopen each turn to observe additions, removals and reloads. */
+static void scan_once(void) {
+    int fd = (int)srv_open_mode(SERVICE_DIR, SRV_OPEN_READ | SRV_OPEN_DIRECTORY | SRV_OPEN_CLOEXEC);
+    if (fd < 0) return;
+    struct srv_dirent_info batch[SRV_DIRECTORY_BATCH_MAX];
+    for (;;) {
+        long count = srv_directory(SRV_DIRECTORY_READ_INFO, fd, batch, sizeof(batch));
+        if (count <= 0 || count > SRV_DIRECTORY_BATCH_MAX) break;
+        for (long i = 0; i < count; ++i) {
+            const struct srv_dirent *entry = &batch[i].entry;
+            if (entry->type == 0) supervise(entry->name);
+        }
+        if (count < SRV_DIRECTORY_BATCH_MAX) break;
+    }
+    srv_close(fd);
 }
 
 static void check_reload_request(void) {
