@@ -5,18 +5,27 @@ description: Collect or replay evidence from a recorded SrvrOS native laptop tri
 
 Recover the exact run directory from the unit's pre-boot handoff. If two
 runs could be outstanding, reconcile the model, release and workspace UUID
-before choosing one. The directory contains `run.json` and either an inline
-pre-boot session list or `workspace-before.json`.
+before choosing one. Select the collector by the files the launcher wrote.
+An already installed release can mean the user has returned. Check the boot
+ID and receipts before attempting another launch.
 
-From the SrvrOS checkout, run `tools/trial collect RUN --save` for a
-returned desktop or laptop-probe session on a mounted USB workspace.
-Use `tools/trial collect RUN --archive` to replay saved evidence. When
-asked how two returns differ, use `tools/trial compare RUN_A RUN_B` with
-archived runs or saved collection bundles. Follow the per-check evidence
-links for the first difference and the cleanup and recovery results.
-For an unattended filesystem-confidence batch use its own collector in
-`tools/hardware_test.py`. The [device guide](../../../docs/ubuntu-device-agent-setup.md#7-test-return-and-collect)
-describes both routes and the exit codes.
+- **Standard record** with `run.json` and an inline pre-boot session list
+  or `workspace-before.json`. From SrvrOS, run `tools/trial collect RUN --save`
+  on a mounted USB workspace. Replay with `tools/trial collect RUN --archive`.
+  Compare two returns with `tools/trial compare RUN_A RUN_B` and follow
+  the per-check links for the first difference and the recovery results.
+- **Air observer record** with `before.json`, `installed.json` and `observer.json`.
+  Follow the [Air collection steps](../../../docs/ubuntu-device-agent-setup.md#air-observer-returns)
+  when that workspace helper is available. Reuse a verified `after.json` on
+  replay. Check every new session against its own exit snapshot. Distinguish
+  a smooth drag from a successful reopen and a whole-session timing pass.
+  A long gap before a poll can include a pause or a save. Check timestamps
+  and ask about the motion before assigning a cause.
+- **Unattended filesystem-confidence batch**. Use the collector in
+  `tools/hardware_test.py`.
+
+The [device guide](../../../docs/ubuntu-device-agent-setup.md#7-test-return-and-collect)
+describes these routes and the exit codes.
 
 Read each finding against the intended test. A verified exit snapshot shows
 that the final bytes were captured. For Wi-Fi, use the recipe's verifier to

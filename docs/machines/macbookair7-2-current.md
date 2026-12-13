@@ -3,7 +3,13 @@
 Updated 2026-12-13 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
 
-## Ordinary Home display accepted for integration
+## Ordinary Home display merged
+
+[SrvrOS PR 301](https://github.com/PaulMDemers/SrvrOS/pull/301) merged
+as `fe1c77c1d`. The follow-up on `device/macbookair7-2/trial-handoff`
+covers return collection, archive checks and host reporting. Replay the
+accepted and regressed sessions with the [drag report](../intel-tearfree-roadmap.md#checking-an-entire-drag).
+This follow-up leaves the runtime and companion pins unchanged.
 
 [Release `c65af6c0cdd94a8a`](macbookair7-2.md#home-drag-after-the-service-and-preview-fixes)
 ran at 59.995 Hz for 929 consecutive refresh intervals on the internal

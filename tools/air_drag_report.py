@@ -5,6 +5,26 @@ from pathlib import Path
 import re
 
 
+def longest_drag_run(ranges, gaps):
+    """Bound a run by request number, without estimating missing timestamps."""
+    best = None
+    breaks = sorted(g["seq"] for g in gaps if g["delta"] != 1 or not g["latch_us"])
+    unchanged = {g["seq"] for g in gaps if not g["latch_us"]}
+    for r in ranges:
+        first, last = r["first"], r["last"]
+        if r["moves"] != last - first + 1:
+            # There is no per-request map locating the non-motion frames.
+            return None
+        start = first
+        for stop in [seq for seq in breaks if first <= seq <= last] + [last + 1]:
+            intervals = stop - 1 - start
+            if intervals > 0 and (best is None or intervals > best["intervals"]):
+                best = dict(first=start, last=stop - 1, intervals=intervals)
+            # A late latch starts the next run. An unchanged request cannot.
+            start = stop + 1 if stop in unchanged else stop
+    return best
+
+
 def analyze(text):
     # An exit snapshot can contain earlier sessions from the same boot.
     _, start, text = text.rpartition("desktop-home: starting deskd;")
@@ -42,6 +62,9 @@ def analyze(text):
             or result["front"] != 2 or result["retired"] != result["frames"] + result["sessions"]
             or pace["fallback"] or pace["polling"] or pace["acks"] != result["retired"]):
         reasons.append("native handback or completion checks failed")
+    # Trace completeness and handback are prerequisites. A pause can
+    # disqualify a whole drag while leaving a valid shorter hardware run.
+    matched = not reasons
     previous = 0
     for r in ranges:
         if not (previous < r["first"] <= r["last"] <= requests
@@ -65,7 +88,7 @@ def analyze(text):
                 and g["latch_us"] - g["start_us"] <= 25000) for g in entries):
         reasons.append("late or unchanged first drag submission")
     during = [g for g in gaps if any(r["first"] < g["seq"] <= r["last"] for r in ranges)]
-    missed = [g for g in during if g["delta"] != 1]
+    missed = [g for g in during if g["delta"] != 1 or not g["latch_us"]]
     if missed:
         reasons.append("non-unit refresh or unchanged request during drag")
     for s in stalls:
@@ -83,7 +106,9 @@ def analyze(text):
             reasons.append("timestamp regression")
     return dict(session=driver["session"], requests=requests, drag_frames=motion["drag_frames"],
                 drag_ranges=ranges, drag_stalls=stalls, drag_exceptions=missed,
-                first_move_exceptions=entries, single_refresh_delays=[g for g in during if g["delta"] == 1],
+                longest_one_refresh_drag=longest_drag_run(ranges, gaps) if matched else None,
+                first_move_exceptions=entries,
+                single_refresh_delays=[g for g in during if g["delta"] == 1 and g["latch_us"]],
                 outside_drag_exceptions=len(gaps)-len(during)-len(entries), reasons=reasons,
                 drag_lock=not reasons)
 
