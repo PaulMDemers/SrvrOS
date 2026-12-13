@@ -126,6 +126,8 @@ OWNED_PAGE_MODES += tuple(f"boot-drain-relinquished-{mode}" for mode in (
 ))
 OWNED_PAGE_MODES += tuple("private-frame-" + case for case in
                           ("good", "refused", "lost", "flush", "pixel", "padding", "tail", "late"))
+OWNED_PAGE_MODES += tuple("managed-vm-"+mode for mode in (
+    "roundtrip", "directory", "guard", "result", "owner", "loss", "write", "restore", "flush"))
 MODES = list(OWNED_PAGE_MODES) + """normal missing invalid failed-open clock-open stuck-open deadline-open
 post-open-clock source-open changed-first changed-last pool-exhausted poison-open
 input-mutation reentry source-live clock-live poison-live regress-live failed-close

@@ -8,6 +8,26 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
+## December 12 driver-managed graphics memory
+
+Air7,2 PR 301 base `7151c36bf`, main `2ebfba776`. PRs 567 and 590
+remain separate. Scope covers the private render VM, frame allocator,
+peer boot driver and lifetime tests. Keep the inherited fence pinned.
+Use the peer-protected physical allocation after the full GGTT alias
+walk. No global mapping is implied by a private context mapping.
+
+The [private VM](../intel-tearfree-roadmap.md#private-mapping-lifecycle)
+in `peer-rcs` now binds and restores one page and then the whole frame.
+It prepares the display plan from that same pinned run. The isolated
+kernel linked. All 613 host scanout scenarios and 392 Q35 cases passed,
+including nine private VM cases. Peer DMA host regressions passed.
+The integrated render test also passed ASan and UBSan with 115 injected
+interruptions, 4096 batch/scrub and 32 post-draw corruptions.
+
+Software evidence only. No Air boot, live GGTT write, GPU submission
+or flip. The next hardware boundary is publishing the 24 global render
+entries under verified ownership while preserving the active panel.
+
 ## December 12 native page traffic ownership
 
 Air7,2 PR 301 base `9d3588481`, main `2ebfba776`. PRs 567 and 590

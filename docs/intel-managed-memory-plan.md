@@ -2,7 +2,9 @@
 
 This is the implementation boundary after the [accepted bounded reset and
 preservation trial](machines/macbookair7-2.md#accepted-full-census-retry-reset-and-preservation-complete).
-It is a plan, not an authorization receipt or a native mapping implementation.
+The [private mapping lifecycle](intel-tearfree-roadmap.md#private-mapping-lifecycle)
+now covers CPU-managed binds in a never-submitted render context.
+Live global mappings remain pending.
 The current [tear-free roadmap](intel-tearfree-roadmap.md) selects the cooperative
 driver-takeover route and orders the next composition and software work.
 The inherited framebuffer remains the desktop backend. The current native

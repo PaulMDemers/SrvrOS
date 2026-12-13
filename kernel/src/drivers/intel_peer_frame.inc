@@ -1,4 +1,4 @@
-/* CPU-only frame. Never map it through a GPU PTE. Even a successful
+/* CPU-only draw. Only the detached private VM may reference it. A successful
  * test leaves the full allocation reserved until the guest resets. */
 _Static_assert(BDW_PRIVATE_PAGES == BDW_EDP_BACKING_PAGES, "Air scanout extent");
 static uint32_t peer_frame_stage[BDW_PRIVATE_PIXELS];

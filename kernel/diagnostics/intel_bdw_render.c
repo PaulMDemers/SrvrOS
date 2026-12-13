@@ -1,13 +1,13 @@
-#include <srvros/intel_bdw_render.h>
+#include <srvros/intel_bdw_vm.h>
 #include <srvros/intel_bdw_bcs_context.h>
 #include <srvros/intel_bdw_bcs_flush.h>
 
 /* Broadwell, legacy 32-bit PPGTT. Cross-check the register pairs against
  * Linux v6.12 intel_lrc.c gen8_rcs_offsets and intel_lrc_reg.h. Page 0
- * is the ring, 1 the engine HWSP, 2..3 guards, 4..5 indirect batch/save,
+ * is the ring, 1 the engine HWSP, 2..3 private leaves, 4..5 indirect batch/save,
  * 6..25 render context (timeline HWSP then state), 26 leaf, 27..30 PDs,
  * 31 result. Never GGTT-bind the page tables or the result page. */
-enum { PAGE_WORDS = 1024, CTX = 6, PT = 26, PD = 27, RESULT = 31 };
+enum { PAGE_WORDS = 1024, CTX = 6, PT = BDW_VM_LEAF0, PD = BDW_VM_PD0, RESULT = 31 };
 struct render_words {
     struct intel_bdw_rcs_indirect indirect;
     uint32_t ring[BCS_FLUSH_DWORDS], state[69];
@@ -21,7 +21,7 @@ static bool encode(const struct bdw_render_config *c, struct render_words *w)
         c->physical < 0x100000 || (c->physical & 4095) ||
         c->physical > 0x8b800000ull - BDW_RENDER_BYTES ||
         !intel_bdw_rcs_indirect_build(c->first,BDW_RENDER_PAGES,&w->indirect) ||
-        !intel_bdw_ppgtt_barrier(BDW_BARRIER_RCS,0x2000,c->marker,w->ring)) return false;
+        !intel_bdw_ppgtt_barrier(BDW_BARRIER_RCS,BDW_VM_RESULT,c->marker,w->ring)) return false;
     const uint32_t ring = c->first << 12;
     uint32_t *s = w->state;
     static const uint16_t pairs[] = {
@@ -43,7 +43,7 @@ static bool encode(const struct bdw_render_config *c, struct render_words *w)
     s[65] = 0x11000001;
     s[66] = 0x20c8;
     s[68] = 0x05000000;
-    /* Only VA 0x2000 is present. Both levels use private PAT entry 3. */
+    /* Initially only the result page is present. Both levels use private PAT entry 3. */
     w->leaf = (c->physical + RESULT*4096) | 0x1b;
     w->directory = (c->physical + PT*4096) | 0x1b;
     /* Valid, force restore, legacy32, Gen8 L3/LLC coherent, privileged. */
@@ -58,7 +58,11 @@ static uint32_t word(const struct render_words *w, unsigned i)
     if (page == 4 && offset < 32) return w->indirect.words[offset];
     if (page == CTX+1 && offset < 69) return w->state[offset];
     if (page == PT && offset == 4) return w->leaf;
-    if (page == PD && !offset) return w->directory;
+    if (page == PD && offset == 2*(BDW_VM_BASE>>21)) return w->directory;
+    if (page == PD && offset == 2*((BDW_VM_BASE>>21)+1))
+        return w->directory-(PT-BDW_VM_LEAF1)*4096;
+    if (page == PD && offset == 2*((BDW_VM_BASE>>21)+2))
+        return w->directory-(PT-BDW_VM_LEAF2)*4096;
     return 0;
 }
 

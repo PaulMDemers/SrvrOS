@@ -2055,8 +2055,10 @@ static int private_test(const char *mode)
     return 0;
 }
 
+int test_bdw_managed_vm(const char *mode);
 int main(int argc,char **argv) {
     assert(argc==2);const char *mode=argv[1];
+    if (!strncmp(mode,"managed-vm-",11)) return test_bdw_managed_vm(mode);
     if (!strncmp(mode,"private-frame-",14)) return private_test(mode);
     if(!strncmp(mode,"boot-page-",10))return test_bdw_boot_page(mode);
     if(!strncmp(mode,"boot-range-",11))return test_bdw_boot_range(mode);

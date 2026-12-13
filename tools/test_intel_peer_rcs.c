@@ -6,6 +6,8 @@
 enum { WORDS=BDW_RENDER_BYTES/4, DMA=0x9dd000 };
 static _Alignas(4096) uint32_t ram[WORDS+1024];
 static unsigned calls, fail, flushes, damage, phase;
+static struct scanout_interval upper;
+static uint64_t inherited[BDW_PRIVATE_PAGES];
 
 static bool held(void *ctx)
 {
@@ -15,6 +17,11 @@ static bool held(void *ctx)
 
 static bool flush(void *base, uint32_t size)
 {
+    if (size==4096) {
+        assert(peer_rcs.vm_started && peer_rcs.vm.state==BDW_VM_BUSY);
+        assert(base==ram+26*1024 || base==ram+2*1024 || base==ram+3*1024);
+        return ++calls!=fail;
+    }
     assert(base == ram && size == BDW_RENDER_BYTES && flushes < 3);
     if (!flushes) {
         const uint32_t *batch=ram+4096, *state=ram+7*1024;
@@ -29,10 +36,11 @@ static bool flush(void *base, uint32_t size)
             state[65]==0x11000001 && state[66]==0x20c8 && state[68]==0x05000000);
         for (unsigned i=0; i<4; ++i)
             assert(!state[37+4*i] && state[39+4*i]==DMA+(30-i)*4096);
-        assert(ram[0]==0x7a000004 && ram[1]==0x1050a1 && ram[2]==0x2000 && !ram[3]);
+        assert(ram[0]==0x7a000004 && ram[1]==0x1050a1 && ram[2]==0x20002000 && !ram[3]);
         assert(((uint64_t)ram[5]<<32 | ram[4])==peer_rcs.serial);
         for (unsigned i=26*1024; i<WORDS; ++i)
-            assert(ram[i]==(i==26*1024+4 ? DMA+31*4096+27 : i==27*1024 ? DMA+26*4096+27 : 0));
+            assert(ram[i]==(i==26*1024+4 ? DMA+31*4096+27 : i==27*1024+512 ? DMA+26*4096+27 :
+                i==27*1024+514 ? DMA+2*4096+27 : i==27*1024+516 ? DMA+3*4096+27 : 0));
     }
     if (phase==flushes) ram[damage]^=1;
     ++flushes;
@@ -41,13 +49,19 @@ static bool flush(void *base, uint32_t size)
 
 static void reset(void)
 {
-    if (peer_rcs.serial) assert(peer_rcs_release());
+    if (peer_rcs.serial) {
+        if (peer_rcs.vm_started && !peer_rcs.scrubbed) {
+            /* Only a fixture reset may discard an interrupted lease. */
+            assert(!peer_rcs_release());
+            scanout_interval_release(&peer_rcs.range);
+        } else assert(peer_rcs_release());
+    }
     memset(ram,0xa5,sizeof ram);
     memset(&peer_rcs,0,sizeof peer_rcs);
     peer_rcs.selected = peer_rcs.drained = true;
     calls = fail = flushes = damage = 0;
     phase = 3;
-    assert(peer_rcs_claim() && !peer_rcs_claim());
+    assert(peer_rcs_claim(&upper,inherited) && !peer_rcs_claim(&upper,inherited));
     assert(!peer_rcs_capture(BDW_RENDER_FIRST,0));
     for (unsigned i=0; i<32; ++i)
         assert(peer_rcs_capture(BDW_RENDER_FIRST+i,0x8c001001ull));
@@ -63,6 +77,9 @@ static bool run(void)
 int main(void)
 {
     assert(scanout_interval_protect_boot_framebuffer(0xc0000000,0xb0000000,0x10000000,0x2200000));
+    assert(scanout_interval_claim_gpu_only(&upper,0xc0000000,0xb0000000,0x10000000,
+        0x2200000,0x800000,(struct scanout_space_range){1047040,1484}));
+    for (unsigned i=0;i<1484;++i) inherited[i]=0x8c001001;
     reset();
     struct scanout_interval other={0};
     assert(!scanout_interval_claim_gpu_only(&other,0xc0000000,0xb0000000,0x10000000,
@@ -73,7 +90,12 @@ int main(void)
     assert(!peer_rcs_stage(ram,ram+1,DMA,held,flush) && !flushes);
     reset();
     assert(run() && flushes==3 && peer_rcs.verified && peer_rcs.scrubbed);
+    assert(peer_rcs.vm.state==BDW_VM_CLOSED && peer_rcs.vm.stores==2970 &&
+        peer_rcs.vm.returns==2 && peer_rcs.page_serial==1 && peer_rcs.frame_serial==2);
     assert(!run());
+    assert(peer_rcs.display_pages==1484);
+    for (unsigned i=0;i<1484;++i)
+        assert(peer_rcs.display_ptes[i]==DMA-1484*4096+i*4096+1 && inherited[i]==0x8c001001);
     assert(peer_rcs.planned==24);
     for (unsigned i=0; i<24; ++i) {
         unsigned slot=i<2 ? i : i+2;
@@ -86,6 +108,17 @@ int main(void)
     }
     for (unsigned i=0; i<WORDS+1024; ++i) assert(ram[i]==(i<WORDS ? 0 : 0xa5a5a5a5u));
     unsigned count=calls;
+    reset();
+    assert(peer_rcs_stage(ram,ram,DMA,held,flush));
+    ++upper.serial;
+    assert(!peer_rcs_finish(ram,ram,DMA,held,flush) && !peer_rcs.vm_started &&
+           !peer_rcs_release() && !peer_rcs.display_pages);
+    --upper.serial;
+    reset();
+    inherited[1483]^=4096;
+    assert(!run() && !peer_rcs.display_pages && peer_rcs.vm.state==BDW_VM_BOUND &&
+           peer_rcs.pin.vm==&peer_rcs.vm && !peer_rcs_release());
+    inherited[1483]^=4096;
     for (unsigned i=1; i<=count; ++i) {
         reset();
         fail=i;

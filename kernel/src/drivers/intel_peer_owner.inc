@@ -102,17 +102,19 @@ static bool peer_owner_draw(struct bdw_frame_owner *o)
 
 static bool peer_owner_planning(void *ctx)
 {
-    return ctx == &peer_owner && bdw_frame_held(ctx,BDW_FRAME_PLAN);
+    return ctx == &peer_owner && (!peer_rcs.selected || (peer_rcs_held() &&
+        peer_rcs.config.physical==peer_owner.binding.image+BDW_PRIVATE_PAGES*4096ull &&
+        peer_rcs.base==pmm_phys_to_virt(peer_rcs.config.physical))) && bdw_frame_held(ctx,BDW_FRAME_PLAN);
 }
 
 static bool peer_owner_plan(struct bdw_frame_owner *o)
 {
     const uint64_t dma = o->binding.image + BDW_PRIVATE_PAGES*4096ull;
-    return peer_trial.frame_verified && peer_owner_planning(o) &&
-        (!peer_rcs.selected || peer_rcs_finish(o,pmm_phys_to_virt(dma),dma,
-            peer_owner_planning,peer_flush_lines)) &&
-        peer_plan_sample(4) &&
-        peer_plan_run(o,o->binding.image,peer_owner_planning);
+    if (!peer_trial.frame_verified || !peer_owner_planning(o) || !peer_plan_sample(4)) return false;
+    if (peer_rcs.selected)
+        return peer_rcs_finish(o,pmm_phys_to_virt(dma),dma,peer_owner_planning,peer_flush_lines) &&
+            peer_rcs.display_pages==BDW_PRIVATE_PAGES && peer_owner_planning(o);
+    return peer_plan_run(o,o->binding.image,peer_owner_planning);
 }
 
 static uint64_t peer_owner_now(void *ctx)
@@ -130,6 +132,10 @@ static void peer_owner_report(void)
 {
     const struct bdw_frame_owner *o = &peer_owner;
     const struct bdw_frame_binding *b = &o->binding;
+    if (peer_rcs.selected)
+        console_printf("intel-private-vm: v=1 state=%u va=%x physical=%x page=%u frame=%u binds=%u returns=%u pte_stores=%u display_pages=%u submitted=0 ggtt_stores=0\n",
+            (uint64_t)peer_rcs.vm.state,(uint64_t)BDW_VM_FRAME,peer_rcs.vm.frame,peer_rcs.page_serial,
+            peer_rcs.frame_serial,(uint64_t)peer_rcs.vm.binds,(uint64_t)peer_rcs.vm.returns,(uint64_t)peer_rcs.vm.stores,(uint64_t)peer_rcs.display_pages);
     if (peer_rcs.selected)
         console_printf("intel-peer-rcs: v=2 ring=%x serial=%u dma=%x descriptor=%x mapped=0 planned=%u begin=%u end=%u checks=%u drained=%u verified=%u scrubbed=%u submitted=0 l3=0 destination=0 authority=none\n",
             (uint64_t)BDW_RENDER_FIRST*4096,peer_rcs.serial,peer_rcs.config.physical,peer_rcs.descriptor,(uint64_t)peer_rcs.planned,

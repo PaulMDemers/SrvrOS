@@ -34,11 +34,11 @@ reject each other's layouts.
 | Render pages | CPU-prepared contents | Proposed GGTT use |
 | --- | --- | --- |
 | 0–1 | Ring with post-sync marker and separate engine status page | Global |
-| 2–3 | Zero padding | Leave unchanged |
+| 2–3 | Two additional private leaf tables | Leave unchanged |
 | 4–5 | Indirect flush batch and register save area | Global |
 | 6–25 | Broadwell render context including timeline status and register state | Global |
 | 26–30 | One leaf table and four legacy 32-bit directories | Leave unchanged |
-| 31 | Zero completion page at private GPU address `0x2000` | Leave unchanged |
+| 31 | Zero completion page at private GPU address `0x20002000` | Leave unchanged |
 
 The driver captures the inherited PTEs in the full census and prepares
 24 replacements in RAM. It verifies the render image before CPU drawing
@@ -48,8 +48,27 @@ The ring marker carries the current software reservation serial. See
 [Gen8 render register layout](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/gt/intel_lrc.c#L291-L326)
 and [the Broadwell indirect workaround](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/gt/intel_lrc.c#L1619-L1702).
 
-The report keeps `mapped=0` and `submitted=0 l3=0 destination=0 authority=none`.
-This recipe has no physical acceptance profile. The next bind requires
+### Private mapping lifecycle
+
+After CPU drawing, the boot owner uses the unpublished legacy 32-bit
+PPGTT. Directory 0 slots 256–258 cover three leaf tables of 512 entries.
+The driver binds one page at `0x20010000`, pins it for a CPU translation
+check, unpins it and restores the original tables. A new serial then
+covers the full 1484-page allocation at the same address. While pinned,
+the verified physical run supplies the proposed display entries at
+`0xffa00000`. Both global reservations stay held. The older simulated
+display transaction remains available in the other planning recipes.
+
+The `intel-private-vm` success record has two binds, two returns, 2970
+private PTE stores, 1484 planned display entries and zero GGTT stores.
+The driver checks every directory and leaf, flushes each changed table
+and verifies the complete initial context before freeing each mapping.
+A fault during mutation blocks reuse. Retirement here depends on keeping
+the descriptor unpublished for its entire lifetime. Once an engine can
+see a root, reuse will require completion and translation invalidation.
+
+The global report keeps `mapped=0` and `submitted=0 l3=0 destination=0 authority=none`.
+This recipe has no physical acceptance profile. Publishing the 24 bootstrap GGTT entries requires
 retirement of the inherited aliases and an independent translation witness.
 Submission additionally needs an owned engine and status registers, a
 unique context ID, verified private PAT and DMA domain, uniform bank policy,

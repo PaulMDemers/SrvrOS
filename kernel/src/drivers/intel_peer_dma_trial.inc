@@ -1103,7 +1103,7 @@ static bool peer_scanout_prepare(struct edp_adapter *a)
              EDP_CENSUS_END * 4096ull, 0x2200000u) &&
          scanout_interval_claim_gpu_only(&peer_trial.fresh_loan, result.mmio_base, 0xb0000000u,
              EDP_CENSUS_END * 4096ull, 0x2200000u, EDP_GPU_GGTT_BYTES, peer_fresh_range) &&
-         (!peer_rcs.selected || peer_rcs_claim())));
+         (!peer_rcs.selected || peer_rcs_claim(&peer_trial.fresh_loan,peer_plan.original))));
 }
 
 static void peer_exercise(void)
