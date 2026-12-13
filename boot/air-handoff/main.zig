@@ -785,7 +785,9 @@ fn markClients(f: *File, c: Eg2Clients, captured: bool) void {
 
 fn survey(bs: *Services, file: ?*File, comptime captureRecord: anytype, r: *Record) void {
     var clients: ?Eg2Clients = null;
-    captureRecord(bs, r, &clients) catch {
+    var refusal: ?anyerror = null;
+    captureRecord(bs, r, &clients) catch |err| {
+        refusal = err;
         r.state = wire.AIR_BOOT_PROBING;
         if (early) {
             r.seed_command = 0;
@@ -804,6 +806,18 @@ fn survey(bs: *Services, file: ?*File, comptime captureRecord: anytype, r: *Reco
     // Ownership of this firmware-described private buffer crosses ExitBootServices.
     // Its pages stay reserved for this boot even if the GPU declines admission.
     mark(file, .capture, (@as(u64, r.state) << 32) | r.step);
+    // The early helper abandons the record on failure. Leave the exact
+    // error in the pre-seeded trace, outside the GPU admission record.
+    if (early) {
+        if (refusal) |err| {
+            const f = file orelse return;
+            var block = [_]u8{0} ** 64;
+            _ = std.fmt.bufPrint(&block, "refused {s}\n", .{@errorName(err)}) catch return;
+            f.setPosition(384) catch return;
+            if ((f.write(&block) catch return) == block.len) f.flush() catch {};
+            return;
+        }
+    }
     if (clients) |c| if (file) |f| markClients(f, c, r.state == wire.AIR_BOOT_CAPTURED);
 }
 
@@ -1111,8 +1125,16 @@ fn childImage(bs: *Services) !Handle {
 
 var exit_owner: ExitOwner = undefined;
 fn launch(bs: *Services) Status {
-    const child = childImage(bs) catch return .load_error;
-    const status = run(capture);
+    // Record entry even if Apple rejects the sibling loader. Revision 10
+    // reserves NVS before the survey. Close the file before arming exit.
+    var child: Handle = undefined;
+    const status = blk: {
+        const trace = openTrace(bs) catch null;
+        defer if (trace) |f| f.close() catch {};
+        mark(trace, .entered, 10);
+        child = childImage(bs) catch return .load_error;
+        break :blk publish(bs, trace, capture);
+    };
     if (status != .success) {
         _ = bs._unloadImage(child);
         return status;

@@ -260,10 +260,21 @@ def _decode_progress(env, probe, release, nonce, *, peer=False):
         block = probe[i*64:(i+1)*64]
         if any(block):
             row = re.fullmatch(stage.encode() + rb' ([0-9a-f]{16})\n\x00*', block)
-            if not row or len(progress) != i-1:
+            if not row:
                 raise ValueError('Invalid EFI progress sequence')
             progress[stage] = int(row[1], 16)
+    early = progress.get('entered') == 10
+    order = ('entered', 'locate', 'allocate', 'capture', 'install') if early else STAGES
+    if set(progress) != set(order[:len(progress)]):
+        raise ValueError('Invalid EFI progress sequence')
     result = dict(release=tag, nonce=token, grub=state, probe=progress)
+    if early and probe[384:448].startswith(b'refused '):
+        error = re.fullmatch(rb'refused ([A-Za-z0-9_]+)\n\x00*', probe[384:448])
+        if (not error or progress.get('capture', 0) >> 32 != 1 or
+                'install' in progress or any(probe[448:])):
+            raise ValueError('Invalid EFI survey refusal')
+        result['refusal'] = error[1].decode('ascii')
+        return result
     if any(probe[384:448]):
         if 'capture' not in progress:
             raise ValueError('Missing EFI capture for EG2 open receipt')

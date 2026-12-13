@@ -228,6 +228,9 @@ static bool air_import_candidate(void)
     const struct air_gpu_boot *r=&air_boot_candidate;
     bool transferred=air_exit_matches(r);
     console_printf("intel-efi-exit: transferred=%u gpu_grant=0\n",(uint64_t)transferred);
+#ifdef SRVROS_INTEL_GT_HANDOFF_ONLY
+    air_import_status=transferred?"record-validation":"exit-transfer";
+#endif
     if (!transferred) return false;
 #endif
     return air_valid_record(&air_boot_candidate);

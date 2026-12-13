@@ -1083,6 +1083,28 @@ bool intel_early_seed_imported(void)
         air_boot_reserved() && air_boot_pristine() && air_boot_display(result.mmio_base,air_boot.aperture);
 }
 
+#ifdef SRVROS_INTEL_GT_HANDOFF_ONLY
+/* Sample once before releasing the boot CPU. Replay only cached metadata
+ * after USB startup, when the console history can already have wrapped. */
+const char *intel_observation_cpu(void)
+{
+    if (!bootstrap_smi_supported()) return "cpu";
+    if (bootstrap_smi_count(BOOT_SMI_START)!=air_boot.seed_smi) return "smi-changed";
+    return "before-wake";
+}
+bool intel_observation_clean(void)
+{
+    return !result.retained && !backing.retained && !window_result.retained &&
+        intel_window_handoff_clean();
+}
+void intel_observation_report(const char *stop)
+{
+    console_printf("intel-handoff-check: stop=%s import=%s transport=%s display=%s backing=%u window=%u wake=0 reset=0 flip=0\n",
+        stop,air_import_status,air_transport,intel_capture_status_name(result.status),
+        (uint64_t)backing.status,(uint64_t)window_result.status);
+}
+#endif
+
 bool intel_early_seed_returned(void)
 {
 #ifdef SRVROS_INTEL_GT_SCANOUT

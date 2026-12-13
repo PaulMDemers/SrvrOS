@@ -34,6 +34,24 @@ static bool early_select(const char *cmdline)
     return true;
 }
 
+#ifdef SRVROS_INTEL_GT_HANDOFF_ONLY
+extern const char *intel_observation_cpu(void);
+extern bool intel_observation_clean(void);
+extern void intel_observation_report(const char *);
+static const char *early_stop;
+
+static const char *early_observe(struct limine_framebuffer *fb)
+{
+    if (!intel_early_seed_imported()) return "efi-seed";
+    if (intel_boot_claimed_client()!=INTEL_BOOT_OBSERVER || !intel_display_probe_report()) return "display";
+    intel_display_backing_probe_boot(fb);
+    if (!intel_display_backing_probe_report()) return "backing";
+    intel_cache_probe_boot();
+    if (!intel_cache_probe_report()) return "cache";
+    return NULL;
+}
+#endif
+
 static bool early_takeover(void)
 {
     if (!early_started || early_attempted) return false;
@@ -44,6 +62,23 @@ static bool early_takeover(void)
     struct limine_framebuffer *fb=framebuffer_request.response->framebuffers[0];
     pci_init();
     intel_display_probe_boot(fb);
+#ifdef SRVROS_INTEL_GT_HANDOFF_ONLY
+    /* This image cannot enter the wake/reset path. A refusal may be logged
+     * only after all transient mappings and display tokens are gone. */
+    early_stop=early_observe(fb);
+    if (!early_serial() || !intel_observation_clean() ||
+        !display_access_release(&early_cpu,true)) return false;
+    if (!early_stop) {
+        if (!intel_ggtt_window_probe_report()) early_stop="window";
+        else if (!intel_handoff_probe_report()) early_stop="handoff";
+        else if (!intel_gt_preflight_probe_report()) early_stop="preflight";
+        else if (!intel_gt_firmware_probe_report()) early_stop="firmware";
+        else early_stop=intel_observation_cpu();
+    }
+    if (!early_serial() || !intel_observation_clean() || !display_access_allowed() ||
+        !display_present_handoff_idle() || intel_gt_wake_retained() ||
+        intel_display_hda_owner_retained()) return false;
+#else
     if (!intel_early_seed_imported() || intel_boot_claimed_client()!=INTEL_BOOT_OBSERVER ||
         !intel_display_probe_report()) return false;
     intel_display_backing_probe_boot(fb);
@@ -59,6 +94,7 @@ static bool early_takeover(void)
         !early_serial() || intel_gt_wake_retained() || intel_display_hda_owner_retained() ||
         !intel_window_handoff_clean() || !display_access_allowed() ||
         !display_present_handoff_idle() || !intel_early_seed_returned()) return false;
+#endif
     early_returned=true;
     return true;
 }

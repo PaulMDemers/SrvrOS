@@ -8,6 +8,18 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
+## December 13 black screen investigation
+
+PR 301 base `f6b8c40b5`, main `a6557c7d3`. PRs 567, 574 and 590
+remain separate. Release `2870b4c83deb878d` produced a black screen and
+no new USB session. The one-time boot was consumed and Ubuntu recovered.
+The cause and last hardware action remain unknown. The separate
+[handoff observer](../intel-tearfree-roadmap.md#diagnosing-a-silent-early-stop-on-air72)
+stops before forcewake and reports clean refusals. Q35 saved the refusal
+to an exFAT fixture and recorded GRUB and EFI progress. The missing-helper
+fallback recorded a load failure and halted on missing USB. Use this
+observer for the next physical trial. Keep the accepted recovery entry.
+
 ## December 13 post-EFI scanout
 
 PR 301 base `433fc7b0a`, main `a6557c7d3`. PRs 567, 574 and 590
@@ -26,8 +38,8 @@ partial restoration, incorrect pixels and latch timeouts. The peer tables
 passed boundary and overlap checks, the guard passed its mutation and
 sanitizer suite, and the early path passed 3,013 injected failures.
 Three Q35 boots refused unsupported hardware or a mismatched recipe.
-The hardware trial is still pending. Neither the release nor the
-desktop has physical flip acceptance. The installed Air trial service
+The first physical attempt ended with a black screen. The release and
+desktop still lack physical flip acceptance. The installed Air trial service
 accepts only the older peer profile. Keep its policy and the existing
 Ubuntu default intact.
 

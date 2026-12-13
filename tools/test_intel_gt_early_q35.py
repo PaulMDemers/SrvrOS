@@ -4,10 +4,13 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import struct
 import sys
 import tempfile
 import time
 
+import air_efi_trace as trace
+from exfat_test_image import ExfatFixture, check_clean_image
 import hardware_boot as boot
 from hardware_boot_smoke import make_disk
 
@@ -29,11 +32,64 @@ if sys.argv[1:] == ["--scanout"]:
     RECIPE = RECIPE.replace("gt-bootstrap-early-v1", "gt-bootstrap-scanout-v1")
 
 
+OBSERVER = "intel-handoff-check: stop=efi-seed"
+HALT = "intel-early: halted before console or device drivers"
+if sys.argv[1:] == ["--handoff"] or sys.argv[1:2] == ["--host-handoff"]:
+    KERNEL = "intel-gt-handoff"
+    RECIPE = RECIPE.replace("gt-bootstrap-early-v1", "gt-bootstrap-handoff-v1").replace(
+        "srvros.intel-wake=trial", "srvros.intel-wake=disabled")
+
+
+def workspace(root, recipe):
+    volume = root / "volume.exfat"
+    uuid = recipe.split("srvros.workspace-volume=")[1].split()[0]
+    with volume.open("wb") as stream:
+        stream.truncate(128*1024*1024)
+    subprocess.run(["/usr/sbin/mkfs.exfat", "-c", "128K", volume], check=True, stdout=subprocess.DEVNULL)
+    subprocess.run(["/usr/sbin/tune.exfat", "-I", "0x"+uuid, volume], check=True, stdout=subprocess.DEVNULL)
+    fixture = ExfatFixture(volume.read_bytes())
+    fixture.add_directory_files("srvros-work", {".workspace": f"SRVROS-WORKSPACE-V1 {uuid}\n".encode()})
+    mbr = bytearray(512)
+    mbr[450] = 7
+    struct.pack_into("<II", mbr, 454, 2048, len(fixture.data)//512)
+    mbr[510:] = b"\x55\xaa"
+    with (root / "stick.img").open("wb") as stream:
+        stream.write(mbr)
+        stream.seek(2048*512)
+        stream.write(fixture.data)
+
+
+def verify_saved(root):
+    volume = root / "volume.exfat"
+    with (root / "stick.img").open("rb") as stream:
+        stream.seek(2048*512)
+        volume.write_bytes(stream.read())
+    check_clean_image(volume)
+    fixture = ExfatFixture(volume.read_bytes())
+    base = "srvros-work/Logs"
+    sessions = [n for n, _ in fixture.entries(fixture.read(base)) if n.startswith("session-")]
+    assert len(sessions) == 1, sessions
+    saved = fixture.read(f"{base}/{sessions[0]}/boot.log")
+    assert OBSERVER.encode() in saved and b"wake=0 reset=0 flip=0" in saved and RELEASE.encode() in saved
+
+
 def run(root, recipe, expected, helper=True, stage=None):
+    observe = expected == OBSERVER
+    progress = trace.seed(RELEASE) if observe else {}
+    extra = []
+    if observe:
+        symbols = subprocess.check_output(["nm", (stage or BUILD / KERNEL) / "srvros.elf"], text=True)
+        assert "intel_observation_report" in symbols
+        assert "intel_gt_wake_probe_report" not in symbols and "intel_native_scanout" not in symbols
+        if helper:
+            workspace(root, recipe)
+            extra = ["-device", "qemu-xhci,id=xhci", "-drive",
+                     f"if=none,id=stick,format=raw,file={root / 'stick.img'}",
+                     "-device", "usb-storage,drive=stick,bus=xhci.0"]
     if stage is None:
         (root / "loader").mkdir()
         for path, src in (("srvros.elf", f"{KERNEL}/srvros.elf"),
-                          ("initramfs.tar", "intel-gt-scanout/initramfs.tar" if KERNEL == "intel-gt-scanout" else "initramfs.tar"),
+                          ("initramfs.tar", "intel-gt-scanout/initramfs.tar" if KERNEL != "intel-gt-early" else "initramfs.tar"),
                           (boot.AIR_HANDOFF, "intel-gt-early/AIRBOOT.EFI"),
                           ("loader/BOOTX64.EFI", "limine-binary/BOOTX64.EFI")):
             (root / path).symlink_to(BUILD / src)
@@ -48,27 +104,38 @@ def run(root, recipe, expected, helper=True, stage=None):
         (root / "manifest.json").write_text(json.dumps({"sha256": {f: boot.digest(root / f) for f in files}}))
     grub = root / "grub.cfg"
     grub.write_text("serial --unit=0 --speed=115200\nterminal_output console serial\n" +
-                    boot.grub_config("5352-5652", RELEASE, handoff_releases=(RELEASE,) if helper else ()).replace(
+                    boot.grub_config("5352-5652", RELEASE, handoff_releases=(RELEASE,) if helper or observe else (),
+                                     trace_releases=(RELEASE,) if observe else ()).replace(
                         "set timeout=5", "set timeout=0"))
     loader = root / "BOOTX64.EFI"
     subprocess.run(["grub-mkstandalone", "-O", "x86_64-efi", "--locales=", "--fonts=",
-                    "--modules=part_gpt fat chain search search_fs_uuid normal serial terminal",
+                    "--modules=part_gpt fat chain search search_fs_uuid normal serial terminal loadenv",
                     "-o", loader, f"boot/grub/grub.cfg={grub}"], check=True)
     disk, serial = root / "esp.img", root / "serial"
-    make_disk(disk, loader, stage or root, RELEASE)
+    make_disk(disk, loader, stage or root, RELEASE, progress=progress,
+              efi_fault="missing-helper" if observe and not helper else None)
     with subprocess.Popen([os.getenv("QEMU", "qemu-system-x86_64"), "-M", "q35,accel=tcg",
                            "-m", "2G", "-drive", f"if=pflash,format=raw,readonly=on,file={os.environ['OVMF_CODE']}",
                            "-drive", f"format=raw,file={disk}", "-serial", f"file:{serial}",
-                           "-display", "none", "-monitor", "none", "-no-reboot", "-nic", "none"]) as vm:
+                           "-display", "none", "-monitor", "none", "-no-reboot", "-nic", "none", *extra]) as vm:
         try:
+            terminal = "intel-early:"
+            if observe:
+                terminal = "laptop-capture: returning to Ubuntu" if helper else "laptop-capture: HALTED"
             end = time.monotonic() + 90
             while time.monotonic() < end and vm.poll() is None:
                 log = serial.read_text(errors="replace") if serial.exists() else ""
-                if "intel-early:" in log:
+                if terminal in log:
                     break
                 time.sleep(.2)
             log = serial.read_text(errors="replace")
-            assert expected in log and "intel-bootstrap-reset:" not in log and "input: ps2_" not in log, log[-1100:]
+            assert expected in log and terminal in log and "intel-bootstrap-reset:" not in log, log[-1500:]
+            if observe:
+                assert log.count(OBSERVER) == 2 and "wake=0 reset=0 flip=0" in log
+                assert "intel-native-return:" not in log
+                assert ("saved=yes unmounted=yes" if helper else "saved=NO unmounted=NO") in log
+            else:
+                assert "input: ps2_" not in log
             if recipe == RECIPE:
                 if helper:
                     assert log.count("intel-efi-exit: transferred=1 gpu_grant=0") == 1, [
@@ -84,6 +151,21 @@ def run(root, recipe, expected, helper=True, stage=None):
         finally:
             if vm.poll() is None:
                 vm.terminate()
+    if observe:
+        blobs = [subprocess.check_output(["mtype", "-i", f"{disk}@@1048576", f"::/EFI/srvros/{name}"])
+                 for name in (trace.GRUB, trace.PROBE)]
+        nonce = trace.decode(progress[trace.GRUB], progress[trace.PROBE], RELEASE)["nonce"]
+        result = trace.decode(*blobs, RELEASE, nonce)
+        if helper:
+            assert result["grub"] == "loaded" and result["probe"] == dict(
+                entered=10, locate=0, allocate=0, capture=0, install=0), result
+            verify_saved(root)
+        else:
+            assert result["grub"] == "load-failed" and not result["probe"], result
+        if stage:
+            (review / ("efi-helper.json" if helper else "efi-fallback.json")).write_text(
+                json.dumps(result, indent=2) + "\n")
+        print("PASS persisted trace", result["grub"], "USB saved" if helper else "missing USB halted")
 
 
 if __name__ == "__main__":
@@ -93,27 +175,34 @@ if __name__ == "__main__":
             raise ValueError("Invalid release")
         stage = boot.STAGE / RELEASE
         manifest = boot.verify(stage, RELEASE)
-        if not manifest["config_version"].startswith(boot.AIR_SCANOUT):
-            raise ValueError("Expected a native scanout release")
+        if not manifest["config_version"].startswith((boot.AIR_SCANOUT, boot.AIR_OBSERVER)):
+            raise ValueError("Expected a scanout or handoff observation release")
         RECIPE = (stage / "limine.conf").read_text().split("cmdline: ", 1)[1].splitlines()[0]
+        observer = manifest["config_version"].startswith(boot.AIR_OBSERVER)
         for handoff in (True, False):
             with tempfile.TemporaryDirectory(prefix="scanout-stage-") as tmp:
-                run(Path(tmp), RECIPE, "intel-early: halted before console or device drivers",
+                run(Path(tmp), RECIPE, OBSERVER if observer else HALT,
                     helper=handoff, stage=stage)
         assert boot.verify(stage, RELEASE) == manifest
-        (BUILD / "review" / RELEASE / "scanout.json").write_text(json.dumps(dict(
+        (BUILD / "review" / RELEASE / ("observer.json" if observer else "scanout.json")).write_text(json.dumps(dict(
             release=RELEASE, manifest=boot.digest(stage / "manifest.json"),
             handoff=True, direct=True), indent=2) + "\n")
-        print("PASS exact scanout release", RELEASE)
+        print("PASS exact early release", RELEASE)
+        sys.exit(0)
+    if len(sys.argv) == 3 and sys.argv[1] == "--host-handoff":
+        for fault in range(17):
+            subprocess.run([sys.argv[2], RECIPE, str(fault)], check=True)
+        print("PASS observation stops, token cleanup and retained-state refusals")
         sys.exit(0)
     if len(sys.argv) == 3 and sys.argv[1] == "--host":
         for fault in range(17):
             subprocess.run([sys.argv[2], RECIPE, str(fault)], check=True)
         print("PASS early boot sequence and 16 refusals")
         sys.exit(0)
-    for args, verdict in ((RECIPE, "intel-early: halted before console or device drivers"),
+    verdict = OBSERVER if KERNEL == "intel-gt-handoff" else HALT
+    for args, expected in ((RECIPE, verdict),
                           (RECIPE + " srvros.intel-park=rc6-drain-v1", "intel-early: refused boot profile")):
         with tempfile.TemporaryDirectory(prefix="early-air-") as tmp:
-            run(Path(tmp), args, verdict)
+            run(Path(tmp), args, expected)
     with tempfile.TemporaryDirectory(prefix="early-air-") as tmp:
-        run(Path(tmp), RECIPE, "intel-early: halted before console or device drivers", helper=False)
+        run(Path(tmp), RECIPE, verdict, helper=False)

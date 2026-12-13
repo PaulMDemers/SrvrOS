@@ -708,10 +708,20 @@ void kmain(void) {
         console_write("intel-early: halted before console or device drivers, no retry\n");
         halt_forever();
     }
+#ifndef SRVROS_INTEL_GT_HANDOFF_ONLY
     console_write("intel-early: returned before device startup, submitted=0 firmware_grant=0\n");
+#endif
     console_init(framebuffer_request.response->framebuffers[0]);
     boot_set_framebuffer_quiet(!boot_verbose);
+#ifdef SRVROS_INTEL_GT_HANDOFF_ONLY
+    boot_set_framebuffer_quiet(false);
+    intel_observation_report(early_stop);
+    boot_status("srvros: GPU observation ended, starting USB logging\n");
+    console_sync();
+    boot_set_framebuffer_quiet(!boot_verbose);
+#else
     boot_status("srvros: early GPU checks returned, starting devices\n");
+#endif
 #endif
     timer_wall_init();
     lapic_init();
@@ -1172,7 +1182,9 @@ void kmain(void) {
         xhci_print_input_summary();
     }
     if(automatic_audio_listen || intel_display_capture_requested || automatic_probe || automatic_idle || automatic_aml || automatic_desktop_idle || automatic_battery || automatic_load || automatic_storage_wait || automatic_storage_only || automatic_posix || automatic_ap || automatic_hsw || automatic_hfw) {
-#ifdef SRVROS_INTEL_GT_SCANOUT
+#ifdef SRVROS_INTEL_GT_HANDOFF_ONLY
+        intel_observation_report(early_stop);
+#elif defined(SRVROS_INTEL_GT_SCANOUT)
         extern void intel_native_scanout_receipt(void);
         if (early_returned) intel_native_scanout_receipt();
 #endif
@@ -1181,7 +1193,8 @@ void kmain(void) {
         if(started) console_write("laptop-capture: diagnostics collected; physical input acceptance remains pending\n");
         bool sampled=!automatic_audio_listen && !automatic_idle && !automatic_aml && !automatic_desktop_idle && !automatic_battery && !automatic_load && !automatic_storage_wait && !automatic_storage_only && !automatic_posix && !automatic_ap && !automatic_hsw && !automatic_hfw;
 #ifdef SRVROS_INTEL_GT_EARLY
-        /* Report the completed early transaction. Never reset a second time. */
+        /* The observer records a clean release even for a refused seed.
+         * Only the scanout receipt can attest to a completed flip. */
         sampled=started && early_returned;
 #else
         if(intel_display_capture_requested) {

@@ -7443,7 +7443,26 @@ build/intel-gt-scanout/probe.o: kernel/src/drivers/intel_display_probe.c $(wildc
 build/intel-gt-scanout/boot.o: kernel/src/drivers/intel_gt_boot.c $(ZIG) $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(INTEL_GT_SCANOUT_FLAGS) -Wframe-larger-than=2048 -c $< -o $@
-build/intel-gt-scanout/srvros.elf: build/intel-edp-baseline/core.o build/intel-edp-alias-flip/intel_bdw_primary_flip.o build/intel-edp-peer-dma/intel_bdw_private_frame.o build/intel-edp-peer-dma/intel_bdw_scanout_mapping.o build/intel-edp-peer-dma/intel_bdw_rcs_seed.o build/intel-edp-peer-dma/intel_bdw_render.o build/intel-gt-page/window.o build/intel-edp-peer-dma/intel_peer_dma_tables.o build/intel-edp-peer-dma/intel_peer_dma_control.o build/intel-edp-peer-dma/intel_peer_pci_hold.o build/intel-stolen/private_vm.o build/intel-stolen/bcs_flush.o build/intel-bcs-context/context.o build/intel-gt-flush/bcs-port.o build/intel-joint/page.o $(filter-out build/intel-gt-memory/main.o,$(INTEL_GT_MEMORY_HEAD)) build/intel-gt-scanout/main.o build/intel-gt-scanout/access.o build/intel-gt-scanout/probe.o $(subst intel-gt-memory,intel-gt-seconds,$(INTEL_GT_MEMORY_OWNER)) build/intel-gt-scanout/boot.o build/intel-gt-primary/range.o $(filter-out build/kernel/src/display_access.c.o,$(INTEL_GT_MEMORY_BASE)) kernel/linker.ld
+INTEL_GT_HANDOFF_FLAGS := $(INTEL_GT_SCANOUT_FLAGS) -DSRVROS_INTEL_GT_HANDOFF_ONLY
+build/intel-gt-handoff/main.o: kernel/src/main.c kernel/src/boot_system_init.inc kernel/src/drivers/intel_gt_early.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INTEL_GT_HANDOFF_FLAGS) -Wframe-larger-than=2048 -c $< -o $@
+build/intel-gt-handoff/access.o: kernel/src/display_access.c $(ZIG) $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INTEL_GT_HANDOFF_FLAGS) -c $< -o $@
+build/intel-gt-handoff/probe.o: kernel/src/drivers/intel_display_probe.c $(wildcard kernel/src/drivers/*.inc) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INTEL_GT_HANDOFF_FLAGS) -Wframe-larger-than=2048 -c $< -o $@
+build/intel-gt-handoff/boot.o: kernel/src/drivers/intel_gt_boot.c $(ZIG) $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INTEL_GT_HANDOFF_FLAGS) -Wframe-larger-than=2048 -c $< -o $@
+INTEL_GT_SCANOUT_DEPS := build/intel-edp-baseline/core.o build/intel-edp-alias-flip/intel_bdw_primary_flip.o build/intel-edp-peer-dma/intel_bdw_private_frame.o build/intel-edp-peer-dma/intel_bdw_scanout_mapping.o build/intel-edp-peer-dma/intel_bdw_rcs_seed.o build/intel-edp-peer-dma/intel_bdw_render.o build/intel-gt-page/window.o build/intel-edp-peer-dma/intel_peer_dma_tables.o build/intel-edp-peer-dma/intel_peer_dma_control.o build/intel-edp-peer-dma/intel_peer_pci_hold.o build/intel-stolen/private_vm.o build/intel-stolen/bcs_flush.o build/intel-bcs-context/context.o build/intel-gt-flush/bcs-port.o build/intel-joint/page.o $(filter-out build/intel-gt-memory/main.o,$(INTEL_GT_MEMORY_HEAD)) build/intel-gt-scanout/main.o build/intel-gt-scanout/access.o build/intel-gt-scanout/probe.o $(subst intel-gt-memory,intel-gt-seconds,$(INTEL_GT_MEMORY_OWNER)) build/intel-gt-scanout/boot.o build/intel-gt-primary/range.o $(filter-out build/kernel/src/display_access.c.o,$(INTEL_GT_MEMORY_BASE)) kernel/linker.ld
+build/intel-gt-handoff/srvros.elf: $(subst intel-gt-scanout/,intel-gt-handoff/,$(INTEL_GT_SCANOUT_DEPS))
+	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
+.PHONY: test-intel-gt-handoff-q35
+test-intel-gt-handoff-q35: build/intel-gt-early/AIRBOOT.EFI build/intel-gt-handoff/srvros.elf build/intel-gt-scanout/initramfs.tar $(LIMINE_DIR)/BOOTX64.EFI
+	$(PYTHON) tools/test_intel_gt_early_q35.py --handoff
+build/intel-gt-scanout/srvros.elf: $(INTEL_GT_SCANOUT_DEPS)
 	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
 build/tests/intel-gt-scanout-adapter$(HOST_EXE): private GT_DISPLAY_TEST_FLAGS := $(INTEL_GT_SCANOUT_FLAGS)
 build/tests/intel-gt-scanout-adapter$(HOST_EXE): private GT_SLOT_TEST_SOURCES := $(INTEL_SCANOUT_SOURCES) kernel/diagnostics/intel_peer_dma_tables.c kernel/diagnostics/intel_bdw_rcs_seed.c kernel/diagnostics/intel_bdw_render.c $(BDW_COMMAND_IMAGE_SOURCES) kernel/diagnostics/intel_bdw_bcs_port.c kernel/diagnostics/intel_bdw_ggtt.c kernel/src/scanout_space.c kernel/src/scanout_transfer.c kernel/diagnostics/intel_bdw_boot_window.c kernel/diagnostics/intel_peer_pci_hold.c kernel/diagnostics/intel_peer_dma_control.c -ffunction-sections -Wl,--gc-sections
@@ -7478,6 +7497,12 @@ build/tests/intel-gt-early-adapter$(HOST_EXE): kernel/diagnostics/intel_peer_dma
 build/tests/intel-gt-early$(HOST_EXE): tools/test_intel_gt_early.c kernel/src/display_access.c kernel/src/intel_boot_claim.c kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_early.inc $(KERNEL_HEADERS) | $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(HOST_CC) $(INTEL_GT_EARLY_FLAGS) -DSRVROS_INTEL_DISPLAY_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter %.c,$^) -o $@
+build/tests/intel-gt-handoff$(HOST_EXE): tools/test_intel_gt_early.c kernel/src/display_access.c kernel/src/intel_boot_claim.c kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_early.inc $(KERNEL_HEADERS) | $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) $(INTEL_GT_HANDOFF_FLAGS) -DSRVROS_INTEL_DISPLAY_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter %.c,$^) -o $@
+.PHONY: test-intel-gt-handoff
+test-intel-gt-handoff: build/tests/intel-gt-handoff$(HOST_EXE)
+	$(PYTHON) tools/test_intel_gt_early_q35.py --host-handoff $<
 .PHONY: test-intel-gt-early test-intel-gt-early-q35
 test-intel-gt-early: build/tests/intel-gt-early$(HOST_EXE) build/tests/intel-gt-early-adapter$(HOST_EXE) $(ZIG)
 	$(ZIG) test -DSRVROS_INTEL_GT_EARLY -Ikernel/include boot/air-handoff/main.zig --test-filter 'early seed'

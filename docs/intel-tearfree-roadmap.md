@@ -13,6 +13,35 @@ The [Air7,2 unit record](machines/macbookair7-2.md) owns physical acceptance;
 the [coordination guide](agent-coordination.md) governs shared implementation.
 It does not accept another Mac's firmware or graphics profile.
 
+## Diagnosing a silent early stop on Air7,2
+
+A black screen with no new USB session cannot establish whether the early
+kernel reached reset. Use the dedicated observation image first. The
+installer seeds a release and nonce in the GRUB and EFI trace files.
+Archive the previous files before installation. The helper records its
+entry before loading Limine, reserves NVS before surveying graphics, and
+records any survey error in the trace. The exit callback performs no file I/O.
+
+```sh
+make test-intel-gt-handoff
+make test-intel-gt-handoff-q35
+python3 tools/hardware_boot.py stage --intel-gt-handoff --laptop-probe-volume "$VOLUME"
+python3 tools/test_intel_gt_early_q35.py --release "$RELEASE"
+```
+
+Look for `intel-handoff-check` on the display and in the matching USB
+`boot.log`. A clean refusal releases the observer token and starts logging.
+A retained mapping, lost token or failed safety check can still stop startup.
+The last possible observation is `stop=before-wake`. This kernel has no
+forcewake, reset or flip entry point. No observation counts as flip evidence.
+
+After returning to Ubuntu, copy `AIRBOOT.ENV` and `AIRBOOT.LOG` from
+`/boot/efi/EFI/srvros` before another trial. Decode them with
+`tools/air_efi_trace.py` using the recorded release and nonce.
+A GRUB state of `loaded` alone only proves GRUB loaded the helper.
+Look for the EFI checkpoints and survey error, then the kernel's
+handoff summary. Missing evidence leaves later phases unknown.
+
 ## Post-EFI display-only flip on Air7,2
 
 The opt-in [scanout kernel](../kernel/src/drivers/intel_gt_native_flip.inc)

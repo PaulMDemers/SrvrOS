@@ -20,6 +20,10 @@ static bool recipe(const char *p,unsigned mode) {
   const char *start=p;unsigned n=0,bit=23;
   while(*p && *p!=' '){p++;if(++n>80 || ++total>2048)return false;}
   for(unsigned i=0;i<10;i++)if(equal(start,n,i==8 && (mode==5 || mode==6)?"srvros.intel-hda=lease-trial":i==8 && mode==4?"srvros.intel-hda=owner-trial":mode==3 && i==8?"srvros.intel-hda=read-only":names[i]))bit=i;
+#ifdef SRVROS_INTEL_GT_HANDOFF_ONLY
+  if(bootstrap && bit==8)return false;
+  if(bootstrap && equal(start,n,"srvros.intel-wake=disabled"))bit=8;
+#endif
   if(suffix_hex(start,n,"srvros.workspace-volume=",8))bit=10;
   if(suffix_hex(start,n,"srvros.desktop-release=",16))bit=11;
   if((mode==34 || mode==33 || mode==32 || mode==31 || mode==30 || mode==29 || mode==28 || mode==27 || mode==24 || mode==23 || mode==1 || mode==2 || mode==7 || mode==8 || mode==9 || mode==10 || mode==11 || mode==12 || mode==13 || mode==14 || mode==15 || (mode==16 || mode==17 || mode==18 || mode==19 || mode==20 || mode==22 || (mode==25 || mode==26))) && equal(start,n,"srvros.intel-engines=read-only"))bit=12;
@@ -57,7 +61,9 @@ static bool recipe(const char *p,unsigned mode) {
   if(mode==28 && equal(start,n,"srvros.intel-ring=nonzero-source-v1"))bit=14;
   if(mode==27 && equal(start,n,"srvros.intel-ring=nonzero-reset-v1"))bit=14;
   if(mode==24 && equal(start,n,bootstrap?
-#if defined(SRVROS_INTEL_GT_SCANOUT)
+#if defined(SRVROS_INTEL_GT_HANDOFF_ONLY)
+ "srvros.intel-ring=gt-bootstrap-handoff-v1":
+#elif defined(SRVROS_INTEL_GT_SCANOUT)
  "srvros.intel-ring=gt-bootstrap-scanout-v1":
 #elif defined(SRVROS_INTEL_GT_EARLY)
  "srvros.intel-ring=gt-bootstrap-early-v1":

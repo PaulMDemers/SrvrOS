@@ -16,6 +16,52 @@ import hardware_boot as boot
 
 
 class InstallTests(unittest.TestCase):
+    def test_observer_stage(self):
+        for name in ("limine-binary/BOOTX64.EFI", "intel-gt-early/AIRBOOT.EFI",
+                     "intel-gt-handoff/srvros.elf", "intel-gt-scanout/initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        with patch.object(boot, "ROOT", self.root), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            release = boot.stage(intel_gt_flush="handoff", laptop_probe_volume="37d8c5d0")
+        stage = self.stage / release
+        manifest = boot.verify(stage)
+        self.assertTrue(manifest["source_bound"])
+        self.assertNotIn("native_scanout_version", manifest)
+        self.assertFalse((self.stage / "latest").exists())
+        self.assertEqual((stage / "srvros.elf").read_text(), "intel-gt-handoff/srvros.elf")
+        recipe = (stage / "limine.conf").read_text()
+        self.assertIn("srvros.intel-ring=gt-bootstrap-handoff-v1", recipe)
+        self.assertIn("srvros.intel-wake=disabled", recipe)
+        del manifest["efi_trace_version"]
+        (stage / "manifest.json").write_text(json.dumps(manifest))
+        with self.assertRaisesRegex(ValueError, "Incomplete handoff"):
+            boot.verify(stage)
+
+    def test_early_trace_order_and_refusal(self):
+        trace = boot.air_efi_trace
+        release = "a"*16
+        files = trace.seed(release)
+        data = bytearray(files[trace.PROBE])
+        def decode():
+            return trace.decode(files[trace.GRUB], data, release)
+        def mark(name, value):
+            offset = (trace.STAGES.index(name)+1)*64
+            data[offset:offset+64] = f"{name} {value:016x}\n".encode().ljust(64, b"\0")
+        mark("entered", 10)
+        mark("locate", 0)
+        self.assertEqual(decode()["probe"], {"entered":10, "locate":0})
+        mark("capture", (1<<32)|4)
+        with self.assertRaisesRegex(ValueError, "sequence"):
+            decode()
+        mark("allocate", 0)
+        data[384:448] = b"refused FirmwareActivity\n".ljust(64, b"\0")
+        self.assertEqual(decode()["refusal"], "FirmwareActivity")
+        mark("install", 0)
+        with self.assertRaisesRegex(ValueError, "refusal"):
+            decode()
+
     def test_native_scanout_stage(self):
         for name in ("limine-binary/BOOTX64.EFI", "intel-gt-early/AIRBOOT.EFI",
                      "intel-gt-scanout/srvros.elf", "intel-gt-scanout/initramfs.tar"):
