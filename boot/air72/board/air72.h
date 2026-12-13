@@ -14,6 +14,8 @@
 struct air72_bus {
 	uint32_t id[256];
 };
+uint32_t air72_mrc_revision(void);
+bool air72_training_sample(uint32_t revision);
 bool air72_low_memory(void);
 bool air72_inventory(struct air72_bus *bus, bool capture);
 unsigned int air72_census(void);

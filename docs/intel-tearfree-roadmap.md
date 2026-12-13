@@ -160,6 +160,11 @@ resume remain unqualified. Keep the EFI submission gates closed.
 
 ### Air7,2 Broadwell board port
 
+The [recovery and memory-training bench](air72-firmware-recovery.md)
+covers independent flash capture, the simulated recovery rehearsal and the
+separate Unicorn test of the real MRC entry. No external reader or boot
+fixture has been qualified on this unit.
+
 The [board sources](../boot/air72/board) provide an independent development
 path from a coreboot bootblock to SrvrOS before generic graphics startup.
 The flat Air object above remains a separate reset diagnostic. The port
@@ -218,7 +223,9 @@ remain unobserved. The model name alone cannot select this profile.
    and requests full training with no saved data. The two reported channels
    must match the profile and controller decoders. TOM, memory ratio, DPR,
    TSEG and graphics reservations must be consistent before CBMEM allocation.
-3. Post-CAR recovers CBMEM and compares the inventory again. It checks
+   The firmware checks the MRC revision and writes two complementary
+   address-dependent patterns to a dedicated 16 KiB CBMEM allocation.
+3. Post-CAR checks the surviving pattern and compares the inventory again. It checks
    the graphics function twice, pins the SrvrOS observer and halts with
    a local checkpoint. This value conveys no authority. Graphics decode
    stays closed in the board code. No page bind, GPU flush or flip follows.
@@ -242,7 +249,10 @@ entry points separately, using simulated ports, registers and chipset
 services. It runs the PEI setup, hash, power-state reader, CBMEM allocator,
 handoff and observer code. The MRC mapping is non-executable. The test
 inspects the call arguments, supplies a synthetic training reply and passes
-the resulting DRAM bytes to post-CAR. Reset, CAR creation and teardown,
+the resulting DRAM bytes to post-CAR. A [second test](../tools/test_air72_mrc.py)
+reuses only the call frame and verified MRC bytes. It runs the guest code
+up to the first cold ME status dependency with no native I/O.
+Reset, CAR creation and teardown,
 real chipset setup and physical DRAM training are untested on the Air.
 
 A physical trial needs a verified board match, a recoverable external

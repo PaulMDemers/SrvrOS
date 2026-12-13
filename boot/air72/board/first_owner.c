@@ -46,6 +46,7 @@ void main(void)
 		halt();
 	struct air72_bus *before = cbmem_entry_start(entry);
 	if (!before || !air72_inventory(before, false) ||
+	    !air72_training_sample(air72_mrc_revision()) ||
 	    !intel_boot_select(INTEL_BOOT_OBSERVER) ||
 	    !display_access_acquire(0x4149523732ull, &lease) || !display_access_pin(&lease))
 		halt();

@@ -8,6 +8,30 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
+## December 13 firmware recovery and training validation
+
+PR 301 base `456b1a36b`, integration `a6557c7d3`. PRs 567, 574 and 590
+remain separate. Scope covers the Air7,2 external recovery workflow,
+read-only board inventory, image comparison, and isolated execution of
+the pinned memory-training entry. Next checkpoint is an independent
+restore rehearsal before any physical firmware experiment.
+
+The [recovery bench](../air72-firmware-recovery.md) records the local
+8 MiB NOR geometry, JEDEC ef4017 and the unresolved difference between
+the Linux part label and the J113 schematic. Ubuntu 0000 remains first in
+BootOrder. The owner reports no external recovery hardware. No flash reads,
+writes or physical trials were performed. No verified backup exists here.
+
+The offline capture tests and flashrom 1.6.0 dummy recovery rehearsal passed.
+The isolated build passed 58 board cases (22 bootblock, 26 romstage, 10
+post-CAR), including injected pattern corruption. In separate Unicorn runs
+the pinned Intel code rejected PEI 21 and 23 and accepted the stage's PEI
+22 input through POST 0xdd00. Execution stopped on the first unmapped
+32-bit ME HFS2 read at 0xf00b0048. Neither controller training nor
+firmware exclusion is established. Air pre-memory, Q35 reset/scanout
+and Make bootstrap regressions passed. The next physical dependency
+is an independent reader and a recoverable alternate boot fixture.
+
 ## December 13 Broadwell board port
 
 PR 301 base `bd56c47c1`, integration `2ebfba776`. PRs 567 and 590 remain

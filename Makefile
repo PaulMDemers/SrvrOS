@@ -7865,3 +7865,11 @@ air72-stages:
 	$(PYTHON) tools/build_air72.py --fetch
 test-air72-stages: air72-stages
 	$(PYTHON) tools/test_air72_stages.py build/air72/port
+	$(PYTHON) tools/test_air72_mrc.py build/air72/port
+
+.PHONY: test-air72-recovery test-air72-rehearsal
+test-air72-recovery:
+	$(PYTHON) tools/test_air72_recovery.py
+AIR72_FLASHROM ?= $(if $(wildcard build/air72/flashrom/usr/sbin/flashrom),$(abspath build/air72/flashrom/usr/sbin/flashrom),flashrom)
+test-air72-rehearsal: test-air72-recovery
+	$(PYTHON) tools/test_air72_recovery.py --dummy "$(AIR72_FLASHROM)"

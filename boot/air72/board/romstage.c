@@ -66,7 +66,8 @@ void mainboard_romstage_entry(void)
 	check_hold(count);
 	int status = ((pei_wrapper_entry_t)code)(&pei);
 	check_hold(count);
-	if (status || !air72_memory_result(&pei, mchbar_read32(MAD_DIMM(0)),
+	const uint32_t revision = air72_mrc_revision();
+	if (status || !revision || !air72_memory_result(&pei, mchbar_read32(MAD_DIMM(0)),
 	    mchbar_read32(MAD_DIMM(1)), mchbar_read32(MC_BIOS_DATA),
 	    ((uint64_t)pci_read_config32(HOST_BRIDGE, TOM + 4) << 32) |
 	    pci_read_config32(HOST_BRIDGE, TOM)))
@@ -78,5 +79,7 @@ void mainboard_romstage_entry(void)
 	if (!record)
 		die("Air72: no room for PCI inventory");
 	*record = before;
+	if (!air72_training_sample(revision))
+		die("Air72: DRAM pattern test failed");
 	check_hold(count);
 }

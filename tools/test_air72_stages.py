@@ -16,6 +16,9 @@ from check_air72_wiring import DQS
 TREE = Path(sys.argv[1])
 MRC = 0xfffa0000
 STOP = 0x0200f000
+TEST_REV = 0x01020304  # synthetic MRC_REVISION, never a hardware receipt
+SAMPLE = b"".join(pack("<I", ((i+1)*0x9e3779b9 ^ ~TEST_REV) & 0xffffffff)
+                  for i in range(4096))
 PORTS = [0x1500 + pin*8 for pin in (8, 9, 10, 14)]
 ENTRY = {"bootblock": "bootblock_mainboard_early_init",
          "romstage": "mainboard_romstage_entry", "postcar": "main"}
@@ -44,7 +47,7 @@ def elf(stage):
     return symbols, segments
 
 
-def pei_reply(cpu, pei, fault):
+def validate_pei(cpu, pei):
     # Independent PEI v22 wire layout, including both empty second slots.
     data = cpu.mem_read(pei, 0x90a)
     assert unpack_from("<5I", data) == (22, 5, 5, 0, 0)
@@ -57,6 +60,9 @@ def pei_reply(cpu, pei, fault):
         assert not any(data[offset+256:offset+1024])
     assert data[0x8ce:0x8e6] == bytes.fromhex("0ff000f00ff00f00ff00ff00")*2
     assert data[0x8e6:0x8f6] == DQS
+
+
+def pei_reply(cpu, pei, fault):
     result = bytes([2])
     for ch in range(2):
         result += pack("<IHHBBBB5s19sHBB", 4096, 0x18 if fault == "type" else 0x1d,
@@ -66,7 +72,7 @@ def pei_reply(cpu, pei, fault):
     cpu.mem_write(pei+0x90a, result)
 
 
-def run(stage, fault="", straps=5, dram=None):
+def run(stage, fault="", straps=5, dram=None, capture_call=False):
     syms, segments = elf(stage)
     cpu = uc.Uc(uc.UC_ARCH_X86, uc.UC_MODE_32)
     for address, length in ((0x2000000, 65536), (0xff7c0000, 65536), (0xffffc000, 16384),
@@ -89,6 +95,9 @@ def run(stage, fault="", straps=5, dram=None):
     put(0xf00f80a4, 0 if fault == "warm" else 2)
     put(0xf00f8048, 0x1401)
     put(0xf00f804c, 0 if fault == "disabled" else 0x10)
+    put(0xf0000048, 0 if fault == "mchbar" else 0xfed10001)
+    put(0xfed15034, {"no_mrc": 0, "floating_mrc": 0xffffffff,
+                     "mrc_changed": TEST_REV+1}.get(fault, TEST_REV))
     put(0xf00000a0, 1)
     put(0xf00000a4, 1 if fault == "tom" else 2)
     put(0xfed15004, 0x30010 if fault == "slot" else 0x20010)
@@ -222,6 +231,9 @@ def run(stage, fault="", straps=5, dram=None):
         cpu.mem_map(0xaff00000, 0x100000, uc.UC_PROT_READ | uc.UC_PROT_WRITE)
         if fault != "missing":
             cpu.mem_write(0xaff00000, dram)
+            if fault == "sample":
+                addr = 0xaff00000 + dram.index(SAMPLE) + len(SAMPLE)-4
+                put(addr, get(addr) ^ 1)
         if fault == "substitution":
             put(0xf00e0000, 0x9c928086)
         put(syms["_cbmem_top_ptr"], 0xb0000000 if fault != "top" else 0)
@@ -234,7 +246,12 @@ def run(stage, fault="", straps=5, dram=None):
             print(stage, fault, hex(cpu.reg_read(x.UC_X86_REG_EIP)), events)
             raise
         events.append("training")
-        pei_reply(cpu, get(cpu.reg_read(x.UC_X86_REG_ESP)+4), fault)
+        sp = cpu.reg_read(x.UC_X86_REG_ESP)
+        pei = get(sp+4)
+        validate_pei(cpu, pei)
+        if capture_call:
+            return bytes(cpu.mem_read(0xff7c0000, 65536)), sp, pei, blob
+        pei_reply(cpu, pei, fault)
         if fault == "substitution":
             put(0xf00e0000, 0x9c928086)
         if fault == "decode":
@@ -242,6 +259,11 @@ def run(stage, fault="", straps=5, dram=None):
         if fault == "drift":
             straps = 4
         cpu.mem_map(0xaff00000, 0x100000, uc.UC_PROT_READ | uc.UC_PROT_WRITE)
+        if fault == "stuck":
+            def stuck_bit(cpu, kind, addr, size, value, _):
+                if size == 4 and get(addr) == (0x9e3779b9 ^ TEST_REV):
+                    put(addr, get(addr) ^ 1)
+            cpu.hook_add(uc.UC_HOOK_MEM_READ, stuck_bit, None, 0xaff00000, 0xafffffff)
         returning(int(fault == "status"))
         cpu.emu_start(cpu.reg_read(x.UC_X86_REG_EIP), STOP, timeout=1000000)
     info = (stage, fault, straps, events, hex(cpu.reg_read(x.UC_X86_REG_EIP)))
@@ -252,14 +274,16 @@ def run(stage, fault="", straps=5, dram=None):
         assert events and events[-1] in ("die", "refuse"), info
         if stage == "romstage":
             assert ("training" in events) == (fault not in ("wake", "warm", "reset", "hash")), info
-            assert ("cbmem_recovery" in events) == (fault in SERVICES), info
+            assert ("cbmem_recovery" in events) == (fault in (*SERVICES, "stuck")), info
     else:
         assert cpu.reg_read(x.UC_X86_REG_EIP) == STOP, info
         if stage == "romstage":
             assert get(syms["cbmem_initialized"]) == 1, info
             assert any(cpu.mem_read(0xaffff000, 4096)), info
             assert events == [*SERVICES[:-2], "training", *SERVICES[-2:]], info
-            return bytes(cpu.mem_read(0xaff00000, 0x100000))
+            snapshot = bytes(cpu.mem_read(0xaff00000, 0x100000))
+            assert snapshot.count(SAMPLE) == 1
+            return snapshot
 
 
 if __name__ == "__main__":
@@ -272,11 +296,13 @@ if __name__ == "__main__":
     print("Air72 bootblock: 16 straps, unstable and absent GPIO, DMA, SMI and microcode checked")
     for fault in ("", "hash", "warm", "wake", "reset", "decode", "drift", "status",
                   "revision", "alias", "part", "rank", "type", "tom", "dpr", "overlap",
-                  "substitution", "ratio", "slot", "channel", *SERVICES[-2:]):
+                  "substitution", "ratio", "slot", "channel", "mchbar", "no_mrc", "floating_mrc",
+                  "stuck", *SERVICES[-2:]):
         result = run("romstage", fault)
         if not fault:
             memory = result
-    print("Air72 romstage: PEI v22, MRC digest, simulated training and 21 fault cases checked")
-    for fault in ("", "dma", "smi", "unstable", "missing", "top", "substitution"):
+    print("Air72 romstage: PEI v22, MRC digest, simulated training and 25 fault cases checked")
+    for fault in ("", "dma", "smi", "unstable", "missing", "top", "substitution",
+                  "sample", "mrc_changed", "mchbar"):
         run("postcar", fault, dram=memory)
     print("Air72 postcar: observer pinned only on clean simulated input")
