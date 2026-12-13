@@ -19,7 +19,7 @@ struct write {
 struct hardware {
     struct intel_peer_dma_control *owner;
     uint32_t words[0x110 / 4];
-    struct write trace[14];
+    struct write trace[15];
     unsigned writes, reads, guards;
     unsigned fail_read, fail_write, fail_guard, stuck_write, wrong_granularity;
     uint32_t change_after_read, changed_register;
@@ -301,6 +301,8 @@ static int qemu_control(void)
                 success = intel_peer_dma_adopt_identity(&owner, io, original, irta, root, 16000);
             }
         }
+        else if (strcmp(action, "commands") == 0)
+            success = intel_peer_dma_drain_commands(&owner, 0);
         else if (strcmp(action, "memory") == 0)
             success = intel_peer_dma_drain_memory(&owner, 0);
         else if (strcmp(action, "verify") == 0)
@@ -313,7 +315,7 @@ static int qemu_control(void)
     return 0;
 }
 
-static void test_memory_drain(void)
+static void test_memory_drain(bool commands)
 {
     struct hardware hw;
     struct intel_peer_dma_control owner;
@@ -323,29 +325,39 @@ static void test_memory_drain(void)
         reset(&hw, &owner);
         hw.words[0xb8/4] = firmware_irta;
         assert(intel_peer_dma_enable_identity(&owner, io, original_root, new_root, 16000));
+        unsigned prior = commands ? 7 : 6;
+        assert(!intel_peer_dma_drain_commands(&owner, firmware_irta));
+        if (commands) {
+            assert(intel_peer_dma_drain_memory(&owner, firmware_irta));
+            assert(!intel_peer_dma_drain_commands(&owner, firmware_irta ^ 4096));
+            owner.root ^= 4096;
+            assert(!intel_peer_dma_drain_commands(&owner, firmware_irta));
+            owner.root ^= 4096;
+        }
         unsigned r = hw.reads, g = hw.guards;
-        if (i == 1) hw.fail_write = 7;
-        if (i == 2) hw.stuck_write = 7;
-        if (i == 3) hw.wrong_granularity = 7;
+        if (i == 1) hw.fail_write = prior + 1;
+        if (i == 2) hw.stuck_write = prior + 1;
+        if (i == 3) hw.wrong_granularity = prior + 1;
         if (i == 4) hw.words[0x34/4] = 1;
         if (i == 5) hw.words[0xb8/4] ^= 0x1000;
         if (i == 6) hw.time = 16000;
         if (i == 7) hw.freeze = true;
         if (i > 7 && i <= 7 + reads) hw.fail_read = r + i - 7;
         if (i > 7 + reads) hw.fail_guard = g + i - 7 - reads;
-        bool ok = intel_peer_dma_drain_memory(&owner, firmware_irta);
+        bool ok = (commands ? intel_peer_dma_drain_commands : intel_peer_dma_drain_memory)(&owner, firmware_irta);
         if (i) {
-            assert(!ok && owner.state == INTEL_PEER_DMA_RETAINED && owner.writes <= 7);
+            assert(!ok && owner.state == INTEL_PEER_DMA_RETAINED && owner.writes <= prior + 1);
             assert(!intel_peer_dma_restore(&owner, 16000));
             continue;
         }
-        assert(ok && owner.state == INTEL_PEER_DMA_ACTIVE && owner.writes == 7);
-        assert(hw.trace[6].offset == 0x10c && hw.trace[6].value == 0x90030000);
+        assert(ok && owner.state == INTEL_PEER_DMA_ACTIVE && owner.writes == prior + 1);
+        assert(hw.trace[prior].offset == 0x10c && hw.trace[prior].value == 0x90030000);
         reads = hw.reads - r;
         guards = hw.guards - g;
         assert(guards == 37);
         assert(!intel_peer_dma_drain_memory(&owner, firmware_irta));
-        assert(intel_peer_dma_restore(&owner, 16000) && owner.writes == 14);
+        if (commands) assert(!intel_peer_dma_drain_commands(&owner, firmware_irta));
+        assert(intel_peer_dma_restore(&owner, 16000) && owner.writes == prior + 8);
     }
     printf("PASS live memory drain and %u refusal paths\n",7+reads+guards);
 }
@@ -387,7 +399,8 @@ int main(int argc, char **argv)
 {
     if (argc == 2 && strcmp(argv[1], "--qemu-control") == 0) return qemu_control();
     test_disabled_drain();
-    test_memory_drain();
+    test_memory_drain(false);
+    test_memory_drain(true);
 
     struct intel_peer_dma_control owner;
     struct hardware hw;

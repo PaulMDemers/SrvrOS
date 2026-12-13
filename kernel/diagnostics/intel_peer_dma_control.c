@@ -287,19 +287,33 @@ bool intel_peer_dma_active(struct intel_peer_dma_control *owner, uint64_t deadli
     return false;
 }
 
-bool intel_peer_dma_drain_memory(struct intel_peer_dma_control *owner, uint64_t irta)
+static bool drain_identity(struct intel_peer_dma_control *owner, uint64_t irta, unsigned prior)
 {
     if (!owner || !owner->identity || owner->equivalent || owner->boot_handoff ||
-        owner->writes != 6 || !active_transition(owner, owner->deadline, false)) return false;
+        owner->writes != prior || !active_transition(owner, owner->deadline, false)) return false;
     const uint32_t status = AIR_DISABLED_STATUS | TE;
     owner->stage = INTEL_PEER_DMA_DRAIN;
     if (pair_is(owner, IRTA, irta) && word_is(owner, FSTS, 0) &&
-        drain(owner, status) && owner->writes == 7 &&
+        drain(owner, status) && owner->writes == prior + 1 &&
         root_policy(owner, owner->root, status) && pair_is(owner, IRTA, irta) &&
         word_is(owner, FSTS, 0) && word_is(owner, IOTLB_HIGH, 0x12030000u) &&
         finish(owner, INTEL_PEER_DMA_ACTIVE)) return true;
     owner->state = INTEL_PEER_DMA_RETAINED;
     return false;
+}
+
+bool intel_peer_dma_drain_memory(struct intel_peer_dma_control *owner, uint64_t irta)
+{
+    if (!drain_identity(owner, irta, 6)) return false;
+    owner->drained_root = owner->root;
+    owner->drained_irta = irta;
+    return true;
+}
+
+bool intel_peer_dma_drain_commands(struct intel_peer_dma_control *owner, uint64_t irta)
+{
+    return owner && owner->root && owner->root == owner->drained_root &&
+        irta == owner->drained_irta && drain_identity(owner, irta, 7);
 }
 
 bool intel_peer_dma_restore(struct intel_peer_dma_control *owner, uint64_t deadline)

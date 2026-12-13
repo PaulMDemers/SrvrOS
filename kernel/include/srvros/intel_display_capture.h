@@ -90,6 +90,7 @@ enum intel_peer_dma_boot_mode {
     INTEL_PEER_BOOT_MASK,
     INTEL_PEER_BOOT_ORDER,
     INTEL_PEER_BOOT_COLOR,
+    INTEL_PEER_BOOT_RCS,
 };
 bool intel_peer_color_probe(bool *retained);
 int intel_peer_dma_probe_boot(enum intel_peer_dma_boot_mode);

@@ -1,4 +1,5 @@
 #include "intel_peer_watch.inc"
+#include "intel_peer_rcs.inc"
 
 /* This runs synchronously in the last PCI-held observation. Nothing here
  * can restore PCI, change a GPU translation or hand out a hardware writer. */
@@ -17,7 +18,7 @@ static bool peer_owner_sample(void *ctx, struct bdw_frame_binding *out)
         peer_graphics.cold_samples != 3 || peer_graphics.routes != 6 || peer_graphics.blockers ||
         peer_graphics.live.guard_stage != 1 || !peer_memory.complete || peer_memory.passes != 3 ||
         peer_memory.ack != 0x12030000 || p->self != p || p->state != INTEL_PEER_DMA_ACTIVE ||
-        p->writes != 7 || p->root != peer_trial.identity_arena || p->root != peer_trial.identity_active_root ||
+        p->writes != (peer_rcs.drained ? 8u : 7u) || p->root != peer_trial.identity_arena || p->root != peer_trial.identity_active_root ||
         g->object != g || !g->complete || g->retained || g->busy || g->reason ||
         g->p.state != VTD_DRAIN_COMPLETE || g->p.writes != 1 || g->p.uncertain ||
         g->p.final != 0x1203000000000000ull || g->p.begin < peer_memory.end ||
@@ -65,9 +66,31 @@ static bool peer_owner_flush(void *ctx, void *address, uint32_t bytes)
     return peer_owner_drawing(ctx) && peer_frame_flush_range(address,bytes) && peer_owner_drawing(ctx);
 }
 
+/* The first memory drain precedes graphics invalidation. Close the
+ * system-memory window again inside the verified draw lease. */
+static bool peer_owner_commands(struct bdw_frame_owner *o)
+{
+    struct intel_peer_dma_control *p = &peer_trial.remap;
+    if (peer_rcs.begin || !peer_owner_drawing(o) || p->writes != 7 ||
+        !peer_identity_memory() || !peer_owner_drawing(o)) return false;
+    peer_rcs.begin = o->last;
+    unsigned before = peer_memory.checks;
+    peer_memory.monitoring = true;
+    bool ok = intel_peer_dma_drain_commands(p,peer_trial.identity_irta[0]);
+    peer_memory.monitoring = false;
+    peer_rcs.checks = peer_memory.checks - before;
+    if (!ok || !peer_rcs.checks || p->writes != 8 || p->first < peer_rcs.begin ||
+        p->last <= p->first || p->last >= o->binding.deadline) return false;
+    peer_rcs.end = p->last;
+    peer_rcs.drained = true;
+    return peer_owner_drawing(o) && peer_rcs_stage(o,pmm_phys_to_virt(o->binding.image),
+        peer_owner_drawing,peer_flush_lines);
+}
+
 static bool peer_owner_draw(struct bdw_frame_owner *o)
 {
     if (!peer_owner_drawing(o)) return false;
+    if (peer_rcs.selected && !peer_owner_commands(o)) return false;
     peer_trial.frame_begin = o->last;
     if (!intel_bdw_private_frame(&peer_trial.frame,peer_frame_stage,pmm_phys_to_virt(o->binding.image),
             BDW_PRIVATE_PAGES*4096ull,o,peer_owner_drawing,peer_owner_flush) ||
@@ -103,6 +126,10 @@ static void peer_owner_report(void)
 {
     const struct bdw_frame_owner *o = &peer_owner;
     const struct bdw_frame_binding *b = &o->binding;
+    if (peer_rcs.selected)
+        console_printf("intel-peer-rcs: v=1 begin=%u end=%u checks=%u drained=%u verified=%u scrubbed=%u submitted=0 l3=0 destination=0 authority=none\n",
+            peer_rcs.begin,peer_rcs.end,(uint64_t)peer_rcs.checks,(uint64_t)peer_rcs.drained,
+            (uint64_t)peer_rcs.verified,(uint64_t)peer_rcs.scrubbed);
     console_printf("intel-peer-owner: v=1 phase=%u failed=%u checks=%u begin=%u planned=%u end=%u limit=%u display=%u guard=%u cpu=%x dma=%x upper=%u lower=%u image=%x peer_end=%u graphics_end=%u hardware=0 authority=none\n",
         (uint64_t)o->phase,(uint64_t)o->failed,(uint64_t)o->checks,o->begin,o->planned,o->end,
         b->deadline,b->display,b->guard,b->cpu_root,b->dma_root,b->upper,b->lower,b->image,b->peer_end,b->graphics_end);

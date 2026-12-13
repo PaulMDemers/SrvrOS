@@ -1194,7 +1194,8 @@ int intel_peer_dma_probe_boot(enum intel_peer_dma_boot_mode mode)
     if (peer_trial.stage) return -1;
     peer_trial.stage = PEER_START;
     const bool preflight = mode == INTEL_PEER_BOOT_PREFLIGHT;
-    peer_order.selected = mode == INTEL_PEER_BOOT_ORDER || mode == INTEL_PEER_BOOT_COLOR;
+    peer_rcs.selected = mode == INTEL_PEER_BOOT_RCS;
+    peer_order.selected = peer_rcs.selected || mode == INTEL_PEER_BOOT_ORDER || mode == INTEL_PEER_BOOT_COLOR;
     peer_mask.selected = mode == INTEL_PEER_BOOT_MASK || peer_order.selected;
     peer_signals.selected = mode == INTEL_PEER_BOOT_SIGNALS || peer_mask.selected;
     peer_trace_selected = mode == INTEL_PEER_BOOT_TRACE || peer_signals.selected;

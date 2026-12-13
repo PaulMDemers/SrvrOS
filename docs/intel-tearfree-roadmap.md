@@ -13,6 +13,32 @@ The [Air7,2 unit record](machines/macbookair7-2.md) owns physical acceptance;
 the [coordination guide](agent-coordination.md) governs shared implementation.
 It does not accept another Mac's firmware or graphics profile.
 
+## Protected command preparation
+
+The Air peer diagnostic kernel accepts an isolated `peer-rcs` recipe.
+It uses the same CPU guard, peer identity root and PCI command 2 as
+`peer-order`. After the peer and graphics memory drains, it issues a
+second global peer DR/DW inside the draw lease. The controller checks the
+original identity root and interrupt table and consumes this step once.
+A failed hardware transition retains the remapper. See
+[Intel VT-d §6.5.4](https://cdrdv2-public.intel.com/774206/vt-directed-io-spec%20.pdf#page=124)
+for the system-memory scope.
+
+The CPU stages the Broadwell indirect render workaround on private pages
+4 and 5, flushes and verifies both pages, then clears and verifies them
+before the normal private frame exercise. The packet encodes a register
+save, coherent policy selection, stalled DC flush and restore, following
+[the Broadwell i915 workaround](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/gt/intel_lrc.c#L1538-L1576).
+The prospective addresses remain unpublished. The native report keeps
+`submitted=0 l3=0 destination=0 authority=none`. This development recipe
+has no physical acceptance profile.
+
+Execution still requires owned GPU translations, a render context and
+status page, live uniform bank policy and a fresh completion tied to that
+submission. Prior posted writes to peer BARs require separate destination
+completion or a route proven inaccessible for the full write lifetime.
+Neither the RAM readback nor the global memory drain grants a display write.
+
 ## Boot ownership decision
 
 SrvrOS currently approaches the first bind as a loan of firmware's populated

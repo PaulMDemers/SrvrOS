@@ -44,7 +44,7 @@ struct intel_peer_dma_control {
     const struct intel_peer_dma_control *self;
     struct intel_peer_dma_control_io io;
     uint64_t original_root, root, original_irta;
-    uint64_t deadline, first, last;
+    uint64_t deadline, first, last, drained_root, drained_irta;
     unsigned writes;
     enum intel_peer_dma_state state;
     enum intel_peer_dma_stage stage;
@@ -96,6 +96,10 @@ bool intel_peer_dma_active(struct intel_peer_dma_control *, uint64_t deadline);
 /* Single extra global read/write drain on a freshly enabled Air identity
  * root. System memory only. No peer-destination or GT completion credit. */
 bool intel_peer_dma_drain_memory(struct intel_peer_dma_control *, uint64_t irta);
+
+/* One final system-memory drain before preparing private command pages.
+ * Requires the preceding drain under the same root and interrupt table. */
+bool intel_peer_dma_drain_commands(struct intel_peer_dma_control *, uint64_t irta);
 
 /* Drain while translation is active and restore the previous root.
  * Confined roots require the requester quiescence lease again. An identity

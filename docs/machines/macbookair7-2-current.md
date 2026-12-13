@@ -8,6 +8,22 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
+## December 12 protected render command preparation
+
+Air7,2 PR 301 base `a3496e87f`, main `2ebfba776`. Scope covers the native
+peer owner, active VT-d memory drain and Broadwell render workaround in
+private RAM. Depends on the existing CPU guard and peer exclusion. Keep
+GGTT publication, command submission and scanout closed.
+
+Built the [protected command recipe](../intel-tearfree-roadmap.md#protected-command-preparation)
+in `build/intel-edp-peer-dma/srvros.elf`. Host tests passed 79 refusal
+paths per drain, 11 interrupted staging steps and 4096 readback corruptions.
+The context suite passed 4463 cases, 11 compiled controls and sanitizers.
+The Q35 peer suite exercised DMA between the two live drains, denied access
+to both candidate addresses and restored the previous root. Q35 substitutes
+Air capabilities and does not run the Broadwell GPU. No staging to boot
+media, physical run, GPU execution or independent flip in this round.
+
 ## December 12 fenced flip completion ordering
 
 Air7,2 PR 301 base `9adc0a332`, main `2ebfba776`. Scope covers the

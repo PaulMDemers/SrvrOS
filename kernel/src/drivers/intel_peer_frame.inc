@@ -25,17 +25,22 @@ static bool peer_frame_held(void *context)
         peer_frames_tagged(peer_trial.identity_private, BDW_PRIVATE_PAGES, PMM_FRAME_DMA);
 }
 
+static bool peer_flush_lines(void *address, uint32_t bytes)
+{
+    __asm__ volatile("mfence" ::: "memory");
+    for (unsigned i = 0; i < bytes; i += 64)
+        __asm__ volatile("clflush (%0)" :: "r"((uint8_t *)address + i) : "memory");
+    __asm__ volatile("mfence" ::: "memory");
+    return true;
+}
+
 static bool peer_frame_flush_range(void *address, uint32_t bytes)
 {
     uintptr_t base = (uintptr_t)pmm_phys_to_virt(peer_trial.identity_private);
     if (!bytes || bytes > 65536 || bytes % 4096 ||
         (uintptr_t)address != base + peer_trial.frame.flushed * 4096ull ||
         bytes / 4096 + peer_trial.frame.flushed > BDW_PRIVATE_PAGES) return false;
-    __asm__ volatile("mfence" ::: "memory");
-    for (unsigned i = 0; i < bytes; i += 64)
-        __asm__ volatile("clflush (%0)" :: "r"((uint8_t *)address + i) : "memory");
-    __asm__ volatile("mfence" ::: "memory");
-    return true;
+    return peer_flush_lines(address,bytes);
 }
 
 static bool peer_frame_flush(void *context, void *address, uint32_t bytes)

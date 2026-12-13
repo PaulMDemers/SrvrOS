@@ -251,6 +251,7 @@ def qualify_identity(qtest, image, process, private_end=PRIVATE_END, display_bar
             holes.extend(HDA)
         if mailbox:
             holes.extend(MAILBOX)
+            holes.extend((SOURCE + 4 * PAGE, SOURCE + 5 * PAGE + 256))
         if fenced:
             holes.extend(RMRR)
     for hole in holes:
@@ -278,6 +279,11 @@ def qualify_identity(qtest, image, process, private_end=PRIVATE_END, display_bar
     assert not qtest.command("readl", VTD + 0x34)
     if mailbox:
         controller.step("memory", 7)
+        for edu in devices:
+            qtest.dma(edu, private_end)
+            qtest.dma(edu, witness, write=True)
+            assert qtest.command("readq", witness) == MARKER
+        controller.step("commands", 8)
         assert qtest.command("readq", VTD + 0x20) == ROOT
         assert qtest.command("readq", VTD + 0xb8) == irta
         assert not qtest.command("readl", VTD + 0x34)
@@ -293,8 +299,8 @@ def qualify_identity(qtest, image, process, private_end=PRIVATE_END, display_bar
         qtest.dma(edu, ROOT, write=True)
         assert qtest.command("readq", ROOT) == root_word
     assert qtest.command("readl", VTD + 0x34) & 2
-    controller.step("verify", 7 if mailbox else 6)
-    controller.step("restore", 14 if mailbox else 13)
+    controller.step("verify", 8 if mailbox else 6)
+    controller.step("restore", 15 if mailbox else 13)
     assert qtest.command("readl", VTD + 0x1c) == 0x41000000
     assert qtest.command("readq", VTD + 0x20) == ORIGINAL_ROOT
     assert qtest.command("readq", VTD + 0xb8) == irta
