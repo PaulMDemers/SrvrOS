@@ -12,4 +12,10 @@ struct bdw_render_config {
 };
 bool intel_bdw_render_build(const struct bdw_render_config *, volatile void *, uint64_t *);
 bool intel_bdw_render_verify(const struct bdw_render_config *, const volatile void *, uint64_t);
+/* Inspect the indirect-batch save, policy readback and ring completion
+ * after retiring the context and synchronizing its RAM. The caller owns
+ * submission, initial zero checks, live bank reads and the traffic hold.
+ * This is local execution evidence only, never peer or GAM completion. */
+bool intel_bdw_render_flush_observed(const struct bdw_render_config *, const volatile void *,
+                                     uint64_t descriptor, const uint32_t restored[8]);
 #endif

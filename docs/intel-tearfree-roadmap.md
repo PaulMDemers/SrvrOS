@@ -92,6 +92,36 @@ while its writer pins are held. Unowned pulses cannot grant the ticket.
 The Air lacks a verified hardware provider for those destination masks
 and a maintained GPM request. The native image issues no translation store.
 
+### Native post-reset checks
+
+The page image now runs the [control checks](../kernel/src/drivers/intel_gt_page_control.inc)
+on both sides of the temporary PTE and invalidation mappings. The same
+reset epoch, reserved slot and sealed engine ports must survive the whole
+interval. Each pass rechecks the post-reset queue and context snapshots,
+reads all 26 Air PCI functions twice and compares their identity, command
+and header across passes. The bus-master masks describe current enables.
+Even a zero mask would leave earlier posted writes unaccounted for.
+
+A separate VMM writer pin covers the uncached MCR selector page during
+each pass. With both slices powered, steer all eight banks, verify each
+selection, read the pipeline and power-manager policies, then restore and
+read back the original selector before releasing its pin. Reject a narrow
+power-manager policy or any policy drift. These operations establish the
+configured scope of a future flush. They do not trigger one. The original
+10 ms phase budget applies across both passes and the page checks.
+
+The separate [render image](../kernel/diagnostics/intel_bdw_bcs_context.c)
+now saves the selected L3 policy to page 5 offset 320 after the stalled
+DC flush and before restoring from offset 256. The two-cache-line batch
+uses the Broadwell [i915 workaround](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/gt/intel_lrc.c#L1619-L1702)
+with one additional register store. The execution checker expects the
+original and temporary values, all eight restored banks, unchanged ring
+and indirect batch contents, and the context's private post-sync marker.
+The caller must retire the context and synchronize RAM before that check.
+This checker has only run on modeled results. The native command image
+remains unsubmitted because it needs 24 protected GGTT mappings. It cannot
+establish permission to create the first of those mappings.
+
 ## Boot ownership decision
 
 SrvrOS currently approaches the first bind as a loan of firmware's populated

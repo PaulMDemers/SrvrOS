@@ -20,7 +20,8 @@ static bool flush(void *base, uint32_t size)
         const uint32_t *batch=ram+4096, *state=ram+7*1024;
         assert(batch[6] == 0xb118 && batch[7] == 0x40600000);
         assert(batch[8] == 0x7a000004 && batch[9] == 0x00100020);
-        assert(batch[3] == 0x10005100 && batch[16] == batch[3]);
+        assert(batch[3] == 0x10005100 && batch[20] == batch[3]);
+        assert(batch[14]==0x12400002 && batch[15]==0xb118 && batch[16]==0x10005140 && !batch[17]);
         assert(peer_rcs.descriptor == 0x11000612dull);
         assert(state[1]==0x1100101b && state[3]==0xf0009 && state[7]==24 &&
             state[9]==0x10000000 && state[11]==1 && state[26]==0x21c4 &&
@@ -109,6 +110,30 @@ int main(void)
     uint64_t d=peer_rcs.descriptor;
     assert(!intel_bdw_render_verify(&c,ram,d^32));
     assert(!intel_bdw_render_build(&c,ram,(uint64_t *)ram));
+    uint32_t restored[8];
+    for (unsigned i=0;i<8;++i) restored[i]=0x40400000;
+    assert(!intel_bdw_render_flush_observed(&c,ram,d,restored));
+    ram[31*1024]=(uint32_t)c.marker;
+    ram[31*1024+1]=c.marker>>32;
+    assert(!intel_bdw_render_flush_observed(&c,ram,d,restored));
+    ram[5*1024+64]=0x40400000;
+    assert(!intel_bdw_render_flush_observed(&c,ram,d,restored));
+    ram[5*1024+80]=0x40600000;
+    assert(intel_bdw_render_flush_observed(&c,ram,d,restored));
+    assert(!intel_bdw_render_flush_observed(&c,ram,d^1,restored));
+    for (unsigned i=0;i<8;++i) {
+        restored[i]^=1u<<21;
+        assert(!intel_bdw_render_flush_observed(&c,ram,d,restored));
+        restored[i]^=1u<<21;
+    }
+    const unsigned pages[]={0,4,5,31};
+    for (unsigned n=0;n<4;++n) for (unsigned i=0;i<1024;++i) {
+        unsigned pos=pages[n]*1024+i;
+        ram[pos]^=1;
+        assert(!intel_bdw_render_flush_observed(&c,ram,d,restored));
+        ram[pos]^=1;
+    }
+    assert(!intel_bdw_render_verify(&c,ram,d));
     c.first=0xffa00;
     assert(!intel_bdw_render_build(&c,ram,&d));
     c.first=BDW_RENDER_FIRST;

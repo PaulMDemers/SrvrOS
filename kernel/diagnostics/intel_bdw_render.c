@@ -92,3 +92,22 @@ bool intel_bdw_render_verify(const struct bdw_render_config *c, const volatile v
         if (ram[i]!=word(&w,i)) return false;
     return true;
 }
+
+bool intel_bdw_render_flush_observed(const struct bdw_render_config *c, const volatile void *base,
+                                     uint64_t descriptor, const uint32_t restored[8])
+{
+    struct render_words w={0};
+    if (!restored || !valid(c,base) || !encode(c,&w) || descriptor!=w.descriptor) return false;
+    const volatile uint32_t *ram=base;
+    const volatile uint32_t *save=ram+5*PAGE_WORDS, *result=ram+RESULT*PAGE_WORDS;
+    /* These pages have no other writers in the single-use command image.
+     * Hardware updates the context and HWSP separately. */
+    for (unsigned i=0;i<PAGE_WORDS;++i) {
+        uint32_t policy=i==64 ? 0x40400000u : i==80 ? 0x40600000u : 0;
+        uint32_t expected=i==0 ? (uint32_t)c->marker : i==1 ? (uint32_t)(c->marker>>32) : 0;
+        if (save[i]!=policy || result[i]!=expected || ram[i]!=word(&w,i) ||
+            ram[4*PAGE_WORDS+i]!=word(&w,4*PAGE_WORDS+i)) return false;
+    }
+    for (unsigned i=0;i<8;++i) if (restored[i]!=0x40400000u) return false;
+    return true;
+}

@@ -34,7 +34,7 @@ bool intel_bdw_bcs_marker_context_verify(const struct intel_bdw_bcs_context_conf
                                          volatile const uint32_t *,uint64_t descriptor);
 /* Candidate RCS indirect context for the borrowed 32-page command interval.
  * Pages 0..3 belong to BCS. Page 4 holds this batch, and page 5 holds its
- * private register-save word. Preparing it on the CPU grants no GPU access. */
+ * register save and policy readback. Preparing it grants no GPU access. */
 struct intel_bdw_rcs_indirect {
  uint32_t pointer, words[32];
 };

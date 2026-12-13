@@ -51,6 +51,9 @@ static bool page_traffic_read(unsigned phase)
     return true;
 }
 
+static bool page_control_check(unsigned phase);
+static void page_control_report(void);
+
 static bool gt_page_pair(void)
 {
     const struct vmm_reserved_guard *g=&slot_widi.guard;
@@ -62,7 +65,7 @@ static bool gt_page_pair(void)
         result.mmio_base+BOOT_DRIVER_PTE!=gt_page_pa[1]+8 ||
         result.mmio_base+INTEL_GGTT_INVALIDATE_REGISTER!=gt_page_pa[2]+8) return false;
     gt_page.epoch=boot_page_preflight.epoch;
-    if (!gt_page_alias(1,true) || !gt_page_alias(2,true) ||
+    if (!page_control_check(0) || !gt_page_alias(1,true) || !gt_page_alias(2,true) ||
         !vmm_reserved_guard_pin_writer_pair(g,gt_page.root,gt_page_pa[1],GT_PAGE_VA+4096,
             gt_page_pa[2],GT_PAGE_VA+8192,&gt_page.bind.page)) return false;
     gt_page.paired=true;
@@ -88,12 +91,14 @@ static bool gt_page_pair(void)
     gt_page.paired=false;
     if (!gt_page_alias(2,false) || !gt_page_alias(1,false) ||
         !boot_page_preflight_live() || !bootstrap_guard() || !bootstrap_tick()) return false;
+    if (!page_control_check(1)) return false;
     gt_page.returned=true;
     return true;
 }
 
 static void gt_page_report(void)
 {
+    page_control_report();
     for (unsigned n=0;n<page_traffic.count;++n) {
         const uint32_t *v=page_traffic.words[n];
         console_printf("intel-gt-page-traffic: n=%u req=%x reply=%x reset=%x rcs=%x vcs0=%x vcs1=%x bcs=%x vecs=%x idle=%x win=%x l3=%x authority=none\n",

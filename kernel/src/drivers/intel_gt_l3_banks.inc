@@ -7,7 +7,18 @@ static struct {
     bool captured, restored;
 } gt_banks;
 
+#ifdef SRVROS_INTEL_GT_PAGE
+static bool page_steering;
+static bool page_control_live(void);
+#define GT_BANK_PAT (page_steering ? 2u : 3u)
+#else
+#define GT_BANK_PAT 3u
+#endif
+
 static bool gt_bank_live(void) {
+#ifdef SRVROS_INTEL_GT_PAGE
+    if (page_steering) return page_control_live();
+#endif
     return gt_flush.samples == 1 && gt_flush_live() && !gt_memory.d.object &&
         bootstrap_tick() && gt_bootstrap_native.last - gt_flush.begin[1] <= BDW_BOOT_PHASE_US;
 }
@@ -16,7 +27,7 @@ static bool gt_bank_mapping(unsigned i, bool create) {
     if (!gt_bank_live() || i > 1) return false;
     uint64_t va = GT_MEMORY_VA + i * 4096, physical = result.mmio_base + (i ? 0xb000 : 0);
     unsigned bit = 1u << i, mtrr, pat, effective;
-    if (!x86_cache_page(&gt_bootstrap_native.cache, physical, 3, &mtrr, &pat, &effective) || effective)
+    if (!x86_cache_page(&gt_bootstrap_native.cache, physical, GT_BANK_PAT, &mtrr, &pat, &effective) || effective)
         return false;
 #ifdef SRVROS_INTEL_DISPLAY_HOST_TEST
     (void)va;
@@ -26,7 +37,8 @@ static bool gt_bank_mapping(unsigned i, bool create) {
     if (create) {
         if (!backing_range_reserved(physical, 4096) ||
             vmm_virt_to_phys_in_space(gt_bootstrap_native.root, va, &actual)) return false;
-        uint64_t flags = VMM_PAGE_NO_EXECUTE | VMM_PAGE_CACHE_DISABLE | VMM_PAGE_WRITE_THROUGH;
+        uint64_t flags = VMM_PAGE_NO_EXECUTE | VMM_PAGE_CACHE_DISABLE;
+        if (GT_BANK_PAT == 3) flags |= VMM_PAGE_WRITE_THROUGH;
         if (!i) flags |= VMM_PAGE_WRITABLE;
         if (!vmm_map_page_in_space(gt_bootstrap_native.root, va, physical, flags)) return false;
     } else if (!vmm_virt_to_phys_in_space(gt_bootstrap_native.root, va, &actual) || actual != physical ||
@@ -49,7 +61,7 @@ static bool gt_bank_aliases(void) {
         struct vmm_alias_observation a;
         if (!vmm_diagnostic_kernel_alias(gt_bootstrap_native.root, GT_MEMORY_VA + i * 4096,
                 result.mmio_base + (i ? 0xb000 : 0), 1, gt_bootstrap_native.cache.cpu.physical_bits, &a, NULL) ||
-            a.pages != 1 || a.leaves != 1 || a.writable != !i || a.pat_index != 3 ||
+            a.pages != 1 || a.leaves != 1 || a.writable != !i || a.pat_index != GT_BANK_PAT ||
             a.no_execute != 1 || a.leaf_sizes != 1 || a.user) return false;
     }
     return true;
@@ -124,3 +136,8 @@ static void gt_bank_report(void) {
         console_printf("intel-l3-bank: v=1 n=%u selector=%x sqc=%x scratch=%x\n",
             (uint64_t)i, (uint64_t)gt_banks.selector[i], (uint64_t)gt_banks.pipe[i], (uint64_t)gt_banks.pm[i]);
 }
+
+#undef GT_BANK_PAT
+#ifdef SRVROS_INTEL_GT_PAGE
+#include "intel_gt_page_control.inc"
+#endif

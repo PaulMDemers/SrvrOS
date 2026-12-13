@@ -104,6 +104,9 @@ static bool intel_display_test_range_translate(uint64_t *);
 static bool intel_display_test_range_alias(struct vmm_alias_observation *);
 #ifdef SRVROS_INTEL_GT_FLUSH
 #ifdef SRVROS_INTEL_GT_PAGE
+#include <srvros/intel_peer_pci_hold.h>
+#include "intel_air_pci_fixture.inc"
+static bool intel_display_test_page_pci(unsigned,struct intel_peer_pci_function *);
 static bool intel_display_test_page_alias(unsigned,uint64_t,uint64_t,bool);
 static bool intel_display_test_page_pair(unsigned,uint64_t *,uint32_t *);
 static bool intel_display_test_page_witness(unsigned,uint64_t *);
@@ -459,6 +462,15 @@ static unsigned host_widi_count;
 static bool host_aperture[GT_COMMAND_PAGES];
 #ifdef SRVROS_INTEL_GT_PAGE
 static unsigned page_maps;
+static bool page_selector;
+static bool intel_display_test_page_pci(unsigned i,struct intel_peer_pci_function *p) {
+ static unsigned calls;
+ assert(i<26 && page_control_live() && gpu_command==3 && model_engine_ro==31);
+ *p=captured[i];
+ if(i==1)p->command=gpu_command;
+ if(page_control.phase && bf("page-peer-drift",i+1))p->command^=4;
+ return !bf("page-peer-read",++calls);
+}
 static bool page_ro, page_pair;
 static bool intel_display_test_page_alias(unsigned i,uint64_t va,uint64_t pa,bool open) {
  assert(i<3 && va==GT_PAGE_VA+i*4096 && pa==gt_page_pa[i] && !page_pair && wake_irq);
@@ -524,6 +536,13 @@ static bool intel_display_test_pipe_writer_blocks_map(uint64_t physical) {
 }
 bool vmm_reserved_guard_pin_writer(const struct vmm_reserved_guard *g,uint64_t root,uint64_t page,uint64_t alias,const void *owner) {
  assert(g==&slot_widi.guard && g->object==g && root==gt_bootstrap_native.root && host_widi_held && wake_irq);
+#ifdef SRVROS_INTEL_GT_PAGE
+ if(owner==&page_control) {
+  assert(page==result.mmio_base && alias==GT_MEMORY_VA && !page_selector && !page_pair && page_steering);
+  if(bf("page-selector",page_control.phase+1))return false;
+  return page_selector=true;
+ }
+#endif
  if(owner==&park_drain) {
   assert(page==INTEL_VTD_DRAIN_UNIT && alias==GT_MEMORY_VA && model_park_drain_pa==page &&
          wake_ack && gpu_command==3 && !host_park_drain_writer && !host_pipe_writer && !host_bcs_writer);
@@ -542,6 +561,9 @@ bool vmm_reserved_guard_pin_writer(const struct vmm_reserved_guard *g,uint64_t r
 }
 bool vmm_reserved_guard_writer_held(const struct vmm_reserved_guard *g,uint64_t root,uint64_t page,uint64_t alias,const void *owner) {
 #ifdef SRVROS_INTEL_GT_PAGE
+ if(owner==&page_control)
+  return page_selector && page_steering && page==result.mmio_base && alias==GT_MEMORY_VA &&
+   !page_pair && gpu_command==3 && model_engine_ro==31;
  if(owner==&gt_page.bind.page)
   return page_pair && page_maps==7 && page_ro && gpu_command==3 && model_engine_ro==31 &&
    ((page==0xc0820000 && alias==GT_PAGE_VA+4096) || (page==0xc0101000 && alias==GT_PAGE_VA+8192)) &&
@@ -564,6 +586,10 @@ static void intel_display_test_slot_writer_sample(uint32_t *hwsp,uint32_t *mask)
 bool vmm_reserved_guard_unpin_writer(const struct vmm_reserved_guard *g,uint64_t root,uint64_t page,uint64_t alias,const void *owner) {
  assert(vmm_reserved_guard_writer_held(g,root,page,alias,owner));
 #ifdef SRVROS_INTEL_GT_PAGE
+ if(owner==&page_control) {
+  if(bf("page-selector-release",page_control.phase+1))return false;
+  page_selector=false;return true;
+ }
  if(owner==&gt_page.bind.page) {
   if(bf("page-unpin",1))return false;
   page_pair=false;return true;
@@ -1142,6 +1168,13 @@ static bool intel_display_test_bank_aliases(void) {
 }
 static void intel_display_test_bank_write(uint32_t target) {
  assert(model_bank_maps==3 && gt_bank_live() && !((target ^ model_selector) & ~(15u<<24)));
+#ifdef SRVROS_INTEL_GT_PAGE
+ if(page_steering) {
+  assert(page_selector);
+  if(!bf("page-steer",page_control.writes))model_selector=target;
+  return;
+ }
+#endif
  if(!bf("bank-post",gt_banks.writes)) model_selector=target;
 }
 static uint32_t intel_display_test_bank_read(unsigned offset) {
@@ -1152,6 +1185,12 @@ static uint32_t intel_display_test_bank_read(unsigned offset) {
   return model_selector;
  }
  assert(i<8 && (offset==GT_L3_PIPE || offset==GT_L3_PM));
+#ifdef SRVROS_INTEL_GT_PAGE
+ if(page_steering) {
+  if(offset==GT_L3_PM)return bf("page-narrow",1+8*page_control.phase+i) ? 16 : 0;
+  return 0x40400000u ^ (page_control.phase && bf("page-policy",i+1));
+ }
+#endif
  if(offset==GT_L3_PM && bf("bank-float",i+1)) return UINT32_MAX;
  return offset==GT_L3_PIPE ? (0x40400000u|i) : (1u|(i==7 ? 16u : 0));
 }
@@ -1472,6 +1511,13 @@ static bool intel_display_test_primary_read(uint32_t offset,uint32_t *out) {
  }
  if(boot_page_preflight.sampling) {
   assert(boot_page_preflight_live() && gpu_command==3 && model_engine_ro==31 && host_widi_held);
+#ifdef SRVROS_INTEL_GT_PAGE
+  if(page_steering && (offset==0x138064 || offset==0x9120)) {
+   assert(page_selector && page_bank_owner());
+   *out=offset==0x9120 ? 3u<<25 : bf("page-power",page_control.phase+1) ? 1u : 3u;
+   return true;
+  }
+#endif
   if(!range_pa) {
    switch(offset) {
    case BOOT_PAGE_MISC_CTRL0:
@@ -1991,6 +2037,7 @@ int main(int argc,char **argv) {
  const struct intel_bdw_gt_bootstrap *r=&gt_bootstrap_native.reset;
  if(intel_display_test_bootstrap_expected()) {
 #ifdef SRVROS_INTEL_GT_PAGE
+  assert(page_control.rounds==2 && !page_selector && !model_bank_maps && model_selector==0x10000008);
   assert(gt_page.returned && gt_page.retired==7 && gt_page.samples==2 && !page_pair &&
          !page_maps && !gt_page.bind.page.stores && gt_page.epoch==gt_bootstrap_native.post.engine_epoch);
 #endif

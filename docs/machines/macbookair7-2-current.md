@@ -8,6 +8,27 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
+## December 12 native page traffic ownership
+
+Air7,2 PR 301 base `9d3588481`, main `2ebfba776`. PRs 567 and 590
+remain separate. Scope covers the isolated page image, guarded L3 bank
+steering, sealed engine queues, peer PCI ownership and render flush evidence.
+Keep the panel active and require an independent destination receipt.
+
+The [post-reset control path](../intel-tearfree-roadmap.md#native-post-reset-checks)
+built in the isolated page kernel. Host testing passed 232 injected
+failures, two eight-bank sweeps with 16 selector writes, four complete
+PCI inventories and the previous flush-image regression. Peer PCI,
+DMA table and render tests passed. The render checker rejected 4096
+single-word changes and eight bank changes. ASan and UBSan passed.
+The peer DMA kernel builds the extended indirect image in RAM only.
+
+No native boot or hardware bind was attempted. The page kernel contains
+the guarded selector and PCI observer and excludes the bind and PTE
+store. Neither the measured PCI enables nor a programmed cache policy
+provides hardware completion. Earlier BAR writes, a held GPM request
+and fresh coherent writeback remain unresolved.
+
 ## December 12 same-session completion
 
 Air7,2 PR 301 base `95d19d512`, main `2ebfba776`. PRs 567 and 590 are

@@ -130,6 +130,9 @@ bool intel_bdw_rcs_indirect_build(uint32_t first, uint32_t pages, struct intel_b
             0x12400002, 0xb118, scratch, 0,     /* save L3SQCREG4 */
             0x11000001, 0xb118, 0x40600000,    /* include coherent lines */
             0x7a000004, 0x00100020, 0, 0, 0, 0, /* stall and flush DC */
+            /* Record the selected policy after the stalled DC flush.
+             * Keep the original restore word on a different cache line. */
+            0x12400002, 0xb118, scratch + 64, 0,
             0x14c00002, 0xb118, scratch, 0,     /* restore L3SQCREG4 */
             0x7a000004, 0x08304000, 0xd0, 0, 0, 0, /* clear SLM via HWSP */
             0x04000001,                         /* MI_ARB_ON */
