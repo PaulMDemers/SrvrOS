@@ -5770,7 +5770,7 @@ test-scanout-transfer: build/tests/scanout-transfer$(HOST_EXE)
 PRIMARY_FLIP_HOST_SOURCES := kernel/src/scanout_publish.c kernel/src/scanout_space.c kernel/diagnostics/intel_bdw_primary_flip.c kernel/diagnostics/intel_bdw_flip_trial.c kernel/diagnostics/intel_bdw_edp_baseline.c tools/test_intel_bdw_flip_rollback.c
 SCANOUT_TRANSFER_HOST_SOURCES := $(PRIMARY_FLIP_HOST_SOURCES) kernel/diagnostics/intel_bdw_bcs_port.c kernel/diagnostics/intel_bdw_stolen_scanout.c kernel/diagnostics/intel_bdw_scanout_page_store.c kernel/src/scanout_handoff.c kernel/diagnostics/intel_bdw_scanout_mapping.c kernel/diagnostics/intel_bdw_ggtt.c kernel/src/scanout_transfer.c kernel/src/scanout_memory.c kernel/src/display_access.c
 SCANOUT_TRANSFER_HOST_SOURCES += kernel/diagnostics/intel_bdw_boot_scanout.c tools/test_intel_bdw_boot_scanout.c
-SCANOUT_TRANSFER_HOST_SOURCES += kernel/diagnostics/intel_bdw_boot_drain.c tools/test_intel_bdw_boot_drain.c
+SCANOUT_TRANSFER_HOST_SOURCES += kernel/diagnostics/intel_bdw_boot_window.c kernel/diagnostics/intel_bdw_boot_drain.c tools/test_intel_bdw_boot_drain.c
 SCANOUT_TRANSFER_HOST_SOURCES += kernel/diagnostics/intel_bdw_existing_flip.c
 SCANOUT_TRANSFER_HOST_SOURCES += kernel/diagnostics/intel_bdw_private_frame.c kernel/diagnostics/intel_bdw_present.c kernel/src/scanout_lifetime.c
 SCANOUT_TRANSFER_HOST_SOURCES += kernel/diagnostics/intel_bdw_present_backend.c kernel/src/display_present.c
@@ -7393,6 +7393,8 @@ test-core: test-intel-gt-range
 INTEL_GT_PRIMARY_FLAGS := $(INTEL_GT_RANGE_FLAGS) -DSRVROS_INTEL_GT_PRIMARY
 INTEL_GT_AUX_FLAGS := $(INTEL_GT_PRIMARY_FLAGS) -DSRVROS_INTEL_GT_AUX
 INTEL_GT_FLUSH_FLAGS := $(INTEL_GT_AUX_FLAGS) -DSRVROS_INTEL_GT_FLUSH -DSRVROS_INTEL_GT_SLOT
+INTEL_GT_PAGE_FLAGS := $(INTEL_GT_FLUSH_FLAGS) -DSRVROS_INTEL_GT_PAGE
+build/tests/intel-gt-page-adapter$(HOST_EXE): private GT_DISPLAY_TEST_FLAGS := $(INTEL_GT_PAGE_FLAGS)
 build/intel-gt-primary/probe.o: kernel/src/drivers/intel_display_probe.c $(wildcard kernel/src/drivers/*.inc) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(INTEL_GT_PRIMARY_FLAGS) -Wframe-larger-than=2048 -c $< -o $@
@@ -7408,11 +7410,13 @@ build/tests/intel-gt-primary-adapter$(HOST_EXE): private GT_DISPLAY_TEST_FLAGS :
 build/tests/intel-gt-aux-adapter$(HOST_EXE): private GT_DISPLAY_TEST_FLAGS := $(INTEL_GT_AUX_FLAGS)
 BDW_COMMAND_IMAGE_SOURCES := kernel/src/drivers/intel_bdw_blitter_image.c kernel/diagnostics/intel_bdw_private_vm.c kernel/diagnostics/intel_bdw_bcs_flush.c kernel/diagnostics/intel_bdw_bcs_context.c
 build/tests/intel-gt-flush-adapter$(HOST_EXE): private GT_SLOT_TEST_SOURCES := $(BDW_COMMAND_IMAGE_SOURCES) kernel/diagnostics/intel_bdw_bcs_port.c kernel/diagnostics/intel_bdw_ggtt.c kernel/src/scanout_space.c kernel/src/scanout_transfer.c
+build/tests/intel-gt-page-adapter$(HOST_EXE): private GT_SLOT_TEST_SOURCES := $(BDW_COMMAND_IMAGE_SOURCES) kernel/diagnostics/intel_bdw_bcs_port.c kernel/diagnostics/intel_bdw_ggtt.c kernel/src/scanout_space.c kernel/src/scanout_transfer.c kernel/diagnostics/intel_bdw_boot_window.c -ffunction-sections -Wl,--gc-sections
 build/tests/intel-gt-flush-adapter$(HOST_EXE): private GT_DISPLAY_TEST_FLAGS := $(INTEL_GT_FLUSH_FLAGS)
-build/tests/intel-gt-primary-adapter$(HOST_EXE) build/tests/intel-gt-aux-adapter$(HOST_EXE) build/tests/intel-gt-flush-adapter$(HOST_EXE): tools/test_intel_gt_bootstrap_adapter.c tools/test_intel_gt_memory_model.inc kernel/diagnostics/intel_vtd_drain.c kernel/diagnostics/intel_ggtt_invalidate.c $(wildcard tools/test_intel*adapter.c) tools/test_intel_display_probe.c $(wildcard kernel/src/drivers/*.inc) $(INTEL_RING_TRANSITION_HOST_SOURCES) kernel/diagnostics/intel_bdw_gt_bootstrap.c kernel/src/drivers/intel_pci_requester.c kernel/src/x86_cache.c $(PRIMARY_RANGE_HOST_SOURCES) $(KERNEL_HEADERS)
+build/tests/intel-gt-page-adapter$(HOST_EXE) build/tests/intel-gt-primary-adapter$(HOST_EXE) build/tests/intel-gt-aux-adapter$(HOST_EXE) build/tests/intel-gt-flush-adapter$(HOST_EXE): tools/test_intel_gt_bootstrap_adapter.c tools/test_intel_gt_memory_model.inc kernel/diagnostics/intel_vtd_drain.c kernel/diagnostics/intel_ggtt_invalidate.c $(wildcard tools/test_intel*adapter.c) tools/test_intel_display_probe.c $(wildcard kernel/src/drivers/*.inc) $(INTEL_RING_TRANSITION_HOST_SOURCES) kernel/diagnostics/intel_bdw_gt_bootstrap.c kernel/src/drivers/intel_pci_requester.c kernel/src/x86_cache.c $(PRIMARY_RANGE_HOST_SOURCES) $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(HOST_CC) $(GT_DISPLAY_TEST_FLAGS) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< $(GT_SLOT_TEST_SOURCES) kernel/diagnostics/intel_vtd_drain.c kernel/diagnostics/intel_ggtt_invalidate.c $(INTEL_RING_TRANSITION_HOST_SOURCES) kernel/diagnostics/intel_bdw_gt_bootstrap.c kernel/src/drivers/intel_pci_requester.c kernel/src/x86_cache.c $(PRIMARY_RANGE_HOST_SOURCES) -o $@
-build/tests/intel-gt-flush-adapter$(HOST_EXE): $(BDW_COMMAND_IMAGE_SOURCES) kernel/diagnostics/intel_bdw_bcs_port.c kernel/diagnostics/intel_bdw_ggtt.c kernel/src/scanout_space.c kernel/src/scanout_transfer.c
+build/tests/intel-gt-page-adapter$(HOST_EXE): kernel/diagnostics/intel_bdw_boot_window.c
+build/tests/intel-gt-page-adapter$(HOST_EXE) build/tests/intel-gt-flush-adapter$(HOST_EXE): $(BDW_COMMAND_IMAGE_SOURCES) kernel/diagnostics/intel_bdw_bcs_port.c kernel/diagnostics/intel_bdw_ggtt.c kernel/src/scanout_space.c kernel/src/scanout_transfer.c
 build/tests/intel-gt-primary-boot$(HOST_EXE): tools/test_intel_gt_boot.c kernel/src/drivers/intel_gt_boot.c $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(HOST_CC) $(INTEL_GT_PRIMARY_FLAGS) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/intel_gt_boot.c -o $@
@@ -7437,6 +7441,17 @@ test-intel-gt-aux: build/tests/intel-gt-aux-adapter$(HOST_EXE) build/tests/intel
 	PYTHONPATH=tools $(PYTHON) -m unittest -v test_intel_gt_aux
 test-core: test-intel-gt-aux
 
+build/intel-gt-page/probe.o: kernel/src/drivers/intel_display_probe.c $(wildcard kernel/src/drivers/*.inc) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INTEL_GT_PAGE_FLAGS) -Wframe-larger-than=2048 -c $< -o $@
+build/intel-gt-page/boot.o: kernel/src/drivers/intel_gt_boot.c $(ZIG) $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INTEL_GT_PAGE_FLAGS) -Wframe-larger-than=2048 -c $< -o $@
+build/intel-gt-page/window.o: kernel/diagnostics/intel_bdw_boot_window.c $(ZIG) $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INTEL_GT_PAGE_FLAGS) -Wframe-larger-than=2048 -c $< -o $@
+build/intel-gt-page/srvros.elf: build/intel-gt-page/window.o build/intel-stolen/private_vm.o build/intel-stolen/bcs_flush.o build/intel-bcs-context/context.o build/intel-gt-flush/bcs-port.o build/intel-joint/page.o $(INTEL_GT_MEMORY_HEAD) build/intel-gt-page/probe.o $(INTEL_GT_MEMORY_OWNER) build/intel-gt-page/boot.o build/intel-gt-primary/range.o $(INTEL_GT_MEMORY_BASE) kernel/linker.ld
+	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
 build/intel-gt-flush/probe.o: kernel/src/drivers/intel_display_probe.c $(wildcard kernel/src/drivers/*.inc) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(INTEL_GT_FLUSH_FLAGS) -Wframe-larger-than=2048 -c $< -o $@
@@ -7451,6 +7466,11 @@ build/intel-gt-flush/srvros.elf: build/intel-stolen/private_vm.o build/intel-sto
 build/tests/intel-gt-flush-boot$(HOST_EXE): tools/test_intel_gt_boot.c kernel/src/drivers/intel_gt_boot.c $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(HOST_CC) $(INTEL_GT_FLUSH_FLAGS) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/intel_gt_boot.c -o $@
+.PHONY: test-intel-gt-page
+test-intel-gt-page: build/tests/intel-gt-page-adapter$(HOST_EXE)
+	PYTHONPATH=tools $(PYTHON) -m unittest -v test_intel_gt_page
+test-core: test-intel-gt-page
+
 .PHONY: test-intel-gt-flush
 test-intel-gt-flush: build/tests/intel-gt-flush-adapter$(HOST_EXE) build/tests/intel-gt-flush-boot$(HOST_EXE) build/tests/intel-gt-aux-boot$(HOST_EXE)
 	PYTHONPATH=tools $(PYTHON) -m unittest -v test_intel_gt_flush

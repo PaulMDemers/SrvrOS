@@ -1,3 +1,4 @@
+#include <srvros/intel_bdw_boot_window.h>
 #include <srvros/intel_bdw_boot_drain.h>
 #include <srvros/intel_bdw_edp_baseline.h>
 #include <srvros/intel_bdw_existing_flip.h>
@@ -9,7 +10,7 @@
 static const uint64_t mmio = 0xc0000000, aperture = 0xb0000000, bytes = 0x10000000;
 static const uint64_t fence = 0x02200000, original = 0x8f005001;
 static const uint64_t first_framebuffer = 0x8c001000;
-static const uint64_t framebuffer_bytes = 0x600000;
+static uint64_t framebuffer_bytes = 0x600000;
 static const uint32_t original_selector = 0x47001122;
 enum { SLOT = 12292, DRIVER_SLOT = 16385, UPPER_SLOT = 0xffa00000u / 4096, TICKET = 127 };
 static struct bdw_boot_drain trial;
@@ -40,9 +41,45 @@ static bool is(const struct fixture *f, const char *mode)
     return !strcmp(f->mode, mode);
 }
 
+/* Real aligned volatile loads/stores. Only the device's response to the
+ * trigger, access pins and traffic providers are modeled here. */
+const struct vmm_reserved_guard window_guard={&window_guard,19};
+static _Alignas(4096) volatile uint64_t window_table[512], window_view[512];
+static _Alignas(4096) volatile uint32_t window_reg[1024];
+static struct bdw_boot_window window;
+static bool lost_pin;
+bool test_window_alias(uint64_t root,uint64_t page,uint64_t alias,const void *owner)
+{
+    if (lost_pin || root!=0x4000) return false;
+    if (!owner) return page==0xb4001000 && alias==(uintptr_t)window_view;
+    return owner==&bind.page && ((page==0xc0820000 && alias==(uintptr_t)window_table) ||
+        (page==0xc0101000 && alias==(uintptr_t)window_reg));
+}
+
+static void window_step(struct fixture *f)
+{
+    if (f->pte!=window_table[1]) {
+        assert(f->active==TICKET && f->stores==f->invalidates && f->stores<2);
+        f->pte=window_table[1];
+        ++f->stores;
+        if (is(f,"inherited-window-lost")) lost_pin=true;
+    }
+    if (!window_reg[2]) return;
+    assert(window_reg[2]==1 && f->active==TICKET && f->invalidates+1==f->stores);
+    if (is(f,"inherited-window-post")) return;
+    window_reg[2]=0;
+    ++f->invalidates;
+    if ((f->stores==1 && is(f,"inherited-window-stale")) ||
+        (f->stores==2 && is(f,"inherited-window-rollback"))) return;
+    f->translation=f->pte;
+    window_view[0]=f->stores==1 ? 9 : 7;
+    window_view[511]=f->stores==1 ? 10 : 8;
+}
+
 static uint64_t clock_now(void *opaque)
 {
     struct fixture *f = opaque;
+    if (window.attempted) window_step(f);
     if (f->final_guard_reads == 2 && is(f,"surface-final-peer-at-clock"))
         ++f->final_guard_clocks;
     if (bind.page.store_pending && is(f,"inherited-owner-at-clock") && ++f->store_clocks == 3)
@@ -361,7 +398,7 @@ static bool peer_writes_retired(void *opaque, const struct bdw_boot_page_source 
            display_access_pinned(&source->binding.display));
     if (!f->active) {
         assert(f->drain->state == BDW_DRAIN_ADMITTING);
-        return !is(f,"inherited-peer-write-pending") && !is(f,"upper-peer-pending");
+        return !is(f,"inherited-window-peer") && !is(f,"inherited-peer-write-pending") && !is(f,"upper-peer-pending");
     }
     assert(f->active == TICKET && f->drain->engine_acks == 31 && f->drain->l3_ack);
     return !is(f,"inherited-peer-proof-lost");
@@ -819,6 +856,34 @@ int test_bdw_boot_drain(const char *mode)
             occupied.marker[0] = private_marker[0];
             occupied.marker[1] = private_marker[1];
             uint64_t first = first_framebuffer + (is(&f,"inherited-wrong-backing") ? 4096 : 0);
+            if (!strncmp(f.mode,"inherited-window-",17)) {
+                framebuffer_bytes=BDW_EDP_BACKING_PAGES*4096ull;
+                uint64_t baseline[2]={7,8};
+                window_table[1]=f.pte;
+                window_view[0]=7;
+                window_view[511]=is(&f,"inherited-window-baseline") ? 11 : 8;
+                assert(display_access_pin(&token));
+                assert(intel_bdw_boot_window_open(&window,&bind,&f.range,&window_guard,
+                    0x4000,3,(uintptr_t)window_view,(uintptr_t)window_table,(uintptr_t)window_reg,baseline));
+                struct bdw_boot_page_binding stale=occupied;
+                stale.epoch++;
+                assert(!intel_bdw_boot_window_bind(&window,&stale,&io,&page) && !window.attempted);
+                ok=intel_bdw_boot_window_bind(&window,&occupied,&io,&page);
+                bool pass=is(&f,"inherited-window-ok"), peer=is(&f,"inherited-window-peer");
+                bool initial=is(&f,"inherited-window-baseline");
+                unsigned stores=peer || initial ? 0 : pass || is(&f,"inherited-window-rollback") ? 2 : 1;
+                assert(ok==pass && f.stores==stores && f.releases==(unsigned)pass);
+                assert(window_table[1]==(stores==1 ? (PRIVATE|1) : occupied.original));
+                assert(!intel_bdw_boot_window_bind(&window,&occupied,&io,&page));
+                assert(intel_bdw_boot_window_close(&window)==(pass||peer));
+                assert(bind.hold.state==(pass ? BDW_DRAIN_RETURNED : peer ? BDW_DRAIN_REFUSED : BDW_DRAIN_RETAINED));
+                if (pass || peer) {
+                    assert(display_access_unpin(&token) && display_access_release(&token,true));
+                    assert(f.translation==occupied.original && !f.active);
+                } else assert(f.active==TICKET && !display_access_release(&token,true));
+                printf("PASS %s\n",mode);
+                return 0;
+            }
             ok = intel_bdw_boot_bind_inherited(&bind,&occupied,&f.range,first,framebuffer_bytes,&io,&page);
             assert(!intel_bdw_boot_bind_inherited(&bind,&occupied,&f.range,first,framebuffer_bytes,&io,&page));
             bool passed = is(&f,"inherited-roundtrip") || is(&f,"inherited-l3-after-engine");

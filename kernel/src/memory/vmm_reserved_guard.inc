@@ -273,7 +273,7 @@ bool vmm_reserved_guard_exclude_io_range(const struct vmm_reserved_guard *g,uint
 }
 bool vmm_reserved_guard_hold_readonly_registers(const struct vmm_reserved_guard *g,uint64_t root,
                                                 const struct vmm_alias_span *spans,unsigned count) {
- if(!spans || !count || count>VMM_ALIAS_SPANS || count>VMM_GUARD_IO_LIMIT-reserved_guard.readonly_count ||
+ if(!spans || !count || count>VMM_ALIAS_SPANS || count>sizeof reserved_guard.readonly / sizeof reserved_guard.readonly[0]-reserved_guard.readonly_count ||
     !reserved_guard_aperture_held(g,root) || reserved_guard.io_borrower ||
     __atomic_load_n(&reserved_mutations,__ATOMIC_SEQ_CST))return false;
  struct vmm_alias_span batch[VMM_ALIAS_SPANS];

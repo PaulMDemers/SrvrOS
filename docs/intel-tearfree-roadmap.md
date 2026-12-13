@@ -294,12 +294,27 @@ invalidation, again before its posting read, and again before checking the
 aperture marker. The adapter verifies the last PTE and both pinned BAR0
 aliases before each access. The posting read orders the trigger. The
 aperture marker independently verifies the translation. The boot owner
-still has to establish the live grant and pin the effective UC leaves.
-The current pre-reopen guard excludes all CPU mappings of the target
-aperture page. The writable diagnostic needs the narrower policy of one
-frozen read-only alias for that page while keeping direct CPU aliases of the
-GGTT table RAM excluded. The current native checkpoint supplies observations
-only. [Boot-page protocol](../kernel/diagnostics/intel_bdw_boot_scanout.c)
+still has to establish the live grant.
+
+The separate `gt-bootstrap-page-v1` image reserves slot 16385 for the
+reset owner. It replaces that slot's CPU exclusion with one pinned,
+read-only UC view at BAR2 physical address `0xb4001000`. Direct access to
+the table RAM stays excluded. The prior flush image keeps both exclusions.
+The new image compares the first and last 64-bit words across the reset
+and PCI restore. With the five submission ports sealed, it temporarily
+pins the PTE and invalidation register pages to the same transaction,
+checks both registers twice and rechecks Pipe A before retiring the pair.
+
+The [single-page window](../kernel/diagnostics/intel_bdw_boot_window.c)
+also implements a guarded bind and restore for host and Q35 tests. The
+native image calls only open, check and close. Slot 16385 points at the
+first page of the visible framebuffer. Before invoking bind on the Air,
+keep the display pinned and supply continuous firmware and peer exclusion,
+destination completion of earlier peer writes and a fresh coherent GPU
+writeback acknowledgement in the same reset epoch. An uncertain store
+or failed restoration retains ownership. No display flip is issued.
+
+[Boot-page protocol](../kernel/diagnostics/intel_bdw_boot_scanout.c)
 · [System Agent register semantics](intel-ggtt-invalidation.md#hardware-scope)
 
 ### Shared driver-owned transfers

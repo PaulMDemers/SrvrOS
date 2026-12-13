@@ -8,6 +8,23 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
+## December 12 single-page boot takeover
+
+Air7,2 PR 301 base `badd53d64`, main `2ebfba776`. Scope covers the boot
+GT reset owner, single-page aperture and guarded GGTT writer pair, VMM
+read-only capacity and rollback tests. Keep Pipe A and its backing pinned.
+No translation store without continuous engine and peer completion.
+
+The opt-in `build/intel-gt-page/srvros.elf` checks the guarded mappings
+without changing the translation. The modeled reset preserved the panel
+and both page samples. All 24 injected failures stopped with zero stores.
+Q35 passed 371 cases, including seven guarded window cases covering
+success, stale forward and restored translations, a failed posting read,
+lost ownership, missing peer completion and baseline drift. The native
+boot path still needs the same-epoch hardware completion signals described
+in the [roadmap](../intel-tearfree-roadmap.md#implementation-order).
+No physical trial, boot media changes or flip in this round.
+
 ## December 12 native Broadwell render context
 
 Air7,2 PR 301 base `bd61169cf`, main `2ebfba776`. Scope covers the peer

@@ -494,6 +494,13 @@ static void readonly_registers(void) {
   assert(vmm_reserved_guard_hold_readonly_registers(&guard,root,&second,1));
   assert(vmm_reserved_guard_readonly_registers_held(&guard,root,bank,2));
   assert(!vmm_reserved_guard_readonly_registers_held(&guard,root,unknown,2));
+  /* Twelve register leaves plus one aperture witness. */
+  for(unsigned i=2;i<=14;i++) {
+   struct vmm_alias_span extra={va+(i+1)*4096,reg+i*4096,1};
+   t[3][i+1]=extra.physical|flags;
+   assert(vmm_reserved_guard_hold_readonly_registers(&guard,root,&extra,1)==(i<13));
+   assert(vmm_reserved_guard_readonly_alias_held(&guard,root,extra.physical,extra.virtual_base)==(i<13));
+  }
   guard_cr0=0;
   assert(!vmm_reserved_guard_readonly_registers_held(&guard,root,&reg,1));
   assert(!vmm_reserved_guard_readonly_alias_held(&guard,root,reg,va));

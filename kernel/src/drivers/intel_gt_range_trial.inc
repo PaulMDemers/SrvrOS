@@ -147,7 +147,12 @@ static bool boot_driver_slot_returned;
 
 static bool boot_driver_slot_held(void) {
  return boot_driver_slot_serial && boot_driver_slot.serial==boot_driver_slot_serial &&
-  !boot_driver_slot.lender && !boot_driver_slot.driver && !boot_driver_slot.firmware &&
+  !boot_driver_slot.lender && !boot_driver_slot.firmware &&
+#ifdef SRVROS_INTEL_GT_PAGE
+  boot_driver_slot.driver==&gt_bootstrap_native && !boot_driver_slot.sealed &&
+#else
+  !boot_driver_slot.driver &&
+#endif
   scanout_interval_held(&boot_driver_slot,result.mmio_base,window_result.aperture_base,
     window_result.aperture_bytes,window_result.endpoint.fence_end,(struct scanout_space_range){BOOT_DRIVER_SLOT,1});
 }
@@ -218,13 +223,20 @@ static bool boot_surface_reserved(void) {
    window_result.aperture_bytes,window_result.endpoint.fence_end,boot_surface_pages);
 }
 
+#ifdef SRVROS_INTEL_GT_PAGE
+#include "intel_gt_page_window.inc"
+#endif
 static bool slot_widi_live(void) {
  uint64_t root=gt_bootstrap_native.root;
  if(!slot_widi.acquired || slot_widi.closed || slot_widi.pages!=3 ||
     slot_widi.command_pages!=GT_COMMAND_PAGES || slot_widi.driver_exclusions!=2 ||
     !boot_surface_reserved() || !vmm_reserved_guard_aperture_held(&slot_widi.guard,root,boot_surface.aperture) ||
     !pmm_frame_has_tag(slot_widi.driver_table,PMM_FRAME_RESERVED) ||
+#ifdef SRVROS_INTEL_GT_PAGE
+    !gt_page_view_held() ||
+#else
     !vmm_reserved_guard_excludes_io_page(&slot_widi.guard,root,slot_widi.driver_aperture) ||
+#endif
     !vmm_reserved_guard_excludes_io_page(&slot_widi.guard,root,slot_widi.driver_table) ||
     !intel_hda_gpu_live(&joint.scope) || !vmm_reserved_guard_io_page_held(&slot_widi.guard,root,
         window_result.aperture_base+(uint64_t)GT_SECOND_SLOT*4096))return false;
@@ -266,7 +278,11 @@ static bool slot_driver_cpu_guard(uint64_t root) {
  slot_widi.driver_aperture=window_result.aperture_base+offset;
  slot_widi.driver_table=bgsm+table_offset;
  if(!pmm_frame_has_tag(slot_widi.driver_table,PMM_FRAME_RESERVED) ||
+#ifdef SRVROS_INTEL_GT_PAGE
+    !gt_page_view_open())return false;
+#else
     !vmm_reserved_guard_exclude_io_range(&slot_widi.guard,root,slot_widi.driver_aperture,1))return false;
+#endif
  slot_widi.driver_exclusions=1;
  if(!vmm_reserved_guard_exclude_io_range(&slot_widi.guard,root,slot_widi.driver_table,1))return false;
  slot_widi.driver_exclusions=2;
@@ -477,6 +493,9 @@ static bool gt_slot_return(void) {
   return false;
  }
  slot_widi.closed=true;
+#ifdef SRVROS_INTEL_GT_PAGE
+ if(!gt_page_view_close())return false;
+#endif
  if(!command_aperture_close() || !bootstrap_tick() || !scanout_transfer_close(&independent_slot,&independent_token))return false;
  independent_returned=true;
 #endif

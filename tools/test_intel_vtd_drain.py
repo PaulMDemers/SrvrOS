@@ -97,7 +97,7 @@ class Drain(unittest.TestCase):
                                                 "build/intel-edp-span-drain/vtd.o:",
                                             "build/tests/intel-dual-drain$(HOST_EXE):",
                                                 "build/tests/intel-gt-range-adapter$(HOST_EXE):",
-                                                "build/tests/intel-gt-primary-adapter$(HOST_EXE) build/tests/intel-gt-aux-adapter$(HOST_EXE) build/tests/intel-gt-flush-adapter$(HOST_EXE):")) for line in references))
+                                                "build/tests/intel-gt-page-adapter$(HOST_EXE) build/tests/intel-gt-primary-adapter$(HOST_EXE) build/tests/intel-gt-aux-adapter$(HOST_EXE) build/tests/intel-gt-flush-adapter$(HOST_EXE):")) for line in references))
         callers = ('intel_vtd_drain_trial.inc', 'intel_source_engines_trial.inc',
                    'intel_gt_memory_trial.inc', 'intel_edp_baseline_trial.inc', 'intel_gt_park_drain.inc')
         for path in (ROOT / 'kernel/src').rglob('*'):

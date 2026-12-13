@@ -1,0 +1,32 @@
+"""Single-page reset owner using the native driver with modeled ports."""
+import subprocess
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+ADAPTER = ROOT / 'build/tests/intel-gt-page-adapter'
+
+
+class PageOwner(unittest.TestCase):
+    def exercise(self, mode, index=0):
+        p = subprocess.run([ADAPTER, mode, str(index)], cwd=ROOT, text=True,
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30)
+        self.assertEqual(p.returncode, 0, p.stdout[-500:])
+        return p.stdout
+
+    def test_reset_preserves_alias_and_panel(self):
+        log = self.exercise('pass')
+        self.assertIn('slot=16385 epoch=2 guard=1 checks=6 samples=2 paired=0 returned=1 '
+                      'mapped=0 retired=7 stores=0 invalidations=0 authority=none', log)
+        self.assertIn('commands=2 pci=', log)
+        self.assertIn('pulses=2 hit=0 complete=1', log)
+
+    def test_lost_window_never_releases_owner(self):
+        for mode, count in [('map', 3), ('retire', 3), ('ro', 1), ('pin', 1), ('unpin', 1),
+                            ('witness', 2), ('witness-drift', 1), ('read', 2), ('drift', 2),
+                            ('busy', 2), ('lost', 6)]:
+            for position in range(1, count+1):
+                with self.subTest(mode=mode, position=position):
+                    log = self.exercise('page-'+mode, position)
+                    self.assertIn('hit=1 complete=0', log)
+                    self.assertIn('stores=0 invalidations=0 authority=none', log)

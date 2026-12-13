@@ -262,7 +262,11 @@ static bool boot_driver_reserve(void)
     if (address < window_result.endpoint.fence_end || address >= window_result.aperture_bytes ||
         BOOT_DRIVER_SLOT <= BOOT_PAGE_INDEX || BOOT_DRIVER_SLOT < GT_COMMAND_FIRST + GT_COMMAND_PAGES ||
         boot_driver_slot_serial || !gt_slot_live() || !bootstrap_tick() ||
+#ifdef SRVROS_INTEL_GT_PAGE
+        !scanout_interval_claim_driver(&boot_driver_slot,&gt_bootstrap_native,result.mmio_base,window_result.aperture_base,
+#else
         !scanout_interval_claim(&boot_driver_slot,result.mmio_base,window_result.aperture_base,
+#endif
             window_result.aperture_bytes,window_result.endpoint.fence_end,(struct scanout_space_range){BOOT_DRIVER_SLOT,1}))
         return false;
     boot_driver_slot_serial = boot_driver_slot.serial;
@@ -278,6 +282,9 @@ static bool boot_driver_reserve(void)
         return false;
     boot_driver_initial.pte = (uint64_t)words[0] << 32 | words[1];
     boot_driver_initial.sampled = gt_bootstrap_native.last;
+#ifdef SRVROS_INTEL_GT_PAGE
+    if (boot_driver_initial.pte != 0x8c001001ull || !gt_page_witness(0)) return false;
+#endif
     return boot_surface_sample(0);
 }
 
@@ -530,10 +537,17 @@ static bool slot_boot_page_reopened(void)
     }
     if (!commands || a->mapped || a->maps != a->retired || !boot_driver_slot_held() ||
         boot_gpu_commands_held() || !bootstrap_tick()) return false;
+#ifdef SRVROS_INTEL_GT_PAGE
+    if (!boot_driver_reopen.matched || !gt_page_witness(1)) return false;
+#endif
     scanout_interval_release(&boot_driver_slot);
     boot_driver_slot_returned = !boot_driver_slot_held();
     return boot_driver_slot_returned;
 }
+
+#ifdef SRVROS_INTEL_GT_PAGE
+#include "intel_gt_page_pair.inc"
+#endif
 
 static bool slot_boot_page_preflight(void)
 {
@@ -569,12 +583,18 @@ static bool slot_boot_page_preflight(void)
 finished:
     boot_page_preflight.end = gt_bootstrap_native.last;
     bool commands = boot_page_preflight.stage == 5 && boot_gpu_commands_sample(0) && boot_surface_sample(1);
+#ifdef SRVROS_INTEL_GT_PAGE
+    if (commands) commands = gt_page_pair();
+#endif
     boot_page_preflight.sampling = false;
     return commands;
 }
 
 static void slot_boot_page_report(void)
 {
+#ifdef SRVROS_INTEL_GT_PAGE
+    gt_page_report();
+#endif
     if (!boot_page_preflight.stage) return;
     for (unsigned n=0;n<2;n++) {
         if (!boot_gpu_commands.begin[n]) continue;
