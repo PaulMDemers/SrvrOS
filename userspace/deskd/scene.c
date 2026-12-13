@@ -82,6 +82,19 @@ int desktop_window_placement(int screen_width,int screen_height,struct desk_rect
     *result=(struct desk_rect){x,y,width,height};return 1;
 }
 
+/* Mark the target with four separate corners. Connected edges would
+ * coalesce into a single screen-sized damage rectangle on every crossing. */
+static struct desk_rect snap_corner(struct desk_rect r,unsigned corner) {
+    int size=48;
+    if(r.w<size)size=r.w;
+    if(r.h<size)size=r.h;
+    return (struct desk_rect){r.x+((corner&1)?r.w-size:0),
+        r.y+((corner&2)?r.h-size:0),size,size};
+}
+void desktop_snap_damage(struct desk_damage *damage,struct desk_rect frame) {
+    for(unsigned i=0;i<4;i++)desk_damage_add(damage,snap_corner(frame,i));
+}
+
 unsigned desktop_snap_trigger(int width,int height,int x,int y) {
     if(width<1 || height<156 || x<0 || x>=width || y<0 || y>=height-80)return 0;
     if(y<=52)return DESKTOP_MAXIMIZE_PLACEMENT;
@@ -451,13 +464,12 @@ void desktop_draw_ordered(struct desk_canvas *c,const struct desktop_scene *s,
         int skip_content=occlusion && !skip_body && content_covered(s,order,n,c->clip);
         draw_window(c,w,order[n]==s->focus,s->apps,t,skip_body,skip_content);
     }
-    if(s->snap_preview) {
-        struct desk_rect r=s->snap_frame;
+    if(s->snap_preview) for(unsigned i=0;i<4;i++) {
+        struct desk_rect r=snap_corner(s->snap_frame,i);
+        if(r.w<4 || r.h<4)continue;
         desk_theme_glass(c,r,t->accent,t->accent,70,0);
-        desk_fill(c,(struct desk_rect){r.x,r.y,r.w,2},t->accent);
-        desk_fill(c,(struct desk_rect){r.x,r.y+r.h-2,r.w,2},t->accent);
-        desk_fill(c,(struct desk_rect){r.x,r.y,2,r.h},t->accent);
-        desk_fill(c,(struct desk_rect){r.x+r.w-2,r.y,2,r.h},t->accent);
+        desk_fill(c,(struct desk_rect){r.x,r.y+((i&2)?r.h-4:0),r.w,4},t->accent);
+        desk_fill(c,(struct desk_rect){r.x+((i&1)?r.w-4:0),r.y,4,r.h},t->accent);
     }
     if(s->apps) {
         dock(c,s);

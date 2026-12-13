@@ -21,6 +21,17 @@ class TestReport(unittest.TestCase):
         self.assertTrue(result["drag_lock"])
         self.assertEqual(result["outside_drag_exceptions"], 1)
 
+    def test_idle_before_press_and_one_refresh_delay(self):
+        first = GOOD.replace("seq=2 ", "seq=4 ").replace("start_us=56000 arm_us=62000", "start_us=93000 arm_us=97500")
+        result = analyze(first)
+        self.assertTrue(result["drag_lock"])
+        self.assertEqual(result["first_move_exceptions"][0]["delta"], 3)
+        late = GOOD.replace("seq=2 delta=3", "seq=5 delta=1").replace("over_25ms=0", "over_25ms=1")
+        result = analyze(late)
+        self.assertFalse(result["drag_lock"])
+        self.assertFalse(result["drag_exceptions"])
+        self.assertEqual(len(result["single_refresh_delays"]), 1)
+
     def test_late(self):
         late = GOOD.replace("stalls=0", "stalls=1").replace("seq=2 ", "seq=5 ").replace(
             "desktop-motion:", "desktop-drag-stall: seq=5 prev_us=54100 poll_us=54300 draw_us=54500 "

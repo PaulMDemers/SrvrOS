@@ -328,8 +328,8 @@ void intel_air_desktop_report(void)
         desk.sessions,desk.requests,desk.noops,desk.exceptions,desk.exceptions-kept);
     for (uint64_t i=0;i<kept;i++) {
         const struct desk_gap *g=&desk.trace[i];
-        console_printf("intel-desktop-gap: seq=%u delta=%u prev_us=%u start_us=%u arm_us=%u latch_us=%u tiles=%u\n",
-            g->request,(uint64_t)g->delta,g->previous,g->start,g->arm,g->latch,g->tiles);
+        console_printf("intel-desktop-gap: seq=%u delta=%u prev_us=%u start_us=%u arm_us=%u latch_us=%u tiles=%u wait_checkpoint_max_us=%u\n",
+            g->request,(uint64_t)g->delta,g->previous,g->start,g->arm,g->latch,g->tiles,g->checkpoint_max);
     }
     console_printf("intel-desktop-run: session=%u consecutive_intervals=%u elapsed_us=%u\n",
         desk.sessions,desk.longest,desk.longest_us);

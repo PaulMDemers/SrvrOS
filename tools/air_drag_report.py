@@ -58,7 +58,14 @@ def analyze(text):
         reasons.append("late drag completion")
     if any(not 1 <= seq <= requests for seq in by_seq):
         raise ValueError("invalid request index")
-    missed = [g for g in gaps if any(r["first"] <= g["seq"] <= r["last"] for r in ranges)]
+    # The gap before a press can span idle refreshes. Keep it visible and
+    # check the first submission, but time movement from first to last latch.
+    entries = [g for g in gaps if any(r["first"] == g["seq"] for r in ranges)]
+    if any(not (0 < g["start_us"] <= g["arm_us"] <= g["latch_us"]
+                and g["latch_us"] - g["start_us"] <= 25000) for g in entries):
+        reasons.append("late or unchanged first drag submission")
+    during = [g for g in gaps if any(r["first"] < g["seq"] <= r["last"] for r in ranges)]
+    missed = [g for g in during if g["delta"] != 1]
     if missed:
         reasons.append("non-unit refresh or unchanged request during drag")
     for s in stalls:
@@ -76,7 +83,8 @@ def analyze(text):
             reasons.append("timestamp regression")
     return dict(session=driver["session"], requests=requests, drag_frames=motion["drag_frames"],
                 drag_ranges=ranges, drag_stalls=stalls, drag_exceptions=missed,
-                outside_drag_exceptions=len(gaps)-len(missed), reasons=reasons,
+                first_move_exceptions=entries, single_refresh_delays=[g for g in during if g["delta"] == 1],
+                outside_drag_exceptions=len(gaps)-len(during)-len(entries), reasons=reasons,
                 drag_lock=not reasons)
 
 

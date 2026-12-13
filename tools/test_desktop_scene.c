@@ -82,18 +82,22 @@ static void dynamic_damage(void) {
         desk_damage_add(&damage,paint_bounds(s.windows[1].frame));
         draw_damage(&partial,&s,&damage);desktop_draw(&fresh,&s);
         assert(!memcmp(full,tiles,sizeof(full)));
+        desk_damage_init(&damage,1440,900);
+        desktop_snap_damage(&damage,(struct desk_rect){8,52,1424,768});
+        assert(damage.count==4);
+        for(unsigned i=0;i<damage.count;i++)assert(damage.rects[i].w==48 && damage.rects[i].h==48);
         /* Redraw an unchanged translucent preview over changing content, then
          * switch and remove it. Each partial frame must equal a fresh frame. */
         s.snap_preview=DESKTOP_TILE_LEFT;s.snap_frame=(struct desk_rect){8,52,300,348};
-        desk_damage_init(&damage,W,H);desk_damage_add(&damage,s.snap_frame);
+        desk_damage_init(&damage,W,H);desktop_snap_damage(&damage,s.snap_frame);
         draw_damage(&partial,&s,&damage);desktop_draw(&fresh,&s);assert(!memcmp(full,tiles,sizeof(full)));
         for(unsigned i=0;i<310*260;i++)front[i]=(i*71u+33u)&0xffffff;
         desk_damage_init(&damage,W,H);desk_damage_add(&damage,paint_bounds(s.windows[0].frame));
         draw_damage(&partial,&s,&damage);desktop_draw(&fresh,&s);assert(!memcmp(full,tiles,sizeof(full)));
-        desk_damage_init(&damage,W,H);desk_damage_add(&damage,s.snap_frame);
-        s.snap_preview=DESKTOP_TILE_RIGHT;s.snap_frame=(struct desk_rect){332,52,300,348};desk_damage_add(&damage,s.snap_frame);
+        desk_damage_init(&damage,W,H);desktop_snap_damage(&damage,s.snap_frame);
+        s.snap_preview=DESKTOP_TILE_RIGHT;s.snap_frame=(struct desk_rect){332,52,300,348};desktop_snap_damage(&damage,s.snap_frame);
         draw_damage(&partial,&s,&damage);desktop_draw(&fresh,&s);assert(!memcmp(full,tiles,sizeof(full)));
-        desk_damage_init(&damage,W,H);desk_damage_add(&damage,s.snap_frame);s.snap_preview=0;
+        desk_damage_init(&damage,W,H);desktop_snap_damage(&damage,s.snap_frame);s.snap_preview=0;
         draw_damage(&partial,&s,&damage);desktop_draw(&fresh,&s);assert(!memcmp(full,tiles,sizeof(full)));
         /* Redraw the old and new footprints across cursor sizes and hotspots. */
         const int shapes[]={1,2,4,8,5,6,9,10,0};

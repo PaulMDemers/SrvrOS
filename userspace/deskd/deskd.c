@@ -2707,9 +2707,9 @@ static int drag_capture_valid(const struct session *s,int i,uint64_t identity,st
 }
 static void snap_preview(struct session *s,unsigned mode,struct desk_rect frame) {
     if(s->scene.snap_preview==mode && (!mode || !memcmp(&s->scene.snap_frame,&frame,sizeof(frame))))return;
-    if(s->scene.snap_preview)desk_damage_add(&s->damage,s->scene.snap_frame);
+    if(s->scene.snap_preview)desktop_snap_damage(&s->damage,s->scene.snap_frame);
     s->scene.snap_preview=mode;s->scene.snap_frame=mode?frame:(struct desk_rect){0};
-    if(mode)desk_damage_add(&s->damage,frame);
+    if(mode)desktop_snap_damage(&s->damage,frame);
     if(s->trace)desk_log("deskd: snap-preview mode=%u frame=%d,%d,%d,%d\n",mode,s->scene.snap_frame.x,s->scene.snap_frame.y,s->scene.snap_frame.w,s->scene.snap_frame.h);
 }
 static int snap_apply(struct session *s,int i,unsigned mode,struct desk_rect target,struct desk_rect restore) {
@@ -3869,6 +3869,7 @@ int main(int argc,char **argv) {
                 }
             }
         }
+        unsigned snap_from=s.scene.snap_preview;
         int cursor_changed=0,window_moved=0;
         long poll_clock=timed?srv_monotonic_us():0;
         uint64_t poll_time=poll_clock>0?(uint64_t)poll_clock:0;
@@ -4185,7 +4186,7 @@ int main(int argc,char **argv) {
                 uint64_t moved=!failed && window_moved && end>0 ? (uint64_t)end : 0;
                 desktop_timing_drag(&timing,moved);
                 desktop_trace_drag(&drags,!failed && s.damage.count && fenced_present,drag>=0,
-                    poll_time,render_start>0?(uint64_t)render_start:0,upload,submit,moved);
+                    poll_time,render_start>0?(uint64_t)render_start:0,upload,submit,moved,snap_from,s.scene.snap_preview);
             }
             desktop_timing_end(&timing,poll_time,render_start>0?(uint64_t)render_start:0,end>0?(uint64_t)end:0,!failed && s.damage.count);
         }
@@ -4634,10 +4635,10 @@ int main(int argc,char **argv) {
         }
         for(unsigned i=0;i<drags.stalls && i<DRAG_STALLS;i++) {
             const struct drag_stall *g=&drags.stall[i];
-            desk_log("desktop-drag-stall: seq=%llu prev_us=%llu poll_us=%llu draw_us=%llu upload_us=%llu submit_us=%llu end_us=%llu\n",
+            desk_log("desktop-drag-stall: seq=%llu prev_us=%llu poll_us=%llu draw_us=%llu upload_us=%llu submit_us=%llu end_us=%llu snap_from=%u snap_to=%u\n",
                 (unsigned long long)g->seq,(unsigned long long)g->previous,(unsigned long long)g->poll,
                 (unsigned long long)g->draw,(unsigned long long)g->upload,(unsigned long long)g->submit,
-                (unsigned long long)g->end);
+                (unsigned long long)g->end,g->snap_from,g->snap_to);
         }
     }
     if(paced)desk_log("desktop-motion: cursor_frames=%llu drag_frames=%llu\n",

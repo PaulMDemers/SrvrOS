@@ -202,7 +202,11 @@ int main(int argc,char **argv) {
             const struct desk_gap *first=&desk.trace[1];
             assert(first->request==3 && first->previous<first->start && first->start<first->arm &&
                 first->arm<first->latch && first->tiles==DESK_TILES && first->delta==3);
-            if(mode!=NORMAL)assert(desk.trace[DESK_TRACE_LIMIT-1].request==DESK_TRACE_LIMIT+1);
+            if(mode!=NORMAL) {
+                assert(desk.trace[101].request==103);
+                for(unsigned i=0;i<DESK_TRACE_LIMIT;i++)desk_record_gap(2,desk.last_latch);
+                assert(desk.exceptions==102+DESK_TRACE_LIMIT && desk.trace[0].request==2);
+            }
             display_present_release(7);
             assert(!live && !desk.active && !desk.bound && !switched_physical);
             assert(display_present_begin(7) && display_present_frame(7) && display_present_end(7));

@@ -14,9 +14,9 @@ static const uint32_t desk_gpu[]={0x10200000,0x10800000,0};
 /* Session-local request numbers include unchanged submissions. This lets
  * deskd correlate a late loop with a specific hardware latch, even after a
  * no-op. Record exceptions only, without console or storage I/O on the path. */
-enum { DESK_TRACE_LIMIT=96 };
+enum { DESK_TRACE_LIMIT=128 };
 struct desk_gap {
-    uint64_t request,previous,start,arm,latch,tiles;
+    uint64_t request,previous,start,arm,latch,tiles,checkpoint_max;
     uint32_t delta;
 };
 static struct {
@@ -28,7 +28,7 @@ static struct {
     uint64_t frame_start, early_frames, early_single, early_us, prep_us, prep_max;
     /* Per session, unlike the cumulative ownership counters. */
     uint64_t streak, streak_us, longest, longest_us;
-    uint64_t requests, exceptions, noops, arm_time, tiles_before;
+    uint64_t requests, exceptions, noops, arm_time, tiles_before, checkpoint_max;
     struct desk_gap trace[DESK_TRACE_LIMIT];
     bool events, previous_rotation;
     unsigned fallback;
@@ -189,7 +189,13 @@ static enum intel_gt_write desk_write(void *ctx,uint32_t reg,uint32_t value)
 
 static bool desk_pause(void)
 {
-    if (desk.checkpoint) desk.checkpoint(desk.arg);
+    if (desk.checkpoint) {
+        uint64_t before=desk_clock();
+        desk.checkpoint(desk.arg);
+        uint64_t after=desk_clock();
+        if (after>=before && after-before>desk.checkpoint_max)
+            desk.checkpoint_max=after-before;
+    }
     return desk_pending() && desk_readers() && desk_wait();
 }
 
@@ -198,7 +204,7 @@ static void desk_record_gap(uint32_t delta,uint64_t at)
     uint64_t i=desk.exceptions++;
     if (i<DESK_TRACE_LIMIT)
         desk.trace[i]=(struct desk_gap){desk.requests,desk.last_latch,desk.frame_start,
-            at ? desk.arm_time : 0,at,desk.tiles-desk.tiles_before,delta};
+            at ? desk.arm_time : 0,at,desk.tiles-desk.tiles_before,desk.checkpoint_max,delta};
 }
 
 /* Every arm starts with the sticky bit clear. Observe its new event only
@@ -236,7 +242,10 @@ static bool desk_retire(unsigned target)
         if (target!=DESK_ORIGINAL) {
             desk_count_run(latch,at);
             uint32_t advance=latch-desk.previous_frame;
-            if (desk.last_latch && advance!=1) desk_record_gap(advance,at);
+            /* The panel can latch on time while the caller is descheduled.
+             * Preserve that distinction in the same request trace. */
+            if (desk.last_latch && (advance!=1 || (at>desk.last_latch && at-desk.last_latch>25000)
+                    || desk.checkpoint_max>8000)) desk_record_gap(advance,at);
             /* Separate frames already submitted in the first half of a
              * refresh from idle/input gaps. Count every miss in that set,
              * even when the next latch took more than 100 ms. */
@@ -362,6 +371,7 @@ static bool desk_frame(const void *src,uint64_t pitch)
     ++desk.requests;
     desk.frame_start=desk_clock();
     desk.tiles_before=desk.tiles;
+    desk.checkpoint_max=0;
     if (!desk.changed) {
         ++desk.noops;
         desk_record_gap(0,0);
