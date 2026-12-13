@@ -8,6 +8,24 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
+## December 12 native Broadwell render context
+
+Air7,2 PR 301 base `bd61169cf`, main `2ebfba776`. Scope covers the peer
+boot driver, private RCS address space, status pages, ring and context
+initialization. Depends on the existing peer isolation and frame guard.
+Keep the original scanout pinned and preserve live hardware admission.
+
+The [v2 render preparation](../intel-tearfree-roadmap.md#protected-command-preparation)
+builds in the peer diagnostic kernel. The CPU creates a 32-page render
+image adjacent to the private frame and prepares 24 GGTT replacements.
+Host tests verified the image, interval conflict, all 24 changed mappings,
+13 interrupted steps, 4096 batch and scrub faults and 32 post-draw page
+faults. ASan and UBSan passed. Q35 tested denial for three PCI requesters
+with the extended 1516-page exclusion, neighbor access and root restoration.
+The emulated remapper uses substituted Air capabilities. No hardware
+trial, translation store, engine submission, coherent writeback receipt
+or independent display flip. The initial context ID is provisional.
+
 ## December 12 protected render command preparation
 
 Air7,2 PR 301 base `a3496e87f`, main `2ebfba776`. Scope covers the native

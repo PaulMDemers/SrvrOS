@@ -200,6 +200,7 @@ static size_t test_air_boot_identity(uint64_t private_end, bool proxy, bool mail
     air.scanout_begin = 0x8c001000;
     air.scanout_end = 0x8c5cd000;
     size_t (*build)(const struct intel_peer_dma_layout *, uint64_t, uint64_t) =
+        mailbox && private_end == FULL_SCANOUT_END+32*PAGE ? intel_peer_dma_build_air_render_identity :
         mailbox ? intel_peer_dma_build_air_mailbox_identity :
         proxy ? intel_peer_dma_build_air_proxy_identity : intel_peer_dma_build_air_boot_identity;
     const size_t used = build(&air, PRIVATE_BEGIN, private_end);
@@ -281,6 +282,11 @@ int main(int argc, char **argv)
         const size_t pages = test_identity(FULL_SCANOUT_END, false);
         return fwrite(arena, PAGE, pages, stdout) == pages ? 0 : 1;
     }
+    if (argc == 2 && strcmp(argv[1], "--qemu-render-identity-image") == 0) {
+        const size_t pages = test_air_boot_identity(FULL_SCANOUT_END+32*PAGE, true, true);
+        assert(intel_peer_dma_check_air_render(arena,layout.arena_physical,pages,PRIVATE_BEGIN));
+        return fwrite(arena, PAGE, pages, stdout) == pages ? 0 : 1;
+    }
     if (argc == 2 && strcmp(argv[1], "--qemu-mailbox-identity-image") == 0) {
         const size_t pages = test_air_boot_identity(FULL_SCANOUT_END, true, true);
         return fwrite(arena, PAGE, pages, stdout) == pages ? 0 : 1;
@@ -331,6 +337,13 @@ int main(int argc, char **argv)
     native.scanout_end = 0x8c5cd000;
     assert(intel_peer_dma_build_air_mailbox_identity(&native, 0x411000, 0x9dd000) == 14);
     assert(intel_peer_dma_check_air_mailbox(arena, 0x401000, 14, 0x411000));
+    assert(!intel_peer_dma_check_air_render(arena,0x401000,14,0x411000));
+    assert(!intel_peer_dma_build_air_render_identity(&native,0x411000,0x9dd000));
+    assert(!intel_peer_dma_build_air_mailbox_identity(&native,0x411000,0x9fd000));
+    assert(intel_peer_dma_build_air_render_identity(&native,0x411000,0x9fd000)==14);
+    assert(intel_peer_dma_check_air_render(arena,0x401000,14,0x411000));
+    assert(!intel_peer_dma_check_air_mailbox(arena,0x401000,14,0x411000));
+    test_air_boot_identity(FULL_SCANOUT_END+32*PAGE,true,true);
     test_air_boot_identity(PRIVATE_END, false, false);
     test_air_boot_identity(FULL_SCANOUT_END, false, false);
     puts("intel-peer-dma-tables: PASS confined and identity roots, permissions, reserved holes and bounds");

@@ -1,5 +1,4 @@
 #include "intel_peer_watch.inc"
-#include "intel_peer_rcs.inc"
 
 /* This runs synchronously in the last PCI-held observation. Nothing here
  * can restore PCI, change a GPU translation or hand out a hardware writer. */
@@ -24,7 +23,7 @@ static bool peer_owner_sample(void *ctx, struct bdw_frame_binding *out)
         g->p.final != 0x1203000000000000ull || g->p.begin < peer_memory.end ||
         g->end <= g->p.begin || g->end > peer_graphics.cold[1].begin ||
         !edp_span_drain_guard(d,&d->source) || !peer_upper_held(a,2) ||
-        !peer_frames_tagged(peer_trial.identity_private,BDW_PRIVATE_PAGES,PMM_FRAME_DMA) ||
+        !peer_frames_tagged(peer_trial.identity_private,peer_private_pages(),PMM_FRAME_DMA) ||
         !peer_watch_live(a))
         return false;
     /* Reserve five milliseconds of the existing hold for PCI restoration. */
@@ -43,11 +42,11 @@ static bool peer_owner_sample(void *ctx, struct bdw_frame_binding *out)
 static bool peer_owner_boundary(struct bdw_frame_owner *o)
 {
     const uint64_t image = o->binding.image;
-    const struct vmm_alias_span span = {(uint64_t)pmm_phys_to_virt(image),image,BDW_PRIVATE_PAGES};
+    const struct vmm_alias_span span = {(uint64_t)pmm_phys_to_virt(image),image,peer_private_pages()};
     struct x86_cache_snapshot cache;
     struct vmm_alias_inventory inv;
     return o == &peer_owner && peer_identity_memory() &&
-        intel_peer_dma_check_air_mailbox(pmm_phys_to_virt(o->binding.dma_root),o->binding.dma_root,
+        peer_check_tree(pmm_phys_to_virt(o->binding.dma_root),o->binding.dma_root,
             peer_trial.identity_used,image) &&
         peer_fenced_geometry(o->parent) && intel_cache_probe_context(&cache) &&
         peer_identity_alias(&cache,&span) &&
@@ -83,7 +82,8 @@ static bool peer_owner_commands(struct bdw_frame_owner *o)
         p->last <= p->first || p->last >= o->binding.deadline) return false;
     peer_rcs.end = p->last;
     peer_rcs.drained = true;
-    return peer_owner_drawing(o) && peer_rcs_stage(o,pmm_phys_to_virt(o->binding.image),
+    const uint64_t dma = o->binding.image + BDW_PRIVATE_PAGES*4096ull;
+    return peer_owner_drawing(o) && peer_rcs_stage(o,pmm_phys_to_virt(dma),dma,
         peer_owner_drawing,peer_flush_lines);
 }
 
@@ -107,7 +107,11 @@ static bool peer_owner_planning(void *ctx)
 
 static bool peer_owner_plan(struct bdw_frame_owner *o)
 {
-    return peer_trial.frame_verified && peer_owner_planning(o) && peer_plan_sample(4) &&
+    const uint64_t dma = o->binding.image + BDW_PRIVATE_PAGES*4096ull;
+    return peer_trial.frame_verified && peer_owner_planning(o) &&
+        (!peer_rcs.selected || peer_rcs_finish(o,pmm_phys_to_virt(dma),dma,
+            peer_owner_planning,peer_flush_lines)) &&
+        peer_plan_sample(4) &&
         peer_plan_run(o,o->binding.image,peer_owner_planning);
 }
 
@@ -127,7 +131,8 @@ static void peer_owner_report(void)
     const struct bdw_frame_owner *o = &peer_owner;
     const struct bdw_frame_binding *b = &o->binding;
     if (peer_rcs.selected)
-        console_printf("intel-peer-rcs: v=1 begin=%u end=%u checks=%u drained=%u verified=%u scrubbed=%u submitted=0 l3=0 destination=0 authority=none\n",
+        console_printf("intel-peer-rcs: v=2 ring=%x serial=%u dma=%x descriptor=%x mapped=0 planned=%u begin=%u end=%u checks=%u drained=%u verified=%u scrubbed=%u submitted=0 l3=0 destination=0 authority=none\n",
+            (uint64_t)BDW_RENDER_FIRST*4096,peer_rcs.serial,peer_rcs.config.physical,peer_rcs.descriptor,(uint64_t)peer_rcs.planned,
             peer_rcs.begin,peer_rcs.end,(uint64_t)peer_rcs.checks,(uint64_t)peer_rcs.drained,
             (uint64_t)peer_rcs.verified,(uint64_t)peer_rcs.scrubbed);
     console_printf("intel-peer-owner: v=1 phase=%u failed=%u checks=%u begin=%u planned=%u end=%u limit=%u display=%u guard=%u cpu=%x dma=%x upper=%u lower=%u image=%x peer_end=%u graphics_end=%u hardware=0 authority=none\n",

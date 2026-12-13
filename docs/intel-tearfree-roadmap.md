@@ -24,18 +24,38 @@ A failed hardware transition retains the remapper. See
 [Intel VT-d §6.5.4](https://cdrdv2-public.intel.com/774206/vt-directed-io-spec%20.pdf#page=124)
 for the system-memory scope.
 
-The CPU stages the Broadwell indirect render workaround on private pages
-4 and 5, flushes and verifies both pages, then clears and verifies them
-before the normal private frame exercise. The packet encodes a register
-save, coherent policy selection, stalled DC flush and restore, following
-[the Broadwell i915 workaround](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/gt/intel_lrc.c#L1538-L1576).
-The prospective addresses remain unpublished. The native report keeps
-`submitted=0 l3=0 destination=0 authority=none`. This development recipe
-has no physical acceptance profile.
+The v2 recipe reserves 32 GPU pages beginning at `0x10000000`, above BAR2
+and below the ring address ceiling. It preserves the full upper display
+reservation at `0xffa00000`. A single 1516-page DMA allocation places
+the 32 render pages immediately after the 1484-page frame. The peer tree
+excludes the full allocation. The frame-only and render tree decoders
+reject each other's layouts.
 
-Execution still requires owned GPU translations, a render context and
-status page, live uniform bank policy and a fresh completion tied to that
-submission. Prior posted writes to peer BARs require separate destination
+| Render pages | CPU-prepared contents | Proposed GGTT use |
+| --- | --- | --- |
+| 0–1 | Ring with post-sync marker and separate engine status page | Global |
+| 2–3 | Zero padding | Leave unchanged |
+| 4–5 | Indirect flush batch and register save area | Global |
+| 6–25 | Broadwell render context including timeline status and register state | Global |
+| 26–30 | One leaf table and four legacy 32-bit directories | Leave unchanged |
+| 31 | Zero completion page at private GPU address `0x2000` | Leave unchanged |
+
+The driver captures the inherited PTEs in the full census and prepares
+24 replacements in RAM. It verifies the render image before CPU drawing
+and again after the independent frame readback, then clears and verifies
+all 32 render pages. The descriptor uses a provisional context ID of 1.
+The ring marker carries the current software reservation serial. See
+[Gen8 render register layout](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/gt/intel_lrc.c#L291-L326)
+and [the Broadwell indirect workaround](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/gt/intel_lrc.c#L1619-L1702).
+
+The report keeps `mapped=0` and `submitted=0 l3=0 destination=0 authority=none`.
+This recipe has no physical acceptance profile. The next bind requires
+retirement of the inherited aliases and an independent translation witness.
+Submission additionally needs an owned engine and status registers, a
+unique context ID, verified private PAT and DMA domain, uniform bank policy,
+and evidence of actual indirect execution. A post-sync marker alone cannot
+establish coherent writeback or device-wide quiescence. Prior posted
+writes to peer BARs require separate destination
 completion or a route proven inaccessible for the full write lifetime.
 Neither the RAM readback nor the global memory drain grants a display write.
 

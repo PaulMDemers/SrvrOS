@@ -60,6 +60,11 @@ size_t intel_peer_dma_build_air_boot_identity(const struct intel_peer_dma_layout
                                               uint64_t private_begin, uint64_t private_end);
 
 #define AIR_OPREGION_ASLS 0x8ad03190u
+/* Exact Air frame plus adjacent private render image. */
+size_t intel_peer_dma_build_air_render_identity(const struct intel_peer_dma_layout *,
+                                                uint64_t private_begin, uint64_t private_end);
+bool intel_peer_dma_check_air_render(const uint64_t *, uint64_t physical,
+                                    size_t used, uint64_t private_begin);
 #define AIR_OPREGION_START 0x8ad03000ull
 #define AIR_OPREGION_PAGES 3u
 size_t intel_peer_dma_build_air_mailbox_identity(const struct intel_peer_dma_layout *,

@@ -79,7 +79,7 @@ static bool peer_shadow_tree(struct edp_adapter *a, unsigned phase)
     _Static_assert(PEER_IDENTITY_ARENA_PAGES == 16, "Air mailbox arena");
     const uint64_t arena = peer_trial.identity_arena;
     if (peer_trial.tree_checks != phase || !peer_shadow_held(a) || !peer_identity_memory() ||
-        !intel_peer_dma_check_air_mailbox(pmm_phys_to_virt(arena), arena,
+        !peer_check_tree(pmm_phys_to_virt(arena), arena,
             peer_trial.identity_used, peer_trial.identity_private) || !peer_shadow_held(a))
         return false;
     ++peer_trial.tree_checks;
@@ -89,7 +89,7 @@ static bool peer_shadow_tree(struct edp_adapter *a, unsigned phase)
 static bool peer_shadow_verify(struct edp_adapter *a)
 {
     const uint64_t image = peer_trial.identity_private;
-    const struct vmm_alias_span span = {(uint64_t)pmm_phys_to_virt(image), image, BDW_PRIVATE_PAGES};
+    const struct vmm_alias_span span = {(uint64_t)pmm_phys_to_virt(image), image, peer_private_pages()};
     struct x86_cache_snapshot cache;
     struct vmm_alias_inventory inventory;
     if (!peer_trial.frame_verified || !peer_route.walk.complete || !peer_shadow_tree(a, 2) ||

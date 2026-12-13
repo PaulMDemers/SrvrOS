@@ -1,4 +1,5 @@
 #include <srvros/intel_display_hda.h>
+#include <srvros/intel_bdw_render.h>
 #include <srvros/intel_dma_observe.h>
 #include <srvros/air_gpu_boot.h>
 #include <srvros/intel_peer_dma_tables.h>
@@ -269,11 +270,20 @@ size_t intel_peer_dma_build_air_mailbox_identity(const struct intel_peer_dma_lay
     return build_identity(layout, private_begin, private_end, IDENTITY_AIR_MAILBOX);
 }
 
+size_t intel_peer_dma_build_air_render_identity(const struct intel_peer_dma_layout *layout,
+                                                uint64_t begin, uint64_t end)
+{
+    if (!layout || end <= begin || end - begin != AIR_BOOT_SCANOUT_PAGES*PAGE_SIZE + BDW_RENDER_BYTES ||
+        layout->scanout_begin != 0x8c001000ull ||
+        layout->scanout_end != layout->scanout_begin + AIR_BOOT_SCANOUT_PAGES*PAGE_SIZE) return 0;
+    return build_identity(layout,begin,end,IDENTITY_AIR_MAILBOX);
+}
+
 /* Validate the actual tree, including unused entries. Never follow an
  * unchecked physical link. Child pages are allocated in depth-first order. */
 struct air_walk {
     const volatile uint64_t *arena;
-    uint64_t base, image;
+    uint64_t base, image, image_end;
     size_t next, used;
 };
 
@@ -283,7 +293,7 @@ static bool air_level(struct air_walk *w, uint64_t start, unsigned shift)
     const volatile uint64_t *page = w->arena + w->next++ * PAGE_WORDS;
     const struct physical_range deny[] = {
         {w->base, w->base + 16 * PAGE_SIZE},
-        {w->image, w->image + AIR_BOOT_SCANOUT_PAGES * PAGE_SIZE},
+        {w->image, w->image_end},
         {0x8ad03000, 0x8ad06000}, {0x8b800000, 0x90000000},
         {0xb0000000, 0xc1000000}, {0xc1610000, 0xc1614000},
         {0xfed1d000, 0xfed1e000}, {0xfed90000, 0xfed92000},
@@ -314,17 +324,17 @@ static bool air_level(struct air_walk *w, uint64_t start, unsigned shift)
     return true;
 }
 
-bool intel_peer_dma_check_air_mailbox(const uint64_t *arena, uint64_t physical,
-                                     size_t used, uint64_t private_begin)
+static bool check_air_tree(const uint64_t *arena, uint64_t physical,
+                           size_t used, uint64_t private_begin, unsigned extra)
 {
     const uint64_t end = physical + 16 * PAGE_SIZE;
-    const uint64_t image_end = private_begin + AIR_BOOT_SCANOUT_PAGES * PAGE_SIZE;
+    const uint64_t image_end = private_begin + AIR_BOOT_SCANOUT_PAGES * PAGE_SIZE + extra;
     if (!arena || (uintptr_t)arena % PAGE_SIZE || used < 5 || used >= 16 ||
         (uintptr_t)arena > UINTPTR_MAX - 16 * PAGE_SIZE ||
         end > UINT64_C(0x100000000) || image_end > UINT64_C(0x100000000) ||
         !allowed_physical_range(physical, end) || !allowed_physical_range(private_begin, image_end) ||
         overlap(physical, end, private_begin, image_end)) return false;
-    struct air_walk w = {arena, physical, private_begin, 4, used};
+    struct air_walk w = {arena, physical, private_begin, image_end, 4, used};
     const volatile uint64_t *root = w.arena, *other = root + PAGE_WORDS;
     const volatile uint64_t *zero = other + PAGE_WORDS, *top = zero + PAGE_WORDS;
     const uint64_t context = physical + 3 * PAGE_SIZE + 1;
@@ -339,4 +349,16 @@ bool intel_peer_dma_check_air_mailbox(const uint64_t *arena, uint64_t physical,
     for (unsigned i = 1; i < PAGE_WORDS; ++i)
         if (top[i]) return false;
     return air_level(&w, 0, 30) && w.next == used;
+}
+
+bool intel_peer_dma_check_air_mailbox(const uint64_t *arena, uint64_t physical,
+                                     size_t used, uint64_t private_begin)
+{
+    return check_air_tree(arena,physical,used,private_begin,0);
+}
+
+bool intel_peer_dma_check_air_render(const uint64_t *arena, uint64_t physical,
+                                    size_t used, uint64_t private_begin)
+{
+    return check_air_tree(arena,physical,used,private_begin,BDW_RENDER_BYTES);
 }

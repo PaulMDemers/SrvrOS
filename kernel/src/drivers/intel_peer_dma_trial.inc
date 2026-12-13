@@ -1,4 +1,5 @@
 #include <srvros/intel_bdw_private_frame.h>
+#include "intel_peer_rcs.inc"
 #include <srvros/air_efi_peer.h>
 #include <srvros/intel_peer_dma_control.h>
 #include <srvros/intel_peer_dma_tables.h>
@@ -120,9 +121,15 @@ static struct {
     uint64_t begin, end;
 } peer_memory;
 
+static bool peer_check_tree(const uint64_t *arena, uint64_t phys, size_t used, uint64_t image)
+{
+    return (peer_rcs.selected ? intel_peer_dma_check_air_render : intel_peer_dma_check_air_mailbox)
+        (arena,phys,used,image);
+}
+
 static unsigned peer_private_pages(void)
 {
-    return peer_trial.full_scanout ? BDW_EDP_BACKING_PAGES : 1;
+    return peer_trial.full_scanout ? BDW_EDP_BACKING_PAGES + (peer_rcs.selected ? BDW_RENDER_PAGES : 0) : 1;
 }
 
 static bool peer_display_held(void)
@@ -416,7 +423,8 @@ static bool peer_prepare_identity(const struct x86_cache_snapshot *cache)
         (peer_trial.full_scanout && scratch < backing.stolen_end && backing.stolen_base < private_end))
         return false;
     const unsigned used = peer_trial.fenced_drain ?
-        (peer_graphics.live.guard_mailbox ? intel_peer_dma_build_air_mailbox_identity :
+        (peer_rcs.selected ? intel_peer_dma_build_air_render_identity :
+         peer_graphics.live.guard_mailbox ? intel_peer_dma_build_air_mailbox_identity :
          peer_graphics.live.guard_proxy ? intel_peer_dma_build_air_proxy_identity :
          intel_peer_dma_build_air_boot_identity)(&layout, scratch, private_end) :
         peer_trial.display_bars ?
@@ -424,7 +432,7 @@ static bool peer_prepare_identity(const struct x86_cache_snapshot *cache)
         intel_peer_dma_build_identity(&layout, scratch, private_end);
     peer_trial.identity_used = used;
     if (!used || (peer_trial.shadow &&
-        !intel_peer_dma_check_air_mailbox(layout.arena, arena, used, scratch))) return false;
+        !peer_check_tree(layout.arena, arena, used, scratch))) return false;
     peer_trial.identity_step = PEER_IDENTITY_BUILT;
     const volatile uint64_t *table = (const volatile uint64_t *)va;
     const uint64_t digest = peer_identity_readback(table, used);
@@ -702,18 +710,24 @@ static bool peer_active_root_held(void)
 
 static const struct scanout_space_range peer_fresh_range = {PEER_UPPER_FIRST, BDW_EDP_BACKING_PAGES};
 
-static bool peer_fresh_loan_held(void)
+static bool peer_upper_reserved(void)
 {
     return scanout_interval_held(&peer_trial.fresh_loan, result.mmio_base, 0xb0000000u,
         EDP_CENSUS_END * 4096ull, 0x2200000u, peer_fresh_range);
 }
 
+static bool peer_fresh_loan_held(void)
+{
+    return peer_upper_reserved() && (!peer_rcs.selected || peer_rcs_held());
+}
+
 static bool peer_fresh_close(void)
 {
-    if (!peer_trial.fresh_loan.serial) return true;
-    if (!peer_display_held() || !peer_fresh_loan_held()) return false;
+    if (!peer_trial.fresh_loan.serial) return !peer_rcs.serial;
+    if (!peer_display_held() || !peer_upper_reserved()) return false;
+    if (peer_rcs.selected && peer_rcs.serial && !peer_rcs_release()) return false;
     scanout_interval_release(&peer_trial.fresh_loan);
-    peer_trial.fresh_returned = !peer_fresh_loan_held();
+    peer_trial.fresh_returned = !peer_upper_reserved();
     return peer_trial.fresh_returned;
 }
 
@@ -735,6 +749,7 @@ static bool peer_scanout_read(void *context, uint32_t index, uint64_t *pte)
     if (!(index & 31u) && !peer_scanout_clock()) return false;
     if (!edp_lower_census_read(context, &peer_trial.scanout, index, pte)) return false;
     if (peer_route.selected && !peer_route_match(0,index,*pte)) return false;
+    if (peer_rcs.selected && !peer_rcs_capture(index,*pte)) return false;
     if (index < BDW_EDP_BACKING_PAGES && *pte != backing.pte[0] + index * 4096ull) return false;
     if (peer_trial.fresh_range && index >= PEER_UPPER_FIRST && index - PEER_UPPER_FIRST < BDW_EDP_BACKING_PAGES) {
         if (*pte != backing.pte[0]) return false;
@@ -1009,7 +1024,7 @@ static void peer_switch_identity(struct edp_adapter *a, struct intel_peer_dma_co
     const uint64_t deadline = peer_trial.start + budget;
     if (!peer_identity_inventory(deadline) || !peer_identity_irta(&peer_trial.identity_irta[0]) ||
         !peer_identity_memory() || !peer_remap_baseline_unchanged()) return;
-    if (peer_trial.shadow && !intel_peer_dma_check_air_mailbox(
+    if (peer_trial.shadow && !peer_check_tree(
             pmm_phys_to_virt(peer_trial.identity_arena), peer_trial.identity_arena,
             peer_trial.identity_used, peer_trial.identity_private)) return;
     peer_trial.switch_step = 1;
@@ -1087,7 +1102,8 @@ static bool peer_scanout_prepare(struct edp_adapter *a)
         (scanout_interval_protect_boot_framebuffer(result.mmio_base, 0xb0000000u,
              EDP_CENSUS_END * 4096ull, 0x2200000u) &&
          scanout_interval_claim_gpu_only(&peer_trial.fresh_loan, result.mmio_base, 0xb0000000u,
-             EDP_CENSUS_END * 4096ull, 0x2200000u, EDP_GPU_GGTT_BYTES, peer_fresh_range)));
+             EDP_CENSUS_END * 4096ull, 0x2200000u, EDP_GPU_GGTT_BYTES, peer_fresh_range) &&
+         (!peer_rcs.selected || peer_rcs_claim())));
 }
 
 static void peer_exercise(void)

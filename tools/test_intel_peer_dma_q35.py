@@ -251,7 +251,12 @@ def qualify_identity(qtest, image, process, private_end=PRIVATE_END, display_bar
             holes.extend(HDA)
         if mailbox:
             holes.extend(MAILBOX)
-            holes.extend((SOURCE + 4 * PAGE, SOURCE + 5 * PAGE + 256))
+            if private_end == SOURCE + 1516 * PAGE:
+                render = SOURCE + 1484 * PAGE
+                holes.extend(render + page * PAGE for page in (0, 1, 4, 6, 7, 25, 26, 27, 30))
+                holes.append(render + 5 * PAGE + 256)
+            else:
+                holes.extend((SOURCE + 4 * PAGE, SOURCE + 5 * PAGE + 256))
         if fenced:
             holes.extend(RMRR)
     for hole in holes:
@@ -402,7 +407,11 @@ def main():
     assert fenced_identity(ROOT, SOURCE, proxy=True, mailbox=True) == (len(image) // PAGE, digest)
     run(image, sys.argv[2], lambda q, data, ctrl: qualify_identity(
         q, data, ctrl, SOURCE + 1484 * PAGE, display_bars=True, fenced=True, proxy=True, mailbox=True), display_bars=True, fenced=True, proxy=True, mailbox=True)
-    print("intel-peer-dma-q35: PASS OpRegion, display HDA, fenced scanout RMRR, confined, deny-all and identity roots, graphics BAR denial, I/O decode and restoration")
+    image = subprocess.check_output([sys.argv[1], "--qemu-render-identity-image"])
+    run(image, sys.argv[2], lambda q, data, ctrl: qualify_identity(
+        q, data, ctrl, SOURCE + 1516 * PAGE, display_bars=True, fenced=True, proxy=True, mailbox=True),
+        display_bars=True, fenced=True, proxy=True, mailbox=True)
+    print("intel-peer-dma-q35: PASS private render image, OpRegion, display HDA, fenced scanout RMRR, confined, deny-all and identity roots, graphics BAR denial, I/O decode and restoration")
 
 
 if __name__ == "__main__":

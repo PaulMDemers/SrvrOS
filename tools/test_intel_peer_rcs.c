@@ -1,60 +1,119 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
-#define PEER_UPPER_FIRST 1047040u
 #include "../kernel/src/drivers/intel_peer_rcs.inc"
 
-static _Alignas(4096) uint32_t ram[7*1024];
-static unsigned calls, fail, flushes, damage;
+enum { WORDS=BDW_RENDER_BYTES/4, DMA=0x9dd000 };
+static _Alignas(4096) uint32_t ram[WORDS+1024];
+static unsigned calls, fail, flushes, damage, phase;
+
 static bool held(void *ctx)
 {
-    assert(ctx == ram);
+    assert(ctx == ram && peer_rcs_held());
     return ++calls != fail;
 }
+
 static bool flush(void *base, uint32_t size)
 {
-    assert(base == ram + 4096 && size == 2*4096 && flushes < 2);
-    uint32_t *batch = ram + 4096;
+    assert(base == ram && size == BDW_RENDER_BYTES && flushes < 3);
     if (!flushes) {
+        const uint32_t *batch=ram+4096, *state=ram+7*1024;
         assert(batch[6] == 0xb118 && batch[7] == 0x40600000);
         assert(batch[8] == 0x7a000004 && batch[9] == 0x00100020);
-        assert(batch[3] == 0xffa05100 && batch[16] == batch[3]);
+        assert(batch[3] == 0x10005100 && batch[16] == batch[3]);
+        assert(peer_rcs.descriptor == 0x11000612dull);
+        assert(state[1]==0x1100101b && state[3]==0xf0009 && state[7]==24 &&
+            state[9]==0x10000000 && state[11]==1 && state[26]==0x21c4 &&
+            state[27]==0x10004002 && state[29]==0x5c0 && state[33]==0x11001011 &&
+            state[65]==0x11000001 && state[66]==0x20c8 && state[68]==0x05000000);
+        for (unsigned i=0; i<4; ++i)
+            assert(!state[37+4*i] && state[39+4*i]==DMA+(30-i)*4096);
+        assert(ram[0]==0x7a000004 && ram[1]==0x1050a1 && ram[2]==0x2000 && !ram[3]);
+        assert(((uint64_t)ram[5]<<32 | ram[4])==peer_rcs.serial);
+        for (unsigned i=26*1024; i<WORDS; ++i)
+            assert(ram[i]==(i==26*1024+4 ? DMA+31*4096+27 : i==27*1024 ? DMA+26*4096+27 : 0));
     }
-    if (damage / 2048 == flushes) batch[damage%2048] ^= 1;
+    if (phase==flushes) ram[damage]^=1;
     ++flushes;
     return ++calls != fail;
 }
+
 static void reset(void)
 {
+    if (peer_rcs.serial) assert(peer_rcs_release());
     memset(ram,0xa5,sizeof ram);
     memset(&peer_rcs,0,sizeof peer_rcs);
     peer_rcs.selected = peer_rcs.drained = true;
-    calls = fail = flushes = 0;
-    damage = 4096;
+    calls = fail = flushes = damage = 0;
+    phase = 3;
+    assert(peer_rcs_claim() && !peer_rcs_claim());
+    assert(!peer_rcs_capture(BDW_RENDER_FIRST,0));
+    for (unsigned i=0; i<32; ++i)
+        assert(peer_rcs_capture(BDW_RENDER_FIRST+i,0x8c001001ull));
+    assert(!peer_rcs_capture(BDW_RENDER_FIRST,0x8c001001ull));
 }
+
+static bool run(void)
+{
+    return peer_rcs_stage(ram,ram,DMA,held,flush) &&
+        peer_rcs_finish(ram,ram,DMA,held,flush);
+}
+
 int main(void)
 {
+    assert(scanout_interval_protect_boot_framebuffer(0xc0000000,0xb0000000,0x10000000,0x2200000));
     reset();
+    struct scanout_interval other={0};
+    assert(!scanout_interval_claim_gpu_only(&other,0xc0000000,0xb0000000,0x10000000,
+        0x2200000,0x800000,render_space));
     peer_rcs.drained = false;
-    assert(!peer_rcs_stage(ram,ram,held,flush) && !calls);
+    assert(!run() && !calls);
     peer_rcs.drained = true;
-    assert(!peer_rcs_stage(ram,ram+1,held,flush) && !calls);
-    assert(peer_rcs_stage(ram,ram,held,flush));
-    assert(flushes == 2 && peer_rcs.verified && peer_rcs.scrubbed);
-    assert(!peer_rcs_stage(ram,ram,held,flush));
-    for (unsigned i=0; i<7*1024; ++i)
-        assert(ram[i] == (i>=4096 && i<6144 ? 0 : 0xa5a5a5a5u));
-    unsigned count = calls;
+    assert(!peer_rcs_stage(ram,ram+1,DMA,held,flush) && !flushes);
+    reset();
+    assert(run() && flushes==3 && peer_rcs.verified && peer_rcs.scrubbed);
+    assert(!run());
+    assert(peer_rcs.planned==24);
+    for (unsigned i=0; i<24; ++i) {
+        unsigned slot=i<2 ? i : i+2;
+        struct intel_bdw_ggtt_page *p=&peer_rcs.entries[i];
+        assert(p->index==65536+slot && p->replacement==DMA+4096*slot+1 &&
+            p->original==0x8c001001ull && p->mmio_offset==0x880000+8*slot);
+        p->replacement^=4096;
+        assert(!peer_rcs_bindings(true));
+        p->replacement^=4096;
+    }
+    for (unsigned i=0; i<WORDS+1024; ++i) assert(ram[i]==(i<WORDS ? 0 : 0xa5a5a5a5u));
+    unsigned count=calls;
     for (unsigned i=1; i<=count; ++i) {
         reset();
-        fail = i;
-        assert(!peer_rcs_stage(ram,ram,held,flush) && !peer_rcs.scrubbed && calls == i);
+        fail=i;
+        assert(!run() && !peer_rcs.scrubbed && calls==i);
     }
     for (unsigned i=0; i<4096; ++i) {
         reset();
-        damage = i;
-        assert(!peer_rcs_stage(ram,ram,held,flush) && !peer_rcs.scrubbed);
-        assert(!peer_rcs_stage(ram,ram,held,flush));
+        phase=i/2048*2;
+        damage=4096+i%2048;
+        assert(!run() && !peer_rcs.scrubbed && !run());
     }
-    printf("PASS protected render batch, %u interrupted steps and 4096 readback faults\n",count);
+    for (unsigned i=0; i<32; ++i) {
+        reset();
+        phase=1;
+        damage=i*1024;
+        assert(!run() && peer_rcs.verified && !peer_rcs.scrubbed);
+    }
+    reset();
+    assert(peer_rcs_stage(ram,ram,DMA,held,flush));
+    assert(!peer_rcs_finish(ram,ram,DMA+4096,held,flush));
+    struct bdw_render_config c=peer_rcs.config;
+    uint64_t d=peer_rcs.descriptor;
+    assert(!intel_bdw_render_verify(&c,ram,d^32));
+    assert(!intel_bdw_render_build(&c,ram,(uint64_t *)ram));
+    c.first=0xffa00;
+    assert(!intel_bdw_render_build(&c,ram,&d));
+    c.first=BDW_RENDER_FIRST;
+    c.physical=0x8b800000ull-BDW_RENDER_BYTES+4096;
+    assert(!intel_bdw_render_build(&c,ram,&d));
+    assert(peer_rcs_release() && !peer_rcs_held() && !run());
+    printf("PASS RCS context and VM, %u interrupted steps, 4096 batch/scrub and 32 post-draw corruptions\n",count);
 }
