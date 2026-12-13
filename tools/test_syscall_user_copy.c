@@ -110,6 +110,17 @@ int main(void) {
     assert(copy_to_user(region,src,8) && !memcmp(region,src,8));
     assert(copy_from_user(NULL,NULL,0) && copy_to_user(NULL,NULL,0));
     assert(!copy_from_user(out,(void *)(uintptr_t)(UINT64_MAX-2),8));
+    uint8_t row[5003];
+    reset(); victim=NULL;
+    for(unsigned i=0;i<sizeof(row);i++)row[i]=(uint8_t)(i*13);
+    assert(copy_to_user(region+111,row,sizeof(row)) && irq_enabled);
+    assert(region[110]=='x' && region[111+sizeof(row)]=='x');
+    memset(row,0,sizeof(row));
+    assert(copy_from_user(row,region+111,sizeof(row)) && irq_enabled);
+    for(unsigned i=0;i<sizeof(row);i++)assert(row[i]==(uint8_t)(i*13));
+    reset(); arm=true; memset(row,0,sizeof(row));
+    assert(!copy_from_user(row,region+111,sizeof(row)) && irq_enabled);
+    assert(row[3984]=='x' && !row[3985] && !pending);
     reset(); arm=true; memset(out,0,sizeof(out));
     assert(!copy_from_user(out,region+4092,8));
     assert(!memcmp(out,"xxxx",4) && out[4]==0 && irq_enabled && !pending);

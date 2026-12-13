@@ -1,3 +1,4 @@
+#include <srvros/ram_copy.h>
 #include <srvros/latency.h>
 #include <srvros/console.h>
 #include <srvros/display_access.h>
@@ -827,7 +828,44 @@ static bool console_fill_rectangle_inner(struct limine_framebuffer *fb, uint64_t
     return true;
 }
 
-static bool console_blit_rgb_inner(struct limine_framebuffer *fb, uint64_t x, uint64_t y, uint64_t width, uint64_t height,
+/* Only the exclusively owned RAM staging image is readable here. Compare
+ * exact pixels in small blocks before marking either scanout slot dirty.
+ * A match leaves any older, still-pending damage on the other slot intact. */
+static bool same_pixels(const uint32_t *a, const uint32_t *b, uint64_t n) {
+    while (n >= 2) {
+        uint64_t x, y;
+        __builtin_memcpy(&x,a,sizeof(x));
+        __builtin_memcpy(&y,b,sizeof(y));
+        if (x != y) return false;
+        a+=2; b+=2; n-=2;
+    }
+    return !n || *a == *b;
+}
+
+static void blit_staging(struct limine_framebuffer *fb, uint64_t x, uint64_t y,
+    uint64_t width, uint64_t height, const uint32_t *source, uint64_t stride) {
+    uint32_t *base = fb->address;
+    uint64_t pitch = fb->pitch / 4;
+    for (uint64_t top=0, rows; top<height; top+=rows) {
+        rows = 8 - ((y+top) & 7);
+        if (rows > height-top) rows = height-top;
+        for (uint64_t left=0, cols; left<width; left+=cols) {
+            cols = 128 - ((x+left) & 127);
+            if (cols > width-left) cols = width-left;
+            bool changed = false;
+            for (uint64_t row=top; row<top+rows; ++row) {
+                uint32_t *dst = base+(y+row)*pitch+x+left;
+                const uint32_t *src = source+row*stride+left;
+                if (same_pixels(dst,src,cols)) continue;
+                ram_copy(dst,src,cols*sizeof(*src));
+                changed = true;
+            }
+            if (changed) display_present_damage(x+left,y+top,cols,rows);
+        }
+    }
+}
+
+static bool console_blit_rgb_inner(struct limine_framebuffer *fb, bool private_ram, uint64_t x, uint64_t y, uint64_t width, uint64_t height,
     const uint32_t *rgb_pixels, uint64_t stride) {
     if (rgb_pixels == NULL || width == 0 || height == 0 ||
         stride < width || x >= fb->width || y >= fb->height) {
@@ -850,6 +888,10 @@ static bool console_blit_rgb_inner(struct limine_framebuffer *fb, uint64_t x, ui
         fb->green_mask_size == 8 && fb->green_mask_shift == 8 &&
         fb->blue_mask_size == 8 && fb->blue_mask_shift == 0;
 
+    if (private_ram && direct_rgb) {
+        blit_staging(fb,x,y,copy_width,copy_height,rgb_pixels,stride);
+        return true;
+    }
     for (uint64_t py = 0; py < copy_height; py++) {
         volatile uint32_t *destination = pixels + (y + py) * fb_stride + x;
         const uint32_t *source = rgb_pixels + py * stride;
@@ -863,14 +905,14 @@ static bool console_blit_rgb_inner(struct limine_framebuffer *fb, uint64_t x, ui
 
 /* Expand directly into the write-only framebuffer. Keep application surfaces
  * logical-sized; neither a physical backbuffer nor framebuffer reads are needed. */
-static bool console_blit_rgb_scaled_inner(struct limine_framebuffer *fb, uint64_t x, uint64_t y, uint64_t width, uint64_t height,
+static bool console_blit_rgb_scaled_inner(struct limine_framebuffer *fb, bool private_ram, uint64_t x, uint64_t y, uint64_t width, uint64_t height,
     const uint32_t *rgb_pixels, uint64_t stride, uint64_t scale) {
     if ((scale != 1 && scale != 2) || rgb_pixels == NULL ||
         !width || !height || stride < width || x >= fb->width || y >= fb->height ||
         width > UINT64_MAX / scale || height > UINT64_MAX / scale ||
         width > UINT64_MAX / sizeof(uint32_t) ||
         height - 1 > (UINT64_MAX / sizeof(uint32_t) - width) / stride) return false;
-    if (scale == 1) return console_blit_rgb_inner(fb,x,y,width,height,rgb_pixels,stride);
+    if (scale == 1) return console_blit_rgb_inner(fb,private_ram,x,y,width,height,rgb_pixels,stride);
     uint64_t copy_width = width * scale, copy_height = height * scale;
     if (copy_width > fb->width - x) copy_width = fb->width - x;
     if (copy_height > fb->height - y) copy_height = fb->height - y;
@@ -930,7 +972,7 @@ bool console_fill_rectangle_for(uint64_t pid, uint64_t x, uint64_t y, uint64_t w
 bool console_blit_rgb_scaled_for(uint64_t pid, uint64_t x, uint64_t y, uint64_t width, uint64_t height,
     const uint32_t *rgb_pixels, uint64_t stride, uint64_t scale) {
     struct graphics_write write = graphics_write_begin(pid);
-    bool ok = write.target && console_blit_rgb_scaled_inner(write.target,x,y,width,height,rgb_pixels,stride,scale);
+    bool ok = write.target && console_blit_rgb_scaled_inner(write.target,!write.common_gate,x,y,width,height,rgb_pixels,stride,scale);
     graphics_write_end(write);
     return ok;
 }
@@ -945,7 +987,7 @@ bool console_fill_rectangle(uint64_t x, uint64_t y, uint64_t width, uint64_t hei
 
 bool console_blit_rgb(uint64_t x, uint64_t y, uint64_t width, uint64_t height, const uint32_t *rgb_pixels, uint64_t stride) {
     struct graphics_write write = graphics_write_begin(0);
-    bool ok = write.target && console_blit_rgb_inner(write.target,x,y,width,height,rgb_pixels,stride);
+    bool ok = write.target && console_blit_rgb_inner(write.target,!write.common_gate,x,y,width,height,rgb_pixels,stride);
     graphics_write_end(write);
     return ok;
 }

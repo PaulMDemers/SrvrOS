@@ -1,3 +1,4 @@
+#include <srvros/ram_copy.h>
 #include <srvros/sync_timing.h>
 #include <srvros/arch.h>
 #include <srvros/syscall.h>
@@ -247,10 +248,9 @@ static bool copy_user_bytes(void *kernel, void *user, uint64_t length, bool to_u
             return false;
         }
         uint8_t *user_bytes = (uint8_t *)(uintptr_t)current;
-        for (uint64_t i = 0; i < count; i++) {
-            if (to_user) user_bytes[i] = bytes[copied + i];
-            else bytes[copied + i] = user_bytes[i];
-        }
+        uint8_t *dst = to_user ? user_bytes : bytes + copied;
+        const uint8_t *src = to_user ? bytes + copied : user_bytes;
+        ram_copy(dst,src,count);
         irq_restore(flags);
         copied += count;
     }

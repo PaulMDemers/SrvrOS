@@ -1,3 +1,4 @@
+#include <srvros/ram_copy.h>
 /* Fixed-mode Broadwell backend. The original surface is a third, read-only
  * recovery target. The two private slots keep their translations for the
  * whole presentation session. Only a completed retirement changes front. */
@@ -350,7 +351,7 @@ static bool desk_frame(const void *src,uint64_t pitch)
             uint32_t *tile=desk.image[back]+1024*(row*DESK_COLS+col);
             unsigned width=col==11 ? 32 : 128;
             for (unsigned y=0;y<8 && row*8+y<900;y++)
-                __builtin_memcpy(tile+y*128,pixels+(row*8+y)*1440+col*128,width*4);
+                ram_copy(tile+y*128,pixels+(row*8+y)*1440+col*128,width*4);
             desk_flush(tile);
             ++desk.tiles;
         }
