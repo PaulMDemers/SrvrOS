@@ -40,17 +40,21 @@ environment loaded. Use the matching local workspace volume and the
 release ID printed by staging.
 
 ```sh
-make -j2 test-intel-gt-desktop test-display-present test-vmm-kernel-alias test-help-app
+make -j2 test-intel-gt-desktop test-display-present test-vmm-kernel-alias test-help-app test-pointer test-trackpad-capture
 make -j2 build/intel-gt-desktop/srvros.elf build/intel-gt-early/AIRBOOT.EFI build/initramfs.tar
 python3 tools/hardware_boot.py stage --intel-gt-desktop --laptop-probe-volume 0ef50236
 python3 tools/test_intel_gt_early_q35.py --release "$release"
 ```
 
-Both Q35 boots must refuse graphics before desktop startup. On the Air
+Both Q35 boots must refuse graphics before desktop startup. The v2 profile
+requires the Apple gesture option and checks trackpad readiness before
+opening the interactive session. If the endpoint is unavailable it saves
+diagnostics and attempts to return automatically. On the Air
 use the attended launcher with AC and the workspace USB connected. Wait
 for the test pattern, then follow the Help checklist. Drag a window back
 and forth, scroll, resize and inspect the bottom and right edges. Choose
-**SrvrOS > Return to console** to finish. Wait for log save, USB unmount
+**SrvrOS > Return to console** to finish. If the pointer stops moving,
+use **Control + Option + Escape**. Wait for log save, USB unmount
 and automatic return to Ubuntu. If startup or input stalls for a minute,
 photograph the last visible screen before manual recovery.
 
@@ -58,7 +62,9 @@ After collection run `python3 tools/intel_gt_scanout.py "$release" "$exit_log"`.
 Acceptance requires the original 64-step qualification receipt, at least
 three completed desktop flips, one additional retirement for return, 5,936
 translation stores, two invalidations, clean process exit and release.
-Only the person watching the panel can confirm visible tearing or trails.
+The v2 receipt also requires trackpad motion during the session and
+successful presentations with cursor and window movement. Only the person
+watching the panel can confirm visible tearing or trails.
 
 ## Diagnosing a silent early stop on Air7,2
 

@@ -626,6 +626,15 @@ extern bool intel_air_desktop_reserve(void);
 extern bool intel_air_desktop_open(struct limine_framebuffer *);
 extern bool intel_air_desktop_close(void);
 extern void intel_air_desktop_report(void);
+
+/* Use the same Apple endpoint as the ordinary attended desktop. The
+ * keyboard and trackpad are separate interfaces on one USB device. */
+static struct xhci_trackpad_capture desktop_pad;
+static bool desktop_input_ready(void) {
+    xhci_trackpad_snapshot(&desktop_pad);
+    return desktop_pad.found && desktop_pad.ready &&
+        desktop_pad.pointer_enabled && desktop_pad.gestures_enabled;
+}
 #endif
 #endif
 
@@ -1211,13 +1220,22 @@ void kmain(void) {
          * and automatic return. Never start it on an unqualified fallback. */
         if (sampled && desktop_reserved) {
             boot_set_framebuffer_quiet(false);
-            console_write("Air desktop: move a window, then exit the desktop to return to Ubuntu.\n");
+            bool input_ready=desktop_input_ready();
+            uint64_t motion_before=desktop_pad.pointer_motion;
+            console_write(input_ready ?
+                "Air desktop: move a window. Control + Option + Escape also exits.\n" :
+                "Air desktop: trackpad unavailable. Saving diagnostics and returning to Ubuntu.\n");
             console_sync();
             sampled=intel_air_desktop_open(framebuffer_request.response->framebuffers[0]);
             if (sampled) {
-                bool exited=process_run_elf_args("/fat/bin/deskd","--presentation-trial");
+                bool exited=input_ready && process_run_elf_args("/fat/bin/deskd","--presentation-trial");
                 sampled=intel_air_desktop_close() && exited;
+                bool input_after=desktop_input_ready();
+                xhci_print_input_summary();
                 intel_observation_report(early_stop);
+                console_printf("intel-desktop-input: ready=%u after=%u slot=%u motion_before=%u motion_after=%u errors=%u malformed=%u\n",
+                    (uint64_t)input_ready,(uint64_t)input_after,(uint64_t)desktop_pad.slot,motion_before,
+                    desktop_pad.pointer_motion,desktop_pad.errors,desktop_pad.malformed);
                 console_printf("intel-desktop-process: process_exited=%u\n",(uint64_t)exited);
             }
         } else sampled=false;

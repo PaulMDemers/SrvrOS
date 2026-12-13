@@ -9,6 +9,31 @@ brightness, sensors, battery and earlier USB Ethernet/audio rounds. The
 first independent hardware flip and return passed on the internal panel.
 The ordinary desktop still uses the inherited framebuffer.
 
+## December 13 desktop input retry
+
+Release `f28168d2d5a8ffb7` from `c5b854a11` reached the desktop.
+The operator saw a stationary cursor when using the internal trackpad.
+USB session `00066289eac1873e-00` contains boot.log only. The initial
+64 progress updates, measured test flip and return completed. The recipe
+omitted the Apple trackpad opt-in, so xHCI opened the slot 7 keyboard
+without enabling the trackpad interface. Desktop motion, continuous
+presentation and handback remain unverified. The Ubuntu one-shot cleared,
+USB checked clean and recovery `ae7b5048c0683033` is unchanged.
+
+PR 301 scope on main `a6557c7d3` is the dedicated Air desktop recipe,
+matching boot admission, input readiness, motion evidence and Help. Reuse
+the existing gesture path and preserve verification of older releases.
+Air6,1 PR 567 and desktop account PR 550 are separate.
+
+The v2 trial requires exactly one `srvros.trackpad=gestures` option.
+The startup check skips the interactive session if the Apple trackpad
+is unavailable. The exit receipt checks motion reported by xHCI and
+successful cursor and drag presentations from deskd. Help at SrvrApps
+`8535cfdabdd8c50181d8b051d6b568d5c519b187` includes the keyboard exit.
+The Apple report fixtures, pointer and capture tests, generated command
+line against the kernel parser, 132 boot-tool tests, presentation model,
+scanout receipt checks and Help suite passed. Physical retry pending.
+
 ## December 13 repeated desktop presentation work
 
 PR 301 base `8472b3be9`, main `a6557c7d3`. PR 567 covers a different

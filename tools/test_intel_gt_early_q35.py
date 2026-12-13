@@ -90,7 +90,7 @@ def verify_saved(root, expected, desktop):
     if desktop:
         final = fixture.read(f"{base}/{sessions[0]}/exit.log")
         assert b"intel-desktop: v=1 step=1 sessions=0 frames=0" in final
-        assert b"laptop-capture: completed=NO" in final and b"gt-desktop-v1" in final
+        assert b"laptop-capture: completed=NO" in final and b"gt-desktop-v" in final
     assert (b"reset=0 flip=0 measured=0" if expected == PRESENT else b"wake=0 reset=0 flip=0") in saved
 
 
@@ -107,7 +107,7 @@ def run(root, recipe, expected, helper=True, stage=None):
         wake = entry or "gt-bootstrap-wake-check-v1" in recipe
         assert ("intel_ring_entry_run" in symbols) == (present or entry)
         assert ("intel_gt_wake_probe_report" in symbols) == (present or wake)
-        assert ("intel_air_desktop_open" in symbols) == ("gt-desktop-v1" in recipe)
+        assert ("intel_air_desktop_open" in symbols) == ("gt-desktop-v" in recipe)
         assert "intel_ring_transition_run" not in symbols
         for name in ("intel_bdw_gt_bootstrap_run", "intel_bdw_primary_flip_begin"):
             assert (name in symbols) == present
@@ -164,10 +164,13 @@ def run(root, recipe, expected, helper=True, stage=None):
             assert expected in log and terminal in log and "intel-bootstrap-reset:" not in log, log[-1500:]
             if observe:
                 assert log.count(expected) == 2
-                if "gt-desktop-v1" in recipe:
+                if "gt-desktop-v2" in recipe:
+                    assert recipe.split().count("srvros.trackpad=gestures") == 1
+                    assert "srvros.trackpad=gestures" in log
+                if "gt-desktop-v" in recipe:
                     assert log.count("intel-desktop: v=1 step=1 sessions=0 frames=0 retired=0 tiles=0 stores=0 invalidations=0") == 1
                     assert "intel-desktop-process:" not in log
-                if "gt-bootstrap-scanout-v3" in recipe or "gt-desktop-v1" in recipe:
+                if "gt-bootstrap-scanout-v3" in recipe or "gt-desktop-v" in recipe:
                     assert log.count("intel-progress: step=0 updates=0") == 2
                 assert ("reset=0 flip=0 measured=0" if present else "wake=0 reset=0 flip=0") in log
                 assert "intel-native-return:" not in log
@@ -202,7 +205,7 @@ def run(root, recipe, expected, helper=True, stage=None):
         if helper:
             assert result["grub"] == "loaded" and result["probe"] == dict(
                 entered=10, locate=0, allocate=0, capture=0, install=0), result
-            verify_saved(root, expected, "gt-desktop-v1" in recipe)
+            verify_saved(root, expected, "gt-desktop-v" in recipe)
         else:
             assert result["grub"] == "load-failed" and not result["probe"], result
         if stage:

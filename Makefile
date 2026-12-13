@@ -4489,7 +4489,8 @@ build/tests/virtio-gpu-probe-host$(HOST_EXE): tools/test_virtio_gpu_probe.c kern
 .PHONY: test-display-present
 test-core: test-display-present
 .PHONY: test-intel-gt-desktop
-test-intel-gt-desktop: build/tests/intel-gt-desktop-host$(HOST_EXE)
+test-intel-gt-desktop: build/tests/intel-gt-desktop-host$(HOST_EXE) build/tests/intel-gt-desktop-boot$(HOST_EXE)
+	$(PYTHON) tools/test_intel_gt_desktop_boot.py $(word 2,$^)
 	@for mode in 0 1 2 3 4 5 6 7 8 9; do $< $$mode || exit 1; done
 	@echo "Broadwell desktop PASS (rotation, damage, recovery and fault retention)"
 build/tests/intel-gt-desktop-host$(HOST_EXE): tools/test_intel_bdw_desktop.c kernel/src/drivers/intel_bdw_desktop.inc kernel/src/display_present.c kernel/src/display_access.c kernel/diagnostics/intel_bdw_primary_flip.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
@@ -7456,6 +7457,9 @@ INTEL_GT_CENSUS_FLAGS := $(INTEL_GT_HANDOFF_FLAGS) -DSRVROS_INTEL_GT_WAKE_ONLY
 build/intel-gt-handoff/%.o: private OBSERVATION_FLAGS := $(INTEL_GT_HANDOFF_FLAGS)
 INTEL_GT_ENTRY_CHECK_FLAGS := $(INTEL_GT_CENSUS_FLAGS) -DSRVROS_INTEL_GT_ENTRY_CHECK
 INTEL_GT_RING_CHECK_FLAGS := $(INTEL_GT_ENTRY_CHECK_FLAGS) -DSRVROS_INTEL_GT_RING_CHECK
+build/tests/intel-gt-desktop-boot$(HOST_EXE): tools/test_intel_gt_boot.c kernel/src/drivers/intel_gt_boot.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) $(INTEL_GT_SCANOUT_FLAGS) -DSRVROS_INTEL_GT_DESKTOP -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/intel_gt_boot.c -o $@
 build/intel-gt-desktop/%.o: private OBSERVATION_FLAGS := $(INTEL_GT_SCANOUT_FLAGS) -DSRVROS_INTEL_GT_DESKTOP
 build/intel-gt-ring-check/%.o: private OBSERVATION_FLAGS := $(INTEL_GT_RING_CHECK_FLAGS)
 build/intel-gt-entry-check/%.o: private OBSERVATION_FLAGS := $(INTEL_GT_ENTRY_CHECK_FLAGS)

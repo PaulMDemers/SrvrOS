@@ -37,6 +37,18 @@ desktop = (session.replace("gt-bootstrap-scanout-v3", "gt-desktop-v1")
            + "intel-desktop: v=1 step=9 sessions=1 frames=5 retired=6 tiles=2800 stores=5936 "
            + "invalidations=2 front=2 bound=0 active=0 fault=0 released=1\n")
 assert receipt(desktop, release, "37d8c5d0", 3, progress_updates=64, desktop=True)["alternate"] == 0xbbcc
+moving = (desktop.replace("gt-desktop-v1", "gt-desktop-v2 srvros.trackpad=gestures")
+          + "intel-desktop-input: ready=1 after=1 slot=7 motion_before=4 motion_after=91 errors=0 malformed=0\n"
+          + "desktop-motion: cursor_frames=4 drag_frames=2\n")
+assert receipt(moving, release, "37d8c5d0", 3, progress_updates=64, desktop=True, trackpad=True)["alternate"] == 0xbbcc
+for old, new in (("srvros.trackpad=gestures", ""), ("gestures", "pointer"), ("ready=1 after=1", "ready=0 after=1"),
+                 ("motion_after=91", "motion_after=4"), ("cursor_frames=4", "cursor_frames=0"),
+                 ("drag_frames=2", "drag_frames=0"), ("drag_frames=2", "drag_frames=6")):
+    try:
+        receipt(moving.replace(old, new), release, "37d8c5d0", 3, progress_updates=64, desktop=True, trackpad=True)
+    except ValueError:
+        continue
+    raise AssertionError("Accepted missing or inconsistent input evidence")
 for bad in (session, desktop.replace("retired=6 tiles", "retired=5 tiles"),
             desktop.replace("stores=5936", "stores=2968"), desktop.replace("fault=0 released", "fault=1 released"),
             desktop.replace("frames=5 retired=6", "frames=2 retired=3"), desktop.replace("process_exited=1", "process_exited=0")):

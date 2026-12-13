@@ -70,7 +70,7 @@ static bool recipe(const char *p,unsigned mode) {
 #elif defined(SRVROS_INTEL_GT_HANDOFF_ONLY)
  "srvros.intel-ring=gt-bootstrap-handoff-v1":
 #elif defined(SRVROS_INTEL_GT_DESKTOP)
- "srvros.intel-ring=gt-desktop-v1":
+ "srvros.intel-ring=gt-desktop-v2":
 #elif defined(SRVROS_INTEL_GT_SCANOUT)
  "srvros.intel-ring=gt-bootstrap-scanout-v3":
 #elif defined(SRVROS_INTEL_GT_EARLY)
@@ -107,9 +107,16 @@ static bool recipe(const char *p,unsigned mode) {
   if(bootstrap && (equal(start,n,"srvros.intel-park=rc6-ggtt-v1") ||
                    equal(start,n,"srvros.intel-park=rc6-drain-v1")))bit=15;
 #endif
+#ifdef SRVROS_INTEL_GT_DESKTOP
+  if(bootstrap && equal(start,n,"srvros.trackpad=gestures"))bit=16;
+#endif
   if(bit==23 || (seen&(1u<<bit)))return false;
   seen|=1u<<bit;
  }
+#ifdef SRVROS_INTEL_GT_DESKTOP
+ /* Keep the desktop input requirement out of the diagnostic profiles. */
+ if(bootstrap)return seen==(0x7fffu | (1u<<16));
+#endif
 #ifdef SRVROS_INTEL_GT_FLUSH
  if(bootstrap)seen&=~(1u<<15);
 #endif

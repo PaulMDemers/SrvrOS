@@ -106,11 +106,19 @@ class InstallTests(unittest.TestCase):
             release = boot.stage(intel_gt_flush="desktop", laptop_probe_volume="37d8c5d0")
         stage = self.stage / release
         manifest = boot.verify(stage)
-        self.assertEqual(manifest["desktop_present_version"], 1)
+        self.assertEqual(manifest["desktop_present_version"], 2)
         self.assertFalse((self.stage / "latest").exists())
         self.assertEqual((stage / "srvros.elf").read_text(), "intel-gt-desktop/srvros.elf")
         self.assertEqual((stage / "initramfs.tar").read_text(), "initramfs.tar")
-        self.assertIn("srvros.intel-ring=gt-desktop-v1", (stage / "limine.conf").read_text())
+        config = (stage / "limine.conf").read_text()
+        self.assertIn("srvros.intel-ring=gt-desktop-v2", config)
+        self.assertEqual(config.split().count("srvros.trackpad=gestures"), 1)
+        old = manifest["config_version"].replace(boot.AIR_DESKTOP_INPUT, boot.AIR_DESKTOP)
+        self.assertIn("srvros.intel-ring=gt-desktop-v1", boot.limine_config(release, old))
+        self.assertNotIn("srvros.trackpad=", boot.limine_config(release, old))
+        (stage / "manifest.json").write_text(json.dumps({**manifest, "desktop_present_version": 1}))
+        with self.assertRaisesRegex(ValueError, "Incomplete native desktop"):
+            boot.verify(stage)
         for key in ("desktop_present_version", "progress_updates"):
             invalid = manifest.copy()
             del invalid[key]

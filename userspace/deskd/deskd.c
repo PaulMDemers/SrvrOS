@@ -2524,6 +2524,7 @@ int main(int argc,char **argv) {
     uint64_t drag_identity=0,resize_identity=0;
     int quit=0,failed=0,drag=-1,resize=-1,grabx=0,graby=0,pending_key=0,io_leaving=0;
     unsigned resize_edges=0;struct desk_rect resize_start={0},resize_last={0},drag_last={0},drag_restore={0};int resize_x=0,resize_y=0,drag_x=0,drag_y=0,drag_placed=0,drag_moved=0;
+    uint64_t cursor_frames=0,drag_frames=0;
     int fenced_present=0,present_lease=0;
     if(presentation_trial && !(info.flags&GFX_FLAG_FENCED_PRESENT)) {
         ui_puts("deskd: hardware presentation unavailable\n");quit=failed=1;
@@ -2989,6 +2990,7 @@ int main(int argc,char **argv) {
                 }
             }
         }
+        int cursor_changed=0,window_moved=0;
         long poll_clock=hardware_trial?srv_monotonic_us():0;
         uint64_t poll_time=poll_clock>0?(uint64_t)poll_clock:0;
         if(hardware_trial) desktop_timing_poll(&timing,poll_time);
@@ -3002,6 +3004,7 @@ int main(int argc,char **argv) {
              * wheel report must not count as motion or insert client HOVER. */
             int motion=!(e.flags&MOUSE_CANCEL) && ((e.flags&MOUSE_ABSOLUTE)?
                 (x!=previous_x || y!=previous_y):(e.dx || e.dy));
+            if(presentation_trial && motion && (x!=previous_x || y!=previous_y))cursor_changed=1;
             if(hardware_trial) {
                 long now=srv_monotonic_us();
                 desktop_timing_input(&timing,poll_time,now>0?(uint64_t)now:0,motion);
@@ -3125,6 +3128,7 @@ int main(int argc,char **argv) {
                     damage_window(&s,drag);
                     if(s.scene.apps)desktop_window_drag(canvas.width,canvas.height,w->frame,(int64_t)x-grabx,(int64_t)y-graby,&w->frame);
                     else {w->frame.x=clamp(x-grabx,0,canvas.width-w->frame.w-6);w->frame.y=clamp(y-graby,44,canvas.height-w->frame.h-36);}
+                    if(presentation_trial && (w->frame.x!=drag_last.x || w->frame.y!=drag_last.y))window_moved=1;
                     damage_window(&s,drag);drag_last=w->frame;
                 }
                 if(drag>=0 && s.scene.apps && drag_moved && !w->dialog) {
@@ -3228,6 +3232,10 @@ int main(int argc,char **argv) {
         if(render)render_record_mark(render,2,(uint64_t)srv_monotonic_us());
         if(!failed && s.damage.count && fenced_present && gfx_present()!=0) {
             ui_puts("deskd: gfx-present frame failed\n");failed=1;
+        }
+        if(presentation_trial && !failed && fenced_present && s.damage.count) {
+            cursor_frames+=cursor_changed;
+            drag_frames+=window_moved;
         }
         if(render)render_record_mark(render,3,(uint64_t)srv_monotonic_us());
         if(hardware_trial) {
@@ -3534,6 +3542,8 @@ int main(int argc,char **argv) {
     if(!s.capture_owner && s.capture.busy && life_state(&worker.capture.state)==LIFE_IDLE)(void)life_capture_submit(&worker,&s.capture,-1);
     ui_logger=NULL;
     if(life_stop(&worker)){srv_puts("deskd: lifecycle worker join failed\n");return 1;}
+    if(presentation_trial)desk_log("desktop-motion: cursor_frames=%llu drag_frames=%llu\n",
+        (unsigned long long)cursor_frames,(unsigned long long)drag_frames);
     desk_log("desktop-ui-log: version=1 dropped=%llu pending=%u\n",(unsigned long long)worker.log_dropped,
         life_state(&worker.logs[worker.log_read].state)!=LIFE_IDLE);
     if(worker.log_dropped || life_state(&worker.logs[worker.log_read].state)!=LIFE_IDLE)failed=1;

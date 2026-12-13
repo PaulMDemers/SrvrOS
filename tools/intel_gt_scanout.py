@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 
 
-def receipt(log, release, volume, version=1, peer_steps=False, *, progress_updates=None, desktop=False):
+def receipt(log, release, volume, version=1, peer_steps=False, *, progress_updates=None, desktop=False, trackpad=False):
     def fields(tag, strings=()):
         rows = [line for line in log.splitlines() if line.startswith(tag + ": ")]
         if not rows or len(set(rows)) != 1:
@@ -20,12 +20,14 @@ def receipt(log, release, volume, version=1, peer_steps=False, *, progress_updat
     def unique_option(key, value):
         return [part for part in options[0] if part.startswith(key + "=")] == [key + "=" + value]
 
+    ring = "gt-desktop-v2" if trackpad else "gt-desktop-v1" if desktop else f"gt-bootstrap-scanout-v{version}"
     if (len(options) != 1 or not re.fullmatch("[0-9a-f]{16}", release)
             or version not in (1, 2, 3) or (peer_steps and version != 3)
             or (progress_updates is not None and (version != 3 or peer_steps or progress_updates not in (50, 59, 61, 64)))
             or not unique_option("srvros.desktop-release", release)
             or not unique_option("srvros.workspace-volume", volume)
-            or not unique_option("srvros.intel-ring", "gt-desktop-v1" if desktop else f"gt-bootstrap-scanout-v{version}")
+            or not unique_option("srvros.intel-ring", ring)
+            or (trackpad and (not desktop or not unique_option("srvros.trackpad", "gestures")))
             or log.splitlines().count("laptop-capture: completed=yes") != 1):
         raise ValueError("Wrong or incomplete boot session")
     crc = fields("intel-native-crc")
@@ -79,6 +81,15 @@ def receipt(log, release, volume, version=1, peer_steps=False, *, progress_updat
                              tiles=tiles, stores=5936, invalidations=2, front=2, bound=0,
                              active=0, fault=0, released=1)):
             raise ValueError("Incomplete desktop rotation or handback")
+        if trackpad:
+            pad = fields("intel-desktop-input")
+            movement = fields("desktop-motion")
+            if not (pad.get("ready") == pad.get("after") == 1 and pad.get("slot", 0) > 0
+                    and pad.get("errors") == pad.get("malformed") == 0
+                    and 0 <= pad.get("motion_before", -1) < pad.get("motion_after", 0)
+                    and 0 < movement.get("cursor_frames", 0) <= frames
+                    and 0 < movement.get("drag_frames", 0) <= frames):
+                raise ValueError("Missing trackpad motion or presented window drag")
     return crc
 
 
@@ -98,4 +109,4 @@ if __name__ == "__main__":
     print("Saved scanout receipt matches", args.release,
           receipt(args.exit_log.read_text(errors="replace"), args.release, volume, manifest["native_scanout_version"],
                   manifest.get("peer_steps_version") == 1, progress_updates=manifest.get("progress_updates"),
-                  desktop=version.startswith(boot.AIR_DESKTOP)))
+                  desktop=version.startswith(boot.AIR_DESKTOP), trackpad=version.startswith(boot.AIR_DESKTOP_INPUT)))
