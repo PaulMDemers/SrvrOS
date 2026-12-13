@@ -13,6 +13,54 @@ The [Air7,2 unit record](machines/macbookair7-2.md) owns physical acceptance;
 the [coordination guide](agent-coordination.md) governs shared implementation.
 It does not accept another Mac's firmware or graphics profile.
 
+## First render flush using existing translations
+
+The [GT page diagnostic](../kernel/src/drivers/intel_gt_rcs_seed.inc) takes
+a child reservation inside the existing linear 6 MiB surface at slot 12352.
+Its [first render image](../kernel/diagnostics/intel_bdw_render.c) can be
+addressed before any of the 24 high GGTT entries exist. The high image
+remains separate. No stage of the first image installs a translation.
+
+| Use | GPU address | Location |
+| --- | --- | --- |
+| Ring and engine status | `0x03040000`, `0x03041000` | Existing pages 0 and 1 |
+| Untouched holes | `0x03042000`, `0x03043000` | Pages 2 and 3 |
+| Indirect batch and scratch | `0x03044000`, `0x03045000` | Pages 4 and 5 |
+| Timeline and context | `0x03046000` through `0x03059fff` | Pages 6 through 25 |
+| Completion marker | `0x03045200` | Separate cache line in scratch |
+
+The image reuses the verified four legacy directory pointers from the
+unsubmitted boot blitter image. The ring uses a global post-sync address.
+All command, status and marker accesses stay in the low reservation.
+The context ID of 2 is provisional until the submission owner can prove
+it is unique. The indirect batch saves L3SQCREG4, enables coherent lines,
+executes the stalled DC flush, records the temporary policy and restores
+the original. The marker combines the reset epoch and reservation serial.
+See the [Linux Broadwell coherent flush workaround](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/gt/intel_lrc.c#L1619-L1702)
+and [global PIPE_CONTROL addressing](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/gt/intel_gpu_commands.h#L280).
+
+**Hardware boundary.** The native reset owner stages the image in CPU
+memory, checks it against the three existing translation surveys, then
+scrubs it before returning the child reservation. Its report must show
+`installed=0 submitted=0`. The low span begins at physical `0x8f041000`
+and is inside BAR2. The VMM still excludes CPU writes to that aperture.
+The firmware has supplied no grant establishing that these bytes are
+available and protected against old dirty GPU lines, display or firmware
+accesses and posted peer writes. A matching PTE or quiet queue cannot
+supply that grant.
+
+The [one-shot executor](../kernel/diagnostics/intel_bdw_rcs_seed.c) needs
+an independent physical ownership generation before its first backup.
+It verifies the software loan, all 26 PTEs and all eight bank policies,
+backs up the 24 used pages twice, installs and reads back the image,
+and requires a matching start, completion and retirement event. The
+policy words, fresh marker, restored banks and unmodified commands must
+all agree before reverse restoration. An uncertain write retains the
+transaction. The original bytes are checked again after restoration.
+There is no GGTT write callback. Only the host model supplies the
+ownership and submission callbacks today. Run `make test-intel-gt-page`
+to exercise both the modeled executor and the native adapter.
+
 ## Protected command preparation
 
 The Air peer diagnostic kernel accepts an isolated `peer-rcs` recipe.
@@ -214,7 +262,7 @@ remaining conditions are independent.
 | Condition | What the Air can currently establish | Missing evidence |
 | --- | --- | --- |
 | Firmware exclusion | The OS cannot create a second CPU alias. Changes in the sampled firmware routes or SMI count stop the trial. | Firmware must yield the exact interval for the whole session, including SMM and display proxies. The [Air PCH capture](machines/macbookair7-2-current.md) includes an armed trap. |
-| Coherent writeback | The eight banks agree on the original policy. The pipeline starts with coherent flush disabled. | An owned operation must execute and complete before publication. The [i915 Broadwell workaround](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/gt/intel_lrc.c#L1619-L1702) needs an executable context. The unsubmitted SrvrOS image depends on these same mappings. |
+| Coherent writeback | The eight banks agree on the original policy. The pipeline starts with coherent flush disabled. | An owned operation must execute and complete before publication. The [i915 Broadwell workaround](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/gt/intel_lrc.c#L1619-L1702) needs an executable context. The pre-mapped first image removes the high mapping dependency. It still needs a grant for its low backing. |
 | Peer destinations | The render slots start just outside BAR2. The requester inventory and memory drains are checked in one epoch. | Account for queued writes reaching each affected destination or establish that the route was inaccessible for the entire relevant lifetime. [Intel VT-d §6.5.4](https://cdrdv2-public.intel.com/831418/vt-directed-io-spec.pdf#page=136) excludes peer destinations from its memory guarantee. |
 
 The separate peer-rcs identity tree is not active here. A later boot or
@@ -246,9 +294,9 @@ with one additional register store. The execution checker expects the
 original and temporary values, all eight restored banks, unchanged ring
 and indirect batch contents, and the context's private post-sync marker.
 The caller must retire the context and synchronize RAM before that check.
-This checker has only run on modeled results. The native command image
-remains unsubmitted because it needs 24 protected GGTT mappings. It cannot
-establish permission to create the first of those mappings.
+This checker has only run on modeled results. The high render image
+remains unsubmitted. The separate pre-mapped first image above avoids
+its 24 new mappings but has no physical execution evidence.
 
 ## Boot ownership decision
 

@@ -36,6 +36,8 @@ class PageOwner(unittest.TestCase):
         self.assertIn('firmware_checks=9 smi_status=0x100 inventories=3 masters=0x3fffffc '
                       'render_mapped=0 render_samples=3 firmware_excluded=0 bar_retired=0 '
                       'l3_writeback=0 authority=none', log)
+        self.assertIn('intel-gt-seed: v=1 first=12352 serial=9 descriptor=0x20304612d '
+                      'checks=3 returned=1 installed=0 submitted=0 authority=none', log)
         self.assertIn('device-fixture reads=59 guards=122', log)
         ranges = [line for line in log.splitlines() if line.startswith('intel-boot-command-range:')]
         self.assertEqual(len(ranges), 2)
@@ -47,6 +49,7 @@ class PageOwner(unittest.TestCase):
         for mode, count in [('map', 2), ('pin', 1), ('unpin', 1), ('write', 1),
                             ('read', 59), ('guard', 122), ('pte', 96), ('engine', 30),
                             ('context', 6), ('pair', 2), ('memory', 2),
+                            ('seed-loan', 3), ('seed-pdp', 3), ('seed-desc', 3), ('seed-page', 78),
                             ('leaf-loss', 6), ('table-loss', 6),
                             ('serial', 6), ('epoch', 6), ('inventory', 156), ('requester', 52),
                             ('decode', 108), ('firmware-smi', 9),

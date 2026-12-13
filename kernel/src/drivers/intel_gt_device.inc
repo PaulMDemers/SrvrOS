@@ -17,17 +17,19 @@ static struct {
 _Static_assert((unsigned)BOOT_GPU_COMMAND_FIRST==BDW_RENDER_FIRST && BOOT_RENDER_COUNT==32,
                "Air render bootstrap reservation");
 
+#include "intel_gt_rcs_seed.inc"
+
 static bool gt_device_identity(void)
 {
     if (!gt_device.stage) return !gt_device.gpu;
     if (gt_device.stage==DEVICE_RETURNED)
-        return gt_device.end && !gt_device.mapped && !gt_device.pinned && !gt_device.memory_pinned && gt_device.memory_returned &&
+        return gt_device.end && gt_seed.released && !gt_device.mapped && !gt_device.pinned && !gt_device.memory_pinned && gt_device.memory_returned &&
             gt_bootstrap_native.command_writes==2 && !boot_gpu_commands_held();
     if (gt_device.stage>=DEVICE_SEALED && (gt_bootstrap_native.engine_ro_mask!=31 ||
         slot_ports_pinned!=INTEL_ENGINE_COUNT || !context_wp())) return false;
     const struct intel_gt_access *g=gt_bootstrap_native.g;
     const struct scanout_interval *r=&boot_gpu_commands.interval;
-    return g && gt_render_held() && gt_device.gpu==g && gt_device.borrow==&gt_bootstrap_native.borrow &&
+    return g && gt_seed_live() && gt_render_held() && gt_device.gpu==g && gt_device.borrow==&gt_bootstrap_native.borrow &&
         gt_device.root==gt_bootstrap_native.root && gt_device.guard==slot_widi.guard.epoch &&
         gt_device.display==g->exclusion.epoch && display_access_pinned(&g->exclusion) &&
         gt_device.epoch==gt_bootstrap_native.epoch && gt_device.slot==boot_driver_slot.serial &&
@@ -57,7 +59,7 @@ static bool gt_device_claim(void)
     gt_device.epoch=gt_bootstrap_native.epoch;
     gt_device.begin=gt_bootstrap_native.last;
     gt_device.stage=DEVICE_CLAIMED;
-    return gt_device_firmware() && boot_gpu_commands_sample(2);
+    return gt_seed_prepare() && gt_device_firmware() && gt_seed_check(0) && boot_gpu_commands_sample(2);
 }
 
 static bool gt_device_sealed(void)
@@ -233,7 +235,7 @@ static bool gt_device_memory_done(void)
 static bool gt_device_reopen(void)
 {
     if (gt_device.stage!=DEVICE_MEMORY_DONE || gt_device.queues!=4 ||
-        !boot_gpu_commands.complete[0] || !bootstrap_memory_returned() ||
+        !boot_gpu_commands.complete[0] || !bootstrap_memory_returned() || !gt_seed_check(1) ||
         !gt_device_queues()) return false;
     gt_device.stage=DEVICE_REOPENING;
     return true;
@@ -243,7 +245,7 @@ static bool gt_device_return(void)
 {
     if (gt_device.stage!=DEVICE_REOPENING || !boot_gpu_commands.matched ||
         slot_queue_matches!=2 || gt_device.queues!=5 || !gt_device_queues() ||
-        !gt_inventory_sample(2) || gt_retirement.firmware!=9 || !bootstrap_tick()) return false;
+        !gt_inventory_sample(2) || gt_retirement.firmware!=9 || !gt_seed_check(2) || !gt_seed_release()) return false;
     gt_device.end=gt_bootstrap_native.last;
     scanout_interval_release(&boot_gpu_commands.interval);
     gt_device.stage=DEVICE_RETURNED;
@@ -252,6 +254,8 @@ static bool gt_device_return(void)
 
 static void gt_device_report(void)
 {
+    console_printf("intel-gt-seed: v=1 first=%u serial=%u descriptor=%x checks=%u returned=%u installed=0 submitted=0 authority=none\n",
+        (uint64_t)BDW_SEED_FIRST,gt_seed.serial,gt_seed.descriptor,(uint64_t)gt_seed.checks,(uint64_t)gt_seed.released);
     console_printf("intel-gt-retirement: v=1 firmware_checks=%u smi_status=%x inventories=%u masters=%x render_mapped=%u render_samples=%u firmware_excluded=0 bar_retired=0 l3_writeback=0 authority=none\n",
         (uint64_t)gt_retirement.firmware,(uint64_t)gt_retirement.status,(uint64_t)gt_retirement.inventories,
         (uint64_t)gt_retirement.masters,(uint64_t)gt_page.render_mapped,(uint64_t)(boot_gpu_commands.complete[0]+boot_gpu_commands.complete[1]+boot_gpu_commands.complete[2]));

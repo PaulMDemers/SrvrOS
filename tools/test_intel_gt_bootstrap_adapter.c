@@ -106,6 +106,7 @@ static bool intel_display_test_range_alias(struct vmm_alias_observation *);
 #ifdef SRVROS_INTEL_GT_PAGE
 #include <srvros/intel_peer_pci_hold.h>
 #include "intel_air_pci_fixture.inc"
+static void intel_display_test_seed(unsigned);
 static bool intel_display_test_render_alias(bool);
 static void intel_display_test_render_decode(unsigned,uint32_t *);
 static bool intel_display_test_firmware_route(unsigned,uint32_t *,uint32_t *,uint32_t *,uint32_t *,uint32_t *);
@@ -469,6 +470,16 @@ static unsigned host_driver_exclusions;
 static unsigned host_widi_count;
 static bool host_aperture[GT_COMMAND_PAGES];
 #ifdef SRVROS_INTEL_GT_PAGE
+static void intel_display_test_seed(unsigned phase) {
+ assert(phase<3 && gt_seed_live() && gt_seed.config.pdp0==TEST_COMMAND_PA+15*4096);
+ struct scanout_interval other={0};
+ assert(!scanout_interval_borrow_driver(&other,&boot_surface.interval,&gt_bootstrap_native,gt_seed_span));
+ if(bf("device-seed-loan",phase+1))gt_seed.serial++;
+ if(bf("device-seed-pdp",phase+1))gt_seed.config.pdp0+=4096;
+ if(bf("device-seed-desc",phase+1))gt_seed.descriptor^=4096;
+ for(unsigned i=0;i<BDW_SEED_SPAN;++i)
+  if(bf("device-seed-page",phase*BDW_SEED_SPAN+i+1))gt_seed.image.page[i][0]^=1;
+}
 static bool render_leaf, render_table, render_smi;
 static void intel_display_test_render_decode(unsigned n,uint32_t *words) {
  static const uint32_t baseline[]={0x16048086,0x2c1,0x8c000001,0x8b800001,0x90000001,

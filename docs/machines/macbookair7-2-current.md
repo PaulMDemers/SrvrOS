@@ -8,6 +8,28 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
+## December 12 pre-mapped render bootstrap
+
+Air7,2 PR 301 base `77c047b09`, main `2ebfba776`. PRs 567 and 590 are separate.
+Scope covers the Broadwell RCS image and the GT page reset owner. Build
+and verify a first flush context using the existing slot 12352 interval
+without changing global translations. Preserve Pipe A and all other
+hardware ownership conditions.
+
+The [first flush image](../intel-tearfree-roadmap.md#first-render-flush-using-existing-translations)
+uses 24 already translated pages inside a 26-page child reservation.
+The native page kernel linked and the register adapter verified the image
+at all three checkpoints, scrubbed it and released the loan. All 1,083
+page and device fault cases passed. The separate executor model restored
+every byte, refused replay and passed 2,478 faults, including a descriptor
+change immediately before issue. The executor suite passed ASan and
+UBSan. The high render VM and 613 scanout regression cases passed.
+
+No Air boot or physical execution. The Air has no verified independent
+grant for the low span. Its old cache contents, firmware users and posted
+peer traffic must be accounted for before any overwrite. No global
+translation changed and the existing display remains the only active image.
+
 ## December 12 render retirement checks
 
 Air7,2 PR 301 base `f4fabef0b`, main `2ebfba776`. PRs 567 and 590 are separate.

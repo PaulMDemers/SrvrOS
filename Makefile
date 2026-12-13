@@ -7411,12 +7411,12 @@ build/tests/intel-gt-primary-adapter$(HOST_EXE): private GT_DISPLAY_TEST_FLAGS :
 build/tests/intel-gt-aux-adapter$(HOST_EXE): private GT_DISPLAY_TEST_FLAGS := $(INTEL_GT_AUX_FLAGS)
 BDW_COMMAND_IMAGE_SOURCES := kernel/src/drivers/intel_bdw_blitter_image.c kernel/diagnostics/intel_bdw_private_vm.c kernel/diagnostics/intel_bdw_bcs_flush.c kernel/diagnostics/intel_bdw_bcs_context.c
 build/tests/intel-gt-flush-adapter$(HOST_EXE): private GT_SLOT_TEST_SOURCES := $(BDW_COMMAND_IMAGE_SOURCES) kernel/diagnostics/intel_bdw_bcs_port.c kernel/diagnostics/intel_bdw_ggtt.c kernel/src/scanout_space.c kernel/src/scanout_transfer.c
-build/tests/intel-gt-page-adapter$(HOST_EXE): private GT_SLOT_TEST_SOURCES := $(BDW_COMMAND_IMAGE_SOURCES) kernel/diagnostics/intel_bdw_bcs_port.c kernel/diagnostics/intel_bdw_ggtt.c kernel/src/scanout_space.c kernel/src/scanout_transfer.c kernel/diagnostics/intel_bdw_boot_window.c kernel/diagnostics/intel_peer_pci_hold.c kernel/diagnostics/intel_peer_dma_control.c -ffunction-sections -Wl,--gc-sections
+build/tests/intel-gt-page-adapter$(HOST_EXE): private GT_SLOT_TEST_SOURCES := kernel/diagnostics/intel_bdw_rcs_seed.c kernel/diagnostics/intel_bdw_render.c $(BDW_COMMAND_IMAGE_SOURCES) kernel/diagnostics/intel_bdw_bcs_port.c kernel/diagnostics/intel_bdw_ggtt.c kernel/src/scanout_space.c kernel/src/scanout_transfer.c kernel/diagnostics/intel_bdw_boot_window.c kernel/diagnostics/intel_peer_pci_hold.c kernel/diagnostics/intel_peer_dma_control.c -ffunction-sections -Wl,--gc-sections
 build/tests/intel-gt-flush-adapter$(HOST_EXE): private GT_DISPLAY_TEST_FLAGS := $(INTEL_GT_FLUSH_FLAGS)
 build/tests/intel-gt-page-adapter$(HOST_EXE) build/tests/intel-gt-primary-adapter$(HOST_EXE) build/tests/intel-gt-aux-adapter$(HOST_EXE) build/tests/intel-gt-flush-adapter$(HOST_EXE): tools/test_intel_gt_bootstrap_adapter.c tools/test_intel_gt_memory_model.inc kernel/diagnostics/intel_vtd_drain.c kernel/diagnostics/intel_ggtt_invalidate.c $(wildcard tools/test_intel*adapter.c) tools/test_intel_display_probe.c $(wildcard kernel/src/drivers/*.inc) $(INTEL_RING_TRANSITION_HOST_SOURCES) kernel/diagnostics/intel_bdw_gt_bootstrap.c kernel/src/drivers/intel_pci_requester.c kernel/src/x86_cache.c $(PRIMARY_RANGE_HOST_SOURCES) $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(HOST_CC) $(GT_DISPLAY_TEST_FLAGS) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< $(GT_SLOT_TEST_SOURCES) kernel/diagnostics/intel_vtd_drain.c kernel/diagnostics/intel_ggtt_invalidate.c $(INTEL_RING_TRANSITION_HOST_SOURCES) kernel/diagnostics/intel_bdw_gt_bootstrap.c kernel/src/drivers/intel_pci_requester.c kernel/src/x86_cache.c $(PRIMARY_RANGE_HOST_SOURCES) -o $@
-build/tests/intel-gt-page-adapter$(HOST_EXE): kernel/diagnostics/intel_bdw_boot_window.c kernel/diagnostics/intel_peer_pci_hold.c kernel/diagnostics/intel_peer_dma_control.c tools/intel_air_pci_fixture.inc
+build/tests/intel-gt-page-adapter$(HOST_EXE): kernel/diagnostics/intel_bdw_rcs_seed.c kernel/diagnostics/intel_bdw_render.c kernel/diagnostics/intel_bdw_boot_window.c kernel/diagnostics/intel_peer_pci_hold.c kernel/diagnostics/intel_peer_dma_control.c tools/intel_air_pci_fixture.inc
 build/tests/intel-gt-page-adapter$(HOST_EXE) build/tests/intel-gt-flush-adapter$(HOST_EXE): $(BDW_COMMAND_IMAGE_SOURCES) kernel/diagnostics/intel_bdw_bcs_port.c kernel/diagnostics/intel_bdw_ggtt.c kernel/src/scanout_space.c kernel/src/scanout_transfer.c
 build/tests/intel-gt-primary-boot$(HOST_EXE): tools/test_intel_gt_boot.c kernel/src/drivers/intel_gt_boot.c $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
@@ -7451,7 +7451,7 @@ build/intel-gt-page/boot.o: kernel/src/drivers/intel_gt_boot.c $(ZIG) $(KERNEL_H
 build/intel-gt-page/window.o: kernel/diagnostics/intel_bdw_boot_window.c $(ZIG) $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(INTEL_GT_PAGE_FLAGS) -Wframe-larger-than=2048 -c $< -o $@
-build/intel-gt-page/srvros.elf: build/intel-gt-page/window.o build/intel-edp-peer-dma/intel_peer_dma_control.o build/intel-edp-peer-dma/intel_peer_pci_hold.o build/intel-stolen/private_vm.o build/intel-stolen/bcs_flush.o build/intel-bcs-context/context.o build/intel-gt-flush/bcs-port.o build/intel-joint/page.o $(INTEL_GT_MEMORY_HEAD) build/intel-gt-page/probe.o $(INTEL_GT_MEMORY_OWNER) build/intel-gt-page/boot.o build/intel-gt-primary/range.o $(INTEL_GT_MEMORY_BASE) kernel/linker.ld
+build/intel-gt-page/srvros.elf: build/intel-edp-peer-dma/intel_bdw_rcs_seed.o build/intel-edp-peer-dma/intel_bdw_render.o build/intel-gt-page/window.o build/intel-edp-peer-dma/intel_peer_dma_control.o build/intel-edp-peer-dma/intel_peer_pci_hold.o build/intel-stolen/private_vm.o build/intel-stolen/bcs_flush.o build/intel-bcs-context/context.o build/intel-gt-flush/bcs-port.o build/intel-joint/page.o $(INTEL_GT_MEMORY_HEAD) build/intel-gt-page/probe.o $(INTEL_GT_MEMORY_OWNER) build/intel-gt-page/boot.o build/intel-gt-primary/range.o $(INTEL_GT_MEMORY_BASE) kernel/linker.ld
 	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
 build/intel-gt-flush/probe.o: kernel/src/drivers/intel_display_probe.c $(wildcard kernel/src/drivers/*.inc) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
@@ -7468,7 +7468,14 @@ build/tests/intel-gt-flush-boot$(HOST_EXE): tools/test_intel_gt_boot.c kernel/sr
 	@mkdir -p $(@D)
 	$(HOST_CC) $(INTEL_GT_FLUSH_FLAGS) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/intel_gt_boot.c -o $@
 .PHONY: test-intel-gt-page
-test-intel-gt-page: build/tests/intel-gt-page-adapter$(HOST_EXE)
+build/tests/intel-bdw-rcs-seed$(HOST_EXE): tools/test_intel_bdw_rcs_seed.c kernel/src/scanout_space.c kernel/diagnostics/intel_bdw_rcs_seed.c kernel/diagnostics/intel_bdw_render.c kernel/diagnostics/intel_bdw_bcs_context.c kernel/diagnostics/intel_bdw_bcs_flush.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -ffunction-sections -Wl,--gc-sections -I kernel/include -I shared/include $(filter %.c,$^) -o $@
+.PHONY: test-intel-bdw-rcs-seed
+test-intel-bdw-rcs-seed: build/tests/intel-bdw-rcs-seed$(HOST_EXE)
+	build/tests/intel-bdw-rcs-seed$(HOST_EXE)
+
+test-intel-gt-page: build/tests/intel-gt-page-adapter$(HOST_EXE) test-intel-bdw-rcs-seed
 	PYTHONPATH=tools $(PYTHON) -m unittest -v test_intel_gt_page
 test-core: test-intel-gt-page
 
