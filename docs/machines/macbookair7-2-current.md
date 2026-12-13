@@ -8,6 +8,31 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
+## December 12 private render submission
+
+PR 301 base `778c61e2d`, main `2ebfba776`. PRs 567 and 590 remain
+separate. Scope is the Broadwell RCS packet encoder, private i915
+submission and on-device verification. Keep native ownership gates
+closed and the installed releases `b37de9a703964631` and `ae7b5048c0683033`
+unchanged. The host run uses no USB workspace or boot changes.
+
+The [private RCS path](../intel-tearfree-roadmap.md#physical-render-flush-in-a-private-address-space)
+ran on Ubuntu kernel `7.0.0-48-generic`, i915 device `8086:1626`,
+subsystem `106b:011b`. The initial three submissions advanced CRTC 52
+from frame 1007602 to 1007603. After adding DRM client accounting, six
+fresh processes completed 18 submissions with 18 distinct markers and
+5,466,160 ns of aggregate render-engine time. Every output fence
+succeeded. All 24 pages and the inactive context matched after every
+submission. The panel advanced on every run. Local logs are under
+`evidence/private-rcs` in the workspace.
+
+The host test challenged all 9,218 command words and 12,288 result
+words. The pre-mapped executor passed 2,478 fault cases. The early
+kernel linked and the native adapter model returned cleanly. All three
+Q35 refusal boots passed. Linux retained device ownership throughout
+the physical runs. No native command, display flip or global ownership
+grant resulted.
+
 ## December 12 downstream PCIe hold
 
 PR 301 base `e74908da6`, integration `2ebfba776`. PRs 567 and 590 are

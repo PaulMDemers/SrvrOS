@@ -140,8 +140,49 @@ static void exercise(enum fault f,unsigned pos)
     if (f==DAMAGE || f==CHANGED_DESC) assert(!submits);
     if (f>=STALE && f!=BAD_RESTORE && f!=DIRTY) assert(writes<=24);
 }
+static void private_flush_test(void)
+{
+    static struct bdw_private_flush b;
+    static uint64_t pages[26][512];
+    const uint64_t nonce=0x9856cafa17d9213bull;
+    assert(!intel_bdw_private_flush_build(NULL,nonce));
+    assert(!intel_bdw_private_flush_build(&b,0));
+    assert(!intel_bdw_private_flush_build(&b,UINT64_MAX));
+    assert(intel_bdw_private_flush_build(&b,nonce));
+    assert(!intel_bdw_private_flush_valid(&b,nonce^1));
+    unsigned end=BDW_PRIVATE_FLUSH_WORDS-8;
+    for (unsigned j=0;j<BDW_PRIVATE_FLUSH_WORDS;j++) {
+        b.words[j]^=1;
+        assert(!intel_bdw_private_flush_valid(&b,nonce));
+        b.words[j]^=1;
+    }
+    b.words[end+1]|=1u<<24;
+    assert(!intel_bdw_private_flush_valid(&b,nonce));
+    b.words[end+1]^=1u<<24;
+    for (unsigned n=0;n<=end;n+=6) {
+        const uint32_t *p=b.words+n;
+        unsigned va=p[n==end?2:1], i=va/4096-12352, j=(va&4095)/8;
+        assert(i<26 && i!=2 && i!=3 && !(va&63) && !pages[i][j]);
+        unsigned k=n==end?4:3;
+        pages[i][j]=p[k]|(uint64_t)p[k+1]<<32;
+        assert(pages[i][j]);
+    }
+    for (unsigned i=0;i<26;i++) {
+        if (i==2 || i==3) { assert(!intel_bdw_private_flush_page(i,pages[i],nonce)); continue; }
+        assert(intel_bdw_private_flush_page(i,pages[i],nonce));
+        assert(!intel_bdw_private_flush_page(i,pages[i],nonce+1));
+        for (unsigned j=0;j<512;j++) {
+            pages[i][j]^=1ull<<41;
+            assert(!intel_bdw_private_flush_page(i,pages[i],nonce));
+            pages[i][j]^=1ull<<41;
+        }
+    }
+    puts("PASS private RCS packet, 9218 command words and 12288 result words challenged");
+}
+
 int main(void)
 {
+    private_flush_test();
     for (unsigned i=0;i<26;++i) for (unsigned j=0;j<1024;++j)
         original.page[i][j]=0xa0000000u+i*1024+j;
     assert(scanout_interval_protect_boot_framebuffer(0xc0000000,0xb0000000,0x10000000,0x2200000));

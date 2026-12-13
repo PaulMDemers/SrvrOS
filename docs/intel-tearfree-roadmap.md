@@ -13,6 +13,49 @@ The [Air7,2 unit record](machines/macbookair7-2.md) owns physical acceptance;
 the [coordination guide](agent-coordination.md) governs shared implementation.
 It does not accept another Mac's firmware or graphics profile.
 
+## Physical render flush in a private address space
+
+This path runs on the Air7,2 Ubuntu host as the desktop user. Keep the
+internal panel active. No USB installation or reboot is involved.
+
+```sh
+make test-intel-bdw-rcs-seed
+make build/tests/intel-bdw-engine-drain-host
+build/tests/intel-bdw-engine-drain-host --private-rcs
+```
+
+The [SrvrOS encoder](../kernel/diagnostics/intel_bdw_render.c) and
+[i915 transport](../tools/intel_bdw_private_flush.inc) separate command
+generation from device ownership. Linux retains the GPU, including the
+context restore sequence. SrvrOS targets fresh GEM pages in a per-process
+GPU address space (PPGTT). The numerical offsets mirror the Air's 24
+used slots starting at 12352. No result object is supplied at offsets 2
+or 3. These addresses give no access to the inherited physical pages.
+
+The native ring and private batch share the six-word PIPE_CONTROL
+encoder. Only the native path sets the global-address bit. The private
+batch writes a unique 64-bit value at the beginning of 1,535 cache lines.
+A stalled render, depth and data cache flush writes its post-sync value
+on the remaining line, at byte 512 of page 5. A separate decoder
+restricts the entire command stream to the expected operations and
+private addresses. The host checks the uploaded bytes before submission
+and again after completion.
+
+Each run uses contexts A, B, then A with different nonces and the same
+GPU virtual addresses. Check the output fence, object offsets, every
+word of both sets of pages, context reset statistics, active eDP CRTC,
+frame progression and an increase in the submitting client's
+[DRM render time](https://docs.kernel.org/gpu/drm-usage-stats.html).
+The code never submits an inherited descriptor, writes a display register
+or asks for a modeset. Linux manages the actual GPU page tables.
+
+A pass establishes physical execution and CPU visibility of these
+private writes. It does not verify the policy of all eight L3 banks,
+exclude Apple SMM or retire older peer writes targeting the graphics
+BARs. The [i915 context workaround](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/gt/intel_lrc.c#L1619-L1702)
+belongs to the Linux owner. No result from this path authorizes a later
+native boot to modify the global translations.
+
 ## First render flush using existing translations
 
 The [GT page diagnostic](../kernel/src/drivers/intel_gt_rcs_seed.inc) takes

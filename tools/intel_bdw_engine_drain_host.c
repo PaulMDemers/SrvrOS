@@ -742,11 +742,12 @@ static void active_range(int fd, uint32_t context, int timeline, int card, uint3
 }
 
 #include "intel_bdw_private_io.inc"
+#include "intel_bdw_private_flush.inc"
 
 int main(int argc, char **argv)
 {
     bool range_trial = argc == 3 && !strcmp(argv[2], "--active-range");
-    require((argc == 2 || range_trial) && geteuid() != 0, "Usage as the render user: intel-bdw-engine-drain-host TIMELINE_FD [--active-range]|--slot-loan|--independent-slot|--competing-context|--private-image|--observe-hold|--first-marker|--marker-dispatch|--marker-csb|--command-page-witness|--private-io");
+    require((argc == 2 || range_trial) && geteuid() != 0, "Usage as the render user: intel-bdw-engine-drain-host TIMELINE_FD [--active-range]|--slot-loan|--independent-slot|--competing-context|--private-image|--observe-hold|--first-marker|--marker-dispatch|--marker-csb|--command-page-witness|--private-io|--private-rcs");
     char *end;
     long timeline = strtol(argv[1], &end, 10);
     bool slot_trial = !strcmp(argv[1], "--slot-loan");
@@ -758,8 +759,9 @@ int main(int argc, char **argv)
     bool first_marker_trial = dispatch_trial || !strcmp(argv[1], "--first-marker");
     bool image_trial = trace || !strcmp(argv[1], "--private-image");
     bool command_pages=!strcmp(argv[1],"--command-page-witness");
+    bool private_rcs=!strcmp(argv[1],"--private-rcs");
     bool io_trial=!strcmp(argv[1],"--private-io");
-    if (range_trial || (!io_trial && !command_pages && !slot_trial && !independent_trial && !image_trial && !first_marker_trial)) require(end != argv[1] && !*end && timeline >= 3 && timeline <= INT_MAX, "Invalid timeline FD");
+    if (range_trial || (!private_rcs && !io_trial && !command_pages && !slot_trial && !independent_trial && !image_trial && !first_marker_trial)) require(end != argv[1] && !*end && timeline >= 3 && timeline <= INT_MAX, "Invalid timeline FD");
     int fd = open("/dev/dri/by-path/pci-0000:00:02.0-render", O_RDWR | O_CLOEXEC);
     require(fd >= 0 && parameter(fd, I915_PARAM_CHIPSET_ID) == 0x1626 &&
             parameter(fd, I915_PARAM_HAS_ALIASING_PPGTT) >= 2 && parameter(fd, I915_PARAM_HAS_LLC) &&
@@ -772,6 +774,10 @@ int main(int argc, char **argv)
     uint64_t seed;
     require(getrandom(&seed, sizeof(seed), 0) == sizeof(seed) && (uint32_t)(seed >> 32) != 0 &&
             (uint32_t)(seed >> 32) != UINT32_MAX, "Cannot obtain fresh markers");
+    if (private_rcs) {
+        private_flush(fd,card,crtc,context.ctx_id,seed);
+        return EXIT_SUCCESS;
+    }
     if (io_trial) {
         private_io(fd,card,crtc,context.ctx_id,seed);
         return EXIT_SUCCESS;

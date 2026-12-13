@@ -134,11 +134,9 @@ static bool seed_encode(const struct bdw_rcs_seed *c,struct render_words *w)
         c->pdp0>0x8b800000ull-4*4096 ||
         !intel_bdw_rcs_indirect_build(BDW_SEED_FIRST,BDW_RENDER_PAGES,&w->indirect))
         return false;
-    w->ring[0]=0x7a000004;
-    w->ring[1]=0x011050a1;
-    w->ring[2]=ring+BDW_SEED_SAVE*4096+BDW_SEED_MARKER;
-    w->ring[4]=(uint32_t)c->marker;
-    w->ring[5]=c->marker>>32;
+    if (!intel_bdw_ppgtt_barrier(BDW_BARRIER_RCS,ring+BDW_SEED_SAVE*4096+BDW_SEED_MARKER,
+                                  c->marker,w->ring)) return false;
+    w->ring[1]|=1u<<24; /* Only this native ring posts to the GGTT. */
     render_state(w,ring,c->pdp0,c->context_id);
     return true;
 }
@@ -194,5 +192,72 @@ bool intel_bdw_seed_observed(const struct bdw_rcs_seed *c,const struct bdw_seed_
 {
     if (!restored || !seed_check(c,image,desc,true)) return false;
     for (unsigned i=0;i<8;++i) if (restored[i]!=0x40400000u) return false;
+    return true;
+}
+
+/* The addresses mirror the low seed layout only inside a fresh PPGTT.
+ * Never execute the privileged restore batch as a user batch. */
+enum { PRIVATE_BASE=BDW_SEED_FIRST*4096, PRIVATE_MARK=PRIVATE_BASE+BDW_SEED_SAVE*4096+BDW_SEED_MARKER };
+_Static_assert(BDW_PRIVATE_FLUSH_LINES==BDW_SEED_USED*64 && BDW_SEED_SPAN==26 &&
+    PRIVATE_BASE+BDW_SEED_SPAN*4096<BDW_PRIVATE_BATCH_VA,"private slot geometry");
+static uint64_t line_tag(uint64_t nonce,uint32_t va)
+{
+    return nonce ^ ((uint64_t)va<<32 | va);
+}
+
+bool intel_bdw_private_flush_build(struct bdw_private_flush *b,uint64_t nonce)
+{
+    if (!b || !nonce || nonce==UINT64_MAX) return false;
+    unsigned n=0;
+    for (unsigned i=0;i<BDW_SEED_SPAN;i++) if (bdw_seed_used(i)) {
+        for (unsigned off=0;off<4096;off+=64) {
+            uint32_t va=PRIVATE_BASE+i*4096+off;
+            if (va==PRIVATE_MARK) continue;
+            uint64_t tag=line_tag(nonce,va);
+            if (!tag || n>=BDW_PRIVATE_FLUSH_WORDS-8) return false;
+            /* MI_STORE_DATA_IMM QWord into PPGTT, then MI_NOOP. */
+            b->words[n++]=0x10200003u;
+            b->words[n++]=va;
+            b->words[n++]=0;
+            b->words[n++]=(uint32_t)tag;
+            b->words[n++]=tag>>32;
+            b->words[n++]=0;
+        }
+    }
+    if (n!=BDW_PRIVATE_FLUSH_WORDS-8 ||
+        !intel_bdw_ppgtt_barrier(BDW_BARRIER_RCS,PRIVATE_MARK,nonce,b->words+n)) return false;
+    b->words[n+6]=0x05000000; /* MI_BATCH_BUFFER_END */
+    b->words[n+7]=0;
+    return intel_bdw_private_flush_valid(b,nonce);
+}
+
+bool intel_bdw_private_flush_valid(const struct bdw_private_flush *b,uint64_t nonce)
+{
+    if (!b || !nonce || nonce==UINT64_MAX) return false;
+    /* Decode the exact allowed stream independently, including both holes. */
+    uint32_t va=PRIVATE_BASE;
+    for (unsigned n=0;n<BDW_PRIVATE_FLUSH_WORDS-8;n+=6) {
+        if (va==PRIVATE_BASE+8192) va+=8192;
+        if (va==PRIVATE_MARK) va+=64;
+        const uint32_t *p=b->words+n;
+        uint64_t tag=line_tag(nonce,va);
+        if (!tag || p[0]!=0x10200003 || p[1]!=va || p[2] || p[3]!=(uint32_t)tag ||
+            p[4]!=tag>>32 || p[5]) return false;
+        va+=64;
+    }
+    const uint32_t *p=b->words+BDW_PRIVATE_FLUSH_WORDS-8;
+    return va==PRIVATE_BASE+BDW_SEED_SPAN*4096 && p[0]==0x7a000004 &&
+        p[1]==0x001050a1 && p[2]==PRIVATE_MARK && !p[3] && p[4]==(uint32_t)nonce &&
+        p[5]==nonce>>32 && p[6]==0x05000000 && !p[7];
+}
+
+bool intel_bdw_private_flush_page(unsigned i,const uint64_t page[512],uint64_t nonce)
+{
+    if (!page || !bdw_seed_used(i) || !nonce || nonce==UINT64_MAX) return false;
+    for (unsigned j=0;j<512;j++) {
+        uint32_t va=PRIVATE_BASE+i*4096+j*8;
+        uint64_t expected=va==PRIVATE_MARK ? nonce : line_tag(nonce,va);
+        if (j%8 ? page[j]!=0 : !expected || page[j]!=expected) return false;
+    }
     return true;
 }

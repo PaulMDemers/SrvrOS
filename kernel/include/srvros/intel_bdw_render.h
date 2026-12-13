@@ -18,4 +18,13 @@ bool intel_bdw_render_verify(const struct bdw_render_config *, const volatile vo
  * This is local execution evidence only, never peer or GAM completion. */
 bool intel_bdw_render_flush_observed(const struct bdw_render_config *, const volatile void *,
                                      uint64_t descriptor, const uint32_t restored[8]);
+
+/* Private RCS backend. The owner supplies a separate address space, one
+ * writable page per used seed slot and a read-only batch. No GGTT commands. */
+enum { BDW_PRIVATE_BATCH_VA=0x4000000, BDW_PRIVATE_FLUSH_LINES=24*64,
+       BDW_PRIVATE_FLUSH_WORDS=6*BDW_PRIVATE_FLUSH_LINES+2 };
+struct bdw_private_flush { uint32_t words[BDW_PRIVATE_FLUSH_WORDS]; };
+bool intel_bdw_private_flush_build(struct bdw_private_flush *,uint64_t);
+bool intel_bdw_private_flush_valid(const struct bdw_private_flush *,uint64_t);
+bool intel_bdw_private_flush_page(unsigned,const uint64_t [512],uint64_t);
 #endif
