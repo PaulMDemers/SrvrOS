@@ -23,6 +23,34 @@ class PageOwner(unittest.TestCase):
         self.assertIn('commands=2 pci=', log)
         self.assertIn('pulses=2 hit=0 complete=1', log)
 
+    def test_single_device_owner(self):
+        log = self.exercise('pass')
+        line = next(line for line in log.splitlines() if line.startswith('intel-gt-device:'))
+        fields = dict(item.split('=') for item in line.split()[1:])
+        self.assertEqual(fields['stage'], '6')
+        self.assertIn('queues=6 checks=121 peer_writes=1', line)
+        begin, peer, graphics, end = (int(fields[k]) for k in
+                                     ('begin', 'peer_end', 'graphics_begin', 'end'))
+        self.assertTrue(0 < begin < peer <= graphics < end)
+        self.assertIn('ggtt_stores=0 submitted=0 authority=none', line)
+        self.assertIn('device-fixture reads=59 guards=122', log)
+        ranges = [line for line in log.splitlines() if line.startswith('intel-boot-command-range:')]
+        self.assertEqual(len(ranges), 2)
+        for line in ranges:
+            self.assertIn('first=65536', line)
+            self.assertIn('reads=96 live=0 complete=1', line)
+
+    def test_device_ownership_loss(self):
+        for mode, count in [('map', 2), ('pin', 1), ('unpin', 1), ('write', 1),
+                            ('read', 59), ('guard', 122), ('pte', 96), ('engine', 30),
+                            ('context', 6), ('pair', 2), ('memory', 2),
+                            ('serial', 6), ('epoch', 6)]:
+            for position in range(1, count+1):
+                with self.subTest(mode=mode, position=position):
+                    log = self.exercise('device-'+mode, position)
+                    self.assertIn('hit=1 complete=0', log)
+                    self.assertIn('ggtt_stores=0 submitted=0 authority=none', log)
+
     def test_lost_window_never_releases_owner(self):
         for mode, count in [('map', 3), ('retire', 3), ('ro', 1), ('pin', 1), ('unpin', 1),
                             ('witness', 2), ('witness-drift', 1), ('read', 2), ('drift', 2),

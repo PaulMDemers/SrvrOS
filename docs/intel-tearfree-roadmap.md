@@ -156,6 +156,31 @@ while its writer pins are held. Unowned pulses cannot grant the ticket.
 The Air lacks a verified hardware provider for those destination masks
 and a maintained GPM request. The native image issues no translation store.
 
+### Single reset and DMA owner in the GT page image
+
+The [boot owner](../kernel/src/drivers/intel_gt_device.inc) starts with the
+original CPU root, display exclusion, VMM guard, GPU borrow and driver slot.
+Before disabling PCI bus mastering it reserves all 32 render slots starting
+at GPU address `0x10000000`. Each high/low/high read must agree with the Air
+scratch value `0x8c001001`. This is a required input for the trial. Hardware
+acceptance of this whole range is pending. The image repeats the 32 reads
+after reset with bus mastering inhibited and again after PCI restoration.
+
+After reset the owner seals all five submission pages read-only before
+draining the peer remapper. It pins one uncached peer writer, issues one
+global drain with translation disabled and retires the alias before reusing
+the virtual address for graphics. A paired writer pin then covers the
+graphics remapper and GGTT invalidation page. Six queue and context checks
+compare against the same post-reset snapshot through PCI restoration.
+The owner releases the render interval only after the final mapping, panel
+and queue checks. Loss of evidence stops the trial with ownership retained.
+
+This image keeps the existing peer root. The separate peer-rcs experiment
+with an activated identity root cannot lend evidence to this reset session.
+The drains cover processed system-memory traffic. Firmware writers, earlier
+posted device-register writes and coherent GT cache writeback remain open.
+No render entry is published and no command is submitted.
+
 ### Native post-reset checks
 
 The page image now runs the [control checks](../kernel/src/drivers/intel_gt_page_control.inc)

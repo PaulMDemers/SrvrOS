@@ -106,6 +106,10 @@ static bool intel_display_test_range_alias(struct vmm_alias_observation *);
 #ifdef SRVROS_INTEL_GT_PAGE
 #include <srvros/intel_peer_pci_hold.h>
 #include "intel_air_pci_fixture.inc"
+static void intel_display_test_device_queue(unsigned,uint32_t (*)[8],uint32_t *);
+static bool intel_display_test_device_alias(uint64_t,bool);
+static bool intel_display_test_device_write(uint32_t,uint32_t);
+static bool intel_display_test_device_read(uint32_t,uint32_t *);
 static bool intel_display_test_page_pci(unsigned,struct intel_peer_pci_function *);
 static bool intel_display_test_page_alias(unsigned,uint64_t,uint64_t,bool);
 static bool intel_display_test_page_pair(unsigned,uint64_t *,uint32_t *);
@@ -463,6 +467,42 @@ static bool host_aperture[GT_COMMAND_PAGES];
 #ifdef SRVROS_INTEL_GT_PAGE
 static unsigned page_maps;
 static bool page_selector;
+static bool device_alias,device_writer,device_issued,device_memory;
+static void intel_display_test_device_queue(unsigned n,uint32_t (*words)[8],uint32_t *context) {
+ assert(n<6 && model_engine_ro==31 && host_widi_held && gpu_command==(n==5?7u:3u));
+ for(unsigned i=0;i<5;i++)if(bf("device-engine",n*5+i+1))words[i][0]^=1;
+ if(bf("device-context",n+1))context[0]^=1;
+ if(bf("device-serial",n+1))gt_device.serial++;
+ if(bf("device-epoch",n+1))gt_device.epoch++;
+}
+static unsigned device_reads,device_guards;
+static bool intel_display_test_device_alias(uint64_t page,bool open) {
+ assert(page==0xfed91000 && !device_writer && open!=device_alias && model_engine_ro==31 && gpu_command==3);
+ if(bf("device-map",open?1:2))return false;
+ device_alias=open;return true;
+}
+static bool intel_display_test_device_write(uint32_t off,uint32_t value) {
+ assert(device_alias && device_writer && !device_issued && gpu_command==3 && model_engine_ro==31 &&
+        pulses==2 && off==0x10c && value==0x90030000 && !gt_memory.vtd.p.writes);
+ device_issued=true;
+ return !bf("device-write",1);
+}
+static bool intel_display_test_device_read(uint32_t off,uint32_t *out) {
+ assert(device_alias && device_writer && model_engine_ro==31 && gpu_command==3 && pulses==2);
+ switch(off) {
+ case 0:*out=0x10;break;
+ case 8:*out=0x20660462;break;
+ case 12:*out=0xd2008c;break;
+ case 16:*out=0xf010da;break;
+ case 28:*out=0x41000000;break;
+ case 32:*out=0x8afa8000;break;
+ case 0xb8:*out=0x8afa7007;break;
+ case 0x10c:*out=device_issued?0x12030000:0x02000000;break;
+ case 20:case 36:case 44:case 52:case 0x64:case 0xbc:*out=0;break;
+ default:assert(false);
+ }
+ return !bf("device-read",++device_reads);
+}
 static bool intel_display_test_page_pci(unsigned i,struct intel_peer_pci_function *p) {
  static unsigned calls;
  assert(i<26 && page_control_live() && gpu_command==3 && model_engine_ro==31);
@@ -493,6 +533,13 @@ static bool intel_display_test_page_witness(unsigned phase,uint64_t *words) {
 }
 bool vmm_reserved_guard_pin_writer_pair(const struct vmm_reserved_guard *g,uint64_t root,
  uint64_t page,uint64_t alias,uint64_t second,uint64_t second_alias,const void *owner) {
+ if(owner==&gt_device) {
+  assert(page==0xfed90000 && second==0xc0101000 && alias==GT_MEMORY_VA &&
+         second_alias==GT_MEMORY_VA+4096 && !device_alias && !device_writer && !device_memory &&
+         model_engine_ro==31 && gpu_command==3 && device_issued);
+  if(bf("device-pair",1))return false;
+  return device_memory=true;
+ }
  assert(g==&slot_widi.guard && root==gt_bootstrap_native.root && owner==&gt_page.bind.page &&
         page_maps==7 && page_ro && !page_pair && model_engine_ro==31 && gpu_command==3 &&
         page==0xc0820000 && second==0xc0101000 && alias==GT_PAGE_VA+4096 &&
@@ -537,6 +584,11 @@ static bool intel_display_test_pipe_writer_blocks_map(uint64_t physical) {
 bool vmm_reserved_guard_pin_writer(const struct vmm_reserved_guard *g,uint64_t root,uint64_t page,uint64_t alias,const void *owner) {
  assert(g==&slot_widi.guard && g->object==g && root==gt_bootstrap_native.root && host_widi_held && wake_irq);
 #ifdef SRVROS_INTEL_GT_PAGE
+ if(owner==&gt_device) {
+  assert(page==0xfed91000 && alias==GT_MEMORY_VA && device_alias && !device_writer);
+  if(bf("device-pin",1))return false;
+  return device_writer=true;
+ }
  if(owner==&page_control) {
   assert(page==result.mmio_base && alias==GT_MEMORY_VA && !page_selector && !page_pair && page_steering);
   if(bf("page-selector",page_control.phase+1))return false;
@@ -561,6 +613,13 @@ bool vmm_reserved_guard_pin_writer(const struct vmm_reserved_guard *g,uint64_t r
 }
 bool vmm_reserved_guard_writer_held(const struct vmm_reserved_guard *g,uint64_t root,uint64_t page,uint64_t alias,const void *owner) {
 #ifdef SRVROS_INTEL_GT_PAGE
+ if(owner==&gt_device && device_memory)
+  return model_engine_ro==31 && gpu_command==3 && !device_alias && !device_writer &&
+   ((page==0xfed90000 && alias==GT_MEMORY_VA && !bf("device-memory",1)) ||
+    (page==0xc0101000 && alias==GT_MEMORY_VA+4096 && !bf("device-memory",2)));
+ if(owner==&gt_device)
+  return device_writer && device_alias && page==0xfed91000 && alias==GT_MEMORY_VA &&
+    gpu_command==3 && model_engine_ro==31 && !bf("device-guard",++device_guards);
  if(owner==&page_control)
   return page_selector && page_steering && page==result.mmio_base && alias==GT_MEMORY_VA &&
    !page_pair && gpu_command==3 && model_engine_ro==31;
@@ -584,8 +643,20 @@ static void intel_display_test_slot_writer_sample(uint32_t *hwsp,uint32_t *mask)
  *hwsp=0;*mask=UINT32_MAX;
 }
 bool vmm_reserved_guard_unpin_writer(const struct vmm_reserved_guard *g,uint64_t root,uint64_t page,uint64_t alias,const void *owner) {
+#ifdef SRVROS_INTEL_GT_PAGE
+ if(owner==&gt_device && !vmm_reserved_guard_writer_held(g,root,page,alias,owner))return false;
+ if(owner==&gt_device && device_memory) {
+  if(bf("device-pair",2))return false;
+  device_memory=false;return true;
+ }
+ if(owner!=&gt_device)
+#endif
  assert(vmm_reserved_guard_writer_held(g,root,page,alias,owner));
 #ifdef SRVROS_INTEL_GT_PAGE
+ if(owner==&gt_device) {
+  if(bf("device-unpin",1))return false;
+  device_writer=false;return true;
+ }
  if(owner==&page_control) {
   if(bf("page-selector-release",page_control.phase+1))return false;
   page_selector=false;return true;
@@ -721,7 +792,7 @@ static bool peer_protected(uint64_t page) {
  return false;
 }
 bool vmm_reserved_guard_readonly_registers_held(const struct vmm_reserved_guard *g,uint64_t root,const uint64_t *pages,unsigned count) {
- if(!vmm_reserved_guard_io_page_held(g,root,0xb3003000) || !intel_display_test_context_wp() || count!=4)return false;
+ if(!vmm_reserved_guard_io_page_held(g,root,0xb3003000) || !intel_display_test_context_wp() || (count!=4 && count!=5))return false;
  for(unsigned i=0;i<count;i++)if(!peer_protected(pages[i]))return false;
  return true;
 }
@@ -1270,7 +1341,7 @@ static bool intel_display_test_range_map(uint64_t physical) {
  }
  if(boot_gpu_commands.reading) {
   assert(boot_gpu_commands_live() && !range_pa && physical==0xc0880000 &&
-     gpu_command==(boot_gpu_commands.phase?7:3) && model_engine_ro==31 && host_widi_held);
+     gpu_command==(boot_gpu_commands.phase?7:3) && model_engine_ro==(boot_gpu_commands.phase==2?0u:31u) && host_widi_held);
   range_pa=physical;return true;
  }
  if(boot_reader_reopen.active) {
@@ -1468,7 +1539,10 @@ static bool intel_display_test_primary_read(uint32_t offset,uint32_t *out) {
  if(boot_gpu_commands.reading) {
   assert(boot_gpu_commands_live() && boot_gpu_command_register(offset) && range_pa==0xc0880000);
   *out=(offset&4u)?0:0x8c001001;
-  if(offset==BOOT_GPU_COMMAND_PTE+8 && boot_gpu_commands.phase && bf("boot-command-reopen-drift",1)) *out^=4096;
+#ifdef SRVROS_INTEL_GT_PAGE
+  if (!(offset&4) && bf("device-pte",1+(offset-BOOT_GPU_COMMAND_PTE)/8+32*boot_gpu_commands.phase))*out^=4096;
+#endif
+  if(offset==BOOT_GPU_COMMAND_PTE+8 && boot_gpu_commands.phase==1 && bf("boot-command-reopen-drift",1)) *out^=4096;
   return true;
  }
  if(boot_reader_reopen.active) {
@@ -2037,6 +2111,9 @@ int main(int argc,char **argv) {
  const struct intel_bdw_gt_bootstrap *r=&gt_bootstrap_native.reset;
  if(intel_display_test_bootstrap_expected()) {
 #ifdef SRVROS_INTEL_GT_PAGE
+  assert(gt_device.stage==DEVICE_RETURNED && gt_device.queues==6 && gt_device.peer.writes==1 &&
+         !device_writer && !device_memory && !device_alias && device_issued && gt_device.peer.last<=gt_memory.vtd.p.begin);
+  printf("device-fixture reads=%u guards=%u\n",device_reads,device_guards);
   assert(page_control.rounds==2 && !page_selector && !model_bank_maps && model_selector==0x10000008);
   assert(gt_page.returned && gt_page.retired==7 && gt_page.samples==2 && !page_pair &&
          !page_maps && !gt_page.bind.page.stores && gt_page.epoch==gt_bootstrap_native.post.engine_epoch);
@@ -2101,6 +2178,13 @@ int main(int argc,char **argv) {
  } else {
   if(!strcmp(bootstrap_mode,"maintain-phase"))assert(gt_bootstrap_native.g->clock_cause & GT_CLOCK_PHASE);
   assert(hit && intel_gt_wake_retained() && !display_access_allowed());
+#ifdef SRVROS_INTEL_GT_PAGE
+  if(!strncmp(bootstrap_mode,"device-",7)) {
+   assert(!gt_bootstrap_native.returned && boot_gpu_commands_held() && gt_device.stage!=DEVICE_RETURNED);
+   if(device_issued)assert(gt_device.peer.writes==1);
+   if(gt_device.stage>=DEVICE_SEALED)assert(model_engine_ro==31 && host_widi_held);
+  }
+#endif
   assert(bwrites==fault_writes && bcommands==fault_commands);
 #ifdef SRVROS_INTEL_GT_MEMORY_PREPARE
   assert(memory_writes==memory_fault_writes && memory_unmaps==memory_fault_unmaps && memory_reads==memory_fault_reads);

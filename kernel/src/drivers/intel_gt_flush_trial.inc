@@ -515,7 +515,11 @@ static bool slot_queue_boundary(unsigned phase) {
         post->enabled || post->pending || post->flip_wait || post->tlb_pending ||
         !gt_slot_live() || !bootstrap_guard() || !bootstrap_tick()) return false;
 
+#ifdef SRVROS_INTEL_GT_PAGE
+    if (!gt_device_sealed() || !slot_queue_owner_live()) return false;
+#else
     if ((!phase && !slot_submission_hold()) || !slot_queue_owner_live()) return false;
+#endif
     struct slot_queue_sample *sample = &slot_queues[phase];
     if (!completion_snapshot(gt_bootstrap_native.a, sample->words, sample->context)) return false;
     ++slot_queue_samples;

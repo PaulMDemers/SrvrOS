@@ -8,6 +8,18 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
+## December 12 unified reset and DMA owner
+
+Air7,2 PR 301 base `8655c0c6a`, main `2ebfba776`. PRs 567 and 590
+remain separate. Scope covers the GT page diagnostic, reset and sealed
+submission pages, the peer DRHD and the 32-slot render reservation.
+The [GT page owner](../intel-tearfree-roadmap.md#single-reset-and-dma-owner-in-the-gt-page-image)
+preserves the inherited display and CPU root through the reset transition.
+The native image links. The modeled success path checks six queue snapshots
+and all 32 slots three times. All 334 new injected failures retained the
+owner. No Air run yet. Firmware exclusion, coherent cache writeback and
+peer BAR retirement still block the 24 render mappings and first flip.
+
 ## December 12 render memory retirement
 
 Air7,2 PR 301 base `5ae97b799`, main `2ebfba776`. PRs 567 and 590

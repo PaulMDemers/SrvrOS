@@ -1,0 +1,255 @@
+/* Air boot CPU. One owner from before PCI inhibition until the restored
+ * requester, engine queues and original panel have all been checked. */
+#include <srvros/intel_peer_dma_control.h>
+#include <srvros/intel_dma_observe.h>
+enum gt_device_stage {
+    DEVICE_EMPTY, DEVICE_CLAIMED, DEVICE_SEALED, DEVICE_PEER_DRAINED,
+    DEVICE_MEMORY_DONE, DEVICE_REOPENING, DEVICE_RETURNED
+};
+static struct {
+    const struct intel_gt_access *gpu;
+    const struct intel_gt_borrow *borrow;
+    struct intel_peer_dma_control peer;
+    uint64_t root, guard, serial, display, epoch, slot, begin, end;
+    unsigned stage, queues, checks;
+    bool mapped, pinned, memory_pinned, memory_returned;
+} gt_device;
+_Static_assert((unsigned)BOOT_GPU_COMMAND_FIRST==BDW_RENDER_FIRST && BOOT_RENDER_COUNT==32,
+               "Air render bootstrap reservation");
+
+static bool gt_device_identity(void)
+{
+    if (!gt_device.stage) return !gt_device.gpu;
+    if (gt_device.stage==DEVICE_RETURNED)
+        return gt_device.end && !gt_device.mapped && !gt_device.pinned && !gt_device.memory_pinned && gt_device.memory_returned &&
+            gt_bootstrap_native.command_writes==2 && !boot_gpu_commands_held();
+    if (gt_device.stage>=DEVICE_SEALED && (gt_bootstrap_native.engine_ro_mask!=31 ||
+        slot_ports_pinned!=INTEL_ENGINE_COUNT || !context_wp())) return false;
+    const struct intel_gt_access *g=gt_bootstrap_native.g;
+    const struct scanout_interval *r=&boot_gpu_commands.interval;
+    return g && gt_device.gpu==g && gt_device.borrow==&gt_bootstrap_native.borrow &&
+        gt_device.root==gt_bootstrap_native.root && gt_device.guard==slot_widi.guard.epoch &&
+        gt_device.display==g->exclusion.epoch && display_access_pinned(&g->exclusion) &&
+        gt_device.epoch==gt_bootstrap_native.epoch && gt_device.slot==boot_driver_slot.serial &&
+        gt_device.serial==r->serial && r->driver==&gt_device && !r->firmware && !r->lender &&
+        !r->sealed && boot_driver_slot_held() && boot_gpu_commands_held();
+}
+
+static bool gt_device_claim(void)
+{
+    struct scanout_interval *r=&boot_gpu_commands.interval;
+    if (gt_device.stage || !bootstrap_parent() || !bootstrap_guard() ||
+        !boot_driver_slot_held() || !slot_widi.guard.epoch || !bootstrap_tick() ||
+        window_result.endpoint.ggtt_bytes!=backing.ggtt_bytes ||
+        !scanout_interval_claim_driver_gpu_only(r,&gt_device,result.mmio_base,
+            window_result.aperture_base,window_result.aperture_bytes,window_result.endpoint.fence_end,
+            backing.ggtt_bytes,(struct scanout_space_range){BOOT_GPU_COMMAND_FIRST,BOOT_RENDER_COUNT}))
+        return false;
+    gt_device.gpu=gt_bootstrap_native.g;
+    gt_device.borrow=&gt_bootstrap_native.borrow;
+    gt_device.root=gt_bootstrap_native.root;
+    gt_device.guard=slot_widi.guard.epoch;
+    gt_device.display=gt_device.gpu->exclusion.epoch;
+    gt_device.serial=r->serial;
+    gt_device.slot=boot_driver_slot.serial;
+    gt_device.epoch=gt_bootstrap_native.epoch;
+    gt_device.begin=gt_bootstrap_native.last;
+    gt_device.stage=DEVICE_CLAIMED;
+    return gt_device_identity() && boot_gpu_commands_sample(2);
+}
+
+static bool gt_device_sealed(void)
+{
+    if (gt_device.stage<DEVICE_SEALED || gt_device.stage>DEVICE_REOPENING ||
+        !gt_device_identity() || !slot_queue_owner_live() ||
+        gt_device.gpu->engine_epoch!=gt_device.epoch+1 ||
+        !boot_gpu_commands.complete[2] || gt_bootstrap_native.command_writes!=
+            (gt_device.stage==DEVICE_REOPENING && independent_reopened ? 2u : 1u)) return false;
+    uint64_t ports[INTEL_ENGINE_COUNT];
+    for (unsigned i=0;i<INTEL_ENGINE_COUNT;++i)
+        ports[i]=result.mmio_base+intel_bdw_submission_ports[i];
+    return vmm_reserved_guard_readonly_registers_held(&slot_widi.guard,gt_device.root,
+        ports,INTEL_ENGINE_COUNT);
+}
+
+static bool gt_device_queues(void)
+{
+    struct slot_queue_sample s;
+    if (!gt_device_sealed() || !bootstrap_guard() || !bootstrap_smi_check(BOOT_SMI_ENGINE) ||
+        !completion_snapshot_groups(gt_bootstrap_native.a,s.words,s.context)) return false;
+#ifdef SRVROS_INTEL_DISPLAY_HOST_TEST
+    intel_display_test_device_queue(gt_device.queues,s.words,s.context);
+#endif
+    if (!slot_queue_matches_post(&s) || !gt_device_sealed() || !bootstrap_tick()) return false;
+    ++gt_device.queues;
+    return true;
+}
+
+static bool gt_device_peer_alias(bool open)
+{
+    const uint64_t page=INTEL_DMA_AIR_PEER_UNIT;
+    if (gt_device.mapped==open || gt_device.pinned || !gt_device_sealed() || !bootstrap_tick())
+        return false;
+#ifdef SRVROS_INTEL_DISPLAY_HOST_TEST
+    if (!intel_display_test_device_alias(page,open)) return false;
+#else
+    uint64_t pa,root=gt_device.root;
+    if (open) {
+        unsigned m,p,e;
+        if (!dma_resource_at(page) || !dma_table_current() ||
+            !x86_cache_page(&gt_bootstrap_native.cache,page,2,&m,&p,&e) || e ||
+            vmm_virt_to_phys_in_space(root,GT_MEMORY_VA,&pa) ||
+            !vmm_map_page_in_space(root,GT_MEMORY_VA,page,
+                VMM_PAGE_WRITABLE|VMM_PAGE_NO_EXECUTE|VMM_PAGE_CACHE_DISABLE)) return false;
+    } else if (!vmm_virt_to_phys_in_space(root,GT_MEMORY_VA,&pa) || pa!=page ||
+        !vmm_unmap_page_in_space(root,GT_MEMORY_VA,&pa) || pa!=page ||
+        vmm_virt_to_phys_in_space(root,GT_MEMORY_VA,&pa)) return false;
+#endif
+    gt_device.mapped=open;
+    return true;
+}
+
+static bool gt_device_peer_guard(void *ctx,const struct intel_peer_dma_control *p,bool stopped)
+{
+    if (ctx!=&gt_device || p!=&gt_device.peer || p->self!=p || stopped ||
+        p->state!=INTEL_PEER_DMA_TRANSITION || p->writes>1 ||
+        gt_device.stage!=DEVICE_SEALED || !gt_device.mapped || !gt_device.pinned ||
+        !gt_device_sealed() || !bootstrap_guard() || !bootstrap_tick() ||
+        !vmm_reserved_guard_writer_held(&slot_widi.guard,gt_device.root,
+            INTEL_DMA_AIR_PEER_UNIT,GT_MEMORY_VA,&gt_device)) return false;
+    ++gt_device.checks;
+    return true;
+}
+
+static uint64_t gt_device_now(void *ctx)
+{
+    return ctx==&gt_device && bootstrap_tick() ? gt_bootstrap_native.last : 0;
+}
+
+static bool gt_device_peer_read(void *ctx,uint32_t off,uint32_t *out)
+{
+    switch (off) {
+    case 0: case 8: case 12: case 16: case 20: case 28: case 32: case 36:
+    case 44: case 52: case 0x64: case 0xb8: case 0xbc: case 0x10c: break;
+    default:return false;
+    }
+    if (!out || !gt_device_peer_guard(ctx,&gt_device.peer,false)) return false;
+#ifdef SRVROS_INTEL_DISPLAY_HOST_TEST
+    return intel_display_test_device_read(off,out);
+#else
+    __asm__ volatile("mfence":::"memory");
+    *out=*(volatile const uint32_t *)(GT_MEMORY_VA+off);
+    __asm__ volatile("mfence":::"memory");
+    return true;
+#endif
+}
+
+static bool gt_device_peer_write(void *ctx,uint32_t off,uint32_t value)
+{
+    if (ctx!=&gt_device || off!=0x10c || value!=INTEL_VTD_DRAIN_REQUEST ||
+        gt_device.peer.writes!=1 || gt_device.peer.stage!=INTEL_PEER_DMA_DRAIN ||
+        !gt_device_queues() || !gt_device_peer_guard(ctx,&gt_device.peer,false) ||
+        gt_bootstrap_native.last>=gt_device.peer.deadline) return false;
+#ifdef SRVROS_INTEL_DISPLAY_HOST_TEST
+    return intel_display_test_device_write(off,value);
+#else
+    __asm__ volatile("mfence":::"memory");
+    *(volatile uint32_t *)(GT_MEMORY_VA+off)=value;
+    __asm__ volatile("mfence":::"memory");
+    return true;
+#endif
+}
+
+/* Do not switch the peer root or assert prior device-register retirement.
+ * Serialize the two DRHDs through the same uncached virtual page. */
+static bool gt_device_drain(void)
+{
+    const struct intel_peer_dma_control_io io={&gt_device,gt_device_peer_guard,
+        gt_device_peer_read,gt_device_peer_write,gt_device_now};
+    if (gt_device.stage!=DEVICE_CLAIMED || !gt_device_identity() ||
+        !gt_bootstrap_native.post_bound || gt_bootstrap_native.command_writes!=1 ||
+        gt_bootstrap_native.pci_samples!=2 || !slot_submission_hold()) return false;
+    gt_device.stage=DEVICE_SEALED;
+    if (!gt_device_queues() || !gt_device_peer_alias(true) ||
+        !vmm_reserved_guard_pin_writer(&slot_widi.guard,gt_device.root,
+            INTEL_DMA_AIR_PEER_UNIT,GT_MEMORY_VA,&gt_device)) return false;
+    gt_device.pinned=true;
+    if (gt_bootstrap_native.last>UINT64_MAX-BDW_BOOT_PHASE_US ||
+        !intel_peer_dma_drain_disabled(&gt_device.peer,io,gt_bootstrap_native.last+BDW_BOOT_PHASE_US) ||
+        gt_device.peer.state!=INTEL_PEER_DMA_MEMORY_DRAINED || gt_device.peer.writes!=1 ||
+        gt_device.peer.first<gt_bootstrap_native.post.end_us || !gt_device_queues() ||
+        !vmm_reserved_guard_unpin_writer(&slot_widi.guard,gt_device.root,
+            INTEL_DMA_AIR_PEER_UNIT,GT_MEMORY_VA,&gt_device)) return false;
+    gt_device.pinned=false;
+    if (!gt_device_peer_alias(false)) return false;
+    gt_device.stage=DEVICE_PEER_DRAINED;
+    return gt_device_sealed();
+}
+
+static bool gt_device_memory_held(void)
+{
+    return gt_device.stage==DEVICE_PEER_DRAINED && gt_device.memory_pinned &&
+        !gt_device.memory_returned && !gt_device.mapped && !gt_device.pinned &&
+        gt_device_sealed() && gt_device.peer.state==INTEL_PEER_DMA_MEMORY_DRAINED &&
+        gt_device.peer.self==&gt_device.peer && gt_device.peer.writes==1 &&
+        vmm_reserved_guard_writer_held(&slot_widi.guard,gt_device.root,
+            memory_physical(0),GT_MEMORY_VA,&gt_device) &&
+        vmm_reserved_guard_writer_held(&slot_widi.guard,gt_device.root,
+            memory_physical(1),GT_MEMORY_VA+4096,&gt_device);
+}
+
+static bool gt_device_memory_pin(bool open)
+{
+    if (gt_device.stage!=DEVICE_PEER_DRAINED || gt_device.memory_pinned==open ||
+        gt_device.memory_returned || gt_device.mapped || gt_device.pinned ||
+        !gt_device_sealed() || !gt_memory.d.mapped[0] || !gt_memory.d.mapped[1]) return false;
+    if (open) {
+        if (!vmm_reserved_guard_pin_writer_pair(&slot_widi.guard,gt_device.root,
+            memory_physical(0),GT_MEMORY_VA,memory_physical(1),GT_MEMORY_VA+4096,&gt_device))
+            return false;
+        gt_device.memory_pinned=true;
+        return gt_device_memory_held();
+    }
+    if (!gt_device_memory_held() || !memory_records() ||
+        !vmm_reserved_guard_unpin_writer(&slot_widi.guard,gt_device.root,
+            memory_physical(0),GT_MEMORY_VA,&gt_device)) return false;
+    gt_device.memory_pinned=false;
+    gt_device.memory_returned=true;
+    return true;
+}
+
+static bool gt_device_memory_done(void)
+{
+    if (gt_device.stage!=DEVICE_PEER_DRAINED || gt_device.mapped || gt_device.pinned ||
+        !gt_device.memory_returned || gt_device.memory_pinned || gt_device.peer.last>gt_memory.vtd.p.begin || !bootstrap_memory_returned() ||
+        !gt_device_queues()) return false;
+    gt_device.stage=DEVICE_MEMORY_DONE;
+    return true;
+}
+
+static bool gt_device_reopen(void)
+{
+    if (gt_device.stage!=DEVICE_MEMORY_DONE || gt_device.queues!=4 ||
+        !boot_gpu_commands.complete[0] || !bootstrap_memory_returned() ||
+        !gt_device_queues()) return false;
+    gt_device.stage=DEVICE_REOPENING;
+    return true;
+}
+
+static bool gt_device_return(void)
+{
+    if (gt_device.stage!=DEVICE_REOPENING || !boot_gpu_commands.matched ||
+        slot_queue_matches!=2 || gt_device.queues!=5 || !gt_device_queues() || !bootstrap_tick()) return false;
+    gt_device.end=gt_bootstrap_native.last;
+    scanout_interval_release(&boot_gpu_commands.interval);
+    gt_device.stage=DEVICE_RETURNED;
+    return gt_device_identity();
+}
+
+static void gt_device_report(void)
+{
+    console_printf("intel-gt-device: v=1 stage=%u root=%x epoch=%u serial=%u queues=%u checks=%u peer_writes=%u peer_end=%u graphics_begin=%u begin=%u end=%u ggtt_stores=0 submitted=0 authority=none\n",
+        (uint64_t)gt_device.stage,gt_device.root,gt_device.epoch,gt_device.serial,
+        (uint64_t)gt_device.queues,(uint64_t)gt_device.checks,(uint64_t)gt_device.peer.writes,
+        gt_device.peer.last,gt_memory.vtd.p.begin,gt_device.begin,gt_device.end);
+}

@@ -94,6 +94,9 @@ static bool memory_policy(unsigned i) {
  ++gt_memory.d.cache_checks;return true;
 }
 static bool memory_guard(unsigned i) {
+#ifdef SRVROS_INTEL_GT_PAGE
+ if(!gt_device_sealed())return memory_fail(4);
+#endif
  if(i>1 || !memory_tick() || !bootstrap_guard() || !memory_identity() || !memory_alias(i) || !memory_identity() || !memory_policy(i) ||
  !memory_tick() || !memory_identity())return memory_fail(4);
  ++gt_memory.d.guards;return true;
@@ -144,6 +147,9 @@ static bool memory_sources(unsigned i) {
   b->ctx==a->ctx && b->guard==a->guard && b->read==a->read && b->write==a->write && b->now==a->now;
 }
 static bool memory_access(unsigned i) {
+#ifdef SRVROS_INTEL_GT_PAGE
+ if(!gt_device_memory_held())return false;
+#endif
  if(!memory_sources(i))return false;
  /* Snapshot progress DATA, never the live source or ownership object. */
  unsigned char saved[sizeof(struct intel_vtd_drain_progress)];
@@ -279,6 +285,9 @@ static bool bootstrap_memory_run(void) {
   gt_memory.d.mapped[i]=true;++gt_memory.d.maps;
   if(!memory_guard(i))return memory_fail(32);
  }
+#ifdef SRVROS_INTEL_GT_PAGE
+ if(!gt_device_memory_pin(true))return memory_fail(32);
+#endif
  gt_memory.vs.object=&gt_memory.vs;
  gt_memory.vs.binding=(struct intel_vtd_drain_binding){gt_bootstrap_native.g,&gt_memory,&gt_bootstrap_native.borrow,gt_memory.d.root,gt_memory.d.epoch,1,INTEL_DMA_DMAR_HASH,INTEL_VTD_DRAIN_UNIT,
  gt_bootstrap_native.begin,gt_bootstrap_native.gt_origin,gt_bootstrap_native.hda_origin,gt_bootstrap_native.outer_origin,0x8086,0x1626};
@@ -289,6 +298,9 @@ static bool bootstrap_memory_run(void) {
  if(!intel_ggtt_invalidate_run(&gt_memory.ggtt,&gt_memory.gs,(struct intel_ggtt_invalidate_io){&gt_memory,memory_ggtt_guard,memory_ggtt_read,memory_ggtt_write,memory_now}) || !memory_records())return memory_fail(64);
  if(!intel_completion_observe(&gt_memory.post,gt_bootstrap_native.g,(struct intel_completion_io){gt_bootstrap_native.a,engine_guard,completion_group,completion_context,now,COMPLETION_SAMPLE}) ||
  !memory_maintain(1))return memory_fail(128);
+#ifdef SRVROS_INTEL_GT_PAGE
+ if(!gt_device_memory_pin(false))return memory_fail(128);
+#endif
  for(unsigned n=0;n<2;n++) {
   unsigned i=1-n;uint64_t physical;
   if(!memory_guard(i) || !memory_now(&gt_memory) || !bootstrap_guard() || !memory_alias(i) || !memory_identity())return memory_fail(128);

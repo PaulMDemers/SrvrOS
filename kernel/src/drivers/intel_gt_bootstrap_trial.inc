@@ -253,7 +253,17 @@ static bool bootstrap_cost_end(unsigned i) {
 #ifdef SRVROS_INTEL_GT_FLUSH
 static bool gt_trace_request(void);
 #endif
+#ifdef SRVROS_INTEL_GT_PAGE
+static bool gt_device_identity(void);
+static bool gt_device_sealed(void);
+static bool gt_device_reopen(void);
+static bool gt_device_memory_pin(bool);
+static bool gt_device_memory_held(void);
+#endif
 static bool bootstrap_guard(void) {
+#ifdef SRVROS_INTEL_GT_PAGE
+ if(!gt_device_identity())return bootstrap_fail(512);
+#endif
  bootstrap_admission.active=false;
 #ifdef SRVROS_INTEL_DISPLAY_HOST_TEST
  intel_display_test_bootstrap_boundary();
@@ -384,6 +394,9 @@ static bool bootstrap_command(unsigned value) {
 #ifdef SRVROS_INTEL_GT_FLUSH
  if(value==7 && (!slot_queue_boundary(0) || !slot_boot_page_preflight() || !slot_pipe_writer_open()))return false;
  if(!gt_slot_live() || !bootstrap_smi_check(BOOT_SMI_PCI) || !bootstrap_tick())return false;
+#ifdef SRVROS_INTEL_GT_PAGE
+ if(value==7 && !gt_device_reopen())return false;
+#endif
  if(value==7 && (!slot_queue_reopen_bound() || !slot_pipe_writer_reopen_bound()))return false;
 #endif
 #ifdef SRVROS_INTEL_DISPLAY_HOST_TEST
@@ -693,6 +706,9 @@ static void bootstrap_run(struct wake_adapter *a,struct intel_gt_access *g) {
 #endif
 #ifdef SRVROS_INTEL_GT_FLUSH
  if(!boot_driver_reserve())goto fail;
+#ifdef SRVROS_INTEL_GT_PAGE
+ if(!gt_device_claim())goto fail;
+#endif
 #endif
  if(!bootstrap_command(3) || !bootstrap_pci(1))goto fail;
 #ifdef SRVROS_INTEL_GT_FLUSH
@@ -732,7 +748,13 @@ static void bootstrap_run(struct wake_adapter *a,struct intel_gt_access *g) {
  gt_bootstrap_native.post_bound=intel_bdw_reset_epoch_live(&gt_bootstrap_native.reset,&gt_bootstrap_native.post);
  if(!gt_bootstrap_native.post_bound)goto fail;
 #ifdef SRVROS_INTEL_GT_MEMORY_PREPARE
+#ifdef SRVROS_INTEL_GT_PAGE
+ if(!gt_device_drain())goto fail;
+#endif
  if(!bootstrap_memory_run() || !bootstrap_memory_returned())goto fail;
+#ifdef SRVROS_INTEL_GT_PAGE
+ if(!gt_device_memory_done())goto fail;
+#endif
 #endif
 #ifdef SRVROS_INTEL_GT_RANGE
  if(!gt_range_capture(1))goto fail;
