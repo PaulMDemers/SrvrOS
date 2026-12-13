@@ -78,14 +78,16 @@ def main():
             import hardware_boot as boot
             assert boot.RELEASE_RE.fullmatch(args.stage),'invalid staged release'
             stage=boot.STAGE/args.stage;manifest=boot.verify(stage)
-            assert manifest['config_version'].startswith(('ram-usb-v54-desktop-','ram-usb-v55-desktop-','ram-usb-v70-desktop-','ram-usb-v71-desktop-','ram-usb-v72-desktop-','ram-usb-v73-desktop-','ram-usb-v75-desktop-','ram-usb-v76-desktop-','ram-usb-v79-desktop-'))
-            assert args.services==manifest['config_version'].startswith(('ram-usb-v55-','ram-usb-v71-','ram-usb-v72-','ram-usb-v73-','ram-usb-v75-','ram-usb-v76-','ram-usb-v79-')),'services flag must match staged profile'
-            assert args.air61==manifest['config_version'].startswith(('ram-usb-v70-','ram-usb-v71-','ram-usb-v72-')),'Air6,1 flag must match staged profile'
-            assert args.automatic==manifest['config_version'].startswith(('ram-usb-v72-','ram-usb-v79-')),'automatic flag must match stage'
-            assert args.navigation_guide==manifest['config_version'].startswith('ram-usb-v76-'),'navigation flag must match stage'
-            assert args.lifecycle_guide==manifest['config_version'].startswith('ram-usb-v75-'),'guide flag must match stage'
-            assert args.capacity_auto==manifest['config_version'].startswith('ram-usb-v73-'),'capacity flag must match stage'
-            uuid=boot.DESKTOP_RE.fullmatch(manifest['config_version'])[1]
+            air_home = manifest['config_version'].startswith(boot.AIR_HOME)
+            version = manifest['config_version'].replace(boot.AIR_HOME, 'ram-usb-', 1)
+            assert version.startswith(('ram-usb-v54-desktop-','ram-usb-v55-desktop-','ram-usb-v70-desktop-','ram-usb-v71-desktop-','ram-usb-v72-desktop-','ram-usb-v73-desktop-','ram-usb-v75-desktop-','ram-usb-v76-desktop-','ram-usb-v79-desktop-'))
+            assert args.services==version.startswith(('ram-usb-v55-','ram-usb-v71-','ram-usb-v72-','ram-usb-v73-','ram-usb-v75-','ram-usb-v76-','ram-usb-v79-')),'services flag must match staged profile'
+            assert args.air61==version.startswith(('ram-usb-v70-','ram-usb-v71-','ram-usb-v72-')),'Air6,1 flag must match staged profile'
+            assert args.automatic==version.startswith(('ram-usb-v72-','ram-usb-v79-')),'automatic flag must match stage'
+            assert args.navigation_guide==version.startswith('ram-usb-v76-'),'navigation flag must match stage'
+            assert args.lifecycle_guide==version.startswith('ram-usb-v75-'),'guide flag must match stage'
+            assert args.capacity_auto==version.startswith('ram-usb-v73-'),'capacity flag must match stage'
+            uuid=boot.DESKTOP_RE.fullmatch(version)[1]
         subprocess.run(['/usr/sbin/tune.exfat','-I','0x'+uuid,str(volume)],check=True,stdout=subprocess.DEVNULL)
         marker=f'SRVROS-WORKSPACE-V1 {uuid}\n'.encode()
         fixture=ExfatFixture(volume.read_bytes());fixture.add_directory_files('srvros-work',{'.workspace':marker,'anchor.txt':ANCHOR})
@@ -118,15 +120,18 @@ def main():
             # rebuilt around the payload. Only the disposable ESP UUID differs.
             from hardware_boot_smoke import make_disk
             from uefi_usb_smoke import default_ovmf_path
+            handoff = (args.stage,) if air_home else ()
+            progress = boot.air_efi_trace.seed(args.stage) if air_home else None
             cfg=tmp/'grub.cfg'
             cfg.write_text('serial --unit=0 --speed=115200\nterminal_output console serial\n'
-                           'echo SRVROS_GRUB_CHAINLOAD_TEST\nset default=srvros-current\n'+boot.grub_config('5352-5652',args.stage))
+                           'echo SRVROS_GRUB_CHAINLOAD_TEST\nset default=srvros-current\n'+boot.grub_config('5352-5652',args.stage,
+                           handoff_releases=handoff,trace_releases=handoff))
             subprocess.run(['grub-script-check',str(cfg)],check=True)
             loader=tmp/'BOOTX64.EFI'
             subprocess.run(['grub-mkstandalone','-O','x86_64-efi','--locales=','--fonts=',
-                            '--modules=part_gpt fat chain search search_fs_uuid normal serial terminal',
+                            '--modules=part_gpt fat chain search search_fs_uuid normal serial terminal loadenv',
                             '-o',str(loader),'boot/grub/grub.cfg='+str(cfg)],check=True)
-            esp=tmp/'esp.img';make_disk(esp,loader,stage,args.stage)
+            esp=tmp/'esp.img';make_disk(esp,loader,stage,args.stage,progress=progress)
             boot_args=['-drive',f'if=pflash,format=raw,readonly=on,file={default_ovmf_path()}',
                        '-drive',f'format=raw,file={esp}']
         else:
@@ -467,6 +472,11 @@ def main():
                     output.extend(read_for(serial,.1));result['monitor_reboot']=True
                     result['manifest_sha256']=hashlib.sha256((stage/'manifest.json').read_bytes()).hexdigest()
                     result['boot_path']='GRUB -> staged Limine -> native kernel'
+                    if air_home:
+                        assert b'intel-efi-exit: transferred=1 gpu_grant=0' in output
+                        assert b'desktop-home: display=framebuffer early=efi-seed' in output
+                        assert b'intel-bootstrap-reset:' not in output and b'deskd: gfx-present begin' not in output
+                        result['boot_path']='GRUB -> AIRBOOT -> staged Limine -> native kernel'
                 stop_process(process);disk=stick.read_bytes();assert disk[:2048*512]==original_disk[:2048*512] and disk[volume_end:]==original_disk[volume_end:]
                 if entry_refusal or (args.case=='refusal' and not args.boot_session):assert disk[2048*512:volume_end]==bytes(fixture.data)
                 elif args.case!='runtime-fault':

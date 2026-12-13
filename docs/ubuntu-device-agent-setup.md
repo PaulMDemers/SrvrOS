@@ -427,6 +427,14 @@ unscaled brightness/audio command. The distinct v59 recipe keeps battery/AML
 and networking off. See the [Air6,1 telemetry trial](macbookair6-1-telemetry.md)
 for captured resource gates and System/Sensors checks; native acceptance is pending.
 
+On a MacBookAir7,2 host, build with `make -j2 air72-desktop` before
+staging ordinary Home. The standard `--desktop-volume "$SRVROS_USB_UUID"`,
+basic, battery and battery with services options select the Air display
+kernel and EFI handoff automatically. For standard and basic Home follow
+the [two-session VM and physical procedure](intel-tearfree-roadmap.md#ordinary-home-startup).
+For battery Home use the staged battery check below, adding `--services`
+when selected. The integrated physical path awaits acceptance.
+
 The current v22 desktop profile includes gestures, brightness, HDA, CPU/SMC
 telemetry and CDC ECM. Hardware matching may leave providers unavailable on new
 models. It excludes the optional `srvros.aml=probe`, whose original Air7,2 stall was followed by a clean explicit v24 capture.

@@ -7481,6 +7481,11 @@ build/air72-desktop/boot.o build/intel-gt-desktop/boot.o build/intel-gt-ring-che
 INTEL_GT_SCANOUT_DEPS := build/intel-edp-baseline/core.o build/intel-edp-alias-flip/intel_bdw_primary_flip.o build/intel-edp-peer-dma/intel_bdw_private_frame.o build/intel-edp-peer-dma/intel_bdw_scanout_mapping.o build/intel-edp-peer-dma/intel_bdw_rcs_seed.o build/intel-edp-peer-dma/intel_bdw_render.o build/intel-gt-page/window.o build/intel-edp-peer-dma/intel_peer_dma_tables.o build/intel-edp-peer-dma/intel_peer_dma_control.o build/intel-edp-peer-dma/intel_peer_pci_hold.o build/intel-stolen/private_vm.o build/intel-stolen/bcs_flush.o build/intel-bcs-context/context.o build/intel-gt-flush/bcs-port.o build/intel-joint/page.o $(filter-out build/intel-gt-memory/main.o,$(INTEL_GT_MEMORY_HEAD)) build/intel-gt-scanout/main.o build/intel-gt-scanout/access.o build/intel-gt-scanout/probe.o $(subst intel-gt-memory,intel-gt-seconds,$(INTEL_GT_MEMORY_OWNER)) build/intel-gt-scanout/boot.o build/intel-gt-primary/range.o $(filter-out build/kernel/src/display_access.c.o,$(INTEL_GT_MEMORY_BASE)) kernel/linker.ld
 # Normal Home uses the same early ownership protocol and the native battery provider.
 .PHONY: air72-desktop
+# Keep the automatically selected local desktop payload current when
+# building normally. The generic ISO and other hosts keep their kernel.
+ifeq ($(strip $(shell cat /sys/class/dmi/id/product_name 2>/dev/null)),MacBookAir7,2)
+all hardware-stage: air72-desktop
+endif
 air72-desktop: build/air72-desktop/srvros.elf build/intel-gt-early/AIRBOOT.EFI $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
 build/air72-desktop/srvros.elf: $(filter-out $(UACPI_KERNEL_OBJ),$(subst intel-gt-scanout/,air72-desktop/,$(INTEL_GT_SCANOUT_DEPS))) $(UACPI_WORK_NATIVE_OBJ) $(UACPI_BATTERY_OBJ) build/acpi-battery/ports/srvros/uacpi/runtime/battery_native_platform.c.o
 	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@

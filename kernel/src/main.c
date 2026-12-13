@@ -751,6 +751,7 @@ void kmain(void) {
 #endif
 #ifdef SRVROS_AIR_DESKTOP
     home_options=cmdline;
+    console_printf("desktop-home: options=%s\n",home_options);
     bool reserved=intel_air_desktop_reserve();
     desktop_session_set_display(&home_display);
     console_printf("desktop-home: reserved=%u early=%s\n",(uint64_t)reserved,early_stop);
@@ -1683,7 +1684,11 @@ void kmain(void) {
             else if(cmdline_has_token(cmdline,"srvros.desktop-guide=application-lifecycle"))desktop_battery_lifecycle_session_run();
             else desktop_battery_session_run();
         }
+#ifdef SRVROS_AIR_DESKTOP
         else desktop_home_session_run();
+#else
+        else console_write("desktop-session: REFUSED explicit srvros.battery=on required\n");
+#endif
     } else if (cmdline_has_token(cmdline, "srvros.desktop=trial")) {
         if (!workspace_active()) {
             console_write("desktop-trial: USB workspace unavailable; trial not started. Photograph this screen.\n");
