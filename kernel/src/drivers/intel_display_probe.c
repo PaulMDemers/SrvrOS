@@ -1119,6 +1119,7 @@ bool intel_observation_clean(void)
 void intel_observation_report(const char *stop)
 {
 #ifdef SRVROS_INTEL_GT_PRESENT
+    console_printf("intel-progress: step=%u updates=%u\n",(uint64_t)present_step,(uint64_t)present_updates);
     console_printf("intel-present: stop=%s import=%s transport=%s entry=%u ring=%u disables=%u passes=%u verified=%u slot=%u expected=%x actual=%x reset=%u flip=%u measured=%u\n",
         stop,air_import_status,air_transport,(uint64_t)entry_check.stage,(uint64_t)ring_native.result.kind,
         (uint64_t)ring_native.result.bcs.writes,(uint64_t)entry_check.passes,(uint64_t)entry_check.verified,

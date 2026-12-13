@@ -1747,7 +1747,8 @@ static bool intel_display_test_range_read(uint32_t offset,uint32_t *out) {
 #if defined(SRVROS_INTEL_GT_ENTRY_CHECK) || defined(SRVROS_INTEL_GT_PRESENT)
  if(slot>=BOOT_DRIVER_SLOT)value=NATIVE_DUMMY;
 #endif
- if(bf("range-drift",range_reads))value^=0x1000;
+ /* Mutate the sampled DWORD, including either high read. */
+ if(bf("range-drift",range_reads))value^=0x1000ull<<((offset&4)?32:0);
  if(bf("range-high",range_reads))value^=1ull<<44;
  *out=(uint32_t)(value>>((offset&4)?32:0));
  return true;
@@ -2385,6 +2386,26 @@ int main(int argc,char **argv) {
 #ifdef SRVROS_INTEL_GT_SCANOUT
 #ifdef SRVROS_INTEL_GT_PRESENT
  assert(!air_idle.attempted && !model_idle_stores);
+ printf("progress-fixture step=%u updates=%u commands=%u pulses=%u arms=%u\n",present_step,present_updates,bcommands,pulses,model_arms);
+ /* Decode the actual two digit cells, independently of the progress log. */
+ for(unsigned y=0;y<PROGRESS_ROWS;y++) {
+  for(unsigned x=PROGRESS_WIDTH;x<PROGRESS_PITCH;x++)assert(!progress_model[y*PROGRESS_PITCH+x]);
+  if(y<2 || y>=30)continue;
+  for(unsigned cell=9;cell<=10;cell++) {
+   unsigned digit=cell==9 ? present_step/10 : present_step%10;
+   unsigned mask=srv_font5x7['0'-SRV_FONT_FIRST+digit][(y-2)/4];
+   for(unsigned x=0;x<5;x++) {
+    unsigned pixel=progress_model[y*PROGRESS_PITCH+24*cell+4*(x+1)];
+    assert(pixel==((mask&(16>>x))?0xffffffu:0x00665cu));
+   }
+  }
+ }
+ if(!strcmp(bootstrap_mode,"command-ram-alias") || !strcmp(bootstrap_mode,"device-me") ||
+    !strcmp(bootstrap_mode,"device-dma-alloc") || !strcmp(bootstrap_mode,"write-none") ||
+    !strcmp(bootstrap_mode,"device-memory")) {
+  assert(hit && intel_gt_wake_retained() && !display_access_allowed() && !model_arms && !native.stores);
+  return code;
+ }
  if(!strncmp(bootstrap_mode,"range-",6)) {
   assert(hit && !entry_check.complete && !gt_slot_reserved && !bcommands && !pulses && !native.stores);
   assert(intel_gt_wake_retained()==!entry_check.returned);

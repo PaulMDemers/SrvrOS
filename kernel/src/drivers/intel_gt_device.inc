@@ -85,7 +85,9 @@ static bool gt_device_claim(void)
     gt_device.epoch=gt_bootstrap_native.epoch;
     gt_device.begin=gt_bootstrap_native.last;
     gt_device.stage=DEVICE_CLAIMED;
-    return gt_seed_prepare() && gt_device_firmware() && gt_seed_check(0) && boot_gpu_commands_sample(2);
+    return gt_seed_prepare() && present_progress(35,"Checking firmware routes") &&
+        gt_device_firmware() && gt_seed_check(0) && present_progress(36,"Checking render slots") &&
+        boot_gpu_commands_sample(2);
 }
 
 static bool gt_device_sealed(void)

@@ -21,7 +21,7 @@ def receipt(log, release, volume, version=1):
         return [part for part in options[0] if part.startswith(key + "=")] == [key + "=" + value]
 
     if (len(options) != 1 or not re.fullmatch("[0-9a-f]{16}", release)
-            or version not in (1, 2) or not unique_option("srvros.desktop-release", release)
+            or version not in (1, 2, 3) or not unique_option("srvros.desktop-release", release)
             or not unique_option("srvros.workspace-volume", volume)
             or not unique_option("srvros.intel-ring", f"gt-bootstrap-scanout-v{version}")
             or log.splitlines().count("laptop-capture: completed=yes") != 1):
@@ -29,7 +29,7 @@ def receipt(log, release, volume, version=1):
     crc = fields("intel-native-crc")
     scanout = fields("intel-native-scanout")
     result = fields("intel-native-return")
-    if version == 2:
+    if version >= 2:
         state = fields("intel-present", ("stop", "import", "transport"))
         if not (state["stop"] == "restored" and state["import"] == "ready"
                 and state["transport"] in ("acpi", "uefi") and state["entry"] == 3
@@ -39,6 +39,8 @@ def receipt(log, release, volume, version=1):
                 and state["verified"] == 3312 and state["measured"] == 1
                 and state["slot"] == state["expected"] == state["actual"] == 0):
             raise ValueError("Incomplete live preflight or presentation")
+    if version == 3 and fields("intel-progress") != {"step": 90, "updates": 31}:
+        raise ValueError("Missing or incomplete progress record")
     if not (0 < crc["original"] < 0xffffffff and 0 < crc["alternate"] < 0xffffffff
             and crc["original"] == crc["return"] != crc["alternate"]
             and scanout["stage"] == 9 and scanout["restored"] == 1
@@ -62,7 +64,7 @@ if __name__ == "__main__":
         parser.error("Invalid release")
     manifest = boot.verify(boot.STAGE / args.release, args.release)
     version = manifest["config_version"]
-    if not version.startswith((boot.AIR_SCANOUT, boot.AIR_PRESENT)):
+    if not version.startswith((boot.AIR_SCANOUT, boot.AIR_PRESENT, boot.AIR_PROGRESS)):
         parser.error("Expected a scanout stage")
     volume = boot.LAPTOP_PROBE_RE.fullmatch(version)[1]
     print("Saved scanout receipt matches", args.release,

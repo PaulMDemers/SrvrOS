@@ -107,7 +107,7 @@ class InstallTests(unittest.TestCase):
         stage = self.stage / release
         manifest = boot.verify(stage)
         self.assertTrue(manifest["source_bound"])
-        self.assertEqual(manifest["native_scanout_version"], 2)
+        self.assertEqual(manifest["native_scanout_version"], 3)
         self.assertEqual(manifest["efi_trace_version"], 1)
         for key in ("native_scanout_version", "efi_trace_version", "efi_config_handoff"):
             (stage / "manifest.json").write_text(json.dumps({**manifest, key: 0}))
@@ -117,7 +117,7 @@ class InstallTests(unittest.TestCase):
         self.assertEqual((stage / boot.AIR_HANDOFF).read_text(), "intel-gt-early/AIRBOOT.EFI")
         self.assertEqual((stage / "srvros.elf").read_text(), "intel-gt-scanout/srvros.elf")
         self.assertEqual((stage / "initramfs.tar").read_text(), "intel-gt-scanout/initramfs.tar")
-        self.assertIn("srvros.intel-ring=gt-bootstrap-scanout-v2", (stage / "limine.conf").read_text())
+        self.assertIn("srvros.intel-ring=gt-bootstrap-scanout-v3", (stage / "limine.conf").read_text())
         del manifest["sha256"][boot.AIR_HANDOFF]
         (stage / "manifest.json").write_text(json.dumps(manifest))
         with self.assertRaisesRegex(ValueError, "Incomplete native scanout"):

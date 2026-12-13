@@ -29,7 +29,7 @@ RECIPE = ("srvros.storage=ram srvros.workspace-volume=37d8c5d0 "
 KERNEL = "intel-gt-early"
 if sys.argv[1:] == ["--scanout"]:
     KERNEL = "intel-gt-scanout"
-    RECIPE = RECIPE.replace("gt-bootstrap-early-v1", "gt-bootstrap-scanout-v2")
+    RECIPE = RECIPE.replace("gt-bootstrap-early-v1", "gt-bootstrap-scanout-v3")
 
 
 PRESENT = "intel-present: stop=efi-seed"
@@ -159,6 +159,8 @@ def run(root, recipe, expected, helper=True, stage=None):
             assert expected in log and terminal in log and "intel-bootstrap-reset:" not in log, log[-1500:]
             if observe:
                 assert log.count(expected) == 2
+                if "gt-bootstrap-scanout-v3" in recipe:
+                    assert log.count("intel-progress: step=0 updates=0") == 2
                 assert ("reset=0 flip=0 measured=0" if present else "wake=0 reset=0 flip=0") in log
                 assert "intel-native-return:" not in log
                 assert log.count("intel-entry-check: stage=0") == (2 if entry else 0)
@@ -208,10 +210,10 @@ if __name__ == "__main__":
             raise ValueError("Invalid release")
         stage = boot.STAGE / RELEASE
         manifest = boot.verify(stage, RELEASE)
-        if not manifest["config_version"].startswith((boot.AIR_SCANOUT, boot.AIR_PRESENT, boot.AIR_OBSERVER, boot.AIR_RING_CHECK, boot.AIR_ENTRY_CHECK, boot.AIR_WAKE_CHECK)):
+        if not manifest["config_version"].startswith((boot.AIR_SCANOUT, boot.AIR_PROGRESS, boot.AIR_PRESENT, boot.AIR_OBSERVER, boot.AIR_RING_CHECK, boot.AIR_ENTRY_CHECK, boot.AIR_WAKE_CHECK)):
             raise ValueError("Expected a scanout or handoff observation release")
         RECIPE = (stage / "limine.conf").read_text().split("cmdline: ", 1)[1].splitlines()[0]
-        present = manifest["config_version"].startswith(boot.AIR_PRESENT)
+        present = manifest["config_version"].startswith((boot.AIR_PROGRESS, boot.AIR_PRESENT))
         observer = manifest["config_version"].startswith((boot.AIR_OBSERVER, boot.AIR_RING_CHECK, boot.AIR_ENTRY_CHECK, boot.AIR_WAKE_CHECK))
         for handoff in (True, False):
             with tempfile.TemporaryDirectory(prefix="scanout-stage-") as tmp:
@@ -236,9 +238,9 @@ if __name__ == "__main__":
     verdict = OBSERVER if KERNEL in ("intel-gt-handoff", "intel-gt-wake-check", "intel-gt-entry-check", "intel-gt-ring-check") else HALT
     if KERNEL == "intel-gt-scanout":
         verdict = PRESENT
-        for stale in ("scanout-v1", "ring-check-v1"):
+        for stale in ("scanout-v1", "scanout-v2", "ring-check-v1"):
             with tempfile.TemporaryDirectory(prefix="early-air-") as tmp:
-                run(Path(tmp), RECIPE.replace("scanout-v2", stale), "intel-early: refused boot profile")
+                run(Path(tmp), RECIPE.replace("scanout-v3", stale), "intel-early: refused boot profile")
     if KERNEL in ("intel-gt-wake-check", "intel-gt-entry-check", "intel-gt-ring-check"):
         with tempfile.TemporaryDirectory(prefix="early-air-") as tmp:
             run(Path(tmp), RECIPE.replace(KERNEL.removeprefix("intel-gt-") + "-v1", "scanout-v1"), "intel-early: refused boot profile")

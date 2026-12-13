@@ -8,6 +8,30 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
+## December 13 scanout v2 stopped without a USB session
+
+PR 301 base `34d97bd0c`, main `a6557c7d3`. PRs 567, 574 and 590
+remain separate. Release `ed618bb09709bdf3` held at a black screen.
+Its EFI trace matched the successful ring trial except for the run
+nonce and release. The USB marker matched, all 28 prior sessions
+remained, and no session was added. The one-shot cleared, Ubuntu
+booted and recovery `ae7b5048c0683033` verified. No kernel phase,
+reset or flip is confirmed by this trace.
+
+Scope is the dedicated Air scanout kernel, early progress on the
+inherited plane, Air hardware model, staging and receipt checks.
+Preserve the reset, DMA and display admission checks. The next
+checkpoint is visible evidence of the last phase entered or a saved
+round trip before further changes to the driver.
+
+The [v3 trial](../intel-tearfree-roadmap.md#post-efi-display-only-flip-on-air72)
+draws the current phase on the inherited CPU framebuffer while its
+owner is live. The host model checked the displayed digits, row
+boundaries and both CRC outcomes. It stopped at 27, 35, 45, 51 and 72
+under injected command RAM, firmware, preparation, DMA allocation and
+memory failures. The full model passed address and undefined behavior
+sanitizers. Only a new Air run can verify panel visibility.
+
 ## December 13 physical blitter disable and mapping scans passed
 
 PR 301 base `4566e82c0`, main `a6557c7d3`. PRs 567, 574 and 590 remain

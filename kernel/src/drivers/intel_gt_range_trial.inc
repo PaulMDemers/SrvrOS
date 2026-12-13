@@ -327,6 +327,7 @@ static bool slot_widi_begin(uint64_t original) {
  boot_surface.serial=boot_surface.interval.serial;
  boot_surface.aperture=(struct vmm_physical_span){window_result.aperture_base+offset,BDW_EXISTING_PAGES};
  boot_surface.table=backing_pages[3];
+ if (!present_progress(23,"Checking CPU mappings")) return false;
  if(!vmm_reserved_guard_begin_io_page_and_aperture(&slot_widi.guard,root,backing_pages,4,
        gt_bootstrap_native.cache.cpu.physical_bits,slot_widi.ram.ranges,slot_widi.ram.count,
        window_result.aperture_base+(uint64_t)GT_SECOND_SLOT*4096,boot_surface.aperture,&inventory,&detail)) {
@@ -344,6 +345,7 @@ static bool slot_widi_begin(uint64_t original) {
  }
  if(!vmm_reserved_guard_exclude_io_range(&slot_widi.guard,root,GT_FIRMWARE_COMMAND_PHYS,GT_COMMAND_PAGES))return false;
  slot_widi.command_pages=GT_COMMAND_PAGES;
+ if (!present_progress(24,"Pinning register pages")) return false;
  if(!slot_driver_cpu_guard(root) || !slot_widi_live())return false;
  air_boot_scanout_checks=1;
  return true;
@@ -427,10 +429,14 @@ static bool gt_slot_boundary(unsigned phase) {
  struct scanout_transfer_manifest second=independent_source(phase);
  if(!phase && !scanout_transfer_reserve(&independent_slot,&gt_slot_pool,&gt_bootstrap_native.g->exclusion,
                                         &second,&independent_token))return false;
- if(!phase && (!slot_widi_preflight() || !slot_widi_begin(entries[1])))return false;
+ if (!phase && !present_progress(21,"Checking wireless display")) return false;
+ if(!phase && (!slot_widi_preflight() || !present_progress(22,"Protecting display pages") ||
+    !slot_widi_begin(entries[1])))return false;
  if(!slot_widi_live())return false;
+ if (!phase && !present_progress(25,"Checking blitter pages")) return false;
  if(!phase)slot_backing.port=intel_bdw_bcs_port_claim(&slot_backing);
  if(!slot_backing.port || !independent_matches(phase) || !independent_backing(phase,!phase))return false;
+ if (!phase && !present_progress(26,"Checking command pages")) return false;
  if(!command_slots_sample(phase))return false;
 #endif
  if(phase)gt_slot_checked=true;
@@ -543,6 +549,7 @@ static bool gt_range_capture(unsigned phase) {
  if(!gt_slot_boundary(phase) || !bootstrap_tick())return false;
 #endif
 #ifdef SRVROS_INTEL_GT_FLUSH
+ if (!phase && !present_progress(30,"Checking peer remapper")) return false;
  if(!gt_peer_dma_sample(phase))return false;
 #endif
  gt_range.end[phase]=gt_bootstrap_native.last;

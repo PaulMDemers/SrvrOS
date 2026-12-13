@@ -284,7 +284,8 @@ static bool command_slots_sample(unsigned phase) {
         for (unsigned i=0;i<GT_COMMAND_PAGES;i++) command_slots.original[i]=words[i];
     }
     if (!scanout_transfer_reservation_matches(&command_slots.transfer,&command_slots.token,&source) ||
-        !command_ram_check(!phase) || !command_aperture_sample(phase))
+        (!phase && !present_progress(27,"Preparing command RAM")) || !command_ram_check(!phase) ||
+        (!phase && !present_progress(28,"Checking command aperture")) || !command_aperture_sample(phase))
         return false;
     ++command_slots.samples;
     return true;

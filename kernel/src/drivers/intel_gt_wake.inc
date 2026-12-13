@@ -961,6 +961,9 @@ bool intel_gt_wake_probe_report(enum intel_gt_park_mode park_mode) {
         acquired=display_access_acquire(0x475457414bull,&a.fw.gt.token);
         f.excluded=acquired && display_present_handoff_idle();
         if(f.excluded)before=intel_window_handoff_revalidate(&snapshot);
+#ifdef SRVROS_INTEL_GT_PRESENT
+        if(before)before=progress_start(&a);
+#endif
         f.profile=before;
         if(before && fw_endpoint(&a.fw,&a.fw.endpoint)) {
             (void)intel_fw_observe(&fresh_fw,&(struct intel_fw_io){&a.fw,fw_guard,fw_endpoint,fw_map,fw_read,fw_unmap,now});

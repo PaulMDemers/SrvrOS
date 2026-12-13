@@ -160,11 +160,42 @@ rights for inherited command buffers.
 
 The Air passed the physical ring check in release `4937c3ffd2f86a0b`.
 It disabled an empty blitter once and checked all 1,656 entries twice.
-The `gt-bootstrap-scanout-v2` recipe repeats those checks in the same
+The `gt-bootstrap-scanout-v3` recipe repeats those checks in the same
 wake session as reset. A disabled blitter takes zero writes. The reset
 owner takes fresh samples after preflight. No prior log authorizes a
 store. This trial omits the separate post-reset MAX_IDLE experiment.
-The black screen on the first scanout build remains unexplained.
+Both previous full attempts stopped with a black screen. The second
+had a matching EFI trace and no new USB log. Neither identifies a
+specific kernel operation.
+
+For the attended v3 trial, watch the upper left of the panel. The
+[progress display](../kernel/src/drivers/intel_gt_progress.inc) uses
+the existing CPU view of the first 960 pixels of 32 rows after the
+boot owner has rechecked the display. It checks the active plane and
+CPU mapping before each subsequent update. It never opens a second
+console client or tries to draw through a failed lease. If the Air
+stalls for 60 seconds, photograph the last two-digit code and label,
+then restart into Ubuntu. A phone video can catch the last code if the
+panel goes dark. A number marks entry into a phase. A guard can also
+stop the next update before it reaches the panel.
+
+| Code | Phase entered |
+| --- | --- |
+| 01 | Check the handoff, wake, engines and ring |
+| 10 | Check both graphics mapping vectors |
+| 20–28 | Reserve slots, check wireless display, CPU aliases and command pages |
+| 30–36 | Check peer remapping, boot surface, firmware routes and render slots |
+| 40–45 | Pause GPU bus mastering, park and prepare the engines |
+| 50–51 | Check device traffic and isolate peer DMA |
+| 60 | Reset the GPU, restore fences and check the new engine state |
+| 70–76 | Retire writes and verify memory, mappings and display readers |
+| 80–82 | Draw and verify the private image, then prepare the display writer |
+| 90 | Sample the baseline, attempt presentation and return the surface |
+
+The line stays fixed across both reset pulses. Step 90 is the last
+update before sampling the original CRC. Both readings of the original
+surface include that same status line. A stall or missing line does
+not establish whether the panel switched.
 
 1. The allocator obtains a contiguous low-RAM extent with 20 table pages
    and 1,484 separate scanout pages. The peer root excludes the entire
@@ -176,7 +207,7 @@ The black screen on the first scanout build remains unexplained.
    guarded writer owns Pipe A, three GGTT leaves, the invalidation register
    and the two register pages for primary CRC capture. Direct aliases of
    the GGTT table backing are excluded. Every displaced entry must equal
-   `0x8c001001`. A mismatch refuses the bind. No pixel stores go to BAR2.
+   `0x8c001001`. A mismatch refuses the bind. Only the status line uses BAR2. The test pattern stays in private RAM.
 3. The driver captures the original primary CRC, publishes and reads back
    the 1,484 mappings and invalidates translations. It arms the synchronous
    primary surface and checks geometry, programmed address, live address
@@ -207,8 +238,9 @@ startup. A clean refusal saves an `intel-present` record. For example,
 `stop=mapping-refused` identifies a failed preflight and includes the
 first mismatching entry when available. `stop=crc-refused` means the
 addresses, translation entries and device state were returned but the
-image comparison failed. Only `stop=restored` with a matching v2 receipt
-qualifies. A retained lease still prevents starting USB.
+image comparison failed. Only `stop=restored` with a matching v3 receipt
+qualifies for this trial. The receipt also requires step 90 and all 31
+updates. A retained lease still prevents starting USB.
 
 This profile leaves the default stage pointer alone. Both exact-release
 Q35 boots must refuse before reset. The [model](../tools/intel_gt_scanout_model.inc)

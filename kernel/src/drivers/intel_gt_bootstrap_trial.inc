@@ -360,6 +360,11 @@ static bool bootstrap_guard(void) {
  return true;
 #endif
 }
+#ifdef SRVROS_INTEL_GT_PRESENT
+#include "intel_gt_progress.inc"
+#else
+#define present_progress(step,label) true
+#endif
 static bool bootstrap_pci(unsigned n) {
  if(n!=gt_bootstrap_native.pci_samples || n>=4 || !bootstrap_guard())return false;
  uint32_t *words=gt_bootstrap_native.pci[n];
@@ -732,32 +737,43 @@ static void bootstrap_run(struct wake_adapter *a,struct intel_gt_access *g) {
  if(gt_bootstrap_native.object)return;
  if(!bootstrap_enter(a,g))goto fail;
 #ifdef SRVROS_INTEL_GT_PRESENT
+ if(!present_progress(10,"Checking graphics memory"))goto fail;
  if(!present_admit(a,g))return;
 #endif
 #ifdef SRVROS_INTEL_GT_RANGE
+ if(!present_progress(20,"Reserving graphics slots"))goto fail;
  if(!gt_range_capture(0))goto fail;
 #endif
 #ifdef SRVROS_INTEL_GT_FLUSH
+ if(!present_progress(32,"Checking boot surface"))goto fail;
  if(!boot_driver_reserve())goto fail;
 #ifdef SRVROS_INTEL_GT_PAGE
+ if(!present_progress(34,"Checking platform owner"))goto fail;
  if(!gt_device_claim())goto fail;
 #endif
 #endif
+ if(!present_progress(40,"Pausing GPU bus mastering"))goto fail;
  if(!bootstrap_command(3) || !bootstrap_pci(1))goto fail;
 #ifdef SRVROS_INTEL_GT_FLUSH
- if(!gt_flush_sample(0) || !park_before_prepare(a,g) || !bootstrap_tick())goto fail;
+ if(!present_progress(41,"Reading engine state") || !gt_flush_sample(0) ||
+    !present_progress(42,"Parking GPU") || !park_before_prepare(a,g) || !bootstrap_tick())goto fail;
+ if(!present_progress(43,"Stopping engine requests"))goto fail;
  air_park.prepare_us=gt_bootstrap_native.last;
  if(air_park.prepare_us<air_park.returned_us || !peer_stop_admit() || !bcs_stop_request() ||
     !peer_stop_request() || !gt_prepare_messages(0))goto fail;
 #endif
+ if(!present_progress(45,"Preparing GPU reset"))goto fail;
  if(!bootstrap_prepare())goto fail;
 #ifdef SRVROS_INTEL_GT_FLUSH
+ if(!present_progress(50,"Checking device traffic"))goto fail;
  if(!gt_flush_sample(1))goto fail;
 #ifdef SRVROS_INTEL_GT_SEED_DMA
+ if(!present_progress(51,"Isolating peer DMA"))goto fail;
  if(!gt_banks.restored || gt_banks.mapped || !gt_device_prepared() ||
     !gt_peer_begin() || !gt_device_prepared())goto fail;
 #endif
 #endif
+ if(!present_progress(60,"Resetting GPU"))goto fail;
  struct bdw_boot_binding *binding=&gt_bootstrap_native.source.binding;
  *binding=(struct bdw_boot_binding){.owner=g,.provider=&gt_bootstrap_native,.lifetime=&gt_bootstrap_native.borrow,
   .root=gt_bootstrap_native.root,.mmio=result.mmio_base,.mmio_bytes=0x200000,
@@ -789,28 +805,34 @@ static void bootstrap_run(struct wake_adapter *a,struct intel_gt_access *g) {
  if(!gt_bootstrap_native.post_bound)goto fail;
 #ifdef SRVROS_INTEL_GT_MEMORY_PREPARE
 #ifdef SRVROS_INTEL_GT_PAGE
+ if(!present_progress(70,"Retiring device writes"))goto fail;
  if(!gt_device_drain())goto fail;
 #endif
+ if(!present_progress(72,"Checking GPU memory"))goto fail;
  if(!bootstrap_memory_run() || !bootstrap_memory_returned())goto fail;
 #ifdef SRVROS_INTEL_GT_PAGE
  if(!gt_device_memory_done())goto fail;
 #endif
 #endif
 #ifdef SRVROS_INTEL_GT_RANGE
+ if(!present_progress(74,"Verifying mappings"))goto fail;
  if(!gt_range_capture(1))goto fail;
 #endif
 #ifdef SRVROS_INTEL_GT_PRIMARY
+ if(!present_progress(76,"Checking display readers"))goto fail;
  if(!gt_primary_capture())goto fail;
 #endif
 #ifdef SRVROS_INTEL_GT_FLUSH
  if(!gt_flush_sample(3))goto fail;
 #ifdef SRVROS_INTEL_GT_SCANOUT
+ if(!present_progress(80,"Drawing private image"))goto fail;
  if(!native_prepare())goto fail;
 #endif
 #endif
 #ifdef SRVROS_INTEL_GT_ARENA
  if(!command_run() || !command_returned())goto fail;
 #endif
+ if(!present_progress(82,"Preparing display writer"))goto fail;
  if(!bootstrap_pci(2))goto fail;
 #if defined(SRVROS_INTEL_GT_SLOT) && !defined(SRVROS_INTEL_GT_FLUSH)
  if(!gt_slot_return())goto fail;
@@ -819,6 +841,7 @@ static void bootstrap_run(struct wake_adapter *a,struct intel_gt_access *g) {
 #ifdef SRVROS_INTEL_GT_FLUSH
  independent_reopened=true;
 #ifdef SRVROS_INTEL_GT_SCANOUT
+ if(!present_progress(90,"Testing display flip"))goto fail;
  if(!native_present())goto fail;
 #endif
  /* The post-reopen queue census temporarily maps Pipe A to revalidate

@@ -1193,7 +1193,7 @@ int main(int argc,char **argv) {
 #elif defined(SRVROS_INTEL_GT_WAKE_ONLY)
     snprintf(ring_recipe,sizeof ring_recipe,"%s srvros.intel-ring=gt-bootstrap-wake-check-v1",completion_recipe);
 #elif defined(SRVROS_INTEL_GT_SCANOUT)
-    snprintf(ring_recipe,sizeof ring_recipe,"%s srvros.intel-ring=gt-bootstrap-scanout-v2",completion_recipe);
+    snprintf(ring_recipe,sizeof ring_recipe,"%s srvros.intel-ring=gt-bootstrap-scanout-v3",completion_recipe);
 #elif defined(SRVROS_INTEL_GT_EARLY)
     snprintf(ring_recipe,sizeof ring_recipe,"%s srvros.intel-ring=gt-bootstrap-early-v1",completion_recipe);
 #elif defined(SRVROS_INTEL_GT_SEED_DMA)
