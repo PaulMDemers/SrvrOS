@@ -90,7 +90,7 @@ static struct {
 } boot_surface_scan;
 static bool boot_driver_reopen_live(void);
 
-static bool boot_page_preflight_live(void)
+static bool boot_page_preflight_bound(void)
 {
     return boot_page_preflight.sampling && wake_irq_off() && bootstrap_parent() && context_wp() &&
         vmm_current_address_space() == gt_bootstrap_native.root && gt_bootstrap_native.command_writes == 1 &&
@@ -98,9 +98,18 @@ static bool boot_page_preflight_live(void)
         gt_bootstrap_native.g->engine_epoch == boot_page_preflight.epoch &&
         gt_memory.d.state == 2 && !gt_bootstrap_native.memory_child && gt_memory.d.epoch == boot_page_preflight.epoch &&
         slot_queue_matches == 1 && gt_bootstrap_native.engine_ro_mask == 31 &&
-        intel_bdw_peer_ports_held(&command_slots.routes) && gt_slot_live() &&
+        intel_bdw_peer_ports_held(&command_slots.routes) &&
         gt_primary.complete && gt_aux.samples == 2 && !(gt_aux.blockers[0] | gt_aux.blockers[1]);
 }
+
+static bool boot_page_preflight_live(void)
+{
+    return boot_page_preflight_bound() && gt_slot_live();
+}
+
+#ifdef SRVROS_INTEL_GT_SCANOUT
+static bool scanout_render_live(void);
+#endif
 
 static bool boot_surface_scan_live(void)
 {
@@ -459,10 +468,15 @@ static bool boot_gpu_commands_sample(unsigned phase)
 #ifdef SRVROS_INTEL_GT_PAGE
     bool sampled=result.mmio_base+BOOT_GPU_COMMAND_PTE==GT_RENDER_BAR &&
         boot_gpu_commands_live() && bootstrap_guard();
+    bool (*word_live)(void)=boot_gpu_commands_live;
+#ifdef SRVROS_INTEL_GT_SCANOUT
+    /* Only the middle vector is inside the sealed selector interval. */
+    if (!phase) word_live=scanout_render_live;
+#endif
     for (unsigned i=0;sampled && i<BOOT_RENDER_COUNT*3;++i)
         sampled=boot_gpu_command_register(offsets[i]) &&
-            gt_held_read(a,GT_RENDER_VA+(offsets[i]&4095),offsets[i],&words[i],boot_gpu_commands_live);
-    sampled=sampled && bootstrap_guard() && !a->maps && !a->retired;
+            gt_held_read(a,GT_RENDER_VA+(offsets[i]&4095),offsets[i],&words[i],word_live);
+    sampled=sampled && boot_gpu_commands_live() && bootstrap_guard() && !a->maps && !a->retired;
 #else
     bool sampled=gt_held_read_alias(a,offsets,words,BOOT_RENDER_COUNT*3,
                                   boot_gpu_commands_live,boot_gpu_command_register);

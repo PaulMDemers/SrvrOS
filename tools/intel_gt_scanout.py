@@ -22,7 +22,7 @@ def receipt(log, release, volume, version=1, peer_steps=False, *, progress_updat
 
     if (len(options) != 1 or not re.fullmatch("[0-9a-f]{16}", release)
             or version not in (1, 2, 3) or (peer_steps and version != 3)
-            or (progress_updates is not None and (version != 3 or peer_steps or progress_updates not in (50, 59, 61)))
+            or (progress_updates is not None and (version != 3 or peer_steps or progress_updates not in (50, 59, 61, 64)))
             or not unique_option("srvros.desktop-release", release)
             or not unique_option("srvros.workspace-volume", volume)
             or not unique_option("srvros.intel-ring", f"gt-bootstrap-scanout-v{version}")
@@ -55,7 +55,7 @@ def receipt(log, release, volume, version=1, peer_steps=False, *, progress_updat
         if updates >= 59 and fields("intel-present-writer") != dict(
                 pages=1484, banks=2, traffic=2, witness=1, paired=0):
             raise ValueError("Incomplete display writer checks")
-        if updates == 61:
+        if updates >= 61:
             banks = fields("intel-present-banks")
             elapsed = banks.pop("us", 0)
             if banks != dict(pins=1, releases=1, rounds=2, banks=8) or not 0 < elapsed <= 10000:

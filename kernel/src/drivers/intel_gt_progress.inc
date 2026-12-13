@@ -7,7 +7,7 @@ enum { PROGRESS_PITCH=1536, PROGRESS_ROWS=32, PROGRESS_COLS=40,
        PROGRESS_WIDTH=24*PROGRESS_COLS, PROGRESS_PAGES=48 };
 _Static_assert(PROGRESS_ROWS*PROGRESS_PITCH*4==4096*PROGRESS_PAGES &&
                PROGRESS_WIDTH<=1440,"progress stays inside the inherited image");
-static unsigned present_step, present_updates, bank_part;
+static unsigned present_step, present_updates, traffic_part, bank_part;
 static char progress_line[PROGRESS_COLS];
 #ifdef SRVROS_INTEL_DISPLAY_HOST_TEST
 static uint32_t progress_model[PROGRESS_ROWS*PROGRESS_PITCH];
@@ -86,8 +86,10 @@ static bool progress_start(struct wake_adapter *a)
  * baseline. Recheck the live plane and CPU translation at each boundary. */
 static bool present_update(unsigned step,const char *label,unsigned part)
 {
-    if (step==94) {
-        if (part!=bank_part+1 || part>3 || present_step!=(part==1 ? 93u : 94u)) return false;
+    if (step==93) {
+        if (part!=traffic_part+1 || part>4 || present_step!=(part==1 ? 92u : 93u)) return false;
+    } else if (step==94) {
+        if (traffic_part!=4 || part!=bank_part+1 || part>3 || present_step!=(part==1 ? 93u : 94u)) return false;
     } else if (part || step<=present_step || (step>94 && bank_part!=3)) return false;
     const uint64_t root=gt_bootstrap_native.root;
     const unsigned commands=gt_bootstrap_native.command_writes;
@@ -112,7 +114,8 @@ static bool present_update(unsigned step,const char *label,unsigned part)
     if (!bootstrap_tick() || !bootstrap_smi_check(BOOT_SMI_PIPE) ||
         !progress_paint(pixels,step,label,part) || !bootstrap_smi_check(BOOT_SMI_PIPE) ||
         !bootstrap_tick()) return false;
-    if (part) bank_part=part;
+    if (step==93) traffic_part=part;
+    if (step==94) bank_part=part;
     present_step=step;
     ++present_updates;
     return true;

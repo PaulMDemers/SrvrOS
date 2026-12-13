@@ -30,6 +30,33 @@ static struct {
 
 #ifdef SRVROS_INTEL_GT_SCANOUT
 static bool page_bank_interval_held(void);
+
+/* Inside a read-only batch no code can transfer a reservation. Check
+ * the actual pins, epoch, requester state, CPU and shared deadline on
+ * both sides of every word. Audit all reservations around the batch. */
+static bool scanout_read_bound(void)
+{
+    return boot_page_preflight_bound() && !trial_mapping_fault &&
+        gt_page.epoch==boot_page_preflight.epoch && gt_page.mapped==1 &&
+        !gt_page.paired && !gt_page.retired && !gt_page.returned &&
+        gt_page_view_held() && gt_device_identity() && slot_queue_ports_live() &&
+        page_bank_interval_held();
+}
+
+static bool scanout_render_live(void)
+{
+    return boot_gpu_commands.reading && !boot_gpu_commands.phase &&
+        page_traffic.count==1 && !page_traffic.access.mapped && scanout_read_bound();
+}
+
+/* The wake owner already has the request page at slot 8. Do not
+ * create a second mapping just to bracket the 0x8000 packet. */
+static bool scanout_request_live(void)
+{
+    return !page_traffic.access.mapped && wake_pages[8]==0x4000 &&
+        scanout_read_bound() && completion_mapping(gt_bootstrap_native.a,8);
+}
+
 #endif
 
 static bool page_traffic_live(void)
@@ -58,9 +85,17 @@ static bool page_traffic_read(unsigned phase)
     struct gt_display_access *a=&page_traffic.access;
     if (phase>1 || phase!=page_traffic.count || !boot_driver_powered(page_traffic_live)) return false;
     uint32_t *v=page_traffic.words[phase];
+#ifdef SRVROS_INTEL_GT_SCANOUT
+    const uint64_t va=WAKE_VA+8*4096+(request&4095);
+    if (!bootstrap_guard() || !gt_held_read(a,va,request,v,scanout_request_live) ||
+        !gt_held_read_alias(a,regs,v+1,12,scanout_read_bound,page_traffic_register) ||
+        !gt_held_read(a,va,request,v+13,scanout_request_live) || !bootstrap_guard() ||
+        a->maps!=phase+1 || a->reads!=14*(phase+1) ||
+#else
     if (!gt_held_read_alias(a,&request,v,1,page_traffic_live,page_traffic_register) ||
         !gt_held_read_alias(a,regs,v+1,12,page_traffic_live,page_traffic_register) ||
         !gt_held_read_alias(a,&request,v+13,1,page_traffic_live,page_traffic_register) ||
+#endif
         !boot_driver_powered(page_traffic_live) || a->mapped || a->maps!=a->retired ||
         v[0]!=v[13] || v[1]!=v[12] || ((v[9]^v[11])&0x11) || (v[10]&3)) return false;
     /* No GO or writeback transaction was issued here. Treat a flush
@@ -90,10 +125,13 @@ static bool scanout_page_checks(void)
     gt_page.epoch=boot_page_preflight.epoch;
     if (!page_traffic_live() || !present_progress(92,"GPU check - banks") ||
         !page_control_check(0) || !page_bank_interval_held() ||
-        !present_progress(93,"GPU check - traffic") ||
+        !present_update(93,"GPU check - traffic",1) ||
         !boot_page_panel(1,false) || !page_traffic_read(0) ||
-        !page_bank_interval_held() || !boot_gpu_commands_sample(0) ||
-        !page_bank_interval_held() || !page_traffic_read(1) ||
+        !page_bank_interval_held() || !present_update(93,"GPU check - traffic",2) ||
+        !boot_gpu_commands_sample(0) ||
+        !page_bank_interval_held() || !present_update(93,"GPU check - traffic",3) ||
+        !page_traffic_read(1) ||
+        !page_bank_interval_held() || !present_update(93,"GPU check - traffic",4) ||
         !boot_page_panel(1,false) || !bootstrap_smi_check(BOOT_SMI_PIPE) ||
         !page_traffic_live() || !page_bank_interval_held() ||
         !present_update(94,"GPU check - PCI",1) ||

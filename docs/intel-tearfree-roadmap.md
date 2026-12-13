@@ -174,9 +174,9 @@ the existing CPU view of the first 960 pixels of 32 rows after the
 boot owner has rechecked the display. It checks the active plane and
 CPU mapping before each subsequent update. It never opens a second
 console client or tries to draw through a failed lease. If the Air
-stalls for 60 seconds, photograph the code, any letter after 94, and the label,
-then restart into Ubuntu. A phone video can catch the last code if the
-panel goes dark. A number marks entry into a phase. A guard can also
+stalls for 60 seconds, photograph the code (including any letter after
+93 or 94) and the label, then restart into Ubuntu. A phone video
+can catch the last code if the panel goes dark. A number marks entry into a phase. A guard can also
 stop the next update before it reaches the panel.
 
 | Code | Phase entered |
@@ -215,7 +215,10 @@ stop the next update before it reaches the panel.
 | 90 | Check the read-only page samples and panel |
 | 91 | Recheck the 1,536 boot surface entries |
 | 92 | Check peer PCI state and eight GPU banks |
-| 93 | Check traffic and the pinned render mappings |
+| 93A | Check the panel and read the first powered traffic sample |
+| 93B | Read the 32 pinned render entries, high then low then high |
+| 93C | Read the second powered traffic sample |
+| 93D | Recheck the panel, SMI count, ownership and shared deadline |
 | 94A | Recheck queue ownership, power and the PCI inventory |
 | 94B | Recheck the selector and read the eight GPU banks again |
 | 94C | Verify the restored selector, release its mapping and compare both sweeps |
@@ -225,13 +228,13 @@ stop the next update before it reaches the panel.
 | 98 | Recheck ownership and queues, restore PCI bus mastering and verify readback |
 | 99 | Sample the baseline, attempt presentation and return the surface |
 
-The v3 manifest records `progress_updates=61` for this layout. The
+The v3 manifest records `progress_updates=64` for this layout. The
 saved receipt must confirm the reader, traffic and bank counts, the
-bank interval and the display writer preflight. The 59-update layout
-ended at 99 and used one code for all of 94. Earlier v3 runs ended at
-90 with 50 updates
-(89 covered all writer preparation), 39 updates with `peer_steps_version=1`
-or 31 updates in the first layout.
+bank interval and the display writer preflight. The 61-update layout
+used one code for 93. The 59-update layout also used one code for 94.
+Earlier v3 runs ended at 90 with 50 updates (89 covered all writer
+preparation), 39 updates with `peer_steps_version=1` or 31 updates in
+the first layout.
 
 The driver retires temporary register mappings before changing the
 reader label. Both auxiliary snapshots must match and show no blockers
@@ -258,6 +261,15 @@ one 10 ms window. The driver pins the selector once, restores it after
 the first sweep and disables steering during the traffic reads. It
 verifies both aliases and the original selector before steering again.
 Only changed status characters are repainted inside this window.
+The four parts of 93 share a label so only the suffix changes between them.
+
+The scanout path audits the full reservations around read-only batches
+and each selector store. The individual reads check the active pins,
+boot CPU context, device identity, epoch and clock. The first PCI
+inventory precedes selector acquisition. The second requires the pin.
+Each traffic sample reads the request twice through wake slot 8 and
+takes one temporary read-only mapping for the twelve intervening words.
+The render sample still reads all 96 words through the pinned GGTT view.
 The second sweep restores the selector and retires both mappings before
 peer DMA can reuse their addresses. The `intel-present-banks` receipt
 requires a single pin and release, two complete sweeps and elapsed

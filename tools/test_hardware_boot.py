@@ -109,7 +109,7 @@ class InstallTests(unittest.TestCase):
         self.assertTrue(manifest["source_bound"])
         self.assertEqual(manifest["native_scanout_version"], 3)
         self.assertEqual(manifest["efi_trace_version"], 1)
-        self.assertEqual(manifest["progress_updates"], 61)
+        self.assertEqual(manifest["progress_updates"], 64)
         legacy = manifest.copy()
         del legacy["progress_updates"]
         for old in (legacy, {**legacy, "peer_steps_version": 1}, {**legacy, "progress_updates": 50},

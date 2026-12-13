@@ -8,6 +8,39 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
+## December 13 scanout reached the traffic check
+
+PR 301 base `3ed0dae98`, main `a6557c7d3`. PRs 567, 574 and 590
+remain separate. Air release `f42375d5715685e6` stopped at 93. The first
+bank sweep and its interval check succeeded. The last visible number
+cannot distinguish the operations before 94A. EFI nonce and trace, USB
+marker on `0EF5-0236`, installed release and recovery `ae7b5048c0683033`
+verified. The USB retained 28 sessions with no new log. Ubuntu returned
+as current and default with the one-shot cleared.
+
+Scope is the cost and visibility of the traffic and command reads within
+the pinned bank interval. Preserve both bank sweeps, live ownership,
+the 10 ms deadline and all hardware observations. Rehearse the driver
+and both exact boot paths before another attended trial.
+
+With 8 µs added per aperture check and 500 µs per selector audit, the
+previous host model stopped with one bank sweep and one traffic sample.
+The Air supplied no timing record to confirm that explanation.
+
+The [scanout path](../intel-tearfree-roadmap.md#post-efi-display-only-flip-on-air72)
+now brackets read-only batches with the full reservation audit and
+checks live pins and the shared deadline during the reads. The two
+traffic samples reuse wake slot 8, reducing temporary mappings from
+six to two. Codes 93A through 93D separate the initial panel and
+traffic reads, 96 render words, second traffic sample and closing checks.
+
+The host model completed both sweeps with 649 aperture checks and two
+selector audits. With 4 µs per aperture check the interval went from
+9,540 to 6,181 µs. With 8 µs it took 8,777 µs. Injecting expiry or
+selector loss on the last render word stopped at 93B with the requester
+still disabled and no scanout entries written. Physical flip and
+restoration remain unverified.
+
 ## December 13 scanout reached the second GPU bank sweep
 
 PR 301 base `0e783863d`, main `a6557c7d3`. PRs 567, 574 and 590

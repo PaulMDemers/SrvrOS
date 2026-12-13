@@ -850,7 +850,7 @@ bool vmm_reserved_guard_writer_held(const struct vmm_reserved_guard *g,uint64_t 
     gpu_command==(independent_reopened?7u:3u) && model_peer_phase() && !bf("device-guard",++device_guards);
  if(owner==&page_control) {
 #ifdef SRVROS_INTEL_GT_PRESENT
-  if(!page_steering && present_step==93 && bf("page-gap-loss",1))return false;
+  if(!page_steering && present_step==93 && bf("page-gap-loss",traffic_part))return false;
   if(page_steering && page_control.phase && bf("page-recheck-loss",1))return false;
 #endif
   return page_selector && (page_steering || page_control.rounds==1) &&
@@ -1923,6 +1923,14 @@ static bool intel_display_test_primary_read(uint32_t offset,uint32_t *out) {
  }
  if(boot_gpu_commands.reading) {
   assert(boot_gpu_commands_live() && boot_gpu_command_register(offset));
+#ifdef SRVROS_INTEL_GT_SCANOUT
+  if(!boot_gpu_commands.phase) {
+   assert(page_selector && !page_steering && page_control.rounds==1 && gpu_command==3);
+   unsigned word=1+boot_gpu_commands.access[0].reads;
+   if(bf("page-vector-late",word))ticks+=BDW_BOOT_PHASE_US;
+   if(bf("page-vector-loss",word))page_selector=false;
+  }
+#endif
 #ifdef SRVROS_INTEL_GT_PAGE
   assert(!range_pa && render_leaf && render_table);
 #else
@@ -1982,6 +1990,29 @@ static bool intel_display_test_primary_read(uint32_t offset,uint32_t *out) {
    return true;
   }
 #endif
+#ifdef SRVROS_INTEL_GT_PAGE
+#ifdef SRVROS_INTEL_GT_SCANOUT
+  if(page_traffic.access.mapped || (offset==0x40d0 && page_control.rounds==1 && !page_steering)) {
+   assert(page_selector && page_traffic_live());
+   if(offset==0x40d0) {
+    assert(!range_pa && !page_traffic.access.mapped && completion_mapping(gt_bootstrap_native.a,8));
+    if(bf("page-request-loss",1+page_traffic.access.reads))page_selector=false;
+   } else assert(range_pa==result.mmio_base+0x8000);
+#else
+  if(page_traffic.access.mapped) {
+   assert(page_traffic_live() && range_pa==result.mmio_base+(offset&~4095u));
+#endif
+   unsigned i=page_traffic.access.reads+1;
+   if(bf("page-message",i))return false;
+   *out=offset==0x40d0 ? 0x7fff : offset==0x8028 ? 0x7f :
+        offset==0x8014 ? 0x1f : offset==0x8040 ? 1 : 0;
+   if(offset>=0x8000 && offset<=0x8010 && bf("page-engine-ack",1+5*page_traffic.count+(offset-0x8000)/4))*out|=32;
+   if(offset==0x8108 && bf("page-reset-ack",page_traffic.count+1))*out|=1u<<10;
+   if(offset==0x8038 && bf("page-pulse",page_traffic.count+1))*out=1;
+   if(i%14==0 && bf("page-reopen",page_traffic.count+1))*out^=1;
+   return true;
+  }
+#endif
   if(!range_pa) {
    switch(offset) {
    case BOOT_PAGE_MISC_CTRL0:
@@ -2002,20 +2033,6 @@ static bool intel_display_test_primary_read(uint32_t offset,uint32_t *out) {
    default: assert(false); return false;
    }
   }
-#ifdef SRVROS_INTEL_GT_PAGE
-  if(page_traffic.access.mapped) {
-   assert(page_traffic_live() && range_pa==result.mmio_base+(offset&~4095u));
-   unsigned i=page_traffic.access.reads+1;
-   if(bf("page-message",i))return false;
-   *out=offset==0x40d0 ? 0x7fff : offset==0x8028 ? 0x7f :
-        offset==0x8014 ? 0x1f : offset==0x8040 ? 1 : 0;
-   if(offset>=0x8000 && offset<=0x8010 && bf("page-engine-ack",1+5*page_traffic.count+(offset-0x8000)/4))*out|=32;
-   if(offset==0x8108 && bf("page-reset-ack",page_traffic.count+1))*out|=1u<<10;
-   if(offset==0x8038 && bf("page-pulse",page_traffic.count+1))*out=1;
-   if(i%14==0 && bf("page-reopen",page_traffic.count+1))*out^=1;
-   return true;
-  }
-#endif
   if(boot_driver_page.active) {
    assert(range_pa==result.mmio_base+(offset&~4095u));
    if(boot_driver_message_register(offset)) {
@@ -2506,7 +2523,11 @@ int main(int argc,char **argv) {
  printf("bank-fixture audits=%u slots=%u rounds=%u phase=%u banks=%u step=%u\n",
         bank_audits,bank_slot_checks,page_control.rounds,page_control.phase,page_control.banks,present_step);
  printf("bank-part=%u writes=%u elapsed=%llu\n",bank_part,page_control.writes,(unsigned long long)page_control.elapsed);
- if(native.stage==9) assert(bank_audits==2 && page_control.pins==1 && page_control.releases==1 &&
+ printf("traffic-part=%u reads=%u maps=%u retired=%u vector=%u\n",traffic_part,page_traffic.access.reads,
+        page_traffic.access.maps,page_traffic.access.retired,boot_gpu_commands.access[0].reads);
+ if(native.stage==9) assert(traffic_part==4 && page_traffic.access.reads==28 && page_traffic.access.maps==2 &&
+                          page_traffic.access.retired==2 && boot_gpu_commands.access[0].reads==96 &&
+                          bank_audits==2 && page_control.pins==1 && page_control.releases==1 &&
                           !page_selector && !model_bank_maps && page_control.elapsed<=BDW_BOOT_PHASE_US);
  if(!strcmp(bootstrap_mode,"peer-cost"))assert(peer_audits>=17);
  if(!strcmp(bootstrap_mode,"peer-late") || !strcmp(bootstrap_mode,"peer-smi")) {
@@ -2528,7 +2549,7 @@ int main(int argc,char **argv) {
   for(unsigned x=PROGRESS_WIDTH;x<PROGRESS_PITCH;x++)assert(!progress_model[y*PROGRESS_PITCH+x]);
   if(y<2 || y>=30)continue;
   for(unsigned cell=9;cell<=11;cell++) {
-   unsigned glyph=cell==11 ? (present_step==94 ? 'A'+bank_part-1 : ' ') :
+   unsigned glyph=cell==11 ? (present_step==93 ? 'A'+traffic_part-1 : present_step==94 ? 'A'+bank_part-1 : ' ') :
       '0'+(cell==9 ? present_step/10 : present_step%10);
    unsigned mask=srv_font5x7[glyph-SRV_FONT_FIRST][(y-2)/4];
    for(unsigned x=0;x<5;x++) {

@@ -12,18 +12,44 @@ static struct {
     bool pinned;
 } page_control;
 
-static bool page_control_live(void)
+static bool page_control_bound(void)
 {
     return page_steering && page_control.phase<2 && !gt_page.paired &&
         gt_page.mapped==1 && gt_page_view_held() && boot_driver_slot_held() &&
         page_control.serial==boot_driver_slot.serial && gt_page.epoch==boot_page_preflight.epoch &&
-        boot_page_preflight_live() && slot_queue_ports_live() && bootstrap_tick() &&
+        boot_page_preflight_bound() && slot_queue_ports_live() && !trial_mapping_fault;
+}
+
+static bool page_control_live(void)
+{
+    return page_control_bound() && gt_slot_live() && bootstrap_tick() &&
         gt_bootstrap_native.last-page_control.start<=BDW_BOOT_PHASE_US;
+}
+
+static bool page_selector_held(void)
+{
+    return page_control.pinned && gt_banks.mapped==3 &&
+        vmm_reserved_guard_writer_held(&slot_widi.guard,gt_page.root,result.mmio_base,
+                                       GT_MEMORY_VA,&page_control);
+}
+
+/* Only the initial PCI census precedes the pin. The full reservation
+ * audit surrounds the inventory and each selector store, including its
+ * posting read. Read-only callbacks check live pins and the same clock. */
+static bool page_observer_live(bool pci)
+{
+#ifdef SRVROS_INTEL_GT_SCANOUT
+    return page_control_bound() && gt_device_identity() &&
+        ((pci && !page_control.phase && !page_control.pinned && !gt_banks.mapped) ||
+         page_selector_held()) && bootstrap_tick() && gt_bootstrap_native.last-page_control.start<=BDW_BOOT_PHASE_US;
+#else
+    return (pci || page_selector_held()) && page_control_live();
+#endif
 }
 
 static bool page_pci_guard(void *ctx,const struct intel_peer_pci_hold *h)
 {
-    return ctx==&page_control && h==&page_control.pci && page_control_live();
+    return ctx==&page_control && h==&page_control.pci && page_observer_live(true);
 }
 
 static uint64_t page_pci_now(void *ctx)
@@ -42,19 +68,17 @@ static bool page_pci_read(void *ctx,unsigned i,struct intel_peer_pci_function *p
     *p=(struct intel_peer_pci_function){pci_read_config32(dev,0),
         (dev->bus<<8)|(dev->device<<3)|dev->function,pci_read_config16(dev,4),pci_read_config8(dev,14)};
 #endif
-    return (i!=1 || p->command==3) && page_control_live();
+    return (i!=1 || p->command==3) && page_pci_guard(ctx,&page_control.pci);
 }
 
 static bool page_bank_owner(void)
 {
-    return page_control.pinned && page_control_live() && gt_banks.mapped==3 &&
-        vmm_reserved_guard_writer_held(&slot_widi.guard,gt_page.root,result.mmio_base,
-                                       GT_MEMORY_VA,&page_control);
+    return page_control_live() && page_selector_held();
 }
 
 static bool page_bank_read(void *ctx,uint32_t reg,uint32_t *value)
 {
-    if (ctx!=&page_control || !page_bank_owner()) return false;
+    if (ctx!=&page_control || !page_observer_live(false)) return false;
     if (reg==0x9120 || reg==0x138064) {
         unsigned slot=reg==0x9120 ? 9 : 2;
         if (wake_pages[slot]!=(reg&~4095u) || !completion_mapping(gt_bootstrap_native.a,slot)) return false;
@@ -77,7 +101,7 @@ static bool page_bank_read(void *ctx,uint32_t reg,uint32_t *value)
         page_control.pm[n][i]=*value;
         ++page_control.banks;
     } else return false;
-    return *value!=UINT32_MAX && page_bank_owner();
+    return *value!=UINT32_MAX && page_observer_live(false);
 }
 
 static bool page_bank_select(void *ctx,uint32_t from,uint32_t to)
@@ -101,11 +125,9 @@ static bool page_bank_select(void *ctx,uint32_t from,uint32_t to)
 #ifdef SRVROS_INTEL_GT_SCANOUT
 static bool page_bank_interval_held(void)
 {
-    return page_control.rounds==1 && !page_steering && page_control.pinned &&
-        page_control.pins==1 && !page_control.releases && gt_banks.mapped==3 &&
+    return page_control.rounds==1 && !page_steering && page_selector_held() &&
+        page_control.pins==1 && !page_control.releases &&
         page_control.serial==boot_driver_slot.serial &&
-        vmm_reserved_guard_writer_held(&slot_widi.guard,gt_page.root,result.mmio_base,
-                                       GT_MEMORY_VA,&page_control) &&
         bootstrap_tick() && gt_bootstrap_native.last-page_control.start<=BDW_BOOT_PHASE_US;
 }
 #endif
@@ -132,7 +154,8 @@ static bool page_control_check(unsigned n)
         .read=page_pci_read,.now=page_pci_now};
     if (!page_control_live() || !slot_queue_reopen_bound() || !boot_driver_powered(page_control_live) ||
         !intel_peer_pci_observe(&page_control.pci,io,INTEL_AIR7_2_PCI_FUNCTIONS,
-            page_control.start+BDW_BOOT_PHASE_US,&page_control.masters[n],page_control.inventory[n]))
+            page_control.start+BDW_BOOT_PHASE_US,&page_control.masters[n],page_control.inventory[n]) ||
+        !page_control_live())
         return false;
     for (unsigned i=0;i<INTEL_AIR7_2_PCI_FUNCTIONS;++i)
         if (!gt_inventory_matches(i,&page_control.inventory[n][i])) return false;
