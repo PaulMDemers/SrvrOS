@@ -181,6 +181,45 @@ The drains cover processed system-memory traffic. Firmware writers, earlier
 posted device-register writes and coherent GT cache writeback remain open.
 No render entry is published and no command is submitted.
 
+### Render reservation and retirement checks
+
+The GT page diagnostic now holds one uncached, read-only, supervisor-only,
+non-executable CPU mapping of the render GGTT page at `0xc0880000`. The
+same VMM guard excludes all CPU mappings of the underlying stolen memory
+page at `0x8b880000`. The alias inventory covers the root before reset
+and again at guard close. The render leaf stays pinned during all three
+32-entry samples, the peer and graphics drains and PCI restoration. A
+successful run therefore reports zero temporary maps for these reads.
+The separate slot 16385 diagnostic still exercises its own writer pins.
+It cannot write the render page.
+
+The [retirement checks](../kernel/src/drivers/intel_gt_retirement.inc)
+verify the host bridge, graphics memory layout, both BARs and aperture
+size at nine points. Each check brackets ASLS, SWSCI, LPC routing,
+PMCON and SMI enable/status with CPU SMI counts. The code never masks
+SMIs or clears status. Three double reads of the 26-function PCI inventory
+surround both drains and PCI reopening. The two inventories during bank
+steering must match the same baseline. The only expected command change
+is restoration of the graphics requester's bus-master bit.
+
+The driver requires the Air's saved `L3SQCREG4=0x40400000` and
+`SCRATCH1=1` on each powered bank before reset. Both post-reset sweeps
+must agree with those values. Unsolicited engine, reset or L3
+acknowledgements during the page checks stop the trial. A policy mismatch
+before reset stops after restoring the selector and retiring its aliases.
+
+A completed observation has **no publication authority**. The three
+remaining conditions are independent.
+
+| Condition | What the Air can currently establish | Missing evidence |
+| --- | --- | --- |
+| Firmware exclusion | The OS cannot create a second CPU alias. Changes in the sampled firmware routes or SMI count stop the trial. | Firmware must yield the exact interval for the whole session, including SMM and display proxies. The [Air PCH capture](machines/macbookair7-2-current.md) includes an armed trap. |
+| Coherent writeback | The eight banks agree on the original policy. The pipeline starts with coherent flush disabled. | An owned operation must execute and complete before publication. The [i915 Broadwell workaround](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/gt/intel_lrc.c#L1619-L1702) needs an executable context. The unsubmitted SrvrOS image depends on these same mappings. |
+| Peer destinations | The render slots start just outside BAR2. The requester inventory and memory drains are checked in one epoch. | Account for queued writes reaching each affected destination or establish that the route was inaccessible for the entire relevant lifetime. [Intel VT-d §6.5.4](https://cdrdv2-public.intel.com/831418/vt-directed-io-spec.pdf#page=136) excludes peer destinations from its memory guarantee. |
+
+The separate peer-rcs identity tree is not active here. A later boot or
+a successful host test cannot supply the missing evidence for this owner.
+
 ### Native post-reset checks
 
 The page image now runs the [control checks](../kernel/src/drivers/intel_gt_page_control.inc)

@@ -256,6 +256,7 @@ static bool gt_trace_request(void);
 #ifdef SRVROS_INTEL_GT_PAGE
 static bool gt_device_identity(void);
 static bool gt_device_sealed(void);
+static bool gt_device_firmware(void);
 static bool gt_device_reopen(void);
 static bool gt_device_memory_pin(bool);
 static bool gt_device_memory_held(void);

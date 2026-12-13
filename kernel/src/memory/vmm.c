@@ -424,7 +424,7 @@ static struct {
  uint64_t register_page, register_backing, register_alias;
  uint64_t ports[VMM_GUARD_IO_LIMIT];
  /* Five submission ports, seven command pages and one BAR2 witness. */
- struct vmm_alias_span readonly[VMM_GUARD_IO_LIMIT+1];
+ struct vmm_alias_span readonly[VMM_GUARD_IO_LIMIT+2];
  unsigned readonly_count,port_count;
  unsigned state,count,bits,ram_count,io_pages;
  struct vmm_physical_span spans[VMM_GUARD_RAM_SPANS];

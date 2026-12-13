@@ -1,3 +1,5 @@
+#include <srvros/intel_bdw_traffic.h>
+
 /* Pin both UC writers to the actual single-use page object while all
  * submission ports are sealed. Neither a pin nor a reset drains a peer. */
 static bool gt_page_pair_held(void)
@@ -47,6 +49,11 @@ static bool page_traffic_read(unsigned phase)
         !gt_held_read_alias(a,&request,v+13,1,page_traffic_live,page_traffic_register) ||
         !boot_driver_powered(page_traffic_live) || a->mapped || a->maps!=a->retired ||
         v[0]!=v[13] || v[1]!=v[12] || ((v[9]^v[11])&0x11) || (v[10]&3)) return false;
+    /* No GO or writeback transaction was issued here. Treat a flush
+     * acknowledgement or a reset in progress as foreign activity. */
+    if ((v[2]&BDW_RST_FLOW_RESET_ACKS) || (v[0]&BDW_GAM_CLIENTS)!=BDW_GAM_CLIENTS ||
+        (v[1]&BDW_GAM_CLIENTS)!=BDW_GAM_CLIENTS || !(v[9]&0x10)) return false;
+    for (unsigned i=3;i<=7;++i) if (v[i]&0x20) return false;
     ++page_traffic.count;
     return true;
 }

@@ -33,18 +33,25 @@ class PageOwner(unittest.TestCase):
                                      ('begin', 'peer_end', 'graphics_begin', 'end'))
         self.assertTrue(0 < begin < peer <= graphics < end)
         self.assertIn('ggtt_stores=0 submitted=0 authority=none', line)
+        self.assertIn('firmware_checks=9 smi_status=0x100 inventories=3 masters=0x3fffffc '
+                      'render_mapped=0 render_samples=3 firmware_excluded=0 bar_retired=0 '
+                      'l3_writeback=0 authority=none', log)
         self.assertIn('device-fixture reads=59 guards=122', log)
         ranges = [line for line in log.splitlines() if line.startswith('intel-boot-command-range:')]
         self.assertEqual(len(ranges), 2)
         for line in ranges:
             self.assertIn('first=65536', line)
-            self.assertIn('reads=96 live=0 complete=1', line)
+            self.assertIn('maps=0 retired=0 reads=96 live=0 complete=1', line)
 
     def test_device_ownership_loss(self):
         for mode, count in [('map', 2), ('pin', 1), ('unpin', 1), ('write', 1),
                             ('read', 59), ('guard', 122), ('pte', 96), ('engine', 30),
                             ('context', 6), ('pair', 2), ('memory', 2),
-                            ('serial', 6), ('epoch', 6)]:
+                            ('leaf-loss', 6), ('table-loss', 6),
+                            ('serial', 6), ('epoch', 6), ('inventory', 156), ('requester', 52),
+                            ('decode', 108), ('firmware-smi', 9),
+                            ('route', 9), ('asls', 9), ('swsci', 9), ('enable', 9),
+                            ('pmcon', 9), ('status', 9)]:
             for position in range(1, count+1):
                 with self.subTest(mode=mode, position=position):
                     log = self.exercise('device-'+mode, position)
@@ -57,9 +64,13 @@ class PageOwner(unittest.TestCase):
                             ('busy', 2), ('lost', 6), ('message', 28),
                             ('pulse', 2), ('reopen', 2), ('peer-read', 104), ('peer-drift', 26),
                             ('selector', 2), ('selector-release', 2), ('steer', 16),
+                            ('pm-before', 8), ('pipe-before', 8), ('engine-ack', 10), ('reset-ack', 2),
+                            ('render-map', 2), ('render-table', 1), ('pipe-config', 8),
                             ('narrow', 16), ('policy', 8), ('power', 2)]:
             for position in range(1, count+1):
                 with self.subTest(mode=mode, position=position):
                     log = self.exercise('page-'+mode, position)
                     self.assertIn('hit=1 complete=0', log)
                     self.assertIn('stores=0 invalidations=0 authority=none', log)
+                    if mode in ('pm-before', 'pipe-before'):
+                        self.assertIn('pulses=0 hit=1 complete=0', log)

@@ -123,8 +123,15 @@ static bool gt_bank_capture(void) {
     if (!gt_bank_select(current, gt_banks.original)) return false;
     gt_banks.final = gt_bank_read(GT_L3_SELECTOR);
     gt_banks.restored = gt_banks.final == gt_banks.original;
-    return gt_banks.restored && gt_bank_mapping(1, false) && gt_bank_mapping(0, false) &&
-        bootstrap_guard() && gt_banks.banks == GT_L3_BANKS;
+    if (!gt_banks.restored || !gt_bank_mapping(1, false) || !gt_bank_mapping(0, false) ||
+        !bootstrap_guard() || gt_banks.banks!=GT_L3_BANKS) return false;
+#ifdef SRVROS_INTEL_GT_PAGE
+    /* Refuse a foreign Air policy before reset, after restoring MCR.
+     * Later sweeps must match the original bank-by-bank observation. */
+    for (unsigned i=0;i<GT_L3_BANKS;++i)
+        if (gt_banks.pipe[i]!=0x40400000u || gt_banks.pm[i]!=1) return false;
+#endif
+    return true;
 }
 
 static void gt_bank_report(void) {

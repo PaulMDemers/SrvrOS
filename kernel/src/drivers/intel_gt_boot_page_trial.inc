@@ -411,6 +411,7 @@ static bool boot_gpu_commands_held(void)
 static bool boot_gpu_commands_live(void)
 {
 #ifdef SRVROS_INTEL_GT_PAGE
+    if (!gt_render_held()) return false;
     if (boot_gpu_commands.phase==2)
         return boot_gpu_commands.reading && boot_gpu_commands_held() && boot_initial_owner_live() &&
             display_access_pinned(&gt_bootstrap_native.g->exclusion);
@@ -452,17 +453,21 @@ static bool boot_gpu_commands_sample(unsigned phase)
     boot_gpu_commands.reading=true;
     struct gt_display_access *a=&boot_gpu_commands.access[phase];
 #ifdef SRVROS_INTEL_GT_PAGE
-    struct gt_register_packet packet={offsets,words,BOOT_RENDER_COUNT*3};
-    for (unsigned i=0;i<packet.count;++i) if (!boot_gpu_command_register(offsets[i])) return false;
-    bool sampled=gt_held_alias(a,BOOT_GPU_COMMAND_PTE,boot_gpu_commands_live,gt_held_register_packet,&packet);
+    bool sampled=result.mmio_base+BOOT_GPU_COMMAND_PTE==GT_RENDER_BAR &&
+        boot_gpu_commands_live() && bootstrap_guard();
+    for (unsigned i=0;sampled && i<BOOT_RENDER_COUNT*3;++i)
+        sampled=boot_gpu_command_register(offsets[i]) &&
+            gt_held_read(a,GT_RENDER_VA+(offsets[i]&4095),offsets[i],&words[i],boot_gpu_commands_live);
+    sampled=sampled && bootstrap_guard() && !a->maps && !a->retired;
 #else
     bool sampled=gt_held_read_alias(a,offsets,words,BOOT_RENDER_COUNT*3,
                                   boot_gpu_commands_live,boot_gpu_command_register);
+    sampled=sampled && a->maps==1 && a->retired==1;
 #endif
     boot_gpu_commands.reading=false;
     uint64_t end=gt_bootstrap_native.last;
     boot_gpu_commands.end[phase]=end;
-    if (!sampled || a->mapped || a->maps!=1 || a->retired!=1 || a->reads!=BOOT_RENDER_COUNT*3 ||
+    if (!sampled || a->mapped || a->reads!=BOOT_RENDER_COUNT*3 ||
         end<=boot_gpu_commands.begin[phase] || end-boot_gpu_commands.begin[phase]>BDW_BOOT_PHASE_US) return false;
     for (unsigned i=0;i<BOOT_RENDER_COUNT;i++)
         if (words[i*3]!=words[i*3+2]) return false;

@@ -8,6 +8,27 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
+## December 12 render retirement checks
+
+Air7,2 PR 301 base `f4fabef0b`, main `2ebfba776`. PRs 567 and 590 are separate.
+Scope covers firmware interference, coherent L3 and peer destination
+evidence inside the reset owner. Preserve the original display and verify
+that missing completion evidence prevents publication of the 24 entries.
+
+The [reset owner](../intel-tearfree-roadmap.md#render-reservation-and-retirement-checks)
+pins the render BAR page read-only and excludes its direct DRAM alias.
+Nine checks cover firmware and host bridge routing. Three full inventory
+checks around the drains and PCI restoration share the baseline with two
+more during bank steering. The original eight-bank policy must match
+before the first reset pulse and through both post-reset checks.
+
+GT page and flush kernels linked. The modeled page suite passed 725
+device and 271 page faults. The VMM guard suite, 613 scanout cases,
+context, peer DMA and flush smoke tests passed. These are local results.
+No physical run, publication or submission. A successful observation
+still reports zero firmware exclusion, peer BAR retirement and coherent
+L3 writeback. The read-only render guard remains mandatory.
+
 ## December 12 unified reset and DMA owner
 
 Air7,2 PR 301 base `8655c0c6a`, main `2ebfba776`. PRs 567 and 590

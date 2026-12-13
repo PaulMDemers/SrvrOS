@@ -108,6 +108,8 @@ static bool page_control_check(unsigned n)
         !intel_peer_pci_observe(&page_control.pci,io,INTEL_AIR7_2_PCI_FUNCTIONS,
             page_control.start+BDW_BOOT_PHASE_US,&page_control.masters[n],page_control.inventory[n]))
         return false;
+    for (unsigned i=0;i<INTEL_AIR7_2_PCI_FUNCTIONS;++i)
+        if (!gt_inventory_matches(i,&page_control.inventory[n][i])) return false;
     if (n) for (unsigned i=0;i<INTEL_AIR7_2_PCI_FUNCTIONS;++i) {
         const struct intel_peer_pci_function *a=&page_control.inventory[0][i], *b=&page_control.inventory[1][i];
         if (a->command!=b->command || a->header!=b->header ||
@@ -128,6 +130,12 @@ static bool page_control_check(unsigned n)
     if (!gt_bank_mapping(1,false) || !gt_bank_mapping(0,false) || !coherent ||
         page_control.banks!=8 || !boot_driver_powered(page_control_live) ||
         !slot_queue_reopen_bound() || !bootstrap_smi_check(BOOT_SMI_PIPE) || !page_control_live()) return false;
+    /* The Broadwell indirect batch saves a single bank and restores it
+     * by broadcast. Reject even stable, uniform but unexpected policies. */
+    for (unsigned i=0;i<8;++i)
+        if (page_control.pipe[n][i]!=0x40400000u ||
+            page_control.pipe[n][i]!=gt_banks.pipe[i] ||
+            page_control.pm[n][i]!=gt_banks.pm[i]) return false;
     if (n) {
         if (end!=page_control.selector[0]) return false;
         for (unsigned i=0;i<8;++i)

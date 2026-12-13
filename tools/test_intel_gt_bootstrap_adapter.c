@@ -106,6 +106,10 @@ static bool intel_display_test_range_alias(struct vmm_alias_observation *);
 #ifdef SRVROS_INTEL_GT_PAGE
 #include <srvros/intel_peer_pci_hold.h>
 #include "intel_air_pci_fixture.inc"
+static bool intel_display_test_render_alias(bool);
+static void intel_display_test_render_decode(unsigned,uint32_t *);
+static bool intel_display_test_firmware_route(unsigned,uint32_t *,uint32_t *,uint32_t *,uint32_t *,uint32_t *);
+static bool intel_display_test_render_peer(unsigned,struct intel_peer_pci_function *);
 static void intel_display_test_device_queue(unsigned,uint32_t (*)[8],uint32_t *);
 static bool intel_display_test_device_alias(uint64_t,bool);
 static bool intel_display_test_device_write(uint32_t,uint32_t);
@@ -465,6 +469,38 @@ static unsigned host_driver_exclusions;
 static unsigned host_widi_count;
 static bool host_aperture[GT_COMMAND_PAGES];
 #ifdef SRVROS_INTEL_GT_PAGE
+static bool render_leaf, render_table, render_smi;
+static void intel_display_test_render_decode(unsigned n,uint32_t *words) {
+ static const uint32_t baseline[]={0x16048086,0x2c1,0x8c000001,0x8b800001,0x90000001,
+                                   0x2c1,0x8c000001,0xc0000004,0,0xb000000c,0,1};
+ assert(n<9 && render_leaf && render_table && host_widi_held && wake_irq);
+ for(unsigned i=0;i<12;++i)words[i]=baseline[i]^bf("device-decode",12*n+i+1);
+ render_smi=bf("device-firmware-smi",n+1);
+}
+static bool intel_display_test_render_alias(bool open) {
+ assert(gpu_command==7 && open==host_widi_held && render_leaf!=open);
+ if(bf("page-render-map",open?1:2))return false;
+ render_leaf=open;
+ return true;
+}
+static bool intel_display_test_firmware_route(unsigned n,uint32_t *asls,uint32_t *swsci,
+                                              uint32_t *pmcon,uint32_t *enable,uint32_t *status) {
+ assert(n<9 && render_leaf && render_table && host_widi_held && wake_irq);
+ *asls=0x8ad03190u ^ bf("device-asls",n+1);
+ *swsci=0x8000 ^ bf("device-swsci",n+1);
+ *pmcon=0x12e4 ^ bf("device-pmcon",n+1);
+ *enable=0x33 ^ bf("device-enable",n+1);
+ *status=bf("device-status",n+1) ? (n?0x4900:UINT32_MAX) : 0x100;
+ return !bf("device-route",n+1);
+}
+static bool intel_display_test_render_peer(unsigned i,struct intel_peer_pci_function *p) {
+ static unsigned calls;
+ assert(i<26 && model_engine_ro==31 && render_leaf && render_table && gt_retirement.sampling);
+ *p=captured[i];
+ if(i==1)p->command=gpu_command;
+ if(gt_retirement.inventories && bf("device-requester",i+1+26*(gt_retirement.inventories-1)))p->command^=4;
+ return !bf("device-inventory",++calls);
+}
 static unsigned page_maps;
 static bool page_selector;
 static bool device_alias,device_writer,device_issued,device_memory;
@@ -472,6 +508,8 @@ static void intel_display_test_device_queue(unsigned n,uint32_t (*words)[8],uint
  assert(n<6 && model_engine_ro==31 && host_widi_held && gpu_command==(n==5?7u:3u));
  for(unsigned i=0;i<5;i++)if(bf("device-engine",n*5+i+1))words[i][0]^=1;
  if(bf("device-context",n+1))context[0]^=1;
+ if(bf("device-leaf-loss",n+1))render_leaf=false;
+ if(bf("device-table-loss",n+1))render_table=false;
  if(bf("device-serial",n+1))gt_device.serial++;
  if(bf("device-epoch",n+1))gt_device.epoch++;
 }
@@ -522,6 +560,8 @@ static bool intel_display_test_page_alias(unsigned i,uint64_t va,uint64_t pa,boo
 }
 bool vmm_reserved_guard_readonly_alias_held(const struct vmm_reserved_guard *g,uint64_t root,
  uint64_t page,uint64_t alias) {
+ if(page==GT_RENDER_BAR)return render_leaf && page_ro && alias==GT_RENDER_VA &&
+    vmm_reserved_guard_io_page_held(g,root,0xb3003000);
  return page_ro && (page_maps&1) && page==0xb4001000ull && alias==GT_PAGE_VA &&
         vmm_reserved_guard_io_page_held(g,root,0xb3003000);
 }
@@ -714,7 +754,8 @@ bool vmm_reserved_guard_hold_readonly_registers(const struct vmm_reserved_guard 
                                                 const struct vmm_alias_span *spans,unsigned count) {
 #ifdef SRVROS_INTEL_GT_PAGE
  if(spans[0].virtual_base==GT_PAGE_VA) {
-  assert(count==1 && page_maps==1 && !page_ro && spans[0].physical==0xb4001000 && spans[0].pages==1);
+  assert(count==2 && render_leaf && render_table && spans[1].physical==GT_RENDER_BAR &&
+         spans[1].virtual_base==GT_RENDER_VA && spans[1].pages==1 && page_maps==1 && !page_ro && spans[0].physical==0xb4001000 && spans[0].pages==1);
   if(bf("page-ro",1))return false;
   ++host_driver_exclusions;
   return page_ro=true;
@@ -768,6 +809,13 @@ bool vmm_reserved_guard_aperture_held(const struct vmm_reserved_guard *g,uint64_
    !(gpu_command==7 && bcommands==2 && bf("boot-surface-reopen",1));
 }
 bool vmm_reserved_guard_exclude_io_range(const struct vmm_reserved_guard *g,uint64_t root,uint64_t page,unsigned n) {
+#ifdef SRVROS_INTEL_GT_PAGE
+ if(page==GT_RENDER_TABLE) {
+  assert(n==1 && !render_table && render_leaf && host_widi_held && gpu_command==7);
+  if(bf("page-render-table",1))return false;
+  return render_table=true;
+ }
+#endif
  if(page==0xb4001000ull || page==0x8b820000ull) {
   assert(vmm_reserved_guard_io_page_held(g,root,0xb3003000) && host_command_backing_held &&
          gpu_command==7 && n==1 && host_driver_exclusions==(unsigned)(page==0x8b820000ull));
@@ -798,6 +846,9 @@ bool vmm_reserved_guard_readonly_registers_held(const struct vmm_reserved_guard 
 }
 bool vmm_reserved_guard_excludes_io_page(const struct vmm_reserved_guard *g,uint64_t root,uint64_t page) {
  if(!vmm_reserved_guard_io_page_held(g,root,0xb3003000))return false;
+#ifdef SRVROS_INTEL_GT_PAGE
+ if(page==GT_RENDER_TABLE)return render_table;
+#endif
  if(page==0xb4001000ull || page==0x8b820000ull)
   return host_driver_exclusions>(unsigned)(page==0x8b820000ull);
  for(unsigned i=0;i<host_widi_count;i++)
@@ -829,6 +880,9 @@ static void intel_display_test_bootstrap_smi_cpuid(uint32_t leaf,uint32_t *a,uin
 }
 static uint32_t intel_display_test_bootstrap_smi_count(unsigned point) {
  assert(wake_irq && !display_access_allowed());
+#ifdef SRVROS_INTEL_GT_PAGE
+ if(render_smi)return bootstrap_smi.first+1;
+#endif
  if(point==BOOT_SMI_PIPE && boot_page_preflight.sampling)
   return bootstrap_smi.first+bf("boot-page-smi",boot_page_preflight.stage);
  if(point==BOOT_SMI_PIPE)return bootstrap_smi.first+(gpu_command==7 && bf("pipe-writer-smi",1));
@@ -1258,9 +1312,12 @@ static uint32_t intel_display_test_bank_read(unsigned offset) {
  assert(i<8 && (offset==GT_L3_PIPE || offset==GT_L3_PM));
 #ifdef SRVROS_INTEL_GT_PAGE
  if(page_steering) {
-  if(offset==GT_L3_PM)return bf("page-narrow",1+8*page_control.phase+i) ? 16 : 0;
+  if(offset==GT_L3_PM)return bf("page-narrow",1+8*page_control.phase+i) ? 16 : 1;
+  if(bf("page-pipe-config",i+1))return 0x40600000;
   return 0x40400000u ^ (page_control.phase && bf("page-policy",i+1));
  }
+ if(offset==GT_L3_PM)return bf("page-pm-before",i+1)?0:1;
+ return bf("page-pipe-before",i+1)?0x40600000:0x40400000;
 #endif
  if(offset==GT_L3_PM && bf("bank-float",i+1)) return UINT32_MAX;
  return offset==GT_L3_PIPE ? (0x40400000u|i) : (1u|(i==7 ? 16u : 0));
@@ -1537,7 +1594,12 @@ static bool intel_display_test_primary_read(uint32_t offset,uint32_t *out) {
   return !bf("driver-before-reset-read",boot_driver_initial.access.reads+1);
  }
  if(boot_gpu_commands.reading) {
-  assert(boot_gpu_commands_live() && boot_gpu_command_register(offset) && range_pa==0xc0880000);
+  assert(boot_gpu_commands_live() && boot_gpu_command_register(offset));
+#ifdef SRVROS_INTEL_GT_PAGE
+  assert(!range_pa && render_leaf && render_table);
+#else
+  assert(range_pa==0xc0880000);
+#endif
   *out=(offset&4u)?0:0x8c001001;
 #ifdef SRVROS_INTEL_GT_PAGE
   if (!(offset&4) && bf("device-pte",1+(offset-BOOT_GPU_COMMAND_PTE)/8+32*boot_gpu_commands.phase))*out^=4096;
@@ -1619,6 +1681,8 @@ static bool intel_display_test_primary_read(uint32_t offset,uint32_t *out) {
    if(bf("page-message",i))return false;
    *out=offset==0x40d0 ? 0x7fff : offset==0x8028 ? 0x7f :
         offset==0x8014 ? 0x1f : offset==0x8040 ? 1 : 0;
+   if(offset>=0x8000 && offset<=0x8010 && bf("page-engine-ack",1+5*page_traffic.count+(offset-0x8000)/4))*out|=32;
+   if(offset==0x8108 && bf("page-reset-ack",page_traffic.count+1))*out|=1u<<10;
    if(offset==0x8038 && bf("page-pulse",page_traffic.count+1))*out=1;
    if(i%14==0 && bf("page-reopen",page_traffic.count+1))*out^=1;
    return true;
@@ -2116,7 +2180,7 @@ int main(int argc,char **argv) {
   printf("device-fixture reads=%u guards=%u\n",device_reads,device_guards);
   assert(page_control.rounds==2 && !page_selector && !model_bank_maps && model_selector==0x10000008);
   assert(gt_page.returned && gt_page.retired==7 && gt_page.samples==2 && !page_pair &&
-         !page_maps && !gt_page.bind.page.stores && gt_page.epoch==gt_bootstrap_native.post.engine_epoch);
+         !page_maps && !render_leaf && !gt_page.bind.page.stores && gt_page.epoch==gt_bootstrap_native.post.engine_epoch);
 #endif
   assert(gt_bootstrap_native.complete && gt_bootstrap_native.returned && !gt_bootstrap_native.failed);
   assert(!gt_bootstrap_native.borrow.active && !r->registered && !r->retained && r->complete);

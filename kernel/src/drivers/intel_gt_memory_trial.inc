@@ -180,6 +180,9 @@ static bool memory_ggtt_read(void *ctx,uint32_t off,uint32_t *out) {
  return ctx==&gt_memory && off==0x101008 && memory_ggtt_guard(ctx,&gt_memory.gs) && memory_load(1,8,out);
 }
 static enum intel_gt_write memory_store(unsigned i,uint32_t off,uint32_t value) {
+#ifdef SRVROS_INTEL_GT_PAGE
+ if(!gt_device_firmware())return GT_WRITE_NONE;
+#endif
  if(!memory_access(i))return GT_WRITE_NONE;
 #ifdef SRVROS_INTEL_GT_FLUSH
  if(!bootstrap_smi_check(BOOT_SMI_TRANSLATION) || !memory_now(&gt_memory))return GT_WRITE_NONE;
