@@ -312,13 +312,53 @@ def save_open_text(vm, folder, pid=None):
     vm.wait(b'file-result role=text op=2 status=0')
 
 
-def save_document(vm, name):
-    folder = '/fat/home/local-' + name
+def save_document(vm, name, folder=None, filename='note.txt'):
+    folder = folder or '/fat/home/local-' + name
     shortcut(vm, 'ctrl-l'); shortcut(vm, 'ctrl-a')
-    type_text(vm, folder + '/note.txt')
+    type_text(vm, folder + '/' + filename)
     shortcut(vm, 'tab')
     type_text(vm, name)
     save_open_text(vm, folder)
+
+
+def browse_files(vm, folder):
+    shortcut(vm, 'meta_l-spc')
+    type_text(vm, 'Files')
+    shortcut(vm, 'ret')
+    vm.wait(b'file-result role=files op=3 status=0')
+    shortcut(vm, 'ctrl-l')
+    shortcut(vm, 'ctrl-a')
+    type_text(vm, folder)
+    shortcut(vm, 'ret')
+    vm.wait(('files-location path=' + folder + ' ').encode())
+
+
+def publish_documents(vm, name):
+    folder = '/fat/shared/' + name
+    save_document(vm, name, folder, 'published.txt')
+    browse_files(vm, '/fat/home/local-' + name)
+    type_text(vm, 'note')
+    shortcut(vm, 'ctrl-shift-c')
+    vm.wait(b'files-transfer-picker action=copy')
+    vm.wait(b'picker ready mode=3 items=')
+    shortcut(vm, 'ctrl-l')
+    type_text(vm, folder)
+    shortcut(vm, 'ret')
+    vm.wait(b'picker ready mode=3 items=')
+    vm.wait(('path=' + folder).encode())
+    for key in ('tab', 'tab', 'ret'):
+        shortcut(vm, key)
+    vm.wait(b'file-result role=files op=7 status=0')
+
+
+def shared_read_script(peer):
+    shared = '/fat/shared/' + peer
+    return (f'cat {shared}/published.txt > peer-saved.txt\n'
+            f'cat {shared}/note.txt > peer-copied.txt\n'
+            f'cat /fat/home/local-{peer}/note.txt > private-read.txt\n'
+            'echo $? > private-read-status.txt\n'
+            f'echo modified > {shared}/published.txt\n'
+            'echo $? > peer-write-status.txt\n/fat/bin/true\n').encode()
 
 
 def open_switch_draft(vm, name, stem='switch'):
@@ -565,6 +605,7 @@ def main():
     parser.add_argument('--profiles', action='store_true', help='exercise selected profile import and recovery')
     parser.add_argument('--profile-export', action='store_true', help='exercise the signed-in profile backup workflow')
     parser.add_argument('--profile-restore', action='store_true', help='exercise restoring and rolling back an existing profile')
+    parser.add_argument('--shared-folders', action='store_true', help='publish from Text and Files and check both accounts after reboot')
     parser.add_argument('--users', action='store_true', help='exercise the Settings local account management workflow')
     parser.add_argument('--switch-user', action='store_true', help='exercise two live desktop sessions and draft restoration')
     parser.add_argument('--lock-screen', action='store_true', help='exercise manual and five-minute idle locking')
@@ -614,6 +655,9 @@ def main():
             b'echo $? > own-export-status.txt\n'
             b'HOME=/fat/home/local-beta /fat/bin/profile preview-account-export\n'
             b'echo $? > foreign-export-status.txt\n/fat/bin/true\n')
+    if args.shared_folders:
+        for name, peer in (('alpha', 'beta'), ('beta', 'alpha')):
+            fixtures[f'read-{name}.sh'] = shared_read_script(peer)
     if args.switch_user:
         fixtures['switch-check.sh'] = b'sleep 30\necho still-running > switch-job.txt\n/fat/bin/true\n'
     if args.installation_salts:
@@ -821,6 +865,52 @@ def main():
             raise RuntimeError('the unsaved draft did not survive manual lock, idle lock and user switching')
         del fs
         passed('manual and idle locks preserve the desktop, reject another account password and support switching')
+    if args.shared_folders:
+        accounts = (('alpha', 1001, PASSWORDS['alpha']),
+                    ('beta', 1002, NEW_BETA_PASSWORD if args.users else PASSWORDS['beta']))
+        with VM(target, out, 'publish', args, 'desktop') as vm:
+            for name, uid, password in accounts:
+                vm.extra_redactions.append(password)
+                enter_account(vm, name, uid, password=password)
+                publish_documents(vm, name)
+                sign_out(vm)
+            vm.finish()
+        with VM(target, out, 'read-published', args, 'desktop') as vm:
+            for name, uid, password in accounts:
+                vm.extra_redactions.append(password)
+                enter_account(vm, name, uid, password=password)
+                peer = 'beta' if name == 'alpha' else 'alpha'
+                browse_files(vm, '/fat/shared/' + peer)
+                type_text(vm, 'published')
+                shortcut(vm, 'ret')
+                vm.wait(b'file-result role=text op=1 status=0')
+                open_terminal(vm)
+                terminal = int(re.findall(rb'desktop-launch: app=6 pid=(\d+) ', vm.output)[-1])
+                type_text(vm, f'sh /fat/desktop-signin-test/read-{name}.sh')
+                shortcut(vm, 'ret')
+                vm.wait(b'/fat/bin/true entry=', 90)
+                sign_out(vm, terminal)
+            vm.finish()
+        fs = ExfatFixture(data_image(target, *data))
+        metadata = {row[0]: row for row in
+                    (line.split(b'\t') for line in fs.read('.srvros/meta').splitlines()[1:])}
+        for name, uid, _ in accounts:
+            peer = 'beta' if name == 'alpha' else 'alpha'
+            home = 'home/local-' + name
+            for filename in ('published.txt', 'note.txt'):
+                row = metadata[f'/fat/shared/{name}/{filename}'.encode()]
+                if int(row[2]) & 0o777 != 0o644 or (int(row[4]), int(row[5])) != (uid, uid):
+                    raise RuntimeError(f'{name} published {filename} with incorrect ownership or permissions')
+            for result in ('peer-saved.txt', 'peer-copied.txt'):
+                if fs.read(f'{home}/{result}') != peer.encode():
+                    raise RuntimeError(f'{name} failed to read {peer} via {result}')
+            for status in ('private-read-status.txt', 'peer-write-status.txt'):
+                if int(fs.read(f'{home}/{status}')) == 0:
+                    raise RuntimeError(f'{name} unexpectedly succeeded at {status}')
+            if fs.read(f'shared/{name}/published.txt') != name.encode():
+                raise RuntimeError(f'{name} published file changed after peer write')
+        del fs
+        passed('two accounts publish with Text and Files, read both copies after reboot, and retain private homes and owner-only writes')
     with VM(target, out, 'restart', args, 'desktop') as vm:
         enter_account(vm, 'alpha', 1001)
         expected_style = b'theme_accent=0 glass_level=1 theme_style=' + (b'2' if args.profiles else b'1')

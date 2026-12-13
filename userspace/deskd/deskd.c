@@ -2889,7 +2889,6 @@ int main(int argc,char **argv) {
            srv_syscall4(SYS_PROCESS_CREDENTIALS,SRV_PROCESS_CREDENTIALS_DROP_LOCAL,uid,gid,
                (long)(argv[6]+sizeof(SRV_LOCAL_ACCOUNT_HOME_PREFIX)-1)) ||
            chdir(argv[6])) return 1;
-        umask(0077);
         account_home=argv[6];
         /* The account owns this work. Existing homes acquire these directories
          * on their next graphical login after an upgrade. */

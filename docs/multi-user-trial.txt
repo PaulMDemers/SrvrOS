@@ -18,8 +18,10 @@ Text open with an unsaved draft for the following checks.
    that the machine remains awake while the installed volume is mounted.
 
 4. Save a file in Documents. Verify another user's private home denies
-   access in Files and Terminal. To publish a file, copy it under
-   /fat/shared/YOUR-LOGIN and grant read access to the published copy.
+   access in Files and Terminal. Save a new file in /fat/shared/YOUR-LOGIN,
+   then use Files > Copy To to publish a copy of the Documents file there.
+   Switch users and open both files. Try overwriting one. Reading should
+   work and overwriting should fail. Repeat in the other direction.
 
 5. Use Profiles to export selected documents and settings. Sign in as
    the other user and import the bundle. Modify a document and restore

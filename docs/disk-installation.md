@@ -240,8 +240,17 @@ versioned Argon2id header on the next account change. After interrupted creation
 Use `recover-store` first to inspect any pending account transaction.
 
 Each signed-in account owns its app installations, publisher trust, Open With
-defaults, preferences and documents. The public directory `/fat/shared/NAME`
-supports publishing a copy with read permission. A recovery administrator can
+defaults, preferences and documents. To publish a document, save a new file
+in `/fat/shared/NAME` or use **Copy To** in Files to copy it there. Other local
+accounts can open and copy it. By default only its publisher can change it.
+These defaults also apply inside new subfolders. Apps requesting private
+permissions or setting their own umask retain those choices. The original in
+Documents stays private. A move or an edit preserves an existing file's permissions.
+For a file from an earlier installation, its owner can run
+`chmod 644 /fat/shared/NAME/FILE` in Terminal. For an existing private
+subfolder, use `chmod 755 /fat/shared/NAME/FOLDER` to let others browse it.
+
+A recovery administrator can
 inspect bounded authentication and account-change records in
 `/fat/etc/local-auth/events` and `events.previous`. Records contain timestamps,
 actions and numeric IDs. Login names are fixed for the life of an account.
