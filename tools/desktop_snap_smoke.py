@@ -265,19 +265,27 @@ def main():
                     wait(b'deskd: snap-preview mode=0 ', start=start)
                     drain()
                     blocked = len(output); move(*points[2]); button(False); no_apply(blocked)
-                    shot('modal-during-preview'); qmp.key('esc'); time.sleep(.5)
+                    text_focus = f'deskd: focused pid={pid} window={window} identity={identity}'.encode()
+                    shot('modal-during-preview'); qmp.key('esc')
+                    wait(text_focus, start=blocked)
+                    drain()
                     start = len(output); shortcut('ctrl-c')
                     wait(f'clipboard role=2 action=8 bytes={len(phrase)}'.encode(), start=start)
                     shot('selection-after-snap')
                     shortcut('ctrl-l'); shortcut('ctrl-a'); text('/fat/snap-proof.txt')
-                    shortcut('ctrl-s'); wait(b'picker ready mode=2')
+                    # Directory results alone do not mean the picker accepts
+                    # keys. Wait for the modal's first surface, as for Open.
+                    start = len(output)
+                    shortcut('ctrl-s')
+                    wait(b'picker ready mode=2', start=start)
+                    wait(f'deskd: commit pid={pid} generation=1 '.encode(), start=start)
                     # The worker and the compositor can complete in either
                     # order. F10 belongs to Text only after the picker closes.
                     save_start = consumed
                     qmp.key('ret')
                     wait(b'file-result role=text op=2 status=0', start=save_start)
-                    wait(f'deskd: focused pid={pid} window={window} identity={identity}'.encode(),
-                         start=save_start)
+                    wait(text_focus, start=save_start)
+                    drain()
                     shortcut('f10'); shortcut('end'); shortcut('ret')
                     wait(b'virtio-gpu-present: frames=', 60); wait(b'reset=ok')
                     wait(b'deskd: gfx-present end'); wait(b'deskd: exited', 60); wait(b'srv> ')
