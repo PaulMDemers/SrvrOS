@@ -7823,3 +7823,38 @@ $(AIR_LOADER_IOMMU_TEST)/keep.elf $(AIR_LOADER_IOMMU_TEST)/default.elf: tools/fi
 .PHONY: smoke-air-loader-iommu
 smoke-air-loader-iommu: $(AIR_LOADER_IOMMU_TEST)/preloader.efi $(AIR_LOADER_IOMMU_TEST)/keep.elf $(AIR_LOADER_IOMMU_TEST)/default.elf $(LIMINE_DIR)/BOOTX64.EFI build/intel-air-peer-preflight/AIRPEER.EFI build/tests/intel-peer-dma-control$(HOST_EXE)
 	$(PYTHON) tools/air_loader_iommu_smoke.py --qemu $(QEMU) $(AIR_LOADER_IOMMU_TEST) $(LIMINE_DIR)/BOOTX64.EFI build/intel-air-peer-preflight/AIRPEER.EFI build/tests/intel-peer-dma-control$(HOST_EXE)
+
+# Standalone reset experiment. Deliberately outside image, USB and install targets.
+RESET_DIR := build/reset-owner
+RESET_FLAGS := -O2 -Wall -Wextra -Werror -ffreestanding -fno-stack-protector -fno-pie -m64 -mno-red-zone -mgeneral-regs-only -mcmodel=large -I kernel/include
+$(RESET_DIR)/air72-entry.o: boot/reset-owner/entry.S
+	@mkdir -p $(@D)
+	$(HOST_CC) -m64 -c $< -o $@
+$(RESET_DIR)/entry.o: boot/reset-owner/entry.S
+	@mkdir -p $(@D)
+	$(HOST_CC) -m64 -DSRVROS_RESET_Q35 -c $< -o $@
+$(RESET_DIR)/memory.o: boot/reset-owner/q35.S
+	@mkdir -p $(@D)
+	$(HOST_CC) -m64 -c $< -o $@
+$(RESET_DIR)/display.o: kernel/diagnostics/reset_display.c kernel/include/srvros/display_access.h
+	@mkdir -p $(@D)
+	$(HOST_CC) $(RESET_FLAGS) -c $< -o $@
+$(RESET_DIR)/access.o: kernel/src/display_access.c kernel/include/srvros/display_access.h
+	@mkdir -p $(@D)
+	$(HOST_CC) $(RESET_FLAGS) -c $< -o $@
+$(RESET_DIR)/owner.bin: $(addprefix $(RESET_DIR)/,entry.o memory.o display.o access.o) boot/reset-owner/q35.ld
+	ld -m elf_x86_64 -z noexecstack -T boot/reset-owner/q35.ld $(filter %.o,$^) -o $(@D)/owner.elf
+	objcopy -O binary $(@D)/owner.elf $@
+.PHONY: test-reset-owner
+test-reset-owner: $(RESET_DIR)/air72-entry.o $(RESET_DIR)/owner.bin
+	$(PYTHON) tools/test_reset_owner.py $(RESET_DIR)
+
+# Also support locally unpacked Python and native Unicorn packages.
+RESET_EMULATOR := $(abspath $(RESET_DIR)/emulator/usr/lib)
+ifneq ($(wildcard $(RESET_EMULATOR)/python3/dist-packages/unicorn),)
+test-air-premem: export PYTHONPATH := $(RESET_EMULATOR)/python3/dist-packages:$(PYTHONPATH)
+test-air-premem: export LD_LIBRARY_PATH := $(RESET_EMULATOR)/x86_64-linux-gnu:$(LD_LIBRARY_PATH)
+endif
+.PHONY: test-air-premem
+test-air-premem: $(RESET_DIR)/air72-entry.o
+	$(PYTHON) tools/test_air_premem.py $<

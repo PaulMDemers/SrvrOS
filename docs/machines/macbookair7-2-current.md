@@ -8,6 +8,33 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
+## December 13 reset entry
+
+PR 301 base `a4032ddc7`, integration `2ebfba776`. PRs 567 and 590
+stay independent. Scope covers a separate x86 reset entry, the first
+PCI owner and tests from reset on Q35. Identify the board-specific
+prerequisites before attempting any physical handoff. Keep the EFI
+loader and installed recovery path unchanged.
+
+The [reset experiment](../intel-tearfree-roadmap.md#direct-reset-entry-before-graphics)
+ran directly from the Q35 reset vector through the SrvrOS display
+exclusion code. The first independent screen capture caught a blank
+VGA output despite correct framebuffer readback. Enabling VGA scanout
+after filling the frame fixed it. QMP then verified all 307,200 pixels.
+All ten refusal cases preserved the tested PCI state. The existing
+boot-claim regression, three EFI refusal boots and Make bootstrap
+test passed. The Air instruction test used Unicorn 2.1.4 unpacked
+under the ignored build directory, with no system installation.
+
+The Air assembly ran in Unicorn with synthetic configuration reads.
+It rejected both the local post-boot IGD values and the same assignments
+with PCI command cleared. Its simulated success ends before memory
+training. Board `Mac-937CB26E2E02BB01` on Apple ROM `489.0.0.0.0`
+has no verified earlier handoff in the inspected firmware interfaces.
+A fresh read of the BIOS MTD was unavailable in this session. No
+firmware or boot changes were made. This path grants no physical
+Broadwell ownership, cache retirement or graphics BAR drain.
+
 ## December 13 standalone render backing
 
 PR 301 base `e5e05e4b0`, integration `2ebfba776`. PRs 567 and 590 remain

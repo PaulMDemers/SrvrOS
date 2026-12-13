@@ -104,6 +104,60 @@ There is no GGTT write callback. Only the host model supplies the
 ownership and submission callbacks today. Run `make test-intel-gt-page`
 to exercise both the modeled executor and the native adapter.
 
+### Direct reset entry before graphics
+
+The [reset block](../boot/reset-owner/entry.S) starts at the x86 reset
+vector. The 16-bit jump and CS-relative GDT require the first byte of
+the block at physical `0xffff0000` and the reset vector at `0xfffffff0`.
+After switching to flat protected mode, it reads PCI configuration
+through CF8/CFC without a stack, DRAM, PCI data writes or a firmware
+callback. It rejects a configured display, PCI I/O, memory decode or
+bus mastering on any visible bus-zero function, and bridges with bus
+routes. It checks the expected host and display again during the scan.
+There is no route from the EFI loader to this entry.
+
+Two builds exercise different boundaries.
+
+* `make test-reset-owner` builds a 64 KiB **Q35-only** ROM using an
+  x86-64 host compiler, GNU binutils and QEMU TCG. Never install it on
+  the Air. The test launches a single virtual CPU with SMM off, no
+  disks and no VGA option ROM. The ROM uses Q35's ready RAM to enter
+  long mode and passes the host and display identities and function
+  count in registers directly to the
+  [kernel diagnostic](../kernel/diagnostics/reset_display.c). It
+  checks the entire bus against a fixed five-function layout twice,
+  pins the normal SrvrOS display exclusion, and retains it across the
+  first BAR assignments and scanout. Only memory decode is enabled.
+  QMP checks the actual output of [QEMU standard VGA](https://www.qemu.org/docs/master/specs/standard-vga.html)
+  and qtest checks the final PCI state. This image runs the diagnostic
+  and exclusion code alone. It does not boot the desktop kernel.
+* `make test-air-premem` needs the Python Unicorn 2 bindings. It runs
+  the flat 32-bit part of the actual Air object against synthetic
+  CPUID, MSR and PCI inputs with only the instruction page mapped.
+  It checks all 256 function addresses, the Broadwell revision, PCH,
+  BSP and SMI count, and stops before `air72_board_premem`. The three
+  outgoing registers are EBP for the host ID, EDI for graphics ID
+  and EBX for function count. This is an inventory, never a grant.
+  The Air object has no linkable board continuation or flash target.
+
+The [UEFI DXE dispatcher](https://uefi.org/specs/PI/1.8A/V2_DXE_Dispatcher.html)
+can run firmware drivers before the boot manager chooses a loader. The
+Air's existing EG2 and GOP state shows that happened on this machine.
+Installing AIRBOOT first in the boot order cannot put it ahead of EG2.
+
+A physical implementation requires a reset path the board actually
+boots, verified cold-start behavior across the CPU, GT and PCH, and
+a board-specific memory initializer that preserves the graphics hold.
+The reviewed [coreboot Apple boards](https://github.com/coreboot/coreboot/tree/f00ce1b8831e232ba8504a3b868e399d6e64b7ca/src/mainboard/apple)
+do not include MacBookAir7,2. The [Broadwell memory path](https://github.com/coreboot/coreboot/blob/f00ce1b8831e232ba8504a3b868e399d6e64b7ca/src/northbridge/intel/broadwell/raminit.c#L113-L127)
+also calls platform memory reference code. A generic RAM-ready jump
+would skip that requirement. The board port must establish how SMM,
+management firmware and other requesters stay out, recheck the hold
+after training and provide native panel and graphics initialization.
+No zero command word, SMI sample or reset-vector address proves cold
+power loss, BAR delivery or coherent cache retirement. Warm reset and
+resume remain unqualified. Keep the EFI submission gates closed.
+
 ### Early boot display exclusion
 
 Build and test the isolated pair from the repository with the workspace
