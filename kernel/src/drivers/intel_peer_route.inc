@@ -63,9 +63,10 @@ static bool peer_route_read(void *context, uint32_t index, uint64_t *pte)
     if (!(index & 31u) && now(NULL) >= peer_trial.scanout_limit) return false;
     const uint32_t off = 0x800000u + index * 8u;
     const uint32_t page = off & ~4095u;
-    /* Seven GGTT pages are still pinned by the guard. Never create a
+    /* Seven GGTT pages plus the optional RCS leaf are still pinned by the guard. Never create a
      * duplicate alias. Retire the preceding scratch leaf at each boundary. */
-    if ((page >= 0x808000 && page <= 0x80b000) || page >= 0xffd000) {
+    if ((page >= 0x808000 && page <= 0x80b000) || page >= 0xffd000 ||
+        (peer_rcs.selected && page == PEER_RENDER_PTE)) {
         if (!(index & 511u)) {
             const uint64_t physical = result.mmio_base + page;
             if (!edp_lower_census_retire(a,w) ||
@@ -97,7 +98,8 @@ static bool peer_route_close(struct edp_adapter *a)
             peer_private_pages(),a,peer_route_held,peer_route_read);
     if (!edp_lower_census_retire(a,w)) return false;
     w->complete = ok && w->entries == PEER_ROUTE_COUNT && peer_route.matches[1] == w->entries &&
-        w->maps == 2041 && w->retired == w->maps && peer_route.pinned == 7 &&
+        w->maps == 2041u-peer_rcs.selected && w->retired == w->maps &&
+        peer_route.pinned == 7u+peer_rcs.selected &&
         peer_route.hash == PEER_ROUTE_HASH && peer_fenced_geometry(a) &&
         peer_route_decode(a) && peer_route.samples == 6 && peer_route_held(a) && w->end > w->begin;
     return w->complete;

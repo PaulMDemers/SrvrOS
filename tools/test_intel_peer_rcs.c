@@ -5,7 +5,7 @@
 
 enum { WORDS=BDW_RENDER_BYTES/4, DMA=0x9dd000 };
 static _Alignas(4096) uint32_t ram[WORDS+1024];
-static unsigned calls, fail, flushes, damage, phase;
+static unsigned calls, fail, flushes, damage, phase, drift;
 static struct scanout_interval upper;
 static uint64_t inherited[BDW_PRIVATE_PAGES];
 
@@ -50,7 +50,7 @@ static bool flush(void *base, uint32_t size)
 static void reset(void)
 {
     if (peer_rcs.serial) {
-        if (peer_rcs.vm_started && !peer_rcs.scrubbed) {
+        if (peer_rcs.fault || (peer_rcs.vm_started && !peer_rcs.scrubbed)) {
             /* Only a fixture reset may discard an interrupted lease. */
             assert(!peer_rcs_release());
             scanout_interval_release(&peer_rcs.range);
@@ -61,6 +61,8 @@ static void reset(void)
     peer_rcs.selected = peer_rcs.drained = true;
     calls = fail = flushes = damage = 0;
     phase = 3;
+    drift = 0;
+    peer_rcs.table_pinned=true;
     assert(peer_rcs_claim(&upper,inherited) && !peer_rcs_claim(&upper,inherited));
     assert(!peer_rcs_capture(BDW_RENDER_FIRST,0));
     for (unsigned i=0; i<32; ++i)
@@ -68,10 +70,18 @@ static void reset(void)
     assert(!peer_rcs_capture(BDW_RENDER_FIRST,0x8c001001ull));
 }
 
+static bool match(void *ctx,uint32_t offset,uint64_t expected)
+{
+    assert(ctx==ram && expected==0x8c001001 && offset==0x880000+8*(peer_rcs.pairs%32));
+    return peer_rcs.pairs+1!=drift;
+}
+
 static bool run(void)
 {
-    return peer_rcs_stage(ram,ram,DMA,held,flush) &&
-        peer_rcs_finish(ram,ram,DMA,held,flush);
+    return peer_rcs_inspect(0,ram,held,match) &&
+        peer_rcs_stage(ram,ram,DMA,held,flush) &&
+        peer_rcs_inspect(1,ram,held,match) && peer_rcs_inspect(2,ram,held,match) &&
+        peer_rcs_finish(ram,ram,DMA,held,flush) && peer_rcs_inspect(3,ram,held,match);
 }
 
 int main(void)
@@ -85,7 +95,7 @@ int main(void)
     assert(!scanout_interval_claim_gpu_only(&other,0xc0000000,0xb0000000,0x10000000,
         0x2200000,0x800000,render_space));
     peer_rcs.drained = false;
-    assert(!run() && !calls);
+    assert(!run() && !flushes);
     peer_rcs.drained = true;
     assert(!peer_rcs_stage(ram,ram+1,DMA,held,flush) && !flushes);
     reset();
@@ -107,7 +117,19 @@ int main(void)
         p->replacement^=4096;
     }
     for (unsigned i=0; i<WORDS+1024; ++i) assert(ram[i]==(i<WORDS ? 0 : 0xa5a5a5a5u));
+    assert(peer_rcs.inspections==4 && peer_rcs.pairs==128 && !peer_rcs.fault);
     unsigned count=calls;
+    for (unsigned i=1;i<=128;++i) {
+        reset();
+        drift=i;
+        assert(!run() && peer_rcs.pairs==i-1 && peer_rcs.inspections==(i-1)/32);
+        assert(peer_rcs.fault==2+(i-1)%32 && !run());
+    }
+    reset();
+    peer_rcs.table_pinned=false;
+    assert(!run() && !calls);
+    reset();
+    assert(!peer_rcs_inspect(1,ram,held,match) && !calls);
     reset();
     assert(peer_rcs_stage(ram,ram,DMA,held,flush));
     ++upper.serial;
@@ -122,7 +144,7 @@ int main(void)
     for (unsigned i=1; i<=count; ++i) {
         reset();
         fail=i;
-        assert(!run() && !peer_rcs.scrubbed && calls==i);
+        assert(!run() && (!peer_rcs.scrubbed || peer_rcs.fault) && calls==i);
     }
     for (unsigned i=0; i<4096; ++i) {
         reset();
@@ -173,5 +195,5 @@ int main(void)
     c.physical=0x8b800000ull-BDW_RENDER_BYTES+4096;
     assert(!intel_bdw_render_build(&c,ram,&d));
     assert(peer_rcs_release() && !peer_rcs_held() && !run());
-    printf("PASS RCS context and VM, %u interrupted steps, 4096 batch/scrub and 32 post-draw corruptions\n",count);
+    printf("PASS RCS context and VM, 128 GGTT changes, %u interrupted steps, 4096 batch/scrub and 32 post-draw corruptions\n",count);
 }

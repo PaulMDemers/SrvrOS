@@ -36,12 +36,12 @@ static bool peer_bar_check(struct edp_adapter *a, unsigned phase)
         0x41000,0x43000,0x44000,0x45000,0x46000,0x60000,0x64000,0x6f000,0x70000,
         0x7f000,0x130000,0x42000,0x48000,0x68000,0xc2000,0xc7000,0xc8000,
         0xa000,0x138000,0xffd000,0x808000,0x809000,0x80a000,0x80b000,0x100000,
-        0x71000,0x72000,0xffe000,0xfff000
+        0x71000,0x72000,0xffe000,0xfff000,PEER_RENDER_PTE
     };
-    _Static_assert(sizeof offsets/sizeof offsets[0] == 29, "Air BAR0 inventory");
+    _Static_assert(sizeof offsets/sizeof offsets[0] == 30, "Air BAR0 inventory");
     if (phase > 1 || peer_bar.fault || phase != peer_bar.passes) return false;
     peer_bar.fault = 1;
-    const unsigned count = phase ? 29 : 17;
+    const unsigned count = phase ? 29 + peer_rcs.selected : 17;
     if (a->mapped != count || !peer_bar_held(a)) return false;
     peer_bar.fault = 2;
     if (!peer_bar_absent(a, 0x8b800000, 2048)) return false;

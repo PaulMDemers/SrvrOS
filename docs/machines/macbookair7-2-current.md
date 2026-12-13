@@ -8,6 +8,23 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
+## December 12 render GGTT ownership
+
+Air7,2 PR 301 base `bba6ba477`, main `2ebfba776`. PRs 567 and 590
+remain separate. Scope covers the peer diagnostic, Air split guard,
+BAR inventory and render reservation. Preserve the active display and
+use only read-only table access under the original CPU and DMA roots.
+
+The [render GGTT guard](../intel-tearfree-roadmap.md#render-ggtt-observation)
+now checks the original 32 entries at four points during the frame
+session and reuses the pinned page during the closing census. The isolated
+peer kernel linked. The render host test passed 128 injected PTE changes,
+135 interruptions and the corruption suite under ASan and UBSan. Peer
+DMA, BAR inventory, split and reserved guard tests passed. The split
+guest passed under Q35 TCG and KVM. These are software results only.
+No physical trial, live table publication or GPU submission. Ownership
+of inherited engines, cache and outstanding device writes remains open.
+
 ## December 12 driver-managed graphics memory
 
 Air7,2 PR 301 base `7151c36bf`, main `2ebfba776`. PRs 567 and 590

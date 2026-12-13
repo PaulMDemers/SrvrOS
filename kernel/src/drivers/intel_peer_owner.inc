@@ -2,6 +2,15 @@
 
 /* This runs synchronously in the last PCI-held observation. Nothing here
  * can restore PCI, change a GPU translation or hand out a hardware writer. */
+static bool peer_render_pinned(struct edp_adapter *a)
+{
+    return a==&edp_session && a->read_only && a->mapped==30 &&
+        a->mmio_pages[29]==PEER_RENDER_PTE && result.mmio_base==0xc0000000 &&
+        peer_rcs.table_pinned && peer_rcs_held() &&
+        vmm_reserved_guard_readonly_alias_held(&peer_graphics.live.cpu_guard,
+            a->backing.common.cr3,0xc0880000,EDP_VA+29*4096ull);
+}
+
 static bool peer_owner_sample(void *ctx, struct bdw_frame_binding *out)
 {
     struct edp_adapter *a = ctx;
@@ -24,7 +33,7 @@ static bool peer_owner_sample(void *ctx, struct bdw_frame_binding *out)
         g->end <= g->p.begin || g->end > peer_graphics.cold[1].begin ||
         !edp_span_drain_guard(d,&d->source) || !peer_upper_held(a,2) ||
         !peer_frames_tagged(peer_trial.identity_private,peer_private_pages(),PMM_FRAME_DMA) ||
-        !peer_watch_live(a))
+        (peer_rcs.selected && !peer_render_pinned(a)) || !peer_watch_live(a))
         return false;
     /* Reserve five milliseconds of the existing hold for PCI restoration. */
     uint64_t limit = d->begin + EDP_SPAN_PCI_LIMIT_US - 5000;
@@ -37,6 +46,26 @@ static bool peer_owner_sample(void *ctx, struct bdw_frame_binding *out)
         .graphics_end=g->end, .deadline=limit,
     };
     return true;
+}
+
+static bool peer_render_guard(void *ctx)
+{
+    struct bdw_frame_owner *o=ctx;
+    return o==&peer_owner && o->parent==&edp_session &&
+        o->binding.upper==peer_rcs.upper_serial && bdw_frame_held(o,o->phase);
+}
+
+static bool peer_render_match(void *ctx,uint32_t offset,uint64_t expected)
+{
+    return ctx==&peer_owner && offset>=PEER_RENDER_PTE &&
+        offset<PEER_RENDER_PTE+8*BDW_RENDER_PAGES && !(offset&7) &&
+        peer_pair_matches(&edp_session,offset,expected);
+}
+
+static bool peer_render_inspect(struct bdw_frame_owner *o)
+{
+    return !peer_rcs.selected || peer_rcs_inspect(o->phase-BDW_FRAME_ADMIT,o,
+        peer_render_guard,peer_render_match);
 }
 
 static bool peer_owner_boundary(struct bdw_frame_owner *o)
@@ -52,7 +81,7 @@ static bool peer_owner_boundary(struct bdw_frame_owner *o)
         peer_identity_alias(&cache,&span) &&
         vmm_diagnostic_unique_kernel_aliases(o->binding.cpu_root,&span,1,39,
             peer_trial.ram.ranges,peer_trial.ram.count,&inv,NULL) &&
-        peer_watch_close(o) && bdw_frame_held(o,o->phase);
+        peer_watch_close(o) && peer_render_inspect(o) && bdw_frame_held(o,o->phase);
 }
 
 static bool peer_owner_drawing(void *ctx)
@@ -84,7 +113,7 @@ static bool peer_owner_commands(struct bdw_frame_owner *o)
     peer_rcs.drained = true;
     const uint64_t dma = o->binding.image + BDW_PRIVATE_PAGES*4096ull;
     return peer_owner_drawing(o) && peer_rcs_stage(o,pmm_phys_to_virt(dma),dma,
-        peer_owner_drawing,peer_flush_lines);
+        peer_owner_drawing,peer_flush_lines) && peer_render_inspect(o);
 }
 
 static bool peer_owner_draw(struct bdw_frame_owner *o)
@@ -112,7 +141,7 @@ static bool peer_owner_plan(struct bdw_frame_owner *o)
     const uint64_t dma = o->binding.image + BDW_PRIVATE_PAGES*4096ull;
     if (!peer_trial.frame_verified || !peer_owner_planning(o) || !peer_plan_sample(4)) return false;
     if (peer_rcs.selected)
-        return peer_rcs_finish(o,pmm_phys_to_virt(dma),dma,peer_owner_planning,peer_flush_lines) &&
+        return peer_render_inspect(o) && peer_rcs_finish(o,pmm_phys_to_virt(dma),dma,peer_owner_planning,peer_flush_lines) &&
             peer_rcs.display_pages==BDW_PRIVATE_PAGES && peer_owner_planning(o);
     return peer_plan_run(o,o->binding.image,peer_owner_planning);
 }
@@ -132,6 +161,10 @@ static void peer_owner_report(void)
 {
     const struct bdw_frame_owner *o = &peer_owner;
     const struct bdw_frame_binding *b = &o->binding;
+    if (peer_rcs.selected)
+        console_printf("intel-render-ggtt: v=1 pinned=%u passes=%u pairs=%u fault=%u stores=0 authority=none\n",
+            (uint64_t)peer_rcs.table_pinned,(uint64_t)peer_rcs.inspections,
+            (uint64_t)peer_rcs.pairs,(uint64_t)peer_rcs.fault);
     if (peer_rcs.selected)
         console_printf("intel-private-vm: v=1 state=%u va=%x physical=%x page=%u frame=%u binds=%u returns=%u pte_stores=%u display_pages=%u submitted=0 ggtt_stores=0\n",
             (uint64_t)peer_rcs.vm.state,(uint64_t)BDW_VM_FRAME,peer_rcs.vm.frame,peer_rcs.page_serial,

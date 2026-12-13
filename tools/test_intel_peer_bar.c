@@ -12,7 +12,7 @@ static struct edp_adapter {
     struct { struct { uint64_t cr3; } common; bool mapped; } backing;
     bool read_only, map_fault;
     unsigned mapped;
-    uint32_t mmio_pages[29];
+    uint32_t mmio_pages[30];
 } device;
 struct edp_live_census { unsigned guard_stage; struct { unsigned epoch; } cpu_guard; };
 static struct { struct edp_live_census live; unsigned guard_epoch; } peer_graphics;
@@ -49,16 +49,18 @@ static bool peer_pair_matches(struct edp_adapter *a, uint32_t off, uint64_t expe
 #define vmm_diagnostic_kernel_physical_unmapped(r,s,n,b,...) vmm_diagnostic_kernel_physical_unmapped(r,s,n,52,__VA_ARGS__)
 #define vmm_diagnostic_readonly_register_aliases(r,s,n,b,...) vmm_diagnostic_readonly_register_aliases(r,s,n,52,__VA_ARGS__)
 #define console_printf(...) ((void)0)
+#define PEER_RENDER_PTE 0x880000u
+static struct { bool selected; } peer_rcs;
 #include "../kernel/src/drivers/intel_peer_bar.inc"
 
 static void prepare(unsigned phase)
 {
     const uint32_t slots[] = {0x41,0x43,0x44,0x45,0x46,0x60,0x64,0x6f,0x70,
         0x7f,0x130,0x42,0x48,0x68,0xc2,0xc7,0xc8,0xa,0x138,0xffd,0x808,0x809,
-        0x80a,0x80b,0x100,0x71,0x72,0xffe,0xfff};
+        0x80a,0x80b,0x100,0x71,0x72,0xffe,0xfff,0x880};
     memset(&peer_bar,0,sizeof peer_bar);
     peer_bar.passes = phase;
-    device.mapped = phase ? 29 : 17;
+    device.mapped = phase ? 29 + peer_rcs.selected : 17;
     memset(t[3],0,4096);
     for (unsigned i=0; i<device.mapped; ++i) {
         device.mmio_pages[i] = slots[i]*4096;
@@ -117,6 +119,15 @@ int main(void)
     prepare(1);
     assert(peer_bar_check(&device,1) && fences==5);
     peer_bar_report();
+    peer_rcs.selected=true;
+    prepare(1);
+    assert(peer_bar_check(&device,1));
+    prepare(1);
+    t[3][29]|=VMM_PAGE_WRITABLE;
+    assert(!peer_bar_check(&device,1));
+    prepare(1);
+    t[3][55]=t[3][29];
+    assert(!peer_bar_check(&device,1));
     for(unsigned i=0;i<260;++i)free(t[i]);
     puts("PASS Air BAR0 and table exclusion, 12288 injected aliases, 138 pin faults, 4 large aliases, ordered read guards");
 }

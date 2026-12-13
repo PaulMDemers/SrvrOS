@@ -48,6 +48,27 @@ The ring marker carries the current software reservation serial. See
 [Gen8 render register layout](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/gt/intel_lrc.c#L291-L326)
 and [the Broadwell indirect workaround](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/gt/intel_lrc.c#L1619-L1702).
 
+### Render GGTT observation
+
+Only `peer-rcs` adds the UC, read-only, non-executable BAR0 page at
+`0xc0880000` in eDP slot 29. After the first census retires its scratch
+mapping, the CPU guard pins the exact alias. Every frame owner sample
+checks the guard, CPU root, peer DMA root and both address reservations.
+The closing census reuses eight pinned pages and maps the remaining
+2040 pages through the scratch slot. Other recipes retain their existing
+inventory.
+
+The driver reads each of the 32 entries at admission, after command
+preparation, after drawing and after context scrub. This includes the
+eight slots that must stay unchanged during a future publication.
+The `intel-render-ggtt` record expects four passes, 128 comparisons,
+zero faults and zero stores. Fault 1 indicates invalid preparation,
+2 through 33 identify a failed check at slot `fault - 2`, and 34 marks
+a lost final hold. A failed in-progress inspection prevents returning
+the reservation. These samples detect drift at the observation points.
+They cannot exclude a transient device write between observations or
+establish retirement of an inherited GPU translation.
+
 ### Private mapping lifecycle
 
 After CPU drawing, the boot owner uses the unpublished legacy 32-bit

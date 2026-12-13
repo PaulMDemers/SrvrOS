@@ -838,10 +838,10 @@ static const struct scanout_space_range peer_graphics_range = {EDP_SCANOUT_FIRST
 static bool peer_cold_prepare(struct edp_adapter *a)
 {
     const uint32_t pages[] = {0xa000, 0x138000, PEER_UPPER_PTE & ~4095u,
-        0x808000, 0x809000, 0x80a000, 0x80b000, 0x100000, 0x71000, 0x72000, 0xffe000, 0xfff000};
+        0x808000, 0x809000, 0x80a000, 0x80b000, 0x100000, 0x71000, 0x72000, 0xffe000, 0xfff000, PEER_RENDER_PTE};
     _Static_assert(17 + sizeof(pages)/sizeof(pages[0]) + 2 <=
         sizeof(a->mmio_pages)/sizeof(a->mmio_pages[0]), "Air closing proxy capacity");
-    const unsigned count = peer_memory.selected ? sizeof(pages) / sizeof(pages[0]) :
+    const unsigned count = peer_memory.selected ? sizeof(pages) / sizeof(pages[0]) - !peer_rcs.selected :
         peer_graphics.live.guard_alternate ? 10 :
         peer_trial.fenced_drain ? 8 : 3;
     const uint64_t root = a->backing.common.cr3;
@@ -862,6 +862,11 @@ static bool peer_cold_prepare(struct edp_adapter *a)
             if (!vmm_reserved_guard_hold_readonly_registers(&peer_graphics.live.cpu_guard,root,&span,1))
                 return false;
             ++peer_graphics.pinned_ptes;
+        } else if (pages[i] == PEER_RENDER_PTE) {
+            if (!peer_rcs_held() || peer_rcs.table_pinned ||
+                !vmm_reserved_guard_hold_readonly_registers(&peer_graphics.live.cpu_guard,root,&span,1))
+                return false;
+            peer_rcs.table_pinned=true;
         } else if (peer_memory.selected && pages[i] >= 0xffd000) {
             if (!vmm_reserved_guard_hold_readonly_registers(&peer_graphics.live.cpu_guard,root,&span,1))
                 return false;

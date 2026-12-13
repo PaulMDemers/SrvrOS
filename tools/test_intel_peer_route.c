@@ -24,6 +24,7 @@ static struct {
 static struct { bool complete; unsigned passes; } peer_memory;
 static struct { uint64_t end; } edp_span_drain;
 static struct { uint64_t mmio_base; } result;
+static struct { bool selected; } peer_rcs;
 static unsigned fault, changed, pinned_reads;
 static bool mapped;
 static uint64_t tick;
@@ -62,7 +63,7 @@ static bool edp_read(struct edp_adapter *a,unsigned off,uint32_t *out)
 {
     assert(a==&adapter && !mapped);
     unsigned i=(off-0x800000)/8;
-    assert((i>=4096 && i<6144) || i>=1047040);
+    assert((i>=4096 && i<6144) || i>=1047040 || (peer_rcs.selected && i>=65536 && i<66048));
     *out=value(i) >> ((off&4)*8);
     if(fault==8 && pinned_reads==2)*out^=1;
     ++pinned_reads;
@@ -89,6 +90,7 @@ static bool edp_lower_census_read(struct edp_adapter *a,struct edp_dark_census *
     return true;
 }
 static void console_printf(const char *fmt,...) { assert(fmt); }
+#define PEER_RENDER_PTE 0x880000u
 #include "../kernel/src/drivers/intel_peer_route.inc"
 static void reset(void)
 {
@@ -118,6 +120,15 @@ int main(void)
     assert(peer_route_close(&adapter) && pinned_reads==7*512*3 && !mapped);
     assert(!peer_route_close(&adapter));
     peer_route_report();
+    peer_rcs.selected=true;
+    reset();
+    assert(peer_route_close(&adapter) && pinned_reads==8*512*3 && !mapped);
+    assert(peer_route.walk.maps==2040 && peer_route.pinned==8);
+    changed=65567;
+    reset();
+    assert(!peer_route_close(&adapter) && peer_route.mismatch==65568);
+    changed=UINT32_MAX;
+    peer_rcs.selected=false;
     for(fault=1;fault<=9;++fault) { reset(); assert(!peer_route_close(&adapter)); }
     fault=0;
     unsigned cases[]={0,4095,4096,4224,5707,6143,6144,16382,16383,65535,65536,1047040,1048575};

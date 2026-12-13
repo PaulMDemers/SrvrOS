@@ -4,10 +4,12 @@
 _Static_assert(BDW_VM_FRAME_PAGES==BDW_PRIVATE_PAGES,"Air frame and fetch tail");
 #include <srvros/intel_bdw_ggtt.h>
 #include <srvros/scanout_space.h>
+#define PEER_RENDER_PTE (0x800000u + BDW_RENDER_FIRST*8u)
+_Static_assert(PEER_RENDER_PTE==0x880000 && BDW_RENDER_PAGES==32,"Air RCS leaf");
 static struct {
     bool selected, drained, started, verified, closing, scrubbed, released;
     uint64_t begin, end, serial, descriptor;
-    unsigned checks, captured, planned;
+    unsigned checks, captured, planned, inspections, pairs, fault;
     uint64_t originals[BDW_RENDER_PAGES];
     struct intel_bdw_ggtt_page entries[24];
     struct scanout_interval range;
@@ -19,7 +21,7 @@ static struct {
     const uint64_t *front_aliases;
     uint64_t display_ptes[BDW_PRIVATE_PAGES];
     unsigned display_pages;
-    bool vm_started;
+    bool vm_started, table_pinned;
     void *base;
 } peer_rcs;
 
@@ -60,7 +62,7 @@ static bool peer_rcs_claim(const struct scanout_interval *upper,const uint64_t *
 
 static bool peer_rcs_release(void)
 {
-    if (!peer_rcs_held() || (peer_rcs.vm_started && (!peer_rcs.scrubbed ||
+    if (!peer_rcs_held() || peer_rcs.fault || (peer_rcs.vm_started && (!peer_rcs.scrubbed ||
         peer_rcs.vm.state!=BDW_VM_CLOSED))) return false;
     scanout_interval_release(&peer_rcs.range);
     peer_rcs.released = !peer_rcs_held();
@@ -105,6 +107,34 @@ static bool peer_rcs_bindings(bool verify)
     }
     peer_rcs.planned=count;
     return count==24;
+}
+
+/* Audit the sparse reservation at admission, after preparation, after
+ * drawing and after scrub. Keep the eight holes in the comparison.
+ * Observing the firmware aliases cannot transfer them to a writer. */
+static bool peer_rcs_inspect(unsigned pass,void *ctx,bool (*held)(void *),
+                             bool (*match)(void *,uint32_t,uint64_t))
+{
+    if (!ctx || !held || !match || pass>=4 || peer_rcs.fault ||
+        pass!=peer_rcs.inspections || peer_rcs.pairs!=pass*BDW_RENDER_PAGES ||
+        !peer_rcs.table_pinned || !peer_rcs_held()) return false;
+    peer_rcs.fault=1;
+    if (peer_rcs.captured!=BDW_RENDER_PAGES ||
+        (pass==0 ? peer_rcs.started : !peer_rcs.verified || !peer_rcs_bindings(true)) ||
+        (pass==3 ? !peer_rcs.scrubbed || peer_rcs.vm.state!=BDW_VM_CLOSED :
+                   peer_rcs.closing || peer_rcs.vm_started)) return false;
+    for (unsigned i=0;i<BDW_RENDER_PAGES;++i) {
+        peer_rcs.fault=i+2;
+        if (!(i%8) && (!held(ctx) || !peer_rcs_held())) return false;
+        if (peer_rcs.originals[i]!=0x8c001001ull ||
+            !match(ctx,PEER_RENDER_PTE+8*i,peer_rcs.originals[i])) return false;
+        ++peer_rcs.pairs;
+    }
+    peer_rcs.fault=34;
+    if (!held(ctx) || !peer_rcs_held() || !peer_rcs.table_pinned) return false;
+    ++peer_rcs.inspections;
+    peer_rcs.fault=0;
+    return true;
 }
 
 static bool peer_rcs_sync(void *ctx, void *base, bool (*held)(void *),

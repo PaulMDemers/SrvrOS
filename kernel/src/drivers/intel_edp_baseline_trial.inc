@@ -135,9 +135,9 @@ struct edp_adapter {
     struct edp_cycle_observation *cycle;
     struct edp_flr_preflight *flr;
 #ifdef SRVROS_INTEL_PEER_DMA
-    /* Keep the 17 baseline and 12 drain aliases through guard close.
+    /* Keep the 17 baseline and up to 13 drain aliases through guard close.
      * The final proxy observation borrows two more slots. */
-    uint32_t mmio_pages[17 + 12 + 2];
+    uint32_t mmio_pages[17 + 13 + 2];
 #else
     uint32_t mmio_pages[EDP_MMIO_PAGES];
 #endif
