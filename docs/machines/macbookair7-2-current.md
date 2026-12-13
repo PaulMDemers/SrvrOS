@@ -3,6 +3,10 @@
 Updated 2026-12-13 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
 
+## Active work — drag deadlines and local main integration
+
+PR 301 on `device/macbookair7-2/tearfree`, Air base `d95bc2f04`, fetched main `a6557c7d3`. Reconcile the matched main submodules, build, boot, monitor, graphics, logger and host fixtures locally. Preserve account, Air6,1 and diagnostics behavior. Trace the full drag interval across input, composition and scanout. Next checkpoint is a clean local integration, targeted regressions and exact-stage Q35 before panel retest.
+
 ## December 13 sustained presentation on ordinary Home
 
 PR 301 on `device/macbookair7-2/tearfree` at `e9d9ec90c` with
