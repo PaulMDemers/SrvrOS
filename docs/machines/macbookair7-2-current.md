@@ -3,24 +3,22 @@
 Updated 2026-12-13 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
 
-## Active work — drag deadlines and local main integration
+## Ordinary Home display accepted for integration
 
-Local merge `f08f46ff8` incorporates `origin/main` at `a6557c7d3`.
-The matching Apps commit `c2cc1dc` fixes a Help topic ID collision and
-needs publication before the OS branch. Ordinary Air startup runs
-`/init`. Private staging compares clipped 128 × 8 blocks before recording
-damage, preserving pending changes on both buffers. Page-validated
-copies and tiled uploads use bounded RAM transfers. Ownership checks,
-per-row service points, flushes of changed tiles and hardware retirement
-remain in place.
+[Release `c65af6c0cdd94a8a`](macbookair7-2.md#home-drag-after-the-service-and-preview-fixes)
+ran at 59.995 Hz for 929 consecutive refresh intervals on the internal
+panel. No adjacent drag completion exceeded 25 ms. The operator reported
+smooth operation and confirmed a pause before release. The strict
+[whole-drag check](../intel-tearfree-roadmap.md#checking-an-entire-drag)
+includes that pause and remains negative. This run covered one Home session.
 
-The [whole-drag check](../intel-tearfree-roadmap.md#checking-an-entire-drag)
-joins the compositor and driver by session and request. The
-[first traced session](macbookair7-2.md#traced-home-drag) regressed to
-42 late adjacent intervals in 1,299. The four older gaps cannot be
-attributed retrospectively. The next build marks snap targets with
-four corners and limits service discovery to the service directory.
-Physical validation of these changes is pending.
+The build incorporates `origin/main` at `a6557c7d3` and uses Apps
+`c2cc1dc` from [SrvrApps PR 31](https://github.com/PaulMDemers/SrvrApps/pull/31).
+Ordinary Air startup runs `/init`. Private staging compares clipped 128 × 8
+blocks and preserves pending changes on both buffers. The supervisor
+enumerates the service directory and snap previews redraw four corners.
+Hardware ownership checks, changed-tile flushes and frame retirement remain
+in place.
 
 ## December 13 sustained presentation on ordinary Home
 

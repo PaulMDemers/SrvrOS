@@ -5,6 +5,41 @@ This journal preserves dated exact-source acceptance and historical anchors.
 
 Updated 2026-12-13. **Active reference machine with partial device acceptance.**
 
+## Home drag after the service and preview fixes
+
+2026-12-13. Release `c65af6c0cdd94a8a`, source
+`7b1edb20bf965967873ad363c335946530dd1c97`, session
+`session-0006628be6e3ed89-00`. The operator reported that the drag
+worked well and accepted this performance for integration. Ordinary Home
+opened a blank Text window. The checklist was in the Ubuntu terminal
+before reboot. This run covered one session. Earlier hardware evidence
+covers [reopening](#ordinary-home-presentation).
+
+| Measurement | Observed |
+| --- | ---: |
+| Longest Pipe A run | 929 intervals in 15.484598 s at 59.995 Hz |
+| Adjacent drag intervals over 25 ms | 0 of 929, maximum 17.309 ms |
+| Early submissions reaching next refresh | 1,095 of 1,095 |
+| Trackpad reports / malformed / errors | 2,074 / 0 / 0 |
+| Presented frames / retirements including restoration | 1,126 / 1,127 |
+
+The 931 moves spanned requests 60–990. The first 927 intervals ran
+at 59.995 Hz. Request 988 followed a 316.781 ms completion gap,
+including 294.236 ms before the next input poll. The operator confirmed
+stopping or repositioning before release. The single periodic USB save
+ran inside this gap, from 21.883805 to 21.952710 s. The trace cannot
+isolate its effect on input. All other in-range advances were one refresh.
+The strict whole-drag check including the pause failed at 58.856 FPS.
+Neither trace dropped records.
+
+Restoration completed with 1,127 event acknowledgments, zero faults,
+zero fallbacks and no remaining bindings. Ubuntu returned with the
+one-shot cleared and recovery `ae7b5048c0683033` verified. The offline
+USB check passed. The local evidence directory
+`evidence/automatic/20261213-180038-c65af6c0cdd94a8a` contains the
+verified logs, both exact-release VM receipts, `check_run.py`,
+`verified-home.json` and `drag-reviewed.json`.
+
 ## Traced Home drag
 
 2026-12-13. Release `6cb6bc640da5ed5d` at
