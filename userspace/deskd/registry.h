@@ -22,9 +22,9 @@ static int windows_grow(struct session *s) {
     unsigned old=session_capacity(s),capacity=old*2;
     /* Widget row geometry and all byte arithmetic must remain representable.
      * Normal admission hits the metadata budget long before this ABI bound. */
-    if(capacity<old || capacity>DESK_LIST_MAX_ITEMS-DESK_APP_COUNT ||
+    if(capacity<old || capacity>DESK_LIST_MAX_ITEMS-DESK_APP_COUNT-SRV_BUNDLE_PROFILE_MAX ||
        !s->scene.menu.items || !s->scene.launcher.items)return 0;
-    size_t menu_count=capacity+DESK_MENU_ITEMS,palette_count=capacity+DESK_APP_COUNT;
+    size_t menu_count=capacity+DESK_MENU_ITEMS,palette_count=capacity+DESK_APP_COUNT+SRV_BUNDLE_PROFILE_MAX;
     if(s->scene.menu.count>menu_count || s->scene.launcher.count>palette_count)return 0;
     size_t table_bytes=capacity*(sizeof(struct window_record *)+sizeof(struct desktop_window *)+sizeof(int))+
         2*menu_count*sizeof(struct desk_menu_item)+2*palette_count*sizeof(struct desk_palette_item)+palette_count*sizeof(struct desk_list_item);

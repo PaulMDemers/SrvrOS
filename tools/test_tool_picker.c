@@ -14,6 +14,8 @@ void tool_text_search_close(struct tool *tool) { (void)tool; }
 void srv_puts(const char *s) { (void)s; }
 void tool_status(struct tool *tool,const char *s) { snprintf(tool->status,sizeof(tool->status),"%s",s); }
 int desk_app_cancel_close(struct desk_app *app) { (void)app;cancels++;return 0; }
+int desk_file_job_init(struct desk_file_job *job) { (void)job;assert(0);return -1; }
+void tool_settings_import_wallpaper(struct tool *tool,const char *path,int apply) { (void)tool;(void)path;(void)apply;assert(0); }
 int desk_file_job_start(struct desk_file_job *j,unsigned op,const char *path,const void *data,size_t length,unsigned flags,uint32_t crc) {
     (void)data;(void)length;(void)flags;(void)crc;assert(op==DESK_FILE_LIST);
     if(fail_start || j->busy) return -1;

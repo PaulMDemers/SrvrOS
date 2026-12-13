@@ -55,6 +55,10 @@ bool vfs_view_snapshot_ready(void);
 void vfs_init(void);
 bool vfs_register_file(const char *path, uint64_t size, const void *private_data, vfs_read_all_fn read_all);
 bool vfs_register_directory(const char *path);
+/* Generate a boot-local identity for data coming from an immutable image. */
+bool vfs_register_boot_directory(const char *path);
+bool vfs_register_boot_file(const char *path, uint64_t size, const void *private_data,
+    vfs_read_all_fn read_all, vfs_release_data_fn release_data);
 bool vfs_register_file_with_release(const char *path,
     uint64_t size,
     const void *private_data,
@@ -78,9 +82,28 @@ bool vfs_read_all(const struct vfs_node *node, const uint8_t **data, uint64_t *s
 void vfs_note_read(const struct vfs_node *node);
 void vfs_release_data(const struct vfs_node *node, const uint8_t *data);
 void vfs_set_metadata_changed_callback(vfs_metadata_changed_fn callback);
+void vfs_set_access_guard(bool (*guard)(const char *path));
 bool vfs_update_file_size(const char *path, uint64_t size);
 bool vfs_stat(const char *path, struct vfs_metadata *metadata_out, uint64_t *size_out, uint64_t *type_out);
 bool vfs_set_metadata(const char *path, const struct vfs_metadata *metadata);
+/* Restore metadata before publishing a newly mounted subtree. Caller holds
+ * filesystem/namespace exclusion (exFAT fs_enter masks IRQs) and retains
+ * immutable entries. Commit allocates nothing and invokes no callbacks.
+ * Desired IDs displace only same-subtree provisional IDs; any outside collision
+ * refuses atomically. Unlisted nodes retain every attribute except a displaced
+ * provisional inode. Existing live/borrowed mounts must not use this operation. */
+struct vfs_metadata_restore {
+    const struct vfs_node *node;
+    struct vfs_metadata metadata;
+};
+bool vfs_restore_metadata(const char *prefix,
+    const struct vfs_metadata_restore *entries, uint64_t count);
+
+/* Canonical absolute paths only. Caller holds syscall namespace admission across
+ * check and operation. Ancestors require search; uid 0 bypasses mode bits. */
+int64_t vfs_check_access(const char *canonical_path,uint64_t uid,uint64_t gid,unsigned access);
+int64_t vfs_check_parent_access(const char *canonical_path,uint64_t uid,uint64_t gid,unsigned access);
+bool vfs_chown(const char *path,uint64_t uid,uint64_t gid);
 bool vfs_chmod(const char *path, uint64_t mode);
 void vfs_metadata_utime(struct vfs_metadata *metadata,uint64_t atime,uint64_t mtime);
 bool vfs_utime(const char *path, uint64_t atime, uint64_t mtime);

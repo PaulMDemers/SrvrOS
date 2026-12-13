@@ -86,6 +86,10 @@ def main():
                                 if listing.count(name+'\r\n')!=1:
                                     raise RuntimeError(f'monitor root listing missing/duplicates {name}')
                             send('ls /bin',required='true ')
+                            for path in ('/bin/jq', '/usr/bin/jq', '/fat/bin/jq'):
+                                send('elf ' + path,required='elf: type=')
+                            if any(line.startswith('bin-') for line in send('ls /fat').splitlines()):
+                                raise RuntimeError('system volume exposes legacy root-level executable aliases')
                             send('elf /bin/true',required='elf: type=')
                             send('write /var/log/init.log namespace-must-not-write',required='write: failed')
                             send('write /home/.namespace-monitor monitor-view',required='write: /home/')

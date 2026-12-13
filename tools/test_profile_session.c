@@ -53,5 +53,16 @@ int main(void) {
     setenv("XDG_CONFIG_HOME","/elsewhere",1);assert(!srv_profile_session_from_env(&session));
     unsetenv("XDG_CONFIG_HOME");setenv("SRVROS_PROFILE_ID","",1);
     assert(!srv_profile_session_from_env(&session));
+    clear();
+    setenv("SRVROS_DESKTOP_HOME","/fat/home/local-test-user",1);
+    assert(!srv_profile_session_from_env(&session));
+    setenv("HOME","/fat/home/local-other-user",1);
+    assert(!srv_profile_session_from_env(&session));
+    setenv("HOME","/fat/home/local-test-user",1);
+    assert(srv_profile_session_from_env(&session) && !session.id[0]);
+    assert(!strcmp(desk_home(),"/fat/home/local-test-user"));
+    assert(srv_profile_environment_init(&env,&session,"/fat/bin"));
+    assert(has(&env,"XDG_CONFIG_HOME=/fat/home/local-test-user/.config"));
+    assert(!srv_profile_account_home_valid("/fat/home/local-test-user/subdir"));
     clear();puts("profile session: ok");return 0;
 }

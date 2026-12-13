@@ -9,12 +9,15 @@ record earlier decisions and may describe superseded behavior.
 - [Current support and limitations](status.md) — implementation versus VM and physical evidence.
 - [Screenshots](screenshots.md) — real guest captures, source identity and reproduction.
 - [Native desktop](native-desktop.md) — apps, keyboard shortcuts, gestures and window limits.
+- [Application bundles](application-bundles.md) — native commands, the bundle format and desktop launch.
+- [Software packages](software-packages.md) — signed archives for commands, libraries, and app bundles.
 - [Architecture](architecture.md) — boot, kernel, desktop, storage and device boundaries.
 - [Roadmap](roadmap.md) — priorities and acceptance criteria.
 - [Release notes](release-notes.md) — milestone summaries, followed by historical entries.
 
 ## Build and contribute
 
+- [Agent entry point](../AGENTS.md) and [companion repository setup](repository-organization.md).
 - [Development setup](development.md) — Linux/MSYS2 tools, build and VM commands.
 - [Apple Silicon macOS](macos-development.md) — ARM64 compiler, x86_64 QEMU and persistent VM disks.
 - [Contributing](../CONTRIBUTING.md) — focused changes, tests and review evidence.
@@ -32,6 +35,12 @@ record earlier decisions and may describe superseded behavior.
 - [Ubuntu device setup](ubuntu-device-agent-setup.md) — complete build, exFAT,
   recovery, one-shot boot and evidence workflow.
 - [Machine records](machines/README.md) — per-model observations and acceptance.
+- [Computer and driver inventory](hardware-driver-inventory.md) — native and
+  emulated targets, component coverage, and remaining driver work.
+- [Hardware driver knowledge base](hardware-references/README.md) — specifications,
+  upstream code, unit capture requirements and first validation for open devices.
+- [Prioritized driver implementation plan](driver-implementation-plan.md) — machine
+  outcomes, driver dependencies and physical acceptance tests.
 - [Apple hardware expansion](apple-hardware-expansion-plan.md) — planned siblings.
 - [Automated hardware tests](automated-hardware-tests.md) — reports, failure halts and collection.
 - [Read-only power telemetry](power-telemetry.md) — measurement scope and Linux policy inventory.

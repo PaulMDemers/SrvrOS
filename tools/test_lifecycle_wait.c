@@ -10,12 +10,13 @@
 #include <unistd.h>
 #include <time.h>
 #include <srvros/desk_launch_owner.h>
+#include <srvros/desktop_apps.h>
+#undef DESK_CACHE_BYTES
 #define DESK_CACHE_BYTES (280u*240u*4u)
 #define DESK_CAPTURE_PATH 160
 struct loop_trace { unsigned samples; };
 struct operation_trace { unsigned value; };
 struct desk_capture_job { int busy,reader,writer;uint64_t pid,retiring_pid,reap_us,cleanup_us;uint32_t *pixels; };
-struct desk_application_info { const char *program,*role; };
 static atomic_uint waits,wakes,sleeps,allocations,frees,launches,reports,closes,polls,hold_child;
 static unsigned create_calls,fail_create;
 static uint32_t storage[4];
@@ -65,7 +66,6 @@ long srv_monotonic_us(void) { struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t
 long srv_sleep_ticks(uint64_t ticks) { assert(ticks==1);atomic_fetch_add(&sleeps,1);nap();return 0; }
 static uint32_t *desk_pixels_alloc(unsigned w,unsigned h) { assert(w==280 && h==240);atomic_fetch_add(&allocations,1);return storage; }
 static void desk_pixels_free(uint32_t *p,unsigned w,unsigned h) { assert(p==storage && w==280 && h==240);atomic_fetch_add(&frees,1); }
-static const struct desk_application_info *desk_application_info(int app) { static const struct desk_application_info info={"/app","text"};assert(app==1);return &info; }
 long srv_exec(const struct srv_exec_request *r) { (void)r;assert(!"started worker must use its launch owner");return -1; }
 static void loop_trace_report(struct loop_trace *t,int final) { assert(t->samples==1 && !final);atomic_fetch_add(&reports,1); }
 static void operation_trace_report(struct operation_trace *t,int final) { assert(t->value==7 && !final); }
@@ -89,8 +89,8 @@ static atomic_uint owner_starts,owner_finishes;
 static int test_owner_start(struct desk_launch_owner *o) {
     *o=(struct desk_launch_owner){.pid=100,.reader=-1,.writer=-1};atomic_fetch_add(&owner_starts,1);return 0;
 }
-static long test_owner_launch(struct desk_launch_owner *o,const char *program,const char *role,const char *path,const struct srv_profile_session *profile) {
-    assert(o->pid==100 && !strcmp(program,"/app") && !strcmp(role,"text") && !strcmp(path,"test") && !strcmp(profile->home,"/fat/home"));
+static long test_owner_launch(struct desk_launch_owner *o,const char *program,const char *role,const char *path,const char *bundle,const struct srv_profile_session *profile) {
+    assert(o->pid==100 && !strcmp(program,"/fat/bin/desktools") && !strcmp(role,"files") && !*bundle && !strcmp(path,"test") && !strcmp(profile->home,"/fat/home"));
     assert(!pthread_equal(pthread_self(),ui_thread));atomic_fetch_add(&launches,1);return 42;
 }
 static long test_owner_wait(struct desk_launch_owner *o,uint64_t pid,uint64_t *status,uint64_t flags) {
@@ -100,14 +100,14 @@ static int test_owner_finish(struct desk_launch_owner *o) {
     assert(o->pid==100);o->pid=0;atomic_fetch_add(&owner_finishes,1);return 0;
 }
 #define desk_launch_owner_start test_owner_start
-#define desk_launch_owner_launch test_owner_launch
+#define desk_launch_owner_launch_bundle test_owner_launch
 #define desk_launch_owner_wait test_owner_wait
 #define desk_launch_owner_finish test_owner_finish
 #define pthread_create test_create
 #include "../userspace/deskd/lifecycle_worker.h"
 #undef pthread_create
 #undef desk_launch_owner_start
-#undef desk_launch_owner_launch
+#undef desk_launch_owner_launch_bundle
 #undef desk_launch_owner_wait
 #undef desk_launch_owner_finish
 static struct lifecycle_worker *race_worker;
@@ -127,6 +127,36 @@ long srv_futex_wait(uint32_t *p,uint32_t expected,uint64_t ticks) {
 }
 static void await_state(unsigned *p,unsigned value) { for(unsigned n=0;n<5000;n++){if(life_state(p)==value)return;nap();}assert(!"state deadline"); }
 static void await_count(atomic_uint *p,unsigned value) { for(unsigned n=0;n<5000;n++){if(atomic_load(p)>=value)return;nap();}assert(!"counter deadline"); }
+static void default_documents(struct lifecycle_worker *worker) {
+    char temporary[]="/tmp/srvros-handlers-XXXXXX",path[SRV_BUNDLE_PATH],id[SRV_BUNDLE_ID];
+    assert(mkdtemp(temporary));
+    char *home=realpath(temporary,NULL);assert(home);
+    struct srv_profile_session profile;
+    assert(srv_profile_session_init(&profile,home,"12345678-1234-4234-8234-123456789abc"));
+    struct life_document *job=&worker->document[0];
+    assert(life_document_submit(worker,DOCUMENT_SAVE,0,&profile,"/file.TXT","srvros.text"));
+    await_state(&job->state,LIFE_DONE);assert(job->result);life_publish(&job->state,LIFE_IDLE);
+    assert(life_document_submit(worker,DOCUMENT_OPEN,0,&profile,"/different.txt",""));
+    await_state(&job->state,LIFE_DONE);assert(job->result && job->preferred.application==DESK_APP_TEXT);
+    life_publish(&job->state,LIFE_IDLE);
+    assert(life_document_submit(worker,DOCUMENT_SAVE,0,&profile,"/file.txt","srvros.preview"));
+    await_state(&job->state,LIFE_DONE);assert(!job->result);life_publish(&job->state,LIFE_IDLE);
+    assert(srv_bundle_document_default(home,"/file.TXT",id) && !strcmp(id,"srvros.text"));
+    assert(!srv_bundle_document_default(home,"/other.bmp",id));
+    assert(life_document_submit(worker,DOCUMENT_CHOOSE,7,&profile,"/file.txt",""));
+    await_state(&job->state,LIFE_DONE);
+    assert(job->origin==7 && job->options.count==1 && job->options.preferred==0 && job->options.saved);
+    life_publish(&job->state,LIFE_IDLE);
+    assert(life_document_submit(worker,DOCUMENT_SAVE,0,&profile,"/file.txt",""));
+    await_state(&job->state,LIFE_DONE);assert(job->result);life_publish(&job->state,LIFE_IDLE);
+    assert(!srv_bundle_document_default(home,"/file.txt",id));
+    static const char *const directories[]={"/.config/srvros/handlers","/.config/srvros","/.config",""};
+    for(unsigned i=0;i<sizeof(directories)/sizeof(*directories);i++) {
+        int length=snprintf(path,sizeof(path),"%s%s",home,directories[i]);
+        assert(length>0 && length<(int)sizeof(path) && !rmdir(path));
+    }
+    free(home);
+}
 static void launch_record(struct lifecycle_worker *w) { w->launch[0].application=1;w->launch[0].child_slot=3;strcpy(w->launch[0].path,"test");strcpy(w->launch[0].home,"/fat/home");assert(srv_profile_session_init(&w->launch[0].profile,"/fat/home",NULL)); }
 static atomic_uint joined;
 static void *stop_worker(void *p) {assert(!life_stop(p));assert(!test_owner_finish(&((struct lifecycle_worker *)p)->owner));atomic_store(&joined,1);return NULL;}
@@ -138,6 +168,7 @@ int main(void) {
     before=atomic_load(&waits);unsigned slept=atomic_load(&sleeps);
     for(unsigned n=0;n<30;n++)nap();
     assert(atomic_load(&waits)==before && atomic_load(&sleeps)==slept); /* no idle timer */
+    default_documents(&w);
     launch_record(&w);assert(!life_reserved(&w,3));atomic_store(&hold_launch_log,1);
     life_queue(&w,&w.launch[0].state,LIFE_QUEUED);await_count(&launch_logs,1);
     /* A stalled diagnostic writer retains its job; the UI side keeps running. */

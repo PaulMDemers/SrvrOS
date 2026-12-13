@@ -105,4 +105,3 @@ class PrepareTests(unittest.TestCase):
   for extra in ({'desktop_audio':True},{'intel_bcs_reset_trial':True},{'intel_takeover_preflight':True},{'hold_on_failure':True}):
    with self.assertRaises(ValueError):stage(laptop_probe_volume='37d8c5d0',intel_engine_prepare=True,**extra)
 if __name__=='__main__':unittest.main()
-

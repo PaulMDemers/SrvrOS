@@ -1,0 +1,199 @@
+#!/usr/bin/env python3
+"""Prove a pre-driver x86 S3 firmware wake in an isolated Q35 guest."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tarfile
+import tempfile
+import time
+
+import hardware_boot as boot
+from desktop_foundation_smoke import QMP
+from ehci_trial_smoke import desktop_workspace_image, read_workspace
+from hardware_boot_smoke import make_disk, wait_for
+from uefi_usb_smoke import default_ovmf_path, has_fatal_exception
+
+
+def monitor_io(monitor, command):
+    return monitor.call("human-monitor-command", {"command-line": command})
+
+
+def alarm_second(monitor):
+    monitor_io(monitor, "o /b 0x70 0x01")
+    readback = monitor_io(monitor, "i /b 0x71")
+    return int(readback.rsplit("=", 1)[1], 16)
+
+
+def check_alarm_reset(qemu, socket):
+    command = [qemu, "-machine", "q35,accel=tcg", "-display", "none", "-nodefaults", "-S",
+               "-qmp", f"unix:{socket},server=on,wait=off"]
+    with subprocess.Popen(command, stderr=subprocess.DEVNULL) as vm:
+        monitor = None
+        try:
+            monitor = QMP(socket)
+            for value in (0x46, 0x00):
+                monitor_io(monitor, "o /b 0x70 0x01")
+                monitor_io(monitor, f"o /b 0x71 {value:#04x}")
+                assert alarm_second(monitor) == value
+                monitor.call("system_reset")
+                assert alarm_second(monitor) == value
+        finally:
+            if monitor:
+                monitor.stream.close()
+                monitor.sock.close()
+            if vm.poll() is None:
+                vm.terminate()
+                vm.wait(timeout=10)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--qemu", default="qemu-system-x86_64")
+    parser.add_argument("--iasl", default="iasl")
+    parser.add_argument("--ovmf", type=Path, default=Path(default_ovmf_path()))
+    args = parser.parse_args()
+    build = boot.ROOT / "build"
+    parent = build / "review"
+    parent.mkdir(parents=True, exist_ok=True)
+    logs = Path(tempfile.mkdtemp(prefix="q35-s3-", dir=parent))
+    serial = logs / "serial.log"
+    post = logs / "post.bin"
+    kernel = build / "kernel/srvros.elf"
+    digest = hashlib.sha256(kernel.read_bytes()).hexdigest()
+    release = digest[:16]
+    print(f"s3-fixture: evidence directory {logs}", flush=True)
+
+    with tempfile.TemporaryDirectory(prefix="q35-s3-") as work:
+        work = Path(work)
+        payload = work / "payload"
+        loader_dir = payload / "loader"
+        loader_dir.mkdir(parents=True)
+        loader = loader_dir / "BOOTX64.EFI"
+        shutil.copyfile(build / "limine-binary/BOOTX64.EFI", loader)
+        shutil.copyfile(kernel, payload / "srvros.elf")
+        fixture = boot.ROOT / "tools/fixtures/acpi/pnot-s3.asl"
+        compiled = subprocess.run([args.iasl, "-p", str(work / "pnot-fixture"), str(fixture)],
+                                  capture_output=True, text=True)
+        (logs / "pnot-iasl.log").write_text(compiled.stdout + compiled.stderr)
+        compiled.check_returncode()
+        with tarfile.open(payload / "initramfs.tar", "w", format=tarfile.USTAR_FORMAT) as image:
+            image.add(work / "pnot-fixture.aml", arcname="pnot-fixture.aml")
+        config = boot.limine_config(release, boot.CONFIG_VERSION).replace(
+            "cmdline: srvros.storage=ram", "cmdline: srvros.storage=ram srvros.s3=q35-fixture")
+        for directory in (payload, loader_dir):
+            (directory / "limine.conf").write_text(config)
+        disk = work / "esp.img"
+        make_disk(disk, loader, payload, release, {"limine.conf": config.encode()})
+        stick, volume = desktop_workspace_image(work, "53525733")
+        qmp = work / "qmp.sock"
+        command = [args.qemu, "-machine", "q35,accel=tcg", "-global", "ICH9-LPC.disable_s3=0",
+                   "-smp", "1", "-m", "2G", "-nic", "none", "-display", "none", "-no-reboot",
+                   "-drive", f"if=pflash,format=raw,readonly=on,file={args.ovmf}",
+                   "-drive", f"format=raw,file={disk}", "-serial", f"file:{serial}",
+                   "-chardev", f"file,id=s3post,path={post}",
+                   "-device", "isa-debugcon,iobase=0x80,chardev=s3post",
+                   "-device", "qemu-xhci,id=xhci", "-drive", f"if=none,id=stick,format=raw,file={stick}",
+                   "-device", "usb-storage,drive=stick,bus=xhci.0",
+                   "-qmp", f"unix:{qmp},server=on,wait=off", "-monitor", "none",
+                   "-d", "cpu_reset", "-D", str(logs / "cpu-reset.log")]
+        with (logs / "qemu.log").open("w") as diagnostics:
+            vm = subprocess.Popen(command, stdout=diagnostics, stderr=diagnostics)
+            try:
+                monitor = QMP(qmp)
+                try:
+                    wait_for(serial, lambda log: "s3-fixture: " in log, vm, 45)
+                    first = serial.read_text(errors="replace")
+                    assert "s3-fixture: enter vector=" in first, first.splitlines()[-4:]
+                    assert "s3-fixture: root_admission=1" in first
+                    assert "usb-storage:" not in first
+                    for _ in range(100):
+                        if monitor.call("query-status")["status"] == "suspended":
+                            break
+                        time.sleep(0.1)
+                    else:
+                        raise RuntimeError("QEMU did not enter suspended state")
+                    before_wake = post.read_bytes()
+                    assert before_wake.endswith(b"\xa0"), before_wake[-32:]
+                    plan = re.search(
+                        r"^s3-rtc: .* tag_base=(0x[0-9a-f]+) post_tag_base=(0x[0-9a-f]+) "
+                        r"wak_tag_base=(0x[0-9a-f]+) access_tag_base=(0x[0-9a-f]+) "
+                        r"gnvs_tag_base=(0x[0-9a-f]+) layout=pnot-tcnt$", first, re.M)
+                    assert plan and alarm_second(monitor) == (int(plan[1], 16) | 1)
+                    print("s3-fixture: QMP observed suspended; triggering wake", flush=True)
+                    (logs / "pci-suspended.json").write_text(json.dumps(monitor.call("query-pci"), indent=2) + "\n")
+                    monitor.call("system_wakeup")
+                    final = wait_for(serial, lambda log: "q35-s3-usb: saved=" in log or
+                                     "q35-s3-usb: bar_restored=0" in log, vm, 30)
+                    pat = re.search(r"^s3-fixture: pat_saved=(0x[0-9a-f]+) pat_firmware=(0x[0-9a-f]+) "
+                                    r"pat_resumed=(0x[0-9a-f]+) pat_restored=1$", final, re.M)
+                    assert pat and int(pat[1], 16) == int(pat[3], 16) != int(pat[2], 16)
+                    assert "s3-fixture: resumed=1 vector_restored=1 page_retired=1 result=PASS" in final
+                    assert "s3-fixture: retained_root=1 runtime_clock=1" in final
+                    assert "s3-interrupts: pic_restored=1 lapic_restored=1 timer_restored=1 debug_restored=1" in final
+                    assert "s3-interrupts: timer_delivered=1" in final
+                    assert "s3-fixture: rtc_stack_marker=1 rtc_alarm_restored=1" in final
+                    assert "s3-fixture: rtc_post_group=1" in final
+                    assert "s3-fixture: rtc_wak_group=1" in final
+                    assert "s3-fixture: rtc_access_group=1" in final
+                    assert "s3-fixture: rtc_gnvs_group=1" in final
+                    assert "s3-fixture: rtc_pnot_sequence=1" in final
+                    assert final.count("s3-fixture: pnot_aml_status=no error clean=1") == 2
+                    assert "s3-fixture: aml_reopened=1" in final
+                    delay = re.search(r"early-sleep ms=100 elapsed_us=(\d+) complete=1", final)
+                    assert delay and int(delay[1]) >= 100000
+                    if "q35-s3-usb: saved=1 retired=1" not in final and vm.poll() is None:
+                        (logs / "pci-woken.json").write_text(json.dumps(monitor.call("query-pci"), indent=2) + "\n")
+                    assert "q35-s3-usb: saved=1 retired=1" in final
+                    wake_posts = post.read_bytes()[len(before_wake):]
+                    offset = 0
+                    for checkpoint in (b"\xa1", b"\xa2", b"\xa3", b"\xa4"):
+                        offset = wake_posts.index(checkpoint, offset) + 1
+                    assert final.count("srvros: entering kernel") == 1 and not has_fatal_exception(final)
+                    assert vm.wait(timeout=10) == 0
+                finally:
+                    monitor.stream.close()
+                    monitor.sock.close()
+            finally:
+                if vm.poll() is None:
+                    vm.kill()
+                    vm.wait()
+        image = read_workspace(stick, volume)
+        assert image.read("srvros-work/anchor.txt") == b"workspace anchor\n"
+        report = image.read("srvros-work/ehci-lidstate-0000000000000033.txt")
+        assert b"q35-s3-usb: checkpoint=1 unowned_replace_refused=1" in report
+        assert b"s3-fixture: resumed=1" in report and b"q35-s3-usb: bar_restored=1" in report
+        assert b"s3-fixture: retained_root=1 runtime_clock=1" in report
+        assert b"s3-interrupts: timer_delivered=1" in report
+        assert b"s3-fixture: rtc_stack_marker=1 rtc_alarm_restored=1" in report
+        assert b"s3-fixture: rtc_post_group=1" in report
+        assert b"s3-fixture: rtc_wak_group=1" in report
+        assert b"s3-fixture: rtc_access_group=1" in report
+        assert b"s3-fixture: rtc_gnvs_group=1" in report
+        assert b"s3-fixture: rtc_pnot_sequence=1" in report
+        assert b"s3-fixture: aml_reopened=1" in report
+        assert b"q35-s3-usb: mounted=1" in report
+        (logs / "q35-s3-final.txt").write_bytes(report)
+        check_alarm_reset(args.qemu, work / "reset-qmp.sock")
+    receipt = {"result": "PASS", "kernel_sha256": digest, "firmware": str(args.ovmf),
+               "suspend_observed": True, "resume_same_boot": True, "wake_page_retired": True,
+               "wake_post_checkpoints": ["a0", "a1", "a2", "a3", "a4"],
+               "rtc_alarm_marker_on_suspend": True, "rtc_alarm_marker_after_reset": True,
+               "rtc_alarm_restored_after_wake": True, "rtc_post_group_verified": True,
+               "rtc_wak_group_verified": True, "rtc_access_group_verified": True,
+               "rtc_gnvs_group_verified": True,
+               "rtc_pnot_sequence_verified": True, "pnot_aml_sleep_us": int(delay[1]),
+               "aml_namespace_reopened": True,
+               "pat_restore_verified": True, "pat_saved": pat[1], "pat_firmware": pat[2], "pat_resumed": pat[3],
+               "root_admission_verified": True, "retained_root_verified": True, "runtime_clock_verified": True,
+               "interrupt_delivery_verified": True,
+               "post_wake_usb_report": "q35-s3-final.txt", "wake_checkpoint_replaced": True}
+    (logs / "result.json").write_text(json.dumps(receipt, indent=2) + "\n")
+    print(f"s3-fixture: PASS, {logs / 'result.json'}")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,6 +1,6 @@
 # SrvrUI macOS host showcase
 
-## Current status — November 4, 2026
+## Current status — November 30, 2026
 
 The established portability work is complete. No implementation is active and
 there are no remaining blockers for these bounded milestones:
@@ -9,8 +9,7 @@ there are no remaining blockers for these bounded milestones:
   merged as `76deeb30c583a98cf47ffd9bdada34c15b37890c`, then
   [SrvrOS PR289](https://github.com/PaulMDemers/SrvrOS/pull/289) merged as
   `5b2bf3c77937c6b665aa88dce7abcf4582d6ba10`. Exact merged revisions were
-  verified in the isolated checkout; local receipts are under
-  `build/review/ui-host/merge/`.
+  verified in the isolated checkout. The PRs record the acceptance checks.
 - Portable integer density and 40-control capacity:
   [SrvrUI PR3](https://github.com/PaulMDemers/SrvrUI/pull/3) merged as
   `9eaaa74e1423c15c99f8ce388b08ed5e514de3d6`, with a tree identical to tested
@@ -32,10 +31,10 @@ there are no remaining blockers for these bounded milestones:
   retained as research. A macOS Text implementation is optional future work;
   it has not been started or accepted.
 
-This closeout updates records only. Hosted Actions remain disabled; the shared
-checkout, protected images and review VMs remain untouched by this chat. No new
-OS backend or portability layer is underway. Further feature work requires a
-new target; the prior plans below are historical evidence.
+The workspace reset removed the isolated `SrvrOS-ui-host` checkout, including
+its generated builds and local receipts. The paths below describe where those
+artifacts were produced. To build the delivered package again, use the
+[standalone showcase guide](../../userspace/widgets/docs/host-showcase.md).
 
 ## Initial showcase scope — November 3, 2026
 
@@ -96,13 +95,13 @@ Verification on macOS 26.6.2 ARM64, Xcode Clang 21, CMake 4.4.0:
 
 Runtime core renderer data/behavior is retained from e376669c. Host-only fixes
 after the first OS VM run do not enter the SrvrOS widget source list. The final
-matched revision/build hashes are recorded in the local build manifest.
+matched revision and build hashes were recorded in the local build manifest.
 
-Evidence: `build/review/ui-host/`, `build/review/desktop-theme-profiles/` and
-`userspace/widgets/build/review/`. The pinned deliverable is
-`userspace/widgets/build-pinned/SrvrUIShowcase.app`; `build/package/` under the
-widget checkout contains the installed library and application. The initial
-shared-SDL diagnostic app was used for the attended pointer check.
+The isolated checkout stored evidence in `build/review/ui-host/`,
+`build/review/desktop-theme-profiles/` and `userspace/widgets/build/review/`.
+The pinned build produced `userspace/widgets/build-pinned/SrvrUIShowcase.app`.
+The widget checkout's `build/package/` held the installed library and app.
+The initial shared-SDL diagnostic app was used for the attended pointer check.
 
 The user confirmed “Both work correctly” for held slider drag and pressing
 “Try action” then releasing outside the window, with no stuck pressed state.
@@ -117,14 +116,15 @@ is complete and accepted. Published implementation revisions remain SrvrUI
 `d65c93f` and SrvrOS `7fa07c9a`; this closeout changes documentation only.
 [SrvrUI PR2](https://github.com/PaulMDemers/SrvrUI/pull/2) merged as
 `76deeb30c583a98cf47ffd9bdada34c15b37890c`; its tree exactly matches the accepted
-`d65c93f` implementation. The OS pin now names that merged revision. Rebuilding
-that merged child passes all 12 CTests and the native Cocoa showcase smoke.
+`d65c93f` implementation. PR 289 pinned that merged revision. Rebuilding the
+merged child passed all 12 CTests and the native Cocoa showcase smoke.
 
 [SrvrOS PR289](https://github.com/PaulMDemers/SrvrOS/pull/289) integrates main
 `105077d70fe35c8f85fd7954c0f8118a98c2710b`, preserving the newer Air6,1 read-only
 HDA diagnostics. The combined tree passes the full image build, 110 desktop/I/O
 PASS records, theme preview, 789-link docs check, package/platform audit and CPU
-receipt tests. Merge verification logs live in `build/review/ui-host/merge/`.
+receipt tests. The isolated checkout wrote merge verification logs to
+`build/review/ui-host/merge/`.
 The shared checkout and its review VM remain untouched. No additional feature
 work is required for this milestone.
 

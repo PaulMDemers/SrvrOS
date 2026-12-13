@@ -9,6 +9,7 @@
 #define SRVROS_PROCESS_HOST_TEST
 #define SRVROS_PROCESS_SERVICE_HOST_TEST
 #include "../kernel/src/process.c"
+#include "test_process_isolation_stubs.inc"
 /* Exit tests stop at the scheduler-context query immediately after the hook. */
 void audio_process_cleanup(uint64_t p) {(void)p;assert(0);}
 void console_release_framebuffer_mute_owner(uint64_t p) {(void)p;assert(0);}
@@ -19,11 +20,15 @@ int64_t net_close(uint64_t p) {(void)p;assert(0);return -1;}
 void net_process_cleanup(struct process *p) {(void)p;assert(0);}
 static bool scope_wakes,detach_during_clear;
 static unsigned scope_net_wakes;
-void net_process_wake(struct process *p) {assert(scope_wakes && p);scope_net_wakes++;}
-void keyboard_wake_waiters(void) {assert(scope_wakes);}
-void pty_wake(void) {assert(scope_wakes);}
+static bool termination_check;
+static unsigned termination_network,termination_keyboard,termination_pty,termination_queues;
+void net_process_wake(struct process *p) {if(scope_wakes){assert(p);scope_net_wakes++;return;}assert(termination_check && p && p->killed);termination_network++;}
+void keyboard_wake_waiters(void) {if(scope_wakes)return;assert(termination_check);termination_keyboard++;}
+void pty_wake(void) {if(scope_wakes)return;assert(termination_check);termination_pty++;}
 void process_context_restore(struct process_context *p,uint64_t v) {(void)p;(void)v;abort();}
 void pty_close(uint64_t p,bool master) {(void)p;(void)master;assert(0);}
+static struct pty_model drop_terminal;
+struct pty_model *pty_state(uint64_t handle) { return handle==123 ? &drop_terminal : NULL; }
 void scheduler_clear_user_context(void) {assert(0);}
 void scheduler_exit_current(void) {abort();}
 void scheduler_kill_user_threads(void *p,void *e) {(void)p;(void)e;assert(0);}
@@ -73,6 +78,7 @@ static unsigned next_frame=1,wakes;
 static unsigned char backing[1024*4096];
 void console_printf(const char *format,...) {(void)format;console_prints++;}
 void scheduler_wake_all(struct scheduler_wait_queue *queue) {
+    if(termination_check) {assert(queue);termination_queues++;return;}
     if(check_thread_hook) {assert(current && queue==&current->thread_wait_queue && current->owned_user_scope);longjmp(exit_hook,1);}
     if(scope_wakes) {wakes++;return;}
     if(queue==&process_wait_queue){wakes++;return;}
@@ -525,8 +531,8 @@ static void session_scope_contract(void) {
     assert(process_scope_control(SRV_SCOPE_REVOKE,token,NULL)==SRV_ERR_INVAL);
     current->killed=false;
     assert(process_scope_create(&other)==SRV_ERR_BUSY);
-    assert(!process_scope_reserve(token));
-    assert(process_scope_reserve(token)==SRV_ERR_BUSY);
+    assert(!process_scope_reserve(token,false));
+    assert(process_scope_reserve(token,false)==SRV_ERR_BUSY);
     assert(!process_scope_control(SRV_SCOPE_REVOKE,token,NULL));
     assert(!process_scope_control(SRV_SCOPE_REVOKE,token,NULL));
     assert(process_scope_control(SRV_SCOPE_RELEASE,token,NULL)==SRV_ERR_BUSY);
@@ -546,12 +552,30 @@ static void session_scope_contract(void) {
     assert(!process_scope_control(SRV_SCOPE_STATUS,token,&st) && !st.members && st.nonzero_exits==1 && st.first_exit_status==7);
     assert(!process_scope_control(SRV_SCOPE_RELEASE,token,NULL));
     assert(process_scope_control(SRV_SCOPE_STATUS,token,&st)==SRV_ERR_INVAL);
-    assert(!process_scope_create(&token) && token==2);
-    assert(!process_scope_reserve(token));process_scope_cancel_reservation(token);
-    assert(process_scope_reserve(token)==SRV_ERR_BUSY); /* failed root burns the attempt */
+    assert(!process_scope_create(&token));
+    current->credentials.uid=99;
+    assert(process_scope_reserve(token,true)==SRV_ERR_PERM);
+    current->credentials.uid=0;
+    assert(!process_scope_reserve(token,true));
+    child=alloc_process_lifetime("display",true,token);assert(child);
+    assert(!process_scope_display_allowed(child));
+    child->credentials=(struct process_credentials){1001,1001};
+    assert(process_scope_display_allowed(child));
+    struct process *owner=current;
+    current=child;
+    struct process *descendant=alloc_process("app",true);assert(descendant && descendant->lifetime==token);
+    assert(!process_scope_display_allowed(descendant));
+    current=owner;
+    assert(!process_scope_control(SRV_SCOPE_REVOKE,token,NULL));
+    assert(!process_scope_display_allowed(child));
+    release_process(descendant);release_process(child);
+    assert(!process_scope_control(SRV_SCOPE_RELEASE,token,NULL));
+    assert(!process_scope_create(&token) && token==3);
+    assert(!process_scope_reserve(token,false));process_scope_cancel_reservation(token);
+    assert(process_scope_reserve(token,false)==SRV_ERR_BUSY); /* failed root burns the attempt */
     assert(!process_scope_control(SRV_SCOPE_REVOKE,token,NULL));
     assert(!process_scope_control(SRV_SCOPE_RELEASE,token,NULL));
-    assert(!process_scope_create(&token));assert(!process_scope_reserve(token));
+    assert(!process_scope_create(&token));assert(!process_scope_reserve(token,false));
     child=alloc_process_lifetime("root",true,token);assert(child);
     scope_wakes=true;
     user_scope_detach(current);assert(!current->owned_user_scope);
@@ -562,13 +586,13 @@ static void session_scope_contract(void) {
     assert(process_try_wait_retired(child->pid,&status,&result));
     assert(!lifetime_find(token));assert(!process_scope_create(&other) && other!=token);
     user_scope_detach(current);
-    assert(!process_scope_create(&token));assert(!process_scope_reserve(token));
+    assert(!process_scope_create(&token));assert(!process_scope_reserve(token,false));
     release_process(current);assert(!lifetime_find(token));
     *current=(struct process){.allocated=true,.active=true,.pid=42};
     process_scope_cancel_reservation(token);assert(!process_scope_create(&other));
     assert(!process_scope_control(SRV_SCOPE_REVOKE,other,NULL));
     assert(!process_scope_control(SRV_SCOPE_RELEASE,other,NULL));
-    assert(!process_scope_create(&token));assert(!process_scope_reserve(token));
+    assert(!process_scope_create(&token));assert(!process_scope_reserve(token,false));
     child=alloc_process_lifetime("root",true,token);assert(child);
     child->parent_pid=77;child->active=false;child->reapable=true;child->exit_status=9;
     memset(child->files,0,sizeof(child->files));
@@ -594,7 +618,7 @@ static void session_scope_contract(void) {
     /* This loop resumes through longjmp; retain its counter explicitly. */
     for(volatile unsigned worker=0;worker<2;worker++) {
         assert(!process_scope_create(&token));
-        assert(!process_scope_reserve(token));
+        assert(!process_scope_reserve(token,false));
         struct process_lifetime *pending=lifetime_find(token);
         assert(pending && pending->reservation && pending->members==1);
         current_user_thread=worker?&current->user_threads[0]:NULL;
@@ -613,9 +637,9 @@ static void session_scope_contract(void) {
      * children outside its process group; an unrelated process is untouched.
      * Explicit revoke alone remains graceful. */
     assert(!process_scope_create(&token));
-    assert(!process_scope_reserve(token));
+    assert(!process_scope_reserve(token,false));
     child=alloc_process_lifetime("root",true,token);assert(child);
-    struct process *owner=current;current=child;
+    owner=current;current=child;
     struct process *grandchild=alloc_process("descendant",true);assert(grandchild);
     current=owner;grandchild->process_group=999;
     child->signal_ignore_mask=UINT64_MAX;grandchild->main_signal_mask=UINT64_MAX;
@@ -636,7 +660,7 @@ static void session_scope_contract(void) {
     assert(!lifetime_find(token));
     /* The owner can disappear while clear_process yields before the reserved
      * child is published. Its reference must survive and it must start killed. */
-    assert(!process_scope_create(&token));assert(!process_scope_reserve(token));
+    assert(!process_scope_create(&token));assert(!process_scope_reserve(token,false));
     detach_during_clear=true;
     child=alloc_process_lifetime("late-root",true,token);assert(child && !detach_during_clear);
     assert(child->killed && child->kill_signal==SRV_SIGNAL_KILL);
@@ -648,7 +672,121 @@ static void session_scope_contract(void) {
     puts("session-scope: PASS reservation/revoke, single root, fast reap errors, stale capability, orphan tree cancellation and late publication");
 }
 
+static void scope_terminate_contract(void) {
+    memset(processes,0,sizeof(processes));memset(process_lifetimes,0,sizeof(process_lifetimes));
+    current=&processes[0];*current=(struct process){.allocated=true,.active=true,.pid=42,.owned_user_scope=9};
+    struct process *child=&processes[1],*descendant=&processes[2],*other=&processes[3],*retired=&processes[4];
+    *child=(struct process){.allocated=true,.active=true,.pid=43,.lifetime=9};
+    *descendant=(struct process){.allocated=true,.active=true,.pid=44,.lifetime=9};
+    *other=(struct process){.allocated=true,.active=true,.pid=45,.lifetime=10};
+    *retired=(struct process){.allocated=true,.reapable=true,.pid=46,.lifetime=9};
+    process_lifetimes[0]=(struct process_lifetime){.token=9,.members=3,.user=true,.owner=current};
+    assert(process_scope_terminate(9)==SRV_ERR_BUSY && !child->killed);
+    assert(process_scope_terminate(10)==SRV_ERR_INVAL && !child->killed);
+    current->credentials.uid=1001;assert(process_scope_terminate(9)==SRV_ERR_PERM);current->credentials.uid=0;
+    assert(!process_scope_control(SRV_SCOPE_REVOKE,9,NULL) && !child->killed && !descendant->killed);
+    termination_network=termination_keyboard=termination_pty=termination_queues=0;termination_check=true;
+    assert(!process_scope_terminate(9));termination_check=false;
+    assert(child->killed && child->kill_signal==SRV_SIGNAL_KILL);
+    assert(descendant->killed && descendant->kill_signal==SRV_SIGNAL_KILL);
+    current=child;
+    struct process_wait_request waiting={.owner=child->pid,.pid=descendant->pid};
+    descendant->parent_pid=child->pid;descendant->detached=true;
+    assert(process_wait_ready(&waiting));
+    assert(process_wait_request(waiting,NULL,false,true,NULL,NULL)==SRV_ERR_INTR);
+    current=&processes[0];
+    assert(!other->killed && !retired->killed && retired->reapable);
+    assert(termination_network==2 && termination_keyboard==2 && termination_pty==2 && termination_queues==12);
+    assert(process_lifetimes[0].members==3 && process_scope_control(SRV_SCOPE_RELEASE,9,NULL)==SRV_ERR_BUSY);
+    current=NULL;memset(processes,0,sizeof(processes));memset(process_lifetimes,0,sizeof(process_lifetimes));
+    puts("scope-terminate: PASS root owner, revoked lifetime, targeted kill and waiter wakes without reaping");
+}
+
+static void reaper_credential_drop_contract(void) {
+    current=&processes[0];
+    *current=(struct process){.allocated=true,.active=true,.pid=42};
+    assert(process_set_reaper(42));
+    assert(process_drop_credentials(1001,1001)==SRV_ERR_BUSY);
+    struct process_credentials credentials=process_get_credentials(current);
+    assert(!credentials.uid && !credentials.gid && system_reaper_pid==42);
+    struct process *reaper=current;
+    current=&processes[1];
+    *current=(struct process){.allocated=true,.active=true,.pid=43,.parent_pid=42};
+    assert(process_drop_credentials(1001,1001)==0);
+    credentials=process_get_credentials(current);
+    assert(credentials.uid==1001 && credentials.gid==1001 && system_reaper_pid==42);
+    assert(!process_get_credentials(reaper).uid && !process_get_credentials(reaper).gid);
+    current=NULL;system_reaper_pid=0;memset(processes,0,sizeof(processes));
+    puts("reaper-credentials: PASS drop refusal preserves reaper and ordinary child may drop");
+}
+
+static void desktop_scope_contract(void) {
+    struct process *owner=&processes[0],*first=&processes[1],*second=&processes[2];
+    *owner=(struct process){.allocated=true,.active=true,.pid=41};
+    current=owner;
+    uint64_t one=0,two=0,extra=0;
+    assert(!process_scope_create_desktop(&one) && !process_scope_create_desktop(&two) && one!=two);
+    assert(process_scope_create_desktop(&extra)==SRV_ERR_BUSY);
+    assert(process_scope_create(&extra)==SRV_ERR_BUSY);
+    assert(process_scope_reserve(one,false)==SRV_ERR_PERM);
+    assert(!process_scope_reserve(one,true) && !process_scope_reserve(two,true));
+    process_scope_cancel_reservation(one);process_scope_cancel_reservation(two);
+    *first=(struct process){.allocated=true,.active=true,.pid=42,.parent_pid=41,.lifetime=one,
+        .display_scope_root=true,.credentials={1001,1001}};
+    *second=(struct process){.allocated=true,.active=true,.pid=43,.parent_pid=41,.lifetime=two,
+        .display_scope_root=true,.credentials={1002,1002}};
+    lifetime_find(one)->members=1;lifetime_find(two)->members=1;
+    unsigned others=0;
+    assert(process_scope_desktop_owned(one) && process_scope_desktop_owned(two));
+    assert(process_scope_desktop_current(first,&others)==one && others==1);
+    assert(process_scope_desktop_current(second,&others)==two && others==1);
+    current=first;assert(!process_scope_desktop_owned(two) && process_scope_create_desktop(&extra)==SRV_ERR_NOTSUP);
+    current=owner;termination_check=true;user_scope_detach(owner);termination_check=false;
+    assert(!owner->owned_desktops && first->killed && second->killed);
+    assert(!process_scope_desktop_current(first,NULL) && !process_scope_desktop_owned(two));
+    current=NULL;memset(processes,0,sizeof(processes));memset(process_lifetimes,0,sizeof(process_lifetimes));
+    puts("desktop-scopes: PASS bounded broker ownership and revocation on broker exit");
+}
+
+static void terminal_credential_drop_contract(void) {
+    struct process *owner=&processes[0],*child=&processes[1];
+    *owner=(struct process){.allocated=true,.active=true,.pid=42,.owned_user_scope=7};
+    owner->files[3]=(struct process_file){.used=true,.type=PROCESS_FILE_PTY_MASTER,.handle=123};
+    *child=(struct process){.allocated=true,.active=true,.pid=43,.parent_pid=42,
+        .lifetime=7,.controlling_tty=123,.process_group=43};
+    process_lifetimes[0]=(struct process_lifetime){.token=7,.members=1,.user=true,.owner=owner};
+    drop_terminal=(struct pty_model){.foreground_group=43};current=child;
+    for(unsigned i=0;i<3;i++)child->files[i]=(struct process_file){.used=true,.type=PROCESS_FILE_PTY_SLAVE,.handle=123};
+    assert(process_drop_credentials(1001,1001)==SRV_ERR_BUSY);
+    assert(process_drop_credentials_terminal(0,1001)==SRV_ERR_PERM);
+    process_lifetimes[0].revoked=true;assert(process_drop_credentials_terminal(1001,1001)==SRV_ERR_BUSY);process_lifetimes[0].revoked=false;
+    owner->owned_user_scope=0;assert(process_drop_credentials_terminal(1001,1001)==SRV_ERR_BUSY);owner->owned_user_scope=7;
+    child->parent_pid=99;assert(process_drop_credentials_terminal(1001,1001)==SRV_ERR_BUSY);child->parent_pid=42;
+    owner->files[3].used=false;assert(process_drop_credentials_terminal(1001,1001)==SRV_ERR_BUSY);owner->files[3].used=true;
+    child->files[2].handle=124;assert(process_drop_credentials_terminal(1001,1001)==SRV_ERR_BUSY);child->files[2].handle=123;
+    child->files[3].used=true;assert(process_drop_credentials_terminal(1001,1001)==SRV_ERR_BUSY);child->files[3].used=false;
+    drop_terminal.master_closed=true;assert(process_drop_credentials_terminal(1001,1001)==SRV_ERR_BUSY);drop_terminal.master_closed=false;
+    drop_terminal.foreground_group=42;assert(process_drop_credentials_terminal(1001,1001)==SRV_ERR_BUSY);drop_terminal.foreground_group=43;
+    child->pending_signals=1;assert(process_drop_credentials_terminal(1001,1001)==SRV_ERR_BUSY);child->pending_signals=0;
+    assert(!child->credentials.uid && !child->credentials.gid);
+    const struct srv_process_local_name invalid={.name="../alpha"},alpha={.name="alpha"},beta={.name="beta"};
+    assert(process_drop_credentials_local(1001,1001,true,&invalid)==SRV_ERR_INVAL);
+    assert(!process_get_local_name(child));
+    assert(process_drop_credentials_local(1001,1001,true,&alpha)==0);
+    assert(child->credentials.uid==1001 && child->credentials.gid==1001);
+    assert(!strcmp(process_get_local_name(child)->name,"alpha"));
+    assert(process_drop_credentials_local(1002,1002,true,&beta)==SRV_ERR_PERM);
+    assert(!strcmp(process_get_local_name(child)->name,"alpha"));
+    assert(process_drop_credentials_terminal(1002,1002)==SRV_ERR_PERM);
+    current=NULL;memset(processes,0,sizeof(processes));memset(process_lifetimes,0,sizeof(process_lifetimes));
+    puts("terminal-credentials: PASS scope, PTY, descriptors and shared refusal guards");
+}
+
 int main(void) {
+    scope_terminate_contract();
+    reaper_credential_drop_contract();
+    desktop_scope_contract();
+    terminal_credential_drop_contract();
     image_init_contract();
     free_range_contract();
     protection_contract();

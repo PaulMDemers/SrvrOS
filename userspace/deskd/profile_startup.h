@@ -47,4 +47,31 @@ static inline int desktop_profile_load(struct srv_profile_session *session,char 
     if(length<0 || srv_profile_preferences_decode(&prefs,json,(size_t)length))return -1;
     strcpy(portable,path);*session=checked;return 0;
 }
+
+/* A completed transfer can supply portable settings without changing the
+ * kernel-authenticated home or its application environment. */
+static inline int desktop_account_portable_path(char *portable,size_t capacity,const char *home) {
+    if(!srv_profile_account_home_valid(home))return 0;
+    char path[160],marker[80],json[513];struct stat st;
+    static const char *const private_suffixes[]={
+        "/portable-profile.profile-import.json","/portable-profile/.profile-import-pending"
+    };
+    for(unsigned i=0;i<sizeof(private_suffixes)/sizeof(*private_suffixes);i++) {
+        snprintf(path,sizeof(path),"%s%s",home,private_suffixes[i]);
+        if(!lstat(path,&st) || errno!=ENOENT)return 0;
+    }
+    snprintf(path,sizeof(path),"%s/portable-profile/profile.id",home);
+    int size=desktop_profile_read(path,marker,sizeof(marker));
+    static const char header[]="srvros-profile-v1\n";
+    if(size!=(int)(sizeof(header)+SRV_PROFILE_SESSION_ID_LEN) ||
+       memcmp(marker,header,sizeof(header)-1) || marker[size-1]!='\n')return 0;
+    marker[size-1]=0;
+    if(!srv_profile_session_id_valid(marker+sizeof(header)-1))return 0;
+    size=snprintf(path,sizeof(path),"%s/portable-profile/.config/srvros/portable.json",home);
+    if(size<0 || (size_t)size>=sizeof(path) || (size_t)size>=capacity)return 0;
+    int length=desktop_profile_read(path,json,sizeof(json));struct desk_preferences prefs;
+    if(length<0 || srv_profile_preferences_decode(&prefs,json,(size_t)length) ||
+       !memchr(json,'"',(size_t)length))return 0;
+    strcpy(portable,path);return 1;
+}
 #endif

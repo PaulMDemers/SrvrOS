@@ -1,4 +1,5 @@
 #include <assert.h>
+#include <srvros/desktop_wallpaper.h>
 #include <stdio.h>
 #include <string.h>
 #include "../userspace/deskd/preferences.h"
@@ -24,16 +25,22 @@ static void model(void) {
     struct desk_preferences p=desk_preferences_default(),q;char data[512],text[64];
     int n=desk_preferences_encode(&p,data,sizeof(data));assert(n>0 && !desk_preferences_decode(&q,data,n) && !memcmp(&p,&q,sizeof(p)));
     assert(p.display_scale==1 && !p.display_width && !p.display_height);
+    assert(p.cursor_icon==DESK_CURSOR_ARROW && p.cursor_scale==100);
     const char old[]="srvros-desktop-v1\ntext_size=16\nutc_offset_minutes=0\nclock_flags=3\nwallpaper=0\n";
     assert(!desk_preferences_decode(&q,old,sizeof(old)-1) && q.pointer_speed==3 && q.pointer_acceleration==1);
     assert(!p.disable_while_typing && !q.disable_while_typing && !q.theme_style);
     assert(q.theme_accent==0 && q.glass_level==1 && q.theme_style==0);
     assert(q.display_scale==1 && !q.display_width && !q.display_height);
+    assert(q.cursor_icon==DESK_CURSOR_ARROW && q.cursor_scale==100);
     const char v6[]="srvros-desktop-v6\ntext_size=16\nutc_offset_minutes=0\nclock_flags=3\nwallpaper=0\npointer_speed=3\npointer_acceleration=1\ndisable_while_typing=0\ntap_to_click=1\ntwo_finger_tap=1\ntheme_accent=0\nglass_level=1\ntheme_style=0\n";
     assert(!desk_preferences_decode(&q,v6,sizeof(v6)-1) && q.display_scale==1 && !q.display_width && !q.display_height);
     struct desk_preferences display=q;display.display_scale=2;display.display_width=1920;display.display_height=1080;
     assert(!desk_preferences_merge(&q,&display,DESK_PREF_DISPLAY));
     int display_len=desk_preferences_encode(&q,data,sizeof(data));assert(display_len>0 && !desk_preferences_decode(&q,data,display_len) && q.display_scale==2 && q.display_width==1920 && q.display_height==1080);
+    q.display_scale=150;
+    display_len=desk_preferences_encode(&q,data,sizeof(data));
+    assert(display_len>0 && !desk_preferences_decode(&q,data,display_len) && q.display_scale==150);
+    q.display_scale=2;
     display.display_height=0;struct desk_preferences previous=q;
     assert(desk_preferences_merge(&q,&display,DESK_PREF_DISPLAY)<0 && !memcmp(&q,&previous,sizeof(q)));
     const char v4[]="srvros-desktop-v4\ntext_size=16\nutc_offset_minutes=0\nclock_flags=3\nwallpaper=0\npointer_speed=3\npointer_acceleration=1\ndisable_while_typing=0\ntap_to_click=1\ntwo_finger_tap=1\n";
@@ -95,17 +102,57 @@ static void model(void) {
 }
 static void profile_tests(void) {
     const char *machine="/machine",*portable="/portable";
-    const char json[]="{\"text_size\":20,\"wallpaper\":2}";
+    const char json[]="{\"text_size\":20,\"wallpaper\":2,\"cursor_icon\":1,\"cursor_scale\":175,\"image_wallpaper\":100}";
     struct desktop_preferences_store s;struct desk_preferences disk=desk_preferences_default(),v;
     char encoded[512];
     const char *invalid[]={"{", "{\"text_size\":true}", "{\"text_size\":16,\"text_size\":20}",
-        "{\"pointer_speed\":3}", "{\"wallpaper\":3}", "{\"text_size\":16,}", "{\"text_size\":016}"};
+        "{\"pointer_speed\":3}", "{\"wallpaper\":3}", "{\"text_size\":16,}", "{\"text_size\":016}",
+        "{\"cursor_icon\":3}", "{\"cursor_scale\":151}", "{\"image_wallpaper\":108}",
+        "{\"wallpaper_layout\":5}", "{\"wallpaper_layout\":1,\"wallpaper_layout\":2}",
+        "{\"wallpaper_mode\":1,\"slideshow_mask\":1}","{\"slideshow_minutes\":2}","{\"slideshow_mask\":2048}",
+        "{\"wallpaper_mode\":2}","{\"daylight_wallpaper\":4}"};
     for(unsigned i=0;i<sizeof(invalid)/sizeof(*invalid);i++) {
         v=desk_preferences_default();struct desk_preferences before=v;
         assert(srv_profile_preferences_decode(&v,invalid[i],strlen(invalid[i]))<0 && !memcmp(&v,&before,sizeof(v)));
     }
     assert(!srv_profile_preferences_decode(&v,json,strlen(json)) && v.text_size==20 && v.wallpaper==2);
     assert(srv_profile_preferences_encode(&v,encoded,sizeof(encoded))>0 && !strstr(encoded,"pointer"));
+    v.image_wallpaper=100;
+    int length=desk_preferences_encode(&v,encoded,sizeof(encoded));
+    assert(length>0 && strstr(encoded,"srvros-desktop-v9") && strstr(encoded,"image_wallpaper=100"));
+    assert(!desk_preferences_decode(&disk,encoded,length) && disk.image_wallpaper==100 && disk.wallpaper_layout==DESK_WALLPAPER_FILL);
+    length=srv_profile_preferences_encode(&v,encoded,sizeof(encoded));
+    assert(length>0 && !srv_profile_preferences_decode(&disk,encoded,length) && disk.image_wallpaper==100);
+    for(unsigned layout=DESK_WALLPAPER_FIT;layout<DESK_WALLPAPER_LAYOUT_COUNT;layout++) {
+        v.wallpaper_layout=layout;
+        v.image_wallpaper=layout==DESK_WALLPAPER_CENTER?0:100;
+        length=desk_preferences_encode(&v,encoded,sizeof(encoded));
+        assert(length>0 && strstr(encoded,"srvros-desktop-v10\n"));
+        assert(!desk_preferences_decode(&disk,encoded,length) && disk.wallpaper_layout==layout && disk.image_wallpaper==v.image_wallpaper);
+        assert(desk_preferences_decode(&disk,encoded,length-1)<0);
+        char *field=strstr(encoded,"wallpaper_layout=");assert(field);field[16]='5';
+        assert(desk_preferences_decode(&disk,encoded,length)<0);
+        length=srv_profile_preferences_encode(&v,encoded,sizeof(encoded));
+        assert(length>0 && !srv_profile_preferences_decode(&disk,encoded,length) && disk.wallpaper_layout==layout);
+    }
+    assert(disk.wallpaper_mode==DESK_WALLPAPER_PICTURE && disk.slideshow_minutes==30 && !disk.slideshow_mask);
+    v.wallpaper_mode=DESK_WALLPAPER_SLIDESHOW;v.slideshow_minutes=5;
+    v.slideshow_mask=desk_wallpaper_image_bit(2)|desk_wallpaper_image_bit(107);
+    assert(desk_wallpaper_slideshow_next(v.slideshow_mask,0)==2);
+    assert(desk_wallpaper_slideshow_next(v.slideshow_mask,2)==107);
+    assert(desk_wallpaper_slideshow_next(v.slideshow_mask,107)==2);
+    length=desk_preferences_encode(&v,encoded,sizeof(encoded));
+    assert(length>0 && strstr(encoded,"srvros-desktop-v11\n"));
+    assert(!desk_preferences_decode(&disk,encoded,length) && !memcmp(&disk,&v,sizeof(v)));
+    length=srv_profile_preferences_encode(&v,encoded,sizeof(encoded));
+    assert(length>0 && !srv_profile_preferences_decode(&disk,encoded,length) && !memcmp(&disk,&v,sizeof(v)));
+    v.wallpaper_mode=DESK_WALLPAPER_DAYLIGHT;v.daylight_wallpaper=3;
+    length=desk_preferences_encode(&v,encoded,sizeof(encoded));
+    assert(length>0 && strstr(encoded,"srvros-desktop-v12\n"));
+    assert(!desk_preferences_decode(&disk,encoded,length) && !memcmp(&disk,&v,sizeof(v)));
+    length=srv_profile_preferences_encode(&v,encoded,sizeof(encoded));
+    assert(length>0 && !srv_profile_preferences_decode(&disk,encoded,length) && !memcmp(&disk,&v,sizeof(v)));
+    disk=desk_preferences_default();
     expected_path=machine;desktop_preferences_init_profile(&s,machine,portable);
     v=desk_preferences_default();v.text_size=16;v.pointer_speed=5;
     assert(desktop_preferences_set(&s,&v,DESK_PREF_POINTER_SPEED,1)==1);
@@ -113,19 +160,23 @@ static void profile_tests(void) {
     assert(desk_preferences_encode(&disk,encoded,sizeof(encoded))>0);
     expected_path=portable;response(DESK_FILE_OK,encoded);assert(desktop_preferences_poll(&s,2)==1 && s.loading && s.job.busy);
     response(DESK_FILE_OK,json);assert(desktop_preferences_poll(&s,3)==1 && !s.loading);
-    assert(s.value.pointer_speed==5 && s.value.text_size==20 && s.value.wallpaper==2);
+    assert(s.value.pointer_speed==5 && s.value.text_size==20 && s.value.wallpaper==2 && s.value.image_wallpaper==100 &&
+        s.value.cursor_icon==DESK_CURSOR_TRIANGLE && s.value.cursor_scale==175);
     expected_path=machine;desktop_preferences_poll(&s,31);assert(s.job.busy);
     assert(!desk_preferences_decode(&v,s.job.outgoing,s.job.request.length));
-    assert(v.pointer_speed==5 && v.text_size==20 && v.wallpaper==1);
+    assert(v.pointer_speed==5 && v.text_size==20 && v.wallpaper==1 && !v.image_wallpaper);
     response(DESK_FILE_OK,NULL);desktop_preferences_poll(&s,32);assert(!s.dirty);
-    v=s.value;v.wallpaper=0;v.pointer_speed=4;
-    assert(desktop_preferences_set(&s,&v,DESK_PREF_WALLPAPER|DESK_PREF_POINTER_SPEED,40)==1);
+    v=s.value;v.wallpaper=0;v.image_wallpaper=0;v.pointer_speed=4;v.cursor_icon=DESK_CURSOR_CROSSHAIR;v.cursor_scale=200;
+    v.wallpaper_layout=DESK_WALLPAPER_TILE;
+    assert(desktop_preferences_set(&s,&v,DESK_PREF_WALLPAPER|DESK_PREF_IMAGE_WALLPAPER|DESK_PREF_POINTER_SPEED|
+        DESK_PREF_CURSOR|DESK_PREF_WALLPAPER_LAYOUT,40)==1);
     desktop_preferences_poll(&s,70);assert(s.job.busy);
     v=s.value;v.pointer_speed=3;desktop_preferences_set(&s,&v,DESK_PREF_POINTER_SPEED,71);
     response(DESK_FILE_OK,NULL);desktop_preferences_poll(&s,72);assert(s.dirty);
     desktop_preferences_poll(&s,101);assert(s.job.busy);
     expected_path=portable;response(DESK_FILE_OK,NULL);desktop_preferences_poll(&s,102);assert(s.job.busy);
-    assert(!srv_profile_preferences_decode(&v,s.job.outgoing,s.job.request.length) && v.wallpaper==0);
+    assert(!srv_profile_preferences_decode(&v,s.job.outgoing,s.job.request.length) && v.wallpaper==0 && !v.image_wallpaper &&
+        v.cursor_icon==DESK_CURSOR_CROSSHAIR && v.cursor_scale==200 && v.wallpaper_layout==DESK_WALLPAPER_TILE);
     response(DESK_FILE_OK,NULL);desktop_preferences_poll(&s,103);assert(!s.dirty && s.status==DESK_PREF_SAVED);
     v=s.value;v.theme_style=2;desktop_preferences_set(&s,&v,DESK_PREF_STYLE,110);
     desktop_preferences_poll(&s,140);assert(s.job.busy);

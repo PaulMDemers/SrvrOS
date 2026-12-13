@@ -14,7 +14,12 @@ int main(void) {
         assert(!desk_application_services_valid(id,~0u));
         assert(!!app->services==(id==DESK_APP_TEXT || id==DESK_APP_PREVIEW));
         if(app->dock){assert(!(pinned&(1u<<app->dock)));pinned|=1u<<app->dock;}
-        for(unsigned j=1;j<id;j++)assert(strcmp(app->key,desk_application_info(j)->key));
+        size_t length=strlen(app->bundle);
+        assert(length>4 && !strcmp(app->bundle+length-4,".app") && !strchr(app->bundle,'/'));
+        for(unsigned j=1;j<id;j++) {
+            assert(strcmp(app->key,desk_application_info(j)->key));
+            assert(strcmp(app->bundle,desk_application_info(j)->bundle));
+        }
     }
     assert(pinned==126 && desk_dock_count()==6);
     assert(!desk_application_services_valid(0,0));

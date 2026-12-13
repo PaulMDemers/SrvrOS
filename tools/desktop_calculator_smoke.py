@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise native Calculator keypad, history, compact layout and result clipboard in a disposable VM."""
+"""Exercise all native Calculator modes, history and clipboard in a disposable VM."""
 import os
 from pathlib import Path
 import shutil
@@ -59,7 +59,8 @@ def main():
                     mapping={" ":("spc",False),"/":("slash",False),".":("dot",False),
                         "-":("minus",False),"_":("minus",True),"\n":("ret",False),
                         ":":("semicolon",True),",":("comma",False),"!":("1",True),"+":("equal",True),
-                        "*":("8",True),"(":("9",True),")":("0",True)}
+                        "*":("8",True),"(":("9",True),")":("0",True),
+                        "^":("6",True),"%":("5",True)}
                     for char in text:
                         key,shift=mapping.get(char,(char.lower(),char.isupper()))
                         qmp.key(key,shift)
@@ -69,6 +70,11 @@ def main():
                     qmp.mouse(0,0,1);qmp.mouse(0,0,0)
                 def shot(name):
                     time.sleep(.5);qmp.call("screendump",{"filename":str(out/f"{name}.ppm")})
+                def choose(index):
+                    qmp.key("home")
+                    for _ in range(index):
+                        qmp.key("down")
+                    qmp.key("ret")
                 wait(b"srv> ",100)
                 serial.sendall(b"run /fat/bin/deskd --apps-trace\n")
                 wait(b"desktools: starting role=text");wait_all([b"deskd: commit",b"text history=multi-step"])
@@ -86,14 +92,48 @@ def main():
                 shortcut("ctrl-a");type_text("1e21474836479999");qmp.key("ret");wait(b"calculator error=The number is outside the supported range.")
                 shortcut("ctrl-a");type_text("9/0");qmp.key("ret");wait(b"calculator error=Division by zero.")
                 shortcut("ctrl-a");type_text("4.5/1.5");qmp.key("ret");wait(b"calculator result=3 history=5")
+                click(220,164);wait(b"calculator mode=1");shot("calculator-scientific")
+                click(125,164);wait(b"calculator mode=0")
                 # Compact mode retains expression entry and menu actions.
-                qmp.mouse(693-pointer[0],648-pointer[1]);pointer[:]=[693,648]
+                qmp.mouse(700-pointer[0],655-pointer[1]);pointer[:]=[700,655]
                 qmp.mouse(0,0,1);qmp.mouse(-360,-280,1);qmp.mouse(0,0,0);pointer[0]-=360;pointer[1]-=280;time.sleep(.5)
+                wait(b"frame=56,88,282,285")
                 type_text("+2");qmp.key("ret");wait(b"calculator result=5 history=6");shot("calculator-compact")
                 shortcut("f10");shortcut("right");shortcut("right");shortcut("right")
                 shortcut("down");shortcut("down");shortcut("down");shortcut("ret");wait(b"clipboard role=3 action=8 bytes=1")
                 click(490,750);shortcut("ctrl-end");type_text(" ");shortcut("ctrl-v");wait(b"clipboard role=2 action=32 bytes=1")
                 shortcut("ctrl-s");wait(b"file-result role=text op=2 status=0")
+
+                click(590,750)
+                shortcut("ctrl-2");wait(b"calculator mode=1")
+                shortcut("ctrl-a");type_text("sin(30)");qmp.key("ret");wait(b"calculator result=0.5 history=7")
+                type_text("sqrt(1e100)");qmp.key("ret");wait(b"calculator result=1e+50 history=8")
+                click(280,318) # Degrees to Radians in the compact Scientific toolbar.
+                type_text("sin(1e20)");qmp.key("ret");wait(b"calculator result=-0.645251285266 history=9")
+                shot("calculator-scientific-compact")
+
+                shortcut("ctrl-3");wait(b"calculator mode=2")
+                type_text("18446744073709551615");qmp.key("ret")
+                wait(b"calculator result=18446744073709551615 history=10")
+                click(145,318);choose(0) # 8-bit word.
+                click(195,318) # Signed.
+                click(297,318) # Bits.
+                click(86,249);wait(b"calculator result=127 history=11")
+                shot("calculator-bit-editor-compact")
+                qmp.key("esc")
+
+                shortcut("ctrl-4");wait(b"calculator mode=3")
+                type_text("2");qmp.key("ret");wait(b"calculator result=2000 history=12")
+                click(294,318);wait(b"calculator result=2 history=13")
+                shot("calculator-convert-compact")
+                shortcut("ctrl-1");wait(b"calculator mode=0")
+                shortcut("ctrl-a");type_text("200+10%");qmp.key("ret");wait(b"calculator result=220 history=14")
+                click(112,318);choose(6) # Store the result.
+                click(294,164) # Clear the expression.
+                click(112,318);choose(5) # Recall memory into the empty expression.
+                qmp.key("ret");wait(b"calculator result=220 history=15")
+                shortcut("ctrl-h");shot("calculator-history-compact");qmp.key("esc")
+                click(490,750)
                 shortcut("f10");shortcut("end");shortcut("ret");wait(b"deskd: exited",60);wait(b"srv> ")
                 serial.sendall(b"cat /fat/calculator-proof.txt\n");wait(b"-44 5");wait(b"srv> ")
                 if b"failure=1" in output or b"deskd: FAIL" in output or b"exception:" in output:
@@ -101,7 +141,7 @@ def main():
                 serial.close();qmp.stream.close();qmp.sock.close()
             finally:
                 stop_process(process);(out/"serial.log").write_bytes(output)
-    print(f"desktop-calculator: PASS native keypad, chained results, answer/negation, history recall, bounded errors, compact layout, global result-copy menu and exact cross-app readback. Evidence: {out}")
+    print(f"desktop-calculator: PASS keypad, percent, memory, scientific runtime, exact programmer arithmetic, bit editing, unit swapping, compact history, and cross-app clipboard. Evidence: {out}")
 
 
 if __name__=="__main__": main()

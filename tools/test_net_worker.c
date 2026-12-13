@@ -10,6 +10,10 @@ bool net_device_rx_wake_ready(void) { return wake_ready; }
 uint64_t timer_ticks(void) { return clock_ticks; }
 void scheduler_yield(void) { assert(fallback);longjmp(done,1); }
 void scheduler_wake_all(struct scheduler_wait_queue *q) { assert(q==&rx_wait_queue); }
+bool scheduler_wait(struct scheduler_wait_queue *q,scheduler_wait_condition_fn ready,void *arg) {
+    assert(q==&normal_worker_wait && !ready(arg));
+    longjmp(done,3);
+}
 uint64_t net_device_poll(uint64_t budget,bool verbose) {
     assert(budget==32 && !verbose);polls++;
     if(missed && polls==4) { assert(clock_ticks==150);longjmp(done,2); }
@@ -28,6 +32,10 @@ bool scheduler_wait_timeout(struct scheduler_wait_queue *q,scheduler_wait_condit
     net_notify_rx();assert(ready(arg));longjmp(done,1);
 }
 int main(void) {
+    int parked=setjmp(done);
+    if(!parked)net_worker(NULL);
+    assert(parked==3 && !polls && !waits);
+    worker_started=true;
     if(!setjmp(done)) net_worker(NULL);
     assert(polls==3 && waits==2 && rx_worker_packets==32 && rx_worker_empty_polls==2);
     polls=waits=0;fallback=true;

@@ -7,6 +7,10 @@ client baseline, not a stable external binary ABI. Read the [capacity contract](
 The [machine records](machines/README.md) own physical acceptance; a QEMU pass on
 one host does not accept another Mac's input, display or firmware.
 
+On supported hardware, **SrvrOS → Shut Down** gives open applications time to
+save or discard work. After the session retires, the kernel flushes storage and
+requests ACPI S5 power-off. **Return to console** keeps the machine running.
+
 ## Implemented blocks
 
 | Block | Delivered behavior | Evidence boundary |

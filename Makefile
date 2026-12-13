@@ -39,6 +39,11 @@ USER_MKTEMP := build/userspace/mktemp.elf
 USER_BASENAME := build/userspace/basename.elf
 USER_DIRNAME := build/userspace/dirname.elf
 USER_GREP := build/userspace/grep.elf
+USER_GGREP := build/userspace/ggrep.elf
+USER_SHA256SUM := build/userspace/sha256sum.elf
+USER_FILE_MAGIC := build/userspace/file-magic.elf
+USER_GSORT := build/userspace/gsort.elf
+USER_GSED := build/userspace/gsed.elf
 USER_HEAD := build/userspace/head.elf
 USER_TAIL := build/userspace/tail.elf
 USER_TEE := build/userspace/tee.elf
@@ -113,8 +118,13 @@ USER_DESKTERM := build/userspace/deskterm.elf
 USER_CLOCKPROBE := build/userspace/clockprobe.elf
 USER_LIFETIMEPROBE := build/userspace/lifetimeprobe.elf
 USER_SCOPEPROBE := build/userspace/scopeprobe.elf
+USER_LOCAL_SIGNIN := build/userspace/local-signin.elf
+USER_LOCAL_ENROLL := build/userspace/local-enroll.elf
+USER_LOCAL_SESSION := build/userspace/local-session.elf
 USER_PTYPROBE := build/userspace/ptyprobe.elf
 USER_DESKSKETCH := build/userspace/desksketch.elf
+USER_SRVAPP := build/userspace/srvapp.elf
+USER_SRVPKG := build/userspace/srvpkg.elf
 USER_SHOTWORKER := build/userspace/shotworker.elf
 USER_DESKFS := build/userspace/deskfs.elf
 USER_IMAGEWORKER := build/userspace/imageworker.elf
@@ -356,7 +366,7 @@ KERNEL_HEADERS := $(shell find shared/include kernel/include -type f 2>/dev/null
 KERNEL_C := $(shell find kernel/src -type f -name '*.c' 2>/dev/null | LC_ALL=C sort)
 KERNEL_C += kernel/diagnostics/package_audit_core.c
 KERNEL_S := $(shell find kernel/src -type f -name '*.S' 2>/dev/null | LC_ALL=C sort)
-UACPI_KERNEL_SRC := $(wildcard ports/upstream/uacpi/source/*.c) ports/srvros/uacpi/kernel/probe.c \
+UACPI_KERNEL_SRC := $(wildcard ports/upstream/uacpi/source/*.c) ports/srvros/uacpi/kernel/probe.c ports/srvros/uacpi/kernel/pro81_sleep_aml.c \
     ports/srvros/uacpi/runtime/work_queue.c ports/srvros/uacpi/runtime/work_worker.c \
     ports/srvros/uacpi/runtime/work_worker_test.c ports/srvros/uacpi/runtime/sci_test.c
 UACPI_KERNEL_OBJ := $(UACPI_KERNEL_SRC:%.c=build/kernel/%.c.o)
@@ -693,7 +703,7 @@ USER_WEBD_S := $(shell find userspace/webd -type f -name '*.S' 2>/dev/null | LC_
 USER_WEBD_OBJ := $(USER_WEBD_C:%.c=build/%.c.o) $(USER_WEBD_S:%.S=build/%.S.o)
 USER_WEBD_DEP := $(USER_WEBD_C:%.c=build/%.c.d) $(USER_WEBD_S:%.S=build/%.S.d)
 
-USER_HTTPGET_C := $(shell find userspace/httpget -type f -name '*.c' 2>/dev/null | LC_ALL=C sort)
+USER_HTTPGET_C := $(shell find userspace/httpget -type f -name '*.c' 2>/dev/null | LC_ALL=C sort) userspace/wifihttpprobe/http_exact.c
 USER_HTTPGET_S := $(shell find userspace/httpget -type f -name '*.S' 2>/dev/null | LC_ALL=C sort)
 USER_HTTPGET_OBJ := $(USER_HTTPGET_C:%.c=build/%.c.o) $(USER_HTTPGET_S:%.S=build/%.S.o)
 USER_HTTPGET_DEP := $(USER_HTTPGET_C:%.c=build/%.c.d) $(USER_HTTPGET_S:%.S=build/%.S.d)
@@ -949,18 +959,15 @@ ZLIB_DEP := $(ZLIB_C:%.c=build/%.c.d)
 
 MINIZIP_C := \
 	ports/upstream/zlib/contrib/minizip/ioapi.c \
-	ports/upstream/zlib/contrib/minizip/zip.c \
-	ports/upstream/zlib/contrib/minizip/minizip.c
-MINIZIP_OBJ := $(MINIZIP_C:%.c=build/%.c.o)
-MINIZIP_DEP := $(MINIZIP_C:%.c=build/%.c.d)
+	ports/upstream/zlib/contrib/minizip/zip.c
+MINIZIP_PROGRAM_DIR := build/ports/srvros/minizip
+MINIZIP_PATCHED_C := $(MINIZIP_PROGRAM_DIR)/minizip.c
+MINIZIP_OBJ := $(MINIZIP_C:%.c=build/%.c.o) $(MINIZIP_PATCHED_C:.c=.c.o)
+MINIZIP_DEP := $(MINIZIP_OBJ:.o=.d)
 
-MINIUNZ_C := \
-	ports/upstream/zlib/contrib/minizip/ioapi.c \
-	ports/upstream/zlib/contrib/minizip/unzip.c
-MINIUNZ_PATCHED_C := build/ports/srvros/minizip/miniunz.c
-MINIUNZ_PATCHED_OBJ := build/ports/srvros/minizip/miniunz.c.o
-MINIUNZ_OBJ := $(MINIUNZ_C:%.c=build/%.c.o) $(MINIUNZ_PATCHED_OBJ)
-MINIUNZ_DEP := $(MINIUNZ_C:%.c=build/%.c.d) $(MINIUNZ_PATCHED_OBJ:.o=.d)
+MINIUNZ_PATCHED_C := $(addprefix $(MINIZIP_PROGRAM_DIR)/,miniunz.c unzip.c)
+MINIUNZ_OBJ := build/ports/upstream/zlib/contrib/minizip/ioapi.c.o $(MINIUNZ_PATCHED_C:.c=.c.o)
+MINIUNZ_DEP := $(MINIUNZ_OBJ:.o=.d)
 
 CJSON_C := ports/upstream/cjson/cJSON.c
 CJSON_OBJ := $(CJSON_C:%.c=build/%.c.o)
@@ -991,7 +998,6 @@ BYACC_C := \
 	ports/upstream/byacc/graph.c \
 	ports/upstream/byacc/lalr.c \
 	ports/upstream/byacc/lr0.c \
-	ports/upstream/byacc/main.c \
 	ports/upstream/byacc/mkpar.c \
 	ports/upstream/byacc/mstring.c \
 	ports/upstream/byacc/output.c \
@@ -1000,8 +1006,9 @@ BYACC_C := \
 	ports/upstream/byacc/verbose.c \
 	ports/upstream/byacc/warshall.c \
 	ports/upstream/byacc/yaccpar.c
-BYACC_OBJ := $(BYACC_C:%.c=build/%.c.o)
-BYACC_DEP := $(BYACC_C:%.c=build/%.c.d)
+BYACC_MAIN := build/ports/srvros/byacc/main.c
+BYACC_OBJ := $(BYACC_C:%.c=build/%.c.o) $(BYACC_MAIN:.c=.c.o)
+BYACC_DEP := $(BYACC_OBJ:.o=.d)
 
 LUA_SRVROS_DIR := build/ports/lua-srvros
 LUA_PREPARED := $(LUA_SRVROS_DIR)/.prepared
@@ -1081,7 +1088,7 @@ $(ZIG):
 
 $(KERNEL): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_OBJ) kernel/linker.ld
 	mkdir -p $(dir $@)
-	$(LD) $(LDFLAGS) $(KERNEL_OBJ) -o $@
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(KERNEL_OBJ) -o $@
 
 # Early-boot paths and trap-state helpers/diagnostics must not use compiler
 # SSE: it may run before CR4.OSFXSR or clobber registers before they are saved.
@@ -1664,11 +1671,11 @@ build/ports/upstream/zlib/contrib/minizip/%.c.o: ports/upstream/zlib/contrib/min
 	mkdir -p $(dir $@)
 	$(CC) $(USER_CFLAGS) -I ports/upstream/zlib -I ports/upstream/zlib/contrib/minizip -DMINIZIP_FOPEN_NO_64 -DZ_BUFSIZE=16384 -Wno-error -Wno-unused-parameter -Wno-sign-compare -c $< -o $@
 
-$(MINIUNZ_PATCHED_C): ports/upstream/zlib/contrib/minizip/miniunz.c
+$(MINIZIP_PATCHED_C) $(MINIUNZ_PATCHED_C): $(MINIZIP_PROGRAM_DIR)/%.c: ports/upstream/zlib/contrib/minizip/%.c tools/prepare_minizip_port.py
 	mkdir -p $(dir $@)
-	$(PYTHON) -c "from pathlib import Path; src=Path('$<'); dst=Path('$@'); text=src.read_text(); text=text.replace('char filename_inzip[65536+1];', 'char filename_inzip[MAXFILENAME+1];'); dst.write_text(text)"
+	$(PYTHON) tools/prepare_minizip_port.py $< $@
 
-$(MINIUNZ_PATCHED_OBJ): $(MINIUNZ_PATCHED_C) $(ZIG)
+$(MINIZIP_PATCHED_C:.c=.c.o) $(MINIUNZ_PATCHED_C:.c=.c.o): $(MINIZIP_PROGRAM_DIR)/%.c.o: $(MINIZIP_PROGRAM_DIR)/%.c $(ZIG)
 	mkdir -p $(dir $@)
 	$(CC) $(USER_CFLAGS) -I ports/upstream/zlib -I ports/upstream/zlib/contrib/minizip -DMINIZIP_FOPEN_NO_64 -DZ_BUFSIZE=16384 -Wno-error -Wno-unused-parameter -Wno-sign-compare -c $< -o $@
 
@@ -1696,6 +1703,14 @@ build/ports/upstream/byacc/%.c.o: ports/upstream/byacc/%.c $(ZIG) ports/srvros/b
 	mkdir -p $(dir $@)
 	$(CC) $(USER_CFLAGS) -I ports/upstream/byacc -include ports/srvros/byacc_config.h -Wno-error -c $< -o $@
 
+$(BYACC_MAIN): ports/upstream/byacc/main.c tools/prepare_byacc_port.py
+	mkdir -p $(dir $@)
+	$(PYTHON) tools/prepare_byacc_port.py $< $@
+
+$(BYACC_MAIN:.c=.c.o): $(BYACC_MAIN) $(ZIG) ports/srvros/byacc_config.h
+	mkdir -p $(dir $@)
+	$(CC) $(USER_CFLAGS) -I ports/upstream/byacc -include ports/srvros/byacc_config.h -Wno-error -c $< -o $@
+
 $(LUA_PREPARED): tools/prepare_lua_port.py $(shell find ports/upstream/lua -maxdepth 1 -type f 2>/dev/null | LC_ALL=C sort)
 	mkdir -p $(LUA_SRVROS_DIR)
 	$(PYTHON) tools/prepare_lua_port.py ports/upstream/lua $(LUA_SRVROS_DIR)
@@ -1709,9 +1724,90 @@ $(LUA_SRVROS_DIR)/%.c.o: $(LUA_SRVROS_DIR)/%.c $(ZIG) $(LUA_PREPARED) ports/srvr
 	mkdir -p $(dir $@)
 	$(CC) $(USER_CFLAGS) -I $(LUA_SRVROS_DIR) -include ports/srvros/lua_config.h -DNDEBUG -Dl_signalT=int -Wno-error -Wno-unused-parameter -Wno-unused-function -Wno-missing-braces -c $< -o $@
 
-$(EXFAT_IMAGE): $(USER_SCOPEPROBE) $(USER_DESKPROFILES) $(USER_PROFILE) $(USER_LIFETIMEPROBE) userspace/examples/tap-diagnostics.sh userspace/examples/tap-checks.sh userspace/examples/trackpad-checks.sh userspace/examples/device-checks.sh userspace/examples/network-trial.sh tools/audio_fixture.py $(USER_DESKFIND) $(USER_FINDFSWORKER) $(USER_DESKNET) $(USER_DESKSKETCH) $(USER_SHOTWORKER) $(USER_DESKCLOCK) $(USER_DESKHELP) $(USER_DESKVIEW) $(USER_IMAGEWORKER) tools/pack_runtime_elf.py $(USER_CLOCKPROBE) $(USER_DESKTERM) $(USER_PTYPROBE) $(USER_DESKTOOLS) $(USER_DESKFS) $(USER_DESKIO) $(USER_DESKD) $(USER_DESKCLIENT) $(USER_DESKSTUDY) tools/mk_exfat_image.py $(USER_HELLO) $(USER_CAT) $(USER_MORE) $(USER_SH) $(USER_LS) $(USER_ECHO) $(USER_WRITE) $(USER_WC) $(USER_CLEAR) $(USER_PS) $(USER_KILL) $(USER_WHICH) $(USER_ENV) $(USER_PWD) $(USER_TRUE) $(USER_FALSE) $(USER_SLEEP) $(USER_DATE) $(USER_TOUCH) $(USER_MKTEMP) $(USER_BASENAME) $(USER_DIRNAME) $(USER_GREP) $(USER_HEAD) $(USER_TAIL) $(USER_TEE) $(USER_UNAME) $(USER_HOSTNAME) $(USER_UPTIME) $(USER_FIND) $(USER_DU) $(USER_DF) $(USER_SORT) $(USER_UNIQ) $(USER_CUT) $(USER_XARGS) $(USER_SEQ) $(USER_REALPATH) $(USER_ID) $(USER_WHOAMI) $(USER_READLINK) $(USER_CMP) $(USER_YES) $(USER_INSTALL) $(USER_DIFF) $(USER_TAR) $(USER_GZIP) $(USER_MINIZIP) $(USER_MINIUNZ) $(USER_PATCH) $(USER_MAKE) $(USER_BYACC) $(USER_SED) $(USER_EXPR) $(USER_PRINTF) $(USER_TR) $(USER_DD) $(USER_ED) $(USER_POSIXUTILS) $(USER_STAT) $(USER_CHMOD) $(USER_CP) $(USER_RM) $(USER_MKDIR) $(USER_MV) $(USER_TAP) $(USER_SVSCAN) $(USER_WEBD) $(USER_HTTPGET) $(USER_UDPDNS) $(USER_UDPECHO) $(USER_NETSTAT) $(USER_IFCONFIG) $(USER_ROUTE) $(USER_ARP) $(USER_PING) $(USER_HOST) $(USER_NETCHECK) $(USER_NETABI) $(USER_TCPSTRESS) $(USER_TCPPROBE) $(USER_SYSABI) $(USER_SPIN) $(USER_FPDEMO) $(USER_UI) $(USER_DESKTOP) $(USER_DISPLAYD) $(USER_GUI) $(USER_SURFACEDEMO) $(USER_GUI2DEMO) $(USER_GUIFAIL) $(USER_CALC) $(USER_NOTES) $(USER_TEXTEDIT) $(USER_PAINT) $(USER_FILEMAN) $(USER_POSIXDEMO) $(USER_THREADSTRESS) $(USER_EXECDEMO) $(USER_FDPROBE) $(USER_LOCKPROBE) $(USER_TTYDEMO) $(USER_JSONDEMO) $(USER_INIDEMO) $(USER_LINEDEMO) $(USER_SQLITEDEMO) $(USER_SQLITE3) $(USER_JQ) $(USER_BC) $(USER_LESS) $(USER_XZ) $(USER_ZLIBDEMO) $(USER_LUA) $(USER_AWK) $(USER_UVDEMO) $(USER_LIBUVDEMO) $(USER_NODEPROBE) $(USER_LIBCPROBE) $(USER_TLSPROBE) $(USER_CXXPROBE) $(USER_CXXSTLPROBE) $(USER_PLAYWAV)
+$(USER_SRVAPP): $(ZIG) $(USER_CRT0_OBJ) build/userspace/srvapp/srvapp.c.o $(USER_LIB_OBJ) userspace/app.ld
+	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) build/userspace/srvapp/srvapp.c.o $(USER_LIB_OBJ) -o $@
+-include build/userspace/srvapp/srvapp.c.d
+
+APP_BUNDLE_SRC := userspace/lib/src/app_bundle.c
+APP_BUNDLE_HEADER := userspace/lib/include/srvros/app_bundle.h
+APP_STORE_SRC := userspace/lib/src/app_store.c
+APP_STORE_HEADER := userspace/lib/include/srvros/app_store.h
+build/tools/srvapp-host$(HOST_EXE): userspace/srvapp/srvapp.c $(APP_BUNDLE_SRC) $(APP_BUNDLE_HEADER) $(APP_STORE_SRC) $(APP_STORE_HEADER)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -DSRVAPP_HOST -D_XOPEN_SOURCE=700 -O2 -Wall -Wextra -Werror -idirafter userspace/lib/include -I shared/include $(filter %.c,$^) -o $@
+
+.PHONY: test-app-bundle
+test-app-bundle: build/tools/srvapp-host$(HOST_EXE)
+	$(PYTHON) tools/test_app_bundle.py $<
+test-desktop: test-app-bundle
+
+.PHONY: test-srvpkg
+SRVPKG_CORE := userspace/srvpkg/main.c userspace/srvpkg/archive.c userspace/srvpkg/manifest.c \
+	userspace/srvpkg/vendor/monocypher-ed25519.c
+SRVPKG_CRYPTO := kernel/src/sha256.c userspace/localauth/vendor/monocypher.c
+SRVPKG_HOST_ZLIB := $(addprefix ports/upstream/zlib/,$(addsuffix .c,adler32 crc32 inffast inflate inftrees zutil))
+SRVPKG_HEADERS := userspace/srvpkg/package.h userspace/srvpkg/vendor/monocypher-ed25519.h \
+	$(APP_BUNDLE_HEADER) $(APP_STORE_HEADER) kernel/include/srvros/sha256.h \
+	userspace/localauth/vendor/monocypher.h
+build/tools/srvpkg-host$(HOST_EXE): $(SRVPKG_CORE) $(SRVPKG_CRYPTO) $(APP_STORE_SRC) $(APP_BUNDLE_SRC) $(SRVPKG_HEADERS) $(SRVPKG_HOST_ZLIB) $(wildcard ports/upstream/zlib/*.h)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -DSRVPKG_HOST -D_XOPEN_SOURCE=700 -O2 -Wall -Wextra -Werror \
+		-idirafter userspace/lib/include -I shared/include -I kernel/include -I userspace/localauth/vendor \
+		-I ports/upstream/zlib $(filter %.c,$^) -o $@
+
+test-srvpkg: build/tools/srvapp-host$(HOST_EXE) build/tools/srvpkg-host$(HOST_EXE)
+	SRVPKG_NATIVE=$(word 2,$^) $(PYTHON) tools/test_srvpkg.py
+
+# $(1) bundle basename, $(2) entry ELF, $(3) entry filename, $(4) manifest source.
+define release_app_bundle
+DESKTOP_BUNDLES += build/app-bundles/$(1).app
+DESKTOP_BUNDLE_STAMPS += build/app-bundles/$(1).valid
+
+build/app-bundles/$(1).app/Contents/bin/$(3): $(2) tools/pack_runtime_elf.py
+	@mkdir -p $$(@D)
+	cp $$< $$@
+	$$(PYTHON) tools/pack_runtime_elf.py $$(@D)
+
+build/app-bundles/$(1).app/Contents/manifest.json: $(4)
+	@mkdir -p $$(@D)
+	cp $$< $$@
+
+build/app-bundles/$(1).valid: build/app-bundles/$(1).app/Contents/bin/$(3) build/app-bundles/$(1).app/Contents/manifest.json
+endef
+
+$(eval $(call release_app_bundle,Files,$(USER_DESKTOOLS),files,userspace/apps/desktools/bundle/Files.json))
+$(eval $(call release_app_bundle,Text,$(USER_DESKTOOLS),text,userspace/apps/desktools/bundle/manifest.json))
+$(eval $(call release_app_bundle,Calculator,$(USER_DESKTOOLS),calculator,userspace/apps/desktools/bundle/Calculator.json))
+$(eval $(call release_app_bundle,System,$(USER_DESKTOOLS),system,userspace/apps/desktools/bundle/System.json))
+$(eval $(call release_app_bundle,Settings,$(USER_DESKTOOLS),settings,userspace/apps/desktools/bundle/Settings.json))
+$(eval $(call release_app_bundle,Terminal,$(USER_DESKTERM),terminal,userspace/apps/deskterm/bundle/manifest.json))
+$(eval $(call release_app_bundle,Preview,$(USER_DESKVIEW),preview,userspace/apps/deskview/bundle/manifest.json))
+$(eval $(call release_app_bundle,Help,$(USER_DESKHELP),help,userspace/apps/deskhelp/bundle/manifest.json))
+$(eval $(call release_app_bundle,Clock,$(USER_DESKCLOCK),clock,userspace/apps/deskclock/bundle/manifest.json))
+$(eval $(call release_app_bundle,Sketch,$(USER_DESKSKETCH),sketch,userspace/apps/desksketch/bundle/manifest.json))
+$(eval $(call release_app_bundle,Network,$(USER_DESKNET),network,userspace/apps/desknet/bundle/manifest.json))
+$(eval $(call release_app_bundle,Find,$(USER_DESKFIND),find,userspace/apps/deskfind/bundle/manifest.json))
+$(eval $(call release_app_bundle,Profiles,$(USER_DESKPROFILES),profiles,userspace/apps/deskprofiles/bundle/manifest.json))
+$(eval $(call release_app_bundle,Packages,$(USER_SRVPKG),packages,userspace/srvpkg/bundle/manifest.json))
+
+build/app-bundles/Sketch.app/Contents/resources/welcome.txt: userspace/apps/desksketch/bundle/welcome.txt
+	@mkdir -p $(@D)
+	cp $< $@
+
+build/app-bundles/Sketch.valid: build/app-bundles/Sketch.app/Contents/resources/welcome.txt
+
+ifeq ($(HOST_EXE),)
+$(DESKTOP_BUNDLE_STAMPS): build/tools/srvapp-host
+endif
+$(DESKTOP_BUNDLE_STAMPS): build/app-bundles/%.valid:
+ifeq ($(HOST_EXE),)
+	build/tools/srvapp-host inspect build/app-bundles/$*.app
+endif
+	touch $@
+
+$(EXFAT_IMAGE): $(wildcard assets/wallpapers/*.png assets/wallpapers/daylight/*.png) $(USER_SRVAPP) $(USER_SRVPKG) $(DESKTOP_BUNDLE_STAMPS) $(USER_LOCAL_SIGNIN) $(USER_LOCAL_ENROLL) $(USER_LOCAL_SESSION) $(USER_SCOPEPROBE) $(USER_DESKPROFILES) $(USER_PROFILE) $(USER_LIFETIMEPROBE) userspace/examples/tap-diagnostics.sh userspace/examples/tap-checks.sh userspace/examples/trackpad-checks.sh userspace/examples/device-checks.sh userspace/examples/network-trial.sh tools/audio_fixture.py $(USER_DESKFIND) $(USER_FINDFSWORKER) $(USER_DESKNET) $(USER_DESKSKETCH) $(USER_SHOTWORKER) $(USER_DESKCLOCK) $(USER_DESKHELP) $(USER_DESKVIEW) $(USER_IMAGEWORKER) tools/pack_runtime_elf.py $(USER_CLOCKPROBE) $(USER_DESKTERM) $(USER_PTYPROBE) $(USER_DESKTOOLS) $(USER_DESKFS) $(USER_DESKIO) $(USER_DESKD) $(USER_DESKCLIENT) $(USER_DESKSTUDY) tools/mk_exfat_image.py $(USER_HELLO) $(USER_CAT) $(USER_MORE) $(USER_SH) $(USER_LS) $(USER_ECHO) $(USER_WRITE) $(USER_WC) $(USER_CLEAR) $(USER_PS) $(USER_KILL) $(USER_WHICH) $(USER_ENV) $(USER_PWD) $(USER_TRUE) $(USER_FALSE) $(USER_SLEEP) $(USER_DATE) $(USER_TOUCH) $(USER_MKTEMP) $(USER_BASENAME) $(USER_DIRNAME) $(USER_GREP) $(USER_GGREP) $(USER_SHA256SUM) $(USER_FILE_MAGIC) $(USER_GSORT) $(USER_GSED) $(USER_HEAD) $(USER_TAIL) $(USER_TEE) $(USER_UNAME) $(USER_HOSTNAME) $(USER_UPTIME) $(USER_FIND) $(USER_DU) $(USER_DF) $(USER_SORT) $(USER_UNIQ) $(USER_CUT) $(USER_XARGS) $(USER_SEQ) $(USER_REALPATH) $(USER_ID) $(USER_WHOAMI) $(USER_READLINK) $(USER_CMP) $(USER_YES) $(USER_INSTALL) $(USER_DIFF) $(USER_TAR) $(USER_GZIP) $(USER_MINIZIP) $(USER_MINIUNZ) $(USER_PATCH) $(USER_MAKE) $(USER_BYACC) $(USER_SED) $(USER_EXPR) $(USER_PRINTF) $(USER_TR) $(USER_DD) $(USER_ED) $(USER_POSIXUTILS) $(USER_STAT) $(USER_CHMOD) $(USER_CP) $(USER_RM) $(USER_MKDIR) $(USER_MV) $(USER_TAP) $(USER_SVSCAN) $(USER_WEBD) $(USER_HTTPGET) $(USER_UDPDNS) $(USER_UDPECHO) $(USER_NETSTAT) $(USER_IFCONFIG) $(USER_ROUTE) $(USER_ARP) $(USER_PING) $(USER_HOST) $(USER_NETCHECK) $(USER_NETABI) $(USER_TCPSTRESS) $(USER_TCPPROBE) $(USER_SYSABI) $(USER_SPIN) $(USER_FPDEMO) $(USER_UI) $(USER_DESKTOP) $(USER_DISPLAYD) $(USER_GUI) $(USER_SURFACEDEMO) $(USER_GUI2DEMO) $(USER_GUIFAIL) $(USER_CALC) $(USER_NOTES) $(USER_TEXTEDIT) $(USER_PAINT) $(USER_FILEMAN) $(USER_POSIXDEMO) $(USER_THREADSTRESS) $(USER_EXECDEMO) $(USER_FDPROBE) $(USER_LOCKPROBE) $(USER_TTYDEMO) $(USER_JSONDEMO) $(USER_INIDEMO) $(USER_LINEDEMO) $(USER_SQLITEDEMO) $(USER_SQLITE3) $(USER_JQ) $(USER_BC) $(USER_LESS) $(USER_XZ) $(USER_ZLIBDEMO) $(USER_LUA) $(USER_AWK) $(USER_UVDEMO) $(USER_LIBUVDEMO) $(USER_NODEPROBE) $(USER_LIBCPROBE) $(USER_TLSPROBE) $(USER_CXXPROBE) $(USER_CXXSTLPROBE) $(USER_PLAYWAV)
 	mkdir -p $(dir $@)
-	$(PYTHON) tools/mk_exfat_image.py $@ deskprofiles=$(USER_DESKPROFILES) salvage=$(USER_SALVAGE) profile=$(USER_PROFILE) hello=$(USER_HELLO) cat=$(USER_CAT) more=$(USER_MORE) sh=$(USER_SH) ls=$(USER_LS) echo=$(USER_ECHO) write=$(USER_WRITE) wc=$(USER_WC) clear=$(USER_CLEAR) ps=$(USER_PS) kill=$(USER_KILL) which=$(USER_WHICH) env=$(USER_ENV) pwd=$(USER_PWD) true=$(USER_TRUE) false=$(USER_FALSE) sleep=$(USER_SLEEP) date=$(USER_DATE) touch=$(USER_TOUCH) mktemp=$(USER_MKTEMP) basename=$(USER_BASENAME) dirname=$(USER_DIRNAME) grep=$(USER_GREP) head=$(USER_HEAD) tail=$(USER_TAIL) tee=$(USER_TEE) uname=$(USER_UNAME) hostname=$(USER_HOSTNAME) uptime=$(USER_UPTIME) find=$(USER_FIND) du=$(USER_DU) df=$(USER_DF) sort=$(USER_SORT) uniq=$(USER_UNIQ) cut=$(USER_CUT) xargs=$(USER_XARGS) seq=$(USER_SEQ) realpath=$(USER_REALPATH) id=$(USER_ID) whoami=$(USER_WHOAMI) readlink=$(USER_READLINK) cmp=$(USER_CMP) yes=$(USER_YES) install=$(USER_INSTALL) diff=$(USER_DIFF) tar=$(USER_TAR) gzip=$(USER_GZIP) gunzip=$(USER_GZIP) minizip=$(USER_MINIZIP) miniunz=$(USER_MINIUNZ) patch=$(USER_PATCH) make=$(USER_MAKE) byacc=$(USER_BYACC) sed=$(USER_SED) expr=$(USER_EXPR) printf=$(USER_PRINTF) tr=$(USER_TR) dd=$(USER_DD) ed=$(USER_ED) ln=$(USER_POSIXUTILS) sync=$(USER_POSIXUTILS) test=$(USER_POSIXUTILS) '[=$(USER_POSIXUTILS)' cksum=$(USER_POSIXUTILS) sum=$(USER_POSIXUTILS) comm=$(USER_POSIXUTILS) paste=$(USER_POSIXUTILS) join=$(USER_POSIXUTILS) split=$(USER_POSIXUTILS) od=$(USER_POSIXUTILS) hexdump=$(USER_POSIXUTILS) strings=$(USER_POSIXUTILS) file=$(USER_POSIXUTILS) tty=$(USER_POSIXUTILS) stty=$(USER_POSIXUTILS) time=$(USER_POSIXUTILS) timeout=$(USER_POSIXUTILS) nohup=$(USER_POSIXUTILS) nice=$(USER_POSIXUTILS) stat=$(USER_STAT) chmod=$(USER_CHMOD) cp=$(USER_CP) rm=$(USER_RM) mkdir=$(USER_MKDIR) mv=$(USER_MV) tap=$(USER_TAP) svscan=$(USER_SVSCAN) webd=$(USER_WEBD) httpget=$(USER_HTTPGET) udpdns=$(USER_UDPDNS) udpecho=$(USER_UDPECHO) netstat=$(USER_NETSTAT) ifconfig=$(USER_IFCONFIG) route=$(USER_ROUTE) arp=$(USER_ARP) ping=$(USER_PING) host=$(USER_HOST) netcheck=$(USER_NETCHECK) netabi=$(USER_NETABI) tcpstress=$(USER_TCPSTRESS) tcpprobe=$(USER_TCPPROBE) sysabi=$(USER_SYSABI) spin=$(USER_SPIN) fpdemo=$(USER_FPDEMO) ui=$(USER_UI) desktop=$(USER_DESKTOP) displayd=$(USER_DISPLAYD) deskstudy=$(USER_DESKSTUDY) deskd=$(USER_DESKD) deskclient=$(USER_DESKCLIENT) deskio=$(USER_DESKIO) desktools=$(USER_DESKTOOLS) deskfs=$(USER_DESKFS) shotworker=$(USER_SHOTWORKER) desksketch=$(USER_DESKSKETCH) imageworker=$(USER_IMAGEWORKER) deskview=$(USER_DESKVIEW) deskhelp=$(USER_DESKHELP) deskfind=$(USER_DESKFIND) deskfind-worker=$(USER_FINDFSWORKER) desknet=$(USER_DESKNET) deskclock=$(USER_DESKCLOCK) clockprobe=$(USER_CLOCKPROBE) lifetimeprobe=$(USER_LIFETIMEPROBE) scopeprobe=$(USER_SCOPEPROBE) ptyprobe=$(USER_PTYPROBE) deskterm=$(USER_DESKTERM) gui=$(USER_GUI) surfacedemo=$(USER_SURFACEDEMO) gui2demo=$(USER_GUI2DEMO) guifail=$(USER_GUIFAIL) calc=$(USER_CALC) notes=$(USER_NOTES) textedit=$(USER_TEXTEDIT) paint=$(USER_PAINT) fileman=$(USER_FILEMAN) posixdemo=$(USER_POSIXDEMO) threadstress=$(USER_THREADSTRESS) execdemo=$(USER_EXECDEMO) fdprobe=$(USER_FDPROBE) lockprobe=$(USER_LOCKPROBE) ttydemo=$(USER_TTYDEMO) jsondemo=$(USER_JSONDEMO) inidemo=$(USER_INIDEMO) linedemo=$(USER_LINEDEMO) sqlitedemo=$(USER_SQLITEDEMO) sqlite3=$(USER_SQLITE3) jq=$(USER_JQ) bc=$(USER_BC) less=$(USER_LESS) xz=$(USER_XZ) zlibdemo=$(USER_ZLIBDEMO) lua=$(USER_LUA) awk=$(USER_AWK) uvdemo=$(USER_UVDEMO) libuvdemo=$(USER_LIBUVDEMO) nodeprobe=$(USER_NODEPROBE) libcprobe=$(USER_LIBCPROBE) tlsprobe=$(USER_TLSPROBE) cxxprobe=$(USER_CXXPROBE) cxxstlprobe=$(USER_CXXSTLPROBE) playwav=$(USER_PLAYWAV)
+	$(PYTHON) tools/mk_exfat_image.py $@ --wallpapers=assets/wallpapers $(addprefix --bundle=,$(DESKTOP_BUNDLES)) srvapp=$(USER_SRVAPP) srvpkg=$(USER_SRVPKG) local-signin=$(USER_LOCAL_SIGNIN) local-enroll=$(USER_LOCAL_ENROLL) local-session=$(USER_LOCAL_SESSION) deskprofiles=$(USER_DESKPROFILES) salvage=$(USER_SALVAGE) profile=$(USER_PROFILE) hello=$(USER_HELLO) cat=$(USER_CAT) more=$(USER_MORE) sh=$(USER_SH) ls=$(USER_LS) echo=$(USER_ECHO) write=$(USER_WRITE) wc=$(USER_WC) clear=$(USER_CLEAR) ps=$(USER_PS) kill=$(USER_KILL) which=$(USER_WHICH) env=$(USER_ENV) pwd=$(USER_PWD) true=$(USER_TRUE) false=$(USER_FALSE) sleep=$(USER_SLEEP) date=$(USER_DATE) touch=$(USER_TOUCH) mktemp=$(USER_MKTEMP) basename=$(USER_BASENAME) dirname=$(USER_DIRNAME) grep=$(USER_GREP) ggrep=$(USER_GGREP) sha256sum=$(USER_SHA256SUM) file-magic=$(USER_FILE_MAGIC) gsort=$(USER_GSORT) gsed=$(USER_GSED) head=$(USER_HEAD) tail=$(USER_TAIL) tee=$(USER_TEE) uname=$(USER_UNAME) hostname=$(USER_HOSTNAME) uptime=$(USER_UPTIME) find=$(USER_FIND) du=$(USER_DU) df=$(USER_DF) sort=$(USER_SORT) uniq=$(USER_UNIQ) cut=$(USER_CUT) xargs=$(USER_XARGS) seq=$(USER_SEQ) realpath=$(USER_REALPATH) id=$(USER_ID) whoami=$(USER_WHOAMI) readlink=$(USER_READLINK) cmp=$(USER_CMP) yes=$(USER_YES) install=$(USER_INSTALL) diff=$(USER_DIFF) tar=$(USER_TAR) gzip=$(USER_GZIP) gunzip=$(USER_GZIP) minizip=$(USER_MINIZIP) miniunz=$(USER_MINIUNZ) patch=$(USER_PATCH) make=$(USER_MAKE) byacc=$(USER_BYACC) sed=$(USER_SED) expr=$(USER_EXPR) printf=$(USER_PRINTF) tr=$(USER_TR) dd=$(USER_DD) ed=$(USER_ED) ln=$(USER_POSIXUTILS) sync=$(USER_POSIXUTILS) test=$(USER_POSIXUTILS) '[=$(USER_POSIXUTILS)' cksum=$(USER_POSIXUTILS) sum=$(USER_POSIXUTILS) comm=$(USER_POSIXUTILS) paste=$(USER_POSIXUTILS) join=$(USER_POSIXUTILS) split=$(USER_POSIXUTILS) od=$(USER_POSIXUTILS) hexdump=$(USER_POSIXUTILS) strings=$(USER_POSIXUTILS) file=$(USER_POSIXUTILS) tty=$(USER_POSIXUTILS) stty=$(USER_POSIXUTILS) time=$(USER_POSIXUTILS) timeout=$(USER_POSIXUTILS) nohup=$(USER_POSIXUTILS) nice=$(USER_POSIXUTILS) stat=$(USER_STAT) chmod=$(USER_CHMOD) cp=$(USER_CP) rm=$(USER_RM) mkdir=$(USER_MKDIR) mv=$(USER_MV) tap=$(USER_TAP) svscan=$(USER_SVSCAN) webd=$(USER_WEBD) httpget=$(USER_HTTPGET) udpdns=$(USER_UDPDNS) udpecho=$(USER_UDPECHO) netstat=$(USER_NETSTAT) ifconfig=$(USER_IFCONFIG) route=$(USER_ROUTE) arp=$(USER_ARP) ping=$(USER_PING) host=$(USER_HOST) netcheck=$(USER_NETCHECK) netabi=$(USER_NETABI) tcpstress=$(USER_TCPSTRESS) tcpprobe=$(USER_TCPPROBE) sysabi=$(USER_SYSABI) spin=$(USER_SPIN) fpdemo=$(USER_FPDEMO) ui=$(USER_UI) desktop=$(USER_DESKTOP) displayd=$(USER_DISPLAYD) deskstudy=$(USER_DESKSTUDY) deskd=$(USER_DESKD) deskclient=$(USER_DESKCLIENT) deskio=$(USER_DESKIO) desktools=$(USER_DESKTOOLS) deskfs=$(USER_DESKFS) shotworker=$(USER_SHOTWORKER) desksketch=$(USER_DESKSKETCH) imageworker=$(USER_IMAGEWORKER) deskview=$(USER_DESKVIEW) deskhelp=$(USER_DESKHELP) deskfind=$(USER_DESKFIND) deskfind-worker=$(USER_FINDFSWORKER) desknet=$(USER_DESKNET) deskclock=$(USER_DESKCLOCK) clockprobe=$(USER_CLOCKPROBE) lifetimeprobe=$(USER_LIFETIMEPROBE) scopeprobe=$(USER_SCOPEPROBE) ptyprobe=$(USER_PTYPROBE) deskterm=$(USER_DESKTERM) gui=$(USER_GUI) surfacedemo=$(USER_SURFACEDEMO) gui2demo=$(USER_GUI2DEMO) guifail=$(USER_GUIFAIL) calc=$(USER_CALC) notes=$(USER_NOTES) textedit=$(USER_TEXTEDIT) paint=$(USER_PAINT) fileman=$(USER_FILEMAN) posixdemo=$(USER_POSIXDEMO) threadstress=$(USER_THREADSTRESS) execdemo=$(USER_EXECDEMO) fdprobe=$(USER_FDPROBE) lockprobe=$(USER_LOCKPROBE) ttydemo=$(USER_TTYDEMO) jsondemo=$(USER_JSONDEMO) inidemo=$(USER_INIDEMO) linedemo=$(USER_LINEDEMO) sqlitedemo=$(USER_SQLITEDEMO) sqlite3=$(USER_SQLITE3) jq=$(USER_JQ) bc=$(USER_BC) less=$(USER_LESS) xz=$(USER_XZ) zlibdemo=$(USER_ZLIBDEMO) lua=$(USER_LUA) awk=$(USER_AWK) uvdemo=$(USER_UVDEMO) libuvdemo=$(USER_LIBUVDEMO) nodeprobe=$(USER_NODEPROBE) libcprobe=$(USER_LIBCPROBE) tlsprobe=$(USER_TLSPROBE) cxxprobe=$(USER_CXXPROBE) cxxstlprobe=$(USER_CXXSTLPROBE) playwav=$(USER_PLAYWAV)
 
 $(SECOND_EXFAT_IMAGE): $(EXFAT_IMAGE)
 	cp $(EXFAT_IMAGE) $(SECOND_EXFAT_IMAGE)
@@ -1730,7 +1826,7 @@ $(NODE_RUNTIME_EXFAT): tools/mk_exfat_image.py $(NODE_RUNTIME_STRIPPED)
 .PHONY: node-runtime-image
 node-runtime-image: $(NODE_RUNTIME_EXFAT)
 
-$(INITRAMFS): tools/pack_runtime_elf.py $(USER_INIT) $(USER_SH) $(USER_LS) $(USER_ECHO) $(USER_WRITE) $(USER_WC) $(USER_CLEAR) $(USER_PS) $(USER_KILL) $(USER_WHICH) $(USER_ENV) $(USER_PWD) $(USER_TRUE) $(USER_FALSE) $(USER_SLEEP) $(USER_DATE) $(USER_TOUCH) $(USER_MKTEMP) $(USER_BASENAME) $(USER_DIRNAME) $(USER_GREP) $(USER_HEAD) $(USER_TAIL) $(USER_TEE) $(USER_MORE) $(USER_UNAME) $(USER_HOSTNAME) $(USER_UPTIME) $(USER_FIND) $(USER_DU) $(USER_DF) $(USER_SORT) $(USER_UNIQ) $(USER_CUT) $(USER_XARGS) $(USER_SEQ) $(USER_REALPATH) $(USER_ID) $(USER_WHOAMI) $(USER_READLINK) $(USER_CMP) $(USER_YES) $(USER_INSTALL) $(USER_DIFF) $(USER_TAR) $(USER_GZIP) $(USER_MINIZIP) $(USER_MINIUNZ) $(USER_PATCH) $(USER_MAKE) $(USER_BYACC) $(USER_SED) $(USER_EXPR) $(USER_PRINTF) $(USER_TR) $(USER_DD) $(USER_ED) $(USER_POSIXUTILS) $(USER_STAT) $(USER_CHMOD) $(USER_CP) $(USER_RM) $(USER_MKDIR) $(USER_MV) $(USER_TAP) $(USER_SVSCAN) $(USER_WEBD) $(USER_HTTPGET) $(USER_UDPDNS) $(USER_UDPECHO) $(USER_NETSTAT) $(USER_IFCONFIG) $(USER_ROUTE) $(USER_ARP) $(USER_PING) $(USER_HOST) $(USER_NETCHECK) $(USER_NETABI) $(USER_TCPSTRESS) $(USER_TCPPROBE) $(USER_SYSABI) $(USER_SPIN) $(USER_FPDEMO) $(USER_UI) $(USER_DESKTOP) $(USER_DISPLAYD) $(USER_GUI) $(USER_SURFACEDEMO) $(USER_GUI2DEMO) $(USER_GUIFAIL) $(USER_CALC) $(USER_NOTES) $(USER_TEXTEDIT) $(USER_PAINT) $(USER_FILEMAN) $(USER_POSIXDEMO) $(USER_THREADSTRESS) $(USER_EXECDEMO) $(USER_FDPROBE) $(USER_LOCKPROBE) $(USER_TTYDEMO) $(USER_JSONDEMO) $(USER_INIDEMO) $(USER_LINEDEMO) $(USER_SQLITEDEMO) $(USER_SQLITE3) $(USER_JQ) $(USER_BC) $(USER_LESS) $(USER_XZ) $(USER_ZLIBDEMO) $(USER_LUA) $(USER_AWK) $(USER_UVDEMO) $(USER_LIBUVDEMO) $(USER_NODEPROBE) $(USER_LIBCPROBE) $(USER_TLSPROBE) $(USER_CXXPROBE) $(USER_CXXSTLPROBE) $(EXFAT_IMAGE) $(shell find initramfs -type f 2>/dev/null | LC_ALL=C sort) $(USER_PLAYWAV)
+$(INITRAMFS): tools/pack_runtime_elf.py $(USER_INIT) $(USER_SH) $(USER_LS) $(USER_ECHO) $(USER_WRITE) $(USER_WC) $(USER_CLEAR) $(USER_PS) $(USER_KILL) $(USER_WHICH) $(USER_ENV) $(USER_PWD) $(USER_TRUE) $(USER_FALSE) $(USER_SLEEP) $(USER_DATE) $(USER_TOUCH) $(USER_MKTEMP) $(USER_BASENAME) $(USER_DIRNAME) $(USER_GREP) $(USER_GGREP) $(USER_SHA256SUM) $(USER_HEAD) $(USER_TAIL) $(USER_TEE) $(USER_MORE) $(USER_UNAME) $(USER_HOSTNAME) $(USER_UPTIME) $(USER_FIND) $(USER_DU) $(USER_DF) $(USER_SORT) $(USER_UNIQ) $(USER_CUT) $(USER_XARGS) $(USER_SEQ) $(USER_REALPATH) $(USER_ID) $(USER_WHOAMI) $(USER_READLINK) $(USER_CMP) $(USER_YES) $(USER_INSTALL) $(USER_DIFF) $(USER_TAR) $(USER_GZIP) $(USER_MINIZIP) $(USER_MINIUNZ) $(USER_PATCH) $(USER_MAKE) $(USER_BYACC) $(USER_SED) $(USER_EXPR) $(USER_PRINTF) $(USER_TR) $(USER_DD) $(USER_ED) $(USER_POSIXUTILS) $(USER_STAT) $(USER_CHMOD) $(USER_CP) $(USER_RM) $(USER_MKDIR) $(USER_MV) $(USER_TAP) $(USER_SVSCAN) $(USER_WEBD) $(USER_HTTPGET) $(USER_UDPDNS) $(USER_UDPECHO) $(USER_NETSTAT) $(USER_IFCONFIG) $(USER_ROUTE) $(USER_ARP) $(USER_PING) $(USER_HOST) $(USER_NETCHECK) $(USER_NETABI) $(USER_TCPSTRESS) $(USER_TCPPROBE) $(USER_SYSABI) $(USER_SPIN) $(USER_FPDEMO) $(USER_UI) $(USER_DESKTOP) $(USER_DISPLAYD) $(USER_GUI) $(USER_SURFACEDEMO) $(USER_GUI2DEMO) $(USER_GUIFAIL) $(USER_CALC) $(USER_NOTES) $(USER_TEXTEDIT) $(USER_PAINT) $(USER_FILEMAN) $(USER_POSIXDEMO) $(USER_THREADSTRESS) $(USER_EXECDEMO) $(USER_FDPROBE) $(USER_LOCKPROBE) $(USER_TTYDEMO) $(USER_JSONDEMO) $(USER_INIDEMO) $(USER_LINEDEMO) $(USER_SQLITEDEMO) $(USER_SQLITE3) $(USER_JQ) $(USER_BC) $(USER_LESS) $(USER_XZ) $(USER_ZLIBDEMO) $(USER_LUA) $(USER_AWK) $(USER_UVDEMO) $(USER_LIBUVDEMO) $(USER_NODEPROBE) $(USER_LIBCPROBE) $(USER_TLSPROBE) $(USER_CXXPROBE) $(USER_CXXSTLPROBE) $(EXFAT_IMAGE) $(shell find initramfs -type f 2>/dev/null | LC_ALL=C sort) $(USER_PLAYWAV)
 	mkdir -p build
 	rm -rf $(INITRAMFS_ROOT)
 	mkdir -p $(INITRAMFS_ROOT)
@@ -1756,6 +1852,8 @@ $(INITRAMFS): tools/pack_runtime_elf.py $(USER_INIT) $(USER_SH) $(USER_LS) $(USE
 	cp $(USER_BASENAME) $(INITRAMFS_ROOT)/basename
 	cp $(USER_DIRNAME) $(INITRAMFS_ROOT)/dirname
 	cp $(USER_GREP) $(INITRAMFS_ROOT)/grep
+	cp $(USER_GGREP) $(INITRAMFS_ROOT)/ggrep
+	cp $(USER_SHA256SUM) $(INITRAMFS_ROOT)/sha256sum
 	cp $(USER_HEAD) $(INITRAMFS_ROOT)/head
 	cp $(USER_TAIL) $(INITRAMFS_ROOT)/tail
 	cp $(USER_TEE) $(INITRAMFS_ROOT)/tee
@@ -1922,13 +2020,78 @@ hardware-smoke: hardware-stage test-core
 	$(PYTHON) -m unittest discover -s tools -p test_hardware_boot.py
 	$(PYTHON) tools/hardware_boot_smoke.py --qemu $(QEMU) --console-check --responsiveness-check
 
+.PHONY: test-ehci
+test-core: test-ehci
+.PHONY: test-bcm4331-probe
+test-core: test-bcm4331-probe
+test-bcm4331-probe: build/tests/bcm4331-probe-host$(HOST_EXE)
+	$<
+
+build/tests/bcm4331-probe-host$(HOST_EXE): tools/test_bcm4331_probe.c kernel/src/drivers/bcm4331_probe.c kernel/src/drivers/bcm4331_radio.inc kernel/src/drivers/bcm4331_station.inc kernel/src/drivers/bcm4331_wpa.inc kernel/src/drivers/bcm4331_desktop.inc kernel/src/drivers/mt76_rsn.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/src/drivers/mt76_rsn.c -Wl,--gc-sections -o $@
+
+.PHONY: test-bcm57765-packet
+test-core: test-bcm57765-packet
+test-bcm57765-packet: build/tests/bcm57765-packet-host$(HOST_EXE)
+	$<
+
+build/tests/bcm57765-packet-host$(HOST_EXE): tools/test_bcm57765_packet.c kernel/src/drivers/bcm57765_probe.c kernel/src/drivers/bcm57765_packet.inc kernel/src/drivers/bcm57765_s3_pci.inc kernel/src/drivers/bcm57765_wired.inc $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
+
+test-ehci: build/tests/ehci-host$(HOST_EXE) build/tests/ehci-enumeration-host$(HOST_EXE)
+	$<
+	build/tests/ehci-enumeration-host$(HOST_EXE)
+
+build/tests/ehci-host$(HOST_EXE): tools/test_ehci.c kernel/src/drivers/apple_trackpad.c kernel/src/drivers/trackpad_pointer.c kernel/src/drivers/ehci.c kernel/src/drivers/ehci_keyboard.inc kernel/src/drivers/ehci_trackpad.inc kernel/src/drivers/ehci_desktop.inc kernel/src/drivers/ehci_storage.inc $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	mkdir -p build/tests
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter-out kernel/src/drivers/ehci.c,$(filter %.c,$^)) -Wl,--gc-sections -o $@
+
+build/tests/ehci-enumeration-host$(HOST_EXE): tools/test_ehci_enumeration.c kernel/src/drivers/ehci_enumeration.c $(KERNEL_HEADERS)
+	mkdir -p build/tests
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $(filter %.c,$^) -o $@
+
 .PHONY: test-xhci
 test-xhci: build/tests/xhci-host$(HOST_EXE)
 	$< tools/fixtures/apple-05ac-0291-config.bin tools/fixtures/apple-05ac-0262-config.bin tools/fixtures/apple-05ac-0290-config.bin
+	$< --uvc-adapter
 
-build/tests/xhci-host$(HOST_EXE): tools/test_xhci.c kernel/src/block.c kernel/src/block_claim.c kernel/src/drivers/xhci.c kernel/src/drivers/xhci_network.inc kernel/src/drivers/usb_ecm.c kernel/src/drivers/trackpad_pointer.c kernel/src/drivers/apple_trackpad.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+build/tests/xhci-host$(HOST_EXE): tools/test_xhci.c tools/test_xhci_uvc.inc tools/test_xhci_wifi_rx.inc tools/test_xhci_wifi_mac_cycle.inc tools/test_xhci_wifi_cal_probe.inc tools/test_xhci_wifi_poweron.inc tools/test_xhci_wifi_passive.inc tools/test_xhci_wifi_window.inc tools/test_xhci_wifi_channel.inc kernel/src/drivers/xhci_wifi_channel.inc kernel/src/drivers/xhci_wifi_window.inc kernel/src/drivers/mt76_channel_plan.c kernel/src/drivers/mt76_scan.c kernel/src/drivers/mt76_discovery.c kernel/src/drivers/mt76_rx_window.c kernel/src/drivers/xhci_wifi_mac_cycle.inc kernel/src/drivers/xhci_wifi_cal_probe.inc kernel/src/drivers/xhci_wifi_poweron.inc kernel/src/drivers/xhci_wifi_passive.inc kernel/src/drivers/mt76_mac_cycle.c kernel/src/drivers/mt76_calibration.c kernel/src/drivers/mt76_poweron_calibration.c kernel/src/drivers/mt76_rx.c kernel/src/drivers/xhci.c kernel/src/drivers/xhci_uvc.inc kernel/src/drivers/usb_uvc.c kernel/src/drivers/camera_export.c kernel/src/drivers/xhci_network.inc kernel/src/drivers/xhci_wifi_firmware.inc kernel/src/drivers/xhci_wifi_mcu.inc kernel/src/drivers/xhci_wifi_cal5.inc kernel/src/drivers/xhci_wifi_early5.inc kernel/src/drivers/xhci_wifi_power5.inc kernel/src/drivers/xhci_wifi_handoff5.inc kernel/src/drivers/xhci_wifi_channel_vco5.inc kernel/src/drivers/xhci_wifi_vco5.inc kernel/src/drivers/xhci_wifi_dac5.inc kernel/src/drivers/xhci_wifi_rx.inc kernel/src/drivers/mt76_mcu.c kernel/src/drivers/mt76_trim5.c kernel/src/drivers/mt76_cvco5.c kernel/src/drivers/mt76_channel_vco5.c kernel/src/drivers/mt76_vco5.c kernel/src/drivers/mt76_dac5.c kernel/src/drivers/mt76_radio.c kernel/src/drivers/usb_ecm.c kernel/src/drivers/mt76_probe.c kernel/src/drivers/mt76_bringup.c kernel/src/drivers/mt76_firmware.c kernel/src/sha256.c kernel/src/drivers/trackpad_pointer.c kernel/src/drivers/apple_trackpad.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready tools/test_xhci_wifi_tune.inc kernel/src/drivers/xhci_wifi_tune.inc kernel/src/drivers/mt76_channel_tune.c kernel/src/drivers/xhci_wifi_receive.inc tools/test_xhci_wifi_receive.inc kernel/src/drivers/xhci_wifi_scan.inc tools/test_xhci_wifi_scan.inc kernel/src/drivers/xhci_wifi_burst.inc tools/test_xhci_wifi_burst.inc kernel/src/drivers/mt76_scan_batch.c kernel/src/drivers/mt76_selection.c kernel/src/wifi_service.c kernel/src/block.c kernel/src/block_claim.c kernel/src/drivers/mt76_discovery5.c kernel/src/drivers/mt76_rsn.c kernel/src/drivers/mt76_power5.c kernel/src/drivers/mt76_power5_capture.c kernel/src/drivers/mt76_power5_cycle.c kernel/src/drivers/mt76_handoff5.c kernel/src/drivers/xhci_wifi_peer5.inc kernel/src/drivers/xhci_wifi_tx5.inc kernel/src/drivers/xhci_wifi_join5.inc kernel/src/drivers/mt76_eapol5.c kernel/src/drivers/mt76_join5.c kernel/src/drivers/mt76_peer5.c kernel/src/drivers/mt76_mgmt5.c
 	mkdir -p build/tests
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/src/drivers/apple_trackpad.c kernel/src/drivers/trackpad_pointer.c kernel/src/drivers/usb_ecm.c -Wl,--gc-sections -o $@
+	$(HOST_CC) -DSRVROS_UVC_CAPTURE_HOST_TEST -DSRVROS_MT76_NET5_HOST_TEST -DSRVROS_RTL8188CU_STATION_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/src/drivers/apple_trackpad.c kernel/src/drivers/trackpad_pointer.c kernel/src/drivers/usb_ecm.c kernel/src/drivers/usb_uvc.c kernel/src/drivers/camera_export.c kernel/src/drivers/mt76_probe.c kernel/src/drivers/mt76_bringup.c kernel/src/drivers/mt76_firmware.c kernel/src/sha256.c kernel/src/drivers/mt76_mcu.c kernel/src/drivers/mt76_trim5.c kernel/src/drivers/mt76_cvco5.c kernel/src/drivers/mt76_channel_vco5.c kernel/src/drivers/mt76_vco5.c kernel/src/drivers/mt76_dac5.c kernel/src/drivers/mt76_mac_cycle.c kernel/src/drivers/mt76_calibration.c kernel/src/drivers/mt76_poweron_calibration.c kernel/src/drivers/mt76_rx.c kernel/src/drivers/mt76_channel_plan.c kernel/src/drivers/mt76_channel_tune.c kernel/src/drivers/mt76_scan.c kernel/src/drivers/mt76_scan_batch.c kernel/src/drivers/mt76_selection.c kernel/src/wifi_service.c kernel/src/drivers/mt76_discovery.c kernel/src/drivers/mt76_discovery5.c kernel/src/drivers/mt76_rsn.c kernel/src/drivers/mt76_power5.c kernel/src/drivers/mt76_power5_capture.c kernel/src/drivers/mt76_power5_cycle.c kernel/src/drivers/mt76_handoff5.c kernel/src/drivers/mt76_peer5.c kernel/src/drivers/mt76_mgmt5.c kernel/src/drivers/mt76_eapol5.c kernel/src/drivers/mt76_join5.c kernel/src/drivers/mt76_rx_window.c kernel/src/drivers/mt76_radio.c $(WIFI_PROVIDER5_SOURCE) $(filter-out kernel/src/sha256.c kernel/src/drivers/mt76_mgmt5.c kernel/src/drivers/mt76_eapol5.c kernel/src/drivers/mt76_rsn.c,$(WPA5_SOURCES)) kernel/src/wpa2_nonce.c kernel/src/drivers/mt76_stream5_probe.c kernel/src/initramfs.c kernel/src/drivers/rtl8188cu_station.c -Wl,--gc-sections -o $@
+
+# Same actual xHCI translation unit with an explicit modeled RF-parent fixture.
+.PHONY: test-xhci-cal5-mcu
+test-xhci-cal5-mcu: build/tests/xhci-cal5-mcu-host$(HOST_EXE)
+	$< --wifi-cal5-mcu
+.PHONY: test-xhci-early5 test-xhci-prime5
+.PHONY: test-wifi-survey5
+test-core: test-wifi-survey5
+test-wifi-survey5: build/tests/xhci-cal5-mcu-host$(HOST_EXE) build/tests/mt76-rx5-deadline-host$(HOST_EXE)
+	build/tests/xhci-cal5-mcu-host$(HOST_EXE) --wifi-survey5
+	build/tests/mt76-rx5-deadline-host$(HOST_EXE)
+	PYTHONDONTWRITEBYTECODE=1 $(PYTHON) -B -m unittest discover -s tools -p test_wifi_survey5_log.py
+build/tests/mt76-rx5-deadline-host$(HOST_EXE): tools/test_mt76_rx5_deadline.c kernel/src/drivers/mt76_rx_window.c kernel/src/drivers/mt76_rx.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_rx_window.c kernel/src/drivers/mt76_rx.c -o $@
+test-core: test-xhci-prime5
+test-xhci-prime5: build/tests/xhci-cal5-mcu-host$(HOST_EXE)
+	$< --wifi-prime5
+	PYTHONDONTWRITEBYTECODE=1 $(PYTHON) -m unittest discover -s tools -p test_wifi_prime5_log.py
+build/tests/xhci-host$(HOST_EXE) build/tests/xhci-cal5-cleanup-host$(HOST_EXE): kernel/src/drivers/xhci_wifi_prime5.inc
+build/tests/xhci-host$(HOST_EXE) build/tests/xhci-cal5-cleanup-host$(HOST_EXE): kernel/src/drivers/xhci_wifi_survey5.inc kernel/src/drivers/xhci_wifi_survey5_owner.inc
+test-core: test-xhci-early5
+test-xhci-early5: build/tests/xhci-cal5-mcu-host$(HOST_EXE)
+	$< --wifi-early5
+	PYTHONDONTWRITEBYTECODE=1 $(PYTHON) -m unittest discover -s tools -p test_wifi_early5_observation.py
+	PYTHONDONTWRITEBYTECODE=1 $(PYTHON) -m unittest discover -s tools -p test_wifi_early5_log.py
+	PYTHONDONTWRITEBYTECODE=1 $(PYTHON) -m unittest discover -s tools -p test_wifi_early5_transport.py
+	PYTHONDONTWRITEBYTECODE=1 $(PYTHON) -m unittest discover -s tools -p test_wifi_rx_compare5_log.py
+	PYTHONDONTWRITEBYTECODE=1 $(PYTHON) -m unittest discover -s tools -p test_wifi_prefix_tables.py
+build/tests/xhci-cal5-mcu-host$(HOST_EXE): tools/test_xhci.c tools/test_xhci_wifi_cal5_mcu.inc tools/test_xhci_wifi_early5.inc tools/test_xhci_wifi_survey5.inc tools/test_mt76_survey5_parent.c tools/test_mt76_channel_vco5.c tools/test_mt76_channel5.c kernel/src/drivers/xhci_wifi_early5.inc build/tests/xhci-host$(HOST_EXE) kernel/src/drivers/rtl8188cu_station.c tools/test_xhci_uvc.inc kernel/src/drivers/xhci_uvc.inc kernel/src/drivers/usb_uvc.c
+	mkdir -p build/tests
+	$(HOST_CC) -DSRVROS_XHCI_CAL5_MCU_TEST -DSRVROS_MT76_NET5_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< tools/test_mt76_survey5_parent.c kernel/src/drivers/apple_trackpad.c kernel/src/drivers/trackpad_pointer.c kernel/src/drivers/usb_ecm.c kernel/src/drivers/usb_uvc.c kernel/src/drivers/mt76_probe.c kernel/src/drivers/mt76_bringup.c kernel/src/drivers/mt76_firmware.c kernel/src/sha256.c kernel/src/drivers/mt76_mcu.c kernel/src/drivers/mt76_trim5.c kernel/src/drivers/mt76_cvco5.c kernel/src/drivers/mt76_channel_vco5.c kernel/src/drivers/mt76_vco5.c kernel/src/drivers/mt76_dac5.c kernel/src/drivers/mt76_mac_cycle.c kernel/src/drivers/mt76_calibration.c kernel/src/drivers/mt76_poweron_calibration.c kernel/src/drivers/mt76_rx.c kernel/src/drivers/mt76_channel_plan.c kernel/src/drivers/mt76_channel_tune.c kernel/src/drivers/mt76_scan.c kernel/src/drivers/mt76_scan_batch.c kernel/src/drivers/mt76_selection.c kernel/src/wifi_service.c kernel/src/drivers/mt76_discovery.c kernel/src/drivers/mt76_discovery5.c kernel/src/drivers/mt76_rsn.c kernel/src/drivers/mt76_power5.c kernel/src/drivers/mt76_power5_capture.c kernel/src/drivers/mt76_power5_cycle.c kernel/src/drivers/mt76_handoff5.c kernel/src/drivers/mt76_peer5.c kernel/src/drivers/mt76_mgmt5.c kernel/src/drivers/mt76_eapol5.c kernel/src/drivers/mt76_join5.c kernel/src/drivers/mt76_rx_window.c kernel/src/drivers/mt76_radio.c $(WIFI_PROVIDER5_SOURCE) $(filter-out kernel/src/sha256.c kernel/src/drivers/mt76_mgmt5.c kernel/src/drivers/mt76_eapol5.c kernel/src/drivers/mt76_rsn.c,$(WPA5_SOURCES)) kernel/src/wpa2_nonce.c kernel/src/drivers/mt76_stream5_probe.c kernel/src/initramfs.c kernel/src/drivers/rtl8188cu_station.c -Wl,--gc-sections -o $@
 
 .PHONY: a1466-rehearsal
 a1466-rehearsal: $(USB_IMAGE)
@@ -2048,9 +2211,14 @@ test-core: test-installed-root
 build/tests/block-host$(HOST_EXE): tools/test_block.c kernel/src/block.c kernel/src/block_claim.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	mkdir -p build/tests
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
-build/tests/ahci-host$(HOST_EXE): tools/test_ahci.c kernel/src/drivers/ahci.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+build/tests/ahci-host$(HOST_EXE): tools/test_ahci.c kernel/src/drivers/ahci.c kernel/src/sha256.c kernel/src/block.c kernel/src/block_claim.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	mkdir -p build/tests
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -DSRVROS_BLOCK_HOST_TEST -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/src/sha256.c kernel/src/block.c kernel/src/block_claim.c -Wl,--gc-sections -o $@
+
+.PHONY: test-air61-ssd-probe
+test-core: test-air61-ssd-probe
+test-air61-ssd-probe:
+	$(PYTHON) -m unittest discover -s tools -p 'test_air61_ssd_*.py'
 
 .PHONY: test-core
 test-core: test-console test-keyboard test-clock test-storage test-xhci
@@ -2112,17 +2280,17 @@ test-desktop: test-gui-wait
 .PHONY: test-net-worker
 test-net-worker: build/tests/net-worker-host$(HOST_EXE)
 	$<
-build/tests/net-worker-host$(HOST_EXE): tools/test_net_worker.c kernel/src/net.c $(KERNEL_HEADERS)
+build/tests/net-worker-host$(HOST_EXE): tools/test_net_worker.c kernel/src/net.c $(KERNEL_HEADERS) tools/net_bounded_legacy_stubs.c
 	mkdir -p build/tests
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< tools/net_bounded_legacy_stubs.c -Wl,--gc-sections -o $@
 test-core: test-net-worker
 
 .PHONY: test-net-lifetime
 test-net-lifetime: build/tests/net-lifetime-host$(HOST_EXE)
 	@for mode in close pending inherited backlog abort deadline fin-failure simultaneous future-ack wrap-ack syn-ack stale-hold stale-io reuse stale-wait rst-window rst-connect receive-window receive-duplicate terminal-error terminal-eof timewait-pressure repeat-syn allocation-outbound allocation-inbound allocation-backlog partial-ack partial-fin partial-window overlap-wrap window-order window-overlap window-handshake persist-reopen persist-responsive persist-data persist-silent persist-close ipv4-fragments packet-bounds option-invalid option-valid mss-passive mss-active mss-default mss-syn-wire; do $< $$mode || exit $$?; done
-build/tests/net-lifetime-host$(HOST_EXE): tools/test_net_lifetime.c kernel/src/net.c $(KERNEL_HEADERS)
+build/tests/net-lifetime-host$(HOST_EXE): tools/test_net_lifetime.c kernel/src/net.c $(KERNEL_HEADERS) tools/net_bounded_legacy_stubs.c
 	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< -Wl,--gc-sections -o $@
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< tools/net_bounded_legacy_stubs.c -Wl,--gc-sections -o $@
 test-core: test-net-lifetime
 
 .PHONY: test-syscall-cancel
@@ -2400,6 +2568,22 @@ $(USER_DESKSTUDY): $(ZIG) $(USER_CRT0_OBJ) $(DESKSTUDY_OBJ) $(USER_LIB_OBJ) user
 -include $(DESKSTUDY_OBJ:.o=.d)
 
 .PHONY: test-desktop
+test-desktop: test-display-profile
+.PHONY: test-display-profile
+test-display-profile: build/tests/display-profile-host$(HOST_EXE)
+	$<
+build/tests/display-profile-host$(HOST_EXE): tools/test_display_profile.c kernel/src/display_profile.c kernel/include/srvros/display_profile.h $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter %.c,$^) -o $@
+
+.PHONY: test-pro81-s3-display
+test-desktop: test-pro81-s3-display
+test-pro81-s3-display: build/tests/pro81-s3-display-host$(HOST_EXE)
+	$<
+build/tests/pro81-s3-display-host$(HOST_EXE): tools/test_pro81_s3_display.c kernel/src/drivers/pro81_s3_display.c kernel/include/srvros/pro81_s3_display.h $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -DSRVROS_PRO81_S3_DISPLAY_HOST_TEST -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter %.c,$^) -o $@
+
 test-core: test-desktop
 test-desktop: build/tests/desktop-host$(HOST_EXE) build/tests/gui-host$(HOST_EXE) build/tests/apple-trackpad-host$(HOST_EXE)
 	build/tests/desktop-host$(HOST_EXE)
@@ -2471,9 +2655,9 @@ build/tests/desktop-scene-host$(HOST_EXE): tools/test_desktop_scene.c shared/inc
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I $(DESK_WIDGETS_INCLUDE) -idirafter userspace/lib/include tools/test_desktop_scene.c userspace/deskd/scene.c $(DESKD_NOTICE_SRC) userspace/deskd/menus.c $(HOST_DESK_WIDGETS_A) userspace/widgets/render/desk_render.c userspace/widgets/render/desk_font.c -o $@
 
 test-desktop: build/tests/desktop-session-host$(HOST_EXE)
-build/tests/desktop-session-host$(HOST_EXE): userspace/deskd/operation_trace.h userspace/deskd/scene.c tools/test_desktop_session.c $(DESKD_NOTICE_SRC) userspace/deskd/notifications.h userspace/deskd/notification_view.h userspace/deskd/preferences.c userspace/deskd/preferences.h userspace/lib/src/desk_preferences.c userspace/deskd/deskd.c userspace/deskd/presentation.h userspace/deskd/loop_timing.h userspace/deskd/render_timing.h userspace/deskd/registry.h userspace/deskd/lifecycle_worker.h userspace/lib/include/srvros/desk_capture_job.h userspace/playwav/io_stress_volume.h userspace/deskd/battery_trial.h userspace/deskd/io_trial.h shared/include/srvros/perf_sample.h shared/include/srvros/desktop_trial.h userspace/deskd/scene.h shared/include/srvros/desktop_protocol.h userspace/widgets/render/desk_render.c userspace/lib/include/srvros/desk_log.h $(HOST_DESK_WIDGETS_A) $(DESK_WIDGETS_HEADERS) userspace/deskd/menus.c
+build/tests/desktop-session-host$(HOST_EXE): userspace/deskd/operation_trace.h userspace/deskd/scene.c tools/test_desktop_session.c $(DESKD_NOTICE_SRC) userspace/deskd/notifications.h userspace/deskd/notification_view.h userspace/deskd/preferences.c userspace/deskd/preferences.h userspace/lib/src/desk_preferences.c userspace/deskd/deskd.c userspace/deskd/display_settings.h userspace/deskd/presentation.h userspace/deskd/loop_timing.h userspace/deskd/render_timing.h userspace/deskd/registry.h userspace/deskd/lifecycle_worker.h userspace/deskd/app_launch.h $(APP_BUNDLE_SRC) $(APP_BUNDLE_HEADER) $(APP_STORE_SRC) $(APP_STORE_HEADER) userspace/lib/include/srvros/desk_capture_job.h userspace/playwav/io_stress_volume.h userspace/deskd/battery_trial.h userspace/deskd/io_trial.h shared/include/srvros/perf_sample.h shared/include/srvros/desktop_trial.h userspace/deskd/scene.h shared/include/srvros/desktop_protocol.h userspace/widgets/render/desk_render.c userspace/lib/include/srvros/desk_log.h $(HOST_DESK_WIDGETS_A) $(DESK_WIDGETS_HEADERS) userspace/deskd/menus.c
 	mkdir -p build/tests
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I $(DESK_WIDGETS_INCLUDE) -idirafter userspace/lib/include tools/test_desktop_session.c userspace/deskd/preferences.c userspace/lib/src/desk_preferences.c userspace/deskd/scene.c $(DESKD_NOTICE_SRC) userspace/deskd/menus.c $(HOST_DESK_WIDGETS_A) userspace/deskd/clipboard.c userspace/widgets/render/desk_render.c userspace/widgets/render/desk_font.c -Wl,--gc-sections -o $@
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I $(DESK_WIDGETS_INCLUDE) -idirafter userspace/lib/include -D_XOPEN_SOURCE=700 tools/test_desktop_session.c $(APP_BUNDLE_SRC) $(APP_STORE_SRC) userspace/deskd/preferences.c userspace/lib/src/desk_preferences.c userspace/deskd/scene.c $(DESKD_NOTICE_SRC) userspace/deskd/menus.c $(HOST_DESK_WIDGETS_A) userspace/deskd/clipboard.c userspace/widgets/render/desk_render.c userspace/widgets/render/desk_font.c -Wl,--gc-sections -o $@
 
 .PHONY: test-trackpad-capture
 .PHONY: test-loop-timing
@@ -2577,11 +2761,13 @@ $(USER_DESKFS): $(ZIG) $(USER_CRT0_OBJ) $(DESKFS_OBJ) $(USER_LIB_OBJ) userspace/
 	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) $(DESKFS_OBJ) $(USER_LIB_OBJ) -o $@
 -include $(DESKTOOLS_OBJ:.o=.d) $(DESKFS_OBJ:.o=.d)
 
+CALCULATOR_SRC := $(addprefix userspace/apps/desktools/,calculator.c calculator_programmer.c calculator_convert.c)
+CALCULATOR_HEADER := userspace/apps/desktools/calculator.h
 test-desktop: build/tests/desk-app-host$(HOST_EXE) build/tests/calculator-host$(HOST_EXE)
 build/tests/desk-app-host$(HOST_EXE): userspace/lib/include/srvros/desk_application.h userspace/lib/include/srvros/desk_connection.h userspace/lib/include/srvros/desk_app.h shared/include/srvros/desktop_protocol.h tools/test_desk_app.c userspace/lib/src/desk_app.c userspace/lib/src/desk_preferences.c userspace/widgets/render/desk_render.c userspace/widgets/render/desk_font.c userspace/widgets/render/desk_font_2x.inc
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -idirafter userspace/lib/include -I shared/include $(filter %.c,$^) -o $@
-build/tests/calculator-host$(HOST_EXE): tools/test_calculator.c userspace/apps/desktools/calculator.c userspace/lib/include/srvros/desk_theme_preferences.h
+build/tests/calculator-host$(HOST_EXE): tools/test_calculator.c $(CALCULATOR_SRC) $(CALCULATOR_HEADER)
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $(filter %.c %.a,$^) -lm -o $@
 
@@ -2777,7 +2963,7 @@ test-desktop: test-preferences
 .PHONY: test-settings
 test-settings: build/tests/settings-host$(HOST_EXE)
 	$<
-build/tests/settings-host$(HOST_EXE): tools/test_settings.c userspace/apps/desktools/settings.c userspace/apps/desktools/app.h userspace/lib/src/desk_preferences.c $(HOST_DESK_WIDGETS_A) $(DESK_WIDGETS_HEADERS) userspace/lib/include/srvros/desk_theme_preferences.h
+build/tests/settings-host$(HOST_EXE): tools/test_settings.c userspace/apps/desktools/settings.c userspace/apps/desktools/app.h userspace/lib/src/desk_preferences.c $(HOST_DESK_WIDGETS_A) $(DESK_WIDGETS_HEADERS) userspace/lib/include/srvros/desk_theme_preferences.h shared/include/srvros/desktop_wallpaper.h userspace/widgets/render/desk_render.c userspace/widgets/render/desk_font.c
 	mkdir -p build/tests
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -idirafter userspace/lib/include -I shared/include -I userspace/widgets/include tools/test_settings.c userspace/lib/src/desk_preferences.c $(HOST_DESK_WIDGETS_A) userspace/widgets/render/desk_render.c userspace/widgets/render/desk_font.c -o $@
 test-desktop: test-settings
@@ -2805,9 +2991,9 @@ test-widgets: test-table
 .PHONY: test-system
 test-system: build/tests/system-host$(HOST_EXE)
 	$<
-build/tests/system-host$(HOST_EXE): tools/test_system.c userspace/apps/desktools/system.c userspace/apps/desktools/app.h $(HOST_DESK_WIDGETS_A) $(DESK_WIDGETS_HEADERS) userspace/lib/include/srvros/desk_theme_preferences.h
+build/tests/system-host$(HOST_EXE): tools/test_system.c userspace/apps/desktools/system.c userspace/apps/desktools/app.h kernel/src/wifi_service.c kernel/src/drivers/mt76_selection.c $(HOST_DESK_WIDGETS_A) $(DESK_WIDGETS_HEADERS) userspace/lib/include/srvros/desk_theme_preferences.h
 	mkdir -p build/tests
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -idirafter userspace/lib/include -I shared/include -I userspace/widgets/include tools/test_system.c $(HOST_DESK_WIDGETS_A) userspace/widgets/render/desk_render.c userspace/widgets/render/desk_font.c -o $@
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -idirafter userspace/lib/include -I shared/include -I kernel/include -I userspace/widgets/include tools/test_system.c kernel/src/wifi_service.c kernel/src/drivers/mt76_selection.c $(HOST_DESK_WIDGETS_A) userspace/widgets/render/desk_render.c userspace/widgets/render/desk_font.c -o $@
 test-desktop: test-system
 
 .PHONY: test-prompt
@@ -2837,7 +3023,7 @@ test-core: test-file-verify
 .PHONY: test-files
 test-files: build/tests/files-host$(HOST_EXE)
 	$<
-build/tests/files-host$(HOST_EXE): tools/test_files.c userspace/apps/desktools/picker.c userspace/desktop_runtime/chooser.c userspace/apps/desktools/files_app.c userspace/apps/desktools/app.h shared/include/srvros/desktop_apps.h $(HOST_DESK_WIDGETS_A) $(DESK_WIDGETS_HEADERS) shared/include/srvros/desktop_file.h userspace/lib/include/srvros/desk_theme_preferences.h
+build/tests/files-host$(HOST_EXE): tools/test_files.c $(APP_BUNDLE_HEADER) userspace/apps/desktools/picker.c userspace/desktop_runtime/chooser.c userspace/apps/desktools/files_app.c userspace/apps/desktools/app.h shared/include/srvros/desktop_apps.h $(HOST_DESK_WIDGETS_A) $(DESK_WIDGETS_HEADERS) shared/include/srvros/desktop_file.h shared/include/srvros/sdxc.h userspace/lib/include/srvros/desk_theme_preferences.h
 	mkdir -p build/tests
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -idirafter userspace/lib/include -I shared/include -I userspace/widgets/include tools/test_files.c userspace/desktop_runtime/chooser.c $(HOST_DESK_WIDGETS_A) userspace/widgets/render/desk_render.c userspace/widgets/render/desk_font.c -o $@
 test-desktop: test-files
@@ -2902,6 +3088,14 @@ build/tests/tabs-host$(HOST_EXE): tools/test_tabs.c $(HOST_DESK_WIDGETS_A) $(DES
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -idirafter userspace/lib/include -I shared/include -I $(DESK_WIDGETS_INCLUDE) tools/test_tabs.c $(HOST_DESK_WIDGETS_A) userspace/widgets/render/desk_render.c userspace/widgets/render/desk_font.c -o $@
 
+.PHONY: test-posix-math
+test-core: test-posix-math
+test-posix-math: build/tests/posix-math-host$(HOST_EXE)
+	$<
+build/tests/posix-math-host$(HOST_EXE): tools/test_posix_math.c userspace/lib/src/posix_math.c userspace/lib/include/math.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -fno-builtin -idirafter userspace/lib/include $(filter %.c,$^) -o $@
+
 .PHONY: test-number
 test-core: test-number
 test-number: build/tests/number-host$(HOST_EXE)
@@ -2912,11 +3106,12 @@ build/tests/number-host$(HOST_EXE): tools/test_number.c userspace/lib/src/posix_
 
 .PHONY: test-calculator-app
 test-desktop: test-calculator-app
-test-calculator-app: build/tests/calculator-app-host$(HOST_EXE)
-	$<
-build/tests/calculator-app-host$(HOST_EXE): tools/test_calculator_app.c userspace/apps/desktools/calculator_app.c userspace/apps/desktools/calculator.c userspace/apps/desktools/app.h $(HOST_DESK_WIDGETS_A) $(DESK_WIDGETS_HEADERS) userspace/lib/include/srvros/desk_theme_preferences.h
+test-calculator-app: build/tests/calculator-app-host$(HOST_EXE) build/tests/calculator-host$(HOST_EXE)
+	$(word 1,$^)
+	$(word 2,$^)
+build/tests/calculator-app-host$(HOST_EXE): tools/test_calculator_app.c userspace/apps/desktools/calculator_app.c $(CALCULATOR_SRC) $(CALCULATOR_HEADER) userspace/apps/desktools/app.h $(HOST_DESK_WIDGETS_A) $(DESK_WIDGETS_HEADERS) userspace/lib/include/srvros/desk_theme_preferences.h
 	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -idirafter userspace/lib/include -I shared/include -I $(DESK_WIDGETS_INCLUDE) tools/test_calculator_app.c userspace/apps/desktools/calculator.c $(HOST_DESK_WIDGETS_A) userspace/widgets/render/desk_render.c userspace/widgets/render/desk_font.c -lm -o $@
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -idirafter userspace/lib/include -I shared/include -I $(DESK_WIDGETS_INCLUDE) tools/test_calculator_app.c $(CALCULATOR_SRC) $(HOST_DESK_WIDGETS_A) userspace/widgets/render/desk_render.c userspace/widgets/render/desk_font.c -lm -o $@
 
 .PHONY: test-image-view
 test-widgets: test-image-view
@@ -2963,9 +3158,9 @@ test-desktop: test-preview-app
 .PHONY: test-image-worker
 test-image-worker: build/tests/image-worker-host$(HOST_EXE)
 	$<
-build/tests/image-worker-host$(HOST_EXE): tools/test_image_worker.c userspace/imageworker/imageworker.c userspace/imageworker/decode.c userspace/imageworker/decode.h ports/upstream/stb/stb_image.h
+build/tests/image-worker-host$(HOST_EXE): tools/test_image_worker.c userspace/imageworker/imageworker.c userspace/imageworker/decode.c userspace/imageworker/decode.h userspace/imageworker/daylight_blend.h shared/include/srvros/wallpaper_daylight.h shared/include/srvros/wallpaper_daylight_data.h ports/upstream/stb/stb_image.h
 	@mkdir -p $(@D)
-	$(HOST_CC) -D_DEFAULT_SOURCE -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -idirafter userspace/lib/include -I shared/include tools/test_image_worker.c userspace/imageworker/decode.c -Wl,--gc-sections -o $@
+	$(HOST_CC) -D_DEFAULT_SOURCE -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -idirafter userspace/lib/include -I shared/include tools/test_image_worker.c userspace/imageworker/decode.c -Wl,--gc-sections -lm -o $@
 test-desktop: test-image-worker
 
 .PHONY: test-document-view
@@ -2975,6 +3170,15 @@ build/tests/document-view-host$(HOST_EXE): tools/test_document_view.c $(HOST_DES
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -idirafter userspace/lib/include -I shared/include -I userspace/widgets/include $< $(HOST_DESK_WIDGETS_A) userspace/widgets/render/desk_render.c userspace/widgets/render/desk_font.c -o $@
 test-desktop: test-document-view
+
+SRVPKG_OBJ := $(SRVPKG_CORE:%.c=build/%.c.o) build/userspace/srvpkg/review.c.o build/userspace/srvpkg/sha256.c.o
+$(SRVPKG_OBJ): USER_CFLAGS += -I kernel/include -I userspace/localauth/vendor -I ports/upstream/zlib -I $(DESK_WIDGETS_INCLUDE)
+build/userspace/srvpkg/sha256.c.o: kernel/src/sha256.c $(ZIG) $(USER_SYSROOT_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(USER_CFLAGS) -c $< -o $@
+$(USER_SRVPKG): $(ZIG) $(USER_CRT0_OBJ) $(SRVPKG_OBJ) build/userspace/localauth/vendor/monocypher.c.o $(ZLIB_OBJ) $(DESK_WIDGETS_A) $(USER_LIB_OBJ) userspace/app.ld
+	$(LD) $(USER_APP_LDFLAGS) $(filter %.o %.a,$^) -o $@
+-include $(SRVPKG_OBJ:.o=.d)
 
 DESKHELP_OBJ := build/userspace/apps/deskhelp/deskhelp.c.o build/userspace/apps/deskhelp/content.c.o
 $(DESKHELP_OBJ): USER_CFLAGS += -I $(DESK_WIDGETS_INCLUDE)
@@ -3255,7 +3459,7 @@ test-core: test-workspace-log
 test-workspace-log: build/tests/workspace-log-host$(HOST_EXE) build/tests/bootlog-host$(HOST_EXE)
 	build/tests/workspace-log-host$(HOST_EXE)
 	build/tests/bootlog-host$(HOST_EXE)
-build/tests/workspace-log-host$(HOST_EXE): tools/test_workspace_log.c kernel/src/workspace_log.c kernel/include/srvros/power.h kernel/include/srvros/workspace_log.h kernel/include/srvros/audio.h kernel/include/srvros/thermal.h kernel/include/srvros/exfat.h shared/include/srvros/audio_stream_abi.h shared/include/srvros/audio_abi.h shared/include/srvros/thermal_abi.h kernel/include/srvros/bootlog.h
+build/tests/workspace-log-host$(HOST_EXE): tools/test_workspace_log.c kernel/src/workspace_log.c kernel/include/srvros/bootlog.h kernel/include/srvros/power.h kernel/include/srvros/workspace_log.h kernel/include/srvros/audio.h kernel/include/srvros/thermal.h kernel/include/srvros/exfat.h shared/include/srvros/audio_stream_abi.h shared/include/srvros/audio_abi.h shared/include/srvros/thermal_abi.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include $< -o $@
 build/tests/bootlog-host$(HOST_EXE): tools/test_bootlog.c kernel/src/bootlog.c kernel/include/srvros/bootlog.h
@@ -3302,6 +3506,10 @@ test-desktop-host-tools:
 	$(PYTHON) tools/test_hardware_boot.py
 	$(PYTHON) tools/test_device_checks.py
 	$(PYTHON) tools/test_hardware_desktop.py
+	$(PYTHON) tools/test_trial.py
+	$(PYTHON) tools/test_trial_qualify.py
+	$(PYTHON) tools/test_trial_prepare.py
+	$(PYTHON) tools/test_trial_compare.py
 
 .PHONY: test-backlight
 test-core: test-backlight
@@ -3388,6 +3596,22 @@ build/tests/net-device-host$(HOST_EXE): tools/test_net_device.c kernel/src/net_d
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include $< -o $@
 
+.PHONY: test-mt76-net5
+test-core: test-mt76-net5
+test-mt76-net5: build/tests/mt76-net5-host$(HOST_EXE)
+	$<
+build/tests/mt76-net5-host$(HOST_EXE): tools/test_mt76_net5.c kernel/src/drivers/mt76_net5.c kernel/include/srvros/mt76_net5.h kernel/src/net_device.c kernel/include/srvros/net_device.h kernel/include/srvros/net.h kernel/include/srvros/timer.h shared/include/srvros/syscall_numbers.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_MT76_NET5_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include $< kernel/src/drivers/mt76_net5.c -o $@
+
+.PHONY: test-mt76-net5-stack
+test-core: test-mt76-net5-stack
+test-mt76-net5-stack: build/tests/mt76-net5-stack-host$(HOST_EXE)
+	$<
+build/tests/mt76-net5-stack-host$(HOST_EXE): tools/test_mt76_net5_stack.c kernel/src/net.c kernel/src/net_device.c kernel/src/drivers/mt76_net5.c $(KERNEL_HEADERS) tools/net_bounded_legacy_stubs.c
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_MT76_NET5_HOST_TEST -DSRVROS_NET_DEVICE_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include $< tools/net_bounded_legacy_stubs.c kernel/src/net_device.c kernel/src/drivers/mt76_net5.c -Wl,--gc-sections -o $@
+
 .PHONY: test-usb-ecm
 test-core: test-usb-ecm
 test-usb-ecm: build/tests/usb-ecm-host$(HOST_EXE)
@@ -3431,7 +3655,7 @@ build/tests/process-loader-host$(HOST_EXE): tools/test_process_loader.c kernel/s
 test-core: test-aml-boundary
 test-aml-boundary: build/tests/aml-boundary-host$(HOST_EXE)
 	$<
-build/tests/aml-boundary-host$(HOST_EXE): tools/test_aml_probe_boundary.c ports/srvros/uacpi/kernel/probe.c $(KERNEL_HEADERS) $(UACPI_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+build/tests/aml-boundary-host$(HOST_EXE): tools/test_aml_probe_boundary.c ports/srvros/uacpi/kernel/probe.c ports/srvros/uacpi/kernel/pro81_sleep_aml.c ports/srvros/uacpi/kernel/probe_session.h $(KERNEL_HEADERS) $(UACPI_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=gnu11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -DUACPI_REDUCED_HARDWARE -DUACPI_NATIVE_MMIO -I ports/upstream/uacpi/include -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
 
@@ -3451,9 +3675,58 @@ test-smc: build/tests/smc-host$(HOST_EXE) build/tests/smc-service-host$(HOST_EXE
 build/tests/smc-host$(HOST_EXE): tools/test_smc.c tools/smc_model.h kernel/src/drivers/smc_transport.c kernel/include/srvros/smc_transport.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include tools/test_smc.c kernel/src/drivers/smc_transport.c -o $@
-build/tests/smc-service-host$(HOST_EXE): tools/test_smc_service.c tools/smc_model.h kernel/src/drivers/smc.c kernel/src/drivers/smc_transport.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+build/tests/smc-service-host$(HOST_EXE): tools/test_smc_service.c tools/smc_model.h kernel/src/drivers/smc.c kernel/src/drivers/smc_transport.c kernel/src/drivers/battery_cache.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include tools/test_smc_service.c kernel/src/drivers/smc_transport.c -Wl,--gc-sections -o $@
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include tools/test_smc_service.c kernel/src/drivers/smc_transport.c kernel/src/drivers/battery_cache.c -Wl,--gc-sections -o $@
+
+# Explicit disposable guest fixture. Only the alternate SMC object admits its
+# synthetic transport. The ordinary kernel and ISO keep their native binding.
+.PHONY: smc-als-vm-kernel
+smc-als-vm-kernel: build/smc-als-vm/srvros.elf
+build/smc-als-vm/srvros.elf: $(filter-out build/kernel/src/drivers/smc.c.o,$(KERNEL_OBJ)) \
+	build/smc-als-vm/smc.c.o build/tools/fixtures/smc_als_vm.c.o kernel/linker.ld
+	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
+build/smc-als-vm/smc.c.o: kernel/src/drivers/smc.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_SMC_VM_FIXTURE -c $< -o $@
+-include build/smc-als-vm/smc.c.d build/tools/fixtures/smc_als_vm.c.d
+
+.PHONY: smc-lksb-vm-kernel
+smc-lksb-vm-kernel: build/smc-lksb-vm/srvros.elf
+build/smc-lksb-vm/srvros.elf: $(filter-out build/kernel/src/drivers/smc.c.o,$(KERNEL_OBJ)) \
+	build/smc-lksb-vm/smc.c.o build/tools/fixtures/smc_lksb_vm.c.o kernel/linker.ld
+	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
+build/smc-lksb-vm/smc.c.o: kernel/src/drivers/smc.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_SMC_VM_FIXTURE -DSRVROS_SMC_KEYBOARD_VM_FIXTURE -c $< -o $@
+-include build/smc-lksb-vm/smc.c.d build/tools/fixtures/smc_lksb_vm.c.d
+
+.PHONY: smc-fan-vm-kernel
+smc-fan-vm-kernel: build/smc-fan-vm/srvros.elf
+build/smc-fan-vm/srvros.elf: $(filter-out build/kernel/src/drivers/smc.c.o,$(KERNEL_OBJ)) \
+	build/smc-fan-vm/smc.c.o build/tools/fixtures/smc_fan_vm.c.o kernel/linker.ld
+	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
+build/smc-fan-vm/smc.c.o: kernel/src/drivers/smc.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_SMC_VM_FIXTURE -DSRVROS_SMC_FAN_VM_FIXTURE -c $< -o $@
+-include build/smc-fan-vm/smc.c.d build/tools/fixtures/smc_fan_vm.c.d
+
+LOWER_DEVICE_TESTS := build/tests/sdhci-pio$(HOST_EXE) build/tests/sdhci-card$(HOST_EXE) \
+	build/tests/usb-uvc$(HOST_EXE) build/tests/smc-fan-trial$(HOST_EXE) \
+	build/tests/smc-keyboard-trial$(HOST_EXE) build/tests/charger-policy$(HOST_EXE)
+.PHONY: test-lower-device-cores
+test-core: test-lower-device-cores
+test-lower-device-cores: $(LOWER_DEVICE_TESTS)
+	@set -e; for test in $^; do $$test; done
+build/tests/sdhci-pio$(HOST_EXE): tools/test_sdhci.c kernel/src/drivers/sdhci.c kernel/include/srvros/sdhci.h
+build/tests/sdhci-card$(HOST_EXE): tools/test_sdhci_card.c kernel/src/drivers/sdhci_card.c kernel/src/drivers/sdhci.c kernel/include/srvros/sdhci.h
+build/tests/usb-uvc$(HOST_EXE): tools/test_usb_uvc.c kernel/src/drivers/usb_uvc.c kernel/include/srvros/usb_uvc.h
+build/tests/smc-fan-trial$(HOST_EXE): tools/test_smc_fan_trial.c kernel/src/drivers/smc_fan_trial.c kernel/include/srvros/smc_fan_trial.h
+build/tests/smc-keyboard-trial$(HOST_EXE): tools/test_smc_keyboard_trial.c kernel/src/drivers/smc_keyboard_trial.c kernel/include/srvros/smc_keyboard_trial.h
+build/tests/charger-policy$(HOST_EXE): tools/test_charger_policy.c kernel/src/drivers/charger_policy.c kernel/include/srvros/charger_policy.h kernel/include/srvros/battery_service.h kernel/include/srvros/sbs_sample.h
+$(LOWER_DEVICE_TESTS):
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include $(filter %.c,$^) -o $@
 
 $(USER_PLAYWAV): $(ZIG) $(USER_CRT0_OBJ) build/userspace/playwav/playwav.c.o build/userspace/playwav/wav.c.o build/userspace/playwav/convert.c.o build/userspace/playwav/io_stress.c.o $(USER_LIB_OBJ) userspace/app.ld
 	mkdir -p $(dir $@)
@@ -3705,6 +3978,15 @@ build/tests/lapic-snapshot-host$(HOST_EXE): tools/test_lapic_snapshot.c kernel/s
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=gnu11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include $< -o $@
 
+.PHONY: test-mt76-probe
+test-core: test-mt76-probe
+test-mt76-probe: build/tests/mt76-probe-host$(HOST_EXE)
+	$<
+	$(PYTHON) tools/test_wifi_usb_inventory.py
+build/tests/mt76-probe-host$(HOST_EXE): tools/test_mt76_probe.c kernel/src/drivers/mt76_probe.c kernel/include/srvros/mt76_probe.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include tools/test_mt76_probe.c kernel/src/drivers/mt76_probe.c -o $@
+
 .PHONY: test-irq-completion
 test-core: test-irq-completion
 test-irq-completion: build/tests/irq-completion-host$(HOST_EXE)
@@ -3726,6 +4008,39 @@ test-core: test-battery-desktop-records
 test-battery-desktop-records:
 	$(PYTHON) tools/test_battery_desktop_records.py
 
+.PHONY: test-wifi-firmware-audit
+test-core: test-wifi-firmware-audit
+test-wifi-firmware-audit:
+	$(PYTHON) tools/test_wifi_firmware_audit.py
+
+.PHONY: test-mt76-bringup
+test-core: test-mt76-bringup
+test-mt76-bringup: build/tests/mt76-bringup-host$(HOST_EXE)
+	$<
+build/tests/mt76-bringup-host$(HOST_EXE): tools/test_mt76_bringup.c kernel/src/drivers/mt76_bringup.c kernel/src/drivers/mt76_probe.c kernel/include/srvros/mt76_bringup.h kernel/include/srvros/mt76_probe.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include tools/test_mt76_bringup.c kernel/src/drivers/mt76_bringup.c kernel/src/drivers/mt76_probe.c -o $@
+
+.PHONY: test-mt76-upload test-wifi-calibration-audit
+test-core: test-mt76-upload test-wifi-calibration-audit
+test-wifi-calibration-audit:
+	$(PYTHON) tools/test_wifi_calibration_audit.py
+test-mt76-upload: build/tests/mt76-upload-host$(HOST_EXE)
+	$<
+build/tests/mt76-upload-host$(HOST_EXE): tools/test_mt76_upload.c kernel/src/drivers/mt76_bringup.c kernel/src/drivers/mt76_probe.c kernel/include/srvros/mt76_bringup.h kernel/include/srvros/mt76_probe.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include tools/test_mt76_upload.c kernel/src/drivers/mt76_bringup.c kernel/src/drivers/mt76_probe.c -o $@
+
+.PHONY: test-mt76-prepare test-wifi-firmware-package
+test-core: test-mt76-prepare test-wifi-firmware-package
+test-wifi-firmware-package:
+	$(PYTHON) tools/test_wifi_firmware_package.py
+test-mt76-prepare: build/tests/mt76-prepare-host$(HOST_EXE)
+	$<
+build/tests/mt76-prepare-host$(HOST_EXE): tools/test_mt76_prepare.c kernel/src/drivers/mt76_bringup.c kernel/src/drivers/mt76_probe.c kernel/include/srvros/mt76_bringup.h kernel/include/srvros/mt76_probe.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include tools/test_mt76_prepare.c kernel/src/drivers/mt76_bringup.c kernel/src/drivers/mt76_probe.c -o $@
+
 .PHONY: test-battery-view
 test-core: test-battery-view
 test-battery-view: build/tests/battery-view$(HOST_EXE)
@@ -3733,6 +4048,40 @@ test-battery-view: build/tests/battery-view$(HOST_EXE)
 build/tests/battery-view$(HOST_EXE): tools/test_battery_view.c kernel/src/drivers/battery_cache.c userspace/widgets/src/battery.c userspace/widgets/include/srvros/desk_battery.h kernel/include/srvros/battery_snapshot.h shared/include/srvros/battery_abi.h shared/include/srvros/battery_control_abi.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include -I userspace/widgets/include tools/test_battery_view.c kernel/src/drivers/battery_cache.c userspace/widgets/src/battery.c -o $@
+
+.PHONY: test-mt76-firmware
+test-core: test-mt76-firmware
+test-mt76-firmware: build/tests/mt76-firmware-host$(HOST_EXE)
+	$<
+build/tests/mt76-firmware-host$(HOST_EXE): tools/test_mt76_firmware.c kernel/src/initramfs.c kernel/src/sha256.c kernel/src/drivers/mt76_firmware.c kernel/src/drivers/mt76_probe.c kernel/include/srvros/sha256.h kernel/include/srvros/mt76_bringup.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/initramfs.c kernel/src/sha256.c kernel/src/drivers/mt76_firmware.c kernel/src/drivers/mt76_probe.c -o $@
+
+.PHONY: test-mt76-mcu test-wifi-channel-policy
+test-core: test-mt76-mcu test-wifi-channel-policy
+test-wifi-channel-policy:
+	$(PYTHON) tools/test_wifi_channel_policy.py
+test-mt76-mcu: build/tests/mt76-mcu-host$(HOST_EXE)
+	$<
+build/tests/mt76-mcu-host$(HOST_EXE): tools/test_mt76_mcu.c kernel/src/drivers/mt76_mcu.c kernel/include/srvros/mt76_mcu.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include tools/test_mt76_mcu.c kernel/src/drivers/mt76_mcu.c -o $@
+
+.PHONY: test-mt76-radio
+test-core: test-mt76-radio
+test-mt76-radio: build/tests/mt76-radio-host$(HOST_EXE)
+	$<
+build/tests/mt76-radio-host$(HOST_EXE): tools/test_mt76_radio.c kernel/src/drivers/mt76_radio.c kernel/include/srvros/mt76_radio.h kernel/include/srvros/mt76_bringup.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include tools/test_mt76_radio.c kernel/src/drivers/mt76_radio.c -o $@
+
+.PHONY: test-mt76-mac
+test-core: test-mt76-mac
+test-mt76-mac: build/tests/mt76-mac-host$(HOST_EXE)
+	$<
+build/tests/mt76-mac-host$(HOST_EXE): tools/test_mt76_mac.c kernel/src/drivers/mt76_mcu.c kernel/include/srvros/mt76_mcu.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include tools/test_mt76_mac.c kernel/src/drivers/mt76_mcu.c -o $@
 
 .PHONY: test-battery-control
 test-core: test-battery-control
@@ -3798,6 +4147,62 @@ build/tests/battery-event-accounting$(HOST_EXE): tools/test_battery_event_accoun
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $< -o $@
 
+.PHONY: test-mt76-format
+test-core: test-mt76-format
+test-mt76-format: build/tests/mt76-format-host$(HOST_EXE)
+	$<
+build/tests/mt76-format-host$(HOST_EXE): tools/test_mt76_format.c kernel/src/drivers/mt76_mcu.c kernel/include/srvros/mt76_mcu.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include tools/test_mt76_format.c kernel/src/drivers/mt76_mcu.c -o $@
+
+.PHONY: test-mt76-bbp
+test-core: test-mt76-bbp
+test-mt76-bbp: build/tests/mt76-bbp-host$(HOST_EXE)
+	$<
+build/tests/mt76-bbp-host$(HOST_EXE): tools/test_mt76_bbp.c kernel/src/drivers/mt76_radio.c kernel/include/srvros/mt76_radio.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include tools/test_mt76_bbp.c kernel/src/drivers/mt76_radio.c -o $@
+
+.PHONY: test-mt76-bbp-core
+test-core: test-mt76-bbp-core
+test-mt76-bbp-core: build/tests/mt76-bbp-core-host$(HOST_EXE)
+	$<
+build/tests/mt76-bbp-core-host$(HOST_EXE): tools/test_mt76_bbp_core.c kernel/src/drivers/mt76_mcu.c kernel/include/srvros/mt76_mcu.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include tools/test_mt76_bbp_core.c kernel/src/drivers/mt76_mcu.c -o $@
+
+.PHONY: test-mt76-bbp-front
+test-core: test-mt76-bbp-front
+test-mt76-bbp-front: build/tests/mt76-bbp-front-host$(HOST_EXE)
+	$<
+build/tests/mt76-bbp-front-host$(HOST_EXE): tools/test_mt76_bbp_front.c kernel/src/drivers/mt76_mcu.c kernel/include/srvros/mt76_mcu.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include tools/test_mt76_bbp_front.c kernel/src/drivers/mt76_mcu.c -o $@
+
+.PHONY: test-mt76-bbp-agc
+test-core: test-mt76-bbp-agc
+test-mt76-bbp-agc: build/tests/mt76-bbp-agc-host$(HOST_EXE)
+	$<
+build/tests/mt76-bbp-agc-host$(HOST_EXE): tools/test_mt76_bbp_agc.c kernel/src/drivers/mt76_mcu.c kernel/include/srvros/mt76_mcu.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include tools/test_mt76_bbp_agc.c kernel/src/drivers/mt76_mcu.c -o $@
+
+.PHONY: test-mt76-bbp-batch
+test-core: test-mt76-bbp-batch
+test-mt76-bbp-batch: build/tests/mt76-bbp-batch-host$(HOST_EXE)
+	$<
+build/tests/mt76-bbp-batch-host$(HOST_EXE): tools/test_mt76_bbp_batch.c kernel/src/drivers/mt76_mcu.c kernel/include/srvros/mt76_mcu.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include tools/test_mt76_bbp_batch.c kernel/src/drivers/mt76_mcu.c -o $@
+
+.PHONY: test-mt76-compact
+test-core: test-mt76-compact
+test-mt76-compact: build/tests/mt76-compact-host$(HOST_EXE)
+	$<
+build/tests/mt76-compact-host$(HOST_EXE): tools/test_mt76_compact.c kernel/src/drivers/mt76_mcu.c kernel/include/srvros/mt76_mcu.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include tools/test_mt76_compact.c kernel/src/drivers/mt76_mcu.c -o $@
+
 .PHONY: test-process-lifetime
 test-core: test-process-lifetime
 test-process-lifetime: build/tests/process-lifetime-host$(HOST_EXE)
@@ -3815,6 +4220,47 @@ SCOPEPROBE_OBJ := build/userspace/scopeprobe/scopeprobe.c.o
 $(USER_SCOPEPROBE): $(ZIG) $(USER_CRT0_OBJ) $(SCOPEPROBE_OBJ) $(USER_LIB_OBJ) userspace/app.ld
 	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) $(SCOPEPROBE_OBJ) $(USER_LIB_OBJ) -o $@
 -include $(SCOPEPROBE_OBJ:.o=.d)
+
+LOCAL_AUTH_OBJ := $(addprefix build/userspace/localauth/,accounts.c.o console.c.o crypto.c.o vendor/monocypher.c.o)
+LOCAL_AUTH_DESKTOP := build/userspace/localauth/desktop_login.c.o
+LOCAL_AUTH_SIGNIN := build/userspace/localauth/signin.c.o $(LOCAL_AUTH_DESKTOP)
+LOCAL_AUTH_ENROLL := build/userspace/localauth/enroll.c.o $(LOCAL_AUTH_DESKTOP)
+LOCAL_AUTH_SESSION := build/userspace/localauth/session.c.o
+LOCAL_AUTH_RESET_TEST_OBJ := $(addprefix build/userspace/localauth/,accounts-reset-test.o enroll-reset-test.o)
+
+build/userspace/localauth/desktop_login.c.o: USER_CFLAGS += -I $(DESK_WIDGETS_INCLUDE)
+$(USER_LOCAL_SIGNIN): $(LOCAL_AUTH_SIGNIN) $(LOCAL_AUTH_OBJ) $(DESK_WIDGETS_A) $(USER_CRT0_OBJ) $(USER_LIB_OBJ) $(ZIG) userspace/app.ld
+	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) $(LOCAL_AUTH_SIGNIN) $(LOCAL_AUTH_OBJ) $(DESK_WIDGETS_A) $(USER_LIB_OBJ) -o $@
+
+$(USER_LOCAL_ENROLL): $(LOCAL_AUTH_ENROLL) $(LOCAL_AUTH_OBJ) $(DESK_WIDGETS_A) $(USER_CRT0_OBJ) $(USER_LIB_OBJ) $(ZIG) userspace/app.ld
+	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) $(LOCAL_AUTH_ENROLL) $(LOCAL_AUTH_OBJ) $(DESK_WIDGETS_A) $(USER_LIB_OBJ) -o $@
+
+$(USER_LOCAL_SESSION): $(LOCAL_AUTH_SESSION) $(USER_CRT0_OBJ) $(USER_LIB_OBJ) $(ZIG) userspace/app.ld
+	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) $(LOCAL_AUTH_SESSION) $(USER_LIB_OBJ) -o $@
+
+build/userspace/test_local_signin_session.elf: userspace/localauth/session.c $(USER_CRT0_OBJ) $(USER_LIB_OBJ) $(ZIG) userspace/app.ld
+	mkdir -p $(@D)
+	$(CC) $(USER_CFLAGS) -DLOCAL_AUTH_VM_TEST -c $< -o build/userspace/test_local_signin_session.o
+	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) build/userspace/test_local_signin_session.o $(USER_LIB_OBJ) -o $@
+
+build/userspace/localauth/%-reset-test.o: userspace/localauth/%.c $(ZIG)
+	mkdir -p $(@D)
+	$(CC) $(USER_CFLAGS) -DLOCAL_AUTH_ACCOUNT_VM_TEST -c $< -o $@
+
+LOCAL_AUTH_RESET_TEST_SUPPORT := $(filter-out build/userspace/localauth/accounts.c.o,$(LOCAL_AUTH_OBJ))
+build/userspace/test_local_auth_reset.elf: $(LOCAL_AUTH_RESET_TEST_OBJ) $(LOCAL_AUTH_RESET_TEST_SUPPORT) $(USER_CRT0_OBJ) $(USER_LIB_OBJ) $(ZIG) userspace/app.ld
+	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) $(LOCAL_AUTH_RESET_TEST_OBJ) $(LOCAL_AUTH_RESET_TEST_SUPPORT) $(USER_LIB_OBJ) -o $@
+
+-include $(LOCAL_AUTH_OBJ:.o=.d) $(LOCAL_AUTH_SIGNIN:.o=.d) $(LOCAL_AUTH_ENROLL:.o=.d) $(LOCAL_AUTH_SESSION:.o=.d) $(LOCAL_AUTH_RESET_TEST_OBJ:.o=.d)
+
+.PHONY: test-local-auth-crypto
+test-core: test-local-auth-crypto
+test-local-auth-crypto: build/tests/local-auth-crypto-host$(HOST_EXE)
+	$<
+
+build/tests/local-auth-crypto-host$(HOST_EXE): tools/test_local_auth_crypto.c userspace/localauth/crypto.c userspace/localauth/crypto.h userspace/localauth/vendor/monocypher.c userspace/localauth/vendor/monocypher.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=gnu11 -O2 -Wall -Wextra -Werror $< userspace/localauth/vendor/monocypher.c -o $@
 
 .PHONY: test-desktop-battery-trial
 test-core: test-desktop-battery-trial
@@ -3894,9 +4340,9 @@ test-storage-wait-result:
 test-core: test-tcp-accept
 test-tcp-accept: build/tests/tcp-accept-host$(HOST_EXE)
 	$<
-build/tests/tcp-accept-host$(HOST_EXE): tools/test_tcp_accept.c kernel/src/net.c $(KERNEL_HEADERS)
+build/tests/tcp-accept-host$(HOST_EXE): tools/test_tcp_accept.c kernel/src/net.c $(KERNEL_HEADERS) tools/net_bounded_legacy_stubs.c
 	mkdir -p build/tests
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< tools/net_bounded_legacy_stubs.c -Wl,--gc-sections -o $@
 
 .PHONY: test-e1000-rx
 test-core: test-e1000-rx
@@ -3905,6 +4351,242 @@ test-e1000-rx: build/tests/e1000-rx-host$(HOST_EXE)
 build/tests/e1000-rx-host$(HOST_EXE): tools/test_e1000_rx.c kernel/src/drivers/e1000.c $(KERNEL_HEADERS)
 	mkdir -p build/tests
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
+
+.PHONY: test-mt76-rf-probe
+test-core: test-mt76-rf-probe
+test-mt76-rf-probe: build/tests/mt76-rf-probe-host$(HOST_EXE)
+	build/tests/mt76-rf-probe-host$(HOST_EXE)
+build/tests/mt76-rf-probe-host$(HOST_EXE): tools/test_mt76_rf_probe.c kernel/src/drivers/mt76_mcu.c kernel/include/srvros/mt76_mcu.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_mcu.c -o $@
+
+.PHONY: test-mt76-rf-central
+test-core: test-mt76-rf-central
+test-mt76-rf-central: build/tests/mt76-rf-central-host$(HOST_EXE)
+	build/tests/mt76-rf-central-host$(HOST_EXE)
+build/tests/mt76-rf-central-host$(HOST_EXE): tools/test_mt76_rf_central.c kernel/src/drivers/mt76_mcu.c kernel/include/srvros/mt76_mcu.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_mcu.c -o $@
+
+.PHONY: test-mt76-rf-six
+test-core: test-mt76-rf-six
+test-mt76-rf-six: build/tests/mt76-rf-six-host$(HOST_EXE)
+	build/tests/mt76-rf-six-host$(HOST_EXE)
+build/tests/mt76-rf-six-host$(HOST_EXE): tools/test_mt76_rf_six.c kernel/src/drivers/mt76_mcu.c kernel/include/srvros/mt76_mcu.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_mcu.c -o $@
+
+.PHONY: test-mt76-rf-csr
+test-core: test-mt76-rf-csr
+test-mt76-rf-csr: build/tests/mt76-rf-csr-host$(HOST_EXE)
+	build/tests/mt76-rf-csr-host$(HOST_EXE)
+build/tests/mt76-rf-csr-host$(HOST_EXE): tools/test_mt76_rf_csr.c kernel/src/drivers/mt76_mcu.c kernel/include/srvros/mt76_mcu.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_mcu.c -o $@
+
+.PHONY: test-mt76-rf-write
+test-core: test-mt76-rf-write
+test-mt76-rf-write: build/tests/mt76-rf-write-host$(HOST_EXE)
+	build/tests/mt76-rf-write-host$(HOST_EXE)
+build/tests/mt76-rf-write-host$(HOST_EXE): tools/test_mt76_rf_write.c kernel/src/drivers/mt76_mcu.c kernel/include/srvros/mt76_mcu.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_mcu.c -o $@
+
+.PHONY: test-mt76-rf-state
+test-core: test-mt76-rf-state
+test-mt76-rf-state: build/tests/mt76-rf-state-host$(HOST_EXE)
+	build/tests/mt76-rf-state-host$(HOST_EXE)
+build/tests/mt76-rf-state-host$(HOST_EXE): tools/test_mt76_rf_state.c kernel/src/drivers/mt76_mcu.c kernel/include/srvros/mt76_mcu.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_mcu.c -o $@
+
+.PHONY: test-mt76-rf-table
+test-core: test-mt76-rf-table
+test-mt76-rf-table: build/tests/mt76-rf-table-host$(HOST_EXE)
+	build/tests/mt76-rf-table-host$(HOST_EXE)
+build/tests/mt76-rf-table-host$(HOST_EXE): tools/test_mt76_rf_table.c kernel/src/drivers/mt76_mcu.c kernel/include/srvros/mt76_mcu.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_mcu.c -o $@
+
+.PHONY: test-mt76-rf-bank5
+test-core: test-mt76-rf-bank5
+test-mt76-rf-bank5: build/tests/mt76-rf-bank5-host$(HOST_EXE)
+	build/tests/mt76-rf-bank5-host$(HOST_EXE)
+build/tests/mt76-rf-bank5-host$(HOST_EXE): tools/test_mt76_rf_bank5.c kernel/src/drivers/mt76_mcu.c kernel/include/srvros/mt76_mcu.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_mcu.c -o $@
+
+.PHONY: test-mt76-rf-bank6
+test-core: test-mt76-rf-bank6
+test-mt76-rf-bank6: build/tests/mt76-rf-bank6-host$(HOST_EXE)
+	build/tests/mt76-rf-bank6-host$(HOST_EXE)
+build/tests/mt76-rf-bank6-host$(HOST_EXE): tools/test_mt76_rf_bank6.c kernel/src/drivers/mt76_mcu.c kernel/include/srvros/mt76_mcu.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_mcu.c -o $@
+
+.PHONY: test-mt76-rf-vga
+test-core: test-mt76-rf-vga
+test-mt76-rf-vga: build/tests/mt76-rf-vga-host$(HOST_EXE)
+	build/tests/mt76-rf-vga-host$(HOST_EXE)
+build/tests/mt76-rf-vga-host$(HOST_EXE): tools/test_mt76_rf_vga.c kernel/src/drivers/mt76_mcu.c kernel/include/srvros/mt76_mcu.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_mcu.c -o $@
+
+.PHONY: test-mt76-rf-g20
+test-core: test-mt76-rf-g20
+test-mt76-rf-g20: build/tests/mt76-rf-g20-host$(HOST_EXE)
+	build/tests/mt76-rf-g20-host$(HOST_EXE)
+build/tests/mt76-rf-g20-host$(HOST_EXE): tools/test_mt76_rf_g20.c kernel/src/drivers/mt76_mcu.c kernel/include/srvros/mt76_mcu.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_mcu.c -o $@
+
+.PHONY: test-mt76-rf-trim
+test-core: test-mt76-rf-trim
+test-mt76-rf-trim: build/tests/mt76-rf-trim-host$(HOST_EXE)
+	build/tests/mt76-rf-trim-host$(HOST_EXE)
+build/tests/mt76-rf-trim-host$(HOST_EXE): tools/test_mt76_rf_trim.c kernel/src/drivers/mt76_mcu.c kernel/include/srvros/mt76_mcu.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_mcu.c -o $@
+
+.PHONY: test-mt76-rf-cal
+test-core: test-mt76-rf-cal
+test-mt76-rf-cal: build/tests/mt76-rf-cal-host$(HOST_EXE)
+	build/tests/mt76-rf-cal-host$(HOST_EXE)
+build/tests/mt76-rf-cal-host$(HOST_EXE): tools/test_mt76_rf_cal.c kernel/src/drivers/mt76_mcu.c kernel/include/srvros/mt76_mcu.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_mcu.c -o $@
+
+.PHONY: test-mt76-rf-wait
+test-core: test-mt76-rf-wait
+test-mt76-rf-wait: build/tests/mt76-rf-wait-host$(HOST_EXE)
+	build/tests/mt76-rf-wait-host$(HOST_EXE)
+build/tests/mt76-rf-wait-host$(HOST_EXE): tools/test_mt76_rf_wait.c kernel/src/drivers/mt76_mcu.c kernel/include/srvros/mt76_mcu.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_mcu.c -o $@
+
+.PHONY: test-mt76-path
+test-core: test-mt76-path
+test-mt76-path: build/tests/mt76-path-host$(HOST_EXE)
+	build/tests/mt76-path-host$(HOST_EXE)
+build/tests/mt76-path-host$(HOST_EXE): tools/test_mt76_path.c kernel/src/drivers/mt76_mcu.c kernel/include/srvros/mt76_mcu.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_mcu.c -o $@
+
+.PHONY: test-mt76-channel-state
+test-core: test-mt76-channel-state
+test-mt76-channel-state: build/tests/mt76-channel-state-host$(HOST_EXE)
+	build/tests/mt76-channel-state-host$(HOST_EXE)
+build/tests/mt76-channel-state-host$(HOST_EXE): tools/test_mt76_channel_state.c kernel/src/drivers/mt76_mcu.c kernel/include/srvros/mt76_mcu.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_mcu.c -o $@
+
+.PHONY: test-mt76-channel-observe
+test-core: test-mt76-channel-observe
+test-mt76-channel-observe: build/tests/mt76-channel-observe-host$(HOST_EXE)
+	build/tests/mt76-channel-observe-host$(HOST_EXE)
+build/tests/mt76-channel-observe-host$(HOST_EXE): tools/test_mt76_channel_observe.c kernel/src/drivers/mt76_mcu.c kernel/include/srvros/mt76_mcu.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_mcu.c -o $@
+
+.PHONY: test-mt76-usb-cycle
+test-core: test-mt76-usb-cycle
+test-mt76-usb-cycle: build/tests/mt76-usb-cycle-host$(HOST_EXE)
+	build/tests/mt76-usb-cycle-host$(HOST_EXE)
+build/tests/mt76-usb-cycle-host$(HOST_EXE): tools/test_mt76_usb_cycle.c kernel/src/drivers/mt76_mcu.c kernel/include/srvros/mt76_mcu.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_mcu.c -o $@
+
+.PHONY: test-mt76-bw-observe
+test-core: test-mt76-bw-observe
+test-mt76-bw-observe: build/tests/mt76-bw-observe-host$(HOST_EXE)
+	build/tests/mt76-bw-observe-host$(HOST_EXE)
+build/tests/mt76-bw-observe-host$(HOST_EXE): tools/test_mt76_bw_observe.c kernel/src/drivers/mt76_mcu.c kernel/include/srvros/mt76_mcu.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_mcu.c -o $@
+
+.PHONY: test-mt76-bbp20
+test-core: test-mt76-bbp20
+test-mt76-bbp20: build/tests/mt76-bbp20-host$(HOST_EXE)
+	build/tests/mt76-bbp20-host$(HOST_EXE)
+build/tests/mt76-bbp20-host$(HOST_EXE): tools/test_mt76_bbp20.c kernel/src/drivers/mt76_mcu.c kernel/include/srvros/mt76_mcu.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_mcu.c -o $@
+
+.PHONY: test-mt76-channel-probe
+test-core: test-mt76-channel-probe
+test-mt76-channel-probe: build/tests/mt76-channel-probe-host$(HOST_EXE)
+	build/tests/mt76-channel-probe-host$(HOST_EXE)
+build/tests/mt76-channel-probe-host$(HOST_EXE): tools/test_mt76_channel_probe.c kernel/src/drivers/mt76_mcu.c kernel/include/srvros/mt76_mcu.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_mcu.c -o $@
+
+.PHONY: test-mt76-rf-band2g
+test-core: test-mt76-rf-band2g
+test-mt76-rf-band2g: build/tests/mt76-rf-band2g-host$(HOST_EXE)
+	build/tests/mt76-rf-band2g-host$(HOST_EXE)
+build/tests/mt76-rf-band2g-host$(HOST_EXE): tools/test_mt76_rf_band2g.c kernel/src/drivers/mt76_mcu.c kernel/include/srvros/mt76_mcu.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_mcu.c -o $@
+
+
+.PHONY: test-mt76-band-mac
+test-core: test-mt76-band-mac
+test-mt76-band-mac: build/tests/mt76-band-mac-host$(HOST_EXE)
+	build/tests/mt76-band-mac-host$(HOST_EXE)
+build/tests/mt76-band-mac-host$(HOST_EXE): tools/test_mt76_band_mac.c kernel/src/drivers/mt76_mcu.c kernel/include/srvros/mt76_mcu.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_mcu.c -o $@
+
+.PHONY: test-mt76-synth1
+test-core: test-mt76-synth1
+test-mt76-synth1: build/tests/mt76-synth1-host$(HOST_EXE)
+	build/tests/mt76-synth1-host$(HOST_EXE)
+build/tests/mt76-synth1-host$(HOST_EXE): tools/test_mt76_synth1.c kernel/src/drivers/mt76_mcu.c kernel/include/srvros/mt76_mcu.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_mcu.c -o $@
+
+.PHONY: test-mt76-post
+test-core: test-mt76-post
+test-mt76-post: build/tests/mt76-post-host$(HOST_EXE)
+	build/tests/mt76-post-host$(HOST_EXE)
+build/tests/mt76-post-host$(HOST_EXE): tools/test_mt76_post.c kernel/src/drivers/mt76_mcu.c kernel/include/srvros/mt76_mcu.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_mcu.c -o $@
+
+
+.PHONY: test-mt76-post-mac
+test-core: test-mt76-post-mac
+test-mt76-post-mac: build/tests/mt76-post-mac-host$(HOST_EXE)
+	build/tests/mt76-post-mac-host$(HOST_EXE)
+build/tests/mt76-post-mac-host$(HOST_EXE): tools/test_mt76_post_mac.c kernel/src/drivers/mt76_mcu.c kernel/include/srvros/mt76_mcu.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_mcu.c -o $@
+
+.PHONY: test-mt76-gain-inventory
+test-core: test-mt76-gain-inventory
+test-mt76-gain-inventory: build/tests/mt76-gain-inventory-host$(HOST_EXE)
+	build/tests/mt76-gain-inventory-host$(HOST_EXE)
+build/tests/mt76-gain-inventory-host$(HOST_EXE): tools/test_mt76_gain_inventory.c kernel/src/drivers/mt76_mcu.c kernel/include/srvros/mt76_mcu.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_mcu.c -o $@
+
+
+build/tests/mt76-channel-bbp-host$(HOST_EXE): tools/test_mt76_channel_bbp.c kernel/src/drivers/mt76_mcu.c kernel/include/srvros/mt76_mcu.h
+	@mkdir -p build/tests
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -Ikernel/include tools/test_mt76_channel_bbp.c kernel/src/drivers/mt76_mcu.c -o $@
+.PHONY: test-mt76-channel-bbp
+test-mt76-channel-bbp: build/tests/mt76-channel-bbp-host$(HOST_EXE)
+	$<
+
+test-core: test-mt76-channel-bbp
+
+.PHONY: test-mt76-post-vco
+test-core: test-mt76-post-vco
+test-mt76-post-vco: build/tests/mt76-post-vco-host$(HOST_EXE)
+	build/tests/mt76-post-vco-host$(HOST_EXE)
+build/tests/mt76-post-vco-host$(HOST_EXE): tools/test_mt76_post_vco.c kernel/src/drivers/mt76_mcu.c kernel/include/srvros/mt76_mcu.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_mcu.c -o $@
 
 .PHONY: test-battery-startup-timing
 test-core: test-battery-startup-timing
@@ -4060,6 +4742,37 @@ test-core: test-event-adapters
 test-event-adapters:
 	CC="$(HOST_CC)" $(PYTHON) tools/test_event_adapters.py
 
+.PHONY: test-mt76-agc-state
+test-core: test-mt76-agc-state
+test-mt76-agc-state: build/tests/mt76-agc-state-host$(HOST_EXE)
+	build/tests/mt76-agc-state-host$(HOST_EXE)
+build/tests/mt76-agc-state-host$(HOST_EXE): tools/test_mt76_agc_state.c kernel/src/drivers/mt76_mcu.c kernel/include/srvros/mt76_mcu.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_mcu.c -o $@
+
+.PHONY: test-mt76-rx5
+test-core: test-mt76-rx5
+test-mt76-rx5: build/tests/mt76-rx5-host$(HOST_EXE)
+	./build/tests/mt76-rx5-host$(HOST_EXE)
+build/tests/mt76-rx5-host$(HOST_EXE): tools/test_mt76_rx5.c tools/test_mt76_rx.c kernel/src/drivers/mt76_rx.c kernel/include/srvros/mt76_rx.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_rx.c -o $@
+
+.PHONY: test-mt76-rx
+test-core: test-mt76-rx
+test-mt76-rx: build/tests/mt76-rx-host$(HOST_EXE)
+	$<
+build/tests/mt76-rx-host$(HOST_EXE): tools/test_mt76_rx.c kernel/src/drivers/mt76_rx.c kernel/include/srvros/mt76_rx.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_rx.c -o $@
+
+.PHONY: test-mt76-calibration
+test-core: test-mt76-calibration
+test-mt76-calibration: build/tests/mt76-calibration-host$(HOST_EXE)
+	$<
+build/tests/mt76-calibration-host$(HOST_EXE): tools/test_mt76_calibration.c kernel/src/drivers/mt76_calibration.c kernel/include/srvros/mt76_calibration.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_calibration.c -o $@
 .PHONY: test-exfat-import
 test-core: test-exfat-import
 test-exfat-import:
@@ -4105,6 +4818,47 @@ build/tests/scheduler-trace-host$(HOST_EXE): tools/test_scheduler_trace.c kernel
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
 test-core: test-scheduler-trace
 
+.PHONY: test-mt76-mac-cycle
+test-core: test-mt76-mac-cycle
+test-mt76-mac-cycle: build/tests/mt76-mac-cycle-host$(HOST_EXE)
+	$<
+build/tests/mt76-mac-cycle-host$(HOST_EXE): tools/test_mt76_mac_cycle.c kernel/src/drivers/mt76_mac_cycle.c kernel/include/srvros/mt76_mac_cycle.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_mac_cycle.c -o $@
+
+.PHONY: test-mt76-calibration-probe
+test-core: test-mt76-calibration-probe
+test-mt76-calibration-probe: build/tests/mt76-calibration-probe-host$(HOST_EXE)
+	$<
+build/tests/mt76-calibration-probe-host$(HOST_EXE): tools/test_mt76_calibration_probe.c kernel/src/drivers/mt76_calibration.c kernel/include/srvros/mt76_calibration.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_calibration.c -o $@
+
+.PHONY: test-mt76-poweron5-calibration
+test-core: test-mt76-poweron5-calibration
+test-mt76-poweron5-calibration: build/tests/mt76-poweron5-calibration-host$(HOST_EXE)
+	./build/tests/mt76-poweron5-calibration-host$(HOST_EXE)
+build/tests/mt76-poweron5-calibration-host$(HOST_EXE): tools/test_mt76_poweron_calibration.c kernel/src/drivers/mt76_poweron_calibration.c kernel/src/drivers/mt76_bringup.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -DMT76_TEST_HIGH -ffunction-sections -fdata-sections -I kernel/include $< kernel/src/drivers/mt76_poweron_calibration.c kernel/src/drivers/mt76_bringup.c -Wl,--gc-sections -o $@
+
+.PHONY: test-mt76-poweron-calibration
+test-core: test-mt76-poweron-calibration
+test-mt76-poweron-calibration: build/tests/mt76-poweron-calibration-host$(HOST_EXE)
+	./$<
+build/tests/mt76-poweron-calibration-host$(HOST_EXE): tools/test_mt76_poweron_calibration.c kernel/src/drivers/mt76_poweron_calibration.c kernel/src/drivers/mt76_bringup.c kernel/include/srvros/mt76_poweron_calibration.h $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include $< kernel/src/drivers/mt76_poweron_calibration.c kernel/src/drivers/mt76_bringup.c -Wl,--gc-sections -o $@
+
+.PHONY: test-mt76-rx-window
+test-core: test-mt76-rx-window
+test-mt76-rx-window: build/tests/mt76-rx-window-host$(HOST_EXE)
+	$(HOST_RUN) $<
+
+build/tests/mt76-rx-window-host$(HOST_EXE): tools/test_mt76_rx_window.c kernel/src/drivers/mt76_rx_window.c kernel/src/drivers/mt76_rx.c kernel/include/srvros/mt76_rx_window.h kernel/include/srvros/mt76_rx.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_rx_window.c kernel/src/drivers/mt76_rx.c -o $@
+
 .PHONY: test-operation-timing
 test-operation-timing:
 	$(PYTHON) tools/test_operation_timing.py
@@ -4114,6 +4868,15 @@ build/tests/capture-transport-host$(HOST_EXE): tools/test_capture_transport.c us
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -idirafter userspace/lib/include $< -Wl,--gc-sections -o $@
 
+.PHONY: test-mt76-discovery
+test-core: test-mt76-discovery
+test-mt76-discovery: build/tests/mt76-discovery-host$(HOST_EXE)
+	$(HOST_RUN) $<
+
+build/tests/mt76-discovery-host$(HOST_EXE): tools/test_mt76_discovery.c kernel/src/drivers/mt76_discovery.c kernel/src/drivers/mt76_rx_window.c kernel/src/drivers/mt76_rx.c kernel/include/srvros/mt76_discovery.h $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_discovery.c kernel/src/drivers/mt76_rx_window.c kernel/src/drivers/mt76_rx.c -o $@
+
 .PHONY: test-audio-io-volume
 test-audio-io-volume: build/tests/audio-io-volume-host$(HOST_EXE)
 	$<
@@ -4121,6 +4884,24 @@ build/tests/audio-io-volume-host$(HOST_EXE): tools/test_audio_io_volume.c usersp
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $< -o $@
 test-core: test-audio-io-volume
+
+.PHONY: test-mt76-channel-plan
+test-core: test-mt76-channel-plan
+test-mt76-channel-plan: build/tests/mt76-channel-plan-host$(HOST_EXE)
+	$(HOST_RUN) $< tools/fixtures/mt7610-us-channel-plan.bin
+
+build/tests/mt76-channel-plan-host$(HOST_EXE): tools/test_mt76_channel_plan.c kernel/src/drivers/mt76_channel_plan.c kernel/include/srvros/mt76_channel_plan.h tools/fixtures/mt7610-us-channel-plan.bin
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_channel_plan.c -o $@
+
+.PHONY: test-mt76-channel-tune
+test-core: test-mt76-channel-tune
+test-mt76-channel-tune: build/tests/mt76-channel-tune-host$(HOST_EXE)
+	$(HOST_RUN) $< tools/fixtures/mt7610-us-channel-plan.bin
+
+build/tests/mt76-channel-tune-host$(HOST_EXE): tools/test_mt76_channel_tune.c kernel/src/drivers/mt76_channel_tune.c kernel/include/srvros/mt76_channel_tune.h kernel/src/drivers/mt76_channel_plan.c tools/fixtures/mt7610-us-channel-plan.bin
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_channel_tune.c kernel/src/drivers/mt76_channel_plan.c -o $@
 
 .PHONY: test-desktop-power
 test-core: test-desktop-power
@@ -4135,9 +4916,17 @@ build/tests/desktop-power$(HOST_EXE): tools/test_desktop_power.c userspace/deskd
 test-core: test-lifecycle-wait
 test-lifecycle-wait: build/tests/lifecycle-wait$(HOST_EXE)
 	$<
-build/tests/lifecycle-wait$(HOST_EXE): tools/test_lifecycle_wait.c userspace/deskd/lifecycle_worker.h userspace/lib/include/srvros/desk_launch_owner.h userspace/lib/include/srvros/sys.h userspace/lib/include/srvros/profile_session.h userspace/lib/include/srvros/profile_paths.h
+build/tests/lifecycle-wait$(HOST_EXE): tools/test_lifecycle_wait.c userspace/deskd/lifecycle_worker.h userspace/deskd/app_launch.h $(APP_BUNDLE_SRC) $(APP_BUNDLE_HEADER) $(APP_STORE_SRC) $(APP_STORE_HEADER) userspace/lib/include/srvros/desk_launch_owner.h userspace/lib/include/srvros/sys.h userspace/lib/include/srvros/profile_session.h userspace/lib/include/srvros/profile_paths.h
 	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -pthread -idirafter userspace/lib/include -I shared/include $< -o $@
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -D_XOPEN_SOURCE=700 -pthread -idirafter userspace/lib/include -I shared/include $(filter %.c,$^) -o $@
+
+.PHONY: test-mt76-scan
+test-core: test-mt76-scan
+test-mt76-scan: build/tests/mt76-scan-host$(HOST_EXE)
+	$(HOST_RUN) $<
+build/tests/mt76-scan-host$(HOST_EXE): tools/test_mt76_scan.c kernel/src/drivers/mt76_scan.c kernel/src/drivers/mt76_channel_plan.c kernel/src/drivers/mt76_rx.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_scan.c kernel/src/drivers/mt76_channel_plan.c kernel/src/drivers/mt76_rx.c -o $@
 
 .PHONY: test-process-event
 test-core: test-process-event
@@ -4146,6 +4935,45 @@ test-process-event: build/tests/process-event-host$(HOST_EXE)
 build/tests/process-event-host$(HOST_EXE): tools/test_process_event.c kernel/src/process.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
+
+.PHONY: test-wifi-scan-log
+test-core: test-wifi-scan-log
+test-wifi-scan-log:
+	$(PYTHON) -m unittest discover -s tools -p test_wifi_scan_log.py
+
+.PHONY: test-mt76-scan-batch
+test-core: test-mt76-scan-batch
+test-mt76-scan-batch: build/tests/mt76-scan-batch-host$(HOST_EXE)
+	$(HOST_RUN) $<
+build/tests/mt76-scan-batch-host$(HOST_EXE): tools/test_mt76_scan_batch.c kernel/src/drivers/mt76_scan_batch.c kernel/src/drivers/mt76_scan.c kernel/src/drivers/mt76_discovery.c kernel/src/drivers/mt76_rx_window.c kernel/src/drivers/mt76_channel_plan.c kernel/src/drivers/mt76_rx.c kernel/src/drivers/mt76_selection.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_scan_batch.c kernel/src/drivers/mt76_scan.c kernel/src/drivers/mt76_discovery.c kernel/src/drivers/mt76_rx_window.c kernel/src/drivers/mt76_channel_plan.c kernel/src/drivers/mt76_rx.c kernel/src/drivers/mt76_selection.c -o $@
+
+.PHONY: test-wifi-burst-log
+test-core: test-wifi-burst-log
+test-wifi-burst-log:
+	$(PYTHON) -m unittest discover -s tools -p test_wifi_burst_log.py
+
+.PHONY: test-mt76-selection
+test-core: test-mt76-selection
+test-mt76-selection: build/tests/mt76-selection-host$(HOST_EXE)
+	$<
+build/tests/mt76-selection-host$(HOST_EXE): tools/test_mt76_selection.c kernel/src/drivers/mt76_selection.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_selection.c -o $@
+
+.PHONY: test-wifi-service test-wifi-syscall
+test-core: test-wifi-service test-wifi-syscall
+test-wifi-service: build/tests/wifi-service-host$(HOST_EXE)
+	$<
+build/tests/wifi-service-host$(HOST_EXE): tools/test_wifi_service.c kernel/src/wifi_service.c kernel/src/drivers/mt76_selection.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include $< kernel/src/drivers/mt76_selection.c -o $@
+test-wifi-syscall: build/tests/wifi-syscall-host$(HOST_EXE)
+	$<
+build/tests/wifi-syscall-host$(HOST_EXE): tools/test_wifi_syscall.c kernel/src/arch/x86_64/syscall.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I kernel/src/arch/x86_64 -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
 
 
 # MP request exists only in this explicit diagnostic ELF. Ordinary objects and
@@ -4191,6 +5019,11 @@ build/tests/ap-probe-host$(HOST_EXE): tools/test_ap_probe.c kernel/include/srvro
 	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -I kernel/include $< -o $@
 test-core: test-ap-probe
 
+.PHONY: test-wifi-ui-log
+test-core: test-wifi-ui-log
+test-wifi-ui-log:
+	$(PYTHON) -m unittest discover -s tools -p test_wifi_ui_log.py
+
 build/ap-probe/scheduler.o: kernel/src/scheduler.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -c $< -o $@
@@ -4199,12 +5032,12 @@ build/ap-probe/scheduler.o: kernel/src/scheduler.c $(ZIG) $(LIMINE_PROTOCOL_DIR)
 .PHONY: test-net-datagram test-posix-datagram
 test-net-datagram: build/tests/net-datagram-host$(HOST_EXE)
 	@for mode in icmp-checksum icmp-code icmp-reply udp-wire udp-pressure udp-truncate udp-send-reuse udp-close-wait udp-inherited udp-bind udp-try-send; do $< $$mode || exit $$?; done
-build/tests/net-datagram-host$(HOST_EXE): tools/test_net_datagram.c kernel/src/net.c $(KERNEL_HEADERS)
+build/tests/net-datagram-host$(HOST_EXE): tools/test_net_datagram.c kernel/src/net.c $(KERNEL_HEADERS) tools/net_bounded_legacy_stubs.c
 	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< -Wl,--gc-sections -o $@
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< tools/net_bounded_legacy_stubs.c -Wl,--gc-sections -o $@
 test-posix-datagram: build/tests/posix-datagram-host$(HOST_EXE)
 	@for mode in truncate zero address empty oom bind-cache; do $< $$mode || exit $$?; done
-build/tests/posix-datagram-host$(HOST_EXE): tools/test_posix_datagram.c userspace/lib/src/posix_socket.c userspace/lib/include/sys/socket.h shared/include/srvros/syscall_numbers.h shared/include/srvros/dns_wire.h userspace/lib/include/netdb.h tools/posix_socket_host_names.h
+build/tests/posix-datagram-host$(HOST_EXE): tools/test_posix_datagram.c userspace/lib/src/posix_socket.c userspace/lib/include/sys/socket.h shared/include/srvros/syscall_numbers.h shared/include/srvros/dns_wire.h userspace/lib/include/netdb.h userspace/lib/include/srvros/resolver_trace.h tools/posix_socket_host_names.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -idirafter userspace/lib/include -I shared/include $< -Wl,--gc-sections -o $@
 test-core: test-net-datagram test-posix-datagram
@@ -4235,12 +5068,12 @@ build/ap-probe/platform.o: kernel/diagnostics/platform_audit.c kernel/diagnostic
 .PHONY: test-net-query test-posix-udp-owner
 test-net-query: build/tests/net-query-host$(HOST_EXE)
 	@for mode in arp-overlap arp-timeout arp-cache arp-exit arp-opcode dns-overlap dns-arp-overlap dns-completed-overlap dns-source dns-id dns-exit dns-failure-retry dns-timeout dns-last-poll dns-deadline-wake; do $< $$mode || exit $$?; done
-build/tests/net-query-host$(HOST_EXE): tools/test_net_query.c kernel/src/net.c $(KERNEL_HEADERS)
+build/tests/net-query-host$(HOST_EXE): tools/test_net_query.c kernel/src/net.c $(KERNEL_HEADERS) tools/net_bounded_legacy_stubs.c
 	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< -Wl,--gc-sections -o $@
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< tools/net_bounded_legacy_stubs.c -Wl,--gc-sections -o $@
 test-posix-udp-owner: build/tests/posix-udp-owner-host$(HOST_EXE)
 	@for mode in filter-from filter-msg filter-zero filter-recv unconnected reuse-filter reuse-restart reuse-flags close-only retry-control dontwait-control dup-reuse; do $< $$mode || exit $$?; done
-build/tests/posix-udp-owner-host$(HOST_EXE): tools/test_posix_udp_owner.c userspace/lib/src/posix_socket.c userspace/lib/include/sys/socket.h shared/include/srvros/syscall_numbers.h shared/include/srvros/dns_wire.h userspace/lib/include/netdb.h tools/posix_socket_host_names.h
+build/tests/posix-udp-owner-host$(HOST_EXE): tools/test_posix_udp_owner.c userspace/lib/src/posix_socket.c userspace/lib/include/sys/socket.h shared/include/srvros/syscall_numbers.h shared/include/srvros/dns_wire.h userspace/lib/include/netdb.h userspace/lib/include/srvros/resolver_trace.h tools/posix_socket_host_names.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -idirafter userspace/lib/include -I shared/include $< -Wl,--gc-sections -o $@
 test-core: test-net-query test-posix-udp-owner test-socket-aliases
@@ -4267,10 +5100,10 @@ build/tests/fd-io-restart-host$(HOST_EXE): tools/test_fd_io_restart.c tools/lega
 DNS_RESPONSE_MODES := valid case question qtype qclass qr opcode tc rcode self-pointer forward-pointer bad-pointer unrelated trailing-answer trailing-additional bounds cname interior-pointer header-pointer cname-cycle cname-length cname-conflict unrelated-first
 test-dns-response: build/tests/dns-kernel-host$(HOST_EXE) build/tests/dns-libc-host$(HOST_EXE)
 	@for binary in $^; do for mode in $(DNS_RESPONSE_MODES); do $$binary $$mode || exit $$?; done; done
-build/tests/dns-kernel-host$(HOST_EXE): tools/test_dns_response.c kernel/src/net.c shared/include/srvros/dns_wire.h $(KERNEL_HEADERS)
+build/tests/dns-kernel-host$(HOST_EXE): tools/test_dns_response.c kernel/src/net.c shared/include/srvros/dns_wire.h $(KERNEL_HEADERS) tools/net_bounded_legacy_stubs.c
 	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< -Wl,--gc-sections -o $@
-build/tests/dns-libc-host$(HOST_EXE): tools/test_dns_response.c userspace/lib/src/posix_socket.c shared/include/srvros/dns_wire.h shared/include/srvros/syscall_numbers.h userspace/lib/include/netdb.h tools/posix_socket_host_names.h
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< tools/net_bounded_legacy_stubs.c -Wl,--gc-sections -o $@
+build/tests/dns-libc-host$(HOST_EXE): tools/test_dns_response.c userspace/lib/src/posix_socket.c shared/include/srvros/dns_wire.h shared/include/srvros/syscall_numbers.h userspace/lib/include/netdb.h userspace/lib/include/srvros/resolver_trace.h tools/posix_socket_host_names.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -DTEST_DNS_LIBC -ffunction-sections -fdata-sections -I shared/include -idirafter userspace/lib/include $< -Wl,--gc-sections -o $@
 PIPE_MESSAGE_MODES := send-raw send-pseudo recv-raw recv-pseudo recv-discard recv-overlap \
@@ -4279,8 +5112,8 @@ PIPE_MESSAGE_MODES := send-raw send-pseudo recv-raw recv-pseudo recv-discard rec
 	recv-empty send-right-pseudo send-nosignal send-interrupt-right-reuse \
 	send-pseudo-interrupt-backing-reuse
 test-socket-calls: build/tests/socket-calls-host$(HOST_EXE)
-	@for mode in unix-copy rights-const connect-reuse connect-restart connect-control accept-reuse accept-restart accept-control flags-recv flags-send flags-peek flags-udp-recv flags-udp-send raw-retry raw-full dns-retry dns-truncate dns-source dns-flood dns-source-flood dns-near-deadline dns-error dns-interrupt dns-recv-error dns-recv-intr dns-recv-again dns-readable-error dns-pollerr dns-busy stream-error-send stream-error-recv stream-error-send-callback stream-error-recv-callback $(addprefix pipe-message-,$(PIPE_MESSAGE_MODES)); do $< $$mode || exit $$?; done
-build/tests/socket-calls-host$(HOST_EXE): tools/test_socket_calls.c userspace/lib/src/posix_socket.c shared/include/srvros/dns_wire.h shared/include/srvros/syscall_numbers.h userspace/lib/include/netdb.h tools/posix_socket_host_names.h
+	@for mode in unix-copy rights-const connect-reuse connect-restart connect-control accept-reuse accept-restart accept-control flags-recv flags-send flags-peek flags-udp-recv flags-udp-send raw-retry raw-full addrinfo-numeric dns-retry dns-truncate dns-source dns-flood dns-source-flood dns-near-deadline dns-error dns-interrupt dns-recv-error dns-recv-intr dns-recv-again dns-readable-error dns-pollerr dns-busy dns-send-error stream-error-send stream-error-recv stream-error-send-callback stream-error-recv-callback $(addprefix pipe-message-,$(PIPE_MESSAGE_MODES)); do $< $$mode || exit $$?; done
+build/tests/socket-calls-host$(HOST_EXE): tools/test_socket_calls.c userspace/lib/src/posix_socket.c shared/include/srvros/dns_wire.h shared/include/srvros/syscall_numbers.h userspace/lib/include/netdb.h userspace/lib/include/srvros/resolver_trace.h tools/posix_socket_host_names.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -idirafter userspace/lib/include $< -Wl,--gc-sections -o $@
 test-socket-try-io: build/tests/socket-try-io-host$(HOST_EXE)
@@ -4290,9 +5123,9 @@ build/tests/socket-try-io-host$(HOST_EXE): tools/test_socket_try_io.c kernel/src
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
 test-net-transfer: build/tests/net-transfer-host$(HOST_EXE)
 	$<
-build/tests/net-transfer-host$(HOST_EXE): tools/test_net_transfer.c kernel/src/net.c $(KERNEL_HEADERS)
+build/tests/net-transfer-host$(HOST_EXE): tools/test_net_transfer.c kernel/src/net.c $(KERNEL_HEADERS) tools/net_bounded_legacy_stubs.c
 	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< -Wl,--gc-sections -o $@
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< tools/net_bounded_legacy_stubs.c -Wl,--gc-sections -o $@
 .PHONY: test-net-transfer
 test-core: test-dns-response test-socket-calls test-socket-try-io test-net-transfer
 
@@ -4425,10 +5258,38 @@ build/tests/linux-package-pci-host$(HOST_EXE): tools/linux_package_pci.c kernel/
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include tools/linux_package_pci.c kernel/diagnostics/package_audit_core.c -o $@
 
+.PHONY: test-wifi-channel-log
+test-core: test-wifi-channel-log
+test-wifi-channel-log:
+	$(PYTHON) -m unittest discover -s tools -p test_wifi_channel_log.py
+
+.PHONY: test-mt76-5ghz-plan
+test-core: test-mt76-5ghz-plan
+test-mt76-5ghz-plan: build/tests/mt76-5ghz-plan-host$(HOST_EXE)
+	$(HOST_RUN) $< tools/fixtures/mt7610-us5-channel161-frequency.bin
+build/tests/mt76-5ghz-plan-host$(HOST_EXE): tools/test_mt76_5ghz_plan.c kernel/src/drivers/mt76_channel_plan.c kernel/include/srvros/mt76_channel_plan.h tools/fixtures/mt7610-us5-channel161-frequency.bin
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_channel_plan.c -o $@
 .PHONY: test-cpu-receipt-tail
 test-core: test-cpu-receipt-tail
 test-cpu-receipt-tail:
 	$(PYTHON) -m unittest discover -s tools -p test_cpu_receipt_tail.py
+
+.PHONY: test-mt76-rf-band5g
+test-core: test-mt76-rf-band5g
+test-mt76-rf-band5g: build/tests/mt76-rf-band5g-host$(HOST_EXE)
+	$(HOST_RUN) $< tools/fixtures/mt7610-5ghz-band.bin
+build/tests/mt76-rf-band5g-host$(HOST_EXE): tools/test_mt76_rf_band5g.c kernel/src/drivers/mt76_mcu.c kernel/include/srvros/mt76_mcu.h tools/fixtures/mt7610-5ghz-band.bin
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_mcu.c -o $@
+
+.PHONY: test-mt76-band5g-mac
+test-core: test-mt76-band5g-mac
+test-mt76-band5g-mac: build/tests/mt76-band5g-mac-host$(HOST_EXE)
+	$(HOST_RUN) $< tools/fixtures/mt7610-5ghz-mac.bin
+build/tests/mt76-band5g-mac-host$(HOST_EXE): tools/test_mt76_band5g_mac.c kernel/src/drivers/mt76_mcu.c kernel/include/srvros/mt76_mcu.h tools/fixtures/mt7610-5ghz-mac.bin
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_mcu.c -o $@
 
 .PHONY: test-audio-io-producer
 test-core: test-audio-io-producer
@@ -4443,10 +5304,96 @@ test-core: test-cpu-checkpoint-budget
 test-cpu-checkpoint-budget:
 	$(PYTHON) -m unittest discover -s tools -p test_cpu_checkpoint_budget.py
 
+.PHONY: test-mt76-rf-a20
+test-core: test-mt76-rf-a20
+test-mt76-rf-a20: build/tests/mt76-rf-a20-host$(HOST_EXE)
+	$(HOST_RUN) $< tools/fixtures/mt7610-5ghz-a20-hb.bin
+build/tests/mt76-rf-a20-host$(HOST_EXE): tools/test_mt76_rf_a20.c kernel/src/drivers/mt76_mcu.c kernel/include/srvros/mt76_mcu.h tools/fixtures/mt7610-5ghz-a20-hb.bin
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_mcu.c -o $@
+
+.PHONY: test-mt76-5ghz-prereq
+test-core: test-mt76-5ghz-prereq
+test-mt76-5ghz-prereq: build/tests/mt76-5ghz-prereq-host$(HOST_EXE)
+	$(HOST_RUN) $<
+build/tests/mt76-5ghz-prereq-host$(HOST_EXE): tools/test_mt76_5ghz_prereq.c kernel/src/drivers/mt76_mcu.c kernel/include/srvros/mt76_mcu.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_mcu.c -o $@
+
+.PHONY: test-wifi-5ghz-prereq-log
+test-core: test-wifi-5ghz-prereq-log
+test-wifi-5ghz-prereq-log:
+	$(PYTHON) -m unittest discover -s tools -p test_wifi_5ghz_prereq_log.py
+
+.PHONY: test-mt76-5ghz-band
+test-core: test-mt76-5ghz-band
+test-mt76-5ghz-band: build/tests/mt76-5ghz-band-host$(HOST_EXE)
+	$(HOST_RUN) $<
+build/tests/mt76-5ghz-band-host$(HOST_EXE): tools/test_mt76_5ghz_band.c kernel/src/drivers/mt76_mcu.c kernel/include/srvros/mt76_mcu.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_mcu.c -o $@
+
+.PHONY: test-wifi-5ghz-band-log
+test-core: test-wifi-5ghz-band-log
+test-wifi-5ghz-band-log:
+	$(PYTHON) -m unittest discover -s tools -p test_wifi_5ghz_band_log.py
+
+.PHONY: test-mt76-synth5
+test-core: test-mt76-synth5
+test-mt76-synth5: build/tests/mt76-synth5-host$(HOST_EXE)
+	$(HOST_RUN) $< tools/fixtures/mt7610-us5-channel161-frequency.bin
+build/tests/mt76-synth5-host$(HOST_EXE): tools/test_mt76_synth5.c kernel/src/drivers/mt76_mcu.c kernel/include/srvros/mt76_mcu.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_mcu.c -o $@
+
+.PHONY: test-wifi-5ghz-channel-log
+test-core: test-wifi-5ghz-channel-log
+test-wifi-5ghz-channel-log:
+	$(PYTHON) -m unittest discover -s tools -p test_wifi_5ghz_channel_log.py
+
+.PHONY: test-mt76-a20-inventory
+test-core: test-mt76-a20-inventory
+test-mt76-a20-inventory: build/tests/mt76-a20-inventory-host$(HOST_EXE)
+	$(HOST_RUN) $<
+build/tests/mt76-a20-inventory-host$(HOST_EXE): tools/test_mt76_a20_inventory.c kernel/src/drivers/mt76_mcu.c kernel/include/srvros/mt76_mcu.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_mcu.c -o $@
+
+.PHONY: test-wifi-a20-inventory-log
+test-core: test-wifi-a20-inventory-log
+test-wifi-a20-inventory-log:
+	$(PYTHON) -m unittest discover -s tools -p test_wifi_a20_inventory_log.py
+
 .PHONY: test-cpu-capture-format
 test-core: test-cpu-capture-format
 test-cpu-capture-format:
 	$(PYTHON) -m unittest discover -s tools -p test_cpu_capture_format.py
+
+.PHONY: test-mt76-a20-cycle
+test-core: test-mt76-a20-cycle
+test-mt76-a20-cycle: build/tests/mt76-a20-cycle-host$(HOST_EXE)
+	$(HOST_RUN) $< tools/fixtures/mt7610-5ghz-a20-hb.bin
+build/tests/mt76-a20-cycle-host$(HOST_EXE): tools/test_mt76_a20_cycle.c kernel/src/drivers/mt76_mcu.c kernel/include/srvros/mt76_mcu.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_mcu.c -o $@
+
+.PHONY: test-wifi-a20-cycle-log
+test-core: test-wifi-a20-cycle-log
+test-wifi-a20-cycle-log:
+	$(PYTHON) -m unittest discover -s tools -p test_wifi_a20_cycle_log.py
+
+.PHONY: test-mt76-frontend
+test-core: test-mt76-frontend
+test-mt76-frontend: build/tests/mt76-frontend-host$(HOST_EXE)
+	$(HOST_RUN) $< tools/fixtures/mt7610-5ghz-frontend-targets.bin
+build/tests/mt76-frontend-host$(HOST_EXE): tools/test_mt76_frontend.c kernel/src/drivers/mt76_mcu.c kernel/include/srvros/mt76_mcu.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_mcu.c -o $@
+
+.PHONY: test-wifi-frontend-log
+test-core: test-wifi-frontend-log
+test-wifi-frontend-log:
+	$(PYTHON) -m unittest discover -s tools -p test_wifi_frontend_log.py
 
 .PHONY: test-app-registry
 test-desktop: test-app-registry
@@ -4474,7 +5421,7 @@ build/tests/render-widget-theme$(HOST_EXE): tools/render_widget_theme.c $(HOST_D
 test-desktop: test-desktop-presentation
 test-desktop-presentation: build/tests/desktop-presentation-host$(HOST_EXE)
 	./$<
-build/tests/desktop-presentation-host$(HOST_EXE): tools/test_desktop_presentation.c userspace/deskd/presentation.h userspace/widgets/include/srvros/desk_render.h
+build/tests/desktop-presentation-host$(HOST_EXE): tools/test_desktop_presentation.c userspace/deskd/presentation.h shared/include/srvros/desktop_scale.h userspace/widgets/include/srvros/desk_render.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -idirafter userspace/lib/include -I shared/include $< -o $@
 
@@ -4519,6 +5466,32 @@ build/tests/virtio-%-host$(HOST_EXE): tools/test_virtio_%.c kernel/src/drivers/v
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -o $@
 
+.PHONY: test-mt76-pa5
+test-core: test-mt76-pa5
+test-mt76-pa5: build/tests/mt76-pa5-host$(HOST_EXE)
+	$(HOST_RUN) $< tools/fixtures/mt7610-5ghz-pa-cycle.bin
+build/tests/mt76-pa5-host$(HOST_EXE): tools/test_mt76_pa5.c kernel/src/drivers/mt76_mcu.c kernel/include/srvros/mt76_mcu.h tools/fixtures/mt7610-5ghz-pa-cycle.bin
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_mcu.c -o $@
+
+.PHONY: test-wifi-pa5-log
+test-core: test-wifi-pa5-log
+test-wifi-pa5-log:
+	$(PYTHON) -m unittest discover -s tools -p test_wifi_pa5_log.py
+
+.PHONY: test-mt76-bbp5
+test-core: test-mt76-bbp5
+test-mt76-bbp5: build/tests/mt76-bbp5-host$(HOST_EXE)
+	$(HOST_RUN) $< tools/fixtures/mt7610-5ghz-bbp-cycle.bin
+build/tests/mt76-bbp5-host$(HOST_EXE): tools/test_mt76_bbp5.c kernel/src/drivers/mt76_mcu.c kernel/include/srvros/mt76_mcu.h tools/fixtures/mt7610-5ghz-bbp-cycle.bin
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_mcu.c -o $@
+
+.PHONY: test-wifi-bbp5-log
+test-core: test-wifi-bbp5-log
+test-wifi-bbp5-log:
+	$(PYTHON) -m unittest discover -s tools -p test_wifi_bbp5_log.py
+
 .PHONY: test-qmp-hid-input
 test-core: test-qmp-hid-input
 test-qmp-hid-input:
@@ -4543,9 +5516,41 @@ include ports/srvros/less/build.mk
 include ports/srvros/xz/build.mk
 include ports/srvros/diffutils/build.mk
 include ports/srvros/patch/build.mk
+include ports/srvros/grep/build.mk
+include ports/srvros/sha256sum/build.mk
+include ports/srvros/file-magic/build.mk
+include ports/srvros/gnu-sort/build.mk
+include ports/srvros/sed/build.mk
+
+# Grep and Diff retain their bundled GNU matcher, including GNU-only flags.
+GGREP_LINK_INPUTS := $(filter-out build/userspace/lib/src/posix_fnmatch.c.o,$(GGREP_LINK_INPUTS))
+$(USER_DIFF) build/userspace/diff-diagnostic.elf: private USER_LIB_OBJ := $(filter-out build/userspace/lib/src/posix_fnmatch.c.o,$(USER_LIB_OBJ))
+$(USER_DIFF) $(USER_GGREP) build/userspace/diff-diagnostic.elf build/userspace/ggrep-diagnostic.elf: Makefile
 # Compatibility forwarding sources include the canonical SrvrUI implementation.
 # Keep incremental OS builds sensitive to changes to the included files.
 build/userspace/lib/src/desk_render.c.o: userspace/widgets/render/desk_render.c userspace/widgets/include/srvros/desk_render.h
+
+.PHONY: test-mt76-channel5
+test-core: test-mt76-channel5
+test-mt76-channel5: build/tests/mt76-channel5-host$(HOST_EXE)
+	$<
+build/tests/mt76-channel5-host$(HOST_EXE): tools/test_mt76_channel5.c kernel/src/drivers/mt76_mcu.c kernel/include/srvros/mt76_mcu.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include tools/test_mt76_channel5.c kernel/src/drivers/mt76_mcu.c -o $@
+
+.PHONY: test-wifi-held-log
+test-core: test-wifi-held-log
+test-wifi-held-log:
+	$(PYTHON) -m unittest discover -s tools -p test_wifi_held_log.py
+
+.PHONY: test-mt76-trim5
+test-core: test-mt76-trim5
+test-mt76-trim5: build/tests/mt76-trim5-host$(HOST_EXE)
+	$<
+build/tests/mt76-trim5-host$(HOST_EXE): tools/test_mt76_trim5.c tools/test_mt76_channel5.c kernel/src/drivers/mt76_trim5.c kernel/include/srvros/mt76_trim5.h kernel/src/drivers/mt76_mcu.c kernel/include/srvros/mt76_mcu.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include tools/test_mt76_trim5.c kernel/src/drivers/mt76_trim5.c kernel/src/drivers/mt76_mcu.c -o $@
+
 build/userspace/lib/src/desk_font.c.o: userspace/widgets/render/desk_font.c userspace/widgets/include/srvros/desk_render.h userspace/widgets/render/desk_font_2x.inc
 
 .PHONY: test-display-owner
@@ -4579,6 +5584,7 @@ build/tests/intel-display-backing$(HOST_EXE): tools/test_intel_display_backing.c
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include tools/test_intel_display_backing.c kernel/src/drivers/intel_display_backing.c -o $@
 # The session fixture includes display transaction implementation directly.
 build/tests/desktop-session-host$(HOST_EXE): userspace/deskd/display_settings.h
+build/tests/desktop-session-host$(HOST_EXE) build/tests/preferences-host$(HOST_EXE) build/tests/settings-host$(HOST_EXE): shared/include/srvros/desktop_scale.h
 
 .PHONY: test-vfs-namespace
 test-vfs-namespace:
@@ -4686,9 +5692,9 @@ build/tests/intel-scanout-trial$(HOST_EXE): tools/test_intel_scanout_trial.c ker
 .PHONY: test-guest-profiles
 test-guest-profiles: build/tests/guest-profile-host$(HOST_EXE)
 	$(PYTHON) tools/test_guest_profile.py $< -v
-build/tests/guest-profile-host$(HOST_EXE): $(USER_PROFILE_C) userspace/lib/include/srvros/profile_limits.h userspace/profile/codec.h userspace/profile/stream.h userspace/profile/memory.h ports/upstream/cjson/cJSON.c ports/upstream/cjson/cJSON.h userspace/lib/include/srvros/profile_session.h userspace/lib/include/srvros/profile_paths.h
+build/tests/guest-profile-host$(HOST_EXE): $(USER_PROFILE_C) userspace/lib/src/desk_preferences.c userspace/lib/include/srvros/profile_preferences.h userspace/lib/include/srvros/profile_limits.h userspace/profile/codec.h userspace/profile/stream.h userspace/profile/memory.h userspace/profile/restore.inc ports/upstream/cjson/cJSON.c ports/upstream/cjson/cJSON.h userspace/lib/include/srvros/profile_session.h userspace/lib/include/srvros/profile_paths.h
 	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -D_POSIX_C_SOURCE=200809L -D_DARWIN_C_SOURCE -DSRVROS_PROFILE_HOST_TEST -Wall -Wextra -Werror -idirafter userspace/lib/include -I shared/include -I ports/upstream/cjson $(USER_PROFILE_C) ports/upstream/cjson/cJSON.c -o $@
+	$(HOST_CC) -std=c11 -D_DARWIN_C_SOURCE -D_POSIX_C_SOURCE=200809L -DSRVROS_PROFILE_HOST_TEST -Wall -Wextra -Werror -idirafter userspace/lib/include -I shared/include -I ports/upstream/cjson $(USER_PROFILE_C) userspace/lib/src/desk_preferences.c ports/upstream/cjson/cJSON.c -o $@
 
 .PHONY: test-haswell-backing
 test-core: test-haswell-backing
@@ -4784,6 +5790,1578 @@ test-core: test-dirty-salvage-scope
 test-dirty-salvage-scope:
 	$(PYTHON) -m unittest discover -s tools -p test_dirty_salvage_scope.py -v
 
+.PHONY: test-wifi-trim5-log
+test-core: test-wifi-trim5-log
+test-wifi-trim5-log:
+	$(PYTHON) -m unittest discover -s tools -p test_wifi_trim5_log.py
+
+.PHONY: test-mt76-dac5 test-wifi-dac5-log
+test-core: test-mt76-dac5 test-wifi-dac5-log
+test-mt76-dac5: build/tests/mt76-dac5-host$(HOST_EXE)
+	$< tools/fixtures/mt7610-5ghz-dac-cycle.bin
+build/tests/mt76-dac5-host$(HOST_EXE): tools/test_mt76_dac5.c kernel/src/drivers/mt76_dac5.c kernel/include/srvros/mt76_dac5.h kernel/src/drivers/mt76_mcu.c kernel/include/srvros/mt76_mcu.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include tools/test_mt76_dac5.c kernel/src/drivers/mt76_dac5.c kernel/src/drivers/mt76_mcu.c -o $@
+test-wifi-dac5-log:
+	$(PYTHON) -m unittest discover -s tools -p test_wifi_dac5_log.py
+
+.PHONY: test-mt76-vco5 test-wifi-vco5-log
+test-core: test-mt76-vco5 test-wifi-vco5-log
+test-mt76-vco5: build/tests/mt76-vco5-host$(HOST_EXE)
+	$< tools/fixtures/mt7610-5ghz-vco-cycle.bin
+build/tests/mt76-vco5-host$(HOST_EXE): tools/test_mt76_vco5.c kernel/src/drivers/mt76_vco5.c kernel/include/srvros/mt76_vco5.h kernel/src/drivers/mt76_mcu.c kernel/include/srvros/mt76_mcu.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include tools/test_mt76_vco5.c kernel/src/drivers/mt76_vco5.c kernel/src/drivers/mt76_mcu.c -o $@
+test-wifi-vco5-log:
+	$(PYTHON) -m unittest discover -s tools -p test_wifi_vco5_log.py
+
+.PHONY: test-fpu-init-mask
+test-fpu-init-mask: build/tests/fpu-init-mask-host$(HOST_EXE)
+	$<
+build/tests/fpu-init-mask-host$(HOST_EXE): tools/test_fpu_init_mask.c kernel/src/arch/x86_64/fpu.c kernel/src/arch/x86_64/fpu_trap.h $(KERNEL_HEADERS)
+	mkdir -p build/tests
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -mno-sse -mno-sse2 -mno-mmx -mno-80387 -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< -Wl,--gc-sections -o $@
+test-core: test-fpu-init-mask
+
+.PHONY: test-process-thread-ids
+test-process-thread-ids: build/tests/process-thread-ids-host$(HOST_EXE)
+	$<
+build/tests/process-thread-ids-host$(HOST_EXE): tools/test_process_thread_ids.c tools/test_process_service.c kernel/src/process.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	mkdir -p build/tests
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I build/limine-protocol/include $< kernel/src/vfs_namespace.c -Wl,--gc-sections -o $@
+test-core: test-process-thread-ids
+
+.PHONY: test-vmm-user-frame-copy test-process-user-frame-copy
+test-vmm-user-frame-copy: build/tests/vmm-user-frame-copy-host$(HOST_EXE)
+	$<
+build/tests/vmm-user-frame-copy-host$(HOST_EXE): tools/test_vmm_user_frame_copy.c kernel/src/memory/vmm.c kernel/src/arch/x86_64/user_frame_copy.h kernel/src/arch/x86_64/fpu_trap.h kernel/src/arch/x86_64/isr_frame.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	mkdir -p build/tests
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I build/limine-protocol/include $< -Wl,--gc-sections -o $@
+test-process-user-frame-copy: build/tests/process-user-frame-copy-host$(HOST_EXE)
+	$<
+build/tests/process-user-frame-copy-host$(HOST_EXE): tools/test_process_user_frame_copy.c kernel/src/process.c kernel/src/arch/x86_64/user_frame_copy.h kernel/src/arch/x86_64/fpu_trap.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	mkdir -p build/tests
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I build/limine-protocol/include $< -Wl,--gc-sections -o $@
+test-core: test-vmm-user-frame-copy test-process-user-frame-copy
+
+.PHONY: test-signal-state test-process-signal-state
+test-signal-state: build/tests/signal-state-host$(HOST_EXE)
+	$<
+build/tests/signal-state-host$(HOST_EXE): tools/test_signal_state.c kernel/src/arch/x86_64/signal_state.c kernel/src/arch/x86_64/signal_state.h kernel/src/arch/x86_64/signal_context.c kernel/src/arch/x86_64/signal_context.h kernel/src/arch/x86_64/isr_frame.h shared/include/srvros/signal_abi.h
+	mkdir -p build/tests
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include $< kernel/src/arch/x86_64/signal_state.c kernel/src/arch/x86_64/signal_context.c -o $@
+test-process-signal-state: build/tests/process-signal-state-host$(HOST_EXE)
+	$<
+build/tests/process-signal-state-host$(HOST_EXE): tools/test_process_signal_state.c tools/test_process_user_frame_copy.c kernel/src/process.c kernel/src/process_signal.h kernel/src/arch/x86_64/signal_state.c kernel/src/arch/x86_64/signal_state.h kernel/src/arch/x86_64/signal_context.c kernel/src/arch/x86_64/signal_context.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	mkdir -p build/tests
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I build/limine-protocol/include $< kernel/src/arch/x86_64/signal_state.c kernel/src/arch/x86_64/signal_context.c -Wl,--gc-sections -o $@
+test-core: test-signal-state test-process-signal-state
+
+.PHONY: test-process-signal-delivery
+test-process-signal-delivery: build/tests/process-signal-delivery-host$(HOST_EXE)
+	$<
+build/tests/process-signal-delivery-host$(HOST_EXE): tools/test_process_signal_delivery.c tools/test_process_user_frame_copy.c kernel/src/process.c kernel/src/process_signal.h kernel/src/arch/x86_64/signal_state.c kernel/src/arch/x86_64/signal_state.h kernel/src/arch/x86_64/signal_context.c kernel/src/arch/x86_64/signal_context.h kernel/src/arch/x86_64/fpu_trap.h kernel/src/arch/x86_64/user_frame_copy.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	mkdir -p build/tests
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I build/limine-protocol/include $< kernel/src/arch/x86_64/signal_state.c kernel/src/arch/x86_64/signal_context.c -Wl,--gc-sections -o $@
+test-core: test-process-signal-delivery
+
+.PHONY: test-process-signal-action-defaults
+test-process-signal-action-defaults: build/tests/process-signal-action-defaults-host$(HOST_EXE)
+	$<
+build/tests/process-signal-action-defaults-host$(HOST_EXE): tools/test_process_signal_action_defaults.c tools/test_process_user_frame_copy.c kernel/src/process.c kernel/src/process_signal.h kernel/src/arch/x86_64/signal_state.c kernel/src/arch/x86_64/signal_context.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	mkdir -p build/tests
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I build/limine-protocol/include $< kernel/src/arch/x86_64/signal_state.c kernel/src/arch/x86_64/signal_context.c -Wl,--gc-sections -o $@
+test-core: test-process-signal-action-defaults
+
+.PHONY: test-signal-experimental-admission
+test-core: test-signal-experimental-admission
+test-signal-experimental-admission:
+	$(PYTHON) tools/test_signal_experimental_admission.py --output build/tests/signal-experimental-admission
+
+build/tests/installation-inspect-driver$(HOST_EXE): tools/installation_inspect_driver.c tools/installation_readonly_host.h kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/block_claim.c kernel/src/vfs.c kernel/src/autotest_storage.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_EXFAT_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include tools/installation_inspect_driver.c kernel/src/fs/exfat.c kernel/src/vfs.c kernel/src/autotest_storage.c -Wl,--gc-sections -o $@
+
+build/tests/installation-export-driver$(HOST_EXE): tools/installation_export_driver.c tools/installation_readonly_host.h kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/block_claim.c kernel/src/vfs.c kernel/src/autotest_storage.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_EXFAT_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include tools/installation_export_driver.c kernel/src/fs/exfat.c kernel/src/vfs.c kernel/src/autotest_storage.c -Wl,--gc-sections -o $@
+
+# Diagnostic helper injected only into disposable local-isolation test images.
+build/userspace/test_local_isolation.elf: tools/test_local_isolation.c $(USER_CRT0_OBJ) $(USER_LIB_OBJ) $(ZIG) userspace/app.ld
+	mkdir -p $(@D)
+	$(CC) $(USER_CFLAGS) -c $< -o build/userspace/test_local_isolation.o
+	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) build/userspace/test_local_isolation.o $(USER_LIB_OBJ) -o $@
+
+build/userspace/test_desktop_scope.elf: tools/test_desktop_scope.c $(USER_CRT0_OBJ) $(USER_LIB_OBJ) $(ZIG) userspace/app.ld
+	mkdir -p $(@D)
+	$(CC) $(USER_CFLAGS) -c $< -o build/userspace/test_desktop_scope.o
+	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) build/userspace/test_desktop_scope.o $(USER_LIB_OBJ) -o $@
+
+# Diagnostic helper injected only into disposable less-test images.
+build/userspace/test_less_probe.elf: tools/test_less_probe.c userspace/widgets/src/terminal.c $(USER_CRT0_OBJ) $(USER_LIB_OBJ) $(ZIG) userspace/app.ld
+	mkdir -p build/userspace/less-probe
+	$(CC) $(USER_CFLAGS) -I userspace/widgets/include -c tools/test_less_probe.c -o build/userspace/less-probe/probe.o
+	$(CC) $(USER_CFLAGS) -I userspace/widgets/include -c userspace/widgets/src/terminal.c -o build/userspace/less-probe/model.o
+	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) build/userspace/less-probe/probe.o build/userspace/less-probe/model.o $(USER_LIB_OBJ) -o $@
+
+.PHONY: test-mt76-cal5-hook
+test-core: test-mt76-cal5-hook
+test-mt76-cal5-hook: build/tests/mt76-cal5-hook-host$(HOST_EXE)
+	./build/tests/mt76-cal5-hook-host$(HOST_EXE)
+build/tests/mt76-cal5-hook-host$(HOST_EXE): tools/test_mt76_cal5_hook.c tools/test_mt76_channel_vco5.c tools/test_mt76_channel5.c kernel/src/drivers/mt76_channel_vco5.c kernel/src/drivers/mt76_cvco5.c kernel/src/drivers/mt76_trim5.c kernel/src/drivers/mt76_mcu.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -iquote tools $< kernel/src/drivers/mt76_channel_vco5.c kernel/src/drivers/mt76_cvco5.c kernel/src/drivers/mt76_trim5.c kernel/src/drivers/mt76_mcu.c -o $@
+
+.PHONY: test-mt76-channel-vco5 test-mt76-cvco5 test-wifi-channel-vco5-log
+test-core: test-mt76-channel-vco5 test-mt76-cvco5 test-wifi-channel-vco5-log
+test-mt76-channel-vco5: build/tests/mt76-channel-vco5-host$(HOST_EXE)
+	$<
+build/tests/mt76-channel-vco5-host$(HOST_EXE): tools/test_mt76_channel_vco5.c tools/test_mt76_channel5.c kernel/src/drivers/mt76_channel_vco5.c kernel/src/drivers/mt76_cvco5.c kernel/src/drivers/mt76_trim5.c kernel/src/drivers/mt76_mcu.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -iquote tools tools/test_mt76_channel_vco5.c kernel/src/drivers/mt76_channel_vco5.c kernel/src/drivers/mt76_cvco5.c kernel/src/drivers/mt76_trim5.c kernel/src/drivers/mt76_mcu.c -o $@
+test-mt76-cvco5: build/tests/mt76-cvco5-host$(HOST_EXE)
+	$< tools/fixtures/mt7610-5ghz-channel-vco.bin
+build/tests/mt76-cvco5-host$(HOST_EXE): tools/test_mt76_cvco5.c kernel/src/drivers/mt76_cvco5.c kernel/src/drivers/mt76_mcu.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include tools/test_mt76_cvco5.c kernel/src/drivers/mt76_cvco5.c kernel/src/drivers/mt76_mcu.c -o $@
+test-wifi-channel-vco5-log:
+	$(PYTHON) -m unittest discover -s tools -p test_wifi_channel_vco5_log.py
+
+.PHONY: test-wifi-cal5-log
+test-core: test-wifi-cal5-log
+test-wifi-cal5-log:
+	PYTHONDONTWRITEBYTECODE=1 $(PYTHON) -m unittest discover -s tools -p test_wifi_cal5_log.py
+
+# Firmware-only capture lives only in the dedicated diagnostic ELF.
+build/ap-probe/haswell-firmware-core.o: kernel/diagnostics/haswell_firmware_core.c $(ZIG) $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -c $< -o $@
+build/ap-probe/haswell-firmware-adapter.o: kernel/diagnostics/haswell_firmware_adapter.c kernel/diagnostics/haswell_cache_context.inc kernel/diagnostics/haswell_alias_adapter.inc $(ZIG) $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+.PHONY: test-haswell-firmware
+test-core: test-haswell-firmware
+test-haswell-firmware: build/tests/hsw-firmware-core$(HOST_EXE) build/tests/hsw-firmware-adapter$(HOST_EXE) build/tests/ecam-profile$(HOST_EXE) build/tests/air61-window-combined$(HOST_EXE)
+	build/tests/hsw-firmware-core$(HOST_EXE) > build/tests/hsw-firmware-core.log
+	build/tests/hsw-firmware-adapter$(HOST_EXE) > build/tests/hsw-firmware-refusal.log
+	$(PYTHON) -m unittest discover -s tools -p test_hardware_haswell_firmware.py
+	$(PYTHON) -m unittest discover -s tools -p test_haswell_vtd_read_audit.py
+	$(PYTHON) -m unittest discover -s tools -p test_haswell_vtd_read_lifetime_audit.py
+	$(PYTHON) -m unittest discover -s tools -p test_haswell_vtd_admission_audit.py
+build/tests/hsw-firmware-core$(HOST_EXE): tools/test_haswell_firmware.c kernel/diagnostics/haswell_firmware_core.c kernel/include/srvros/haswell_firmware.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/diagnostics/haswell_firmware_core.c -o $@
+build/tests/hsw-firmware-adapter$(HOST_EXE): tools/test_haswell_firmware_adapter.c kernel/diagnostics/haswell_alias_core.c kernel/diagnostics/haswell_cache_context.inc kernel/diagnostics/haswell_alias_adapter.inc kernel/diagnostics/haswell_cache_walk.c kernel/src/x86_cache.c kernel/diagnostics/haswell_firmware_core.c kernel/diagnostics/haswell_firmware_adapter.c kernel/include/srvros/haswell_firmware.h $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/diagnostics/haswell_firmware_core.c kernel/diagnostics/haswell_firmware_adapter.c kernel/diagnostics/haswell_cache_walk.c kernel/src/x86_cache.c kernel/diagnostics/haswell_alias_core.c -o $@
+
+# xz diagnostic helper is injected only into disposable qualification images.
+build/userspace/test_xz_probe.elf: tools/test_xz_probe.c $(USER_CRT0_OBJ) $(USER_LIB_OBJ) $(ZIG) userspace/app.ld
+	mkdir -p build/userspace/xz-probe
+	$(CC) $(USER_CFLAGS) -c tools/test_xz_probe.c -o build/userspace/xz-probe/probe.o
+	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) build/userspace/xz-probe/probe.o $(USER_LIB_OBJ) -o $@
+
+build/userspace/test_xz_alloc_probe.elf: tools/test_xz_probe.c $(XZ_DIR)/allocator.o $(addprefix $(XZ_DIR)/,$(XZ_LZMA_SOURCES:.c=.o)) $(USER_CRT0_OBJ) $(USER_LIB_OBJ) $(ZIG) userspace/app.ld
+	mkdir -p build/userspace/xz-probe
+	$(CC) $(USER_CFLAGS) $(XZ_INCLUDES) $(XZ_DEFS) -DXZ_ALLOC_DIAGNOSTIC -c tools/test_xz_probe.c -o build/userspace/xz-probe/alloc-probe.o
+	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) build/userspace/xz-probe/alloc-probe.o $(XZ_DIR)/allocator.o $(addprefix $(XZ_DIR)/,$(XZ_LZMA_SOURCES:.c=.o)) $(USER_LIB_OBJ) -o $@
+
+build/tests/workspace-gpt-driver$(HOST_EXE): tools/workspace_gpt_driver.c kernel/src/block.c kernel/src/block_claim.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< -Wl,--gc-sections -o $@
+
+.PHONY: test-mt76-rsn test-mt76-discovery5 test-wifi-discovery5-log
+test-core: test-mt76-rsn test-mt76-discovery5 test-wifi-discovery5-log
+test-wifi-discovery5-log:
+	$(PYTHON) -m unittest discover -s tools -p test_wifi_discovery5_log.py
+test-mt76-rsn: build/tests/mt76-rsn-host$(HOST_EXE)
+	$<
+build/tests/mt76-rsn-host$(HOST_EXE): tools/test_mt76_rsn.c kernel/src/drivers/mt76_rsn.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_rsn.c -o $@
+test-mt76-discovery5: build/tests/mt76-discovery5-host$(HOST_EXE)
+	$<
+build/tests/mt76-discovery5-host$(HOST_EXE): tools/test_mt76_discovery5.c kernel/src/drivers/mt76_discovery5.c kernel/src/drivers/mt76_discovery.c kernel/src/drivers/mt76_rsn.c kernel/src/drivers/mt76_rx_window.c kernel/src/drivers/mt76_rx.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_discovery5.c kernel/src/drivers/mt76_discovery.c kernel/src/drivers/mt76_rsn.c kernel/src/drivers/mt76_rx_window.c kernel/src/drivers/mt76_rx.c -o $@
+
+.PHONY: test-mt76-mgmt5
+test-core: test-mt76-mgmt5
+test-mt76-mgmt5: build/tests/mt76-mgmt5-host$(HOST_EXE)
+	$<
+build/tests/mt76-mgmt5-host$(HOST_EXE): tools/test_mt76_mgmt5.c kernel/src/drivers/mt76_mgmt5.c kernel/src/drivers/mt76_rsn.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_mgmt5.c kernel/src/drivers/mt76_rsn.c -o $@
+
+.PHONY: test-wpa2-nonce
+test-core: test-wpa2-nonce
+test-wpa2-nonce: build/tests/wpa2-nonce-host$(HOST_EXE)
+	$<
+build/tests/wpa2-nonce-host$(HOST_EXE): tools/test_wpa2_nonce.c kernel/src/wpa2_nonce.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< -o $@
+
+.PHONY: test-mt76-power5
+test-core: test-mt76-power5
+test-mt76-power5: build/tests/mt76-power5-host$(HOST_EXE)
+	$<
+build/tests/mt76-power5-host$(HOST_EXE): tools/test_mt76_power5.c kernel/src/drivers/mt76_power5.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_power5.c -o $@
+
+.PHONY: test-profile-stream
+test-profile-stream: test-portable-profiles test-profile-chooser test-file-stream build/tests/profile-ui-host$(HOST_EXE)
+	$(PYTHON) tools/test_guest_profile_stream.py build/tests/guest-profile-host$(HOST_EXE) -v
+	SRVROS_PROFILE_GUEST_TEST_BINARY=$(CURDIR)/build/tests/guest-profile-host$(HOST_EXE) $(PYTHON) tools/test_profile_stream.py -v
+	build/tests/profile-ui-host$(HOST_EXE)
+
+build/tests/profile-ui-host$(HOST_EXE): tools/test_profile_ui.c userspace/apps/deskprofiles/deskprofiles.c userspace/lib/include/srvros/profile_session.h $(wildcard userspace/widgets/include/srvros/*.h) ports/upstream/cjson/cJSON.c ports/upstream/cjson/cJSON.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -D_DARWIN_C_SOURCE -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -idirafter userspace/lib/include -I userspace/widgets/include -I ports/upstream/cjson tools/test_profile_ui.c ports/upstream/cjson/cJSON.c -Wl,--gc-sections -o $@
+
+.PHONY: test-file-stream test-exfat-stream
+test-core: test-exfat-stream
+test-file-stream: build/tests/file-stream-manager-host$(HOST_EXE) build/tests/file-stream-syscall-host$(HOST_EXE) build/tests/file-stream-process-host$(HOST_EXE) build/tests/file-stream-cleanup-host$(HOST_EXE)
+	build/tests/file-stream-manager-host$(HOST_EXE)
+	build/tests/file-stream-syscall-host$(HOST_EXE)
+	build/tests/file-stream-process-host$(HOST_EXE)
+	build/tests/file-stream-cleanup-host$(HOST_EXE)
+
+build/tests/file-stream-manager-host$(HOST_EXE): tools/test_file_stream.c kernel/src/file_stream.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< -Wl,--gc-sections -o $@
+
+build/tests/file-stream-syscall-host$(HOST_EXE): tools/test_file_stream_syscall.c kernel/src/arch/x86_64/syscall.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
+
+build/tests/file-stream-process-host$(HOST_EXE): tools/test_file_stream_process.c tools/test_process_output.c tools/test_process_teardown.inc tools/test_process_teardown_fault.c kernel/src/process.c kernel/src/vfs_namespace.c kernel/src/pty.c kernel/src/pty_model.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include -DSRVROS_PTY_HOST_TEST $< tools/test_process_teardown_fault.c kernel/src/vfs_namespace.c kernel/src/pty.c kernel/src/pty_model.c -Wl,--gc-sections -o $@
+
+build/tests/file-stream-cleanup-host$(HOST_EXE): tools/test_file_stream_cleanup.c kernel/src/process.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
+
+test-exfat-stream:
+	CC="$(HOST_CC)" $(PYTHON) tools/test_exfat_stream.py
+
+
+# Injected only into disposable GNU diff qualification images.
+build/userspace/test_diff_probe.elf: tools/test_diff_probe.c $(USER_CRT0_OBJ) $(USER_LIB_OBJ) $(ZIG) userspace/app.ld
+	mkdir -p build/userspace/diff-probe
+	$(CC) $(USER_CFLAGS) -c tools/test_diff_probe.c -o build/userspace/diff-probe/probe.o
+	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) build/userspace/diff-probe/probe.o $(USER_LIB_OBJ) -o $@
+
+.PHONY: test-mt76-power5-capture
+test-core: test-mt76-power5-capture
+test-mt76-power5-capture: build/tests/mt76-power5-capture-host$(HOST_EXE)
+	$<
+build/tests/mt76-power5-capture-host$(HOST_EXE): tools/test_mt76_power5_capture.c kernel/src/drivers/mt76_power5_capture.c kernel/src/drivers/mt76_power5.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_power5_capture.c kernel/src/drivers/mt76_power5.c -o $@
+
+.PHONY: test-mt76-power5-cycle
+test-core: test-mt76-power5-cycle
+test-mt76-power5-cycle: build/tests/mt76-power5-cycle-host$(HOST_EXE)
+	$<
+build/tests/mt76-power5-cycle-host$(HOST_EXE): tools/test_mt76_power5_cycle.c kernel/src/drivers/mt76_power5_cycle.c kernel/src/drivers/mt76_power5_capture.c kernel/src/drivers/mt76_power5.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_power5_cycle.c kernel/src/drivers/mt76_power5_capture.c kernel/src/drivers/mt76_power5.c -o $@
+
+.PHONY: test-xhci-power5
+test-core: test-xhci-power5
+test-xhci-power5: build/tests/xhci-power5-host$(HOST_EXE)
+	$<
+build/tests/xhci-power5-host$(HOST_EXE): tools/test_xhci_wifi_power5.c kernel/src/drivers/xhci_wifi_power5.inc kernel/src/drivers/mt76_power5_cycle.c kernel/src/drivers/mt76_power5_capture.c kernel/src/drivers/mt76_power5.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=gnu11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_power5_cycle.c kernel/src/drivers/mt76_power5_capture.c kernel/src/drivers/mt76_power5.c -o $@
+
+.PHONY: test-wifi-power5-log
+test-core: test-wifi-power5-log
+test-wifi-power5-log:
+	PYTHONDONTWRITEBYTECODE=1 $(PYTHON) -m unittest discover -s tools -p test_wifi_power5_log.py
+
+# Injected only into disposable GNU Patch qualification images.
+build/userspace/test_patch_probe.elf: tools/test_patch_probe.c $(USER_CRT0_OBJ) $(USER_LIB_OBJ) $(ZIG) userspace/app.ld
+	mkdir -p build/userspace/patch-probe
+	$(CC) $(USER_CFLAGS) -c tools/test_patch_probe.c -o build/userspace/patch-probe/probe.o
+	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) build/userspace/patch-probe/probe.o $(USER_LIB_OBJ) -o $@
+
+build/ap-probe/haswell-cache-walk.o: kernel/diagnostics/haswell_cache_walk.c $(ZIG) $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -c $< -o $@
+.PHONY: test-haswell-cache-context
+test-core: test-haswell-cache-context
+test-haswell-cache-context: build/tests/hsw-cache-walk$(HOST_EXE) build/tests/hsw-cache-adapter$(HOST_EXE)
+	build/tests/hsw-cache-walk$(HOST_EXE)
+	build/tests/hsw-cache-adapter$(HOST_EXE) > build/tests/hsw-cache-refusal.log
+	$(PYTHON) -m unittest discover -s tools -p test_hardware_haswell_cache.py
+build/tests/hsw-cache-walk$(HOST_EXE): tools/test_haswell_cache_walk.c kernel/diagnostics/haswell_cache_walk.c kernel/include/srvros/haswell_cache_context.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/diagnostics/haswell_cache_walk.c -o $@
+build/tests/hsw-cache-adapter$(HOST_EXE): tools/test_haswell_cache_adapter.c kernel/diagnostics/haswell_firmware_adapter.c kernel/diagnostics/haswell_cache_context.inc kernel/diagnostics/haswell_alias_adapter.inc kernel/diagnostics/haswell_cache_walk.c kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_HCC_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/diagnostics/haswell_firmware_adapter.c kernel/diagnostics/haswell_cache_walk.c kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c -o $@
+
+.PHONY: test-mt76-handoff5
+test-core: test-mt76-handoff5
+test-mt76-handoff5: build/tests/mt76-handoff5-host$(HOST_EXE)
+	$<
+build/tests/mt76-handoff5-host$(HOST_EXE): tools/test_mt76_handoff5.c kernel/src/drivers/mt76_handoff5.c kernel/include/srvros/mt76_handoff5.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_handoff5.c -o $@
+
+.PHONY: test-xhci-handoff5
+test-core: test-xhci-handoff5
+test-xhci-handoff5: build/tests/xhci-handoff5-host$(HOST_EXE)
+	$<
+build/tests/xhci-handoff5-host$(HOST_EXE): tools/test_xhci_wifi_handoff5.c kernel/src/drivers/xhci_wifi_handoff5.inc kernel/src/drivers/mt76_handoff5.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=gnu11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_handoff5.c -o $@
+
+.PHONY: test-wifi-handoff5-log
+test-core: test-wifi-handoff5-log
+test-wifi-handoff5-log:
+	PYTHONDONTWRITEBYTECODE=1 $(PYTHON) -m unittest discover -s tools -p test_wifi_handoff5_log.py
+
+build/ap-probe/haswell-alias-core.o: kernel/diagnostics/haswell_alias_core.c $(ZIG) $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+.PHONY: test-haswell-alias-context
+test-core: test-haswell-alias-context
+test-haswell-alias-context: build/tests/hsw-alias-core$(HOST_EXE) build/tests/hsw-alias-adapter$(HOST_EXE)
+	build/tests/hsw-alias-core$(HOST_EXE)
+	build/tests/hsw-alias-adapter$(HOST_EXE) > build/tests/hsw-alias-refusal.log
+	$(PYTHON) -m unittest discover -s tools -p test_hardware_haswell_alias.py
+build/tests/hsw-alias-core$(HOST_EXE): tools/test_haswell_alias_core.c kernel/diagnostics/haswell_alias_core.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/diagnostics/haswell_alias_core.c -o $@
+build/tests/hsw-alias-adapter$(HOST_EXE): tools/test_haswell_cache_adapter.c kernel/diagnostics/haswell_firmware_adapter.c kernel/diagnostics/haswell_cache_context.inc kernel/diagnostics/haswell_alias_adapter.inc kernel/diagnostics/haswell_alias_core.c kernel/diagnostics/haswell_cache_walk.c kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_HCC_HOST_TEST -DSRVROS_HAC_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/diagnostics/haswell_firmware_adapter.c kernel/diagnostics/haswell_alias_core.c kernel/diagnostics/haswell_cache_walk.c kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c -o $@
+
+.PHONY: test-haswell-alias-layout
+test-haswell-alias-context: test-haswell-alias-layout
+test-haswell-alias-layout: build/tests/hsw-alias-ecam$(HOST_EXE)
+	$<
+	$(PYTHON) -m unittest discover -s tools -p test_haswell_alias_layout.py
+build/tests/hsw-alias-ecam$(HOST_EXE): tools/test_haswell_alias_ecam.c kernel/src/arch/x86_64/pci.c kernel/src/arch/x86_64/io.h kernel/src/memory/vmm.c kernel/diagnostics/haswell_alias_core.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/diagnostics/haswell_alias_core.c -Wl,--gc-sections -o $@
+
+.PHONY: test-mt76-peer5
+test-core: test-mt76-peer5
+test-mt76-peer5: build/tests/mt76-peer5-host$(HOST_EXE)
+	$<
+build/tests/mt76-peer5-host$(HOST_EXE): tools/test_mt76_peer5.c tools/test_mt76_discovery5.c kernel/src/drivers/mt76_peer5.c kernel/src/drivers/mt76_mgmt5.c kernel/src/drivers/mt76_discovery5.c kernel/src/drivers/mt76_discovery.c kernel/src/drivers/mt76_rsn.c kernel/src/drivers/mt76_rx_window.c kernel/src/drivers/mt76_rx.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_peer5.c kernel/src/drivers/mt76_mgmt5.c kernel/src/drivers/mt76_discovery5.c kernel/src/drivers/mt76_discovery.c kernel/src/drivers/mt76_rsn.c kernel/src/drivers/mt76_rx_window.c kernel/src/drivers/mt76_rx.c -o $@
+
+.PHONY: test-xhci-peer5
+test-core: test-xhci-peer5
+test-xhci-peer5: build/tests/xhci-peer5-host$(HOST_EXE)
+	$<
+build/tests/xhci-peer5-host$(HOST_EXE): tools/test_xhci_wifi_peer5.c kernel/src/drivers/xhci_wifi_peer5.inc kernel/src/drivers/mt76_mgmt5.c kernel/src/drivers/mt76_rsn.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_mgmt5.c kernel/src/drivers/mt76_rsn.c -o $@
+
+.PHONY: test-wifi-peer5-log
+test-core: test-wifi-peer5-log
+test-wifi-peer5-log:
+	PYTHONDONTWRITEBYTECODE=1 $(PYTHON) -m unittest discover -s tools -p test_wifi_peer5_log.py
+
+.PHONY: test-haswell-ecam-proposal
+test-haswell-alias-context: test-haswell-ecam-proposal
+test-haswell-ecam-proposal: test-haswell-alias-layout
+	$(PYTHON) -m unittest discover -s tools -p test_haswell_ecam_proposal.py
+
+.PHONY: test-ecam-boot
+test-core: test-ecam-boot
+test-ecam-boot: build/tests/ecam-boot$(HOST_EXE) build/tests/ecam-boot-gate$(HOST_EXE) build/tests/ecam-profile$(HOST_EXE) build/tests/ecam-pci$(HOST_EXE)
+	build/tests/ecam-boot$(HOST_EXE)
+	build/tests/ecam-boot-gate$(HOST_EXE)
+	build/tests/ecam-pci$(HOST_EXE)
+	$(PYTHON) -m unittest discover -s tools -p test_hardware_haswell_ecam.py
+build/tests/ecam-profile$(HOST_EXE): tools/test_ecam_profile.c tools/test_ecam_boot_gate.c tools/test_ecam_boot.c kernel/diagnostics/haswell_ecam_report.c kernel/diagnostics/haswell_ecam_boot.c kernel/src/memory/vmm.c kernel/src/memory/ecam_boot.inc kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c -Wl,--gc-sections -o $@
+build/tests/ecam-boot$(HOST_EXE): tools/test_ecam_boot.c kernel/src/memory/vmm.c kernel/src/memory/ecam_boot.inc $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
+build/tests/ecam-pci$(HOST_EXE): tools/test_ecam_pci.c tools/test_ecam_profile.c tools/test_ecam_boot_gate.c tools/test_ecam_boot.c kernel/src/arch/x86_64/pci.c kernel/diagnostics/haswell_ecam_report.c kernel/diagnostics/haswell_ecam_boot.c kernel/src/memory/vmm.c kernel/src/memory/ecam_boot.inc kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c -Wl,--gc-sections -o $@
+build/tests/ecam-boot-gate$(HOST_EXE): tools/test_ecam_boot_gate.c tools/test_ecam_boot.c kernel/diagnostics/haswell_ecam_boot.c kernel/src/memory/vmm.c kernel/src/memory/ecam_boot.inc kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c -Wl,--gc-sections -o $@
+
+.PHONY: test-mt76-join5
+test-core: test-mt76-join5
+test-mt76-join5: build/tests/mt76-join5-host$(HOST_EXE)
+	$<
+build/tests/mt76-join5-host$(HOST_EXE): tools/test_mt76_join5.c kernel/src/drivers/mt76_join5.c kernel/src/drivers/mt76_mgmt5.c kernel/src/drivers/mt76_rsn.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_join5.c kernel/src/drivers/mt76_mgmt5.c kernel/src/drivers/mt76_rsn.c -o $@
+
+.PHONY: test-xhci-tx5
+test-core: test-xhci-tx5
+test-xhci-tx5: build/tests/xhci-tx5-host$(HOST_EXE)
+	$<
+build/tests/xhci-tx5-host$(HOST_EXE): tools/test_xhci_wifi_tx5.c kernel/src/drivers/xhci_wifi_tx5.inc $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< -o $@
+
+.PHONY: test-wifi-tx5-log
+test-core: test-wifi-tx5-log
+test-wifi-tx5-log:
+	PYTHONDONTWRITEBYTECODE=1 $(PYTHON) -m unittest discover -s tools -p test_wifi_tx5_log.py
+
+.PHONY: test-xhci-join5
+test-core: test-xhci-join5
+test-xhci-join5: build/tests/xhci-join5-host$(HOST_EXE)
+	$<
+build/tests/xhci-join5-host$(HOST_EXE): tools/test_xhci_wifi_join5.c kernel/src/drivers/xhci_wifi_join5.inc kernel/src/drivers/mt76_eapol5.c kernel/src/drivers/mt76_join5.c kernel/src/drivers/mt76_mac_cycle.c kernel/src/drivers/mt76_mgmt5.c kernel/src/drivers/mt76_rx.c kernel/src/drivers/mt76_rsn.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=gnu11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_eapol5.c kernel/src/drivers/mt76_join5.c kernel/src/drivers/mt76_mac_cycle.c kernel/src/drivers/mt76_mgmt5.c kernel/src/drivers/mt76_rx.c kernel/src/drivers/mt76_rsn.c -o $@
+
+.PHONY: test-wifi-join5-log
+test-core: test-wifi-join5-log
+test-wifi-join5-log: build/tests/xhci-join5-host$(HOST_EXE)
+	PYTHONDONTWRITEBYTECODE=1 $(PYTHON) -m unittest discover -s tools -p test_wifi_join5_log.py
+
+.PHONY: test-wpa2-crypto
+test-core: test-wpa2-crypto
+test-wpa2-crypto: build/tests/wpa2-crypto-host$(HOST_EXE) build/tests/wpa2-crypto-shared.so
+	build/tests/wpa2-crypto-host$(HOST_EXE)
+	$(PYTHON) tools/test_wpa2_crypto.py build/tests/wpa2-crypto-shared.so
+build/tests/wpa2-crypto-host$(HOST_EXE): tools/test_wpa2_crypto.c kernel/src/wpa2_crypto.c kernel/include/srvros/wpa2_crypto.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< -o $@
+build/tests/wpa2-crypto-shared.so: kernel/src/wpa2_crypto.c kernel/include/srvros/wpa2_crypto.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -fPIC -shared -I kernel/include $< -o $@
+
+.PHONY: test-wpa2-handshake
+test-core: test-wpa2-handshake
+test-wpa2-handshake: build/tests/wpa2-keywrap-host$(HOST_EXE) build/tests/wpa2-handshake-host$(HOST_EXE)
+	build/tests/wpa2-keywrap-host$(HOST_EXE)
+	build/tests/wpa2-handshake-host$(HOST_EXE)
+build/tests/wpa2-keywrap-host$(HOST_EXE): tools/test_wpa2_keywrap.c kernel/src/wpa2_keywrap.c kernel/src/wpa2_aes128.c kernel/include/srvros/wpa2_keywrap.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/wpa2_keywrap.c -o $@
+build/tests/wpa2-handshake-host$(HOST_EXE): tools/test_wpa2_handshake.c tools/fixtures/wpa2-handshake-synthetic.h kernel/src/wpa2_handshake.c kernel/src/wpa2_keywrap.c kernel/src/wpa2_aes128.c kernel/src/wpa2_crypto.c kernel/src/drivers/mt76_rsn.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/wpa2_handshake.c kernel/src/wpa2_keywrap.c kernel/src/wpa2_aes128.c kernel/src/wpa2_crypto.c kernel/src/drivers/mt76_rsn.c -o $@
+
+# Optional independent crypto oracle;requires host Python cryptography.
+.PHONY: test-wpa2-handshake-differential
+test-wpa2-handshake-differential: build/tests/wpa2-handshake-shared.so
+	$(PYTHON) tools/test_wpa2_handshake.py $<
+build/tests/wpa2-handshake-shared.so: tools/wpa2_handshake_probe.c kernel/src/wpa2_handshake.c kernel/src/wpa2_keywrap.c kernel/src/wpa2_aes128.c kernel/src/wpa2_crypto.c kernel/src/drivers/mt76_rsn.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -fPIC -shared -I kernel/include $< kernel/src/wpa2_handshake.c kernel/src/wpa2_keywrap.c kernel/src/wpa2_aes128.c kernel/src/wpa2_crypto.c kernel/src/drivers/mt76_rsn.c -o $@
+
+.PHONY: test-mt76-eapol5
+test-core: test-mt76-eapol5
+test-mt76-eapol5: build/tests/mt76-eapol5-host$(HOST_EXE)
+	$<
+build/tests/mt76-eapol5-host$(HOST_EXE): tools/test_mt76_eapol5.c tools/fixtures/wpa2-handshake-synthetic.h kernel/src/drivers/mt76_eapol5.c kernel/src/drivers/mt76_rx.c kernel/src/drivers/mt76_rsn.c kernel/src/wpa2_handshake.c kernel/src/wpa2_crypto.c kernel/src/wpa2_keywrap.c kernel/src/wpa2_aes128.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_eapol5.c kernel/src/drivers/mt76_rx.c kernel/src/drivers/mt76_rsn.c kernel/src/wpa2_handshake.c kernel/src/wpa2_crypto.c kernel/src/wpa2_keywrap.c kernel/src/wpa2_aes128.c -o $@
+
+.PHONY: test-wifi-eapol5-log
+test-core: test-wifi-eapol5-log
+test-wifi-eapol5-log: build/tests/xhci-join5-host$(HOST_EXE)
+	PYTHONDONTWRITEBYTECODE=1 $(PYTHON) -m unittest discover -s tools -p test_wifi_eapol5_log.py
+
+.PHONY: test-wpa2-ccmp
+test-core: test-wpa2-ccmp
+test-wpa2-ccmp: build/tests/wpa2-ccmp-host$(HOST_EXE)
+	$<
+build/tests/wpa2-ccmp-host$(HOST_EXE): tools/test_wpa2_ccmp.c tools/fixtures/wpa2-ccmp-synthetic.h tools/fixtures/wpa2-handshake-synthetic.h kernel/src/wpa2_ccmp.c kernel/src/wpa2_aes128.c kernel/src/wpa2_handshake.c kernel/src/wpa2_crypto.c kernel/src/wpa2_keywrap.c kernel/src/drivers/mt76_rsn.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/wpa2_ccmp.c kernel/src/wpa2_aes128.c kernel/src/wpa2_handshake.c kernel/src/wpa2_crypto.c kernel/src/wpa2_keywrap.c kernel/src/drivers/mt76_rsn.c -o $@
+
+.PHONY: test-wpa2-ccmp-differential
+test-wpa2-ccmp-differential: build/tests/wpa2-ccmp-shared.so
+	$(PYTHON) tools/test_wpa2_ccmp.py $<
+build/tests/wpa2-ccmp-shared.so: tools/wpa2_handshake_probe.c kernel/src/wpa2_ccmp.c kernel/src/wpa2_aes128.c kernel/src/wpa2_handshake.c kernel/src/wpa2_crypto.c kernel/src/wpa2_keywrap.c kernel/src/drivers/mt76_rsn.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -fPIC -shared -I kernel/include $< kernel/src/wpa2_ccmp.c kernel/src/wpa2_aes128.c kernel/src/wpa2_handshake.c kernel/src/wpa2_crypto.c kernel/src/wpa2_keywrap.c kernel/src/drivers/mt76_rsn.c -o $@
+
+.PHONY: test-air61-window
+test-core: test-air61-window
+test-air61-window: build/tests/air61-window$(HOST_EXE)
+	build/tests/air61-window$(HOST_EXE)
+build/tests/air61-window$(HOST_EXE): tools/test_air61_window.c kernel/src/memory/vmm.c kernel/src/memory/air61_window.inc kernel/diagnostics/haswell_alias_core.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/diagnostics/haswell_alias_core.c -Wl,--gc-sections -o $@
+
+build/ap-probe/window-gate.o: kernel/diagnostics/air61_window_gate.c kernel/diagnostics/haswell_ecam_boot.c $(KERNEL_HEADERS) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -c $< -o $@
+build/ap-probe/window-report.o: kernel/diagnostics/air61_window_report.c $(KERNEL_HEADERS) $(ZIG)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+.PHONY: test-air61-window-profile
+test-core: test-air61-window-profile
+test-air61-window-profile: build/tests/air61-window-profile$(HOST_EXE) build/tests/air61-window-combined$(HOST_EXE)
+	$(PYTHON) -m unittest discover -s tools -p test_hardware_air61_window.py
+build/tests/air61-window-profile$(HOST_EXE): tools/test_air61_window_profile.c tools/test_air61_window.c kernel/src/memory/air61_window.inc kernel/src/memory/vmm.c kernel/diagnostics/air61_window_gate.c kernel/diagnostics/haswell_ecam_boot.c kernel/diagnostics/air61_window_report.c kernel/diagnostics/haswell_alias_core.c kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/diagnostics/haswell_alias_core.c kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c -Wl,--gc-sections -o $@
+build/tests/air61-window-combined$(HOST_EXE): tools/test_air61_window_combined.c tools/test_ecam_profile.c tools/test_ecam_boot_gate.c tools/test_ecam_boot.c kernel/diagnostics/air61_window_gate.c kernel/diagnostics/air61_window_report.c kernel/diagnostics/haswell_ecam_boot.c kernel/src/memory/air61_window.inc kernel/diagnostics/haswell_ecam_report.c kernel/src/memory/vmm.c kernel/src/memory/ecam_boot.inc kernel/diagnostics/haswell_alias_core.c kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_ECAM_GATE_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/diagnostics/air61_window_gate.c kernel/diagnostics/air61_window_report.c kernel/diagnostics/haswell_alias_core.c kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c -Wl,--gc-sections -o $@
+
+.PHONY: test-mt76-wpa5
+test-core: test-mt76-wpa5
+test-mt76-wpa5: build/tests/mt76-wpa5-host$(HOST_EXE)
+	$<
+WIFI_PROVIDER5_SOURCE := kernel/src/drivers/mt76_net5.c kernel/src/drivers/mt76_dma5.c kernel/src/drivers/mt76_fence5.c
+build/tests/xhci-host$(HOST_EXE) build/tests/xhci-wpa5-host$(HOST_EXE) build/tests/xhci-data5-host$(HOST_EXE) build/tests/xhci-provider5-host$(HOST_EXE): $(WIFI_PROVIDER5_SOURCE) kernel/src/drivers/xhci_wifi_provider5.inc kernel/src/drivers/xhci_wifi_reuse5.inc kernel/src/net_device.c
+WPA5_SOURCES := kernel/src/sha256.c kernel/src/drivers/mt76_wpa5.c kernel/src/drivers/mt76_mgmt5.c kernel/src/drivers/mt76_eapol5.c kernel/src/drivers/mt76_data5.c kernel/src/drivers/mt76_ip5.c kernel/src/drivers/mt76_rsn.c kernel/src/wpa2_handshake.c kernel/src/wpa2_ccmp.c kernel/src/wpa2_crypto.c kernel/src/wpa2_keywrap.c kernel/src/wpa2_aes128.c
+build/tests/mt76-wpa5-host$(HOST_EXE): tools/test_mt76_wpa5.c tools/fixtures/wpa2-handshake-synthetic.h $(WPA5_SOURCES) $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include $< $(WPA5_SOURCES) -o $@
+
+.PHONY: test-xhci-wpa5
+test-core: test-xhci-wpa5
+test-xhci-wpa5: build/tests/xhci-wpa5-host$(HOST_EXE)
+	$<
+build/tests/xhci-wpa5-host$(HOST_EXE): tools/test_xhci_wifi_wpa5.c kernel/src/drivers/xhci_wifi_wpa5.inc kernel/src/drivers/xhci_wifi_join5.inc $(WPA5_SOURCES) kernel/src/drivers/mt76_join5.c kernel/src/drivers/mt76_mac_cycle.c kernel/src/drivers/mt76_rx.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_MT76_NET5_HOST_TEST -std=gnu11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include $< $(WIFI_PROVIDER5_SOURCE) $(WPA5_SOURCES) kernel/src/drivers/mt76_join5.c kernel/src/drivers/mt76_mac_cycle.c kernel/src/drivers/mt76_rx.c -o $@
+build/tests/xhci-host$(HOST_EXE): kernel/src/drivers/xhci_wifi_wpa5.inc
+
+.PHONY: test-wifi-wpa5-log
+test-core: test-wifi-wpa5-log
+test-wifi-wpa5-log: build/tests/xhci-wpa5-host$(HOST_EXE)
+	$(PYTHON) -m unittest discover -s tools -p test_wifi_wpa5_log.py
+	$(PYTHON) -m unittest discover -s tools -p test_wifi_wpa5_credentials.py
+build/tests/xhci-host$(HOST_EXE): $(WPA5_SOURCES) kernel/src/wpa2_nonce.c kernel/src/initramfs.c kernel/src/drivers/rtl8188cu_station.c tools/fixtures/wpa2-handshake-synthetic.h tools/test_xhci_rtl8188cu_station.inc
+
+.PHONY: test-mt76-data5
+test-core: test-mt76-data5
+test-mt76-data5: build/tests/mt76-data5-host$(HOST_EXE)
+	$<
+build/tests/mt76-data5-host$(HOST_EXE): tools/test_mt76_data5.c tools/fixtures/wpa2-handshake-synthetic.h tools/fixtures/wpa2-ccmp-synthetic.h kernel/src/drivers/mt76_data5.c $(WPA5_SOURCES) $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include $< $(WPA5_SOURCES) -o $@
+
+.PHONY: test-mt76-data5-differential
+test-mt76-data5-differential: build/tests/mt76-data5-shared.so
+	$(PYTHON) tools/test_mt76_data5.py $<
+build/tests/mt76-data5-shared.so: tools/wpa2_handshake_probe.c kernel/src/drivers/mt76_data5.c $(WPA5_SOURCES) $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -fPIC -shared -I kernel/include -I shared/include $< $(WPA5_SOURCES) -o $@
+
+.PHONY: test-mt76-ip5
+test-core: test-mt76-ip5
+test-mt76-ip5: build/tests/mt76-ip5-shared.so
+	$(PYTHON) tools/test_mt76_ip5.py $<
+build/tests/mt76-ip5-shared.so: tools/mt76_ip5_probe.c kernel/src/drivers/mt76_ip5.c kernel/src/sha256.c kernel/include/srvros/sha256.h kernel/include/srvros/mt76_ip5.h shared/include/srvros/dns_wire.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -fPIC -shared -I kernel/include -I shared/include $< kernel/src/drivers/mt76_ip5.c kernel/src/sha256.c -o $@
+
+.PHONY: test-xhci-data5
+test-core: test-xhci-data5
+test-xhci-data5: build/tests/xhci-data5-host$(HOST_EXE)
+	$<
+build/tests/xhci-data5-host$(HOST_EXE): tools/test_xhci_wifi_data5.c tools/test_xhci_wifi_wpa5.c tools/fixtures/mt76-data5-synthetic.h kernel/src/drivers/xhci_wifi_wpa5.inc kernel/src/drivers/xhci_wifi_join5.inc $(WPA5_SOURCES) kernel/src/drivers/mt76_join5.c kernel/src/drivers/mt76_mac_cycle.c kernel/src/drivers/mt76_rx.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_MT76_NET5_HOST_TEST -std=gnu11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include $< $(WIFI_PROVIDER5_SOURCE) $(WPA5_SOURCES) kernel/src/drivers/mt76_join5.c kernel/src/drivers/mt76_mac_cycle.c kernel/src/drivers/mt76_rx.c -o $@
+
+.PHONY: test-wifi-data5-log
+test-core: test-wifi-data5-log
+test-wifi-data5-log: build/tests/xhci-data5-host$(HOST_EXE) build/tests/mt76-ip5-shared.so
+	$(PYTHON) -m unittest discover -s tools -p test_wifi_data5_log.py
+	$(PYTHON) tools/mt76_data5_fixture.py build/tests/mt76-ip5-shared.so --check
+
+.PHONY: test-xhci-provider5 test-wifi-provider5-log
+test-core: test-xhci-provider5 test-wifi-provider5-log
+test-xhci-provider5: build/tests/xhci-provider5-host$(HOST_EXE)
+	$<
+build/tests/xhci-provider5-host$(HOST_EXE): tools/test_xhci_wifi_provider5.c tools/test_xhci_wifi_wpa5.c tools/fixtures/mt76-data5-synthetic.h kernel/src/drivers/xhci_wifi_wpa5.inc kernel/src/drivers/xhci_wifi_join5.inc $(WPA5_SOURCES) kernel/src/drivers/mt76_join5.c kernel/src/drivers/mt76_mac_cycle.c kernel/src/drivers/mt76_rx.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_MT76_NET5_HOST_TEST -std=gnu11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include $< $(WIFI_PROVIDER5_SOURCE) $(WPA5_SOURCES) kernel/src/drivers/mt76_join5.c kernel/src/drivers/mt76_mac_cycle.c kernel/src/drivers/mt76_rx.c -o $@
+test-wifi-provider5-log: build/tests/xhci-provider5-host$(HOST_EXE)
+	$(PYTHON) -m unittest discover -s tools -p test_wifi_provider5_log.py
+
+.PHONY: test-mt76-dma5
+test-core: test-mt76-dma5
+test-mt76-dma5: build/tests/mt76-dma5-host$(HOST_EXE)
+	$<
+build/tests/mt76-dma5-host$(HOST_EXE): tools/test_mt76_dma5.c kernel/src/drivers/mt76_dma5.c kernel/include/srvros/mt76_dma5.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_dma5.c -o $@
+
+.PHONY: test-mt76-dma5-stack
+test-core: test-mt76-dma5-stack
+test-mt76-dma5-stack: build/tests/mt76-dma5-stack-host$(HOST_EXE)
+	$<
+build/tests/mt76-dma5-stack-host$(HOST_EXE): tools/test_mt76_dma5_stack.c tools/test_mt76_net5_stack.c kernel/src/net.c kernel/src/net_device.c kernel/src/drivers/mt76_net5.c kernel/src/drivers/mt76_dma5.c $(KERNEL_HEADERS) tools/net_bounded_legacy_stubs.c
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_MT76_NET5_HOST_TEST -DSRVROS_NET_DEVICE_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include $< tools/net_bounded_legacy_stubs.c kernel/src/net_device.c kernel/src/drivers/mt76_net5.c kernel/src/drivers/mt76_dma5.c -Wl,--gc-sections -o $@
+
+.PHONY: test-xhci-reuse5
+test-core: test-xhci-reuse5
+test-xhci-reuse5: build/tests/xhci-reuse5-host$(HOST_EXE)
+	$<
+build/tests/xhci-reuse5-host$(HOST_EXE): tools/test_xhci_wifi_reuse5.c tools/test_xhci_wifi_wpa5.c kernel/src/drivers/xhci_wifi_wpa5.inc kernel/src/drivers/xhci_wifi_provider5.inc kernel/src/drivers/xhci_wifi_reuse5.inc $(WIFI_PROVIDER5_SOURCE) $(WPA5_SOURCES) $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_MT76_NET5_HOST_TEST -std=gnu11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include $< $(WIFI_PROVIDER5_SOURCE) $(WPA5_SOURCES) kernel/src/drivers/mt76_join5.c kernel/src/drivers/mt76_mac_cycle.c kernel/src/drivers/mt76_rx.c -o $@
+
+.PHONY: test-wifi-reuse5-log
+test-core: test-wifi-reuse5-log
+test-wifi-reuse5-log: build/tests/xhci-reuse5-host$(HOST_EXE)
+	$(PYTHON) -m unittest discover -s tools -p test_wifi_reuse5_log.py
+
+.PHONY: test-wifi-completion-foundations test-xhci-rx5 test-mt76-dma5-native63 test-wifi-workspace-proof
+test-core: test-xhci-rx5 test-mt76-dma5-native63 test-wifi-workspace-proof
+test-wifi-completion-foundations: test-xhci-rx5 test-mt76-dma5-native63 test-wifi-workspace-proof
+
+test-mt76-dma5-native63: build/tests/mt76-dma5-native63-host$(HOST_EXE)
+	$<
+build/tests/mt76-dma5-native63-host$(HOST_EXE): tools/test_mt76_dma5_native63.c kernel/src/drivers/mt76_dma5.c kernel/include/srvros/mt76_dma5.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_dma5.c -o $@
+
+test-wifi-workspace-proof:
+	$(PYTHON) -B -m unittest discover -s tools -p test_wifi_workspace_proof.py
+
+# Rename only this provider object's sink;the legacy fixture keeps its refusal.
+build/tests/mt76-net5-rx5.o: kernel/src/drivers/mt76_net5.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_MT76_NET5_HOST_TEST -Dnet_handle_ethernet_frame=rx5_deliver -std=gnu11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include -c $< -o $@
+test-xhci-rx5: build/tests/xhci-rx5-host$(HOST_EXE)
+	$<
+build/tests/xhci-rx5-host$(HOST_EXE): tools/test_xhci_wifi_rx5.c tools/test_xhci_wifi_wpa5.c kernel/src/drivers/xhci_wifi_wpa5.inc kernel/src/drivers/xhci_wifi_provider5.inc kernel/src/drivers/xhci_wifi_reuse5.inc kernel/src/drivers/mt76_dma5.c $(WPA5_SOURCES) $(KERNEL_HEADERS) kernel/src/net_device.c kernel/src/drivers/mt76_join5.c kernel/src/drivers/mt76_mac_cycle.c kernel/src/drivers/mt76_rx.c build/tests/mt76-net5-rx5.o
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_MT76_NET5_HOST_TEST -std=gnu11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include $< kernel/src/drivers/mt76_dma5.c $(WPA5_SOURCES) kernel/src/drivers/mt76_join5.c kernel/src/drivers/mt76_mac_cycle.c kernel/src/drivers/mt76_rx.c build/tests/mt76-net5-rx5.o -o $@
+
+.PHONY: test-air61-read-window air61-read-window-object
+test-core: test-air61-read-window
+test-air61-read-window: build/tests/air61-read-window$(HOST_EXE)
+	$<
+AIR61_READ_TEST_UNITS := kernel/diagnostics/haswell_alias_core.c kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c
+build/tests/air61-read-gate0.o: tools/test_air61_read_gate.c kernel/diagnostics/air61_read_gate_instance.c kernel/diagnostics/haswell_ecam_boot.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Ishared/include -Ikernel/include -I$(LIMINE_PROTOCOL_DIR)/include -DAIR61_READ_GATE_PASS=0 -c $< -o $@
+build/tests/air61-read-gate1.o: tools/test_air61_read_gate.c kernel/diagnostics/air61_read_gate_instance.c kernel/diagnostics/haswell_ecam_boot.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Ishared/include -Ikernel/include -I$(LIMINE_PROTOCOL_DIR)/include -DAIR61_READ_GATE_PASS=1 -c $< -o $@
+build/tests/air61-read-window$(HOST_EXE): tools/test_air61_read_window.c tools/test_air61_window_profile.c tools/test_air61_window.c kernel/src/memory/vmm.c kernel/src/memory/air61_window.inc kernel/src/memory/air61_read_window.inc build/tests/air61-read-gate0.o build/tests/air61-read-gate1.o $(AIR61_READ_TEST_UNITS) $(KERNEL_HEADERS)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Ishared/include -Ikernel/include -I$(LIMINE_PROTOCOL_DIR)/include $< build/tests/air61-read-gate0.o build/tests/air61-read-gate1.o $(AIR61_READ_TEST_UNITS) -Wl,--gc-sections -o $@
+air61-read-window-object: build/air61-read-window/vmm.o
+build/air61-read-window/vmm.o: kernel/src/memory/vmm.c kernel/src/memory/ecam_boot.inc kernel/src/memory/air61_window.inc kernel/src/memory/air61_read_window.inc $(KERNEL_HEADERS) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_ECAM_BOOT -DSRVROS_AIR61_WINDOW -DSRVROS_AIR61_READ_WINDOW -c $< -o $@
+
+AIR61_READ_BRIDGE_UNITS := kernel/diagnostics/air61_read_gate.c kernel/diagnostics/air61_read_report.c
+.PHONY: air61-read-qualification-objects
+air61-read-qualification-objects: air61-read-window-object build/air61-read-window/gate0.o build/air61-read-window/gate1.o build/air61-read-window/bridge.o build/air61-read-window/report.o
+build/air61-read-window/gate0.o: kernel/diagnostics/air61_read_gate_instance.c kernel/diagnostics/haswell_ecam_boot.c $(KERNEL_HEADERS) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DAIR61_READ_GATE_INSTANCE=0 -c $< -o $@
+build/air61-read-window/gate1.o: kernel/diagnostics/air61_read_gate_instance.c kernel/diagnostics/haswell_ecam_boot.c $(KERNEL_HEADERS) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DAIR61_READ_GATE_INSTANCE=1 -c $< -o $@
+build/air61-read-window/bridge.o: kernel/diagnostics/air61_read_gate.c $(KERNEL_HEADERS) $(ZIG)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -c $< -o $@
+build/air61-read-window/report.o: kernel/diagnostics/air61_read_report.c $(KERNEL_HEADERS) $(ZIG)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -c $< -o $@
+.PHONY: test-air61-read-qualification
+test-core: test-air61-read-qualification
+test-air61-read-qualification: build/tests/air61-read-qualification$(HOST_EXE)
+	$(PYTHON) -m unittest discover -s tools -p test_air61_read_qualification.py
+build/tests/air61-read-qualification$(HOST_EXE): tools/test_air61_read_qualification.c tools/test_air61_read_window.c tools/test_air61_window_profile.c tools/test_air61_window.c $(AIR61_READ_BRIDGE_UNITS) build/tests/air61-read-gate0.o build/tests/air61-read-gate1.o $(AIR61_READ_TEST_UNITS) $(KERNEL_HEADERS)
+	$(HOST_CC) -DSRVROS_ECAM_GATE_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Ishared/include -Ikernel/include -I$(LIMINE_PROTOCOL_DIR)/include $< build/tests/air61-read-gate0.o build/tests/air61-read-gate1.o $(AIR61_READ_BRIDGE_UNITS) $(AIR61_READ_TEST_UNITS) -Wl,--gc-sections -o $@
+
+# Separate opt-in ELF. Never overwrite existing normal/AP objects.
+AIR61_READ_BOOT_OBJ := $(filter-out build/ap-probe/window-gate.o build/ap-probe/window-report.o build/ap-probe/main.o build/ap-probe/ecam-vmm.o,$(AP_PROBE_OBJ)) build/air61-read-window/native-vmm.o build/air61-read-window/gate0.o build/air61-read-window/gate1.o build/air61-read-window/bridge.o build/air61-read-window/report.o build/air61-read-window/envelope.o build/air61-read-window/main.o
+.PHONY: air61-read-kernel
+air61-read-kernel: build/air61-read-window/srvros.elf
+build/air61-read-window/main.o: kernel/src/main.c $(KERNEL_HEADERS) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR61_READ_QUALIFICATION -c $< -o $@
+build/air61-read-window/envelope.o: kernel/diagnostics/air61_read_envelope.c $(KERNEL_HEADERS) $(ZIG)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -c $< -o $@
+build/air61-read-window/srvros.elf: $(AIR61_READ_BOOT_OBJ) $(AP_PROBE_BASE) kernel/linker.ld
+	$(LD) $(LDFLAGS) --undefined=haswell_ecam_boot_prepare --undefined=haswell_ecam_boot_handoff --undefined=haswell_ecam_boot_retire --undefined=haswell_ecam_boot_gate_result --undefined=vmm_ecam_boot_result --undefined=vmm_air61_read_window_qualify $(AIR61_READ_BOOT_OBJ) $(AP_PROBE_BASE) -o $@
+
+build/tests/air61-read-combined$(HOST_EXE): tools/test_air61_read_combined.c tools/test_ecam_profile.c tools/test_ecam_boot_gate.c tools/test_ecam_boot.c kernel/src/memory/air61_read_window.inc kernel/src/memory/air61_window.inc kernel/src/memory/ecam_boot.inc kernel/src/memory/vmm.c kernel/diagnostics/air61_read_envelope.c kernel/diagnostics/haswell_ecam_report.c $(AIR61_READ_BRIDGE_UNITS) build/tests/air61-read-gate0.o build/tests/air61-read-gate1.o $(AIR61_READ_TEST_UNITS) $(KERNEL_HEADERS)
+	$(HOST_CC) -DSRVROS_ECAM_GATE_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Ishared/include -Ikernel/include -I$(LIMINE_PROTOCOL_DIR)/include $< build/tests/air61-read-gate0.o build/tests/air61-read-gate1.o $(AIR61_READ_BRIDGE_UNITS) kernel/diagnostics/air61_read_envelope.c $(AIR61_READ_TEST_UNITS) -Wl,--gc-sections -o $@
+.PHONY: test-air61-read-profile
+test-core: test-air61-read-profile
+test-air61-read-profile: build/tests/air61-read-combined$(HOST_EXE)
+	$(PYTHON) -m unittest discover -s tools -p test_hardware_air61_read_profile.py
+
+build/air61-read-window/native-vmm.o: kernel/src/memory/vmm.c kernel/src/memory/ecam_boot.inc kernel/src/memory/air61_read_window.inc $(KERNEL_HEADERS) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_ECAM_BOOT -DSRVROS_AIR61_READ_WINDOW -c $< -o $@
+
+# Read-enabled isolation: no ordinary/AP/v7 target selects these objects.
+AIR61_SAMPLE_BOOT_OBJ := $(filter-out build/air61-read-window/gate0.o build/air61-read-window/gate1.o build/air61-read-window/native-vmm.o build/air61-read-window/bridge.o build/air61-read-window/report.o build/air61-read-window/envelope.o build/air61-read-window/main.o,$(AIR61_READ_BOOT_OBJ)) $(addprefix build/air61-register-sample/,vmm.o bridge.o report.o envelope.o main.o gate0.o gate1.o)
+.PHONY: air61-sample-kernel
+air61-sample-kernel: build/air61-register-sample/srvros.elf
+build/air61-register-sample/vmm.o: kernel/src/memory/vmm.c kernel/src/memory/ecam_boot.inc kernel/src/memory/air61_read_window.inc $(KERNEL_HEADERS) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_ECAM_BOOT -DSRVROS_AIR61_READ_WINDOW -DSRVROS_AIR61_REGISTER_SAMPLE -c $< -o $@
+build/air61-register-sample/main.o: kernel/src/main.c $(KERNEL_HEADERS) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR61_READ_QUALIFICATION -DSRVROS_AIR61_REGISTER_SAMPLE -c $< -o $@
+build/air61-register-sample/bridge.o: kernel/diagnostics/air61_read_gate.c $(KERNEL_HEADERS) $(ZIG)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AIR61_REGISTER_SAMPLE -c $< -o $@
+build/air61-register-sample/report.o: kernel/diagnostics/air61_read_report.c $(KERNEL_HEADERS) $(ZIG)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AIR61_REGISTER_SAMPLE -c $< -o $@
+build/air61-register-sample/envelope.o: kernel/diagnostics/air61_read_envelope.c $(KERNEL_HEADERS) $(ZIG)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AIR61_REGISTER_SAMPLE -c $< -o $@
+build/air61-register-sample/srvros.elf: $(AIR61_SAMPLE_BOOT_OBJ) $(AP_PROBE_BASE) kernel/linker.ld
+	$(LD) $(LDFLAGS) --undefined=vmm_air61_register_sample $(AIR61_SAMPLE_BOOT_OBJ) $(AP_PROBE_BASE) -o $@
+
+.PHONY: test-air61-register-sample
+test-core: test-air61-register-sample
+test-air61-register-sample: build/tests/air61-register-backend$(HOST_EXE) build/tests/air61-register-sample$(HOST_EXE)
+	build/tests/air61-register-backend$(HOST_EXE)
+	$(PYTHON) -m unittest discover -s tools -p test_hardware_air61_register_sample.py
+build/tests/air61-register-backend$(HOST_EXE): tools/test_air61_read_window.c tools/test_air61_sample_priming.inc tools/test_air61_window_profile.c tools/test_air61_window.c kernel/src/memory/vmm.c kernel/src/memory/air61_read_window.inc build/tests/air61-sample-gate0.o build/tests/air61-sample-gate1.o $(AIR61_READ_TEST_UNITS) $(KERNEL_HEADERS)
+	$(HOST_CC) -DSRVROS_AIR61_REGISTER_SAMPLE -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Ishared/include -Ikernel/include -I$(LIMINE_PROTOCOL_DIR)/include $< build/tests/air61-sample-gate0.o build/tests/air61-sample-gate1.o $(AIR61_READ_TEST_UNITS) -Wl,--gc-sections -o $@
+build/tests/air61-register-sample$(HOST_EXE): tools/test_air61_register_sample.c tools/test_air61_sample_priming.inc tools/test_air61_read_combined.c tools/test_ecam_profile.c tools/test_ecam_boot_gate.c tools/test_ecam_boot.c kernel/src/memory/vmm.c kernel/src/memory/air61_read_window.inc $(AIR61_READ_BRIDGE_UNITS) kernel/diagnostics/air61_read_envelope.c build/tests/air61-sample-gate0.o build/tests/air61-sample-gate1.o $(AIR61_READ_TEST_UNITS) $(KERNEL_HEADERS)
+	$(HOST_CC) -DSRVROS_ECAM_GATE_HOST_TEST -DSRVROS_AIR61_REGISTER_SAMPLE -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Ishared/include -Ikernel/include -I$(LIMINE_PROTOCOL_DIR)/include $< build/tests/air61-sample-gate0.o build/tests/air61-sample-gate1.o $(AIR61_READ_BRIDGE_UNITS) kernel/diagnostics/air61_read_envelope.c $(AIR61_READ_TEST_UNITS) -Wl,--gc-sections -o $@
+
+build/air61-register-sample/gate%.o: kernel/diagnostics/air61_read_gate_instance.c kernel/diagnostics/haswell_ecam_boot.c $(KERNEL_HEADERS) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AIR61_REGISTER_SAMPLE -DAIR61_READ_GATE_INSTANCE=$* -c $< -o $@
+build/tests/air61-sample-gate%.o: tools/test_air61_read_gate.c kernel/diagnostics/air61_read_gate_instance.c kernel/diagnostics/haswell_ecam_boot.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_AIR61_REGISTER_SAMPLE -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Ishared/include -Ikernel/include -I$(LIMINE_PROTOCOL_DIR)/include -DAIR61_READ_GATE_PASS=$* -c $< -o $@
+
+.PHONY: test-haswell-vtd-capabilities
+test-core: test-haswell-vtd-capabilities
+test-haswell-vtd-capabilities:
+	$(PYTHON) -m unittest discover -s tools -p test_haswell_vtd_capability_audit.py
+
+.PHONY: test-render-timing
+test-core: test-render-timing
+test-render-timing: build/tests/desktop-session-host$(HOST_EXE)
+	$(PYTHON) tools/test_render_timing.py
+
+.PHONY: test-mt76-fence5
+test-core: test-mt76-fence5
+test-wifi-completion-foundations: test-mt76-fence5
+test-mt76-fence5: build/tests/mt76-fence5-host$(HOST_EXE)
+	$<
+build/tests/mt76-fence5-host$(HOST_EXE): tools/test_mt76_fence5.c kernel/src/drivers/mt76_fence5.c kernel/src/drivers/mt76_dma5.c kernel/include/srvros/mt76_fence5.h kernel/include/srvros/mt76_dma5.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_fence5.c kernel/src/drivers/mt76_dma5.c -o $@
+
+
+.PHONY: test-mt76-dma5-noop test-xhci-fence5
+test-core: test-mt76-dma5-noop test-xhci-fence5
+test-wifi-completion-foundations: test-mt76-dma5-noop test-xhci-fence5
+test-mt76-dma5-noop: build/tests/mt76-dma5-noop-host$(HOST_EXE)
+	$<
+build/tests/mt76-dma5-noop-host$(HOST_EXE): tools/test_mt76_dma5_noop.c kernel/src/drivers/mt76_dma5.c kernel/src/drivers/mt76_fence5.c kernel/include/srvros/mt76_dma5.h kernel/include/srvros/mt76_fence5.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/mt76_dma5.c kernel/src/drivers/mt76_fence5.c -o $@
+test-xhci-fence5: build/tests/xhci-fence5-host$(HOST_EXE)
+	$<
+build/tests/xhci-host$(HOST_EXE): kernel/src/drivers/xhci_wifi_fence5.inc kernel/src/drivers/xhci_wifi_nop5.inc
+build/tests/xhci-fence5-host$(HOST_EXE): tools/test_xhci_wifi_fence5.c tools/test_xhci.c kernel/src/drivers/xhci.c kernel/src/drivers/xhci_uvc.inc kernel/src/drivers/usb_uvc.c kernel/src/drivers/xhci_wifi_fence5.inc kernel/src/drivers/xhci_wifi_nop5.inc $(WIFI_PROVIDER5_SOURCE) $(KERNEL_HEADERS) build/tests/xhci-host$(HOST_EXE)
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_MT76_NET5_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/src/drivers/apple_trackpad.c kernel/src/drivers/trackpad_pointer.c kernel/src/drivers/usb_ecm.c kernel/src/drivers/usb_uvc.c kernel/src/drivers/mt76_probe.c kernel/src/drivers/mt76_bringup.c kernel/src/drivers/mt76_firmware.c kernel/src/sha256.c kernel/src/drivers/mt76_mcu.c kernel/src/drivers/mt76_trim5.c kernel/src/drivers/mt76_cvco5.c kernel/src/drivers/mt76_channel_vco5.c kernel/src/drivers/mt76_vco5.c kernel/src/drivers/mt76_dac5.c kernel/src/drivers/mt76_mac_cycle.c kernel/src/drivers/mt76_calibration.c kernel/src/drivers/mt76_poweron_calibration.c kernel/src/drivers/mt76_rx.c kernel/src/drivers/mt76_channel_plan.c kernel/src/drivers/mt76_channel_tune.c kernel/src/drivers/mt76_scan.c kernel/src/drivers/mt76_scan_batch.c kernel/src/drivers/mt76_selection.c kernel/src/wifi_service.c kernel/src/drivers/mt76_discovery.c kernel/src/drivers/mt76_discovery5.c kernel/src/drivers/mt76_rsn.c kernel/src/drivers/mt76_power5.c kernel/src/drivers/mt76_power5_capture.c kernel/src/drivers/mt76_power5_cycle.c kernel/src/drivers/mt76_handoff5.c kernel/src/drivers/mt76_peer5.c kernel/src/drivers/mt76_mgmt5.c kernel/src/drivers/mt76_eapol5.c kernel/src/drivers/mt76_join5.c kernel/src/drivers/mt76_rx_window.c kernel/src/drivers/mt76_radio.c $(WIFI_PROVIDER5_SOURCE) $(filter-out kernel/src/sha256.c kernel/src/drivers/mt76_mgmt5.c kernel/src/drivers/mt76_eapol5.c kernel/src/drivers/mt76_rsn.c,$(WPA5_SOURCES)) kernel/src/wpa2_nonce.c kernel/src/drivers/mt76_stream5_probe.c kernel/src/initramfs.c -Wl,--gc-sections -o $@
+
+
+.PHONY: test-xhci-nop5 test-wifi-nop5-log
+test-core: test-xhci-nop5 test-wifi-nop5-log
+test-wifi-completion-foundations: test-xhci-nop5
+test-xhci-nop5: build/tests/xhci-nop5-host$(HOST_EXE)
+	$<
+build/tests/xhci-nop5-host$(HOST_EXE): tools/test_xhci_wifi_nop5.c tools/test_xhci.c kernel/src/drivers/xhci.c kernel/src/drivers/xhci_uvc.inc kernel/src/drivers/usb_uvc.c kernel/src/drivers/xhci_wifi_fence5.inc kernel/src/drivers/xhci_wifi_nop5.inc $(WIFI_PROVIDER5_SOURCE) $(KERNEL_HEADERS) build/tests/xhci-host$(HOST_EXE)
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_MT76_NET5_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/src/drivers/apple_trackpad.c kernel/src/drivers/trackpad_pointer.c kernel/src/drivers/usb_ecm.c kernel/src/drivers/usb_uvc.c kernel/src/drivers/mt76_probe.c kernel/src/drivers/mt76_bringup.c kernel/src/drivers/mt76_firmware.c kernel/src/sha256.c kernel/src/drivers/mt76_mcu.c kernel/src/drivers/mt76_trim5.c kernel/src/drivers/mt76_cvco5.c kernel/src/drivers/mt76_channel_vco5.c kernel/src/drivers/mt76_vco5.c kernel/src/drivers/mt76_dac5.c kernel/src/drivers/mt76_mac_cycle.c kernel/src/drivers/mt76_calibration.c kernel/src/drivers/mt76_poweron_calibration.c kernel/src/drivers/mt76_rx.c kernel/src/drivers/mt76_channel_plan.c kernel/src/drivers/mt76_channel_tune.c kernel/src/drivers/mt76_scan.c kernel/src/drivers/mt76_scan_batch.c kernel/src/drivers/mt76_selection.c kernel/src/wifi_service.c kernel/src/drivers/mt76_discovery.c kernel/src/drivers/mt76_discovery5.c kernel/src/drivers/mt76_rsn.c kernel/src/drivers/mt76_power5.c kernel/src/drivers/mt76_power5_capture.c kernel/src/drivers/mt76_power5_cycle.c kernel/src/drivers/mt76_handoff5.c kernel/src/drivers/mt76_peer5.c kernel/src/drivers/mt76_mgmt5.c kernel/src/drivers/mt76_eapol5.c kernel/src/drivers/mt76_join5.c kernel/src/drivers/mt76_rx_window.c kernel/src/drivers/mt76_radio.c $(WIFI_PROVIDER5_SOURCE) $(filter-out kernel/src/sha256.c kernel/src/drivers/mt76_mgmt5.c kernel/src/drivers/mt76_eapol5.c kernel/src/drivers/mt76_rsn.c,$(WPA5_SOURCES)) kernel/src/wpa2_nonce.c kernel/src/drivers/mt76_stream5_probe.c kernel/src/initramfs.c -Wl,--gc-sections -o $@
+test-wifi-nop5-log: build/tests/xhci-nop5-host$(HOST_EXE)
+	$< --trace > build/tests/xhci-nop5-trace.log
+	WIFI_NOP5_TRACE=build/tests/xhci-nop5-trace.log $(PYTHON) -B -m unittest discover -s tools -p test_wifi_nop5_log.py
+
+.PHONY: test-wifi-main-dispatch
+test-core: test-wifi-main-dispatch
+test-wifi-completion-foundations: test-wifi-main-dispatch
+test-wifi-main-dispatch:
+	WIFI_DISPATCH_CC="$(HOST_CC)" $(PYTHON) -B -m unittest discover -s tools -p test_wifi_main_dispatch.py
+
+.PHONY: test-lifecycle-receipts
+test-desktop: test-lifecycle-receipts
+test-lifecycle-receipts: build/tests/desktop-session-host$(HOST_EXE)
+	$(PYTHON) -m unittest discover -s tools -p test_app_timing.py
+	$(PYTHON) tools/test_lifecycle_cycle_wire.py --host build/tests/desktop-session-host$(HOST_EXE)
+
+.PHONY: test-capture-write-timing
+test-capture-write-timing: build/tests/capture-write-timing-host$(HOST_EXE) build/tests/workspace-capture-write-wire$(HOST_EXE)
+	$<
+	$(PYTHON) -m unittest discover -s tools -p test_capture_write_timing.py
+	$(PYTHON) tools/test_capture_write_wire.py --binary build/tests/workspace-capture-write-wire$(HOST_EXE)
+build/tests/capture-write-timing-host$(HOST_EXE): tools/test_capture_write_timing.c kernel/src/capture_write_timing_state.h kernel/include/srvros/capture_write_timing.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< -o $@
+build/tests/workspace-capture-write-wire$(HOST_EXE): tools/test_workspace_capture_write_wire.c kernel/src/workspace_log.c kernel/src/capture_write_timing_state.h kernel/src/capture_gate_timing_state.h $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include $< -Wl,--gc-sections -o $@
+test-core: test-capture-write-timing
+
+# The real process host fixture includes this private timing implementation.
+build/tests/process-output-host$(HOST_EXE): kernel/src/capture_write_timing_state.h
+build/tests/process-output-host$(HOST_EXE) build/tests/process-loader-host$(HOST_EXE) \
+build/tests/process-service-host$(HOST_EXE) build/tests/process-spawn-failure-host$(HOST_EXE) \
+build/tests/process-image-lifecycle-host$(HOST_EXE) build/tests/process-private-spawn-host$(HOST_EXE) \
+build/tests/file-stream-process-host$(HOST_EXE): tools/test_process_isolation_stubs.inc
+
+.PHONY: test-vfs-metadata-restore test-exfat-metadata-restore
+test-core: test-vfs-metadata-restore test-exfat-metadata-restore
+test-wifi-completion-foundations: test-vfs-metadata-restore test-exfat-metadata-restore
+test-vfs-metadata-restore: build/tests/vfs-metadata-restore-host$(HOST_EXE)
+	$<
+build/tests/vfs-metadata-restore-host$(HOST_EXE): tools/test_vfs_metadata_restore.c kernel/src/vfs.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< -Wl,--gc-sections -o $@
+test-exfat-metadata-restore: build/tests/exfat-metadata-restore-host$(HOST_EXE)
+	$<
+build/tests/exfat-metadata-restore-host$(HOST_EXE): tools/test_exfat_metadata_restore.c tools/test_exfat_import.c tools/test_vfs_namespace.inc kernel/src/vfs.c kernel/src/fs/exfat.c kernel/src/vfs_namespace.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_EXFAT_HOST_TEST -idirafter userspace/lib/include -std=c11 -O1 -g -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< kernel/src/vfs.c kernel/src/vfs_namespace.c -Wl,--gc-sections -o $@
+
+
+.PHONY: test-mt76-stream5-probe test-mt76-net5-ready
+test-core: test-mt76-stream5-probe test-mt76-net5-ready
+test-wifi-completion-foundations: test-mt76-stream5-probe test-mt76-net5-ready
+build/tests/xhci-host$(HOST_EXE) build/tests/xhci-fence5-host$(HOST_EXE) build/tests/xhci-nop5-host$(HOST_EXE): kernel/src/drivers/mt76_stream5_probe.c kernel/include/srvros/mt76_stream5_probe.h kernel/src/drivers/xhci_wifi_stream5.inc
+test-mt76-stream5-probe: build/tests/mt76-stream5-probe-host$(HOST_EXE)
+	$<
+build/tests/mt76-stream5-probe-host$(HOST_EXE): tools/test_mt76_stream5_probe.c kernel/src/drivers/mt76_stream5_probe.c kernel/src/drivers/mt76_ip5.c kernel/src/sha256.c kernel/include/srvros/mt76_stream5_probe.h kernel/include/srvros/mt76_ip5.h shared/include/srvros/dns_wire.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include $< kernel/src/drivers/mt76_stream5_probe.c kernel/src/drivers/mt76_ip5.c kernel/src/sha256.c -o $@
+test-mt76-net5-ready: build/tests/mt76-net5-ready-host$(HOST_EXE)
+	$<
+build/tests/mt76-net5-ready-host$(HOST_EXE): tools/test_mt76_net5_ready.c tools/test_mt76_net5.c kernel/src/drivers/mt76_net5.c kernel/include/srvros/mt76_net5.h kernel/include/srvros/net_device.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_MT76_NET5_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include $< kernel/src/drivers/mt76_net5.c -o $@
+
+.PHONY: test-xhci-stream5
+test-core: test-xhci-stream5
+test-wifi-completion-foundations: test-xhci-stream5
+test-xhci-stream5: build/tests/xhci-stream5-host$(HOST_EXE)
+	$<
+build/tests/xhci-stream5-host$(HOST_EXE): tools/test_xhci_wifi_stream5.c tools/test_xhci.c kernel/src/drivers/xhci.c kernel/src/drivers/xhci_uvc.inc kernel/src/drivers/usb_uvc.c kernel/src/drivers/xhci_wifi_fence5.inc kernel/src/drivers/xhci_wifi_nop5.inc kernel/src/drivers/xhci_wifi_stream5.inc kernel/include/srvros/mt76_stream5_probe.h $(WIFI_PROVIDER5_SOURCE) $(KERNEL_HEADERS) build/tests/xhci-host$(HOST_EXE)
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_MT76_NET5_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/src/drivers/apple_trackpad.c kernel/src/drivers/trackpad_pointer.c kernel/src/drivers/usb_ecm.c kernel/src/drivers/usb_uvc.c kernel/src/drivers/mt76_probe.c kernel/src/drivers/mt76_bringup.c kernel/src/drivers/mt76_firmware.c kernel/src/sha256.c kernel/src/drivers/mt76_mcu.c kernel/src/drivers/mt76_trim5.c kernel/src/drivers/mt76_cvco5.c kernel/src/drivers/mt76_channel_vco5.c kernel/src/drivers/mt76_vco5.c kernel/src/drivers/mt76_dac5.c kernel/src/drivers/mt76_mac_cycle.c kernel/src/drivers/mt76_calibration.c kernel/src/drivers/mt76_poweron_calibration.c kernel/src/drivers/mt76_rx.c kernel/src/drivers/mt76_channel_plan.c kernel/src/drivers/mt76_channel_tune.c kernel/src/drivers/mt76_scan.c kernel/src/drivers/mt76_scan_batch.c kernel/src/drivers/mt76_selection.c kernel/src/wifi_service.c kernel/src/drivers/mt76_discovery.c kernel/src/drivers/mt76_discovery5.c kernel/src/drivers/mt76_rsn.c kernel/src/drivers/mt76_power5.c kernel/src/drivers/mt76_power5_capture.c kernel/src/drivers/mt76_power5_cycle.c kernel/src/drivers/mt76_handoff5.c kernel/src/drivers/mt76_peer5.c kernel/src/drivers/mt76_mgmt5.c kernel/src/drivers/mt76_eapol5.c kernel/src/drivers/mt76_join5.c kernel/src/drivers/mt76_rx_window.c kernel/src/drivers/mt76_radio.c $(WIFI_PROVIDER5_SOURCE) $(filter-out kernel/src/sha256.c kernel/src/drivers/mt76_mgmt5.c kernel/src/drivers/mt76_eapol5.c kernel/src/drivers/mt76_rsn.c,$(WPA5_SOURCES)) kernel/src/wpa2_nonce.c kernel/src/drivers/mt76_stream5_probe.c kernel/src/initramfs.c -Wl,--gc-sections -o $@
+.PHONY: test-wifi-stream5-log
+test-core: test-wifi-stream5-log
+test-wifi-completion-foundations: test-wifi-stream5-log
+test-wifi-stream5-log: build/tests/xhci-stream5-host$(HOST_EXE)
+	$< --trace > build/tests/xhci-stream5-trace.log
+	WIFI_STREAM5_TRACE=build/tests/xhci-stream5-trace.log $(PYTHON) -B -m unittest discover -s tools -p test_wifi_stream5_log.py
+
+.PHONY: test-sync-timing
+test-sync-timing: build/tests/sync-timing-host$(HOST_EXE) build/tests/workspace-sync-content-wire$(HOST_EXE) build/tests/workspace-sync-gate-wire$(HOST_EXE)
+	build/tests/sync-timing-host$(HOST_EXE)
+	$(PYTHON) -m unittest discover -s tools -p test_sync_timing.py
+	$(PYTHON) -m unittest discover -s tools -p test_sync_content.py
+	$(PYTHON) tools/test_sync_content_wire.py --binary build/tests/sync-timing-host$(HOST_EXE)
+	$(PYTHON) tools/test_sync_content_wire.py --binary build/tests/workspace-sync-content-wire$(HOST_EXE) --production-formatter
+	$(PYTHON) tools/test_capture_gate_sync_wire.py --binary build/tests/workspace-sync-gate-wire$(HOST_EXE)
+build/tests/sync-timing-host$(HOST_EXE): tools/test_sync_timing.c kernel/src/sync_timing.c $(KERNEL_HEADERS)
+	mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include $< -o $@
+build/tests/workspace-sync-content-wire$(HOST_EXE): tools/test_sync_timing.c tools/test_workspace_sync_content_wire.c tools/test_workspace_sync_content_wire.h kernel/src/workspace_log.c kernel/src/sync_timing.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_WORKSPACE_SYNC_CONTENT_WIRE -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include tools/test_sync_timing.c tools/test_workspace_sync_content_wire.c -Wl,--gc-sections -o $@
+build/tests/workspace-sync-gate-wire$(HOST_EXE): tools/test_sync_timing.c tools/test_workspace_capture_write_wire.c kernel/src/workspace_log.c kernel/src/sync_timing.c kernel/src/capture_write_timing_state.h kernel/src/capture_gate_timing_state.h $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_CAPTURE_GATE_SYNC_WIRE -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include tools/test_sync_timing.c tools/test_workspace_capture_write_wire.c -Wl,--gc-sections -o $@
+test-core: test-sync-timing
+
+.PHONY: test-xhci-stream5-dhcp test-wifi-stream5-dhcp-log test-mt76-ip5-retry
+test-core: test-xhci-stream5-dhcp test-wifi-stream5-dhcp-log test-mt76-ip5-retry
+test-wifi-completion-foundations: test-xhci-stream5-dhcp test-wifi-stream5-dhcp-log test-mt76-ip5-retry
+test-xhci-stream5-dhcp: build/tests/xhci-stream5-dhcp-host$(HOST_EXE)
+	$<
+test-wifi-stream5-dhcp-log: build/tests/xhci-stream5-dhcp-host$(HOST_EXE)
+	$< --trace > build/tests/xhci-stream5-dhcp-trace.log
+	WIFI_STREAM5_DHCP_TRACE=build/tests/xhci-stream5-dhcp-trace.log $(PYTHON) -B -m unittest discover -s tools -p test_wifi_stream5_dhcp_log.py
+test-mt76-ip5-retry: build/tests/mt76-ip5-retry-host$(HOST_EXE)
+	$<
+build/tests/xhci-stream5-dhcp-host$(HOST_EXE): tools/test_xhci_wifi_stream5_dhcp.c tools/test_xhci_wifi_stream5.c tools/fixtures/mt76-stream5-dhcp-synthetic.h tools/test_xhci.c kernel/src/drivers/xhci.c kernel/src/drivers/xhci_uvc.inc kernel/src/drivers/usb_uvc.c kernel/src/drivers/xhci_wifi_fence5.inc kernel/src/drivers/xhci_wifi_nop5.inc kernel/src/drivers/xhci_wifi_stream5.inc kernel/include/srvros/mt76_stream5_probe.h $(WIFI_PROVIDER5_SOURCE) $(KERNEL_HEADERS) build/tests/xhci-host$(HOST_EXE)
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_MT76_NET5_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/src/drivers/apple_trackpad.c kernel/src/drivers/trackpad_pointer.c kernel/src/drivers/usb_ecm.c kernel/src/drivers/usb_uvc.c kernel/src/drivers/mt76_probe.c kernel/src/drivers/mt76_bringup.c kernel/src/drivers/mt76_firmware.c kernel/src/sha256.c kernel/src/drivers/mt76_mcu.c kernel/src/drivers/mt76_trim5.c kernel/src/drivers/mt76_cvco5.c kernel/src/drivers/mt76_channel_vco5.c kernel/src/drivers/mt76_vco5.c kernel/src/drivers/mt76_dac5.c kernel/src/drivers/mt76_mac_cycle.c kernel/src/drivers/mt76_calibration.c kernel/src/drivers/mt76_poweron_calibration.c kernel/src/drivers/mt76_rx.c kernel/src/drivers/mt76_channel_plan.c kernel/src/drivers/mt76_channel_tune.c kernel/src/drivers/mt76_scan.c kernel/src/drivers/mt76_scan_batch.c kernel/src/drivers/mt76_selection.c kernel/src/wifi_service.c kernel/src/drivers/mt76_discovery.c kernel/src/drivers/mt76_discovery5.c kernel/src/drivers/mt76_rsn.c kernel/src/drivers/mt76_power5.c kernel/src/drivers/mt76_power5_capture.c kernel/src/drivers/mt76_power5_cycle.c kernel/src/drivers/mt76_handoff5.c kernel/src/drivers/mt76_peer5.c kernel/src/drivers/mt76_mgmt5.c kernel/src/drivers/mt76_eapol5.c kernel/src/drivers/mt76_join5.c kernel/src/drivers/mt76_rx_window.c kernel/src/drivers/mt76_radio.c $(WIFI_PROVIDER5_SOURCE) $(filter-out kernel/src/sha256.c kernel/src/drivers/mt76_mgmt5.c kernel/src/drivers/mt76_eapol5.c kernel/src/drivers/mt76_rsn.c,$(WPA5_SOURCES)) kernel/src/wpa2_nonce.c kernel/src/drivers/mt76_stream5_probe.c kernel/src/initramfs.c -Wl,--gc-sections -o $@
+build/tests/mt76-ip5-retry-host$(HOST_EXE): tools/test_mt76_ip5_retry.c tools/test_mt76_stream5_probe.c kernel/src/drivers/mt76_stream5_probe.c kernel/src/drivers/mt76_ip5.c kernel/src/sha256.c kernel/include/srvros/mt76_stream5_probe.h kernel/include/srvros/mt76_ip5.h shared/include/srvros/dns_wire.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include $< kernel/src/drivers/mt76_stream5_probe.c kernel/src/drivers/mt76_ip5.c kernel/src/sha256.c -o $@
+
+.PHONY: test-net-dhcp-retry
+test-core: test-net-dhcp-retry
+test-wifi-completion-foundations: test-net-dhcp-retry
+test-net-dhcp-retry: build/tests/net-dhcp-retry-host$(HOST_EXE)
+	$<
+build/tests/net-dhcp-retry-host$(HOST_EXE): tools/test_net_dhcp_retry.c kernel/src/net.c kernel/src/net_device.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include $< -Wl,--gc-sections -o $@
+
+.PHONY: test-net-probe-quiet
+test-core: test-net-probe-quiet
+test-wifi-completion-foundations: test-net-probe-quiet
+test-net-probe-quiet: build/tests/net-probe-quiet-host$(HOST_EXE)
+	$<
+build/tests/net-probe-quiet-host$(HOST_EXE): tools/test_net_probe_quiet.c kernel/src/net.c $(KERNEL_HEADERS) tools/net_bounded_legacy_stubs.c
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include $< tools/net_bounded_legacy_stubs.c -Wl,--gc-sections -o $@
+
+# Optional independent AP oracle needs Python cryptography and OpenSSL headers.
+# It is intentionally separate from the portable default test-core dependencies.
+.PHONY: test-mt76-stack5-peer
+test-mt76-stack5-peer:
+	$(PYTHON) -B tools/test_mt76_stack5_peer.py
+build/tests/xhci-host$(HOST_EXE) build/tests/xhci-fence5-host$(HOST_EXE) build/tests/xhci-nop5-host$(HOST_EXE) build/tests/xhci-stream5-host$(HOST_EXE) build/tests/xhci-stream5-dhcp-host$(HOST_EXE): kernel/src/drivers/xhci_wifi_stack5.inc
+
+HOST_OPENSSL_CFLAGS ?=
+HOST_OPENSSL_LIBS ?= -lcrypto
+.PHONY: test-xhci-stack5 test-xhci-wifi-paired test-xhci-wifi-desktop
+test-xhci-stack5: build/tests/xhci-stack5-host$(HOST_EXE)
+	$<
+test-xhci-wifi-paired: build/tests/xhci-stack5-host$(HOST_EXE)
+	$< --paired-case 0
+	$< --paired-case 1
+	$< --paired-case 2
+	$< --paired-case 3
+	$< --paired-case 4
+	$< --paired-case 5
+test-xhci-wifi-desktop: build/tests/xhci-stack5-host$(HOST_EXE)
+	$< --desktop-case
+	$< --desktop-hub
+	$< --desktop-removed
+	$< --desktop-rf
+	$< --desktop-reconnect
+	$< --desktop-reattach
+	$< --desktop-replug
+	$< --desktop-active-remove 0
+	$< --desktop-active-remove 1
+	$< --desktop-active-remove 2
+	$< --desktop-active-remove 3
+build/tests/xhci-stack5-host$(HOST_EXE): tools/test_xhci_wifi_stack5.c tools/test_http_native_guard.c kernel/src/http_network_probe.c tools/test_xhci_wifi_stream5.c tools/fixtures/mt76-stream5-dhcp-synthetic.h tools/test_xhci.c kernel/src/drivers/xhci.c kernel/src/drivers/xhci_wifi_fence5.inc kernel/src/drivers/xhci_wifi_nop5.inc kernel/src/drivers/xhci_wifi_stream5.inc kernel/include/srvros/mt76_stream5_probe.h $(WIFI_PROVIDER5_SOURCE) $(KERNEL_HEADERS) build/tests/xhci-host$(HOST_EXE) tools/fixtures/mt76-stack5-peer.c tools/fixtures/mt76-stack5-peer.h kernel/src/net.c kernel/src/net_device.c kernel/src/drivers/xhci_wifi_stack5.inc kernel/src/drivers/mt76_stack5_probe.c kernel/include/srvros/mt76_stack5_probe.h tools/test_mt76_survey5_parent.c tools/test_mt76_channel_vco5.c kernel/src/drivers/rtl8188cu_station.c tools/test_xhci_rtl8188cu_station.inc tools/test_xhci_netgear_auto.inc tools/test_xhci_netgear_replug.inc userspace/init/netgear_trial.h build/tests/netgear-auto-fixture.o tools/test_xhci_uvc.inc kernel/src/drivers/xhci_uvc.inc kernel/src/drivers/usb_uvc.c
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_NETGEAR_AUTO_FIXTURE -DSRVROS_MT76_NET5_HOST_TEST -DSRVROS_NET_DEVICE_HOST_TEST -DSRVROS_RTL8188CU_STATION_TEST -DSRVROS_RTL8188CU_IP_TEST $(HOST_OPENSSL_CFLAGS) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/src/drivers/apple_trackpad.c kernel/src/drivers/trackpad_pointer.c kernel/src/drivers/usb_ecm.c kernel/src/drivers/usb_uvc.c kernel/src/drivers/mt76_probe.c kernel/src/drivers/mt76_bringup.c kernel/src/drivers/mt76_firmware.c kernel/src/sha256.c kernel/src/drivers/mt76_mcu.c kernel/src/drivers/mt76_trim5.c kernel/src/drivers/mt76_cvco5.c kernel/src/drivers/mt76_channel_vco5.c kernel/src/drivers/mt76_vco5.c kernel/src/drivers/mt76_dac5.c kernel/src/drivers/mt76_mac_cycle.c kernel/src/drivers/mt76_calibration.c kernel/src/drivers/mt76_poweron_calibration.c kernel/src/drivers/mt76_rx.c kernel/src/drivers/mt76_channel_plan.c kernel/src/drivers/mt76_channel_tune.c kernel/src/drivers/mt76_scan.c kernel/src/drivers/mt76_scan_batch.c kernel/src/drivers/mt76_selection.c kernel/src/wifi_service.c kernel/src/drivers/mt76_discovery.c kernel/src/drivers/mt76_discovery5.c kernel/src/drivers/mt76_rsn.c kernel/src/drivers/mt76_power5.c kernel/src/drivers/mt76_power5_capture.c kernel/src/drivers/mt76_power5_cycle.c kernel/src/drivers/mt76_handoff5.c kernel/src/drivers/mt76_peer5.c kernel/src/drivers/mt76_mgmt5.c kernel/src/drivers/mt76_eapol5.c kernel/src/drivers/mt76_join5.c kernel/src/drivers/mt76_rx_window.c kernel/src/drivers/mt76_radio.c $(WIFI_PROVIDER5_SOURCE) $(filter-out kernel/src/sha256.c kernel/src/drivers/mt76_mgmt5.c kernel/src/drivers/mt76_eapol5.c kernel/src/drivers/mt76_rsn.c,$(WPA5_SOURCES)) kernel/src/wpa2_nonce.c kernel/src/drivers/mt76_stream5_probe.c kernel/src/initramfs.c kernel/src/drivers/mt76_stack5_probe.c kernel/src/drivers/rtl8188cu_station.c kernel/src/net.c kernel/src/net_device.c tools/test_http_native_guard.c tools/fixtures/mt76-stack5-peer.c tools/test_mt76_survey5_parent.c build/tests/netgear-auto-fixture.o -Wl,--gc-sections $(HOST_OPENSSL_LIBS) -o $@
+build/tests/netgear-auto-fixture.o: userspace/init/netgear_trial.c userspace/init/netgear_trial.h $(wildcard shared/include/srvros/*.h) userspace/lib/include/srvros/sys.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -idirafter userspace/lib/include -c $< -o $@
+build/tests/xhci-host$(HOST_EXE) build/tests/xhci-stream5-host$(HOST_EXE) build/tests/xhci-stream5-dhcp-host$(HOST_EXE): kernel/include/srvros/mt76_stack5_probe.h
+
+.PHONY: test-net-bounded-probe test-wifi-stack5-log
+test-core: test-net-bounded-probe
+test-wifi-completion-foundations: test-net-bounded-probe
+test-net-bounded-probe: build/tests/net-bounded-probe-host$(HOST_EXE)
+	$<
+.PHONY: test-net-bootstrap-abort
+test-core: test-net-bootstrap-abort
+test-net-bootstrap-abort: build/tests/net-bootstrap-abort-host$(HOST_EXE)
+	$<
+build/tests/net-bootstrap-abort-host$(HOST_EXE): tools/test_net_bootstrap_abort.c tools/test_net_bounded_probe.c tools/test_net_dhcp_retry.c kernel/src/net.c kernel/src/net_device.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include $< -Wl,--gc-sections -o $@
+build/tests/net-bounded-probe-host$(HOST_EXE): tools/test_net_bounded_probe.c tools/test_net_dhcp_retry.c kernel/src/net.c kernel/src/net_device.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include $< -Wl,--gc-sections -o $@
+WIFI_STACK5_TRACE_ARGS ?=
+test-wifi-stack5-log: build/tests/xhci-stack5-host$(HOST_EXE)
+	$< --trace $(WIFI_STACK5_TRACE_ARGS) > build/tests/xhci-stack5-trace.log
+	$< --trace-retry $(WIFI_STACK5_TRACE_ARGS) > build/tests/xhci-stack5-retry-trace.log
+	WIFI_STACK5_TRACE=build/tests/xhci-stack5-trace.log WIFI_STACK5_RETRY_TRACE=build/tests/xhci-stack5-retry-trace.log $(PYTHON) -B -m unittest discover -s tools -p test_wifi_stack5_log.py
+
+.PHONY: test-exfat-link-batch
+test-core: test-exfat-link-batch
+test-exfat-link-batch: build/tests/exfat-link-batch-host$(HOST_EXE) build/tests/exfat-driver$(HOST_EXE) build/tests/exfat-unbatched-links-driver$(HOST_EXE)
+	build/tests/exfat-link-batch-host$(HOST_EXE)
+	$(PYTHON) tools/test_exfat_link_io.py --driver build/tests/exfat-driver$(HOST_EXE) --baseline build/tests/exfat-unbatched-links-driver$(HOST_EXE)
+build/tests/exfat-link-batch-host$(HOST_EXE): tools/test_exfat_link_batch.c kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc $(KERNEL_HEADERS)
+	mkdir -p build/tests
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< -Wl,--gc-sections -o $@
+build/tests/exfat-unbatched-links-driver$(HOST_EXE): tools/exfat_host_driver.c kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/vfs.c kernel/src/autotest_storage.c $(KERNEL_HEADERS)
+	mkdir -p build/tests
+	$(HOST_CC) -DSRVROS_EXFAT_HOST_TEST -DSRVROS_EXFAT_LINK_BATCH_OFF -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< kernel/src/fs/exfat.c kernel/src/vfs.c kernel/src/autotest_storage.c -Wl,--gc-sections -o $@
+
+.PHONY: test-exfat-inspection
+test-core: test-exfat-inspection
+test-exfat-inspection: build/tests/exfat-driver$(HOST_EXE)
+	$(PYTHON) -B tools/test_exfat_inspection_mount.py --driver $< --output build/review/exfat-inspection
+	$(PYTHON) -B -m unittest discover -s tools -p test_exfat_allocation_check.py
+
+.PHONY: test-exfat-sidecar-equality
+test-core: test-exfat-sidecar-equality
+test-exfat-sidecar-equality: build/tests/exfat-sidecar-equality-host$(HOST_EXE) build/tests/exfat-driver$(HOST_EXE) build/tests/exfat-sidecar-rewrite-driver$(HOST_EXE)
+	build/tests/exfat-sidecar-equality-host$(HOST_EXE)
+	$(PYTHON) -m unittest discover -s tools -p test_sidecar_equality.py
+	$(PYTHON) tools/test_exfat_sidecar_io.py --driver build/tests/exfat-driver$(HOST_EXE) --baseline build/tests/exfat-sidecar-rewrite-driver$(HOST_EXE)
+build/tests/exfat-sidecar-equality-host$(HOST_EXE): tools/test_exfat_sidecar_equality.c kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc $(KERNEL_HEADERS)
+	mkdir -p build/tests
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< -Wl,--gc-sections -o $@
+build/tests/exfat-sidecar-rewrite-driver$(HOST_EXE): tools/exfat_host_driver.c kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/vfs.c kernel/src/autotest_storage.c $(KERNEL_HEADERS)
+	mkdir -p build/tests
+	$(HOST_CC) -DSRVROS_EXFAT_HOST_TEST -DSRVROS_EXFAT_SIDECAR_EQUALITY_OFF -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< kernel/src/fs/exfat.c kernel/src/vfs.c kernel/src/autotest_storage.c -Wl,--gc-sections -o $@
+
+.PHONY: test-net-tcp-try test-http-exact
+test-core: test-net-tcp-try test-http-exact
+test-wifi-completion-foundations: test-net-tcp-try test-http-exact
+test-net-tcp-try: build/tests/net-tcp-try-host$(HOST_EXE)
+	$<
+build/tests/net-tcp-try-host$(HOST_EXE): tools/test_net_tcp_try.c kernel/src/net.c $(KERNEL_HEADERS)
+	mkdir -p build/tests
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< -Wl,--gc-sections -o $@
+test-http-exact: build/tests/http-exact-host$(HOST_EXE)
+	$<
+build/tests/http-exact-host$(HOST_EXE): tools/test_http_exact.c userspace/wifihttpprobe/http_exact.c userspace/wifihttpprobe/http_exact.h
+	mkdir -p build/tests
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $< userspace/wifihttpprobe/http_exact.c -o $@
+
+.PHONY: test-net-tcp-frontend test-net-tcp-frontend-sdk
+test-core: test-net-tcp-frontend test-net-tcp-frontend-sdk
+test-wifi-completion-foundations: test-net-tcp-frontend test-net-tcp-frontend-sdk
+test-net-tcp-frontend: build/tests/net-tcp-frontend-host$(HOST_EXE)
+	$<
+build/tests/net-tcp-frontend-host$(HOST_EXE): tools/test_net_tcp_frontend.c tools/test_net_tcp_try.c kernel/src/net.c kernel/src/arch/x86_64/syscall.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	mkdir -p build/tests
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
+test-net-tcp-frontend-sdk: build/tests/net-tcp-frontend-sdk-host$(HOST_EXE)
+	$<
+build/tests/net-tcp-frontend-sdk-host$(HOST_EXE): tools/test_net_tcp_frontend_sdk.c userspace/lib/src/sys.c userspace/lib/include/srvros/sys.h userspace/lib/include/srvros/cli.h $(KERNEL_HEADERS)
+	mkdir -p build/tests
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -DSRVROS_SYS_HOST_TEST -I shared/include -idirafter userspace/lib/include $< userspace/lib/src/sys.c -Wl,--gc-sections -o $@
+
+.PHONY: test-xhci-cal5-cleanup test-wifi-cal5-cleanup-log
+test-core: test-xhci-cal5-cleanup test-wifi-cal5-cleanup-log
+test-wifi-completion-foundations: test-xhci-cal5-cleanup test-wifi-cal5-cleanup-log
+test-xhci-cal5-cleanup: build/tests/xhci-cal5-cleanup-host$(HOST_EXE)
+	$<
+build/tests/xhci-cal5-cleanup-host$(HOST_EXE): tools/test_xhci_wifi_cal5_cleanup.c tools/test_xhci.c tools/test_xhci_wifi_rx.inc tools/test_xhci_wifi_mac_cycle.inc tools/test_xhci_wifi_cal_probe.inc tools/test_xhci_wifi_poweron.inc tools/test_xhci_wifi_passive.inc tools/test_xhci_wifi_window.inc tools/test_xhci_wifi_channel.inc kernel/src/drivers/xhci_wifi_channel.inc kernel/src/drivers/xhci_wifi_window.inc kernel/src/drivers/mt76_channel_plan.c kernel/src/drivers/mt76_scan.c kernel/src/drivers/mt76_discovery.c kernel/src/drivers/mt76_rx_window.c kernel/src/drivers/xhci_wifi_mac_cycle.inc kernel/src/drivers/xhci_wifi_cal_probe.inc kernel/src/drivers/xhci_wifi_poweron.inc kernel/src/drivers/xhci_wifi_passive.inc kernel/src/drivers/mt76_mac_cycle.c kernel/src/drivers/mt76_calibration.c kernel/src/drivers/mt76_poweron_calibration.c kernel/src/drivers/mt76_rx.c kernel/src/drivers/xhci.c kernel/src/drivers/xhci_uvc.inc kernel/src/drivers/usb_uvc.c kernel/src/drivers/xhci_network.inc kernel/src/drivers/xhci_wifi_firmware.inc kernel/src/drivers/xhci_wifi_mcu.inc kernel/src/drivers/xhci_wifi_cal5.inc kernel/src/drivers/xhci_wifi_early5.inc kernel/src/drivers/xhci_wifi_power5.inc kernel/src/drivers/xhci_wifi_handoff5.inc kernel/src/drivers/xhci_wifi_channel_vco5.inc kernel/src/drivers/xhci_wifi_vco5.inc kernel/src/drivers/xhci_wifi_dac5.inc kernel/src/drivers/xhci_wifi_rx.inc kernel/src/drivers/mt76_mcu.c kernel/src/drivers/mt76_trim5.c kernel/src/drivers/mt76_cvco5.c kernel/src/drivers/mt76_channel_vco5.c kernel/src/drivers/mt76_vco5.c kernel/src/drivers/mt76_dac5.c kernel/src/drivers/mt76_radio.c kernel/src/drivers/usb_ecm.c kernel/src/drivers/mt76_probe.c kernel/src/drivers/mt76_bringup.c kernel/src/drivers/mt76_firmware.c kernel/src/sha256.c kernel/src/drivers/trackpad_pointer.c kernel/src/drivers/apple_trackpad.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready tools/test_xhci_wifi_tune.inc kernel/src/drivers/xhci_wifi_tune.inc kernel/src/drivers/mt76_channel_tune.c kernel/src/drivers/xhci_wifi_receive.inc tools/test_xhci_wifi_receive.inc kernel/src/drivers/xhci_wifi_scan.inc tools/test_xhci_wifi_scan.inc kernel/src/drivers/xhci_wifi_burst.inc tools/test_xhci_wifi_burst.inc kernel/src/drivers/mt76_scan_batch.c kernel/src/drivers/mt76_selection.c kernel/src/wifi_service.c kernel/src/block.c kernel/src/block_claim.c kernel/src/drivers/mt76_discovery5.c kernel/src/drivers/mt76_rsn.c kernel/src/drivers/mt76_power5.c kernel/src/drivers/mt76_power5_capture.c kernel/src/drivers/mt76_power5_cycle.c kernel/src/drivers/mt76_handoff5.c kernel/src/drivers/xhci_wifi_peer5.inc kernel/src/drivers/xhci_wifi_tx5.inc kernel/src/drivers/xhci_wifi_join5.inc kernel/src/drivers/mt76_eapol5.c kernel/src/drivers/mt76_join5.c kernel/src/drivers/mt76_peer5.c kernel/src/drivers/mt76_mgmt5.c
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_MT76_NET5_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/src/drivers/apple_trackpad.c kernel/src/drivers/trackpad_pointer.c kernel/src/drivers/usb_ecm.c kernel/src/drivers/usb_uvc.c kernel/src/drivers/mt76_probe.c kernel/src/drivers/mt76_bringup.c kernel/src/drivers/mt76_firmware.c kernel/src/sha256.c kernel/src/drivers/mt76_mcu.c kernel/src/drivers/mt76_trim5.c kernel/src/drivers/mt76_cvco5.c kernel/src/drivers/mt76_channel_vco5.c kernel/src/drivers/mt76_vco5.c kernel/src/drivers/mt76_dac5.c kernel/src/drivers/mt76_mac_cycle.c kernel/src/drivers/mt76_calibration.c kernel/src/drivers/mt76_poweron_calibration.c kernel/src/drivers/mt76_rx.c kernel/src/drivers/mt76_channel_plan.c kernel/src/drivers/mt76_channel_tune.c kernel/src/drivers/mt76_scan.c kernel/src/drivers/mt76_scan_batch.c kernel/src/drivers/mt76_selection.c kernel/src/wifi_service.c kernel/src/drivers/mt76_discovery.c kernel/src/drivers/mt76_discovery5.c kernel/src/drivers/mt76_rsn.c kernel/src/drivers/mt76_power5.c kernel/src/drivers/mt76_power5_capture.c kernel/src/drivers/mt76_power5_cycle.c kernel/src/drivers/mt76_handoff5.c kernel/src/drivers/mt76_peer5.c kernel/src/drivers/mt76_mgmt5.c kernel/src/drivers/mt76_eapol5.c kernel/src/drivers/mt76_join5.c kernel/src/drivers/mt76_rx_window.c kernel/src/drivers/mt76_radio.c $(WIFI_PROVIDER5_SOURCE) $(filter-out kernel/src/sha256.c kernel/src/drivers/mt76_mgmt5.c kernel/src/drivers/mt76_eapol5.c kernel/src/drivers/mt76_rsn.c,$(WPA5_SOURCES)) kernel/src/wpa2_nonce.c kernel/src/drivers/mt76_stream5_probe.c kernel/src/initramfs.c -Wl,--gc-sections -o $@
+test-wifi-cal5-cleanup-log:
+	PYTHONDONTWRITEBYTECODE=1 $(PYTHON) -m unittest discover -s tools -p test_wifi_cal5_cleanup_log.py
+
+.PHONY: test-wifi-join5-cleanup-log
+test-core: test-wifi-join5-cleanup-log
+test-wifi-join5-cleanup-log: build/tests/xhci-join5-host$(HOST_EXE)
+	PYTHONDONTWRITEBYTECODE=1 $(PYTHON) -m unittest discover -s tools -p test_wifi_join5_cleanup_log.py
+.PHONY: test-sync-content
+test-sync-content: $(LIMINE_PROTOCOL_DIR)/.ready build/tests/desktop-session-host$(HOST_EXE)
+	$(PYTHON) tools/test_sync_content_integration.py --limine-include $(LIMINE_PROTOCOL_DIR)/include
+	$(PYTHON) -m unittest discover -s tools -p test_sync_content.py
+	$(PYTHON) -m unittest discover -s tools -p test_sync_commands.py
+	$(PYTHON) -m unittest discover -s tools -p test_sync_command_phases.py
+	$(PYTHON) -m unittest discover -s tools -p test_capture_history.py
+	$(PYTHON) tools/test_capture_history_wire.py --host build/tests/desktop-session-host$(HOST_EXE)
+	$(PYTHON) -m unittest discover -s tools -p test_capture_transfer.py
+	$(PYTHON) tools/test_capture_transfer_wire.py --host build/tests/desktop-session-host$(HOST_EXE)
+test-core: test-sync-content
+
+.PHONY: test-http-child
+test-core: test-http-child
+test-wifi-completion-foundations: test-http-child
+.PHONY: test-http-network-probe test-e1000-probe-sample
+test-core: test-http-network-probe test-e1000-probe-sample
+test-wifi-completion-foundations: test-http-network-probe test-e1000-probe-sample
+test-http-network-probe: build/tests/http-network-probe-host$(HOST_EXE)
+	$<
+build/tests/http-network-probe-host$(HOST_EXE): tools/test_http_network_probe.c kernel/src/http_network_probe.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -DSRVROS_HTTP_NETWORK_HOST_TEST -I kernel/include -I shared/include $< kernel/src/http_network_probe.c -Wl,--gc-sections -o $@
+test-e1000-probe-sample: build/tests/e1000-probe-sample-host$(HOST_EXE)
+	$<
+build/tests/e1000-probe-sample-host$(HOST_EXE): tools/test_e1000_probe_sample.c tools/test_e1000_link.c kernel/src/drivers/e1000.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
+.PHONY: test-net-prepared-worker
+test-core: test-net-prepared-worker
+test-wifi-completion-foundations: test-net-prepared-worker
+test-net-prepared-worker: build/tests/net-prepared-worker-host$(HOST_EXE)
+	$<
+build/tests/net-prepared-worker-host$(HOST_EXE): tools/test_net_prepared_worker.c kernel/src/net.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include $< -Wl,--gc-sections -o $@
+test-http-child: build/tests/process-pipe-handoff-host$(HOST_EXE) build/tests/http-child-owner-host$(HOST_EXE) build/tests/httpget-wifi-exact-host$(HOST_EXE) build/tests/init-network-probe-host$(HOST_EXE)
+	build/tests/process-pipe-handoff-host$(HOST_EXE)
+	build/tests/http-child-owner-host$(HOST_EXE)
+	build/tests/httpget-wifi-exact-host$(HOST_EXE)
+	build/tests/init-network-probe-host$(HOST_EXE)
+build/tests/process-pipe-handoff-host$(HOST_EXE): tools/test_process_pipe_handoff.c tools/test_process_pipe_handoff_support.inc kernel/src/process.c kernel/src/vfs_namespace.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include -I kernel/src -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/src/vfs_namespace.c -Wl,--gc-sections -o $@
+build/tests/http-child-owner-host$(HOST_EXE): tools/test_http_child_owner.c kernel/src/http_child.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include $< kernel/src/http_child.c -Wl,--gc-sections -o $@
+build/tests/httpget-wifi-exact-host$(HOST_EXE): tools/test_httpget_wifi_exact.c userspace/httpget/wifi_exact.c userspace/httpget/wifi_exact.h userspace/wifihttpprobe/http_exact.c userspace/wifihttpprobe/http_exact.h userspace/lib/src/sys.c $(KERNEL_HEADERS) userspace/lib/include/srvros/sys.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -DSRVROS_SYS_HOST_TEST -I shared/include -idirafter userspace/lib/include -Wl,--wrap=http_exact_build_request -Wl,--wrap=http_exact_init -Wl,--wrap=http_exact_feed $< userspace/httpget/wifi_exact.c userspace/wifihttpprobe/http_exact.c userspace/lib/src/sys.c -Wl,--gc-sections -o $@
+build/tests/init-network-probe-host$(HOST_EXE): tools/test_init_network_probe.c userspace/init/network_probe.c userspace/init/network_probe.h userspace/lib/src/sys.c $(KERNEL_HEADERS) userspace/lib/include/srvros/sys.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -DSRVROS_SYS_HOST_TEST -I shared/include -idirafter userspace/lib/include $< userspace/init/network_probe.c userspace/lib/src/sys.c -Wl,--gc-sections -o $@
+
+.PHONY: test-xhci-http5-bridge
+test-core: test-xhci-http5-bridge
+test-xhci-http5-bridge: build/tests/xhci-http5-bridge-host$(HOST_EXE)
+	$<
+build/tests/xhci-http5-bridge-host$(HOST_EXE): tools/test_xhci_wifi_http5_bridge.c kernel/src/drivers/xhci_wifi_http5.inc $(KERNEL_HEADERS) kernel/include/srvros/dhcp_radio5.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include $< -o $@
+
+.PHONY: test-wifi-http5-log
+test-core: test-wifi-http5-log
+test-wifi-http5-log: build/tests/xhci-stack5-host$(HOST_EXE) build/tests/http-network-probe-host$(HOST_EXE) build/tests/xhci-http5-bridge-host$(HOST_EXE)
+	PYTHONDONTWRITEBYTECODE=1 $(PYTHON) -m unittest discover -s tools -p 'test_wifi_http5_log.py'
+
+.PHONY: test-http-network-dns-fixture
+test-core: test-http-network-dns-fixture
+test-http-network-dns-fixture: build/tests/http-network-vm-mode-host$(HOST_EXE)
+	$<
+	PYTHONDONTWRITEBYTECODE=1 $(PYTHON) -m unittest discover -s tools -p 'test_http_network_dns_fixture.py'
+build/tests/http-network-vm-mode-host$(HOST_EXE): tools/test_http_network_vm_mode.c kernel/src/http_network_vm.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include $< -Wl,--gc-sections -o $@
+
+.PHONY: test-xhci-http5-rx-handoff
+test-core: test-xhci-http5-rx-handoff
+test-wifi-completion-foundations: test-xhci-http5-rx-handoff
+test-xhci-http5-rx-handoff: build/tests/xhci-http5-rx-handoff-host$(HOST_EXE)
+	$<
+build/tests/xhci-http5-rx-handoff-host$(HOST_EXE): tools/test_xhci_http5_rx_handoff.c kernel/src/drivers/xhci_wifi_http5_rx_handoff.inc kernel/src/net_device.c kernel/src/drivers/mt76_net5.c kernel/src/drivers/mt76_dma5.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_MT76_NET5_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< kernel/src/drivers/mt76_net5.c kernel/src/drivers/mt76_dma5.c -Wl,--gc-sections -o $@
+
+# These fixtures include the controller and its private HTTP owner transitively.
+# Keep incremental host builds matched when terminal ownership changes.
+build/tests/xhci-cal5-cleanup-host$(HOST_EXE) \
+ build/tests/xhci-data5-host$(HOST_EXE) \
+ build/tests/xhci-fence5-host$(HOST_EXE) \
+ build/tests/xhci-handoff5-host$(HOST_EXE) \
+ build/tests/xhci-host$(HOST_EXE) \
+ build/tests/xhci-http5-bridge-host$(HOST_EXE) \
+ build/tests/xhci-http5-rx-handoff-host$(HOST_EXE) \
+ build/tests/xhci-join5-host$(HOST_EXE) \
+ build/tests/xhci-nop5-host$(HOST_EXE) \
+ build/tests/xhci-peer5-host$(HOST_EXE) \
+ build/tests/xhci-power5-host$(HOST_EXE) \
+ build/tests/xhci-provider5-host$(HOST_EXE) \
+ build/tests/xhci-reuse5-host$(HOST_EXE) \
+ build/tests/xhci-rx5-host$(HOST_EXE) \
+ build/tests/xhci-stack5-host$(HOST_EXE) \
+ build/tests/xhci-stream5-dhcp-host$(HOST_EXE) \
+ build/tests/xhci-stream5-host$(HOST_EXE) \
+ build/tests/xhci-tx5-host$(HOST_EXE) \
+ build/tests/xhci-wpa5-host$(HOST_EXE): kernel/src/drivers/xhci_wifi_http5_rx_handoff.inc kernel/src/drivers/xhci_wifi_http5.inc kernel/src/drivers/xhci_wifi_stack5.inc
+
+.PHONY: test-http-dhcp-log test-http-dhcp-native-log
+test-core: test-http-dhcp-log
+test-wifi-completion-foundations: test-http-dhcp-log
+test-http-dhcp-log:
+	PYTHONDONTWRITEBYTECODE=1 $(PYTHON) -m unittest discover -s tools -p 'test_http_dhcp_log.py'
+# Optional native provider/CCMP fixture keeps OpenSSL out of portable foundations.
+test-http-dhcp-native-log: build/tests/xhci-stack5-host$(HOST_EXE)
+	WIFI_DHCP_NATIVE_BINARY=build/tests/xhci-stack5-host$(HOST_EXE) PYTHONDONTWRITEBYTECODE=1 $(PYTHON) -m unittest discover -s tools -p 'test_http_dhcp_log.py'
+
+.PHONY: test-capture-media-integration
+test-capture-media-integration: $(LIMINE_PROTOCOL_DIR)/.ready
+	$(PYTHON) tools/test_capture_media_integration.py
+test-core: test-capture-media-integration
+
+build/tests/desktop-session-host$(HOST_EXE): userspace/deskd/capture_worker.h
+
+
+# Two fresh native connection lifetimes share one registered adapter.
+.PHONY: test-xhci-reconnect5 test-mt76-stack5-peer-generations
+test-xhci-reconnect5: build/tests/xhci-stack5-host$(HOST_EXE) test-mt76-stack5-peer-generations
+	$< --reconnect-case 0
+	$< --reconnect-case 1
+	$< --reconnect-case 2
+	$< --reconnect-case 3
+	$< --reconnect-case 4
+	$< --reconnect-case 5
+	$< --reconnect-case 6
+	$< --reconnect-case 7
+	$< --reconnect-case 8
+	$< --reconnect-case 9
+	$< --reconnect-case 10
+	$< --reconnect-case 11
+	$< --reconnect-case 12
+	$< --reconnect-case 13
+	$< --reconnect-case 14
+	$< --reconnect-case 15
+	$< --reconnect-case 16
+	$< --reconnect-case 17
+	$< --reconnect-case 18
+test-mt76-stack5-peer-generations: build/tests/mt76-stack5-peer-generations-host$(HOST_EXE)
+	$<
+build/tests/mt76-stack5-peer-generations-host$(HOST_EXE): tools/test_mt76_stack5_peer_generations.c tools/fixtures/mt76-stack5-peer.c tools/fixtures/mt76-stack5-peer.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -Itools/fixtures $< tools/fixtures/mt76-stack5-peer.c -lcrypto -o $@
+build/kernel/src/drivers/xhci.c.o build/tests/xhci-host$(HOST_EXE) build/tests/xhci-stack5-host$(HOST_EXE): kernel/src/drivers/xhci_wifi_reconnect5.inc
+
+.PHONY: test-wifi-reconnect5-log test-wifi-reconnect5-native-log
+test-core: test-wifi-reconnect5-log
+test-wifi-completion-foundations: test-wifi-reconnect5-log
+test-wifi-reconnect5-log:
+	PYTHONDONTWRITEBYTECODE=1 $(PYTHON) -m unittest discover -s tools -p test_wifi_reconnect5_log.py
+# Explicit OpenSSL/native composition, kept out of portable foundation inputs.
+test-wifi-reconnect5-native-log: build/tests/xhci-stack5-host$(HOST_EXE)
+	$< --trace-reconnect > build/tests/xhci-reconnect5-trace.log
+	WIFI_RECONNECT5_PARENT="$(WIFI_RECONNECT5_PARENT)" WIFI_RECONNECT5_BINARY=$< WIFI_RECONNECT5_TRACE=build/tests/xhci-reconnect5-trace.log PYTHONDONTWRITEBYTECODE=1 $(PYTHON) -m unittest discover -s tools -p test_wifi_reconnect5_log.py
+
+.PHONY: test-wifi-mcu-bulk-observation
+.PHONY: test-mt76-linux-mcu-timing
+test-mt76-linux-mcu-timing:
+	PYTHONDONTWRITEBYTECODE=1 $(PYTHON) -m unittest discover -s tools -p test_mt76_linux_mcu_timing.py
+
+test-core: test-wifi-mcu-bulk-observation test-xhci-cal5-mcu
+test-wifi-completion-foundations: test-wifi-mcu-bulk-observation test-xhci-cal5-mcu
+test-wifi-mcu-bulk-observation:
+	PYTHONDONTWRITEBYTECODE=1 $(PYTHON) -m unittest discover -s tools -p test_wifi_mcu_bulk_observation.py
+
+.PHONY: test-wifi-mcu-failure-details
+.PHONY: test-wifi-mcu-loss-trace
+test-core: test-wifi-mcu-loss-trace
+test-wifi-completion-foundations: test-wifi-mcu-loss-trace
+test-wifi-mcu-loss-trace: build/tests/xhci-cal5-mcu-host$(HOST_EXE)
+	WIFI_MCU_LOSS_BINARY=$< PYTHONDONTWRITEBYTECODE=1 $(PYTHON) -m unittest discover -s tools -p test_wifi_mcu_loss_trace.py
+
+test-core: test-wifi-mcu-failure-details
+test-wifi-completion-foundations: test-wifi-mcu-failure-details
+test-wifi-mcu-failure-details: build/tests/xhci-cal5-mcu-host$(HOST_EXE)
+	WIFI_MCU_DETAILS_BINARY=$< PYTHONDONTWRITEBYTECODE=1 $(PYTHON) -m unittest discover -s tools -p test_wifi_mcu_failure_details.py
+
+.PHONY: test-startup-journal
+test-core: test-startup-journal
+test-startup-journal: build/tests/startup-journal-host$(HOST_EXE)
+	./build/tests/startup-journal-host$(HOST_EXE)
+	$(PYTHON) -B -m unittest discover -s tools -p 'test_startup_journal.py'
+build/tests/startup-journal-host$(HOST_EXE): tools/test_startup_journal.c kernel/src/startup_journal.c kernel/include/srvros/startup_journal.h kernel/src/sha256.c
+	@mkdir -p build/tests
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/sha256.c -o $@
+
+.PHONY: test-stack5-dhcp-receipts
+test-stack5-dhcp-receipts: build/tests/xhci-stack5-host$(HOST_EXE)
+	WIFI_DHCP_NATIVE_BINARY=$< PYTHONDONTWRITEBYTECODE=1 $(PYTHON) -m unittest discover -s tools -p test_wifi_stack5_dhcp_log.py
+test-core: test-stack5-dhcp-receipts
+
+.PHONY: test-xhci-http-reconnect5
+test-core: test-xhci-http-reconnect5
+test-xhci-http-reconnect5: build/tests/xhci-http-reconnect5-host$(HOST_EXE)
+	$<
+	$< --case 1
+	$< --case 2
+	$< --case 3
+	$< --case 4
+	$< --case 5
+	$< --case 6
+	$< --case 7
+	$< --case 8
+	$< --case 9
+	$< --case 10
+	$< --case 11
+	$< --case 12
+	$< --case 13
+	$< --case 14
+	$< --case 15
+	$< --case 16
+	$< --case 17
+	$< --case 18
+	$< --case 19
+	$< --case 20
+	$< --case 21
+	$< --case 22
+	$< --case 23
+	$< --case 24
+	$< --case 25
+	$< --case 26
+	$< --case 27
+	$< --case 28
+	$< --case 29
+	$< --case 30
+	$< --case 31
+	$< --case 32
+	$< --case 33
+	$< --case 34
+	$< --case 35
+	$< --case 36
+	$< --case 37
+	$< --case 38
+	$< --case 39
+	$< --case 40
+	$< --case 41
+	$< --case 42
+	$< --case 43
+	$< --case 44
+	$< --case 45
+	$< --case 46
+	$< --case 47
+	$< --case 48
+	$< --case 49
+	$< --case 50
+	$< --case 51
+	$< --case 52
+	$< --case 53
+	$< --case 54
+	$< --case 55
+	$< --case 56
+	$< --case 57
+	$< --case 58
+	$< --case 59
+	$< --case 60
+	$< --case 61
+	$< --case 62
+	$< --case 63
+	$< --case 64
+	$< --case 65
+build/tests/xhci-http-reconnect5-host$(HOST_EXE): tools/test_xhci_wifi_http_reconnect.c tools/test_mt76_http_rf_parent.c tools/test_mt76_survey5_parent.c tools/test_mt76_channel_vco5.c userspace/wifihttpprobe/http_exact.c userspace/wifihttpprobe/http_exact.h tools/test_xhci_wifi_stack5.c tools/test_http_native_guard.c kernel/src/http_network_probe.c tools/test_xhci_wifi_stream5.c tools/fixtures/mt76-stream5-dhcp-synthetic.h tools/test_xhci.c kernel/src/drivers/xhci.c kernel/src/drivers/xhci_uvc.inc kernel/src/drivers/usb_uvc.c kernel/src/drivers/xhci_wifi_fence5.inc kernel/src/drivers/xhci_wifi_nop5.inc kernel/src/drivers/xhci_wifi_stream5.inc kernel/include/srvros/mt76_stream5_probe.h $(WIFI_PROVIDER5_SOURCE) $(KERNEL_HEADERS) build/tests/xhci-host$(HOST_EXE) tools/fixtures/mt76-stack5-peer.c tools/fixtures/mt76-stack5-peer.h kernel/src/net.c kernel/src/net_device.c kernel/src/drivers/xhci_wifi_stack5.inc kernel/src/drivers/mt76_stack5_probe.c kernel/include/srvros/mt76_stack5_probe.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_MT76_NET5_HOST_TEST -DSRVROS_NET_DEVICE_HOST_TEST -DSRVROS_NET_PREPARED_WORKER_HOST_TEST $(HOST_OPENSSL_CFLAGS) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< tools/test_mt76_http_rf_parent.c kernel/src/drivers/apple_trackpad.c kernel/src/drivers/trackpad_pointer.c kernel/src/drivers/usb_ecm.c kernel/src/drivers/usb_uvc.c kernel/src/drivers/mt76_probe.c kernel/src/drivers/mt76_bringup.c kernel/src/drivers/mt76_firmware.c kernel/src/sha256.c kernel/src/drivers/mt76_mcu.c kernel/src/drivers/mt76_trim5.c kernel/src/drivers/mt76_cvco5.c kernel/src/drivers/mt76_channel_vco5.c kernel/src/drivers/mt76_vco5.c kernel/src/drivers/mt76_dac5.c kernel/src/drivers/mt76_mac_cycle.c kernel/src/drivers/mt76_calibration.c kernel/src/drivers/mt76_poweron_calibration.c kernel/src/drivers/mt76_rx.c kernel/src/drivers/mt76_channel_plan.c kernel/src/drivers/mt76_channel_tune.c kernel/src/drivers/mt76_scan.c kernel/src/drivers/mt76_scan_batch.c kernel/src/drivers/mt76_selection.c kernel/src/wifi_service.c kernel/src/drivers/mt76_discovery.c kernel/src/drivers/mt76_discovery5.c kernel/src/drivers/mt76_rsn.c kernel/src/drivers/mt76_power5.c kernel/src/drivers/mt76_power5_capture.c kernel/src/drivers/mt76_power5_cycle.c kernel/src/drivers/mt76_handoff5.c kernel/src/drivers/mt76_peer5.c kernel/src/drivers/mt76_mgmt5.c kernel/src/drivers/mt76_eapol5.c kernel/src/drivers/mt76_join5.c kernel/src/drivers/mt76_rx_window.c kernel/src/drivers/mt76_radio.c $(WIFI_PROVIDER5_SOURCE) $(filter-out kernel/src/sha256.c kernel/src/drivers/mt76_mgmt5.c kernel/src/drivers/mt76_eapol5.c kernel/src/drivers/mt76_rsn.c,$(WPA5_SOURCES)) kernel/src/wpa2_nonce.c kernel/src/drivers/mt76_stream5_probe.c kernel/src/initramfs.c kernel/src/drivers/mt76_stack5_probe.c kernel/src/net.c kernel/src/net_device.c tools/test_http_native_guard.c tools/fixtures/mt76-stack5-peer.c userspace/wifihttpprobe/http_exact.c -Wl,--gc-sections $(HOST_OPENSSL_LIBS) -o $@
+build/kernel/src/drivers/xhci.c.o build/tests/xhci-host$(HOST_EXE) build/tests/xhci-stack5-host$(HOST_EXE) build/tests/xhci-http-reconnect5-host$(HOST_EXE): kernel/src/drivers/xhci_wifi_http_reconnect5.inc kernel/src/drivers/xhci_wifi_desktop5.inc
+
+.PHONY: test-wifi-http-reconnect5-log
+test-core: test-wifi-http-reconnect5-log
+test-wifi-http-reconnect5-log: build/tests/xhci-http-reconnect5-host$(HOST_EXE)
+	$< --trace > build/tests/xhci-http-reconnect5-trace.log
+	WIFI_HTTP_RECONNECT5_TRACE=build/tests/xhci-http-reconnect5-trace.log WIFI_HTTP_RECONNECT5_BINARY=$< PYTHONDONTWRITEBYTECODE=1 $(PYTHON) -m unittest discover -s tools -p test_wifi_http_reconnect5_log.py
+	WIFI_AUTH_RADIO5_BINARY=$< PYTHONDONTWRITEBYTECODE=1 $(PYTHON) -m unittest discover -s tools -p test_wifi_auth_radio5_log.py
+
+.PHONY: test-http-reconnect-collection
+test-core: test-http-reconnect-collection
+test-http-reconnect-collection:
+	PYTHONDONTWRITEBYTECODE=1 $(PYTHON) -m unittest discover -s tools -p test_http_reconnect_collection.py
+
+.PHONY: test-exfat-nofat
+test-core: test-exfat-nofat
+test-exfat-nofat: build/tests/exfat-nofat-host$(HOST_EXE)
+	build/tests/exfat-nofat-host$(HOST_EXE)
+	CC="$(HOST_CC)" $(PYTHON) tools/test_populated_save.py --compare-nofat --output build/review/exfat-nofat-save
+	CC="$(HOST_CC)" $(PYTHON) tools/test_contiguous_append.py --compare-nofat --output build/review/exfat-nofat-append
+build/tests/exfat-nofat-host$(HOST_EXE): tools/test_exfat_nofat.c kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc $(KERNEL_HEADERS)
+	mkdir -p build/tests
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< -Wl,--gc-sections -o $@
+
+.PHONY: test-exfat-stream-allocation
+test-core: test-exfat-stream-allocation
+test-exfat-stream-allocation:
+	CC="$(HOST_CC)" $(PYTHON) tools/test_exfat_stream_allocation.py
+
+.PHONY: test-exfat-fat-window test-exfat-io-stack
+test-core: test-exfat-fat-window test-exfat-io-stack
+test-exfat-fat-window: build/tests/exfat-fat-window-host$(HOST_EXE)
+	build/tests/exfat-fat-window-host$(HOST_EXE)
+build/tests/exfat-fat-window-host$(HOST_EXE): tools/test_exfat_fat_window.c kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc $(KERNEL_HEADERS)
+	mkdir -p build/tests
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< -Wl,--gc-sections -o $@
+test-exfat-io-stack:
+	CC="$(HOST_CC)" $(PYTHON) tools/test_exfat_io_stack.py
+
+# Isolated real workspace/exFAT/VFS/BOT comparison on disposable regular media.
+.PHONY: test-storage-compare
+test-storage-compare: build/tests/workspace-compare-host$(HOST_EXE) build/tests/workspace-compare-legacy$(HOST_EXE) build/tests/storage-role-wire$(HOST_EXE) build/tests/exfat-driver$(HOST_EXE)
+	build/tests/storage-role-wire$(HOST_EXE)
+	$(PYTHON) tools/test_storage_compare.py
+build/tests/workspace-compare-host$(HOST_EXE) build/tests/workspace-compare-legacy$(HOST_EXE): tools/workspace_compare_host.c tools/storage_compare_host.h kernel/src/storage_compare.inc kernel/src/workspace.c kernel/src/block.c kernel/src/block_claim.c kernel/src/drivers/usb_storage.c kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/vfs.c $(KERNEL_HEADERS)
+	mkdir -p build/tests
+	$(HOST_CC) $(if $(findstring legacy,$@),-DSRVROS_EXFAT_LEGACY_ROLE_MODEL,) -D_POSIX_C_SOURCE=200809L -DSRVROS_WORKSPACE_HOST_TEST -DSRVROS_STORAGE_COMPARE_HOST_TEST -DSRVROS_EXFAT_HOST_TEST -DSRVROS_USB_STORAGE_HOST_TEST -DSRVROS_BLOCK_HOST_TEST -DSRVROS_BLOCK_CLAIM_HOST_TEST -include tools/storage_compare_host.h -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include tools/workspace_compare_host.c kernel/src/workspace.c kernel/src/block.c kernel/src/block_claim.c kernel/src/fs/exfat.c kernel/src/drivers/usb_storage.c kernel/src/vfs.c -Wl,--gc-sections -o $@
+test-core: test-storage-compare
+
+.PHONY: test-exfat-sidecar-remount
+test-core: test-exfat-sidecar-remount
+test-exfat-sidecar-remount: build/tests/exfat-sidecar-remount$(HOST_EXE) build/tests/exfat-sidecar-legacy-order$(HOST_EXE) build/tests/exfat-driver$(HOST_EXE)
+	$(PYTHON) tools/test_exfat_sidecar_remount.py --driver build/tests/exfat-sidecar-remount$(HOST_EXE) --baseline build/tests/exfat-sidecar-legacy-order$(HOST_EXE)
+build/tests/exfat-sidecar-remount$(HOST_EXE) build/tests/exfat-sidecar-legacy-order$(HOST_EXE): tools/test_exfat_sidecar_remount.c tools/exfat_host_driver.c kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/vfs.c kernel/src/autotest_storage.c $(KERNEL_HEADERS)
+	mkdir -p build/tests
+	$(HOST_CC) $(if $(findstring legacy-order,$@),-DSRVROS_EXFAT_SIDECAR_ORDER_OFF,) -DSRVROS_EXFAT_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< kernel/src/fs/exfat.c kernel/src/vfs.c kernel/src/autotest_storage.c -Wl,--gc-sections -o $@
+
+build/tests/storage-role-wire$(HOST_EXE): tools/test_storage_role_wire.c kernel/src/storage_compare.inc kernel/src/workspace.c $(KERNEL_HEADERS)
+	mkdir -p build/tests
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< -Wl,--gc-sections -o $@
+
+.PHONY: test-wifi-first-auth5-log
+test-core: test-wifi-first-auth5-log
+test-wifi-first-auth5-log: build/tests/xhci-join5-host$(HOST_EXE)
+	PYTHONDONTWRITEBYTECODE=1 $(PYTHON) -m unittest discover -s tools -p test_wifi_first_auth5_log.py
+
+.PHONY: test-wifi-encrypted5-log
+test-core: test-wifi-encrypted5-log
+test-wifi-encrypted5-log: build/tests/xhci-http-reconnect5-host$(HOST_EXE)
+	PYTHONDONTWRITEBYTECODE=1 $(PYTHON) -m unittest discover -s tools -p test_wifi_encrypted5_log.py
+
+# Sidecar update comparison keeps the original full-scan build as a host control.
+build/tests/workspace-compare-directory-old$(HOST_EXE): tools/workspace_compare_host.c tools/storage_compare_host.h kernel/src/storage_compare.inc kernel/src/workspace.c kernel/src/block.c kernel/src/block_claim.c kernel/src/drivers/usb_storage.c kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/vfs.c $(KERNEL_HEADERS)
+	mkdir -p build/tests
+	$(HOST_CC) -DSRVROS_EXFAT_SIDECAR_DIRECTORY_OFF -D_POSIX_C_SOURCE=200809L -DSRVROS_WORKSPACE_HOST_TEST -DSRVROS_STORAGE_COMPARE_HOST_TEST -DSRVROS_EXFAT_HOST_TEST -DSRVROS_USB_STORAGE_HOST_TEST -DSRVROS_BLOCK_HOST_TEST -DSRVROS_BLOCK_CLAIM_HOST_TEST -include tools/storage_compare_host.h -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include tools/workspace_compare_host.c kernel/src/workspace.c kernel/src/block.c kernel/src/block_claim.c kernel/src/fs/exfat.c kernel/src/drivers/usb_storage.c kernel/src/vfs.c -Wl,--gc-sections -o $@
+
+.PHONY: test-sidecar-cost
+test-core: test-sidecar-cost
+test-sidecar-cost: build/tests/workspace-compare-host$(HOST_EXE) build/tests/workspace-compare-directory-old$(HOST_EXE) build/tests/exfat-driver$(HOST_EXE)
+	$(PYTHON) tools/test_sidecar_cost.py
+
+.PHONY: test-sidecar-directory-faults
+test-core: test-sidecar-directory-faults
+test-sidecar-directory-faults:
+	$(PYTHON) tools/test_exfat_metadata_tail.py --directory-only --output build/review/sidecar-directory-faults
+
+.PHONY: test-wifi-connection-handoff5-log
+test-core: test-wifi-connection-handoff5-log
+test-wifi-connection-handoff5-log:
+	PYTHONDONTWRITEBYTECODE=1 $(PYTHON) -m unittest discover -s tools -p test_wifi_connection_handoff5_log.py
+
+.PHONY: test-process-private-lifecycle
+test-core: test-process-private-lifecycle
+test-process-private-lifecycle: build/tests/process-private-lifecycle-host$(HOST_EXE)
+	build/tests/process-private-lifecycle-host$(HOST_EXE)
+build/tests/process-private-lifecycle-host$(HOST_EXE): tools/test_process_private_lifecycle.c kernel/src/process.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	mkdir -p build/tests
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I build/limine-protocol/include $< -Wl,--gc-sections -o $@
+
+.PHONY: test-process-private-spawn
+test-core: test-process-private-spawn
+test-process-private-spawn: build/tests/process-private-spawn-host$(HOST_EXE)
+	$<
+build/tests/process-private-spawn-host$(HOST_EXE): tools/test_process_private_spawn.c kernel/src/process.c kernel/src/arch/x86_64/process_context.S $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	mkdir -p build/tests
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I build/limine-protocol/include $< kernel/src/arch/x86_64/process_context.S -Wl,--gc-sections -o $@
+
+.PHONY: test-exfat-memory-view
+test-core: test-exfat-memory-view
+test-exfat-memory-view: build/tests/exfat-memory-view-host$(HOST_EXE)
+	$<
+build/tests/exfat-memory-view-host$(HOST_EXE): tools/test_exfat_memory_view.c kernel/src/fs/exfat.c $(KERNEL_HEADERS)
+	mkdir -p build/tests
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< -Wl,--gc-sections -o $@
+
+.PHONY: test-packet-observation test-wifi-packet5-log
+test-core: test-packet-observation test-wifi-packet5-log
+test-packet-observation: build/tests/packet-observation-host$(HOST_EXE)
+	$<
+build/tests/packet-observation-host$(HOST_EXE): tools/test_packet_observation.c kernel/include/srvros/packet_observation.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< -o $@
+test-wifi-packet5-log: build/tests/xhci-http-reconnect5-host$(HOST_EXE)
+	PYTHONDONTWRITEBYTECODE=1 $(PYTHON) -m unittest discover -s tools -p test_wifi_packet5_log.py
+.PHONY: test-launch-gate-trace
+test-core: test-launch-gate-trace
+test-launch-gate-trace: $(LIMINE_PROTOCOL_DIR)/.ready
+	SRVROS_LIMINE_INCLUDE="$(LIMINE_PROTOCOL_DIR)/include" CC="$(HOST_CC)" $(PYTHON) tools/test_launch_gate_trace.py
+
+.PHONY: test-desk-launch-owner
+test-desk-launch-owner: build/tests/desk-launch-owner-host$(HOST_EXE)
+	$<
+build/tests/desk-launch-owner-host$(HOST_EXE): tools/test_desk_launch_owner.c userspace/lib/include/srvros/desk_launch_owner.h $(USER_SYSROOT_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -idirafter userspace/lib/include $< -o $@
+test-core test-desktop: test-desk-launch-owner
+build/tests/desktop-session-host$(HOST_EXE) $(DESKD_OBJ) $(DESKCLIENT_OBJ): userspace/lib/include/srvros/desk_launch_owner.h
+
+.PHONY: test-net-empty-snapshot
+test-core: test-net-empty-snapshot
+test-net-empty-snapshot: build/tests/net-empty-snapshot-host$(HOST_EXE)
+	$<
+build/tests/net-empty-snapshot-host$(HOST_EXE): tools/test_net_empty_snapshot.c kernel/src/net.c kernel/src/net_device.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< -Wl,--gc-sections -o $@
+
+.PHONY: test-dhcp-identity5 test-wifi-dhcp-identity5-log
+test-core: test-dhcp-identity5 test-wifi-dhcp-identity5-log
+test-dhcp-identity5: build/tests/dhcp-identity5-host$(HOST_EXE)
+	$<
+build/tests/dhcp-identity5-host$(HOST_EXE): tools/test_dhcp_identity5.c kernel/include/srvros/dhcp_identity5.h kernel/include/srvros/packet_observation.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< -o $@
+test-wifi-dhcp-identity5-log: build/tests/xhci-http-reconnect5-host$(HOST_EXE)
+	PYTHONDONTWRITEBYTECODE=1 $(PYTHON) -m unittest discover -s tools -p test_wifi_dhcp_identity5_log.py
+.PHONY: test-control-timing
+test-core test-desktop: test-control-timing
+test-control-timing: build/tests/desktop-session-host$(HOST_EXE)
+	$(PYTHON) tools/test_control_timing.py
+build/tests/desktop-session-host$(HOST_EXE) $(DESKD_OBJ): userspace/deskd/control_timing.h
+
+.PHONY: test-dhcp-radio5 test-wifi-dhcp-radio5-log
+test-core: test-dhcp-radio5 test-wifi-dhcp-radio5-log
+test-dhcp-radio5: build/tests/dhcp-radio5-host$(HOST_EXE)
+	$<
+build/tests/dhcp-radio5-host$(HOST_EXE): tools/test_dhcp_radio5.c kernel/include/srvros/dhcp_radio5.h kernel/include/srvros/packet_observation.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< -o $@
+test-wifi-dhcp-radio5-log: build/tests/xhci-http-reconnect5-host$(HOST_EXE)
+	PYTHONDONTWRITEBYTECODE=1 $(PYTHON) -m unittest discover -s tools -p test_wifi_dhcp_radio5_log.py
+
+.PHONY: test-wifi-handshake5-log
+test-core: test-wifi-handshake5-log
+test-wifi-handshake5-log: build/tests/xhci-http-reconnect5-host$(HOST_EXE)
+	PYTHONDONTWRITEBYTECODE=1 WIFI_HANDSHAKE5_BINARY=$< $(PYTHON) -m unittest discover -s tools -p test_wifi_handshake5_log.py
+
+.PHONY: test-directory-dispatch
+test-core: test-directory-dispatch
+test-directory-dispatch:
+	CC="$(HOST_CC)" $(PYTHON) tools/test_directory_dispatch.py --output build/tests/directory-dispatch
+
+# Disposable bounded GNU grep probe, never staged in the normal image.
+build/userspace/test_grep_probe.elf: tools/test_grep_probe.c $(USER_CRT0_OBJ) $(USER_LIB_OBJ) $(ZIG) userspace/app.ld
+	mkdir -p build/userspace/grep-probe
+	$(CC) $(USER_CFLAGS) -c $< -o build/userspace/grep-probe/probe.o
+	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) build/userspace/grep-probe/probe.o $(USER_LIB_OBJ) -o $@
+
+# Disposable sha256sum probe, never staged in the normal image.
+build/userspace/test_sha256sum_probe.elf: tools/test_sha256sum_probe.c $(USER_CRT0_OBJ) $(USER_LIB_OBJ) $(ZIG) userspace/app.ld
+	mkdir -p build/userspace/sha256sum-probe
+	$(CC) $(USER_CFLAGS) -c $< -o build/userspace/sha256sum-probe/probe.o
+	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) build/userspace/sha256sum-probe/probe.o $(USER_LIB_OBJ) -o $@
+
+# RTL8188CUS passive receive shares the native xHCI test translation unit.
+build/kernel/src/drivers/xhci.c.o build/tests/xhci-host$(HOST_EXE): kernel/src/drivers/xhci_rtl8188cu_passive.inc kernel/src/drivers/xhci_rtl8188cu_wpa.inc
+
+build/tests/xhci-host$(HOST_EXE) build/tests/xhci-stack5-host$(HOST_EXE): kernel/src/drivers/xhci_rtl8188cu_ip.inc
+build/kernel/src/drivers/xhci.c.o build/tests/xhci-stack5-host$(HOST_EXE): kernel/src/drivers/xhci_rtl8188cu_desktop.inc
+
+build/kernel/src/drivers/xhci.c.o build/tests/xhci-host$(HOST_EXE) build/tests/xhci-stack5-host$(HOST_EXE): kernel/src/drivers/xhci_rtl8822bu_firmware.inc kernel/src/drivers/xhci_rtl8822bu_phy.inc kernel/src/drivers/xhci_rtl8822bu_rx.inc kernel/src/drivers/xhci_rtl8822bu_station.inc
+build/tests/xhci-host$(HOST_EXE) build/tests/xhci-stack5-host$(HOST_EXE): tools/test_xhci_rtl8822bu_firmware.inc
+build/kernel/src/drivers/xhci.c.o build/tests/xhci-host$(HOST_EXE) build/tests/xhci-stack5-host$(HOST_EXE): kernel/src/drivers/xhci_rtl8822bu_ip.inc kernel/src/drivers/xhci_rtl8822bu_desktop.inc
+
+# Disposable Lua stream-error probe, outside the normal image.
+build/userspace/test_earlier_lua_io.elf: tools/test_earlier_lua_io.c $(USER_CRT0_OBJ) $(USER_LIB_OBJ) $(ZIG) userspace/app.ld
+	mkdir -p build/userspace/earlier-cli-probe
+	$(CC) $(USER_CFLAGS) -c $< -o build/userspace/earlier-cli-probe/lua-io.o
+	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) build/userspace/earlier-cli-probe/lua-io.o $(USER_LIB_OBJ) -o $@
+
+# Native comparator and disposable probe for the bounded libmagic profile.
+build/tests/file-magic-reference$(HOST_EXE): tools/file_magic_reference.c $(FILE_MAGIC_DB)
+	mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I $(FILE_MAGIC_SRC) $< $(FILE_MAGIC_SRC)/.libs/libmagic.a -lm -o $@
+
+# The disposable file classifier probe is separate from the shipped image.
+build/userspace/test_file_magic_probe.elf: tools/test_file_magic_probe.c $(USER_CRT0_OBJ) $(USER_LIB_OBJ) $(ZIG) userspace/app.ld
+	mkdir -p build/userspace/file-magic-probe
+	$(CC) $(USER_CFLAGS) -c $< -o build/userspace/file-magic-probe/probe.o
+	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) build/userspace/file-magic-probe/probe.o $(USER_LIB_OBJ) -o $@
+
+# The gsort probe runs only in disposable qualification images.
+build/userspace/test_gsort_probe.elf: tools/test_gsort_probe.c $(USER_CRT0_OBJ) $(USER_LIB_OBJ) $(ZIG) userspace/app.ld
+	mkdir -p $(@D)/gsort-probe
+	$(CC) $(USER_CFLAGS) -c $< -o $(@D)/gsort-probe/probe.o
+	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) $(@D)/gsort-probe/probe.o $(USER_LIB_OBJ) -o $@
+
+build/userspace/test_gsed_probe.elf: tools/test_gsed_probe.c $(USER_CRT0_OBJ) $(USER_LIB_OBJ) $(ZIG) userspace/app.ld
+	mkdir -p $(@D)/gsed-probe
+	$(CC) $(USER_CFLAGS) -c $< -o $(@D)/gsed-probe/probe.o
+	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) $(@D)/gsed-probe/probe.o $(USER_LIB_OBJ) -o $@
+
 .PHONY: test-intel-dma
 test-core: test-intel-dma
 test-intel-dma: build/tests/intel-dma$(HOST_EXE) build/tests/intel-display-probe$(HOST_EXE)
@@ -4862,83 +7440,6 @@ build/tests/intel-peer-pci-hold$(HOST_EXE): tools/test_intel_peer_pci_hold.c ker
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -I kernel/include $(filter %.c,$^) -o $@
 
-.PHONY: test-fpu-init-mask
-test-fpu-init-mask: build/tests/fpu-init-mask-host$(HOST_EXE)
-	$<
-build/tests/fpu-init-mask-host$(HOST_EXE): tools/test_fpu_init_mask.c kernel/src/arch/x86_64/fpu.c kernel/src/arch/x86_64/fpu_trap.h $(KERNEL_HEADERS)
-	mkdir -p build/tests
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -mno-sse -mno-sse2 -mno-mmx -mno-80387 -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< -Wl,--gc-sections -o $@
-test-core: test-fpu-init-mask
-
-.PHONY: test-process-thread-ids
-test-process-thread-ids: build/tests/process-thread-ids-host$(HOST_EXE)
-	$<
-build/tests/process-thread-ids-host$(HOST_EXE): tools/test_process_thread_ids.c tools/test_process_service.c kernel/src/process.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
-	mkdir -p build/tests
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I build/limine-protocol/include $< kernel/src/vfs_namespace.c -Wl,--gc-sections -o $@
-test-core: test-process-thread-ids
-
-.PHONY: test-vmm-user-frame-copy test-process-user-frame-copy
-test-vmm-user-frame-copy: build/tests/vmm-user-frame-copy-host$(HOST_EXE)
-	$<
-build/tests/vmm-user-frame-copy-host$(HOST_EXE): tools/test_vmm_user_frame_copy.c kernel/src/memory/vmm.c kernel/src/arch/x86_64/user_frame_copy.h kernel/src/arch/x86_64/fpu_trap.h kernel/src/arch/x86_64/isr_frame.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
-	mkdir -p build/tests
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I build/limine-protocol/include $< -Wl,--gc-sections -o $@
-test-process-user-frame-copy: build/tests/process-user-frame-copy-host$(HOST_EXE)
-	$<
-build/tests/process-user-frame-copy-host$(HOST_EXE): tools/test_process_user_frame_copy.c kernel/src/process.c kernel/src/arch/x86_64/user_frame_copy.h kernel/src/arch/x86_64/fpu_trap.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
-	mkdir -p build/tests
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I build/limine-protocol/include $< -Wl,--gc-sections -o $@
-test-core: test-vmm-user-frame-copy test-process-user-frame-copy
-
-.PHONY: test-signal-state test-process-signal-state
-test-signal-state: build/tests/signal-state-host$(HOST_EXE)
-	$<
-build/tests/signal-state-host$(HOST_EXE): tools/test_signal_state.c kernel/src/arch/x86_64/signal_state.c kernel/src/arch/x86_64/signal_state.h kernel/src/arch/x86_64/signal_context.c kernel/src/arch/x86_64/signal_context.h kernel/src/arch/x86_64/isr_frame.h shared/include/srvros/signal_abi.h
-	mkdir -p build/tests
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include $< kernel/src/arch/x86_64/signal_state.c kernel/src/arch/x86_64/signal_context.c -o $@
-test-process-signal-state: build/tests/process-signal-state-host$(HOST_EXE)
-	$<
-build/tests/process-signal-state-host$(HOST_EXE): tools/test_process_signal_state.c tools/test_process_user_frame_copy.c kernel/src/process.c kernel/src/process_signal.h kernel/src/arch/x86_64/signal_state.c kernel/src/arch/x86_64/signal_state.h kernel/src/arch/x86_64/signal_context.c kernel/src/arch/x86_64/signal_context.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
-	mkdir -p build/tests
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I build/limine-protocol/include $< kernel/src/arch/x86_64/signal_state.c kernel/src/arch/x86_64/signal_context.c -Wl,--gc-sections -o $@
-test-core: test-signal-state test-process-signal-state
-
-.PHONY: test-process-signal-delivery
-test-process-signal-delivery: build/tests/process-signal-delivery-host$(HOST_EXE)
-	$<
-build/tests/process-signal-delivery-host$(HOST_EXE): tools/test_process_signal_delivery.c tools/test_process_user_frame_copy.c kernel/src/process.c kernel/src/process_signal.h kernel/src/arch/x86_64/signal_state.c kernel/src/arch/x86_64/signal_state.h kernel/src/arch/x86_64/signal_context.c kernel/src/arch/x86_64/signal_context.h kernel/src/arch/x86_64/fpu_trap.h kernel/src/arch/x86_64/user_frame_copy.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
-	mkdir -p build/tests
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I build/limine-protocol/include $< kernel/src/arch/x86_64/signal_state.c kernel/src/arch/x86_64/signal_context.c -Wl,--gc-sections -o $@
-test-core: test-process-signal-delivery
-
-.PHONY: test-process-signal-action-defaults
-test-process-signal-action-defaults: build/tests/process-signal-action-defaults-host$(HOST_EXE)
-	$<
-build/tests/process-signal-action-defaults-host$(HOST_EXE): tools/test_process_signal_action_defaults.c tools/test_process_user_frame_copy.c kernel/src/process.c kernel/src/process_signal.h kernel/src/arch/x86_64/signal_state.c kernel/src/arch/x86_64/signal_context.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
-	mkdir -p build/tests
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I build/limine-protocol/include $< kernel/src/arch/x86_64/signal_state.c kernel/src/arch/x86_64/signal_context.c -Wl,--gc-sections -o $@
-test-core: test-process-signal-action-defaults
-
-.PHONY: test-signal-experimental-admission
-test-core: test-signal-experimental-admission
-test-signal-experimental-admission:
-	$(PYTHON) tools/test_signal_experimental_admission.py --output build/tests/signal-experimental-admission
-
-build/tests/installation-inspect-driver$(HOST_EXE): tools/installation_inspect_driver.c tools/installation_readonly_host.h kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/block_claim.c kernel/src/vfs.c kernel/src/autotest_storage.c $(KERNEL_HEADERS)
-	@mkdir -p $(@D)
-	$(HOST_CC) -DSRVROS_EXFAT_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include tools/installation_inspect_driver.c kernel/src/fs/exfat.c kernel/src/vfs.c kernel/src/autotest_storage.c -Wl,--gc-sections -o $@
-
-build/tests/installation-export-driver$(HOST_EXE): tools/installation_export_driver.c tools/installation_readonly_host.h kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/block_claim.c kernel/src/vfs.c kernel/src/autotest_storage.c $(KERNEL_HEADERS)
-	@mkdir -p $(@D)
-	$(HOST_CC) -DSRVROS_EXFAT_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include tools/installation_export_driver.c kernel/src/fs/exfat.c kernel/src/vfs.c kernel/src/autotest_storage.c -Wl,--gc-sections -o $@
-
-# Diagnostic helper injected only into disposable less-test images.
-build/userspace/test_less_probe.elf: tools/test_less_probe.c userspace/widgets/src/terminal.c $(USER_CRT0_OBJ) $(USER_LIB_OBJ) $(ZIG) userspace/app.ld
-	mkdir -p build/userspace/less-probe
-	$(CC) $(USER_CFLAGS) -I userspace/widgets/include -c tools/test_less_probe.c -o build/userspace/less-probe/probe.o
-	$(CC) $(USER_CFLAGS) -I userspace/widgets/include -c userspace/widgets/src/terminal.c -o build/userspace/less-probe/model.o
-	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) build/userspace/less-probe/probe.o build/userspace/less-probe/model.o $(USER_LIB_OBJ) -o $@
 
 .PHONY: test-scanout-publish
 test-core: test-scanout-publish
@@ -4961,88 +7462,6 @@ build/tests/intel-cache-probe$(HOST_EXE): tools/test_intel_cache_probe.c kernel/
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -DSRVROS_CACHE_PROBE_HOST_TEST -I kernel/include tools/test_intel_cache_probe.c kernel/src/drivers/intel_cache_probe.c kernel/src/x86_cache.c -o $@
 
-# Firmware-only capture lives only in the dedicated diagnostic ELF.
-build/ap-probe/haswell-firmware-core.o: kernel/diagnostics/haswell_firmware_core.c $(ZIG) $(KERNEL_HEADERS)
-	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) -c $< -o $@
-build/ap-probe/haswell-firmware-adapter.o: kernel/diagnostics/haswell_firmware_adapter.c kernel/diagnostics/haswell_cache_context.inc kernel/diagnostics/haswell_alias_adapter.inc $(ZIG) $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
-	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) -c $< -o $@
-
-.PHONY: test-haswell-firmware
-test-core: test-haswell-firmware
-test-haswell-firmware: build/tests/hsw-firmware-core$(HOST_EXE) build/tests/hsw-firmware-adapter$(HOST_EXE) build/tests/ecam-profile$(HOST_EXE) build/tests/air61-window-combined$(HOST_EXE)
-	build/tests/hsw-firmware-core$(HOST_EXE) > build/tests/hsw-firmware-core.log
-	build/tests/hsw-firmware-adapter$(HOST_EXE) > build/tests/hsw-firmware-refusal.log
-	$(PYTHON) -m unittest discover -s tools -p test_hardware_haswell_firmware.py
-	$(PYTHON) -m unittest discover -s tools -p test_haswell_vtd_read_audit.py
-	$(PYTHON) -m unittest discover -s tools -p test_haswell_vtd_read_lifetime_audit.py
-	$(PYTHON) -m unittest discover -s tools -p test_haswell_vtd_admission_audit.py
-build/tests/hsw-firmware-core$(HOST_EXE): tools/test_haswell_firmware.c kernel/diagnostics/haswell_firmware_core.c kernel/include/srvros/haswell_firmware.h
-	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/diagnostics/haswell_firmware_core.c -o $@
-build/tests/hsw-firmware-adapter$(HOST_EXE): tools/test_haswell_firmware_adapter.c kernel/diagnostics/haswell_alias_core.c kernel/diagnostics/haswell_cache_context.inc kernel/diagnostics/haswell_alias_adapter.inc kernel/diagnostics/haswell_cache_walk.c kernel/src/x86_cache.c kernel/diagnostics/haswell_firmware_core.c kernel/diagnostics/haswell_firmware_adapter.c kernel/include/srvros/haswell_firmware.h $(LIMINE_PROTOCOL_DIR)/.ready
-	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/diagnostics/haswell_firmware_core.c kernel/diagnostics/haswell_firmware_adapter.c kernel/diagnostics/haswell_cache_walk.c kernel/src/x86_cache.c kernel/diagnostics/haswell_alias_core.c -o $@
-
-# xz diagnostic helper is injected only into disposable qualification images.
-build/userspace/test_xz_probe.elf: tools/test_xz_probe.c $(USER_CRT0_OBJ) $(USER_LIB_OBJ) $(ZIG) userspace/app.ld
-	mkdir -p build/userspace/xz-probe
-	$(CC) $(USER_CFLAGS) -c tools/test_xz_probe.c -o build/userspace/xz-probe/probe.o
-	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) build/userspace/xz-probe/probe.o $(USER_LIB_OBJ) -o $@
-
-build/userspace/test_xz_alloc_probe.elf: tools/test_xz_probe.c $(XZ_DIR)/allocator.o $(addprefix $(XZ_DIR)/,$(XZ_LZMA_SOURCES:.c=.o)) $(USER_CRT0_OBJ) $(USER_LIB_OBJ) $(ZIG) userspace/app.ld
-	mkdir -p build/userspace/xz-probe
-	$(CC) $(USER_CFLAGS) $(XZ_INCLUDES) $(XZ_DEFS) -DXZ_ALLOC_DIAGNOSTIC -c tools/test_xz_probe.c -o build/userspace/xz-probe/alloc-probe.o
-	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) build/userspace/xz-probe/alloc-probe.o $(XZ_DIR)/allocator.o $(addprefix $(XZ_DIR)/,$(XZ_LZMA_SOURCES:.c=.o)) $(USER_LIB_OBJ) -o $@
-
-build/tests/workspace-gpt-driver$(HOST_EXE): tools/workspace_gpt_driver.c kernel/src/block.c kernel/src/block_claim.c $(KERNEL_HEADERS)
-	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< -Wl,--gc-sections -o $@
-
-.PHONY: test-profile-stream
-test-profile-stream: test-portable-profiles test-profile-chooser test-file-stream build/tests/profile-ui-host$(HOST_EXE)
-	$(PYTHON) tools/test_guest_profile_stream.py build/tests/guest-profile-host$(HOST_EXE) -v
-	SRVROS_PROFILE_GUEST_TEST_BINARY=$(CURDIR)/build/tests/guest-profile-host$(HOST_EXE) $(PYTHON) tools/test_profile_stream.py -v
-	build/tests/profile-ui-host$(HOST_EXE)
-
-build/tests/profile-ui-host$(HOST_EXE): tools/test_profile_ui.c userspace/apps/deskprofiles/deskprofiles.c userspace/lib/include/srvros/profile_session.h $(wildcard userspace/widgets/include/srvros/*.h) ports/upstream/cjson/cJSON.c ports/upstream/cjson/cJSON.h
-	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -D_DARWIN_C_SOURCE -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -idirafter userspace/lib/include -I userspace/widgets/include -I ports/upstream/cjson tools/test_profile_ui.c ports/upstream/cjson/cJSON.c -Wl,--gc-sections -o $@
-
-.PHONY: test-file-stream test-exfat-stream
-test-core: test-exfat-stream
-test-file-stream: build/tests/file-stream-manager-host$(HOST_EXE) build/tests/file-stream-syscall-host$(HOST_EXE) build/tests/file-stream-process-host$(HOST_EXE) build/tests/file-stream-cleanup-host$(HOST_EXE)
-	build/tests/file-stream-manager-host$(HOST_EXE)
-	build/tests/file-stream-syscall-host$(HOST_EXE)
-	build/tests/file-stream-process-host$(HOST_EXE)
-	build/tests/file-stream-cleanup-host$(HOST_EXE)
-
-build/tests/file-stream-manager-host$(HOST_EXE): tools/test_file_stream.c kernel/src/file_stream.c $(KERNEL_HEADERS)
-	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< -Wl,--gc-sections -o $@
-
-build/tests/file-stream-syscall-host$(HOST_EXE): tools/test_file_stream_syscall.c kernel/src/arch/x86_64/syscall.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
-	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
-
-build/tests/file-stream-process-host$(HOST_EXE): tools/test_file_stream_process.c tools/test_process_output.c tools/test_process_teardown.inc tools/test_process_teardown_fault.c kernel/src/process.c kernel/src/vfs_namespace.c kernel/src/pty.c kernel/src/pty_model.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
-	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include -DSRVROS_PTY_HOST_TEST $< tools/test_process_teardown_fault.c kernel/src/vfs_namespace.c kernel/src/pty.c kernel/src/pty_model.c -Wl,--gc-sections -o $@
-
-build/tests/file-stream-cleanup-host$(HOST_EXE): tools/test_file_stream_cleanup.c kernel/src/process.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
-	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
-
-test-exfat-stream:
-	CC="$(HOST_CC)" $(PYTHON) tools/test_exfat_stream.py
-
-
-# Injected only into disposable GNU diff qualification images.
-build/userspace/test_diff_probe.elf: tools/test_diff_probe.c $(USER_CRT0_OBJ) $(USER_LIB_OBJ) $(ZIG) userspace/app.ld
-	mkdir -p build/userspace/diff-probe
-	$(CC) $(USER_CFLAGS) -c tools/test_diff_probe.c -o build/userspace/diff-probe/probe.o
-	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) build/userspace/diff-probe/probe.o $(USER_LIB_OBJ) -o $@
 
 .PHONY: test-intel-window
 test-core: test-intel-window
@@ -5052,27 +7471,6 @@ test-intel-window: build/tests/intel-window$(HOST_EXE) build/tests/intel-display
 build/tests/intel-window$(HOST_EXE): tools/test_intel_ggtt_window.c kernel/src/drivers/intel_ggtt_window.c kernel/include/srvros/intel_ggtt_window.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include tools/test_intel_ggtt_window.c kernel/src/drivers/intel_ggtt_window.c -o $@
-# Injected only into disposable GNU Patch qualification images.
-build/userspace/test_patch_probe.elf: tools/test_patch_probe.c $(USER_CRT0_OBJ) $(USER_LIB_OBJ) $(ZIG) userspace/app.ld
-	mkdir -p build/userspace/patch-probe
-	$(CC) $(USER_CFLAGS) -c tools/test_patch_probe.c -o build/userspace/patch-probe/probe.o
-	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) build/userspace/patch-probe/probe.o $(USER_LIB_OBJ) -o $@
-
-build/ap-probe/haswell-cache-walk.o: kernel/diagnostics/haswell_cache_walk.c $(ZIG) $(KERNEL_HEADERS)
-	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) -c $< -o $@
-.PHONY: test-haswell-cache-context
-test-core: test-haswell-cache-context
-test-haswell-cache-context: build/tests/hsw-cache-walk$(HOST_EXE) build/tests/hsw-cache-adapter$(HOST_EXE)
-	build/tests/hsw-cache-walk$(HOST_EXE)
-	build/tests/hsw-cache-adapter$(HOST_EXE) > build/tests/hsw-cache-refusal.log
-	$(PYTHON) -m unittest discover -s tools -p test_hardware_haswell_cache.py
-build/tests/hsw-cache-walk$(HOST_EXE): tools/test_haswell_cache_walk.c kernel/diagnostics/haswell_cache_walk.c kernel/include/srvros/haswell_cache_context.h
-	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/diagnostics/haswell_cache_walk.c -o $@
-build/tests/hsw-cache-adapter$(HOST_EXE): tools/test_haswell_cache_adapter.c kernel/diagnostics/haswell_firmware_adapter.c kernel/diagnostics/haswell_cache_context.inc kernel/diagnostics/haswell_alias_adapter.inc kernel/diagnostics/haswell_cache_walk.c kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
-	@mkdir -p $(@D)
-	$(HOST_CC) -DSRVROS_HCC_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/diagnostics/haswell_firmware_adapter.c kernel/diagnostics/haswell_cache_walk.c kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c -o $@
 
 .PHONY: test-intel-boot-claim
 test-core: test-intel-boot-claim
@@ -5133,22 +7531,6 @@ build/tests/intel-gt-preflight$(HOST_EXE): tools/test_intel_gt_preflight.c kerne
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include tools/test_intel_gt_preflight.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c -o $@
 
-build/ap-probe/haswell-alias-core.o: kernel/diagnostics/haswell_alias_core.c $(ZIG) $(KERNEL_HEADERS)
-	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) -c $< -o $@
-
-.PHONY: test-haswell-alias-context
-test-core: test-haswell-alias-context
-test-haswell-alias-context: build/tests/hsw-alias-core$(HOST_EXE) build/tests/hsw-alias-adapter$(HOST_EXE)
-	build/tests/hsw-alias-core$(HOST_EXE)
-	build/tests/hsw-alias-adapter$(HOST_EXE) > build/tests/hsw-alias-refusal.log
-	$(PYTHON) -m unittest discover -s tools -p test_hardware_haswell_alias.py
-build/tests/hsw-alias-core$(HOST_EXE): tools/test_haswell_alias_core.c kernel/diagnostics/haswell_alias_core.c $(KERNEL_HEADERS)
-	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/diagnostics/haswell_alias_core.c -o $@
-build/tests/hsw-alias-adapter$(HOST_EXE): tools/test_haswell_cache_adapter.c kernel/diagnostics/haswell_firmware_adapter.c kernel/diagnostics/haswell_cache_context.inc kernel/diagnostics/haswell_alias_adapter.inc kernel/diagnostics/haswell_alias_core.c kernel/diagnostics/haswell_cache_walk.c kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
-	@mkdir -p $(@D)
-	$(HOST_CC) -DSRVROS_HCC_HOST_TEST -DSRVROS_HAC_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/diagnostics/haswell_firmware_adapter.c kernel/diagnostics/haswell_alias_core.c kernel/diagnostics/haswell_cache_walk.c kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c -o $@
 
 .PHONY: test-intel-gt-firmware
 test-core: test-intel-gt-firmware
@@ -5159,39 +7541,6 @@ build/tests/intel-gt-firmware$(HOST_EXE): tools/test_intel_gt_firmware.c kernel/
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/intel_gt_firmware.c -o $@
 
-.PHONY: test-haswell-alias-layout
-test-haswell-alias-context: test-haswell-alias-layout
-test-haswell-alias-layout: build/tests/hsw-alias-ecam$(HOST_EXE)
-	$<
-	$(PYTHON) -m unittest discover -s tools -p test_haswell_alias_layout.py
-build/tests/hsw-alias-ecam$(HOST_EXE): tools/test_haswell_alias_ecam.c kernel/src/arch/x86_64/pci.c kernel/src/arch/x86_64/io.h kernel/src/memory/vmm.c kernel/diagnostics/haswell_alias_core.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
-	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/diagnostics/haswell_alias_core.c -Wl,--gc-sections -o $@
-
-.PHONY: test-haswell-ecam-proposal
-test-haswell-alias-context: test-haswell-ecam-proposal
-test-haswell-ecam-proposal: test-haswell-alias-layout
-	$(PYTHON) -m unittest discover -s tools -p test_haswell_ecam_proposal.py
-
-.PHONY: test-ecam-boot
-test-core: test-ecam-boot
-test-ecam-boot: build/tests/ecam-boot$(HOST_EXE) build/tests/ecam-boot-gate$(HOST_EXE) build/tests/ecam-profile$(HOST_EXE) build/tests/ecam-pci$(HOST_EXE)
-	build/tests/ecam-boot$(HOST_EXE)
-	build/tests/ecam-boot-gate$(HOST_EXE)
-	build/tests/ecam-pci$(HOST_EXE)
-	$(PYTHON) -m unittest discover -s tools -p test_hardware_haswell_ecam.py
-build/tests/ecam-profile$(HOST_EXE): tools/test_ecam_profile.c tools/test_ecam_boot_gate.c tools/test_ecam_boot.c kernel/diagnostics/haswell_ecam_report.c kernel/diagnostics/haswell_ecam_boot.c kernel/src/memory/vmm.c kernel/src/memory/ecam_boot.inc kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
-	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c -Wl,--gc-sections -o $@
-build/tests/ecam-boot$(HOST_EXE): tools/test_ecam_boot.c kernel/src/memory/vmm.c kernel/src/memory/ecam_boot.inc $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
-	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
-build/tests/ecam-pci$(HOST_EXE): tools/test_ecam_pci.c tools/test_ecam_profile.c tools/test_ecam_boot_gate.c tools/test_ecam_boot.c kernel/src/arch/x86_64/pci.c kernel/diagnostics/haswell_ecam_report.c kernel/diagnostics/haswell_ecam_boot.c kernel/src/memory/vmm.c kernel/src/memory/ecam_boot.inc kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
-	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c -Wl,--gc-sections -o $@
-build/tests/ecam-boot-gate$(HOST_EXE): tools/test_ecam_boot_gate.c tools/test_ecam_boot.c kernel/diagnostics/haswell_ecam_boot.c kernel/src/memory/vmm.c kernel/src/memory/ecam_boot.inc kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
-	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c -Wl,--gc-sections -o $@
 
 # Write-capable GT code is linked only into this matched, opt-in CPU0 diagnostic.
 INTEL_WAKE_BASE := $(filter-out build/kernel/src/drivers/intel_display_probe.c.o build/kernel/src/limine_requests.c.o,$(KERNEL_OBJ))
@@ -5248,13 +7597,6 @@ test-intel-blitter: build/tests/intel-blitter-adapter$(HOST_EXE) build/tests/int
 build/tests/intel-blitter-core$(HOST_EXE): tools/test_intel_blitter.c kernel/src/drivers/intel_blitter.c kernel/src/drivers/intel_gt_access.c $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -Ikernel/include $< kernel/src/drivers/intel_blitter.c kernel/src/drivers/intel_gt_access.c -o $@
-.PHONY: test-air61-window
-test-core: test-air61-window
-test-air61-window: build/tests/air61-window$(HOST_EXE)
-	build/tests/air61-window$(HOST_EXE)
-build/tests/air61-window$(HOST_EXE): tools/test_air61_window.c kernel/src/memory/vmm.c kernel/src/memory/air61_window.inc kernel/diagnostics/haswell_alias_core.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
-	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/diagnostics/haswell_alias_core.c -Wl,--gc-sections -o $@
 
 # Independent read-only display-HDA image: no GT requester/engine writer linked.
 build/intel-hda/probe.o: kernel/src/drivers/intel_display_probe.c kernel/src/drivers/intel_hda_observer.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
@@ -5275,23 +7617,6 @@ build/tests/intel-hda-adapter$(HOST_EXE): tools/test_intel_hda_adapter.c tools/t
 test-core: test-intel-hda
 test-intel-hda: build/tests/intel-hda-core$(HOST_EXE) build/tests/intel-hda-adapter$(HOST_EXE) build/tests/intel-cache-probe$(HOST_EXE) build/tests/intel-handoff-probe$(HOST_EXE)
 	$(PYTHON) -m unittest discover -s tools -p test_intel_display_hda.py
-build/ap-probe/window-gate.o: kernel/diagnostics/air61_window_gate.c kernel/diagnostics/haswell_ecam_boot.c $(KERNEL_HEADERS) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
-	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) -c $< -o $@
-build/ap-probe/window-report.o: kernel/diagnostics/air61_window_report.c $(KERNEL_HEADERS) $(ZIG)
-	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) -c $< -o $@
-
-.PHONY: test-air61-window-profile
-test-core: test-air61-window-profile
-test-air61-window-profile: build/tests/air61-window-profile$(HOST_EXE) build/tests/air61-window-combined$(HOST_EXE)
-	$(PYTHON) -m unittest discover -s tools -p test_hardware_air61_window.py
-build/tests/air61-window-profile$(HOST_EXE): tools/test_air61_window_profile.c tools/test_air61_window.c kernel/src/memory/air61_window.inc kernel/src/memory/vmm.c kernel/diagnostics/air61_window_gate.c kernel/diagnostics/haswell_ecam_boot.c kernel/diagnostics/air61_window_report.c kernel/diagnostics/haswell_alias_core.c kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
-	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/diagnostics/haswell_alias_core.c kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c -Wl,--gc-sections -o $@
-build/tests/air61-window-combined$(HOST_EXE): tools/test_air61_window_combined.c tools/test_ecam_profile.c tools/test_ecam_boot_gate.c tools/test_ecam_boot.c kernel/diagnostics/air61_window_gate.c kernel/diagnostics/air61_window_report.c kernel/diagnostics/haswell_ecam_boot.c kernel/src/memory/air61_window.inc kernel/diagnostics/haswell_ecam_report.c kernel/src/memory/vmm.c kernel/src/memory/ecam_boot.inc kernel/diagnostics/haswell_alias_core.c kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
-	@mkdir -p $(@D)
-	$(HOST_CC) -DSRVROS_ECAM_GATE_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/diagnostics/air61_window_gate.c kernel/diagnostics/air61_window_report.c kernel/diagnostics/haswell_alias_core.c kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c -Wl,--gc-sections -o $@
 
 # Separate cooperative display-HDA requester image. No GT/BCS writers or AML.
 build/intel-hda-owner/probe.o: kernel/src/drivers/intel_display_probe.c kernel/src/drivers/intel_hda_observer.inc kernel/src/drivers/intel_hda_owner_trial.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
@@ -5375,23 +7700,6 @@ test-core: test-intel-completion
 test-intel-completion: build/tests/intel-completion-core$(HOST_EXE) build/tests/intel-completion-adapter$(HOST_EXE) build/tests/intel-cache-probe$(HOST_EXE) build/tests/intel-handoff-probe$(HOST_EXE)
 	$(PYTHON) -m unittest discover -s tools -p test_intel_completion_audit.py
 
-.PHONY: test-air61-read-window air61-read-window-object
-test-core: test-air61-read-window
-test-air61-read-window: build/tests/air61-read-window$(HOST_EXE)
-	$<
-AIR61_READ_TEST_UNITS := kernel/diagnostics/haswell_alias_core.c kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c
-build/tests/air61-read-gate0.o: tools/test_air61_read_gate.c kernel/diagnostics/air61_read_gate_instance.c kernel/diagnostics/haswell_ecam_boot.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
-	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Ishared/include -Ikernel/include -I$(LIMINE_PROTOCOL_DIR)/include -DAIR61_READ_GATE_PASS=0 -c $< -o $@
-build/tests/air61-read-gate1.o: tools/test_air61_read_gate.c kernel/diagnostics/air61_read_gate_instance.c kernel/diagnostics/haswell_ecam_boot.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
-	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Ishared/include -Ikernel/include -I$(LIMINE_PROTOCOL_DIR)/include -DAIR61_READ_GATE_PASS=1 -c $< -o $@
-build/tests/air61-read-window$(HOST_EXE): tools/test_air61_read_window.c tools/test_air61_window_profile.c tools/test_air61_window.c kernel/src/memory/vmm.c kernel/src/memory/air61_window.inc kernel/src/memory/air61_read_window.inc build/tests/air61-read-gate0.o build/tests/air61-read-gate1.o $(AIR61_READ_TEST_UNITS) $(KERNEL_HEADERS)
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Ishared/include -Ikernel/include -I$(LIMINE_PROTOCOL_DIR)/include $< build/tests/air61-read-gate0.o build/tests/air61-read-gate1.o $(AIR61_READ_TEST_UNITS) -Wl,--gc-sections -o $@
-air61-read-window-object: build/air61-read-window/vmm.o
-build/air61-read-window/vmm.o: kernel/src/memory/vmm.c kernel/src/memory/ecam_boot.inc kernel/src/memory/air61_window.inc kernel/src/memory/air61_read_window.inc $(KERNEL_HEADERS) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
-	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) -DSRVROS_ECAM_BOOT -DSRVROS_AIR61_WINDOW -DSRVROS_AIR61_READ_WINDOW -c $< -o $@
 
 # Separate BDW BCS request/ready/cancel image; no GDRST/reset/TLB/cache writer.
 build/intel-reset-ready/probe.o: kernel/src/drivers/intel_display_probe.c kernel/src/drivers/intel_gt_wake.inc kernel/src/drivers/intel_completion_trial.inc kernel/src/drivers/intel_reset_ready_trial.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
@@ -5413,51 +7721,6 @@ test-core: test-intel-reset-ready
 test-intel-reset-ready: build/tests/intel-reset-ready-core$(HOST_EXE) build/tests/intel-reset-ready-adapter$(HOST_EXE) build/tests/intel-cache-probe$(HOST_EXE) build/tests/intel-handoff-probe$(HOST_EXE)
 	$(PYTHON) -m unittest discover -s tools -p test_intel_reset_ready.py
 
-AIR61_READ_BRIDGE_UNITS := kernel/diagnostics/air61_read_gate.c kernel/diagnostics/air61_read_report.c
-.PHONY: air61-read-qualification-objects
-air61-read-qualification-objects: air61-read-window-object build/air61-read-window/gate0.o build/air61-read-window/gate1.o build/air61-read-window/bridge.o build/air61-read-window/report.o
-build/air61-read-window/gate0.o: kernel/diagnostics/air61_read_gate_instance.c kernel/diagnostics/haswell_ecam_boot.c $(KERNEL_HEADERS) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
-	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) -DAIR61_READ_GATE_INSTANCE=0 -c $< -o $@
-build/air61-read-window/gate1.o: kernel/diagnostics/air61_read_gate_instance.c kernel/diagnostics/haswell_ecam_boot.c $(KERNEL_HEADERS) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
-	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) -DAIR61_READ_GATE_INSTANCE=1 -c $< -o $@
-build/air61-read-window/bridge.o: kernel/diagnostics/air61_read_gate.c $(KERNEL_HEADERS) $(ZIG)
-	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) -c $< -o $@
-build/air61-read-window/report.o: kernel/diagnostics/air61_read_report.c $(KERNEL_HEADERS) $(ZIG)
-	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) -c $< -o $@
-.PHONY: test-air61-read-qualification
-test-core: test-air61-read-qualification
-test-air61-read-qualification: build/tests/air61-read-qualification$(HOST_EXE)
-	$(PYTHON) -m unittest discover -s tools -p test_air61_read_qualification.py
-build/tests/air61-read-qualification$(HOST_EXE): tools/test_air61_read_qualification.c tools/test_air61_read_window.c tools/test_air61_window_profile.c tools/test_air61_window.c $(AIR61_READ_BRIDGE_UNITS) build/tests/air61-read-gate0.o build/tests/air61-read-gate1.o $(AIR61_READ_TEST_UNITS) $(KERNEL_HEADERS)
-	$(HOST_CC) -DSRVROS_ECAM_GATE_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Ishared/include -Ikernel/include -I$(LIMINE_PROTOCOL_DIR)/include $< build/tests/air61-read-gate0.o build/tests/air61-read-gate1.o $(AIR61_READ_BRIDGE_UNITS) $(AIR61_READ_TEST_UNITS) -Wl,--gc-sections -o $@
-
-# Separate opt-in ELF. Never overwrite existing normal/AP objects.
-AIR61_READ_BOOT_OBJ := $(filter-out build/ap-probe/window-gate.o build/ap-probe/window-report.o build/ap-probe/main.o build/ap-probe/ecam-vmm.o,$(AP_PROBE_OBJ)) build/air61-read-window/native-vmm.o build/air61-read-window/gate0.o build/air61-read-window/gate1.o build/air61-read-window/bridge.o build/air61-read-window/report.o build/air61-read-window/envelope.o build/air61-read-window/main.o
-.PHONY: air61-read-kernel
-air61-read-kernel: build/air61-read-window/srvros.elf
-build/air61-read-window/main.o: kernel/src/main.c $(KERNEL_HEADERS) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
-	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR61_READ_QUALIFICATION -c $< -o $@
-build/air61-read-window/envelope.o: kernel/diagnostics/air61_read_envelope.c $(KERNEL_HEADERS) $(ZIG)
-	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) -c $< -o $@
-build/air61-read-window/srvros.elf: $(AIR61_READ_BOOT_OBJ) $(AP_PROBE_BASE) kernel/linker.ld
-	$(LD) $(LDFLAGS) --undefined=haswell_ecam_boot_prepare --undefined=haswell_ecam_boot_handoff --undefined=haswell_ecam_boot_retire --undefined=haswell_ecam_boot_gate_result --undefined=vmm_ecam_boot_result --undefined=vmm_air61_read_window_qualify $(AIR61_READ_BOOT_OBJ) $(AP_PROBE_BASE) -o $@
-
-build/tests/air61-read-combined$(HOST_EXE): tools/test_air61_read_combined.c tools/test_ecam_profile.c tools/test_ecam_boot_gate.c tools/test_ecam_boot.c kernel/src/memory/air61_read_window.inc kernel/src/memory/air61_window.inc kernel/src/memory/ecam_boot.inc kernel/src/memory/vmm.c kernel/diagnostics/air61_read_envelope.c kernel/diagnostics/haswell_ecam_report.c $(AIR61_READ_BRIDGE_UNITS) build/tests/air61-read-gate0.o build/tests/air61-read-gate1.o $(AIR61_READ_TEST_UNITS) $(KERNEL_HEADERS)
-	$(HOST_CC) -DSRVROS_ECAM_GATE_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Ishared/include -Ikernel/include -I$(LIMINE_PROTOCOL_DIR)/include $< build/tests/air61-read-gate0.o build/tests/air61-read-gate1.o $(AIR61_READ_BRIDGE_UNITS) kernel/diagnostics/air61_read_envelope.c $(AIR61_READ_TEST_UNITS) -Wl,--gc-sections -o $@
-.PHONY: test-air61-read-profile
-test-core: test-air61-read-profile
-test-air61-read-profile: build/tests/air61-read-combined$(HOST_EXE)
-	$(PYTHON) -m unittest discover -s tools -p test_hardware_air61_read_profile.py
-
-build/air61-read-window/native-vmm.o: kernel/src/memory/vmm.c kernel/src/memory/ecam_boot.inc kernel/src/memory/air61_read_window.inc $(KERNEL_HEADERS) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
-	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) -DSRVROS_ECAM_BOOT -DSRVROS_AIR61_READ_WINDOW -c $< -o $@
 
 # Core host fixture; native diagnostic links its object separately from KERNEL_C.
 .PHONY: test-intel-bcs-reset
@@ -5489,44 +7752,6 @@ test-core: test-intel-bcs-native
 test-intel-bcs-native: build/tests/intel-bcs-adapter$(HOST_EXE) build/tests/intel-cache-probe$(HOST_EXE) build/tests/intel-handoff-probe$(HOST_EXE)
 	$(PYTHON) -m unittest discover -s tools -p test_intel_bcs_native.py
 
-# Read-enabled isolation: no ordinary/AP/v7 target selects these objects.
-AIR61_SAMPLE_BOOT_OBJ := $(filter-out build/air61-read-window/gate0.o build/air61-read-window/gate1.o build/air61-read-window/native-vmm.o build/air61-read-window/bridge.o build/air61-read-window/report.o build/air61-read-window/envelope.o build/air61-read-window/main.o,$(AIR61_READ_BOOT_OBJ)) $(addprefix build/air61-register-sample/,vmm.o bridge.o report.o envelope.o main.o gate0.o gate1.o)
-.PHONY: air61-sample-kernel
-air61-sample-kernel: build/air61-register-sample/srvros.elf
-build/air61-register-sample/vmm.o: kernel/src/memory/vmm.c kernel/src/memory/ecam_boot.inc kernel/src/memory/air61_read_window.inc $(KERNEL_HEADERS) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
-	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) -DSRVROS_ECAM_BOOT -DSRVROS_AIR61_READ_WINDOW -DSRVROS_AIR61_REGISTER_SAMPLE -c $< -o $@
-build/air61-register-sample/main.o: kernel/src/main.c $(KERNEL_HEADERS) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
-	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR61_READ_QUALIFICATION -DSRVROS_AIR61_REGISTER_SAMPLE -c $< -o $@
-build/air61-register-sample/bridge.o: kernel/diagnostics/air61_read_gate.c $(KERNEL_HEADERS) $(ZIG)
-	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) -DSRVROS_AIR61_REGISTER_SAMPLE -c $< -o $@
-build/air61-register-sample/report.o: kernel/diagnostics/air61_read_report.c $(KERNEL_HEADERS) $(ZIG)
-	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) -DSRVROS_AIR61_REGISTER_SAMPLE -c $< -o $@
-build/air61-register-sample/envelope.o: kernel/diagnostics/air61_read_envelope.c $(KERNEL_HEADERS) $(ZIG)
-	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) -DSRVROS_AIR61_REGISTER_SAMPLE -c $< -o $@
-build/air61-register-sample/srvros.elf: $(AIR61_SAMPLE_BOOT_OBJ) $(AP_PROBE_BASE) kernel/linker.ld
-	$(LD) $(LDFLAGS) --undefined=vmm_air61_register_sample $(AIR61_SAMPLE_BOOT_OBJ) $(AP_PROBE_BASE) -o $@
-
-.PHONY: test-air61-register-sample
-test-core: test-air61-register-sample
-test-air61-register-sample: build/tests/air61-register-backend$(HOST_EXE) build/tests/air61-register-sample$(HOST_EXE)
-	build/tests/air61-register-backend$(HOST_EXE)
-	$(PYTHON) -m unittest discover -s tools -p test_hardware_air61_register_sample.py
-build/tests/air61-register-backend$(HOST_EXE): tools/test_air61_read_window.c tools/test_air61_sample_priming.inc tools/test_air61_window_profile.c tools/test_air61_window.c kernel/src/memory/vmm.c kernel/src/memory/air61_read_window.inc build/tests/air61-sample-gate0.o build/tests/air61-sample-gate1.o $(AIR61_READ_TEST_UNITS) $(KERNEL_HEADERS)
-	$(HOST_CC) -DSRVROS_AIR61_REGISTER_SAMPLE -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Ishared/include -Ikernel/include -I$(LIMINE_PROTOCOL_DIR)/include $< build/tests/air61-sample-gate0.o build/tests/air61-sample-gate1.o $(AIR61_READ_TEST_UNITS) -Wl,--gc-sections -o $@
-build/tests/air61-register-sample$(HOST_EXE): tools/test_air61_register_sample.c tools/test_air61_sample_priming.inc tools/test_air61_read_combined.c tools/test_ecam_profile.c tools/test_ecam_boot_gate.c tools/test_ecam_boot.c kernel/src/memory/vmm.c kernel/src/memory/air61_read_window.inc $(AIR61_READ_BRIDGE_UNITS) kernel/diagnostics/air61_read_envelope.c build/tests/air61-sample-gate0.o build/tests/air61-sample-gate1.o $(AIR61_READ_TEST_UNITS) $(KERNEL_HEADERS)
-	$(HOST_CC) -DSRVROS_ECAM_GATE_HOST_TEST -DSRVROS_AIR61_REGISTER_SAMPLE -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Ishared/include -Ikernel/include -I$(LIMINE_PROTOCOL_DIR)/include $< build/tests/air61-sample-gate0.o build/tests/air61-sample-gate1.o $(AIR61_READ_BRIDGE_UNITS) kernel/diagnostics/air61_read_envelope.c $(AIR61_READ_TEST_UNITS) -Wl,--gc-sections -o $@
-
-build/air61-register-sample/gate%.o: kernel/diagnostics/air61_read_gate_instance.c kernel/diagnostics/haswell_ecam_boot.c $(KERNEL_HEADERS) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
-	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) -DSRVROS_AIR61_REGISTER_SAMPLE -DAIR61_READ_GATE_INSTANCE=$* -c $< -o $@
-build/tests/air61-sample-gate%.o: tools/test_air61_read_gate.c kernel/diagnostics/air61_read_gate_instance.c kernel/diagnostics/haswell_ecam_boot.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
-	@mkdir -p $(@D)
-	$(HOST_CC) -DSRVROS_AIR61_REGISTER_SAMPLE -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Ishared/include -Ikernel/include -I$(LIMINE_PROTOCOL_DIR)/include -DAIR61_READ_GATE_PASS=$* -c $< -o $@
 
 build/intel-shutdown/probe.o: kernel/src/drivers/intel_display_probe.c kernel/src/drivers/intel_gt_wake.inc kernel/src/drivers/intel_blitter_trial.inc kernel/src/drivers/intel_shutdown_trial.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
@@ -5545,10 +7770,6 @@ test-intel-shutdown: build/tests/intel-gt-boot$(HOST_EXE) build/tests/intel-shut
 build/intel-shutdown/requests.o: kernel/src/limine_requests.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_INTEL_SHUTDOWN_TRIAL -c $< -o $@
-.PHONY: test-haswell-vtd-capabilities
-test-core: test-haswell-vtd-capabilities
-test-haswell-vtd-capabilities:
-	$(PYTHON) -m unittest discover -s tools -p test_haswell_vtd_capability_audit.py
 
 # Separate fresh already-disabled shutdown/reset image; old reset recipe is unchanged.
 build/intel-bcs-shutdown/probe.o: kernel/src/drivers/intel_display_probe.c kernel/src/drivers/intel_bcs_trial.inc kernel/src/drivers/intel_gt_wake.inc kernel/src/drivers/intel_completion_trial.inc kernel/src/drivers/intel_reset_ready_trial.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
@@ -5566,51 +7787,6 @@ build/tests/intel-bcs-shutdown-adapter$(HOST_EXE): tools/test_intel_display_prob
 test-core: test-intel-bcs-shutdown
 test-intel-bcs-shutdown: build/tests/intel-completion-core$(HOST_EXE) build/tests/intel-bcs-reset$(HOST_EXE) build/tests/intel-bcs-shutdown-adapter$(HOST_EXE) build/tests/intel-gt-boot$(HOST_EXE) build/tests/intel-cache-probe$(HOST_EXE) build/tests/intel-handoff-probe$(HOST_EXE)
 	$(PYTHON) -m unittest discover -s tools -p test_intel_bcs_shutdown.py
-.PHONY: test-render-timing
-test-core: test-render-timing
-test-render-timing: build/tests/desktop-session-host$(HOST_EXE)
-	$(PYTHON) tools/test_render_timing.py
-
-.PHONY: test-lifecycle-receipts
-test-desktop: test-lifecycle-receipts
-test-lifecycle-receipts: build/tests/desktop-session-host$(HOST_EXE)
-	$(PYTHON) -m unittest discover -s tools -p test_app_timing.py
-	$(PYTHON) tools/test_lifecycle_cycle_wire.py --host build/tests/desktop-session-host$(HOST_EXE)
-
-.PHONY: test-capture-write-timing
-test-capture-write-timing: build/tests/capture-write-timing-host$(HOST_EXE) build/tests/workspace-capture-write-wire$(HOST_EXE)
-	$<
-	$(PYTHON) -m unittest discover -s tools -p test_capture_write_timing.py
-	$(PYTHON) tools/test_capture_write_wire.py --binary build/tests/workspace-capture-write-wire$(HOST_EXE)
-build/tests/capture-write-timing-host$(HOST_EXE): tools/test_capture_write_timing.c kernel/src/capture_write_timing_state.h kernel/include/srvros/capture_write_timing.h
-	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< -o $@
-build/tests/workspace-capture-write-wire$(HOST_EXE): tools/test_workspace_capture_write_wire.c kernel/src/workspace_log.c kernel/src/capture_write_timing_state.h kernel/src/capture_gate_timing_state.h $(KERNEL_HEADERS)
-	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include $< -Wl,--gc-sections -o $@
-test-core: test-capture-write-timing
-
-# The real process host fixture includes this private timing implementation.
-build/tests/process-output-host$(HOST_EXE): kernel/src/capture_write_timing_state.h
-
-.PHONY: test-sync-timing
-test-sync-timing: build/tests/sync-timing-host$(HOST_EXE) build/tests/workspace-sync-content-wire$(HOST_EXE) build/tests/workspace-sync-gate-wire$(HOST_EXE)
-	build/tests/sync-timing-host$(HOST_EXE)
-	$(PYTHON) -m unittest discover -s tools -p test_sync_timing.py
-	$(PYTHON) -m unittest discover -s tools -p test_sync_content.py
-	$(PYTHON) tools/test_sync_content_wire.py --binary build/tests/sync-timing-host$(HOST_EXE)
-	$(PYTHON) tools/test_sync_content_wire.py --binary build/tests/workspace-sync-content-wire$(HOST_EXE) --production-formatter
-	$(PYTHON) tools/test_capture_gate_sync_wire.py --binary build/tests/workspace-sync-gate-wire$(HOST_EXE)
-build/tests/sync-timing-host$(HOST_EXE): tools/test_sync_timing.c kernel/src/sync_timing.c $(KERNEL_HEADERS)
-	mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include $< -o $@
-build/tests/workspace-sync-content-wire$(HOST_EXE): tools/test_sync_timing.c tools/test_workspace_sync_content_wire.c tools/test_workspace_sync_content_wire.h kernel/src/workspace_log.c kernel/src/sync_timing.c $(KERNEL_HEADERS)
-	@mkdir -p $(@D)
-	$(HOST_CC) -DSRVROS_WORKSPACE_SYNC_CONTENT_WIRE -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include tools/test_sync_timing.c tools/test_workspace_sync_content_wire.c -Wl,--gc-sections -o $@
-build/tests/workspace-sync-gate-wire$(HOST_EXE): tools/test_sync_timing.c tools/test_workspace_capture_write_wire.c kernel/src/workspace_log.c kernel/src/sync_timing.c kernel/src/capture_write_timing_state.h kernel/src/capture_gate_timing_state.h $(KERNEL_HEADERS)
-	@mkdir -p $(@D)
-	$(HOST_CC) -DSRVROS_CAPTURE_GATE_SYNC_WIRE -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include tools/test_sync_timing.c tools/test_workspace_capture_write_wire.c -Wl,--gc-sections -o $@
-test-core: test-sync-timing
 
 # Read-only all-engine reset-control prerequisites. Only the existing GT
 # requester alias is writable; no reset/engine/PTE writer is linked.
@@ -5660,30 +7836,6 @@ build/tests/intel-engine-prepare-adapter$(HOST_EXE): tools/test_intel_display_pr
 # validation tied to the report/provider source actually being exercised.
 build/tests/intel-engine-prepare-adapter$(HOST_EXE): kernel/src/drivers/intel_engine_prepare_trial.inc kernel/src/drivers/intel_takeover_trial.inc
 build/tests/intel-takeover-adapter$(HOST_EXE): kernel/src/drivers/intel_takeover_trial.inc
-.PHONY: test-exfat-link-batch
-test-core: test-exfat-link-batch
-test-exfat-link-batch: build/tests/exfat-link-batch-host$(HOST_EXE) build/tests/exfat-driver$(HOST_EXE) build/tests/exfat-unbatched-links-driver$(HOST_EXE)
-	build/tests/exfat-link-batch-host$(HOST_EXE)
-	$(PYTHON) tools/test_exfat_link_io.py --driver build/tests/exfat-driver$(HOST_EXE) --baseline build/tests/exfat-unbatched-links-driver$(HOST_EXE)
-build/tests/exfat-link-batch-host$(HOST_EXE): tools/test_exfat_link_batch.c kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc $(KERNEL_HEADERS)
-	mkdir -p build/tests
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< -Wl,--gc-sections -o $@
-build/tests/exfat-unbatched-links-driver$(HOST_EXE): tools/exfat_host_driver.c kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/vfs.c kernel/src/autotest_storage.c $(KERNEL_HEADERS)
-	mkdir -p build/tests
-	$(HOST_CC) -DSRVROS_EXFAT_HOST_TEST -DSRVROS_EXFAT_LINK_BATCH_OFF -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< kernel/src/fs/exfat.c kernel/src/vfs.c kernel/src/autotest_storage.c -Wl,--gc-sections -o $@
-
-.PHONY: test-exfat-sidecar-equality
-test-core: test-exfat-sidecar-equality
-test-exfat-sidecar-equality: build/tests/exfat-sidecar-equality-host$(HOST_EXE) build/tests/exfat-driver$(HOST_EXE) build/tests/exfat-sidecar-rewrite-driver$(HOST_EXE)
-	build/tests/exfat-sidecar-equality-host$(HOST_EXE)
-	$(PYTHON) -m unittest discover -s tools -p test_sidecar_equality.py
-	$(PYTHON) tools/test_exfat_sidecar_io.py --driver build/tests/exfat-driver$(HOST_EXE) --baseline build/tests/exfat-sidecar-rewrite-driver$(HOST_EXE)
-build/tests/exfat-sidecar-equality-host$(HOST_EXE): tools/test_exfat_sidecar_equality.c kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc $(KERNEL_HEADERS)
-	mkdir -p build/tests
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< -Wl,--gc-sections -o $@
-build/tests/exfat-sidecar-rewrite-driver$(HOST_EXE): tools/exfat_host_driver.c kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/vfs.c kernel/src/autotest_storage.c $(KERNEL_HEADERS)
-	mkdir -p build/tests
-	$(HOST_CC) -DSRVROS_EXFAT_HOST_TEST -DSRVROS_EXFAT_SIDECAR_EQUALITY_OFF -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< kernel/src/fs/exfat.c kernel/src/vfs.c kernel/src/autotest_storage.c -Wl,--gc-sections -o $@
 
 # Read-only Air7,2 PCI AF requester prerequisites; no PCI command/FLR writer.
 build/tests/intel-requester-core$(HOST_EXE): tools/test_intel_requester.c tools/test_intel_takeover.c tools/test_intel_completion_audit.c kernel/src/drivers/intel_pci_requester.c kernel/src/drivers/intel_takeover_preflight.c $(KERNEL_HEADERS)
@@ -5708,17 +7860,6 @@ build/tests/intel-requester-adapter$(HOST_EXE): kernel/src/drivers/intel_request
 test-core: test-intel-requester
 test-intel-requester: build/tests/intel-requester-core$(HOST_EXE) build/tests/intel-requester-adapter$(HOST_EXE) build/tests/intel-gt-boot$(HOST_EXE) build/tests/intel-cache-probe$(HOST_EXE) build/tests/intel-handoff-probe$(HOST_EXE)
 	$(PYTHON) -m unittest discover -s tools -p test_intel_requester.py
-.PHONY: test-sync-content
-test-sync-content: $(LIMINE_PROTOCOL_DIR)/.ready build/tests/desktop-session-host$(HOST_EXE)
-	$(PYTHON) tools/test_sync_content_integration.py --limine-include $(LIMINE_PROTOCOL_DIR)/include
-	$(PYTHON) -m unittest discover -s tools -p test_sync_content.py
-	$(PYTHON) -m unittest discover -s tools -p test_sync_commands.py
-	$(PYTHON) -m unittest discover -s tools -p test_sync_command_phases.py
-	$(PYTHON) -m unittest discover -s tools -p test_capture_history.py
-	$(PYTHON) tools/test_capture_history_wire.py --host build/tests/desktop-session-host$(HOST_EXE)
-	$(PYTHON) -m unittest discover -s tools -p test_capture_transfer.py
-	$(PYTHON) tools/test_capture_transfer_wire.py --host build/tests/desktop-session-host$(HOST_EXE)
-test-core: test-sync-content
 
 # Read-only composition under the original five-engine preparation borrow.
 build/tests/intel-engine-prepare-action$(HOST_EXE): tools/test_intel_engine_prepare_action.c tools/test_intel_engine_prepare.c tools/test_intel_takeover.c tools/test_intel_completion_audit.c kernel/src/drivers/intel_engine_prepare.c kernel/src/drivers/intel_takeover_preflight.c $(KERNEL_HEADERS)
@@ -5931,12 +8072,6 @@ test-vmm-diagnostic-range: build/tests/vmm-diagnostic-range$(HOST_EXE)
 build/tests/vmm-diagnostic-range$(HOST_EXE): tools/test_vmm_diagnostic_range.c tools/test_vmm_user_range.c kernel/src/memory/vmm.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	mkdir -p build/tests
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
-.PHONY: test-capture-media-integration
-test-capture-media-integration: $(LIMINE_PROTOCOL_DIR)/.ready
-	$(PYTHON) tools/test_capture_media_integration.py
-test-core: test-capture-media-integration
-
-build/tests/desktop-session-host$(HOST_EXE): userspace/deskd/capture_worker.h
 
 # Post-reset BCS re-arm and original-source child lifetime, isolated from old images.
 .PHONY: test-intel-engine-rehold
@@ -6130,15 +8265,6 @@ test-intel-hda-shutdown: build/tests/intel-hda-shutdown-adapter$(HOST_EXE) build
 	$(PYTHON) -m unittest discover -s tools -p test_intel_hda_shutdown.py
 	build/tests/boot-hda-shutdown$(HOST_EXE)
 
-.PHONY: test-exfat-nofat
-test-core: test-exfat-nofat
-test-exfat-nofat: build/tests/exfat-nofat-host$(HOST_EXE)
-	build/tests/exfat-nofat-host$(HOST_EXE)
-	CC="$(HOST_CC)" $(PYTHON) tools/test_populated_save.py --compare-nofat --output build/review/exfat-nofat-save
-	CC="$(HOST_CC)" $(PYTHON) tools/test_contiguous_append.py --compare-nofat --output build/review/exfat-nofat-append
-build/tests/exfat-nofat-host$(HOST_EXE): tools/test_exfat_nofat.c kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc $(KERNEL_HEADERS)
-	mkdir -p build/tests
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< -Wl,--gc-sections -o $@
 
 # Same original owner: zero-store BCS child before existing reset admission.
 INTEL_JOINT_ADMIT_FLAGS := $(INTEL_JOINT_FLAGS) -DSRVROS_INTEL_JOINT_ADMIT
@@ -6170,20 +8296,6 @@ test-intel-joint-admit: build/tests/intel-joint-admit-adapter$(HOST_EXE) build/t
 	$(PYTHON) -m unittest discover -s tools -p test_intel_entry_admission.py
 	build/tests/boot-joint-admit$(HOST_EXE)
 
-.PHONY: test-exfat-stream-allocation
-test-core: test-exfat-stream-allocation
-test-exfat-stream-allocation:
-	CC="$(HOST_CC)" $(PYTHON) tools/test_exfat_stream_allocation.py
-
-.PHONY: test-exfat-fat-window test-exfat-io-stack
-test-core: test-exfat-fat-window test-exfat-io-stack
-test-exfat-fat-window: build/tests/exfat-fat-window-host$(HOST_EXE)
-	build/tests/exfat-fat-window-host$(HOST_EXE)
-build/tests/exfat-fat-window-host$(HOST_EXE): tools/test_exfat_fat_window.c kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc $(KERNEL_HEADERS)
-	mkdir -p build/tests
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< -Wl,--gc-sections -o $@
-test-exfat-io-stack:
-	CC="$(HOST_CC)" $(PYTHON) tools/test_exfat_io_stack.py
 
 # Original HDA owner, actual enabled BCS transition, fresh full census; no reset.
 INTEL_RING_TRANSITION_FLAGS := -DSRVROS_INTEL_RING_TRANSITION -DSRVROS_INTEL_WAKE_TRIAL -DSRVROS_INTEL_ENGINE_TRIAL -DSRVROS_INTEL_COMPLETION_TRIAL
@@ -6269,15 +8381,6 @@ test-intel-ring-reset: build/tests/intel-ring-reset-adapter$(HOST_EXE) build/tes
 	$(PYTHON) -m unittest discover -s tools -p test_intel_ring_reset.py
 	build/tests/boot-ring-reset$(HOST_EXE)
 
-# Isolated real workspace/exFAT/VFS/BOT comparison on disposable regular media.
-.PHONY: test-storage-compare
-test-storage-compare: build/tests/workspace-compare-host$(HOST_EXE) build/tests/workspace-compare-legacy$(HOST_EXE) build/tests/storage-role-wire$(HOST_EXE) build/tests/exfat-driver$(HOST_EXE)
-	build/tests/storage-role-wire$(HOST_EXE)
-	$(PYTHON) tools/test_storage_compare.py
-build/tests/workspace-compare-host$(HOST_EXE) build/tests/workspace-compare-legacy$(HOST_EXE): tools/workspace_compare_host.c tools/storage_compare_host.h kernel/src/storage_compare.inc kernel/src/workspace.c kernel/src/block.c kernel/src/block_claim.c kernel/src/drivers/usb_storage.c kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/vfs.c $(KERNEL_HEADERS)
-	mkdir -p build/tests
-	$(HOST_CC) $(if $(findstring legacy,$@),-DSRVROS_EXFAT_LEGACY_ROLE_MODEL,) -D_POSIX_C_SOURCE=200809L -DSRVROS_WORKSPACE_HOST_TEST -DSRVROS_STORAGE_COMPARE_HOST_TEST -DSRVROS_EXFAT_HOST_TEST -DSRVROS_USB_STORAGE_HOST_TEST -DSRVROS_BLOCK_HOST_TEST -DSRVROS_BLOCK_CLAIM_HOST_TEST -include tools/storage_compare_host.h -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include tools/workspace_compare_host.c kernel/src/workspace.c kernel/src/block.c kernel/src/block_claim.c kernel/src/fs/exfat.c kernel/src/drivers/usb_storage.c kernel/src/vfs.c -Wl,--gc-sections -o $@
-test-core: test-storage-compare
 
 # Original entry/reset plus original-claim requester inhibition/restoration.
 INTEL_ENTRY_REQUESTER_FLAGS := $(INTEL_RING_RESET_FLAGS) -DSRVROS_INTEL_ENTRY_REQUESTER -DSRVROS_INTEL_GPU_HOLD
@@ -6304,17 +8407,6 @@ test-core: test-intel-entry-requester
 test-intel-entry-requester: build/tests/intel-entry-requester-adapter$(HOST_EXE) build/tests/boot-entry-requester$(HOST_EXE) build/tests/intel-gt-boot$(HOST_EXE) build/tests/intel-cache-probe$(HOST_EXE) build/tests/intel-handoff-probe$(HOST_EXE)
 	$(PYTHON) -m unittest discover -s tools -p test_intel_entry_requester.py
 	build/tests/boot-entry-requester$(HOST_EXE)
-.PHONY: test-exfat-sidecar-remount
-test-core: test-exfat-sidecar-remount
-test-exfat-sidecar-remount: build/tests/exfat-sidecar-remount$(HOST_EXE) build/tests/exfat-sidecar-legacy-order$(HOST_EXE) build/tests/exfat-driver$(HOST_EXE)
-	$(PYTHON) tools/test_exfat_sidecar_remount.py --driver build/tests/exfat-sidecar-remount$(HOST_EXE) --baseline build/tests/exfat-sidecar-legacy-order$(HOST_EXE)
-build/tests/exfat-sidecar-remount$(HOST_EXE) build/tests/exfat-sidecar-legacy-order$(HOST_EXE): tools/test_exfat_sidecar_remount.c tools/exfat_host_driver.c kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/vfs.c kernel/src/autotest_storage.c $(KERNEL_HEADERS)
-	mkdir -p build/tests
-	$(HOST_CC) $(if $(findstring legacy-order,$@),-DSRVROS_EXFAT_SIDECAR_ORDER_OFF,) -DSRVROS_EXFAT_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< kernel/src/fs/exfat.c kernel/src/vfs.c kernel/src/autotest_storage.c -Wl,--gc-sections -o $@
-
-build/tests/storage-role-wire$(HOST_EXE): tools/test_storage_role_wire.c kernel/src/storage_compare.inc kernel/src/workspace.c $(KERNEL_HEADERS)
-	mkdir -p build/tests
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< -Wl,--gc-sections -o $@
 
 # Separate original nonzero-geometry reset lifetime; legacy gates unchanged.
 INTEL_NONZERO_RESET_FLAGS := $(INTEL_RING_ENTRY_FLAGS) -DSRVROS_INTEL_NONZERO_RESET
@@ -6378,20 +8470,6 @@ build/intel-nonzero-source/source.o: kernel/diagnostics/intel_nonzero_source.c $
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-# Sidecar update comparison keeps the original full-scan build as a host control.
-build/tests/workspace-compare-directory-old$(HOST_EXE): tools/workspace_compare_host.c tools/storage_compare_host.h kernel/src/storage_compare.inc kernel/src/workspace.c kernel/src/block.c kernel/src/block_claim.c kernel/src/drivers/usb_storage.c kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/vfs.c $(KERNEL_HEADERS)
-	mkdir -p build/tests
-	$(HOST_CC) -DSRVROS_EXFAT_SIDECAR_DIRECTORY_OFF -D_POSIX_C_SOURCE=200809L -DSRVROS_WORKSPACE_HOST_TEST -DSRVROS_STORAGE_COMPARE_HOST_TEST -DSRVROS_EXFAT_HOST_TEST -DSRVROS_USB_STORAGE_HOST_TEST -DSRVROS_BLOCK_HOST_TEST -DSRVROS_BLOCK_CLAIM_HOST_TEST -include tools/storage_compare_host.h -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include tools/workspace_compare_host.c kernel/src/workspace.c kernel/src/block.c kernel/src/block_claim.c kernel/src/fs/exfat.c kernel/src/drivers/usb_storage.c kernel/src/vfs.c -Wl,--gc-sections -o $@
-
-.PHONY: test-sidecar-cost
-test-core: test-sidecar-cost
-test-sidecar-cost: build/tests/workspace-compare-host$(HOST_EXE) build/tests/workspace-compare-directory-old$(HOST_EXE) build/tests/exfat-driver$(HOST_EXE)
-	$(PYTHON) tools/test_sidecar_cost.py
-
-.PHONY: test-sidecar-directory-faults
-test-core: test-sidecar-directory-faults
-test-sidecar-directory-faults:
-	$(PYTHON) tools/test_exfat_metadata_tail.py --directory-only --output build/review/sidecar-directory-faults
 
 # Own state-aware startup image; no legacy gate is compiled with this mode.
 INTEL_STARTUP_SOURCE_FLAGS := $(INTEL_NONZERO_SOURCE_FLAGS) -DSRVROS_INTEL_STARTUP_SOURCE
@@ -6424,29 +8502,6 @@ test-core: test-intel-startup-source
 test-intel-startup-source: build/tests/intel-startup-source-adapter$(HOST_EXE) build/tests/boot-startup-source$(HOST_EXE)
 	$(PYTHON) -m unittest discover -f -s tools -p test_intel_startup_source.py
 	build/tests/boot-startup-source$(HOST_EXE)
-.PHONY: test-process-private-lifecycle
-test-core: test-process-private-lifecycle
-test-process-private-lifecycle: build/tests/process-private-lifecycle-host$(HOST_EXE)
-	build/tests/process-private-lifecycle-host$(HOST_EXE)
-build/tests/process-private-lifecycle-host$(HOST_EXE): tools/test_process_private_lifecycle.c kernel/src/process.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
-	mkdir -p build/tests
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I build/limine-protocol/include $< -Wl,--gc-sections -o $@
-
-.PHONY: test-process-private-spawn
-test-core: test-process-private-spawn
-test-process-private-spawn: build/tests/process-private-spawn-host$(HOST_EXE)
-	$<
-build/tests/process-private-spawn-host$(HOST_EXE): tools/test_process_private_spawn.c kernel/src/process.c kernel/src/arch/x86_64/process_context.S $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
-	mkdir -p build/tests
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I build/limine-protocol/include $< kernel/src/arch/x86_64/process_context.S -Wl,--gc-sections -o $@
-
-.PHONY: test-exfat-memory-view
-test-core: test-exfat-memory-view
-test-exfat-memory-view: build/tests/exfat-memory-view-host$(HOST_EXE)
-	$<
-build/tests/exfat-memory-view-host$(HOST_EXE): tools/test_exfat_memory_view.c kernel/src/fs/exfat.c $(KERNEL_HEADERS)
-	mkdir -p build/tests
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< -Wl,--gc-sections -o $@
 
 .PHONY: test-scanout-memory-hold
 test-core: test-scanout-memory-hold
@@ -6491,10 +8546,6 @@ test-core: test-intel-startup-buffers
 test-intel-startup-buffers: build/tests/intel-startup-buffers-adapter$(HOST_EXE) build/tests/boot-startup-buffers$(HOST_EXE)
 	$(PYTHON) -m unittest discover -f -s tools -p test_intel_startup_buffers.py
 	build/tests/boot-startup-buffers$(HOST_EXE)
-.PHONY: test-launch-gate-trace
-test-core: test-launch-gate-trace
-test-launch-gate-trace: $(LIMINE_PROTOCOL_DIR)/.ready
-	SRVROS_LIMINE_INCLUDE="$(LIMINE_PROTOCOL_DIR)/include" CC="$(HOST_CC)" $(PYTHON) tools/test_launch_gate_trace.py
 
 INTEL_STARTUP_TRANSFER_FLAGS := $(INTEL_STARTUP_BUFFERS_FLAGS) -DSRVROS_INTEL_SOURCE_TRANSFER
 INTEL_STARTUP_TRANSFER_HOST_EXTRA := kernel/diagnostics/intel_source_transfer.c kernel/diagnostics/intel_source_buffers.c kernel/diagnostics/intel_bdw_ggtt.c kernel/src/scanout_memory.c kernel/src/scanout_publish.c kernel/src/scanout_space.c kernel/src/scanout_transfer.c
@@ -6535,14 +8586,6 @@ test-intel-startup-transfer: build/tests/intel-startup-transfer-adapter$(HOST_EX
 	$(PYTHON) -m unittest discover -f -s tools -p test_intel_startup_transfer.py
 	build/tests/boot-startup-transfer$(HOST_EXE)
 
-.PHONY: test-desk-launch-owner
-test-desk-launch-owner: build/tests/desk-launch-owner-host$(HOST_EXE)
-	$<
-build/tests/desk-launch-owner-host$(HOST_EXE): tools/test_desk_launch_owner.c userspace/lib/include/srvros/desk_launch_owner.h $(USER_SYSROOT_HEADERS)
-	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -idirafter userspace/lib/include $< -o $@
-test-core test-desktop: test-desk-launch-owner
-build/tests/desktop-session-host$(HOST_EXE) $(DESKD_OBJ) $(DESKCLIENT_OBJ): userspace/lib/include/srvros/desk_launch_owner.h
 
 INTEL_SOURCE_REQUESTER_FLAGS := $(INTEL_STARTUP_TRANSFER_FLAGS) -DSRVROS_INTEL_SOURCE_REQUESTER
 build/tests/intel-source-requester-adapter$(HOST_EXE): tools/test_intel_source_requester_adapter.c tools/test_intel_startup_transfer_adapter.c tools/test_intel_nonzero_source_adapter.c tools/test_intel_nonzero_reset_adapter.c tools/test_intel_ring_transition_adapter.c tools/test_intel_display_probe.c kernel/src/drivers/intel_display_probe.c $(wildcard kernel/src/drivers/*.inc) $(INTEL_RING_TRANSITION_HOST_SOURCES) $(INTEL_STARTUP_TRANSFER_HOST_EXTRA) kernel/diagnostics/intel_source_requester.c kernel/src/drivers/intel_pci_requester.c kernel/diagnostics/intel_nonzero_reset.c kernel/diagnostics/intel_nonzero_source.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
@@ -6588,13 +8631,6 @@ test-intel-source-requester: build/tests/intel-source-requester-adapter$(HOST_EX
 	$(PYTHON) -m unittest discover -f -s tools -p test_intel_source_requester.py
 	build/tests/boot-source-requester$(HOST_EXE)
 
-.PHONY: test-net-empty-snapshot
-test-core: test-net-empty-snapshot
-test-net-empty-snapshot: build/tests/net-empty-snapshot-host$(HOST_EXE)
-	$<
-build/tests/net-empty-snapshot-host$(HOST_EXE): tools/test_net_empty_snapshot.c kernel/src/net.c kernel/src/net_device.c $(KERNEL_HEADERS)
-	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< -Wl,--gc-sections -o $@
 
 INTEL_SOURCE_ENGINES_FLAGS := $(INTEL_SOURCE_REQUESTER_FLAGS) -DSRVROS_INTEL_SOURCE_ENGINES
 build/tests/intel-source-engines-adapter$(HOST_EXE): tools/test_intel_source_engines_adapter.c tools/test_intel_startup_transfer_adapter.c tools/test_intel_nonzero_source_adapter.c tools/test_intel_nonzero_reset_adapter.c tools/test_intel_ring_transition_adapter.c tools/test_intel_display_probe.c kernel/src/drivers/intel_display_probe.c $(wildcard kernel/src/drivers/*.inc) $(INTEL_RING_TRANSITION_HOST_SOURCES) $(INTEL_STARTUP_TRANSFER_HOST_EXTRA) kernel/diagnostics/intel_source_requester.c kernel/diagnostics/intel_source_engines.c kernel/src/drivers/intel_pci_requester.c kernel/diagnostics/intel_nonzero_reset.c kernel/diagnostics/intel_nonzero_source.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
@@ -6645,11 +8681,6 @@ build/intel-source-engines/engines.o: kernel/diagnostics/intel_source_engines.c 
 	$(CC) $(CFLAGS) $(INTEL_SOURCE_ENGINES_FLAGS) -c $< -o $@
 build/tests/intel-source-engines-adapter$(HOST_EXE): tools/test_intel_source_requester_adapter.c
 
-.PHONY: test-control-timing
-test-core test-desktop: test-control-timing
-test-control-timing: build/tests/desktop-session-host$(HOST_EXE)
-	$(PYTHON) tools/test_control_timing.py
-build/tests/desktop-session-host$(HOST_EXE) $(DESKD_OBJ): userspace/deskd/control_timing.h
 
 INTEL_SOURCE_AUDIT_FLAGS := $(INTEL_SOURCE_ENGINES_FLAGS) -DSRVROS_INTEL_SOURCE_AUDIT
 build/tests/intel-source-audit-adapter$(HOST_EXE): tools/fixture_server.h
@@ -6717,10 +8748,7 @@ build/intel-source-audit/engines.o: kernel/diagnostics/intel_source_engines.c $(
 	$(CC) $(CFLAGS) $(INTEL_SOURCE_AUDIT_FLAGS) -c $< -o $@
 build/tests/intel-source-audit-adapter$(HOST_EXE): tools/test_intel_source_requester_adapter.c
 
-.PHONY: test-directory-dispatch
-test-core: test-directory-dispatch
-test-directory-dispatch:
-	CC="$(HOST_CC)" $(PYTHON) tools/test_directory_dispatch.py --output build/tests/directory-dispatch
+
 
 .PHONY: test-vmm-kernel-alias
 test-core: test-vmm-kernel-alias

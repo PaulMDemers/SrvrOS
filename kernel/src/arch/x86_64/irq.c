@@ -30,7 +30,7 @@ static void pic_write_mask(void) {
     outb(PIC2_DATA, (irq_mask >> 8) & 0xff);
 }
 
-void irq_init(void) {
+static void pic_program(void) {
     outb(PIC1_DATA, 0xff);
     outb(PIC2_DATA, 0xff);
 
@@ -54,8 +54,23 @@ void irq_init(void) {
     outb(PIC2_DATA, ICW4_8086);
     io_wait();
 
-    irq_mask = 0xffff;
     pic_write_mask();
+}
+
+void irq_init(void) {
+    irq_mask = 0xffff;
+    pic_program();
+}
+
+uint16_t irq_legacy_pic_mask(void) {
+    uint16_t primary = inb(PIC1_DATA);
+    return primary | ((uint16_t)inb(PIC2_DATA) << 8);
+}
+
+bool irq_s3_restore_legacy_pic(uint16_t saved) {
+    if (saved != irq_mask) return false;
+    pic_program();
+    return irq_legacy_pic_mask() == saved;
 }
 
 void irq_enable_line(uint8_t irq) {

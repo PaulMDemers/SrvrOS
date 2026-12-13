@@ -127,6 +127,7 @@ def exercise_home(root, serial, vm):
         ui.stream.close()
         ui.sock.close()
     log = serial.read_text(errors="replace")
+    assert "init: readiness=ready" in log and "init: deferred=" not in log
     assert log.count(HOME) == 2 and "workspace: unmounted; USB writes disabled" in log
     assert log.count("desktop-home: returned complete=yes") == log.count("deskd: exited") == 2
     assert log.count("intel-desktop: v=1 step=1 sessions=0 frames=0 retired=0 tiles=0 stores=0 invalidations=0") == 2

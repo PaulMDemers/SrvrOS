@@ -2,19 +2,54 @@
 #include <srvros/smc_transport.h>
 #include <srvros/laptop_probe.h>
 #include <srvros/acpi.h>
+#include <srvros/battery_cache.h>
 #include <srvros/pmm.h>
 #include <srvros/pci.h>
 #include <srvros/timer.h>
 #include <srvros/scheduler.h>
 #include <srvros/console.h>
+#include <srvros/display_profile.h>
 #include <stddef.h>
+#if (defined(SRVROS_SMC_KEYBOARD_VM_FIXTURE) || defined(SRVROS_SMC_FAN_VM_FIXTURE)) && !defined(SRVROS_SMC_VM_FIXTURE)
+#error "SMC write trials require the synthetic VM transport"
+#endif
 static struct srv_smc_status snapshot={.version=SRV_SMC_VERSION};
 static struct smc_transport transport;
 static struct scheduler_wait_queue wake;
 static uint64_t due;
 static unsigned stage,expected_fans;
 static uint32_t pending_fan0;
-static bool initialized,working;
+static bool initialized,working,stopping,battery_mode,pro81;
+enum battery_key { AC_BEGIN, PRESENT, CURRENT, VOLTAGE, REMAINING, FULL, SOC, AC_END };
+static const struct { char name[5],type[5]; uint8_t size; } battery_keys[]={
+    {"ACIN","flag",1},{"BBIN","flag",1},{"B0AC","si16",2},{"B0AV","ui16",2},
+    {"B0RM","ui16",2},{"B0FC","ui16",2},{"BRSC","ui16",2},{"ACIN","flag",1},
+};
+static struct battery_cache battery;
+static bool battery_metadata;
+static unsigned battery_key;
+static uint16_t battery_words[AC_END+1];
+static uint64_t battery_began,battery_generation;
+#ifdef SRVROS_SMC_VM_FIXTURE
+/* Linked only into a separately built disposable VM kernel. */
+extern bool smc_vm_fixture_io(struct smc_io *io,unsigned *fans);
+#endif
+static struct smc_probe_result probe;
+static unsigned probe_stage;
+static char probe_key[4];
+#ifdef SRVROS_SMC_FAN_VM_FIXTURE
+#define SMC_FAN_TRIAL_UNCONFIRMED 0x106u
+extern bool smc_vm_fan_binding(struct smc_fan_trial_binding *);
+static struct smc_fan_trial_status fan_trial;
+static unsigned fan_selected,fan_target;
+static bool fan_unconfirmed;
+#endif
+#ifdef SRVROS_SMC_KEYBOARD_VM_FIXTURE
+#define SMC_KEYBOARD_RESTORE_UNCONFIRMED 0x105u
+extern bool smc_vm_keyboard_binding(struct smc_keyboard_trial_binding *,struct smc_keyboard_trial_original *);
+static struct smc_keyboard_trial_status keyboard_trial;
+static unsigned keyboard_level;
+#endif
 static uint64_t lock(void) {
 #ifdef SRVROS_SMC_HOST_TEST
     return 0;
@@ -29,8 +64,21 @@ static void unlock(uint64_t f) {
     if(f&(1ull<<9))__asm__ volatile("sti":::"memory");
 #endif
 }
-static uint8_t read_port(uint16_t port) { uint8_t b;__asm__ volatile("inb %1,%0":"=a"(b):"Nd"(port));return b; }
-static void write_port(uint16_t port,uint8_t b) { __asm__ volatile("outb %0,%1"::"a"(b),"Nd"(port)); }
+#ifndef SRVROS_SMC_VM_FIXTURE
+static uint8_t read_port(uint16_t port) {
+#ifdef SRVROS_SMC_HOST_TEST
+    (void)port;return 0;
+#else
+    uint8_t b;__asm__ volatile("inb %1,%0":"=a"(b):"Nd"(port));return b;
+#endif
+}
+static void write_port(uint16_t port,uint8_t b) {
+#ifdef SRVROS_SMC_HOST_TEST
+    (void)port;(void)b;
+#else
+    __asm__ volatile("outb %0,%1"::"a"(b),"Nd"(port));
+#endif
+}
 static uint8_t status(void *ctx) { (void)ctx;return read_port(0x304); }
 static uint8_t data(void *ctx) { (void)ctx;return read_port(0x300); }
 static void command(void *ctx,uint8_t b) { (void)ctx;write_port(0x304,b); }
@@ -41,9 +89,9 @@ static bool target(void) {
         const struct pci_device *d=pci_device_at(i);
         if(d->vendor_id==0x8086 && d->class_code==3)gpu=d->device_id;
         if(d->vendor_id==0x8086 && d->class_code==6 &&
-           (d->device_id==0x9cc3 || d->device_id==0x8c4b || d->device_id==0x9c43))pch=d->device_id;
+           (d->device_id==0x9cc3 || d->device_id==0x8c4b || d->device_id==0x9c43 || d->device_id==0x1c49))pch=d->device_id;
     }
-    expected_fans=0;
+    expected_fans=0;pro81=false;
     for(uint64_t i=0;i<acpi_table_count();i++) {
         const struct acpi_table_info *t=acpi_table_at(i);
         if(t->signature[0]!='D' || t->signature[1]!='S' || t->signature[2]!='D' || t->signature[3]!='T')continue;
@@ -51,28 +99,375 @@ static bool target(void) {
         if(gpu==0x1626 && pch==0x9cc3 && laptop_firmware_match(data,t->length))expected_fans=1;
         else if(laptop_air61_display_match(gpu,pch,data,t->length))expected_fans=1;
         else if(laptop_pro_display_match(gpu,pch,data,t->length))expected_fans=2;
+        else if(laptop_pro81_firmware_match(gpu,pch,data,t->length)) { expected_fans=1;pro81=true; }
     }
-    /* The three independently captured DSDTs include APP0001 I/O 0x300..0x31f. This service
-     * uses only metadata/read commands for FNum/F0Ac/F1Ac; no control keys,
-     * MMIO or IRQ6 ownership. Air6,1 resources are recorded in its telemetry note. */
+    /* Matched APP0001 I/O 0x300..0x31f. Native service uses metadata
+     * and read commands only, without MMIO or IRQ6 ownership. */
     return expected_fans!=0;
 }
+#endif
 static bool metadata(const uint8_t *p,unsigned length,const char type[4]) {
     if(p[0]!=length || !(p[5]&0x80))return false;
     for(unsigned i=0;i<4;i++)if(p[i+1]!=(uint8_t)type[i])return false;
     return true;
 }
+static bool lid_probe;
+static bool lid_transaction(bool info) {
+    if (!smc_transport_begin(&transport, info, "MSLD", info ? 6 : 1, timer_monotonic_us())) return false;
+    int result;
+    do {
+        result = smc_transport_poll(&transport, timer_monotonic_us());
+        if (!result && !timer_delay_us(8)) {
+            smc_transport_cancel(&transport);
+            return false;
+        }
+    } while (!result);
+    return result > 0;
+}
+
+bool smc_lid_probe_start(void) {
+#ifdef SRVROS_SMC_VM_FIXTURE
+    return false;
+#else
+    if (initialized || !display_profile_is_pro81() || !timer_reference_ready() || !target() || !pro81) return false;
+    initialized = true;
+    smc_transport_init(&transport, (struct smc_io){0, status, data, command, argument});
+    lid_probe = lid_transaction(true) && metadata(transport.result, 1, "ui8 ");
+    return lid_probe;
+#endif
+}
+
+bool smc_lid_probe_read(uint8_t *closed) {
+    if (!lid_probe || !closed) return false;
+    if (!lid_transaction(false) || transport.result[0] > 1) {
+        lid_probe = false;
+        return false;
+    }
+    *closed = transport.result[0];
+    return true;
+}
+
 static bool ready(void *arg) { (void)arg;return working && timer_ticks()>=due; }
+static bool transaction_boundary(void) { return transport.phase==SMC_IDLE || transport.phase==SMC_DONE; }
 static void fault(unsigned error) {
+    if(battery_mode) {
+        uint64_t f=lock();
+        battery.value.state=BATTERY_SERVICE_FAULTED;
+        battery.value.error=BATTERY_SERVICE_CONTAINMENT;
+        working=false;unlock(f);
+        console_printf("smc-battery: fault=%u key=%s metadata=%u phase=%u status=%x\n",
+            (uint64_t)error,battery_keys[battery_key].name,(uint64_t)battery_metadata,
+            (uint64_t)transport.failed_phase,(uint64_t)transport.status);
+        return;
+    }
     uint64_t f=lock();snapshot.state=SRV_SMC_FAULT;snapshot.flags=0;snapshot.error=error;snapshot.failures++;
+#ifdef SRVROS_SMC_KEYBOARD_VM_FIXTURE
+    if(keyboard_trial.state==SMC_KEYBOARD_PENDING) {
+        keyboard_trial=(struct smc_keyboard_trial_status){.state=SMC_KEYBOARD_LOCKED};
+    }
+#endif
+#ifdef SRVROS_SMC_FAN_VM_FIXTURE
+    if(fan_trial.state==SMC_FAN_PENDING)
+        fan_trial=(struct smc_fan_trial_status){.state=SMC_FAN_LOCKED};
+#endif
+    if(probe.kind==SMC_PROBE_ALS) {
+        probe=(struct smc_probe_result){.kind=SMC_PROBE_ALS,.state=SMC_PROBE_FAULT,.error=error};
+    } else if(probe.state==SMC_PROBE_PENDING) {
+        probe.state=SMC_PROBE_FAULT;probe.error=error;
+    }
     snapshot.phase=transport.failed_phase;snapshot.last_status=transport.status;working=false;unlock(f);
     smc_print_status();
 }
-static void step(void) {
+static void battery_reply(void) {
+    if(battery_metadata) {
+        if(!metadata(transport.result,battery_keys[battery_key].size,battery_keys[battery_key].type)) {
+            fault(0x101);return;
+        }
+        if(++battery_key==AC_END) { battery_metadata=false;battery_key=AC_BEGIN; }
+        return;
+    }
+    uint16_t *words=battery_words;
+    words[battery_key]=transport.result[0];
+    if(battery_keys[battery_key].size==2)
+        words[battery_key]=(uint16_t)(words[battery_key]<<8)|transport.result[1];
+    if(battery_key++!=AC_END)return;
+    battery_key=AC_BEGIN;
+    uint64_t now=timer_monotonic_us();
+    bool valid=words[PRESENT]==1 && words[AC_BEGIN]<=1 && words[AC_END]<=1 &&
+        words[VOLTAGE]>=6000 && words[VOLTAGE]<=16000 && words[CURRENT]!=0x8000 &&
+        words[FULL] && words[FULL]!=UINT16_MAX && words[REMAINING]<=words[FULL] && words[SOC]<=100;
+    struct sbs_snapshot sample={.generation=++battery_generation,.started_us=battery_began,.completed_us=now};
+    if(valid) {
+        sample.valid=SBS_VALID_SOC|SBS_VALID_VOLTAGE|SBS_VALID_CURRENT|SBS_VALID_CAPACITY;
+        sample.relative_soc=words[SOC];
+        sample.capacity_unit=SBS_CAPACITY_UAH;
+        sample.voltage_uv=(uint64_t)words[VOLTAGE]*1000;
+        sample.current_ua=(int64_t)(int16_t)words[CURRENT]*1000;
+        sample.remaining_capacity=(uint64_t)words[REMAINING]*1000;
+        sample.full_capacity=(uint64_t)words[FULL]*1000;
+    }
+    uint64_t f=lock();
+    battery.value.state=BATTERY_SERVICE_ACTIVE;
+    battery_cache_publish(&battery,&sample,words[AC_BEGIN]!=0,words[AC_BEGIN]==words[AC_END],battery_began,now);
+    unlock(f);
+    due=timer_ticks()+150;
+}
+bool smc_probe_request(enum smc_probe_kind kind,unsigned fan) {
+    uint64_t f=lock();
+    if(!working || stopping || pro81 || snapshot.state!=SRV_SMC_ACTIVE || probe.state==SMC_PROBE_PENDING ||
+#ifdef SRVROS_SMC_KEYBOARD_VM_FIXTURE
+       keyboard_trial.state==SMC_KEYBOARD_PENDING || keyboard_trial.state==SMC_KEYBOARD_LOCKED ||
+#endif
+#ifdef SRVROS_SMC_FAN_VM_FIXTURE
+       fan_trial.state==SMC_FAN_PENDING || fan_trial.state==SMC_FAN_LOCKED ||
+#endif
+       kind<SMC_PROBE_ALS || kind>SMC_PROBE_FAN_MAX ||
+       ((kind==SMC_PROBE_FAN_TARGET || kind==SMC_PROBE_FAN_MIN || kind==SMC_PROBE_FAN_MAX) && fan>=expected_fans) ||
+       ((kind==SMC_PROBE_ALS || kind==SMC_PROBE_KEYBOARD || kind==SMC_PROBE_FAN_MODE) && fan!=0)) {
+        unlock(f);return false;
+    }
+    probe=(struct smc_probe_result){.kind=kind,.state=SMC_PROBE_PENDING,.fan=fan};
+    probe_stage=0;due=timer_ticks();unlock(f);return true;
+}
+void smc_probe_status(struct smc_probe_result *out) { if(out) { uint64_t f=lock();*out=probe;unlock(f); } }
+static bool probe_metadata_ok(void) {
+    const uint8_t *p=transport.result;
+    if(probe.kind==SMC_PROBE_KEYBOARD)
+        return p[0]==2 && p[1]=='{' && p[2]=='l' && p[3]=='k' && p[4]=='b' && (p[5]&0x40);
+    if(probe.kind==SMC_PROBE_ALS)
+        return (p[0]==6 || p[0]==10) && p[1]=='{' && p[2]=='a' && p[3]=='l' && p[4]=='v' && (p[5]&0x80);
+    if(probe.kind==SMC_PROBE_FAN_MODE)return metadata(p,2,"ui16");
+    return metadata(p,2,"fpe2");
+}
+static void probe_step(void) {
     if(transport.phase==SMC_IDLE || transport.phase==SMC_DONE) {
-        const char *key=stage<2?"FNum":(stage==3 || stage==5)?"F1Ac":"F0Ac";
-        bool info=stage==0 || stage==2 || stage==3;
-        if(!smc_transport_begin(&transport,info,key,info?6:stage==1?1:2,timer_monotonic_us())) { fault(0x100);return; }
+        if(!probe_stage) {
+            const char *key=probe.kind==SMC_PROBE_ALS?"ALV0":probe.kind==SMC_PROBE_KEYBOARD?"LKSB":probe.kind==SMC_PROBE_FAN_MODE?"FS! ":
+                probe.kind==SMC_PROBE_FAN_TARGET?(probe.fan?"F1Tg":"F0Tg"):
+                probe.kind==SMC_PROBE_FAN_MIN?(probe.fan?"F1Mn":"F0Mn"):(probe.fan?"F1Mx":"F0Mx");
+            for(unsigned i=0;i<4;i++)probe_key[i]=key[i];
+        }
+        if(!smc_transport_begin(&transport,!probe_stage,probe_key,probe_stage?probe.length:6,timer_monotonic_us())) { fault(0x100);return; }
+    }
+    int result=0;
+    for(unsigned i=0;i<32 && !result;i++) {
+        result=smc_transport_poll(&transport,timer_monotonic_us());
+        if(!result && !timer_delay_us(8)) { smc_transport_cancel(&transport);result=-1; }
+    }
+    due=timer_ticks()+1;
+    if(result<0) { fault(transport.error);return; }
+    if(!result)return;
+    uint64_t f=lock();snapshot.transactions++;snapshot.last_status=transport.status;
+    if(!probe_stage) {
+        for(unsigned i=0;i<6;i++)probe.metadata[i]=transport.result[i];
+        if(!probe_metadata_ok()) { probe.state=SMC_PROBE_REFUSED;unlock(f);return; }
+        probe.length=transport.result[0];
+        if(probe.kind==SMC_PROBE_KEYBOARD)probe.state=SMC_PROBE_DONE;
+        else probe_stage=1;
+    } else {
+        for(unsigned i=0;i<probe.length;i++)probe.value[i]=transport.result[i];
+        if(probe.kind==SMC_PROBE_ALS) {
+            probe.alv0_raw_level=probe.length==6 ? probe.value[2] :
+                (((uint32_t)probe.value[6]<<8)|probe.value[7])>>2;
+            probe.sampled_us=timer_monotonic_us();
+            probe.als_valid=true;
+        }
+        probe.state=SMC_PROBE_DONE;
+    }
+    unlock(f);
+}
+#if defined(SRVROS_SMC_KEYBOARD_VM_FIXTURE) || defined(SRVROS_SMC_FAN_VM_FIXTURE)
+/* VM-only word writer. Each byte is admitted through the same separate
+ * input-open/busy observations as the read transport. A timed-out command is
+ * never followed by restore until idle is observed independently. */
+static bool trial_wait(bool input) {
+    uint64_t start=timer_monotonic_us(),last=start;
+    bool opened=!input;
+    for(unsigned n=0;n<4096;n++) {
+        uint64_t now=timer_monotonic_us();
+        if(now<last || now-start>=500000) return false;
+        last=now;
+        uint8_t s=transport.io.status(transport.io.context);
+        if(s&1) return false;
+        if(!input) { if(!(s&0x0f)) return true; }
+        else if(!opened) { if(!(s&2))opened=true; }
+        else if(s&2)opened=false;
+        else if(s&4)return true;
+        if(!timer_delay_us(8))return false;
+    }
+    return false;
+}
+static bool trial_write(const char key[4],const uint8_t bytes[2]) {
+    if(!trial_wait(false))return false;
+    transport.io.command(transport.io.context,0x11);
+    const uint8_t wire[7]={(uint8_t)key[0],(uint8_t)key[1],(uint8_t)key[2],(uint8_t)key[3],2,bytes[0],bytes[1]};
+    for(unsigned n=0;n<sizeof(wire);n++) {
+        if(!trial_wait(true))return false;
+        transport.io.argument(transport.io.context,wire[n]);
+    }
+    return trial_wait(false);
+}
+#endif
+#ifdef SRVROS_SMC_KEYBOARD_VM_FIXTURE
+static bool keyboard_write(void *unused,const uint8_t bytes[2]) {
+    (void)unused;return trial_write("LKSB",bytes);
+}
+static void keyboard_step(void) {
+    struct smc_keyboard_trial_binding binding={0};
+    struct smc_keyboard_trial_original original={0};
+    bool owned=smc_vm_keyboard_binding(&binding,&original);
+    /* Validate retained metadata; a later fan read may reuse transport.result. */
+    binding.metadata_verified=owned && probe.kind==SMC_PROBE_KEYBOARD && probe.state==SMC_PROBE_DONE &&
+        probe.metadata[0]==2 && probe.metadata[1]=='{' && probe.metadata[2]=='l' &&
+        probe.metadata[3]=='k' && probe.metadata[4]=='b' && (probe.metadata[5]&0x40);
+    const struct smc_keyboard_trial_backend backend={NULL,keyboard_write};
+    struct smc_keyboard_trial_result result=smc_keyboard_trial_run(&binding,&original,&backend,owned,(uint8_t)keyboard_level);
+    uint64_t f=lock();keyboard_trial.result=result;
+    keyboard_trial.state=result.outcome==SMC_KEYBOARD_TRIAL_UNCERTAIN ? SMC_KEYBOARD_LOCKED : SMC_KEYBOARD_COMPLETE;
+    unlock(f);
+    if(result.outcome==SMC_KEYBOARD_TRIAL_UNCERTAIN) { fault(SMC_KEYBOARD_RESTORE_UNCONFIRMED);return; }
+    due=timer_ticks()+1;
+}
+#endif
+bool smc_keyboard_trial_request(unsigned level) {
+#ifdef SRVROS_SMC_KEYBOARD_VM_FIXTURE
+    uint64_t f=lock();
+    if(level>255 || !working || snapshot.state!=SRV_SMC_ACTIVE ||
+       keyboard_trial.state==SMC_KEYBOARD_PENDING || keyboard_trial.state==SMC_KEYBOARD_LOCKED ||
+#ifdef SRVROS_SMC_FAN_VM_FIXTURE
+       fan_trial.state==SMC_FAN_PENDING || fan_trial.state==SMC_FAN_LOCKED ||
+#endif
+       probe.state==SMC_PROBE_PENDING || probe.kind!=SMC_PROBE_KEYBOARD || probe.state!=SMC_PROBE_DONE) {
+        unlock(f);return false;
+    }
+    keyboard_level=level;keyboard_trial=(struct smc_keyboard_trial_status){.state=SMC_KEYBOARD_PENDING};
+    due=timer_ticks();unlock(f);return true;
+#else
+    (void)level;return false;
+#endif
+}
+void smc_keyboard_trial_status(struct smc_keyboard_trial_status *out) {
+    if(!out)return;
+#ifdef SRVROS_SMC_KEYBOARD_VM_FIXTURE
+    uint64_t f=lock();*out=keyboard_trial;unlock(f);
+#else
+    *out=(struct smc_keyboard_trial_status){.state=SMC_KEYBOARD_IDLE};
+#endif
+}
+#ifdef SRVROS_SMC_FAN_VM_FIXTURE
+static void fan_key(enum smc_fan_word word,unsigned fan,char key[4]) {
+    if(word==SMC_FAN_MODE) { key[0]='F';key[1]='S';key[2]='!';key[3]=' ';return; }
+    key[0]='F';key[1]=(char)('0'+fan);
+    key[2]=word==SMC_FAN_TARGET?'T':'M';
+    key[3]=word==SMC_FAN_TARGET?'g':word==SMC_FAN_MINIMUM?'n':'x';
+}
+/* A fresh transport is permitted only after independent idle proof; this also
+ * prevents recovery from sending commands to an ambiguously busy controller. */
+static bool fan_read_key(const char key[4],bool info,uint8_t *out,unsigned bytes) {
+    if(fan_unconfirmed)return false;
+    if(!trial_wait(false)) { fan_unconfirmed=true;return false; }
+    struct smc_transport t;smc_transport_init(&t,transport.io);
+    if(!smc_transport_begin(&t,info,key,bytes,timer_monotonic_us()))return false;
+    int result=0;
+    for(unsigned n=0;n<4096 && !result;n++) {
+        result=smc_transport_poll(&t,timer_monotonic_us());
+        if(!result && !timer_delay_us(8)) { smc_transport_cancel(&t);result=-1; }
+    }
+    if(result!=1) {
+        if(!trial_wait(false))fan_unconfirmed=true;
+        return false;
+    }
+    for(unsigned n=0;n<bytes;n++)out[n]=t.result[n];
+    return true;
+}
+static bool fan_read(void *ctx,enum smc_fan_word word,unsigned fan,uint16_t *value) {
+    (void)ctx;char key[4];uint8_t bytes[2];fan_key(word,fan,key);
+    if(!fan_read_key(key,false,bytes,2))return false;
+    *value=((uint16_t)bytes[0]<<8)|bytes[1];return true;
+}
+static bool fan_write(void *ctx,enum smc_fan_word word,unsigned fan,uint16_t value) {
+    (void)ctx;if(fan_unconfirmed)return false;
+    char key[4];fan_key(word,fan,key);
+    const uint8_t bytes[2]={(uint8_t)(value>>8),(uint8_t)value};
+    return trial_write(key,bytes);
+}
+static bool fan_metadata(unsigned fan) {
+    for(unsigned w=0;w<4;w++) {
+        char key[4];uint8_t data[6];fan_key((enum smc_fan_word)w,fan,key);
+        if(!fan_read_key(key,true,data,6))return false;
+        const char *type=w==SMC_FAN_MODE?"ui16":"fpe2";
+        if(data[0]!=2 || data[1]!=(uint8_t)type[0] || data[2]!=(uint8_t)type[1] ||
+           data[3]!=(uint8_t)type[2] || data[4]!=(uint8_t)type[3] ||
+           (data[5] & (w<=SMC_FAN_TARGET?0xc0:0x80)) != (w<=SMC_FAN_TARGET?0xc0:0x80)) return false;
+    }
+    return true;
+}
+static void fan_step(void) {
+    struct smc_fan_trial_binding binding={0};fan_unconfirmed=false;
+    bool owned=smc_vm_fan_binding(&binding);
+    bool metadata_ok=owned && fan_metadata(fan_selected);
+    binding.metadata_verified=metadata_ok;
+    if(binding.fan_count!=expected_fans)binding.exact_identity=false;
+    const struct smc_fan_trial_backend backend={NULL,fan_read,fan_write};
+    struct smc_fan_trial_result result=smc_fan_trial_run(&binding,&backend,owned,fan_selected,(uint16_t)fan_target);
+    if(fan_unconfirmed) {
+        result.outcome=SMC_FAN_TRIAL_UNCERTAIN;
+        result.restoration_verified=false;
+    }
+    uint64_t f=lock();fan_trial.result=result;
+    fan_trial.state=result.outcome==SMC_FAN_TRIAL_UNCERTAIN?SMC_FAN_LOCKED:SMC_FAN_COMPLETE;
+    unlock(f);
+    if(result.outcome==SMC_FAN_TRIAL_UNCERTAIN) { fault(SMC_FAN_TRIAL_UNCONFIRMED);return; }
+    due=timer_ticks()+1;
+}
+#endif
+bool smc_fan_trial_request(unsigned fan,unsigned target) {
+#ifdef SRVROS_SMC_FAN_VM_FIXTURE
+    uint64_t f=lock();
+    if(fan>=expected_fans || target>65535 || !working || snapshot.state!=SRV_SMC_ACTIVE ||
+       fan_trial.state==SMC_FAN_PENDING || fan_trial.state==SMC_FAN_LOCKED ||
+#ifdef SRVROS_SMC_KEYBOARD_VM_FIXTURE
+       keyboard_trial.state==SMC_KEYBOARD_PENDING || keyboard_trial.state==SMC_KEYBOARD_LOCKED ||
+#endif
+       probe.state==SMC_PROBE_PENDING) { unlock(f);return false; }
+    fan_selected=fan;fan_target=target;fan_trial=(struct smc_fan_trial_status){.state=SMC_FAN_PENDING};
+    due=timer_ticks();unlock(f);return true;
+#else
+    (void)fan;(void)target;return false;
+#endif
+}
+void smc_fan_trial_status(struct smc_fan_trial_status *out) {
+    if(!out)return;
+#ifdef SRVROS_SMC_FAN_VM_FIXTURE
+    uint64_t f=lock();*out=fan_trial;unlock(f);
+#else
+    *out=(struct smc_fan_trial_status){.state=SMC_FAN_IDLE};
+#endif
+}
+/* Stop at a transaction boundary without reclassifying an in-flight reply. */
+static void stop_at_boundary(void) {
+    if(probe.state==SMC_PROBE_PENDING)
+        probe=(struct smc_probe_result){.kind=probe.kind,.state=SMC_PROBE_REFUSED};
+    working=false;
+}
+static void step(void) {
+    if(stopping && transaction_boundary()) { stop_at_boundary();return; }
+#ifdef SRVROS_SMC_FAN_VM_FIXTURE
+    if(fan_trial.state==SMC_FAN_PENDING &&
+       (transport.phase==SMC_IDLE || transport.phase==SMC_DONE)) { fan_step();return; }
+#endif
+#ifdef SRVROS_SMC_KEYBOARD_VM_FIXTURE
+    if(keyboard_trial.state==SMC_KEYBOARD_PENDING &&
+       (transport.phase==SMC_IDLE || transport.phase==SMC_DONE)) { keyboard_step();return; }
+#endif
+    if(probe.state==SMC_PROBE_PENDING && (probe_stage || transport.phase==SMC_IDLE || transport.phase==SMC_DONE)) { probe_step();return; }
+    if(transaction_boundary()) {
+        const char *key=battery_mode?battery_keys[battery_key].name:stage<2?"FNum":(stage==3 || stage==5)?"F1Ac":"F0Ac";
+        bool info=battery_mode?battery_metadata:stage==0 || stage==2 || stage==3;
+        unsigned size=info?6:battery_mode?battery_keys[battery_key].size:stage==1?1:2;
+        uint64_t now=timer_monotonic_us();
+        if(battery_mode && !info && battery_key==AC_BEGIN)battery_began=now;
+        if(!smc_transport_begin(&transport,info,key,size,now)) { fault(0x100);return; }
     }
     int result=0;
     /* Bounded short service slice, with interrupts enabled by the scheduler. */
@@ -83,6 +478,7 @@ static void step(void) {
     due=timer_ticks()+1;
     if(result<0) { fault(transport.error);return; }
     if(!result)return;
+    if(battery_mode) { battery_reply();return; }
     uint64_t f=lock();snapshot.transactions++;snapshot.last_status=transport.status;unlock(f);
     if((stage==0 && !metadata(transport.result,1,"ui8 ")) ||
        ((stage==2 || stage==3) && !metadata(transport.result,2,"fpe2"))) { fault(0x101);return; }
@@ -108,16 +504,50 @@ static void worker(void *arg) { (void)arg;for(;;) {
     if(!working) { scheduler_wait(&wake,ready,0);continue; }
     scheduler_wait_timeout(&wake,ready,0,due);if(ready(0))step();
 } }
-void smc_init(void) {
+static void smc_start(bool read_battery) {
     if(initialized)return;
-    initialized=true;snapshot.state=SRV_SMC_UNAVAILABLE;
-    if(!timer_reference_ready() || !target()) { smc_print_status();return; }
-    smc_transport_init(&transport,(struct smc_io){0,status,data,command,argument});
-    snapshot.state=SRV_SMC_STARTING;working=true;due=timer_ticks();
-    if(!scheduler_spawn_io_service("smc",worker,0,ready)) { working=false;snapshot.state=SRV_SMC_UNAVAILABLE;snapshot.error=0x103; }
-    smc_print_status();
+    initialized=true;battery_mode=read_battery;
+#ifndef SRVROS_SMC_VM_FIXTURE
+    struct smc_io io={0,status,data,command,argument};
+    bool admitted=timer_reference_ready() && target();
+#else
+    struct smc_io io={0};
+    bool admitted=!read_battery && timer_reference_ready() && smc_vm_fixture_io(&io,&expected_fans) &&
+        expected_fans && expected_fans<=2 && io.status && io.read && io.command && io.argument;
+#endif
+    if(battery_mode) {
+        battery_cache_begin(&battery,1);battery_metadata=true;
+        if(!admitted || !pro81) { battery.value.state=BATTERY_SERVICE_UNAVAILABLE;return; }
+    } else {
+        snapshot.state=SRV_SMC_UNAVAILABLE;
+        if(!admitted) { smc_print_status();return; }
+        snapshot.state=SRV_SMC_STARTING;
+    }
+    smc_transport_init(&transport,io);
+    working=true;due=timer_ticks();
+    if(!scheduler_spawn_io_service("smc",worker,0,ready)) {
+        working=false;
+        if(battery_mode) { battery.value.state=BATTERY_SERVICE_UNAVAILABLE;battery.value.error=BATTERY_SERVICE_SPAWN; }
+        else { snapshot.state=SRV_SMC_UNAVAILABLE;snapshot.error=0x103; }
+    }
+    if(!battery_mode)smc_print_status();
+}
+void smc_init(void) { smc_start(false); }
+void smc_battery_init(void) { smc_start(true); }
+void smc_battery_status(struct battery_service_status *out) {
+    if(out) { uint64_t f=lock();battery_cache_read(&battery,timer_monotonic_us(),out);unlock(f); }
 }
 void smc_status(struct srv_smc_status *out) { if(out) { uint64_t f=lock();*out=snapshot;unlock(f); } }
+bool smc_quiesce(void) {
+    uint64_t f=lock();
+    stopping=true;
+    if(transaction_boundary()) stop_at_boundary();
+    if(working) { due=timer_ticks();scheduler_wake_all(&wake); }
+    unlock(f);
+    uint64_t start=timer_monotonic_us();
+    while(working && timer_monotonic_us()-start<600000) scheduler_yield();
+    return !working && transaction_boundary();
+}
 void smc_print_status(void) {
     struct srv_smc_status s;smc_status(&s);
     console_printf("smc: state=%u flags=%x fans=%u fan_millirpm=%u sample_us=%u samples=%u transactions=%u failures=%u error=%u phase=%u status=%x; fan control disabled, native fan reading NOT_TESTED\n",
@@ -125,9 +555,21 @@ void smc_print_status(void) {
     if(s.fan_count==2)console_printf("smc-fans: fan0_millirpm=%u fan1_millirpm=%u flags=%u sample_us=%u samples=%u\n",
         (uint64_t)s.fan_millirpm,(uint64_t)s.fan1_millirpm,(uint64_t)s.flags,s.sampled_us,s.samples);
     if(s.state==SRV_SMC_FAULT) {
+#ifdef SRVROS_SMC_FAN_VM_FIXTURE
+        if(s.error==SMC_FAN_TRIAL_UNCONFIRMED) {
+            console_write("smc: fan trial unconfirmed; worker quarantined\n");
+            return;
+        }
+#endif
+#ifdef SRVROS_SMC_KEYBOARD_VM_FIXTURE
+        if(s.error==SMC_KEYBOARD_RESTORE_UNCONFIRMED) {
+            console_write("smc: keyboard restore unconfirmed; worker quarantined\n");
+            return;
+        }
+#endif
         /* A failed worker is quarantined, so this retained reply is stable.
          * Repeat it at desktop exit in case the original failure scrolled out
-         * of the bounded boot log. Only FNum/F0Ac/F1Ac are queried by this service. */
+         * of the bounded boot log. The optional discovery API may also query its fixed, documented keys. */
         uint64_t bytes=0;char key[5]={0};
         for(unsigned i=0;i<4;i++)key[i]=transport.key[i]>=32&&transport.key[i]<=126?transport.key[i]:'?';
         for(unsigned i=0;i<transport.received && i<6;i++)bytes|=(uint64_t)transport.result[i]<<(i*8);

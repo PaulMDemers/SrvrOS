@@ -12,6 +12,7 @@ static uint64_t process_test_rflags(void);
 #define SRVROS_PROCESS_HOST_TEST
 #define SRVROS_CAPTURE_WRITE_CLOCK_HOST_TEST
 #include "../kernel/src/process.c"
+#include "test_process_isolation_stubs.inc"
 
 static bool opening,fixture_exists,fail_delete,fail_delete_after,path_fixture,namespace_fixture;
 static unsigned deletes;
@@ -768,7 +769,19 @@ static void path_context_regression(void) {
     assert(!process_path_context(SRV_PATH_RESOLVE_DIRECTORY,"../new///",out,sizeof(out)) && !strcmp(out,"/test/new"));
     assert(process_path_context(SRV_PATH_RESOLVE_DIRECTORY,"../new/.",out,sizeof(out))==SRV_ERR_NOENT);
     assert(process_path_context(SRV_PATH_RESOLVE,"../new/",out,sizeof(out))==SRV_ERR_NOENT);
-    assert(process_umask(0077)==0 && process_creation_mode(06777)==06700 && process_umask(0)==0077);
+    assert(process_umask(0077)==0 && process_creation_mode("/test/output",06777)==06700 && process_umask(0)==0077);
+    subject.desktop_creation_defaults=true;
+    subject.creation_mask=0077;
+    strcpy(subject.local_name.name,"alpha");
+    assert(process_creation_mode("/fat/shared/alpha/sub/doc",0666)==0644);
+    assert(process_creation_mode("/fat/shared/alpha/sub",0777)==0755);
+    assert(process_creation_mode("/fat/shared/alpha/private",0600)==0600);
+    assert(process_creation_mode("/fat/shared/alpha2/doc",0666)==0600);
+    assert(process_creation_mode("/fat/shared-old/alpha/doc",0666)==0600);
+    assert(process_creation_mode("/fat/home/local-alpha/doc",0666)==0600);
+    assert(process_umask(0077)==0077 && process_creation_mode("/fat/shared/alpha/doc",0666)==0600);
+    process_umask(0);
+    subject.local_name=(struct srv_process_local_name){0};
     assert(!process_path_context(SRV_PATH_RESOLVE,"../output",out,sizeof(out)) && !strcmp(out,"/test/output"));
     assert(process_path_context(SRV_PATH_RESOLVE,"../output/..",out,sizeof(out))==SRV_ERR_NOTDIR);
     assert(process_path_context(SRV_PATH_RESOLVE,"../absent/..",out,sizeof(out))==SRV_ERR_NOENT);
@@ -1068,8 +1081,13 @@ static void message_rights_regression(void) {
     /* Predicate observes the waiting thread, even from another context. */
     struct process_user_thread *waiting_thread = &subject.user_threads[0];
     waiting_thread->used = true; waiting_thread->owner = &subject;
-    struct pipe_message_wait wait = {&subject, recv_fd, subject.file_generations[recv_fd],
-        subject.files[recv_fd].handle, false, false, waiting_thread};
+    struct pipe_message_wait wait = {
+        .process = &subject,
+        .fd = recv_fd,
+        .generation = subject.file_generations[recv_fd],
+        .handle = subject.files[recv_fd].handle,
+        .thread = waiting_thread,
+    };
     waiting_thread->pending_signals = 1ull << SRV_SIGNAL_WINCH;
     waiting_thread->signal_mask = 0;
     assert(pipe_message_ready(&wait));

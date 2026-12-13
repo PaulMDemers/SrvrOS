@@ -5,6 +5,7 @@
 #include "../kernel/src/arch/x86_64/syscall.c"
 static bool console_fd,busy,user_safe,startup_killed,kill_on_wait,invalidate_on_wait;
 static bool exec_test,exec_private,trace_on;
+static struct process_credentials credentials;
 static unsigned trace_fcntls,trace_entries,trace_requests;
 static unsigned exec_attempts,exec_spawns,exec_refreshes;
 static const char *exec_user_path,*exec_user_arg,*exec_user_env;
@@ -31,6 +32,24 @@ bool process_file_nonblocking(struct process *p,uint64_t fd) { struct process_fi
 bool scheduler_io_busy(void) { return busy; }
 void scheduler_io_set_user_safe(bool value) { user_safe=value; }
 struct process *process_current(void) { return (struct process *)1; }
+uint64_t process_pid(const struct process *p) { return (uintptr_t)p; }
+static bool display_member;
+bool gui_scoped_member(uint64_t pid) { return display_member && (pid==1 || pid==2); }
+bool gui_scoped_peer(uint64_t pid,uint64_t peer) {return gui_scoped_member(pid) && gui_scoped_member(peer);}
+bool process_scope_display_allowed(const struct process *p) { return display_member && p==process_current(); }
+bool gui_server_is_owner(uint64_t pid) { return display_member && pid==1; }
+bool console_framebuffer_muted(void) {return false;}
+bool console_framebuffer_muted_by(uint64_t pid) {(void)pid;return false;}
+bool console_claim_scoped_framebuffer(uint64_t pid) {(void)pid;return false;}
+void console_release_framebuffer_mute_owner(uint64_t pid) {(void)pid;assert(false);}
+bool display_present_can_write(uint64_t pid) {(void)pid;return true;}
+int64_t gui_desktop_park(uint64_t pid,uint64_t scope,unsigned reason) {(void)pid;(void)scope;(void)reason;return SRV_ERR_PERM;}
+unsigned gui_desktop_parked(uint64_t scope) {(void)scope;return 0;}
+int64_t gui_desktop_resume(uint64_t scope) {(void)scope;return SRV_ERR_PERM;}
+struct process_credentials process_get_credentials(const struct process *p) {
+    assert(p==process_current());
+    return credentials;
+}
 bool process_fd_is_console(struct process *p,uint64_t fd,bool input) {
     assert(p==(struct process *)1);
     if(fd==10) return false;
@@ -161,8 +180,19 @@ static void test_pipe_retry_admission(void) {
 /* Exercise the real syscall validation/copy dispatch with a controlled process backend. */
 static bool scope_live,scope_revoked,scope_pending;
 static uint64_t scope_next=100;
+int64_t process_scope_terminate(uint64_t token) {
+    if(!scope_live || token!=scope_next-1)return SRV_ERR_INVAL;
+    return scope_revoked?0:SRV_ERR_BUSY;
+}
 int64_t process_scope_create(uint64_t *out) {scope_live=true;scope_revoked=false;*out=scope_next++;return 0;}
-int64_t process_scope_reserve(uint64_t token) {if(!scope_live || token!=scope_next-1)return SRV_ERR_INVAL;scope_pending=true;return 0;}
+int64_t process_scope_create_desktop(uint64_t *out) {(void)out;return SRV_ERR_PERM;}
+bool process_scope_desktop_owned(uint64_t token) {(void)token;return false;}
+uint64_t process_scope_desktop_current(const struct process *p,unsigned *others) {(void)p;(void)others;return 0;}
+int64_t process_scope_reserve(uint64_t token,bool display) {
+    (void)display;
+    if(!scope_live || token!=scope_next-1)return SRV_ERR_INVAL;
+    scope_pending=true;return 0;
+}
 void process_scope_cancel_reservation(uint64_t token) {(void)token;scope_pending=false;}
 int64_t process_scope_control(unsigned op,uint64_t token,struct srv_scope_status *out) {
     if(!scope_live || token!=scope_next-1)return SRV_ERR_INVAL;
@@ -250,7 +280,10 @@ static void scope_syscall_contract(void) {
     struct syscall_exec_request exec={.flags=SRV_EXEC_BACKGROUND,.path=NULL};
     struct srv_scope_exec req={.version=SRV_SCOPE_VERSION,.size=sizeof(req),.request=(const struct srv_exec_request *)&exec};
     assert(syscall_session_scope(SRV_SCOPE_EXEC,token,&req)==SRV_ERR_FAULT && !scope_pending);
+    assert(syscall_session_scope(SRV_SCOPE_TERMINATE,token,NULL)==SRV_ERR_BUSY);
+    assert(syscall_session_scope(SRV_SCOPE_TERMINATE,token,&st)==SRV_ERR_INVAL);
     assert(!syscall_session_scope(SRV_SCOPE_REVOKE,token,NULL));
+    assert(!syscall_session_scope(SRV_SCOPE_TERMINATE,token,NULL));
     assert(!syscall_session_scope(SRV_SCOPE_RELEASE,token,NULL));
     puts("session-scope-syscall: PASS output fault rollback, validation, stale handle and failed deep copy cleanup");
 }
@@ -263,6 +296,9 @@ static void exec_syscall_contract(void) {
         .stdin_fd=-1,.stdout_fd=-1,.stderr_fd=-1};
     unsigned waits_before=close_waits;
     busy=user_safe=exec_private=true;
+    credentials=(struct process_credentials){.uid=1001,.gid=1001};
+    assert(syscall_exec(&request,0)==SRV_ERR_PERM && !exec_attempts && close_waits==waits_before);
+    credentials=(struct process_credentials){0};
     assert(syscall_exec(&request,0)==77 && busy && user_safe && exec_attempts==1 && !exec_spawns && !exec_refreshes && close_waits==waits_before);
     exec_private=false;
     assert(syscall_exec(&request,0)==88 && !busy && !user_safe && exec_attempts==2 && exec_spawns==1 && exec_refreshes==1 && close_waits==waits_before+1);
@@ -348,8 +384,65 @@ static void directory_admission_regression(void) {
     busy=false;user_safe=false;
 }
 
+static void scoped_desktop_admission(void) {
+    struct isr_frame frame={.rax=SYS_DIRECTORY,.rdi=SRV_DIRECTORY_READ_INFO};
+    assert(!isolated_syscall_allowed(&frame));
+    display_member=true;
+    assert(isolated_syscall_allowed(&frame));
+    frame.rdi=SRV_DIRECTORY_PATH;
+    assert(isolated_syscall_allowed(&frame));
+    frame.rdi=SRV_DIRECTORY_CHDIR;
+    assert(!isolated_syscall_allowed(&frame));
+    frame.rax=SYS_KILL;frame.rdi=2;
+    assert(isolated_syscall_allowed(&frame));
+    frame.rdi=3;
+    assert(!isolated_syscall_allowed(&frame));
+    frame.rax=SYS_POWEROFF;frame.rdi=SRV_POWEROFF_QUERY;
+    assert(isolated_syscall_allowed(&frame));
+    frame.rdi=SRV_POWEROFF_REQUEST;
+    assert(!isolated_syscall_allowed(&frame));
+    frame.rax=SYS_SESSION_SCOPE;frame.rdi=SRV_SCOPE_DESKTOP_PARK;
+    assert(isolated_syscall_allowed(&frame));
+    assert(syscall_session_scope(SRV_SCOPE_DESKTOP_PARK,0,NULL)==SRV_ERR_PERM);
+    frame.rdi=SRV_SCOPE_DESKTOP_LOCK;
+    assert(isolated_syscall_allowed(&frame));
+    assert(syscall_session_scope(SRV_SCOPE_DESKTOP_LOCK,0,NULL)==SRV_ERR_PERM);
+    frame.rdi=SRV_SCOPE_DESKTOP_MANAGE;
+    assert(isolated_syscall_allowed(&frame));
+    frame.rdi=SRV_SCOPE_DESKTOP_PASSWORD;
+    assert(isolated_syscall_allowed(&frame));
+    frame.rdi=SRV_PROC_EXEC_TREE_BUSY;frame.rax=SYS_PROC_CONTROL;
+    assert(isolated_syscall_allowed(&frame));
+    frame.rax=SYS_SESSION_SCOPE;frame.rdi=SRV_SCOPE_DESKTOP_RESUME;
+    assert(!isolated_syscall_allowed(&frame));
+    frame.rdi=SRV_SCOPE_DESKTOP_FOREGROUND;frame.rsi=7;
+    assert(!isolated_syscall_allowed(&frame));
+    frame.rax=SYS_PRO81_LID_STATE;
+    assert(isolated_syscall_allowed(&frame));
+    frame.rax=SYS_PRO81_LID_TRIAL;
+    assert(!isolated_syscall_allowed(&frame));
+    display_member=false;
+    frame.rax=SYS_PRO81_LID_STATE;
+    assert(!isolated_syscall_allowed(&frame));
+    frame.rax=SYS_RANDOM;frame.rsi=16;frame.rdx=0;
+    assert(isolated_syscall_allowed(&frame));
+    frame.rsi=17;
+    assert(!isolated_syscall_allowed(&frame));
+    frame.rsi=16;frame.rdx=SRV_RANDOM_REQUIRE_ENTROPY;
+    assert(!isolated_syscall_allowed(&frame));
+    frame.rax=SYS_FCNTL;frame.rsi=SRV_F_SETLK;
+    assert(isolated_syscall_allowed(&frame));
+    frame.rsi=SRV_F_SETLKW;
+    assert(!isolated_syscall_allowed(&frame));
+}
+
 int main(void) {
+    uint64_t saved_console_flags=console_termios.lflag;
+    console_termios.lflag|=SRV_TTY_LFLAG_ISIG;assert(console_input_signals_enabled());
+    console_termios.lflag&=~SRV_TTY_LFLAG_ISIG;assert(!console_input_signals_enabled());
+    console_termios.lflag=saved_console_flags;
     directory_admission_regression();
+    scoped_desktop_admission();
     test_network_snapshot();
     /* Existing independent fixtures start their own gate counters. */
     close_waits=gate_samples=0;

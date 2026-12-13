@@ -80,6 +80,13 @@ bool timer_reference_init(void) {
 
 bool timer_reference_ready(void) { return pm_port != 0; }
 
+bool timer_reference_resume(uint64_t before_us) {
+    if (!timer_reference_init()) return false;
+    accumulated = (before_us / 1000000) * PM_FREQUENCY +
+        ((before_us % 1000000) * PM_FREQUENCY + 999999) / 1000000;
+    return true;
+}
+
 uint64_t timer_monotonic_us(void) {
     if (pm_port == 0) return timer_ticks() * 10000;
     uint64_t flags = clock_irq_save();

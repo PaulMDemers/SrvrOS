@@ -1,0 +1,70 @@
+#include <srvros/console.h>
+#include <srvros/s3_interrupts.h>
+#include <srvros/scheduler.h>
+#include <srvros/timer.h>
+#include "irq.h"
+#include "lapic.h"
+
+#define DEBUG_ENABLED 0x20ffu /* DR7 general-detect and breakpoint enables. */
+
+static bool interrupts_masked(void) {
+    uint64_t flags;
+    __asm__ volatile ("pushfq; popq %0" : "=r"(flags));
+    return !(flags & (1ull << 9));
+}
+
+static bool read_state(struct s3_interrupt_state *state) {
+    *state = (struct s3_interrupt_state){0};
+    __asm__ volatile ("mov %%dr6,%0; mov %%dr7,%1" : "=r"(state->dr6), "=r"(state->dr7));
+    state->pic_mask = irq_legacy_pic_mask();
+    return lapic_s3_read_routing(&state->task_priority, &state->lint0, &state->lint1);
+}
+
+static void log_state(const char *phase, const struct s3_interrupt_state *state, bool routing) {
+    console_printf("s3-interrupts: phase=%s dr6=%x dr7=%x pic_mask=%x tpr=%x lint0=%x lint1=%x routing=%u\n",
+        phase, state->dr6, state->dr7, (uint64_t)state->pic_mask, (uint64_t)state->task_priority,
+        (uint64_t)state->lint0, (uint64_t)state->lint1, (uint64_t)routing);
+}
+
+bool s3_interrupts_capture(struct s3_interrupt_state *state, const char *phase) {
+    if (!interrupts_masked()) return false;
+    bool routing = read_state(state);
+    log_state(phase, state, routing);
+    return routing && !(state->dr7 & DEBUG_ENABLED);
+}
+
+bool s3_interrupts_restore(const struct s3_interrupt_state *saved) {
+    if (!interrupts_masked() || (saved->dr7 & DEBUG_ENABLED)) return false;
+    struct s3_interrupt_state firmware, restored;
+    bool routing = read_state(&firmware);
+    log_state("firmware-wake", &firmware, routing);
+    if (!routing) return false;
+
+    __asm__ volatile ("mov %0,%%dr7; mov %1,%%dr6" : : "r"(saved->dr7), "r"(saved->dr6) : "memory");
+    bool pic = irq_s3_restore_legacy_pic(saved->pic_mask);
+    bool lapic = lapic_s3_restore_routing(saved->task_priority, saved->lint0, saved->lint1);
+    bool timer = pic && lapic && lapic_resume_timer();
+    bool valid = read_state(&restored);
+    log_state("restored", &restored, valid);
+    bool debug = restored.dr6 == saved->dr6 && restored.dr7 == saved->dr7;
+    console_printf("s3-interrupts: pic_restored=%u lapic_restored=%u timer_restored=%u debug_restored=%u\n",
+        (uint64_t)pic, (uint64_t)lapic, (uint64_t)timer, (uint64_t)debug);
+    return valid && timer && debug;
+}
+
+bool s3_interrupts_check_timer(void) {
+    if (!interrupts_masked() || !scheduler_s3_parked()) return false;
+    uint64_t before = timer_ticks();
+    __asm__ volatile ("sti" : : : "memory");
+    bool delivered = timer_wait_ticks_bounded(2, 10000000);
+    __asm__ volatile ("cli" : : : "memory");
+    console_printf("s3-interrupts: timer_delivered=%u ticks=%u\n",
+        (uint64_t)delivered, timer_ticks() - before);
+    return delivered;
+}
+
+void s3_interrupts_log_vector1(void) {
+    struct s3_interrupt_state state;
+    bool routing = read_state(&state);
+    log_state("vector-1", &state, routing);
+}

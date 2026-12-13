@@ -3,6 +3,7 @@
 import argparse
 import air_efi_trace
 import sys
+from contextlib import ExitStack
 import shutil
 import json
 import binascii
@@ -22,6 +23,95 @@ from uefi_usb_smoke import default_ovmf_path, qmp_command, send_qmp_text, send_q
 
 
 HFW_PROFILES=tuple(f"ram-usb-v{i}-hfw-" for i in range(1,9))
+
+def verify_http5_absent_radio(log):
+    """Expected VM absence retires unused owners, without a receiver handoff."""
+    from wifi_http5_log import WORKLOAD_KEYS, RX_HANDOFF_KEYS
+    from http_dhcp_log import PREFIX as DHCP_PREFIX, KEYS as DHCP_KEYS
+    text=log.decode('utf-8') if isinstance(log,bytes) else log
+    lines=text.splitlines()
+    prepare='wifi-http5-prepare: prepared=1 retained=1'
+    bridge='wifi-http5-bridge: version=1 prepared=1 capture_attempted=0 callback_attempted=0 quiescent=1 child_retired=1 worker_finished=1 retained=1'
+    assert lines.count(prepare)==lines.count(bridge)==1
+    rows=[x for x in lines if x.startswith('wifi-http5-workload: ')]
+    handoff=[x for x in lines if x.startswith('wifi-http5-rx-handoff: ')]
+    diagnostic=[x for x in lines if x.startswith(DHCP_PREFIX+': ')]
+    family=[x for x in lines if x.startswith('wifi-http5')]
+    assert len(rows)==1 and len(handoff)<=1 and len(diagnostic)==1
+    assert family==[prepare,bridge]+handoff+diagnostic+rows, 'unknown, held, duplicate or reordered HTTP absence receipt'
+    def exact(row,prefix,keys):
+        assert row.startswith(prefix+': ')
+        pairs=[x.split('=',1) for x in row[len(prefix)+2:].split()]
+        assert all(len(x)==2 and re.fullmatch(r'0|[1-9][0-9]*',x[1]) for x in pairs)
+        assert [x[0] for x in pairs]==keys.split()
+        values={k:int(v) for k,v in pairs}
+        assert all(0<=v<2**64 for v in values.values())
+        assert row==prefix+': '+' '.join(k+'='+str(values[k]) for k in keys.split())
+        return values
+    assert exact(diagnostic[0],DHCP_PREFIX,DHCP_KEYS)==dict.fromkeys(DHCP_KEYS.split(),0), 'absent radio must not attempt DHCP'
+    fields=exact(rows[0],'wifi-http5-workload',WORKLOAD_KEYS)
+    required=dict(version=2,complete=0,phase=2,reason=15,prepared=1,worker_allocated=1,
+        attempted=0,dhcp=0,retries=0,dns=0,route=0,handoff=0,go=0,child_status=137,
+        child_observed=1,child_reaped=1,child_retired=1,tcp_empty=0,provider_drained=0,
+        receiver_closed=0,worker_finished=1,quiescent=1,refs_scrubbed=1,
+        test_override=0,request_bytes=4159,body_bytes=3072,body_eof=0,
+        bootstrap_polls=0,worker_polls=0,worker_turns=0,supervisor_turns=0,elapsed_us=0,retained=0)
+    assert fields==required
+    if handoff:
+        h=exact(handoff[0],'wifi-http5-rx-handoff',RX_HANDOFF_KEYS)
+        assert h=={k:int(k in ('version','retained')) for k in RX_HANDOFF_KEYS.split()}
+
+def verify_early5_absent_radio(log,*,require_logger_parked=True):
+    """The early queue must remain unattempted when the VM has no adapter."""
+    from wifi_early5_observation import observe
+    text=log.decode('utf-8') if isinstance(log,bytes) else log
+    r=observe(text)
+    assert r.get('boot_requested') and r.get('owner_observation_absent') and not r['present']
+    assert 'srvros.wifi-early5=1' in text and 'srvros.startup-journal=1' in text
+    if 'srvros.wifi-early5-timing=' in text:
+        from wifi_rx_compare5_log import observe as compare
+        modes=re.findall(r'\bsrvros.wifi-early5-timing=(early|late)\b',text)
+        assert modes and len(set(modes))==1
+        assert type(require_logger_parked) is bool
+        if require_logger_parked:
+            observation=compare(text,arm=modes[0])
+            assert observation['logger_parked'] and observation['owner_observation_absent']
+        else:
+            # Explicit workspace/logger refusal: no owner is entered. This
+            # recovery fixture cannot grant matched-logging acceptance.
+            rows=[l for l in text.splitlines() if l.lstrip().startswith('wifi-rx-compare5')]
+            assert rows==[f'wifi-rx-compare5-log: version=1 parked=0 periodic=0 before_mac={int(modes[0]=="early")}']
+    assert not any(s.startswith(('wifi-cal5','wifi-reconnect5','wifi-http5','wifi-stack5:','wifi-stream5-plan:')) for s in text.splitlines()), 'absent early radio entered an owner'
+
+def verify_reconnect5_absent_radio(log):
+    """The staged guest has no adapter; two-generation work must be unused."""
+    text=log.decode('utf-8') if isinstance(log,bytes) else log
+    expected='wifi-reconnect5-final: version=1 complete=0 connections=0 parent_restored=0 provider_retired=0 retained_contexts=2 backend_retired=0'
+    rows=[line for line in text.splitlines() if line.startswith('wifi-reconnect5')]
+    assert rows==['wifi-reconnect5-boot: net_init_deferred=1 worker_deferred=1',expected], 'unexpected/duplicate/missing reconnect refusal'
+    assert not any(line.startswith(('wifi-http5','wifi-stack5:','wifi-stack5-final:','wifi-stream5-plan:')) for line in text.splitlines()), 'absent reconnect must not prepare HTTP or enter a legacy native owner'
+    assert 'srvros.wifi-reconnect5=1' in text and 'srvros.wifi-http5=1' not in text
+
+
+def verify_http_reconnect5_absent_radio(log,*,require_prepare=True):
+    """Unused reservation or legacy closed owner; never physical acceptance.
+
+    require_prepare retains its historical API name: late preparation requires
+    an early reservation here, and must allocate no child without an adapter.
+    """
+    from wifi_http_reconnect5_log import BOOT
+    assert type(require_prepare) is bool
+    text=log.decode('utf-8') if isinstance(log,bytes) else log
+    lines=text.splitlines();rows=[s for s in lines if s.startswith(('wifi-http-reconnect5','wifi-http-reservation5'))]
+    final='wifi-http-reconnect5-final: version=1 complete=0 connections=0 parent_restored=0 provider_retired=0 retained_contexts=2 backend_retired=0'
+    prepare='wifi-http-reconnect5-prepare: version=1 generation=1 prepared=1 retained=1'
+    abort='wifi-http-reconnect5-abort: version=1 generation=1 attempted=0 quiescent=1 child_retired=1 worker_allocated=1 worker_finished=1 retained=1'
+    reserve='wifi-http-reservation5: version=1 reserved=1 retained=1'
+    expected=[BOOT,reserve,final] if reserve in rows else [BOOT,prepare,abort,final] if prepare in rows else [BOOT,final]
+    assert rows==expected and (not require_prepare or reserve in rows or prepare in rows),'unused HTTP reconnect reservation/owners invalid'
+    assert not any(s.startswith(('wifi-http5','wifi-stack5:','wifi-stack5-final:','wifi-stream5-plan:','wifi-reconnect5','wifi-dhcp-radio5','wifi-packet5','wifi-encrypted5')) for s in lines),'absent HTTP reconnect entered live/foreign owner'
+    assert 'srvros.wifi-reconnect5-http=1' in text and 'srvros.startup-journal=1' in text and 'srvros.wifi-http5=1' not in text
+
 
 def shared_receipt(text):
     flush = FLUSH_TOKEN in text
@@ -133,17 +223,23 @@ def workspace_preferences(ui, serial, process, logs, restored=False, expanded=Fa
     wait_for(serial, lambda s: "desktools: starting role=settings" in s, process, 30)
     time.sleep(1)
     # Help is slot 0; Settings is slot 1, content origin (57,132).
-    # Shorten its window, then scroll to the trackpad controls.
-    ui.mouse(613-24, 688-56)
-    ui.mouse(0, 0, 1); ui.mouse(0, -80, 1); ui.mouse(0, 0, 0)
-    shortcut("pgdn")
-    pointer=[613,608]
+    pointer=[24,56]
     def click(x,y):
         ui.mouse(x-pointer[0],y-pointer[1]);pointer[:]=[x,y]
         ui.mouse(0,0,1);ui.mouse(0,0,0)
-    if not restored:
-        click(545,430-(94 if expanded else 0))  # Speed 5; the initial default is 3.
-    click(110,478-(94 if expanded else 0))  # First boot disables acceleration; second re-enables it.
+    if "desktools: settings pages=4" in serial.read_text(errors="replace"):
+        click(535,164)  # Devices tab.
+        if not restored:
+            click(545,252)
+        click(110,300)
+    else:
+        ui.mouse(613-24, 688-56)
+        ui.mouse(0, 0, 1); ui.mouse(0, -80, 1); ui.mouse(0, 0, 0)
+        shortcut("pgdn")
+        pointer[:]=[613,608]
+        if not restored:
+            click(545,430-(94 if expanded else 0))
+        click(110,478-(94 if expanded else 0))
     time.sleep(1)
     ui.call("screendump", {"filename": str(logs / ("workspace-settings-restored.ppm" if restored else "workspace-settings-saved.ppm"))})
     before=len(serial.read_text(errors="replace"))
@@ -233,8 +329,11 @@ def main():
     parser.add_argument("--output-dir", type=Path, help="empty directory for this VM's evidence (default build/review)")
     parser.add_argument("--qemu", default="qemu-system-x86_64")
     parser.add_argument("--desktop-check", action="store_true")
+    parser.add_argument("--retina-fractional", action="store_true", help="Rehearse fractional scaling on the Retina fixed framebuffer")
+    parser.add_argument("--retina-missing-workspace", "--sound-missing-workspace", action="store_true", help="Rehearse attended Retina or Sound trial return without the USB workspace")
     parser.add_argument("--desktop-no-headroom", action="store_true", help="Verify safe desktop refusal at the exFAT file-slot limit")
     parser.add_argument("--audio-check", action="store_true", help="Add HDA to the exact staged desktop and validate a captured test tone and bundled WAV playback")
+    parser.add_argument("--sound-bar-check", action="store_true", help="Exercise top-bar volume and mute on the scaled analog audio desktop")
     parser.add_argument("--audio-codec-timer", choices=("on","off"), default="off", help="QEMU codec timing; callback mode avoids host-load capture drops")
     parser.add_argument("--workspace-table", choices=("mbr", "gpt"), default="mbr")
     parser.add_argument("--keyboard-timeout", action="store_true", help="send no keys and verify the guided trial deadline")
@@ -245,6 +344,11 @@ def main():
                         help="Remove QEMU's display adapter and verify the Intel capture's serial and USB recovery path")
     parser.add_argument("--probe-network", action="store_true", help="Attach ECM to v26 idle capture and require bounded network-worker activity")
     parser.add_argument("--console-check", action="store_true")
+    ehci_modes = parser.add_mutually_exclusive_group()
+    ehci_modes.add_argument("--ehci-probe", action="store_true", help="Probe two EHCI controllers without USB input or DMA schedules")
+    ehci_modes.add_argument("--ehci-enumerate", action="store_true", help="Enumerate high-speed devices using the EHCI control schedule")
+    ehci_modes.add_argument("--ehci-hub", action="store_true", help="Enumerate a synthetic high-speed hub over USB redirection")
+    ehci_modes.add_argument("--ehci-split", action="store_true", help="Rehearse split-mode boot with high-speed devices")
     parser.add_argument("--kernel-check", action="store_true")
     parser.add_argument("--responsiveness-check", action="store_true")
     parser.add_argument("--ovmf", default=default_ovmf_path())
@@ -253,32 +357,106 @@ def main():
     if args.output_dir is not None and logs.exists() and any(logs.iterdir()):
         parser.error("--output-dir must be empty; preserve previous VM evidence")
     logs.mkdir(parents=True, exist_ok=True)
-    (logs/"hardware-grub-result.json").unlink(missing_ok=True)
-    (logs/"hardware-grub-pcm.json").unlink(missing_ok=True)
-    release = args.release if args.release is not None else (boot.STAGE / "latest").read_text().strip()
-    if not boot.RELEASE_RE.fullmatch(release):
+    ehci_hub = args.ehci_hub or args.ehci_split
+    ehci_enumerate = args.ehci_enumerate or ehci_hub
+    ehci_mode = "enumerate" if ehci_enumerate else "probe" if args.ehci_probe else None
+    if args.ehci_split:
+        ehci_mode = "split"
+    log_prefix = "hardware-grub"
+    if ehci_mode:
+        log_prefix += "-ehci"
+        if ehci_enumerate:
+            log_prefix += f"-{'hub' if args.ehci_hub else ehci_mode}"
+    if ehci_mode:
+        (logs / f"{log_prefix}-result.json").unlink(missing_ok=True)
+    else:
+        (logs/"hardware-grub-result.json").unlink(missing_ok=True)
+        (logs/"hardware-grub-pcm.json").unlink(missing_ok=True)
         parser.error("Invalid staged release")
     source = boot.STAGE / release
     manifest=boot.verify(source, release)
+    if ehci_mode and (manifest["config_version"] != boot.CONFIG_VERSION or
+            args.console_check or args.kernel_check or args.responsiveness_check):
+        parser.error("EHCI rehearsals require a plain console stage without keyboard checks")
     desktop=boot.DESKTOP_RE.fullmatch(manifest.get("config_version", ""))
     if bool(desktop) != args.desktop_check:
         parser.error("Native desktop stages require --desktop-check; other stages cannot use it")
+    retina_desktop = bool(desktop and manifest["config_version"].startswith("ram-usb-v1-retina-"))
+    sound_trial = bool(desktop and manifest["config_version"].startswith("ram-usb-v1-sound-"))
+    desktop_auto_return = retina_desktop or sound_trial
+    retina_screenshot = retina_desktop and manifest["config_version"].startswith("ram-usb-v1-retina-shot-")
+    if args.retina_fractional and (not retina_desktop or args.retina_missing_workspace or retina_screenshot):
+        parser.error("--retina-fractional requires the Retina desktop trial with a workspace")
+    if args.retina_missing_workspace and (not desktop_auto_return or args.desktop_no_headroom):
+        parser.error("Missing-workspace rehearsal requires the Retina or Sound desktop trial")
+    if retina_desktop:
+        assert "srvros.desktop-scale=" not in (source / "limine.conf").read_text()
     if manifest.get("config_version", "").startswith(("ram-usb-v54-","ram-usb-v55-","ram-usb-v70-","ram-usb-v71-")):
         parser.error("Ordinary battery sessions use battery_home_desktop_smoke.py --boot-session --case profile-refusal --stage " + release + (" --air61 --services" if manifest["config_version"].startswith("ram-usb-v71-") else " --services" if manifest["config_version"].startswith("ram-usb-v55-") else " --air61" if manifest["config_version"].startswith("ram-usb-v70-") else ""))
     basic_desktop=bool(desktop and manifest["config_version"].startswith("ram-usb-v53-"))
-    if args.desktop_no_headroom and (not desktop or basic_desktop or args.audio_check):
+    if args.desktop_no_headroom and (not desktop or basic_desktop or desktop_auto_return or args.audio_check):
         parser.error("--desktop-no-headroom requires an ordinary desktop stage without audio checking")
     session_run="0123456789abcdef"
     probe=boot.LAPTOP_PROBE_RE.fullmatch(manifest.get("config_version", ""))
     if bool(probe) != args.probe_check or (args.probe_missing_workspace and not probe):
         parser.error("Automatic laptop probe stages require --probe-check")
-    if args.audio_check and (not desktop or not manifest["config_version"].startswith(("ram-usb-v21-", "ram-usb-v22-", "ram-usb-v58-", "ram-usb-v59-", "ram-usb-v31-", "ram-usb-v36-", "ram-usb-v37-", "ram-usb-v57-"))):
+    if args.audio_check and (not desktop or not (sound_trial or manifest["config_version"].startswith(("ram-usb-v21-", "ram-usb-v22-", "ram-usb-v58-", "ram-usb-v59-", "ram-usb-v31-", "ram-usb-v36-", "ram-usb-v37-", "ram-usb-v57-")))):
         parser.error("--audio-check requires an audio-enabled desktop stage")
+    if args.sound_bar_check and (not args.audio_check or not (sound_trial or manifest["config_version"].startswith("ram-usb-v31-"))):
+        parser.error("--sound-bar-check requires the scaled analog audio stage")
+    if sound_trial and not (args.retina_missing_workspace or args.sound_bar_check):
+        parser.error("The Sound trial requires --audio-check --sound-bar-check or --sound-missing-workspace")
     keyboard_capture=bool(probe and manifest["config_version"].startswith(("ram-usb-v27-","ram-usb-v28-")))
     if args.keyboard_fail and args.keyboard_timeout: parser.error("choose wrong input or timeout")
     keyboard_retry=bool(probe and manifest["config_version"].startswith("ram-usb-v28-"))
     keyboard_negative=args.keyboard_timeout or (args.keyboard_fail and not keyboard_retry)
     if keyboard_negative and not keyboard_capture: parser.error("--keyboard-fail requires keyboard capture")
+    wifi_firmware=bool(probe and manifest["config_version"].startswith(("ram-usb-wifi-fw-v1-","ram-usb-wifi-fw-v2-","ram-usb-wifi-fw-v3-","ram-usb-wifi-fw-v4-","ram-usb-wifi-fw-v5-","ram-usb-wifi-fw-v6-","ram-usb-wifi-fw-v7-","ram-usb-wifi-fw-v8-","ram-usb-wifi-fw-v9-","ram-usb-wifi-fw-v10-","ram-usb-wifi-fw-v11-","ram-usb-wifi-fw-v12-","ram-usb-wifi-fw-v13-","ram-usb-wifi-fw-v14-","ram-usb-wifi-fw-v15-","ram-usb-wifi-fw-v16-","ram-usb-wifi-fw-v17-","ram-usb-wifi-fw-v18-","ram-usb-wifi-fw-v19-","ram-usb-wifi-fw-v20-","ram-usb-wifi-fw-v21-","ram-usb-wifi-fw-v22-","ram-usb-wifi-fw-v23-","ram-usb-wifi-fw-v24-","ram-usb-wifi-fw-v25-","ram-usb-wifi-fw-v26-","ram-usb-wifi-fw-v27-","ram-usb-wifi-fw-v28-","ram-usb-wifi-fw-v29-","ram-usb-wifi-fw-v30-","ram-usb-wifi-fw-v31-","ram-usb-wifi-fw-v32-","ram-usb-wifi-fw-v33-","ram-usb-wifi-fw-v34-","ram-usb-wifi-fw-v35-","ram-usb-wifi-fw-v36-","ram-usb-wifi-fw-v37-","ram-usb-wifi-fw-v38-","ram-usb-wifi-fw-v39-","ram-usb-wifi-fw-v40-","ram-usb-wifi-fw-v41-","ram-usb-wifi-fw-v42-","ram-usb-wifi-fw-v43-","ram-usb-wifi-fw-v44-","ram-usb-wifi-fw-v45-","ram-usb-wifi-fw-v46-","ram-usb-wifi-fw-v47-","ram-usb-wifi-fw-v48-","ram-usb-wifi-fw-v49-","ram-usb-wifi-fw-v50-","ram-usb-wifi-fw-v51-","ram-usb-wifi-fw-v52-","ram-usb-wifi-fw-v53-","ram-usb-wifi-fw-v54-","ram-usb-wifi-fw-v55-","ram-usb-wifi-fw-v56-","ram-usb-wifi-fw-v57-","ram-usb-wifi-fw-v58-","ram-usb-wifi-fw-v59-","ram-usb-wifi-fw-v60-","ram-usb-wifi-fw-v61-","ram-usb-wifi-fw-v62-","ram-usb-wifi-fw-v63-","ram-usb-wifi-fw-v64-","ram-usb-wifi-fw-v65-","ram-usb-wifi-fw-v66-","ram-usb-wifi-fw-v67-", "ram-usb-wifi-fw-v68-", "ram-usb-wifi-fw-v69-", "ram-usb-wifi-fw-v70-", "ram-usb-wifi-fw-v71-","ram-usb-wifi-fw-v72-","ram-usb-wifi-fw-v73-","ram-usb-wifi-fw-v74-","ram-usb-wifi-fw-v75-","ram-usb-wifi-fw-v76-","ram-usb-wifi-fw-v77-","ram-usb-wifi-fw-v78-","ram-usb-wifi-fw-v79-","ram-usb-wifi-fw-v80-","ram-usb-wifi-fw-v81-","ram-usb-wifi-fw-v82-","ram-usb-wifi-fw-v83-","ram-usb-wifi-fw-v84-","ram-usb-wifi-fw-v85-","ram-usb-wifi-fw-v86-","ram-usb-wifi-fw-v87-","ram-usb-wifi-fw-v88-","ram-usb-wifi-fw-v89-","ram-usb-wifi-fw-v90-","ram-usb-wifi-fw-v91-","ram-usb-wifi-fw-v92-","ram-usb-wifi-fw-v93-","ram-usb-wifi-fw-v94-","ram-usb-wifi-fw-v95-","ram-usb-wifi-fw-v96-","ram-usb-wifi-fw-v97-","ram-usb-wifi-fw-v98-","ram-usb-wifi-fw-v99-","ram-usb-wifi-fw-v100-","ram-usb-wifi-fw-v101-","ram-usb-wifi-fw-v102-","ram-usb-wifi-fw-v116-","ram-usb-wifi-fw-v117-","ram-usb-wifi-fw-v118-","ram-usb-wifi-fw-v119-","ram-usb-wifi-fw-v120-","ram-usb-wifi-fw-v121-","ram-usb-wifi-fw-v122-","ram-usb-wifi-fw-v123-","ram-usb-wifi-fw-v124-","ram-usb-wifi-fw-v125-","ram-usb-wifi-fw-v126-","ram-usb-wifi-fw-v127-","ram-usb-wifi-fw-v128-","ram-usb-wifi-fw-v129-","ram-usb-wifi-fw-v130-","ram-usb-wifi-fw-v131-","ram-usb-wifi-fw-v132-","ram-usb-wifi-fw-v133-","ram-usb-wifi-fw-v134-","ram-usb-wifi-fw-v135-","ram-usb-wifi-fw-v136-","ram-usb-wifi-fw-v137-","ram-usb-wifi-fw-v138-","ram-usb-wifi-fw-v139-","ram-usb-wifi-fw-v140-","ram-usb-wifi-fw-v142-","ram-usb-wifi-fw-v143-","ram-usb-wifi-fw-v147-","ram-usb-wifi-fw-v148-","ram-usb-wifi-fw-v149-")))
+    wifi_ui_capture=bool(probe and manifest["config_version"].startswith(("ram-usb-wifi-fw-v103-","ram-usb-wifi-fw-v104-","ram-usb-wifi-fw-v105-","ram-usb-wifi-fw-v106-","ram-usb-wifi-fw-v107-")))
+    wifi_5ghz_prereq=bool(probe and manifest["config_version"].startswith(("ram-usb-wifi-fw-v108-","ram-usb-wifi-fw-v109-","ram-usb-wifi-fw-v110-","ram-usb-wifi-fw-v111-","ram-usb-wifi-fw-v112-","ram-usb-wifi-fw-v113-","ram-usb-wifi-fw-v114-","ram-usb-wifi-fw-v115-","ram-usb-wifi-fw-v116-","ram-usb-wifi-fw-v117-","ram-usb-wifi-fw-v118-","ram-usb-wifi-fw-v119-","ram-usb-wifi-fw-v120-","ram-usb-wifi-fw-v121-","ram-usb-wifi-fw-v122-","ram-usb-wifi-fw-v123-","ram-usb-wifi-fw-v124-","ram-usb-wifi-fw-v125-","ram-usb-wifi-fw-v126-","ram-usb-wifi-fw-v127-","ram-usb-wifi-fw-v128-","ram-usb-wifi-fw-v129-","ram-usb-wifi-fw-v130-","ram-usb-wifi-fw-v131-","ram-usb-wifi-fw-v132-","ram-usb-wifi-fw-v133-","ram-usb-wifi-fw-v134-","ram-usb-wifi-fw-v135-","ram-usb-wifi-fw-v136-","ram-usb-wifi-fw-v137-","ram-usb-wifi-fw-v138-","ram-usb-wifi-fw-v139-","ram-usb-wifi-fw-v140-","ram-usb-wifi-fw-v142-","ram-usb-wifi-fw-v143-","ram-usb-wifi-fw-v147-","ram-usb-wifi-fw-v148-","ram-usb-wifi-fw-v149-","ram-usb-wifi-fw-v150-","ram-usb-wifi-fw-v151-","ram-usb-wifi-fw-v152-","ram-usb-wifi-fw-v153-","ram-usb-wifi-fw-v154-","ram-usb-wifi-fw-v155-","ram-usb-wifi-fw-v156-","ram-usb-wifi-fw-v144-","ram-usb-wifi-fw-v145-","ram-usb-wifi-fw-v146-")))
+    wifi_firmware=wifi_firmware or wifi_ui_capture or wifi_5ghz_prereq
+    wifi_calibration=bool(probe and "srvros.capture=wifi-calibration" in (source/"limine.conf").read_text())
+    rtl8822bu = manifest["config_version"].startswith("ram-usb-rtl8822bu-")
+    rtl8188cu = manifest["config_version"].startswith(("ram-usb-rtl8188cu-v1-","ram-usb-rtl8188cu-v2-","ram-usb-rtl8188cu-v3-","ram-usb-rtl8188cu-v4-","ram-usb-rtl8188cu-v5-","ram-usb-rtl8188cu-v6-"))
+    wifi_capture=wifi_firmware or wifi_calibration or bool(probe and manifest["config_version"].startswith("ram-usb-v39-"))
+    wifi_nop5=bool(probe and manifest["config_version"].startswith("ram-usb-wifi-fw-v134-"))
+    wifi_stream5=bool(probe and manifest["config_version"].startswith(("ram-usb-wifi-fw-v135-","ram-usb-wifi-fw-v136-","ram-usb-wifi-fw-v137-","ram-usb-wifi-fw-v138-","ram-usb-wifi-fw-v139-","ram-usb-wifi-fw-v140-","ram-usb-wifi-fw-v142-","ram-usb-wifi-fw-v143-","ram-usb-wifi-fw-v147-","ram-usb-wifi-fw-v148-","ram-usb-wifi-fw-v149-","ram-usb-wifi-fw-v150-","ram-usb-wifi-fw-v151-","ram-usb-wifi-fw-v152-","ram-usb-wifi-fw-v153-","ram-usb-wifi-fw-v154-","ram-usb-wifi-fw-v155-","ram-usb-wifi-fw-v156-")))
+    wifi_stream5_dhcp=bool(probe and manifest["config_version"].startswith("ram-usb-wifi-fw-v136-"))
+    wifi_stack5=bool(probe and manifest["config_version"].startswith(("ram-usb-wifi-fw-v137-","ram-usb-wifi-fw-v138-","ram-usb-wifi-fw-v139-","ram-usb-wifi-fw-v140-","ram-usb-wifi-fw-v142-","ram-usb-wifi-fw-v143-","ram-usb-wifi-fw-v147-","ram-usb-wifi-fw-v148-","ram-usb-wifi-fw-v149-","ram-usb-wifi-fw-v150-","ram-usb-wifi-fw-v151-","ram-usb-wifi-fw-v152-","ram-usb-wifi-fw-v153-","ram-usb-wifi-fw-v154-","ram-usb-wifi-fw-v155-","ram-usb-wifi-fw-v156-")))
+    wifi_early5=bool(probe and manifest["config_version"].startswith(("ram-usb-wifi-fw-v144-","ram-usb-wifi-fw-v145-","ram-usb-wifi-fw-v146-")))
+    wifi_http_reconnect5=bool(probe and manifest["config_version"].startswith(("ram-usb-wifi-fw-v143-","ram-usb-wifi-fw-v147-","ram-usb-wifi-fw-v148-","ram-usb-wifi-fw-v149-")))
+    wifi_http5=bool(probe and manifest["config_version"].startswith("ram-usb-wifi-fw-v139-"))
+    wifi_reconnect5=bool(probe and manifest["config_version"].startswith(("ram-usb-wifi-fw-v140-","ram-usb-wifi-fw-v142-","ram-usb-wifi-fw-v143-","ram-usb-wifi-fw-v147-","ram-usb-wifi-fw-v148-","ram-usb-wifi-fw-v149-")))
+    wifi_desktop_owner=bool(probe and manifest["config_version"].startswith(("ram-usb-wifi-fw-v150-","ram-usb-wifi-fw-v151-","ram-usb-wifi-fw-v152-","ram-usb-wifi-fw-v153-","ram-usb-wifi-fw-v154-","ram-usb-wifi-fw-v155-","ram-usb-wifi-fw-v156-")))
+    if wifi_stream5:
+        config=(source/"limine.conf").read_text()
+        commands=[line.split(":",1)[1].split() for line in config.splitlines() if line.strip().startswith("cmdline:")]
+        assert len(commands)==1
+        tokens=set(commands[0])
+        if wifi_stack5:assert len(commands[0])==len(tokens),"duplicate stack5 token"
+        assert {"srvros.wifi-stream5=1","srvros.wifi-eapol5=1"}<=tokens
+        assert ("srvros.wifi-stream5-dhcp=1" in tokens)==wifi_stream5_dhcp
+        assert ("srvros.wifi-stack5=1" in tokens)==wifi_stack5
+        assert ("srvros.wifi-desktop-owner=1" in tokens)==wifi_desktop_owner
+        if wifi_desktop_owner:assert "srvros.trackpad=gestures" in tokens
+        assert ("srvros.wifi-desktop-reconnect=1" in tokens)==manifest["config_version"].startswith(("ram-usb-wifi-fw-v152-","ram-usb-wifi-fw-v156-"))
+        assert ("srvros.wifi-desktop-auto-http=1" in tokens)==manifest["config_version"].startswith("ram-usb-wifi-fw-v156-")
+        assert ("srvros.wifi-desktop-reattach=1" in tokens)==manifest["config_version"].startswith(("ram-usb-wifi-fw-v153-","ram-usb-wifi-fw-v154-"))
+        assert ("srvros.wifi-desktop-replug=1" in tokens)==manifest["config_version"].startswith("ram-usb-wifi-fw-v154-")
+        assert ("srvros.wifi-desktop-active-remove=1" in tokens)==manifest["config_version"].startswith("ram-usb-wifi-fw-v155-")
+        assert ("srvros.wifi-cal5-cleanup=1" in tokens)==manifest["config_version"].startswith(("ram-usb-wifi-fw-v138-","ram-usb-wifi-fw-v139-","ram-usb-wifi-fw-v140-","ram-usb-wifi-fw-v142-","ram-usb-wifi-fw-v143-","ram-usb-wifi-fw-v147-","ram-usb-wifi-fw-v148-","ram-usb-wifi-fw-v149-","ram-usb-wifi-fw-v150-","ram-usb-wifi-fw-v151-","ram-usb-wifi-fw-v152-","ram-usb-wifi-fw-v153-","ram-usb-wifi-fw-v154-","ram-usb-wifi-fw-v155-","ram-usb-wifi-fw-v156-"))
+        assert ("srvros.wifi-http5=1" in tokens)==manifest["config_version"].startswith("ram-usb-wifi-fw-v139-")
+        assert ("srvros.wifi-reconnect5=1" in tokens)==wifi_reconnect5
+        assert ("srvros.wifi-reconnect5-http=1" in tokens)==wifi_http_reconnect5
+        assert ("srvros.wifi-cal5-prime=1" in tokens)==manifest["config_version"].startswith(("ram-usb-wifi-fw-v147-","ram-usb-wifi-fw-v148-","ram-usb-wifi-fw-v149-","ram-usb-wifi-fw-v151-","ram-usb-wifi-fw-v152-","ram-usb-wifi-fw-v153-","ram-usb-wifi-fw-v154-","ram-usb-wifi-fw-v155-","ram-usb-wifi-fw-v156-"))
+        assert ("srvros.wifi-survey5=1" in tokens)==manifest["config_version"].startswith(("ram-usb-wifi-fw-v148-","ram-usb-wifi-fw-v149-","ram-usb-wifi-fw-v151-","ram-usb-wifi-fw-v152-","ram-usb-wifi-fw-v153-","ram-usb-wifi-fw-v154-","ram-usb-wifi-fw-v155-","ram-usb-wifi-fw-v156-"))
+        assert ("srvros.wifi-first-auth5=1" in tokens)==manifest["config_version"].startswith(("ram-usb-wifi-fw-v149-","ram-usb-wifi-fw-v151-","ram-usb-wifi-fw-v152-","ram-usb-wifi-fw-v153-","ram-usb-wifi-fw-v154-","ram-usb-wifi-fw-v155-","ram-usb-wifi-fw-v156-"))
+        assert not tokens.intersection({"srvros.wifi-wpa5=1","srvros.wifi-data5=1","srvros.wifi-provider5=1","srvros.wifi-reuse5=1","srvros.wifi-nop5=1"})
+    if wifi_nop5:
+        config=(source/"limine.conf").read_text()
+        assert "srvros.wifi-nop5=1" in config and "srvros.wifi-tx5-owner=1" in config
+        assert not any(t in config for t in ("srvros.wifi-join5=1","srvros.wifi-eapol5=1","srvros.wifi-wpa5=1","srvros.wifi-data5=1","srvros.wifi-provider5=1","srvros.wifi-reuse5=1"))
+
     hfw_capture=bool(probe and manifest["config_version"].startswith(HFW_PROFILES))
     hsw_capture=bool(probe and manifest["config_version"].startswith(("ram-usb-v1-hsw-","ram-usb-v2-hsw-","ram-usb-v3-hsw-")))
     ap_capture=bool(probe and manifest["config_version"].startswith("ram-usb-v1-ap-owner-"))
@@ -344,23 +522,23 @@ def main():
     battery_smbus_files=bool(probe and manifest["config_version"].startswith(("ram-usb-v47-","ram-usb-v64-")))
     battery_smbus=bool(probe and manifest["config_version"].startswith(("ram-usb-v46-","ram-usb-v62-")))
     battery_query=bool(probe and manifest["config_version"].startswith("ram-usb-v45-"))
-    battery_controls=bool(probe and manifest["config_version"].startswith("ram-usb-v44-"))
-    battery_app_files=bool(probe and manifest["config_version"].startswith("ram-usb-v43-"))
+    battery_controls=bool(probe and not wifi_calibration and manifest["config_version"].startswith("ram-usb-v44-"))
+    battery_app_files=bool(probe and "srvros.capture=battery-app-files" in (source/"limine.conf").read_text())
     battery_load=bool(probe and manifest["config_version"].startswith("ram-usb-v42-"))
     battery_text=bool(probe and manifest["config_version"].startswith("ram-usb-v41-"))
     battery_desktop=bool(probe and manifest["config_version"].startswith("ram-usb-v40-"))
     battery_service=bool(probe and manifest["config_version"].startswith(("ram-usb-v33-","ram-usb-v34-","ram-usb-v36-","ram-usb-v38-")))
     battery_transitions=bool(probe and manifest["config_version"].startswith("ram-usb-v32-"))
-    battery_capture=bool(probe and manifest["config_version"].startswith(("ram-usb-v31-","ram-usb-v32-","ram-usb-v33-","ram-usb-v34-","ram-usb-v36-","ram-usb-v38-","ram-usb-v40-","ram-usb-v41-","ram-usb-v42-","ram-usb-v43-","ram-usb-v44-","ram-usb-v45-","ram-usb-v46-","ram-usb-v47-","ram-usb-v48-","ram-usb-v49-","ram-usb-v51-","ram-usb-v52-","ram-usb-v61-","ram-usb-v62-","ram-usb-v63-","ram-usb-v64-","ram-usb-v65-","ram-usb-v66-","ram-usb-v67-","ram-usb-v68-","ram-usb-v69-")))
+    battery_capture=bool(probe and not wifi_calibration and manifest["config_version"].startswith(("ram-usb-v31-","ram-usb-v32-","ram-usb-v33-","ram-usb-v34-","ram-usb-v36-","ram-usb-v38-","ram-usb-v40-","ram-usb-v41-","ram-usb-v42-","ram-usb-v43-","ram-usb-v44-","ram-usb-v45-","ram-usb-v46-","ram-usb-v47-","ram-usb-v48-","ram-usb-v49-","ram-usb-v51-","ram-usb-v52-","ram-usb-v61-","ram-usb-v62-","ram-usb-v63-","ram-usb-v64-","ram-usb-v65-","ram-usb-v66-","ram-usb-v67-","ram-usb-v68-","ram-usb-v69-")))
     battery_filesystem=battery_smbus_files or battery_app_files or battery_load or bool(probe and manifest["config_version"].startswith("ram-usb-v38-"))
     battery_usb_write=bool(probe and manifest["config_version"].startswith("ram-usb-v36-"))
     battery_marker="battery-smbus-transitions-capture" if battery_smbus_transitions else "battery-home-work-capture" if battery_home_work else "battery-home-transitions-capture" if battery_home_transitions else "battery-home-desktop-capture" if battery_home_desktop else "battery-home-session-capture" if battery_home_session else "battery-home-capture" if battery_home else "battery-smbus-files-capture" if battery_smbus_files else "battery-smbus-capture" if battery_smbus else "battery-query-capture" if battery_query else "battery-controls-capture" if battery_controls else "battery-app-files-capture" if battery_app_files else "battery-load-capture" if battery_load else "battery-text-capture" if battery_text else "battery-desktop-capture" if battery_desktop else "battery-service-capture" if battery_service else "battery-transition-capture" if battery_transitions else "battery-capture"
     aml_capture=bool(probe and manifest["config_version"].startswith("ram-usb-v24-"))
-    scaled_desktop=bool(desktop and manifest["config_version"].startswith(("ram-usb-v29-","ram-usb-v30-","ram-usb-v31-", "ram-usb-v36-", "ram-usb-v37-")))
+    scaled_desktop=desktop_auto_return or bool(desktop and manifest["config_version"].startswith(("ram-usb-v29-","ram-usb-v30-","ram-usb-v31-", "ram-usb-v36-", "ram-usb-v37-")))
     workspace=desktop or probe
-    serial = logs / "hardware-grub-serial.log"
+    serial = logs / f"{log_prefix}-serial.log"
     serial.unlink(missing_ok=True)
-    with tempfile.TemporaryDirectory(prefix="srvros-grub-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="srvros-grub-") as tmp, ExitStack() as fixtures:
         temp = Path(tmp)
         progress = air_efi_trace.seed(release) if manifest.get("efi_trace_version") == 1 else {}
         if args.efi_probe_fault and not (progress and args.probe_check and args.probe_missing_workspace):
@@ -393,12 +571,21 @@ def main():
                 p=vm_source/name;marker="srvros.ap=c3-test" if coord_capture else "srvros.capture=ap-ownership"
                 extra=(" srvros.ap-protocol=simulate" if args.ap_c3_sim else "")+(f" srvros.ap-inject={args.ap_inject}" if args.ap_inject else "")
                 p.write_text(p.read_text().replace(marker,marker+extra))
+        if ehci_mode:
+            vm_source = temp / "ehci-payload"
+            shutil.copytree(source, vm_source)
+            for name in ("limine.conf", "loader/limine.conf"):
+                config = vm_source / name
+                text = config.read_text()
+                marker = "    cmdline: srvros.storage=ram\n"
+                assert text.count(marker) == 1
+                config.write_text(text.replace(marker, f"    cmdline: srvros.storage=ram srvros.ehci={ehci_mode}\n"))
         make_disk(disk, loader, vm_source, release, ubuntu_grub=ubuntu_grub, grub_cfg=cfg, progress=progress, efi_fault=args.efi_probe_fault)
         qmp_path = temp / "qmp.sock"
-        command = [args.qemu, "-M", "q35", "-m", "2G",
+        machine = "q35,usb=off,i8042=off" if ehci_mode else "q35"
+        command = [args.qemu, "-M", machine, "-m", "2G",
                    "-drive", f"if=pflash,format=raw,readonly=on,file={args.ovmf}",
                    "-drive", f"format=raw,file={disk}",
-                   "-device", "qemu-xhci,id=xhci", "-device", "usb-kbd,bus=xhci.0",
                    "-serial", f"file:{serial}", "-qmp", f"unix:{qmp_path},server=on,wait=off",
                    "-monitor", "none", "-display", "none", "-no-reboot"]
         # Explicit cache-only CPU observation in TCG; absent Intel GPU still
@@ -406,9 +593,26 @@ def main():
         command += intel_probe_cpu_args(manifest["config_version"])
         if args.probe_no_framebuffer:
             command += ["-vga", "none"]
-        if hfw_capture or ap_capture or coord_capture: command += ["-smp",str(args.ap_cpus)]
+        if ehci_mode:
+            command += ["-device", "ich9-usb-ehci1,id=ehci1", "-device", "ich9-usb-ehci2,id=ehci2", "-nic", "none"]
+            if ehci_hub:
+                from ehci_hub_fixture import HubFixture
+
+                endpoint = temp / "ehci-hub.sock"
+                hub = fixtures.enter_context(HubFixture(endpoint))
+                command += ["-chardev", f"socket,id=hub,path={endpoint}",
+                            "-device", "usb-redir,bus=ehci1.0,port=1,chardev=hub",
+                            "-device", "usb-tablet,usb_version=2,bus=ehci1.0,port=2"]
+            elif ehci_enumerate:
+                command += ["-device", "usb-tablet,usb_version=2,bus=ehci1.0,port=1",
+                            "-device", "usb-tablet,usb_version=2,bus=ehci1.0,port=2"]
+        else:
+            command += ["-device", "qemu-xhci,id=xhci", "-device", "usb-kbd,bus=xhci.0"]
+        if hfw_capture or hsw_capture or ap_capture or coord_capture: command += ["-smp",str(args.ap_cpus)]
         if scaled_desktop:
             command += ["-vga","none","-device","VGA,vgamem_mb=64,xres=2880,yres=1800"]
+        if retina_desktop:
+            command += ["-smbios", "type=1,manufacturer=Apple Inc.,product=MacBookPro11,,2"]
         network_desktop=bool(desktop and manifest["config_version"].startswith("ram-usb-v37-"))
         device_checks=bool(desktop and manifest["config_version"].startswith("ram-usb-v58-"))
         if network_desktop or device_checks or args.probe_network:
@@ -416,7 +620,7 @@ def main():
         if args.audio_check or audio_listen or storage_only_capture:
             command += ["-device","ich9-intel-hda","-device",f"hda-duplex,audiodev=capture,use-timer={args.audio_codec_timer}","-trace","enable=hda_audio_overrun",
                 "-audiodev",f"wav,id=capture,path={logs/'hardware-grub-tone.wav'},out.frequency=48000"]
-        if workspace and not args.probe_missing_workspace:
+        if workspace and not (args.probe_missing_workspace or args.retina_missing_workspace):
             from exfat_test_image import ExfatFixture, check_clean_image
             volume=temp/"workspace.exfat";stick=temp/"workspace.img"
             with volume.open("wb") as stream: stream.truncate(128*1024*1024)
@@ -424,6 +628,11 @@ def main():
             subprocess.run(["/usr/sbin/tune.exfat","-I","0x"+workspace[1],str(volume)],check=True,stdout=subprocess.DEVNULL)
             fixture=ExfatFixture(volume.read_bytes())
             files={".workspace":f"SRVROS-WORKSPACE-V1 {workspace[1]}\n".encode()}
+            if retina_screenshot:
+                files["desktop.conf"] = (b"srvros-desktop-v7\ntext_size=16\nutc_offset_minutes=0\nclock_flags=3\n"
+                    b"wallpaper=0\npointer_speed=3\npointer_acceleration=1\ndisable_while_typing=0\n"
+                    b"tap_to_click=1\ntwo_finger_tap=1\ntheme_accent=0\nglass_level=1\ntheme_style=0\n"
+                    b"display_scale=1\ndisplay_width=2880\ndisplay_height=1800\n")
             if battery_filesystem:
                 from battery_filesystem_image import create
                 inner=temp/'inner.exfat';create(inner)
@@ -434,7 +643,9 @@ def main():
                 from desktop_session_workload import refusal_files
                 files.update(refusal_files(session_run, session_run))
                 files.update({"collision-a.txt":b"saved alpha\n", "collision-b.txt":b"saved beta\n"})
-                metadata="SRVROSMETA1\n"+"".join(f"/work/srvros-work/{name}\t50000\t33188\t1\t0\t0\t100\t200\t300\n" for name in ("collision-a.txt","collision-b.txt"))
+                # Positive desktop media has valid distinct persisted identities.
+                # Invalid duplicate IDs are refused/read-only by import fixtures.
+                metadata="SRVROSMETA1\n"+"".join(f"/work/srvros-work/{name}\t{50000+i}\t33188\t1\t0\t0\t100\t200\t300\n" for i,name in enumerate(("collision-a.txt","collision-b.txt")))
                 fixture.add_directory_files(".srvros",{"meta":metadata.encode()})
             if args.desktop_no_headroom:
                 from hardware_log_archive import limits
@@ -464,9 +675,114 @@ def main():
             else:
                 with stick.open("wb") as stream: stream.write(mbr);stream.seek(2048*512);stream.write(fixture.data)
             command += ["-drive",f"if=none,id=stick,format=raw,file={stick}","-device","usb-storage,drive=stick,bus=xhci.0"]
-        with (logs / "hardware-grub-qemu.log").open("wb") as errors:
+        with (logs / f"{log_prefix}-qemu.log").open("wb") as errors:
             process = subprocess.Popen(command, stdout=errors, stderr=errors)
             try:
+                if ehci_mode:
+                    text = wait_for(serial, lambda s: s.endswith("srv> "), process, args.boot_wait)
+                    assert f"cmdline: srvros.storage=ram srvros.ehci={ehci_mode}" in text
+                    assert "storage: RAM-only mode; AHCI disabled" in text and not has_fatal_exception(text)
+                    assert "xhci: no controller" in text
+                    assert "input: ps2_keyboard=no ps2_mouse=no usb_keyboards=0 usb_mice=0 usb_devices=0" in text
+                    rows = [line for line in text.splitlines() if line.startswith("ehci: bus=")]
+                    assert len(rows) == 2, rows
+                    controllers = set()
+                    for row in rows:
+                        match = re.fullmatch(
+                            r"ehci: bus=(\d+) dev=(\d+) fn=(\d+) vendor=0x0*8086 device=0x0*(293a|293c) "
+                            r"version=0x0*100 ports=[1-9]\d? handoff=(?:no-legacy|os-owned) "
+                            r"result=reset-halted was_running=[01] mapping=released", row)
+                        assert match, row
+                        controllers.add(match[4])
+                    assert controllers == {"293a", "293c"}
+                    result = dict(status="PASS", release=release, manifest_sha256=boot.digest(source / "manifest.json"),
+                                  boot_option=f"srvros.ehci={ehci_mode}", controllers=rows)
+                    if ehci_enumerate:
+                        devices = [line for line in text.splitlines() if line.startswith("ehci: device ")]
+                        assert len(devices) == 2, devices
+                        for address, line in enumerate(devices, 1):
+                            identity = (r"vendor=0x0*424 product=0x0*2513 class=0x0*9" if ehci_hub and address == 1
+                                        else r"vendor=0x0*627 product=0x0*1 class=0x0+")
+                            assert re.fullmatch(
+                                rf"ehci: device address={address} parent=0 port={address} {identity} configuration=1", line), line
+                        summaries = [line for line in text.splitlines() if line.startswith("ehci: enumeration ")]
+                        hubs = int(ehci_hub)
+                        assert sorted(summaries) == [
+                            "ehci: enumeration complete=1 devices=0 hubs=0 deferred=0 dma=released",
+                            f"ehci: enumeration complete=1 devices=2 hubs={hubs} deferred=0 dma=released"], summaries
+                        result.update(devices=devices, enumeration=summaries)
+                    if ehci_hub:
+                        assert "ehci: hub address=1 ports=3" in text
+                        assert hub.powered == hub.status_ports == {1, 2, 3} and hub.hub_descriptors == 1
+                        result.update(synthetic_hub="USB redirection", hub_ports=sorted(hub.status_ports))
+                    if args.ehci_split:
+                        split_summaries = [line for line in text.splitlines() if line.startswith("ehci: split devices=")]
+                        assert split_summaries == ["ehci: split devices=0"] * 2, split_summaries
+                        result.update(split_devices=0, coverage="high-speed regression under split opt-in")
+                    (logs / f"{log_prefix}-result.json").write_text(json.dumps(result, indent=2) + "\n")
+                    test_mode = "hub" if args.ehci_hub else ehci_mode
+                    print(f"ehci-{test_mode}-smoke: PASS ({release}); {len(rows)} controllers")
+                    print(f"Serial log: {serial}")
+                    return
+                work = boot.AIR61_WORK_RE.fullmatch(manifest["config_version"])
+                if work or boot.AIR61_SSD_RE.fullmatch(manifest["config_version"]):
+                    marker = ("air61-scratch: REFUSED platform or invalid profile" if work else
+                              "air61-ssd: REFUSED platform or invalid profile; restart manually")
+                    text = wait_for(serial, lambda s: marker in s, process, args.boot_wait)
+                    assert "SRVROS_GRUB_CHAINLOAD_TEST" in text and not has_fatal_exception(text)
+                    assert not any(s in text for s in ("ahci: abar=", "air61-ssd-sample:", "air61-ssd-controller:",
+                                                       "air61-ssd-gpt:", "air61-ssd-partition:", "air61-ssd-discovery:",
+                                                       "air61-ssd-port:", "air61-ssd-reset:", "workspace: ready", "init: started",
+                                                       "exfat: mounted"))
+                    result = dict(status="PASS", release=release,
+                                  manifest_sha256=boot.digest(source/"manifest.json"),
+                                  foreign_platform_refused=True, native_acceptance=False)
+                    (logs/"hardware-grub-result.json").write_text(json.dumps(result, indent=2)+"\n")
+                    print(f"Air6,1 SSD probe: PASS ({release}); foreign platform refused before AHCI or mounts")
+                    return
+                if args.retina_missing_workspace:
+                    marker = "retina-trial: saved=0 USB unmounted=yes; returning to Ubuntu"
+                    text = wait_for(serial, lambda s: marker in s, process, args.boot_wait)
+                    assert "retina-trial: workspace unavailable; desktop skipped" in text
+                    assert "deskd: ready" not in text and process.wait(timeout=30) == 0
+                    result = dict(status="PASS", release=release, manifest_sha256=boot.digest(source/"manifest.json"),
+                                  retina_missing_workspace=retina_desktop, sound_missing_workspace=sound_trial, returned=True)
+                    (logs/"hardware-grub-result.json").write_text(json.dumps(result, indent=2)+"\n")
+                    print(f"retina-desktop-smoke: PASS ({release}); absent workspace returns without opening the desktop")
+                    return
+                if retina_screenshot:
+                    import io
+                    from PIL import Image
+
+                    marker = "retina-trial: saved=1 USB unmounted=yes; returning to Ubuntu"
+                    text = wait_for(serial, lambda s: marker in s, process, args.boot_wait)
+                    assert process.wait(timeout=30) == 0 and not has_fatal_exception(text)
+                    with stick.open("rb") as stream:
+                        stream.seek(2048*512)
+                        volume.write_bytes(stream.read(128*1024*1024))
+                    check_clean_image(volume)
+                    stored = ExfatFixture(volume.read_bytes())
+                    folder = re.search(r"workspace-log: directory=(/work/[^ ]+)",text)[1].removeprefix("/work/")
+                    assert release.encode() in stored.read(folder+"/boot.log")
+                    exit_log = stored.read(folder+"/exit.log").decode()
+                    assert "retina-screenshot: result=PASS scale=175 completed=1" in exit_log
+                    assert "physical=2880x1800 logical=1646x1029 scale=175 restore=0" in exit_log
+                    assert "retina-trial: desktop returned=1" in exit_log
+                    shot, = re.findall(r"deskd: screenshot saved status=0 path=/work/([^\s]+)",exit_log)
+                    bitmap = stored.read(shot)
+                    with Image.open(io.BytesIO(bitmap)) as image:
+                        assert image.format=="BMP" and image.size==(1646,1029)
+                        image.load()
+                        assert any(lo<hi for lo,hi in image.convert("RGB").getextrema())
+                    assert stored.read("srvros-work/desktop.conf") == files["desktop.conf"]
+                    (logs/"retina-screenshot.bmp").write_bytes(bitmap)
+                    (logs/"retina-screenshot-exit.log").write_text(exit_log)
+                    result = dict(status="PASS", release=release, manifest_sha256=boot.digest(source/"manifest.json"),
+                                  retina_screenshot=True, scale=175, width=1646, height=1029,
+                                  preferences_unchanged=True, saved=True, unmounted=True, automatic_return=True)
+                    (logs/"hardware-grub-result.json").write_text(json.dumps(result,indent=2)+"\n")
+                    print(f"retina-screenshot-smoke: PASS ({release}); BMP decoded and saved 1x preferences preserved")
+                    return
                 if args.desktop_no_headroom:
                     text=wait_for(serial,lambda s:"desktop-trial: NOT STARTED" in s and "srv> " in s,process,args.boot_wait)
                     assert "workspace-log: REFUSED insufficient file/directory slots" in text
@@ -494,6 +810,12 @@ def main():
                                         process, args.boot_wait)
                         if "framebuffer: unavailable" not in text.splitlines():
                             raise RuntimeError("Expected SrvrOS to boot without a framebuffer")
+                    if args.probe_missing_workspace and manifest["config_version"].startswith(("ram-usb-wifi-fw-v142-","ram-usb-wifi-fw-v143-","ram-usb-wifi-fw-v147-","ram-usb-wifi-fw-v148-","ram-usb-wifi-fw-v149-")):
+                        text=wait_for(serial,lambda s:"neither persistent destination admitted" in s,process,args.boot_wait)
+                        assert process.poll() is None and "wifi-firmware: slot=" not in text
+                        assert "laptop-capture: returning to Ubuntu" not in text
+                        print(f"laptop-probe-smoke: PASS ({release}); expected dual-destination refusal hold")
+                        return
                     if args.probe_missing_workspace:
                         expect_return=auto_return and not intel_display_capture
                         text=wait_for(serial,lambda s:("laptop-capture: returning to Ubuntu" if expect_return else "laptop-capture: HALTED") in s,process,args.boot_wait)
@@ -519,7 +841,10 @@ def main():
                                           framebuffer_unavailable=True, workspace_table=args.workspace_table,
                                           saved=False, unmounted=False, halted_without_reset=True)
                             (logs/"hardware-grub-result.json").write_text(json.dumps(result, indent=2) + "\n")
-                        print(f"laptop-probe-smoke: PASS ({release}); missing workspace " + ("returns without starting probe" if expect_return else "halts without reboot"))
+                        if wifi_firmware and not auto_return:
+                            assert "wifi-held: logging=0" in text
+                            assert "Hold the power button until off" in text
+                        print(f"laptop-probe-smoke: PASS ({release}); missing workspace " + ("returns without starting probe" if auto_return else "halts without reboot"))
                         return
                     if keyboard_capture:
                         wait_for(serial, lambda s: "keyboard-test: step=1 " in s, process, args.boot_wait)
@@ -566,11 +891,19 @@ def main():
                             assert "laptop-capture: returning" not in text
                             from desktop_foundation_smoke import QMP
                             ui=QMP(qmp_path);ui.call("quit");process.wait(timeout=10)
+                    elif wifi_firmware and not auto_return:
+                        text=wait_for(serial,lambda s:"laptop-capture: HALTED" in s,process,args.boot_wait)
+                        assert "laptop-capture: saved=yes unmounted=yes" in text
+                        assert "wifi-held: logging=1" in text
+                        assert "Hold the power button until off" in text
+                        assert "laptop-capture: returning" not in text and process.poll() is None
+                        from desktop_foundation_smoke import QMP
+                        ui=QMP(qmp_path);ui.call("quit");process.wait(timeout=10)
                     else:
                         text=wait_for(serial,lambda s:"laptop-capture: returning to Ubuntu" in s,process,args.boot_wait)
                         assert "laptop-capture: saved=yes unmounted=yes" in text
                     if battery_preflight: assert "battery-preflight: REFUSED identity/resources; no register access" in text
-                    elif not (audio_listen or storage_only_capture or idle_capture or aml_capture or desktop_idle_capture or battery_capture or cpu_load_capture or posix_capture or ap_capture or intel_display_capture or hsw_capture or hfw_capture): assert "laptop-probe: unsupported chipset; no register access" in text
+                    elif not (audio_listen or storage_only_capture or idle_capture or aml_capture or desktop_idle_capture or battery_capture or cpu_load_capture or wifi_capture or rtl8188cu or rtl8822bu or posix_capture or ap_capture or intel_display_capture or hsw_capture or hfw_capture): assert "laptop-probe: unsupported chipset; no register access" in text
                     if intel_display_capture:
                         assert "intel-display-observe: boot result=identity-refused" in text
                         assert "ordinary Intel initializer skipped; no capture PCI writes" in text
@@ -602,14 +935,80 @@ def main():
                         assert release.encode() in contents
                         if keyboard_capture and filename=="exit.log":
                             assert (b"keyboard-test: result=FAIL passed=0" if keyboard_negative else b"keyboard-test: result=PASS passed=10") in contents
-                        if not (audio_listen or storage_only_capture or idle_capture or aml_capture or desktop_idle_capture or battery_capture or cpu_load_capture or posix_capture or ap_capture or intel_display_capture or hsw_capture or hfw_capture):
+                        if not (audio_listen or storage_only_capture or idle_capture or aml_capture or desktop_idle_capture or battery_capture or cpu_load_capture or wifi_capture or rtl8188cu or rtl8822bu or posix_capture or ap_capture or intel_display_capture or hsw_capture or hfw_capture):
                             assert (b"battery-preflight: REFUSED identity/resources; no register access" if battery_preflight else b"laptop-probe: unsupported chipset") in contents
                             assert b"USB INPUT DIAGNOSTIC" in contents
                             assert b"xhci: vendor=" in contents
                             assert b"input-usb: dev slot=" in contents
                             assert b"Expected internal keyboard: 05ac:0291" not in contents
                         (logs/("laptop-capture-"+filename)).write_bytes(contents)
-                    assert b"laptop-capture: diagnostics collected" in stored.read(folder+"/exit.log")
+                    exit_log=stored.read(folder+"/exit.log")
+                    assert b"laptop-capture: diagnostics collected" in exit_log
+                    if rtl8822bu:
+                        assert b"rtl8822bu-probe: result=absent register_writes=0 firmware=0 rf=0" in exit_log
+                        assert b"rtl8822bu-identity:" not in exit_log
+                        if manifest["config_version"].startswith(("ram-usb-rtl8822bu-v2-", "ram-usb-rtl8822bu-v3-", "ram-usb-rtl8822bu-v4-", "ram-usb-rtl8822bu-v5-")):
+                            assert b"rtl8822bu-firmware: result=identity bytes=0 packets=0" in exit_log
+                            assert b"rtl8822bu-firmware-progress:" not in exit_log
+                        if manifest["config_version"].startswith(("ram-usb-rtl8822bu-v3-", "ram-usb-rtl8822bu-v4-", "ram-usb-rtl8822bu-v5-")):
+                            assert b"rtl8822bu-board: result=not-run" in exit_log
+                            assert b"rtl8822bu-board-entry:" not in exit_log
+                        if manifest["config_version"].startswith(("ram-usb-rtl8822bu-v4-", "ram-usb-rtl8822bu-v5-")):
+                            assert b"rtl8822bu-phy: result=not-run writes=0" in exit_log
+                        if manifest["config_version"].startswith("ram-usb-rtl8822bu-v5-"):
+                            assert b"rtl8822bu-passive: result=not-run" in exit_log
+                        if manifest["config_version"].startswith(("ram-usb-rtl8822bu-v6-", "ram-usb-rtl8822bu-v7-", "ram-usb-rtl8822bu-v8-", "ram-usb-rtl8822bu-v9-", "ram-usb-rtl8822bu-v10-")):
+                            assert b"rtl8822bu-station-skipped: reason=journal-unavailable" in exit_log
+                            assert b"rtl8822bu-firmware: result=" not in exit_log
+                            assert b"rtl8822bu-station-tx:" not in exit_log
+                            assert b"rtl8822bu-wpa2: result=credential" not in exit_log
+                        if manifest["config_version"].startswith(("ram-usb-rtl8822bu-v7-", "ram-usb-rtl8822bu-v8-", "ram-usb-rtl8822bu-v9-", "ram-usb-rtl8822bu-v10-")):
+                            assert b"rtl8822bu-desktop-final: connections=0 disconnects=0 return_safe=1 complete=0" in exit_log
+                        assert b"laptop-capture: completed=NO" in exit_log
+                    if rtl8188cu:
+                        assert b"rtl8188cu-probe: result=absent register_writes=0 firmware=0 rf=0" in exit_log
+                        assert b"laptop-capture: completed=NO" in exit_log
+                        assert b"wifi-firmware: slot=" not in exit_log and b"rtl8188cu-identity:" not in exit_log
+                        if manifest["config_version"].startswith(("ram-usb-rtl8188cu-v2-","ram-usb-rtl8188cu-v3-","ram-usb-rtl8188cu-v4-","ram-usb-rtl8188cu-v5-")):
+                            assert b"rtl8188cu-firmware: result=identity bytes=0" in exit_log
+                            assert b"rtl8188cu-firmware-progress:" not in exit_log
+                        if manifest["config_version"].startswith(("ram-usb-rtl8188cu-v4-","ram-usb-rtl8188cu-v5-")):
+                            assert b"rtl8188cu-wpa2: phase=admission" in exit_log
+                            assert b"auth_tx=0 auth=0 assoc_tx=0 assoc=0" in exit_log
+                        if manifest["config_version"].startswith("ram-usb-rtl8188cu-v5-"):
+                            assert b"rtl8188cu-ip: opened=0 tx=0 completed=0" in exit_log
+                        if manifest["config_version"].startswith(("ram-usb-rtl8188cu-v3-","ram-usb-rtl8188cu-v4-","ram-usb-rtl8188cu-v5-")):
+                            assert b"rtl8188cu-passive: result=admission writes=0" in exit_log
+                        if manifest["config_version"].startswith("ram-usb-rtl8188cu-v6-"):
+                            assert b"rtl8188cu-desktop-final: connections=0 disconnects=0 return_safe=1 complete=0" in exit_log
+                            assert b"rtl8188cu-firmware-progress:" not in exit_log
+                    if wifi_capture:
+                        if wifi_5ghz_prereq:
+                            assert b"wifi-5ghz-prereq-progress:" in exit_log
+                            assert b"wifi-5ghz-prereq: status=" not in exit_log and b"deskd:" not in exit_log
+                            assert (b"tail_limit=4194304" if manifest["config_version"].startswith(("ram-usb-wifi-fw-v138-","ram-usb-wifi-fw-v139-","ram-usb-wifi-fw-v140-","ram-usb-wifi-fw-v142-","ram-usb-wifi-fw-v143-","ram-usb-wifi-fw-v147-","ram-usb-wifi-fw-v148-","ram-usb-wifi-fw-v149-","ram-usb-wifi-fw-v150-","ram-usb-wifi-fw-v151-","ram-usb-wifi-fw-v152-","ram-usb-wifi-fw-v153-","ram-usb-wifi-fw-v154-","ram-usb-wifi-fw-v155-","ram-usb-wifi-fw-v156-","ram-usb-wifi-fw-v144-","ram-usb-wifi-fw-v145-","ram-usb-wifi-fw-v146-")) else b"tail_limit=2097152" if manifest["config_version"].startswith(("ram-usb-wifi-fw-v116-","ram-usb-wifi-fw-v117-","ram-usb-wifi-fw-v118-","ram-usb-wifi-fw-v119-","ram-usb-wifi-fw-v120-","ram-usb-wifi-fw-v121-","ram-usb-wifi-fw-v122-","ram-usb-wifi-fw-v123-","ram-usb-wifi-fw-v124-","ram-usb-wifi-fw-v125-","ram-usb-wifi-fw-v126-","ram-usb-wifi-fw-v127-","ram-usb-wifi-fw-v128-","ram-usb-wifi-fw-v129-","ram-usb-wifi-fw-v130-","ram-usb-wifi-fw-v131-","ram-usb-wifi-fw-v132-","ram-usb-wifi-fw-v133-","ram-usb-wifi-fw-v134-","ram-usb-wifi-fw-v135-","ram-usb-wifi-fw-v136-","ram-usb-wifi-fw-v137-","ram-usb-wifi-fw-v138-")) else b"tail_limit=1048576") in exit_log
+                        if wifi_ui_capture:
+                            if manifest["config_version"].startswith("ram-usb-wifi-fw-v107-"):
+                                assert b"wifi-channel-diagnosis: completed=NO" in exit_log and b"desktop_opened=0 network_data_out=0" in exit_log
+                                assert b"wifi-ui-capture:" not in exit_log and b"deskd:" not in exit_log
+                            else:assert b"wifi-ui-capture: admitted=0" in exit_log
+                            assert b"wifi-ui-capture: opening Help" not in exit_log
+                        if wifi_http5:verify_http5_absent_radio(exit_log)
+                        if wifi_early5:verify_early5_absent_radio(exit_log)
+                        if wifi_http_reconnect5:verify_http_reconnect5_absent_radio(exit_log)
+                        elif wifi_reconnect5:verify_reconnect5_absent_radio(exit_log)
+                        if wifi_firmware:
+                            expected=(b"wifi-desktop5-capture: complete=0 launched=0" if wifi_desktop_owner
+                                      else b"wifi-firmware-capture: completed=NO")
+                            assert expected in exit_log
+                            assert b"wifi-firmware: slot=" not in exit_log
+                        if wifi_calibration:
+                            assert b"wifi-calibration-capture: completed=NO" in exit_log
+                            assert b"wifi-calibration-data:" not in exit_log
+                        assert b"wifi-capture: identity=unavailable; connectivity NOT_TESTED" in exit_log
+                        assert b"laptop-capture: completed=NO" in exit_log
+                        assert b"srvros.usb-wifi=probe" in exit_log
+                        assert b"srvros.aml=probe" not in exit_log
                     if hfw_capture:
                         from hardware_haswell_firmware import firmware_result
                         exit_log=shared_receipt(stored.read(folder+"/exit.log").decode())
@@ -1234,17 +1633,22 @@ def main():
                         **({"framebuffer_unavailable": True} if args.probe_no_framebuffer else {})},indent=2)+"\n")
                     from workflow.artifacts import copy_sparse_image
                     copy_sparse_image(volume, logs/"laptop-capture.exfat")
-                    print(f"laptop-probe-smoke: PASS ({release}); diagnostics saved, offline file bytes verified, clean exFAT; " + (("native battery refused in VM and returned" if auto_return else "native battery refused in VM and halted") if battery_capture else "automatic reset"))
+                    print(f"laptop-probe-smoke: PASS ({release}); diagnostics saved, offline file bytes verified, clean exFAT; " + (("native battery refused in VM and returned" if auto_return else "native battery refused in VM and halted") if battery_capture else "held Wi-Fi failure" if wifi_firmware and not auto_return else "automatic reset"))
                     return
                 if args.desktop_check:
                     from desktop_foundation_smoke import QMP
-                    wait_for(serial,lambda s:("deskterm: ready" if network_desktop else "deskhelp: page=laptop-trial") in s and "deskd: opened" in s,process,args.boot_wait)
+                    guide = "deskhelp: page=" + ("sound-trial" if sound_trial else "retina-trial" if retina_desktop else "laptop-trial")
+                    wait_for(serial,lambda s:("deskterm: ready" if network_desktop else guide) in s and "deskd: opened" in s,process,args.boot_wait)
                     ui=QMP(qmp_path)
                     def shortcut(keys):
                         ui.call("human-monitor-command",{"command-line":"sendkey "+keys});time.sleep(.3)
                     def type_text(value):
                         keys={" ":"spc","/":"slash",".":"dot","-":"minus"}
-                        for c in value: ui.key({">":"dot","$":"4","?":"slash",";":"semicolon"}.get(c,keys.get(c,c.lower())),c.isupper() or c in ">$?")
+                        for c in value:
+                            ui.key({">":"dot","$":"4","?":"slash",";":"semicolon"}.get(c,keys.get(c,c.lower())),c.isupper() or c in ">$?")
+                            if args.retina_fractional:
+                                # TCG redraws the full Text window after each key at Retina sizes.
+                                time.sleep(.25)
                     if network_desktop:
                         # Each saved phase is displayed by cat before its next gate.
                         def phase_cats(count):
@@ -1267,7 +1671,87 @@ def main():
                         text=serial.read_text(errors="replace")
                         assert "physical=2880x1800 logical=1440x900 scale=2" in text
                         time.sleep(1)
+                        if args.sound_bar_check:
+                            def sound_key(item, volume):
+                                offset=len(serial.read_text(errors="replace"))
+                                # Sound controls is just above Save screenshot in
+                                # the SrvrOS menu. The popup starts on Volume down.
+                                for keys in ("f10","end","up","up","ret",*item,"ret"):
+                                    shortcut(keys)
+                                marker=f"deskd: bar volume={volume} result=0"
+                                wait_for(serial,lambda s:marker in s[offset:],process,10)
+                            sound_key((),15)
+                            sound_key(("down",),25)
+                            sound_key(("down","down"),0)
+                            sound_key(("down",),25)
+                        if sound_trial:
+                            shortcut("meta_l-spc");type_text("Terminal new app");ui.key("ret")
+                            wait_for(serial,lambda s:"deskterm: ready shell=" in s,process,30)
+                            time.sleep(1)
+                            type_text("playwav /fat/share/examples/stereo.wav; exit $?");ui.key("ret")
+                            wait_for(serial,lambda s:"deskterm: shell exited status=0" in s,process,30)
                         ui.call("screendump",{"filename":str(logs/"native-scaled-checklist.ppm")})
+                        if args.retina_fractional:
+                            logical = (1440, 900)
+                            scales = (1, 125, 150, 175, 2)
+                            pointer = [24, 56]
+
+                            def click(x, y):
+                                ui.mouse(x-pointer[0], y-pointer[1])
+                                pointer[:] = [x, y]
+                                ui.mouse(0, 0, 1)
+                                ui.mouse(0, 0, 0)
+
+                            def display_button(name):
+                                w = min(logical[0]-16, 1442)
+                                h = min(logical[1]-132, 945)
+                                sx = (logical[0]-w)//2
+                                content, section = (970, 752) if tabbed_settings else (2076, 1774)
+                                offset = max(0, content-(h-45-108))
+                                x = {"scale": 208, "apply": 64, "keep": 64, "revert": 160}[name]
+                                y = 72 if name == "scale" else 112
+                                click(sx+1+x, 52+44+64+section+y+16-offset)
+
+                            def scroll_bottom():
+                                for _ in range(5):
+                                    shortcut("pgdn")
+
+                            def select_scale(current, selected, outcome):
+                                nonlocal logical
+                                scroll_bottom()
+                                offset = len(serial.read_text(errors="replace"))
+                                for _ in range((scales.index(selected)-scales.index(current)) % len(scales)):
+                                    display_button("scale")
+                                display_button("apply")
+                                percent = selected if selected > 2 else selected*100
+                                logical = tuple((size*100+percent-1)//percent for size in (2880,1800))
+                                marker = f"physical=2880x1800 logical={logical[0]}x{logical[1]} scale={selected} restore=0"
+                                observed = wait_for(serial,lambda s:marker in s[offset:],process,35)
+                                if outcome != "timeout":
+                                    offset += observed[offset:].index(marker) + len(marker)
+                                    wait_for(serial,lambda s:f"deskd: commit pid={settings_pid} " in s[offset:],process,12)
+                                    scroll_bottom()
+                                    display_button(outcome)
+                                if outcome == "keep":
+                                    wait_for(serial,lambda s:f"display-kept scale={selected} resolution=2880x1800" in s[offset:],process,18)
+                                else:
+                                    wait_for(serial,lambda s:"deskd: display-reverted" in s[offset:],process,25)
+                                    logical = (1440,900)
+
+                            shortcut("meta_l-spc");type_text("Settings new app");ui.key("ret")
+                            def settings_geometry(s):
+                                return "desktools: starting role=settings" in s and len(re.findall(r"deskd: geometry pid=",s))>=2
+                            text = wait_for(serial,settings_geometry,process,30)
+                            settings_pid = int(re.findall(r"deskd: geometry pid=(\d+)",text)[-1])
+                            shortcut("meta_l-alt-down")
+                            resized=wait_for(serial,lambda s:f"deskd: zoom pid={settings_pid} maximized=1" in s,process,20)
+                            tabbed_settings="desktools: settings pages=4" in resized
+                            if tabbed_settings:
+                                w=min(logical[0]-16,1442)
+                                click((logical[0]-w)//2+17+(w-34)*7//8,128)
+                            select_scale(2,125,"revert")
+                            select_scale(2,150,"timeout")
+                            select_scale(2,175,"keep")
                         if manifest["config_version"].startswith(("ram-usb-v36-","ram-usb-v37-")):
                             shortcut("meta_l-spc");type_text("System new app");ui.key("ret")
                             wait_for(serial,lambda s:"desktools: system-ready" in s,process,30)
@@ -1282,19 +1766,47 @@ def main():
                             shortcut("meta_l-w")
                             wait_for(serial,lambda s:"deskterm: exited failure=0" in s,process,30)
                         shortcut("meta_l-spc");type_text("Text new app");ui.key("ret")
-                        wait_for(serial,lambda s:"desktools: starting role=text" in s,process,30)
-                        time.sleep(1);type_text("Pro scaled desktop USB test.");shortcut("ctrl-s")
+                        text = wait_for(serial,lambda s:"desktools: starting role=text" in s,process,30)
+                        if args.retina_fractional:
+                            opened_text = text.index("desktools: starting role=text")
+                            wait_for(serial,lambda s:"deskd: commit pid=" in s[opened_text:],process,30)
+                        payload = "Retina fractional Aa09" if args.retina_fractional else "Retina 2x Aa09" if retina_desktop else "Pro scaled desktop USB test."
+                        filename = "retina-fractional-proof.txt" if args.retina_fractional else "retina-scaling-proof.txt" if retina_desktop else "Untitled.txt"
+                        time.sleep(1);type_text(payload)
+                        if retina_desktop:
+                            shortcut("ctrl-l");type_text("/work/srvros-work/" + filename)
+                        shortcut("ctrl-s")
                         wait_for(serial,lambda s:"picker ready mode=2" in s,process,30);ui.key("ret")
                         wait_for(serial,lambda s:"file-result role=text op=2 status=0" in s,process,60)
+                        if retina_desktop:
+                            shortcut("ctrl-o")
+                            wait_for(serial,lambda s:"picker ready mode=1" in s,process,30)
+                            shortcut("tab");type_text(filename);ui.key("ret")
+                            wait_for(serial,lambda s:"file-result role=text op=1 status=0" in s,process,30)
                         shortcut("meta_l-shift-3")
                         text=wait_for(serial,lambda s:"deskd: screenshot saved status=0 path=/work/" in s,process,60)
                         shot=re.search(r"deskd: screenshot saved status=0 path=(/work/[^\s]+)",text)[1]
+                        if args.retina_fractional:
+                            offset = len(text)
+                            shortcut("ctrl-w")
+                            wait_for(serial,lambda s:"exited role=text failure=0" in s[offset:],process,30)
+                            wait_for(serial,lambda s:f"deskd: focused pid={settings_pid} " in s[offset:],process,20)
+                            try:
+                                select_scale(175,2,"keep")
+                            except RuntimeError:
+                                ui.call("screendump", {"filename": str(logs/"retina-restore-failure.ppm")})
+                                raise
                         for keys in ("f10","end","ret"): shortcut(keys)
-                        text=wait_for(serial,lambda s:"desktop-trial: desktop returned=yes USB unmounted=yes" in s and s.endswith("srv> "),process,60)
+                        if desktop_auto_return:
+                            marker = "retina-trial: saved=1 USB unmounted=yes; returning to Ubuntu"
+                            text = wait_for(serial, lambda s: marker in s, process, 60)
+                            assert process.wait(timeout=30) == 0
+                        else:
+                            text=wait_for(serial,lambda s:"desktop-trial: desktop returned=yes USB unmounted=yes" in s and s.endswith("srv> "),process,60)
                         with stick.open("rb") as stream:
                             stream.seek(2048*512);volume.write_bytes(stream.read(128*1024*1024))
                         check_clean_image(volume);stored=ExfatFixture(volume.read_bytes())
-                        assert stored.read("srvros-work/Untitled.txt")==b"Pro scaled desktop USB test."
+                        assert stored.read("srvros-work/" + filename)==payload.encode()
                         if network_desktop: assert b"sent=4 received=4 lost=0" in stored.read("srvros-work/network-ping.txt")
                         if network_desktop:
                             assert stored.read('srvros-work/network-trial.txt')==b'started\ncompleted\n'
@@ -1305,15 +1817,44 @@ def main():
                                 (logs/('network-auto-'+phase+'.txt')).write_bytes(report)
 
                         bitmap=stored.read(shot.removeprefix("/work/"))
-                        assert bitmap[:2]==b"BM" and struct.unpack_from("<II",bitmap,18)==(1440,900)
+                        expected_dimensions = (1646,1029) if args.retina_fractional else (1440,900)
+                        assert bitmap[:2]==b"BM" and struct.unpack_from("<II",bitmap,18)==expected_dimensions
                         folder=re.search(r"workspace-log: directory=(/work/[^ ]+)",text)[1].removeprefix("/work/")
                         for name in ("boot.log","exit.log"):
-                            data=stored.read(folder+"/"+name);assert release.encode() in data
+                            data=stored.read(folder+"/"+name)
+                            if name == "boot.log" or not args.retina_fractional:
+                                assert release.encode() in data
                             (logs/("scaled-desktop-"+name)).write_bytes(data)
                         assert b"deskd: exited" in stored.read(folder+"/exit.log")
+                        if sound_trial:
+                            exit_log=stored.read(folder+"/exit.log")
+                            for receipt in (guide.encode(), b"deskterm: shell exited status=0",
+                                            b"deskd: bar volume=15 result=0", b"deskd: bar volume=0 result=0",
+                                            b"deskd: bar volume=25 result=0", b"retina-trial: desktop returned=1",
+                                            b"tail_limit=524288\n"):
+                                assert receipt in exit_log, receipt
+                            assert re.search(rb"workspace-devices: pcm_state=4 owner=0 handle=[1-9][0-9]* submitted=1152000 position=[0-9]+ queued=0 underruns=0 ",exit_log)
+                            from array import array
+                            import wave
+                            with wave.open(str(logs/"hardware-grub-tone.wav"),"rb") as recording:
+                                assert recording.getnchannels() == 2 and recording.getsampwidth() == 2
+                                assert recording.getframerate() == 48000 and recording.getnframes() >= 5*48000
+                                samples=array("h",recording.readframes(recording.getnframes()))
+                            assert max(samples[::2]) > 100 and max(samples[1::2]) > 100
+                        if retina_desktop:
+                            exit_log = stored.read(folder+"/exit.log")
+                            if not args.retina_fractional:
+                                assert b"deskhelp: page=retina-trial" in exit_log
+                                assert b"physical=2880x1800 logical=1440x900 scale=2" in exit_log
+                            for receipt in (b"file-result role=text op=1 status=0", b"retina-desktop: startup_scale=2 final_scale=2",
+                                            b"retina-trial: desktop returned=1"):
+                                assert receipt in exit_log, receipt
+                        if args.retina_fractional:
+                            assert b"retina-scales: applied=30 kept=24 reverted=2 timed_out=4" in exit_log
+                            assert b"display_scale=2\n" in stored.read("srvros-work/desktop.conf")
                         assert not has_fatal_exception(text)
                         tone_result=None
-                        if args.audio_check:
+                        if args.audio_check and not sound_trial:
                             assert b"audio: state=2" in stored.read(folder+"/exit.log")
                             offset=len(text)
                             type_text("audio test");ui.key("ret")
@@ -1326,7 +1867,10 @@ def main():
                             tone_result=analyze_tones(logs/"hardware-grub-tone.wav",1)
                         (logs/"hardware-grub-result.json").write_text(json.dumps({"status":"PASS","release":release,
                             "manifest_sha256":boot.digest(source/"manifest.json"),"desktop":True,"scale":2,"usb_network":network_desktop,"audio":args.audio_check,"tone":tone_result,
-                            "workspace_table":args.workspace_table,"saved":True,"unmounted":True,"physical_acceptance":"pending"},indent=2)+"\n")
+                            "workspace_table":args.workspace_table,"saved":True,"unmounted":True,"retina_desktop":retina_desktop,
+                            "retina_fractional":args.retina_fractional,"sound_bar":args.sound_bar_check,
+                            "sound_trial":sound_trial,"stereo_wav":sound_trial,
+                            "automatic_return":desktop_auto_return,"physical_acceptance":"pending"},indent=2)+"\n")
                         print(f"scaled-desktop-smoke: PASS ({release}); 2880x1800 at2x, saved Text/screenshot/logs, clean USB unmount")
                         return
                     time.sleep(.5)

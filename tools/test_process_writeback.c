@@ -2,10 +2,16 @@
 /* Link real process content writeback to the import fixture's real exFAT/VFS.
  * The fixture owns teardown admission; this bridge exercises retained content. */
 #include <assert.h>
+#include <stdlib.h>
 #include <string.h>
 #define SRVROS_PROCESS_HOST_TEST
 #define process_has_open_vfs_prefix unused_process_has_open_vfs_prefix
 #include "../kernel/src/process.c"
+
+int64_t pty_set_flags(uint64_t handle,bool master,uint64_t flags) {
+    (void)handle;(void)master;(void)flags;
+    abort();
+}
 
 void test_process_writeback(const char *path) {
     const struct vfs_node *node=vfs_lookup(path);

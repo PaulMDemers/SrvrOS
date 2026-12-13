@@ -18,7 +18,7 @@ CLUSTER_HEAP_OFFSET = FAT_OFFSET + FAT_LENGTH
 CLUSTER_COUNT = (TOTAL_SECTORS - CLUSTER_HEAP_OFFSET) // SECTORS_PER_CLUSTER
 ROOT_DIRECTORY_CLUSTER = 4
 ROOT_DIRECTORY_CLUSTERS = 16
-BIN_DIRECTORY_CLUSTERS = 4
+BIN_DIRECTORY_CLUSTERS = 5
 SMALL_DIRECTORY_CLUSTERS = 1
 ROOT_DIRECTORY_SIZE = CLUSTER_SIZE * ROOT_DIRECTORY_CLUSTERS
 BIN_DIRECTORY_SIZE = CLUSTER_SIZE * BIN_DIRECTORY_CLUSTERS
@@ -113,9 +113,48 @@ def append_directory_entry(directory, offset, entry_set, label):
     return offset + len(entry_set)
 
 
+def bundle_directory(children, allocate, files, label):
+    """Allocate a deterministic set of regular files and directory entries."""
+    names = set()
+    directory = bytearray()
+    for name, data in sorted(children):
+        if name.upper() in names:
+            raise ValueError(f"case collision in {label}: {name}")
+        names.add(name.upper())
+        if isinstance(data, list):
+            cluster, length = bundle_directory(data, allocate, files, f"{label}/{name}")
+            directory.extend(file_entry(name, cluster, b"", attributes=0x10, data_length=length))
+        else:
+            cluster = allocate(len(data))
+            files.append((cluster, data))
+            directory.extend(file_entry(name, cluster, data))
+    length = ((len(directory) + 32 + CLUSTER_SIZE - 1) // CLUSTER_SIZE) * CLUSTER_SIZE
+    directory.extend(b"\0" * (length - len(directory)))
+    cluster = allocate(length)
+    files.append((cluster, directory))
+    return cluster, length
+
+
+def bundle_files(root):
+    if root.is_symlink() or not root.is_dir():
+        raise ValueError(f"bundle directory required: {root}")
+    children = []
+    for entry in root.iterdir():
+        if entry.is_symlink():
+            raise ValueError(f"links are unsupported in bundles: {entry}")
+        if entry.is_dir():
+            data = bundle_files(entry)
+        elif entry.is_file():
+            data = entry.read_bytes()
+        else:
+            raise ValueError(f"regular bundle file required: {entry}")
+        children.append((entry.name, data))
+    return children
+
+
 def main():
     if len(sys.argv) < 2:
-        print("usage: mk_exfat_image.py output.img [--capture-only | name=app.elf ...]", file=sys.stderr)
+        print("usage: mk_exfat_image.py output.img [--capture-only] [--wallpapers=DIR] [--bundle=DIR ...] [name=app.elf ...]", file=sys.stderr)
         return 2
 
     # Kernel-only diagnostic boots need a RAM log volume, no userspace.
@@ -151,8 +190,19 @@ def main():
                      "paint"]
     app_names = []
     app_data = {}
-    app_sources = {}
-    for index, arg in enumerate([] if capture_only else sys.argv[2:]):
+    bundles = []
+    wallpapers = []
+    for arg in ([] if capture_only else sys.argv[2:]):
+        if arg.startswith("--wallpapers="):
+            wallpapers = bundle_files(Path(arg.split("=", 1)[1]))
+            continue
+        if arg.startswith("--bundle="):
+            bundle = Path(arg.split("=", 1)[1])
+            if len(bundle.name) <= 4 or not bundle.name.endswith(".app"):
+                raise ValueError(f"bundles must have an .app directory name: {bundle}")
+            bundles.append((bundle.name, bundle_files(bundle)))
+            continue
+        index = len(app_names)
         if "=" in arg:
             name, path = arg.split("=", 1)
         else:
@@ -164,7 +214,6 @@ def main():
             print(f"invalid app name: {name}", file=sys.stderr)
             return 2
         app_names.append(name)
-        app_sources[name] = path
         with open(path, "rb") as app:
             try:
                 app_data[name] = runtime_elf(app.read())
@@ -547,8 +596,7 @@ def main():
         b"});\n"
         b"server.listen(8080, '0.0.0.0', () => console.log('NODEHTTP-LISTEN 8080'));\n"
     )
-    if not capture_only:
-        files.append(("bin-node-http-demo.js", allocate_clusters(len(node_http_demo)), node_http_demo))
+    bin_files = [] if capture_only else [("node-http-demo.js", allocate_clusters(len(node_http_demo)), node_http_demo)]
 
     bin_dir_cluster = allocate_clusters(BIN_DIRECTORY_SIZE)
     etc_dir_cluster = allocate_clusters(SMALL_DIRECTORY_SIZE)
@@ -589,17 +637,16 @@ def main():
     example_entries_data = []
     for name, data in example_files:
         example_entries_data.append((name, allocate_clusters(len(data)), data))
-    app_clusters = {}
-    app_clusters_by_source = {}
     for name in app_names:
-        source = app_sources[name]
-        if not app_data[name]:
-            app_clusters[name] = 0
-        elif source in app_clusters_by_source:
-            app_clusters[name] = app_clusters_by_source[source]
-        else:
-            app_clusters[name] = allocate_clusters(len(app_data[name]))
-            app_clusters_by_source[source] = app_clusters[name]
+        data = app_data[name]
+        if data:
+            bin_files.append((name, allocate_clusters(len(data)), data))
+    bundle_payloads = []
+    wallpapers_cluster, wallpapers_size = (0, 0)
+    if wallpapers:
+        wallpapers_cluster, wallpapers_size = bundle_directory(wallpapers, allocate_clusters, bundle_payloads, "wallpapers")
+    if bundles:
+        apps_dir_cluster, apps_dir_size = bundle_directory(bundles, allocate_clusters, bundle_payloads, "apps")
     used_clusters = next_cluster - 2
     if used_clusters > cluster_count:
         print(
@@ -622,10 +669,6 @@ def main():
 
     upcase = ascii_upcase_table()
     image[cluster_offset(3):cluster_offset(3) + len(upcase)] = upcase
-
-    for name in app_names:
-        if app_data[name]:
-            files.append(("bin-" + name, app_clusters[name], app_data[name]))
 
     root = bytearray(ROOT_DIRECTORY_SIZE)
     offset = 0
@@ -650,6 +693,10 @@ def main():
         file_entry("bin", bin_dir_cluster, b"", attributes=0x10, data_length=BIN_DIRECTORY_SIZE),
         "root",
     )
+    if bundles:
+        offset = append_directory_entry(
+            root, offset, file_entry("apps", apps_dir_cluster, b"", attributes=0x10, data_length=apps_dir_size), "root"
+        )
     offset = append_directory_entry(
         root,
         offset,
@@ -694,20 +741,21 @@ def main():
     )
 
     for name, cluster, data in files:
-        entry_set = file_entry(name, cluster, data)
-        offset = append_directory_entry(root, offset, entry_set, "root")
+        offset = append_directory_entry(root, offset, file_entry(name, cluster, data), "root")
         for i in range(0, len(data), CLUSTER_SIZE):
             chunk_cluster = cluster + (i // CLUSTER_SIZE)
             file_data = bytearray(CLUSTER_SIZE)
             file_data[:min(CLUSTER_SIZE, len(data) - i)] = data[i:i + CLUSTER_SIZE]
             image[cluster_offset(chunk_cluster):cluster_offset(chunk_cluster) + CLUSTER_SIZE] = file_data
 
-        nested_name = None
-        if name.startswith("bin-"):
-            nested_name = name[4:]
-        if nested_name is not None:
-            nested_entry_set = file_entry(nested_name, cluster, data)
-            bin_offset = append_directory_entry(bin_entries, bin_offset, nested_entry_set, "bin")
+    for name, cluster, data in bin_files:
+        bin_offset = append_directory_entry(bin_entries, bin_offset, file_entry(name, cluster, data), "bin")
+        start = cluster_offset(cluster)
+        image[start:start + len(data)] = data
+    for cluster, data in bundle_payloads:
+        if data:
+            offset_bytes = cluster_offset(cluster)
+            image[offset_bytes:offset_bytes + len(data)] = data
 
     services_entry_set = file_entry("services", services_dir_cluster, b"", attributes=0x10, data_length=SMALL_DIRECTORY_SIZE)
     etc_offset = append_directory_entry(etc_entries, etc_offset, services_entry_set, "etc")
@@ -796,6 +844,9 @@ def main():
     share_offset = append_directory_entry(share_entries, share_offset, help_entry_set, "share")
     examples_entry_set = file_entry("examples", examples_dir_cluster, b"", attributes=0x10, data_length=SMALL_DIRECTORY_SIZE)
     share_offset = append_directory_entry(share_entries, share_offset, examples_entry_set, "share")
+    if wallpapers_cluster:
+        entry = file_entry("wallpapers", wallpapers_cluster, b"", attributes=0x10, data_length=wallpapers_size)
+        share_offset = append_directory_entry(share_entries, share_offset, entry, "share")
     help_entries = bytearray(SMALL_DIRECTORY_SIZE)
     help_offset = 0
     for name, cluster, data in help_entries_data:

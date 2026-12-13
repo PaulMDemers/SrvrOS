@@ -6,6 +6,7 @@
 #include <stdint.h>
 
 #include <srvros/fpu.h>
+#include <srvros/process_credentials.h>
 #include <srvros/syscall_numbers.h>
 #include <srvros/vfs.h>
 
@@ -54,12 +55,20 @@ struct process_spawn_file_action {
 };
 
 struct process;
+struct process_credentials { uint64_t uid, gid; };
+struct process_credentials process_get_credentials(const struct process *process);
+const struct srv_process_local_name *process_get_local_name(const struct process *process);
+int64_t process_drop_credentials(uint64_t uid, uint64_t gid);
+int64_t process_drop_credentials_terminal(uint64_t uid, uint64_t gid);
+int64_t process_drop_credentials_local(uint64_t uid, uint64_t gid, bool terminal,
+    const struct srv_process_local_name *name);
 struct isr_frame;
 int64_t process_fork(const struct isr_frame *frame);
 struct scheduler_wait_queue;
 
 bool process_run_elf(const char *path);
 bool process_run_elf_args(const char *path, const char *args);
+bool process_run_elf_args_status(const char *path, const char *args, unsigned *status);
 int64_t process_spawn_elf(const char *path);
 int64_t process_spawn_elf_args(const char *path, const char *args);
 int64_t process_spawn_elf_args_redirect(const char *path,
@@ -129,9 +138,14 @@ int64_t process_spawn_background_elf_args_fds(const char *path,
  * orphan; release requires revocation and zero members. */
 struct srv_scope_status;
 int64_t process_scope_create(uint64_t *out);
-int64_t process_scope_reserve(uint64_t token);
+int64_t process_scope_create_desktop(uint64_t *out);
+int64_t process_scope_reserve(uint64_t token,bool display);
+bool process_scope_display_allowed(const struct process *process);
+bool process_scope_desktop_owned(uint64_t token);
+uint64_t process_scope_desktop_current(const struct process *process,unsigned *others);
 void process_scope_cancel_reservation(uint64_t token);
 int64_t process_scope_control(unsigned op,uint64_t token,struct srv_scope_status *out);
+int64_t process_scope_terminate(uint64_t token);
 int64_t process_scope_reap(uint64_t token);
 
 /* Kernel-only owner capability; no userspace setter or syscall. One root per
@@ -146,6 +160,45 @@ bool process_lifetime_drain(uint64_t token);
 bool process_lifetime_status(uint64_t token,struct process_lifetime_status *out);
 bool process_lifetime_release(uint64_t token);
 uint64_t process_lifetime_of(uint64_t pid);
+/* Kernel-only PRELIVE constructor and bounded one-shot byte handoff. No user
+ * syscall, process-context impersonation, DNS cache or network permission.
+ * Ticket must be zero once and remain at its original address until finish or
+ * lifetime release; private lifetime state, not ticket bytes, owns the writer.
+ * Before scheduling, spawn installs NONBLOCK readFD3 in the actual child and
+ * retains its sole writer reference in the lifetime. No writer is in the child.
+ * Wait for existing SYS_PROC_READY PRELIVE; revoke the lifetime to seal new
+ * child admissions, then publish. current() is side-effect-free prepublication
+ * recipient identity only, never a provider/TCP cleanup current callback.
+ * Publish accepts one stable nonoverlapping kernel buffer of 1..128 bytes,
+ * atomically commits all bytes and closes the writer for real EOF. No allocation,
+ * wait, yield, user copy, clock, VFS or arbitrary rights/file release occurs.
+ * A valid ticket's publish failure closes its writer and is terminal. On startup
+ * failure call finish then normal lifetime revoke/drain; finish never kills or
+ * reaps a process or retires TCP/DMA. Release also drops any remaining writer.
+ * Finish is idempotent while lifetime exists; stale/copied tickets cannot act.
+ */
+#define PROCESS_PIPE_HANDOFF_MAX 128u
+struct process_pipe_handoff { uintptr_t self; uint64_t token; };
+int64_t process_lifetime_spawn_pipe(uint64_t token,const char *path,const char *args,
+    struct process_pipe_handoff *ticket);
+bool process_pipe_handoff_current(const struct process_pipe_handoff *ticket);
+struct process_pipe_identity { uint64_t pid,lifetime,image_generation; };
+/* Original private recipient identity, even after pipe closure/process cleanup;
+ * no live/READY permission. Resolves authoritative lifetime record, never ticket
+ * bytes or mutable supervisor PID. */
+bool process_pipe_handoff_bound(const struct process_pipe_handoff *ticket,
+    struct process_pipe_identity *out);
+/* Same exact READY/recipient/FD predicate as current; no publication authority. */
+bool process_pipe_handoff_identity(const struct process_pipe_handoff *ticket,
+    struct process_pipe_identity *out);
+int64_t process_pipe_handoff_publish(struct process_pipe_handoff *ticket,
+    const uint8_t *bytes,uint64_t length);
+/* Nonmutating exact kernel recipient, fully cleaned and scheduler retired.
+ * No reap/release, TCP, provider, key or DMA retirement claim. */
+bool process_pipe_handoff_retired(const struct process_pipe_handoff *ticket,
+    uint64_t *status);
+bool process_pipe_handoff_finish(struct process_pipe_handoff *ticket);
+
 
 int64_t process_wait(uint64_t pid, uint64_t *status_out, bool nohang);
 /* Kernel session supervisor: wait without reaping until this caller's target
@@ -201,6 +254,7 @@ uint64_t process_pid(const struct process *process);
 uint64_t process_parent_pid(const struct process *process);
 const char *process_name(const struct process *process);
 const char *process_executable_path(const struct process *process);
+int64_t process_exec_tree_busy(const char *path);
 bool process_current_quiet(void);
 bool process_set_stdout_redirect(struct process *process, const char *path, bool append);
 int64_t process_stdin_read(struct process *process, uint8_t *buffer, uint64_t length);
@@ -250,6 +304,7 @@ bool process_tty_set_group(struct process *process,uint64_t fd,uint64_t group);
 void process_tty_hangup(uint64_t handle);
 void process_tty_signal(uint64_t handle,uint64_t signal);
 int64_t process_file_pipe_pair(struct process *process, uint64_t fds_out[2]);
+int64_t process_file_seqpacket_pair(struct process *process, uint64_t fds_out[2]);
 /* IRQ-disabled bounded nonblocking byte transfer, with no rights cleanup or
  * broken-pipe signal. Scheduler same-process exclusion still applies. */
 bool process_file_pipe_io_safe(struct process *process, uint64_t fd, uint64_t length, bool writing);
@@ -280,6 +335,8 @@ int64_t process_unix_unlink(const char *path);
 /* The checked receive copies to userspace before committing queue consumption. */
 typedef bool (*process_message_copyout)(void *context, const void *data,
     uint64_t length, const struct srv_pipe_message *message);
+/* Set inside the kernel after validating the user's message flags. */
+#define PROCESS_PIPE_MSG_OVERSIZE 0x80000000u
 int64_t process_file_send_message(struct process *process, uint64_t fd,
     const uint8_t *buffer, uint64_t length, const struct srv_pipe_message *message);
 int64_t process_file_recv_message_checked(struct process *process, uint64_t fd,
@@ -291,6 +348,8 @@ typedef bool (*process_rights_copyout)(void *context, const int32_t *fds,
 int64_t process_file_recv_rights_checked(struct process *process, uint64_t fd,
     uint64_t capacity, process_rights_copyout copyout, void *context);
 uint16_t process_file_poll(struct process *process, int64_t fd, uint16_t events);
+/* Caller excludes concurrent updates while taking and copying the snapshot. */
+int64_t process_file_readable_bytes(struct process *process, uint64_t fd);
 /* GUI wait snapshots only explicit nonblocking pipe/PTY endpoints. Replaced
  * descriptor numbers report NVAL; readiness is suppressed during owned I/O. */
 int process_file_watch_capture(struct process *process,int64_t fd,uint16_t events,uint64_t *generation);
@@ -420,6 +479,6 @@ void process_exit(uint64_t status) __attribute__((noreturn));
 
 /* Process-wide creation policy, shared by threads and inherited by children. */
 int64_t process_umask(uint64_t mask);
-uint64_t process_creation_mode(uint64_t mode);
+uint64_t process_creation_mode(const char *storage_path,uint64_t mode);
 
 #endif

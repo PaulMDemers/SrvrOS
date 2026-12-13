@@ -64,6 +64,11 @@ Ctrl-Alt-Escape path remains separate and can discard unsaved edits.
 
 ## Open-document routing
 
+Files in a persistent profile can resolve a document to a declared bundle
+handler through **Open With** or a saved extension default. A bundle receives
+the document path at launch. The built-in delivery path below remains the
+fallback and handles explicit Text and Preview choices. [Application bundles](application-bundles.md)
+
 An admitted non-dialog Text/Preview window advertises OPEN_DOCUMENT service.
 Only one Text window advertises for each application. A file-opening LAUNCH may
 then be delivered to that existing process instead of spawning another instance.

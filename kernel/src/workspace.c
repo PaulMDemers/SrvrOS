@@ -112,6 +112,17 @@ static void hold_unlock(uint64_t flags) {
     (void)flags;
 #endif
 }
+
+bool workspace_suspend_ready(void) {
+    uint64_t flags = hold_lock();
+    struct block_device *parent = block_parent(active);
+    bool ready = !mount_hold.token && !workspace_image_busy() && !scratch.open &&
+        !scratch.poisoned && !comparison_poisoned && !scheduler_io_active() &&
+        (!active || (!failed && parent && block_claim_available(parent, active) &&
+            exfat_is_writable("/work") && !process_has_open_vfs_prefix("/work")));
+    hold_unlock(flags);
+    return ready;
+}
 static bool hold_matches(uint64_t token) {
     return token && token==mount_hold.token && active && active==mount_hold.volume &&
         mount_generation==mount_hold.generation && block_parent(active)==mount_hold.parent;

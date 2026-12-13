@@ -9,9 +9,9 @@ static inline const char *desk_home(void) {
     struct srv_profile_session session;
     const char *desktop, *home;
     if (!srv_profile_session_from_env(&session)) return "";
-    if (!session.id[0]) return !strcmp(session.home, DESK_WORKSPACE_HOME) ? DESK_WORKSPACE_HOME : DESK_RAM_HOME;
     desktop = getenv("SRVROS_DESKTOP_HOME");
     home = getenv("HOME");
-    return desktop ? desktop : home;
+    if (session.id[0] || srv_profile_account_home_valid(session.home)) return desktop ? desktop : home;
+    return !strcmp(session.home, DESK_WORKSPACE_HOME) ? DESK_WORKSPACE_HOME : DESK_RAM_HOME;
 }
 #endif

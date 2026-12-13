@@ -13,6 +13,7 @@
 #include <srvros/fpu.h>
 #include <srvros/gui.h>
 #include <srvros/heap.h>
+#include <srvros/io_limits.h>
 #include <srvros/latency.h>
 #include <srvros/keyboard.h>
 #include <srvros/net.h>
@@ -76,7 +77,6 @@ _Static_assert(sizeof(struct isr_frame)==176 && offsetof(struct isr_frame,rip)==
 #define PROCESS_MAX_PIPES 64
 #define PROCESS_PIPE_RIGHTS_QUEUE 8
 #define PROCESS_MAX_UNIX_LISTENERS 16
-#define PROCESS_UNIX_ACCEPT_QUEUE 16
 #define PROCESS_MAX_FILE_LOCKS 64
 /* A desktop worker can transfer one bounded 64 KiB batch per UI turn.
  * Fixed storage is 4 MiB across the 64-pipe pool; no allocation in I/O paths. */
@@ -142,6 +142,7 @@ struct process_pipe_rights {
 
 struct process_pipe {
     bool used;
+    bool seqpacket;
     uint64_t refs;
     uint64_t read_refs;
     uint64_t write_refs;
@@ -172,7 +173,7 @@ struct process_unix_listener {
     bool listening;
     uint64_t backlog;
     char path[SRV_UNIX_PATH_MAX];
-    struct process_unix_pending queue[PROCESS_UNIX_ACCEPT_QUEUE];
+    struct process_unix_pending queue[SRV_UNIX_LISTEN_BACKLOG_MAX];
 };
 
 /* One content object per live pathname; unlinked objects retain their identity
@@ -249,11 +250,16 @@ struct process {
     uint64_t child_user_us,child_system_us,child_peak_bytes,peak_mapped_bytes;
     struct srv_rlimit fsize_limit;
     uint64_t creation_mask;
+    bool desktop_creation_defaults;
+    struct process_credentials credentials;
+    struct srv_process_local_name local_name;
     char cwd[PROCESS_PATH_MAX];
     char cwd_storage[PROCESS_PATH_MAX];
     uint64_t process_group;
     uint64_t lifetime; /* Immutable across exec, job control and orphaning. */
+    bool display_scope_root;
     uint64_t owned_user_scope;
+    unsigned owned_desktops;
     bool private_retiring,private_build,private_prepared;
     uint64_t session_id;
     uint64_t controlling_tty;
@@ -373,13 +379,22 @@ static struct process_exit_record exit_records[PROCESS_EXIT_STATUS_CACHE];
 static bool process_slots_busy[PROCESS_MAX_PROCESSES];
 /* CPU0 process management: short IRQ-masked publication, preemptible loading
  * and destruction. Members include reservations and final resource release. */
+struct process_pipe_handoff_record {
+    const struct process_pipe_handoff *ticket;
+    uint64_t pid,image_generation,address_space,pipe,fd_generation;
+    bool owns_writer,published,closed;
+};
 struct process_lifetime {
     uint64_t token, members, peak;
-    bool revoked, root_reserved, user, reservation;
+    bool revoked, root_reserved, user, reservation, display_reservation, desktop;
     struct process *owner;
     uint64_t nonzero_exits, first_exit_status;
+    struct process_pipe_handoff_record handoff;
 };
 static struct process_lifetime process_lifetimes[PROCESS_MAX_PROCESSES];
+static void process_pipe_handoff_drop(struct process_lifetime *life);
+static bool process_pipe_handoff_install(struct process_lifetime *life,
+    struct process *child,struct process_pipe_handoff *ticket);
 static uint64_t next_lifetime = 1;
 static uint64_t next_image_generation;
 static uint64_t next_pid = 1;
@@ -1010,10 +1025,26 @@ static void process_account_child(struct process *parent,struct process *child) 
 int64_t process_umask(uint64_t mask) {
     struct process *process=process_current();if(!process) return SRV_ERR_INVAL;
     uint64_t irq=process_irq_save(),old=process->creation_mask;
+    process->desktop_creation_defaults=false;
     process->creation_mask=mask&0777;process_irq_restore(irq);return (int64_t)old;
 }
-uint64_t process_creation_mode(uint64_t mode) {
-    struct process *process=process_current();return (mode&07777)&~(process?process->creation_mask:0);
+/* Only the canonical storage path reaches this helper. Explicit umask calls
+ * replace the desktop defaults and explicit creation modes remain ceilings. */
+static uint64_t creation_mode_for(const struct process *process,const char *path,uint64_t mode) {
+    uint64_t mask=process ? process->creation_mask : 0;
+    if(process && process->desktop_creation_defaults) {
+        const char *prefix=SRV_LOCAL_ACCOUNT_SHARED_ROOT "/";
+        while(*prefix && *path==*prefix) { path++; prefix++; }
+        if(!*prefix) {
+            const char *name=process->local_name.name;
+            while(*name && *path==*name) { path++; name++; }
+            if(!*name && *path=='/') mask=0022;
+        }
+    }
+    return (mode&07777)&~mask;
+}
+uint64_t process_creation_mode(const char *path,uint64_t mode) {
+    return creation_mode_for(process_current(),path,mode);
 }
 int64_t process_rlimit(uint64_t resource,const struct srv_rlimit *set,struct srv_rlimit *out) {
     struct process *process=process_current();
@@ -1370,12 +1401,23 @@ static struct process_lifetime *user_scope_owned(uint64_t token) {
     struct process *owner=process_current();
     struct process_lifetime *life=lifetime_find(token);
     return owner && owner->allocated && owner->active && !owner->exiting && !owner->killed &&
-        owner->owned_user_scope==token && life && life->user && life->owner==owner ? life : NULL;
+        life && life->user && life->owner==owner &&
+        (life->desktop ? !owner->credentials.uid : owner->owned_user_scope==token) ? life : NULL;
+}
+static void terminate_scope_members(uint64_t token) {
+    for(unsigned i=0;i<PROCESS_MAX_PROCESSES;i++) {
+        struct process *p=&processes[i];
+        if(!p->allocated || !p->active || p->lifetime!=token) continue;
+        if(!p->killed) {p->killed=true;p->kill_signal=SRV_SIGNAL_KILL;}
+        process_wake_for_signal(p);
+    }
 }
 static void user_scope_detach(struct process *owner) {
+    if(!owner || (!owner->owned_user_scope && !owner->owned_desktops))return;
     uint64_t flags=process_irq_save();
-    struct process_lifetime *life=owner?lifetime_find(owner->owned_user_scope):NULL;
-    if(life && life->user && life->owner==owner) {
+    for(unsigned i=0;i<PROCESS_MAX_PROCESSES;i++) {
+        struct process_lifetime *life=&process_lifetimes[i];
+        if(!life->user || life->owner!=owner)continue;
         life->revoked=true;life->owner=NULL;
         /* Explicit revoke permits graceful retirement. Losing the authority
          * that could finish that protocol instead aborts the entire scope.
@@ -1388,9 +1430,10 @@ static void user_scope_detach(struct process *owner) {
             }
         }
         if(life->reservation) {life->reservation=false;life->members--;}
+        if(life->desktop && life->members)terminate_scope_members(life->token);
         if(!life->members) *life=(struct process_lifetime){0};
     }
-    if(owner) owner->owned_user_scope=0;
+    owner->owned_user_scope=0;owner->owned_desktops=0;
     process_irq_restore(flags);
 }
 static void user_scope_member_done(struct process_lifetime *life,uint64_t status,bool retired) {
@@ -1403,12 +1446,13 @@ static void user_scope_member_done(struct process_lifetime *life,uint64_t status
     if(life->user && !life->owner && life->revoked && !life->members)
         *life=(struct process_lifetime){0};
 }
-int64_t process_scope_create(uint64_t *out) {
+static int64_t user_scope_create(uint64_t *out,bool desktop) {
     uint64_t flags=process_irq_save();struct process *owner=process_current();
     int64_t result=SRV_ERR_AGAIN;
     if(!out || !owner || !owner->allocated || !owner->active || owner->exiting || owner->killed) result=SRV_ERR_INVAL;
     else if(owner->lifetime) result=SRV_ERR_NOTSUP;
-    else if(owner->owned_user_scope) result=SRV_ERR_BUSY;
+    else if(desktop && owner->credentials.uid) result=SRV_ERR_PERM;
+    else if(owner->owned_user_scope || (desktop?owner->owned_desktops>=SRV_SCOPE_DESKTOP_LIMIT:owner->owned_desktops!=0)) result=SRV_ERR_BUSY;
     else {
         for(unsigned i=0;i<PROCESS_MAX_PROCESSES;i++) {
             struct process_lifetime *life=&process_lifetimes[i];
@@ -1416,21 +1460,58 @@ int64_t process_scope_create(uint64_t *out) {
         }
         for(unsigned i=0;next_lifetime && i<PROCESS_MAX_PROCESSES;i++) if(!process_lifetimes[i].token) {
             uint64_t token=next_lifetime++;
-            process_lifetimes[i]=(struct process_lifetime){.token=token,.user=true,.owner=owner};
-            owner->owned_user_scope=token;*out=token;result=0;break;
+            process_lifetimes[i]=(struct process_lifetime){.token=token,.user=true,.owner=owner,.desktop=desktop};
+            if(desktop)owner->owned_desktops++;
+            else owner->owned_user_scope=token;
+            *out=token;result=0;break;
         }
     }
 done: process_irq_restore(flags);return result;
 }
-int64_t process_scope_reserve(uint64_t token) {
+int64_t process_scope_create(uint64_t *out) { return user_scope_create(out,false); }
+int64_t process_scope_create_desktop(uint64_t *out) { return user_scope_create(out,true); }
+
+int64_t process_scope_reserve(uint64_t token,bool display) {
     uint64_t flags=process_irq_save();struct process_lifetime *life=user_scope_owned(token);
     int64_t result=!life?SRV_ERR_INVAL:(life->revoked || life->root_reserved?SRV_ERR_BUSY:0);
-    if(!result) {life->root_reserved=true;life->reservation=true;life->members++;life->peak=life->members;}
+    if(!result && ((display && life->owner->credentials.uid) || (life->desktop && !display)))result=SRV_ERR_PERM;
+    if(!result) {
+        life->root_reserved=true;life->reservation=true;life->display_reservation=display;
+        life->members++;life->peak=life->members;
+    }
     process_irq_restore(flags);return result;
+}
+bool process_scope_display_allowed(const struct process *p) {
+    if(!p || !p->display_scope_root || !p->credentials.uid) return false;
+    uint64_t flags=process_irq_save();
+    const struct process_lifetime *life=lifetime_find(p->lifetime);
+    const struct process *owner=life?life->owner:NULL;
+    bool allowed=p->allocated && p->active && !p->exiting && !p->killed &&
+        life && life->user && !life->revoked && owner && owner->allocated && owner->active &&
+        !owner->exiting && !owner->killed && !owner->credentials.uid &&
+        (life->desktop || owner->owned_user_scope==life->token) && p->parent_pid==owner->pid;
+    process_irq_restore(flags);return allowed;
+}
+bool process_scope_desktop_owned(uint64_t token) {
+    uint64_t flags=process_irq_save();struct process_lifetime *life=user_scope_owned(token);
+    bool owned=life && life->desktop && !life->revoked;
+    process_irq_restore(flags);return owned;
+}
+uint64_t process_scope_desktop_current(const struct process *process,unsigned *others) {
+    if(!process)return 0;
+    uint64_t flags=process_irq_save();uint64_t token=0;
+    struct process_lifetime *life=lifetime_find(process->lifetime);
+    if(life && life->desktop && process_scope_display_allowed(process)) {
+        token=life->token;
+        if(others)*others=life->owner->owned_desktops-1;
+    }
+    process_irq_restore(flags);return token;
 }
 void process_scope_cancel_reservation(uint64_t token) {
     uint64_t flags=process_irq_save();struct process_lifetime *life=lifetime_find(token);
-    if(life && life->user && life->reservation) {life->reservation=false;user_scope_member_done(life,0,false);}
+    if(life && life->user && life->reservation) {
+        life->reservation=false;life->display_reservation=false;user_scope_member_done(life,0,false);
+    }
     process_irq_restore(flags);
 }
 int64_t process_scope_control(unsigned op,uint64_t token,struct srv_scope_status *out) {
@@ -1440,8 +1521,29 @@ int64_t process_scope_control(unsigned op,uint64_t token,struct srv_scope_status
     else if(op==SRV_SCOPE_STATUS && out) *out=(struct srv_scope_status){.version=SRV_SCOPE_VERSION,.size=sizeof(*out),.revoked=life->revoked,.members=life->members,.nonzero_exits=life->nonzero_exits,.first_exit_status=life->first_exit_status};
     else if(op==SRV_SCOPE_RELEASE) {
         if(!life->revoked || life->members) result=SRV_ERR_BUSY;
-        else {process_current()->owned_user_scope=0;*life=(struct process_lifetime){0};}
+        else {
+            if(life->desktop)process_current()->owned_desktops--;
+            else process_current()->owned_user_scope=0;
+            *life=(struct process_lifetime){0};
+        }
     } else result=SRV_ERR_INVAL;
+    process_irq_restore(flags);return result;
+}
+
+/* Revoke is deliberately non-terminating. This explicit owner-only operation
+ * requests cancellation; normal scheduler/user teardown and reaping still own
+ * resources until the scope member count reaches zero. */
+int64_t process_scope_terminate(uint64_t token) {
+    uint64_t flags=process_irq_save();
+    struct process *owner=process_current();
+    struct process_lifetime *life=user_scope_owned(token);
+    int64_t result=SRV_ERR_INVAL;
+    if(!life) goto done;
+    if(owner->credentials.uid) {result=SRV_ERR_PERM;goto done;}
+    if(!life->revoked) {result=SRV_ERR_BUSY;goto done;}
+    terminate_scope_members(token);
+    result=0;
+done:
     process_irq_restore(flags);return result;
 }
 
@@ -1470,7 +1572,7 @@ bool process_lifetime_release(uint64_t token) {
     uint64_t flags=process_irq_save();
     struct process_lifetime *life=lifetime_find(token);
     bool ok=life && life->revoked && !life->members;
-    if (ok) *life=(struct process_lifetime){0};
+    if (ok) { process_pipe_handoff_drop(life); *life=(struct process_lifetime){0}; }
     process_irq_restore(flags);return ok;
 }
 
@@ -1498,12 +1600,20 @@ static struct process *alloc_process_lifetime(const char *path,bool detached,uin
     if (token && (!life || (life->revoked && !(root_token && life->reservation)) || (root_token && life->root_reserved && !life->reservation))) {
         process_irq_restore(flags);return NULL;
     }
+    /* Reserve slots for the other desktop and the privileged sign-in broker. */
+    if(life && life->desktop && life->members>=(PROCESS_MAX_PROCESSES-8)/SRV_SCOPE_DESKTOP_LIMIT) {
+        process_irq_restore(flags);return NULL;
+    }
+    bool display_root=false;
     for(uint64_t i=0;i<PROCESS_MAX_PROCESSES;i++) {
         if(!processes[i].allocated && !process_slots_busy[i]) {
             slot=i;process_slots_busy[i]=true;pid=next_pid++;
             if(!next_pid) next_pid=1;
             if(life) {
-                if(root_token && life->reservation) life->reservation=false;
+                if(root_token && life->reservation) {
+                    display_root=life->display_reservation;
+                    life->reservation=false;life->display_reservation=false;
+                }
                 else {life->members++;if(life->members>life->peak)life->peak=life->members;}
                 if(root_token)life->root_reserved=true;
             }
@@ -1515,9 +1625,11 @@ static struct process *alloc_process_lifetime(const char *path,bool detached,uin
     struct process *process=&processes[slot];
     clear_process(process);
     process->active=true;process->detached=detached;process->pid=pid;
-    process->lifetime=token;
+    process->lifetime=token;process->display_scope_root=display_root;
     process->parent_pid=process_pid(parent);
-    if(parent) { process->creation_mask=parent->creation_mask;process->fsize_limit=parent->fsize_limit;process->signal_ignore_mask=parent->signal_ignore_mask;
+    if(parent) { process->credentials=parent->credentials;process->local_name=parent->local_name;
+        process->desktop_creation_defaults=parent->desktop_creation_defaults;
+        process->creation_mask=parent->creation_mask;process->fsize_limit=parent->fsize_limit;process->signal_ignore_mask=parent->signal_ignore_mask;
         copy_process_path(process->cwd,sizeof(process->cwd),parent->cwd);
         copy_process_path(process->cwd_storage,sizeof(process->cwd_storage),parent->cwd_storage); }
     process->usr1_action.mode=(process->signal_ignore_mask&(1ull<<SRV_SIGNAL_USR1)) ?
@@ -2468,6 +2580,8 @@ static int64_t load_elf_image_checked(const char *path,struct process *process,u
     if(result>=0) result=current?process_path_context_for(current,SRV_PATH_RESOLVE,path,logical,sizeof(logical)):
         (copy_process_path(logical,sizeof(logical),path)?0:SRV_ERR_NAMETOOLONG);
     if(result>=0) result=vfs_namespace_system_path(logical,storage,sizeof(storage));
+    if(result>=0 && current && current->credentials.uid)
+        result=vfs_check_access(storage,current->credentials.uid,current->credentials.gid,1);
     if(result>=0) result=load_elf_image_checked_impl(storage,process,stack_top,entry_out);
     process_service_end(scope);
     process_latency_end(LATENCY_PROCESS_IMAGE,span);return result;
@@ -2510,6 +2624,8 @@ static int64_t load_spawn_image_checked(struct process *parent,struct process *c
     if(result>=0) result=parent?process_path_context_for(parent,SRV_PATH_RESOLVE,path,logical,sizeof(logical)):
         (copy_process_path(logical,sizeof(logical),path)?0:SRV_ERR_NAMETOOLONG);
     if(result>=0) result=vfs_namespace_system_path(logical,storage,sizeof(storage));
+    if(result>=0 && parent && parent->credentials.uid)
+        result=vfs_check_access(storage,parent->credentials.uid,parent->credentials.gid,1);
     process_service_end(preparation);
     if(result>=0) {
         struct process_service_scope scope=process_spawn_image_scope(parent,child,storage,snapshot,sizeof(snapshot));
@@ -2615,6 +2731,11 @@ bool process_run_elf(const char *path) {
 }
 
 bool process_run_elf_args(const char *path, const char *args) {
+    return process_run_elf_args_status(path,args,NULL);
+}
+
+bool process_run_elf_args_status(const char *path, const char *args, unsigned *status) {
+    if(status) *status=1;
     if (path == NULL || path[0] == '\0') {
         return false;
     }
@@ -2639,6 +2760,7 @@ bool process_run_elf_args(const char *path, const char *args) {
     }
 
     bool ok = enter_process(process, "run");
+    if(status) *status=process->exit_status;
     console_printf("run: pid=%u exited status=%u\n", process->pid, process->exit_status);
     release_process(process);
     return ok;
@@ -2756,6 +2878,19 @@ int64_t process_spawn_elf_args_redirect(const char *path,
 static struct process_pipe *pipe_at(uint64_t);
 static bool process_private_spawn_stdio(struct process *,struct process *,int64_t,int64_t,int64_t);
 static bool process_private_spawn_cleanup(struct process *);
+
+static bool private_terminal_peer(const struct process *caller,const struct process *peer,uint64_t tty) {
+    return caller->lifetime && peer->allocated && peer->lifetime==caller->lifetime &&
+        peer->credentials.uid==caller->credentials.uid && peer->credentials.gid==caller->credentials.gid &&
+        peer->controlling_tty==tty;
+}
+
+static bool private_terminal_group(const struct process *caller,uint64_t tty,uint64_t group) {
+    for(unsigned i=0;i<PROCESS_MAX_PROCESSES;i++)
+        if(private_terminal_peer(caller,&processes[i],tty) && processes[i].process_group==group)return true;
+    return false;
+}
+
 static int64_t process_spawn_exec_source(uint64_t scope_token,const char *path,
     uint64_t argc,
     const char *const *argv,
@@ -2802,6 +2937,15 @@ static int64_t process_spawn_exec_source(uint64_t scope_token,const char *path,
     } else if(!error && (!(view?process_private_spawn_stdio(child,parent,stdin_fd,stdout_fd,stderr_fd):
         process_configure_stdio_fds(child,parent,stdin_fd,stdout_fd,stderr_fd)) ||
         !process_apply_spawn_file_actions(child,parent,file_actions,file_action_count))) error=SRV_ERR_BADF;
+    struct process_file *terminal_input=process_file_at(child,0);
+    if(!error && terminal_input && terminal_input->type==PROCESS_FILE_PTY_SLAVE)
+        child->controlling_tty=terminal_input->handle;
+    struct pty_model *terminal=pty_state(child->controlling_tty);
+    bool join_group=process_group && process_group!=UINT64_MAX;
+    bool terminal_attributes=(signal_flags&(SRV_EXEC_INHERIT_FILES|SRV_EXEC_SET_SIGNAL_DEFAULT|SRV_EXEC_SET_SIGNAL_MASK))!=0;
+    if(!error && parent->credentials.uid && (!detached || foreground || join_group || terminal_attributes) &&
+       (!terminal || (join_group && !private_terminal_group(parent,child->controlling_tty,process_group))))
+        error=SRV_ERR_PERM;
     if(error) {
         cleanup_process_address_space(child);
         if(view)(void)process_private_spawn_cleanup(child);else (void)cleanup_process_files(child);
@@ -2809,9 +2953,6 @@ static int64_t process_spawn_exec_source(uint64_t scope_token,const char *path,
         return error;
     }
 
-    struct process_file *terminal_input=process_file_at(child,0);
-    if(terminal_input && terminal_input->type==PROCESS_FILE_PTY_SLAVE)
-        child->controlling_tty=terminal_input->handle;
     if (process_group == UINT64_MAX) {
         child->process_group = child->pid;
     } else if (process_group != 0) {
@@ -2824,7 +2965,6 @@ static int64_t process_spawn_exec_source(uint64_t scope_token,const char *path,
         child->main_signal_mask = signal_mask;
     }
     if (foreground && child->process_group != 0) {
-        struct pty_model *terminal=pty_state(child->controlling_tty);
         if(terminal) terminal->foreground_group=child->process_group;
         else if(!child->controlling_tty) foreground_process_group = child->process_group;
     }
@@ -3328,7 +3468,7 @@ static bool process_configure_stdio_fds(struct process *child, struct process *p
     return true;
 }
 
-static int64_t process_spawn_background_elf_args_quiet_flag(const char *path, const char *args, bool quiet, uint64_t lifetime) {
+static int64_t process_spawn_background_elf_args_quiet_pipe(const char *path, const char *args, bool quiet, uint64_t lifetime, struct process_pipe_handoff *ticket) {
     if (path == NULL || path[0] == '\0') {
         return -1;
     }
@@ -3339,14 +3479,18 @@ static int64_t process_spawn_background_elf_args_quiet_flag(const char *path, co
     }
 
     if (!allocate_kernel_stack(process)) {
+        if(ticket) (void)process_pipe_handoff_finish(ticket);
         release_process(process);
         return -1;
     }
 
     if (!load_elf_image(path, process, USER_STACK_TOP, &process->entry) ||
         !setup_process_arguments(process, path, args != NULL ? args : "") ||
-        process_prepare_image(process) < 0) {
+        process_prepare_image(process) < 0 ||
+        (ticket && !process_pipe_handoff_install(lifetime_find(lifetime),process,ticket))) {
+        if(ticket) (void)cleanup_process_files(process);
         cleanup_process_address_space(process);
+        if(ticket) (void)process_pipe_handoff_finish(ticket);
         release_process(process);
         return -1;
     }
@@ -3354,12 +3498,19 @@ static int64_t process_spawn_background_elf_args_quiet_flag(const char *path, co
     uint64_t pid = process->pid;
     process->quiet = quiet;
     if (!scheduler_spawn("user", background_process_thread, process)) {
+        if(ticket) (void)cleanup_process_files(process);
         cleanup_process_address_space(process);
+        if(ticket) (void)process_pipe_handoff_finish(ticket);
         release_process(process);
         return -1;
     }
 
     return (int64_t)pid;
+}
+
+static int64_t process_spawn_background_elf_args_quiet_flag(const char *path,
+    const char *args,bool quiet,uint64_t lifetime) {
+    return process_spawn_background_elf_args_quiet_pipe(path,args,quiet,lifetime,NULL);
 }
 
 int64_t process_lifetime_spawn(uint64_t token,const char *path,const char *args) {
@@ -3526,7 +3677,8 @@ bool process_try_wait_retired_checked(uint64_t pid,process_wait_copy_fn copy,voi
 }
 static bool process_wait_ready(void *arg) {
     const struct process_wait_request *request=arg;
-    return process_signal_pending_current() || find_reapable_process(request)!=NULL || !has_wait_target(request);
+    return process_should_exit_current() || process_signal_pending_current() ||
+        find_reapable_process(request)!=NULL || !has_wait_target(request);
 }
 struct process_event_request {
     struct process_wait_request target;
@@ -3551,6 +3703,7 @@ static int64_t process_wait_request(struct process_wait_request request,uint64_t
     process_wait_copy_fn copy,void *context) {
     for (;;) {
         uint64_t flags=process_irq_save();
+        if(process_should_exit_current()) {process_irq_restore(flags);return SRV_ERR_INTR;}
         struct process *process = find_reapable_process(&request);
         uint64_t encoded=process?(posix_status?
             (process->killed && process->kill_signal ? (process->kill_signal&0x7f):((process->exit_status&0xff)<<8)):
@@ -3685,6 +3838,9 @@ bool process_signal_target(int64_t pid, uint64_t signal) {
     if (pid > 0) {
         return process_signal_pid((uint64_t)pid, signal);
     }
+    struct process *caller=process_current();
+    bool restricted=caller && caller->credentials.uid;
+    if(restricted && (pid==-1 || !pty_state(caller->controlling_tty)))return false;
 
     uint64_t target_group = 0;
     if (pid == 0) {
@@ -3702,6 +3858,7 @@ bool process_signal_target(int64_t pid, uint64_t signal) {
         if (!candidate->allocated) {
             continue;
         }
+        if(restricted && !private_terminal_peer(caller,candidate,caller->controlling_tty))continue;
         if (pid == -1) {
             if (!candidate->active && !candidate->reapable) {
                 continue;
@@ -4174,6 +4331,12 @@ static int64_t process_path_context_for(struct process *process,uint64_t operati
         if(!path) return SRV_ERR_FAULT;
         if(!path[0]) return SRV_ERR_NOENT;
         if(!copy_process_path(resolved,sizeof(resolved),path[0]=='/'?"/":process->cwd)) return SRV_ERR_NAMETOOLONG;
+        if(process->credentials.uid) {
+            char storage[PROCESS_PATH_MAX];
+            int64_t error=vfs_namespace_system_path(resolved,storage,sizeof(storage));
+            if(error>=0) error=vfs_check_access(storage,process->credentials.uid,process->credentials.gid,1);
+            if(error<0) return error;
+        }
         uint64_t length=0;while(resolved[length]) length++;
         uint64_t at=0;
         while(path[at]) {
@@ -4202,6 +4365,10 @@ static int64_t process_path_context_for(struct process *process,uint64_t operati
                 if(!node && operation==SRV_PATH_RESOLVE_DIRECTORY && !path[next]) continue;
                 if(!node) return SRV_ERR_NOENT;
                 if(node->type!=VFS_NODE_DIRECTORY) return SRV_ERR_NOTDIR;
+                if(process->credentials.uid) {
+                    error=vfs_check_access(storage,process->credentials.uid,process->credentials.gid,1);
+                    if(error<0) return error;
+                }
             }
         }
         if(operation==SRV_PATH_CHDIR) {
@@ -4211,6 +4378,10 @@ static int64_t process_path_context_for(struct process *process,uint64_t operati
             const struct vfs_node *node=vfs_lookup(storage);
             if(!node) return SRV_ERR_NOENT;
             if(node->type!=VFS_NODE_DIRECTORY) return SRV_ERR_NOTDIR;
+            if(process->credentials.uid) {
+                error=vfs_check_access(storage,process->credentials.uid,process->credentials.gid,1);
+                if(error<0) return error;
+            }
             copy_process_path(process->cwd,sizeof(process->cwd),resolved);
             copy_process_path(process->cwd_storage,sizeof(process->cwd_storage),storage);
             return 0;
@@ -4247,6 +4418,86 @@ bool process_has_open_vfs_prefix(const char *prefix) {
 
 struct process *process_current(void) {
     return (struct process *)scheduler_current_user_context();
+}
+
+struct process_credentials process_get_credentials(const struct process *process) {
+    return process ? process->credentials : (struct process_credentials){0};
+}
+
+const struct srv_process_local_name *process_get_local_name(const struct process *process) {
+    return process && process->local_name.name[0] ? &process->local_name : NULL;
+}
+
+static int64_t process_drop_credentials_impl(uint64_t uid, uint64_t gid,bool terminal_drop,
+    const struct srv_process_local_name *name) {
+    uint64_t irq=process_irq_save();
+    struct process *p=process_current();
+    int64_t result=SRV_ERR_PERM;
+    if(!p || p->credentials.uid || !uid || !gid) goto done;
+    result=SRV_ERR_BUSY;
+    /* The designated reaper must retain its privilege while it owns orphan
+     * collection; an irreversible drop must not retain that authority. */
+    if(p->pid==system_reaper_pid || process_current_user_thread() ||
+       process_signal_records_active(p) || p->owned_user_scope || p->owned_desktops ||
+       p->pending_signals || p->main_pending_signals) goto done;
+    for(unsigned i=0;i<PROCESS_MAX_USER_THREADS;i++) if(p->user_threads[i].used) goto done;
+    for(unsigned i=0;i<PROCESS_MAX_MMAP_REGIONS;i++)
+        if(p->mmap_regions[i].used && !p->mmap_regions[i].anonymous) goto done;
+    if(terminal_drop) {
+        struct process_lifetime *life=lifetime_find(p->lifetime);
+        struct process *owner=life?life->owner:NULL;
+        if(!p->allocated || !p->active || p->exiting || p->killed ||
+           !life || !life->user || life->revoked || !life->members || !owner ||
+           !owner->allocated || !owner->active || owner->exiting || owner->killed ||
+           owner->credentials.uid || owner->owned_user_scope!=life->token ||
+           p->parent_pid!=owner->pid) goto done;
+        uint64_t handle=p->controlling_tty;
+        struct pty_model *tty=handle?pty_state(handle):NULL;
+        if(!tty || tty->master_closed || tty->slave_closed || !p->process_group ||
+           tty->foreground_group!=p->process_group) goto done;
+        bool owner_master=false;
+        for(unsigned i=0;i<PROCESS_MAX_OPEN_FILES;i++) {
+            struct process_file *file=&p->files[i];
+            if(i<3) {
+                if(!file->used || file->type!=PROCESS_FILE_PTY_SLAVE || file->handle!=handle) goto done;
+            } else if(file->used) goto done;
+            if(owner->files[i].used && owner->files[i].type==PROCESS_FILE_PTY_MASTER &&
+               owner->files[i].handle==handle) owner_master=true;
+        }
+        if(!owner_master) goto done;
+    } else for(unsigned i=0;i<PROCESS_MAX_OPEN_FILES;i++) if(p->files[i].used &&
+        (i>2 || p->files[i].type!=PROCESS_FILE_STDIO || p->files[i].handle!=i)) goto done;
+#if !defined(SRVROS_PROCESS_HOST_TEST) || defined(SRVROS_STREAM_PROCESS_HOST_TEST)
+    if(file_stream_owned(p->stream_instance)) goto done;
+#endif
+    p->credentials=(struct process_credentials){.uid=uid,.gid=gid};
+    if(name) {
+        p->local_name=*name;
+        if(!terminal_drop) {
+            p->creation_mask=0077;
+            p->desktop_creation_defaults=true;
+        }
+    }
+    result=0;
+done:
+    process_irq_restore(irq);
+    return result;
+}
+int64_t process_drop_credentials(uint64_t uid,uint64_t gid) {
+    return process_drop_credentials_impl(uid,gid,false,NULL);
+}
+int64_t process_drop_credentials_terminal(uint64_t uid,uint64_t gid) {
+    return process_drop_credentials_impl(uid,gid,true,NULL);
+}
+int64_t process_drop_credentials_local(uint64_t uid,uint64_t gid,bool terminal,
+    const struct srv_process_local_name *name) {
+    if(!name || name->name[0]<'a' || name->name[0]>'z') return SRV_ERR_INVAL;
+    for(unsigned i=1;i<sizeof(name->name);i++) {
+        char c=name->name[i];
+        if(!c) return process_drop_credentials_impl(uid,gid,terminal,name);
+        if((c<'a' || c>'z') && (c<'0' || c>'9') && c!='-' && c!='_') return SRV_ERR_INVAL;
+    }
+    return SRV_ERR_INVAL;
 }
 
 static struct process_user_thread *process_find_user_thread(struct process *process, uint64_t tid) {
@@ -4780,6 +5031,39 @@ uint64_t process_parent_pid(const struct process *process) {
 
 const char *process_name(const struct process *process) {
     return process != NULL ? process->name : "";
+}
+
+/* Normalize namespace aliases and compare on component boundaries. Case
+ * folding conservatively covers exFAT aliases. */
+int64_t process_exec_tree_busy(const char *path) {
+    char root[PROCESS_PATH_MAX], executable[PROCESS_PATH_MAX];
+    if (path[0] != '/' || !path[1]) return SRV_ERR_INVAL;
+    uint64_t irq = process_irq_save();
+    int64_t result = vfs_namespace_system_path(path, root, sizeof(root));
+    if (result >= 0) {
+        size_t length = local_strlen_limit(root, sizeof(root));
+        result = 0;
+        for (unsigned i = 0; i < PROCESS_MAX_PROCESSES; i++) {
+            const struct process *candidate = processes + i;
+            if (!candidate->allocated || candidate->reapable || !candidate->executable_path[0] ||
+                (process_get_credentials(process_current()).uid && candidate->lifetime!=process_current()->lifetime) ||
+                vfs_namespace_system_path(candidate->executable_path, executable, sizeof(executable)) < 0)
+                continue;
+            size_t n = 0;
+            for (; n < length; n++) {
+                unsigned a = root[n], b = executable[n];
+                if (a >= 'A' && a <= 'Z') a += 'a' - 'A';
+                if (b >= 'A' && b <= 'Z') b += 'a' - 'A';
+                if (a != b) break;
+            }
+            if (n == length && executable[n] == '/') {
+                result = 1;
+                break;
+            }
+        }
+    }
+    process_irq_restore(irq);
+    return result;
 }
 
 const char *process_executable_path(const struct process *process) {
@@ -5732,6 +6016,14 @@ int64_t process_file_open_flags(struct process *process,const char *path,uint64_
     if(result<0) { process_service_end(scope);return result; }
     result=vfs_namespace_system_path(logical,storage,sizeof(storage));
     if(result<0) { process_service_end(scope);return result; }
+    if(process && process->credentials.uid) {
+        const struct vfs_node *node=vfs_lookup(storage);
+        unsigned access=((flags&SRV_OPEN_READ)?4:0)|((flags&SRV_OPEN_WRITE)?2:0);
+        if(node) result=vfs_check_access(storage,process->credentials.uid,process->credentials.gid,access);
+        else if(flags&SRV_OPEN_CREATE) result=vfs_check_parent_access(storage,process->credentials.uid,process->credentials.gid,3);
+        else result=SRV_ERR_NOENT;
+        if(result<0) { process_service_end(scope);return result; }
+    }
     if(process_stream_busy(storage,false)) { process_service_end(scope);return SRV_ERR_BUSY; }
     if(flags&(SRV_OPEN_WRITE|SRV_OPEN_CREATE)) result=process_file_open_write_raw(process,storage,flags);
     else {
@@ -5762,6 +6054,7 @@ int64_t process_file_open_flags(struct process *process,const char *path,uint64_
 }
 
 int64_t process_file_open_write(struct process *process, const char *path, uint64_t flags) {
+    if(process && process->credentials.uid) return process_file_open_flags(process,path,flags);
     struct process_service_scope scope=process_service_begin();
 #if !defined(SRVROS_PROCESS_HOST_TEST) || defined(SRVROS_PROCESS_SERVICE_HOST_TEST)
     if(!scope.held) { process_service_end(scope);return SRV_ERR_IO; }
@@ -5831,8 +6124,13 @@ static int64_t process_file_open_write_raw(struct process *process, const char *
         (void)content_release(write->content);*write=(struct process_write_file){0};return SRV_ERR_NOMEM;
     }
     uint64_t mode=(flags&SRV_OPEN_PERMISSIONS)?
-        ((flags&SRV_OPEN_MODE_MASK)>>SRV_OPEN_MODE_SHIFT)&~process->creation_mask:UINT64_MAX;
-    if(ensure_empty && !exfat_write_file_mode(path,NULL,0,mode)) {
+        creation_mode_for(process,path,(flags&SRV_OPEN_MODE_MASK)>>SRV_OPEN_MODE_SHIFT):UINT64_MAX;
+    if(process->credentials.uid && !exists && mode==UINT64_MAX)
+        mode=creation_mode_for(process,path,0666);
+    if(process->credentials.uid && mode!=UINT64_MAX) mode&=0777;
+    if(ensure_empty && !(process->credentials.uid && !exists ?
+        exfat_write_file_owned(path,NULL,0,mode,process->credentials.uid,process->credentials.gid) :
+        exfat_write_file_mode(path,NULL,0,mode))) {
         (void)content_release(write->content);*write=(struct process_write_file){0};return SRV_ERR_IO;
     }
     if(ensure_empty) {
@@ -6045,6 +6343,37 @@ static uint64_t pipe_alloc(void) {
     return 0;
 }
 
+/* A packet occupies two little-endian length bytes followed by its payload in
+ * the same ring. The rights queue continues to address the record start. */
+#define PIPE_PACKET_HEADER_SIZE 2u
+_Static_assert(SRV_PIPE_MESSAGE_MAX <= UINT16_MAX, "pipe packet length fits header");
+
+static bool pipe_has_space(const struct process_pipe *pipe, uint64_t length) {
+    uint64_t overhead = pipe->seqpacket ? PIPE_PACKET_HEADER_SIZE : 0;
+    return length + overhead <= PROCESS_PIPE_CAPACITY - pipe->size;
+}
+
+static uint64_t pipe_payload_pos(const struct process_pipe *pipe, uint64_t pos) {
+    return pipe->seqpacket ? (pos + PIPE_PACKET_HEADER_SIZE) % PROCESS_PIPE_CAPACITY : pos;
+}
+
+static uint64_t pipe_packet_length(const struct process_pipe *pipe) {
+    uint64_t pos = pipe->read_pos;
+    return (uint64_t)pipe->buffer[pos] |
+        ((uint64_t)pipe->buffer[(pos + 1) % PROCESS_PIPE_CAPACITY] << 8);
+}
+
+static void pipe_publish_write(struct process_pipe *pipe, uint64_t length) {
+    uint64_t pos = pipe->write_pos;
+    if (pipe->seqpacket) {
+        pipe->buffer[pos] = (uint8_t)length;
+        pipe->buffer[(pos + 1) % PROCESS_PIPE_CAPACITY] = (uint8_t)(length >> 8);
+        pipe->size += PIPE_PACKET_HEADER_SIZE;
+    }
+    pipe->write_pos = (pipe_payload_pos(pipe, pos) + length) % PROCESS_PIPE_CAPACITY;
+    pipe->size += length;
+}
+
 static void pipe_ref(uint64_t handle, bool write_end) {
     struct process_pipe *pipe = pipe_at(handle);
     if (pipe == NULL) {
@@ -6135,7 +6464,7 @@ static void pipe_rights_collect(void) {
         }
         for (unsigned l = 0; l < PROCESS_MAX_UNIX_LISTENERS; l++) {
             if (!unix_listeners[l].used) continue;
-            for (unsigned i = 0; i < PROCESS_UNIX_ACCEPT_QUEUE; i++)
+            for (unsigned i = 0; i < SRV_UNIX_LISTEN_BACKLOG_MAX; i++)
                 if (unix_listeners[l].queue[i].used)
                     pipe_rights_count_file(&unix_listeners[l].queue[i].file, reader_inflight, listener_inflight);
         }
@@ -6160,7 +6489,7 @@ static void pipe_rights_collect(void) {
             }
             for (unsigned l = 0; l < PROCESS_MAX_UNIX_LISTENERS; l++) {
                 if (!listeners[l]) continue;
-                for (unsigned i = 0; i < PROCESS_UNIX_ACCEPT_QUEUE; i++)
+                for (unsigned i = 0; i < SRV_UNIX_LISTEN_BACKLOG_MAX; i++)
                     if (unix_listeners[l].queue[i].used)
                         changed |= pipe_rights_mark_file(&unix_listeners[l].queue[i].file, readers, listeners);
             }
@@ -6206,6 +6535,138 @@ static void pipe_close(uint64_t handle, bool write_end) {
      * close completes; arbitrary file releases may sleep or reenter. */
     scheduler_wake_all(&pipe_wait_queue);
     process_file_poll_wake();
+}
+
+/* The lifetime table is the authoritative capability store. Its monotonically
+ * issued tokens are never reused; ticket self-address alone cannot authorize a
+ * copied/restored record after finish/release or pipe index reuse. */
+static struct process_lifetime *process_pipe_handoff_find(const struct process_pipe_handoff *t) {
+    if(!t || t->self!=(uintptr_t)t || !t->token) return NULL;
+    struct process_lifetime *life=lifetime_find(t->token);
+    return life && !life->user && life->handoff.ticket==t ? life : NULL;
+}
+static void process_pipe_handoff_drop(struct process_lifetime *life) {
+    if(life && life->handoff.owns_writer) {
+        pipe_close(life->handoff.pipe,true);
+        life->handoff.owns_writer=false;
+    }
+}
+static bool process_pipe_handoff_install(struct process_lifetime *life,
+    struct process *child,struct process_pipe_handoff *t) {
+    uint64_t irq=process_irq_save();bool ok=false;
+    if(!life || life->user || life->revoked || life->members!=1 || !child ||
+       !child->allocated || !child->active || child->killed || child->exiting ||
+       !child->image_generation || !child->address_space || life->handoff.ticket!=t ||
+       life->handoff.closed || life->handoff.owns_writer || child->lifetime!=life->token ||
+       child->files[3].used || child->files[4].used) goto out;
+    uint64_t fds[2];if(process_file_pipe(child,fds)<0) goto out;
+    /* Fresh quiet constructor has only STDIO0..2. No parent is fabricated. */
+    if(fds[0]!=3 || fds[1]!=4) {
+        (void)process_file_close(child,fds[0]);(void)process_file_close(child,fds[1]);goto out;
+    }
+    if(process_file_set_flags(child,3,SRV_FD_NONBLOCK)<0) {
+        (void)process_file_close(child,3);(void)process_file_close(child,4);goto out;
+    }
+    life->handoff=(struct process_pipe_handoff_record){.ticket=t,.pid=child->pid,
+        .image_generation=child->image_generation,.address_space=child->address_space,
+        .pipe=child->files[4].handle,.fd_generation=child->file_generations[3],.owns_writer=true};
+    /* Move, do not close/clone: the original writer ref now belongs to life. */
+    for(uint64_t i=0;i<sizeof(child->files[4]);i++)((uint8_t *)&child->files[4])[i]=0;
+    if(child->file_generations[4]!=UINT64_MAX)child->file_generations[4]++;
+    ok=true;
+out: process_irq_restore(irq);return ok;
+}
+int64_t process_lifetime_spawn_pipe(uint64_t token,const char *path,const char *args,
+    struct process_pipe_handoff *t) {
+    if(process_current() || !path || !path[0] || !t || t->self || t->token)return SRV_ERR_INVAL;
+    uint64_t irq=process_irq_save();struct process_lifetime *life=lifetime_find(token);
+    bool claim=life && !life->user && !life->revoked && !life->root_reserved &&
+        !life->members && !life->handoff.ticket;
+    if(claim) {t->self=(uintptr_t)t;t->token=token;life->handoff.ticket=t;}
+    process_irq_restore(irq);if(!claim)return SRV_ERR_INVAL;
+    int64_t pid=process_spawn_background_elf_args_quiet_pipe(path,args,true,token,t);
+    if(pid<0)(void)process_pipe_handoff_finish(t);
+    return pid;
+}
+static bool process_pipe_handoff_current_locked(struct process_lifetime *life) {
+    if(!life || life->user || life->members!=1 || !life->root_reserved ||
+       life->handoff.closed || life->handoff.published || !life->handoff.owns_writer)return false;
+    const struct process_pipe_handoff_record *r=&life->handoff;
+    struct process *p=NULL;
+    for(unsigned i=0;i<PROCESS_MAX_PROCESSES;i++)if(processes[i].allocated && processes[i].pid==r->pid){p=&processes[i];break;}
+    if(!p || !p->active || p->killed || p->exiting || !p->startup_ready ||
+       p->lifetime!=life->token || p->image_generation!=r->image_generation ||
+       p->address_space!=r->address_space || p->file_generations[3]!=r->fd_generation ||
+       !p->files[3].used || p->files[3].type!=PROCESS_FILE_PIPE_READ ||
+       p->files[3].handle!=r->pipe || !process_file_nonblocking(p,3))return false;
+    for(unsigned i=0;i<PROCESS_MAX_USER_THREADS;i++)if(p->user_threads[i].used)return false;
+    struct process_pipe *pipe=pipe_at(r->pipe);
+    if(!pipe || pipe->refs!=2 || pipe->read_refs!=1 || pipe->write_refs!=1 ||
+       pipe->size || pipe->read_pos || pipe->write_pos)return false;
+    for(unsigned i=0;i<PROCESS_PIPE_RIGHTS_QUEUE;i++)if(pipe->rights[i].used)return false;
+    return true;
+}
+bool process_pipe_handoff_current(const struct process_pipe_handoff *t) {
+    if(process_current())return false;
+    uint64_t irq=process_irq_save();bool ok=process_pipe_handoff_current_locked(process_pipe_handoff_find(t));
+    process_irq_restore(irq);return ok;
+}
+bool process_pipe_handoff_bound(const struct process_pipe_handoff *t,
+    struct process_pipe_identity *out) {
+    if(process_current() || !out)return false;
+    uint64_t irq=process_irq_save();struct process_lifetime *life=process_pipe_handoff_find(t);
+    bool ok=life && life->handoff.pid && life->handoff.image_generation;
+    if(ok)*out=(struct process_pipe_identity){.pid=life->handoff.pid,
+        .lifetime=life->token,.image_generation=life->handoff.image_generation};
+    process_irq_restore(irq);return ok;
+}
+bool process_pipe_handoff_identity(const struct process_pipe_handoff *t,
+    struct process_pipe_identity *out) {
+    if(process_current() || !out)return false;
+    uint64_t irq=process_irq_save();struct process_lifetime *life=process_pipe_handoff_find(t);
+    bool ok=process_pipe_handoff_current_locked(life);
+    if(ok)*out=(struct process_pipe_identity){.pid=life->handoff.pid,
+        .lifetime=life->token,.image_generation=life->handoff.image_generation};
+    process_irq_restore(irq);return ok;
+}
+int64_t process_pipe_handoff_publish(struct process_pipe_handoff *t,const uint8_t *bytes,uint64_t n) {
+    if(process_current())return SRV_ERR_INVAL;
+    uint64_t irq=process_irq_save();struct process_lifetime *life=process_pipe_handoff_find(t);
+    int64_t result=SRV_ERR_BADF;
+    if(!life || life->handoff.closed)goto out;
+    if(!bytes || !n || n>PROCESS_PIPE_HANDOFF_MAX) {result=SRV_ERR_INVAL;goto fail;}
+    if(!life->revoked || !process_pipe_handoff_current_locked(life))goto fail;
+    struct process_pipe *pipe=pipe_at(life->handoff.pipe);
+    /* Empty, original ring is checked above. One bounded transaction; only
+     * ordinary pipe_close's fixed wakeups run, never arbitrary rights release. */
+    copy_bytes(pipe->buffer,bytes,n);pipe->size=n;pipe->write_pos=n;
+    life->handoff.published=true;life->handoff.closed=true;
+    process_pipe_handoff_drop(life);result=(int64_t)n;goto out;
+fail:
+    life->handoff.closed=true;process_pipe_handoff_drop(life);
+out: process_irq_restore(irq);return result;
+}
+bool process_pipe_handoff_retired(const struct process_pipe_handoff *t,uint64_t *status) {
+    if(process_current() || !status)return false;
+    uint64_t irq=process_irq_save();bool ok=false;
+    struct process_lifetime *life=process_pipe_handoff_find(t);struct process *p=NULL;
+    if(!life || !life->handoff.closed || life->handoff.owns_writer)goto out;
+    for(unsigned i=0;i<PROCESS_MAX_PROCESSES;i++)if(processes[i].allocated &&
+        processes[i].pid==life->handoff.pid){p=&processes[i];break;}
+    if(!p || p->lifetime!=life->token || p->parent_pid || p->active || !p->detached ||
+       !p->reapable || p->image_generation || p->address_space || p->mapping_count || p->mappings ||
+       p->kernel_stack || p->kernel_stack_physical || p->kernel_stack_frames ||
+       process_slots_busy[p-processes] || !scheduler_io_process_retired(p))goto out;
+    for(unsigned i=0;i<PROCESS_MAX_OPEN_FILES;i++)if(p->files[i].used)goto out;
+    for(unsigned i=0;i<PROCESS_MAX_USER_THREADS;i++)if(p->user_threads[i].used)goto out;
+    *status=p->exit_status;ok=true;
+out:process_irq_restore(irq);return ok;
+}
+bool process_pipe_handoff_finish(struct process_pipe_handoff *t) {
+    if(process_current())return false;
+    uint64_t irq=process_irq_save();struct process_lifetime *life=process_pipe_handoff_find(t);
+    if(life) {life->handoff.closed=true;process_pipe_handoff_drop(life);}
+    process_irq_restore(irq);return life!=NULL;
 }
 
 static int64_t write_file_close(uint64_t handle) {
@@ -6339,7 +6800,7 @@ static bool pipe_write_ready(void *arg) {
         process_signal_pending_current() ||
         pipe == NULL ||
         pipe->read_refs == 0 ||
-        PROCESS_PIPE_CAPACITY-pipe->size >= wait->minimum;
+        pipe_has_space(pipe, wait->minimum);
 }
 
 int64_t process_file_pipe(struct process *process, uint64_t fds_out[2]) {
@@ -6388,7 +6849,7 @@ int64_t process_file_pipe(struct process *process, uint64_t fds_out[2]) {
     return 0;
 }
 
-int64_t process_file_pipe_pair(struct process *process, uint64_t fds_out[2]) {
+static int64_t pipe_pair_open(struct process *process, uint64_t fds_out[2], bool seqpacket) {
     if (process == NULL || fds_out == NULL) {
         return SRV_ERR_INVAL;
     }
@@ -6420,6 +6881,8 @@ int64_t process_file_pipe_pair(struct process *process, uint64_t fds_out[2]) {
         pipe_close(pipe_ab, true);
         return SRV_ERR_NFILE;
     }
+    pipes[pipe_ab - 1].seqpacket = seqpacket;
+    pipes[pipe_ba - 1].seqpacket = seqpacket;
 
     struct process_file *first_file = &process->files[first_index];
     struct process_file *second_file = &process->files[second_index];
@@ -6440,6 +6903,14 @@ int64_t process_file_pipe_pair(struct process *process, uint64_t fds_out[2]) {
     fds_out[0] = first_index;
     fds_out[1] = second_index;
     return 0;
+}
+
+int64_t process_file_pipe_pair(struct process *process, uint64_t fds_out[2]) {
+    return pipe_pair_open(process, fds_out, false);
+}
+
+int64_t process_file_seqpacket_pair(struct process *process, uint64_t fds_out[2]) {
+    return pipe_pair_open(process, fds_out, true);
 }
 
 static struct process_unix_listener *unix_listener_at(uint64_t handle) {
@@ -6466,7 +6937,7 @@ static uint64_t unix_listener_pending_count(const struct process_unix_listener *
     if (listener == NULL) {
         return 0;
     }
-    for (uint64_t i = 0; i < PROCESS_UNIX_ACCEPT_QUEUE; i++) {
+    for (uint64_t i = 0; i < SRV_UNIX_LISTEN_BACKLOG_MAX; i++) {
         if (listener->queue[i].used) {
             count++;
         }
@@ -6506,7 +6977,7 @@ static void unix_listener_release(uint64_t handle) {
      * new connects from finding this listener during a blocking release. */
     listener->bound = false;
     listener->listening = false;
-    for (uint64_t i = 0; i < PROCESS_UNIX_ACCEPT_QUEUE; i++) {
+    for (uint64_t i = 0; i < SRV_UNIX_LISTEN_BACKLOG_MAX; i++) {
         unix_pending_release(&listener->queue[i]);
     }
     uint8_t *bytes = (uint8_t *)listener;
@@ -6615,8 +7086,8 @@ int64_t process_unix_listen(struct process *process, uint64_t fd, uint64_t backl
     if (backlog == 0) {
         backlog = 1;
     }
-    if (backlog > PROCESS_UNIX_ACCEPT_QUEUE) {
-        backlog = PROCESS_UNIX_ACCEPT_QUEUE;
+    if (backlog > SRV_UNIX_LISTEN_BACKLOG_MAX) {
+        backlog = SRV_UNIX_LISTEN_BACKLOG_MAX;
     }
     listener->backlog = backlog;
     listener->listening = true;
@@ -6637,7 +7108,7 @@ int64_t process_unix_connect(struct process *process, const char *path) {
     }
 
     struct process_unix_pending *pending = NULL;
-    for (uint64_t i = 0; i < PROCESS_UNIX_ACCEPT_QUEUE; i++) {
+    for (uint64_t i = 0; i < SRV_UNIX_LISTEN_BACKLOG_MAX; i++) {
         if (!listener->queue[i].used) {
             pending = &listener->queue[i];
             break;
@@ -6680,7 +7151,7 @@ int64_t process_unix_accept(struct process *process, uint64_t fd) {
         if(!unix_accept_current(&wait)){process_irq_restore(irq);return SRV_ERR_BADF;}
         if(process_should_exit_current()){process_irq_restore(irq);return SRV_ERR_INTR;}
         struct process_unix_pending *pending=NULL;
-        for(unsigned i=0;i<PROCESS_UNIX_ACCEPT_QUEUE;i++)if(listener->queue[i].used){pending=&listener->queue[i];break;}
+        for(unsigned i=0;i<SRV_UNIX_LISTEN_BACKLOG_MAX;i++)if(listener->queue[i].used){pending=&listener->queue[i];break;}
         if(pending) {
             uint64_t index=PROCESS_MAX_OPEN_FILES;
             for(uint64_t i=0;i<PROCESS_MAX_OPEN_FILES;i++)if(!process->files[i].used && process->file_generations[i]!=UINT64_MAX){index=i;break;}
@@ -6714,7 +7185,7 @@ bool process_file_pipe_io_safe(struct process *process, uint64_t fd, uint64_t le
     if(file->type!=PROCESS_FILE_PIPE_DUPLEX &&
        file->type!=(writing?PROCESS_FILE_PIPE_WRITE:PROCESS_FILE_PIPE_READ))return false;
     struct process_pipe *pipe=pipe_at(writing && file->type==PROCESS_FILE_PIPE_DUPLEX?file->aux_handle:file->handle);
-    if(!pipe)return false;
+    if (!pipe || pipe->seqpacket) return false;
     /* Existing byte operations cannot wait on these descriptors. Keep signal
      * dispatch and descriptor release outside an owned storage service window.
      * Called with interrupts disabled; state cannot change before the copy. */
@@ -6779,9 +7250,17 @@ static int64_t pipe_read_common(struct process *process, uint64_t fd, uint8_t *b
             }
             process_irq_restore(irq);return (int64_t)count;
 #else
+            uint64_t consume = count;
+            uint64_t pos = pipe->read_pos;
+            if (pipe->seqpacket && pipe->size) {
+                uint64_t packet = pipe_packet_length(pipe);
+                count = length < packet ? length : packet;
+                consume = packet + PIPE_PACKET_HEADER_SIZE;
+                pos = pipe_payload_pos(pipe, pos);
+            }
             unsigned records = 0;
             while (records < PROCESS_PIPE_RIGHTS_QUEUE && pipe->rights[records].used &&
-                pipe->rights[records].offset < count) records++;
+                pipe->rights[records].offset < consume) records++;
             if (records && !retired) {
                 if (generation == UINT64_MAX) { process_irq_restore(irq); return SRV_ERR_BADF; }
                 process_irq_restore(irq);
@@ -6790,21 +7269,23 @@ static int64_t pipe_read_common(struct process *process, uint64_t fd, uint8_t *b
                 irq = process_irq_save();
                 continue;
             }
-            uint64_t first = PROCESS_PIPE_CAPACITY - pipe->read_pos;
+            uint64_t first = PROCESS_PIPE_CAPACITY - pos;
             if (first > count) first = count;
             if (count) {
                 if (copyout) {
-                    if (!copyout(context, pipe->buffer + pipe->read_pos, first,
+                    if (!copyout(context, pipe->buffer + pos, first,
                         pipe->buffer, count - first)) {
                         process_irq_restore(irq);
                         if (retired) kfree(retired);
                         return SRV_ERR_FAULT;
                     }
                 } else {
-                    copy_bytes(buffer, pipe->buffer + pipe->read_pos, first);
+                    copy_bytes(buffer, pipe->buffer + pos, first);
                     copy_bytes(buffer + first, pipe->buffer, count - first);
                 }
-                pipe_commit_read(pipe, count, retired, records);
+            }
+            if (consume) {
+                pipe_commit_read(pipe, consume, retired, records);
                 scheduler_wake_all(&pipe_wait_queue);
                 process_file_poll_wake();
             }
@@ -6889,16 +7370,17 @@ static int64_t pipe_write_common(struct process *process, uint64_t fd, const uin
     if(file->type!=PROCESS_FILE_PIPE_WRITE || !process_experimental_pipe_simple(pipe)){result=SRV_ERR_NOTSUP;goto out;}
 #endif
     if (!length) { result = 0; goto out; }
+    if (pipe->seqpacket && length > SRV_PIPE_MESSAGE_MAX) { result = SRV_ERR_MSGSIZE; goto out; }
     if (!pipe->read_refs) { result = pipe_broken_write(process, 0); goto out; }
     struct pipe_io_wait wait = {process, fd, process->file_generations[fd],
         file->type == PROCESS_FILE_PIPE_DUPLEX ? file->aux_handle : file->handle,
-        length <= SRV_PIPE_BUF ? length : 1, file->type, true};
+        (pipe->seqpacket || length <= SRV_PIPE_BUF) ? length : 1, file->type, true};
     uint64_t done = 0;
     while (done < length) {
 #ifdef SRVROS_SIGNAL_EXPERIMENTAL_INFO
         if(!process_experimental_pipe_simple(pipe)){result=done?(int64_t)done:SRV_ERR_NOTSUP;goto out;}
 #endif
-        while (PROCESS_PIPE_CAPACITY-pipe->size < wait.minimum && pipe->read_refs > 0) {
+        while (!pipe_has_space(pipe, wait.minimum) && pipe->read_refs > 0) {
             if (process_should_exit_current()) {
                 result = done > 0 ? (int64_t)done : -1;
                 goto out;
@@ -6931,27 +7413,27 @@ static int64_t pipe_write_common(struct process *process, uint64_t fd, const uin
             goto out;
         }
 
-        uint64_t space = PROCESS_PIPE_CAPACITY - pipe->size;
-        if (space < wait.minimum) {
+        if (!pipe_has_space(pipe, wait.minimum)) {
             result = done > 0 ? (int64_t)done : SRV_ERR_INTR;
             goto out;
         }
+        uint64_t space = PROCESS_PIPE_CAPACITY - pipe->size;
         uint64_t remaining = length - done;
         uint64_t count = remaining < space ? remaining : space;
-        uint64_t first = PROCESS_PIPE_CAPACITY - pipe->write_pos;
+        uint64_t pos = pipe_payload_pos(pipe, pipe->write_pos);
+        uint64_t first = PROCESS_PIPE_CAPACITY - pos;
         if (first > count) first = count;
         if (copyin) {
-            if (!copyin(context, done, pipe->buffer + pipe->write_pos, first,
+            if (!copyin(context, done, pipe->buffer + pos, first,
                 pipe->buffer, count - first)) {
                 result = done ? (int64_t)done : SRV_ERR_FAULT;
                 goto out;
             }
         } else {
-            copy_bytes(pipe->buffer + pipe->write_pos, buffer + done, first);
+            copy_bytes(pipe->buffer + pos, buffer + done, first);
             copy_bytes(pipe->buffer, buffer + done + first, count - first);
         }
-        pipe->write_pos = (pipe->write_pos + count) % PROCESS_PIPE_CAPACITY;
-        pipe->size += count;
+        pipe_publish_write(pipe, count);
         done += count;
         scheduler_wake_all(&pipe_wait_queue);
         process_file_poll_wake();
@@ -7039,6 +7521,19 @@ static void file_generation_invalidate(struct process *process,uint64_t fd) {
     scheduler_wake_all(&unix_wait_queue);
 }
 
+int64_t process_file_readable_bytes(struct process *process, uint64_t fd) {
+    struct process_file *file = process_file_at(process, fd);
+    if (!file) return SRV_ERR_BADF;
+    if (file->type == PROCESS_FILE_PIPE_READ || file->type == PROCESS_FILE_PIPE_DUPLEX) {
+        struct process_pipe *pipe = pipe_at(file->handle);
+        if (!pipe) return SRV_ERR_BADF;
+        return pipe->seqpacket && pipe->size ? (int64_t)pipe_packet_length(pipe) : (int64_t)pipe->size;
+    }
+    if (file->type == PROCESS_FILE_NET_CONNECTION || file->type == PROCESS_FILE_NET_UDP)
+        return net_readable_bytes(file->handle);
+    return SRV_ERR_NOTTY;
+}
+
 uint16_t process_file_poll(struct process *process, int64_t fd, uint16_t events) {
 #ifdef SRVROS_SIGNAL_EXPERIMENTAL_INFO
     struct process_file *file=fd>=0?process_file_at(process,(uint64_t)fd):NULL;
@@ -7116,7 +7611,7 @@ uint16_t process_file_poll(struct process *process, int64_t fd, uint16_t events)
         }
         if ((events & SRV_POLLOUT) != 0 &&
             write_pipe->read_refs != 0 &&
-            write_pipe->size < PROCESS_PIPE_CAPACITY) {
+            pipe_has_space(write_pipe, write_pipe->seqpacket ? 0 : 1)) {
             revents |= SRV_POLLOUT;
         }
         if (write_pipe->read_refs == 0) {
@@ -7438,6 +7933,7 @@ static int64_t process_file_send_rights_locked(struct process *process, uint64_t
     if (pipe == NULL || pipe->read_refs == 0) {
         return -1;
     }
+    if (pipe->seqpacket) return SRV_ERR_NOTSUP;
 
     struct process_pipe_rights *slot = NULL;
     for (uint64_t i = 0; i < PROCESS_PIPE_RIGHTS_QUEUE; i++) {
@@ -7529,6 +8025,11 @@ int64_t process_file_recv_rights_checked(struct process *process, uint64_t fd,
             if (retired) kfree(retired);
             return SRV_ERR_BADF;
         }
+        if (pipe->seqpacket) {
+            process_irq_restore(irq);
+            if (retired) kfree(retired);
+            return SRV_ERR_NOTSUP;
+        }
         if (!pipe->rights[0].used || pipe->rights[0].offset != 0) {
             bool copied = copyout(context, NULL, 0, 0);
             process_irq_restore(irq);
@@ -7580,7 +8081,7 @@ int64_t process_file_recv_rights_checked(struct process *process, uint64_t fd,
  * close/reuse wakes the waiter and cannot redirect it to the replacement. */
 struct pipe_message_wait {
     struct process *process;
-    uint64_t fd, generation, handle;
+    uint64_t fd, generation, handle, length;
     bool writing, needs_rights;
     struct process_user_thread *thread;
 };
@@ -7609,19 +8110,26 @@ static bool pipe_message_ready(void *arg) {
     if (!pipe || process->killed || process->exiting || (pending & ~mask)) return true;
     if (!wait->writing) return pipe->size != 0 || pipe->write_refs == 0;
     if (!pipe->read_refs) return true;
-    if (pipe->size == PROCESS_PIPE_CAPACITY) return false;
+    if (!pipe_has_space(pipe, pipe->seqpacket ? wait->length : 1)) return false;
     return !wait->needs_rights || !pipe->rights[PROCESS_PIPE_RIGHTS_QUEUE - 1].used;
 }
 
 int64_t process_file_send_message(struct process *process, uint64_t fd,
     const uint8_t *buffer, uint64_t length, const struct srv_pipe_message *message) {
     if (!message || (!buffer && length) || length > SRV_PIPE_MESSAGE_MAX || message->count > SRV_RIGHTS_MAX ||
-        (message->flags & ~(SRV_PIPE_MSG_DONTWAIT | SRV_PIPE_MSG_NOSIGNAL)) || (message->count && !length)) return SRV_ERR_INVAL;
+        (message->flags & ~(SRV_PIPE_MSG_DONTWAIT | SRV_PIPE_MSG_NOSIGNAL | PROCESS_PIPE_MSG_OVERSIZE)) ||
+        (message->count && !length)) return SRV_ERR_INVAL;
     uint64_t irq = process_irq_save();
     struct process_file *file = process_file_at(process, fd);
     if (!file) { process_irq_restore(irq); return SRV_ERR_BADF; }
     if (file->type != PROCESS_FILE_PIPE_DUPLEX) { process_irq_restore(irq); return SRV_ERR_NOTSUP; }
-    if (!length) { process_irq_restore(irq); return 0; }
+    struct process_pipe *initial_pipe = pipe_at(file->aux_handle);
+    if (!initial_pipe) { process_irq_restore(irq); return SRV_ERR_BADF; }
+    if (initial_pipe->seqpacket && (message->flags & PROCESS_PIPE_MSG_OVERSIZE)) {
+        process_irq_restore(irq);
+        return SRV_ERR_MSGSIZE;
+    }
+    if (!length && !initial_pipe->seqpacket) { process_irq_restore(irq); return 0; }
     /* Do not retain rights across a wait. Revalidate each source when the
      * pipe becomes writable; a source-only close need not wake this waiter. */
     uint64_t source_generations[SRV_RIGHTS_MAX];
@@ -7636,7 +8144,7 @@ int64_t process_file_send_message(struct process *process, uint64_t fd,
             return SRV_ERR_BADF;
         }
     }
-    struct pipe_message_wait wait = {process, fd, process->file_generations[fd], file->aux_handle,
+    struct pipe_message_wait wait = {process, fd, process->file_generations[fd], file->aux_handle, length,
         true, message->count != 0, process_current_user_thread()};
     if (wait.generation == UINT64_MAX) { process_irq_restore(irq); return SRV_ERR_BADF; }
     for (;;) {
@@ -7646,7 +8154,7 @@ int64_t process_file_send_message(struct process *process, uint64_t fd,
             process_irq_restore(irq);
             return (message->flags & SRV_PIPE_MSG_NOSIGNAL) ? SRV_ERR_PIPE : pipe_broken_write(process, 0);
         }
-        if (pipe->size < PROCESS_PIPE_CAPACITY &&
+        if (pipe_has_space(pipe, pipe->seqpacket ? length : 1) &&
             (!wait.needs_rights || !pipe->rights[PROCESS_PIPE_RIGHTS_QUEUE - 1].used)) {
             struct process_pipe_rights *rights = NULL;
             if (message->count) {
@@ -7669,12 +8177,14 @@ int64_t process_file_send_message(struct process *process, uint64_t fd,
             if (rights) pipe_rights_present = true;
             uint64_t count = PROCESS_PIPE_CAPACITY - pipe->size;
             if (count > length) count = length;
-            uint64_t first = PROCESS_PIPE_CAPACITY - pipe->write_pos;
+            uint64_t pos = pipe_payload_pos(pipe, pipe->write_pos);
+            uint64_t first = PROCESS_PIPE_CAPACITY - pos;
             if (first > count) first = count;
-            copy_bytes(pipe->buffer + pipe->write_pos, buffer, first);
-            copy_bytes(pipe->buffer, buffer + first, count - first);
-            pipe->write_pos = (pipe->write_pos + count) % PROCESS_PIPE_CAPACITY;
-            pipe->size += count;
+            if (count) {
+                copy_bytes(pipe->buffer + pos, buffer, first);
+                copy_bytes(pipe->buffer, buffer + first, count - first);
+            }
+            pipe_publish_write(pipe, count);
             scheduler_wake_all(&pipe_wait_queue);
             process_file_poll_wake();
             process_irq_restore(irq);
@@ -7704,16 +8214,26 @@ int64_t process_file_recv_message_checked(struct process *process, uint64_t fd,
     struct process_file *file = process_file_at(process, fd);
     if (!file) { failure = SRV_ERR_BADF; goto fail; }
     if (file->type != PROCESS_FILE_PIPE_DUPLEX) { failure = SRV_ERR_NOTSUP; goto fail; }
-    struct pipe_message_wait wait = {process, fd, process->file_generations[fd], file->handle,
+    struct pipe_message_wait wait = {process, fd, process->file_generations[fd], file->handle, 0,
         false, false, process_current_user_thread()};
     if (wait.generation == UINT64_MAX) { failure = SRV_ERR_BADF; goto fail; }
     for (;;) {
         struct process_pipe *pipe = pipe_message_current(&wait);
         if (!pipe) { failure = SRV_ERR_BADF; goto fail; }
-        if (!length || pipe->size || !pipe->write_refs) {
+        if (pipe->size || !pipe->write_refs || (!pipe->seqpacket && !length)) {
             uint64_t count = length < pipe->size ? length : pipe->size;
+            uint64_t consume = count;
+            uint64_t pos = pipe->read_pos;
+            struct srv_pipe_message result = {0};
             unsigned records = 0;
-            if (count && pipe->rights[0].used) {
+            if (pipe->seqpacket && pipe->size) {
+                uint64_t packet = pipe_packet_length(pipe);
+                count = length < packet ? length : packet;
+                consume = packet + PIPE_PACKET_HEADER_SIZE;
+                pos = pipe_payload_pos(pipe, pos);
+                if (count < packet) result.flags |= SRV_PIPE_MSG_TRUNC;
+                records = pipe->rights[0].used && pipe->rights[0].offset == 0;
+            } else if (count && pipe->rights[0].used) {
                 if (pipe->rights[0].offset) {
                     if (count > pipe->rights[0].offset) count = pipe->rights[0].offset;
                 } else {
@@ -7722,6 +8242,7 @@ int64_t process_file_recv_message_checked(struct process *process, uint64_t fd,
                     if (records < PROCESS_PIPE_RIGHTS_QUEUE && pipe->rights[records].used &&
                         count > pipe->rights[records].offset) count = pipe->rights[records].offset;
                 }
+                consume = count;
             }
             /* Detach up to the bounded queue size into heap storage. Never
              * release arbitrary final file references inside the transaction. */
@@ -7732,7 +8253,6 @@ int64_t process_file_recv_message_checked(struct process *process, uint64_t fd,
                 irq = process_irq_save();
                 continue;
             }
-            struct srv_pipe_message result = {0};
             for (unsigned r = 0; r < records; r++) {
                 struct process_pipe_rights *rights = &pipe->rights[r];
                 for (uint64_t i = 0; i < rights->count; i++) {
@@ -7750,10 +8270,10 @@ int64_t process_file_recv_message_checked(struct process *process, uint64_t fd,
                     result.fds[result.count++] = (int32_t)installed;
                 }
             }
-            uint64_t first = PROCESS_PIPE_CAPACITY - pipe->read_pos;
+            uint64_t first = PROCESS_PIPE_CAPACITY - pos;
             if (first > count) first = count;
             if (count) {
-                copy_bytes(buffer, pipe->buffer + pipe->read_pos, first);
+                copy_bytes(buffer, pipe->buffer + pos, first);
                 copy_bytes(buffer + first, pipe->buffer, count - first);
             }
             if (copyout && !copyout(context, buffer, count, &result)) {
@@ -7762,8 +8282,8 @@ int64_t process_file_recv_message_checked(struct process *process, uint64_t fd,
                 goto fail;
             }
             *message = result;
-            if (!(request & SRV_PIPE_MSG_PEEK) && count) {
-                pipe_commit_read(pipe, count, retired, records);
+            if (!(request & SRV_PIPE_MSG_PEEK) && consume) {
+                pipe_commit_read(pipe, consume, retired, records);
                 scheduler_wake_all(&pipe_wait_queue);
                 process_file_poll_wake();
             }
@@ -7826,6 +8346,10 @@ int64_t process_file_get_flags(struct process *process, uint64_t fd) {
         return flags<0?flags:(int64_t)(access|(uint64_t)flags);
     }
     uint64_t *status=endpoint_status_flags(file);
+    if (file->type == PROCESS_FILE_PIPE_DUPLEX) {
+        struct process_pipe *pipe = pipe_at(file->handle);
+        if (pipe && pipe->seqpacket) access |= SRV_FD_SEQPACKET;
+    }
     return access|((status?*status:file->flags)&SRV_FD_NONBLOCK);
 }
 /* Scalar simple-pipe metadata only, revalidated under IF0. No allocation,
@@ -8181,12 +8705,12 @@ int64_t process_file_stat(struct process *process,
         if (pipe == NULL) {
             return -1;
         }
-        *size_out = pipe->size;
+        *size_out = pipe->seqpacket ? 0 : pipe->size;
         *type_out = 0;
         if (metadata_out != NULL) {
             *metadata_out = (struct vfs_metadata) {
                 .inode = file->handle,
-                .mode = VFS_MODE_IFIFO | 0600,
+                .mode = (pipe->seqpacket ? VFS_MODE_IFSOCK : VFS_MODE_IFIFO) | 0600,
                 .nlink = 1,
             };
         }
@@ -8240,6 +8764,12 @@ int64_t process_file_stat(struct process *process,
 int64_t process_file_chmod(struct process *process,uint64_t fd,uint64_t mode) {
     struct process_file_content *content=NULL;
     if(!file_content_for_fd(process_file_at(process,fd),&content)) return SRV_ERR_BADF;
+    if(process->credentials.uid) {
+        struct vfs_metadata metadata=content->orphan_metadata;
+        if(!content->unlinked && !vfs_stat(content->path,&metadata,NULL,NULL))return SRV_ERR_NOENT;
+        if(metadata.uid!=process->credentials.uid)return SRV_ERR_PERM;
+        mode&=0777;
+    }
     if(content->writeback.active)return SRV_ERR_BUSY;
     content_revoke_append(content);
     if(content->unlinked) { content->orphan_metadata.mode=VFS_MODE_IFREG|(mode&07777);return 0; }

@@ -17,6 +17,7 @@ from pathlib import Path
 from contextlib import contextmanager
 import stat
 import subprocess
+import sys
 import struct
 import tarfile
 import uuid
@@ -25,6 +26,7 @@ from types import SimpleNamespace
 import mk_usb_image as usb
 import profile_bundle as profiles
 import profile_image
+import profile_stream
 
 ESP_MIB = 384
 CONFIG = (b'timeout: 0\nserial: yes\n/srvros\n    protocol: limine\n'
@@ -116,39 +118,105 @@ def sync_dir(path):
         os.close(fd)
 
 
-def identity_config(partition_guid):
+def validate_identity_uuid(partition_guid):
+    if type(partition_guid) is not str:
+        raise ValueError('partition GUID must be a canonical nonzero UUID')
+    try:
+        parsed = uuid.UUID(partition_guid)
+    except (ValueError, AttributeError):
+        raise ValueError('partition GUID must be a canonical nonzero UUID') from None
+    if str(parsed) != partition_guid or not parsed.int:
+        raise ValueError('partition GUID must be a canonical nonzero UUID')
+
+
+def identity_config(partition_guid, *, auth=None):
+    validate_identity_uuid(partition_guid)
+    if auth not in (None, 'local', 'desktop', 'recovery'):
+        raise ValueError('invalid local authentication mode')
+    auth_arg = '' if auth is None else f' srvros.auth={auth}'
     return CONFIG.replace(b"    cmdline: srvros.virtio=on\n",
-        f"    cmdline: srvros.virtio=on srvros.root={partition_guid} srvros.root-format=exfat-v1 srvros.root-role=system\n".encode("ascii"))
+        f"    cmdline: srvros.virtio=on srvros.root={partition_guid} srvros.root-format=exfat-v1 srvros.root-role=system{auth_arg}\n".encode('ascii'))
 
 
-def load_profile(path, home, alias, uid, gid):
-    bundle = profiles.decode_json(profiles.read_regular(path))
-    metadata, _, _ = profile_image.validate_request(bundle, home, alias, uid, gid)
-    return bundle, metadata
+def validate_identity_plan(plan):
+    """Validate root-selection and authentication mode fields, without I/O."""
+    if 'console_auth' in plan and plan['console_auth'] is not True:
+        raise ValueError('invalid console authentication flag')
+    if 'desktop_auth' in plan and plan['desktop_auth'] is not True:
+        raise ValueError('invalid desktop authentication flag')
+    if 'console_auth' in plan and 'desktop_auth' in plan:
+        raise ValueError('conflicting authentication flags')
+    selection = plan.get('selection')
+    if selection is None:
+        if any(k in plan for k in ('gpt', 'config', 'console_auth', 'desktop_auth')):
+            raise ValueError('unexpected root selection fields')
+        return None
+    if selection != {'mode': 'identity-bound', 'format': 'exfat-v1', 'role': 'system'}:
+        raise ValueError('invalid root selection')
+    gpt = plan['gpt']
+    if type(gpt) is not dict or set(gpt) != {'disk_guid', 'esp_partition_guid', 'exfat_partition_guid', 'exfat_partition_name'}:
+        raise ValueError('invalid GPT plan')
+    identifiers = [gpt[k] for k in ('disk_guid', 'esp_partition_guid', 'exfat_partition_guid')]
+    for value in identifiers:
+        validate_identity_uuid(value)
+    if len(set(identifiers)) != 3 or gpt['exfat_partition_name'] != 'srvros-system-v1':
+        raise ValueError('invalid identity-bound plan')
+    auth = 'desktop' if plan.get('desktop_auth') else 'local' if plan.get('console_auth') else None
+    config = identity_config(identifiers[2], auth=auth)
+    if plan['config'] != config.decode('ascii'):
+        raise ValueError('invalid identity-bound plan')
+    return selection
 
 
-def prepare(staging_dir, kernel, bootx64, exfat, init, *, identity_bound=False,
+def profile_source(bundle):
+    device, inode, size = bundle.stamp[:3]
+    return {'path': str(bundle.path), 'device': device, 'inode': inode, 'size': size,
+            'sha256': bundle.sha256}
+
+
+def profile_metadata(bundle, home, alias, uid, gid):
+    documents = (entry['path'] for entry in bundle.metadata['documents'])
+    metadata, _, _ = profile_image.profile_layout(bundle.metadata, documents, home, alias, uid, gid)
+    return metadata
+
+
+def load_profile(record, home, alias, uid, gid):
+    with profile_stream.open_bundle(record['path']) as bundle:
+        if profile_source(bundle) != record:
+            raise ValueError('profile bundle changed since it was recorded')
+        return bundle.metadata, profile_metadata(bundle, home, alias, uid, gid)
+
+
+def prepare(staging_dir, kernel, bootx64, exfat, init, *, identity_bound=False, console_auth=False, desktop_auth=False,
             profile_bundle=None, profile_home=None, profile_alias=None, profile_uid=None,
-            profile_gid=None, profile_driver=None):
+            profile_gid=None, profile_driver=None, profile_expected_id=None):
     target = checked_path(staging_dir)
+    if type(console_auth) is not bool or type(desktop_auth) is not bool or (console_auth and desktop_auth):
+        raise ValueError('choose a single local authentication mode')
+    if (console_auth or desktop_auth) and not identity_bound:
+        raise ValueError('local authentication requires identity-bound mode')
     options = (profile_bundle, profile_home, profile_alias, profile_uid, profile_gid, profile_driver)
     if any(value is not None for value in options) and (not identity_bound or any(value is None for value in options)):
         raise ValueError('profile requires identity-bound mode and all profile options')
+    if profile_expected_id is not None:
+        profiles.profile_id(profile_expected_id)
+        if profile_bundle is None:
+            raise ValueError('expected profile identity requires a bundle')
     profile = None
     if profile_bundle is not None:
-        _, profile = load_profile(profile_bundle, profile_home, profile_alias, profile_uid, profile_gid)
         if Path(checked_path(exfat)).stat().st_nlink != 1:
             raise ValueError('profile source exFAT must have a single link')
     sources = {name: source(value) for name, value in
                [('kernel', kernel), ('bootx64', bootx64), ('exfat', exfat), ('init', init)]}
-    if profile is not None:
-        sources['profile_bundle'] = source(profile_bundle)
+    if profile_bundle is not None:
+        with profile_stream.open_bundle(profile_bundle) as bundle:
+            sources['profile_bundle'] = profile_source(bundle)
+            profile = profile_metadata(bundle, profile_home, profile_alias, profile_uid, profile_gid)
         sources['profile_driver'] = source(profile_driver)
         if not os.access(sources['profile_driver']['path'], os.X_OK):
             raise ValueError('profile driver is not executable')
-        _, current = load_profile(sources['profile_bundle']['path'], profile_home, profile_alias, profile_uid, profile_gid)
-        if current != profile or source(sources['profile_bundle']['path']) != sources['profile_bundle']:
-            raise ValueError('profile bundle changed during preparation')
+        if profile_expected_id is not None and profile['profile_id'] != profile_expected_id:
+            raise ValueError('bundle profile identity differs from expected profile identity')
     validate_exfat(sources['exfat']['path'], sources['exfat']['size'])
     for name in ('kernel', 'init'):
         with open(sources[name]['path'], 'rb') as f:
@@ -170,7 +238,12 @@ def prepare(staging_dir, kernel, bootx64, exfat, init, *, identity_bound=False,
                'exfat_partition_guid': str(uuid.uuid4()), 'exfat_partition_name': 'srvros-system-v1'}
         plan['selection'] = {'mode': 'identity-bound', 'format': 'exfat-v1', 'role': 'system'}
         plan['gpt'] = gpt
-        plan['config'] = identity_config(gpt['exfat_partition_guid']).decode('ascii')
+        if console_auth:
+            plan['console_auth'] = True
+        if desktop_auth:
+            plan['desktop_auth'] = True
+        auth = 'desktop' if desktop_auth else 'local' if console_auth else None
+        plan['config'] = identity_config(gpt['exfat_partition_guid'], auth=auth).decode('ascii')
     write_json(target / 'plan.json', plan)
     with open(target / 'plan.sha256', 'x') as f:
         f.write(digest(target / 'plan.json') + '\n')
@@ -300,20 +373,9 @@ def validate_plan(target):
         plan['layout'] != layout(plan['sources']['exfat']['size'])):
         raise ValueError('target or plan identity mismatch')
     uuid.UUID(plan['target_uuid'])
-    selection = plan.get('selection')
-    if selection is not None:
-        if selection != {'mode': 'identity-bound', 'format': 'exfat-v1', 'role': 'system'}:
-            raise ValueError('invalid root selection')
-        gpt = plan['gpt']
-        identifiers = [gpt[k] for k in ('disk_guid', 'esp_partition_guid', 'exfat_partition_guid')]
-        if (any(str(uuid.UUID(value)) != value or uuid.UUID(value).int == 0 for value in identifiers) or
-            len(set(identifiers)) != 3 or gpt['exfat_partition_name'] != 'srvros-system-v1' or
-            plan['config'] != identity_config(gpt['exfat_partition_guid']).decode('ascii')):
-            raise ValueError('invalid identity-bound plan')
-    elif 'gpt' in plan or 'config' in plan:
-        raise ValueError('unexpected root selection fields')
-    for item in plan['sources'].values():
-        if source(item['path']) != item:
+    selection = validate_identity_plan(plan)
+    for name, item in plan['sources'].items():
+        if name != 'profile_bundle' and source(item['path']) != item:
             raise ValueError('source changed since prepare')
     profile = plan.get('profile')
     if (plan['version'] == 2) != (profile is not None):
@@ -322,7 +384,7 @@ def validate_plan(target):
     if profile is not None:
         if not selection or set(profile) != {'profile_id', 'home', 'alias', 'uid', 'gid'}:
             raise ValueError('invalid profile plan')
-        bundle, current = load_profile(plan['sources']['profile_bundle']['path'], profile['home'],
+        bundle, current = load_profile(plan['sources']['profile_bundle'], profile['home'],
                                        profile['alias'], profile['uid'], profile['gid'])
         if current != profile or not os.access(plan['sources']['profile_driver']['path'], os.X_OK):
             raise ValueError('profile plan or driver changed')
@@ -401,8 +463,13 @@ def _apply(target, checkpoint):
     checkpoint('provisioning-started')
     if profile is not None:
         provisioned = target / 'profile.exfat'
-        result = profile_image.provision(exfat_path, provisioned, bundle, profile['home'],
-            profile['alias'], profile['uid'], profile['gid'], plan['sources']['profile_driver']['path'])
+        binding = (profile['home'], profile['alias'], profile['uid'], profile['gid'])
+        driver = plan['sources']['profile_driver']['path']
+        record = plan['sources']['profile_bundle']
+        with profile_stream.open_bundle(record['path']) as opened:
+            if profile_source(opened) != record:
+                raise ValueError('profile bundle changed before provisioning')
+            result = profile_image.provision(exfat_path, provisioned, opened, *binding, driver, fresh=True)
         if (result['profile_id'] != profile['profile_id'] or result['home'] != profile['home'] or
             any(result[key] != profile[key] for key in ('alias', 'uid', 'gid'))):
             raise ValueError('profile provision result mismatch')
@@ -428,8 +495,13 @@ def _apply(target, checkpoint):
     sync_dir(target)
     checkpoint('assembled')
     gpt = verify_image(temp, plan, (target / 'bootstrap.tar').read_bytes())
-    for item in plan['sources'].values():
-        if source(item['path']) != item:
+    for name, item in plan['sources'].items():
+        if name == 'profile_bundle':
+            with profile_stream.open_bundle(item['path']) as opened:
+                actual = profile_source(opened)
+        else:
+            actual = source(item['path'])
+        if actual != item:
             raise ValueError('source changed during build')
     if data_digest(temp, plan['layout']) != exfat_hash or digest(exfat_path) != exfat_hash:
         raise ValueError('image exFAT verification failed')
@@ -629,7 +701,11 @@ def main():
     for name in ('kernel', 'bootx64', 'exfat', 'init'):
         prep.add_argument('--' + name, required=True)
     prep.add_argument('--identity-bound', action='store_true')
-    for name in ('bundle', 'home', 'alias', 'driver'):
+    auth = prep.add_mutually_exclusive_group()
+    auth.add_argument('--console-auth', action='store_true')
+    auth.add_argument('--desktop-auth', action='store_true')
+    sub.add_parser('console-recovery-config').add_argument('root_guid')
+    for name in ('bundle', 'home', 'alias', 'driver', 'expected-id'):
         prep.add_argument('--profile-' + name)
     for name in ('uid', 'gid'):
         prep.add_argument('--profile-' + name, type=int)
@@ -651,7 +727,7 @@ def main():
     export.add_argument('--inspect-driver', required=True)
     export.add_argument('--export-driver', required=True)
     import installation_export_publication as export_publication
-    export.add_argument('--publication-dir')
+    export.add_argument('--publication-dir', required=True)
     export.add_argument('--interrupt-after', choices=export_publication.CHECKPOINTS)
     export_inspect = sub.add_parser('inspect-export')
     export_inspect.add_argument('publication_dir')
@@ -664,11 +740,16 @@ def main():
                                                         'ready-linked', 'ready-published'))
     args = parser.parse_args()
     try:
+        if args.action == 'console-recovery-config':
+            sys.stdout.buffer.write(identity_config(args.root_guid, auth='recovery'))
+            return
         if args.action == 'prepare':
             result = prepare(args.staging_dir, args.kernel, args.bootx64, args.exfat, args.init,
-                identity_bound=args.identity_bound, profile_bundle=args.profile_bundle,
+                identity_bound=args.identity_bound, console_auth=args.console_auth, desktop_auth=args.desktop_auth,
+                profile_bundle=args.profile_bundle,
                 profile_home=args.profile_home, profile_alias=args.profile_alias, profile_uid=args.profile_uid,
-                profile_gid=args.profile_gid, profile_driver=args.profile_driver)
+                profile_gid=args.profile_gid, profile_driver=args.profile_driver,
+                profile_expected_id=args.profile_expected_id)
         elif args.action == 'apply':
             def checkpoint(name):
                 if name == args.interrupt_after:
@@ -681,14 +762,12 @@ def main():
             result = inspect_installed(args.staging_dir, args.driver)
         elif args.action == 'export-profile':
             from installation_export import export_installed
-            if args.interrupt_after and not args.publication_dir:
-                parser.error('--interrupt-after requires --publication-dir')
             def checkpoint(name):
                 if name == args.interrupt_after:
                     os._exit(75)
             result = export_installed(args.staging_dir, args.output, args.profile_id, args.home,
                                       args.document, args.inspect_driver, args.export_driver,
-                                      args.publication_dir, checkpoint if args.publication_dir else None)
+                                      args.publication_dir, checkpoint)
         elif args.action == 'inspect-export':
             result = export_publication.inspect(args.publication_dir)
         elif args.action == 'reconcile-export':

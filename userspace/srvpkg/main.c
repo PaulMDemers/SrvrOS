@@ -1,0 +1,144 @@
+#include <srvros/account_store_session.h>
+#include "package.h"
+
+#include <srvros/profile_session.h>
+#ifdef SRVPKG_HOST
+#include <dirent.h>
+#include <unistd.h>
+#else
+#include <srvros/sys.h>
+#endif
+
+#include <stdio.h>
+#include <stdlib.h>
+
+static int usage(int error) {
+    fputs("Usage: srvpkg inspect FILE\n"
+          "       srvpkg verify FILE\n"
+          "       srvpkg install FILE\n"
+          "       srvpkg list\n"
+          "       srvpkg rollback PACKAGE-ID\n"
+          "       srvpkg clean\n"
+          "       srvpkg remove PACKAGE-ID\n"
+          "       srvpkg trust PUBLIC-KEY-FILE PUBLISHER\n", error ? stderr : stdout);
+    return error;
+}
+
+static int fail(const char *error) {
+    fprintf(stderr, "srvpkg: %s\n", error);
+    return 1;
+}
+
+static int generation_busy(const char *root) {
+#ifndef SRVPKG_HOST
+    long result = srv_proc_control(SRV_PROC_EXEC_TREE_BUSY, (uintptr_t)root, 0);
+    return result < 0 ? -1 : result != 0;
+#else
+    /* Host contract tests operate on disposable profiles under Linux. */
+    DIR *processes = opendir("/proc");
+    if (!processes) return -1;
+    size_t length = strlen(root);
+    struct dirent *entry;
+    int busy = 0;
+    while (!busy && (entry = readdir(processes))) {
+        if (!entry->d_name[0] || entry->d_name[strspn(entry->d_name, "0123456789")]) continue;
+        char link[64], path[1024];
+        int n = snprintf(link, sizeof(link), "/proc/%s/exe", entry->d_name);
+        if (n < 0 || (size_t)n >= sizeof(link)) continue;
+        ssize_t size = readlink(link, path, sizeof(path));
+        busy = size > (ssize_t)length && path[length] == '/' && !memcmp(path, root, length);
+    }
+    closedir(processes);
+    return busy;
+#endif
+}
+
+static int list_installed(const char *home) {
+    struct srv_package_inventory *inventory = malloc(sizeof(*inventory));
+    if (!inventory) return fail("Not enough memory to list packages.");
+    const char *error = srv_package_store_error(srv_package_list(home, inventory));
+    if (!error && !inventory->count) puts("No installed profile packages.");
+    if (!error && inventory->count) {
+        puts("Package\tRelease\tApplication\tSigner");
+        for (unsigned i = 0; i < inventory->count; i++) {
+            const struct srv_package_listing *item = inventory->items + i;
+            printf("%s\t%s-%u\t%s\t%s\n", item->package.id, item->package.version,
+                item->package.revision, item->application, item->signer);
+        }
+    }
+    free(inventory);
+    return error ? fail(error) : 0;
+}
+
+int main(int argc, char **argv) {
+    if (argc == 2 && (!strcmp(argv[1], "--help") || !strcmp(argv[1], "-h"))) return usage(0);
+    struct srv_profile_session profile;
+    const char *home = srv_profile_session_from_env(&profile) && srv_profile_has_store(&profile) ? profile.home : NULL;
+#ifndef SRVPKG_HOST
+    if (argc > 0 && !strcmp(srv_bundle_entry_name(argv[0]), "packages"))
+        return package_review(argc > 1 ? argv[1] : NULL, home);
+    if ((argc == 2 || argc == 3) && !strcmp(argv[1], "review")) return package_review(argv[2], home);
+#endif
+    int inspect = argc == 3 && !strcmp(argv[1], "inspect");
+    int verify = argc == 3 && !strcmp(argv[1], "verify");
+    int install = argc == 3 && !strcmp(argv[1], "install");
+    int remove = argc == 3 && !strcmp(argv[1], "remove");
+    int trust = argc == 4 && !strcmp(argv[1], "trust");
+    int list = argc == 2 && !strcmp(argv[1], "list");
+    int rollback = argc == 3 && !strcmp(argv[1], "rollback");
+    int clean = argc == 2 && !strcmp(argv[1], "clean");
+    if (!inspect && !verify && !install && !remove && !trust && !list && !rollback && !clean) return usage(2);
+    if (!inspect && !home) return fail("An active persistent profile is required.");
+    if (list) return list_installed(home);
+    if (rollback) {
+        struct srv_package_identity release;
+        const char *error = srv_package_store_error(srv_package_rollback(home, argv[2], &release));
+        if (error) return fail(error);
+        printf("Activated %s %s-%u in profile %s.\n",
+            release.id, release.version, release.revision, profile.id[0] ? profile.id : profile.home);
+        return 0;
+    }
+    if (clean) {
+        struct srv_package_cleanup cleaned;
+        const char *error = srv_package_store_error(srv_package_clean(home, generation_busy, &cleaned));
+        printf("Removed %u generation(s) and %u pending marker(s). Kept %u in use.\n",
+            cleaned.generations, cleaned.pending_markers, cleaned.in_use);
+        return error ? fail(error) : 0;
+    }
+    if (trust) {
+        char fingerprint[65];
+        const char *error = package_trust(home, argv[2], argv[3], fingerprint);
+        if (error) return fail(error);
+        printf("Trusted %s (%s) for profile %s.\n", argv[3], fingerprint, profile.id[0] ? profile.id : profile.home);
+        return 0;
+    }
+    if (remove) {
+        const char *error = srv_package_store_error(srv_package_remove(home, argv[2]));
+        if (error) return fail(error);
+        printf("Removed %s from profile %s.\n", argv[2], profile.id[0] ? profile.id : profile.home);
+        return 0;
+    }
+    struct package *pkg = calloc(1, sizeof(*pkg));
+    if (!pkg) return fail("Not enough memory to read the package.");
+    const char *error = package_read(pkg, argv[2], inspect ? NULL : home);
+    if (!error && install) error = package_install(pkg, home);
+    if (!error) {
+        const struct srv_package_identity *item = &pkg->receipt.package;
+        printf("%s\nPackage: %s %s-%u\nApplication: %s\nScope: profile\nPayload: %u bytes\n",
+            pkg->name, item->id, item->version, item->revision, pkg->application, pkg->unpacked_size);
+        for (unsigned i = 0; i < pkg->receipt.dependencies; i++) {
+            const struct srv_package_identity *dependency = pkg->receipt.requires + i;
+            printf("Requires: %s %s-%u\n", dependency->id, dependency->version, dependency->revision);
+        }
+        if (inspect) {
+            puts("Publisher: unverified");
+            for (unsigned i = 0; i < pkg->signatures; i++)
+                printf("Claimed signer: %s\n", pkg->signatures_by_key[i].key);
+        } else {
+            printf("Publisher: %s (%s)\n%s\n", pkg->publisher, pkg->receipt.signer,
+                install ? "Package active." : "Signature, payload and application verified.");
+        }
+    }
+    package_release(pkg);
+    return error ? fail(error) : 0;
+}

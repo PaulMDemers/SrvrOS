@@ -1,5 +1,741 @@
 # Apple Silicon macOS build host
 
+## Account-owned console profile migration
+
+The `device/apple-silicon/account-owned-console-migration` branch starts from
+main `77893321a`. It extracts the console import and recovery from draft
+[SrvrOS #550](https://github.com/PaulMDemers/SrvrOS/pull/550). The checked
+filesystem operations and the console profile command are in SrvrOS. The
+published Ports, Apps, and UI pins come from the base.
+
+Build the standard image and the `build/userspace/test_local_signin_session.elf`
+diagnostic. Run `tools/local_signin_smoke.py --account-profile-only` with the
+local x86_64 OVMF templates. The fixture uses one disposable installed disk
+and two accounts to verify reviewed input, interrupted copy, recovery,
+ownership and exact bytes after reboot. The [console profile guide](../portable-profiles.md#import-into-a-signed-in-console-account)
+describes the operator workflow. The production desktop supervisor and
+graphical Profiles app remain tracked in #550.
+
+## Installed console authentication
+
+`device/apple-silicon/installed-console-auth` qualified clean source
+`9ef1de427f0310c5bcf84b7122a9ed5060f89e8c` on main `ddc37b8f`. The
+identity-bound installer generated a normal EFI entry for console sign-in
+and an administrator-controlled recovery configuration for the same root.
+The [installation guide](../disk-installation.md#install-with-console-sign-in)
+describes first enrollment and recovery.
+
+All 34 host installer, inspection, and recovery tests passed, along with
+the macOS cross-build, local-auth crypto test, and docs check. The full
+`tools/local_signin_smoke.py` run passed 21 cases on a single disposable
+QEMU installation. The normal EFI entry reached sign-in after enrollment.
+Missing and malformed stores stopped before the login prompt or privileged
+monitor. Explicit recovery restored the exact committed store. On the next
+normal boot, both users read their original private file bytes with their
+original owners and mode `0600`. Cross-user reads, writes, and metadata
+lookups were denied in both directions. The suite also passed the existing
+interrupted reset, interrupted re-enable, and account-store cleanup cases.
+
+The local evidence is `build/review/local-signin/proof-oxkr51qv/receipt.json`
+(SHA-256 `0af1cd3197bfacac60a52f7fdcbc4b3ed0ed2f6baf73f4e8c5c46e5eee9a6818`).
+The stopped disk and EFI hashes were independently checked. Qualification
+covers the disposable VM and simulated interruption cases.
+
+## Console account-store recovery
+
+`device/apple-silicon/console-account-recovery` starts from `1f4f73b3`.
+The scope is read-only administrator inspection and explicit cleanup of
+pending console account transactions. It builds on the reset and re-enable
+checkpoints from #529 and #532. Qualification uses one disposable installed
+VM to check committed-store preservation, live-update and malformed-store
+refusals, and both users' file permissions after reboot.
+
+Boot the installed disk with `srvros.auth=recovery` and inspect the store
+with `run /fat/bin/local-enroll recover-store`. This reports the committed
+account names and enabled states, plus the presence of staged data and the
+transaction lock.
+
+After inspecting a known interrupted update, run
+`run /fat/bin/local-enroll recover-store --clear-pending`. The command
+validates the committed store and pending markers, excludes live account
+updates, and discards staged data before clearing the lock. The committed
+account file remains byte-for-byte intact. If validation fails, leave the
+pending state in place and resolve the account-store or filesystem problem
+in recovery. Reboot using `srvros.auth=local` to use the committed account
+state.
+
+Runtime `58115385` on main `b5187cdd` passed the matched build,
+authentication crypto checks, and all 19 sign-in cases on one disposable
+installed QEMU disk. The inspection check waited for startup metadata
+activity to settle, then compared the paused data partition and QEMU write
+counters around the command. Inspection reported committed account state and
+marker presence with zero block writes. Explicit cleanup preserved the
+committed bytes before and after replacement for both reset and re-enable.
+Both recovery modes refused a live writer and a malformed committed store
+without writing. After reboot, both users retained exact file contents,
+ownership, modes, and cross-user restrictions. The receipt and logs are
+under `build/review/local-signin/proof-ddwd5970/`.
+
+Merge review integrated #535 and rebuilt runtime `9e313cb3` on main
+`e77f468f`. The process, syscall, crypto, and documentation checks passed.
+All 19 cases passed again on one fresh disposable installation. The
+matching receipt and logs are under
+`build/review/local-signin/proof-15bvpps6/`.
+
+## Re-enable suspended console accounts
+
+`device/apple-silicon/console-account-enable` starts from `66fbf299`.
+The scope is administrator re-enabling through the installed recovery
+console and the locked local account store qualified by #529. The checkpoint
+is restored access after reboot, unchanged file bytes and permissions for
+both users, and recovery from a process interruption on either side of
+account-store replacement on one disposable installation.
+
+From the `srvros.auth=recovery` administrator console, run
+`run /fat/bin/local-enroll enable NAME`, then reboot with
+`srvros.auth=local`. The account keeps its current password, numeric
+identity, and private home. A password reset performed while suspended
+takes effect at sign-in after an explicit enable.
+
+If enable was interrupted, reboot into explicit recovery and use
+[account-store recovery](#console-account-store-recovery). Keep the
+committed account store. If replacement had yet to occur, the account
+will stay suspended until the administrator retries enable. If replacement
+completed, clearing the pending markers lets the committed enabled state take
+effect.
+
+Runtime `0e2e377a` passed the matched build, authentication crypto checks and
+all 17 sign-in cases on one disposable installed QEMU disk. Stock enable
+changed only the enabled flag and restored access after reboot with the
+password set while suspended. The diagnostic process stopped on each side
+of account-store replacement. Pending markers blocked both users until
+administrator recovery. The before-replacement case required an explicit
+enable retry. Both users retained exact file bytes, owners and modes after
+reboot, and cross-user access remained denied. The matched receipt and logs
+are under `build/review/local-signin/proof-e3nhqeyz/`.
+
+## Console password reset
+
+`device/apple-silicon/console-password-reset` starts from `54b1596c`.
+The scope covers the administrator enrollment command, account-store
+replacement and its one-VM proof. The checkpoint is a password reset
+on the same enrolled identity, both users' file bytes and permissions
+after reboot, and recovery from an interruption on either side of
+account-store replacement. It uses the recovery boot, account lock and
+strict installed-root admission already qualified by #512 and #526.
+
+In the `srvros.auth=recovery` administrator console, run
+`run /fat/bin/local-enroll reset-password NAME`. Enter the new password
+twice at the hidden prompts. A successful reset leaves the user's numeric
+identity, home, and enabled state in place.
+
+If the reset process stops before reporting success, restart into explicit
+recovery on the same installed disk and use
+[account-store recovery](#console-account-store-recovery). The committed
+store contains the old credential if replacement had yet to occur and the
+new credential if replacement completed. The next boot with
+`srvros.auth=local` uses the committed store.
+
+Runtime `fdbb2567` passed the matched build, authentication crypto checks and
+all 14 sign-in cases on one disposable installed QEMU disk. The stock tool
+replaced the password and kept a disabled account disabled. The diagnostic
+tool stopped the reset process immediately before or after account-store
+replacement. Pending markers blocked sign-in in both cases. Recovery kept
+the committed store byte-for-byte and restored the appropriate credential.
+After each recovery boot both users retained their exact file contents,
+owners and modes, and cross-user access remained denied. The matched receipt
+and logs are under `build/review/local-signin/proof-lcl_x1yy/`.
+
+Merge review rebuilt runtime `1793cbee` on main `8c5565d4` after #528
+changed the packaged system image. All 14 cases passed again on one fresh
+disposable installation. The matching receipt and logs are under
+`build/review/local-signin/proof-p72hjw9j/`.
+
+## Interactive isolated console
+
+`device/apple-silicon/interactive-console-session` started from `4c95594e`
+and qualified on main `5a83f3b0`. It builds on installed-root permissions
+from SrvrOS #509 and local sign-in from #512.
+
+Boot the installed system with `srvros.auth=local` and sign in with an
+enrolled account. The console starts in that account's private home.
+Type `help` for `pwd`, `write PATH TEXT`, `read PATH`, `stat PATH`, and
+`logout`. Writes accept bounded printable text and sync before reporting
+success. Ctrl-C ends the current session. The broker releases the private
+terminal and waits for every process in the session to retire before prompting
+for another login, including after a session fault.
+
+Runtime `859de6e6` passed the full local sign-in suite on one disposable QEMU
+installation. Both users saved files with mode `0600` and distinct owners.
+Two subsequent boots verified the owners and modes in the guest and checked
+the exact bytes from the stopped disk. Both users were refused cross-user
+reads, writes, and metadata access. Each user logged out and recovered from
+a deliberate fault with a live worker, and sign-in resumed after all workers
+retired. The shipped program also passed the Ctrl-C recovery and command
+length checks. Desktop login and profile migration are separate.
+
+Build with
+`sh tools/macos/build.sh -j2 all build/userspace/test_local_signin_session.elf build/userspace/test_local_auth_reset.elf`.
+Run `python3 tools/local_signin_smoke.py --ovmf <code.fd> --ovmf-vars <vars.fd>`
+with the local EFI firmware templates. The matched receipt and redacted
+logs are under `build/review/local-signin/proof-o6gc2m2e/`.
+
+Merge review on main `c853aaf2` retained SrvrOS #527's targeted GNU tool links.
+Runtime `43a05597` passed the matched build, focused host checks, and all 11
+local sign-in cases. The privileged broker now survives Ctrl-C during a
+failed sign-in delay. Each private session still responds to Ctrl-C and the
+broker returns to the login prompt after retirement. The review receipt and
+logs are under `build/review/local-signin/proof-16qea41t/`.
+
+## Offline v2 export from a used installation — November 22, 2026
+
+OS #504 delivered offline streaming export and fresh-B restoration. Its
+end-to-end source A was provisioned offline, while separate host fixtures
+covered used-image admission. This proof extends the same harness to boot A,
+modify a selected document and write a cache sentinel from the guest, then
+stop A before any export. The native read-only gate must report A as used and
+consistent. Four refusal cases, interrupted export, explicit reconciliation
+and the two B boots all consume the same stopped image and preserved baseline.
+The [installation guide](../disk-installation.md#recoverable-offline-export-publication)
+describes the existing export workflow.
+
+The [qualification manifest](../assets/evidence/offline-used-profile-v2-export/manifest.json)
+records the matched guest proof at `6b0c504e` on main `e2b463d8`, including OS #512.
+A changed a selected document from its installed root and shut down before
+native inspection. Inspection reported zero writes and flushes. Wrong UUID,
+missing document, existing output and a held image lock all refused without
+changing A or the output namespace. Reconciliation published the export after
+an interruption at `written`. Two fresh-B EFI boots preserved all three
+selected documents byte for byte, including the guest edit and a 16 MiB file.
+B retained its own local binding and omitted the unselected document and cache
+sentinel.
+
+The matched build and all 33 native export and publication tests passed.
+The proof used the default installed-boot path and separate synthetic EFI
+images on internal APFS. It held at least 6.6 GiB free against a 4 GiB
+evidence reserve and a 2 GiB host temporary-storage reserve. All owned guests
+exited and the prior evidence receipts retained their hashes.
+
+The [November 30 integration refresh](../assets/evidence/offline-used-profile-v2-export/closeout-2026-11-30.json)
+qualified source `c5e5d592c` on main `cb6a61b37` with the current filesystem
+and profile code and companion pins. The matched build, 99 installation tests, 12
+portable-profile tests, root selector, and native exFAT admission passed.
+The optional exhaustive I/O fault matrix was skipped. The default installed
+boot proof again verified stopped A's sealed image and baseline, four
+read-only refusals, reconciliation of a private export, and exact restoration
+of the three selected documents across both fresh-B boots. The separate disposable
+APFS volume held its disk reserves.
+
+## Local console sign-in
+
+`device/apple-silicon/local-console-signin` starts from `b95bc096`, the
+merged kernel isolation milestone. It covers opt-in installed boot,
+administrator enrollment, console authentication and a restricted session
+in a disposable VM. The checkpoint is two accounts signing in on consecutive
+boots of the same installation, with wrong, unknown, disabled and damaged
+account cases refused. This work uses the existing kernel credential drop.
+Portable profile migration continues on its own path.
+
+Use `srvros.auth=recovery` on the EFI entry for the same installed root to
+provision accounts. From its administrator monitor, run
+`run /fat/bin/local-enroll add NAME UID GID` and enter a 15–128 character
+printable ASCII password twice. `run /fat/bin/local-enroll disable NAME`
+disables the account. The store lives at `/fat/etc/local-auth/accounts`.
+Enrollment uses an exclusive lock and publishes a synced replacement. An
+interrupted enrollment can leave a lock, staged store, or private home for
+the administrator to inspect in recovery. Sign-in refuses an outstanding
+lock or staged store until that inspection is complete.
+
+Use `srvros.auth=local` on the installed EFI entry to reach sign-in. The
+boot mode assumes a trusted EFI configuration and administrator control of
+recovery. It requires complete, preexisting exFAT ownership metadata for
+installed-root admission and a private, administrator-provisioned account
+store. The original sign-in VM qualification used synthetic credentials,
+a disposable image, and a diagnostic session executable.
+
+Runtime `5e8014a8` passed enrollment, two consecutive sign-in boots on one
+installed data disk, and controlled damage through explicit recovery. Both
+users reached only their assigned homes. Wrong, unknown and disabled
+credentials and the damaged store produced refusals. Separate boots refused
+a writable sign-in executable and a writable executable directory. The host
+Argon2id vector, allocation and wipe checks passed. Serial transcripts
+contained none of the fixture passwords.
+
+The review refresh for [SrvrOS #512](https://github.com/PaulMDemers/SrvrOS/pull/512)
+qualified runtime `7ce2f85d` with current libc and CLI tools. Both users
+passed on consecutive boots. A staged account database or enrollment lock
+blocked valid credentials until cleared in recovery. Missing and incomplete
+exFAT metadata refused installed-root admission without changing the disk.
+Explicit administrator recovery still opened the missing-metadata fixture.
+The damaged store and writable launcher controls also passed.
+
+Build with
+`sh tools/macos/build.sh -j2 all build/userspace/test_local_signin_session.elf build/userspace/test_local_auth_reset.elf`.
+Run `python3 tools/local_signin_smoke.py --ovmf <code.fd> --ovmf-vars <vars.fd>`
+with the local EFI firmware templates. Receipts and redacted console logs
+are saved under `build/review/local-signin/`.
+
+## Local kernel isolation
+
+`device/apple-silicon/kernel-local-isolation` starts from integrated main
+`e186c911` after the portable-profile merges. Its scope is kernel process
+credentials, checked pathname operations, durable exFAT ownership, and a
+two-user proof in a disposable installed x86_64 guest on this host. A trusted
+test launcher provisions both identities. The fixture exercises initial boot
+and reboot using the same owned disk. Authentication, profile migration and
+physical boot are separate work.
+
+Runtime `3eb669c7` on main `60d8bd68` passed both QEMU EFI boots. UID/GID
+1001 and 1002 persisted through fork and exec. Each identity read and wrote its
+own files and streams and was refused access to the other's private home,
+including through namespace aliases and parent traversal. A reboot preserved
+the exact file bytes, UID/GID and permission modes for both identities. Both
+exFAT filesystems passed the guest allocation checks on each boot. Restricted
+storage access requires the clean installed volume and its metadata. The
+isolated execution path uses a trusted launcher and a limited syscall set.
+
+[SrvrOS #509](https://github.com/PaulMDemers/SrvrOS/pull/509) review added a
+guard against credential drops by the designated system reaper. Host tests
+verified that the reaper retains its credentials and ordinary children can
+still drop theirs. The clean runtime at `948a5332` passed both EFI boots and
+the focused host checks on the same main baseline.
+
+To reproduce on this host, build with
+`sh tools/macos/build.sh -j2 all build/userspace/test_local_isolation.elf`.
+Run `python3 tools/local_isolation_smoke.py --ovmf <code.fd> --ovmf-vars <vars.fd>`
+with the local x86_64 EFI firmware templates. The harness writes its receipt
+and guest logs under `build/review/local-isolation/`.
+
+## V2-only portable profiles
+
+The current follow-up to OS #504 consolidates Profiles, the guest command, the
+host codec and offline installation tooling on the v2 wire format. The scope
+includes the matching Apps pin and v2 recovery at every current entry point.
+Keep prior qualification receipts attributable to their original commits.
+Authentication and permission enforcement remain separate.
+
+The matched current-main proof at `de748bb0` with Apps pin `1531a154` passes
+both the offline export-to-reboot round trip and the graphical export, import
+interruption, and chooser recovery workflow. The independent byte audit
+verified seven archived exFAT snapshots. See the
+[v2-only qualification](../assets/evidence/portable-v2-only/manifest.json).
+
+Merge review brought the four GCC guard fixes already in the tested Apps source
+into [Apps #13](https://github.com/PaulMDemers/SrvrApps/pull/13). OS pins
+`13c0d502`, which contains the reviewed Apps head `9d07ee28` and has the same
+complete application tree as the qualified pin `1531a154`.
+
+## Original opt-in offline v2 profile export proof
+
+On `device/apple-silicon/offline-export-v2`, source `d5476ffd` uses the merged
+OS #502 restore path and the OS #367 wire format. The matched `d4b09b4d`
+runtime artifact hashes, source tree IDs and submodule pins match the disposable
+proof. The export driver was built from the new source. Default v1 bytes match
+the canonical fixture. Host checks cover all eight publication checkpoints.
+
+A real v2 export stopped at `written` and reported a private `prepared` attempt.
+A fresh reconciliation process published it. Two EFI boots of the restored
+installation preserved all three documents, including a 16 MiB file, with the
+new local binding and distinct machine preferences. An independent audit
+compared exact bytes across A, the export, and B before and after both boots.
+Used-image inspection attempted zero source writes and flushes. Both owned
+guests stopped. See the
+[qualification manifest](../assets/evidence/offline-profile-v2-export/manifest.json).
+Authentication and permission enforcement remain separate.
+
+## Preview JPEG orientation — November 22, 2026
+
+The isolated `app/preview-exif` candidate `41c33fec` uses SrvrApps
+`778998d0` for the matching Help update. The host regression reproduced
+the original mirror pixel mismatch and now passes all eight orientations in
+both EXIF byte orders, including fallback for invalid metadata. Focused
+desktop checks, ASan/UBSan and the ordinary image build pass.
+
+A disposable 1280×800 QEMU guest passed the Preview stress smoke, including
+cancellation and reopen at the maximum pixel count, compact layout, and
+opening from Files. Exact displayed RGB comparisons passed for rotation,
+mirroring, and invalid-orientation fallback. The acceptance receipt is under
+`.local/app-proof/preview-exif/` in the isolated checkout.
+
+## Offline streaming-v2 installation restore — November 22, 2026
+
+Installation checkout `SrvrOS-installation-stream-v2` starts from integrated
+main `b275e57d`, which includes the qualified [PR367](https://github.com/PaulMDemers/SrvrOS/pull/367)
+stream codec and bounded exFAT runtime. This milestone owns host plan admission,
+the native private-image adapter and a fresh-installed reboot proof. It uses a
+new synthetic bundle and new disposable images. The WebCore checkout, previous
+installation evidence and other tasks' guests remain outside the work scope.
+The [installation guide](../disk-installation.md#restore-a-streaming-v2-bundle-into-a-fresh-image)
+documents the operator flow and refusal boundaries.
+
+Matched source `afb305b6` passes 95 installation tests with one optional skip,
+43 workspace tests, v1 bundle and profile image checks, and the full build.
+Two sequential EFI boots restore and reopen the same profile at a new HOME
+with its six preferences, local bindings and exact selected documents. The
+filesystem reviewer verifies the exact bytes in both saved partitions,
+including a 16 MiB document and a valid filename containing `.profile-import`.
+The audit also verifies 166 installed binaries and all three allocation
+snapshots. Used-image inspection passes with zero writes and flushes. The
+synthetic input, base template and regions outside the installed data partition
+retain their hashes. Both owned VMs stopped with over 10 GiB of free space.
+A separate fresh v1 EFI boot with the same writer also passes exact selected
+document, identity, preference, allocation and preservation checks.
+
+The first proof at `c09edb67` failed installed-root admission because its native
+writer assigned exFAT entries inode IDs already in use by the guest's `/` and
+`/init`. The corrected writer models those bootstrap identities and treats
+journal-like names under Documents as ordinary files.
+Both results retain their source attribution in the
+[manifest](../assets/screenshots/installation-stream-restore-manifest.json).
+Verified [reboot screenshot](../assets/screenshots/installation-stream-restore-b2.png).
+The proof is limited to synthetic installed images and a 16 MiB selected
+document. The profile admission and copy audit measured Python heap allocation
+separately from the native driver and whole-image assembly.
+
+## GLib platform prerequisite probe — November 22, 2026
+
+The browser audit branch incorporates actual OS main `b275e57d` at `14edc87b`.
+The rebuilt SDK and normal diskless guest execute the pthread, pipe, timer,
+eventfd and GUI wait prerequisites twice. Both cases exit successfully and
+QEMU stops. Installed GLib 2.90.1 verifies the main-context handoff on the Mac.
+Stock target GLib configure stops on its `sys/poll.h` check. A disposable
+`poll.h` diagnostic passes the poll and thread checks and stops at `iconv`.
+The source pin, exact procedure and evidence are in the
+[GLib prerequisite record](../browser-glib-prereq.md).
+
+Runtime coordination and review used the same checked-out SDK. The independent
+native experiment and the browser fixture were consolidated into one guest
+runner. The tested scope is native SDK prerequisites and host GLib behavior.
+Target GLib and the GUI integration remain gated on the dependency and wait
+work described in the probe record. The build and VM slot was returned to
+integration for the CLI queue.
+
+## GLib PCRE2 and libffi dependencies — November 22, 2026
+
+The browser topic starts from OS main `28eb6291` plus the verified PCRE2
+commit `9172c3d9`. It uses the same SDK, normal kernel and Limine bytes as
+the original prerequisite probe. Static PCRE2 10.49 and libffi 3.8.0 pass
+in the diskless x86-64 guest. Both libffi probes cover call and callback
+ABI, legacy raw callbacks, thread publication and 128-slot exhaustion
+and reuse. The fixture's exact ELF has RX stubs and RW/NX dispatch data.
+All eight runs exit 0, QEMU stops, and the browser VM window is returned
+to integration. The PCRE2/libffi changes are limited to browser build
+recipes, fixtures and the libffi source patch. Target GLib configure
+reaches zlib. See the [GLib prerequisite record](../browser-glib-prereq.md).
+
+## GLib zlib dependency — November 22, 2026
+
+The browser topic starts at main `7373d4d5` and uses the same matched SDK
+and normal boot inputs. Browser-local zlib 1.4 passes the checksum, streaming
+gzip and pipe I/O probe twice in a diskless x86-64 guest. All ten fixture
+runs exit 0. The guest stops and the VM window is returned to integration.
+GLib detects the target zlib package and stops at the `intl` fallback.
+See the [zlib receipt](../assets/evidence/glib-zlib/receipt.json).
+
+## GLib proxy-libintl fallback — November 22, 2026
+
+The combined topic uses the zlib change rebased onto OS main `288886bd`
+and retains the verified SDK and normal guest boot inputs. Meson builds the
+exact proxy-libintl 0.5 wrap source with `STUB_ONLY` for the target probe.
+The guest checks message, plural and domain behavior. All twelve fixture
+runs exit 0. The guest stops and the VM window returns to integration.
+GLib selects the internal fallback and stops at GIO's `C_IN` header
+check. See the [proxy-libintl receipt](../assets/evidence/glib-proxy-intl/receipt.json).
+
+## GIO resolver header — November 22, 2026
+
+Main `e186c911` supplies the verified dependency set. The browser topic
+exports `<arpa/nameser.h>` with `C_IN = 1`. The rebuilt SDK passes strict
+target C and C++ checks, and its runtime inputs match the prior hashes.
+The rerun passes GIO's primary `C_IN` compile check and stops at
+`res_query()`. The VM window stays available. See the
+[GIO header receipt](../assets/evidence/gio-nameser/receipt.json).
+
+## GIO resolver guest — November 22, 2026
+
+PR #511 at `c7c06f15` restored 161 SDK and boot files from the verified
+browser checkpoint and matched the pinned Zig binary. One diskless,
+single-CPU Q35 guest passed both platform and both resolver runs. The private
+DNS peer handled 24 queries. The guest returned to its monitor after each
+probe, and both processes stopped. Kernel, init and probe bytes were verified
+by reading the boot ISO. The VM window was returned to integration.
+See the [resolver receipt](../assets/evidence/gio-res-query/receipt.json).
+
+## GIO DNS decoding — November 22, 2026
+
+The browser topic extends the tested PR #511 SDK with the DNS wire declarations
+and bounded name expansion used by GLib 2.90.1. The scope is the public
+nameser and resolver headers, userspace decoder, and resolver guest probe.
+Kernel networking and the DNS exchange use the verified baseline. Four
+fixture runs passed in the private diskless Q35 guest and the window was
+returned to integration. The GIO resolver object compiles. The first static
+GLib/GIO build failure is missing `ELOOP` in `gfileutils.c`. See the
+[wire decoder receipt](../assets/evidence/gio-dns-wire/receipt.json).
+
+## GLib file open policy — November 22, 2026
+
+The browser topic starts from merged PR #515. The scope is the SDK
+`ELOOP` declaration and the existing link-free `O_NOFOLLOW` contract for
+initramfs and exFAT. The filesystem owner approved the contract. Two
+file-policy and two platform probes exited 0 with an initramfs archive-link
+fixture and private exFAT workspace. QEMU stopped and the window returned
+to integration. GLib's `gfileutils.c` object compiles. The first static build
+failure is `_POSIX_HOST_NAME_MAX` in `ghostutils.c`. See the
+[file-policy receipt](../assets/evidence/glib-file-policy/receipt.json).
+
+## GLib hostname utilities — November 22, 2026
+
+The browser topic extends merged PR #517 by supplying the existing SDK
+`<limits.h>` to the pinned GLib C build. The native platform fixture
+checked the SDK hostname limit, `gethostname()` and `uname()` in two
+diskless Q35 executions. QEMU stopped and the window was released.
+The exact GLib hostname object compiled. The static build stops at
+`NSIG` and `SA_NOCLDSTOP` in `gmain.c`. See the
+[hostname receipt](../assets/evidence/glib-hostname/receipt.json).
+
+## GLib Unix child watches — November 22, 2026
+
+The browser topic starts from main after PR #520. The scope is pinned
+GLib's signal indexing, registration flags and failed watch creation.
+Integration found no active signal-runtime owner or overlapping change.
+The implementation uses the existing SDK signal and wait APIs. A matched
+diskless Q35 guest passed both child-watch and both platform runs. The
+browser window returned to integration. The GLib main-loop and wakeup
+objects compile. That static build stopped at `creat()`. The independent
+`glib-unix.c` PID and descriptor-path gates also block the linked GLib
+watch test. See the [Unix watch receipt](../assets/evidence/glib-unix-watch/receipt.json).
+
+## GLib file creation — November 22, 2026
+
+The browser topic adds the filesystem owner's reviewed SDK `creat()`
+wrapper to the existing file-open path. A private Q35 exFAT guest passed
+two file-policy and two platform runs, then stopped and released the VM
+window. The pinned `gstdio.c` object compiles. The static GLib/GIO build
+stops at the PID layout and descriptor-path gates in `glib-unix.c`.
+See the [file creation receipt](../assets/evidence/glib-creat/receipt.json).
+
+## Linked GLib child watch — November 22, 2026
+
+The browser topic starts from merged PR #522 at `577ffcd1` and uses its
+verified SDK and boot inputs. The filesystem owner reviewed the
+descriptor-path boundary. Pinned GLib now matches the existing SDK PID
+ABI and returns `G_FILE_ERROR_NOSYS` for descriptor paths.
+
+The private diskless Q35 guest completed both native platform, both native
+child-watch and both linked GLib child-watch runs, with six zero exits.
+ISO readback matched all packed executables and the kernel. The guest
+stopped and released the VM window. Static GLib, GObject and GModule
+archives built. That static GIO build stopped at missing `<fnmatch.h>`.
+See the [linked child-watch receipt](../assets/evidence/glib-unix-abi/receipt.json).
+
+## GLib MIME pattern matching — November 22, 2026
+
+The browser topic starts from merged PR #523 at `50f1978a`. The SDK
+adds C-locale `fnmatch()`. Both platform and both matcher probes passed
+in a private diskless guest, and readback matched the boot ISO payloads.
+QEMU stopped and the VM window was released. The earlier #523 evidence
+retains its verified hashes. Five XDG MIME object compiles passed. The
+pinned static GIO build at that point stopped in the auto-selected inotify backend
+on `FIONREAD` and `inotify_init()`.
+See the [fnmatch receipt](../assets/evidence/glib-fnmatch/receipt.json).
+
+## GIO file monitoring — November 22, 2026
+
+The browser topic starts from merged PR #524 at `4c95594e`. It selects
+GIO's own file polling fallback for SrvrOS. A one-CPU 512 MiB guest
+with a private exFAT disk passed the real GLocalFile polling lifecycle
+and directory refusal twice, with two passing platform controls.
+The filesystem owner independently verified the stopped guest and ISO
+readback. The VM window was released. That local-file-only link faults on
+unavailable unrelated services. That full static GIO build stopped in
+`ginetaddress.c` on `AI_NUMERICHOST` and missing IPv6 address declarations.
+See the [polling receipt](../assets/evidence/gio-poll-monitor/receipt.json).
+
+## GIO address declarations — November 22, 2026
+
+PR #527 restored the bundled matchers in GNU Grep and Diff. Integration
+verified full builds at `c853aaf2` and `54b1596c`. The browser topic
+rebuilds the SDK, kernel and init on `54b1596c`. All 55 socket checks passed,
+including the zero-DNS-call check for numeric IPv4 lookup. A diskless
+Q35 guest passed both address probes and both platform runs. ISO readback
+matched the exact kernel and three executables, and the guest stopped.
+Pinned static GIO compiles `ginetaddress.c` and stops at missing `IP_TOS`.
+[Address receipt](../assets/evidence/gio-inet-address/receipt.json)
+
+## GIO IPv4 traffic class messages — November 22, 2026
+
+Merged OS #528 at `8c5565d4` is the baseline. The GIO change includes the
+existing SDK header and leaves shared runtime source unchanged. A private,
+single-CPU 512 MiB diskless guest with an isolated NIC verified the linked
+codec and the SDK's UDP option refusal twice. Both platform controls passed,
+ISO readback matched, and the VM window was released. The pinned static
+build compiled `giptosmessage.c`. Static GIO next stops at `IPV6_TCLASS` in `gipv6tclassmessage.c`.
+See the [codec receipt](../assets/evidence/gio-ip-tos/receipt.json).
+
+## GIO IPv6 traffic class messages — November 22, 2026
+
+The topic starts at merged OS #530 (`66fbf299`). GIO uses the existing
+SDK header and constant. Both codec runs and both platform controls passed
+in the private diskless guest, including `EAFNOSUPPORT` for IPv6 UDP and TCP
+sockets. ISO readback matched and the guest stopped. The standard static
+graph compiled `gipv6tclassmessage.c`. Static GIO next stops at undeclared `inet_aton()` in `gresolver.c`.
+[Verification receipt](../assets/evidence/gio-ipv6-tclass/receipt.json)
+
+## GIO IPv4 numbers-and-dots parsing — November 22, 2026
+
+The topic starts at merged OS #531 (`0117e6cf`). The SDK archive and
+normal boot inputs were rebuilt for the `inet_aton()` change. The linked
+public GResolver and SDK parser probes each passed twice, along with both
+platform controls. The stopped diskless guest matched ISO readback and
+released its VM window. Static GIO compiled `gresolver.c` and stopped in
+`gsocket.c`, starting at `SOCK_SEQPACKET`.
+[Verification receipt](../assets/evidence/gio-inet-aton/receipt.json)
+
+## GIO Unix sequenced-packet pairs — November 22, 2026
+
+The topic starts at merged OS #534 (`b5187cdd`). The matched kernel, init and
+SDK built. The private diskless guest passed both native packet probes and
+both platform controls, with exact ISO readback. The guest stopped and its
+VM window was released. Host stream and rights regressions passed using
+ARM64 or Rosetta as required. Pinned static GIO reached `EPROTOTYPE` in
+`gsocket.c`.
+[Verification receipt](../assets/evidence/gio-seqpacket/receipt.json)
+
+## GIO socket protocol/type errno — November 23, 2026
+
+The topic starts from merged OS #535 at `e77f468f`. The rebuilt SDK and
+normal boot inputs passed both errno runs, both packet-pair controls and
+both platform controls. Exact ISO readback matched. QEMU stopped and the
+VM window was released. Fresh static GIO advanced to undeclared
+`SOMAXCONN` in `gsocket.c`.
+[Verification receipt](../assets/evidence/gio-eprototype/receipt.json)
+
+## GIO Unix listener backlog — November 23, 2026
+
+Merged OS #537 at `028404c2` is the baseline. The kernel and SDK share
+the Unix listener ceiling of 16. The matched diskless guest passed both
+backlog, both packet-pair and both platform probes. ISO readback matched.
+The guest stopped and the VM window was released. Fresh static GIO next
+stops at undeclared `IP_TTL` in `gsocket.c`.
+[Verification receipt](../assets/evidence/gio-somaxconn/receipt.json)
+
+## GIO IPv4 unicast TTL — November 23, 2026
+
+Merged OS #538 at `ee3c9db3` is the baseline. The rebuilt SDK and kernel
+passed both IPv4 TTL and both platform probes on a private diskless guest.
+The e1000 peer captured verified UDP and TCP wire TTL values, including a
+TCP SYN retransmission and listener SYN-ACK. ISO readback matched, the guest
+and peer stopped, and the VM window was released. The fresh standard static
+GIO build stops at undeclared `IPV6_UNICAST_HOPS` in `gsocket.c:1686`.
+[Verification receipt](../assets/evidence/gio-ip-ttl/receipt.json)
+
+## GIO IPv6 unicast hop-limit declaration — November 23, 2026
+
+Merged OS #539 at `d0a4ada4` is the baseline. The rebuilt SDK exports
+`IPV6_UNICAST_HOPS` through `<netinet/in.h>`. Both boundary probes and
+both platform controls passed in a private diskless guest with no NIC.
+The probe verified IPv6 socket and option refusal and the working IPv4 TTL
+control. ISO readback matched. Integration coordinated the window, and the
+guest stopped and released it. The previous IPv4 TTL artifacts are preserved.
+Fresh pinned GLib configuration passed. Static GIO next stops at undeclared
+`SO_BROADCAST` in `gsocket.c:1765`.
+[Verification receipt](../assets/evidence/gio-ipv6-unicast-hops/receipt.json)
+
+## GIO IPv4 UDP broadcast — November 23, 2026
+
+Merged OS #540 at `53f18cff` is the baseline. Integration reviewed the UDP
+send-time gate for limited and local `/24` broadcast. The matched SDK and
+kernel passed both broadcast and both platform probes in a private diskless
+guest. ISO readback matched. The Ethernet peer and capture verified eight
+broadcast frames, two unicast controls and no denied traffic or broadcast ARP.
+The guest and peer stopped and the VM window was released. Fresh pinned GLib
+configuration passed. Static GIO first fails at `IP_MULTICAST_LOOP` in
+`gsocket.c:1830`.
+[Verification receipt](../assets/evidence/gio-so-broadcast/receipt.json)
+
+## GIO IPv4 multicast-loop declaration — November 23, 2026
+
+Merged OS #541 at `4663140d` is the baseline. Integration reviewed the SDK
+declaration and the existing multicast boundary. Both multicast option
+probes and both platform controls passed in a private diskless guest with an
+idle e1000 socketpair. The probe verified UDP `ENOSYS` and the existing IPv4 TTL
+and broadcast settings. ISO readback matched. The guest stopped and released
+the window. The prior broadcast ISO, serial and capture hashes match.
+Fresh pinned GLib configuration passed. Static GIO next stops at
+`IPV6_MULTICAST_LOOP` in `gsocket.c:1835`.
+[Verification receipt](../assets/evidence/gio-ip-multicast-loop/receipt.json)
+
+## GIO IPv6 multicast-loop declaration — November 23, 2026
+
+Merged OS #542 at `9a9501a4` is the baseline. Integration reviewed the SDK
+declaration and IPv6 socket boundary. Two expanded IPv6 option runs and two
+platform controls passed in a diskless guest with no NIC. ISO readback matched,
+and the prior IPv4 multicast proof remains intact. The guest stopped and
+released its window. Fresh pinned GLib configuration passed. Static GIO next
+stops at undeclared `IP_MULTICAST_TTL` in `gsocket.c:1919`.
+[Verification receipt](../assets/evidence/gio-ipv6-multicast-loop/receipt.json)
+
+## GIO multicast TTL declarations — November 23, 2026
+
+Merged OS #543 at `07879c52` is the baseline. Integration reviewed the SDK
+declarations and coordinated a private idle-e1000 diskless guest. The two
+socket probes and the platform controls passed twice each. ISO readback
+matched, and the earlier IPv6 multicast-loop ISO and serial hashes match.
+The guest stopped and released its window. Fresh pinned GLib configuration
+passed. Static GIO next stops at incomplete `struct ip_mreq` in
+`gsocket.c:2495`.
+[Verification receipt](../assets/evidence/gio-multicast-ttl/receipt.json)
+
+## GIO multicast membership declarations — November 23, 2026
+
+Merged OS #544 at `b5847586` is the baseline. Integration reviewed the SDK
+membership layouts and option identifiers and coordinated an isolated diskless
+guest. The UDP probe confirmed the layouts and the existing runtime refusal.
+Both socket probes and the platform control passed twice each. ISO readback
+matched, and the guest stopped and released its window. Fresh pinned GLib
+configuration passed. Static GIO first stops at undeclared `FIONREAD` in
+`gsocket.c:3327`.
+[Verification receipt](../assets/evidence/gio-multicast-membership/receipt.json)
+
+## GIO Unix mount enumeration — November 23, 2026
+
+Merged OS #545 at `ddc37b8f` is the baseline. The topic includes the reviewed
+GIO socket and metadata groundwork from the GTK branch. Integration and
+Filesystem reviewed the scoped snapshot of ready mounts and active system
+namespace projections. Pinned GLib 2.90.1 configured and completed all
+390 static build steps. Both linked GioUnix probes passed twice in
+private guests. The diskless boot reported only the base VFS. The
+mounted boot reported `/fat` and its four live projections. The ISO
+readbacks and host filesystem and signal-admission checks passed. Both
+guests stopped and released their windows.
+[Verification receipt](../assets/evidence/gio-unix-mounts/receipt.json)
+
+## WebCore dependency and software-backend audit — November 5, 2026
+
+The user resumed browser work with a source/configuration audit and backend
+design review. Baseline is clean actual main88bdc382, Ports89f22a96, UI3a695ce5
+and Apps24bc4541. Dedicated branch: device/apple-silicon/webcore-audit. Scope is
+the checksum-pinned WPEWebKit2.54.2 dependency/configuration graph and a proposed
+CPU-rendered local-page integration contract. This does not authorize a WebCore
+port, runtime/UI implementation, production signal-capability changes, native
+GPU work, full engine build, VM or hardware acceptance.
+
+Integration/runtime and SrvrUI read-only reviews are complete. The
+[durable audit](../browser-webcore-audit.md) records the dependency matrix and
+real noncomposited-Skia/SHM source path, without target rendering acceptance.
+The pinned archive and31 source-file hashes plus15 local contract hashes were
+verified; an isolated no-compiler FindGLib probe stops at missing glib-2.0.
+The initial collector diagnostic mismatch is preserved. Full WPE configure,
+compile, VM and hardware checks were not run.
+
+Owner findings correct release-versus-publication and WPE notification lifetime
+assumptions, and specify dirty/retry/resize/input/density and bounded wait gates.
+MAP_SHARED/IPC, honest frame outcomes/cancellation and GLib wait integration
+remain separately owned implementation dependencies. No shared code changed.
+The sole checkout is reused; bounded generated inputs are under ignored
+build/browser-webcore-audit. The next proposed slice is a pinned GLib
+prerequisite probe, not work started by this audit.
+
 ## Final integration and source-only workspace reset — November 4, 2026
 
 The local closeout includes the experimental no-JIT milestone through Ports #9
@@ -6047,3 +6783,51 @@ Ports9 merged at `89f22a967415297cc6af9229c2bee950932b4aee`; its tree equals rev
 `eb8468df24044d63626a0c0f76b90f024dffc244`. The OS pin now names that actual
 merge commit. Relative to the qualified af1421b port implementation, only
 PORT.md documentation changed; this pin promotion adds no runtime code.
+
+### GNU Grep queue resumption, November 22, 2026
+
+The user resumed the bounded CLI queue. Separate `SrvrOS-ports-grep` at OS
+`b275e57d` owns the GNU Grep 3.12 source, port-local SDK build and guest fixtures.
+`ggrep` preserves existing compact `grep` callers and adds single-file or finite
+stdin search with fixed strings, genuine BRE and ERE, C locale, count/quiet
+and explicit admission limits. GNU's direct release signature and SHA-256
+were verified against the published signer fingerprint. The compiler/guest
+window follows the browser owner's release. No protected checkout or VM was
+used. The OS pin's Pro checkpoint logging call needs owner coordination before
+using a new Ports main pin. This is separate from the Grep port.
+
+GNU Grep qualified on clean `0241ba87` with composite Ports `9fdd187`.
+The 19 GNU reference cases, 14 refusals, five disposable guests, Terminal
+walkthrough, 498-command CLI and ports regressions pass. Two clean component
+rebuilds match the same SDK objects and native tests record five PASS and one
+SKIP. The heap, interrupt and evidence scope is recorded in
+[the Grep receipt](../assets/evidence/ggrep/receipt.json). Exact tested source,
+boot payload and prior failed receipts are retained outside build cleanup.
+
+Ports #15 merged `f96d91c3` with its reviewed tree verified. OS #503 stays
+draft on the qualified composite until the Pro checkpoint logging owner
+approves its separate landing path. The candidate keeps the OS-main logging
+behavior. Current main `28eb6291` is reconciled with host-only incoming changes.
+All Grep guests stopped. The integration checkout and review VM were untouched.
+
+### Grep pin reconciliation, November 22, 2026
+
+Ports #16 proposes the checkpoint logging line already deployed in OS pin
+`276eb1b`. The exact source file matches the deployed one, and the only other
+change relative to the prior qualified composite is Grep port documentation.
+Integration agreed with the separate review path. The owner review request is
+posted on Pro bringup PR19. Owner disposition is pending.
+
+The rebased OS candidate `b69f84cb` on actual main `b95bc096` with proposed
+Ports `9d42e0f` passes the clean matched build, two Grep boots, ports regression,
+Terminal functional and expert review, and all 498 CLI commands with clean
+filesystem checks. The [pin receipt](../assets/evidence/ggrep/pin-receipt.json)
+records artifact hashes and scope. A verified archive outside build retains
+403 entries. The four older raw guest disk copies were retired after matching
+readback from the earlier qualification archive. All owned guest and build
+processes stopped. The integration checkout and review VM are untouched.
+Integration approved landing OS #503 with Ports `9d42e0f` on the durable
+`pins/srvros-503-ggrep` ref. A fresh independent OS clone initialized the exact
+Ports gitlink and fetched the dedicated ref. Ports #16 remains open for owner
+review of promotion to Ports main. The archive was retired during cleanup.
+Compact evidence and manifests survive. Start sha256sum after OS delivery.

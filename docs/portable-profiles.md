@@ -1,41 +1,44 @@
 # Portable profiles: migration and desktop integration
 
-Larger-document migration is implemented and qualified in
-[Apps #11](https://github.com/PaulMDemers/SrvrApps/pull/11) and
-[OS #367](https://github.com/PaulMDemers/SrvrOS/pull/367). Profiles automatically
-keeps v1 for selections within its existing limits and uses streaming v2 for
-larger selections: **16 MiB per document, 64 MiB combined, and 64 selected files**.
-The filename extension does not choose the format. Review identifies the
-streaming-reader requirement before confirmation. Default legacy CLI export,
-v1 bundle bytes/caps, creation, chooser and session-switching behavior remain
-compatible.
+Choose **SrvrOS → Switch Profile…** to close the current session and open the
+profile chooser. **Open default desktop** opens the shared desktop for this
+session and keeps the remembered profile for future startup. A live desktop
+boot with `srvros.storage=ram srvros.ram-writable=on` keeps profile changes in
+memory until shutdown or restart. The chooser disables creation and recovery
+on a read-only volume. Use a writable installed system for persistent local
+profiles.
 
-The source-matched proof at `0e2bac73` passes **31 serial disposable guest
-lifetimes** across independent A/B installations and owned probes. It covers
-bidirectional guest/host interoperability, actual v1 import/export, 13 malformed
-input refusals, changed-input and existing-output refusal, partial-export
-preservation, all seven interrupted-import recovery checkpoints, low-space
-recovery, remembered B restart, Text/Preview readback and a 640×480 graphical
-workflow. Actual boundary transfer uses **four 16 MiB documents**, not one
-64 MiB document. Independent content, rendered and archive reviews pass.
-The [evidence manifest](assets/screenshots/profile-stream-manifest.json) and
-[independent review](assets/screenshots/profile-stream-review.json) retain exact
-source, pins, hashes, limits and backup attribution.
+Portable bundles use the [streaming v2 format](portable-profile-streaming.md)
+for every selection, including small files and empty bundles. The limits are
+16 MiB per document, 64 MiB combined, and 64 selected files. A bundle carries
+the stable profile UUID, display name, allowed desktop preferences, and the
+selected `Documents` files. The destination assigns its own home and local
+binding. Authentication and permission enforcement remain separate.
 
-V2 payload I/O uses 64 KiB buffers through the opt-in bounded runtime path.
-Native engine allocation remains below 1 MiB. Guest `srv_usage(SELF)` mapped
-high-water is 2,396,160 bytes for the small/16 MiB/64 MiB previews and actual
-64 MiB export, and 2,461,696 bytes for actual import: 65,536 bytes growth from the
-small workload. Mapped high-water is not an exact heap or kernel-memory measure;
-[the streaming contract](portable-profile-streaming.md) records native backend
-allocation and separate preregistered ceilings.
+Use `Profiles` or the guest `profile` CLI to export, review, import and recover.
+The CLI commands are `preview-export`, `export-reviewed`, and `export`. Use
+`preview-import` and `import-reviewed` to bind confirmation to the exact bundle
+bytes, or `import` for a direct transfer. The default bundle extension is
+`.srvrprofile`. The reader checks the contents, and refuses old v1 JSON bundles.
 
-Guest commands, Profiles import/export/recovery and the host portable-fixture
-codec support both formats. **Canonical offline installation profile
-export/recovery remains v1-only; offline v2 admission/export is deferred.** The
-host v2 fixture codec does not extend the installation tools. Authentication,
-credential handling, permission enforcement, login, cloud roaming and multi-user
-security isolation remain separate.
+[Offline export](disk-installation.md#recoverable-offline-export-publication)
+also produces v2. Give it a new output path and a publication directory; use
+`inspect-export` and `reconcile-export` after interruption. The
+[fresh installation workflow](disk-installation.md#restore-a-streaming-v2-bundle-into-a-fresh-image)
+restores a v2 bundle into a separately provisioned image.
+
+The [v2-only qualification](assets/evidence/portable-v2-only/manifest.json) verifies the graphical export of a
+small v2 bundle, interrupted import and chooser recovery, and reopening the
+profile after reboot. It also verifies offline publication recovery and exact
+restoration of a 16 MiB file and two smaller files across two EFI boots.
+
+The original [OS #367](https://github.com/PaulMDemers/SrvrOS/pull/367) and
+[Apps #11](https://github.com/PaulMDemers/SrvrApps/pull/11) qualification included
+31 disposable guest lifetimes, seven interrupted-import checkpoints, low-space
+recovery, and an actual 64 MiB transfer using four 16 MiB files. The
+[evidence manifest](assets/screenshots/profile-stream-manifest.json) records
+the exact historical source and separate native allocation and guest mapped
+memory measurements. The transfer path uses 64 KiB payload buffers.
 
 Earlier session ending and profile switching without reboot were delivered in
 [Apps #9](https://github.com/PaulMDemers/SrvrApps/pull/9) (`c3ad11b1`) and
@@ -53,6 +56,110 @@ transfer and session proofs below retain their historical source attribution.
 | Working | Observe status or request close | Continue rendering and safely wait for owned child completion |
 | Completed import | Finish the current session and select the profile at next desktop start | Existing chooser supplies ready/recoverable/blocked status |
 | Failure or interruption | Correct inputs, choose a fresh export filename, or resume eligible import recovery | Preserve partial output, existing profiles and ambiguous state |
+
+## Import into a signed-in console account
+
+On an installation prepared for [local console sign-in](disk-installation.md#install-with-console-sign-in),
+sign in to the destination account. Put the v2 bundle at a path that account
+can read. Review the bundle and use the SHA-256 shown in the review to confirm
+the import.
+
+```text
+profile preview BUNDLE
+profile import BUNDLE SHA256
+```
+
+Import uses a fresh `portable-profile` directory inside the account's private
+home. The account supplies the local UID and GID. The bundle supplies the
+profile identity, portable preferences and selected document bytes.
+
+After interruption, `profile check-recovery` inspects the signed-in account's
+pending transfer. Keep the original bundle at the reviewed path and run
+`profile recover` to resume it. The account's existing files remain available
+during the transfer.
+
+[Offline export](disk-installation.md#recoverable-offline-export-publication)
+selects a catalogued profile with a home directly under `/fat/home`. Its v2
+bundles can be the source for this console import. The same account-owned
+slot is available in the signed-in desktop.
+
+## Import into a signed-in desktop account
+
+In the [authenticated desktop](disk-installation.md#install-with-desktop-sign-in),
+open **Profiles** from the SrvrOS menu. Choose a bundle and select **Inspect
+bundle**. Choose the documents to include and whether to bring over portable
+settings. Review the selected names, sizes and settings before selecting
+**Import**. The review binds that selection to the original bundle bytes.
+
+Imported documents appear in `portable-profile/Documents` inside the account's
+home. Imported settings take effect on the next sign-in. The account keeps
+its ordinary home files and local settings. Custom wallpaper images are
+stored separately from portable settings and do not travel with the bundle.
+
+After an interruption, leave the original bundle at the reviewed path.
+In **Profiles → Recover**, select **Check recovery**, then **Resume**.
+Recovery uses the recorded selection and the same original bundle.
+
+## Export from a signed-in account
+
+Open **Profiles → Export**. Use **Add** to pick individual files in
+`Documents` or in a completed import’s `portable-profile/Documents` folder.
+Use **Destination** to choose a new `.srvrprofile` file in a folder you can
+write to. **Review** shows the saved portable settings, selected document
+names and sizes, and destination. Choose **Export** to write the bundle.
+With no documents selected, the bundle backs up settings alone. Review
+again if the source settings or documents change.
+
+The bundle carries saved portable settings such as theme, cursor, clock,
+text size, and built-in wallpaper choices. Custom wallpaper images,
+machine-specific settings, and sign-in credentials stay on the source
+system. An earlier completed import supplies the profile identity when
+exported again. A fresh account gets a portable identity at review.
+If an export is interrupted, choose a fresh destination filename to retry.
+
+From a signed-in shell, run the preview and use its profile ID and SHA-256
+to confirm the same selection.
+
+```text
+/fat/bin/profile preview-account-export Documents/notes.txt
+/fat/bin/profile account-export-reviewed Backup.srvrprofile PROFILE_ID SHA256 Documents/notes.txt
+```
+
+Use **Profiles → Import** on the destination to restore the bundle.
+
+## Restore into an existing account profile
+
+Open **Profiles → Import**, inspect the bundle, and select the documents
+and settings to restore. When the account already has a completed
+`portable-profile`, the review shows the current and incoming values for
+settings that will change and the destination names for selected documents.
+Choose **Restore** to apply the review to the existing profile.
+
+An incoming document with an occupied name gets a free name such as
+`notes - restored 1.txt`. The original stays in place. When an existing file
+blocks a folder in the bundle, the incoming copy goes to the top of the
+profile's `Documents` folder with a restored-copy name. Settings take effect
+at the next sign-in.
+
+Use **Profiles → Recover → Roll Back…** to review and undo the latest restore.
+Rollback reinstates the previous portable settings and archives unchanged
+copies added by that restore. Edited copies stay in `Documents`. The archived
+copies and the settings that rollback replaced are stored in the account's
+private `portable-profile.restore` history directory. The account and profile
+identities stay in place. Empty folders created during a restore can remain
+after rollback.
+
+If restore or rollback stops partway through, open **Profiles → Recover**,
+choose **Check recovery**, and select **Resume**. Once a restore has staged
+its files and published its journal, it can finish from the private staged
+copies even if the original bundle has been removed.
+
+In a signed-in Terminal, `profile account-history` lists restore generations.
+After checking a rolled-back archive in Files and saving any copies you want,
+`profile account-discard-history GENERATION` discards that specific archive.
+The same command can clean an abandoned staging directory. Active rollback
+and pending recovery generations are protected.
+
 
 ## Initial host fixture milestone — historical record
 
@@ -79,10 +186,9 @@ validation, explicit portable settings, collision refusal, staged import/recover
 and two independent fixture round trips are implemented and host-verified. No
 guest account activation or security enforcement is claimed.
 
-## Contract v1
+## Original v1 bundle design (historical)
 
-The normative validator is [profile_bundle.py](../tools/profile_bundle.py).
-A bundle is bounded UTF-8 JSON, with precisely these fields (this empty-document
+The first milestone accepted a bounded UTF-8 JSON bundle with these fields (this empty-document
 example is valid):
 
 ```json
@@ -135,7 +241,7 @@ account deletion or credential-reset operation.
 | Class | v1 behavior |
 | --- | --- |
 | Documents | Only individual explicitly selected `Documents/...` regular files; no recursive/home-wide export |
-| Portable preferences | Typed allowlist: `text_size` (16 or 20), `clock_flags` (0–3), `wallpaper`, `theme_accent`, `glass_level`, `theme_style` (each 0–2) |
+| Portable preferences | `text_size` (16 or 20), `clock_flags` (0–3), `wallpaper`, `theme_accent`, `glass_level`, `theme_style`, `cursor_icon` (each 0–2), and `cursor_scale` (100–200 in steps of 25) |
 | Application data | Provider reserves `.local/share`; arbitrary databases/extensions/binaries are not portable in v1 without a versioned application adapter |
 | Machine settings | Display size/scale, pointer/device behavior, timezone and driver bindings excluded |
 | Credentials | Password hashes, keys, tokens, cookies and credential databases excluded; no credentials in the manifest or local binding |
@@ -1289,7 +1395,7 @@ location and verified member count. This milestone adds no physical-media,
 arbitrary power-loss, authentication or permission-enforcement acceptance.
 
 
-## Larger-document migration — verified workflow
+## Larger-document migration — original mixed-format proof
 
 Profiles chooses a bundle format from the selected files. Selections within the
 existing v1 limits still produce v1 JSON, including when the suggested filename

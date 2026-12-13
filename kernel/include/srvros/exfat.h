@@ -40,14 +40,21 @@ struct exfat_fsinfo {
 };
 
 bool exfat_mount_image(const char *mountpoint, const uint8_t *image, uint64_t image_size);
+/* Read-only block-backed boot image. New VFS nodes get boot-local IDs. */
+bool exfat_mount_boot_image(const char *mountpoint, struct block_device *device);
 bool exfat_mount_block_device(const char *mountpoint, struct block_device *device);
 /* Installed-root admission: no writes or flushes during mount; reject media
  * needing recovery, including any pending metadata temporary sidecar. */
 bool exfat_mount_block_device_clean(const char *mountpoint, struct block_device *device);
+/* Clean admission plus a preexisting sidecar covering every live non-internal
+ * mount node, validated atomically before mount publication or media writes. */
+bool exfat_mount_block_device_auth(const char *mountpoint, struct block_device *device);
 /* Refuses active backend operations and linked process files/directories/cwds.
  * Mount lifecycle is serialized through the CPU0 storage owner. */
 bool exfat_unmount(const char *mountpoint);
 bool exfat_is_writable(const char *mountpoint);
+struct srv_mount_snapshot;
+int64_t exfat_mount_snapshot(struct srv_mount_snapshot *snapshot, uint64_t uid, uint64_t gid);
 /* Diagnostic preparation only: verified, exclusive single-cluster 4096-byte
  * file. Caller must serialize against mutations and unmount before bypass I/O. */
 bool exfat_scratch_range(const char *path, struct block_device **device, uint64_t *offset);
@@ -62,6 +69,8 @@ bool exfat_write_file(const char *path, const uint8_t *data, uint64_t size);
  * restored. Captured under storage exclusion. Success, invalid/unsupported or
  * ownership/device admission refusal, and uncertain mutation leave it false. */
 bool exfat_write_file_retryable(const char *path, const uint8_t *data, uint64_t size, bool *retryable);
+bool exfat_write_file_owned(const char *path,const uint8_t *data,uint64_t size,uint64_t mode,uint64_t uid,uint64_t gid);
+bool exfat_create_directory_owned(const char *path,uint64_t mode,uint64_t uid,uint64_t gid);
 bool exfat_write_file_mode(const char *path, const uint8_t *data, uint64_t size, uint64_t mode);
 bool exfat_create_directory_mode(const char *path, uint64_t mode);
 bool exfat_delete_file(const char *path);

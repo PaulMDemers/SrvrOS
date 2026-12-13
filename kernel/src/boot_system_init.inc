@@ -118,7 +118,7 @@ static bool edp_peer_dma_recipe(const char *cmdline, enum intel_peer_dma_boot_mo
 #endif
 #endif
 
-static bool boot_system_init(const char *cmdline, bool timer_running) {
+static bool boot_system_init_mode(const char *cmdline, bool timer_running, bool network_probe) {
 #if defined(SRVROS_INTEL_EDP_BASELINE)
 #ifdef SRVROS_INTEL_PEER_DMA
     if (edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_PREFLIGHT) ||
@@ -180,10 +180,14 @@ static bool boot_system_init(const char *cmdline, bool timer_running) {
         return false;
     }
 #elif defined(SRVROS_INTEL_GT_BOOTSTRAP_NATIVE)
+#ifndef SRVROS_AIR_DESKTOP
     if(intel_gt_boot_gt_bootstrap_recipe(cmdline)) {
         console_write("init: deferred=gt-bootstrap-preinit; terminal automatic capture, no user services\n");
         return false;
     }
+#else
+    (void)cmdline;
+#endif
 #elif defined(SRVROS_INTEL_VTD_DRAIN)
     if(intel_gt_boot_vtd_drain_recipe(cmdline)) {
         console_write("init: deferred=vtd-drain-preinit; terminal automatic capture, no user services\n");
@@ -288,7 +292,7 @@ static bool boot_system_init(const char *cmdline, bool timer_running) {
     (void)cmdline;
 #endif
     bool init_ready = false;
-    int64_t init_pid = process_spawn_background_elf_args_quiet("/init", "--system");
+    int64_t init_pid = process_spawn_background_elf_args_quiet("/init", network_probe ? "--network-probe" : "--system");
     if (init_pid >= 0) {
         (void)process_set_reaper((uint64_t)init_pid);
         console_printf("init: started pid=%u\n", (uint64_t)init_pid);
@@ -301,4 +305,8 @@ static bool boot_system_init(const char *cmdline, bool timer_running) {
         console_write("init: start failed\n");
     }
     return init_ready;
+}
+
+static inline bool boot_system_init(const char *cmdline, bool timer_running) {
+    return boot_system_init_mode(cmdline,timer_running,false);
 }

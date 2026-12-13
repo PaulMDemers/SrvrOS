@@ -16,6 +16,18 @@ struct srv_profile_session {
     char id[SRV_PROFILE_SESSION_ID_LEN + 1];
 };
 
+static inline int srv_profile_account_home_valid(const char *home) {
+    static const char prefix[]="/fat/home/local-";
+    if(!home || strncmp(home,prefix,sizeof(prefix)-1)) return 0;
+    const char *name=home+sizeof(prefix)-1;
+    if(*name<'a' || *name>'z') return 0;
+    for(unsigned i=0;name[i];i++) {
+        char c=name[i];
+        if(i>=31 || !((c>='a' && c<='z') || (c>='0' && c<='9') || c=='-' || c=='_')) return 0;
+    }
+    return 1;
+}
+
 /* Lowercase canonical UUIDv4, including the RFC 4122 variant. */
 static inline int srv_profile_session_id_valid(const char *id) {
     unsigned i;
@@ -65,6 +77,8 @@ static inline int srv_profile_session_from_env(struct srv_profile_session *out) 
         if (!srv_profile_path(derived, sizeof(derived), session.home, SRV_PROFILE_DATA) || (value && strcmp(value, derived))) return 0;
         value = getenv("XDG_CACHE_HOME");
         if (!srv_profile_path(derived, sizeof(derived), session.home, SRV_PROFILE_CACHE) || (value && strcmp(value, derived))) return 0;
+    } else if(srv_profile_account_home_valid(desktop)) {
+        if(!home || strcmp(desktop,home) || !srv_profile_session_init(&session,desktop,NULL)) return 0;
     } else {
         if (desktop && strcmp(desktop, SRV_PROFILE_LEGACY_RAM_HOME) && strcmp(desktop, SRV_PROFILE_LEGACY_WORK_HOME)) return 0;
         if (!srv_profile_session_init(&session, desktop && !strcmp(desktop, SRV_PROFILE_LEGACY_WORK_HOME) ?
@@ -105,6 +119,11 @@ static inline int srv_profile_environment_init(struct srv_profile_environment *e
     if (!srv_profile_environment_add(env, "PATH", path) ||
         !srv_profile_environment_add(env, "HOME", checked.home) ||
         !srv_profile_environment_add(env, "SRVROS_DESKTOP_HOME", checked.home)) return 0;
+    if (!checked.id[0] && srv_profile_account_home_valid(checked.home)) {
+        strcpy(derived,checked.home);
+        strcat(derived,"/tmp");
+        if(!srv_profile_environment_add(env,"TMPDIR",derived))return 0;
+    }
     if (checked.id[0] && !srv_profile_environment_add(env, "SRVROS_PROFILE_ID", checked.id)) return 0;
     if (!srv_profile_path(derived, sizeof(derived), checked.home, SRV_PROFILE_CONFIG) || !srv_profile_environment_add(env, "XDG_CONFIG_HOME", derived) ||
         !srv_profile_path(derived, sizeof(derived), checked.home, SRV_PROFILE_DATA) || !srv_profile_environment_add(env, "XDG_DATA_HOME", derived) ||

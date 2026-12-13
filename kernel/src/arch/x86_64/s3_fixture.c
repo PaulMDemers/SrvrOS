@@ -1,0 +1,841 @@
+#include <limine.h>
+#include <stddef.h>
+#include <srvros/acpi.h>
+#include <srvros/arch.h>
+#include <srvros/console.h>
+#include <srvros/display_profile.h>
+#include <srvros/pci.h>
+#include <srvros/pmm.h>
+#include <srvros/pro81_sleep_aml.h>
+#include <srvros/s3_interrupts.h>
+#include <srvros/scheduler.h>
+#include <srvros/smc.h>
+#include <srvros/timer.h>
+#include <srvros/vmm.h>
+#include "io.h"
+#include "ioapic.h"
+#include "lapic.h"
+#include "s3_rtc_trace.h"
+
+extern const uint8_t s3_wake_start[], s3_wake_end[], s3_wake_segment[];
+extern const uint8_t s3_wake_cr3[], s3_wake_efer[], s3_wake_cr0[];
+extern const uint8_t s3_wake_pat[];
+extern const uint8_t s3_wake_gdt[], s3_wake_gdt_base[], s3_wake_flat[], s3_wake_long[], s3_wake_return[];
+extern const uint8_t s3_wake_pm32[], s3_wake_pm32_target[];
+extern const uint8_t s3_wake_rtc_base[];
+extern volatile uint16_t s3_resume_pm1_status;
+extern volatile uint8_t s3_resume_lid_status;
+extern volatile uint64_t s3_resume_firmware_pat;
+extern bool s3_fixture_enter(uint16_t port, uint16_t value, bool native, uint8_t rtc_base);
+extern void s3_fixture_resume(void);
+void gdt_resume_tss(void);
+
+static uint64_t load_le(const uint8_t *ptr, unsigned bytes) {
+    uint64_t value = 0;
+    for (unsigned i = 0; i < bytes; i++) value |= (uint64_t)ptr[i] << (8 * i);
+    return value;
+}
+
+static void wake_patch(uint8_t *page, const uint8_t *field, uint64_t value, unsigned bytes) {
+    uintptr_t offset = (uintptr_t)field - (uintptr_t)s3_wake_start;
+    for (unsigned i = 0; i < bytes; i++) page[offset + i] = (uint8_t)(value >> (8 * i));
+}
+
+/* Borrow only one writable alarm byte while both wake enables are off.
+ * The seconds, minutes and hours timekeeping registers are never written. */
+struct s3_rtc_trace {
+    uint8_t second, minute, hour, base, post_base, wak_base, access_base, gnvs_base;
+    unsigned wak_checkpoint;
+    bool owned;
+};
+
+static struct s3_rtc_trace native_rtc_trace;
+
+static uint8_t rtc_alarm_read(uint8_t index) {
+    outb(0x70, index | 0x80);
+    uint8_t value = inb(0x71);
+    outb(0x70, 0x0d);
+    return value;
+}
+
+static void rtc_alarm_write_second(uint8_t second) {
+    outb(0x70, 0x81);
+    outb(0x71, second);
+    outb(0x70, 0x0d);
+}
+
+static bool rtc_alarm_inactive(void) {
+    return (rtc_alarm_read(0x0b) & 0xa6) == 0x02;
+}
+
+static bool rtc_bcd(uint8_t value, uint8_t maximum) {
+    return value <= maximum && (value & 15u) <= 9;
+}
+
+static uint8_t rtc_next_base(uint8_t base) {
+    return base == 0x50 ? 0x10 : base + 0x10;
+}
+
+static uint8_t rtc_trace_value(const struct s3_rtc_trace *trace, unsigned stage) {
+    const uint8_t bases[] = {trace->base, trace->post_base, trace->wak_base, trace->access_base, trace->gnvs_base};
+    _Static_assert(S3_RTC_USB < 10 * sizeof bases, "S3 RTC checkpoints fit the alarm byte");
+    return bases[stage / 10] | (stage % 10);
+}
+
+static bool rtc_trace_plan(struct s3_rtc_trace *trace, uint8_t salt) {
+    if (!rtc_alarm_inactive()) return false;
+    trace->second = rtc_alarm_read(1);
+    trace->minute = rtc_alarm_read(3);
+    trace->hour = rtc_alarm_read(5);
+    if (!rtc_bcd(trace->second, 0x59) || !rtc_bcd(trace->minute, 0x59) ||
+        !rtc_bcd(trace->hour, 0x23)) return false;
+    trace->base = (1 + salt % 5) << 4;
+    uint8_t original_base = trace->second & 0xf0;
+    if (original_base == trace->base) trace->base = rtc_next_base(trace->base);
+    trace->post_base = rtc_next_base(trace->base);
+    if (original_base == trace->post_base) trace->post_base = rtc_next_base(trace->post_base);
+    trace->wak_base = rtc_next_base(trace->post_base);
+    if (original_base == trace->wak_base) trace->wak_base = rtc_next_base(trace->wak_base);
+    trace->access_base = rtc_next_base(trace->wak_base);
+    if (original_base == trace->access_base) trace->access_base = rtc_next_base(trace->access_base);
+    /* Reuse zero only for the fifth group, which the wake assembly never writes. */
+    trace->gnvs_base = original_base == 0 ? rtc_next_base(trace->access_base) : 0;
+    console_printf("s3-rtc: original_second=%x original_minute=%x original_hour=%x tag_base=%x post_tag_base=%x wak_tag_base=%x access_tag_base=%x gnvs_tag_base=%x layout=pnot-tcnt\n",
+        (uint64_t)trace->second, (uint64_t)trace->minute, (uint64_t)trace->hour, (uint64_t)trace->base,
+        (uint64_t)trace->post_base, (uint64_t)trace->wak_base, (uint64_t)trace->access_base,
+        (uint64_t)trace->gnvs_base);
+    return true;
+}
+
+static bool rtc_trace_idle(const struct s3_rtc_trace *trace) {
+    return rtc_alarm_inactive() && rtc_alarm_read(3) == trace->minute && rtc_alarm_read(5) == trace->hour;
+}
+
+static bool rtc_trace_begin(struct s3_rtc_trace *trace) {
+    if (!trace->base || !rtc_trace_idle(trace) || rtc_alarm_read(1) != trace->second) return false;
+    trace->owned = true;
+    rtc_alarm_write_second(trace->base | S3_RTC_QUIESCED);
+    return rtc_alarm_read(1) == (trace->base | S3_RTC_QUIESCED);
+}
+
+static bool rtc_trace_replace(struct s3_rtc_trace *trace, unsigned previous, unsigned stage) {
+    if (!trace->owned || previous > S3_RTC_USB || stage > S3_RTC_USB || !rtc_trace_idle(trace) ||
+        rtc_alarm_read(1) != rtc_trace_value(trace, previous)) return false;
+    if (previous == stage) return true;
+    uint8_t value = rtc_trace_value(trace, stage);
+    rtc_alarm_write_second(value);
+    return rtc_alarm_read(1) == value;
+}
+
+static bool rtc_trace_step(struct s3_rtc_trace *trace, unsigned previous, unsigned stage) {
+    return previous < stage && rtc_trace_replace(trace, previous, stage);
+}
+
+static bool rtc_trace_restore(struct s3_rtc_trace *trace) {
+    if (!trace->owned) return true;
+    if (!rtc_trace_idle(trace)) return false;
+    uint8_t second = rtc_alarm_read(1);
+    if (second != trace->second) {
+        uint8_t group = second & 0xf0;
+        if ((group != trace->base && group != trace->post_base && group != trace->wak_base &&
+             group != trace->access_base && group != trace->gnvs_base) ||
+            (second & 15u) > (group == trace->gnvs_base ? S3_RTC_USB % 10 : 9u)) return false;
+        rtc_alarm_write_second(trace->second);
+        if (rtc_alarm_read(1) != trace->second) return false;
+    }
+    trace->owned = false;
+    return true;
+}
+
+_Static_assert(S3_RTC_WAK_DETAIL + PRO81_WAK_PNOT_NOTIFY_81_RETURN + 1 == S3_RTC_WAK_RETURN,
+    "Apple wake checkpoints fit the RTC trace");
+
+static void rtc_trace_apple_wake(enum pro81_wake_checkpoint checkpoint) {
+    unsigned stage = S3_RTC_WAK_DETAIL + checkpoint;
+    /* AML can read, write and re-read the same field or register.
+     * Keep the exact last access without imposing numeric stage order. */
+    if (rtc_trace_replace(&native_rtc_trace, native_rtc_trace.wak_checkpoint, stage))
+        native_rtc_trace.wak_checkpoint = stage;
+}
+
+static bool pch_is(uint16_t id) {
+    for (uint64_t i = 0; i < pci_device_count(); i++) {
+        const struct pci_device *device = pci_device_at(i);
+        if (device->bus == 0 && device->device == 31 && device->function == 0 &&
+            device->vendor_id == 0x8086 && device->device_id == id) return true;
+    }
+    return false;
+}
+
+static bool q35_tcg(void) {
+    uint32_t eax = 0x40000000, ebx, ecx = 0, edx;
+    __asm__ volatile ("cpuid" : "+a"(eax), "=b"(ebx), "+c"(ecx), "=d"(edx));
+    return eax >= 0x40000000 && ebx == 0x54474354 && ecx == 0x43544743 && edx == 0x47435447 &&
+        pch_is(0x2918);
+}
+
+static const struct pci_device *q35_xhci(void) {
+    for (uint64_t i = 0; i < pci_device_count(); i++) {
+        const struct pci_device *device = pci_device_at(i);
+        if (!device->bus && device->device == 2 && !device->function &&
+            device->vendor_id == 0x1b36 && device->device_id == 0x000d &&
+            device->class_code == 0x0c && device->subclass == 3 && device->prog_if == 0x30)
+            return device;
+    }
+    return NULL;
+}
+
+static bool restore_q35_xhci_bar(const struct pci_device *device) {
+    if (pci_read_config32(device, 0) != 0x000d1b36) return false;
+    uint16_t command = pci_read_config16(device, 4);
+    if (command == UINT16_MAX) return false;
+    /* Firmware wake leaves this endpoint's BAR unassigned. Restore the
+     * enumerated window with memory decode and bus mastering fenced. */
+    uint16_t fenced = command & ~6u;
+    pci_write_config16(device, 4, fenced);
+    if (pci_read_config16(device, 4) != fenced) return false;
+    pci_write_config32(device, 0x10, device->bar[0]);
+    pci_write_config32(device, 0x14, device->bar[1]);
+    return pci_read_config32(device, 0x10) == device->bar[0] &&
+        pci_read_config32(device, 0x14) == device->bar[1];
+}
+
+static bool contains_nvs(const struct limine_memmap_response *map, uint64_t address) {
+    for (uint64_t i = 0; map && i < map->entry_count; i++) {
+        const struct limine_memmap_entry *entry = map->entries[i];
+        if (entry->type == LIMINE_MEMMAP_ACPI_NVS && address >= entry->base && entry->length >= 64 &&
+            address - entry->base <= entry->length - 64) return true;
+    }
+    return false;
+}
+
+static const uint8_t *find_fadt(uint32_t *length) {
+    for (uint64_t i = 0; i < acpi_table_count(); i++) {
+        const struct acpi_table_info *table = acpi_table_at(i);
+        if (table->signature[0] != 'F' || table->signature[1] != 'A' ||
+            table->signature[2] != 'C' || table->signature[3] != 'P') continue;
+        *length = table->length;
+        return pmm_phys_to_virt(table->physical_address);
+    }
+    return NULL;
+}
+
+static uint64_t fadt_facs(const uint8_t *data, uint32_t length, uint64_t oem, uint16_t port) {
+    if (!data || length < 116 || load_le(data + 10, 6) != oem ||
+        load_le(data + 64, 4) != port || data[89] != 2 || (load_le(data + 112, 4) & (1u << 20))) return 0;
+    uint64_t legacy = load_le(data + 36, 4);
+    uint64_t extended = length >= 140 ? load_le(data + 132, 8) : 0;
+    if (legacy && extended && legacy != extended) return 0;
+    return legacy ? legacy : extended;
+}
+
+static bool hhdm_matches(uint64_t physical) {
+    uint64_t mapped;
+    return vmm_virt_to_phys((uintptr_t)pmm_phys_to_virt(physical), &mapped) && mapped == physical;
+}
+
+static bool apple_s3_table(void) {
+    /* Exact 14-byte AML object from this unit's 50-byte APPLE/SsdtS3. */
+    static const uint8_t s3[] = {0x08, '_', 'S', '3', '_', 0x12, 8, 3, 0x0a, 5, 0x0a, 5, 0x0a, 0};
+    for (uint64_t i = 0; i < acpi_table_count(); i++) {
+        const struct acpi_table_info *table = acpi_table_at(i);
+        if (table->length != 36 + sizeof s3) continue;
+        const uint8_t *data = pmm_phys_to_virt(table->physical_address);
+        if (load_le(data, 4) != 0x54445353 || load_le(data + 10, 6) != 0x20454c505041ull ||
+            load_le(data + 16, 8) != 0x0000335374647353ull) continue;
+        for (unsigned j = 0; j < sizeof s3; j++) if (data[36 + j] != s3[j]) return false;
+        return true;
+    }
+    return false;
+}
+
+static uint64_t apple_s3_fadt(void) {
+    uint32_t length = 0;
+    const uint8_t *data = find_fadt(&length);
+    uint64_t facs = fadt_facs(data, length, 0x20454c505041ull, 0x404); /* APPLE */
+    if (!facs || length < 232 || load_le(data + 46, 2) != 9 ||
+        load_le(data + 48, 4) != 0xb2 || data[52] != 0xf0 || data[53] != 0xf1 ||
+        load_le(data + 56, 4) != 0x400 || load_le(data + 60, 4) || load_le(data + 68, 4) ||
+        load_le(data + 80, 4) != 0x420 || load_le(data + 84, 4) || data[88] != 4 || data[92] != 16 ||
+        data[172] != 1 || load_le(data + 176, 8) != 0x404 ||
+        data[220] != 1 || load_le(data + 224, 8) != 0x420) return 0;
+    return facs;
+}
+
+bool s3_pro81_preflight(const struct limine_memmap_response *map) {
+    if (!display_profile_is_pro81() || !pch_is(0x1c49)) return false;
+    uint64_t root = vmm_kernel_address_space();
+    uint64_t facs = apple_s3_fadt();
+    bool nvs = facs && !(facs & 63) && contains_nvs(map, facs) && hhdm_matches(facs);
+    const uint8_t *table = nvs ? pmm_phys_to_virt(facs) : NULL;
+    bool valid = table && load_le(table, 4) == 0x53434146 && load_le(table + 4, 4) == 64;
+    uint64_t low = 0, alias;
+    for (uint64_t page = PMM_FRAME_SIZE; page < 0xa0000; page += PMM_FRAME_SIZE) {
+        if (pmm_frame_has_tag(page, PMM_FRAME_FREE) && hhdm_matches(page) && !vmm_virt_to_phys(page, &alias)) {
+            low = page;
+            break;
+        }
+    }
+    console_printf("pro81-s3: fadt=%u ssdt_s3=%u facs=%x facs_nvs=%u facs_valid=%u low_page=%x cr3=%x sole_root=%u\n",
+        (uint64_t)(facs != 0), (uint64_t)apple_s3_table(), facs, (uint64_t)nvs, (uint64_t)valid, low,
+        root, (uint64_t)vmm_diagnostic_sole_kernel_root(root));
+    if (valid) console_printf("pro81-s3: legacy_vector=%x extended_vector=%x global_lock=%x\n",
+        load_le(table + 12, 4), load_le(table + 24, 8), load_le(table + 16, 4));
+    if (facs) console_printf("pro81-s3: pm1_control=%x lid_gpe_enable_byte=%x lid_gpe_status_byte=%x\n",
+        (uint64_t)inw(0x404), (uint64_t)inb(0x42c), (uint64_t)inb(0x424));
+    return true;
+}
+
+static uint64_t apple_gpe_enables(void) {
+    uint64_t enables = 0;
+    for (unsigned index = 0; index < 8; index++) enables |= (uint64_t)inb(0x428 + index) << (8 * index);
+    return enables;
+}
+
+static bool wait_for_sci(bool enabled) {
+    for (unsigned attempt = 0; attempt < 1000; attempt++) {
+        uint16_t control = inw(0x404);
+        if (control == UINT16_MAX || (control & (1u << 13))) return false;
+        if ((bool)(control & 1) == enabled) return true;
+        if (!timer_delay_us(100)) return false;
+    }
+    return false;
+}
+
+struct apple_mode {
+    uint16_t control, fixed, active_control, active_fixed;
+    uint64_t gpe, active_gpe;
+    unsigned gsi;
+    uint32_t route_low, route_high;
+    bool requested, entered;
+};
+
+static bool s3_root_admitted(uint64_t root, bool desktop) {
+    return desktop ? scheduler_s3_parked() && vmm_kernel_root_current(root) :
+        vmm_diagnostic_sole_kernel_root(root);
+}
+
+static bool apple_mode_enter(struct apple_mode *mode, bool desktop) {
+    if (!s3_root_admitted(vmm_kernel_address_space(), desktop)) {
+        console_printf("pro81-s3-mode: refused processor context desktop=%u\n", (uint64_t)desktop);
+        return false;
+    }
+    if (!display_profile_is_pro81() || !pch_is(0x1c49) || !apple_s3_fadt() ||
+        !apple_s3_table() || !timer_reference_ready()) return false;
+    const struct acpi_interrupt_source_override *override = acpi_irq_override(9);
+    mode->gsi = override ? override->gsi : 9;
+    mode->control = inw(0x404);
+    mode->fixed = inw(0x402);
+    mode->gpe = apple_gpe_enables();
+    /* The MacBook firmware can leave GPE 6 enabled in legacy mode. Leave
+     * its enable and status alone and keep SCI delivery masked throughout. */
+    if (mode->control || mode->fixed || (mode->gpe & ~(1ull << 6)) ||
+        !ioapic_read_gsi(mode->gsi, &mode->route_low, &mode->route_high) ||
+        !(mode->route_low & (1u << 16)) || (mode->route_low & ((1u << 12) | (1u << 14)))) {
+        console_printf("pro81-s3-mode: refused control=%x fixed_enable=%x gpe_enable=%x gsi=%u\n",
+            (uint64_t)mode->control, (uint64_t)mode->fixed, mode->gpe, (uint64_t)mode->gsi);
+        return false;
+    }
+    mode->requested = true;
+    outb(0xb2, 0xf0);
+    mode->entered = wait_for_sci(true);
+    mode->active_control = inw(0x404);
+    mode->active_fixed = inw(0x402);
+    mode->active_gpe = apple_gpe_enables();
+    return mode->entered;
+}
+
+static bool apple_mode_leave(const struct apple_mode *mode) {
+    if (!mode->requested) return true;
+    outb(0xb2, 0xf1);
+    bool exited = wait_for_sci(false);
+    uint16_t final_control = inw(0x404), final_fixed = inw(0x402);
+    uint64_t final_gpe = apple_gpe_enables();
+    uint32_t final_low, final_high;
+    bool route_restored = ioapic_read_gsi(mode->gsi, &final_low, &final_high) &&
+        mode->route_low == final_low && mode->route_high == final_high;
+    bool fixed_repaired = false;
+    /* The firmware sets PWRBTN_EN on entry and leaves it set on exit. */
+    if (mode->entered && exited && final_control == mode->control && final_gpe == mode->gpe &&
+        route_restored && !mode->fixed && final_fixed == (1u << 8)) {
+        outw(0x402, mode->fixed);
+        final_fixed = inw(0x402);
+        fixed_repaired = final_fixed == mode->fixed;
+    }
+    bool restored = exited && final_control == mode->control && final_fixed == mode->fixed &&
+        final_gpe == mode->gpe && route_restored;
+    console_printf("pro81-s3-mode: entered=%u restored=%u active_control=%x active_fixed=%x active_gpe=%x initial_gpe=%x\n",
+        (uint64_t)mode->entered, (uint64_t)restored, (uint64_t)mode->active_control,
+        (uint64_t)mode->active_fixed, mode->active_gpe, mode->gpe);
+    console_printf("pro81-s3-mode: final_control=%x final_fixed=%x final_gpe=%x route_restored=%u fixed_repaired=%u\n",
+        (uint64_t)final_control, (uint64_t)final_fixed, final_gpe, (uint64_t)route_restored, (uint64_t)fixed_repaired);
+    return restored;
+}
+
+/* Awake firmware transition with delivery masked and no EC transactions. */
+bool s3_pro81_mode_roundtrip(void) {
+    struct apple_mode mode = {0};
+    bool entered = apple_mode_enter(&mode, false);
+    return apple_mode_leave(&mode) && entered;
+}
+
+enum s3_transition { S3_NOT_REQUESTED, S3_RETURNED_IN_PLACE, S3_RETURNED_VIA_VECTOR };
+
+static bool s3_cpu_has_pat(void) {
+    uint32_t eax = 1, ebx, ecx, edx;
+    __asm__ volatile ("cpuid" : "+a"(eax), "=b"(ebx), "=c"(ecx), "=d"(edx));
+    return (edx & ((1u << 16) | (1u << 5))) == ((1u << 16) | (1u << 5));
+}
+
+static uint64_t s3_read_pat(void) {
+    uint32_t low, high;
+    __asm__ volatile ("rdmsr" : "=a"(low), "=d"(high) : "c"(0x277u));
+    return ((uint64_t)high << 32) | low;
+}
+
+static bool s3_wake_context(const struct limine_memmap_response *map, uint64_t facs,
+    uint16_t port, unsigned type, bool native, uint8_t rtc_base, enum s3_transition *transition) {
+    *transition = S3_NOT_REQUESTED;
+    uint64_t root = vmm_kernel_address_space(), cr0, cr4, flags;
+    __asm__ volatile ("mov %%cr0,%0; mov %%cr4,%1; pushfq; popq %2" : "=r"(cr0), "=r"(cr4), "=r"(flags));
+    bool desktop = scheduler_s3_parked();
+    if (!s3_root_admitted(root, desktop) || !s3_cpu_has_pat() || root > UINT32_MAX ||
+        (cr4 & ((1u << 12) | (1u << 17))) || (flags & (1u << 9))) {
+        console_write("s3-fixture: refused processor context\n");
+        return false;
+    }
+    uint64_t mapped;
+    if (!facs || (facs & 63) || !contains_nvs(map, facs) || !hhdm_matches(facs)) {
+        console_printf("s3-fixture: refused FACS range address=%x\n", facs);
+        return false;
+    }
+    uint8_t *facs_data = pmm_phys_to_virt(facs);
+    if (load_le(facs_data, 4) != 0x53434146 || load_le(facs_data + 4, 4) != 64 ||
+        load_le(facs_data + 12, 4) || (load_le(facs_data + 16, 4) & 3) ||
+        load_le(facs_data + 24, 8) || load_le(facs_data + 36, 4)) {
+        console_write("s3-fixture: refused FACS layout or ownership\n");
+        return false;
+    }
+    uint64_t low = pmm_alloc_frames_above(1, PMM_FRAME_SIZE);
+    uintptr_t size = (uintptr_t)s3_wake_end - (uintptr_t)s3_wake_start;
+    if (!low || low >= 0xa0000 || size > PMM_FRAME_SIZE ||
+        !hhdm_matches(low) ||
+        vmm_virt_to_phys(low, &mapped) || !vmm_map_page(low, low, 0)) {
+        if (low) pmm_free_frame(low);
+        console_write("s3-fixture: refused low-memory wake page\n");
+        return false;
+    }
+    uint8_t *page = pmm_phys_to_virt(low);
+    for (uintptr_t i = 0; i < size; i++) page[i] = s3_wake_start[i];
+    uint32_t efer, efer_hi;
+    __asm__ volatile ("rdmsr" : "=a"(efer), "=d"(efer_hi) : "c"(0xc0000080u));
+    uint64_t pat = s3_read_pat();
+    wake_patch(page, s3_wake_segment, low >> 4, 2);
+    wake_patch(page, s3_wake_cr3, root, 4);
+    wake_patch(page, s3_wake_cr0, cr0, 4);
+    wake_patch(page, s3_wake_pat, pat, 8);
+    wake_patch(page, s3_wake_efer, efer & 0x901, 4); /* LMA is read-only. */
+    wake_patch(page, s3_wake_gdt_base, low + ((uintptr_t)s3_wake_gdt - (uintptr_t)s3_wake_start), 4);
+    wake_patch(page, s3_wake_pm32, low + ((uintptr_t)s3_wake_pm32_target - (uintptr_t)s3_wake_start), 4);
+    wake_patch(page, s3_wake_rtc_base, rtc_base, 1);
+    wake_patch(page, s3_wake_flat, low + ((uintptr_t)s3_wake_long - (uintptr_t)s3_wake_start), 4);
+    wake_patch(page, s3_wake_return, (uintptr_t)s3_fixture_resume, 8);
+
+    volatile uint32_t *vector = (volatile uint32_t *)(facs_data + 12);
+    uint16_t control = inw(port);
+    bool returned = false;
+    if (control != UINT16_MAX && !(control & (1u << 13))) {
+        *vector = (uint32_t)low;
+        if (*vector == low) {
+            console_printf("s3-fixture: enter vector=%x root=%x\n", low, root);
+            uint16_t sleep = (uint16_t)((control & ~(7u << 10)) | (type << 10));
+            if (native) outw(port, sleep);
+            returned = s3_fixture_enter(port, sleep | (1u << 13), native, rtc_base);
+            *transition = returned ? S3_RETURNED_VIA_VECTOR : S3_RETURNED_IN_PLACE;
+            if (native) outw(port, control);
+        }
+        *vector = 0;
+    }
+    bool retired = vmm_unmap_page(low, &mapped) && mapped == low;
+    if (retired) pmm_free_frame(low);
+    bool pat_restored = false;
+    if (returned) {
+        uint64_t resumed_pat = s3_read_pat();
+        pat_restored = resumed_pat == pat;
+        console_printf("s3-fixture: pat_saved=%x pat_firmware=%x pat_resumed=%x pat_restored=%u\n",
+            pat, s3_resume_firmware_pat, resumed_pat, (uint64_t)pat_restored);
+    }
+    bool pass = returned && pat_restored && *vector == 0 && retired && s3_root_admitted(root, desktop);
+    console_printf("s3-fixture: resumed=%u vector_restored=%u page_retired=%u result=%s\n",
+        (uint64_t)returned, (uint64_t)(*vector == 0), (uint64_t)retired, pass ? "PASS" : "INCOMPLETE");
+    return pass;
+}
+
+#pragma weak pro81_pnot_q35_fixture
+
+static const enum pro81_wake_checkpoint q35_pnot_expected[] = {
+    PRO81_WAK_PNOT_NOTIFY_80_ENTER, PRO81_WAK_PNOT_NOTIFY_80_RETURN,
+    PRO81_WAK_PNOT_SLEEP_ENTER, PRO81_WAK_PNOT_SLEEP_COMPLETE,
+    PRO81_WAK_PNOT_NOTIFY_81_ENTER, PRO81_WAK_PNOT_NOTIFY_81_RETURN,
+};
+
+static struct {
+    struct s3_rtc_trace *rtc;
+    unsigned previous, count;
+    bool failed;
+} q35_pnot;
+
+static void q35_trace_pnot(enum pro81_wake_checkpoint checkpoint) {
+    unsigned stage = S3_RTC_WAK_DETAIL + checkpoint;
+    if (q35_pnot.count >= sizeof q35_pnot_expected / sizeof q35_pnot_expected[0] ||
+        checkpoint != q35_pnot_expected[q35_pnot.count] ||
+        !rtc_trace_replace(q35_pnot.rtc, q35_pnot.previous, stage)) {
+        q35_pnot.failed = true;
+        return;
+    }
+    q35_pnot.previous = stage;
+    q35_pnot.count++;
+}
+
+/* A pre-driver CPU0 experiment. The physical target cannot enter this path. */
+bool s3_q35_fixture(void *rsdp, const struct limine_memmap_response *map) {
+    if (!q35_tcg()) {
+        console_write("s3-fixture: refused platform or processor context\n");
+        return false;
+    }
+    const struct pci_device *xhci = q35_xhci();
+    if (!xhci || (xhci->bar[0] & 15u) != 4 || (!xhci->bar[1] && xhci->bar[0] == 4) ||
+        pci_read_config32(xhci, 0x10) != xhci->bar[0] || pci_read_config32(xhci, 0x14) != xhci->bar[1]) {
+        console_write("s3-fixture: refused xHCI PCI resource\n");
+        return false;
+    }
+    uint32_t fadt_length = 0;
+    const uint8_t *fadt = find_fadt(&fadt_length);
+    uint64_t facs = fadt_facs(fadt, fadt_length, 0x205348434f42ull, 0x604); /* BOCHS */
+    struct s3_rtc_trace rtc = {0};
+    if ((inw(0x602) & (1u << 10)) || !rtc_trace_plan(&rtc, 0) || !rtc_trace_begin(&rtc)) {
+        (void)rtc_trace_restore(&rtc);
+        console_write("s3-fixture: refused inactive RTC alarm\n");
+        return false;
+    }
+    uint64_t retained_root = 0, retained_mapping, frame = pmm_alloc_frame();
+    const uint64_t test_address = 0x400000, sentinel = 0x5a031e7d12345678ull;
+    uint64_t before_sleep = timer_monotonic_us();
+    uint64_t kernel_root = vmm_kernel_address_space();
+    bool console_admitted = s3_root_admitted(kernel_root, false);
+    if (!frame || !vmm_create_address_space(&retained_root) ||
+        !vmm_map_page_in_space(retained_root, test_address, frame, VMM_PAGE_USER)) {
+        if (retained_root) vmm_destroy_address_space(retained_root);
+        if (frame) pmm_free_frame(frame);
+        (void)rtc_trace_restore(&rtc);
+        return false;
+    }
+    bool running_refused = !s3_root_admitted(kernel_root, true) && !s3_root_admitted(kernel_root, false);
+    bool parked = scheduler_s3_park();
+    bool admission = console_admitted && running_refused && parked &&
+        s3_root_admitted(kernel_root, true) && !s3_root_admitted(kernel_root, false);
+    console_printf("s3-fixture: root_admission=%u\n", (uint64_t)admission);
+    volatile uint64_t *contents = pmm_phys_to_virt(frame);
+    *contents = sentinel;
+    struct s3_interrupt_state interrupts;
+    bool irq_saved = s3_interrupts_capture(&interrupts, "q35-pre-sleep");
+    enum s3_transition transition;
+    bool woke = admission && irq_saved && s3_wake_context(map, facs, 0x604, 1, false, rtc.base, &transition);
+    bool retained = woke && scheduler_s3_parked() &&
+        vmm_virt_to_phys_in_space(retained_root, test_address, &retained_mapping) &&
+        retained_mapping == frame && *contents == sentinel;
+    if (woke) gdt_resume_tss();
+    bool clock = woke && timer_reference_resume(before_sleep) &&
+        timer_monotonic_us() >= before_sleep && s3_interrupts_restore(&interrupts) &&
+        s3_interrupts_check_timer();
+    if (parked) scheduler_s3_unpark();
+    vmm_destroy_address_space(retained_root);
+    pmm_free_frame(frame);
+    console_printf("s3-fixture: retained_root=%u runtime_clock=%u\n", (uint64_t)retained, (uint64_t)clock);
+    bool stage_seen = rtc_trace_idle(&rtc) && rtc_alarm_read(1) == (rtc.base | S3_RTC_STACK);
+    bool pci_marker = stage_seen && rtc_trace_step(&rtc, S3_RTC_STACK, S3_RTC_EHCI_ENTER);
+    bool bar_restored = woke && pci_marker && restore_q35_xhci_bar(xhci);
+    bool post_seen = pci_marker && rtc_trace_step(&rtc, S3_RTC_EHCI_ENTER,
+        bar_restored ? S3_RTC_EHCI_READY : S3_RTC_EHCI_REFUSED);
+    /* Q35 exercises the third group encoding using a synthetic Apple
+     * checkpoint after its own PCI recovery. */
+    bool wak_group_seen = post_seen && bar_restored && rtc_trace_step(&rtc, S3_RTC_EHCI_READY,
+        S3_RTC_WAK_DETAIL + PRO81_WAK_AML_ENTERED);
+    unsigned aml_enter = S3_RTC_WAK_DETAIL + PRO81_WAK_AML_ENTERED;
+    unsigned rcba_read = S3_RTC_WAK_DETAIL + PRO81_WAK_RCBA_READ;
+    unsigned rcba_write = S3_RTC_WAK_DETAIL + PRO81_WAK_RCBA_WRITE;
+    bool access_seen = wak_group_seen && rtc_trace_replace(&rtc, aml_enter, rcba_read) &&
+        rtc_trace_replace(&rtc, rcba_read, rcba_write) && rtc_trace_replace(&rtc, rcba_write, rcba_read) &&
+        rtc_trace_replace(&rtc, rcba_read, rcba_read);
+    unsigned p80d_read = S3_RTC_WAK_DETAIL + PRO81_WAK_GNVS_P80D_READ;
+    unsigned p80d_write = S3_RTC_WAK_DETAIL + PRO81_WAK_GNVS_P80D_WRITE;
+    bool gnvs_seen = access_seen && rtc_trace_replace(&rtc, rcba_read, p80d_read) &&
+        rtc_trace_replace(&rtc, p80d_read, p80d_write) && rtc_trace_replace(&rtc, p80d_write, p80d_read);
+    q35_pnot.rtc = &rtc;
+    q35_pnot.previous = p80d_read;
+    q35_pnot.count = 0;
+    q35_pnot.failed = false;
+    bool pnot_seen = gnvs_seen && retained && clock && pro81_pnot_q35_fixture &&
+        pro81_pnot_q35_fixture(rsdp, map, q35_trace_pnot) && !q35_pnot.failed &&
+        q35_pnot.count == sizeof q35_pnot_expected / sizeof q35_pnot_expected[0];
+    q35_pnot.rtc = NULL;
+    bool rtc_restored = rtc_trace_restore(&rtc);
+    console_printf("s3-fixture: rtc_stack_marker=%u rtc_alarm_restored=%u\n",
+        (uint64_t)stage_seen, (uint64_t)rtc_restored);
+    console_printf("s3-fixture: rtc_post_group=%u\n", (uint64_t)post_seen);
+    console_printf("s3-fixture: rtc_wak_group=%u\n", (uint64_t)wak_group_seen);
+    console_printf("s3-fixture: rtc_access_group=%u\n", (uint64_t)access_seen);
+    console_printf("s3-fixture: rtc_gnvs_group=%u\n", (uint64_t)gnvs_seen);
+    console_printf("s3-fixture: rtc_pnot_sequence=%u\n", (uint64_t)pnot_seen);
+    if (!woke || !stage_seen || !pnot_seen || !rtc_restored) return false;
+    console_printf("q35-s3-usb: bar_restored=%u\n", (uint64_t)bar_restored);
+    return bar_restored;
+}
+
+/* The separate battery and ACPI worker kernels use different uACPI adapters. */
+#pragma weak pro81_sleep_aml_open
+#pragma weak pro81_sleep_aml_lid
+#pragma weak pro81_sleep_aml_prepare
+#pragma weak pro81_sleep_aml_wake
+#pragma weak pro81_sleep_aml_close
+
+#define APPLE_LID_STATUS 0x424u
+#define APPLE_LID_ENABLE 0x42cu
+#define APPLE_LID_BIT 8u
+#define APPLE_WAKE_STATUS 0x8000u
+#define APPLE_POWER_BUTTON 0x0100u
+#define APPLE_TRIAL_STATUS (APPLE_WAKE_STATUS | APPLE_POWER_BUTTON)
+
+static const struct pci_device *apple_s3_ehci(bool topcase) {
+    uint16_t id = topcase ? 0x1c2d : 0x1c26;
+    uint32_t bar = topcase ? 0xa0906c00u : 0xa0906800u;
+    for (uint64_t i = 0; i < pci_device_count(); i++) {
+        const struct pci_device *device = pci_device_at(i);
+        if (!device->bus && device->device == (topcase ? 0x1a : 0x1d) && device->function == 7 &&
+            device->vendor_id == 0x8086 && device->device_id == id && device->class_code == 0x0c &&
+            device->subclass == 3 && device->prog_if == 0x20 &&
+            pci_read_config32(device, 0x10) == device->bar[0] &&
+            device->bar[0] == bar) return device;
+    }
+    return NULL;
+}
+
+static bool restore_apple_ehci(const struct pci_device *device) {
+    uint16_t command = pci_read_config16(device, 4);
+    uint32_t bar = pci_read_config32(device, 0x10);
+    if (pci_read_config32(device, 0) != ((uint32_t)device->device_id << 16 | 0x8086u) || command == UINT16_MAX ||
+        (bar && bar != device->bar[0])) return false;
+    uint16_t fenced = command & ~6u;
+    pci_write_config16(device, 4, fenced);
+    if (pci_read_config16(device, 4) != fenced) return false;
+    if (!bar) pci_write_config32(device, 0x10, device->bar[0]);
+    return pci_read_config32(device, 0x10) == device->bar[0];
+}
+
+static bool wait_for_lid(uint8_t expected, uint64_t timeout) {
+    uint64_t start = timer_monotonic_us();
+    do {
+        uint8_t lid;
+        if (!smc_lid_probe_read(&lid)) return false;
+        if (lid == expected) return true;
+    } while (timer_delay_us(25000) && timer_monotonic_us() - start < timeout);
+    return false;
+}
+
+static bool apple_lid_route(const struct apple_mode *mode) {
+    uint32_t low, high;
+    return ioapic_read_gsi(mode->gsi, &low, &high) && low == mode->route_low && high == mode->route_high;
+}
+
+bool s3_pro81_lid_sleep(void *rsdp, const struct limine_memmap_response *map, const char *release,
+    bool (*checkpoint_and_retire)(void *), void *context, bool *usb_safe, bool *woke,
+    void (*pci_trace)(const char *phase)) {
+    if (woke) *woke = false;
+    uint64_t facs = apple_s3_fadt();
+    bool desktop = scheduler_s3_parked();
+    const struct pci_device *ehci = apple_s3_ehci(false);
+    const struct pci_device *topcase = desktop ? apple_s3_ehci(true) : NULL;
+    if (!display_profile_is_pro81() || !pch_is(0x1c49) || !apple_s3_table() || !ehci ||
+        (desktop && !topcase) || facs != 0x8ad3e000 || !contains_nvs(map, facs) || !hhdm_matches(facs) ||
+        !pro81_sleep_aml_open || !pro81_sleep_aml_lid || !pro81_sleep_aml_prepare ||
+        !pro81_sleep_aml_wake || !pro81_sleep_aml_close) {
+        console_printf("pro81-s3: refused native resources facs=%x ehci=%u\n", facs, (uint64_t)(ehci != NULL));
+        return false;
+    }
+
+    const uint8_t *facs_data = pmm_phys_to_virt(facs);
+    if (load_le(facs_data, 4) != 0x53434146 || load_le(facs_data + 4, 4) != 64 ||
+        (load_le(facs_data + 16, 4) & 3)) {
+        console_write("pro81-s3: refused FACS lock layout or ownership\n");
+        return false;
+    }
+
+    struct apple_mode mode = {0};
+    bool opened = false, prepared = false, armed = false, events_owned = false, lid_closed = false;
+    bool stack_restored = false, cpu_restored = false, wake_method = false, lid_open = false;
+    int64_t sleep_started = 0, sleep_elapsed = 0;
+    uint16_t wake_status = 0;
+    uint8_t lid_status = 0;
+    bool clock_ready = true;
+    if (!apple_mode_enter(&mode, desktop)) {
+        console_write("pro81-s3: firmware refused SCI entry\n");
+        goto cleanup;
+    }
+    if (mode.active_control != 1 || mode.active_fixed != APPLE_POWER_BUTTON ||
+        mode.active_gpe != mode.gpe || !apple_lid_route(&mode)) goto cleanup;
+    opened = pro81_sleep_aml_open(rsdp, map, facs);
+    if (!opened) goto cleanup;
+    bool smc_ready = desktop || smc_lid_probe_start();
+    bool initial_open = smc_ready && (desktop || wait_for_lid(0, 2000000));
+    console_printf("pro81-s3: smc_ready=%u initial_lid_open=%u lid_prompt_ready=%u\n",
+        (uint64_t)smc_ready, (uint64_t)initial_open, (uint64_t)initial_open);
+    if (!initial_open) goto cleanup;
+
+    if (!desktop) {
+        console_write("Lid sleep trial ready. Close the lid now and watch the front sleep light.\n");
+        console_write("Wait 25 seconds, note whether the light pulsed, then reopen the lid.\n");
+        console_write("The screen may stay dark while the report saves. Keep the charger and flash drive connected.\n");
+        console_write("If the light is still pulsing 20 seconds after reopening, tap the power button once as a backup wake.\n");
+        console_write("If Ubuntu does not return within 60 seconds of reopening, hold the power button to turn off, then start Ubuntu.\n");
+        console_sync();
+    }
+    lid_closed = wait_for_lid(1, desktop ? 250000 : 90000000);
+    if (!lid_closed) {
+        console_write("pro81-s3: lid wait ended without a close event\n");
+        goto cleanup;
+    }
+    /* The graphics aperture may be unavailable with the lid closed or
+     * after firmware wake. Keep diagnostics on bootlog and serial. */
+    if (!desktop) console_set_framebuffer_muted(true);
+
+    bool lid_method = pro81_sleep_aml_lid(true);
+    if (!lid_method) goto cleanup;
+    /* _PTS can have side effects even if a later AML access fails.
+     * Always run the wake method after an attempted preparation. */
+    prepared = true;
+    if (!pro81_sleep_aml_prepare()) goto cleanup;
+
+    if (apple_gpe_enables() != mode.active_gpe || inw(0x402) != mode.active_fixed ||
+        inw(0x404) != mode.active_control || !apple_lid_route(&mode)) goto cleanup;
+    events_owned = true;
+    /* Keep the fixed power button as a separately identified backup wake.
+     * Leave unrelated status bits and restore inherited enables on return. */
+    outb(0x428, 0);
+    outw(0x400, APPLE_TRIAL_STATUS);
+    outb(APPLE_LID_STATUS, APPLE_LID_BIT);
+    if ((inw(0x400) & APPLE_TRIAL_STATUS) || (inb(APPLE_LID_STATUS) & APPLE_LID_BIT)) goto cleanup;
+    outb(APPLE_LID_ENABLE, APPLE_LID_BIT);
+    uint8_t lid = 0;
+    armed = apple_gpe_enables() == (1ull << 35) && inw(0x402) == APPLE_POWER_BUTTON &&
+        !(inb(APPLE_LID_STATUS) & APPLE_LID_BIT) && apple_lid_route(&mode);
+    if (!armed || !smc_lid_probe_read(&lid) || !lid) goto cleanup;
+    if (release && !rtc_trace_plan(&native_rtc_trace, (uint8_t)release[15])) {
+        console_write("pro81-s3: refused RTC trace alarm ownership or format\n");
+        goto cleanup;
+    }
+    console_printf("pro81-s3: pre_sleep_checkpoint=1 lid_closed=1 pts=1 lid_gpe_armed=1 pm1_control=%x pm1_status=%x lid_gpe_status=%x\n",
+        (uint64_t)inw(0x404), (uint64_t)inw(0x400), (uint64_t)inb(APPLE_LID_STATUS));
+    if (pci_trace) pci_trace("pre-sleep");
+    if (!checkpoint_and_retire(context)) goto cleanup;
+    if (pci_read_config32(ehci, 0) != 0x1c268086 || (pci_read_config16(ehci, 4) & 4) ||
+        (topcase && (pci_read_config16(topcase, 4) & 4)) ||
+        apple_gpe_enables() != (1ull << 35) || inw(0x402) != APPLE_POWER_BUTTON ||
+        inw(0x404) != mode.active_control || (inw(0x400) & APPLE_TRIAL_STATUS) ||
+        (inb(APPLE_LID_STATUS) & APPLE_LID_BIT) ||
+        !apple_lid_route(&mode) || !smc_lid_probe_read(&lid) || !lid) {
+        console_write("pro81-s3: entry refused after workspace retirement\n");
+        goto cleanup;
+    }
+    if (release && !rtc_trace_begin(&native_rtc_trace)) {
+        console_write("pro81-s3: RTC trace marker could not be verified\n");
+        goto cleanup;
+    }
+    console_write("pro81-s3: workspace retired, preparing S3 request\n");
+    enum s3_transition transition;
+    sleep_started = timer_realtime_us();
+    uint64_t monotonic_before = desktop ? timer_monotonic_us() : 0;
+    cpu_restored = s3_wake_context(map, facs, 0x404, 5, true, release ? native_rtc_trace.base : 0, &transition);
+    stack_restored = transition == S3_RETURNED_VIA_VECTOR;
+    if (woke) *woke = stack_restored;
+    wake_status = stack_restored ? s3_resume_pm1_status : inw(0x400);
+    lid_status = stack_restored ? s3_resume_lid_status : inb(APPLE_LID_STATUS);
+    console_printf("pro81-s3: sleep_return=%s early_pm1_status=%x early_lid_gpe_status=%x\n",
+        stack_restored ? "wake-vector" : transition == S3_RETURNED_IN_PLACE ? "in-place" : "not-requested",
+        (uint64_t)wake_status, (uint64_t)lid_status);
+    if (stack_restored) {
+        if (pci_trace) pci_trace("wake-vector");
+        clock_ready = desktop ? timer_reference_resume(monotonic_before) : timer_reference_init();
+        if (clock_ready) {
+            (void)rtc_trace_step(&native_rtc_trace, S3_RTC_STACK, S3_RTC_CLOCK);
+            (void)rtc_trace_step(&native_rtc_trace, S3_RTC_CLOCK, S3_RTC_WALL_ENTER);
+            bool wall_ready = timer_wall_init();
+            (void)rtc_trace_step(&native_rtc_trace, S3_RTC_WALL_ENTER, S3_RTC_WALL_RETURN);
+            if (wall_ready && sleep_started > 0) sleep_elapsed = timer_realtime_us() - sleep_started;
+            (void)rtc_trace_step(&native_rtc_trace, S3_RTC_WALL_RETURN, S3_RTC_EHCI_ENTER);
+        }
+        bool ehci_ready = restore_apple_ehci(ehci);
+        bool topcase_ready = !topcase || restore_apple_ehci(topcase);
+        if (desktop) console_printf("pro81-s3: resume_topcase_pci=%u\n", (uint64_t)topcase_ready);
+        if (clock_ready) (void)rtc_trace_step(&native_rtc_trace, S3_RTC_EHCI_ENTER,
+            ehci_ready ? S3_RTC_EHCI_READY : S3_RTC_EHCI_REFUSED);
+        *usb_safe = ehci_ready && clock_ready;
+        if (!topcase_ready) cpu_restored = false;
+        console_printf("pro81-s3: resume_clock=%u resume_ehci=%u\n",(uint64_t)clock_ready,(uint64_t)ehci_ready);
+    }
+
+cleanup:
+    if (stack_restored && clock_ready)
+        (void)rtc_trace_step(&native_rtc_trace, S3_RTC_EHCI_READY, S3_RTC_SCI_ENTER);
+    if (events_owned) {
+        outb(APPLE_LID_ENABLE, 0);
+        outb(0x428, (uint8_t)mode.active_gpe);
+        outw(0x402, mode.active_fixed);
+        outb(APPLE_LID_STATUS, APPLE_LID_BIT);
+        outw(0x400, APPLE_TRIAL_STATUS);
+    }
+    bool sci_ready = true;
+    if (stack_restored) {
+        bool route_ready = clock_ready && ioapic_restore_masked_gsi(mode.gsi, mode.route_low, mode.route_high);
+        if (route_ready) (void)rtc_trace_step(&native_rtc_trace, S3_RTC_SCI_ENTER, S3_RTC_SCI_ROUTE);
+        sci_ready = route_ready && wait_for_sci(true);
+        if (clock_ready) (void)rtc_trace_step(&native_rtc_trace,
+            route_ready ? S3_RTC_SCI_ROUTE : S3_RTC_SCI_ENTER,
+            sci_ready ? S3_RTC_SCI_READY : S3_RTC_SCI_REFUSED);
+    }
+    if (prepared && clock_ready && sci_ready) {
+        if (stack_restored && pci_trace) pci_trace("before-wak");
+        pro81_wake_trace_fn trace = NULL;
+        if (stack_restored && rtc_trace_step(&native_rtc_trace, S3_RTC_SCI_READY, S3_RTC_WAK_ENTER)) {
+            native_rtc_trace.wak_checkpoint = S3_RTC_WAK_ENTER;
+            trace = rtc_trace_apple_wake;
+        }
+        wake_method = pro81_sleep_aml_wake(trace);
+        unsigned released = S3_RTC_WAK_DETAIL + PRO81_WAK_LOCK_RELEASED;
+        if (trace && native_rtc_trace.wak_checkpoint == released)
+            (void)rtc_trace_step(&native_rtc_trace, released, S3_RTC_WAK_RETURN);
+        if (stack_restored && pci_trace) pci_trace("after-wak");
+    }
+    if (stack_restored && clock_ready) lid_open = wait_for_lid(0, 15000000);
+    bool aml_restored = pro81_sleep_aml_close();
+    bool mode_restored = apple_mode_leave(&mode);
+    bool power_wake = (wake_status & APPLE_TRIAL_STATUS) == APPLE_TRIAL_STATUS;
+    bool source = (wake_status & APPLE_WAKE_STATUS) && (lid_status & APPLE_LID_BIT) && !power_wake;
+    console_printf("pro81-s3: aml=%u lid_closed=%u armed=%u stack_resumed=%u cpu_restored=%u pm1_status=%x lid_gpe_status=%x lid_source=%u power_wake=%u lid_open=%u sleep_ms=%u wak=%u aml_restored=%u mode_restored=%u ehci_safe=%u\n",
+        (uint64_t)opened, (uint64_t)lid_closed, (uint64_t)armed, (uint64_t)stack_restored,
+        (uint64_t)cpu_restored, (uint64_t)wake_status, (uint64_t)lid_status, (uint64_t)source,
+        (uint64_t)power_wake, (uint64_t)lid_open,
+        (uint64_t)(sleep_elapsed > 0 ? sleep_elapsed / 1000 : 0), (uint64_t)wake_method, (uint64_t)aml_restored, (uint64_t)mode_restored, (uint64_t)*usb_safe);
+    return armed && cpu_restored && source && lid_open && sleep_elapsed >= 3000000 && wake_method && aml_restored && mode_restored && *usb_safe;
+}
+
+void s3_pro81_lid_rtc_usb_ready(void) {
+    if (!native_rtc_trace.owned) return;
+    (void)rtc_trace_step(&native_rtc_trace, S3_RTC_WAK_RETURN, S3_RTC_USB);
+    console_printf("s3-rtc: report_alarm_second=%x alarm_inactive=%u\n",
+        (uint64_t)rtc_alarm_read(1), (uint64_t)rtc_alarm_inactive());
+}
+
+void s3_pro81_lid_rtc_finish(void) {
+    if (native_rtc_trace.owned && !rtc_trace_restore(&native_rtc_trace))
+        console_write("s3-rtc: final alarm restoration requires Ubuntu readback\n");
+}

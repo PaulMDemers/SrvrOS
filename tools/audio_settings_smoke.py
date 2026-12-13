@@ -75,7 +75,7 @@ def main():
                     serial.sendall(b'mount usb0p1 /usb\n');wait(b'exfat: mounted /usb');wait(b'srv> ')
                 serial.sendall(b'run /fat/bin/deskd --apps-trace\n');wait(b'desktools: starting role=text');wait(b'deskd: commit')
                 click(790,750);wait(b'desktools: starting role=settings');wait(b'deskd: commit')
-                shortcut('pgdn');shortcut('pgdn');shot('sound-ready')
+                click(535,164);shortcut('pgdn');shot('sound-ready')  # Devices tab.
                 if args.usb_io:
                     click(890,750);wait(b'deskterm: ready shell=');wait(b'deskd: commit')
                     throttle(40);before=written()
@@ -86,13 +86,13 @@ def main():
                         output+=boot.read_for(serial,.1)
                     assert b'deskterm: shell exited' not in output,'Missed USB write overlap'
                     click(790,750)
-                click(160,478);wait(b'desktools: sound operation=1 accepted=1')
+                click(145,380);wait(b'desktools: sound operation=1 accepted=1')
                 time.sleep(1);shot('sound-after-test')
                 # The volume thumb remains draggable across asynchronous replies.
-                click(330,392);wait(b'desktools: sound operation=3 accepted=1')
+                click(330,292);wait(b'desktools: sound operation=3 accepted=1')
                 time.sleep(1);shot('sound-volume')
-                click(160,478);wait(b'desktools: sound operation=1 accepted=1');time.sleep(1)
-                click(250,478);wait(b'desktools: sound operation=2 accepted=1')
+                click(145,380);wait(b'desktools: sound operation=1 accepted=1');time.sleep(1)
+                click(261,380);wait(b'desktools: sound operation=2 accepted=1')
                 if args.usb_io:
                     assert b'deskterm: shell exited' not in output,'Writer ended before overlap checks'
                     overlap_bytes=written()-before

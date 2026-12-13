@@ -4,6 +4,11 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <srvros/device_abi.h>
+#include <srvros/wifi_abi.h>
+long srv_wifi_snapshot(uint64_t owner,struct srv_wifi_snapshot *);
+long srv_wifi_select(const struct srv_wifi_select *);
+long srv_wifi_connect(const struct srv_wifi_select *);
+long srv_wifi_disconnect(const struct srv_wifi_select *);
 #include <srvros/thermal_abi.h>
 #include <srvros/smc_abi.h>
 #include <srvros/scheduler_abi.h>
@@ -16,9 +21,11 @@ long srv_battery_status(struct srv_battery_status *out);
 #include <srvros/session_scope.h>
 #include <srvros/file_stream.h>
 #include <srvros/file_verify.h>
+#include <srvros/mount_snapshot.h>
 long srv_file_verify(const struct srv_file_verify_request *request);
 long srv_file_stream(const struct srv_file_stream_request *request);
 long srv_session_scope(unsigned operation,uint64_t token,void *payload);
+long srv_poweroff(unsigned operation);
 
 #define SRV_STDIN 0
 #define SRV_STDOUT 1
@@ -161,6 +168,8 @@ long srv_fs_write(const char *path, const void *buffer, size_t length);
 long srv_fs_append(const char *path, const void *buffer, size_t length);
 long srv_stat(const char *path, struct srv_stat *info);
 long srv_statfs(const char *path, struct srv_fsinfo *info);
+long srv_get_mount_snapshot(struct srv_mount_snapshot *snapshot);
+long srv_sdxc_control(unsigned operation);
 long srv_unlink(const char *path);
 long srv_mkdir(const char *path);
 long srv_rmdir(const char *path);
@@ -200,6 +209,19 @@ long srv_net_arp_list(uint64_t index, struct srv_arp_info *info);
 long srv_net_ping(uint32_t remote_ip, uint16_t sequence, uint64_t timeout_ticks, uint64_t *elapsed_ticks_out);
 long srv_net_listen(uint16_t port);
 long srv_net_connect(uint32_t remote_ip, uint16_t remote_port, uint64_t flags);
+/* Matched kernel/SDK finite backend opt-ins, not end-to-end nonblocking calls:
+ * normal ISR/I/O admission still applies. connect_try negotiates TCP_TRY v1
+ * before CACHE_ONLY; old kernels return NOTSUP without a legacy connect.
+ * Returns a native FD in SYN_SENT (not a POSIX pseudo socket); route cache must
+ * already exist, and FD status flags are unchanged. Use net_error and explicit
+ * finite sends; ordinary read/write/connect APIs retain their wait semantics.
+ * respond_try copies at most TCP_TRY_COPY_MAX bytes and admits <=one segment,
+ * returning positive partial admission, AGAIN before output for no credit, or
+ * an error (no retry permission after transport refusal). Original transaction
+ * deadlines, real process/timer service and protocol/DMA retirement are caller
+ * responsibilities. Neither wrapper creates an isolated process/service scope. */
+long srv_net_connect_try(uint32_t remote_ip, uint16_t remote_port);
+long srv_net_respond_try(int fd, const void *buffer, size_t length);
 long srv_net_accept(int listener_fd, char *buffer, size_t capacity, uint64_t *length_out);
 long srv_socket_try_io(int fd, uint64_t operation, void *buffer, size_t length, struct srv_socket_peer *peer);
 long srv_net_udp_open(void);

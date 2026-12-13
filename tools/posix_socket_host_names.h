@@ -69,6 +69,9 @@
 #ifndef ntohl
 #define ntohl audit_ntohl
 #endif
+#ifndef inet_aton
+#define inet_aton audit_inet_aton
+#endif
 #ifndef inet_pton
 #define inet_pton audit_inet_pton
 #endif
@@ -84,6 +87,9 @@
 #ifndef gai_strerror
 #define gai_strerror audit_gai_strerror
 #endif
+#ifndef res_query
+#define res_query audit_res_query
+#endif
 #ifndef getnameinfo
 #define getnameinfo audit_getnameinfo
 #endif
@@ -96,8 +102,27 @@
 #ifndef in6addr_any
 #define in6addr_any audit_in6addr_any
 #endif
+#ifndef in6addr_loopback
+#define in6addr_loopback audit_in6addr_loopback
+#endif
 uint16_t htons(uint16_t value);
 uint16_t ntohs(uint16_t value);
 uint32_t htonl(uint32_t value);
 uint32_t ntohl(uint32_t value);
+ssize_t sendmsg(int fd, const struct msghdr *message, int flags);
+ssize_t recvmsg(int fd, struct msghdr *message, int flags);
+
+/* These host fixtures model the legacy transport syscall set. */
+#ifndef srv_syscall5
+static inline long audit_unsupported_socket_syscall5(long number, long a, long b, long c, long d, long e) {
+    (void)number;
+    (void)a;
+    (void)b;
+    (void)c;
+    (void)d;
+    (void)e;
+    return -1;
+}
+#define srv_syscall5 audit_unsupported_socket_syscall5
+#endif
 #endif

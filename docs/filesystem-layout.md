@@ -1,7 +1,25 @@
 # Filesystem layout and root contract
 
-Updated November 4, 2026. Global activation follows the explicit namespace proof
+Updated November 30, 2026. Global activation follows the explicit namespace proof
 in [PR308](https://github.com/PaulMDemers/SrvrOS/pull/308).
+
+## Current support and evidence
+
+Main includes canonical path activation with `/fat` and `/work` compatibility.
+The generated system volume puts command-line tools and ports under `/fat/bin`,
+visible as `/bin` and `/usr/bin` through the system namespace. Rebuilt images
+omit the historical root-level `bin-*` copies. App bundles live under `/usr/apps`.
+The installed-root proof covers a disposable EFI/GPT boot. The offline workspace
+inspector supports explicit partition-GUID selection on a validated GPT and
+refuses ambiguous automatic selection.
+[Canonical paths (PR313)](https://github.com/PaulMDemers/SrvrOS/pull/313) ·
+[Installed-root proof (PR318)](https://github.com/PaulMDemers/SrvrOS/pull/318) ·
+[GUID selection (PR366)](https://github.com/PaulMDemers/SrvrOS/pull/366)
+
+The dated sections below record evidence paths from the original checkouts.
+The November 4 workspace reset retired those checkout paths. Use the linked
+pull requests and committed qualification records to trace the evidence.
+[Workspace reset record](roadmap.md#final-integration-and-workspace-reset--november-4-2026)
 
 ## PR366 closeout — November 4, 2026
 

@@ -18,22 +18,28 @@ def search_complete(pattern, data):
 
 
 COMPOSITOR_TRACE=rb'(?:deskd: |desktop-launch: )[^\n]*\n'
+APP_STARTUP_TRACE=rb'(?:app-timing: |app-phase-sched: |desktools: (?:starting|window-request) role=)[^\n]*\n'
 
 
-def desktop_progress_end(data, marker, start=0):
+def desktop_progress_end(data, marker, start=0, *, app_startup=False):
     """Wait-position helper, not a completion-proof parser.
 
-    Preserve exact application bytes while allowing only complete compositor
-    trace lines between them. Keep raw evidence and validate saved files/records
-    separately. Compositor markers themselves must be contiguous.
+    Preserve marker bytes while allowing complete compositor trace lines
+    between application bytes. Bundle startup checks can also opt in to
+    known app diagnostics between bytes. Keep raw evidence and validate
+    saved files and records separately.
     """
     if not marker:
         raise ValueError('empty progress marker')
     at=data.find(marker,start)
     if at>=0:
         return at+len(marker)
-    if marker.startswith((b'deskd:',b'desktop-launch:')):
+    compositor = marker.startswith((b'deskd:', b'desktop-launch:'))
+    if compositor and not app_startup:
         return None
-    pattern=(b'(?:'+COMPOSITOR_TRACE+b')*').join(re.escape(bytes([value])) for value in marker)
+    traces = APP_STARTUP_TRACE if compositor else COMPOSITOR_TRACE
+    if app_startup and not compositor:
+        traces += b'|' + APP_STARTUP_TRACE
+    pattern=(b'(?:'+traces+b')*').join(re.escape(bytes([value])) for value in marker)
     found=re.search(pattern,data[start:])
     return start+found.end() if found else None

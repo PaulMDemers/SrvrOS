@@ -1,12 +1,18 @@
 #include <srvros/sync_timing.h>
+#include <srvros/arch.h>
 #include <srvros/syscall.h>
 #include <srvros/capture_write_timing.h>
 #include <srvros/session_scope.h>
 #include <srvros/file_stream_kernel.h>
 #include <srvros/file_verify_kernel.h>
+#include <srvros/mount_snapshot.h>
+#include <srvros/monitor.h>
+#include <srvros/pro81_sdxc.h>
+#include <srvros/sdxc.h>
 #include <srvros/exfat_stream.h>
 #include <srvros/path_limits.h>
 #include <srvros/devices.h>
+#include <srvros/wifi_service.h>
 #include <srvros/thermal.h>
 #include <srvros/smc.h>
 #include <srvros/battery_snapshot.h>
@@ -24,6 +30,7 @@
 #include <srvros/console.h>
 #include <srvros/display_present.h>
 #include <srvros/display_access.h>
+#include <srvros/display_profile.h>
 #include <srvros/exfat.h>
 #include <srvros/gui.h>
 #include <srvros/heap.h>
@@ -37,6 +44,7 @@
 #include <srvros/virtio_rng.h>
 #include <srvros/random.h>
 #include <srvros/process.h>
+#include <srvros/process_credentials.h>
 #include <srvros/pty.h>
 #include <srvros/scheduler.h>
 #include <srvros/service_window.h>
@@ -180,6 +188,8 @@ static struct srv_termios console_termios = {
 static struct srv_winsize console_winsize;
 static bool console_winsize_set;
 static uint64_t random_state;
+static uint64_t isolated_random_state;
+#define ISOLATED_RANDOM_MAX 16u
 
 static uint64_t irq_save(void) {
 #if defined(SRVROS_SYSCALL_COPY_HOST_TEST)
@@ -342,26 +352,28 @@ static uint64_t splitmix64_next(uint64_t *state) {
     return z ^ (z >> 31);
 }
 
-static uint64_t random_u64(void) {
+static uint64_t random_u64(bool isolated) {
     uint64_t hardware;
     uint64_t flags = irq_save();
     /* Nonblocking: the VM entropy worker replenishes a private pool. Existing
-     * hardware/software fallback semantics are retained when it is empty. */
-    if (virtio_rng_take_u64(&hardware)) {
+     * privileged callers retain access to it. Isolated callers use a separate
+     * fallback state and cannot consume the pool through best-effort reads. */
+    if (!isolated && virtio_rng_take_u64(&hardware)) {
         irq_restore(flags);
         return hardware;
     }
-    if (random_state == 0) {
-        random_state = rdtsc() ^
+    uint64_t *state=isolated?&isolated_random_state:&random_state;
+    if (*state == 0) {
+        *state = rdtsc() ^
             (timer_ticks() << 32) ^
             (process_pid(process_current()) << 16) ^
-            (uint64_t)(uintptr_t)&random_state ^
+            (isolated?(uint64_t)timer_realtime_us():(uint64_t)(uintptr_t)&random_state) ^
             0xa5a55a5ac3c33c3cull;
     }
-    random_state ^= rdtsc() + (timer_ticks() << 7) + process_pid(process_current());
-    uint64_t value = splitmix64_next(&random_state);
+    *state ^= rdtsc() + (timer_ticks() << 7) + process_pid(process_current());
+    uint64_t value = splitmix64_next(state);
     if (rdrand64(&hardware)) {
-        random_state ^= hardware;
+        *state ^= hardware;
         value ^= hardware;
     }
     irq_restore(flags);
@@ -415,17 +427,19 @@ static int64_t syscall_random(void *buffer, uint64_t length, uint64_t flags) {
         }
         return (int64_t)copied;
     }
+    bool isolated=process_get_credentials(process_current()).uid!=0;
     while (copied < length) {
-        for (uint64_t offset = 0; offset < sizeof(chunk); offset += sizeof(uint64_t)) {
-            uint64_t value = random_u64();
-            uint64_t remaining = sizeof(chunk) - offset;
-            uint64_t count = remaining < sizeof(value) ? remaining : sizeof(value);
-            for (uint64_t i = 0; i < count; i++) {
+        uint64_t remaining = length - copied;
+        uint64_t count = remaining < sizeof(chunk) ? remaining : sizeof(chunk);
+        uint64_t generated=isolated?count:sizeof(chunk);
+        for (uint64_t offset = 0; offset < generated; offset += sizeof(uint64_t)) {
+            uint64_t value = random_u64(isolated);
+            uint64_t available = generated - offset;
+            uint64_t bytes = available < sizeof(value) ? available : sizeof(value);
+            for (uint64_t i = 0; i < bytes; i++) {
                 chunk[offset + i] = (uint8_t)(value >> (i * 8));
             }
         }
-        uint64_t remaining = length - copied;
-        uint64_t count = remaining < sizeof(chunk) ? remaining : sizeof(chunk);
         if (!copy_to_user((uint8_t *)buffer + copied, chunk, count)) {
             return -1;
         }
@@ -584,15 +598,17 @@ static int64_t network_receive(uint64_t fd, struct network_user_io *io,
     irq_restore(flags);
     return result;
 }
-static int64_t network_send(uint64_t fd, const void *buffer, uint64_t length,
-    bool nonblock, bool owned, bool udp, uint32_t ip, uint16_t port) {
+static int64_t network_send_mode(uint64_t fd, const void *buffer, uint64_t length,
+    bool nonblock, bool owned, bool udp, uint32_t ip, uint16_t port, bool finite_tcp) {
     uint64_t flags = irq_save();
     struct network_user_io io = {0};
     int64_t result = SRV_ERR_BADF;
     uint8_t small[1536], *snapshot = small;
+    _Static_assert(sizeof(small) == SRV_SOCKET_TCP_TRY_COPY_MAX, "finite TCP snapshot bound");
     if (!network_init(&io, fd) || io.type != (udp ? PROCESS_FILE_NET_UDP : PROCESS_FILE_NET_CONNECTION)) goto done;
     if (udp && length > SRV_NET_UDP_PAYLOAD_MAX) { result = SRV_ERR_INVAL; goto done; }
     if (!udp && length > MAX_SYSCALL_COPY) length = MAX_SYSCALL_COPY;
+    if (finite_tcp && length > sizeof(small)) length = sizeof(small);
     if (!owned) {
         if (length > sizeof(small)) snapshot = kmalloc(length);
         if (!snapshot) { result = SRV_ERR_NOMEM; goto done; }
@@ -601,11 +617,18 @@ static int64_t network_send(uint64_t fd, const void *buffer, uint64_t length,
     }
     const struct net_transfer transfer = {.context=&io, .current=network_current};
     result = udp ? net_udp_send_checked(io.handle, ip, port, buffer, length, nonblock, &transfer) :
+        finite_tcp ? net_respond_try_checked(io.handle, buffer, length, &transfer) :
         net_respond_checked(io.handle, buffer, length, nonblock, &transfer);
  done:
     if (snapshot != small) kfree(snapshot);
     irq_restore(flags);
     return result;
+}
+
+/* Ordinary write/respond, generic socket SEND and UDP retain their backends. */
+static int64_t network_send(uint64_t fd, const void *buffer, uint64_t length,
+    bool nonblock, bool owned, bool udp, uint32_t ip, uint16_t port) {
+    return network_send_mode(fd, buffer, length, nonblock, owned, udp, ip, port, false);
 }
 
 static int64_t write_buffer(uint64_t fd, const char *buffer, uint64_t length, bool owned) {
@@ -741,6 +764,10 @@ bool syscall_reserved_append_dispatch(struct isr_frame *frame) {
     handler_at=process_capture_write_clock();
     frame->rax=(uint64_t)syscall_write(fd,buffer,requested);
     process_capture_write_record(CAP_WRITE_HANDLER,handler_at);return false;
+}
+
+bool console_input_signals_enabled(void) {
+    return (console_termios.lflag & SRV_TTY_LFLAG_ISIG)!=0;
 }
 
 static char tty_filter_input(char c) {
@@ -1022,8 +1049,9 @@ static int64_t syscall_vector_io(uint64_t fd,const struct srv_iovec *iov,uint64_
 
 static bool syscall_tty_fd_ok(uint64_t fd) {
     struct process *process=process_current();
-    return process_tty_model(process,fd) || process_fd_is_console(process,fd,true) ||
-        process_fd_is_console(process,fd,false);
+    return process_tty_model(process,fd) ||
+        (!process_get_credentials(process).uid && (process_fd_is_console(process,fd,true) ||
+         process_fd_is_console(process,fd,false)));
 }
 
 static int64_t syscall_tty_getattr(uint64_t fd, struct srv_termios *termios) {
@@ -1068,6 +1096,16 @@ static struct srv_winsize tty_current_winsize(void) {
 }
 
 static int64_t syscall_ioctl(uint64_t fd, uint64_t request, void *argument) {
+    if (request == SRV_FIONREAD) {
+        uint64_t irq = irq_save();
+        int64_t result = process_file_readable_bytes(process_current(), fd);
+        if (result >= 0) {
+            int32_t count = result > INT32_MAX ? INT32_MAX : (int32_t)result;
+            result = copy_to_user(argument, &count, sizeof(count)) ? 0 : SRV_ERR_FAULT;
+        }
+        irq_restore(irq);
+        return result;
+    }
     if (!syscall_tty_fd_ok(fd)) {
         return -1;
     }
@@ -1143,6 +1181,56 @@ static int64_t copy_storage_path(const char *input,char *out,uint64_t capacity,b
     return vfs_namespace_system_path(normalized,out,capacity);
 }
 
+static int64_t syscall_process_credentials(uint64_t operation,uint64_t first,uint64_t second,uint64_t third) {
+    struct process_credentials credentials=process_get_credentials(process_current());
+    if(operation==SRV_PROCESS_CREDENTIALS_GET) {
+        struct srv_process_credentials out={.uid=credentials.uid,.gid=credentials.gid};
+        return copy_to_user((void *)(uintptr_t)first,&out,sizeof(out))?0:SRV_ERR_FAULT;
+    }
+    if(operation==SRV_PROCESS_CREDENTIALS_LOCAL_NAME) {
+        const struct srv_process_local_name *name=process_get_local_name(process_current());
+        if(!name)return SRV_ERR_NOENT;
+        return copy_to_user((void *)(uintptr_t)first,name,sizeof(*name))?0:SRV_ERR_FAULT;
+    }
+    if(operation==SRV_PROCESS_CREDENTIALS_DROP_LOCAL || operation==SRV_PROCESS_CREDENTIALS_DROP_TERMINAL_LOCAL) {
+        if(credentials.uid)return SRV_ERR_PERM;
+        if(first>=UINT32_MAX || second>=UINT32_MAX)return SRV_ERR_INVAL;
+        struct srv_process_local_name name={0};
+        int64_t error=copy_exec_string((const char *)(uintptr_t)third,name.name,sizeof(name.name),SRV_ERR_NAMETOOLONG);
+        if(error)return error;
+        return process_drop_credentials_local(first,second,operation==SRV_PROCESS_CREDENTIALS_DROP_TERMINAL_LOCAL,&name);
+    }
+    if(operation==SRV_PROCESS_CREDENTIALS_DROP || operation==SRV_PROCESS_CREDENTIALS_DROP_TERMINAL) {
+        if(first>=UINT32_MAX || second>=UINT32_MAX)return SRV_ERR_INVAL;
+        return operation==SRV_PROCESS_CREDENTIALS_DROP ? process_drop_credentials(first,second) :
+            process_drop_credentials_terminal(first,second);
+    }
+    if(operation!=SRV_PROCESS_CREDENTIALS_CHOWN && operation!=SRV_PROCESS_CREDENTIALS_ACCESS)
+        return SRV_ERR_INVAL;
+    if(operation==SRV_PROCESS_CREDENTIALS_CHOWN && credentials.uid)return SRV_ERR_PERM;
+    if(operation==SRV_PROCESS_CREDENTIALS_ACCESS && second>7)return SRV_ERR_INVAL;
+    char path[MAX_PATH_LENGTH];
+    int64_t result=copy_storage_path((const char *)(uintptr_t)first,path,sizeof(path),false);
+    if(result<0)return result;
+    if(operation==SRV_PROCESS_CREDENTIALS_ACCESS) {
+        if(credentials.uid)return vfs_check_access(path,credentials.uid,credentials.gid,(unsigned)second);
+        /* Preserve the existing privileged libc access() convention. */
+        struct vfs_metadata metadata;
+        if(!vfs_stat(path,&metadata,NULL,NULL))return SRV_ERR_NOENT;
+        return ((metadata.mode>>6)&second)==second?0:SRV_ERR_ACCES;
+    }
+    if((second>=UINT32_MAX && second!=UINT64_MAX) || (third>=UINT32_MAX && third!=UINT64_MAX))
+        return SRV_ERR_INVAL;
+    const struct vfs_node *node=vfs_lookup(path);
+    if(!node)return SRV_ERR_NOENT;
+    uint64_t uid=second==UINT64_MAX?node->metadata.uid:second;
+    uint64_t gid=third==UINT64_MAX?node->metadata.gid:third;
+    if(uid==node->metadata.uid && gid==node->metadata.gid)return 0;
+    if(exfat_stream_busy(path,false))return SRV_ERR_BUSY;
+    process_revoke_reserved_append_path(path);
+    return vfs_chown(path,uid,gid)?0:SRV_ERR_IO;
+}
+
 /* The scalar request and path are copied once; only the caller-owned immutable
  * expected byte region is sampled in bounded, independently checked chunks. */
 static bool verify_expected_copy(void *context,void *destination,uint64_t offset,size_t length) {
@@ -1174,8 +1262,16 @@ static int64_t syscall_file_stream(const struct srv_file_stream_request *user) {
            (op==SRV_FILE_STREAM_OPEN_READ && request.mode) || (request.mode&~07777ull))return SRV_ERR_INVAL;
         char path[MAX_PATH_LENGTH];int64_t result=copy_storage_path((const char *)(uintptr_t)request.path,path,sizeof(path),false);
         if(result<0)return result;
-        return file_stream_open(owner,path,op==SRV_FILE_STREAM_CREATE_APPEND,
-            op==SRV_FILE_STREAM_CREATE_APPEND?process_creation_mode(request.mode):0);
+        bool create=op==SRV_FILE_STREAM_CREATE_APPEND;
+        struct process_credentials credentials=process_get_credentials(process_current());
+        uint64_t mode=create?process_creation_mode(path,request.mode):0;
+        if(credentials.uid) {
+            result=create?vfs_check_parent_access(path,credentials.uid,credentials.gid,3):
+                vfs_check_access(path,credentials.uid,credentials.gid,4);
+            if(result<0)return result;
+            mode&=0777;
+        }
+        return file_stream_open(owner,path,create,mode,credentials.uid,credentials.gid);
     }
     if(!request.handle || request.path || request.mode)return SRV_ERR_INVAL;
     if(op==SRV_FILE_STREAM_PREAD || op==SRV_FILE_STREAM_APPEND) {
@@ -1221,6 +1317,11 @@ static int64_t syscall_open(const char *user_path) {
     char path[MAX_PATH_LENGTH];
     int64_t error=copy_storage_path(user_path,path,sizeof(path),false);
     if(error) return error;
+    struct process_credentials credentials=process_get_credentials(process_current());
+    if(credentials.uid) {
+        error=vfs_check_access(path,credentials.uid,credentials.gid,4);
+        if(error<0)return error;
+    }
 
     if(exfat_stream_busy(path,false))return SRV_ERR_BUSY;
     const struct vfs_node *node = vfs_lookup(path);
@@ -1343,7 +1444,8 @@ static int64_t syscall_spawn_bg_args_fds(const char *user_path,
         return -1;
     }
 
-    if(process_try_spawn_private_helper(path,args,stdin_fd,stdout_fd,&result))return result;
+    if(!process_get_credentials(process_current()).uid &&
+       process_try_spawn_private_helper(path,args,stdin_fd,stdout_fd,&result))return result;
     scheduler_io_set_user_safe(false);scheduler_io_wait();
     if(process_should_exit_current())return SRV_ERR_INTR;
     flags = irq_save();
@@ -1421,6 +1523,18 @@ static int64_t syscall_exec(const struct syscall_exec_request *user_request,uint
     int64_t result;
 
     if(!copy_from_user(&request,user_request,sizeof(request))) return SRV_ERR_FAULT;
+    struct process *caller=process_current();
+    bool isolated=process_get_credentials(caller).uid!=0;
+    if(isolated) {
+        const uint64_t terminal_flags=SRV_EXEC_BACKGROUND|SRV_EXEC_INHERIT_FILES|
+            SRV_EXEC_SET_SIGNAL_DEFAULT|SRV_EXEC_SET_SIGNAL_MASK;
+        if(request.flags==SRV_EXEC_REPLACE) {
+            if(process_scope_display_allowed(caller) || request.stdin_fd!=-1 ||
+               request.stdout_fd!=-1 || request.stderr_fd!=-1 || request.process_group ||
+               request.foreground || request.file_action_count) return SRV_ERR_PERM;
+        } else if(scope_token || !gui_scoped_member(process_pid(caller)) ||
+                  (request.flags&~terminal_flags)) return SRV_ERR_PERM;
+    }
     if(scope_token && (!(request.flags&SRV_EXEC_BACKGROUND) || (request.flags&SRV_EXEC_REPLACE))) return SRV_ERR_INVAL;
     if(request.flags&~(SRV_EXEC_BACKGROUND|SRV_EXEC_REPLACE|SRV_EXEC_SET_SIGNAL_DEFAULT|SRV_EXEC_SET_SIGNAL_MASK|SRV_EXEC_INHERIT_FILES)) return SRV_ERR_INVAL;
     if((request.flags&SRV_EXEC_REPLACE) && (request.file_action_count || (request.flags&SRV_EXEC_INHERIT_FILES))) return SRV_ERR_INVAL;
@@ -1432,6 +1546,9 @@ static int64_t syscall_exec(const struct syscall_exec_request *user_request,uint
     if(request.file_action_count>SRV_SPAWN_FILE_ACTION_MAX) return SRV_ERR_INVAL;
     if(request.file_action_count && !copy_from_user(file_actions,request.file_actions,
         request.file_action_count*sizeof(file_actions[0]))) return SRV_ERR_FAULT;
+    if(isolated)for(uint64_t i=0;i<request.file_action_count;i++)
+        if(file_actions[i].type!=SRV_SPAWN_FILE_ACTION_DUP2 &&
+           file_actions[i].type!=SRV_SPAWN_FILE_ACTION_CLOSE) return SRV_ERR_PERM;
     for(uint64_t i=0;i<request.file_action_count;i++) if(file_actions[i].type==SRV_SPAWN_FILE_ACTION_OPEN) {
         error=copy_exec_string(file_actions[i].path,action_paths[i],sizeof(action_paths[i]),SRV_ERR_NAMETOOLONG);
         if(error) return error;
@@ -1446,7 +1563,7 @@ static int64_t syscall_exec(const struct syscall_exec_request *user_request,uint
     uint64_t request_mask=(scope_token?1ull:0)|(request.flags!=SRV_EXEC_BACKGROUND?2ull:0)|
         ((request.stdin_fd!=-1 || request.stdout_fd!=-1 || request.stderr_fd!=-1)?4ull:0)|
         (request.process_group?8ull:0)|(request.foreground?16ull:0)|(request.file_action_count?32ull:0);
-    if(!request_mask) {
+    if(!isolated && !request_mask) {
         if(process_try_spawn_private(path,argc,argv,envc,envp,&result))return result;
     } else scheduler_launch_trace_exec(LAUNCH_TRACE_REQUEST,request_mask,0,0,0);
     scheduler_io_set_user_safe(false);scheduler_io_wait();
@@ -1493,10 +1610,47 @@ static bool scope_publish(void *destination,const void *source,uint64_t size) {
     irq_restore(flags);return ok;
 }
 
+static int64_t syscall_desktop_scope(uint64_t op,uint64_t token) {
+    uint64_t flags=irq_save();int64_t result=SRV_ERR_PERM;
+    if(op==SRV_SCOPE_DESKTOP_PARKED || op==SRV_SCOPE_DESKTOP_RESUME) {
+        if(process_scope_desktop_owned(token)) {
+            if(op==SRV_SCOPE_DESKTOP_PARKED)result=gui_desktop_parked(token);
+            else if(!console_framebuffer_muted() && display_present_can_write(0)) {
+                unsigned reason=gui_desktop_parked(token);
+                result=gui_desktop_resume(token);
+                if(result>0) {
+                    uint64_t pid=(uint64_t)result;
+                    if(console_claim_scoped_framebuffer(pid))result=0;
+                    else {(void)gui_desktop_park(pid,token,reason);result=SRV_ERR_BUSY;}
+                }
+            }
+            else result=SRV_ERR_BUSY;
+        }
+    } else if(!token) {
+        struct process *process=process_current();unsigned others=0;
+        uint64_t scope=process_scope_desktop_current(process,&others),pid=process_pid(process);
+        if(scope) {
+            bool foreground=gui_server_is_owner(pid);
+            if(op==SRV_SCOPE_DESKTOP_FOREGROUND)result=foreground;
+            else if(op==SRV_SCOPE_DESKTOP_OTHERS)result=others;
+            else if(foreground && console_framebuffer_muted_by(pid) && display_present_can_write(0)) {
+                unsigned reason=SRV_DESKTOP_PARK_SWITCH;
+                if(op==SRV_SCOPE_DESKTOP_LOCK)reason=SRV_DESKTOP_PARK_LOCK;
+                if(op==SRV_SCOPE_DESKTOP_MANAGE)reason=SRV_DESKTOP_PARK_MANAGE;
+                if(op==SRV_SCOPE_DESKTOP_PASSWORD)reason=SRV_DESKTOP_PARK_PASSWORD;
+                result=gui_desktop_park(pid,scope,reason);
+                if(!result)console_release_framebuffer_mute_owner(pid);
+            } else result=SRV_ERR_BUSY;
+        }
+    }
+    irq_restore(flags);return result;
+}
+
 static int64_t syscall_session_scope(uint64_t op,uint64_t token,void *payload) {
-    if(op==SRV_SCOPE_CREATE) {
+    if(op==SRV_SCOPE_CREATE || op==SRV_SCOPE_CREATE_DESKTOP) {
         uint64_t created=0;if(token || !payload) return SRV_ERR_INVAL;
-        int64_t result=process_scope_create(&created);if(result) return result;
+        int64_t result=op==SRV_SCOPE_CREATE?process_scope_create(&created):process_scope_create_desktop(&created);
+        if(result)return result;
         if(!scope_publish(payload,&created,sizeof(created))) {
             (void)process_scope_control(SRV_SCOPE_REVOKE,created,NULL);
             (void)process_scope_control(SRV_SCOPE_RELEASE,created,NULL);
@@ -1504,11 +1658,11 @@ static int64_t syscall_session_scope(uint64_t op,uint64_t token,void *payload) {
         }
         return 0;
     }
-    if(op==SRV_SCOPE_EXEC) {
+    if(op==SRV_SCOPE_EXEC || op==SRV_SCOPE_EXEC_DISPLAY) {
         struct srv_scope_exec request;
         if(!payload || !copy_from_user(&request,payload,sizeof(request))) return SRV_ERR_FAULT;
         if(request.version!=SRV_SCOPE_VERSION || request.size!=sizeof(request) || request.reserved) return SRV_ERR_INVAL;
-        int64_t result=process_scope_reserve(token);if(result) return result;
+        int64_t result=process_scope_reserve(token,op==SRV_SCOPE_EXEC_DISPLAY);if(result) return result;
         result=syscall_exec((const struct syscall_exec_request *)request.request,token);
         process_scope_cancel_reservation(token);return result;
     }
@@ -1521,36 +1675,43 @@ static int64_t syscall_session_scope(uint64_t op,uint64_t token,void *payload) {
         return scope_publish(payload,&status,sizeof(status))?0:SRV_ERR_FAULT;
     }
     if(payload) return SRV_ERR_INVAL;
+    if(op>=SRV_SCOPE_DESKTOP_PARK && op<=SRV_SCOPE_DESKTOP_PASSWORD)return syscall_desktop_scope(op,token);
     if(op==SRV_SCOPE_REAP_RETIRED) return process_scope_reap(token);
+    if(op==SRV_SCOPE_TERMINATE) return process_scope_terminate(token);
     return process_scope_control(op,token,NULL);
 }
 
 static int64_t syscall_fs_write(const char *user_path, const uint8_t *buffer, uint64_t length) {
     char path[MAX_PATH_LENGTH];
-    uint8_t *copy;
-    int64_t result;
     if(length > MAX_SYSCALL_COPY) return SRV_ERR_FBIG;
     int64_t error=copy_storage_path(user_path,path,sizeof(path),false);
     if(error) return error;
+    struct process_credentials credentials=process_get_credentials(process_current());
+    if(credentials.uid) {
+        error=vfs_lookup(path) ? vfs_check_access(path,credentials.uid,credentials.gid,2) :
+            vfs_check_parent_access(path,credentials.uid,credentials.gid,3);
+        if(error<0)return error;
+    }
 
     /* Native whole-file publication must not invalidate a live POSIX content
      * object. Callers can close their handles or use descriptor writes. */
     if(process_has_open_vfs_prefix(path)) return SRV_ERR_AGAIN;
     /* A zero-byte replacement is still one directory publication. Do not open
      * O_TRUNC first: the old contents survive until exFAT publishes this data. */
-    if (length == 0) return exfat_write_file(path, NULL, 0) ? 0 : -1;
-    copy = kmalloc(length);
-    if (copy == NULL) {
-        return -1;
+    uint8_t *copy=NULL;
+    if(length) {
+        copy=kmalloc(length);
+        if(!copy)return -1;
+        if(!copy_from_user(copy,buffer,length)) {
+            kfree(copy);
+            return -1;
+        }
     }
-    if (!copy_from_user(copy, buffer, length)) {
-        kfree(copy);
-        return -1;
-    }
-
-    result = exfat_write_file(path, copy, length) ? (int64_t)length : -1;
-    kfree(copy);
-    return result;
+    bool written=credentials.uid ?
+        exfat_write_file_owned(path,copy,length,process_creation_mode(path,0666),credentials.uid,credentials.gid) :
+        exfat_write_file(path,copy,length);
+    if(copy)kfree(copy);
+    return written?(int64_t)length:-1;
 }
 
 static int64_t syscall_fs_append(const char *user_path, const uint8_t *buffer, uint64_t length) {
@@ -1624,6 +1785,11 @@ static int64_t syscall_stat(const char *user_path, struct syscall_stat *info) {
     if(!info) return SRV_ERR_FAULT;
     int64_t error=copy_storage_path(user_path,path,sizeof(path),false);
     if(error) return error;
+    struct process_credentials credentials=process_get_credentials(process_current());
+    if(credentials.uid) {
+        error=vfs_check_access(path,credentials.uid,credentials.gid,0);
+        if(error<0)return error;
+    }
 
     if (!vfs_stat(path, &metadata, &copy.size, &copy.type)) {
         return SRV_ERR_NOENT;
@@ -1652,6 +1818,11 @@ static int64_t syscall_statfs(const char *user_path, struct syscall_fsinfo *info
     if(!info) return SRV_ERR_FAULT;
     int64_t error=copy_storage_path(user_path,path,sizeof(path),false);
     if(error) return error;
+    struct process_credentials credentials=process_get_credentials(process_current());
+    if(credentials.uid) {
+        error=vfs_check_access(path,credentials.uid,credentials.gid,0);
+        if(error<0)return error;
+    }
     if(!vfs_lookup(path)) return SRV_ERR_NOENT;
 
     if (!exfat_statfs(path, &fsinfo)) {
@@ -1675,10 +1846,32 @@ static int64_t syscall_statfs(const char *user_path, struct syscall_fsinfo *info
     return copy_abi_struct_to_user(info, &copy, sizeof(copy), SRV_ABI_VERSION) ? 0 : SRV_ERR_FAULT;
 }
 
+static int64_t syscall_mount_snapshot(struct srv_mount_snapshot *out, uint64_t size) {
+    if (size != sizeof(*out)) return SRV_ERR_INVAL;
+    if (!user_buffer_ok(out, size, true)) return SRV_ERR_FAULT;
+    struct srv_mount_snapshot snapshot = {.version = SRV_MOUNT_SNAPSHOT_VERSION};
+    struct process_credentials credentials = process_get_credentials(process_current());
+    int64_t result = exfat_mount_snapshot(&snapshot, credentials.uid, credentials.gid);
+    if (result < 0) return result;
+    uint64_t irq = irq_save();
+    bool copied = user_buffer_ok(out, size, true) && copy_to_user(out, &snapshot, size);
+    irq_restore(irq);
+    return copied ? 0 : SRV_ERR_FAULT;
+}
+
 static int64_t syscall_chmod(const char *user_path, uint64_t mode) {
     char path[MAX_PATH_LENGTH];
     int64_t error=copy_storage_path(user_path,path,sizeof(path),false);
     if(error) return error;
+    struct process_credentials credentials=process_get_credentials(process_current());
+    if(credentials.uid) {
+        error=vfs_check_access(path,credentials.uid,credentials.gid,0);
+        if(error<0)return error;
+        struct vfs_metadata metadata;
+        if(!vfs_stat(path,&metadata,NULL,NULL))return SRV_ERR_NOENT;
+        if(metadata.uid!=credentials.uid)return SRV_ERR_PERM;
+        mode&=0777;
+    }
     if(exfat_stream_busy(path,false))return SRV_ERR_BUSY;
     if(!vfs_lookup(path)) return SRV_ERR_NOENT;
     process_revoke_reserved_append_path(path);
@@ -1697,6 +1890,11 @@ static int64_t syscall_unlink(const char *user_path) {
     char path[MAX_PATH_LENGTH];
     int64_t error=copy_storage_path(user_path,path,sizeof(path),false);
     if(error) return error;
+    struct process_credentials credentials=process_get_credentials(process_current());
+    if(credentials.uid) {
+        error=vfs_check_parent_access(path,credentials.uid,credentials.gid,3);
+        if(error<0)return error;
+    }
     return process_unlink_file(path);
 }
 
@@ -1704,14 +1902,27 @@ static int64_t syscall_mkdir(const char *user_path,uint64_t mode) {
     char path[MAX_PATH_LENGTH];
     int64_t error=copy_storage_path(user_path,path,sizeof(path),true);
     if(error) return error;
+    struct process_credentials credentials=process_get_credentials(process_current());
+    if(credentials.uid) {
+        error=vfs_check_parent_access(path,credentials.uid,credentials.gid,3);
+        if(error<0)return error;
+        if(vfs_lookup(path))return SRV_ERR_EXIST;
+        mode=process_creation_mode(path,mode==UINT64_MAX?0777:mode)&0777;
+        return exfat_create_directory_owned(path,mode,credentials.uid,credentials.gid)?0:SRV_ERR_IO;
+    }
     if(vfs_lookup(path)) return SRV_ERR_EXIST;
-    return exfat_create_directory_mode(path,mode==UINT64_MAX?mode:process_creation_mode(mode)) ? 0 : SRV_ERR_IO;
+    return exfat_create_directory_mode(path,mode==UINT64_MAX?mode:process_creation_mode(path,mode)) ? 0 : SRV_ERR_IO;
 }
 
 static int64_t syscall_rmdir(const char *user_path) {
     char path[MAX_PATH_LENGTH];
     int64_t error=copy_storage_path(user_path,path,sizeof(path),false);
     if(error) return error;
+    struct process_credentials credentials=process_get_credentials(process_current());
+    if(credentials.uid) {
+        error=vfs_check_parent_access(path,credentials.uid,credentials.gid,3);
+        if(error<0)return error;
+    }
     if(vfs_namespace_system_protects(path)) return SRV_ERR_BUSY;
     const struct vfs_node *directory=vfs_lookup(path);
     if(!directory) return SRV_ERR_NOENT;
@@ -1733,6 +1944,13 @@ static int64_t syscall_rename(const char *user_old_path, const char *user_new_pa
     if(error) return error;
     error=copy_storage_path(user_new_path,new_path,sizeof(new_path),false);
     if(error) return error;
+    struct process_credentials credentials=process_get_credentials(process_current());
+    if(credentials.uid) {
+        error=vfs_check_parent_access(old_path,credentials.uid,credentials.gid,3);
+        if(error<0)return error;
+        error=vfs_check_parent_access(new_path,credentials.uid,credentials.gid,3);
+        if(error<0)return error;
+    }
     return process_rename_file(old_path,new_path);
 }
 
@@ -1745,6 +1963,16 @@ static int64_t syscall_file_change(const struct srv_file_change *user_request) {
         !copy_from_user(&q,user_request,sizeof(q)) || q.operation<SRV_FILE_RENAME || q.operation>SRV_FILE_DUPLICATE ||
         !q.expected_inode || q.expected_type>VFS_NODE_DIRECTORY || copy_storage_path(q.path,path,sizeof(path),false)) return SRV_FILE_INVALID;
     if(q.operation!=SRV_FILE_DELETE && (copy_storage_path(q.destination,destination,sizeof(destination),false))) return SRV_FILE_INVALID;
+    struct process_credentials credentials=process_get_credentials(process_current());
+    if(credentials.uid) {
+        if(q.expected_type!=VFS_NODE_FILE ||
+           (q.operation!=SRV_FILE_RENAME && q.operation!=SRV_FILE_DUPLICATE)) return SRV_ERR_PERM;
+        int64_t result=q.operation==SRV_FILE_DUPLICATE ?
+            vfs_check_access(path,credentials.uid,credentials.gid,4) :
+            vfs_check_parent_access(path,credentials.uid,credentials.gid,3);
+        if(!result)result=vfs_check_parent_access(destination,credentials.uid,credentials.gid,3);
+        if(result<0)return result;
+    }
     if(q.operation==SRV_FILE_COPY && (q.expected_type!=VFS_NODE_FILE || q.length!=q.expected_size || q.length>MAX_SYSCALL_COPY)) return SRV_FILE_LIMIT;
     if(q.operation==SRV_FILE_DUPLICATE) {
         if(q.data || q.length) return SRV_FILE_INVALID;
@@ -1768,7 +1996,10 @@ static int64_t syscall_file_change(const struct srv_file_change *user_request) {
         /* The source owns this immutable read buffer until release. The syscall
          * gate spans both operations, including owned I/O continuations, so no
          * other filesystem syscall can replace either guarded path in between. */
-        bool ok=exfat_write_file(destination,snapshot,length);
+        bool ok=credentials.uid ?
+            exfat_write_file_owned(destination,snapshot,length,process_creation_mode(destination,0666),
+                credentials.uid,credentials.gid) :
+            exfat_write_file(destination,snapshot,length);
         vfs_release_data(node,snapshot);return ok?0:-1;
     }
     uint8_t *data=q.length?kmalloc(q.length):NULL;
@@ -1867,14 +2098,21 @@ static int64_t syscall_dup2(uint64_t old_fd, uint64_t new_fd) {
 }
 
 static int64_t syscall_pipe_flags(int32_t *fds_out,uint64_t flags,bool duplex) {
-    if(flags&~(SRV_FD_NONBLOCK|SRV_FD_CLOEXEC)) return SRV_ERR_INVAL;
+    uint64_t allowed = SRV_FD_NONBLOCK | SRV_FD_CLOEXEC;
+    if (duplex) allowed |= SRV_FD_SEQPACKET;
+    if (flags & ~allowed) return SRV_ERR_INVAL;
     uint64_t fds[2];
     int32_t copy[2];
     uint64_t irq=irq_save();
     if (fds_out == NULL || !user_buffer_ok(fds_out, sizeof(copy), true)) {
         irq_restore(irq);return SRV_ERR_FAULT;
     }
-    int64_t result=duplex?process_file_pipe_pair(process_current(),fds):process_file_pipe(process_current(),fds);
+    struct process *process = process_current();
+    int64_t result;
+    if (flags & SRV_FD_SEQPACKET)
+        result = process_file_seqpacket_pair(process, fds);
+    else
+        result = duplex ? process_file_pipe_pair(process, fds) : process_file_pipe(process, fds);
     if (result < 0) {
         irq_restore(irq);return result;
     }
@@ -2022,11 +2260,16 @@ static int64_t syscall_pipe_message_prepared(uint64_t fd, const struct srv_pipe_
     else if (!pipe_message_copy_from_user(out.iov, out.layout.iov, out.layout.iov_count * sizeof(out.iov[0])))
         return SRV_ERR_FAULT;
     uint64_t length = 0;
+    bool oversized = false;
     for (uint64_t i = 0; i < out.layout.iov_count; i++) {
         uint64_t room = SRV_PIPE_MESSAGE_MAX - length;
+        if (out.iov[i].length > room) oversized = true;
         length += out.iov[i].length < room ? out.iov[i].length : room;
     }
     if (!receiving) {
+        /* Preserve the stream prefix while checking packet size against the
+         * actual endpoint inside the send transaction. */
+        if (oversized) message.flags |= PROCESS_PIPE_MSG_OVERSIZE;
         uint64_t copied = 0;
         for (uint64_t i = 0; i < out.layout.iov_count && copied < length; i++) {
             uint64_t count = out.iov[i].length < length - copied ? out.iov[i].length : length - copied;
@@ -2397,6 +2640,14 @@ static int64_t syscall_fcntl(uint64_t fd, uint64_t command, uint64_t arg) {
         if (!copy_from_user(&lock, (const void *)arg, sizeof(lock))) {
             return -1;
         }
+        if (process_get_credentials(process_current()).uid &&
+            lock.type != SRV_F_WRLCK && lock.type != SRV_F_UNLCK) {
+            /* Account package readers share their own writable store lock.
+             * Do not let a reader hold a lock on another account's publication. */
+            int64_t flags = process_file_get_flags(process_current(), fd);
+            if (lock.type != SRV_F_RDLCK || flags < 0 || !(flags & SRV_FD_WRITE) ||
+                !gui_scoped_member(process_pid(process_current()))) return SRV_ERR_PERM;
+        }
         return process_file_set_lock(process_current(), fd, &lock, command == SRV_F_SETLKW);
     }
     return -1;
@@ -2477,7 +2728,6 @@ static int64_t syscall_gfx_info(struct syscall_gfx_info *info) {
     struct syscall_gfx_info copy = {
         .abi_version = SRV_ABI_VERSION,
         .struct_size = sizeof(copy),
-        .scale_num = 1,
         .scale_den = 1,
     };
 
@@ -2486,6 +2736,7 @@ static int64_t syscall_gfx_info(struct syscall_gfx_info *info) {
     }
     copy.width = display.width;
     copy.height = display.height;
+    copy.scale_num = display_profile_scale(display.width, display.height);
     copy.pitch = display.pitch;
     copy.bpp = display.bpp;
     copy.memory_model = display.memory_model;
@@ -2528,9 +2779,13 @@ static int64_t syscall_gfx_mode_set(uint64_t index) {
     return display_mode_set(pid,index) ? 0 : -1;
 }
 
-static uint64_t gfx_writer_pid(void) {
+static bool gfx_writer_pid(uint64_t *out) {
     struct process *p = process_current();
-    return p ? process_pid(p) : 0;
+    uint64_t pid=p?process_pid(p):0;
+    if(!p || (process_get_credentials(p).uid && (!process_scope_display_allowed(p) ||
+        !gui_server_is_owner(pid) || !console_framebuffer_muted_by(pid)))) return false;
+    *out=pid;
+    return display_present_can_write(pid);
 }
 static int64_t syscall_gfx_present(unsigned operation) {
     struct process *p = process_current();
@@ -2543,8 +2798,8 @@ static int64_t syscall_gfx_present(unsigned operation) {
 }
 
 static int64_t syscall_gfx_put_pixel(uint64_t x, uint64_t y, uint32_t rgb) {
-    uint64_t pid = gfx_writer_pid();
-    if (!display_present_can_write(pid)) return -1;
+    uint64_t pid;
+    if (!gfx_writer_pid(&pid)) return -1;
     uint64_t previous = vmm_current_address_space();
     uint64_t kernel = vmm_kernel_address_space();
     bool ok;
@@ -2559,8 +2814,8 @@ static int64_t syscall_gfx_put_pixel(uint64_t x, uint64_t y, uint32_t rgb) {
 }
 
 static int64_t syscall_gfx_fill_rect(uint64_t x, uint64_t y, uint64_t width, uint64_t height, uint32_t rgb) {
-    uint64_t pid = gfx_writer_pid();
-    if (!display_present_can_write(pid)) return -1;
+    uint64_t pid;
+    if (!gfx_writer_pid(&pid)) return -1;
     uint64_t previous = vmm_current_address_space();
     uint64_t kernel = vmm_kernel_address_space();
     bool ok;
@@ -2608,8 +2863,8 @@ static int64_t syscall_gfx_blit_copy_impl(struct srv_gfx_blit_rect request, uint
     }
 
     for (uint64_t row = 0; row < height; row += chunk_rows) {
-        uint64_t pid = gfx_writer_pid();
-        if (!display_present_can_write(pid)) { kfree(copy); return -1; }
+        uint64_t pid;
+        if (!gfx_writer_pid(&pid)) { kfree(copy); return -1; }
         uint64_t rows = height - row;
         if (rows > chunk_rows) {
             rows = chunk_rows;
@@ -2668,7 +2923,14 @@ static int64_t syscall_gfx_console_mute(uint64_t muted) {
     if (process == NULL) {
         return -1;
     }
-    uint64_t pid = process_pid(process);
+    uint64_t pid=process_pid(process);
+    if(process_get_credentials(process).uid) {
+        uint64_t flags=irq_save();
+        bool changed=muted==1 && process_scope_display_allowed(process) && gui_server_is_owner(pid) &&
+            console_claim_scoped_framebuffer(pid);
+        irq_restore(flags);
+        return changed?0:SRV_ERR_PERM;
+    }
     if (muted && !display_access_allowed() && !gui_server_is_owner(pid)) return -1;
     console_set_framebuffer_muted_owner(pid, muted != 0);
     return 0;
@@ -2871,7 +3133,7 @@ static int64_t syscall_mouse_scan(struct syscall_mouse_event *event) {
 }
 
 static int64_t syscall_gui_register(void) {
-    return gui_register_server();
+    return gui_register_server(process_get_credentials(process_current()).uid!=0);
 }
 
 static int64_t syscall_gui_send(const struct gui_message *message) {
@@ -2981,6 +3243,12 @@ static int64_t syscall_signal_consume(uint64_t mask, uint64_t *signal_out) {
 }
 
 static int64_t syscall_proc_group(uint64_t pid, uint64_t group, uint64_t foreground) {
+    struct process *caller=process_current();
+    if(process_get_credentials(caller).uid) {
+        if(foreground!=1 || (pid && (pid!=group || process_group(pid)!=group)))return SRV_ERR_PERM;
+        if(!group)group=process_group(0);
+        return process_tty_set_group(caller,0,group)?0:SRV_ERR_PERM;
+    }
     if (pid != 0 && !process_set_group(pid, group)) {
         return -1;
     }
@@ -3007,6 +3275,11 @@ static int64_t syscall_proc_control(uint64_t operation, uint64_t pid, uint64_t v
     case SRV_PROC_SET_FOREGROUND_PGROUP:
         process_set_foreground_group(value);
         return 0;
+    case SRV_PROC_EXEC_TREE_BUSY: {
+        char path[SRV_PATH_MAX];
+        if (!copy_user_string((const char *)(uintptr_t)pid, path, sizeof(path))) return SRV_ERR_FAULT;
+        return process_exec_tree_busy(path);
+    }
     default:
         return -1;
     }
@@ -3072,13 +3345,21 @@ static int64_t syscall_net_listen(uint16_t port) {
 }
 
 static int64_t syscall_net_connect(uint32_t remote_ip, uint16_t remote_port, uint64_t flags) {
+    bool cache_only = (flags & SRV_NET_CONNECT_CACHE_ONLY) != 0;
+    if (cache_only && (!(flags & SRV_FD_NONBLOCK) ||
+        (flags & ~(SRV_NET_CONNECT_CACHE_ONLY | SRV_FD_NONBLOCK)))) return SRV_ERR_INVAL;
     struct process *process = process_current();
     if (process == NULL) {
         return -1;
     }
 
-    int64_t handle = net_connect(remote_ip, remote_port, (flags & SRV_FD_NONBLOCK) != 0);
+    /* Exclude CPU0 FD/table replacement through finite slot+FD publication.
+     * Ordinary connect keeps its existing ARP and waiting behavior. */
+    uint64_t irq = cache_only ? irq_save() : 0;
+    int64_t handle = cache_only ? net_connect_try(remote_ip, remote_port) :
+        net_connect(remote_ip, remote_port, (flags & SRV_FD_NONBLOCK) != 0);
     if (handle < 0) {
+        if (cache_only) irq_restore(irq);
         return handle;
     }
 
@@ -3086,7 +3367,69 @@ static int64_t syscall_net_connect(uint32_t remote_ip, uint16_t remote_port, uin
     if (fd < 0) {
         net_close((uint64_t)handle);
     }
+    if (cache_only) irq_restore(irq);
     return fd;
+}
+
+static int64_t syscall_net_ipv4_ttl(uint64_t op, uint64_t a, uint64_t b, uint64_t c, uint64_t d) {
+    if (op == SRV_NET_TTL_PROBE)
+        return (a || b || c || d) ? SRV_ERR_INVAL : SRV_IPV4_TTL_DEFAULT;
+
+    struct process *process = process_current();
+    if (!process) return SRV_ERR_BADF;
+    if (op == SRV_NET_TTL_GET || op == SRV_NET_TTL_SET) {
+        if (c || d || b > UINT8_MAX || (op == SRV_NET_TTL_GET && b))
+            return SRV_ERR_INVAL;
+        uint64_t irq = irq_save();
+        struct process_file *file = process_file_at(process, a);
+        int64_t result = SRV_ERR_BADF;
+        if (file) {
+            if (file->type == PROCESS_FILE_NET_LISTENER || file->type == PROCESS_FILE_NET_CONNECTION ||
+                file->type == PROCESS_FILE_NET_UDP)
+                result = net_ipv4_ttl(file->handle, op == SRV_NET_TTL_SET, (uint8_t)b);
+            else
+                result = SRV_ERR_NOTSUP;
+        }
+        irq_restore(irq);
+        return result;
+    }
+
+    int64_t handle, fd;
+    if (op == SRV_NET_TTL_LISTEN) {
+        if (!a || a > UINT16_MAX || !b || b > UINT8_MAX || c || d)
+            return SRV_ERR_INVAL;
+        uint64_t irq = irq_save();
+        handle = net_listen_with_ttl((uint16_t)a, (uint8_t)b);
+        fd = handle < 0 ? SRV_ERR_ADDRINUSE :
+            process_handle_alloc(process, PROCESS_FILE_NET_LISTENER, (uint64_t)handle);
+        if (handle >= 0 && fd < 0) net_close((uint64_t)handle);
+        irq_restore(irq);
+        return fd == -1 ? SRV_ERR_MFILE : fd;
+    }
+    if (op != SRV_NET_TTL_CONNECT || !a || a > UINT32_MAX || !b || b > UINT16_MAX ||
+        (c & ~SRV_FD_NONBLOCK) || !d || d > UINT8_MAX)
+        return SRV_ERR_INVAL;
+    handle = net_connect_with_ttl((uint32_t)a, (uint16_t)b, (c & SRV_FD_NONBLOCK) != 0, (uint8_t)d);
+    if (handle < 0) return handle == -1 ? SRV_ERR_IO : handle;
+    fd = process_handle_alloc(process, PROCESS_FILE_NET_CONNECTION, (uint64_t)handle);
+    if (fd < 0) net_close((uint64_t)handle);
+    return fd == -1 ? SRV_ERR_MFILE : fd;
+}
+
+static int64_t syscall_net_udp_broadcast(uint64_t op, uint64_t fd, uint64_t enabled) {
+    if ((op != SRV_NET_BROADCAST_GET && op != SRV_NET_BROADCAST_SET) || enabled > 1 ||
+        (op == SRV_NET_BROADCAST_GET && enabled)) return SRV_ERR_INVAL;
+
+    uint64_t irq = irq_save();
+    struct process_file *file = process_file_at(process_current(), fd);
+    int64_t result = SRV_ERR_BADF;
+    if (file) {
+        result = file->type == PROCESS_FILE_NET_UDP
+            ? net_udp_broadcast(file->handle, op == SRV_NET_BROADCAST_SET, enabled != 0)
+            : SRV_ERR_NOTSUP;
+    }
+    irq_restore(irq);
+    return result;
 }
 
 static int64_t syscall_net_dhcp(void) {
@@ -3122,6 +3465,22 @@ static int64_t syscall_net_list(uint64_t index, struct srv_net_info *info) {
         return next;
     }
     return copy_net_struct_to_user(info, &copy, sizeof(copy)) ? next : -1;
+}
+
+/* Cache and queued operations only. The native owner runs RF/USB and IP. */
+static int64_t syscall_wifi(uint64_t op,uint64_t owner,void *user) {
+    if(op==SRV_WIFI_SELECT || op==SRV_WIFI_CONNECT || op==SRV_WIFI_DISCONNECT) {
+        struct srv_wifi_select request;
+        if(owner || !copy_from_user(&request,user,sizeof request))return SRV_WIFI_INVALID;
+        uint64_t flags=irq_save();
+        int result=op==SRV_WIFI_SELECT?wifi_service_select(&request):wifi_service_request((unsigned)op,&request);
+        irq_restore(flags);return result;
+    }
+    if(op!=SRV_WIFI_SNAPSHOT || !abi_user_struct_size(user,sizeof(struct srv_wifi_snapshot),SRV_WIFI_VERSION))return SRV_WIFI_INVALID;
+    struct srv_wifi_snapshot *copy=kmalloc(sizeof *copy);if(!copy)return SRV_WIFI_UNAVAILABLE;
+    uint64_t flags=irq_save();int result=wifi_service_snapshot(owner,copy);irq_restore(flags);
+    if(!copy_abi_struct_to_user(user,copy,sizeof *copy,SRV_WIFI_VERSION))result=SRV_WIFI_INVALID;
+    kfree(copy);return result;
 }
 
 static int64_t syscall_net_status_info(struct srv_net_status_info *info) {
@@ -3264,8 +3623,16 @@ static int64_t syscall_net_udp_recvfrom(uint64_t fd,
  * stays in force; this is not a GUI/I/O-owner bypass. */
 static int64_t syscall_socket_try_io(uint64_t fd, uint64_t operation, void *buffer,
     uint64_t length, struct srv_socket_peer *user_peer) {
-    if (operation < SRV_SOCKET_RECV || operation > SRV_SOCKET_UDP_SEND) return SRV_ERR_INVAL;
-    bool writing = operation == SRV_SOCKET_SEND || operation == SRV_SOCKET_UDP_SEND;
+    if (operation < SRV_SOCKET_RECV || operation > SRV_SOCKET_TCP_SEND_TRY) return SRV_ERR_INVAL;
+    bool finite_tcp = operation == SRV_SOCKET_TCP_SEND_TRY;
+    if (finite_tcp) {
+        /* Negotiate before CACHE_ONLY: old kernels ignored unknown flags. */
+        if (fd == UINT64_MAX) return !buffer && !length && !user_peer ?
+            SRV_SOCKET_TCP_TRY_ABI_VERSION : SRV_ERR_INVAL;
+        if (user_peer) return SRV_ERR_INVAL;
+        if (length > SRV_SOCKET_TCP_TRY_COPY_MAX) length = SRV_SOCKET_TCP_TRY_COPY_MAX;
+    }
+    bool writing = finite_tcp || operation == SRV_SOCKET_SEND || operation == SRV_SOCKET_UDP_SEND;
     if (!user_buffer_ok(buffer, length, !writing)) return SRV_ERR_FAULT;
     struct srv_socket_peer peer = {0};
     if (operation == SRV_SOCKET_UDP_SEND) {
@@ -3285,6 +3652,8 @@ static int64_t syscall_socket_try_io(uint64_t fd, uint64_t operation, void *buff
         return network_receive(fd, &io, length, true, false, false);
     }
     if (file->type == PROCESS_FILE_NET_CONNECTION) {
+        if (finite_tcp)
+            return network_send_mode(fd, buffer, length, true, false, false, 0, 0, true);
         if (operation == SRV_SOCKET_SEND) return network_send(fd, buffer, length, true, false, false, 0, 0);
         struct srv_iovec iov = {.base=buffer, .length=length};
         struct network_user_io io = {.iov=&iov, .count=1};
@@ -3663,7 +4032,7 @@ bool syscall_io_safe(const struct isr_frame *frame) {
     case SYS_GUI_SURFACE_BLIT: case SYS_GUI_SURFACE_COPY:
     case SYS_GUI_SURFACE_CREATE: case SYS_GUI_SURFACE_DESTROY:
     case SYS_GFX_BLIT_RECT: case SYS_GFX_BLIT_SCALED_RECT: case SYS_PROC_LIST: case SYS_MEMINFO: case SYS_SLEEP_TICKS:
-    case SYS_POINTER_WAIT: case SYS_SCHEDULER_STATUS: case SYS_SCHED_TRACE:
+    case SYS_POINTER_WAIT: case SYS_SCHEDULER_STATUS: case SYS_SCHED_TRACE: case SYS_WIFI:
     case SYS_REALTIME_US:
     case SYS_MONOTONIC_US:
     case SYS_KEY_SCAN: case SYS_YIELD: case SYS_GETPID: case SYS_TICKS:
@@ -3843,16 +4212,18 @@ static bool signal_experimental_raw_allowed(const struct isr_frame *frame) {
     /* This exact test image admits local runtime qualification only. Reject
      * every external/namespace socket entry before any backend effect. */
     switch(frame->rax) {
-    case SYS_SESSION_SCOPE:case SYS_FILE_STREAM:case SYS_FILE_VERIFY:return false;
+    case SYS_SESSION_SCOPE:case SYS_FILE_STREAM:case SYS_FILE_VERIFY:case SYS_MOUNT_SNAPSHOT:case SYS_POWEROFF:return false;
     case SYS_NET_LISTEN:case SYS_NET_ACCEPT:case SYS_NET_DHCP:case SYS_NET_STATUS:case SYS_NET_DNS:
     case SYS_NET_CONNECT:case SYS_NET_UDP_OPEN:case SYS_NET_UDP_BIND:case SYS_NET_UDP_SENDTO:
     case SYS_NET_UDP_RECVFROM:case SYS_NET_SOCKNAME:case SYS_NET_PEERNAME:case SYS_NET_SHUTDOWN:
     case SYS_NET_ERROR:case SYS_NET_LIST:case SYS_NET_STATUS_INFO:case SYS_NET_ARP_LIST:case SYS_NET_PING:
+    case SYS_NET_IPV4_TTL:case SYS_NET_UDP_BROADCAST:
     case SYS_NET_PEEK:case SYS_UNIX_BIND:case SYS_UNIX_LISTEN:case SYS_UNIX_CONNECT:case SYS_UNIX_ACCEPT:
     case SYS_UNIX_UNLINK:case SYS_SOCKET_TRY_IO:return false;
     case SYS_PREAD:case SYS_PWRITE:case SYS_PIPE_MESSAGE:
     case SYS_PIPE_SEND_RIGHTS:case SYS_PIPE_RECV_RIGHTS:case SYS_PIPE_PAIR:case SYS_PIPE_PAIR_FLAGS:return false;
     case SYS_READ:case SYS_WRITE:case SYS_VECTOR_IO:return process_signal_experimental_fd_allowed(frame->rdi);
+    case SYS_IOCTL:return frame->rsi != SRV_FIONREAD;
     case SYS_FCNTL:return (frame->rsi==SRV_F_GETFD || frame->rsi==SRV_F_GETFL) &&
         process_signal_experimental_fd_allowed(frame->rdi);
     default:return true;
@@ -3908,6 +4279,9 @@ static void syscall_dispatch_impl(struct isr_frame *frame) {
     case SYS_FILE_VERIFY:
         frame->rax=(uint64_t)syscall_file_verify((const struct srv_file_verify_request *)frame->rdi);
         return;
+    case SYS_PROCESS_CREDENTIALS:
+        frame->rax=(uint64_t)syscall_process_credentials(frame->rdi,frame->rsi,frame->rdx,frame->rcx);
+        return;
     case SYS_FILE_STREAM:
         frame->rax=(uint64_t)syscall_file_stream((const struct srv_file_stream_request *)frame->rdi);
         return;
@@ -3954,6 +4328,12 @@ static void syscall_dispatch_impl(struct isr_frame *frame) {
         return;
     case SYS_NET_CONNECT:
         frame->rax = (uint64_t)syscall_net_connect((uint32_t)frame->rdi, (uint16_t)frame->rsi, frame->rdx);
+        return;
+    case SYS_NET_IPV4_TTL:
+        frame->rax = (uint64_t)syscall_net_ipv4_ttl(frame->rdi, frame->rsi, frame->rdx, frame->rcx, frame->r8);
+        return;
+    case SYS_NET_UDP_BROADCAST:
+        frame->rax = (uint64_t)syscall_net_udp_broadcast(frame->rdi, frame->rsi, frame->rdx);
         return;
     case SYS_NET_DHCP:
         frame->rax = (uint64_t)syscall_net_dhcp();
@@ -4035,6 +4415,9 @@ static void syscall_dispatch_impl(struct isr_frame *frame) {
     case SYS_NET_LIST:
         frame->rax = (uint64_t)syscall_net_list(frame->rdi, (struct srv_net_info *)frame->rsi);
         return;
+    case SYS_WIFI:
+        frame->rax=(uint64_t)syscall_wifi(frame->rdi,frame->rsi,(void *)frame->rdx);
+        return;
     case SYS_NET_STATUS_INFO:
         frame->rax = (uint64_t)syscall_net_status_info((struct srv_net_status_info *)frame->rdi);
         return;
@@ -4104,6 +4487,21 @@ static void syscall_dispatch_impl(struct isr_frame *frame) {
     case SYS_GUI_REGISTER:
         frame->rax = (uint64_t)syscall_gui_register();
         return;
+    case SYS_PRO81_LID_TRIAL:
+        frame->rax = (uint64_t)(gui_server_is_owner(process_pid(process_current())) &&
+            !scheduler_current_user_thread_context() ? s3_desktop_lid_poll() : -1);
+        return;
+    case SYS_PRO81_LID_STATE:
+        frame->rax=(uint64_t)(gui_server_is_owner(process_pid(process_current())) &&
+            !scheduler_current_user_thread_context()?pro81_desktop_lid_state():-1);
+        return;
+    case SYS_PRO81_SDXC: {
+        uint64_t flags = irq_save();
+        frame->rax = frame->rdi <= SRV_SDXC_EJECT ?
+            (uint64_t)pro81_sdxc_desktop_control(frame->rdi) : (uint64_t)SRV_ERR_INVAL;
+        irq_restore(flags);
+        return;
+    }
     case SYS_SCHED_TRACE:
         frame->rax=(uint64_t)syscall_sched_trace(frame->rdi,(struct srv_sched_trace *)frame->rsi,frame->rdx);
         return;
@@ -4169,6 +4567,9 @@ static void syscall_dispatch_impl(struct isr_frame *frame) {
         return;
     case SYS_STATFS:
         frame->rax = (uint64_t)syscall_statfs((const char *)frame->rdi, (struct syscall_fsinfo *)frame->rsi);
+        return;
+    case SYS_MOUNT_SNAPSHOT:
+        frame->rax = (uint64_t)syscall_mount_snapshot((struct srv_mount_snapshot *)frame->rdi, frame->rsi);
         return;
     case SYS_FS_APPEND:
         frame->rax = (uint64_t)syscall_fs_append((const char *)frame->rdi, (const uint8_t *)frame->rsi, frame->rdx);
@@ -4391,6 +4792,9 @@ static void syscall_dispatch_impl(struct isr_frame *frame) {
     case SYS_SYNC:
         frame->rax = (uint64_t)syscall_sync();
         return;
+    case SYS_POWEROFF:
+        frame->rax = (uint64_t)monitor_poweroff_control(frame->rdi);
+        return;
     case SYS_SIGNAL_CONFIG:
         frame->rax = (uint64_t)syscall_signal_config(frame->rdi, frame->rsi);
         return;
@@ -4440,20 +4844,118 @@ static void syscall_dispatch_impl(struct isr_frame *frame) {
  * backend I/O and publication. Spawn/exec retain their existing image-specific
  * scopes: wrapping their entire lifetime would defeat private-image admission.
  * This does not change syscall_io_safe or make filesystem operations I/O-safe. */
-static bool namespace_syscall(uint64_t number) {
-    switch(number) {
+static bool namespace_syscall(const struct isr_frame *frame) {
+    switch(frame->rax) {
+    case SYS_PROCESS_CREDENTIALS: return frame->rdi==SRV_PROCESS_CREDENTIALS_CHOWN ||
+        frame->rdi==SRV_PROCESS_CREDENTIALS_ACCESS;
     case SYS_FILE_VERIFY: case SYS_FILE_STREAM: case SYS_OPEN: case SYS_OPEN_MODE: case SYS_LIST:
-    case SYS_FS_WRITE: case SYS_FS_APPEND: case SYS_STAT: case SYS_STATFS:
+    case SYS_FS_WRITE: case SYS_FS_APPEND: case SYS_STAT: case SYS_STATFS: case SYS_MOUNT_SNAPSHOT:
     case SYS_CHMOD: case SYS_UTIME: case SYS_UNLINK: case SYS_MKDIR:
     case SYS_MKDIR_MODE: case SYS_RMDIR: case SYS_RENAME: case SYS_FILE_CHANGE:
     case SYS_PATH_CONTEXT: case SYS_DIRECTORY: return true;
     default: return false;
     }
 }
+
+/* The isolated local execution path exposes only reviewed entry points.
+ * In particular, replace-only exec and checked pathname operations are
+ * narrower than the privileged launch, file and device interfaces. */
+static bool isolated_syscall_allowed(const struct isr_frame *frame) {
+    switch(frame->rax) {
+    case SYS_GUI_REGISTER: case SYS_GFX_INFO:
+        return process_scope_display_allowed(process_current());
+    case SYS_POWEROFF:
+        return frame->rdi==SRV_POWEROFF_QUERY && process_scope_display_allowed(process_current());
+    case SYS_GUI_KEYBOARD_MODE:
+        if(frame->rdi!=1) return false;
+        /* fall through */
+    case SYS_GUI_KEYBOARD_READ: case SYS_MOUSE_SCAN: case SYS_GFX_CONSOLE_MUTE:
+    case SYS_GFX_PRESENT_BEGIN: case SYS_GFX_PRESENT: case SYS_GFX_PRESENT_END:
+    case SYS_GFX_BLIT_RECT: case SYS_GFX_BLIT_SCALED_RECT: {
+        struct process *process=process_current();
+        return process_scope_display_allowed(process) && gui_server_is_owner(process_pid(process));
+    }
+    case SYS_PROC_LIST:
+        return (frame->rdi&SRV_PROC_LIST_BY_PID) &&
+            gui_scoped_peer(process_pid(process_current()),frame->rdi&~SRV_PROC_LIST_BY_PID);
+    case SYS_PROC_EXIT_STATUS:
+        return gui_scoped_peer(process_pid(process_current()),frame->rdi);
+    case SYS_KILL:
+        return (int64_t)frame->rdi<=0 ? gui_scoped_member(process_pid(process_current())) :
+            gui_scoped_peer(process_pid(process_current()),frame->rdi);
+    case SYS_PROC_CONTROL:
+        if(frame->rdi==SRV_PROC_EXEC_TREE_BUSY)return gui_scoped_member(process_pid(process_current()));
+        return gui_scoped_member(process_pid(process_current())) &&
+            (frame->rdi==SRV_PROC_GET_PGROUP || frame->rdi==SRV_PROC_GET_SESSION) &&
+            (!frame->rsi || gui_scoped_peer(process_pid(process_current()),frame->rsi));
+    case SYS_SESSION_SCOPE:
+        return !frame->rsi && !frame->rdx && (frame->rdi==SRV_SCOPE_DESKTOP_PARK || frame->rdi==SRV_SCOPE_DESKTOP_LOCK ||
+            frame->rdi==SRV_SCOPE_DESKTOP_MANAGE || frame->rdi==SRV_SCOPE_DESKTOP_PASSWORD ||
+            frame->rdi==SRV_SCOPE_DESKTOP_FOREGROUND || frame->rdi==SRV_SCOPE_DESKTOP_OTHERS);
+    case SYS_PRO81_LID_STATE:
+        return process_scope_display_allowed(process_current()) &&
+            gui_server_is_owner(process_pid(process_current()));
+    case SYS_RANDOM:
+        /* Portable profile UUIDs are public identifiers and need only a short
+         * best-effort read. Keep the privileged entropy interface restricted. */
+        return frame->rsi<=ISOLATED_RANDOM_MAX && !frame->rdx;
+    case SYS_GUI_SEND: case SYS_GUI_RECV: case SYS_GUI_WAIT: case SYS_GUI_WAIT_IO:
+    case SYS_GUI_CANCEL_WAIT: case SYS_GUI_SERVER_WAIT:
+    case SYS_GUI_SURFACE_CREATE: case SYS_GUI_SURFACE_DESTROY:
+    case SYS_GUI_SURFACE_BLIT: case SYS_GUI_SURFACE_COPY:
+    case SYS_THREAD_CREATE: case SYS_THREAD_EXIT: case SYS_THREAD_JOIN:
+    case SYS_THREAD_DETACH: case SYS_THREAD_STATUS: case SYS_THREAD_SIGNAL:
+    case SYS_SIGNAL_CONFIG: case SYS_SIGNAL_POLL:
+    case SYS_PIPE: case SYS_PIPE2: case SYS_PIPE_PAIR: case SYS_PIPE_PAIR_FLAGS:
+    case SYS_PIPE_MESSAGE: case SYS_PIPE_SEND_RIGHTS: case SYS_PIPE_RECV_RIGHTS:
+    case SYS_POLL: case SYS_DUP: case SYS_DUP2: case SYS_DUP3:
+    case SYS_SPAWN_BG_ARGS_FDS: case SYS_FS_WRITE:
+    case SYS_PTY_CREATE: case SYS_TTY_GETATTR: case SYS_TTY_SETATTR: case SYS_IOCTL:
+    case SYS_PROC_GROUP:
+        return gui_scoped_member(process_pid(process_current()));
+    case SYS_PROCESS_CREDENTIALS:
+    case SYS_EXIT: case SYS_FORK: case SYS_EXEC:
+    case SYS_GETPID: case SYS_GETPPID: case SYS_EXEPATH:
+    case SYS_YIELD: case SYS_TICKS: case SYS_SLEEP_TICKS: case SYS_REALTIME_US: case SYS_MONOTONIC_US:
+    case SYS_SBRK: case SYS_MUNMAP: case SYS_MPROTECT:
+    case SYS_THREAD_SELF: case SYS_FUTEX_WAIT: case SYS_FUTEX_WAKE:
+    case SYS_SIGNAL_PENDING: case SYS_SIGNAL_CONSUME: case SYS_SIGNAL_MASK:
+    case SYS_PATH_CONTEXT: case SYS_STAT: case SYS_STATFS: case SYS_UMASK: case SYS_CHMOD: case SYS_FCHMOD:
+    case SYS_OPEN: case SYS_OPEN_MODE: case SYS_CLOSE: case SYS_FSTAT: case SYS_SEEK:
+    case SYS_WRITE: case SYS_PREAD: case SYS_PWRITE: case SYS_FTRUNCATE: case SYS_FSYNC:
+    case SYS_MKDIR: case SYS_MKDIR_MODE: case SYS_UNLINK: case SYS_RMDIR: case SYS_RENAME:
+    case SYS_FILE_STREAM: case SYS_MOUNT_SNAPSHOT: case SYS_FILE_CHANGE:
+        return true;
+    case SYS_DIRECTORY:
+        return frame->rdi==SRV_DIRECTORY_READ ||
+            ((frame->rdi==SRV_DIRECTORY_READ_INFO || frame->rdi==SRV_DIRECTORY_PATH) &&
+             gui_scoped_member(process_pid(process_current())));
+    case SYS_FCNTL:
+        return frame->rsi==SRV_F_GETFL || frame->rsi==SRV_F_SETLK ||
+            (frame->rsi==SRV_F_SETLKW && gui_scoped_member(process_pid(process_current()))) ||
+            ((frame->rsi==SRV_F_SETFL || frame->rsi==SRV_F_SETFD || frame->rsi==SRV_F_GETFD) &&
+             gui_scoped_member(process_pid(process_current())));
+    case SYS_READ:
+        return !process_fd_is_console(process_current(),frame->rdi,true);
+    case SYS_WAIT:
+        return (frame->rdx&SRV_WAIT_POSIX)!=0 || gui_scoped_member(process_pid(process_current()));
+    case SYS_MMAP:
+        return (frame->rcx&(SRV_MAP_ANONYMOUS|SRV_MAP_PRIVATE|SRV_MAP_SHARED))==
+            (SRV_MAP_ANONYMOUS|SRV_MAP_PRIVATE) && frame->r8==UINT64_MAX;
+    default:
+        return false;
+    }
+}
+
 void syscall_dispatch(struct isr_frame *frame) {
+    if(process_get_credentials(process_current()).uid && !isolated_syscall_allowed(frame)) {
+        frame->rax=(uint64_t)SRV_ERR_PERM;
+        return;
+    }
 #ifdef SRVROS_SIGNAL_EXPERIMENTAL_INFO
     /* Unsupported extensions must not wait for namespace I/O ownership. */
-    if(frame->rax==SYS_SESSION_SCOPE || frame->rax==SYS_FILE_STREAM || frame->rax==SYS_FILE_VERIFY) {
+    if(frame->rax==SYS_SESSION_SCOPE || frame->rax==SYS_FILE_STREAM || frame->rax==SYS_FILE_VERIFY ||
+       frame->rax==SYS_MOUNT_SNAPSHOT) {
         frame->rax=(uint64_t)SRV_ERR_NOTSUP;return;
     }
 #endif
@@ -4465,7 +4967,7 @@ void syscall_dispatch(struct isr_frame *frame) {
             frame->rax=(uint64_t)result;return;
         }
     }
-    if(!namespace_syscall(frame->rax)) { syscall_dispatch_impl(frame);return; }
+    if(!namespace_syscall(frame)) { syscall_dispatch_impl(frame);return; }
     uint64_t flags=irq_save();
     scheduler_io_set_user_safe(false);scheduler_io_wait();
     bool held=scheduler_io_begin();

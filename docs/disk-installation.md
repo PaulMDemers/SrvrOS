@@ -1,16 +1,329 @@
 # Disk installation and recovery
 
-## Recoverable offline export publication
+## MacBookAir6,1 internal SSD probe
 
-The opt-in host recovery flow records an admitted export before writing its
-portable payload. It can finish publication after process interruption or an
-uncertain write/sync/link/unlink/close result. The source remains an offline
-installation; returning to the console or switching profiles does not make a
-running guest image safe for host export. Ordinary `export-profile` without a
-publication directory retains its existing one-shot behavior.
+The standalone Air6,1 probe qualifies raw reads on the captured Marvell
+`1b4b:9183` controller and APPLE SSD SD0128F. It admits the exact machine and
+controller, checks ATA IDENTIFY, and reads 68 sectors total. The three ranges
+cover the protective MBR and primary GPT, the backup GPT, and the EFI boot
+sector. It saves SHA-256 digests to the designated USB workspace. The internal
+disk stays unmounted and the probe publishes no block or partition devices.
+It issues only IDENTIFY and READ DMA EXT. An uncertain AHCI teardown halts
+visibly with DMA backing retained for a manual return to Ubuntu.
+
+Build `build/kernel/srvros.elf` and stage with
+`python3 tools/hardware_boot.py stage --air61-ssd-probe-volume YOUR_USB_UUID`.
+The standalone recipe has an empty initramfs. Use the exact-stage smoke test
+to verify that a foreign machine refuses before touching AHCI. On Ubuntu, the
+privileged launcher uses `tools/air61_ssd_probe.py` to read the matching raw
+device with read-only access. Both GPT headers, entry arrays, CRCs, and
+partition extents must validate. After return, the receipt's release, workspace
+and complete set of hashes must match the saved Ubuntu baseline. See the
+[Air6,1 unit record](machines/macbookair6-1.md#read-only-internal-ssd-qualification).
+
+Append `--air61-ssd-port-state` for the diagnostic stage. It records firmware
+GHC, the port before and after engine stop, buffer programming, FIS enable,
+engine start, IDENTIFY return, and teardown in a separate USB receipt. Firmware
+port registers are sampled only when AHCI is already enabled. The probe reads
+three status dwords from its own receive page and reports whether that page
+matched the controller's buffer address. Snapshots are sequential observations.
+Logging happens after the command waits. The build keeps its debug symbols
+locally, and `objcopy --strip-debug` reduces the staged EFI payload. [Intel AHCI specification](https://www.intel.com/content/dam/www/public/us/en/documents/technical-specifications/serial-ata-ahci-spec-rev1-3-1.pdf)
+
+Add `--air61-ssd-reset` to that profile to test one COMRESET on the captured
+Marvell port 0. The command engine must be stopped, both slot registers empty,
+and the receive engine running on the probe-owned page. The probe holds reset
+for at least 1 ms, restores SATA control, and waits at most two seconds for the
+active link and fresh device status before it starts the command engine. The
+existing IDENTIFY, read and polling bounds apply. The standalone stage saves
+its own USB receipt and leaves the internal SSD unmounted. [Intel AHCI specification, §10.4.2](https://www.intel.com/content/dam/www/public/us/en/documents/technical-specifications/serial-ata-ahci-spec-rev1-3-1.pdf)
+
+For a repeat of the exact EFI boot-sector comparison, use the clean Ubuntu
+reference helper. It verifies that `/boot/efi` is the sampled partition,
+captures the mounted sector, performs a normal unmount, and hashes the full
+sector while the partition is unmounted. It saves the raw sectors for byte
+comparison and restores Ubuntu's configured EFI mount, including after a
+failed read. The native hash must match the clean sector exactly. The FAT
+mount-state byte is available for analysis without altering the comparison.
+Aligned direct reads bypass the raw block-device page cache at both endpoints.
+
+Add `--air61-ssd-partition-read` alongside `--air61-ssd-port-state` and
+`--air61-ssd-reset` for the standalone partition trial. This registers the
+identified SSD with read-only block callbacks, then checks the primary GPT
+through the regular partition scanner. Both full GPT regions must also hash
+exactly to Ubuntu's CRC-checked and mutually consistent copies. It samples
+eight sectors at the start of the EFI partition, sixteen at sector offset 32,
+and the last eight. The receipt must show four 4 KiB AHCI read commands for
+those three ranges, with exact DMA completion counts checked before copying.
+The same sample deadline, command timeouts and reset bounds apply.
+
+No internal filesystem is mounted. The SSD and partition views are
+invalidated before opening the USB workspace to save
+`srvros-work/air61-ssd-partition-read.log`. The collector compares the
+partition layout and every digest against clean, unmounted Ubuntu captures
+taken before and after the trial. A PASS also requires proof that the AHCI
+engine and receive FIS engine stopped with both slot registers clear.
+
+Add `--air61-ssd-discovery` to run the same checks from the normal storage
+initialization point. The shared AHCI discovery and registration path admits
+only the captured controller and port. It applies the existing bounded reset
+and registers `ahci0` with read-only callbacks. The trial retires the disk and
+returns before installed-root selection or any internal mount. Ordinary boot
+keeps its existing AHCI policy.
+
+Use the same staged release twice. Arm the cold run from Ubuntu, perform an
+orderly shutdown, and power the Mac on after it is fully off. The native test
+returns automatically to Ubuntu after saving its receipt. The warm run starts
+with an Ubuntu reboot and uses its own evidence directory. The collector must
+verify both phases against the clean Ubuntu GPT and sample baselines. Preserve
+the cold USB receipt before reusing the discovery receipt path.
+
+### Disposable Air6,1 SSD write and reboot trial
+
+This standalone fixture is for a replacement APPLE SSD SD0128F with
+236,978,176 logical sectors of 512 bytes on the Air6,1 Marvell port 0.
+Physically remove the Ubuntu SSD before booting the spare. Provisioning the
+image replaces the spare's partition table and contents. Confirm the spare's
+identity and that its contents are disposable before any physical provisioning.
+
+Build the kernel and use `tools/air61_ssd_scratch.py build` with a new output
+directory, `--kernel`, `--loader` and the prepared evidence USB's
+`--workspace-volume`. The command creates a sparse regular image with its own
+EFI fallback loader, empty initramfs, and a dedicated raw scratch partition.
+It has no raw device output option. The generated boot configuration carries
+the full primary and backup GPT hashes for that single image.
+
+On the first boot, the runner saves a durable attempt marker to the evidence
+USB and parks it during SSD I/O. The exact controller and SSD geometry, both
+GPT hashes, scratch extent, and three initial pages must match. The runner
+then grants eight one-sector writes to the middle 4 KiB page, followed by one
+supported ATA flush. It reads all three pages directly, verifies their bytes,
+retires AHCI, and saves the write receipt before rebooting. The second boot
+requires that receipt, checks the same three pages with writes disabled, saves
+a separate receipt, and halts. A failed or interrupted write is not retried.
+The spare stays unmounted throughout. Keep the evidence USB connected.
+
+After the verified halt, power off before swapping disks. From Ubuntu, run
+`tools/air61_ssd_scratch.py collect OUTPUT RECEIPTS` with the original image
+directory and the USB's `srvros-work` directory. It requires the matching
+attempt, write, and reboot-readback receipts, verifies both guard pages
+through the digest, and checks command counts and AHCI retirement for both
+boots.
+
+### File-backed QEMU AHCI durability
+
+The [QEMU durability harness](../tools/ahci_file_persistence_smoke.py) boots a
+generated EFI disk image as the only SATA disk in Q35. SrvrOS copies a known
+4 KiB file with `dd`, runs `sync`, and reboots. QMP counters and the ATA
+trace verify disk writes and a completed sync flush. The trace also records
+the reboot flush, and QMP identifies the shutdown as a guest reset. A fresh
+QEMU process with blank firmware variables boots the same image and reads
+the exact file. Both boots also pass guest and offline exFAT checks. The
+GPT, EFI partition, and all bytes outside the data partition are compared
+before and after.
+
+On Ubuntu, build the inputs and run with matching OVMF code and variable
+templates:
 
 ```sh
-python3 tools/installation_image.py export-profile STAGE /absolute/new-profile.json \
+tools/host-env.sh make -j2 build/kernel/srvros.elf build/userspace/dd.elf build/userspace/posixutils.elf
+tools/host-env.sh python3 tools/ahci_file_persistence_smoke.py \
+  --ovmf /usr/share/OVMF/OVMF_CODE_4M.fd --ovmf-vars /usr/share/OVMF/OVMF_VARS_4M.fd
+```
+
+The harness reports its evidence directory under `build/review/ahci-file-persistence`.
+It accepts no target disk argument. Its result covers the emulated AHCI
+controller, regular host image, and clean reboot workflow.
+
+## Install with console sign-in
+
+For a new identity-bound installation that should start at the local console
+sign-in, select `--console-auth` when preparing the image.
+
+```sh
+python3 tools/installation_image.py prepare CONSOLE-STAGE \
+  --kernel build/kernel/srvros.elf --bootx64 build/limine-binary/BOOTX64.EFI \
+  --init build/userspace/init.elf --exfat build/srvros.exfat \
+  --identity-bound --console-auth
+python3 tools/installation_image.py apply CONSOLE-STAGE
+```
+
+The installer records the policy in the plan and selects console sign-in in
+the normal EFI entry. Administrator enrollment takes place in an explicit
+recovery boot. Use the installed exFAT partition GUID from the plan to
+generate a Limine configuration for administrator-controlled recovery media.
+
+```sh
+python3 tools/installation_image.py console-recovery-config ROOT_GUID
+```
+
+Use that configuration with the matching kernel and bootstrap on the
+recovery media. In the administrator console, enroll local accounts with
+`run /fat/bin/local-enroll add NAME UID GID`, then reboot through the
+installed EFI entry. When the committed account store is missing, malformed,
+or untrusted, normal boot stops before accepting credentials. Recovery
+requires administrator control of the EFI configuration and recovery media.
+See the [account-store recovery procedure](machines/apple-silicon-build-host.md#console-account-store-recovery)
+for pending account-update markers.
+
+## Install with desktop sign-in
+
+Use `--desktop-auth` to bring up graphical local sign-in on a writable,
+identity-bound installation. This uses the same account store, enrollment
+commands, and recovery boot as console sign-in.
+
+```sh
+python3 tools/installation_image.py prepare DESKTOP-STAGE \
+  --kernel build/kernel/srvros.elf --bootx64 build/limine-binary/BOOTX64.EFI \
+  --init build/userspace/init.elf --exfat build/srvros.exfat \
+  --identity-bound --desktop-auth
+python3 tools/installation_image.py apply DESKTOP-STAGE
+```
+
+Enroll each account through the explicit recovery entry before using the
+normal installed boot. From the administrator recovery monitor, run
+`run /fat/bin/local-enroll --desktop` to enter a username, unique UID and GID,
+and a password confirmation in the graphical enrollment form. **Add Account**
+commits the account and returns to recovery. **Esc** cancels enrollment.
+From the recovery monitor, run `run /fat/bin/local-enroll grant-admin NAME`
+to let an enrolled account administer local users. Use `revoke-admin NAME`
+with the same command to withdraw that role. Existing accounts are standard
+until an administrator in recovery explicitly grants the role.
+Revoke granted roles before booting an older SrvrOS image whose account reader
+predates administrator roles.
+
+The normal entry uses `srvros.auth=desktop` and
+requires a trusted account store and a framebuffer of at least 640 × 480.
+Enter the account name and password at the graphical sign-in screen. Use
+**SrvrOS → Sign Out** before handing the desktop to another user. Open apps
+can request that you save or discard work. The next sign-in screen appears
+after the previous session and its processes have been retired.
+
+Use **SrvrOS → Switch User…** or **Cmd–Shift–L** to return to sign-in with
+the current desktop still open. Authenticate as another local user or sign in
+again to return to the same windows, unsaved work, and Terminal jobs. SrvrOS
+keeps up to two desktops open at a time. Use **Sign Out** in each desktop to
+close it before shutting down. The display and input follow only the foreground
+desktop, while each desktop keeps its own app messages and clipboard.
+
+Use **SrvrOS → Lock Screen** or **Ctrl–Cmd–Q** to lock the current desktop.
+Settings → Users sets the idle lock to 1, 5, 15, or 30 minutes. The default is five minutes. Windows
+and background jobs keep running. Enter the locked account's password to return,
+or choose **Switch User…** to sign in to another account. On MacBookPro8,1, a
+detected lid closure also locks the desktop and reopening the lid leaves it
+locked. The installed system stays awake because its storage lacks S3 suspend
+and resume support.
+
+The desktop and its applications run with the enrolled UID and GID. Each
+account starts in its own `/fat/home/local-NAME`, with desktop preferences in
+that home's `desktop.conf`. Terminal opens a private pseudo-terminal in that
+home with the same credentials. Closing Terminal sends hangup, and sign-out
+retires any remaining jobs before showing the next sign-in screen.
+The Terminal's `whoami` reads the name associated with the signed-in credentials.
+
+Open **Settings → Users → Change Password** to verify the current password and
+choose a new one. **Manage Accounts** parks the desktop and opens a trusted
+administrator prompt. Completing or canceling either action locks the initiating
+desktop. Unlock to return to the same applications. A reset takes effect at the
+next authentication, including unlock. Disabling an account ends its parked
+desktop when the administrator returns from management.
+
+Administrators can add accounts with automatic numeric IDs, reset passwords,
+change roles, and disable or re-enable accounts. Archive a disabled account to
+retain its home for recovery and permanently retire its login and IDs. Enrollment
+allows 64 account records including archived accounts. The last enabled
+administrator is protected. In explicit recovery on a fresh volume,
+`local-enroll first-owner NAME` creates the first administrator and assigns IDs.
+Existing stores continue to admit their original credentials and acquire the
+versioned Argon2id header on the next account change. After interrupted creation,
+`local-enroll clear-empty-orphan NAME` removes an empty, unregistered home.
+Use `recover-store` first to inspect any pending account transaction.
+
+Each signed-in account owns its app installations, publisher trust, Open With
+defaults, preferences and documents. To publish a document, save a new file
+in `/fat/shared/NAME` or use **Copy To** in Files to copy it there. Other local
+accounts can open and copy it. By default only its publisher can change it.
+These defaults also apply inside new subfolders. Apps requesting private
+permissions or setting their own umask retain those choices. The original in
+Documents stays private. A move or an edit preserves an existing file's permissions.
+For a file from an earlier installation, its owner can run
+`chmod 644 /fat/shared/NAME/FILE` in Terminal. For an existing private
+subfolder, use `chmod 755 /fat/shared/NAME/FOLDER` to let others browse it.
+
+A recovery administrator can
+inspect bounded authentication and account-change records in
+`/fat/etc/local-auth/events` and `events.previous`. Records contain timestamps,
+actions and numeric IDs. Login names are fixed for the life of an account.
+To migrate a legacy profile, export selected documents and preferences with
+Profiles, sign in to the destination account and review the import.
+
+The Profiles app can [export saved settings and selected documents](portable-profiles.md#export-from-a-signed-in-account)
+and [import a portable bundle](portable-profiles.md#import-into-a-signed-in-desktop-account)
+into the account.
+
+To verify the installed workflow on a disposable QEMU disk, record a matched
+build, build the display scope probe, and run the smoke test with your OVMF
+firmware paths.
+
+```sh
+make all build/userspace/test_desktop_scope.elf
+python3 tools/macos/build_manifest.py
+python3 tools/desktop_signin_smoke.py --profiles --users --switch-user --lock-screen \
+  --ovmf OVMF_CODE --ovmf-vars OVMF_VARS
+```
+
+## Restore a streaming-v2 bundle into a fresh image
+
+Use `installation_image.py prepare` and `apply` to restore a selected portable
+bundle into a new identity-bound installation from a clean offline exFAT
+template. `prepare` checks the v2 stream header and payload hashes. Supply the
+profile UUID you expect, plus the destination HOME, alias, UID and GID.
+
+```sh
+python3 tools/installation_image.py prepare B-STAGE \
+  --kernel build/kernel/srvros.elf --bootx64 build/limine-binary/BOOTX64.EFI \
+  --init build/userspace/init.elf --exfat build/srvros.exfat --identity-bound \
+  --profile-bundle /absolute/path/selected.srvrprofile \
+  --profile-expected-id 12345678-1234-4234-8234-123456789abc \
+  --profile-home /fat/home/local-b --profile-alias local-b \
+  --profile-uid 2050 --profile-gid 2051 --profile-driver build/tests/profile-image-driver
+python3 tools/installation_image.py apply B-STAGE
+```
+
+The [v2 contract](portable-profile-streaming.md) bounds selections to 64 files,
+16 MiB per file and 64 MiB total. Use a template with free exFAT allocation for
+the files, new directories and the filesystem's metadata reserve. Plan validation
+pins the bundle's device, inode, size and full hash. The adapter copies one
+document at a time, checks its hash, and uses the native exFAT stream backend
+to write, sync and read it back in chunks. GPT/ESP assembly retains the existing
+image-sized allocations. Before the image can publish, the installer rechecks
+the source and verifies the assembled disk and provisioned data partition.
+The native writer reserves the VFS identities of `/` and `/init`, matching
+installed boot before exFAT sidecar metadata is restored.
+
+V2 requires a fresh template with clean allocation, the installed root
+directories and no existing portable profile or pending profile scratch.
+An ordinary filename under `Documents` can contain the text `.profile-import`.
+Malformed or changed bundles, incorrect expected UUIDs, existing destinations,
+and insufficient space prevent publication. If `apply` fails before a verified
+publication record exists, keep that stage for inspection and use a new stage
+for another attempt. Offline export uses the publication workflow below.
+
+The [proof manifest](assets/screenshots/installation-stream-restore-manifest.json)
+records two fresh-B boots, exact readback of a 16 MiB document and two smaller
+documents, and read-only inspection after reboot. The retained synthetic bundle
+and base template passed the preservation checks.
+
+## Recoverable offline export publication
+
+Offline export records an admitted v2 bundle before writing its portable payload. It can finish publication after process interruption or an
+uncertain write/sync/link/unlink/close result. The source remains an offline
+installation; returning to the console or switching profiles does not make a
+running guest image safe for host export. Supply a new output path and a new
+publication directory for every export.
+
+```sh
+python3 tools/installation_image.py export-profile STAGE /absolute/new-profile.srvrprofile \
   --publication-dir /absolute/new-export-attempt \
   --profile-id 12345678-1234-4234-8234-123456789abc --home /fat/home/local-a \
   --document Documents/migration.txt --document Documents/binary.dat \
@@ -19,6 +332,22 @@ python3 tools/installation_image.py export-profile STAGE /absolute/new-profile.j
 python3 tools/installation_image.py inspect-export /absolute/new-export-attempt
 python3 tools/installation_image.py reconcile-export /absolute/new-export-attempt
 ```
+
+The [streaming format](portable-profile-streaming.md) supports up to 64 files,
+16 MiB per document and 64 MiB total. Native payload reads and host copies use
+at most 64 KiB per chunk. Allow host temporary storage for the native frames and
+bundle construction, plus space for the owned publication file. Export opens
+the admitted source read-only, verifies that it stayed unchanged, and records
+the full bundle SHA-256 before publication.
+
+The [offline v2 export proof](assets/evidence/offline-profile-v2-export/manifest.json)
+records a real export interruption and reconciliation, then exact restoration of
+all three selected documents across two EFI boots of a fresh installation.
+The [used-installation proof](assets/evidence/offline-used-profile-v2-export/closeout-2026-11-30.json)
+also verifies four refusals against a stopped installation and restores a
+guest-written document through both boots of a fresh destination. The
+[November 22 receipt](assets/evidence/offline-used-profile-v2-export/manifest.json)
+records the original qualification.
 
 Choose a new private record directory outside the installation stage, on the
 same host filesystem as the output. The host must support exclusive creation,
@@ -29,7 +358,7 @@ No existing output or record directory is replaced or retroactively adopted.
 | Observed state | Meaning | Next action |
 | --- | --- | --- |
 | `incomplete` | Durable intent exists, but the owned private bundle is partial | Preserve it; choose a new record/output for another export |
-| `prepared` | Complete canonical v1 bytes match the recorded private inode/hash | Explicit reconciliation can sync and exclusively publish them |
+| `prepared` | Complete bundle bytes match the recorded private inode and hash | Explicit reconciliation can sync and exclusively publish them |
 | `visible-uncertain` | Exact owned output exists; synchronization/acknowledgment is unfinished | Inspect, then reconcile the recorded attempt |
 | `complete` | Output and completion record match | Reconciliation may be repeated to check all sync barriers without rewriting bytes |
 | `refused` | Torn, changed, foreign, busy or ambiguous state | Preserve every artifact and correct the identified condition; no repair is inferred |
@@ -41,10 +370,9 @@ A failed reconciliation can still have made progress; inspect the retained
 attempt before choosing the next action. A visible completion record is an
 observed integrity record, not proof against arbitrary power loss.
 
-The private `srvros-export-publication-v1` record is separate from the portable
-bundle format and from installation `publication.json`/`ready.json`. It binds the
-record directory, stable lock inode, original output parent, candidate inode,
-exact canonical v1 size/hash, selected profile/preferences/document metadata,
+The private `srvros-export-publication-v2` record binds the record directory, stable
+lock inode, original output parent, candidate inode, exact bundle size and
+SHA-256, selected profile/preferences/document metadata,
 and historical source stage/plan/image hashes/home. `intent.json` and its checksum
 are immutable. `bundle.partial` is the only recorded temporary payload name;
 `complete.json` is an exclusive final acknowledgment. Unknown entries refuse.
@@ -60,9 +388,10 @@ the historical source is still available; it says nothing about current source
 health or authentication. Cooperative ownership and offline use remain required.
 
 Source admission, original v1 baseline identity (or retained v2 `profile.exfat`),
-pending creation/import refusal, v1 codec bounds and fresh-install destination
-binding rules remain unchanged. Recovery supports canonical portable v1 only;
-future streaming bundle versions require separate host/native qualification.
+pending creation/import refusal, and fresh-install destination binding rules
+continue to apply. Recovery checks the recorded format, size and
+full SHA-256, and verifies the exact profile, preferences and document metadata.
+V2 recovery reads and verifies the framed payload in bounded chunks.
 Keep original source/baseline paths/device/inodes and the host evidence volume
 mounted through review. Restored copies are historical evidence, not adopted
 publication authority.
@@ -145,7 +474,7 @@ retain exact attribution; raw evidence survives at
 `.local/installation-evidence/guest-created-volume/export-publication-review/proof-apgpwd4j/`.
 Older proof receipts remain historical. No physical power-loss claim is added.
 
-Next proposed bounded installation milestone: **offline streaming-v2 bundle
+The proposed follow-up at this review was **offline streaming-v2 bundle
 admission and fresh-install restoration/reboot**. Admit an explicitly selected
 larger-document bundle and restore it into a separately provisioned B with new
 local bindings. Keep existing v1 behavior, used-image admission and
@@ -160,8 +489,9 @@ fresh-volume capacity. Ordinary FD limits must not be raised to substitute for
 bounded I/O. Reuse current clean GPT/namespace/allocation/original-baseline and
 pending-state refusal, stable UUID versus local HOME/alias/UID/GID binding,
 exclusive installation publication, and checked file/directory sync semantics.
-PR367 remains draft and unqualified at this review; native consumer passes alone
-do not satisfy its runtime dependency. V1 codec constants/helpers stay intact.
+PR367 was still draft during this review. It subsequently merged as `3ab8a6f`
+after native backend and matched guest qualification. See the current offline
+restore instructions above.
 
 Acceptance: selected larger documents within frozen bounds, exact metadata and
 bytes after two B boots, distinct local binding and machine settings, bounded

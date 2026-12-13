@@ -2553,25 +2553,11 @@ static uint64_t wait_shell_job(struct shell_job *job, int foreground) {
 }
 
 static int find_process_by_pid(uint64_t pid, struct srv_process_info *out) {
-    uint64_t index = 0;
     struct srv_process_info info;
-    if (pid == 0) {
-        return 0;
-    }
-    for (;;) {
-        long next = srv_proc_list(index, &info);
-        if (next <= 0) {
-            break;
-        }
-        if (info.pid == pid) {
-            if (out != 0) {
-                *out = info;
-            }
-            return 1;
-        }
-        index = (uint64_t)next;
-    }
-    return 0;
+    if(!pid || (pid&SRV_PROC_LIST_BY_PID) || srv_proc_list(SRV_PROC_LIST_BY_PID|pid,&info)<=0 ||
+       info.pid!=pid)return 0;
+    if(out)*out=info;
+    return 1;
 }
 
 static void print_wait_result(const char *prefix, long waited, uint64_t status) {
@@ -5543,7 +5529,7 @@ static uint64_t run_pipeline(char **segments, size_t segment_count, const char *
     return final_status;
 }
 
-static void echo_text(const char *text, const char *redirect_path, int append) {
+static int echo_text(const char *text, const char *redirect_path, int append) {
     char buffer[LINE_MAX];
     size_t out = 0;
     for (size_t i = 0; text[i] != '\0' && out + 1 < sizeof(buffer); i++) {
@@ -5557,15 +5543,21 @@ static void echo_text(const char *text, const char *redirect_path, int append) {
     }
     buffer[out++] = '\n';
     if (redirect_path != 0 && redirect_path[0] != '\0') {
-        long result = append ?
-            srv_fs_append(redirect_path, buffer, out) :
-            srv_fs_write(redirect_path, buffer, out);
-        if (result < 0) {
-            cli_puts("echo: redirect failed\n");
+        long result;
+        if(append && geteuid()!=0) {
+            int fd=open_redirection_output(redirect_path,1,"append");
+            result=fd<0?-1:srv_write(fd,buffer,out);
+            if(fd>=0 && srv_close(fd)<0)result=-1;
+        } else {
+            result=append?srv_fs_append(redirect_path,buffer,out):srv_fs_write(redirect_path,buffer,out);
         }
-        return;
+        if (result != (long)out) {
+            cli_puts("echo: redirect failed\n");
+            return 1;
+        }
+        return 0;
     }
-    srv_write(SRV_STDOUT, buffer, out);
+    return srv_write(SRV_STDOUT, buffer, out) == (long)out ? 0 : 1;
 }
 
 static void build_prompt(char *out, size_t capacity, const char *cwd) {
@@ -5846,10 +5838,9 @@ static uint64_t run_command_impl(char *line, char *cwd, int background, int bypa
         return 0;
     }
     if (cli_streq(command, "echo")) {
-        echo_text(args,
+        return echo_text(args,
             redirection.stdout_set ? redirection.stdout_path : 0,
             redirection.stdout_append);
-        return 0;
     }
     if (cli_streq(command, "jobs")) {
         print_jobs(args);

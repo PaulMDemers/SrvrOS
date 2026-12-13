@@ -20,6 +20,52 @@ long srv_poll(struct srv_pollfd *p,size_t n,int64_t timeout){(void)p;(void)n;(vo
 int desk_file_job_init(struct desk_file_job *job) {(void)job;assert(!"unexpected file helper start");return -1;}
 void desk_file_job_close(struct desk_file_job *job) {(void)job;assert(!"unexpected file helper close");}
 
+static unsigned wallpaper_checks,wallpaper_deletes;
+static int wallpaper_completed;
+int desk_image_job_wallpaper_change(struct desk_image_job *job,const char *home,uint64_t tick,
+    enum desk_image_operation operation,unsigned wallpaper,struct desk_wallpaper_file file) {
+    (void)tick;
+    assert(!strcmp(home,DESK_RAM_HOME) && wallpaper==DESK_WALLPAPER_CUSTOM_FIRST && file.inode==7);
+    if(operation==DESK_IMAGE_CHECK_WALLPAPER) wallpaper_checks++;
+    else { assert(operation==DESK_IMAGE_REMOVE_WALLPAPER);wallpaper_deletes++; }
+    job->busy=1;return 0;
+}
+int desk_image_job_poll(struct desk_image_job *job,uint64_t tick) {
+    (void)tick;
+    if(!job->busy || !wallpaper_completed) return 0;
+    job->busy=0;wallpaper_completed=0;return 1;
+}
+static void wallpaper_removal_order(void) {
+    static struct session s;
+    s.home=DESK_RAM_HOME;s.scene.apps=1;s.scene.focus=0;
+    s.scene.windows[0].application=s.scene.windows[1].application=DESK_APP_SETTINGS;
+    s.clients[0].pid=41;s.clients[0].identity=1;s.clients[1].pid=42;s.clients[1].identity=2;
+    s.preferences.value=desk_preferences_default();s.preferences.value.wallpaper=DESK_WALLPAPER_SAND;
+    s.preferences.value.image_wallpaper=DESK_WALLPAPER_CUSTOM_FIRST;
+    s.preferences.writable=1;s.preferences.status=DESK_PREF_SAVED;
+    struct desk_packet p=desk_packet_new(DESK_WALLPAPER_REMOVE);p.serial=12;p.value=DESK_WALLPAPER_CUSTOM_FIRST;
+    const struct desk_wallpaper_file file={7,600,30};memcpy(p.text,&file,sizeof(file));
+    wallpaper_removal_start(&s,0,&p,1);
+    assert(wallpaper_checks==1 && s.wallpaper_removal.phase==WALLPAPER_REMOVAL_CHECK);
+    wallpaper_completed=1;wallpaper_removal_tick(&s,2);
+    assert(s.wallpaper_removal.phase==WALLPAPER_REMOVAL_SAVE && !s.preferences.value.image_wallpaper);
+    assert(s.preferences.value.wallpaper==DESK_WALLPAPER_SAND && s.preferences.dirty && !wallpaper_deletes);
+    wallpaper_removal_tick(&s,3);assert(!wallpaper_deletes);
+    s.preferences.writable=0;wallpaper_removal_tick(&s,4);
+    assert(s.clients[0].wallpaper_reply_status==DESK_WALLPAPER_SAVE_FAILED && !s.clients[0].wallpaper_invalidated);
+    assert(s.preferences.value.image_wallpaper==DESK_WALLPAPER_CUSTOM_FIRST && !wallpaper_deletes);
+    s.clients[0].wallpaper_reply_serial=0;s.preferences.writable=1;s.preferences.status=DESK_PREF_SAVED;
+    wallpaper_removal_start(&s,0,&p,5);
+    wallpaper_completed=1;wallpaper_removal_tick(&s,6);assert(!wallpaper_deletes);
+    s.preferences.status=DESK_PREF_SAVED;s.preferences.dirty=0;wallpaper_removal_tick(&s,7);
+    assert(wallpaper_deletes==1 && s.wallpaper_removal.phase==WALLPAPER_REMOVAL_DELETE);
+    wallpaper_completed=1;wallpaper_removal_tick(&s,8);
+    assert(!s.wallpaper_removal.phase && s.clients[0].wallpaper_reply_serial==12 &&
+           s.clients[0].wallpaper_reply_status==DESK_WALLPAPER_REMOVED && s.clients[0].wallpaper_invalidated==1 &&
+           !s.clients[1].wallpaper_reply_serial && s.clients[1].wallpaper_invalidated==1);
+    puts("desktop-wallpaper: PASS preference write ordering, save failure retention and gallery invalidation");
+}
+
 static unsigned capture_closes,capture_reap_pending;
 static unsigned scaled_capture_probe,scaled_capture_snapshots;
 int desk_capture_job_snapshot(struct desk_capture_job *j,const uint32_t *pixels,uint32_t width,uint32_t height) {
@@ -72,8 +118,45 @@ static struct srv_battery_status battery_mock;
 static int battery_mock_error;
 long srv_battery_status(struct srv_battery_status *out) { *out=battery_mock;return battery_mock_error; }
 static unsigned audio_calls;
+static struct srv_audio_status *audio_mock;
 int gui_audio(unsigned op,unsigned value,struct srv_audio_status *out) {
-    (void)value;if(op) audio_calls++;*out=(struct srv_audio_status){.version=SRV_AUDIO_VERSION,.state=SRV_AUDIO_READY,.volume=25};return 0;
+    if(op) audio_calls++;
+    if(audio_mock) {
+        if(op==SRV_AUDIO_VOLUME)audio_mock->volume=value;
+        if(op==SRV_AUDIO_OUTPUT)audio_mock->output=value;
+        *out=*audio_mock;
+    } else *out=(struct srv_audio_status){.version=SRV_AUDIO_VERSION,.state=SRV_AUDIO_READY,.volume=25};
+    return 0;
+}
+static void sound_menu_controls(void) {
+    struct srv_audio_status audio={.version=SRV_AUDIO_VERSION,.state=SRV_AUDIO_READY,.volume=25,
+        .capabilities=SRV_AUDIO_CAP_HEADPHONES|SRV_AUDIO_CAP_JACK_SENSE};
+    struct session s={.scene={.focus=-1,.apps=1,.sound_visible=1}};
+    audio_mock=&audio;
+    desk_damage_init(&s.damage,640,480);desk_menu_init(&s.scene.menu);desk_popup_init(&s.scene.context);
+    strcpy(s.scene.clock,"8:30 PM UTC");
+    global_menu_rebuild(&s);
+    struct desk_rect sound=desktop_sound_rect(s.damage.width,s.scene.clock);
+    assert(s.scene.menu.bar.x+s.scene.menu.bar.w<=sound.x);
+    assert(global_click(&s,sound.x+5,10) && s.scene.context.opened);
+    assert(!strcmp(s.scene.context.items[0].label,"Volume 25%"));
+    assert(s.scene.context.items[6].flags&DESK_MENU_DISABLED);
+    struct desk_rect row=desk_popup_row(&s.scene.context,2);
+    struct desk_widget_event e={.type=DESK_WIDGET_POINTER,.x=row.x+8,.y=row.y+8,.down=1,.pressed=1};
+    desktop_context_result(&s,desk_popup_pointer(&s.scene.context,e));
+    e.down=e.pressed=0;
+    desktop_context_result(&s,desk_popup_pointer(&s.scene.context,e));
+    assert(audio.volume==35 && !s.scene.context.opened);
+    global_menu_action(&s,GLOBAL_SOUND_MUTE);assert(audio.volume==0);
+    global_menu_action(&s,GLOBAL_SOUND_MUTE);assert(audio.volume==35);
+    global_menu_action(&s,GLOBAL_SOUND_HEADPHONES);assert(audio.output==SRV_AUDIO_SPEAKERS);
+    audio.headphone_present=1;
+    global_menu_action(&s,GLOBAL_SOUND_HEADPHONES);assert(audio.output==SRV_AUDIO_HEADPHONES);
+    audio.capabilities|=SRV_AUDIO_CAP_PCM_BUSY;
+    global_menu_action(&s,GLOBAL_SOUND_MUTE);assert(audio.volume==35);
+    global_menu_action(&s,GLOBAL_SOUND);assert(s.scene.context.opened && (s.scene.context.items[2].flags&DESK_MENU_DISABLED));
+    audio_mock=NULL;audio_calls=0;
+    puts("desktop-sound: PASS top-bar placement, pointer dispatch, reversible mute and route availability");
 }
 static unsigned brightness_calls;
 int gui_brightness(unsigned percent) { brightness_calls++;return percent?(int)percent:14; }
@@ -272,15 +355,49 @@ static void seeded_cache_reuse(void) {
         int before=allocations,freed=frees;
         alloc_fail=partial?allocations+1:0;cache_seed(&s,&worker);alloc_fail=0;
         unsigned count=partial?1:2;
-        assert(allocations==before+(int)count && s.cache_bytes==count*720ull*480*4);
+        assert(allocations==before+(int)count && s.cache_bytes==count*760ull*500*4);
         uint32_t *pixels=cache_prepare(&s,0,720,480);
         assert(pixels && allocations==before+(int)count && s.cache_reuses==1);
-        cache_free(&s);assert(s.cache_bytes==count*720ull*480*4);
+        cache_free(&s);assert(s.cache_bytes==count*760ull*500*4);
         life_work(&worker);lifecycle_poll(&s);
         assert(!s.cache_bytes && frees==freed+(int)count);
     }
     memset(&s,0,sizeof(s));assert(srv_profile_session_init(&s.profile,DESK_RAM_HOME,NULL));memset(&worker,0,sizeof(worker));
     puts("desktop-cache-seed: PASS initial/partial reserve, reuse without helper mapping, deferred worker release and zero final budget");
+}
+static void seeded_cache_system_after_smaller_windows(void) {
+    static struct session s;
+    static struct lifecycle_worker worker;
+    s=(struct session){.worker=&worker};
+    worker=(struct lifecycle_worker){0};
+    const uint64_t reserved=2ull*760*500*4;
+    int before=allocations,freed=frees;
+    cache_seed(&s,&worker);
+
+    /* Keep the allocation worker idle, as when it is parked on a foreign
+     * storage commit. A front/spare swap must preserve both reservations. */
+    static const unsigned sizes[][2]={{720,480},{720,480},{760,500}};
+    for(unsigned cycle=0;cycle<6;cycle++) {
+        unsigned width=sizes[cycle%3][0],height=sizes[cycle%3][1];
+        uint32_t *first=cache_prepare(&s,0,width,height);
+        assert(first && !s.cache_pending);
+        s.scene.windows[0].pixels=first;
+        uint32_t *second=cache_prepare(&s,0,width,height);
+        assert(second && second!=first && !s.cache_pending);
+        s.scene.windows[0].pixels=second;
+        cache_trim(&s,0,(uint64_t)width*height*4);
+        cache_forget(&s,0);
+        s.scene.windows[0].pixels=NULL;
+        assert(allocations==before+2 && frees==freed);
+    }
+    assert(s.cache_bytes==reserved && s.cache_peak==reserved);
+    assert(s.retained_cache[0].job && s.retained_cache[1].job);
+    cache_free(&s);
+    assert(s.cache_bytes==reserved);
+    life_work(&worker);
+    lifecycle_poll(&s);
+    assert(!s.cache_bytes && frees==freed+2);
+    puts("desktop-cache-seed: PASS System first frame after Text/Files with the allocation worker parked");
 }
 static void retired_cache_reuse(void) {
     static struct session s;static struct lifecycle_worker worker;
@@ -614,13 +731,18 @@ static void supervised_shutdown_policy(void) {
     struct session s={.session_child=1,.scene={.focus=-1,.apps=1},.children={42},.child_apps={DESK_APP_TEXT}};
     memset(&clipboard,0,sizeof(clipboard));alive=1;reaped=0;queue_full=0;send_allow=-1;sends=0;
     desk_damage_init(&s.damage,1280,800);desk_menu_init(&s.scene.menu);desk_palette_init(&s.scene.launcher);
+    global_menu_action(&s,GLOBAL_SHUTDOWN);assert(!s.exiting);
     global_menu_action(&s,GLOBAL_SWITCH_PROFILE);assert(s.exiting && s.end_action==DESKTOP_SESSION_SWITCH);
+    s.poweroff_available=1;global_menu_action(&s,GLOBAL_SHUTDOWN);
+    assert(s.end_action==DESKTOP_SESSION_SWITCH); /* an in-flight action is not replaced */
     waited_status=137;service(&s);assert(s.exiting && s.children[0]==42); /* no wait result yet */
     alive=0;service(&s);
     assert(!s.exiting && !s.end_action && !s.children[0] && s.child_errors==1 && strstr(s.scene.notice,"an app failed"));
     global_menu_action(&s,GLOBAL_SWITCH_PROFILE);assert(s.exiting); /* acknowledged prior failure is not sticky */
     s.children[0]=42;waited_status=0;service(&s);assert(s.exiting && !s.children[0]);
     s.exiting=0;s.children[0]=42;waited_status=17;service(&s);assert(!s.exiting && !s.children[0]);
+    global_menu_action(&s,GLOBAL_SHUTDOWN);assert(s.exiting && s.end_action==DESKTOP_SESSION_SHUTDOWN);
+    global_menu_action(&s,GLOBAL_CANCEL_END);assert(!s.exiting && !s.end_action);
     global_menu_action(&s,GLOBAL_SWITCH_PROFILE);assert(s.exiting); /* historical command/app errors do not poison retry */
     s.children[0]=42;s.child_apps[0]=0;service(&s);assert(s.exiting); /* not a registered GUI app */
     s.session_child=0;s.children[0]=42;s.child_apps[0]=DESK_APP_TEXT;service(&s);assert(s.exiting); /* legacy diagnostic policy */
@@ -1147,6 +1269,9 @@ static void display_transaction_tests(void) {
     c->configure=c->awaiting=0;display_received(&s,0,&p);assert(s.display.trial);
     c->closing=1;display_tick(&s);assert(!s.display.trial && s.scale==2 && !memcmp(&w->frame,&before,sizeof(before)));
     c->closing=0;c->configure=c->awaiting=0;
+    s.preferences.value.display_width=0;s.preferences.value.display_height=0;s.preferences.value.display_scale=1;
+    s.display.restore_done=0;display_tick(&s);
+    assert(s.display.restore_done && !s.display.trial && s.scale==2);
     /* Startup restoration is provisional until clients settle; an allocation
      * failure leaves the old canvas, while a client refusal rolls it back. */
     s.preferences.value.display_width=1600;s.preferences.value.display_height=1200;s.preferences.value.display_scale=1;
@@ -1155,6 +1280,15 @@ static void display_transaction_tests(void) {
     display_tick(&s);assert(!s.display.trial && canvas.pixels==prior && s.scale==2);alloc_fail=0;
     s.display.restore_done=0;display_tick(&s);assert(s.display.trial && s.display.startup && s.scale==1);
     s.display.abort=1;display_tick(&s);assert(!s.display.trial && canvas.pixels==prior && s.scale==2);
+    c->configure=c->awaiting=0;
+    p.value=DESK_DISPLAY_APPLY;p.generation=0;p.width=1600;p.height=1200;p.x=DESK_SCALE_150;p.serial++;
+    display_received(&s,0,&p);
+    assert(s.display.trial && session_output_scale(&s)==DESK_SCALE_150 && s.scale==2);
+    assert(canvas.width==1067 && canvas.height==800 && s.display.fractional_band);
+    p.value=DESK_DISPLAY_REVERT;p.generation=s.display.token;p.serial++;
+    display_received(&s,0,&p);
+    assert(!s.display.trial && session_output_scale(&s)==2 && canvas.pixels==prior);
+    desk_pixels_free(s.display.fractional_band,DESKTOP_OUTPUT_WIDTH_MAX,DESKTOP_OUTPUT_BAND_ROWS);
     display_cleanup(&s);desk_pixels_free(canvas.pixels,desk_canvas_pixel_width(&canvas),desk_canvas_pixel_height(&canvas));
     now=1;
     puts("desktop-display: PASS mode admission, transaction ownership, cancellation, keep, timeout and disconnect rollback");
@@ -1300,6 +1434,7 @@ int main(int argc,char **argv) {
     if(argc==2 && !strcmp(argv[1],"--render-proof"))return render_proof_fixture();
     display_transaction_tests();
     deferred_ui_diagnostics();
+    seeded_cache_system_after_smaller_windows();
     seeded_cache_reuse();
     retained_operations();retained_capture_history();window_navigation();
     persistent_render_timing();persistent_loop_timing();asynchronous_loop_report();
@@ -1568,7 +1703,7 @@ int main(int argc,char **argv) {
     memcpy(p.text,&menu[0],sizeof(menu[0]));incoming(&s,42,&p);assert(!s.clients[0].menus.revision);
     p.generation=1;p.value=1;memcpy(p.text,&menu[1],sizeof(menu[1]));incoming(&s,42,&p);
     assert(s.clients[0].menus.revision==19 && s.scene.menu.groups==4);
-    unsigned system_actions[]={GLOBAL_ABOUT,GLOBAL_SETTINGS,GLOBAL_PROFILES,GLOBAL_LAUNCHER,GLOBAL_FIND,GLOBAL_CALENDAR,GLOBAL_TEXT,GLOBAL_TERMINAL,GLOBAL_HELP,GLOBAL_NOTIFICATIONS,GLOBAL_CAPTURE,GLOBAL_EXIT};
+    unsigned system_actions[]={GLOBAL_ABOUT,GLOBAL_SETTINGS,GLOBAL_PROFILES,GLOBAL_LAUNCHER,GLOBAL_FIND,GLOBAL_CALENDAR,GLOBAL_TEXT,GLOBAL_TERMINAL,GLOBAL_HELP,GLOBAL_NOTIFICATIONS,GLOBAL_CAPTURE,GLOBAL_SHUTDOWN,GLOBAL_EXIT};
     for(unsigned i=0;i<sizeof(system_actions)/sizeof(*system_actions);i++) {
         unsigned found=0;for(unsigned j=0;j<s.scene.menu.count;j++) found+=s.scene.menu.items[j].id==system_actions[i];assert(found==1);
     }
@@ -1581,7 +1716,7 @@ int main(int argc,char **argv) {
         else { item->id=i;snprintf(item->label,sizeof(item->label),"Action %u",i); }
     }
     for(unsigned i=0;i<DESKD_WINDOWS;i++) { s.clients[i].pid=42+i;s.clients[i].identity=i+1;s.clients[i].parent_window=0;s.scene.windows[i].visible=1; }
-    global_menu_rebuild(&s);assert(s.scene.menu.count==60+DESKD_WINDOWS && s.scene.menu.groups==7 && desk_menu_valid(s.scene.menu.items,s.scene.menu.count));
+    global_menu_rebuild(&s);assert(s.scene.menu.count==61+DESKD_WINDOWS && s.scene.menu.groups==7 && desk_menu_valid(s.scene.menu.items,s.scene.menu.count));
     for(unsigned i=0;i<DESKD_WINDOWS;i++) { unsigned found=0;for(unsigned j=0;j<s.scene.menu.count;j++) found+=s.scene.menu.items[j].id==GLOBAL_WINDOW+s.clients[i].identity;assert(found==1); }
     s.clients[0].menus=saved_menus;for(unsigned i=1;i<DESKD_WINDOWS;i++) s.clients[i].pid=0;global_menu_rebuild(&s);
     global_menu_action(&s,GLOBAL_FIND);assert(!strcmp(executed_path,"/fat/bin/deskfind") && !strcmp(executed_role,"find"));
@@ -1682,6 +1817,8 @@ int main(int argc,char **argv) {
     supervised_shutdown_policy();
     dynamic_registry();
     document_routing_failures();
+    wallpaper_removal_order();
+    sound_menu_controls();
     puts("desktop-session: PASS stale resize release, queue retry, partial-copy isolation, dead/unresponsive/already-reaped client cleanup");
     return 0;
 }

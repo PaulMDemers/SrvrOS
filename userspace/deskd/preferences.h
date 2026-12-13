@@ -17,7 +17,7 @@ struct desktop_preferences_store {
     struct desk_preferences machine_value;
     uint32_t portable_crc;
     unsigned profile_phase,write_mask;
-    int portable_existing;
+    int portable_existing,account_portable;
     /* Final save is an explicit lifecycle mode, separate from the debounce. */
     int finish_requested,finish_retiring,finish_complete;
 
@@ -25,6 +25,7 @@ struct desktop_preferences_store {
 void desktop_preferences_init_path(struct desktop_preferences_store *store,const char *path);
 void desktop_preferences_init(struct desktop_preferences_store *store);
 void desktop_preferences_init_profile(struct desktop_preferences_store *store,const char *machine_path,const char *portable_path);
+void desktop_preferences_init_account_profile(struct desktop_preferences_store *store,const char *machine_path,const char *portable_path);
 /* Return 1 for a value/status change, 0 otherwise. */
 int desktop_preferences_poll(struct desktop_preferences_store *store,uint64_t ticks);
 int desktop_preferences_set(struct desktop_preferences_store *store,const struct desk_preferences *value,unsigned mask,uint64_t ticks);

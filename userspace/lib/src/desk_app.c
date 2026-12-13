@@ -1,4 +1,5 @@
 #include <srvros/desk_app.h>
+#include <srvros/app_bundle.h>
 #include <srvros/desk_preferences.h>
 #include <srvros/desk_connection.h>
 #include <srvros/desk_application.h>
@@ -170,18 +171,30 @@ int desk_app_cancel_close(struct desk_app *a) {
     if(a->opening || a->closing || a->closed)return -1;
     struct desk_packet p=desk_packet_new(DESK_CANCEL_CLOSE);p.window=a->window;return desk_send(a->server,&p);
 }
-int desk_app_launch(struct desk_app *a,unsigned application,const char *path) {
+static int launch_request(struct desk_app *a,unsigned application,unsigned intent,const char *path) {
     size_t length=strlen(path)+1;
-    if(!a->server || a->opening || a->closing || a->closed || application<1 || application>DESK_APP_COUNT || length>160) return -1;
+    if(!a->server || a->opening || a->closing || a->closed || length>160) return -1;
     for(size_t offset=0;offset<length;) {
         struct desk_packet p=desk_packet_new(DESK_LAUNCH);p.window=a->window;
         size_t n=length-offset;if(n>sizeof(p.text)) n=sizeof(p.text);
-        p.value=application;p.serial=offset;p.height=n;p.width=offset+n==length;
+        p.value=application;p.surface=intent;p.serial=offset;p.height=n;p.width=offset+n==length;
         memcpy(p.text,path+offset,n);
         if(desk_send(a->server,&p)) return -1;
         offset+=n;
     }
     return 0;
+}
+int desk_app_launch(struct desk_app *a,unsigned application,const char *path) {
+    if(application<1 || application>DESK_APP_COUNT) return -1;
+    return launch_request(a,application,0,path);
+}
+int desk_app_launch_bundle(struct desk_app *a,const char *path) {
+    if(path[0]!='/' || !srv_bundle_named(path)) return -1;
+    return launch_request(a,0,0,path);
+}
+int desk_app_open_document(struct desk_app *a,const char *path,int choose_handler) {
+    if(!path || path[0]!='/')return -1;
+    return launch_request(a,0,choose_handler?DESK_LAUNCH_DOCUMENT_CHOOSE:DESK_LAUNCH_DOCUMENT_OPEN,path);
 }
 int desk_app_preferences(struct desk_app *a,const struct desk_preferences *preferences,unsigned mask) {
     if(!a->server || a->opening || a->closing || a->closed || !preferences || !mask || (mask&~DESK_PREF_ALL)) return -1;

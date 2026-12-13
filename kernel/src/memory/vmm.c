@@ -277,6 +277,9 @@ static bool diagnostic_current_root(uint64_t expected,struct vmm_range_observati
     if(kernel_pml4!=pmm_phys_to_virt(expected))return range_refuse(d,phase,VMM_RANGE_POINTER,0,checked,0);
     return true;
 }
+bool vmm_kernel_root_current(uint64_t expected) {
+    return diagnostic_current_root(expected,NULL,0,0);
+}
 static bool diagnostic_sole_root(uint64_t expected,struct vmm_range_observation *d,unsigned phase,uint64_t checked) {
     if(!diagnostic_current_root(expected,d,phase,checked))return false;
     uint64_t count=address_space_count;

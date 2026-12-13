@@ -4,9 +4,11 @@
 #include <sys/socket.h>
 
 #define AI_PASSIVE 0x01
+#define AI_NUMERICHOST 0x04
 #define AI_ADDRCONFIG 0x20
 #define EAI_AGAIN -3
 #define EAI_FAIL -4
+#define EAI_FAMILY -6
 #define EAI_MEMORY -10
 #define EAI_NONAME -2
 #define EAI_SERVICE -8
@@ -17,6 +19,20 @@
 #define NI_NOFQDN 0x04
 #define NI_NAMEREQD 0x08
 #define NI_DGRAM 0x10
+
+#define HOST_NOT_FOUND 1
+#define TRY_AGAIN 2
+#define NO_RECOVERY 3
+#define NO_DATA 4
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+int *__srvros_h_errno_location(void);
+#ifdef __cplusplus
+}
+#endif
+#define h_errno (*__srvros_h_errno_location())
 
 struct addrinfo {
     int ai_flags;

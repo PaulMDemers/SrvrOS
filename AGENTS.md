@@ -1,5 +1,21 @@
 # SrvrOS agent entry point
 
+For software work, start with [development setup](docs/development.md),
+[testing](docs/testing.md) and [repository organization](docs/repository-organization.md).
+For a fresh clone, follow the disk-efficient sequence in the development guide:
+initialize `ports`, fetch `ports/upstream/node` with `--depth 1`, then initialize
+the remaining matched submodules recursively. For an existing checkout, use
+`git submodule update --init --recursive`.
+Read the companion repository's `AGENTS.md` when working under `userspace/apps`,
+`userspace/widgets` or `ports`.
+
+Use the [integration skill](.agents/skills/srvros-integration/SKILL.md) for matched
+builds and cross-repository changes. Use the [trial return skill](.agents/skills/srvros-trial-return/SKILL.md)
+for a recorded native boot returning to Ubuntu. Open the skill file directly
+when the agent does not discover repository-local skills.
+
+## Native device work
+
 Native device agents work locally on separate Ubuntu Macs. ARM64 macOS build
 hosts use `docs/macos-development.md`; these run emulated x86_64 guests, not native
 SrvrOS. Read `docs/machines/README.md` and the applicable host/unit record.

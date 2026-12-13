@@ -238,6 +238,9 @@ bool vmm_reserved_guard_check(struct vmm_reserved_guard *,
 bool vmm_reserved_guard_close(struct vmm_reserved_guard *,
  struct vmm_alias_inventory *,struct vmm_unmapped_detail *);
 
+/* Checks the current untagged kernel CR3 with IRQs masked. Callers that
+ * retain other roots must separately exclude scheduling. */
+bool vmm_kernel_root_current(uint64_t expected);
 void vmm_init(void);
 /* Page operations require canonical virtual addresses; mapping/mutation also
  * require page alignment. Invalid addresses are refused before table access. */

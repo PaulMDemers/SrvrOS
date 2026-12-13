@@ -1,0 +1,100 @@
+{
+  "artifacts": {
+    "binary": "e8efa57232587e5f47cb288f73bffeba263632ea860b033754d03bc0d93b9d91",
+    "diagnostic": "bc406a0958c635ed66db77138059e67f38a37c7bb4c160e45b09a2925bad796b",
+    "disk": "561204beed03d0ca01f0abba716237fd1c664d5b7ba02e91a314ad2d8a9989ca",
+    "initramfs": "0beabe4b3ef83b51f624ffaa8689b849d04ff6b282f0ba6593aeaa3b16bb3635",
+    "kernel": "44361f3dfc5408f9a5bb52cfe1d1058bb4af9900509e8a850d576370a8ffcd28",
+    "probe": "525bba9b68162c2cb72e070b472f6ba2f3fcb881ec2afff74fe5e3a00719085c"
+  },
+  "bounded_profile": {
+    "forced_heap_refusal_status": 4,
+    "input_bytes": 262144,
+    "mapped_heap_limit_bytes": 16777216,
+    "mapped_heap_scope": "SDK break arena. Stack, executable and temporary-file storage are separate.",
+    "output_bytes": 1048576,
+    "pattern_space_bytes": 262144,
+    "readonly_stdout_status": 4,
+    "record_bytes": 65536,
+    "records": 8192,
+    "script_bytes": 1024,
+    "script_commands": 16,
+    "stdout_limit_status": 4,
+    "terminal": "Keyboard Ctrl-C in a live Terminal while reading stdin and after GNU sed appended its first replacement in the instrumented object. The next production invocation passed."
+  },
+  "checks": {
+    "docs": "PASS",
+    "private_guest": "x86-64 Q35 under QEMU TCG on Apple Silicon",
+    "production_excludes_diagnostic_controls": true
+  },
+  "fsck": "clean",
+  "guest_evidence": {
+    "guest-hashes.json": "edb9195458391cb50251306e24dd1a91095f9bd92b56e2af079d0a3067a44685",
+    "receipt.json": "d1f7397b8dbd63a7c60711d863bd9a31b0a0c345afacd0ed11fa54b5b88fbf7b",
+    "serial.log": "de8112f0079e45c22dcad00a4433276c83be5923d6eb1fd94294ef39371fd6b7"
+  },
+  "mapped_heap_bytes": 479232,
+  "matched_build_manifest_sha256": "5d5471099588ba83bce103928714f81e0ec61c5c379ed6a76e68937e94a5bb32",
+  "native_cases": 22,
+  "os_base": "9f61b1ce7c3cad4e4a59e9fd44194d41731e280c",
+  "pin_verification": {
+    "deployed_ports_base": "a7ba7b1d76517ba7277887fe75938f10241cd068",
+    "deployed_ports_tree_preserved_outside_sed": true,
+    "durable_ref": "refs/heads/pins/srvros-gnu-sed",
+    "log_sha256": "64faef054d4d5d5ee5586801c1bfe881698993f51694fac1901590934069a35a",
+    "scope": "Independent GitHub clone initialized the exact OS gitlink without alternates from the durable Ports ref.",
+    "sed_only_pr": "https://github.com/PaulMDemers/SrvrPorts/pull/23"
+  },
+  "pipeline": {
+    "exit_status": 0,
+    "filesystem": "clean",
+    "log_sha256": "01aaff72c34b02479b7cf947aac4e8e4d9e4512e8d95aa2d00e790d6a39004b0",
+    "output": "amber followed by zebra",
+    "stages": [
+      "printf",
+      "gsed",
+      "gsort"
+    ],
+    "status": "PASS"
+  },
+  "ports_pin": "ed08ccab249188fbb806c19a08dea9929fb848c4",
+  "reference_sha256": "aceabe0cfa6cf41fedfa57ee0b25a0fab1fb3abc3be9e4c9308c22bc26cff1c6",
+  "refusal_cases": 18,
+  "regressions": {
+    "cli": {
+      "commands": 498,
+      "filesystem": "clean",
+      "log_sha256": "e4a4cae71dd636cfa6475812881fa0ece4a3299f18aa43d33fb077509350351f",
+      "status": "PASS"
+    },
+    "ports": {
+      "filesystem": "clean",
+      "log_sha256": "d9c03cd65f357386f96202dba6c1203cd3b80c4a69444203f349d07370beb930",
+      "status": "PASS"
+    }
+  },
+  "reproducibility": {
+    "build_source": "11d31b1d1811bee6ea9f8ee77f8c673b9e467157",
+    "clean_builds": 2,
+    "final_readback": "Both clean component manifests match and all 120 components were rehashed from the matched build.",
+    "manifest_sha256": "bad6f6d561412134521f543f8dc6a0a9d5a68cf29a54dd2aec89e0e558598455",
+    "matching_components": 120
+  },
+  "source": "11d31b1d1811bee6ea9f8ee77f8c673b9e467157",
+  "source_archive": {
+    "sha256": "b8e72182b2ec96a3574e2998c47b7aaa64cc20ce000d8e9ac313cc07cecf28c7",
+    "signature_check": "Detached signature verified with PGPy against the pinned fingerprint. PGPy does not verify revocation.",
+    "signature_key": "155D3FC500C834486D1EEA677FD9FCCB000BEEEE",
+    "version": "GNU sed 4.10"
+  },
+  "status": "PASS bounded GNU sed qualification and regressions",
+  "terminal_ctrl_c": [
+    130,
+    130
+  ],
+  "terminal_screenshots": {
+    "01-stdin-interrupt.png": "a60a445f1eb4fe2f517f69e31f9d68eedfcbcbd1fcdbfc559a38c8602c1701be",
+    "02-substituting.png": "84133290c0780d90d6e5a9204973618508ec4bacae5d2837c24774e555b8f7d4",
+    "03-recovery.png": "6079c779abbb621fad2b4c137422407281a5e95b449686db3280d7bb3f4835eb"
+  }
+}

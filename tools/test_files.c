@@ -1,3 +1,4 @@
+#define _XOPEN_SOURCE 700
 #include "../userspace/apps/desktools/files_app.c"
 #include "../userspace/apps/desktools/picker.c"
 #include <assert.h>
@@ -6,15 +7,30 @@ void tool_text_search_close(struct tool *t) { (void)t;assert(0); }
 void tool_text_request(struct tool *t,int pending) { (void)t;(void)pending;assert(0); }
 void tool_text_save_path(struct tool *t,const char *path) { (void)t;(void)path;assert(0); }
 void tool_text_open_path(struct tool *t,const char *path) { (void)t;(void)path;assert(0); }
+void tool_settings_import_wallpaper(struct tool *t,const char *path,int apply) { (void)t;(void)path;(void)apply;assert(0); }
+int desk_file_job_init(struct desk_file_job *job) { (void)job;assert(0);return -1; }
 void tool_files_info_open(struct tool *t) { (void)t;assert(0); }
 void tool_files_info_finish(struct tool *t,int result) { (void)t;(void)result;assert(0); }
 void tool_files_copy_path(struct tool *t) { (void)t;assert(0); }
 static struct tool t;
 static unsigned started,launched,clipboard_id,cancels;
+static unsigned bundle_launches;
+int desk_app_launch_bundle(struct desk_app *app,const char *path) {
+    assert(app==&t.window && !strcmp(path,"/fat/Sketch.app"));bundle_launches++;return 0;
+}
+int desk_app_open_document(struct desk_app *app,const char *path,int choose_handler) {
+    (void)app;(void)path;(void)choose_handler;assert(0);return -1;
+}
 int desk_app_cancel_close(struct desk_app *app) { (void)app;cancels++;return 0; }
 static int refuse_start;
 static unsigned expected_app=DESK_APP_TEXT;
 static const char *expected_path="/fat/notes.txt";
+/* This fixture runs synchronous Files actions on a host without an SD slot. */
+long srv_ticks(void) { return 10; }
+long srv_sdxc_control(unsigned operation) {
+    assert(operation==SRV_SDXC_STATUS);
+    return SRV_SDXC_UNAVAILABLE;
+}
 void srv_puts(const char *s) { (void)s; }
 void tool_status(struct tool *p,const char *s) { snprintf(p->status,sizeof(p->status),"%s",s);if(p->prompt_mode) snprintf(p->prompt.dialog.message,sizeof(p->prompt.dialog.message),"%s",s); }
 void tool_layout(struct tool *p) {
@@ -54,6 +70,37 @@ static void init(void) {
     desk_text_buffer_init(&t.name_text,t.name_store[0],t.name_store[1],128);desk_edit_init(&t.path,&t.path_text,0);desk_edit_init(&t.name,&t.name_text,0);
     t.window.width=720;t.window.height=480;t.window.focused=1;t.worker_ready=1;
     tool_files_init(&t,"/fat");assert(t.job.busy && t.job.request.operation==DESK_FILE_LIST);listing(0);
+}
+static void bundle_actions(void) {
+    init();
+    t.entries[0]=(struct desk_file_entry){.name="Sketch.app",.inode=72,.directory=1};
+    t.file_count=1;file_rows(&t);
+    assert(!strcmp(t.table_rows[0].cells[1],"App"));
+    bundle_launches=0;choose(72);activate(TOOL_OPEN);
+    assert(bundle_launches==1 && !t.job.busy);
+    activate(TOOL_SHOW_CONTENTS);
+    assert(bundle_launches==1 && t.job.busy && t.job.request.operation==DESK_FILE_LIST &&
+           !strcmp(t.job.request.path,"/fat/Sketch.app"));
+}
+static void package_actions(void) {
+    init();
+    t.entries[0]=(struct desk_file_entry){.name="Sketch.SRVPKG",.inode=72};
+    t.file_count=1;file_rows(&t);
+    expected_app=DESK_APP_PACKAGES;expected_path="/fat/Sketch.SRVPKG";
+    choose(72);activate(TOOL_OPEN);
+    assert(launched==1 && !t.job.busy);
+    activate(TOOL_LIST);
+    assert(launched==2 && !t.job.busy);
+}
+static void wallpaper_actions(void) {
+    init();choose(5);
+    assert(!tool_files_wallpaper_enabled(&t));
+    activate(TOOL_SET_WALLPAPER);assert(!launched);
+    t.entries[0]=(struct desk_file_entry){.name="My photo.PNG",.inode=72};
+    t.file_count=1;file_rows(&t);choose(72);
+    assert(tool_files_wallpaper_enabled(&t));
+    expected_app=DESK_APP_SETTINGS;expected_path="/fat/My photo.PNG";
+    activate(TOOL_SET_WALLPAPER);assert(launched==1);
 }
 static void finish_status(unsigned status) {
     t.job.busy=0;t.job.response.status=status;tool_files_finish(&t,1);
@@ -251,7 +298,7 @@ int main(int argc,char **argv) {
     recovery_selection(0,DESK_FILE_COPY);recovery_selection(1,DESK_FILE_COPY);
     for(int i=0;i<4;i++)recovery_notice(i);
     recovery_worker();
-    transfer_tests();alias_tests();close_failure_tests();
+    transfer_tests();alias_tests();close_failure_tests();bundle_actions();package_actions();wallpaper_actions();
     init();
     assert(t.file_count==3 && t.entries[0].directory && !strcmp(t.entries[1].name,"Alpha"));
     assert(!strcmp(t.file_dates[2],"2026-10-18 12:34"));choose(5);activate(TOOL_OPEN);assert(launched==1);

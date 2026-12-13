@@ -1,6 +1,8 @@
 #include <errno.h>
 #include <grp.h>
 #include <pwd.h>
+#include <srvros/process_credentials.h>
+#include <srvros/sys.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -21,6 +23,42 @@ static struct group root_group = {
     .gr_mem = 0,
 };
 
+struct local_passwd {
+    struct srv_process_local_name local;
+    char home[sizeof(SRV_LOCAL_ACCOUNT_HOME_PREFIX)+SRV_LOCAL_ACCOUNT_NAME_BYTES-1];
+    struct passwd entry;
+};
+
+static struct local_passwd cached_local;
+static struct srv_process_credentials current_credentials(void);
+
+/* The kernel associates this name with the one-way credential drop. A changed
+ * HOME or LOGNAME does not change the account reported by libc. */
+static struct passwd *local_identity(struct local_passwd *out) {
+    struct srv_process_credentials credentials=current_credentials();
+    if(!credentials.uid || credentials.uid>=UINT32_MAX ||
+        srv_syscall2(SYS_PROCESS_CREDENTIALS,SRV_PROCESS_CREDENTIALS_LOCAL_NAME,(long)&out->local))return NULL;
+    strcpy(out->home,SRV_LOCAL_ACCOUNT_HOME_PREFIX);
+    strcat(out->home,out->local.name);
+    out->entry=(struct passwd){.pw_name=out->local.name,.pw_passwd="x",
+        .pw_uid=credentials.uid,.pw_gid=credentials.gid,.pw_gecos="",
+        .pw_dir=out->home,.pw_shell="/fat/bin/sh"};
+    return &out->entry;
+}
+
+static struct passwd *lookup_name(const char *name,struct local_passwd *out) {
+    if(!name)return NULL;
+    if(!strcmp(name,"root"))return &root_passwd;
+    struct passwd *entry=local_identity(out);
+    return entry && !strcmp(name,entry->pw_name)?entry:NULL;
+}
+
+static struct passwd *lookup_uid(uid_t uid,struct local_passwd *out) {
+    if(!uid)return &root_passwd;
+    struct passwd *entry=local_identity(out);
+    return entry && uid==entry->pw_uid?entry:NULL;
+}
+
 static char *copy_string(char **cursor, size_t *remaining, const char *text) {
     size_t length = strlen(text) + 1;
     if (*remaining < length) {
@@ -34,19 +72,18 @@ static char *copy_string(char **cursor, size_t *remaining, const char *text) {
 }
 
 struct passwd *getpwnam(const char *name) {
-    return name != 0 && strcmp(name, "root") == 0 ? &root_passwd : 0;
+    return lookup_name(name,&cached_local);
 }
 
 struct passwd *getpwuid(uid_t uid) {
-    return uid == 0 ? &root_passwd : 0;
+    return lookup_uid(uid,&cached_local);
 }
 
-int getpwnam_r(const char *name, struct passwd *pwd, char *buf, size_t buflen, struct passwd **result) {
+static int copy_passwd(const struct passwd *source,struct passwd *pwd,char *buf,size_t buflen,struct passwd **result) {
     if (result == 0 || pwd == 0 || buf == 0) {
         return EINVAL;
     }
     *result = 0;
-    struct passwd *source = getpwnam(name);
     if (source == 0) {
         return 0;
     }
@@ -65,14 +102,14 @@ int getpwnam_r(const char *name, struct passwd *pwd, char *buf, size_t buflen, s
     return 0;
 }
 
+int getpwnam_r(const char *name, struct passwd *pwd, char *buf, size_t buflen, struct passwd **result) {
+    struct local_passwd local;
+    return copy_passwd(lookup_name(name,&local),pwd,buf,buflen,result);
+}
+
 int getpwuid_r(uid_t uid, struct passwd *pwd, char *buf, size_t buflen, struct passwd **result) {
-    if (uid != 0) {
-        if (result != 0) {
-            *result = 0;
-        }
-        return 0;
-    }
-    return getpwnam_r("root", pwd, buf, buflen, result);
+    struct local_passwd local;
+    return copy_passwd(lookup_uid(uid,&local),pwd,buf,buflen,result);
 }
 
 struct group *getgrnam(const char *name) {
@@ -115,24 +152,30 @@ int getgrgid_r(gid_t gid, struct group *grp, char *buf, size_t buflen, struct gr
     return getgrnam_r("root", grp, buf, buflen, result);
 }
 
+static struct srv_process_credentials current_credentials(void) {
+    struct srv_process_credentials credentials={.uid=UINT64_MAX,.gid=UINT64_MAX};
+    (void)srv_syscall2(SYS_PROCESS_CREDENTIALS,SRV_PROCESS_CREDENTIALS_GET,(long)&credentials);
+    return credentials;
+}
+
 uid_t getuid(void) {
-    return 0;
+    return (uid_t)current_credentials().uid;
 }
 
 uid_t geteuid(void) {
-    return 0;
+    return getuid();
 }
 
 gid_t getgid(void) {
-    return 0;
+    return (gid_t)current_credentials().gid;
 }
 
 gid_t getegid(void) {
-    return 0;
+    return getgid();
 }
 
 int setuid(uid_t uid) {
-    if (uid != 0) {
+    if (uid == (uid_t)-1 || uid != getuid()) {
         errno = EPERM;
         return -1;
     }
@@ -144,7 +187,7 @@ int seteuid(uid_t uid) {
 }
 
 int setgid(gid_t gid) {
-    if (gid != 0) {
+    if (gid == (gid_t)-1 || gid != getgid()) {
         errno = EPERM;
         return -1;
     }
@@ -167,13 +210,13 @@ int getgroups(int size, gid_t list[]) {
         errno = EINVAL;
         return -1;
     }
-    list[0] = 0;
+    list[0] = getgid();
     return 1;
 }
 
 int setgroups(size_t size, const gid_t *list) {
     for (size_t i = 0; i < size; i++) {
-        if (list == 0 || list[i] != 0) {
+        if (list == 0 || list[i] != getgid()) {
             errno = EPERM;
             return -1;
         }
@@ -182,7 +225,7 @@ int setgroups(size_t size, const gid_t *list) {
 }
 
 int initgroups(const char *user, gid_t group) {
-    if (user == 0 || group != 0) {
+    if (user == 0 || group != getgid()) {
         errno = user == 0 ? EINVAL : EPERM;
         return -1;
     }
