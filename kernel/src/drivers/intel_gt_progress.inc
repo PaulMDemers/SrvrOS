@@ -7,12 +7,13 @@ enum { PROGRESS_PITCH=1536, PROGRESS_ROWS=32, PROGRESS_COLS=40,
        PROGRESS_WIDTH=24*PROGRESS_COLS, PROGRESS_PAGES=48 };
 _Static_assert(PROGRESS_ROWS*PROGRESS_PITCH*4==4096*PROGRESS_PAGES &&
                PROGRESS_WIDTH<=1440,"progress stays inside the inherited image");
-static unsigned present_step, present_updates;
+static unsigned present_step, present_updates, bank_part;
+static char progress_line[PROGRESS_COLS];
 #ifdef SRVROS_INTEL_DISPLAY_HOST_TEST
 static uint32_t progress_model[PROGRESS_ROWS*PROGRESS_PITCH];
 #endif
 
-static bool progress_paint(volatile uint32_t *fb,unsigned step,const char *label)
+static bool progress_paint(volatile uint32_t *fb,unsigned step,const char *label,unsigned part)
 {
     char line[PROGRESS_COLS]="SrvrOS   00   ";
     unsigned n=14;
@@ -24,8 +25,15 @@ static bool progress_paint(volatile uint32_t *fb,unsigned step,const char *label
     }
     line[9]='0'+step/10;
     line[10]='0'+step%10;
+    if (part) line[11]='A'+part-1;
+    /* Only the changed cells enter the timed bank interval. Always
+     * repaint the complete line outside it, including the CRC baseline. */
+    bool delta=step==93 || step==94;
+    unsigned last=0;
     for (unsigned y=0;y<PROGRESS_ROWS;y++) {
         for (unsigned i=0;i<PROGRESS_COLS;i++) {
+            if (delta && progress_line[i]==line[i]) continue;
+            last=i;
             unsigned glyph=(i<n ? line[i] : ' ')-SRV_FONT_FIRST;
             unsigned mask=y>=2 && y<30 ? srv_font5x7[glyph][(y-2)/4] : 0;
             for (unsigned x=0;x<24;x++) {
@@ -35,7 +43,10 @@ static bool progress_paint(volatile uint32_t *fb,unsigned step,const char *label
         }
     }
     __asm__ volatile("mfence":::"memory");
-    return fb[(PROGRESS_ROWS-1)*PROGRESS_PITCH+PROGRESS_WIDTH-1]==0x15325a;
+    if (fb[(PROGRESS_ROWS-1)*PROGRESS_PITCH+24*last+23] !=
+        (last>=8 && last<12 ? 0x00665cu : 0x15325au)) return false;
+    for (unsigned i=0;i<PROGRESS_COLS;i++) progress_line[i]=line[i];
+    return true;
 }
 
 static volatile uint32_t *progress_pixels(uint64_t root)
@@ -65,7 +76,7 @@ static volatile uint32_t *progress_pixels(uint64_t root)
 static bool progress_start(struct wake_adapter *a)
 {
     if (present_step || !display_access_held(&a->fw.gt.token) ||
-        !progress_paint(progress_pixels(a->fw.gt.a.common.cr3),1,"Checking GPU handoff")) return false;
+        !progress_paint(progress_pixels(a->fw.gt.a.common.cr3),1,"Checking GPU handoff",0)) return false;
     present_step=1;
     present_updates=1;
     return true;
@@ -73,11 +84,14 @@ static bool progress_start(struct wake_adapter *a)
 
 /* No writes during a reset pulse, an uncertain lease or after the CRC
  * baseline. Recheck the live plane and CPU translation at each boundary. */
-static bool present_progress(unsigned step,const char *label)
+static bool present_update(unsigned step,const char *label,unsigned part)
 {
+    if (step==94) {
+        if (part!=bank_part+1 || part>3 || present_step!=(part==1 ? 93u : 94u)) return false;
+    } else if (part || step<=present_step || (step>94 && bank_part!=3)) return false;
     const uint64_t root=gt_bootstrap_native.root;
     const unsigned commands=gt_bootstrap_native.command_writes;
-    if (!present_step || step<=present_step || step>99 || !gt_bootstrap_native.full_before ||
+    if (!present_step || step>99 || !gt_bootstrap_native.full_before ||
         !bootstrap_parent() || !wake_irq_off() || !context_wp() || trial_mapping_fault ||
         vmm_current_address_space()!=root || !display_access_pinned(&gt_bootstrap_native.g->exclusion) ||
         !display_present_handoff_idle() || !gt_bootstrap_native.display_samples ||
@@ -96,9 +110,15 @@ static bool present_progress(unsigned step,const char *label)
         (pipe[0x19c/4]&~8u) || pipe[0x1ac/4]) return false;
 #endif
     if (!bootstrap_tick() || !bootstrap_smi_check(BOOT_SMI_PIPE) ||
-        !progress_paint(pixels,step,label) || !bootstrap_smi_check(BOOT_SMI_PIPE) ||
+        !progress_paint(pixels,step,label,part) || !bootstrap_smi_check(BOOT_SMI_PIPE) ||
         !bootstrap_tick()) return false;
+    if (part) bank_part=part;
     present_step=step;
     ++present_updates;
     return true;
+}
+
+static bool present_progress(unsigned step,const char *label)
+{
+    return present_update(step,label,0);
 }

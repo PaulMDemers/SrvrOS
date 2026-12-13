@@ -1134,6 +1134,9 @@ void intel_observation_report(const char *stop)
         console_printf("intel-present-writer: pages=%u banks=%u traffic=%u witness=%u paired=%u\n",
             (uint64_t)native.preflight_pages,(uint64_t)page_control.rounds,(uint64_t)page_traffic.count,
             (uint64_t)gt_page.retired,(uint64_t)gt_page.paired);
+        console_printf("intel-present-banks: pins=%u releases=%u rounds=%u banks=%u us=%u\n",
+            (uint64_t)page_control.pins,(uint64_t)page_control.releases,(uint64_t)page_control.rounds,
+            (uint64_t)page_control.banks,page_control.elapsed);
         intel_native_scanout_receipt();
     }
 #else

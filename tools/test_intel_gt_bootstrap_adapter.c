@@ -553,6 +553,13 @@ static bool intel_display_test_render_peer(unsigned i,struct intel_peer_pci_func
 }
 static unsigned page_maps;
 static bool page_selector;
+#ifdef SRVROS_INTEL_GT_PRESENT
+static unsigned bank_slot_checks,bank_audits;
+static void model_bank_audit(void) {
+ ++bank_audits;
+ if(!strcmp(bootstrap_mode,"bank-cost"))ticks+=500;
+}
+#endif
 static bool device_alias,device_writer,device_issued,device_memory;
 static void intel_display_test_device_queue(unsigned n,uint32_t (*words)[8],uint32_t *context) {
  assert(n<6 && model_engine_ro==31 && host_widi_held && gpu_command==(n==5?7u:3u));
@@ -810,6 +817,9 @@ bool vmm_reserved_guard_pin_writer(const struct vmm_reserved_guard *g,uint64_t r
  if(owner==&page_control) {
   assert(page==result.mmio_base && alias==GT_MEMORY_VA && !page_selector && !page_pair && page_steering);
   if(bf("page-selector",page_control.phase+1))return false;
+#ifdef SRVROS_INTEL_GT_PRESENT
+  model_bank_audit();
+#endif
   return page_selector=true;
  }
 #endif
@@ -838,9 +848,15 @@ bool vmm_reserved_guard_writer_held(const struct vmm_reserved_guard *g,uint64_t 
  if(owner==&gt_device)
   return device_writer && device_alias && page==0xfed91000 && alias==GT_MEMORY_VA &&
     gpu_command==(independent_reopened?7u:3u) && model_peer_phase() && !bf("device-guard",++device_guards);
- if(owner==&page_control)
-  return page_selector && page_steering && page==result.mmio_base && alias==GT_MEMORY_VA &&
+ if(owner==&page_control) {
+#ifdef SRVROS_INTEL_GT_PRESENT
+  if(!page_steering && present_step==93 && bf("page-gap-loss",1))return false;
+  if(page_steering && page_control.phase && bf("page-recheck-loss",1))return false;
+#endif
+  return page_selector && (page_steering || page_control.rounds==1) &&
+   page==result.mmio_base && alias==GT_MEMORY_VA &&
    !page_pair && gpu_command==3 && model_engine_ro==31;
+ }
  if(owner==&gt_page.bind.page)
   return page_pair && page_maps==7 && page_ro && gpu_command==3 && model_engine_ro==31 &&
    ((page==0xc0820000 && alias==GT_PAGE_VA+4096) || (page==0xc0101000 && alias==GT_PAGE_VA+8192)) &&
@@ -883,6 +899,10 @@ bool vmm_reserved_guard_unpin_writer(const struct vmm_reserved_guard *g,uint64_t
  }
  if(owner==&page_control) {
   if(bf("page-selector-release",page_control.phase+1))return false;
+#ifdef SRVROS_INTEL_GT_PRESENT
+  model_bank_audit();
+  if(bf("page-release-late",1))ticks+=BDW_BOOT_PHASE_US+1;
+#endif
   page_selector=false;return true;
  }
  if(owner==&gt_page.bind.page) {
@@ -996,6 +1016,12 @@ bool vmm_reserved_guard_io_page_held(const struct vmm_reserved_guard *g,uint64_t
  return g->object==g && wake_irq && root==gt_bootstrap_native.root && page==0xb3003000 && host_widi_held;
 }
 bool vmm_reserved_guard_aperture_held(const struct vmm_reserved_guard *g,uint64_t root,struct vmm_physical_span aperture) {
+#ifdef SRVROS_INTEL_GT_PRESENT
+ if(page_control.start && page_control.rounds<2) {
+  ++bank_slot_checks;
+  if(!strcmp(bootstrap_mode,"bank-cost"))ticks+=fault_at;
+ }
+#endif
  return vmm_reserved_guard_io_page_held(g,root,0xb3003000) && aperture.physical==0xb3040000 && aperture.pages==1536 &&
    !(gpu_command==7 && bcommands==2 && bf("boot-surface-reopen",1));
 }
@@ -1319,7 +1345,7 @@ static bool intel_display_test_bootstrap_display(unsigned p,unsigned i,uint32_t 
 static bool intel_display_test_bootstrap_expected(void) {
 #ifdef SRVROS_INTEL_GT_PRESENT
  if(!strncmp(bootstrap_mode,"aux-",4))return false;
- if(!strcmp(bootstrap_mode,"peer-cost"))return true;
+ if(!strcmp(bootstrap_mode,"peer-cost") || !strcmp(bootstrap_mode,"bank-cost"))return true;
  if(model_crc_refusal())return true;
 #endif
 #ifdef SRVROS_INTEL_GT_WAKE_ONLY
@@ -1575,6 +1601,9 @@ static uint32_t intel_display_test_bank_read(unsigned offset) {
  assert(model_bank_maps==3 && gt_bank_live());
  unsigned i=(model_selector>>24)&15u;
  if(offset==GT_L3_SELECTOR) {
+#ifdef SRVROS_INTEL_GT_PRESENT
+  if(page_steering && page_control.phase && bf("page-selector-drift",1)) return model_selector^0x1000000;
+#endif
   if(gt_banks.banks==7 && i==7 && bf("bank-foreign",1)) model_selector ^= 1u<<28;
   return model_selector;
  }
@@ -2474,6 +2503,11 @@ int main(int argc,char **argv) {
  assert(!air_idle.attempted && !model_idle_stores);
  if(native.stage==9)assert(video_reads==4 && video_alias_checks==8 && flush_reads==100 &&
                           flush_maps==26 && flush_aliases==26 && flush_unmaps==26);
+ printf("bank-fixture audits=%u slots=%u rounds=%u phase=%u banks=%u step=%u\n",
+        bank_audits,bank_slot_checks,page_control.rounds,page_control.phase,page_control.banks,present_step);
+ printf("bank-part=%u writes=%u elapsed=%llu\n",bank_part,page_control.writes,(unsigned long long)page_control.elapsed);
+ if(native.stage==9) assert(bank_audits==2 && page_control.pins==1 && page_control.releases==1 &&
+                          !page_selector && !model_bank_maps && page_control.elapsed<=BDW_BOOT_PHASE_US);
  if(!strcmp(bootstrap_mode,"peer-cost"))assert(peer_audits>=17);
  if(!strcmp(bootstrap_mode,"peer-late") || !strcmp(bootstrap_mode,"peer-smi")) {
   assert(hit && present_step==57 && dma_writes==fault_at && !seed_dma.released &&
@@ -2489,13 +2523,14 @@ int main(int argc,char **argv) {
   return code;
  }
  printf("progress-fixture step=%u updates=%u commands=%u pulses=%u arms=%u\n",present_step,present_updates,bcommands,pulses,model_arms);
- /* Decode the actual two digit cells, independently of the progress log. */
+ /* Check the code including the suffix. The following step must erase it. */
  for(unsigned y=0;y<PROGRESS_ROWS;y++) {
   for(unsigned x=PROGRESS_WIDTH;x<PROGRESS_PITCH;x++)assert(!progress_model[y*PROGRESS_PITCH+x]);
   if(y<2 || y>=30)continue;
-  for(unsigned cell=9;cell<=10;cell++) {
-   unsigned digit=cell==9 ? present_step/10 : present_step%10;
-   unsigned mask=srv_font5x7['0'-SRV_FONT_FIRST+digit][(y-2)/4];
+  for(unsigned cell=9;cell<=11;cell++) {
+   unsigned glyph=cell==11 ? (present_step==94 ? 'A'+bank_part-1 : ' ') :
+      '0'+(cell==9 ? present_step/10 : present_step%10);
+   unsigned mask=srv_font5x7[glyph-SRV_FONT_FIRST][(y-2)/4];
    for(unsigned x=0;x<5;x++) {
     unsigned pixel=progress_model[y*PROGRESS_PITCH+24*cell+4*(x+1)];
     assert(pixel==((mask&(16>>x))?0xffffffu:0x00665cu));

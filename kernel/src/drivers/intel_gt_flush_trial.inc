@@ -506,14 +506,21 @@ static bool slot_queue_matches_post(const struct slot_queue_sample *sample)
     return true;
 }
 
-static bool slot_queue_owner_live(void)
+/* Also used after boot_page_preflight_live has checked the same slot,
+ * bootstrap parent, IRQ and write-protection predicates. */
+static bool slot_queue_ports_live(void)
 {
     struct wake_adapter *a = gt_bootstrap_native.a;
-    return gt_slot_live() && bootstrap_parent() && wake_irq_off() && context_wp() &&
-        intel_bdw_reset_epoch_live(&gt_bootstrap_native.reset,&gt_bootstrap_native.post) &&
+    return intel_bdw_reset_epoch_live(&gt_bootstrap_native.reset,&gt_bootstrap_native.post) &&
         slot_ports_pinned == INTEL_ENGINE_COUNT && gt_bootstrap_native.engine_ro_mask == 31 &&
         intel_bdw_peer_ports_held(&command_slots.routes) &&
         completion_mapping(a,0) && completion_mapping(a,1) && completion_mapping(a,2);
+}
+
+static bool slot_queue_owner_live(void)
+{
+    return gt_slot_live() && bootstrap_parent() && wake_irq_off() && context_wp() &&
+        slot_queue_ports_live();
 }
 
 static bool slot_queue_reopen_bound(void)

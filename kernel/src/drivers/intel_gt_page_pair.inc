@@ -28,10 +28,15 @@ static struct {
     unsigned count;
 } page_traffic;
 
+#ifdef SRVROS_INTEL_GT_SCANOUT
+static bool page_bank_interval_held(void);
+#endif
+
 static bool page_traffic_live(void)
 {
 #ifdef SRVROS_INTEL_GT_SCANOUT
-    return !gt_page.paired && gt_page.mapped==1 && !gt_page.retired && !gt_page.returned &&
+    return (!page_traffic.access.mapped || page_bank_interval_held()) &&
+        !gt_page.paired && gt_page.mapped==1 && !gt_page.retired && !gt_page.returned &&
         gt_page.epoch==boot_page_preflight.epoch && gt_page_view_held() &&
         gt_device_sealed() && boot_gpu_commands_held() && boot_page_preflight_live();
 #else
@@ -83,12 +88,15 @@ static bool scanout_page_checks(void)
         boot_driver_page.words[1][0] || boot_driver_page.words[1][1]!=boot_driver_initial.pte)
         return false;
     gt_page.epoch=boot_page_preflight.epoch;
-    if (!page_traffic_live() || !present_progress(92,"Checking GPU banks") ||
-        !page_control_check(0) || !present_progress(93,"Checking page traffic") ||
+    if (!page_traffic_live() || !present_progress(92,"GPU check - banks") ||
+        !page_control_check(0) || !page_bank_interval_held() ||
+        !present_progress(93,"GPU check - traffic") ||
         !boot_page_panel(1,false) || !page_traffic_read(0) ||
-        !boot_gpu_commands_sample(0) || !page_traffic_read(1) ||
+        !page_bank_interval_held() || !boot_gpu_commands_sample(0) ||
+        !page_bank_interval_held() || !page_traffic_read(1) ||
         !boot_page_panel(1,false) || !bootstrap_smi_check(BOOT_SMI_PIPE) ||
-        !page_traffic_live() || !present_progress(94,"Rechecking GPU banks") ||
+        !page_traffic_live() || !page_bank_interval_held() ||
+        !present_update(94,"GPU check - PCI",1) ||
         !page_control_check(1) || !page_traffic_live()) return false;
     gt_page.returned=true;
     return true;

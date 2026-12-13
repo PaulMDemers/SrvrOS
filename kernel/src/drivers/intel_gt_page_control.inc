@@ -6,9 +6,9 @@
 static struct {
     struct intel_peer_pci_hold pci;
     struct intel_peer_pci_function inventory[2][INTEL_AIR7_2_PCI_FUNCTIONS];
-    uint64_t start, serial;
+    uint64_t start, serial, elapsed;
     uint32_t masters[2], selector[2], pm[2][8], pipe[2][8];
-    unsigned phase, banks, writes, rounds;
+    unsigned phase, banks, writes, rounds, pins, releases;
     bool pinned;
 } page_control;
 
@@ -17,7 +17,7 @@ static bool page_control_live(void)
     return page_steering && page_control.phase<2 && !gt_page.paired &&
         gt_page.mapped==1 && gt_page_view_held() && boot_driver_slot_held() &&
         page_control.serial==boot_driver_slot.serial && gt_page.epoch==boot_page_preflight.epoch &&
-        boot_page_preflight_live() && slot_queue_owner_live() && bootstrap_tick() &&
+        boot_page_preflight_live() && slot_queue_ports_live() && bootstrap_tick() &&
         gt_bootstrap_native.last-page_control.start<=BDW_BOOT_PHASE_US;
 }
 
@@ -94,10 +94,33 @@ static bool page_bank_select(void *ctx,uint32_t from,uint32_t to)
     return gt_bank_read(GT_L3_SELECTOR)==to && page_bank_owner();
 }
 
+/* Scanout never takes the diagnostic page writer. Keep one unique
+ * selector mapping across the two sweeps, with the selector restored
+ * and steering disabled during the intervening read-only traffic check.
+ * The page diagnostic still hands off the writer between sweeps. */
+#ifdef SRVROS_INTEL_GT_SCANOUT
+static bool page_bank_interval_held(void)
+{
+    return page_control.rounds==1 && !page_steering && page_control.pinned &&
+        page_control.pins==1 && !page_control.releases && gt_banks.mapped==3 &&
+        page_control.serial==boot_driver_slot.serial &&
+        vmm_reserved_guard_writer_held(&slot_widi.guard,gt_page.root,result.mmio_base,
+                                       GT_MEMORY_VA,&page_control) &&
+        bootstrap_tick() && gt_bootstrap_native.last-page_control.start<=BDW_BOOT_PHASE_US;
+}
+#endif
+
 static bool page_control_check(unsigned n)
 {
     if (n>1 || page_control.rounds!=n || page_steering || !gt_banks.restored ||
-        gt_banks.mapped || !bootstrap_memory_returned() || !bootstrap_tick()) return false;
+        !bootstrap_tick()) return false;
+#ifdef SRVROS_INTEL_GT_SCANOUT
+    const bool acquire=!n, release=n;
+    if (n && !page_bank_interval_held()) return false;
+#else
+    const bool acquire=true, release=true;
+#endif
+    if (acquire && (page_control.pinned || gt_banks.mapped || !bootstrap_memory_returned())) return false;
     if (!n) {
         page_control.serial=boot_driver_slot.serial;
         page_control.start=gt_bootstrap_native.last;
@@ -118,19 +141,35 @@ static bool page_control_check(unsigned n)
         if (a->command!=b->command || a->header!=b->header ||
             a->identity!=b->identity || a->requester!=b->requester) return false;
     }
-    if (!gt_bank_mapping(0,true) || !gt_bank_mapping(1,true) || !gt_bank_aliases() ||
-        !vmm_reserved_guard_pin_writer(&slot_widi.guard,gt_page.root,result.mmio_base,
-                                       GT_MEMORY_VA,&page_control)) return false;
-    page_control.pinned=true;
+    if (acquire) {
+        if (!gt_bank_mapping(0,true) || !gt_bank_mapping(1,true) || !gt_bank_aliases() ||
+            !vmm_reserved_guard_pin_writer(&slot_widi.guard,gt_page.root,result.mmio_base,
+                                           GT_MEMORY_VA,&page_control)) return false;
+        page_control.pinned=true;
+        ++page_control.pins;
+    } else if (!page_bank_owner() || !gt_bank_aliases() ||
+               !present_update(94,"GPU check - banks",2) || !page_bank_owner()) return false;
     struct bdw_traffic_sample traffic={.ctx=&page_control,.read=page_bank_read};
     uint32_t end;
-    if (!page_bank_read(&page_control,GT_L3_SELECTOR,&page_control.selector[n])) return false;
+    if (!page_bank_read(&page_control,GT_L3_SELECTOR,&page_control.selector[n]) ||
+        (n && page_control.selector[n]!=page_control.selector[0])) return false;
     bool coherent=intel_bdw_traffic_l3_policy(&traffic,page_bank_select);
-    if (!page_bank_read(&page_control,GT_L3_SELECTOR,&end) || end!=page_control.selector[n] ||
-        !vmm_reserved_guard_unpin_writer(&slot_widi.guard,gt_page.root,result.mmio_base,
-                                        GT_MEMORY_VA,&page_control)) return false;
-    page_control.pinned=false;
-    if (!gt_bank_mapping(1,false) || !gt_bank_mapping(0,false) || !coherent ||
+    if (!page_bank_read(&page_control,GT_L3_SELECTOR,&end) || end!=page_control.selector[n])
+        return false;
+    if (release) {
+#ifdef SRVROS_INTEL_GT_SCANOUT
+        if (coherent && page_control.banks==8 &&
+            (!present_update(94,"GPU check - release",3) || !page_bank_owner() ||
+             !gt_bank_aliases() || gt_bank_read(GT_L3_SELECTOR)!=end)) return false;
+#endif
+        if (!vmm_reserved_guard_unpin_writer(&slot_widi.guard,gt_page.root,result.mmio_base,
+                                            GT_MEMORY_VA,&page_control)) return false;
+        page_control.pinned=false;
+        ++page_control.releases;
+        if (!gt_bank_mapping(1,false) || !gt_bank_mapping(0,false) ||
+            !bootstrap_memory_returned()) return false;
+    }
+    if (!coherent ||
         page_control.banks!=8 || !boot_driver_powered(page_control_live) ||
         !slot_queue_reopen_bound() || !bootstrap_smi_check(BOOT_SMI_PIPE) || !page_control_live()) return false;
     /* The Broadwell indirect batch saves a single bank and restores it
@@ -149,6 +188,8 @@ static bool page_control_check(unsigned n)
     /* Refuse activity in either sealed sweep after returning the selector. */
     if (seed_fill[1+n]) return false;
 #endif
+    if (!page_control_live()) return false;
+    page_control.elapsed=gt_bootstrap_native.last-page_control.start;
     ++page_control.rounds;
     page_steering=false;
     return true;

@@ -8,6 +8,45 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
+## December 13 scanout reached the second GPU bank sweep
+
+PR 301 base `0e783863d`, main `a6557c7d3`. PRs 567, 574 and 590
+remain separate. Air release `0cabfac62869c2bb` stopped at 94,
+Rechecking GPU banks. The first bank sweep, powered traffic packets
+and intervening render vector completed. The second sweep and the
+transition to 95 remain unconfirmed. The EFI nonce, USB marker on
+`0EF5-0236`, installed release and recovery `ae7b5048c0683033`
+verified. The 28 previous sessions remained with no new log.
+Ubuntu returned as current and default with its one-shot cleared.
+
+Scope is the cost of the two bank sweeps, their CPU mappings and
+the scanout progress display. Preserve the 10 ms deadline, both peer
+inventories, both power and selector checks, and refusal on drift.
+Rehearse the modified profile and both exact boot paths before the Air.
+
+The host adapter reproduced a stop at 94 with a synthetic 4 µs
+charge per aperture check and 500 µs per selector pin or release
+audit. The old path made 2,461 aperture checks and four audits on
+a successful low-cost run. With the added cost, the second PCI
+inventory did not finish. The panel gives no timing evidence to
+establish whether this also happened on the Air.
+
+The [scanout path](../intel-tearfree-roadmap.md#post-efi-display-only-flip-on-air72)
+shares one selector pin across both sweeps. Each sweep still restores
+the selector. The driver checks the two mappings and selector again
+before a second write sequence and returns the mappings before peer
+DMA reuses their addresses. The preflight and queue guards now check
+their common parent and slot once per observation. The model completed
+the flip and return with the same synthetic costs, 1,532 aperture
+checks and two audits in a 9,540 µs bank interval. The separate page
+diagnostic retains two selector reservations around its own writer.
+
+Panel codes 94A, 94B and 94C distinguish the repeated PCI inventory,
+bank sweep and release checks. The model decoded all three suffixes
+and refused a lost pin, selector drift, power loss and late release
+without reopening PCI or publishing the scanout entries. Physical
+presentation and restoration remain unverified.
+
 ## December 13 scanout v3 reached display writer preparation
 
 PR 301 base `97ace5194`, main `a6557c7d3`. PRs 567, 574 and 590

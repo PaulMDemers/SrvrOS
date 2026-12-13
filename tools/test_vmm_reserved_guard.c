@@ -584,6 +584,28 @@ static void air_display_writer(void) {
   assert(vmm_reserved_guard_hold_readonly_registers(&guard,root,&leaf,1));
  }
  assert(vmm_map_page_in_space(root,writers[0].virtual_base,writers[0].physical,ro));
+ /* The selector stays pinned while the adjacent scratch page reads
+  * traffic. The peer DMA controller needs the same VA after the sweeps. */
+ const uint64_t selector=va+18*4096,scratch=selector+8192;
+ const uint64_t packets[]={0xc0004000,0xc0008000,0xc0004000};
+ int bank;
+ assert(vmm_map_page_in_space(root,selector,0xc0000000,rw));
+ assert(vmm_map_page_in_space(root,selector+4096,0xc000b000,ro));
+ assert(vmm_reserved_guard_pin_writer(&guard,root,0xc0000000,selector,&bank));
+ for(unsigned n=0;n<2;n++) for(unsigned j=0;j<3;j++) {
+  assert(!vmm_map_page_in_space(root,scratch,0xc0000000,ro));
+  assert(!vmm_unmap_page_in_space(root,selector,NULL));
+  assert(vmm_map_page_in_space(root,scratch,packets[j],ro|VMM_PAGE_WRITE_THROUGH));
+  assert(vmm_reserved_guard_writer_held(&guard,root,0xc0000000,selector,&bank));
+  assert(vmm_unmap_page_in_space(root,scratch,NULL));
+ }
+ assert(vmm_reserved_guard_unpin_writer(&guard,root,0xc0000000,selector,&bank));
+ assert(vmm_unmap_page_in_space(root,selector+4096,NULL));
+ assert(vmm_unmap_page_in_space(root,selector,NULL));
+ assert(vmm_map_page_in_space(root,selector,0xfed91000,rw));
+ assert(vmm_reserved_guard_pin_writer(&guard,root,0xfed91000,selector,&owner));
+ assert(vmm_reserved_guard_unpin_writer(&guard,root,0xfed91000,selector,&owner));
+ assert(vmm_unmap_page_in_space(root,selector,NULL));
  assert(vmm_protect_page_in_space(root,writers[0].virtual_base,rw));
  assert(vmm_reserved_guard_exclude_io_range(&guard,root,0x8b881000,3));
  for(unsigned i=0;i<3;i++)

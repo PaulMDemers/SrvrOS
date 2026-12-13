@@ -364,6 +364,7 @@ static bool bootstrap_guard(void) {
 #include "intel_gt_progress.inc"
 #else
 #define present_progress(step,label) true
+#define present_update(step,label,part) true
 #endif
 static bool bootstrap_pci(unsigned n) {
  if(n!=gt_bootstrap_native.pci_samples || n>=4 || !bootstrap_guard())return false;
