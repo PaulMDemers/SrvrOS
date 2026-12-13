@@ -55,9 +55,16 @@ Four adjacent software drag gaps exceeded 25 ms in the session.
 The hardware counter covers all content and cannot identify which specific
 drag frames fell inside the longest run.
 
-For native ordinary Home, keep a window moving continuously in small
-circles for 20 seconds. Pause for two seconds before exiting. Compare
-`intel-desktop-run` for each login. A run of 600 consecutive intervals in
+For ordinary Home, save these instructions from Ubuntu before reboot.
+The Air opens a blank Text window. Keep AC and the workspace USB attached.
+
+1. Drag the Text title bar continuously in small circles for 20 seconds.
+   Watch for tearing, trails or freezes. **Release before pausing** for two seconds.
+2. Press Control + Option + Escape and wait for the monitor and saved log.
+3. Type `desktop home`, press Return and repeat the drag and exit once.
+4. Type `reboot` at the monitor. Back in Ubuntu, collect both sessions.
+
+Compare `intel-desktop-run` for each login. A run of 600 consecutive intervals in
 about 10 seconds demonstrates ten seconds of uninterrupted panel-rate
 flips. The counter resets on entry and a skipped hardware frame breaks
 the run. The separate `desktop-drag` line reports software completion
@@ -93,6 +100,14 @@ no completion gap over 25 ms, and clean hardware handback. Outside-drag
 exceptions are counted separately. Pausing while holding a window can
 cause a real gap in this test. Release the button before pausing.
 A timing pass still requires checking visually for tearing and stale pixels.
+
+`longest_one_refresh_drag` gives the first and last movement request and
+the number of consecutive one-refresh intervals between them. A pause
+can split a run while the button stays down. The metric never overrides
+`drag_lock`. A null result means there was no measurable run or the
+records could not establish one. The [December 13 return](machines/macbookair7-2.md#home-drag-after-the-service-and-preview-fixes)
+had 927 such intervals before the pause. Its 929-interval hardware streak
+also counted frames outside the drag.
 
 For each late movement, compare the previous completion, pointer poll,
 draw, first upload, present call and return. Match its sequence to

@@ -1,5 +1,5 @@
 import unittest
-from air_drag_report import analyze
+from air_drag_report import analyze, longest_drag_run
 
 GOOD = """desktop-home: starting deskd; Ctrl+Alt+Esc returns to monitor
 desktop-drag: intervals=600 over_25ms=0 max_us=17160
@@ -16,6 +16,22 @@ desktop-home: returned complete=yes; Home remains mounted
 
 
 class TestReport(unittest.TestCase):
+    def test_pause_preserves_shorter_run_and_fails_whole_drag(self):
+        paused = GOOD.replace("seq=2 delta=3", "seq=602 delta=19")
+        report = analyze(paused)
+        self.assertFalse(report["drag_lock"])
+        self.assertEqual(report["longest_one_refresh_drag"], dict(first=4, last=601, intervals=597))
+        for change in (("dropped=0", "dropped=1"), ("released=1", "released=0"),
+                       ("last=604", "last=605")):
+            self.assertIsNone(analyze(paused.replace(*change))["longest_one_refresh_drag"])
+
+    def test_unchanged_request_and_separate_drags(self):
+        ranges = [dict(first=2, last=7, moves=6), dict(first=8, last=10, moves=3)]
+        gaps = [dict(seq=3, delta=0, latch_us=0), dict(seq=7, delta=1, latch_us=100)]
+        self.assertEqual(longest_drag_run(ranges, gaps), dict(first=4, last=7, intervals=3))
+        gaps[0].update(delta=2, latch_us=50)
+        self.assertEqual(longest_drag_run(ranges, gaps), dict(first=3, last=7, intervals=4))
+
     def test_idle_and_reopen(self):
         result = analyze(GOOD.replace("seq=2 ", "seq=10 ") + GOOD)
         self.assertTrue(result["drag_lock"])

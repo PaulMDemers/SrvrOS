@@ -137,6 +137,14 @@ delete EFI releases indiscriminately, or run `make distclean` to solve a space
 problem before required evidence has been independently preserved. Keep a local
 cleanup ledger outside `build` alongside the retained checkpoint.
 
+Before removing a directory, compare the archive with the original tree.
+For example, run `tar --zstd --compare -f ARCHIVE.tar.zst` from the same
+parent used when packing. Save a SHA-256 digest and a list of paths beside
+the archive. Verify the current and recovery copies independently with
+`hardware_boot.verify(directory, release)`. Keep the exact VM logs, hardware
+run record and matching unstripped ELF with the evidence. Cleaning a build
+tree never requires editing the EFI partition or the physical USB.
+
 ## 3. Identify this machine and capture Linux evidence
 
 ```sh
@@ -889,6 +897,27 @@ any attended reboot. Exit 2 means an inspection failed. Installation, arming
 and reboot remain explicit, separate actions.
 
 ## 7. Test, return and collect
+
+### Air observer returns
+
+Some Air7,2 workspaces have an attended `air-trial/scanout` launcher
+beside the SrvrOS checkout. Ordinary Home opens **blank Text**. The
+[drag instructions](intel-tearfree-roadmap.md#sustained-motion-check)
+are printed in the Ubuntu terminal before reboot. Make sure the operator
+has captured them, including how to reopen Home and return to Ubuntu.
+
+For this launcher's `before.json`, `installed.json` and `observer.json`
+record, use the matching workspace helper from the workspace root.
+Match the release, machine, changed boot ID, USB and recovery first.
+Mount that USB read-only. With `RUN` set to the exact run directory,
+run `python3 -B air-trial/collect_observer.py "$RUN"`, then unmount the
+volume. The helper creates `after.json` once. For a replay, verify its
+saved hashes and use the archived logs. Preserve missing exit snapshots
+as incomplete evidence. Count the new sessions before claiming a reopen.
+If the helper is absent, preserve the raw records and verify them against
+the launcher's format. Never manufacture a standard record from a guess.
+
+### Standard trial returns
 
 For a native desktop or laptop-probe run with a pre-boot session list, use
 the exact run directory from the handoff. After Ubuntu returns with its
