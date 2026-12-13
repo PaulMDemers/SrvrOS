@@ -858,7 +858,8 @@ class CollectionTests(unittest.TestCase):
             self.assertEqual(report['hardware_acceptance'],'manual-pending')
             (folder/'exit.log').write_bytes(payload+b'x')
             with self.assertRaises(ValueError):desktop.collect(mount,'37d8c5d0',root/'out')
-            (folder/'exit.log').write_bytes(b'x'*65537)
+            legacy=prefix.replace(b'v=6',b'v=5')
+            (folder/'exit.log').write_bytes(legacy+b'x'*(65537-len(legacy)))
             with self.assertRaises(ValueError):desktop.collect(mount,'37d8c5d0',root/'out')
 
     def test_full_gt_read_budget_preserves_raw_without_accepting_receipts(self):

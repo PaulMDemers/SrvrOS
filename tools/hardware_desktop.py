@@ -840,7 +840,7 @@ def battery_preflight_result(text):
 
 
 def session_log_limit(exit_preview):
-    # A larger read bound is not acceptance. Preserve old64KiB sessions while
+    # A larger read bound is not acceptance. Preserve old 64 KiB sessions while
     # allowing historical v38 sessions alongside later ordinary desktop runs;
     # the strict receipt/recipe readers below still decide their actual scope.
     lines=exit_preview.splitlines()
@@ -893,14 +893,6 @@ def collect(mount, volume, output, *, radio_capture=None, cal5_cleanup_capture=F
     for folder in sessions:
         if folder.is_symlink() or not folder.is_dir():
             raise ValueError(f"Unsafe session path: {folder.name}")
-        exit_source=folder/'exit.log';preview=b''
-        if exit_source.is_symlink():raise ValueError(f"Unsafe log path: {folder.name}/exit.log")
-        if exit_source.exists():
-            if not exit_source.is_file() or exit_source.stat().st_size>98304:
-                raise ValueError(f"Invalid log: {folder.name}/exit.log")
-            with exit_source.open('rb') as stream:preview=stream.read(98305)
-            if len(preview)>98304:raise ValueError('Log changed while reading')
-        limit=session_log_limit(preview)
         payload = {}
         for name in (*FILES, "ecam.log", "window.log", "stolen-progress.log", "park-timing.log", *(f"checkpoint-{i:02x}.log" for i in range(32))):
             source = folder / name
@@ -909,7 +901,7 @@ def collect(mount, volume, output, *, radio_capture=None, cal5_cleanup_capture=F
             if not source.exists():
                 continue
             extended=radio_capture is not None and folder.name==radio_capture[0] and name in FILES
-            limit=(CAL5_LOG_BYTES if cal5_cleanup_capture else RADIO_LOG_BYTES) if extended else limit
+            limit=(CAL5_LOG_BYTES if cal5_cleanup_capture else RADIO_LOG_BYTES) if extended else MAX_LOG_BYTES
             if not source.is_file() or source.stat().st_size > limit:
                 raise ValueError(f"Invalid log: {folder.name}/{name}")
             total_bytes += source.stat().st_size
@@ -934,6 +926,16 @@ def collect(mount, volume, output, *, radio_capture=None, cal5_cleanup_capture=F
             raise ValueError("Selected HTTP session has no boot/exit identity snapshot")
         if (reconnect5_capture or http_reconnect5_capture) and folder.name==radio_capture[0] and not {"boot.log","exit.log"}<=set(payload):
             raise ValueError("Selected reconnect session requires both boot and exit identity snapshots")
+        # Recognizable Intel ownership logs retain their own historical
+        # budgets. Other profiles can legitimately capture up to 1 MiB.
+        # Check the collected bytes, not a second read of a mutable path.
+        exit_log=payload.get("exit.log",b"")
+        if any(line.startswith((b"intel-vtd-drain:",b"intel-command-ownership:",
+                                b"intel-bootstrap-summary:")) for line in exit_log.splitlines()):
+            budget=session_log_limit(exit_log)
+            for name,data in payload.items():
+                if len(data)>budget:
+                    raise ValueError(f"Invalid Intel log: {folder.name}/{name}")
         snapshots.append((folder.name, payload))
     output.mkdir(parents=True, exist_ok=True)
     destination = Path(tempfile.mkdtemp(prefix="collection-", dir=output))
