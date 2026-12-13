@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config BOARD_APPLE_MACBOOKAIR7_2
+	bool "MacBookAir7,2 (SrvrOS pre-graphics development)"

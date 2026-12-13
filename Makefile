@@ -7852,9 +7852,16 @@ test-reset-owner: $(RESET_DIR)/air72-entry.o $(RESET_DIR)/owner.bin
 # Also support locally unpacked Python and native Unicorn packages.
 RESET_EMULATOR := $(abspath $(RESET_DIR)/emulator/usr/lib)
 ifneq ($(wildcard $(RESET_EMULATOR)/python3/dist-packages/unicorn),)
-test-air-premem: export PYTHONPATH := $(RESET_EMULATOR)/python3/dist-packages:$(PYTHONPATH)
-test-air-premem: export LD_LIBRARY_PATH := $(RESET_EMULATOR)/x86_64-linux-gnu:$(LD_LIBRARY_PATH)
+test-air-premem test-air72-stages: export PYTHONPATH := $(RESET_EMULATOR)/python3/dist-packages:$(PYTHONPATH)
+test-air-premem test-air72-stages: export LD_LIBRARY_PATH := $(RESET_EMULATOR)/x86_64-linux-gnu:$(LD_LIBRARY_PATH)
 endif
 .PHONY: test-air-premem
 test-air-premem: $(RESET_DIR)/air72-entry.o
 	$(PYTHON) tools/test_air_premem.py $<
+
+# Opt-in, isolated Air board diagnostics. Never part of a desktop or installation image.
+.PHONY: air72-stages test-air72-stages
+air72-stages:
+	$(PYTHON) tools/build_air72.py --fetch
+test-air72-stages: air72-stages
+	$(PYTHON) tools/test_air72_stages.py build/air72/port

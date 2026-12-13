@@ -8,6 +8,37 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
+## December 13 Broadwell board port
+
+PR 301 base `bd56c47c1`, integration `2ebfba776`. PRs 567 and 590 remain
+separate. Scope covers Air7,2 cold memory initialization, observed memory
+topology and graphics exclusion during firmware execution. Keep all
+firmware artifacts separate from normal OS builds and recovery media.
+
+The [J113 development port](../intel-tearfree-roadmap.md#air72-broadwell-board-port)
+targets the 8 GiB Micron configuration only. Ubuntu reports Intel 306d4
+revision 2f microcode, board Mac-937CB26E2E02BB01, firmware 489.0.0.0.0
+and two 4 GiB devices at 1600 MT/s with part field `MT52L512M32D2PF-10`.
+The published 820-00165 drawing yielded a complete permutation for both
+channels. The checker verified all 128 data lines and both polarities
+of 16 strobes. Physical PCB revision and strap readings are pending.
+
+The isolated bootblock, romstage and post-CAR stages linked with a
+separate Intel microcode component. Unicorn exercised 22 bootblock cases,
+22 romstage cases and 7 post-CAR cases. The successful case recovered
+the actual allocator output from simulated DRAM and reached the pinned
+SrvrOS observer. The board tests also refused device substitution during
+or after training, a missing handoff and changed microcode. The Air
+pre-memory object, Q35 reset scanout with ten refusals, and Make bootstrap
+regression passed.
+
+The test substituted the return from Intel memory training. The pinned
+Samus binary was inspected and hashed without executing it. The current
+Air still boots through Apple firmware. Physical reset, memory training,
+management and SMI isolation, graphics ownership, flush and flip remain
+unverified. No Apple image was modified, no flash image was produced and
+no boot device, EFI entry or Ubuntu default changed.
+
 ## December 13 reset entry
 
 PR 301 base `a4032ddc7`, integration `2ebfba776`. PRs 567 and 590

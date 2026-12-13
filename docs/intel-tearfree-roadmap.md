@@ -158,6 +158,102 @@ No zero command word, SMI sample or reset-vector address proves cold
 power loss, BAR delivery or coherent cache retirement. Warm reset and
 resume remain unqualified. Keep the EFI submission gates closed.
 
+### Air7,2 Broadwell board port
+
+The [board sources](../boot/air72/board) provide an independent development
+path from a coreboot bootblock to SrvrOS before generic graphics startup.
+The flat Air object above remains a separate reset diagnostic. The port
+uses coreboot's reset vector, protected mode and cache-as-RAM setup. It
+compiles the shared assembly census as a callable function for these stages.
+There is no EFI entry point, ramstage, payload, complete ROM or flash target.
+
+#### Board evidence
+
+The reference Mac reports Mac-937CB26E2E02BB01, CPU 306d4, two 4 GiB
+memory devices at 1600 MT/s, manufacturer 802C and the 18-byte part field
+`MT52L512M32D2PF-10`. The [A1466 board listing](https://beetstech.com/product/macbook-air-13-inch-a1466-logic-board-661-02394)
+and the [J113 drawing 051-00385](https://www.informaticanapoli.it/download/SCHEMIELETTRICI/APPLE/820-00165/schematic-macbook-j113-82000165-05100385.pdf#page=63)
+identify 820-00165 as a candidate. The actual PCB revision and strap levels
+remain unobserved. The model name alone cannot select this profile.
+
+* Sheets 2, 15 and 18 associate Micron 8 GiB with RAMCFG[3:0] = 0101.
+  The GPIOs in increasing bit order are 8, 9, 10 and 14. Only those pins
+  are configured as inputs. Other straps, unstable levels and missing
+  GPIO decode halt the board code.
+* Sheets 7 and 20–23 give two channels, four x32 packages and both rank
+  selects. The CAA/CLK0 group covers the low four bytes, CAB/CLK1 the
+  high four. The phase masks follow the [Broadwell LPDDR3 convention](https://github.com/coreboot/coreboot/blob/f00ce1b8831e232ba8504a3b868e399d6e64b7ca/src/mainboard/google/auron/variants/samus/spd/spd.c).
+  The drawing's sheet 63 gives CPU to package bytes A = 1 0 3 2 5 4 6 7
+  and B = 1 0 3 2 5 4 7 6. On B the last row uses the CPU net name
+  directly. Sheet 23 places that net on DQS3 of the upper package.
+  The optional checker verifies both strobe polarities against all 128
+  data pins by row position.
+* The [Micron memory descriptor](https://github.com/coreboot/coreboot/blob/f00ce1b8831e232ba8504a3b868e399d6e64b7ca/src/mainboard/google/glados/spd/micron_8GiB_dimm_MT52L512M32D2PF.spd.hex)
+  matches the part field and vendor. Its SPD CRC and digest are checked.
+  This is a candidate timing table from another board, capped at 1600 MT/s.
+  The exact Apple timings and the controller's interpretation still need
+  physical verification.
+* The [Intel 06-3d-04 patch](https://github.com/intel/Intel-Linux-Processor-Microcode-Data-Files/blob/microcode-20250512/intel-ucode/06-3d-04)
+  matches the local package and current BSP revision 2f. The build checks
+  the header, checksum and hash, and produces a separate microcode component.
+  The board checks the running revision. No FIT was installed or executed.
+* [Broadwell memory training](https://doc.coreboot.org/soc/intel/broadwell/blobs.html)
+  uses proprietary code. The build extracts only the fixed-address MRC
+  component from the LPDDR3 Samus image distributed by
+  [MrChromebox](https://github.com/MrChromebox/scripts/blob/main/sources.sh).
+  The Librem 13 v1 binary differs. The chosen entry checks PEI version 22
+  and uses a stack ending at 0xff800000, at the top of the 192 KiB MRC
+  area. The digest establishes byte identity only. The later `refcode`
+  and generic PCI initialization are outside this diagnostic.
+
+#### Execution and verification
+
+1. Bootblock checks the BSP, host, PCH, display, straps and bus-zero
+   functions. LPC and SMBus can use I/O for chipset startup. The scanner
+   rejects bus masters, memory decode, routed bridges, assigned graphics
+   BARs and a nonzero BSP SMI count.
+2. Romstage requires power-loss status and S5 classification without wake,
+   system reset or thermal trip. It compares all 256 PCI identities across
+   chipset setup and training, checks the MRC location, size and SHA-256,
+   and requests full training with no saved data. The two reported channels
+   must match the profile and controller decoders. TOM, memory ratio, DPR,
+   TSEG and graphics reservations must be consistent before CBMEM allocation.
+3. Post-CAR recovers CBMEM and compares the inventory again. It checks
+   the graphics function twice, pins the SrvrOS observer and halts with
+   a local checkpoint. This value conveys no authority. Graphics decode
+   stays closed in the board code. No page bind, GPU flush or flip follows.
+
+Use the workspace environment on x86-64 Linux. The isolated build uses
+Python with tar extraction filters, GNU make, GCC with 32-bit libgcc,
+binutils, flex, bison, pkg-config, zlib, OpenSSL and UUID development files.
+Tests require Unicorn 2. The first build fetches pinned inputs into
+`build/air72`. Subsequent builds reuse the verified inputs and extract a
+fresh temporary source tree. The helper accepts local development packages
+unpacked under `build/air72/local/usr`. No upstream tree is edited in place.
+
+```sh
+make test-air72-stages
+# Optional independent check with Poppler and a local copy of the linked drawing
+python3 tools/check_air72_wiring.py build/air72/j113.pdf
+```
+
+The [test](../tools/test_air72_stages.py) executes the linked 32-bit board
+entry points separately, using simulated ports, registers and chipset
+services. It runs the PEI setup, hash, power-state reader, CBMEM allocator,
+handoff and observer code. The MRC mapping is non-executable. The test
+inspects the call arguments, supplies a synthetic training reply and passes
+the resulting DRAM bytes to post-CAR. Reset, CAR creation and teardown,
+real chipset setup and physical DRAM training are untested on the Air.
+
+A physical trial needs a verified board match, a recoverable external
+firmware test setup, the unit's own flash layout and platform data, and
+verification of boot policy, power sequencing and cold reset. The MRC
+receives a GTT base in the standard PEI structure. Only measurements around
+the call are available here. Neither transient graphics access inside the
+binary nor independent management, SMM and DMA activity can be excluded
+from these samples. Do not install a donor image or treat this result as
+hardware ownership. The installed Ubuntu and SrvrOS paths remain unchanged.
+
 ### Early boot display exclusion
 
 Build and test the isolated pair from the repository with the workspace

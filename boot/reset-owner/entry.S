@@ -1,6 +1,18 @@
 /* Execute in place. No stack, writable memory, firmware service or PCI
  * configuration data write before the board-specific DRAM boundary.
  * Enter only from this image's reset vector. No EFI entry point. */
+#ifdef SRVROS_AIR72_CAR
+/* The coreboot port supplies reset, GDT and cache-as-RAM. Share the
+ * exact pre-memory census without installing a second reset vector. */
+.section .text.air72_census,"ax"
+.code32
+.global air72_census
+air72_census:
+    pushl %ebp
+    pushl %ebx
+    pushl %esi
+    pushl %edi
+#else
 .section .reset,"ax"
 .code16
 .global reset_vector
@@ -23,6 +35,7 @@ gdtr:
     .long gdt
 
 .code32
+#endif
 /* ESI = mechanism 1 selector. Preserve all registers except EAX, EDX. */
 .macro read_cfg reg
     leal \reg(%esi),%eax
@@ -32,11 +45,13 @@ gdtr:
     inl %dx,%eax
 .endm
 
+#ifndef SRVROS_AIR72_CAR
 premem:
     movw $16,%ax
     movw %ax,%ds
     movw %ax,%es
     movw %ax,%ss
+#endif
 flat_entry:
     movl $0x80000000,%esi
     read_cfg 0
@@ -166,6 +181,15 @@ scan:
     je bad_peer
     incl %ebx
     read_cfg 4
+#ifdef SRVROS_AIR72_CAR
+    /* PCH initialization uses LPC and SMBus I/O. Neither may master. */
+    cmpl $0x8000f800,%esi
+    je 1f
+    cmpl $0x8000fb00,%esi
+    jne 2f
+1:  andw $0xfffe,%ax
+2:
+#endif
     testw $7,%ax
     jnz bad_peer
     read_cfg 12
@@ -190,11 +214,20 @@ next:
     rdmsr
     testl %eax,%eax
     jnz bad_host
+#ifdef SRVROS_AIR72_CAR
+    movl %ebx,%eax
+    popl %edi
+    popl %esi
+    popl %ebx
+    popl %ebp
+    ret
+#else
     /* Deliberately unresolved until there is an audited board port.
      * Cold-reset provenance, SMI/ME policy and memory training must be
      * established by that port before using any graphics address. */
 air72_boundary:
     jmp air72_board_premem
+#endif
 #endif
 bad_host:
     movb $'H',%al

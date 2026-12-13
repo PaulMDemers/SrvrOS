@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: GPL-2.0-only
+if BOARD_APPLE_MACBOOKAIR7_2
+
+config BOARD_SPECIFIC_OPTIONS
+	def_bool y
+	select SYSTEM_TYPE_LAPTOP
+	select BOARD_ROMSIZE_KB_8192
+	select SOC_INTEL_BROADWELL
+	select BROADWELL_LPDDR3
+
+config MAINBOARD_DIR
+	default "apple/macbookair7_2"
+
+config MAINBOARD_PART_NUMBER
+	default "MacBookAir7,2"
+
+config NO_POST
+	default y
+
+config VGA_BIOS_ID
+	default "8086,1626"
+
+endif
