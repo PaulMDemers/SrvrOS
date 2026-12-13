@@ -156,7 +156,14 @@ static bool intel_display_test_wake_uc(uint64_t p,uint32_t o){assert(p==0xc00000
  if(!strcmp(engine_mode,"interval-cache-slot") && o==0x811000)return false;
 #endif
  return !wake_cache_fail;}
-static bool intel_display_test_wake_read(uint32_t reg,uint32_t *v){assert(wake_irq && !display_access_allowed());*v=reg==0xa188?wake_request:reg==0x130044?wake_ack:wake_thread_stuck?1:0;return true;}
+static bool intel_display_test_wake_read(uint32_t reg,uint32_t *v) {
+    assert(wake_irq && !display_access_allowed());
+    *v=reg==0xa188?wake_request:reg==0x130044?wake_ack:wake_thread_stuck?1:0;
+#ifdef SRVROS_INTEL_GT_PRESENT
+    model_bank_power(reg,v);
+#endif
+    return true;
+}
 static enum intel_gt_write intel_display_test_wake_write(uint32_t);
 static void intel_display_test_wake_pause(void){}
 #endif
@@ -950,6 +957,9 @@ static bool intel_display_test_read(uint32_t off,uint32_t *value) {
         else assert(0);
 #ifdef SRVROS_INTEL_GT_FLUSH
         if(test_park_census_drift && off==0x800000)*value^=4096;
+#ifdef SRVROS_INTEL_GT_PRESENT
+        model_bank_backing(off,value);
+#endif
 #endif
 #ifdef SRVROS_INTEL_PREPARE_RESET
         if(((held_reset_boundary==1 && !held_reset_reads && !strcmp(engine_mode,"hreset-entry-backing")) || (held_reset_boundary==2 && !strcmp(engine_mode,"hreset-exit-backing"))) && off>=0x800000 && !(off&7))*value^=4096;

@@ -138,6 +138,13 @@ for mode, positions in (("flush-pin", range(1, 9)), ("flush-busy", range(13, 17)
         if mode == "flush-pin":
             assert counts["maps"] == 23 and counts["reads"] == 84 + (pos - 1) // 2
 
+# Charge the actual framebuffer MMIO reads, separately from CPU audits.
+# The former eight censuses exhausted the shared interval at 93C at 20 us/100 reads.
+for cost in (20, 40):
+    delayed = run("bank-census-cost", cost, "air-enabled")
+    assert "bank-backing words=16272 fences=768 samples=8 inner=18" in delayed
+    assert "step=99 updates=64" in delayed and "forward=3 back=3 frames=24" in delayed
+
 for cost in (0, 2, 4, 8):
     delayed = run("bank-cost", cost, "air-enabled")
     assert "bank-fixture audits=2 " in delayed and "bank-part=3 writes=16" in delayed
@@ -172,7 +179,7 @@ for refused in (drift, retained):
 for fault, index, step in (
         ("queue-before", 1, 89), ("boot-page-read", 1, 90), ("boot-page-read", 19, 90),
         ("boot-surface-pte-tail", 2, 91), ("page-selector", 1, 92), ("page-peer-read", 1, 92),
-        ("page-power", 1, 92),
+        ("page-power", 1, 92), ("page-census-drift", 1, 92), ("page-census-fence", 384, 92),
         ("device-dma-tree", 9, 95), ("pipe-writer-admit", 1, 96),
         ("device-scanout-busy", 1, 97), ("device-scanout-busy", 2, 97),
         ("device-scanout-late", 1, 97), ("device-seed-desc", 2, 98),
@@ -182,6 +189,18 @@ for fault, index, step in (
     updates = step - 40 + (5 if step > 94 else 0)
     assert f"progress-fixture step={step} updates={updates} commands=1 pulses=2 arms=0" in halted, (fault, index, halted[-300:])
     assert "intel-native-return:" not in halted and "intel-present:" not in halted
+
+# Inner sample 1 follows bank sweep one, 2-5 surround both packets,
+# and 6 precedes the repeated PCI inventory. A bad wake must stop before
+# the powered thread read. A failed closing check must block all stores.
+for fault in ("page-power-ack", "page-power-request", "page-power-thread", "page-power-loss", "page-power-late"):
+    for index, step, updates in ((1, 92, 52), (2, 93, 53), (3, 93, 53),
+                                 (4, 93, 55), (5, 93, 55), (6, 94, 57)):
+        halted = run(fault, index, "air-enabled")
+        assert f"step={step} updates={updates} commands=1 pulses=2 arms=0" in halted, (fault, index, halted[-350:])
+        words = index * 3 - (fault in ("page-power-request", "page-power-ack"))
+        assert f"samples={index} inner={words}\n" in halted
+        assert "scanout retained arms=0 stores=0" in halted and "intel-native-return:" not in halted
 
 for fault, index, part in (
         ("page-message", 1, 1), ("page-message", 28, 3),
@@ -201,7 +220,8 @@ for fault, index, part, writes in (
         ("page-peer-drift", 1, 1, 8), ("page-peer-read", 104, 1, 8),
         ("page-recheck-loss", 1, 1, 8), ("page-selector-drift", 1, 2, 8),
         ("page-power", 2, 2, 8), ("page-selector-release", 2, 3, 16),
-        ("page-release-late", 1, 3, 16)):
+        ("page-release-late", 1, 3, 16), ("page-census-drift", 16271, 3, 16),
+        ("page-census-fence", 768, 3, 16)):
     halted = run(fault, index, "air-enabled")
     assert f"bank-part={part} writes={writes} " in halted, (fault, halted[-400:])
     assert f"progress-fixture step=94 updates={56+part} commands=1 pulses=2 arms=0" in halted

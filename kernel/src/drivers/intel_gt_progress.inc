@@ -9,6 +9,7 @@ _Static_assert(PROGRESS_ROWS*PROGRESS_PITCH*4==4096*PROGRESS_PAGES &&
                PROGRESS_WIDTH<=1440,"progress stays inside the inherited image");
 static unsigned present_step, present_updates, traffic_part, bank_part;
 static char progress_line[PROGRESS_COLS];
+static bool page_progress_time(unsigned *tenths);
 #ifdef SRVROS_INTEL_DISPLAY_HOST_TEST
 static uint32_t progress_model[PROGRESS_ROWS*PROGRESS_PITCH];
 #endif
@@ -29,6 +30,18 @@ static bool progress_paint(volatile uint32_t *fb,unsigned step,const char *label
     /* Only the changed cells enter the timed bank interval. Always
      * repaint the complete line outside it, including the CRC baseline. */
     bool delta=step==93 || step==94;
+    if (delta) {
+        /* Timestamp the entry to this step, never paint on a failure path. */
+        unsigned t;
+        if (n>33 || !page_progress_time(&t)) return false;
+        while (n<34) line[n++]=' ';
+        line[n++]=t==100 ? '1' : ' ';
+        line[n++]='0'+t/10%10;
+        line[n++]='.';
+        line[n++]='0'+t%10;
+        line[n++]='m';
+        line[n++]='s';
+    }
     unsigned last=0;
     for (unsigned y=0;y<PROGRESS_ROWS;y++) {
         for (unsigned i=0;i<PROGRESS_COLS;i++) {

@@ -338,7 +338,7 @@ fault:
     return false;
 }
 
-/* Used only after fresh wake_guard admission with both aliases present. The
+/* Used only after fresh owner admission with both aliases present. The
  * thread register is powered and must stay outside this pair. */
 static bool park_always_on_raw(uint32_t *request, uint32_t *ack)
 {
@@ -352,11 +352,9 @@ static bool park_always_on_raw(uint32_t *request, uint32_t *ack)
 #endif
 }
 
-static bool wake_power_sample(void *context, uint32_t *request, uint32_t *ack, uint32_t *thread)
+static bool wake_power_raw(uint32_t *request, uint32_t *ack, uint32_t *thread)
 {
-    struct wake_adapter *a = context;
-    if (!a->mapped[0] || !a->mapped[1] || (thread && !a->mapped[2]) ||
-        !wake_guard(a) || !park_always_on_raw(request,ack)) return false;
+    if (!park_always_on_raw(request,ack)) return false;
     if (!thread || (*request & 0xffffu) != 1 || *ack != 1) return true;
 #ifdef SRVROS_INTEL_DISPLAY_HOST_TEST
     return intel_display_test_wake_read(INTEL_GT_THREAD,thread);
@@ -365,6 +363,15 @@ static bool wake_power_sample(void *context, uint32_t *request, uint32_t *ack, u
     return true;
 #endif
 }
+
+static bool wake_power_sample(void *context, uint32_t *request, uint32_t *ack, uint32_t *thread)
+{
+    struct wake_adapter *a = context;
+    if (!a->mapped[0] || !a->mapped[1] || (thread && !a->mapped[2]) ||
+        !wake_guard(a)) return false;
+    return wake_power_raw(request,ack,thread);
+}
+
 
 static bool park_cold_guard(void)
 {

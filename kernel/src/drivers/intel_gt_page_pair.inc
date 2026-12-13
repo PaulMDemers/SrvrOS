@@ -26,6 +26,10 @@ static struct {
     struct gt_display_access access;
     uint32_t words[2][14];
     unsigned count;
+#ifdef SRVROS_INTEL_GT_SCANOUT
+    uint32_t power[6][3];
+    unsigned power_samples;
+#endif
 } page_traffic;
 
 #ifdef SRVROS_INTEL_GT_SCANOUT
@@ -72,6 +76,50 @@ static bool page_traffic_live(void)
 #endif
 }
 
+#ifdef SRVROS_INTEL_GT_SCANOUT
+static bool park_live_endpoint(struct wake_adapter *);
+static bool park_pci_inhibited(struct wake_adapter *);
+static bool wake_power_raw(uint32_t *,uint32_t *,uint32_t *);
+static bool page_selector_held(void);
+static bool page_clock_live(void);
+
+/* GPU bus mastering is off. Only the selector is steered in this
+ * interval. Keep the complete inherited PTE/fence censuses outside
+ * the pin. Each inner sample independently checks the live adapter,
+ * mappings, PCI command, endpoint and SMI counter before reading. */
+static bool page_power_bound(bool (*live)(void))
+{
+    return live() && !page_traffic.access.mapped && page_selector_held() &&
+        gt_device_sealed() && !trial_mapping_fault && page_clock_live() &&
+        bootstrap_smi_check(BOOT_SMI_PIPE);
+}
+#endif
+
+static bool page_power_sample(unsigned index,bool (*live)(void))
+{
+#ifdef SRVROS_INTEL_GT_SCANOUT
+    if (index!=page_traffic.power_samples || index>=8) return false;
+    if (!index || index==7) {
+        if (!boot_driver_powered(live) || !page_clock_live() ||
+            !bootstrap_smi_check(BOOT_SMI_PIPE)) return false;
+    } else {
+        struct wake_adapter *a=gt_bootstrap_native.a;
+        uint32_t *v=page_traffic.power[index-1];
+        if (!page_power_bound(live) || !boot_page_panel(1,false) ||
+            !park_live_endpoint(a) || !park_pci_inhibited(a) ||
+            !completion_mapping(a,0) || !completion_mapping(a,1) || !completion_mapping(a,2) ||
+            !page_clock_live() || !bootstrap_smi_check(BOOT_SMI_PIPE) ||
+            !wake_power_raw(v,v+1,v+2) || (v[0]&0xffffu)!=1 || v[1]!=1 ||
+            (v[2]&7u) || !page_power_bound(live)) return false;
+    }
+    ++page_traffic.power_samples;
+    return true;
+#else
+    (void)index;
+    return boot_driver_powered(live);
+#endif
+}
+
 static bool page_traffic_register(uint32_t reg)
 {
     return boot_driver_message_register(reg) || reg==0x8108 || reg==0x8040;
@@ -83,7 +131,7 @@ static bool page_traffic_read(unsigned phase)
     static const uint32_t regs[]={0x8028,0x8108,0x8000,0x8004,0x8008,0x800c,0x8010,
                                   0x8040,0x8014,0x8038,0x8014,0x8028};
     struct gt_display_access *a=&page_traffic.access;
-    if (phase>1 || phase!=page_traffic.count || !boot_driver_powered(page_traffic_live)) return false;
+    if (phase>1 || phase!=page_traffic.count || !page_power_sample(2+2*phase,page_traffic_live)) return false;
     uint32_t *v=page_traffic.words[phase];
 #ifdef SRVROS_INTEL_GT_SCANOUT
     const uint64_t va=WAKE_VA+8*4096+(request&4095);
@@ -96,7 +144,7 @@ static bool page_traffic_read(unsigned phase)
         !gt_held_read_alias(a,regs,v+1,12,page_traffic_live,page_traffic_register) ||
         !gt_held_read_alias(a,&request,v+13,1,page_traffic_live,page_traffic_register) ||
 #endif
-        !boot_driver_powered(page_traffic_live) || a->mapped || a->maps!=a->retired ||
+        !page_power_sample(3+2*phase,page_traffic_live) || a->mapped || a->maps!=a->retired ||
         v[0]!=v[13] || v[1]!=v[12] || ((v[9]^v[11])&0x11) || (v[10]&3)) return false;
     /* No GO or writeback transaction was issued here. Treat a flush
      * acknowledgement or a reset in progress as foreign activity. */
@@ -135,7 +183,7 @@ static bool scanout_page_checks(void)
         !boot_page_panel(1,false) || !bootstrap_smi_check(BOOT_SMI_PIPE) ||
         !page_traffic_live() || !page_bank_interval_held() ||
         !present_update(94,"GPU check - PCI",1) ||
-        !page_control_check(1) || !page_traffic_live()) return false;
+        !page_control_check(1) || page_traffic.power_samples!=8 || !page_traffic_live()) return false;
     gt_page.returned=true;
     return true;
 }

@@ -175,9 +175,10 @@ boot owner has rechecked the display. It checks the active plane and
 CPU mapping before each subsequent update. It never opens a second
 console client or tries to draw through a failed lease. If the Air
 stalls for 60 seconds, photograph the code (including any letter after
-93 or 94) and the label, then restart into Ubuntu. A phone video
-can catch the last code if the panel goes dark. A number marks entry into a phase. A guard can also
-stop the next update before it reaches the panel.
+93 or 94), the label and any time in ms, then restart into Ubuntu.
+A phone video can catch the last code if the panel goes dark. A number
+marks entry into a phase. A guard can also stop the next update before
+it reaches the panel.
 
 | Code | Phase entered |
 | --- | --- |
@@ -261,7 +262,20 @@ one 10 ms window. The driver pins the selector once, restores it after
 the first sweep and disables steering during the traffic reads. It
 verifies both aliases and the original selector before steering again.
 Only changed status characters are repainted inside this window.
-The four parts of 93 share a label so only the suffix changes between them.
+Codes 93A through 94C show elapsed time since the start of the bank
+interval, rounded down to tenths of a millisecond. The value is sampled
+just before painting the code. It measures entry to the indicated step.
+If a guard fails, the previous marker stays visible.
+
+Eight power samples still surround the two bank sweeps and two traffic
+packets. The first and last perform the full two-pass audit of the
+inherited framebuffer PTEs and fences. Both audits count against the
+same 10 ms deadline. While the selector is pinned, the six inner samples
+check the active panel, PCI command, endpoint, wake mappings, sealed
+device, SMI count and ownership. Each reads the forcewake request and
+acknowledgement before accessing the powered thread register. A failed
+check stops the operation before the scanout mappings can be published.
+The separate page diagnostic retains the full audit on each sample.
 
 The scanout path audits the full reservations around read-only batches
 and each selector store. The individual reads check the active pins,

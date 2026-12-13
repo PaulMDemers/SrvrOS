@@ -8,6 +8,36 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
+## December 13 scanout reached the second powered traffic sample
+
+PR 301 base `a06a426e4`, main `a6557c7d3`. PRs 567, 574 and 590
+remain separate. Air release `cfc1cb07ca1914d2` stopped at 93C. This
+confirms the first bank sweep, first traffic sample and all 96 reads
+of the render vector. The second packet and transition to 93D remain
+unconfirmed. The installed image, recovery `ae7b5048c0683033`, EFI
+nonce and trace and USB marker on `0EF5-0236` verified. The USB still
+had 28 previous sessions with no new log. Ubuntu returned as current
+and default with the one-shot cleared.
+
+Scope is the timing and diagnosis of the pinned interval, including
+the second traffic packet and its status updates. Preserve hardware
+checks and ownership through both bank sweeps. Rehearse both exact
+boot paths before an attended trial.
+
+The previous scanout path ran a complete two-pass framebuffer check
+at every power sample. Instrumenting the host adapter counted 65,088
+GGTT word reads and 3,072 fence word reads in the bank interval. Adding
+20 µs per 100 GGTT reads reproduced a 93C stop during the sixth check.
+This models a possible timeout. The Air supplied no timing evidence.
+
+The [scanout driver](../intel-tearfree-roadmap.md#post-efi-display-only-flip-on-air72)
+now checks the complete framebuffer and fences before acquiring and
+after returning the selector pin. All eight power samples remain inside
+the same 10 ms window. With the same simulated costs, the model completed
+both sweeps in 5,295 µs with 16,272 GGTT and 768 fence word reads.
+Codes 93A through 94C show elapsed time at entry in milliseconds.
+Another physical run is needed to verify the flip and restoration.
+
 ## December 13 scanout reached the traffic check
 
 PR 301 base `3ed0dae98`, main `a6557c7d3`. PRs 567, 574 and 590

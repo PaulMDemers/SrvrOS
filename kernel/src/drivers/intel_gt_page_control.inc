@@ -12,6 +12,18 @@ static struct {
     bool pinned;
 } page_control;
 
+#ifdef SRVROS_INTEL_GT_PRESENT
+/* present_update sampled the same monotonic clock immediately before
+ * paint. An expired interval must leave the previous marker intact. */
+static bool page_progress_time(unsigned *tenths)
+{
+    uint64_t elapsed=gt_bootstrap_native.last-page_control.start;
+    if (!page_control.start || elapsed>BDW_BOOT_PHASE_US) return false;
+    *tenths=elapsed/100;
+    return true;
+}
+#endif
+
 static bool page_control_bound(void)
 {
     return page_steering && page_control.phase<2 && !gt_page.paired &&
@@ -20,10 +32,15 @@ static bool page_control_bound(void)
         boot_page_preflight_bound() && slot_queue_ports_live() && !trial_mapping_fault;
 }
 
+static bool page_clock_live(void)
+{
+    return page_control.start && bootstrap_tick() &&
+        gt_bootstrap_native.last-page_control.start<=BDW_BOOT_PHASE_US;
+}
+
 static bool page_control_live(void)
 {
-    return page_control_bound() && gt_slot_live() && bootstrap_tick() &&
-        gt_bootstrap_native.last-page_control.start<=BDW_BOOT_PHASE_US;
+    return page_control_bound() && gt_slot_live() && page_clock_live();
 }
 
 static bool page_selector_held(void)
@@ -41,7 +58,7 @@ static bool page_observer_live(bool pci)
 #ifdef SRVROS_INTEL_GT_SCANOUT
     return page_control_bound() && gt_device_identity() &&
         ((pci && !page_control.phase && !page_control.pinned && !gt_banks.mapped) ||
-         page_selector_held()) && bootstrap_tick() && gt_bootstrap_native.last-page_control.start<=BDW_BOOT_PHASE_US;
+         page_selector_held()) && page_clock_live();
 #else
     return (pci || page_selector_held()) && page_control_live();
 #endif
@@ -128,7 +145,7 @@ static bool page_bank_interval_held(void)
     return page_control.rounds==1 && !page_steering && page_selector_held() &&
         page_control.pins==1 && !page_control.releases &&
         page_control.serial==boot_driver_slot.serial &&
-        bootstrap_tick() && gt_bootstrap_native.last-page_control.start<=BDW_BOOT_PHASE_US;
+        page_clock_live();
 }
 #endif
 
@@ -152,7 +169,7 @@ static bool page_control_check(unsigned n)
     page_steering=true;
     struct intel_peer_pci_io io={.context=&page_control,.guard=page_pci_guard,
         .read=page_pci_read,.now=page_pci_now};
-    if (!page_control_live() || !slot_queue_reopen_bound() || !boot_driver_powered(page_control_live) ||
+    if (!page_control_live() || !slot_queue_reopen_bound() || !page_power_sample(6*n,page_control_live) ||
         !intel_peer_pci_observe(&page_control.pci,io,INTEL_AIR7_2_PCI_FUNCTIONS,
             page_control.start+BDW_BOOT_PHASE_US,&page_control.masters[n],page_control.inventory[n]) ||
         !page_control_live())
@@ -193,7 +210,7 @@ static bool page_control_check(unsigned n)
             !bootstrap_memory_returned()) return false;
     }
     if (!coherent ||
-        page_control.banks!=8 || !boot_driver_powered(page_control_live) ||
+        page_control.banks!=8 || !page_power_sample(6*n+1,page_control_live) ||
         !slot_queue_reopen_bound() || !bootstrap_smi_check(BOOT_SMI_PIPE) || !page_control_live()) return false;
     /* The Broadwell indirect batch saves a single bank and restores it
      * by broadcast. Reject even stable, uniform but unexpected policies. */

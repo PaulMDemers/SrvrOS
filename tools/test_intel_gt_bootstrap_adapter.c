@@ -157,6 +157,10 @@ static void intel_display_test_bank_write(uint32_t);
 #ifdef SRVROS_INTEL_GT_FLUSH
 static void test_queue_handoff_word(unsigned, unsigned, uint32_t *);
 #endif
+#ifdef SRVROS_INTEL_GT_PRESENT
+static void model_bank_backing(uint32_t,uint32_t *);
+static void model_bank_power(uint32_t,uint32_t *);
+#endif
 #include "test_intel_ring_transition_adapter.c"
 static const char *bootstrap_mode="pass";
 static unsigned boundaries,bcache,balias,breads,bwrites,bcommands,bpci,pulses,restore_step,bdisplay;
@@ -554,7 +558,41 @@ static bool intel_display_test_render_peer(unsigned i,struct intel_peer_pci_func
 static unsigned page_maps;
 static bool page_selector;
 #ifdef SRVROS_INTEL_GT_PRESENT
-static unsigned bank_slot_checks,bank_audits;
+static unsigned bank_slot_checks,bank_audits,bank_backing_words,bank_fence_words;
+static unsigned bank_power_reads;
+static void model_bank_power(uint32_t reg,uint32_t *value) {
+ unsigned i=page_traffic.power_samples;
+ if(!i || i>6)return;
+ uint32_t *v=page_traffic.power[i-1];
+ if(value!=v && value!=v+1 && value!=v+2)return;
+ assert(page_selector && gpu_command==3 && model_engine_ro==31 && page_maps==1 && !gt_page.paired);
+ assert(bank_power_reads==3*(i-1)+(value-v));
+ ++bank_power_reads;
+ if(value==v) {
+  assert(reg==INTEL_GT_REQUEST);
+  if(bf("page-power-request",i))*value=0;
+ } else if(value==v+1) {
+  assert(reg==INTEL_GT_ACK);
+  if(bf("page-power-ack",i))*value=0;
+ } else {
+  assert(reg==INTEL_GT_THREAD && (v[0]&65535)==1 && v[1]==1);
+  if(bf("page-power-thread",i))*value=7;
+  if(bf("page-power-loss",i))page_selector=false;
+  if(bf("page-power-late",i))ticks+=BDW_BOOT_PHASE_US;
+ }
+}
+static void model_bank_backing(uint32_t offset,uint32_t *value) {
+ if(!page_control.start || page_control.rounds==2)return;
+ if(offset>=0x100000 && offset<0x100100) {
+  ++bank_fence_words;
+  if(bf("page-census-fence",bank_fence_words))*value^=1;
+ }
+ if(offset<0x800000 || offset>=0x800000+8*backing.count)return;
+ ++bank_backing_words;
+ if(!strcmp(bootstrap_mode,"bank-census-cost") && !(bank_backing_words%100))ticks+=fault_at;
+ if(bf("page-census-drift",bank_backing_words))*value^=4096;
+}
+
 static void model_bank_audit(void) {
  ++bank_audits;
  if(!strcmp(bootstrap_mode,"bank-cost"))ticks+=500;
@@ -1345,7 +1383,8 @@ static bool intel_display_test_bootstrap_display(unsigned p,unsigned i,uint32_t 
 static bool intel_display_test_bootstrap_expected(void) {
 #ifdef SRVROS_INTEL_GT_PRESENT
  if(!strncmp(bootstrap_mode,"aux-",4))return false;
- if(!strcmp(bootstrap_mode,"peer-cost") || !strcmp(bootstrap_mode,"bank-cost"))return true;
+ if(!strcmp(bootstrap_mode,"peer-cost") || !strcmp(bootstrap_mode,"bank-cost") ||
+    !strcmp(bootstrap_mode,"bank-census-cost"))return true;
  if(model_crc_refusal())return true;
 #endif
 #ifdef SRVROS_INTEL_GT_WAKE_ONLY
@@ -2520,12 +2559,24 @@ int main(int argc,char **argv) {
  assert(!air_idle.attempted && !model_idle_stores);
  if(native.stage==9)assert(video_reads==4 && video_alias_checks==8 && flush_reads==100 &&
                           flush_maps==26 && flush_aliases==26 && flush_unmaps==26);
+ printf("bank-backing words=%u fences=%u samples=%u inner=%u\n",
+        bank_backing_words,bank_fence_words,page_traffic.power_samples,bank_power_reads);
+ if(present_step==93 || present_step==94) {
+  assert((progress_line[34]==' ' || progress_line[34]=='1') && progress_line[36]=='.' &&
+         progress_line[35]>='0' && progress_line[35]<='9' && progress_line[37]>='0' &&
+         progress_line[37]<='9' && progress_line[38]=='m' && progress_line[39]=='s');
+  unsigned t=100*(progress_line[34]=='1')+10*(progress_line[35]-'0')+progress_line[37]-'0';
+  assert(t<=100 && t*100<=gt_bootstrap_native.last-page_control.start);
+  printf("bank-time tenths=%u\n",t);
+ }
  printf("bank-fixture audits=%u slots=%u rounds=%u phase=%u banks=%u step=%u\n",
         bank_audits,bank_slot_checks,page_control.rounds,page_control.phase,page_control.banks,present_step);
  printf("bank-part=%u writes=%u elapsed=%llu\n",bank_part,page_control.writes,(unsigned long long)page_control.elapsed);
  printf("traffic-part=%u reads=%u maps=%u retired=%u vector=%u\n",traffic_part,page_traffic.access.reads,
         page_traffic.access.maps,page_traffic.access.retired,boot_gpu_commands.access[0].reads);
- if(native.stage==9) assert(traffic_part==4 && page_traffic.access.reads==28 && page_traffic.access.maps==2 &&
+ if(native.stage==9) assert(page_traffic.power_samples==8 && bank_power_reads==18 &&
+                          bank_backing_words==2*2*1356*3 && bank_fence_words==2*2*2*32*3 &&
+                          traffic_part==4 && page_traffic.access.reads==28 && page_traffic.access.maps==2 &&
                           page_traffic.access.retired==2 && boot_gpu_commands.access[0].reads==96 &&
                           bank_audits==2 && page_control.pins==1 && page_control.releases==1 &&
                           !page_selector && !model_bank_maps && page_control.elapsed<=BDW_BOOT_PHASE_US);
@@ -2548,13 +2599,14 @@ int main(int argc,char **argv) {
  for(unsigned y=0;y<PROGRESS_ROWS;y++) {
   for(unsigned x=PROGRESS_WIDTH;x<PROGRESS_PITCH;x++)assert(!progress_model[y*PROGRESS_PITCH+x]);
   if(y<2 || y>=30)continue;
-  for(unsigned cell=9;cell<=11;cell++) {
-   unsigned glyph=cell==11 ? (present_step==93 ? 'A'+traffic_part-1 : present_step==94 ? 'A'+bank_part-1 : ' ') :
+  for(unsigned cell=9;cell<PROGRESS_COLS;cell++) {
+   if(cell>11 && (cell<34 || (present_step!=93 && present_step!=94)))continue;
+   unsigned glyph=cell>=34 ? (unsigned)progress_line[cell] : cell==11 ? (present_step==93 ? 'A'+traffic_part-1 : present_step==94 ? 'A'+bank_part-1 : ' ') :
       '0'+(cell==9 ? present_step/10 : present_step%10);
    unsigned mask=srv_font5x7[glyph-SRV_FONT_FIRST][(y-2)/4];
    for(unsigned x=0;x<5;x++) {
     unsigned pixel=progress_model[y*PROGRESS_PITCH+24*cell+4*(x+1)];
-    assert(pixel==((mask&(16>>x))?0xffffffu:0x00665cu));
+    assert(pixel==((mask&(16>>x))?0xffffffu:cell>=34?0x15325au:0x00665cu));
    }
   }
  }
