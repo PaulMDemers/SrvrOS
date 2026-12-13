@@ -140,6 +140,13 @@ A successful check still grants no authority across boots.
 
 ## Post-EFI display-only flip on Air7,2
 
+**One physical round trip passed on December 13.** Air7,2 release
+`f69b7e1b56d7ee8d` switched to a CPU-rendered private test image and
+returned to the original surface with its primary CRC restored.
+The [unit record](machines/macbookair7-2.md#first-independent-hardware-flip-and-return)
+identifies the exact source, session and measurements. Repeated desktop
+presentation and safe buffer reuse remain open.
+
 The opt-in [scanout kernel](../kernel/src/drivers/intel_gt_native_flip.inc)
 uses the revision 10 early AIRBOOT handoff. It assumes cooperative EFI exit
 and normal PCI device behavior. Apple initializes RAM, the panel and the
@@ -164,7 +171,7 @@ The `gt-bootstrap-scanout-v3` recipe repeats those checks in the same
 wake session as reset. A disabled blitter takes zero writes. The reset
 owner takes fresh samples after preflight. No prior log authorizes a
 store. This trial omits the separate post-reset MAX_IDLE experiment.
-Both previous full attempts stopped with a black screen. The second
+The first two full attempts stopped with a black screen. The second
 had a matching EFI trace and no new USB log. Neither identifies a
 specific kernel operation.
 
@@ -341,8 +348,8 @@ startup. A clean refusal saves an `intel-present` record. For example,
 first mismatching entry when available. `stop=crc-refused` means the
 addresses, translation entries and device state were returned but the
 image comparison failed. Only `stop=restored` with a matching v3 receipt
-qualifies for this trial. The receipt also requires step 99 and all 61
-updates. A retained lease still prevents starting USB.
+qualifies for this trial. The current receipt also requires step 99 and all
+64 updates. A retained lease still prevents starting USB.
 
 This profile leaves the default stage pointer alone. Both exact-release
 Q35 boots must refuse before reset. The [model](../tools/intel_gt_scanout_model.inc)

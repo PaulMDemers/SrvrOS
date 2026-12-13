@@ -5,8 +5,23 @@ The [dated journal](macbookair7-2.md) preserves exact-source history.
 
 The inherited-framebuffer desktop remains usable, with independent evidence for
 keyboard/trackpad, secondary click, window navigation, saved Home documents,
-brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
-tear-free scanout is still pending.
+brightness, sensors, battery and earlier USB Ethernet/audio rounds. The
+first independent hardware flip and return passed on the internal panel.
+The ordinary desktop still uses the inherited framebuffer.
+
+## December 13 first independent hardware flip and return
+
+PR 301 source `22e95902f`, main `a6557c7d3`. PRs 567, 574 and 590
+remain separate. Release `f69b7e1b56d7ee8d` passed the [physical round
+trip](macbookair7-2.md#first-independent-hardware-flip-and-return).
+SrvrOS drew a private image with the CPU, displayed it through Pipe A
+and restored the original surface, mappings and peer DMA state. The
+primary CRC changed and returned exactly. Both bank sweeps completed
+in 8,879 µs. Ubuntu is still the default and the one-shot is clear.
+
+This accepts one display-only round trip. The next checkpoint is
+repeated presentation with explicit buffer reuse after retirement.
+The desktop backend and GPU command submission remain separate work.
 
 ## December 13 scanout reached the second powered traffic sample
 

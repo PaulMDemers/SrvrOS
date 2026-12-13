@@ -3,7 +3,43 @@
 For the concise active checkpoint, use [current status](macbookair7-2-current.md).
 This journal preserves dated exact-source acceptance and historical anchors.
 
-Updated: 2026-11-18. State: **active reference machine; partial device acceptance**.
+Updated 2026-12-13. **Active reference machine with partial device acceptance.**
+
+## First independent hardware flip and return
+
+2026-12-13. Source `22e95902fed7f10bae2eec2b18c3d95ef549f4ef`, release
+`f69b7e1b56d7ee8d`, session `session-000662898a875909-00`. The attended
+[post-EFI scanout trial](../intel-tearfree-roadmap.md#post-efi-display-only-flip-on-air72)
+passed on the Air7,2 internal panel. AIRBOOT handed off through UEFI.
+SrvrOS rendered the 1440 × 900 test image with the CPU into private
+X-tiled memory, switched the display engine to it and back, then
+returned the mappings and device leases before USB capture.
+
+| Observation | Physical result |
+| --- | --- |
+| Progress and preflight | Step 99, 64 updates, two passes, 3,312 entries verified |
+| Bank interval | One pin and release, two eight-bank sweeps in 8,879 µs |
+| GGTT | 1,484 entries at GPU address `0x10200000`, 2,968 stores including restoration, two invalidations |
+| Primary CRC | `0x081d5288` → `0xf98d7904` → `0x081d5288` |
+| Presentation and return | Both latches verified, 24 frame advances over 399,976 µs across the measurement window |
+| Handback | Stage 9, `stop=restored`, original live offset zero, 20 peers, DMA restored, no SMI fault |
+
+The release-specific receipt verifier passed on the completed exit log.
+The boot and exit records agree. Both exact Q35 checks, installed and
+backup manifests, EFI nonce and trace, and the marker on `0EF5-0236`
+matched. The volume retained all 28 old sessions and added one. Offline
+UDisks2 Filesystem.Check returned consistent. Ubuntu returned as current
+and default with no pending EFI or GRUB one-shot. Recovery remains
+`ae7b5048c0683033`.
+
+The local workspace preserves the release under `recovery/f69b7e1b56d7ee8d`
+and the logs, VM review, verified receipt and checksums under
+`evidence/automatic/20261213-151144-f69b7e1b56d7ee8d`. The exit log SHA-256
+is `06a9eebc5083440d152d062bb9ae82ecdda609271f12becf4e5678102910f5a2`.
+
+This result covers one CPU-rendered round trip on this unit. It does
+not establish continuous desktop presentation, GPU rendering, coherent
+L3 writeback or exclusion of firmware activity.
 
 ## Native graphics memory arbitration and SMI checks
 
