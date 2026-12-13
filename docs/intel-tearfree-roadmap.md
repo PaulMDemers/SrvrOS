@@ -79,13 +79,16 @@ saved Home logs. Each request includes a present call even if all uploaded
 pixels matched staging. The driver keeps a per-session index, counts
 unchanged requests and records every non-unit Pipe A advance, including
 idle gaps. The first rotation after entry can have a longer hold.
-Only the first 96 exceptions, 32 drag ranges and 24 software stalls are
-retained. Overflow, mismatched counts or an incomplete exit prevent a pass.
+The first traced build retained 96 exceptions and 24 software stalls.
+Current limits are 128 exceptions, 32 drag ranges and 64 software stalls.
+Overflow, mismatched counts or an incomplete exit prevent a pass.
 
 A drag range runs from the first moved frame through the last before
 release. Empty input polls do not end it. A pass requires a sustained
-600-interval drag averaging 59.9–60.1 Hz, each movement request across
-**all** ranges on the next refresh, no intervening non-motion frames,
+600-interval drag averaging 59.9–60.1 Hz. The first move can follow
+idle refreshes. Its recorded submission must latch within 25 ms.
+Across **all** ranges require one refresh between moves,
+no intervening non-motion frames,
 no completion gap over 25 ms, and clean hardware handback. Outside-drag
 exceptions are counted separately. Pausing while holding a window can
 cause a real gap in this test. Release the button before pausing.
@@ -93,7 +96,10 @@ A timing pass still requires checking visually for tearing and stale pixels.
 
 For each late movement, compare the previous completion, pointer poll,
 draw, first upload, present call and return. Match its sequence to
-`intel-desktop-gap` for preparation, arm and latch times. All timestamps
+`intel-desktop-gap` for preparation, arm and latch times. Check
+`snap_from` and `snap_to` for preview changes and
+`wait_checkpoint_max_us` for time spent servicing work during a wait.
+Single-refresh delays appear separately from skipped refreshes. All timestamps
 use the monotonic microsecond clock. They measure software observation,
 including scheduler delays, without asserting a device arrival time.
 The compositor and driver emit these records only on exit.

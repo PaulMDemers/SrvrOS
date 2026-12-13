@@ -15,8 +15,12 @@ per-row service points, flushes of changed tiles and hardware retirement
 remain in place.
 
 The [whole-drag check](../intel-tearfree-roadmap.md#checking-an-entire-drag)
-joins the compositor and driver by session and request. Physical acceptance
-is pending. The four older gaps cannot be attributed retrospectively.
+joins the compositor and driver by session and request. The
+[first traced session](macbookair7-2.md#traced-home-drag) regressed to
+42 late adjacent intervals in 1,299. The four older gaps cannot be
+attributed retrospectively. The next build marks snap targets with
+four corners and limits service discovery to the service directory.
+Physical validation of these changes is pending.
 
 ## December 13 sustained presentation on ordinary Home
 

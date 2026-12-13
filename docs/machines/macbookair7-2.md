@@ -5,6 +5,40 @@ This journal preserves dated exact-source acceptance and historical anchors.
 
 Updated 2026-12-13. **Active reference machine with partial device acceptance.**
 
+## Traced Home drag
+
+2026-12-13. Release `6cb6bc640da5ed5d` at
+`f66f056a5ebeec73998147fe50f69f4e2df2a926` completed one ordinary
+Home session. **Whole-drag timing failed.** The operator paused or
+repositioned near the end. The 1,304 moves spanned 22.818342 seconds
+including that pause. Of 1,299 adjacent motion intervals, 42 exceeded
+25 ms. The longest was 37.321 ms and ended at 14.456823 s. The only
+periodic save ran at 32.708953–32.757957 s, during the longer pause.
+
+Between the first and last moves, Pipe A advanced twice on 40 requests,
+six times on one and 21 times on one. Of the 40 doubles, 23 copied at
+least 1,169 tiles. Those requests reached the driver late enough that
+another roughly 8 ms of preparation crossed the refresh deadline.
+All 1,478 early submissions across the session hit the next refresh.
+The longest uninterrupted streak fell to 100 intervals. The held-drag
+trace retained 24 of 45 software stalls. All 91 driver exceptions
+were retained. Software intervals and hardware gaps measure different
+events, so equal counts do not imply identical causes.
+
+The driver retired 1,611 frames plus restoration, with 1,612 event
+acknowledgments, zero fallbacks or faults and no remaining bindings.
+Trackpad capture recorded 2,907 reports without errors. The USB passed
+the offline filesystem check. The local archive
+`evidence/automatic/20261213-172806-6cb6bc640da5ed5d` includes
+`check_run.py`, `verified-home.json` and `drag-reviewed.json`.
+
+The follow-up limits snap preview redraws and replaces periodic
+system-wide file enumeration in the service supervisor. Neither cause
+can be assigned to every stall from this trace. Repeat the
+[whole-drag check](../intel-tearfree-roadmap.md#checking-an-entire-drag)
+after startup and reopening. The staged Home kernel omits debug
+sections to conserve EFI space. The local ELF retains debug information.
+
 ## Sustained Home presentation
 
 2026-12-13. MacBookAir7,2, release `952156f32b241cb8`, source
