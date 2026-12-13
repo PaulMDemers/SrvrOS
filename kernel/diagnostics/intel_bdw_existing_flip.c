@@ -120,9 +120,23 @@ retain:
 static bool fenced_held(const struct bdw_fenced_flip *r, const struct bdw_fenced_flip_io *io)
 {
     return scanout_boot_gate_held(r, r->boot_gate) && display_access_pinned(&r->display) && r->generation &&
+        intel_bdw_fenced_flip_drained(r) &&
         io->generation(io->pixels.ctx, &r->display) == r->generation &&
-        display_access_pinned(&r->display) &&
+        intel_bdw_fenced_flip_drained(r) && display_access_pinned(&r->display) &&
         scanout_interval_boot_framebuffer_matches(0xc0000000, 0xb0000000, 0x10000000, BDW_EDP_FENCE_END);
+}
+
+struct fenced_panel {
+    struct bdw_fenced_flip *writer;
+    const struct bdw_fenced_flip_io *io;
+};
+
+static bool panel_held(void *context)
+{
+    const struct fenced_panel *panel = context;
+    if (fenced_held(panel->writer,panel->io)) return true;
+    panel->writer->retained = true;
+    return false;
 }
 
 static bool fenced_vectors(const struct bdw_fenced_flip *r, const struct bdw_fenced_flip_io *io)
@@ -189,7 +203,8 @@ bool intel_bdw_fenced_flip_run(struct bdw_fenced_flip *r, const struct display_a
         !backup || ((uintptr_t)backup & 3) || bytes != BDW_FENCED_IMAGE_BYTES ||
         overlaps(backup, bytes, r, sizeof(*r)) || overlaps(backup, bytes, display, sizeof(*display)) ||
         overlaps(backup, bytes, io, sizeof(*io)) || overlaps(backup, bytes, flip, sizeof(*flip)) ||
-        r->boot_gate) return false;
+        r->boot_gate || r->drain.object || !io->traffic.peer_writes_retired ||
+        io->binding.display.owner != display->owner || io->binding.display.epoch != display->epoch) return false;
 
     uint64_t gate = scanout_boot_gate_enter(r, 0xc0000000, 0xb0000000, 0x10000000, BDW_EDP_FENCE_END);
     if (!gate) return false;
@@ -203,6 +218,11 @@ bool intel_bdw_fenced_flip_run(struct bdw_fenced_flip *r, const struct display_a
     r->generation = io->generation(io->pixels.ctx, &r->display);
     bool passed = false;
     if (!r->generation) goto close;
+    if (!intel_bdw_fenced_flip_drain(r,io)) {
+        if (r->drain.state == BDW_DRAIN_RETAINED ||
+            io->generation(io->pixels.ctx,&r->display) != r->generation) goto retain;
+        goto close;
+    }
     if (!fenced_vectors(r, io) || !original_plane(&flip->plane) || !fenced_held(r, io)) goto retain;
     if (!io->pixels.readers_retired(io->pixels.ctx)) goto close;
     if (!fenced_vectors(r, io) || !original_plane(&flip->plane)) goto retain;
@@ -210,7 +230,9 @@ bool intel_bdw_fenced_flip_run(struct bdw_fenced_flip *r, const struct display_a
     r->stage = BDW_EXISTING_PAINT;
     if (!fenced_pixels(r, io, backup, false)) goto retain;
     r->stage = BDW_EXISTING_FLIP;
-    passed = intel_bdw_fenced_flip_trial(&r->flip, flip, expected_crc, r);
+    struct fenced_panel panel = {r,io};
+    const struct bdw_fenced_trial_owner owner = {r,r->drain.binding.root,&panel,panel_held};
+    passed = intel_bdw_fenced_flip_trial(&r->flip, flip, expected_crc, &owner);
     if (intel_bdw_flip_trial_retained(&r->flip) || !fenced_held(r, io)) goto retain;
 
     r->stage = BDW_EXISTING_DRAIN;
@@ -221,7 +243,7 @@ bool intel_bdw_fenced_flip_run(struct bdw_fenced_flip *r, const struct display_a
     r->restored = true;
     r->stage = BDW_EXISTING_DONE;
 close:
-    if ((r->generation && !fenced_held(r, io)) || !display_access_unpin(&r->display)) goto retain;
+    if ((r->drain.state == BDW_DRAIN_RETURNED && !fenced_held(r, io)) || !display_access_unpin(&r->display)) goto retain;
     if (!scanout_boot_gate_leave(r, r->boot_gate)) goto retain;
     return passed;
 retain:

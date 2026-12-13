@@ -19,7 +19,7 @@ static bool fresh_capture(const struct intel_bdw_primary_flip *leg,
 
 static bool run_trial(struct bdw_flip_trial *r, const struct bdw_flip_trial_io *io,
                       uint32_t expected_candidate_crc, const struct scanout_space_token *candidate,
-                      bool distinct, const void *fenced_mapping)
+                      bool distinct, const struct bdw_fenced_trial_owner *owner)
 {
     if (!r || r->stage != BDW_TRIAL_EMPTY || !io || !io->admit || !io->plane.ctx ||
         io->plane.ctx != io->crc.context || io->plane.now != io->crc.now ||
@@ -38,14 +38,15 @@ static bool run_trial(struct bdw_flip_trial *r, const struct bdw_flip_trial_io *
         source->binding.to_gpu != (uint64_t)candidate->first * 4096 ||
         source->binding.mapped_bytes != (uint64_t)candidate->pages * 4096))
         return false;
-    if (fenced_mapping && (!source || source->binding.from_gpu ||
-        source->binding.to_mapping != fenced_mapping || source->binding.to_gpu != BDW_EDP_FENCED_BASE ||
-        source->binding.mapped_bytes != BDW_FENCED_BYTES))
+    if (owner && (!source || source->binding.from_gpu || source->binding.root != owner->root ||
+        source->binding.to_mapping != owner->mapping || source->binding.to_gpu != BDW_EDP_FENCED_BASE ||
+        source->binding.mapped_bytes != BDW_FENCED_BYTES || !owner->held(owner->context)))
         return false;
     if (!intel_bdw_primary_flip_begin(&r->forward, source, io->plane) ||
         !await_latch(&r->forward, io))
         return false;
 
+    if (owner && !owner->held(owner->context)) return false;
     r->stage = BDW_TRIAL_CANDIDATE;
     bool captured = intel_bdw_edp_baseline(&io->crc, &r->candidate);
     if (r->candidate.retained || !r->candidate.restored ||
@@ -59,10 +60,12 @@ static bool run_trial(struct bdw_flip_trial *r, const struct bdw_flip_trial_io *
      * CRC state permits one freshly admitted return to the original image. */
     r->stage = BDW_TRIAL_RETURN;
     source = io->admit(io->plane.ctx, true);
+    if (owner && !owner->held(owner->context)) return false;
     if (!intel_bdw_primary_flip_rollback(&r->forward, &r->back, source) ||
         !await_latch(&r->back, io))
         return false;
 
+    if (owner && !owner->held(owner->context)) return false;
     r->stage = BDW_TRIAL_VERIFY_RETURN;
     r->original_restored = intel_bdw_edp_baseline(&io->crc, &r->restored) &&
                            fresh_capture(&r->back, &r->restored) &&
@@ -89,9 +92,10 @@ bool intel_bdw_leased_flip_trial(struct bdw_flip_trial *r, const struct bdw_flip
 }
 
 bool intel_bdw_fenced_flip_trial(struct bdw_flip_trial *r, const struct bdw_flip_trial_io *io,
-                               uint32_t crc, const void *mapping)
+                               uint32_t crc, const struct bdw_fenced_trial_owner *owner)
 {
-    return mapping && run_trial(r, io, crc, 0, false, mapping);
+    return owner && owner->mapping && owner->root && owner->held && owner->held(owner->context) &&
+        run_trial(r, io, crc, 0, false, owner);
 }
 
 bool intel_bdw_mapped_flip_trial(struct bdw_flip_trial *r, const struct bdw_flip_trial_io *io,

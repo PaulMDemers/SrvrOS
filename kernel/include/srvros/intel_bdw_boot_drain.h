@@ -66,7 +66,9 @@ struct bdw_boot_peer_handoff {
     uint64_t unit, root, generation;
 };
 
+struct bdw_fenced_flip;
 struct bdw_boot_drain {
+    const struct bdw_fenced_flip *writer;
     const struct bdw_boot_drain *object;
     struct bdw_boot_page_binding binding;
     struct bdw_boot_drain_io io;

@@ -30,6 +30,7 @@ struct fixture {
     struct scanout_interval range;
     struct bdw_boot_drain *drain;
     bool binding, occupied, inherited, no_store, permanent, surface, upper, fenced;
+    uint64_t writer_root;
     bool parent_lost, expire_before_store, expire_before_invalidate;
     bool expire_before_request, expire_before_release;
 };
@@ -56,7 +57,7 @@ static uint64_t clock_now(void *opaque)
 static bool parent(void *opaque, const struct bdw_boot_page_binding *b)
 {
     struct fixture *f = opaque;
-    assert(b->driver == f && b->epoch == 3 && b->root == 0x4000 && b->index == f->index);
+    assert(b->driver == f && b->epoch == 3 && b->root == (f->writer_root ? f->writer_root : 0x4000) && b->index == f->index);
     struct scanout_interval conflict = {0};
     const struct scanout_space_range page = {f->index, 1};
     assert(!scanout_interval_claim(&conflict, mmio, aperture, bytes, fence,
@@ -400,7 +401,7 @@ static bool ticket_peer_completion(void *opaque, const struct bdw_boot_page_bind
 static void check_outer_hold_binding(const struct fixture *f, const struct bdw_boot_page_binding *binding,
                                      const struct scanout_interval *loan)
 {
-    assert(binding == &f->drain->binding && binding->driver == f && binding->root == 0x4000 &&
+    assert(binding == &f->drain->binding && binding->driver == f && binding->root == (f->writer_root ? f->writer_root : 0x4000) &&
            binding->epoch == 3 && display_access_pinned(&binding->display));
     assert(loan == &f->drain->interval && loan->serial == f->drain->loan_serial &&
            loan->lender == (f->fenced ? NULL : &f->range));
@@ -449,6 +450,9 @@ static uint64_t peer_root(void *opaque, uint64_t unit, const struct bdw_boot_pag
     assert(f->fenced && unit == 0xfed91000);
     check_outer_hold_binding(f,binding,loan);
     if (is(f,"surface-root-before-request") || (f->releases && is(f,"surface-root-after-return"))) return 0;
+    if (is(f,"peer-before-arm") && f->drain->writer->flip.stage == BDW_TRIAL_FORWARD) return 0;
+    if (is(f,"peer-before-return") && f->drain->writer->flip.stage == BDW_TRIAL_RETURN) return 0;
+    if (is(f,"late-root-loss") && f->drain->writer && f->drain->writer->alias) return 0;
     return f->peer_checks && is(f,"surface-peer-root-replaced") ? 0x612000 : 0x610000;
 }
 
@@ -554,6 +558,23 @@ static int upper_case(const char *mode, struct fixture *f)
     assert(display_access_release(&token,true) == !retain);
     printf("PASS %s\n",mode);
     return 0;
+}
+
+/* Run the same ticket and bank model through the actual pixel writer. */
+void test_fenced_drain_provider(struct bdw_fenced_flip_io *io, struct bdw_fenced_flip *r,
+                                struct display_access_token display, const char *mode)
+{
+    static struct fixture f;
+    f = (struct fixture){.mode=mode,.now=100,.selector=original_selector,.drain=&r->drain,
+        .surface=true,.no_store=true,.fenced=true,.index=BDW_EDP_FENCED_SLOT};
+    f.writer_root = is(&f,"foreign-plane-root") ? 0x4000 : 0x1000;
+    io->binding = (struct bdw_boot_page_binding){.driver=&f,.epoch=3,.root=f.writer_root,.mmio=mmio,
+        .aperture=aperture,.aperture_bytes=bytes,.fence_end=fence,.display=display,.index=f.index,
+        .plane=0xd8000400,.original=BDW_FENCED_PHYSICAL | 1};
+    io->peer = (struct bdw_boot_peer_handoff){0xfed91000,0x610000,30};
+    io->traffic = (struct bdw_boot_drain_io){&f,parent,clock_now,pause_poll,read_register,read_pte,
+        select_l3,request,held,release,NULL,surface_owned,ticket_peer_completion,
+        firmware_generation,proxy_generation,peer_generation,peer_root};
 }
 
 static int surface_case(const char *mode, struct fixture *f)

@@ -2,6 +2,7 @@
 #define SRVROS_INTEL_BDW_EXISTING_FLIP_H
 
 #include <srvros/intel_bdw_flip_trial.h>
+#include <srvros/intel_bdw_boot_drain.h>
 #include <srvros/scanout_transfer.h>
 
 #define BDW_EXISTING_SLOT 12352u
@@ -53,7 +54,8 @@ bool intel_bdw_existing_flip_run(struct bdw_existing_flip *, struct scanout_tran
 /* The original boot owner holds the entire fence. This is never an
  * allocator lease. The provider must continuously exclude firmware,
  * peer writes, engines, proxies and competing aliases for both vectors,
- * including prior writeback and the exact fence configuration. Return
+ * including the exact fence configuration. Completion is checked by
+ * the embedded drain before the first alias can be opened. Return
  * a nonzero, never reused generation while that ownership remains live.
  * Plane/CRC callbacks must enforce the same lifetime on every access.
  * The CPU alias presents only 904 rows of 6144 bytes. */
@@ -61,16 +63,27 @@ struct bdw_fenced_flip_io {
     struct bdw_existing_flip_io pixels;
     bool (*read_register)(void *, uint32_t offset, uint32_t *value);
     uint64_t (*generation)(void *, const struct display_access_token *);
+    /* A live provider, never a previously completed drain. The requester
+     * generations and peer root must remain queryable after GPU reopening. */
+    struct bdw_boot_page_binding binding;
+    struct bdw_boot_peer_handoff peer;
+    struct bdw_boot_drain_io traffic;
 };
 
 struct bdw_fenced_flip {
     struct bdw_flip_trial flip;
+    struct bdw_boot_drain drain;
     struct display_access_token display;
     uint64_t generation, boot_gate;
     volatile uint32_t *alias;
     enum bdw_existing_flip_stage stage;
     bool painted, restored, retained;
 };
+
+/* The writer owns the boot gate before the drain starts. A separate
+ * observation cannot be promoted into a writer. */
+bool intel_bdw_fenced_flip_drain(struct bdw_fenced_flip *, const struct bdw_fenced_flip_io *);
+bool intel_bdw_fenced_flip_drained(const struct bdw_fenced_flip *);
 
 /* CPU0 serialized. Forward to_mapping must be the report address.
  * Supply exclusive backup storage and a zeroed, stable report. Keep

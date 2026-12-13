@@ -30,6 +30,8 @@ OWNED_PAGE_MODES += tuple(f"fenced-flip-{mode}" for mode in (
     "roundtrip", "no-grant", "prior-reader-pending", "front-tail", "owner-after-map",
     "map-tail-drift", "fence-drift", "owner-after-visible", "bad-padding", "pre-arm-loss", "wrong-mapping", "stale-image",
     "reader-pending", "uncertain-return", "restore-invisible",
+    "surface-air", "surface-peer-pending", "surface-peer-l3-too-early", "surface-no-l3",
+    "surface-peer-media-restart", "surface-root-after-return", "late-root-loss", "peer-before-arm", "peer-before-return", "foreign-plane-root",
 ))
 OWNED_PAGE_MODES += tuple(f"existing-flip-{mode}" for mode in (
     "roundtrip", "no-grant", "changed-tail", "wrong-mode", "cpu-refused", "forward-refused", "stale-image", "uncertain-return",

@@ -8,6 +8,37 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
+## December 12 fenced flip completion ordering
+
+Air7,2 PR 301 base `9adc0a332`, main `2ebfba776`. Scope covers the
+fenced boot drain, existing-surface writer and transfer fixtures. Require
+peer destination completion followed by coherent GPU writeback in the
+writer's own lifetime. Keep the original gate through reader retirement
+and pixel restoration. Physical use depends on native requester control,
+completion providers and an exclusive CPU mapping.
+
+Host transfer tests passed 585 cases and Q35 passed 364, including
+25 fenced flip cases. Missing or early completions stop before mapping.
+A lost root before either plane arm keeps the reservation. The primary
+flip suite passed 10,000 modeled cases, mutation and sanitizer checks.
+All three updated cores compiled freestanding with the 2 KiB stack
+frame check. The physical boot kernel still has no fenced writer.
+
+A private i915 run on the Air used epoch `0x7978c281adf391` with
+`intel-bdw-engine-drain-host --private-image`. All five engines
+produced their own markers and successors. RCS gathered the four
+sibling values before release. eDP CRTC 52 advanced from 129165 to
+129166. The results cover private queues under Ubuntu only. No native
+writer was installed and no scanout address changed.
+
+The Air still needs destination completion for earlier peer writes,
+a controllable all-engine hold with coherent L3 completion, continuing
+firmware and proxy exclusion, safe CPU mapping and reader retirement.
+The [system agent datasheet, p. 32](https://cdrdv2-public.intel.com/330835/5th-gen-core-family-datasheet-vol-2.pdf#page=32)
+lists peer writes to tiled graphics addresses as unsupported. This
+does not acknowledge earlier posted traffic. The memory drains cannot
+substitute for that completion.
+
 ## December 12 dual VT-d drain under engine preparation
 
 Air7,2 PR 301 base `9a50bf1a3`, main `2ebfba776`. Scope is a separate

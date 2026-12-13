@@ -1098,6 +1098,7 @@ static volatile uint32_t *fenced_map(void *ctx, uint64_t bar, uint64_t physical,
 {
     assert(ctx && bar == 0xb1080000 && physical == 0x8d081000 && bytes == 1356 * 4096);
     assert(fenced_panel_held() && existing_drains == existing_maps + 1);
+    assert(intel_bdw_fenced_flip_drained(&fenced));
     ++existing_maps;
     existing_cpu = true;
     if (existing_is("map-tail-drift")) table[BDW_EDP_FENCED_SLOT + BDW_EDP_BACKING_PAGES - 1] ^= 4096;
@@ -1140,12 +1141,21 @@ static bool refuse_plane(void *ctx, const struct bdw_flip_source *source, struct
     return false;
 }
 
+void test_fenced_drain_provider(struct bdw_fenced_flip_io *, struct bdw_fenced_flip *,
+                                struct display_access_token, const char *);
+
 static bool run_fenced(const struct bdw_flip_trial_io *flip)
 {
-    const struct bdw_fenced_flip_io io = {
-        {flip->plane.ctx, fenced_pte, fenced_map, fenced_unmap, fenced_visible, fenced_retired},
-        fenced_register, fenced_generation
+    struct bdw_fenced_flip_io io = {
+        .pixels={flip->plane.ctx, fenced_pte, fenced_map, fenced_unmap, fenced_visible, fenced_retired},
+        .read_register=fenced_register, .generation=fenced_generation
     };
+    test_fenced_drain_provider(&io,&fenced,exclusion,existing_mode);
+    struct bdw_fenced_flip_io missing = io;
+    missing.traffic.peer_writes_retired = NULL;
+    assert(!intel_bdw_fenced_flip_run(&fenced,&exclusion,&missing,flip,existing_crc(true),
+                                      existing_backup,BDW_FENCED_IMAGE_BYTES));
+    assert(!fenced.stage && !fenced.drain.object);
     struct bdw_flip_trial_io ops = *flip;
     if (existing_is("pre-arm-loss")) ops.plane.ownership = refuse_plane;
     uint32_t expected = existing_crc(true);
@@ -1185,16 +1195,25 @@ static void fenced_flip(const char *mode)
         existing_is("uncertain-return"), false, fenced_panel_held, fenced_scan, run_fenced);
     assert(ok == existing_is("roundtrip"));
     assert(!model.writes && !model.flushes);
-    bool refused = existing_is("no-grant") || existing_is("prior-reader-pending");
-    bool clean = ok || existing_is("stale-image") || existing_is("wrong-mapping");
+    bool refused = existing_is("no-grant") || existing_is("prior-reader-pending") || existing_is("surface-air");
+    if (!strncmp(mode,"surface-",8)) {
+        assert(!existing_maps && !existing_pte_reads && !existing_drains && !fenced.painted);
+        assert(fenced.drain.state == (refused ? BDW_DRAIN_REFUSED : BDW_DRAIN_RETAINED));
+    }
+    if (existing_is("late-root-loss")) assert(existing_cpu && !fenced.painted && !existing_unmaps);
+    bool unarmed = existing_is("wrong-mapping") || existing_is("foreign-plane-root");
+    if (existing_is("peer-before-arm")) assert(fenced.painted && !fenced.flip.forward.p.attempts);
+    if (existing_is("peer-before-return")) assert(fenced.flip.candidate_matched && !fenced.flip.back.p.attempts);
+    bool clean = ok || existing_is("stale-image") || unarmed;
     assert(fenced.retained == !(refused || clean));
     assert(scanout_boot_gate_held(&fenced, fenced.boot_gate) == fenced.retained);
     if (refused || existing_is("front-tail")) assert(!existing_maps && !fenced.painted);
     if (existing_is("no-grant")) assert(!existing_pte_reads && !existing_drains);
     if (clean) {
+        assert(fenced.drain.state == BDW_DRAIN_RETURNED && !intel_bdw_fenced_flip_drained(&fenced));
         assert(fenced.restored && fenced.stage == BDW_EXISTING_DONE && !existing_cpu);
         assert(existing_drains == 2 && existing_maps == 2 && existing_unmaps == 2);
-        assert(fenced.flip.original_restored == !existing_is("wrong-mapping"));
+        assert(fenced.flip.original_restored == !unarmed);
         assert(fenced.flip.candidate_matched == ok);
     }
     if (existing_is("owner-after-map") || existing_is("map-tail-drift") || existing_is("fence-drift"))

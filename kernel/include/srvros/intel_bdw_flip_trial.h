@@ -47,8 +47,14 @@ bool intel_bdw_leased_flip_trial(struct bdw_flip_trial *, const struct bdw_flip_
                                uint32_t expected_candidate_crc, const struct scanout_space_token *);
 /* Boot fence owner only. Match the original plane at zero and the exact
  * alternate mapping including the fetch tail before posting the flip. */
+struct bdw_fenced_trial_owner {
+    const void *mapping;
+    uint64_t root;
+    void *context;
+    bool (*held)(void *);
+};
 bool intel_bdw_fenced_flip_trial(struct bdw_flip_trial *, const struct bdw_flip_trial_io *,
-                                 uint32_t expected_candidate_crc, const void *mapping);
+                                 uint32_t expected_candidate_crc, const struct bdw_fenced_trial_owner *);
 /* Forward admission supplies &memory->publication.range and its exact extent.
  * After verifying rollback, the provider must independently prove that Pipe A
  * and any associated prefetch can no longer read that candidate. This callback

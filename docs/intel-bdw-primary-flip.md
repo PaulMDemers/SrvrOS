@@ -453,8 +453,8 @@ fence protected. Only its owner can supply this operation. There is no
 allocator grant, GGTT store or translation invalidation.
 
 The fenced drain, rendered flip and native Air peer trial share a
-CPU0-serialized reservation on the registered boot fence. Each operation
-owns a distinct generation. A retained operation blocks all three paths.
+CPU0-serialized reservation on the registered boot fence. Each top-level
+operation owns a distinct generation. A retained operation blocks all three paths.
 In the Air trial the reservation spans CPU guard admission, both PCI
 command changes and peer root restoration. The route probe checks the
 alternate aperture exclusion, submission ports, four pinned PTE pages
@@ -462,6 +462,23 @@ and display readers before and after the second full GGTT walk with PCI
 command 7. The trial cannot call a nested writer under this reservation.
 An eventual native flip needs its own hardware ownership callbacks
 under the same reservation, with no gap between exclusion and painting.
+
+The writer embeds its own [traffic drain](../kernel/diagnostics/intel_bdw_boot_drain.c)
+under that reservation. The drain requires all five engine replies, WiDi
+exclusion and idle queues. The peer provider must confirm destination
+completion under that live ticket before a fresh low and rising L3
+acknowledgement can count. Check the policy on both slices and all four
+banks per slice before and during the hold. Release the short traffic
+ticket and confirm reopening while retaining the writer's display pin
+and boot reservation. Neither a prior standalone drain nor a memory-only
+VT-d result satisfies this interface.
+
+The writer rechecks the original firmware, proxy and peer generations
+and the enabled peer root during CPU access and at flip boundaries.
+The forward plane source must use the same CPU page table root as the
+drain. Plane and CRC providers must enforce exclusion on each access.
+No native provider on this Air currently issues the required traffic
+hold or completes earlier peer writes to GPU destinations.
 
 The driver pins the display and checks both 1,484-entry translation
 vectors, including the 128-page fetch tails. It checks all 32 fence
