@@ -47,13 +47,21 @@ static bool seed_dma_alias(void)
     return true;
 }
 
+#ifdef SRVROS_INTEL_GT_EARLY
+#define seed_tree_build intel_peer_dma_build_air_fresh_identity
+#define seed_tree_check intel_peer_dma_check_air_fresh
+#else
+#define seed_tree_build intel_peer_dma_build_air_seed_identity
+#define seed_tree_check intel_peer_dma_check_air_seed
+#endif
+
 static bool seed_dma_decode(void)
 {
     ++seed_dma.checks;
 #ifdef SRVROS_INTEL_DISPLAY_HOST_TEST
     intel_display_test_dma_tree(seed_dma.checks,seed_dma.arena);
 #endif
-    return command_ram_check(false) && intel_peer_dma_check_air_seed(seed_dma.arena,seed_dma.physical,seed_dma.used,
+    return command_ram_check(false) && seed_tree_check(seed_dma.arena,seed_dma.physical,seed_dma.used,
         seed_dma.ram,seed_dma.firmware,seed_dma.irta&~4095ull) && bootstrap_tick();
 }
 
@@ -149,6 +157,7 @@ static bool seed_dma_write(void *ctx,uint32_t off,uint32_t value)
 
 #ifdef SRVROS_INTEL_GT_EARLY
 #include "intel_gt_downstream.inc"
+#include "intel_gt_fresh.inc"
 #endif
 
 static bool seed_dma_start(void)
@@ -167,13 +176,13 @@ static bool seed_dma_start(void)
 #endif
     /* Do not touch an allocation above the low, unremapped DRAM window. */
     if (seed_dma.physical<0x100000 || seed_dma.physical>INTEL_DMA_RMRR_BEGIN-16*4096 ||
-        seed_dma.ram>INTEL_DMA_RMRR_BEGIN-AIR_BOOT_FRAMES*4096 ||
+        seed_dma.ram>INTEL_DMA_RMRR_BEGIN-AIR_HANDOFF_FRAMES*4096 ||
         seed_dma.firmware>=INTEL_DMA_RMRR_BEGIN || seed_dma.irta>=INTEL_DMA_RMRR_BEGIN ||
         !seed_dma_alias() || ((uintptr_t)seed_dma.arena&4095)) return false;
     const struct intel_peer_dma_layout l={seed_dma.arena,seed_dma.physical,16,
         0x8c001000ull,0x8c001000ull+AIR_BOOT_SCANOUT_PAGES*4096};
     seed_dma_sync(true);
-    seed_dma.used=intel_peer_dma_build_air_seed_identity(&l,seed_dma.ram,
+    seed_dma.used=seed_tree_build(&l,seed_dma.ram,
         seed_dma.firmware,seed_dma.irta&~4095ull);
     seed_dma_sync(false);
     const struct intel_peer_dma_control_io io={&gt_device,seed_dma_guard,seed_dma_read,
@@ -202,6 +211,7 @@ static bool seed_dma_checkpoint(unsigned stage)
         !intel_peer_dma_drain_commands(c,seed_dma.irta))) return false;
     if (stage==DEVICE_PEER_DRAINED && !intel_peer_dma_drain_render(c,seed_dma.irta)) return false;
 #ifdef SRVROS_INTEL_GT_EARLY
+    if (!fresh_checkpoint(stage)) return false;
     if (restore && !downstream_transition(true)) return false;
 #endif
     if (restore && (!intel_peer_dma_restore(c,c->deadline) || c->writes!=16 ||
@@ -262,3 +272,6 @@ static bool seed_reset_close(void)
     gt_device.pinned=false;
     return gt_device_peer_alias(false);
 }
+
+#undef seed_tree_build
+#undef seed_tree_check

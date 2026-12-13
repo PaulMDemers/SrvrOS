@@ -1,12 +1,43 @@
 # MacBookAir7,2 current status
 
-Updated 2026-12-12 (America/New_York). Reference A1466 with partial desktop/device acceptance.
+Updated 2026-12-13 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
 
 The inherited-framebuffer desktop remains usable, with independent evidence for
 keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
+
+## December 13 standalone render backing
+
+PR 301 base `e5e05e4b0`, integration `2ebfba776`. PRs 567 and 590 remain
+separate. Scope is the early EFI reservation, native render image, peer
+DMA protection and host/Q35 checks. Avoid inherited command backing and
+retain the physical publication checks. No Ubuntu driver dependency.
+
+The [revision 10 early path](../intel-tearfree-roadmap.md#early-boot-display-exclusion)
+reserves 51 NVS pages below the RMRR, including 32 new RCS pages.
+The EFI helper checks for present GGTT aliases twice. With the peer root
+active the native driver builds the render context and its private VM,
+computes 24 high GGTT replacements, checks the image and plan at four
+boundaries and scrubs the image before restoring peer access.
+
+The CPU alias inventory accepted reserved memory as a leaf and refused
+it as page-table backing. Both peer layouts rejected 8,192 corrupted
+table words each. Three emulated Q35 requesters were denied reads and
+writes across all 51 protected pages and retained access to the tested
+neighbors. Q35 does not exercise the Broadwell hardware.
+
+All six EFI tests, the 16 early refusals, 3,013 reset fault injections
+and 2,478 pre-mapped executor fault cases passed. These include 192
+render page changes and 72 plan changes in the reset fixture. Both
+kernels linked, the prior seed fixture returned cleanly and all three
+early Q35 boots stopped as expected.
+
+There is no physical submission. Two GGTT surveys cannot guarantee
+exclusion of later Apple firmware or SMM activity. The previous coherent
+L3 contents and previously posted graphics BAR writes still lack a
+verified retirement point. No GGTT changes, install or reboot.
 
 ## December 12 private render submission
 

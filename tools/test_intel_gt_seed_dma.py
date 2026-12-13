@@ -34,7 +34,8 @@ if "early-adapter" in sys.argv[1]:
         assert "reset_attempts=0 reset_writes=0" in refused and "hit=1 complete=0" in refused
     assert "downstream reads=1140 writes=20 statuses=110" in log
     assert "verified=20 sweeps=7 held=0 restored=1 bar_retired=0" in log
-    reset_cases.update({"down-read": 1140, "down-write": 20, "down-lost": 20,
+    assert "intel-gt-fresh: pages=32 planned=24 checks=4 scrubbed=1 ggtt_stores=0 submitted=0" in log
+    reset_cases.update({"fresh-page": 192, "fresh-plan": 72, "down-read": 1140, "down-write": 20, "down-lost": 20,
                         "down-pending": 110, "down-cycle": 110, "down-ido": 110,
                         "engine": 30})
 for name, count in reset_cases.items():

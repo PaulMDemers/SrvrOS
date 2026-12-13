@@ -369,25 +369,51 @@ bool intel_peer_dma_check_air_render(const uint64_t *arena, uint64_t physical,
 }
 
 static bool seed_bounds(uint64_t physical, uint64_t ram,
-                        uint64_t firmware, uint64_t interrupt)
+                        uint64_t firmware, uint64_t interrupt, unsigned pages)
 {
     return intel_dma_ordinary_low_page(firmware) && intel_dma_ordinary_low_page(interrupt) &&
         firmware != interrupt && physical >= 0x100000 && physical <= INTEL_DMA_RMRR_BEGIN - 16 * PAGE_SIZE &&
-        ram >= 0x100000 && ram <= INTEL_DMA_RMRR_BEGIN - AIR_BOOT_FRAMES * PAGE_SIZE;
+        ram >= 0x100000 && ram <= INTEL_DMA_RMRR_BEGIN - pages * PAGE_SIZE;
 }
 
-size_t intel_peer_dma_build_air_seed_identity(const struct intel_peer_dma_layout *layout, uint64_t ram,
-                        uint64_t firmware, uint64_t interrupt)
+static size_t seed_identity(const struct intel_peer_dma_layout *layout, uint64_t ram,
+                        uint64_t firmware, uint64_t interrupt, unsigned pages)
 {
-    if (!layout || layout->arena_pages != 16 || !seed_bounds(layout->arena_physical, ram, firmware, interrupt) ||
+    if (!layout || layout->arena_pages != 16 || !seed_bounds(layout->arena_physical, ram, firmware, interrupt, pages) ||
         layout->scanout_begin != 0x8c001000ull ||
         layout->scanout_end != layout->scanout_begin + AIR_BOOT_SCANOUT_PAGES * PAGE_SIZE)
         return 0;
-    return build_identity(layout, ram, ram + AIR_BOOT_FRAMES * PAGE_SIZE, IDENTITY_AIR_MAILBOX, firmware, interrupt);
+    return build_identity(layout, ram, ram + pages * PAGE_SIZE, IDENTITY_AIR_MAILBOX, firmware, interrupt);
+}
+
+static bool check_seed(const uint64_t *arena, uint64_t physical, size_t used, uint64_t ram,
+                        uint64_t firmware, uint64_t interrupt, unsigned pages)
+{
+    return seed_bounds(physical, ram, firmware, interrupt, pages) && check_air_tree(arena,physical,used,ram,pages,firmware,interrupt);
+}
+
+_Static_assert(AIR_RENDER_FRAMES==BDW_RENDER_BYTES/PAGE_SIZE,"EFI render reservation");
+
+size_t intel_peer_dma_build_air_seed_identity(const struct intel_peer_dma_layout *layout, uint64_t ram,
+                                             uint64_t firmware, uint64_t interrupt)
+{
+    return seed_identity(layout,ram,firmware,interrupt,AIR_BOOT_FRAMES);
 }
 
 bool intel_peer_dma_check_air_seed(const uint64_t *arena, uint64_t physical, size_t used, uint64_t ram,
-                        uint64_t firmware, uint64_t interrupt)
+                                             uint64_t firmware, uint64_t interrupt)
 {
-    return seed_bounds(physical, ram, firmware, interrupt) && check_air_tree(arena,physical,used,ram,AIR_BOOT_FRAMES,firmware,interrupt);
+    return check_seed(arena,physical,used,ram,firmware,interrupt,AIR_BOOT_FRAMES);
+}
+
+size_t intel_peer_dma_build_air_fresh_identity(const struct intel_peer_dma_layout *layout, uint64_t ram,
+                                             uint64_t firmware, uint64_t interrupt)
+{
+    return seed_identity(layout,ram,firmware,interrupt,AIR_BOOT_FRAMES+AIR_RENDER_FRAMES);
+}
+
+bool intel_peer_dma_check_air_fresh(const uint64_t *arena, uint64_t physical, size_t used, uint64_t ram,
+                                             uint64_t firmware, uint64_t interrupt)
+{
+    return check_seed(arena,physical,used,ram,firmware,interrupt,AIR_BOOT_FRAMES+AIR_RENDER_FRAMES);
 }

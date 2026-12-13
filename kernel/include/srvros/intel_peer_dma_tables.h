@@ -81,4 +81,9 @@ size_t intel_peer_dma_build_air_seed_identity(const struct intel_peer_dma_layout
 bool intel_peer_dma_check_air_seed(const uint64_t *arena, uint64_t physical, size_t used, uint64_t ram,
                                              uint64_t firmware, uint64_t interrupt);
 
+/* Same owner and table budget, plus 32 private render pages after the 19 EFI command pages. */
+size_t intel_peer_dma_build_air_fresh_identity(const struct intel_peer_dma_layout *layout, uint64_t ram,
+                                             uint64_t firmware, uint64_t interrupt);
+bool intel_peer_dma_check_air_fresh(const uint64_t *arena, uint64_t physical, size_t used, uint64_t ram,
+                                             uint64_t firmware, uint64_t interrupt);
 #endif

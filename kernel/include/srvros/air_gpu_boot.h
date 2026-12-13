@@ -12,6 +12,12 @@
 #define AIR_BOOT_SLOT 11744u
 #define AIR_BOOT_PAGES 7u
 #define AIR_BOOT_FRAMES 19u
+#define AIR_RENDER_FRAMES 32u
+#ifdef SRVROS_INTEL_GT_EARLY
+#define AIR_HANDOFF_FRAMES (AIR_BOOT_FRAMES + AIR_RENDER_FRAMES)
+#else
+#define AIR_HANDOFF_FRAMES AIR_BOOT_FRAMES
+#endif
 #define AIR_BOOT_SCANOUT_PAGES 1484u /* 1356 X-tiled image pages and 128 fetch-tail pages. */
 #define AIR_BOOT_PROTOCOL_LIMIT 16u
 #define AIR_BOOT_BCS_MARKER_VA 0x03eee000u
@@ -63,10 +69,11 @@ struct air_gpu_boot {
     /* OEM revision 6. Both firmware passes observed all consecutive PTEs. */
     struct air_boot_scanout scanout;
 #ifdef SRVROS_INTEL_GT_EARLY
-    /* OEM revision 9. Exit notification transfers the private NVS image only. */
-#define AIR_BOOT_EXIT 0x4558495441495239ULL
+    /* OEM revision 10. Exit notification transfers the private NVS image only. */
+#define AIR_BOOT_EXIT 0x4558495441495241ULL
     uint32_t seed_passes, seed_command, seed_cpu, seed_smi;
     uint64_t seed_entries[26];
+    uint32_t render_frames, ggtt_surveys;
 #endif
 };
 #define AIR_BOOT_MARKER 0x53525652414d0000ULL

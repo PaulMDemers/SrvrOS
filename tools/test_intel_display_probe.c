@@ -615,7 +615,7 @@ static struct acpi_table_info test_boot_table;
 static struct limine_memmap_entry test_nvs;
 static struct limine_memmap_entry *test_boot_ranges[16];
 static uint64_t test_backing_page[512] __attribute__((aligned(4096)));
-static uint32_t test_command_ram[GT_COMMAND_FRAMES*1024] __attribute__((aligned(4096)));
+static uint32_t test_command_ram[AIR_HANDOFF_FRAMES*1024] __attribute__((aligned(4096)));
 static bool test_backing_allocated;
 #define TEST_METADATA_PA (TEST_COMMAND_PA + sizeof(test_command_ram))
 static uint8_t test_metadata[4096] __attribute__((aligned(4096)));
@@ -628,7 +628,9 @@ static void test_prepare_boot(void) {
         .layout={.source=0x059f0383,.stride=6144},
         .scanout={.first_pte=0x8c001001ull+test_efi_scanout_delta,.pages=AIR_BOOT_SCANOUT_PAGES}};
 #ifdef SRVROS_INTEL_GT_EARLY
-    test_boot_record.oem_revision=9;
+    test_boot_record.oem_revision=10;
+    test_boot_record.render_frames=AIR_RENDER_FRAMES;
+    test_boot_record.ggtt_surveys=2;
     test_boot_record.seed_smi=13;
     test_boot_record.driver_opens=1;
     test_boot_record.firmware_files=1;
@@ -669,7 +671,7 @@ static void test_prepare_boot(void) {
 #endif
     memory.entries=test_boot_ranges;
     memset(test_command_ram,0,sizeof(test_command_ram));
-    for(unsigned i=0;i<AIR_BOOT_FRAMES;i++)((uint64_t *)test_command_ram)[512*i]=AIR_BOOT_MARKER^TEST_COMMAND_PA^i;
+    for(unsigned i=0;i<AIR_HANDOFF_FRAMES;i++)((uint64_t *)test_command_ram)[512*i]=AIR_BOOT_MARKER^TEST_COMMAND_PA^i;
 #ifdef SRVROS_INTEL_GT_EARLY
     ((uint64_t *)test_command_ram)[1]=AIR_BOOT_EXIT^TEST_COMMAND_PA;
     memcpy(test_command_ram+4,&test_boot_record,sizeof(test_boot_record));

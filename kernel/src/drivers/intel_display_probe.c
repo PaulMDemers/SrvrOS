@@ -122,7 +122,7 @@ void intel_display_probe_boot(struct limine_framebuffer *fb) {
 #ifdef SRVROS_INTEL_GT_FLUSH
     air_boot_import();
     console_printf("intel-efi-import: status=%s catalog=%u oemg=%u\n",air_import_status,acpi_table_count(),(uint64_t)air_oem_tables);
-    console_printf("intel-efi-transport: via=%s verified_pages=%u\n",air_transport,(uint64_t)(air_boot_buffer?AIR_BOOT_FRAMES:0));
+    console_printf("intel-efi-transport: via=%s verified_pages=%u\n",air_transport,(uint64_t)(air_boot_buffer?AIR_HANDOFF_FRAMES:0));
     console_printf("intel-efi-display-branch: selected=%u token=%x\n",(uint64_t)air_branch_selected(),
         air_branch_selected()?air_boot.display_branch:0);
     air_boot_inventory_report();
@@ -1077,7 +1077,7 @@ bool intel_gt_firmware_probe_report(void) {
 #ifdef SRVROS_INTEL_GT_EARLY
 bool intel_early_seed_imported(void)
 {
-    return air_boot_buffer && air_boot.oem_revision==9 && air_valid_record(&air_boot) &&
+    return air_boot_buffer && air_boot.oem_revision==10 && air_valid_record(&air_boot) &&
         (result.before.command&0xffffu)==air_boot.seed_command &&
         (result.after.command&0xffffu)==air_boot.seed_command &&
         air_boot_reserved() && air_boot_pristine() && air_boot_display(result.mmio_base,air_boot.aperture);
@@ -1085,7 +1085,7 @@ bool intel_early_seed_imported(void)
 
 bool intel_early_seed_returned(void)
 {
-    return downstream.returned && !downstream.held && downstream.writes==20 &&
+    return fresh.checks==4 && fresh.scrubbed && downstream.returned && !downstream.held && downstream.writes==20 &&
         downstream.verified==20 && downstream.sweeps==7 &&
         gt_bootstrap_native.complete && gt_bootstrap_native.returned &&
         gt_device.stage==DEVICE_RETURNED && gt_device_identity() && seed_dma.released &&

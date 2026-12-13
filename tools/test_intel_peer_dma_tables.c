@@ -264,30 +264,36 @@ static void test_identity_refusals(size_t used)
     assert(lookup(0x00f8, 0x40001000, 1, PAGES) == 0x40001003);
 }
 
-static size_t seed_image(bool corrupt)
+static size_t seed_image(bool corrupt, bool fresh)
 {
+    size_t (*build)(const struct intel_peer_dma_layout *,uint64_t,uint64_t,uint64_t)=
+        fresh ? intel_peer_dma_build_air_fresh_identity : intel_peer_dma_build_air_seed_identity;
+    bool (*check)(const uint64_t *,uint64_t,size_t,uint64_t,uint64_t,uint64_t)=
+        fresh ? intel_peer_dma_check_air_fresh : intel_peer_dma_check_air_seed;
+    unsigned frames=fresh?51:19;
     const uint64_t ram=PRIVATE_BEGIN, firmware=0x1800000, interrupt=0x1801000;
     struct intel_peer_dma_layout l=layout;
     l.arena_pages=16;
     l.scanout_begin=0x8c001000;
     l.scanout_end=0x8c5cd000;
-    assert(!intel_peer_dma_build_air_seed_identity(&l,ram,firmware,firmware));
-    assert(!intel_peer_dma_build_air_seed_identity(&l,ram,ram,interrupt));
-    assert(!intel_peer_dma_build_air_seed_identity(&l,ram,l.arena_physical,interrupt));
-    assert(!intel_peer_dma_build_air_seed_identity(&l,0x8b7ff000,firmware,interrupt));
-    size_t n=intel_peer_dma_build_air_seed_identity(&l,ram,firmware,interrupt);
-    assert(n && intel_peer_dma_check_air_seed(arena,l.arena_physical,n,ram,firmware,interrupt));
-    assert(!intel_peer_dma_check_air_seed(arena,l.arena_physical,n,ram+PAGE,firmware,interrupt));
-    assert(!intel_peer_dma_check_air_seed(arena,l.arena_physical,n,ram,firmware,interrupt+PAGE));
-    for(unsigned i=0;i<19;i++)assert(!lookup(0xa0,ram+i*PAGE,1,n));
-    assert(lookup(0xa0,ram+19*PAGE,1,n)==((ram+19*PAGE)|3));
+    assert(!build(&l,ram,firmware,firmware));
+    assert(!build(&l,ram,ram,interrupt));
+    assert(!build(&l,ram,l.arena_physical,interrupt));
+    assert(!build(&l,0x8b7ff000,firmware,interrupt));
+    size_t n=build(&l,ram,firmware,interrupt);
+    assert(!(fresh?intel_peer_dma_check_air_seed:intel_peer_dma_check_air_fresh)(arena,l.arena_physical,n,ram,firmware,interrupt));
+    assert(n && check(arena,l.arena_physical,n,ram,firmware,interrupt));
+    assert(!check(arena,l.arena_physical,n,ram+PAGE,firmware,interrupt));
+    assert(!check(arena,l.arena_physical,n,ram,firmware,interrupt+PAGE));
+    for(unsigned i=0;i<frames;i++)assert(!lookup(0xa0,ram+i*PAGE,1,n));
+    assert(lookup(0xa0,ram+frames*PAGE,1,n)==((ram+frames*PAGE)|3));
     for(unsigned i=0;i<26;i++) {
         assert(!lookup(0xa0,0x8f041000+i*PAGE,1,n));
         assert(!lookup(0xa0,0xb3040000+i*PAGE,1,n));
     }
     if(corrupt)for(size_t i=0;i<n*WORDS;i++) {
         arena[i]^=2;
-        assert(!intel_peer_dma_check_air_seed(arena,l.arena_physical,n,ram,firmware,interrupt));
+        assert(!check(arena,l.arena_physical,n,ram,firmware,interrupt));
         arena[i]^=2;
     }
     return n;
@@ -303,8 +309,12 @@ int main(int argc, char **argv)
     if (argc == 2 && strcmp(argv[1], "--qemu-deny-image") == 0)
         return fwrite(arena, PAGE, 1, stdout) == 1 ? 0 : 1;
 
+    if (argc == 2 && strcmp(argv[1], "--qemu-fresh-image") == 0) {
+        size_t n=seed_image(false,true);
+        return fwrite(arena,PAGE,n,stdout)==n?0:1;
+    }
     if (argc == 2 && strcmp(argv[1], "--qemu-seed-image") == 0) {
-        size_t n=seed_image(false);
+        size_t n=seed_image(false,false);
         return fwrite(arena,PAGE,n,stdout)==n?0:1;
     }
     if (argc == 2 && strcmp(argv[1], "--qemu-identity-image") == 0) {
@@ -379,6 +389,7 @@ int main(int argc, char **argv)
     test_air_boot_identity(FULL_SCANOUT_END+32*PAGE,true,true);
     test_air_boot_identity(PRIVATE_END, false, false);
     test_air_boot_identity(FULL_SCANOUT_END, false, false);
-    printf("Air seed: %zu corruptions rejected\n",seed_image(true)*WORDS);
+    printf("Air fresh: %zu corruptions rejected\n",seed_image(true,true)*WORDS);
+    printf("Air seed: %zu corruptions rejected\n",seed_image(true,false)*WORDS);
     puts("intel-peer-dma-tables: PASS confined and identity roots, permissions, reserved holes and bounds");
 }

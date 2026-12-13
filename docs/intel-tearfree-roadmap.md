@@ -114,7 +114,7 @@ make test-intel-gt-early
 make test-intel-gt-early-q35
 ```
 
-Only `build/intel-gt-early/{AIRBOOT.EFI,srvros.elf}` uses the revision 9
+Only `build/intel-gt-early/{AIRBOOT.EFI,srvros.elf}` uses the revision 10
 record and `srvros.intel-ring=gt-bootstrap-early-v1`. The
 [VM test](../tools/test_intel_gt_early_q35.py) supplies the full recipe.
 Keep this pair off the Air until there is a pre-driver recovery and
@@ -127,13 +127,19 @@ are available only through RAM and serial until a verified return.
    command and all 26 existing translations at slots 12352 through
    12377 twice. Each high word brackets its low word. The two holes in
    the command image are included. The helper leaves EG2 bound.
+   Before initializing its 51 pages of ACPI NVS below the graphics RMRR,
+   it also reads the full 8 MiB GGTT twice. A present entry naming any
+   reserved command page, a read error or changed graphics decode
+   prevents the Air handoff. These samples cover GPU addresses above the
+   aperture. They cannot establish the history of those pages or inspect
+   private address spaces.
 2. [AIRBOOT](../boot/air-handoff/main.zig) loads the sibling Limine
    image on the same EFI volume before the survey. The path must name
    the same 16-digit release. The helper remains loaded as the parent of
    Limine and registers an exit event before starting it. If Limine
    returns, the parent closes the event and clears any transfer record.
 3. During the [UEFI exit notification](https://uefi.org/sites/default/files/resources/UEFI_Spec_2_8_C_Jan_2021.pdf#page=223)
-   the parent checks all 19 reserved command pages, including the marker
+   the parent checks all 51 reserved command pages, including the marker
    on each page. The callback calls no services and uses no device
    protocols. It copies the complete EFI record to byte 16 of page zero,
    then publishes a marker bound to the physical base at byte 8. A
@@ -157,6 +163,21 @@ are available only through RAM and serial until a verified return.
    scrubbed staging pages and no retained display lease.
    Only then may the console attach and normal device startup proceed.
    Late capture reports that attempt without repeating the reset.
+
+The [early render path](../kernel/src/drivers/intel_gt_fresh.inc) uses
+the last 32 pages for a new RCS image. The first 19 still hold the BCS
+image. The old stolen-memory seed remains a CPU model. The new RCS
+context, indirect batch, ring, private page tables and result use the
+new physical base. At each checkpoint the driver computes the 24
+proposed GGTT entries for offsets 0, 1 and 4 through 25 of the high
+reservation, comparing subsequent plans with the first one. The other
+eight pages stay outside the plan. The CPU checks for a unique writable supervisor WB
+alias without allowing page-table walks into reserved memory. With the
+peer root active it checks every image word after construction, after
+graphics maintenance, before reopening graphics PCI and again before
+restoring peer access. It restores and reads back the EFI page markers
+and zero padding under the same hold. A mismatch blocks release.
+CPU cache synchronization here provides no GPU writeback evidence.
 
 Q35 checks that the kernel sees exactly one matching transfer through
 the nested loader, rejects an incompatible profile and receives no
@@ -183,8 +204,8 @@ graphics before firmware starts using the command range, or a verified
 handoff from that owner. The handoff must keep firmware out through
 submission, retire inherited coherent cache contents and complete
 prior graphics BAR writes. No receipt for these operations is available
-on this boot path. The trial leaves the image in CPU memory, publishes
-zero render mappings and submits no commands.
+on this boot path. The trial scrubs the private image, publishes zero
+render mappings and submits no commands.
 
 ### Downstream PCIe isolation during early reset
 
@@ -250,7 +271,8 @@ post-reset owner. No active pixel or command byte in stolen memory is written.
 
 The 16-page arena can use its last page for a translation table because
 this trial has no CPU split page there. The tree excludes its own storage,
-the saved root and interrupt table pages, the 19 EFI command pages, the
+the saved root and interrupt table pages, the 19 EFI command pages
+(51 for the early profile including private render backing), the
 graphics RMRR, both graphics BARs, HDA, OpRegion, the trap configuration,
 the DRHD pages and the interrupt range. Every other leaf must match the
 identity layout. A layout that needs a seventeenth page is refused.
@@ -289,7 +311,8 @@ Run `make test-intel-gt-seed test-intel-peer-dma-tables test-intel-peer-dma-q35`
 The host fixture exercises the native control path. Q35 uses three emulated
 DMA requesters and the same generated tree with test RAM addresses. The
 test probes all 24 used pages through their stolen-memory and aperture
-addresses and checks permitted neighbors. The simulated RAM witnesses for
+addresses, all 51 reserved EFI pages and permitted neighbors. The
+simulated RAM witnesses for
 the saved root and interrupt page do not model firmware activity.
 
 The new root only controls requests traversing this remapper while it is

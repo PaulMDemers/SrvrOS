@@ -332,6 +332,8 @@ static void gt_device_report(void)
 {
 #ifdef SRVROS_INTEL_GT_SEED_DMA
 #ifdef SRVROS_INTEL_GT_EARLY
+    console_printf("intel-gt-fresh: pages=32 planned=%u checks=%u scrubbed=%u ggtt_stores=0 submitted=0\n",
+        (uint64_t)fresh.planned,(uint64_t)fresh.checks,(uint64_t)fresh.scrubbed);
     console_printf("intel-gt-downstream: writes=%u verified=%u sweeps=%u held=%x restored=%u bar_retired=0\n",
         (uint64_t)downstream.writes,(uint64_t)downstream.verified,(uint64_t)downstream.sweeps,
         (uint64_t)downstream.held,(uint64_t)downstream.returned);

@@ -109,6 +109,7 @@ static bool intel_display_test_range_alias(struct vmm_alias_observation *);
 #ifdef SRVROS_INTEL_GT_SEED_DMA
 #ifdef SRVROS_INTEL_GT_EARLY
 static uint32_t dn_mask;
+static void intel_display_test_fresh(unsigned,volatile uint64_t *);
 static uint32_t intel_display_test_downstream_read(unsigned,unsigned);
 static bool intel_display_test_downstream_write(unsigned,uint16_t);
 #endif
@@ -587,6 +588,21 @@ static bool dma_enabled;
 static unsigned dma_writes,dma_reads;
 #ifdef SRVROS_INTEL_GT_EARLY
 static unsigned dn_reads,dn_writes,dn_status;
+static void intel_display_test_fresh(unsigned phase,volatile uint64_t *ram) {
+ assert(dma_enabled && dma_root==0x410000 && device_writer && wake_irq);
+ assert(ram==(volatile uint64_t *)(test_command_ram+AIR_BOOT_FRAMES*1024));
+ if(phase>=2 && phase<=4) {
+  assert(fresh.planned==24);
+  for(unsigned i=0;i<24;i++) {
+   unsigned slot=i<2?i:i+2;
+   assert(fresh.entries[i].index==65536+slot);
+   assert(fresh.entries[i].replacement==(TEST_COMMAND_PA+(AIR_BOOT_FRAMES+slot)*4096+1));
+   if(bf("device-fresh-plan",(phase-2)*24+i+1))fresh.entries[i].replacement^=4096;
+  }
+ }
+ for(unsigned i=0;i<32;i++)
+  if(bf("device-fresh-page",phase*32+i+1))ram[i*512+7]^=1;
+}
 static uint32_t intel_display_test_downstream_read(unsigned i,unsigned reg) {
  assert(i>=16 && i<26 && dma_enabled && dma_root==0x410000 && device_writer && wake_irq);
  if(bf("device-down-read",++dn_reads))return UINT32_MAX;
@@ -2009,12 +2025,14 @@ static int test_efi_import(void) {
  air_boot_import();
  assert(!air_boot_buffer && !strcmp(air_import_status,"invalid"));
  ((uint64_t *)test_command_ram)[1]=AIR_BOOT_EXIT^TEST_COMMAND_PA;
- for(unsigned i=0;i<30;i++) {
+ for(unsigned i=0;i<32;i++) {
   struct air_gpu_boot bad=test_boot_record;
   if(i<26)bad.seed_entries[i]^=4096;
   else if(i==26)bad.seed_command=3;
   else if(i==27)bad.seed_passes=1;
-  else if(i==28)bad.oem_revision=8;
+  else if(i==28)bad.oem_revision=9;
+  else if(i==29)bad.render_frames--;
+  else if(i==30)bad.ggtt_surveys--;
   else bad.length=__builtin_offsetof(struct air_gpu_boot,seed_passes);
   test_efi_checksum(&bad);
   assert(!air_valid_record(&bad));
@@ -2447,7 +2465,7 @@ int main(int argc,char **argv) {
 #ifdef SRVROS_INTEL_GT_SEED_DMA
    if(!strncmp(bootstrap_mode,"device-dma-",11))assert(!seed_dma.released && !gt_seed.released);
 #ifdef SRVROS_INTEL_GT_EARLY
-   if(!strncmp(bootstrap_mode,"device-down-",12)) {
+   if(!strncmp(bootstrap_mode,"device-down-",12) || !strncmp(bootstrap_mode,"device-fresh-",13)) {
     assert(!seed_dma.released && !gt_seed.released && dma_enabled && dma_root==0x410000);
     assert(!downstream.returned && downstream.writes==dn_writes && downstream.verified<=dn_writes);
    }

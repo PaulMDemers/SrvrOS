@@ -111,7 +111,7 @@ static bool bootstrap_smi_supported(void) {
  if(a<1 || b!=0x756e6547 || d!=0x49656e69 || c!=0x6c65746e)return false;
  bootstrap_smi_cpuid(1,&a,&b,&c,&d);
 #ifdef SRVROS_INTEL_GT_EARLY
- if(!air_boot_buffer || air_boot.oem_revision!=9 || (b>>24)!=air_boot.seed_cpu)return false;
+ if(!air_boot_buffer || air_boot.oem_revision!=10 || (b>>24)!=air_boot.seed_cpu)return false;
 #endif
  return a==0x306d4 && (d&(1u<<5)) && !(c&(1u<<31));
 }

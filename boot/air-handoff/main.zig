@@ -44,6 +44,9 @@ const Pci = extern struct {
         if (p.cfg_read(p, 2, offset, 1, &value) != .success) return error.PciRead;
         return value;
     }
+    fn ggttChunk(p: *Pci, offset: u64, chunk: *[1024]u32) !void {
+        if (p.mem_read(p, 2, 0, offset, chunk.len, &chunk[0]) != .success) return error.MmioRead;
+    }
     fn word(p: *Pci, offset: u64) !u32 {
         var value: u32 = undefined;
         if (p.mem_read(p, 2, 0, offset, 1, &value) != .success or value == 0xffffffff) return error.MmioRead;
@@ -575,6 +578,36 @@ fn sameBootCpu(r: *const Record) bool {
     return sample.matches(r);
 }
 
+// The early allocation must not be named by any present translation,
+// including GPU-only offsets beyond the aperture. Never read target RAM.
+fn disjointChunk(words: []const u32, ram: u64) bool {
+    if (words.len == 0 or words.len % 2 != 0 or ram & 4095 != 0 or ram < 0x100000 or
+        ram > 0x8b800000 - wire.AIR_HANDOFF_FRAMES * 4096) return false;
+    for (0..words.len / 2) |i| {
+        const low = words[2 * i];
+        const high = words[2 * i + 1];
+        if (low & 1 == 0) continue;
+        if (high > 0x7f) return false;
+        const pa = (@as(u64, high) << 32) | (low & 0xfffff000);
+        if (pa >= ram and pa - ram < wire.AIR_HANDOFF_FRAMES * 4096) return false;
+    }
+    return true;
+}
+
+fn surveyGgtt(p: anytype, r: *Record) !void {
+    if (r.ggtt_surveys >= 2 or r.seed_passes != r.ggtt_surveys + 1 or
+        (try p.cfg(0x50)) & 0xffff != 0x2c1) return error.ForeignGgtt;
+    var chunk: [1024]u32 = undefined;
+    for (0..2048) |i| {
+        try p.ggttChunk(0x800000 + i * 4096, &chunk);
+        if (!disjointChunk(&chunk, r.ram)) return error.AliasedRam;
+    }
+    if (try p.cfg(0x10) != 0xc0000004 or try p.cfg(0x14) != 0 or
+        (try p.cfg(4)) & 0xffff != 7 or (try p.cfg(0x50)) & 0xffff != 0x2c1)
+        return error.ForeignGgtt;
+    r.ggtt_surveys += 1;
+}
+
 fn capture(bs: *Services, r: *Record, clients: *?Eg2Clients) !void {
     const handles = (try bs.locateHandleBuffer(.{ .by_protocol = &Pci.guid })) orelse return;
     defer bs.freePool(@ptrCast(handles.ptr)) catch {};
@@ -628,6 +661,7 @@ fn capture(bs: *Services, r: *Record, clients: *?Eg2Clients) !void {
             r.seed_smi = sample.count;
         }
         try snapshot(p, r);
+        if (early) try surveyGgtt(p, r);
         r.step = 4;
         const active = try framebuffer(bs, r);
         clients.* = .{ .state = .absent };
@@ -652,6 +686,7 @@ fn capture(bs: *Services, r: *Record, clients: *?Eg2Clients) !void {
             }
         };
         try snapshot(p, r);
+        if (early) try surveyGgtt(p, r);
         if (early and !sameBootCpu(r)) return error.FirmwareActivity;
         r.step = 5;
         if (r.framebuffer < r.aperture or r.framebuffer - r.aperture != r.surface or r.framebuffer_bytes == 0 or
@@ -748,21 +783,14 @@ fn markClients(f: *File, c: Eg2Clients, captured: bool) void {
     f.flush() catch {};
 }
 
-fn publish(bs: *Services, file: ?*File, comptime captureRecord: anytype) Status {
-    var r = std.mem.zeroes(Record);
-    r.signature = "OEMG".*;
-    r.length = @sizeOf(Record);
-    r.revision = 1;
-    r.oem = "SRVROS".*;
-    r.table_id = "BDWBOOT1".*;
-    r.oem_revision = if (early) 9 else 6;
-    r.first = wire.AIR_BOOT_SLOT;
+fn survey(bs: *Services, file: ?*File, comptime captureRecord: anytype, r: *Record) void {
     var clients: ?Eg2Clients = null;
-    captureRecord(bs, &r, &clients) catch {
+    captureRecord(bs, r, &clients) catch {
         r.state = wire.AIR_BOOT_PROBING;
         if (early) {
             r.seed_command = 0;
             r.seed_passes = 0;
+            r.ggtt_surveys = 0;
             @memset(&r.seed_entries, 0);
         }
         @memset(&r.protocol_counts, 0);
@@ -777,6 +805,18 @@ fn publish(bs: *Services, file: ?*File, comptime captureRecord: anytype) Status 
     // Its pages stay reserved for this boot even if the GPU declines admission.
     mark(file, .capture, (@as(u64, r.state) << 32) | r.step);
     if (clients) |c| if (file) |f| markClients(f, c, r.state == wire.AIR_BOOT_CAPTURED);
+}
+
+fn publish(bs: *Services, file: ?*File, comptime captureRecord: anytype) Status {
+    var r = std.mem.zeroes(Record);
+    r.signature = "OEMG".*;
+    r.length = @sizeOf(Record);
+    r.revision = 1;
+    r.oem = "SRVROS".*;
+    r.table_id = "BDWBOOT1".*;
+    r.oem_revision = if (early) 10 else 6;
+    r.first = wire.AIR_BOOT_SLOT;
+    if (!early) survey(bs, file, captureRecord, &r);
     var interface: ?*const anyopaque = null;
     const locate = bs._locateProtocol(&Acpi.guid, null, &interface);
     mark(file, .locate, @intFromEnum(locate));
@@ -789,13 +829,21 @@ fn publish(bs: *Services, file: ?*File, comptime captureRecord: anytype) Status 
     }
     // The fallback record needs its own persistent page. InstallConfigurationTable
     // retains the pointer, whereas the ACPI protocol copies its input.
-    const count: usize = wire.AIR_BOOT_FRAMES + @as(usize, @intFromBool(use_config));
-    var address: [*]align(4096) efi.Page = @ptrFromInt(0xfffff000);
+    const count: usize = wire.AIR_HANDOFF_FRAMES + @as(usize, @intFromBool(use_config));
+    var address: [*]align(4096) efi.Page = @ptrFromInt(if (early) 0x8b7ff000 else 0xfffff000);
     const alloc = bs._allocatePages(.max_address, .acpi_memory_nvs, count, &address);
     mark(file, .allocate, @intFromEnum(alloc));
     if (alloc != .success) return alloc;
-    const pages = address[0..wire.AIR_BOOT_FRAMES];
+    const pages = address[0..wire.AIR_HANDOFF_FRAMES];
     r.ram = @intFromPtr(pages.ptr);
+    if (early) {
+        r.render_frames = wire.AIR_RENDER_FRAMES;
+        survey(bs, file, captureRecord, &r);
+        if (r.state == wire.AIR_BOOT_PROBING or r.ram < 0x100000 or r.ram > 0x8b800000 - count * 4096) {
+            bs.freePages(address[0..count]) catch {};
+            return .aborted;
+        }
+    }
     for (pages, 0..) |*page, i| {
         @memset(page, 0);
         std.mem.writeInt(u64, page[0..8], wire.AIR_BOOT_MARKER ^ r.ram ^ i, .little);
@@ -804,7 +852,7 @@ fn publish(bs: *Services, file: ?*File, comptime captureRecord: anytype) Status 
     for (std.mem.asBytes(&r)) |b| sum +%= b;
     r.checksum = 0 -% sum;
     const installed = if (use_config) blk: {
-        const metadata = &address[wire.AIR_BOOT_FRAMES];
+        const metadata = &address[wire.AIR_HANDOFF_FRAMES];
         @memset(metadata, 0);
         metadata[0..@sizeOf(Record)].* = std.mem.asBytes(&r).*;
         break :blk bs._installConfigurationTable(&config_guid, metadata);
@@ -977,7 +1025,7 @@ const ExitOwner = struct {
         const captured = self.record.state == wire.AIR_BOOT_CAPTURED;
         if (captured and !sameBootCpu(&self.record)) return;
         // No EFI services, logging, device protocols or allocation in this path.
-        for (0..wire.AIR_BOOT_FRAMES) |i| {
+        for (0..wire.AIR_HANDOFF_FRAMES) |i| {
             const words: *const volatile [512]u64 = @ptrCast(&self.pages[i]);
             for (0..512) |j| {
                 const expected = if (j == 0) wire.AIR_BOOT_MARKER ^ base ^ i else 0;
@@ -1132,7 +1180,7 @@ test "early seed surveys reject every failed or changed word" {
 
 test "early seed exit transfers exactly once and rejects dirty command pages" {
     if (!early) return error.SkipZigTest;
-    var pages: [wire.AIR_BOOT_FRAMES]efi.Page align(4096) = @splat(@splat(0));
+    var pages: [wire.AIR_HANDOFF_FRAMES]efi.Page align(4096) = @splat(@splat(0));
     const base = @intFromPtr(&pages);
     for (&pages, 0..) |*page, i| std.mem.writeInt(u64, page[0..8], wire.AIR_BOOT_MARKER ^ base ^ i, .little);
     var owner = ExitOwner{ .record = std.mem.zeroes(Record), .pages = &pages };
@@ -1192,4 +1240,68 @@ test "early seed CPU migration and firmware entry refuse transfer" {
     r.seed_cpu = 1;
     r.seed_smi += 1;
     try std.testing.expect(!sample.matches(&r));
+}
+
+test "early seed rejects GGTT aliases across the entire EFI allocation" {
+    const base = 0x300000;
+    var words = [_]u32{0} ** 1024;
+    for (0..wire.AIR_HANDOFF_FRAMES) |i| {
+        words[1022] = base + @as(u32, @intCast(i * 4096)) + 1;
+        try std.testing.expect(!disjointChunk(&words, base));
+    }
+    words[1022] += 4096;
+    words[0] = base - 4096 + 1;
+    try std.testing.expect(disjointChunk(&words, base));
+    words[1] = 128;
+    try std.testing.expect(!disjointChunk(&words, base));
+    words[1] = 0;
+    try std.testing.expect(!disjointChunk(words[0..1023], base));
+    try std.testing.expect(!disjointChunk(&words, base + 1));
+}
+
+test "early seed full GGTT survey is paired with the two seed samples" {
+    if (!early) return error.SkipZigTest;
+    const Model = struct {
+        count: usize = 0,
+        drift: bool = false,
+        fault: bool = false,
+        alias_ram: bool = false,
+        fn cfg(self: *@This(), offset: u32) !u32 {
+            return switch (offset) {
+                4 => 7,
+                0x10 => 0xc0000004,
+                0x14 => 0,
+                0x50 => if (self.drift and self.count == 2048) 0x281 else 0x2c1,
+                else => unreachable,
+            };
+        }
+        fn ggttChunk(self: *@This(), offset: u64, chunk: *[1024]u32) !void {
+            try std.testing.expectEqual(0x800000 + self.count * 4096, offset);
+            self.count += 1;
+            @memset(chunk, 0);
+            if (self.fault and self.count == 1024) return error.MmioRead;
+            if (self.alias_ram and self.count == 2048) chunk[1022] = 0x300001;
+        }
+    };
+    var model = Model{};
+    var r = std.mem.zeroes(Record);
+    r.ram = 0x300000;
+    try std.testing.expectError(error.ForeignGgtt, surveyGgtt(&model, &r));
+    r.seed_passes = 1;
+    model = Model{ .fault = true };
+    try std.testing.expectError(error.MmioRead, surveyGgtt(&model, &r));
+    model = Model{ .alias_ram = true };
+    try std.testing.expectError(error.AliasedRam, surveyGgtt(&model, &r));
+    model = Model{ .drift = true };
+    try std.testing.expectError(error.ForeignGgtt, surveyGgtt(&model, &r));
+    model = Model{};
+    try surveyGgtt(&model, &r);
+    model = Model{};
+    try std.testing.expectError(error.ForeignGgtt, surveyGgtt(&model, &r));
+    r.seed_passes = 2;
+    model = Model{};
+    try surveyGgtt(&model, &r);
+    try std.testing.expectEqual(2, r.ggtt_surveys);
+    model = Model{};
+    try std.testing.expectError(error.ForeignGgtt, surveyGgtt(&model, &r));
 }

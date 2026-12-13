@@ -83,6 +83,10 @@ struct vmm_alias_detail {uint32_t reason,level;struct vmm_range_observation root
  * in the sole boot root. Caller holds CPU0 and checks CR0.WP and effective UC. */
 bool vmm_diagnostic_readonly_register_aliases(uint64_t root,const struct vmm_alias_span *,
  unsigned count,unsigned bits,const struct vmm_alias_ram *,unsigned ram_count);
+/* The caller validates the reservation and cache attributes separately.
+ * Require one exact alias outside all permitted page-table RAM ranges. */
+bool vmm_diagnostic_unique_reserved_alias(uint64_t root,const struct vmm_alias_span *,
+ unsigned bits,const struct vmm_alias_ram *,unsigned ram_count);
 bool vmm_diagnostic_unique_kernel_aliases(uint64_t root,
  const struct vmm_alias_span *,unsigned count,unsigned physical_bits,
  const struct vmm_alias_ram *,unsigned ram_count,

@@ -56,6 +56,17 @@ static void readonly_register_cases(void){
 int SRVROS_VMM_ALIAS_FIXTURE_MAIN(void){
  for(unsigned i=0;i<260;i++){t[i]=aligned_alloc(4096,4096);assert(t[i]);}
  readonly_register_cases();
+ layout();
+ const struct vmm_alias_span nvs={va,pa,32};
+ assert(vmm_diagnostic_unique_reserved_alias(root,&nvs,52,ram+1,1));
+ assert(!vmm_diagnostic_unique_kernel_aliases(root,&nvs,1,52,ram+1,1,&result,&detail));
+ assert(!vmm_diagnostic_unique_reserved_alias(root,&nvs,52,ram,2));
+ ram[0]=(struct vmm_alias_ram){pa+31*4096,4096};
+ assert(!vmm_diagnostic_unique_reserved_alias(root,&nvs,52,ram,2));
+ t[3][32]=t[3][31];
+ assert(!vmm_diagnostic_unique_reserved_alias(root,&nvs,52,ram+1,1));
+ layout();t[2][1]=pa|3;
+ assert(!vmm_diagnostic_unique_reserved_alias(root,&nvs,52,ram+1,1));
  layout();assert(check() && result.tables==9 && result.leaves==3072 && result.matches[0]==1356 && result.matches[1]==1356);
  /* Every foreign leaf, including both endpoints and partial overlap. */
  for(unsigned n=0;n<2712;n++){

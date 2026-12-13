@@ -42,7 +42,7 @@ static bool air_span(uint64_t base,uint64_t bytes,uint64_t type)
 }
 static bool air_boot_range(uint64_t base,uint64_t bytes)
 {
-    return base>=0x100000 && !(base&4095) && bytes==AIR_BOOT_FRAMES*4096 &&
+    return base>=0x100000 && !(base&4095) && bytes==AIR_HANDOFF_FRAMES*4096 &&
         base<=0x100000000ull-bytes && air_span(base,bytes,LIMINE_MEMMAP_ACPI_NVS);
 }
 static const void *air_read_span(uint64_t pa,uint64_t size,uint64_t type)
@@ -107,8 +107,8 @@ static bool air_config_record(uint64_t *address)
 }
 static bool air_boot_reserved(void)
 {
-    if (!air_boot_range(air_boot.ram,AIR_BOOT_FRAMES*4096)) return false;
-    for (unsigned i=0;i<AIR_BOOT_FRAMES;i++) {
+    if (!air_boot_range(air_boot.ram,AIR_HANDOFF_FRAMES*4096)) return false;
+    for (unsigned i=0;i<AIR_HANDOFF_FRAMES;i++) {
         uint64_t actual,pa=air_boot.ram+i*4096;
         if (!pmm_frame_has_tag(pa,PMM_FRAME_RESERVED) ||
             !vmm_virt_to_phys((uint64_t)pmm_phys_to_virt(pa),&actual) || actual!=pa) return false;
@@ -118,7 +118,7 @@ static bool air_boot_reserved(void)
 static bool air_boot_scrubbed(void)
 {
     const uint64_t *ram=pmm_phys_to_virt(air_boot.ram);
-    for (unsigned i=0;i<AIR_BOOT_FRAMES*512;i++) {
+    for (unsigned i=0;i<AIR_HANDOFF_FRAMES*512;i++) {
         uint64_t expected=i%512 ? 0 : AIR_BOOT_MARKER^air_boot.ram^(i/512);
         if (ram[i]!=expected) return false;
     }
@@ -128,8 +128,9 @@ static bool air_boot_scrubbed(void)
 _Static_assert(sizeof(air_boot)+16<=4096 && sizeof(air_boot)%8==0,"EFI transfer layout");
 static bool air_exit_matches(const struct air_gpu_boot *r)
 {
-    if (r->oem_revision!=9 || r->length!=sizeof(*r) ||
-        !air_boot_range(r->ram,AIR_BOOT_FRAMES*4096) ||
+    if (r->oem_revision!=10 || r->length!=sizeof(*r) ||
+        r->ram>0x8b800000ull-AIR_HANDOFF_FRAMES*4096 ||
+        !air_boot_range(r->ram,AIR_HANDOFF_FRAMES*4096) ||
         !pmm_frame_has_tag(r->ram,PMM_FRAME_RESERVED)) return false;
     const volatile uint64_t *ram=air_read_span(r->ram,4096,LIMINE_MEMMAP_ACPI_NVS);
     if (!ram || ram[0]!=(AIR_BOOT_MARKER^r->ram) ||
@@ -145,7 +146,7 @@ static bool air_boot_pristine(void)
 {
     if (!air_exit_matches(&air_boot)) return false;
     const volatile uint64_t *ram=pmm_phys_to_virt(air_boot.ram);
-    for (unsigned i=2+sizeof(air_boot)/8;i<AIR_BOOT_FRAMES*512;i++)
+    for (unsigned i=2+sizeof(air_boot)/8;i<AIR_HANDOFF_FRAMES*512;i++)
         if (ram[i]!=(i%512 ? 0 : AIR_BOOT_MARKER^air_boot.ram^(i/512))) return false;
     return true;
 }
@@ -156,7 +157,8 @@ static bool air_valid_record(const struct air_gpu_boot *r)
 {
     uint8_t sum=0;
 #ifdef SRVROS_INTEL_GT_EARLY
-    if (r->oem_revision!=9 || r->length!=sizeof(*r) || r->state!=AIR_BOOT_CAPTURED ||
+    if (r->oem_revision!=10 || r->length!=sizeof(*r) || r->state!=AIR_BOOT_CAPTURED ||
+        r->render_frames!=AIR_RENDER_FRAMES || r->ggtt_surveys!=2 ||
         r->seed_passes!=2 || r->seed_command!=7 || r->mmio!=0xc0000000 ||
         r->aperture!=0xb0000000 || r->scanout.first_pte!=0x8c001001) return false;
     for (unsigned i=0;i<26;i++)
@@ -246,9 +248,9 @@ static void air_boot_import(void)
         air_transport="uefi";
         air_import_status="configuration-record";
         const struct air_gpu_boot *record=air_read_span(config,sizeof(*candidate),LIMINE_MEMMAP_ACPI_NVS);
-        if (!record || !pmm_frame_has_tag(config,PMM_FRAME_RESERVED) || config<AIR_BOOT_FRAMES*4096) return;
+        if (!record || !pmm_frame_has_tag(config,PMM_FRAME_RESERVED) || config<AIR_HANDOFF_FRAMES*4096) return;
         __builtin_memcpy(&air_boot_candidate,record,sizeof(air_boot_candidate));
-        if (air_boot_candidate.ram!=config-AIR_BOOT_FRAMES*4096 || !air_import_candidate()) return;
+        if (air_boot_candidate.ram!=config-AIR_HANDOFF_FRAMES*4096 || !air_import_candidate()) return;
         candidate=&air_boot_candidate;
     }
     for (uint64_t i=0;i<acpi_table_count();i++) {

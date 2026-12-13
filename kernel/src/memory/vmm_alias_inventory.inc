@@ -28,7 +28,7 @@ static bool alias_inventory_ram(const struct vmm_alias_ram *ram,unsigned count,u
  for(unsigned i=0;i<count;i++)if(pa>=ram[i].base && pa+bytes<=ram[i].base+ram[i].length)return true;
  return false;
 }
-enum alias_target { ALIAS_PRIVATE, ALIAS_ABSENT, ALIAS_REGISTER, ALIAS_REGISTER_RO, ALIAS_PAGE_CENSUS };
+enum alias_target { ALIAS_PRIVATE, ALIAS_RESERVED, ALIAS_ABSENT, ALIAS_REGISTER, ALIAS_REGISTER_RO, ALIAS_PAGE_CENSUS };
 static bool alias_inventory_walk(uint64_t root,const struct vmm_alias_span *spans,unsigned count,unsigned bits,
  const struct vmm_alias_ram *ram,unsigned ram_count,struct vmm_alias_inventory *out,struct vmm_alias_detail *d,enum alias_target target,struct vmm_unmapped_detail *conflict) {
  bool absent=target==ALIAS_ABSENT || target==ALIAS_PAGE_CENSUS;
@@ -49,6 +49,9 @@ static bool alias_inventory_walk(uint64_t root,const struct vmm_alias_span *span
      (!absent && ((q->virtual_base&4095) || q->virtual_base>UINT64_MAX-(uint64_t)(q->pages-1)*4096 || !is_canonical(q->virtual_base) ||
      !is_canonical(q->virtual_base+(uint64_t)(q->pages-1)*4096) ||
      (q->virtual_base>>47)!=((q->virtual_base+(uint64_t)(q->pages-1)*4096)>>47))))return alias_inventory_fail(d,VMM_ALIAS_INPUT,0);
+  if(target==ALIAS_RESERVED)for(unsigned j=0;j<ram_count;j++)
+   if(q->physical<ram[j].base+ram[j].length && ram[j].base<q->physical+(uint64_t)q->pages*4096)
+    return alias_inventory_fail(d,VMM_ALIAS_RAM,0);
   if(target==ALIAS_PRIVATE && !alias_inventory_ram(ram,ram_count,q->physical,(uint64_t)q->pages*4096))return alias_inventory_fail(d,VMM_ALIAS_RAM,0);
   for(unsigned j=0;j<i;j++) {
    const struct vmm_alias_span *p=&expected[j];
@@ -156,6 +159,12 @@ bool vmm_diagnostic_readonly_register_aliases(uint64_t root,const struct vmm_ali
  unsigned count,unsigned bits,const struct vmm_alias_ram *ram,unsigned ram_count) {
  struct vmm_alias_inventory inventory;
  return alias_inventory_walk(root,spans,count,bits,ram,ram_count,&inventory,NULL,ALIAS_REGISTER_RO,NULL);
+}
+
+bool vmm_diagnostic_unique_reserved_alias(uint64_t root,const struct vmm_alias_span *span,
+ unsigned bits,const struct vmm_alias_ram *ram,unsigned ram_count) {
+ struct vmm_alias_inventory inventory;
+ return alias_inventory_walk(root,span,1,bits,ram,ram_count,&inventory,NULL,ALIAS_RESERVED,NULL);
 }
 
 bool vmm_diagnostic_unique_kernel_aliases(uint64_t root,const struct vmm_alias_span *spans,unsigned count,unsigned bits,
