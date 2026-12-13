@@ -5,6 +5,53 @@ This journal preserves dated exact-source acceptance and historical anchors.
 
 Updated 2026-12-13. **Active reference machine with partial device acceptance.**
 
+## Hardware-paced desktop presentation
+
+2026-12-13. The dedicated 1440 × 900 Air7,2 desktop passed its
+[continuous presentation trial](../intel-tearfree-roadmap.md#repeated-presentation-trial).
+The operator saw no visible tearing during v2 and reported much smoother
+motion with everything still working during v3. These runs exercised CPU
+rendering and native Pipe A display flips. GPU rendering and changing the
+default desktop backend remain separate work.
+
+| Measurement | v2 with extra refresh holds | v3 with primary flip completion |
+| --- | ---: | ---: |
+| Release | `779d7c596adff481` | `0f62508f7c6b0c8c` |
+| Session | `0006628a0c8d5bc5-00` | `0006628a3a163cbe-00` |
+| Desktop frames | 685 | 1,328 |
+| Frames with cursor movement | 570 | 1,206 |
+| Frames with a window drag | 230 | 279 |
+| Mean gap between consecutive motion polls | 52.988 ms | 17.613 ms |
+| Mean draw through completed present | 49.113 ms | 16.674 ms |
+| Trackpad errors and malformed reports | 0 | 0 |
+| Retirements including handback | 686 | 1,329 |
+
+The reciprocal of the mean motion gap rose from 18.9 to 56.8 updates/s
+across 532 and 1,036 samples respectively. These software measurements
+cover consecutive polls with motion. They exclude idle intervals and do
+not establish a constant frame rate or end-to-end input latency.
+
+The v3 driver acknowledged 1,329 primary flip events. All 1,327 private
+buffer rotations used the fast path. Entry and return used the longer
+hold. The driver restored the original interrupt mask and reported zero
+fallback and zero faults. The observed hardware latch intervals up to
+100 ms totalled 25,619,293 µs for 1,306 gaps, or 19.62 ms on average.
+Of those gaps, 1,172 spanned one refresh, 86 spanned two and 48 spanned
+more than two. The timing counter excluded 21 longer gaps. Both runs
+restored the original display and mappings, each with 5,936 translation
+stores, two invalidations and a clean process exit.
+
+The v2 source was `13f5e0896bb6e7c8bdbc8f81d79e828e39ac43f7`. The v3
+source was `102c215c834de674df21d46e22ac2178869d83b0`. The v3 exit log
+SHA-256 was `b5cd8b77b8fd3c8ede2a709b977ec11e156e5f38a055b26525cb87773d856655`.
+Both release-specific receipt checks passed. Matching captures, verified
+summaries, manifests, VM reviews and checksums are stored in the local
+workspace under `evidence/automatic/20261213-154759-779d7c596adff481`
+and `evidence/automatic/20261213-160043-0f62508f7c6b0c8c`. Release backups
+are under `recovery/`. On v3 return the USB retained all 31 prior sessions
+and added one. The offline filesystem check passed. Ubuntu was current
+and default with no pending one-shot. Recovery remained `ae7b5048c0683033`.
+
 ## First independent hardware flip and return
 
 2026-12-13. Source `22e95902fed7f10bae2eec2b18c3d95ef549f4ef`, release

@@ -6,8 +6,24 @@ The [dated journal](macbookair7-2.md) preserves exact-source history.
 The inherited-framebuffer desktop remains usable, with independent evidence for
 keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. The
-first independent hardware flip and return passed on the internal panel.
-The ordinary desktop still uses the inherited framebuffer.
+dedicated Air desktop profile passed continuous double-buffered presentation
+on the internal panel. The ordinary desktop still uses the inherited framebuffer.
+
+## December 13 hardware-paced desktop passed
+
+Release `0f62508f7c6b0c8c`, source `102c215c834de674df21d46e22ac2178869d83b0`.
+The operator reported much smoother motion and continued functionality.
+The [verified session](macbookair7-2.md#hardware-paced-desktop-presentation)
+recorded 1,328 frames and 1,327 fast rotations with zero fallback or faults.
+Only entry and return used the extended hold. Mean spacing between
+consecutive motion polls fell from 52.988 ms to 17.613 ms. Of 1,306
+observed latch intervals up to 100 ms, 1,172 spanned one refresh.
+
+The accepted release and recovery `ae7b5048c0683033` are backed up outside
+the build tree. Ubuntu is current and default. No one-shot is pending.
+PR 301 checkpoint against main `a6557c7d3` covers recording these results
+in the unit journal, machine index and presentation guide. No boot or
+driver change is needed for this checkpoint.
 
 ## December 13 continuous desktop passed on the internal panel
 
@@ -35,7 +51,7 @@ for that source stays disabled. It retains the full hold on entry and
 exit and for fallback. The compositor drops its extra tick of sleep
 after synchronous presentation. The model covers one- and two-refresh
 cadence, unavailable and lost events, stale status, mask changes and
-failed acknowledgements. Hardware performance remains pending.
+failed acknowledgements. The v3 hardware result is recorded above.
 See the [presentation guide](../intel-tearfree-roadmap.md#repeated-presentation-trial).
 
 ## December 13 desktop input retry
@@ -61,7 +77,7 @@ successful cursor and drag presentations from deskd. Help at SrvrApps
 `8535cfdabdd8c50181d8b051d6b568d5c519b187` includes the keyboard exit.
 The Apple report fixtures, pointer and capture tests, generated command
 line against the kernel parser, 132 boot-tool tests, presentation model,
-scanout receipt checks and Help suite passed. Physical retry pending.
+scanout receipt checks and Help suite passed. The v2 retry passed above.
 
 ## December 13 repeated desktop presentation work
 
@@ -83,8 +99,8 @@ SrvrUI `3a695ce51e06af0a7ab9c21beedcb8dfe221be9c`.
 
 The host model completed 103 frames, 105 retirements and two sessions.
 Nine fault cases, the existing scanout tests, VMM alias and range tests,
-display lease, Help content and hardware boot tests passed. Physical
-acceptance of the repeated desktop path is pending. See the
+display lease, Help content and hardware boot tests passed. The v2 and
+v3 trials above verified repeated presentation. See the
 [trial guide](../intel-tearfree-roadmap.md#repeated-presentation-trial).
 Keep `f69b7e1b56d7ee8d` as the accepted scanout reference and
 `ae7b5048c0683033` as the recovery entry.

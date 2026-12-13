@@ -15,6 +15,14 @@ It does not accept another Mac's firmware or graphics profile.
 
 ## Repeated presentation trial
 
+**Passed on the Air7,2 internal panel on December 13.** The v2 and v3
+[physical results](machines/macbookair7-2.md#hardware-paced-desktop-presentation)
+cover continuous CPU-rendered desktop presentation, trackpad motion,
+window drags and handback. The v3 run used hardware completion for all
+1,327 switches between private buffers. The mean interval between
+consecutive software motion polls improved from 52.988 ms to 17.613 ms.
+The ordinary desktop profile still uses the inherited framebuffer.
+
 The opt-in Air7,2 kernel first runs the accepted single-flip qualification.
 It reserves two private 1,484-page intervals at GPU addresses `0x10200000`
 and `0x10800000`. Both must still contain the dummy translation throughout
@@ -224,8 +232,9 @@ A successful check still grants no authority across boots.
 `f69b7e1b56d7ee8d` switched to a CPU-rendered private test image and
 returned to the original surface with its primary CRC restored.
 The [unit record](machines/macbookair7-2.md#first-independent-hardware-flip-and-return)
-identifies the exact source, session and measurements. Repeated desktop
-presentation and safe buffer reuse remain open.
+identifies the exact source, session and measurements. The later
+[desktop trial](#repeated-presentation-trial) exercised repeated buffer
+reuse under the same fixed display mode.
 
 The opt-in [scanout kernel](../kernel/src/drivers/intel_gt_native_flip.inc)
 uses the revision 10 early AIRBOOT handoff. It assumes cooperative EFI exit
