@@ -8,6 +8,32 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
+## December 12 EFI exit handoff
+
+Air7,2 PR 301 base `11fb269af`, integration `2ebfba776`. PRs 567 and 590
+remain separate. Scope is the isolated early EFI loader, reserved handoff
+page, kernel import and test harness. Require a real exit notification
+through Limine and check refusal before reset on Q35. Keep the normal
+helper and physical recovery path unchanged.
+
+The [revision 8 handoff](../intel-tearfree-roadmap.md#early-boot-display-exclusion)
+keeps AIRBOOT resident as Limine's parent. On Q35 OVMF the kernel saw
+the exit copy and a valid post-exit system table, then refused the
+unsupported GPU before reset. Direct Limine had no transfer. The added
+park profile was refused. The host tests altered each byte of the
+marker and record area, each of the seven retired EFI fields and the
+system table CRC. Both the modeled Air and the earlier seed adapter
+completed their clean return paths. The early reset adapter also passed
+1,023 injected failures.
+
+The event transfers the 19 private staging pages. Apple EG2 remains
+bound during boot services. Its exit callback and the platform forcewake
+callback are outside this helper's control. No stock interface has been
+verified to exclude later SMM, retire inherited dirty GT lines and drain
+prior graphics BAR writes. The exit copy is consumed before command
+staging and cannot confer any of those permissions. No Air installation,
+firmware change, GGTT publication or GPU submission occurred.
+
 ## December 12 early display ownership
 
 Air7,2 PR 301 base `9ac48cb2d`, integration main `2ebfba776`. PRs 567

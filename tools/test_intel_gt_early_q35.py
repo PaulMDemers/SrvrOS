@@ -23,7 +23,7 @@ RECIPE = ("srvros.storage=ram srvros.workspace-volume=37d8c5d0 "
           "srvros.intel-ring=gt-bootstrap-early-v1")
 
 
-def run(root, recipe, expected):
+def run(root, recipe, expected, helper=True):
     (root / "loader").mkdir()
     for path, src in (("srvros.elf", "intel-gt-early/srvros.elf"),
                       ("initramfs.tar", "initramfs.tar"),
@@ -41,7 +41,7 @@ def run(root, recipe, expected):
     (root / "manifest.json").write_text(json.dumps({"sha256": {f: boot.digest(root / f) for f in files}}))
     grub = root / "grub.cfg"
     grub.write_text("serial --unit=0 --speed=115200\nterminal_output console serial\n" +
-                    boot.grub_config("5352-5652", RELEASE, handoff_releases=(RELEASE,)).replace(
+                    boot.grub_config("5352-5652", RELEASE, handoff_releases=(RELEASE,) if helper else ()).replace(
                         "set timeout=5", "set timeout=0"))
     loader = root / "BOOTX64.EFI"
     subprocess.run(["grub-mkstandalone", "-O", "x86_64-efi", "--locales=", "--fonts=",
@@ -63,8 +63,13 @@ def run(root, recipe, expected):
             log = serial.read_text(errors="replace")
             assert expected in log and "intel-bootstrap-reset:" not in log and "input: ps2_" not in log, log[-1100:]
             if recipe == RECIPE:
+                if helper:
+                    assert log.count("intel-efi-exit: transferred=1 gpu_grant=0") == 1, [
+                        x for x in log.splitlines() if "efi-" in x or "error" in x]
+                else:
+                    assert "intel-efi-exit:" not in log and "intel-efi-import: status=absent" in log
                 assert "intel-efi-import:" in log and "intel-display-observe:" in log, log[-1100:]
-            print("PASS Q35", expected)
+            print("PASS Q35", "AIRBOOT" if helper else "direct Limine", expected)
         finally:
             if vm.poll() is None:
                 vm.terminate()
@@ -80,3 +85,5 @@ if __name__ == "__main__":
                           (RECIPE + " srvros.intel-park=rc6-drain-v1", "intel-early: refused boot profile")):
         with tempfile.TemporaryDirectory(prefix="early-air-") as tmp:
             run(Path(tmp), args, verdict)
+    with tempfile.TemporaryDirectory(prefix="early-air-") as tmp:
+        run(Path(tmp), RECIPE, "intel-early: halted before console or device drivers", helper=False)

@@ -1959,12 +1959,22 @@ static int test_efi_import(void) {
  test_prepare_boot();
 #ifdef SRVROS_INTEL_GT_EARLY
  assert(air_valid_record(&test_boot_record));
+ assert(air_exit_matches(&test_boot_record));
+ for(unsigned i=0;i<16+sizeof(test_boot_record);i++) {
+  ((uint8_t *)test_command_ram)[i]^=1;
+  assert(!air_exit_matches(&test_boot_record));
+  ((uint8_t *)test_command_ram)[i]^=1;
+ }
+ ((uint64_t *)test_command_ram)[1]=0;
+ air_boot_import();
+ assert(!air_boot_buffer && !strcmp(air_import_status,"invalid"));
+ ((uint64_t *)test_command_ram)[1]=AIR_BOOT_EXIT^TEST_COMMAND_PA;
  for(unsigned i=0;i<30;i++) {
   struct air_gpu_boot bad=test_boot_record;
   if(i<26)bad.seed_entries[i]^=4096;
   else if(i==26)bad.seed_command=3;
   else if(i==27)bad.seed_passes=1;
-  else if(i==28)bad.oem_revision=6;
+  else if(i==28)bad.oem_revision=7;
   else bad.length=__builtin_offsetof(struct air_gpu_boot,seed_passes);
   test_efi_checksum(&bad);
   assert(!air_valid_record(&bad));
@@ -2031,7 +2041,11 @@ static int test_efi_import(void) {
  test_command_ram[GT_COMMAND_FRAMES*1024-1]=0;
  test_nvs.type=LIMINE_MEMMAP_USABLE;
  air_boot_import();
+#ifdef SRVROS_INTEL_GT_EARLY
+ assert(!air_boot_buffer && !strcmp(air_import_status,"invalid"));
+#else
  assert(!air_boot_buffer && !strcmp(air_import_status,"reservation"));
+#endif
  test_nvs.type=LIMINE_MEMMAP_ACPI_NVS;
  test_boot_record.entries[6]^=4096;
  air_boot_import();
@@ -2075,15 +2089,34 @@ static int test_efi_import(void) {
  struct air_efi_system *st=(void *)test_efi_directory;
  struct air_efi_entry *entries=(void *)(test_efi_directory+sizeof(*st));
  struct limine_efi_system_table_response response={.address=st};
+#ifndef SRVROS_INTEL_GT_EARLY
  struct limine_memmap_entry directory={.type=LIMINE_MEMMAP_RESERVED_MAPPED,
     .base=(uintptr_t)st,.length=sizeof(test_efi_directory)};
  assert(memory.entry_count<16);
  test_boot_ranges[memory.entry_count++]=&directory;
+#else
+ struct limine_memmap_entry *directory_entry=test_boot_ranges[memory.entry_count-1];
+ assert(directory_entry->base==(uintptr_t)st);
+#endif
  test_nvs.length+=4096;
  memcpy(test_metadata,&test_boot_record,sizeof(test_boot_record));
  *st=(struct air_efi_system){.signature=0x5453595320494249ull,.header_size=sizeof(*st),.count=1,.entries=(uintptr_t)entries};
  entries[0]=(struct air_efi_entry){AIR_BOOT_GUID_LO,AIR_BOOT_GUID_HI,TEST_METADATA_PA};
  air_efi_request.response=&response;
+#ifdef SRVROS_INTEL_GT_EARLY
+ for(unsigned i=0;i<7;i++) {
+  uint64_t *field=i<6?&st->console[i]:&st->boot;
+  *field=1;
+  st->crc=air_system_crc(st);
+  air_boot_import();
+  assert(!air_boot_buffer && !strcmp(air_import_status,"configuration-directory"));
+  *field=0;
+ }
+ st->crc=air_system_crc(st)^1;
+ air_boot_import();
+ assert(!air_boot_buffer && !strcmp(air_import_status,"configuration-directory"));
+ st->crc=air_system_crc(st);
+#endif
  air_boot_import();
  assert(!strcmp(air_import_status,"duplicate") && !air_boot_buffer);
  test_boot_table.length=0;
@@ -2091,10 +2124,16 @@ static int test_efi_import(void) {
  assert(!strcmp(air_transport,"uefi") && air_boot_buffer);
  assert(!memcmp(air_boot.entries,test_boot_record.entries,sizeof(air_boot.entries)));
  st->count=2;
+#ifdef SRVROS_INTEL_GT_EARLY
+ st->crc=air_system_crc(st);
+#endif
  entries[1]=entries[0];
  air_boot_import();
  assert(!strcmp(air_import_status,"configuration-directory") && !air_boot_buffer);
  st->count=1;
+#ifdef SRVROS_INTEL_GT_EARLY
+ st->crc=air_system_crc(st);
+#endif
  test_metadata[sizeof(test_boot_record)-1]^=1;
  air_boot_import();
  assert(!strcmp(air_import_status,"configuration-record") && !air_boot_buffer);
@@ -2102,7 +2141,11 @@ static int test_efi_import(void) {
  test_nvs.length-=4096;
  air_boot_import();
  assert(!strcmp(air_import_status,"configuration-record") && !air_boot_buffer);
+#ifdef SRVROS_INTEL_GT_EARLY
+ directory_entry->type=LIMINE_MEMMAP_USABLE;
+#else
  directory.type=LIMINE_MEMMAP_USABLE;
+#endif
  air_boot_import();
  assert(!strcmp(air_import_status,"configuration-directory") && !air_boot_buffer);
  puts("EFI staged memory, display and seven-entry handoff: PASS");

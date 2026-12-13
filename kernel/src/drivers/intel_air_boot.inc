@@ -15,7 +15,10 @@ static volatile struct limine_efi_system_table_request air_efi_request = {
 struct air_efi_system {
     uint64_t signature;
     uint32_t revision,header_size;
-    uint8_t unused[88];
+    uint32_t crc,reserved;
+    uint64_t vendor;
+    uint32_t firmware_revision,padding;
+    uint64_t console[6],runtime,boot;
     uint64_t count,entries;
 };
 struct air_efi_entry { uint64_t guid_lo,guid_hi,address; };
@@ -52,16 +55,44 @@ static const void *air_read_span(uint64_t pa,uint64_t size,uint64_t type)
     }
     return pmm_phys_to_virt(pa);
 }
+#ifdef SRVROS_INTEL_GT_EARLY
+_Static_assert(__builtin_offsetof(struct air_efi_system,boot)==96,"EFI boot services offset");
+static uint32_t air_system_crc(const struct air_efi_system *st)
+{
+    uint32_t crc=UINT32_MAX;
+    const uint8_t *bytes=(const uint8_t *)st;
+    for (unsigned i=0;i<sizeof(*st);i++) {
+        if (i<16 || i>=20) crc^=bytes[i];
+        for (unsigned b=0;b<8;b++) crc=(crc>>1)^((crc&1)?0xedb88320u:0);
+    }
+    return ~crc;
+}
+static bool air_services_exited(const struct air_efi_system *st)
+{
+    /* A notification alone cannot prove that the loader completed exit.
+     * Accept only the inspected x64 table layout and post-exit fields. */
+    if (st->header_size!=sizeof(*st) || st->reserved || st->boot || st->crc!=air_system_crc(st)) return false;
+    for (unsigned i=0;i<6;i++) if (st->console[i]) return false;
+    return true;
+}
+#endif
 static bool air_config_record(uint64_t *address)
 {
     const struct limine_efi_system_table_response *efi=air_efi_request.response;
+#ifdef SRVROS_INTEL_GT_EARLY
+    if (!efi || efi->revision) return false;
+#else
     if (!efi) return true;
+#endif
     uint64_t pa;
     if (!efi->address || !vmm_virt_to_phys((uintptr_t)efi->address,&pa) ||
         pmm_phys_to_virt(pa)!=efi->address || (pa&7)) return false;
     const struct air_efi_system *st=air_read_span(pa,sizeof(*st),LIMINE_MEMMAP_RESERVED_MAPPED);
     if (!st || st->signature!=0x5453595320494249ull || st->header_size<sizeof(*st) ||
         st->count>1024) return false;
+#ifdef SRVROS_INTEL_GT_EARLY
+    if (!air_services_exited(st)) return false;
+#endif
     if (!st->count) return true;
     if (!st->entries || (st->entries&7)) return false;
     const struct air_efi_entry *entries=air_read_span(st->entries,st->count*sizeof(*entries),
@@ -84,7 +115,7 @@ static bool air_boot_reserved(void)
     }
     return true;
 }
-static bool air_boot_pristine(void)
+static bool air_boot_scrubbed(void)
 {
     const uint64_t *ram=pmm_phys_to_virt(air_boot.ram);
     for (unsigned i=0;i<AIR_BOOT_FRAMES*512;i++) {
@@ -93,11 +124,39 @@ static bool air_boot_pristine(void)
     }
     return true;
 }
+#ifdef SRVROS_INTEL_GT_EARLY
+_Static_assert(sizeof(air_boot)+16<=4096 && sizeof(air_boot)%8==0,"EFI transfer layout");
+static bool air_exit_matches(const struct air_gpu_boot *r)
+{
+    if (r->oem_revision!=8 || r->length!=sizeof(*r) ||
+        !air_boot_range(r->ram,AIR_BOOT_FRAMES*4096) ||
+        !pmm_frame_has_tag(r->ram,PMM_FRAME_RESERVED)) return false;
+    const volatile uint64_t *ram=air_read_span(r->ram,4096,LIMINE_MEMMAP_ACPI_NVS);
+    if (!ram || ram[0]!=(AIR_BOOT_MARKER^r->ram) ||
+        __atomic_load_n(ram+1,__ATOMIC_ACQUIRE)!=(AIR_BOOT_EXIT^r->ram)) return false;
+    for (unsigned i=0;i<sizeof(*r)/8;i++) {
+        uint64_t word;
+        __builtin_memcpy(&word,(const uint8_t *)r+8*i,8);
+        if (ram[2+i]!=word) return false;
+    }
+    return ram[1]==(AIR_BOOT_EXIT^r->ram);
+}
+static bool air_boot_pristine(void)
+{
+    if (!air_exit_matches(&air_boot)) return false;
+    const volatile uint64_t *ram=pmm_phys_to_virt(air_boot.ram);
+    for (unsigned i=2+sizeof(air_boot)/8;i<AIR_BOOT_FRAMES*512;i++)
+        if (ram[i]!=(i%512 ? 0 : AIR_BOOT_MARKER^air_boot.ram^(i/512))) return false;
+    return true;
+}
+#else
+#define air_boot_pristine air_boot_scrubbed
+#endif
 static bool air_valid_record(const struct air_gpu_boot *r)
 {
     uint8_t sum=0;
 #ifdef SRVROS_INTEL_GT_EARLY
-    if (r->oem_revision!=7 || r->length!=sizeof(*r) || r->state!=AIR_BOOT_CAPTURED ||
+    if (r->oem_revision!=8 || r->length!=sizeof(*r) || r->state!=AIR_BOOT_CAPTURED ||
         r->seed_passes!=2 || r->seed_command!=7 || r->mmio!=0xc0000000 ||
         r->aperture!=0xb0000000 || r->scanout.first_pte!=0x8c001001) return false;
     for (unsigned i=0;i<26;i++)
@@ -159,6 +218,18 @@ static bool air_valid_record(const struct air_gpu_boot *r)
         r->revision==1 && r->state<=AIR_BOOT_CAPTURED &&
         r->first==AIR_BOOT_SLOT && r->protocols<=32 && r->firmware_files<=4 && r->firmware_files<=r->driver_opens;
 }
+static bool air_import_candidate(void)
+{
+#ifdef SRVROS_INTEL_GT_EARLY
+    /* The VM can verify transport on a no-GPU record. Admission still
+     * requires a captured Air and checks the whole arena again below. */
+    const struct air_gpu_boot *r=&air_boot_candidate;
+    bool transferred=air_exit_matches(r);
+    console_printf("intel-efi-exit: transferred=%u gpu_grant=0\n",(uint64_t)transferred);
+    if (!transferred) return false;
+#endif
+    return air_valid_record(&air_boot_candidate);
+}
 static const char *air_transport;
 static void air_boot_import(void)
 {
@@ -177,7 +248,7 @@ static void air_boot_import(void)
         const struct air_gpu_boot *record=air_read_span(config,sizeof(*candidate),LIMINE_MEMMAP_ACPI_NVS);
         if (!record || !pmm_frame_has_tag(config,PMM_FRAME_RESERVED) || config<AIR_BOOT_FRAMES*4096) return;
         __builtin_memcpy(&air_boot_candidate,record,sizeof(air_boot_candidate));
-        if (!air_valid_record(&air_boot_candidate) || air_boot_candidate.ram!=config-AIR_BOOT_FRAMES*4096) return;
+        if (air_boot_candidate.ram!=config-AIR_BOOT_FRAMES*4096 || !air_import_candidate()) return;
         candidate=&air_boot_candidate;
     }
     for (uint64_t i=0;i<acpi_table_count();i++) {
@@ -199,7 +270,7 @@ static void air_boot_import(void)
         air_transport="acpi";
         air_import_status="invalid";
         __builtin_memcpy(&air_boot_candidate,record,t->length);
-        if (air_boot_candidate.length!=t->length || !air_valid_record(&air_boot_candidate)) return;
+        if (air_boot_candidate.length!=t->length || !air_import_candidate()) return;
         candidate=&air_boot_candidate;
     }
     if (!candidate) return;

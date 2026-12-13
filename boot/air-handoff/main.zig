@@ -1,4 +1,4 @@
-// GRUB starts this probe, then directly chainloads Limine from the same ESP.
+// GRUB starts the probe. Only the early profile launches Limine itself.
 const std = @import("std");
 const efi = std.os.uefi;
 const wire = @cImport(@cInclude("srvros/air_gpu_boot.h"));
@@ -707,7 +707,7 @@ fn publish(bs: *Services, file: ?*File, comptime captureRecord: anytype) Status 
     r.revision = 1;
     r.oem = "SRVROS".*;
     r.table_id = "BDWBOOT1".*;
-    r.oem_revision = if (early) 7 else 6;
+    r.oem_revision = if (early) 8 else 6;
     r.first = wire.AIR_BOOT_SLOT;
     var clients: ?Eg2Clients = null;
     captureRecord(bs, &r, &clients) catch {
@@ -770,6 +770,7 @@ fn publish(bs: *Services, file: ?*File, comptime captureRecord: anytype) Status 
     };
     mark(file, .install, @intFromEnum(installed));
     if (installed != .success) bs.freePages(address[0..count]) catch {};
+    if (early and installed == .success) exit_owner = .{ .record = r, .pages = address };
     return installed;
 }
 pub fn run(comptime captureRecord: anytype) Status {
@@ -908,7 +909,130 @@ pub fn runPeerPreflight() Status {
     return .success;
 }
 
+// The EFI application must remain loaded until the child exits boot services.
+// A returned GRUB helper cannot safely own this notification.
+const ExitOwner = struct {
+    record: Record,
+    pages: [*]align(4096) efi.Page,
+    fired: bool = false,
+
+    fn transfer(self: *ExitOwner) void {
+        const marker: *volatile u64 = @ptrCast(@alignCast(&self.pages[0][8]));
+        const repeated = self.fired;
+        self.fired = true;
+        if (repeated or marker.* != 0) {
+            marker.* = 0;
+            return;
+        }
+        const base = @intFromPtr(self.pages);
+        if (self.record.ram != base) return;
+        // No EFI services, logging, device protocols or allocation in this path.
+        for (0..wire.AIR_BOOT_FRAMES) |i| {
+            const words: *const volatile [512]u64 = @ptrCast(&self.pages[i]);
+            for (0..512) |j| {
+                const expected = if (j == 0) wire.AIR_BOOT_MARKER ^ base ^ i else 0;
+                if (words[j] != expected) return;
+            }
+        }
+        self.pages[0][16..][0..@sizeOf(Record)].* = std.mem.asBytes(&self.record).*;
+        @atomicStore(u64, @as(*u64, @ptrCast(@alignCast(&self.pages[0][8]))), wire.AIR_BOOT_EXIT ^ base, .release);
+    }
+
+    fn notify(_: efi.Event, ctx: ?*anyopaque) callconv(cc) void {
+        const owner: *ExitOwner = @ptrCast(@alignCast(ctx.?));
+        owner.transfer();
+    }
+};
+
+const DevicePath = efi.protocol.DevicePath;
+fn nextNode(node: *const DevicePath) *const DevicePath {
+    return @ptrCast(@as([*]const u8, @ptrCast(node)) + node.length);
+}
+fn filePart(node: *const DevicePath, comptime len: usize) ![len]u16 {
+    if (node.type != .media or node.subtype != 4 or node.length != 4 + 2 * (len + 1)) return error.ForeignPath;
+    const input: *align(1) const [len + 1]u16 = @ptrCast(@as([*]const u8, @ptrCast(node)) + 4);
+    if (input[len] != 0) return error.ForeignPath;
+    return input[0..len].*;
+}
+fn isEnd(node: *const DevicePath) bool {
+    return node.type == .end and node.subtype == 255 and node.length == 4;
+}
+const loader_prefix = std.unicode.utf8ToUtf16LeStringLiteral("\\EFI\\srvros\\");
+const loader_suffix = std.unicode.utf8ToUtf16LeStringLiteral("\\loader\\AIRBOOT.EFI");
+const loader_name = std.unicode.utf8ToUtf16LeStringLiteral("BOOTX64.EFI");
+const path_len = loader_prefix.len + 16 + loader_suffix.len;
+
+fn sibling(node: *const DevicePath) ![path_len]u16 {
+    var path: [path_len]u16 = undefined;
+    const dir = path_len - loader_name.len - 1;
+    if (node.length == 4 + 2 * (dir + 1)) {
+        // GRUB supplies directory and base name in separate media nodes.
+        path[0..dir].* = try filePart(node, dir);
+        path[dir] = '\\';
+        const file = nextNode(node);
+        path[dir + 1 ..].* = try filePart(file, loader_name.len);
+        if (!isEnd(nextNode(file))) return error.ForeignPath;
+    } else {
+        path = try filePart(node, path_len);
+        if (!isEnd(nextNode(node))) return error.ForeignPath;
+    }
+    if (!std.mem.startsWith(u16, &path, loader_prefix) or !std.mem.endsWith(u16, &path, loader_suffix)) return error.ForeignPath;
+    for (path[loader_prefix.len..][0..16]) |c| {
+        if (!(c >= '0' and c <= '9') and !(c >= 'a' and c <= 'f')) return error.ForeignPath;
+    }
+    path[path_len - loader_name.len ..].* = loader_name.*;
+    return path;
+}
+
+fn childImage(bs: *Services) !Handle {
+    const image = (try bs.openProtocol(efi.protocol.LoadedImage, efi.handle, .{ .get_protocol = .{} })) orelse return error.NoImage;
+    const device = image.device_handle orelse return error.NoDevice;
+    const dp = (try bs.openProtocol(efi.protocol.DevicePath, device, .{ .get_protocol = .{} })) orelse return error.NoDevice;
+    const path = try sibling(image.file_path);
+    // Copy only this volume's device prefix. Bound the walk and reject multi-instance paths.
+    var storage: [4096]u8 = undefined;
+    var pos: usize = 0;
+    var cur: *const DevicePath = dp;
+    const bytes = 4 + 2 * (path_len + 1);
+    while (!isEnd(cur)) {
+        if (cur.type == .end or cur.length < 4 or pos + cur.length > storage.len - bytes - 4) return error.ForeignPath;
+        @memcpy(storage[pos..][0..cur.length], @as([*]const u8, @ptrCast(cur))[0..cur.length]);
+        pos += cur.length;
+        cur = nextNode(cur);
+    }
+    if (pos == 0) return error.ForeignPath;
+    storage[pos..][0..4].* = .{ 4, 4, bytes, 0 };
+    @memcpy(storage[pos + 4 ..][0 .. 2 * path_len], std.mem.asBytes(&path));
+    storage[pos + bytes - 2 ..][0..6].* = .{ 0, 0, 0x7f, 255, 4, 0 };
+    const child: *const DevicePath = @ptrCast(&storage);
+    var handle: Handle = undefined;
+    if (bs._loadImage(false, efi.handle, child, null, 0, &handle) != .success) return error.ChildLoad;
+    return handle;
+}
+
+var exit_owner: ExitOwner = undefined;
+fn launch(bs: *Services) Status {
+    const child = childImage(bs) catch return .load_error;
+    const status = run(capture);
+    if (status != .success) {
+        _ = bs._unloadImage(child);
+        return status;
+    }
+    var event: efi.Event = undefined;
+    const armed = bs._createEvent(@bitCast(efi.EventType.signal_exit_boot_services), .notify, ExitOwner.notify, &exit_owner, &event);
+    if (armed != .success) {
+        _ = bs._unloadImage(child);
+        return armed;
+    }
+    const result = bs._startImage(child, null, null);
+    // Never unload a live callback. A failed child cannot grant a later boot.
+    if (bs._closeEvent(event) != .success) while (true) asm volatile ("pause");
+    @memset(exit_owner.pages[0][8..], 0);
+    return if (result == .success) .aborted else result;
+}
+
 pub fn main() Status {
+    if (early) return launch(efi.system_table.boot_services orelse return .unsupported);
     return run(capture);
 }
 
@@ -952,5 +1076,55 @@ test "early seed surveys reject every failed or changed word" {
         seedSnapshot(&m, &r) catch continue;
         seedSnapshot(&m, &r) catch continue;
         return error.AcceptedDrift;
+    }
+}
+
+test "early seed exit transfers exactly once and rejects dirty command pages" {
+    if (!early) return error.SkipZigTest;
+    var pages: [wire.AIR_BOOT_FRAMES]efi.Page align(4096) = @splat(@splat(0));
+    const base = @intFromPtr(&pages);
+    for (&pages, 0..) |*page, i| std.mem.writeInt(u64, page[0..8], wire.AIR_BOOT_MARKER ^ base ^ i, .little);
+    var owner = ExitOwner{ .record = std.mem.zeroes(Record), .pages = &pages };
+    owner.record.ram = base;
+    const marker = pages[0][8..16];
+    for (&pages) |*page| {
+        for ([_]usize{ 0, 8, 16, 4095 }) |offset| {
+            owner.fired = false;
+            page[offset] ^= 1;
+            owner.transfer();
+            try std.testing.expectEqual(0, std.mem.readInt(u64, marker, .little));
+            if (page != &pages[0] or offset != 8) page[offset] ^= 1;
+            owner.transfer();
+            try std.testing.expectEqual(0, std.mem.readInt(u64, marker, .little));
+        }
+    }
+    owner.fired = false;
+    owner.record.ram ^= 4096;
+    owner.transfer();
+    try std.testing.expectEqual(0, std.mem.readInt(u64, marker, .little));
+    owner.fired = false;
+    owner.record.ram = base;
+    owner.transfer();
+    try std.testing.expectEqual(wire.AIR_BOOT_EXIT ^ base, std.mem.readInt(u64, marker, .little));
+    try std.testing.expectEqualSlices(u8, std.mem.asBytes(&owner.record), pages[0][16..][0..@sizeOf(Record)]);
+    owner.transfer();
+    try std.testing.expectEqual(0, std.mem.readInt(u64, marker, .little));
+}
+
+test "early seed child is the sibling Limine on this release" {
+    const full = std.unicode.utf8ToUtf16LeStringLiteral("\\EFI\\srvros\\0123456789abcdef\\loader\\AIRBOOT.EFI");
+    const target = std.unicode.utf8ToUtf16LeStringLiteral("\\EFI\\srvros\\0123456789abcdef\\loader\\BOOTX64.EFI");
+    const bytes = 4 + 2 * (path_len + 1);
+    var data: [bytes + 4]u8 = @splat(0);
+    data[0..4].* = .{ 4, 4, bytes, 0 };
+    @memcpy(data[4..][0 .. 2 * path_len], std.mem.asBytes(full)[0 .. 2 * path_len]);
+    data[bytes..].* = .{ 0x7f, 255, 4, 0 };
+    const node: *const DevicePath = @ptrCast(&data);
+    const actual = try sibling(node);
+    try std.testing.expectEqualSlices(u16, target, &actual);
+    for ([_]usize{ 0, 1, 2, 4, 4 + 2 * loader_prefix.len, bytes - 4, bytes - 2, bytes + 1 }) |i| {
+        data[i] ^= 128;
+        try std.testing.expectError(error.ForeignPath, sibling(node));
+        data[i] ^= 128;
     }
 }

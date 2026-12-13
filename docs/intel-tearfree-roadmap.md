@@ -71,7 +71,7 @@ make test-intel-gt-early
 make test-intel-gt-early-q35
 ```
 
-Only `build/intel-gt-early/{AIRBOOT.EFI,srvros.elf}` uses the revision 7
+Only `build/intel-gt-early/{AIRBOOT.EFI,srvros.elf}` uses the revision 8
 record and `srvros.intel-ring=gt-bootstrap-early-v1`. The
 [VM test](../tools/test_intel_gt_early_q35.py) supplies the full recipe.
 Keep this pair off the Air until there is a pre-driver recovery and
@@ -84,7 +84,18 @@ are available only through RAM and serial until a verified return.
    command and all 26 existing translations at slots 12352 through
    12377 twice. Each high word brackets its low word. The two holes in
    the command image are included. The helper leaves EG2 bound.
-2. From kernel entry the dedicated display access code rejects ordinary
+2. [AIRBOOT](../boot/air-handoff/main.zig) loads the sibling Limine
+   image on the same EFI volume before the survey. The path must name
+   the same 16-digit release. The helper remains loaded as the parent of
+   Limine and registers an exit event before starting it. If Limine
+   returns, the parent closes the event and clears any transfer record.
+3. During the [UEFI exit notification](https://uefi.org/sites/default/files/resources/UEFI_Spec_2_8_C_Jan_2021.pdf#page=223)
+   the parent checks all 19 reserved command pages, including the marker
+   on each page. The callback calls no services and uses no device
+   protocols. It copies the complete EFI record to byte 16 of page zero,
+   then publishes a marker bound to the physical base at byte 8. A
+   repeated notification invalidates the transfer.
+4. From kernel entry the dedicated display access code rejects ordinary
    CPU entrants, including between internal leases. Before console
    attachment the boot CPU selects the observer and takes the first
    lease. After VMM and reference clock setup the
@@ -92,15 +103,27 @@ are available only through RAM and serial until a verified return.
    discovery, checks the EFI record against the live device and panel,
    then runs the existing reset trial before LAPIC, USB and storage
    startup. All three command range surveys must match the EFI record.
-3. A clean return requires restored device and peer state, a released
-   command range, unchanged EFI storage and no retained display lease.
+5. The [importer](../kernel/src/drivers/intel_air_boot.inc) checks
+   the x64 EFI system table length and CRC32. It requires the six
+   console fields and boot services pointer to be clear after
+   [successful exit](https://uefi.org/sites/default/files/resources/UEFI_Specification_2_and_Errata_Sept16_08.pdf#page=224).
+   It compares the exit copy with the published display record and
+   verifies the entire reserved range before use. Command staging consumes this record in
+   place. No additional page escapes peer DMA exclusion. A clean return
+   requires restored device and peer state, a released command range,
+   scrubbed staging pages and no retained display lease.
    Only then may the console attach and normal device startup proceed.
    Late capture reports that attempt without repeating the reset.
 
-The interval between EFI observations and kernel entry remains outside
-this controller. AIRBOOT returns to GRUB and Limine exits boot services.
-[UEFI exit notifications](https://uefi.org/sites/default/files/resources/UEFI_Spec_2_8_final.pdf#page=222)
-can run during that exit. The [unit record](machines/macbookair7-2-current.md)
+Q35 checks that the kernel sees exactly one matching transfer through
+the nested loader, rejects an incompatible profile and receives no
+record when booted directly through Limine. A no-GPU machine can verify
+transport but must stop before reset. The physical address marker and
+record comparison detect inconsistency. They provide no authentication
+against another writer able to change both copies.
+
+The exit event transfers private staging memory only. Other firmware
+callbacks can still run. The [unit record](machines/macbookair7-2-current.md)
 documents Apple display callbacks and controller teardown. Matching
 samples cannot exclude intervening writes or later SMM activity.
 

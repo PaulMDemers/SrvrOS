@@ -63,7 +63,8 @@ struct air_gpu_boot {
     /* OEM revision 6. Both firmware passes observed all consecutive PTEs. */
     struct air_boot_scanout scanout;
 #ifdef SRVROS_INTEL_GT_EARLY
-    /* OEM revision 7. Two matching EFI observations, never a page grant. */
+    /* OEM revision 8. Exit notification transfers the private NVS image only. */
+#define AIR_BOOT_EXIT 0x4558495441495238ULL
     uint32_t seed_passes, seed_command;
     uint64_t seed_entries[26];
 #endif

@@ -628,7 +628,7 @@ static void test_prepare_boot(void) {
         .layout={.source=0x059f0383,.stride=6144},
         .scanout={.first_pte=0x8c001001ull+test_efi_scanout_delta,.pages=AIR_BOOT_SCANOUT_PAGES}};
 #ifdef SRVROS_INTEL_GT_EARLY
-    test_boot_record.oem_revision=7;
+    test_boot_record.oem_revision=8;
     test_boot_record.driver_opens=1;
     test_boot_record.firmware_files=1;
     const uint8_t eg2[16]={0x1b,0xe5,0xb4,0x0c,0xca,0xa3,0xfe,0x4a,0xb5,0xb6,0xcb,0x38,0x7e,0xd1,0xae,0xe3};
@@ -653,9 +653,26 @@ static void test_prepare_boot(void) {
     assert(memory.entry_count<16);
     for(unsigned i=0;i<memory.entry_count;i++)test_boot_ranges[i]=memory.entries[i];
     test_boot_ranges[memory.entry_count++]=&test_nvs;
+#ifdef SRVROS_INTEL_GT_EARLY
+    static struct limine_efi_system_table_response efi;
+    static struct limine_memmap_entry directory;
+    struct air_efi_system *st=(void *)test_efi_directory;
+    *st=(struct air_efi_system){.signature=0x5453595320494249ull,.header_size=sizeof(*st)};
+    st->crc=air_system_crc(st);
+    directory=(struct limine_memmap_entry){.type=LIMINE_MEMMAP_RESERVED_MAPPED,
+        .base=(uintptr_t)st,.length=sizeof(test_efi_directory)};
+    assert(memory.entry_count<16);
+    test_boot_ranges[memory.entry_count++]=&directory;
+    efi.address=st;
+    air_efi_request.response=&efi;
+#endif
     memory.entries=test_boot_ranges;
     memset(test_command_ram,0,sizeof(test_command_ram));
     for(unsigned i=0;i<AIR_BOOT_FRAMES;i++)((uint64_t *)test_command_ram)[512*i]=AIR_BOOT_MARKER^TEST_COMMAND_PA^i;
+#ifdef SRVROS_INTEL_GT_EARLY
+    ((uint64_t *)test_command_ram)[1]=AIR_BOOT_EXIT^TEST_COMMAND_PA;
+    memcpy(test_command_ram+4,&test_boot_record,sizeof(test_boot_record));
+#endif
 }
 #endif
 uint64_t acpi_table_count(void){
