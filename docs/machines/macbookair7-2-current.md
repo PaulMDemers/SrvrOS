@@ -8,6 +8,18 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
+## December 13 physical handoff confirmed
+
+PR 301 base `e6d4cbc22`, main `a6557c7d3`. PRs 567, 574 and 590
+remain separate. On the Air, release `37b13e1ccd64c386` recorded EFI
+capture step 6, successful installation and transfer through the UEFI
+configuration table. Session `0006627e9b6f1d2a-00` verified all 51 pages,
+the 1440 by 900 tiled plane, backing, window, GT and firmware preflight.
+Both receipts stopped before wake with no reset or flip. Ubuntu recovered.
+Scope is a separate bounded forcewake and engine census with display and
+audio exclusion, clean return and USB evidence before ring changes.
+Keep the recovery entry and the original handoff checks.
+
 ## December 13 black screen investigation
 
 PR 301 base `f6b8c40b5`, main `a6557c7d3`. PRs 567, 574 and 590
@@ -17,8 +29,7 @@ The cause and last hardware action remain unknown. The separate
 [handoff observer](../intel-tearfree-roadmap.md#diagnosing-a-silent-early-stop-on-air72)
 stops before forcewake and reports clean refusals. Q35 saved the refusal
 to an exFAT fixture and recorded GRUB and EFI progress. The missing-helper
-fallback recorded a load failure and halted on missing USB. Use this
-observer for the next physical trial. Keep the accepted recovery entry.
+fallback recorded a load failure and halted on missing USB. The physical result above supersedes this plan.
 
 ## December 13 post-EFI scanout
 

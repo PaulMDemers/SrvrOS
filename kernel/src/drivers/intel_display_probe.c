@@ -1086,11 +1086,15 @@ bool intel_early_seed_imported(void)
 #ifdef SRVROS_INTEL_GT_HANDOFF_ONLY
 /* Sample once before releasing the boot CPU. Replay only cached metadata
  * after USB startup, when the console history can already have wrapped. */
-const char *intel_observation_cpu(void)
+const char *intel_observation_finish(void)
 {
     if (!bootstrap_smi_supported()) return "cpu";
     if (bootstrap_smi_count(BOOT_SMI_START)!=air_boot.seed_smi) return "smi-changed";
+#ifdef SRVROS_INTEL_GT_WAKE_ONLY
+    return intel_gt_wake_probe_report(INTEL_GT_PARK_DEFAULT) ? "after-wake" : "wake-refused";
+#else
     return "before-wake";
+#endif
 }
 bool intel_observation_clean(void)
 {
@@ -1099,9 +1103,14 @@ bool intel_observation_clean(void)
 }
 void intel_observation_report(const char *stop)
 {
-    console_printf("intel-handoff-check: stop=%s import=%s transport=%s display=%s backing=%u window=%u wake=0 reset=0 flip=0\n",
+    unsigned writes=0;
+#ifdef SRVROS_INTEL_GT_WAKE_ONLY
+    writes=wake_census.writes;
+    wake_census_report();
+#endif
+    console_printf("intel-handoff-check: stop=%s import=%s transport=%s display=%s backing=%u window=%u wake=%u reset=0 flip=0\n",
         stop,air_import_status,air_transport,intel_capture_status_name(result.status),
-        (uint64_t)backing.status,(uint64_t)window_result.status);
+        (uint64_t)backing.status,(uint64_t)window_result.status,(uint64_t)writes);
 }
 #endif
 

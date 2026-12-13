@@ -809,7 +809,9 @@ bool vmm_map_page_in_space(uint64_t space,uint64_t v,uint64_t p,uint64_t flags) 
     if(!strcmp(engine_mode,"interval-map-slot") && v==BACKING_VA+0x1d000)return false;
     if(v==BACKING_VA+0x1d000)assert(!writable && flags==(VMM_PAGE_NO_EXECUTE|VMM_PAGE_CACHE_DISABLE));
 #endif
-#ifdef SRVROS_INTEL_GT_BOOTSTRAP_NATIVE
+#ifdef SRVROS_INTEL_GT_WAKE_ONLY
+    if(v>=WAKE_VA && v<WAKE_VA+WAKE_MAPS*4096)writable=v==WAKE_VA;
+#elif defined(SRVROS_INTEL_GT_BOOTSTRAP_NATIVE)
     if((v>=WAKE_VA+3*4096 && v<=WAKE_VA+7*4096) || v==WAKE_VA+9*4096 || v==WAKE_VA+14*4096)writable=true;
 #elif defined(SRVROS_INTEL_NONZERO_RESET)
     if((v>=WAKE_VA+3*4096 && v<=WAKE_VA+7*4096) || v==WAKE_VA+9*4096)writable=true;
@@ -1182,6 +1184,8 @@ int main(int argc,char **argv) {
 #else
     snprintf(ring_recipe,sizeof ring_recipe,"%s srvros.intel-ring=gt-bootstrap-arena-v1",completion_recipe);
 #endif
+#elif defined(SRVROS_INTEL_GT_WAKE_ONLY)
+    snprintf(ring_recipe,sizeof ring_recipe,"%s srvros.intel-ring=gt-bootstrap-wake-check-v1",completion_recipe);
 #elif defined(SRVROS_INTEL_GT_SCANOUT)
     snprintf(ring_recipe,sizeof ring_recipe,"%s srvros.intel-ring=gt-bootstrap-scanout-v1",completion_recipe);
 #elif defined(SRVROS_INTEL_GT_EARLY)
@@ -1396,7 +1400,7 @@ shutdown_check_lifetime();
  }
 #endif
 if(good){
-#ifdef SRVROS_INTEL_GT_FLUSH
+#if defined(SRVROS_INTEL_GT_FLUSH) && !defined(SRVROS_INTEL_GT_WAKE_ONLY)
  assert(wake_writes==6);
 #else
  assert(wake_writes==3);

@@ -35,7 +35,7 @@ static bool early_select(const char *cmdline)
 }
 
 #ifdef SRVROS_INTEL_GT_HANDOFF_ONLY
-extern const char *intel_observation_cpu(void);
+extern const char *intel_observation_finish(void);
 extern bool intel_observation_clean(void);
 extern void intel_observation_report(const char *);
 static const char *early_stop;
@@ -63,7 +63,7 @@ static bool early_takeover(void)
     pci_init();
     intel_display_probe_boot(fb);
 #ifdef SRVROS_INTEL_GT_HANDOFF_ONLY
-    /* This image cannot enter the wake/reset path. A refusal may be logged
+    /* These observation images stop before ring control. A refusal may be logged
      * only after all transient mappings and display tokens are gone. */
     early_stop=early_observe(fb);
     if (!early_serial() || !intel_observation_clean() ||
@@ -73,7 +73,11 @@ static bool early_takeover(void)
         else if (!intel_handoff_probe_report()) early_stop="handoff";
         else if (!intel_gt_preflight_probe_report()) early_stop="preflight";
         else if (!intel_gt_firmware_probe_report()) early_stop="firmware";
-        else early_stop=intel_observation_cpu();
+        else {
+            if (!early_serial() || !intel_observation_clean() || !display_access_allowed() ||
+                !display_present_handoff_idle()) return false;
+            early_stop=intel_observation_finish();
+        }
     }
     if (!early_serial() || !intel_observation_clean() || !display_access_allowed() ||
         !display_present_handoff_idle() || intel_gt_wake_retained() ||

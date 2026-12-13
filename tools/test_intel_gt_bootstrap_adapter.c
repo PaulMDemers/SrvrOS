@@ -1238,6 +1238,18 @@ static bool intel_display_test_bootstrap_display(unsigned p,unsigned i,uint32_t 
  return !bf("display-read",bdisplay);
 }
 static bool intel_display_test_bootstrap_expected(void) {
+#ifdef SRVROS_INTEL_GT_WAKE_ONLY
+ wake_cache_fail=!strcmp(bootstrap_mode,"wake-cache");
+ wake_map_fail=!strcmp(bootstrap_mode,"wake-map");
+ wake_retire_fail=!strcmp(bootstrap_mode,"wake-retire");
+ wake_uncertain=!strcmp(bootstrap_mode,"wake-uncertain");
+ wake_no_ack=!strcmp(bootstrap_mode,"wake-no-ack");
+ wake_fw_after=!strcmp(bootstrap_mode,"wake-fw-after");
+ if(!strcmp(bootstrap_mode,"wake-recipe"))wake_cmd.cmdline="srvros.intel-wake=trial";
+ if(!strcmp(bootstrap_mode,"wake-loader"))wake_loader.version="unknown";
+ if(!strcmp(bootstrap_mode,"wake-efi"))wake_firmware.firmware_type=1;
+ return !strcmp(bootstrap_mode,"pass");
+#endif
 #ifdef SRVROS_INTEL_GT_FLUSH
  if(!strcmp(bootstrap_mode,"pipe-writer") || !strcmp(bootstrap_mode,"boot-page-valid") ||
     !strcmp(bootstrap_mode,"driver-page-occupied") || !strcmp(bootstrap_mode,"driver-traffic-read") ||
@@ -2247,6 +2259,22 @@ int main(int argc,char **argv) {
 #endif
  char *args[]={argv[0],"--wake-engine-report",NULL};
  int code=original_display_fixture_main(2,args);
+#ifdef SRVROS_INTEL_GT_WAKE_ONLY
+ wake_census_report();
+ assert(!ring_native.result.object && !gt_bootstrap_native.object && !native.stage && !native.stores &&
+        !bcommands && !bwrites && !pulses && !model_arms && !air_idle.attempted && gpu_command==7);
+ if(!strcmp(bootstrap_mode,"pass")) {
+  assert(wake_census.complete && wake_census.restored && wake_census.engines.reads==92);
+  assert(wake_writes==3 && !intel_gt_wake_retained() && display_access_allowed());
+ } else {
+  /* The mapping fixture fails after publishing its PTE. */
+  if(wake_map_fail)assert(pa[INTEL_CAPTURE_PAGES+1] && !wake_writes);
+  bool retained=wake_map_fail || wake_retire_fail || wake_uncertain || wake_no_ack || wake_fw_after;
+  assert(!wake_census.complete && intel_gt_wake_retained()==retained);
+  if(!retained)assert(!wake_writes && !joint_terminal() && display_access_allowed());
+ }
+ return code;
+#endif
  bootstrap_churn_stack();
 #ifdef SRVROS_INTEL_GT_FLUSH
  if(test_efi_scanout_delta) {

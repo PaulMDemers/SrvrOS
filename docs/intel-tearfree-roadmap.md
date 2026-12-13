@@ -42,6 +42,32 @@ A GRUB state of `loaded` alone only proves GRUB loaded the helper.
 Look for the EFI checkpoints and survey error, then the kernel's
 handoff summary. Missing evidence leaves later phases unknown.
 
+## Isolating forcewake on Air7,2
+
+Once the handoff observation reaches `before-wake`, qualify the temporary
+display audio DMA exclusion and one forcewake cycle independently. The
+wake check uses the same EFI transfer, boot CPU, mapping checks and audio
+ownership code as the flip. Only the request page is writable among the
+15 GPU aliases. It takes two engine and context samples and retires the
+aliases and both leases. A lost acknowledgment or ambiguous return can
+halt before USB. The EFI trace remains available after reboot.
+
+```sh
+make test-intel-gt-wake-check
+make test-intel-gt-wake-check-q35
+python3 tools/hardware_boot.py stage --intel-gt-wake-check --laptop-probe-volume "$VOLUME"
+python3 tools/test_intel_gt_early_q35.py --release "$RELEASE"
+```
+
+On the Air, require the matching release, nonce and completed USB session.
+The `intel-wake-check` summary must show 15 maps retired, three request
+writes, closed and restored owners, and a complete census. Check the two
+samples and 92 reads under `intel-wake-census` and the final
+`intel-handoff-check` stop of `after-wake`. A saved refusal only establishes
+where the trial stopped. Pending work, cache visibility and transfer of the
+ring remain separate questions. The wake image excludes ring control,
+reset, GGTT stores and presentation.
+
 ## Post-EFI display-only flip on Air7,2
 
 The opt-in [scanout kernel](../kernel/src/drivers/intel_gt_native_flip.inc)

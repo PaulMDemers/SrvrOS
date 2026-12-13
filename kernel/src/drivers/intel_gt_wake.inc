@@ -381,6 +381,8 @@ static bool wake_map_admitted(struct wake_adapter *a,unsigned i) {
     }
     if(!backing_range_reserved(physical,4096))return false;
     uint64_t flags=VMM_PAGE_NO_EXECUTE|VMM_PAGE_CACHE_DISABLE|(i?0:VMM_PAGE_WRITABLE);
+    /* Only the request page is writable for the wake census. */
+#ifndef SRVROS_INTEL_GT_WAKE_ONLY
 #if defined(SRVROS_INTEL_BLITTER_TRIAL) || defined(SRVROS_INTEL_RESET_READY_TRIAL) || defined(SRVROS_INTEL_BCS_RESET_TRIAL) || defined(SRVROS_INTEL_RING_TRANSITION)
     if(i==7)flags|=VMM_PAGE_WRITABLE;
 #endif
@@ -392,6 +394,7 @@ static bool wake_map_admitted(struct wake_adapter *a,unsigned i) {
 #endif
 #ifdef SRVROS_INTEL_GT_BOOTSTRAP_NATIVE
     if(i==14)flags|=VMM_PAGE_WRITABLE;
+#endif
 #endif
     if(!vmm_map_page_in_space(a->fw.gt.a.common.cr3,va,physical,flags)) {
         if(vmm_virt_to_phys_in_space(a->fw.gt.a.common.cr3,va,&old))a->uncertain=true;
@@ -634,6 +637,28 @@ static bool wake_fw_quiet(const struct intel_fw_result *r) {
     return true;
 }
 #endif
+#ifdef SRVROS_INTEL_GT_WAKE_ONLY
+/* Use the scanout admission and audio lease through the first census.
+ * All stored fields are values. No live hardware is read during replay. */
+#define WAKE_CENSUS_ONLY 1
+static struct {
+    unsigned grants,maps,retired,writes,state,reason,admission,audio,rc6;
+    bool opened,checked,closed,restored,complete;
+    struct intel_completion_result engines;
+} wake_census;
+static void wake_census_report(void)
+{
+    console_printf("intel-wake-check: grants=%u maps=%u retired=%u rc6=%u admission=%u hda=%u opened=%u checked=%u closed=%u writes=%u state=%u reason=%u restored=%u complete=%u reset=0 ggtt=0 flip=0\n",
+        (uint64_t)wake_census.grants,(uint64_t)wake_census.maps,(uint64_t)wake_census.retired,
+        (uint64_t)wake_census.rc6,(uint64_t)wake_census.admission,(uint64_t)wake_census.audio,
+        (uint64_t)wake_census.opened,(uint64_t)wake_census.checked,(uint64_t)wake_census.closed,
+        (uint64_t)wake_census.writes,(uint64_t)wake_census.state,(uint64_t)wake_census.reason,
+        (uint64_t)wake_census.restored,(uint64_t)wake_census.complete);
+    if (wake_census.checked) completion_report_named(&wake_census.engines,"intel-wake-census");
+}
+#else
+#define WAKE_CENSUS_ONLY 0
+#endif
 static bool wake_terminal_retained;
 bool intel_gt_wake_retained(void) {return wake_terminal_retained;}
 bool intel_gt_wake_probe_report(enum intel_gt_park_mode park_mode) {
@@ -837,7 +862,9 @@ bool intel_gt_wake_probe_report(enum intel_gt_park_mode park_mode) {
 #endif
     bool acquired=false,before=false,after=false,released=false,opened=false,checked=false,closed=false,fw_after=false;
     uint32_t grants=0;uint64_t begin=0,end=0;
-#ifdef SRVROS_INTEL_GT_BOOTSTRAP_NATIVE
+#ifdef SRVROS_INTEL_GT_WAKE_ONLY
+    console_write("intel-wake-check: temporary display audio exclusion and forcewake for two engine samples\n");
+#elif defined(SRVROS_INTEL_GT_BOOTSTRAP_NATIVE)
 #if defined(SRVROS_INTEL_GT_PRACTICAL)
     console_write("intel-timing: PRACTICAL DIAGNOSTIC prep=250ms phase=100ms GT=500ms HDA=750ms outer=1s; no input, volume1%\n");
 #elif defined(SRVROS_INTEL_GT_SECONDS)
@@ -955,9 +982,9 @@ bool intel_gt_wake_probe_report(enum intel_gt_park_mode park_mode) {
                 #ifdef SRVROS_INTEL_COMPLETION_TRIAL
                 if(checked)(void)intel_completion_observe(&completion,&owner,(struct intel_completion_io){&a,engine_guard,completion_group,completion_context,now,COMPLETION_SAMPLE});
 #if defined(SRVROS_INTEL_RING_TRANSITION) || defined(SRVROS_INTEL_RING_RESET)
-                if(completion.complete)(void)ring_run(&a,&owner,&completion,grants==7 && f.recipe);
+                if(!WAKE_CENSUS_ONLY && completion.complete)(void)ring_run(&a,&owner,&completion,grants==7 && f.recipe);
 #ifdef SRVROS_INTEL_GT_BOOTSTRAP_NATIVE
-                if(ring_native.result.complete && !a.uncertain)bootstrap_run(&a,&owner);
+                if(!WAKE_CENSUS_ONLY && ring_native.result.complete && !a.uncertain)bootstrap_run(&a,&owner);
 #endif
 #ifdef SRVROS_INTEL_NONZERO_RESET
                 if(ring_native.result.complete && !a.uncertain)nonzero_run(&a,&owner,grants==7 && f.recipe);
@@ -1023,7 +1050,8 @@ bool intel_gt_wake_probe_report(enum intel_gt_park_mode park_mode) {
 #endif
 #endif
 #ifdef SRVROS_INTEL_GT_FLUSH
-                if (checked && !a.uncertain) closed = air_idle_trial(&a,&owner,grants);
+                if (checked && !a.uncertain)
+                    closed = WAKE_CENSUS_ONLY ? intel_gt_access_close(&owner) : air_idle_trial(&a,&owner,grants);
 #else
                 if(checked && !a.uncertain)closed=intel_gt_access_close(&owner);
 #endif
@@ -1049,7 +1077,7 @@ bool intel_gt_wake_probe_report(enum intel_gt_park_mode park_mode) {
 #endif
 #ifdef SRVROS_INTEL_GT_FLUSH
         /* The GT and HDA closing clocks above precede this independent read-only interval. */
-        if (clean && closed && after && air_rc6_count == 6 && air_idle.restore_end && joint.scope.state == IHG_CLOSED &&
+        if (!WAKE_CENSUS_ONLY && clean && closed && after && air_rc6_count == 6 && air_idle.restore_end && joint.scope.state == IHG_CLOSED &&
             !joint.scope.reason && joint.scope.hda.complete) {
             air_rc6_after_audio(&a, flags);
             clean = clean && !a.uncertain;
@@ -1068,6 +1096,26 @@ bool intel_gt_wake_probe_report(enum intel_gt_park_mode park_mode) {
     retained=retained || joint_terminal();
 #endif
     wake_terminal_retained=retained;
+#ifdef SRVROS_INTEL_GT_WAKE_ONLY
+    const bool restored=closed && after && fw_after && released && !retained &&
+        !owner.borrows && !owner.dependents && owner.writes==3 && owner.write_attempts==3 &&
+        owner.state==GT_ACCESS_CLOSED && !owner.reason && a.maps==WAKE_MAPS && a.retired==a.maps &&
+        joint.scope.state==IHG_CLOSED && !joint.scope.reason && joint.scope.hda.complete;
+    /* A pre-write refusal can be logged. A partial return must not enable clients. */
+    if ((owner.write_attempts && !restored) || a.maps!=a.retired || joint.maps!=joint.retired ||
+        (joint.scope.object && !joint.scope.hda.complete)) wake_terminal_retained=true;
+    wake_census=(__typeof__(wake_census)){
+        .grants=grants,.maps=a.maps,.retired=a.retired,.writes=owner.writes,.state=owner.state,
+        .reason=owner.reason,.admission=joint.admission,.audio=joint.scope.state,.rc6=air_rc6_count,
+        .opened=opened,.checked=checked,.closed=closed,.restored=restored,.engines=completion,
+        .complete=restored && !wake_terminal_retained && grants==GT_ACCESS_REQUIRED &&
+            air_rc6_count==2 && opened && checked && completion.complete &&
+            begin && end>begin && end-begin<=INTEL_DIAGNOSTIC_OUTER_US};
+    wake_census.engines.object=NULL;
+    wake_census.engines.parent=NULL;
+    joint_report();
+    return wake_census.complete;
+#endif
 #ifdef SRVROS_INTEL_GT_BOOTSTRAP_NATIVE
     bootstrap_report();
 #endif

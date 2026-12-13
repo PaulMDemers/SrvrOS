@@ -45,7 +45,7 @@ static bool intel_gt_preflight_probe_report(void) { return step(9); }
 static bool intel_gt_firmware_probe_report(void) { return step(10); }
 #ifdef SRVROS_INTEL_GT_HANDOFF_ONLY
 static int checks;
-const char *intel_observation_cpu(void)
+const char *intel_observation_finish(void)
 {
     assert(calls==10);
     return fault==16?"smi-changed":"before-wake";

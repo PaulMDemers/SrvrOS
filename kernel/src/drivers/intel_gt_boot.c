@@ -20,7 +20,7 @@ static bool recipe(const char *p,unsigned mode) {
   const char *start=p;unsigned n=0,bit=23;
   while(*p && *p!=' '){p++;if(++n>80 || ++total>2048)return false;}
   for(unsigned i=0;i<10;i++)if(equal(start,n,i==8 && (mode==5 || mode==6)?"srvros.intel-hda=lease-trial":i==8 && mode==4?"srvros.intel-hda=owner-trial":mode==3 && i==8?"srvros.intel-hda=read-only":names[i]))bit=i;
-#ifdef SRVROS_INTEL_GT_HANDOFF_ONLY
+#if defined(SRVROS_INTEL_GT_HANDOFF_ONLY) && !defined(SRVROS_INTEL_GT_WAKE_ONLY)
   if(bootstrap && bit==8)return false;
   if(bootstrap && equal(start,n,"srvros.intel-wake=disabled"))bit=8;
 #endif
@@ -61,7 +61,9 @@ static bool recipe(const char *p,unsigned mode) {
   if(mode==28 && equal(start,n,"srvros.intel-ring=nonzero-source-v1"))bit=14;
   if(mode==27 && equal(start,n,"srvros.intel-ring=nonzero-reset-v1"))bit=14;
   if(mode==24 && equal(start,n,bootstrap?
-#if defined(SRVROS_INTEL_GT_HANDOFF_ONLY)
+#if defined(SRVROS_INTEL_GT_WAKE_ONLY)
+ "srvros.intel-ring=gt-bootstrap-wake-check-v1":
+#elif defined(SRVROS_INTEL_GT_HANDOFF_ONLY)
  "srvros.intel-ring=gt-bootstrap-handoff-v1":
 #elif defined(SRVROS_INTEL_GT_SCANOUT)
  "srvros.intel-ring=gt-bootstrap-scanout-v1":
