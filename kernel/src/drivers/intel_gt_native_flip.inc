@@ -24,7 +24,7 @@ static struct {
     struct bdw_edp_baseline_report crc[3];
     unsigned tap;
     uint64_t serial,physical,epoch,begin;
-    unsigned maps,stage,stores,invalidations,leg;
+    unsigned maps,stage,stores,invalidations,leg,preflight_pages;
     bool published,restored,measured;
 } native;
 static uint32_t native_linear[BDW_PRIVATE_PIXELS];
@@ -50,6 +50,11 @@ static bool native_map(unsigned i,bool open)
 }
 
 static volatile uint64_t *native_ptes(void) { return (volatile uint64_t *)NATIVE_VA; }
+
+static bool native_invalidate_idle(void)
+{
+    return !*(volatile const uint32_t *)(NATIVE_VA+3*4096+8);
+}
 
 static bool native_invalidate(void)
 {
@@ -132,8 +137,8 @@ static bool native_prepare(void)
     return true;
 }
 
-/* Only after the existing one-page preflight has retired its invalidation
- * alias. Deny direct writes to the DRAM backing of all three PTE pages. */
+/* The display owner alone acquires the invalidation alias after memory
+ * maintenance. Deny direct writes to the backing of all three PTE pages. */
 static bool native_pin(void)
 {
     const uint64_t root=gt_device.root;
@@ -141,7 +146,7 @@ static bool native_pin(void)
         {NATIVE_PIPE,result.mmio_base+PIPE_WRITER_PAGE,1},
         {NATIVE_VA,NATIVE_GTT,3},{NATIVE_VA+3*4096,native_mmio[3],1},
         {NATIVE_VA+4*4096,native_mmio[4],1},{NATIVE_VA+5*4096,native_mmio[5],1}};
-    if (native.stage!=2 || gt_page.retired!=6 || !native_tree() ||
+    if (native.stage!=2 || !gt_page.returned || gt_page.retired || gt_page.mapped!=1 || !native_tree() ||
         !vmm_reserved_guard_exclude_io_range(&slot_widi.guard,root,NATIVE_TABLE,3)) return false;
     for (;native.maps<6;native.maps++)
         if (!native_map(native.maps,true)) return false;
@@ -150,18 +155,43 @@ static bool native_pin(void)
     return true;
 }
 
-static bool native_held(void)
+static bool native_writers_held(void)
 {
     uint64_t root=gt_device.root;
-    if (!native_owner(&native) || !independent_reopened || gt_device.stage!=DEVICE_REOPENING ||
-        !slot_pipe_writer_held() || pipe_writer.stage!=3 || native.maps!=6 ||
-        gt_bootstrap_native.last-native.begin>1000000)
+    if (!native_owner(&native) || !slot_pipe_writer_held() || pipe_writer.stage!=3 || native.maps!=6)
         return false;
     for (unsigned i=0;i<6;i++)
         if (!vmm_reserved_guard_writer_held(&slot_widi.guard,root,native_mmio[i],NATIVE_VA+i*4096,&pipe_writer) ||
             (i<3 && !vmm_reserved_guard_excludes_io_page(&slot_widi.guard,root,NATIVE_TABLE+i*4096)))
             return false;
     return true;
+}
+
+/* Refuse a foreign mapping or pending invalidation while PCI mastering
+ * is still off. Repeat the vector read after reopening and before stores. */
+static bool native_preflight(void)
+{
+    if (native.stage!=3 || native.preflight_pages || independent_reopened ||
+        gt_device.stage!=DEVICE_MEMORY_DONE || gt_bootstrap_native.command_writes!=1 ||
+        gt_bootstrap_native.pci_samples!=3 || !native_tree() || !native_writers_held()) return false;
+    uint64_t start=gt_bootstrap_native.last;
+    if (!native_invalidate_idle()) return false;
+    volatile const uint64_t *pte=native_ptes();
+    for (unsigned i=0;i<BDW_PRIVATE_PAGES;++i) {
+        if (!(i%32) && !native_writers_held()) return false;
+        if (pte[i]!=NATIVE_DUMMY) return false;
+        ++native.preflight_pages;
+    }
+    return native_writers_held() && native_invalidate_idle() &&
+        native_tree() && gt_bootstrap_native.last>start &&
+        gt_bootstrap_native.last-start<=BDW_BOOT_PHASE_US;
+}
+
+static bool native_held(void)
+{
+    return independent_reopened && gt_device.stage==DEVICE_REOPENING &&
+        native.preflight_pages==BDW_PRIVATE_PAGES && native_writers_held() &&
+        gt_bootstrap_native.last-native.begin<=1000000;
 }
 
 static uint64_t native_entry(unsigned i,bool bound)

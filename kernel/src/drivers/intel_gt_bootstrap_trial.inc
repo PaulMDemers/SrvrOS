@@ -395,6 +395,9 @@ static bool slot_queue_reopen_bound(void);
 static bool boot_driver_reserve(void);
 static bool slot_boot_page_preflight(void);
 static bool slot_boot_page_reopened(void);
+#ifdef SRVROS_INTEL_GT_SCANOUT
+static bool native_writers_held(void);
+#endif
 static bool slot_pipe_writer_open(void);
 static bool slot_pipe_writer_reopen_bound(void);
 static bool slot_pipe_writer_close(void);
@@ -413,12 +416,17 @@ static bool bootstrap_command(unsigned value) {
  if(value==7 && !command_returned())return bootstrap_fail(1024);
 #endif
 #ifdef SRVROS_INTEL_GT_FLUSH
- if(value==7 && (!slot_queue_boundary(0) || !slot_boot_page_preflight() || !slot_pipe_writer_open()))return false;
+ if(value==7 && (!slot_queue_boundary(0) || !present_progress(90,"Checking page ownership") ||
+    !slot_boot_page_preflight() || !present_progress(96,"Pinning display writer") ||
+    !slot_pipe_writer_open() || !present_progress(98,"Restoring GPU requester")))return false;
  if(!gt_slot_live() || !bootstrap_smi_check(BOOT_SMI_PCI) || !bootstrap_tick())return false;
 #ifdef SRVROS_INTEL_GT_PAGE
  if(value==7 && !gt_device_reopen())return false;
 #endif
  if(value==7 && (!slot_queue_reopen_bound() || !slot_pipe_writer_reopen_bound()))return false;
+#ifdef SRVROS_INTEL_GT_SCANOUT
+ if(value==7 && !native_writers_held())return false;
+#endif
 #endif
 #ifdef SRVROS_INTEL_DISPLAY_HOST_TEST
  if(!intel_display_test_bootstrap_command(value))return bootstrap_fail(32);
@@ -832,7 +840,7 @@ static void bootstrap_run(struct wake_adapter *a,struct intel_gt_access *g) {
 #ifdef SRVROS_INTEL_GT_ARENA
  if(!command_run() || !command_returned())goto fail;
 #endif
- if(!present_progress(89,"Preparing display writer"))goto fail;
+ if(!present_progress(89,"Checking PCI and queues"))goto fail;
  if(!bootstrap_pci(2))goto fail;
 #if defined(SRVROS_INTEL_GT_SLOT) && !defined(SRVROS_INTEL_GT_FLUSH)
  if(!gt_slot_return())goto fail;
@@ -841,7 +849,7 @@ static void bootstrap_run(struct wake_adapter *a,struct intel_gt_access *g) {
 #ifdef SRVROS_INTEL_GT_FLUSH
  independent_reopened=true;
 #ifdef SRVROS_INTEL_GT_SCANOUT
- if(!present_progress(90,"Testing display flip"))goto fail;
+ if(!present_progress(99,"Testing display flip"))goto fail;
  if(!native_present())goto fail;
 #endif
  /* The post-reopen queue census temporarily maps Pipe A to revalidate

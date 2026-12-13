@@ -211,14 +211,23 @@ stop the next update before it reaches the panel.
 | 86 | Require stable inactive auxiliary readers and reserve image pages |
 | 87 | Draw the private image and flush its CPU cache lines |
 | 88 | Recheck image ownership and DMA tables |
-| 89 | Prepare the display writer and restore the GPU requester |
-| 90 | Sample the baseline, attempt presentation and return the surface |
+| 89 | Verify the disabled PCI requester and five parked queues |
+| 90 | Check the read-only page samples and panel |
+| 91 | Recheck the 1,536 boot surface entries |
+| 92 | Check peer PCI state and eight GPU banks |
+| 93 | Check traffic and the pinned render mappings |
+| 94 | Repeat the PCI and bank checks |
+| 95 | Recheck the peer DMA root and private allocation |
+| 96 | Acquire the display writer and verify the active plane |
+| 97 | Check all 1,484 alternate entries and the invalidation register |
+| 98 | Recheck ownership and queues, restore PCI bus mastering and verify readback |
+| 99 | Sample the baseline, attempt presentation and return the surface |
 
-The v3 manifest records `progress_updates=50` for this layout. The
-saved receipt must also confirm both reader sweeps and all four traffic
-samples. The earlier `peer_steps_version=1` layout used 39 updates with
-76 covering the full reader and final traffic sequence. The first v3
-layout used 31 updates with 51 covering all of peer isolation.
+The v3 manifest records `progress_updates=59` for this layout. The
+saved receipt must confirm the reader and traffic counts and the
+display writer preflight. Earlier v3 runs ended at 90 with 50 updates
+(89 covered all writer preparation), 39 updates with `peer_steps_version=1`
+or 31 updates in the first layout.
 
 The driver retires temporary register mappings before changing the
 reader label. Both auxiliary snapshots must match and show no blockers
@@ -237,7 +246,16 @@ still stops the trial. The version 10 traffic summary records four
 pinned reads among 100 reads and 26 retired temporary mappings. Earlier
 diagnostic profiles without pinned video pages use 28 temporary mappings.
 
-The line stays fixed across both reset pulses. Step 90 is the last
+Scanout leaves the slot 16385 witness read-only. The separate page
+trial still exercises the two temporary writer mappings for that slot.
+During scanout, powered traffic samples bracket the pinned render
+vector. Both PCI and bank sweeps still run inside their shared 10 ms
+window. Once the display writer owns all seven pages, the driver checks
+the invalidation register on both sides of a full read of the alternate
+entries with bus mastering off. It checks the vector again after PCI
+reopening and immediately before binding.
+
+The line stays fixed across both reset pulses. Step 99 is the last
 update before sampling the original CRC. Both readings of the original
 surface include that same status line. A stall or missing line does
 not establish whether the panel switched.
@@ -284,7 +302,7 @@ startup. A clean refusal saves an `intel-present` record. For example,
 first mismatching entry when available. `stop=crc-refused` means the
 addresses, translation entries and device state were returned but the
 image comparison failed. Only `stop=restored` with a matching v3 receipt
-qualifies for this trial. The receipt also requires step 90 and all 31
+qualifies for this trial. The receipt also requires step 99 and all 59
 updates. A retained lease still prevents starting USB.
 
 This profile leaves the default stage pointer alone. Both exact-release

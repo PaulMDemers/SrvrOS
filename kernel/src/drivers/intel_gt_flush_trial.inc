@@ -392,6 +392,7 @@ static bool slot_pipe_writer_sample(uint32_t words[5], uint64_t *at)
 
 #ifdef SRVROS_INTEL_GT_SCANOUT
 static bool native_pin(void);
+static bool native_preflight(void);
 static uint64_t native_duration;
 static uint32_t native_frames;
 static unsigned native_plane_stores;
@@ -420,7 +421,11 @@ static bool slot_pipe_writer_open(void)
     pipe_writer.stage = 2;
     if (!slot_pipe_writer_sample(pipe_writer.before,&pipe_writer.before_us)) return false;
     pipe_writer.stage = 3;
+#ifdef SRVROS_INTEL_GT_SCANOUT
+    return present_progress(97,"Checking display PTEs") && native_preflight();
+#else
     return true;
+#endif
 }
 
 static bool slot_pipe_writer_close(void)

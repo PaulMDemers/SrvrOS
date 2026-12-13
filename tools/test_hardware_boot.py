@@ -109,10 +109,10 @@ class InstallTests(unittest.TestCase):
         self.assertTrue(manifest["source_bound"])
         self.assertEqual(manifest["native_scanout_version"], 3)
         self.assertEqual(manifest["efi_trace_version"], 1)
-        self.assertEqual(manifest["progress_updates"], 50)
+        self.assertEqual(manifest["progress_updates"], 59)
         legacy = manifest.copy()
         del legacy["progress_updates"]
-        for old in (legacy, {**legacy, "peer_steps_version": 1}):
+        for old in (legacy, {**legacy, "peer_steps_version": 1}, {**legacy, "progress_updates": 50}):
             (stage / "manifest.json").write_text(json.dumps(old))
             self.assertEqual(boot.verify(stage), old)
         for invalid in ({**manifest, "peer_steps_version": 1}, {**legacy, "peer_steps_version": 2}):

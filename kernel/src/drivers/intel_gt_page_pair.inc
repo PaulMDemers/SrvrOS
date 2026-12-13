@@ -1,5 +1,6 @@
 #include <srvros/intel_bdw_traffic.h>
 
+#ifndef SRVROS_INTEL_GT_SCANOUT
 /* Pin both UC writers to the actual single-use page object while all
  * submission ports are sealed. Neither a pin nor a reset drains a peer. */
 static bool gt_page_pair_held(void)
@@ -17,8 +18,10 @@ static bool gt_page_pair_held(void)
     return true;
 }
 
-/* Bracket both PTE reads with powered, live hardware observations under
- * the writer pins. Even a closed packet cannot establish who requested it. */
+#endif
+
+/* Bracket the PTE reads under the profile's own pins. Even a closed
+ * packet cannot establish who requested it. */
 static struct {
     struct gt_display_access access;
     uint32_t words[2][14];
@@ -27,8 +30,14 @@ static struct {
 
 static bool page_traffic_live(void)
 {
+#ifdef SRVROS_INTEL_GT_SCANOUT
+    return !gt_page.paired && gt_page.mapped==1 && !gt_page.retired && !gt_page.returned &&
+        gt_page.epoch==boot_page_preflight.epoch && gt_page_view_held() &&
+        gt_device_sealed() && boot_gpu_commands_held() && boot_page_preflight_live();
+#else
     return gt_page.paired && boot_page_preflight_live() &&
         gt_page.epoch==boot_page_preflight.epoch && intel_bdw_boot_window_held(&gt_page.window);
+#endif
 }
 
 static bool page_traffic_register(uint32_t reg)
@@ -61,6 +70,30 @@ static bool page_traffic_read(unsigned phase)
 static bool page_control_check(unsigned phase);
 static void page_control_report(void);
 
+#ifdef SRVROS_INTEL_GT_SCANOUT
+/* Slot 16385 is never rebound by this driver. Keep its two read-only
+ * observations and bracket the pinned render vector with both traffic,
+ * panel, PCI and bank sweeps. The display writer will check its own PTEs
+ * and invalidation register before enabling the requester. */
+static bool scanout_page_checks(void)
+{
+    if (gt_page.epoch || gt_page.samples!=1 || !boot_driver_page.stable ||
+        !boot_driver_slot_held() || !boot_page_preflight_live() ||
+        boot_driver_initial.pte!=0x8c001001ull || backing.pte[0]!=boot_driver_initial.pte ||
+        boot_driver_page.words[1][0] || boot_driver_page.words[1][1]!=boot_driver_initial.pte)
+        return false;
+    gt_page.epoch=boot_page_preflight.epoch;
+    if (!page_traffic_live() || !present_progress(92,"Checking GPU banks") ||
+        !page_control_check(0) || !present_progress(93,"Checking page traffic") ||
+        !boot_page_panel(1,false) || !page_traffic_read(0) ||
+        !boot_gpu_commands_sample(0) || !page_traffic_read(1) ||
+        !boot_page_panel(1,false) || !bootstrap_smi_check(BOOT_SMI_PIPE) ||
+        !page_traffic_live() || !present_progress(94,"Rechecking GPU banks") ||
+        !page_control_check(1) || !page_traffic_live()) return false;
+    gt_page.returned=true;
+    return true;
+}
+#else
 static bool gt_page_pair(void)
 {
     const struct vmm_reserved_guard *g=&slot_widi.guard;
@@ -102,6 +135,8 @@ static bool gt_page_pair(void)
     gt_page.returned=true;
     return true;
 }
+
+#endif
 
 static void gt_page_report(void)
 {

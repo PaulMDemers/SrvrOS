@@ -441,7 +441,7 @@ def verify(directory, expected_release=None):
     if "progress_updates" in manifest and (
             not manifest.get("config_version", "").startswith(AIR_PROGRESS)
             or "peer_steps_version" in manifest or type(manifest["progress_updates"]) is not int
-            or manifest["progress_updates"] != 50):
+            or manifest["progress_updates"] not in (50, 59)):
         raise ValueError("Incomplete native scanout display progress profile")
     if "peer_steps_version" in manifest and (
             not manifest.get("config_version", "").startswith(AIR_PROGRESS)
@@ -911,7 +911,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
             manifest["efi_config_handoff"] = 1
         elif intel_gt_flush == "scanout":
             manifest["native_scanout_version"] = 3
-            manifest["progress_updates"] = 50
+            manifest["progress_updates"] = 59
             manifest["efi_trace_version"] = 1
             manifest["efi_config_handoff"] = 1
         elif intel_gt_flush:

@@ -77,14 +77,15 @@ static bool present_progress(unsigned step,const char *label)
 {
     const uint64_t root=gt_bootstrap_native.root;
     const unsigned commands=gt_bootstrap_native.command_writes;
-    if (!present_step || step<=present_step || step>90 || !gt_bootstrap_native.full_before ||
+    if (!present_step || step<=present_step || step>99 || !gt_bootstrap_native.full_before ||
         !bootstrap_parent() || !wake_irq_off() || !context_wp() || trial_mapping_fault ||
         vmm_current_address_space()!=root || !display_access_pinned(&gt_bootstrap_native.g->exclusion) ||
         !display_present_handoff_idle() || !gt_bootstrap_native.display_samples ||
         (gt_bootstrap_native.reset.object && (!gt_bootstrap_native.full_after ||
          !gt_bootstrap_native.reset.complete || gt_bootstrap_native.reset.retained ||
          gt_bootstrap_native.reset.registered || !gt_bootstrap_native.post_bound)) ||
-        commands>2 || gt_bootstrap_native.pci_samples!=(commands==0?1u:commands==2?4u:2u) ||
+        commands>2 || (step>=90 && commands!=(step==99 ? 2u : 1u)) ||
+        gt_bootstrap_native.pci_samples!=(commands==0 ? 1u : commands==2 ? 4u : step>=90 ? 3u : 2u) ||
         !bootstrap_guard() || !bootstrap_smi_check(BOOT_SMI_PIPE)) return false;
     volatile uint32_t *pixels=progress_pixels(root);
     if (!pixels) return false;

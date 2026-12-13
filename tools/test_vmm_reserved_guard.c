@@ -558,6 +558,51 @@ static void pinned_video_ports(void) {
  assert(vmm_reserved_guard_close(&guard,&result,&why));
 }
 
+/* The Air borrows five spans (seven pages) under the same guard as
+ * the read-only slot witness, render vector and five engine ports. */
+static void air_display_writer(void) {
+ setup();
+ const uint64_t ro=VMM_PAGE_CACHE_DISABLE|VMM_PAGE_NO_EXECUTE,rw=ro|VMM_PAGE_WRITABLE;
+ const struct vmm_physical_span aperture={0xb3040000,1536};
+ const struct vmm_physical_span spans[]={{pa,1},{pa+4096,1535},
+   {pa+1536*4096ull,1532},{pa+3068*4096ull,4}};
+ const uint64_t ports[]={0xc0014000,0xc006e000,0xc0065000,0x8b820000,0x8b880000};
+ const uint64_t held[]={0xb4001000,0xc0880000,0xc0002000,0xc0012000,0xc001a000,
+   0xc001c000,0xc0022000,0xb2de0000,0xb2de1000,0xb2de2000,0xb2de3000,
+   0xb2de4000,0xb2de5000,0xb2de6000};
+ const struct vmm_alias_span writers[]={{va+16*4096,0xc0070000,1},{va+32*4096,0xc0881000,3},
+   {va+35*4096,0xc0101000,1},{va+36*4096,0xc0060000,1},{va+37*4096,0xc0044000,1}};
+ int owner;
+ assert(vmm_reserved_guard_begin_io_page_and_aperture(&guard,root,spans,4,52,&ram[1],1,
+     0xb3003000,aperture,&result,&why));
+ for(unsigned i=0;i<sizeof ports/sizeof ports[0];i++)
+  assert(vmm_reserved_guard_exclude_io_range(&guard,root,ports[i],1));
+ assert(vmm_reserved_guard_exclude_io_range(&guard,root,0x8ede1000,7));
+ for(unsigned i=0;i<sizeof held/sizeof held[0];i++) {
+  struct vmm_alias_span leaf={va+i*4096,held[i],1};
+  assert(vmm_map_page_in_space(root,leaf.virtual_base,held[i],ro));
+  assert(vmm_reserved_guard_hold_readonly_registers(&guard,root,&leaf,1));
+ }
+ assert(vmm_map_page_in_space(root,writers[0].virtual_base,writers[0].physical,ro));
+ assert(vmm_protect_page_in_space(root,writers[0].virtual_base,rw));
+ assert(vmm_reserved_guard_exclude_io_range(&guard,root,0x8b881000,3));
+ for(unsigned i=0;i<3;i++)
+  assert(!vmm_map_page_in_space(root,va+40*4096,0x8b881000+i*4096,rw));
+ for(unsigned i=1;i<5;i++) for(unsigned j=0;j<writers[i].pages;j++)
+  assert(vmm_map_page_in_space(root,writers[i].virtual_base+j*4096,writers[i].physical+j*4096,rw));
+ assert(vmm_reserved_guard_pin_writers(&guard,root,writers,5,&owner));
+ for(unsigned i=0;i<5;i++) for(unsigned j=0;j<writers[i].pages;j++) {
+  uint64_t addr=writers[i].virtual_base+j*4096,phys=writers[i].physical+j*4096;
+  assert(vmm_reserved_guard_writer_held(&guard,root,phys,addr,&owner));
+  assert(!vmm_map_page_in_space(root,va+40*4096,phys,rw));
+  assert(!vmm_protect_page_in_space(root,addr,ro) && !vmm_unmap_page_in_space(root,addr,NULL));
+ }
+ assert(vmm_reserved_guard_check(&guard,&result,&why));
+ assert(vmm_reserved_guard_unpin_writer(&guard,root,writers[0].physical,writers[0].virtual_base,&owner));
+ assert(vmm_protect_page_in_space(root,writers[0].virtual_base,ro));
+ assert(vmm_reserved_guard_close(&guard,&result,&why));
+}
+
 int main(int argc,char **argv) {
  (void)argv;
  assert(!guard_alias_regression());
@@ -566,6 +611,7 @@ int main(int argc,char **argv) {
  scanout_writer_window();
  readonly_registers();
  pinned_video_ports();
+ air_display_writer();
  second_scanout_aperture();
  setup();assert(begin(&guard) && tags==3072 && result.tables==9 && result.entries==4608);
  if(argc>1){vmm_switch_address_space(root+4096);return 0;}

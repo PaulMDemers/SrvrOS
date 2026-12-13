@@ -8,6 +8,39 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
+## December 13 scanout v3 reached display writer preparation
+
+PR 301 base `97ace5194`, main `a6557c7d3`. PRs 567, 574 and 590
+remain separate. Release `eec06573a8b42390` stopped at 89. The Air
+passed the final traffic sample, private image generation and translation
+recheck. The flip and restoration remain unconfirmed. The matching EFI
+trace, USB marker on `0EF5-0236`, installed image and recovery
+`ae7b5048c0683033` verified. All 28 old sessions remained with no new
+log. Ubuntu returned as default and current with the one-shot cleared.
+
+Scope is the scanout writer, its PCI reopening and page checks, and
+their host coverage. Preserve queue, DMA, CPU mapping and display
+ownership checks. Requalify both boot paths before a new attended run.
+
+The old label covered PCI sampling, queue checks, page tests, both
+bank sweeps, peer DMA, writer admission and PCI restoration. Without
+a later receipt, the specific failing operation is unknown. The
+[scanout path](../intel-tearfree-roadmap.md#post-efi-display-only-flip-on-air72)
+now keeps slot 16385 read-only and leaves the temporary writer pair
+to the separate page trial. Both bank and peer checks remain in force.
+The display writer checks its own 1,484 entries and idle invalidation
+register before PCI reopening. Steps 89–98 identify the last phase
+entered. Only 99 precedes the checksum and flip sequence.
+
+The host model completed both ring states and the round trip. Injected
+failures covered every new panel code, all six additional writer pages
+during preflight and immediately before the PCI store, a changed last
+entry on either side of PCI reopening and both invalidation reads.
+The real VMM fixture admitted all seven pages with 14 read-only pins
+held, blocked secondary aliases and permission changes, and returned
+the writer. The separate page profile retained its writer pair. No
+physical flip or return has been verified.
+
 ## December 13 scanout v3 reached the fourth traffic sample
 
 PR 301 base `2f5dc1709`, main `a6557c7d3`. PRs 567, 574 and 590

@@ -19,6 +19,10 @@ static struct {
 
 static bool gt_page_alias(unsigned i, bool open)
 {
+#ifdef SRVROS_INTEL_GT_SCANOUT
+    /* Scanout only observes the original BAR2 witness. */
+    if (i) return false;
+#endif
     if (i>=3 || !wake_irq_off() || !context_wp() || !bootstrap_tick() ||
         vmm_current_address_space()!=gt_page.root || gt_page.root!=gt_bootstrap_native.root ||
         !!(gt_page.mapped & (1u<<i)) == open || (gt_page.retired & (1u<<i))) return false;
@@ -128,10 +132,16 @@ static bool gt_page_witness(unsigned phase)
     return true;
 }
 
+#ifdef SRVROS_INTEL_GT_SCANOUT
+#define GT_PAGE_WRITER_MASK 0u
+#else
+#define GT_PAGE_WRITER_MASK 6u
+#endif
+
 static bool gt_page_view_close(void)
 {
     if (!slot_widi.closed || gt_page.samples!=2 || !gt_page.returned ||
-        gt_page.mapped!=1 || gt_page.retired!=6 || !gt_render_alias(false) || !gt_page_alias(0,false)) return false;
+        gt_page.mapped!=1 || gt_page.retired!=GT_PAGE_WRITER_MASK || !gt_render_alias(false) || !gt_page_alias(0,false)) return false;
     gt_page.pinned=false;
-    return !gt_page.mapped && gt_page.retired==7;
+    return !gt_page.mapped && gt_page.retired==(GT_PAGE_WRITER_MASK|1u);
 }

@@ -32,17 +32,22 @@ capture = (f"laptop-capture: boot options=srvros.desktop-release={release} "
            "srvros.workspace-volume=37d8c5d0 srvros.intel-ring=gt-bootstrap-scanout-v3\n"
            "laptop-capture: completed=yes\n")
 session = log + capture
-assert receipt(session.replace("updates=50", "updates=39"), release, "37d8c5d0", 3, peer_steps=True)["alternate"] == 0xbbcc
-assert receipt(session.replace("updates=50", "updates=31"), release, "37d8c5d0", 3)["alternate"] == 0xbbcc
+old = session.replace("step=99 updates=59", "step=90 updates=50")
+assert receipt(old, release, "37d8c5d0", 3, progress_updates=50)["alternate"] == 0xbbcc
+assert receipt(old.replace("updates=50", "updates=39"), release, "37d8c5d0", 3, peer_steps=True)["alternate"] == 0xbbcc
+assert receipt(old.replace("updates=50", "updates=31"), release, "37d8c5d0", 3)["alternate"] == 0xbbcc
 assert receipt(session.replace("scanout-v3", "scanout-v2"), release, "37d8c5d0", 2)["alternate"] == 0xbbcc
 assert receipt(session.replace("scanout-v3", "scanout-v1"), release, "37d8c5d0")["alternate"] == 0xbbcc
 for air in fixtures.values():
-    assert receipt(air + capture, release, "37d8c5d0", 3, progress_updates=50)["alternate"] == 0xbbcc
-assert receipt(session.replace("transport=acpi", "transport=uefi"), release, "37d8c5d0", 3, progress_updates=50)["alternate"] == 0xbbcc
+    assert receipt(air + capture, release, "37d8c5d0", 3, progress_updates=59)["alternate"] == 0xbbcc
+assert receipt(session.replace("transport=acpi", "transport=uefi"), release, "37d8c5d0", 3, progress_updates=59)["alternate"] == 0xbbcc
 for was, now in (("completed=yes", "completed=NO"), ("stores=2968", "stores=2967"),
                  ("0xbbcc", "0xaabb"), ("dma_restored=1", "dma_restored=0"),
                  ("measured=1", "measured=0"), ("stop=restored", "stop=crc-refused"),
-                 ("step=90", "step=89"), ("updates=50", "updates=31"), ("updates=50", "updates=39"),
+                 ("step=99", "step=98"), ("updates=59", "updates=50"), ("updates=59", "updates=39"),
+                 ("intel-present-writer:", "missing:"), ("pages=1484 banks=2", "pages=1483 banks=2"),
+                 ("banks=2 traffic=2", "banks=1 traffic=2"), ("traffic=2 witness=1", "traffic=1 witness=1"),
+                 ("witness=1 paired=0", "witness=7 paired=0"),
                  ("stable=1 blockers=0", "stable=0 blockers=0"), ("traffic=4", "traffic=3"),
                  ("traffic=4 pinned=4", "traffic=4 pinned=3"), ("traffic_maps=26", "traffic_maps=28"),
                  ("traffic_retired=26", "traffic_retired=25"), ("traffic_reads=100", "traffic_reads=99"),
@@ -51,7 +56,7 @@ for was, now in (("completed=yes", "completed=NO"), ("stores=2968", "stores=2967
                  ("scanout-v3", "scanout-v3 srvros.intel-ring=gt-bootstrap-scanout-v1"),
                  ("desktop-release=" + release, "desktop-release=0000000000000000")):
     try:
-        receipt(session.replace(was, now), release, "37d8c5d0", 3, progress_updates=50)
+        receipt(session.replace(was, now), release, "37d8c5d0", 3, progress_updates=59)
     except ValueError:
         continue
     raise AssertionError(was)
@@ -61,7 +66,7 @@ for mode in ("unchanged", "return"):
     assert "intel-present: stop=crc-refused" in refused and "flip=2 measured=0" in refused
     assert "intel-native-return:" in refused and "dma_restored=1 smi_fault=0" in refused
     try:
-        receipt(refused + capture, release, "37d8c5d0", 3, progress_updates=50)
+        receipt(refused + capture, release, "37d8c5d0", 3, progress_updates=59)
     except ValueError:
         continue
     raise AssertionError(mode)
@@ -122,7 +127,7 @@ for mode, positions in (("flush-pin", range(1, 9)), ("flush-busy", range(13, 17)
 
 for cost in (40, 60):
     delayed = run("peer-cost", cost, "air-enabled")
-    assert "forward=3 back=3 frames=24" in delayed and "step=90 updates=50" in delayed
+    assert "forward=3 back=3 frames=24" in delayed and "step=99 updates=59" in delayed
 assert "peer-timeout step=53 peer=0 dma=0 state=0" in run("peer-expire", 1)
 
 for mode in ("peer-late", "peer-smi"):
@@ -144,11 +149,29 @@ for refused in (drift, retained):
     assert "intel-native-return:" not in refused and "intel-present: stop=restored" not in refused
     assert "intel-range-vector: v=1 sample=0 count=0 " in refused
 
+# A failed writer preflight must leave the GPU requester disabled and
+# retain both image reservations. Check the last painted code as well.
+for fault, index, step in (
+        ("queue-before", 1, 89), ("boot-page-read", 1, 90), ("boot-page-read", 19, 90),
+        ("boot-surface-pte-tail", 2, 91), ("page-selector", 1, 92), ("page-peer-read", 1, 92),
+        ("page-power", 1, 92), ("page-message", 1, 93), ("page-message", 28, 93),
+        ("page-engine-ack", 10, 93), ("page-reset-ack", 1, 93), ("page-pulse", 2, 93),
+        ("device-pte", 1, 93), ("page-selector", 2, 94), ("page-peer-drift", 1, 94),
+        ("page-power", 2, 94), ("device-dma-tree", 9, 95), ("pipe-writer-admit", 1, 96),
+        ("device-scanout-busy", 1, 97), ("device-scanout-busy", 2, 97),
+        ("device-scanout-late", 1, 97), ("device-seed-desc", 2, 98),
+        *(("device-scanout-lost", i, 97) for i in range(1, 7)),
+        *(("device-scanout-reopen", i, 98) for i in range(1, 7))):
+    halted = run(fault, index, "air-enabled")
+    assert f"progress-fixture step={step} updates={step-40} commands=1 pulses=2 arms=0" in halted, (fault, index, halted[-300:])
+    assert "intel-native-return:" not in halted and "intel-present:" not in halted
+
 cases = {
     "map": [(0, 0)] * 6,
     "partial": [(0, 500), (2, 1984)],
     "timeout": [(1, 1484), (2, 1484)],
     "foreign": [(0, 0)],
+    "changed": [(0, 0)],
     "invalidate": [(0, 1484), (2, 2968)],
     "stride": [(0, 0), (1, 1484)],
     "post": [(1, 1484), (2, 1484)],
@@ -158,7 +181,10 @@ cases = {
 for mode, stops in cases.items():
     for number, (arms, stores) in enumerate(stops, 1):
         log = run("device-scanout-" + mode, number)
-        assert f"progress-fixture step={89 if mode == 'map' else 90} " in log, (mode, number)
+        step = {"map": 96, "foreign": 97}.get(mode, 99)
+        assert f"progress-fixture step={step} " in log, (mode, number)
+        if step < 99:
+            assert "commands=1 pulses=2 arms=0" in log
         assert f"scanout retained arms={arms} stores={stores}" in log, (mode, number)
         assert "intel-native-scanout: stage=9" not in log and "released=1 bar_retired=" not in log
 print("PASS Air peer isolation, scanout round trip, frame wrap and", sum(map(len, cases.values())), "display faults")

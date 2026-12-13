@@ -130,7 +130,9 @@ static bool intel_display_test_device_write(uint32_t,uint32_t);
 static bool intel_display_test_device_read(uint32_t,uint32_t *);
 static bool intel_display_test_page_pci(unsigned,struct intel_peer_pci_function *);
 static bool intel_display_test_page_alias(unsigned,uint64_t,uint64_t,bool);
+#ifndef SRVROS_INTEL_GT_SCANOUT
 static bool intel_display_test_page_pair(unsigned,uint64_t *,uint32_t *);
+#endif
 static bool intel_display_test_page_witness(unsigned,uint64_t *);
 #endif
 static bool intel_display_test_command_ram(uint64_t,volatile const uint32_t *);
@@ -758,12 +760,14 @@ bool vmm_reserved_guard_pin_writer_pair(const struct vmm_reserved_guard *g,uint6
  if(bf("page-pin",1))return false;
  return page_pair=true;
 }
+#ifndef SRVROS_INTEL_GT_SCANOUT
 static bool intel_display_test_page_pair(unsigned pass,uint64_t *pte,uint32_t *inv) {
  assert(page_pair && gpu_command==3 && page_maps==7 && model_engine_ro==31);
  *pte=0x8c001001ull ^ (bf("page-drift",pass+1)?4096:0);
  *inv=bf("page-busy",pass+1);
  return !bf("page-read",pass+1);
 }
+#endif
 #endif
 static bool intel_display_test_command_aperture_map(unsigned i,uint64_t va,uint64_t pa) {
  assert(i<GT_COMMAND_PAGES && !host_aperture[i] && va==COMMAND_APERTURE_VA+i*4096 &&
@@ -847,7 +851,9 @@ bool vmm_reserved_guard_writer_held(const struct vmm_reserved_guard *g,uint64_t 
          model_park_drain_pa==page && vmm_reserved_guard_io_page_held(g,root,0xb3003000);
 #ifdef SRVROS_INTEL_GT_SCANOUT
  if(owner==&pipe_writer && alias>=NATIVE_VA && alias<NATIVE_VA+6*4096)
-  return host_pipe_writer==owner && native.maps==6 && page==native_mmio[(alias-NATIVE_VA)/4096];
+  return host_pipe_writer==owner && native.maps==6 && page==native_mmio[(alias-NATIVE_VA)/4096] &&
+      !(gpu_command==3 && bf(gt_device.stage==DEVICE_REOPENING ?
+          "device-scanout-reopen" : "device-scanout-lost",1+(alias-NATIVE_VA)/4096));
 #endif
  if(owner==&pipe_writer)
   return owner==host_pipe_writer && model_pipe_writable && model_engine_ro==31 &&
@@ -1230,6 +1236,10 @@ static bool intel_display_test_bootstrap_command(unsigned value) {
 #ifdef SRVROS_INTEL_GT_FLUSH
  assert(gt_slot_live() && !independent_returned && test_backing_allocated);
  if(value==7) {
+#ifdef SRVROS_INTEL_GT_SCANOUT
+  assert(native.preflight_pages==BDW_PRIVATE_PAGES && !page_pair && gt_page.retired==0 &&
+         page_maps==1 && page_traffic.count==2 && page_control.rounds==2 && !native.stores);
+#endif
   if(intel_display_test_pipe_writer_trial())assert(host_pipe_writer==&pipe_writer && pipe_writer.stage==3);
   const struct intel_bdw_gt_bootstrap *reset=&gt_bootstrap_native.reset;
   assert(reset->binding.blitter_port_owner==&slot_backing);
@@ -1964,7 +1974,7 @@ static bool intel_display_test_primary_read(uint32_t offset,uint32_t *out) {
    }
   }
 #ifdef SRVROS_INTEL_GT_PAGE
-  if(page_pair && page_traffic.access.mapped) {
+  if(page_traffic.access.mapped) {
    assert(page_traffic_live() && range_pa==result.mmio_base+(offset&~4095u));
    unsigned i=page_traffic.access.reads+1;
    if(bf("page-message",i))return false;
@@ -2528,7 +2538,11 @@ int main(int argc,char **argv) {
   return code;
  }
 #endif
- if(!strncmp(bootstrap_mode,"device-scanout-",15)) {
+ if(!strncmp(bootstrap_mode,"device-scanout-",15) || !strncmp(bootstrap_mode,"boot-page-",10) ||
+    !strncmp(bootstrap_mode,"page-",5) || !strcmp(bootstrap_mode,"pipe-writer-admit") ||
+    !strcmp(bootstrap_mode,"device-pte") || !strcmp(bootstrap_mode,"queue-before") ||
+    !strcmp(bootstrap_mode,"boot-surface-pte-tail") || !strcmp(bootstrap_mode,"device-seed-desc")) {
+  if(!independent_reopened) assert(!native.stores && !model_arms && bcommands==1 && gpu_command==3);
   assert(hit && !gt_bootstrap_native.returned && !seed_dma.released &&
          intel_gt_wake_retained() && !display_access_allowed() && dma_enabled && native.range.serial &&
          !downstream.returned && boot_gpu_commands_held());
@@ -2708,7 +2722,7 @@ int main(int argc,char **argv) {
 #endif
   printf("device-fixture reads=%u guards=%u\n",device_reads,device_guards);
   assert(page_control.rounds==2 && !page_selector && !model_bank_maps && model_selector==0x10000008);
-  assert(gt_page.returned && gt_page.retired==7 && gt_page.samples==2 && !page_pair &&
+  assert(gt_page.returned && gt_page.retired==(GT_PAGE_WRITER_MASK|1u) && gt_page.samples==2 && !page_pair &&
          !page_maps && !render_leaf && !gt_page.bind.page.stores && gt_page.epoch==gt_bootstrap_native.post.engine_epoch);
 #endif
   assert(gt_bootstrap_native.complete && gt_bootstrap_native.returned && !gt_bootstrap_native.failed);

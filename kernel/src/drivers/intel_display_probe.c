@@ -1131,6 +1131,9 @@ void intel_observation_report(const char *stop)
             (uint64_t)gt_aux.access.reads,(uint64_t)gt_aux_stable(),(uint64_t)(gt_aux.blockers[0]|gt_aux.blockers[1]),
             (uint64_t)gt_flush.samples,(uint64_t)gt_flush.pinned_reads,(uint64_t)gt_flush.access.reads,
             (uint64_t)gt_flush.access.maps,(uint64_t)gt_flush.access.retired);
+        console_printf("intel-present-writer: pages=%u banks=%u traffic=%u witness=%u paired=%u\n",
+            (uint64_t)native.preflight_pages,(uint64_t)page_control.rounds,(uint64_t)page_traffic.count,
+            (uint64_t)gt_page.retired,(uint64_t)gt_page.paired);
         intel_native_scanout_receipt();
     }
 #else

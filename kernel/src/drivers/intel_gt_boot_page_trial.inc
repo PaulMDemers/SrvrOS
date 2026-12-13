@@ -631,12 +631,18 @@ static bool slot_boot_page_preflight(void)
     if (!boot_driver_sample()) boot_page_preflight.stage = 4;
 finished:
     boot_page_preflight.end = gt_bootstrap_native.last;
-    bool commands = boot_page_preflight.stage == 5 && boot_gpu_commands_sample(0) && boot_surface_sample(1);
+    bool commands = boot_page_preflight.stage == 5 && present_progress(91,"Checking boot surface");
+#ifdef SRVROS_INTEL_GT_SCANOUT
+    if (commands) commands = boot_surface_sample(1) && scanout_page_checks();
+#else
+    if (commands) commands = boot_gpu_commands_sample(0) && boot_surface_sample(1);
 #ifdef SRVROS_INTEL_GT_PAGE
     if (commands) commands = gt_page_pair();
-#ifdef SRVROS_INTEL_GT_SEED_DMA
-    if (commands) commands = seed_dma_checkpoint(DEVICE_MEMORY_DONE);
 #endif
+#endif
+#ifdef SRVROS_INTEL_GT_SEED_DMA
+    if (commands) commands = present_progress(95,"Checking peer DMA root") &&
+                             seed_dma_checkpoint(DEVICE_MEMORY_DONE);
 #endif
     boot_page_preflight.sampling = false;
     return commands;

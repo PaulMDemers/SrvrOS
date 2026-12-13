@@ -1,5 +1,6 @@
 /* Host MMIO only. Model the armed surface and the live base separately. */
 static bool bf(const char *,unsigned);
+static uint64_t ticks;
 static bool model_excluded;
 static uint64_t model_ptes[1536];
 static uint32_t model_frame=UINT32_MAX-1,model_pending,model_live;
@@ -28,9 +29,19 @@ bool vmm_reserved_guard_pin_writers(const struct vmm_reserved_guard *g,uint64_t 
 
 static volatile uint64_t *native_ptes(void)
 {
+    if (independent_reopened && !native.stores && bf("device-scanout-changed",1))
+        model_ptes[BDW_PRIVATE_PAGES-1]^=4096;
     if (native.stores%BDW_PRIVATE_PAGES==500 &&
         bf("device-scanout-partial",native.invalidations+1)) model_ptes[500]^=4096;
     return model_ptes;
+}
+
+static bool native_invalidate_idle(void)
+{
+    assert(!independent_reopened && !native.stores && !native.invalidations && !model_arms);
+    unsigned n=native.preflight_pages ? 2 : 1;
+    if (n==2 && bf("device-scanout-late",1)) ticks+=BDW_BOOT_PHASE_US+1;
+    return !bf("device-scanout-busy",n);
 }
 
 static bool native_invalidate(void)
@@ -63,7 +74,6 @@ static void native_arm(uint32_t value)
     if (!bf("device-scanout-post",++model_arms)) model_pending=value;
 }
 
-static uint64_t ticks;
 static bool native_wait(void)
 {
     if (bf("device-scanout-timeout",model_arms)) ticks+=BDW_FLIP_US+1;

@@ -22,7 +22,7 @@ def receipt(log, release, volume, version=1, peer_steps=False, *, progress_updat
 
     if (len(options) != 1 or not re.fullmatch("[0-9a-f]{16}", release)
             or version not in (1, 2, 3) or (peer_steps and version != 3)
-            or (progress_updates is not None and (version != 3 or peer_steps or progress_updates != 50))
+            or (progress_updates is not None and (version != 3 or peer_steps or progress_updates not in (50, 59)))
             or not unique_option("srvros.desktop-release", release)
             or not unique_option("srvros.workspace-volume", volume)
             or not unique_option("srvros.intel-ring", f"gt-bootstrap-scanout-v{version}")
@@ -42,16 +42,19 @@ def receipt(log, release, volume, version=1, peer_steps=False, *, progress_updat
                 and state["slot"] == state["expected"] == state["actual"] == 0):
             raise ValueError("Incomplete live preflight or presentation")
     updates = progress_updates or (39 if peer_steps else 31)
-    if version == 3 and fields("intel-progress") != {"step": 90, "updates": updates}:
+    if version == 3 and fields("intel-progress") != {"step": 99 if updates == 59 else 90, "updates": updates}:
         raise ValueError("Missing or incomplete progress record")
     if progress_updates is not None:
         readers = fields("intel-present-readers")
         expected = dict(primary=1, reads=112, retired=10, aux=14, stable=1, blockers=0, traffic=4)
         # The original 50-update stage predates the pinned video path.
-        if "pinned" in readers:
+        if updates == 59 or "pinned" in readers:
             expected.update(pinned=4, traffic_reads=100, traffic_maps=26, traffic_retired=26)
         if readers != expected:
             raise ValueError("Incomplete display reader checks")
+        if updates == 59 and fields("intel-present-writer") != dict(
+                pages=1484, banks=2, traffic=2, witness=1, paired=0):
+            raise ValueError("Incomplete display writer checks")
     if not (0 < crc["original"] < 0xffffffff and 0 < crc["alternate"] < 0xffffffff
             and crc["original"] == crc["return"] != crc["alternate"]
             and scanout["stage"] == 9 and scanout["restored"] == 1
