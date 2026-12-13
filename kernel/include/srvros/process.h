@@ -479,6 +479,6 @@ void process_exit(uint64_t status) __attribute__((noreturn));
 
 /* Process-wide creation policy, shared by threads and inherited by children. */
 int64_t process_umask(uint64_t mask);
-uint64_t process_creation_mode(uint64_t mode);
+uint64_t process_creation_mode(const char *storage_path,uint64_t mode);
 
 #endif

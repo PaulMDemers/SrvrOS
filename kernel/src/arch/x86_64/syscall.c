@@ -1263,7 +1263,7 @@ static int64_t syscall_file_stream(const struct srv_file_stream_request *user) {
         if(result<0)return result;
         bool create=op==SRV_FILE_STREAM_CREATE_APPEND;
         struct process_credentials credentials=process_get_credentials(process_current());
-        uint64_t mode=create?process_creation_mode(request.mode):0;
+        uint64_t mode=create?process_creation_mode(path,request.mode):0;
         if(credentials.uid) {
             result=create?vfs_check_parent_access(path,credentials.uid,credentials.gid,3):
                 vfs_check_access(path,credentials.uid,credentials.gid,4);
@@ -1707,7 +1707,7 @@ static int64_t syscall_fs_write(const char *user_path, const uint8_t *buffer, ui
         }
     }
     bool written=credentials.uid ?
-        exfat_write_file_owned(path,copy,length,process_creation_mode(0666),credentials.uid,credentials.gid) :
+        exfat_write_file_owned(path,copy,length,process_creation_mode(path,0666),credentials.uid,credentials.gid) :
         exfat_write_file(path,copy,length);
     if(copy)kfree(copy);
     return written?(int64_t)length:-1;
@@ -1906,11 +1906,11 @@ static int64_t syscall_mkdir(const char *user_path,uint64_t mode) {
         error=vfs_check_parent_access(path,credentials.uid,credentials.gid,3);
         if(error<0)return error;
         if(vfs_lookup(path))return SRV_ERR_EXIST;
-        mode=process_creation_mode(mode==UINT64_MAX?0777:mode)&0777;
+        mode=process_creation_mode(path,mode==UINT64_MAX?0777:mode)&0777;
         return exfat_create_directory_owned(path,mode,credentials.uid,credentials.gid)?0:SRV_ERR_IO;
     }
     if(vfs_lookup(path)) return SRV_ERR_EXIST;
-    return exfat_create_directory_mode(path,mode==UINT64_MAX?mode:process_creation_mode(mode)) ? 0 : SRV_ERR_IO;
+    return exfat_create_directory_mode(path,mode==UINT64_MAX?mode:process_creation_mode(path,mode)) ? 0 : SRV_ERR_IO;
 }
 
 static int64_t syscall_rmdir(const char *user_path) {
@@ -1964,10 +1964,11 @@ static int64_t syscall_file_change(const struct srv_file_change *user_request) {
     if(q.operation!=SRV_FILE_DELETE && (copy_storage_path(q.destination,destination,sizeof(destination),false))) return SRV_FILE_INVALID;
     struct process_credentials credentials=process_get_credentials(process_current());
     if(credentials.uid) {
-        /* Profile publication compares one verified file before renaming it.
-         * Keep the other native mutations privileged. */
-        if(q.operation!=SRV_FILE_RENAME || q.expected_type!=VFS_NODE_FILE) return SRV_ERR_PERM;
-        int64_t result=vfs_check_parent_access(path,credentials.uid,credentials.gid,3);
+        if(q.expected_type!=VFS_NODE_FILE ||
+           (q.operation!=SRV_FILE_RENAME && q.operation!=SRV_FILE_DUPLICATE)) return SRV_ERR_PERM;
+        int64_t result=q.operation==SRV_FILE_DUPLICATE ?
+            vfs_check_access(path,credentials.uid,credentials.gid,4) :
+            vfs_check_parent_access(path,credentials.uid,credentials.gid,3);
         if(!result)result=vfs_check_parent_access(destination,credentials.uid,credentials.gid,3);
         if(result<0)return result;
     }
@@ -1994,7 +1995,10 @@ static int64_t syscall_file_change(const struct srv_file_change *user_request) {
         /* The source owns this immutable read buffer until release. The syscall
          * gate spans both operations, including owned I/O continuations, so no
          * other filesystem syscall can replace either guarded path in between. */
-        bool ok=exfat_write_file(destination,snapshot,length);
+        bool ok=credentials.uid ?
+            exfat_write_file_owned(destination,snapshot,length,process_creation_mode(destination,0666),
+                credentials.uid,credentials.gid) :
+            exfat_write_file(destination,snapshot,length);
         vfs_release_data(node,snapshot);return ok?0:-1;
     }
     uint8_t *data=q.length?kmalloc(q.length):NULL;

@@ -41,7 +41,7 @@ struct process_credentials process_get_credentials(const struct process *p){(voi
 int64_t vfs_check_access(const char *p,uint64_t uid,uint64_t gid,unsigned access){assert(!strcmp(p,path) && uid==10 && gid==20 && access==4);access_checks++;return access_result;}
 int64_t vfs_check_parent_access(const char *p,uint64_t uid,uint64_t gid,unsigned access){assert(!strcmp(p,path) && uid==10 && gid==20 && access==3);access_checks++;return access_result;}
 uint64_t process_stream_identity(struct process *p){(void)p;return 7;}
-uint64_t process_creation_mode(uint64_t m){return m&~0022u;}
+uint64_t process_creation_mode(const char *storage_path,uint64_t m){assert(!strcmp(storage_path,path));return m&~0022u;}
 int64_t process_path_context(uint64_t op,const char *p,char *outp,uint64_t n){(void)op;if(strlen(p)>=n)return SRV_ERR_INVAL;strcpy(outp,p);return 0;}
 int64_t process_resolve_storage_path(const char *p,char *outp,uint64_t n){if(strlen(p)>=n)return SRV_ERR_INVAL;strcpy(outp,p);return 0;}
 int64_t vfs_namespace_system_path(const char *p,char *outp,size_t n){if(strlen(p)>=n)return SRV_ERR_INVAL;strcpy(outp,p);return 0;}

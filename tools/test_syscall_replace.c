@@ -42,7 +42,7 @@ int64_t vfs_check_parent_access(const char *path,uint64_t uid,uint64_t gid,unsig
     assert(!existing && !strcmp(path,"/fat/test") && uid==1001 && gid==1002 && access==3);
     return denied?SRV_ERR_ACCES:0;
 }
-uint64_t process_creation_mode(uint64_t mode) { assert(mode==0666);return 0600; }
+uint64_t process_creation_mode(const char *storage_path,uint64_t mode) { assert(!strcmp(storage_path,"/fat/test") && mode==0666);return 0600; }
 bool process_has_open_vfs_prefix(const char *path) { assert(!strcmp(path,"/fat/test"));return open_path; }
 static unsigned char saved[32];static size_t saved_length;
 bool vmm_user_range_mapped(uint64_t address,uint64_t length,bool writable) {

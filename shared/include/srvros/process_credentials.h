@@ -22,6 +22,7 @@ enum {
 };
 
 #define SRV_LOCAL_ACCOUNT_NAME_BYTES 32u
+#define SRV_LOCAL_ACCOUNT_SHARED_ROOT "/fat/shared"
 #define SRV_LOCAL_ACCOUNT_HOME_PREFIX "/fat/home/local-"
 
 struct srv_process_credentials {

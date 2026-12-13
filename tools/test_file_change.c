@@ -43,6 +43,20 @@ int64_t vfs_check_parent_access(const char *path, uint64_t uid, uint64_t gid, un
     parent_checks++;
     return destination_parent_result;
 }
+int64_t vfs_check_access(const char *path,uint64_t uid,uint64_t gid,unsigned access) {
+    assert(!strcmp(path,"/fat/source/old") && uid==1001 && gid==1002 && access==4);
+    assert(parent_checks++==0);
+    return source_parent_result;
+}
+uint64_t process_creation_mode(const char *path,uint64_t mode) {
+    assert(!strcmp(path,"/fat/target/new") && mode==0666);
+    return 0644;
+}
+bool exfat_write_file_owned(const char *path,const uint8_t *data,uint64_t length,
+                           uint64_t mode,uint64_t uid,uint64_t gid) {
+    assert(parent_checks==2 && mode==0644 && uid==1001 && gid==1002);
+    return exfat_write_file(path,data,length);
+}
 bool vmm_user_range_mapped(uint64_t address,uint64_t length,bool writable) { (void)length;(void)writable;return address && (const void *)address!=invalid; }
 void *kmalloc(size_t n) { return malloc(n); }
 void kfree(void *p) { free(p); }
@@ -99,7 +113,16 @@ static void test_unprivileged_file_change(struct srv_file_change request) {
     request.operation=SRV_FILE_DUPLICATE;
     request.length=0;
     request.data=NULL;
-    assert(syscall_file_change(&request)==SRV_ERR_PERM);
+    source_parent_result=SRV_ERR_ACCES;
+    assert(syscall_file_change(&request)==SRV_ERR_ACCES && parent_checks==1);
+    source_parent_result=0;parent_checks=0;
+    destination_parent_result=SRV_ERR_ACCES;
+    assert(syscall_file_change(&request)==SRV_ERR_ACCES && parent_checks==2);
+    assert(calls==before_calls && reads==before_reads);
+    destination_parent_result=0;parent_checks=0;
+    assert(!syscall_file_change(&request) && operation==3 && parent_checks==2);
+    assert(calls==before_calls+1 && reads==before_reads+1);
+    parent_checks=0;before_calls=calls;before_reads=reads;
 
     node.type=VFS_NODE_DIRECTORY;
     request.expected_type=VFS_NODE_DIRECTORY;

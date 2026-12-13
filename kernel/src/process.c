@@ -250,6 +250,7 @@ struct process {
     uint64_t child_user_us,child_system_us,child_peak_bytes,peak_mapped_bytes;
     struct srv_rlimit fsize_limit;
     uint64_t creation_mask;
+    bool desktop_creation_defaults;
     struct process_credentials credentials;
     struct srv_process_local_name local_name;
     char cwd[PROCESS_PATH_MAX];
@@ -1024,10 +1025,26 @@ static void process_account_child(struct process *parent,struct process *child) 
 int64_t process_umask(uint64_t mask) {
     struct process *process=process_current();if(!process) return SRV_ERR_INVAL;
     uint64_t irq=process_irq_save(),old=process->creation_mask;
+    process->desktop_creation_defaults=false;
     process->creation_mask=mask&0777;process_irq_restore(irq);return (int64_t)old;
 }
-uint64_t process_creation_mode(uint64_t mode) {
-    struct process *process=process_current();return (mode&07777)&~(process?process->creation_mask:0);
+/* Only the canonical storage path reaches this helper. Explicit umask calls
+ * replace the desktop defaults and explicit creation modes remain ceilings. */
+static uint64_t creation_mode_for(const struct process *process,const char *path,uint64_t mode) {
+    uint64_t mask=process ? process->creation_mask : 0;
+    if(process && process->desktop_creation_defaults) {
+        const char *prefix=SRV_LOCAL_ACCOUNT_SHARED_ROOT "/";
+        while(*prefix && *path==*prefix) { path++; prefix++; }
+        if(!*prefix) {
+            const char *name=process->local_name.name;
+            while(*name && *path==*name) { path++; name++; }
+            if(!*name && *path=='/') mask=0022;
+        }
+    }
+    return (mode&07777)&~mask;
+}
+uint64_t process_creation_mode(const char *path,uint64_t mode) {
+    return creation_mode_for(process_current(),path,mode);
 }
 int64_t process_rlimit(uint64_t resource,const struct srv_rlimit *set,struct srv_rlimit *out) {
     struct process *process=process_current();
@@ -1601,6 +1618,7 @@ static struct process *alloc_process_lifetime(const char *path,bool detached,uin
     process->lifetime=token;process->display_scope_root=display_root;
     process->parent_pid=process_pid(parent);
     if(parent) { process->credentials=parent->credentials;process->local_name=parent->local_name;
+        process->desktop_creation_defaults=parent->desktop_creation_defaults;
         process->creation_mask=parent->creation_mask;process->fsize_limit=parent->fsize_limit;process->signal_ignore_mask=parent->signal_ignore_mask;
         copy_process_path(process->cwd,sizeof(process->cwd),parent->cwd);
         copy_process_path(process->cwd_storage,sizeof(process->cwd_storage),parent->cwd_storage); }
@@ -4437,7 +4455,13 @@ static int64_t process_drop_credentials_impl(uint64_t uid, uint64_t gid,bool ter
     if(file_stream_owned(p->stream_instance)) goto done;
 #endif
     p->credentials=(struct process_credentials){.uid=uid,.gid=gid};
-    if(name) p->local_name=*name;
+    if(name) {
+        p->local_name=*name;
+        if(!terminal_drop) {
+            p->creation_mask=0077;
+            p->desktop_creation_defaults=true;
+        }
+    }
     result=0;
 done:
     process_irq_restore(irq);
@@ -6084,7 +6108,9 @@ static int64_t process_file_open_write_raw(struct process *process, const char *
         (void)content_release(write->content);*write=(struct process_write_file){0};return SRV_ERR_NOMEM;
     }
     uint64_t mode=(flags&SRV_OPEN_PERMISSIONS)?
-        ((flags&SRV_OPEN_MODE_MASK)>>SRV_OPEN_MODE_SHIFT)&~process->creation_mask:UINT64_MAX;
+        creation_mode_for(process,path,(flags&SRV_OPEN_MODE_MASK)>>SRV_OPEN_MODE_SHIFT):UINT64_MAX;
+    if(process->credentials.uid && !exists && mode==UINT64_MAX)
+        mode=creation_mode_for(process,path,0666);
     if(process->credentials.uid && mode!=UINT64_MAX) mode&=0777;
     if(ensure_empty && !(process->credentials.uid && !exists ?
         exfat_write_file_owned(path,NULL,0,mode,process->credentials.uid,process->credentials.gid) :

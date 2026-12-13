@@ -264,10 +264,9 @@ static enum local_desktop_prompt_result prompt_account(const char *message,const
     return LOCAL_PROMPT_FAILED;
 }
 
-/* Users publish explicitly by copying into their own directory and granting
- * read access to the copy. The shared parent stays under system ownership. */
+/* Each account owns its publication directory under the system-owned parent. */
 static void provision_public_folder(const struct local_session_identity *account) {
-    const char *base="/fat/shared";
+    const char *base=SRV_LOCAL_ACCOUNT_SHARED_ROOT;
     char folder[128];
     mode_t old=umask(0);
     if((!mkdir(base,0755) || errno==EEXIST) && trusted_directory(base)) {

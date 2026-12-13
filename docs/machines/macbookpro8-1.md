@@ -2944,3 +2944,21 @@ or resetting credentials. Exhaustion refuses new credential writes.
 The owner password is in the preparer's private output directory. The image
 has its own sign-in entry. An attended checklist opens in Text on owner login.
 Trackpad, selected USB writes, lid locking and power-off require native evidence.
+
+### December 11 shared-folder return
+
+The operator reported that both accounts could save in their own public folders
+on the December 5 trial at `2ebfba776`, but could not read each other's files.
+The returned USB's SrvrOS metadata records mode 0755 on the shared parent and
+both account folders, and 0600 on the published regular file. The follow-up
+covers default creation modes and Files' guarded copy, with a two-account
+guest check before another native trial.
+
+The matched follow-up build used SrvrApps `3b7bf3f`, SrvrUI `4c05fc0` and
+SrvrPorts `6c30b9a`. In the two-account QEMU run, alpha and beta each saved
+a document from Text and copied a private document with Files. After reboot
+each opened the peer's published document from Files and read both copies
+from Terminal. Both peer overwrites and private-home reads failed. The
+persisted files belonged to their publishers with mode 0644. The host
+process, guarded-copy, whole-file write and streaming regressions passed.
+The next native check is step 4 in the updated trial checklist.
