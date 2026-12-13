@@ -59,10 +59,17 @@ static bool gt_aux_sample(unsigned n) {
     return true;
 }
 
-static void gt_aux_report(void) {
-    bool stable = gt_aux.samples == 2;
+static bool gt_aux_stable(void) {
+    if (gt_aux.samples != 2 || gt_aux.active || gt_aux.access.mapped ||
+        gt_aux.access.maps != 8 || gt_aux.access.retired != 8 ||
+        gt_aux.access.reads != 2 * AUX_WORDS) return false;
     for (unsigned i = 0; i < AUX_WORDS; ++i)
-        stable = stable && gt_aux.raw[0][i] == gt_aux.raw[1][i];
+        if (gt_aux.raw[0][i] != gt_aux.raw[1][i]) return false;
+    return true;
+}
+
+static void gt_aux_report(void) {
+    bool stable = gt_aux_stable();
     console_printf("intel-aux-summary: v=1 samples=%u reads=%u maps=%u retired=%u live=%x stable=%u inactive=%u authority=none\n",
         (uint64_t)gt_aux.samples, (uint64_t)gt_aux.access.reads, (uint64_t)gt_aux.access.maps,
         (uint64_t)gt_aux.access.retired, gt_aux.access.mapped, (uint64_t)stable,

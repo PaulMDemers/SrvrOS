@@ -819,20 +819,20 @@ static void bootstrap_run(struct wake_adapter *a,struct intel_gt_access *g) {
  if(!gt_range_capture(1))goto fail;
 #endif
 #ifdef SRVROS_INTEL_GT_PRIMARY
- if(!present_progress(76,"Checking display readers"))goto fail;
+ if(!present_progress(76,"Checking display power"))goto fail;
  if(!gt_primary_capture())goto fail;
 #endif
 #ifdef SRVROS_INTEL_GT_FLUSH
- if(!gt_flush_sample(3))goto fail;
+ if(!present_progress(85,"Checking GPU traffic") || !gt_flush_sample(3))goto fail;
 #ifdef SRVROS_INTEL_GT_SCANOUT
- if(!present_progress(80,"Drawing private image"))goto fail;
+ if(!present_progress(86,"Reserving image pages"))goto fail;
  if(!native_prepare())goto fail;
 #endif
 #endif
 #ifdef SRVROS_INTEL_GT_ARENA
  if(!command_run() || !command_returned())goto fail;
 #endif
- if(!present_progress(82,"Preparing display writer"))goto fail;
+ if(!present_progress(89,"Preparing display writer"))goto fail;
  if(!bootstrap_pci(2))goto fail;
 #if defined(SRVROS_INTEL_GT_SLOT) && !defined(SRVROS_INTEL_GT_FLUSH)
  if(!gt_slot_return())goto fail;

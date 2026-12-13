@@ -197,13 +197,32 @@ stop the next update before it reaches the panel.
 | 58 | Check downstream PCIe capabilities and pending traffic |
 | 59 | Stop and verify downstream bus masters, leaves first |
 | 60 | Reset the GPU, restore fences and check the new engine state |
-| 70–76 | Retire writes and verify memory, mappings and display readers |
-| 80–82 | Draw and verify the private image, then prepare the display writer |
+| 70–74 | Retire writes and verify memory and mappings |
+| 76 | Read the four display power controls |
+| 77 | Read VGA, compression, panel self-refresh and eDP routing |
+| 78 | Compare pipe A against the original and post-reset samples |
+| 79 | Compare pipes B and C and recheck display power |
+| 80 | Repeat the power and three pipe checks |
+| 81 | Repeat the auxiliary reader and power checks |
+| 82 | Classify the plane geometry, readers and translation extent |
+| 83 | Check physical backing, translation tail and candidate separation |
+| 84 | Match the EFI scanout base and page count |
+| 85 | Sample final GPU traffic inside the original 10 ms window |
+| 86 | Require stable inactive auxiliary readers and reserve image pages |
+| 87 | Draw the private image and flush its CPU cache lines |
+| 88 | Recheck image ownership and DMA tables |
+| 89 | Prepare the display writer and restore the GPU requester |
 | 90 | Sample the baseline, attempt presentation and return the surface |
 
-The v3 manifest records `peer_steps_version=1` for this breakdown
-and the receipt requires 39 updates. Earlier v3 images use 31 updates
-and display 51 throughout peer isolation. Progress writes occur outside
+The v3 manifest records `progress_updates=50` for this layout. The
+saved receipt must also confirm both reader sweeps and all four traffic
+samples. The earlier `peer_steps_version=1` layout used 39 updates with
+76 covering the full reader and final traffic sequence. The first v3
+layout used 31 updates with 51 covering all of peer isolation.
+
+The driver retires temporary register mappings before changing the
+reader label. Both auxiliary snapshots must match and show no blockers
+before the driver draws the private image. Progress writes occur outside
 the timed controller transitions. The controller checks the pinned
 writer, ownership, interrupt state, SMI count and deadline per access.
 It audits GPU mappings and cache configuration at entry, before each

@@ -115,7 +115,7 @@ static bool native_flush(void *ctx,void *ptr,uint32_t bytes)
 static bool native_prepare(void)
 {
     if (native.stage || gt_device.stage!=DEVICE_MEMORY_DONE || !gt_bootstrap_native.post_bound ||
-        !gt_primary.complete || gt_aux.samples!=2 || gt_aux.blockers[0] || gt_aux.blockers[1] ||
+        !gt_primary.complete || !gt_aux_stable() || gt_aux.blockers[0] || gt_aux.blockers[1] ||
         backing.pte[0]!=NATIVE_DUMMY || !seed_dma_alias() ||
         !scanout_interval_claim_driver_gpu_only(&native.range,&gt_device,result.mmio_base,
             window_result.aperture_base,window_result.aperture_bytes,window_result.endpoint.fence_end,
@@ -124,8 +124,10 @@ static bool native_prepare(void)
     native.physical=seed_dma.physical+SEED_TABLE_PAGES*4096;
     native.serial=native.range.serial;
     native.epoch=gt_device.gpu->engine_epoch;
-    if (!native_tree() || !intel_bdw_private_frame(&native.image,native_linear,seed_dma.arena+SEED_TABLE_PAGES*512,
-        NATIVE_BYTES,&native,native_owner,native_flush) || !native_tree()) return false;
+    if (!native_tree() || !present_progress(87,"Drawing private image") ||
+        !intel_bdw_private_frame(&native.image,native_linear,seed_dma.arena+SEED_TABLE_PAGES*512,
+            NATIVE_BYTES,&native,native_owner,native_flush) ||
+        !present_progress(88,"Verifying image mappings") || !native_tree()) return false;
     native.stage=2;
     return true;
 }

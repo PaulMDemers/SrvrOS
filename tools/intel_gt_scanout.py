@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 
 
-def receipt(log, release, volume, version=1, peer_steps=False):
+def receipt(log, release, volume, version=1, peer_steps=False, *, progress_updates=None):
     def fields(tag, strings=()):
         rows = [line for line in log.splitlines() if line.startswith(tag + ": ")]
         if not rows or len(set(rows)) != 1:
@@ -22,6 +22,7 @@ def receipt(log, release, volume, version=1, peer_steps=False):
 
     if (len(options) != 1 or not re.fullmatch("[0-9a-f]{16}", release)
             or version not in (1, 2, 3) or (peer_steps and version != 3)
+            or (progress_updates is not None and (version != 3 or peer_steps or progress_updates != 50))
             or not unique_option("srvros.desktop-release", release)
             or not unique_option("srvros.workspace-volume", volume)
             or not unique_option("srvros.intel-ring", f"gt-bootstrap-scanout-v{version}")
@@ -40,8 +41,12 @@ def receipt(log, release, volume, version=1, peer_steps=False):
                 and state["verified"] == 3312 and state["measured"] == 1
                 and state["slot"] == state["expected"] == state["actual"] == 0):
             raise ValueError("Incomplete live preflight or presentation")
-    if version == 3 and fields("intel-progress") != {"step": 90, "updates": 39 if peer_steps else 31}:
+    updates = progress_updates or (39 if peer_steps else 31)
+    if version == 3 and fields("intel-progress") != {"step": 90, "updates": updates}:
         raise ValueError("Missing or incomplete progress record")
+    if progress_updates is not None and fields("intel-present-readers") != {
+            "primary": 1, "reads": 112, "retired": 10, "aux": 14, "stable": 1, "blockers": 0, "traffic": 4}:
+        raise ValueError("Incomplete display reader checks")
     if not (0 < crc["original"] < 0xffffffff and 0 < crc["alternate"] < 0xffffffff
             and crc["original"] == crc["return"] != crc["alternate"]
             and scanout["stage"] == 9 and scanout["restored"] == 1
@@ -70,4 +75,4 @@ if __name__ == "__main__":
     volume = boot.LAPTOP_PROBE_RE.fullmatch(version)[1]
     print("Saved scanout receipt matches", args.release,
           receipt(args.exit_log.read_text(errors="replace"), args.release, volume, manifest["native_scanout_version"],
-                  manifest.get("peer_steps_version") == 1))
+                  manifest.get("peer_steps_version") == 1, progress_updates=manifest.get("progress_updates")))

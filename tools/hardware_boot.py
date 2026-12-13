@@ -436,6 +436,13 @@ def verify(directory, expected_release=None):
                        if version.startswith(prefix)), None)
         if manifest.get("wake_census_version") != census:
             raise ValueError("Mismatched wake census profile")
+    # Earlier v3 stages have either no progress metadata (31 updates)
+    # or peer_steps_version=1 (39). Never mix two progress layouts.
+    if "progress_updates" in manifest and (
+            not manifest.get("config_version", "").startswith(AIR_PROGRESS)
+            or "peer_steps_version" in manifest or type(manifest["progress_updates"]) is not int
+            or manifest["progress_updates"] != 50):
+        raise ValueError("Incomplete native scanout display progress profile")
     if "peer_steps_version" in manifest and (
             not manifest.get("config_version", "").startswith(AIR_PROGRESS)
             or type(manifest["peer_steps_version"]) is not int or manifest["peer_steps_version"] != 1):
@@ -904,7 +911,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
             manifest["efi_config_handoff"] = 1
         elif intel_gt_flush == "scanout":
             manifest["native_scanout_version"] = 3
-            manifest["peer_steps_version"] = 1
+            manifest["progress_updates"] = 50
             manifest["efi_trace_version"] = 1
             manifest["efi_config_handoff"] = 1
         elif intel_gt_flush:

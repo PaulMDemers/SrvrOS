@@ -1125,7 +1125,13 @@ void intel_observation_report(const char *stop)
         (uint64_t)ring_native.result.bcs.writes,(uint64_t)entry_check.passes,(uint64_t)entry_check.verified,
         (uint64_t)entry_check.slot,entry_check.expected,entry_check.actual,
         (uint64_t)gt_bootstrap_native.reset.reset_completed,(uint64_t)native_plane_stores,(uint64_t)native.measured);
-    if (native.stage==9) intel_native_scanout_receipt();
+    if (native.stage==9) {
+        console_printf("intel-present-readers: primary=%u reads=%u retired=%u aux=%u stable=%u blockers=%u traffic=%u\n",
+            (uint64_t)gt_primary.complete,(uint64_t)gt_primary.access.reads,(uint64_t)gt_primary.access.retired,
+            (uint64_t)gt_aux.access.reads,(uint64_t)gt_aux_stable(),(uint64_t)(gt_aux.blockers[0]|gt_aux.blockers[1]),
+            (uint64_t)gt_flush.samples);
+        intel_native_scanout_receipt();
+    }
 #else
     unsigned writes=0;
 #ifdef SRVROS_INTEL_GT_WAKE_ONLY

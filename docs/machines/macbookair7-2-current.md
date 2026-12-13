@@ -8,6 +8,34 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
+## December 13 scanout v3 reached post-reset display checks
+
+PR 301 base `5e12c2ef2`, main `a6557c7d3`. PRs 567, 574 and 590 are
+separate. Release `bd870f0850d19a22` held at 76, Checking display readers.
+This is panel evidence that both GPU reset pulses, the post-reset epoch,
+device drain, GPU memory checks and second translation comparison passed
+their entry gates. It does not confirm a private image or a flip. The
+release, trace nonce, USB marker, previous 28 sessions and recovery
+`ae7b5048c0683033` verified. No new session. Ubuntu default and current
+with the one-shot cleared.
+
+Scope is the dedicated Air display reader and presentation preflight,
+hardware model and progress receipts. Preserve every ownership, time
+and scanout check. The next checkpoint is a narrower panel indication
+or saved scanout evidence.
+
+The [reader progress layout](../intel-tearfree-roadmap.md#post-efi-display-only-flip-on-air72)
+uses 50 updates. The earlier Air power registers from `4937c3ffd2f86a0b`
+and auxiliary reader values from `19e263fec39500ce` passed together in
+the model. Neither is a fresh reading from the stalled run. In 18
+injected failures the panel stopped between 76 and 86 with no private
+mapping write or flip. The driver now requires stable auxiliary snapshots
+before rendering, including when both individual snapshots looked idle.
+A completed receipt checks reader counts, stability and the fourth
+traffic sample. Both reader suites, including sanitizer checks, passed
+along with 131 boot-tool tests and six Q35 boot paths.
+The cause of the physical stop remains open.
+
 ## December 13 scanout v3 reached peer isolation
 
 PR 301 base `59a46084a`, main `a6557c7d3`. PRs 567, 574 and 590 are

@@ -174,6 +174,18 @@ static bool gt_primary_pipe(unsigned pipe, struct intel_bdw_primary_sample *samp
 #include "intel_gt_aux_trial.inc"
 #endif
 
+/* Paint only between register groups, after every temporary mapping
+ * has retired. No diagnostic access on a failed read or lost lease. */
+#ifdef SRVROS_INTEL_GT_PRESENT
+static bool gt_reader_progress(unsigned step,const char *label) {
+    return !gt_primary.access.mapped && gt_primary.access.maps == gt_primary.access.retired &&
+        !gt_aux.active && !gt_aux.access.mapped && gt_aux.access.maps == gt_aux.access.retired &&
+        gt_primary_live() && present_progress(step,label);
+}
+#else
+#define gt_reader_progress(step,label) true
+#endif
+
 static bool gt_primary_capture(void) {
     if (!gt_primary_guard()) return false;
     struct intel_bdw_primary_input *in = &gt_primary.input;
@@ -185,25 +197,29 @@ static bool gt_primary_capture(void) {
     in->pages = 1;
     for (unsigned n = 0; n < 2; ++n) {
         struct intel_bdw_primary_sample *sample = &in->sample[n];
+        if (n && !gt_reader_progress(80,"Rechecking display pipes")) return false;
         gt_primary.begin[n] = gt_bootstrap_native.last;
         if (!gt_primary_wells(gt_primary.wells[n][0])) return false;
 #ifdef SRVROS_INTEL_GT_AUX
-        if (!n && !gt_aux_sample(n)) return false;
+        if (!n && (!gt_reader_progress(77,"Checking VGA FBC and PSR") || !gt_aux_sample(n))) return false;
 #endif
         for (unsigned p = 0; p < 3; ++p) {
+            if (!n && p == 0 && !gt_reader_progress(78,"Checking display pipe A")) return false;
+            if (!n && p == 1 && !gt_reader_progress(79,"Checking pipes B and C")) return false;
             const uint32_t offset = 0x6001c + p * 4096;
             if (!gt_primary_alias(&gt_primary.access, &offset, &sample->source[p], 1) ||
                 sample->source[p] != result.sample[1].source[p] || !gt_primary_pipe(p, sample))
                 return false;
         }
 #ifdef SRVROS_INTEL_GT_AUX
-        if (n && !gt_aux_sample(n)) return false;
+        if (n && (!gt_reader_progress(81,"Rechecking VGA FBC PSR") || !gt_aux_sample(n))) return false;
 #endif
         if (!gt_primary_wells(gt_primary.wells[n][1]) || !gt_primary_guard() ||
             gt_bootstrap_native.last <= gt_primary.begin[n]) return false;
         gt_primary.end[n] = gt_bootstrap_native.last;
         ++in->samples;
     }
+    if (!gt_reader_progress(82,"Checking image geometry")) return false;
     struct intel_bdw_primary_range *out = &gt_primary.result;
     if (gt_primary.access.reads != 112 || gt_primary.access.maps != 10 || gt_primary.access.retired != 10 ||
         gt_primary.access.mapped || !intel_bdw_primary_range_check(in, out) ||
@@ -212,6 +228,7 @@ static bool gt_primary_capture(void) {
         out->width != result.fb.width || out->height != result.fb.height ||
         out->stride != result.fb.pitch || out->tiled != backing.tiled ||
         !gt_primary_guard()) return false;
+    if (!gt_reader_progress(83,"Checking image backing")) return false;
     if (!intel_bdw_primary_backing_check(out, &backing, gt_range.words[1], GT_RANGE_TAIL,
                                         gt_range.words[1][GT_RANGE_TAIL])) {
         out->reason = BDW_PRIMARY_BACKING;
@@ -219,6 +236,7 @@ static bool gt_primary_capture(void) {
     }
     if (!gt_primary_live() || !bootstrap_tick()) return false;
 #ifdef SRVROS_INTEL_GT_FLUSH
+    if (!gt_reader_progress(84,"Matching EFI framebuffer")) return false;
     if (air_boot_scanout_checks!=1 || slot_widi.scanout_physical!=(backing.pte[0]&~4095ull) ||
         !air_boot_scanout_matches(backing.pte[0],out->pte_end/4096-out->begin/4096)) return false;
     air_boot_scanout_checks=3;
@@ -226,6 +244,10 @@ static bool gt_primary_capture(void) {
     gt_primary.complete = true;
     return true;
 }
+
+#ifndef SRVROS_INTEL_GT_PRESENT
+#undef gt_reader_progress
+#endif
 
 static void gt_primary_report(void) {
     const struct intel_bdw_primary_range *out = &gt_primary.result;

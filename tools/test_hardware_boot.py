@@ -109,12 +109,17 @@ class InstallTests(unittest.TestCase):
         self.assertTrue(manifest["source_bound"])
         self.assertEqual(manifest["native_scanout_version"], 3)
         self.assertEqual(manifest["efi_trace_version"], 1)
-        self.assertEqual(manifest["peer_steps_version"], 1)
+        self.assertEqual(manifest["progress_updates"], 50)
         legacy = manifest.copy()
-        del legacy["peer_steps_version"]
-        (stage / "manifest.json").write_text(json.dumps(legacy))
-        self.assertEqual(boot.verify(stage), legacy)
-        for key in ("native_scanout_version", "efi_trace_version", "efi_config_handoff", "peer_steps_version"):
+        del legacy["progress_updates"]
+        for old in (legacy, {**legacy, "peer_steps_version": 1}):
+            (stage / "manifest.json").write_text(json.dumps(old))
+            self.assertEqual(boot.verify(stage), old)
+        for invalid in ({**manifest, "peer_steps_version": 1}, {**legacy, "peer_steps_version": 2}):
+            (stage / "manifest.json").write_text(json.dumps(invalid))
+            with self.assertRaisesRegex(ValueError, "Incomplete native scanout"):
+                boot.verify(stage)
+        for key in ("native_scanout_version", "efi_trace_version", "efi_config_handoff", "progress_updates"):
             (stage / "manifest.json").write_text(json.dumps({**manifest, key: 0}))
             with self.assertRaisesRegex(ValueError, "Incomplete native scanout"):
                 boot.verify(stage)

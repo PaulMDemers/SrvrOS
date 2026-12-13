@@ -970,6 +970,10 @@ static bool intel_display_test_read(uint32_t off,uint32_t *value) {
     }
     assert(intel_capture_offset_allowed(off));mmio_reads++;*value=0;
     if(off>=0x45400 && off<=0x4540c)*value=0xc0000000;
+#ifdef SRVROS_INTEL_GT_PRESENT
+    /* Air7,2 ring receipt 4937c3ffd2f86a0b. Only the first well has bit 31. */
+    if(ring_fixture_air && off>=0x45404 && off<=0x4540c)*value=0x40000000;
+#endif
     if(off==0x70180)*value=backing_mode?0xd8000400:0x98000000;
     if(off==0x70188)*value=6144;
     if(off==0x6001c)*value=(1439u<<16)|899;

@@ -1287,12 +1287,16 @@ static enum intel_gt_write intel_display_test_bootstrap_write(uint32_t offset,ui
 static bool intel_display_test_bootstrap_display(unsigned p,unsigned i,uint32_t *out) {
  ++bdisplay;assert(p<3 && i<13 && bootstrap_parent());
  *out=(!p && !i)?0xd8000400u:0;
+#ifdef SRVROS_INTEL_GT_PRESENT
+ if(!p && i==3 && !strcmp(bootstrap_mode,"primary-stereo"))*out=4096;
+#endif
  if(bf("display-change",bdisplay))*out^=1;
  if(bf("display-float",bdisplay))*out=UINT32_MAX;
  return !bf("display-read",bdisplay);
 }
 static bool intel_display_test_bootstrap_expected(void) {
 #ifdef SRVROS_INTEL_GT_PRESENT
+ if(!strncmp(bootstrap_mode,"aux-",4))return false;
  if(!strcmp(bootstrap_mode,"peer-cost"))return true;
  if(model_crc_refusal())return true;
 #endif
@@ -2021,7 +2025,7 @@ static bool intel_display_test_primary_read(uint32_t offset,uint32_t *out) {
   assert(slot_widi_preflight_live() && range_pa==result.mmio_base+(offset&~4095u));
   if(offset==0x42014)*out=bf("widi-video",1)?0:0x20100042;
   else if(offset==0x6e400)*out=0;
-  else if(offset==0x45404)*out=bf("widi-power",gt_widi.access.reads)?0:0xc0000000;
+  else if(offset==0x45404)*out=bf("widi-power",gt_widi.access.reads)?0:result.sample[1].well_after[1];
   else if(offset==0x65020)*out=bf("widi-codec",gt_widi.access.reads)?0:0x80862808;
   else {assert(offset==0x65800);*out=bf("widi-audio",1)?1u<<30:0x540;}
   return true;
@@ -2081,6 +2085,11 @@ static bool intel_display_test_primary_read(uint32_t offset,uint32_t *out) {
   while(gt_aux_registers[n]!=offset)++n;
   static const uint32_t sample[AUX_WORDS]={0x80000000,0,0,0x82200000,0,0,0xc0000000};
   *out=sample[n];
+#ifdef SRVROS_INTEL_GT_PRESENT
+  /* Air wire11 capture 19e263fec39500ce, including disabled PSR status. */
+  static const uint32_t air[AUX_WORDS]={0x80002900,0,0,0x82200000,0x00100001,0x04000000,0xc0000000};
+  if(ring_fixture_air)*out=air[n];
+#endif
   bool fault=bf("aux-read",++aux_reads);
   if(bf("aux-float",aux_reads))*out=UINT32_MAX;
   if(bf("aux-clock",aux_reads))ticks=gt_bootstrap_native.begin+INTEL_DIAGNOSTIC_PREPARE_US+1;
@@ -2090,7 +2099,7 @@ static bool intel_display_test_primary_read(uint32_t offset,uint32_t *out) {
   if(n==AUX_PSR_CONTROL && !strcmp(bootstrap_mode,"aux-psr-enable"))*out=1u<<31;
   if(n==AUX_PSR_STATUS && !strcmp(bootstrap_mode,"aux-psr-state"))*out=1u<<29;
   if(n==AUX_EDP_CONFIG && !strcmp(bootstrap_mode,"aux-route"))*out=0;
-  if(n==AUX_PSR_STATUS && gt_aux.samples==1 && !strcmp(bootstrap_mode,"aux-drift"))*out=1;
+  if(n==AUX_PSR_STATUS && gt_aux.samples==1 && !strcmp(bootstrap_mode,"aux-drift"))*out^=1;
   return !fault;
  }
 #endif
@@ -2105,13 +2114,25 @@ static bool intel_display_test_primary_read(uint32_t offset,uint32_t *out) {
   }
  } else {
   assert(range_pa==0xc0000000ull+page && intel_capture_offset_allowed(offset));
-  if(page==0x45000)*out=result.sample[1].well_after[(offset-0x45400)/4];
+  if(page==0x45000) {
+   *out=result.sample[1].well_after[(offset-0x45400)/4];
+#ifdef SRVROS_INTEL_GT_PRESENT
+   if(ring_fixture_air)*out=offset==0x45400?0xc0000000:0x40000000;
+#endif
+  }
   else {
    assert(page>=0x60000 && page<=0x62000);
    *out=result.sample[1].source[(page-0x60000)/4096];
   }
  }
  if(bf("primary-read",++primary_reads))return false;
+#ifdef SRVROS_INTEL_GT_PRESENT
+ if(primary_reads==112) {
+  if(bf("primary-efi",1))++air_boot.scanout.pages;
+  if(bf("primary-backing",1))backing.pte[1]^=4096;
+  if(!strcmp(bootstrap_mode,"primary-stereo"))assert(bf("primary-stereo",1));
+ }
+#endif
  if(bf("primary-drift",primary_reads))*out^=1;
  if(bf("primary-float",primary_reads))*out=UINT32_MAX;
  if(bf("primary-clock",primary_reads))ticks=gt_bootstrap_native.begin+INTEL_DIAGNOSTIC_PREPARE_US+1;
@@ -2436,6 +2457,13 @@ int main(int argc,char **argv) {
     assert(pixel==((mask&(16>>x))?0xffffffu:0x00665cu));
    }
   }
+ }
+ if(!strncmp(bootstrap_mode,"primary-",8) || !strncmp(bootstrap_mode,"aux-",4) ||
+    !strcmp(bootstrap_mode,"flush-busy") || !strcmp(bootstrap_mode,"flush-window")) {
+  assert((hit || gt_aux.blockers[0] || gt_aux.blockers[1] || !gt_aux_stable()) && entry_check.complete &&
+         pulses==2 && gpu_command==3 && !native.stage && !model_arms && !native.stores &&
+         !seed_dma.released && intel_gt_wake_retained() && !display_access_allowed());
+  return code;
  }
  if(!strcmp(bootstrap_mode,"command-ram-alias") || !strcmp(bootstrap_mode,"device-me") ||
     !strcmp(bootstrap_mode,"device-inventory") || !strcmp(bootstrap_mode,"device-map") ||
