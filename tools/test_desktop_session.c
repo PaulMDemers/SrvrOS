@@ -10,6 +10,9 @@ static void test_registry_free(void *p,size_t bytes);
 #define main desktop_guest_main
 #include "../userspace/deskd/deskd.c"
 #undef main
+long srv_session_scope(unsigned operation,uint64_t token,void *payload) {
+    assert(operation==SRV_SCOPE_DESKTOP_OTHERS && !token && !payload);return 0;
+}
 
 long srv_write(int fd,const void *p,size_t n){(void)fd;(void)p;(void)n;assert(!"unexpected owner IPC");return -1;}
 long srv_read(int fd,void *p,size_t n){(void)fd;(void)p;(void)n;assert(!"unexpected owner IPC");return -1;}
