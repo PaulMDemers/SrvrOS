@@ -559,6 +559,9 @@ static void intel_display_test_device_queue(unsigned n,uint32_t (*words)[8],uint
  if(bf("device-epoch",n+1))gt_device.epoch++;
 }
 static unsigned device_reads,device_guards;
+#ifdef SRVROS_INTEL_GT_PRESENT
+static unsigned peer_audits, last_store_audit;
+#endif
 static bool intel_display_test_device_alias(uint64_t page,bool open) {
  assert(page==0xfed91000 && !device_writer && open!=device_alias && model_peer_phase() && gpu_command==(independent_reopened?7u:3u));
  if(bf("device-map",open?1:2))return false;
@@ -568,6 +571,10 @@ static bool intel_display_test_device_write(uint32_t off,uint32_t value) {
  assert(device_alias && device_writer && !device_issued && gpu_command==3 && model_peer_phase() &&
         off==0x10c && value==0x90030000 && !gt_memory.vtd.p.writes);
  device_issued=true;
+#ifdef SRVROS_INTEL_GT_PRESENT
+ assert(peer_audits>=2);
+ last_store_audit=peer_audits;
+#endif
  return !bf("device-write",1);
 }
 static bool intel_display_test_device_read(uint32_t off,uint32_t *out) {
@@ -644,7 +651,7 @@ static bool intel_display_test_downstream_write(unsigned i,uint16_t v) {
 }
 #endif
 static uint64_t *intel_display_test_dma_alloc(uint64_t *pa) {
- *pa=0x410000;
+ *pa=bf("device-dma-high",1)?INTEL_DMA_RMRR_BEGIN:0x410000;
  return bf("device-dma-alloc",1)?NULL:dma_arena;
 }
 static void intel_display_test_dma_tree(unsigned phase,uint64_t *arena) {
@@ -684,6 +691,11 @@ static bool intel_display_test_dma_write(unsigned n,uint32_t off,uint32_t value)
  case 0x10c:assert(value==0x90030000);break;
  default:assert(false);
  }
+#ifdef SRVROS_INTEL_GT_PRESENT
+ assert(peer_audits>last_store_audit);
+ last_store_audit=peer_audits;
+ if(bf("peer-late",n))ticks+=BDW_BOOT_PHASE_US+1;
+#endif
  return !bf("device-dma-write",n);
 }
 #endif
@@ -1058,6 +1070,8 @@ static uint32_t intel_display_test_bootstrap_smi_count(unsigned point) {
  if(point==BOOT_SMI_START && !strcmp(bootstrap_mode,"ring-smi"))return air_boot.seed_smi+1;
 #endif
 #ifdef SRVROS_INTEL_GT_PRESENT
+ if(point==BOOT_SMI_TRANSLATION && dma_writes && bf("peer-smi",dma_writes))
+  return bootstrap_smi.first+1;
  if(!wake_irq) {
   assert(display_access_allowed() && !wake_writes);
   assert(point==BOOT_SMI_START);return air_boot.seed_smi;
@@ -1084,6 +1098,14 @@ static uint32_t intel_display_test_bootstrap_smi_count(unsigned point) {
 #endif
 static void intel_display_test_bootstrap_boundary(void) {
  ++boundaries;
+#ifdef SRVROS_INTEL_GT_PRESENT
+ if(gt_device.peer.state==INTEL_PEER_DMA_TRANSITION ||
+    seed_dma.control.state==INTEL_PEER_DMA_TRANSITION) {
+  ++peer_audits;
+  if(!strcmp(bootstrap_mode,"peer-cost"))ticks+=fault_at;
+  if(!strcmp(bootstrap_mode,"peer-expire"))ticks+=BDW_BOOT_PHASE_US+1;
+ }
+#endif
 #ifdef SRVROS_INTEL_GT_FLUSH
  if(boot_driver_slot_serial && gt_bootstrap_native.command_writes==1 &&
     !gt_bootstrap_native.reset.object && bf("driver-reservation-lost",1)) ++boot_driver_slot.serial;
@@ -1271,6 +1293,7 @@ static bool intel_display_test_bootstrap_display(unsigned p,unsigned i,uint32_t 
 }
 static bool intel_display_test_bootstrap_expected(void) {
 #ifdef SRVROS_INTEL_GT_PRESENT
+ if(!strcmp(bootstrap_mode,"peer-cost"))return true;
  if(model_crc_refusal())return true;
 #endif
 #ifdef SRVROS_INTEL_GT_WAKE_ONLY
@@ -2386,6 +2409,20 @@ int main(int argc,char **argv) {
 #ifdef SRVROS_INTEL_GT_SCANOUT
 #ifdef SRVROS_INTEL_GT_PRESENT
  assert(!air_idle.attempted && !model_idle_stores);
+ if(!strcmp(bootstrap_mode,"peer-cost"))assert(peer_audits>=17);
+ if(!strcmp(bootstrap_mode,"peer-late") || !strcmp(bootstrap_mode,"peer-smi")) {
+  assert(hit && present_step==57 && dma_writes==fault_at && !seed_dma.released &&
+         seed_dma.control.state==INTEL_PEER_DMA_RETAINED && device_writer &&
+         intel_gt_wake_retained() && !display_access_allowed() && !pulses && !model_arms && !native.stores);
+  printf("peer-retained step=%u writes=%u\n",present_step,dma_writes);
+  return code;
+ }
+ if(!strcmp(bootstrap_mode,"peer-expire")) {
+  assert(peer_audits==1 && present_step==53 && !gt_device.peer.writes && !device_issued && !dma_writes);
+  printf("peer-timeout step=%u peer=%u dma=%u state=%u\n",present_step,gt_device.peer.writes,dma_writes,seed_dma.control.state);
+  assert(intel_gt_wake_retained() && !display_access_allowed() && !pulses && !model_arms && !native.stores);
+  return code;
+ }
  printf("progress-fixture step=%u updates=%u commands=%u pulses=%u arms=%u\n",present_step,present_updates,bcommands,pulses,model_arms);
  /* Decode the actual two digit cells, independently of the progress log. */
  for(unsigned y=0;y<PROGRESS_ROWS;y++) {
@@ -2401,7 +2438,12 @@ int main(int argc,char **argv) {
   }
  }
  if(!strcmp(bootstrap_mode,"command-ram-alias") || !strcmp(bootstrap_mode,"device-me") ||
-    !strcmp(bootstrap_mode,"device-dma-alloc") || !strcmp(bootstrap_mode,"write-none") ||
+    !strcmp(bootstrap_mode,"device-inventory") || !strcmp(bootstrap_mode,"device-map") ||
+    !strcmp(bootstrap_mode,"device-read") || !strcmp(bootstrap_mode,"device-guard") ||
+    !strcmp(bootstrap_mode,"device-write") || !strcmp(bootstrap_mode,"device-dma-alloc") ||
+    !strcmp(bootstrap_mode,"device-dma-high") || !strcmp(bootstrap_mode,"device-dma-tree") ||
+    !strcmp(bootstrap_mode,"device-dma-write") || !strcmp(bootstrap_mode,"device-down-pending") ||
+    !strcmp(bootstrap_mode,"device-down-lost") || !strcmp(bootstrap_mode,"write-none") ||
     !strcmp(bootstrap_mode,"device-memory")) {
   assert(hit && intel_gt_wake_retained() && !display_access_allowed() && !model_arms && !native.stores);
   return code;

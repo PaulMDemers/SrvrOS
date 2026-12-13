@@ -186,11 +186,28 @@ stop the next update before it reaches the panel.
 | 20–28 | Reserve slots, check wireless display, CPU aliases and command pages |
 | 30–36 | Check peer remapping, boot surface, firmware routes and render slots |
 | 40–45 | Pause GPU bus mastering, park and prepare the engines |
-| 50–51 | Check device traffic and isolate peer DMA |
+| 50 | Check device traffic |
+| 51 | Compare the two PCI inventory samples |
+| 52 | Map and pin the peer remapping unit |
+| 53 | Drain peer DMA with translation disabled |
+| 54 | Allocate and validate the low RAM extent |
+| 55 | Check address bounds, cache type and unique CPU mapping |
+| 56 | Build, publish to memory and check the DMA tables |
+| 57 | Activate translation, drain and verify the new root and firmware routes |
+| 58 | Check downstream PCIe capabilities and pending traffic |
+| 59 | Stop and verify downstream bus masters, leaves first |
 | 60 | Reset the GPU, restore fences and check the new engine state |
 | 70–76 | Retire writes and verify memory, mappings and display readers |
 | 80–82 | Draw and verify the private image, then prepare the display writer |
 | 90 | Sample the baseline, attempt presentation and return the surface |
+
+The v3 manifest records `peer_steps_version=1` for this breakdown
+and the receipt requires 39 updates. Earlier v3 images use 31 updates
+and display 51 throughout peer isolation. Progress writes occur outside
+the timed controller transitions. The controller checks the pinned
+writer, ownership, interrupt state, SMI count and deadline per access.
+It audits GPU mappings and cache configuration at entry, before each
+store and on successful exit. Each timed group retains its 10 ms limit.
 
 The line stays fixed across both reset pulses. Step 90 is the last
 update before sampling the original CRC. Both readings of the original

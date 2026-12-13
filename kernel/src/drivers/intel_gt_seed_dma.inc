@@ -29,8 +29,7 @@ static bool seed_dma_owned(void)
     if (seed_dma.arena!=pmm_phys_to_virt(seed_dma.physical) ||
         !pmm_frame_has_tag(seed_dma.firmware,PMM_FRAME_RESERVED) ||
         !pmm_frame_has_tag(seed_dma.irta&~4095ull,PMM_FRAME_RESERVED)) return false;
-    for (unsigned i=0;i<SEED_ALLOCATION_PAGES;i++)
-        if (!pmm_frame_has_tag(seed_dma.physical+i*4096,PMM_FRAME_DMA)) return false;
+    if (!pmm_frames_have_tag(seed_dma.physical,SEED_ALLOCATION_PAGES,PMM_FRAME_DMA)) return false;
 #endif
     return true;
 }
@@ -95,7 +94,7 @@ static bool seed_dma_guard(void *ctx,const struct intel_peer_dma_control *c,bool
     return ctx==&gt_device && c==&seed_dma.control && c->self==c && !stopped && c->identity &&
         !c->equivalent && !c->boot_handoff && c->root==seed_dma.physical &&
         c->original_root==seed_dma.firmware && c->state==INTEL_PEER_DMA_TRANSITION &&
-        gt_device.mapped && gt_device.pinned && seed_dma_owned() && bootstrap_guard() &&
+        gt_device.mapped && gt_device.pinned && seed_dma_owned() && gt_peer_access_guard(c) &&
         vmm_reserved_guard_writer_held(&slot_widi.guard,gt_device.root,
             INTEL_DMA_AIR_PEER_UNIT,GT_MEMORY_VA,&gt_device);
 }
@@ -172,7 +171,8 @@ static bool seed_dma_write(void *ctx,uint32_t off,uint32_t value)
 
 static bool seed_dma_start(void)
 {
-    if (seed_dma.arena || !gt_peer_owner() || !command_ram_owned()) return false;
+    if (seed_dma.arena || !gt_peer_owner() || !command_ram_owned() ||
+        !present_progress(54,"Allocating DMA pages")) return false;
     seed_dma.firmware=gt_device.peer.original_root;
     seed_dma.irta=gt_device.peer.original_irta;
     seed_dma.serial=gt_device.serial;
@@ -185,19 +185,22 @@ static bool seed_dma_start(void)
     seed_dma.arena=pmm_phys_to_virt(seed_dma.physical);
 #endif
     /* Do not touch an allocation above the low, unremapped DRAM window. */
-    if (seed_dma.physical<0x100000 || seed_dma.physical>INTEL_DMA_RMRR_BEGIN-SEED_ALLOCATION_PAGES*4096 ||
+    if (!seed_dma.arena || !present_progress(55,"Checking DMA aliases") ||
+        seed_dma.physical<0x100000 || seed_dma.physical>INTEL_DMA_RMRR_BEGIN-SEED_ALLOCATION_PAGES*4096 ||
         seed_dma.ram>INTEL_DMA_RMRR_BEGIN-AIR_HANDOFF_FRAMES*4096 ||
         seed_dma.firmware>=INTEL_DMA_RMRR_BEGIN || seed_dma.irta>=INTEL_DMA_RMRR_BEGIN ||
         !seed_dma_alias() || ((uintptr_t)seed_dma.arena&4095)) return false;
     const struct intel_peer_dma_layout l={seed_dma.arena,seed_dma.physical,SEED_TABLE_PAGES,
         0x8c001000ull,0x8c001000ull+AIR_BOOT_SCANOUT_PAGES*4096};
+    if (!present_progress(56,"Building DMA tables")) return false;
     seed_dma_sync(true);
     seed_dma.used=seed_tree_build(&l,seed_dma.ram,
         seed_dma.firmware,seed_dma.irta&~4095ull);
     seed_dma_sync(false);
     const struct intel_peer_dma_control_io io={&gt_device,seed_dma_guard,seed_dma_read,
         seed_dma_write,gt_device_now};
-    return seed_dma_tree() && seed_dma_snapshot(seed_dma.firmware,false) &&
+    return seed_dma_tree() && present_progress(57,"Activating DMA tables") &&
+        seed_dma_snapshot(seed_dma.firmware,false) &&
         gt_bootstrap_native.last<=UINT64_MAX-BDW_BOOT_PHASE_US &&
         intel_peer_dma_enable_identity(&seed_dma.control,io,seed_dma.firmware,
             seed_dma.physical,gt_bootstrap_native.last+BDW_BOOT_PHASE_US) &&

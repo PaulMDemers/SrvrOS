@@ -8,6 +8,40 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
+## December 13 scanout v3 reached peer isolation
+
+PR 301 base `59a46084a`, main `a6557c7d3`. PRs 567, 574 and 590 are
+separate. Air release `b44e95b14e60815e` displayed 51, Isolating peer
+DMA. This puts the stop after engine preparation and the second flush
+sample. There is no confirmation of a peer table change, reset or flip.
+The matching EFI trace and USB marker verified. No session was added to
+the previous 28. Ubuntu returned with the one-shot cleared and recovery
+`ae7b5048c0683033` intact.
+
+Scope is the dedicated scanout peer controller and stage reporting, plus
+a read-only physical frame tag range query. Keep the shared release
+and single-frame interfaces compatible. Test the cost of register guards,
+retention on failures and the original deadlines before another Air run.
+
+The [updated v3 trial](../intel-tearfree-roadmap.md#post-efi-display-only-flip-on-air72)
+separates codes 51 through 59. In the host model, adding 40 microseconds
+per full GPU audit during a peer controller transition exhausted the old
+deadline after seven attempted table-controller writes. With full audits
+at transaction boundaries and before stores, the model completed a
+round trip at both 40 and 60 microseconds. These are synthetic costs.
+The physical cause of the stop remains open.
+
+The page allocator checks all 1,504 tags and bitmap bits under one
+interrupt save. The host tests rejected first, middle and last page
+damage. An expired admission stopped at 53 before the drain store, and
+injected failures at each code 51–59 retained ownership without a reset
+or flip. Expiry and SMI count changes after each of the seven activation
+writes stopped at 57, with no further writes. The scanout model passed
+address and undefined behavior sanitizers. All six Q35 boots and 131
+hardware boot tests passed. The next physical checkpoint is a new number
+and label or a saved session with the original, alternate and restored
+panel CRCs.
+
 ## December 13 scanout v2 stopped without a USB session
 
 PR 301 base `34d97bd0c`, main `a6557c7d3`. PRs 567, 574 and 590

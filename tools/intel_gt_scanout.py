@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 
 
-def receipt(log, release, volume, version=1):
+def receipt(log, release, volume, version=1, peer_steps=False):
     def fields(tag, strings=()):
         rows = [line for line in log.splitlines() if line.startswith(tag + ": ")]
         if not rows or len(set(rows)) != 1:
@@ -21,7 +21,8 @@ def receipt(log, release, volume, version=1):
         return [part for part in options[0] if part.startswith(key + "=")] == [key + "=" + value]
 
     if (len(options) != 1 or not re.fullmatch("[0-9a-f]{16}", release)
-            or version not in (1, 2, 3) or not unique_option("srvros.desktop-release", release)
+            or version not in (1, 2, 3) or (peer_steps and version != 3)
+            or not unique_option("srvros.desktop-release", release)
             or not unique_option("srvros.workspace-volume", volume)
             or not unique_option("srvros.intel-ring", f"gt-bootstrap-scanout-v{version}")
             or log.splitlines().count("laptop-capture: completed=yes") != 1):
@@ -39,7 +40,7 @@ def receipt(log, release, volume, version=1):
                 and state["verified"] == 3312 and state["measured"] == 1
                 and state["slot"] == state["expected"] == state["actual"] == 0):
             raise ValueError("Incomplete live preflight or presentation")
-    if version == 3 and fields("intel-progress") != {"step": 90, "updates": 31}:
+    if version == 3 and fields("intel-progress") != {"step": 90, "updates": 39 if peer_steps else 31}:
         raise ValueError("Missing or incomplete progress record")
     if not (0 < crc["original"] < 0xffffffff and 0 < crc["alternate"] < 0xffffffff
             and crc["original"] == crc["return"] != crc["alternate"]
@@ -68,4 +69,5 @@ if __name__ == "__main__":
         parser.error("Expected a scanout stage")
     volume = boot.LAPTOP_PROBE_RE.fullmatch(version)[1]
     print("Saved scanout receipt matches", args.release,
-          receipt(args.exit_log.read_text(errors="replace"), args.release, volume, manifest["native_scanout_version"]))
+          receipt(args.exit_log.read_text(errors="replace"), args.release, volume, manifest["native_scanout_version"],
+                  manifest.get("peer_steps_version") == 1))

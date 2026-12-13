@@ -154,12 +154,32 @@ static bool gt_device_peer_alias(bool open)
     return true;
 }
 
+/* The peer controller calls guard, clock, then read for each dword. In
+ * the present trial the boot CPU holds the peer mapping and the device
+ * reservation continuously with interrupts off. Recheck the live lease,
+ * SMI counter and deadline on each access. Audit the entire GPU aperture
+ * at admission, before every store and again on leaving the transaction. */
+static bool gt_peer_access_guard(const struct intel_peer_dma_control *p)
+{
+#ifdef SRVROS_INTEL_GT_PRESENT
+    if (!p->first && !bootstrap_guard()) return false;
+    return bootstrap_parent() && wake_irq_off() && !trial_mapping_fault && context_wp() &&
+        vmm_current_address_space()==gt_device.root && joint_fast() &&
+        intel_boot_check(INTEL_BOOT_OBSERVER,gt_bootstrap_native.a->fw.gt.a.common.gpu) &&
+        bootstrap_smi_check(BOOT_SMI_TRANSLATION) && bootstrap_tick() &&
+        gt_bootstrap_native.last<p->deadline;
+#else
+    (void)p;
+    return bootstrap_guard();
+#endif
+}
+
 static bool gt_device_peer_guard(void *ctx,const struct intel_peer_dma_control *p,bool stopped)
 {
     if (ctx!=&gt_device || p!=&gt_device.peer || p->self!=p || stopped ||
         p->state!=INTEL_PEER_DMA_TRANSITION || p->writes>1 ||
         gt_device.stage!=(GT_EXTRA_INVENTORY?DEVICE_CLAIMED:DEVICE_SEALED) || !gt_device.mapped || !gt_device.pinned ||
-        !gt_peer_owner() || !bootstrap_guard() || !bootstrap_tick() ||
+        !gt_peer_owner() || !gt_peer_access_guard(p) || !bootstrap_tick() ||
         !vmm_reserved_guard_writer_held(&slot_widi.guard,gt_device.root,
             INTEL_DMA_AIR_PEER_UNIT,GT_MEMORY_VA,&gt_device)) return false;
     ++gt_device.checks;
@@ -194,6 +214,9 @@ static bool gt_device_peer_write(void *ctx,uint32_t off,uint32_t value)
     if (ctx!=&gt_device || off!=0x10c || value!=INTEL_VTD_DRAIN_REQUEST ||
         gt_device.peer.writes!=1 || gt_device.peer.stage!=INTEL_PEER_DMA_DRAIN ||
         !(GT_EXTRA_INVENTORY ? gt_device_firmware() : gt_device_queues()) ||
+#ifdef SRVROS_INTEL_GT_PRESENT
+        !bootstrap_guard() ||
+#endif
         !gt_device_peer_guard(ctx,&gt_device.peer,false) ||
         !bootstrap_smi_check(BOOT_SMI_TRANSLATION) || !bootstrap_tick() ||
         gt_bootstrap_native.last>=gt_device.peer.deadline) return false;
@@ -217,17 +240,19 @@ static bool gt_peer_begin(void)
 {
     const struct intel_peer_dma_control_io io={&gt_device,gt_device_peer_guard,
         gt_device_peer_read,gt_device_peer_write,gt_device_now};
-    if (!gt_inventory_sample(0) || !gt_device_peer_alias(true) ||
+    if (!gt_inventory_sample(0) || !present_progress(52,"Mapping peer controller") ||
+        !gt_device_peer_alias(true) ||
         !vmm_reserved_guard_pin_writer(&slot_widi.guard,gt_device.root,
             INTEL_DMA_AIR_PEER_UNIT,GT_MEMORY_VA,&gt_device)) return false;
     gt_device.pinned=true;
-    if (gt_bootstrap_native.last>UINT64_MAX-BDW_BOOT_PHASE_US ||
+    if (!present_progress(53,"Draining peer DMA") ||
+        gt_bootstrap_native.last>UINT64_MAX-BDW_BOOT_PHASE_US ||
         !intel_peer_dma_drain_disabled(&gt_device.peer,io,gt_bootstrap_native.last+BDW_BOOT_PHASE_US) ||
         gt_device.peer.state!=INTEL_PEER_DMA_MEMORY_DRAINED || gt_device.peer.writes!=1 ||
 #ifdef SRVROS_INTEL_GT_SEED_DMA
         gt_device.peer.first<gt_device.begin || !seed_dma_start() || !gt_device_firmware()) return false;
 #ifdef SRVROS_INTEL_GT_EARLY
-    if (!downstream_transition(false)) return false;
+    if (!present_progress(58,"Checking PCIe devices") || !downstream_transition(false)) return false;
 #endif
     /* Preserve the unique peer register alias through both reset pulses.
      * The active controller cannot issue a store from this phase. */

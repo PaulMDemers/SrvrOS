@@ -31,21 +31,22 @@ capture = (f"laptop-capture: boot options=srvros.desktop-release={release} "
            "srvros.workspace-volume=37d8c5d0 srvros.intel-ring=gt-bootstrap-scanout-v3\n"
            "laptop-capture: completed=yes\n")
 session = log + capture
+assert receipt(session.replace("updates=39", "updates=31"), release, "37d8c5d0", 3)["alternate"] == 0xbbcc
 assert receipt(session.replace("scanout-v3", "scanout-v2"), release, "37d8c5d0", 2)["alternate"] == 0xbbcc
 assert receipt(session.replace("scanout-v3", "scanout-v1"), release, "37d8c5d0")["alternate"] == 0xbbcc
 for air in fixtures.values():
-    assert receipt(air + capture, release, "37d8c5d0", 3)["alternate"] == 0xbbcc
-assert receipt(session.replace("transport=acpi", "transport=uefi"), release, "37d8c5d0", 3)["alternate"] == 0xbbcc
+    assert receipt(air + capture, release, "37d8c5d0", 3, peer_steps=True)["alternate"] == 0xbbcc
+assert receipt(session.replace("transport=acpi", "transport=uefi"), release, "37d8c5d0", 3, peer_steps=True)["alternate"] == 0xbbcc
 for was, now in (("completed=yes", "completed=NO"), ("stores=2968", "stores=2967"),
                  ("0xbbcc", "0xaabb"), ("dma_restored=1", "dma_restored=0"),
                  ("measured=1", "measured=0"), ("stop=restored", "stop=crc-refused"),
-                 ("step=90", "step=89"), ("updates=31", "updates=30"),
+                 ("step=90", "step=89"), ("updates=39", "updates=31"),
                  ("verified=3312", "verified=3311"), ("disables=1", "disables=0"),
                  ("epoch=2 surface=", "epoch=1 surface="), ("scanout-v3", "scanout-v1"),
                  ("scanout-v3", "scanout-v3 srvros.intel-ring=gt-bootstrap-scanout-v1"),
                  ("desktop-release=" + release, "desktop-release=0000000000000000")):
     try:
-        receipt(session.replace(was, now), release, "37d8c5d0", 3)
+        receipt(session.replace(was, now), release, "37d8c5d0", 3, peer_steps=True)
     except ValueError:
         continue
     raise AssertionError(was)
@@ -55,18 +56,32 @@ for mode in ("unchanged", "return"):
     assert "intel-present: stop=crc-refused" in refused and "flip=2 measured=0" in refused
     assert "intel-native-return:" in refused and "dma_restored=1 smi_fault=0" in refused
     try:
-        receipt(refused + capture, release, "37d8c5d0", 3)
+        receipt(refused + capture, release, "37d8c5d0", 3, peer_steps=True)
     except ValueError:
         continue
     raise AssertionError(mode)
 
 for fault, step, commands, pulses in (("command-ram-alias", 27, 0, 0), ("device-me", 35, 0, 0),
-                                      ("write-none", 45, 1, 0), ("device-dma-alloc", 51, 1, 0),
+                                      ("write-none", 45, 1, 0), ("device-inventory", 51, 1, 0),
+                                      ("device-map", 52, 1, 0), ("device-guard", 53, 1, 0),
+                                      ("device-read", 53, 1, 0), ("device-write", 53, 1, 0),
+                                      ("device-dma-alloc", 54, 1, 0), ("device-dma-high", 55, 1, 0),
+                                      ("device-dma-tree", 56, 1, 0), ("device-dma-write", 57, 1, 0),
+                                      ("device-down-pending", 58, 1, 0), ("device-down-lost", 59, 1, 0),
                                       ("device-memory", 72, 1, 2)):
     halted = run(fault, 1)
     assert f"progress-fixture step={step} " in halted, fault
     assert f"commands={commands} pulses={pulses} arms=0" in halted
     assert "intel-present:" not in halted and "intel-native-return:" not in halted
+
+for cost in (40, 60):
+    delayed = run("peer-cost", cost, "air-enabled")
+    assert "forward=3 back=3 frames=24" in delayed and "step=90 updates=39" in delayed
+assert "peer-timeout step=53 peer=0 dma=0 state=0" in run("peer-expire", 1)
+
+for mode in ("peer-late", "peer-smi"):
+    for write in range(1, 8):
+        assert f"peer-retained step=57 writes={write}" in run(mode, write)
 
 for sample in (1, 3):
     torn = run("range-drift", sample)
@@ -100,4 +115,4 @@ for mode, stops in cases.items():
         assert f"progress-fixture step={82 if mode == 'map' else 90} " in log, (mode, number)
         assert f"scanout retained arms={arms} stores={stores}" in log, (mode, number)
         assert "intel-native-scanout: stage=9" not in log and "released=1 bar_retired=" not in log
-print("PASS Air scanout round trip, frame wrap and", sum(map(len, cases.values())), "faults")
+print("PASS Air peer isolation, scanout round trip, frame wrap and", sum(map(len, cases.values())), "display faults")

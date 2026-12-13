@@ -109,7 +109,12 @@ class InstallTests(unittest.TestCase):
         self.assertTrue(manifest["source_bound"])
         self.assertEqual(manifest["native_scanout_version"], 3)
         self.assertEqual(manifest["efi_trace_version"], 1)
-        for key in ("native_scanout_version", "efi_trace_version", "efi_config_handoff"):
+        self.assertEqual(manifest["peer_steps_version"], 1)
+        legacy = manifest.copy()
+        del legacy["peer_steps_version"]
+        (stage / "manifest.json").write_text(json.dumps(legacy))
+        self.assertEqual(boot.verify(stage), legacy)
+        for key in ("native_scanout_version", "efi_trace_version", "efi_config_handoff", "peer_steps_version"):
             (stage / "manifest.json").write_text(json.dumps({**manifest, key: 0}))
             with self.assertRaisesRegex(ValueError, "Incomplete native scanout"):
                 boot.verify(stage)

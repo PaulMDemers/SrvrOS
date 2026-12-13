@@ -84,7 +84,8 @@ static bool downstream_transition(bool restore)
     } else if (gt_device.stage!=DEVICE_REOPENING || !independent_reopened ||
                gt_retirement.inventories!=4 || downstream.verified!=10 || downstream.sweeps!=5 ||
                seed_dma.control.writes!=9) return false;
-    if (!downstream_sweep(restore,!restore)) return false;
+    if (!downstream_sweep(restore,!restore) ||
+        (!restore && !present_progress(59,"Stopping PCIe masters"))) return false;
     /* Stop leaves before bridges. Restore the upstream path first. */
     for (unsigned n=0;n<10;n++) {
         unsigned i=restore ? 16+n : 25-n;

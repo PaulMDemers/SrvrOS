@@ -768,7 +768,7 @@ static void bootstrap_run(struct wake_adapter *a,struct intel_gt_access *g) {
  if(!present_progress(50,"Checking device traffic"))goto fail;
  if(!gt_flush_sample(1))goto fail;
 #ifdef SRVROS_INTEL_GT_SEED_DMA
- if(!present_progress(51,"Isolating peer DMA"))goto fail;
+ if(!present_progress(51,"Checking PCI inventory"))goto fail;
  if(!gt_banks.restored || gt_banks.mapped || !gt_device_prepared() ||
     !gt_peer_begin() || !gt_device_prepared())goto fail;
 #endif

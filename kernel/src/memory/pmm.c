@@ -447,13 +447,24 @@ uint64_t pmm_tagged_frames(enum pmm_frame_tag tag) {
     return tag_valid(tag) ? tag_counts[tag] : 0;
 }
 
-bool pmm_frame_has_tag(uint64_t pa, enum pmm_frame_tag tag) {
-    if (!bitmap || !frame_tags || !tag_valid(tag) || (pa & (PMM_FRAME_SIZE-1)) ||
-        pa / PMM_FRAME_SIZE >= frame_count) return false;
-    uint64_t flags=irq_save(), frame=pa/PMM_FRAME_SIZE;
-    bool result=frame_tags[frame]==tag && bitmap_get(frame)==(tag!=PMM_FRAME_FREE);
+bool pmm_frames_have_tag(uint64_t pa, uint64_t count, enum pmm_frame_tag tag) {
+    const uint64_t first = pa / PMM_FRAME_SIZE;
+    if (!bitmap || !frame_tags || !tag_valid(tag) || (pa & (PMM_FRAME_SIZE - 1)) ||
+        !count || count > 4096 || first >= frame_count || count > frame_count - first) return false;
+    uint64_t flags = irq_save();
+    bool result = true;
+    for (uint64_t frame = first; frame < first + count; ++frame) {
+        if (frame_tags[frame] != tag || bitmap_get(frame) != (tag != PMM_FRAME_FREE)) {
+            result = false;
+            break;
+        }
+    }
     irq_restore(flags);
     return result;
+}
+
+bool pmm_frame_has_tag(uint64_t pa, enum pmm_frame_tag tag) {
+    return pmm_frames_have_tag(pa, 1, tag);
 }
 
 const char *pmm_tag_name(enum pmm_frame_tag tag) {

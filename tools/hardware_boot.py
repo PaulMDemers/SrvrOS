@@ -436,6 +436,10 @@ def verify(directory, expected_release=None):
                        if version.startswith(prefix)), None)
         if manifest.get("wake_census_version") != census:
             raise ValueError("Mismatched wake census profile")
+    if "peer_steps_version" in manifest and (
+            not manifest.get("config_version", "").startswith(AIR_PROGRESS)
+            or type(manifest["peer_steps_version"]) is not int or manifest["peer_steps_version"] != 1):
+        raise ValueError("Incomplete native scanout peer progress profile")
     if manifest.get("config_version", "").startswith((AIR_PRESENT, AIR_PROGRESS)):
         expected = 3 if manifest["config_version"].startswith(AIR_PROGRESS) else 2
         if (AIR_HANDOFF not in manifest["sha256"] or manifest.get("native_scanout_version") != expected
@@ -900,6 +904,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
             manifest["efi_config_handoff"] = 1
         elif intel_gt_flush == "scanout":
             manifest["native_scanout_version"] = 3
+            manifest["peer_steps_version"] = 1
             manifest["efi_trace_version"] = 1
             manifest["efi_config_handoff"] = 1
         elif intel_gt_flush:
