@@ -171,6 +171,8 @@ int main(int argc,char **argv) {
         assert(display_present_frame(7) && flushes==DESK_TILES && frame==1);
         check_image(pixels);
         assert(display_present_frame(7) && arms==1);
+        assert(desk.requests==2 && desk.exceptions==1 && desk.noops==1);
+        assert(desk.trace[0].request==2 && !desk.trace[0].arm && !desk.trace[0].latch && !desk.trace[0].tiles);
         if (mode && mode<INHERITED) {
             error=mode;
             if (mode==STALE) iir|=DESK_DONE;
@@ -196,10 +198,16 @@ int main(int argc,char **argv) {
             }
             assert(desk.longest==(mode==NORMAL ? 100u : 0u));
             assert(!desk.longest || desk.longest_us>0);
+            assert(desk.requests==103 && desk.exceptions==(mode==NORMAL ? 2u : 102u));
+            const struct desk_gap *first=&desk.trace[1];
+            assert(first->request==3 && first->previous<first->start && first->start<first->arm &&
+                first->arm<first->latch && first->tiles==DESK_TILES && first->delta==3);
+            if(mode!=NORMAL)assert(desk.trace[DESK_TRACE_LIMIT-1].request==DESK_TRACE_LIMIT+1);
             display_present_release(7);
             assert(!live && !desk.active && !desk.bound && !switched_physical);
             assert(display_present_begin(7) && display_present_frame(7) && display_present_end(7));
             assert(!desk.longest && !desk.longest_us);
+            assert(desk.requests==1 && !desk.exceptions && !desk.noops);
             assert(arms==105 && desk.retired==arms && desk.frames==103 && desk.sessions==2);
             /* An inherited unmasked source records the new event itself.
              * It stays pending because this driver did not claim the bit. */

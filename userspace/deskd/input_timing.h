@@ -20,6 +20,37 @@ static inline void desktop_timing_drag(struct desktop_input_timing *s,uint64_t e
     }
     s->drag_end=end;
 }
+/* Retain only ranges and exceptions. A poll without a paint breaks the
+ * original adjacent-loop metric, but must not hide a missed refresh while
+ * the button remains down. Sequence numbers count fenced requests only. */
+enum { DRAG_RANGES=32, DRAG_STALLS=24 };
+struct drag_range { uint64_t first,last,moves,first_us,last_us; };
+struct drag_stall { uint64_t seq,previous,poll,draw,upload,submit,end; };
+struct drag_trace {
+    uint64_t requests,ranges,stalls,last_move;
+    struct drag_range range[DRAG_RANGES];
+    struct drag_stall stall[DRAG_STALLS];
+};
+static inline void desktop_trace_drag(struct drag_trace *t,int presented,int held,
+        uint64_t poll,uint64_t draw,uint64_t upload,uint64_t submit,uint64_t end) {
+    if (presented) ++t->requests;
+    if (presented && end) {
+        if (!t->last_move) ++t->ranges;
+        if (t->ranges<=DRAG_RANGES) {
+            struct drag_range *r=&t->range[t->ranges-1];
+            if (!t->last_move) { r->first=t->requests; r->first_us=end; }
+            r->last=t->requests; r->last_us=end;
+            ++r->moves;
+        }
+        if (t->last_move && (end<=t->last_move || end-t->last_move>25000)) {
+            uint64_t i=t->stalls++;
+            if (i<DRAG_STALLS)
+                t->stall[i]=(struct drag_stall){t->requests,t->last_move,poll,draw,upload,submit,end};
+        }
+        t->last_move=end;
+    }
+    if (!held) t->last_move=0;
+}
 static inline void desktop_timing_poll(struct desktop_input_timing *s,uint64_t now) {
     if(now && s->last_poll && now>=s->last_poll) perf_record(&s->poll_gap,now-s->last_poll);
     s->previous_motion=s->motion;s->motion=0;s->events=0;s->first_input=0;

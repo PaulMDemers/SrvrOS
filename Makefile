@@ -5435,8 +5435,17 @@ build/tests/virtio-gpu-probe-host$(HOST_EXE): tools/test_virtio_gpu_probe.c kern
 
 .PHONY: test-display-present
 test-core: test-display-present
+.PHONY: test-desktop-drag
+test-desktop: test-desktop-drag
+test-desktop-drag: build/tests/desktop-drag-host$(HOST_EXE)
+	$<
+	$(PYTHON) tools/test_air_drag_report.py
+build/tests/desktop-drag-host$(HOST_EXE): tools/test_desktop_input_timing.c userspace/deskd/input_timing.h shared/include/srvros/perf_sample.h
+	@mkdir -p build/tests
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include $< -o $@
+
 .PHONY: test-intel-gt-desktop
-test-intel-gt-desktop: build/tests/intel-gt-desktop-host$(HOST_EXE) build/tests/intel-gt-desktop-boot$(HOST_EXE) build/tests/air72-desktop-boot$(HOST_EXE)
+test-intel-gt-desktop: build/tests/intel-gt-desktop-host$(HOST_EXE) build/tests/intel-gt-desktop-boot$(HOST_EXE) build/tests/air72-desktop-boot$(HOST_EXE) test-desktop-drag
 	$(PYTHON) tools/test_intel_gt_desktop_boot.py $(word 2,$^) $(word 3,$^)
 	@for mode in 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21; do $< $$mode || exit 1; done
 	@echo "Broadwell desktop PASS (rotation, damage, recovery and fault retention)"

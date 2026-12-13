@@ -49,6 +49,7 @@ struct present_frame {
     uint64_t physical_width,physical_height;
     struct loop_render_record *timing;
     uint32_t *fractional_band;
+    uint64_t *first_upload;
 };
 static void compose_frame_rect(void *context,struct desk_rect rect) {
     struct present_frame *f=context;
@@ -59,6 +60,7 @@ static void compose_frame_rect(void *context,struct desk_rect rect) {
 static int upload_frame_rect(void *context,struct desk_rect r) {
     struct present_frame *f=context;struct desk_canvas *c=f->canvas;
     uint64_t begin=f->timing?(uint64_t)srv_monotonic_us():0;
+    if(f->first_upload && !*f->first_upload) *f->first_upload=(uint64_t)srv_monotonic_us();
     struct desk_rect p=desktop_output_rect(r,f->scale,f->physical_width,f->physical_height);
     if(!p.w || !p.h)return 0;
     int result=0;
@@ -3279,6 +3281,7 @@ int main(int argc,char **argv) {
     int paced=presentation_trial || (fenced_present && argc==2 && !strcmp(argv[1],"--home-apps"));
     int timed=hardware_trial || paced;
     struct desktop_input_timing timing={0};
+    static struct drag_trace drags;
     uint64_t key_pid=0,key_since=0,key_serial=0;
     s.idle_lock_minutes=s.account_session?srv_account_lock_minutes(s.home):5;
     uint64_t last_activity=(uint64_t)srv_monotonic_us();
@@ -4161,11 +4164,13 @@ int main(int argc,char **argv) {
         if(s.damage.count) desktop_stack(&s.scene,frame_order);
         unsigned output_scale=session_output_scale(&s);
         s.scene.wallpaper_output_scale=output_scale;
-        struct present_frame frame={&canvas,&s.scene,frame_order,output_scale,info.width,info.height,render,s.display.fractional_band};
+        uint64_t upload=0;
+        struct present_frame frame={&canvas,&s.scene,frame_order,output_scale,info.width,info.height,render,s.display.fractional_band,paced && window_moved ? &upload : NULL};
         const struct desktop_present_ops present_ops={compose_frame_rect,upload_frame_rect};
         if(render)render_record_mark(render,1,(uint64_t)srv_monotonic_us());
         if(desktop_present(&s.damage,output_scale,info.width,info.height,&present_ops,&frame,&bytes)) failed=1;
         if(render)render_record_mark(render,2,(uint64_t)srv_monotonic_us());
+        uint64_t submit=upload ? (uint64_t)srv_monotonic_us() : 0;
         if(!failed && s.damage.count && fenced_present && gfx_present()!=0) {
             ui_puts("deskd: gfx-present frame failed\n");failed=1;
         }
@@ -4176,7 +4181,12 @@ int main(int argc,char **argv) {
         if(render)render_record_mark(render,3,(uint64_t)srv_monotonic_us());
         if(timed) {
             long end=s.damage.count?srv_monotonic_us():0;
-            if(paced) desktop_timing_drag(&timing,!failed && window_moved && end>0 ? (uint64_t)end : 0);
+            if(paced) {
+                uint64_t moved=!failed && window_moved && end>0 ? (uint64_t)end : 0;
+                desktop_timing_drag(&timing,moved);
+                desktop_trace_drag(&drags,!failed && s.damage.count && fenced_present,drag>=0,
+                    poll_time,render_start>0?(uint64_t)render_start:0,upload,submit,moved);
+            }
             desktop_timing_end(&timing,poll_time,render_start>0?(uint64_t)render_start:0,end>0?(uint64_t)end:0,!failed && s.damage.count);
         }
         if (!failed && s.damage.count) for (int i=0;i<session_capacity(&s);i++)
@@ -4611,6 +4621,25 @@ int main(int argc,char **argv) {
     if(paced)desk_log("desktop-drag: intervals=%llu over_25ms=%llu max_us=%llu max_end_us=%llu\n",
         (unsigned long long)timing.drag_gaps,(unsigned long long)timing.drag_late,
         (unsigned long long)timing.drag_max,(unsigned long long)timing.drag_max_end);
+    if(paced) {
+        desk_log("desktop-drag-trace: requests=%llu ranges=%llu stalls=%llu dropped=%llu\n",
+            (unsigned long long)drags.requests,(unsigned long long)drags.ranges,(unsigned long long)drags.stalls,
+            (unsigned long long)((drags.ranges>DRAG_RANGES?drags.ranges-DRAG_RANGES:0)+
+                                 (drags.stalls>DRAG_STALLS?drags.stalls-DRAG_STALLS:0)));
+        for(unsigned i=0;i<drags.ranges && i<DRAG_RANGES;i++) {
+            const struct drag_range *r=&drags.range[i];
+            desk_log("desktop-drag-range: first=%llu last=%llu moves=%llu first_us=%llu last_us=%llu\n",
+                (unsigned long long)r->first,(unsigned long long)r->last,(unsigned long long)r->moves,
+                (unsigned long long)r->first_us,(unsigned long long)r->last_us);
+        }
+        for(unsigned i=0;i<drags.stalls && i<DRAG_STALLS;i++) {
+            const struct drag_stall *g=&drags.stall[i];
+            desk_log("desktop-drag-stall: seq=%llu prev_us=%llu poll_us=%llu draw_us=%llu upload_us=%llu submit_us=%llu end_us=%llu\n",
+                (unsigned long long)g->seq,(unsigned long long)g->previous,(unsigned long long)g->poll,
+                (unsigned long long)g->draw,(unsigned long long)g->upload,(unsigned long long)g->submit,
+                (unsigned long long)g->end);
+        }
+    }
     if(paced)desk_log("desktop-motion: cursor_frames=%llu drag_frames=%llu\n",
         (unsigned long long)cursor_frames,(unsigned long long)drag_frames);
     desk_log("desktop-ui-log: version=1 dropped=%llu pending=%u\n",(unsigned long long)worker.log_dropped,

@@ -24,5 +24,19 @@ int main(void) {
     desktop_timing_drag(&s,178333);
     desktop_timing_drag(&s,150000);
     assert(s.drag_gaps==3 && s.drag_late==1 && s.drag_max==33333 && s.drag_max_end==178333);
+    struct drag_trace t={0};
+    desktop_trace_drag(&t,1,0,0,0,0,0,0);
+    desktop_trace_drag(&t,1,1,1,2,3,4,100);
+    desktop_trace_drag(&t,0,1,0,0,0,0,0);
+    desktop_trace_drag(&t,1,1,101,102,103,104,25100);
+    desktop_trace_drag(&t,1,0,25101,25102,25103,25104,50101);
+    assert(t.requests==4 && t.ranges==1 && t.stalls==1 && !t.last_move);
+    assert(t.range[0].first==2 && t.range[0].last==4 && t.range[0].moves==3);
+    assert(t.stall[0].seq==4 && t.stall[0].previous==25100 && t.stall[0].upload==25103);
+    for(unsigned i=0;i<DRAG_RANGES+3;i++) {
+        desktop_trace_drag(&t,1,1,0,0,0,0,90000);
+        desktop_trace_drag(&t,1,0,0,0,0,0,130000);
+    }
+    assert(t.ranges==DRAG_RANGES+4 && t.stalls==t.ranges && t.stall[0].seq==4);
     assert(s.draw_blit.count==2);puts("desktop timing: PASS batching, idle gaps, failed draws, invalid/backward clocks");
 }

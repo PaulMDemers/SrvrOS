@@ -11,6 +11,14 @@ enum { DESK_COLS=12, DESK_ROWS=113, DESK_TILES=DESK_COLS*DESK_ROWS,
        DESK_ORIGINAL=2, DESK_BYTES=BDW_PRIVATE_PAGES*4096 };
 _Static_assert(DESK_TILES+128==BDW_PRIVATE_PAGES,"Broadwell fetch tail");
 static const uint32_t desk_gpu[]={0x10200000,0x10800000,0};
+/* Session-local request numbers include unchanged submissions. This lets
+ * deskd correlate a late loop with a specific hardware latch, even after a
+ * no-op. Record exceptions only, without console or storage I/O on the path. */
+enum { DESK_TRACE_LIMIT=96 };
+struct desk_gap {
+    uint64_t request,previous,start,arm,latch,tiles;
+    uint32_t delta;
+};
 static struct {
     struct display_access_token token;
     uint64_t root, physical[2], sequence, frames, retired, sessions, tiles, stores, invalidations;
@@ -20,6 +28,8 @@ static struct {
     uint64_t frame_start, early_frames, early_single, early_us, prep_us, prep_max;
     /* Per session, unlike the cumulative ownership counters. */
     uint64_t streak, streak_us, longest, longest_us;
+    uint64_t requests, exceptions, noops, arm_time, tiles_before;
+    struct desk_gap trace[DESK_TRACE_LIMIT];
     bool events, previous_rotation;
     unsigned fallback;
     uint32_t *image[2];
@@ -115,6 +125,7 @@ static bool desk_event_start(void)
 {
     if (desk.events || !desk_live(DESK_ORIGINAL) || !desk_event_alias()) return false;
     desk.last_latch=0;
+    desk.requests=desk.exceptions=desk.noops=0;
     desk.streak=desk.streak_us=desk.longest=desk.longest_us=0;
     desk.previous_rotation=false;
     desk.mask=desk_load(DESK_IMR);
@@ -172,6 +183,7 @@ static enum intel_gt_write desk_write(void *ctx,uint32_t reg,uint32_t value)
 {
     if (ctx!=&desk || reg!=0x7019c || !desk_pending() || value!=desk_gpu[desk.target] ||
         !desk_live(desk.front) || !desk_event_idle()) return GT_WRITE_NONE;
+    desk.arm_time=desk_clock();
     return desk_arm(value);
 }
 
@@ -179,6 +191,14 @@ static bool desk_pause(void)
 {
     if (desk.checkpoint) desk.checkpoint(desk.arg);
     return desk_pending() && desk_readers() && desk_wait();
+}
+
+static void desk_record_gap(uint32_t delta,uint64_t at)
+{
+    uint64_t i=desk.exceptions++;
+    if (i<DESK_TRACE_LIMIT)
+        desk.trace[i]=(struct desk_gap){desk.requests,desk.last_latch,desk.frame_start,
+            at ? desk.arm_time : 0,at,desk.tiles-desk.tiles_before,delta};
 }
 
 /* Every arm starts with the sticky bit clear. Observe its new event only
@@ -215,6 +235,8 @@ static bool desk_retire(unsigned target)
         else ++desk.slow;
         if (target!=DESK_ORIGINAL) {
             desk_count_run(latch,at);
+            uint32_t advance=latch-desk.previous_frame;
+            if (desk.last_latch && advance!=1) desk_record_gap(advance,at);
             /* Separate frames already submitted in the first half of a
              * refresh from idle/input gaps. Count every miss in that set,
              * even when the next latch took more than 100 ms. */
@@ -337,8 +359,14 @@ static bool desk_frame(const void *src,uint64_t pitch)
 {
     if (!desk_active() || !src || pitch!=1440*4 || !desk.bound || !desk_live(desk.front))
         return desk_fail();
-    if (!desk.changed) return true;
+    ++desk.requests;
     desk.frame_start=desk_clock();
+    desk.tiles_before=desk.tiles;
+    if (!desk.changed) {
+        ++desk.noops;
+        desk_record_gap(0,0);
+        return true;
+    }
     if (!desk_event_idle() || !desk_vector(true)) return desk_fail();
     unsigned back=desk.front==0 ? 1 : 0;
     const uint32_t *pixels=src;

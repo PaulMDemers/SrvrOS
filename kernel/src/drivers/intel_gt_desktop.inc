@@ -323,6 +323,14 @@ void intel_air_desktop_report(void)
             air_display.expected,air_display.observed,desk.sequence,(uint64_t)desk.flip.reason,
             (uint64_t)desk.flip.p.polls,(uint64_t)desk.flip.p.live[1]);
     }
+    uint64_t kept=desk.exceptions<DESK_TRACE_LIMIT ? desk.exceptions : DESK_TRACE_LIMIT;
+    console_printf("intel-desktop-trace: session=%u requests=%u noops=%u exceptions=%u dropped=%u\n",
+        desk.sessions,desk.requests,desk.noops,desk.exceptions,desk.exceptions-kept);
+    for (uint64_t i=0;i<kept;i++) {
+        const struct desk_gap *g=&desk.trace[i];
+        console_printf("intel-desktop-gap: seq=%u delta=%u prev_us=%u start_us=%u arm_us=%u latch_us=%u tiles=%u\n",
+            g->request,(uint64_t)g->delta,g->previous,g->start,g->arm,g->latch,g->tiles);
+    }
     console_printf("intel-desktop-run: session=%u consecutive_intervals=%u elapsed_us=%u\n",
         desk.sessions,desk.longest,desk.longest_us);
     console_printf("intel-desktop-cadence: submitted_8333us=%u one=%u gap_us=%u prep_us=%u prep_max_us=%u\n",

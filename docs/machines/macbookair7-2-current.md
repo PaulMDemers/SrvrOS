@@ -5,7 +5,18 @@ The [dated journal](macbookair7-2.md) preserves exact-source history.
 
 ## Active work — drag deadlines and local main integration
 
-PR 301 on `device/macbookair7-2/tearfree`, Air base `d95bc2f04`, fetched main `a6557c7d3`. Reconcile the matched main submodules, build, boot, monitor, graphics, logger and host fixtures locally. Preserve account, Air6,1 and diagnostics behavior. Trace the full drag interval across input, composition and scanout. Next checkpoint is a clean local integration, targeted regressions and exact-stage Q35 before panel retest.
+Local merge `f08f46ff8` incorporates `origin/main` at `a6557c7d3`.
+The matching Apps commit `c2cc1dc` fixes a Help topic ID collision and
+needs publication before the OS branch. Ordinary Air startup runs
+`/init`. Private staging compares clipped 128 × 8 blocks before recording
+damage, preserving pending changes on both buffers. Page-validated
+copies and tiled uploads use bounded RAM transfers. Ownership checks,
+per-row service points, flushes of changed tiles and hardware retirement
+remain in place.
+
+The [whole-drag check](../intel-tearfree-roadmap.md#checking-an-entire-drag)
+joins the compositor and driver by session and request. Physical acceptance
+is pending. The four older gaps cannot be attributed retrospectively.
 
 ## December 13 sustained presentation on ordinary Home
 

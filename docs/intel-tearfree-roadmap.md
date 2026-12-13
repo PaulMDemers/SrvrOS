@@ -71,6 +71,33 @@ coalesces missed snapshots. Boot and exit saves are unconditional when
 logging is available. Battery and diagnostic logging keep their schedules.
 Check `workspace-home` in the exit log for retries and periodic attempts.
 
+### Checking an entire drag
+
+For builds with `desktop-drag-trace`, run
+`python3 tools/air_drag_report.py FIRST/exit.log SECOND/exit.log` on the
+saved Home logs. Each request includes a present call even if all uploaded
+pixels matched staging. The driver keeps a per-session index, counts
+unchanged requests and records every non-unit Pipe A advance, including
+idle gaps. The first rotation after entry can have a longer hold.
+Only the first 96 exceptions, 32 drag ranges and 24 software stalls are
+retained. Overflow, mismatched counts or an incomplete exit prevent a pass.
+
+A drag range runs from the first moved frame through the last before
+release. Empty input polls do not end it. A pass requires a sustained
+600-interval drag averaging 59.9–60.1 Hz, each movement request across
+**all** ranges on the next refresh, no intervening non-motion frames,
+no completion gap over 25 ms, and clean hardware handback. Outside-drag
+exceptions are counted separately. Pausing while holding a window can
+cause a real gap in this test. Release the button before pausing.
+A timing pass still requires checking visually for tearing and stale pixels.
+
+For each late movement, compare the previous completion, pointer poll,
+draw, first upload, present call and return. Match its sequence to
+`intel-desktop-gap` for preparation, arm and latch times. All timestamps
+use the monotonic microsecond clock. They measure software observation,
+including scheduler delays, without asserting a device arrival time.
+The compositor and driver emit these records only on exit.
+
 ## Repeated presentation trial
 
 **Passed on the Air7,2 internal panel on December 13.** The v2 and v3
