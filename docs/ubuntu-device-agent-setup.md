@@ -433,7 +433,7 @@ basic, battery and battery with services options select the Air display
 kernel and EFI handoff automatically. For standard and basic Home follow
 the [two-session VM and physical procedure](intel-tearfree-roadmap.md#ordinary-home-startup).
 For battery Home use the staged battery check below, adding `--services`
-when selected. The integrated physical path awaits acceptance.
+when selected. Standard Home [passed on Air7,2](machines/macbookair7-2.md#ordinary-home-presentation).
 
 The current v22 desktop profile includes gestures, brightness, HDA, CPU/SMC
 telemetry and CDC ECM. Hardware matching may leave providers unavailable on new

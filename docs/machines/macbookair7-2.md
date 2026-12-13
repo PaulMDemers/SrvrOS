@@ -5,6 +5,41 @@ This journal preserves dated exact-source acceptance and historical anchors.
 
 Updated 2026-12-13. **Active reference machine with partial device acceptance.**
 
+## Ordinary Home presentation
+
+2026-12-13. MacBookAir7,2 release `2527fafbed9c7d73`, source
+`1773021eb9b4003a40ba77f7311ff813ce2e62d8`, passed ordinary Home
+startup, exit, reopening and second exit on the internal panel. Both
+sessions launched Text, had working trackpad motion and dragging, and
+looked smooth without visible tearing to the operator. No diagnostic
+display flags or automatic return were used.
+
+| Measurement | Startup | Reopen |
+| --- | ---: | ---: |
+| Session | `0006628a90fd9e0f-00` | `0006628a9219d6c8-00` |
+| Desktop frames | 636 | 215 |
+| Cursor / window drag frames | 630 / 553 | 210 / 120 |
+| Mean consecutive motion gap | 16.760 ms | 16.606 ms |
+| Longest draw through present | 82.110 ms | 48.720 ms |
+| Next refresh for early submissions | 616 / 616 | 198 / 198 |
+| One refresh among gaps up to 100 ms | 621 / 633 | 200 / 211 |
+
+The second exit includes cumulative driver counters. Across both sessions
+all 849 private rotations completed on the fast path, with four conservative
+entry/return holds, 853 acknowledgements, restored interrupt masks and
+zero fallback or faults. Both exits confirmed the original surface,
+unbound private pages and released pins. Trackpad errors and malformed
+reports were zero. The 814 early intervals totalled 13.567908 s. These are
+a subset of intervals, not a continuous run. The first session included
+a 70.208 ms periodic logger save. Its overlap with a particular draw was
+not timestamped. The second ended before its first periodic save.
+
+The installed pair, staged hashes, EFI trace and both session directories
+were checked. The USB passed the offline consistency check. Ubuntu was
+current and default without a pending one-shot. Release and recovery
+`ae7b5048c0683033` are backed up outside the build tree. Evidence is in
+`evidence/automatic/20261213-162504-2527fafbed9c7d73`.
+
 ## Hardware-paced desktop presentation
 
 2026-12-13. The dedicated 1440 × 900 Air7,2 desktop passed its

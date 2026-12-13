@@ -15,6 +15,10 @@ It does not accept another Mac's firmware or graphics profile.
 
 ## Ordinary Home startup
 
+[Physical startup and reopening passed](machines/macbookair7-2.md#ordinary-home-presentation)
+on December 13 with release `2527fafbed9c7d73`. All 814 early submissions
+reached the next refresh. The operator saw smooth motion without tearing.
+
 Build with `make -j2 air72-desktop` and stage with
 `python3 tools/hardware_boot.py stage --desktop-volume 0ef50236` on the
 Air7,2. Standard and basic Home and the two ordinary battery options
@@ -50,7 +54,7 @@ cover continuous CPU-rendered desktop presentation, trackpad motion,
 window drags and handback. The v3 run used hardware completion for all
 1,327 switches between private buffers. The mean interval between
 consecutive software motion polls improved from 52.988 ms to 17.613 ms.
-Ordinary Home integration awaits separate hardware acceptance.
+Ordinary Home subsequently passed the separate procedure above.
 
 The opt-in Air7,2 kernel first runs the accepted single-flip qualification.
 It reserves two private 1,484-page intervals at GPU addresses `0x10200000`

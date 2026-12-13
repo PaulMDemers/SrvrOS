@@ -3,7 +3,17 @@
 Updated 2026-12-13 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
 
-## Active work — ordinary Home display
+## Active work — continuous motion at panel rate
+
+PR 301 on `device/macbookair7-2/tearfree` from `1773021eb` with main
+`a6557c7d3` reviewed. Record ordinary Home acceptance. Defer background
+snapshots during native display activity in the normal nonbattery Home
+session and report uninterrupted hardware refresh streaks. Scope covers
+the Home provider, workspace logger, Air presentation counters and tests.
+Next checkpoint is the two-session VM and a sustained physical drag.
+Keep diagnostic and battery logging schedules unchanged.
+
+## December 13 ordinary Home passed
 
 PR 301 on `device/macbookair7-2/tearfree` from `21d0b7817` (main reviewed at `a6557c7d3`). Scope covers Air desktop selection, early display handoff, Home session and presenter lifetime, frame pacing, staging and Q35 coverage. Preserve the separate Air6,1, login and wireless work and existing recovery profiles.
 
@@ -11,8 +21,11 @@ The inherited-framebuffer desktop remains usable, with independent evidence for
 keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. The
 dedicated Air desktop profile passed continuous double-buffered presentation
-on the internal panel. Ordinary Home now selects the same presenter on this model. Physical
-acceptance of the integrated startup and a second login is pending.
+on the internal panel. Ordinary Home now selects the same presenter on this model. Release
+`2527fafbed9c7d73` passed [startup and a second login](macbookair7-2.md#ordinary-home-presentation).
+The operator reported smooth motion without visible tearing in both sessions.
+All 814 early submissions caught the next refresh. The full interval counts
+also include pauses, so these results alone cannot certify a sustained lock.
 See the [Home procedure](../intel-tearfree-roadmap.md#ordinary-home-startup).
 
 ## December 13 hardware-paced desktop passed
