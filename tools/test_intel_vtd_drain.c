@@ -1,4 +1,4 @@
-#include <srvros/intel_vtd_drain.h>
+#include <srvros/intel_bdw_render_drain.h>
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -150,6 +150,70 @@ static void success(void) {
  for(unsigned i=0;i<result.p.polls;i++)assert(result.p.observed[i]==(i<model.latency?0x90030000u:0x12030000u));
  unsigned before=model.events;assert(!run());assert(model.events==before);
 }
+static struct bdw_render_drain render;
+static unsigned checks, lose, render_latency;
+static bool regress_on_issue;
+static bool render_held(void *ctx) {
+ assert(ctx==&owner);
+ if(regress_on_issue && render.result.p.attempts && !render.result.p.writes) {
+  model.fixed=render.result.p.last-1;
+  assert(model.fixed>render.peer_end);
+ }
+ return ++checks!=lose;
+}
+static enum intel_gt_write render_write(void *ctx,uint32_t off,uint32_t value) {
+ if(!result.complete)return write_word(ctx,off,value);
+ assert(ctx==&model && off==0x50c && value==0x90030000 && render.result.p.attempts==1);
+ assert(render.result.p.state==VTD_DRAIN_REQUESTING && model.writes==1 && model.issued==1);
+ ++model.writes;++model.issued;model.polls=0;model.latency=render_latency;
+ return model.fault==WRITE_UNCERTAIN?GT_WRITE_UNCERTAIN:GT_WRITE_DONE;
+}
+static void prepare_render(void) {
+ setup();
+ render=(struct bdw_render_drain){0};
+ checks=lose=render_latency=0;regress_on_issue=false;
+ source.binding.sequence=1;
+ struct intel_vtd_drain_io first=io();
+ first.write=render_write;
+ assert(intel_vtd_drain_run(&result,&source,first));
+ model.time+=50;
+}
+static bool retire_render(void) {
+ return bdw_render_drain_run(&render,&result,result.end+50,10000,&owner,render_held);
+}
+static void render_cases(void) {
+ prepare_render();
+ render_latency=3;
+ assert(retire_render() && render.complete && model.writes==2 && render.result.p.polls==4);
+ assert(render.result.p.begin>=result.end+50 && render.result.end>render.result.p.begin);
+ assert(render.source.binding.sequence==2 && render.source.binding.prepare_begin==1000);
+ assert(source.consumer==&result && result.complete && !retire_render());
+ unsigned n=checks;
+ for(unsigned i=1;i<=n;i++) {
+  prepare_render();render_latency=3;lose=i;
+  assert(!retire_render() && !render.complete && checks==i && !retire_render());
+  assert(model.writes<=2 && result.complete);
+ }
+ prepare_render();regress_on_issue=true;
+ assert(!retire_render() && model.writes==1 && render.result.p.attempts==1 && !render.result.p.writes);
+ prepare_render();model.fault=WRITE_UNCERTAIN;
+ assert(!retire_render() && render.result.p.uncertain && render.result.retained && !retire_render());
+ prepare_render();render_latency=300;
+ assert(!retire_render() && render.result.p.polls==256 && render.result.retained);
+ prepare_render();model.time=9999;
+ assert(!retire_render() && model.writes==1);
+ prepare_render();model.time=result.end;
+ assert(!retire_render() && model.writes==1);
+ prepare_render();result.p.final=0;
+ assert(!retire_render() && model.writes==1);
+ prepare_render();model.issued=0;
+ assert(!retire_render() && model.writes==1);
+ prepare_render();source.consumer=NULL;
+ assert(!retire_render() && model.writes==1);
+ prepare_render();result.io.write=write_word;
+ assert(!retire_render() && model.writes==1);
+ printf("PASS fresh graphics DR/DW, %u owner losses, uncertain completion and replay refusals\n",n);
+}
 int main(void) {
  setup();success();unsigned clocks=model.clocks,guards=model.guards,reads=model.reads;
  setup();model.latency=2;success();unsigned events=model.events,fault_clocks=model.clocks,fault_guards=model.guards,fault_reads=model.reads;
@@ -220,4 +284,5 @@ int main(void) {
  setup();struct intel_vtd_drain_io broken=io();broken.write=0;assert(!intel_vtd_drain_run(&result,&source,broken) && !model.events);
  setup();assert(!intel_vtd_drain_run(&result,(struct intel_vtd_drain_source *)&result,io()) && !model.events);
  printf("intel-vtd-drain: PASS cases=%u baseline clocks=%u guards=%u reads=%u mutation_boundaries=%u; synthetic only, no native writer or ownership grant\n",cases,clocks,guards,reads,events);
+ render_cases();
 }

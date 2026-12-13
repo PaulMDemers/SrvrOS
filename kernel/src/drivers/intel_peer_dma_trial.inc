@@ -517,13 +517,16 @@ static bool peer_remap_write(void *ctx, uint32_t offset, uint32_t value)
     return true;
 }
 
+static bool peer_render_transition(void);
+
 static bool peer_remap_guard(void *ctx, const struct intel_peer_dma_control *remap, bool quiescent)
 {
     if (ctx != &peer_trial || remap != &peer_trial.remap || remap->identity != peer_trial.identity_live)
         return false;
     if (peer_memory.monitoring) {
         const uint64_t at = now(NULL);
-        if (peer_trial.switch_step != 3 || peer_graphics.live.guard_stage != 1 ||
+        if ((peer_rcs.selected && peer_rcs.drained && !peer_render_transition()) ||
+            peer_trial.switch_step != 3 || peer_graphics.live.guard_stage != 1 ||
             peer_graphics.live.cpu_guard.epoch != peer_graphics.guard_epoch ||
             !edp_span_drain.writer || !edp_span_drain.alias ||
             at < peer_memory.begin || at - edp_span_drain.begin >= EDP_SPAN_PCI_LIMIT_US ||
@@ -935,7 +938,7 @@ static bool peer_graphics_prepare(struct edp_adapter *a)
         !scanout_interval_claim(&peer_graphics.loan, mmio, aperture, bytes, fence, peer_graphics_range))
         return false;
     peer_graphics.claimed = true;
-    if (peer_memory.selected && a->mapped + 12 + 2 > sizeof(a->mmio_pages)/sizeof(a->mmio_pages[0]))
+    if (peer_memory.selected && a->mapped + 12 + peer_rcs.selected + 2 > sizeof(a->mmio_pages)/sizeof(a->mmio_pages[0]))
         return false;
     if (live->guard_mailbox) {
         peer_mailbox.nvs = peer_mailbox_nvs();

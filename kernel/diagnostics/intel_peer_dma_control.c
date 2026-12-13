@@ -316,6 +316,12 @@ bool intel_peer_dma_drain_commands(struct intel_peer_dma_control *owner, uint64_
         irta == owner->drained_irta && drain_identity(owner, irta, 7);
 }
 
+bool intel_peer_dma_drain_render(struct intel_peer_dma_control *owner, uint64_t irta)
+{
+    return owner && owner->root && owner->root == owner->drained_root &&
+        irta == owner->drained_irta && drain_identity(owner, irta, 8);
+}
+
 bool intel_peer_dma_restore(struct intel_peer_dma_control *owner, uint64_t deadline)
 {
     if (!active_transition(owner, deadline, true)) return false;

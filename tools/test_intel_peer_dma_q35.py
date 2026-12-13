@@ -253,7 +253,7 @@ def qualify_identity(qtest, image, process, private_end=PRIVATE_END, display_bar
             holes.extend(MAILBOX)
             if private_end == SOURCE + 1516 * PAGE:
                 render = SOURCE + 1484 * PAGE
-                holes.extend(render + page * PAGE for page in (0, 1, 4, 6, 7, 25, 26, 27, 30))
+                holes.extend(render + page * PAGE for page in range(32) if render + page * PAGE not in holes)
                 holes.append(render + 5 * PAGE + 256)
             else:
                 holes.extend((SOURCE + 4 * PAGE, SOURCE + 5 * PAGE + 256))
@@ -282,6 +282,7 @@ def qualify_identity(qtest, image, process, private_end=PRIVATE_END, display_bar
             qtest.dma(edu, witness, write=True)
             assert qtest.command("readq", witness) == MARKER
     assert not qtest.command("readl", VTD + 0x34)
+    prepared = mailbox and private_end == SOURCE + 1516 * PAGE
     if mailbox:
         controller.step("memory", 7)
         for edu in devices:
@@ -289,6 +290,13 @@ def qualify_identity(qtest, image, process, private_end=PRIVATE_END, display_bar
             qtest.dma(edu, witness, write=True)
             assert qtest.command("readq", witness) == MARKER
         controller.step("commands", 8)
+        if prepared:
+            for edu in devices:
+                qtest.dma(edu, private_end)
+                qtest.dma(edu, witness, write=True)
+            controller.step("render", 9)
+            assert qtest.command("readq", witness) == MARKER
+            controller.step("render", 9, success=False)
         assert qtest.command("readq", VTD + 0x20) == ROOT
         assert qtest.command("readq", VTD + 0xb8) == irta
         assert not qtest.command("readl", VTD + 0x34)
@@ -304,8 +312,8 @@ def qualify_identity(qtest, image, process, private_end=PRIVATE_END, display_bar
         qtest.dma(edu, ROOT, write=True)
         assert qtest.command("readq", ROOT) == root_word
     assert qtest.command("readl", VTD + 0x34) & 2
-    controller.step("verify", 8 if mailbox else 6)
-    controller.step("restore", 15 if mailbox else 13)
+    controller.step("verify", 9 if prepared else 8 if mailbox else 6)
+    controller.step("restore", 16 if prepared else 15 if mailbox else 13)
     assert qtest.command("readl", VTD + 0x1c) == 0x41000000
     assert qtest.command("readq", VTD + 0x20) == ORIGINAL_ROOT
     assert qtest.command("readq", VTD + 0xb8) == irta

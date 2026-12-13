@@ -48,6 +48,30 @@ The ring marker carries the current software reservation serial. See
 [Gen8 render register layout](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/gt/intel_lrc.c#L291-L326)
 and [the Broadwell indirect workaround](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/gt/intel_lrc.c#L1619-L1702).
 
+### Post-draw memory retirement
+
+The `peer-rcs` plan phase rechecks the private image and all 24 proposed
+translations, then issues another peer DR/DW followed by a separate
+graphics DR/DW before the third render GGTT inspection. The peer
+controller accepts this transition only after the command drain under
+the same root and interrupt table. It reaches nine writes, sixteen after
+restoration. The graphics request consumes a second source with sequence
+2, the original PCI hold start, the same register writer and the original
+frame deadline. It requires the previous completed response before
+issuing. Only its own controller polls while the request is pending.
+
+The display lease, CPU guard, read-only render leaf, submission port
+exclusions, peer DMA root and both reservations span the requests.
+During a peer transition the controller checks the hardware root and
+the parent separately checks the local display and CPU holds. A failed
+paired drain retains the enclosing PCI hold and remappers.
+
+The `intel-render-drain` memory field covers previously processed
+system RAM traffic only. The [VT-d draining rules, §6.5.4](https://cdrdv2-public.intel.com/774206/vt-directed-io-spec%20.pdf#page=124)
+do not give a completion receipt for posted device writes. Engine
+control, coherent L3 writeback and BAR destination retirement are
+still missing. No GGTT writer or submission path is enabled here.
+
 ### Render GGTT observation
 
 Only `peer-rcs` adds the UC, read-only, non-executable BAR0 page at

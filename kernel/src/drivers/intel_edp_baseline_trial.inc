@@ -1363,13 +1363,12 @@ static struct edp_span_drain {
     bool alias, writer, retired, retained;
 } edp_span_drain;
 
-static bool edp_span_pci_owner(struct edp_span_drain *d, uint16_t command)
+static bool edp_span_pci_local(struct edp_span_drain *d, uint16_t command)
 {
     struct edp_adapter *a = d->adapter;
     const struct pci_device *gpu = a->backing.common.gpu;
     const struct scanout_space_range range = {EDP_SCANOUT_FIRST,EDP_SCANOUT_PAGES};
-    bool held = (!d->parent_held || d->parent_held()) &&
-           !a->map_fault && !trial_mapping_fault && edp_requester_ports_held(a,d->live) &&
+    bool held = !a->map_fault && !trial_mapping_fault && edp_requester_ports_held(a,d->live) &&
            scanout_interval_held(d->loan,result.mmio_base,0xb0000000u,EDP_CENSUS_END * 4096ull,0x2200000u,range) &&
            edp_live_display_owner(a,(d->live->survey.command & 0xffff0000u) | command,command) &&
            !pci_read_config32(gpu,0xa8) && pci_read_config32(gpu,0xfc) == d->asls &&
@@ -1377,6 +1376,11 @@ static bool edp_span_pci_owner(struct edp_span_drain *d, uint16_t command)
            (!d->iobar || pci_read_config32(gpu,0x20) == d->iobar) && edp_held(a);
     if (held && d->iobar && command == d->held_command) ++d->io_held_checks;
     return held;
+}
+
+static bool edp_span_pci_owner(struct edp_span_drain *d, uint16_t command)
+{
+    return (!d->parent_held || d->parent_held()) && edp_span_pci_local(d,command);
 }
 
 static bool edp_span_drain_guard(void *context, const struct intel_vtd_drain_source *source)
@@ -1526,7 +1530,9 @@ static bool edp_span_drain_run(struct edp_adapter *a, struct edp_live_census *li
     }
 
 reopen:
-    if (!edp_span_pci_owner(d,d->held_command)) goto retain;
+    /* A nested render drain may have lost confirmation after issuing.
+     * Keep both remappers and the requester closed in that case. */
+    if (d->retained || !edp_span_pci_owner(d,d->held_command)) goto retain;
     pci_write_config16(gpu,4,7u);
     ++d->writes;
     d->command[2] = pci_read_config32(gpu,4);

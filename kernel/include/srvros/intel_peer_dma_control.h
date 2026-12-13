@@ -101,6 +101,10 @@ bool intel_peer_dma_drain_memory(struct intel_peer_dma_control *, uint64_t irta)
  * Requires the preceding drain under the same root and interrupt table. */
 bool intel_peer_dma_drain_commands(struct intel_peer_dma_control *, uint64_t irta);
 
+/* After preparing the render image. Same enabled root and IRTA, once
+ * after drain_commands. Does not drain writes to device registers. */
+bool intel_peer_dma_drain_render(struct intel_peer_dma_control *, uint64_t irta);
+
 /* Drain while translation is active and restore the previous root.
  * Confined roots require the requester quiescence lease again. An identity
  * root requires the same live identity-view guard through restoration.

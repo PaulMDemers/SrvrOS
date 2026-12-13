@@ -8,6 +8,29 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
+## December 12 render memory retirement
+
+Air7,2 PR 301 base `5ae97b799`, main `2ebfba776`. PRs 567 and 590
+remain separate. Scope covers the peer and graphics remappers, frame
+owner and render tests. Keep the original display pinned and require
+separate evidence for engine, firmware, cache and peer BAR ownership.
+
+The [post-draw memory drains](../intel-tearfree-roadmap.md#post-draw-memory-retirement)
+run under the original frame and PCI deadlines. Q35 exercised the extra
+peer invalidation and replay refusal with three DMA devices. The test
+checked each of the 32 render pages for denied reads and writes and
+verified restoration of the original root. Peer control passed 79 fault
+cases per drain. The graphics controller passed 20154 baseline cases,
+80 losses of the render owner and additional refusal tests including
+clock regression immediately before issue. Peer table, PCI hold and
+render mapping regressions passed.
+
+This is host and virtual-machine evidence. No physical boot or publication
+was attempted. The existing Air firmware has CPD GO messaging locked off.
+The peer image lacks a maintained GPU engine hold, coherent GPU cache
+writeback and prior posted-write completion for the graphics BARs.
+The 24 entries therefore remain read-only under the CPU guard.
+
 ## December 12 render GGTT ownership
 
 Air7,2 PR 301 base `bba6ba477`, main `2ebfba776`. PRs 567 and 590
