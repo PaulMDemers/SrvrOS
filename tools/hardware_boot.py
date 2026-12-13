@@ -2424,9 +2424,9 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
                 shutil.copymode(source, target / name)
             else:
                 shutil.copyfile(source, target / name)
-        if air61_ssd_port_state or air61_work_proof is not None:
-            # Preserve the build with DWARF locally. The EFI diagnostic needs
-            # only the loadable program and fits without pruning old releases.
+        if home or air61_ssd_port_state or air61_work_proof is not None:
+            # Keep the unstripped build locally. Strip only the EFI copy
+            # before hashing it, retaining symbols for exact-stage VM checks.
             subprocess.run(["objcopy", "--strip-debug", str(target / "srvros.elf")], check=True)
         from wifi_wpa5_credentials import verify_initramfs as verify_private_pmk
         if wifi_wpa5 or wifi_stream5:verify_private_pmk(target / "initramfs.tar",False)

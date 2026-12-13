@@ -106,8 +106,14 @@ class InstallTests(unittest.TestCase):
         for opts in ({}, dict(desktop_basic=True), dict(desktop_battery=True),
                      dict(desktop_battery=True, desktop_services=True)):
             with patch.object(boot, "ROOT", self.root), patch.object(
-                    boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+                    boot.subprocess, "check_output", side_effect=["a"*40, ""]), patch.object(
+                    boot.subprocess, "run") as strip:
                 release = boot.stage(desktop_volume="37d8c5d0", **opts)
+            strip.assert_called_once()
+            command = strip.call_args.args[0]
+            self.assertEqual(command[:2], ["objcopy", "--strip-debug"])
+            self.assertEqual(Path(command[2]).parent.parent, self.stage)
+            self.assertTrue(strip.call_args.kwargs["check"])
             stage = self.stage / release
             m = boot.verify(stage)
             self.assertTrue(m["config_version"].startswith(boot.AIR_HOME))
