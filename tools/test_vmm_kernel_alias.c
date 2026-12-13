@@ -34,6 +34,24 @@ static bool check(uint64_t v,uint64_t p,unsigned pages,unsigned bits){
 }
 int main(void){
  for(unsigned i=0;i<7;i++){t[i]=aligned_alloc(4096,4096);assert(t[i]);}
+ layout();
+ /* Runtime lease with a live compositor root. Boot diagnostics must
+  * still refuse the same mapping until all other roots are gone. */
+ address_space_count=address_space_occupancy=1;
+ t[3][0]|=VMM_PAGE_CACHE_DISABLE;
+ assert(!check(va,pa,1,52));
+ assert(vmm_kernel_mmio_page_matches(root,va,pa,52,true));
+ assert(!vmm_kernel_mmio_page_matches(root,va,pa,52,false));
+ assert(!vmm_kernel_mmio_page_matches(root,va,pa+4096,52,true));
+ assert(!vmm_kernel_mmio_page_matches(root,0,pa,52,true));
+ for(unsigned i=0;i<8;i++)if(i!=5 && i!=6){
+  t[3][0]^=1ull<<i;assert(!vmm_kernel_mmio_page_matches(root,va,pa,52,true));t[3][0]^=1ull<<i;
+ }
+ t[3][0]^=VMM_PAGE_NO_EXECUTE;assert(!vmm_kernel_mmio_page_matches(root,va,pa,52,true));
+ t[3][0]^=VMM_PAGE_NO_EXECUTE|VMM_PAGE_WRITABLE;
+ assert(vmm_kernel_mmio_page_matches(root,va,pa,52,false));
+ test_rflags|=512;assert(!vmm_kernel_mmio_page_matches(root,va,pa,52,false));
+ test_rflags=2;test_cr3+=4096;assert(!vmm_kernel_mmio_page_matches(root,va,pa,52,false));
  layout();assert(check(va,pa,1356,52));
  assert(out.leaves==1356 && out.pat_index==0 && out.writable && !out.user && out.no_execute && out.leaf_sizes==1);
  /* Every interior/final page must contribute, including PAT bit7 (not PS).

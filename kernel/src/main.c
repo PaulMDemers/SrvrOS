@@ -621,6 +621,12 @@ static void boot_virtio_gpu_probe(void) {
 
 #ifdef SRVROS_INTEL_GT_EARLY
 #include "drivers/intel_gt_early.inc"
+#ifdef SRVROS_INTEL_GT_DESKTOP
+extern bool intel_air_desktop_reserve(void);
+extern bool intel_air_desktop_open(struct limine_framebuffer *);
+extern bool intel_air_desktop_close(void);
+extern void intel_air_desktop_report(void);
+#endif
 #endif
 
 void kmain(void) {
@@ -710,6 +716,9 @@ void kmain(void) {
     }
 #if !defined(SRVROS_INTEL_GT_HANDOFF_ONLY) && !defined(SRVROS_INTEL_GT_PRESENT)
     console_write("intel-early: returned before device startup, submitted=0 firmware_grant=0\n");
+#endif
+#ifdef SRVROS_INTEL_GT_DESKTOP
+    bool desktop_reserved=intel_air_desktop_reserve();
 #endif
     console_init(framebuffer_request.response->framebuffers[0]);
     boot_set_framebuffer_quiet(!boot_verbose);
@@ -1185,7 +1194,11 @@ void kmain(void) {
 #if defined(SRVROS_INTEL_GT_HANDOFF_ONLY) || defined(SRVROS_INTEL_GT_PRESENT)
         intel_observation_report(early_stop);
 #endif
+#ifdef SRVROS_INTEL_GT_DESKTOP
+        console_printf("laptop-capture: desktop startup=%s\n",cmdline);
+#else
         console_printf("laptop-capture: boot options=%s\n",cmdline);
+#endif
         bool started=workspace_active() && workspace_log_start();
         if(started) console_write("laptop-capture: diagnostics collected; physical input acceptance remains pending\n");
         bool sampled=!automatic_audio_listen && !automatic_idle && !automatic_aml && !automatic_desktop_idle && !automatic_battery && !automatic_load && !automatic_storage_wait && !automatic_storage_only && !automatic_posix && !automatic_ap && !automatic_hsw && !automatic_hfw;
@@ -1193,6 +1206,25 @@ void kmain(void) {
         /* The observer records a clean release even for a refused seed.
          * Only the scanout receipt can attest to a completed flip. */
         sampled=started && early_returned;
+#ifdef SRVROS_INTEL_GT_DESKTOP
+        /* A normal desktop process, with the capture profile's USB save
+         * and automatic return. Never start it on an unqualified fallback. */
+        if (sampled && desktop_reserved) {
+            boot_set_framebuffer_quiet(false);
+            console_write("Air desktop: move a window, then exit the desktop to return to Ubuntu.\n");
+            console_sync();
+            sampled=intel_air_desktop_open(framebuffer_request.response->framebuffers[0]);
+            if (sampled) {
+                bool exited=process_run_elf_args("/fat/bin/deskd","--presentation-trial");
+                sampled=intel_air_desktop_close() && exited;
+                intel_observation_report(early_stop);
+                console_printf("intel-desktop-process: process_exited=%u\n",(uint64_t)exited);
+            }
+        } else sampled=false;
+        /* Keep the release identity in the exit log even after a long session. */
+        console_printf("laptop-capture: boot options=%s\n",cmdline);
+        intel_air_desktop_report();
+#endif
 #else
         if(intel_display_capture_requested) {
             sampled=intel_display_probe_report();

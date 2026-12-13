@@ -9,6 +9,32 @@ brightness, sensors, battery and earlier USB Ethernet/audio rounds. The
 first independent hardware flip and return passed on the internal panel.
 The ordinary desktop still uses the inherited framebuffer.
 
+## December 13 repeated desktop presentation work
+
+PR 301 base `8472b3be9`, main `a6557c7d3`. PR 567 covers a different
+generation on Air6,1. PRs 574 and 590 remain separate. Scope is an
+opt-in Air7,2 desktop backend, staging, private display buffers,
+synchronous Pipe A flips, retirement and handback. Reuse the existing
+display owner and desktop presentation API. Preserve the accepted
+one-shot profile, verify the driver against a register model and
+rehearse both exact boot paths before an attended run.
+
+The new `--intel-gt-desktop` profile requires the physical qualification
+flip and return on this boot. Its fixed 1440×900 desktop uses two private
+X-tiled surfaces. The original image remains the recovery target. A
+runtime kernel mapping check permits other address spaces to exist while
+preserving the sole-root checks used in early boot. Help opens the attended
+checklist from SrvrApps `8bfe199f51752afda146e9fb4544eb5b0052b362` with
+SrvrUI `3a695ce51e06af0a7ab9c21beedcb8dfe221be9c`.
+
+The host model completed 103 frames, 105 retirements and two sessions.
+Nine fault cases, the existing scanout tests, VMM alias and range tests,
+display lease, Help content and hardware boot tests passed. Physical
+acceptance of the repeated desktop path is pending. See the
+[trial guide](../intel-tearfree-roadmap.md#repeated-presentation-trial).
+Keep `f69b7e1b56d7ee8d` as the accepted scanout reference and
+`ae7b5048c0683033` as the recovery entry.
+
 ## December 13 first independent hardware flip and return
 
 PR 301 source `22e95902f`, main `a6557c7d3`. PRs 567, 574 and 590

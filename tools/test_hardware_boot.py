@@ -95,6 +95,29 @@ class InstallTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "refusal"):
             decode()
 
+    def test_native_desktop_stage(self):
+        for name in ("limine-binary/BOOTX64.EFI", "intel-gt-early/AIRBOOT.EFI",
+                     "intel-gt-desktop/srvros.elf", "initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        with patch.object(boot, "ROOT", self.root), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            release = boot.stage(intel_gt_flush="desktop", laptop_probe_volume="37d8c5d0")
+        stage = self.stage / release
+        manifest = boot.verify(stage)
+        self.assertEqual(manifest["desktop_present_version"], 1)
+        self.assertFalse((self.stage / "latest").exists())
+        self.assertEqual((stage / "srvros.elf").read_text(), "intel-gt-desktop/srvros.elf")
+        self.assertEqual((stage / "initramfs.tar").read_text(), "initramfs.tar")
+        self.assertIn("srvros.intel-ring=gt-desktop-v1", (stage / "limine.conf").read_text())
+        for key in ("desktop_present_version", "progress_updates"):
+            invalid = manifest.copy()
+            del invalid[key]
+            (stage / "manifest.json").write_text(json.dumps(invalid))
+            with self.assertRaisesRegex(ValueError, "Incomplete native desktop"):
+                boot.verify(stage)
+
     def test_native_scanout_stage(self):
         for name in ("limine-binary/BOOTX64.EFI", "intel-gt-early/AIRBOOT.EFI",
                      "intel-gt-scanout/srvros.elf", "intel-gt-scanout/initramfs.tar"):

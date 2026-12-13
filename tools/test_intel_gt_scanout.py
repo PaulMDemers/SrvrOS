@@ -32,6 +32,19 @@ capture = (f"laptop-capture: boot options=srvros.desktop-release={release} "
            "srvros.workspace-volume=37d8c5d0 srvros.intel-ring=gt-bootstrap-scanout-v3\n"
            "laptop-capture: completed=yes\n")
 session = log + capture
+desktop = (session.replace("gt-bootstrap-scanout-v3", "gt-desktop-v1")
+           + "intel-desktop-process: process_exited=1\n"
+           + "intel-desktop: v=1 step=9 sessions=1 frames=5 retired=6 tiles=2800 stores=5936 "
+           + "invalidations=2 front=2 bound=0 active=0 fault=0 released=1\n")
+assert receipt(desktop, release, "37d8c5d0", 3, progress_updates=64, desktop=True)["alternate"] == 0xbbcc
+for bad in (session, desktop.replace("retired=6 tiles", "retired=5 tiles"),
+            desktop.replace("stores=5936", "stores=2968"), desktop.replace("fault=0 released", "fault=1 released"),
+            desktop.replace("frames=5 retired=6", "frames=2 retired=3"), desktop.replace("process_exited=1", "process_exited=0")):
+    try:
+        receipt(bad, release, "37d8c5d0", 3, progress_updates=64, desktop=True)
+    except ValueError:
+        continue
+    raise AssertionError("Accepted invalid desktop session")
 assert receipt(session.replace("updates=64", "updates=61"), release, "37d8c5d0", 3, progress_updates=61)["alternate"] == 0xbbcc
 assert receipt(session.replace("updates=64", "updates=59"), release, "37d8c5d0", 3, progress_updates=59)["alternate"] == 0xbbcc
 old = session.replace("step=99 updates=64", "step=90 updates=50")

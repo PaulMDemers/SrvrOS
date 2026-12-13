@@ -60,6 +60,10 @@ struct vmm_alias_observation {
 bool vmm_diagnostic_kernel_alias(uint64_t root,uint64_t virtual_base,
     uint64_t physical_base,uint32_t pages,unsigned physical_bits,
     struct vmm_alias_observation *,struct vmm_range_observation *);
+/* CPU0 runtime check with IRQs off and the kernel CR3 selected. Other
+ * address spaces may exist. Checks one upper-half 4 KiB supervisor NX
+ * mapping with PAT index 2. Does not establish uniqueness or ownership. */
+bool vmm_kernel_mmio_page_matches(uint64_t root,uint64_t va,uint64_t pa,unsigned bits,bool writable);
 /* Read-only, bounded whole-root reverse lookup for at most two private spans.
  * Caller: boot CPU, IRQs already excluded, immutable captured RAM ranges;
  * four-level paging without PCID/PKU/PKS, no other live address space. Physical

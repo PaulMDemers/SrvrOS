@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 
 
-def receipt(log, release, volume, version=1, peer_steps=False, *, progress_updates=None):
+def receipt(log, release, volume, version=1, peer_steps=False, *, progress_updates=None, desktop=False):
     def fields(tag, strings=()):
         rows = [line for line in log.splitlines() if line.startswith(tag + ": ")]
         if not rows or len(set(rows)) != 1:
@@ -25,7 +25,7 @@ def receipt(log, release, volume, version=1, peer_steps=False, *, progress_updat
             or (progress_updates is not None and (version != 3 or peer_steps or progress_updates not in (50, 59, 61, 64)))
             or not unique_option("srvros.desktop-release", release)
             or not unique_option("srvros.workspace-volume", volume)
-            or not unique_option("srvros.intel-ring", f"gt-bootstrap-scanout-v{version}")
+            or not unique_option("srvros.intel-ring", "gt-desktop-v1" if desktop else f"gt-bootstrap-scanout-v{version}")
             or log.splitlines().count("laptop-capture: completed=yes") != 1):
         raise ValueError("Wrong or incomplete boot session")
     crc = fields("intel-native-crc")
@@ -70,6 +70,15 @@ def receipt(log, release, volume, version=1, peer_steps=False, *, progress_updat
             and result["writes"] == 2 and result["live"] == result["smi_fault"] == 0
             and result["peers"] == 20 and result["dma_restored"] == 1):
         raise ValueError("Incomplete flip, image comparison or handback")
+    if desktop:
+        d = fields("intel-desktop")
+        frames, sessions, tiles = d.get("frames", 0), d.get("sessions", 0), d.get("tiles", 0)
+        if (progress_updates != 64 or sessions != 1 or frames < 3 or not 2712 <= tiles <= 1356 * frames
+                or fields("intel-desktop-process") != {"process_exited": 1}
+                or d != dict(v=1, step=9, sessions=1, frames=frames, retired=frames+1,
+                             tiles=tiles, stores=5936, invalidations=2, front=2, bound=0,
+                             active=0, fault=0, released=1)):
+            raise ValueError("Incomplete desktop rotation or handback")
     return crc
 
 
@@ -88,4 +97,5 @@ if __name__ == "__main__":
     volume = boot.LAPTOP_PROBE_RE.fullmatch(version)[1]
     print("Saved scanout receipt matches", args.release,
           receipt(args.exit_log.read_text(errors="replace"), args.release, volume, manifest["native_scanout_version"],
-                  manifest.get("peer_steps_version") == 1, progress_updates=manifest.get("progress_updates")))
+                  manifest.get("peer_steps_version") == 1, progress_updates=manifest.get("progress_updates"),
+                  desktop=version.startswith(boot.AIR_DESKTOP)))

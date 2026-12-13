@@ -259,7 +259,7 @@ static bool range_refuse(struct vmm_range_observation *d,unsigned phase,unsigned
     if(d)*d=(struct vmm_range_observation){.phase=phase,.reason=reason,.level=level,.checked=checked,.detail=detail};
     return false;
 }
-static bool diagnostic_sole_root(uint64_t expected,struct vmm_range_observation *d,unsigned phase,uint64_t checked) {
+static bool diagnostic_current_root(uint64_t expected,struct vmm_range_observation *d,unsigned phase,uint64_t checked) {
     uint64_t flags;
 #ifdef SRVROS_VMM_HOST_TEST
     flags=vmm_test_rflags();
@@ -275,6 +275,10 @@ static bool diagnostic_sole_root(uint64_t expected,struct vmm_range_observation 
     if(current!=expected)return range_refuse(d,phase,VMM_RANGE_CURRENT,0,checked,current&~PAGE_MASK);
     if(!kernel_pml4)return range_refuse(d,phase,VMM_RANGE_PML4,0,checked,0);
     if(kernel_pml4!=pmm_phys_to_virt(expected))return range_refuse(d,phase,VMM_RANGE_POINTER,0,checked,0);
+    return true;
+}
+static bool diagnostic_sole_root(uint64_t expected,struct vmm_range_observation *d,unsigned phase,uint64_t checked) {
+    if(!diagnostic_current_root(expected,d,phase,checked))return false;
     uint64_t count=address_space_count;
     if(count)return range_refuse(d,phase,VMM_RANGE_COUNT,0,checked,count);
     uint64_t occupancy=__atomic_load_n(&address_space_occupancy,__ATOMIC_RELAXED);
@@ -301,12 +305,12 @@ static bool alias_leaf(struct vmm_alias_observation *o,uint64_t leaf,unsigned le
     o->pat_index=pat;o->writable=rw;o->user=user;o->no_execute=nx;
     ++o->leaves;o->leaf_sizes|=1u<<(4-level);return true;
 }
-/* Both callers supply a compile-time alias mode. Specialize this one body so
+/* Callers supply a compile-time alias mode. Specialize this one body so
  * the frequent translation-only observer pays for no attribute accumulation or
  * optional-output dispatch. Fresh volatile leaves and both root guards remain;
  * nothing is cached between calls, and no native deadline is changed. */
 static inline __attribute__((always_inline)) bool diagnostic_range(uint64_t root,uint64_t va,uint64_t pa,uint64_t pages,
-    struct vmm_range_observation *d,struct vmm_alias_observation *alias,unsigned bits) {
+    struct vmm_range_observation *d,struct vmm_alias_observation *alias,unsigned bits,bool runtime_mmio) {
     struct vmm_alias_observation result={0};
     uint64_t allowed=PAGE_MASK;
     if(alias) {
@@ -323,7 +327,9 @@ static inline __attribute__((always_inline)) bool diagnostic_range(uint64_t root
     if(pa>PAGE_MASK-(pages-1)*PAGE_SIZE)return range_refuse(d,0,VMM_RANGE_INPUT,0,0,5);
     if(!is_canonical(va) || !is_canonical(va+(pages-1)*PAGE_SIZE))return range_refuse(d,0,VMM_RANGE_INPUT,0,0,6);
     if((va>>47)!=((va+(pages-1)*PAGE_SIZE)>>47))return range_refuse(d,0,VMM_RANGE_INPUT,0,0,7);
-    if(!diagnostic_sole_root(root,d,1,0))return false;
+    if(runtime_mmio) {
+        if(!diagnostic_current_root(root,d,1,0))return false;
+    } else if(!diagnostic_sole_root(root,d,1,0))return false;
     uint64_t done=0;
     /* Boot CPU and IRQ exclusion are observational preconditions, not a lease.
      * No callbacks, writes, allocations or persistent table pointers. Rewalk
@@ -364,6 +370,7 @@ static inline __attribute__((always_inline)) bool diagnostic_range(uint64_t root
                 if(chunk>pages)chunk=pages;
                 for(uint64_t i=0;i<chunk;i++) {
                     entry=table[pt_index(va)+i];
+                    if(runtime_mmio && ((entry&VMM_PAGE_USER) || !(entry&VMM_PAGE_NO_EXECUTE)))return false;
                     if(alias && (entry&PAGE_MASK&~allowed))return range_refuse(d,2,VMM_RANGE_RESERVED,4,done+i,0);
                     if(!(entry&VMM_PAGE_PRESENT))return range_refuse(d,2,VMM_RANGE_PTE_PRESENT,4,done+i,0);
                     if((entry&PAGE_MASK)!=pa+i*PAGE_SIZE)return range_refuse(d,2,VMM_RANGE_PTE_ADDRESS,4,done+i,0);
@@ -378,19 +385,27 @@ static inline __attribute__((always_inline)) bool diagnostic_range(uint64_t root
         pages-=chunk;done+=chunk;
         if(pages){va+=chunk*PAGE_SIZE;pa+=chunk*PAGE_SIZE;}
     }
-    if(!diagnostic_sole_root(root,d,3,done))return false;
+    if(runtime_mmio) {
+        if(!diagnostic_current_root(root,d,3,done))return false;
+    } else if(!diagnostic_sole_root(root,d,3,done))return false;
     if(d)*d=(struct vmm_range_observation){.phase=4,.checked=done};
     if(alias){result.pages=(uint32_t)done;*alias=result;}
     return true;
 }
 bool vmm_diagnostic_contiguous_kernel_range_observe(uint64_t root,uint64_t va,uint64_t pa,uint64_t pages,
     struct vmm_range_observation *d) {
-    return diagnostic_range(root,va,pa,pages,d,NULL,0);
+    return diagnostic_range(root,va,pa,pages,d,NULL,0,false);
 }
 bool vmm_diagnostic_kernel_alias(uint64_t root,uint64_t va,uint64_t pa,uint32_t pages,unsigned bits,
     struct vmm_alias_observation *out,struct vmm_range_observation *d) {
     if(!out)return range_refuse(d,0,VMM_RANGE_INPUT,0,0,10);
-    return diagnostic_range(root,va,pa,pages,d,out,bits);
+    return diagnostic_range(root,va,pa,pages,d,out,bits,false);
+}
+bool vmm_kernel_mmio_page_matches(uint64_t root,uint64_t va,uint64_t pa,unsigned bits,bool writable) {
+    struct vmm_alias_observation a;
+    return (va>>47)==0x1ffff && diagnostic_range(root,va,pa,1,NULL,&a,bits,true) &&
+        a.pages==1 && a.leaves==1 && a.leaf_sizes==1 && a.pat_index==2 &&
+        !a.user && a.no_execute && a.writable==writable;
 }
 bool vmm_diagnostic_contiguous_kernel_range(uint64_t root,uint64_t va,uint64_t pa,uint64_t pages) {
     return vmm_diagnostic_contiguous_kernel_range_observe(root,va,pa,pages,NULL);

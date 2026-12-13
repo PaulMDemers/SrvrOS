@@ -1183,3 +1183,7 @@ void intel_native_scanout_receipt(void)
 }
 #endif
 #endif
+
+#ifdef SRVROS_INTEL_GT_DESKTOP
+#include "intel_gt_desktop.inc"
+#endif

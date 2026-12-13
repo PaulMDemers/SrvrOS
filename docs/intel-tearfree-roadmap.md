@@ -13,6 +13,53 @@ The [Air7,2 unit record](machines/macbookair7-2.md) owns physical acceptance;
 the [coordination guide](agent-coordination.md) governs shared implementation.
 It does not accept another Mac's firmware or graphics profile.
 
+## Repeated presentation trial
+
+The opt-in Air7,2 kernel first runs the accepted single-flip qualification.
+It reserves two private 1,484-page intervals at GPU addresses `0x10200000`
+and `0x10800000`. Both must still contain the dummy translation throughout
+before binding. The firmware surface at zero stays mapped. The desktop
+runs after ordinary device startup under SrvrOS driver ownership. This
+profile assumes cooperative drivers using the kernel allocator, one
+display CPU and no external graphics submitter or mode change. It provides
+no protection against rogue DMA or firmware rewriting the device.
+
+The display lease gives one process a linear staging image. Each damage
+rectangle marks both sets of 128×8 pixel tiles. An inactive slot consumes
+its own pending tiles, flushes those lines and fences before one synchronous
+Pipe A surface write. Reuse requires live-address confirmation, a frame
+advance and two further refresh transitions. At 60 Hz this intentionally
+limits throughput to about 20 updates/s or less. An unchanged frame does
+no copying or flip. Normal exit returns to the original image and retires
+it as the live target before restoring both translation ranges. Ambiguous
+device writes or timeouts block further presentation and retain resources
+through reset. A driver refusal is recorded in the USB exit log.
+
+From a clean checkout build and check the profile with the workspace
+environment loaded. Use the matching local workspace volume and the
+release ID printed by staging.
+
+```sh
+make -j2 test-intel-gt-desktop test-display-present test-vmm-kernel-alias test-help-app
+make -j2 build/intel-gt-desktop/srvros.elf build/intel-gt-early/AIRBOOT.EFI build/initramfs.tar
+python3 tools/hardware_boot.py stage --intel-gt-desktop --laptop-probe-volume 0ef50236
+python3 tools/test_intel_gt_early_q35.py --release "$release"
+```
+
+Both Q35 boots must refuse graphics before desktop startup. On the Air
+use the attended launcher with AC and the workspace USB connected. Wait
+for the test pattern, then follow the Help checklist. Drag a window back
+and forth, scroll, resize and inspect the bottom and right edges. Choose
+**SrvrOS > Return to console** to finish. Wait for log save, USB unmount
+and automatic return to Ubuntu. If startup or input stalls for a minute,
+photograph the last visible screen before manual recovery.
+
+After collection run `python3 tools/intel_gt_scanout.py "$release" "$exit_log"`.
+Acceptance requires the original 64-step qualification receipt, at least
+three completed desktop flips, one additional retirement for return, 5,936
+translation stores, two invalidations, clean process exit and release.
+Only the person watching the panel can confirm visible tearing or trails.
+
 ## Diagnosing a silent early stop on Air7,2
 
 A black screen with no new USB session cannot establish whether the early

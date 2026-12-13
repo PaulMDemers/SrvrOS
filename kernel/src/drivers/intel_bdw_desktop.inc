@@ -1,0 +1,234 @@
+/* Fixed-mode Broadwell backend. The original surface is a third, read-only
+ * recovery target. The two private slots keep their translations for the
+ * whole presentation session. Only a completed retirement changes front. */
+#include <srvros/display_present.h>
+#include <srvros/display_access.h>
+#include <srvros/intel_bdw_primary_flip.h>
+#include <srvros/intel_bdw_private_frame.h>
+
+enum { DESK_COLS=12, DESK_ROWS=113, DESK_TILES=DESK_COLS*DESK_ROWS,
+       DESK_ORIGINAL=2, DESK_BYTES=BDW_PRIVATE_PAGES*4096 };
+_Static_assert(DESK_TILES+128==BDW_PRIVATE_PAGES,"Broadwell fetch tail");
+static const uint32_t desk_gpu[]={0x10200000,0x10800000,0};
+static struct {
+    struct display_access_token token;
+    uint64_t root, physical[2], sequence, frames, retired, sessions, tiles, stores, invalidations;
+    uint32_t *image[2];
+    uint16_t dirty[2][DESK_ROWS];
+    unsigned front,target;
+    bool prepared,active,bound,fault,changed;
+    void (*checkpoint)(void *);
+    void *arg;
+    struct bdw_flip_source source;
+    struct intel_bdw_primary_flip flip;
+} desk;
+
+/* Platform operations run in the kernel address space on the display CPU. */
+static bool desk_guard(void);
+static bool desk_readers(void);
+static bool desk_vector(bool bound);
+static bool desk_bind(bool publish);
+static uint32_t desk_load(uint32_t);
+static enum intel_gt_write desk_arm(uint32_t);
+static uint64_t desk_clock(void);
+static bool desk_wait(void);
+static void desk_flush(uint32_t *);
+static void desk_fence(void);
+
+static bool desk_fail(void)
+{
+    /* Includes ambiguous stores and timeouts. Never retry an arm, unmap,
+     * or reopen the console over an unknown live surface. */
+    desk.fault=true;
+    return false;
+}
+
+static bool desk_live(unsigned slot)
+{
+    return slot<=DESK_ORIGINAL && !desk.fault && desk_guard() && desk_readers() &&
+        desk_load(0x70180)==0xd8000400 && desk_load(0x70188)==6144 &&
+        desk_load(0x6001c)==0x059f0383 && !desk_load(0x701a4) &&
+        (desk_load(0x7019c)&~8u)==desk_gpu[slot] &&
+        desk_load(0x701ac)==desk_gpu[slot];
+}
+
+static bool desk_pending(void)
+{
+    return desk.active && desk.bound && !desk.fault && desk.front!=desk.target &&
+        desk.front<=DESK_ORIGINAL && desk.target<=DESK_ORIGINAL && desk_guard();
+}
+
+static uint64_t desk_now(void *ctx) { return ctx==&desk ? desk_clock() : 0; }
+
+static bool desk_proof(void *ctx,const struct bdw_flip_source *s,struct bdw_flip_proof *p)
+{
+    if (ctx!=&desk || s!=&desk.source || !desk_pending() ||
+        s->binding.sequence!=desk.sequence || s->binding.from_gpu!=desk_gpu[desk.front] ||
+        s->binding.to_gpu!=desk_gpu[desk.target]) return false;
+    *p=(struct bdw_flip_proof){s,&desk,&desk,&desk.token,&desk_gpu[desk.front],
+        &desk_gpu[desk.target],desk.root,desk.token.epoch,desk.sequence,desk_clock(),
+        BDW_FLIP_REQUIRED,desk.flip.p.state};
+    return true;
+}
+
+static bool desk_read(void *ctx,uint32_t reg,uint32_t *v)
+{
+    if (ctx!=&desk || !desk_pending()) return false;
+    switch (reg) {
+    case 0x6001c: case 0x70040: case 0x70180: case 0x70188:
+    case 0x7019c: case 0x701a4: case 0x701ac: *v=desk_load(reg);return true;
+    default: return false;
+    }
+}
+
+static enum intel_gt_write desk_write(void *ctx,uint32_t reg,uint32_t value)
+{
+    if (ctx!=&desk || reg!=0x7019c || !desk_pending() || value!=desk_gpu[desk.target] ||
+        !desk_live(desk.front)) return GT_WRITE_NONE;
+    return desk_arm(value);
+}
+
+static bool desk_pause(void)
+{
+    if (desk.checkpoint) desk.checkpoint(desk.arg);
+    return desk_pending() && desk_readers() && desk_wait();
+}
+
+static bool desk_switch(unsigned target)
+{
+    if (target>DESK_ORIGINAL || target==desk.front || desk.sequence==UINT64_MAX ||
+        !desk_vector(true) || !desk_live(desk.front)) return false;
+    desk.target=target;
+    /* No outstanding callback survives a completed retirement. Each
+     * transaction uses a fresh sequence and a single-use source. */
+    desk.flip=(struct intel_bdw_primary_flip){0};
+    desk.source=(struct bdw_flip_source){.object=&desk.source,.binding={
+        .owner=&desk,.provider=&desk,.lifetime=&desk.token,
+        .from_mapping=&desk_gpu[desk.front],.to_mapping=&desk_gpu[target],
+        .root=desk.root,.epoch=desk.token.epoch,.sequence=++desk.sequence,
+        .admitted_at=desk_clock(),.ggtt_address_bytes=0x100000000ull,
+        .from_gpu=desk_gpu[desk.front],.to_gpu=desk_gpu[target],.mapped_bytes=DESK_BYTES,
+        .vendor=0x8086,.device=0x1626,.source_size=0x059f0383,.control=0xd8000400,.stride=6144}};
+    struct bdw_flip_io io={&desk,desk_proof,desk_read,desk_write,desk_now};
+    if (!intel_bdw_primary_flip_begin(&desk.flip,&desk.source,io)) return false;
+    for (unsigned i=0;i<BDW_FLIP_POLLS;i++) {
+        if (!desk_pause()) return false;
+        enum bdw_flip_status status=intel_bdw_primary_flip_poll(&desk.flip);
+        if (status==BDW_FLIP_WAIT) continue;
+        if (status!=BDW_FLIP_DONE) return false;
+        /* Retain both bindings and the old pixels through two more
+         * refresh transitions, as in the physical single-flip trial. */
+        uint32_t latch=desk.flip.p.after_frame;
+        for (unsigned n=0;n<BDW_FLIP_POLLS;n++) {
+            if (!desk_pause() || !intel_bdw_primary_flip_recheck(&desk.flip)) return false;
+            if ((uint32_t)(desk.flip.p.before_frame-latch)<2) continue;
+            if (!desk_live(target)) return false;
+            desk.front=target;
+            ++desk.retired;
+            return true;
+        }
+        break;
+    }
+    return false;
+}
+
+static bool desk_prepare(uint64_t physical,uint32_t width,uint32_t height)
+{
+    if (desk.prepared || desk.fault || physical!=0xb0000000 || width!=1440 || height!=900 ||
+        !desk.image[0] || !desk.image[1] || desk.image[0]==desk.image[1] ||
+        !desk_live(DESK_ORIGINAL) || !desk_vector(false)) return false;
+    desk.front=DESK_ORIGINAL;
+    desk.prepared=true;
+    return true;
+}
+static bool desk_available(void) { return desk.prepared && !desk.fault; }
+static bool desk_active(void) { return desk_available() && desk.active; }
+static void desk_checkpoint(void (*fn)(void *),void *arg) { desk.checkpoint=fn;desk.arg=arg; }
+
+static void desk_damage(uint32_t x,uint32_t y,uint32_t w,uint32_t h)
+{
+    if (!desk_active() || !w || !h || x>=1440 || y>=900) return;
+    if (w>1440-x) w=1440-x;
+    if (h>900-y) h=900-y;
+    unsigned first=x/128,last=(x+w-1)/128;
+    uint16_t bits=((2u<<last)-1)&~((1u<<first)-1);
+    /* Damage stays pending on each surface until that surface is updated. */
+    for (unsigned row=y/8;row<=(y+h-1)/8;row++) {
+        desk.dirty[0][row]|=bits;
+        desk.dirty[1][row]|=bits;
+    }
+    desk.changed=true;
+}
+
+static enum intel_gt_write desk_exchange(unsigned slot,unsigned i,uint64_t old,uint64_t next);
+static bool desk_invalidate(void);
+
+static uint64_t desk_entry(unsigned slot,unsigned i,bool bound)
+{
+    return bound ? (desk.physical[slot]+4096ull*i)|1 : NATIVE_DUMMY;
+}
+static bool desk_bind(bool publish)
+{
+    if (publish==desk.bound || !desk_vector(!publish) || !desk_live(DESK_ORIGINAL)) return false;
+    for (unsigned b=0;b<2;b++) for (unsigned i=0;i<BDW_PRIVATE_PAGES;i++) {
+        if (!(i%32) && !desk_live(DESK_ORIGINAL)) return false;
+        if (desk_exchange(b,i,desk_entry(b,i,!publish),
+                desk_entry(b,i,publish))!=GT_WRITE_DONE) return false;
+        ++desk.stores;
+    }
+    return desk_invalidate() && desk_vector(publish) && desk_live(DESK_ORIGINAL);
+}
+
+static bool desk_begin(void)
+{
+    if (!desk_available() || desk.active || desk.bound || desk.front!=DESK_ORIGINAL ||
+        !desk_live(DESK_ORIGINAL) || !desk_bind(true)) return desk_fail();
+    desk.bound=desk.active=true;
+    ++desk.sessions;
+    desk_damage(0,0,1440,900);
+    return true;
+}
+
+static bool desk_frame(const void *src,uint64_t pitch)
+{
+    if (!desk_active() || !src || pitch!=1440*4 || !desk.bound || !desk_live(desk.front))
+        return desk_fail();
+    if (!desk.changed) return true;
+    if (!desk_vector(true)) return desk_fail();
+    unsigned back=desk.front==0 ? 1 : 0;
+    const uint32_t *pixels=src;
+    for (unsigned row=0;row<DESK_ROWS;row++) {
+        unsigned bits=desk.dirty[back][row];
+        if (!bits) continue;
+        if (desk.checkpoint) desk.checkpoint(desk.arg);
+        if (!desk_live(desk.front)) return desk_fail();
+        for (unsigned col=0;col<DESK_COLS;col++) if (bits&(1u<<col)) {
+            uint32_t *tile=desk.image[back]+1024*(row*DESK_COLS+col);
+            unsigned width=col==11 ? 32 : 128;
+            for (unsigned y=0;y<8 && row*8+y<900;y++)
+                __builtin_memcpy(tile+y*128,pixels+(row*8+y)*1440+col*128,width*4);
+            desk_flush(tile);
+            ++desk.tiles;
+        }
+        desk.dirty[back][row]=0;
+    }
+    desk_fence();
+    if (!desk_switch(back)) return desk_fail();
+    ++desk.frames;
+    desk.changed=false;
+    return true;
+}
+
+static bool desk_end(void)
+{
+    if (!desk_active() || !desk.bound || !desk_live(desk.front) ||
+        (desk.front!=DESK_ORIGINAL && !desk_switch(DESK_ORIGINAL)) ||
+        !desk_live(DESK_ORIGINAL) || !desk_bind(false)) return desk_fail();
+    desk.bound=desk.active=desk.changed=false;
+    return true;
+}
+
+static const struct display_present_backend desk_backend={
+    .prepare=desk_prepare,.available=desk_available,.active=desk_active,
+    .begin=desk_begin,.frame=desk_frame,.end=desk_end,.damage=desk_damage,.set_checkpoint=desk_checkpoint
+};
