@@ -10,9 +10,39 @@ static struct {
     struct intel_peer_pci_hold pci;
     struct intel_peer_pci_function baseline[INTEL_AIR7_2_PCI_FUNCTIONS];
     uint32_t status, masters;
-    unsigned firmware, inventories;
+    unsigned firmware, inventories, me_checks;
     bool sampling;
 } gt_retirement;
+
+#ifdef SRVROS_INTEL_GT_SEED_DMA
+/* Intel 330835 sections 2.14, 3.1.19-20, 3.1.30-31. DMI VCm bypasses
+ * VT-d. Require the locked Air segment and CPU remap from peer-plan. */
+static bool seed_me_decode(void)
+{
+    static const unsigned offsets[]={0x70,0x78,0x90,0x98};
+    static const uint64_t expected[]={0x1ff000000ull,0x7fff000c00ull,0x1ff000001ull,0x26ef00001ull};
+#ifndef SRVROS_INTEL_DISPLAY_HOST_TEST
+    const struct pci_device *host=pci_device_at(0);
+    if (!host || host->bus || host->device || host->function ||
+        pci_read_config32(host,0)!=0x16048086) return false;
+#endif
+    for (unsigned i=0;i<4;++i) {
+        unsigned off=offsets[i];
+#ifdef SRVROS_INTEL_DISPLAY_HOST_TEST
+        uint32_t high=intel_display_test_me(3*i,off+4);
+        uint32_t low=intel_display_test_me(3*i+1,off);
+        uint32_t after=intel_display_test_me(3*i+2,off+4);
+#else
+        uint32_t high=pci_read_config32(host,off+4);
+        uint32_t low=pci_read_config32(host,off);
+        uint32_t after=pci_read_config32(host,off+4);
+#endif
+        if (after!=high || (((uint64_t)high<<32)|low)!=expected[i]) return false;
+    }
+    ++gt_retirement.me_checks;
+    return true;
+}
+#endif
 
 /* Verify both the system-agent decode and the PCI BARs before relying
  * on the locked BGSM page and the out-of-aperture render addresses. */
@@ -46,6 +76,9 @@ static bool gt_device_firmware(void)
     if (gt_device.stage<DEVICE_CLAIMED || gt_device.stage>DEVICE_REOPENING ||
         !gt_device_identity() || !gt_render_held() || !bootstrap_tick() ||
         !bootstrap_smi_check(BOOT_SMI_TRANSLATION) || !gt_render_decode()) return false;
+#ifdef SRVROS_INTEL_GT_SEED_DMA
+    if (!seed_me_decode()) return false;
+#endif
     uint32_t asls,swsci,pmcon,enable,status;
 #ifdef SRVROS_INTEL_DISPLAY_HOST_TEST
     if (!intel_display_test_firmware_route(gt_retirement.firmware,&asls,&swsci,&pmcon,&enable,&status))
@@ -77,7 +110,7 @@ static bool gt_device_firmware(void)
 static bool gt_inventory_guard(void *ctx,const struct intel_peer_pci_hold *h)
 {
     return ctx==&gt_retirement && h==&gt_retirement.pci && gt_retirement.sampling &&
-        gt_device_sealed() && gt_render_held() && bootstrap_tick();
+        gt_peer_owner() && gt_render_held() && bootstrap_tick();
 }
 
 static uint64_t gt_inventory_now(void *ctx)
@@ -116,14 +149,14 @@ static bool gt_inventory_sample(unsigned phase)
     struct intel_peer_pci_io io={.context=&gt_retirement,.guard=gt_inventory_guard,
         .read=gt_inventory_read,.now=gt_inventory_now};
     uint32_t masters;
-    if (phase>2 || phase!=gt_retirement.inventories || gt_retirement.sampling ||
-        independent_reopened!=(phase==2) || !gt_device_sealed() || !bootstrap_tick() ||
+    if (phase>2+GT_EXTRA_INVENTORY || phase!=gt_retirement.inventories || gt_retirement.sampling ||
+        independent_reopened!=(phase==2+GT_EXTRA_INVENTORY) || !gt_peer_owner() || !bootstrap_tick() ||
         gt_bootstrap_native.last>UINT64_MAX-BDW_BOOT_PHASE_US) return false;
     gt_retirement.sampling=true;
     if (!intel_peer_pci_observe(&gt_retirement.pci,io,INTEL_AIR7_2_PCI_FUNCTIONS,
             gt_bootstrap_native.last+BDW_BOOT_PHASE_US,&masters,phase ? NULL : gt_retirement.baseline) ||
         (phase && masters!=gt_retirement.masters) || !bootstrap_smi_check(BOOT_SMI_ENGINE) ||
-        !bootstrap_guard() || !gt_device_sealed()) return false;
+        !bootstrap_guard() || !gt_peer_owner()) return false;
     gt_retirement.masters=masters;
     ++gt_retirement.inventories;
     gt_retirement.sampling=false;

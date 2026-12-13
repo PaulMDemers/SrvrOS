@@ -70,6 +70,9 @@ static bool page_bank_read(void *ctx,uint32_t reg,uint32_t *value)
         uint32_t pipe=gt_bank_read(GT_L3_PIPE);
         *value=gt_bank_read(GT_L3_PM);
         if (pipe==UINT32_MAX || *value==UINT32_MAX) return false;
+#ifdef SRVROS_INTEL_GT_SEED_DMA
+        if (!seed_fill_sample(1+n,i)) return false;
+#endif
         page_control.pipe[n][i]=pipe;
         page_control.pm[n][i]=*value;
         ++page_control.banks;
@@ -142,6 +145,10 @@ static bool page_control_check(unsigned n)
             if (page_control.pm[0][i]!=page_control.pm[1][i] ||
                 page_control.pipe[0][i]!=page_control.pipe[1][i]) return false;
     }
+#ifdef SRVROS_INTEL_GT_SEED_DMA
+    /* Refuse activity in either sealed sweep after returning the selector. */
+    if (seed_fill[1+n]) return false;
+#endif
     ++page_control.rounds;
     page_steering=false;
     return true;
@@ -149,6 +156,10 @@ static bool page_control_check(unsigned n)
 
 static void page_control_report(void)
 {
+#ifdef SRVROS_INTEL_GT_SEED_DMA
+    console_printf("intel-gt-seed-fill: v=1 inherited=%x first=%x second=%x writeback=0\n",
+        (uint64_t)seed_fill[0],(uint64_t)seed_fill[1],(uint64_t)seed_fill[2]);
+#endif
     console_printf("intel-gt-page-control: rounds=%u banks=%u writes=%u pinned=%u masters=%x/%x destination=0 writeback=0 authority=none\n",
         (uint64_t)page_control.rounds,(uint64_t)page_control.banks,(uint64_t)page_control.writes,
         (uint64_t)page_control.pinned,(uint64_t)page_control.masters[0],(uint64_t)page_control.masters[1]);

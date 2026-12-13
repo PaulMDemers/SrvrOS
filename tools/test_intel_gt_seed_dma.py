@@ -8,7 +8,7 @@ def run(mode, n):
     p = subprocess.run([sys.argv[1], mode, str(n)], text=True, stdout=subprocess.PIPE,
                        stderr=subprocess.STDOUT, timeout=30)
     if p.returncode:
-        raise AssertionError((mode, n, p.stdout[-800:]))
+        raise AssertionError((mode, n, p.stdout[-320:]))
     if mode != "pass":
         assert "released=1 bar_retired=" not in p.stdout, (mode, n)
         assert "submitted=1" not in p.stdout, (mode, n)
@@ -16,12 +16,26 @@ def run(mode, n):
 
 
 log = run("pass", 0)
-assert "checks=10 writes=16 state=3 released=1 bar_retired=0 l3_writeback=0 submitted=0" in log
+assert "checks=12 writes=16 state=3 released=1 bar_retired=0 l3_writeback=0 submitted=0" in log
 assert "ggtt_stores=0 submitted=0 authority=none" in log
-reads = int(re.search(r"seed-dma reads=(\d+) writes=16 checks=10", log)[1])
-assert reads >= 390
-cases = {"alloc": 1, "tree": 10, "image": 10, "write": 16, "read": reads, "irq": 17, "fault": 17}
+reads = int(re.search(r"seed-dma reads=(\d+) writes=16 checks=12", log)[1])
+assert reads >= 431
+assert "inherited=0xaa first=0 second=0 writeback=0" in log
+assert "firmware_checks=11" in log and "inventories=4" in log
+first, last = map(int, re.search(r"peer_checks=3 vc_m_checks=14 before=(\d+) after=(\d+)", log).groups())
+peer, graphics = map(int, re.search(r"peer_end=(\d+) graphics_begin=(\d+)", log).groups())
+assert peer < first < last < graphics
+reset_cases = {"me": 168, "fill-invalid": 24, "fill-new": 16, "reset-root": 3,
+                    "reset-irq": 3, "reset-fault": 3, "reset-tes": 3,
+                    "inventory": 208, "requester": 78, "firmware-smi": 11}
+for name, count in reset_cases.items():
+    for index in range(1, count + 1):
+        output = run("device-" + name, index)
+        if name.startswith("reset-"):
+            assert f"reset_attempts={min(index, 2)} reset_writes={index - 1}" in output
+        assert "hit=1 complete=0" in output
+cases = {"alloc": 1, "tree": 12, "image": 12, "write": 16, "read": reads, "irq": 17, "fault": 17}
 for name, count in cases.items():
     for index in range(1, count + 1):
         run("device-dma-" + name, index)
-print(f"PASS GT reset peer isolation and restoration, {sum(cases.values())} injected failures")
+print(f"PASS GT reset peer isolation and restoration, {sum(cases.values()) + sum(reset_cases.values())} injected failures")

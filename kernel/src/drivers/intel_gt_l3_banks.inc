@@ -1,5 +1,11 @@
 /* The pre-reset child borrows the two unused maintenance VAs. Only MCR is
  * writable. Both slices must stay powered whenever a bank result is used. */
+#ifdef SRVROS_INTEL_GT_SEED_DMA
+/* BDW PRM vol 2c p842. L3STAT is fill history, never a clean indication.
+ * Only bit 31 is defined. Preserve the original and both later samples. */
+static uint32_t seed_fill[3];
+static bool seed_fill_sample(unsigned round,unsigned bank);
+#endif
 enum { GT_L3_BANKS = 8, GT_L3_SELECTOR = 0xfdc, GT_L3_PIPE = 0xb118, GT_L3_PM = 0xb11c };
 static struct {
     uint32_t original, final, selector[GT_L3_BANKS], pipe[GT_L3_BANKS], pm[GT_L3_BANKS];
@@ -92,6 +98,16 @@ static bool gt_bank_select(uint32_t expected, uint32_t target) {
     return gt_bank_read(GT_L3_SELECTOR) == target && gt_bank_live();
 }
 
+#ifdef SRVROS_INTEL_GT_SEED_DMA
+static bool seed_fill_sample(unsigned round,unsigned bank)
+{
+    uint32_t status=gt_bank_read(0xb128);
+    if (status & 0x7fffffffu) return false;
+    if (status) seed_fill[round]|=1u<<bank;
+    return true;
+}
+#endif
+
 static bool gt_bank_powered(void) {
     uint32_t value;
     return gt_flush_alias_read(2, 0x138064, &value) && (value & 7u) == 3;
@@ -112,6 +128,9 @@ static bool gt_bank_capture(void) {
         current = target;
         if (!gt_bank_powered()) break;
         uint32_t pipe = gt_bank_read(GT_L3_PIPE), pm = gt_bank_read(GT_L3_PM);
+#ifdef SRVROS_INTEL_GT_SEED_DMA
+        if (!seed_fill_sample(0,i)) break;
+#endif
         uint32_t selected = gt_bank_read(GT_L3_SELECTOR);
         if (selected != target) return false;
         if (!gt_bank_powered() || pipe == UINT32_MAX || pm == UINT32_MAX) break;

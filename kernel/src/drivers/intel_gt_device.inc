@@ -37,6 +37,32 @@ static bool gt_device_identity(void)
         !r->sealed && boot_driver_slot_held() && boot_gpu_commands_held();
 }
 
+/* Before GDRST the five reset controls must still be writable. This
+ * admission is only for the peer DRHD, never for graphics maintenance. */
+#ifdef SRVROS_INTEL_GT_SEED_DMA
+enum { GT_EXTRA_INVENTORY=1 };
+static bool gt_device_prepared(void)
+{
+    return gt_device.stage==DEVICE_CLAIMED && gt_device_identity() && context_wp() &&
+        gt_slot_live() && wake_irq_off() && bootstrap_parent() &&
+        gt_device.gpu->engine_epoch==gt_device.epoch && !gt_bootstrap_native.reset.object &&
+        !gt_bootstrap_native.epoch_calls && !gt_bootstrap_native.post_bound &&
+        gt_bootstrap_native.command_writes==1 && gt_bootstrap_native.pci_samples==2 &&
+        gt_bootstrap_native.prepared==5 && gt_bootstrap_native.issued==5 &&
+        boot_gpu_commands.complete[2] && !independent_reopened;
+}
+#else
+enum { GT_EXTRA_INVENTORY=0 };
+#endif
+
+static bool gt_peer_owner(void)
+{
+#ifdef SRVROS_INTEL_GT_SEED_DMA
+    if (gt_device.stage==DEVICE_CLAIMED) return gt_device_prepared();
+#endif
+    return gt_device_sealed();
+}
+
 #include "intel_gt_retirement.inc"
 
 static bool gt_device_claim(void)
@@ -92,7 +118,12 @@ static bool gt_device_queues(void)
 static bool gt_device_peer_alias(bool open)
 {
     const uint64_t page=INTEL_DMA_AIR_PEER_UNIT;
-    if (gt_device.mapped==open || gt_device.pinned || !gt_device_sealed() || !bootstrap_tick())
+    bool owned=gt_peer_owner();
+#ifdef SRVROS_INTEL_GT_SEED_DMA
+    if (!open && gt_device.stage==DEVICE_CLAIMED && gt_bootstrap_native.reset.complete)
+        owned=gt_device_identity() && gt_device.gpu->engine_epoch==gt_device.epoch+1;
+#endif
+    if (gt_device.mapped==open || gt_device.pinned || !owned || !bootstrap_tick())
         return false;
 #ifdef SRVROS_INTEL_DISPLAY_HOST_TEST
     if (!intel_display_test_device_alias(page,open)) return false;
@@ -117,8 +148,8 @@ static bool gt_device_peer_guard(void *ctx,const struct intel_peer_dma_control *
 {
     if (ctx!=&gt_device || p!=&gt_device.peer || p->self!=p || stopped ||
         p->state!=INTEL_PEER_DMA_TRANSITION || p->writes>1 ||
-        gt_device.stage!=DEVICE_SEALED || !gt_device.mapped || !gt_device.pinned ||
-        !gt_device_sealed() || !bootstrap_guard() || !bootstrap_tick() ||
+        gt_device.stage!=(GT_EXTRA_INVENTORY?DEVICE_CLAIMED:DEVICE_SEALED) || !gt_device.mapped || !gt_device.pinned ||
+        !gt_peer_owner() || !bootstrap_guard() || !bootstrap_tick() ||
         !vmm_reserved_guard_writer_held(&slot_widi.guard,gt_device.root,
             INTEL_DMA_AIR_PEER_UNIT,GT_MEMORY_VA,&gt_device)) return false;
     ++gt_device.checks;
@@ -152,7 +183,8 @@ static bool gt_device_peer_write(void *ctx,uint32_t off,uint32_t value)
 {
     if (ctx!=&gt_device || off!=0x10c || value!=INTEL_VTD_DRAIN_REQUEST ||
         gt_device.peer.writes!=1 || gt_device.peer.stage!=INTEL_PEER_DMA_DRAIN ||
-        !gt_device_queues() || !gt_device_peer_guard(ctx,&gt_device.peer,false) ||
+        !(GT_EXTRA_INVENTORY ? gt_device_firmware() : gt_device_queues()) ||
+        !gt_device_peer_guard(ctx,&gt_device.peer,false) ||
         !bootstrap_smi_check(BOOT_SMI_TRANSLATION) || !bootstrap_tick() ||
         gt_bootstrap_native.last>=gt_device.peer.deadline) return false;
 #ifdef SRVROS_INTEL_DISPLAY_HOST_TEST
@@ -171,29 +203,44 @@ static bool gt_device_peer_write(void *ctx,uint32_t off,uint32_t value)
 
 /* Only the seed trial switches the root. Neither path proves BAR retirement.
  * Serialize the two DRHDs through the same uncached virtual page. */
-static bool gt_device_drain(void)
+static bool gt_peer_begin(void)
 {
     const struct intel_peer_dma_control_io io={&gt_device,gt_device_peer_guard,
         gt_device_peer_read,gt_device_peer_write,gt_device_now};
-    if (gt_device.stage!=DEVICE_CLAIMED || !gt_device_identity() ||
-        !gt_bootstrap_native.post_bound || gt_bootstrap_native.command_writes!=1 ||
-        gt_bootstrap_native.pci_samples!=2 || !slot_submission_hold()) return false;
-    gt_device.stage=DEVICE_SEALED;
-    if (!gt_device_queues() || !gt_inventory_sample(0) || !gt_device_peer_alias(true) ||
+    if (!gt_inventory_sample(0) || !gt_device_peer_alias(true) ||
         !vmm_reserved_guard_pin_writer(&slot_widi.guard,gt_device.root,
             INTEL_DMA_AIR_PEER_UNIT,GT_MEMORY_VA,&gt_device)) return false;
     gt_device.pinned=true;
     if (gt_bootstrap_native.last>UINT64_MAX-BDW_BOOT_PHASE_US ||
         !intel_peer_dma_drain_disabled(&gt_device.peer,io,gt_bootstrap_native.last+BDW_BOOT_PHASE_US) ||
         gt_device.peer.state!=INTEL_PEER_DMA_MEMORY_DRAINED || gt_device.peer.writes!=1 ||
-        gt_device.peer.first<gt_bootstrap_native.post.end_us || !gt_device_queues() ||
 #ifdef SRVROS_INTEL_GT_SEED_DMA
-        !seed_dma_start() ||
-#endif
+        gt_device.peer.first<gt_device.begin || !seed_dma_start() || !gt_device_firmware()) return false;
+    /* Preserve the unique peer register alias through both reset pulses.
+     * The active controller cannot issue a store from this phase. */
+    return true;
+#else
+        gt_device.peer.first<gt_bootstrap_native.post.end_us || !gt_device_queues() ||
         !vmm_reserved_guard_unpin_writer(&slot_widi.guard,gt_device.root,
             INTEL_DMA_AIR_PEER_UNIT,GT_MEMORY_VA,&gt_device)) return false;
     gt_device.pinned=false;
-    if (!gt_device_peer_alias(false)) return false;
+    return gt_device_peer_alias(false);
+#endif
+}
+
+static bool gt_device_drain(void)
+{
+    if (gt_device.stage!=DEVICE_CLAIMED || !gt_device_identity() ||
+        !gt_bootstrap_native.post_bound || gt_bootstrap_native.command_writes!=1 ||
+        gt_bootstrap_native.pci_samples!=2 || !slot_submission_hold()) return false;
+    gt_device.stage=DEVICE_SEALED;
+    if (!gt_device_queues()) return false;
+#ifdef SRVROS_INTEL_GT_SEED_DMA
+    if (!gt_inventory_sample(1) || !gt_device_queues() ||
+        !seed_dma_checkpoint(DEVICE_SEALED) || !gt_device_queues()) return false;
+#else
+    if (!gt_peer_begin()) return false;
+#endif
     gt_device.stage=DEVICE_PEER_DRAINED;
     return gt_device_sealed();
 }
@@ -202,7 +249,7 @@ static bool gt_device_memory_held(void)
 {
     return gt_device.stage==DEVICE_PEER_DRAINED && gt_device.memory_pinned &&
 #ifdef SRVROS_INTEL_GT_SEED_DMA
-        seed_dma.control.state==INTEL_PEER_DMA_ACTIVE && seed_dma.control.writes==7 &&
+        seed_dma.control.state==INTEL_PEER_DMA_ACTIVE && seed_dma.control.writes==8 &&
         seed_dma.control.drained_root==seed_dma.physical && seed_dma_owned() &&
 #endif
         !gt_device.memory_returned && !gt_device.mapped && !gt_device.pinned &&
@@ -238,7 +285,7 @@ static bool gt_device_memory_done(void)
 {
     if (gt_device.stage!=DEVICE_PEER_DRAINED || gt_device.mapped || gt_device.pinned ||
         !gt_device.memory_returned || gt_device.memory_pinned || gt_device.peer.last>gt_memory.vtd.p.begin || !bootstrap_memory_returned() ||
-        !gt_device_queues() || !gt_inventory_sample(1)) return false;
+        !gt_device_queues() || !gt_inventory_sample(1+GT_EXTRA_INVENTORY)) return false;
 #ifdef SRVROS_INTEL_GT_SEED_DMA
     if (!seed_dma_checkpoint(DEVICE_PEER_DRAINED)) return false;
 #endif
@@ -259,7 +306,7 @@ static bool gt_device_return(void)
 {
     if (gt_device.stage!=DEVICE_REOPENING || !boot_gpu_commands.matched ||
         slot_queue_matches!=2 || gt_device.queues!=5 || !gt_device_queues() ||
-        !gt_inventory_sample(2) || gt_retirement.firmware!=9 || !gt_seed_check(2) ||
+        !gt_inventory_sample(2+GT_EXTRA_INVENTORY) || gt_retirement.firmware!=9+2*GT_EXTRA_INVENTORY || !gt_seed_check(2) ||
 #ifdef SRVROS_INTEL_GT_SEED_DMA
         !seed_dma_checkpoint(DEVICE_REOPENING) ||
 #endif
@@ -273,6 +320,8 @@ static bool gt_device_return(void)
 static void gt_device_report(void)
 {
 #ifdef SRVROS_INTEL_GT_SEED_DMA
+    console_printf("intel-gt-seed-reset: v=1 peer_checks=%u vc_m_checks=%u before=%u after=%u bar_retired=0 firmware_excluded=0\n",
+        (uint64_t)seed_dma.reset_checks,(uint64_t)gt_retirement.me_checks,seed_dma.before,seed_dma.after);
     console_printf("intel-gt-seed-dma: v=1 pages=%u checks=%u writes=%u state=%u released=%u bar_retired=0 l3_writeback=0 submitted=0\n",
         (uint64_t)seed_dma.used,(uint64_t)seed_dma.checks,(uint64_t)seed_dma.control.writes,
         (uint64_t)seed_dma.control.state,(uint64_t)seed_dma.released);

@@ -107,6 +107,7 @@ static bool intel_display_test_range_alias(struct vmm_alias_observation *);
 #include <srvros/intel_peer_pci_hold.h>
 #include "intel_air_pci_fixture.inc"
 #ifdef SRVROS_INTEL_GT_SEED_DMA
+static uint32_t intel_display_test_me(unsigned,unsigned);
 static uint64_t *intel_display_test_dma_alloc(uint64_t *);
 static void intel_display_test_dma_tree(unsigned,uint64_t *);
 static bool intel_display_test_dma_read(uint32_t,uint32_t *);
@@ -487,10 +488,23 @@ static void intel_display_test_seed(unsigned phase) {
   if(bf("device-seed-page",phase*BDW_SEED_SPAN+i+1))gt_seed.image.page[i][0]^=1;
 }
 static bool render_leaf, render_table, render_smi;
+#ifdef SRVROS_INTEL_GT_SEED_DMA
+static unsigned me_reads;
+static uint32_t intel_display_test_me(unsigned i,unsigned off) {
+ static const uint32_t regs[]={0xff000000,1,0xff000c00,0x7f,1,0x1,0,0,0xff000001,1,0x6ef00001,2};
+ assert(i==me_reads%12 && off>=0x70 && off<=0x9c && !(off&3) && wake_irq && host_widi_held);
+ return regs[(off-0x70)/4]^bf("device-me",++me_reads);
+}
+#endif
+static bool model_peer_phase(void) {
+ if(GT_EXTRA_INVENTORY && gt_device.stage==DEVICE_CLAIMED)
+  return model_engine_ro==0 && pulses<=2 && gpu_command==3 && gt_bootstrap_native.prepared==5;
+ return model_engine_ro==31 && pulses==2;
+}
 static void intel_display_test_render_decode(unsigned n,uint32_t *words) {
  static const uint32_t baseline[]={0x16048086,0x2c1,0x8c000001,0x8b800001,0x90000001,
                                    0x2c1,0x8c000001,0xc0000004,0,0xb000000c,0,1};
- assert(n<9 && render_leaf && render_table && host_widi_held && wake_irq);
+ assert(n<9+2*GT_EXTRA_INVENTORY && render_leaf && render_table && host_widi_held && wake_irq);
  for(unsigned i=0;i<12;++i)words[i]=baseline[i]^bf("device-decode",12*n+i+1);
  render_smi=bf("device-firmware-smi",n+1);
 }
@@ -502,7 +516,7 @@ static bool intel_display_test_render_alias(bool open) {
 }
 static bool intel_display_test_firmware_route(unsigned n,uint32_t *asls,uint32_t *swsci,
                                               uint32_t *pmcon,uint32_t *enable,uint32_t *status) {
- assert(n<9 && render_leaf && render_table && host_widi_held && wake_irq);
+ assert(n<9+2*GT_EXTRA_INVENTORY && render_leaf && render_table && host_widi_held && wake_irq);
  *asls=0x8ad03190u ^ bf("device-asls",n+1);
  *swsci=0x8000 ^ bf("device-swsci",n+1);
  *pmcon=0x12e4 ^ bf("device-pmcon",n+1);
@@ -512,7 +526,7 @@ static bool intel_display_test_firmware_route(unsigned n,uint32_t *asls,uint32_t
 }
 static bool intel_display_test_render_peer(unsigned i,struct intel_peer_pci_function *p) {
  static unsigned calls;
- assert(i<26 && model_engine_ro==31 && render_leaf && render_table && gt_retirement.sampling);
+ assert(i<26 && model_peer_phase() && render_leaf && render_table && gt_retirement.sampling);
  *p=captured[i];
  if(i==1)p->command=gpu_command;
  if(gt_retirement.inventories && bf("device-requester",i+1+26*(gt_retirement.inventories-1)))p->command^=4;
@@ -532,18 +546,18 @@ static void intel_display_test_device_queue(unsigned n,uint32_t (*words)[8],uint
 }
 static unsigned device_reads,device_guards;
 static bool intel_display_test_device_alias(uint64_t page,bool open) {
- assert(page==0xfed91000 && !device_writer && open!=device_alias && model_engine_ro==31 && gpu_command==(independent_reopened?7u:3u));
+ assert(page==0xfed91000 && !device_writer && open!=device_alias && model_peer_phase() && gpu_command==(independent_reopened?7u:3u));
  if(bf("device-map",open?1:2))return false;
  device_alias=open;return true;
 }
 static bool intel_display_test_device_write(uint32_t off,uint32_t value) {
- assert(device_alias && device_writer && !device_issued && gpu_command==3 && model_engine_ro==31 &&
-        pulses==2 && off==0x10c && value==0x90030000 && !gt_memory.vtd.p.writes);
+ assert(device_alias && device_writer && !device_issued && gpu_command==3 && model_peer_phase() &&
+        off==0x10c && value==0x90030000 && !gt_memory.vtd.p.writes);
  device_issued=true;
  return !bf("device-write",1);
 }
 static bool intel_display_test_device_read(uint32_t off,uint32_t *out) {
- assert(device_alias && device_writer && model_engine_ro==31 && gpu_command==(independent_reopened?7u:3u) && pulses==2);
+ assert(device_alias && device_writer && model_peer_phase() && gpu_command==(independent_reopened?7u:3u));
  switch(off) {
  case 0:*out=0x10;break;
  case 8:*out=0x20660462;break;
@@ -568,7 +582,7 @@ static uint64_t *intel_display_test_dma_alloc(uint64_t *pa) {
  return bf("device-dma-alloc",1)?NULL:dma_arena;
 }
 static void intel_display_test_dma_tree(unsigned phase,uint64_t *arena) {
- assert(arena==dma_arena && dma_enabled==(phase>2 && phase<10));
+ assert(arena==dma_arena && dma_enabled==(phase>2 && phase<12));
  if(bf("device-dma-tree",phase))arena[0]^=1;
  if(bf("device-dma-image",phase))test_command_ram[0]^=1;
 }
@@ -576,6 +590,13 @@ static bool intel_display_test_dma_read(uint32_t off,uint32_t *v) {
  if(!intel_display_test_device_read(off,v) || bf("device-dma-read",++dma_reads))return false;
  if(off==28 && dma_enabled)*v|=0x80000000;
  if(off==32)*v=dma_root;
+ if(gt_device.stage==DEVICE_CLAIMED && gt_bootstrap_native.epoch_calls) {
+  unsigned phase=seed_dma.reset_checks+1;
+  if(off==28 && bf("device-reset-tes",phase))*v^=0x80000000;
+  if(off==32 && bf("device-reset-root",phase))*v^=4096;
+  if(off==0xb8 && bf("device-reset-irq",phase))*v^=4096;
+  if(off==52 && bf("device-reset-fault",phase))*v=1;
+ }
  if(off==44 && dma_writes>=4)*v=0x28000000;
  if(off==0xb8 && bf("device-dma-irq",dma_writes+1))*v^=4096;
  if(off==52 && bf("device-dma-fault",dma_writes+1))*v=1;
@@ -583,7 +604,7 @@ static bool intel_display_test_dma_read(uint32_t off,uint32_t *v) {
 }
 static bool intel_display_test_dma_write(unsigned n,uint32_t off,uint32_t value) {
  assert(!hit && device_alias && device_writer && n==dma_writes+1 && device_issued);
- assert(gpu_command==(n>=9?7u:3u) && dma_enabled==(n>=7 && n<=11));
+ assert(gpu_command==(n>=10?7u:3u) && dma_enabled==(n>=7 && n<=11));
  ++dma_writes;
  switch(off) {
  case 32:assert(!dma_enabled && value==(n==1?0x410000u:0x8afa8000u));dma_root=value;break;
@@ -718,7 +739,7 @@ bool vmm_reserved_guard_writer_held(const struct vmm_reserved_guard *g,uint64_t 
     (page==0xc0101000 && alias==GT_MEMORY_VA+4096 && !bf("device-memory",2)));
  if(owner==&gt_device)
   return device_writer && device_alias && page==0xfed91000 && alias==GT_MEMORY_VA &&
-    gpu_command==(independent_reopened?7u:3u) && model_engine_ro==31 && !bf("device-guard",++device_guards);
+    gpu_command==(independent_reopened?7u:3u) && model_peer_phase() && !bf("device-guard",++device_guards);
  if(owner==&page_control)
   return page_selector && page_steering && page==result.mmio_base && alias==GT_MEMORY_VA &&
    !page_pair && gpu_command==3 && model_engine_ro==31;
@@ -1103,6 +1124,9 @@ static enum intel_gt_write intel_display_test_bootstrap_write(uint32_t offset,ui
  ++bwrites;assert(gpu_command==3 && bootstrap_parent() && wake_irq && hda_command==2 && !display_access_allowed());
  if(bf("write-none",bwrites))return GT_WRITE_NONE;
  if(offset==BDW_BOOT_GDRST) {
+#ifdef SRVROS_INTEL_GT_SEED_DMA
+  assert(dma_enabled && dma_root==0x410000 && dma_writes==7 && device_issued && device_alias && device_writer);
+#endif
   assert(value==1 && ++pulses<=2 && gt_bootstrap_native.epoch_calls==1);
   assert(gt_bootstrap_native.g->engine_epoch==gt_bootstrap_native.epoch+1);
   if(pulses==1)for(unsigned i=0;i<5;i++)assert(control[i]==3);
@@ -1368,6 +1392,15 @@ static uint32_t intel_display_test_bank_read(unsigned offset) {
   if(gt_banks.banks==7 && i==7 && bf("bank-foreign",1)) model_selector ^= 1u<<28;
   return model_selector;
  }
+#ifdef SRVROS_INTEL_GT_SEED_DMA
+ if(offset==0xb128) {
+  assert(i<8);
+  unsigned phase=page_steering?1+page_control.phase:0;
+  if(bf("device-fill-invalid",8*phase+i+1))return UINT32_MAX;
+  if(!phase)return (i&1)?0x80000000:0;
+  return bf("device-fill-new",8*(phase-1)+i+1)?0x80000000:0;
+ }
+#endif
  assert(i<8 && (offset==GT_L3_PIPE || offset==GT_L3_PM));
 #ifdef SRVROS_INTEL_GT_PAGE
  if(page_steering) {
@@ -2237,8 +2270,9 @@ int main(int argc,char **argv) {
   assert(gt_device.stage==DEVICE_RETURNED && gt_device.queues==6 && gt_device.peer.writes==1 &&
          !device_writer && !device_memory && !device_alias && device_issued && gt_device.peer.last<=gt_memory.vtd.p.begin);
 #ifdef SRVROS_INTEL_GT_SEED_DMA
-  assert(dma_writes==16 && !dma_enabled && dma_root==0x8afa8000 && seed_dma.released && seed_dma.checks==10);
+  assert(dma_writes==16 && !dma_enabled && dma_root==0x8afa8000 && seed_dma.released && seed_dma.checks==12);
   for(unsigned i=0;i<8192;i++)assert(!dma_arena[i]);
+  assert(me_reads==168 && gt_retirement.inventories==4 && seed_dma.reset_checks==3);
   printf("seed-dma reads=%u writes=%u checks=%u\n",dma_reads,dma_writes,seed_dma.checks);
 #endif
   printf("device-fixture reads=%u guards=%u\n",device_reads,device_guards);

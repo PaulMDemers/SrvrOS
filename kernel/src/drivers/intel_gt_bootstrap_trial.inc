@@ -254,6 +254,9 @@ static bool bootstrap_cost_end(unsigned i) {
 static bool gt_trace_request(void);
 #endif
 #ifdef SRVROS_INTEL_GT_PAGE
+#ifdef SRVROS_INTEL_GT_SEED_DMA
+static bool seed_reset_bound(void);
+#endif
 static bool gt_device_identity(void);
 static bool gt_device_sealed(void);
 static bool gt_device_firmware(void);
@@ -443,6 +446,9 @@ static enum intel_gt_write bootstrap_store(uint32_t offset,uint32_t value,bool p
   gt_bootstrap_native.source.consumer!=&gt_bootstrap_native.reset ||
   !gt_bootstrap_native.reset.registered || gt_bootstrap_native.prepared!=5)return GT_WRITE_NONE;
 #ifdef SRVROS_INTEL_GT_FLUSH
+#ifdef SRVROS_INTEL_GT_SEED_DMA
+ if(offset==BDW_BOOT_GDRST && !seed_reset_bound())return GT_WRITE_NONE;
+#endif
  if(offset==BDW_BOOT_GDRST && !gt_bootstrap_native.reset.reset_writes &&
     (!bcs_stop_at_reset() || !peer_stop_at_reset()))
   return GT_WRITE_NONE;
@@ -721,6 +727,10 @@ static void bootstrap_run(struct wake_adapter *a,struct intel_gt_access *g) {
  if(!bootstrap_prepare())goto fail;
 #ifdef SRVROS_INTEL_GT_FLUSH
  if(!gt_flush_sample(1))goto fail;
+#ifdef SRVROS_INTEL_GT_SEED_DMA
+ if(!gt_banks.restored || gt_banks.mapped || !gt_device_prepared() ||
+    !gt_peer_begin() || !gt_device_prepared())goto fail;
+#endif
 #endif
  struct bdw_boot_binding *binding=&gt_bootstrap_native.source.binding;
  *binding=(struct bdw_boot_binding){.owner=g,.provider=&gt_bootstrap_native,.lifetime=&gt_bootstrap_native.borrow,
@@ -740,6 +750,9 @@ static void bootstrap_run(struct wake_adapter *a,struct intel_gt_access *g) {
    bootstrap_preserved,bootstrap_now,bootstrap_pause}))goto fail;
 #ifdef SRVROS_INTEL_GT_MEMORY_PREPARE
 #ifdef SRVROS_INTEL_GT_FLUSH
+#ifdef SRVROS_INTEL_GT_SEED_DMA
+ if(!seed_reset_close())goto fail;
+#endif
  if(!bcs_stop_after_reset() || !peer_stop_after_reset() || !gt_flush_sample(2))goto fail;
 #endif
  if(!bootstrap_memory_open())goto fail;

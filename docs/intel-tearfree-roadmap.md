@@ -66,10 +66,13 @@ to exercise both the modeled executor and the native adapter.
 Build `build/intel-gt-seed/srvros.elf` with Make. Only the separate
 `srvros.intel-ring=gt-bootstrap-seed-v1` recipe selects this trial.
 The [reset owner](../kernel/src/drivers/intel_gt_device.inc) keeps the
-existing disabled-state drain. With all five submission ports sealed and
-graphics bus mastering off, the [seed adapter](../kernel/src/drivers/intel_gt_seed_dma.inc)
-switches the peer DRHD to a private identity root. Graphics uses its own
-DRHD. No active pixel or command byte in stolen memory is written.
+existing disabled-state drain. After disabling graphics bus mastering,
+preparing all five engines and restoring the L3 selector, the
+[seed adapter](../kernel/src/drivers/intel_gt_seed_dma.inc) enables a
+private identity root on the peer DRHD **before** either full GT reset.
+The pre-reset admission permits peer configuration while reset controls
+are still writable. Graphics maintenance requires the separate sealed
+post-reset owner. No active pixel or command byte in stolen memory is written.
 
 The 16-page arena can use its last page for a translation table because
 this trial has no CPU split page there. The tree excludes its own storage,
@@ -80,10 +83,26 @@ identity layout. A layout that needs a seventeenth page is refused.
 
 | Boundary | Required observation |
 | --- | --- |
-| Before graphics maintenance | Fresh translation enable acknowledgement and global read/write drain on the new peer root |
-| After graphics maintenance | Identical protected tree, verified command image and a second active peer drain |
+| Before GT reset | First PCI inventory, fresh translation enable acknowledgement and global read/write drain on the new peer root |
+| Before each reset pulse and after display verification | Read live translation status, root, interrupt pointer and fault status through the same pinned peer alias |
+| Before graphics maintenance | All five submission ports sealed, second inventory and fresh active peer drain |
+| After graphics maintenance | Identical protected tree, verified command image, third inventory and third active peer drain |
 | Before restoring graphics PCI | Translation still enabled on that root, unchanged interrupt pointer, no reported faults |
-| After restoring graphics PCI | Third active peer drain, final drain, disable, original root installation, global invalidations and readback |
+| After restoring graphics PCI | Fourth inventory, final drain, disable, original root installation, global invalidations and readback |
+
+Fourteen checked reads of the [locked ME segment and CPU remap](intel-bdw-primary-range.md#management-engine-memory-decode-on-air72)
+cover the eleven firmware checks and three live reset observations. The
+identity arena, saved pointers and EFI image must stay in low DRAM below
+the graphics RMRR. This rules out the dedicated VCm route on the captured
+layout. It says nothing about an SMM access through the CPU.
+
+For each of eight banks, the driver reads L3STAT at `0xb128` while the
+same bank is selected for policy inspection. It reports the initial
+fill mask and rejects invalid data or a set fill bit in either sealed
+post-reset sweep. [Broadwell PRM volume 2c, pages 842 and 845](https://cdrdv2-public.intel.com/690789/intel-gfx-prm-osrc-bdw-vol-02c-commandreference-registers.pdf)
+describes a history bit that can clear on a pipeline flush. The original
+policy excludes IA-coherent lines from that flush. Even a transition
+from a nonzero mask to zero grants no writeback credit.
 
 The two DRHDs share one temporary CPU address. Only one writer is
 pinned at a time. Loss of the owner or a failed transition stops the

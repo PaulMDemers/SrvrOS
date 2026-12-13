@@ -8,6 +8,33 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
+## December 12 reset interval protection
+
+Air7,2 PR 301 at `fb70ba584`, main `2ebfba776`. PRs 567 and 590 remain separate.
+Scope covers the seed trial's peer root before GT reset, firmware memory
+decode, L3 bank history and validation through PCI restoration. Preserve
+the original panel and refuse submission without independent retirement.
+
+The [seed reset profile](../intel-tearfree-roadmap.md#peer-isolation-during-the-first-render-bootstrap)
+now starts peer translation after all five engine preparations and before
+the first full GT reset. It keeps the unique peer register alias pinned
+until the display preservation check. The driver samples the actual root,
+translation status, interrupt table and fault status before each pulse
+and after reset. Four inventories cover the requester set. Fourteen
+checks verify the ME segment and CPU remap locks, including three
+inside the reset interval.
+
+The host fixture rejected 1,023 injected failures. Its initial L3STAT
+mask was `0xaa`, followed by two zero masks. This synthetic transition
+still produced zero writeback authority. The first render executor
+passed 2,478 fault cases. Both native kernels linked and only the seed
+image contained the new reset and fill reports.
+
+No new physical trial. The Air's handoff has no SMM exclusion for the
+low pages. The L3 fill flags cannot establish coherent writeback and
+the root-complex drain cannot confirm delivery at the graphics targets.
+No seed installation, hardware flush, GGTT update or panel change.
+
 ## December 12 command page ownership
 
 Air7,2 PR 301 base `a3e646743`, main `2ebfba776`. PRs 567 and 590 are separate.
