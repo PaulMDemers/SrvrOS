@@ -48,6 +48,13 @@ excludes entry and later submissions. It alone cannot prove a 60 fps lock.
 
 ### Sustained motion check
 
+[Passed on the internal panel](machines/macbookair7-2.md#sustained-home-presentation)
+on December 13 with release `952156f32b241cb8`. The hardware counter
+showed 728 consecutive single-refresh intervals in 12.134378 seconds.
+Four adjacent software drag gaps exceeded 25 ms in the session.
+The hardware counter covers all content and cannot identify which specific
+drag frames fell inside the longest run.
+
 For native ordinary Home, keep a window moving continuously in small
 circles for 20 seconds. Pause for two seconds before exiting. Compare
 `intel-desktop-run` for each login. A run of 600 consecutive intervals in

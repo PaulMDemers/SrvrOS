@@ -3,15 +3,26 @@
 Updated 2026-12-13 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
 
-## Active work — continuous motion at panel rate
+## December 13 sustained presentation on ordinary Home
 
-PR 301 on `device/macbookair7-2/tearfree` from `1773021eb` with main
-`a6557c7d3` reviewed. Record ordinary Home acceptance. Defer background
-snapshots during native display activity in the normal nonbattery Home
-session and report uninterrupted hardware refresh streaks. Scope covers
-the Home provider, workspace logger, Air presentation counters and tests.
-Next checkpoint is the two-session VM and a sustained physical drag.
-Keep diagnostic and battery logging schedules unchanged.
+PR 301 on `device/macbookair7-2/tearfree` at `e9d9ec90c` with
+`origin/main` reviewed at `a6557c7d3`. Checkpoint scope is the
+physical cadence receipt, recovery backups, unit journal, machine index
+and presentation guide. No change to the installed kernel or boot policy.
+
+Release `952156f32b241cb8` passed the [sustained presentation check](macbookair7-2.md#sustained-home-presentation)
+in one ordinary Home session. The longest run was 728 consecutive
+one-refresh intervals in 12.134378 seconds (59.995 FPS). The operator
+reported that the session ran fine. Four of 1,526 adjacent drag intervals
+exceeded 25 ms. All 1,699 early submissions hit the next refresh. The
+driver completed 1,752 desktop frames with clean handback, no fallback
+and no fault. Reopening was exercised on the preceding release only.
+
+The current and recovery releases are archived outside the build tree.
+Ubuntu is current and default. The USB passed the offline check and was
+left unmounted. If pursuing a full-session lock, first correlate late
+submissions with input, composition and hardware arm times. The worst
+drag gap ended before either periodic USB write began.
 
 ## December 13 ordinary Home passed
 

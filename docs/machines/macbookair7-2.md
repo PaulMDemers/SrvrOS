@@ -5,6 +5,49 @@ This journal preserves dated exact-source acceptance and historical anchors.
 
 Updated 2026-12-13. **Active reference machine with partial device acceptance.**
 
+## Sustained Home presentation
+
+2026-12-13. MacBookAir7,2, release `952156f32b241cb8`, source
+`e9d9ec90c9cae3d251c301ea7bafea8e26e65afd`. The operator used
+one ordinary Home session and reported that it ran fine. This run
+passed the [ten-second panel-rate check](../intel-tearfree-roadmap.md#sustained-motion-check).
+Reopening remains separately verified on the preceding release.
+
+| Measurement | Observed |
+| --- | ---: |
+| Longest consecutive one-refresh run | 728 intervals in 12.134378 s |
+| Presentation rate during that run | 59.995 FPS |
+| Desktop / cursor / drag frames | 1,752 / 1,737 / 1,531 |
+| Adjacent drag completion gaps over 25 ms | 4 of 1,526 |
+| Worst adjacent drag completion gap | 33.767 ms |
+| Early submissions hitting the next refresh | 1,699 of 1,699 |
+| One / two / more refreshes among gaps up to 100 ms | 1,710 / 22 / 14 |
+| Trackpad reports / malformed / errors | 3,041 / 0 / 0 |
+
+The hardware streak includes all presented content. It uses the Pipe A
+frame counter. Drag gaps measure software completion time on adjacent
+iterations with window movement. They cannot identify exact missed
+hardware latches. The session includes pauses and does not establish
+an uninterrupted 60 FPS lock throughout.
+
+The logger deferred 116 checks. Both periodic writes succeeded, taking
+52.490 ms and 49.085 ms. The worst drag gap ended at 17,705,617 µs,
+924,022 µs before the first periodic write started. The other three
+long intervals lack individual timestamps, so their causes remain open.
+
+The presenter completed 1,751 fast rotations and two conservative
+transitions. All 1,753 completions were acknowledged. The interrupt
+mask and original surface were restored, private mappings removed and
+pins released without a fault or fallback. The installed release, recovery
+`ae7b5048c0683033`, manifest, VM review and boot/exit logs were verified.
+Ubuntu returned as current and default without a pending one-shot.
+The unmounted USB passed the offline consistency check.
+
+The local archive `evidence/automatic/20261213-163835-952156f32b241cb8`
+contains session `0006628ac17ce24b-00`, `verified-home.json`,
+`check_run.py` and `SHA256SUMS`. Both release backups are in
+`recovery/` outside the build tree.
+
 ## Ordinary Home presentation
 
 2026-12-13. MacBookAir7,2 release `2527fafbed9c7d73`, source
