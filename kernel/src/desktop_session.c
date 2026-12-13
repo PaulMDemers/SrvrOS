@@ -53,7 +53,7 @@ static bool ready(void) {
 
 bool desktop_home_session_run(void) {
     if (!ready()) return false;
-    bool logging=workspace_log_start();
+    bool logging=workspace_log_start_home(provider ? provider->recent_frame : NULL);
     console_write("desktop-home: starting deskd; Ctrl+Alt+Esc returns to monitor\n");
     bool opened=!provider || provider->open();
     bool ok=opened && process_run_elf_args("/fat/bin/deskd","--home-apps");

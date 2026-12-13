@@ -17,6 +17,8 @@ static struct {
     uint32_t mask, enable, previous_frame;
     uint64_t single, double_refresh;
     uint64_t frame_start, early_frames, early_single, early_us, prep_us, prep_max;
+    /* Per session, unlike the cumulative ownership counters. */
+    uint64_t streak, streak_us, longest, longest_us;
     bool events, previous_rotation;
     unsigned fallback;
     uint32_t *image[2];
@@ -91,10 +93,28 @@ static bool desk_event_idle(void)
         !(desk_load(DESK_IIR)&DESK_DONE));
 }
 
+/* Include late submissions too. Never bridge entry, an idle gap, a
+ * skipped hardware refresh, or a session boundary. Frame IDs wrap. */
+static void desk_count_run(uint32_t latch,uint64_t at)
+{
+    if (!desk.previous_rotation || at<=desk.last_latch ||
+        at-desk.last_latch>100000 || (uint32_t)(latch-desk.previous_frame)!=1) {
+        desk.streak=desk.streak_us=0;
+        return;
+    }
+    ++desk.streak;
+    desk.streak_us+=at-desk.last_latch;
+    if (desk.streak>desk.longest) {
+        desk.longest=desk.streak;
+        desk.longest_us=desk.streak_us;
+    }
+}
+
 static bool desk_event_start(void)
 {
     if (desk.events || !desk_live(DESK_ORIGINAL) || !desk_event_alias()) return false;
     desk.last_latch=0;
+    desk.streak=desk.streak_us=desk.longest=desk.longest_us=0;
     desk.previous_rotation=false;
     desk.mask=desk_load(DESK_IMR);
     desk.enable=desk_load(DESK_IER);
@@ -193,6 +213,7 @@ static bool desk_retire(unsigned target)
         if (!held && done) ++desk.fast;
         else ++desk.slow;
         if (target!=DESK_ORIGINAL) {
+            desk_count_run(latch,at);
             /* Separate frames already submitted in the first half of a
              * refresh from idle/input gaps. Count every miss in that set,
              * even when the next latch took more than 100 ms. */

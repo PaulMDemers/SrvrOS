@@ -46,6 +46,24 @@ the last private rotation. Compare `one` to `submitted_8333us` and inspect
 preparation times and the broader latch and cursor counters. This subset
 excludes entry and later submissions. It alone cannot prove a 60 fps lock.
 
+### Sustained motion check
+
+For native ordinary Home, keep a window moving continuously in small
+circles for 20 seconds. Pause for two seconds before exiting. Compare
+`intel-desktop-run` for each login. A run of 600 consecutive intervals in
+about 10 seconds demonstrates ten seconds of uninterrupted panel-rate
+flips. The counter resets on entry and a skipped hardware frame breaks
+the run. The separate `desktop-drag` line reports software completion
+gaps over 25 ms on adjacent drag iterations. Compare the worst interval
+ending at `max_end_us` to `workspace-cost` start and end times.
+
+Regular Home delays its ten-second USB snapshots until at least 100 ms
+after the latest native flip. Continuous updates can postpone a snapshot
+until motion stops. The worker checks every 100 ms while deferred and
+coalesces missed snapshots. Boot and exit saves are unconditional when
+logging is available. Battery and diagnostic logging keep their schedules.
+Check `workspace-home` in the exit log for retries and periodic attempts.
+
 ## Repeated presentation trial
 
 **Passed on the Air7,2 internal panel on December 13.** The v2 and v3

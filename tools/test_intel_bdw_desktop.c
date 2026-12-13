@@ -134,6 +134,14 @@ static void check_image(uint32_t *pixels) {
 }
 
 int main(int argc,char **argv) {
+    desk.previous_rotation=true;desk.previous_frame=UINT32_MAX;desk.last_latch=100000;
+    desk_count_run(0,116667);
+    assert(desk.streak==1 && desk.longest==1 && desk.longest_us==16667);
+    desk_count_run(1,133333);
+    assert(!desk.streak && desk.longest==1);
+    desk_count_run(0,200001);
+    assert(!desk.streak && desk.longest==1);
+    desk.previous_rotation=false;
     struct limine_framebuffer fb={.address=&original,.width=1440,.height=900,.pitch=6144,
         .bpp=32,.memory_model=LIMINE_FRAMEBUFFER_RGB,.red_mask_size=8,.red_mask_shift=16,
         .green_mask_size=8,.green_mask_shift=8,.blue_mask_size=8};
@@ -186,9 +194,12 @@ int main(int argc,char **argv) {
                 assert(flushes-before==(n==1?DESK_TILES:2));
                 if (n<=4 || n==101) check_image(pixels);
             }
+            assert(desk.longest==(mode==NORMAL ? 100u : 0u));
+            assert(!desk.longest || desk.longest_us>0);
             display_present_release(7);
             assert(!live && !desk.active && !desk.bound && !switched_physical);
             assert(display_present_begin(7) && display_present_frame(7) && display_present_end(7));
+            assert(!desk.longest && !desk.longest_us);
             assert(arms==105 && desk.retired==arms && desk.frames==103 && desk.sessions==2);
             /* An inherited unmasked source records the new event itself.
              * It stays pending because this driver did not claim the bit. */

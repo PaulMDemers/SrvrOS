@@ -28,6 +28,8 @@ static bool retain_checkpoints;
 static bool ecam_saved,window_saved;
 static unsigned stolen_progress_saves;
 static uint64_t due;
+static bool (*defer_snapshot)(void);
+static uint64_t deferred_checks;
 static struct scheduler_wait_queue wake;
 static uint64_t lock(void) {
 #ifdef SRVROS_WORKSPACE_LOG_HOST_TEST
@@ -399,7 +401,16 @@ static uint64_t periodic_deadline(uint64_t start,uint64_t finished) {
     return base<=UINT64_MAX-1000?base+1000:UINT64_MAX;
 }
 static void periodic_attempt(void) {
-    uint64_t start=timer_ticks();busy=true;
+    uint64_t start=timer_ticks();
+    /* On the Air the verified USB write can occupy the storage gate for
+     * several refreshes. Coalesce while presenting, then save once after
+     * motion subsides. No busy wait and no filesystem work on a retry. */
+    if (defer_snapshot && defer_snapshot() && start<=UINT64_MAX-10) {
+        ++deferred_checks;
+        due=start+10;
+        return;
+    }
+    busy=true;
     healthy=periodic_save();
     if(!healthy)enabled=false;
     due=periodic_deadline(start,timer_ticks());busy=false;scheduler_wake_all(&wake);
@@ -412,7 +423,7 @@ static void worker(void *arg) {
         periodic_attempt();
     }
 }
-static bool start_log(bool retain) {
+static bool start_log(bool retain,bool (*recent_frame)(void)) {
     if(enabled || busy || !workspace_active()) return false;
     (void)scheduler_io_observe_reset();
     uint64_t flags;if(!begin(&flags)) return false;
@@ -443,12 +454,15 @@ static bool start_log(bool retain) {
     healthy=save("boot.log");
     if(!healthy) return false;
     if(!started) started=scheduler_spawn("workspace-log",worker,NULL);
+    defer_snapshot=recent_frame;
+    deferred_checks=0;
     enabled=started;due=periodic_deadline(capture_start,timer_ticks());scheduler_wake_all(&wake);
     if(!started) console_write("workspace-log: worker unavailable; boot/exit snapshots only\n");
     return started;
 }
-bool workspace_log_start(void) { return start_log(false); }
-bool workspace_log_start_capture(void) { return start_log(true); }
+bool workspace_log_start(void) { return start_log(false,NULL); }
+bool workspace_log_start_home(bool (*recent_frame)(void)) { return start_log(false,recent_frame); }
+bool workspace_log_start_capture(void) { return start_log(true,NULL); }
 bool workspace_log_active(void) { return enabled || busy; }
 bool workspace_log_quiesce(uint64_t timeout_ms) {
     enabled=false;scheduler_wake_all(&wake);
@@ -465,6 +479,9 @@ bool workspace_log_stop(void) {
     enabled=false;scheduler_wake_all(&wake);
     while(busy) scheduler_wait(&wake,idle,NULL);
     if(!directory[0] || !workspace_active()) return false;
+    if (defer_snapshot)
+        console_printf("workspace-home: deferred_checks=%u periodic_attempts=%u\n",
+            deferred_checks,(uint64_t)checkpoint);
     bool ok=save("exit.log");
     console_printf("workspace-log: final=%s directory=%s\n",ok?"saved":"FAILED",directory);
     return ok && healthy;

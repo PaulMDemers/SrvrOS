@@ -3242,6 +3242,7 @@ int main(int argc,char **argv) {
         if(render)render_record_mark(render,3,(uint64_t)srv_monotonic_us());
         if(timed) {
             long end=s.damage.count?srv_monotonic_us():0;
+            if(paced) desktop_timing_drag(&timing,!failed && window_moved && end>0 ? (uint64_t)end : 0);
             desktop_timing_end(&timing,poll_time,render_start>0?(uint64_t)render_start:0,end>0?(uint64_t)end:0,!failed && s.damage.count);
         }
         if (!failed && s.damage.count) for (int i=0;i<session_capacity(&s);i++)
@@ -3549,6 +3550,9 @@ int main(int argc,char **argv) {
     if(!s.capture_owner && s.capture.busy && life_state(&worker.capture.state)==LIFE_IDLE)(void)life_capture_submit(&worker,&s.capture,-1);
     ui_logger=NULL;
     if(life_stop(&worker)){srv_puts("deskd: lifecycle worker join failed\n");return 1;}
+    if(paced)desk_log("desktop-drag: intervals=%llu over_25ms=%llu max_us=%llu max_end_us=%llu\n",
+        (unsigned long long)timing.drag_gaps,(unsigned long long)timing.drag_late,
+        (unsigned long long)timing.drag_max,(unsigned long long)timing.drag_max_end);
     if(paced)desk_log("desktop-motion: cursor_frames=%llu drag_frames=%llu\n",
         (unsigned long long)cursor_frames,(unsigned long long)drag_frames);
     desk_log("desktop-ui-log: version=1 dropped=%llu pending=%u\n",(unsigned long long)worker.log_dropped,

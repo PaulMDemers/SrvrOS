@@ -120,6 +120,9 @@ static void test_sidecar_retention(void) {
     /* Leave a prior stream behind: the real start_log below must clear it. */
     puts("sidecar-retention: PASS original clocks and immutable copies; incomplete/post-PCM/growth refusal; handle/owner boundaries; bounded snapshot storage");
 }
+static bool presenting;
+static bool recent_frame(void) { return presenting; }
+
 int main(void) {
 #if defined(SRVROS_INTEL_COMMAND_OWNERSHIP) || defined(SRVROS_INTEL_GT_BOOTSTRAP_NATIVE)
     assert(sizeof(snapshot)==98304);
@@ -243,6 +246,23 @@ int main(void) {
     assert(ticks==capture_start+1500 && due==ticks+1000 && !ready(NULL));
     save_tick_delay=0;io_ok=false;ticks=due;periodic_attempt();assert(!healthy && !enabled && !busy);io_ok=true;
     assert(periodic_deadline(UINT64_MAX-100,UINT64_MAX-1)==UINT64_MAX);
+    count=0;
+    presenting=true;
+    assert(workspace_log_start_home(recent_frame));
+    old_writes=writes;
+    for (int i=0;i<120;i++) {
+        ticks=due;
+        periodic_attempt();
+        assert(due==ticks+10 && !busy && enabled && healthy && !checkpoint);
+    }
+    assert(deferred_checks==120 && writes==old_writes);
+    presenting=false;ticks=due;periodic_attempt();
+    assert(writes==old_writes+1 && checkpoint==1 && due==ticks+1000);
+    presenting=true;ticks=due;periodic_attempt();
+    assert(workspace_log_stop() && writes==old_writes+2 && strstr(path,"exit.log"));
+    assert(workspace_log_start() && !defer_snapshot && !deferred_checks);
+    ticks=due;periodic_attempt();
+    assert(checkpoint==1 && workspace_log_stop());
     full_snapshot=true;assert(save("wide.log"));assert(find(path)->node.size==SRVROS_BOOTLOG_CAPACITY);
     puts("workspace-log-cadence: PASS original1000ticks/two-slot bounds, selected full snapshot capacity, delayed-write drift prevented, overrun skips catch-up, failure stops");
     printf("workspace-log: PASS capacity=%u full write/readback, collision-safe sessions, periodic readiness, open-file refusal, corruption/sync failure, stop before unmount\n",SRVROS_BOOTLOG_CAPACITY);

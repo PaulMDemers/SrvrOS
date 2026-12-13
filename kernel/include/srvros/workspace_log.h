@@ -3,6 +3,9 @@
 #include <stdbool.h>
 #include <stdint.h>
 bool workspace_log_start(void);
+/* Only routine background snapshots can wait. The predicate has static
+ * lifetime, reads cached state and must never block or initiate I/O. */
+bool workspace_log_start_home(bool (*recent_frame)(void));
 /* Explicit diagnostic: retain at most 32 periodic snapshots, never wrap. */
 bool workspace_log_start_capture(void);
 /* Explicit diagnostic only; pauses logging and uses a fresh session file. */

@@ -647,7 +647,10 @@ static bool home_close(void) {
     intel_air_desktop_report();
     return ok;
 }
-static const struct desktop_display home_display={home_open,home_close};
+extern bool intel_air_desktop_recent_frame(void);
+static const struct desktop_display home_display={
+    .open=home_open,.close=home_close,.recent_frame=intel_air_desktop_recent_frame
+};
 #else
 /* Use the same Apple endpoint as the ordinary attended desktop. The
  * keyboard and trackpad are separate interfaces on one USB device. */

@@ -16,5 +16,13 @@ int main(void) {
     desktop_timing_poll(&s,0);desktop_timing_input(&s,0,0,1);desktop_timing_end(&s,0,0,0,1);
     assert(s.poll_gap.count==3 && s.consume_to_blit.count==2);
     desktop_timing_poll(&s,10);desktop_timing_input(&s,10,20,1);desktop_timing_end(&s,10,30,25,1);
+    desktop_timing_drag(&s,1000);
+    desktop_timing_drag(&s,17667);
+    desktop_timing_drag(&s,0);
+    desktop_timing_drag(&s,120000);
+    desktop_timing_drag(&s,145000);
+    desktop_timing_drag(&s,178333);
+    desktop_timing_drag(&s,150000);
+    assert(s.drag_gaps==3 && s.drag_late==1 && s.drag_max==33333 && s.drag_max_end==178333);
     assert(s.draw_blit.count==2);puts("desktop timing: PASS batching, idle gaps, failed draws, invalid/backward clocks");
 }

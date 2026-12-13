@@ -306,6 +306,15 @@ bool intel_air_desktop_close(void)
     return ok;
 }
 
+#ifdef SRVROS_AIR_DESKTOP
+bool intel_air_desktop_recent_frame(void)
+{
+    if (!desk.active || !desk.bound || desk.fault || !desk.last_latch) return false;
+    uint64_t now=desk_clock();
+    return now>=desk.last_latch && now-desk.last_latch<100000;
+}
+#endif
+
 void intel_air_desktop_report(void)
 {
     if (air_display.step!=9) {
@@ -314,6 +323,8 @@ void intel_air_desktop_report(void)
             air_display.expected,air_display.observed,desk.sequence,(uint64_t)desk.flip.reason,
             (uint64_t)desk.flip.p.polls,(uint64_t)desk.flip.p.live[1]);
     }
+    console_printf("intel-desktop-run: session=%u consecutive_intervals=%u elapsed_us=%u\n",
+        desk.sessions,desk.longest,desk.longest_us);
     console_printf("intel-desktop-cadence: submitted_8333us=%u one=%u gap_us=%u prep_us=%u prep_max_us=%u\n",
         desk.early_frames,desk.early_single,desk.early_us,desk.prep_us,desk.prep_max);
     console_printf("intel-desktop-pace: fast=%u slow=%u acks=%u masks=%u polling=%u fallback=%u imr=%x ier=%x gaps=%u gap_us=%u one=%u two=%u wait_us=%u\n",

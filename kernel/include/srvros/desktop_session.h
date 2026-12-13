@@ -5,6 +5,7 @@ struct limine_memmap_response;
 struct desktop_display {
     bool (*open)(void);
     bool (*close)(void);
+    bool (*recent_frame)(void);
 };
 void desktop_session_set_display(const struct desktop_display *display);
 bool desktop_home_session_run(void);
