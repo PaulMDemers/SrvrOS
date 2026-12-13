@@ -8,6 +8,21 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
+## December 12 early display ownership
+
+Air7,2 PR 301 base `9ac48cb2d`, integration main `2ebfba776`. PRs 567
+and 590 remain separate. Scope is an isolated EFI seed census, boot CPU
+display exclusion and pre-driver GT reset using the seed controller.
+Keep ordinary kernel startup, existing helpers and recovery images intact.
+
+The [early pair](../intel-tearfree-roadmap.md#early-boot-display-exclusion)
+passed the two-pass EFI reader test with 168 injected read failures,
+30 invalid record cases, the modeled return and 16 refused boot stages,
+and the reset adapter with 1,023 injected failures. Q35 OVMF stopped
+before reset on unsupported hardware and rejected an added park token.
+No Air staging or reboot occurred. Physical firmware exclusion, coherent
+writeback, posted BAR completion and the first submission remain open.
+
 ## December 12 reset interval protection
 
 Air7,2 PR 301 at `fb70ba584`, main `2ebfba776`. PRs 567 and 590 remain separate.

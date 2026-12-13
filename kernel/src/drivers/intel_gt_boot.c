@@ -57,7 +57,9 @@ static bool recipe(const char *p,unsigned mode) {
   if(mode==28 && equal(start,n,"srvros.intel-ring=nonzero-source-v1"))bit=14;
   if(mode==27 && equal(start,n,"srvros.intel-ring=nonzero-reset-v1"))bit=14;
   if(mode==24 && equal(start,n,bootstrap?
-#if defined(SRVROS_INTEL_GT_SEED_DMA)
+#if defined(SRVROS_INTEL_GT_EARLY)
+ "srvros.intel-ring=gt-bootstrap-early-v1":
+#elif defined(SRVROS_INTEL_GT_SEED_DMA)
  "srvros.intel-ring=gt-bootstrap-seed-v1":
 #elif defined(SRVROS_INTEL_GT_PAGE)
  "srvros.intel-ring=gt-bootstrap-page-v1":
@@ -85,7 +87,7 @@ static bool recipe(const char *p,unsigned mode) {
  "srvros.intel-ring=entry-v1"))bit=14;
   if(mode==21 && equal(start,n,"srvros.intel-engines=read-only"))bit=12;
   if(mode==21 && equal(start,n,"srvros.intel-hda-bcs=joint-owner-v1"))bit=15;
-#ifdef SRVROS_INTEL_GT_FLUSH
+#if defined(SRVROS_INTEL_GT_FLUSH) && !defined(SRVROS_INTEL_GT_EARLY)
   if(bootstrap && (equal(start,n,"srvros.intel-park=rc6-ggtt-v1") ||
                    equal(start,n,"srvros.intel-park=rc6-drain-v1")))bit=15;
 #endif

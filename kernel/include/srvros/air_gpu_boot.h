@@ -62,6 +62,11 @@ struct air_gpu_boot {
     struct air_boot_plane_layout layout;
     /* OEM revision 6. Both firmware passes observed all consecutive PTEs. */
     struct air_boot_scanout scanout;
+#ifdef SRVROS_INTEL_GT_EARLY
+    /* OEM revision 7. Two matching EFI observations, never a page grant. */
+    uint32_t seed_passes, seed_command;
+    uint64_t seed_entries[26];
+#endif
 };
 #define AIR_BOOT_MARKER 0x53525652414d0000ULL
 #endif

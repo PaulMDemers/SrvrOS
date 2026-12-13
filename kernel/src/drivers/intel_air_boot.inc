@@ -96,6 +96,13 @@ static bool air_boot_pristine(void)
 static bool air_valid_record(const struct air_gpu_boot *r)
 {
     uint8_t sum=0;
+#ifdef SRVROS_INTEL_GT_EARLY
+    if (r->oem_revision!=7 || r->length!=sizeof(*r) || r->state!=AIR_BOOT_CAPTURED ||
+        r->seed_passes!=2 || r->seed_command!=7 || r->mmio!=0xc0000000 ||
+        r->aperture!=0xb0000000 || r->scanout.first_pte!=0x8c001001) return false;
+    for (unsigned i=0;i<26;i++)
+        if (r->seed_entries[i]!=0x8f041001ull+4096ull*i) return false;
+#else
     const size_t legacy=__builtin_offsetof(struct air_gpu_boot,display_branch);
     const size_t routes=__builtin_offsetof(struct air_gpu_boot,protocol_counts);
     const size_t inventory=__builtin_offsetof(struct air_gpu_boot,bcs);
@@ -107,6 +114,7 @@ static bool air_valid_record(const struct air_gpu_boot *r)
           (r->oem_revision==3 && r->length==inventory) ||
           (r->oem_revision==2 && r->length==routes) ||
           (r->oem_revision==1 && r->length==legacy))) return false;
+#endif
     if (r->oem_revision>=3) {
         for (unsigned role=0;role<AIR_BOOT_PROTOCOL_ROLES;role++) {
             if (r->protocol_counts[role]>AIR_BOOT_PROTOCOL_LIMIT ||
@@ -120,7 +128,11 @@ static bool air_valid_record(const struct air_gpu_boot *r)
         if (b->reserved || b->status>AIR_BOOT_BCS_OBSERVED) return false;
         if (b->status!=AIR_BOOT_BCS_OBSERVED && (b->pte || b->expected || b->first || b->second || b->timeouts))
             return false;
-        if (b->status!=AIR_BOOT_BCS_UNAVAILABLE &&
+        bool require_driver=b->status!=AIR_BOOT_BCS_UNAVAILABLE;
+#ifdef SRVROS_INTEL_GT_EARLY
+        require_driver=true;
+#endif
+        if (require_driver &&
             (r->state!=AIR_BOOT_CAPTURED || !r->display_branch || r->driver_opens!=1 || r->firmware_files!=1 ||
              __builtin_memcmp(driver,r->driver_file_ids[0],sizeof(driver)))) return false;
         if (b->status==AIR_BOOT_BCS_OBSERVED &&

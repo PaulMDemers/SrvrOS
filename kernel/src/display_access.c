@@ -2,7 +2,13 @@
 #define BLOCKED (1ull<<63)
 static uint64_t state, epoch, owner, pins;
 static bool fault;
+#ifdef SRVROS_INTEL_GT_EARLY
+extern bool intel_early_clients_ready(void);
+#endif
 bool display_access_enter(void) {
+#ifdef SRVROS_INTEL_GT_EARLY
+    if(!intel_early_clients_ready())return false;
+#endif
     uint64_t value=__atomic_load_n(&state,__ATOMIC_ACQUIRE);
     for (;;) {
         if(value&BLOCKED || value==BLOCKED-1) return false;

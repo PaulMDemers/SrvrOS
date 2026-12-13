@@ -1,0 +1,64 @@
+/* Dedicated Air kernel only. No framebuffer console, AP, IRQ-driven
+ * worker, USB, storage or network driver may run during this interval.
+ * The boot log stays in RAM until the original panel has been returned. */
+#include <srvros/display_access.h>
+static struct display_access_token early_cpu;
+static bool early_started,early_attempted,early_returned;
+bool intel_early_clients_ready(void) { return early_returned; }
+extern bool intel_early_seed_imported(void);
+extern bool intel_early_seed_returned(void);
+extern volatile struct limine_firmware_type_request intel_gt_bootstrap_firmware_request;
+
+static bool early_serial(void)
+{
+#ifdef SRVROS_INTEL_DISPLAY_HOST_TEST
+    return test_serial;
+#else
+    uint64_t flags;
+    __asm__ volatile("pushfq; popq %0":"=r"(flags)::"memory");
+    return !(flags&512);
+#endif
+}
+
+static bool early_select(const char *cmdline)
+{
+    const struct limine_firmware_type_response *fw=intel_gt_bootstrap_firmware_request.response;
+    const struct limine_framebuffer_response *r=framebuffer_request.response;
+    if (early_started || !early_serial() || !fw || fw->revision ||
+        fw->firmware_type!=LIMINE_FIRMWARE_TYPE_EFI64 || !r || r->framebuffer_count!=1 ||
+        !r->framebuffers || !r->framebuffers[0] || !r->framebuffers[0]->address ||
+        !intel_gt_boot_gt_bootstrap_recipe(cmdline) ||
+        !intel_boot_select(INTEL_BOOT_OBSERVER) ||
+        !display_access_acquire(0x4541524c59ull,&early_cpu)) return false;
+    early_started=true;
+    return true;
+}
+
+static bool early_takeover(void)
+{
+    if (!early_started || early_attempted) return false;
+    early_attempted=true;
+    if (!early_serial() || !timer_reference_ready() ||
+        !display_access_held(&early_cpu) || !display_present_handoff_idle() ||
+        intel_boot_policy()!=INTEL_BOOT_OBSERVER || intel_boot_claimed_client()) return false;
+    struct limine_framebuffer *fb=framebuffer_request.response->framebuffers[0];
+    pci_init();
+    intel_display_probe_boot(fb);
+    if (!intel_early_seed_imported() || intel_boot_claimed_client()!=INTEL_BOOT_OBSERVER ||
+        !intel_display_probe_report()) return false;
+    intel_display_backing_probe_boot(fb);
+    if (!intel_display_backing_probe_report()) return false;
+    intel_cache_probe_boot();
+    if (!intel_cache_probe_report() || !early_serial() || !display_access_held(&early_cpu) ||
+        !display_access_release(&early_cpu,true)) return false;
+    /* The short-lived handoff, firmware and GT probes each require their
+     * own token. Ordinary display entries remain closed across all gaps. */
+    if (!intel_ggtt_window_probe_report() || !intel_handoff_probe_report() ||
+        !intel_gt_preflight_probe_report() || !intel_gt_firmware_probe_report() ||
+        !early_serial() || !intel_gt_wake_probe_report(INTEL_GT_PARK_DEFAULT) ||
+        !early_serial() || intel_gt_wake_retained() || intel_display_hda_owner_retained() ||
+        !intel_window_handoff_clean() || !display_access_allowed() ||
+        !display_present_handoff_idle() || !intel_early_seed_returned()) return false;
+    early_returned=true;
+    return true;
+}

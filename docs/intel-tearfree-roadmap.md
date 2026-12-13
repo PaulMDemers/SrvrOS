@@ -61,6 +61,57 @@ There is no GGTT write callback. Only the host model supplies the
 ownership and submission callbacks today. Run `make test-intel-gt-page`
 to exercise both the modeled executor and the native adapter.
 
+### Early boot display exclusion
+
+Build and test the isolated pair from the repository with the workspace
+environment loaded. The Q35 target uses a disposable disk.
+
+```sh
+make test-intel-gt-early
+make test-intel-gt-early-q35
+```
+
+Only `build/intel-gt-early/{AIRBOOT.EFI,srvros.elf}` uses the revision 7
+record and `srvros.intel-ring=gt-bootstrap-early-v1`. The
+[VM test](../tools/test_intel_gt_early_q35.py) supplies the full recipe.
+Keep this pair off the Air until there is a pre-driver recovery and
+recording path. A refusal halts before USB logging and framebuffer
+attachment, even with the capture failure reboot token. Early records
+are available only through RAM and serial until a verified return.
+
+1. GRUB invokes AIRBOOT after Apple has initialized the panel. Around
+   the EFI display survey the helper checks both graphics BARs, PCI
+   command and all 26 existing translations at slots 12352 through
+   12377 twice. Each high word brackets its low word. The two holes in
+   the command image are included. The helper leaves EG2 bound.
+2. From kernel entry the dedicated display access code rejects ordinary
+   CPU entrants, including between internal leases. Before console
+   attachment the boot CPU selects the observer and takes the first
+   lease. After VMM and reference clock setup the
+   [early controller](../kernel/src/drivers/intel_gt_early.inc) runs PCI
+   discovery, checks the EFI record against the live device and panel,
+   then runs the existing reset trial before LAPIC, USB and storage
+   startup. All three command range surveys must match the EFI record.
+3. A clean return requires restored device and peer state, a released
+   command range, unchanged EFI storage and no retained display lease.
+   Only then may the console attach and normal device startup proceed.
+   Late capture reports that attempt without repeating the reset.
+
+The interval between EFI observations and kernel entry remains outside
+this controller. AIRBOOT returns to GRUB and Limine exits boot services.
+[UEFI exit notifications](https://uefi.org/sites/default/files/resources/UEFI_Spec_2_8_final.pdf#page=222)
+can run during that exit. The [unit record](machines/macbookair7-2-current.md)
+documents Apple display callbacks and controller teardown. Matching
+samples cannot exclude intervening writes or later SMM activity.
+
+A physical submission still requires a platform owner that controls
+graphics before firmware starts using the command range, or a verified
+handoff from that owner. The handoff must keep firmware out through
+submission, retire inherited coherent cache contents and complete
+prior graphics BAR writes. No receipt for these operations is available
+on this boot path. The trial leaves the image in CPU memory, publishes
+zero render mappings and submits no commands.
+
 ### Peer isolation during the first render bootstrap
 
 Build `build/intel-gt-seed/srvros.elf` with Make. Only the separate

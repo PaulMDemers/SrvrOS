@@ -78,9 +78,9 @@ fn captureBcs(bs: *Services, p: *Pci, r: *const Record, agent: Handle) !wire.str
     _ = std.fmt.hexToBytes(&expected_hash, "b8dac77cd70d356288a11f7d21609f3dc7ed44ee8af1d1bf9dbc89e95c797efd") catch unreachable;
     if (!std.mem.eql(u8, &hash.finalResult(), &expected_hash)) return error.ForeignImage;
 
-    const sequence: *volatile const u32 = @ptrFromInt(base + 0xb08c);
-    const offset: *volatile const u32 = @ptrFromInt(base + 0xb144);
-    const timeouts: *volatile const u8 = @ptrFromInt(base + 0xb148);
+    const sequence: *const volatile u32 = @ptrFromInt(base + 0xb08c);
+    const offset: *const volatile u32 = @ptrFromInt(base + 0xb144);
+    const timeouts: *const volatile u8 = @ptrFromInt(base + 0xb148);
     const expected = sequence.*;
     const failed = timeouts.*;
     if (offset.* != wire.AIR_BOOT_BCS_MARKER_VA)
@@ -122,6 +122,27 @@ fn scanoutBacking(p: *Pci, plane: u32, surface: u32, layout: wire.struct_air_boo
     }
     return .{ .first_pte = first, .pages = wire.AIR_BOOT_SCANOUT_PAGES, .reserved = 0 };
 }
+const early = @hasField(Record, "seed_entries");
+
+// Leave the Apple driver bound. Its stop callback can remove the live GGTT.
+fn seedSnapshot(p: anytype, r: *Record) !void {
+    if (r.seed_passes >= 2 or r.mmio != 0xc0000000 or r.aperture != 0xb0000000 or
+        try p.cfg(0x10) != 0xc0000004 or try p.cfg(0x14) != 0 or
+        try p.cfg(0x18) != 0xb000000c or try p.cfg(0x1c) != 0 or
+        (try p.cfg(4)) & 0xffff != 7) return error.SeedDecode;
+    for (&r.seed_entries, 0..) |*entry, i| {
+        const offset = 0x800000 + 8 * (12352 + @as(u64, i));
+        const high = try p.word(offset + 4);
+        const low = try p.word(offset);
+        if (high != 0 or try p.word(offset + 4) != high or low != 0x8f041001 + 4096 * @as(u64, i) or
+            (r.seed_passes != 0 and entry.* != low)) return error.SeedTranslation;
+        entry.* = low;
+    }
+    if ((try p.cfg(4)) & 0xffff != 7) return error.SeedDecode;
+    r.seed_command = 7;
+    r.seed_passes += 1;
+}
+
 fn snapshot(p: *Pci, r: *Record) !void {
     const plane = try p.word(0x70180);
     const surface = try p.word(0x701ac);
@@ -133,6 +154,7 @@ fn snapshot(p: *Pci, r: *Record) !void {
     if (r.plane != 0 and (r.plane != plane or r.surface != surface or !std.meta.eql(r.layout, layout)))
         return error.PlaneChanged;
     const scanout = try scanoutBacking(p, plane, surface, layout);
+    if (early) try seedSnapshot(p, r);
     if (r.scanout.pages != 0 and !std.meta.eql(r.scanout, scanout)) return error.ScanoutBackingChanged;
     for (0..wire.AIR_BOOT_PAGES) |i| {
         const offset = 0x800000 + 8 * (wire.AIR_BOOT_SLOT + i);
@@ -568,7 +590,8 @@ fn capture(bs: *Services, r: *Record, clients: *?Eg2Clients) !void {
         if (clients.*) |first| clients.* = try confirmBranch(bs, handle, r, first);
         if (clients.*) |c| captureBranchProtocols(bs, r, c, driver_agent);
         if (clients.*) |c| if (c.branch != 0 and r.driver_opens == 1 and r.firmware_files == 1 and
-            std.mem.eql(u8, &r.driver_file_ids[0], std.mem.asBytes(&broadwell_eg2))) {
+            std.mem.eql(u8, &r.driver_file_ids[0], std.mem.asBytes(&broadwell_eg2)))
+        {
             if (driver_agent) |agent| {
                 r.bcs = captureBcs(bs, p, r, agent) catch |err| failure: {
                     var marker = std.mem.zeroes(wire.struct_air_boot_bcs);
@@ -684,11 +707,16 @@ fn publish(bs: *Services, file: ?*File, comptime captureRecord: anytype) Status 
     r.revision = 1;
     r.oem = "SRVROS".*;
     r.table_id = "BDWBOOT1".*;
-    r.oem_revision = 6;
+    r.oem_revision = if (early) 7 else 6;
     r.first = wire.AIR_BOOT_SLOT;
     var clients: ?Eg2Clients = null;
     captureRecord(bs, &r, &clients) catch {
         r.state = wire.AIR_BOOT_PROBING;
+        if (early) {
+            r.seed_command = 0;
+            r.seed_passes = 0;
+            @memset(&r.seed_entries, 0);
+        }
         @memset(&r.protocol_counts, 0);
         r.bcs = std.mem.zeroes(wire.struct_air_boot_bcs);
         r.layout = std.mem.zeroes(wire.struct_air_boot_plane_layout);
@@ -867,8 +895,7 @@ pub fn runPeerPreflight() Status {
             if (sample.lifetime) |lifetime| lifetime_blocks[1] = std.mem.toBytes(lifetime);
         }
         if (!std.mem.allEqual(u8, std.mem.asBytes(&lifetime_blocks), 0))
-            markPeerBlock(trace, 512 + @sizeOf(@TypeOf(writers)) + @sizeOf(@TypeOf(route_blocks)),
-                std.mem.asBytes(&lifetime_blocks));
+            markPeerBlock(trace, 512 + @sizeOf(@TypeOf(writers)) + @sizeOf(@TypeOf(route_blocks)), std.mem.asBytes(&lifetime_blocks));
         if (samples.clone) |*clone|
             markPeerBlock(trace, 512 + @sizeOf(@TypeOf(writers)) + @sizeOf(@TypeOf(route_blocks)) +
                 @sizeOf(@TypeOf(lifetime_blocks)), std.mem.asBytes(clone));
@@ -883,4 +910,47 @@ pub fn runPeerPreflight() Status {
 
 pub fn main() Status {
     return run(capture);
+}
+
+test "early seed surveys reject every failed or changed word" {
+    if (!early) return error.SkipZigTest;
+    const Model = struct {
+        reads: usize = 0,
+        fault: usize = 0,
+        fn cfg(self: *@This(), offset: u32) !u32 {
+            self.reads += 1;
+            if (self.fault == self.reads) return error.Changed;
+            return switch (offset) {
+                4 => 0x900007,
+                0x10 => 0xc0000004,
+                0x18 => 0xb000000c,
+                0x14, 0x1c => 0,
+                else => unreachable,
+            };
+        }
+        fn word(self: *@This(), offset: u64) !u32 {
+            const rel = offset - (0x800000 + 12352 * 8);
+            std.debug.assert(rel < 26 * 8 and rel % 4 == 0);
+            self.reads += 1;
+            const value: u32 = if (rel % 8 == 0) @intCast(0x8f041001 + (rel / 8) * 4096) else 0;
+            return if (self.fault == self.reads) value ^ 4096 else value;
+        }
+    };
+    var fresh = std.mem.zeroes(Record);
+    fresh.mmio = 0xc0000000;
+    fresh.aperture = 0xb0000000;
+    var valid = fresh;
+    var model = Model{};
+    try seedSnapshot(&model, &valid);
+    try seedSnapshot(&model, &valid);
+    try std.testing.expectEqual(168, model.reads);
+    try std.testing.expectEqual(2, valid.seed_passes);
+    try std.testing.expectError(error.SeedDecode, seedSnapshot(&model, &valid));
+    for (1..169) |i| {
+        var r = fresh;
+        var m = Model{ .fault = i };
+        seedSnapshot(&m, &r) catch continue;
+        seedSnapshot(&m, &r) catch continue;
+        return error.AcceptedDrift;
+    }
 }

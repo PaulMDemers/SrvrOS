@@ -1957,6 +1957,19 @@ static void test_efi_checksum(struct air_gpu_boot *record) {
 static int test_efi_import(void) {
  reset();
  test_prepare_boot();
+#ifdef SRVROS_INTEL_GT_EARLY
+ assert(air_valid_record(&test_boot_record));
+ for(unsigned i=0;i<30;i++) {
+  struct air_gpu_boot bad=test_boot_record;
+  if(i<26)bad.seed_entries[i]^=4096;
+  else if(i==26)bad.seed_command=3;
+  else if(i==27)bad.seed_passes=1;
+  else if(i==28)bad.oem_revision=6;
+  else bad.length=__builtin_offsetof(struct air_gpu_boot,seed_passes);
+  test_efi_checksum(&bad);
+  assert(!air_valid_record(&bad));
+ }
+#else
  struct air_gpu_boot older=test_boot_record;
  older.oem_revision=5;
  older.length=__builtin_offsetof(struct air_gpu_boot,scanout);
@@ -1974,6 +1987,7 @@ static int test_efi_import(void) {
  older.length=__builtin_offsetof(struct air_gpu_boot,protocol_counts);
  test_efi_checksum(&older);
  assert(air_valid_record(&older));
+#endif
  struct air_gpu_boot marked=test_boot_record;
  const uint8_t eg2_file[16]={0x1b,0xe5,0xb4,0x0c,0xca,0xa3,0xfe,0x4a,0xb5,0xb6,0xcb,0x38,0x7e,0xd1,0xae,0xe3};
  marked.bcs=(struct air_boot_bcs){.pte=AIR_BOOT_BCS_MARKER_PTE,.expected=0x1007,.first=0x1007,.second=0x1007,
@@ -2272,6 +2286,9 @@ int main(int argc,char **argv) {
 #ifdef SRVROS_INTEL_GT_SEED_DMA
   assert(dma_writes==16 && !dma_enabled && dma_root==0x8afa8000 && seed_dma.released && seed_dma.checks==12);
   for(unsigned i=0;i<8192;i++)assert(!dma_arena[i]);
+#ifdef SRVROS_INTEL_GT_EARLY
+  assert(intel_early_seed_returned());
+#endif
   assert(me_reads==168 && gt_retirement.inventories==4 && seed_dma.reset_checks==3);
   printf("seed-dma reads=%u writes=%u checks=%u\n",dma_reads,dma_writes,seed_dma.checks);
 #endif

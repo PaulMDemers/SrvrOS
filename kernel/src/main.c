@@ -619,6 +619,10 @@ static void boot_virtio_gpu_probe(void) {
         (uint64_t)result.fence_ok,(uint64_t)result.reset_ok,(uint64_t)result.quarantined);
 }
 
+#ifdef SRVROS_INTEL_GT_EARLY
+#include "drivers/intel_gt_early.inc"
+#endif
+
 void kmain(void) {
     serial_init();
     console_write("\n\nsrvros: entering kernel\n");
@@ -631,6 +635,12 @@ void kmain(void) {
         halt_forever();
     }
 
+#ifdef SRVROS_INTEL_GT_EARLY
+    if (!early_select(cmdline)) {
+        console_write("intel-early: refused boot profile before framebuffer attachment\n");
+        halt_forever();
+    }
+#else
     if (framebuffer_request.response != NULL &&
         framebuffer_request.response->framebuffer_count > 0) {
         console_init(framebuffer_request.response->framebuffers[0]);
@@ -640,6 +650,7 @@ void kmain(void) {
         }
     }
 
+#endif
 #ifdef SRVROS_INTEL_STOLEN_CAPTURE
     if(!intel_stolen_probe_recipe(cmdline)){console_write("Stolen census kernel requires exact terminal read-only recipe\n");halt_forever();}
 #endif
@@ -692,6 +703,16 @@ void kmain(void) {
     }
     vmm_init();
     timer_reference_init();
+#ifdef SRVROS_INTEL_GT_EARLY
+    if (!early_takeover()) {
+        console_write("intel-early: halted before console or device drivers, no retry\n");
+        halt_forever();
+    }
+    console_write("intel-early: returned before device startup, submitted=0 firmware_grant=0\n");
+    console_init(framebuffer_request.response->framebuffers[0]);
+    boot_set_framebuffer_quiet(!boot_verbose);
+    boot_status("srvros: early GPU checks returned, starting devices\n");
+#endif
     timer_wall_init();
     lapic_init();
     lapic_timer_init(32, 10000000);
@@ -737,6 +758,9 @@ void kmain(void) {
         boot_set_framebuffer_quiet(false);console_write("ECAM test requires the isolated diagnostic kernel\n");halt_forever();
 #endif
     }
+#ifdef SRVROS_INTEL_GT_EARLY
+    bool intel_display_capture_requested=true;
+#else
     pci_init();
     bool intel_display_capture_requested=cmdline_has_token(cmdline,"srvros.capture=intel-display");
     unsigned intel_client=intel_display_capture_requested?INTEL_BOOT_OBSERVER:
@@ -751,6 +775,7 @@ void kmain(void) {
     }
     if(intel_display_capture_requested && cmdline_has_token(cmdline,"srvros.intel-dma=read-only")) intel_dma_probe_boot();
     if(intel_display_capture_requested && cmdline_has_token(cmdline,"srvros.intel-cache=read-only")) intel_cache_probe_boot();
+#endif
 #ifdef SRVROS_INTEL_PEER_DMA
     const bool peer_dma_preflight = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_PREFLIGHT);
     const bool peer_dma_identity = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_IDENTITY);
@@ -1151,6 +1176,10 @@ void kmain(void) {
         bool started=workspace_active() && workspace_log_start();
         if(started) console_write("laptop-capture: diagnostics collected; physical input acceptance remains pending\n");
         bool sampled=!automatic_audio_listen && !automatic_idle && !automatic_aml && !automatic_desktop_idle && !automatic_battery && !automatic_load && !automatic_storage_wait && !automatic_storage_only && !automatic_posix && !automatic_ap && !automatic_hsw && !automatic_hfw;
+#ifdef SRVROS_INTEL_GT_EARLY
+        /* Report the completed early transaction. Never reset a second time. */
+        sampled=started && early_returned;
+#else
         if(intel_display_capture_requested) {
             sampled=intel_display_probe_report();
             bool backing_ok=intel_display_backing_probe_report();sampled=sampled && backing_ok;
@@ -1357,6 +1386,7 @@ void kmain(void) {
                 sampled=fixture?lifetime:(sampled && lifetime);
             }
         }
+#endif
         bool battery_prepared=true,workspace_parked=false;
         if(automatic_battery && !home_battery && return_on_failure && started) {
             console_write("laptop-capture: preparing unattended battery probe; missing final report means failure\n");

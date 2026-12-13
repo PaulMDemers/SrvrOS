@@ -141,6 +141,10 @@ static bool boot_surface_read_page(struct gt_display_access *access, void *conte
             !boot_surface_pte_word(access, offset, &low) ||
             !boot_surface_pte_word(access, offset + 4, &again) ||
             high != again || ((uint64_t)high << 32 | low) != expected) return false;
+#ifdef SRVROS_INTEL_GT_EARLY
+        unsigned k=batch->first+i-BDW_EXISTING_SLOT;
+        if (k<26 && (air_boot.seed_passes!=2 || air_boot.seed_entries[k]!=expected)) return false;
+#endif
         ++sample->checked;
     }
     return true;
