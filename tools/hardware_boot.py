@@ -80,7 +80,8 @@ def limine_config(release, version=CONFIG_VERSION):
         parent = "ram-usb-" + version[len(AIR_HOME):]
         if not HOME_RE.fullmatch(parent):
             raise ValueError("Invalid Air Home configuration")
-        return limine_config(release, parent).replace("srvros.desktop=trial", "srvros.desktop=session")
+        config = limine_config(release, parent).replace("srvros.desktop=trial", "srvros.desktop=session")
+        return config.replace("/SrvrOS hardware test ", "/SrvrOS Home ")
     if version.startswith("ram-usb-v16-intel-stolen-"):
         return limine_config(release,version.replace("v16-intel","v13-intel",1)).replace("=range-observation","=submission-guard")
     if version.startswith("ram-usb-v15-intel-stolen-"):

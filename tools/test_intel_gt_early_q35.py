@@ -117,7 +117,8 @@ def exercise_home(root, serial, vm):
             time.sleep(.5)
             for key in ("desktop home" if count == 1 else "reboot"):
                 ui.key("spc" if key == " " else key)
-            ui.key("ret")
+            # Reboot can close QMP before a separate key-up arrives.
+            ui.call("human-monitor-command", {"command-line": "sendkey ret"})
         vm.wait(timeout=30)
     except Exception:
         print(serial.read_text(errors="replace")[-1800:])
