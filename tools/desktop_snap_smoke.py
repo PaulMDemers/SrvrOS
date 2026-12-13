@@ -77,7 +77,8 @@ def main():
                         nonlocal consumed
                         pos = consumed if start is None else start
                         end = time.monotonic() + timeout
-                        while marker not in output[pos:]:
+                        pattern = re.compile(re.escape(marker)) if isinstance(marker, bytes) else marker
+                        while not (match := pattern.search(output, pos)):
                             if process.poll() is not None or time.monotonic() >= end:
                                 raise RuntimeError(f'{mode}: missing {marker!r}; see serial log')
                             if boot:
@@ -89,7 +90,7 @@ def main():
                                 output.extend(chunk)
                             except socket.timeout:
                                 pass
-                        consumed = max(consumed, output.index(marker, pos) + len(marker))
+                        consumed = max(consumed, match.end())
 
                     def drain(seconds=.6):
                         end = time.monotonic() + seconds
@@ -161,7 +162,11 @@ def main():
                     if len(active) != 1 or not active[0].get('absolute'):
                         raise AssertionError(f'active pointer is not absolute: {mice!r}')
                     serial.sendall(f'run /fat/bin/deskd --apps-trace --scale={scale}\n'.encode())
-                    wait(f'deskd: display physical={width}x{height} logical={logical_w}x{logical_h} scale={scale}'.encode())
+                    # The session supervisor can print its start record midway
+                    # through deskd's first line. Keep the original serial log.
+                    display = f'deskd: display physical={width}x{height} logical={logical_w}x{logical_h} scale={scale}'
+                    started_line = rb'(?:session: phase=started token=\d+ pid=\d+\r?\n)?'
+                    wait(re.compile(started_line.join(re.escape(c.encode()) for c in display)))
                     wait(b'desktools: starting role=text'); wait(b'deskd: commit'); wait(b'\n')
                     geometry = re.findall(rb'deskd: geometry pid=(\d+) window=(\d+) frame=(\d+),(\d+),(\d+),(\d+)', output)
                     if not geometry:
