@@ -8,6 +8,35 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
+## December 12 command page ownership
+
+Air7,2 PR 301 base `a3e646743`, main `2ebfba776`. PRs 567 and 590 are separate.
+Scope covers the low command pages, the existing peer remapper and the
+GT reset owner. Keep Pipe A pinned. Check hardware exclusion and prior
+traffic separately before granting any command-page writes.
+
+The [opt-in seed trial](../intel-tearfree-roadmap.md#peer-isolation-during-the-first-render-bootstrap)
+activates a peer identity root during graphics maintenance and retains it
+through PCI restoration. It uses the same reset owner as the software
+loan. The original page kernel retains the disabled-state drain alone.
+Both kernels linked locally and contain only their own boot selectors.
+
+The reset fixture completed 16 remapper writes and ten tree and image
+checks. It passed 461 injected failures. The modeled render executor
+passed 2,478 fault cases without page table stores.
+
+The tree validator rejected 8,192 single-entry corruptions. Q35 passed
+read and write denial for three emulated requesters against the 19 EFI
+image pages and the 24 used low pages through both physical and aperture
+addresses. Permitted neighbors remained usable. The model restored the
+original root and disabled translation. These results establish no
+physical completion on the Air.
+
+No install, reboot, native submission or physical acceptance. Earlier
+posted graphics writes, firmware access and inherited dirty GPU lines
+remain unaccounted for. Keep the low image uninstalled and all 24 high
+mappings unpublished.
+
 ## December 12 pre-mapped render bootstrap
 
 Air7,2 PR 301 base `77c047b09`, main `2ebfba776`. PRs 567 and 590 are separate.

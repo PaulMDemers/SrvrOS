@@ -61,6 +61,51 @@ There is no GGTT write callback. Only the host model supplies the
 ownership and submission callbacks today. Run `make test-intel-gt-page`
 to exercise both the modeled executor and the native adapter.
 
+### Peer isolation during the first render bootstrap
+
+Build `build/intel-gt-seed/srvros.elf` with Make. Only the separate
+`srvros.intel-ring=gt-bootstrap-seed-v1` recipe selects this trial.
+The [reset owner](../kernel/src/drivers/intel_gt_device.inc) keeps the
+existing disabled-state drain. With all five submission ports sealed and
+graphics bus mastering off, the [seed adapter](../kernel/src/drivers/intel_gt_seed_dma.inc)
+switches the peer DRHD to a private identity root. Graphics uses its own
+DRHD. No active pixel or command byte in stolen memory is written.
+
+The 16-page arena can use its last page for a translation table because
+this trial has no CPU split page there. The tree excludes its own storage,
+the saved root and interrupt table pages, the 19 EFI command pages, the
+graphics RMRR, both graphics BARs, HDA, OpRegion, the trap configuration,
+the DRHD pages and the interrupt range. Every other leaf must match the
+identity layout. A layout that needs a seventeenth page is refused.
+
+| Boundary | Required observation |
+| --- | --- |
+| Before graphics maintenance | Fresh translation enable acknowledgement and global read/write drain on the new peer root |
+| After graphics maintenance | Identical protected tree, verified command image and a second active peer drain |
+| Before restoring graphics PCI | Translation still enabled on that root, unchanged interrupt pointer, no reported faults |
+| After restoring graphics PCI | Third active peer drain, final drain, disable, original root installation, global invalidations and readback |
+
+The two DRHDs share one temporary CPU address. Only one writer is
+pinned at a time. Loss of the owner or a failed transition stops the
+trial and retains the allocation. Scrubbing and returning the arena
+requires verified restoration and retirement of the peer register alias.
+This trial restores the firmware root before returning the software loan.
+It never carries a permission to a later session.
+
+Run `make test-intel-gt-seed test-intel-peer-dma-tables test-intel-peer-dma-q35`.
+The host fixture exercises the native control path. Q35 uses three emulated
+DMA requesters and the same generated tree with test RAM addresses. The
+test probes all 24 used pages through their stolen-memory and aperture
+addresses and checks permitted neighbors. The simulated RAM witnesses for
+the saved root and interrupt page do not model firmware activity.
+
+The new root only controls requests traversing this remapper while it is
+active. [Intel VT-d §6.5.4](https://cdrdv2-public.intel.com/831418/vt-directed-io-spec.pdf#page=136)
+limits the drain guarantee to memory requests. It cannot account for
+posted writes already heading to a graphics BAR. It also cannot exclude
+SMM or write back a dirty GPU cache line. Keep the first render descriptor
+unsubmitted until those obligations are covered in the same epoch.
+
 ## Protected command preparation
 
 The Air peer diagnostic kernel accepts an isolated `peer-rcs` recipe.
@@ -265,7 +310,9 @@ remaining conditions are independent.
 | Coherent writeback | The eight banks agree on the original policy. The pipeline starts with coherent flush disabled. | An owned operation must execute and complete before publication. The [i915 Broadwell workaround](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/gt/intel_lrc.c#L1619-L1702) needs an executable context. The pre-mapped first image removes the high mapping dependency. It still needs a grant for its low backing. |
 | Peer destinations | The render slots start just outside BAR2. The requester inventory and memory drains are checked in one epoch. | Account for queued writes reaching each affected destination or establish that the route was inaccessible for the entire relevant lifetime. [Intel VT-d §6.5.4](https://cdrdv2-public.intel.com/831418/vt-directed-io-spec.pdf#page=136) excludes peer destinations from its memory guarantee. |
 
-The separate peer-rcs identity tree is not active here. A later boot or
+The original page trial leaves translation disabled. The separate
+[seed trial](#peer-isolation-during-the-first-render-bootstrap) activates
+its own peer root across the reset owner's memory checks. A later boot or
 a successful host test cannot supply the missing evidence for this owner.
 
 ### Native post-reset checks

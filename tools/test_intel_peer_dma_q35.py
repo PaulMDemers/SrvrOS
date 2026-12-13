@@ -229,7 +229,15 @@ def qualify_identity(qtest, image, process, private_end=PRIVATE_END, display_bar
     # The final arena page becomes a live CPU page table during the Air
     # drain. Prove access on both sides and denial for all three peers.
     split_pt = ROOT + 15 * PAGE
-    if mailbox:
+    seed = mailbox and private_end == SOURCE + 19 * PAGE
+    if seed:
+        # The seed root can use all 16 pages. Test the saved root and
+        # interrupt page as RAM witnesses while translation is enabled.
+        holes = list(range(SOURCE, private_end, PAGE))
+        holes.extend((ORIGINAL_ROOT, ORIGINAL_ROOT + PAGE))
+        for base in (0x8f041000, 0xb3040000):
+            holes.extend(base + i * PAGE for i in range(26) if i not in (2, 3))
+    elif mailbox:
         assert len(image) <= 15 * PAGE
         holes.append(split_pt)
         qtest.command("writeq", split_pt, MARKER)
@@ -282,7 +290,7 @@ def qualify_identity(qtest, image, process, private_end=PRIVATE_END, display_bar
             qtest.dma(edu, witness, write=True)
             assert qtest.command("readq", witness) == MARKER
     assert not qtest.command("readl", VTD + 0x34)
-    prepared = mailbox and private_end == SOURCE + 1516 * PAGE
+    prepared = seed or (mailbox and private_end == SOURCE + 1516 * PAGE)
     if mailbox:
         controller.step("memory", 7)
         for edu in devices:
@@ -321,7 +329,7 @@ def qualify_identity(qtest, image, process, private_end=PRIVATE_END, display_bar
         qtest.dma(edu, SOURCE)
         qtest.dma(edu, witness, write=True)
         assert qtest.command("readq", witness) == PRIVATE_MARKER
-    if mailbox:
+    if mailbox and not seed:
         qtest.command("writeq", split_pt, DENIED)
         qtest.dma(devices[0], split_pt, write=True)
         assert qtest.command("readq", split_pt) == PRIVATE_MARKER
@@ -419,7 +427,11 @@ def main():
     run(image, sys.argv[2], lambda q, data, ctrl: qualify_identity(
         q, data, ctrl, SOURCE + 1516 * PAGE, display_bars=True, fenced=True, proxy=True, mailbox=True),
         display_bars=True, fenced=True, proxy=True, mailbox=True)
-    print("intel-peer-dma-q35: PASS private render image, OpRegion, display HDA, fenced scanout RMRR, confined, deny-all and identity roots, graphics BAR denial, I/O decode and restoration")
+    image = subprocess.check_output([sys.argv[1], "--qemu-seed-image"])
+    run(image, sys.argv[2], lambda q, data, ctrl: qualify_identity(
+        q, data, ctrl, SOURCE + 19 * PAGE, display_bars=True, fenced=True, proxy=True, mailbox=True),
+        display_bars=True, fenced=True, proxy=True, mailbox=True)
+    print("intel-peer-dma-q35: PASS seed command pages, private render image, OpRegion, display HDA, fenced scanout RMRR, confined, deny-all and identity roots, graphics BAR denial, I/O decode and restoration")
 
 
 if __name__ == "__main__":

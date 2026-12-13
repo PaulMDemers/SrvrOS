@@ -165,7 +165,7 @@ static bool identity_leaves(struct table_builder *builder, uint64_t *table,
 enum identity_policy {IDENTITY_PLAIN, IDENTITY_DISPLAY_BARS, IDENTITY_AIR_BOOT, IDENTITY_AIR_PROXY, IDENTITY_AIR_MAILBOX};
 
 static size_t build_identity(const struct intel_peer_dma_layout *layout,
-                             uint64_t private_begin, uint64_t private_end, enum identity_policy policy)
+                             uint64_t private_begin, uint64_t private_end, enum identity_policy policy, uint64_t firmware, uint64_t interrupt)
 {
     if (!layout || !layout->arena || (uintptr_t)layout->arena % PAGE_SIZE ||
         !layout->arena_pages || layout->arena_pages > MAX_TABLE_PAGES ||
@@ -196,9 +196,10 @@ static size_t build_identity(const struct intel_peer_dma_layout *layout,
         {AIR_OPREGION_START, AIR_OPREGION_START + AIR_OPREGION_PAGES * PAGE_SIZE},
         {0xfed1d000, 0xfed1e000}, /* PCH trap configuration */
         {0xfed90000, 0xfed92000}, /* Graphics and peer VT-d register pages */
+        {firmware, firmware + PAGE_SIZE}, {interrupt, interrupt + PAGE_SIZE},
     };
     const size_t hole_count = policy == IDENTITY_AIR_MAILBOX ?
-        sizeof holes / sizeof holes[0] : 3 + (size_t)policy;
+        sizeof holes / sizeof holes[0] - (firmware ? 0 : 2) : 3 + (size_t)policy;
     if (policy == IDENTITY_AIR_MAILBOX)
         for (size_t i = 6; i < hole_count; ++i)
             if (overlap(layout->arena_physical, arena_end, holes[i].begin, holes[i].end) ||
@@ -234,13 +235,13 @@ fail:
 size_t intel_peer_dma_build_identity(const struct intel_peer_dma_layout *layout,
                                      uint64_t private_begin, uint64_t private_end)
 {
-    return build_identity(layout, private_begin, private_end, IDENTITY_PLAIN);
+    return build_identity(layout, private_begin, private_end, IDENTITY_PLAIN, 0, 0);
 }
 
 size_t intel_peer_dma_build_display_identity(const struct intel_peer_dma_layout *layout,
                                              uint64_t private_begin, uint64_t private_end)
 {
-    return build_identity(layout, private_begin, private_end, IDENTITY_DISPLAY_BARS);
+    return build_identity(layout, private_begin, private_end, IDENTITY_DISPLAY_BARS, 0, 0);
 }
 
 size_t intel_peer_dma_build_air_boot_identity(const struct intel_peer_dma_layout *layout,
@@ -249,7 +250,7 @@ size_t intel_peer_dma_build_air_boot_identity(const struct intel_peer_dma_layout
     if (!layout || layout->scanout_begin != 0x8c001000ull ||
         layout->scanout_end != layout->scanout_begin + AIR_BOOT_SCANOUT_PAGES * PAGE_SIZE)
         return 0;
-    return build_identity(layout, private_begin, private_end, IDENTITY_AIR_BOOT);
+    return build_identity(layout, private_begin, private_end, IDENTITY_AIR_BOOT, 0, 0);
 }
 
 size_t intel_peer_dma_build_air_proxy_identity(const struct intel_peer_dma_layout *layout,
@@ -258,7 +259,7 @@ size_t intel_peer_dma_build_air_proxy_identity(const struct intel_peer_dma_layou
     if (!layout || private_end - private_begin != AIR_BOOT_SCANOUT_PAGES * PAGE_SIZE || layout->scanout_begin != 0x8c001000ull ||
         layout->scanout_end != layout->scanout_begin + AIR_BOOT_SCANOUT_PAGES * PAGE_SIZE)
         return 0;
-    return build_identity(layout, private_begin, private_end, IDENTITY_AIR_PROXY);
+    return build_identity(layout, private_begin, private_end, IDENTITY_AIR_PROXY, 0, 0);
 }
 
 size_t intel_peer_dma_build_air_mailbox_identity(const struct intel_peer_dma_layout *layout,
@@ -267,7 +268,7 @@ size_t intel_peer_dma_build_air_mailbox_identity(const struct intel_peer_dma_lay
     if (!layout || private_end - private_begin != AIR_BOOT_SCANOUT_PAGES * PAGE_SIZE || layout->scanout_begin != 0x8c001000ull ||
         layout->scanout_end != layout->scanout_begin + AIR_BOOT_SCANOUT_PAGES * PAGE_SIZE)
         return 0;
-    return build_identity(layout, private_begin, private_end, IDENTITY_AIR_MAILBOX);
+    return build_identity(layout, private_begin, private_end, IDENTITY_AIR_MAILBOX, 0, 0);
 }
 
 size_t intel_peer_dma_build_air_render_identity(const struct intel_peer_dma_layout *layout,
@@ -276,7 +277,7 @@ size_t intel_peer_dma_build_air_render_identity(const struct intel_peer_dma_layo
     if (!layout || end <= begin || end - begin != AIR_BOOT_SCANOUT_PAGES*PAGE_SIZE + BDW_RENDER_BYTES ||
         layout->scanout_begin != 0x8c001000ull ||
         layout->scanout_end != layout->scanout_begin + AIR_BOOT_SCANOUT_PAGES*PAGE_SIZE) return 0;
-    return build_identity(layout,begin,end,IDENTITY_AIR_MAILBOX);
+    return build_identity(layout,begin,end,IDENTITY_AIR_MAILBOX, 0, 0);
 }
 
 /* Validate the actual tree, including unused entries. Never follow an
@@ -285,6 +286,7 @@ struct air_walk {
     const volatile uint64_t *arena;
     uint64_t base, image, image_end;
     size_t next, used;
+    uint64_t firmware, interrupt;
 };
 
 static bool air_level(struct air_walk *w, uint64_t start, unsigned shift)
@@ -298,9 +300,11 @@ static bool air_level(struct air_walk *w, uint64_t start, unsigned shift)
         {0xb0000000, 0xc1000000}, {0xc1610000, 0xc1614000},
         {0xfed1d000, 0xfed1e000}, {0xfed90000, 0xfed92000},
         {0xfee00000, 0xfef00000},
+        {w->firmware, w->firmware + PAGE_SIZE}, {w->interrupt, w->interrupt + PAGE_SIZE},
     };
+    const size_t count = sizeof deny / sizeof deny[0] - (w->firmware ? 0 : 2);
     if (shift == 30) {
-        for (size_t j = 2; j < sizeof deny / sizeof deny[0]; ++j)
+        for (size_t j = 2; j < count; ++j)
             for (unsigned k = 0; k < 2; ++k)
                 if (overlap(deny[k].begin, deny[k].end, deny[j].begin, deny[j].end)) return false;
     }
@@ -308,7 +312,7 @@ static bool air_level(struct air_walk *w, uint64_t start, unsigned shift)
     for (unsigned i = 0; i < PAGE_WORDS; ++i) {
         const uint64_t first = start + i * step, last = first + step;
         bool blocked = false, split = false;
-        for (size_t j = 0; j < sizeof deny / sizeof deny[0]; ++j) {
+        for (size_t j = 0; j < count; ++j) {
             if (last <= deny[j].begin || first >= deny[j].end) continue;
             if (first >= deny[j].begin && last <= deny[j].end) blocked = true;
             else split = true;
@@ -325,16 +329,17 @@ static bool air_level(struct air_walk *w, uint64_t start, unsigned shift)
 }
 
 static bool check_air_tree(const uint64_t *arena, uint64_t physical,
-                           size_t used, uint64_t private_begin, unsigned extra)
+                           size_t used, uint64_t private_begin, unsigned pages,
+                           uint64_t firmware, uint64_t interrupt)
 {
     const uint64_t end = physical + 16 * PAGE_SIZE;
-    const uint64_t image_end = private_begin + AIR_BOOT_SCANOUT_PAGES * PAGE_SIZE + extra;
-    if (!arena || (uintptr_t)arena % PAGE_SIZE || used < 5 || used >= 16 ||
+    const uint64_t image_end = private_begin + (uint64_t)pages * PAGE_SIZE;
+    if (!arena || (uintptr_t)arena % PAGE_SIZE || used < 5 || used > (firmware ? 16u : 15u) ||
         (uintptr_t)arena > UINTPTR_MAX - 16 * PAGE_SIZE ||
         end > UINT64_C(0x100000000) || image_end > UINT64_C(0x100000000) ||
         !allowed_physical_range(physical, end) || !allowed_physical_range(private_begin, image_end) ||
         overlap(physical, end, private_begin, image_end)) return false;
-    struct air_walk w = {arena, physical, private_begin, image_end, 4, used};
+    struct air_walk w = {arena, physical, private_begin, image_end, 4, used, firmware, interrupt};
     const volatile uint64_t *root = w.arena, *other = root + PAGE_WORDS;
     const volatile uint64_t *zero = other + PAGE_WORDS, *top = zero + PAGE_WORDS;
     const uint64_t context = physical + 3 * PAGE_SIZE + 1;
@@ -354,11 +359,35 @@ static bool check_air_tree(const uint64_t *arena, uint64_t physical,
 bool intel_peer_dma_check_air_mailbox(const uint64_t *arena, uint64_t physical,
                                      size_t used, uint64_t private_begin)
 {
-    return check_air_tree(arena,physical,used,private_begin,0);
+    return check_air_tree(arena,physical,used,private_begin,AIR_BOOT_SCANOUT_PAGES, 0, 0);
 }
 
 bool intel_peer_dma_check_air_render(const uint64_t *arena, uint64_t physical,
                                     size_t used, uint64_t private_begin)
 {
-    return check_air_tree(arena,physical,used,private_begin,BDW_RENDER_BYTES);
+    return check_air_tree(arena,physical,used,private_begin,AIR_BOOT_SCANOUT_PAGES+BDW_RENDER_BYTES/PAGE_SIZE, 0, 0);
+}
+
+static bool seed_bounds(uint64_t physical, uint64_t ram,
+                        uint64_t firmware, uint64_t interrupt)
+{
+    return intel_dma_ordinary_low_page(firmware) && intel_dma_ordinary_low_page(interrupt) &&
+        firmware != interrupt && physical >= 0x100000 && physical <= INTEL_DMA_RMRR_BEGIN - 16 * PAGE_SIZE &&
+        ram >= 0x100000 && ram <= INTEL_DMA_RMRR_BEGIN - AIR_BOOT_FRAMES * PAGE_SIZE;
+}
+
+size_t intel_peer_dma_build_air_seed_identity(const struct intel_peer_dma_layout *layout, uint64_t ram,
+                        uint64_t firmware, uint64_t interrupt)
+{
+    if (!layout || layout->arena_pages != 16 || !seed_bounds(layout->arena_physical, ram, firmware, interrupt) ||
+        layout->scanout_begin != 0x8c001000ull ||
+        layout->scanout_end != layout->scanout_begin + AIR_BOOT_SCANOUT_PAGES * PAGE_SIZE)
+        return 0;
+    return build_identity(layout, ram, ram + AIR_BOOT_FRAMES * PAGE_SIZE, IDENTITY_AIR_MAILBOX, firmware, interrupt);
+}
+
+bool intel_peer_dma_check_air_seed(const uint64_t *arena, uint64_t physical, size_t used, uint64_t ram,
+                        uint64_t firmware, uint64_t interrupt)
+{
+    return seed_bounds(physical, ram, firmware, interrupt) && check_air_tree(arena,physical,used,ram,AIR_BOOT_FRAMES,firmware,interrupt);
 }

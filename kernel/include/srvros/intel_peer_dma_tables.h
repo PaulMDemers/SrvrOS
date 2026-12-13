@@ -75,4 +75,10 @@ size_t intel_peer_dma_build_air_proxy_identity(const struct intel_peer_dma_layou
  * supplies stable, cache-synchronized memory. No hardware completion implied. */
 bool intel_peer_dma_check_air_mailbox(const uint64_t *arena, uint64_t physical,
                                      size_t used, uint64_t private_begin);
+/* Air reset trial. Exclude the EFI command image and the full graphics RMRR. */
+size_t intel_peer_dma_build_air_seed_identity(const struct intel_peer_dma_layout *layout, uint64_t ram,
+                                             uint64_t firmware, uint64_t interrupt);
+bool intel_peer_dma_check_air_seed(const uint64_t *arena, uint64_t physical, size_t used, uint64_t ram,
+                                             uint64_t firmware, uint64_t interrupt);
+
 #endif

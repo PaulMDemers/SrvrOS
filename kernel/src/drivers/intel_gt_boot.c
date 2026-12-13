@@ -57,7 +57,9 @@ static bool recipe(const char *p,unsigned mode) {
   if(mode==28 && equal(start,n,"srvros.intel-ring=nonzero-source-v1"))bit=14;
   if(mode==27 && equal(start,n,"srvros.intel-ring=nonzero-reset-v1"))bit=14;
   if(mode==24 && equal(start,n,bootstrap?
-#if defined(SRVROS_INTEL_GT_PAGE)
+#if defined(SRVROS_INTEL_GT_SEED_DMA)
+ "srvros.intel-ring=gt-bootstrap-seed-v1":
+#elif defined(SRVROS_INTEL_GT_PAGE)
  "srvros.intel-ring=gt-bootstrap-page-v1":
 #elif defined(SRVROS_INTEL_GT_FLUSH)
  "srvros.intel-ring=gt-bootstrap-flush-v1":

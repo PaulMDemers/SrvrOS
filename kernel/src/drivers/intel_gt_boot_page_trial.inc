@@ -630,6 +630,9 @@ finished:
     bool commands = boot_page_preflight.stage == 5 && boot_gpu_commands_sample(0) && boot_surface_sample(1);
 #ifdef SRVROS_INTEL_GT_PAGE
     if (commands) commands = gt_page_pair();
+#ifdef SRVROS_INTEL_GT_SEED_DMA
+    if (commands) commands = seed_dma_checkpoint(DEVICE_MEMORY_DONE);
+#endif
 #endif
     boot_page_preflight.sampling = false;
     return commands;

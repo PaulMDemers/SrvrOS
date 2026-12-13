@@ -264,6 +264,35 @@ static void test_identity_refusals(size_t used)
     assert(lookup(0x00f8, 0x40001000, 1, PAGES) == 0x40001003);
 }
 
+static size_t seed_image(bool corrupt)
+{
+    const uint64_t ram=PRIVATE_BEGIN, firmware=0x1800000, interrupt=0x1801000;
+    struct intel_peer_dma_layout l=layout;
+    l.arena_pages=16;
+    l.scanout_begin=0x8c001000;
+    l.scanout_end=0x8c5cd000;
+    assert(!intel_peer_dma_build_air_seed_identity(&l,ram,firmware,firmware));
+    assert(!intel_peer_dma_build_air_seed_identity(&l,ram,ram,interrupt));
+    assert(!intel_peer_dma_build_air_seed_identity(&l,ram,l.arena_physical,interrupt));
+    assert(!intel_peer_dma_build_air_seed_identity(&l,0x8b7ff000,firmware,interrupt));
+    size_t n=intel_peer_dma_build_air_seed_identity(&l,ram,firmware,interrupt);
+    assert(n && intel_peer_dma_check_air_seed(arena,l.arena_physical,n,ram,firmware,interrupt));
+    assert(!intel_peer_dma_check_air_seed(arena,l.arena_physical,n,ram+PAGE,firmware,interrupt));
+    assert(!intel_peer_dma_check_air_seed(arena,l.arena_physical,n,ram,firmware,interrupt+PAGE));
+    for(unsigned i=0;i<19;i++)assert(!lookup(0xa0,ram+i*PAGE,1,n));
+    assert(lookup(0xa0,ram+19*PAGE,1,n)==((ram+19*PAGE)|3));
+    for(unsigned i=0;i<26;i++) {
+        assert(!lookup(0xa0,0x8f041000+i*PAGE,1,n));
+        assert(!lookup(0xa0,0xb3040000+i*PAGE,1,n));
+    }
+    if(corrupt)for(size_t i=0;i<n*WORDS;i++) {
+        arena[i]^=2;
+        assert(!intel_peer_dma_check_air_seed(arena,l.arena_physical,n,ram,firmware,interrupt));
+        arena[i]^=2;
+    }
+    return n;
+}
+
 int main(int argc, char **argv)
 {
     memset(arena, 0xff, sizeof arena);
@@ -274,6 +303,10 @@ int main(int argc, char **argv)
     if (argc == 2 && strcmp(argv[1], "--qemu-deny-image") == 0)
         return fwrite(arena, PAGE, 1, stdout) == 1 ? 0 : 1;
 
+    if (argc == 2 && strcmp(argv[1], "--qemu-seed-image") == 0) {
+        size_t n=seed_image(false);
+        return fwrite(arena,PAGE,n,stdout)==n?0:1;
+    }
     if (argc == 2 && strcmp(argv[1], "--qemu-identity-image") == 0) {
         const size_t pages = test_identity(PRIVATE_END, false);
         return fwrite(arena, PAGE, pages, stdout) == pages ? 0 : 1;
@@ -346,5 +379,6 @@ int main(int argc, char **argv)
     test_air_boot_identity(FULL_SCANOUT_END+32*PAGE,true,true);
     test_air_boot_identity(PRIVATE_END, false, false);
     test_air_boot_identity(FULL_SCANOUT_END, false, false);
+    printf("Air seed: %zu corruptions rejected\n",seed_image(true)*WORDS);
     puts("intel-peer-dma-tables: PASS confined and identity roots, permissions, reserved holes and bounds");
 }
