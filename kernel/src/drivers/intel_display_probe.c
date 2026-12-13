@@ -1090,7 +1090,10 @@ const char *intel_observation_finish(void)
 {
     if (!bootstrap_smi_supported()) return "cpu";
     if (bootstrap_smi_count(BOOT_SMI_START)!=air_boot.seed_smi) return "smi-changed";
-#ifdef SRVROS_INTEL_GT_WAKE_ONLY
+#ifdef SRVROS_INTEL_GT_ENTRY_CHECK
+    if (!intel_gt_wake_probe_report(INTEL_GT_PARK_DEFAULT)) return "wake-refused";
+    return entry_check.complete ? "before-reset" : "entry-refused";
+#elif defined(SRVROS_INTEL_GT_WAKE_ONLY)
     return intel_gt_wake_probe_report(INTEL_GT_PARK_DEFAULT) ? "after-wake" : "wake-refused";
 #else
     return "before-wake";

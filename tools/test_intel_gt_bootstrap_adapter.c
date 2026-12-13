@@ -1123,6 +1123,9 @@ static bool intel_display_test_bootstrap_alias(unsigned i,uint64_t physical,stru
  if(gt_bootstrap_native.root!=0x1000)return false;
  if(!vmm_virt_to_phys_in_space(0x1000,WAKE_VA+4096*i,&actual) || actual!=physical || bf("walk",balias))return false;
  bool writable=i==0 || (i>=3 && i<=7) || i==9 || i==14;
+#ifdef SRVROS_INTEL_GT_ENTRY_CHECK
+ writable=i==0;
+#endif
 #if defined(SRVROS_INTEL_BCS_CONTEXT) || defined(SRVROS_INTEL_GT_FLUSH)
  if(i>=3 && i<=7 && (model_engine_ro & (1u<<(i-3))))writable=false;
 #endif
@@ -1239,6 +1242,12 @@ static bool intel_display_test_bootstrap_display(unsigned p,unsigned i,uint32_t 
 }
 static bool intel_display_test_bootstrap_expected(void) {
 #ifdef SRVROS_INTEL_GT_WAKE_ONLY
+#ifdef SRVROS_INTEL_GT_ENTRY_CHECK
+ if(!strcmp(bootstrap_mode,"display-change"))return true;
+ if(!strncmp(bootstrap_mode,"range-",6))
+  return strcmp(bootstrap_mode,"range-map-retained") && strcmp(bootstrap_mode,"range-unmap") &&
+   strcmp(bootstrap_mode,"range-clock");
+#endif
  wake_cache_fail=!strcmp(bootstrap_mode,"wake-cache");
  wake_map_fail=!strcmp(bootstrap_mode,"wake-map");
  wake_retire_fail=!strcmp(bootstrap_mode,"wake-retire");
@@ -1661,6 +1670,9 @@ static bool intel_display_test_range_map(uint64_t physical) {
  assert(bootstrap_parent() && !range_pa && wake_irq && (physical==0xc0802000 || physical==0xc0811000
 #ifdef SRVROS_INTEL_GT_FLUSH
   || physical==0xc0818000
+#ifdef SRVROS_INTEL_GT_ENTRY_CHECK
+  || physical==0xc0816000 || physical==0xc0820000 || (physical>=0xc0880000 && physical<=0xc0883000)
+#endif
 #endif
   ));
  if(bf("range-map",++range_maps))return false;
@@ -1675,6 +1687,11 @@ static bool intel_display_test_range_read(uint32_t offset,uint32_t *out) {
  assert((slot>=1356 && slot<1484) || slot==8704
 #ifdef SRVROS_INTEL_GT_FLUSH
   || (slot>=GT_SECOND_SLOT-1 && slot<=GT_SECOND_SLOT+1)
+#ifdef SRVROS_INTEL_GT_ENTRY_CHECK
+  || (slot>=GT_COMMAND_FIRST && slot<GT_COMMAND_FIRST+GT_COMMAND_PAGES)
+  || (slot>=BOOT_GPU_COMMAND_FIRST && slot<BOOT_GPU_COMMAND_FIRST+BOOT_RENDER_COUNT)
+  || slot==BOOT_DRIVER_SLOT || (slot>=NATIVE_FIRST && slot<NATIVE_FIRST+BDW_PRIVATE_PAGES)
+#endif
 #endif
  );
  uint64_t value=0x200000001ull+(uint64_t)slot*4096;
@@ -1687,6 +1704,9 @@ static bool intel_display_test_range_read(uint32_t offset,uint32_t *out) {
   value=0x8c54d001;
   if(gt_range.completed)bf("primary-physical-overlap",1);
  }
+#endif
+#ifdef SRVROS_INTEL_GT_ENTRY_CHECK
+ if(slot>=BOOT_DRIVER_SLOT)value=NATIVE_DUMMY;
 #endif
  if(bf("range-drift",range_reads))value^=0x1000;
  if(bf("range-high",range_reads))value^=1ull<<44;
@@ -2259,6 +2279,24 @@ int main(int argc,char **argv) {
 #endif
  char *args[]={argv[0],"--wake-engine-report",NULL};
  int code=original_display_fixture_main(2,args);
+#ifdef SRVROS_INTEL_GT_ENTRY_CHECK
+ wake_census_report();
+ assert(!ring_writes && !bcommands && !bwrites && !pulses && !model_arms && !native.stores &&
+        !native.stage && !air_idle.attempted && gpu_command==7 && !gt_bootstrap_native.reset.object);
+ if(!strcmp(bootstrap_mode,"pass")) {
+  assert(wake_census.complete && wake_census.restored && wake_census.engines.reads==92);
+  assert(wake_writes==3 && !intel_gt_wake_retained() && display_access_allowed());
+  if(ring_fixture_disabled) {
+   assert(entry_check.complete && entry_check.returned && entry_check.verified==3312 &&
+          gt_range.maps==18 && gt_range.retired==18 && gt_range.reads==9936 && !range_pa);
+  } else assert(!entry_check.complete && !ring_native.result.object && !gt_bootstrap_native.object);
+ } else {
+  assert(hit && !entry_check.complete);
+  assert(intel_gt_wake_retained()==!intel_display_test_bootstrap_expected());
+  if(!intel_gt_wake_retained())assert(entry_check.returned && !range_pa && wake_census.restored);
+ }
+ return code;
+#endif
 #ifdef SRVROS_INTEL_GT_WAKE_ONLY
  wake_census_report();
  assert(!ring_native.result.object && !gt_bootstrap_native.object && !native.stage && !native.stores &&

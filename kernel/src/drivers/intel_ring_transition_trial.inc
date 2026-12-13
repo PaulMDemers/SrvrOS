@@ -27,6 +27,10 @@ static bool ring_read(void *ctx,uint32_t out[INTEL_BCS_WORDS]) {
 #endif
 }
 static enum intel_gt_write ring_write(void *ctx,uint32_t value) {
+#ifdef SRVROS_INTEL_GT_ENTRY_CHECK
+ /* Defense in depth. Ring registers also have read-only CPU mappings. */
+ return GT_WRITE_NONE;
+#endif
  struct ring_adapter *e=ctx;struct intel_ring_transition *r=&e->result;struct intel_gt_access *g=e->g;
  if(value!=INTEL_BCS_DISABLED || !ring_guard(e) || !e->a->mapped[7] || e->store_checks ||
     r->borrow.object!=&r->borrow || !r->borrow.active || r->borrow.parent!=g || g->borrows!=1 || g->dependents!=&r->borrow ||

@@ -1,0 +1,88 @@
+/* Boot-local observation. No result can be consumed by a reset or slot owner. */
+static struct {
+ unsigned stage,passes,verified,slot;
+ uint64_t expected,actual;
+ bool returned,complete;
+} entry_check;
+
+static bool entry_span(unsigned first,unsigned count,bool linear) {
+ unsigned start=gt_range.count[0];
+ if(!gt_range_batch(0,first,count) || gt_range.count[0]!=start+count ||
+    gt_range.mapped || gt_range.maps!=gt_range.retired)return false;
+ for(unsigned i=0;i<count;i++) {
+  uint64_t expected=NATIVE_DUMMY+(linear?4096ull*(first+i):0);
+  uint64_t actual=gt_range.words[0][start+i];
+  if(actual!=expected) {
+   entry_check.slot=first+i;
+   entry_check.expected=expected;
+   entry_check.actual=actual;
+   return false;
+  }
+  ++entry_check.verified;
+ }
+ return true;
+}
+
+static bool entry_vector(void) {
+ if(!bootstrap_smi_check(BOOT_SMI_TRANSLATION) || !gt_range_live(0))return false;
+ /* Both passes are pre-reset. Never advance the live range phase. */
+ gt_range.count[0]=0;
+ if(!entry_span(GT_RANGE_FIRST,GT_RANGE_TAIL,true) ||
+    !entry_span(GT_RANGE_CANDIDATE,1,true) ||
+    !entry_span(GT_SECOND_SLOT-1,3,true) ||
+    !entry_span(GT_COMMAND_FIRST,GT_COMMAND_PAGES,true) ||
+    !entry_span(BOOT_DRIVER_SLOT,1,false) ||
+    !entry_span(BOOT_GPU_COMMAND_FIRST,BOOT_RENDER_COUNT,false))return false;
+ for(unsigned i=0;i<BDW_PRIVATE_PAGES;i+=512) {
+  unsigned remaining=BDW_PRIVATE_PAGES-i;
+  if(!entry_span(NATIVE_FIRST+i,remaining>512?512:remaining,false))return false;
+ }
+ if(gt_range.count[0]!=GT_RANGE_CAPACITY || !bootstrap_smi_check(BOOT_SMI_TRANSLATION))return false;
+ ++entry_check.passes;
+ return true;
+}
+
+static void entry_check_run(struct wake_adapter *a,struct intel_gt_access *g,
+                            const struct intel_completion_result *c) {
+ const struct intel_ring_transition *r=&ring_native.result;
+ if(entry_check.stage)return;
+ entry_check.stage=1;
+ if(c->enabled || !c->stable || c->pending || c->flip_wait || c->tlb_pending ||
+    !ring_run(a,g,c,true) || a->uncertain || !r->complete || !r->returned ||
+    r->kind!=IRT_KIND_DISABLED || r->store_calls || r->bcs.attempts ||
+    r->bcs.writes || r->epoch_advanced)return;
+ entry_check.stage=2;
+ bool ok=bootstrap_enter(a,g);
+ if(ok) {
+  entry_check.stage=3;
+  ok=entry_vector() && entry_vector() && bootstrap_display(1) && bootstrap_guard() && engine_guard(a);
+ }
+ if(a->uncertain || gt_bootstrap_native.failed || gt_range.mapped ||
+    gt_range.maps!=gt_range.retired || trial_mapping_fault || gt_bootstrap_native.command_writes ||
+    gt_bootstrap_native.reset.object || gt_bootstrap_native.native_writes || r->store_calls)goto retain;
+ if(!gt_bootstrap_native.borrow.active)return;
+ if(!bootstrap_parent() || !wake_irq_off() || !bootstrap_smi_check(BOOT_SMI_RETURN) ||
+    !bootstrap_tick() || !intel_gt_access_return(&gt_bootstrap_native.borrow) ||
+    gt_bootstrap_native.borrow.active || g->borrows || g->dependents ||
+    !bootstrap_tick() || !bootstrap_smi_check(BOOT_SMI_END))goto retain;
+ entry_check.returned=true;
+ entry_check.complete=ok;
+ if(ok)entry_check.stage=4;
+ return;
+retain:
+ a->uncertain=true;
+}
+
+static void entry_check_report(void) {
+ const struct intel_ring_transition *r=&ring_native.result;
+ console_printf("intel-entry-check: stage=%u ring=%u reason=%u readers=%u post_reads=%u pci=%u display=%u guards=%u elapsed_us=%u maps=%u retired=%u reads=%u passes=%u verified=%u returned=%u complete=%u ring_writes=%u reset=%u ggtt=0 flip=0\n",
+  (uint64_t)entry_check.stage,(uint64_t)r->kind,(uint64_t)r->reason,(uint64_t)r->reader_attempts,
+  (uint64_t)r->post.reads,(uint64_t)gt_bootstrap_native.pci_samples,(uint64_t)gt_bootstrap_native.display_samples,
+  (uint64_t)gt_bootstrap_native.guards,gt_bootstrap_native.last-gt_bootstrap_native.begin,
+  (uint64_t)gt_range.maps,(uint64_t)gt_range.retired,(uint64_t)gt_range.reads,
+  (uint64_t)entry_check.passes,(uint64_t)entry_check.verified,(uint64_t)entry_check.returned,
+  (uint64_t)entry_check.complete,(uint64_t)r->store_calls,(uint64_t)!!gt_bootstrap_native.reset.object);
+ if(entry_check.slot)
+  console_printf("intel-entry-mismatch: slot=%u expected=%x actual=%x\n",
+    (uint64_t)entry_check.slot,entry_check.expected,entry_check.actual);
+}

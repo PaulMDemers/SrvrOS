@@ -654,6 +654,9 @@ static void wake_census_report(void)
         (uint64_t)wake_census.opened,(uint64_t)wake_census.checked,(uint64_t)wake_census.closed,
         (uint64_t)wake_census.writes,(uint64_t)wake_census.state,(uint64_t)wake_census.reason,
         (uint64_t)wake_census.restored,(uint64_t)wake_census.complete);
+#ifdef SRVROS_INTEL_GT_ENTRY_CHECK
+    entry_check_report();
+#endif
     if (wake_census.checked) completion_report_named(&wake_census.engines,"intel-wake-census");
 }
 #else
@@ -982,6 +985,10 @@ bool intel_gt_wake_probe_report(enum intel_gt_park_mode park_mode) {
                 #ifdef SRVROS_INTEL_COMPLETION_TRIAL
                 if(checked)(void)intel_completion_observe(&completion,&owner,(struct intel_completion_io){&a,engine_guard,completion_group,completion_context,now,COMPLETION_SAMPLE});
 #if defined(SRVROS_INTEL_RING_TRANSITION) || defined(SRVROS_INTEL_RING_RESET)
+#ifdef SRVROS_INTEL_GT_ENTRY_CHECK
+                if(checked && completion.complete && grants==GT_ACCESS_REQUIRED && f.recipe)
+                    entry_check_run(&a,&owner,&completion);
+#endif
                 if(!WAKE_CENSUS_ONLY && completion.complete)(void)ring_run(&a,&owner,&completion,grants==7 && f.recipe);
 #ifdef SRVROS_INTEL_GT_BOOTSTRAP_NATIVE
                 if(!WAKE_CENSUS_ONLY && ring_native.result.complete && !a.uncertain)bootstrap_run(&a,&owner);

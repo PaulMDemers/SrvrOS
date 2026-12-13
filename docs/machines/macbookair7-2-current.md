@@ -8,6 +8,23 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
+## December 13 physical forcewake confirmed
+
+PR 301 base `2df3e1bdf`, main `a6557c7d3`. PRs 567, 574 and 590
+remain separate. Air release `554306319d25b240`, session
+`0006627ed8bb0609-00`, returned the display audio command through
+6, 2, 2, 6. It closed forcewake, retired 15 of 15 mappings and saved
+both logs. All 92 engine and context reads match the disabled ring
+model. Two matching samples show no enabled ring, pending request,
+flip wait or TLB request. This does not establish cache writeback.
+
+The next [entry check](../intel-tearfree-roadmap.md#check-the-disabled-ring-and-ggtt-before-reset-on-air72)
+shares disabled ring admission, the original PCI and display checks and
+the read-only GGTT sampler with scanout. The Air adapter passed both ring
+states, two passes over 1,656 entries, and refusal and retention cases.
+The full model also completed a flip and restore with the captured disabled
+engine state. Physical entry, reset and flip remain unverified.
+
 ## December 13 physical handoff confirmed
 
 PR 301 base `e6d4cbc22`, main `a6557c7d3`. PRs 567, 574 and 590

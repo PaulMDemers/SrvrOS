@@ -68,6 +68,40 @@ where the trial stopped. Pending work, cache visibility and transfer of the
 ring remain separate questions. The wake image excludes ring control,
 reset, GGTT stores and presentation.
 
+## Check the disabled ring and GGTT before reset on Air7,2
+
+The physical wake census for release `554306319d25b240` returned two
+matching disabled samples. The entry check repeats the census under a
+fresh owner, refuses an enabled ring and takes the disabled branch of
+the same ring entry used by scanout. It checks two reader snapshots and
+a fresh 92-read census, then borrows the GT for the original PCI, cache
+and display checks. Only the forcewake request alias permits GPU writes.
+The temporary display audio exclusion still applies.
+
+```sh
+make test-intel-gt-entry-check
+make test-intel-gt-entry-check-q35
+python3 tools/hardware_boot.py stage --intel-gt-entry-check --laptop-probe-volume "$VOLUME"
+python3 tools/test_intel_gt_early_q35.py --release "$RELEASE"
+```
+
+The [entry check](../kernel/src/drivers/intel_gt_entry_check.inc) reads
+1,656 entries per pass. These cover the 128-page inherited fetch tail,
+one candidate, three second-surface entries, seven firmware command entries,
+one driver slot, 32 render slots and 1,484 private framebuffer slots.
+Each pass compares every high/low/high read against the expected mapping.
+A mismatched word records its slot and both values. The final 39 display
+registers must match the first sample. No slot is reserved or published.
+
+For physical acceptance require a matching EFI trace and a completed USB
+session with both logs. Check for `intel-entry-check` stage 4, ring 2,
+two readers, 92 post reads, one PCI and two display samples, 18 mappings
+retired, 9,936 reads, two passes, 3,312 verified entries and a completed
+borrow return. Require the restored wake summary and `before-reset` stop.
+A clean refusal can save its stage. Lost ownership or an unretired mapping
+can halt before USB. Q35 exercises the missing seed and profile refusals.
+The full flip must repeat all of its live checks on the next boot.
+
 ## Post-EFI display-only flip on Air7,2
 
 The opt-in [scanout kernel](../kernel/src/drivers/intel_gt_native_flip.inc)

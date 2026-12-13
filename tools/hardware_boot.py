@@ -24,6 +24,7 @@ GRUB_CFG = Path("/boot/grub/grub.cfg")
 MARKER = "# Managed by SrvrOS tools/hardware_boot.py"
 FILES = ("loader/BOOTX64.EFI", "srvros.elf", "initramfs.tar", "limine.conf", "loader/limine.conf")
 AIR_HANDOFF = "loader/AIRBOOT.EFI"
+AIR_ENTRY_CHECK = "ram-usb-v1-intel-gt-bootstrap-entry-check-"
 AIR_WAKE_CHECK = "ram-usb-v1-intel-gt-bootstrap-wake-check-"
 AIR_OBSERVER = "ram-usb-v1-intel-gt-bootstrap-handoff-"
 AIR_SCANOUT = "ram-usb-v1-intel-gt-bootstrap-scanout-"
@@ -39,7 +40,7 @@ PEER_EDP_MODES = ("peer-dma", "peer-preflight", "peer-identity", "peer-scanout",
 RELEASE_RE = re.compile(r"[0-9a-f]{16}")
 AUTOTEST_RE = re.compile(r"ram-usb-v[5689]-autotest-([0-9a-f]{8})-([0-9a-f]{16})")
 WORKSPACE_RE = re.compile(r"ram-usb-v7-workspace-([0-9a-f]{8})")
-LAPTOP_PROBE_RE = re.compile(r"ram-usb-v(?:1-intel-stolen|2-intel-stolen|3-intel-stolen|4-intel-stolen|5-intel-stolen|6-intel-stolen|7-intel-stolen|8-intel-stolen|9-intel-stolen|10-intel-stolen|11-intel-stolen|12-intel-stolen|13-intel-stolen|14-intel-stolen|15-intel-stolen|16-intel-stolen|1-audio-listen|1-hfw|2-hfw|3-hfw|4-hfw|5-hfw|6-hfw|7-hfw|8-hfw|1-hsw|2-hsw|3-hsw|1-intel-memory-fixture|1-intel-memory|1-intel-paired-shutdown|1-intel-gt-bootstrap(?:-(?:seconds|practical|memory|arena|context|range|primary|aux|wake-check|handoff|scanout|flush(?:-rc6-(?:ggtt|drain))?))?|1-intel-command-ownership|1-intel-command-memory|1-intel-ggtt-invalidate|2-intel-ggtt-invalidate|3-intel-ggtt-invalidate|1-intel-vtd-drain|1-intel-source-audit|1-intel-source-engines|1-intel-source-requester|1-intel-startup-transfer|1-intel-startup-buffers|1-intel-startup-source|1-intel-nonzero-source|1-intel-nonzero-reset|1-intel-entry-requester|1-intel-ring-reset|1-intel-ring-entry|1-intel-ring-transition|1-intel-joint-admit|1-intel-gpu-hold|1-intel-joint|1-intel-rehold|1-intel-held-interval|1-intel-held-reset|1-intel-held-requester|1-intel-requester|1-intel-engine-prepare|1-intel-takeover|1-intel-bcs-shutdown|1-intel-shutdown|1-intel-bcs-reset|1-intel-reset-ready|1-intel-completion|1-intel-readers|1-intel-hda-lease|1-intel-hda-owner|1-intel-hda|1-intel-blitter|1-intel-engines|1-intel-wake|1-intel-gt-firmware|1-intel-gt-preflight|1-intel-handoff|1-intel-window|1-intel-cache|1-intel-dma|1-intel-lifetime-fixture|2-intel-lifetime-fixture|1-intel-lifetime|1-intel-edp-baseline|1-intel-edp-cycle|1-intel-edp-flr-preflight|1-intel-edp-dark-well|1-intel-edp-pci-hold|1-intel-edp-dark-pwm|1-intel-edp-dark-pps|1-intel-edp-span-handoff(?:-drain|-flip|-peer-dma|-peer-preflight|-peer-identity|-peer-scanout|-peer-gfx-drain|-peer-rc6|-peer-display-bars|-peer-bars-drain|-peer-io-decode|-peer-fresh-range|-peer-frame|-peer-color|-peer-order|-peer-mask|-peer-signals|-peer-trace|-peer-watch|-peer-owner|-peer-bar|-peer-plan|-peer-shadow|-peer-route|-peer-retire|-peer-isolate|-peer-split|-peer-mailbox|-peer-proxy|-peer-surface|-peer-fenced-drain|-peer-upper-drain)?|1-intel-backing|1-intel-display|1-ap-owner|1-ap-c3|1-ap-package|1-ap-platform|1-posix|1-storage-only|2-storage-only|3-storage-only|1-storage-wait|1-mwait|1-mwait-c3|19|23|24|25|26|27|28|31|32|33|34|35|36|38|40|41|42|43|44|45|46|47|48|49|51|52|60|61|62|63|64|65|66|67|68|69)-laptop-probe-([0-9a-f]{8})(-auto-return)?")
+LAPTOP_PROBE_RE = re.compile(r"ram-usb-v(?:1-intel-stolen|2-intel-stolen|3-intel-stolen|4-intel-stolen|5-intel-stolen|6-intel-stolen|7-intel-stolen|8-intel-stolen|9-intel-stolen|10-intel-stolen|11-intel-stolen|12-intel-stolen|13-intel-stolen|14-intel-stolen|15-intel-stolen|16-intel-stolen|1-audio-listen|1-hfw|2-hfw|3-hfw|4-hfw|5-hfw|6-hfw|7-hfw|8-hfw|1-hsw|2-hsw|3-hsw|1-intel-memory-fixture|1-intel-memory|1-intel-paired-shutdown|1-intel-gt-bootstrap(?:-(?:seconds|practical|memory|arena|context|range|primary|aux|entry-check|wake-check|handoff|scanout|flush(?:-rc6-(?:ggtt|drain))?))?|1-intel-command-ownership|1-intel-command-memory|1-intel-ggtt-invalidate|2-intel-ggtt-invalidate|3-intel-ggtt-invalidate|1-intel-vtd-drain|1-intel-source-audit|1-intel-source-engines|1-intel-source-requester|1-intel-startup-transfer|1-intel-startup-buffers|1-intel-startup-source|1-intel-nonzero-source|1-intel-nonzero-reset|1-intel-entry-requester|1-intel-ring-reset|1-intel-ring-entry|1-intel-ring-transition|1-intel-joint-admit|1-intel-gpu-hold|1-intel-joint|1-intel-rehold|1-intel-held-interval|1-intel-held-reset|1-intel-held-requester|1-intel-requester|1-intel-engine-prepare|1-intel-takeover|1-intel-bcs-shutdown|1-intel-shutdown|1-intel-bcs-reset|1-intel-reset-ready|1-intel-completion|1-intel-readers|1-intel-hda-lease|1-intel-hda-owner|1-intel-hda|1-intel-blitter|1-intel-engines|1-intel-wake|1-intel-gt-firmware|1-intel-gt-preflight|1-intel-handoff|1-intel-window|1-intel-cache|1-intel-dma|1-intel-lifetime-fixture|2-intel-lifetime-fixture|1-intel-lifetime|1-intel-edp-baseline|1-intel-edp-cycle|1-intel-edp-flr-preflight|1-intel-edp-dark-well|1-intel-edp-pci-hold|1-intel-edp-dark-pwm|1-intel-edp-dark-pps|1-intel-edp-span-handoff(?:-drain|-flip|-peer-dma|-peer-preflight|-peer-identity|-peer-scanout|-peer-gfx-drain|-peer-rc6|-peer-display-bars|-peer-bars-drain|-peer-io-decode|-peer-fresh-range|-peer-frame|-peer-color|-peer-order|-peer-mask|-peer-signals|-peer-trace|-peer-watch|-peer-owner|-peer-bar|-peer-plan|-peer-shadow|-peer-route|-peer-retire|-peer-isolate|-peer-split|-peer-mailbox|-peer-proxy|-peer-surface|-peer-fenced-drain|-peer-upper-drain)?|1-intel-backing|1-intel-display|1-ap-owner|1-ap-c3|1-ap-package|1-ap-platform|1-posix|1-storage-only|2-storage-only|3-storage-only|1-storage-wait|1-mwait|1-mwait-c3|19|23|24|25|26|27|28|31|32|33|34|35|36|38|40|41|42|43|44|45|46|47|48|49|51|52|60|61|62|63|64|65|66|67|68|69)-laptop-probe-([0-9a-f]{8})(-auto-return)?")
 DESKTOP_RE = re.compile(r"ram-usb-v(?:17|18|20|21|22|29|30|31|36|37|53|54|55|56|57|58|59|70|71|72|73|74|75|76|77|78|79|80|81|82|1-capture-write-air61|1-capture-write-air72)-desktop-([0-9a-f]{8})")
 TRACKPAD_RE = re.compile(r"ram-usb-v(?:10|11|12|13|14|15|16|50)-trackpad-([0-9a-f]{8})-([0-9a-f]{16})")
 
@@ -93,6 +94,9 @@ def limine_config(release, version=CONFIG_VERSION):
         return limine_config(release,version.replace("intel-gt-bootstrap-context-","intel-gt-bootstrap-",1)).replace("srvros.intel-ring=gt-bootstrap-v1","srvros.intel-ring=gt-bootstrap-context-v1")
     if version.startswith("ram-usb-v1-intel-gt-bootstrap-arena-"):
         return limine_config(release,version.replace("intel-gt-bootstrap-arena-","intel-gt-bootstrap-",1)).replace("srvros.intel-ring=gt-bootstrap-v1","srvros.intel-ring=gt-bootstrap-arena-v1")
+    if version.startswith(AIR_ENTRY_CHECK):
+        parent = version.replace(AIR_ENTRY_CHECK, AIR_SCANOUT, 1)
+        return limine_config(release, parent).replace("gt-bootstrap-scanout-v1", "gt-bootstrap-entry-check-v1")
     if version.startswith(AIR_WAKE_CHECK):
         parent = version.replace(AIR_WAKE_CHECK, AIR_SCANOUT, 1)
         return limine_config(release, parent).replace("gt-bootstrap-scanout-v1", "gt-bootstrap-wake-check-v1")
@@ -410,19 +414,21 @@ def verify(directory, expected_release=None):
         raise ValueError("Boot manifest must be a regular file")
     manifest = json.loads(manifest_path.read_text())
     files = FILES
-    if manifest.get("config_version", "").startswith((AIR_OBSERVER, AIR_WAKE_CHECK)):
+    if manifest.get("config_version", "").startswith((AIR_OBSERVER, AIR_ENTRY_CHECK, AIR_WAKE_CHECK)):
         if (AIR_HANDOFF not in manifest["sha256"] or manifest.get("efi_trace_version") != 1
                 or manifest.get("efi_config_handoff") != 1 or "native_scanout_version" in manifest
                 or not manifest["config_version"].endswith("-auto-return")):
             raise ValueError("Incomplete handoff observation profile")
-        if manifest.get("wake_census_version") != (1 if manifest["config_version"].startswith(AIR_WAKE_CHECK) else None):
+        version = manifest["config_version"]
+        census = 2 if version.startswith(AIR_ENTRY_CHECK) else 1 if version.startswith(AIR_WAKE_CHECK) else None
+        if manifest.get("wake_census_version") != census:
             raise ValueError("Mismatched wake census profile")
     if manifest.get("config_version", "").startswith(AIR_SCANOUT):
         if (AIR_HANDOFF not in manifest["sha256"] or manifest.get("native_scanout_version") != 1
                 or not manifest["config_version"].endswith("-auto-return")):
             raise ValueError("Incomplete native scanout boot profile")
     if AIR_HANDOFF in manifest["sha256"]:
-        if not manifest.get("config_version", "").startswith((AIR_OBSERVER, AIR_WAKE_CHECK, AIR_SCANOUT, "ram-usb-v1-intel-gt-bootstrap-flush-")) or manifest.get("source_bound") is not True:
+        if not manifest.get("config_version", "").startswith((AIR_OBSERVER, AIR_ENTRY_CHECK, AIR_WAKE_CHECK, AIR_SCANOUT, "ram-usb-v1-intel-gt-bootstrap-flush-")) or manifest.get("source_bound") is not True:
             raise ValueError("Unexpected EFI handoff helper")
         files = (*FILES, AIR_HANDOFF)
     if AIR_PEER in manifest["sha256"]:
@@ -460,7 +466,7 @@ def verify(directory, expected_release=None):
     if version.startswith((*EDP_CONFIGS, "ram-usb-v16-intel-stolen-", "ram-usb-v15-intel-stolen-", "ram-usb-v14-intel-stolen-", "ram-usb-v12-intel-stolen-","ram-usb-v13-intel-stolen-")) and manifest.get("source_bound") is not True:
         raise ValueError("Missing boot payload source binding")
     if "source_bound" in manifest:
-        if manifest["source_bound"] is not True or not version.startswith((*EDP_CONFIGS, AIR_OBSERVER, AIR_WAKE_CHECK, AIR_SCANOUT, "ram-usb-v1-intel-engine-prepare-", "ram-usb-v16-intel-stolen-", "ram-usb-v15-intel-stolen-", "ram-usb-v14-intel-stolen-", "ram-usb-v12-intel-stolen-","ram-usb-v13-intel-stolen-", "ram-usb-v1-intel-gt-bootstrap-range-", "ram-usb-v1-intel-gt-bootstrap-primary-", "ram-usb-v1-intel-gt-bootstrap-aux-", "ram-usb-v1-intel-gt-bootstrap-flush-")):
+        if manifest["source_bound"] is not True or not version.startswith((*EDP_CONFIGS, AIR_OBSERVER, AIR_ENTRY_CHECK, AIR_WAKE_CHECK, AIR_SCANOUT, "ram-usb-v1-intel-engine-prepare-", "ram-usb-v16-intel-stolen-", "ram-usb-v15-intel-stolen-", "ram-usb-v14-intel-stolen-", "ram-usb-v12-intel-stolen-","ram-usb-v13-intel-stolen-", "ram-usb-v1-intel-gt-bootstrap-range-", "ram-usb-v1-intel-gt-bootstrap-primary-", "ram-usb-v1-intel-gt-bootstrap-aux-", "ram-usb-v1-intel-gt-bootstrap-flush-")):
             raise ValueError("Unexpected boot payload source binding")
         source = manifest.get("git_head")
         if source is None:
@@ -790,10 +796,11 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
         if mwait_wakeup_test: version=f"ram-usb-v1-mwait-laptop-probe-{laptop_probe_volume}"
         if mwait_deep_test: version=f"ram-usb-v1-mwait-c3-laptop-probe-{laptop_probe_volume}"
         if intel_ring_entry:version=f"ram-usb-v1-intel-ring-entry-laptop-probe-{laptop_probe_volume}"
-        if intel_gt_flush in ("scanout", "handoff", "wake-check"):
+        if intel_gt_flush in ("scanout", "handoff", "wake-check", "entry-check"):
             if hold_on_failure:
                 raise ValueError("The early GPU kernel requires the auto-return recipe")
-            prefix = {"scanout": AIR_SCANOUT, "handoff": AIR_OBSERVER, "wake-check": AIR_WAKE_CHECK}[intel_gt_flush]
+            prefix = {"scanout": AIR_SCANOUT, "handoff": AIR_OBSERVER, "wake-check": AIR_WAKE_CHECK,
+                      "entry-check": AIR_ENTRY_CHECK}[intel_gt_flush]
             version = f"{prefix}laptop-probe-{laptop_probe_volume}"
         elif intel_gt_bootstrap:version=f"ram-usb-v1-intel-gt-bootstrap-{'context-' if intel_bcs_context else 'arena-' if intel_gt_arena else f'flush-{intel_gt_flush}-' if isinstance(intel_gt_flush,str) else 'flush-' if intel_gt_flush else 'aux-' if intel_gt_aux else 'primary-' if intel_gt_primary else 'range-' if intel_gt_range else 'memory-' if intel_gt_memory else 'practical-' if intel_gt_practical else 'seconds-' if intel_gt_seconds else ''}laptop-probe-{laptop_probe_volume}"
         if intel_ring_reset:version=f"ram-usb-v1-intel-ring-reset-laptop-probe-{laptop_probe_volume}"
@@ -821,7 +828,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
         "srvros.elf": ROOT / ("build/intel-edp-peer-dma/srvros.elf" if intel_edp_span_handoff in PEER_EDP_MODES else "build/intel-edp-alias-flip/srvros.elf" if intel_edp_span_handoff == "flip" else "build/intel-edp-span-drain/srvros.elf" if intel_edp_span_handoff == "drain" else "build/intel-edp-baseline/srvros.elf" if intel_edp_baseline or intel_edp_cycle or intel_edp_flr_preflight or intel_edp_dark_well or intel_edp_pci_hold or intel_edp_dark_pwm or intel_edp_dark_pps or intel_edp_span_handoff else "build/intel-stolen/srvros.elf" if intel_stolen_capture else "build/intel-bcs-context/srvros.elf" if intel_bcs_context else "build/intel-gt-arena/srvros.elf" if intel_gt_arena else "build/intel-gt-flush/srvros.elf" if intel_gt_flush else "build/intel-gt-aux/srvros.elf" if intel_gt_aux else "build/intel-gt-primary/srvros.elf" if intel_gt_primary else "build/intel-gt-range/srvros.elf" if intel_gt_range else "build/intel-gt-memory/srvros.elf" if intel_gt_memory else "build/intel-gt-practical/srvros.elf" if intel_gt_practical else "build/intel-gt-seconds/srvros.elf" if intel_gt_seconds else "build/intel-gt-bootstrap/srvros.elf" if intel_gt_bootstrap else "build/intel-command-ownership/srvros.elf" if intel_command_ownership else "build/intel-command-memory/srvros.elf" if intel_command_memory else "build/intel-ggtt-native/srvros.elf" if intel_ggtt_invalidate else "build/intel-vtd-drain/srvros.elf" if intel_vtd_drain else "build/intel-source-audit/srvros.elf" if intel_source_audit else "build/intel-source-engines/srvros.elf" if intel_source_engines else "build/intel-source-requester/srvros.elf" if intel_source_requester else "build/intel-startup-transfer/srvros.elf" if intel_startup_transfer else "build/intel-startup-buffers/srvros.elf" if intel_startup_buffers else "build/intel-startup-source/srvros.elf" if intel_startup_source else "build/intel-nonzero-source/srvros.elf" if intel_nonzero_source else "build/intel-nonzero-reset/srvros.elf" if intel_nonzero_reset else "build/intel-entry-requester/srvros.elf" if intel_entry_requester else "build/intel-ring-reset/srvros.elf" if intel_ring_reset else "build/intel-ring-entry/srvros.elf" if intel_ring_entry else "build/intel-ring-transition/srvros.elf" if intel_ring_transition else "build/intel-joint-admit/srvros.elf" if intel_joint_admit else "build/intel-hda-shutdown/srvros.elf" if intel_hda_shutdown else "build/intel-memory/srvros.elf" if (intel_memory_capture or intel_memory_fixture) else "build/intel-gpu-hold/srvros.elf" if intel_gpu_hold else "build/intel-joint/srvros.elf" if intel_joint else "build/intel-rehold/srvros.elf" if intel_rehold else "build/intel-held-interval/srvros.elf" if intel_held_interval else "build/intel-held-reset/srvros.elf" if intel_held_reset else "build/intel-held-requester/srvros.elf" if intel_held_requester else "build/intel-requester/srvros.elf" if intel_requester else "build/intel-engine-prepare/srvros.elf" if intel_engine_prepare else "build/intel-takeover/srvros.elf" if intel_takeover_preflight else "build/intel-bcs-shutdown/srvros.elf" if intel_bcs_shutdown_trial else "build/intel-shutdown/srvros.elf" if intel_shutdown_trial else "build/air61-register-sample/srvros.elf" if haswell_register_sample else "build/air61-read-window/srvros.elf" if haswell_read_qualification else "build/intel-bcs-reset/srvros.elf" if intel_bcs_reset_trial else "build/intel-reset-ready/srvros.elf" if intel_reset_ready_trial else "build/intel-completion/srvros.elf" if intel_completion_audit else "build/intel-readers/srvros.elf" if intel_reader_audit else "build/intel-hda-lease/srvros.elf" if intel_hda_lease_trial else "build/intel-hda-owner/srvros.elf" if intel_hda_owner_trial else "build/intel-hda/srvros.elf" if intel_hda_capture else "build/intel-blitter/srvros.elf" if intel_blitter_trial else "build/intel-engines/srvros.elf" if intel_engine_capture else "build/intel-wake/srvros.elf" if intel_wake_trial else "build/ap-probe/srvros.elf" if (haswell_firmware_capture or haswell_backing_capture or ap_ownership_test or ap_coordinated_c3) else "build/acpi-air61-battery/srvros.elf" if battery_air61 else "build/acpi-battery/srvros.elf" if (desktop_battery or battery_capture or battery_transitions or battery_service or battery_usb_read or battery_usb_write or battery_filesystem or battery_desktop or battery_text or battery_load or battery_app_files or battery_controls or battery_query or battery_smbus or battery_smbus_files or battery_home or battery_home_session or battery_home_desktop or battery_home_transitions or battery_home_work) else "build/kernel/srvros.elf"),
         "initramfs.tar": ROOT / "build/initramfs.tar",
     }
-    if intel_gt_flush in ("scanout", "handoff", "wake-check"):
+    if intel_gt_flush in ("scanout", "handoff", "wake-check", "entry-check"):
         sources["initramfs.tar"] = ROOT / "build/intel-gt-scanout/initramfs.tar"
         sources["srvros.elf"] = ROOT / f"build/intel-gt-{intel_gt_flush}/srvros.elf"
         sources[AIR_HANDOFF] = ROOT / "build/intel-gt-early/AIRBOOT.EFI"
@@ -867,9 +874,9 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
             manifest["air_peer_lifetime_version"] = 1
             manifest["air_peer_clone_version"] = 1
             manifest["air_peer_graphics_transition_version"] = 1
-        if intel_gt_flush in ("handoff", "wake-check"):
-            if intel_gt_flush == "wake-check":
-                manifest["wake_census_version"] = 1
+        if intel_gt_flush in ("handoff", "wake-check", "entry-check"):
+            if intel_gt_flush in ("wake-check", "entry-check"):
+                manifest["wake_census_version"] = 2 if intel_gt_flush == "entry-check" else 1
             manifest["efi_trace_version"] = 1
             manifest["efi_config_handoff"] = 1
         elif intel_gt_flush == "scanout":
@@ -909,10 +916,10 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
             verify(destination)
         else:
             target.rename(destination)
-    if intel_gt_flush not in ("scanout", "handoff", "wake-check"):
+    if intel_gt_flush not in ("scanout", "handoff", "wake-check", "entry-check"):
         atomic_write(STAGE / "latest", (release + "\n").encode(), 0o644)
     print(f"Staged {release}: {destination}")
-    if intel_gt_flush in ("scanout", "handoff", "wake-check"):
+    if intel_gt_flush in ("scanout", "handoff", "wake-check", "entry-check"):
         print(f"Verify the exact stage with python3 tools/test_intel_gt_early_q35.py --release {release}")
     else:
         print("Install with: sudo python3 tools/hardware_boot.py install")
@@ -1231,6 +1238,8 @@ def main():
     capture.add_argument("--intel-stolen-capture",action="store_true",help="Read-only full inherited/candidate GTT census; no allocation or GPU write grant")
     capture.add_argument("--intel-bcs-context",action="store_true",help="Private CPU context image across original full-GT lifetime; no GPU mapping/submission; wire8")
     capture.add_argument("--intel-gt-arena",action="store_true",help="Private CPU command arena bound to original full-GT memory lifetime; wire7")
+    capture.add_argument("--intel-gt-entry-check", dest="intel_gt_flush", action="store_const", const="entry-check",
+                         default=False, help="Observe the disabled ring and private GGTT range before reset")
     capture.add_argument("--intel-gt-wake-check", dest="intel_gt_flush", action="store_const", const="wake-check",
                          default=False, help="Temporary forcewake and engine samples before any ring control")
     capture.add_argument("--intel-gt-handoff", dest="intel_gt_flush", action="store_const", const="handoff",

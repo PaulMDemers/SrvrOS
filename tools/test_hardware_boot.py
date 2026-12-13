@@ -17,24 +17,31 @@ import hardware_boot as boot
 
 class InstallTests(unittest.TestCase):
     def test_wake_check_stage(self):
+        self.check_census_stage("wake-check", 1)
+
+    def test_entry_check_stage(self):
+        self.check_census_stage("entry-check", 2)
+
+    def check_census_stage(self, profile, version):
         for name in ("limine-binary/BOOTX64.EFI", "intel-gt-early/AIRBOOT.EFI",
-                     "intel-gt-wake-check/srvros.elf", "intel-gt-scanout/initramfs.tar"):
+                     f"intel-gt-{profile}/srvros.elf", "intel-gt-scanout/initramfs.tar"):
             path = self.root / "build" / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(name)
         with patch.object(boot, "ROOT", self.root), patch.object(
                 boot.subprocess, "check_output", side_effect=["a"*40, ""]):
-            release = boot.stage(intel_gt_flush="wake-check", laptop_probe_volume="37d8c5d0")
+            release = boot.stage(intel_gt_flush=profile, laptop_probe_volume="37d8c5d0")
         stage = self.stage / release
         manifest = boot.verify(stage)
         self.assertTrue(manifest["source_bound"])
         self.assertNotIn("native_scanout_version", manifest)
         self.assertFalse((self.stage / "latest").exists())
-        self.assertEqual((stage / "srvros.elf").read_text(), "intel-gt-wake-check/srvros.elf")
+        self.assertEqual((stage / "srvros.elf").read_text(), f"intel-gt-{profile}/srvros.elf")
         recipe = (stage / "limine.conf").read_text()
-        self.assertIn("srvros.intel-ring=gt-bootstrap-wake-check-v1", recipe)
+        self.assertIn(f"srvros.intel-ring=gt-bootstrap-{profile}-v1", recipe)
         self.assertIn("srvros.intel-wake=trial", recipe)
-        del manifest["wake_census_version"]
+        self.assertEqual(manifest["wake_census_version"], version)
+        manifest["wake_census_version"] = 3 - version
         (stage / "manifest.json").write_text(json.dumps(manifest))
         with self.assertRaisesRegex(ValueError, "Mismatched wake census"):
             boot.verify(stage)

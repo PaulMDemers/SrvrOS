@@ -309,7 +309,10 @@ static bool bootstrap_guard(void) {
    cache.cpu.physical_bits,&alias,&range);
 #endif
   ++gt_bootstrap_native.alias_checks;
-  bool writable=i==0 || (i>=3 && i<=7) || i==9 || i==14;
+  bool writable=i==0;
+#ifndef SRVROS_INTEL_GT_ENTRY_CHECK
+  writable=writable || (i>=3 && i<=7) || i==9 || i==14;
+#endif
 #if defined(SRVROS_INTEL_BCS_CONTEXT) || defined(SRVROS_INTEL_GT_FLUSH)
   if (i>=3 && i<=7 && (gt_bootstrap_native.engine_ro_mask & (1u<<(i-3)))) writable=false;
 #endif
@@ -685,8 +688,8 @@ static bool bootstrap_core_io(void) {
 #ifdef SRVROS_INTEL_GT_SCANOUT
 #include "intel_gt_native_flip.inc"
 #endif
-static void bootstrap_run(struct wake_adapter *a,struct intel_gt_access *g) {
- if(gt_bootstrap_native.object)return;
+static bool bootstrap_enter(struct wake_adapter *a,struct intel_gt_access *g) {
+ if(gt_bootstrap_native.object)return false;
  gt_bootstrap_native.object=&gt_bootstrap_native;gt_bootstrap_native.a=a;gt_bootstrap_native.g=g;
  gt_bootstrap_native.root=a->fw.gt.a.common.cr3;gt_bootstrap_native.epoch=g->engine_epoch;
  gt_bootstrap_native.gt_origin=g->begin;gt_bootstrap_native.hda_origin=joint.scope.hda.begin_us;
@@ -697,19 +700,19 @@ static void bootstrap_run(struct wake_adapter *a,struct intel_gt_access *g) {
  ring_native.result.post.reason || ring_native.result.post.enabled || ring_native.result.post.pending ||
  ring_native.result.post.flip_wait || ring_native.result.post.tlb_pending ||
  gt_bootstrap_native.begin<ring_native.result.post.end_us ||
- gt_bootstrap_native.begin-ring_native.result.post.end_us>100000)goto fail;
+ gt_bootstrap_native.begin-ring_native.result.post.end_us>100000)return false;
 #ifdef SRVROS_INTEL_GT_FLUSH
- if(!bootstrap_smi_check(BOOT_SMI_START))goto fail;
+ if(!bootstrap_smi_check(BOOT_SMI_START))return false;
 #endif
- if(!intel_gt_access_borrow(g,&gt_bootstrap_native.borrow))goto fail;
+ if(!intel_gt_access_borrow(g,&gt_bootstrap_native.borrow))return false;
  unsigned attempts=g->write_attempts;
  gt_bootstrap_native.blocked=!intel_gt_access_close(g) && g->write_attempts==attempts;
- if(!gt_bootstrap_native.blocked || !engine_guard(a) || !intel_scanout_trial_revalidate())goto fail;
+ if(!gt_bootstrap_native.blocked || !engine_guard(a) || !intel_scanout_trial_revalidate())return false;
  gt_bootstrap_native.full_before=true;
 #ifdef SRVROS_INTEL_DISPLAY_HOST_TEST
- if(!intel_display_test_bootstrap_cache(&gt_bootstrap_native.cache))goto fail;
+ if(!intel_display_test_bootstrap_cache(&gt_bootstrap_native.cache))return false;
 #else
- if(!intel_cache_probe_context(&gt_bootstrap_native.cache))goto fail;
+ if(!intel_cache_probe_context(&gt_bootstrap_native.cache))return false;
 #endif
  /* Initial command is independently read before the first guarded PCI sample. */
 #ifdef SRVROS_INTEL_DISPLAY_HOST_TEST
@@ -717,7 +720,15 @@ static void bootstrap_run(struct wake_adapter *a,struct intel_gt_access *g) {
 #else
  gt_bootstrap_native.pci[0][1]=pci_read_config32(a->fw.gt.a.common.gpu,4);
 #endif
- if((gt_bootstrap_native.pci[0][1]&65535)!=7 || !bootstrap_pci(0) || !bootstrap_display(0))goto fail;
+ if((gt_bootstrap_native.pci[0][1]&65535)!=7 || !bootstrap_pci(0) || !bootstrap_display(0))return false;
+ return true;
+}
+#ifdef SRVROS_INTEL_GT_ENTRY_CHECK
+#include "intel_gt_entry_check.inc"
+#endif
+static void bootstrap_run(struct wake_adapter *a,struct intel_gt_access *g) {
+ if(gt_bootstrap_native.object)return;
+ if(!bootstrap_enter(a,g))goto fail;
 #ifdef SRVROS_INTEL_GT_RANGE
  if(!gt_range_capture(0))goto fail;
 #endif

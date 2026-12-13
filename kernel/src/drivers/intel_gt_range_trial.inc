@@ -12,8 +12,17 @@
 #endif
 #define GT_RANGE_FIRST 1356u
 #define GT_RANGE_CANDIDATE 8704u
+#ifdef SRVROS_INTEL_GT_ENTRY_CHECK
+#include <srvros/intel_bdw_blitter.h>
+#include <srvros/intel_bdw_render.h>
+/* Keep the original range and the prospective scanout vector separate
+ * from the live post-reset sample, which requires a reset epoch. */
+#define GT_RANGE_CAPACITY (GT_RANGE_WORDS + 1 + BDW_BLITTER_GLOBAL_PAGES + BDW_RENDER_PAGES + AIR_BOOT_SCANOUT_PAGES)
+#else
+#define GT_RANGE_CAPACITY GT_RANGE_WORDS
+#endif
 static struct {
- uint64_t words[2][GT_RANGE_WORDS],begin[2],end[2],mapped;
+ uint64_t words[2][GT_RANGE_CAPACITY],begin[2],end[2],mapped;
  unsigned count[2],reads,maps,retired,completed;
 } gt_range;
 
@@ -76,7 +85,8 @@ static bool gt_range_read(uint32_t offset,uint32_t *word) {
 static bool gt_range_batch(unsigned phase,uint32_t first,unsigned count) {
  uint32_t offset=0x800000u+8*first,page=offset&~4095u;
  uint64_t physical=result.mmio_base+page,actual;
- if(!count || count>(4096-(offset&4095))/8 || count>GT_RANGE_WORDS-gt_range.count[phase] ||
+ if(phase>=2 || !count || count>(4096-(offset&4095))/8 ||
+  gt_range.count[phase]>GT_RANGE_CAPACITY || count>GT_RANGE_CAPACITY-gt_range.count[phase] ||
   gt_range.mapped || !gt_range_live(phase))return false;
  if(gt_range_translation(&actual)){gt_range.mapped=actual;return false;}
  if(!bootstrap_guard() || !gt_range_policy(phase,physical) || !bootstrap_tick())return false;

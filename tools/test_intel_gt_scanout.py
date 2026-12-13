@@ -5,12 +5,17 @@ import sys
 from intel_gt_scanout import receipt
 
 
-def run(name="pass", index=0):
-    result = subprocess.run([sys.argv[1], name, str(index)], timeout=30, text=True,
+def run(name="pass", index=0, *args):
+    result = subprocess.run([sys.argv[1], name, str(index), *args], timeout=30, text=True,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     assert result.returncode == 0, (name, index, result.stdout[-480:])
     return result.stdout
 
+
+disabled = run("pass", 0, "disabled")
+assert "intel-native-scanout: stage=9" in disabled and "forward=3 back=3 frames=24" in disabled
+for sample in (0, 1):
+    assert f"intel-completion-context: v=2 s={sample} d=512,24704,10240,512,0,0" in disabled
 
 log = run()
 assert "digest=0xf71421456a483ba5 stores=2968 invalidations=2 forward=3 back=3 frames=24" in log
