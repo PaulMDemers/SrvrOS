@@ -1,5 +1,7 @@
+#include <srvros/ram_copy.h>
 #include <srvros/latency.h>
 #include <srvros/console.h>
+#include <srvros/display_access.h>
 #include <srvros/display_present.h>
 #include <srvros/bootlog.h>
 #include <srvros/serial.h>
@@ -27,7 +29,7 @@ enum ansi_state {
 
 static struct limine_framebuffer *fb;
 static struct limine_framebuffer *graphics_fb;
-void console_set_graphics_framebuffer(struct limine_framebuffer *framebuffer) { graphics_fb = framebuffer; }
+void console_set_graphics_framebuffer(struct limine_framebuffer *framebuffer) { if (display_access_allowed()) graphics_fb = framebuffer; }
 static uint64_t columns;
 static uint64_t rows;
 static uint64_t cursor_x;
@@ -57,6 +59,7 @@ static uint16_t dirty_left[MAX_ROWS], dirty_right[MAX_ROWS];
 static uint32_t glyph_cache[SRV_FONT_COUNT][CELL_HEIGHT][CELL_WIDTH];
 static uint32_t scanline[MAX_COLUMNS * CELL_WIDTH];
 static bool presenting;
+static bool margins_dirty;
 static bool deferred_output;
 static bool serial_output = true;
 static uint64_t previous_cursor_x, previous_cursor_y;
@@ -166,17 +169,30 @@ static void scroll_one_row(void) {
     stats.scrolls++;
 }
 
-void console_flush(void) {
+static void console_flush_inner(void) {
     uint64_t flags = console_irq_save();
     if (!framebuffer_console_ready || framebuffer_console_muted || presenting) {
         console_irq_restore(flags);
         return;
     }
     presenting = true;
+    bool margins = margins_dirty;
+    margins_dirty = false;
     dirty_range(previous_cursor_y, previous_cursor_x, previous_cursor_x + 1);
     dirty_range(cursor_y, cursor_x, cursor_x + 1);
     stats.presents++;
     console_irq_restore(flags);
+    /* Deferred clears retain their margins during exclusion. Keep IRQ latency
+     * bounded to a scanline, and do not paint over a newly muted owner. */
+    if (margins) for (uint64_t y=0;y<fb->height;y++) {
+        flags=console_irq_save();
+        if (framebuffer_console_muted) {
+            margins_dirty=true;presenting=false;console_irq_restore(flags);return;
+        }
+        if (y>=rows*CELL_HEIGHT) fill_rect(0,y,fb->width,1,bg_color());
+        else fill_rect(columns*CELL_WIDTH,y,fb->width-columns*CELL_WIDTH,1,bg_color());
+        console_irq_restore(flags);
+    }
     /* Snapshot one text row under a short critical section. IRQs/other writers
      * may update the model during rasterization; their damage stays queued.
      * Reentrant writers never wait for the presenter or reuse its scanline. */
@@ -225,6 +241,12 @@ void console_flush(void) {
     console_irq_restore(flags);
 }
 
+void console_flush(void) {
+    if (!display_access_enter()) return;
+    console_flush_inner();
+    display_access_leave();
+}
+
 static bool console_damage_pending(void) {
     for (uint64_t row = 0; row < rows; row++) {
         if (dirty_left[row] < dirty_right[row]) return true;
@@ -234,7 +256,7 @@ static bool console_damage_pending(void) {
 
 static void console_present_work(void *arg) {
     (void)arg;
-    if (framebuffer_console_muted) return;
+    if (framebuffer_console_muted || !display_access_allowed()) return;
     console_flush();
     uint64_t flags = console_irq_save();
     /* A preempting writer can dirty a row already presented. Queue another
@@ -258,7 +280,7 @@ void console_emergency(void) {
 /* Normal thread context, interrupts enabled. Wait for any preempted presenter,
  * then drain its remaining damage before reporting a completed benchmark. */
 bool console_sync(void) {
-    if (framebuffer_console_muted) return false;
+    if (framebuffer_console_muted || !display_access_allowed()) return false;
     for (unsigned attempt = 0; attempt < 1000; attempt++) {
         console_flush();
         uint64_t flags = console_irq_save();
@@ -478,11 +500,9 @@ void console_clear(void) {
     for (uint64_t row = 0; row < rows; row++) clear_row_range(row, 0, columns);
     cursor_x = cursor_y = 0;
     ansi_reset();
+    margins_dirty = true;
     console_irq_restore(flags);
     if (framebuffer_console_muted) return;
-    /* Clear unused margins once, not on every text update. */
-    fill_rect(columns * text_width(), 0, fb->width - columns * text_width(), fb->height, bg_color());
-    fill_rect(0, rows * text_height(), fb->width, fb->height - rows * text_height(), bg_color());
     console_flush();
 }
 
@@ -495,8 +515,10 @@ void console_set_framebuffer_muted(bool muted) {
 }
 
 void console_set_framebuffer_muted_owner(uint64_t owner_pid, bool muted) {
-    if (!display_present_can_write(owner_pid)) return;
+    if (!display_present_can_mute(owner_pid)) return;
     if (muted) {
+        if (!display_access_allowed() && framebuffer_console_mute_owner &&
+            framebuffer_console_mute_owner != owner_pid) return;
         framebuffer_console_muted = true;
         framebuffer_console_mute_owner = owner_pid;
         return;
@@ -504,7 +526,7 @@ void console_set_framebuffer_muted_owner(uint64_t owner_pid, bool muted) {
     if (framebuffer_console_mute_owner == 0 ||
         framebuffer_console_mute_owner == owner_pid) {
         display_present_release(framebuffer_console_mute_owner);
-        if (!display_present_can_write(0)) return;
+        if (!display_present_can_mute(0)) return;
         framebuffer_console_muted = false;
         framebuffer_console_mute_owner = 0;
     }
@@ -523,7 +545,7 @@ bool console_claim_scoped_framebuffer(uint64_t pid) {
 void console_release_framebuffer_mute_owner(uint64_t owner_pid) {
     if (owner_pid != 0 && framebuffer_console_mute_owner == owner_pid) {
         display_present_release(framebuffer_console_mute_owner);
-        if (!display_present_can_write(0)) return;
+        if (!display_present_can_mute(0)) return;
         framebuffer_console_muted = false;
         framebuffer_console_mute_owner = 0;
         if (framebuffer_console_scoped) {
@@ -569,6 +591,7 @@ void console_init(struct limine_framebuffer *framebuffer) {
 }
 
 void console_init_scaled(struct limine_framebuffer *framebuffer, uint64_t scale) {
+    if (!display_access_allowed()) return;
     fb = framebuffer;
     graphics_fb = NULL;
     framebuffer_console_ready = false;
@@ -752,8 +775,11 @@ bool console_framebuffer_info(uint64_t *width_out, uint64_t *height_out, uint64_
 static struct limine_framebuffer *console_inherited_framebuffer(void) { return fb; }
 
 bool console_display_info(struct console_display_info *info) {
-    struct limine_framebuffer *fb = graphics_fb ? graphics_fb : console_inherited_framebuffer();
+    uint64_t flags = console_irq_save();
+    const struct limine_framebuffer *fb = display_present_owned_staging(framebuffer_console_mute_owner);
+    if (!fb) fb = graphics_fb ? graphics_fb : console_inherited_framebuffer();
     if (fb == NULL || info == NULL) {
+        console_irq_restore(flags);
         return false;
     }
 
@@ -770,12 +796,12 @@ bool console_display_info(struct console_display_info *info) {
         .blue_mask_size = fb->blue_mask_size,
         .blue_mask_shift = fb->blue_mask_shift,
     };
+    console_irq_restore(flags);
     return true;
 }
 
-bool console_put_pixel(uint64_t x, uint64_t y, uint32_t rgb) {
-    struct limine_framebuffer *fb = graphics_fb ? graphics_fb : console_inherited_framebuffer();
-    if (fb == NULL || x >= fb->width || y >= fb->height) {
+static bool console_put_pixel_inner(struct limine_framebuffer *fb, uint64_t x, uint64_t y, uint32_t rgb) {
+    if (x >= fb->width || y >= fb->height) {
         return false;
     }
 
@@ -785,9 +811,9 @@ bool console_put_pixel(uint64_t x, uint64_t y, uint32_t rgb) {
     return true;
 }
 
-bool console_fill_rectangle(uint64_t x, uint64_t y, uint64_t width, uint64_t height, uint32_t rgb) {
-    struct limine_framebuffer *fb = graphics_fb ? graphics_fb : console_inherited_framebuffer();
-    if (fb == NULL || x >= fb->width || y >= fb->height) {
+static bool console_fill_rectangle_inner(struct limine_framebuffer *fb, uint64_t x, uint64_t y,
+    uint64_t width, uint64_t height, uint32_t rgb) {
+    if (x >= fb->width || y >= fb->height) {
         return false;
     }
 
@@ -802,10 +828,46 @@ bool console_fill_rectangle(uint64_t x, uint64_t y, uint64_t width, uint64_t hei
     return true;
 }
 
-bool console_blit_rgb(uint64_t x, uint64_t y, uint64_t width, uint64_t height,
+/* Only the exclusively owned RAM staging image is readable here. Compare
+ * exact pixels in small blocks before marking either scanout slot dirty.
+ * A match leaves any older, still-pending damage on the other slot intact. */
+static bool same_pixels(const uint32_t *a, const uint32_t *b, uint64_t n) {
+    while (n >= 2) {
+        uint64_t x, y;
+        __builtin_memcpy(&x,a,sizeof(x));
+        __builtin_memcpy(&y,b,sizeof(y));
+        if (x != y) return false;
+        a+=2; b+=2; n-=2;
+    }
+    return !n || *a == *b;
+}
+
+static void blit_staging(struct limine_framebuffer *fb, uint64_t x, uint64_t y,
+    uint64_t width, uint64_t height, const uint32_t *source, uint64_t stride) {
+    uint32_t *base = fb->address;
+    uint64_t pitch = fb->pitch / 4;
+    for (uint64_t top=0, rows; top<height; top+=rows) {
+        rows = 8 - ((y+top) & 7);
+        if (rows > height-top) rows = height-top;
+        for (uint64_t left=0, cols; left<width; left+=cols) {
+            cols = 128 - ((x+left) & 127);
+            if (cols > width-left) cols = width-left;
+            bool changed = false;
+            for (uint64_t row=top; row<top+rows; ++row) {
+                uint32_t *dst = base+(y+row)*pitch+x+left;
+                const uint32_t *src = source+row*stride+left;
+                if (same_pixels(dst,src,cols)) continue;
+                ram_copy(dst,src,cols*sizeof(*src));
+                changed = true;
+            }
+            if (changed) display_present_damage(x+left,y+top,cols,rows);
+        }
+    }
+}
+
+static bool console_blit_rgb_inner(struct limine_framebuffer *fb, bool private_ram, uint64_t x, uint64_t y, uint64_t width, uint64_t height,
     const uint32_t *rgb_pixels, uint64_t stride) {
-    struct limine_framebuffer *fb = graphics_fb ? graphics_fb : console_inherited_framebuffer();
-    if (fb == NULL || rgb_pixels == NULL || width == 0 || height == 0 ||
+    if (rgb_pixels == NULL || width == 0 || height == 0 ||
         stride < width || x >= fb->width || y >= fb->height) {
         return false;
     }
@@ -826,6 +888,10 @@ bool console_blit_rgb(uint64_t x, uint64_t y, uint64_t width, uint64_t height,
         fb->green_mask_size == 8 && fb->green_mask_shift == 8 &&
         fb->blue_mask_size == 8 && fb->blue_mask_shift == 0;
 
+    if (private_ram && direct_rgb) {
+        blit_staging(fb,x,y,copy_width,copy_height,rgb_pixels,stride);
+        return true;
+    }
     for (uint64_t py = 0; py < copy_height; py++) {
         volatile uint32_t *destination = pixels + (y + py) * fb_stride + x;
         const uint32_t *source = rgb_pixels + py * stride;
@@ -839,15 +905,14 @@ bool console_blit_rgb(uint64_t x, uint64_t y, uint64_t width, uint64_t height,
 
 /* Expand directly into the write-only framebuffer. Keep application surfaces
  * logical-sized; neither a physical backbuffer nor framebuffer reads are needed. */
-bool console_blit_rgb_scaled(uint64_t x, uint64_t y, uint64_t width, uint64_t height,
+static bool console_blit_rgb_scaled_inner(struct limine_framebuffer *fb, bool private_ram, uint64_t x, uint64_t y, uint64_t width, uint64_t height,
     const uint32_t *rgb_pixels, uint64_t stride, uint64_t scale) {
-    struct limine_framebuffer *fb = graphics_fb ? graphics_fb : console_inherited_framebuffer();
-    if ((scale != 1 && scale != 2) || fb == NULL || rgb_pixels == NULL ||
+    if ((scale != 1 && scale != 2) || rgb_pixels == NULL ||
         !width || !height || stride < width || x >= fb->width || y >= fb->height ||
         width > UINT64_MAX / scale || height > UINT64_MAX / scale ||
         width > UINT64_MAX / sizeof(uint32_t) ||
         height - 1 > (UINT64_MAX / sizeof(uint32_t) - width) / stride) return false;
-    if (scale == 1) return console_blit_rgb(x,y,width,height,rgb_pixels,stride);
+    if (scale == 1) return console_blit_rgb_inner(fb,private_ram,x,y,width,height,rgb_pixels,stride);
     uint64_t copy_width = width * scale, copy_height = height * scale;
     if (copy_width > fb->width - x) copy_width = fb->width - x;
     if (copy_height > fb->height - y) copy_height = fb->height - y;
@@ -865,4 +930,68 @@ bool console_blit_rgb_scaled(uint64_t x, uint64_t y, uint64_t width, uint64_t he
     }
     display_present_damage(x, y, copy_width, copy_height);
     return true;
+}
+
+struct graphics_write {
+    struct limine_framebuffer *target;
+    uint64_t flags;
+    bool common_gate;
+};
+
+/* The device owner's gate remains closed on the private staging path. Resolve
+ * the exact target once and keep it live for this bounded pixel operation. */
+static struct graphics_write graphics_write_begin(uint64_t pid) {
+    if (display_access_enter()) return (struct graphics_write){
+        .target = (!pid || display_present_can_write(pid)) ?
+            (graphics_fb ? graphics_fb : console_inherited_framebuffer()) : NULL,
+        .common_gate = true,
+    };
+    uint64_t flags = console_irq_save();
+    return (struct graphics_write){.target = display_present_owned_staging(pid), .flags = flags};
+}
+
+static void graphics_write_end(struct graphics_write write) {
+    if (write.common_gate) display_access_leave();
+    else console_irq_restore(write.flags);
+}
+
+bool console_put_pixel_for(uint64_t pid, uint64_t x, uint64_t y, uint32_t rgb) {
+    struct graphics_write write = graphics_write_begin(pid);
+    bool ok = write.target && console_put_pixel_inner(write.target,x,y,rgb);
+    graphics_write_end(write);
+    return ok;
+}
+
+bool console_fill_rectangle_for(uint64_t pid, uint64_t x, uint64_t y, uint64_t width, uint64_t height, uint32_t rgb) {
+    struct graphics_write write = graphics_write_begin(pid);
+    bool ok = write.target && console_fill_rectangle_inner(write.target,x,y,width,height,rgb);
+    graphics_write_end(write);
+    return ok;
+}
+
+bool console_blit_rgb_scaled_for(uint64_t pid, uint64_t x, uint64_t y, uint64_t width, uint64_t height,
+    const uint32_t *rgb_pixels, uint64_t stride, uint64_t scale) {
+    struct graphics_write write = graphics_write_begin(pid);
+    bool ok = write.target && console_blit_rgb_scaled_inner(write.target,!write.common_gate,x,y,width,height,rgb_pixels,stride,scale);
+    graphics_write_end(write);
+    return ok;
+}
+
+bool console_put_pixel(uint64_t x, uint64_t y, uint32_t rgb) {
+    return console_put_pixel_for(0,x,y,rgb);
+}
+
+bool console_fill_rectangle(uint64_t x, uint64_t y, uint64_t width, uint64_t height, uint32_t rgb) {
+    return console_fill_rectangle_for(0,x,y,width,height,rgb);
+}
+
+bool console_blit_rgb(uint64_t x, uint64_t y, uint64_t width, uint64_t height, const uint32_t *rgb_pixels, uint64_t stride) {
+    struct graphics_write write = graphics_write_begin(0);
+    bool ok = write.target && console_blit_rgb_inner(write.target,!write.common_gate,x,y,width,height,rgb_pixels,stride);
+    graphics_write_end(write);
+    return ok;
+}
+
+bool console_blit_rgb_scaled(uint64_t x, uint64_t y, uint64_t width, uint64_t height, const uint32_t *rgb_pixels, uint64_t stride, uint64_t scale) {
+    return console_blit_rgb_scaled_for(0,x,y,width,height,rgb_pixels,stride,scale);
 }

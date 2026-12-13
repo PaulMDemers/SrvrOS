@@ -13,11 +13,12 @@ _Static_assert((BOOTLOG_DEFAULT_CAPACITY & (BOOTLOG_DEFAULT_CAPACITY-1))==0 &&
     (BOOTLOG_EXTENDED_CAPTURE_CAPACITY & (BOOTLOG_EXTENDED_CAPTURE_CAPACITY-1))==0 &&
     (BOOTLOG_RADIO_CAPTURE_CAPACITY & (BOOTLOG_RADIO_CAPTURE_CAPACITY-1))==0 &&
     (BOOTLOG_CAL5_CAPTURE_CAPACITY & (BOOTLOG_CAL5_CAPTURE_CAPACITY-1))==0,"log capacities must be powers of two");
-static uint64_t ring_capacity=BOOTLOG_DEFAULT_CAPACITY;
+static uint64_t ring_capacity=SRVROS_BOOTLOG_CAPACITY>BOOTLOG_DEFAULT_CAPACITY ? BOOTLOG_CAPTURE_CAPACITY : BOOTLOG_DEFAULT_CAPACITY;
 static uint64_t write_index;
 static uint64_t bytes_recorded;
 static uint64_t total_bytes;
 static bool suppress_recording;
+static bool oldest_is_line_start = true;
 
 bool bootlog_extend_capture_to(uint64_t capacity) {
     if(capacity!=BOOTLOG_CAPTURE_CAPACITY && capacity!=BOOTLOG_LARGE_CAPTURE_CAPACITY && capacity!=BOOTLOG_FULL_CAPTURE_CAPACITY && capacity!=BOOTLOG_EXTENDED_CAPTURE_CAPACITY && capacity!=BOOTLOG_RADIO_CAPTURE_CAPACITY && capacity!=BOOTLOG_CAL5_CAPTURE_CAPACITY)return false;
@@ -44,6 +45,9 @@ void bootlog_putc(char c) {
         return;
     }
 
+    if (bytes_recorded == ring_capacity) {
+        oldest_is_line_start = ring[write_index] == '\n';
+    }
     total_bytes++;
     ring[write_index] = c;
     write_index = (write_index + 1) & (ring_capacity - 1);
@@ -120,6 +124,29 @@ uint64_t bootlog_snapshot(char *out,uint64_t capacity,uint64_t *total) {
     if(total) *total=total_bytes;
 #ifndef SRVROS_BOOTLOG_HOST_TEST
     if(flags&(1ull<<9)) __asm__ volatile("sti":::"memory");
+#endif
+    return count;
+}
+/* Keep receipt parsers from mistaking a clipped command-line/receipt suffix
+ * for a new record. Raw snapshots/dumps retain their original byte contract. */
+uint64_t bootlog_snapshot_lines(char *out,uint64_t capacity,uint64_t *total) {
+#ifndef SRVROS_BOOTLOG_HOST_TEST
+    uint64_t flags;__asm__ volatile("pushfq; popq %0; cli":"=r"(flags)::"memory");
+#endif
+    uint64_t count=copy_log(out,capacity,0);
+    if(count && total_bytes>count) {
+        uint64_t skip=bytes_recorded-count;
+        bool boundary=skip?ring[(oldest_index()+skip-1)%ring_capacity]=='\n':oldest_is_line_start;
+        if(!boundary) {
+            uint64_t partial=0;
+            while(partial<count && out[partial++]!='\n'){}
+            count-=partial;
+            for(uint64_t i=0;i<count;i++)out[i]=out[i+partial];
+        }
+    }
+    if(total)*total=total_bytes;
+#ifndef SRVROS_BOOTLOG_HOST_TEST
+    if(flags&(1ull<<9))__asm__ volatile("sti":::"memory");
 #endif
     return count;
 }

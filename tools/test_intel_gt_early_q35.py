@@ -1,0 +1,325 @@
+"""Boot the isolated early kernel on a disposable, non-Air OVMF machine."""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import struct
+import sys
+import tempfile
+import time
+
+import air_efi_trace as trace
+from exfat_test_image import ExfatFixture, check_clean_image
+import hardware_boot as boot
+from hardware_boot_smoke import make_disk, wait_for
+from desktop_foundation_smoke import QMP
+
+BUILD = boot.ROOT / "build"
+RELEASE = "0123456789abcdef"
+RECIPE = ("srvros.storage=ram srvros.workspace-volume=37d8c5d0 "
+          f"srvros.desktop-release={RELEASE} srvros.capture=intel-display "
+          "srvros.intel-backing=read-only srvros.intel-cache=read-only "
+          "srvros.intel-window=read-only srvros.intel-handoff=qualify "
+          "srvros.intel-gt-preflight=read-only srvros.intel-firmware=read-only "
+          "srvros.intel-wake=trial srvros.capture-failure=reboot "
+          "srvros.intel-engines=read-only srvros.intel-completion=read-only "
+          "srvros.intel-ring=gt-bootstrap-early-v1")
+
+
+KERNEL = "intel-gt-early"
+if sys.argv[1:] == ["--scanout"]:
+    KERNEL = "intel-gt-scanout"
+    RECIPE = RECIPE.replace("gt-bootstrap-early-v1", "gt-bootstrap-scanout-v3")
+
+
+PRESENT = "intel-present: stop=efi-seed"
+OBSERVER = "intel-handoff-check: stop=efi-seed"
+HALT = "intel-early: halted before console or device drivers"
+if sys.argv[1:] == ["--handoff"] or sys.argv[1:2] == ["--host-handoff"]:
+    KERNEL = "intel-gt-handoff"
+    RECIPE = RECIPE.replace("gt-bootstrap-early-v1", "gt-bootstrap-handoff-v1").replace(
+        "srvros.intel-wake=trial", "srvros.intel-wake=disabled")
+
+
+if sys.argv[1:] == ["--ring-check"]:
+    KERNEL = "intel-gt-ring-check"
+    RECIPE = RECIPE.replace("gt-bootstrap-early-v1", "gt-bootstrap-ring-check-v1")
+
+
+if sys.argv[1:] == ["--entry-check"]:
+    KERNEL = "intel-gt-entry-check"
+    RECIPE = RECIPE.replace("gt-bootstrap-early-v1", "gt-bootstrap-entry-check-v1")
+
+
+if sys.argv[1:] == ["--wake-check"]:
+    KERNEL = "intel-gt-wake-check"
+    RECIPE = RECIPE.replace("gt-bootstrap-early-v1", "gt-bootstrap-wake-check-v1")
+
+
+def workspace(root, recipe):
+    volume = root / "volume.exfat"
+    uuid = recipe.split("srvros.workspace-volume=")[1].split()[0]
+    with volume.open("wb") as stream:
+        stream.truncate(128*1024*1024)
+    subprocess.run(["/usr/sbin/mkfs.exfat", "-c", "128K", volume], check=True, stdout=subprocess.DEVNULL)
+    subprocess.run(["/usr/sbin/tune.exfat", "-I", "0x"+uuid, volume], check=True, stdout=subprocess.DEVNULL)
+    fixture = ExfatFixture(volume.read_bytes())
+    fixture.add_directory_files("srvros-work", {".workspace": f"SRVROS-WORKSPACE-V1 {uuid}\n".encode()})
+    mbr = bytearray(512)
+    mbr[450] = 7
+    struct.pack_into("<II", mbr, 454, 2048, len(fixture.data)//512)
+    mbr[510:] = b"\x55\xaa"
+    with (root / "stick.img").open("wb") as stream:
+        stream.write(mbr)
+        stream.seek(2048*512)
+        stream.write(fixture.data)
+
+
+def verify_saved(root, expected, desktop):
+    volume = root / "volume.exfat"
+    with (root / "stick.img").open("rb") as stream:
+        stream.seek(2048*512)
+        volume.write_bytes(stream.read())
+    check_clean_image(volume)
+    fixture = ExfatFixture(volume.read_bytes())
+    base = "srvros-work/Logs"
+    sessions = [n for n, _ in fixture.entries(fixture.read(base)) if n.startswith("session-")]
+    if expected == HOME:
+        assert len(sessions) == 2, sessions
+        for session in sessions:
+            final = fixture.read(f"{base}/{session}/exit.log")
+            assert RELEASE.encode() in final and b"deskd: exited" in final
+            assert b"desktop-home: returned complete=yes" in final
+        return
+    assert len(sessions) == 1, sessions
+    saved = fixture.read(f"{base}/{sessions[0]}/boot.log")
+    assert expected.encode() in saved and RELEASE.encode() in saved
+    if desktop:
+        final = fixture.read(f"{base}/{sessions[0]}/exit.log")
+        assert b"intel-desktop: v=1 step=1 sessions=0 frames=0" in final
+        assert b"laptop-capture: completed=NO" in final and b"gt-desktop-v" in final
+    assert (b"reset=0 flip=0 measured=0" if expected == PRESENT else b"wake=0 reset=0 flip=0") in saved
+
+
+HOME = "desktop-home: display=framebuffer early=efi-seed"
+
+
+def exercise_home(root, serial, vm):
+    ui = QMP(root/"qmp")
+    try:
+        for count in (1, 2):
+            wait_for(serial, lambda s: s.count("deskd: ready;") == count, vm, 100)
+            time.sleep(1)
+            ui.mouse(60, 45)
+            ui.call("human-monitor-command", {"command-line": "sendkey ctrl-alt-esc"})
+            wait_for(serial, lambda s: s.count("workspace-log: final=saved") == count, vm, 45)
+            time.sleep(.5)
+            for key in ("desktop home" if count == 1 else "reboot"):
+                ui.key("spc" if key == " " else key)
+            # Reboot can close QMP before a separate key-up arrives.
+            ui.call("human-monitor-command", {"command-line": "sendkey ret"})
+        vm.wait(timeout=30)
+    except Exception:
+        print(serial.read_text(errors="replace")[-1800:])
+        raise
+    finally:
+        ui.stream.close()
+        ui.sock.close()
+    log = serial.read_text(errors="replace")
+    assert "init: readiness=ready" in log and "init: deferred=" not in log
+    assert log.count(HOME) == 2 and "workspace: unmounted; USB writes disabled" in log
+    assert log.count("desktop-home: returned complete=yes") == log.count("deskd: exited") == 2
+    assert log.count("intel-desktop: v=1 step=1 sessions=0 frames=0 retired=0 tiles=0 stores=0 invalidations=0") == 2
+    assert "laptop-capture:" not in log and "deskd: gfx-present begin" not in log
+    assert "intel-bootstrap-reset:" not in log and "intel-gfx: intel-" not in log
+
+
+def run(root, recipe, expected, helper=True, stage=None):
+    home = expected == HOME
+    present = home or expected == PRESENT
+    observe = present or expected == OBSERVER
+    progress = trace.seed(RELEASE) if observe else {}
+    extra = []
+    if observe:
+        symbols = subprocess.check_output(["nm", (stage or BUILD / KERNEL) / "srvros.elf"], text=True)
+        if home:
+            assert " T battery_home_desktop_session_run" in symbols
+            assert " T desktop_home_session_run" in symbols
+        else:
+            assert "intel_observation_report" in symbols
+        ring = "gt-bootstrap-ring-check-v1" in recipe
+        entry = ring or "gt-bootstrap-entry-check-v1" in recipe
+        wake = entry or "gt-bootstrap-wake-check-v1" in recipe
+        assert ("intel_ring_entry_run" in symbols) == (present or entry)
+        assert ("intel_gt_wake_probe_report" in symbols) == (present or wake)
+        assert ("intel_air_desktop_open" in symbols) == (home or "gt-desktop-v" in recipe)
+        assert "intel_ring_transition_run" not in symbols
+        for name in ("intel_bdw_gt_bootstrap_run", "intel_bdw_primary_flip_begin"):
+            assert (name in symbols) == present
+        if not present:
+            assert "intel_native_scanout" not in symbols
+        if helper or home:
+            workspace(root, recipe)
+            extra = ["-device", "qemu-xhci,id=xhci", "-drive",
+                     f"if=none,id=stick,format=raw,file={root / 'stick.img'}",
+                     "-device", "usb-storage,drive=stick,bus=xhci.0"]
+    if home:
+        extra.extend(["-qmp", f"unix:{root / 'qmp'},server=on,wait=off"])
+    if stage is None:
+        (root / "loader").mkdir()
+        for path, src in (("srvros.elf", f"{KERNEL}/srvros.elf"),
+                          ("initramfs.tar", "intel-gt-scanout/initramfs.tar" if KERNEL != "intel-gt-early" else "initramfs.tar"),
+                          (boot.AIR_HANDOFF, "intel-gt-early/AIRBOOT.EFI"),
+                          ("loader/BOOTX64.EFI", "limine-binary/BOOTX64.EFI")):
+            (root / path).symlink_to(BUILD / src)
+        prefix = f"boot():/EFI/srvros/{RELEASE}"
+        (root / "loader/limine.conf").write_text(
+            f"timeout: 0\nserial: yes\n\n/Early test\n    protocol: limine\n"
+            f"    path: {prefix}/srvros.elf\n    cmdline: {recipe}\n"
+            f"    module_path: {prefix}/initramfs.tar\n    module_string: initramfs\n")
+        shutil.copy(root / "loader/limine.conf", root / "limine.conf")
+        files = ["srvros.elf", "initramfs.tar", "limine.conf", boot.AIR_HANDOFF,
+                 "loader/BOOTX64.EFI", "loader/limine.conf"]
+        (root / "manifest.json").write_text(json.dumps({"sha256": {f: boot.digest(root / f) for f in files}}))
+    grub = root / "grub.cfg"
+    grub.write_text("serial --unit=0 --speed=115200\nterminal_output console serial\n" +
+                    boot.grub_config("5352-5652", RELEASE, handoff_releases=(RELEASE,) if helper or observe else (),
+                                     trace_releases=(RELEASE,) if observe else ()).replace(
+                        "set timeout=5", "set timeout=0"))
+    loader = root / "BOOTX64.EFI"
+    subprocess.run(["grub-mkstandalone", "-O", "x86_64-efi", "--locales=", "--fonts=",
+                    "--modules=part_gpt fat chain search search_fs_uuid normal serial terminal loadenv",
+                    "-o", loader, f"boot/grub/grub.cfg={grub}"], check=True)
+    disk, serial = root / "esp.img", root / "serial"
+    make_disk(disk, loader, stage or root, RELEASE, progress=progress,
+              efi_fault="missing-helper" if observe and not helper else None)
+    with subprocess.Popen([os.getenv("QEMU", "qemu-system-x86_64"), "-M", "q35,accel=tcg",
+                           "-m", "2G", "-drive", f"if=pflash,format=raw,readonly=on,file={os.environ['OVMF_CODE']}",
+                           "-drive", f"format=raw,file={disk}", "-serial", f"file:{serial}",
+                           "-display", "none", "-monitor", "none", "-no-reboot", "-nic", "none", *extra]) as vm:
+        try:
+            terminal = "intel-early:"
+            if observe:
+                terminal = "laptop-capture: returning to Ubuntu" if helper else "laptop-capture: HALTED"
+            if home:
+                exercise_home(root, serial, vm)
+                terminal = "workspace: unmounted"
+            end = time.monotonic() + 90
+            while time.monotonic() < end and vm.poll() is None:
+                log = serial.read_text(errors="replace") if serial.exists() else ""
+                if terminal in log:
+                    break
+                time.sleep(.2)
+            log = serial.read_text(errors="replace")
+            assert expected in log and terminal in log and "intel-bootstrap-reset:" not in log, log[-1500:]
+            if home:
+                assert "srvros.desktop=session" in log and "srvros.trackpad=gestures" in log
+            elif observe:
+                assert log.count(expected) == 2
+                if "gt-desktop-v3" in recipe:
+                    assert log.count("intel-desktop-pace: fast=0 slow=0 acks=0 masks=0 polling=0") == 1
+                if "gt-desktop-v2" in recipe or "gt-desktop-v3" in recipe:
+                    assert recipe.split().count("srvros.trackpad=gestures") == 1
+                    assert "srvros.trackpad=gestures" in log
+                if "gt-desktop-v" in recipe:
+                    assert log.count("intel-desktop: v=1 step=1 sessions=0 frames=0 retired=0 tiles=0 stores=0 invalidations=0") == 1
+                    assert "intel-desktop-process:" not in log
+                if "gt-bootstrap-scanout-v3" in recipe or "gt-desktop-v" in recipe:
+                    assert log.count("intel-progress: step=0 updates=0") == 2
+                assert ("reset=0 flip=0 measured=0" if present else "wake=0 reset=0 flip=0") in log
+                assert "intel-native-return:" not in log
+                assert log.count("intel-entry-check: stage=0") == (2 if entry else 0)
+                assert log.count("intel-ring-check: attempts=0 writes=0") == (2 if ring else 0)
+                if wake:
+                    assert log.count("intel-wake-check: grants=0 maps=0 retired=0") == 2
+                    assert "intel-wake-census-row:" not in log
+                assert ("saved=yes unmounted=yes" if helper else "saved=NO unmounted=NO") in log
+            else:
+                assert "input: ps2_" not in log
+            if recipe == RECIPE:
+                if helper:
+                    assert log.count("intel-efi-exit: transferred=1 gpu_grant=0") == 1, [
+                        x for x in log.splitlines() if "efi-" in x or "error" in x]
+                else:
+                    assert "intel-efi-exit:" not in log and "intel-efi-import: status=absent" in log
+                assert "intel-efi-import:" in log and "intel-display-observe:" in log, log[-1100:]
+            if stage:
+                review = BUILD / "review" / RELEASE
+                review.mkdir(parents=True, exist_ok=True)
+                (review / ("handoff.log" if helper else "direct.log")).write_text(log)
+            print("PASS Q35", "AIRBOOT" if helper else "direct Limine", expected)
+        finally:
+            if vm.poll() is None:
+                vm.terminate()
+    if observe:
+        blobs = [subprocess.check_output(["mtype", "-i", f"{disk}@@1048576", f"::/EFI/srvros/{name}"])
+                 for name in (trace.GRUB, trace.PROBE)]
+        nonce = trace.decode(progress[trace.GRUB], progress[trace.PROBE], RELEASE)["nonce"]
+        result = trace.decode(*blobs, RELEASE, nonce)
+        if helper:
+            assert result["grub"] == "loaded" and result["probe"] == dict(
+                entered=10, locate=0, allocate=0, capture=0, install=0), result
+        else:
+            assert result["grub"] == "load-failed" and not result["probe"], result
+        if helper or home:
+            verify_saved(root, expected, "gt-desktop-v" in recipe)
+        if stage:
+            (review / ("efi-helper.json" if helper else "efi-fallback.json")).write_text(
+                json.dumps(result, indent=2) + "\n")
+        print("PASS persisted trace", result["grub"], "USB saved" if helper or home else "missing USB halted")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--release":
+        RELEASE = sys.argv[2]
+        if not boot.RELEASE_RE.fullmatch(RELEASE):
+            raise ValueError("Invalid release")
+        stage = boot.STAGE / RELEASE
+        manifest = boot.verify(stage, RELEASE)
+        if not manifest["config_version"].startswith((boot.AIR_HOME, boot.AIR_SCANOUT, boot.AIR_PROGRESS, boot.AIR_PRESENT, boot.AIR_OBSERVER, boot.AIR_RING_CHECK, boot.AIR_ENTRY_CHECK, boot.AIR_WAKE_CHECK)):
+            raise ValueError("Expected a scanout or handoff observation release")
+        RECIPE = (stage / "limine.conf").read_text().split("cmdline: ", 1)[1].splitlines()[0]
+        present = manifest["config_version"].startswith((boot.AIR_PROGRESS, boot.AIR_PRESENT))
+        observer = manifest["config_version"].startswith((boot.AIR_OBSERVER, boot.AIR_RING_CHECK, boot.AIR_ENTRY_CHECK, boot.AIR_WAKE_CHECK))
+        home = manifest["config_version"].startswith(boot.AIR_HOME)
+        if home and "srvros.battery=on" in RECIPE:
+            raise ValueError("The physical battery provider needs a supported ACPI machine")
+        for handoff in (True, False):
+            with tempfile.TemporaryDirectory(prefix="scanout-stage-") as tmp:
+                run(Path(tmp), RECIPE, HOME if home else PRESENT if present else OBSERVER if observer else HALT,
+                    helper=handoff, stage=stage)
+        assert boot.verify(stage, RELEASE) == manifest
+        (BUILD / "review" / RELEASE / ("observer.json" if observer else "scanout.json")).write_text(json.dumps(dict(
+            release=RELEASE, manifest=boot.digest(stage / "manifest.json"),
+            handoff=True, direct=True), indent=2) + "\n")
+        print("PASS exact early release", RELEASE)
+        sys.exit(0)
+    if len(sys.argv) == 3 and sys.argv[1] == "--host-handoff":
+        for fault in range(17):
+            subprocess.run([sys.argv[2], RECIPE, str(fault)], check=True)
+        print("PASS observation stops, token cleanup and retained-state refusals")
+        sys.exit(0)
+    if len(sys.argv) == 3 and sys.argv[1] == "--host":
+        for fault in range(17):
+            subprocess.run([sys.argv[2], RECIPE, str(fault)], check=True)
+        print("PASS early boot sequence and 16 refusals")
+        sys.exit(0)
+    verdict = OBSERVER if KERNEL in ("intel-gt-handoff", "intel-gt-wake-check", "intel-gt-entry-check", "intel-gt-ring-check") else HALT
+    if KERNEL == "intel-gt-scanout":
+        verdict = PRESENT
+        for stale in ("scanout-v1", "scanout-v2", "ring-check-v1"):
+            with tempfile.TemporaryDirectory(prefix="early-air-") as tmp:
+                run(Path(tmp), RECIPE.replace("scanout-v3", stale), "intel-early: refused boot profile")
+    if KERNEL in ("intel-gt-wake-check", "intel-gt-entry-check", "intel-gt-ring-check"):
+        with tempfile.TemporaryDirectory(prefix="early-air-") as tmp:
+            run(Path(tmp), RECIPE.replace(KERNEL.removeprefix("intel-gt-") + "-v1", "scanout-v1"), "intel-early: refused boot profile")
+    if KERNEL == "intel-gt-ring-check":
+        with tempfile.TemporaryDirectory(prefix="early-air-") as tmp:
+            run(Path(tmp), RECIPE.replace("ring-check-v1", "entry-check-v1"), "intel-early: refused boot profile")
+    for args, expected in ((RECIPE, verdict),
+                          (RECIPE + " srvros.intel-park=rc6-drain-v1", "intel-early: refused boot profile")):
+        with tempfile.TemporaryDirectory(prefix="early-air-") as tmp:
+            run(Path(tmp), args, expected)
+    with tempfile.TemporaryDirectory(prefix="early-air-") as tmp:
+        run(Path(tmp), RECIPE, verdict, helper=False)

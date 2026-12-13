@@ -23,7 +23,8 @@ uint64_t process_pid(const struct process *p) {assert(p==(struct process *)1);re
 uint64_t vmm_current_address_space(void) {return address_space;}
 uint64_t vmm_kernel_address_space(void) {return 0x1000;}
 void vmm_switch_address_space(uint64_t space) {assert(space==0x1000 || space==0x2000);address_space=space;}
-bool console_blit_rgb_scaled(uint64_t x,uint64_t y,uint64_t w,uint64_t h,const uint32_t *pixels,uint64_t stride,uint64_t scale) {
+bool console_blit_rgb_scaled_for(uint64_t pid,uint64_t x,uint64_t y,uint64_t w,uint64_t h,const uint32_t *pixels,uint64_t stride,uint64_t scale) {
+    assert(pid == 7);
     (void)x;(void)y;assert(address_space==0x1000 && w*h*4<=65536 && stride==w && scale==1);
     assert(pixels[0]==0x12345678);calls++;return true;
 }

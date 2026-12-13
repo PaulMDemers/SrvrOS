@@ -12,6 +12,7 @@ bool bootlog_extend_capture(void) { return extend_ok; }
 bool bootlog_extend_capture_to(uint64_t capacity) { assert(capacity==BOOTLOG_CAPTURE_CAPACITY || capacity==BOOTLOG_LARGE_CAPTURE_CAPACITY || capacity==BOOTLOG_FULL_CAPTURE_CAPACITY || capacity==BOOTLOG_EXTENDED_CAPTURE_CAPACITY || capacity==BOOTLOG_RADIO_CAPTURE_CAPACITY || capacity==BOOTLOG_CAL5_CAPTURE_CAPACITY);return extend_ok; }
 static unsigned expected_capacity=32;
 static bool mounted=true,io_ok=true,sync_ok=true,corrupt,open_file;
+static const char *snapshot_fixture;
 static uint64_t ticks=10,total=100,clock_us,save_tick_delay;
 static bool tracing,reference=true,power_enabled=true;
 static unsigned cost_reports;
@@ -77,11 +78,15 @@ uint64_t timer_ticks(void) { return ticks; }
 uint64_t timer_monotonic_us(void) { return clock_us; }
 int64_t timer_realtime_us(void) { return 123456789; }
 uint64_t bootlog_total(void) { return total; }
+uint64_t bootlog_snapshot_lines(char *out,uint64_t capacity,uint64_t *seq) {
+    if (!snapshot_fixture) return bootlog_snapshot(out,capacity,seq);
+    size_t n=strlen(snapshot_fixture);assert(n<=capacity);memcpy(out,snapshot_fixture,n);*seq=total;return n;
+}
 uint64_t bootlog_snapshot(char *out,uint64_t capacity,uint64_t *seq) { assert(capacity==snapshot_limit);
     uint64_t n=snapshot_bytes<capacity?snapshot_bytes:capacity,skip=snapshot_bytes-n;
     if(snapshot_bytes==8)memcpy(out,"test log",8);
     else for(uint64_t i=0;i<n;i++)out[i]=(char)((skip+i)%251);
-    *seq=capacity>BOOTLOG_DEFAULT_CAPACITY?snapshot_bytes+(lost_prefix?1:0):total;return n; }
+    *seq=capacity>SRVROS_BOOTLOG_CAPACITY?snapshot_bytes+(lost_prefix?1:0):total;return n; }
 void smc_status(struct srv_smc_status *out) { assert(!depth);*out=(struct srv_smc_status){.version=SRV_SMC_VERSION}; }
 void power_status(struct power_snapshot *out) { assert(!depth);*out=(struct power_snapshot){.state=power_enabled?POWER_ACTIVE:POWER_DISABLED,.flags=3,.package_mw=10000,.active_mhz=2200}; }
 void audio_stream_snapshot(struct srv_pcm_status *out,uint64_t *owner) { assert(!depth);*out=pcm_fixture;*owner=pcm_owner; }
@@ -164,7 +169,11 @@ static void test_sidecar_retention(void) {
     assert(snapshot_limit==BOOTLOG_DEFAULT_CAPACITY && snapshot_limit==65536);
     puts("sidecar-retention: PASS original clocks and immutable copies; incomplete/post-PCM/growth refusal; handle/owner boundaries;64KiB unchanged");
 }
+static bool presenting;
+static bool recent_frame(void) { return presenting; }
+
 int main(void) {
+    assert(sizeof(snapshot)==BOOTLOG_CAL5_CAPTURE_CAPACITY && snapshot_limit==BOOTLOG_DEFAULT_CAPACITY);
     test_sidecar_retention();
     sync_checkpoint(false);assert(!sync_headers && !sync_records && !sync_worst && !sync_usb && !sidecar_reports);
     sync_fixture.enabled=1;sync_fixture.records[0].pid=7;
@@ -227,15 +236,15 @@ int main(void) {
     old_writes=writes;lost_prefix=true;assert(!save("session-a.log") && writes==old_writes);
     lost_prefix=false;corrupt=true;assert(!save("session-a.log"));corrupt=false;
     assert(workspace_log_stop());snapshot_bytes=8;
-    assert(workspace_log_start() && snapshot_limit==BOOTLOG_DEFAULT_CAPACITY);
+    assert(workspace_log_start() && snapshot_limit==SRVROS_BOOTLOG_CAPACITY);
     char initial_log[160];strcpy(initial_log,path);
     snapshot_bytes=BOOTLOG_CAPTURE_CAPACITY+123;total=snapshot_bytes;
     ticks=due;periodic_attempt();
-    assert(enabled && healthy && find(path)->node.size==BOOTLOG_DEFAULT_CAPACITY);
+    assert(enabled && healthy && find(path)->node.size==SRVROS_BOOTLOG_CAPACITY);
     assert(workspace_log_stop());
     assert(find(initial_log)->node.size==8 && !memcmp(find(initial_log)->bytes,"test log",8));
     struct item *tail=find(path);
-    assert(tail && tail->node.size==BOOTLOG_DEFAULT_CAPACITY);
+    assert(tail && tail->node.size==SRVROS_BOOTLOG_CAPACITY);
     for(uint64_t i=0;i<tail->node.size;i++)assert(tail->bytes[i]==(snapshot_bytes-tail->node.size+i)%251);
     puts("workspace-log: PASS periodic and exit snapshots after wrap, boot snapshot retained");
     total=100;
@@ -245,7 +254,7 @@ int main(void) {
     large=find(path);assert(large && large->node.size==snapshot_bytes);
     for(uint64_t i=0;i<snapshot_bytes;i++)assert(large->bytes[i]==i%251);
     old_writes=writes;lost_prefix=true;assert(!save("session-a.log") && writes==old_writes);lost_prefix=false;
-    assert(workspace_log_stop());snapshot_bytes=8;assert(workspace_log_start() && snapshot_limit==BOOTLOG_DEFAULT_CAPACITY);assert(workspace_log_stop());
+    assert(workspace_log_stop());snapshot_bytes=8;assert(workspace_log_start() && snapshot_limit==SRVROS_BOOTLOG_CAPACITY);assert(workspace_log_stop());
     snapshot_bytes=BOOTLOG_FULL_CAPTURE_CAPACITY;extend_ok=false;old_writes=writes;
     assert(!workspace_log_start_full_capture() && writes==old_writes);extend_ok=true;
     assert(workspace_log_start_full_capture() && snapshot_limit==BOOTLOG_FULL_CAPTURE_CAPACITY);
@@ -269,10 +278,10 @@ int main(void) {
 
     large=find(path);assert(large && large->node.size==snapshot_bytes);for(uint64_t i=0;i<snapshot_bytes;i++)assert(large->bytes[i]==i%251);
     old_writes=writes;lost_prefix=true;assert(!save("session-a.log") && writes==old_writes);lost_prefix=false;
-    assert(workspace_log_stop());snapshot_bytes=8;assert(workspace_log_start() && snapshot_limit==BOOTLOG_DEFAULT_CAPACITY);assert(workspace_log_stop());
+    assert(workspace_log_stop());snapshot_bytes=8;assert(workspace_log_start() && snapshot_limit==SRVROS_BOOTLOG_CAPACITY);assert(workspace_log_stop());
     count=0;enabled=false;busy=false;expected_capacity=64;
     capacity_ok=false;assert(!workspace_log_start_checkpoints());capacity_ok=true;
-    assert(workspace_log_start_checkpoints() && snapshot_limit==BOOTLOG_DEFAULT_CAPACITY && retain_checkpoints && checkpoint==0);
+    assert(workspace_log_start_checkpoints() && snapshot_limit==SRVROS_BOOTLOG_CAPACITY && retain_checkpoints && checkpoint==0);
     for(unsigned i=0;i<32;i++) {
         assert(periodic_save());
         char expected[160];snprintf(expected,sizeof(expected),"%s/checkpoint-%02x.log",directory,i);
@@ -355,7 +364,7 @@ int main(void) {
     large=find(path);assert(large && large->node.size==snapshot_bytes);
     for(uint64_t i=0;i<snapshot_bytes;i++)assert(large->bytes[i]==i%251);
     lost_prefix=true;old_writes=writes;assert(!save("session-a.log") && writes==old_writes);lost_prefix=false;
-    assert(workspace_log_stop());snapshot_bytes=8;count=0;assert(workspace_log_start() && snapshot_limit==BOOTLOG_DEFAULT_CAPACITY);assert(workspace_log_stop());
+    assert(workspace_log_stop());snapshot_bytes=8;count=0;assert(workspace_log_start() && snapshot_limit==SRVROS_BOOTLOG_CAPACITY);assert(workspace_log_stop());
     puts("workspace-log: PASS gated writes/readback, collision-safe sessions, periodic readiness, open-file refusal, corruption/sync failure, stop before unmount;immutable full RF proof,rolling desktop tail and phase-boundary fault containment");
 count=0;snapshot_bytes=8;
     assert(workspace_log_start());
@@ -364,10 +373,38 @@ count=0;snapshot_bytes=8;
     busy=true;assert(!workspace_log_ecam_snapshot());busy=false;
     assert(workspace_log_ecam_snapshot() && ecam_saved && strstr(path,"/ecam.log"));
     assert(workspace_log_window_snapshot() && window_saved && strstr(path,"/window.log"));
+    static const char park_rows[]=
+        "laptop-capture: boot options=fixture\n"
+        "intel-park-rc6-clock: v=1 n=0\nintel-park-forcewake: v=2\nintel-park-rewake: v=1\n"
+        "intel-park-guard: v=1\nintel-park-vcs1: v=1\nintel-park-edge: v=1\nintel-park: v=9\n"
+        "laptop-capture: completed=NO\n";
+    snapshot_fixture="irrelevant line\nlaptop-capture: boot options=fixture\n"
+        "intel-park-rc6-clock: v=1 n=0\nintel-park-forcewake: v=2\nintel-park-rewake: v=1\n"
+        "intel-park-guard: v=1\nintel-park-vcs1: v=1\nintel-park-edge: v=1\nintel-park: v=9\n"
+        "intel-park-frame: n=1\nlaptop-capture: completed=NO\n";
+    unsigned before_park_syncs=global_syncs;
+    assert(workspace_log_park_timing_snapshot());
+    struct item *timing=find(path);
+    assert(strstr(path,"/park-timing.log") && timing && timing->node.size==sizeof(park_rows)-1 &&
+           !memcmp(timing->bytes,park_rows,sizeof(park_rows)-1));
+    assert(global_syncs==before_park_syncs);
+    snapshot_fixture=NULL;
+    assert(!workspace_log_park_timing_snapshot());
     old_writes=writes;assert(!workspace_log_window_snapshot() && writes==old_writes);
     old_writes=writes;assert(!workspace_log_ecam_snapshot() && writes==old_writes);
+    old_writes=writes;
+    assert(!workspace_log_stolen_progress(NULL,1) && !workspace_log_stolen_progress("x",0) && !workspace_log_stolen_progress("x",4097));
+    assert(writes==old_writes);
+    enabled=true;assert(!workspace_log_stolen_progress("progress",8));enabled=false;
+    busy=true;assert(!workspace_log_stolen_progress("progress",8));busy=false;
+    for(unsigned i=0;i<32;i++)assert(workspace_log_stolen_progress("progress",8) && strstr(path,"/stolen-progress.log"));
+    old_writes=writes;assert(!workspace_log_stolen_progress("progress",8) && writes==old_writes);
     assert(workspace_log_stop());
-    assert(workspace_log_start() && !ecam_saved && workspace_log_quiesce(5000));
+    assert(workspace_log_start() && !stolen_progress_saves && !ecam_saved && workspace_log_quiesce(5000));
+    corrupt=true;old_writes=flushes;assert(!workspace_log_stolen_progress("progress",8) && !healthy && flushes==old_writes);corrupt=false;
+    assert(workspace_log_start() && workspace_log_quiesce(5000));
+    sync_ok=false;assert(!workspace_log_stolen_progress("progress",8) && !healthy);sync_ok=true;
+    assert(workspace_log_start() && workspace_log_quiesce(5000));
     corrupt=true;assert(!workspace_log_ecam_snapshot() && !ecam_saved && !healthy);corrupt=false;
     old_writes=writes;assert(!workspace_log_ecam_snapshot() && writes==old_writes);
     /* A seven-second write must not turn a ten-second capture cadence into
@@ -381,6 +418,25 @@ count=0;snapshot_bytes=8;
     assert(ticks==capture_start+1500 && due==ticks+1000 && !ready(NULL));
     save_tick_delay=0;io_ok=false;ticks=due;periodic_attempt();assert(!healthy && !enabled && !busy);io_ok=true;
     assert(periodic_deadline(UINT64_MAX-100,UINT64_MAX-1)==UINT64_MAX);
+    count=0;
+    presenting=true;
+    assert(workspace_log_start_home(recent_frame));
+    old_writes=writes;
+    for (int i=0;i<120;i++) {
+        ticks=due;
+        periodic_attempt();
+        assert(due==ticks+10 && !busy && enabled && healthy && !checkpoint);
+    }
+    assert(deferred_checks==120 && writes==old_writes);
+    presenting=false;ticks=due;periodic_attempt();
+    assert(writes==old_writes+1 && checkpoint==1 && due==ticks+1000);
+    presenting=true;ticks=due;periodic_attempt();
+    assert(workspace_log_stop() && writes==old_writes+2 && strstr(path,"exit.log"));
+    assert(workspace_log_start() && !defer_snapshot && !deferred_checks);
+    ticks=due;periodic_attempt();
+    assert(checkpoint==1 && workspace_log_stop());
+    snapshot_bytes=SRVROS_BOOTLOG_CAPACITY;assert(save("wide.log"));assert(find(path)->node.size==SRVROS_BOOTLOG_CAPACITY);
+    snapshot_bytes=8;
     test_wifi_replug_continuation();
     puts("workspace-log-cadence: PASS original1000ticks/64KiB/two-slot bounds, delayed-write drift prevented, overrun skips catch-up, failure stops");
     puts("workspace-log: PASS gated writes/readback, collision-safe sessions, periodic readiness, open-file refusal, corruption/sync failure, stop before unmount");

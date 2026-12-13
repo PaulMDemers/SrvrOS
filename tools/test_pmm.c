@@ -5,8 +5,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 static bool irq_enabled = true;
-static unsigned latency_depth;
-static uint64_t pmm_test_irq_save(void) { bool f = irq_enabled; irq_enabled = false; return f; }
+static unsigned latency_depth, irq_saves;
+static uint64_t pmm_test_irq_save(void) { ++irq_saves; bool f = irq_enabled; irq_enabled = false; return f; }
 static void pmm_test_irq_restore(uint64_t f) { irq_enabled = f; }
 #define SRVROS_PMM_HOST_TEST
 #include "../kernel/src/memory/pmm.c"
@@ -60,7 +60,37 @@ static void release(uint64_t address, unsigned count) {
     uint8_t *p = pmm_phys_to_virt(address);
     for (unsigned i = 0; i < count * 4096; i++) assert(p[i] == PMM_POISON_FREE);
 }
+static void test_tag_range(void) {
+    reset();
+    uint64_t pa = pmm_alloc_frames_tagged(1504, PMM_FRAME_DMA);
+    assert(pa);
+    irq_saves = 0;
+    assert(pmm_frames_have_tag(pa, 1504, PMM_FRAME_DMA) && irq_enabled && irq_saves == 1);
+    const unsigned offsets[] = {0, 752, 1503};
+    irq_enabled = false;
+    for (unsigned i = 0; i < 3; ++i) {
+        uint64_t frame = pa / PMM_FRAME_SIZE + offsets[i];
+        tags[frame] = PMM_FRAME_GENERAL;
+        assert(!pmm_frames_have_tag(pa, 1504, PMM_FRAME_DMA) && !irq_enabled);
+        tags[frame] = PMM_FRAME_DMA;
+        bitmap_set(frame, false);
+        assert(!pmm_frames_have_tag(pa, 1504, PMM_FRAME_DMA) && !irq_enabled);
+        bitmap_set(frame, true);
+    }
+    assert(pmm_frames_have_tag(pa, 1504, PMM_FRAME_DMA) && !irq_enabled);
+    irq_enabled = true;
+    assert(!pmm_frames_have_tag(pa, 0, PMM_FRAME_DMA));
+    assert(!pmm_frames_have_tag(pa, UINT64_MAX, PMM_FRAME_DMA));
+    assert(!pmm_frames_have_tag(pa + 1, 1, PMM_FRAME_DMA));
+    assert(!pmm_frames_have_tag(pa, 1, (enum pmm_frame_tag)255));
+    uint64_t last = (FRAMES - 1) * PMM_FRAME_SIZE;
+    assert(!pmm_frames_have_tag(last, 2, PMM_FRAME_FREE));
+    assert(pmm_frames_have_tag(last, 1, PMM_FRAME_FREE));
+    assert(!pmm_frames_have_tag(last - 4096 * PMM_FRAME_SIZE, 4097, PMM_FRAME_FREE));
+}
+
 int main(void) {
+    test_tag_range();
     reset();
     assert(pmm_frame_has_tag(0,PMM_FRAME_RESERVED));
     assert(pmm_frame_has_tag(0x100000,PMM_FRAME_FREE));

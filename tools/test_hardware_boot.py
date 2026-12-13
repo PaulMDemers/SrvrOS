@@ -6,15 +6,560 @@ import hashlib
 import json
 from pathlib import Path
 import subprocess
+import struct
 import tarfile
 import tempfile
 import unittest
+import zlib
 from unittest.mock import patch
 
 import hardware_boot as boot
 
 
 class InstallTests(unittest.TestCase):
+    def test_wake_check_stage(self):
+        self.check_census_stage("wake-check", 1)
+
+    def test_entry_check_stage(self):
+        self.check_census_stage("entry-check", 2)
+
+    def test_ring_check_stage(self):
+        self.check_census_stage("ring-check", 3)
+
+    def check_census_stage(self, profile, version):
+        for name in ("limine-binary/BOOTX64.EFI", "intel-gt-early/AIRBOOT.EFI",
+                     f"intel-gt-{profile}/srvros.elf", "intel-gt-scanout/initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        with patch.object(boot, "ROOT", self.root), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            release = boot.stage(intel_gt_flush=profile, laptop_probe_volume="37d8c5d0")
+        stage = self.stage / release
+        manifest = boot.verify(stage)
+        self.assertTrue(manifest["source_bound"])
+        self.assertNotIn("native_scanout_version", manifest)
+        self.assertFalse((self.stage / "latest").exists())
+        self.assertEqual((stage / "srvros.elf").read_text(), f"intel-gt-{profile}/srvros.elf")
+        recipe = (stage / "limine.conf").read_text()
+        self.assertIn(f"srvros.intel-ring=gt-bootstrap-{profile}-v1", recipe)
+        self.assertIn("srvros.intel-wake=trial", recipe)
+        self.assertEqual(manifest["wake_census_version"], version)
+        manifest["wake_census_version"] = 2 if version == 3 else 3 - version
+        (stage / "manifest.json").write_text(json.dumps(manifest))
+        with self.assertRaisesRegex(ValueError, "Mismatched wake census"):
+            boot.verify(stage)
+
+    def test_observer_stage(self):
+        for name in ("limine-binary/BOOTX64.EFI", "intel-gt-early/AIRBOOT.EFI",
+                     "intel-gt-handoff/srvros.elf", "intel-gt-scanout/initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        with patch.object(boot, "ROOT", self.root), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            release = boot.stage(intel_gt_flush="handoff", laptop_probe_volume="37d8c5d0")
+        stage = self.stage / release
+        manifest = boot.verify(stage)
+        self.assertTrue(manifest["source_bound"])
+        self.assertNotIn("native_scanout_version", manifest)
+        self.assertFalse((self.stage / "latest").exists())
+        self.assertEqual((stage / "srvros.elf").read_text(), "intel-gt-handoff/srvros.elf")
+        recipe = (stage / "limine.conf").read_text()
+        self.assertIn("srvros.intel-ring=gt-bootstrap-handoff-v1", recipe)
+        self.assertIn("srvros.intel-wake=disabled", recipe)
+        del manifest["efi_trace_version"]
+        (stage / "manifest.json").write_text(json.dumps(manifest))
+        with self.assertRaisesRegex(ValueError, "Incomplete handoff"):
+            boot.verify(stage)
+
+    def test_early_trace_order_and_refusal(self):
+        trace = boot.air_efi_trace
+        release = "a"*16
+        files = trace.seed(release)
+        data = bytearray(files[trace.PROBE])
+        def decode():
+            return trace.decode(files[trace.GRUB], data, release)
+        def mark(name, value):
+            offset = (trace.STAGES.index(name)+1)*64
+            data[offset:offset+64] = f"{name} {value:016x}\n".encode().ljust(64, b"\0")
+        mark("entered", 10)
+        mark("locate", 0)
+        self.assertEqual(decode()["probe"], {"entered":10, "locate":0})
+        mark("capture", (1<<32)|4)
+        with self.assertRaisesRegex(ValueError, "sequence"):
+            decode()
+        mark("allocate", 0)
+        data[384:448] = b"refused FirmwareActivity\n".ljust(64, b"\0")
+        self.assertEqual(decode()["refusal"], "FirmwareActivity")
+        mark("install", 0)
+        with self.assertRaisesRegex(ValueError, "refusal"):
+            decode()
+
+    def test_ordinary_air_desktop(self):
+        self.air_host.return_value = True
+        for name in ("limine-binary/BOOTX64.EFI", "intel-gt-early/AIRBOOT.EFI",
+                     "air72-desktop/srvros.elf", "initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        for opts in ({}, dict(desktop_basic=True), dict(desktop_battery=True),
+                     dict(desktop_battery=True, desktop_services=True)):
+            with patch.object(boot, "ROOT", self.root), patch.object(
+                    boot.subprocess, "check_output", side_effect=["a"*40, ""]), patch.object(
+                    boot.subprocess, "run") as strip:
+                release = boot.stage(desktop_volume="37d8c5d0", **opts)
+            strip.assert_called_once()
+            command = strip.call_args.args[0]
+            self.assertEqual(command[:2], ["objcopy", "--strip-debug"])
+            self.assertEqual(Path(command[2]).parent.parent, self.stage)
+            self.assertTrue(strip.call_args.kwargs["check"])
+            stage = self.stage / release
+            m = boot.verify(stage)
+            self.assertTrue(m["config_version"].startswith(boot.AIR_HOME))
+            self.assertTrue(m["source_bound"])
+            self.assertEqual((stage / "srvros.elf").read_text(), "air72-desktop/srvros.elf")
+            cfg = (stage / "limine.conf").read_text()
+            self.assertIn("srvros.desktop=session", cfg)
+            self.assertEqual("srvros.battery=on" in cfg, bool(opts.get("desktop_battery")))
+            self.assertNotRegex(cfg, r"trial|srvros.capture|srvros.intel-")
+            m.pop("efi_config_handoff")
+            (stage / "manifest.json").write_text(json.dumps(m))
+            with self.assertRaisesRegex(ValueError, "Air Home"):
+                boot.verify(stage)
+        with self.assertRaises(ValueError):
+            boot.limine_config(release, boot.AIR_HOME+"v72-desktop-37d8c5d0")
+
+    def test_native_desktop_stage(self):
+        for name in ("limine-binary/BOOTX64.EFI", "intel-gt-early/AIRBOOT.EFI",
+                     "intel-gt-desktop/srvros.elf", "initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        with patch.object(boot, "ROOT", self.root), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            release = boot.stage(intel_gt_flush="desktop", laptop_probe_volume="37d8c5d0")
+        stage = self.stage / release
+        manifest = boot.verify(stage)
+        self.assertEqual(manifest["desktop_present_version"], 3)
+        self.assertFalse((self.stage / "latest").exists())
+        self.assertEqual((stage / "srvros.elf").read_text(), "intel-gt-desktop/srvros.elf")
+        self.assertEqual((stage / "initramfs.tar").read_text(), "initramfs.tar")
+        config = (stage / "limine.conf").read_text()
+        self.assertIn("srvros.intel-ring=gt-desktop-v3", config)
+        self.assertEqual(config.split().count("srvros.trackpad=gestures"), 1)
+        previous = manifest["config_version"].replace(boot.AIR_DESKTOP_PACED, boot.AIR_DESKTOP_INPUT)
+        self.assertIn("srvros.intel-ring=gt-desktop-v2", boot.limine_config(release, previous))
+        old = previous.replace(boot.AIR_DESKTOP_INPUT, boot.AIR_DESKTOP)
+        self.assertIn("srvros.intel-ring=gt-desktop-v1", boot.limine_config(release, old))
+        self.assertNotIn("srvros.trackpad=", boot.limine_config(release, old))
+        (stage / "manifest.json").write_text(json.dumps({**manifest, "desktop_present_version": 1}))
+        with self.assertRaisesRegex(ValueError, "Incomplete native desktop"):
+            boot.verify(stage)
+        for key in ("desktop_present_version", "progress_updates"):
+            invalid = manifest.copy()
+            del invalid[key]
+            (stage / "manifest.json").write_text(json.dumps(invalid))
+            with self.assertRaisesRegex(ValueError, "Incomplete native desktop"):
+                boot.verify(stage)
+
+    def test_native_scanout_stage(self):
+        for name in ("limine-binary/BOOTX64.EFI", "intel-gt-early/AIRBOOT.EFI",
+                     "intel-gt-scanout/srvros.elf", "intel-gt-scanout/initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        with patch.object(boot, "ROOT", self.root), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            release = boot.stage(intel_gt_flush="scanout", laptop_probe_volume="37d8c5d0")
+        stage = self.stage / release
+        manifest = boot.verify(stage)
+        self.assertTrue(manifest["source_bound"])
+        self.assertEqual(manifest["native_scanout_version"], 3)
+        self.assertEqual(manifest["efi_trace_version"], 1)
+        self.assertEqual(manifest["progress_updates"], 64)
+        legacy = manifest.copy()
+        del legacy["progress_updates"]
+        for old in (legacy, {**legacy, "peer_steps_version": 1}, {**legacy, "progress_updates": 50},
+                    {**legacy, "progress_updates": 59}):
+            (stage / "manifest.json").write_text(json.dumps(old))
+            self.assertEqual(boot.verify(stage), old)
+        for invalid in ({**manifest, "peer_steps_version": 1}, {**legacy, "peer_steps_version": 2}):
+            (stage / "manifest.json").write_text(json.dumps(invalid))
+            with self.assertRaisesRegex(ValueError, "Incomplete native scanout"):
+                boot.verify(stage)
+        for key in ("native_scanout_version", "efi_trace_version", "efi_config_handoff", "progress_updates"):
+            (stage / "manifest.json").write_text(json.dumps({**manifest, key: 0}))
+            with self.assertRaisesRegex(ValueError, "Incomplete native scanout"):
+                boot.verify(stage)
+        self.assertFalse((self.stage / "latest").exists())
+        self.assertEqual((stage / boot.AIR_HANDOFF).read_text(), "intel-gt-early/AIRBOOT.EFI")
+        self.assertEqual((stage / "srvros.elf").read_text(), "intel-gt-scanout/srvros.elf")
+        self.assertEqual((stage / "initramfs.tar").read_text(), "intel-gt-scanout/initramfs.tar")
+        self.assertIn("srvros.intel-ring=gt-bootstrap-scanout-v3", (stage / "limine.conf").read_text())
+        del manifest["sha256"][boot.AIR_HANDOFF]
+        (stage / "manifest.json").write_text(json.dumps(manifest))
+        with self.assertRaisesRegex(ValueError, "Incomplete native scanout"):
+            boot.verify(stage)
+
+    def test_stage_and_bank_keep_initramfs_sparse_and_exact(self):
+        from workflow.media import durable_copy
+
+        for name in ('limine-binary/BOOTX64.EFI', 'kernel/srvros.elf'):
+            path = self.root / 'build' / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        original = self.root / 'build/initramfs.tar'
+        original.write_bytes(b'header' + bytes(8 * 1024 * 1024) + b'payload' + bytes(2 * 1024 * 1024))
+        original.chmod(0o640)
+        source_hash = boot.digest(original)
+        with (
+            patch.object(boot, 'ROOT', self.root),
+            patch.object(boot.subprocess, 'check_output', side_effect=['tested-source', '']),
+        ):
+            release = boot.stage()
+
+        staged, bank = self.stage / release, self.root / 'bank'
+        original_stat = original.stat()
+        durable_copy(staged, bank, sparse_initramfs=True)
+        self.assertEqual(boot.verify(staged, release), boot.verify(bank, release))
+        for directory in (staged, bank):
+            archive = directory / 'initramfs.tar'
+            copied_stat = archive.stat()
+            self.assertEqual(boot.digest(archive), source_hash)
+            self.assertEqual(copied_stat.st_mode, original_stat.st_mode)
+            self.assertLess(copied_stat.st_blocks * 512, original_stat.st_size // 2)
+
+    def test_gt_bootstrap_dedicated_stage_and_original_recipe(self):
+        version='ram-usb-v1-intel-gt-bootstrap-laptop-probe-37d8c5d0-auto-return'
+        for name in ('limine-binary/BOOTX64.EFI','kernel/srvros.elf','intel-gt-bootstrap/srvros.elf','initramfs.tar'):
+            path=self.root/'build'/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(name)
+        with patch.object(boot,'ROOT',self.root),patch.object(boot.subprocess,'check_output',side_effect=['tested-source','']):
+            release=boot.stage(intel_gt_bootstrap=True,laptop_probe_volume='37d8c5d0')
+        self.assertEqual((self.stage/release/'srvros.elf').read_text(),'intel-gt-bootstrap/srvros.elf')
+        self.assertEqual(boot.verify(self.stage/release)['config_version'],version)
+        from intel_gt_bootstrap import bootstrap_recipe
+        cmd=next(l.split('cmdline:',1)[1].strip() for l in (self.stage/release/'limine.conf').read_text().splitlines() if 'cmdline:' in l)
+        self.assertEqual(bootstrap_recipe(cmd),dict(volume='37d8c5d0',release=release));self.assertEqual(len(cmd.split()),15)
+
+    def test_command_memory_dedicated_stage_and_original_recipe(self):
+        version='ram-usb-v1-intel-command-memory-laptop-probe-37d8c5d0-auto-return'
+        for name in ('limine-binary/BOOTX64.EFI','kernel/srvros.elf','intel-ggtt-native/srvros.elf','intel-command-memory/srvros.elf','initramfs.tar'):
+            path=self.root/'build'/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(name)
+        with patch.object(boot,'ROOT',self.root),patch.object(boot.subprocess,'check_output',side_effect=['tested-source','']):
+            release=boot.stage(intel_command_memory=True,laptop_probe_volume='37d8c5d0')
+        self.assertEqual((self.stage/release/'srvros.elf').read_text(),'intel-command-memory/srvros.elf')
+        self.assertEqual(boot.verify(self.stage/release)['config_version'],version)
+        from intel_vtd_native import drain_recipe
+        cmd=next(l.split('cmdline:',1)[1].strip() for l in (self.stage/release/'limine.conf').read_text().splitlines() if 'cmdline:' in l)
+        self.assertEqual(drain_recipe(cmd),dict(volume='37d8c5d0',release=release));self.assertEqual(len(cmd.split()),15)
+
+    def test_ggtt_combined_dedicated_stage_and_legacy_recipe(self):
+        version='ram-usb-v3-intel-ggtt-invalidate-laptop-probe-37d8c5d0-auto-return'
+        for name in ('limine-binary/BOOTX64.EFI','kernel/srvros.elf','intel-ggtt-native/srvros.elf','initramfs.tar'):
+            path=self.root/'build'/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(name)
+        with patch.object(boot,'ROOT',self.root),patch.object(boot.subprocess,'check_output',side_effect=['tested-source','']):
+            release=boot.stage(intel_ggtt_invalidate=True,laptop_probe_volume='37d8c5d0')
+        self.assertEqual((self.stage/release/'srvros.elf').read_text(),'intel-ggtt-native/srvros.elf')
+        self.assertEqual(boot.verify(self.stage/release)['config_version'],version)
+        from intel_vtd_native import drain_recipe
+        cmd=next(l.split('cmdline:',1)[1].strip() for l in (self.stage/release/'limine.conf').read_text().splitlines() if 'cmdline:' in l)
+        self.assertEqual(drain_recipe(cmd),dict(volume='37d8c5d0',release=release))
+
+    def test_vtd_drain_dedicated_stage_and_recipe(self):
+        version='ram-usb-v1-intel-vtd-drain-laptop-probe-37d8c5d0-auto-return'
+        for name in ('limine-binary/BOOTX64.EFI','kernel/srvros.elf','intel-source-requester/srvros.elf','intel-vtd-drain/srvros.elf','initramfs.tar'):
+            path=self.root/'build'/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(name)
+        with patch.object(boot,'ROOT',self.root),patch.object(boot.subprocess,'check_output',side_effect=['tested-source','']):
+            release=boot.stage(intel_vtd_drain=True,laptop_probe_volume='37d8c5d0')
+        self.assertEqual((self.stage/release/'srvros.elf').read_text(),'intel-vtd-drain/srvros.elf')
+        self.assertEqual(boot.verify(self.stage/release)['config_version'],version)
+        from intel_vtd_native import drain_recipe
+        cmd=next(l.split('cmdline:',1)[1].strip() for l in (self.stage/release/'limine.conf').read_text().splitlines() if 'cmdline:' in l)
+        self.assertEqual(drain_recipe(cmd),dict(volume='37d8c5d0',release=release));self.assertEqual(len(cmd.split()),15)
+
+    def test_source_audit_dedicated_stage_and_recipe(self):
+        version='ram-usb-v1-intel-source-audit-laptop-probe-37d8c5d0-auto-return'
+        for name in ('limine-binary/BOOTX64.EFI','kernel/srvros.elf','intel-source-requester/srvros.elf','intel-source-audit/srvros.elf','initramfs.tar'):
+            path=self.root/'build'/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(name)
+        with patch.object(boot,'ROOT',self.root),patch.object(boot.subprocess,'check_output',side_effect=['tested-source','']):
+            release=boot.stage(intel_source_audit=True,laptop_probe_volume='37d8c5d0')
+        self.assertEqual((self.stage/release/'srvros.elf').read_text(),'intel-source-audit/srvros.elf')
+        self.assertEqual(boot.verify(self.stage/release)['config_version'],version)
+        from intel_source_audit import audit_recipe
+        cmd=next(l.split('cmdline:',1)[1].strip() for l in (self.stage/release/'limine.conf').read_text().splitlines() if 'cmdline:' in l)
+        self.assertEqual(audit_recipe(cmd),dict(volume='37d8c5d0',release=release));self.assertEqual(len(cmd.split()),15)
+
+    def test_source_audit_refuses_mixed_profile_before_artifacts(self):
+        for options in ({},dict(laptop_probe_volume='37d8c5d0',intel_source_requester=True),dict(laptop_probe_volume='37d8c5d0',intel_startup_buffers=True),dict(laptop_probe_volume='37d8c5d0',hold_on_failure=True),dict(laptop_probe_volume='37d8c5d0',desktop_audio=True),dict(laptop_probe_volume='37d8c5d0',repeat=2),dict(laptop_probe_volume='37d8c5d0',desktop_scale=2)):
+            with self.assertRaises(ValueError):boot.stage(intel_source_audit=True,**options)
+
+    def test_source_engines_dedicated_stage_and_recipe(self):
+        version='ram-usb-v1-intel-source-engines-laptop-probe-37d8c5d0-auto-return'
+        for name in ('limine-binary/BOOTX64.EFI','kernel/srvros.elf','intel-source-requester/srvros.elf','intel-source-engines/srvros.elf','initramfs.tar'):
+            path=self.root/'build'/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(name)
+        with patch.object(boot,'ROOT',self.root),patch.object(boot.subprocess,'check_output',side_effect=['tested-source','']):
+            release=boot.stage(intel_source_engines=True,laptop_probe_volume='37d8c5d0')
+        self.assertEqual((self.stage/release/'srvros.elf').read_text(),'intel-source-engines/srvros.elf')
+        self.assertEqual(boot.verify(self.stage/release)['config_version'],version)
+        from intel_source_engines import engines_recipe
+        cmd=next(l.split('cmdline:',1)[1].strip() for l in (self.stage/release/'limine.conf').read_text().splitlines() if 'cmdline:' in l)
+        self.assertEqual(engines_recipe(cmd),dict(volume='37d8c5d0',release=release));self.assertEqual(len(cmd.split()),15)
+
+    def test_source_engines_refuses_mixed_profile_before_artifacts(self):
+        for options in ({},dict(laptop_probe_volume='37d8c5d0',intel_source_requester=True),dict(laptop_probe_volume='37d8c5d0',intel_startup_buffers=True),dict(laptop_probe_volume='37d8c5d0',hold_on_failure=True),dict(laptop_probe_volume='37d8c5d0',desktop_audio=True),dict(laptop_probe_volume='37d8c5d0',repeat=2),dict(laptop_probe_volume='37d8c5d0',desktop_scale=2)):
+            with self.assertRaises(ValueError):boot.stage(intel_source_engines=True,**options)
+
+    def test_source_requester_dedicated_stage_and_recipe(self):
+        version='ram-usb-v1-intel-source-requester-laptop-probe-37d8c5d0-auto-return'
+        for name in ('limine-binary/BOOTX64.EFI','kernel/srvros.elf','intel-startup-source/srvros.elf','intel-source-requester/srvros.elf','initramfs.tar'):
+            path=self.root/'build'/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(name)
+        with patch.object(boot,'ROOT',self.root),patch.object(boot.subprocess,'check_output',side_effect=['tested-source','']):
+            release=boot.stage(intel_source_requester=True,laptop_probe_volume='37d8c5d0')
+        self.assertEqual((self.stage/release/'srvros.elf').read_text(),'intel-source-requester/srvros.elf')
+        self.assertEqual(boot.verify(self.stage/release)['config_version'],version)
+        from intel_source_requester import requester_recipe
+        cmd=next(l.split('cmdline:',1)[1].strip() for l in (self.stage/release/'limine.conf').read_text().splitlines() if 'cmdline:' in l)
+        self.assertEqual(requester_recipe(cmd),dict(volume='37d8c5d0',release=release))
+        self.assertEqual(len(cmd.split()),15)
+
+    def test_source_requester_refuses_mixed_profile_before_artifacts(self):
+        for options in ({},dict(laptop_probe_volume='37d8c5d0',intel_startup_buffers=True),dict(laptop_probe_volume='37d8c5d0',intel_startup_source=True),dict(laptop_probe_volume='37d8c5d0',hold_on_failure=True),dict(laptop_probe_volume='37d8c5d0',desktop_audio=True),dict(laptop_probe_volume='37d8c5d0',repeat=2),dict(laptop_probe_volume='37d8c5d0',desktop_scale=2)):
+            with self.assertRaises(ValueError):boot.stage(intel_source_requester=True,**options)
+
+    def test_startup_transfer_dedicated_stage_and_recipe(self):
+        version='ram-usb-v1-intel-startup-transfer-laptop-probe-37d8c5d0-auto-return'
+        for name in ('limine-binary/BOOTX64.EFI','kernel/srvros.elf','intel-startup-source/srvros.elf','intel-startup-transfer/srvros.elf','initramfs.tar'):
+            path=self.root/'build'/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(name)
+        with patch.object(boot,'ROOT',self.root),patch.object(boot.subprocess,'check_output',side_effect=['tested-source','']):
+            release=boot.stage(intel_startup_transfer=True,laptop_probe_volume='37d8c5d0')
+        self.assertEqual((self.stage/release/'srvros.elf').read_text(),'intel-startup-transfer/srvros.elf')
+        self.assertEqual(boot.verify(self.stage/release)['config_version'],version)
+        from intel_startup_transfer import transfer_recipe
+        cmd=next(l.split('cmdline:',1)[1].strip() for l in (self.stage/release/'limine.conf').read_text().splitlines() if 'cmdline:' in l)
+        self.assertEqual(transfer_recipe(cmd),dict(volume='37d8c5d0',release=release))
+        self.assertEqual(len(cmd.split()),15)
+
+    def test_startup_transfer_refuses_mixed_profile_before_artifacts(self):
+        for options in ({},dict(laptop_probe_volume='37d8c5d0',intel_startup_buffers=True),dict(laptop_probe_volume='37d8c5d0',intel_startup_source=True),dict(laptop_probe_volume='37d8c5d0',hold_on_failure=True),dict(laptop_probe_volume='37d8c5d0',desktop_audio=True),dict(laptop_probe_volume='37d8c5d0',repeat=2),dict(laptop_probe_volume='37d8c5d0',desktop_scale=2)):
+            with self.assertRaises(ValueError):boot.stage(intel_startup_transfer=True,**options)
+
+    def test_startup_buffers_dedicated_stage_and_recipe(self):
+        version='ram-usb-v1-intel-startup-buffers-laptop-probe-37d8c5d0-auto-return'
+        for name in ('limine-binary/BOOTX64.EFI','kernel/srvros.elf','intel-startup-source/srvros.elf','intel-startup-buffers/srvros.elf','initramfs.tar'):
+            path=self.root/'build'/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(name)
+        with patch.object(boot,'ROOT',self.root),patch.object(boot.subprocess,'check_output',side_effect=['tested-source','']):
+            release=boot.stage(intel_startup_buffers=True,laptop_probe_volume='37d8c5d0')
+        self.assertEqual((self.stage/release/'srvros.elf').read_text(),'intel-startup-buffers/srvros.elf')
+        self.assertEqual(boot.verify(self.stage/release)['config_version'],version)
+        from intel_startup_buffers import buffers_recipe
+        cmd=next(l.split('cmdline:',1)[1].strip() for l in (self.stage/release/'limine.conf').read_text().splitlines() if 'cmdline:' in l)
+        self.assertEqual(buffers_recipe(cmd),dict(volume='37d8c5d0',release=release))
+        self.assertEqual(len(cmd.split()),15)
+
+    def test_completion_dedicated_image(self):
+        version='ram-usb-v1-intel-completion-laptop-probe-37d8c5d0-auto-return'
+        config=boot.limine_config('0123456789abcdef',version)
+        self.assertTrue(boot.LAPTOP_PROBE_RE.fullmatch(version))
+        for name in ('limine-binary/BOOTX64.EFI','kernel/srvros.elf','intel-completion/srvros.elf','initramfs.tar'):
+            p=self.root/'build'/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_text(name)
+        with patch.object(boot,'ROOT',self.root),patch.object(boot.subprocess,'check_output',side_effect=['tested-source','']):
+            release=boot.stage(intel_completion_audit=True,laptop_probe_volume='37d8c5d0')
+        self.assertEqual((self.stage/release/'srvros.elf').read_text(),'intel-completion/srvros.elf')
+        self.assertEqual(boot.verify(self.stage/release)['config_version'],version)
+
+    def test_pinned_reader_dedicated_image(self):
+        version='ram-usb-v1-intel-readers-laptop-probe-37d8c5d0-auto-return'
+        config=boot.limine_config('0123456789abcdef',version)
+        self.assertTrue(boot.LAPTOP_PROBE_RE.fullmatch(version))
+        for name in ('limine-binary/BOOTX64.EFI','kernel/srvros.elf','intel-readers/srvros.elf','initramfs.tar'):
+            p=self.root/'build'/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_text(name)
+        with patch.object(boot,'ROOT',self.root),patch.object(boot.subprocess,'check_output',side_effect=['tested-source','']):
+            release=boot.stage(intel_reader_audit=True,laptop_probe_volume='37d8c5d0')
+        self.assertEqual((self.stage/release/'srvros.elf').read_text(),'intel-readers/srvros.elf')
+        self.assertEqual(boot.verify(self.stage/release)['config_version'],version)
+
+    def test_intel_wake_dedicated_image(self):
+        version='ram-usb-v1-intel-wake-laptop-probe-37d8c5d0-auto-return'
+        config=boot.limine_config('0123456789abcdef',version)
+        for token in ('srvros.intel-wake=trial','srvros.intel-firmware=read-only','srvros.intel-gt-preflight=read-only','srvros.intel-handoff=qualify','srvros.capture-failure=reboot'):
+            self.assertIn(token,config)
+        for options in ({},dict(laptop_probe_volume='37d8c5d0',intel_gt_firmware_capture=True),dict(laptop_probe_volume='37d8c5d0',hold_on_failure=True),dict(laptop_probe_volume='37d8c5d0',aml_capture=True)):
+            with self.assertRaises(ValueError):boot.stage(intel_wake_trial=True,**options)
+        for name in ('limine-binary/BOOTX64.EFI','kernel/srvros.elf','intel-wake/srvros.elf','initramfs.tar'):
+            p=self.root/'build'/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_text(name)
+        with patch.object(boot,'ROOT',self.root),patch.object(boot.subprocess,'check_output',side_effect=['tested-source','']):
+            release=boot.stage(intel_wake_trial=True,laptop_probe_volume='37d8c5d0')
+        self.assertEqual((self.stage/release/'srvros.elf').read_text(),'intel-wake/srvros.elf')
+        self.assertEqual(boot.verify(self.stage/release)['config_version'],version)
+
+    def test_intel_firmware_observation_profile(self):
+        version='ram-usb-v1-intel-gt-firmware-laptop-probe-37d8c5d0-auto-return'
+        config=boot.limine_config('0123456789abcdef',version)
+        self.assertTrue(boot.LAPTOP_PROBE_RE.fullmatch(version))
+        for token in ('srvros.capture=intel-display','srvros.intel-backing=read-only','srvros.intel-cache=read-only','srvros.intel-window=read-only','srvros.intel-handoff=qualify','srvros.intel-gt-preflight=read-only','srvros.intel-firmware=read-only','srvros.capture-failure=reboot'):
+            self.assertIn(token,config)
+        for token in ('srvros.audio=','srvros.aml=','srvros.battery=','srvros.intel-wake='):
+            self.assertNotIn(token,config)
+        for options in ({},dict(laptop_probe_volume='37d8c5d0',intel_gt_preflight_capture=True),dict(laptop_probe_volume='37d8c5d0',hold_on_failure=True),dict(laptop_probe_volume='37d8c5d0',haswell_alias_context=True)):
+            with self.assertRaises(ValueError):boot.stage(intel_gt_firmware_capture=True,**options)
+        for name in ('limine-binary/BOOTX64.EFI','kernel/srvros.elf','initramfs.tar'):
+            path=self.root/'build'/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(name)
+        with patch.object(boot,'ROOT',self.root),patch.object(boot.subprocess,'check_output',side_effect=['tested-source','']):
+            release=boot.stage(intel_gt_firmware_capture=True,laptop_probe_volume='37d8c5d0')
+        self.assertEqual(boot.verify(self.stage/release)['config_version'],version)
+
+    def test_intel_display_observation_profile(self):
+        version='ram-usb-v1-intel-display-laptop-probe-37d8c5d0-auto-return'
+        config=boot.limine_config('0123456789abcdef',version)
+        self.assertTrue(boot.LAPTOP_PROBE_RE.fullmatch(version))
+        for token in ('srvros.capture=intel-display','srvros.storage=ram','srvros.capture-failure=reboot','srvros.workspace-volume=37d8c5d0'):
+            self.assertIn(token,config)
+        for token in ('srvros.laptop-services','srvros.aml','srvros.audio','srvros.ap=','srvros.battery='):
+            self.assertNotIn(token,config)
+        with self.assertRaises(ValueError):boot.stage(intel_display_capture=True)
+        for options in (dict(hold_on_failure=True),dict(aml_capture=True),dict(cpu_load_capture=True),dict(battery_air61=True),dict(desktop_scale=2),dict(repeat=2),dict(posix_capture=True),dict(diagnostic=True),dict(storage_wait_capture=True)):
+            with self.subTest(options=options),self.assertRaises(ValueError):
+                boot.stage(intel_display_capture=True,laptop_probe_volume='37d8c5d0',**options)
+        for name in ('limine-binary/BOOTX64.EFI','kernel/srvros.elf','initramfs.tar'):
+            path=self.root/'build'/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(name)
+        with patch.object(boot,'ROOT',self.root),patch.object(boot.subprocess,'check_output',side_effect=['tested-source','']):
+            release=boot.stage(intel_display_capture=True,laptop_probe_volume='37d8c5d0')
+        self.assertEqual(boot.verify(self.stage/release)['config_version'],version)
+        self.assertEqual((self.stage/release/'srvros.elf').read_text(),'kernel/srvros.elf')
+
+    def test_intel_backing_observation_profile(self):
+        version='ram-usb-v1-intel-backing-laptop-probe-37d8c5d0-auto-return'
+        config=boot.limine_config('0123456789abcdef',version)
+        self.assertTrue(boot.LAPTOP_PROBE_RE.fullmatch(version))
+        for token in ('srvros.capture=intel-display','srvros.intel-backing=read-only','srvros.capture-failure=reboot'):
+            self.assertIn(token,config)
+        with self.assertRaises(ValueError):boot.stage(intel_backing_capture=True)
+        for options in (dict(intel_display_capture=True),dict(hold_on_failure=True),dict(aml_capture=True),dict(desktop_scale=2),dict(repeat=2),dict(posix_capture=True),dict(diagnostic=True)):
+            with self.subTest(options=options),self.assertRaises(ValueError):
+                boot.stage(intel_backing_capture=True,laptop_probe_volume='37d8c5d0',**options)
+        for name in ('limine-binary/BOOTX64.EFI','kernel/srvros.elf','initramfs.tar'):
+            path=self.root/'build'/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(name)
+        with patch.object(boot,'ROOT',self.root),patch.object(boot.subprocess,'check_output',side_effect=['tested-source','']):
+            release=boot.stage(intel_backing_capture=True,laptop_probe_volume='37d8c5d0')
+        self.assertEqual(boot.verify(self.stage/release)['config_version'],version)
+
+    def test_intel_dma_profile(self):
+        version='ram-usb-v1-intel-dma-laptop-probe-37d8c5d0-auto-return'
+        config=boot.limine_config('0123456789abcdef',version)
+        for token in ('srvros.capture=intel-display','srvros.intel-backing=read-only','srvros.intel-dma=read-only','srvros.capture-failure=reboot'):
+            self.assertIn(token,config)
+        self.assertNotIn('srvros.intel-lifetime=',config)
+        for options in (dict(),dict(laptop_probe_volume='37d8c5d0',intel_lifetime_capture=True),dict(laptop_probe_volume='37d8c5d0',haswell_backing_capture=True),dict(laptop_probe_volume='37d8c5d0',hold_on_failure=True)):
+            with self.assertRaises(ValueError):boot.stage(intel_dma_capture=True,**options)
+
+    def test_intel_window_observation_profile(self):
+        version='ram-usb-v1-intel-window-laptop-probe-37d8c5d0-auto-return'
+        config=boot.limine_config('0123456789abcdef',version)
+        self.assertTrue(boot.LAPTOP_PROBE_RE.fullmatch(version))
+        for token in ('srvros.capture=intel-display','srvros.intel-backing=read-only','srvros.intel-cache=read-only','srvros.intel-window=read-only','srvros.capture-failure=reboot'):
+            self.assertIn(token,config)
+        for options in ({},dict(laptop_probe_volume='37d8c5d0',intel_cache_capture=True),dict(laptop_probe_volume='37d8c5d0',hold_on_failure=True),dict(laptop_probe_volume='37d8c5d0',haswell_firmware_capture=True)):
+            with self.assertRaises(ValueError):boot.stage(intel_window_capture=True,**options)
+        for name in ('limine-binary/BOOTX64.EFI','kernel/srvros.elf','initramfs.tar'):
+            path=self.root/'build'/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(name)
+        with patch.object(boot,'ROOT',self.root),patch.object(boot.subprocess,'check_output',side_effect=['tested-source','']):
+            release=boot.stage(intel_window_capture=True,laptop_probe_volume='37d8c5d0')
+        self.assertEqual(boot.verify(self.stage/release)['config_version'],version)
+
+    def test_intel_handoff_profile(self):
+        version='ram-usb-v1-intel-handoff-laptop-probe-37d8c5d0-auto-return'
+        config=boot.limine_config('0123456789abcdef',version)
+        self.assertTrue(boot.LAPTOP_PROBE_RE.fullmatch(version))
+        for token in ('srvros.capture=intel-display','srvros.intel-backing=read-only','srvros.intel-cache=read-only','srvros.intel-window=read-only','srvros.intel-handoff=qualify','srvros.capture-failure=reboot'):
+            self.assertIn(token,config)
+        for options in ({},dict(laptop_probe_volume='37d8c5d0',intel_cache_capture=True),dict(laptop_probe_volume='37d8c5d0',hold_on_failure=True),dict(laptop_probe_volume='37d8c5d0',haswell_firmware_capture=True)):
+            with self.assertRaises(ValueError):boot.stage(intel_handoff_capture=True,**options)
+        for name in ('limine-binary/BOOTX64.EFI','kernel/srvros.elf','initramfs.tar'):
+            path=self.root/'build'/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(name)
+        with patch.object(boot,'ROOT',self.root),patch.object(boot.subprocess,'check_output',side_effect=['tested-source','']):
+            release=boot.stage(intel_handoff_capture=True,laptop_probe_volume='37d8c5d0')
+        self.assertEqual(boot.verify(self.stage/release)['config_version'],version)
+
+    def test_intel_gt_preflight_profile(self):
+        version='ram-usb-v1-intel-gt-preflight-laptop-probe-37d8c5d0-auto-return'
+        config=boot.limine_config('0123456789abcdef',version)
+        self.assertTrue(boot.LAPTOP_PROBE_RE.fullmatch(version))
+        for token in ('srvros.capture=intel-display','srvros.intel-backing=read-only','srvros.intel-cache=read-only','srvros.intel-window=read-only','srvros.intel-handoff=qualify','srvros.intel-gt-preflight=read-only','srvros.capture-failure=reboot'):
+            self.assertIn(token,config)
+        for options in ({},dict(laptop_probe_volume='37d8c5d0',intel_cache_capture=True),dict(laptop_probe_volume='37d8c5d0',hold_on_failure=True),dict(laptop_probe_volume='37d8c5d0',haswell_firmware_capture=True)):
+            with self.assertRaises(ValueError):boot.stage(intel_gt_preflight_capture=True,**options)
+        for name in ('limine-binary/BOOTX64.EFI','kernel/srvros.elf','initramfs.tar'):
+            path=self.root/'build'/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(name)
+        with patch.object(boot,'ROOT',self.root),patch.object(boot.subprocess,'check_output',side_effect=['tested-source','']):
+            release=boot.stage(intel_gt_preflight_capture=True,laptop_probe_volume='37d8c5d0')
+        self.assertEqual(boot.verify(self.stage/release)['config_version'],version)
+
+    def test_intel_cache_observation_profile(self):
+        version='ram-usb-v1-intel-cache-laptop-probe-37d8c5d0-auto-return'
+        config=boot.limine_config('0123456789abcdef',version)
+        self.assertTrue(boot.LAPTOP_PROBE_RE.fullmatch(version))
+        for token in ('srvros.capture=intel-display','srvros.intel-backing=read-only','srvros.intel-cache=read-only','srvros.capture-failure=reboot'):
+            self.assertIn(token,config)
+        for token in ('srvros.intel-dma=','srvros.intel-lifetime=','srvros.battery=','srvros.audio=','srvros.aml='):
+            self.assertNotIn(token,config)
+        for options in ({},dict(laptop_probe_volume='37d8c5d0',hold_on_failure=True),dict(laptop_probe_volume='37d8c5d0',intel_dma_capture=True)):
+            with self.assertRaises(ValueError):boot.stage(intel_cache_capture=True,**options)
+        for name in ('limine-binary/BOOTX64.EFI','kernel/srvros.elf','initramfs.tar'):
+            path=self.root/'build'/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(name)
+        with patch.object(boot,'ROOT',self.root),patch.object(boot.subprocess,'check_output',side_effect=['tested-source','']):
+            release=boot.stage(intel_cache_capture=True,laptop_probe_volume='37d8c5d0')
+        self.assertEqual(boot.verify(self.stage/release)['config_version'],version)
+
+    def test_intel_lifetime_profiles(self):
+        for flag,part,mode in [('intel_lifetime_capture','intel-lifetime','shadow'),('intel_lifetime_fixture','intel-lifetime-fixture','fixture')]:
+            version=f'ram-usb-v{2 if mode=="fixture" else 1}-{part}-laptop-probe-37d8c5d0-auto-return'
+            config=boot.limine_config('0123456789abcdef',version)
+            self.assertTrue(boot.LAPTOP_PROBE_RE.fullmatch(version))
+            for token in ('srvros.capture=intel-display',f'srvros.intel-lifetime={mode}','srvros.capture-failure=reboot'):
+                self.assertIn(token,config)
+            self.assertEqual('srvros.intel-backing=read-only' in config,mode=='shadow')
+            with self.assertRaises(ValueError):boot.stage(**{flag:True})
+            for options in (dict(intel_display_capture=True),dict(intel_backing_capture=True),dict(hold_on_failure=True),dict(desktop_scale=2),dict(aml_capture=True),dict(repeat=2),dict(diagnostic=True)):
+                with self.subTest(flag=flag,options=options),self.assertRaises(ValueError):
+                    boot.stage(**{flag:True},laptop_probe_volume='37d8c5d0',**options)
+            for name in ('limine-binary/BOOTX64.EFI','kernel/srvros.elf','initramfs.tar'):
+                path=self.root/'build'/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(name)
+            with patch.object(boot,'ROOT',self.root),patch.object(boot.subprocess,'check_output',side_effect=['tested-source','']):
+                release=boot.stage(**{flag:True},laptop_probe_volume='37d8c5d0')
+            self.assertEqual(boot.verify(self.stage/release)['config_version'],version)
+
+    def test_legacy_lifetime_fixture_config(self):
+        old='ram-usb-v1-intel-lifetime-fixture-laptop-probe-37d8c5d0-auto-return'
+        new='ram-usb-v2-intel-lifetime-fixture-laptop-probe-37d8c5d0-auto-return'
+        self.assertEqual(boot.limine_config('0123456789abcdef',old),boot.limine_config('0123456789abcdef',new))
+        self.assertNotEqual(boot.release_id({},old),boot.release_id({},new))
+
+
+    def test_startup_source_dedicated_profile(self):
+        version='ram-usb-v1-intel-startup-source-laptop-probe-37d8c5d0-auto-return'
+        config=boot.limine_config('0123456789abcdef',version)
+        from intel_startup_source import startup_recipe
+        cmd=next(l.split('cmdline:',1)[1].strip() for l in config.splitlines() if 'cmdline:' in l)
+        self.assertEqual(startup_recipe(cmd),dict(release='0123456789abcdef',volume='37d8c5d0'))
+        self.assertTrue(boot.LAPTOP_PROBE_RE.fullmatch(version))
+        for options in ({},dict(laptop_probe_volume='37d8c5d0',hold_on_failure=True),dict(laptop_probe_volume='37d8c5d0',intel_nonzero_source=True),dict(laptop_probe_volume='37d8c5d0',intel_nonzero_reset=True),dict(laptop_probe_volume='37d8c5d0',storage_metadata_trace=True)):
+            with self.assertRaises(ValueError):boot.stage(intel_startup_source=True,**options)
+        for name in ('limine-binary/BOOTX64.EFI','kernel/srvros.elf','intel-nonzero-source/srvros.elf','intel-startup-source/srvros.elf','initramfs.tar'):
+            p=self.root/'build'/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_text(name)
+        with patch.object(boot,'ROOT',self.root),patch.object(boot.subprocess,'check_output',side_effect=['tested-source','']):
+            release=boot.stage(intel_startup_source=True,laptop_probe_volume='37d8c5d0')
+        self.assertEqual(boot.verify(self.stage/release)['config_version'],version)
+        self.assertEqual((self.stage/release/'srvros.elf').read_text(),'intel-startup-source/srvros.elf')
+
+    def test_storage_metadata_gpu_profiles_are_exclusive(self):
+        for flag in ('intel_startup_source','intel_nonzero_source','intel_nonzero_reset','intel_ring_entry','intel_ring_reset',
+                     'intel_entry_requester','intel_joint','intel_gpu_hold','intel_display_capture'):
+            for storage in (False,True):
+                with self.subTest(flag=flag,storage=storage),self.assertRaises(ValueError):
+                    boot.stage(laptop_probe_volume='37d8c5d0',storage_only_capture=storage,
+                               storage_metadata_trace=True,**{flag:True})
+
     def test_realtek_ip_profile_has_distinct_auto_return_recipe(self):
         release = "0123456789abcdef"
         version = "ram-usb-rtl8188cu-v5-laptop-probe-12345678-auto-return"
@@ -1150,6 +1695,7 @@ class InstallTests(unittest.TestCase):
         self.fail_update = False
         self.stack = contextlib.ExitStack()
         self.addCleanup(self.stack.close)
+        self.air_host = self.stack.enter_context(patch.object(boot, "air_desktop_host", return_value=False))
         for name, value in {"STAGE": self.stage, "ESP": self.esp, "BASE": self.base,
                             "SNIPPET": self.snippet, "GRUB_CFG": self.cfg}.items():
             self.stack.enter_context(patch.object(boot, name, value))
@@ -1181,6 +1727,31 @@ class InstallTests(unittest.TestCase):
         (directory / "manifest.json").write_text(json.dumps({"release": release, "sha256": hashes}))
         (self.stage / "latest").write_text(release)
         return release
+
+    def test_install_reseeds_completed_gop_trace(self):
+        trace = boot.air_efi_trace
+        old, new = self.payload("old"), self.payload("new")
+        for release in (old, new):
+            manifest = self.stage / release / "manifest.json"
+            manifest.write_text(json.dumps(dict(json.loads(manifest.read_text()), efi_trace_version=1)))
+        boot.install(old)
+        path = self.base / trace.PROBE
+        seed = bytearray(path.read_bytes())
+        for n, record in ((1, "entered 0000000000000000"), (2, "capture 0000000200000006"),
+                          (6, "eg2-open 1 0 0 1 0")):
+            seed[n * 64:(n + 1) * 64] = (record + "\n").encode().ljust(64, b"\0")
+        # One pathless GOP on the console handle and one pathless EG2 child.
+        routes = bytes.fromhex("0101 00010000 01010000 01010000 02010000")
+        receipt = seed + b"GOP1" + struct.pack("<I", zlib.crc32(routes)) + routes
+        path.write_bytes(receipt + b"x")
+        with self.assertRaises(ValueError):
+            boot.install(new)
+        self.assertFalse((self.base / new).exists())
+        self.assertEqual(path.read_bytes(), receipt + b"x")
+        path.write_bytes(receipt)
+        boot.install(new)
+        self.assertEqual(trace.read(self.base, new)["grub"], "prepared")
+        self.assertEqual(path.stat().st_size, 512)
 
     def test_wifi_channel_observe_profile(self):
         v="ram-usb-wifi-fw-v76-laptop-probe-0e535900-auto-return"

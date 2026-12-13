@@ -1,4 +1,5 @@
 #include <srvros/backlight.h>
+#include <srvros/display_access.h>
 static struct backlight_io device;
 static bool available;
 static uint32_t period;
@@ -24,7 +25,7 @@ static bool write_verified(uint32_t value) {
     available=false;
     return false;
 }
-bool backlight_bind_profile(struct backlight_io io,enum backlight_profile profile) {
+static bool backlight_bind_profile_inner(struct backlight_io io,enum backlight_profile profile) {
     available=false;
     trial=(struct backlight_trial){0};
     if(!io.read || !io.write_duty) return false;
@@ -40,7 +41,7 @@ bool backlight_bind_profile(struct backlight_io io,enum backlight_profile profil
     if(cpu_pwm) trial.initial_duty=raw;
     return true;
 }
-int backlight_percent(unsigned value) {
+static int backlight_percent_inner(unsigned value) {
     if(value && (value<5 || value>100)) return -1;
     uint32_t raw;if(!sample(&raw)) return -1;
     if(value) {
@@ -70,3 +71,16 @@ struct backlight_trial backlight_pro81_finish(void) {
 }
 
 bool backlight_bind(struct backlight_io io) { return backlight_bind_profile(io,BACKLIGHT_AIR7_2); }
+
+int backlight_percent(unsigned value) {
+    if (!display_access_enter()) return -1;
+    int result=backlight_percent_inner(value);
+    display_access_leave();
+    return result;
+}
+
+bool backlight_bind_profile(struct backlight_io io,enum backlight_profile profile) {
+    if (!display_access_enter()) return false;
+    bool ok=backlight_bind_profile_inner(io,profile);
+    display_access_leave();return ok;
+}

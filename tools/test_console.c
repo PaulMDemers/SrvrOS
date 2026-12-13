@@ -13,6 +13,7 @@ static void test_irq_restore(uint64_t f) { if (f & 512) test_irqs=true; }
 #define SRVROS_CONSOLE_HOST_TEST
 #include "../kernel/src/console.c"
 
+void scheduler_yield(void) { assert(!"unexpected yield in console fixture"); }
 static unsigned damage_calls;
 static uint64_t damage_x,damage_y,damage_w,damage_h;
 void display_present_damage(uint64_t x,uint64_t y,uint64_t w,uint64_t h) {
@@ -25,8 +26,16 @@ static void expect_damage(uint64_t x,uint64_t y,uint64_t w,uint64_t h) {
 static uint64_t test_present_owner;
 static bool test_present_poisoned;
 static unsigned test_present_releases;
+static struct limine_framebuffer *test_private_staging;
+static struct display_access_token test_private_exclusion;
 void display_present_release(uint64_t pid) { if(pid && pid==test_present_owner) { test_present_releases++; if(!test_present_poisoned) test_present_owner=0; } }
 bool display_present_can_write(uint64_t pid) { return !test_present_poisoned && (!test_present_owner || pid==test_present_owner); }
+bool display_present_can_mute(uint64_t pid) { return display_present_can_write(pid); }
+struct limine_framebuffer *display_present_owned_staging(uint64_t pid) {
+    assert(!test_irqs);
+    return pid && pid == test_present_owner && display_access_pinned(&test_private_exclusion) ?
+        test_private_staging : NULL;
+}
 
 static char serial_log[65536];
 static size_t serial_count, saved_count;
@@ -145,6 +154,7 @@ static void test_formats_and_invalid(void) {
 }
 static void test_present_owner_retirement(void) {
     setup(false);
+    test_present_releases = 0;
     console_set_framebuffer_muted_owner(7,true); test_present_owner=7;
     console_set_framebuffer_muted_owner(8,true); assert(console_framebuffer_muted_by(7));
     console_release_framebuffer_mute_owner(8); assert(console_framebuffer_muted_by(7));
@@ -281,6 +291,72 @@ static void test_checked_publication(void) {
     assert(saved_count==LOG_RECORD_BATCH && serial_count==LOG_RECORD_BATCH && test_irqs);
     for(size_t i=0;i<saved_count;i++)assert(saved_log[i]=='x' && serial_log[i]=='x');
 }
+static void test_handoff_pause(void) {
+    setup(false);
+    uint32_t before[STRIDE*H+2];memcpy(before,storage,sizeof(before));
+    struct display_access_token t;
+    assert(display_access_acquire(123,&t));
+    assert(!console_put_pixel(0,0,0xffffff));
+    assert(!console_fill_rectangle(0,0,1,1,0xffffff));
+    uint32_t pixel=0xffffff;
+    assert(!console_blit_rgb(0,0,1,1,&pixel,1));
+    assert(!console_blit_rgb_scaled(0,0,1,1,&pixel,1,2));
+    console_write("queued while paused");console_clear();console_write("resume");console_emergency();console_flush();
+    assert(!memcmp(before,storage,sizeof(before)) && console_damage_pending());
+    assert(serial_count && saved_count && !console_sync());
+    assert(display_access_release(&t,true));console_flush();
+    assert(!console_damage_pending() && !margins_dirty && memcmp(before,storage,sizeof(before)));
+    check_guards();
+}
+
+static void test_private_staging_gate(void) {
+    setup(false);
+    uint32_t before[STRIDE*H+2];
+    memcpy(before,storage,sizeof(before));
+    uint32_t staged[16] = {0};
+    struct limine_framebuffer target = frame;
+    target.address = staged;
+    target.width = target.height = 4;
+    target.pitch = 16;
+    test_private_staging = &target;
+    assert(display_access_acquire(123,&test_private_exclusion));
+    assert(display_access_pin(&test_private_exclusion));
+    test_present_owner = 7;
+    console_set_framebuffer_muted_owner(7,true);
+    console_set_framebuffer_muted_owner(8,true);
+    assert(console_framebuffer_muted_by(7));
+    assert(!console_put_pixel(0,0,0xffffff) && !console_put_pixel_for(8,0,0,0xffffff));
+    assert(console_put_pixel_for(7,0,0,0x123456) && staged[0] == 0x123456);
+    assert(console_fill_rectangle_for(7,2,0,2,1,0xabcdef) && staged[3] == 0xabcdef);
+    uint32_t pixel = 0x987654;
+    assert(console_blit_rgb_scaled_for(7,0,2,1,1,&pixel,1,2) && staged[13] == pixel);
+    assert(console_blit_rgb_scaled_for(7,3,3,1,1,&pixel,1,1) && staged[15] == pixel);
+    assert(!console_fill_rectangle_for(8,0,0,4,4,0) && staged[0] == 0x123456);
+    uint32_t ram[11*264]={0}, source[10*259]={0};
+    target.address=ram;target.width=260;target.height=11;target.pitch=264*4;
+    damage_calls=0;
+    source[7*259+127]=0x80abcdef;
+    assert(console_blit_rgb_scaled_for(7,1,1,259,10,source,259,1));
+    expect_damage(128,8,128,3);
+    assert(ram[8*264+128]==0x80abcdef);
+    assert(console_blit_rgb_scaled_for(7,1,1,259,10,source,259,1) && !damage_calls);
+    source[9*259+258]=1;
+    assert(console_blit_rgb_scaled_for(7,1,1,259,10,source,259,1));
+    expect_damage(256,8,4,3);
+    assert(ram[10*264+259]==1 && !ram[10*264+260]);
+    source[126]=42;
+    assert(console_blit_rgb_scaled_for(7,1,1,259,10,source,259,1));
+    expect_damage(1,1,127,7);
+    assert(ram[264+127]==42);
+    console_write("paused during private staging");
+    console_release_framebuffer_mute_owner(7);
+    assert(!console_framebuffer_muted() && !console_sync() && test_irqs);
+    assert(!console_put_pixel_for(7,0,0,0xffffff));
+    assert(!memcmp(before,storage,sizeof(before)));
+    assert(display_access_unpin(&test_private_exclusion));
+    assert(display_access_release(&test_private_exclusion,true));
+    test_private_staging = NULL;
+}
 static void test_scaled_text(void) {
     /* Native-panel geometry, deliberately odd margins and padded scanlines. */
     const unsigned width=2887,height=1807,stride=2896;
@@ -334,6 +410,8 @@ static void test_scaled_text(void) {
     free(pixels);setup(false);assert(text_scale==1);check_guards();
 }
 int main(void) {
+    test_handoff_pause();
+    test_private_staging_gate();
     setup(false);test_scaled_text();
     test_checked_publication();
     test_graphics_framebuffer_routing();
@@ -343,4 +421,5 @@ int main(void) {
     test_serial_irq_state();
     test_font_and_bytes(); test_chunking_and_scroll(); test_batch_counters(); test_formats_and_invalid(); test_emergency(); test_muted_output(); test_present_owner_retirement();
     puts("console-host-test: PASS (95 glyphs, mixed case, ANSI, chunking, scroll, coalescing, guards, formats)");
+    return 0;
 }

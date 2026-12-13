@@ -49,6 +49,7 @@ struct present_frame {
     uint64_t physical_width,physical_height;
     struct loop_render_record *timing;
     uint32_t *fractional_band;
+    uint64_t *first_upload;
 };
 static void compose_frame_rect(void *context,struct desk_rect rect) {
     struct present_frame *f=context;
@@ -59,6 +60,7 @@ static void compose_frame_rect(void *context,struct desk_rect rect) {
 static int upload_frame_rect(void *context,struct desk_rect r) {
     struct present_frame *f=context;struct desk_canvas *c=f->canvas;
     uint64_t begin=f->timing?(uint64_t)srv_monotonic_us():0;
+    if(f->first_upload && !*f->first_upload) *f->first_upload=(uint64_t)srv_monotonic_us();
     struct desk_rect p=desktop_output_rect(r,f->scale,f->physical_width,f->physical_height);
     if(!p.w || !p.h)return 0;
     int result=0;
@@ -2705,9 +2707,9 @@ static int drag_capture_valid(const struct session *s,int i,uint64_t identity,st
 }
 static void snap_preview(struct session *s,unsigned mode,struct desk_rect frame) {
     if(s->scene.snap_preview==mode && (!mode || !memcmp(&s->scene.snap_frame,&frame,sizeof(frame))))return;
-    if(s->scene.snap_preview)desk_damage_add(&s->damage,s->scene.snap_frame);
+    if(s->scene.snap_preview)desktop_snap_damage(&s->damage,s->scene.snap_frame);
     s->scene.snap_preview=mode;s->scene.snap_frame=mode?frame:(struct desk_rect){0};
-    if(mode)desk_damage_add(&s->damage,frame);
+    if(mode)desktop_snap_damage(&s->damage,frame);
     if(s->trace)desk_log("deskd: snap-preview mode=%u frame=%d,%d,%d,%d\n",mode,s->scene.snap_frame.x,s->scene.snap_frame.y,s->scene.snap_frame.w,s->scene.snap_frame.h);
 }
 static int snap_apply(struct session *s,int i,unsigned mode,struct desk_rect target,struct desk_rect restore) {
@@ -3010,6 +3012,7 @@ int main(int argc,char **argv) {
     int wifi_active_remove_trial=argc==2 && !strcmp(argv[1],"--wifi-active-remove-trial");
     int wifi_managed_trial=wifi_netgear_replug_check || wifi_netgear_replug_trial || wifi_netgear_trial || wifi_realtek_trial || wifi_active_remove_trial || wifi_replug_trial || wifi_reattach_trial || wifi_reconnect_trial || (argc==2 && !strcmp(argv[1],"--wifi-managed-trial"));
     int network_trial=argc==2 && !strcmp(argv[1],"--network-trial");
+    int presentation_trial=argc==2 && !strcmp(argv[1],"--presentation-trial");
     int retina_screenshot=argc==2 && !strcmp(argv[1],"--retina-screenshot");
     int sound_trial=argc==2 && !strcmp(argv[1],"--sound-trial");
     int retina_trial=retina_screenshot || (argc==2 && !strcmp(argv[1],"--retina-trial"));
@@ -3037,7 +3040,7 @@ int main(int argc,char **argv) {
     int ehci_topcase_trial=ehci_lid_trial || ehci_gesture_trial || ehci_wifi_trial || ehci_file_trial || ehci_settings_trial || ehci_telemetry_trial || ehci_battery_trial || ehci_ethernet_trial || ehci_sdxc_trial || ehci_cursor_trial ||
         (argc==2 && !strcmp(argv[1],"--ehci-topcase-trial"));
     int ehci_trial=ehci_topcase_trial || (argc==2 && !strcmp(argv[1],"--ehci-trackpad-trial"));
-    int hardware_trial=retina_trial || sound_trial || wifi_trial || wifi_managed_trial || network_trial || (argc==2 && !strcmp(argv[1],"--hardware-trial"));
+    int hardware_trial=presentation_trial || retina_trial || sound_trial || wifi_trial || wifi_managed_trial || network_trial || (argc==2 && !strcmp(argv[1],"--hardware-trial"));
     int capacity_capture=argc==2 && !strcmp(argv[1],"--capacity-capture");
     int navigation_trial=argc==2 && !strcmp(argv[1],"--navigation-trial");
     int lifecycle_trial=argc==2 && !strcmp(argv[1],"--lifecycle-trial");
@@ -3152,6 +3155,7 @@ int main(int argc,char **argv) {
     else if(audio_io || capacity_capture) { /* Launch serially after each rendered admission below. */ }
     else if(navigation_trial) spawn_app(&s,DESK_APP_HELP,"window-navigation-trial");
     else if(lifecycle_trial) spawn_app(&s,DESK_APP_HELP,"lifecycle-trial");
+    else if(presentation_trial) spawn_app(&s,DESK_APP_HELP,"presentation-trial");
     else if(ehci_telemetry_trial || ehci_battery_trial) spawn_app(&s,DESK_APP_SYSTEM,"--sensors");
     else if(ehci_wifi_trial) spawn_app(&s,DESK_APP_TEXT,"/fat/share/Wi-Fi trial.txt");
     else if(ehci_ethernet_trial) spawn_app(&s,DESK_APP_TEXT,"/fat/share/Ethernet trial.txt");
@@ -3265,12 +3269,19 @@ int main(int argc,char **argv) {
     uint64_t drag_identity=0,resize_identity=0;
     int quit=0,failed=0,drag=-1,resize=-1,grabx=0,graby=0,pending_key=0,io_leaving=0;
     unsigned resize_edges=0;struct desk_rect resize_start={0},resize_last={0},drag_last={0},drag_restore={0};int resize_x=0,resize_y=0,drag_x=0,drag_y=0,drag_placed=0,drag_moved=0;
+    uint64_t cursor_frames=0,drag_frames=0;
     int fenced_present=0,present_lease=0;
+    if(presentation_trial && !(info.flags&GFX_FLAG_FENCED_PRESENT)) {
+        ui_puts("deskd: hardware presentation unavailable\n");quit=failed=1;
+    }
     if(info.flags&GFX_FLAG_FENCED_PRESENT) {
         if(gfx_present_begin()!=0) { ui_puts("deskd: gfx-present begin failed\n");quit=failed=1; }
         else { fenced_present=present_lease=1;desk_log("deskd: gfx-present begin\n"); }
     }
+    int paced=presentation_trial || (fenced_present && argc==2 && !strcmp(argv[1],"--home-apps"));
+    int timed=hardware_trial || paced;
     struct desktop_input_timing timing={0};
+    static struct drag_trace drags;
     uint64_t key_pid=0,key_since=0,key_serial=0;
     s.idle_lock_minutes=s.account_session?srv_account_lock_minutes(s.home):5;
     uint64_t last_activity=(uint64_t)srv_monotonic_us();
@@ -3858,9 +3869,11 @@ int main(int argc,char **argv) {
                 }
             }
         }
-        long poll_clock=hardware_trial?srv_monotonic_us():0;
+        unsigned snap_from=s.scene.snap_preview;
+        int cursor_changed=0,window_moved=0;
+        long poll_clock=timed?srv_monotonic_us():0;
         uint64_t poll_time=poll_clock>0?(uint64_t)poll_clock:0;
-        if(hardware_trial) desktop_timing_poll(&timing,poll_time);
+        if(timed) desktop_timing_poll(&timing,poll_time);
         struct mouse_event e;
         for (int n=0;n<32 && !s.parked && !s.park_requested && mouse_scan(&e)>0;n++) {
             if(drag<0 && s.scene.snap_preview)snap_preview(&s,0,(struct desk_rect){0});
@@ -3872,7 +3885,8 @@ int main(int argc,char **argv) {
             int motion=!(e.flags&MOUSE_CANCEL) && ((e.flags&MOUSE_ABSOLUTE)?
                 (x!=previous_x || y!=previous_y):(e.dx || e.dy));
             if(ehci_trial && motion) ehci_axes|=(x!=previous_x?1u:0u)|(y!=previous_y?2u:0u);
-            if(hardware_trial) {
+            if(paced && motion && (x!=previous_x || y!=previous_y))cursor_changed=1;
+            if(timed) {
                 long now=srv_monotonic_us();
                 desktop_timing_input(&timing,poll_time,now>0?(uint64_t)now:0,motion);
             }
@@ -4012,6 +4026,7 @@ int main(int argc,char **argv) {
                     damage_window(&s,drag);
                     if(s.scene.apps)desktop_window_drag(canvas.width,canvas.height,w->frame,(int64_t)x-grabx,(int64_t)y-graby,&w->frame);
                     else {w->frame.x=clamp(x-grabx,0,canvas.width-w->frame.w-6);w->frame.y=clamp(y-graby,44,canvas.height-w->frame.h-36);}
+                    if(paced && (w->frame.x!=drag_last.x || w->frame.y!=drag_last.y))window_moved=1;
                     if(ehci_gesture_trial && (e.buttons&MOUSE_LEFT) && (w->frame.x!=drag_last.x || w->frame.y!=drag_last.y))
                         ehci_drag_displaced=true;
                     damage_window(&s,drag);drag_last=w->frame;
@@ -4143,24 +4158,36 @@ int main(int argc,char **argv) {
             render_scheduler=srv_sched_trace(SRV_SCHED_TRACE_BEGIN,&render->scheduler)==0;
             if(!render_scheduler)render->valid=0;
         }
-        long render_start=(io_mode || hardware_trial) && s.damage.count?srv_monotonic_us():0;
+        long render_start=(io_mode || timed) && s.damage.count?srv_monotonic_us():0;
         /* No scene mutation/dispatch during this frame. Sort once, then borrow
          * the registry scratch order for all damage rectangles. */
         int inline_order[DESKD_WINDOWS];int *frame_order=s.scene.order?s.scene.order:inline_order;
         if(s.damage.count) desktop_stack(&s.scene,frame_order);
         unsigned output_scale=session_output_scale(&s);
         s.scene.wallpaper_output_scale=output_scale;
-        struct present_frame frame={&canvas,&s.scene,frame_order,output_scale,info.width,info.height,render,s.display.fractional_band};
+        uint64_t upload=0;
+        struct present_frame frame={&canvas,&s.scene,frame_order,output_scale,info.width,info.height,render,s.display.fractional_band,paced && window_moved ? &upload : NULL};
         const struct desktop_present_ops present_ops={compose_frame_rect,upload_frame_rect};
         if(render)render_record_mark(render,1,(uint64_t)srv_monotonic_us());
         if(desktop_present(&s.damage,output_scale,info.width,info.height,&present_ops,&frame,&bytes)) failed=1;
         if(render)render_record_mark(render,2,(uint64_t)srv_monotonic_us());
+        uint64_t submit=upload ? (uint64_t)srv_monotonic_us() : 0;
         if(!failed && s.damage.count && fenced_present && gfx_present()!=0) {
             ui_puts("deskd: gfx-present frame failed\n");failed=1;
         }
+        if(paced && !failed && fenced_present && s.damage.count) {
+            cursor_frames+=cursor_changed;
+            drag_frames+=window_moved;
+        }
         if(render)render_record_mark(render,3,(uint64_t)srv_monotonic_us());
-        if(hardware_trial) {
+        if(timed) {
             long end=s.damage.count?srv_monotonic_us():0;
+            if(paced) {
+                uint64_t moved=!failed && window_moved && end>0 ? (uint64_t)end : 0;
+                desktop_timing_drag(&timing,moved);
+                desktop_trace_drag(&drags,!failed && s.damage.count && fenced_present,drag>=0,
+                    poll_time,render_start>0?(uint64_t)render_start:0,upload,submit,moved,snap_from,s.scene.snap_preview);
+            }
             desktop_timing_end(&timing,poll_time,render_start>0?(uint64_t)render_start:0,end>0?(uint64_t)end:0,!failed && s.damage.count);
         }
         if (!failed && s.damage.count) for (int i=0;i<session_capacity(&s);i++)
@@ -4497,10 +4524,15 @@ int main(int argc,char **argv) {
         }
         int sleep=!apps || coexist || control_capture || battery_guided || hardware_trial || ehci_trial ||
             quit || painted || buttons || drag>=0 || resize>=0 || pending_key || !session_quiescent(&s);
-        if(!sleep) {
+        /* A successful synchronous present already waited for the panel.
+         * Poll input immediately after it. Idle iterations still sleep. */
+        if(paced && painted && fenced_present && !quit) sleep=0;
+        else if(!sleep || (paced && fenced_present && !quit)) {
+            /* While dragging, wake on fresh pointer, key or client input
+             * instead of losing the next vblank to a full scheduler tick. */
             if(wait)wait->gui_begin=(uint64_t)srv_monotonic_us();
             /* Drain the worker's bounded pixel chunks promptly during a swap. */
-            int result=gui_server_wait(s.wallpaper_job.busy?1:10);
+            int result=gui_server_wait((sleep || s.wallpaper_job.busy)?1:10);
             if(wait) {wait->gui_end=(uint64_t)srv_monotonic_us();wait->gui_result=result;}
             sleep=result<0;
         }
@@ -4549,9 +4581,9 @@ int main(int argc,char **argv) {
         if(idle_phase!=3) failed=1;
         desk_log("desktop-idle: completed=%s screenshot=%s\n",failed?"NO":"yes",idle_phase==3?"yes":"NO");
     }
-    if(hardware_trial) {
+    if(timed) {
         desk_log("cursor-timing: software-only; excludes USB arrival and display scanout; percentile bounds are histogram buckets\n");
-        desk_log("cursor-wait: policy=fixed-one-tick\n");
+        desk_log("cursor-wait: policy=%s\n",paced?"present-or-input":"fixed-one-tick");
         timing_print("poll-gap",&timing.poll_gap);timing_print("consecutive-motion-gap",&timing.active_gap);
         timing_print("consume-to-final-blit",&timing.consume_to_blit);timing_print("draw-blit",&timing.draw_blit);
     }
@@ -4587,6 +4619,30 @@ int main(int argc,char **argv) {
     if(!s.capture_owner && s.capture.busy && life_state(&worker.capture.state)==LIFE_IDLE)(void)life_capture_submit(&worker,&s.capture,-1);
     ui_logger=NULL;
     if(life_stop(&worker)){srv_puts("deskd: lifecycle worker join failed\n");return 1;}
+    if(paced)desk_log("desktop-drag: intervals=%llu over_25ms=%llu max_us=%llu max_end_us=%llu\n",
+        (unsigned long long)timing.drag_gaps,(unsigned long long)timing.drag_late,
+        (unsigned long long)timing.drag_max,(unsigned long long)timing.drag_max_end);
+    if(paced) {
+        desk_log("desktop-drag-trace: requests=%llu ranges=%llu stalls=%llu dropped=%llu\n",
+            (unsigned long long)drags.requests,(unsigned long long)drags.ranges,(unsigned long long)drags.stalls,
+            (unsigned long long)((drags.ranges>DRAG_RANGES?drags.ranges-DRAG_RANGES:0)+
+                                 (drags.stalls>DRAG_STALLS?drags.stalls-DRAG_STALLS:0)));
+        for(unsigned i=0;i<drags.ranges && i<DRAG_RANGES;i++) {
+            const struct drag_range *r=&drags.range[i];
+            desk_log("desktop-drag-range: first=%llu last=%llu moves=%llu first_us=%llu last_us=%llu\n",
+                (unsigned long long)r->first,(unsigned long long)r->last,(unsigned long long)r->moves,
+                (unsigned long long)r->first_us,(unsigned long long)r->last_us);
+        }
+        for(unsigned i=0;i<drags.stalls && i<DRAG_STALLS;i++) {
+            const struct drag_stall *g=&drags.stall[i];
+            desk_log("desktop-drag-stall: seq=%llu prev_us=%llu poll_us=%llu draw_us=%llu upload_us=%llu submit_us=%llu end_us=%llu snap_from=%u snap_to=%u\n",
+                (unsigned long long)g->seq,(unsigned long long)g->previous,(unsigned long long)g->poll,
+                (unsigned long long)g->draw,(unsigned long long)g->upload,(unsigned long long)g->submit,
+                (unsigned long long)g->end,g->snap_from,g->snap_to);
+        }
+    }
+    if(paced)desk_log("desktop-motion: cursor_frames=%llu drag_frames=%llu\n",
+        (unsigned long long)cursor_frames,(unsigned long long)drag_frames);
     desk_log("desktop-ui-log: version=1 dropped=%llu pending=%u\n",(unsigned long long)worker.log_dropped,
         life_state(&worker.logs[worker.log_read].state)!=LIFE_IDLE);
     if(worker.log_dropped || life_state(&worker.logs[worker.log_read].state)!=LIFE_IDLE)failed=1;

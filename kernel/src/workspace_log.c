@@ -28,7 +28,10 @@ static bool enabled,started,busy,healthy;
 static unsigned checkpoint;
 static bool retain_checkpoints,wifi_capture_parked,allow_extended_wrap;
 static bool ecam_saved,window_saved;
+static unsigned stolen_progress_saves;
 static uint64_t due;
+static bool (*defer_snapshot)(void);
+static uint64_t deferred_checks;
 static struct scheduler_wait_queue wake;
 static uint64_t lock(void) {
 #ifdef SRVROS_WORKSPACE_LOG_HOST_TEST
@@ -345,7 +348,7 @@ static bool save_snapshot(const char *name,uint64_t saved_prefix,uint64_t *saved
     if(name[0]=='e' && name[1]=='x' && name[2]=='i' && name[3]=='t' && name[4]=='.')sidecar_history_print();
     uint64_t snapshot_us=timer_monotonic_us();
     console_printf("workspace-log: snapshot=%s monotonic_us=%u total_before=%u tail_limit=%u\n",name,snapshot_us,bootlog_total(),snapshot_limit);
-    uint64_t total,count=bootlog_snapshot(snapshot,snapshot_limit,&total),flags;
+    uint64_t total,count=snapshot_limit==SRVROS_BOOTLOG_CAPACITY ? bootlog_snapshot_lines(snapshot,snapshot_limit,&total) : bootlog_snapshot(snapshot,snapshot_limit,&total),flags;
     const uint8_t *bytes=(const uint8_t *)snapshot;
     if(saved_prefix) {
         /* The first file owns [0,saved_prefix). Continue only when the ring
@@ -356,7 +359,7 @@ static bool save_snapshot(const char *name,uint64_t saved_prefix,uint64_t *saved
         }
         bytes+=saved_prefix-(total-count);
         count=total-saved_prefix;
-    } else if(snapshot_limit>BOOTLOG_DEFAULT_CAPACITY && !allow_extended_wrap && total!=count) {
+    } else if(snapshot_limit>SRVROS_BOOTLOG_CAPACITY && !allow_extended_wrap && total!=count) {
         console_write("workspace-log: SAVE FAILED extended capture prefix lost\n");
         return false;
     }
@@ -418,7 +421,16 @@ static uint64_t periodic_deadline(uint64_t start,uint64_t finished) {
     return base<=UINT64_MAX-1000?base+1000:UINT64_MAX;
 }
 static void periodic_attempt(void) {
-    uint64_t start=timer_ticks();busy=true;
+    uint64_t start=timer_ticks();
+    /* On the Air the verified USB write can occupy the storage gate for
+     * several refreshes. Coalesce while presenting, then save once after
+     * motion subsides. No busy wait and no filesystem work on a retry. */
+    if (defer_snapshot && defer_snapshot() && start<=UINT64_MAX-10) {
+        ++deferred_checks;
+        due=start+10;
+        return;
+    }
+    busy=true;
     healthy=periodic_save();
     if(!healthy)enabled=false;
     due=periodic_deadline(start,timer_ticks());busy=false;scheduler_wake_all(&wake);
@@ -431,9 +443,9 @@ static void worker(void *arg) {
         periodic_attempt();
     }
 }
-static bool start(uint64_t limit,bool retain,bool rolling) {
+static bool start(uint64_t limit,bool retain,bool rolling,bool (*recent_frame)(void)) {
     if(enabled || busy || wifi_capture_parked || !workspace_active()) return false;
-    if(limit>BOOTLOG_DEFAULT_CAPACITY && !bootlog_extend_capture_to(limit)) {
+    if(limit>SRVROS_BOOTLOG_CAPACITY && !bootlog_extend_capture_to(limit)) {
         console_write("workspace-log: REFUSED extended capture prefix lost\n");
         return false;
     }
@@ -464,23 +476,26 @@ static bool start(uint64_t limit,bool retain,bool rolling) {
     if(!ok || !created) { console_write("workspace-log: cannot create session directory\n");return false; }
     console_printf("workspace-log: directory=%s periodic_seconds=10\n",directory);
     uint64_t capture_start=timer_ticks();
-    retain_checkpoints=retain;checkpoint=0;ecam_saved=window_saved=false;
+    retain_checkpoints=retain;checkpoint=0;ecam_saved=window_saved=false;stolen_progress_saves=0;
     sidecar_pcm.owner=sidecar_pcm.handle=sidecar_pcm.first.at=sidecar_pcm.last.at=0;
     healthy=save("boot.log");
     if(!healthy) return false;
     if(!started) started=scheduler_spawn("workspace-log",worker,NULL);
+    defer_snapshot=recent_frame;
+    deferred_checks=0;
     enabled=started;due=periodic_deadline(capture_start,timer_ticks());scheduler_wake_all(&wake);
     if(!started) console_write("workspace-log: worker unavailable; boot/exit snapshots only\n");
     return started;
 }
-bool workspace_log_start(void) { return start(BOOTLOG_DEFAULT_CAPACITY,false,false); }
-bool workspace_log_start_capture(void) { return start(BOOTLOG_CAPTURE_CAPACITY,false,false); }
-bool workspace_log_start_large_capture(void) { return start(BOOTLOG_LARGE_CAPTURE_CAPACITY,false,false); }
-bool workspace_log_start_full_capture(void) { return start(BOOTLOG_FULL_CAPTURE_CAPACITY,false,false); }
+bool workspace_log_start(void) { return start(SRVROS_BOOTLOG_CAPACITY,false,false,NULL); }
+bool workspace_log_start_capture(void) { return start(BOOTLOG_CAPTURE_CAPACITY,false,false,NULL); }
+bool workspace_log_start_large_capture(void) { return start(BOOTLOG_LARGE_CAPTURE_CAPACITY,false,false,NULL); }
+bool workspace_log_start_full_capture(void) { return start(BOOTLOG_FULL_CAPTURE_CAPACITY,false,false,NULL); }
 /* Sound is untimed. Once the initial snapshot is durable, retain a tail
  * even past the larger buffer's capacity. */
-bool workspace_log_start_sound_trial(void) { return start(BOOTLOG_FULL_CAPTURE_CAPACITY,false,true); }
-bool workspace_log_start_checkpoints(void) { return start(BOOTLOG_DEFAULT_CAPACITY,true,false); }
+bool workspace_log_start_sound_trial(void) { return start(BOOTLOG_FULL_CAPTURE_CAPACITY,false,true,NULL); }
+bool workspace_log_start_checkpoints(void) { return start(SRVROS_BOOTLOG_CAPACITY,true,false,NULL); }
+bool workspace_log_start_home(bool (*recent_frame)(void)) { return start(SRVROS_BOOTLOG_CAPACITY,false,false,recent_frame); }
 bool workspace_log_active(void) { return enabled || busy; }
 bool workspace_log_quiesce(uint64_t timeout_ms) {
     enabled=false;scheduler_wake_all(&wake);
@@ -497,6 +512,9 @@ bool workspace_log_stop(void) {
     enabled=false;scheduler_wake_all(&wake);
     while(busy) scheduler_wait(&wake,idle,NULL);
     if(!directory[0] || !workspace_active()) return false;
+    if (defer_snapshot)
+        console_printf("workspace-home: deferred_checks=%u periodic_attempts=%u\n",
+            deferred_checks,(uint64_t)checkpoint);
     bool ok=save_snapshot("exit.log",wifi_replug_saved_prefix,NULL);
     wifi_replug_saved_prefix=0;
     console_printf("workspace-log: final=%s directory=%s\n",ok?"saved":"FAILED",directory);
@@ -525,6 +543,64 @@ bool workspace_log_ecam_snapshot(void) {
 bool workspace_log_window_snapshot(void){
  if(enabled || busy || window_saved || !directory[0] || !workspace_active() || !healthy)return false;
  healthy=save("window.log");window_saved=healthy;return healthy;
+}
+
+static bool save_small_diagnostic(const char *name,const char *data,uint64_t length,uint64_t flags) {
+ unsigned at=copy(path,directory);path[at++]='/';copy(path+at,name);
+ bool ok=!process_has_open_vfs_prefix(path) &&
+   exfat_write_file(path,(const uint8_t *)data,length);
+ const struct vfs_node *node=ok?vfs_lookup(path):NULL;
+ const uint8_t *actual=NULL;uint64_t bytes=0;
+ ok=ok && node && vfs_read_all(node,&actual,&bytes) && bytes==length;
+ for(uint64_t i=0;ok && i<length;i++)if(actual[i]!=(uint8_t)data[i])ok=false;
+ if(node && actual)vfs_release_data(node,actual);
+ end(flags);
+ if(ok)ok=workspace_flush_committed();
+ return ok;
+}
+
+/* Small diagnostic journal; the normal writer must already be paused. Keep
+ * the original preflight immutable and never invoke a global application sync. */
+bool workspace_log_stolen_progress(const char *data,uint64_t length) {
+ if(enabled || busy || !healthy || !directory[0] || !workspace_active() ||
+    !data || !length || length>4096 || stolen_progress_saves>=32)return false;
+ uint64_t flags;if(!begin(&flags))return false;
+ bool ok=save_small_diagnostic("stolen-progress.log",data,length,flags);
+ ++stolen_progress_saves;healthy=healthy && ok;return ok;
+}
+
+bool workspace_log_park_timing_snapshot(void) {
+    if(enabled || busy || !healthy || !directory[0] || !workspace_active()) return false;
+    static char timing[3072];
+    static const char *const prefixes[]={
+        "laptop-capture: boot options=", "intel-park-forcewake: ", "intel-park: ",
+        "intel-park-rc6: ", "laptop-capture: completed=", "intel-park-rc6-clock: ", "intel-park-rewake: ",
+        "intel-park-guard: ", "intel-park-vcs1: ", "intel-park-edge: ", "intel-park-rc1e: ",
+        "intel-park-upper: ", "intel-park-upper-sample: ", "intel-park-dma: ",
+    };
+    uint64_t total, count=bootlog_snapshot_lines(snapshot,SRVROS_BOOTLOG_CAPACITY,&total), used=0;
+    unsigned seen[sizeof(prefixes)/sizeof(prefixes[0])]={0};
+    for(uint64_t start=0;start<count;) {
+        uint64_t end=start;
+        while(end<count && snapshot[end]!='\n') ++end;
+        if(end==count) break;
+        for(unsigned i=0;i<sizeof(prefixes)/sizeof(prefixes[0]);++i) {
+            uint64_t at=start;
+            const char *p=prefixes[i];
+            while(*p && at<end && *p==snapshot[at]) { ++p;++at; }
+            if(*p) continue;
+            if(end-start+1>sizeof(timing)-used) return false;
+            ++seen[i];
+            for(at=start;at<=end;++at) timing[used++]=snapshot[at];
+            break;
+        }
+        start=end+1;
+    }
+    if(seen[0]!=1 || seen[1]!=1 || seen[2]!=1 || seen[3]>2 || seen[4]!=1 || seen[5]>2 ||
+       seen[6]>1 || seen[7]>1 || seen[8]>1 || seen[9]>1 || seen[10]>1 || seen[11]>1 || seen[12]>2 || seen[13]>1)
+        return false;
+    uint64_t flags;
+    return begin(&flags) && save_small_diagnostic("park-timing.log",timing,used,flags);
 }
 
 /* Fixed payload and balanced order avoid comparing different-size log snapshots.
@@ -589,10 +665,10 @@ bool workspace_storage_wait_capture(void) {
     return ok && completed==18 && restored;
 }
 
-bool workspace_log_start_radio_capture(void) { return start(BOOTLOG_RADIO_CAPTURE_CAPACITY,false,false); }
-bool workspace_log_start_cal5_capture(void) { return start(BOOTLOG_CAL5_CAPTURE_CAPACITY,false,false); }
+bool workspace_log_start_radio_capture(void) { return start(BOOTLOG_RADIO_CAPTURE_CAPACITY,false,false,NULL); }
+bool workspace_log_start_cal5_capture(void) { return start(BOOTLOG_CAL5_CAPTURE_CAPACITY,false,false,NULL); }
 
-bool workspace_log_start_extended_capture(void) { return start(BOOTLOG_EXTENDED_CAPTURE_CAPACITY,false,false); }
+bool workspace_log_start_extended_capture(void) { return start(BOOTLOG_EXTENDED_CAPTURE_CAPACITY,false,false,NULL); }
 
 bool workspace_log_begin_wifi_capture(void) {
     if(!enabled || wifi_capture_parked || !healthy ||

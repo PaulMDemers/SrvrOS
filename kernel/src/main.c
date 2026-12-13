@@ -1,6 +1,14 @@
+#include <srvros/intel_display_hda.h>
+#include <srvros/intel_hda_owner.h>
 #include <srvros/sync_timing.h>
 #include <srvros/startup_journal.h>
 #include <srvros/ap_probe.h>
+#include <srvros/intel_boot_claim.h>
+#include <srvros/intel_handoff.h>
+#include <srvros/intel_gt_preflight.h>
+#include <srvros/intel_gt_firmware.h>
+#include <srvros/intel_gt_boot.h>
+#include <srvros/intel_memory_trial.h>
 #include <srvros/wifi_service.h>
 #include <srvros/haswell_backing.h>
 #include <srvros/haswell_firmware.h>
@@ -20,6 +28,14 @@
 #include <srvros/battery_service.h>
 #include <srvros/desktop_session.h>
 #include <srvros/laptop_probe.h>
+#include <srvros/intel_display_capture.h>
+#include <srvros/intel_bdw_edp_baseline.h>
+#include <srvros/intel_bdw_stolen_scanout.h>
+#include <srvros/intel_dma_observe.h>
+#include <srvros/x86_cache.h>
+#include <srvros/intel_ggtt_window.h>
+#include <srvros/intel_display_backing.h>
+#include <srvros/intel_scanout_trial.h>
 #include <srvros/backlight.h>
 #include <srvros/bcm4331_probe.h>
 #include <srvros/bcm57765_probe.h>
@@ -84,6 +100,8 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+
+#include "boot_system_init.inc"
 
 extern volatile uint64_t limine_base_revision[];
 extern volatile struct limine_bootloader_info_request bootloader_info_request;
@@ -919,6 +937,28 @@ static bool audio_listen_capture(void) {
 
 /* Explicit boot-only diagnostic, before runtime drivers or user processes.
  * The secondary VirtIO device never becomes the inherited display owner. */
+static void report_virtio_present_end(bool restored) {
+    struct virtio_gpu_present_stats stats;
+    virtio_gpu_present_get_stats(&stats);
+    console_printf("virtio-gpu-present: frames=%u skipped=%u copied_bytes=%u transferred_bytes=%u reset=%s\n",
+        stats.presented_frames, stats.skipped_frames, stats.copied_bytes,
+        stats.transferred_bytes, restored ? "ok" : "failed");
+}
+
+static const struct display_present_backend virtio_present_backend = {
+    .use_inherited_staging = true,
+    .prepare = virtio_gpu_present_prepare,
+    .available = virtio_gpu_present_available,
+    .active = virtio_gpu_present_active,
+    .begin = virtio_gpu_present_begin,
+    .frame = virtio_gpu_present_frame,
+    .end = virtio_gpu_present_end,
+    .configure = virtio_gpu_present_configure,
+    .damage = virtio_gpu_present_damage,
+    .set_checkpoint = virtio_gpu_present_set_checkpoint,
+    .report_end = report_virtio_present_end,
+};
+
 static void boot_virtio_gpu_probe(void) {
     uint64_t physical=0;
     if(!framebuffer_request.response || !framebuffer_request.response->framebuffer_count ||
@@ -933,6 +973,51 @@ static void boot_virtio_gpu_probe(void) {
         virtio_gpu_probe_status_name(result.status),(uint64_t)result.width,(uint64_t)result.height,
         (uint64_t)result.fence_ok,(uint64_t)result.reset_ok,(uint64_t)result.quarantined);
 }
+
+#ifdef SRVROS_INTEL_GT_EARLY
+#include "drivers/intel_gt_early.inc"
+#ifdef SRVROS_INTEL_GT_DESKTOP
+extern bool intel_air_desktop_reserve(void);
+extern bool intel_air_desktop_open(struct limine_framebuffer *);
+extern bool intel_air_desktop_close(void);
+extern void intel_air_desktop_report(void);
+
+#ifdef SRVROS_AIR_DESKTOP
+static bool home_attached;
+static const char *home_options;
+static bool home_open(void) {
+    if (home_attached) return false;
+    home_attached=intel_air_desktop_open(framebuffer_request.response->framebuffers[0]);
+    bool clean=home_attached || (display_access_allowed() && display_present_handoff_idle());
+    console_printf("desktop-home: display=%s early=%s\n",
+        home_attached?"air72":clean?"framebuffer":"blocked",early_stop);
+    return clean;
+}
+
+static bool home_close(void) {
+    bool ok=!home_attached || intel_air_desktop_close();
+    if (ok) home_attached=false;
+    console_printf("desktop-home: options=%s\n",home_options);
+    xhci_print_input_summary();
+    intel_air_desktop_report();
+    return ok;
+}
+extern bool intel_air_desktop_recent_frame(void);
+static const struct desktop_display home_display={
+    .open=home_open,.close=home_close,.recent_frame=intel_air_desktop_recent_frame
+};
+#else
+/* Use the same Apple endpoint as the ordinary attended desktop. The
+ * keyboard and trackpad are separate interfaces on one USB device. */
+static struct xhci_trackpad_capture desktop_pad;
+static bool desktop_input_ready(void) {
+    xhci_trackpad_snapshot(&desktop_pad);
+    return desktop_pad.found && desktop_pad.ready &&
+        desktop_pad.pointer_enabled && desktop_pad.gestures_enabled;
+}
+#endif
+#endif
+#endif
 
 static bool startup_journal_admitted;
 
@@ -2111,6 +2196,12 @@ void kmain(void) {
         halt_forever();
     }
 
+#ifdef SRVROS_INTEL_GT_EARLY
+    if (!early_select(cmdline)) {
+        console_write("intel-early: refused boot profile before framebuffer attachment\n");
+        halt_forever();
+    }
+#else
     if (framebuffer_request.response != NULL &&
         framebuffer_request.response->framebuffer_count > 0) {
         struct limine_framebuffer *console_fb=framebuffer_request.response->framebuffers[0];
@@ -2130,6 +2221,10 @@ void kmain(void) {
         }
     }
 
+#endif
+#ifdef SRVROS_INTEL_STOLEN_CAPTURE
+    if(!intel_stolen_probe_recipe(cmdline)){console_write("Stolen census kernel requires exact terminal read-only recipe\n");halt_forever();}
+#endif
     if (ehci_trial) {
         bool valid = ehci_trial_release(cmdline, trial_release, ehci_trial_mode,
             ehci_trackpad_trial ? ehci_log_volume : NULL);
@@ -2197,6 +2292,37 @@ void kmain(void) {
     }
     vmm_init();
     timer_reference_init();
+#ifdef SRVROS_INTEL_GT_EARLY
+    if (!early_takeover()) {
+        console_write("intel-early: halted before console or device drivers, no retry\n");
+        halt_forever();
+    }
+#if !defined(SRVROS_INTEL_GT_HANDOFF_ONLY) && !defined(SRVROS_INTEL_GT_PRESENT)
+    console_write("intel-early: returned before device startup, submitted=0 firmware_grant=0\n");
+#endif
+#ifdef SRVROS_AIR_DESKTOP
+    home_options=cmdline;
+    console_printf("desktop-home: options=%s\n",home_options);
+    bool reserved=intel_air_desktop_reserve();
+    desktop_session_set_display(&home_display);
+    console_printf("desktop-home: reserved=%u early=%s\n",(uint64_t)reserved,early_stop);
+#elif defined(SRVROS_INTEL_GT_DESKTOP)
+    bool desktop_reserved=intel_air_desktop_reserve();
+#endif
+    console_init(framebuffer_request.response->framebuffers[0]);
+    boot_set_framebuffer_quiet(!boot_verbose);
+#ifdef SRVROS_AIR_DESKTOP
+    boot_status("srvros: starting devices\n");
+#elif defined(SRVROS_INTEL_GT_HANDOFF_ONLY) || defined(SRVROS_INTEL_GT_PRESENT)
+    boot_set_framebuffer_quiet(false);
+    intel_observation_report(early_stop);
+    boot_status("srvros: GPU observation ended, starting USB logging\n");
+    console_sync();
+    boot_set_framebuffer_quiet(!boot_verbose);
+#else
+    boot_status("srvros: early GPU checks returned, starting devices\n");
+#endif
+#endif
     timer_wall_init();
     lapic_init();
     lapic_timer_init(32, 10000000);
@@ -2242,7 +2368,163 @@ void kmain(void) {
         boot_set_framebuffer_quiet(false);console_write("ECAM test requires the isolated diagnostic kernel\n");halt_forever();
 #endif
     }
+#ifdef SRVROS_AIR_DESKTOP
+    bool intel_display_capture_requested=false;
+#elif defined(SRVROS_INTEL_GT_EARLY)
+    bool intel_display_capture_requested=true;
+#else
     pci_init();
+    bool intel_display_capture_requested=cmdline_has_token(cmdline,"srvros.capture=intel-display");
+    unsigned intel_client=intel_display_capture_requested?INTEL_BOOT_OBSERVER:
+        (cmdline_has_token(cmdline,"srvros.capture=haswell-backing") ||
+         cmdline_has_token(cmdline,"srvros.capture=haswell-firmware"))?INTEL_BOOT_BLOCKED:INTEL_BOOT_LEGACY;
+    if(!intel_boot_select(intel_client))console_write("intel-boot-claim: policy selection refused\n");
+    if(intel_display_capture_requested) {
+        struct limine_framebuffer_response *r=framebuffer_request.response;
+        intel_display_probe_boot(r && r->framebuffer_count && r->framebuffers?r->framebuffers[0]:NULL);
+        if(cmdline_has_token(cmdline,"srvros.intel-backing=read-only"))
+            intel_display_backing_probe_boot(r && r->framebuffer_count && r->framebuffers?r->framebuffers[0]:NULL);
+    }
+    if(intel_display_capture_requested && cmdline_has_token(cmdline,"srvros.intel-dma=read-only")) intel_dma_probe_boot();
+    if(intel_display_capture_requested && cmdline_has_token(cmdline,"srvros.intel-cache=read-only")) intel_cache_probe_boot();
+#endif
+#ifdef SRVROS_INTEL_PEER_DMA
+    const bool peer_dma_preflight = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_PREFLIGHT);
+    const bool peer_dma_identity = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_IDENTITY);
+    const bool peer_dma_scanout = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_SCANOUT);
+    const bool peer_dma_graphics_drain = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_GRAPHICS_DRAIN);
+    const bool peer_dma_rc6 = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_RC6);
+    const bool peer_dma_display_bars = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_DISPLAY_BARS);
+    const bool peer_dma_bars_drain = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_BARS_DRAIN);
+    const bool peer_dma_io_decode = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_IO_DECODE);
+    const bool peer_dma_frame = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_FRAME);
+    const bool peer_dma_fresh_range = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_FRESH_RANGE);
+    const bool peer_dma_rcs = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_RCS);
+    const bool peer_dma_color = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_COLOR);
+    const bool peer_dma_order = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_ORDER);
+    const bool peer_dma_mask = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_MASK);
+    const bool peer_dma_signals = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_SIGNALS);
+    const bool peer_dma_trace = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_TRACE);
+    const bool peer_dma_watch = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_WATCH);
+    const bool peer_dma_owner = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_OWNER);
+    const bool peer_dma_bar = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_BAR);
+    const bool peer_dma_plan = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_PLAN);
+    const bool peer_dma_shadow = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_SHADOW);
+    const bool peer_dma_route = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_ROUTE);
+    const bool peer_dma_retire = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_RETIRE);
+    const bool peer_dma_isolate = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_ISOLATE);
+    const bool peer_dma_split = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_SPLIT);
+    const bool peer_dma_mailbox = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_MAILBOX);
+    const bool peer_dma_proxy = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_PROXY);
+    const bool peer_dma_surface = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_SURFACE);
+    const bool peer_dma_fenced = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_FENCED_DRAIN);
+    const bool peer_dma_upper_drain = edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_UPPER_DRAIN);
+    const bool peer_dma_capture = peer_dma_preflight || peer_dma_identity || peer_dma_scanout ||
+        peer_dma_graphics_drain || peer_dma_rc6 || peer_dma_display_bars || peer_dma_bars_drain || peer_dma_io_decode ||
+        peer_dma_rcs || peer_dma_color || peer_dma_order || peer_dma_mask || peer_dma_signals || peer_dma_trace || peer_dma_watch || peer_dma_owner || peer_dma_bar || peer_dma_plan || peer_dma_shadow || peer_dma_route || peer_dma_retire || peer_dma_isolate || peer_dma_split || peer_dma_mailbox || peer_dma_proxy || peer_dma_surface || peer_dma_fenced || peer_dma_frame || peer_dma_fresh_range || peer_dma_upper_drain || edp_peer_dma_recipe(cmdline, INTEL_PEER_BOOT_HOLD);
+    int peer_dma_result = 0;
+    if (peer_dma_capture) {
+        /* Flush console damage before the trial pins out framebuffer writers. */
+        boot_set_framebuffer_quiet(false);
+        console_write(peer_dma_rcs ?
+            "intel-peer-boot: staging render flush commands in protected RAM. No submission or panel change. No input.\n" :
+            peer_dma_color ?
+            "intel-peer-boot: automatic Pipe A calibration after PCI return. Two blue frames. No input.\n" :
+            peer_dma_order ?
+            "intel-peer-boot: checking PCIe ordering across frame rollback. No panel change. No input.\n" :
+            peer_dma_mask ?
+            "intel-peer-boot: checking forcewake requests and DMA through frame rollback. No panel change. No input.\n" :
+            peer_dma_signals ?
+            "intel-peer-boot: tracking GT activity and wake requests through frame rollback. No panel change. No input.\n" :
+            peer_dma_trace ?
+            "intel-peer-boot: capturing the first GT or SMI monitor failure. No panel change. No input.\n" :
+            peer_dma_watch ?
+            "intel-peer-boot: checking DMA completion and GT state through frame rollback. No panel change. No input.\n" :
+            peer_dma_owner ?
+            "intel-peer-boot: rendering a private frame under the boot GPU owner. No panel change. No input.\n" :
+            peer_dma_bar ?
+            "intel-peer-boot: checking CPU write exclusion across all graphics register and GGTT pages. No panel change. No input.\n" :
+            peer_dma_plan ?
+            "intel-peer-boot: checking locked memory routes and rehearsing GPU mappings in RAM. No panel change. No input.\n" :
+            peer_dma_shadow ?
+            "intel-peer-boot: checking private RAM image and DMA tables around both drains. No panel change. No input.\n" :
+            peer_dma_route ?
+            "intel-peer-boot: checking all GPU translation routes around paired drains. No panel change. No input.\n" :
+            peer_dma_retire ?
+            "intel-peer-boot: draining both DMA units for system memory and verifying candidate mappings. No panel change. No input.\n" :
+            peer_dma_isolate ?
+            "intel-peer-boot: testing peer DMA exclusion and graphics drain under CPU mailbox isolation. No panel change. No input.\n" :
+            peer_dma_split ?
+            "intel-peer-boot: testing reversible CPU mailbox isolation. No DMA switch or panel change. No input.\n" :
+            peer_dma_mailbox ?
+            "intel-peer-boot: guarding firmware mailbox pages and checking routing across the graphics drain. No input.\n" :
+            peer_dma_proxy ?
+            "intel-peer-boot: protecting display audio and sampling wireless controls across the graphics drain. No input.\n" :
+            peer_dma_surface ?
+            "intel-peer-boot: guarding both CPU ranges and checking display readers across the graphics drain. No input.\n" :
+            peer_dma_fenced ?
+            "intel-peer-boot: excluding graphics memory from peer DMA and checking the tiled surface across the PCI hold. No input.\n" :
+            peer_dma_upper_drain ?
+            "intel-peer-boot: automatic full GGTT census and upper slot samples across graphics-remapper drain. No GGTT writes. No input, volume 1%.\n" :
+            peer_dma_frame ?
+            "intel-peer-boot: private framebuffer copy and readback with peer remapping. No panel or GGTT writes. No input.\n" :
+            peer_dma_fresh_range ?
+            "intel-peer-boot: automatic full GGTT census with private RAM and peer isolation. No GGTT writes. No input, volume 1%.\n" :
+            peer_dma_io_decode ?
+            "intel-peer-boot: automatic graphics I/O decode hold, remapper drain and restoration. No GGTT writes. No input, volume 1%.\n" :
+            peer_dma_bars_drain ?
+            "intel-peer-boot: automatic graphics remapper drain with both graphics BARs excluded. No GGTT writes. No input, volume 1%.\n" :
+            peer_dma_rc6 ?
+            "intel-peer-boot: automatic no-forcewake status and upper GGTT reads under both remappers. No input, volume 1%.\n" :
+            peer_dma_graphics_drain ?
+            "intel-peer-boot: automatic peer isolation and separate graphics-remapper drain. No input, volume 1%.\n" :
+            peer_dma_display_bars ?
+            "intel-peer-boot: automatic peer remapping with graphics BARs excluded. No GGTT writes. No input, volume 1%.\n" :
+            peer_dma_scanout ?
+            "intel-peer-boot: automatic private scanout DMA isolation and read-only GGTT census. No input, volume 1%.\n" :
+            peer_dma_identity ?
+            "intel-peer-boot: automatic peer identity-root activation, drain and restoration. No input, volume 1%.\n" :
+            peer_dma_preflight ?
+            "intel-peer-boot: automatic unpublished identity-root preflight. No input, volume 1%.\n" :
+            "intel-peer-boot: automatic pre-driver peer DMA isolation and restoration. No input, volume 1%.\n");
+        console_write("intel-peer-boot: the original panel remains active. If unchanged after 60s, photograph and restart manually.\n");
+        peer_dma_result = intel_peer_dma_probe_boot(peer_dma_rcs ? INTEL_PEER_BOOT_RCS :
+            peer_dma_color ? INTEL_PEER_BOOT_COLOR :
+            peer_dma_order ? INTEL_PEER_BOOT_ORDER :
+            peer_dma_mask ? INTEL_PEER_BOOT_MASK :
+            peer_dma_signals ? INTEL_PEER_BOOT_SIGNALS :
+            peer_dma_trace ? INTEL_PEER_BOOT_TRACE :
+            peer_dma_watch ? INTEL_PEER_BOOT_WATCH :
+            peer_dma_owner ? INTEL_PEER_BOOT_OWNER :
+            peer_dma_bar ? INTEL_PEER_BOOT_BAR :
+            peer_dma_plan ? INTEL_PEER_BOOT_PLAN :
+            peer_dma_shadow ? INTEL_PEER_BOOT_SHADOW :
+            peer_dma_route ? INTEL_PEER_BOOT_ROUTE :
+            peer_dma_retire ? INTEL_PEER_BOOT_RETIRE :
+            peer_dma_isolate ? INTEL_PEER_BOOT_ISOLATE :
+            peer_dma_split ? INTEL_PEER_BOOT_SPLIT :
+            peer_dma_mailbox ? INTEL_PEER_BOOT_MAILBOX :
+            peer_dma_proxy ? INTEL_PEER_BOOT_PROXY :
+            peer_dma_surface ? INTEL_PEER_BOOT_SURFACE :
+            peer_dma_fenced ? INTEL_PEER_BOOT_FENCED_DRAIN :
+            peer_dma_upper_drain ? INTEL_PEER_BOOT_UPPER_DRAIN :
+            peer_dma_frame ? INTEL_PEER_BOOT_FRAME :
+            peer_dma_fresh_range ? INTEL_PEER_BOOT_FRESH_RANGE :
+            peer_dma_io_decode ? INTEL_PEER_BOOT_IO_DECODE :
+            peer_dma_bars_drain ? INTEL_PEER_BOOT_BARS_DRAIN :
+            peer_dma_rc6 ? INTEL_PEER_BOOT_RC6 :
+            peer_dma_graphics_drain ? INTEL_PEER_BOOT_GRAPHICS_DRAIN :
+            peer_dma_display_bars ? INTEL_PEER_BOOT_DISPLAY_BARS :
+            peer_dma_scanout ? INTEL_PEER_BOOT_SCANOUT :
+            peer_dma_identity ? INTEL_PEER_BOOT_IDENTITY :
+            peer_dma_preflight ? INTEL_PEER_BOOT_PREFLIGHT : INTEL_PEER_BOOT_HOLD);
+        if (peer_dma_result < 0) {
+            console_write("intel-peer-boot: HALTED retained state before USB initialization\n");
+            __asm__ volatile("cli" ::: "memory");
+            halt_forever();
+        }
+    }
+#endif
     bool trial_flash=display_profile_is_pro81() && cmdline_has_token(cmdline,"srvros.ehci-root=trial");
     if(trial_flash)ehci_desktop_input=true;
     bool regular_lid_profile = display_profile_is_pro81() &&
@@ -2389,7 +2671,8 @@ void kmain(void) {
     }
     if (cmdline_has_token(cmdline, "srvros.virtio-gpu=present")) {
         struct limine_framebuffer_response *r = framebuffer_request.response;
-        bool ready = r && r->framebuffer_count && display_present_prepare(r->framebuffers[0]);
+        bool ready = r && r->framebuffer_count && r->framebuffers &&
+            display_present_prepare(r->framebuffers[0], &virtio_present_backend);
         console_printf("virtio-gpu-present: %s\n", ready ? "ready" : "unavailable");
     }
     if(cmdline_has_token(cmdline,"srvros.virtio-gpu=probe")) boot_virtio_gpu_probe();
@@ -2481,7 +2764,10 @@ void kmain(void) {
         pci_print_usb_controllers();
         xhci_print_status();
     }
-    if(!cmdline_has_token(cmdline,"srvros.capture=haswell-backing") && !cmdline_has_token(cmdline,"srvros.capture=haswell-firmware")) intel_gfx_init();
+    if(intel_boot_policy()==INTEL_BOOT_LEGACY && !intel_display_capture_requested && !cmdline_has_token(cmdline,"srvros.capture=haswell-backing") && !cmdline_has_token(cmdline,"srvros.capture=haswell-firmware")) intel_gfx_init();
+    else if(intel_display_capture_requested) console_write("intel-display-observe: ordinary Intel initializer skipped; no capture PCI writes\n");
+    console_printf("intel-boot-claim: v=1 policy=%u client=%u immutable=1 hardware_ownership=0 managed_pages=0\n",
+        (uint64_t)intel_boot_policy(),(uint64_t)intel_boot_claimed_client());
     if(cmdline_has_token(cmdline,"srvros.sensors=cpu")) thermal_init();
     if(cmdline_has_token(cmdline,"srvros.power=read-only")) power_init();
     if (ssd_discovery) {
@@ -2783,19 +3069,8 @@ void kmain(void) {
         }
     }
 #endif
-    bool init_ready = false;
-    int64_t init_pid = process_spawn_background_elf_args_quiet("/init", (http_child_trial || wifi_http5_trial || wifi_http_reconnect5_trial || wifi_desktop_owner_trial || netgear_auto)?"--network-probe":"--system");
-    if (init_pid >= 0) {
-        (void)process_set_reaper((uint64_t)init_pid);
-        console_printf("init: started pid=%u\n", (uint64_t)init_pid);
-        uint64_t init_start = timer_monotonic_us();
-        bool ready = timer_running && process_wait_startup((uint64_t)init_pid, 300);
-        init_ready = ready;
-        console_printf("init: readiness=%s elapsed_us=%u\n", ready ? "ready" : (timer_running ? "timeout-or-exit" : "clock-unavailable"),
-            timer_monotonic_us() - init_start);
-    } else {
-        console_write("init: start failed\n");
-    }
+    bool init_ready = boot_system_init_mode(cmdline, timer_running,
+        http_child_trial || wifi_http5_trial || wifi_http_reconnect5_trial || wifi_desktop_owner_trial || netgear_auto);
     http_child_preflight_enable(http_child_trial && init_ready && timer_running);
     http_network_vm_enable(http_child_trial && init_ready && timer_running && cmdline_tokens_unique(cmdline) &&
         cmdline_has_token(cmdline,"srvros.http-network-vm=1") && cmdline_has_token(cmdline,"srvros.storage=ram"),
@@ -2875,6 +3150,9 @@ void kmain(void) {
     }
     if(startup_journal_requested)startup_checkpoint(3,(init_ready?4u:0u)|(timer_running?8u:0u));
     workspace_boot(cmdline);
+#ifdef SRVROS_INTEL_EDP_BASELINE
+    bool edp_retained = false;
+#endif
     if(startup_journal_requested)startup_checkpoint(4,(workspace_active()?1u:0u)|(init_ready?4u:0u)|(timer_running?8u:0u));
     if (automatic_probe || automatic_wifi || usb_radio_capture) {
         /* Capture enumeration/setup failures even if firmware left a misleading
@@ -2883,8 +3161,15 @@ void kmain(void) {
         xhci_print_status();
         xhci_print_input_summary();
     }
-    if(usb_radio_capture || automatic_audio_listen || automatic_probe || automatic_idle || automatic_aml || automatic_desktop_idle || automatic_battery || automatic_load || automatic_wifi || automatic_storage_only || automatic_storage_wait || automatic_posix || automatic_ap || automatic_hsw || automatic_hfw) {
+    if(intel_display_capture_requested || usb_radio_capture || automatic_audio_listen || automatic_probe || automatic_idle || automatic_aml || automatic_desktop_idle || automatic_battery || automatic_load || automatic_wifi || automatic_storage_only || automatic_storage_wait || automatic_posix || automatic_ap || automatic_hsw || automatic_hfw) {
+#if defined(SRVROS_INTEL_GT_HANDOFF_ONLY) || defined(SRVROS_INTEL_GT_PRESENT)
+        intel_observation_report(early_stop);
+#endif
+#ifdef SRVROS_INTEL_GT_DESKTOP
+        console_printf("laptop-capture: desktop startup=%s\n",cmdline);
+#else
         console_printf("laptop-capture: boot options=%s\n",cmdline);
+#endif
         if(wifi_5ghz_prereq)console_write("wifi-5ghz-prereq-progress: common init then read-only MAC/PA/RF selectors; no band/tune/RX/network OUT; warm-state inventory\n");
         bool started=false;
         if(workspace_active()) {
@@ -2894,6 +3179,7 @@ void kmain(void) {
             else if(wifi_5ghz_prereq || cmdline_has_token(cmdline,"srvros.wifi-channel-bbp=1"))started=workspace_log_start_extended_capture();
             else if(cmdline_has_token(cmdline,"srvros.wifi-channel-probe=1"))started=workspace_log_start_full_capture();
             else if(cmdline_has_token(cmdline,"srvros.wifi-rf-bank5=1") || cmdline_has_token(cmdline,"srvros.wifi-rf-bank6=1") || cmdline_has_token(cmdline,"srvros.wifi-rf-vga=1") || cmdline_has_token(cmdline,"srvros.wifi-rf-g20=1") || cmdline_has_token(cmdline,"srvros.wifi-rf-trim=1") || cmdline_has_token(cmdline,"srvros.wifi-rf-cal=1") || cmdline_has_token(cmdline,"srvros.wifi-rf-wait=1") || cmdline_has_token(cmdline,"srvros.wifi-path=1") || cmdline_has_token(cmdline,"srvros.wifi-channel-state=1") || cmdline_has_token(cmdline,"srvros.wifi-channel-observe=1"))started=workspace_log_start_large_capture();
+            else if(intel_display_capture_requested) started=workspace_log_start();
             else started=workspace_log_start_capture();
         }
         if(started) console_write("laptop-capture: diagnostics collected; physical input acceptance remains pending\n");
@@ -2924,7 +3210,247 @@ void kmain(void) {
             console_sync();timer_delay_us(250000);arch_reboot_unattended();arch_reboot();
             halt_forever();
         }
-        bool sampled=!automatic_audio_listen && !automatic_idle && !automatic_aml && !automatic_desktop_idle && !automatic_battery && !automatic_load && !automatic_storage_only && !automatic_storage_wait && !automatic_posix && !automatic_ap && !automatic_hsw && !automatic_hfw;
+        bool sampled=!automatic_audio_listen && !automatic_idle && !automatic_aml && !automatic_desktop_idle && !automatic_battery && !automatic_load && !automatic_storage_wait && !automatic_storage_only && !automatic_posix && !automatic_ap && !automatic_hsw && !automatic_hfw;
+#ifdef SRVROS_INTEL_GT_EARLY
+        /* The observer records a clean release even for a refused seed.
+         * Only the scanout receipt can attest to a completed flip. */
+        sampled=started && early_returned;
+#if defined(SRVROS_INTEL_GT_DESKTOP) && !defined(SRVROS_AIR_DESKTOP)
+        /* A normal desktop process, with the capture profile's USB save
+         * and automatic return. Never start it on an unqualified fallback. */
+        if (sampled && desktop_reserved) {
+            boot_set_framebuffer_quiet(false);
+            bool input_ready=desktop_input_ready();
+            uint64_t motion_before=desktop_pad.pointer_motion;
+            console_write(input_ready ?
+                "Air desktop: move a window. Control + Option + Escape also exits.\n" :
+                "Air desktop: trackpad unavailable. Saving diagnostics and returning to Ubuntu.\n");
+            console_sync();
+            sampled=intel_air_desktop_open(framebuffer_request.response->framebuffers[0]);
+            if (sampled) {
+                bool exited=input_ready && process_run_elf_args("/fat/bin/deskd","--presentation-trial");
+                sampled=intel_air_desktop_close() && exited;
+                bool input_after=desktop_input_ready();
+                xhci_print_input_summary();
+                intel_observation_report(early_stop);
+                console_printf("intel-desktop-input: ready=%u after=%u slot=%u motion_before=%u motion_after=%u errors=%u malformed=%u\n",
+                    (uint64_t)input_ready,(uint64_t)input_after,(uint64_t)desktop_pad.slot,motion_before,
+                    desktop_pad.pointer_motion,desktop_pad.errors,desktop_pad.malformed);
+                console_printf("intel-desktop-process: process_exited=%u\n",(uint64_t)exited);
+            }
+        } else sampled=false;
+        /* Keep the release identity in the exit log even after a long session. */
+        console_printf("laptop-capture: boot options=%s\n",cmdline);
+        intel_air_desktop_report();
+#endif
+#else
+        if(intel_display_capture_requested) {
+            sampled=intel_display_probe_report();
+            bool backing_ok=intel_display_backing_probe_report();sampled=sampled && backing_ok;
+            if(cmdline_has_token(cmdline,"srvros.intel-memory=backing") || cmdline_has_token(cmdline,"srvros.intel-memory=fixture")) {
+                struct limine_framebuffer_response *r=framebuffer_request.response;
+                console_write("intel-memory: saving prerequisite checkpoint before private allocation\n");
+                bool checkpoint=started && workspace_log_pause();
+                if(checkpoint)console_write("intel-memory: preflight checkpoint saved\n");
+                else console_write("intel-memory: checkpoint failed; allocation refused\n");
+                bool memory_ok=checkpoint && intel_memory_trial(r && r->framebuffer_count && r->framebuffers?r->framebuffers[0]:NULL,cmdline);
+                /* Fixture identity refusal is expected; native keeps its full
+                 * actual display/backing observation prerequisites. */
+                sampled=cmdline_has_token(cmdline,"srvros.intel-memory=fixture")?memory_ok:(sampled && memory_ok);
+            }
+            bool dma_ok=intel_dma_probe_report();sampled=sampled && dma_ok;
+            bool cache_ok=intel_cache_probe_report();sampled=sampled && cache_ok;
+#ifdef SRVROS_INTEL_EDP_BASELINE
+            const bool span_drain = cmdline_has_token(cmdline, "srvros.intel-edp-handoff=drain");
+#ifdef SRVROS_INTEL_EDP_ALIAS_FLIP
+            if (cmdline_has_token(cmdline, "srvros.intel-edp-handoff=flip")) {
+                console_write("intel-edp-alias-flip: four automatic vblank round trips. No input, volume 1%.\n"
+                              "intel-edp-alias-flip: first checking the lower aperture for aliases to an unused RAM extent.\n"
+                              "intel-edp-alias-flip: existing upper-GGTT framebuffer aliases, no GGTT or pixel writes.\n"
+                              "intel-edp-alias-flip: saved safe outcomes return to Ubuntu. If unchanged 60s, photograph and restart manually.\n");
+                if (edp_alias_flip_recipe(cmdline) && started && workspace_log_pause()) {
+                    bool flip_ok = intel_edp_alias_flip_probe(&edp_retained);
+                    sampled = sampled && cache_ok && flip_ok;
+                } else {
+                    console_write("intel-edp-baseline: checkpoint unavailable; no trial\n");
+                    sampled = false;
+                }
+            } else
+#endif
+#ifdef SRVROS_INTEL_PEER_DMA
+            if (peer_dma_capture) {
+                bool checkpoint = started && workspace_log_pause();
+                console_write(checkpoint ? "intel-peer-boot: pre-driver checkpoint saved\n" :
+                    "intel-peer-boot: checkpoint unavailable; automatic return withheld\n");
+                sampled = sampled && checkpoint && cache_ok && peer_dma_result > 0;
+                if (peer_dma_color && sampled) {
+                    console_write("intel-peer-boot: measuring blue twice on the original screen. Automatic return.\n");
+                    sampled = intel_peer_color_probe(&edp_retained);
+                }
+            } else
+#endif
+            if (span_drain || cmdline_has_token(cmdline, "srvros.intel-edp-handoff=one")) {
+                console_write("intel-edp-span-handoff: checking one existing 6 MiB mapping while the original panel stays on. No GPU writes. Automatic, volume 1%.\n"
+                              "intel-edp-span-handoff: saved outcomes return to Ubuntu. If unchanged 60s, photograph and restart manually.\n");
+                if (span_drain)
+                    console_write("intel-edp-span-drain: holding PCI bus mastering off for a graphics-remapper drain while Pipe A stays live. No input needed.\n");
+                if (edp_span_handoff_recipe(cmdline,span_drain) && started && workspace_log_pause()) {
+                    bool handoff_ok = intel_edp_span_handoff_probe(&edp_retained,span_drain);
+                    sampled = sampled && cache_ok && handoff_ok;
+                } else {
+                    console_write("intel-edp-baseline: checkpoint unavailable; no trial\n");
+                    sampled = false;
+                }
+            } else if (cmdline_has_token(cmdline, "srvros.intel-edp-baseline=on")) {
+                bool display_cycle = cmdline_has_token(cmdline, "srvros.intel-edp-cycle=on");
+                bool dark_well = display_cycle && cmdline_has_token(cmdline, "srvros.intel-edp-flr=dark-well");
+                bool pci_hold = display_cycle && cmdline_has_token(cmdline, "srvros.intel-edp-flr=pci-hold");
+                bool dark_pwm = display_cycle && cmdline_has_token(cmdline, "srvros.intel-edp-flr=dark-pwm");
+                bool dark_pps = display_cycle && cmdline_has_token(cmdline, "srvros.intel-edp-flr=dark-pps");
+                bool live_ggtt = edp_live_ggtt_recipe(cmdline);
+                bool flr_preflight = dark_well || pci_hold || dark_pwm || dark_pps ||
+                    (display_cycle && cmdline_has_token(cmdline, "srvros.intel-edp-flr=preflight"));
+                if (flr_preflight)
+                    console_write("intel-edp-flr: checking copied framebuffer and PCI state through a display-only cycle. No PCI reset.\n");
+                if (dark_well)
+                    console_write("intel-edp-dark-well: release/reclaim driver well request while the panel is off.\n");
+                if (pci_hold)
+                    console_write("intel-edp-pci-hold: census GGTT while the panel is dark and PCI bus mastering is off. No reset or PTE writes. Automatic, volume 1%.\n");
+                if (dark_pwm)
+                    console_write("intel-edp-pwm: restore the captured backlight PWM with the panel off.\n");
+                if (dark_pps)
+                    console_write("intel-edp-pps: wait for the off-cycle timer and restore the panel timing words.\n");
+                if (live_ggtt)
+                    console_write("intel-edp-live-ggtt: checking render mappings and display readers with candidate memory guarded. Original panel stays on. No reset or PTE writes. Automatic, volume 1%.\n");
+                console_write(display_cycle
+                    ? "intel-edp-cycle: automatic display shutdown and restore, silent, volume 1%, no input.\n"
+                      "intel-edp-cycle: the screen goes dark. If still dark or unchanged after 60s, restart manually.\n"
+                    : "intel-edp-baseline: automatic PHY/backing/CRC trial, silent, no input.\n"
+                      "intel-edp-baseline: saved outcomes return to Ubuntu. If unchanged 60s, photograph and restart manually.\n");
+                if (started && workspace_log_pause()) {
+                    bool baseline_ok = intel_edp_baseline_probe(&edp_retained, display_cycle, flr_preflight,
+                                                                dark_well, pci_hold, dark_pwm, dark_pps, live_ggtt);
+                    sampled = sampled && cache_ok && baseline_ok;
+                } else {
+                    console_write("intel-edp-baseline: checkpoint unavailable; no trial\n");
+                    sampled = false;
+                }
+            }
+#endif
+            if(cmdline_has_token(cmdline,"srvros.intel-window=read-only")){bool window_ok=intel_ggtt_window_probe_report();sampled=sampled && window_ok;}
+            if(cmdline_has_token(cmdline,"srvros.intel-stolen=read-only")) {
+                console_write("intel-stolen: automatic read-only layout census; silent, no input. Saved/unmounted outcomes return to Ubuntu.\n"
+                    "intel-stolen: unchanged60s means photograph and restart manually; no GPU write or memory grant.\n");
+                if(cmdline_has_token(cmdline,"srvros.intel-scanout=range-observation"))
+                    console_write("intel-scanout: checking CPU aperture exclusion during active scanout. No GPU mapping change.\n");
+                if(cmdline_has_token(cmdline,"srvros.intel-scanout=submission-guard"))
+                    console_write("intel-scanout: sampling wireless capture before and after the slot loan. Seven programming pages blocked during the loan. Panel stays active. No input.\n");
+                if(cmdline_has_token(cmdline,"srvros.intel-scanout=firmware-import"))
+                    console_write("intel-scanout: reserving firmware spans and borrowing one page. Panel stays active. No input.\n");
+                if(cmdline_has_token(cmdline,"srvros.intel-scanout=private-range"))
+                    console_write("intel-scanout: checking framebuffer space inside and above the CPU aperture. Panel stays on. No input needed.\n");
+                bool checkpoint=started && workspace_log_pause();
+                bool stolen_ok=checkpoint && intel_stolen_probe_report(cmdline);sampled=sampled && stolen_ok;
+                if(!checkpoint)console_write("intel-stolen: checkpoint failed; census refused\n");
+                if(intel_stolen_probe_retained()) {
+                    console_write("intel-stolen: HALTED retained CPU alias/exclusion; restart manually\n");
+                    halt_forever();
+                }
+            }
+            if(cmdline_has_token(cmdline,"srvros.intel-handoff=qualify")){bool handoff_ok=started && intel_handoff_probe_report();sampled=sampled && handoff_ok;}
+            if(cmdline_has_token(cmdline,"srvros.intel-gt-preflight=read-only")){bool gt_ok=started && intel_gt_preflight_probe_report();sampled=sampled && gt_ok;}
+            if(cmdline_has_token(cmdline,"srvros.intel-firmware=read-only")){bool fw_ok=started && intel_gt_firmware_probe_report();sampled=sampled && fw_ok;}
+            if(cmdline_has_token(cmdline,"srvros.intel-wake=trial")) {
+                bool held_reset=cmdline_has_token(cmdline,"srvros.intel-bcs-reset=held-blitter-only");
+#if defined(SRVROS_INTEL_GPU_HOLD) && !defined(SRVROS_INTEL_ENTRY_REQUESTER)
+                if(cmdline_has_token(cmdline,"srvros.intel-gpu-requester=hold"))console_write("intel-gpu-hold: automatic original-source PCI requester inhibit, pending-drain and exact restoration. No input needed. Saved safe outcomes return to Ubuntu; uncertainty halts.\n");
+#endif
+#ifdef SRVROS_INTEL_GT_BOOTSTRAP_NATIVE
+                console_write("intel-bootstrap: automatic full-GT reset/fence restore/new epoch; no input. Volume1%. Safe saved completion returns to Ubuntu; retained failure halts. If this screen stops, photograph and restart manually.\n");
+#elif defined(SRVROS_INTEL_VTD_DRAIN)
+#ifdef SRVROS_INTEL_GGTT_NATIVE
+#ifdef SRVROS_INTEL_COMMAND_OWNERSHIP
+                console_write("intel-provider-trial: automatic paired native DMA/cache/display/PTE admission dry run under original hold. No GPU grant or input. Safe saved completion returns to Ubuntu; uncertainty halts. Volume1%.\n");
+#endif
+                console_write("intel-ggtt: automatic original-held remapper drain and System Agent invalidation/verified return; no PTE stores. Budget150/300/400/500ms. No input. Safe saved outcomes return; uncertainty halts.\n");
+#else
+                console_write("intel-vtd: automatic full audit and one disabled-state memory drain; preparation/return budget=150ms. No input. Safe saved outcomes return; uncertainty halts.\n");
+#endif
+#elif defined(SRVROS_INTEL_SOURCE_AUDIT)
+                console_write("intel-source-audit: automatic; no input; saved return; unsafe halt.\n");
+#elif defined(SRVROS_INTEL_SOURCE_ENGINES)
+                console_write("intel-engines-hold: automatic original-source five-engine ready hold inside inhibited requester; no input. Original deadlines; no GPU memory grant. Safe saved outcomes return; uncertainty halts.\n");
+#elif defined(SRVROS_INTEL_SOURCE_REQUESTER)
+                console_write("intel-requester: automatic original-source PCI hold with inhibited child; no input. Same deadlines; no GPU mapping. Safe saved outcomes return; uncertainty halts.\n");
+#elif defined(SRVROS_INTEL_SOURCE_TRANSFER)
+                console_write("intel-transfer: automatic original-source address-owner lifetime; no input. Missing hardware assurances refuse transfer. Same deadlines; safe saved outcomes return; uncertainty halts.\n");
+#elif defined(SRVROS_INTEL_STARTUP_BUFFERS)
+                console_write("intel-source: automatic original live post-reset GGTT binding; no input. Same deadlines; no new stores or memory grant. Safe saved outcomes return; uncertainty halts.\n");
+#elif defined(SRVROS_INTEL_STARTUP_SOURCE)
+                console_write("intel-source: automatic original live post-reset GGTT binding; no input. Same deadlines; no new stores or memory grant. Safe saved outcomes return; uncertainty halts.\n");
+#elif defined(SRVROS_INTEL_NONZERO_SOURCE)
+                console_write("intel-source: automatic original live post-reset GGTT binding; no input. Same deadlines; no new stores or memory grant. Safe saved outcomes return; uncertainty halts.\n");
+#elif defined(SRVROS_INTEL_NONZERO_RESET)
+                console_write("intel-nonzero: automatic original nonzero entry/reset/preservation; no input. Safe saved outcomes return; uncertainty halts. No memory grant.\n");
+#elif defined(SRVROS_INTEL_ENTRY_REQUESTER)
+                console_write("intel-entry-requester: automatic same-owner entry/reset and Command7->3->7 restoration; no input. Safe saved outcomes return; uncertainty halts. No memory grant.\n");
+#endif
+#ifndef SRVROS_INTEL_ENTRY_REQUESTER
+                if(cmdline_has_token(cmdline,"srvros.intel-ring=reset-v1"))console_write("intel-reset: automatic original-owner entry/reset; no input needed. Only zero geometry may reset. Safe saved outcomes return; uncertainty halts. No memory grant.\n");
+#endif
+                if(cmdline_has_token(cmdline,"srvros.intel-ring=entry-v1"))console_write("intel-ring-entry: automatic state-aware original-owner entry; no input needed. Enabled shutdown and already-disabled observation are reported separately. Safe saved outcomes return; uncertainty halts. No reset or memory grant.\n");
+                if(cmdline_has_token(cmdline,"srvros.intel-ring=handoff-v1"))console_write("intel-ring: automatic original-owner enabled-ring transition; no input needed. Safe saved outcomes return; retained uncertainty halts. No reset or memory grant.\n");
+                if(cmdline_has_token(cmdline,"srvros.intel-admission=disabled-bcs-v1"))console_write("intel-compose: automatic original-owner disabled BCS observation, then existing reset admission. No input needed; safe saved outcomes return; retained uncertainty halts. No enabled shutdown or memory grant.\n");
+                if(cmdline_has_token(cmdline,"srvros.intel-joint=hda-claim"))console_write("intel-joint: automatic HDA inhibit, original GPU claim and restoration. No input needed. Safe saved outcomes return to Ubuntu; retained uncertainty halts visibly.\n");
+                else if(cmdline_has_token(cmdline,"srvros.intel-rehold=request-cancel"))console_write("intel-rehold: automatic post-reset BCS re-arm, original-entry child, restore and preservation. No input needed, no PTE write or memory grant. Safe saved outcomes return to Ubuntu; retained uncertainty halts visibly.\n");
+                else if(cmdline_has_token(cmdline,"srvros.intel-interval=read-only"))console_write("intel-interval: automatic original GGTT entry capture inside held reset, then preservation. No input needed, no PTE writes or memory grant. Safe saved outcomes return to Ubuntu; uncertainty halts visibly.\n");
+                else if(held_reset)console_write("intel-held-reset: automatic five-engine hold, PCI capture, BCS8 reset and preservation; no input needed. Safe saved outcomes return to Ubuntu; uncertain state halts visibly.\n");
+                if(!held_reset && cmdline_has_token(cmdline,"srvros.intel-held-requester=read-only"))console_write("intel-held-requester: automatic PCI AF capture under maintained five-engine preparation; no input needed, no reset or memory grant.\n");
+                if(cmdline_has_token(cmdline,"srvros.intel-requester=read-only"))console_write("intel-requester: automatic read-only PCI AF requester capture; no input needed, no BME/FLR/reset or memory grant.\n");
+                if(!held_reset && cmdline_has_token(cmdline,"srvros.intel-engines-prepare=request-cancel"))console_write("intel-prepare: automatic five-engine prepare, hold and cancellation; no input needed, no reset or memory grant.\n");
+                if(cmdline_has_token(cmdline,"srvros.intel-takeover=preflight"))console_write("intel-takeover: automatic read-only reset-control prerequisites; no input needed, no reset or memory grant.\n");
+                if(cmdline_has_token(cmdline,"srvros.intel-hda-bcs=joint-owner-v1"))console_write("intel-hda-bcs: automatic original-owner HDA inhibit, BCS shutdown and preservation, then HDA restore. No input needed. Safe saved outcomes return to Ubuntu; retained uncertainty halts visibly.\n");
+                if(cmdline_has_token(cmdline,"srvros.intel-shutdown=qualify"))console_write("intel-shutdown: automatic idle blitter shutdown and fresh engine/reader checks; no input needed, no reset or memory grant. Unsafe state requires manual restart.\n");
+                if(cmdline_has_token(cmdline,"srvros.intel-bcs-reset=blitter-only"))console_write("intel-bcs: automatic BCS-only reset with preservation; no input needed. Unsafe state halts here; photograph then restart manually.\n");
+                if(cmdline_has_token(cmdline,"srvros.intel-reset-ready=request-cancel"))console_write("intel-reset-ready: automatic bounded BCS request/ready/cancel; no input needed; no actual reset or memory grant.\n");
+                if(cmdline_has_token(cmdline,"srvros.intel-completion=read-only"))console_write("intel-completion: automatic engine/flip-wait/cache prerequisites; no input required, no invalidation/reset or memory grant.\n");
+                console_write("intel-wake: saving preflight checkpoint; no input needed. If this screen stops, photograph it and restart manually.\n");
+                bool checkpoint=started && workspace_log_pause();
+                if(checkpoint)console_write("intel-wake: preflight checkpoint saved\n");
+                else console_write("intel-wake: checkpoint failed; wake refused\n");
+                enum intel_gt_park_mode park_mode=INTEL_GT_PARK_DEFAULT;
+                if (cmdline_has_token(cmdline,"srvros.intel-park=rc6-drain-v1"))
+                    park_mode=INTEL_GT_PARK_DRAIN;
+                else if (cmdline_has_token(cmdline,"srvros.intel-park=rc6-ggtt-v1"))
+                    park_mode=INTEL_GT_PARK_UPPER;
+                if (park_mode==INTEL_GT_PARK_DRAIN && checkpoint)
+                    console_write("intel-wake: checking the RC6 remapper drain and early engine/L3 status with the original panel active. No input or GGTT writes.\n");
+                else if (park_mode==INTEL_GT_PARK_UPPER && checkpoint)
+                    console_write("intel-wake: sampling an upper GGTT entry during bounded software park with the original panel active. No GGTT writes.\n");
+                bool wake_ok=checkpoint && intel_gt_wake_probe_report(park_mode);sampled=sampled && wake_ok;
+            }
+            if(cmdline_has_token(cmdline,"srvros.intel-hda=read-only")) {
+                console_write("intel-hda: saving preflight checkpoint; automatic read-only census, no input needed. Photograph any halt.\n");
+                bool checkpoint=started && workspace_log_pause();
+                if(checkpoint)console_write("intel-hda: preflight checkpoint saved\n");
+                bool hda_ok=checkpoint && intel_display_hda_probe_report();sampled=sampled && hda_ok;
+            }
+            if(cmdline_has_token(cmdline,"srvros.intel-hda=owner-trial") || cmdline_has_token(cmdline,"srvros.intel-hda=lease-trial")) {
+                bool lease=cmdline_has_token(cmdline,"srvros.intel-hda=lease-trial");
+                if(cmdline_has_token(cmdline,"srvros.intel-readers=read-only"))console_write("intel-pinned: automatic TXP and three-pipe/stereo audit while HDA inhibited; no input required. Saving results before return.\n");
+                console_printf("%s: saving preflight; automatic requester inhibit/restore, no input needed. Uncertain state halts on this screen; photograph it.\n",lease?"intel-hda-lease":"intel-hda-owner");
+                bool checkpoint=started && workspace_log_pause();
+                if(checkpoint)console_printf("%s: preflight checkpoint saved\n",lease?"intel-hda-lease":"intel-hda-owner");
+                bool hda_ok=checkpoint && intel_display_hda_owner_report();sampled=sampled && hda_ok;
+            }
+            bool fixture=cmdline_has_token(cmdline,"srvros.intel-lifetime=fixture");
+            if(fixture || cmdline_has_token(cmdline,"srvros.intel-lifetime=shadow")) {
+                struct limine_framebuffer_response *r=framebuffer_request.response;
+                bool lifetime=started && init_ready && timer_running && intel_scanout_lifetime_trial(r && r->framebuffer_count && r->framebuffers?r->framebuffers[0]:NULL,fixture);
+                sampled=fixture?lifetime:(sampled && lifetime);
+            }
+        }
+#endif
         bool nop_logger_parked=false;
         if(cmdline_has_token(cmdline,"srvros.wifi-nop5=1")) {
             nop_logger_parked=started && return_on_failure && !wifi_desktop_trial && workspace_log_quiesce(5000);
@@ -3274,7 +3800,17 @@ void kmain(void) {
         } else if(rtl8188cu_capture)sampled=rtl8188cu_sampled;
         else if(netgear_capture)sampled=netgear_sampled;
         console_printf("laptop-capture: completed=%s\n",sampled?"yes":"NO");
-        bool saved=started && workspace_log_stop();
+        bool park_saved=true;
+        if(started && cmdline_has_token(cmdline,"srvros.intel-ring=gt-bootstrap-flush-v1")) {
+            park_saved=workspace_log_park_timing_snapshot();
+            console_printf("laptop-capture: park-timing.log %s\n",park_saved?"saved and verified":"SAVE FAILED");
+        }
+#ifdef SRVROS_INTEL_EDP_BASELINE
+        if (cmdline_has_token(cmdline, "srvros.intel-edp-baseline=on"))
+            console_printf("intel-edp-disposition: %s\n",
+                edp_retained ? "halt-retained-state" : "return-if-logs-saved-and-unmounted");
+#endif
+        bool saved=started && workspace_log_stop() && park_saved;
         bool unmounted=workspace_active() && workspace_unmount();
         console_printf("laptop-capture: saved=%s unmounted=%s\n",saved?"yes":"NO",unmounted?"yes":"NO");
         if(reconnect_journal) {
@@ -3288,7 +3824,14 @@ void kmain(void) {
             }
         }
         bool return_safe=(!netgear_desktop && !wifi_desktop_trial && !cmdline_has_token(cmdline,"srvros.wifi-nop5=1") && !cmdline_has_token(cmdline,"srvros.wifi-stream5=1")) || unmounted || !workspace_active();
-        if(return_safe && (return_on_failure || (saved && (sampled || automatic_load) && unmounted))) {
+        /* The new read-only observation may save a handled refusal and return,
+         * but never resets past a failed log save or workspace unmount. */
+        if(return_safe && !intel_gt_wake_retained() && !intel_display_hda_owner_retained() && !intel_memory_retained() &&
+#ifdef SRVROS_INTEL_EDP_BASELINE
+           !edp_retained &&
+#endif
+           (!intel_display_capture_requested || (saved && unmounted)) &&
+           (return_on_failure || (saved && (sampled || automatic_load) && unmounted))) {
             console_write("laptop-capture: returning to Ubuntu through normal firmware/GRUB boot\n");
             if(reconnect_journal) {
                 startup_checkpoint(7,startup_flags);
@@ -3386,7 +3929,11 @@ void kmain(void) {
             else if(cmdline_has_token(cmdline,"srvros.desktop-guide=application-lifecycle"))desktop_battery_lifecycle_session_run();
             else desktop_battery_session_run();
         }
+#ifdef SRVROS_AIR_DESKTOP
+        else desktop_home_session_run();
+#else
         else console_write("desktop-session: REFUSED explicit srvros.battery=on required\n");
+#endif
     } else if (cmdline_has_token(cmdline, "srvros.desktop=retina-trial")) {
         retina_desktop_trial(cmdline);
     } else if (cmdline_has_token(cmdline, "srvros.desktop=trial")) {

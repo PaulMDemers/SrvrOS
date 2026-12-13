@@ -19,11 +19,38 @@ has not yet been isolated. There is no vblank-synchronized page flip in this
 path. A second software canvas or a full-frame copy alone cannot guarantee a
 tear-free display.
 
-The existing Intel graphics code identifies the controller and maps resources;
-it does not establish display ownership or implement scanout flips. The Air6,1
-unit record documents the incomplete Haswell display-resource handoff. Preserve
-its active diagnostic ownership and model-specific gates; do not infer that a
-related model has the same firmware routes or safe registers.
+The ordinary Intel graphics path identifies the controller and maps resources.
+On the Air7,2, an isolated Broadwell diagnostic demonstrated a vblank latch and
+rollback using existing mappings. The desktop still needs ownership of a
+separately writable scanout buffer. The Air6,1 handoff has its own hardware gates
+and firmware evidence in the unit record.
+
+## Kernel presentation backend
+
+Boot code selects one backend for the existing compositor lease. VirtIO can
+stage at the inherited dimensions or switch modes. A fixed-mode backend can
+request private CPU staging at the inherited dimensions and advertises only
+fenced presentation. The desktop writes to that staging for the entire lease.
+The backend copies from it synchronously into its own device buffers. Only
+the backend controls scanout, confirms old-buffer retirement and restores the
+inherited display. Clean recovery returns the desktop to inherited staging.
+Uncertain restoration retains the lease and staging and blocks further writes.
+
+An already pinned device owner can register a fixed-mode backend against its
+live display token. The presenter holds a separate pin while registered.
+Pixel, fill and upload syscalls carry the caller PID to the final write. With
+the inherited gate closed, those calls resolve the active owner's private
+staging directly while text and ordinary framebuffer writes stay blocked.
+The backend copies from that private RAM during submission. Console mute
+bookkeeping can retire the desktop without releasing the inherited gate.
+If the token fails or restoration is uncertain, staging remains pinned and
+further rendering is refused. The device owner can remove a clean, idle
+registration after restoration, then retire its own hardware obligations.
+
+Registering this backend requires the device driver to establish ownership of
+the original display, new translations and their backing throughout the lease.
+The Air's native range grant remains pending. See the
+[Air7,2 roadmap](intel-tearfree-roadmap.md).
 
 ## Verification and next stages
 

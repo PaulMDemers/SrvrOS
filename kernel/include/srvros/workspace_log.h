@@ -3,6 +3,9 @@
 #include <stdbool.h>
 #include <stdint.h>
 bool workspace_log_start(void);
+/* Only routine background snapshots can wait. The predicate has static
+ * lifetime, reads cached state and must never block or initiate I/O. */
+bool workspace_log_start_home(bool (*recent_frame)(void));
 /* Firmware bring-up only: retain a larger startup proof. Refuse lost prefix. */
 bool workspace_log_start_capture(void);
 /* Explicit full RF-table receipt capture, 256KiB; same lost-prefix refusal. */
@@ -40,4 +43,9 @@ bool workspace_log_wifi_replug_checkpoint(void);
 const char *workspace_log_directory(void);
 bool workspace_log_ecam_snapshot(void);
 bool workspace_log_window_snapshot(void);
+/* Paused Intel park capture only, after the probe has returned. */
+bool workspace_log_park_timing_snapshot(void);
+/* Paused capture only, at most32 small readback/flush checkpoints. The caller
+ * must have no live diagnostic MMIO alias. Does not overwrite prerequisite logs. */
+bool workspace_log_stolen_progress(const char *data,uint64_t length);
 #endif
