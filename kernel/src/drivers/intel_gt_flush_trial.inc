@@ -389,6 +389,17 @@ static bool slot_pipe_writer_sample(uint32_t words[5], uint64_t *at)
     return true;
 }
 
+#ifdef SRVROS_INTEL_GT_SCANOUT
+static bool native_pin(void);
+static uint64_t native_duration;
+static uint32_t native_frames;
+static unsigned native_plane_stores;
+#else
+#define native_duration 0u
+#define native_frames 0u
+#define native_plane_stores 0u
+#endif
+
 static bool slot_pipe_writer_open(void)
 {
     if (!slot_pipe_writer_trial()) return true;
@@ -398,8 +409,13 @@ static bool slot_pipe_writer_open(void)
         !bootstrap_page_protect(root,PIPE_WRITER_SLOT,true)) return false;
     gt_bootstrap_native.pipe_writer_writable = true;
     pipe_writer.stage = 1;
-    if (!bootstrap_guard() || !vmm_reserved_guard_pin_writer(&slot_widi.guard,root,
+    if (!bootstrap_guard()) return false;
+#ifdef SRVROS_INTEL_GT_SCANOUT
+    if (!native_pin()) return false;
+#else
+    if (!vmm_reserved_guard_pin_writer(&slot_widi.guard,root,
             result.mmio_base+PIPE_WRITER_PAGE,WAKE_VA+4096*PIPE_WRITER_SLOT,&pipe_writer)) return false;
+#endif
     pipe_writer.stage = 2;
     if (!slot_pipe_writer_sample(pipe_writer.before,&pipe_writer.before_us)) return false;
     pipe_writer.stage = 3;
@@ -412,8 +428,8 @@ static bool slot_pipe_writer_close(void)
     uint64_t root = gt_bootstrap_native.root;
     if (pipe_writer.stage != 3 || gt_bootstrap_native.command_writes != 2 || gt_bootstrap_native.pci_samples != 4 ||
         !slot_pipe_writer_sample(pipe_writer.after,&pipe_writer.after_us) ||
-        pipe_writer.after_us <= pipe_writer.before_us || pipe_writer.after_us - pipe_writer.before_us > BDW_BOOT_PHASE_US ||
-        (uint32_t)(pipe_writer.after[0] - pipe_writer.before[0]) > 8) return false;
+        pipe_writer.after_us <= pipe_writer.before_us || pipe_writer.after_us - pipe_writer.before_us > BDW_BOOT_PHASE_US + native_duration ||
+        (uint32_t)(pipe_writer.after[0] - pipe_writer.before[0] - native_frames) > 8) return false;
     pipe_writer.stage = 4;
     if (!vmm_reserved_guard_unpin_writer(&slot_widi.guard,root,result.mmio_base+PIPE_WRITER_PAGE,
             WAKE_VA+4096*PIPE_WRITER_SLOT,&pipe_writer)) return false;
@@ -421,7 +437,7 @@ static bool slot_pipe_writer_close(void)
     if (!bootstrap_page_protect(root,PIPE_WRITER_SLOT,false)) return false;
     gt_bootstrap_native.pipe_writer_writable = false;
     if (!bootstrap_guard() || !bootstrap_tick() || gt_bootstrap_native.last <= pipe_writer.after_us ||
-        gt_bootstrap_native.last - pipe_writer.before_us > BDW_BOOT_PHASE_US) return false;
+        gt_bootstrap_native.last - pipe_writer.before_us > BDW_BOOT_PHASE_US + native_duration) return false;
     pipe_writer.return_us = gt_bootstrap_native.last;
     pipe_writer.stage = 6;
     return true;
@@ -430,9 +446,9 @@ static bool slot_pipe_writer_close(void)
 static void slot_pipe_writer_report(void)
 {
     if (!slot_pipe_writer_trial()) return;
-    console_printf("intel-pipe-a-writer: v=1 stage=%u before=%u after=%u returned=%u writable=%u writes=0\n",
+    console_printf("intel-pipe-a-writer: v=1 stage=%u before=%u after=%u returned=%u writable=%u writes=%u\n",
         (uint64_t)pipe_writer.stage,pipe_writer.before_us,pipe_writer.after_us,pipe_writer.return_us,
-        (uint64_t)gt_bootstrap_native.pipe_writer_writable);
+        (uint64_t)gt_bootstrap_native.pipe_writer_writable,(uint64_t)native_plane_stores);
     for (unsigned n=0;n<2;++n) {
         if (!(n ? pipe_writer.after_us : pipe_writer.before_us)) continue;
         const uint32_t *w = n ? pipe_writer.after : pipe_writer.before;

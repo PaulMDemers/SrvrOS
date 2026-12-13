@@ -115,20 +115,24 @@ def append_directory_entry(directory, offset, entry_set, label):
 
 def main():
     if len(sys.argv) < 2:
-        print("usage: mk_exfat_image.py output.img [name=app.elf ...]", file=sys.stderr)
+        print("usage: mk_exfat_image.py output.img [--capture-only | name=app.elf ...]", file=sys.stderr)
         return 2
 
-    image = bytearray(TOTAL_SECTORS * SECTOR_SIZE)
+    # Kernel-only diagnostic boots need a RAM log volume, no userspace.
+    capture_only = sys.argv[2:] == ["--capture-only"]
+    total_sectors = 6144 if capture_only else TOTAL_SECTORS
+    cluster_count = (total_sectors - CLUSTER_HEAP_OFFSET) // SECTORS_PER_CLUSTER
+    image = bytearray(total_sectors * SECTOR_SIZE)
 
     boot = bytearray(SECTOR_SIZE)
     boot[0:3] = b"\xeb\x76\x90"
     boot[3:11] = b"EXFAT   "
     struct.pack_into("<Q", boot, 64, 0)
-    struct.pack_into("<Q", boot, 72, TOTAL_SECTORS)
+    struct.pack_into("<Q", boot, 72, total_sectors)
     struct.pack_into("<I", boot, 80, FAT_OFFSET)
     struct.pack_into("<I", boot, 84, FAT_LENGTH)
     struct.pack_into("<I", boot, 88, CLUSTER_HEAP_OFFSET)
-    struct.pack_into("<I", boot, 92, CLUSTER_COUNT)
+    struct.pack_into("<I", boot, 92, cluster_count)
     struct.pack_into("<I", boot, 96, ROOT_DIRECTORY_CLUSTER)
     struct.pack_into("<I", boot, 100, 0x53525652)
     struct.pack_into("<H", boot, 104, 0x0100)
@@ -148,7 +152,7 @@ def main():
     app_names = []
     app_data = {}
     app_sources = {}
-    for index, arg in enumerate(sys.argv[2:]):
+    for index, arg in enumerate([] if capture_only else sys.argv[2:]):
         if "=" in arg:
             name, path = arg.split("=", 1)
         else:
@@ -399,7 +403,7 @@ def main():
             b"/fat/etc/profile.d. The generated profile sets PATH, TMPDIR, HOME, PS1,\n"
             b"EDITOR, PAGER, and a small ll alias.\n"),
     ]
-    example_files = [("stereo.wav", channel_test_wav()),
+    example_files = [] if capture_only else [("stereo.wav", channel_test_wav()),
         ("workload.wav", channel_test_wav(repeats=20)),
         ("device-checks.sh", (Path(__file__).resolve().parents[1]/"userspace/examples/device-checks.sh").read_bytes()),
         ("tap-diagnostics.sh", (Path(__file__).resolve().parents[1]/"userspace/examples/tap-diagnostics.sh").read_bytes()),
@@ -543,7 +547,8 @@ def main():
         b"});\n"
         b"server.listen(8080, '0.0.0.0', () => console.log('NODEHTTP-LISTEN 8080'));\n"
     )
-    files.append(("bin-node-http-demo.js", allocate_clusters(len(node_http_demo)), node_http_demo))
+    if not capture_only:
+        files.append(("bin-node-http-demo.js", allocate_clusters(len(node_http_demo)), node_http_demo))
 
     bin_dir_cluster = allocate_clusters(BIN_DIRECTORY_SIZE)
     etc_dir_cluster = allocate_clusters(SMALL_DIRECTORY_SIZE)
@@ -596,9 +601,9 @@ def main():
             app_clusters[name] = allocate_clusters(len(app_data[name]))
             app_clusters_by_source[source] = app_clusters[name]
     used_clusters = next_cluster - 2
-    if used_clusters > CLUSTER_COUNT:
+    if used_clusters > cluster_count:
         print(
-            f"image is too small: need {used_clusters} clusters, have {CLUSTER_COUNT}",
+            f"image is too small: need {used_clusters} clusters, have {cluster_count}",
             file=sys.stderr,
         )
         return 1
@@ -626,7 +631,7 @@ def main():
     offset = 0
     root[offset] = 0x81
     struct.pack_into("<I", root, offset + 20, 2)
-    struct.pack_into("<Q", root, offset + 24, (CLUSTER_COUNT + 7) // 8)
+    struct.pack_into("<Q", root, offset + 24, (cluster_count + 7) // 8)
     offset += 32
 
     root[offset] = 0x82

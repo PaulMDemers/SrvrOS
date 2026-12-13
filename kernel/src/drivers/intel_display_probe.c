@@ -1085,6 +1085,13 @@ bool intel_early_seed_imported(void)
 
 bool intel_early_seed_returned(void)
 {
+#ifdef SRVROS_INTEL_GT_SCANOUT
+    if (native.stage!=9 || !native.restored || native.maps || native.published ||
+        native.stores!=2*BDW_PRIVATE_PAGES || native.invalidations!=2 || native_plane_stores!=2 ||
+        native.flip[0].p.state!=BDW_FLIP_LATCHED || native.flip[1].p.state!=BDW_FLIP_LATCHED ||
+        native.crc[0].crc[3]!=native.crc[2].crc[3] || native.crc[0].crc[3]==native.crc[1].crc[3])
+        return false;
+#endif
     return fresh.checks==4 && fresh.scrubbed && downstream.returned && !downstream.held && downstream.writes==20 &&
         downstream.verified==20 && downstream.sweeps==7 &&
         gt_bootstrap_native.complete && gt_bootstrap_native.returned &&
@@ -1093,4 +1100,17 @@ bool intel_early_seed_returned(void)
         gt_seed.released && gt_seed.checks==3 && gt_retirement.inventories==4 &&
         gt_retirement.me_checks==14 && air_boot_reserved() && air_boot_scrubbed();
 }
+
+#ifdef SRVROS_INTEL_GT_SCANOUT
+/* Replay the completed transaction immediately before USB logging. Device
+ * discovery can push early records out of the bounded console history. */
+void intel_native_scanout_receipt(void)
+{
+    native_report();
+    console_printf("intel-native-return: epoch=%u surface=%x live=%x writes=%u peers=%u dma_restored=%u smi_fault=%u\n",
+        native.epoch,(uint64_t)NATIVE_SURFACE,(uint64_t)pipe_writer.after[4],
+        (uint64_t)native_plane_stores,(uint64_t)downstream.verified,
+        (uint64_t)(seed_dma.control.state==INTEL_PEER_DMA_RESTORED),(uint64_t)bootstrap_smi.fault);
+}
+#endif
 #endif

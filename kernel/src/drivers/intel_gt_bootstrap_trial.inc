@@ -682,6 +682,9 @@ static bool bootstrap_core_io(void) {
 #endif
 #include SRVROS_INTEL_GT_ARENA_ADAPTER_FILE
 #endif
+#ifdef SRVROS_INTEL_GT_SCANOUT
+#include "intel_gt_native_flip.inc"
+#endif
 static void bootstrap_run(struct wake_adapter *a,struct intel_gt_access *g) {
  if(gt_bootstrap_native.object)return;
  gt_bootstrap_native.object=&gt_bootstrap_native;gt_bootstrap_native.a=a;gt_bootstrap_native.g=g;
@@ -785,6 +788,9 @@ static void bootstrap_run(struct wake_adapter *a,struct intel_gt_access *g) {
 #endif
 #ifdef SRVROS_INTEL_GT_FLUSH
  if(!gt_flush_sample(3))goto fail;
+#ifdef SRVROS_INTEL_GT_SCANOUT
+ if(!native_prepare())goto fail;
+#endif
 #endif
 #ifdef SRVROS_INTEL_GT_ARENA
  if(!command_run() || !command_returned())goto fail;
@@ -796,11 +802,17 @@ static void bootstrap_run(struct wake_adapter *a,struct intel_gt_access *g) {
  if(!bootstrap_command(7) || !bootstrap_pci(3))goto fail;
 #ifdef SRVROS_INTEL_GT_FLUSH
  independent_reopened=true;
+#ifdef SRVROS_INTEL_GT_SCANOUT
+ if(!native_present())goto fail;
+#endif
  /* The post-reopen queue census temporarily maps Pipe A to revalidate
   * scanout. Return the exclusive writer after PCI readback and before the
   * census, with the engine, WiDi and scanout owners still held. */
  if(!slot_pipe_writer_close())goto fail;
  if(!gt_slot_return())goto fail;
+#ifdef SRVROS_INTEL_GT_SCANOUT
+ if(!native_release())goto fail;
+#endif
 #endif
  gt_bootstrap_native.guard_begin=gt_bootstrap_native.last;
  if(!bootstrap_guard() || !engine_guard(a) || !bootstrap_tick() || gt_bootstrap_native.reset.registered ||
@@ -841,6 +853,9 @@ fail:
  bootstrap_fail(128);
 }
 static void bootstrap_report(void) {
+#ifdef SRVROS_INTEL_GT_SCANOUT
+ native_report();
+#endif
  const struct intel_bdw_gt_bootstrap *r=&gt_bootstrap_native.reset;
  console_printf(
 #if defined(SRVROS_INTEL_GT_FLUSH)

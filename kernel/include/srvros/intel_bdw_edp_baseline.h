@@ -72,6 +72,9 @@ struct bdw_edp_baseline_io {
     void (*delay)(void *, uint32_t);
 };
 
+/* The display owner supplies continuous plane and route checks through
+ * held(). Sample the primary tap only, without an eDP link snapshot. */
+bool intel_bdw_primary_crc(const struct bdw_edp_baseline_io *, struct bdw_edp_baseline_report *);
 bool intel_bdw_edp_baseline(const struct bdw_edp_baseline_io *, struct bdw_edp_baseline_report *);
 bool intel_bdw_edp_same_link(const struct bdw_edp_baseline_sample *, const struct bdw_edp_baseline_sample *);
 bool intel_bdw_edp_baseline_same(const struct bdw_edp_baseline_report *,

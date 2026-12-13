@@ -417,7 +417,7 @@ static struct {
  struct vmm_reserved_guard *owner;
  const void *io_borrower;
  const void *writer;
- struct vmm_alias_span writer_spans[VMM_ALIAS_SPANS];
+ struct vmm_alias_span writer_spans[VMM_WRITER_SPANS];
  unsigned writer_count;
  uint64_t root,epoch,cr4,efer,io_page;
  struct vmm_physical_span extra_aperture;

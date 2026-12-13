@@ -843,7 +843,9 @@ bool intel_gt_wake_probe_report(enum intel_gt_park_mode park_mode) {
 #elif defined(SRVROS_INTEL_GT_SECONDS)
     console_write("intel-timing: DIAGNOSTIC ONLY prep=3s GT=4s HDA=5s outer=6s; no input, volume1%; original timing acceptance withheld\n");
 #endif
-#ifdef SRVROS_INTEL_GT_MEMORY_PREPARE
+#if defined(SRVROS_INTEL_GT_SCANOUT)
+    console_write("intel-scanout: native takeover, temporary GGTT binding and reversible Pipe A flip.\n");
+#elif defined(SRVROS_INTEL_GT_MEMORY_PREPARE)
     console_write("intel-memory: same-owner remapper drain/GGTT invalidation and new census; temporary UC aliases retire before requester return. No GPU mappings or submission.\n");
 #endif
 #ifdef SRVROS_INTEL_GT_FLUSH
@@ -852,7 +854,9 @@ bool intel_gt_wake_probe_report(enum intel_gt_park_mode park_mode) {
     console_write("intel-wake: pre-reset RC1e software target, 10ms deadline. Forcewake held, original panel active. No input.\n");
     console_write("intel-slot: holding five submission pages read-only across PCI reopening. Original panel active, volume 1%, no input.\n");
     console_write("intel-flush: holding WiDi programming pages through GT reset and PCI reopening. Checking the blitter register mapping, original display and slot 12291. No input needed.\n");
+#ifndef SRVROS_INTEL_GT_SCANOUT
     console_write("intel-range: sampling slot 16385 and display readers across PCI reopening. Original panel active. Timing and reader results save to USB. No PTE writes.\n");
+#endif
 #endif
     console_write("intel-bootstrap: automatic full-GT reset/fences/new epoch. No input; volume1%.\n");
     console_write("intel-bootstrap: unchanged60s means photograph and restart manually. Safe saved outcomes return to Ubuntu.\n");

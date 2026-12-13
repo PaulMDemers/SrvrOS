@@ -299,6 +299,36 @@ static size_t seed_image(bool corrupt, bool fresh)
     return n;
 }
 
+static void scanout_image(void)
+{
+    struct intel_peer_dma_layout l=layout;
+    l.arena_pages=AIR_SCANOUT_TABLE_PAGES;
+    l.scanout_begin=0x8c001000;
+    l.scanout_end=0x8c5cd000;
+    const uint64_t firmware=0x8afa8000, interrupt=0x8afa7000;
+    const unsigned span=AIR_SCANOUT_TABLE_PAGES+1484;
+    const uint64_t end=l.arena_physical+span*PAGE;
+    assert(!intel_peer_dma_build_air_scanout_identity(&l,end-PAGE,firmware,interrupt));
+    assert(!intel_peer_dma_build_air_scanout_identity(&l,PRIVATE_BEGIN,end-PAGE,interrupt));
+    arena[AIR_SCANOUT_TABLE_PAGES*WORDS]=0xdeadbeef;
+    size_t n=intel_peer_dma_build_air_scanout_identity(&l,PRIVATE_BEGIN,firmware,interrupt);
+    assert(n && arena[AIR_SCANOUT_TABLE_PAGES*WORDS]==0xdeadbeef);
+    assert(intel_peer_dma_check_air_scanout(arena,l.arena_physical,n,PRIVATE_BEGIN,firmware,interrupt));
+    assert(!intel_peer_dma_check_air_fresh(arena,l.arena_physical,n,PRIVATE_BEGIN,firmware,interrupt));
+    for (unsigned i=0;i<span;i++) assert(!lookup(0xa0,l.arena_physical+i*PAGE,1,n));
+    assert(lookup(0xa0,end,1,n)==(end|3));
+    const uint64_t starts[]={0x410000,0x3fffe000,0x7fff0000,0x8b800000-span*PAGE};
+    for (unsigned i=0;i<sizeof starts/sizeof starts[0];i++) {
+        l.arena_physical=starts[i];
+        n=intel_peer_dma_build_air_scanout_identity(&l,PRIVATE_BEGIN,firmware,interrupt);
+        assert(n && intel_peer_dma_check_air_scanout(arena,starts[i],n,PRIVATE_BEGIN,firmware,interrupt));
+        arena[(n-1)*WORDS]^=2;
+        assert(!intel_peer_dma_check_air_scanout(arena,starts[i],n,PRIVATE_BEGIN,firmware,interrupt));
+    }
+    l.arena_physical+=PAGE;
+    assert(!intel_peer_dma_build_air_scanout_identity(&l,PRIVATE_BEGIN,firmware,interrupt));
+}
+
 int main(int argc, char **argv)
 {
     memset(arena, 0xff, sizeof arena);
@@ -351,6 +381,7 @@ int main(int argc, char **argv)
         return fwrite(arena, PAGE, pages, stdout) == pages ? 0 : 1;
 
     test_refusals(pages);
+    scanout_image();
     test_identity_refusals(test_identity(PRIVATE_END, false));
     assert(test_identity(FULL_SCANOUT_END, false) <= 16);
     test_display_identity_refusals(test_identity(FULL_SCANOUT_END, true));

@@ -2,6 +2,13 @@
  * prove delivery of old posted BAR writes. Never convert this into a grant. */
 #include <srvros/intel_peer_dma_tables.h>
 _Static_assert(GT_COMMAND_FRAMES==AIR_BOOT_FRAMES,"command image must fit the DMA exclusion");
+#ifdef SRVROS_INTEL_GT_SCANOUT
+#define SEED_TABLE_PAGES AIR_SCANOUT_TABLE_PAGES
+#define SEED_ALLOCATION_PAGES (SEED_TABLE_PAGES + AIR_BOOT_SCANOUT_PAGES)
+#else
+#define SEED_TABLE_PAGES 16u
+#define SEED_ALLOCATION_PAGES SEED_TABLE_PAGES
+#endif
 static struct {
     struct intel_peer_dma_control control;
     uint64_t *arena;
@@ -22,7 +29,7 @@ static bool seed_dma_owned(void)
     if (seed_dma.arena!=pmm_phys_to_virt(seed_dma.physical) ||
         !pmm_frame_has_tag(seed_dma.firmware,PMM_FRAME_RESERVED) ||
         !pmm_frame_has_tag(seed_dma.irta&~4095ull,PMM_FRAME_RESERVED)) return false;
-    for (unsigned i=0;i<16;i++)
+    for (unsigned i=0;i<SEED_ALLOCATION_PAGES;i++)
         if (!pmm_frame_has_tag(seed_dma.physical+i*4096,PMM_FRAME_DMA)) return false;
 #endif
     return true;
@@ -34,12 +41,12 @@ static bool seed_dma_alias(void)
 #ifndef SRVROS_INTEL_DISPLAY_HOST_TEST
     struct vmm_alias_observation a;
     struct vmm_alias_inventory inventory;
-    const struct vmm_alias_span span={(uintptr_t)seed_dma.arena,seed_dma.physical,16};
+    const struct vmm_alias_span span={(uintptr_t)seed_dma.arena,seed_dma.physical,SEED_ALLOCATION_PAGES};
     unsigned m,p,e,checks;
     if (!dma_table_current() || !dma_resource_at(INTEL_DMA_AIR_PEER_UNIT) ||
         !vmm_diagnostic_kernel_alias(gt_device.root,(uintptr_t)seed_dma.arena,seed_dma.physical,
-            16,39,&a,NULL) || !a.writable || a.user || a.pages!=16 ||
-        !x86_cache_range(&gt_bootstrap_native.cache,seed_dma.physical,16,a.pat_index,
+            SEED_ALLOCATION_PAGES,39,&a,NULL) || !a.writable || a.user || a.pages!=SEED_ALLOCATION_PAGES ||
+        !x86_cache_range(&gt_bootstrap_native.cache,seed_dma.physical,SEED_ALLOCATION_PAGES,a.pat_index,
             &m,&p,&e,&checks) || m!=6 || p!=6 || e!=6 ||
         !vmm_diagnostic_unique_kernel_aliases(gt_device.root,&span,1,39,slot_widi.ram.ranges,
             slot_widi.ram.count,&inventory,NULL)) return false;
@@ -47,7 +54,10 @@ static bool seed_dma_alias(void)
     return true;
 }
 
-#ifdef SRVROS_INTEL_GT_EARLY
+#ifdef SRVROS_INTEL_GT_SCANOUT
+#define seed_tree_build intel_peer_dma_build_air_scanout_identity
+#define seed_tree_check intel_peer_dma_check_air_scanout
+#elif defined(SRVROS_INTEL_GT_EARLY)
 #define seed_tree_build intel_peer_dma_build_air_fresh_identity
 #define seed_tree_check intel_peer_dma_check_air_fresh
 #else
@@ -73,9 +83,9 @@ static bool seed_dma_tree(void)
 static void seed_dma_sync(bool clear)
 {
     volatile uint64_t *words=seed_dma.arena;
-    if (clear) for (unsigned i=0;i<16*512;i++) words[i]=0;
+    if (clear) for (unsigned i=0;i<SEED_TABLE_PAGES*512;i++) words[i]=0;
 #ifndef SRVROS_INTEL_DISPLAY_HOST_TEST
-    for (unsigned i=0;i<16*512;i+=8) __asm__ volatile("clflush (%0)"::"r"(words+i):"memory");
+    for (unsigned i=0;i<SEED_TABLE_PAGES*512;i+=8) __asm__ volatile("clflush (%0)"::"r"(words+i):"memory");
     __asm__ volatile("mfence":::"memory");
 #endif
 }
@@ -170,16 +180,16 @@ static bool seed_dma_start(void)
 #ifdef SRVROS_INTEL_DISPLAY_HOST_TEST
     seed_dma.arena=intel_display_test_dma_alloc(&seed_dma.physical);
 #else
-    seed_dma.physical=pmm_alloc_frames_tagged(16,PMM_FRAME_DMA);
-    if (!seed_dma.physical || !intel_scanout_trial_ram(seed_dma.physical,16)) return false;
+    seed_dma.physical=pmm_alloc_frames_tagged(SEED_ALLOCATION_PAGES,PMM_FRAME_DMA);
+    if (!seed_dma.physical || !intel_scanout_trial_ram(seed_dma.physical,SEED_ALLOCATION_PAGES)) return false;
     seed_dma.arena=pmm_phys_to_virt(seed_dma.physical);
 #endif
     /* Do not touch an allocation above the low, unremapped DRAM window. */
-    if (seed_dma.physical<0x100000 || seed_dma.physical>INTEL_DMA_RMRR_BEGIN-16*4096 ||
+    if (seed_dma.physical<0x100000 || seed_dma.physical>INTEL_DMA_RMRR_BEGIN-SEED_ALLOCATION_PAGES*4096 ||
         seed_dma.ram>INTEL_DMA_RMRR_BEGIN-AIR_HANDOFF_FRAMES*4096 ||
         seed_dma.firmware>=INTEL_DMA_RMRR_BEGIN || seed_dma.irta>=INTEL_DMA_RMRR_BEGIN ||
         !seed_dma_alias() || ((uintptr_t)seed_dma.arena&4095)) return false;
-    const struct intel_peer_dma_layout l={seed_dma.arena,seed_dma.physical,16,
+    const struct intel_peer_dma_layout l={seed_dma.arena,seed_dma.physical,SEED_TABLE_PAGES,
         0x8c001000ull,0x8c001000ull+AIR_BOOT_SCANOUT_PAGES*4096};
     seed_dma_sync(true);
     seed_dma.used=seed_tree_build(&l,seed_dma.ram,
@@ -225,7 +235,7 @@ static bool seed_dma_checkpoint(unsigned stage)
     if (restore) {
         seed_dma_sync(true);
 #ifndef SRVROS_INTEL_DISPLAY_HOST_TEST
-        pmm_free_frame_range(seed_dma.physical,16);
+        pmm_free_frame_range(seed_dma.physical,SEED_TABLE_PAGES);
 #endif
         seed_dma.released=true;
     }

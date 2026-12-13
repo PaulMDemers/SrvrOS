@@ -15,8 +15,13 @@ static bool reserved_guard_identity(const struct vmm_reserved_guard *g) {
 }
 static bool reserved_writers_observe(uint64_t root,const struct vmm_alias_span *spans,unsigned count) {
  struct vmm_alias_inventory inventory;
- if(!alias_inventory_walk(root,spans,count,reserved_guard.bits,reserved_guard.ram,reserved_guard.ram_count,
-                          &inventory,NULL,ALIAS_REGISTER,NULL))return false;
+ /* All batches run under the same mutation barrier. */
+ for(unsigned i=0;i<count;i+=VMM_ALIAS_SPANS) {
+  unsigned batch=count-i;
+  if(batch>VMM_ALIAS_SPANS)batch=VMM_ALIAS_SPANS;
+  if(!alias_inventory_walk(root,spans+i,batch,reserved_guard.bits,reserved_guard.ram,
+                           reserved_guard.ram_count,&inventory,NULL,ALIAS_REGISTER,NULL))return false;
+ }
  for(unsigned i=0;i<count;i++) {
   struct vmm_alias_observation a;
   if(!vmm_diagnostic_kernel_alias(root,spans[i].virtual_base,spans[i].physical,spans[i].pages,
@@ -357,16 +362,23 @@ static bool writer_admissible(const struct vmm_reserved_guard *g,uint64_t root,u
  return page && alias && !((page|alias)&4095) && reserved_guard.register_page!=page &&
         alias!=reserved_guard.register_alias && !vmm_reserved_guard_excludes_io_page(g,root,page);
 }
-static bool pin_writers(const struct vmm_reserved_guard *g,uint64_t root,struct vmm_alias_span first,
-                        struct vmm_alias_span second,const void *owner) {
- if(!owner || reserved_guard.writer ||
+bool vmm_reserved_guard_pin_writers(const struct vmm_reserved_guard *g,uint64_t root,
+    const struct vmm_alias_span *input,unsigned count,const void *owner) {
+ if(!owner || reserved_guard.writer || !count || count>VMM_WRITER_SPANS || !input ||
     __atomic_load_n(&reserved_mutations,__ATOMIC_SEQ_CST) ||
-    !reserved_guard_aperture_held(g,root) || !first.pages)return false;
- const struct vmm_alias_span spans[]={first,second};
- unsigned count=second.pages?2:1;
+    !reserved_guard_aperture_held(g,root))return false;
+ struct vmm_alias_span spans[VMM_WRITER_SPANS];
  for(unsigned i=0;i<count;i++) {
+  spans[i]=input[i];
+  if(!spans[i].pages || spans[i].pages>4)return false;
   uint64_t last=(uint64_t)(spans[i].pages-1)*4096;
   if(spans[i].physical>UINT64_MAX-last || spans[i].virtual_base>UINT64_MAX-last)return false;
+  for(unsigned j=0;j<i;j++) {
+   uint64_t prior=(uint64_t)(spans[j].pages-1)*4096;
+   if((spans[i].physical<=spans[j].physical+prior && spans[j].physical<=spans[i].physical+last) ||
+      (spans[i].virtual_base<=spans[j].virtual_base+prior && spans[j].virtual_base<=spans[i].virtual_base+last))
+    return false;
+  }
   for(uint64_t off=0;off<=last;off+=4096)
    if(!writer_admissible(g,root,spans[i].physical+off,spans[i].virtual_base+off))return false;
  }
@@ -374,6 +386,11 @@ static bool pin_writers(const struct vmm_reserved_guard *g,uint64_t root,struct 
  for(unsigned i=0;i<count;i++)reserved_guard.writer_spans[i]=spans[i];
  reserved_guard.writer_count=count;reserved_guard.writer=owner;
  return true;
+}
+static bool pin_writers(const struct vmm_reserved_guard *g,uint64_t root,struct vmm_alias_span first,
+                        struct vmm_alias_span second,const void *owner) {
+ const struct vmm_alias_span spans[]={first,second};
+ return vmm_reserved_guard_pin_writers(g,root,spans,second.pages?2:1,owner);
 }
 bool vmm_reserved_guard_pin_writer(const struct vmm_reserved_guard *g,uint64_t root,
                                    uint64_t page,uint64_t alias,const void *owner) {

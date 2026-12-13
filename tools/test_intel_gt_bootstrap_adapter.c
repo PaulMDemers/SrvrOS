@@ -582,7 +582,7 @@ static bool intel_display_test_device_read(uint32_t off,uint32_t *out) {
  return !bf("device-read",++device_reads);
 }
 #ifdef SRVROS_INTEL_GT_SEED_DMA
-static _Alignas(4096) uint64_t dma_arena[8192];
+static _Alignas(4096) uint64_t dma_arena[SEED_ALLOCATION_PAGES*512];
 static uint32_t dma_root=0x8afa8000;
 static bool dma_enabled;
 static unsigned dma_writes,dma_reads;
@@ -752,7 +752,11 @@ static const void *host_pipe_writer;
 static const void *host_park_drain_writer;
 static bool model_pipe_writable;
 static bool intel_display_test_pipe_writer_trial(void) {
+#ifdef SRVROS_INTEL_GT_SCANOUT
+ return true;
+#else
  return !strncmp(bootstrap_mode,"pipe-writer",11);
+#endif
 }
 static bool intel_display_test_pipe_writer_blocks_map(uint64_t physical) {
  return host_pipe_writer && physical==result.mmio_base+PIPE_WRITER_PAGE;
@@ -807,6 +811,10 @@ bool vmm_reserved_guard_writer_held(const struct vmm_reserved_guard *g,uint64_t 
  if(owner==&park_drain)
   return host_park_drain_writer==owner && page==INTEL_VTD_DRAIN_UNIT && alias==GT_MEMORY_VA &&
          model_park_drain_pa==page && vmm_reserved_guard_io_page_held(g,root,0xb3003000);
+#ifdef SRVROS_INTEL_GT_SCANOUT
+ if(owner==&pipe_writer && alias>=NATIVE_VA && alias<NATIVE_VA+6*4096)
+  return host_pipe_writer==owner && native.maps==6 && page==native_mmio[(alias-NATIVE_VA)/4096];
+#endif
  if(owner==&pipe_writer)
   return owner==host_pipe_writer && model_pipe_writable && model_engine_ro==31 &&
          page==result.mmio_base+PIPE_WRITER_PAGE && alias==WAKE_VA+4096*PIPE_WRITER_SLOT &&
@@ -878,7 +886,11 @@ static uint32_t intel_display_test_pipe_writer_read(uint32_t reg) {
  assert(host_pipe_writer==&pipe_writer && wake_irq && vmm_reserved_guard_writer_held(&slot_widi.guard,
         gt_bootstrap_native.root,result.mmio_base+PIPE_WRITER_PAGE,WAKE_VA+4096*PIPE_WRITER_SLOT,&pipe_writer));
  switch(reg) {
- case 0x40: return gpu_command==3 ? UINT32_MAX : 0; /* One frame across wrap. */
+#ifdef SRVROS_INTEL_GT_SCANOUT
+ case 0x40: return model_frame;
+#else
+ case 0x40: return gpu_command==3 ? UINT32_MAX : 0;
+#endif /* One frame across wrap. */
  case 0x180: return 0xd8000400;
  case 0x188: return 6144;
  case 0x19c: return 0;
@@ -946,6 +958,12 @@ bool vmm_reserved_guard_aperture_held(const struct vmm_reserved_guard *g,uint64_
 }
 bool vmm_reserved_guard_exclude_io_range(const struct vmm_reserved_guard *g,uint64_t root,uint64_t page,unsigned n) {
 #ifdef SRVROS_INTEL_GT_PAGE
+#ifdef SRVROS_INTEL_GT_SCANOUT
+ if(page==NATIVE_TABLE) {
+  assert(n==3 && !model_excluded && host_widi_held);
+  return model_excluded=true;
+ }
+#endif
  if(page==GT_RENDER_TABLE) {
   assert(n==1 && !render_table && render_leaf && host_widi_held && gpu_command==7);
   if(bf("page-render-table",1))return false;
@@ -983,6 +1001,9 @@ bool vmm_reserved_guard_readonly_registers_held(const struct vmm_reserved_guard 
 bool vmm_reserved_guard_excludes_io_page(const struct vmm_reserved_guard *g,uint64_t root,uint64_t page) {
  if(!vmm_reserved_guard_io_page_held(g,root,0xb3003000))return false;
 #ifdef SRVROS_INTEL_GT_PAGE
+#ifdef SRVROS_INTEL_GT_SCANOUT
+ if(page>=NATIVE_TABLE && page<NATIVE_TABLE+3*4096)return model_excluded;
+#endif
  if(page==GT_RENDER_TABLE)return render_table;
 #endif
  if(page==0xb4001000ull || page==0x8b820000ull)
@@ -2233,11 +2254,24 @@ int main(int argc,char **argv) {
   assert(intel_gt_wake_retained() && !display_access_allowed());
   return code;
  }
+#ifdef SRVROS_INTEL_GT_SCANOUT
+ if(!strncmp(bootstrap_mode,"device-scanout-",15)) {
+  assert(hit && !gt_bootstrap_native.returned && !seed_dma.released &&
+         intel_gt_wake_retained() && !display_access_allowed() && dma_enabled && native.range.serial &&
+         !downstream.returned && boot_gpu_commands_held());
+  printf("scanout retained arms=%u stores=%u\n",model_arms,native.stores);
+  return code;
+ }
+ intel_native_scanout_receipt();
+ assert(native.stage==9 && native.restored && !native.maps && !native.published &&
+        native_frames==24 && model_arms==2 && !model_live && !model_pending);
+#else
  if(intel_display_test_pipe_writer_trial() && strcmp(bootstrap_mode,"pipe-writer")) {
   assert(hit && bcommands==(!strcmp(bootstrap_mode,"pipe-writer-admit") ? 1u : 2u));
   assert(intel_gt_wake_retained() && model_pipe_writable && !pipe_writer.return_us && !display_access_allowed());
   return code;
  }
+#endif
  if(intel_display_test_pipe_writer_trial()) {
   assert(!host_pipe_writer && !model_pipe_writable && pipe_writer.stage==6);
  }
@@ -2386,7 +2420,7 @@ int main(int argc,char **argv) {
          !device_writer && !device_memory && !device_alias && device_issued && gt_device.peer.last<=gt_memory.vtd.p.begin);
 #ifdef SRVROS_INTEL_GT_SEED_DMA
   assert(dma_writes==16 && !dma_enabled && dma_root==0x8afa8000 && seed_dma.released && seed_dma.checks==12);
-  for(unsigned i=0;i<8192;i++)assert(!dma_arena[i]);
+  for(unsigned i=0;i<SEED_TABLE_PAGES*512;i++)assert(!dma_arena[i]);
 #ifdef SRVROS_INTEL_GT_EARLY
   assert(intel_early_seed_returned() && !dn_mask && dn_writes==20 && dn_status==110);
   printf("downstream reads=%u writes=%u statuses=%u\n",dn_reads,dn_writes,dn_status);

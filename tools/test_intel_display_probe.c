@@ -1182,6 +1182,8 @@ int main(int argc,char **argv) {
 #else
     snprintf(ring_recipe,sizeof ring_recipe,"%s srvros.intel-ring=gt-bootstrap-arena-v1",completion_recipe);
 #endif
+#elif defined(SRVROS_INTEL_GT_SCANOUT)
+    snprintf(ring_recipe,sizeof ring_recipe,"%s srvros.intel-ring=gt-bootstrap-scanout-v1",completion_recipe);
 #elif defined(SRVROS_INTEL_GT_EARLY)
     snprintf(ring_recipe,sizeof ring_recipe,"%s srvros.intel-ring=gt-bootstrap-early-v1",completion_recipe);
 #elif defined(SRVROS_INTEL_GT_SEED_DMA)

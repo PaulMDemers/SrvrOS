@@ -166,7 +166,8 @@ bool vmm_reserved_guard_begin_register_window(struct vmm_reserved_guard *,uint64
  uint64_t aperture,uint64_t backing,uint64_t reg,struct vmm_alias_inventory *,struct vmm_unmapped_detail *);
 /* Additional MMIO pages must have no CPU alias at admission. The same
  * guard refuses later mappings until its final absence check and close. */
-#define VMM_GUARD_IO_LIMIT 12u
+#define VMM_GUARD_IO_LIMIT 16u
+#define VMM_WRITER_SPANS 5u
 bool vmm_reserved_guard_begin_aperture_ports(struct vmm_reserved_guard *,uint64_t root,
  const struct vmm_physical_span *,unsigned count,unsigned bits,const struct vmm_alias_ram *,unsigned ram_count,
  struct vmm_physical_span aperture,const uint64_t *ports,unsigned port_count,
@@ -194,6 +195,9 @@ bool vmm_reserved_guard_readonly_alias_held(const struct vmm_reserved_guard *,ui
                                             uint64_t page,uint64_t alias);
 /* Pin an independent writer in the same sole CPU address space as the
  * aperture window. Its existing mapping must be a unique supervisor UC leaf. */
+/* Audit and pin a set of disjoint UC writer windows as one owner. */
+bool vmm_reserved_guard_pin_writers(const struct vmm_reserved_guard *, uint64_t root,
+    const struct vmm_alias_span *, unsigned count, const void *owner);
 bool vmm_reserved_guard_pin_writer(const struct vmm_reserved_guard *,uint64_t root,uint64_t page,uint64_t alias,const void *owner);
 /* Atomically pin two distinct writers for one owner. Closing with the first
  * page/alias revalidates and returns the pair together. */

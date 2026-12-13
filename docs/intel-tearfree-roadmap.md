@@ -13,6 +13,72 @@ The [Air7,2 unit record](machines/macbookair7-2.md) owns physical acceptance;
 the [coordination guide](agent-coordination.md) governs shared implementation.
 It does not accept another Mac's firmware or graphics profile.
 
+## Post-EFI display-only flip on Air7,2
+
+The opt-in [scanout kernel](../kernel/src/drivers/intel_gt_native_flip.inc)
+uses the revision 10 early AIRBOOT handoff. It assumes cooperative EFI exit
+and normal PCI device behavior. Apple initializes RAM, the panel and the
+original image. SrvrOS takes over before ordinary display, interrupt-driven
+or storage clients start. There is no dependency on Linux or replacement
+platform firmware at runtime.
+
+The split follows i915's treatment of the [initial plane](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/display/intel_plane_initial.c)
+and [Gen8 GGTT updates](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/gt/intel_ggtt.c).
+The existing reset controller parks the engines, resets the GT, establishes
+the new epoch and checks the display readers. The driver preserves all
+original primary mappings and the active fence. It keeps the peer remapper
+active and downstream requesters stopped during presentation. It assumes
+no hidden firmware writer reenters. The SMI counter can detect some
+violations of this assumption. It cannot exclude SMM or prove historical
+BAR delivery or coherent GT writeback. This path grants no execution
+rights for inherited command buffers.
+
+1. The allocator obtains a contiguous low-RAM extent with 20 table pages
+   and 1,484 separate scanout pages. The peer root excludes the entire
+   allocation. An independent page-table walk checks the exclusion.
+   After reset and primary and auxiliary reader checks, the CPU draws a
+   1440 by 900 test pattern into X-tiled memory at a 6,144-byte stride.
+   It flushes the lines and verifies every word including the fetch tail.
+2. The display owner reserves GPU address `0x10200000` above BAR2. One
+   guarded writer owns Pipe A, three GGTT leaves, the invalidation register
+   and the two register pages for primary CRC capture. Direct aliases of
+   the GGTT table backing are excluded. Every displaced entry must equal
+   `0x8c001001`. A mismatch refuses the bind. No pixel stores go to BAR2.
+3. The driver captures the original primary CRC, publishes and reads back
+   the 1,484 mappings and invalidates translations. It arms the synchronous
+   primary surface and checks geometry, programmed address, live address
+   and frame progression. It holds each latched target across two more
+   frame transitions. It samples four primary CRC events per image and
+   compares the last two. The new image must differ from the original.
+4. After returning to the original live surface, the original checksum must
+   recur. The driver restores and reads back the previous PTEs, invalidates
+   again, verifies image memory and returns the peer root and devices.
+   The frame stays allocated through reboot. A lost lease or ambiguous
+   write stops the boot without attempting another store through that lease.
+   An early halt can leave the display unchanged or on the test pattern.
+   USB logging is unavailable until the driver has returned.
+
+Build and rehearse with the attached workspace volume serial in lowercase,
+without its separator. The separate small RAM log volume allows the current
+and previous EFI payloads to remain in place during staging.
+
+```sh
+make test-intel-gt-scanout
+make test-intel-gt-scanout-q35
+python3 tools/hardware_boot.py stage --intel-gt-scanout --laptop-probe-volume "$VOLUME"
+python3 tools/test_intel_gt_early_q35.py --release "$RELEASE"
+```
+
+This profile leaves the default stage pointer alone. Both exact-release
+Q35 boots must refuse before reset. The [model](../tools/intel_gt_scanout_model.inc)
+exercises the positive path and fault cases. Physical acceptance requires
+an attended Air run with saved work and verified recovery. If it stalls,
+record the screen before manually returning to Ubuntu. Review the matching
+USB session with `python3 tools/intel_gt_scanout.py "$RELEASE" /path/to/exit.log`.
+Check the saved run record, session identity, filesystem and return to
+Ubuntu separately. A round trip qualifies only this test image. Repeated
+desktop presentation, buffer recycling and GPU rendering remain separate.
+
 ## Physical render flush in a private address space
 
 This path runs on the Air7,2 Ubuntu host as the desktop user. Keep the
@@ -274,7 +340,7 @@ make test-intel-gt-early
 make test-intel-gt-early-q35
 ```
 
-Only `build/intel-gt-early/{AIRBOOT.EFI,srvros.elf}` uses the revision 10
+The original `build/intel-gt-early/{AIRBOOT.EFI,srvros.elf}` pair uses the revision 10
 record and `srvros.intel-ring=gt-bootstrap-early-v1`. The
 [VM test](../tools/test_intel_gt_early_q35.py) supplies the full recipe.
 Keep this pair off the Air until there is a pre-driver recovery and

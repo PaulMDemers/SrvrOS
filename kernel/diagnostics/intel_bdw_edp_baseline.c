@@ -155,17 +155,17 @@ static bool retire(struct capture *c)
            read(c, BDW_EDP_PIPE_IMR, &mask) && mask == original;
 }
 
-bool intel_bdw_edp_baseline(const struct bdw_edp_baseline_io *io,
-                            struct bdw_edp_baseline_report *r)
+static bool capture_primary(const struct bdw_edp_baseline_io *io,
+                            struct bdw_edp_baseline_report *r, bool link)
 {
     if (!r)
         return false;
     *r = (struct bdw_edp_baseline_report){0};
-    if (!io || !io->held || !io->snapshot || !io->read || !io->write || !io->now || !io->delay)
+    if (!io || !io->held || (link && !io->snapshot) || !io->read || !io->write || !io->now || !io->delay)
         return false;
     struct capture c = {.io = *io, .report = r};
     uint32_t ctl, ier, iir;
-    if (!start(&c, SAMPLE_US) || !snapshot(&c, &r->sample) ||
+    if (!start(&c, SAMPLE_US) || (link && !snapshot(&c, &r->sample)) ||
         !read(&c, BDW_EDP_CRC_CTL, &ctl) || ctl ||
         !read(&c, BDW_EDP_PIPE_IMR, &r->original_mask) ||
         (r->original_mask & BDW_EDP_CRC_IRQS) != BDW_EDP_CRC_IRQS ||
@@ -183,7 +183,7 @@ bool intel_bdw_edp_baseline(const struct bdw_edp_baseline_io *io,
         return false;
 
     struct bdw_edp_baseline_sample after;
-    if (!start(&c, SAMPLE_US) || !snapshot(&c, &after) || !stable(&r->sample, &after))
+    if (link && (!start(&c, SAMPLE_US) || !snapshot(&c, &after) || !stable(&r->sample, &after)))
         return false;
     r->retained = false;
     if (sampled)
@@ -197,4 +197,14 @@ bool intel_bdw_edp_baseline_same(const struct bdw_edp_baseline_report *a,
     return a && b && a->status == BDW_EDP_BASELINE_OK && b->status == BDW_EDP_BASELINE_OK &&
            a->restored && b->restored && !a->retained && !b->retained &&
            stable(&a->sample, &b->sample);
+}
+
+bool intel_bdw_edp_baseline(const struct bdw_edp_baseline_io *io, struct bdw_edp_baseline_report *r)
+{
+    return capture_primary(io,r,true);
+}
+
+bool intel_bdw_primary_crc(const struct bdw_edp_baseline_io *io, struct bdw_edp_baseline_report *r)
+{
+    return capture_primary(io,r,false);
 }

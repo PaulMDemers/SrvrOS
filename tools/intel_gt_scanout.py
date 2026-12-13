@@ -1,0 +1,56 @@
+"""Check a saved Air scanout receipt against its source-bound trial release."""
+import argparse
+from pathlib import Path
+import re
+
+
+def receipt(log, release, volume):
+    def fields(tag):
+        rows = [line for line in log.splitlines() if line.startswith(tag + ": ")]
+        if not rows or len(set(rows)) != 1:
+            raise ValueError("Missing or conflicting " + tag)
+        pairs = [part.split("=", 1) for part in rows[-1].split()[1:]]
+        values = {k: int(v, 0) for k, v in pairs}
+        if len(values) != len(pairs):
+            raise ValueError("Duplicate field in " + tag)
+        return values
+
+    options = [line.split("=", 1)[1].split() for line in log.splitlines()
+               if line.startswith("laptop-capture: boot options=")]
+    if (len(options) != 1 or not re.fullmatch("[0-9a-f]{16}", release)
+            or "srvros.desktop-release=" + release not in options[0]
+            or "srvros.workspace-volume=" + volume not in options[0]
+            or "srvros.intel-ring=gt-bootstrap-scanout-v1" not in options[0]
+            or log.splitlines().count("laptop-capture: completed=yes") != 1):
+        raise ValueError("Wrong or incomplete boot session")
+    crc = fields("intel-native-crc")
+    scanout = fields("intel-native-scanout")
+    result = fields("intel-native-return")
+    if not (0 < crc["original"] < 0xffffffff and 0 < crc["alternate"] < 0xffffffff
+            and crc["original"] == crc["return"] != crc["alternate"]
+            and scanout["stage"] == 9 and scanout["restored"] == 1
+            and scanout["digest"] == 0xf71421456a483ba5 and scanout["stores"] == 2968
+            and scanout["invalidations"] == 2 and scanout["forward"] == scanout["back"] == 3
+            and scanout["frames"] >= 6 and 0 < scanout["us"] <= 1000000
+            and result["epoch"] > 0 and result["surface"] == 0x10200000
+            and result["writes"] == 2 and result["live"] == result["smi_fault"] == 0
+            and result["peers"] == 20 and result["dma_restored"] == 1):
+        raise ValueError("Incomplete flip, image comparison or handback")
+    return crc
+
+
+if __name__ == "__main__":
+    import hardware_boot as boot
+    parser = argparse.ArgumentParser()
+    parser.add_argument("release")
+    parser.add_argument("exit_log", type=Path)
+    args = parser.parse_args()
+    if not boot.RELEASE_RE.fullmatch(args.release):
+        parser.error("Invalid release")
+    manifest = boot.verify(boot.STAGE / args.release, args.release)
+    version = manifest["config_version"]
+    if not version.startswith(boot.AIR_SCANOUT):
+        parser.error("Expected a scanout stage")
+    volume = boot.LAPTOP_PROBE_RE.fullmatch(version)[1]
+    print("Saved scanout receipt matches", args.release,
+          receipt(args.exit_log.read_text(errors="replace"), args.release, volume))

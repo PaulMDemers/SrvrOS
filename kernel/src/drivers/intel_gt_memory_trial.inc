@@ -2,7 +2,7 @@
  * operations do NOT prove GPU pipeline/cache/all-reader retirement. */
 #include <srvros/intel_vtd_drain.h>
 #include <srvros/intel_ggtt_invalidate.h>
-#if !defined(SRVROS_INTEL_GT_PRACTICAL)
+#if !defined(SRVROS_INTEL_GT_PRACTICAL) && !defined(SRVROS_INTEL_GT_SCANOUT)
 #error "Full-GT memory preparation requires its separately selected practical policy"
 #endif
 #define GT_MEMORY_VA (BACKING_VA+0x80000ull)

@@ -349,7 +349,11 @@ static void gt_device_report(void)
     console_printf("intel-gt-retirement: v=1 firmware_checks=%u smi_status=%x inventories=%u masters=%x render_mapped=%u render_samples=%u firmware_excluded=0 bar_retired=0 l3_writeback=0 authority=none\n",
         (uint64_t)gt_retirement.firmware,(uint64_t)gt_retirement.status,(uint64_t)gt_retirement.inventories,
         (uint64_t)gt_retirement.masters,(uint64_t)gt_page.render_mapped,(uint64_t)(boot_gpu_commands.complete[0]+boot_gpu_commands.complete[1]+boot_gpu_commands.complete[2]));
+#ifdef SRVROS_INTEL_GT_SCANOUT
+    console_printf("intel-gt-device: v=1 stage=%u root=%x epoch=%u serial=%u queues=%u checks=%u peer_writes=%u peer_end=%u graphics_begin=%u begin=%u end=%u render_stores=0 submitted=0\n",
+#else
     console_printf("intel-gt-device: v=1 stage=%u root=%x epoch=%u serial=%u queues=%u checks=%u peer_writes=%u peer_end=%u graphics_begin=%u begin=%u end=%u ggtt_stores=0 submitted=0 authority=none\n",
+#endif
         (uint64_t)gt_device.stage,gt_device.root,gt_device.epoch,gt_device.serial,
         (uint64_t)gt_device.queues,(uint64_t)gt_device.checks,(uint64_t)gt_device.peer.writes,
         gt_device.peer.last,gt_memory.vtd.p.begin,gt_device.begin,gt_device.end);

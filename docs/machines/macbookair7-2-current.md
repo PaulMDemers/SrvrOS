@@ -8,6 +8,29 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
+## December 13 post-EFI scanout
+
+PR 301 base `433fc7b0a`, main `a6557c7d3`. PRs 567, 574 and 590
+remain separate. Scope is the opt-in Air EFI takeover, private scanout
+allocation, peer exclusion, reversible GGTT binding and synchronous Pipe A
+presentation. Reuse the post-reset device lifetime and test the writer and
+its rollback before physical staging. Keep Apple firmware and the recovery
+installation unchanged.
+
+The [display-only trial](../intel-tearfree-roadmap.md#post-efi-display-only-flip-on-air72)
+now draws and verifies independent X-tiled RAM under the reset owner.
+The model observed a forward and return latch, a changed primary CRC
+and recovery of the initial CRC. It verified all 2,968 translation stores
+and both invalidations. The 22 failure cases include partial publication,
+partial restoration, incorrect pixels and latch timeouts. The peer tables
+passed boundary and overlap checks, the guard passed its mutation and
+sanitizer suite, and the early path passed 3,013 injected failures.
+Three Q35 boots refused unsupported hardware or a mismatched recipe.
+The hardware trial is still pending. Neither the release nor the
+desktop has physical flip acceptance. The installed Air trial service
+accepts only the older peer profile. Keep its policy and the existing
+Ubuntu default intact.
+
 ## December 13 firmware recovery and training validation
 
 PR 301 base `456b1a36b`, integration `a6557c7d3`. PRs 567, 574 and 590

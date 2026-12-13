@@ -128,12 +128,12 @@ static void submission_window(void) {
  const uint64_t aperture=0xb2200000,backing=0x8b811000,reg=0xc0811000;
  uint64_t original[]={0xc0002000,0xc0012000,0xc001c000,0xc001a000,0xc0022000,0xc0014000,0xc006e000,0xc0065000,0xb2201000,0xb2202000,0xb2203000,0xb2204000};
  uint64_t ports[12];
- uint64_t too_many[13]={0};
+ uint64_t too_many[VMM_GUARD_IO_LIMIT+1]={0};
  memcpy(too_many,original,sizeof(original));
- too_many[12]=0xc0066000;
+ for(unsigned i=12;i<=VMM_GUARD_IO_LIMIT;i++)too_many[i]=0xc0880000+i*4096;
  setup();
  assert(!vmm_reserved_guard_begin_submission_window(&guard,root,pair,2,52,&ram[1],1,
-         aperture,backing,reg,too_many,13,&result,&why) && !reserved_guard.owner);
+         aperture,backing,reg,too_many,VMM_GUARD_IO_LIMIT+1,&result,&why) && !reserved_guard.owner);
  memcpy(ports,original,sizeof(ports));
  for(unsigned n=0;n<12;n++){
   setup();
@@ -179,7 +179,7 @@ static void command_aperture(void) {
          first,0x8b811000,0xc0811000,ports,3,&result,&why));
  const uint64_t pipe=0xc0071000;
  assert(!vmm_reserved_guard_exclude_io_range(&guard,root+4096,pipe,2));
- assert(!vmm_reserved_guard_exclude_io_range(&guard,root,pipe,10));
+ assert(!vmm_reserved_guard_exclude_io_range(&guard,root,pipe,VMM_GUARD_IO_LIMIT-2));
  assert(!vmm_reserved_guard_exclude_io_range(&guard,root,first,2));
  t[3][7]=(pipe+4096)|3;
  assert(!vmm_reserved_guard_exclude_io_range(&guard,root,pipe,2));
@@ -388,6 +388,25 @@ static void command_writer(void) {
    t[3][4]=tlb|rw;
    assert(!vmm_reserved_guard_pin_writer_pair(&guard,root,bcs,alias,bcs,second,&request));
    assert(!vmm_reserved_guard_pin_writer_pair(&guard,root,bcs,alias,tlb,alias,&request));
+   /* Pipe A, invalidation register and three adjacent PTE pages. */
+   const uint64_t window=0xc0881000,third=va+5*4096;
+   for(unsigned j=0;j<3;j++)t[3][5+j]=(window+j*4096)|rw;
+   struct vmm_alias_span group[]={{alias,bcs,1},{second,tlb,1},{third,window,3}};
+   assert(!vmm_reserved_guard_pin_writers(&guard,root,group,VMM_WRITER_SPANS+1,&request));
+   group[2]=group[0];
+   assert(!vmm_reserved_guard_pin_writers(&guard,root,group,3,&request));
+   group[2]=(struct vmm_alias_span){third,window,3};
+   t[3][7]&=~VMM_PAGE_WRITABLE;
+   assert(!vmm_reserved_guard_pin_writers(&guard,root,group,3,&request));
+   t[3][7]|=VMM_PAGE_WRITABLE;
+   assert(vmm_reserved_guard_pin_writers(&guard,root,group,3,&request));
+   for(unsigned j=0;j<3;j++) {
+    assert(vmm_reserved_guard_writer_held(&guard,root,window+j*4096,third+j*4096,&request));
+    assert(!vmm_unmap_page(third+j*4096,NULL));
+    assert(!vmm_map_page_in_space(root,va+12288,window+j*4096,rw));
+   }
+   assert(vmm_reserved_guard_unpin_writer(&guard,root,bcs,alias,&request));
+   for(unsigned j=0;j<3;j++)t[3][5+j]=0;
    assert(vmm_reserved_guard_pin_writer_pair(&guard,root,bcs,alias,tlb,second,&request));
    assert(vmm_reserved_guard_writer_held(&guard,root,tlb,second,&request));
    assert(!vmm_reserved_guard_unpin_writer(&guard,root,tlb,second,&request));
@@ -494,12 +513,12 @@ static void readonly_registers(void) {
   assert(vmm_reserved_guard_hold_readonly_registers(&guard,root,&second,1));
   assert(vmm_reserved_guard_readonly_registers_held(&guard,root,bank,2));
   assert(!vmm_reserved_guard_readonly_registers_held(&guard,root,unknown,2));
-  /* Twelve register leaves plus aperture and render GGTT witnesses. */
-  for(unsigned i=2;i<=14;i++) {
-   struct vmm_alias_span extra={va+(i+1)*4096,reg+i*4096,1};
+  /* Register leaves plus aperture and render GGTT witnesses. */
+  for(unsigned i=2;i<=VMM_GUARD_IO_LIMIT+2;i++) {
+   struct vmm_alias_span extra={va+(i+1)*4096,0xc0800000+i*4096,1};
    t[3][i+1]=extra.physical|flags;
-   assert(vmm_reserved_guard_hold_readonly_registers(&guard,root,&extra,1)==(i<14));
-   assert(vmm_reserved_guard_readonly_alias_held(&guard,root,extra.physical,extra.virtual_base)==(i<14));
+   assert(vmm_reserved_guard_hold_readonly_registers(&guard,root,&extra,1)==(i<VMM_GUARD_IO_LIMIT+2));
+   assert(vmm_reserved_guard_readonly_alias_held(&guard,root,extra.physical,extra.virtual_base)==(i<VMM_GUARD_IO_LIMIT+2));
   }
   guard_cr0=0;
   assert(!vmm_reserved_guard_readonly_registers_held(&guard,root,&reg,1));
