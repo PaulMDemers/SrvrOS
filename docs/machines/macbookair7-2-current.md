@@ -9,6 +9,35 @@ brightness, sensors, battery and earlier USB Ethernet/audio rounds. The
 first independent hardware flip and return passed on the internal panel.
 The ordinary desktop still uses the inherited framebuffer.
 
+## December 13 continuous desktop passed on the internal panel
+
+Release `779d7c596adff481` from `13f5e0896bb6e7c8bdbc8f81d79e828e39ac43f7`
+booted with trackpad gestures. The operator reported normal responsiveness
+and no visible tearing, with motion feeling like 15–20 updates/s. The
+verified USB session `0006628a0c8d5bc5-00` recorded 685 desktop frames,
+570 cursor frames, 230 window drag frames, 2,602 trackpad motion reports
+and no input errors. All 686 retirements including return completed.
+Both ranges were restored with 5,936 stores and two invalidations.
+Process exit, release, USB check and Ubuntu one-shot cleanup passed.
+The release and recovery `ae7b5048c0683033` are backed up outside build.
+
+The 532 consecutive motion gaps averaged 52,988 µs (18.9 updates/s).
+The mean draw through presentation took 49,113 µs. The v2 policy waited
+two extra refresh transitions after each confirmed latch.
+
+PR 301 scope on main `a6557c7d3` is the Air7,2 desktop pacing trial,
+Pipe A primary flip completion, deskd wait policy, telemetry and staging.
+Keep the verified v2 baseline, early qualification and conservative exit.
+PR 567 targets Air6,1 and PR 550 covers desktop accounts separately.
+
+The v3 profile polls Pipe A primary flip completion while CPU delivery
+for that source stays disabled. It retains the full hold on entry and
+exit and for fallback. The compositor drops its extra tick of sleep
+after synchronous presentation. The model covers one- and two-refresh
+cadence, unavailable and lost events, stale status, mask changes and
+failed acknowledgements. Hardware performance remains pending.
+See the [presentation guide](../intel-tearfree-roadmap.md#repeated-presentation-trial).
+
 ## December 13 desktop input retry
 
 Release `f28168d2d5a8ffb7` from `c5b854a11` reached the desktop.

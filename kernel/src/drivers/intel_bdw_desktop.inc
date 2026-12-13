@@ -13,6 +13,11 @@ static const uint32_t desk_gpu[]={0x10200000,0x10800000,0};
 static struct {
     struct display_access_token token;
     uint64_t root, physical[2], sequence, frames, retired, sessions, tiles, stores, invalidations;
+    uint64_t fast, slow, acknowledgements, mask_writes, last_latch, gap_us, gaps, wait_us;
+    uint32_t mask, enable, previous_frame;
+    uint64_t single, double_refresh;
+    bool events;
+    unsigned fallback;
     uint32_t *image[2];
     uint16_t dirty[2][DESK_ROWS];
     unsigned front,target;
@@ -35,6 +40,27 @@ static bool desk_wait(void);
 static void desk_flush(uint32_t *);
 static void desk_fence(void);
 
+/* Broadwell PRM 2c pp. 354–355, 1255. Poll the sticky primary
+ * completion event with CPU delivery disabled. Do not consume inherited
+ * events or change IER, the master switch or any other interrupt source. */
+enum { DESK_IMR=0x44404, DESK_IIR=0x44408, DESK_IER=0x4440c, DESK_DONE=1u<<4 };
+static bool desk_event_alias(void);
+static void desk_event_post(uint32_t reg,uint32_t value);
+
+static bool desk_event_store(uint32_t reg,uint32_t value)
+{
+    if (!desk_guard() || !desk_readers() || !desk_event_alias() ||
+        (desk.enable&DESK_DONE) || desk_load(DESK_IER)!=desk.enable) return false;
+    uint32_t mask=desk.events ? desk.mask&~DESK_DONE : desk.mask;
+    if (desk_load(DESK_IMR)!=mask) return false;
+    if (reg==DESK_IMR) {
+        if (value!=(mask^DESK_DONE) || (desk_load(DESK_IIR)&DESK_DONE)) return false;
+    } else if (reg!=DESK_IIR || !desk.events || value!=DESK_DONE ||
+               !(desk_load(DESK_IIR)&DESK_DONE)) return false;
+    desk_event_post(reg,value);
+    return reg==DESK_IMR ? desk_load(reg)==value : !(desk_load(reg)&DESK_DONE);
+}
+
 static bool desk_fail(void)
 {
     /* Includes ambiguous stores and timeouts. Never retry an arm, unmap,
@@ -50,6 +76,44 @@ static bool desk_live(unsigned slot)
         desk_load(0x6001c)==0x059f0383 && !desk_load(0x701a4) &&
         (desk_load(0x7019c)&~8u)==desk_gpu[slot] &&
         desk_load(0x701ac)==desk_gpu[slot];
+}
+
+static bool desk_event_control(uint32_t mask)
+{
+    return desk_guard() && desk_event_alias() && !(desk.enable&DESK_DONE) &&
+        desk_load(DESK_IER)==desk.enable && desk_load(DESK_IMR)==mask;
+}
+
+static bool desk_event_idle(void)
+{
+    return !desk.events || (desk_event_control(desk.mask&~DESK_DONE) &&
+        !(desk_load(DESK_IIR)&DESK_DONE));
+}
+
+static bool desk_event_start(void)
+{
+    if (desk.events || !desk_live(DESK_ORIGINAL) || !desk_event_alias()) return false;
+    desk.last_latch=0;
+    desk.mask=desk_load(DESK_IMR);
+    desk.enable=desk_load(DESK_IER);
+    if ((desk.enable&DESK_DONE) || !(desk.mask&DESK_DONE) || (desk_load(DESK_IIR)&DESK_DONE)) {
+        desk.fallback=1;
+        return true;
+    }
+    if (!desk_event_control(desk.mask) || !desk_event_store(DESK_IMR,desk.mask&~DESK_DONE)) return false;
+    ++desk.mask_writes;
+    desk.events=true;
+    return desk_event_idle();
+}
+
+static bool desk_event_stop(void)
+{
+    if (!desk.events) return true;
+    if (!desk_event_idle() || !desk_event_store(DESK_IMR,desk.mask) ||
+        !desk_event_control(desk.mask) || (desk_load(DESK_IIR)&DESK_DONE)) return false;
+    ++desk.mask_writes;
+    desk.events=false;
+    return true;
 }
 
 static bool desk_pending(void)
@@ -84,7 +148,7 @@ static bool desk_read(void *ctx,uint32_t reg,uint32_t *v)
 static enum intel_gt_write desk_write(void *ctx,uint32_t reg,uint32_t value)
 {
     if (ctx!=&desk || reg!=0x7019c || !desk_pending() || value!=desk_gpu[desk.target] ||
-        !desk_live(desk.front)) return GT_WRITE_NONE;
+        !desk_live(desk.front) || !desk_event_idle()) return GT_WRITE_NONE;
     return desk_arm(value);
 }
 
@@ -92,6 +156,59 @@ static bool desk_pause(void)
 {
     if (desk.checkpoint) desk.checkpoint(desk.arg);
     return desk_pending() && desk_readers() && desk_wait();
+}
+
+/* Every arm starts with the sticky bit clear. Observe its new event only
+ * after the live register and frame checks. Recheck the latched surface
+ * after acknowledging it. Keep the original two-refresh hold on entry,
+ * on exit (before any translation changes), and when polling is unavailable. */
+static bool desk_retire(unsigned target)
+{
+    uint32_t latch=desk.flip.p.after_frame;
+    uint64_t at=desk.flip.p.last;
+    bool rotation=target!=DESK_ORIGINAL && desk.front!=DESK_ORIGINAL;
+    for (unsigned n=0;n<BDW_FLIP_POLLS;n++) {
+        if (!desk_pending() || !desk_live(target)) return false;
+        bool held=(uint32_t)(desk.flip.p.before_frame-latch)>=2 &&
+                  (uint32_t)(desk.flip.p.before_frame-latch)<=8;
+        if (!held && (!rotation || !desk.events)) goto wait;
+        bool done=false;
+        if (desk.events) {
+            if (!desk_event_control(desk.mask&~DESK_DONE)) return false;
+            done=!!(desk_load(DESK_IIR)&DESK_DONE);
+            if (!done && !held) goto wait;
+            if (done) {
+                if (!desk_event_store(DESK_IIR,DESK_DONE) || !desk_event_idle()) return false;
+                ++desk.acknowledgements;
+            } else {
+                /* A missing event can only downgrade after the full hold. */
+                if (!desk_event_stop()) return false;
+                desk.fallback=2;
+            }
+        }
+        if (!intel_bdw_primary_flip_recheck(&desk.flip) || !desk_live(target) ||
+            !desk_event_idle()) return false;
+        if (!held && done) ++desk.fast;
+        else ++desk.slow;
+        if (target!=DESK_ORIGINAL) {
+            if (desk.last_latch && at>desk.last_latch && at-desk.last_latch<=100000) {
+                ++desk.gaps;
+                desk.gap_us+=at-desk.last_latch;
+                uint32_t delta=latch-desk.previous_frame;
+                if (delta==1) ++desk.single;
+                if (delta==2) ++desk.double_refresh;
+            }
+            desk.last_latch=at;
+            desk.previous_frame=latch;
+            desk.wait_us+=desk.flip.p.last-desk.flip.p.begin;
+        }
+        desk.front=target;
+        ++desk.retired;
+        return true;
+wait:
+        if (!desk_pause() || !intel_bdw_primary_flip_recheck(&desk.flip)) return false;
+    }
+    return false;
 }
 
 static bool desk_switch(unsigned target)
@@ -116,18 +233,7 @@ static bool desk_switch(unsigned target)
         enum bdw_flip_status status=intel_bdw_primary_flip_poll(&desk.flip);
         if (status==BDW_FLIP_WAIT) continue;
         if (status!=BDW_FLIP_DONE) return false;
-        /* Retain both bindings and the old pixels through two more
-         * refresh transitions, as in the physical single-flip trial. */
-        uint32_t latch=desk.flip.p.after_frame;
-        for (unsigned n=0;n<BDW_FLIP_POLLS;n++) {
-            if (!desk_pause() || !intel_bdw_primary_flip_recheck(&desk.flip)) return false;
-            if ((uint32_t)(desk.flip.p.before_frame-latch)<2) continue;
-            if (!desk_live(target)) return false;
-            desk.front=target;
-            ++desk.retired;
-            return true;
-        }
-        break;
+        return desk_retire(target);
     }
     return false;
 }
@@ -184,6 +290,7 @@ static bool desk_begin(void)
     if (!desk_available() || desk.active || desk.bound || desk.front!=DESK_ORIGINAL ||
         !desk_live(DESK_ORIGINAL) || !desk_bind(true)) return desk_fail();
     desk.bound=desk.active=true;
+    if (!desk_event_start()) return desk_fail();
     ++desk.sessions;
     desk_damage(0,0,1440,900);
     return true;
@@ -194,7 +301,7 @@ static bool desk_frame(const void *src,uint64_t pitch)
     if (!desk_active() || !src || pitch!=1440*4 || !desk.bound || !desk_live(desk.front))
         return desk_fail();
     if (!desk.changed) return true;
-    if (!desk_vector(true)) return desk_fail();
+    if (!desk_event_idle() || !desk_vector(true)) return desk_fail();
     unsigned back=desk.front==0 ? 1 : 0;
     const uint32_t *pixels=src;
     for (unsigned row=0;row<DESK_ROWS;row++) {
@@ -223,7 +330,7 @@ static bool desk_end(void)
 {
     if (!desk_active() || !desk.bound || !desk_live(desk.front) ||
         (desk.front!=DESK_ORIGINAL && !desk_switch(DESK_ORIGINAL)) ||
-        !desk_live(DESK_ORIGINAL) || !desk_bind(false)) return desk_fail();
+        !desk_live(DESK_ORIGINAL) || !desk_event_stop() || !desk_bind(false)) return desk_fail();
     desk.bound=desk.active=desk.changed=false;
     return true;
 }

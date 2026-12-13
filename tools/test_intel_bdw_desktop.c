@@ -19,8 +19,25 @@ static unsigned checkpoints,arms,flushes,waits;
 static uint64_t ticks,table[2][BDW_PRIVATE_PAGES];
 static uint32_t programmed,live,frame=UINT32_MAX-1,latch;
 static uint32_t images[2][DESK_BYTES/4],original=0xdeadbeef;
-enum { NORMAL, TIMEOUT, UNCERTAIN, DRIFT, LOST, READER, PARTIAL, INVALIDATE, RETURN, STALL_RETIRE };
-static unsigned error;
+enum { NORMAL, TIMEOUT, UNCERTAIN, DRIFT, LOST, READER, PARTIAL, INVALIDATE, RETURN, STALL_RETIRE,
+       STALE, CHANGED_IER, CHANGED_MASK, ACK_STUCK, MASK_STUCK, LOST_ALIAS,
+       INHERITED, INTERRUPTS_ENABLED, NO_EVENT, DELAYED, ALREADY_UNMASKED, LATE_LOSS };
+static unsigned error,acked,mask_stores;
+static uint32_t imr=0xa5a55a5a,ier=0x20,iir=0x80;
+static bool desk_event_alias(void) { return error!=LOST_ALIAS; }
+static void desk_event_post(uint32_t reg,uint32_t value) {
+    assert(desk_guard() && !(ier&DESK_DONE));
+    if (reg==DESK_IMR) {
+        assert(value==(imr^DESK_DONE) && !(iir&DESK_DONE));
+        if (error!=MASK_STUCK) imr=value;
+        ++mask_stores;
+    } else {
+        assert(reg==DESK_IIR && value==DESK_DONE && (iir&value));
+        assert(live==programmed && desk.flip.p.state==BDW_FLIP_LATCHED);
+        if (error!=ACK_STUCK) iir&=~value;
+        acked=arms;
+    }
+}
 
 bool scheduler_io_begin(void) { if (held) return false; return held=true; }
 void scheduler_io_end(void) { assert(held);held=false; }
@@ -38,7 +55,13 @@ uint64_t pmm_alloc_frames_tagged(uint64_t n,enum pmm_frame_tag tag) {
     assert(tag==PMM_FRAME_GENERAL);return (uintptr_t)calloc(n,4096);
 }
 void *pmm_phys_to_virt(uint64_t a) { return (void *)(uintptr_t)a; }
-void pmm_free_frame_range(uint64_t a,uint64_t n) { assert(n && !live && !desk.bound);free(pmm_phys_to_virt(a)); }
+void pmm_free_frame_range(uint64_t a,uint64_t n) {
+    /* A failed begin can discard its unpublished linear staging allocation.
+     * Both device-visible images must remain pinned in that case. */
+    assert(n && !live && a!=(uintptr_t)images[0] && a!=(uintptr_t)images[1]);
+    if (desk.bound) assert(error==MASK_STUCK && desk.fault && !arms);
+    free(pmm_phys_to_virt(a));
+}
 
 static bool desk_guard(void) {
     return root==desk.root && !interrupts && display_access_pinned(&desk.token);
@@ -60,6 +83,9 @@ static bool desk_invalidate(void) { ++desk.invalidations;return error!=INVALIDAT
 static uint32_t desk_load(uint32_t reg) {
     assert(desk_guard());
     switch (reg) {
+        case DESK_IMR:return imr;
+        case DESK_IER:return ier;
+        case DESK_IIR:return iir;
         case 0x70180:return 0xd8000400;
         case 0x70188:return 6144;
         case 0x6001c:return 0x059f0383;
@@ -81,14 +107,20 @@ static bool desk_wait(void) {
     ticks+=500;
     if ((++waits%4)==0 && error!=TIMEOUT && !(error==STALL_RETIRE && live==programmed)) {
         ++frame;
-        if (live!=programmed) { live=programmed;latch=frame; }
+        if (live!=programmed) {
+            live=programmed;latch=frame;
+            if (!(imr&DESK_DONE) && error!=NO_EVENT && error!=DELAYED &&
+                error!=STALL_RETIRE && !(error==LATE_LOSS && arms>1)) iir|=DESK_DONE;
+            if (error==CHANGED_IER) ier|=DESK_DONE;
+            if (error==CHANGED_MASK) imr|=DESK_DONE;
+        } else if (error==DELAYED && acked!=arms) iir|=DESK_DONE;
     }
     return true;
 }
 static void desk_flush(uint32_t *p) {
     unsigned b=desk.front==0?1:0;
     assert(p>=images[b] && p<images[b]+DESK_TILES*1024);
-    assert(live!=desk_gpu[b] && live==programmed && (!arms || (uint32_t)(frame-latch)>=2));
+    assert(live!=desk_gpu[b] && live==programmed && (!arms || acked==arms || (uint32_t)(frame-latch)>=2));
     ++flushes;
 }
 static void desk_fence(void) {}
@@ -115,7 +147,12 @@ int main(int argc,char **argv) {
     assert(display_present_prepare_owned(&fb,&desk_backend,&desk.token));
     interrupts=true;root=0x2000;
     unsigned mode=argc>1?(unsigned)atoi(argv[1]):NORMAL;
-    if (mode==PARTIAL || mode==INVALIDATE) {
+    if (mode==INHERITED) iir|=DESK_DONE;
+    if (mode==ALREADY_UNMASKED) imr&=~DESK_DONE;
+    if (mode==INTERRUPTS_ENABLED) ier|=DESK_DONE;
+    uint32_t original_mask=imr,original_iir=iir,original_enable=ier;
+    if (mode>=INHERITED) error=mode;
+    if (mode==PARTIAL || mode==INVALIDATE || mode==MASK_STUCK) {
         error=mode;
         assert(!display_present_begin(7) && !arms && !flushes && desk.stores);
     } else {
@@ -126,21 +163,25 @@ int main(int argc,char **argv) {
         assert(display_present_frame(7) && flushes==DESK_TILES && frame==1);
         check_image(pixels);
         assert(display_present_frame(7) && arms==1);
-        if (mode) {
+        if (mode && mode<INHERITED) {
             error=mode;
+            if (mode==STALE) iir|=DESK_DONE;
             if (error==DRIFT) live=desk_gpu[1];
             if (error==LOST) table[1][123]++;
             display_present_damage(3,3,1,1);
             if (mode==RETURN) assert(!display_present_end(7));
             else assert(!display_present_frame(7));
-            if (mode==DRIFT || mode==LOST || mode==READER) assert(flushes==DESK_TILES && arms==1);
+            if (mode==DRIFT || mode==LOST || mode==READER || mode==STALE || mode==LOST_ALIAS) assert(flushes==DESK_TILES && arms==1);
         } else {
             for (unsigned n=1;n<=101;n++) {
                 unsigned x=n==1?1439:(n*137)%1440,y=n==1?899:(n*19)%900;
                 pixels[y*1440+x]=0xff000000+n;
                 display_present_damage(x,y,n==1?UINT64_MAX:1,n==1?UINT64_MAX:1);
                 unsigned before=flushes;
+                uint32_t previous=frame;
                 assert(display_present_frame(7) && desk.front==n%2);
+                uint32_t expected=mode==NORMAL ? 1 : mode==DELAYED ? 2 : 3;
+                assert((uint32_t)(frame-previous)==expected);
                 assert(flushes-before==(n==1?DESK_TILES:2));
                 if (n<=4 || n==101) check_image(pixels);
             }
@@ -148,12 +189,26 @@ int main(int argc,char **argv) {
             assert(!live && !desk.active && !desk.bound && !switched_physical);
             assert(display_present_begin(7) && display_present_frame(7) && display_present_end(7));
             assert(arms==105 && desk.retired==arms && desk.frames==103 && desk.sessions==2);
+            /* An inherited unmasked source records the new event itself.
+             * It stays pending because this driver did not claim the bit. */
+            if (mode==ALREADY_UNMASKED) original_iir|=DESK_DONE;
+            assert(imr==original_mask && iir==original_iir && ier==original_enable && !desk.events);
+            assert(desk.fast+desk.slow==105 && desk.gaps==101 && desk.gap_us && desk.wait_us);
+            if (!mode || mode==DELAYED) {
+                assert(desk.fast==101 && desk.slow==4 && desk.acknowledgements==105);
+                assert(desk.single==(mode==NORMAL?100:0) && desk.double_refresh==(mode==DELAYED?100:0));
+                assert(!desk.fallback && mask_stores==4);
+            } else {
+                assert(!desk.fast && desk.fallback && !desk.single && !desk.double_refresh);
+                if (mode==NO_EVENT || mode==LATE_LOSS) assert(mask_stores==4 && desk.fallback==2);
+                else assert(!mask_stores && !desk.acknowledgements);
+            }
             assert(desk.stores==8*BDW_PRIVATE_PAGES && desk.invalidations==4);
             assert(display_present_unprepare_owned(&desk.token) && display_access_unpin(&desk.token));
             assert(display_access_release(&desk.token,true) && display_present_handoff_idle());
         }
     }
-    if (mode) {
+    if (mode && mode<INHERITED) {
         unsigned f=flushes,a=arms;
         assert(desk.fault && poisoned && display_access_pinned(&desk.token));
         assert(!display_present_begin(7) && !display_present_frame(7) && !display_present_end(7));

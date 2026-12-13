@@ -41,6 +41,19 @@ moving = (desktop.replace("gt-desktop-v1", "gt-desktop-v2 srvros.trackpad=gestur
           + "intel-desktop-input: ready=1 after=1 slot=7 motion_before=4 motion_after=91 errors=0 malformed=0\n"
           + "desktop-motion: cursor_frames=4 drag_frames=2\n")
 assert receipt(moving, release, "37d8c5d0", 3, progress_updates=64, desktop=True, trackpad=True)["alternate"] == 0xbbcc
+paced = (moving.replace("gt-desktop-v2", "gt-desktop-v3")
+         + "intel-desktop-pace: fast=4 slow=2 acks=6 masks=2 polling=0 fallback=0 imr=0xffffffff ier=0x0 "
+         + "gaps=4 gap_us=100000 one=3 two=0 wait_us=93000\n")
+assert receipt(paced, release, "37d8c5d0", 3, progress_updates=64, desktop=True, trackpad=True, paced=True)
+for old, new in (("fast=4", "fast=5"), ("acks=6", "acks=5"), ("masks=2", "masks=1"),
+                 ("polling=0", "polling=1"), ("fallback=0", "fallback=2"), ("ier=0x0 ", "ier=0x10 "),
+                 ("gaps=4", "gaps=2"), ("imr=0xffffffff", "imr=0"), ("gt-desktop-v3", "gt-desktop-v2")):
+    try:
+        receipt(paced.replace(old, new), release, "37d8c5d0", 3, progress_updates=64, desktop=True,
+                trackpad=True, paced=True)
+    except ValueError:
+        continue
+    raise AssertionError("Accepted inconsistent flip pacing evidence")
 for old, new in (("srvros.trackpad=gestures", ""), ("gestures", "pointer"), ("ready=1 after=1", "ready=0 after=1"),
                  ("motion_after=91", "motion_after=4"), ("cursor_frames=4", "cursor_frames=0"),
                  ("drag_frames=2", "drag_frames=0"), ("drag_frames=2", "drag_frames=6")):

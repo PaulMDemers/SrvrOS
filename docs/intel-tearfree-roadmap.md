@@ -27,11 +27,32 @@ no protection against rogue DMA or firmware rewriting the device.
 The display lease gives one process a linear staging image. Each damage
 rectangle marks both sets of 128×8 pixel tiles. An inactive slot consumes
 its own pending tiles, flushes those lines and fences before one synchronous
-Pipe A surface write. Reuse requires live-address confirmation, a frame
-advance and two further refresh transitions. At 60 Hz this intentionally
-limits throughput to about 20 updates/s or less. An unchanged frame does
-no copying or flip. Normal exit returns to the original image and retires
-it as the live target before restoring both translation ranges. Ambiguous
+Pipe A surface write. The v2 trial confirmed the new live address and
+frame advance, then held each image for two further refresh transitions.
+At 60 Hz this limited throughput to about 20 updates/s or less. An unchanged
+frame does no copying or flip.
+
+The v3 trial adds a second hardware observation for ordinary rotations.
+It polls the sticky primary flip completion bit on Pipe A, after checking
+the live surface and frame count. See [Broadwell PRM 2c, pp. 354–355,
+1223 and 1255](https://cdrdv2-public.intel.com/690789/intel-gfx-prm-osrc-bdw-vol-02c-commandreference-registers.pdf).
+The driver claims only bit 4 of IMR A at `0x44404`, only when masked,
+with no pending event and delivery disabled in IER A. It leaves IER and
+master interrupt delivery untouched. Each arm requires a clear bit in
+IIR A at `0x44408`. A new event is acknowledged by writing just bit 4,
+with a posting read and a fresh check of live address, frame and controls.
+The [Linux display IRQ handler](https://codebrowser.dev/linux/linux/drivers/gpu/drm/i915/display/intel_display_irq.c.html#1476)
+also reads and acknowledges Pipe IIR. The Air trial polls synchronously.
+
+The initial flip and return to the original surface still wait the two
+extra refreshes. Both private images stay pinned throughout. If the event
+is unavailable at entry, or absent after the full hold, the driver keeps
+the v2 retirement delay for subsequent frames. On clean exit it restores
+the original mask before restoring either translation range. The compositor
+checks for input immediately after a successful present and sleeps on idle
+iterations.
+
+Ambiguous
 device writes or timeouts block further presentation and retain resources
 through reset. A driver refusal is recorded in the USB exit log.
 
@@ -46,13 +67,13 @@ python3 tools/hardware_boot.py stage --intel-gt-desktop --laptop-probe-volume 0e
 python3 tools/test_intel_gt_early_q35.py --release "$release"
 ```
 
-Both Q35 boots must refuse graphics before desktop startup. The v2 profile
-requires the Apple gesture option and checks trackpad readiness before
-opening the interactive session. If the endpoint is unavailable it saves
+Both Q35 boots must refuse graphics before desktop startup. The v2 and v3 profiles
+require the Apple gesture option and checks trackpad readiness before
+opening the interactive session. If the endpoint is unavailable, the trial saves
 diagnostics and attempts to return automatically. On the Air
 use the attended launcher with AC and the workspace USB connected. Wait
 for the test pattern, then follow the Help checklist. Drag a window back
-and forth, scroll, resize and inspect the bottom and right edges. Choose
+and forth for about ten seconds, scroll, resize and inspect the bottom and right edges. Choose
 **SrvrOS > Return to console** to finish. If the pointer stops moving,
 use **Control + Option + Escape**. Wait for log save, USB unmount
 and automatic return to Ubuntu. If startup or input stalls for a minute,
@@ -62,8 +83,14 @@ After collection run `python3 tools/intel_gt_scanout.py "$release" "$exit_log"`.
 Acceptance requires the original 64-step qualification receipt, at least
 three completed desktop flips, one additional retirement for return, 5,936
 translation stores, two invalidations, clean process exit and release.
-The v2 receipt also requires trackpad motion during the session and
-successful presentations with cursor and window movement. Only the person
+The v2 and v3 receipts also require trackpad motion during the session and
+successful presentations with cursor and window movement. For v3 the
+verifier checks event use, acknowledgements and restored mask. Fallback
+does not count as a fast-path pass. In `intel-desktop-pace`, `one` and
+`two` count intervals of one and two panel refreshes. The ratio
+`gap_us / gaps` measures mean observed latch spacing for gaps up to
+100 ms when samples exist. Longer pauses are excluded. Compare with the
+separate software motion-gap measurements used in v2. Only the person
 watching the panel can confirm visible tearing or trails.
 
 ## Diagnosing a silent early stop on Air7,2

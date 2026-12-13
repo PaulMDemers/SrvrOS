@@ -3453,7 +3453,10 @@ int main(int argc,char **argv) {
         }
         int sleep=!apps || coexist || control_capture || battery_guided || hardware_trial ||
             quit || painted || buttons || drag>=0 || resize>=0 || pending_key || !session_quiescent(&s);
-        if(!sleep) {
+        /* A successful synchronous present already waited for the panel.
+         * Poll input immediately after it. Idle iterations still sleep. */
+        if(presentation_trial && painted && fenced_present && !quit) sleep=0;
+        else if(!sleep) {
             if(wait)wait->gui_begin=(uint64_t)srv_monotonic_us();
             int result=gui_server_wait(10);
             if(wait) {wait->gui_end=(uint64_t)srv_monotonic_us();wait->gui_result=result;}
@@ -3506,7 +3509,7 @@ int main(int argc,char **argv) {
     }
     if(hardware_trial) {
         desk_log("cursor-timing: software-only; excludes USB arrival and display scanout; percentile bounds are histogram buckets\n");
-        desk_log("cursor-wait: policy=fixed-one-tick\n");
+        desk_log("cursor-wait: policy=%s\n",presentation_trial?"present-or-one-tick":"fixed-one-tick");
         timing_print("poll-gap",&timing.poll_gap);timing_print("consecutive-motion-gap",&timing.active_gap);
         timing_print("consume-to-final-blit",&timing.consume_to_blit);timing_print("draw-blit",&timing.draw_blit);
     }

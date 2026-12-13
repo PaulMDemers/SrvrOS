@@ -164,7 +164,9 @@ def run(root, recipe, expected, helper=True, stage=None):
             assert expected in log and terminal in log and "intel-bootstrap-reset:" not in log, log[-1500:]
             if observe:
                 assert log.count(expected) == 2
-                if "gt-desktop-v2" in recipe:
+                if "gt-desktop-v3" in recipe:
+                    assert log.count("intel-desktop-pace: fast=0 slow=0 acks=0 masks=0 polling=0") == 1
+                if "gt-desktop-v2" in recipe or "gt-desktop-v3" in recipe:
                     assert recipe.split().count("srvros.trackpad=gestures") == 1
                     assert "srvros.trackpad=gestures" in log
                 if "gt-desktop-v" in recipe:

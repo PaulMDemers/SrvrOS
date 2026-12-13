@@ -7,10 +7,10 @@
 #define DESK_BASE (CAPTURE_VA+0x300000ull)
 static const uint32_t desk_pages[]={
     0x70000,0x71000,0x72000,0x60000,0x41000,0x43000,0x6f000,0x7f000,
-    0x100000,0x101000,0x800000,0x801000,0x802000,
+    0x100000,0x101000,0x44000,0x800000,0x801000,0x802000,
     0x881000,0x882000,0x883000,0x884000,0x885000,0x886000
 };
-enum { DESK_INVALIDATE=9, DESK_BOOT=10, DESK_GTT=13,
+enum { DESK_INVALIDATE=9, DESK_IRQ=10, DESK_BOOT=11, DESK_GTT=14,
        DESK_MAPS=sizeof(desk_pages)/sizeof(desk_pages[0]) };
 static struct {
     struct backing_adapter adapter;
@@ -22,7 +22,7 @@ static struct {
 } air_display;
 
 static uint64_t desk_va(unsigned index) { return DESK_BASE+4096ull*index; }
-static bool desk_writable(unsigned i) { return !i || i==DESK_INVALIDATE || i>=DESK_GTT; }
+static bool desk_writable(unsigned i) { return !i || i==DESK_INVALIDATE || i==DESK_IRQ || i>=DESK_GTT; }
 static bool desk_alias(unsigned i)
 {
     return vmm_kernel_mmio_page_matches(desk.root,desk_va(i),
@@ -96,6 +96,15 @@ static bool desk_readers(void)
             return false;
     }
     return true;
+}
+
+static bool desk_event_alias(void) { return desk_alias(DESK_IRQ); }
+
+static void desk_event_post(uint32_t reg,uint32_t value)
+{
+    desk_fence();
+    *desk_reg(DESK_IRQ,reg)=value;
+    desk_fence();
 }
 
 static enum intel_gt_write desk_arm(uint32_t surface)
@@ -298,6 +307,10 @@ void intel_air_desktop_report(void)
             air_display.expected,air_display.observed,desk.sequence,(uint64_t)desk.flip.reason,
             (uint64_t)desk.flip.p.polls,(uint64_t)desk.flip.p.live[1]);
     }
+    console_printf("intel-desktop-pace: fast=%u slow=%u acks=%u masks=%u polling=%u fallback=%u imr=%x ier=%x gaps=%u gap_us=%u one=%u two=%u wait_us=%u\n",
+        desk.fast,desk.slow,desk.acknowledgements,desk.mask_writes,(uint64_t)desk.events,
+        (uint64_t)desk.fallback,(uint64_t)desk.mask,(uint64_t)desk.enable,desk.gaps,desk.gap_us,
+        desk.single,desk.double_refresh,desk.wait_us);
     console_printf("intel-desktop: v=1 step=%u sessions=%u frames=%u retired=%u tiles=%u stores=%u invalidations=%u front=%u bound=%u active=%u fault=%u released=%u\n",
         (uint64_t)air_display.step,desk.sessions,desk.frames,desk.retired,desk.tiles,desk.stores,desk.invalidations,
         (uint64_t)desk.front,(uint64_t)desk.bound,(uint64_t)desk.active,(uint64_t)desk.fault,
