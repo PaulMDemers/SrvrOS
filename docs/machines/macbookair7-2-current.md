@@ -8,6 +8,29 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
+## December 12 same-session completion
+
+Air7,2 PR 301 base `95d19d512`, main `2ebfba776`. PRs 567 and 590 are
+separate. Scope covers the private i915 reference, direct storage I/O,
+and the Air boot window's peer and L3 completion checks. Keep the
+inherited page pinned. Private memory evidence cannot release a BAR loan.
+
+The [private hardware reference](../intel-tearfree-roadmap.md#same-session-completion)
+passed four complete A/B/A runs with inactive-page checks on Ubuntu.
+The final session used i915 context 1, filesystem device 8:2, first
+nonce `703e2ec4c109951d` and eDP CRTC 52 frames 324245–324248.
+Two temporary control builds reused A instead of B or omitted the last
+four bytes. Both failed the payload check after successful GPU fences.
+These private PPGTT results do not transfer to SrvrOS.
+
+The native page image built. The reset adapter passed with two powered
+traffic packets and rejected 56 injected failures with zero stores.
+604 host transfer cases and 383 Q35 cases passed. The 12 added cases
+reject incomplete BAR coverage, stale or misbound evidence, lost pins
+and early L3. The native driver still needs a platform source of these
+receipts and a maintained hardware traffic request. No native page bind,
+boot media change, reboot or panel switch.
+
 ## December 12 single-page boot takeover
 
 Air7,2 PR 301 base `badd53d64`, main `2ebfba776`. Scope covers the boot

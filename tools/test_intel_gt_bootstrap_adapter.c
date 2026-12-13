@@ -1492,6 +1492,18 @@ static bool intel_display_test_primary_read(uint32_t offset,uint32_t *out) {
    default: assert(false); return false;
    }
   }
+#ifdef SRVROS_INTEL_GT_PAGE
+  if(page_pair && page_traffic.access.mapped) {
+   assert(page_traffic_live() && range_pa==result.mmio_base+(offset&~4095u));
+   unsigned i=page_traffic.access.reads+1;
+   if(bf("page-message",i))return false;
+   *out=offset==0x40d0 ? 0x7fff : offset==0x8028 ? 0x7f :
+        offset==0x8014 ? 0x1f : offset==0x8040 ? 1 : 0;
+   if(offset==0x8038 && bf("page-pulse",page_traffic.count+1))*out=1;
+   if(i%14==0 && bf("page-reopen",page_traffic.count+1))*out^=1;
+   return true;
+  }
+#endif
   if(boot_driver_page.active) {
    assert(range_pa==result.mmio_base+(offset&~4095u));
    if(boot_driver_message_register(offset)) {

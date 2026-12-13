@@ -15,6 +15,42 @@ static bool gt_page_pair_held(void)
     return true;
 }
 
+/* Bracket both PTE reads with powered, live hardware observations under
+ * the writer pins. Even a closed packet cannot establish who requested it. */
+static struct {
+    struct gt_display_access access;
+    uint32_t words[2][14];
+    unsigned count;
+} page_traffic;
+
+static bool page_traffic_live(void)
+{
+    return gt_page.paired && boot_page_preflight_live() &&
+        gt_page.epoch==boot_page_preflight.epoch && intel_bdw_boot_window_held(&gt_page.window);
+}
+
+static bool page_traffic_register(uint32_t reg)
+{
+    return boot_driver_message_register(reg) || reg==0x8108 || reg==0x8040;
+}
+
+static bool page_traffic_read(unsigned phase)
+{
+    static const uint32_t request=0x40d0;
+    static const uint32_t regs[]={0x8028,0x8108,0x8000,0x8004,0x8008,0x800c,0x8010,
+                                  0x8040,0x8014,0x8038,0x8014,0x8028};
+    struct gt_display_access *a=&page_traffic.access;
+    if (phase>1 || phase!=page_traffic.count || !boot_driver_powered(page_traffic_live)) return false;
+    uint32_t *v=page_traffic.words[phase];
+    if (!gt_held_read_alias(a,&request,v,1,page_traffic_live,page_traffic_register) ||
+        !gt_held_read_alias(a,regs,v+1,12,page_traffic_live,page_traffic_register) ||
+        !gt_held_read_alias(a,&request,v+13,1,page_traffic_live,page_traffic_register) ||
+        !boot_driver_powered(page_traffic_live) || a->mapped || a->maps!=a->retired ||
+        v[0]!=v[13] || v[1]!=v[12] || ((v[9]^v[11])&0x11) || (v[10]&3)) return false;
+    ++page_traffic.count;
+    return true;
+}
+
 static bool gt_page_pair(void)
 {
     const struct vmm_reserved_guard *g=&slot_widi.guard;
@@ -32,7 +68,7 @@ static bool gt_page_pair(void)
     gt_page.paired=true;
     if (!intel_bdw_boot_window_open(&gt_page.window,&gt_page.bind,&boot_driver_slot,g,
             gt_page.root,gt_page.epoch,GT_PAGE_VA,GT_PAGE_VA+4096,GT_PAGE_VA+8192,gt_page.words) ||
-        !gt_page_pair_held() || !boot_page_panel(1,false)) return false;
+        !gt_page_pair_held() || !boot_page_panel(1,false) || !page_traffic_read(0)) return false;
     for (unsigned pass=0;pass<2;++pass) {
         uint64_t pte;
         uint32_t invalidate;
@@ -45,7 +81,7 @@ static bool gt_page_pair(void)
 #endif
         if (pte!=boot_driver_initial.pte || invalidate || !gt_page_pair_held()) return false;
     }
-    if (!boot_page_panel(1,false) || !bootstrap_smi_check(BOOT_SMI_PIPE) || !gt_page_pair_held() ||
+    if (!page_traffic_read(1) || !boot_page_panel(1,false) || !bootstrap_smi_check(BOOT_SMI_PIPE) || !gt_page_pair_held() ||
         !intel_bdw_boot_window_close(&gt_page.window) ||
         !vmm_reserved_guard_unpin_writer(g,gt_page.root,gt_page_pa[1],GT_PAGE_VA+4096,&gt_page.bind.page))
         return false;
@@ -58,6 +94,12 @@ static bool gt_page_pair(void)
 
 static void gt_page_report(void)
 {
+    for (unsigned n=0;n<page_traffic.count;++n) {
+        const uint32_t *v=page_traffic.words[n];
+        console_printf("intel-gt-page-traffic: n=%u req=%x reply=%x reset=%x rcs=%x vcs0=%x vcs1=%x bcs=%x vecs=%x idle=%x win=%x l3=%x authority=none\n",
+            (uint64_t)n,(uint64_t)v[0],(uint64_t)v[1],(uint64_t)v[2],(uint64_t)v[3],(uint64_t)v[4],
+            (uint64_t)v[5],(uint64_t)v[6],(uint64_t)v[7],(uint64_t)v[8],(uint64_t)v[9],(uint64_t)v[10]);
+    }
     console_printf("intel-gt-page: v=1 slot=%u epoch=%u guard=%u checks=%u samples=%u paired=%u returned=%u mapped=%u retired=%u stores=%u invalidations=%u authority=none\n",
         (uint64_t)BOOT_DRIVER_SLOT,gt_page.epoch,gt_page.guard_epoch,(uint64_t)gt_page.checks,
         (uint64_t)gt_page.samples,(uint64_t)gt_page.paired,(uint64_t)gt_page.returned,

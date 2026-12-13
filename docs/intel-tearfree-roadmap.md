@@ -59,6 +59,39 @@ writes to peer BARs require separate destination
 completion or a route proven inaccessible for the full write lifetime.
 Neither the RAM readback nor the global memory drain grants a display write.
 
+## Same-session completion
+
+The Ubuntu reference uses one i915 render context and an anonymous
+direct-I/O file on the internal volume. From the repository root run
+`make build/tests/intel-bdw-engine-drain-host` and then
+`build/tests/intel-bdw-engine-drain-host --private-io` as the desktop user.
+Three fresh 4096-byte challenges use alternating userptr objects A, B, A
+at the same private GPU address. Each direct read finishes before RCS
+copies all 1024 words to another page and executes a flushing PIPE_CONTROL
+with a unique post-sync marker. After the fence and marker, direct I/O
+writes and reads back the result. Compare the entire payload, the input
+and the inactive page. The same active eDP CRTC must advance.
+
+That test demonstrates ordered data visibility for private system RAM.
+The OS and storage stack manage the physical I/O path. It supplies no
+evidence of a specific PCI transaction, global coherent L3 retirement or
+drain of the inherited graphics BARs. Intel documents unsnooped DMI VC0
+graphics aperture writes and unsupported reads on that route
+([Broadwell-U datasheet §2.14, page 35](https://cdrdv2-public.intel.com/330835/5th-gen-core-family-datasheet-vol-2.pdf#page=35)).
+
+For the Air boot window, the trusted platform owner must independently
+cover both GTTMMADR and GMADR for inventory indices 2 through 25. A bit
+means previous writes reached the destination or the route was continuously
+excluded before any such write. At the peer boundary the window checks the
+exact live ticket, loan, serial, root, reset epoch, peer generation and
+observation time. The drain then needs a new low and high L3 sequence
+under uninterrupted exclusion. The modeled provider exercises this
+contract. The native page image samples the powered request, response,
+reset, engines, WiDi, idle and L3 messages around the two PTE reads
+while its writer pins are held. Unowned pulses cannot grant the ticket.
+The Air lacks a verified hardware provider for those destination masks
+and a maintained GPM request. The native image issues no translation store.
+
 ## Boot ownership decision
 
 SrvrOS currently approaches the first bind as a loan of firmware's populated

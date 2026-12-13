@@ -5779,7 +5779,7 @@ build/tests/scanout-transfer$(HOST_EXE): tools/test_scanout_transfer.c $(SCANOUT
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -DSRVROS_SERVICE_WINDOW_HOST_TEST -Ikernel/include -I$(LIMINE_PROTOCOL_DIR)/include $< $(SCANOUT_TRANSFER_HOST_SOURCES) -o $@
 
 # Linux i915 comparator used on the physical Broadwell host.
-build/tests/intel-bdw-engine-drain-host: tools/intel_bdw_engine_drain_host.c kernel/diagnostics/intel_bdw_bcs_context.c kernel/diagnostics/intel_bdw_private_vm.c kernel/diagnostics/intel_bdw_bcs_flush.c tools/intel_bdw_i915_host.h $(KERNEL_HEADERS)
+build/tests/intel-bdw-engine-drain-host: tools/intel_bdw_engine_drain_host.c tools/intel_bdw_private_io.inc kernel/diagnostics/intel_bdw_bcs_context.c kernel/diagnostics/intel_bdw_private_vm.c kernel/diagnostics/intel_bdw_bcs_flush.c tools/intel_bdw_i915_host.h $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -Ikernel/include $(filter %.c,$^) -o $@
 

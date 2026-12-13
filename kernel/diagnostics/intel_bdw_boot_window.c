@@ -43,7 +43,7 @@ bool intel_bdw_boot_window_close(struct bdw_boot_window *w)
         if (t->hold.state==BDW_DRAIN_RETURNED) {
             if (t->page.state!=BDW_PAGE_RETURNED || t->page.stores!=2 ||
                 t->page.invalidations!=2 || t->page.apertures!=3 ||
-                !t->hold.peer_completion_seen || !t->hold.l3_ack) return false;
+                !w->bars.loan || !t->hold.peer_completion_seen || !t->hold.l3_ack) return false;
         } else if (t->hold.state!=BDW_DRAIN_REFUSED || t->page.object) return false;
     } else if (t->hold.object || t->page.object) return false;
     w->closed=true;
@@ -103,17 +103,39 @@ static bool witness(void *ctx,uint64_t physical,uint64_t words[2])
     return w->bind->page.stores==1 || (words[0]==w->baseline[0] && words[1]==w->baseline[1]);
 }
 
+static bool destinations(void *ctx,const struct bdw_boot_drain *d)
+{
+    struct bdw_boot_window *w=ctx;
+    /* Host bridge and GPU are indices 0 and 1. Include bridges, LPC,
+     * integrated functions and all downstream requesters in the proof. */
+    const uint32_t all_peers=0x03fffffcu;
+    if (!intel_bdw_boot_window_held(w) || d!=&w->bind->hold || d->state!=BDW_DRAIN_WAITING ||
+        d->interval.lender!=w->range || !d->ticket || d->engine_acks!=31 || d->l3_ack ||
+        w->bars.loan || !w->observe) return false;
+    struct bdw_bar_completion bars={0};
+    uint64_t begin=d->last;
+    if (!w->observe(d->io.ctx,d,&bars) || !intel_bdw_boot_window_held(w) ||
+        bars.loan!=&d->interval || bars.serial!=d->loan_serial || bars.ticket!=d->ticket ||
+        bars.epoch!=w->epoch || bars.root!=w->root || bars.peer_generation!=d->peer_generation ||
+        bars.gttmmadr!=all_peers || bars.gmadr!=all_peers ||
+        bars.observed_at<begin || bars.observed_at>d->io.now(d->io.ctx)) return false;
+    w->bars=bars;
+    return true;
+}
+
 bool intel_bdw_boot_window_bind(struct bdw_boot_window *w,const struct bdw_boot_page_binding *b,
-    const struct bdw_boot_drain_io *drain,const struct bdw_boot_page_io *provider)
+    const struct bdw_boot_drain_io *drain,const struct bdw_boot_page_io *provider,bdw_bar_observer observe)
 {
     if (!intel_bdw_boot_window_held(w) || w->attempted || !b || !drain || !provider ||
-        !provider->ctx || !provider->prove || !provider->peer_writes_retired ||
+        !observe || !provider->ctx || !provider->prove || !provider->peer_writes_retired ||
         b->index!=SLOT || b->mmio!=0xc0000000 || b->aperture!=0xb0000000 ||
         b->aperture_bytes!=0x10000000 || b->fence_end!=0x2200000 || b->surface ||
         b->original!=0x8c001001 || b->driver!=w->driver || b->root!=w->root ||
         b->epoch!=w->epoch || !display_access_pinned(&b->display) ||
         b->marker[0]==w->baseline[0] || b->marker[1]==w->baseline[1]) return false;
     w->attempted=true;
+    w->observe=observe;
+    w->bind->confirm_destinations=destinations;
     w->proofs=*provider;
     const struct bdw_boot_page_io io={.ctx=w,.prove=proof,.read_pte=read_entry,
         .exchange=exchange,.invalidate=issue,.post_invalidate=post,.read_aperture=witness,

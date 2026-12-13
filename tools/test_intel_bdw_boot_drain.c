@@ -404,6 +404,27 @@ static bool peer_writes_retired(void *opaque, const struct bdw_boot_page_source 
     return !is(f,"inherited-peer-proof-lost");
 }
 
+static bool bar_observe(void *opaque,const struct bdw_boot_drain *d,struct bdw_bar_completion *r)
+{
+    struct fixture *f=opaque;
+    assert(f->drain==d && f->peer_checks==1 && f->active==TICKET && !d->l3_ack && !f->stores);
+    *r=(struct bdw_bar_completion){&d->interval,d->loan_serial,TICKET,3,0x4000,30,f->now,
+                                   0x03fffffc,0x03fffffc};
+    if (is(f,"inherited-window-bar-ram")) r->gttmmadr=r->gmadr=0;
+    if (is(f,"inherited-window-bar-integrated")) r->gttmmadr^=1u<<3;
+    if (is(f,"inherited-window-bar-external")) r->gmadr^=1u<<25;
+    if (is(f,"inherited-window-bar-old")) r->observed_at=d->requested_at;
+    if (is(f,"inherited-window-bar-future")) r->observed_at=UINT64_MAX;
+    if (is(f,"inherited-window-bar-ticket")) ++r->ticket;
+    if (is(f,"inherited-window-bar-epoch")) ++r->epoch;
+    if (is(f,"inherited-window-bar-root")) ++r->root;
+    if (is(f,"inherited-window-bar-loan")) ++r->serial;
+    if (is(f,"inherited-window-bar-generation")) ++r->peer_generation;
+    if (is(f,"inherited-window-bar-pin")) lost_pin=true;
+    if (is(f,"inherited-window-bar-early-l3")) f->waits=1;
+    return true;
+}
+
 static bool ticket_peer_completion(void *opaque, const struct bdw_boot_page_binding *b,
                                    const struct scanout_interval *loan, uint64_t ticket)
 {
@@ -867,14 +888,17 @@ int test_bdw_boot_drain(const char *mode)
                     0x4000,3,(uintptr_t)window_view,(uintptr_t)window_table,(uintptr_t)window_reg,baseline));
                 struct bdw_boot_page_binding stale=occupied;
                 stale.epoch++;
-                assert(!intel_bdw_boot_window_bind(&window,&stale,&io,&page) && !window.attempted);
-                ok=intel_bdw_boot_window_bind(&window,&occupied,&io,&page);
+                assert(!intel_bdw_boot_window_bind(&window,&stale,&io,&page,bar_observe) && !window.attempted);
+                assert(!intel_bdw_boot_window_bind(&window,&occupied,&io,&page,NULL) && !window.attempted);
+                ok=intel_bdw_boot_window_bind(&window,&occupied,&io,&page,bar_observe);
                 bool pass=is(&f,"inherited-window-ok"), peer=is(&f,"inherited-window-peer");
                 bool initial=is(&f,"inherited-window-baseline");
-                unsigned stores=peer || initial ? 0 : pass || is(&f,"inherited-window-rollback") ? 2 : 1;
+                bool bar_fault=!strncmp(f.mode,"inherited-window-bar-",21);
+                if (bar_fault) assert(!bind.hold.l3_ack && !f.invalidates && !bind.page.object);
+                unsigned stores=peer || initial || bar_fault ? 0 : pass || is(&f,"inherited-window-rollback") ? 2 : 1;
                 assert(ok==pass && f.stores==stores && f.releases==(unsigned)pass);
                 assert(window_table[1]==(stores==1 ? (PRIVATE|1) : occupied.original));
-                assert(!intel_bdw_boot_window_bind(&window,&occupied,&io,&page));
+                assert(!intel_bdw_boot_window_bind(&window,&occupied,&io,&page,bar_observe));
                 assert(intel_bdw_boot_window_close(&window)==(pass||peer));
                 assert(bind.hold.state==(pass ? BDW_DRAIN_RETURNED : peer ? BDW_DRAIN_REFUSED : BDW_DRAIN_RETAINED));
                 if (pass || peer) {

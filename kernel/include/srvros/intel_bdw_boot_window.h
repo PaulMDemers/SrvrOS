@@ -3,6 +3,16 @@
 #include <srvros/intel_bdw_boot_drain.h>
 #include <srvros/vmm.h>
 
+/* Each bit indexes the Air PCI inventory. Account for each requester
+ * at each BAR by destination completion or uninterrupted route exclusion
+ * since before the earliest possible write. A DRAM drain covers neither. */
+struct bdw_bar_completion {
+    const struct scanout_interval *loan;
+    uint64_t serial, ticket, epoch, root, peer_generation, observed_at;
+    uint32_t gttmmadr, gmadr;
+};
+typedef bool (*bdw_bar_observer)(void *, const struct bdw_boot_drain *, struct bdw_bar_completion *);
+
 /* CPU0, Air7,2. The boot owner supplies three independently audited UC
  * mappings, a sealed engine epoch, and the original pinned display. */
 struct bdw_boot_window {
@@ -13,6 +23,8 @@ struct bdw_boot_window {
     uint64_t root, epoch, guard_epoch, serial, view, table, invalidate, baseline[2];
     const void *driver;
     struct bdw_boot_page_io proofs;
+    bdw_bar_observer observe;
+    struct bdw_bar_completion bars;
     bool attempted, closed;
 };
 
@@ -25,5 +37,5 @@ bool intel_bdw_boot_window_close(struct bdw_boot_window *);
  * live. Only prove and peer_writes_retired are consumed from the page IO.
  * The window supplies all MMIO operations. A failed close retains all pins. */
 bool intel_bdw_boot_window_bind(struct bdw_boot_window *, const struct bdw_boot_page_binding *,
-    const struct bdw_boot_drain_io *, const struct bdw_boot_page_io *);
+    const struct bdw_boot_drain_io *, const struct bdw_boot_page_io *, bdw_bar_observer);
 #endif

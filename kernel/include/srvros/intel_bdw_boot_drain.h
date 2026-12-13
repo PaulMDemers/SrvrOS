@@ -122,6 +122,9 @@ struct bdw_boot_bind {
     struct bdw_boot_page seed, page;
     struct bdw_boot_page_source scratch_source, private_source;
     struct bdw_boot_page_io page_io;
+    /* A hardware window can require additional destination-specific
+     * evidence at the peer boundary, before arming the L3 edge. */
+    bool (*confirm_destinations)(void *, const struct bdw_boot_drain *);
 };
 
 /* A single hold covers first scratch publication, private bind, and rollback

@@ -18,13 +18,15 @@ class PageOwner(unittest.TestCase):
         log = self.exercise('pass')
         self.assertIn('slot=16385 epoch=2 guard=1 checks=6 samples=2 paired=0 returned=1 '
                       'mapped=0 retired=7 stores=0 invalidations=0 authority=none', log)
+        self.assertEqual(log.count("intel-gt-page-traffic: "),2)
         self.assertIn('commands=2 pci=', log)
         self.assertIn('pulses=2 hit=0 complete=1', log)
 
     def test_lost_window_never_releases_owner(self):
         for mode, count in [('map', 3), ('retire', 3), ('ro', 1), ('pin', 1), ('unpin', 1),
                             ('witness', 2), ('witness-drift', 1), ('read', 2), ('drift', 2),
-                            ('busy', 2), ('lost', 6)]:
+                            ('busy', 2), ('lost', 6), ('message', 28),
+                            ('pulse', 2), ('reopen', 2)]:
             for position in range(1, count+1):
                 with self.subTest(mode=mode, position=position):
                     log = self.exercise('page-'+mode, position)
