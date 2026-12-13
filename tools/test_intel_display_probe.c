@@ -628,7 +628,8 @@ static void test_prepare_boot(void) {
         .layout={.source=0x059f0383,.stride=6144},
         .scanout={.first_pte=0x8c001001ull+test_efi_scanout_delta,.pages=AIR_BOOT_SCANOUT_PAGES}};
 #ifdef SRVROS_INTEL_GT_EARLY
-    test_boot_record.oem_revision=8;
+    test_boot_record.oem_revision=9;
+    test_boot_record.seed_smi=13;
     test_boot_record.driver_opens=1;
     test_boot_record.firmware_files=1;
     const uint8_t eg2[16]={0x1b,0xe5,0xb4,0x0c,0xca,0xa3,0xfe,0x4a,0xb5,0xb6,0xcb,0x38,0x7e,0xd1,0xae,0xe3};

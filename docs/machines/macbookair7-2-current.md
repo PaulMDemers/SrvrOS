@@ -8,6 +8,36 @@ keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. Native
 tear-free scanout is still pending.
 
+## December 12 downstream PCIe hold
+
+PR 301 base `e74908da6`, integration `2ebfba776`. PRs 567 and 590 are
+separate. Scope covers the early Air reset controller, PCIe requester
+commands and host fault tests. Check the downstream hold under active
+peer translation and the existing display owner. Preserve the previous
+seed profile and keep posted destination completion separate.
+
+The [early build](../intel-tearfree-roadmap.md#downstream-pcie-isolation-during-early-reset)
+checks the boot CPU's APIC ID and SMI count from the first EFI survey
+through exit and reset. The host fixture refused a changed CPU or
+initial count before any reset pulse. This covers the sampled CPU only.
+The Air's legacy PCH trap remains enabled and no SMI routing was changed.
+
+Under active peer translation the model verified ten PCIe command
+inhibits and ten restorations, with seven complete sweeps. The CPU
+orders its stores before six protected BAR0 queue reads. The early
+fixture passed 2,695 injected failures covering 1,140 downstream PCI
+reads, 110 pending-status samples,
+lost writes, capability cycles and uncertain transitions. The previous
+seed model returned without entering this path. All three Q35 boots and
+2,478 modeled render executor faults passed. Q35 has no matching Air GPU
+and exercises refusal before the new PCI writes.
+
+Neither firmware exclusion nor delivery of previously posted writes
+from other requesters follows from these checks. The original coherent
+pipeline policy still requires execution on protected command storage.
+The Air build remains unstaged. No physical GPU submission or GGTT
+store was attempted.
+
 ## December 12 EFI exit handoff
 
 Air7,2 PR 301 base `11fb269af`, integration `2ebfba776`. PRs 567 and 590

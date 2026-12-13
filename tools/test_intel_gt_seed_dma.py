@@ -28,6 +28,15 @@ assert peer < first < last < graphics
 reset_cases = {"me": 168, "fill-invalid": 24, "fill-new": 16, "reset-root": 3,
                     "reset-irq": 3, "reset-fault": 3, "reset-tes": 3,
                     "inventory": 208, "requester": 78, "firmware-smi": 11}
+if "early-adapter" in sys.argv[1]:
+    for mode in ("smi-cpu", "smi-count"):
+        refused = run(mode, 1)
+        assert "reset_attempts=0 reset_writes=0" in refused and "hit=1 complete=0" in refused
+    assert "downstream reads=1140 writes=20 statuses=110" in log
+    assert "verified=20 sweeps=7 held=0 restored=1 bar_retired=0" in log
+    reset_cases.update({"down-read": 1140, "down-write": 20, "down-lost": 20,
+                        "down-pending": 110, "down-cycle": 110, "down-ido": 110,
+                        "engine": 30})
 for name, count in reset_cases.items():
     for index in range(1, count + 1):
         output = run("device-" + name, index)

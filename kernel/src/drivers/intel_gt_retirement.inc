@@ -123,6 +123,9 @@ static bool gt_inventory_matches(unsigned i,const struct intel_peer_pci_function
     if (i>=INTEL_AIR7_2_PCI_FUNCTIONS || !gt_retirement.inventories) return false;
     const struct intel_peer_pci_function *saved=&gt_retirement.baseline[i];
     unsigned command=i==1 && independent_reopened ? 7u : saved->command;
+#ifdef SRVROS_INTEL_GT_EARLY
+    if (i>=16) command&=~4u;
+#endif
     return f->identity==saved->identity && f->requester==saved->requester &&
         f->header==saved->header && f->command==command;
 }
@@ -152,10 +155,14 @@ static bool gt_inventory_sample(unsigned phase)
     if (phase>2+GT_EXTRA_INVENTORY || phase!=gt_retirement.inventories || gt_retirement.sampling ||
         independent_reopened!=(phase==2+GT_EXTRA_INVENTORY) || !gt_peer_owner() || !bootstrap_tick() ||
         gt_bootstrap_native.last>UINT64_MAX-BDW_BOOT_PHASE_US) return false;
+    uint32_t expected=gt_retirement.masters;
+#ifdef SRVROS_INTEL_GT_EARLY
+    expected&=0xffffu;
+#endif
     gt_retirement.sampling=true;
     if (!intel_peer_pci_observe(&gt_retirement.pci,io,INTEL_AIR7_2_PCI_FUNCTIONS,
             gt_bootstrap_native.last+BDW_BOOT_PHASE_US,&masters,phase ? NULL : gt_retirement.baseline) ||
-        (phase && masters!=gt_retirement.masters) || !bootstrap_smi_check(BOOT_SMI_ENGINE) ||
+        (phase && masters!=expected) || !bootstrap_smi_check(BOOT_SMI_ENGINE) ||
         !bootstrap_guard() || !gt_peer_owner()) return false;
     gt_retirement.masters=masters;
     ++gt_retirement.inventories;

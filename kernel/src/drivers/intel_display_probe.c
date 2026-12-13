@@ -1077,7 +1077,7 @@ bool intel_gt_firmware_probe_report(void) {
 #ifdef SRVROS_INTEL_GT_EARLY
 bool intel_early_seed_imported(void)
 {
-    return air_boot_buffer && air_boot.oem_revision==8 && air_valid_record(&air_boot) &&
+    return air_boot_buffer && air_boot.oem_revision==9 && air_valid_record(&air_boot) &&
         (result.before.command&0xffffu)==air_boot.seed_command &&
         (result.after.command&0xffffu)==air_boot.seed_command &&
         air_boot_reserved() && air_boot_pristine() && air_boot_display(result.mmio_base,air_boot.aperture);
@@ -1085,7 +1085,9 @@ bool intel_early_seed_imported(void)
 
 bool intel_early_seed_returned(void)
 {
-    return gt_bootstrap_native.complete && gt_bootstrap_native.returned &&
+    return downstream.returned && !downstream.held && downstream.writes==20 &&
+        downstream.verified==20 && downstream.sweeps==7 &&
+        gt_bootstrap_native.complete && gt_bootstrap_native.returned &&
         gt_device.stage==DEVICE_RETURNED && gt_device_identity() && seed_dma.released &&
         seed_dma.control.state==INTEL_PEER_DMA_RESTORED && seed_dma.reset_checks==3 &&
         gt_seed.released && gt_seed.checks==3 && gt_retirement.inventories==4 &&

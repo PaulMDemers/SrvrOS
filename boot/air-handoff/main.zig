@@ -533,6 +533,48 @@ pub fn captureBranchProtocols(bs: *Services, r: *Record, c: Eg2Clients, pci_agen
     if (c.core_drivers == 1) handleProtocols(bs, r, wire.AIR_BOOT_EG2_DRIVER, c.core_agent);
 }
 
+// Use the same bare-metal CPU whitelist as the kernel before RDMSR.
+// Equality covers this boot CPU's samples only. It never excludes SMM.
+const CpuSample = struct {
+    id: u32,
+    count: u32,
+
+    fn matches(self: CpuSample, r: *const Record) bool {
+        return self.id == r.seed_cpu and self.count == r.seed_smi;
+    }
+
+    fn read() ?CpuSample {
+        if (@import("builtin").is_test) return null;
+        var a: u32 = undefined;
+        var b: u32 = undefined;
+        var c: u32 = undefined;
+        var d: u32 = undefined;
+        for (0..2) |leaf| {
+            asm volatile ("cpuid"
+                : [_] "={eax}" (a),
+                  [_] "={ebx}" (b),
+                  [_] "={ecx}" (c),
+                  [_] "={edx}" (d),
+                : [_] "{eax}" (@as(u32, @intCast(leaf))),
+                  [_] "{ecx}" (@as(u32, 0)),
+                : .{ .memory = true });
+            if (leaf == 0 and (a < 1 or b != 0x756e6547 or d != 0x49656e69 or c != 0x6c65746e)) return null;
+        }
+        if (a != 0x306d4 or d & 32 == 0 or c >> 31 != 0) return null;
+        asm volatile ("lfence; rdmsr; lfence"
+            : [_] "={eax}" (a),
+              [_] "={edx}" (d),
+            : [_] "{ecx}" (@as(u32, 0x34)),
+            : .{ .memory = true });
+        return .{ .id = b >> 24, .count = a };
+    }
+};
+
+fn sameBootCpu(r: *const Record) bool {
+    const sample = CpuSample.read() orelse return false;
+    return sample.matches(r);
+}
+
 fn capture(bs: *Services, r: *Record, clients: *?Eg2Clients) !void {
     const handles = (try bs.locateHandleBuffer(.{ .by_protocol = &Pci.guid })) orelse return;
     defer bs.freePool(@ptrCast(handles.ptr)) catch {};
@@ -580,6 +622,11 @@ fn capture(bs: *Services, r: *Record, clients: *?Eg2Clients) !void {
         for (ids, 0..) |id, i| r.protocol_ids[i] = @bitCast(id.*);
         r.protocols = @intCast(ids.len);
         r.step = 3;
+        if (early) {
+            const sample = CpuSample.read() orelse return error.UnsupportedCpu;
+            r.seed_cpu = sample.id;
+            r.seed_smi = sample.count;
+        }
         try snapshot(p, r);
         r.step = 4;
         const active = try framebuffer(bs, r);
@@ -605,6 +652,7 @@ fn capture(bs: *Services, r: *Record, clients: *?Eg2Clients) !void {
             }
         };
         try snapshot(p, r);
+        if (early and !sameBootCpu(r)) return error.FirmwareActivity;
         r.step = 5;
         if (r.framebuffer < r.aperture or r.framebuffer - r.aperture != r.surface or r.framebuffer_bytes == 0 or
             r.surface >= wire.AIR_BOOT_SLOT * 4096 or r.framebuffer_bytes > wire.AIR_BOOT_SLOT * 4096 - r.surface)
@@ -707,7 +755,7 @@ fn publish(bs: *Services, file: ?*File, comptime captureRecord: anytype) Status 
     r.revision = 1;
     r.oem = "SRVROS".*;
     r.table_id = "BDWBOOT1".*;
-    r.oem_revision = if (early) 8 else 6;
+    r.oem_revision = if (early) 9 else 6;
     r.first = wire.AIR_BOOT_SLOT;
     var clients: ?Eg2Clients = null;
     captureRecord(bs, &r, &clients) catch {
@@ -926,6 +974,8 @@ const ExitOwner = struct {
         }
         const base = @intFromPtr(self.pages);
         if (self.record.ram != base) return;
+        const captured = self.record.state == wire.AIR_BOOT_CAPTURED;
+        if (captured and !sameBootCpu(&self.record)) return;
         // No EFI services, logging, device protocols or allocation in this path.
         for (0..wire.AIR_BOOT_FRAMES) |i| {
             const words: *const volatile [512]u64 = @ptrCast(&self.pages[i]);
@@ -935,6 +985,7 @@ const ExitOwner = struct {
             }
         }
         self.pages[0][16..][0..@sizeOf(Record)].* = std.mem.asBytes(&self.record).*;
+        if (captured and !sameBootCpu(&self.record)) return;
         @atomicStore(u64, @as(*u64, @ptrCast(@alignCast(&self.pages[0][8]))), wire.AIR_BOOT_EXIT ^ base, .release);
     }
 
@@ -1127,4 +1178,18 @@ test "early seed child is the sibling Limine on this release" {
         try std.testing.expectError(error.ForeignPath, sibling(node));
         data[i] ^= 128;
     }
+}
+
+test "early seed CPU migration and firmware entry refuse transfer" {
+    if (!early) return error.SkipZigTest;
+    var r = std.mem.zeroes(Record);
+    r.seed_cpu = 1;
+    r.seed_smi = 13;
+    const sample = CpuSample{ .id = 1, .count = 13 };
+    try std.testing.expect(sample.matches(&r));
+    r.seed_cpu = 0;
+    try std.testing.expect(!sample.matches(&r));
+    r.seed_cpu = 1;
+    r.seed_smi += 1;
+    try std.testing.expect(!sample.matches(&r));
 }

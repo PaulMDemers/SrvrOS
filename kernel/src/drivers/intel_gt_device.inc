@@ -105,8 +105,16 @@ static bool gt_device_sealed(void)
 static bool gt_device_queues(void)
 {
     struct slot_queue_sample s;
-    if (!gt_device_sealed() || !bootstrap_guard() || !bootstrap_smi_check(BOOT_SMI_ENGINE) ||
-        !completion_snapshot_groups(gt_bootstrap_native.a,s.words,s.context)) return false;
+    if (!gt_device_sealed() || !bootstrap_guard() || !bootstrap_smi_check(BOOT_SMI_ENGINE)) return false;
+#ifdef SRVROS_INTEL_GT_EARLY
+    /* Order this CPU's stores before the protected BAR0 posting read.
+     * The first group starts with RCS RING_TAIL (0x2030). Compare its
+     * value with the reset epoch below. This cannot order peer stores. */
+    if (wake_pages[3]!=0x2000 || intel_engine_pages[0]!=0x2000 || intel_engine_offsets[0]!=0x30 ||
+        !completion_mapping(gt_bootstrap_native.a,3)) return false;
+    __asm__ volatile("mfence":::"memory");
+#endif
+    if (!completion_snapshot_groups(gt_bootstrap_native.a,s.words,s.context)) return false;
 #ifdef SRVROS_INTEL_DISPLAY_HOST_TEST
     intel_display_test_device_queue(gt_device.queues,s.words,s.context);
 #endif
@@ -216,6 +224,9 @@ static bool gt_peer_begin(void)
         gt_device.peer.state!=INTEL_PEER_DMA_MEMORY_DRAINED || gt_device.peer.writes!=1 ||
 #ifdef SRVROS_INTEL_GT_SEED_DMA
         gt_device.peer.first<gt_device.begin || !seed_dma_start() || !gt_device_firmware()) return false;
+#ifdef SRVROS_INTEL_GT_EARLY
+    if (!downstream_transition(false)) return false;
+#endif
     /* Preserve the unique peer register alias through both reset pulses.
      * The active controller cannot issue a store from this phase. */
     return true;
@@ -320,6 +331,11 @@ static bool gt_device_return(void)
 static void gt_device_report(void)
 {
 #ifdef SRVROS_INTEL_GT_SEED_DMA
+#ifdef SRVROS_INTEL_GT_EARLY
+    console_printf("intel-gt-downstream: writes=%u verified=%u sweeps=%u held=%x restored=%u bar_retired=0\n",
+        (uint64_t)downstream.writes,(uint64_t)downstream.verified,(uint64_t)downstream.sweeps,
+        (uint64_t)downstream.held,(uint64_t)downstream.returned);
+#endif
     console_printf("intel-gt-seed-reset: v=1 peer_checks=%u vc_m_checks=%u before=%u after=%u bar_retired=0 firmware_excluded=0\n",
         (uint64_t)seed_dma.reset_checks,(uint64_t)gt_retirement.me_checks,seed_dma.before,seed_dma.after);
     console_printf("intel-gt-seed-dma: v=1 pages=%u checks=%u writes=%u state=%u released=%u bar_retired=0 l3_writeback=0 submitted=0\n",

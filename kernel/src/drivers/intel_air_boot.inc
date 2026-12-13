@@ -128,7 +128,7 @@ static bool air_boot_scrubbed(void)
 _Static_assert(sizeof(air_boot)+16<=4096 && sizeof(air_boot)%8==0,"EFI transfer layout");
 static bool air_exit_matches(const struct air_gpu_boot *r)
 {
-    if (r->oem_revision!=8 || r->length!=sizeof(*r) ||
+    if (r->oem_revision!=9 || r->length!=sizeof(*r) ||
         !air_boot_range(r->ram,AIR_BOOT_FRAMES*4096) ||
         !pmm_frame_has_tag(r->ram,PMM_FRAME_RESERVED)) return false;
     const volatile uint64_t *ram=air_read_span(r->ram,4096,LIMINE_MEMMAP_ACPI_NVS);
@@ -156,7 +156,7 @@ static bool air_valid_record(const struct air_gpu_boot *r)
 {
     uint8_t sum=0;
 #ifdef SRVROS_INTEL_GT_EARLY
-    if (r->oem_revision!=8 || r->length!=sizeof(*r) || r->state!=AIR_BOOT_CAPTURED ||
+    if (r->oem_revision!=9 || r->length!=sizeof(*r) || r->state!=AIR_BOOT_CAPTURED ||
         r->seed_passes!=2 || r->seed_command!=7 || r->mmio!=0xc0000000 ||
         r->aperture!=0xb0000000 || r->scanout.first_pte!=0x8c001001) return false;
     for (unsigned i=0;i<26;i++)

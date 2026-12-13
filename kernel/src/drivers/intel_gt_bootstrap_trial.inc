@@ -110,6 +110,9 @@ static bool bootstrap_smi_supported(void) {
  bootstrap_smi_cpuid(0,&a,&b,&c,&d);
  if(a<1 || b!=0x756e6547 || d!=0x49656e69 || c!=0x6c65746e)return false;
  bootstrap_smi_cpuid(1,&a,&b,&c,&d);
+#ifdef SRVROS_INTEL_GT_EARLY
+ if(!air_boot_buffer || air_boot.oem_revision!=9 || (b>>24)!=air_boot.seed_cpu)return false;
+#endif
  return a==0x306d4 && (d&(1u<<5)) && !(c&(1u<<31));
 }
 static uint32_t bootstrap_smi_count(enum bootstrap_smi_point point) {
@@ -132,7 +135,11 @@ static bool bootstrap_smi_check(enum bootstrap_smi_point point) {
   return bootstrap_fail(BOOT_SMI_FAULT);
  }
  uint32_t count=bootstrap_smi_count(point);
+#ifdef SRVROS_INTEL_GT_EARLY
+ if(!bootstrap_smi.reads++)bootstrap_smi.first=air_boot.seed_smi;
+#else
  if(!bootstrap_smi.reads++)bootstrap_smi.first=count;
+#endif
  bootstrap_smi.last=count;
  if(count==bootstrap_smi.first)return true;
  bootstrap_smi.fault=BOOT_SMI_CHANGED;

@@ -147,6 +147,10 @@ static bool seed_dma_write(void *ctx,uint32_t off,uint32_t value)
 #endif
 }
 
+#ifdef SRVROS_INTEL_GT_EARLY
+#include "intel_gt_downstream.inc"
+#endif
+
 static bool seed_dma_start(void)
 {
     if (seed_dma.arena || !gt_peer_owner() || !command_ram_owned()) return false;
@@ -197,6 +201,9 @@ static bool seed_dma_checkpoint(unsigned stage)
     if (stage==DEVICE_SEALED && (c->first<gt_bootstrap_native.post.end_us ||
         !intel_peer_dma_drain_commands(c,seed_dma.irta))) return false;
     if (stage==DEVICE_PEER_DRAINED && !intel_peer_dma_drain_render(c,seed_dma.irta)) return false;
+#ifdef SRVROS_INTEL_GT_EARLY
+    if (restore && !downstream_transition(true)) return false;
+#endif
     if (restore && (!intel_peer_dma_restore(c,c->deadline) || c->writes!=16 ||
         c->state!=INTEL_PEER_DMA_RESTORED)) return false;
     if (!seed_dma_snapshot(restore?seed_dma.firmware:seed_dma.physical,!restore) ||
@@ -235,6 +242,9 @@ static bool seed_reset_bound(void)
         c->original_root!=gt_device.peer.original_root || c->last<gt_device.peer.last ||
         c->last>gt_bootstrap_native.last || !context_wp() ||
         !bootstrap_smi_check(BOOT_SMI_TRANSLATION) || !seed_me_decode() ||
+#ifdef SRVROS_INTEL_GT_EARLY
+        downstream.sweeps!=2+n || !downstream_sweep(true,false) ||
+#endif
         !seed_dma_registers(c->root,true) || !bootstrap_smi_check(BOOT_SMI_TRANSLATION))
         return false;
     if (!n) seed_dma.before=gt_bootstrap_native.last;

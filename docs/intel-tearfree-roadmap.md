@@ -71,7 +71,7 @@ make test-intel-gt-early
 make test-intel-gt-early-q35
 ```
 
-Only `build/intel-gt-early/{AIRBOOT.EFI,srvros.elf}` uses the revision 8
+Only `build/intel-gt-early/{AIRBOOT.EFI,srvros.elf}` uses the revision 9
 record and `srvros.intel-ring=gt-bootstrap-early-v1`. The
 [VM test](../tools/test_intel_gt_early_q35.py) supplies the full recipe.
 Keep this pair off the Air until there is a pre-driver recovery and
@@ -122,6 +122,14 @@ transport but must stop before reset. The physical address marker and
 record comparison detect inconsistency. They provide no authentication
 against another writer able to change both copies.
 
+The Air-specific EFI path captures the boot CPU's initial APIC ID and
+MSR_SMI_COUNT before the first display snapshot. It checks both after
+the second snapshot and on both sides of the exit copy. The native reset
+controller requires the same CPU and compares its SMI samples against
+that original count. A different CPU, a hypervisor, an unsupported
+processor or a changed count prevents takeover. Q35 tests the transport
+without entering the Air-specific MSR path.
+
 The exit event transfers private staging memory only. Other firmware
 callbacks can still run. The [unit record](machines/macbookair7-2-current.md)
 documents Apple display callbacks and controller teardown. Matching
@@ -134,6 +142,55 @@ submission, retire inherited coherent cache contents and complete
 prior graphics BAR writes. No receipt for these operations is available
 on this boot path. The trial leaves the image in CPU memory, publishes
 zero render mappings and submits no commands.
+
+### Downstream PCIe isolation during early reset
+
+This step affects only the early build. After installing and draining
+the restricted peer VT-d root, the [downstream controller](../kernel/src/drivers/intel_gt_downstream.inc)
+checks the ten functions at inventory indices 16 through 25. They include
+the camera, Wi-Fi, storage and Thunderbolt path. The exact BDF, identity,
+header and original command must agree with the two-pass Air inventory.
+
+The controller walks PCI capability lists with cycle detection. It
+requires PCIe v1 or v2, stable Device Control and Device Control 2
+where present, no request ID-based ordering and no Transactions Pending.
+The [PCIe status field](https://edc.intel.com/content/www/us/en/design/publications/core-processors-series-3-cfg-and-mem-registers/001/pci-express-device-status-register-devicests-0-2-0-pci-offset-7a/)
+accounts for non-posted requests only. The original Relaxed Ordering
+and No Snoop enables are preserved.
+
+Before reset, stop bus mastering on the downstream functions in descending
+inventory order so the Thunderbolt endpoint stops before its bridges.
+Each transition uses a 16-bit PCI Command write to avoid acknowledging
+adjacent status bits. Check the pinned remapper, identity and current
+command before the store, then verify the new command and PCIe state.
+Seven full sweeps cover the original state, inhibited state, both reset
+pulses, display preservation, pre-restore and final restoration. The
+remaining inventories and both L3 bank checks expect bus mastering off
+on exactly this subset of the original peer inventory.
+
+After the IGD command is restored, resume those functions in ascending
+order under the same restricted root before the final VT-d drain and
+root restoration. A failed or uncertain transition prevents release.
+The held mask records verified changes only. A mismatch between attempts
+and verifications means the last command may have changed. There is no
+automatic recovery on this path. Do not stage it on the Air.
+
+Six protected queue samples order the boot CPU's stores with an MFENCE
+before reading RCS RING_TAIL through BAR0 and matching the complete reset
+snapshot. This uses the CPU ordering principle in
+[i915's GGTT write path](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/gt/intel_gt.c#L389-L425).
+The read cannot force delivery of earlier writes from other requesters.
+The five root ports and integrated devices keep their original commands.
+The peer root protects the selected memory while active. Neither operation
+certifies posted writes already heading to either BAR.
+
+The prepared [Broadwell indirect context](../kernel/diagnostics/intel_bdw_bcs_context.c)
+saves L3SQCREG4, sets bit 21 for coherent lines, issues a stalled data
+cache flush, records the policy and restores it. See
+[Broadwell PRM volume 2c, L3SQCREG4](https://cdrdv2-public.intel.com/690789/intel-gfx-prm-osrc-bdw-vol-02c-commandreference-registers.pdf).
+That sequence still requires safe instruction and context storage
+before execution. The PCIe hold does not supply a writeback receipt
+for those same inherited pages.
 
 ### Peer isolation during the first render bootstrap
 
