@@ -5,6 +5,8 @@
 #include <srvros/scheduler.h>
 #include <srvros/exfat.h>
 #include <srvros/workspace.h>
+#include <srvros/workspace_log.h>
+#include <srvros/process.h>
 extern volatile struct limine_rsdp_request rsdp_request;
 extern volatile struct limine_memmap_request memmap_request;
 
@@ -28,7 +30,14 @@ __attribute__((weak)) bool battery_home_desktop_audio_io_attended_run(void *r,st
 __attribute__((weak)) bool battery_home_desktop_audio_io_attended_smoke_run(void *r,struct limine_memmap_response *m) {(void)r;(void)m;return false;}
 __attribute__((weak)) bool battery_home_desktop_navigation_session_run(void *r,struct limine_memmap_response *m) {(void)r;(void)m;return false;}
 __attribute__((weak)) bool battery_home_desktop_power_session_run(void *r,struct limine_memmap_response *m) {(void)r;(void)m;return false;}
-static bool run(unsigned diagnostic) {
+/* Boot installs the platform backend once. The session owns preparation
+ * and teardown, deskd owns the shorter presentation lease. */
+static const struct desktop_display *provider;
+void desktop_session_set_display(const struct desktop_display *display) {
+    provider=display;
+}
+
+static bool ready(void) {
     if(!workspace_active() || !exfat_is_writable("/work")) {
         console_write("desktop-session: REFUSED mount a writable Home workspace first\n");
         return false;
@@ -39,8 +48,28 @@ static bool run(unsigned diagnostic) {
         console_write("desktop-session: REFUSED blocking context/reference clock unavailable\n");
         return false;
     }
+    return true;
+}
+
+bool desktop_home_session_run(void) {
+    if (!ready()) return false;
+    bool logging=workspace_log_start();
+    console_write("desktop-home: starting deskd; Ctrl+Alt+Esc returns to monitor\n");
+    bool opened=!provider || provider->open();
+    bool ok=opened && process_run_elf_args("/fat/bin/deskd","--home-apps");
+    if (opened && provider) ok=provider->close() && ok;
+    console_printf("desktop-home: returned complete=%s; Home remains mounted\n",ok?"yes":"NO");
+    if (logging && !workspace_log_stop()) console_write("desktop-home: log save failed\n");
+    return ok;
+}
+
+static bool run(unsigned diagnostic) {
+    if (!ready()) return false;
+    const struct desktop_display *display=diagnostic ? NULL : provider;
+    if (display && !display->open()) return false;
     console_write("desktop-session: requested battery=on; Ctrl+Alt+Esc returns to monitor\n");
     bool ok=(diagnostic==9?battery_home_desktop_power_session_run:diagnostic==8?battery_home_desktop_audio_io_attended_smoke_run:diagnostic==7?battery_home_desktop_audio_io_attended_run:diagnostic==6?battery_home_desktop_navigation_session_run:diagnostic==5?battery_home_desktop_lifecycle_session_run:diagnostic==4?battery_home_desktop_audio_io_smoke_run:diagnostic==3?battery_home_desktop_audio_io_session_run:diagnostic==2?battery_home_desktop_capacity_session_run:diagnostic?battery_home_desktop_reopen_session_run:battery_home_desktop_session_run)(rsdp_request.response?rsdp_request.response->address:NULL,memmap_request.response);
+    if (display) ok=display->close() && ok;
     console_printf("desktop-session: returned complete=%s; Home remains mounted\n",ok?"yes":"NO");
     return ok;
 }

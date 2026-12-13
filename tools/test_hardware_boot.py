@@ -95,6 +95,34 @@ class InstallTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "refusal"):
             decode()
 
+    def test_ordinary_air_desktop(self):
+        self.air_host.return_value = True
+        for name in ("limine-binary/BOOTX64.EFI", "intel-gt-early/AIRBOOT.EFI",
+                     "air72-desktop/srvros.elf", "initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        for opts in ({}, dict(desktop_basic=True), dict(desktop_battery=True),
+                     dict(desktop_battery=True, desktop_services=True)):
+            with patch.object(boot, "ROOT", self.root), patch.object(
+                    boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+                release = boot.stage(desktop_volume="37d8c5d0", **opts)
+            stage = self.stage / release
+            m = boot.verify(stage)
+            self.assertTrue(m["config_version"].startswith(boot.AIR_HOME))
+            self.assertTrue(m["source_bound"])
+            self.assertEqual((stage / "srvros.elf").read_text(), "air72-desktop/srvros.elf")
+            cfg = (stage / "limine.conf").read_text()
+            self.assertIn("srvros.desktop=session", cfg)
+            self.assertEqual("srvros.battery=on" in cfg, bool(opts.get("desktop_battery")))
+            self.assertNotRegex(cfg, r"trial|srvros.capture|srvros.intel-")
+            m.pop("efi_config_handoff")
+            (stage / "manifest.json").write_text(json.dumps(m))
+            with self.assertRaisesRegex(ValueError, "Air Home"):
+                boot.verify(stage)
+        with self.assertRaises(ValueError):
+            boot.limine_config(release, boot.AIR_HOME+"v72-desktop-37d8c5d0")
+
     def test_native_desktop_stage(self):
         for name in ("limine-binary/BOOTX64.EFI", "intel-gt-early/AIRBOOT.EFI",
                      "intel-gt-desktop/srvros.elf", "initramfs.tar"):
@@ -645,6 +673,7 @@ class InstallTests(unittest.TestCase):
         self.fail_update = False
         self.stack = contextlib.ExitStack()
         self.addCleanup(self.stack.close)
+        self.air_host = self.stack.enter_context(patch.object(boot, "air_desktop_host", return_value=False))
         for name, value in {"STAGE": self.stage, "ESP": self.esp, "BASE": self.base,
                             "SNIPPET": self.snippet, "GRUB_CFG": self.cfg}.items():
             self.stack.enter_context(patch.object(boot, name, value))

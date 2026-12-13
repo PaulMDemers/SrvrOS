@@ -16,7 +16,8 @@ static struct {
     uint64_t fast, slow, acknowledgements, mask_writes, last_latch, gap_us, gaps, wait_us;
     uint32_t mask, enable, previous_frame;
     uint64_t single, double_refresh;
-    bool events;
+    uint64_t frame_start, early_frames, early_single, early_us, prep_us, prep_max;
+    bool events, previous_rotation;
     unsigned fallback;
     uint32_t *image[2];
     uint16_t dirty[2][DESK_ROWS];
@@ -94,6 +95,7 @@ static bool desk_event_start(void)
 {
     if (desk.events || !desk_live(DESK_ORIGINAL) || !desk_event_alias()) return false;
     desk.last_latch=0;
+    desk.previous_rotation=false;
     desk.mask=desk_load(DESK_IMR);
     desk.enable=desk_load(DESK_IER);
     if ((desk.enable&DESK_DONE) || !(desk.mask&DESK_DONE) || (desk_load(DESK_IIR)&DESK_DONE)) {
@@ -191,6 +193,18 @@ static bool desk_retire(unsigned target)
         if (!held && done) ++desk.fast;
         else ++desk.slow;
         if (target!=DESK_ORIGINAL) {
+            /* Separate frames already submitted in the first half of a
+             * refresh from idle/input gaps. Count every miss in that set,
+             * even when the next latch took more than 100 ms. */
+            if (desk.previous_rotation && desk.frame_start>=desk.last_latch &&
+                desk.frame_start-desk.last_latch<=8333 && at>desk.last_latch) {
+                ++desk.early_frames;
+                desk.early_us+=at-desk.last_latch;
+                if ((uint32_t)(latch-desk.previous_frame)==1) ++desk.early_single;
+                uint64_t prep=desk.flip.p.begin-desk.frame_start;
+                desk.prep_us+=prep;
+                if (prep>desk.prep_max) desk.prep_max=prep;
+            }
             if (desk.last_latch && at>desk.last_latch && at-desk.last_latch<=100000) {
                 ++desk.gaps;
                 desk.gap_us+=at-desk.last_latch;
@@ -198,6 +212,7 @@ static bool desk_retire(unsigned target)
                 if (delta==1) ++desk.single;
                 if (delta==2) ++desk.double_refresh;
             }
+            desk.previous_rotation=rotation;
             desk.last_latch=at;
             desk.previous_frame=latch;
             desk.wait_us+=desk.flip.p.last-desk.flip.p.begin;
@@ -301,6 +316,7 @@ static bool desk_frame(const void *src,uint64_t pitch)
     if (!desk_active() || !src || pitch!=1440*4 || !desk.bound || !desk_live(desk.front))
         return desk_fail();
     if (!desk.changed) return true;
+    desk.frame_start=desk_clock();
     if (!desk_event_idle() || !desk_vector(true)) return desk_fail();
     unsigned back=desk.front==0 ? 1 : 0;
     const uint32_t *pixels=src;

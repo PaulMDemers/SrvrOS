@@ -292,7 +292,14 @@ bool intel_air_desktop_close(void)
         display_access_release(&desk.token,true);
     if (ok) {
         air_display.registered=false;
+#ifdef SRVROS_AIR_DESKTOP
+        /* The original surface and GGTT are restored. Keep the detached
+         * backing and MMIO reservations for the next Home login. */
+        desk.prepared=false;
+        desk_checkpoint(NULL,NULL);
+#else
         ok=desk_dispose();
+#endif
         if (ok) air_display.step=9;
     }
     service_window_end(service);
@@ -307,6 +314,8 @@ void intel_air_desktop_report(void)
             air_display.expected,air_display.observed,desk.sequence,(uint64_t)desk.flip.reason,
             (uint64_t)desk.flip.p.polls,(uint64_t)desk.flip.p.live[1]);
     }
+    console_printf("intel-desktop-cadence: submitted_8333us=%u one=%u gap_us=%u prep_us=%u prep_max_us=%u\n",
+        desk.early_frames,desk.early_single,desk.early_us,desk.prep_us,desk.prep_max);
     console_printf("intel-desktop-pace: fast=%u slow=%u acks=%u masks=%u polling=%u fallback=%u imr=%x ier=%x gaps=%u gap_us=%u one=%u two=%u wait_us=%u\n",
         desk.fast,desk.slow,desk.acknowledgements,desk.mask_writes,(uint64_t)desk.events,
         (uint64_t)desk.fallback,(uint64_t)desk.mask,(uint64_t)desk.enable,desk.gaps,desk.gap_us,

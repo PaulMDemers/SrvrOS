@@ -627,6 +627,28 @@ extern bool intel_air_desktop_open(struct limine_framebuffer *);
 extern bool intel_air_desktop_close(void);
 extern void intel_air_desktop_report(void);
 
+#ifdef SRVROS_AIR_DESKTOP
+static bool home_attached;
+static const char *home_options;
+static bool home_open(void) {
+    if (home_attached) return false;
+    home_attached=intel_air_desktop_open(framebuffer_request.response->framebuffers[0]);
+    bool clean=home_attached || (display_access_allowed() && display_present_handoff_idle());
+    console_printf("desktop-home: display=%s early=%s\n",
+        home_attached?"air72":clean?"framebuffer":"blocked",early_stop);
+    return clean;
+}
+
+static bool home_close(void) {
+    bool ok=!home_attached || intel_air_desktop_close();
+    if (ok) home_attached=false;
+    console_printf("desktop-home: options=%s\n",home_options);
+    xhci_print_input_summary();
+    intel_air_desktop_report();
+    return ok;
+}
+static const struct desktop_display home_display={home_open,home_close};
+#else
 /* Use the same Apple endpoint as the ordinary attended desktop. The
  * keyboard and trackpad are separate interfaces on one USB device. */
 static struct xhci_trackpad_capture desktop_pad;
@@ -635,6 +657,7 @@ static bool desktop_input_ready(void) {
     return desktop_pad.found && desktop_pad.ready &&
         desktop_pad.pointer_enabled && desktop_pad.gestures_enabled;
 }
+#endif
 #endif
 #endif
 
@@ -726,12 +749,19 @@ void kmain(void) {
 #if !defined(SRVROS_INTEL_GT_HANDOFF_ONLY) && !defined(SRVROS_INTEL_GT_PRESENT)
     console_write("intel-early: returned before device startup, submitted=0 firmware_grant=0\n");
 #endif
-#ifdef SRVROS_INTEL_GT_DESKTOP
+#ifdef SRVROS_AIR_DESKTOP
+    home_options=cmdline;
+    bool reserved=intel_air_desktop_reserve();
+    desktop_session_set_display(&home_display);
+    console_printf("desktop-home: reserved=%u early=%s\n",(uint64_t)reserved,early_stop);
+#elif defined(SRVROS_INTEL_GT_DESKTOP)
     bool desktop_reserved=intel_air_desktop_reserve();
 #endif
     console_init(framebuffer_request.response->framebuffers[0]);
     boot_set_framebuffer_quiet(!boot_verbose);
-#if defined(SRVROS_INTEL_GT_HANDOFF_ONLY) || defined(SRVROS_INTEL_GT_PRESENT)
+#ifdef SRVROS_AIR_DESKTOP
+    boot_status("srvros: starting devices\n");
+#elif defined(SRVROS_INTEL_GT_HANDOFF_ONLY) || defined(SRVROS_INTEL_GT_PRESENT)
     boot_set_framebuffer_quiet(false);
     intel_observation_report(early_stop);
     boot_status("srvros: GPU observation ended, starting USB logging\n");
@@ -786,7 +816,9 @@ void kmain(void) {
         boot_set_framebuffer_quiet(false);console_write("ECAM test requires the isolated diagnostic kernel\n");halt_forever();
 #endif
     }
-#ifdef SRVROS_INTEL_GT_EARLY
+#ifdef SRVROS_AIR_DESKTOP
+    bool intel_display_capture_requested=false;
+#elif defined(SRVROS_INTEL_GT_EARLY)
     bool intel_display_capture_requested=true;
 #else
     pci_init();
@@ -990,7 +1022,7 @@ void kmain(void) {
         pci_print_usb_controllers();
         xhci_print_status();
     }
-    if(!intel_display_capture_requested && !cmdline_has_token(cmdline,"srvros.capture=haswell-backing") && !cmdline_has_token(cmdline,"srvros.capture=haswell-firmware")) intel_gfx_init();
+    if(intel_boot_policy()==INTEL_BOOT_LEGACY && !intel_display_capture_requested && !cmdline_has_token(cmdline,"srvros.capture=haswell-backing") && !cmdline_has_token(cmdline,"srvros.capture=haswell-firmware")) intel_gfx_init();
     else if(intel_display_capture_requested) console_write("intel-display-observe: ordinary Intel initializer skipped; no capture PCI writes\n");
     console_printf("intel-boot-claim: v=1 policy=%u client=%u immutable=1 hardware_ownership=0 managed_pages=0\n",
         (uint64_t)intel_boot_policy(),(uint64_t)intel_boot_claimed_client());
@@ -1215,7 +1247,7 @@ void kmain(void) {
         /* The observer records a clean release even for a refused seed.
          * Only the scanout receipt can attest to a completed flip. */
         sampled=started && early_returned;
-#ifdef SRVROS_INTEL_GT_DESKTOP
+#if defined(SRVROS_INTEL_GT_DESKTOP) && !defined(SRVROS_AIR_DESKTOP)
         /* A normal desktop process, with the capture profile's USB save
          * and automatic return. Never start it on an unqualified fallback. */
         if (sampled && desktop_reserved) {
@@ -1651,7 +1683,7 @@ void kmain(void) {
             else if(cmdline_has_token(cmdline,"srvros.desktop-guide=application-lifecycle"))desktop_battery_lifecycle_session_run();
             else desktop_battery_session_run();
         }
-        else console_write("desktop-session: REFUSED explicit srvros.battery=on required\n");
+        else desktop_home_session_run();
     } else if (cmdline_has_token(cmdline, "srvros.desktop=trial")) {
         if (!workspace_active()) {
             console_write("desktop-trial: USB workspace unavailable; trial not started. Photograph this screen.\n");

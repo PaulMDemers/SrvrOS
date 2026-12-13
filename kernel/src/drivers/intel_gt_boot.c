@@ -198,4 +198,34 @@ bool intel_gt_boot_source_audit_recipe(const char *p){return recipe(p,34);}
 
 bool intel_gt_boot_vtd_drain_recipe(const char *p){return recipe(p,35);}
 
+#ifdef SRVROS_AIR_DESKTOP
+/* Only the mounted Home session can request early graphics ownership in
+ * this kernel. No capture, auto-return, partial service set or duplicates. */
+bool intel_gt_boot_gt_bootstrap_recipe(const char *p) {
+    static const char *const names[]={
+        "srvros.storage=ram","srvros.desktop=session","srvros.trackpad=gestures",
+        "srvros.laptop-services=brightness","srvros.audio=hda","srvros.sensors=cpu",
+        "srvros.smc=read-only","srvros.usb-network=ecm","srvros.battery=on"
+    };
+    if (!p) return false;
+    unsigned seen=0,total=0;
+    while (*p) {
+        if (++total>2048) return false;
+        if (*p==' ') {p++;continue;}
+        const char *start=p;
+        unsigned n=0,bit=0;
+        while (*p && *p!=' ') {p++;if (++n>80 || ++total>2048) return false;}
+        for (unsigned i=0;i<sizeof(names)/sizeof(*names);i++)
+            if (equal(start,n,names[i])) bit=1u<<i;
+        if (suffix_hex(start,n,"srvros.workspace-volume=",8)) bit=1u<<9;
+        if (suffix_hex(start,n,"srvros.desktop-release=",16)) bit=1u<<10;
+        if (!bit || (seen&bit)) return false;
+        seen|=bit;
+    }
+    unsigned base=7u|(1u<<9)|(1u<<10),services=31u<<3;
+    seen&=~(1u<<8);
+    return seen==base || seen==(base|services);
+}
+#else
 bool intel_gt_boot_gt_bootstrap_recipe(const char *p){return recipe(p,36);}
+#endif

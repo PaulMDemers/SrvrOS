@@ -13,6 +13,35 @@ The [Air7,2 unit record](machines/macbookair7-2.md) owns physical acceptance;
 the [coordination guide](agent-coordination.md) governs shared implementation.
 It does not accept another Mac's firmware or graphics profile.
 
+## Ordinary Home startup
+
+Build with `make -j2 air72-desktop` and stage with
+`python3 tools/hardware_boot.py stage --desktop-volume 0ef50236` on the
+Air7,2. Standard and basic Home and the two ordinary battery options
+select the platform kernel on this host. Other machines and separate
+diagnostics retain their recipes. Battery services remain opt-in.
+The standard image uses `srvros.desktop=session`, gestures and the existing
+laptop services. There are no display capture flags, guided app or automatic
+reboot. AIRBOOT still supplies the pre-kernel handoff. The kernel keeps
+the visible progress and short qualification flip before device startup.
+
+For standard Home run `python3 tools/test_intel_gt_early_q35.py --release ID`
+on the exact staged release. Both unsupported Q35 boots must use the
+inherited display and save two sessions. The VM cannot validate panel timing.
+On the Air, check Text, pointer movement, a sustained window drag, absence of
+tearing and return to the monitor with Control + Option + Escape. Enter
+`desktop home` to reopen and repeat. Use `reboot` after exit to sync and
+unmount Home. Verify each session's exit log. Expect `display=air72`,
+increasing session and frame counts, original front, no fault and released
+pins. The driver holds its private pages and MMIO reservations until reboot.
+A clean pre-publication refusal may use the inherited framebuffer.
+Ambiguous live ownership stays blocked.
+
+The cadence log counts requests reaching the driver within 8,333 µs of
+the last private rotation. Compare `one` to `submitted_8333us` and inspect
+preparation times and the broader latch and cursor counters. This subset
+excludes entry and later submissions. It alone cannot prove a 60 fps lock.
+
 ## Repeated presentation trial
 
 **Passed on the Air7,2 internal panel on December 13.** The v2 and v3
@@ -21,7 +50,7 @@ cover continuous CPU-rendered desktop presentation, trackpad motion,
 window drags and handback. The v3 run used hardware completion for all
 1,327 switches between private buffers. The mean interval between
 consecutive software motion polls improved from 52.988 ms to 17.613 ms.
-The ordinary desktop profile still uses the inherited framebuffer.
+Ordinary Home integration awaits separate hardware acceptance.
 
 The opt-in Air7,2 kernel first runs the accepted single-flip qualification.
 It reserves two private 1,484-page intervals at GPU addresses `0x10200000`

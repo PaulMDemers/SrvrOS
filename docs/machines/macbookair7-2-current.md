@@ -3,11 +3,17 @@
 Updated 2026-12-13 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
 
+## Active work — ordinary Home display
+
+PR 301 on `device/macbookair7-2/tearfree` from `21d0b7817` (main reviewed at `a6557c7d3`). Scope covers Air desktop selection, early display handoff, Home session and presenter lifetime, frame pacing, staging and Q35 coverage. Preserve the separate Air6,1, login and wireless work and existing recovery profiles.
+
 The inherited-framebuffer desktop remains usable, with independent evidence for
 keyboard/trackpad, secondary click, window navigation, saved Home documents,
 brightness, sensors, battery and earlier USB Ethernet/audio rounds. The
 dedicated Air desktop profile passed continuous double-buffered presentation
-on the internal panel. The ordinary desktop still uses the inherited framebuffer.
+on the internal panel. Ordinary Home now selects the same presenter on this model. Physical
+acceptance of the integrated startup and a second login is pending.
+See the [Home procedure](../intel-tearfree-roadmap.md#ordinary-home-startup).
 
 ## December 13 hardware-paced desktop passed
 

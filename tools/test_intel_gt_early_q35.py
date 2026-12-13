@@ -12,7 +12,8 @@ import time
 import air_efi_trace as trace
 from exfat_test_image import ExfatFixture, check_clean_image
 import hardware_boot as boot
-from hardware_boot_smoke import make_disk
+from hardware_boot_smoke import make_disk, wait_for
+from desktop_foundation_smoke import QMP
 
 BUILD = boot.ROOT / "build"
 RELEASE = "0123456789abcdef"
@@ -84,6 +85,13 @@ def verify_saved(root, expected, desktop):
     fixture = ExfatFixture(volume.read_bytes())
     base = "srvros-work/Logs"
     sessions = [n for n, _ in fixture.entries(fixture.read(base)) if n.startswith("session-")]
+    if expected == HOME:
+        assert len(sessions) == 2, sessions
+        for session in sessions:
+            final = fixture.read(f"{base}/{session}/exit.log")
+            assert RELEASE.encode() in final and b"deskd: exited" in final
+            assert b"desktop-home: returned complete=yes" in final
+        return
     assert len(sessions) == 1, sessions
     saved = fixture.read(f"{base}/{sessions[0]}/boot.log")
     assert expected.encode() in saved and RELEASE.encode() in saved
@@ -94,30 +102,68 @@ def verify_saved(root, expected, desktop):
     assert (b"reset=0 flip=0 measured=0" if expected == PRESENT else b"wake=0 reset=0 flip=0") in saved
 
 
+HOME = "desktop-home: display=framebuffer early=efi-seed"
+
+
+def exercise_home(root, serial, vm):
+    ui = QMP(root/"qmp")
+    try:
+        for count in (1, 2):
+            wait_for(serial, lambda s: s.count("deskd: ready;") == count, vm, 100)
+            time.sleep(1)
+            ui.mouse(60, 45)
+            ui.call("human-monitor-command", {"command-line": "sendkey ctrl-alt-esc"})
+            wait_for(serial, lambda s: s.count("workspace-log: final=saved") == count, vm, 45)
+            time.sleep(.5)
+            for key in ("desktop home" if count == 1 else "reboot"):
+                ui.key("spc" if key == " " else key)
+            ui.key("ret")
+        vm.wait(timeout=30)
+    except Exception:
+        print(serial.read_text(errors="replace")[-1800:])
+        raise
+    finally:
+        ui.stream.close()
+        ui.sock.close()
+    log = serial.read_text(errors="replace")
+    assert log.count(HOME) == 2 and "workspace: unmounted; USB writes disabled" in log
+    assert log.count("desktop-home: returned complete=yes") == log.count("deskd: exited") == 2
+    assert log.count("intel-desktop: v=1 step=1 sessions=0 frames=0 retired=0 tiles=0 stores=0 invalidations=0") == 2
+    assert "laptop-capture:" not in log and "deskd: gfx-present begin" not in log
+    assert "intel-bootstrap-reset:" not in log and "intel-gfx: intel-" not in log
+
+
 def run(root, recipe, expected, helper=True, stage=None):
-    present = expected == PRESENT
+    home = expected == HOME
+    present = home or expected == PRESENT
     observe = present or expected == OBSERVER
     progress = trace.seed(RELEASE) if observe else {}
     extra = []
     if observe:
         symbols = subprocess.check_output(["nm", (stage or BUILD / KERNEL) / "srvros.elf"], text=True)
-        assert "intel_observation_report" in symbols
+        if home:
+            assert " T battery_home_desktop_session_run" in symbols
+            assert " T desktop_home_session_run" in symbols
+        else:
+            assert "intel_observation_report" in symbols
         ring = "gt-bootstrap-ring-check-v1" in recipe
         entry = ring or "gt-bootstrap-entry-check-v1" in recipe
         wake = entry or "gt-bootstrap-wake-check-v1" in recipe
         assert ("intel_ring_entry_run" in symbols) == (present or entry)
         assert ("intel_gt_wake_probe_report" in symbols) == (present or wake)
-        assert ("intel_air_desktop_open" in symbols) == ("gt-desktop-v" in recipe)
+        assert ("intel_air_desktop_open" in symbols) == (home or "gt-desktop-v" in recipe)
         assert "intel_ring_transition_run" not in symbols
         for name in ("intel_bdw_gt_bootstrap_run", "intel_bdw_primary_flip_begin"):
             assert (name in symbols) == present
         if not present:
             assert "intel_native_scanout" not in symbols
-        if helper:
+        if helper or home:
             workspace(root, recipe)
             extra = ["-device", "qemu-xhci,id=xhci", "-drive",
                      f"if=none,id=stick,format=raw,file={root / 'stick.img'}",
                      "-device", "usb-storage,drive=stick,bus=xhci.0"]
+    if home:
+        extra.extend(["-qmp", f"unix:{root / 'qmp'},server=on,wait=off"])
     if stage is None:
         (root / "loader").mkdir()
         for path, src in (("srvros.elf", f"{KERNEL}/srvros.elf"),
@@ -154,6 +200,9 @@ def run(root, recipe, expected, helper=True, stage=None):
             terminal = "intel-early:"
             if observe:
                 terminal = "laptop-capture: returning to Ubuntu" if helper else "laptop-capture: HALTED"
+            if home:
+                exercise_home(root, serial, vm)
+                terminal = "workspace: unmounted"
             end = time.monotonic() + 90
             while time.monotonic() < end and vm.poll() is None:
                 log = serial.read_text(errors="replace") if serial.exists() else ""
@@ -162,7 +211,9 @@ def run(root, recipe, expected, helper=True, stage=None):
                 time.sleep(.2)
             log = serial.read_text(errors="replace")
             assert expected in log and terminal in log and "intel-bootstrap-reset:" not in log, log[-1500:]
-            if observe:
+            if home:
+                assert "srvros.desktop=session" in log and "srvros.trackpad=gestures" in log
+            elif observe:
                 assert log.count(expected) == 2
                 if "gt-desktop-v3" in recipe:
                     assert log.count("intel-desktop-pace: fast=0 slow=0 acks=0 masks=0 polling=0") == 1
@@ -207,13 +258,14 @@ def run(root, recipe, expected, helper=True, stage=None):
         if helper:
             assert result["grub"] == "loaded" and result["probe"] == dict(
                 entered=10, locate=0, allocate=0, capture=0, install=0), result
-            verify_saved(root, expected, "gt-desktop-v" in recipe)
         else:
             assert result["grub"] == "load-failed" and not result["probe"], result
+        if helper or home:
+            verify_saved(root, expected, "gt-desktop-v" in recipe)
         if stage:
             (review / ("efi-helper.json" if helper else "efi-fallback.json")).write_text(
                 json.dumps(result, indent=2) + "\n")
-        print("PASS persisted trace", result["grub"], "USB saved" if helper else "missing USB halted")
+        print("PASS persisted trace", result["grub"], "USB saved" if helper or home else "missing USB halted")
 
 
 if __name__ == "__main__":
@@ -223,14 +275,17 @@ if __name__ == "__main__":
             raise ValueError("Invalid release")
         stage = boot.STAGE / RELEASE
         manifest = boot.verify(stage, RELEASE)
-        if not manifest["config_version"].startswith((boot.AIR_SCANOUT, boot.AIR_PROGRESS, boot.AIR_PRESENT, boot.AIR_OBSERVER, boot.AIR_RING_CHECK, boot.AIR_ENTRY_CHECK, boot.AIR_WAKE_CHECK)):
+        if not manifest["config_version"].startswith((boot.AIR_HOME, boot.AIR_SCANOUT, boot.AIR_PROGRESS, boot.AIR_PRESENT, boot.AIR_OBSERVER, boot.AIR_RING_CHECK, boot.AIR_ENTRY_CHECK, boot.AIR_WAKE_CHECK)):
             raise ValueError("Expected a scanout or handoff observation release")
         RECIPE = (stage / "limine.conf").read_text().split("cmdline: ", 1)[1].splitlines()[0]
         present = manifest["config_version"].startswith((boot.AIR_PROGRESS, boot.AIR_PRESENT))
         observer = manifest["config_version"].startswith((boot.AIR_OBSERVER, boot.AIR_RING_CHECK, boot.AIR_ENTRY_CHECK, boot.AIR_WAKE_CHECK))
+        home = manifest["config_version"].startswith(boot.AIR_HOME)
+        if home and "srvros.battery=on" in RECIPE:
+            raise ValueError("The physical battery provider needs a supported ACPI machine")
         for handoff in (True, False):
             with tempfile.TemporaryDirectory(prefix="scanout-stage-") as tmp:
-                run(Path(tmp), RECIPE, PRESENT if present else OBSERVER if observer else HALT,
+                run(Path(tmp), RECIPE, HOME if home else PRESENT if present else OBSERVER if observer else HALT,
                     helper=handoff, stage=stage)
         assert boot.verify(stage, RELEASE) == manifest
         (BUILD / "review" / RELEASE / ("observer.json" if observer else "scanout.json")).write_text(json.dumps(dict(

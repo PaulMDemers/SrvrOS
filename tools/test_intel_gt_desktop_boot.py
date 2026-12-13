@@ -16,3 +16,13 @@ assert "gt-desktop-v3" in args
 for old in ("gt-desktop-v1", "gt-desktop-v2"):
     assert subprocess.run([sys.argv[1], "gt-bootstrap", args.replace("gt-desktop-v3", old)]).returncode == 1
 print("PASS desktop boot requires exactly one Apple gesture option")
+
+for version in (22, 53, 54, 55):
+    cfg = boot.limine_config("0123456789abcdef", boot.AIR_HOME + f"v{version}-desktop-37d8c5d0")
+    home = cfg.split("cmdline: ", 1)[1].splitlines()[0]
+    assert subprocess.run([sys.argv[1], "gt-bootstrap", home]).returncode == 1
+    for line in (home, args, home.replace("session", "trial"), home.replace("37d8c5d0", "37d8c5"),
+                 home.replace(token, ""), home+" "+token, home+" srvros.capture=intel-display",
+                 home+" srvros.audio=hda", home.replace("desktop-release=", "desktop-release=X")):
+        assert subprocess.run([sys.argv[2], "gt-bootstrap", line]).returncode == (0 if line == home else 1)
+print("PASS ordinary Home and diagnostic boot options are mutually exclusive")

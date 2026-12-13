@@ -2533,6 +2533,8 @@ int main(int argc,char **argv) {
         if(gfx_present_begin()!=0) { ui_puts("deskd: gfx-present begin failed\n");quit=failed=1; }
         else { fenced_present=present_lease=1;desk_log("deskd: gfx-present begin\n"); }
     }
+    int paced=presentation_trial || (fenced_present && argc==2 && !strcmp(argv[1],"--home-apps"));
+    int timed=hardware_trial || paced;
     struct desktop_input_timing timing={0};
     uint64_t key_pid=0,key_since=0,key_serial=0;
     uint8_t buttons=0;
@@ -2991,9 +2993,9 @@ int main(int argc,char **argv) {
             }
         }
         int cursor_changed=0,window_moved=0;
-        long poll_clock=hardware_trial?srv_monotonic_us():0;
+        long poll_clock=timed?srv_monotonic_us():0;
         uint64_t poll_time=poll_clock>0?(uint64_t)poll_clock:0;
-        if(hardware_trial) desktop_timing_poll(&timing,poll_time);
+        if(timed) desktop_timing_poll(&timing,poll_time);
         struct mouse_event e;
         for (int n=0;n<32 && mouse_scan(&e)>0;n++) {
             if(drag<0 && s.scene.snap_preview)snap_preview(&s,0,(struct desk_rect){0});
@@ -3004,8 +3006,8 @@ int main(int argc,char **argv) {
              * wheel report must not count as motion or insert client HOVER. */
             int motion=!(e.flags&MOUSE_CANCEL) && ((e.flags&MOUSE_ABSOLUTE)?
                 (x!=previous_x || y!=previous_y):(e.dx || e.dy));
-            if(presentation_trial && motion && (x!=previous_x || y!=previous_y))cursor_changed=1;
-            if(hardware_trial) {
+            if(paced && motion && (x!=previous_x || y!=previous_y))cursor_changed=1;
+            if(timed) {
                 long now=srv_monotonic_us();
                 desktop_timing_input(&timing,poll_time,now>0?(uint64_t)now:0,motion);
             }
@@ -3128,7 +3130,7 @@ int main(int argc,char **argv) {
                     damage_window(&s,drag);
                     if(s.scene.apps)desktop_window_drag(canvas.width,canvas.height,w->frame,(int64_t)x-grabx,(int64_t)y-graby,&w->frame);
                     else {w->frame.x=clamp(x-grabx,0,canvas.width-w->frame.w-6);w->frame.y=clamp(y-graby,44,canvas.height-w->frame.h-36);}
-                    if(presentation_trial && (w->frame.x!=drag_last.x || w->frame.y!=drag_last.y))window_moved=1;
+                    if(paced && (w->frame.x!=drag_last.x || w->frame.y!=drag_last.y))window_moved=1;
                     damage_window(&s,drag);drag_last=w->frame;
                 }
                 if(drag>=0 && s.scene.apps && drag_moved && !w->dialog) {
@@ -3220,7 +3222,7 @@ int main(int argc,char **argv) {
             render_scheduler=srv_sched_trace(SRV_SCHED_TRACE_BEGIN,&render->scheduler)==0;
             if(!render_scheduler)render->valid=0;
         }
-        long render_start=(io_mode || hardware_trial) && s.damage.count?srv_monotonic_us():0;
+        long render_start=(io_mode || timed) && s.damage.count?srv_monotonic_us():0;
         /* No scene mutation/dispatch during this frame. Sort once, then borrow
          * the registry scratch order for all damage rectangles. */
         int inline_order[DESKD_WINDOWS];int *frame_order=s.scene.order?s.scene.order:inline_order;
@@ -3233,12 +3235,12 @@ int main(int argc,char **argv) {
         if(!failed && s.damage.count && fenced_present && gfx_present()!=0) {
             ui_puts("deskd: gfx-present frame failed\n");failed=1;
         }
-        if(presentation_trial && !failed && fenced_present && s.damage.count) {
+        if(paced && !failed && fenced_present && s.damage.count) {
             cursor_frames+=cursor_changed;
             drag_frames+=window_moved;
         }
         if(render)render_record_mark(render,3,(uint64_t)srv_monotonic_us());
-        if(hardware_trial) {
+        if(timed) {
             long end=s.damage.count?srv_monotonic_us():0;
             desktop_timing_end(&timing,poll_time,render_start>0?(uint64_t)render_start:0,end>0?(uint64_t)end:0,!failed && s.damage.count);
         }
@@ -3455,10 +3457,12 @@ int main(int argc,char **argv) {
             quit || painted || buttons || drag>=0 || resize>=0 || pending_key || !session_quiescent(&s);
         /* A successful synchronous present already waited for the panel.
          * Poll input immediately after it. Idle iterations still sleep. */
-        if(presentation_trial && painted && fenced_present && !quit) sleep=0;
-        else if(!sleep) {
+        if(paced && painted && fenced_present && !quit) sleep=0;
+        else if(!sleep || (paced && fenced_present && !quit)) {
+            /* While dragging, wake on fresh pointer, key or client input
+             * instead of losing the next vblank to a full scheduler tick. */
             if(wait)wait->gui_begin=(uint64_t)srv_monotonic_us();
-            int result=gui_server_wait(10);
+            int result=gui_server_wait(sleep ? 1 : 10);
             if(wait) {wait->gui_end=(uint64_t)srv_monotonic_us();wait->gui_result=result;}
             sleep=result<0;
         }
@@ -3507,9 +3511,9 @@ int main(int argc,char **argv) {
         if(idle_phase!=3) failed=1;
         desk_log("desktop-idle: completed=%s screenshot=%s\n",failed?"NO":"yes",idle_phase==3?"yes":"NO");
     }
-    if(hardware_trial) {
+    if(timed) {
         desk_log("cursor-timing: software-only; excludes USB arrival and display scanout; percentile bounds are histogram buckets\n");
-        desk_log("cursor-wait: policy=%s\n",presentation_trial?"present-or-one-tick":"fixed-one-tick");
+        desk_log("cursor-wait: policy=%s\n",paced?"present-or-input":"fixed-one-tick");
         timing_print("poll-gap",&timing.poll_gap);timing_print("consecutive-motion-gap",&timing.active_gap);
         timing_print("consume-to-final-blit",&timing.consume_to_blit);timing_print("draw-blit",&timing.draw_blit);
     }
@@ -3545,7 +3549,7 @@ int main(int argc,char **argv) {
     if(!s.capture_owner && s.capture.busy && life_state(&worker.capture.state)==LIFE_IDLE)(void)life_capture_submit(&worker,&s.capture,-1);
     ui_logger=NULL;
     if(life_stop(&worker)){srv_puts("deskd: lifecycle worker join failed\n");return 1;}
-    if(presentation_trial)desk_log("desktop-motion: cursor_frames=%llu drag_frames=%llu\n",
+    if(paced)desk_log("desktop-motion: cursor_frames=%llu drag_frames=%llu\n",
         (unsigned long long)cursor_frames,(unsigned long long)drag_frames);
     desk_log("desktop-ui-log: version=1 dropped=%llu pending=%u\n",(unsigned long long)worker.log_dropped,
         life_state(&worker.logs[worker.log_read].state)!=LIFE_IDLE);

@@ -174,6 +174,7 @@ int main(int argc,char **argv) {
             if (mode==DRIFT || mode==LOST || mode==READER || mode==STALE || mode==LOST_ALIAS) assert(flushes==DESK_TILES && arms==1);
         } else {
             for (unsigned n=1;n<=101;n++) {
+                if (n==50) ticks+=10000; /* input gap after steady motion */
                 unsigned x=n==1?1439:(n*137)%1440,y=n==1?899:(n*19)%900;
                 pixels[y*1440+x]=0xff000000+n;
                 display_present_damage(x,y,n==1?UINT64_MAX:1,n==1?UINT64_MAX:1);
@@ -193,6 +194,8 @@ int main(int argc,char **argv) {
              * It stays pending because this driver did not claim the bit. */
             if (mode==ALREADY_UNMASKED) original_iir|=DESK_DONE;
             assert(imr==original_mask && iir==original_iir && ier==original_enable && !desk.events);
+            assert(desk.early_frames==99 && desk.early_us && desk.prep_us && desk.prep_max);
+            assert(desk.early_single==(mode==NORMAL ? 99u : 0u));
             assert(desk.fast+desk.slow==105 && desk.gaps==101 && desk.gap_us && desk.wait_us);
             if (!mode || mode==DELAYED) {
                 assert(desk.fast==101 && desk.slow==4 && desk.acknowledgements==105);

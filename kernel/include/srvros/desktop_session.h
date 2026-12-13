@@ -2,6 +2,12 @@
 #define SRVROS_DESKTOP_SESSION_H
 #include <stdbool.h>
 struct limine_memmap_response;
+struct desktop_display {
+    bool (*open)(void);
+    bool (*close)(void);
+};
+void desktop_session_set_display(const struct desktop_display *display);
+bool desktop_home_session_run(void);
 /* Explicit opt-in, mounted Home required. Returns only after the inherited app
  * lifetime, battery owner and logger retire. Home stays mounted for reuse. */
 bool desktop_battery_session_run(void);
