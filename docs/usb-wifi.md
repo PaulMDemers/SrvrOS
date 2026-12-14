@@ -34,6 +34,19 @@ flags. The no-write case requires six successful reads, a separate BBP
 readback, a validated resident startup and zero upload or firmware reset
 activity. Cold and diagnostic profiles still require the original transition.
 
+The Air can also retain MAC registers across a restart. The
+[Linux MT7610 MAC initialization](https://github.com/torvalds/linux/blob/v6.18/drivers/net/wireless/mediatek/mt76/mt76x0/init.c#L103-L126)
+configures the routing fields after loading the MAC tables. SrvrOS
+checks the starting values of each command before sending its fixed
+packet. For a verified resident Home session, a group may match either
+the original reset values or the complete previously verified readback.
+The policy and frame engine checks use actual readbacks, including the
+bits the device preserves. Mixed routing states are refused. Every batch
+still requires the exact MCU acknowledgement and register readback.
+Individual board, fixed MAC and antenna writes also require the immediate
+pre-write read to match the earlier snapshot. These changes leave the
+radio power, calibration and channel checks in place.
+
 A failed Air Home handshake before key installation ends that Wi-Fi
 session. The driver can let the desktop continue offline only after it
 checks that the key slots stayed empty, the handshake erased its secrets,

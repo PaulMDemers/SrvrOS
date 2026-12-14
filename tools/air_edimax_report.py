@@ -68,6 +68,27 @@ def analyze(text, release):
                 for when in ("before", "after"))):
         raise ValueError("unverified packet-buffer clocks or active MAC")
 
+    if warm:
+        for name in ("route", "policy", "protect", "contention", "txsw", "beacon", "vht", "buffer", "fce", "ampdu"):
+            tag = "wifi-mac-" + name
+            group = one(tag)
+            if group.get("complete") != "1":
+                values = [hex(int(r["before"], 0)) for r in rows(tag + "-value") if "before" in r]
+                raise ValueError(f"Resident {tag} stopped with status {group.get('status')}, "
+                                 f"submitted={group.get('submitted')}, before={','.join(values)}")
+            require(group, status=0, attempted=1, submitted=1, batches_attempted=1, batches_completed=1,
+                    ack_mask=1, reads=8 if name in ("route", "beacon", "fce", "ampdu") else 12)
+        route = rows("wifi-mac-route-value")
+        if [r.get("index") for r in route] != ["0", "1"]:
+            raise ValueError("missing resident MAC route readback")
+        target = (0x03ff0223, 0x41201)
+        before = tuple(int(r.get("before", "-1"), 0) for r in route)
+        after = tuple(int(r.get("after", "-1"), 0) for r in route)
+        if before not in ((0x03ff0233, 0x41040), target) or after != target:
+            raise ValueError("unverified resident MAC route")
+        for tag, count in (("wifi-mac-fixed", 4), ("wifi-mac-board", 4), ("wifi-ant-init", 5)):
+            require(one(tag), status=0, complete=1, verified=count, writes=count, submitted=8*count, reads=7*count)
+
     if rows("air-edimax-rejected"):
         rejected = one("air-edimax-rejected")
         require(rejected, dma_retired=1)

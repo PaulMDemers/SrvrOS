@@ -260,6 +260,8 @@ enum mt76_mcu_timing_status mt76_mac_policy_validate(struct mt76_mcu_mac *s,
     const struct mt76_mcu_timing_io *io,uint32_t *mismatch_mask);
 
 size_t mt76_mac_ampdu_packet(uint8_t *out,size_t capacity);
+bool mt76_mac_batch_valid(unsigned sequence,const uint32_t before[4],bool resident);
+enum mt76_mcu_timing_status mt76_mac_ampdu_apply_resident(struct mt76_mcu_mac *s,const struct mt76_mcu_timing_io *io);
 enum mt76_mcu_timing_status mt76_mac_ampdu_apply(struct mt76_mcu_mac *s,const struct mt76_mcu_timing_io *io);
 
 #define MT76_BBP_SWITCH_ENTRIES 20
@@ -319,7 +321,7 @@ uint32_t mt76_mac_tail_address(unsigned index);
 uint32_t mt76_mac_tail_request(unsigned operation);
 enum mt76_mcu_timing_status mt76_mac_tail_capture(struct mt76_mac_tail *s,const struct mt76_mcu_timing_io *io);
 struct mt76_mac_fixed {
-    bool attempted,complete;
+    bool attempted,complete,resident;
     unsigned operations,reads,writes,verified;
     uint32_t before[4],after[4],dma[4],mac[8],core[8];
 };
@@ -335,7 +337,7 @@ bool mt76_mac_fixed_request(unsigned operation,bool *write,uint32_t *address,uns
 bool mt76_mac_fixed_transfer_valid(const struct mt76_mac_fixed *s,unsigned operation,bool write,uint32_t address,const uint8_t *data,unsigned length);
 enum mt76_mcu_timing_status mt76_mac_fixed_apply(struct mt76_mac_fixed *s,const struct mt76_mac_fixed_io *io);
 struct mt76_mac_board {
-    bool attempted,complete;
+    bool attempted,complete,resident;
     unsigned operations,reads,writes,verified;
     uint32_t before[4],after[4],dma[4],mac[8],core[8];
 };
@@ -355,7 +357,7 @@ uint32_t mt76_ant_snapshot_address(unsigned index);
 uint32_t mt76_ant_snapshot_request(unsigned operation);
 enum mt76_mcu_timing_status mt76_ant_snapshot_capture(struct mt76_ant_snapshot *s,const struct mt76_mcu_timing_io *io);
 struct mt76_ant_init {
-    bool attempted,complete;
+    bool attempted,complete,resident;
     unsigned operations,reads,writes,verified;
     uint32_t before[5],after[5],dma[5],mac[10],core[10];
 };

@@ -8,9 +8,20 @@ CLOCK = ("wifi-clock: status=0 write_attempted=1 submitted=1 written=1 complete=
 COLD = """wifi-firmware-progress: prepared=1 reset=1 upload=1
 wifi-firmware: result=0 chunks=6 mac_disabled=1 quarantined=0
 """
+MAC = "".join(
+    f"wifi-mac-{name}: status=0 attempted=1 submitted=1 complete=1 reads={count} "
+    "batches_attempted=1 batches_completed=1 ack_mask=1\n"
+    for name, count in zip("route policy protect contention txsw beacon vht buffer fce ampdu".split(),
+                           (8, 12, 12, 12, 12, 8, 12, 12, 8, 8))
+) + """wifi-mac-route-value: index=0 before=0x03ff0223 after=0x03ff0223
+wifi-mac-route-value: index=1 before=0x41201 after=0x41201
+wifi-mac-fixed: status=0 complete=1 verified=4 writes=4 submitted=32 reads=28
+wifi-mac-board: status=0 complete=1 verified=4 writes=4 submitted=32 reads=28
+wifi-ant-init: status=0 complete=1 verified=5 writes=5 submitted=40 reads=35
+"""
 LOG = f"""desktop-home: starting deskd; Ctrl+Alt+Esc returns to monitor
 air-edimax: starting radio and surveying the network
-{COLD}{CLOCK}wifi-ui-command: role=settings action=connect result=0 generation=1
+{COLD}{CLOCK}{MAC}wifi-ui-command: role=settings action=connect result=0 generation=1
 air-edimax-data: version=1 epoch=1 dhcp=1 gateway_ping=1 dns=1
 wifi-ui-command: role=settings action=disconnect result=0 generation=1
 wifi-encrypted5: version=2 epoch=1 keys_erased=1 retired=1
@@ -115,6 +126,15 @@ wifi-firmware: result=0 chunks=0 mac_disabled=1 quarantined=0
                     "wifi-firmware: result=0 chunks=0 mac_disabled=1 quarantined=0\n")
         warm = LOG.replace(COLD, resident).replace(CLOCK, retained)
         self.assertEqual(analyze(warm, RELEASE), 222)
+        reset = warm.replace("before=0x03ff0223", "before=0x03ff0233").replace("before=0x41201", "before=0x41040")
+        self.assertEqual(analyze(reset, RELEASE), 222)
+        for bad in (warm.replace("before=0x41201", "before=0x41040"), warm.replace("after=0x41201", "after=0x41040"),
+                    warm.replace("ack_mask=1", "ack_mask=0", 1), warm.replace("verified=5", "verified=4"),
+                    warm.replace("wifi-mac-ampdu:", "missing:")):
+            with self.assertRaises(ValueError):
+                analyze(bad, RELEASE)
+        with self.assertRaisesRegex(ValueError, "Resident wifi-mac-route stopped"):
+            analyze(warm.replace("submitted=1 complete=1 reads=8", "submitted=0 complete=0 reads=4", 1), RELEASE)
         with self.assertRaisesRegex(ValueError, "clock check stopped"):
             analyze(warm.replace("complete=1 reads=6", "complete=0 reads=3"), RELEASE)
         for bad in (warm.replace(resident, COLD), warm.replace("submitted=0", "submitted=1"),

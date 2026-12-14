@@ -1,6 +1,6 @@
 # MacBookAir7,2 current status
 
-Updated 2026-12-13 (America/New_York). Reference A1466 with partial desktop/device acceptance.
+Updated 2026-12-14 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
 
 ## Edimax Wi-Fi integration in progress
@@ -83,8 +83,7 @@ DHCP, gateway ping and DNS. All 19 submissions completed with no reported
 provider or DMA faults. Both epochs sent Leave and erased keys. The
 operator clicked Disconnect twice. Only the first command appears in the
 log. Home exit closed the second connection and released the display
-after 970 frames. Reconnect worked. The second explicit disconnect and
-startup with resident firmware still need physical confirmation.
+after 970 frames. This run established reconnect only.
 
 For the attended Home launch, `deskd` records up to 32 button presses,
 releases or cancellations delivered to Settings, with focus and tick.
@@ -108,7 +107,32 @@ attempt with Connection failed. It never counts as a completed cycle
 or authorizes another attachment. If the driver retains USB, the stop
 screen reports firmware mode and the last connection stage from memory.
 
-Build and check with `make air72-desktop test-air-home-wifi test-intel-gt-desktop`.
+### Cold acceptance and resident MAC routing
+
+Release `d85f6363098bf24e` from `d37f0961d` produced three sessions.
+
+- On `000662a06b2bb07f-00`, the resident MCU replied without reset or
+  upload. The radio reset, retained packet-buffer clock and baseband
+  readiness checks passed. The MAC routing step refused before submission.
+  Registers `0x080c` and `0x0230` already read `0x03ff0223` and
+  `0x00041201`. These are the exact readbacks from a cold initialization.
+  Offline Home returned after 796 frames. No Wi-Fi command was issued.
+- The operator powered off `000662a06dce98eb-00` manually. Only the boot
+  snapshot survived. The firmware mode and connection result are unknown.
+- On `000662a07026913b-00`, the cold upload completed all six chunks.
+  Settings issued both Connect and both Disconnect commands. Both epochs
+  completed WPA2, DHCP, gateway ping and DNS. All ten submissions completed,
+  both key sets were erased and the provider retired. Native display
+  handback followed 493 frames. Ubuntu recovered with no pending one-shot
+  and recovery `ae7b5048c0683033` intact.
+
+The [resident MAC path](../usb-wifi.md) now recognizes the retained
+route and other exact register groups. Physical acceptance of the warm
+path still requires a resident startup and both Settings cycles on the
+same boot. A cold run already passed. Keep the adapter attached and
+collect the warm exit even if Home opens offline.
+
+Build and check with `make air72-desktop test-mt76-compact test-xhci test-air-home-wifi test-intel-gt-desktop`.
 Use `tools/wifi_firmware_package.py` to prepare the local firmware and license
 outside Git. On the Air, run
 `python3 tools/hardware_boot.py stage --desktop-volume "$SRVROS_USB_UUID" --air-edimax-package "$PACKAGE"`

@@ -1233,6 +1233,14 @@ static int wifi_table_exchange(void *context,const uint8_t *packet,size_t length
     for(int i=0;i<received;i++)reply[i]=m->buffer[i];
     return received;
 }
+/* Only Home can establish a resident firmware session. Keep every
+ * diagnostic and cold admission bound to the original reset image. */
+static bool wifi_mac_resident(const struct xhci_device *d){
+    const struct xhci_wifi_firmware *f=&d->firmware;
+    return f->home_resident && f->ready && !f->reset_seen && !f->preparation.attempted &&
+        !f->upload.attempted && !f->chunk && f->mcu.bbp_after_mac_mode &&
+        f->mcu.mac_policy_validate && f->mcu.mac_fce_validate && wifi_table_clock_ready(f);
+}
 static bool wifi_mac_route_owned(void *context){
     struct xhci_device *d=context;struct xhci_wifi_mcu *m=&d->firmware.mcu;
     return m->mac_route_mode && m->mac_route_active && !m->mac_raw_mode && !m->mac_snapshot_mode &&
@@ -1250,7 +1258,7 @@ static int wifi_mac_route_exchange(void *context,const uint8_t *packet,size_t le
     struct xhci_device *d=context;struct xhci_wifi_mcu *m=&d->firmware.mcu;struct mt76_mcu_mac *s=&m->mac_route;uint8_t allowed[24];
     if(!wifi_mac_route_owned(d) || !packet || !reply || length!=24 || capacity<MT76_MCU_RESPONSE_MAX ||
         m->mac_route_submitted || !s->attempted || s->complete || s->reads!=4 || s->batches_attempted!=1 || s->batches_completed || s->ack_mask ||
-        s->mac_before || s->core_before!=0xf000f200 || s->before[0]!=0x03ff0233 || s->before[1]!=0x41040 ||
+        s->mac_before || s->core_before!=0xf000f200 || !mt76_mac_batch_valid(6,s->before,wifi_mac_resident(d)) ||
         mt76_mac_route_packet(allowed,sizeof allowed)!=24)return -1;
     for(unsigned i=0;i<24;i++)if(packet[i]!=allowed[i])return -1;
     m->mac_route_submitted=true;
@@ -1294,7 +1302,7 @@ static int wifi_mac_policy_exchange(void *context,const uint8_t *packet,size_t l
     struct xhci_device *d=context;struct xhci_wifi_mcu *m=&d->firmware.mcu;struct mt76_mcu_mac *s=&m->mac_policy;uint8_t allowed[40];
     if(!wifi_mac_policy_owned(d) || !packet || !reply || length!=40 || capacity<MT76_MCU_RESPONSE_MAX ||
         m->mac_policy_submitted || !s->attempted || s->complete || s->reads!=6 || s->batches_attempted!=1 || s->batches_completed || s->ack_mask ||
-        s->mac_before || s->core_before!=0xf000f200 || s->before[0]!=0x7f0020 || s->before[1]!=0x10f0a90 || s->before[2]!=0x4bb80407 || s->before[3]!=7 ||
+        s->mac_before || s->core_before!=0xf000f200 || !mt76_mac_batch_valid(7,s->before,wifi_mac_resident(d)) ||
         mt76_mac_policy_packet(allowed,sizeof allowed)!=40)return -1;
     for(unsigned i=0;i<40;i++)if(packet[i]!=allowed[i])return -1;
     m->mac_policy_submitted=true;
@@ -1340,7 +1348,7 @@ static int wifi_mac_protect_exchange(void *context,const uint8_t *packet,size_t 
     struct xhci_device *d=context;struct xhci_wifi_mcu *m=&d->firmware.mcu;struct mt76_mcu_mac *s=&m->mac_protect;uint8_t allowed[40];
     if(!wifi_mac_protect_owned(d) || !packet || !reply || length!=40 || capacity<MT76_MCU_RESPONSE_MAX ||
         m->mac_protect_submitted || !s->attempted || s->complete || s->reads!=6 || s->batches_attempted!=1 || s->batches_completed || s->ack_mask ||
-        s->mac_before || s->core_before!=0xf000f200 || s->before[0]!=0x100003 || s->before[1]!=0x200003 || s->before[2]!=0x1002004 || s->before[3]!=0x2002084 ||
+        s->mac_before || s->core_before!=0xf000f200 || !mt76_mac_batch_valid(8,s->before,wifi_mac_resident(d)) ||
         mt76_mac_protect_packet(allowed,sizeof allowed)!=40)return -1;
     for(unsigned i=0;i<40;i++)if(packet[i]!=allowed[i])return -1;
     m->mac_protect_submitted=true;
@@ -1385,7 +1393,7 @@ static int wifi_mac_contention_exchange(void *context,const uint8_t *packet,size
     struct xhci_device *d=context;struct xhci_wifi_mcu *m=&d->firmware.mcu;struct mt76_mcu_mac *s=&m->mac_contention;uint8_t allowed[40];
     if(!wifi_mac_contention_owned(d) || !packet || !reply || length!=40 || capacity<MT76_MCU_RESPONSE_MAX ||
         m->mac_contention_submitted || !s->attempted || s->complete || s->reads!=6 || s->batches_attempted!=1 || s->batches_completed || s->ack_mask ||
-        s->mac_before || s->core_before!=0xf000f200 || s->before[0]!=0x402004 || s->before[1]!=0x802084 || s->before[2]!=0x400243f || s->before[3]!=0xffff07 ||
+        s->mac_before || s->core_before!=0xf000f200 || !mt76_mac_batch_valid(9,s->before,wifi_mac_resident(d)) ||
         mt76_mac_contention_packet(allowed,sizeof allowed)!=40)return -1;
     for(unsigned i=0;i<40;i++)if(packet[i]!=allowed[i])return -1;
     m->mac_contention_submitted=true;
@@ -1430,7 +1438,7 @@ static int wifi_mac_txsw_exchange(void *context,const uint8_t *packet,size_t len
     struct xhci_device *d=context;struct xhci_wifi_mcu *m=&d->firmware.mcu;struct mt76_mcu_mac *s=&m->mac_txsw;uint8_t allowed[40];
     if(!wifi_mac_txsw_owned(d) || !packet || !reply || length!=40 || capacity<MT76_MCU_RESPONSE_MAX ||
         m->mac_txsw_submitted || !s->attempted || s->complete || s->reads!=6 || s->batches_attempted!=1 || s->batches_completed || s->ack_mask ||
-        s->mac_before || s->core_before!=0xf000f200 || s->before[0]!=0x204080c || s->before[1]!=0xc0808 || s->before[2]!=0xc0408 || s->before[3]!=0 ||
+        s->mac_before || s->core_before!=0xf000f200 || !mt76_mac_batch_valid(10,s->before,wifi_mac_resident(d)) ||
         mt76_mac_txsw_packet(allowed,sizeof allowed)!=40)return -1;
     for(unsigned i=0;i<40;i++)if(packet[i]!=allowed[i])return -1;
     m->mac_txsw_submitted=true;
@@ -1475,7 +1483,7 @@ static int wifi_mac_vht_exchange(void *context,const uint8_t *packet,size_t leng
     struct xhci_device *d=context;struct xhci_wifi_mcu *m=&d->firmware.mcu;struct mt76_mcu_mac *s=&m->mac_vht;uint8_t allowed[40];
     if(!wifi_mac_vht_owned(d) || !packet || !reply || length!=40 || capacity<MT76_MCU_RESPONSE_MAX ||
         m->mac_vht_submitted || !s->attempted || s->complete || s->reads!=6 || s->batches_attempted!=1 || s->batches_completed || s->ack_mask ||
-        s->mac_before || s->core_before!=0xf000f200 || s->before[0]!=0xe3f02004 || s->before[1]!=0xe3f02084 || s->before[2]!=0xe3f02104 || s->before[3]!=0xedcba988 ||
+        s->mac_before || s->core_before!=0xf000f200 || !mt76_mac_batch_valid(12,s->before,wifi_mac_resident(d)) ||
         mt76_mac_vht_packet(allowed,sizeof allowed)!=40)return -1;
     for(unsigned i=0;i<40;i++)if(packet[i]!=allowed[i])return -1;
     m->mac_vht_submitted=true;
@@ -1520,7 +1528,7 @@ static int wifi_mac_buffer_exchange(void *context,const uint8_t *packet,size_t l
     struct xhci_device *d=context;struct xhci_wifi_mcu *m=&d->firmware.mcu;struct mt76_mcu_mac *s=&m->mac_buffer;uint8_t allowed[40];
     if(!wifi_mac_buffer_owned(d) || !packet || !reply || length!=40 || capacity<MT76_MCU_RESPONSE_MAX ||
         m->mac_buffer_submitted || !s->attempted || s->complete || s->reads!=6 || s->batches_attempted!=1 || s->batches_completed || s->ack_mask ||
-        s->mac_before || s->core_before!=0xf000f200 || s->before[0]!=0x1f9f1f1f || s->before[1]!=0xfe9f || s->before[2]!=0x3fdc1cf5 || s->before[3]!=0 ||
+        s->mac_before || s->core_before!=0xf000f200 || !mt76_mac_batch_valid(13,s->before,wifi_mac_resident(d)) ||
         mt76_mac_buffer_packet(allowed,sizeof allowed)!=40)return -1;
     for(unsigned i=0;i<40;i++)if(packet[i]!=allowed[i])return -1;
     m->mac_buffer_submitted=true;
@@ -1565,7 +1573,7 @@ static int wifi_mac_beacon_exchange(void *context,const uint8_t *packet,size_t l
     struct xhci_device *d=context;struct xhci_wifi_mcu *m=&d->firmware.mcu;struct mt76_mcu_mac *s=&m->mac_beacon;uint8_t allowed[24];
     if(!wifi_mac_beacon_owned(d) || !packet || !reply || length!=24 || capacity<MT76_MCU_RESPONSE_MAX ||
         m->mac_beacon_submitted || !s->attempted || s->complete || s->reads!=4 || s->batches_attempted!=1 || s->batches_completed || s->ack_mask ||
-        s->mac_before || s->core_before!=0xf000f200 || s->before[0]!=0xece8e4e0 || s->before[1]!=0xfcf8f4f0 ||
+        s->mac_before || s->core_before!=0xf000f200 || !mt76_mac_batch_valid(11,s->before,wifi_mac_resident(d)) ||
         mt76_mac_beacon_packet(allowed,sizeof allowed)!=24)return -1;
     for(unsigned i=0;i<24;i++)if(packet[i]!=allowed[i])return -1;
     m->mac_beacon_submitted=true;
@@ -1610,7 +1618,7 @@ static int wifi_mac_fce_exchange(void *context,const uint8_t *packet,size_t leng
     struct xhci_device *d=context;struct xhci_wifi_mcu *m=&d->firmware.mcu;struct mt76_mcu_mac *s=&m->mac_fce;uint8_t allowed[24];
     if(!wifi_mac_fce_owned(d) || !packet || !reply || length!=24 || capacity<MT76_MCU_RESPONSE_MAX ||
         m->mac_fce_submitted || !s->attempted || s->complete || s->reads!=4 || s->batches_attempted!=1 || s->batches_completed || s->ack_mask ||
-        s->mac_before || s->core_before!=0xf000f200 || s->before[0]!=5 || s->before[1]!=0x03ff0223 ||
+        s->mac_before || s->core_before!=0xf000f200 || !mt76_mac_batch_valid(14,s->before,wifi_mac_resident(d)) ||
         mt76_mac_fce_packet(allowed,sizeof allowed)!=24)return -1;
     for(unsigned i=0;i<24;i++)if(packet[i]!=allowed[i])return -1;
     m->mac_fce_submitted=true;
@@ -1661,7 +1669,7 @@ static int wifi_mac_ampdu_exchange(void *context,const uint8_t *packet,size_t le
     struct xhci_device *d=context;struct xhci_wifi_mcu *m=&d->firmware.mcu;struct mt76_mcu_mac *s=&m->mac_ampdu;uint8_t allowed[24];
     if(!wifi_mac_ampdu_owned(d) || !packet || !reply || length!=24 || capacity<MT76_MCU_RESPONSE_MAX ||
         m->mac_ampdu_submitted || !s->attempted || s->complete || s->reads!=4 || s->batches_attempted!=1 || s->batches_completed || s->ack_mask ||
-        s->mac_before || s->core_before!=0xf000f200 || s->before[0]!=UINT32_MAX || s->before[1]!=0x03ff0223 ||
+        s->mac_before || s->core_before!=0xf000f200 || !mt76_mac_batch_valid(15,s->before,wifi_mac_resident(d)) ||
         mt76_mac_ampdu_packet(allowed,sizeof allowed)!=24)return -1;
     for(unsigned i=0;i<24;i++)if(packet[i]!=allowed[i])return -1;
     m->mac_ampdu_submitted=true;
@@ -1681,7 +1689,8 @@ static bool wifi_mcu_mac_ampdu(struct xhci_device *d){
     struct xhci_wifi_mcu *m=&d->firmware.mcu;struct mt76_mcu_mac *s=&m->mac_ampdu;
     m->table_active=true;m->mac_ampdu_active=true;
     const struct mt76_mcu_timing_io io={d,wifi_mac_ampdu_owned,wifi_mac_ampdu_read,wifi_mac_ampdu_exchange};
-    enum mt76_mcu_timing_status status=mt76_mac_ampdu_apply(s,&io);
+    enum mt76_mcu_timing_status status=wifi_mac_resident(d)?
+        mt76_mac_ampdu_apply_resident(s,&io):mt76_mac_ampdu_apply(s,&io);
     m->mac_ampdu_active=false;m->table_active=false;
     console_printf("wifi-mac-ampdu: status=%u attempted=%u submitted=%u complete=%u reads=%u batches_attempted=%u batches_completed=%u ack_mask=%u mac_before=%x mac_after=%x core_before=%x core_after=%x\n",(uint64_t)status,(uint64_t)s->attempted,(uint64_t)m->mac_ampdu_submitted,(uint64_t)s->complete,(uint64_t)s->reads,(uint64_t)s->batches_attempted,(uint64_t)s->batches_completed,(uint64_t)s->ack_mask,(uint64_t)s->mac_before,(uint64_t)s->mac_after,(uint64_t)s->core_before,(uint64_t)s->core_after);
     for(unsigned i=0;i<2;i++)console_printf("wifi-mac-ampdu-value: index=%u before=%x after=%x\n",(uint64_t)i,(uint64_t)s->before[i],(uint64_t)s->after[i]);
@@ -1913,17 +1922,25 @@ static bool wifi_mcu_mac_tail(struct xhci_device *d){
     return status==MT76_TIMING_OK?true:wifi_mcu_fail(d);
 }
 
+static uint32_t wifi_mac_fixed_snapshot(const struct xhci_wifi_mcu *m,unsigned i){
+    static const unsigned indexes[4]={7,8,10,19};
+    return m->mac_tail.values[indexes[i]];
+}
 static bool wifi_mac_fixed_owned(void *context){
     struct xhci_device *d=context;struct xhci_wifi_mcu *m=&d->firmware.mcu;
     if(!m->mac_fixed_mode || !m->mac_fixed_active || !wifi_mac_tail_owned(d) ||
        !m->mac_tail.complete || m->mac_tail.reads!=26 || m->mac_tail_submitted!=26)return false;
-    const unsigned indexes[4]={7,8,10,19};
-    for(unsigned i=0;i<4;i++)if(m->mac_tail.values[indexes[i]]!=mt76_mac_fixed_initial(i))return false;
+    for(unsigned i=0;i<4;i++){
+        uint32_t v=wifi_mac_fixed_snapshot(m,i);
+        if(v!=mt76_mac_fixed_initial(i) && !(wifi_mac_resident(d) && v==mt76_mac_fixed_value(i)))return false;
+    }
     return true;
 }
 static bool wifi_mac_fixed_transfer(void *context,unsigned op,bool write,uint32_t a,uint8_t *data,unsigned n){
     struct xhci_device *d=context;struct xhci_wifi_mcu *m=&d->firmware.mcu;
     if(!wifi_mac_fixed_owned(d) || m->mac_fixed_submitted!=op || !mt76_mac_fixed_transfer_valid(&m->mac_fixed,op,write,a,data,n))return false;
+    if(m->mac_fixed.resident!=wifi_mac_resident(d) ||
+       (write && m->mac_fixed.before[op/8]!=wifi_mac_fixed_snapshot(m,op/8)))return false;
     m->mac_fixed_submitted++;
     for(unsigned i=0;i<n;i++)d->descriptor_buffer[i]=write?data[i]:0;
     struct usb_setup_packet setup={.request_type=write?0x40:0xc0,.request=write?6:7,.index=(uint16_t)a,.length=(uint16_t)n};int actual=0;
@@ -1939,6 +1956,7 @@ static bool wifi_mcu_mac_fixed(struct xhci_device *d){
     struct xhci_wifi_mcu *m=&d->firmware.mcu;struct mt76_mac_fixed *s=&m->mac_fixed;
     m->table_active=true;m->dcoc_active=true;m->skey_active=true;m->wcid_active=true;m->mac_tail_active=true;m->mac_fixed_active=true;
     const struct mt76_mac_fixed_io io={d,wifi_mac_fixed_owned,wifi_mac_fixed_transfer};
+    s->resident=wifi_mac_resident(d);
     enum mt76_mcu_timing_status status=mt76_mac_fixed_apply(s,&io);
     m->mac_fixed_active=false;m->mac_tail_active=false;m->wcid_active=false;m->skey_active=false;m->dcoc_active=false;m->table_active=false;
     console_printf("wifi-mac-fixed: status=%u attempted=%u complete=%u operations=%u submitted=%u reads=%u writes=%u verified=%u\n",(uint64_t)status,(uint64_t)s->attempted,(uint64_t)s->complete,(uint64_t)s->operations,(uint64_t)m->mac_fixed_submitted,(uint64_t)s->reads,(uint64_t)s->writes,(uint64_t)s->verified);
@@ -1951,7 +1969,7 @@ static bool wifi_efuse_map_owned(void *context){
     struct xhci_device *d=context;struct xhci_wifi_mcu *m=&d->firmware.mcu;struct mt76_mac_fixed *s=&m->mac_fixed;
     if(!m->efuse_map_mode || !m->efuse_map_active || m->efuse_map_gate.failed || !wifi_mac_fixed_owned(d) ||
         !s->complete || s->operations!=32 || m->mac_fixed_submitted!=32 || s->reads!=28 || s->writes!=4 || s->verified!=4)return false;
-    for(unsigned i=0;i<4;i++)if(s->after[i]!=mt76_mac_fixed_value(i) || s->dma[i]&15)return false;
+    for(unsigned i=0;i<4;i++)if(s->before[i]!=wifi_mac_fixed_snapshot(m,i) || s->after[i]!=mt76_mac_fixed_value(i) || s->dma[i]&15)return false;
     for(unsigned i=0;i<8;i++)if(s->mac[i] || s->core[i]!=0xf000f200)return false;
     return true;
 }
@@ -2160,6 +2178,10 @@ static bool wifi_mcu_initialize_compact(struct xhci_device *d,unsigned limit,boo
     return true;
 }
 
+static uint32_t wifi_mac_board_snapshot(const struct xhci_wifi_mcu *m,unsigned i){
+    static const unsigned indexes[4]={4,5,20,21};
+    return m->mac_tail.values[indexes[i]];
+}
 static bool wifi_mac_board_owned(void *context){
     struct xhci_device *d=context;struct xhci_wifi_mcu *m=&d->firmware.mcu;
     struct mt76_mac_address_result *s=&m->mac_address;struct mt76_mac_address_gate *g=&m->mac_address_gate;
@@ -2172,13 +2194,17 @@ static bool wifi_mac_board_owned(void *context){
     for(unsigned i=0;i<40;i++)if(g->mac[i] || g->core[i]!=0xf000f200)return false;
     for(unsigned i=0;i<20;i++)if(g->dma[i]&15)return false;
     for(unsigned i=0;i<16;i++)if(m->mac_header_private[i])return false;
-    const unsigned indexes[4]={4,5,20,21};
-    for(unsigned i=0;i<4;i++)if(m->mac_tail.values[indexes[i]]!=mt76_mac_board_initial(i))return false;
+    for(unsigned i=0;i<4;i++){
+        uint32_t v=wifi_mac_board_snapshot(m,i);
+        if(v!=mt76_mac_board_initial(i) && !(wifi_mac_resident(d) && v==mt76_mac_board_value(i)))return false;
+    }
     return true;
 }
 static bool wifi_mac_board_transfer(void *context,unsigned op,bool write,uint32_t a,uint8_t *data,unsigned n){
     struct xhci_device *d=context;struct xhci_wifi_mcu *m=&d->firmware.mcu;
     if(!wifi_mac_board_owned(d) || m->mac_board_submitted!=op || !mt76_mac_board_transfer_valid(&m->mac_board,op,write,a,data,n))return false;
+    if(m->mac_board.resident!=wifi_mac_resident(d) ||
+       (write && m->mac_board.before[op/8]!=wifi_mac_board_snapshot(m,op/8)))return false;
     m->mac_board_submitted++;
     for(unsigned i=0;i<n;i++)d->descriptor_buffer[i]=write?data[i]:0;
     struct usb_setup_packet setup={.request_type=write?0x40:0xc0,.request=write?6:7,.index=(uint16_t)a,.length=(uint16_t)n};int actual=0;
@@ -2194,6 +2220,7 @@ static bool wifi_mcu_mac_board(struct xhci_device *d){
     struct xhci_wifi_mcu *m=&d->firmware.mcu;struct mt76_mac_board *s=&m->mac_board;
     m->table_active=m->dcoc_active=m->skey_active=m->wcid_active=m->mac_tail_active=m->mac_fixed_active=m->efuse_map_active=m->mac_board_active=true;
     const struct mt76_mac_board_io io={d,wifi_mac_board_owned,wifi_mac_board_transfer};
+    s->resident=wifi_mac_resident(d);
     enum mt76_mcu_timing_status status=mt76_mac_board_apply(s,&io);
     m->table_active=m->dcoc_active=m->skey_active=m->wcid_active=m->mac_tail_active=m->mac_fixed_active=m->efuse_map_active=m->mac_board_active=false;
     console_printf("wifi-mac-board: status=%u attempted=%u complete=%u operations=%u submitted=%u reads=%u writes=%u verified=%u\n",(uint64_t)status,(uint64_t)s->attempted,(uint64_t)s->complete,(uint64_t)s->operations,(uint64_t)m->mac_board_submitted,(uint64_t)s->reads,(uint64_t)s->writes,(uint64_t)s->verified);
@@ -2206,7 +2233,7 @@ static bool wifi_ant_snapshot_owned(void *context){
     struct xhci_device *d=context;struct xhci_wifi_mcu *m=&d->firmware.mcu;struct mt76_mac_board *b=&m->mac_board;
     if(!m->ant_snapshot_mode || !m->ant_snapshot_active || !wifi_mac_board_owned(d) ||
        !b->attempted || !b->complete || b->operations!=32 || m->mac_board_submitted!=32 || b->reads!=28 || b->writes!=4 || b->verified!=4)return false;
-    for(unsigned i=0;i<4;i++)if(b->before[i]!=mt76_mac_board_initial(i) || b->after[i]!=mt76_mac_board_value(i) || (b->dma[i]&15))return false;
+    for(unsigned i=0;i<4;i++)if(b->before[i]!=wifi_mac_board_snapshot(m,i) || b->after[i]!=mt76_mac_board_value(i) || (b->dma[i]&15))return false;
     for(unsigned i=0;i<8;i++)if(b->mac[i] || b->core[i]!=0xf000f200)return false;
     return true;
 }
@@ -2236,7 +2263,8 @@ static bool wifi_mcu_ant_snapshot(struct xhci_device *d){
 static bool wifi_ant_ready(struct xhci_device *d){
     struct xhci_wifi_mcu *m=&d->firmware.mcu;struct mt76_ant_snapshot *s=&m->ant_snapshot;
     if(!m->ant_init_mode || !wifi_ant_snapshot_owned(d) || !s->attempted || !s->complete || s->reads!=11 || m->ant_snapshot_submitted!=11)return false;
-    for(unsigned i=0;i<5;i++)if(s->values[i]!=mt76_ant_init_initial(i))return false;
+    for(unsigned i=0;i<5;i++)if(s->values[i]!=mt76_ant_init_initial(i) &&
+        !(wifi_mac_resident(d) && s->values[i]==mt76_ant_init_value(i)))return false;
     for(unsigned i=0;i<2;i++)if(s->mac[i] || s->core[i]!=0xf000f200 || (s->dma[i]&15))return false;
     return true;
 }
@@ -2269,6 +2297,8 @@ static bool wifi_ant_init_owned(void *context){
 static bool wifi_ant_init_transfer(void *context,unsigned op,bool write,uint32_t a,uint8_t *data,unsigned n){
     struct xhci_device *d=context;struct xhci_wifi_mcu *m=&d->firmware.mcu;
     if(!wifi_ant_init_owned(d) || m->ant_init_submitted!=op || !mt76_ant_init_transfer_valid(&m->ant_init,op,write,a,data,n))return false;
+    if(m->ant_init.resident!=wifi_mac_resident(d) ||
+       (write && m->ant_init.before[op/8]!=m->ant_snapshot.values[op/8]))return false;
     m->ant_init_submitted++;
     for(unsigned i=0;i<n;i++)d->descriptor_buffer[i]=write?data[i]:0;
     struct usb_setup_packet setup={.request_type=write?0x40:0xc0,.request=write?6:7,.index=(uint16_t)a,.length=(uint16_t)n};int actual=0;
@@ -2288,6 +2318,7 @@ static bool wifi_mcu_ant_init(struct xhci_device *d){
     m->ant_fields_active=false;m->ant_init_active=true;
     enum mt76_mcu_timing_status status=MT76_TIMING_REFUSED;
     if(fields_status==MT76_CAPTURE_OK && wifi_ant_init_owned(d)){
+        s->resident=wifi_mac_resident(d);
         const struct mt76_ant_init_io io={d,wifi_ant_init_owned,wifi_ant_init_transfer};status=mt76_ant_init_apply(s,&io);
     }
     m->table_active=m->dcoc_active=m->skey_active=m->wcid_active=m->mac_tail_active=m->mac_fixed_active=m->efuse_map_active=m->mac_board_active=m->ant_snapshot_active=m->ant_init_active=false;
@@ -2306,7 +2337,7 @@ static bool wifi_rf_probe_owned(void *context) {
     struct xhci_device *d=context;struct xhci_wifi_mcu *m=&d->firmware.mcu;struct mt76_ant_init *a=&m->ant_init;
     if(!m->rf_probe_mode || !m->rf_probe_active || !wifi_ant_init_owned(d) ||
        !a->attempted || !a->complete || a->operations!=40 || a->reads!=35 || a->writes!=5 || a->verified!=5 || m->ant_init_submitted!=40)return false;
-    for(unsigned i=0;i<5;i++)if(a->before[i]!=mt76_ant_init_initial(i) || a->after[i]!=mt76_ant_init_value(i) || (a->dma[i]&15))return false;
+    for(unsigned i=0;i<5;i++)if(a->before[i]!=m->ant_snapshot.values[i] || a->after[i]!=mt76_ant_init_value(i) || (a->dma[i]&15))return false;
     for(unsigned i=0;i<10;i++)if(a->mac[i] || a->core[i]!=0xf000f200)return false;
     return true;
 }

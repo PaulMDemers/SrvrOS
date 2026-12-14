@@ -3750,7 +3750,7 @@ static void mac_board_fixture(struct xhci_device *d){
 
   m->mac_fixed_mode=m->mac_fixed_active=true;m->mac_fixed_submitted=32;
   m->mac_fixed=(struct mt76_mac_fixed){.attempted=true,.complete=true,.operations=32,.reads=28,.writes=4,.verified=4};
-  for(unsigned i=0;i<4;i++)m->mac_fixed.after[i]=mt76_mac_fixed_value(i);
+  for(unsigned i=0;i<4;i++){m->mac_fixed.before[i]=mt76_mac_fixed_initial(i);m->mac_fixed.after[i]=mt76_mac_fixed_value(i);}
   for(unsigned i=0;i<8;i++)m->mac_fixed.core[i]=0xf000f200;
   m->efuse_map_mode=m->efuse_map_active=true;m->efuse_map.attempted=true;
 
@@ -5992,7 +5992,7 @@ static void test_wifi_mac_private(void){
 
   m->mac_fixed_mode=m->mac_fixed_active=true;m->mac_fixed_submitted=32;
   m->mac_fixed=(struct mt76_mac_fixed){.attempted=true,.complete=true,.operations=32,.reads=28,.writes=4,.verified=4};
-  for(unsigned i=0;i<4;i++)m->mac_fixed.after[i]=mt76_mac_fixed_value(i);
+  for(unsigned i=0;i<4;i++){m->mac_fixed.before[i]=mt76_mac_fixed_initial(i);m->mac_fixed.after[i]=mt76_mac_fixed_value(i);}
   for(unsigned i=0;i<8;i++)m->mac_fixed.core[i]=0xf000f200;
   m->efuse_map_mode=m->efuse_map_active=true;m->efuse_map.attempted=true;
 
@@ -6099,7 +6099,7 @@ static void test_wifi_efuse_map(void){
 
   m->mac_fixed_mode=m->mac_fixed_active=true;m->mac_fixed_submitted=32;
   m->mac_fixed=(struct mt76_mac_fixed){.attempted=true,.complete=true,.operations=32,.reads=28,.writes=4,.verified=4};
-  for(unsigned i=0;i<4;i++)m->mac_fixed.after[i]=mt76_mac_fixed_value(i);
+  for(unsigned i=0;i<4;i++){m->mac_fixed.before[i]=mt76_mac_fixed_initial(i);m->mac_fixed.after[i]=mt76_mac_fixed_value(i);}
   for(unsigned i=0;i<8;i++)m->mac_fixed.core[i]=0xf000f200;
   m->efuse_map_mode=m->efuse_map_active=true;m->efuse_map.attempted=true;
   m->efuse_map_gate.phase=write?4:0;m->efuse_map_gate.control=0x8000a500;
@@ -6204,7 +6204,7 @@ static void test_wifi_mac_fixed(void){
 }
 
 static void test_wifi_mac_route(void){
- for(unsigned fault=0;fault<23;fault++){
+ for(unsigned warm=0;warm<2;warm++)for(unsigned fault=0;fault<(warm?29u:23u);fault++){
   reset_test();test_time=0;test_time_step=1000;
   struct xhci_trb out[64]={0},in[64]={0},events[64]={0};uint8_t tx[200]={0},rx[1024]={0},packet[200],reply[1024];
   struct xhci_device *d=&xhci.devices[0];compact_fixture(d,2);struct xhci_wifi_firmware *f=&d->firmware;struct xhci_wifi_mcu *m=&f->mcu;
@@ -6213,6 +6213,19 @@ static void test_wifi_mac_route(void){
   m->mac_route_mode=true;m->mac_route_active=true;
   m->mac_route=(struct mt76_mcu_mac){.attempted=true,.reads=4,.batches_attempted=1,.mac_before=0,.core_before=0xf000f200,.before={0x03ff0233,0x41040}};
 
+  if(warm){
+   f->home_resident=true;
+   m->bbp_after_mac_mode=m->mac_policy_validate=m->mac_fce_validate=true;
+   m->clock_submitted=false;
+   m->clock=(struct mt76_clock_probe){.attempted=true,.complete=true,.reads=6,.pbf_before=0x80c00,.pbf_after=0x80c00};
+   m->mac_route.before[0]=0x03ff0223;m->mac_route.before[1]=0x41201;
+   if(fault==23)f->home_resident=false;
+   if(fault==24)f->preparation.attempted=true;
+   if(fault==25)m->mac_route.before[0]=0x03ff0233;
+   if(fault==26)m->mac_route.before[1]=0x41040;
+   if(fault==27)m->mac_policy_validate=false;
+   if(fault==28)m->bbp_after_mac_mode=false;
+  }
   f->buffer=tx;f->buffer_phys=0x10000;f->ep=(struct xhci_bulk_endpoint){.ring=out,.ring_phys=0x9000,.cycle=true,.dci=16};
   m->buffer=rx;m->buffer_phys=0x20000;m->response=(struct xhci_bulk_endpoint){.ring=in,.ring_phys=0xb000,.cycle=true,.dci=11};
   xhci.db_base=0x1000;xhci.rt_base=0x2000;xhci.event_ring=events;xhci.event_cycle=true;
