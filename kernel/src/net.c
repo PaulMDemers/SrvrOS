@@ -4237,6 +4237,7 @@ int64_t net_status_info(struct srv_net_status_info *info) {
         info->link_flags=SRV_NET_LINK_KNOWN|(link.up?SRV_NET_LINK_UP:0)|(link.full_duplex?SRV_NET_LINK_FULL_DUPLEX:0)|(link.duplex_known?SRV_NET_LINK_DUPLEX_KNOWN:0);
         info->link_speed_mbps=link.speed_mbps;
     }
+    if (bounded_connection.started) info->link_flags |= SRV_NET_LINK_CLIENT_ONLY;
     info->worker_started = worker_started ? 1 : 0;
     info->dhcp_configured = dhcp_configured ? 1 : 0;
     info->tcp_connection_capacity = TCP_MAX_CONNECTIONS;
@@ -4362,7 +4363,10 @@ int64_t net_ping(uint32_t remote_ip, uint16_t sequence, uint64_t timeout_ticks, 
 }
 
 int64_t net_listen_with_ttl(uint16_t port, uint8_t ttl) {
-    if (!initialized || port == 0) {
+    /* An independent listener would outlive the user-controlled connection
+     * and prevent probe_worker_table_empty() at disconnect. This policy
+     * also holds during the gap between connection generations. */
+    if (!initialized || bounded_connection.started || port == 0) {
         return -1;
     }
 

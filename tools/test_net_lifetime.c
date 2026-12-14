@@ -95,7 +95,11 @@ static void inherited_connection(void) {
     }
 }
 static void inherited_backlog(void) {
-    reset();uint64_t listener=net_listen(8080);assert((int64_t)listener>0);
+    reset();
+    bounded_connection.started=true;
+    assert(net_listen(80)<0 && net_listen_with_ttl(8080,10)<0 && !listeners[0].used);
+    bounded_connection.started=false;
+    uint64_t listener=net_listen(8080);assert((int64_t)listener>0);
     assert(!net_hold(listener));
     uint8_t mac[6]={2,0,0,0,0,2};
     struct tcp_connection *c=alloc_connection(8080,0x0a000202,40000,mac);assert(c);
