@@ -44,6 +44,17 @@ driver never treats this as a disconnect or reuses the failed rings.
 
 In a saved exit log, `air-edimax-rejected` identifies the last handshake
 step and `air-edimax-abort` records whether the outer driver released USB.
+
+After WPA2, Air Home allows one DHCP Request retry when the original
+transmission has completed and the transport is idle. The two-second
+deadline remains fixed. A verified timeout, polling limit or NAK before
+worker startup can release the controller through a separate cleanup path.
+It checks the original network scope, deconfigures IPv4, erases the keys,
+sends Leave and verifies the ordinary endpoint, DMA and provider retirement
+conditions. The failed connection cannot be reused. Check
+`air-edimax-dhcp-abort` for the attempt, reason and retry count, then
+`wifi-desktop-reconnect5-final` for provider retirement and safe return.
+
 An unresolved transfer or failed restore still stops the machine without
 writing to storage on that controller. Photograph the stop screen. Its
 upload count distinguishes cold (6) and resident (0) after successful radio

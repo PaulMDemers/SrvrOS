@@ -6774,6 +6774,13 @@ test-xhci-wifi-desktop: build/tests/xhci-stack5-host$(HOST_EXE)
 	$< --desktop-home-reject 68
 	$< --desktop-home-reject 25
 	$< --desktop-home-reject 26
+	$< --desktop-home-dhcp 77
+	$< --desktop-home-dhcp 58
+	$< --desktop-home-dhcp 76
+	$< --desktop-home-dhcp 42
+	$< --desktop-home-dhcp 56
+	$< --desktop-home-dhcp 142
+	$< --desktop-home-dhcp 242
 	$< --desktop-reattach
 	$< --desktop-replug
 	$< --desktop-active-remove 0

@@ -9,6 +9,7 @@ static enum mt76_join5_send wifi_stack5_window(void *,struct wpa2_ccmp *,uint64_
 static bool wifi_stack5_complete(void);
 static void wifi_stack5_emit(void);
 static bool wifi_http5_failed_connection_closed(void);
+static bool wifi_desktop5_dhcp_closed(bool detached);
 static bool wifi_http5_data_radio_ready(void);
 #define WIFI_STREAM5_RX 252u
 #define WIFI_STREAM5_TX 80u
@@ -830,17 +831,17 @@ static bool wifi_stream5_retire_dma(bool adapter_complete,bool never_installed){
 }
 static bool wifi_stream5_close(bool good,bool adapter_complete){
  bool accepted=good;
- /* Semantic failure is never success. Only the independently bound HTTP
-  * pre-handoff abort may request ordinary exact physical retirement afterward. */
- bool failed_http=!good && !adapter_complete && wifi_stream5.connection_mode &&
-  wifi_stream5.stack_mode && wifi_http5_failed_connection_closed();
- good=good || failed_http;
+ /* A verified worker-free abort may retire the transport. The caller
+  * still receives a failed connection and cannot reuse its stream. */
+ bool aborted=!good && !adapter_complete && wifi_stream5.connection_mode &&
+  wifi_stream5.stack_mode && (wifi_http5_failed_connection_closed() || wifi_desktop5_dhcp_closed(false));
+ good=good || aborted;
  /* Connection close proves restoration to the still-owned adapter window;
   * only the outer capture return may claim full adapter-parent restoration. */
  wifi_stream5.parent_complete=good && adapter_complete;
  if(!adapter_complete && (!wifi_stream5.connection_mode || !wifi_stream5_parent() ||
     !wifi_stream5.restored || wifi_stream5.active || wifi_stream5.failed ||
-    (!wifi_stream5.exchange.complete && !failed_http) || !wifi_stream5.exchange.keys_erased ||
+    (!wifi_stream5.exchange.complete && !aborted) || !wifi_stream5.exchange.keys_erased ||
     !wifi_stream5.exchange.leave_sent))good=false;
  if(good)good=wifi_stream5_retire_dma(adapter_complete,false);
  wifi_stream5.connection_closed=good && !adapter_complete;

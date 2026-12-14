@@ -143,6 +143,7 @@ static void stack_test_connection(unsigned generation){
   assert(!stack5_peer_open(reconnect_old_usb,reconnect_old_usb_size,frame,sizeof frame,&bytes,&pn));}
  http_peer_length=0;
  memset(&ap,0,sizeof ap);ap.case_id=connection_dhcp_fault?connection_dhcp_fault:55;
+ if(generation && reconnect_case_id==142)ap.case_id=42; /* No ACK on reconnect. */
  if(generation && reconnect_case_id==9){assert(reconnect_old_mpdu_size);memcpy(ap.response[0],reconnect_old_mpdu,reconnect_old_mpdu_size);ap.length[0]=reconnect_old_mpdu_size;ap.count=1;}
  sim.tx_seen=sim.rx_seen=sim.response=sim.index=sim.noise_left=0;sim.m1=sim.m3=false;
  if(!generation && reconnect_case_id==4){sim.fault=36;sim.fault_at=9;}
@@ -226,6 +227,7 @@ static void ap_udp_reply(const uint8_t *p,size_t n){
   if(rtl_station_no_offer && type==1)return;
 #endif
   if((ap.case_id==42 || ap.case_id==61) && type==3)return; /* no ACK, not a parser rejection */
+  if(ap.case_id==76 && type==3 && ap.dhcp==2)return; /* Lose just the first ACK. */
   body=274;ap_ip_header(r,p,17,8+body);memset(v,0,body);v[0]=2;v[1]=1;v[2]=6;memcpy(v+4,u+12,4);ap_p32(v+16,0x0a00020f);memcpy(v+28,hs_spa,6);ap_p32(v+236,0x63825363);unsigned at=240;v[at++]=53;v[at++]=1;v[at++]=type==1?2:5;
   const unsigned kinds[]={54,1,3,6,51};const uint32_t values[]={0x0a000202,0xffffff00,0x0a000202,0x0a000202,3600};for(unsigned i=0;i<5;i++){v[at++]=kinds[i];v[at++]=4;ap_p32(v+at,values[i]);at+=4;}v[at++]=255;assert(at==body);ap_p32(r+30,0xffffffff);ap_p16(r+24,0);ap_p16(r+24,~ap_sum(r+14,20,0));ap_p16(r+34,67);ap_p16(r+36,68);
 #ifdef SRVROS_RTL8188CU_IP_TEST
@@ -234,6 +236,7 @@ static void ap_udp_reply(const uint8_t *p,size_t n){
    memset(v+16,0,4);
   }
 #endif
+  if(ap.case_id==77 && type==3){v[242]=6;memset(v+16,0,4);}
   bool group_dhcp=type==1 && (ap.case_id==70 || ap.case_id==71);
 #ifdef SRVROS_RTL8188CU_IP_TEST
   group_dhcp|=bu_station_desktop_fixture;
@@ -1164,7 +1167,7 @@ static bool desktop_running(void *context){
    assert(!net_status_info(&connected) && connected.dhcp_configured &&
           (connected.link_flags&SRV_NET_LINK_CLIENT_ONLY) && !connected.listener_count);
   }
-  assert(ap.dhcp==2 && ap.dhcp_xid && desktop_data_windows<2);
+  assert(ap.dhcp==(ap.case_id==76?3u:2u) && ap.dhcp_xid && desktop_data_windows<2);
   desktop_dhcp_ids[desktop_data_windows]=ap.dhcp_xid;
   uint32_t resolved=0;
   desktop_wait_service=true;
@@ -1189,6 +1192,38 @@ static bool desktop_running(void *context){
  assert(wifi_service_request(SRV_WIFI_DISCONNECT,&req)==SRV_WIFI_OK);
  ap.closed=true;
  return true;
+}
+static void desktop_home_dhcp_failure(unsigned which){
+ probe_setup(0);test_io_gate_allowed=desktop_timer_running=desktop_replug_wait_service=true;
+ unsigned slot=which==142;
+ bool parent_failed=which==242;
+ if(slot)reconnect_case_id=which;
+ else connection_dhcp_fault=parent_failed?42:which;
+ sim.parent_after_fail=parent_failed;
+ memset(sim.credential,0,sizeof sim.credential);
+ assert(!xhci_wifi_home_run(&ap,desktop_begin,desktop_running,hs_pmk));
+ const struct net_bounded_probe *p=&wifi_desktop5.scopes[slot];
+ const struct mt76_wpa5 *e=&wifi_stream5.exchange;
+ if(which==58){
+  assert(ap.held_ticket && !p->disconnected && !wifi_stream5.retired);
+  assert(!xhci_wifi_desktop5_return_safe() && test_io_active && !wifi_home_pmk);
+  puts("Home DHCP: PASS unconfirmed USB transmission holds controller");
+  return;
+ }
+ assert(e->keys_activated && e->keys_erased && e->leave_sent && !e->unsafe && !e->complete);
+ assert(p->failed && p->protocol_failed && p->closed && p->disconnected);
+ assert(p->dhcp_observation.end_reason==(which==77?NET_DHCP_NAK:NET_DHCP_TIME_LIMIT));
+ assert(p->dhcp_observation.request_retries==(which==56 || which==77?0u:1u));
+ assert(wifi_desktop5.connections==slot && wifi_desktop5.disconnects==slot && desktop_data_windows==slot);
+ assert(!wifi_home_pmk && !wifi_desktop5.connected && !wifi_desktop5.data_verified[slot]);
+ assert(wifi_stream5.connection_closed && wifi_stream5.retired && wifi_stack5.detached);
+ assert(xhci_wifi_desktop5_return_safe()==!parent_failed && test_io_active==parent_failed);
+ if(!parent_failed)assert(wifi_stack5_net.state==MT76_NET5_RETIRED);
+ struct srv_wifi_snapshot view;
+ assert(!wifi_service_snapshot(wifi_desktop5.owner,&view) && (view.flags&SRV_WIFI_FAILED));
+ printf("Home DHCP: PASS case=%u attempt=%u reason=%llu retries=%llu DMA retired, USB held=%u\n",
+  which,slot+1,(unsigned long long)p->dhcp_observation.end_reason,
+  (unsigned long long)p->dhcp_observation.request_retries,parent_failed);
 }
 static void desktop_home_reject(unsigned which){
  probe_setup(0);test_io_gate_allowed=desktop_timer_running=true;
@@ -2168,6 +2203,15 @@ int STACK5_TEST_MAIN(int argc,char **argv){
  if(argc==2 && !strcmp(argv[1],"--desktop-hub-reconnect")){desktop_hub_case(false,true);return 0;}
  if(argc==2 && !strcmp(argv[1],"--desktop-removed")){desktop_case(true);return 0;}
  if(argc==2 && !strcmp(argv[1],"--desktop-reconnect")){desktop_reconnect_case(false);return 0;}
+ if(argc==3 && !strcmp(argv[1],"--desktop-home-dhcp")){
+  unsigned which=(unsigned)strtoul(argv[2],NULL,0);
+  if(which==76){
+   connection_dhcp_fault=76;
+   desktop_reconnect_case(true);
+   for(unsigned i=0;i<2;i++)assert(wifi_desktop5.scopes[i].dhcp_observation.request_retries==1);
+  }else desktop_home_dhcp_failure(which);
+  return 0;
+ }
  if(argc==3 && !strcmp(argv[1],"--desktop-home-reject")){desktop_home_reject((unsigned)strtoul(argv[2],NULL,0));return 0;}
  if(argc==2 && !strcmp(argv[1],"--desktop-home")){desktop_reconnect_case(true);return 0;}
  if(argc==3 && !strcmp(argv[1],"--desktop-active-remove")){

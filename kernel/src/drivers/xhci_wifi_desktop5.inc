@@ -113,6 +113,16 @@ static bool wifi_desktop5_root_absent(void){
  uint32_t state=op_read32(port_offset(d->port_id-1));
  return state!=UINT32_MAX && !(state&XHCI_PORTSC_CCS);
 }
+static bool wifi_desktop5_dhcp_idle(void *context,uint64_t epoch){
+ return wifi_stack5_probe_retry(context,epoch) && !wifi_stream5.ready_rx &&
+  !wifi_stream5.loan.ticket && !wifi_stream5.cached_present && !wifi_stack5.boundary &&
+  !wifi_fence5_native.round && !xhci.command_pending;
+}
+static bool wifi_desktop5_dhcp_refused(const struct net_bounded_probe *p){
+ const struct net_dhcp_observation *o=&p->dhcp_observation;
+ return p->failed && p->protocol_failed && o->started && o->finished && !o->success && !o->configured &&
+  (o->end_reason==NET_DHCP_TIME_LIMIT || o->end_reason==NET_DHCP_POLL_LIMIT || o->end_reason==NET_DHCP_NAK);
+}
 static bool wifi_desktop5_data(void *context,struct mt76_net5 *provider){
  if(context!=&wifi_desktop5 || provider!=&wifi_stack5_net || !wifi_desktop5.gate)return false;
  wifi_desktop5_gate_end();
@@ -123,7 +133,13 @@ static bool wifi_desktop5_data(void *context,struct mt76_net5 *provider){
  uint64_t now=timer_monotonic_us();
  bool live=now<=UINT64_MAX-WIFI_STACK5_TOTAL_US &&
   net_bounded_probe_init_connection(scope,io,&provider->ops,provider->epoch,now+WIFI_STACK5_TOTAL_US) &&
-  net_dhcp_request_bounded(scope)>0 && net_bounded_connection_start_worker(scope,wifi_desktop5_io_safe);
+  (wifi_home_pmk?net_dhcp_request_connection(scope,wifi_desktop5_dhcp_idle):net_dhcp_request_bounded(scope))>0 &&
+  net_bounded_connection_start_worker(scope,wifi_desktop5_io_safe);
+ /* Close only a verified protocol failure before any worker handoff.
+  * The provider, keys, RX endpoint and DMA still belong to this stream. */
+ if(!live && wifi_home_pmk && wifi_desktop5_dhcp_refused(scope) &&
+    wifi_desktop5_dhcp_idle(&wifi_stream5,provider->epoch))
+  (void)net_bounded_connection_abort_bootstrap(scope);
  if(!live && scope->identity && !scope->closed)(void)net_bounded_probe_finish(scope);
  if(live && (wifi_home_pmk || wifi_desktop5.replug || wifi_desktop5.active_remove || wifi_desktop5_hub_trial()))
   wifi_desktop5.data_verified[slot]=wifi_desktop5_verify_data(provider->epoch);
@@ -180,6 +196,33 @@ static void wifi_desktop5_setup_stream(void){
 static bool wifi_desktop5_closed(void){
  return wifi_reconnect5_closed_state(&wifi_stream5,wifi_stream5.epoch,&wifi_stream5.dma,false,true);
 }
+/* Bind the software abort to this exact Home attempt on both sides of
+ * physical retirement. Neither an earlier generation nor a worker failure
+ * can authorize a detach. */
+static bool wifi_desktop5_dhcp_closed(bool detached){
+ unsigned slot=wifi_desktop5.connections;
+ if(!wifi_home_pmk || !wifi_desktop5.gate || !wifi_desktop5.started || !wifi_desktop5.reconnect ||
+    slot>1 || !wifi_desktop5.connect.serial || wifi_desktop5.disconnect.serial || wifi_desktop5.connected ||
+    wifi_stream5_current!=&wifi_stream5_slots[slot] || wifi_stack5_current!=&wifi_stack5_slots[slot] ||
+    wifi_stack5.context!=&wifi_desktop5 || wifi_stack5.exercise!=wifi_desktop5_data)return false;
+ const struct net_bounded_probe *p=&wifi_desktop5.scopes[slot];
+ const struct wifi_stream5_state *s=&wifi_stream5;
+ const struct mt76_wpa5 *e=&s->exchange;
+ const struct mt76_net5 *n=&wifi_stack5_net;
+ return p->identity==(uintptr_t)p && p->connection_scope && p->epoch==s->epoch && p->epoch_guard==s->epoch &&
+  wifi_desktop5_dhcp_refused(p) && p->disconnected && p->closed && !p->source && !p->station && !p->busy && !p->checking &&
+  s->d==wifi_desktop5.device && wifi_desktop5_driver_bound(s->d) && s->resident && s->paired &&
+  !s->complete && s->restored && s->phase==9 && s->closed && !s->active && !s->data_active &&
+  !s->pending[0] && !s->pending[1] && !s->ready_rx && !s->loan.ticket && !s->cached_present &&
+  !s->dma.faults && s->dma.borrowed==s->dma.released && s->posts[0]==s->completions[0] &&
+  e->generation==s->epoch && !e->complete && !e->unsafe && !e->session_active && !e->session_busy &&
+  e->keys_activated && e->leave_sent && e->keys_erased && !e->handshake.keys_may_live &&
+  wpa2_ccmp_erased(&e->keys,s->epoch) && !wifi_stack5.failed && !wifi_stack5.running &&
+  !wifi_stack5.tx_token && !wifi_stack5.exercise_complete && !n->pending && !n->count &&
+  !n->faults && !n->dropped && n->enqueued==n->submitted && n->submitted==n->completed &&
+  (detached?(s->connection_closed && s->retired && wifi_stack5.detached):
+   (n->attached && n->epoch==s->epoch && n->state==MT76_NET5_CLOSING && n->io.context==s));
+}
 /* A failed Home handshake before key installation never entered the
  * data callback. There is no worker or new network registration to detach.
  * End this attempt permanently without transmitting a Leave, retrying,
@@ -226,9 +269,17 @@ static bool wifi_desktop5_retire_connection(void){
    (uint64_t)e->m2_sent,(uint64_t)e->m3_mic,(uint64_t)e->status);
   return true;
  }
- if(!completed || !wifi_desktop5.scopes[slot].disconnected ||
+ bool aborted=!inspected && wifi_stream5.connection_closed && wifi_desktop5_dhcp_closed(false);
+ if((!completed && !aborted) || !wifi_desktop5.scopes[slot].disconnected ||
     !wifi_stack5_retirement(&wifi_stream5,wifi_stream5.epoch))return false;
  wifi_stack5.detached=mt76_net5_finish_detach(&wifi_stack5_net,wifi_stream5.epoch);
+ if(aborted){
+  if(!wifi_stack5.detached || !wifi_reconnect5_closed_state(&wifi_stream5,wifi_stream5.epoch,&wifi_stream5.dma,true,true))return false;
+  const struct net_dhcp_observation *o=&wifi_desktop5.scopes[slot].dhcp_observation;
+  console_printf("air-edimax-dhcp-abort: generation=%u reason=%u retries=%u dma_retired=1\n",
+   (uint64_t)slot+1,o->end_reason,o->request_retries);
+  return true;
+ }
  if(!wifi_stack5.detached || !wifi_desktop5_closed())return false;
  wifi_desktop5.epochs[slot]=wifi_stream5.epoch;
  wifi_desktop5.tokens[slot]=wifi_stack5_net.next_token;
@@ -568,6 +619,13 @@ void xhci_wifi_desktop5_print_hold(void){
  /* Controller state is frozen. Read only cached counters, never touch
   * the USB disk, key material, packet data or adapter registers here. */
  if(wifi_desktop5.device){
+  const char *mode=wifi_desktop5.device->firmware.home_resident?"resident":
+    wifi_desktop5.device->firmware.chunk?"uploaded":"unknown";
+  const char *stage=!s->attempted?"setup":!e->auth_matched?"authentication":
+    !e->assoc_matched?"association":!e->keys_activated?"WPA2":
+    !dh->success?"DHCP":!wifi_desktop5.connected?"network startup":
+    !wifi_desktop5.disconnect.serial?"connected":"disconnect";
+  console_printf("Last stage: %s   Firmware: %s   Attempt: %u\n",stage,mode,(uint64_t)slot+1);
   console_printf("Edimax attempt %u  upload chunks %u  USB commands %u  fault line %u / %u\n",
    (uint64_t)slot+1,(uint64_t)wifi_desktop5.device->firmware.chunk,(uint64_t)s->commands,
    (uint64_t)s->fault_line,(uint64_t)wifi_stack5.fault_line);
@@ -578,8 +636,8 @@ void xhci_wifi_desktop5_print_hold(void){
  console_printf("Replies auth=%u assoc=%u M1=%u M3=%u reject=%u\n",
   (uint64_t)e->responses[0].result,(uint64_t)e->responses[1].result,(uint64_t)e->responses[2].result,
   (uint64_t)e->responses[3].result,(uint64_t)e->responses[3].reject);
- console_printf("DHCP discover=%u offer=%u request=%u ack=%u end=%u error=%u closed=%u\n",
-  dh->discovers,dh->offers,dh->requests,dh->acks,dh->end_reason,(uint64_t)p->failed,(uint64_t)p->closed);
+ console_printf("DHCP discover=%u offer=%u request=%u ack=%u end=%u error=%u closed=%u retry=%u\n",
+  dh->discovers,dh->offers,dh->requests,dh->acks,dh->end_reason,(uint64_t)p->failed,(uint64_t)p->closed,dh->request_retries);
  console_printf("TX %u/%u RX %u/%u stops=%u/%u restored=%u DMA faults=%u event=%u\n",
   s->completions[0],s->posts[0],s->completions[1],s->posts[1],(uint64_t)s->stop_events[0],
   (uint64_t)s->stop_events[1],(uint64_t)s->restored,s->dma.faults,(uint64_t)(s->fault_event.status>>24));
