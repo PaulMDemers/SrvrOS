@@ -11,7 +11,26 @@ revision `0100` at high speed on root port 1 and the workspace on port 2.
 The installed firmware and upstream license match the package pins.
 This branch reuses the [native MT7610 provider](../usb-wifi.md) and the
 ordinary Home display lifetime. The Pro's multi-adapter selection in PR 590
-remains separate. Air Wi-Fi awaits physical evidence.
+remains separate.
+
+### First physical Wi-Fi connection
+
+Release `77eba932aa0484a7` from `a4eefefb6` used Apps `c2cc1dc`, UI
+`4c05fc0` and Ports `6c30b9a`. The warm session `0006628d2d33946e-00`
+read MCU status 1 and correctly refused cold upload. The identical image
+after shutdown and adapter power removal produced session
+`0006628d4820201a-00`. All six firmware chunks transferred. Settings
+queued Connect and Disconnect for generation 1. WPA2, DHCP, gateway
+ping and DNS succeeded. The provider completed 11 submissions with no
+pending request or provider fault and retired safely. The display retired
+969 presentations including handback for 968 frames. Ubuntu returned with
+the previous recovery payload intact and no pending one-shot.
+
+The operator stopped after one cycle. Reconnect remains untested on the Air.
+The next build adds an Air-only startup path for an already-running MCU,
+offline Home notices for radio or discovery failure, and explicit instructions
+to reselect the network. The cold uploader still refuses running firmware.
+Both the warm path and reconnect need a fresh physical result.
 
 Build and check with `make air72-desktop test-air-home-wifi test-intel-gt-desktop`.
 Use `tools/wifi_firmware_package.py` to prepare the local firmware and license
@@ -22,12 +41,15 @@ against that exact release. Both VM boots must open and reopen Home
 without a password prompt or radio activity. The regular ECM recipe stays
 available by omitting the package. Do not add a PMK or a startup journal.
 
-For the first hardware run, leave AC, the Edimax and Home attached.
+For the warm test, restart from Ubuntu with AC, the Edimax and Home attached.
+Keep the adapter powered. Check the returned `air-edimax-start` mode.
+A cold upload on restart establishes only the cold path.
 The supported target is the existing single WPA2 network on channel 161.
 The local prompt takes a hidden US-layout passphrase of 8–63 printable
 ASCII characters. Empty Return opens offline Home. The key only serves
 this first desktop session. Select the network in Settings, connect, move
-the window and disconnect. Repeat once, then use Control + Option + Escape.
+the window and disconnect. Reselect the row, connect, wait for Connected
+and disconnect again. Then use Control + Option + Escape.
 At the monitor wait for the log save, then run `reboot`. If the driver
 retains USB ownership, photograph the stop screen and follow its instructions.
 
@@ -36,6 +58,8 @@ After read-only return collection, run
 It checks the last Home session for two `air-edimax-data` records
 with DHCP, gateway ping and DNS, separate connection epochs, two disconnects,
 provider retirement, safe return, native display close and a clean Home exit.
+One verified cycle with no second request exits with status 2. A failed
+check exits with status 1. Only a full pass returns 0.
 Automatic network services stay pending while the connection belongs to
 Home. See [session-owned networking](../wifi-connection-lifecycle.md#session-owned-networking).
 The logger pauses periodic USB writes during radio use. An incomplete exit

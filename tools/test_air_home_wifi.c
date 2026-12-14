@@ -34,7 +34,7 @@ const struct initramfs_file *initramfs_find(const char *path) {
     return &fw;
 }
 static bool xhci_wifi_home_ready(void) {return available;}
-static bool xhci_wifi_capture_firmware(const uint8_t *image,uint64_t n) {return n==2 && !memcmp(image,"fw",2);}
+static bool xhci_wifi_home_firmware(const uint8_t *image,uint64_t n) {return n==2 && !memcmp(image,"fw",2);}
 static bool xhci_wifi_cal5_cleanup_enable(void) {return true;}
 static bool xhci_wifi_cal5_prime_enable(void) {return true;}
 static bool xhci_wifi_cal5_survey_enable(void) {return true;}
@@ -47,7 +47,7 @@ static void erased(void) {
     for(unsigned i=0;i<32;i++) assert(!borrowed[i]);
 }
 static bool process_run_elf_args(const char *path,const char *args) {
-    assert(!strcmp(path,"/fat/bin/deskd") && !strcmp(args,"--home-apps"));
+    assert(!strcmp(path,"/fat/bin/deskd") && !strcmp(args,"--home-wifi-radio"));
     erased();
     offline++;
     return true;

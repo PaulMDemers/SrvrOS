@@ -1,4 +1,4 @@
-/* Explicit firmware diagnostic only. No network provider or RF setup. */
+/* Firmware transport shared by diagnostics and Home. No RF setup here. */
 static bool wifi_firmware_owned(struct xhci_device *d) {
     return !xhci.stopping && !d->removed && !d->retiring && d->firmware.active && d->firmware.configured && !d->firmware.failed &&
         !d->ep0_quarantined && d->wifi_probe_ok &&
@@ -176,9 +176,10 @@ static bool wifi_fw_control(struct xhci_device *d,const struct usb_setup_packet 
     return wifi_fw_control_once(d,setup,d->descriptor_buffer_phys,length,in,actual);
 }
 
-static bool wifi_fw_read(void *context,uint32_t address,uint32_t *value) {
+static bool wifi_fw_read_mode(void *context,uint32_t address,uint32_t *value,bool home) {
     struct xhci_device *d=context;*value=0;
-    if(!wifi_firmware_owned(d) || (address!=0x80 && address!=0x20 && address!=0x730 && address!=0x238 && address!=0x1004 && address!=0x9a8))return false;
+    if(!wifi_firmware_owned(d) || (address!=0x80 && address!=0x20 && address!=0x730 && address!=0x238 && address!=0x1004 && address!=0x9a8 &&
+        !(home && (address==0x208 || address==0x1200))))return false;
     struct usb_setup_packet setup={.request_type=0xc0,.request=7,.index=(uint16_t)address,.length=4};int actual;
     if(!wifi_fw_control(d,&setup,d->descriptor_buffer_phys,4,true,&actual) || actual!=4)return wifi_firmware_fail(d);
     for(unsigned i=0;i<4;i++)*value|=(uint32_t)d->descriptor_buffer[i]<<(8*i);
@@ -191,6 +192,12 @@ static bool wifi_fw_read(void *context,uint32_t address,uint32_t *value) {
     if(address==0x238){d->firmware.cfg=*value;d->firmware.cfg_valid=true;}
     if(address==0x9a8){d->firmware.descriptor=*value;d->firmware.descriptor_valid=true;}
     return true;
+}
+static bool wifi_fw_read(void *context,uint32_t address,uint32_t *value) {
+    return wifi_fw_read_mode(context,address,value,false);
+}
+static bool wifi_home_read(void *context,uint32_t address,uint32_t *value) {
+    return wifi_fw_read_mode(context,address,value,true);
 }
 static bool wifi_fw_write(void *context,uint32_t address,uint32_t value) {
     struct xhci_device *d=context;struct xhci_wifi_firmware *f=&d->firmware;
@@ -276,7 +283,8 @@ static int wifi_fw_activate(void *context,const uint8_t *data,size_t size) {
     if(!wifi_fw_control(d,&setup,d->descriptor_buffer_phys,64,false,&actual) || actual!=64){wifi_firmware_fail(d);return -1;}
     f->phase=4;return 64;
 }
-bool xhci_wifi_capture_firmware(const uint8_t *image,uint64_t size) {
+static bool wifi_firmware_start(const uint8_t *image,uint64_t size,bool home) {
+    if(home && !xhci_wifi_home_ready())return false;
     if(!wifi_firmware_enabled || !mt76_firmware_verified(image,size)) {
         console_write("wifi-firmware: refused missing/unpinned image\n");return false;
     }
@@ -289,8 +297,20 @@ bool xhci_wifi_capture_firmware(const uint8_t *image,uint64_t size) {
         f->attempted=true;f->active=true;f->image=image;f->image_size=size;
         f->preparation.mac_startup=wifi_mac_startup;
         struct mt76_prepare_io prep={{d,wifi_fw_read,wifi_fw_write,wifi_fw_delay},wifi_fw_reset};
-        enum mt76_upload_status status=mt76_prepare_firmware(&f->preparation,&prep,&d->wifi_identity);
-        if(status==MT76_UPLOAD_OK) {
+        enum mt76_home_start mode=MT76_HOME_COLD;
+        if(home) {
+            struct mt76_home_state state={0};
+            const struct mt76_register_io regs={d,wifi_home_read,wifi_fw_write,wifi_fw_delay};
+            mode=mt76_home_startup(&state,&regs,&d->wifi_identity);
+            console_printf("air-edimax-start: mode=%s step=%u mcu=%x mac=%x usb=%x wpdma=%x status=%x\n",
+                mode==MT76_HOME_COLD?"cold":mode==MT76_HOME_RESIDENT?"resident":"refused",
+                (uint64_t)state.step,(uint64_t)state.mcu,(uint64_t)state.mac,
+                (uint64_t)state.usb,(uint64_t)state.wpdma,(uint64_t)state.status);
+        }
+        enum mt76_upload_status status=MT76_UPLOAD_REFUSED;
+        if(mode==MT76_HOME_RESIDENT)status=MT76_UPLOAD_OK;
+        if(mode==MT76_HOME_COLD)status=mt76_prepare_firmware(&f->preparation,&prep,&d->wifi_identity);
+        if(mode==MT76_HOME_COLD && status==MT76_UPLOAD_OK) {
             struct mt76_firmware_io io={d,wifi_fw_authorize,wifi_fw_fce,wifi_fw_read,wifi_fw_write,wifi_fw_bulk,wifi_fw_activate,wifi_fw_delay};
             status=mt76_upload_firmware(&f->upload,&io,&d->wifi_identity,image,size,f->scratch,MT76_FW_PACKET_MAX);
         }
@@ -300,7 +320,7 @@ bool xhci_wifi_capture_firmware(const uint8_t *image,uint64_t size) {
             disabled=wifi_firmware_owned(d) && wifi_fw_read(d,0x1004,&mac) && mac==0x20;
             /* A successful activation which changed MAC state is a failed
              * diagnostic; make one bounded attempt to disable MAC again. */
-            if(!disabled && wifi_firmware_owned(d))wifi_fw_write(d,0x1004,0x20);
+            if(mode==MT76_HOME_COLD && !disabled && wifi_firmware_owned(d))wifi_fw_write(d,0x1004,0x20);
         }
         /* Report cached state after the attempt, without adding hardware reads or
          * logging inside readiness polling. This distinguishes refusal gates. */
@@ -333,4 +353,11 @@ bool xhci_wifi_capture_firmware(const uint8_t *image,uint64_t size) {
         f->active=false;
     }
     return found && success;
+}
+
+bool xhci_wifi_capture_firmware(const uint8_t *image,uint64_t size) {
+    return wifi_firmware_start(image,size,false);
+}
+bool xhci_wifi_home_firmware(const uint8_t *image,uint64_t size) {
+    return wifi_firmware_start(image,size,true);
 }

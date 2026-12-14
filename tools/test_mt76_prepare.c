@@ -8,12 +8,37 @@ static const struct op expected[]={
  {'w',0x800,1},{'w',0x9a0,0x400230},{'w',0x9a4,1},{'w',0x9c4,0x44},
  {'w',0xa6c,3},{'r',0x238,0xc00020},{'w',0x238,0xc10020},{'w',0x238,0xc00020},{'r',0x1004,0x20}
 };
-struct fake {unsigned calls,fail,bad_read;uint32_t bad_value;bool clock_wait,startup;};
+/* The resident path cannot reach reset, bulk transfer or RF registers.
+ * Replay the exact cold-session clock tuple and an idle inherited MAC. */
+static const struct op resident[]={
+ {'r',0x730,1},{'r',0x80,0xff000002},{'w',0x80,0xff000003},{'d',20,0},
+ {'r',0x80,0xff000003},{'r',0x20,0xc017ff},{'r',0x1004,0},
+ {'r',0x238,0xc00020},{'r',0x208,0x40000050},{'r',0x1200,0},
+ {'r',0x730,1},{'r',0x1004,0},{'w',0x1004,0x20},{'r',0x1004,0x20},
+ {'w',0x238,0xc00000},{'r',0x238,0xc00000},
+ {'r',0x238,0xc00000},{'r',0x208,0x40000050},{'r',0x1200,0},
+ {'r',0x1004,0x20},{'r',0x730,1}
+};
+struct fake {unsigned calls,fail,bad_read,busy;uint32_t bad_value;bool clock_wait,startup,home;};
 static bool operation(struct fake *f,char kind,uint32_t address,uint32_t *value) {
  unsigned i=f->calls++;
  if(f->clock_wait && i>=5) {
   assert(address==((i-5)%2?20u:0x20u) && kind==((i-5)%2?'d':'r'));
   if(kind=='r')*value=0;
+  return f->calls!=f->fail;
+ }
+ if(f->home){
+  if(f->busy && i>=7) {
+   unsigned j=(i-7)%4;
+   if(j==3){assert(kind=='d' && address==20);return true;}
+   assert(kind=='r' && address==resident[7+j].address);
+   *value=j+1==f->busy?(uint32_t[]){1u<<31,2,1}[j]:0;
+   return true;
+  }
+  assert(i<sizeof resident/sizeof resident[0]);
+  assert(kind==resident[i].kind && address==resident[i].address);
+  if(kind=='w')assert(*value==resident[i].value);
+  if(kind=='r')*value=f->bad_read==f->calls?f->bad_value:resident[i].value;
   return f->calls!=f->fail;
  }
  if(f->startup && i==22) {
@@ -37,7 +62,43 @@ static enum mt76_upload_status run(struct fake *f,struct mt76_prepare_session *s
  struct mt76_identity id={0x76100002,0x76502000};
  return mt76_prepare_firmware(s,&io,&id);
 }
+static void check_home(void) {
+ const struct mt76_identity id={0x76100002,0x76502000};
+ struct fake f={.home=true};
+ struct mt76_register_io r={&f,readreg,writereg,delay};
+ struct mt76_home_state s={0};
+ assert(mt76_home_startup(&s,&r,&id)==MT76_HOME_RESIDENT && s.step==8);
+ unsigned total=sizeof resident/sizeof resident[0];
+ assert(f.calls==total);
+ assert(mt76_home_startup(&s,&r,&id)==MT76_HOME_REFUSED && f.calls==total);
+ for(unsigned i=1;i<=total;i++) {
+  f=(struct fake){.home=true,.fail=i};s=(struct mt76_home_state){0};
+  assert(mt76_home_startup(&s,&r,&id)==MT76_HOME_REFUSED && f.calls==i);
+  assert(mt76_home_startup(&s,&r,&id)==MT76_HOME_REFUSED && f.calls==i);
+  if(resident[i-1].kind=='r'){
+   f=(struct fake){.home=true,.bad_read=i,.bad_value=UINT32_MAX};s=(struct mt76_home_state){0};
+   assert(mt76_home_startup(&s,&r,&id)==MT76_HOME_REFUSED && f.calls==i);
+  }
+ }
+ const unsigned reject[]={1,7,11,12,14,16,17,20,21};
+ const unsigned bad[]={3,0xc,0,0x20,0x2c,0xc00020,0xc00020,0,0};
+ for(unsigned i=0;i<sizeof reject/sizeof reject[0];i++) {
+  f=(struct fake){.home=true,.bad_read=reject[i],.bad_value=bad[i]};s=(struct mt76_home_state){0};
+  assert(mt76_home_startup(&s,&r,&id)==MT76_HOME_REFUSED);
+ }
+ for(unsigned i=0;i<3;i++){
+  f=(struct fake){.home=true,.busy=i+1};s=(struct mt76_home_state){0};
+  assert(mt76_home_startup(&s,&r,&id)==MT76_HOME_REFUSED && s.step==4 && f.calls==407);
+ }
+ f=(struct fake){.home=true,.bad_read=1};s=(struct mt76_home_state){0};
+ assert(mt76_home_startup(&s,&r,&id)==MT76_HOME_COLD && f.calls==1);
+ f=(struct fake){.home=true,.clock_wait=true};s=(struct mt76_home_state){0};
+ assert(mt76_home_startup(&s,&r,&id)==MT76_HOME_REFUSED && f.calls==204);
+ puts("mt76 Home PASS resident startup, cold selection, busy DMA, failed clocks and every transport failure");
+}
+
 int main(void) {
+ check_home();
  struct fake f={0};struct mt76_prepare_session s={0};
  assert(run(&f,&s)==MT76_UPLOAD_OK && s.prepared && f.calls==23);
  assert(run(&f,&s)==MT76_UPLOAD_REFUSED && f.calls==23);

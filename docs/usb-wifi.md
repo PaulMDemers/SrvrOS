@@ -14,6 +14,17 @@ The [Air7,2 Home integration](machines/macbookair7-2-current.md#edimax-wi-fi-int
 uses a separate firmware-only package option and local session key.
 Do not reuse a Pro trial image or import its acceptance results.
 
+Air Home distinguishes a stopped MCU from a running one before upload.
+With status 0, the normal cold preparation checks status again before reset
+and upload. For status 1, Home follows the
+[Linux MT7610 precedent](https://github.com/torvalds/linux/blob/v6.18/drivers/net/wireless/mediatek/mt76/mt76x0/usb_mcu.c#L79-L91)
+for skipping firmware download. It checks chip identity, clocks, idle USB
+and packet DMA, and a disabled MAC before setting single-frame bulk mode.
+It rechecks that state and requires the normal MCU response, calibration and
+network checks. Unknown or unstable state stops startup. The pinned package
+authenticates the local image only. Status 1 cannot authenticate the bytes
+already running on the adapter. Diagnostic uploads keep their cold-only gate.
+
 The [MacBookPro11,2 integrated regression](machines/macbookpro11-2.md#integrated-three-adapter-regression)
 tracks the latest Edimax, RTL8188CUS and Netgear A6150 hardware results.
 USB Wi-Fi uses explicit trial profiles on that machine. The

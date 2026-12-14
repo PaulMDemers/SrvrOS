@@ -3048,7 +3048,10 @@ int main(int argc,char **argv) {
     int audio_io_smoke=argc==2 && (!strcmp(argv[1],"--audio-io-smoke") || !strcmp(argv[1],"--audio-io-attended-smoke"));
     int audio_io=audio_io_attended || audio_io_smoke || (argc==2 && !strcmp(argv[1],"--audio-io-stress"));
     int home_wifi=argc==2 && !strcmp(argv[1],"--home-wifi");
-    int ordinary_home=home_wifi || (argc==2 && !strcmp(argv[1],"--home-apps"));
+    int wifi_radio_failed=argc==2 && !strcmp(argv[1],"--home-wifi-radio");
+    int wifi_discovery_failed=argc==2 && !strcmp(argv[1],"--home-wifi-discovery");
+    int ordinary_home=home_wifi || wifi_radio_failed || wifi_discovery_failed ||
+        (argc==2 && !strcmp(argv[1],"--home-apps"));
     int home_apps=power_trial || navigation_trial || lifecycle_trial || audio_io || capacity_capture || battery_work || ordinary_home;
     int pool_wait=argc==2 && !strcmp(argv[1],"--file-pool-wait-smoke");
     int growth=argc==2 && !strcmp(argv[1],"--window-growth-smoke");
@@ -3141,7 +3144,11 @@ int main(int argc,char **argv) {
         ui_logger=NULL;(void)life_stop(&worker);(void)desk_launch_owner_finish(&worker.owner);gfx_console_mute(0);return 1;
     }
     s.capture_owner=&capture_worker;
-    if(home_wifi) spawn_app(&s,DESK_APP_SETTINGS,"--wifi");
+    if(wifi_radio_failed)
+        strcpy(s.scene.notice,"Offline. Edimax startup failed. Shut down and disconnect the adapter for 10 seconds.");
+    else if(wifi_discovery_failed)
+        strcpy(s.scene.notice,"Offline. Edimax started but the network could not be opened. Check the 5 GHz network.");
+    else if(home_wifi) spawn_app(&s,DESK_APP_SETTINGS,"--wifi");
     else if(s.account_session && !strcmp(s.home,"/fat/home/local-owner") && !access("/fat/account-trial/Checklist.txt",R_OK))
         spawn_app(&s,DESK_APP_TEXT,"/fat/account-trial/Checklist.txt");
     else if(control_capture)spawn_app(&s,DESK_APP_SYSTEM,control_manual?"--battery-controls":"--battery-control-capture");

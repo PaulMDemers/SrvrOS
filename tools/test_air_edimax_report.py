@@ -1,13 +1,20 @@
 import unittest
 
-from air_edimax_report import analyze
+from air_edimax_report import OneCycle, analyze
 
 RELEASE = "1234567890abcdef"
+COLD = """wifi-firmware-progress: prepared=1 reset=1 upload=1
+wifi-firmware: result=0 chunks=6 mac_disabled=1 quarantined=0
+"""
 LOG = f"""desktop-home: starting deskd; Ctrl+Alt+Esc returns to monitor
 air-edimax: starting radio and surveying the network
+{COLD}wifi-ui-command: role=settings action=connect result=0 generation=1
 air-edimax-data: version=1 epoch=1 dhcp=1 gateway_ping=1 dns=1
+wifi-ui-command: role=settings action=disconnect result=0 generation=1
 wifi-desktop5-connection: version=1 generation=1 epoch=1 token=3 disconnected=1 retired=1
+wifi-ui-command: role=settings action=connect result=0 generation=2
 air-edimax-data: version=1 epoch=2 dhcp=1 gateway_ping=1 dns=1
+wifi-ui-command: role=settings action=disconnect result=0 generation=2
 wifi-desktop5-connection: version=1 generation=2 epoch=2 token=7 disconnected=1 retired=1
 wifi-desktop-reconnect5-final: version=1 complete=1 connections=2 disconnects=2 provider_retired=1 return_safe=1
 air-edimax: prepared=1 launched=1 two_cycles=1 return_safe=1
@@ -21,6 +28,37 @@ desktop-home: returned complete=yes; Home remains mounted
 class AirEdimaxReport(unittest.TestCase):
     def test_retired(self):
         self.assertEqual(analyze(LOG, RELEASE), 222)
+
+    def test_one_cycle_requires_complete_evidence(self):
+        one = LOG[:LOG.index("wifi-ui-command: role=settings action=connect result=0 generation=2")]
+        one += LOG[LOG.index("wifi-desktop-reconnect5-final:"):].replace(
+            "complete=1 connections=2 disconnects=2", "complete=0 connections=1 disconnects=1").replace(
+            "two_cycles=1", "two_cycles=0")
+        with self.assertRaises(OneCycle):
+            analyze(one, RELEASE)
+        for bad in (one.replace("dns=1", "dns=0"), one.replace("retired=1", "retired=0"),
+                    one + "wifi-ui-command: role=settings action=connect result=0 generation=2\n"):
+            with self.assertRaises(ValueError) as error:
+                analyze(bad, RELEASE)
+            self.assertNotIsInstance(error.exception, OneCycle)
+
+    def test_firmware_modes(self):
+        prefix = """air-edimax-start: mode=resident step=8 mcu=0x0000000000000001
+wifi-firmware-progress: prepared=0 reset=0 upload=0
+wifi-firmware: result=0 chunks=0 mac_disabled=1 quarantined=0
+"""
+        def check(start):
+            return analyze(LOG.replace(COLD, start), RELEASE)
+        self.assertEqual(check(prefix), 222)
+        for missing in ("", prefix.split("\n", 1)[1], COLD.replace("chunks=6", "chunks=5")):
+            with self.assertRaises(ValueError):
+                check(missing)
+        self.assertEqual(check(prefix.replace("resident step=8 mcu=0x0000000000000001", "cold step=1 mcu=0")
+                                     .replace("prepared=0 reset=0 upload=0", "prepared=1 reset=1 upload=1")
+                                     .replace("chunks=0", "chunks=6")), 222)
+        for token in ("upload=0", "reset=0", "quarantined=0", "chunks=0", "step=8"):
+            with self.assertRaises(ValueError):
+                check(prefix.replace(token, token[:-1] + "1"))
 
     def test_incomplete_or_stale(self):
         for before, after in ((RELEASE, "0"*16), ("edimax5", "ecm"), ("dns=1", "dns=0"),

@@ -17,7 +17,7 @@ static bool air_wifi_prompt(uint8_t pmk[32]) {
                   "Use the US keyboard layout. The password is not saved.\n"
                   "Press Return on an empty line for offline Home.\n\n"
                   "In Settings, select the network and click Connect.\n"
-                  "After Connected, disconnect and repeat once. Keep both USB devices attached.\n"
+                  "After Connected, disconnect, select the row again, connect and disconnect once more.\n"
                   "Ctrl+Alt+Esc returns to the monitor.\n\nPassword: ");
     console_sync();
     for (;;) {
@@ -60,7 +60,7 @@ static bool air_wifi_run(void *context) {
     console_write("air-edimax: starting radio and surveying the network\n");
     console_sync();
     bool prepared=fw && xhci_wifi_home_ready() &&
-        xhci_wifi_capture_firmware(fw->data,fw->size) &&
+        xhci_wifi_home_firmware(fw->data,fw->size) &&
         xhci_wifi_cal5_cleanup_enable() && xhci_wifi_cal5_prime_enable() &&
         xhci_wifi_cal5_survey_enable() && xhci_wifi_join5_radio_enable();
     bool complete=prepared && xhci_wifi_home_run(&desktop,air_wifi_launch,wifi_desktop_running,pmk);
@@ -70,7 +70,8 @@ static bool air_wifi_run(void *context) {
         (uint64_t)prepared,(uint64_t)(desktop.pid>0),(uint64_t)complete,(uint64_t)safe);
     if(desktop.pid<=0) {
         console_write("air-edimax: network unavailable, opening offline Home\n");
-        return process_run_elf_args("/fat/bin/deskd","--home-apps");
+        return process_run_elf_args("/fat/bin/deskd",prepared ?
+            "--home-wifi-discovery" : "--home-wifi-radio");
     }
     if(!safe) {
         /* Retain the native I/O gate and device state. No filesystem or

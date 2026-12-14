@@ -4,6 +4,10 @@ from pathlib import Path
 import re
 
 
+class OneCycle(ValueError):
+    """First connection passed, but there is no second connection to verify."""
+
+
 def analyze(text, release):
     if not re.fullmatch("[0-9a-f]{16}", release):
         raise ValueError("invalid release")
@@ -31,10 +35,27 @@ def analyze(text, release):
             raise ValueError(f"expected one {tag} record, got {len(records)}")
         return records[0]
 
+    warm = False  # The first Air release recorded only the cold upload counters.
+    if rows("air-edimax-start"):
+        startup = one("air-edimax-start")
+        if startup.get("mode") not in ("cold", "resident"):
+            raise ValueError("Edimax startup refused")
+        warm = startup["mode"] == "resident"
+        require(startup, step=8 if warm else 1)
+        if int(startup.get("mcu", "-1"), 0) != int(warm):
+            raise ValueError("unexpected MCU state")
+    require(one("wifi-firmware-progress"), prepared=int(not warm), reset=int(not warm), upload=int(not warm))
+    require(one("wifi-firmware"), result=0, chunks=0 if warm else 6, mac_disabled=1, quarantined=0)
+
     checks = rows("air-edimax-data")
     closed = rows("wifi-desktop5-connection")
-    if len(checks) != 2 or len(closed) != 2:
+    count = len(checks)
+    if count not in (1, 2) or len(closed) != count:
         raise ValueError(f"found {len(checks)} network checks and {len(closed)} retirements")
+    commands = rows("wifi-ui-command")
+    if [(r.get("role"), r.get("action"), r.get("result"), r.get("generation")) for r in commands] != [
+            ("settings", action, "0", str(i)) for i in range(1, count+1) for action in ("connect", "disconnect")]:
+        raise ValueError("unexpected or missing Wi-Fi commands")
     epoch = token = 0
     for i, (check, close) in enumerate(zip(checks, closed), 1):
         if int(check.get("epoch", 0)) <= epoch or int(close.get("token", 0)) <= token:
@@ -42,18 +63,21 @@ def analyze(text, release):
         epoch, token = int(check["epoch"]), int(close["token"])
         require(check, version=1, dhcp=1, gateway_ping=1, dns=1)
         require(close, version=1, generation=i, epoch=epoch, disconnected=1, retired=1)
-    require(one("wifi-desktop-reconnect5-final"), version=1, complete=1, connections=2,
-            disconnects=2, provider_retired=1, return_safe=1)
+    require(one("wifi-desktop-reconnect5-final"), version=1, complete=int(count==2), connections=count,
+            disconnects=count, provider_retired=1, return_safe=1)
     summaries = [r for r in rows("air-edimax") if "prepared" in r]
     if len(summaries) != 1:
         raise ValueError("missing or duplicate Air network summary")
-    require(summaries[0], prepared=1, launched=1, two_cycles=1, return_safe=1)
+    require(summaries[0], prepared=1, launched=1, two_cycles=int(count==2), return_safe=1)
     display = one("intel-desktop")
     require(display, v=1, step=9, sessions=1, fault=0, active=0, bound=0, released=1)
     require(one("intel-desktop-pace"), fallback=0)
     frames = int(display.get("frames", 0))
     if frames < 1 or int(display.get("retired", 0)) != frames + 1:
         raise ValueError("missing native presentation or handback")
+    if count == 1:
+        raise OneCycle(f"One DHCP, gateway and DNS cycle passed with clean disconnect "
+                       f"and display handback after {frames} frames. No second Connect request.")
     return frames
 
 
@@ -64,6 +88,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     try:
         frames = analyze(args.log.read_text(errors="replace"), args.release)
+    except OneCycle as partial:
+        parser.exit(2, f"Air Edimax partial. {partial}\n")
     except (ValueError, OSError) as error:
         parser.exit(1, f"Air Edimax incomplete ({error})\n")
     print(f"Air Edimax {args.release} passed two DHCP, gateway and DNS cycles, "
