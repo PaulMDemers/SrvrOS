@@ -6768,6 +6768,12 @@ test-xhci-wifi-desktop: build/tests/xhci-stack5-host$(HOST_EXE)
 	$< --desktop-rf
 	$< --desktop-reconnect
 	$< --desktop-home
+	$< --desktop-home-reject 21
+	$< --desktop-home-reject 22
+	$< --desktop-home-reject 66
+	$< --desktop-home-reject 68
+	$< --desktop-home-reject 25
+	$< --desktop-home-reject 26
 	$< --desktop-reattach
 	$< --desktop-replug
 	$< --desktop-active-remove 0

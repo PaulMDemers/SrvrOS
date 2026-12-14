@@ -1190,6 +1190,32 @@ static bool desktop_running(void *context){
  ap.closed=true;
  return true;
 }
+static void desktop_home_reject(unsigned which){
+ probe_setup(0);test_io_gate_allowed=desktop_timer_running=true;
+ bool second=which==25, parent_failed=which==26;
+ if(second)reconnect_case_id=25; /* Drop M3 only on connection two. */
+ else connection_dhcp_fault=parent_failed?21:which;
+ sim.parent_after_fail=parent_failed;
+ desktop_replug_wait_service=true;
+ memset(sim.credential,0,sizeof sim.credential);
+ assert(!xhci_wifi_home_run(&ap,desktop_begin,desktop_running,hs_pmk));
+ const struct mt76_wpa5 *e=&wifi_stream5.exchange;
+ assert(e->attempted && e->auth_sent && !e->complete && e->keys_erased && !e->unsafe);
+ assert(e->m2_sent==(which>=66 || second) && !e->keys_installed && !e->keys_activated && !e->leave_sent);
+ assert(!wifi_home_pmk && wifi_desktop5.connections==(unsigned)second &&
+        wifi_desktop5.disconnects==(unsigned)second && desktop_data_windows==(unsigned)second);
+ if(second)assert(wifi_stack5_net.state==MT76_NET5_RETIRED && wifi_stream5_slots[0].connection_closed);
+ else assert(!wifi_stack5_net.identity);
+ assert(!wifi_stream5.data_sends && !wifi_stack5.running && !ap.dhcp);
+ assert(wifi_desktop5.handshake_rejected && wifi_stream5.retired && wifi_stream5.events_empty);
+ assert(xhci_wifi_desktop5_return_safe()==!parent_failed && test_io_active==parent_failed);
+ assert(!wifi_stream5.connection_closed && !wifi_stream5.complete && !wifi_desktop5.connected);
+ struct srv_wifi_snapshot view;
+ assert(!wifi_service_snapshot(wifi_desktop5.owner,&view) && (view.flags&SRV_WIFI_FAILED));
+ if(parent_failed)xhci_wifi_desktop5_print_hold();
+ printf("Home rejection %u PASS connection=%u failed, DMA retired, USB held=%u\n",
+        which,(unsigned)second+1,parent_failed);
+}
 static void desktop_reconnect_case(bool home){
  probe_setup(0);test_io_gate_allowed=desktop_timer_running=true;
  if(home){
@@ -2142,6 +2168,7 @@ int STACK5_TEST_MAIN(int argc,char **argv){
  if(argc==2 && !strcmp(argv[1],"--desktop-hub-reconnect")){desktop_hub_case(false,true);return 0;}
  if(argc==2 && !strcmp(argv[1],"--desktop-removed")){desktop_case(true);return 0;}
  if(argc==2 && !strcmp(argv[1],"--desktop-reconnect")){desktop_reconnect_case(false);return 0;}
+ if(argc==3 && !strcmp(argv[1],"--desktop-home-reject")){desktop_home_reject((unsigned)strtoul(argv[2],NULL,0));return 0;}
  if(argc==2 && !strcmp(argv[1],"--desktop-home")){desktop_reconnect_case(true);return 0;}
  if(argc==3 && !strcmp(argv[1],"--desktop-active-remove")){
   unsigned fault=(unsigned)strtoul(argv[2],NULL,0);assert(fault<=3);

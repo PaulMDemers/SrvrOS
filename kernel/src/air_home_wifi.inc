@@ -79,7 +79,7 @@ static bool air_wifi_run(void *context) {
         __asm__ volatile("cli":::"memory");
         console_set_framebuffer_muted(false);
         console_clear();
-        console_write("Wi-Fi stopped. USB ownership retained. Photograph this screen.\n");
+        console_write("Wi-Fi STOP. USB ownership retained. Photograph this screen.\n");
         xhci_wifi_desktop5_print_hold();
         console_write("Hold Power OFF, then Power ON for Ubuntu.\n");
         console_sync();

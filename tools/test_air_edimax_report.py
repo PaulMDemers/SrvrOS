@@ -42,6 +42,17 @@ class AirEdimaxReport(unittest.TestCase):
                 analyze(bad, RELEASE)
             self.assertNotIsInstance(error.exception, OneCycle)
 
+    def test_rejected_is_not_one_cycle(self):
+        failed = LOG[:LOG.index("air-edimax-data:")] + (
+            "air-edimax-rejected: generation=1 auth=1 assoc=1 m1=1 m2=1 m3=0 status=0 dma_retired=1\n"
+            "air-edimax-abort: parent=1 previous=0 return_safe=1\n"
+        ) + LOG[LOG.index("desktop-home: options="):]
+        with self.assertRaisesRegex(ValueError, "stopped at WPA2 message 3") as error:
+            analyze(failed, RELEASE)
+        self.assertNotIsInstance(error.exception, OneCycle)
+        with self.assertRaisesRegex(ValueError, "expected return_safe=1"):
+            analyze(failed.replace("return_safe=1", "return_safe=0"), RELEASE)
+
     def test_firmware_modes(self):
         prefix = """air-edimax-start: mode=resident step=8 mcu=0x0000000000000001
 wifi-firmware-progress: prepared=0 reset=0 upload=0

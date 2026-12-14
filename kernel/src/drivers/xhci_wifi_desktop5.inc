@@ -13,7 +13,7 @@ static struct {
  uint64_t epochs[2],tokens[2];
  unsigned connections,disconnects;
  bool requested,reconnect,replug,gate,started,connected,return_safe;
- bool data_verified[2],driver_bound;
+ bool data_verified[2],driver_bound,handshake_rejected;
  bool active_remove,endurance_passed,removed;
 } wifi_desktop5;
 
@@ -180,13 +180,53 @@ static void wifi_desktop5_setup_stream(void){
 static bool wifi_desktop5_closed(void){
  return wifi_reconnect5_closed_state(&wifi_stream5,wifi_stream5.epoch,&wifi_stream5.dma,false,true);
 }
+/* A failed Home handshake before key installation never entered the
+ * data callback. There is no worker or new network registration to detach.
+ * End this attempt permanently without transmitting a Leave, retrying,
+ * marking a successful connection, or allowing ring reuse. */
+static bool wifi_desktop5_rejected(unsigned slot){
+ const struct wifi_stream5_state *s=&wifi_stream5;
+ const struct mt76_wpa5 *e=&s->exchange;
+ const struct wpa2_handshake *h=&e->handshake;
+ if(!wifi_home_pmk || !wifi_desktop5.gate || !wifi_desktop5.started ||
+    !wifi_desktop5.reconnect || wifi_desktop5.connected || !wifi_desktop5.connect.serial ||
+    wifi_desktop5.disconnect.serial || wifi_desktop5.connections!=slot || slot>1 ||
+    wifi_stream5_current!=&wifi_stream5_slots[slot] || wifi_stack5_current!=&wifi_stack5_slots[slot] ||
+    s->d!=wifi_desktop5.device || !wifi_desktop5_driver_bound(s->d) ||
+    !s->attempted || !s->connection_mode || !s->paired || !s->resident || !s->stack_mode ||
+    !s->restored || s->phase!=9 || !s->closed || s->active || s->retired || s->complete ||
+    s->pending[0] || s->pending[1] || s->ready_rx || s->loan.ticket || s->dma.faults ||
+    s->dma.borrowed!=s->dma.released || s->posts[0]!=s->completions[0] ||
+    s->data_active || s->data_sends || wifi_stack5.running || wifi_stack5.failed ||
+    wifi_stack5.start || wifi_stack5.tx_token || wifi_desktop5.scopes[slot].identity ||
+    wifi_stack5_net.attached || wifi_stack5_net.io.context ||
+    (slot?(!wifi_stream5_slots[0].connection_closed || !wifi_stack5_slots[0].detached ||
+           wifi_stack5_net.state!=MT76_NET5_DOWN):wifi_stack5_net.identity!=0))return false;
+ if(!e->attempted || !e->auth_sent || e->complete || e->unsafe || e->session_active || e->session_busy ||
+    e->generation!=s->epoch || h->generation!=s->epoch || h->phase!=WPA2_HS_CLOSED ||
+    h->unsafe || h->keys_may_live || h->install_handoffs || e->keys_installed || e->keys_activated ||
+    e->m4_sent || e->leave_sent || !e->keys_erased || !wifi_stream5_zero(s->pmk,sizeof s->pmk) ||
+    !wifi_stream5_zero(h->pmk,sizeof h->pmk) || !wifi_stream5_zero(h->ptk,sizeof h->ptk) ||
+    !wifi_stream5_zero(h->gtk,sizeof h->gtk) || !wifi_stream5_parent())return false;
+ return wifi_stream5_retire_dma(false,true);
+}
+
 static bool wifi_desktop5_retire_connection(void){
  unsigned slot=wifi_stream5_current==&wifi_stream5_slots[1];
 #ifdef SRVROS_XHCI_STACK5_TEST
  stack_test_connection(slot);
 #endif
  bool inspected=wifi_stream5_inspect();
- if(!wifi_stream5_close(inspected,false) || !wifi_desktop5.scopes[slot].disconnected ||
+ bool completed=wifi_stream5_close(inspected,false);
+ if(!inspected && wifi_desktop5_rejected(slot)){
+  wifi_desktop5.handshake_rejected=true;
+  const struct mt76_wpa5 *e=&wifi_stream5.exchange;
+  console_printf("air-edimax-rejected: generation=%u auth=%u assoc=%u m1=%u m2=%u m3=%u status=%u dma_retired=1\n",
+   (uint64_t)slot+1,(uint64_t)e->auth_matched,(uint64_t)e->assoc_matched,(uint64_t)e->m1_matched,
+   (uint64_t)e->m2_sent,(uint64_t)e->m3_mic,(uint64_t)e->status);
+  return true;
+ }
+ if(!completed || !wifi_desktop5.scopes[slot].disconnected ||
     !wifi_stack5_retirement(&wifi_stream5,wifi_stream5.epoch))return false;
  wifi_stack5.detached=mt76_net5_finish_detach(&wifi_stack5_net,wifi_stream5.epoch);
  if(!wifi_stack5.detached || !wifi_desktop5_closed())return false;
@@ -264,7 +304,7 @@ static bool wifi_desktop5_window(void){
    if(!wifi_desktop5.reconnect)return wifi_stream5_inspect();
    if(wifi_desktop5.connections && !wifi_desktop5_next())return false;
    if(!wifi_desktop5_retire_connection())return false;
-   if(wifi_desktop5.connections==2 || !wifi_desktop5.disconnect.serial ||
+   if(wifi_desktop5.handshake_rejected || wifi_desktop5.connections==2 || !wifi_desktop5.disconnect.serial ||
       !wifi_desktop5.running(wifi_desktop5.context))return true;
    flags=event_irq_save();
    bool rearmed=wifi_stream5.epoch!=UINT64_MAX && wifi_service_rearm_connection(wifi_desktop5.owner,
@@ -327,6 +367,13 @@ static bool wifi_desktop5_run(void *context,bool (*begin)(void *),bool (*running
   wifi_desktop5.return_safe=parent && (!wifi_stream5.attempted ||
    (wifi_stream5.connection_closed && wifi_stack5.detached));
   good=wifi_desktop5.return_safe && wifi_stream5.attempted && wifi_desktop5.connected;
+ }else if(wifi_desktop5.handshake_rejected){
+  bool previous=wifi_desktop5.connections==1;
+  bool safe=parent && wifi_stream5.retired && !wifi_stream5.failed && !wifi_stack5.failed;
+  if(previous && safe)safe=mt76_net5_retire(&wifi_stack5_net);
+  wifi_desktop5.return_safe=safe;
+  console_printf("air-edimax-abort: parent=%u previous=%u return_safe=%u\n",
+   (uint64_t)parent,(uint64_t)previous,(uint64_t)safe);
  }else if(wifi_desktop5.reconnect){
   bool closed=parent && (!wifi_stream5.attempted || (wifi_stream5.connection_closed &&
    wifi_stack5.detached && mt76_net5_retire(&wifi_stack5_net)));
@@ -513,6 +560,29 @@ bool xhci_wifi_capture_desktop_active_remove5(void *context,bool (*begin)(void *
 }
 bool xhci_wifi_desktop5_return_safe(void){return wifi_desktop5.return_safe;}
 void xhci_wifi_desktop5_print_hold(void){
+ const struct wifi_stream5_state *s=&wifi_stream5;
+ const struct mt76_wpa5 *e=&s->exchange;
+ unsigned slot=wifi_stream5_current==&wifi_stream5_slots[1];
+ const struct net_bounded_probe *p=&wifi_desktop5.scopes[slot];
+ const struct net_dhcp_observation *dh=&p->dhcp_observation;
+ /* Controller state is frozen. Read only cached counters, never touch
+  * the USB disk, key material, packet data or adapter registers here. */
+ if(wifi_desktop5.device){
+  console_printf("Edimax attempt %u  upload chunks %u  USB commands %u  fault line %u / %u\n",
+   (uint64_t)slot+1,(uint64_t)wifi_desktop5.device->firmware.chunk,(uint64_t)s->commands,
+   (uint64_t)s->fault_line,(uint64_t)wifi_stack5.fault_line);
+ }
+ console_printf("WPA2 M1=%u M2=%u M3=%u M4=%u active=%u leave=%u unsafe=%u status=%u\n",
+  (uint64_t)e->m1_matched,(uint64_t)e->m2_sent,(uint64_t)e->m3_mic,(uint64_t)e->m4_sent,
+  (uint64_t)e->keys_activated,(uint64_t)e->leave_sent,(uint64_t)e->unsafe,(uint64_t)e->status);
+ console_printf("Replies auth=%u assoc=%u M1=%u M3=%u reject=%u\n",
+  (uint64_t)e->responses[0].result,(uint64_t)e->responses[1].result,(uint64_t)e->responses[2].result,
+  (uint64_t)e->responses[3].result,(uint64_t)e->responses[3].reject);
+ console_printf("DHCP discover=%u offer=%u request=%u ack=%u end=%u error=%u closed=%u\n",
+  dh->discovers,dh->offers,dh->requests,dh->acks,dh->end_reason,(uint64_t)p->failed,(uint64_t)p->closed);
+ console_printf("TX %u/%u RX %u/%u stops=%u/%u restored=%u DMA faults=%u event=%u\n",
+  s->completions[0],s->posts[0],s->completions[1],s->posts[1],(uint64_t)s->stop_events[0],
+  (uint64_t)s->stop_events[1],(uint64_t)s->restored,s->dma.faults,(uint64_t)(s->fault_event.status>>24));
  unsigned port=wifi_desktop5.device?wifi_desktop5.device->hub_port_id:0;
  console_printf("wifi-desktop5-hold: port=%u frontier=%u required=%u command_failed=%u stream_attempted=%u\n",
   (uint64_t)port,xhci.command_enqueue,(uint64_t)wifi_stream5_command_reserve(),(uint64_t)xhci.command_failed,

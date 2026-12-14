@@ -27,10 +27,29 @@ pending request or provider fault and retired safely. The display retired
 the previous recovery payload intact and no pending one-shot.
 
 The operator stopped after one cycle. Reconnect remains untested on the Air.
-The next build adds an Air-only startup path for an already-running MCU,
-offline Home notices for radio or discovery failure, and explicit instructions
-to reselect the network. The cold uploader still refuses running firmware.
-Both the warm path and reconnect need a fresh physical result.
+
+### Connect failure after Ubuntu restart
+
+Release `df4286b0e2b33ec3` from `0da14053b` added startup with an already
+running MCU and offline Home notices. Sessions `0006628ec59577d9-00` and
+`0006628ec942f12a-00` both saved a startup snapshot with the Edimax detected.
+The operator saw the console after clicking Connect and manually reset each
+time. Neither session saved an exit snapshot. The firmware mode, failing
+connection step, teardown and display handback remain unknown. Ubuntu
+returned with recovery `ae7b5048c0683033` intact and no pending one-shot.
+
+The host model reproduced the stop after an authentication timeout, an
+authentication rejection, a missing third WPA2 message and a rejected third
+message. In all four cases both endpoints had stopped and the original
+adapter state was restored. The new [cleanup path](../usb-wifi.md) returned
+each case to offline Home with a failed connection. The model also verified
+second-connection failure and retained USB ownership after a failed outer
+restore. These cases do not identify the cause of either physical stop.
+
+For the next physical test, if Settings reports failure, exit
+Home normally so the USB log captures the cause. If the driver holds USB,
+photograph the stop screen before powering off. Repeat the warm test before
+accepting startup with resident firmware or same-session reconnect.
 
 Build and check with `make air72-desktop test-air-home-wifi test-intel-gt-desktop`.
 Use `tools/wifi_firmware_package.py` to prepare the local firmware and license

@@ -47,6 +47,17 @@ def analyze(text, release):
     require(one("wifi-firmware-progress"), prepared=int(not warm), reset=int(not warm), upload=int(not warm))
     require(one("wifi-firmware"), result=0, chunks=0 if warm else 6, mac_disabled=1, quarantined=0)
 
+    if rows("air-edimax-rejected"):
+        rejected = one("air-edimax-rejected")
+        require(rejected, dma_retired=1)
+        require(one("air-edimax-abort"), parent=1, return_safe=1)
+        stages = (("auth", "authentication"), ("assoc", "association"), ("m1", "WPA2 message 1"),
+                  ("m2", "WPA2 message 2"), ("m3", "WPA2 message 3"))
+        if any(rejected.get(key) not in ("0", "1") for key, _ in stages):
+            raise ValueError("incomplete handshake evidence")
+        stage = next((name for key, name in stages if rejected[key] == "0"), "key installation")
+        raise ValueError(f"Connect {rejected.get('generation', '?')} stopped at {stage}. "
+                         "USB transfers retired. Inspect wifi-handshake5-response for details.")
     checks = rows("air-edimax-data")
     closed = rows("wifi-desktop5-connection")
     count = len(checks)

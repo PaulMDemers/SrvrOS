@@ -25,6 +25,23 @@ network checks. Unknown or unstable state stops startup. The pinned package
 authenticates the local image only. Status 1 cannot authenticate the bytes
 already running on the adapter. Diagnostic uploads keep their cold-only gate.
 
+A failed Air Home handshake before key installation ends that Wi-Fi
+session. The driver can let the desktop continue offline only after it
+checks that the key slots stayed empty, the handshake erased its secrets,
+no new network worker or data transport started, both USB endpoints stopped,
+the event queue drained and the adapter state was restored. If this was
+a reconnect, the previous network registration must also retire. The
+driver never treats this as a disconnect or reuses the failed rings.
+
+In a saved exit log, `air-edimax-rejected` identifies the last handshake
+step and `air-edimax-abort` records whether the outer driver released USB.
+An unresolved transfer or failed restore still stops the machine without
+writing to storage on that controller. Photograph the stop screen. Its
+upload count distinguishes cold (6) and resident (0) after successful radio
+startup. Match the fault line numbers to the exact build. The first is in
+the stream code and the second marks the network provider call site.
+Zero means that no fault was recorded there.
+
 The [MacBookPro11,2 integrated regression](machines/macbookpro11-2.md#integrated-three-adapter-regression)
 tracks the latest Edimax, RTL8188CUS and Netgear A6150 hardware results.
 USB Wi-Fi uses explicit trial profiles on that machine. The
