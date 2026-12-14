@@ -350,6 +350,7 @@ static bool wifi_firmware_start(const uint8_t *image,uint64_t size,bool home) {
         console_printf("wifi-firmware: slot=%u result=%u chunks=%u mac_disabled=%u quarantined=%u\n",
             (uint64_t)d->slot_id,(uint64_t)status,(uint64_t)f->chunk,(uint64_t)disabled,(uint64_t)f->failed);
         f->ready=status==MT76_UPLOAD_OK && disabled && !f->failed;
+        f->home_resident=f->ready && home && mode==MT76_HOME_RESIDENT;
         f->active=false;
     }
     return found && success;

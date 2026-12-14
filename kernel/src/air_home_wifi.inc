@@ -53,6 +53,25 @@ static bool air_wifi_launch(void *context) {
     return desktop->pid>0;
 }
 
+/* Terminal path only, with interrupts disabled. Returning the original
+ * surface ends presentation, but the Air still excludes console writes
+ * until the separate display lease is released. Never run home_close(),
+ * its USB summary, or the workspace logger while the controller is held. */
+static bool air_wifi_stop_screen(uint64_t pid) {
+    if(home_attached) {
+        if(!display_present_end_terminal(pid) || !intel_air_desktop_close())return false;
+        home_attached=false;
+    }
+    if(!display_present_handoff_idle() || !display_access_allowed())return false;
+    console_emergency();
+    console_clear();
+    console_write("Wi-Fi STOP. USB ownership retained. Photograph this screen.\n");
+    xhci_wifi_desktop5_print_hold();
+    console_write("Hold Power OFF, then Power ON for Ubuntu.\n");
+    console_flush();
+    return true;
+}
+
 static bool air_wifi_run(void *context) {
     uint8_t *pmk=context;
     struct wifi_desktop_capture desktop={0};
@@ -74,15 +93,9 @@ static bool air_wifi_run(void *context) {
             "--home-wifi-discovery" : "--home-wifi-radio");
     }
     if(!safe) {
-        /* Retain the native I/O gate and device state. No filesystem or
-         * display teardown through an unretired USB controller. */
+        /* Keep the USB gate held. No device access or workspace writes. */
         __asm__ volatile("cli":::"memory");
-        console_set_framebuffer_muted(false);
-        console_clear();
-        console_write("Wi-Fi STOP. USB ownership retained. Photograph this screen.\n");
-        xhci_wifi_desktop5_print_hold();
-        console_write("Hold Power OFF, then Power ON for Ubuntu.\n");
-        console_sync();
+        (void)air_wifi_stop_screen((uint64_t)desktop.pid);
         halt_forever();
     }
     uint64_t status=0;

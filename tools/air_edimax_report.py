@@ -47,6 +47,19 @@ def analyze(text, release):
     require(one("wifi-firmware-progress"), prepared=int(not warm), reset=int(not warm), upload=int(not warm))
     require(one("wifi-firmware"), result=0, chunks=0 if warm else 6, mac_disabled=1, quarantined=0)
 
+    clock = one("wifi-clock")
+    before = int(clock.get("pbf_before", "-1"), 0)
+    if clock.get("complete") != "1":
+        raise ValueError(f"Packet-buffer clock check stopped with status {clock.get('status')} "
+                         f"at {before:#x}, before network selection")
+    retained = warm and before == 0x80c00
+    written = int(not retained)
+    require(clock, status=0, reads=6, write_attempted=written, submitted=written, written=written)
+    if (before != (0x80c00 if retained else 0x80000) or int(clock.get("pbf_after", "-1"), 0) != 0x80c00 or
+            any(int(clock.get(f"mac_{when}", "-1"), 0) or int(clock.get(f"status_{when}", "-1"), 0) & 3
+                for when in ("before", "after"))):
+        raise ValueError("unverified packet-buffer clocks or active MAC")
+
     if rows("air-edimax-rejected"):
         rejected = one("air-edimax-rejected")
         require(rejected, dma_retired=1)

@@ -3222,6 +3222,30 @@ static void test_wifi_txbe_direct(void) {
 }
 
 static void test_wifi_full_table(void){
+ for(unsigned fault=0;fault<12;fault++){
+  reset_test();
+  struct xhci_device *d=&xhci.devices[0];compact_fixture(d,2);
+  struct xhci_wifi_firmware *f=&d->firmware;
+  struct xhci_wifi_mcu *m=&f->mcu;
+  m->compact_active=false;m->compact_limit=2;m->compact[2]=(struct mt76_mcu_mac){0};m->compact_submitted[2]=0;
+  m->table_mode=m->table_active=m->clock_mode=true;
+  m->bbp.pbf=0x80c00;
+  f->home_resident=true;
+  m->clock=(struct mt76_clock_probe){.attempted=true,.complete=true,.reads=6,.pbf_before=0x80c00,.pbf_after=0x80c00};
+  if(fault==1)f->home_resident=false;
+  if(fault==2)m->clock.reads--;
+  if(fault==3)m->clock.write_attempted=true;
+  if(fault==4)m->clock_submitted=true;
+  if(fault==5)m->clock.written=true;
+  if(fault==6)m->clock.pbf_before=0x80000;
+  if(fault==7)m->clock.mac_after=4;
+  if(fault==8)m->clock.status_before=2;
+  if(fault==9)f->reset_seen=true;
+  if(fault==10)f->upload.attempted=true;
+  if(fault==11)f->chunk=1;
+  assert(wifi_table_owned(d)==!fault);
+ }
+ puts("xhci resident clock: PASS only a verified Air handoff can skip the table clock write");
  for(unsigned chunk=0;chunk<3;chunk++)for(unsigned fault=0;fault<27;fault++){
   reset_test();test_time=0;test_time_step=1000;
   struct xhci_trb out[64]={0},in[64]={0},events[64]={0};uint8_t tx[200]={0},rx[1024]={0},packet[200],reply[1024];

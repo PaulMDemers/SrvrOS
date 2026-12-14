@@ -46,6 +46,29 @@ each case to offline Home with a failed connection. The model also verified
 second-connection failure and retained USB ownership after a failed outer
 restore. These cases do not identify the cause of either physical stop.
 
+### Warm clock and stop screen
+
+Release `e6f460555036c72e` from `449813078` produced two sessions.
+In `0006628f3a13dd6a-00`, the resident MCU passed startup and replied to
+the native commands with zero firmware chunks uploaded. Radio reset and
+the first two initialization batches completed. The clock check refused
+PBF `0x80c00` at read 3 without writing. The cold boot had changed
+`0x80000` to exactly that value. Home opened offline and released the
+display after 483 frames. No Settings connection was attempted there.
+
+The operator reached Settings on `0006628f3cfaf899-00` and saw the console
+after Connect. The photographed session and timestamp (8,685,109 µs) match
+the final line of that session's boot snapshot. There is no exit snapshot.
+The photo shows the previous contents of the firmware surface. It cannot
+identify the firmware mode, failing protocol step or USB retirement state.
+
+The new path accepts an already enabled PBF clock only in the verified
+Air resident startup path. It reads back the clock independently and
+rechecks the idle MAC. On a terminal USB hold, the Air ends presentation
+without scheduling device callbacks, closes the display lease and checks
+console access before drawing the cached diagnostics. A failed handback
+still forbids drawing. The USB owner remains held.
+
 For the next physical test, if Settings reports failure, exit
 Home normally so the USB log captures the cause. If the driver holds USB,
 photograph the stop screen before powering off. Repeat the warm test before

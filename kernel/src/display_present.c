@@ -157,16 +157,22 @@ static void install_staging(const struct limine_framebuffer *next,
     staging = &switched;
     if (!inherited_exclusion.epoch) console_set_graphics_framebuffer(staging);
 }
-static bool operation_inner(uint64_t pid, unsigned op) {
+static bool operation_inner(uint64_t pid, unsigned op, bool terminal) {
     struct present_service service = {.window=service_window_begin()};
     bool ok = false;
+    if (terminal && (op != 2 || (service.window.flags & (1u<<9)))) goto done;
     if (!pid || !staging || busy || poisoned || (op == 0 ? owner != 0 : owner != pid)) goto done;
     service.previous = vmm_current_address_space();
     service.kernel = vmm_kernel_address_space();
     if (!service.kernel) goto done;
     busy = true;
     if (service.previous != service.kernel) vmm_switch_address_space(service.kernel);
-    if (backend->set_checkpoint) backend->set_checkpoint(checkpoint, &service);
+    /* A normal checkpoint may enable interrupts and run USB services.
+     * Terminal handback must leave any quarantined controller alone. */
+    if (backend->set_checkpoint) {
+        if (terminal) backend->set_checkpoint(NULL, NULL);
+        else backend->set_checkpoint(checkpoint, &service);
+    }
     if (op == 0) {
         struct limine_framebuffer next = *inherited;
         uint64_t physical = 0, frames = 0;
@@ -249,9 +255,9 @@ done:
     return ok;
 }
 static bool operation(uint64_t pid, unsigned op) {
-    if (inherited_exclusion.epoch) return owned_backend_held() && operation_inner(pid, op);
+    if (inherited_exclusion.epoch) return owned_backend_held() && operation_inner(pid, op, false);
     if (!display_access_enter()) return false;
-    bool ok=operation_inner(pid,op);
+    bool ok=operation_inner(pid,op,false);
     display_access_leave();
     return ok;
 }
@@ -271,6 +277,11 @@ bool display_present_end(uint64_t pid) {
     bool ok = operation(pid, 2);
     if (backend->report_end) backend->report_end(ok);
     return ok;
+}
+bool display_present_end_terminal(uint64_t pid) {
+    if (!pid || busy || poisoned || !owned_backend_held()) return false;
+    if (!owner) return !backend->active();
+    return operation_inner(pid,2,true);
 }
 void display_present_release(uint64_t pid) { if (pid && owner == pid) (void)display_present_end(pid); }
 

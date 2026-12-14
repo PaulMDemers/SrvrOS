@@ -3,12 +3,14 @@ import unittest
 from air_edimax_report import OneCycle, analyze
 
 RELEASE = "1234567890abcdef"
+CLOCK = ("wifi-clock: status=0 write_attempted=1 submitted=1 written=1 complete=1 reads=6 "
+         "pbf_before=0x80000 pbf_after=0x80c00 mac_before=0 mac_after=0 status_before=0 status_after=0\n")
 COLD = """wifi-firmware-progress: prepared=1 reset=1 upload=1
 wifi-firmware: result=0 chunks=6 mac_disabled=1 quarantined=0
 """
 LOG = f"""desktop-home: starting deskd; Ctrl+Alt+Esc returns to monitor
 air-edimax: starting radio and surveying the network
-{COLD}wifi-ui-command: role=settings action=connect result=0 generation=1
+{COLD}{CLOCK}wifi-ui-command: role=settings action=connect result=0 generation=1
 air-edimax-data: version=1 epoch=1 dhcp=1 gateway_ping=1 dns=1
 wifi-ui-command: role=settings action=disconnect result=0 generation=1
 wifi-desktop5-connection: version=1 generation=1 epoch=1 token=3 disconnected=1 retired=1
@@ -70,6 +72,22 @@ wifi-firmware: result=0 chunks=0 mac_disabled=1 quarantined=0
         for token in ("upload=0", "reset=0", "quarantined=0", "chunks=0", "step=8"):
             with self.assertRaises(ValueError):
                 check(prefix.replace(token, token[:-1] + "1"))
+
+    def test_retained_clock(self):
+        retained = CLOCK.replace("write_attempted=1 submitted=1 written=1", "write_attempted=0 submitted=0 written=0")
+        retained = retained.replace("0x80000", "0x80c00")
+        resident = ("air-edimax-start: mode=resident step=8 mcu=1\n"
+                    "wifi-firmware-progress: prepared=0 reset=0 upload=0\n"
+                    "wifi-firmware: result=0 chunks=0 mac_disabled=1 quarantined=0\n")
+        warm = LOG.replace(COLD, resident).replace(CLOCK, retained)
+        self.assertEqual(analyze(warm, RELEASE), 222)
+        with self.assertRaisesRegex(ValueError, "clock check stopped"):
+            analyze(warm.replace("complete=1 reads=6", "complete=0 reads=3"), RELEASE)
+        for bad in (warm.replace(resident, COLD), warm.replace("submitted=0", "submitted=1"),
+                    warm.replace("reads=6", "reads=5"), warm.replace("mac_after=0", "mac_after=4"),
+                    warm.replace("status_before=0", "status_before=2"), warm.replace("pbf_after=0x80c00", "pbf_after=0x80000")):
+            with self.assertRaises(ValueError):
+                analyze(bad, RELEASE)
 
     def test_incomplete_or_stale(self):
         for before, after in ((RELEASE, "0"*16), ("edimax5", "ecm"), ("dns=1", "dns=0"),

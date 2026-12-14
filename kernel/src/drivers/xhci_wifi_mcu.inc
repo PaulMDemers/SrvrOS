@@ -1169,12 +1169,21 @@ static bool wifi_mcu_txbe_access(struct xhci_device *d,bool direct) {
     return true;
 }
 
+static bool wifi_table_clock_ready(const struct xhci_wifi_firmware *f){
+    const struct xhci_wifi_mcu *m=&f->mcu;
+    const struct mt76_clock_probe *s=&m->clock;
+    if(!m->clock_mode || m->clock_active || !s->complete || s->pbf_after!=0x80c00)return false;
+    if(s->written || m->clock_submitted)return s->written && m->clock_submitted;
+    return f->home_resident && f->ready && !f->reset_seen && !f->upload.attempted && !f->chunk &&
+        s->attempted && !s->write_attempted && s->reads==6 && s->pbf_before==0x80c00 &&
+        !s->mac_before && !s->mac_after && !((s->status_before|s->status_after)&3);
+}
 static bool wifi_table_owned(void *context){
     struct xhci_device *d=context;struct xhci_wifi_mcu *m=&d->firmware.mcu;
     return m->table_mode && m->table_active && wifi_mcu_owned(d) && m->configured && !m->pending &&
         m->compact_mode && !m->compact_active && m->compact_limit==2 && m->compact_next==2 && wifi_compact_prefix(m,2) &&
         !m->compact[2].attempted && !m->compact_submitted[2] &&
-        m->clock_mode && m->clock.complete && m->clock.written && m->clock_submitted && !m->clock_active && m->clock.pbf_after==0x80c00 &&
+        wifi_table_clock_ready(&d->firmware) &&
         m->bbp.complete && m->bbp.core==0xf000f200 && m->bbp.pbf==0x80c00 &&
         m->identity_validated && m->write_validated && m->timing.complete && m->timing.ack_validated && d->firmware.radio_reset.prepared;
 }
@@ -2097,7 +2106,8 @@ static bool wifi_clock_write(void *context,uint32_t address,uint32_t value) {
 static bool wifi_mcu_clock_enable(struct xhci_device *d) {
     struct xhci_wifi_mcu *m=&d->firmware.mcu;m->clock_active=true;
     const struct mt76_clock_io io={{d,wifi_clock_owned,wifi_clock_read},wifi_clock_write};
-    enum mt76_radio_status status=mt76_clock_enable(&m->clock,&io);
+    enum mt76_radio_status status=d->firmware.home_resident && m->table_mode ?
+        mt76_clock_enable_resident(&m->clock,&io) : mt76_clock_enable(&m->clock,&io);
     m->clock_active=false;struct mt76_clock_probe *s=&m->clock;
     console_printf("wifi-clock: status=%u attempted=%u write_attempted=%u submitted=%u written=%u complete=%u reads=%u pbf_before=%x pbf_after=%x mac_before=%x mac_after=%x status_before=%x status_after=%x\n",
         (uint64_t)status,(uint64_t)s->attempted,(uint64_t)s->write_attempted,(uint64_t)m->clock_submitted,(uint64_t)s->written,(uint64_t)s->complete,(uint64_t)s->reads,

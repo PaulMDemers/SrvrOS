@@ -25,6 +25,15 @@ network checks. Unknown or unstable state stops startup. The pinned package
 authenticates the local image only. Status 1 cannot authenticate the bytes
 already running on the adapter. Diagnostic uploads keep their cold-only gate.
 
+The packet-buffer clock can survive that restart too. Before the Air
+baseband table, resident firmware allows either the usual transition from
+`0x80000` to `0x80c00` at register `0x400`, or two reads of `0x80c00`
+with no write. Both require disabled and idle MAC checks on each side
+of the clock operation. The `wifi-clock` record retains the actual write
+flags. The no-write case requires six successful reads, a separate BBP
+readback, a validated resident startup and zero upload or firmware reset
+activity. Cold and diagnostic profiles still require the original transition.
+
 A failed Air Home handshake before key installation ends that Wi-Fi
 session. The driver can let the desktop continue offline only after it
 checks that the key slots stayed empty, the handshake erased its secrets,

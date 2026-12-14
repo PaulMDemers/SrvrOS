@@ -48,4 +48,7 @@ struct mt76_clock_probe {
 };
 enum mt76_radio_status mt76_clock_enable(struct mt76_clock_probe *s,
     const struct mt76_clock_io *io);
+/* Air Home only, after a validated resident firmware handoff. */
+enum mt76_radio_status mt76_clock_enable_resident(struct mt76_clock_probe *s,
+    const struct mt76_clock_io *io);
 #endif

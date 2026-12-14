@@ -40,7 +40,18 @@ static bool xhci_wifi_cal5_prime_enable(void) {return true;}
 static bool xhci_wifi_cal5_survey_enable(void) {return true;}
 static bool xhci_wifi_join5_radio_enable(void) {return true;}
 static bool xhci_wifi_desktop5_return_safe(void) {return started!=0;}
-static void xhci_wifi_desktop5_print_hold(void) {assert(false);}
+static bool home_attached,close_failed,display_blocked,presenter_busy;
+static unsigned stop_step;
+static bool display_present_end_terminal(uint64_t pid) {assert(pid==41 && !stop_step);stop_step=1;return true;}
+static bool intel_air_desktop_close(void) {assert(stop_step==1 && home_attached);stop_step=2;return !close_failed;}
+static bool display_present_handoff_idle(void) {return !presenter_busy;}
+static bool display_access_allowed(void) {return !display_blocked;}
+static void console_emergency(void) {
+    assert((!stop_step || stop_step==2) && !home_attached && !display_blocked && !presenter_busy);
+    stop_step=3;
+}
+static void xhci_wifi_desktop5_print_hold(void) {assert(stop_step==3);stop_step=4;}
+static void console_flush(void) {assert(stop_step==4);stop_step=5;}
 static void halt_forever(void) {assert(false);}
 static bool wifi_desktop_running(void *context) {return ((struct wifi_desktop_capture *)context)->pid==41;}
 static void erased(void) {
@@ -93,5 +104,13 @@ int main(void) {
           "fixtureX\b1\r";
     air_wifi_session();
     assert(!*input && started==1 && waited==1 && offline==2);
+    for(unsigned fault=0;fault<5;fault++){
+        stop_step=0;home_attached=fault!=4;
+        close_failed=fault==1;display_blocked=fault==2;presenter_busy=fault==3;
+        bool shown=air_wifi_stop_screen(41);
+        assert(shown==(!fault || fault==4) && home_attached==close_failed);
+        assert(stop_step==(shown?5u:2u));
+    }
+    puts("Air stop screen PASS presenter release, panel handback, blocked access and firmware fallback");
     puts("Air Home Wi-Fi PASS hidden entry, invalid input, offline fallback and key lifetime");
 }
