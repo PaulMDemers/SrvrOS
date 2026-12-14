@@ -111,6 +111,52 @@ static void wifi_render_fixture(struct tool *t){
     for(unsigned i=0;i<760*500;i++){fputc(pixels[i]>>16&255,f);fputc(pixels[i]>>8&255,f);fputc(pixels[i]&255,f);}assert(!fclose(f));
 }
 static struct tool t;
+static void settings_click(struct tool *w,struct desk_rect target,unsigned id) {
+    struct desk_widget_event e={.type=DESK_WIDGET_POINTER,.x=target.x+12,.y=target.y+10,.pressed=1,.down=1};
+    struct desk_action a=desk_ui_pointer(&w->ui,e,5000000);
+    assert(a.id==id && !(a.flags&DESK_WIDGET_ACTIVATED));
+    tool_wifi_action(w,a);
+    /* The Settings poll may refresh the snapshot between down and up. */
+    tool_wifi_refresh(w);
+    e.pressed=e.down=0;
+    a=desk_ui_pointer(&w->ui,e,5050000);
+    assert(a.id==id && (id==SYSTEM_WIFI_TABLE || (a.flags&DESK_WIDGET_ACTIVATED)));
+    tool_wifi_action(w,a);
+}
+static void test_settings_reconnect(int width,int height) {
+    static struct tool w;
+    memset(&w,0,sizeof w);
+    w.settings_wifi=1;w.window.width=width;w.window.height=height;
+    bool managed=true;
+    const struct wifi_service_provider provider={&managed,"Edimax",wifi_present};
+    const struct mt76_peer5 peer={.complete=true,.generation=1,.observations=2,.peer={.channel=161,.ssid="Test",.ssid_size=4}};
+    uint64_t owner=wifi_service_publish_connection(&provider,&peer);
+    assert(owner);
+    desk_ui_init(&w.ui);tool_wifi_init(&w);desk_ui_layout_changed(&w.ui);
+    desk_ui_window_focus(&w.ui,1);
+    for(unsigned generation=1;generation<=2;generation++){
+        assert(w.wifi.generation==generation && w.wifi_table.body.selected==-1);
+        settings_click(&w,w.wifi_table.body.frame,SYSTEM_WIFI_TABLE);
+        settings_click(&w,w.buttons[7].frame,SYSTEM_WIFI_CONNECT);
+        struct wifi_service_command cmd;
+        assert(wifi_service_take(owner,&managed,&cmd) && cmd.operation==SRV_WIFI_CONNECT);
+        assert(wifi_service_finish(owner,&managed,&cmd,true));
+        /* Use another window, then return to Settings to disconnect. */
+        desk_ui_window_focus(&w.ui,0);tool_wifi_refresh(&w);desk_ui_window_focus(&w.ui,1);
+        assert(w.buttons[8].enabled && (w.wifi.flags&SRV_WIFI_CONNECTED));
+        settings_click(&w,w.buttons[8].frame,SYSTEM_WIFI_DISCONNECT);
+        assert((w.wifi.flags&SRV_WIFI_DISCONNECTING) && !w.buttons[8].enabled);
+        assert(wifi_service_take(owner,&managed,&cmd) && cmd.operation==SRV_WIFI_DISCONNECT);
+        if(generation==1)assert(wifi_service_rearm_connection(owner,&managed,&cmd,2));
+        else {
+            assert(wifi_service_finish(owner,&managed,&cmd,true));
+            wifi_service_seal_connection(owner,&managed,true);
+        }
+        tool_wifi_refresh(&w);
+        assert(w.wifi.flags&(generation==1?SRV_WIFI_DISCONNECTED:SRV_WIFI_CLOSED));
+    }
+    wifi_service_remove(owner);
+}
 static void test_managed_wifi(bool realtek) {
     bool managed=true;
     static const uint8_t demers24[]="Demers2.4";
@@ -251,6 +297,9 @@ int main(void) {
     wifi_live[1]=false;tool_system_refresh(&t,1);assert(t.wifi_valid && !t.wifi.owner && !t.wifi.count);
     test_managed_wifi(false);
     test_managed_wifi(true);
+    test_settings_reconnect(640,400);
+    test_settings_reconnect(760,500);
+    puts("system: PASS Settings pointer reconnect and both disconnects across focus and refresh");
     puts("system: PASS channel 161 Edimax and channel 10 Realtek Connect, Disconnect, fresh-generation reconnect and control retirement");
     puts("system: PASS process sorting, stable selection, refresh cadence, pause/manual refresh, errors, network ABI/state/counters, page selection preservation clipped rendering;real Wi-Fi service,adapter cycling,hidden/conflict/stale refusal,malformed ABI and disconnect invalidation");
 }

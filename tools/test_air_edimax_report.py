@@ -1,6 +1,6 @@
 import unittest
 
-from air_edimax_report import OneCycle, analyze
+from air_edimax_report import OneCycle, ReconnectedAtExit, analyze
 
 RELEASE = "1234567890abcdef"
 CLOCK = ("wifi-clock: status=0 write_attempted=1 submitted=1 written=1 complete=1 reads=6 "
@@ -13,10 +13,16 @@ air-edimax: starting radio and surveying the network
 {COLD}{CLOCK}wifi-ui-command: role=settings action=connect result=0 generation=1
 air-edimax-data: version=1 epoch=1 dhcp=1 gateway_ping=1 dns=1
 wifi-ui-command: role=settings action=disconnect result=0 generation=1
+wifi-encrypted5: version=2 epoch=1 keys_erased=1 retired=1
+wifi-stream5-keys: auth=1 assoc=1 m1=1 m2=1 m3=1 m4=1 activated=1 erased=1 leave=1 unsafe=0 installs=1
+wifi-stack5: restored=1 retired=1 empty=1 faults=0 provider_faults=0 pending=0 dropped=0 enqueued=3 submitted=3 completed=3
 wifi-desktop5-connection: version=1 generation=1 epoch=1 token=3 disconnected=1 retired=1
 wifi-ui-command: role=settings action=connect result=0 generation=2
 air-edimax-data: version=1 epoch=2 dhcp=1 gateway_ping=1 dns=1
 wifi-ui-command: role=settings action=disconnect result=0 generation=2
+wifi-encrypted5: version=2 epoch=2 keys_erased=1 retired=1
+wifi-stream5-keys: auth=1 assoc=1 m1=1 m2=1 m3=1 m4=1 activated=1 erased=1 leave=1 unsafe=0 installs=1
+wifi-stack5: restored=1 retired=1 empty=1 faults=0 provider_faults=0 pending=0 dropped=0 enqueued=7 submitted=7 completed=7
 wifi-desktop5-connection: version=1 generation=2 epoch=2 token=7 disconnected=1 retired=1
 wifi-desktop-reconnect5-final: version=1 complete=1 connections=2 disconnects=2 provider_retired=1 return_safe=1
 air-edimax: prepared=1 launched=1 two_cycles=1 return_safe=1
@@ -44,6 +50,22 @@ class AirEdimaxReport(unittest.TestCase):
                 analyze(bad, RELEASE)
             self.assertNotIsInstance(error.exception, OneCycle)
 
+    def test_retirement_at_exit_does_not_count_as_disconnect(self):
+        log = LOG.replace("wifi-ui-command: role=settings action=disconnect result=0 generation=2",
+                          "deskd: exited frames=221 fb_bytes=100").replace(
+            "token=7 disconnected=1", "token=7 disconnected=0").replace(
+            "complete=1 connections=2 disconnects=2", "complete=0 connections=2 disconnects=1").replace(
+            "air-edimax: prepared=1 launched=1 two_cycles=1",
+            "wifi-desktop5-final: started=1 connected=1 requested_disconnect=0 return_safe=1\n"
+            "air-edimax: prepared=1 launched=1 two_cycles=0")
+        with self.assertRaises(ReconnectedAtExit):
+            analyze(log, RELEASE)
+        for field in ("deskd: exited", "disconnected=0", "requested_disconnect=0", "activated=1", "m3=1",
+                      "keys_erased=1", "provider_faults=0", "completed=7", "provider_retired=1", "fault=0"):
+            with self.subTest(field=field), self.assertRaises(ValueError) as error:
+                analyze(log.replace(field, "invalid"), RELEASE)
+            self.assertIs(type(error.exception), ValueError)
+
     def test_rejected_is_not_one_cycle(self):
         failed = LOG[:LOG.index("air-edimax-data:")] + (
             "air-edimax-rejected: generation=1 auth=1 assoc=1 m1=1 m2=1 m3=0 status=0 dma_retired=1\n"
@@ -54,6 +76,18 @@ class AirEdimaxReport(unittest.TestCase):
         self.assertNotIsInstance(error.exception, OneCycle)
         with self.assertRaisesRegex(ValueError, "expected return_safe=1"):
             analyze(failed.replace("return_safe=1", "return_safe=0"), RELEASE)
+
+    def test_dhcp_abort_is_never_a_partial_pass(self):
+        failed = LOG[:LOG.index("air-edimax-data:")] + (
+            "air-edimax-dhcp-abort: generation=1 reason=3 retries=1 dma_retired=1\n"
+            "wifi-desktop-reconnect5-final: complete=0 provider_retired=1 return_safe=1\n"
+        ) + LOG[LOG.index("desktop-home: options="):]
+        for code, message in ((3, "timed out"), (4, "polling limit"), (9, "received a NAK")):
+            with self.assertRaisesRegex(ValueError, message) as error:
+                analyze(failed.replace("reason=3", f"reason={code}"), RELEASE)
+            self.assertIs(type(error.exception), ValueError)
+        with self.assertRaisesRegex(ValueError, "expected provider_retired=1"):
+            analyze(failed.replace("provider_retired=1", "provider_retired=0"), RELEASE)
 
     def test_firmware_modes(self):
         prefix = """air-edimax-start: mode=resident step=8 mcu=0x0000000000000001

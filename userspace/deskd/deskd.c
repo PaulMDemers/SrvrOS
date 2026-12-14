@@ -229,6 +229,7 @@ struct session {
     struct lifecycle_worker *worker;
     struct capture_worker *capture_owner;
     int startup_trace;
+    unsigned wifi_input_budget;
     struct lifetime_trace current_lifetime,ready_worst,close_worst;
     struct message_trace message;
     struct {uint64_t pid;struct desk_packet packet;} pending_open[LIFE_LAUNCH_SLOTS];
@@ -614,6 +615,18 @@ static void capture_request(struct session *s);
 static int disposable_input(const struct desk_packet *p) {
     return p->type==DESK_SCROLL || (p->type==DESK_POINTER &&
         (p->value==DESK_POINTER_HOVER || p->value==DESK_POINTER_LEFT));
+}
+/* Distinguish a missed Settings click from a rejected Wi-Fi request.
+ * Only count delivered button edges, never coordinates, motion or keys. */
+static void wifi_input_delivered(struct session *s,int i,const struct desk_packet *p) {
+    if(!s->wifi_input_budget || p->type!=DESK_POINTER ||
+       desktop_window_at(&s->scene,i)->application!=DESK_APP_SETTINGS)return;
+    const char *edge=p->value==DESK_POINTER_CANCEL?"cancel":p->value==0?"up":
+        p->value==(DESK_POINTER_PRESS|DESK_POINTER_LEFT)?"down":NULL;
+    if(!edge)return;
+    s->wifi_input_budget--;
+    desk_log("deskd: wifi-settings-input edge=%s focused=%d tick=%llu\n",
+        edge,s->scene.focus==i,(unsigned long long)srv_ticks());
 }
 static void queue_input(struct session *s,int i,struct desk_packet p) {
     struct client *c=session_client(s,i);
@@ -2567,6 +2580,7 @@ static void service(struct session *s) {
                 }
                 break;
             }
+            wifi_input_delivered(s,i,&c->input[c->input_head]);
             c->input_head=(c->input_head+1)%DESK_INPUT_QUEUE; c->input_count--;
             c->input_since=srv_ticks();c->input_blocked=0;
         }
@@ -3148,7 +3162,10 @@ int main(int argc,char **argv) {
         strcpy(s.scene.notice,"Offline. Edimax startup failed. Shut down and disconnect the adapter for 10 seconds.");
     else if(wifi_discovery_failed)
         strcpy(s.scene.notice,"Offline. Edimax started but the network could not be opened. Check the 5 GHz network.");
-    else if(home_wifi) spawn_app(&s,DESK_APP_SETTINGS,"--wifi");
+    else if(home_wifi) {
+        s.wifi_input_budget=32;
+        spawn_app(&s,DESK_APP_SETTINGS,"--wifi");
+    }
     else if(s.account_session && !strcmp(s.home,"/fat/home/local-owner") && !access("/fat/account-trial/Checklist.txt",R_OK))
         spawn_app(&s,DESK_APP_TEXT,"/fat/account-trial/Checklist.txt");
     else if(control_capture)spawn_app(&s,DESK_APP_SYSTEM,control_manual?"--battery-controls":"--battery-control-capture");

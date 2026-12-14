@@ -17,7 +17,8 @@ static bool air_wifi_prompt(uint8_t pmk[32]) {
                   "Use the US keyboard layout. The password is not saved.\n"
                   "Press Return on an empty line for offline Home.\n\n"
                   "In Settings, select the network and click Connect.\n"
-                  "After Connected, disconnect, select the row again, connect and disconnect once more.\n"
+                  "After Connected, click Disconnect and wait for Disconnected. Repeat once.\n"
+                  "If the driver stops, photograph the screen before turning off the Mac.\n"
                   "Ctrl+Alt+Esc returns to the monitor.\n\nPassword: ");
     console_sync();
     for (;;) {

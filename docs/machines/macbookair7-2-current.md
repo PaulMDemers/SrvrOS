@@ -26,7 +26,8 @@ pending request or provider fault and retired safely. The display retired
 969 presentations including handback for 968 frames. Ubuntu returned with
 the previous recovery payload intact and no pending one-shot.
 
-The operator stopped after one cycle. Reconnect remains untested on the Air.
+The operator stopped after one cycle on this release. A later build
+demonstrated [reconnect](#first-physical-reconnect).
 
 ### Connect failure after Ubuntu restart
 
@@ -69,10 +70,43 @@ without scheduling device callbacks, closes the display lease and checks
 console access before drawing the cached diagnostics. A failed handback
 still forbids drawing. The USB owner remains held.
 
-For the next physical test, if Settings reports failure, exit
-Home normally so the USB log captures the cause. If the driver holds USB,
-photograph the stop screen before powering off. Repeat the warm test before
-accepting startup with resident firmware or same-session reconnect.
+### First physical reconnect
+
+Release `ad9d6eb0e1b14c5d` from `90a7e2209` produced two sessions. The
+operator saw a console stop on `0006628f893c23a9-00`. Only the initial
+snapshot survived. It confirms USB detection but cannot establish the
+firmware mode or the cause of the stop.
+
+Session `0006628f8cb60a6c-00` uploaded all six firmware chunks from cold.
+Settings connected twice in one Home session. Both epochs completed WPA2,
+DHCP, gateway ping and DNS. All 19 submissions completed with no reported
+provider or DMA faults. Both epochs sent Leave and erased keys. The
+operator clicked Disconnect twice. Only the first command appears in the
+log. Home exit closed the second connection and released the display
+after 970 frames. Reconnect worked. The second explicit disconnect and
+startup with resident firmware still need physical confirmation.
+
+For the attended Home launch, `deskd` records up to 32 button presses,
+releases or cancellations delivered to Settings, with focus and tick.
+No pointer positions, keyboard input or packet contents are included.
+These records establish delivery to a window. A `wifi-ui-command` record
+is still required to establish a Settings action.
+
+### Handling a failed address request
+
+The host model reproduced a separate USB hold by withholding DHCP ACK
+after successful WPA2. The old path finished the network probe without
+disconnecting its scope. This is a possible failure mode on the Air.
+There is no physical evidence identifying the console stop as DHCP.
+
+Home can retry a settled DHCP Request once after 250 ms within the
+existing two-second budget. A timeout, polling limit or server NAK can
+close a worker-free scope after transport and ownership checks. The
+driver still requires Leave, key erasure, endpoint restoration, DMA
+retirement, provider detach and parent restoration. This ends the
+attempt with Connection failed. It never counts as a completed cycle
+or authorizes another attachment. If the driver retains USB, the stop
+screen reports firmware mode and the last connection stage from memory.
 
 Build and check with `make air72-desktop test-air-home-wifi test-intel-gt-desktop`.
 Use `tools/wifi_firmware_package.py` to prepare the local firmware and license
@@ -89,9 +123,11 @@ A cold upload on restart establishes only the cold path.
 The supported target is the existing single WPA2 network on channel 161.
 The local prompt takes a hidden US-layout passphrase of 8–63 printable
 ASCII characters. Empty Return opens offline Home. The key only serves
-this first desktop session. Select the network in Settings, connect, move
-the window and disconnect. Reselect the row, connect, wait for Connected
-and disconnect again. Then use Control + Option + Escape.
+this first desktop session. In Settings, select the network, click Connect
+and wait for Connected. Click Disconnect and wait for Disconnected in the
+row. Reselect the network and repeat. If the row stays Connected for five
+seconds, photograph Settings and retry once. If Settings reports failure,
+exit normally to save the log. Use Control + Option + Escape to exit.
 At the monitor wait for the log save, then run `reboot`. If the driver
 retains USB ownership, photograph the stop screen and follow its instructions.
 
@@ -100,8 +136,9 @@ After read-only return collection, run
 It checks the last Home session for two `air-edimax-data` records
 with DHCP, gateway ping and DNS, separate connection epochs, two disconnects,
 provider retirement, safe return, native display close and a clean Home exit.
-One verified cycle with no second request exits with status 2. A failed
-check exits with status 1. Only a full pass returns 0.
+Exit status 2 indicates one verified cycle with no second request, or two
+verified connections with Home exit closing the second. Failed checks
+exit with status 1. Only a full pass returns 0.
 Automatic network services stay pending while the connection belongs to
 Home. See [session-owned networking](../wifi-connection-lifecycle.md#session-owned-networking).
 The logger pauses periodic USB writes during radio use. An incomplete exit
