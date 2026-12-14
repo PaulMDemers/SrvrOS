@@ -37,6 +37,9 @@ void xhci_trackpad_snapshot(struct xhci_trackpad_capture *out);
 void xhci_trackpad_reset_capture(void);
 
 bool xhci_wifi_identity_ready(void);
+bool xhci_wifi_home_ready(void);
+bool xhci_wifi_home_run(void *context,bool (*begin)(void *),bool (*running)(void *),
+                        const uint8_t pmk[32]);
 bool xhci_rtl8188cu_capture_identity(void);
 bool xhci_rtl8822bu_capture_identity(void);
 bool xhci_rtl8822bu_capture_firmware(const uint8_t *image,uint64_t size,bool *return_safe);

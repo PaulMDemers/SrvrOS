@@ -3047,7 +3047,9 @@ int main(int argc,char **argv) {
     int audio_io_attended=argc==2 && (!strcmp(argv[1],"--audio-io-attended") || !strcmp(argv[1],"--audio-io-attended-smoke"));
     int audio_io_smoke=argc==2 && (!strcmp(argv[1],"--audio-io-smoke") || !strcmp(argv[1],"--audio-io-attended-smoke"));
     int audio_io=audio_io_attended || audio_io_smoke || (argc==2 && !strcmp(argv[1],"--audio-io-stress"));
-    int home_apps=power_trial || navigation_trial || lifecycle_trial || audio_io || capacity_capture || battery_work || (argc==2 && !strcmp(argv[1],"--home-apps"));
+    int home_wifi=argc==2 && !strcmp(argv[1],"--home-wifi");
+    int ordinary_home=home_wifi || (argc==2 && !strcmp(argv[1],"--home-apps"));
+    int home_apps=power_trial || navigation_trial || lifecycle_trial || audio_io || capacity_capture || battery_work || ordinary_home;
     int pool_wait=argc==2 && !strcmp(argv[1],"--file-pool-wait-smoke");
     int growth=argc==2 && !strcmp(argv[1],"--window-growth-smoke");
     int multiwindow=growth || (argc==2 && !strcmp(argv[1],"--multiwindow-smoke"));
@@ -3139,7 +3141,8 @@ int main(int argc,char **argv) {
         ui_logger=NULL;(void)life_stop(&worker);(void)desk_launch_owner_finish(&worker.owner);gfx_console_mute(0);return 1;
     }
     s.capture_owner=&capture_worker;
-    if(s.account_session && !strcmp(s.home,"/fat/home/local-owner") && !access("/fat/account-trial/Checklist.txt",R_OK))
+    if(home_wifi) spawn_app(&s,DESK_APP_SETTINGS,"--wifi");
+    else if(s.account_session && !strcmp(s.home,"/fat/home/local-owner") && !access("/fat/account-trial/Checklist.txt",R_OK))
         spawn_app(&s,DESK_APP_TEXT,"/fat/account-trial/Checklist.txt");
     else if(control_capture)spawn_app(&s,DESK_APP_SYSTEM,control_manual?"--battery-controls":"--battery-control-capture");
     else if(coexist_text) spawn_capture_text(&s,control_files_cancel?4:control_files?3:coexist_workspace?2:coexist_files);
@@ -3278,7 +3281,7 @@ int main(int argc,char **argv) {
         if(gfx_present_begin()!=0) { ui_puts("deskd: gfx-present begin failed\n");quit=failed=1; }
         else { fenced_present=present_lease=1;desk_log("deskd: gfx-present begin\n"); }
     }
-    int paced=presentation_trial || (fenced_present && argc==2 && !strcmp(argv[1],"--home-apps"));
+    int paced=presentation_trial || (fenced_present && ordinary_home);
     int timed=hardware_trial || paced;
     struct desktop_input_timing timing={0};
     static struct drag_trace drags;

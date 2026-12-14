@@ -578,7 +578,18 @@ static bool wifi_stream5_command(unsigned type,unsigned dci,uint64_t dequeue,uns
  if(good){wifi_stream5.phase=next;for(unsigned dir=0;dir<2;dir++)for(unsigned j=0;j<8;j++)wifi_stream5.snapshots[next][dir][j]=context_read32(d->output_context,dir?9:8,j);}
  event_irq_restore(f);return good && wifi_stream5_owned(&wifi_stream5,true)?true:wifi_stream5_fail();
 }
+#include <srvros/edimax_home.h>
+/* Borrowed only while the synchronous Home owner is running. Never
+ * fall back to the diagnostic initramfs credential on a peer mismatch. */
+static const uint8_t *wifi_home_pmk;
 static bool wifi_stream5_credentials(void){
+ if(wifi_home_pmk){
+  if(wifi_stream5.peer.peer.ssid_size!=EDIMAX_HOME_SSID_SIZE ||
+     !wifi_handoff5_equal(wifi_stream5.peer.peer.ssid,(const uint8_t *)EDIMAX_HOME_SSID,
+                          EDIMAX_HOME_SSID_SIZE))return false;
+  copy_bytes(wifi_stream5.pmk,wifi_home_pmk,32);
+  return true;
+ }
  const struct initramfs_file *file;unsigned matches=0;
 #ifdef SRVROS_XHCI_STREAM5_TEST
  file=stream_test_credential();matches=file?1:0;

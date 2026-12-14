@@ -219,10 +219,12 @@ bool intel_gt_boot_gt_bootstrap_recipe(const char *p) {
             if (equal(start,n,names[i])) bit=1u<<i;
         if (suffix_hex(start,n,"srvros.workspace-volume=",8)) bit=1u<<9;
         if (suffix_hex(start,n,"srvros.desktop-release=",16)) bit=1u<<10;
+        if (equal(start,n,"srvros.usb-network=edimax5")) bit=1u<<11;
         if (!bit || (seen&bit)) return false;
         seen|=bit;
     }
     unsigned base=7u|(1u<<9)|(1u<<10),services=31u<<3;
+    if (seen&(1u<<11)) return seen==(base|(services&~(1u<<7))|(1u<<11));
     seen&=~(1u<<8);
     return seen==base || seen==(base|services);
 }

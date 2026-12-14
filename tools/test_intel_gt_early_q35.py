@@ -214,6 +214,9 @@ def run(root, recipe, expected, helper=True, stage=None):
             log = serial.read_text(errors="replace")
             assert expected in log and terminal in log and "intel-bootstrap-reset:" not in log, log[-1500:]
             if home:
+                if "srvros.usb-network=edimax5" in recipe:
+                    assert "air-edimax: adapter=unavailable" in log
+                    assert "air-edimax: starting radio" not in log and "Password: " not in log
                 assert "srvros.desktop=session" in log and "srvros.trackpad=gestures" in log
             elif observe:
                 assert log.count(expected) == 2

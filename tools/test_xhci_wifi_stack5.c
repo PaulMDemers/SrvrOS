@@ -1110,6 +1110,7 @@ static bool desktop_running(void *context){
   assert(wifi_service_snapshot(wifi_desktop5.owner,&view)==0 && (view.flags&SRV_WIFI_DISCONNECTED));
   assert(view.generation==desktop_first_generation+1);
   assert(!net_status_info(&status) && !status.dhcp_configured && !status.local_ip);
+  assert((status.link_flags&SRV_NET_LINK_CLIENT_ONLY) && !status.listener_count);
   resident_turn();
   assert(resident_parked && !resident_eligible(NULL));
   struct srv_wifi_select request={SRV_WIFI_VERSION,sizeof request,view.owner,desktop_first_generation,0,0};
@@ -1158,11 +1159,16 @@ static bool desktop_running(void *context){
  if(desktop_hub_resolver)desktop_socket_dns((uint64_t)udp);
  assert(!net_close((uint64_t)udp));
  if(wifi_desktop5.reconnect || desktop_hub_resolver){
+  if(wifi_desktop5.reconnect){
+   struct srv_net_status_info connected;
+   assert(!net_status_info(&connected) && connected.dhcp_configured &&
+          (connected.link_flags&SRV_NET_LINK_CLIENT_ONLY) && !connected.listener_count);
+  }
   assert(ap.dhcp==2 && ap.dhcp_xid && desktop_data_windows<2);
   desktop_dhcp_ids[desktop_data_windows]=ap.dhcp_xid;
   uint32_t resolved=0;
   desktop_wait_service=true;
-  assert(!net_dns_resolve("example.com",&resolved) && resolved==ap_ip && ap.dns==(desktop_hub_resolver?3u:1u));
+  assert(!net_dns_resolve("example.com",&resolved) && resolved==ap_ip && ap.dns==(desktop_hub_resolver?3u:wifi_home_pmk?2u:1u));
   desktop_wait_service=false;
   int64_t tcp=net_connect(resolved,80,true);
   assert(tcp>0);
@@ -1184,9 +1190,19 @@ static bool desktop_running(void *context){
  ap.closed=true;
  return true;
 }
-static void desktop_reconnect_case(void){
+static void desktop_reconnect_case(bool home){
  probe_setup(0);test_io_gate_allowed=desktop_timer_running=true;
- assert(xhci_wifi_capture_desktop_reconnect5(&ap,desktop_begin,desktop_running));
+ if(home){
+  desktop_replug_wait_service=true;
+  assert(!xhci_wifi_home_run(&ap,desktop_begin,desktop_running,NULL));
+  wifi_home_pmk=hs_pmk;
+  assert(!wifi_stream5_credentials());
+  wifi_home_pmk=NULL;
+  memset(sim.credential,0,sizeof sim.credential);
+  assert(xhci_wifi_home_run(&ap,desktop_begin,desktop_running,hs_pmk));
+  assert(!wifi_home_pmk && wifi_desktop5.data_verified[0] && wifi_desktop5.data_verified[1]);
+  for(unsigned i=0;i<2;i++)for(unsigned j=0;j<32;j++)assert(!wifi_stream5_slots[i].pmk[j]);
+ }else assert(xhci_wifi_capture_desktop_reconnect5(&ap,desktop_begin,desktop_running));
  assert(wifi_desktop5.connections==2 && wifi_desktop5.disconnects==2 && desktop_data_windows==2);
  assert(desktop_dhcp_ids[0]!=desktop_dhcp_ids[1]);
  assert(wifi_desktop5.scopes[0].disconnected && wifi_desktop5.scopes[1].disconnected);
@@ -2125,7 +2141,8 @@ int STACK5_TEST_MAIN(int argc,char **argv){
  if(argc==2 && !strcmp(argv[1],"--desktop-hub-resolver")){desktop_hub_case(true,false);return 0;}
  if(argc==2 && !strcmp(argv[1],"--desktop-hub-reconnect")){desktop_hub_case(false,true);return 0;}
  if(argc==2 && !strcmp(argv[1],"--desktop-removed")){desktop_case(true);return 0;}
- if(argc==2 && !strcmp(argv[1],"--desktop-reconnect")){desktop_reconnect_case();return 0;}
+ if(argc==2 && !strcmp(argv[1],"--desktop-reconnect")){desktop_reconnect_case(false);return 0;}
+ if(argc==2 && !strcmp(argv[1],"--desktop-home")){desktop_reconnect_case(true);return 0;}
  if(argc==3 && !strcmp(argv[1],"--desktop-active-remove")){
   unsigned fault=(unsigned)strtoul(argv[2],NULL,0);assert(fault<=3);
   desktop_active_remove_case(fault);return 0;

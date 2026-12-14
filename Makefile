@@ -5444,6 +5444,13 @@ build/tests/desktop-drag-host$(HOST_EXE): tools/test_desktop_input_timing.c user
 	@mkdir -p build/tests
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include $< -o $@
 
+.PHONY: test-air-home-wifi
+test-air-home-wifi: build/tests/air-home-wifi$(HOST_EXE) test-xhci-wifi-desktop
+	$<
+build/tests/air-home-wifi$(HOST_EXE): tools/test_air_home_wifi.c kernel/src/air_home_wifi.inc kernel/src/wpa2_crypto.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/wpa2_crypto.c -o $@
+
 .PHONY: test-intel-gt-desktop
 test-intel-gt-desktop: build/tests/intel-gt-desktop-host$(HOST_EXE) build/tests/intel-gt-desktop-boot$(HOST_EXE) build/tests/air72-desktop-boot$(HOST_EXE) test-desktop-drag
 	$(PYTHON) tools/test_intel_gt_desktop_boot.py $(word 2,$^) $(word 3,$^)
@@ -6760,6 +6767,7 @@ test-xhci-wifi-desktop: build/tests/xhci-stack5-host$(HOST_EXE)
 	$< --desktop-removed
 	$< --desktop-rf
 	$< --desktop-reconnect
+	$< --desktop-home
 	$< --desktop-reattach
 	$< --desktop-replug
 	$< --desktop-active-remove 0
@@ -7019,7 +7027,7 @@ test-mt76-stack5-peer-generations: build/tests/mt76-stack5-peer-generations-host
 	$<
 build/tests/mt76-stack5-peer-generations-host$(HOST_EXE): tools/test_mt76_stack5_peer_generations.c tools/fixtures/mt76-stack5-peer.c tools/fixtures/mt76-stack5-peer.h
 	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -Itools/fixtures $< tools/fixtures/mt76-stack5-peer.c -lcrypto -o $@
+	$(HOST_CC) $(HOST_OPENSSL_CFLAGS) -std=c11 -O2 -Wall -Wextra -Werror -Itools/fixtures $< tools/fixtures/mt76-stack5-peer.c $(HOST_OPENSSL_LIBS) -o $@
 build/kernel/src/drivers/xhci.c.o build/tests/xhci-host$(HOST_EXE) build/tests/xhci-stack5-host$(HOST_EXE): kernel/src/drivers/xhci_wifi_reconnect5.inc
 
 .PHONY: test-wifi-reconnect5-log test-wifi-reconnect5-native-log
@@ -9503,6 +9511,7 @@ build/intel-gt-desktop/%.o: private OBSERVATION_FLAGS := $(INTEL_GT_SCANOUT_FLAG
 build/intel-gt-ring-check/%.o: private OBSERVATION_FLAGS := $(INTEL_GT_RING_CHECK_FLAGS)
 build/intel-gt-entry-check/%.o: private OBSERVATION_FLAGS := $(INTEL_GT_ENTRY_CHECK_FLAGS)
 build/intel-gt-wake-check/%.o: private OBSERVATION_FLAGS := $(INTEL_GT_CENSUS_FLAGS)
+build/air72-desktop/main.o: kernel/src/air_home_wifi.inc
 build/air72-desktop/main.o build/intel-gt-desktop/main.o build/intel-gt-ring-check/main.o build/intel-gt-entry-check/main.o build/intel-gt-wake-check/main.o build/intel-gt-handoff/main.o: kernel/src/main.c kernel/src/boot_system_init.inc kernel/src/drivers/intel_gt_early.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(OBSERVATION_FLAGS) -Wframe-larger-than=2048 -c $< -o $@

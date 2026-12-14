@@ -3,6 +3,46 @@
 Updated 2026-12-13 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
 
+## Edimax Wi-Fi integration in progress
+
+Branch `device/macbookair7-2/edimax-home` starts at `f5ddb4e9a`. On the
+reference Air, Ubuntu reports a directly attached Edimax `7392:a711`
+revision `0100` at high speed on root port 1 and the workspace on port 2.
+The installed firmware and upstream license match the package pins.
+This branch reuses the [native MT7610 provider](../usb-wifi.md) and the
+ordinary Home display lifetime. The Pro's multi-adapter selection in PR 590
+remains separate. Air Wi-Fi awaits physical evidence.
+
+Build and check with `make air72-desktop test-air-home-wifi test-intel-gt-desktop`.
+Use `tools/wifi_firmware_package.py` to prepare the local firmware and license
+outside Git. On the Air, run
+`python3 tools/hardware_boot.py stage --desktop-volume "$SRVROS_USB_UUID" --air-edimax-package "$PACKAGE"`
+and run `python3 tools/test_intel_gt_early_q35.py --release "$RELEASE"`
+against that exact release. Both VM boots must open and reopen Home
+without a password prompt or radio activity. The regular ECM recipe stays
+available by omitting the package. Do not add a PMK or a startup journal.
+
+For the first hardware run, leave AC, the Edimax and Home attached.
+The supported target is the existing single WPA2 network on channel 161.
+The local prompt takes a hidden US-layout passphrase of 8–63 printable
+ASCII characters. Empty Return opens offline Home. The key only serves
+this first desktop session. Select the network in Settings, connect, move
+the window and disconnect. Repeat once, then use Control + Option + Escape.
+At the monitor wait for the log save, then run `reboot`. If the driver
+retains USB ownership, photograph the stop screen and follow its instructions.
+
+After read-only return collection, run
+`python3 tools/air_edimax_report.py --release "$RELEASE" "$SESSION/exit.log"`.
+It checks the last Home session for two `air-edimax-data` records
+with DHCP, gateway ping and DNS, separate connection epochs, two disconnects,
+provider retirement, safe return, native display close and a clean Home exit.
+Automatic network services stay pending while the connection belongs to
+Home. See [session-owned networking](../wifi-connection-lifecycle.md#session-owned-networking).
+The logger pauses periodic USB writes during radio use. An incomplete exit
+may leave only the initial snapshot. A successful offline fallback, the host
+packet model and Q35 cannot establish physical Wi-Fi acceptance. Unplug,
+replug, other networks and credential persistence remain outside this run.
+
 ## Ordinary Home display merged
 
 [SrvrOS PR 301](https://github.com/PaulMDemers/SrvrOS/pull/301) merged

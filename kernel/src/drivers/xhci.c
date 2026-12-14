@@ -785,6 +785,20 @@ bool xhci_wifi_identity_ready(void) {
     }
     return found != 0;
 }
+/* The reconnect owner currently requires one directly attached adapter.
+ * Do not let a second matching slot silently receive the same firmware. */
+bool xhci_wifi_home_ready(void) {
+    unsigned found = 0;
+    for (unsigned i = 0; i < XHCI_MAX_DEVICES; ++i) {
+        const struct xhci_device *d = &xhci.devices[i];
+        if (!d->present || d->slot_disabled || !d->wifi_probe_attempted) continue;
+        if (!d->wifi_probe_ok || d->removed || d->retiring || d->parent_slot_id ||
+            d->ep0_quarantined || d->control_failed || !d->firmware.configured ||
+            d->firmware.failed) return false;
+        ++found;
+    }
+    return found == 1;
+}
 static bool network_enabled;
 static uint64_t network_count;
 void xhci_set_network_enabled(bool enabled) { network_enabled=enabled; }

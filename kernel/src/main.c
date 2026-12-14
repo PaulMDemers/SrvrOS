@@ -1006,6 +1006,7 @@ extern bool intel_air_desktop_recent_frame(void);
 static const struct desktop_display home_display={
     .open=home_open,.close=home_close,.recent_frame=intel_air_desktop_recent_frame
 };
+#include "air_home_wifi.inc"
 #else
 /* Use the same Apple endpoint as the ordinary attended desktop. The
  * keyboard and trackpad are separate interfaces on one USB device. */
@@ -2689,13 +2690,24 @@ void kmain(void) {
     xhci_set_trackpad_pointer(netgear_desktop || rtl8188cu_desktop || gestures || cmdline_has_token(cmdline, "srvros.trackpad=pointer"));
     xhci_set_trackpad_capture(cmdline_has_token(cmdline, "srvros.trackpad=capture"));
     xhci_set_network_enabled(cmdline_has_token(cmdline,"srvros.usb-network=ecm"));
-    xhci_set_wifi_probe_enabled(cmdline_has_token(cmdline,"srvros.usb-wifi=probe"));
-    xhci_set_wifi_mac_startup(cmdline_has_token(cmdline,"srvros.capture=wifi-firmware") &&
-        cmdline_has_token(cmdline,"srvros.wifi-mac-startup=1"));
-    xhci_set_wifi_firmware_enabled(cmdline_has_token(cmdline,"srvros.capture=wifi-firmware"));
+    bool air_wifi=false;
+#ifdef SRVROS_AIR_DESKTOP
+    air_wifi=cmdline_has_token(cmdline,"srvros.usb-network=edimax5") &&
+        intel_gt_boot_gt_bootstrap_recipe(cmdline) && initramfs_find("/firmware/mt7610e.bin") &&
+        !initramfs_find("/cfg/wifi-wpa5.pmk");
+    if(air_wifi) bootlog_extend_capture_to(BOOTLOG_CAL5_CAPTURE_CAPACITY);
+#endif
+    xhci_set_wifi_probe_enabled(air_wifi || cmdline_has_token(cmdline,"srvros.usb-wifi=probe"));
+    xhci_set_wifi_mac_startup(air_wifi || (cmdline_has_token(cmdline,"srvros.capture=wifi-firmware") &&
+        cmdline_has_token(cmdline,"srvros.wifi-mac-startup=1")));
+    xhci_set_wifi_firmware_enabled(air_wifi || cmdline_has_token(cmdline,"srvros.capture=wifi-firmware"));
     if (cmdline_has_token(cmdline, "srvros.usb-camera=probe"))
         (void)xhci_uvc_probe_enable();
     xhci_init();
+    if(air_wifi) {
+        air_wifi=xhci_wifi_home_ready();
+        console_printf("air-edimax: adapter=%s\n",air_wifi?"ready":"unavailable");
+    }
     bool rtl8188cu_sampled=rtl8188cu_capture && xhci_rtl8188cu_capture_identity();
     bool netgear_sampled=netgear_capture && xhci_rtl8822bu_capture_identity();
     if(netgear_wpa && !startup_journal_admitted) {
@@ -2901,6 +2913,7 @@ void kmain(void) {
         bool started = bcm57765_wired_start(BCM57765_WIRED_LID);
         console_printf("bcm57765-lid: provider_started=%u\n", (uint64_t)started);
     }
+    else if(air_wifi)console_write("air-edimax: network selection deferred to Home\n");
     else if(bcm_wifi_desktop)console_write("bcm4331-desktop: network selection deferred to the Wi-Fi owner\n");
     else if(ehci_s3_regular)console_write("pro81-desktop-lid: regular trial starts with networking inactive\n");
     else if(ehci_ethernet_desktop && !wired_trial)console_write("ehci-desktop-ethernet: network init deferred until after USB checkpoint\n");
@@ -3930,6 +3943,7 @@ void kmain(void) {
             else desktop_battery_session_run();
         }
 #ifdef SRVROS_AIR_DESKTOP
+        else if(air_wifi && timer_running && init_ready && workspace_active() && xhci_keyboard_count()) air_wifi_session();
         else desktop_home_session_run();
 #else
         else console_write("desktop-session: REFUSED explicit srvros.battery=on required\n");

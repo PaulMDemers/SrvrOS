@@ -10,6 +10,10 @@ observations, not accepted2.4GHz RF support. The pending v1072.4GHz diagnostic w
 withdrawn before installation. New installation and runtime gates refuse that
 captured2.4GHz RF recipe. Historical rendering remains for offline regression.
 
+The [Air7,2 Home integration](machines/macbookair7-2-current.md#edimax-wi-fi-integration-in-progress)
+uses a separate firmware-only package option and local session key.
+Do not reuse a Pro trial image or import its acceptance results.
+
 The [MacBookPro11,2 integrated regression](machines/macbookpro11-2.md#integrated-three-adapter-regression)
 tracks the latest Edimax, RTL8188CUS and Netgear A6150 hardware results.
 USB Wi-Fi uses explicit trial profiles on that machine. The

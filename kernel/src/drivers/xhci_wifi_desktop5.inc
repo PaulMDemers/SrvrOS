@@ -75,7 +75,7 @@ static bool wifi_desktop5_verify_data(uint64_t epoch){
  bool ping=dhcp && net_ping(status.router_ip,(uint16_t)(0x5300u+epoch),200,NULL)==0;
  bool dns=dhcp && net_dns_resolve("example.com",&resolved)==0 && resolved;
  console_printf("%s: version=1 epoch=%u dhcp=%u gateway_ping=%u dns=%u\n",
-  wifi_desktop5_hub_trial()?"wifi-desktop-hub5-data":"wifi-desktop-replug5-data",
+  wifi_home_pmk?"air-edimax-data":wifi_desktop5_hub_trial()?"wifi-desktop-hub5-data":"wifi-desktop-replug5-data",
   epoch,(uint64_t)dhcp,(uint64_t)ping,(uint64_t)dns);
  return ping && dns;
 }
@@ -125,7 +125,7 @@ static bool wifi_desktop5_data(void *context,struct mt76_net5 *provider){
   net_bounded_probe_init_connection(scope,io,&provider->ops,provider->epoch,now+WIFI_STACK5_TOTAL_US) &&
   net_dhcp_request_bounded(scope)>0 && net_bounded_connection_start_worker(scope,wifi_desktop5_io_safe);
  if(!live && scope->identity && !scope->closed)(void)net_bounded_probe_finish(scope);
- if(live && (wifi_desktop5.replug || wifi_desktop5.active_remove || wifi_desktop5_hub_trial()))
+ if(live && (wifi_home_pmk || wifi_desktop5.replug || wifi_desktop5.active_remove || wifi_desktop5_hub_trial()))
   wifi_desktop5.data_verified[slot]=wifi_desktop5_verify_data(provider->epoch);
  if(live && wifi_desktop5.active_remove && wifi_desktop5.data_verified[slot])
   wifi_desktop5.endurance_passed=wifi_desktop5_endurance();
@@ -381,6 +381,15 @@ bool xhci_wifi_capture_desktop5(void *context,bool (*begin)(void *),bool (*runni
 }
 bool xhci_wifi_capture_desktop_reconnect5(void *context,bool (*begin)(void *),bool (*running)(void *)){
  return wifi_desktop5_capture(context,begin,running,true,false,false);
+}
+
+bool xhci_wifi_home_run(void *context,bool (*begin)(void *),bool (*running)(void *),
+                        const uint8_t pmk[32]){
+ if(!pmk || wifi_home_pmk || wifi_desktop5.requested)return false;
+ wifi_home_pmk=pmk;
+ bool complete=xhci_wifi_capture_desktop_reconnect5(context,begin,running);
+ wifi_home_pmk=NULL;
+ return complete;
 }
 
 static bool wifi_desktop5_wait_replacement(struct wifi_root_reattach *trial,void *context,
