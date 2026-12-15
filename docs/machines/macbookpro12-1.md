@@ -1055,3 +1055,36 @@ and the first 4160-page span that fits may differ. A missing range is
 These are numerical bounds even when reader or panel state blocks use.
 They do not establish ownership. No second-surface mappings, buffer
 writes, PSR transitions or page flips are enabled by these receipts.
+
+### Native panel status and range verification · 2026-12-15
+
+Release `df2beff7022ed727` on `d7562e79d` returned matching boot and
+exit copies of the same early observation. All four guard samples agreed.
+Control `0x00100001` has enable clear. Status `0x04000000` is idle with
+the link fully on under the [i915 PSR definitions](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/display/intel_psr_regs.h#L24-L117).
+No error, transmission, counter or unknown status bits were set. The
+existing whole-word veto still emitted `reason=6 aux=4 first=0`. The
+link indication alone explains that veto. Keep it separate from the
+measured ranges below.
+
+| Extent | GPU pages | Graphics-reserved memory pages |
+| --- | --- | --- |
+| Inherited X fence | [0, 8704) | No physical extent inferred |
+| Longest qualifying run | [8704, 16127) | [8705, 16128) |
+| Prospective second surface | [8704, 12864) | [8705, 12865) |
+
+Both walks of 1048576 entries agreed on the aperture. Each page in the
+run was contiguous and mapped once per walk across the full table. The
+GPU span starts at the exclusive fence end and is 256 KiB aligned. Its
+4160 pages occupy 16.25 MiB including the tail and padding. Backing
+offsets are one page higher. The upper reservation starts at data page
+16128, leaving 3263 pages after the proposed span. All 9 display, 34
+backing and 4136 scan mappings retired. There were no observer writes.
+
+Both SSD pages stayed reserved, AHCI remained running in both samples
+and Wi-Fi stayed fenced. The desktop exited after 144 frames. Package
+temperature went from 64 °C to 57 °C. No visual acceptance is implied.
+Before any writes, revalidate the live layout and establish exclusive
+use, CPU alias and cache safety, DMA exclusion and correct tiled access.
+The measured offsets must never be treated as a persistent allocation.
+Page flipping remains disabled.
