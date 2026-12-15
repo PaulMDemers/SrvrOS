@@ -941,3 +941,26 @@ matches and compare the image and tail counts with the expected span.
 Any refusal or missing receipt leaves backing unresolved. Even a complete
 sample does not establish exclusive ownership, safe reuse or permission
 to flip. The host fixture with an absent tail is synthetic.
+
+### Native GGTT observation · 2026-12-15
+
+Release `15f46730b495cded` on `6674e9df5` returned with matching boot
+and exit reports of one early inspection. Pipe A retained the X-tiled
+2560 × 1600 layout and 10240-byte stride. The two passes took 2057 and
+2053 µs, each with 12596 reads. All 4128 translation entries matched
+between passes. The 4000 image entries mapped a contiguous 15.625 MiB
+run in firmware-reserved graphics memory. The 128 extra translations
+were also present in that region. Their counts do not establish that
+they are distinct, contiguous or disjoint from the image.
+
+One X-tiling fence matched the image. All nine temporary display
+mappings and all 34 backing mappings retired. The observer performed
+zero writes. The desktop exited after 789 frames. Package temperatures
+were 65 °C early and 56 °C at exit. Both SSD pins held, AHCI stayed
+running in both samples, Wi-Fi remained fenced and translation stayed off.
+
+Keep the entire inherited surface protected. Before considering a
+second surface, determine the full active fence boundaries and exclude
+aliasing with the image, tail and other display readers. This capture
+establishes neither exclusive ownership nor space for a second frame.
+Page flipping remains disabled.

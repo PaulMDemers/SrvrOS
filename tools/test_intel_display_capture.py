@@ -46,6 +46,27 @@ class CaptureTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             pro121_backing(text,None)
 
+    def test_pro121_populated_tail(self):
+        # Aggregate counts from 15f46730b495cded. Present tail entries may alias.
+        text = """pro121-ggtt: begin read-only
+pro121-ggtt: status=1 maps=34 retained=0 fences=1 fenced=1 writes=0 ownership=none
+pro121-ggtt: pass=0 us=2057 reads=12596 fb_pages=4000 image=4000 present=4000 stolen=4000 contiguous=1 tail=128 tail_present=128 tail_stolen=128
+pro121-ggtt: pass=1 us=2053 reads=12596 fb_pages=4000 image=4000 present=4000 stolen=4000 contiguous=1 tail=128 tail_present=128 tail_stolen=128
+"""
+        layout = dict(required_translations=4128)
+        report = pro121_backing(text, layout)
+        self.assertTrue(report['stable_reads'])
+        self.assertFalse(report['ownership_verified'] or report['flip_allowed'])
+        for sample in report['samples']:
+            self.assertEqual((sample['present'], sample['stolen']), (4000, 4000))
+            self.assertTrue(sample['contiguous'])
+            self.assertEqual((sample['tail_present'], sample['tail_stolen']), (128, 128))
+        for bad in (text.replace('tail_stolen=128', 'tail_stolen=127', 1),
+                    text.replace('tail_present=128', 'tail_present=129'),
+                    text.replace('tail_present=128', 'tail_present=127')):
+            with self.assertRaises(ValueError):
+                pro121_backing(bad, layout)
+
     def test_pro121_tiled_span(self):
         # Synthetic addresses and unobserved hardware state grant no ownership.
         primary=dict(source=0x09ff063f,control=0x98000400,stride=10240,surface=0,
