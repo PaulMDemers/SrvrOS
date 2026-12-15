@@ -72,19 +72,45 @@ exFAT checks passed, and Ubuntu returned with both one-shot selectors
 clear. Recovery `b9104e58fb899f42` matched its archive.
 
 The CPU view does not establish physical contiguity behind the graphics
-translation table, tiling, a spare buffer or flip safety. Next, capture
-active pipe, plane, stride, fence and frame progression read-only and
-compare the live surface offset with the CPU aperture observation.
+translation table, tiling, a spare buffer or flip safety.
 
-#### Read-only scanout inspection
+#### Native scanout inspection · December 15
 
-Base `530224701`. The next Pro11,2 trial uses a private Retina kernel
-to observe the eDP route, pipe source, primary plane, fence table and
-frame counter before starting the desktop. Compare two endpoints with
-the verified aperture range above. Require the boot observer claim,
-exact hardware identity, powered display and complete mapping retirement.
-No display programming, forcewake, GGTT writes or buffer allocation.
-The existing Air6,1 and Air7,2 probes keep their own hardware checks.
+Private Retina kernel `d0f5289b6`, release `10e9e8437e2d0ef7`, session
+`session-000662b42205ed92-00`. Both exact-image VM cases passed. The
+native boot log captured two matching register snapshots around five
+consecutive frame edges. All ten temporary mappings were retired. The
+observer made no GPU writes and took no display ownership.
+
+- The internal eDP panel used pipe A. DDI control was `0x82010006`,
+  transcoder configuration `0xc0000008`. Source and active dimensions
+  were 2880 × 1800 with totals of 3040 × 1852.
+- The primary plane was enabled, X-tiled, format 6, control `0x98000400`.
+  Stride was 11,776 bytes. Programmed and live surface offsets, linear
+  and tile offsets, cursor control and cursor base were all zero.
+  The CPU aperture check again matched 5,175 pages at offset zero.
+- Only fence 0 of 32 was valid. Raw `0x021ff05b00000001` describes an
+  X-tiled range `[0, 0x02200000)` with the same stride. Its 34 MiB cover
+  the 21,196,800-byte surface but cannot fit two such surfaces.
+- Frames 1367–1371 each sampled scanline 1799 just after the transition.
+  First and last clock brackets were 75,634–75,636 and 142,311–142,313 µs.
+  Four intervals bound the mean period to 16,668.75–16,669.75 µs
+  (about 59.99 Hz on the guest clock). The 52 blanking lines imply
+  roughly 468 µs per frame. This does not measure a safe copy interval.
+
+The desktop returned normally in the log. Live collection and archive
+replay matched all four log hashes. Only the complete boot log retained
+the probe. Both collectors marked the exit snapshot incomplete because
+it held 65,396 of 65,536 bytes. Both rolling logs independently show
+`bootlog_snapshot_lines` skipped exactly 140 bytes to the next newline
+at byte 52,291 and match every overlapping byte of the exit log.
+All 12 prior workspace files matched. Offline exFAT was clean, Ubuntu
+remained default with both selectors clear and recovery
+`b9104e58fb899f42` verified. Visual smoothness remains unassessed.
+
+Next, audit the GGTT entries behind the live range and the ownership
+of any candidate second surface read-only. Fence coverage alone cannot
+authorize reusing backing pages or programming a flip.
 
 Build with `make build/pro112-display/srvros.elf all`. Set
 `SRVROS_PRO112_DISPLAY=1` only for `tools/trial qualify retina` with
