@@ -2,7 +2,7 @@ import os
 from pathlib import Path
 import subprocess
 import unittest
-from intel_display_capture import capture_result
+from intel_display_capture import capture_result, pro121_layout
 
 
 class CaptureTests(unittest.TestCase):
@@ -26,6 +26,30 @@ class CaptureTests(unittest.TestCase):
         for bad in (self.text,text.replace('linear_relation=1','linear_relation=0'),text.replace('pitch=10240','pitch=6144'),text.replace('maps=9','maps=8')):
             with self.assertRaises(ValueError):
                 capture_result(bad,pro121=True)
+
+    def test_pro121_tiled_span(self):
+        # Synthetic addresses and unobserved hardware state grant no ownership.
+        primary=dict(source=0x09ff063f,control=0x98000400,stride=10240,surface=0,
+                     offset=0,live=0,cursor_control=0,cursor_base=0)
+        off=dict(control=0,cursor_control=0,cursor_base=0)
+        edp=dict(htotal=0x0a9f09ff,vtotal=0x066d063f,vblank=0x066d063f,
+                 ddi=0x82010006,config=0xc0000000)
+        rows=dict(pipe=[primary,off,off],transcoder=[dict(config=0,ddi=0) for _ in range(3)]+[edp],
+                  relation=[dict(active_planes=1)],framebuffer=[dict(physical=0xb0000000)])
+        layout=pro121_layout(rows)
+        self.assertEqual((layout['image_bytes'],layout['image_pages'],layout['required_translations']),
+                         (16384000,4000,4128))
+        self.assertEqual((layout['horizontal_total'],layout['vertical_total'],layout['blank_lines']),
+                         (2720,1646,46))
+        self.assertFalse(layout['backing_verified'] or layout['flip_allowed'])
+        for row, key, mask in ((primary,'control',1024),(primary,'live',4096),
+                               (primary,'stride',512),(primary,'cursor_control',1),
+                               (edp,'vblank',1),(edp,'ddi',1),(off,'control',1),
+                               (rows['transcoder'][0],'config',1<<31),
+                               (rows['framebuffer'][0],'physical',4096)):
+            row[key]^=mask
+            self.assertIsNone(pro121_layout(rows))
+            row[key]^=mask
 
     def test_actual_producer_receipt(self):
         result=capture_result(self.text)

@@ -133,7 +133,35 @@ def capture_result(text, *, pro121=False):
         if (active,linear)!=(relation['active_planes'],relation['linear_relation']):
             raise ValueError('inconsistent Pro12,1 plane relationship')
         result['active_pipes']=planes
+        result['inherited_layout']=pro121_layout(rows)
     return result
+
+
+def pro121_layout(rows):
+    """Classify the observed Pro12,1 route only. No backing or ownership inference."""
+    # See docs/intel-bdw-primary-range.md for X tiles and the PRI_SURF tail.
+    # capture_result has already checked both snapshots for agreement.
+    primary = rows['pipe'][0]
+    edp = rows['transcoder'][3]
+    if (rows['relation'][0]['active_planes'] != 1 or
+            rows['framebuffer'][0]['physical'] != 0xb0000000 or
+            any(p['cursor_control'] or p['cursor_base'] for p in rows['pipe'][:3]) or
+            any(p['control'] for p in rows['pipe'][1:3]) or
+            any(t['config'] & (1 << 31) or t['ddi'] & (1 << 31) for t in rows['transcoder'][:3]) or
+            (primary['source'],primary['control'],primary['stride'],primary['surface'],
+             primary['offset'],primary['live']) != (0x09ff063f,0x98000400,10240,0,0,0) or
+            (edp['htotal'],edp['vtotal'],edp['vblank'],edp['ddi'],edp['config']) !=
+            (0x0a9f09ff,0x066d063f,0x066d063f,0x82010006,0xc0000000)):
+        return None
+    height = (primary['source'] & 0xfff) + 1
+    htotal = (edp['htotal'] >> 16) + 1
+    vtotal = (edp['vtotal'] >> 16) + 1
+    image_bytes = ((height + 7) // 8) * 8 * primary['stride']
+    pages = (image_bytes + 4095) // 4096
+    return dict(tiling='X', horizontal_total=htotal, vertical_total=vtotal,
+                blank_lines=vtotal-height, image_bytes=image_bytes, image_pages=pages,
+                tail_entries=128, required_translations=pages+128,
+                backing_verified=False, flip_allowed=False)
 
 
 def pro121_session(text, release):

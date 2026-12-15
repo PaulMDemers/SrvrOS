@@ -869,3 +869,40 @@ transcoder. A 46-line vertical blank is about 466 µs. Copying the entire
 35 GB/s. Waiting for vertical blank before a full front-buffer copy
 does not guarantee a tear-free frame. Prefer a verified, hardware-latched
 surface flip with a completion check before reusing the old surface.
+
+### Native panel observation · 2026-12-15
+
+Release `e5f45115afa35e5f` on `1ceb0ec8f` returned to Ubuntu with
+matching boot and exit decodes of the same early capture. Nine display
+mappings retired, with zero register writes by the observer. Each
+snapshot completed 58 reads. The desktop exited after 346 frames.
+Package temperature fell from 64 °C early to 58 °C at exit.
+The SSD reservations held, BCM43602 remained fenced and VT-d translation
+remained off.
+
+Only primary A was active. Its source was 2560 × 1600, control
+`0x98000400` (X tiled) and stride 10240. Programmed and live offsets
+were both zero. The eDP transcoder totals were 2720 × 1646, including
+46 blank lines, matching the preferred Ubuntu timing. Over 20.070 ms
+between sample starts the frame counter changed from 579 to 581 and the
+scanline from 1286 to 1621. These are two samples of a running display,
+not a refresh-rate benchmark or evidence of synchronized presentation.
+
+The [Broadwell primary range](../intel-bdw-primary-range.md) calculation
+gives 4000 pages for the image and 128 additional translations, 4128
+entries total. The height is already a multiple of eight. The linear
+relation check correctly returned zero for this tiled plane. The
+existing Air backing observer caps the image at 1536 entries. Keep its
+identity and limit intact. Next verify the Pro's full translation range,
+fences, secondary readers and backing stability read-only. No backing
+pages, free alternative surface, ownership or page-flip authority have
+been established by this observation.
+
+Host checks passed seven display decoder tests and six primary-range
+tests, including 18,220 arithmetic cases. A synthetic fence one page
+short of the required tail and a candidate overlapping the last page
+both refused. Reader and fence fields in that test are synthetic.
+At the observed zero offset, 4128 eight-byte entries span 33,024
+bytes. A subsequent bounded observer would need eight full GGTT pages
+and only 32 entries in the ninth. Do not read the rest of the ninth
+page or assume the tail maps 128 unique physical pages.

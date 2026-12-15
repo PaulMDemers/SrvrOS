@@ -54,7 +54,23 @@ static void check_physical_backing(void) {
  view.pte_end-=4096;
  assert(!intel_bdw_primary_backing_check(&view,&image,tail,128,candidate));
 }
+static void pro121_span(void) {
+ /* Only source, control and stride are from the Pro. The reader, protected
+  * fence and candidate here are synthetic inputs for arithmetic tests. */
+ setup();
+ in.sample[0].source[0]=0x09ff063f;
+ in.sample[0].pipe[0][2]=in.sample[0].reader[0][0]=0x98000400;
+ in.sample[0].pipe[0][3]=10240;
+ pair();
+ in.first=4128;in.fence_end=4128ull*4096;
+ struct intel_bdw_primary_range view=check(true);
+ assert(view.tiled && view.width==2560 && view.height==1600 && view.stride==10240);
+ assert(view.end==4000ull*4096 && view.pte_end==4128ull*4096);
+ in.first--;assert(check(false).reason==BDW_PRIMARY_OVERLAP);
+ in.first++;in.fence_end-=4096;assert(check(false).reason==BDW_PRIMARY_EXTENT);
+}
 static void all(void) {
+ pro121_span();
  check_physical_backing();
  setup();struct intel_bdw_primary_range out=check(true);
  assert(out.begin==0 && out.end==5554176 && out.pte_end==6078464 && out.width==1440 && out.height==900 && out.stride==6144 && out.tiled==1 && out.candidate_begin==0x2200000 && out.candidate_end==0x2204000);
