@@ -10149,7 +10149,7 @@ test-air72-rehearsal: test-air72-recovery
 
 test-air72-bcm4360: build/tests/air72-bcm4360$(HOST_EXE) build/tests/air72-bcm4360-boot$(HOST_EXE) build/tests/air72-desktop-boot$(HOST_EXE)
 	$(PYTHON) tools/test_air_bcm4360_boot.py $(word 2,$^) $(word 3,$^)
-	@set -e; for t in ok profile board cycle busy partial silicon failure master overflow leak wrong pending restore legacy truncated oldcore stale unlisted unaligned capability attach blocked upfail downpending duplicate length address repeat outside high mismatch; do $< $$t; done
+	@set -e; for t in ok profile board cycle busy partial silicon failure master overflow leak wrong pending restore legacy truncated oldcore stale unlisted unaligned capability attach blocked upfail downpending duplicate length address repeat outside high mismatch changed delay deadline poll; do $< $$t; done
 build/tests/air72-bcm4360$(HOST_EXE): tools/test_air_bcm4360.c kernel/diagnostics/air_bcm4360.c kernel/diagnostics/bcm4360_sta.c kernel/diagnostics/bcm4360_sta.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -o $@

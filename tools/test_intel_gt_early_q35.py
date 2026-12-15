@@ -91,6 +91,11 @@ def verify_saved(root, expected, desktop):
         final = fixture.read(f"{base}/{sessions[0]}/exit.log")
         assert RELEASE.encode() in start and RELEASE.encode() in final
         assert expected.encode() in final and b"deskd: exited" not in final
+        if expected == BCM:
+            assert b"Saving the startup log before checking the card" in start
+            assert b"air-bcm4360-checkpoint:" not in start
+            assert b"air-bcm4360-checkpoint: phase=profile clean=0 retired=1" in final
+            assert b"init: started pid=" not in final and b"Attaching the driver" not in final
         return
     if expected == HOME:
         assert len(sessions) == 2, sessions

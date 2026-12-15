@@ -40,7 +40,9 @@ void pci_write_config32(const struct pci_device *p,uint8_t off,uint32_t v) {
     cfg[off/4]=v;writes++;
 }
 bool timer_reference_ready(void) { return true; }
-uint64_t timer_monotonic_us(void) { return 0; }
+uint64_t timer_monotonic_us(void) {
+    return IS("deadline") && controller ? 3000001 : 0;
+}
 bool timer_delay_us(uint64_t n) { assert(n==10);delays++;return true; }
 uint64_t vmm_kernel_address_space(void) { return 1; }
 bool vmm_diagnostic_sole_kernel_root(uint64_t root) { return root==1; }
@@ -62,7 +64,7 @@ void *pmm_phys_to_virt(uint64_t pa) { return memory; }
 void pmm_free_frame_range(uint64_t pa,uint64_t count) { assert(!(cfg[1]&MASTER));frees++; }
 void console_printf(const char *fmt,...) {}
 void console_write(const char *text) {}
-bool console_sync(void) { return true; }
+void console_flush(void) {}
 bool wlc_chipmatch(uint16_t vendor,uint16_t device) { return vendor==0x14e4 && device==0x43a0; }
 
 void *wlc_attach(void *wl,uint16_t vendor,uint16_t id,unsigned u,bool pio,void *os,
@@ -134,6 +136,9 @@ void wlc_init(void *core) {
     assert(receive);
     rx_pa=osl_dma_map(core,osl_pktdata(core,receive),2048,2,receive,NULL);
     assert(rx_pa);
+    if(IS("delay"))osl_delay(3000001);
+    if(IS("deadline") || IS("poll"))
+        while(true)(void)osl_readl((void *)(bars+(REG-RAM)+0x220));
     if(IS("duplicate"))assert(!osl_dma_map(core,osl_pktdata(core,receive),2048,2,receive,NULL));
     descriptors[1]=IS("length")?2049:2048;
     descriptors[2]=IS("address")?rx_pa+1:rx_pa;
@@ -179,7 +184,17 @@ int main(int argc,char **argv) {
     if(IS("cycle"))cfg[0xac/4]=0x4810;
     if(IS("busy"))cfg[0xb4/4]=32<<16;
     if(IS("silicon"))cc[0]=0x4331;
-    air_bcm4360_probe(!IS("attach"));
+    air_bcm4360_prepare();
+    assert(!calls && !writes);
+    bool clean=air_bcm4360_probe();
+    assert(!maps && !bus && !controller && !timers);
+    if(clean)assert(frees==1 && !(cfg[1]&MASTER) && retired && cfg[WINDOW/4]==COMMON+4096);
+    if(IS("changed"))cfg[11]++;
+    if(!IS("attach")) {
+        air_bcm4360_prepare();
+        air_bcm4360_prepare();
+    }
+    assert(!air_bcm4360_probe());
     assert(!maps && (passed && retired)==(IS("ok") || IS("attach")));
     if(IS("board") || IS("profile") || IS("cycle"))assert(!calls && !writes);
     else {
@@ -187,9 +202,16 @@ int main(int argc,char **argv) {
         if(IS("busy"))assert(!retired && !calls && delays==2000);
         else if(IS("partial") || IS("silicon") || IS("legacy") || IS("truncated") || IS("oldcore"))assert(!calls && retired);
         else {
-            unsigned expected=1+(probe_passed && !IS("attach") && !IS("restore"));
-            assert(calls==expected && detaches==expected-IS("failure") && frees==1);
-            assert(starts==expected-1 && stops==starts);
+            unsigned expected=1+(probe_passed && !IS("attach") && !IS("changed"));
+            bool timeout=IS("delay") || IS("poll") || IS("deadline");
+            assert(calls==expected && detaches==expected-IS("failure")-timeout && frees==expected);
+            assert(starts==expected-1 && stops==starts-timeout);
+            if(timeout) {
+                assert(radio_result.timed_out && radio_result.step==9 && radio_result.active==1);
+                assert(!timers && !controller && !starting && !stopping && !bus && !result);
+                if(IS("poll"))assert(radio_result.callbacks==4000000);
+                if(IS("deadline"))assert(radio_result.callbacks==256);
+            }
             if(IS("ok")) {
                 assert(radio_result.powered && radio_result.up && radio_result.init_calls==1);
                 assert(radio_result.rx_maps==1 && radio_result.unmaps==1 && radio_result.posted==1);

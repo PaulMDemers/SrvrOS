@@ -19,9 +19,12 @@ struct sta_bus {
     bool (*write)(unsigned offset,unsigned value);
     uint64_t (*now)(void);
     bool (*delay)(uint64_t);
+    void (*progress)(unsigned step,const char *name);
 };
 struct sta_result {
     unsigned error, refused, detail, allocated, peak, reads, writes, timers, pending, reclaimed;
+    unsigned step,last_reg,last_delay,callbacks;
+    bool timed_out;
     unsigned bands,channels,radio,init_calls,reset_calls,up_error,mpc_error,down_pending;
     unsigned ring_count,map_count,unmaps,active,rx_maps,tx_maps,packets;
     unsigned rx_ctl,rx_index,rx_high,rx_status,tx_enabled,ring_valid,posted;
@@ -31,7 +34,8 @@ struct sta_result {
 bool sta_matches(uint16_t vendor,uint16_t device);
 bool sta_attach(const struct sta_bus *bus,struct sta_result *result);
 bool sta_prepare(const struct sta_bus *bus,struct sta_result *result);
-void air_bcm4360_probe(bool prepare);
+bool air_bcm4360_probe(void);
+void air_bcm4360_prepare(void);
 void air_bcm4360_result(void);
 bool air_bcm4360_retired(void);
 #endif

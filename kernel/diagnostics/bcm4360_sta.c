@@ -29,9 +29,27 @@ struct region { unsigned pa,length; };
 static struct region rings[MAX_RINGS];
 uint32_t g_assert_type;
 enum { PCI=1, GET_REVINFO=98, BAD_CFG=1, BAD_REG, BAD_MAP, NO_SPACE, BAD_FREE,
-       BAD_TIMER, UNEXPECTED_IO, BAD_FORMAT, DELAY_FAILED, BAD_PACKET };
+       BAD_TIMER, UNEXPECTED_IO, BAD_FORMAT, DELAY_FAILED, BAD_PACKET, POLL_TIMEOUT };
 static void refuse(unsigned code,unsigned detail) {
     if(!result->refused) { result->refused=code; result->detail=detail; }
+}
+
+/* Only the synchronous platform calls below may abandon an attempt.
+ * They check the budget before accessing hardware, with no kernel lock
+ * held. No callback can run later, and the PCI owner outside this frame
+ * still fences the card and retires the entire private pool. */
+static void *escape[5];
+static uint64_t began;
+static void budget(void) {
+    unsigned n=++result->callbacks;
+    if(n<4000000 && ((n&255) || bus->now()-began<3000000))return;
+    result->timed_out=true;
+    refuse(POLL_TIMEOUT,result->step);
+    __builtin_longjmp(escape,1);
+}
+static void step(unsigned id,const char *name) {
+    result->step=id;
+    if(bus->progress)bus->progress(id,name);
 }
 
 void *osl_memset(void *d,int c,size_t n) {
@@ -179,17 +197,27 @@ void osl_dma_free_consistent(void *os,void *va,unsigned n,unsigned long pa) {
 }
 void *osl_cached(void *p) { return p; }
 void *osl_uncached(void *p) { return p; }
-unsigned osl_sysuptime(void) { return bus->now()/1000; }
-void osl_delay(unsigned us) { if(!bus->delay(us)) refuse(DELAY_FAILED,us); }
+unsigned osl_sysuptime(void) { budget();return bus->now()/1000; }
+void osl_delay(unsigned us) {
+    result->last_delay=us;
+    budget();
+    if(us>3000000 || bus->now()-began>3000000-us || !bus->delay(us)) {
+        result->timed_out=true;
+        refuse(DELAY_FAILED,us);
+        __builtin_longjmp(escape,1);
+    }
+}
 unsigned osl_pci_bus(void *os) { (void)os;return 3; }
 unsigned osl_pci_slot(void *os) { (void)os;return 0; }
 unsigned osl_pci_read_config(void *os,unsigned off,unsigned n) {
     (void)os;
+    budget();
     if(n!=4 || off>252 || (off&3)) { refuse(BAD_CFG,off);return UINT32_MAX; }
     return bus->read(off);
 }
 void osl_pci_write_config(void *os,unsigned off,unsigned n,unsigned value) {
     (void)os;
+    budget();
     if(n!=4 || off>252 || (off&3) || !bus->write(off,value))refuse(BAD_CFG,off);
 }
 static bool inside(uintptr_t p,uintptr_t base,unsigned length,unsigned n) {
@@ -202,6 +230,8 @@ void *osl_reg_map(unsigned addr,unsigned n) {
 }
 void osl_reg_unmap(void *va) { (void)va; } /* mappings owned by the PCI caller */
 static bool reg_ok(uintptr_t p,unsigned n) {
+    result->last_reg=(unsigned)(p-(uintptr_t)bus->regs);
+    budget();
     if(!(p&(n-1)) && (inside(p,(uintptr_t)bus->regs,32768,n) ||
                        inside(p,(uintptr_t)bus->ram,2097152,n)))return true;
     refuse(BAD_REG,(unsigned)p);return false;
@@ -396,6 +426,7 @@ void wl_intrsrestore(void *wl,unsigned mask) {
 unsigned wl_reset(void *wl) {
     if(!controller) { refuse(UNEXPECTED_IO,9);return 1; }
     unsigned mask=wl_intrsoff(wl);
+    step(8,"Resetting the wireless core");
     result->reset_calls++;
     wlc_reset(controller);
     wl_intrsrestore(wl,mask);
@@ -403,6 +434,7 @@ unsigned wl_reset(void *wl) {
 }
 void wl_init(void *wl) {
     if(wl_reset(wl))return;
+    step(9,"Initializing the wireless core");
     result->init_calls++;
     wlc_init(controller);
 }
@@ -463,21 +495,28 @@ static void inspect_rings(void) {
 static void prepare_radio(void *wl,void *core,void *iface) {
     enum { GET_BANDS=140, GET_CHANNELS=217, GET_RADIO=37 };
     unsigned bands[3]={0},channels[257]={256},radio=UINT32_MAX;
+    step(4,"Reading supported bands");
     if(!wlc_ioctl(core,GET_BANDS,bands,sizeof bands,iface) && bands[0]<=2)
         result->bands=bands[0];
+    step(5,"Reading valid channels");
     if(!wlc_ioctl(core,GET_CHANNELS,channels,sizeof channels,iface) && channels[0]<=256)
         result->channels=channels[0];
     if(result->refused || (bus->read(4)&0x406)!=0x402)return;
     result->activation=true;
     controller=core;
+    step(6,"Setting radio power policy");
     result->mpc_error=wlc_iovar_setint(core,"mpc",0);
+    step(7,"Starting the radio with PCI DMA disabled");
     result->up_error=wl_up(wl);
     if(!result->up_error) {
         result->up=true;
+        step(10,"Checking radio power");
         if(!wlc_ioctl(core,GET_RADIO,&radio,sizeof radio,iface))result->powered=!radio;
         result->radio=radio;
+        step(11,"Verifying receive buffers");
         inspect_rings();
     }
+    step(12,"Stopping the radio");
     wl_intrsoff(wl);
     wl_down(wl);
     controller=NULL;
@@ -491,18 +530,32 @@ static bool session(const struct sta_bus *ops,struct sta_result *out,bool prepar
     bus=ops;result=out;packets=used=0;
     osl_memset(rings,0,sizeof rings);
     osl_memset(buffers,0,sizeof buffers);
+    began=bus->now();
+    if(__builtin_setjmp(escape)) {
+        /* No calls back into an interrupted core, including detach. Leave
+         * counts intact for the failure receipt and drop all references. */
+        result->packets=packets;
+        timers=NULL;controller=NULL;starting=stopping=false;
+        osl_memset(rings,0,sizeof rings);
+        osl_memset(buffers,0,sizeof buffers);
+        bus=NULL;result=NULL;
+        return false;
+    }
     struct {
         bool tags,mmio;
         void *tx_fn,*tx_ctx,*reserved[3];
     } os={.tags=true,.mmio=true};
     unsigned unit=0;
+    step(2,"Attaching the driver");
     void *core=wlc_attach(&unit,0x14e4,0x43a0,0,false,&os,(void *)ops->regs,PCI,(void *)ops,&out->error);
     if(core) {
         out->attached=true;
+        step(3,"Checking board and radio revisions");
         void *iface=wlc_wlcif_get_by_index(core,0);
         out->queried=iface && !wlc_ioctl(core,GET_REVINFO,&out->rev,sizeof(out->rev),iface);
         if(prepare && out->queried && !out->error && !out->refused && matched_air(&out->rev))
             prepare_radio(&unit,core,iface);
+        step(13,"Detaching the driver");
         out->pending=wlc_detach(core);
     }
     while(timers) {

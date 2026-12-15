@@ -34,11 +34,20 @@ read chip 4360 rev 3, D11 rev 42, PHY 11 rev 1, radio 0x42069000 and
 board 0x117 rev 0x2205. The PCI owner retired and Ubuntu reconnected.
 Acceptance failed because STA left a 24-byte timer and requested a
 wrapper selector at 0xac, the PCIe capability header. SrvrOS refused
-that write. The next test frees platform timers after detach and checks
+that write. The follow-up frees platform timers after detach and checks
 the interconnect ROM before using the Gen2 selector at 0x70. A clean
 first detach gates the second attach, radio startup and receive descriptor
-checks. Bus mastering stays off. Physical verification of this second
-test, packet transfers, association and IP connectivity are open.
+checks. Bus mastering stays off.
+
+Release `3b8ccbc3c11d4ac5` returned without a new session, including
+after the operator reported a retry and a stop at two adapter lines.
+Both read-only collections found the same 66 sessions and EFI trace.
+The old sequence started logging after the entire test, so neither
+attach nor radio startup can be accepted from those lines. Ubuntu
+recovered with wl connected. The revised trial saves the startup log
+before touching the card, saves a clean detach before radio startup,
+and bounds driver polling. Hardware verification, packet transfers,
+association and IP connectivity remain open.
 
 ## USB hot-plug and removable media
 

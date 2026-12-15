@@ -1585,6 +1585,22 @@ after shutdown. Require the final result
 `air-bcm4360-result: match=1 phase=prepared retired=1 ready=1`.
 This does not test packet transfers, scanning or association.
 
+Both profiles start the workspace before calling STA, with user services
+deferred for the entire trial. The logger writes and verifies `boot.log`
+before the first probe. For preparation, `session-a.log` must record
+`air-bcm4360-checkpoint: phase=detached clean=1 retired=1` before the
+second PCI claim. Collect it alongside `exit.log`. A checkpoint alone
+is incomplete. Stages 1 through 13 cover the first claim, stage 20
+saves the checkpoint, and stages 21 through 33 cover the second claim.
+If startup stops, capture the last numbered line.
+
+Each synchronous attempt checks a three-second budget at delay requests
+and every 256 register, configuration, delay or clock callbacks. Four
+million such callbacks also stop the attempt if the clock stalls. On
+timeout the driver records the last step and register, skips further
+STA calls and returns to the PCI owner for teardown. A CPU loop without
+callbacks or a blocked hardware access can still require a manual restart.
+
 ### USB hot-plug and Files
 
 Run `make usb-hotplug-smoke` with QEMU, mkfs.exfat and fsck.exfat installed.

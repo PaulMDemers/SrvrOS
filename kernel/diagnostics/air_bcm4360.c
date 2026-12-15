@@ -1,5 +1,6 @@
 /* A one-shot, no-bus-master client. Runs on the boot CPU after the display
- * handoff, before the first user address space or peripheral IRQ handlers. */
+ * handoff, before the first user address space. Each stage runs with IRQs
+ * masked and returns all mappings before the workspace writes a snapshot. */
 #include "bcm4360_sta.h"
 #include <srvros/console.h>
 #include <srvros/display_profile.h>
@@ -17,7 +18,7 @@ static const uint64_t aperture=0xffffc001f0000000ull;
 #endif
 static const struct pci_device *card;
 static struct sta_result air_result,radio_result;
-static bool preparing, probe_passed;
+static bool preparing, probe_passed, probed;
 static const char *phase="not-run";
 static unsigned chip, erom, command, cap_pm, cap_pcie, power, config_refused, refused_value;
 static bool matched, retired=true, passed;
@@ -171,6 +172,11 @@ static bool restore_windows(void) {
         if(changed[i] && !cfg_write(windows[i],original[i]))ok=false;
     return ok;
 }
+static void progress(unsigned step,const char *name) {
+    console_printf("BCM4360  %u  %s\n",(uint64_t)(step+(preparing?20:0)),name);
+    console_flush();
+}
+
 static void attach(void) {
     uint64_t pool=pmm_alloc_frames_tagged(ARENA,PMM_FRAME_DMA);
     phase="pool";
@@ -179,33 +185,28 @@ static void attach(void) {
         const struct sta_bus ops={
             .regs=(volatile void *)(aperture+REG-RAM),.ram=(volatile void *)aperture,
             .base=REG,.ram_base=RAM,.pool=pmm_phys_to_virt(pool),.physical=pool,.capacity=ARENA*4096,
-            .read=cfg_read,.write=cfg_write,.now=timer_monotonic_us,.delay=timer_delay_us
+            .read=cfg_read,.write=cfg_write,.now=timer_monotonic_us,.delay=timer_delay_us,
+            .progress=progress
         };
-        console_write("BCM4360  Checking the driver and board revision with DMA disabled.\n");
-        console_sync();
-        uint64_t start=timer_monotonic_us();
-        probe_passed=sta_attach(&ops,&air_result);
-        passed=probe_passed;
-        elapsed=timer_monotonic_us()-start;
-        phase=passed?"detached":"attach";
-        if(preparing && probe_passed) {
-            passed=false;
-            phase="recheck";
-            if(restore_windows() && identity(card) && (cfg_read(4)&0x406)==0x402 &&
-               cfg_read(cap_pcie)==cap_header && drained()) {
-                console_write("BCM4360  Attach passed. Checking radio startup with PCI DMA disabled.\n");
-                console_sync();
-                passed=sta_prepare(&ops,&radio_result);
-                phase=passed?"prepared":"radio";
-            }
+        if(preparing) {
+            passed=sta_prepare(&ops,&radio_result);
+            phase=passed?"prepared":"radio";
+        } else {
+            uint64_t start=timer_monotonic_us();
+            passed=sta_attach(&ops,&air_result);
+            elapsed=timer_monotonic_us()-start;
+            phase=passed?"detached":"attach";
         }
     }
     if(!(pci_read_config16(card,4)&MASTER) && drained())pmm_free_frame_range(pool,ARENA);
     else retired=false; /* quarantine until reset */
 }
 
-void air_bcm4360_probe(bool prepare) {
-    preparing=prepare;
+static void run_stage(void) {
+    card=NULL;
+    cap_pm=cap_pcie=pcie2=wrapper_pages=rom_words=0;
+    for(unsigned i=0;i<sizeof windows/sizeof *windows;i++)changed[i]=false;
+    passed=false;
     phase="profile";
     matched=sta_matches(0x14e4,0x43a0);
     if(!matched || !display_profile_is_air72_board())return;
@@ -224,6 +225,7 @@ void air_bcm4360_probe(bool prepare) {
     phase="admission";
     if(command==0xffff || (power&3) || !timer_reference_ready() ||
        !vmm_diagnostic_sole_kernel_root(root))return;
+    if(preparing && (command&(MASTER|INTX_OFF))!=INTX_OFF)return;
     unsigned leave=command&~MASTER;
     phase="fence";
     retired=fence(leave|INTX_OFF|MEM);
@@ -237,6 +239,7 @@ void air_bcm4360_probe(bool prepare) {
            !vmm_map_page_in_space(root,va,RAM+count*4096,flags))break;
     }
     if(count==PAGES) {
+        progress(1,"Reading chip and PCIe layout");
         for(unsigned i=0;i<sizeof windows/sizeof *windows;i++)original[i]=cfg_read(windows[i]);
         phase="selector";
         if(original[0]!=UINT32_MAX && cfg_write(WINDOW,COMMON)) {
@@ -260,10 +263,33 @@ void air_bcm4360_probe(bool prepare) {
     if(!fence(leave|INTX_OFF) || !identity(card) || cfg_read(cap_pcie)!=cap_header)retired=false;
 }
 
+bool air_bcm4360_probe(void) {
+    if(probed)return false;
+    probed=true;
+    run_stage();
+    probe_passed=passed && retired;
+    console_printf("air-bcm4360-checkpoint: phase=%s clean=%u retired=%u translated=%u reclaimed=%u refused=%u allocated=%u\n",
+        phase,(uint64_t)probe_passed,(uint64_t)retired,(uint64_t)translated,(uint64_t)air_result.reclaimed,
+        (uint64_t)air_result.refused,(uint64_t)air_result.allocated);
+    return probe_passed;
+}
+
+void air_bcm4360_prepare(void) {
+    if(!probe_passed || preparing)return;
+    preparing=true;
+    run_stage();
+}
+
 bool air_bcm4360_retired(void) { return retired; }
 
 #define U(x) ((uint64_t)(x))
+static void report_step(const char *session,const struct sta_result *r) {
+    console_printf("air-bcm4360: session=%s step=%u timeout=%u callbacks=%u last_reg=%x delay_us=%u reads=%u writes=%u\n",
+        session,U(r->step),U(r->timed_out),U(r->callbacks),U(r->last_reg),U(r->last_delay),U(r->reads),U(r->writes));
+}
 void air_bcm4360_result(void) {
+    report_step("attach",&air_result);
+    if(preparing)report_step("radio",&radio_result);
     console_printf("air-bcm4360: rom_words=%u gen2_rev=%u wrappers=%x translated=%u rejected=%u\n",
         U(rom_words),U(pcie2),U(wrapper_pages),U(translated),U(rejected));
     if(rom_words && !pcie2)
