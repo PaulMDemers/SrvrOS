@@ -242,9 +242,28 @@ archived file hashes verified. Ubuntu registered the Edimax on its first
 attempt with zero timeouts or USB disconnects. No further one-shot was
 pending and recovery `ae7b5048c0683033` remained installed.
 
-The next physical checks are HTTP traffic while saving and reopening
-a file, same-port reattachment after disconnect, and removal during an
-active connection. None was exercised by this two-cycle test.
+### HTTP, workspace files and same-port replug
+
+Physical acceptance is pending. The Air-only test uses the native desktop
+provider, a small client in init, the xHCI replacement path and the existing
+workspace log checkpoint. It depends on the same firmware package, network
+and two direct USB ports as the warm run. It does not open Home.
+
+Add `--air-edimax-replug` to the firmware staging command below. Check both
+Q35 boot paths on that release. Each must take the no-adapter exit without
+a password prompt, save the log, unmount and reboot. On the Air leave AC
+and both devices connected. Enter the network password once at the hidden
+prompt. Empty Return skips the test. Wait for the full-screen heading
+**UNPLUG EDIMAX NOW** after the first disconnect. Remove only the Edimax,
+wait five seconds and reconnect it to the same port within two minutes.
+Leave the workspace attached throughout. Sign in to Ubuntu after the
+automatic return. Photograph a stop screen before restarting.
+
+Run `python3 tools/air_http_report.py SESSION RELEASE` on the collected
+session directory to check both log segments and all eight saved files.
+The [workload and acceptance checks](../usb-wifi.md#air-http-and-file-test)
+cover one orderly adapter replacement. Removal during an active connection
+requires a separate test.
 
 ### Repeating the Air Home Wi-Fi checks
 

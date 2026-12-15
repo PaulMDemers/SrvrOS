@@ -189,6 +189,33 @@ live reattach,authentication/network TX or IP. Ordinary startup leaves diagnosti
 radio operations disabled. Dated milestones below must not reinstate withdrawn
 2.4GHz model assumptions or transfer acceptance between sources.
 
+## Air HTTP and file test
+
+The [Air replug instructions](machines/macbookair7-2-current.md#http-workspace-files-and-same-port-replug)
+select `srvros.usb-network=edimax5-replug`. This is a separate boot profile.
+Use `make test-air-http` to test the client and report offline. The broader
+`make test-air-home-wifi` also exercises the USB and WPA2 lifecycle.
+
+The client sends seven plaintext HTTP/1.0 GET requests to `example.com/`
+at five-second intervals over at least 30 seconds. It uses a fresh socket
+each time. Between submitting the request and reading the response, it
+exclusively creates a new 4096-byte file under the current session, closes
+it, reopens it and checks the pattern and EOF. This places storage work
+inside the socket lifetime. It does not measure simultaneous bus transfers
+or peak throughput. A successful request requires HTTP 200, a nonempty
+body, TCP EOF and no remaining connections or pending sends.
+
+The first disconnect must retire the connection before the removal prompt.
+The old slot must be disabled and the device identified on the original
+port before the logger saves `session-a.log`. The replacement receives
+a fresh owner and connection generation. Both connections must complete
+WPA2, DHCP, gateway ping and DNS. The client repeats the HTTP and file
+check once, then disconnects. The driver retires the provider and the
+supervisor erases the session key. The report checks key and buffer
+retirement, the byte boundary between the checkpoint and `exit.log`, and
+all eight file patterns on the returned volume. The files contain generated
+data only. The client sends no workspace contents to the HTTP server.
+
 ## Attended 5 GHz desktop connection
 
 The explicit v151 profile uses `--wifi-desktop-owner` with the v149 early

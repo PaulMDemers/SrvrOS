@@ -27,9 +27,14 @@ static uint64_t keyboard_dropped_count(void) {return 0;}
 static void scheduler_yield(void) {assert(false);}
 static bool quiet;
 static void console_set_framebuffer_muted(bool muted) {quiet=muted;}
-static unsigned prompts;
+static unsigned prompts, replug_prompts, invites, checkpoints;
 static void console_write(const char *text) {
     assert(!strstr(text,"fixture"));
+    if(strstr(text,"Edimax HTTP and USB test")) {
+        assert(!quiet && strstr(text,"five seconds") && strstr(text,"Empty Return") && strstr(text,"Input is hidden"));
+        replug_prompts++;
+    }
+    if(!strncmp(text,"UNPLUG EDIMAX NOW",17))invites++;
     if(strstr(text,"SrvrOS Home")) {
         assert(!quiet && strstr(text,"Input is hidden") && strstr(text,"US keyboard"));
         assert(strstr(text,"select " EDIMAX_HOME_SSID) && strstr(text,"Wait for Connected"));
@@ -98,6 +103,10 @@ static bool process_run_elf_args(const char *path,const char *args) {
     return true;
 }
 static int64_t process_spawn_background_elf_args_quiet(const char *path,const char *args) {
+    if(!strcmp(path,"/init")){
+        assert(!strcmp(args,"--air-edimax-replug /work/srvros-work/Logs/session-0123456789abcdef-00"));
+        return 41;
+    }
     assert(!strcmp(path,"/fat/bin/deskd") && !strcmp(args,"--home-wifi"));
     started++;
     return 41;
@@ -121,6 +130,19 @@ bool desktop_home_session_managed(bool (*run)(void *),void *context) {
     borrowed=NULL;
     return true;
 }
+static const char *workspace_log_directory(void){return "/work/srvros-work/Logs/session-0123456789abcdef-00";}
+static bool workspace_log_wifi_replug_checkpoint(void){checkpoints++;return fault!=9;}
+static bool xhci_wifi_home_replug(void *ctx,bool (*start)(void *),bool (*running)(void *),
+                                  bool (*checkpoint)(void),void (*prompt)(void),const uint8_t key[32]){
+    assert(quiet && !memcmp(key,expected,32));
+    borrowed=key;
+    assert(start(ctx) && running(ctx));
+    if(fault==7)return false;
+    prompt();
+    return checkpoint();
+}
+static unsigned irq_stops;
+static void air_wifi_disable_interrupts(void) {irq_stops++;}
 #include "../kernel/src/air_home_wifi.inc"
 
 int main(void) {
@@ -156,6 +178,18 @@ int main(void) {
         assert(air_wifi_check_row(&probe) && probe.published && probe.visible==(fault!=9 && fault!=10));
         assert(!quiet && started==1 && offline==2 && prompts==3);
     }
+    stop_step=0;home_attached=presenter_busy=display_blocked=false;
+    for(unsigned n=0;n<4;n++){
+        fault=n==1?7:n==2?9:0;
+        input=n==3?"\n":"fixture1\n";
+        saves=unmounts=waited=invites=checkpoints=0;
+        assert(air_http_trial()==(n!=1));
+        assert(!quiet && saves==(n!=1) && unmounts==saves && waited==(n==0 || n==2));
+        assert(invites==waited && checkpoints==waited && replug_prompts==n+1);
+        borrowed=NULL;
+    }
+    assert(irq_stops==1);
+    puts("Air HTTP PASS local prompt, checkpoint, child retirement, key erasure, cancellation and USB hold");
     puts("Air automatic Wi-Fi PASS discovery, early refusal, USB hold, save and unmount gates");
     puts("Air stop screen PASS presenter release, panel handback, blocked access and firmware fallback");
     puts("Air Home Wi-Fi PASS hidden entry, invalid input, offline fallback and key lifetime");

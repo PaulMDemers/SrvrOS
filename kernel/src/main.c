@@ -1013,6 +1013,9 @@ static int air_wifi_snapshot(struct srv_wifi_snapshot *cache) {
     if(flags&(1ull<<9)) __asm__ volatile("sti":::"memory");
     return result;
 }
+static void air_wifi_disable_interrupts(void) {
+    __asm__ volatile("cli":::"memory");
+}
 #include "air_home_wifi.inc"
 #else
 /* Use the same Apple endpoint as the ordinary attended desktop. The
@@ -2699,7 +2702,8 @@ void kmain(void) {
     xhci_set_network_enabled(cmdline_has_token(cmdline,"srvros.usb-network=ecm"));
     bool air_wifi=false;
 #ifdef SRVROS_AIR_DESKTOP
-    bool air_auto=cmdline_has_token(cmdline,"srvros.usb-network=edimax5-auto");
+    bool air_replug=cmdline_has_token(cmdline,"srvros.usb-network=edimax5-replug");
+    bool air_auto=air_replug || cmdline_has_token(cmdline,"srvros.usb-network=edimax5-auto");
     air_wifi=(air_auto || cmdline_has_token(cmdline,"srvros.usb-network=edimax5")) &&
         intel_gt_boot_gt_bootstrap_recipe(cmdline) && initramfs_find("/firmware/mt7610e.bin") &&
         !initramfs_find("/cfg/wifi-wpa5.pmk");
@@ -3953,7 +3957,10 @@ void kmain(void) {
         }
 #ifdef SRVROS_AIR_DESKTOP
         else if(air_auto) {
-            if(air_wifi_auto(air_wifi && timer_running && init_ready)) {
+            bool available=air_wifi && timer_running && init_ready;
+            bool done=air_replug && available && xhci_keyboard_count()?air_http_trial():
+                air_wifi_auto(available && !air_replug);
+            if(done) {
                 console_sync();
                 arch_reboot_unattended();
             }

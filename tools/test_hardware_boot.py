@@ -120,7 +120,7 @@ class InstallTests(unittest.TestCase):
         with tarfile.open(archive, "w", format=tarfile.USTAR_FORMAT):
             pass
         with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "run"), patch.object(
-                boot.subprocess, "check_output", side_effect=["a"*40, ""]*5), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]*6), patch.object(
                 package, "inspect", return_value={}), patch.object(
                 package, "LICENSE_SHA256", hashlib.sha256(b"license").hexdigest()):
             self.air_host.return_value = False
@@ -137,6 +137,13 @@ class InstallTests(unittest.TestCase):
             self.assertNotEqual(staged, auto)
             self.assertEqual(boot.verify(auto)["config_version"], boot.AIR_EDIMAX_AUTO+"v22-desktop-37d8c5d0")
             self.assertIn("srvros.usb-network=edimax5-auto", (auto / "limine.conf").read_text())
+            with self.assertRaisesRegex(ValueError, "Choose one"):
+                boot.stage(**opts, air_edimax_replug=True, air_edimax_auto=True)
+            replug = self.stage / boot.stage(**opts, air_edimax_replug=True)
+            self.assertNotIn(replug, (staged, auto))
+            self.assertEqual(boot.verify(replug)["config_version"], boot.AIR_EDIMAX_REPLUG+"v22-desktop-37d8c5d0")
+            self.assertIn("srvros.usb-network=edimax5-replug", (replug / "limine.conf").read_text())
+            private.verify_initramfs(replug / "initramfs.tar", False)
             private.verify_initramfs(auto / "initramfs.tar", False)
             with tarfile.open(archive, "a") as tar:
                 tar.addfile(tarfile.TarInfo(private.NAME))

@@ -1,0 +1,82 @@
+from pathlib import Path
+import tempfile
+import unittest
+
+from air_http_report import analyze_session
+
+RELEASE = "0123456789abcdef"
+
+
+def cycle(n):
+    requests = ""
+    for i in (range(1, 8) if n == 1 else [8]):
+        start = i * 5_000_000
+        requests += (f"air-http: cycle={n} index={i} start_us={start} end_us={start+50000} "
+                     "status=200 written=1 reopened=1 tcp_idle=1\n")
+    return f"""air-http-connect: cycle={n} owner={100+n} generation={n}
+air-edimax-data: version=1 epoch={n} dhcp=1 gateway_ping=1 dns=1
+{requests}wifi-encrypted5: version=2 epoch={n} tx=8 rx=10 keys_erased=1 retired=1
+wifi-stream5-keys: auth=1 assoc=1 m1=1 m2=1 m3=1 m4=1 activated=1 erased=1 leave=1 unsafe=0 installs=1
+wifi-stack5: restored=1 retired=1 empty=1 dropped=0 faults=0 provider_faults=0 pending=0 enqueued={n}0 submitted={n}0 completed={n}0 borrowed=12 released=12
+wifi-desktop5-connection: version=1 generation={n} epoch={n} token={n}0 disconnected=1 retired=1
+wifi-desktop5-final: started=1 connected=1 requested_disconnect=1 retired=1 return_safe=1
+air-http-disconnect: cycle={n} passed=1
+"""
+
+
+class AirHttpTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.directory = Path(tmp.name)
+        for i in range(1, 9):
+            data = bytes((31*j + j//256 + 17*i) % 256 for j in range(4096))
+            (self.directory / f"edimax-{i}.bin").write_bytes(data)
+        self.first = f"""desktop-home: options=srvros.storage=ram srvros.desktop-release={RELEASE} srvros.usb-network=edimax5-replug
+{cycle(1)}wifi-root-reattach-final: version=1 complete=1 phase=3 old_retired=1 new_identity=1 firmware_ep=1 network_reconnected=0
+"""
+        self.last = f"""workspace-log: Wi-Fi replug continuation session-a.log bytes={len(self.first)}
+wifi-desktop-replug5-owner: version=1 acquired=1
+wifi-desktop-replug5-firmware: version=1 slot=1 ready=1
+{cycle(2)}wifi-desktop-replug5-final: version=1 complete=1 replaced=1 connections=2 disconnects=2 data_after=1 provider_retired=1 return_safe=1
+air-http-final: entered=1 prepared=1 radio=1 child=1 safe=1
+"""
+
+    def analyze(self, first, last):
+        (self.directory / "session-a.log").write_text(first)
+        (self.directory / "exit.log").write_text(last)
+        return analyze_session(self.directory, RELEASE)
+
+    def test_ok(self):
+        self.assertIn("8 verified files", self.analyze(self.first, self.last))
+
+    def test_reject(self):
+        for old, new in (("bytes=", "bytes=8"), ("edimax5-replug", "edimax5-wrongx"),
+                         ("status=200", "status=404"), ("end_us=35050000", "end_us=34050000"),
+                         ("start_us=35000000 end_us=35050000", "start_us=34000000 end_us=34050000"),
+                         ("index=5", "index=6"), ("owner=102", "owner=101"),
+                         ("acquired=1", "acquired=0"), ("reopened=1", "reopened=0"),
+                         ("released=12", "released=11"), ("safe=1", "safe=0"),
+                         ("old_retired=1", "old_retired=0"), ("tcp_idle=1", "tcp_idle=0"),
+                         ("completed=20", "completed=10"), ("erased=1", "erased=0"),
+                         ("gateway_ping=1", "gateway_ping=0"), ("child=1", "child=1 child=1")):
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                self.analyze(self.first.replace(old, new), self.last.replace(old, new))
+
+    def test_bad_sample(self):
+        sample = self.directory / "edimax-8.bin"
+        sample.write_bytes(bytes(4096))
+        with self.assertRaisesRegex(ValueError, "edimax-8"):
+            self.analyze(self.first, self.last)
+        sample.unlink()
+        with self.assertRaisesRegex(ValueError, "edimax-8"):
+            self.analyze(self.first, self.last)
+
+    def test_before_replug(self):
+        (self.directory / "exit.log").write_text(self.first.replace("status=200", "status=503"))
+        with self.assertRaisesRegex(ValueError, "Request 1 status=503"):
+            analyze_session(self.directory, RELEASE)
+
+
+if __name__ == "__main__":
+    unittest.main()

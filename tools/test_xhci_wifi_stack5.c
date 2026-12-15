@@ -1465,13 +1465,24 @@ static bool desktop_replug_running(void *context){
  return desktop_running(context);
 }
 
-static void desktop_replug_case(void){
+static unsigned air_replug_prompts;
+static void air_replug_prompt(void){
+ assert(!air_replug_prompts++ && wifi_desktop5.return_safe && wifi_stack5.detached);
+ assert(wifi_desktop5.disconnect.serial && !wifi_desktop5.gate && wifi_home_pmk==hs_pmk);
+}
+static void desktop_replug_case(bool home){
  desktop_reattach_setup();
  desktop_timer_running=desktop_replug_wait_service=true;
  stream_test_outer_capture=desktop_replug_complete_parent;
  xhci.devices[0].firmware.image=desktop_test_firmware;
  xhci.devices[0].firmware.image_size=sizeof desktop_test_firmware;
- assert(xhci_wifi_capture_desktop_replug5(&ap,desktop_replug_begin,desktop_replug_running,
+ if(home){
+  memset(sim.credential,0,sizeof sim.credential);
+  assert(!xhci_wifi_home_replug(&ap,desktop_replug_begin,desktop_replug_running,desktop_replug_checkpoint,NULL,hs_pmk));
+  assert(xhci_wifi_home_replug(&ap,desktop_replug_begin,desktop_replug_running,desktop_replug_checkpoint,air_replug_prompt,hs_pmk));
+  assert(air_replug_prompts==1 && !wifi_home_pmk && !wifi_home_replug_prompt);
+  for(unsigned i=0;i<2;i++)for(unsigned j=0;j<32;j++)assert(!wifi_stream5_slots[i].pmk[j]);
+ }else assert(xhci_wifi_capture_desktop_replug5(&ap,desktop_replug_begin,desktop_replug_running,
                                         desktop_replug_checkpoint));
  assert(desktop_checkpoint_count==1 && desktop_reload_count==1 && desktop_replug_queued);
  assert(desktop_runway_commands==2 && !xhci.command_cycle && xhci.command_enqueue==6);
@@ -2239,7 +2250,8 @@ int STACK5_TEST_MAIN(int argc,char **argv){
   unsigned fault=(unsigned)strtoul(argv[2],NULL,0);assert(fault<=3);
   desktop_active_remove_case(fault);return 0;
  }
- if(argc==2 && !strcmp(argv[1],"--desktop-replug")){desktop_replug_case();return 0;}
+ if(argc==2 && !strcmp(argv[1],"--desktop-replug")){desktop_replug_case(false);return 0;}
+ if(argc==2 && !strcmp(argv[1],"--desktop-air-replug")){desktop_replug_case(true);return 0;}
  if(argc==2 && !strcmp(argv[1],"--desktop-reattach")){desktop_reattach_case();return 0;}
 #ifndef SRVROS_XHCI_HTTP5_HOST_TEST
  if(argc==2 && !strcmp(argv[1],"--desktop-rf")){desktop_rf_case();return 0;}

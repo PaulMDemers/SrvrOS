@@ -490,6 +490,8 @@ bool xhci_wifi_home_run(void *context,bool (*begin)(void *),bool (*running)(void
  return complete;
 }
 
+/* Only a closed, retired connection can invite physical replacement. */
+static void (*wifi_home_replug_prompt)(void);
 static bool wifi_desktop5_wait_replacement(struct wifi_root_reattach *trial,void *context,
                                            bool (*running)(void *),bool connected){
  bool admitted=connected && wifi_desktop5.return_safe && (wifi_desktop5.replug?wifi_stack5.detached:wifi_stack5.retired) &&
@@ -497,6 +499,7 @@ static bool wifi_desktop5_wait_replacement(struct wifi_root_reattach *trial,void
   wifi_root_reattach_begin(trial,wifi_desktop5.device);
  if(admitted) {
   console_write("wifi-root-reattach: waiting for Wi-Fi unplug and reinsert; workspace stays mounted\n");
+  if(wifi_home_replug_prompt)wifi_home_replug_prompt();
   while(running(context)) {
    enum wifi_root_reattach_phase phase=wifi_root_reattach_step(trial);
    if(phase>=WIFI_ROOT_READY)break;
@@ -601,6 +604,16 @@ bool xhci_wifi_capture_desktop_replug5(void *context,bool (*begin)(void *),bool 
   (uint64_t)good,(uint64_t)replaced,(uint64_t)wifi_desktop5.connections,(uint64_t)wifi_desktop5.disconnects,
   (uint64_t)wifi_desktop5.data_verified[1],(uint64_t)retired,(uint64_t)wifi_desktop5.return_safe);
  return good;
+}
+bool xhci_wifi_home_replug(void *context,bool (*begin)(void *),bool (*running)(void *),
+                           bool (*checkpoint)(void),void (*prompt)(void),const uint8_t pmk[32]){
+ if(!pmk || !prompt || !checkpoint || wifi_home_pmk || wifi_desktop5.requested)return false;
+ wifi_home_pmk=pmk;
+ wifi_home_replug_prompt=prompt;
+ bool ok=xhci_wifi_capture_desktop_replug5(context,begin,running,checkpoint);
+ wifi_home_replug_prompt=NULL;
+ wifi_home_pmk=NULL;
+ return ok;
 }
 bool xhci_wifi_capture_desktop_active_remove5(void *context,bool (*begin)(void *),bool (*running)(void *)){
  bool completed=wifi_desktop5_capture(context,begin,running,false,false,true) && wifi_desktop5.removed;

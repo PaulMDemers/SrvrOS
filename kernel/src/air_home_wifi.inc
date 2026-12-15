@@ -8,10 +8,19 @@ static void air_wifi_erase(void *bytes,size_t n) {
     while(n--) *p++=0;
 }
 
-static bool air_wifi_prompt(uint8_t pmk[32]) {
+static bool air_wifi_prompt(uint8_t pmk[32],bool replug) {
     console_set_framebuffer_muted(false);
     console_clear();
-    console_write("SrvrOS Home   |   Edimax USB Wi-Fi\n\n"
+    if(replug)console_write(
+        "SrvrOS   |   Edimax HTTP and USB test\n\n"
+        "Enter the Wi-Fi password for " EDIMAX_HOME_SSID " using the US keyboard. Input is hidden.\n"
+        "Empty Return skips the test. The password is not saved.\n\n"
+        "1. Leave both USB devices attached during the HTTP and file checks.\n"
+        "2. Wait for UNPLUG EDIMAX NOW. Remove only the Wi-Fi adapter.\n"
+        "3. Wait five seconds and reconnect it to the same port within two minutes.\n"
+        "4. The test reconnects, checks HTTP and files, saves and returns to Ubuntu.\n"
+        "   Sign in to collect the results. Photograph any stop screen.\n\nPassword: ");
+    else console_write("SrvrOS Home   |   Edimax USB Wi-Fi\n\n"
                   "Network: " EDIMAX_HOME_SSID "   (WPA2, 5 GHz)\n"
                   "Type your Wi-Fi password and press Return. Input is hidden.\n"
                   "Use the US keyboard layout. The password is not saved.\n"
@@ -47,7 +56,8 @@ static bool air_wifi_prompt(uint8_t pmk[32]) {
             console_clear();
             return derived;
         }
-        console_write("\nUse 8 to 63 printable characters, or an empty line for offline Home.\nPassword: ");
+        console_write(replug?"\nUse 8 to 63 printable characters, or empty Return to skip.\nPassword: ":
+                              "\nUse 8 to 63 printable characters, or an empty line for offline Home.\nPassword: ");
         console_sync();
     }
 }
@@ -159,7 +169,7 @@ static bool air_wifi_run(void *context) {
     }
     if(!safe) {
         /* Keep the USB gate held. No device access or workspace writes. */
-        __asm__ volatile("cli":::"memory");
+        air_wifi_disable_interrupts();
         (void)air_wifi_stop_screen((uint64_t)desktop.pid);
         halt_forever();
     }
@@ -169,9 +179,76 @@ static bool air_wifi_run(void *context) {
 
 static void air_wifi_session(void) {
     uint8_t pmk[32]={0};
-    if(air_wifi_prompt(pmk))
+    if(air_wifi_prompt(pmk,false))
         desktop_home_session_managed(air_wifi_run,pmk);
     else
         desktop_home_session_run();
     air_wifi_erase(pmk,sizeof pmk);
+}
+
+static bool air_http_launch(void *context) {
+    struct wifi_desktop_capture *desktop=context;
+    const char *dir=workspace_log_directory();
+    char args[128]="--air-edimax-replug ";
+    unsigned used=sizeof("--air-edimax-replug ")-1;
+    if(!dir || !*dir)return false;
+    while(*dir && used<sizeof args-1)args[used++]=*dir++;
+    if(*dir)return false;
+    args[used]=0;
+    desktop->pid=process_spawn_background_elf_args_quiet("/init",args);
+    return desktop->pid>0;
+}
+
+static void air_http_progress(const char *text) {
+    console_set_framebuffer_muted(false);
+    console_clear();
+    console_write(text);
+    console_sync();
+    console_set_framebuffer_muted(true);
+}
+
+static void air_http_unplug(void) {
+    air_http_progress("UNPLUG EDIMAX NOW\n\n"
+                      "Leave the workspace drive attached. Remove only the Wi-Fi adapter.\n"
+                      "Wait five seconds, then reinsert it in the same port within two minutes.\n"
+                      "The second connection and return to Ubuntu are automatic.\n");
+}
+
+static bool air_http_checkpoint(void) {
+    air_http_progress("Edimax detected. Saving the first log and reconnecting.\n"
+                      "Leave both devices connected until Ubuntu returns.\n");
+    return !scheduler_io_active() && workspace_log_wifi_replug_checkpoint();
+}
+
+/* One desktop provider, two physical USB lifetimes. Do not write to
+ * the workspace while Wi-Fi owns an uncertain transfer. */
+static bool air_http_trial(void) {
+    struct wifi_desktop_capture desktop={0};
+    uint8_t pmk[32]={0};
+    bool logging=workspace_active() && workspace_log_start_cal5_capture();
+    bool parked=logging && workspace_log_quiesce(5000);
+    bool entered=parked && air_wifi_prompt(pmk,true);
+    if(entered)air_http_progress("Connecting and checking HTTP and files for at least 30 seconds.\n"
+                                 "Keep both devices connected until the unplug prompt.\n");
+    bool prepared=entered && air_wifi_prepare();
+    bool radio=prepared && xhci_wifi_home_replug(&desktop,air_http_launch,wifi_desktop_running,
+                                                 air_http_checkpoint,air_http_unplug,pmk);
+    air_wifi_erase(pmk,sizeof pmk);
+    console_set_framebuffer_muted(false);
+    if((desktop.pid>0 && !xhci_wifi_desktop5_return_safe()) || scheduler_io_active()){
+        air_wifi_disable_interrupts();
+        (void)air_wifi_stop_screen(0);
+        return false;
+    }
+    uint64_t status=1;
+    bool child=desktop.pid>0 && process_wait((uint64_t)desktop.pid,&status,false)==desktop.pid && !status;
+    console_printf("air-http-final: entered=%u prepared=%u radio=%u child=%u safe=1\n",
+        (uint64_t)entered,(uint64_t)prepared,(uint64_t)radio,(uint64_t)child);
+    console_write(radio && child?"HTTP and file checks complete. Saving results.\n":"Test incomplete. Saving results.\n");
+    console_sync();
+    bool saved=logging && workspace_log_stop();
+    bool unmounted=saved && workspace_unmount();
+    console_printf("air-http-return: saved=%u unmounted=%u\n",(uint64_t)saved,(uint64_t)unmounted);
+    if(unmounted)console_write("Returning to Ubuntu.\n");
+    return unmounted;
 }
