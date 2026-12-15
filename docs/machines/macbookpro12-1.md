@@ -1394,3 +1394,32 @@ image, and inconsistent, missing or truncated ranges. More than 32 runs
 invalidates the location report. Total references include the interior,
 each matching aperture slot and the guard if matched. A match gives no
 permission to borrow either a slot or the page.
+
+### Native shared page result, release `03db0ddfdb8328f9`
+
+The shared backing is active display memory. Boot, both periodic logs and
+exit carried identical validated observations from four full GGTT walks
+without drift. All 1,032,194 references had low flags 0x001.
+
+| Region | Matching GPU page indices, inclusive | Count |
+| --- | --- | ---: |
+| Active image | 0 | 1 |
+| Translation tail and remaining fence | None | 0 |
+| Unfenced aperture | 16,383 through 65,535 | 49,153 |
+| Off-aperture interior | 65,536 through 1,048,574 | 983,039 |
+| Final guard | 1,048,575 | 1 |
+
+Both primary samples showed programmed surface, live surface and offset
+zero with a progressing frame counter. At X tiling and 32 bits per pixel,
+page 0 backs pixels x=0 through 127 and y=0 through 7. Writing through any
+of these aliases could change that tile. Preserve the backing and inherited
+translations. The repeated pattern does not establish firmware intent,
+unused GPU addresses or authority to change the table. Any future mapping
+trial needs separate driver-owned backing and independently verified GPU
+address ownership, invalidation and restoration.
+
+The observer made no GPU writes. Both private checkpoints had zero hits
+and all three bands returned. AHCI command and receive engines remained
+running with two reserved pages. BCM43602 command stayed at 2 with no live
+request. Four USB log hashes matched, and prior payloads were unchanged
+apart from filesystem metadata. EFI release and recovery verified.
