@@ -1,0 +1,141 @@
+/* Dedicated Air6,1 boot only. The sole writable temporary mapping is
+ * the request page. No display or engine store, reset, or all-bit clear. */
+#include <srvros/intel_boot_claim.h>
+#include "haswell_wake_core.h"
+#define HSW_WAKE_VA 0xffffc001f3260000ull
+static const unsigned hsw_wake_pages[]={0xa000,0x130000,0x2000,0x12000,0x1a000,0x22000,0x4000};
+enum { HSW_WAKE_MAPS=sizeof hsw_wake_pages/sizeof hsw_wake_pages[0] };
+static uint64_t hsw_wake_root;
+static bool hsw_wake_used;
+
+static bool hsw_wake_mapping(unsigned i) {
+ return vmm_kernel_mmio_page_matches(hsw_wake_root,HSW_WAKE_VA+4096ull*i,
+          gpu_base+hsw_wake_pages[i],39,i==0);
+}
+static bool hsw_wake_identity(void) {
+ return hsw_wake_root==vmm_current_address_space() && gpu_base==0xb0000000 &&
+        pci_read_config32(gpu,0)==0x0a268086 && pci_read_config32(gpu,0x10)==0xb0000004 &&
+        !pci_read_config32(gpu,0x14) && graphics_access_valid() && hsw_wake_mapping(0);
+}
+#ifdef SRVROS_PLATFORM_HOST_TEST
+static uint32_t hsw_wake_read(unsigned off);
+static void hsw_request_bit(bool on);
+static bool hsw_wake_cache(struct x86_cache_snapshot *s);
+#else
+static uint32_t hsw_wake_read(unsigned off) {
+ if(off==HSW_THREAD)return graphics_read(0x5c);
+ bool allowed=off==HSW_REQ || off==HSW_ACK || off==HSW_ARB;
+ for(unsigned i=0;i<4;i++)
+  if(off-hsw_engines[i]>=0x30 && off-hsw_engines[i]<=0x3c && !(off&3))allowed=true;
+ if(allowed)for(unsigned i=0;i<HSW_WAKE_MAPS;i++)
+  if((off&~4095u)==hsw_wake_pages[i])
+   return *(volatile const uint32_t *)(HSW_WAKE_VA+4096ull*i+(off&4095));
+ return UINT32_MAX;
+}
+static void hsw_request_bit(bool on) {
+ *(volatile uint32_t *)(HSW_WAKE_VA+0x188)=on?0x00010001u:0x00010000u;
+ /* Post the masked write to the same device before polling. */
+ (void)hsw_wake_read(HSW_REQ);
+}
+static bool hsw_wake_cache(struct x86_cache_snapshot *s) {
+ const struct x86_cache_io io={NULL,read_cpu,read_msr,hsw_now};
+ unsigned m,p,e;
+ if(!x86_cache_snapshot(s,&io) || s->cpu.signature!=0x40651 || s->cpu.physical_bits!=39)return false;
+ for(unsigned i=0;i<=HSW_WAKE_MAPS;i++) {
+  uint64_t pa=gpu_base+(i==HSW_WAKE_MAPS?0x138000:hsw_wake_pages[i]);
+  if(!x86_cache_page(s,pa,2,&m,&p,&e) || e!=0)return false;
+ }
+ return true;
+}
+#endif
+static bool hsw_wake_route(void) {
+ static const uint32_t expected[26]={
+  0,0,0,0xc0000018,0x30000,0x30000,0x30000,0x82200000,0x98004400,
+  0,0,0,0,0,0,0,0,0x800000,0,0,0x80000011,0,0,0,0x80,0x80002900
+ };
+ if(!hsw_gt_guard(NULL) || !resource_mapped || !hsw_fw_idle ||
+    pci_read_config32(gpu,0xfc)!=HSW_ASLS || pci_read_config32(gpu,0xe8)!=0x8000)return false;
+ for(unsigned i=0;i<4;i++)if(well_read(0x400+4*i)!=resources[1].after[i])return false;
+ for(unsigned i=0;i<DISPLAY_RESOURCE_COUNT;i++)
+  if(resources[1].raw[i]!=expected[i] || resource_read(display_resource_offsets[i])!=expected[i])return false;
+ for(unsigned i=0;i<4;i++)if(well_read(0x400+4*i)!=resources[1].after[i])return false;
+ return hsw_config_valid();
+}
+static uint64_t hsw_clock(void) {return timer_monotonic_us();}
+bool air61_wake_once(void) {
+ struct hsw_wake_result r={0};
+ struct x86_cache_snapshot cache,again;
+ const struct hsw_wake_io io={hsw_wake_identity,hsw_wake_read,hsw_request_bit,hsw_clock};
+ unsigned maps=0,retired=0;
+ bool ok=false,restored=false,uncertain=false;
+ const char *stage="entry";
+ if(hsw_wake_used)return false;
+ hsw_wake_used=true;
+ hsw_wake_root=vmm_kernel_address_space();
+ if(!hsw_wake_root || !display_profile_is_air61_board() || !timer_reference_ready() ||
+    intel_boot_policy()!=INTEL_BOOT_BLOCKED || intel_boot_claimed_client() ||
+    !hsw_wake_route() || gpu_base!=0xb0000000 || !hsw_safe_range(gpu_base,0x400000,false) ||
+    !hsw_copy_recheck())goto report;
+ console_write("hsw-power-progress: one temporary kernel wake request, no input required\n");
+ stage="cache";
+ if(!hsw_wake_cache(&cache))goto report;
+ stage="map";
+ for(unsigned i=0;i<HSW_WAKE_MAPS;i++) {
+  uint64_t va=HSW_WAKE_VA+4096ull*i,old;
+  if(vmm_current_address_space()!=hsw_wake_root || vmm_virt_to_phys_in_space(hsw_wake_root,va,&old))goto cleanup;
+  if(!vmm_map_page_in_space(hsw_wake_root,va,gpu_base+hsw_wake_pages[i],
+     VMM_PAGE_NO_EXECUTE|VMM_PAGE_CACHE_DISABLE|(i?0:VMM_PAGE_WRITABLE))) {
+   uncertain=true;goto cleanup;
+  }
+  maps++;
+ }
+ stage="recheck";
+ if(!hsw_wake_cache(&again) || !x86_cache_equal(&cache,&again) || !hsw_wake_route())goto cleanup;
+#ifndef SRVROS_PLATFORM_HOST_TEST
+ uint64_t flags;
+ __asm__ volatile("pushfq; popq %0; cli":"=r"(flags)::"memory");
+#endif
+ stage="mapping";
+ bool valid=vmm_kernel_mmio_page_matches(hsw_wake_root,GFX_VA,gpu_base+0x138000,39,false);
+ for(unsigned i=0;i<HSW_WAKE_MAPS;i++)if(!hsw_wake_mapping(i))valid=false;
+ if(valid && hsw_wake_route()) {
+  stage="transaction";
+  ok=hsw_wake_run(&r,&io);
+ }
+#ifndef SRVROS_PLATFORM_HOST_TEST
+ __asm__ volatile("pushq %0; popfq"::"r"(flags):"memory","cc");
+#endif
+cleanup:
+ while(retired<maps) {
+  /* Remove the writable CPU mapping first. Never follow a changed entry. */
+  uint64_t va=HSW_WAKE_VA+4096ull*retired,pa,old;
+  if(vmm_current_address_space()!=hsw_wake_root ||
+     !vmm_virt_to_phys_in_space(hsw_wake_root,va,&pa) || pa!=gpu_base+hsw_wake_pages[retired] ||
+     !vmm_unmap_page_in_space(hsw_wake_root,va,&old) || old!=pa ||
+     vmm_virt_to_phys_in_space(hsw_wake_root,va,&old)) {uncertain=true;break;}
+  retired++;
+ }
+ if(r.released && !uncertain) {
+  if(ok)stage="restore";
+  struct intel_gt_endpoint gt;
+  hsw_fw_repeat=true;
+  restored=hsw_wake_route() && hsw_copy_recheck() && hsw_gt_endpoint(NULL,&gt) &&
+           hsw_opregion(&gt) && hsw_wake_route();
+ }
+ if(ok && restored && !uncertain)stage="observed";
+report:
+ for(unsigned p=0;p<r.samples;p++) {
+  const uint32_t *w=r.words[p];
+  for(unsigned i=0;i<4;i++)
+   console_printf("hsw-engine: pass=%u base=%u tail=%u head=%u start=%u ctl=%u\n",
+    (uint64_t)p,(uint64_t)hsw_engines[i],(uint64_t)w[4*i],(uint64_t)w[4*i+1],
+    (uint64_t)w[4*i+2],(uint64_t)w[4*i+3]);
+  console_printf("hsw-arb: pass=%u raw=%u\n",(uint64_t)p,(uint64_t)w[16]);
+ }
+ console_printf("hsw-power: v=1 stage=%s maps=%u retired=%u uncertain=%u writes=%u acked=%u samples=%u stable=%u released=%u restored=%u req=%u ack=%u thread=%u polls=%u,%u us=%u display_writes=0 ggtt_writes=0 ownership=0\n",
+  stage,(uint64_t)maps,(uint64_t)retired,(uint64_t)uncertain,(uint64_t)r.writes,
+  (uint64_t)r.acknowledged,(uint64_t)r.samples,(uint64_t)r.stable,(uint64_t)r.released,
+  (uint64_t)restored,(uint64_t)r.req,(uint64_t)r.ack,(uint64_t)r.thread,
+  (uint64_t)r.polls[0],(uint64_t)r.polls[1],r.last-r.start);
+ return ok && restored && !uncertain;
+}

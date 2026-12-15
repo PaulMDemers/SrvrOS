@@ -38,9 +38,15 @@ static bool hsw_gt_observe(unsigned phase,struct intel_gt_preflight_result *r) {
  return true;
 }
 #include "haswell_opregion.inc"
+#ifdef SRVROS_AIR61_WAKE_ONCE
+#include "haswell_wake.inc"
+#endif
 static bool hsw_gt_trial(const uint64_t runs[2],bool opregion) {
  struct intel_gt_preflight_result a,b;
  if(!hsw_gt_observe(0,&a) || !hsw_copy_trial(runs,true) || !hsw_gt_observe(1,&b))return false;
+#ifdef SRVROS_AIR61_WAKE_ONCE
+ if(!opregion || a.sample[0].requests || a.sample[0].ack || b.sample[0].requests || b.sample[0].ack)return false;
+#endif
  return a.endpoint.asls==b.endpoint.asls && a.endpoint.swsci==b.endpoint.swsci &&
         a.sample[0].requests==b.sample[0].requests && a.sample[0].ack==b.sample[0].ack &&
         (!opregion || hsw_opregion(&b.endpoint));

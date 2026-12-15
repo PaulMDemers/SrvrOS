@@ -5050,6 +5050,29 @@ build/ap-probe/entry.o: kernel/diagnostics/ap_probe.S $(ZIG)
 	$(CC) $(CFLAGS) -c $< -o $@
 build/ap-probe/srvros.elf: $(AP_PROBE_OBJ) $(AP_PROBE_BASE) kernel/linker.ld
 	$(LD) $(LDFLAGS) --undefined=haswell_ecam_boot_prepare --undefined=haswell_ecam_boot_handoff --undefined=haswell_ecam_boot_retire --undefined=haswell_ecam_boot_gate_result --undefined=vmm_ecam_boot_result --undefined=vmm_air61_window_prepare --undefined=vmm_air61_window_retire $(AP_PROBE_OBJ) $(AP_PROBE_BASE) -o $@
+# Dedicated Air6,1 image. No wake writer in the ordinary AP probe.
+AIR61_WAKE_OBJ := $(filter-out build/ap-probe/main.o build/ap-probe/platform.o,$(AP_PROBE_OBJ)) build/air61-wake/main.o build/air61-wake/platform.o
+.PHONY: air61-wake-probe test-air61-wake
+air61-wake-probe: build/air61-wake/srvros.elf build/air61-slots/initramfs.tar
+build/air61-wake/main.o: kernel/src/main.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR61_WAKE_ONCE -c $< -o $@
+build/air61-wake/platform.o: kernel/diagnostics/platform_audit.c $(wildcard kernel/diagnostics/*.inc) kernel/diagnostics/haswell_wake_core.h kernel/src/drivers/air61_tiles.h kernel/src/drivers/intel_cache_cpu.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AIR61_WAKE_ONCE -c $< -o $@
+build/air61-wake/srvros.elf: $(AIR61_WAKE_OBJ) $(AP_PROBE_BASE) kernel/linker.ld
+	$(LD) $(LDFLAGS) --undefined=haswell_ecam_boot_prepare --undefined=haswell_ecam_boot_handoff --undefined=haswell_ecam_boot_retire --undefined=haswell_ecam_boot_gate_result --undefined=vmm_ecam_boot_result --undefined=vmm_air61_window_prepare --undefined=vmm_air61_window_retire $(AIR61_WAKE_OBJ) $(AP_PROBE_BASE) -o $@
+build/tests/air61-wake$(HOST_EXE): tools/test_air61_wake.c kernel/diagnostics/haswell_wake_core.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $< -o $@
+build/tests/air61-wake-adapter$(HOST_EXE): tools/test_hsw_backing_adapter.c tools/test_platform_sample.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/diagnostics/haswell_backing_core.c kernel/diagnostics/haswell_backing_adapter.inc kernel/diagnostics/haswell_gt.inc kernel/diagnostics/haswell_opregion.inc kernel/diagnostics/haswell_copy.inc kernel/diagnostics/haswell_flush.inc kernel/src/drivers/intel_cache_cpu.inc kernel/src/drivers/air61_tiles.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready tools/test_air61_wake_mocks.inc kernel/diagnostics/haswell_wake.inc kernel/diagnostics/haswell_wake_core.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_AIR61_WAKE_ONCE -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include tools/test_hsw_backing_adapter.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/diagnostics/haswell_backing_core.c -Wl,--gc-sections -o $@
+test-air61-wake: build/tests/air61-wake$(HOST_EXE) build/tests/air61-wake-adapter$(HOST_EXE)
+	$<
+	$(PYTHON) -m unittest discover -s tools -p test_air61_wake.py
+test-core: test-air61-wake
+
 build/ap-probe/ecam-vmm.o: kernel/src/memory/vmm.c kernel/src/memory/ecam_boot.inc kernel/src/memory/air61_window.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_ECAM_BOOT -DSRVROS_AIR61_WINDOW -c $< -o $@

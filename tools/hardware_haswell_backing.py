@@ -409,3 +409,45 @@ def opregion_observation(text):
     fields = {name:value if boxes & bit else None for name,value,bit in zip(names,values,bits)}
     return dict(nvs=[base,base+length], version=version, mailboxes=boxes, fields=fields,
                 reads_per_pass=reads, writes=0, ownership=False, hardware_authority=False)
+
+
+def wake_observation(text):
+    """A released observation can contain active queues. Never authorize a flip."""
+    fw = opregion_observation(text)
+    if (not gt_observation(text)["both_zero"] or fw["nvs"] != [0x8cd14000,0x8cd53000]
+            or fw["version"] != 0x02000000 or fw["mailboxes"] != 31
+            or any(value != 0 for value in fw["fields"].values())):
+        raise ValueError("wake preflight mismatch")
+    lines = text.splitlines()
+    rows = [line for line in lines if line.startswith(("hsw-power","hsw-engine","hsw-arb"))]
+    if (len(rows) != 12 or rows[0] != "hsw-power-progress: one temporary kernel wake request, no input required"
+            or not lines.index(next(x for x in lines if x.startswith("hsw-opregion:"))) < lines.index(rows[0])
+            or lines.index(rows[-1]) >= lines.index("laptop-capture: completed=yes")):
+        raise ValueError("missing or misplaced wake records")
+    rings = []
+    for phase in range(2):
+        sample = []
+        for i,base in enumerate((0x2000,0x12000,0x1a000,0x22000)):
+            m = re.fullmatch(f"hsw-engine: pass={phase} base={base} " +
+                             r"tail=([0-9]{1,10}) head=([0-9]{1,10}) start=([0-9]{1,10}) ctl=([0-9]{1,10})",
+                             rows[1+phase*5+i])
+            if not m or max(map(int,m.groups())) >= 0xffffffff:
+                raise ValueError("engine sample")
+            tail,head,start,ctl = map(int,m.groups())
+            sample.append(dict(base=base,tail=tail,head=head,start=start,ctl=ctl,enabled=bool(ctl&1),
+                               equal_offsets=(tail&0x1ffff8)==(head&0x1ffffc)))
+        m = re.fullmatch(f"hsw-arb: pass={phase} raw=([0-9]{{1,10}})",rows[5+phase*5])
+        if not m or int(m[1]) >= 0xffffffff or (phase and (sample != rings or int(m[1]) != arb)):
+            raise ValueError("unstable wake sample")
+        rings,arb = sample,int(m[1])
+    m = re.fullmatch(r"hsw-power: v=1 stage=observed maps=7 retired=7 uncertain=0 writes=2 acked=1 "
+                     r"samples=2 stable=1 released=1 restored=1 req=0 ack=0 thread=([0-9]{1,10}) "
+                     r"polls=([0-9]{1,4}),([0-9]{1,4}) us=([0-9]{1,5}) display_writes=0 ggtt_writes=0 ownership=0",rows[-1])
+    if not m:
+        raise ValueError("wake handback")
+    thread,on,off,elapsed = map(int,m.groups())
+    if thread >= 0xffffffff or thread & 7 or not (1 <= on <= 4096 and 1 <= off <= 4096 and 1 <= elapsed <= 15000):
+        raise ValueError("invalid wake state or timing")
+    return dict(rings=rings,arb_mode=arb,arb_bit5=bool(arb&32),elapsed_us=elapsed,polls=[on,off],
+                released=True,restored=True,wake_writes=2,display_writes=0,ggtt_writes=0,
+                ownership=False,hardware_authority=False)

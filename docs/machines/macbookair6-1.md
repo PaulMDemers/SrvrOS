@@ -1,5 +1,21 @@
 # MacBookAir6,1 — local bring-up
 
+## Temporary wake scope (2026-12-15)
+
+Operator approved preparing a separate one-shot temporary wake probe.
+Build a dedicated Air kernel. Require all v12 evidence on this boot,
+sample the four Haswell queue register groups and ARB_MODE twice under a
+bounded kernel wake bit, and release only that bit. No blanket requester
+clear, retry, reset, command, plane, GGTT or firmware write. Recheck the
+table, display endpoint and firmware. Lost identity or uncertain cleanup
+is a failed trial. The ordinary and v12 kernels contain no Air wake writer.
+
+References include [i915 Haswell forcewake](https://github.com/torvalds/linux/blob/v7.0/drivers/gpu/drm/i915/intel_uncore.c#L2112-L2115),
+[thread status](https://github.com/torvalds/linux/blob/v7.0/drivers/gpu/drm/i915/gt/intel_gt_regs.h#L1404-L1405),
+[engine bases and ARB_MODE](https://github.com/torvalds/linux/blob/v7.0/drivers/gpu/drm/i915/i915_reg.h#L230-L304)
+and the local Pro8,1 wake and Intel GT preflight drivers. Stable queues
+and status fields are observations only. No flip authority follows.
+
 ## Firmware return and read-only baseline (2026-12-15)
 
 Release `3b00f1936008f4d4` on `d6a8a9e1f` completed. OpRegion 2.0

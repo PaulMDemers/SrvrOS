@@ -77,6 +77,11 @@ int main(int argc,char **argv) {
  if(copy || (argc==2 && (physical || !strcmp(argv[1],"table") || !strcmp(argv[1],"route")))) {
   route_fixture=copy?6:inspect?5:fragmented?4:(physical || !strcmp(argv[1],"route"));
   setup_adapter();
+#ifdef SRVROS_AIR61_WAKE_ONCE
+  assert(op);
+  wake_fault=fw_fault;
+  fw_fault=0;
+#endif
   if(op) {
    pci_config[0xfc/4]=HSW_ASLS;pci_config[0xe8/4]=0x8000;
    memory.entry_count=fw_fault==5?5:4;
@@ -112,6 +117,13 @@ int main(int argc,char **argv) {
     if(copy_fault && copy_fault!=8)return 0;
     assert(table_reads==4*HSW_ENTRIES && hsw_vmm_maps==hsw_vmm_unmaps);
    }
+#ifdef SRVROS_AIR61_WAKE_ONCE
+   assert(air61_wake_once()==(!wake_fault || wake_fault==6));
+   assert(!air61_wake_once());
+   assert(wake_stores==((!wake_fault || wake_fault>=5)?2u:0u));
+   if(wake_fault && wake_fault!=6)return 0;
+   assert(!wake_mapped && fw_reads==52);
+#endif
    hsw_snapshot[HSW_ENTRIES-1]^=4096;
    assert(!hsw_ram_report((uint64_t[2]){0}));
    ram.length=0x10341000;

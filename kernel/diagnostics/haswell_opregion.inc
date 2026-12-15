@@ -74,6 +74,9 @@ static bool hsw_fw_read(void *context,uint32_t off,uint32_t *out) {
 #endif
  return *out!=UINT32_MAX;
 }
+#ifdef SRVROS_AIR61_WAKE_ONCE
+static bool hsw_fw_idle,hsw_fw_repeat;
+#endif
 static bool hsw_opregion(const struct intel_gt_endpoint *gt) {
  struct hsw_fw_context f={.root=vmm_kernel_address_space()};
  struct intel_fw_result r={0};
@@ -86,6 +89,13 @@ static bool hsw_opregion(const struct intel_gt_endpoint *gt) {
   return false;
  }
  const uint32_t *w=r.sample[0].words;
+#ifdef SRVROS_AIR61_WAKE_ONCE
+ hsw_fw_idle=gt->mmio==0xb0000000 && r.endpoint.base==0x8cd14000 &&
+             r.endpoint.length==0x3f000 && w[5]==0x02000000 && w[6]==31 &&
+             r.sample[0].reads==13 && r.sample[1].reads==13;
+ for(unsigned i=7;i<INTEL_FW_WORDS;i++)if(w[i])hsw_fw_idle=false;
+ if(hsw_fw_repeat)return hsw_fw_idle;
+#endif
  console_printf("hsw-opregion: v=1 base=%u length=%u version=%u boxes=%u reads=%u fields=%u,%u,%u,%u,%u,%u maps=2 checks=3 retained=0 writes=0 ownership=0\n",
   r.endpoint.base,r.endpoint.length,(uint64_t)w[5],(uint64_t)w[6],(uint64_t)r.sample[0].reads,
   (uint64_t)w[7],(uint64_t)w[8],(uint64_t)w[9],(uint64_t)w[10],(uint64_t)w[11],(uint64_t)w[12]);

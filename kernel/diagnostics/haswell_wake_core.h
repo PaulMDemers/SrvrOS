@@ -1,0 +1,89 @@
+#pragma once
+#include <stdint.h>
+#include <stdbool.h>
+
+/* Air6,1 only. All reads and both masked stores are confined to one
+ * interrupt-excluded boot CPU transaction. No generic write callback. */
+enum { HSW_REQ=0xa188, HSW_ACK=0x130044, HSW_THREAD=0x13805c, HSW_ARB=0x4030,
+       HSW_POLL_LIMIT=4096, HSW_WAIT_US=5000 };
+static const unsigned hsw_engines[4]={0x2000,0x12000,0x1a000,0x22000};
+struct hsw_wake_io {
+ bool (*identity)(void);
+ uint32_t (*read)(unsigned);
+ void (*request)(bool);
+ uint64_t (*now)(void);
+};
+struct hsw_wake_result {
+ uint32_t words[2][17],req,ack,thread;
+ unsigned writes,samples,polls[2];
+ bool acknowledged,released,stable;
+ uint64_t start,last;
+};
+static bool hsw_wake_pair(struct hsw_wake_result *r,const struct hsw_wake_io *io) {
+ r->req=io->read(HSW_REQ);
+ r->ack=io->read(HSW_ACK);
+ return r->req!=UINT32_MAX && r->ack!=UINT32_MAX;
+}
+static bool hsw_wake_wait(struct hsw_wake_result *r,const struct hsw_wake_io *io,bool on) {
+ uint64_t begin=io->now();
+ if(!begin || begin<r->last)return false;
+ r->last=begin;
+ unsigned *poll=&r->polls[!on];
+ while(*poll<HSW_POLL_LIMIT) {
+  (*poll)++;
+  if(!hsw_wake_pair(r,io) || r->req!=(unsigned)on || (r->ack&~1u))return false;
+  bool ready=r->ack==(unsigned)on;
+  if(ready && on) {
+   r->thread=io->read(HSW_THREAD);
+   if(r->thread==UINT32_MAX)return false;
+   ready=!(r->thread&7);
+  }
+  uint64_t t=io->now();
+  if(t<r->last || t-begin>HSW_WAIT_US)return false;
+  r->last=t;
+  if(ready)return true;
+  __asm__ volatile("pause");
+ }
+ return false;
+}
+static bool hsw_wake_held(struct hsw_wake_result *r,const struct hsw_wake_io *io) {
+ uint64_t t=io->now();
+ if(t<r->last || t-r->start>10000)return false;
+ r->last=t;
+ if(!hsw_wake_pair(r,io) || r->req!=1 || r->ack!=1)return false;
+ r->thread=io->read(HSW_THREAD);
+ return !(r->thread&7);
+}
+static bool hsw_wake_run(struct hsw_wake_result *r,const struct hsw_wake_io *io) {
+ *r=(struct hsw_wake_result){0};
+ if(!io->identity() || !hsw_wake_pair(r,io) || r->req || r->ack)return false;
+ r->start=r->last=io->now();
+ if(!r->start)return false;
+ io->request(true);
+ r->writes++;
+ r->acknowledged=hsw_wake_wait(r,io,true);
+ if(r->acknowledged) {
+  for(unsigned p=0;p<2;p++) {
+   for(unsigned j=0;j<17;j++) {
+    if(!hsw_wake_held(r,io))goto release;
+    unsigned offset=j<16?hsw_engines[j/4]+0x30+4*(j%4):HSW_ARB;
+    uint32_t value=io->read(offset);
+    if(value==UINT32_MAX)goto release;
+    r->words[p][j]=value;
+   }
+   if(!hsw_wake_held(r,io))goto release;
+   r->samples++;
+  }
+  r->stable=true;
+  for(unsigned i=0;i<17;i++)if(r->words[0][i]!=r->words[1][i])r->stable=false;
+ }
+release:
+ /* Even if acknowledgement was lost, withdraw only our bit when the
+  * device identity and writable request mapping still match. */
+ if(!io->identity())return false;
+ io->request(false);
+ r->writes++;
+ r->released=hsw_wake_wait(r,io,false);
+ return r->released && r->stable && r->samples==2 && r->last>r->start &&
+        r->last-r->start<=15000;
+}

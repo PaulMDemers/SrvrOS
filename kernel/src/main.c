@@ -3960,6 +3960,12 @@ void kmain(void) {
                 cmdline_has_token(cmdline,"srvros.hsw-physical=observe"),cmdline_has_token(cmdline,"srvros.hsw-ram=observe"),
                 cmdline_has_token(cmdline,"srvros.hsw-copy=cpu-only"),cmdline_has_token(cmdline,"srvros.hsw-flush=cpu-only"),
                 cmdline_has_token(cmdline,"srvros.hsw-gt=observe"),cmdline_has_token(cmdline,"srvros.hsw-opregion=observe"));
+#ifdef SRVROS_AIR61_WAKE_ONCE
+            extern bool air61_wake_once(void);
+            sampled=sampled && cmdline_has_token(cmdline,"srvros.hsw-opregion=observe") &&
+                cmdline_has_token(cmdline,"srvros.hsw-wake=kernel-bit-once") &&
+                cmdline_has_token(cmdline,"srvros.capture-failure=reboot") && air61_wake_once();
+#endif
 #else
             console_write("hsw-backing: ordinary-kernel refused\n");sampled=false;
 #endif

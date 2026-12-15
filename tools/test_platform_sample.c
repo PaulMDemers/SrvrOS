@@ -34,6 +34,11 @@ static uint32_t platform_test_resource_read(unsigned off) {
             return 12+(route_frames-2)/2;
         }
         resource_reads++;
+#ifdef SRVROS_AIR61_WAKE_ONCE
+        static const uint32_t controls[]={0,0,0,0xc0000018,196608,196608,196608,0x82200000,0x98004400,
+         0,0,0,0,0,0,0,0,8388608,0,0,0x80000011,0,0,0,128,0x80002900};
+        return controls[(resource_reads-1)%26];
+#endif
         if(off==0x7f008)return 0xc0000000;
         if(off==0x6f400)return route_fixture==2?0x82205000:0x82204000;
         if(off==0x70180)return backing_values[0];
@@ -74,10 +79,16 @@ static uint32_t platform_test_hda_read(unsigned off,unsigned width) {
 #include "../kernel/diagnostics/package_audit_core.c"
 volatile struct limine_framebuffer_request framebuffer_request;
 volatile struct limine_memmap_request memmap_request;
+#ifdef SRVROS_AIR61_WAKE_ONCE
+#include "test_air61_wake_mocks.inc"
+#endif
 static unsigned mapping_hole,mapping_disjoint,map_walks;
 static bool test_hsw_translate(uint64_t,uint64_t *);
 uint64_t vmm_kernel_address_space(void) {return 0x1000;}
 bool vmm_virt_to_phys_in_space(uint64_t space,uint64_t va,uint64_t *pa) {
+#ifdef SRVROS_AIR61_WAKE_ONCE
+    if(va>=HSW_WAKE_VA)return wake_translate(va,pa);
+#endif
     assert(space==0x1000);if(va==HWB_VA)return test_hsw_translate(va,pa);map_walks++;
     if(mapping_hole && map_walks==mapping_hole)return false;
     *pa=va-0xffff800000000000ull+(mapping_disjoint && map_walks==mapping_disjoint?4096:0);return true;
@@ -116,11 +127,17 @@ uint64_t pci_device_count(void) {return 0;}
 const struct pci_device *pci_device_at(uint64_t i) {(void)i;return NULL;}
 uint64_t vmm_current_address_space(void) {return hsw_test_space;}
 bool vmm_map_page_in_space(uint64_t space,uint64_t va,uint64_t pa,uint64_t flags) {
+#ifdef SRVROS_AIR61_WAKE_ONCE
+    if(va>=HSW_WAKE_VA)return wake_map(va,pa,flags);
+#endif
     assert(space==0x1000 && va==HWB_VA && flags==(VMM_PAGE_NO_EXECUTE|(pa==HSW_FW_PAGE?0:VMM_PAGE_CACHE_DISABLE)));
     hsw_vmm_maps++;if(hsw_vmm_map_fail)return false;
     assert(!hsw_vmm_live);hsw_vmm_live=true;hsw_vmm_pa=pa;return true;
 }
 bool vmm_unmap_page_in_space(uint64_t space,uint64_t va,uint64_t *pa) {
+#ifdef SRVROS_AIR61_WAKE_ONCE
+    if(va>=HSW_WAKE_VA)return wake_unmap(va,pa);
+#endif
     assert(space==0x1000 && va==HWB_VA && hsw_vmm_live);hsw_vmm_unmaps++;
     if(hsw_vmm_unmap_fail)return false;
     *pa=hsw_vmm_pa;hsw_vmm_live=false;return true;
@@ -191,6 +208,10 @@ uint32_t platform_test_fw_word(unsigned i) {
     fw_reads++;
     if(fw_fault==3 && fw_reads==20)return 3;
     if(fw_fault==4)hsw_vmm_unmap_fail=1;
+#ifdef SRVROS_AIR61_WAKE_ONCE
+    if(i==6)return 31;
+    if(i==7)return wake_fault==1;
+#endif
     if(fw_fault==6 && i==6)return 0;
     return words[i];
 }
